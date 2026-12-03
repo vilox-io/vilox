@@ -83,11 +83,9 @@ func (a *Authority) nativeTurn(ctx context.Context, device string) (func(), erro
 			return nil, err
 		}
 		if owner.readDrain != nil {
-			var closed contracts.ResourceClosure
-			_, err := a.Store.Get(ctx, "closure", sessionResourceID(device, owner.readDrain.SessionID), &closed)
-			if err != nil || !nativeSessionClosed(closed, device, owner.readDrain.SessionID) {
+			if !a.sessionClosed(device, owner.readDrain.SessionID) {
 				<-lane
-				return nil, errors.Join(errors.New("NATIVE_READ_NOT_DRAINED"), err)
+				return nil, errors.New("NATIVE_READ_NOT_DRAINED")
 			}
 			owner.readDrain = nil
 		}

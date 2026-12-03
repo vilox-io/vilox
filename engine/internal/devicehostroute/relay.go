@@ -80,7 +80,7 @@ type relayReceipt struct {
 }
 
 func routeOwner(r record) string {
-	// Readiness and closure update these fields; none may change the target or
+	// Readiness updates these fields; none may change the target or
 	// the original carrier generation admitted by Create.
 	r.State, r.Operation, r.ErrorCode, r.UpdatedAt = "", "", "", ""
 	b, _ := json.Marshal(r)
@@ -465,11 +465,11 @@ func (m *Manager) retireRelayAfterAbsence(ctx context.Context, route record, abs
 	if route.RelayID == "" || route.CarrierAddress == "" || absenceProof == "" {
 		return errors.New("HOST_ROUTE_RELAY_RETIREMENT_UNCONFIRMED")
 	}
-	current, closure, routeRevision, closureRevision, err := m.load(ctx, route.WorkspaceID, route.RouteID)
+	current, routeRevision, err := m.load(ctx, route.WorkspaceID, route.RouteID)
 	if err != nil {
 		return err
 	}
-	if current.WorkspaceID != route.WorkspaceID || current.State == "closed" || closure.Status == "closed" {
+	if current.WorkspaceID != route.WorkspaceID || current.State == "closed" {
 		return errors.New("HOST_ROUTE_RELAY_OWNER_CHANGED")
 	}
 	m.mu.Lock()
@@ -501,7 +501,6 @@ func (m *Manager) retireRelayAfterAbsence(ctx context.Context, route record, abs
 	receipt.State = "closed"
 	return m.db.Batch(ctx, []store.Doc{
 		{Kind: "host_service_route", ID: route.RouteID, Workspace: route.WorkspaceID, Expected: &routeRevision, ReadOnly: true},
-		{Kind: "closure", ID: route.ResourceID, Workspace: route.WorkspaceID, Expected: &closureRevision, ReadOnly: true},
 		{Kind: "host_route_relay", ID: route.RelayID, Workspace: route.WorkspaceID, Value: receipt, Expected: &revision},
 	}, "device.route_replacement_relay_retired", route.RouteID, map[string]any{
 		"carrierAddress": route.CarrierAddress,
@@ -539,13 +538,13 @@ func (m *Manager) retiredRelayAttachments(ctx context.Context, route record) err
 
 // The caller holds this original relay's route lane. A successful actual stop
 // and callback join is durable independently of remote mapping absence; it
-// cannot release the route's port or close its resource by itself.
+// cannot release the route's port or retire the route by itself.
 func (m *Manager) retireOwnedRelay(ctx context.Context, live *relay) error {
 	if err := errors.Join(live.stop(ctx), live.checkStopped()); err != nil {
 		return err
 	}
 	selected := live.selection
-	route, resource, routeRevision, closureRevision, err := m.load(ctx, selected.Route.WorkspaceID, selected.Route.RouteID)
+	route, routeRevision, err := m.load(ctx, selected.Route.WorkspaceID, selected.Route.RouteID)
 	if err != nil {
 		return err
 	}
@@ -562,7 +561,6 @@ func (m *Manager) retireOwnedRelay(ctx context.Context, live *relay) error {
 	receipt.State = "closed"
 	return m.db.Batch(ctx, []store.Doc{
 		{Kind: "host_service_route", ID: route.RouteID, Workspace: route.WorkspaceID, Expected: &routeRevision, ReadOnly: true},
-		{Kind: "closure", ID: resource.ResourceID, Workspace: route.WorkspaceID, Expected: &closureRevision, ReadOnly: true},
 		{Kind: "host_route_relay", ID: route.RelayID, Workspace: route.WorkspaceID, Value: receipt, Expected: &revision},
 	}, "device.route_relay_retired", route.RouteID, receipt)
 }

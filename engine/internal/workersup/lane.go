@@ -17,7 +17,6 @@ import (
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/executiontrace"
 	"dev.vilox/engine/internal/processgroup"
-	"dev.vilox/engine/internal/store"
 )
 
 var ErrWorkerSupervisorClosed = errors.New("WORKER_SUPERVISOR_CLOSED")
@@ -128,28 +127,12 @@ func (s *Supervisor) startLane(ctx context.Context, deviceID string) (*workerLan
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.ExtraFiles = []*os.File{controlR, resultW}
 	cmd.Stdout, cmd.Stderr = outputW, outputW
-	id := store.ID("worker-lane")
-	closure := contracts.ResourceClosure{ResourceID: id, Kind: "worker_process", OwnerScope: "studio", OwnerID: id, DeviceID: deviceID, Status: "pending", Metadata: map[string]any{"operation": "lane", "deviceId": deviceID}}
-	if s.Store != nil {
-		if err = s.Store.Batch(ctx, []store.Doc{{Kind: "closure", ID: id, Value: closure, CreateOnly: true}}, "worker.start_planned", id, nil); err != nil {
-			controlW.Close()
-			resultR.Close()
-			outputR.Close()
-			return nil, err
-		}
-	}
 	startErr := cmd.Start()
 	if startErr != nil {
 		controlW.Close()
 		resultR.Close()
 		outputR.Close()
-		if s.Store != nil {
-			closure, _ = workerRetirementClosure(closure, startErr, nil, nil)
-			persist, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-			err = s.Store.Batch(persist, []store.Doc{{Kind: "closure", ID: id, Value: closure}}, "worker.retired", id, nil)
-			cancel()
-		}
-		return nil, errors.Join(errors.New("WORKER_EXECUTION_FAILED"), err)
+		return nil, errors.Join(errors.New("WORKER_EXECUTION_FAILED"), startErr)
 	}
 	started = true
 	outputW.Close()
@@ -184,10 +167,6 @@ func (s *Supervisor) startLane(ctx context.Context, deviceID string) (*workerLan
 			}
 		}
 	}()
-	closure.Metadata["processGroupId"] = cmd.Process.Pid
-	if s.Store != nil {
-		err = s.Store.Batch(ctx, []store.Doc{{Kind: "closure", ID: id, Value: closure}}, "worker.started", id, nil)
-	}
 	go func() {
 		defer close(lane.done)
 		defer controlW.Close()
@@ -200,26 +179,10 @@ func (s *Supervisor) startLane(ctx context.Context, deviceID string) (*workerLan
 		_, resultErr := drainWorkerOutput(resultR, resultDone)
 		lane.groupErr = errors.Join(groupErr, outputErr, resultErr)
 		lane.err = errors.Join(waitErr, lane.groupErr)
-		if s.Store != nil {
-			closure, _ = workerRetirementClosure(closure, nil, cmd.ProcessState, lane.groupErr)
-			persist, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			writeErr := s.Store.Batch(persist, []store.Doc{{Kind: "closure", ID: id, Value: closure}}, "worker.retired", id, nil)
-			cancel()
-			lane.groupErr = errors.Join(lane.groupErr, writeErr)
-			lane.err = errors.Join(lane.err, writeErr)
-		}
 		if lane.groupErr == nil {
 			release()
 		}
 	}()
-	if err != nil {
-		lane.stop()
-		<-lane.done
-		if lane.groupErr != nil {
-			return lane, &workerGroupError{cause: errors.Join(ErrWorkerGroupUnconfirmed, err, lane.err)}
-		}
-		return lane, errors.Join(err, lane.err)
-	}
 	return lane, nil
 }
 
@@ -269,12 +232,6 @@ func (s *Supervisor) executeLane(ctx context.Context, snapshot, testID, attemptI
 		}
 	}
 	lane := slot.worker
-	closure := contracts.ResourceClosure{ResourceID: attemptID + ":worker", Kind: "worker_context", OwnerScope: "attempt", OwnerID: attemptID, DeviceID: deviceID, Status: "pending", Metadata: map[string]any{"processGroupId": lane.cmd.Process.Pid}}
-	if s.Store != nil {
-		if err = s.Store.Batch(ctx, []store.Doc{{Kind: "closure", ID: closure.ResourceID, Workspace: workspace, Value: closure, CreateOnly: true}}, "worker.context_planned", attemptID, nil); err != nil {
-			return nil, err
-		}
-	}
 	deadline, _ := ctx.Deadline()
 	request := map[string]any{"deadlineEpochMs": deadline.UnixMilli(), "type": "attempt", "attemptId": attemptID, "testId": testID, "snapshotPath": snapshot, "deviceId": deviceID, "platform": platform, "debug": debug, "workspaceId": workspace, "socket": s.Socket, "executionTimings": executiontrace.Enabled()}
 	err = writeWorkerFrame(lane.control, request)
@@ -314,30 +271,6 @@ func (s *Supervisor) executeLane(ctx context.Context, snapshot, testID, attemptI
 			slot.worker = nil
 		}
 	}
-	closure.Status = "closed"
-	if threadID > 0 {
-		closure.Metadata["contextThreadId"] = threadID
-	}
-	if err != nil || retire {
-		if lane.groupErr != nil {
-			closure.Status, closure.Reason = "unresolved", ErrWorkerGroupUnconfirmed.Error()
-		}
-	}
-	if s.Store != nil {
-		persist, stop := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-		writeErr := s.Store.Batch(persist, []store.Doc{{Kind: "closure", ID: closure.ResourceID, Workspace: workspace, Value: closure}}, "worker.context_retired", attemptID, nil)
-		stop()
-		if writeErr != nil {
-			// Unpublished cleanup cannot be followed by another context on this
-			// lane. Close its process even though the isolate already exited.
-			lane.stop()
-			<-lane.done
-			err = errors.Join(err, writeErr)
-			if lane.groupErr == nil {
-				slot.worker = nil
-			}
-		}
-	}
 	result, _ := frame["result"].(map[string]any)
 	if frame["type"] == "attemptResult" && frame["attemptId"] == attemptID && validPID && pid == int64(lane.cmd.Process.Pid) && validThread && threadID > 0 {
 		logWorkerRPCTimings(ctx, attemptID, deviceID, result)
@@ -372,8 +305,7 @@ func workerContextError(ctx context.Context, err error) error {
 	return err
 }
 
-// Close joins every owned lane and its process-group retirement. Engine calls
-// this after canceling/joining runs, before checking persistent closure sources.
+// Close joins every owned lane and its process-group retirement.
 func (s *Supervisor) Close(ctx context.Context) error {
 	s.poolMu.Lock()
 	s.poolClosed = true
@@ -419,14 +351,6 @@ func (s *Supervisor) CleanupAttempt(attemptID string) error {
 	}
 	if attempt.SealedAt == "" {
 		return errors.New("ATTEMPT_NOT_SEALED")
-	}
-	var closure contracts.ResourceClosure
-	_, err := s.Store.Get(ctx, "closure", attemptID+":worker", &closure)
-	if err != nil && !errors.Is(err, store.ErrNotFound) {
-		return err
-	}
-	if err == nil && !workerClosureRetired(closure) {
-		return ErrWorkerGroupUnconfirmed
 	}
 	return os.RemoveAll(filepath.Join(s.Store.Root, "attempt-workers", attemptID))
 }

@@ -74,7 +74,7 @@ func activeRuntimeHoldsFromBodies(bodies []json.RawMessage) []runtimeHold {
 	return holds
 }
 
-func activeRuntimeHoldsFromRecords(rows []closureRecord, workspace string) []runtimeHold {
+func activeRuntimeHoldsFromRecords(rows []memoryRecord, workspace string) []runtimeHold {
 	holds := []runtimeHold{}
 	for _, row := range rows {
 		if row.kind != "hold" || workspace != "" && row.workspace != workspace {
@@ -159,7 +159,7 @@ func (s *Store) ManualHoldsForSweep(ctx context.Context) ([]json.RawMessage, err
 }
 
 // LiveRuntimeResources reads only unsettled lifecycle rows. Unknown input alone
-// is historical; its still-live hold/source/closure remains a separate blocker.
+// is historical; a live hold remains a separate blocker.
 func (s *Store) LiveRuntimeResources(ctx context.Context) ([]RuntimeResource, error) {
 	rows, err := s.reader(ctx).QueryContext(ctx, `SELECT kind,id,workspace FROM docs INDEXED BY docs_runtime_active WHERE `+activeRuntimePredicate+` ORDER BY kind,id LIMIT 1001`)
 	if err != nil {
@@ -179,9 +179,6 @@ func (s *Store) LiveRuntimeResources(ctx context.Context) ([]RuntimeResource, er
 	}
 	for _, hold := range s.activeRuntimeHolds("") {
 		resources = append(resources, RuntimeResource{Kind: "hold", ID: hold.ID, Workspace: hold.Workspace})
-	}
-	for _, closure := range s.activeClosures("") {
-		resources = append(resources, RuntimeResource{Kind: "closure", ID: closure.ID, Workspace: closure.workspace})
 	}
 	sort.Slice(resources, func(i, j int) bool {
 		if resources[i].Kind != resources[j].Kind {

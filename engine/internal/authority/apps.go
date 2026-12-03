@@ -193,8 +193,7 @@ func (a *Authority) ManageApp(ctx context.Context, workspace, principal, id, dev
 	}
 	d.HoldID = h.HoldID
 	source.Binding.Spec.Device = d
-	closure := contracts.ResourceClosure{ResourceID: id, Kind: "app_operation", OwnerScope: "management", OwnerID: id, DeviceID: device, Status: "pending"}
-	err = a.Store.Batch(ctx, []store.Doc{{Kind: "app_operation", ID: id, Workspace: workspace, Value: op, CreateOnly: true}, {Kind: "app_source", ID: op.SourceID, Workspace: workspace, Value: source, CreateOnly: true}, {Kind: "hold", ID: h.HoldID, Workspace: workspace, Value: h, CreateOnly: true}, {Kind: "device", ID: device, Value: d}, {Kind: "closure", ID: id, Workspace: workspace, Value: closure, CreateOnly: true}}, "device.app_preparing", id, nil)
+	err = a.Store.Batch(ctx, []store.Doc{{Kind: "app_operation", ID: id, Workspace: workspace, Value: op, CreateOnly: true}, {Kind: "app_source", ID: op.SourceID, Workspace: workspace, Value: source, CreateOnly: true}, {Kind: "hold", ID: h.HoldID, Workspace: workspace, Value: h, CreateOnly: true}, {Kind: "device", ID: device, Value: d}}, "device.app_preparing", id, nil)
 	lock.Unlock()
 	if err != nil {
 		return zero, err
@@ -407,11 +406,6 @@ func (a *Authority) settleAppOperation(op contracts.AppOperation, proof string, 
 	if err != nil {
 		return stored, err
 	}
-	var closure contracts.ResourceClosure
-	cr, err := a.Store.GetInWorkspace(ctx, "closure", op.OperationID, op.WorkspaceID, &closure)
-	if err != nil {
-		return stored, err
-	}
 	if d.HoldID != stored.HoldID || h.OwnerKind != "management" || h.State != "active" {
 		return stored, errors.New("APP_OPERATION_OWNER_CHANGED")
 	}
@@ -446,8 +440,7 @@ func (a *Authority) settleAppOperation(op contracts.AppOperation, proof string, 
 	}
 	h.State = "released"
 	d.HoldID = ""
-	closure.Status, closure.Reason = "closed", stored.ErrorCode
-	err = a.Store.Batch(ctx, []store.Doc{{Kind: "app_operation", ID: stored.OperationID, Workspace: stored.WorkspaceID, Value: stored, Expected: &or}, {Kind: "hold", ID: h.HoldID, Workspace: stored.WorkspaceID, Value: h, Expected: &hr}, {Kind: "device", ID: d.DeviceID, Value: d, Expected: &dr}, {Kind: "closure", ID: stored.OperationID, Workspace: stored.WorkspaceID, Value: closure, Expected: &cr}}, "device.app_result", stored.OperationID, map[string]any{"state": stored.State})
+	err = a.Store.Batch(ctx, []store.Doc{{Kind: "app_operation", ID: stored.OperationID, Workspace: stored.WorkspaceID, Value: stored, Expected: &or}, {Kind: "hold", ID: h.HoldID, Workspace: stored.WorkspaceID, Value: h, Expected: &hr}, {Kind: "device", ID: d.DeviceID, Value: d, Expected: &dr}}, "device.app_result", stored.OperationID, map[string]any{"state": stored.State})
 	return stored, err
 }
 
@@ -669,11 +662,6 @@ func (a *Authority) applyAppResolution(ctx context.Context, op contracts.AppOper
 	if err != nil {
 		return stored, err
 	}
-	var closure contracts.ResourceClosure
-	cr, err := a.Store.GetInWorkspace(persist, "closure", stored.OperationID, stored.WorkspaceID, &closure)
-	if err != nil {
-		return stored, err
-	}
 	if d.HoldID != stored.HoldID || h.OwnerKind != "management" || h.State != "active" || !sameRecoveryGeneration(source.Binding.Spec.Device, d) {
 		return stored, errors.New("APP_OPERATION_OWNER_OR_GENERATION_CHANGED")
 	}
@@ -691,8 +679,7 @@ func (a *Authority) applyAppResolution(ctx context.Context, op contracts.AppOper
 	}
 	h.State = "released"
 	d.HoldID = ""
-	closure.Status, closure.Reason = "closed", result.ErrorCode
-	docs := []store.Doc{{Kind: "app_operation", ID: stored.OperationID, Workspace: stored.WorkspaceID, Value: stored, Expected: &or}, {Kind: "hold", ID: h.HoldID, Workspace: stored.WorkspaceID, Value: h, Expected: &hr}, {Kind: "device", ID: d.DeviceID, Value: d, Expected: &dr}, {Kind: "closure", ID: stored.OperationID, Workspace: stored.WorkspaceID, Value: closure, Expected: &cr}}
+	docs := []store.Doc{{Kind: "app_operation", ID: stored.OperationID, Workspace: stored.WorkspaceID, Value: stored, Expected: &or}, {Kind: "hold", ID: h.HoldID, Workspace: stored.WorkspaceID, Value: h, Expected: &hr}, {Kind: "device", ID: d.DeviceID, Value: d, Expected: &dr}}
 	if receipt.Kind != "" {
 		docs = append(docs, receipt)
 	}

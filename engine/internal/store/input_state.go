@@ -20,14 +20,14 @@ type memoryDoc struct {
 // memoryDocuments snapshots one memory kind ordered by created,id. A non-nil
 // txn is the active Batch transaction; its caller already holds memoryMu.
 func (s *Store) memoryDocuments(txn *memoryTxn, kind, workspace string) []memoryDoc {
-	var rows []closureRecord
+	var rows []memoryRecord
 	if txn != nil {
 		rows = txn.all()
 	} else {
 		s.memoryMu.RLock()
-		rows = make([]closureRecord, 0, len(s.memory))
+		rows = make([]memoryRecord, 0, len(s.memory))
 		for _, row := range s.memory {
-			rows = append(rows, closureRecord{ID: row.id, memoryRow: row})
+			rows = append(rows, memoryRecord{ID: row.id, memoryRow: row})
 		}
 		s.memoryMu.RUnlock()
 	}

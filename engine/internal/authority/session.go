@@ -112,18 +112,6 @@ func (a *Authority) beginStopLocked(ctx context.Context, workspace string, d con
 	if err != nil {
 		return d, err
 	}
-	if d.SessionID != "" {
-		closing, err := a.nativeSessionClosure(ctx, d)
-		if err != nil {
-			return d, err
-		}
-		// Repeated Stop still controls the same executor, but cannot revoke
-		// the durable closure proof already recorded for this exact session.
-		if closing.Status != "closed" {
-			closing.Status = "closing"
-		}
-		docs = append(docs, store.Doc{Kind: "closure", ID: closing.ResourceID, Workspace: workspace, Value: closing})
-	}
 	docs = append(docs, store.Doc{Kind: "device", ID: d.DeviceID, Value: d})
 	if err := a.Store.Batch(ctx, docs, "device.execution_stopping", d.DeviceID, nil); err != nil {
 		return d, err
@@ -141,9 +129,6 @@ func (a *Authority) finishStop(ctx context.Context, workspace string, d contract
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, a.lifecycleSettle)
 		defer cancel()
-	}
-	if err := a.stopNativeLifecycleSources(ctx, workspace, d); err != nil {
-		return d, err
 	}
 	p := a.providers[d.Platform]
 	if p == nil {
@@ -222,30 +207,27 @@ func (a *Authority) finishStop(ctx context.Context, workspace string, d contract
 	return a.Device(ctx, d.DeviceID)
 }
 
-func sessionResourceID(device, session string) string {
-	return "execution-session:" + device + ":" + session
-}
-
-// Both a matching native Stop and verified closure of its producer chain end
-// this exact session. Consumers use that terminal fact, not its proof wording.
-func nativeSessionClosed(resource contracts.ResourceClosure, device, session string) bool {
-	return resource.ResourceID == sessionResourceID(device, session) && resource.Kind == "native_session" &&
-		resource.DeviceID == device && resource.Status == "closed"
-}
-
-func (a *Authority) nativeSessionClosure(ctx context.Context, d contracts.Device) (contracts.ResourceClosure, error) {
-	resource := contracts.ResourceClosure{ResourceID: sessionResourceID(d.DeviceID, d.SessionID), Kind: "native_session", OwnerScope: "device", OwnerID: d.DeviceID, DeviceID: d.DeviceID}
-	_, err := a.Store.Get(ctx, "closure", resource.ResourceID, &resource)
-	if errors.Is(err, store.ErrNotFound) {
-		err = nil
-	}
-	return resource, err
-}
-
 // Closing a session releases its input lane, not the business outcome of an
 // interrupted command. Historical steps and attempts remain interrupted.
 func (a *Authority) recordSessionClosed(ctx context.Context, workspace string, expected contracts.Device) error {
 	return a.recordSessionEnded(ctx, workspace, expected, "native-session-stopped:"+expected.SessionID, "NATIVE_SESSION_STOPPED")
+}
+
+func sessionKey(device, session string) string {
+	return device + "\x00" + session
+}
+
+func (a *Authority) markSessionClosed(device, session string) {
+	a.mu.Lock()
+	a.closedSessions[sessionKey(device, session)] = struct{}{}
+	a.mu.Unlock()
+}
+
+func (a *Authority) sessionClosed(device, session string) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	_, closed := a.closedSessions[sessionKey(device, session)]
+	return closed
 }
 
 func (a *Authority) recordSessionEnded(ctx context.Context, workspace string, expected contracts.Device, proof, code string) error {
@@ -281,15 +263,11 @@ func (a *Authority) recordSessionEnded(ctx context.Context, workspace string, ex
 	}
 	d.ActiveInputID = ""
 	d.Control = contracts.DeviceControl{Status: "disconnected", CheckedAt: store.Now(), Basis: "native execution is stopped", SessionID: d.SessionID}
-	resource, err := a.nativeSessionClosure(ctx, d)
-	if err != nil {
-		return err
-	}
-	resource.Status = "closed"
-	docs = append(docs, store.Doc{Kind: "closure", ID: resource.ResourceID, Workspace: workspace, Value: resource}, store.Doc{Kind: "device", ID: d.DeviceID, Value: d})
+	docs = append(docs, store.Doc{Kind: "device", ID: d.DeviceID, Value: d})
 	if err := a.Store.Batch(ctx, docs, "device.session_stopped", d.DeviceID, map[string]any{"sessionId": d.SessionID}); err != nil {
 		return err
 	}
+	a.markSessionClosed(d.DeviceID, d.SessionID)
 	return nil
 }
 

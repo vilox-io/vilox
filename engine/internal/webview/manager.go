@@ -26,7 +26,6 @@ type browserOwner struct {
 	pins     []evidencePin
 	pages    map[string]*pageOwner
 	closeErr error
-	resource string
 }
 type evidencePin struct {
 	attempt string
@@ -171,26 +170,16 @@ func (m *Manager) browser(ctx context.Context, s Scope, d contracts.Device, fres
 	if adapter == nil {
 		return nil, errors.New("WEBVIEW_PLATFORM_UNAVAILABLE")
 	}
-	sink := &resourceSink{manager: m, scope: s, device: d}
-	resource, err := sink.Prepare(ctx, "browser", map[string]any{"platform": d.Platform, "app": s.App, "sessionId": d.SessionID, "epoch": d.Epoch})
+	browser, err := adapter.Open(ctx, d, s.App, Options{DebugPort: s.DebugPort}, &resourceSink{})
 	if err != nil {
-		return nil, err
-	}
-	browser, err := adapter.Open(ctx, d, s.App, Options{DebugPort: s.DebugPort}, sink)
-	if err != nil {
-		if closeErr := sink.Closed(context.Background(), resource, "browser-setup-returned-before-context"); closeErr != nil {
-			return nil, fmt.Errorf("WEBVIEW_SETUP_CLOSURE_UNCONFIRMED: %w", closeErr)
-		}
 		return nil, err
 	}
 	owner, err := browser.Verify(ctx)
 	if err != nil {
-		if closeErr := browser.Close(); closeErr == nil {
-			_ = sink.Closed(context.Background(), resource, "browser-setup-rejected-and-transport-closed")
-		}
+		_ = browser.Close()
 		return nil, err
 	}
-	value = &browserOwner{scope: s, device: d, browser: browser, owner: owner, resource: resource, pages: map[string]*pageOwner{}}
+	value = &browserOwner{scope: s, device: d, browser: browser, owner: owner, pages: map[string]*pageOwner{}}
 	m.mu.Lock()
 	m.browsers[key] = value
 	m.allBrowsers[value] = struct{}{}
@@ -641,47 +630,20 @@ func (m *Manager) Execute(ctx context.Context, d contracts.Device, command contr
 	return receipt, nil
 }
 
-type resourceSink struct {
-	manager *Manager
-	scope   Scope
-	device  contracts.Device
-}
+type resourceSink struct{}
 
-func (r *resourceSink) Prepare(ctx context.Context, kind string, metadata map[string]any) (string, error) {
-	id := store.ID("web-resource")
-	boundMetadata := make(map[string]any, len(metadata)+1)
-	for key, value := range metadata {
-		boundMetadata[key] = value
-	}
-	if r.scope.AttemptID != "" {
-		boundMetadata["attemptId"] = r.scope.AttemptID
-	}
-	closure := contracts.ResourceClosure{ResourceID: id, Kind: "webview_" + kind, OwnerScope: r.scope.OwnerScope, OwnerID: r.scope.OwnerID, DeviceID: r.device.DeviceID, Status: "pending", Metadata: boundMetadata}
-	err := r.manager.db.Batch(ctx, []store.Doc{{Kind: "closure", ID: id, Workspace: r.scope.WorkspaceID, Value: closure, CreateOnly: true}}, "webview.resource_planned", id, nil)
-	return id, err
+func (r *resourceSink) Prepare(context.Context, string, map[string]any) (string, error) {
+	return store.ID("web-resource"), nil
 }
-func (r *resourceSink) Closed(ctx context.Context, id, proof string) error {
-	var resource contracts.ResourceClosure
-	if proof == "" {
-		return errors.New("WEBVIEW_CLOSURE_PROOF_REQUIRED")
-	}
-	if _, err := r.manager.db.GetInWorkspace(ctx, "closure", id, r.scope.WorkspaceID, &resource); err != nil {
-		return err
-	}
-	resource.Status = "closed"
-	return r.manager.db.Put(ctx, "closure", id, r.scope.WorkspaceID, resource)
-}
+func (r *resourceSink) Closed(context.Context, string, string) error { return nil }
 
-func (m *Manager) CloseOwner(ctx context.Context, workspace, owner string) ([]contracts.ResourceClosure, error) {
-	return m.closeOwner(ctx, workspace, owner, "")
-}
-func (m *Manager) CloseDeviceOwner(ctx context.Context, workspace, owner, device string) ([]contracts.ResourceClosure, error) {
+func (m *Manager) CloseDeviceOwner(ctx context.Context, workspace, owner, device string) error {
 	if device == "" {
-		return nil, errors.New("WEBVIEW_DEVICE_REQUIRED")
+		return errors.New("WEBVIEW_DEVICE_REQUIRED")
 	}
 	return m.closeOwner(ctx, workspace, owner, device)
 }
-func (m *Manager) closeOwner(ctx context.Context, workspace, owner, device string) ([]contracts.ResourceClosure, error) {
+func (m *Manager) closeOwner(ctx context.Context, workspace, owner, device string) error {
 	key := workspace + "\x00" + owner
 	if device != "" {
 		key += "\x00" + device
@@ -696,7 +658,7 @@ func (m *Manager) closeOwner(ctx context.Context, workspace, owner, device strin
 	}
 	m.mu.Unlock()
 	if err := waitBrowserOpenings(ctx, pending); err != nil {
-		return nil, err
+		return err
 	}
 	m.mu.Lock()
 	browsers := []*browserOwner{}
@@ -724,21 +686,7 @@ func (m *Manager) closeOwner(ctx context.Context, workspace, owner, device strin
 		}
 	}
 	m.mu.Unlock()
-	rows, err := m.db.List(ctx, "closure", workspace)
-	if err != nil {
-		return nil, err
-	}
-	out := []contracts.ResourceClosure{}
-	for _, row := range rows {
-		var closure contracts.ResourceClosure
-		if json.Unmarshal(row, &closure) != nil {
-			return nil, errors.New("WEBVIEW_CLOSURE_INVALID")
-		}
-		if closure.OwnerID == owner && (device == "" || closure.DeviceID == device) && len(closure.Kind) > 8 && closure.Kind[:8] == "webview_" {
-			out = append(out, closure)
-		}
-	}
-	return out, errors.Join(failures...)
+	return errors.Join(failures...)
 }
 
 func evidenceJSON(value any) []byte { raw, _ := json.Marshal(value); return raw }
@@ -769,7 +717,7 @@ func (m *Manager) Close(ctx context.Context) error {
 	var failures []error
 	for _, key := range keys {
 		owner := owners[key]
-		if _, err := m.CloseDeviceOwner(ctx, owner.workspace, owner.owner, owner.device); err != nil {
+		if err := m.CloseDeviceOwner(ctx, owner.workspace, owner.owner, owner.device); err != nil {
 			failures = append(failures, err)
 		}
 	}

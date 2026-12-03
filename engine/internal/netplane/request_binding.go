@@ -203,17 +203,10 @@ func (n *Netplane) retireRulesBinding(l *listener, b *runtimeBinding) {
 	}
 	b.stop()
 	b.Transport.CloseIdleConnections()
-	resource := bindingResource(b.Info)
-	err := b.cleanupResult()
 	b.Info.State, b.Info.Ready, b.Info.ClosedAt = "sealed", false, store.Now()
-	resource.Status = "closed"
-	if err != nil {
-		resource.Reason = err.Error()
-	}
 	ctx, cancel := capturePersistence(context.Background())
 	defer cancel()
-	if err := n.DB.Batch(ctx, []store.Doc{{Kind: "binding", ID: b.Info.BindingID, Workspace: l.workspaceID, Value: b.Info},
-		{Kind: "closure", ID: resource.ResourceID, Workspace: l.workspaceID, Value: resource}}, "network.rules_binding_retired", b.Info.BindingID, nil); err != nil {
+	if err := n.DB.Batch(ctx, []store.Doc{{Kind: "binding", ID: b.Info.BindingID, Workspace: l.workspaceID, Value: b.Info}}, "network.rules_binding_retired", b.Info.BindingID, nil); err != nil {
 		b.recordCleanupFailure(err)
 	}
 }
@@ -222,9 +215,7 @@ func (n *Netplane) retireRulesBinding(l *listener, b *runtimeBinding) {
 // route or capture changes keep activate's explicit source drain/attach path.
 func (n *Netplane) publishRulesHeadLocked(ctx context.Context, l *listener, old, next *runtimeBinding, revision int64, guard func(contracts.Binding) ([]store.Doc, error)) (contracts.Binding, error) {
 	next.Info.Ready, next.Info.State = true, "active"
-	resource := bindingResource(next.Info)
-	docs := []store.Doc{{Kind: "binding", ID: next.Info.BindingID, Workspace: l.workspaceID, Value: next.Info, CreateOnly: true},
-		{Kind: "closure", ID: resource.ResourceID, Workspace: l.workspaceID, Value: resource, CreateOnly: true}}
+	docs := []store.Doc{{Kind: "binding", ID: next.Info.BindingID, Workspace: l.workspaceID, Value: next.Info, CreateOnly: true}}
 	if guard == nil {
 		return next.Info, errors.New("NETWORK_RULES_PUBLICATION_OWNER_REQUIRED")
 	}

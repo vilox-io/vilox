@@ -13,22 +13,20 @@ type Resource struct {
 	WorkspaceID string `json:"workspaceId,omitempty"`
 }
 type Instance struct {
-	RuntimeID                 string     `json:"runtimeId"`
-	StoreID                   string     `json:"storeId"`
-	StateRoot                 string     `json:"stateRoot"`
-	Socket                    string     `json:"socket"`
-	OperatorSocket            string     `json:"operatorSocket"`
-	PID                       int        `json:"pid"`
-	StartedAt                 string     `json:"startedAt"`
-	ProtocolVersion           string     `json:"protocolVersion"`
-	SchemaHash                string     `json:"schemaHash"`
-	PayloadID                 string     `json:"payloadId"`
-	Phase                     string     `json:"phase"`
-	ShutdownID                string     `json:"shutdownId,omitempty"`
-	Reason                    string     `json:"reason,omitempty"`
-	WebURL                    string     `json:"webURL,omitempty"`
-	PendingResources          []Resource `json:"pendingResources,omitempty"`
-	PendingResourcesTruncated bool       `json:"pendingResourcesTruncated,omitempty"`
+	RuntimeID       string `json:"runtimeId"`
+	StoreID         string `json:"storeId"`
+	StateRoot       string `json:"stateRoot"`
+	Socket          string `json:"socket"`
+	OperatorSocket  string `json:"operatorSocket"`
+	PID             int    `json:"pid"`
+	StartedAt       string `json:"startedAt"`
+	ProtocolVersion string `json:"protocolVersion"`
+	SchemaHash      string `json:"schemaHash"`
+	PayloadID       string `json:"payloadId"`
+	Phase           string `json:"phase"`
+	ShutdownID      string `json:"shutdownId,omitempty"`
+	Reason          string `json:"reason,omitempty"`
+	WebURL          string `json:"webURL,omitempty"`
 }
 type Status struct {
 	Instance
@@ -171,13 +169,6 @@ func (c *Lifecycle) StartStop() {
 		if err == nil && c.shutdown != nil {
 			err = c.shutdown(ctx)
 		}
-		if err == nil {
-			var resources []Resource
-			resources, err = c.inventory(ctx)
-			if err == nil {
-				err = c.RecordPendingResources(resources)
-			}
-		}
 		c.mu.Lock()
 		c.stopping = false
 		if err != nil {
@@ -193,25 +184,6 @@ func (c *Lifecycle) StartStop() {
 			c.exit()
 		}
 	}()
-}
-
-// RecordPendingResources preserves recovery obligations after local producers
-// have closed. They are not proof of an operation's outcome or resource release.
-func (c *Lifecycle) RecordPendingResources(resources []Resource) error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	next := c.instance
-	const limit = 1000
-	next.PendingResourcesTruncated = len(resources) > limit
-	if len(resources) > limit {
-		resources = resources[:limit]
-	}
-	next.PendingResources = append([]Resource(nil), resources...)
-	if err := c.paths.Write("instance", next); err != nil {
-		return err
-	}
-	c.instance = next
-	return nil
 }
 
 func (c *Lifecycle) Stopped(result error) error {

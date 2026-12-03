@@ -109,8 +109,8 @@ func (m *Manager) Prepare(ctx context.Context, session contracts.NetworkSession,
 	return m.prepare(ctx, session, device, request, nil, nil)
 }
 
-// PrepareEndpoint preserves the borrowed manual route. The child route and its
-// closure belong to one immutable attempt endpoint, never the next borrower.
+// PrepareEndpoint preserves the borrowed manual route. The child route belongs
+// to one immutable attempt endpoint, never the next borrower.
 func (m *Manager) PrepareEndpoint(ctx context.Context, session contracts.NetworkSession, device contracts.Device, endpoint contracts.NetworkAttemptEndpoint) (Route, error) {
 	request := Request{Kind: endpoint.Kind}
 	host, port, err := net.SplitHostPort(endpoint.ProxyAddress)
@@ -190,67 +190,49 @@ func (m *Manager) prepare(ctx context.Context, session contracts.NetworkSession,
 	if err := contracts.Validate("ProxyRoute", route); err != nil {
 		return Route{}, Reject("PROXY_ROUTE_PLAN_INVALID")
 	}
-	resource := contracts.ResourceClosure{ResourceID: route.ResourceID, Kind: "proxy_route", OwnerScope: "manual", OwnerID: session.SessionID, DeviceID: device.DeviceID, Status: "pending", Metadata: map[string]any{"routeId": id, "sessionId": session.SessionID, "direction": request.Kind}}
-	if endpoint != nil {
-		resource.OwnerScope, resource.OwnerID = "attempt", endpoint.AttemptID
-	}
-	if carrier != nil {
-		resource.OwnerScope = "network_session"
-		if carrier.AttemptID != "" {
-			resource.OwnerScope, resource.OwnerID = "attempt", carrier.AttemptID
-		}
-	}
-	if err := m.claim(ctx, session, route, resource); err != nil {
+	if err := m.claim(ctx, session, route); err != nil {
 		return route, store.DeviceRoutePortError(err)
 	}
 	if err := m.verifyListener(ctx, route.WorkspaceID, route.SessionID, route.DeviceID, route.HostAddress); err != nil {
 		route.State, route.ErrorCode = "closed", "PROXY_ROUTE_LISTENER_UNAVAILABLE"
-		resource.Status = "closed"
-		return route, errors.Join(Reject(route.ErrorCode), m.receipt(&route, resource))
+		return route, errors.Join(Reject(route.ErrorCode), m.receipt(&route))
 	}
 	proof, err := adapter.OpenProxyRoute(ctx, route)
 	if err != nil {
 		var rejected *Error
 		if errors.As(err, &rejected) && rejected.BeforeEffect {
-			route.State, resource.Status = "closed", "closed"
+			route.State = "closed"
 			route.ErrorCode = rejected.Code
 		} else {
-			route.State, resource.Status = "unresolved", "unresolved"
-			route.ErrorCode, resource.Reason = "PROXY_ROUTE_OPEN_UNCONFIRMED", "proxy route dispatch or readback unconfirmed"
+			route.State = "unresolved"
+			route.ErrorCode = "PROXY_ROUTE_OPEN_UNCONFIRMED"
 		}
-		return route, errors.Join(err, m.receipt(&route, resource))
+		return route, errors.Join(err, m.receipt(&route))
 	}
 	if proof == "" {
-		route.State, resource.Status = "unresolved", "unresolved"
-		route.ErrorCode, resource.Reason = "PROXY_ROUTE_OPEN_UNCONFIRMED", "proxy route receipt missing"
-		return route, errors.Join(errors.New(route.ErrorCode), m.receipt(&route, resource))
+		route.State = "unresolved"
+		route.ErrorCode = "PROXY_ROUTE_OPEN_UNCONFIRMED"
+		return route, errors.Join(errors.New(route.ErrorCode), m.receipt(&route))
 	}
 	if err := m.verifyListener(ctx, route.WorkspaceID, route.SessionID, route.DeviceID, route.HostAddress); err != nil {
 		route.State, route.ErrorCode = "unresolved", "PROXY_ROUTE_LISTENER_LOST_DURING_PREPARATION"
-		resource.Status, resource.Reason = "unresolved", "owned proxy listener lost while route dispatch completed"
-		return route, errors.Join(errors.New(route.ErrorCode), m.receipt(&route, resource))
+		return route, errors.Join(errors.New(route.ErrorCode), m.receipt(&route))
 	}
 	route.State = "ready"
-	if err := m.receipt(&route, resource); err != nil {
+	if err := m.receipt(&route); err != nil {
 		route.State, route.ErrorCode = "unresolved", "PROXY_ROUTE_READY_NOT_PUBLISHED"
-		resource.Status, resource.Reason = "unresolved", "route dispatch completed but current session ownership was not published"
-		return route, errors.Join(err, m.receipt(&route, resource))
+		return route, errors.Join(err, m.receipt(&route))
 	}
 	return route, nil
 }
 
-func (m *Manager) receipt(route *Route, resource contracts.ResourceClosure) error {
+func (m *Manager) receipt(route *Route) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	var previous Route
 	routeRevision, err := m.db.GetInWorkspace(ctx, "proxy_route", route.RouteID, route.WorkspaceID, &previous)
 	if err != nil || previous.State == "closed" && route.State != "closed" {
 		return errors.New("PROXY_ROUTE_RECEIPT_OWNER_CHANGED")
-	}
-	var previousResource contracts.ResourceClosure
-	resourceRevision, err := m.db.GetInWorkspace(ctx, "closure", resource.ResourceID, route.WorkspaceID, &previousResource)
-	if err != nil || !OwnsResource(*route, previousResource) {
-		return errors.New("PROXY_ROUTE_RESOURCE_OWNER_MISMATCH")
 	}
 	docs := []store.Doc{}
 	if route.State == "ready" {
@@ -261,7 +243,7 @@ func (m *Manager) receipt(route *Route, resource contracts.ResourceClosure) erro
 		docs = append(docs, ownerDocs...)
 	}
 	route.UpdatedAt = store.Now()
-	docs = append(docs, store.Doc{Kind: "proxy_route", ID: route.RouteID, Workspace: route.WorkspaceID, Value: *route, Expected: &routeRevision}, store.Doc{Kind: "closure", ID: resource.ResourceID, Workspace: route.WorkspaceID, Value: resource, Expected: &resourceRevision})
+	docs = append(docs, store.Doc{Kind: "proxy_route", ID: route.RouteID, Workspace: route.WorkspaceID, Value: *route, Expected: &routeRevision})
 	return m.db.Batch(ctx, docs, "network.route_updated", route.RouteID, map[string]any{"state": route.State})
 }
 
@@ -282,11 +264,6 @@ func (m *Manager) Close(ctx context.Context, workspace, id string) (Route, error
 	if err != nil {
 		return route, err
 	}
-	var resource contracts.ResourceClosure
-	resourceRevision, err := m.db.GetInWorkspace(ctx, "closure", route.ResourceID, workspace, &resource)
-	if err != nil || !OwnsResource(route, resource) {
-		return route, errors.New("PROXY_ROUTE_RESOURCE_OWNER_MISMATCH")
-	}
 	if route.State == "closed" {
 		return route, nil
 	}
@@ -296,7 +273,7 @@ func (m *Manager) Close(ctx context.Context, workspace, id string) (Route, error
 	}
 	validation := route
 	validation.State = "ready"
-	if contracts.Validate("ProxyRoute", validation) != nil || resource.Metadata["routeId"] != route.RouteID || resource.Metadata["sessionId"] != route.SessionID || resource.Metadata["direction"] != route.Kind {
+	if contracts.Validate("ProxyRoute", validation) != nil {
 		return route, errors.New("PROXY_ROUTE_RESOURCE_OWNER_MISMATCH")
 	}
 	// The route belongs to the previous Engine process. Live state is owned by
@@ -309,7 +286,6 @@ func (m *Manager) Close(ctx context.Context, workspace, id string) (Route, error
 		route.UpdatedAt = store.Now()
 		docs := []store.Doc{
 			store.Doc{Kind: "proxy_route", ID: route.RouteID, Workspace: workspace, Value: route, Expected: &routeRevision},
-			store.Doc{Kind: "closure", ID: resource.ResourceID, Workspace: workspace, Value: resource, Expected: &resourceRevision},
 		}
 		return m.db.Batch(ctx, docs, "network.route_updated", route.RouteID, map[string]any{"state": route.State})
 	}
@@ -318,12 +294,10 @@ func (m *Manager) Close(ctx context.Context, workspace, id string) (Route, error
 	_, closeErr := adapter.CloseProxyRoute(ctx, route, contracts.Device{}, nil)
 	if closeErr != nil {
 		route.ErrorCode = platformErrorCode(closeErr)
-		resource.Reason = route.ErrorCode
 		persistErr := persist()
 		return route, errors.Join(closeErr, persistErr)
 	}
 	route.State, route.ErrorCode = "closed", ""
-	resource.Status, resource.Reason = "closed", ""
 	persistErr := persist()
 	return route, persistErr
 }
@@ -351,11 +325,6 @@ func (m *Manager) GetReady(ctx context.Context, workspace, routeID, deviceID str
 	if err != nil {
 		return Route{}, err
 	}
-	var resource contracts.ResourceClosure
-	resourceRevision, err := m.db.GetInWorkspace(ctx, "closure", route.ResourceID, workspace, &resource)
-	if err != nil || resource.Status != "pending" || !OwnsResource(route, resource) {
-		return Route{}, errors.New("PROXY_ROUTE_RESOURCE_CHANGED")
-	}
 	if m.verifyListener == nil {
 		return Route{}, errors.New("PROXY_ROUTE_LISTENER_UNAVAILABLE")
 	}
@@ -379,7 +348,7 @@ func (m *Manager) GetReady(ctx context.Context, workspace, routeID, deviceID str
 	if err := adapter.VerifyProxyRoute(ctx, route); err != nil {
 		return Route{}, &Error{Code: "PROXY_ROUTE_CARRIER_UNCONFIRMED", Cause: err}
 	}
-	ownerDocs = append(ownerDocs, store.Doc{Kind: "proxy_route", ID: routeID, Workspace: workspace, Expected: &routeRevision, ReadOnly: true}, store.Doc{Kind: "closure", ID: resource.ResourceID, Workspace: workspace, Expected: &resourceRevision, ReadOnly: true})
+	ownerDocs = append(ownerDocs, store.Doc{Kind: "proxy_route", ID: routeID, Workspace: workspace, Expected: &routeRevision, ReadOnly: true})
 	if err := m.db.Batch(ctx, ownerDocs, "", "", nil); err != nil {
 		return Route{}, &Error{Code: "PROXY_ROUTE_PUBLICATION_CHANGED", Cause: err}
 	}

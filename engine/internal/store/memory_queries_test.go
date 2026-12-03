@@ -16,7 +16,7 @@ func testInput(id, owner, device, session, operation, settlement string, payload
 
 func TestInputStateFromMemory(t *testing.T) {
 	ctx := context.Background()
-	db := openClosureTestStore(t)
+	db := openMemoryTestStore(t)
 	const workspace, owner, device = "workspace_input_state", "run_input_state", "device_input_state"
 
 	first := testInput("input_state_first", owner, device, "session", "tap", "settled", nil)
@@ -61,7 +61,7 @@ func TestInputStateFromMemory(t *testing.T) {
 
 func TestSessionInputsFromMemory(t *testing.T) {
 	ctx := context.Background()
-	db := openClosureTestStore(t)
+	db := openMemoryTestStore(t)
 	const workspace, device, session = "workspace_session", "device_session", "session_one"
 
 	first := testInput("input_session_first", "run_session", device, session, "tap", "settled", nil)
@@ -98,7 +98,7 @@ func TestSessionInputsFromMemory(t *testing.T) {
 
 func TestAppInstallHistoryMergesMemoryInputs(t *testing.T) {
 	ctx := context.Background()
-	db := openClosureTestStore(t)
+	db := openMemoryTestStore(t)
 	const device = "device_app_history"
 
 	install := testInput("input_install_receipt", "owner", device, "session", "install", "settled", nil)
@@ -146,7 +146,7 @@ func TestAppInstallHistoryMergesMemoryInputs(t *testing.T) {
 
 func TestLiveObservationEvidenceRefsFromMemoryHold(t *testing.T) {
 	ctx := context.Background()
-	db := openClosureTestStore(t)
+	db := openMemoryTestStore(t)
 	const workspace, device = "workspace_observation", "device_observation"
 
 	live := contracts.Hold{HoldID: "hold_live", DeviceID: device, WorkspaceID: workspace, OwnerKind: "manual", State: "active"}

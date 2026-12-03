@@ -3,7 +3,6 @@ package netplane
 import (
 	"context"
 	"dev.vilox/engine/internal/contracts"
-	"dev.vilox/engine/internal/lifecycle"
 	"dev.vilox/engine/internal/store"
 	"errors"
 	"net"
@@ -19,15 +18,7 @@ type attemptEndpoint struct {
 	closing bool
 }
 
-func bindingResource(b contracts.Binding) contracts.ResourceClosure {
-	r := lifecycle.BindingResource(b)
-	if b.AttemptID != "" {
-		r.OwnerScope, r.OwnerID = "attempt", b.AttemptID
-	}
-	return r
-}
-
-func (n *Netplane) claimEndpointRoute(ctx context.Context, expected Session, route contracts.ProxyRoute, closure contracts.ResourceClosure) error {
+func (n *Netplane) claimEndpointRoute(ctx context.Context, expected Session, route contracts.ProxyRoute) error {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	l := n.listeners[expected.SessionID]
@@ -35,7 +26,7 @@ func (n *Netplane) claimEndpointRoute(ctx context.Context, expected Session, rou
 		return errors.New("PROXY_ENDPOINT_OWNER_CHANGED")
 	}
 	e := l.endpoints[route.AttemptID]
-	if e == nil || e.closing || e.info.State != "planned" || e.info.RouteID != "" || e.info.PlatformIdentityRef != route.PlatformIdentityRef || route.WorkspaceID != expected.WorkspaceID || route.State != "planned" || route.RouteID == "" || closure.ResourceID != route.ResourceID || closure.OwnerScope != "attempt" || closure.Status != "pending" {
+	if e == nil || e.closing || e.info.State != "planned" || e.info.RouteID != "" || e.info.PlatformIdentityRef != route.PlatformIdentityRef || route.WorkspaceID != expected.WorkspaceID || route.State != "planned" || route.RouteID == "" {
 		return errors.New("PROXY_ENDPOINT_OWNER_CHANGED")
 	}
 	var stored contracts.NetworkAttemptEndpoint
@@ -49,7 +40,7 @@ func (n *Netplane) claimEndpointRoute(ctx context.Context, expected Session, rou
 		return errors.New("PROXY_ENDPOINT_OWNER_CHANGED")
 	}
 	stored.RouteID = route.RouteID
-	docs := []store.Doc{{Kind: "network_session", ID: session.SessionID, Workspace: session.WorkspaceID, Expected: &sessionRevision, ReadOnly: true}, {Kind: "network_endpoint", ID: stored.EndpointID, Workspace: session.WorkspaceID, Value: stored, Expected: &revision}, {Kind: "proxy_route", ID: route.RouteID, Workspace: session.WorkspaceID, Value: route, CreateOnly: true}, {Kind: "closure", ID: closure.ResourceID, Workspace: session.WorkspaceID, Value: closure, CreateOnly: true}}
+	docs := []store.Doc{{Kind: "network_session", ID: session.SessionID, Workspace: session.WorkspaceID, Expected: &sessionRevision, ReadOnly: true}, {Kind: "network_endpoint", ID: stored.EndpointID, Workspace: session.WorkspaceID, Value: stored, Expected: &revision}, {Kind: "proxy_route", ID: route.RouteID, Workspace: session.WorkspaceID, Value: route, CreateOnly: true}}
 	if err := n.DB.Batch(ctx, docs, "network.endpoint_route_planned", stored.EndpointID, nil); err != nil {
 		return err
 	}

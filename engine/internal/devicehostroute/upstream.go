@@ -69,11 +69,11 @@ func (m *Manager) DialUpstream(ctx context.Context, owner UpstreamOwner, network
 		return nil, true, err
 	}
 	defer unlock()
-	route, closure, _, _, err := m.load(ctx, owner.WorkspaceID, live.selection.Route.RouteID)
+	route, _, err := m.load(ctx, owner.WorkspaceID, live.selection.Route.RouteID)
 	if err != nil {
 		return nil, true, err
 	}
-	if route.WorkspaceID != owner.WorkspaceID || route.PlatformIdentityRef != owner.PlatformIdentityRef || route.BootIdentity != owner.BootIdentity || route.DeviceAddress != address || route.Kind != "reverse" || route.State != "ready" || closure.Status != "pending" || route.StudioInstance != m.studio || route.HostAddress != live.upstream || route.CarrierAddress != live.listener.Addr().String() {
+	if route.WorkspaceID != owner.WorkspaceID || route.PlatformIdentityRef != owner.PlatformIdentityRef || route.BootIdentity != owner.BootIdentity || route.DeviceAddress != address || route.Kind != "reverse" || route.State != "ready" || route.StudioInstance != m.studio || route.HostAddress != live.upstream || route.CarrierAddress != live.listener.Addr().String() {
 		return nil, true, errors.New("HOST_ROUTE_UPSTREAM_OWNER_CHANGED")
 	}
 	if network != "tcp" && network != "tcp4" && network != "tcp6" {

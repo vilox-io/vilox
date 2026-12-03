@@ -100,33 +100,19 @@ func (a *Authority) drainNativeRead(ctx context.Context, workspace string, hold 
 	owner := a.deviceLane(expected.DeviceID)
 	owner.state.Lock()
 	current, currentErr := a.Device(ctx, expected.DeviceID)
-	resource, err := a.nativeSessionClosure(ctx, expected)
-	if err != nil {
-		owner.state.Unlock()
-		return err
-	}
-	// A concurrent Stop may already have sealed this exact session, possibly
-	// followed by Resume. Never regress that proof to closing after its
-	// replacement was published.
-	if nativeSessionClosed(resource, expected.DeviceID, expected.SessionID) {
+	// A concurrent Stop may already have closed this exact session, possibly
+	// followed by Resume. Never stop its replacement as part of this read.
+	if a.sessionClosed(expected.DeviceID, expected.SessionID) {
 		stoppedSession = true
 		owner.state.Unlock()
 		return nil
-	}
-	resource.OwnerScope, resource.OwnerID = hold.OwnerKind, hold.OwnerID
-	resource.Status = "closing"
-	resource.Reason = "native read carrier ended before session settlement"
-	resource.Metadata = map[string]any{"sessionId": expected.SessionID, "method": method, "readError": cause.Error(), "startedAt": store.Now()}
-	if err = a.Store.Put(ctx, "closure", resource.ResourceID, workspace, resource); err != nil {
-		owner.state.Unlock()
-		return err
 	}
 	if currentErr != nil || !sameRecoveryGeneration(expected, current) {
 		owner.state.Unlock()
 		return errors.Join(errors.New("NATIVE_SESSION_OWNER_CHANGED"), currentErr)
 	}
 	resume := owner.stopVersion == stopVersion
-	current, err = a.beginStopLocked(ctx, workspace, current)
+	current, err := a.beginStopLocked(ctx, workspace, current)
 	owner.state.Unlock()
 	if err != nil {
 		return err

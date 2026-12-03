@@ -4,7 +4,7 @@ package contracts
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "8ced446cbaec9b86b9ea86d173d04be3ef3828ab180ec994367ccdf03be4f116"
+const SchemaHash = "7eb2f27658db684d2fe0bfb02d4e251690421456709acedcd044acdf67f1f2cc"
 const NativeSchemaHash = "f0b7e67fd60e788b54101a804b6a415ee82e03adc88ee5488af500994802690d"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
@@ -1537,24 +1537,22 @@ type EngineResource struct {
 	WorkspaceID string `json:"workspaceId,omitempty,omitzero"`
 }
 type EngineStatus struct {
-	RuntimeID                 string           `json:"runtimeId"`
-	StoreID                   string           `json:"storeId"`
-	StateRoot                 string           `json:"stateRoot"`
-	Socket                    string           `json:"socket"`
-	OperatorSocket            string           `json:"operatorSocket"`
-	StartedAt                 string           `json:"startedAt"`
-	ProtocolVersion           string           `json:"protocolVersion"`
-	SchemaHash                string           `json:"schemaHash"`
-	PayloadID                 string           `json:"payloadId"`
-	Phase                     string           `json:"phase"`
-	ShutdownID                string           `json:"shutdownId,omitempty,omitzero"`
-	Reason                    string           `json:"reason,omitempty,omitzero"`
-	WebURL                    string           `json:"webURL,omitempty,omitzero"`
-	Pid                       int64            `json:"pid"`
-	Resources                 []EngineResource `json:"resources"`
-	InFlight                  int64            `json:"inFlight"`
-	PendingResources          []EngineResource `json:"pendingResources,omitempty,omitzero"`
-	PendingResourcesTruncated bool             `json:"pendingResourcesTruncated,omitempty,omitzero"`
+	RuntimeID       string           `json:"runtimeId"`
+	StoreID         string           `json:"storeId"`
+	StateRoot       string           `json:"stateRoot"`
+	Socket          string           `json:"socket"`
+	OperatorSocket  string           `json:"operatorSocket"`
+	StartedAt       string           `json:"startedAt"`
+	ProtocolVersion string           `json:"protocolVersion"`
+	SchemaHash      string           `json:"schemaHash"`
+	PayloadID       string           `json:"payloadId"`
+	Phase           string           `json:"phase"`
+	ShutdownID      string           `json:"shutdownId,omitempty,omitzero"`
+	Reason          string           `json:"reason,omitempty,omitzero"`
+	WebURL          string           `json:"webURL,omitempty,omitzero"`
+	Pid             int64            `json:"pid"`
+	Resources       []EngineResource `json:"resources"`
+	InFlight        int64            `json:"inFlight"`
 }
 type Event struct {
 	Seq         string `json:"seq"`

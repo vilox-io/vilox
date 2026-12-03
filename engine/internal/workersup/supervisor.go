@@ -456,20 +456,6 @@ func (s *Supervisor) execute(ctx context.Context, args, env []string, timeout ti
 	var resultErr error
 	resultDone := make(chan error, 1)
 
-	var worker contracts.ResourceClosure
-	if s.Store != nil {
-		id := store.ID("worker")
-		worker = contracts.ResourceClosure{ResourceID: id, Kind: "worker_process", OwnerScope: "studio", OwnerID: id, Status: "pending"}
-	}
-	if s.Store != nil {
-		worker.Metadata = map[string]any{}
-		if len(args) > 0 {
-			worker.Metadata["operation"] = args[0]
-		}
-		if err := s.Store.Batch(ctx, []store.Doc{{Kind: "closure", ID: worker.ResourceID, Value: worker, CreateOnly: true}}, "worker.start_planned", worker.OwnerID, nil); err != nil {
-			return nil, err
-		}
-	}
 	startErr := cmd.Start()
 	e := startErr
 	var groupErr error
@@ -487,15 +473,6 @@ func (s *Supervisor) execute(ctx context.Context, args, env []string, timeout ti
 		}()
 		copied := make(chan error, 1)
 		go func() { _, err := io.Copy(io.Discard, output); copied <- err }()
-		if s.Store != nil {
-			worker.Metadata["processGroupId"] = cmd.Process.Pid
-			// A failed source publication cannot leave the newly started group
-			// running. Cancellation reaches the same group-close path as callers.
-			e = s.Store.Batch(ctx, []store.Doc{{Kind: "closure", ID: worker.ResourceID, Value: worker}}, "worker.started", worker.OwnerID, nil)
-			if e != nil {
-				cancel()
-			}
-		}
 		e = errors.Join(e, cmd.Wait())
 		groupErr = processgroup.Retire(cmd.Process.Pid, cmd.ProcessState)
 		if groupErr != nil {
@@ -510,18 +487,6 @@ func (s *Supervisor) execute(ctx context.Context, args, env []string, timeout ti
 		groupErr = errors.Join(groupErr, drainErr, resultDrainErr)
 		e = errors.Join(e, groupErr)
 		retired = groupErr == nil
-	}
-	if s.Store != nil {
-		var retirementErr error
-		worker, retirementErr = workerRetirementClosure(worker, startErr, cmd.ProcessState, groupErr)
-		e = errors.Join(e, retirementErr)
-		persist, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-		writeErr := s.Store.Batch(persist, []store.Doc{{Kind: "closure", ID: worker.ResourceID, Value: worker}}, "worker.retired", worker.OwnerID, nil)
-		cancel()
-		if writeErr != nil {
-			retired = startErr != nil
-			return nil, errors.Join(e, writeErr)
-		}
 	}
 	if e != nil {
 		if groupErr != nil {
@@ -551,21 +516,4 @@ func (s *Supervisor) execute(ctx context.Context, args, env []string, timeout ti
 		return nil, errors.New("WORKER_INVALID_RESULT")
 	}
 	return result, nil
-}
-
-func workerRetirementClosure(worker contracts.ResourceClosure, startErr error, state *os.ProcessState, groupErr error) (contracts.ResourceClosure, error) {
-	worker.Status, worker.Reason = "closed", ""
-	if startErr == nil {
-		if state == nil {
-			worker.Status, worker.Reason = "unresolved", "WORKER_WAIT_UNCONFIRMED"
-			return worker, errors.New("WORKER_WAIT_UNCONFIRMED")
-		} else if groupErr != nil {
-			worker.Status, worker.Reason = "unresolved", ErrWorkerGroupUnconfirmed.Error()
-			if errors.Is(groupErr, ErrWorkerOutputUnconfirmed) {
-				worker.Reason = ErrWorkerOutputUnconfirmed.Error()
-			}
-			return worker, errors.Join(ErrWorkerGroupUnconfirmed, groupErr)
-		}
-	}
-	return worker, nil
 }

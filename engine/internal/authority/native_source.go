@@ -50,14 +50,6 @@ func lifecycleOutcomeUnresolved(input contracts.NativeInput) bool {
 	return input.Settlement == "running" || input.Settlement == "interrupted"
 }
 
-func (s nativeLifecycleSource) closure() contracts.ResourceClosure {
-	c := contracts.ResourceClosure{ResourceID: lifecycleClosureID(s.Spec.Command.RequestID), Kind: "native_lifecycle_source", OwnerScope: s.OwnerScope, OwnerID: s.Spec.OwnerID, DeviceID: s.Spec.Device.DeviceID, Status: "pending", Metadata: map[string]any{"sourceId": s.Spec.SourceID, "inputId": s.Spec.Command.RequestID}}
-	if s.Phase == "closed" && s.Inspection != nil {
-		c.Status = "closed"
-	}
-	return c
-}
-
 // Lifecycle parameter schemas contain strings only. They are validated before
 // admission and again when loading this private record, so a shallow map copy
 // is complete; no arbitrary opaque payload or JSON/panic clone is involved.
@@ -290,10 +282,7 @@ func (a *Authority) admitLifecycleSource(ctx context.Context, workspace string, 
 	if err = a.nativeLifecycleArtifactOrigin(ctx, &s); err != nil {
 		return reservation, err
 	}
-	if err = contracts.Validate("ResourceClosure", s.closure()); err != nil {
-		return reservation, err
-	}
-	docs := []store.Doc{{Kind: "input", ID: i.InputID, Workspace: workspace, Value: i, CreateOnly: true}, {Kind: "native_lifecycle_source", ID: i.InputID, Workspace: workspace, Value: s, CreateOnly: true}, {Kind: "closure", ID: lifecycleClosureID(i.InputID), Workspace: workspace, Value: s.closure(), CreateOnly: true}}
+	docs := []store.Doc{{Kind: "input", ID: i.InputID, Workspace: workspace, Value: i, CreateOnly: true}, {Kind: "native_lifecycle_source", ID: i.InputID, Workspace: workspace, Value: s, CreateOnly: true}}
 	if err = a.commitInputAdmission(ctx, scope, d.DeviceID, docs, "input.lifecycle_reserved", i.InputID); err != nil {
 		return reservation, err
 	}
@@ -556,10 +545,7 @@ func (a *Authority) applyLifecycleInspection(ctx context.Context, i contracts.Na
 	if closed && d.ActiveInputID == i.InputID {
 		d.ActiveInputID = ""
 	}
-	if err = contracts.Validate("ResourceClosure", current.closure()); err != nil {
-		return i, err
-	}
-	docs := []store.Doc{{Kind: "input", ID: i.InputID, Workspace: s.Spec.WorkspaceID, Value: recorded, Expected: &ir}, {Kind: "native_lifecycle_source", ID: i.InputID, Workspace: s.Spec.WorkspaceID, Value: current}, {Kind: "closure", ID: lifecycleClosureID(i.InputID), Workspace: s.Spec.WorkspaceID, Value: current.closure()}, {Kind: "device", ID: i.DeviceID, Value: d, Expected: &dr}}
+	docs := []store.Doc{{Kind: "input", ID: i.InputID, Workspace: s.Spec.WorkspaceID, Value: recorded, Expected: &ir}, {Kind: "native_lifecycle_source", ID: i.InputID, Workspace: s.Spec.WorkspaceID, Value: current}, {Kind: "device", ID: i.DeviceID, Value: d, Expected: &dr}}
 	if err = a.Store.Batch(ctx, docs, "input.lifecycle_observed", i.InputID, nil); err != nil {
 		return i, err
 	}

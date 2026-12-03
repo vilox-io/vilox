@@ -282,11 +282,7 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 		}
 		return err
 	})
-	resources, resourceErr := server.RuntimeResources(context.Background())
-	if resourceErr == nil {
-		resourceErr = lifecycle.RecordPendingResources(resources)
-	}
-	return errors.Join(e, resourceErr, a.CheckShutdown(), registry.Processes.CheckShutdown(), checkRunShutdown(context.Background(), db))
+	return errors.Join(e, a.CheckShutdown(), registry.Processes.CheckShutdown(), checkRunShutdown(context.Background(), db))
 }
 
 func shutdownEngine(ctx context.Context, orch *orchestrator.Orchestrator, a *authority.Authority, n *netplane.Netplane, processes *providers.ManagedProcesses, db *store.Store) error {

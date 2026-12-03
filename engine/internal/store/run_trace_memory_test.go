@@ -9,7 +9,7 @@ import (
 
 func TestRunTraceReadsMemorySubjects(t *testing.T) {
 	ctx := context.Background()
-	db := openClosureTestStore(t)
+	db := openMemoryTestStore(t)
 	const (
 		workspace = "workspace_trace_memory"
 		runID     = "run_trace_memory"

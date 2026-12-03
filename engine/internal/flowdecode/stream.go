@@ -127,7 +127,7 @@ func (s *FlowStreamService) Open(ctx context.Context, workspace string, p authz.
 	}
 	_, pin, err := s.evidence.PutStagePinned(life, workspace, []evidence.StageWrite{{Kind: "network_decode_stream_init", Body: initBytes}}, func(items []contracts.EvidenceItem) ([]store.Doc, []store.EventData, error) {
 		e.data.InitEvidenceID = items[0].EvidenceID
-		return []store.Doc{{Kind: "network_decode_stream", ID: e.data.SessionID, Workspace: workspace, Value: e.data, CreateOnly: true}, {Kind: "closure", ID: e.data.ResourceID, Workspace: workspace, Value: s.closure(e.data, "pending"), CreateOnly: true}}, []store.EventData{{Workspace: workspace, Kind: "network.decoder_stream_opened", Subject: e.data.SessionID}}, nil
+		return []store.Doc{{Kind: "network_decode_stream", ID: e.data.SessionID, Workspace: workspace, Value: e.data, CreateOnly: true}}, []store.EventData{{Workspace: workspace, Kind: "network.decoder_stream_opened", Subject: e.data.SessionID}}, nil
 	})
 	if err != nil {
 		e.data.InitEvidenceID = ""
@@ -181,13 +181,6 @@ func (s *FlowStreamService) Open(ctx context.Context, workspace string, p authz.
 	return result, nil
 }
 
-func (s *FlowStreamService) closure(d streamStored, status string) contracts.ResourceClosure {
-	c := contracts.ResourceClosure{ResourceID: d.ResourceID, Kind: "network_decode_stream", OwnerScope: "manual", OwnerID: d.PrincipalID, DeviceID: d.Flow.DeviceID, Status: status, Metadata: map[string]any{"sessionId": d.SessionID, "flowId": d.FlowID, "pluginId": d.PluginID, "pluginVersion": d.PluginVersion, "decoderId": d.DecoderID}}
-	if status == "unresolved" {
-		c.Reason = "decoder process group retirement unconfirmed"
-	}
-	return c
-}
 func (s *FlowStreamService) save(ctx context.Context, d streamStored) error {
 	return s.db.Put(ctx, "network_decode_stream", d.SessionID, d.WorkspaceID, d)
 }

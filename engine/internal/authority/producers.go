@@ -45,28 +45,6 @@ func (a *Authority) closeLiveCalls(ctx context.Context, device string) error {
 	return nil
 }
 
-// The same live-call owner spans local materialization, remote preparation,
-// checkpoint and dispatch. It is never detached into a recovery worker.
-func (a *Authority) closeLifecycleCalls(ctx context.Context, device string) error {
-	a.mu.Lock()
-	calls := []*liveCall{}
-	for _, call := range a.live[device] {
-		if call.Lifecycle {
-			call.Cancel()
-			calls = append(calls, call)
-		}
-	}
-	a.mu.Unlock()
-	for _, call := range calls {
-		select {
-		case <-call.Done:
-		case <-ctx.Done():
-			return errors.New("NATIVE_LIFECYCLE_CALL_STILL_ACTIVE")
-		}
-	}
-	return nil
-}
-
 // Called under the device lane immediately after a persisted Stop. Waiting
 // remains outside that lane; no callback can acquire a fresh dispatch budget.
 func (a *Authority) cancelLifecycleCalls(device string) {

@@ -748,14 +748,10 @@ func (s *Store) protectHarmonySourceRetirement(ctx context.Context, workspace st
 		}
 		carriersClosed := true
 		for _, carrier := range q.ControlCarriers {
-			var closure contracts.ResourceClosure
-			if _, err := s.DB.GetInWorkspace(ctx, "closure", carrier.ResourceID, workspace, &closure); err != nil {
-				return err
-			}
 			if carrier.ResourceID != carrier.CarrierID+":control" {
 				return errors.New("HARMONY_SOURCE_RETENTION_OWNER_CHANGED")
 			}
-			carriersClosed = carriersClosed && carrier.State == "closed" && closure.Status == "closed"
+			carriersClosed = carriersClosed && carrier.State == "closed"
 		}
 		phasesClosed := q.Proof != nil && q.Fence != nil && q.Fence.Operation.State == "completed" && q.Proof.FenceSha256 == q.Fence.FenceSha256 &&
 			!record.Pending && record.Result.State == "closed" && record.Result.TunClosed && record.Result.ProducersRetired && record.Result.SystemConsent != nil &&

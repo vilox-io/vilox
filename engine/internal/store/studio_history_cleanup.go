@@ -25,7 +25,7 @@ FROM json_each(?2) t WHERE EXISTS (
 
 // Scan live runtime rows once per bounded page/batch, never once for every
 // rejected document. Both callers use one SQLite snapshot/transaction.
-func studioHistoryBlockers(ctx context.Context, reader reader, workspace string, documents []contracts.StudioHistoryDeletion, closures []closureRecord, holds []runtimeHold) (map[string]string, error) {
+func studioHistoryBlockers(ctx context.Context, reader reader, workspace string, documents []contracts.StudioHistoryDeletion, holds []runtimeHold) (map[string]string, error) {
 	type target struct {
 		Kind string `json:"kind"`
 		ID   string `json:"id"`
@@ -57,15 +57,6 @@ func studioHistoryBlockers(ctx context.Context, reader reader, workspace string,
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	for _, closure := range closures {
-		body := decodeClosureBody(closure.body)
-		for _, target := range targets {
-			if closure.ID != target.ID && body.OwnerID != target.ID && !(target.Kind == "run" && body.RunID == target.ID) {
-				continue
-			}
-			blocked[target.Kind+":"+target.ID] = "STUDIO_HISTORY_RESOURCE_ACTIVE"
-		}
-	}
 	for _, hold := range holds {
 		for _, target := range targets {
 			if hold.ID != target.ID && hold.Value.OwnerID != target.ID && !(target.Kind == "run" && hold.RunID == target.ID) {
@@ -80,7 +71,7 @@ func studioHistoryBlockers(ctx context.Context, reader reader, workspace string,
 // Eligibility in a read page is advisory. Delete rechecks the same graph in its
 // write transaction, under the execution owners' registry gates.
 func (s *Store) StudioHistoryBlockers(ctx context.Context, workspace string, documents []contracts.StudioHistoryDeletion) (map[string]string, error) {
-	return studioHistoryBlockers(ctx, s.reader(ctx), workspace, documents, s.activeClosures(workspace), s.activeRuntimeHolds(workspace))
+	return studioHistoryBlockers(ctx, s.reader(ctx), workspace, documents, s.activeRuntimeHolds(workspace))
 }
 
 func (s *Store) DeleteInvalidStudioHistory(ctx context.Context, workspace string, documents []contracts.StudioHistoryDeletion) (result error) {
@@ -128,7 +119,7 @@ func (s *Store) DeleteInvalidStudioHistory(ctx context.Context, workspace string
 		docs = append(docs, Doc{Kind: kind, ID: document.DocumentID, Workspace: workspace, Expected: &document.Revision, Delete: true})
 	}
 	memory := txn.all()
-	blocked, err := studioHistoryBlockers(ctx, tx, workspace, documents, activeClosureRecords(memory, workspace), activeRuntimeHoldsFromRecords(memory, workspace))
+	blocked, err := studioHistoryBlockers(ctx, tx, workspace, documents, activeRuntimeHoldsFromRecords(memory, workspace))
 	if err != nil {
 		return err
 	}

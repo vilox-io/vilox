@@ -7,21 +7,6 @@ import (
 	"errors"
 )
 
-// OwnsResource checks the route's actual closure owner, including child
-// attempt/carrier routes whose resource does not belong to the parent session.
-func OwnsResource(route Route, resource contracts.ResourceClosure) bool {
-	if route.CarrierID != "" {
-		if route.AttemptID != "" {
-			return resource.OwnerScope == "attempt"
-		}
-		return route.RunID == "" && resource.OwnerScope == "network_session"
-	}
-	if route.EndpointID != "" {
-		return route.RunID != "" && route.AttemptID != "" && resource.OwnerScope == "attempt"
-	}
-	return route.RunID == "" && route.AttemptID == "" && resource.OwnerScope == "manual"
-}
-
 // Return read guards for the actual control owner. A transport-only projection
 // supplies routeAddress; it is never written back over the manual session.
 func (m *Manager) ownerDocuments(ctx context.Context, route Route) ([]store.Doc, contracts.NetworkSession, error) {

@@ -39,7 +39,7 @@ Platform prerequisites are explicit:
 - Harmony uses the frozen App `webviewPort`, BundleManager's exact App UID,
   native foreground, main PID/start identity, and the unique kernel TCP socket
   inode/UID. `/proc/PID/fd` access is not required. Each HDC forward retains its
-  exact ownership and closure record.
+  exact ownership in its own in-memory state.
 - iOS Simulator uses only the selected CoreSimulator's `RWI_LISTEN_SOCKET` and
   installed App executable/PID/start identity. Physical iOS uses an existing
   CoreDevice tunnel, verifies the selected UDID in the RSD handshake, and opens
@@ -83,8 +83,9 @@ Pins and contexts are scoped to the actual attempt, independent of the first
 attempt that established the run's forward. A new explicit bind may retire a
 restarted App's old browser and establish its current owner; existing bindings
 never reconnect or follow it. `Close` drains this Engine's registered owners on
-orderly shutdown without closing its DB. Failure retains a critical unresolved
-closure. Process exit is never used as proof that a remote forward disappeared.
+orderly shutdown without closing its DB. A resource is open only while its
+owning module retains it in memory; process exit ends it, with no recovery or
+reconciliation.
 
 The headless Chromium test uses an isolated temporary profile and a local HTML
 fixture. It proves the CDP/DOM core, including stale-node and navigation checks.

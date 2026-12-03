@@ -9037,15 +9037,6 @@
         },
         "inFlight": {
           "type": "integer"
-        },
-        "pendingResources": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/EngineResource"
-          }
-        },
-        "pendingResourcesTruncated": {
-          "type": "boolean"
         }
       },
       "required": [
