@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { call, StudioError } from "../bridge";
 import type { AppInspection, AppInventory, AppOperation, Device, MethodParams } from "../generated/protocol";
-import { Modal } from "../components/ui";
+import { Badge, Banner, Button, Dialog, Field } from "../ui";
 
 type Action = AppOperation["action"];
 type Invoke = typeof call;
@@ -17,7 +17,7 @@ function operation(value: AppOperation, deviceId: string, action: Action) {
   if (!value || value.deviceId !== deviceId || value.workspaceId !== "" || value.action !== action ||
       !text(value.operationId) ||
       !["preparing", "dispatching", "settled_ok", "settled_error", "rejected_before_effect", "failed"].includes(value.state))
-    throw new Error("App 操作回执与所选设备或原请求不一致。");
+    throw new Error("App 操作结果与所选设备或原请求不一致。");
   return value;
 }
 const message = (error: unknown) => error instanceof StudioError ? `${error.code}: ${error.message}`
@@ -146,48 +146,94 @@ export function AppManagement({ device: selected, online }: { device: Device; on
     finally { setPicking(false); }
   }
   const labels: Partial<Record<AppOperation["state"], string>> = { preparing: "准备中", dispatching: "已派发", settled_ok: "已完成", settled_error: "已结束，操作失败", rejected_before_effect: "未派发", failed: "操作失败" };
-  return <section className="panel" aria-label="App 管理">
-    <h2>App 管理</h2><p>当前设备：{selected.alias || selected.model || deviceId} · {selected.platform} · {selected.kind === "simulator" ? "模拟器" : selected.kind === "physical" ? "真机" : "类型待确认"}</p>
-    <button disabled={!online || view.busy} onClick={() => void controller.list()}>读取已安装 App</button>
-    {owns && view.inventory && <details open><summary>已安装 {view.inventory.apps.length} 个 · {view.inventory.complete ? "完整清单" : "平台可见范围"} · {view.inventory.scope}</summary>
-      <select aria-label="选择已安装 App" value={appId} onChange={event => selectApp(event.target.value)} disabled={blocked}>
-        <option value="">选择 App</option>{view.inventory.apps.map(app => <option value={app.appId} key={app.appId}>{app.name || app.appId}{app.version ? " · " + app.version : ""}</option>)}
-      </select><p className="muted">{view.inventory.source} · {view.inventory.observedAt}</p>
-    </details>}
-    <form onSubmit={event => { event.preventDefault(); void perform(() => controller.execute("install", { file })); }}>
-      <label>安装包本地绝对路径<input aria-label="安装包本地绝对路径" value={file} disabled={effectBlocked} onChange={event => setFile(event.target.value)} placeholder="/Users/…/app.apk / app.ipa / app.hap" /></label>
-      {native ? <button type="button" disabled={effectBlocked} onClick={() => void pick()}>{picking ? "正在选择…" : "选择安装包"}</button>
-        : <p className="muted">填写 Vilox Engine 所在 Mac 的文件路径；网页不会上传浏览器文件或使用 fakepath。</p>}
-      <button type="submit" disabled={effectBlocked || !file}>安装 App</button>
-    </form>
-    <label>App ID<input value={appId} disabled={blocked} onChange={event => selectApp(event.target.value)} placeholder="dev.example.app" /></label>
-    {selected?.platform === "harmony" && <div>
-      <button disabled={blocked || currentInspection?.busy || !appId} onClick={() => void inspectApp()}>{currentInspection?.busy ? "正在读取 App 入口…" : "读取 App 入口"}</button>
-      {currentInspection?.value && <>
-        <p>{currentInspection.value.app.name || currentInspection.value.app.appId}{currentInspection.value.app.version ? " · " + currentInspection.value.app.version : ""}</p>
-        {currentInspection.value.launchTargets?.length ? <label>启动入口<select aria-label="选择 App 启动入口" value={target} disabled={blocked} onChange={event => setTarget(event.target.value)}>
-          <option value="">选择已声明的入口</option>
-          {currentInspection.value.launchTargets.map((entry, index) => <option key={index} value={String(index)}>{entry.module} / {entry.ability}</option>)}
-        </select></label> : <p role="status">系统未声明可直接选择的主界面入口；无法从这里启动。</p>}
-        <p className="muted">{currentInspection.value.source} · {currentInspection.value.observedAt}</p>
-      </>}
-      {!currentInspection?.value && !currentInspection?.busy && <p className="muted">读取系统为所选 App 声明的主界面入口，再选择 Module / Ability。</p>}
-    </div>}
-    <div className="actions">
-      <button disabled={effectBlocked || !appId || selected?.platform === "harmony" && !launchTarget} onClick={() => void perform(() => controller.execute("launch", { appId, ...(selected?.platform === "harmony" ? launchTarget : {}) }))}>启动 App</button>
-      <button disabled={effectBlocked || !appId} onClick={() => void perform(() => controller.execute("terminate", { appId }))}>关闭 App</button>
-      <button disabled={effectBlocked || !appId} onClick={() => setConfirm({ deviceId, appId })}>卸载 App…</button>
+  const inventory = owns ? view.inventory : undefined;
+  return <section className="devices-app-panel" aria-label="App 管理">
+    <div className="devices-section-head">
+      <div>
+        <h3>已安装 App</h3>
+        <p>{inventory
+          ? `${inventory.apps.length} 个 · ${inventory.complete ? "完整清单" : "平台可见范围"}`
+          : "从设备读取已安装的 App。"}</p>
+      </div>
+      <Button size="sm" disabled={!online || view.busy} onClick={() => void controller.list()}>
+        {view.busy ? "正在读取" : "刷新"}
+      </Button>
     </div>
-    {owns && view.operation && <div role="status"><p>{labels[view.operation.state] ?? view.operation.state} · {view.operation.action} · {view.operation.operationId}</p>
-      {view.operation.errorCode && <p>{view.operation.errorCode === "HARMONY_INSTALL_INSUFFICIENT_DISK_SPACE" ? "鸿蒙设备存储空间不足。请释放设备空间后重新安装。" : view.operation.errorCode}</p>}
+    {inventory && <div className="devices-app-list-wrap">
+      {inventory.apps.length
+        ? <ul className="devices-app-list">
+            {inventory.apps.map(app => <li key={app.appId}>
+              <button type="button" className={"devices-app-row" + (appId === app.appId ? " is-selected" : "")}
+                disabled={blocked} onClick={() => selectApp(app.appId)}>
+                <span>{app.name || app.appId}</span>
+                <small>{app.version || app.appId}</small>
+              </button>
+            </li>)}
+          </ul>
+        : <p className="devices-note">设备上没有可列出的 App。</p>}
     </div>}
-    {(view.error || formError) && <p role="alert">{formError || view.error}</p>}
-    {confirm && <Modal title="确认卸载 App" close={() => setConfirm(undefined)}><p>将从 {selected.model || confirm.deviceId} 卸载 <strong>{confirm.appId}</strong> 并删除这个 App 的本地数据。</p>
-      <button disabled={effectBlocked || confirm.deviceId !== deviceId} onClick={() => {
-        const confirmed = confirm; setConfirm(undefined);
-        if (context.current.deviceId !== confirmed.deviceId) { setFormError("所选设备已变化，没有卸载 App。"); return; }
-        void perform(() => controller.execute("uninstall", { appId: confirmed.appId }, true));
-      }}>确认卸载并删除其本地数据</button>
-    </Modal>}
+    {inventory && <p className="devices-note">{inventory.source} · {inventory.observedAt} · {inventory.scope}</p>}
+
+    <div className="devices-app-section">
+      <div className="devices-app-section-head">
+        <h4>安装 App</h4>
+        {native && <Button size="sm" disabled={effectBlocked} onClick={() => void pick()}>{picking ? "正在选择…" : "选择安装包"}</Button>}
+      </div>
+      <div className="devices-install-row">
+        <input className="devices-control" aria-label="安装包本地绝对路径" value={file} disabled={effectBlocked}
+          onChange={event => setFile(event.target.value)} placeholder="/Users/me/app.apk、app.ipa 或 app.hap" />
+        <Button size="sm" variant="secondary" disabled={effectBlocked || !file}
+          onClick={() => void perform(() => controller.execute("install", { file }))}>安装</Button>
+      </div>
+      {!native && <p className="devices-note">填写 Vilox Engine 所在 Mac 的文件路径；网页不会上传浏览器文件。</p>}
+    </div>
+
+    <div className="devices-app-section">
+      <Field label="App ID">
+        <input className="devices-control" value={appId} disabled={blocked}
+          onChange={event => selectApp(event.target.value)} placeholder="dev.example.app" />
+      </Field>
+      <div className="devices-app-actions">
+        <Button size="sm" disabled={effectBlocked || !appId || selected?.platform === "harmony" && !launchTarget}
+          onClick={() => void perform(() => controller.execute("launch", { appId, ...(selected?.platform === "harmony" ? launchTarget : {}) }))}>启动</Button>
+        <Button size="sm" disabled={effectBlocked || !appId}
+          onClick={() => void perform(() => controller.execute("terminate", { appId }))}>关闭</Button>
+        <Button size="sm" variant="danger" disabled={effectBlocked || !appId}
+          onClick={() => setConfirm({ deviceId, appId })}>卸载…</Button>
+        {selected?.platform === "harmony" && <Button size="sm" disabled={blocked || currentInspection?.busy || !appId}
+          onClick={() => void inspectApp()}>{currentInspection?.busy ? "正在读取" : "读取启动入口"}</Button>}
+      </div>
+      {selected?.platform === "harmony" && currentInspection?.value && <>
+        {currentInspection.value.launchTargets?.length ? <Field label="启动入口">
+          <select className="devices-control" value={target} disabled={blocked} onChange={event => setTarget(event.target.value)}>
+            <option value="">选择已声明的入口</option>
+            {currentInspection.value.launchTargets.map((entry, index) =>
+              <option key={index} value={String(index)}>{entry.module} / {entry.ability}</option>)}
+          </select>
+        </Field> : <p className="devices-note">系统未声明可直接选择的主界面入口，无法从这里启动。</p>}
+      </>}
+    </div>
+
+    {owns && view.operation && <div className="devices-app-operation" role="status">
+      <Badge tone={view.operation.state === "settled_ok" ? "ok" : view.operation.state === "failed" || view.operation.state === "settled_error" ? "err" : "info"}>
+        {labels[view.operation.state] ?? view.operation.state}
+      </Badge>
+      <code>{view.operation.operationId}</code>
+      {view.operation.errorCode && <span>{view.operation.errorCode === "HARMONY_INSTALL_INSUFFICIENT_DISK_SPACE"
+        ? "鸿蒙设备存储空间不足。" : view.operation.errorCode}</span>}
+    </div>}
+    {(view.error || formError) && <Banner tone="err">{formError || view.error}</Banner>}
+    <Dialog open={!!confirm} onClose={() => setConfirm(undefined)} title="卸载 App"
+      footer={<>
+        <Button size="sm" onClick={() => setConfirm(undefined)}>取消</Button>
+        <Button size="sm" variant="danger" disabled={effectBlocked || !confirm || confirm.deviceId !== deviceId}
+          onClick={() => {
+            const confirmed = confirm; setConfirm(undefined);
+            if (!confirmed || context.current.deviceId !== confirmed.deviceId) { setFormError("所选设备已变化，没有卸载 App。"); return; }
+            void perform(() => controller.execute("uninstall", { appId: confirmed.appId }, true));
+          }}>卸载并删除数据</Button>
+      </>}>
+      <p>将从 {selected.model || deviceId} 卸载 <strong>{confirm?.appId}</strong>，并删除这个 App 的本地数据。</p>
+    </Dialog>
   </section>;
 }

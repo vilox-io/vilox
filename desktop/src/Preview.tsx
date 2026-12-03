@@ -1,5 +1,8 @@
 import { useEffect, useRef, useState } from "react";
+import { Monitor, Square } from "lucide-react";
 import { call } from "./bridge";
+import { Button, EmptyState, StatusDot } from "./ui";
+import "./styles/inspector.css";
 interface Packet {
   sessionId?: string;
   codec?: string;
@@ -43,15 +46,18 @@ export function Preview({
   deviceId,
   mode,
   close,
+  deviceLabel,
 }: {
   workspace: string;
   deviceId: string;
   mode: "h264" | "screenshots";
   close: () => void;
+  deviceLabel?: string;
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const [image, setImage] = useState("");
   const [status, setStatus] = useState("正在连接预览…");
+  const [resolution, setResolution] = useState("");
   useEffect(() => {
     let socket: WebSocket | undefined;
     let decoder: VideoDecoder | undefined;
@@ -96,6 +102,8 @@ export function Preview({
                   canvas.current.width = packet.width ?? 0;
                   canvas.current.height = packet.height ?? 0;
                 }
+                if (packet.width && packet.height)
+                  setResolution(`${packet.width} × ${packet.height}`);
                 return;
               }
               if (packet.codec !== "h264" || !packet.data) return;
@@ -144,7 +152,7 @@ export function Preview({
                     }
                   },
                   error: () =>
-                    setStatus("预览解码失败；输入和回执状态没有改变"),
+                    setStatus("预览解码失败；输入和控制状态没有改变"),
                 });
                 decoder.configure(cfg);
                 configured = true;
@@ -202,30 +210,58 @@ export function Preview({
         );
     };
   }, [workspace, deviceId, mode]);
+  const tone = /失败|不可用|断开|不支持|超出/.test(status)
+    ? "err"
+    : /正在/.test(status)
+      ? "info"
+      : "ok";
   return (
     <div className="live-preview">
       {mode === "screenshots" ? (
         image ? (
-          <img src={image} alt={"设备预览，" + status} />
+          <img
+            className="preview-media"
+            src={image}
+            alt={"设备预览，" + status}
+            onLoad={(event) =>
+              setResolution(
+                `${event.currentTarget.naturalWidth} × ${event.currentTarget.naturalHeight}`,
+              )
+            }
+          />
         ) : (
-          <div className="canvas-empty">正在取一张新画面</div>
+          <EmptyState
+            icon={<Monitor size={32} strokeWidth={1.75} />}
+            title="正在取一张新画面"
+          />
         )
       ) : (
         <canvas
+          className="preview-media"
           ref={canvas}
-          aria-label="H.264 实时设备预览，不能作为操作回执"
+          aria-label="H.264 实时设备预览，不能作为操作结果"
         />
       )}
       <div className="live-preview-caption">
-        <span role="status">{status}</span>
-        <button
+        <StatusDot tone={tone} label={status} title={status} />
+        {(deviceLabel || resolution) && (
+          <span className="live-preview-meta">
+            {[deviceLabel, resolution].filter(Boolean).join(" · ")}
+          </span>
+        )}
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          className="preview-stop"
+          icon={<Square size={16} strokeWidth={1.75} />}
           onClick={(e) => {
             e.stopPropagation();
             close();
           }}
         >
-          停止预览
-        </button>
+          停止
+        </Button>
       </div>
     </div>
   );

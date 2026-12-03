@@ -1,46 +1,68 @@
 import type { MethodParams } from "../generated/protocol";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  ArrowLeft,
+  Camera,
+  ChevronDown,
+  ChevronRight,
+  FileText,
+  MoreHorizontal,
+  Plus,
+  RotateCcw,
+} from "lucide-react";
 import { call } from "../bridge";
-import type { Perform, Draft } from "../types";
+import type { Perform } from "../types";
 import type {
   Device,
-  Workspace,
   Run,
   RunDeviceFailure,
-  Hold,
-  Observation,
-  UINode,
   Attempt,
-  CaseVersion,
-  Flow,
   EvidenceItem,
   NativeInput,
   AttemptAttachment,
   AuthorFailure,
   CheckResult,
-  ModelReview,
   CaseDraftBase,
-  Verdict,
 } from "../generated/protocol";
+import { date, json } from "../components/ui";
 import {
   Badge,
-  Empty,
-  Modal,
-  DeviceChoices,
-  date,
-  json,
-  names,
-} from "../components/ui";
+  Button,
+  Drawer,
+  EmptyState,
+  Menu,
+  PageHeader,
+  SegmentedControl,
+  StatStrip,
+  StatusDot,
+  Table,
+  Tabs,
+  toast,
+  type TableColumn,
+} from "../ui";
 import { cacheEvidence, cachedEvidence, EvidenceCacheWriteError, type EvidenceValue, type Report } from "../cache";
 import { downloadReport, type ReportDownloadProgress } from "../report-download";
 import { RunTrace } from "./RunTrace";
-import { coverageTargetLabel, RunCoverageMatrix, RunQueueSummary, runWaitingForDevices } from "./LiveRun";
+import {
+  coverageTargetLabel,
+  RunQueueSummary,
+  runCounts,
+  runDurationLabel,
+  runKindLabel,
+  runState,
+  runStateLabel,
+  runStateTone,
+} from "./LiveRun";
 import { GoalTrace } from "./GoalTrace";
 import { RunComparison, reportNativeInputs } from "./RunComparison";
 import { ReportDeviceSnapshots } from "./ReportDeviceSnapshots";
 import { ReportAppReceipts } from "./ReportAppReceipts";
+import { CoverageAssets } from "./CoverageAssets";
+import { RunLauncher } from "./RunLauncher";
 import { deviceLabel } from "../device-state";
 import type { ReportArchiveSource } from "../report-archive";
+import { useStudio } from "../StudioContext";
+import "../styles/runs.css";
 
 export async function reviewRecordedCheck(workspace: string, attemptId: string, check: CheckResult, invoke: typeof call = call): Promise<string> {
   if (check.status === "not_run" || check.status === "skip" || check.assertion?.state !== "available")
@@ -61,8 +83,69 @@ const authorStages: Record<AuthorFailure["stage"], string> = {
   operation: "作者操作 operation",
 };
 
-function VerdictBadge({ verdict, state }: { verdict?: Verdict; state: string }) {
-  return <Badge state={verdict?.headline ?? state} />;
+type RunListState = {
+  value: "pass" | "failed" | "skipped" | "running" | "cancelled" | "queued";
+  label: "通过" | "失败" | "跳过" | "运行中" | "已取消" | "排队中";
+  tone: "ok" | "err" | "muted" | "info";
+};
+
+function runListState(run: Run): RunListState {
+  if (!run.sealedAt) {
+    const started = run.assignments.some(cell =>
+      cell.state === "started" || cell.state === "finished" || cell.attemptIds.length > 0);
+    return started
+      ? { value: "running", label: "运行中", tone: "info" }
+      : { value: "queued", label: "排队中", tone: "muted" };
+  }
+  if (run.lifecycle === "cancelled") return { value: "cancelled", label: "已取消", tone: "muted" };
+  if (run.lifecycle === "passed") return { value: "pass", label: "通过", tone: "ok" };
+  if (run.lifecycle === "failed") return { value: "failed", label: "失败", tone: "err" };
+  const verdict = (run.verdict?.headline ?? "").toLowerCase();
+  if (["skip", "skipped", "not_run", "not-run"].includes(verdict))
+    return { value: "skipped", label: "跳过", tone: "muted" };
+  if (["pass", "passed", "settled_ok"].includes(verdict))
+    return { value: "pass", label: "通过", tone: "ok" };
+  if (["fail", "failed", "flaky", "author_error"].includes(verdict))
+    return { value: "failed", label: "失败", tone: "err" };
+  if (verdict === "cancelled") return { value: "cancelled", label: "已取消", tone: "muted" };
+  return { value: "skipped", label: "跳过", tone: "muted" };
+}
+
+function runKindShort(kind: Run["kind"]) {
+  return kind === "regression" ? "回归"
+    : kind === "exploration" ? "探索"
+      : kind === "draft" ? "草稿"
+        : "复跑";
+}
+
+function formatWhen(value?: string) {
+  if (!value) return "—";
+  const parsed = new Date(value);
+  if (Number.isNaN(parsed.getTime())) return "—";
+  return parsed.toLocaleString("zh-CN", {
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  });
+}
+
+function relativeWhen(value: string, now = Date.now()) {
+  const parsed = new Date(value).getTime();
+  if (Number.isNaN(parsed)) return "—";
+  const seconds = Math.max(0, Math.floor((now - parsed) / 1000));
+  if (seconds < 60) return "刚刚";
+  if (seconds < 3600) return `${Math.floor(seconds / 60)} 分钟前`;
+  if (seconds < 86400) return `${Math.floor(seconds / 3600)} 小时前`;
+  if (seconds < 604800) return `${Math.floor(seconds / 86400)} 天前`;
+  return formatWhen(value);
+}
+
+function caseSummary(titles: string[] | undefined) {
+  if (!titles?.length) return "—";
+  if (titles.length <= 2) return titles.join("、");
+  return `${titles[0]} 等 ${titles.length} 个用例`;
 }
 
 function validRegion(bounds?: readonly number[]): bounds is readonly number[] {
@@ -96,13 +179,12 @@ function ScreenshotEvidence({ base64, attachment }: { base64: string; attachment
   const canCrop = !!(region && size && region[2] <= size.width && region[3] <= size.height && !imageError);
   return <figure className="report-screenshot">
     {bounds && <figcaption>
-      {region ? `附件区域（原截图像素）：${regionDescription(region)}。` : "附件区域元数据无效。"}
-      {canCrop ? "下方显示该区域预览；证据引用和 SHA-256 仍属于原截图。" : "当前显示原截图，不是单独裁剪图。"}
+      {region ? `附件区域 · ${regionDescription(region)}` : "附件区域不可用"}
     </figcaption>}
     {canCrop && size && region && <ScreenshotRegion source={source} bounds={region} width={size.width} height={size.height} name={attachment?.name ?? "附件"} />}
     {region && size && !canCrop && !imageError && <p className="warning-text">附件范围超出原截图，未生成裁剪预览。</p>}
     {imageError && <p className="warning-text">原截图无法显示，附件区域预览不可用。</p>}
-    <img hidden={canCrop} src={source} alt="封存的原截图（不是单独裁剪图）"
+    <img hidden={canCrop} src={source} alt="运行截图"
       onLoad={(event) => setSize({ width: event.currentTarget.naturalWidth, height: event.currentTarget.naturalHeight })}
       onError={() => setImageError(true)} />
     {canCrop && <details><summary>查看原截图</summary><img src={source} alt="附件所引用的完整原截图" /></details>}
@@ -132,7 +214,7 @@ function attemptInputSummary(inputs: NativeInput[]) {
   return { state, label: [...counts].map(([settlement, count]) => `${nativeInputStates[settlement].label} ${count}`).join(" · ") };
 }
 const nativeDiagnosticStages: Record<NonNullable<NativeInput["diagnostic"]>["stage"], string> = {
-  dispatch: "请求派发", reply: "回执校验", state: "执行归属", persist: "记录持久化",
+  dispatch: "请求派发", reply: "记录校验", state: "执行关联", persist: "记录持久化",
 };
 const deviceFailureStages: Record<RunDeviceFailure["stage"], string> = {
   admission: "设备接入", control: "设备连接", network: "网络准备", install: "App 安装", target: "运行目标",
@@ -159,10 +241,10 @@ function ReportNativeTimeline({ report, inputs }: { report: Report; inputs: Nati
               <strong>{input.operation}</strong>
               <p>{deviceName(input.deviceId)} · {attemptId ? attemptName(attemptId) : "运行层"}{origin?.purpose ? ` · ${origin.purpose}` : ""}</p>
               <p>{inputResult(input)} · <span className="mono">{input.inputId}</span></p>
-              <p className="muted">{input.execution ? `原生调用：${input.execution.status} · ${input.execution.code ?? ""}` : input.receipt ? `平台工具：${input.receipt.terminalBasis ?? input.receipt.outcome}` : `执行回执：未返回${input.errorCode ? ` · ${input.errorCode}` : ""}`}</p>
+              <p className="muted">{input.execution ? `原生调用：${input.execution.status} · ${input.execution.code ?? ""}` : input.receipt ? `平台工具：${input.receipt.terminalBasis ?? input.receipt.outcome}` : `执行记录：未返回${input.errorCode ? ` · ${input.errorCode}` : ""}`}</p>
               {input.diagnostic && <p className="warning-text">失败阶段：{nativeDiagnosticStages[input.diagnostic.stage]}，原始原因见详情。</p>}
               <details>
-                <summary>回执与归属详情</summary>
+                <summary>记录与关联详情</summary>
                 <pre>{json({
                   inputId: input.inputId,
                   ownerId: input.ownerId,
@@ -208,6 +290,7 @@ function ReportNativeTimeline({ report, inputs }: { report: Report; inputs: Nati
     </details>
   );
 }
+
 export function RunTable({
   runs,
   devices,
@@ -217,85 +300,149 @@ export function RunTable({
   devices: Device[];
   open: (r: Run) => void;
 }) {
-  const [queueFilter, setQueueFilter] = useState("all");
-  const visibleRuns = runs.filter(run => queueFilter === "all" || (queueFilter === "waiting" ? runWaitingForDevices(run) : queueFilter === "active" ? !run.sealedAt : !!run.sealedAt));
-  const devicesById = new Map(devices.map(device => [device.deviceId, device]));
-  const platformNames: Record<Device["platform"], string> = { android: "Android", ios: "iOS", harmony: "HarmonyOS" };
-  if (!runs.length)
-    return (
-      <Empty
-        title="还没有运行记录"
-        detail="冻结用例后发起回归，或从设备页开始观察与录制。"
-      />
-    );
+  const studio = useStudio();
+  const [launcherOpen, setLauncherOpen] = useState(false);
+  const [statusFilter, setStatusFilter] = useState("all");
+  const [deviceFilter, setDeviceFilter] = useState("all");
+  const [caseTitles, setCaseTitles] = useState<Record<string, string[]>>({});
+  const caseTitlesRef = useRef(caseTitles);
+  caseTitlesRef.current = caseTitles;
+  const detailMode = !!studio.selectedRun && !studio.selectedRun.sealedAt;
+  useEffect(() => {
+    if (!studio.online || !studio.workspace) return;
+    let active = true;
+    for (const run of runs) {
+      if (caseTitlesRef.current[run.runId]) continue;
+      void call("run.details", studio.workspace, { runId: run.runId }).then(details => {
+        if (!active) return;
+        const titles = [...new Map(details.matrix
+          .filter(cell => cell.title?.trim())
+          .map(cell => [cell.testId, cell.title.trim()] as const)).values()];
+        if (titles.length) setCaseTitles(current =>
+          current[run.runId] ? current : { ...current, [run.runId]: titles });
+      }).catch(() => {});
+    }
+    return () => { active = false; };
+  }, [runs, studio.online, studio.workspace]);
+  const deviceChoices = [...new Map(runs.flatMap(run => run.deviceIds.map(id => [id, deviceLabel(devices.find(device => device.deviceId === id), id)]))).entries()];
+  const visibleRuns = runs.filter(run =>
+    (statusFilter === "all" || runListState(run).value === statusFilter) &&
+    (deviceFilter === "all" || run.deviceIds.includes(deviceFilter)));
+  const statusCounts = runs.reduce((counts, run) => {
+    const state = runListState(run).value;
+    if (state === "running" || state === "failed" || state === "pass") counts[state]++;
+    return counts;
+  }, { running: 0, failed: 0, pass: 0 });
+  const statusItems = [
+    { id: "all", label: "全部", count: runs.length },
+    { id: "running", label: "运行中", count: statusCounts.running },
+    { id: "failed", label: "失败", count: statusCounts.failed },
+    { id: "pass", label: "通过", count: statusCounts.pass },
+  ];
+  const newRunReason = !studio.online ? "引擎未连接" : !studio.workspace ? "先选择工作区" : "";
+  const filters = <>
+    <SegmentedControl
+      items={statusItems}
+      value={statusFilter}
+      onChange={setStatusFilter}
+      ariaLabel="筛选运行状态"
+    />
+    <Menu
+      ariaLabel="筛选运行设备"
+      trigger={<><span>设备：{deviceFilter === "all" ? "全部" : deviceChoices.find(([id]) => id === deviceFilter)?.[1] ?? "全部"}</span><ChevronDown size={16} strokeWidth={1.75} /></>}
+      items={[
+        { label: "全部设备", onSelect: () => setDeviceFilter("all") },
+        ...deviceChoices.map(([id, label]) => ({ label, onSelect: () => setDeviceFilter(id) })),
+      ]}
+    />
+  </>;
+  const resetFilters = () => { setStatusFilter("all"); setDeviceFilter("all"); };
+  const columns: Array<TableColumn<Run>> = [
+    {
+      key: "status",
+      label: "状态",
+      width: 110,
+      render: run => {
+        const state = runListState(run);
+        return <StatusDot tone={state.tone} label={state.label} />;
+      },
+    },
+    {
+      key: "name",
+      label: "用例 / 名称",
+      width: "38%",
+      render: run => {
+        const titles = caseTitles[run.runId];
+        return <div className="run-name-cell">
+          <strong
+            data-search={`${run.runId} ${run.kind} ${titles?.join(" ") ?? ""}`}
+            title={titles?.join("、") ?? "正在读取用例"}
+          >{caseSummary(titles)}</strong>
+          <small>{runKindShort(run.kind)} · {run.deviceIds.length ? `${run.deviceIds.length} 台设备` : "未分配设备"}</small>
+        </div>;
+      },
+    },
+    {
+      key: "device",
+      label: "设备",
+      render: run => <span className="run-device-cell">{run.deviceIds.length
+        ? run.deviceIds.map(id => deviceLabel(devices.find(device => device.deviceId === id), id)).join("、")
+        : "未分配"}</span>,
+    },
+    {
+      key: "createdAt",
+      label: "开始时间",
+      width: 124,
+      render: run => <time
+        className="run-time"
+        dateTime={run.createdAt}
+        title={formatWhen(run.createdAt)}
+      >{relativeWhen(run.createdAt)}</time>,
+    },
+    {
+      key: "duration",
+      label: "耗时",
+      width: 140,
+      render: run => {
+        const state = runListState(run).value;
+        const label = state === "queued" ? "—"
+          : state === "running" ? `已运行 ${runDurationLabel(run)}`
+            : runDurationLabel(run);
+        return <span className="run-duration">{label}</span>;
+      },
+    },
+  ];
   return (
-    <div className="run-queue">
-      <label>当前已加载运行<select value={queueFilter} onChange={event => setQueueFilter(event.target.value)}>
-        <option value="all">全部 {runs.length}</option><option value="waiting">等待设备</option><option value="active">尚未封存</option><option value="sealed">已封存</option>
-      </select></label>
-      {!visibleRuns.length && <p>当前筛选没有运行记录。</p>}
-      <div className="table-scroll"><table>
-        <thead>
-          <tr>
-            <th>结果 / 状态</th>
-            <th>运行</th>
-            <th>固定覆盖 / 队列</th>
-            <th>候选设备池</th>
-            <th>创建时间</th>
-            <th />
-          </tr>
-        </thead>
-        <tbody>
-          {visibleRuns.map((r) => {
-            const targets = r.deviceIds.map(deviceId => {
-              const device = devicesById.get(deviceId);
-              const name = device?.alias?.trim() || device?.model?.trim() || deviceId;
-              const platform = device && platformNames[device.platform];
-              return { deviceId, name, platform, label: platform ? `${platform} · ${name}` : name };
-            });
-            const platforms = [...new Set(targets.flatMap(target => target.platform ? [target.platform] : []))];
-            const unreadPlatforms = targets.filter(target => !target.platform).length;
-            return (
-              <tr key={r.runId} data-search={r.runId + " " + r.kind}>
-                <td>
-                  <Badge state={r.sealedAt ? r.verdict?.headline ?? r.lifecycle : r.lifecycle}>{runWaitingForDevices(r) ? "等待设备" : undefined}</Badge>
-                </td>
-                <td>
-                  <strong>
-                    {r.kind === "exploration"
-                      ? "自然语言探索"
-                      : r.kind === "draft"
-                        ? "草稿试验"
-                        : r.kind === "qualification"
-                          ? "无需 AI 服务复跑验证"
-                        : "冻结版本回归"}
-                  </strong>
-                  <small className="mono">{r.runId.slice(-12)}</small>
-                </td>
-                <td><small>{r.coverageTargets.map(coverageTargetLabel).join(" / ")}</small><RunQueueSummary run={r} devices={devices} compact /></td>
-                <td>
-                  {targets.length === 1 ? <>
-                    <strong>{targets[0].label}</strong>
-                    {targets[0].name !== targets[0].deviceId && <small className="mono">{targets[0].deviceId}</small>}
-                  </> : targets.length > 1 ? <details>
-                    <summary>{targets.length} 台{platforms.length > 0 ? ` · ${platforms.join(" / ")}` : ""}{unreadPlatforms > 0 ? ` · ${unreadPlatforms} 台平台未读取` : ""}</summary>
-                    <ul>{targets.map(target => <li key={target.deviceId}>
-                      {target.label}
-                      {target.name !== target.deviceId && <small className="mono">{target.deviceId}</small>}
-                    </li>)}</ul>
-                  </details> : "0 台"}
-                </td>
-                <td>{date(r.createdAt)}</td>
-                <td>
-                  <button className="subtle" onClick={() => open(r)}>
-                    {r.sealedAt ? "打开报告 →" : "查看执行 →"}
-                  </button>
-                </td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table></div>
+    <div className="runs-page">
+      <PageHeader
+        title={detailMode ? "其他运行" : "运行"}
+        description={detailMode ? undefined : "查看运行进度与结果。"}
+        actions={<>
+          <div className="run-list-filters">{filters}</div>
+          <Button
+            variant="primary"
+            icon={<Plus size={16} strokeWidth={1.75} />}
+            disabledReason={newRunReason}
+            onClick={() => setLauncherOpen(true)}
+          >新建运行</Button>
+        </>}
+      />
+      {!runs.length
+        ? <EmptyState
+          icon={<FileText size={32} strokeWidth={1.75} />}
+          title="还没有运行"
+          description="选用例和设备后开始。"
+          action={<Button onClick={() => setLauncherOpen(true)} disabledReason={newRunReason}>新建运行</Button>}
+        />
+        : !visibleRuns.length
+          ? <EmptyState
+            icon={<FileText size={32} strokeWidth={1.75} />}
+            title="没有匹配的运行"
+            description="调整状态或设备筛选。"
+            action={<Button variant="secondary" onClick={resetFilters}>清除筛选</Button>}
+          />
+          : <Table columns={columns} rows={visibleRuns} onRowClick={open} />}
+      <RunLauncher open={launcherOpen} onClose={() => setLauncherOpen(false)} />
     </div>
   );
 }
@@ -333,7 +480,7 @@ export function protectReport(workspace: string, runId: string, changed: (value:
   function validate(value: ReportLease, expected?: string) {
     if (!value || typeof value.leaseId !== "string" || !value.leaseId || value.workspaceId !== workspace || value.runId !== runId ||
         expected !== undefined && value.leaseId !== expected || !Number.isFinite(Date.parse(value.expiresAt)) || Date.parse(value.expiresAt) <= io.now())
-      throw new Error("证据保留保护回执身份或到期时间无效");
+      throw new Error("证据保留保护身份或到期时间无效");
     return value;
   }
   function protectedUntil(value: ReportLease) {
@@ -357,10 +504,10 @@ export function protectReport(workspace: string, runId: string, changed: (value:
   return () => { disposed = true; clearTimers(); if (leaseId) close(leaseId); };
 }
 export function ReportProtectionNotice({ protection }: { protection: ReportProtection }) {
-  return <p className={protection.state === "unprotected" ? "warning-text" : "muted"} role="status" data-report-protection={protection.state}>
-    {protection.state === "pending" ? "正在申请当前报告的证据保留保护…" : protection.state === "protected"
-      ? `当前报告证据保留保护有效，已确认至 ${date(protection.expiresAt)}。`
-      : `当前报告没有证据保留保护：${protection.error ?? "保护不可用"}。证据可能按保留规则清理；封存结果未改变，未自动重试。`}
+  return <p className={protection.state === "unprotected" ? "run-warning-text" : "run-muted"} role="status" data-report-protection={protection.state}>
+    {protection.state === "pending" ? "正在检查证据保留状态…" : protection.state === "protected"
+      ? `证据保留至 ${date(protection.expiresAt)}`
+      : `证据保留不可用${protection.error ? `：${protection.error}` : ""}`}
   </p>;
 }
 export async function openCurrentEvidence({ workspace, evidenceId, online, current, opened, unavailable, cacheUnavailable }: {
@@ -403,14 +550,17 @@ export function GeneratedDraftLink({ attempt, workspace, reportWorkspace, online
   const reference = attempt.generatedDraft;
   if (!reference) return null;
   const valid = reportWorkspace === workspace && !!reference.caseId && Number.isSafeInteger(reference.revision) && reference.revision > 0;
-  return <section className="notice notice-block" aria-label="探索生成草稿">
-    <p>本次探索生成 <code>{reference.caseId}</code> · 原始 r{reference.revision}</p>
-    <p>只记录当时的操作路径；探索完成及后续编辑均不代表业务验证通过。</p>
-    {!online && <p>执行引擎连接尚未就绪，暂时无法核对并打开当前草稿。</p>}
-    {!valid && <p className="warning-text">草稿来源身份与当前工作区不一致，无法打开。</p>}
-    <button disabled={!online || !valid || !openDraft} onClick={() => openDraft?.(reportWorkspace, { caseId: reference.caseId, revision: reference.revision })}>
-      打开本次探索草稿 r{reference.revision}
-    </button>
+  return <section className="run-draft-link" aria-label="探索生成草稿">
+    <div>
+      <strong>探索生成的草稿</strong>
+      <small>{reference.caseId} · r{reference.revision}</small>
+    </div>
+    <Button
+      size="sm"
+      variant="secondary"
+      disabledReason={!online ? "引擎未连接" : !valid ? "草稿来源与当前工作区不一致" : !openDraft ? "当前不可打开" : ""}
+      onClick={() => openDraft?.(reportWorkspace, { caseId: reference.caseId, revision: reference.revision })}
+    >打开草稿</Button>
   </section>;
 }
 
@@ -424,14 +574,641 @@ function ReportEvidenceReferences({ evidenceRefs, label, openEvidence }: {
 }) {
   const ids = Array.from(new Set(evidenceRefs));
   if (!ids.length) return null;
-  const buttons = <div className="actions">{ids.map(id => <button
-    className="subtle" key={id} title={id} onClick={() => void openEvidence(id)}
-  >查看{label} {id.slice(-8)}</button>)}</div>;
-  if (ids.length === 1) return buttons;
-  return <details>
-    <summary>{label} · {ids.length} 份</summary>
-    {buttons}
-  </details>;
+  return <div className="run-evidence-links" aria-label={label}>
+    {ids.map(id => <Button size="sm" variant="ghost" key={id} title={id} onClick={() => void openEvidence(id)}>
+      查看{label} {id.slice(-8)}
+    </Button>)}
+  </div>;
+}
+
+type EvidenceEntry = {
+  id: string;
+  item?: EvidenceItem;
+  attachment?: AttemptAttachment;
+};
+
+type AttemptEvidenceTab = "overview" | "screenshots" | "ui" | "network" | "logs";
+
+function attemptResultState(attempt: Attempt) {
+  return attempt.verdict?.headline ?? attempt.lifecycle;
+}
+
+function attemptSucceeded(attempt: Attempt) {
+  return ["pass", "passed"].includes(attemptResultState(attempt).toLowerCase());
+}
+
+function attemptFailed(attempt: Attempt) {
+  return ["fail", "failed", "cancelled"].includes(attemptResultState(attempt).toLowerCase()) ||
+    attempt.checks.some(check => check.status === "fail") || !!attempt.authorFailures?.length;
+}
+
+function attemptFailureMessage(attempt: Attempt) {
+  return attempt.checks.find(check => check.status === "fail")?.message ??
+    attempt.authorFailures?.find(failure => failure.message)?.message ??
+    "没有形成通过结论，查看证据。";
+}
+
+function attemptDuration(attempt: Attempt) {
+  if (!attempt.startedAt) return "—";
+  const start = Date.parse(attempt.startedAt);
+  const end = attempt.finishedAt ? Date.parse(attempt.finishedAt) : Date.now();
+  if (!Number.isFinite(start) || !Number.isFinite(end)) return "—";
+  const seconds = Math.max(0, Math.round((end - start) / 1000));
+  if (seconds < 60) return `${seconds} 秒`;
+  const minutes = Math.floor(seconds / 60);
+  return `${minutes} 分 ${seconds % 60} 秒`;
+}
+
+function attemptEvidence(report: Report, attempt: Attempt): EvidenceEntry[] {
+  const attachments = new Map((attempt.attachments ?? []).map(attachment => [attachment.evidenceId, attachment]));
+  const ids = new Set([
+    ...(attempt.evidenceRefs ?? []),
+    ...(attempt.attachments ?? []).map(attachment => attachment.evidenceId),
+  ]);
+  return [...ids].map(id => ({
+    id,
+    item: report.evidenceManifest?.find(item => item.evidenceId === id),
+    attachment: attachments.get(id),
+  }));
+}
+
+function evidenceKind(entry: EvidenceEntry) {
+  return (entry.item?.kind ?? entry.attachment?.contentType ?? "").toLowerCase();
+}
+
+function screenshotEvidence(entries: EvidenceEntry[]) {
+  return entries.filter(entry => evidenceKind(entry).includes("screenshot") || evidenceKind(entry).startsWith("image/"));
+}
+
+function uiEvidence(entries: EvidenceEntry[]) {
+  return entries.filter(entry => /(^|\/)(tree|ui|element|node)|\bview\b/.test(evidenceKind(entry)));
+}
+
+function networkEvidence(entries: EvidenceEntry[]) {
+  return entries.filter(entry => /network|http|grpc|flow|request|response/.test(evidenceKind(entry)));
+}
+
+function attemptTitle(report: Report, attempt: Attempt) {
+  return report.matrix?.find(cell => cell.cellId === attempt.cellId)?.title ??
+    report.executionPlan?.cells.find(cell => cell.cellId === attempt.cellId)?.title ??
+    attempt.testId;
+}
+
+function evidenceText(base64: string) {
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(Uint8Array.from(atob(base64), char => char.charCodeAt(0)));
+  } catch {
+    return "此证据不是可显示的文本。";
+  }
+}
+
+function evidenceLabel(kind: string) {
+  const value = kind.toLowerCase();
+  if (value.includes("screenshot") || value.startsWith("image/")) return "截图";
+  if (value.includes("network") || value.includes("http") || value.includes("request") || value.includes("response")) return "网络";
+  if (value.includes("tree") || value.includes("view") || value.includes("ui")) return "界面树";
+  if (value.includes("log") || value.includes("trace")) return "日志";
+  return "证据";
+}
+
+function ReportFailureCard({
+  report,
+  attempt,
+  devices,
+  workspace,
+  online,
+  archive,
+  open,
+}: {
+  report: Report;
+  attempt: Attempt;
+  devices?: Device[];
+  workspace: string;
+  online: boolean;
+  archive?: ReportArchiveSource;
+  open: () => void;
+}) {
+  const entries = attemptEvidence(report, attempt);
+  const screenshot = screenshotEvidence(entries)[0]?.id ??
+    (attempt.attachments ?? []).find(attachment => attachment.contentType === "image/png")?.evidenceId ??
+    "";
+  const [thumbnail, setThumbnail] = useState("");
+  useEffect(() => {
+    setThumbnail("");
+    if (!screenshot) return;
+    let active = true;
+    if (archive) {
+      void archive.evidence(screenshot).then(value => {
+        if (active) setThumbnail("data:image/png;base64," + value.base64);
+      }).catch(() => {});
+      return () => { active = false; };
+    }
+    void openCurrentEvidence({
+      workspace,
+      evidenceId: screenshot,
+      online,
+      current: () => active,
+      opened: value => { if (active) setThumbnail("data:image/png;base64," + value.base64); },
+      unavailable: () => {},
+      cacheUnavailable: () => {},
+    });
+    return () => { active = false; };
+  }, [screenshot, workspace, online, archive]);
+  return <button type="button" className="run-failure-card" onClick={open}>
+    <span className="run-failure-thumb" aria-hidden="true">
+      {thumbnail ? <img src={thumbnail} alt="" /> : <Camera size={16} strokeWidth={1.75} />}
+    </span>
+    <span className="run-failure-copy">
+      <span className="run-failure-heading">
+        <StatusDot tone="err" label="失败" />
+        <strong>{attemptTitle(report, attempt)}</strong>
+        <small>{deviceLabel(devices?.find(device => device.deviceId === attempt.deviceId), attempt.deviceId)}</small>
+      </span>
+      <span className="run-failure-message">{attemptFailureMessage(attempt)}</span>
+    </span>
+    <ChevronRight size={16} strokeWidth={1.75} />
+  </button>;
+}
+
+function ReportDeviceFailureCard({ report, failure }: { report: Report; failure: RunDeviceFailure }) {
+  return <div className="run-failure-card is-static">
+    <span className="run-failure-thumb" aria-hidden="true"><Camera size={16} strokeWidth={1.75} /></span>
+    <span className="run-failure-copy">
+      <span className="run-failure-heading">
+        <StatusDot tone="warn" label="需要准备" />
+        <strong>{deviceLabel(report.devices?.find(device => device.deviceId === failure.deviceId), failure.deviceId)}</strong>
+        <small>{deviceFailureStages[failure.stage]}</small>
+      </span>
+      <span className="run-failure-message">{failure.causes[0] ?? failure.code}</span>
+    </span>
+  </div>;
+}
+
+type ResultCell = {
+  key: string;
+  testId: string;
+  title: string;
+  deviceId: string;
+  caseResult?: NonNullable<Report["matrix"]>[number];
+  attempt?: Attempt;
+};
+
+function reportResultCells(report: Report): ResultCell[] {
+  const deviceIds = [...new Set([
+    ...report.run.deviceIds,
+    ...(report.matrix ?? []).flatMap(row => row.deviceId ? [row.deviceId] : []),
+    ...report.attempts.map(attempt => attempt.deviceId),
+  ])];
+  const tests = new Map<string, string>();
+  for (const row of report.matrix ?? []) tests.set(row.testId, row.title);
+  for (const cell of report.executionPlan?.cells ?? []) {
+    if (!tests.has(cell.testId)) tests.set(cell.testId, cell.title);
+  }
+  for (const attempt of report.attempts) {
+    if (!tests.has(attempt.testId)) tests.set(attempt.testId, attemptTitle(report, attempt));
+  }
+  return [...tests].flatMap(([testId, title]) => deviceIds.map(deviceId => {
+    const caseResult = report.matrix?.find(row => row.testId === testId && row.deviceId === deviceId);
+    const attempt = report.attempts
+      .filter(item => item.testId === testId && item.deviceId === deviceId)
+      .sort((left, right) => left.index - right.index)
+      .at(-1);
+    return { key: `${testId}:${deviceId}`, testId, title, deviceId, caseResult, attempt };
+  }));
+}
+
+function ReportResultMatrix({ report, devices, open }: {
+  report: Report;
+  devices?: Device[];
+  open: (attempt: Attempt) => void;
+}) {
+  const deviceIds = [...new Set([
+    ...report.run.deviceIds,
+    ...(report.matrix ?? []).flatMap(row => row.deviceId ? [row.deviceId] : []),
+    ...report.attempts.map(attempt => attempt.deviceId),
+  ])];
+  const cells = reportResultCells(report);
+  const tests = [...new Set(cells.map(cell => cell.testId))];
+  if (!tests.length) return <p className="run-empty-line">没有结果记录。</p>;
+  return <div className="run-table-scroll">
+    <table className="run-data-table run-result-matrix">
+      <thead>
+        <tr>
+          <th scope="col">用例</th>
+          {deviceIds.map(deviceId => <th scope="col" key={deviceId}>{deviceLabel(devices?.find(device => device.deviceId === deviceId), deviceId)}</th>)}
+        </tr>
+      </thead>
+      <tbody>
+        {tests.map(testId => {
+          const title = cells.find(cell => cell.testId === testId)?.title ?? testId;
+          return <tr key={testId}>
+            <th scope="row"><strong>{title}</strong><small>{testId}</small></th>
+            {deviceIds.map(deviceId => {
+              const cell = cells.find(item => item.testId === testId && item.deviceId === deviceId);
+              if (!cell?.attempt && !cell?.caseResult) return <td key={deviceId}><span className="run-muted">—</span></td>;
+              const state = cell.attempt ? attemptResultState(cell.attempt) : cell.caseResult?.verdict.headline ?? cell.caseResult?.status ?? "not_run";
+              const content = <span className="run-result-state">
+                <StatusDot tone={cell.caseResult?.applicable === false ? "muted" : runStateTone(state)} label={cell.caseResult?.applicable === false ? "跳过" : runStateLabel(state)} />
+                {cell.attempt && <small>第 {cell.attempt.index + 1} 次</small>}
+              </span>;
+              return <td key={deviceId}>{cell.attempt
+                ? <button type="button" className="run-result-cell" onClick={() => open(cell.attempt!)}>{content}</button>
+                : content}</td>;
+            })}
+          </tr>;
+        })}
+      </tbody>
+    </table>
+  </div>;
+}
+
+function ReportResultList({ report, devices, open }: {
+  report: Report;
+  devices?: Device[];
+  open: (attempt: Attempt) => void;
+}) {
+  const rows = reportResultCells(report);
+  const columns: Array<TableColumn<ResultCell>> = [
+    {
+      key: "status",
+      label: "状态",
+      width: 104,
+      render: row => {
+        const state = row.attempt ? attemptResultState(row.attempt) : row.caseResult?.verdict.headline ?? row.caseResult?.status ?? "not_run";
+        return <StatusDot tone={row.caseResult?.applicable === false ? "muted" : runStateTone(state)} label={row.caseResult?.applicable === false ? "跳过" : runStateLabel(state)} />;
+      },
+    },
+    {
+      key: "title",
+      label: "用例",
+      render: row => <div className="run-name-cell"><strong>{row.title}</strong><small>{row.testId}</small></div>,
+    },
+    {
+      key: "device",
+      label: "设备",
+      render: row => deviceLabel(devices?.find(device => device.deviceId === row.deviceId), row.deviceId),
+    },
+    {
+      key: "checks",
+      label: "检查",
+      width: 90,
+      render: row => row.attempt
+        ? `${row.attempt.checks.filter(check => check.status === "pass").length}/${row.attempt.checks.length}`
+        : "—",
+    },
+    {
+      key: "duration",
+      label: "耗时",
+      width: 96,
+      render: row => <span className="run-duration">{row.attempt ? attemptDuration(row.attempt) : "—"}</span>,
+    },
+    {
+      key: "action",
+      label: "",
+      width: 64,
+      render: row => row.attempt ? <ChevronRight size={16} strokeWidth={1.75} /> : null,
+    },
+  ];
+  if (!rows.length) return <p className="run-empty-line">没有结果记录。</p>;
+  return <Table
+    columns={columns}
+    rows={rows}
+    onRowClick={row => { if (row.attempt) open(row.attempt); }}
+  />;
+}
+
+function ReportAttemptDrawer({
+  open,
+  onClose,
+  report,
+  attempt,
+  devices,
+  workspace,
+  online,
+  archive,
+  initialTab,
+  perform,
+  openDraft,
+}: {
+  open: boolean;
+  onClose: () => void;
+  report: Report;
+  attempt?: Attempt;
+  devices?: Device[];
+  workspace: string;
+  online: boolean;
+  archive?: ReportArchiveSource;
+  initialTab: AttemptEvidenceTab;
+  perform: Perform;
+  openDraft?: (workspaceId: string, reference: CaseDraftBase) => void;
+}) {
+  const [tab, setTab] = useState<AttemptEvidenceTab>(initialTab);
+  const [payload, setPayload] = useState<EvidenceValue | null>(null);
+  const [unavailable, setUnavailable] = useState("");
+  const [cacheWarning, setCacheWarning] = useState("");
+  const [review, setReview] = useState("");
+  const request = useRef(0);
+  const autoRead = useRef("");
+  const attemptId = attempt?.attemptId ?? "";
+  useEffect(() => {
+    setTab(initialTab);
+    setPayload(null);
+    setUnavailable("");
+    setCacheWarning("");
+    setReview("");
+    autoRead.current = "";
+    request.current++;
+  }, [attemptId, initialTab]);
+  useEffect(() => () => { request.current++; }, []);
+  const entries = attempt ? attemptEvidence(report, attempt) : [];
+  const screenshots = screenshotEvidence(entries);
+  const trees = uiEvidence(entries);
+  const network = networkEvidence(entries);
+  const nativeInputs = reportNativeInputs(report);
+  const inputOrigins = new Map(report.nativeInputOrigins.map(origin => [origin.inputId, origin]));
+  const selectedInputs = attempt ? nativeInputs.filter(input => {
+    const origin = inputOrigins.get(input.inputId);
+    return origin?.runId === report.run.runId && origin.deviceId === attempt.deviceId &&
+      origin.attemptId === attempt.attemptId && input.attemptId === attempt.attemptId;
+  }) : [];
+  const selectedInputSummary = attemptInputSummary(selectedInputs);
+  useEffect(() => {
+    setPayload(null);
+    setUnavailable("");
+    setCacheWarning("");
+    autoRead.current = "";
+    request.current++;
+  }, [tab]);
+  useEffect(() => {
+    if (!open || tab !== "screenshots" || !screenshots.length) return;
+    const key = attemptId + ":screenshots";
+    if (autoRead.current === key) return;
+    autoRead.current = key;
+    void readEvidence(screenshots[0]);
+  }, [open, tab, attemptId, screenshots.length]);
+  async function readEvidence(entry: EvidenceEntry) {
+    const visit = ++request.current;
+    setPayload(null);
+    setUnavailable("");
+    setCacheWarning("");
+    if (archive) {
+      try {
+        const value = await archive.evidence(entry.id);
+        if (visit === request.current) setPayload({ ...value, item: { ...value.item, evidenceId: entry.id } } as EvidenceValue);
+      } catch (error) {
+        if (visit === request.current) setUnavailable(error instanceof Error ? error.message : "证据不可读");
+      }
+      return;
+    }
+    await openCurrentEvidence({
+      workspace,
+      evidenceId: entry.id,
+      online,
+      current: () => visit === request.current,
+      opened: setPayload,
+      unavailable: setUnavailable,
+      cacheUnavailable: setCacheWarning,
+    });
+  }
+  function evidencePreview() {
+    if (!payload) return null;
+    const screenshot = payload.item.kind.includes("screenshot") || payload.item.kind.startsWith("image/") ||
+      entries.find(entry => entry.id === payload.item.evidenceId)?.attachment?.contentType === "image/png";
+    const attachment = entries.find(entry => entry.id === payload.item.evidenceId)?.attachment;
+    return <div className="run-evidence-preview">
+      <div className="run-evidence-preview-head">
+        <strong>{evidenceLabel(payload.item.kind)}</strong>
+        {attachment?.name && <small>{attachment.name}</small>}
+      </div>
+      {screenshot
+        ? <ScreenshotEvidence base64={payload.base64} attachment={attachment} />
+        : <pre>{evidenceText(payload.base64)}</pre>}
+    </div>;
+  }
+  function evidenceButtons(items: EvidenceEntry[], empty: string) {
+    if (!items.length) return <p className="run-empty-line">{empty}</p>;
+    if (items.length === 1 && payload?.item.evidenceId === items[0].id) return null;
+    return <div className="run-evidence-list">
+      {items.map((entry, index) => <button type="button" key={entry.id} className="run-evidence-item" onClick={() => void readEvidence(entry)}>
+        <span>
+          <strong>{entry.item?.kind ? evidenceLabel(entry.item.kind) : "证据"}{items.length > 1 ? ` ${index + 1}` : ""}</strong>
+          {entry.attachment?.name && <small>{entry.attachment.name}</small>}
+        </span>
+        <ChevronRight size={16} strokeWidth={1.75} />
+      </button>)}
+    </div>;
+  }
+  return <Drawer
+    open={open && !!attempt}
+    onClose={onClose}
+    title={attempt ? `${attemptTitle(report, attempt)} · ${deviceLabel(devices?.find(device => device.deviceId === attempt.deviceId), attempt.deviceId)}` : "运行证据"}
+    width={760}
+    footer={<Button variant="secondary" onClick={onClose}>关闭</Button>}
+  >
+    {attempt && <div className="run-evidence-drawer">
+      <Tabs
+        items={[
+          { id: "overview", label: "概览" },
+          { id: "screenshots", label: "截图", count: screenshots.length },
+          { id: "ui", label: "界面树", count: trees.length },
+          { id: "network", label: "网络", count: network.length },
+          { id: "logs", label: "日志" },
+        ]}
+        value={tab}
+        onChange={value => setTab(value as AttemptEvidenceTab)}
+      />
+      {cacheWarning && <p className="run-muted" role="status">{cacheWarning}</p>}
+      {unavailable && <p className="run-warning-text" role="alert">{unavailable}</p>}
+      {evidencePreview()}
+
+      {tab === "overview" && <div className="run-evidence-overview">
+        {attempt.lifecycle === "failed" && attempt.checks.length === 0 && !attempt.authorFailures?.length &&
+          <p className="run-warning-text">本次尝试没有业务检查，通常在准备阶段失败。</p>}
+        {!archive && <GeneratedDraftLink attempt={attempt} workspace={workspace} reportWorkspace={report.workspaceId} online={online} openDraft={openDraft} />}
+        <div className="run-badge-row">
+          <Badge tone={runStateTone(attemptResultState(attempt))}>{runStateLabel(attemptResultState(attempt))}</Badge>
+          <Badge tone={attempt.checks.length && attempt.checks.every(check => check.status === "pass") ? "ok" : "warn"}>
+            检查 {attempt.checks.filter(check => check.status === "pass").length}/{attempt.checks.length}
+          </Badge>
+          <Badge tone={runStateTone(selectedInputSummary.state)}>输入 {selectedInputSummary.label}</Badge>
+          <Badge tone={attempt.evidenceComplete ? "ok" : "err"}>证据{attempt.evidenceComplete ? "完整" : "不完整"}</Badge>
+          <Badge tone={attempt.cleanup.every(item => item.status === "closed") ? "ok" : "err"}>清理</Badge>
+        </div>
+        <section className="run-check-list">
+          <h3>检查项</h3>
+          {attempt.checks.map(check => <article className="run-check" key={check.obligationId}>
+            <div className="run-check-head">
+              <Badge tone={check.status === "pass" ? "ok" : check.status === "fail" ? "err" : "warn"}>
+                {check.status === "pass" ? "通过" : check.status === "fail" ? "失败" : check.status === "skip" ? "跳过" : "需要准备"}
+              </Badge>
+              <strong>{check.obligationId}</strong>
+              <small>{check.required ? "必选" : "可选"} · {check.source} · {check.method}</small>
+            </div>
+            {check.afterUnknownInput && <p className="run-warning-text">发生在未知输入之后，不作为干净结论。</p>}
+            {check.message && <p>{check.message}</p>}
+            <ReportEvidenceReferences key={attempt.attemptId + check.obligationId} evidenceRefs={check.evidenceRefs} label="检查证据" openEvidence={async id => {
+              const entry = entries.find(item => item.id === id) ?? { id };
+              await readEvidence(entry);
+            }} />
+            {!archive && <div className="run-inline-actions">
+              <Button
+                size="sm"
+                variant="ghost"
+                disabledReason={!online ? "引擎未连接"
+                  : !check.evidenceRefs?.length ? "没有证据"
+                    : check.status === "not_run" || check.status === "skip" || check.assertion?.state !== "available" ? "没有可复核的断言"
+                      : check.assertion.value || check.assertion.web ? "此证据类型不支持复核" : ""}
+                onClick={() => void perform(async () => {
+                  setReview(await reviewRecordedCheck(workspace, attempt.attemptId, check));
+                }, "只读复核已记录，不改变原结论。")}
+              >只读复核</Button>
+            </div>}
+          </article>)}
+          {!attempt.checks.length && <p className="run-muted">没有业务检查。</p>}
+          {review && <p className="run-review-note">复核：{review}</p>}
+        </section>
+        {!!attempt.authorFailures?.length && <section className="run-check-list">
+          <h3>执行错误</h3>
+          {attempt.authorFailures.map((failure, index) => <article className="run-check" key={index}>
+            <strong>{authorStages[failure.stage]}</strong>
+            <small>第 {failure.index + 1} 项 · <code>{failure.code}</code></small>
+            {failure.message && <p>{failure.message}</p>}
+          </article>)}
+        </section>}
+        {!!attempt.attachments?.length && <section className="run-check-list">
+          <h3>附件</h3>
+          {attempt.attachments.map(attachment => <button type="button" className="run-evidence-item" key={attachment.evidenceId} onClick={() => void readEvidence({ id: attachment.evidenceId, attachment })}>
+            <span><strong>{attachment.name}</strong><small>{attachment.contentType}</small></span>
+            <ChevronRight size={16} strokeWidth={1.75} />
+          </button>)}
+        </section>}
+        <section className="run-check-list">
+          <h3>清理</h3>
+          {attempt.cleanup.length
+            ? attempt.cleanup.map(item => <div className="run-cleanup-row" key={item.resourceId}>
+              <StatusDot tone={item.status === "closed" ? "ok" : "err"} label={item.status === "closed" ? "已结束" : "需要准备"} />
+              <span>{item.kind}</span>
+              <small>{item.reason ?? item.status}</small>
+            </div>)
+            : <p className="run-muted">没有未结算的清理记录。</p>}
+        </section>
+        <GoalTrace goals={report.goals ?? []} devices={devices} attemptId={attempt.attemptId} />
+      </div>}
+
+      {tab === "screenshots" && evidenceButtons(screenshots, "没有截图证据。")}
+      {tab === "ui" && evidenceButtons(trees, "没有界面树证据。")}
+      {tab === "network" && evidenceButtons(network, "没有网络证据。")}
+      {tab === "logs" && <div className="run-evidence-logs">
+        {!archive && <RunTrace
+          key={workspace + ":" + report.run.runId + ":" + attempt.attemptId}
+          workspace={workspace}
+          runId={report.run.runId}
+          attemptId={attempt.attemptId}
+          online={online}
+        />}
+        <section className="run-info-section">
+          <h3>设备记录</h3>
+          <ReportDeviceSnapshots report={report} attemptId={attempt.attemptId} />
+        </section>
+        <section className="run-info-section">
+          <h3>App 安装记录</h3>
+          <ReportAppReceipts report={report} attemptId={attempt.attemptId} />
+        </section>
+      </div>}
+    </div>}
+  </Drawer>;
+}
+
+function ReportInfoDrawer({
+  open,
+  onClose,
+  report,
+  devices,
+  archive,
+  online,
+  protection,
+}: {
+  open: boolean;
+  onClose: () => void;
+  report: Report;
+  devices?: Device[];
+  archive?: ReportArchiveSource;
+  online: boolean;
+  protection: ReportProtection;
+}) {
+  return <Drawer open={open} onClose={onClose} title="报告信息" width={680} footer={<Button variant="secondary" onClick={onClose}>关闭</Button>}>
+    <div className="run-report-info">
+      {archive
+        ? <section className="run-info-section">
+          <h3>报告归档</h3>
+          <p><strong>{archive.fileName}</strong></p>
+          <p className="run-muted">只读 · {archive.objectCount} 个对象</p>
+          <details><summary>归档证据 {archive.evidenceItems.length} 项</summary>
+            {archive.evidenceItems.map(item => <p key={item.evidenceId}><code>{item.kind}</code> · {item.evidenceId}</p>)}
+          </details>
+        </section>
+        : <section className="run-info-section"><h3>证据保留</h3><ReportProtectionNotice protection={protection} /></section>}
+      {!!report.evidenceIssues?.length && <section className="run-info-section">
+        <h3>证据问题</h3>
+        <p className="run-warning-text">{report.evidenceIssues.length} 项证据不可用或未通过校验。</p>
+      </section>}
+      <section className="run-info-section">
+        <h3>时间与来源</h3>
+        <dl className="run-facts-list">
+          <div><dt>开始</dt><dd>{date(report.run.createdAt)}</dd></div>
+          <div><dt>结束</dt><dd>{date(report.sealedAt)}</dd></div>
+          <div><dt>耗时</dt><dd>{runDurationLabel(report.run)}</dd></div>
+          <div><dt>平台</dt><dd>{report.run.coverageTargets.map(coverageTargetLabel).join(" · ")}</dd></div>
+          {report.run.sourceRunId && <div><dt>复跑来源</dt><dd><code>{report.run.sourceRunId}</code></dd></div>}
+        </dl>
+      </section>
+      {report.definition?.selectedProject && <section className="run-info-section">
+        <h3>项目</h3>
+        <p><strong>{report.definition.selectedProject.name}</strong> · {report.definition.selectedProject.platform}</p>
+        {!!report.definition.selectedProject.deviceIds?.length && <p className="run-muted">设备：{report.definition.selectedProject.deviceIds.join("、")}</p>}
+      </section>}
+      {!!report.run.deviceFailures?.length && <section className="run-info-section">
+        <h3>设备准备</h3>
+        {report.run.deviceFailures.map(failure => <div className="run-cleanup-row" key={failure.deviceId + failure.stage + failure.at}>
+          <StatusDot tone="warn" label={deviceFailureStages[failure.stage]} />
+          <span>{deviceLabel(devices?.find(device => device.deviceId === failure.deviceId), failure.deviceId)}</span>
+          <small>{failure.code}</small>
+        </div>)}
+      </section>}
+      {report.qualification && <section className="run-info-section">
+        <h3>{report.qualification.status === "qualified" ? "测试驱动复跑已验证" : "测试驱动复跑未通过"}</h3>
+        <p className="run-muted">用例 {report.qualification.caseId} · r{report.qualification.revision}</p>
+        <ul className="run-plain-list">{report.qualification.coverage.map(row => <li key={`${row.testId}:${row.deviceId}`}>
+          {deviceLabel(devices?.find(device => device.deviceId === row.deviceId), row.deviceId)} · {runStateLabel(row.state)} · {row.attempts} 次尝试
+        </li>)}</ul>
+      </section>}
+      <section className="run-info-section">
+        <RunQueueSummary run={report.run} devices={devices ?? []} />
+      </section>
+      <section className="run-info-section">
+        <ReportNativeTimeline report={report} inputs={reportNativeInputs(report)} />
+      </section>
+      <section className="run-info-section">
+        <h3>设备记录</h3>
+        <ReportDeviceSnapshots report={report} />
+      </section>
+      <section className="run-info-section">
+        <h3>App 安装记录</h3>
+        <ReportAppReceipts report={report} />
+      </section>
+      {archive?.supplement && <section className="run-info-section">
+        <h3>补充材料</h3>
+        <p className="run-muted">另有校验，不改变原报告结论。</p>
+        <pre>{json({ ...archive.supplement, supplementPayloadBase64: undefined })}</pre>
+      </section>}
+      <section className="run-info-section">
+        <details><summary>报告与运行清单</summary>
+          <pre>{json({ manifestHash: report.manifestHash, nativeScope: report.nativeScope, verdict: report.run.verdict, cleanup: report.run.cleanup })}</pre>
+        </details>
+      </section>
+      {!online && <p className="run-muted">离线只读。</p>}
+    </div>
+  </Drawer>;
 }
 
 export function ReportView({
@@ -464,14 +1241,6 @@ export function ReportView({
     return protectReport(workspace, report.run.runId, setProtection);
   }, [engineOnline, workspace, report.run.runId]);
   const [selected, setSelected] = useState<Attempt | undefined>(firstFailure ?? report.attempts[0]);
-  const [evidence, setEvidence] = useState<{
-    item: EvidenceItem;
-    base64: string;
-    attachment?: AttemptAttachment;
-  } | null>(null);
-  const [unavailable, setUnavailable] = useState("");
-  const [evidenceCacheWarning, setEvidenceCacheWarning] = useState("");
-  const [review, setReview] = useState("");
   const [download, setDownload] = useState<ReportDownloadProgress | null>(null);
   const [downloading, setDownloading] = useState(false);
   const downloadBusy = useRef(false);
@@ -500,347 +1269,205 @@ export function ReportView({
     setDownloading(true);
     setDownload(null);
     void perform(async () => {
-      try { return await downloadReport(workspace, report.run.runId, current, (progress) => { if (current()) setDownload(progress); }, undefined, abort.signal); }
+      try { return await downloadReport(workspace, report.run.runId, current, (progress) => {
+        if (!current()) return;
+        setDownload(progress);
+        if (progress.phase === "completed") toast("报告已保存", "ok");
+      }, undefined, abort.signal); }
       catch (error) { if (current()) { setDownload(null); throw error; } }
     }).finally(() => {
       if (downloadAbort.current === abort) downloadAbort.current = null;
       if (current()) { downloadBusy.current = false; setDownloading(false); }
     });
   }
-  const evidenceRequest = useRef(0);
-  const evidenceScope = useRef({ key: "", revision: 0 });
-  const evidenceKey = [archive?.readerId ?? workspace, report.run.runId, engineOnline, selected?.attemptId].join("\n");
-  if (evidenceScope.current.key !== evidenceKey)
-    evidenceScope.current = { key: evidenceKey, revision: evidenceScope.current.revision + 1 };
-  useEffect(() => {
-    setEvidence(null); setUnavailable(""); setEvidenceCacheWarning("");
-  }, [evidenceKey]);
-  useEffect(() => () => { evidenceRequest.current++; }, []);
-  const nativeInputs = reportNativeInputs(report);
-  const inputOrigins = new Map(report.nativeInputOrigins.map((origin) => [origin.inputId, origin]));
-  const selectedInputs = selected ? nativeInputs.filter((input) => {
-    const origin = inputOrigins.get(input.inputId);
-    return origin?.runId === report.run.runId && origin.deviceId === selected.deviceId &&
-      origin.attemptId === selected.attemptId && input.attemptId === selected.attemptId;
-  }) : [];
-  const selectedInputSummary = attemptInputSummary(selectedInputs);
-  async function openEvidence(id: string, attachment?: AttemptAttachment) {
-    const request = ++evidenceRequest.current;
-    const revision = evidenceScope.current.revision;
-    const current = () => evidenceRequest.current === request && evidenceScope.current.revision === revision;
-    setUnavailable("");
-    setEvidenceCacheWarning("");
-    setEvidence(null);
-    if (archive) {
-      try { const value = await archive.evidence(id); if (current()) setEvidence({ ...value, attachment }); }
-      catch (error) { if (current()) setUnavailable(error instanceof Error ? error.message : "归档证据无法读取。"); }
-      return;
-    }
-    await openCurrentEvidence({ workspace, evidenceId: id, online: engineOnline, current,
-      opened: (value) => setEvidence({ ...value, attachment }), unavailable: setUnavailable, cacheUnavailable: setEvidenceCacheWarning });
-  }
-  const evidenceViewer = (
-            <aside className="panel evidence-view">
-              <h2>证据查看器</h2>
-              {evidenceCacheWarning && <p className="warning-text" role="status" data-evidence-cache="unavailable">{evidenceCacheWarning}</p>}
-              {unavailable && (
-                <p className="warning-text">
-                  {unavailable}。缺失对象不会被补造。
-                </p>
-              )}
-              {evidence ? (
-                <>
-                  <p>
-                    {evidence.item.kind}
-                  </p>
-                  {evidence.item.kind === "screenshot" ? (
-                    <ScreenshotEvidence key={evidence.item.evidenceId + ":" + (evidence.attachment?.bounds?.join(",") ?? "full")} base64={evidence.base64} attachment={evidence.attachment} />
-                  ) : (
-                    <pre>
-                      {new TextDecoder().decode(
-                        Uint8Array.from(atob(evidence.base64), (c) =>
-                          c.charCodeAt(0),
-                        ),
-                      )}
-                    </pre>
-                  )}
-                  <small className="mono">SHA-256 {evidence.item.hash}</small>
-                </>
-              ) : (
-                <Empty
-                  title="选择一份证据"
-                  detail="截图、元素树、请求与原生回执分别记录。"
-                />
-              )}
-            </aside>
-  );
+  const studio = useStudio();
+  const [reportTab, setReportTab] = useState<"results" | "compare">("results");
+  const [resultView, setResultView] = useState<"matrix" | "list">("matrix");
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [drawerTab, setDrawerTab] = useState<AttemptEvidenceTab>("overview");
+  const [infoOpen, setInfoOpen] = useState(false);
+  const [coverageOpen, setCoverageOpen] = useState(false);
+  const counts = runCounts(report.matrix, report.attempts);
+  const failures = report.attempts.filter(attemptFailed);
+  const state = runState(report.run);
+  const rerunReason = !engineOnline ? "引擎未连接" : !report.definition ? "缺少版本信息" : "当前报告不可重跑";
+  const openAttempt = (attempt: Attempt, tab: AttemptEvidenceTab = "overview") => {
+    setSelected(attempt);
+    setDrawerTab(tab);
+    setDrawerOpen(true);
+  };
+  const moreItems = [
+    ...(!archive ? [{
+      label: downloading ? "正在导出…" : "导出报告",
+      onSelect: exportReport,
+      disabledReason: !engineOnline ? "引擎未连接" : downloading ? "正在导出" : undefined,
+    }, {
+      label: "生成修复提案",
+      onSelect: () => { void perform(() => call("report.brief", workspace, {
+        runId: report.run.runId,
+        ...(selected ? { attemptId: selected.attemptId } : {}),
+      }), "修复提案已写入工作区 .vilox/briefs。"); },
+      disabledReason: !engineOnline ? "引擎未连接" : undefined,
+    }] : []),
+    { label: "报告信息", onSelect: () => setInfoOpen(true) },
+    { label: "需求覆盖", onSelect: () => setCoverageOpen(true) },
+  ];
   return (
-    <>
-      {archive ? <section className="notice" aria-label="导入报告来源">
-        <strong>报告归档 · 只读</strong><p>{archive.fileName}</p>
-        <p>来源工作区：<code>{report.workspaceId}</code> · 运行：<code>{report.run.runId}</code>。独立于本机当前工作区；已核对封存报告与 {archive.objectCount} 个归档对象。</p>
-        <details><summary>归档证据清单（{archive.evidenceItems.length}）</summary>
-          {archive.evidenceItems.map(item => <p key={item.evidenceId}><button className="subtle" onClick={() => void openEvidence(item.evidenceId)}>{item.kind} · {item.evidenceId}</button> · 原记录：{item.availability}</p>)}
-        </details>
-      </section> : <ReportProtectionNotice protection={engineOnline ? protection : offlineProtection} />}
-      {!!report.evidenceIssues?.length && (
-        <p className="warning-text" role="status">
-          封存时有 {report.evidenceIssues.length} 项证据不可用或校验未通过。原始尝试记录保留；必需证据缺失会使运行保持未决。
-        </p>
-      )}
-      <div className="report-heading">
-        <button className="subtle" onClick={back}>
-          {archive ? "关闭归档" : "← 返回运行"}
-        </button>
-        <Badge state={report.run.verdict?.headline ?? report.run.lifecycle} />
-        {!archive && <div className="actions">
-          {prepareRerun && report.run.kind === "regression" && <button disabled={!engineOnline || !report.definition} onClick={() => prepareRerun(report.run)}>按此冻结版本准备复跑</button>}
-          <button
-            disabled={!engineOnline}
-            onClick={() =>
-              void perform(
-                () =>
-                  call("report.brief", workspace, {
-                    runId: report.run.runId,
-                    attemptId: selected?.attemptId,
-                  }),
-                "修复提案已写入工作区 .vilox/briefs；未修改源码。",
-              )
-            }
-          >
-            生成修复提案
-          </button>
-          <button
-            disabled={!engineOnline || downloading}
-            onClick={exportReport}
-          >
-            {downloading ? "正在准备报告下载…" : "导出报告"}
-          </button>
-          {downloading && <button onClick={() => downloadAbort.current?.abort()}>取消报告保存</button>}
-        </div>}
+    <div className="runs-page report-page">
+      <div className="report-topbar">
+        <Button variant="ghost" size="sm" icon={<ArrowLeft size={16} strokeWidth={1.75} />} onClick={back}>
+          {archive ? "关闭归档" : "返回运行"}
+        </Button>
+        <Menu
+          ariaLabel="更多报告操作"
+          trigger={<><MoreHorizontal size={16} strokeWidth={1.75} /><span>更多</span></>}
+          items={moreItems}
+        />
       </div>
-      {download && <p className="muted" role="status" data-report-download={download.phase}>
-        {download.phase === "preparing" ? "正在生成报告归档…" : download.phase === "reading"
-          ? `正在校验报告分块：${download.received} / ${download.byteLength} bytes。`
-          : download.phase === "completed" ? `报告已保存：${download.path}`
-          : download.phase === "cancelled" ? "已取消报告保存。"
-          : `报告下载已开始：${download.fileName}；请查看浏览器下载结果确认是否保存完成。`}
-        {download.sha256 && <> 归档 SHA-256：<code>{download.sha256}</code></>}
-      </p>}
-      <p className="muted">
-        封存于 {date(report.sealedAt)} ·{" "}
-        {archive ? "已校验归档中的原封存版本，仅只读" : engineOnline ? "已校验清单" : "本机保存的封存版本，仅只读"}
-      </p>
-      {report.run.sourceRunId && <p className="muted" aria-label="原报告记录的复跑来源">
-        显式记录的复跑来源：<code>{report.run.sourceRunId}</code>。此关联不证明修复成功、因果或定义等价。
-      </p>}
-      {report.definition?.selectedProject && <section className="notice" aria-label="封存项目身份">
-        <strong>封存项目：{report.definition.selectedProject.name}</strong> · {report.definition.selectedProject.platform}
-        {!!report.definition.selectedProject.deviceIds?.length && <p>固定设备范围：{report.definition.selectedProject.deviceIds.join("、")}</p>}
-        <p>来自该 definition 的 selectedProject；当前编辑器的项目输入不会改变此身份。</p>
-      </section>}
-      {!!report.run.deviceFailures?.length && <section className="panel" aria-label="设备与网络准备失败">
-        <h3>设备与网络准备</h3>
-        {report.run.deviceFailures.map(failure => <div className="check-card" key={failure.deviceId + ":" + failure.stage + ":" + failure.at}>
-          <strong>{deviceLabel(report.devices?.find(device => device.deviceId === failure.deviceId), failure.deviceId)} · {deviceFailureStages[failure.stage]}</strong>
-          <p className="warning-text">{failure.code}</p>
-          <details><summary>原始诊断</summary><pre>{failure.causes.join("\n")}</pre></details>
-        </div>)}
-      </section>}
-      <details className="panel"><summary>原设备阶段快照与冻结时间</summary><ReportDeviceSnapshots report={report} /></details>
-      <details className="panel"><summary>开始时已有的 Engine 安装历史（包字节未验证）</summary><ReportAppReceipts report={report} /></details>
-      {!archive && <RunComparison key={workspace + ":" + report.run.runId} workspace={workspace} report={report} runs={runs} online={engineOnline} />}
-      <ReportNativeTimeline report={report} inputs={nativeInputs} />
-      {report.qualification && <section className="panel">
-        <h3>{report.qualification.status === "qualified" ? "测试驱动无需模型复跑：已验证" : "测试驱动无需模型复跑：未通过验证"}</h3>
-        <p>用例 {report.qualification.caseId} · r{report.qualification.revision}。只适用于本报告实际覆盖的设备与环境；不自动接受基线。</p>
-        <ul>{report.qualification.coverage.map(row => <li key={`${row.testId}:${row.deviceId}`}>
-          {deviceLabel(report.devices?.find(device => device.deviceId === row.deviceId), row.deviceId)} · {row.state} · 完整尝试 {row.attempts} 次
-        </li>)}</ul>
-      </section>}
-      {report.matrix && report.devices ? <>
-        <RunQueueSummary run={report.run} devices={report.devices} />
-        <RunCoverageMatrix run={report.run} matrix={report.matrix} attempts={report.attempts} devices={report.devices}
-          selectAttempt={attempt => { evidenceRequest.current++; setSelected(attempt); setEvidence(null); setUnavailable(""); }} />
-      </> : <p role="status">此封存报告未提供覆盖矩阵或设备快照。</p>}
-      {firstFailure && <section className="notice notice-block" aria-label="首个有效失败">
-        <strong>首个有效失败 · {deviceLabel(report.devices?.find(device => device.deviceId === firstFailure.deviceId), firstFailure.deviceId)} · {firstFailure.testId}</strong>
-        <p>{firstFailure.checks.find(check => check.status === "fail")?.message ?? firstFailure.authorFailures?.[0]?.message ?? "结果与必需检查未形成通过结论；查看原始记录与证据。"}</p>
-        <button onClick={() => { evidenceRequest.current++; setSelected(firstFailure); setEvidence(null); setUnavailable(""); }}>定位失败尝试与证据</button>
-      </section>}
-      {prepareRerun && report.run.kind === "regression" && <p className="muted">复跑会建立新运行并保留本报告。</p>}
-      <div className="attempt-tabs">
-        {report.attempts.map((a) => (
-          <button
-            key={a.attemptId}
-            className={selected?.attemptId === a.attemptId ? "selected" : ""}
-            onClick={() => {
-              evidenceRequest.current++;
-              setSelected(a);
-              setEvidence(null);
-              setUnavailable("");
-            }}
-          >
-            <VerdictBadge verdict={a.verdict} state={a.lifecycle} />
-            {deviceLabel(report.devices?.find((device) => device.deviceId === a.deviceId), a.deviceId)}{" "}
-            · 第 {a.index + 1} 次
-          </button>
-        ))}
-      </div>
-      {selected ? (
-        <>
-          <details className="panel"><summary>此尝试原设备阶段与执行会话</summary><ReportDeviceSnapshots report={report} attemptId={selected.attemptId} /></details>
-          <details className="panel"><summary>此尝试开始时已有的 Engine 安装历史</summary><ReportAppReceipts report={report} attemptId={selected.attemptId} /></details>
-          {!archive && <RunTrace key={workspace+":"+report.run.runId+":"+selected.attemptId} workspace={workspace} runId={report.run.runId} attemptId={selected.attemptId} online={engineOnline} />}
-          <GoalTrace goals={report.goals ?? []} devices={report.devices} attemptId={selected.attemptId} />
-          {selected.lifecycle === "failed" && selected.checks.length === 0 && !selected.authorFailures?.length && <p className="warning-text" role="status">
-            本次尝试未执行任何业务检查，通常在准备阶段失败。尝试证据记录了具体阶段与原因。
-          </p>}
-          {!archive && selected.generatedDraft && <GeneratedDraftLink attempt={selected} workspace={workspace} reportWorkspace={report.workspaceId} online={engineOnline} openDraft={openDraft} />}
-          <div className="dimension-row">
-            <Badge
-              state={{ running: "running", passed: "pass", failed: "fail", cancelled: "fail" }[selected.lifecycle]}
-            >
-              生命周期：{names[selected.lifecycle] ?? selected.lifecycle}
-            </Badge>
-            <Badge
-              state={
-                selected.checks.length === 0 ? "unverified" : selected.checks.some((c) => c.required && c.status !== "pass")
-                  ? "fail"
-                  : "pass"
-              }
-            >
-              检查项：
-              {selected.checks.filter((c) => c.status === "pass").length}/
-              {selected.checks.length}
-              {selected.checks.length === 0 && " · 未验证（无检查项）"}
-            </Badge>
-            <Badge state={selectedInputSummary.state}>
-              输入：{selectedInputSummary.label}
-            </Badge>
-            <Badge state={selected.evidenceComplete ? "pass" : "fail"}>
-              证据：{selected.evidenceComplete ? "封存时完整" : "不完整"}
-            </Badge>
-            <Badge
-              state={
-                selected.cleanup.some((c) => c.status !== "closed")
-                  ? "fail"
-                  : "pass"
-              }
-            >
-              清理
-            </Badge>
+
+      <section className="report-summary" aria-label="报告摘要">
+        <div className="report-summary-main">
+          <div className="report-summary-status">
+            <div>
+              <StatusDot tone={runStateTone(state)} label={runStateLabel(state)} />
+              <span>{runKindLabel(report.run.kind)}{archive ? " · 只读归档" : ""}</span>
+            </div>
           </div>
-          <div className="report-layout">
-            <section className="panel">
-              <h2>检查项</h2>
-              {selected.checks.map((c) => (
-                <div className="check-card" key={c.obligationId}>
-                  <Badge
-                    state={
-                      c.status === "pass"
-                        ? "pass"
-                        : c.status === "fail"
-                          ? "fail"
-                          : "unverified"
-                    }
-                  />
-                  <strong>{c.obligationId}</strong>
-                  <small>
-                    {c.required ? "必选" : "可选"} · {c.source} · {c.method}
-                  </small>
-                  {c.afterUnknownInput && (
-                    <p className="warning-text">
-                      发生在未知输入之后，不作为干净结论。
-                    </p>
-                  )}
-                  {c.message && <p>{c.message}</p>}
-                  <ReportEvidenceReferences key={selected.attemptId} evidenceRefs={c.evidenceRefs} label="检查证据" openEvidence={openEvidence} />
-                  <div className="actions">
-                    {!archive && <button
-                      className="subtle"
-                      disabled={!engineOnline || !c.evidenceRefs?.length || c.status === "not_run" || c.status === "skip" || c.assertion?.state !== "available" || !!c.assertion.value || !!c.assertion.web}
-                      title={c.assertion?.state !== "available" ? "此检查没有可复核的已执行断言。" : c.assertion.value || c.assertion.web ? "此检查的证据类型尚不支持模型复核。" : "仅复核固定断言与对应证据；不改变封存结论。"}
-                      onClick={() =>
-                        void perform(async () => {
-                          setReview(await reviewRecordedCheck(workspace, selected.attemptId, c));
-                        }, "只读复核另行记录，不改变封存结论。")
-                      }
-                    >
-                      只读模型复核
-                    </button>}
-                  </div>
-                </div>
-              ))}
-              {!selected.checks.length && (
-                <p className="muted">没有业务检查。探索完成不表示通过。</p>
-              )}
-              {review && (
-                <div className="notice">模型复核（独立注释）：{review}</div>
-              )}
-              {!!selected.authorFailures?.length && <section className="report-author-failures" aria-label="作者执行失败">
-                <h3>作者执行失败</h3>
-                <p className="muted">以下为封存的阶段、序号和错误代码，不显示私有异常文本。</p>
-                {selected.authorFailures.map((failure, index) => <div className="check-card" key={index} data-author-failure-stage={failure.stage}>
-                  <strong>{authorStages[failure.stage]}</strong>
-                  <small>第 {failure.index + 1} 项 · <code>{failure.code}</code></small>
-                </div>)}
-              </section>}
-              {!!selected.evidenceRefs?.length && <section aria-label="本次尝试证据">
-                <h3>本次尝试证据</h3>
-                <ReportEvidenceReferences key={selected.attemptId} evidenceRefs={selected.evidenceRefs} label="尝试证据" openEvidence={openEvidence} />
-              </section>}
-              {!!selected.attachments?.length && <section className="report-attachments" aria-label="本次尝试附件">
-                <h3>本次尝试附件</h3>
-                {selected.attachments.map((attachment, index) => <div className="check-card" key={index} data-attachment-id={attachment.evidenceId}>
-                  <strong>{attachment.name}</strong>
-                  <small>{attachment.contentType} · <span className="mono">{attachment.evidenceId}</span></small>
-                  {attachment.bounds && <p>{validRegion(attachment.bounds) ? `原截图附件区域：${regionDescription(attachment.bounds)}` : "附件区域元数据无效；不能作为裁剪图展示。"}</p>}
-                  <button className="subtle" onClick={() => void openEvidence(attachment.evidenceId, attachment)}>查看附件：{attachment.name}</button>
-                </div>)}
-                {!engineOnline && <p className="muted">{archive ? "只从本归档读取已校验证据；未导出的对象保持不可用。" : "当前可查看本机已保存且校验通过的证据。"}</p>}
-              </section>}
-            </section>
-            <section className="panel">
-              <h2>本次尝试资源收尾</h2>
-              {selected.cleanup.length ? (
-                selected.cleanup.map((c) => (
-                  <div key={c.resourceId} className="closure">
-                    <Badge
-                      state={c.status === "closed" ? "pass" : "fail"}
-                    />
-                    {c.kind}
-                    <small>{c.reason ?? c.status}</small>
-                  </div>
-                ))
-              ) : (
-                <p className="muted">此尝试没有未结算的收尾记录。</p>
-              )}
-            </section>
-            {evidenceViewer}
-          </div>
-        </>
-      ) : (
-        <>
-          <Empty
-            title="没有已封存的尝试"
-            detail="请查看运行层面的准备原因。"
+          <StatStrip
+            ariaLabel="运行结果"
+            items={[
+              { label: "通过", value: counts.passed, tone: "ok" },
+              { label: "失败", value: counts.failed, tone: counts.failed ? "err" : "muted" },
+              { label: "跳过", value: counts.skipped, tone: "muted" },
+              { label: "耗时", value: runDurationLabel(report.run), tone: "muted" },
+            ]}
           />
-          {archive && evidenceViewer}
-        </>
-      )}
-      {archive?.supplement && <details className="panel"><summary>晚到的原生核对材料（独立封存）</summary><p>此补充另有校验，不改变原报告结论。</p><pre>{json({ ...archive.supplement, supplementPayloadBase64: undefined })}</pre></details>}
-      <details className="panel">
-        <summary>报告清单与运行收尾</summary>
-        <pre>
-          {json({
-            manifestHash: report.manifestHash,
-            nativeScope: report.nativeScope,
-            verdict: report.run.verdict,
-            cleanup: report.run.cleanup,
-          })}
-        </pre>
-      </details>
-    </>
+          <div className="report-facts">
+            <span><strong>设备</strong>{report.run.deviceIds.length
+              ? report.run.deviceIds.map(id => deviceLabel(report.devices?.find(device => device.deviceId === id), id)).join("、")
+              : "未分配"}</span>
+            <span><strong>开始</strong>{date(report.run.createdAt)}</span>
+          </div>
+        </div>
+        <div className="report-summary-actions">
+          {archive
+            ? <Badge tone="muted">只读</Badge>
+            : <Button
+              variant="primary"
+              icon={<RotateCcw size={16} strokeWidth={1.75} />}
+              disabledReason={!prepareRerun ? "当前报告不可重跑" : !engineOnline ? "引擎未连接" : ""}
+              onClick={() => prepareRerun?.(report.run)}
+            >{failures.length ? "重跑失败的" : "重跑"}</Button>}
+          {downloading && <Button size="sm" variant="ghost" onClick={() => downloadAbort.current?.abort()}>取消导出</Button>}
+        </div>
+      </section>
+
+      <div className="report-meta">
+        <span>{date(report.sealedAt)}</span>
+        <span>·</span>
+        <span>{archive ? "已校验归档" : engineOnline ? "已校验" : "本机只读"}</span>
+        {!archive && <ReportProtectionNotice protection={engineOnline ? protection : offlineProtection} />}
+      </div>
+      {!!report.evidenceIssues?.length && <p className="run-warning-text" role="status">
+        {report.evidenceIssues.length} 项证据不可用或未通过校验；原结果保持不变。
+      </p>}
+      {download && <p className="run-download-status" role="status" data-report-download={download.phase}>
+        {download.phase === "preparing" ? "正在生成报告归档…" : download.phase === "reading"
+          ? `正在校验 ${download.received} / ${download.byteLength} bytes`
+          : download.phase === "completed" ? `已保存：${download.path}`
+          : download.phase === "cancelled" ? "已取消导出"
+          : `下载已开始：${download.fileName}`}
+        {download.sha256 && <> · <code>{download.sha256}</code></>}
+      </p>}
+
+      {(failures.length > 0 || !!report.run.deviceFailures?.length) && <section className="report-failures" aria-label="失败">
+        <div className="run-section-heading">
+          <h2>失败</h2>
+          <Badge tone="err">{failures.length + (report.run.deviceFailures?.length ?? 0)}</Badge>
+        </div>
+        <div className="run-failure-grid">
+          {failures.map(attempt => <ReportFailureCard
+            key={attempt.attemptId}
+            report={report}
+            attempt={attempt}
+            devices={report.devices}
+            workspace={workspace}
+            online={engineOnline}
+            archive={archive}
+            open={() => openAttempt(attempt, "screenshots")}
+          />)}
+          {(report.run.deviceFailures ?? []).map(failure => <ReportDeviceFailureCard
+            key={failure.deviceId + failure.stage + failure.at}
+            report={report}
+            failure={failure}
+          />)}
+        </div>
+      </section>}
+
+      <div className="report-content-tabs">
+        <Tabs
+          items={[
+            { id: "results", label: "全部结果", count: reportResultCells(report).length },
+            ...(!archive ? [{ id: "compare", label: "对比" }] : []),
+          ]}
+          value={reportTab}
+          onChange={value => setReportTab(value as "results" | "compare")}
+        />
+      </div>
+
+      {reportTab === "results" ? <section className="report-results" aria-label="全部结果">
+        <div className="run-section-heading">
+          <h2>结果</h2>
+          <Tabs
+            items={[
+              { id: "matrix", label: "设备矩阵" },
+              { id: "list", label: "列表" },
+            ]}
+            value={resultView}
+            onChange={value => setResultView(value as "matrix" | "list")}
+          />
+        </div>
+        {resultView === "matrix"
+          ? <ReportResultMatrix report={report} devices={report.devices} open={attempt => openAttempt(attempt)} />
+          : <ReportResultList report={report} devices={report.devices} open={attempt => openAttempt(attempt)} />}
+      </section> : !archive && <RunComparison
+        key={workspace + ":" + report.run.runId}
+        workspace={workspace}
+        report={report}
+        runs={runs}
+        online={engineOnline}
+      />}
+
+      <ReportAttemptDrawer
+        open={drawerOpen}
+        onClose={() => setDrawerOpen(false)}
+        report={report}
+        attempt={selected}
+        devices={report.devices}
+        workspace={workspace}
+        online={engineOnline}
+        archive={archive}
+        initialTab={drawerTab}
+        perform={perform}
+        openDraft={openDraft}
+      />
+      <ReportInfoDrawer
+        open={infoOpen}
+        onClose={() => setInfoOpen(false)}
+        report={report}
+        devices={report.devices}
+        archive={archive}
+        online={engineOnline}
+        protection={engineOnline ? protection : offlineProtection}
+      />
+      <CoverageAssets
+        workspace={workspace}
+        workspaceRoot={studio.workspaces.find(item => item.workspaceId === workspace)?.root ?? ""}
+        online={engineOnline}
+        openReport={id => { setCoverageOpen(false); void studio.openReport(id); }}
+        open={coverageOpen}
+        onOpenChange={setCoverageOpen}
+      />
+    </div>
   );
 }

@@ -6,6 +6,7 @@ import { parseEditorJSON } from "../editor-json";
 import type { Device, ExplorationPreparation, MethodParams, Run } from "../generated/protocol";
 import type { Perform } from "../types";
 import { TaskErrorActions, taskErrorMessage } from "./TaskErrorActions";
+import "../styles/runs.css";
 
 export function goalExecutionParams(form: FormData): MethodParams<"explore.prepare"> {
   const goal = String(form.get("goal") ?? "").trim(), deviceIds = form.getAll("devices").map(String);
@@ -33,12 +34,12 @@ export function GoalExecution({ workspace, devices, online, perform, openRun, in
   function prepared(value: unknown) {
     const result = value as ExplorationPreparation;
     if (!result || result.workspaceId !== workspace || !result.definitionHash || !Array.isArray(result.deviceIds) || !result.deviceApps || !result.goalSpec)
-      throw new Error("目标准备回执缺少当前工作区与冻结身份。");
+      throw new Error("目标准备结果缺少当前工作区与版本身份。");
     return result;
   }
   function started(value: unknown) {
     const run = value as Run;
-    if (!run || run.workspaceId !== workspace || run.kind !== "exploration" || !run.runId) throw new Error("运行回执缺少当前工作区身份。");
+    if (!run || run.workspaceId !== workspace || run.kind !== "exploration" || !run.runId) throw new Error("运行结果缺少当前工作区身份。");
     return run;
   }
   async function dispatchStart() {
@@ -84,27 +85,46 @@ export function GoalExecution({ workspace, devices, online, perform, openRun, in
     } else if (value) setError("目标或设备已修改；原准备结果保留在引擎中，没有用旧目标启动运行。");
   }
   const form = <>
-    <p className="muted">目标先冻结，随后开始探索。明确预期才会成为检查，探索结束不等于业务通过。</p>
-    {!online && <p role="status">执行引擎连接尚未就绪，不能发起新目标。<a href="#/settings?tab=engine" onClick={leaveEntry}>检查引擎设置</a>。</p>}
-    {online && !devices.length && <p role="status">当前没有已发现的设备，探索需要明确目标设备。<a href="#/devices" onClick={leaveEntry}>接入与准备设备</a>。</p>}
-    <p className="muted">目标探索需要分配决策模型；按需看图还需对应视觉能力。<a href="#/settings?tab=models" onClick={leaveEntry}>打开设置，检查模型用途</a>。固定用例可在<a href="#/overview" onClick={leaveEntry}>任务工作台</a>运行。</p>
+    <p className="muted">确认目标与设备后，让 AI 开始探索；探索结果不代表通过。</p>
+    {!online && <p role="status">引擎未连接，不能发起新目标。<a href="#/settings?tab=engine" onClick={leaveEntry}>检查引擎设置</a>。</p>}
+    {online && !devices.length && <p role="status">当前没有设备，需要先接入设备。<a href="#/devices" onClick={leaveEntry}>接入设备</a>。</p>}
+    <p className="muted">AI 探索需要决策模型；按需看图还需视觉能力。<a href="#/settings?tab=models" onClick={leaveEntry}>检查模型设置</a>。固定用例可在<a href="#/overview" onClick={leaveEntry}>首页</a>运行。</p>
     <form onChange={event => {
       const name = (event.target as HTMLInputElement).name;
       if (!["goal", "devices", "vision", "options"].includes(name)) return;
       inputRevision.current++; setPreparation(undefined); setArmed(false);
       setDeviceIds(new FormData(event.currentTarget).getAll("devices").map(String));
     }} onSubmit={event => { event.preventDefault(); void submit(new FormData(event.currentTarget)); }}>
-      <label>探索目标<textarea name="goal" required maxLength={4000} placeholder="例如：打开搜索，输入给定关键词并查看结果。" /></label>
+      <label>目标<textarea name="goal" required maxLength={4000} placeholder="例如：打开搜索，输入给定关键词并查看结果。" /></label>
       <DeviceChoices devices={devices} selected={deviceIds} allowUnready />
       <label className="check-label"><input name="vision" type="checkbox" />允许按需看图定位</label>
       <details><summary>输入数据与明确预期（可选）</summary><label>目标选项<textarea name="options" spellCheck={false} placeholder={'{"inputs":{"keyword":{"text":"摄影","replace":true}}}'} /></label>
         <p className="muted">inputs 提供具名原始输入；until 提供控件预期；web 指定 App 内页面及 DOM 预期。</p></details>
-      {preparation && <p role="status">目标已冻结。{armed ? "准备启动…" : "尚未发起运行。"}</p>}
-      <button type="submit" className="primary" disabled={!online || busy || armed || !deviceIds.length}>{busy ? "正在处理目标…" : armed ? "准备启动…" : "执行目标"}</button>
-      {armed && <button type="button" disabled={busy} onClick={() => setArmed(false)}>停止启动准备</button>}
+      {preparation && <p role="status">目标已就绪。{armed ? "准备启动…" : "尚未发起运行。"}</p>}
+      <button type="submit" className="btn btn-primary" disabled={!online || busy || armed || !deviceIds.length}>{busy ? "正在处理目标…" : armed ? "准备启动…" : "让 AI 探索"}</button>
+      {armed && <button type="button" className="btn btn-subtle" disabled={busy} onClick={() => setArmed(false)}>停止启动准备</button>}
     </form>
     {error && <p role="alert">{error}</p>}
     {error && <TaskErrorActions error={error} onNavigate={leaveEntry} />}
   </>;
-  return embedded ? form : <details><summary>直接执行当前 App 的目标</summary>{form}</details>;
+  const card = <section className="card goal-card">
+    <div className="section-header">
+      <div>
+        <span className="section-eyebrow">让 AI 探索</span>
+        <h2>描述目标，让 AI 在设备上探索</h2>
+        <p>明确预期才会形成检查；探索结果不代表通过。</p>
+      </div>
+    </div>
+    {form}
+  </section>;
+  return embedded ? card : <div className="runs-page goal-page">
+    <header className="page-header">
+      <div className="page-header-copy">
+        <span className="page-eyebrow">执行</span>
+        <h1>让 AI 探索</h1>
+        <p>用自然语言目标驱动设备探索，并保留原始操作路径。</p>
+      </div>
+    </header>
+    {card}
+  </div>;
 }

@@ -1,0 +1,882 @@
+.inspector-panel {
+  display: grid;
+  gap: var(--s2);
+  min-width: 0;
+  padding-top: var(--s3);
+  border-top: 1px solid var(--border);
+}
+
+.inspector-toolbar {
+  display: flex;
+  align-items: center;
+  gap: var(--s1);
+}
+
+.inspector-toolbar .ui-button {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+}
+
+.inspector-panel--empty {
+  padding-top: var(--s3);
+}
+
+.inspector-panel-head,
+.inspector-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s3);
+}
+
+.inspector-panel-head h3,
+.inspector-section-head h4 {
+  margin: 0;
+  color: var(--text);
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 600;
+}
+
+.inspector-element-title {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  min-width: 0;
+  padding: var(--s2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--surface-2);
+}
+
+.inspector-element-icon {
+  display: grid;
+  place-items: center;
+  flex: 0 0 28px;
+  width: 28px;
+  height: 28px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  color: var(--accent);
+}
+
+.inspector-element-title > div {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+}
+
+.inspector-element-title strong {
+  overflow: hidden;
+  font-size: 13px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.inspector-element-title code {
+  overflow: hidden;
+  color: var(--text-muted);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.inspector-properties {
+  display: grid;
+  grid-template-columns: 88px minmax(0, 1fr);
+  gap: 4px var(--s3);
+  margin: 0;
+}
+
+.inspector-properties > div {
+  display: contents;
+}
+
+.inspector-properties dt {
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 20px;
+}
+
+.inspector-properties dd {
+  min-width: 0;
+  margin: 0;
+  color: var(--text);
+  font-size: 12px;
+  line-height: 20px;
+  overflow-wrap: anywhere;
+}
+
+.inspector-suggestions {
+  display: grid;
+  gap: 0;
+}
+
+.selector-suggestion {
+  display: grid;
+  gap: var(--s2);
+  min-width: 0;
+  padding: var(--s2) 0;
+  border: 0;
+  border-top: 1px solid var(--border);
+  border-radius: 0;
+  background: transparent;
+}
+
+.selector-suggestion-head,
+.selector-suggestion-foot {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--s2);
+  min-width: 0;
+}
+
+.selector-suggestion-head code {
+  min-width: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--text);
+  font-size: 11px;
+  line-height: 18px;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.selector-suggestion-foot > span {
+  min-width: 0;
+  color: var(--text-muted);
+  font-size: 11px;
+  line-height: 18px;
+}
+
+.success-text {
+  color: var(--ok) !important;
+}
+
+.inspector-facts {
+  display: grid;
+  gap: var(--s2);
+  padding-top: var(--s3);
+  border-top: 1px solid var(--border);
+}
+
+.inspector-facts pre {
+  max-height: 220px;
+  margin: 0;
+  padding: var(--s3);
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--surface-2);
+  font: 11px/1.6 var(--font-mono);
+}
+
+.manual-text-input {
+  display: grid;
+  gap: var(--s2);
+  margin: 0;
+  padding-top: var(--s3);
+  border-top: 1px solid var(--border);
+}
+
+.manual-text-input .ui-field {
+  gap: 5px;
+}
+
+.manual-text-input .ui-field-label {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.manual-text-input textarea {
+  min-height: 84px;
+}
+
+.manual-text-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+}
+
+.live-preview {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  background: var(--device-frame-bg);
+}
+
+.live-preview .preview-media,
+.live-preview img,
+.live-preview canvas {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+
+.live-preview .ui-empty-state {
+  color: var(--text-on-dark);
+}
+
+.live-preview .ui-empty-state strong {
+  color: var(--text-on-dark);
+}
+
+.live-preview .ui-empty-icon {
+  color: var(--device-frame-muted);
+}
+
+.live-preview-caption {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  left: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+  min-width: 0;
+  padding: 5px 6px 5px 8px;
+  border: 1px solid var(--device-inner-border);
+  border-radius: var(--radius-control);
+  background: var(--device-overlay);
+  color: var(--text-on-dark);
+}
+
+.live-preview-caption .ui-status {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-on-dark);
+  font-size: 11px;
+}
+
+.live-preview-caption .ui-status-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.live-preview-meta {
+  flex: 0 0 auto;
+  color: var(--device-frame-muted);
+  font: 11px/1 var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.live-preview-caption .preview-stop.ui-button {
+  flex: 0 0 auto;
+  height: 24px;
+  padding: 0 7px;
+  border-color: transparent;
+  color: var(--text-on-dark);
+  font-size: 11px;
+}
+
+.live-preview-caption .preview-stop.ui-button:hover:not(:disabled) {
+  background: var(--device-inner-border);
+  color: var(--text-on-dark);
+}
+
+@media (max-width: 760px) {
+  .device-workspace.view-inspector .device-card,
+  .device-workspace.view-recording .device-card {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto auto auto;
+    min-height: 0;
+  }
+
+  .device-workspace.view-inspector .device-card > .device-card-title,
+  .device-workspace.view-recording .device-card > .device-card-title {
+    grid-column: 1;
+    grid-row: 1;
+  }
+
+  .device-workspace.view-inspector .phone-frame,
+  .device-workspace.view-recording .phone-frame {
+    grid-column: 1;
+    grid-row: 2;
+    max-width: 320px;
+  }
+
+  .device-workspace.view-inspector .device-tools,
+  .device-workspace.view-recording .device-tools {
+    grid-column: 1;
+    grid-row: 3;
+    max-height: none;
+  }
+
+  .device-workspace.view-inspector .device-card > .device-actions,
+  .device-workspace.view-recording .device-card > .device-actions {
+    grid-column: 1;
+    grid-row: 4;
+  }
+
+  .device-workspace.view-inspector .device-card > .preview-actions,
+  .device-workspace.view-recording .device-card > .preview-actions {
+    grid-column: 1;
+    grid-row: 5;
+  }
+
+  .device-workspace.view-inspector .device-card > .manual-session,
+  .device-workspace.view-recording .device-card > .manual-session {
+    grid-column: 1;
+    grid-row: 6;
+  }
+}
+
+/* 检查器 / 录制：同一张设备卡拆成左侧画面、右侧元素树与属性。
+   检查器是第三个工作区页签，录制是第四个；用当前选中页签限定作用域。 */
+.devices-page:has(.devices-workspace-nav .ui-tab:nth-child(3).is-selected)
+  .device-card,
+.devices-page:has(.devices-workspace-nav .ui-tab:nth-child(4).is-selected)
+  .device-card {
+  display: grid;
+  grid-template-columns: minmax(300px, 380px) minmax(0, 1fr) auto auto;
+  grid-template-rows: auto auto;
+  grid-auto-rows: min-content;
+  align-content: start;
+  align-items: start;
+  gap: var(--s3) var(--s5);
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.devices-page:has(.devices-workspace-nav .ui-tab:nth-child(3).is-selected)
+  .device-card
+  > *,
+.devices-page:has(.devices-workspace-nav .ui-tab:nth-child(4).is-selected)
+  .device-card
+  > * {
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+
+.devices-page:has(.devices-workspace-nav .ui-tab:nth-child(3).is-selected)
+  .device-card
+  > .device-card-title,
+.devices-page:has(.devices-workspace-nav .ui-tab:nth-child(4).is-selected)
+  .device-card
+  > .device-card-title {
+  grid-column: 1 / 3;
+  grid-row: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s4);
+  margin: 0;
+  padding: 0 0 var(--s2);
+  border-bottom: 1px solid var(--border);
+}
+
+.devices-page:has(.devices-workspace-nav .ui-tab:nth-child(3).is-selected)
+  .device-card
+  > .device-card-title
+  h2,
+.devices-page:has(.devices-workspace-nav .ui-tab:nth-child(4).is-selected)
+  .device-card
+  > .device-card-title
+  h2 {
+  margin: 0 0 1px;
+  font-size: 15px;
+  line-height: 20px;
+  font-weight: 600;
+}
+
+.devices-page:has(.devices-workspace-nav .ui-tab:nth-child(3).is-selected)
+  .device-card
+  > .device-card-title
+  .muted,
+.devices-page:has(.devices-workspace-nav .ui-tab:nth-child(4).is-selected)
+  .device-card
+  > .device-card-title
+  .muted {
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.devices-page:has(.devices-workspace-nav .ui-tab:nth-child(3).is-selected)
+  .device-card
+  > .preview-actions,
+.devices-page:has(.devices-workspace-nav .ui-tab:nth-child(4).is-selected)
+  .device-card
+  > .preview-actions,
+.devices-page:has(.devices-workspace-nav .ui-tab:nth-child(3).is-selected)
+  .device-card
+  > .device-actions,
+.devices-page:has(.devices-workspace-nav .ui-tab:nth-child(4).is-selected)
+  .device-card
+  > .device-actions {
+  grid-row: 1;
+  align-self: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+  margin: 0;
+  padding: 0;
+  border-top: 0;
+}
+
+.devices-page:has(.devices-workspace-nav .ui-tab:nth-child(3).is-selected)
+  .device-card
+  > .preview-actions,
+.devices-page:has(.devices-workspace-nav .ui-tab:nth-child(4).is-selected)
+  .device-card
+  > .preview-actions {
+  grid-column: 3;
+  justify-self: end;
+}
+
+.devices-page:has(.devices-workspace-nav .ui-tab:nth-child(3).is-selected)
+  .device-card
+  > .device-actions,
+.devices-page:has(.devices-workspace-nav .ui-tab:nth-child(4).is-selected)
+  .device-card
+  > .device-actions {
+  grid-column: 4;
+  justify-self: end;
+}
+
+.devices-page:has(.devices-workspace-nav .ui-tab:nth-child(3).is-selected)
+  .device-card
+  :is(.preview-actions, .device-actions)
+  button,
+.devices-page:has(.devices-workspace-nav .ui-tab:nth-child(4).is-selected)
+  .device-card
+  :is(.preview-actions, .device-actions)
+  button {
+  height: 26px;
+  min-height: 26px;
+  padding: 0 8px;
+  font-size: 12px;
+}
+
+.devices-page:has(.devices-workspace-nav .ui-tab:nth-child(3).is-selected)
+  .phone-frame,
+.devices-page:has(.devices-workspace-nav .ui-tab:nth-child(4).is-selected)
+  .phone-frame {
+  grid-column: 1;
+  grid-row: 2;
+  width: min(100%, 360px);
+  height: auto;
+  max-height: 680px;
+  min-height: 420px;
+  margin: 0 auto;
+  border-width: 4px;
+  border-radius: var(--radius-device);
+  box-shadow: var(--shadow-popover);
+}
+
+.devices-page:has(.devices-workspace-nav .ui-tab:nth-child(3).is-selected)
+  .phone-frame:focus,
+.devices-page:has(.devices-workspace-nav .ui-tab:nth-child(4).is-selected)
+  .phone-frame:focus {
+  box-shadow: var(--focus-ring), var(--shadow-popover);
+}
+
+.devices-page:has(.devices-workspace-nav .ui-tab:nth-child(3).is-selected)
+  .device-tools,
+.devices-page:has(.devices-workspace-nav .ui-tab:nth-child(4).is-selected)
+  .device-tools {
+  grid-column: 2 / 5;
+  grid-row: 2;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s3);
+  max-height: min(600px, calc(100vh - 320px));
+  margin: 0;
+  padding: var(--s4);
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.devices-page:has(.devices-workspace-nav .ui-tab:nth-child(3).is-selected)
+  .device-tools
+  > *,
+.devices-page:has(.devices-workspace-nav .ui-tab:nth-child(4).is-selected)
+  .device-tools
+  > * {
+  flex: 0 0 auto;
+}
+
+.devices-page:has(.devices-workspace-nav .ui-tab:nth-child(3).is-selected)
+  .device-tools
+  > .section-heading,
+.devices-page:has(.devices-workspace-nav .ui-tab:nth-child(4).is-selected)
+  .device-tools
+  > .section-heading {
+  order: 0;
+  margin: 0 0 var(--s1);
+  padding: 0;
+}
+
+.devices-page:has(.devices-workspace-nav .ui-tab:nth-child(3).is-selected)
+  .device-tools
+  > .section-heading
+  h3,
+.devices-page:has(.devices-workspace-nav .ui-tab:nth-child(4).is-selected)
+  .device-tools
+  > .section-heading
+  h3 {
+  margin: 0;
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.devices-page:has(.devices-workspace-nav .ui-tab:nth-child(3).is-selected)
+  .device-tools
+  > .section-heading
+  p,
+.devices-page:has(.devices-workspace-nav .ui-tab:nth-child(4).is-selected)
+  .device-tools
+  > .section-heading
+  p {
+  margin: 2px 0 0;
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.devices-page:has(.devices-workspace-nav .ui-tab:nth-child(3).is-selected)
+  .device-tools
+  > .tree-list,
+.devices-page:has(.devices-workspace-nav .ui-tab:nth-child(4).is-selected)
+  .device-tools
+  > .tree-list {
+  order: 1;
+  display: grid;
+  flex: 0 0 auto;
+  min-height: 168px;
+  max-height: 276px;
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+}
+
+.devices-page:has(.devices-workspace-nav .ui-tab:nth-child(3).is-selected)
+  .device-tools
+  > .tree-list
+  li,
+.devices-page:has(.devices-workspace-nav .ui-tab:nth-child(4).is-selected)
+  .device-tools
+  > .tree-list
+  li {
+  min-width: 0;
+}
+
+.devices-page:has(.devices-workspace-nav .ui-tab:nth-child(3).is-selected)
+  .device-tools
+  > .tree-list
+  button,
+.devices-page:has(.devices-workspace-nav .ui-tab:nth-child(4).is-selected)
+  .device-tools
+  > .tree-list
+  button {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  height: 28px;
+  min-height: 28px;
+  padding: 0 8px;
+  overflow: hidden;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-muted);
+  font-size: 12px;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.devices-page:has(.devices-workspace-nav .ui-tab:nth-child(3).is-selected)
+  .device-tools
+  > .tree-list
+  button:hover:not(:disabled),
+.devices-page:has(.devices-workspace-nav .ui-tab:nth-child(4).is-selected)
+  .device-tools
+  > .tree-list
+  button:hover:not(:disabled) {
+  border-color: var(--border);
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.devices-page:has(.devices-workspace-nav .ui-tab:nth-child(3).is-selected)
+  .device-tools
+  > .tree-list
+  button.selected,
+.devices-page:has(.devices-workspace-nav .ui-tab:nth-child(4).is-selected)
+  .device-tools
+  > .tree-list
+  button.selected {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.devices-page:has(.devices-workspace-nav .ui-tab:nth-child(3).is-selected)
+  .device-tools
+  > .inspector-panel,
+.devices-page:has(.devices-workspace-nav .ui-tab:nth-child(4).is-selected)
+  .device-tools
+  > .inspector-panel {
+  order: 2;
+}
+
+.devices-page:has(.devices-workspace-nav .ui-tab:nth-child(3).is-selected)
+  .device-tools
+  > p,
+.devices-page:has(.devices-workspace-nav .ui-tab:nth-child(4).is-selected)
+  .device-tools
+  > p {
+  order: 3;
+  margin: 0;
+}
+
+.devices-page:has(.devices-workspace-nav .ui-tab:nth-child(3).is-selected)
+  .device-tools
+  > button,
+.devices-page:has(.devices-workspace-nav .ui-tab:nth-child(4).is-selected)
+  .device-tools
+  > button {
+  order: 4;
+  align-self: flex-start;
+}
+
+.devices-page:has(.devices-workspace-nav .ui-tab:nth-child(3).is-selected)
+  .device-tools
+  > .manual-text-input,
+.devices-page:has(.devices-workspace-nav .ui-tab:nth-child(4).is-selected)
+  .device-tools
+  > .manual-text-input {
+  order: 5;
+}
+
+.devices-page:has(.devices-workspace-nav .ui-tab:nth-child(3).is-selected)
+  .device-tools
+  > .actions,
+.devices-page:has(.devices-workspace-nav .ui-tab:nth-child(4).is-selected)
+  .device-tools
+  > .actions {
+  order: 6;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+  margin: 0;
+}
+
+.devices-page:has(.devices-workspace-nav .ui-tab:nth-child(3).is-selected)
+  .device-tools
+  > details,
+.devices-page:has(.devices-workspace-nav .ui-tab:nth-child(4).is-selected)
+  .device-tools
+  > details {
+  order: 7;
+  margin: 0;
+  padding-top: var(--s3);
+  border-top: 1px solid var(--border);
+}
+
+.devices-page:has(.devices-workspace-nav .ui-tab:nth-child(3).is-selected)
+  .device-tools
+  > details
+  summary,
+.devices-page:has(.devices-workspace-nav .ui-tab:nth-child(4).is-selected)
+  .device-tools
+  > details
+  summary {
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.devices-page:has(.devices-workspace-nav .ui-tab:nth-child(3).is-selected)
+  .device-tools
+  > details
+  pre,
+.devices-page:has(.devices-workspace-nav .ui-tab:nth-child(4).is-selected)
+  .device-tools
+  > details
+  pre {
+  max-height: 260px;
+  overflow: auto;
+  white-space: pre-wrap;
+}
+
+/* 画面下方保留状态、代理、诊断与 App SDK 等原有入口，不再隐藏任何功能。 */
+.devices-page:has(.devices-workspace-nav .ui-tab:nth-child(3).is-selected)
+  .device-card
+  > p,
+.devices-page:has(.devices-workspace-nav .ui-tab:nth-child(4).is-selected)
+  .device-card
+  > p,
+.devices-page:has(.devices-workspace-nav .ui-tab:nth-child(3).is-selected)
+  .device-card
+  > .focus-hint,
+.devices-page:has(.devices-workspace-nav .ui-tab:nth-child(4).is-selected)
+  .device-card
+  > .focus-hint,
+.devices-page:has(.devices-workspace-nav .ui-tab:nth-child(3).is-selected)
+  .device-card
+  > .capture-caption,
+.devices-page:has(.devices-workspace-nav .ui-tab:nth-child(4).is-selected)
+  .device-card
+  > .capture-caption,
+.devices-page:has(.devices-workspace-nav .ui-tab:nth-child(3).is-selected)
+  .device-card
+  > .device-diagnostics,
+.devices-page:has(.devices-workspace-nav .ui-tab:nth-child(4).is-selected)
+  .device-card
+  > .device-diagnostics,
+.devices-page:has(.devices-workspace-nav .ui-tab:nth-child(3).is-selected)
+  .device-card
+  > button,
+.devices-page:has(.devices-workspace-nav .ui-tab:nth-child(4).is-selected)
+  .device-card
+  > button {
+  grid-column: 1;
+  max-width: 380px;
+  margin: 0;
+}
+
+.devices-page:has(.devices-workspace-nav .ui-tab:nth-child(3).is-selected)
+  .device-card
+  > .manual-session,
+.devices-page:has(.devices-workspace-nav .ui-tab:nth-child(4).is-selected)
+  .device-card
+  > .manual-session {
+  grid-column: 1;
+  max-width: 380px;
+  margin: 0;
+}
+
+.devices-page:has(.devices-workspace-nav .ui-tab:nth-child(3).is-selected)
+  .device-card
+  > .manual-receipt,
+.devices-page:has(.devices-workspace-nav .ui-tab:nth-child(4).is-selected)
+  .device-card
+  > .manual-receipt,
+.devices-page:has(.devices-workspace-nav .ui-tab:nth-child(3).is-selected)
+  .device-card
+  > .app-sdk-tools,
+.devices-page:has(.devices-workspace-nav .ui-tab:nth-child(4).is-selected)
+  .device-card
+  > .app-sdk-tools,
+.devices-page:has(.devices-workspace-nav .ui-tab:nth-child(3).is-selected)
+  .device-card
+  > .preparation,
+.devices-page:has(.devices-workspace-nav .ui-tab:nth-child(4).is-selected)
+  .device-card
+  > .preparation {
+  grid-column: 1 / -1;
+  margin-top: var(--s2);
+}
+
+@media (max-width: 900px) {
+  .devices-page:has(.devices-workspace-nav .ui-tab:nth-child(3).is-selected)
+    .device-card,
+  .devices-page:has(.devices-workspace-nav .ui-tab:nth-child(4).is-selected)
+    .device-card {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto auto auto auto;
+    min-height: 0;
+  }
+
+  .devices-page:has(.devices-workspace-nav .ui-tab:nth-child(3).is-selected)
+    .device-card
+    > .device-card-title,
+  .devices-page:has(.devices-workspace-nav .ui-tab:nth-child(4).is-selected)
+    .device-card
+    > .device-card-title {
+    grid-column: 1;
+    grid-row: 1;
+  }
+
+  .devices-page:has(.devices-workspace-nav .ui-tab:nth-child(3).is-selected)
+    .device-card
+    > .preview-actions,
+  .devices-page:has(.devices-workspace-nav .ui-tab:nth-child(4).is-selected)
+    .device-card
+    > .preview-actions,
+  .devices-page:has(.devices-workspace-nav .ui-tab:nth-child(3).is-selected)
+    .device-card
+    > .device-actions,
+  .devices-page:has(.devices-workspace-nav .ui-tab:nth-child(4).is-selected)
+    .device-card
+    > .device-actions {
+    grid-column: 1;
+    grid-row: 2;
+    justify-self: start;
+  }
+
+  .devices-page:has(.devices-workspace-nav .ui-tab:nth-child(3).is-selected)
+    .phone-frame,
+  .devices-page:has(.devices-workspace-nav .ui-tab:nth-child(4).is-selected)
+    .phone-frame {
+    grid-column: 1;
+    grid-row: 3;
+    max-width: 320px;
+  }
+
+  .devices-page:has(.devices-workspace-nav .ui-tab:nth-child(3).is-selected)
+    .device-tools,
+  .devices-page:has(.devices-workspace-nav .ui-tab:nth-child(4).is-selected)
+    .device-tools {
+    grid-column: 1;
+    grid-row: 4;
+    max-height: none;
+  }
+
+  .devices-page:has(.devices-workspace-nav .ui-tab:nth-child(3).is-selected)
+    .device-card
+    > p,
+  .devices-page:has(.devices-workspace-nav .ui-tab:nth-child(4).is-selected)
+    .device-card
+    > p,
+  .devices-page:has(.devices-workspace-nav .ui-tab:nth-child(3).is-selected)
+    .device-card
+    > .focus-hint,
+  .devices-page:has(.devices-workspace-nav .ui-tab:nth-child(4).is-selected)
+    .device-card
+    > .focus-hint,
+  .devices-page:has(.devices-workspace-nav .ui-tab:nth-child(3).is-selected)
+    .device-card
+    > .capture-caption,
+  .devices-page:has(.devices-workspace-nav .ui-tab:nth-child(4).is-selected)
+    .device-card
+    > .capture-caption,
+  .devices-page:has(.devices-workspace-nav .ui-tab:nth-child(3).is-selected)
+    .device-card
+    > .device-diagnostics,
+  .devices-page:has(.devices-workspace-nav .ui-tab:nth-child(4).is-selected)
+    .device-card
+    > .device-diagnostics,
+  .devices-page:has(.devices-workspace-nav .ui-tab:nth-child(3).is-selected)
+    .device-card
+    > button,
+  .devices-page:has(.devices-workspace-nav .ui-tab:nth-child(4).is-selected)
+    .device-card
+    > button,
+  .devices-page:has(.devices-workspace-nav .ui-tab:nth-child(3).is-selected)
+    .device-card
+    > .manual-session,
+  .devices-page:has(.devices-workspace-nav .ui-tab:nth-child(4).is-selected)
+    .device-card
+    > .manual-session {
+    grid-column: 1 / -1;
+    max-width: none;
+  }
+}

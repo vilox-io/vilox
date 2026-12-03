@@ -1,4 +1,12 @@
 import { useEffect, useRef, useState } from "react";
+import {
+  Boxes,
+  MoreHorizontal,
+  Plug,
+  RefreshCw,
+  Terminal,
+  Upload,
+} from "lucide-react";
 import { call } from "../bridge";
 import type {
   CaseDraftBase,
@@ -8,6 +16,22 @@ import type {
   MethodParams,
 } from "../generated/protocol";
 import { PathPicker } from "../native-picker";
+import { useStudio } from "../StudioContext";
+import { AppSDKTools } from "./AppSDKTools";
+import {
+  Badge,
+  Banner,
+  Button,
+  Drawer,
+  EmptyState,
+  Field,
+  Menu,
+  PageHeader,
+  Skeleton,
+  Tabs,
+  toast,
+} from "../ui";
+import "../styles/settings.css";
 
 type ManageMethod = "plugin.install" | "plugin.enable" | "plugin.remove";
 type ManageRequest = {
@@ -23,6 +47,7 @@ export function PluginCenter({
   online: boolean;
   created: (reference: CaseDraftBase) => void;
 }) {
+  const studio = useStudio();
   const [plugins, setPlugins] = useState<Plugin[]>([]);
   const [loading, setLoading] = useState(false);
   const [loaded, setLoaded] = useState(false);
@@ -30,6 +55,10 @@ export function PluginCenter({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [tab, setTab] = useState("plugins");
+  const [importing, setImporting] = useState(false);
+  const [detail, setDetail] = useState<Plugin>();
+  const [sdkDeviceId, setSdkDeviceId] = useState("");
   const [asset, setAsset] = useState<{
     plugin: string;
     version: string;
@@ -78,6 +107,22 @@ export function PluginCenter({
       operation.current++;
     };
   }, [online, workspace]);
+  const sdkDevices = studio.devices.filter((device) => {
+    const hold = studio.manualHolds.find(
+      (item) =>
+        item.workspaceId === workspace &&
+        item.deviceId === device.deviceId &&
+        item.holdId === device.holdId &&
+        item.ownerKind === "manual" &&
+        item.state === "active",
+    );
+    return !!hold && device.holdId === hold.holdId;
+  });
+  const sdkIds = sdkDevices.map((device) => device.deviceId).join(",");
+  useEffect(() => {
+    if (!sdkDevices.some((device) => device.deviceId === sdkDeviceId))
+      setSdkDeviceId(sdkDevices[0]?.deviceId ?? "");
+  }, [workspace, sdkIds]);
   async function manage(...request: ManageRequest) {
     const visit = ++operation.current;
     setAsset(undefined);
@@ -98,8 +143,10 @@ export function PluginCenter({
       }
       if (visit !== operation.current || !owner.current.online) return;
       const refreshed = await refresh();
-      if (refreshed && visit === operation.current)
+      if (refreshed && visit === operation.current) {
         setNotice("扩展包状态已更新；项目中的用例、Mock 和报告保留。");
+        toast("扩展包状态已更新", "ok");
+      }
     } catch (e) {
       if (visit === operation.current)
         setError(e instanceof Error ? e.message : String(e));
@@ -198,13 +245,17 @@ export function PluginCenter({
         owner.current.workspace === selected &&
         owner.current.online
       )
-        setNotice("已创建项目资产：" + result.path + "。插件原件保留。");
+        toast("已创建项目资产：" + result.path, "ok");
     } catch (e) {
       if (visit === operation.current && owner.current.workspace === selected)
         setError(e instanceof Error ? e.message : String(e));
     } finally {
       if (visit === operation.current) setBusy(false);
     }
+  }
+  function openDetail(plugin: Plugin) {
+    setAsset(undefined);
+    setDetail(plugin);
   }
   const groups = new Map<
     string,
@@ -224,327 +275,646 @@ export function PluginCenter({
       });
   }
   const unavailable = !online || busy || loading;
+  const bridgeCount = plugins.reduce(
+    (count, plugin) => count + (plugin.deviceBridges?.length ?? 0),
+    0,
+  );
+  const sdkDevice = sdkDevices.find(
+    (device) => device.deviceId === sdkDeviceId,
+  );
+  const sdkHold = sdkDevice
+    ? (studio.manualHolds.find(
+        (item) =>
+          item.workspaceId === workspace &&
+          item.deviceId === sdkDevice.deviceId &&
+          item.holdId === sdkDevice.holdId &&
+          item.ownerKind === "manual" &&
+          item.state === "active",
+      ) ?? null)
+    : null;
   return (
-    <section className="panel">
-      <h2>扩展中心</h2>
-      <p>
-        在这里管理本机的平台 CLI、业务解码、App SDK 桥和测试资产。
-        同一入口下的能力包可独立安装、更新、启停和移除；各包保留自己的版本。
-        本地或私有渠道的扩展包可直接导入，无需连接商店服务或选择测试项目。
-      </p>
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          void manage("plugin.install", { source: source.trim() });
-        }}
-      >
-        <label>
-          本机扩展包或目录
-          <input
-            value={source}
-            onChange={(e) => setSource(e.target.value)}
-            required
-            disabled={unavailable}
-            placeholder="/path/to/extension.vilox-plugin"
-          />
-        </label>
-        <PathPicker
-          mode="plugin"
-          scope="installed-plugins"
-          enabled={!unavailable}
-          onPick={(paths) => setSource(paths[0])}
-        >
-          选择扩展包
-        </PathPicker>
-        <button className="primary" disabled={unavailable || !source.trim()}>
-          导入 / 更新扩展包
-        </button>
-        <button
-          type="button"
-          disabled={unavailable}
-          onClick={() => void refresh()}
-        >
-          刷新目录
-        </button>
-      </form>
-      <p>更新某项能力时，导入与该包 ID 相同的新版包；其他包独立管理。</p>
-      {!online && <p role="status">连接 Vilox Engine 后管理本机扩展。</p>}
-      {online && loading && <p role="status">正在读取已安装扩展…</p>}
-      {online && busy && <p role="status">正在处理扩展操作…</p>}
-      {error && (
-        <p className="warning-text" role="alert">
-          {error}
-        </p>
-      )}
-      {notice && (
-        <p className="notice" role="status">
-          {notice}
-        </p>
-      )}
-      {online && loaded && !plugins.length && (
-        <p>尚未安装扩展包。可按需要独立导入平台工具或测试能力。</p>
-      )}
-      {Array.from(groups, ([key, group]) => (
-        <section className="panel" key={key} aria-label={group.name}>
-          <h3>{group.name}</h3>
-          {group.familyId && (
-            <p>
-              扩展入口 <code>{group.familyId}</code> · 已安装{" "}
-              {group.packages.length} 个独立能力包
-            </p>
-          )}
-          {group.packages.map((p) => (
-            <article className="panel" key={p.id + ":" + p.version}>
-              <h4>
-                {p.name} <small>{p.version}</small>
-              </h4>
-              <p>{p.description}</p>
-              <p>
-                包 ID <code>{p.id}</code> ·{" "}
-                {p.kind === "cli" ? "CLI 能力包" : "测试资产包"}
-                {" · "}
-                {p.enabled ? "已启用" : "已停用"}
-              </p>
-              <p>
-                本机安装目录：<code>{p.directory}</code>
-              </p>
-              {p.problem && (
-                <p className="warning-text" role="alert">
-                  扩展包不可用：{p.problem}
-                </p>
-              )}
-              <button
-                disabled={unavailable || !!p.problem}
-                onClick={() =>
-                  void manage("plugin.enable", {
-                    id: p.id,
-                    enabled: !p.enabled,
-                  })
-                }
-              >
-                {p.enabled ? "停用此包" : "启用此包"}
-              </button>
-              <button
-                disabled={unavailable}
-                onClick={() => void manage("plugin.remove", { id: p.id })}
-              >
-                移除此包
-              </button>
-              {p.kind === "cli" && (
-                <>
-                  <p>
-                    CLI 入口：<code>vilox {p.command}</code>
-                  </p>
-                  <details>
-                    <summary>包配置</summary>
-                    <p>
-                      可执行入口：<code>{p.entrypoint}</code>
-                    </p>
-                    {p.runtime && (
-                      <p>
-                        运行环境：<code>{p.runtime}</code>
-                      </p>
-                    )}
-                  </details>
-                  {!!p.commands?.length && (
-                    <details>
-                      <summary>CLI 命令 · {p.commands.length}</summary>
-                      <ul>
-                        {p.commands.map((command) => (
-                          <li key={command.name}>
-                            <code>
-                              vilox {p.command} {command.name}
-                            </code>{" "}
-                            · {command.description}
-                          </li>
-                        ))}
-                      </ul>
-                    </details>
-                  )}
-                  {!!p.decoders?.length && (
-                    <details>
-                      <summary>业务解码器 · {p.decoders.length}</summary>
-                      <p>在网络请求详情中显式选择已启用的解码器。</p>
-                      {p.decoders.map((decoder) => (
-                        <article key={decoder.id}>
-                          <h5>{decoder.id}</h5>
-                          <p>
-                            命令：<code>{decoder.command}</code>
-                          </p>
-                          <p>
-                            协议：<code>{decoder.schemaPath}</code>
-                          </p>
-                          {decoder.contextSchema && (
-                            <p>
-                              上下文配置协议：
-                              <code>{decoder.contextSchema}</code>
-                            </p>
-                          )}
-                          {decoder.streamCommand && (
-                            <p>
-                              流式解码命令：<code>{decoder.streamCommand}</code>
-                            </p>
-                          )}
-                        </article>
-                      ))}
-                    </details>
-                  )}
-                  {!!p.deviceBridges?.length && (
-                    <details>
-                      <summary>App SDK 桥 · {p.deviceBridges.length}</summary>
-                      <p>供已接入对应 SDK 的 App 显式连接使用。</p>
-                      {p.deviceBridges.map((bridge) => (
-                        <article key={bridge.id}>
-                          <h5>{bridge.id}</h5>
-                          <p>
-                            命令：<code>{bridge.command}</code>
-                          </p>
-                          <p>
-                            工具协议：<code>{bridge.schemaPath}</code>
-                          </p>
-                          {bridge.devicePort !== undefined && (
-                            <p>设备端口：{bridge.devicePort}</p>
-                          )}
-                        </article>
-                      ))}
-                    </details>
-                  )}
-                </>
-              )}
-              {p.kind === "testing" && (
-                <>
-                  <p>
-                    用例模板 · {p.templates?.length ?? 0}；业务资产 ·{" "}
-                    {p.assets?.length ?? 0}
-                  </p>
-                  {!p.enabled && <p>启用此包后可使用测试模板和业务资产。</p>}
-                  {(p.templates ?? []).map((t) => (
-                    <details key={t.id}>
-                      <summary>{t.title}</summary>
-                      <p>{t.description}</p>
-                      <form
-                        onSubmit={(e) => {
-                          e.preventDefault();
-                          void create(p, t);
-                        }}
-                      >
-                        <p>
-                          创建可编辑的 TypeScript
-                          用例副本，模板常量可在用例编辑器修改。
-                        </p>
-                        <button
-                          className="primary"
-                          disabled={
-                            unavailable ||
-                            !workspace ||
-                            !p.enabled ||
-                            !!p.problem
-                          }
-                        >
-                          在当前项目创建用例
-                        </button>
-                        {!workspace && <p>选择测试项目后使用模板。</p>}
-                      </form>
-                    </details>
-                  ))}
-                  {!!p.assets?.length && (
-                    <details>
-                      <summary>业务资产 · {p.assets.length}</summary>
-                      <p>
-                        查看原始 Mock
-                        数据、协议和配方；编辑后保存为项目副本，不自动应用到抓包会话。
-                      </p>
-                      <select
-                        aria-label={p.name + "业务资产"}
-                        defaultValue=""
-                        disabled={unavailable || !p.enabled || !!p.problem}
-                        onChange={(e) => {
-                          const item = p.assets?.find(
-                            (a) => a.id === e.target.value,
-                          );
-                          if (item) void preview(p, item);
-                        }}
-                      >
-                        <option value="">选择资源</option>
-                        {p.assets.map((a) => (
-                          <option key={a.id} value={a.id}>
-                            {a.name} · {a.kind}
-                          </option>
-                        ))}
-                      </select>
-                      {!workspace && (
-                        <p>
-                          可先预览业务资产；选择测试项目后保存原始资源或编辑后的副本。
-                        </p>
-                      )}
-                    </details>
-                  )}
-                </>
-              )}
-            </article>
-          ))}
-        </section>
-      ))}
-      {asset && (
-        <section className="panel">
-          <h3>{asset.item.name}</h3>
-          <p>
-            来源包 <code>{asset.plugin}</code> · {asset.version}
-          </p>
-          {asset.error && (
-            <p className="warning-text">{asset.error} 可复制原始文件到项目。</p>
-          )}
-          {asset.content !== undefined && (
-            <label>
-              资源内容
-              <textarea
-                className="code-editor"
-                spellCheck={false}
-                value={asset.content}
-                disabled={unavailable}
-                onChange={(e) =>
-                  setAsset({ ...asset, content: e.target.value })
-                }
-              />
-            </label>
-          )}
-          <label>
-            项目内新文件路径
-            <input
-              value={target}
-              disabled={unavailable}
-              onChange={(e) => setTarget(e.target.value)}
+    <div className="plugin-page">
+      <PageHeader
+        title="插件"
+        description="管理平台工具、业务解码与 App SDK 桥。"
+        actions={
+          <>
+            <Button
+              variant="ghost"
+              className="icon-button"
+              aria-label="刷新插件"
+              title="刷新插件"
+              icon={<RefreshCw size={16} strokeWidth={1.75} />}
+              disabled={!online || loading || busy}
+              onClick={() => void refresh()}
             />
-          </label>
-          <button
-            disabled={unavailable || !workspace || !target.trim()}
-            onClick={() => void copyAsset(false)}
-          >
-            复制原始资源
-          </button>
-          <button
-            disabled={
-              unavailable ||
-              !workspace ||
-              !target.trim() ||
-              asset.content === undefined
-            }
-            onClick={() => void copyAsset(true)}
-          >
-            保存编辑后的副本
-          </button>
-          <button
-            disabled={busy}
-            onClick={() => {
-              operation.current++;
-              setBusy(false);
-              setAsset(undefined);
-            }}
-          >
-            关闭资源
-          </button>
-        </section>
+            <Button
+              variant="primary"
+              icon={<Upload size={16} strokeWidth={1.75} />}
+              onClick={() => setImporting(true)}
+            >
+              导入插件
+            </Button>
+          </>
+        }
+      />
+      <div className="plugin-tabs-row">
+        <Tabs
+          items={[
+            { id: "plugins", label: "插件", count: plugins.length },
+            { id: "sdk", label: "App SDK", count: bridgeCount },
+          ]}
+          value={tab}
+          onChange={setTab}
+        />
+        <Badge tone={online ? "muted" : "warn"}>
+          {online ? `${plugins.length} 个已安装` : "离线"}
+        </Badge>
+      </div>
+      {tab === "plugins" && (
+        <div className="plugin-tab-body">
+          {!online && <Banner tone="warn">引擎未连接，插件暂不可用。</Banner>}
+          {online && loading && <Skeleton lines={5} />}
+          {online && busy && <Banner tone="info">正在更新插件。</Banner>}
+          {error && <Banner tone="err">{error}</Banner>}
+          {notice && <Banner tone="info">{notice}</Banner>}
+          {online && loaded && !plugins.length && (
+            <EmptyState
+              icon={<Plug size={32} strokeWidth={1.75} />}
+              title="尚未安装插件"
+              description="导入平台工具、业务解码或测试资产包。"
+              action={
+                <Button variant="secondary" onClick={() => setImporting(true)}>
+                  导入插件
+                </Button>
+              }
+            />
+          )}
+          {Array.from(groups, ([key, group]) => (
+            <section className="plugin-group" key={key} aria-label={group.name}>
+              <div className="plugin-group-head">
+                <div>
+                  <h3>{group.name}</h3>
+                  {group.familyId && (
+                    <p>
+                      扩展入口 <code>{group.familyId}</code>
+                    </p>
+                  )}
+                </div>
+                <span className="settings-note">
+                  {group.packages.length} 个能力包
+                </span>
+              </div>
+              <div className="plugin-list">
+                {group.packages.map((p) => {
+                  const switchReason =
+                    busy || loading
+                      ? "正在更新插件"
+                      : !online
+                        ? "引擎未连接"
+                        : p.problem
+                          ? "插件不可用"
+                          : undefined;
+                  const Icon = p.kind === "cli" ? Terminal : Boxes;
+                  return (
+                    <article
+                      className="plugin-row"
+                      key={p.id + ":" + p.version}
+                    >
+                      <span className="plugin-row-icon" aria-hidden="true">
+                        <Icon size={16} strokeWidth={1.75} />
+                      </span>
+                      <div className="plugin-row-copy">
+                        <div className="plugin-row-title">
+                          <button
+                            type="button"
+                            className="plugin-row-name"
+                            onClick={() => openDetail(p)}
+                          >
+                            {p.name}
+                          </button>
+                          <Badge tone="muted">{p.version}</Badge>
+                          {p.problem && <Badge tone="err">不可用</Badge>}
+                        </div>
+                        <p title={p.description}>{p.description}</p>
+                      </div>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={p.enabled}
+                        aria-label={(p.enabled ? "停用 " : "启用 ") + p.name}
+                        title={
+                          switchReason ?? (p.enabled ? "已启用" : "已停用")
+                        }
+                        className={
+                          "plugin-switch" + (p.enabled ? " is-on" : "")
+                        }
+                        disabled={Boolean(switchReason)}
+                        onClick={() =>
+                          void manage("plugin.enable", {
+                            id: p.id,
+                            enabled: !p.enabled,
+                          })
+                        }
+                      >
+                        <span aria-hidden="true" />
+                      </button>
+                      <div className="plugin-menu">
+                        <Menu
+                          ariaLabel={p.name + "更多操作"}
+                          trigger={
+                            <MoreHorizontal size={16} strokeWidth={1.75} />
+                          }
+                          items={[
+                            {
+                              label: "查看详情",
+                              onSelect: () => openDetail(p),
+                            },
+                            {
+                              label: p.enabled ? "停用" : "启用",
+                              onSelect: () =>
+                                void manage("plugin.enable", {
+                                  id: p.id,
+                                  enabled: !p.enabled,
+                                }),
+                              disabledReason: switchReason,
+                            },
+                            {
+                              label: "移除",
+                              onSelect: () =>
+                                void manage("plugin.remove", { id: p.id }),
+                              danger: true,
+                              disabledReason:
+                                !online || busy || loading
+                                  ? "正在更新插件"
+                                  : undefined,
+                            },
+                          ]}
+                        />
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            </section>
+          ))}
+        </div>
       )}
-    </section>
+      {tab === "sdk" && (
+        <div className="plugin-sdk-tab">
+          {!online && (
+            <Banner tone="warn">引擎未连接，App SDK 工具暂不可用。</Banner>
+          )}
+          {sdkDevices.length === 0 ? (
+            <EmptyState
+              icon={<Plug size={32} strokeWidth={1.75} />}
+              title="没有正在手工控制的设备"
+              description="先在设备页开启手工控制，再回到这里使用 App SDK 桥。"
+              action={
+                <Button
+                  variant="secondary"
+                  onClick={() => studio.setPage("devices")}
+                >
+                  前往设备
+                </Button>
+              }
+            />
+          ) : (
+            <>
+              {sdkDevices.length > 1 && (
+                <Field label="设备" hint="只列出已开启手工控制的设备。">
+                  <select
+                    value={sdkDeviceId}
+                    onChange={(event) => setSdkDeviceId(event.target.value)}
+                  >
+                    {sdkDevices.map((device) => (
+                      <option key={device.deviceId} value={device.deviceId}>
+                        {device.alias || device.model || device.deviceId}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+              )}
+              {sdkDevice && sdkHold && (
+                <AppSDKTools
+                  key={[workspace, sdkDevice.deviceId, sdkHold.holdId].join(
+                    ":",
+                  )}
+                  embedded
+                  workspace={workspace}
+                  device={sdkDevice}
+                  hold={sdkHold}
+                  online={online}
+                  ready={
+                    !sdkDevice.activeInputId &&
+                    sdkDevice.control?.status === "connected"
+                  }
+                  observedApp=""
+                  perform={studio.perform}
+                />
+              )}
+              <p className="settings-note">
+                录制中的 SDK 调用仍在设备检查器内完成。
+              </p>
+            </>
+          )}
+        </div>
+      )}
+      <Drawer
+        open={importing}
+        onClose={() => setImporting(false)}
+        title="导入插件"
+        width={480}
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setImporting(false)}>
+              取消
+            </Button>
+            <Button
+              variant="primary"
+              type="submit"
+              form="plugin-import"
+              disabledReason={
+                !online
+                  ? "引擎未连接"
+                  : !source.trim()
+                    ? "请选择插件包"
+                    : undefined
+              }
+            >
+              导入
+            </Button>
+          </>
+        }
+      >
+        <form
+          id="plugin-import"
+          className="plugin-import-drawer"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void manage("plugin.install", { source: source.trim() });
+          }}
+        >
+          <Field label="插件包或目录" hint="同一 ID 的新版本会更新现有插件。">
+            <input
+              autoFocus
+              value={source}
+              onChange={(e) => setSource(e.target.value)}
+              required
+              disabled={unavailable}
+              placeholder="/path/to/extension.vilox-plugin"
+            />
+          </Field>
+          <div className="plugin-picker">
+            <PathPicker
+              mode="plugin"
+              scope="installed-plugins"
+              enabled={!unavailable}
+              onPick={(paths) => setSource(paths[0])}
+            >
+              选择文件
+            </PathPicker>
+          </div>
+          <p className="settings-note">支持 .vilox-plugin 文件或目录。</p>
+        </form>
+      </Drawer>
+      {detail && (
+        <Drawer
+          open
+          onClose={() => {
+            setDetail(undefined);
+            setAsset(undefined);
+          }}
+          title={detail.name}
+          width={560}
+          footer={
+            <Button
+              variant="secondary"
+              onClick={() => {
+                setDetail(undefined);
+                setAsset(undefined);
+              }}
+            >
+              关闭
+            </Button>
+          }
+        >
+          <div className="plugin-detail">
+            <div className="plugin-detail-hero">
+              <span className="plugin-row-icon" aria-hidden="true">
+                {detail.kind === "cli" ? (
+                  <Terminal size={16} strokeWidth={1.75} />
+                ) : (
+                  <Boxes size={16} strokeWidth={1.75} />
+                )}
+              </span>
+              <div>
+                <p>{detail.description}</p>
+                <div className="plugin-detail-badges">
+                  <Badge tone="muted">{detail.version}</Badge>
+                  <Badge tone={detail.kind === "cli" ? "info" : "muted"}>
+                    {detail.kind === "cli" ? "CLI" : "测试资产"}
+                  </Badge>
+                  <Badge
+                    tone={
+                      detail.problem ? "err" : detail.enabled ? "ok" : "muted"
+                    }
+                  >
+                    {detail.problem
+                      ? "不可用"
+                      : detail.enabled
+                        ? "已启用"
+                        : "已停用"}
+                  </Badge>
+                </div>
+              </div>
+            </div>
+            {detail.problem && <Banner tone="err">{detail.problem}</Banner>}
+            <section className="settings-section">
+              <h3>信息</h3>
+              <dl className="settings-definition">
+                <div>
+                  <dt>包 ID</dt>
+                  <dd>
+                    <code>{detail.id}</code>
+                  </dd>
+                </div>
+                <div>
+                  <dt>安装目录</dt>
+                  <dd>
+                    <code>{detail.directory}</code>
+                  </dd>
+                </div>
+                {detail.kind === "cli" && (
+                  <>
+                    <div>
+                      <dt>CLI 入口</dt>
+                      <dd>
+                        <code>vilox {detail.command}</code>
+                      </dd>
+                    </div>
+                    <div>
+                      <dt>可执行文件</dt>
+                      <dd>
+                        <code>{detail.entrypoint}</code>
+                      </dd>
+                    </div>
+                    {detail.runtime && (
+                      <div>
+                        <dt>运行环境</dt>
+                        <dd>
+                          <code>{detail.runtime}</code>
+                        </dd>
+                      </div>
+                    )}
+                  </>
+                )}
+                {detail.kind === "testing" && (
+                  <>
+                    <div>
+                      <dt>用例模板</dt>
+                      <dd>{detail.templates?.length ?? 0}</dd>
+                    </div>
+                    <div>
+                      <dt>业务资产</dt>
+                      <dd>{detail.assets?.length ?? 0}</dd>
+                    </div>
+                  </>
+                )}
+              </dl>
+            </section>
+            {detail.kind === "cli" && !!detail.commands?.length && (
+              <section className="settings-section">
+                <h3>CLI 命令</h3>
+                <ul className="settings-detail-list">
+                  {detail.commands.map((command) => (
+                    <li key={command.name}>
+                      <code>
+                        vilox {detail.command} {command.name}
+                      </code>
+                      <span>{command.description}</span>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
+            {detail.kind === "cli" && !!detail.decoders?.length && (
+              <section className="settings-section">
+                <h3>业务解码器</h3>
+                {detail.decoders.map((decoder) => (
+                  <article className="settings-detail-item" key={decoder.id}>
+                    <h4>{decoder.id}</h4>
+                    <dl className="settings-definition">
+                      <div>
+                        <dt>命令</dt>
+                        <dd>
+                          <code>{decoder.command}</code>
+                        </dd>
+                      </div>
+                      <div>
+                        <dt>协议</dt>
+                        <dd>
+                          <code>{decoder.schemaPath}</code>
+                        </dd>
+                      </div>
+                      {decoder.contextSchema && (
+                        <div>
+                          <dt>上下文协议</dt>
+                          <dd>
+                            <code>{decoder.contextSchema}</code>
+                          </dd>
+                        </div>
+                      )}
+                      {decoder.streamCommand && (
+                        <div>
+                          <dt>流式命令</dt>
+                          <dd>
+                            <code>{decoder.streamCommand}</code>
+                          </dd>
+                        </div>
+                      )}
+                    </dl>
+                  </article>
+                ))}
+              </section>
+            )}
+            {detail.kind === "cli" && !!detail.deviceBridges?.length && (
+              <section className="settings-section">
+                <div className="settings-section-head">
+                  <div>
+                    <h3>App SDK 桥</h3>
+                    <p className="settings-note">
+                      供已接入对应 SDK 的 App 显式连接。
+                    </p>
+                  </div>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => {
+                      studio.setPage("inspect");
+                    }}
+                  >
+                    在检查器中打开
+                  </Button>
+                </div>
+                {detail.deviceBridges.map((bridge) => (
+                  <article className="settings-detail-item" key={bridge.id}>
+                    <h4>{bridge.id}</h4>
+                    <dl className="settings-definition">
+                      <div>
+                        <dt>命令</dt>
+                        <dd>
+                          <code>{bridge.command}</code>
+                        </dd>
+                      </div>
+                      <div>
+                        <dt>工具协议</dt>
+                        <dd>
+                          <code>{bridge.schemaPath}</code>
+                        </dd>
+                      </div>
+                      {bridge.devicePort !== undefined && (
+                        <div>
+                          <dt>设备端口</dt>
+                          <dd>{bridge.devicePort}</dd>
+                        </div>
+                      )}
+                    </dl>
+                  </article>
+                ))}
+              </section>
+            )}
+            {detail.kind === "testing" && (
+              <section className="settings-section">
+                <h3>用例模板</h3>
+                {!detail.enabled && (
+                  <Banner tone="warn">启用插件后可创建用例。</Banner>
+                )}
+                {!detail.templates?.length && (
+                  <p className="settings-note">此插件没有用例模板。</p>
+                )}
+                {detail.templates?.map((template) => (
+                  <article
+                    className="settings-detail-item settings-template"
+                    key={template.id}
+                  >
+                    <div>
+                      <h4>{template.title}</h4>
+                      <p>{template.description}</p>
+                    </div>
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      disabledReason={
+                        !workspace
+                          ? "未选择项目"
+                          : !detail.enabled
+                            ? "插件已停用"
+                            : detail.problem
+                              ? "插件不可用"
+                              : unavailable
+                                ? "正在更新插件"
+                                : undefined
+                      }
+                      onClick={() => void create(detail, template)}
+                    >
+                      创建用例
+                    </Button>
+                  </article>
+                ))}
+              </section>
+            )}
+            {detail.kind === "testing" && !!detail.assets?.length && (
+              <section className="settings-section">
+                <h3>业务资产</h3>
+                <Field label="资源" hint="预览和编辑只作用于项目副本。">
+                  <select
+                    aria-label={detail.name + "业务资产"}
+                    value={asset?.plugin === detail.id ? asset.item.id : ""}
+                    disabled={
+                      unavailable || !detail.enabled || !!detail.problem
+                    }
+                    onChange={(e) => {
+                      const item = detail.assets?.find(
+                        (a) => a.id === e.target.value,
+                      );
+                      if (item) void preview(detail, item);
+                    }}
+                  >
+                    <option value="">选择资源</option>
+                    {detail.assets.map((item) => (
+                      <option key={item.id} value={item.id}>
+                        {item.name} · {item.kind}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+                {asset?.plugin === detail.id && (
+                  <>
+                    {asset.error && (
+                      <Banner tone="err">
+                        {asset.error} 可复制原始文件到项目。
+                      </Banner>
+                    )}
+                    {asset.content !== undefined && (
+                      <Field label="资源内容" hint="保存副本不会修改插件原件。">
+                        <textarea
+                          className="code-editor"
+                          spellCheck={false}
+                          value={asset.content}
+                          disabled={unavailable}
+                          onChange={(e) =>
+                            setAsset({ ...asset, content: e.target.value })
+                          }
+                        />
+                      </Field>
+                    )}
+                    <Field label="项目内路径" hint="保存为当前项目内的新文件。">
+                      <input
+                        value={target}
+                        disabled={unavailable}
+                        onChange={(e) => setTarget(e.target.value)}
+                      />
+                    </Field>
+                    <div className="settings-actions">
+                      <Button
+                        variant="secondary"
+                        disabled={unavailable || !workspace || !target.trim()}
+                        onClick={() => void copyAsset(false)}
+                      >
+                        复制原始资源
+                      </Button>
+                      <Button
+                        variant="secondary"
+                        disabled={
+                          unavailable ||
+                          !workspace ||
+                          !target.trim() ||
+                          asset.content === undefined
+                        }
+                        onClick={() => void copyAsset(true)}
+                      >
+                        保存副本
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        disabled={busy}
+                        onClick={() => {
+                          operation.current++;
+                          setBusy(false);
+                          setAsset(undefined);
+                        }}
+                      >
+                        关闭资源
+                      </Button>
+                    </div>
+                  </>
+                )}
+              </section>
+            )}
+          </div>
+        </Drawer>
+      )}
+    </div>
   );
 }

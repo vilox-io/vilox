@@ -1,5 +1,7 @@
-import { useState } from "react";
+import { Copy } from "lucide-react";
 import type { DeviceOperation, NativeInput } from "../generated/protocol";
+import { Button, StatusDot, toast } from "../ui";
+import "../styles/runs.css";
 
 export interface ManualInputReceiptFacts {
   workspaceId: string;
@@ -16,7 +18,7 @@ export interface ManualInputReceiptFacts {
   rpcError?: { code?: string; settlement?: string; notAdmitted?: boolean };
 }
 
-// Copy public receipt facts explicitly; input payloads, target text, captures
+// Copy public input fields explicitly; input payloads, target text, captures
 // and arbitrary error.data never enter this view or its clipboard export.
 export function publicInputReceipt(input: NativeInput) {
   return {
@@ -42,7 +44,6 @@ export function publicInputReceipt(input: NativeInput) {
 }
 
 export function ManualInputReceipt({ value }: { value: ManualInputReceiptFacts }) {
-  const [notice, setNotice] = useState("");
   const input = value.input;
   const operationId = value.operationReceipt?.operationId;
   // RPC request IDs and native execution request IDs are separate namespaces.
@@ -51,36 +52,43 @@ export function ManualInputReceipt({ value }: { value: ManualInputReceiptFacts }
     operation: operationId ? { method: "device.operation.get", workspaceId: value.workspaceId, params: { operationId } } : undefined,
   };
   const exported = JSON.stringify({ ...value, readOnlyQueries: queries }, null, 2);
-  return <section className="diagnostic" aria-label="原手工输入回执" data-operation-id={operationId} data-input-id={input?.inputId}>
-    <h3>原输入回执 · {value.operation}</h3>
-    <p role={input?.settlement === "settled_ok" && !value.rpcError ? "status" : "alert"}>
-      原生结算：<strong>{input?.settlement ?? value.rpcError?.settlement ?? "未返回结算回执"}</strong>
-      {value.operationReceipt && <> · 操作状态：{value.operationReceipt.state}</>}
-    </p>
-    <p>项目：<code>{value.workspaceId}</code> · 设备：<code>{value.deviceId}</code><br />
-      原控制 hold：<code>{value.holdId}</code></p>
-    {operationId && <p>Engine 操作 operationId：<code>{operationId}</code></p>}
-    {value.submittedOperationId && <p>本次提交的 operationId：<code>{value.submittedOperationId}</code></p>}
-    {input && <p>原生输入 inputId：<code>{input.inputId}</code> · 原生会话：<code>{input.sessionId}</code>
-      {input.holdId && <> · 回执 hold：<code>{input.holdId}</code></>}</p>}
-    {input?.execution && <p>原生执行 requestId：<code>{input.execution.requestId}</code> · {input.execution.status}</p>}
-    {value.rpcError?.code && <p>RPC／响应诊断码：<code>{value.rpcError.code}</code></p>}
-    {value.operationReceipt?.code && <p>操作诊断码：<code>{value.operationReceipt.code}</code></p>}
-    {input?.errorCode && <p>输入诊断码：<code>{input.errorCode}</code></p>}
-    {input?.execution?.code && <p>原生执行诊断码：<code>{input.execution.code}</code></p>}
-    {input?.diagnostic && <p>诊断阶段：{input.diagnostic.stage} · 原公开原因码：{input.diagnostic.causes.join("、") || "无"}</p>}
-    {input?.receipt && <p>工具回执 inputId：<code>{input.receipt.inputId}</code> · {input.receipt.outcome} · {input.receipt.source}</p>}
-    {input?.execution?.act && <p>原生 Act：<code>{input.execution.act.actionId}</code> · effect {input.execution.act.effect}
-      {input.execution.act.failure && <> · {input.execution.act.failure}</>}</p>}
-    {value.screenshotRef && <p>输入依据截图 evidenceRef：<code>{value.screenshotRef}</code></p>}
-    <p className="muted">更新画面或结束控制不会改变这份回执。下方定位只用于查询原记录，不会重放输入；原生 requestId 不用于 Engine RPC 查询。</p>
-    <details><summary>复制公开回执与只读查询定位</summary>
-      <textarea className="code-editor" aria-label="原输入公开回执 JSON" readOnly rows={10} value={exported} />
-      <button type="button" onClick={() => {
-        void navigator.clipboard.writeText(exported).then(() => setNotice("已复制原回执与只读查询定位。"),
-          () => setNotice("剪贴板写入失败，请从上方只读文本手动复制。"));
-      }}>复制原回执</button>
-      {notice && <p role="status">{notice}</p>}
+  const ok = input?.settlement === "settled_ok" && !value.rpcError;
+  return <section className="manual-receipt" aria-label="手工输入记录" data-operation-id={operationId} data-input-id={input?.inputId}>
+    <div className="run-record-head">
+      <div>
+        <strong>{value.operation}</strong>
+        <small>{value.method === "manual.input" ? "手工输入" : "录制输入"}</small>
+      </div>
+      <StatusDot tone={ok ? "ok" : "warn"} label={input?.settlement ?? value.rpcError?.settlement ?? "无结果"} />
+    </div>
+    <dl className="run-facts-list">
+      <div><dt>项目</dt><dd><code>{value.workspaceId}</code></dd></div>
+      <div><dt>设备</dt><dd><code>{value.deviceId}</code></dd></div>
+      <div><dt>控制</dt><dd><code>{value.holdId}</code></dd></div>
+      {operationId && <div><dt>操作</dt><dd><code>{operationId}</code></dd></div>}
+      {value.operationReceipt && <div><dt>操作状态</dt><dd>{value.operationReceipt.state}</dd></div>}
+      {value.submittedOperationId && <div><dt>提交操作</dt><dd><code>{value.submittedOperationId}</code></dd></div>}
+      {input && <div><dt>输入</dt><dd><code>{input.inputId}</code></dd></div>}
+      {input && <div><dt>会话</dt><dd><code>{input.sessionId}</code></dd></div>}
+      {input?.execution && <div><dt>执行</dt><dd><code>{input.execution.requestId}</code> · {input.execution.status}</dd></div>}
+      {value.rpcError?.code && <div><dt>错误</dt><dd><code>{value.rpcError.code}</code></dd></div>}
+      {value.operationReceipt?.code && <div><dt>操作错误</dt><dd><code>{value.operationReceipt.code}</code></dd></div>}
+      {input?.errorCode && <div><dt>输入错误</dt><dd><code>{input.errorCode}</code></dd></div>}
+      {input?.execution?.code && <div><dt>执行错误</dt><dd><code>{input.execution.code}</code></dd></div>}
+      {input?.receipt && <div><dt>工具记录</dt><dd><code>{input.receipt.inputId}</code> · {input.receipt.outcome} · {input.receipt.source}</dd></div>}
+      {input?.diagnostic && <div><dt>诊断</dt><dd>{input.diagnostic.stage} · {input.diagnostic.causes.join("、") || "无"}</dd></div>}
+      {input?.execution?.act && <div><dt>操作结果</dt><dd>{input.execution.act.effect}{input.execution.act.failure ? ` · ${input.execution.act.failure}` : ""}</dd></div>}
+      {value.screenshotRef && <div><dt>截图</dt><dd><code>{value.screenshotRef}</code></dd></div>}
+    </dl>
+    <details>
+      <summary>公开内容与只读查询</summary>
+      <textarea className="code-editor" aria-label="公开输入记录 JSON" readOnly rows={10} value={exported} />
+      <div className="run-inline-actions">
+        <Button size="sm" variant="secondary" icon={<Copy size={16} strokeWidth={1.75} />} onClick={() => {
+          void navigator.clipboard.writeText(exported).then(() => toast("已复制", "ok"),
+            () => toast("剪贴板写入失败，请手动复制", "err"));
+        }}>复制</Button>
+      </div>
     </details>
   </section>;
 }

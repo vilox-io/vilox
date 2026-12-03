@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { Cable, RefreshCw } from "lucide-react";
 import { call } from "../bridge";
 import type {
   AppSDKBridge,
@@ -11,6 +12,16 @@ import type {
 import type { Perform } from "../types";
 import type { RecordingSDKParams, RecordingView } from "../recording-client";
 import { json } from "../components/ui";
+import {
+  Badge,
+  Banner,
+  Button,
+  EmptyState,
+  Field,
+  PageHeader,
+  Skeleton,
+} from "../ui";
+import "../styles/settings.css";
 
 const keyOf = (item: AppSDKBridge) =>
   JSON.stringify([item.pluginId, item.pluginVersion, item.bridgeId]);
@@ -24,6 +35,7 @@ export function AppSDKTools({
   observedApp,
   perform,
   recording,
+  embedded = false,
 }: {
   workspace: string;
   device: Device;
@@ -36,6 +48,7 @@ export function AppSDKTools({
     view: RecordingView;
     call: (params: RecordingSDKParams) => Promise<RecordingInputResult>;
   };
+  embedded?: boolean;
 }) {
   const identity = JSON.stringify([
     workspace,
@@ -105,13 +118,12 @@ export function AppSDKTools({
       (!!recording.view.value && recording.view.value.state !== "stopped"));
   const recordingReady =
     !recordingMode ||
-    (recording?.view.value?.state === "recording" &&
-      !recording.view.busy);
+    (recording?.view.value?.state === "recording" && !recording.view.busy);
   const recordedSDK = recording?.view.sdk;
   useEffect(() => {
     if (!recordedSDK) return;
     if (session && recordedSDK.result.sdkSessionId !== session.sdkSessionId) {
-      setError("原录制 SDK 回执与当前发现会话不一致，未作为当前工具结果展示。");
+      setError("原录制结果与当前发现会话不一致，未作为当前工具结果展示。");
       return;
     }
     showCall(recordedSDK.result);
@@ -129,11 +141,13 @@ export function AppSDKTools({
     setResult(receipt);
     setError("");
     if (receipt.settlement !== "completed")
-      setError(
-        `${receipt.errorCode ?? "SDK 调用失败"} · 本次调用未完成。`,
-      );
+      setError(`${receipt.errorCode ?? "SDK 调用失败"} · 本次调用未完成。`);
   }
-  function accept(value: unknown, kind: "connect" | "call" | "close", expectedInputId?: string) {
+  function accept(
+    value: unknown,
+    kind: "connect" | "call" | "close",
+    expectedInputId?: string,
+  ) {
     if (kind === "connect") {
       const connected = value as AppSDKSession;
       if (
@@ -147,7 +161,7 @@ export function AppSDKTools({
         connected.pluginVersion !== selected!.pluginVersion ||
         connected.bridgeId !== selected!.bridgeId
       )
-        throw new Error("SDK 回执与当前设备、hold、App 或插件版本不一致");
+        throw new Error("SDK 结果与当前设备、设备占用、App 或插件版本不一致");
       setSession(connected);
       setToolId("");
       setResult(undefined);
@@ -157,7 +171,7 @@ export function AppSDKTools({
         receipt.sdkSessionId !== session!.sdkSessionId ||
         (receipt.input && receipt.input.inputId !== expectedInputId)
       )
-        throw new Error("SDK 工具回执与当前会话或 inputId 不一致");
+        throw new Error("SDK 工具结果与当前会话或 inputId 不一致");
       showCall(receipt);
     } else {
       if (!(value as { closed?: boolean })?.closed)
@@ -210,18 +224,16 @@ export function AppSDKTools({
           });
           if (visit.current !== version) return;
           if (!value.sdk) {
-            setError(
-              "录制未提供 SDK 回执。",
-            );
+            setError("录制未提供 SDK 结果。");
             return;
           }
           if (value.sdk.sdkSessionId !== sdkSessionId)
-            throw new Error("SDK 录制回执与原发现会话不一致");
+            throw new Error("SDK 录制结果与原发现会话不一致");
           showCall(value.sdk);
         } catch (cause) {
           if (visit.current === version)
             setError(
-              (cause instanceof Error ? cause.message : "SDK 录制请求失败"),
+              cause instanceof Error ? cause.message : "SDK 录制请求失败",
             );
           throw cause;
         } finally {
@@ -242,54 +254,42 @@ export function AppSDKTools({
       try {
         let value: unknown;
         if (kind === "connect")
-          value = await call(
-            "device.app.sdk.connect",
-            workspace,
-            {
-              holdId: hold.holdId,
-              app: app.trim(),
-              request: {
-                pluginId: selected!.pluginId,
-                pluginVersion: selected!.pluginVersion,
-                bridgeId: selected!.bridgeId,
-                ...(expected.trim()
-                  ? { expectedSDKDeviceId: expected.trim() }
-                  : {}),
-              },
+          value = await call("device.app.sdk.connect", workspace, {
+            holdId: hold.holdId,
+            app: app.trim(),
+            request: {
+              pluginId: selected!.pluginId,
+              pluginVersion: selected!.pluginVersion,
+              bridgeId: selected!.bridgeId,
+              ...(expected.trim()
+                ? { expectedSDKDeviceId: expected.trim() }
+                : {}),
             },
-          );
+          });
         else if (kind === "call")
-          value = await call(
-            "device.app.sdk.call",
-            workspace,
-            {
-              holdId: hold.holdId,
-              app: session!.app,
-              request: {
-                pluginId: session!.pluginId,
-                pluginVersion: session!.pluginVersion,
-                bridgeId: session!.bridgeId,
-                inputId: inputId!,
-                tool: tool!.id,
-                params,
-                ...(expected.trim()
-                  ? { expectedSDKDeviceId: expected.trim() }
-                  : {}),
-              },
+          value = await call("device.app.sdk.call", workspace, {
+            holdId: hold.holdId,
+            app: session!.app,
+            request: {
+              pluginId: session!.pluginId,
+              pluginVersion: session!.pluginVersion,
+              bridgeId: session!.bridgeId,
+              inputId: inputId!,
+              tool: tool!.id,
+              params,
+              ...(expected.trim()
+                ? { expectedSDKDeviceId: expected.trim() }
+                : {}),
             },
-          );
+          });
         else
-          value = await call(
-            "device.app.sdk.close",
-            workspace,
-            { holdId: hold.holdId },
-          );
+          value = await call("device.app.sdk.close", workspace, {
+            holdId: hold.holdId,
+          });
         if (visit.current === version) accept(value, kind, inputId);
       } catch (cause) {
         if (visit.current === version)
-          setError(
-            (cause instanceof Error ? cause.message : "SDK 请求失败"),
-          );
+          setError(cause instanceof Error ? cause.message : "SDK 请求失败");
         throw cause;
       } finally {
         if (visit.current === version) {
@@ -299,106 +299,202 @@ export function AppSDKTools({
       }
     });
   }
+  const sessionLabel = !session
+    ? "空闲"
+    : session.state === "ready"
+      ? "运行中"
+      : session.state === "closed"
+        ? "已结束"
+        : "需要准备";
+  const sessionTone = !session
+    ? "muted"
+    : session.state === "ready"
+      ? "ok"
+      : session.state === "closed"
+        ? "muted"
+        : "warn";
+  const effectLabel = (effect: string) =>
+    effect === "read" ? "只读" : "写入或外部作用";
+  const resultLabel = (value: string) =>
+    (
+      ({
+        completed: "通过",
+        success: "通过",
+        failed: "失败",
+        fail: "失败",
+        skipped: "跳过",
+        running: "运行中",
+        cancelled: "已取消",
+      }) as Record<string, string>
+    )[value] ?? value;
+  const header = (
+    <div>
+      <h2>App SDK 工具</h2>
+      <p>连接 App SDK 桥，发现并调用设备工具。</p>
+    </div>
+  );
   return (
-    <details className="details-card app-sdk-tools">
-      <summary>App SDK 工具</summary>
-      <p className="muted">
-        使用本手工 hold
-        的设备通道。连接后读取实际工具目录；写入或外部作用的调用记录在设备输入账本中。
-      </p>
+    <section className={"app-sdk-tools" + (embedded ? " is-embedded" : "")}>
+      {embedded ? (
+        <div className="sdk-embedded-head">
+          {header}
+          <Badge tone={sessionTone}>{sessionLabel}</Badge>
+        </div>
+      ) : (
+        <PageHeader
+          title="App SDK 工具"
+          description="连接 App SDK 桥，发现并调用设备工具。"
+          actions={<Badge tone={sessionTone}>{sessionLabel}</Badge>}
+        />
+      )}
       {!hold || !ready ? (
-        <p>
+        <Banner tone="warn">
           {hold
-            ? "当前手工会话尚未就绪或有其他未结算操作；暂不接收新的 SDK 调用。"
-            : "先明确接管本设备并更新画面；当前不允许新的 SDK 调用。"}
-        </p>
+            ? "手工会话尚未就绪，暂不接收新的 SDK 调用。"
+            : "先接管设备并更新画面，再使用 App SDK 工具。"}
+        </Banner>
       ) : null}
-      <label>
-        SDK bridge
-        <select
-          aria-label="选择 App SDK bridge"
-          value={choice}
-          disabled={!available || (!!session && session.state !== "closed")}
-          onChange={(event) => setChoice(event.target.value)}
-        >
-          <option value="">请选择已安装的 bridge</option>
-          {catalog.map((item) => (
-            <option
-              key={keyOf(item)}
-              value={keyOf(item)}
-              disabled={!item.enabled || !!item.problem}
-            >
-              {item.title} · {item.pluginId} {item.pluginVersion} ·{" "}
-              {item.bridgeId}
-              {item.problem ? " · " + item.problem : ""}
-            </option>
-          ))}
-        </select>
-      </label>
-      <label>
-        授权 App
-        <input
-          aria-label="App SDK 目标 App"
-          value={app}
-          disabled={!available || (!!session && session.state !== "closed")}
-          onChange={(event) => setApp(event.target.value)}
-        />
-      </label>
-      <label>
-        预期 SDK deviceId（共享宿主通道时必填）
-        <input
-          aria-label="预期 SDK deviceId"
-          value={expected}
-          disabled={!available || (!!session && session.state !== "closed")}
-          onChange={(event) => setExpected(event.target.value)}
-        />
-      </label>
-      <div className="actions">
-        <button
-          disabled={
-            !available ||
-            !selected?.enabled ||
-            !!selected.problem ||
-            !app.trim() ||
-            (!!session && session.state !== "closed")
-          }
-          onClick={() => void execute("connect")}
-        >
-          连接并发现工具
-        </button>
-        <button
-          disabled={
-            !online || busy || !hold || scopeClosed
-          }
-          onClick={() => void execute("close")}
-        >
-          关闭本 hold 的 SDK 通道
-        </button>
-        <button
-          disabled={!online || busy}
-          onClick={() => setRefresh((value) => value + 1)}
-        >
-          刷新 bridge 目录
-        </button>
-      </div>
+      <section className="settings-section">
+        <div className="settings-section-head">
+          <div>
+            <h3>SDK 桥</h3>
+            <p className="settings-note">每个桥独立显示版本与可用状态。</p>
+          </div>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            icon={<RefreshCw size={16} strokeWidth={1.75} />}
+            disabled={!online || busy}
+            onClick={() => setRefresh((value) => value + 1)}
+          >
+            刷新
+          </Button>
+        </div>
+        {catalog.length ? (
+          <div className="sdk-list">
+            {catalog.map((item) => (
+              <button
+                type="button"
+                aria-pressed={choice === keyOf(item)}
+                className={
+                  "sdk-card" + (choice === keyOf(item) ? " is-selected" : "")
+                }
+                key={keyOf(item)}
+                disabled={
+                  !available ||
+                  (!!session && session.state !== "closed") ||
+                  !item.enabled ||
+                  !!item.problem
+                }
+                onClick={() => setChoice(keyOf(item))}
+              >
+                <span className="sdk-card-head">
+                  <strong>{item.title}</strong>
+                  <span className="sdk-badges">
+                    <Badge tone="muted">{item.pluginVersion}</Badge>
+                    <Badge
+                      tone={
+                        item.problem ? "err" : item.enabled ? "ok" : "muted"
+                      }
+                    >
+                      {item.problem ? "不可用" : item.enabled ? "启用" : "停用"}
+                    </Badge>
+                  </span>
+                </span>
+                <span className="sdk-card-meta">
+                  <code>{item.pluginId}</code> · {item.bridgeId}
+                </span>
+                {item.problem && (
+                  <small className="settings-error">{item.problem}</small>
+                )}
+              </button>
+            ))}
+          </div>
+        ) : (
+          <EmptyState
+            icon={<Cable size={32} strokeWidth={1.75} />}
+            title="没有可用的桥"
+            description="安装带 App SDK 桥的插件后刷新。"
+          />
+        )}
+      </section>
+      <section className="settings-section sdk-connect">
+        <h3>连接</h3>
+        <div className="settings-form">
+          <Field label="授权 App" hint="设备上已接入 SDK 的 App。">
+            <input
+              aria-label="App SDK 目标 App"
+              value={app}
+              disabled={!available || (!!session && session.state !== "closed")}
+              onChange={(event) => setApp(event.target.value)}
+            />
+          </Field>
+          <Field label="SDK deviceId" hint="共享宿主通道时必填。">
+            <input
+              aria-label="预期 SDK deviceId"
+              value={expected}
+              disabled={!available || (!!session && session.state !== "closed")}
+              onChange={(event) => setExpected(event.target.value)}
+            />
+          </Field>
+        </div>
+        <div className="settings-actions">
+          <Button
+            type="button"
+            variant={session?.state === "ready" ? "secondary" : "primary"}
+            disabled={
+              !available ||
+              !selected?.enabled ||
+              !!selected.problem ||
+              !app.trim() ||
+              (!!session && session.state !== "closed")
+            }
+            onClick={() => void execute("connect")}
+          >
+            连接并发现工具
+          </Button>
+          <Button
+            type="button"
+            variant="secondary"
+            disabled={!online || busy || !hold || scopeClosed}
+            onClick={() => void execute("close")}
+          >
+            关闭 SDK 通道
+          </Button>
+        </div>
+      </section>
       {scopeClosed && (
-        <p>
-          本 hold 的 SDK
-          通道已关闭。需要新连接时，请明确结束当前控制，再建立新的手工会话。
-        </p>
+        <Banner tone="warn">SDK 通道已关闭；需要时重新建立手工会话。</Banner>
       )}
       {session && (
-        <>
-          <p>
-            SDK 会话 <code>{session.sdkSessionId}</code> · {session.state} · App{" "}
-            {session.app} · manifest <code>{session.manifestHash}</code>
-          </p>
-          <details>
-            <summary>实际握手身份</summary>
-            <pre>{json(session.identity)}</pre>
-          </details>
-          <label>
-            实际发现工具
+        <section className="settings-section sdk-session">
+          <div className="settings-section-head">
+            <div>
+              <h3>SDK 会话</h3>
+              <p className="settings-note">连接后读取实际工具目录。</p>
+            </div>
+            <Badge tone={sessionTone}>{sessionLabel}</Badge>
+          </div>
+          <dl className="settings-definition">
+            <div>
+              <dt>会话</dt>
+              <dd>
+                <code>{session.sdkSessionId}</code>
+              </dd>
+            </div>
+            <div>
+              <dt>App</dt>
+              <dd>{session.app}</dd>
+            </div>
+            <div>
+              <dt>版本</dt>
+              <dd>
+                <code>{session.manifestHash}</code>
+              </dd>
+            </div>
+          </dl>
+          <Field label="工具" hint="选择此会话实际发现的工具。">
             <select
               aria-label="选择 App SDK 工具"
               value={toolId}
@@ -411,78 +507,115 @@ export function AppSDKTools({
               <option value="">请选择工具</option>
               {session.tools.map((item) => (
                 <option key={item.id} value={item.id}>
-                  {item.title} · {item.effect}
+                  {item.title} · {effectLabel(item.effect)}
                 </option>
               ))}
             </select>
-          </label>
+          </Field>
           {tool && (
             <>
-              <p>
-                {tool.description} · effect <strong>{tool.effect}</strong>
-              </p>
-              <details>
-                <summary>参数 schema</summary>
+              <div className="sdk-tool-summary">
+                <div>
+                  <h4>{tool.title}</h4>
+                  <p>{tool.description}</p>
+                </div>
+                <Badge tone={tool.effect === "read" ? "muted" : "warn"}>
+                  {effectLabel(tool.effect)}
+                </Badge>
+              </div>
+              <div className="sdk-code-block">
+                <span>参数 schema</span>
                 <pre>{json(tool.parameters)}</pre>
-              </details>
-              <textarea
-                className="code-editor"
-                aria-label="App SDK 工具参数 JSON"
-                value={parameters}
-                disabled={!available}
-                onChange={(event) => setParameters(event.target.value)}
-              />
-              <button
-                disabled={!available || session.state !== "ready"}
-                onClick={() => void execute("call")}
-              >
-                调用选定工具
-                {tool.effect !== "read" ? "（写入或外部作用）" : "（只读）"}
-              </button>
+              </div>
+              <Field label="参数 JSON" hint="须为 JSON object。">
+                <textarea
+                  className="code-editor"
+                  aria-label="App SDK 工具参数 JSON"
+                  value={parameters}
+                  disabled={!available}
+                  onChange={(event) => setParameters(event.target.value)}
+                />
+              </Field>
+              <div className="settings-actions">
+                <Button
+                  type="button"
+                  variant="primary"
+                  disabled={!available || session.state !== "ready"}
+                  onClick={() => void execute("call")}
+                >
+                  调用工具
+                </Button>
+              </div>
             </>
           )}
-        </>
+          <div className="sdk-code-block">
+            <span>握手身份</span>
+            <pre>{json(session.identity)}</pre>
+          </div>
+        </section>
       )}
       {recordingMode && (
-        <p role="status">
-          SDK 调用通过 Engine 录制：
-          {recording?.view.value?.state || "录制中"}
+        <Banner tone="info">
+          SDK 调用正在录制：{recording?.view.value?.state || "录制中"}
           {recordedSDK && (
             <>
               {" "}
-              · 录制操作 <code>{recordedSDK.operationId}</code>
+              · 操作 <code>{recordedSDK.operationId}</code>
             </>
           )}
-        </p>
+        </Banner>
       )}
       {recordingMode &&
         result?.effect === "read" &&
         result.settlement === "completed" && (
-          <p>
-            已完成的只读 SDK 调用可录制为操作；它不是断言，不新增 requires
-            义务。
-          </p>
+          <p className="settings-note">只读调用可录制为操作，不新增断言。</p>
         )}
-      {error && <p role="alert">{error}</p>}
+      {error && <Banner tone="err">{error}</Banner>}
       {result && (
-        <div role="status">
-          <p>
-            效果分类 {result.effect} · 回执 {result.settlement} · 已派发{" "}
-            {String(result.dispatched)}
-            {result.errorCode ? " · " + result.errorCode : ""}
-          </p>
-          {result.input && (
-            <p>
-              原输入 <code>{result.input.inputId}</code> ·{" "}
-              {result.input.settlement} · certainty {result.input.certaintyMode}
-            </p>
+        <section className="settings-section sdk-result" role="status">
+          <h3>结果</h3>
+          <dl className="settings-definition">
+            <div>
+              <dt>效果</dt>
+              <dd>{effectLabel(result.effect)}</dd>
+            </div>
+            <div>
+              <dt>结果</dt>
+              <dd>{resultLabel(result.settlement)}</dd>
+            </div>
+            <div>
+              <dt>已派发</dt>
+              <dd>{String(result.dispatched)}</dd>
+            </div>
+            {result.errorCode && (
+              <div>
+                <dt>错误</dt>
+                <dd>
+                  <code>{result.errorCode}</code>
+                </dd>
+              </div>
+            )}
+            {result.input && (
+              <>
+                <div>
+                  <dt>输入</dt>
+                  <dd>
+                    <code>{result.input.inputId}</code>
+                  </dd>
+                </div>
+                <div>
+                  <dt>输入结果</dt>
+                  <dd>{resultLabel(result.input.settlement)}</dd>
+                </div>
+              </>
+            )}
+          </dl>
+          {result.result !== undefined && (
+            <pre className="sdk-result-json">{json(result.result)}</pre>
           )}
-          {result.result !== undefined && <pre>{json(result.result)}</pre>}
-        </div>
+        </section>
       )}
-      <p className="muted">
-        关闭 bridge/socket 只关闭本地通道资源。
-      </p>
-    </details>
+      <p className="settings-note">关闭桥或 socket 只释放本地通道资源。</p>
+    </section>
   );
 }

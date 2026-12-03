@@ -26,6 +26,7 @@ import {
   json,
   names,
 } from "../components/ui";
+import "../styles/runs.css";
 
 export type RunCoverageTarget = MethodParams<"run.start">["coverageTargets"][number];
 export function coverageTargetLabel(target: RunCoverageTarget) {
@@ -61,7 +62,7 @@ export function WorkspaceForm({
 }) {
   const [root, setRoot] = useState("");
   return (
-    <form
+    <form className="form-card"
       onSubmit={(e) => {
         e.preventDefault();
         const f = new FormData(e.currentTarget);
@@ -73,6 +74,10 @@ export function WorkspaceForm({
         });
       }}
     >
+      <div className="form-intro">
+        <h2>工作区身份</h2>
+        <p>绑定被测项目的绝对目录与三端 App 标识；不会上传项目文件。</p>
+      </div>
       <label>
         工作区名称
         <input name="name" required placeholder="例如：商城三端回归" />
@@ -95,7 +100,7 @@ export function WorkspaceForm({
           </label>
         ))}
       </div>
-      <button className="primary">创建工作区</button>
+      <div className="form-actions"><button className="btn btn-primary">创建工作区</button></div>
     </form>
   );
 }
@@ -114,7 +119,7 @@ export function RunForm({
   const [coverageTargets, setCoverageTargets] = useState<RunCoverageTarget[]>([]);
   const [error, setError] = useState("");
   const submission = useRunSubmission(workspace, perform, onStarted);
-  return <form onChange={event => {
+  return <form className="form-card" onChange={event => {
     const next = new FormData(event.currentTarget).getAll("devices").map(String);
     if (next.join("\n") !== deviceIds.join("\n")) setDeviceIds(next);
   }} onSubmit={event => {
@@ -127,6 +132,10 @@ export function RunForm({
       ...(sourceRunId ? { sourceRunId } : {}),
       allowFlaky: form.get("flaky") === "on", debug: form.get("debug") === "on" });
   }}>
+    <div className="form-intro">
+      <h2>运行配置</h2>
+      <p>选择冻结版本、覆盖目标与候选设备；候选数量不会扩大覆盖分母。</p>
+    </div>
     {sourceRunId && <p>本次运行来源：<code>{sourceRunId}</code>。原报告保持封存；请核对本次版本和设备。</p>}
     <label>已冻结版本
       <select name="definition" required value={definitionHash} disabled={!online} onChange={event => {
@@ -156,6 +165,6 @@ export function RunForm({
     <label className="check-label"><input name="debug" type="checkbox" />在每项 SDK 操作前暂停，在运行页逐步放行</label>
     <label className="check-label"><input name="flaky" type="checkbox" />允许不稳定结果使用退出码 0（仍标为不稳定）</label>
     {(error || submission.error) && <p role="alert">{error || submission.error}</p>}
-    <button className="primary" disabled={!online || submission.blocked || !definitionHash || !coverageTargets.length}>{!deviceIds.length ? "创建任务并等待分配" : "发起回归"}</button>
+    <div className="form-actions"><button className="btn btn-primary" disabled={!online || submission.blocked || !definitionHash || !coverageTargets.length}>{!deviceIds.length ? "创建任务并等待分配" : "发起回归"}</button></div>
   </form>;
 }
