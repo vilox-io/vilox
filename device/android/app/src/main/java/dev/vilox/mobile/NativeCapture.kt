@@ -351,7 +351,7 @@ internal class NativeCapture(private val ui: UiAutomation, private val session: 
     @Suppress("DEPRECATION")
     private fun activeRoot(): AccessibilityNodeInfo? {
         val nativeWindows = ui.windows
-        try { return nativeWindows.firstOrNull { it.isActive }?.root }
+        try { return nativeWindows.filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }.maxByOrNull { it.layer }?.root }
         finally { nativeWindows.forEach { it.recycle() } }
     }
 
