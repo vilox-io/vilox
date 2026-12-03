@@ -20,6 +20,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -117,11 +118,20 @@ type Netplane struct {
 	// Serializes one source lifecycle mutation and closure per Session without
 	// holding a non-reentrant mutex across device I/O. Guarded by mu.
 	sessionLifecycle map[string]*sessionLifecycleState
+	mockMu           sync.Mutex
+	mockWatcherMu    sync.Mutex
+	mockWatchers     map[string]*mockWatcher
+	mockApplied      map[string]string
+	mockHitsMu       sync.RWMutex
+	mockHits         map[string]map[string]*atomic.Int64
 }
 
 func New(s *store.Store, e *evidence.Store) *Netplane {
 	n := &Netplane{DB: s, Evidence: e, listeners: map[string]*listener{}, drain: 5 * time.Second,
 		sessionLifecycle: map[string]*sessionLifecycleState{},
+		mockWatchers:     map[string]*mockWatcher{},
+		mockApplied:      map[string]string{},
+		mockHits:         map[string]map[string]*atomic.Int64{},
 		captureMemory:    newCaptureMemory(contracts.MaxCaptureMemoryBytes, contracts.MaxWorkspaceCaptureMemoryBytes),
 		ruleMemory:       newCaptureMemory(contracts.MaxCaptureMemoryBytes, contracts.MaxWorkspaceCaptureMemoryBytes)}
 	if _, err := rand.Read(n.cursorKey[:]); err != nil {
@@ -923,6 +933,28 @@ func (n *Netplane) Resume(ctx context.Context, workspace string, expected Sessio
 	if s.State != "paused" {
 		return s, errors.New("SESSION_NOT_PAUSED")
 	}
+	if s.Owner.Kind == "run" && s.Handover.ManualOwner.Kind == "manual" {
+		n.mockMu.Lock()
+		state, err := n.loadMockLibrary(ctx, workspace)
+		if err != nil {
+			n.mockMu.Unlock()
+			return s, err
+		}
+		rules, err := compileActiveScene(ctx, state.Library)
+		if err != nil {
+			n.mockMu.Unlock()
+			return s, err
+		}
+		saved, err := n.SaveRules(ctx, workspace, rules)
+		if err != nil {
+			n.mockMu.Unlock()
+			return s, err
+		}
+		n.mockMu.Unlock()
+		s.Rules = rules
+		s.RuleRevision = saved.Revision
+		s.RulesHash = rulesHash(rules)
+	}
 	var final Session
 	_, e := n.activate(ctx, workspace, s.DeviceID, s.SessionID, "manual", s.SessionID, s.Generation, s.RuleRevision, s.Rules, func(binding contracts.Binding) ([]store.Doc, error) {
 		latest := l.session
@@ -936,6 +968,7 @@ func (n *Netplane) Resume(ctx context.Context, workspace string, expected Sessio
 		latest.BindingID = binding.BindingID
 		latest.MockSetID, latest.MockRevision = binding.MockSetID, binding.MockRevision
 		latest.RuleRevision, latest.MockStates = binding.RuleRevision, binding.MockStates
+		latest.Rules = append([]Rule{}, s.Rules...)
 		latest.RulesHash = rulesHash(latest.Rules)
 		final = latest
 		return []store.Doc{{Kind: "network_session", ID: s.SessionID, Workspace: workspace, Value: latest, Expected: &rev}}, nil
@@ -1021,7 +1054,7 @@ func (n *Netplane) Close() error {
 		sessions = append(sessions, l.session)
 	}
 	n.mu.Unlock()
-	var result error
+	result := n.stopMockWatchers()
 	for _, session := range sessions {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		closeErr := n.closeSession(ctx, session.WorkspaceID, session.SessionID, true)

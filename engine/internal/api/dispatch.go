@@ -37,6 +37,8 @@ func (s *Server) dispatch(ctx context.Context, p authz.Principal, r contracts.AP
 		return s.testOperation(ctx, p, r)
 	case "network":
 		return s.networkOperation(ctx, p, r)
+	case "mock":
+		return s.mockOperation(ctx, r.WorkspaceID, r.Method, r.Params)
 	case "report", "evidence", "baseline":
 		return s.evidenceOperation(ctx, p, r)
 	default:

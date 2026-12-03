@@ -165,7 +165,18 @@ func composeAttemptRules(binding *runtimeBinding, parts []*attemptRulePart) (*ad
 
 func (n *Netplane) RegisterAttemptMock(ctx context.Context, workspace, bindingID string, q contracts.AttemptNetMockParams) (contracts.NetworkMockRegistration, error) {
 	var result contracts.NetworkMockRegistration
-	plan, err := compileRulePlan(ctx, n.ruleMemory, workspace, q.Rules)
+	rules := append([]Rule{}, q.Rules...)
+	if len(q.Selections) != 0 {
+		selected, err := n.compileNamedMocks(ctx, workspace, q.Selections)
+		if err != nil {
+			return result, err
+		}
+		rules = append(rules, selected...)
+	}
+	if len(rules) == 0 {
+		return result, errors.New("MOCK_RULES_REQUIRED")
+	}
+	plan, err := compileRulePlan(ctx, n.ruleMemory, workspace, rules)
 	if err != nil {
 		return result, err
 	}

@@ -15,7 +15,7 @@ import {autoDismissOperation,handleInterruption,type InterruptionRequest,type In
 import type {NativeInputArgs,NativeInputParams,OperationParams} from "./operation-contract.js";
 import type {AttemptBackendParams,AttemptResolveParams,AttemptResolveResult,NetworkProxyEndpoint,AttemptNetFlowsParams,AttemptNetFieldsParams,NetworkFlowsReadResult,NetworkFieldsReadResult,NativeInput,NativeReadRequest,NativeReadResult,Observation} from "./generated/protocol.js";
 import {createNetworkScope,type NetworkMockHandle,type NetworkRecordingHandle,type NetworkRequestExpectation,type NetworkDecodedFlowResult} from "./network.js";
-import type {NetworkRequestMatch,NetworkRule,NetworkCapturedRequest,AttemptNetCaptureParams,AttemptNetRecordStartParams,AttemptNetDecodeParams} from "./generated/protocol.js";
+import type {NetworkRequestMatch,NetworkCapturedRequest,AttemptNetCaptureParams,AttemptNetRecordStartParams,AttemptNetDecodeParams} from "./generated/protocol.js";
 export interface Fixture<T> {
   name: string;
   setup: (
@@ -67,7 +67,7 @@ export interface TestContext {
   };
   net: {
     uniqueId: () => string;
-    mock: (rules: NetworkRule[]) => Promise<NetworkMockHandle>;
+    mock: ReturnType<typeof createNetworkScope>["mock"];
     request: (match: NetworkRequestMatch, obligationId?: string) => NetworkRequestExpectation;
     observe: ReturnType<typeof createNetworkScope>["observe"];
     capture: (match: NetworkRequestMatch, options?: Omit<AttemptNetCaptureParams, "match"> & { signal?: AbortSignal }) => Promise<NetworkCapturedRequest>;
