@@ -23,8 +23,6 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -173,17 +171,14 @@ fun StartupScreen(startAutomatically: Boolean = false) {
     LaunchedEffect(phase) {
         if (phase == "showing") { delay(2_000); phase = "completed" }
     }
-    ScrollPage {
-        Text("This is an in-app startup screen.")
-        Button(onClick = { phase = "showing" }, Modifier.id("lab-startup-start")) { Text("Start startup") }
-        if (phase != "showing") Text("Startup: $phase", Modifier.id("lab-startup-state"))
-        Text("Startup content", Modifier.id("lab-startup-content"))
-    }
-    if (phase == "showing") {
-        Dialog(
-            onDismissRequest = {},
-            properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnBackPress = false, dismissOnClickOutside = false),
-        ) {
+    Box(Modifier.fillMaxSize()) {
+        ScrollPage {
+            Text("This is an in-app startup screen.")
+            Button(onClick = { phase = "showing" }, Modifier.id("lab-startup-start")) { Text("Start startup") }
+            if (phase != "showing") Text("Startup: $phase", Modifier.id("lab-startup-state"))
+            Text("Startup content", Modifier.id("lab-startup-content"))
+        }
+        if (phase == "showing") {
             Surface(Modifier.fillMaxSize().then(ResourceIds).id("lab-startup-overlay"), color = Color(0xFF0F172A), contentColor = Color.White) {
                 Column(
                     Modifier.fillMaxSize().padding(24.dp),
