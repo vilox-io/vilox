@@ -6,6 +6,7 @@ import (
 	"dev.vilox/engine/internal/providers"
 	"errors"
 	"maps"
+	"strings"
 )
 
 // discoveredWirelessCarrier selects the network carrier the Engine itself
@@ -37,10 +38,8 @@ func (a *Authority) ConnectWireless(ctx context.Context, workspace, device strin
 	if err != nil {
 		return contracts.Device{}, err
 	}
-	// iOS native carriers are owned by Apple CoreDevice: the Engine cannot
-	// select or switch them, so this is an explicit platform fact, not a retry.
 	if current.Platform == "ios" {
-		return current, errors.New("WIRELESS_DISCOVERY_UNSUPPORTED")
+		return a.connectWirelessIOS(ctx, workspace, current)
 	}
 	if _, ok := a.providers[current.Platform].(providers.WirelessDebugger); !ok {
 		return current, errors.New("WIRELESS_DISCOVERY_UNSUPPORTED")
@@ -77,5 +76,97 @@ func (a *Authority) ConnectWireless(ctx context.Context, workspace, device strin
 	parameters["address"] = address
 	parameters["binding"] = maps.Clone(source.BindingProof)
 	record, err := a.runPreparation(ctx, device, providers.Preparation{WorkspaceID: workspace}, "wireless", parameters, &d)
+	return record.CandidateDevice, err
+}
+
+func iosWirelessIdentity(d contracts.Device) string {
+	if id, ok := strings.CutPrefix(d.PlatformIdentityRef, "ios:"); ok && id != "" {
+		return id
+	}
+	return d.DebugTarget
+}
+
+// selectIOSWirelessCandidate chooses one currently paired local-network
+// CoreDevice entry for this exact Apple hardware identity. The callable target
+// and the hardware UDID differ on CoreDevice, so matching uses both.
+func selectIOSWirelessCandidate(d contracts.Device, discovery contracts.WirelessDiscovery) (contracts.WirelessCandidate, error) {
+	identity := iosWirelessIdentity(d)
+	selected := contracts.WirelessCandidate{}
+	for _, candidate := range discovery.Candidates {
+		if candidate.Transport != "network" || candidate.PairingState != "paired" {
+			continue
+		}
+		matched := candidate.HardwareID != "" && candidate.HardwareID == identity ||
+			candidate.Target == identity || candidate.Target == d.DebugTarget || candidate.Target == d.PlatformIdentityRef
+		if !matched {
+			continue
+		}
+		if selected.Target != "" && selected.Target != candidate.Target {
+			return contracts.WirelessCandidate{}, errors.New("WIRELESS_DEVICE_NOT_FOUND")
+		}
+		selected = candidate
+	}
+	if selected.Target == "" {
+		return contracts.WirelessCandidate{}, errors.New("WIRELESS_DEVICE_NOT_FOUND")
+	}
+	return selected, nil
+}
+
+func (a *Authority) connectWirelessIOS(ctx context.Context, workspace string, current contracts.Device) (contracts.Device, error) {
+	if current.Kind != "physical" {
+		return current, errors.New("WIRELESS_DISCOVERY_UNSUPPORTED")
+	}
+	debugger, ok := a.providers[current.Platform].(providers.WirelessDebugger)
+	if !ok {
+		return current, errors.New("WIRELESS_DISCOVERY_UNSUPPORTED")
+	}
+	discovery, err := debugger.DiscoverWireless(ctx)
+	if err != nil {
+		return current, err
+	}
+	candidate, err := selectIOSWirelessCandidate(current, discovery)
+	if err != nil {
+		return current, err
+	}
+	// Serialize publication with normal inventory. This observes Apple's
+	// current carrier; it does not activate, pair or switch CoreDevice itself.
+	if err = a.discovery.LockContext(ctx); err != nil {
+		return current, err
+	}
+	connection, err := debugger.ConnectWirelessDebug(ctx, candidate.Target)
+	if err == nil {
+		err = a.publishInventory(ctx, discoveryResult{platform: current.Platform, report: connection.Discovery}, nil)
+	}
+	a.discovery.Unlock()
+	if err != nil {
+		return current, err
+	}
+	lock := a.lane(current.DeviceID)
+	lock.Lock()
+	d, err := a.Device(ctx, current.DeviceID)
+	if err != nil {
+		lock.Unlock()
+		return contracts.Device{}, err
+	}
+	// The first network connection needs no native switch: Apple's CoreDevice
+	// route is already the carrier. A prepared session is switched below.
+	if d.PreparationID == "" {
+		lock.Unlock()
+		return d, nil
+	}
+	source, err := a.completedPreparationBinding(ctx, d)
+	lock.Unlock()
+	if err != nil {
+		return d, err
+	}
+	// Apple's CoreDevice route is the carrier; the native session is replaced
+	// only through the same recorded preparation owner as Android and Harmony.
+	parameters := maps.Clone(source.Parameters)
+	if parameters == nil {
+		parameters = map[string]any{}
+	}
+	parameters["address"] = iosWirelessIdentity(d)
+	parameters["binding"] = maps.Clone(source.BindingProof)
+	record, err := a.runPreparation(ctx, current.DeviceID, providers.Preparation{WorkspaceID: workspace}, "wireless", parameters, &d)
 	return record.CandidateDevice, err
 }

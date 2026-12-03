@@ -75,6 +75,7 @@ func (a *Authority) currentPreparation(ctx context.Context, id string, requested
 	}
 	apps := append([]string{contracts.AppID(workspace.Apps, device.Platform, device.Kind)}, workspace.AllowedApps[device.Platform]...)
 	apps = append(apps, providers.SystemConfigurationApps(device.Platform)...)
+	apps = append(apps, providers.SystemDialogApps(device.Platform)...)
 	actual := map[string]bool{}
 	for _, app := range apps {
 		actual[app] = true

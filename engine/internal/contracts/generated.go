@@ -4,7 +4,7 @@ package contracts
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "5b0f1da7ee69dfae868f8732b3273aba77e5bf58b99a5d211891a861cb97b9b4"
+const SchemaHash = "ee8e66cc21b73f4c53a0d8dbf97ea11a0e44a09e2a7bc7d942d0b27cd2c81946"
 const NativeSchemaHash = "5e36e95b6953084c8c7d04103e1881a402aabf8d41af1d49c4d60a23a2867029"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
@@ -1082,6 +1082,11 @@ type AuthorTestOptions struct {
 	Retry        int64             `json:"retry,omitempty,omitzero"`
 	Recovery     map[string]any    `json:"recovery,omitempty,omitzero"`
 	TimeoutMs    int64             `json:"timeoutMs,omitempty,omitzero"`
+}
+type AutoDismissRule struct {
+	App      string   `json:"app,omitempty,omitzero"`
+	Selector Selector `json:"selector"`
+	Tap      any      `json:"tap"`
 }
 type BaselineApproval struct {
 	BaselineID  string `json:"baselineId"`
@@ -4717,6 +4722,7 @@ type WirelessCandidate struct {
 	Name            string `json:"name"`
 	Kind            string `json:"kind"`
 	Target          string `json:"target"`
+	HardwareID      string `json:"hardwareId,omitempty,omitzero"`
 	Transport       string `json:"transport"`
 	PairingState    string `json:"pairingState,omitempty,omitzero"`
 	ConnectionState string `json:"connectionState,omitempty,omitzero"`
@@ -4921,8 +4927,8 @@ var Methods = map[string]MethodInfo{
 	"workspace.retire":                 {"policy.admin", true, true, "required", "workspace retire", "", "", "Retire an inactive workspace into an active workspace without moving historical documents or releasing resources.", "rpc", false},
 	"device.wireless.discover":         {"view", false, false, "optional", "devices wireless discover", "vilox_devices", "view", "Read first-connection facts using official Android ADB mDNS, Apple CoreDevice discovery, or Harmony HDC target inventory. Pairing advertisements, paired USB devices and current network connections are distinct facts; no executor preparation or connection is inferred.", "rpc", false},
 	"device.wireless.pair":             {"control.manual", true, false, "required", "devices wireless pair", "vilox_devices", "device", "Establish platform debug trust once: Android 11+ uses the displayed network pairing endpoint and six-digit code; Apple uses an exact discovered CoreDevice identifier and official manage pair, then reads back paired state. Harmony authorizes HDC on the device and has no synthetic pairing operation. No USB/Agent prerequisite is added to Android. CLI reads Android code without echo from stdin; it is never journaled or passed in child argv. Pairing never proves wireless or native-control readiness.", "rpc", false},
-	"device.wireless.connect":          {"control.manual", true, false, "required", "devices wireless connect", "vilox_devices", "device", "Confirm first network debug access and publish hardware/carrier facts through existing inventory. Android uses one adb connect to an explicit remote IP:port; Harmony uses one hdc tconn to an already enabled remote TCP endpoint without changing debug mode or disconnecting USB. Apple manages its network connection: only an exact discovered, paired, currently wireless CoreDevice succeeds; wired/disconnected devices return guidance errors. Never installs, attaches or switches a native executor/session, and never replays an uncertain input.", "rpc", false},
-	"device.connection.switchWireless": {"control.manual", true, true, "required", "devices connection switch-wireless", "", "", "Switch an already prepared Android or Harmony native execution session to the network carrier the Engine currently discovers for the same hardware identity, preserving its native identity, ownership, closure obligations and unknown-input fence. The caller never supplies an IP or port; zero or several discovered carriers return WIRELESS_CARRIER_NOT_DISCOVERED or WIRELESS_CARRIER_AMBIGUOUS. Platform trust must already be established through device.wireless.pair; this never performs first-time pairing. iOS native carriers are managed by Apple CoreDevice.", "rpc", false},
+	"device.wireless.connect":          {"control.manual", true, false, "required", "devices wireless connect", "vilox_devices", "device", "Confirm network debug access and publish hardware/carrier facts through existing inventory. With an explicit target, Android uses one adb connect to that IP:port and Harmony uses one hdc tconn to that enabled TCP endpoint without switching a prepared native session. Without target, deviceId selects the network carrier the Engine currently discovers for the same hardware identity on Android, iOS and Harmony; an already prepared native session is switched to that carrier. iOS matches the paired localNetwork CoreDevice by UDID, and its first connection only publishes that Apple-managed carrier. Never replays an uncertain input.", "rpc", false},
+	"device.connection.switchWireless": {"control.manual", true, true, "required", "devices connection switch-wireless", "", "", "Switch an already prepared Android, iOS or Harmony native execution session to the network carrier the Engine currently discovers for the same hardware identity, preserving its native identity, ownership, closure obligations and unknown-input fence. The caller never supplies an IP or port; zero or several discovered carriers return WIRELESS_CARRIER_NOT_DISCOVERED or WIRELESS_CARRIER_AMBIGUOUS, and iOS returns WIRELESS_DEVICE_NOT_FOUND until the iPhone is paired and visible on the local network. Platform trust must already be established through device.wireless.pair; this never performs first-time pairing. Apple manages the CoreDevice network connection; Vilox selects only the paired localNetwork entry.", "rpc", false},
 }
 
-var NativeSourceHashes = map[string]string{"android": "9c9209beb573af9517f7081f3427135d5235c135521930c09681779e3d125edc", "ios": "21f7e51706045dd2fefaa77e8dcdc06626adf52396ad70f642946cf012d00622", "harmony": "5d1533e3fa6a8a8efd16497879f09edc66d5061cbcf08dbd51ae8bc848df780a"}
+var NativeSourceHashes = map[string]string{"android": "9c9209beb573af9517f7081f3427135d5235c135521930c09681779e3d125edc", "ios": "a15d730a4ced91da27e7b0205f1a1d513fc93cdfbc32fb168f1d690584909b61", "harmony": "77f68bc64e499ab15aecbd86bb2d88f1d221e769973a2c00d16fffd378c8ee48"}

@@ -51,7 +51,9 @@ def ts_type(s, inherited=None):
     elif t=='object' or 'properties' in s or 'required' in s:
         keys=list(s.get('properties',{})) if 'properties' in s else s.get('required',[])
         fields=[json.dumps(key)+('' if key in s.get('required',[]) else '?')+': '+ts_type(properties.get(key,{})) for key in keys]
-        if fields:pieces.append('{ '+'; '.join(fields)+' }')
+        if fields:
+            pieces.append('{ '+'; '.join(fields)+' }')
+            if s.get('additionalProperties') is True:pieces.append('Record<string, unknown>')
         elif isinstance(s.get('additionalProperties'),dict):pieces.append('Record<string, '+ts_type(s['additionalProperties'])+'>')
         elif s.get('additionalProperties') is False:pieces.append('Record<string, never>')
         elif t=='object':pieces.append('Record<string, unknown>')

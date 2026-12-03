@@ -147,6 +147,7 @@ func publicMessage(code string) string {
 	messages["HOST_CA_KEY_MISMATCH"] = "本机测试 CA 的证书与密钥不匹配，未自动替换。"
 	messages["NETWORK_CAPTURE_CONTROL_SOURCE_UNAVAILABLE"] = "设备调试连接当前不可用，抓包来源和关闭结果尚未确认。恢复连接后可继续核对。"
 	messages["ANDROID_WIRELESS_PHYSICAL_TARGET_REQUIRED"] = "所选无线服务尚未确认为安卓真机，请选择手机实际广播的连接服务。"
+	messages["WIRELESS_DEVICE_NOT_FOUND"] = "请确认 iPhone 与 Mac 在同一 Wi-Fi，且已在 Xcode 或本机配对过一次。"
 	if m := messages[code]; m != "" {
 		return m
 	}

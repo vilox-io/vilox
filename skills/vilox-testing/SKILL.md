@@ -214,6 +214,48 @@ state, replay an unknown operation, fabricate terminal receipts or use manual
 attestation to release native-input quarantine. The explicit human App-management
 release described above is a different decision, not terminal-effect evidence.
 
+## System and app dialogs
+
+Workspace policy `systemDialogs` defaults to `accept`. In that mode a UI action
+that cannot find its target, or a foreground observation from a recognized
+system dialog package, gets one automatic dismissal attempt before the original
+action is retried once. Android permission controllers and package installer,
+Android ANR (`android` with Wait/等待), iOS SpringBoard Alert, and Harmony
+permission manager dialogs are recognized. Only affirmative buttons such as
+允许, 仅在使用中允许, Allow, While using, OK, 好, 确定, or ANR 等待/Wait are
+tapped. `manual` is honored only when explicitly written into policy; otherwise
+normal test execution does not stop for `INTERRUPTION_REQUIRES_MANUAL`.
+
+For App-owned popups, workspace policy can declare rules. Rules are evaluated
+first; then the generic safe-modal rule runs:
+
+```json
+{
+  "policy": {
+    "systemDialogs": "accept",
+    "autoDismiss": [
+      {"app": "tv.danmaku.bili", "selector": {"role": "dialog"}, "tap": "以后再说"}
+    ]
+  }
+}
+```
+
+`selector` identifies the popup, `tap` is exact button text or a portable
+selector, and `app` is optional. Generic handling requires a dialog/alert/popup/
+modal/overlay role or class, or a full-screen floating-window layer, and a safe
+button such as 同意, 我知道了, 暂不更新, 稍后, 跳过, 关闭, 取消, 不再提醒,
+Not now, Later, Skip, Close or OK; a clickable unlabeled close icon in the
+popup's top-right is also allowed.
+Handling is not opportunistic: it starts only after a missing-target failure or
+with a system package in the foreground. Deny/reject, delete, uninstall, pay,
+purchase and similar destructive buttons are never tapped.
+
+Every handling writes one `auto-dismiss-<id>` JSON attachment to the report with
+`source` (`system` or `app`), `platform`, popup `package`, `button`, the trigger,
+the action receipt, and `before`/`after` observation, screenshot and tree
+references. The dismissal target is tapped once; the original action is at most
+retried once, and no failed dismissal is replayed.
+
 ## Evidence and handoff
 
 Use observed same-frame targets and source-backed checks. Preview pixels,

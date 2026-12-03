@@ -35,7 +35,7 @@ func (s *Server) workspaceOperation(ctx context.Context, p authz.Principal, r co
 		if e != nil {
 			return nil, e
 		}
-		w := contracts.Workspace{WorkspaceID: store.ID("workspace"), Name: str(x, "name"), Root: root, Apps: apps, AllowedApps: map[string][]string{}, BackendOrigins: stringsParam(x, "backendOrigins"), Policy: map[string]any{"flaky": "strict", "unattendedBorrowManualNet": false, "mcp": map[string]any{"view": true, "device": false, "network": false, "run": false, "freeze": false}, "program": map[string]any{"view": true, "device": false, "network": false, "run": false}}, Evidence: map[string]any{"retentionDays": 90, "maxBytes": "21474836480"}, CreatedAt: store.Now()}
+		w := contracts.Workspace{WorkspaceID: store.ID("workspace"), Name: str(x, "name"), Root: root, Apps: apps, AllowedApps: map[string][]string{}, BackendOrigins: stringsParam(x, "backendOrigins"), Policy: map[string]any{"flaky": "strict", "unattendedBorrowManualNet": false, "systemDialogs": "accept", "mcp": map[string]any{"view": true, "device": false, "network": false, "run": false, "freeze": false}, "program": map[string]any{"view": true, "device": false, "network": false, "run": false}}, Evidence: map[string]any{"retentionDays": 90, "maxBytes": "21474836480"}, CreatedAt: store.Now()}
 		if raw, exists := x["networkEnvironment"]; exists {
 			value, err := decodeParams[contracts.NetworkEnvironment](raw)
 			if err != nil {
@@ -148,6 +148,9 @@ func (s *Server) workspace(ctx context.Context, id string) (contracts.Workspace,
 }
 
 func validateWorkspace(w contracts.Workspace) error {
+	if err := validateWorkspacePolicy(w.Policy); err != nil {
+		return err
+	}
 	if w.NetworkEnvironment != nil {
 		if err := netplane.ValidateNetworkEnvironment(*w.NetworkEnvironment); err != nil {
 			return err
@@ -170,6 +173,27 @@ func validateWorkspace(w contracts.Workspace) error {
 			}
 		default:
 			return errors.New("EVIDENCE_CONFIG_FIELD_UNKNOWN")
+		}
+	}
+	return nil
+}
+
+func validateWorkspacePolicy(policy map[string]any) error {
+	if value, exists := policy["systemDialogs"]; exists {
+		mode, ok := value.(string)
+		if !ok || mode != "accept" && mode != "manual" {
+			return errors.New("INVALID_SYSTEM_DIALOGS_POLICY")
+		}
+	}
+	if value, exists := policy["autoDismiss"]; exists {
+		rules, ok := value.([]any)
+		if !ok || len(rules) > 64 {
+			return errors.New("INVALID_AUTO_DISMISS_RULES")
+		}
+		for _, rule := range rules {
+			if contracts.Validate("AutoDismissRule", rule) != nil {
+				return errors.New("INVALID_AUTO_DISMISS_RULE")
+			}
 		}
 	}
 	return nil

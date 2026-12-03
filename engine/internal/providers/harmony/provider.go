@@ -28,6 +28,7 @@ type Provider struct {
 	emulatorTool   string
 	processTool    string
 	socketTool     string
+	ime            imeSessions
 	editorMu       sync.Mutex
 	editorServices map[string]*editorCaptureService
 }

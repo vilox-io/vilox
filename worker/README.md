@@ -59,7 +59,7 @@ Vilox 内置的测试作者模块，随匹配的 Runtime 提供，不单独发�
 项目中同名 npm 包，也不执行它的依赖。收集产物保留此运行时身份，执行时必须匹配。
 编辑器类型配置与普通 Node 裸运行是不同边界；没有 Vilox 的收集/执行工具不能直接运行导出的 TS。
 
-用例必须声明检查项及来源。收集冻结模块图和所有声明的数据资产；执行只读快照。动态资产路径请在 `defineConfig({assets:[...]})` 明确列出。没有 beforeAll、suite/worker 级 fixture，也没有自动原生输入重试。`ctx.ui.tap/type` 和 `Locator` 只等待树观察，不重发已经写入输入日志的原生动作；`ctx.ui.locator(selector, obligationId)` 或 `expect(locator, obligationId)` 的期望 ID 必须对应冻结的 `requires` 检查项。需要默认稳定 ID 时可用 `locatorId(selector)` 同时声明同名 obligation。
+用例必须声明检查项及来源。收集冻结模块图和所有声明的数据资产；执行只读快照。动态资产路径请在 `defineConfig({assets:[...]})` 明确列出。没有 beforeAll、suite/worker 级 fixture，也没有无条件的原生输入重试。唯一例外是目标缺失时先尝试一次报告记录与恢复：`systemDialogs: "accept"`（默认）下处理识别出的系统弹窗，其他前台 App 则先匹配工作区 `autoDismiss` 规则、再匹配安全模态按钮；随后用新的操作/输入身份重试原动作一次。弹窗点击本身不重放，处理不了仍按原错误失败。`ctx.ui.tap/type` 和 `Locator` 不重发已经写入输入日志的未知动作；`ctx.ui.locator(selector, obligationId)` 或 `expect(locator, obligationId)` 的期望 ID 必须对应冻结的 `requires` 检查项。需要默认稳定 ID 时可用 `locatorId(selector)` 同时声明同名 obligation。每次自动处理都写入 `auto-dismiss-*` 报告附件，包含来源、包名、按钮及前后截图/树引用。
 
 用数据清单生成 Mock 变体时，在注册 `test(...)` 前调用 `asset(path)` 读出每个变体，再由测试函数使用已读到的内容。这样漏声明的文件会在收集时报出具体路径，不用等设备跑到那个变体。`network.scope` 也在收集时核对；找不到具名 scope 会指出用例和 scope。测试体中按运行结果计算的路径仍须事先声明，收集不会试跑测试体或设备操作来推断路径。
 

@@ -168,6 +168,7 @@ static BOOL ViloxEditableType(XCUIElementType type) {
 static NSString *ViloxRole(XCUIElementType type) {
     if (ViloxEditableType(type)) return @"textbox";
     switch (type) {
+        case XCUIElementTypeAlert: return @"alert";
         case XCUIElementTypeButton: return @"button";
         case XCUIElementTypeCheckBox: return @"checkbox";
         case XCUIElementTypeRadioButton: return @"radio";

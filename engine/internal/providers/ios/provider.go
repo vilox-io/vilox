@@ -71,7 +71,10 @@ func (p *Provider) PlanPreparation(ctx context.Context, r contracts.PreparationR
 		return r, targetErr
 	}
 	if r.Kind == "wireless" {
-		return r, errors.New("IOS_USES_PAIRED_COREDEVICE_CARRIER")
+		if simulator {
+			return r, errors.New("IOS_USES_PAIRED_COREDEVICE_CARRIER")
+		}
+		return p.PlatformProvider.PlanPreparation(ctx, r, prep)
 	}
 	if filepath.Base(prep.Artifact) != "vilox-ios-agent-delivery.json" {
 		return r, &providers.PrepareError{Code: "IOS_AGENT_DELIVERY_REQUIRED", BeforeEffect: true}

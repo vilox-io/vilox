@@ -1,0 +1,11 @@
+{
+  "subtypes": [
+    {
+      "icon": "$media:app_icon",
+      "id": "ViloxIme",
+      "label": "$string:vilox_ime_label",
+      "locale": "en-US",
+      "mode": "lower"
+    }
+  ]
+}

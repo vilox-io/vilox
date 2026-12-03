@@ -2,7 +2,7 @@ import {errorDiagnostics} from "./author-error.js";
 import {randomUUID} from "node:crypto";
 import {AsyncLocalStorage} from "node:async_hooks";
 import {runtime,hash,type Registration} from "./runtime.js";
-import {op,ownOperation,sendOperation,OpError} from "./operation.js";
+import {op,opInput,opWithSignal,ownOperation,OpError} from "./operation.js";
 import {Locator,screenshotEvidence,type TextLocatorOptions,type RoleLocatorOptions} from "./locator.js";
 import {textMatch,SelectorError,type Selector} from "./selector.js";
 import {createWebViews,type WebViews} from "./webview.js";
@@ -11,7 +11,7 @@ import {createLockedAI,type LockedAI} from "./ai-lock.js";
 import {createAppSDK,type AppSDK} from "./app-sdk.js";
 import {duration} from "./duration.js";
 import {appIdFor} from "./app-id.js";
-import {handleInterruption,type InterruptionRequest,type InterruptionResult} from "./interruption.js";
+import {autoDismissOperation,handleInterruption,type InterruptionRequest,type InterruptionResult} from "./interruption.js";
 import type {NativeInputArgs,NativeInputParams,OperationParams} from "./operation-contract.js";
 import type {AttemptBackendParams,AttemptResolveParams,AttemptResolveResult,NetworkProxyEndpoint,AttemptNetFlowsParams,AttemptNetFieldsParams,NetworkFlowsReadResult,NetworkFieldsReadResult,NativeInput,NativeReadRequest,NativeReadResult,Observation} from "./generated/protocol.js";
 import {createNetworkScope,type NetworkMockHandle,type NetworkRecordingHandle,type NetworkRequestExpectation,type NetworkDecodedFlowResult} from "./network.js";
@@ -121,11 +121,8 @@ export async function makeContext(
   const setupPath = new AsyncLocalStorage<readonly string[]>();
   let cleaning = false;
   const network = createNetworkScope();
-  const input = async (...[operation, params]: NativeInputArgs): Promise<SettledNativeInput> => {
-    const result = await ownOperation(() => sendOperation<NativeInput>(operation, {
-      ...params,
-      inputId: randomUUID(),
-    }));
+  const input = async (...args: NativeInputArgs): Promise<SettledNativeInput> => {
+    const result = await opInput(...args);
     if (result.settlement !== "settled_ok") {
       throw new OpError(
         result.settlement === "rejected_before_effect"
@@ -183,9 +180,9 @@ export async function makeContext(
         return input("pinch", { ...p, ...(p.selector && p.observationId ? { selector: await nativeTarget(p.selector, p.observationId) } : {}) });
       }),
       key: (key) => input("key", { key }),
-      observe: (options = {}) => ownOperation(() => sendOperation("observe", { projection: options.projection ?? "combined" }, options.signal)),
+      observe: (options = {}) => opWithSignal("observe", { projection: options.projection ?? "combined" }, options.signal),
       read: (request, options = {}) => ownOperation(async () => {
-        const result = await sendOperation<NativeReadResult>("native.read", request, options.signal ?? r.signal);
+        const result = await opWithSignal<NativeReadResult>("native.read", request, options.signal ?? r.signal);
         if (typeof result.readId !== "string" || !result.readId || result.property !== request.property || typeof result.available !== "boolean")
           throw new SelectorError("NATIVE_READ_RESULT_INVALID");
         return result;
@@ -294,6 +291,7 @@ export async function makeContext(
   Object.defineProperty(context, "deviceId", { value: deviceId, writable: false, configurable: false });
   context.agent = new Agent(context, ownOperation);
   context.app.ai = createLockedAI(context);
+  r.dialogRecovery = (operation, params, send) => autoDismissOperation(context,operation,params,send);
   r.context = context;
   return {
     context,
