@@ -23,6 +23,8 @@ func (s *Server) dispatch(ctx context.Context, p authz.Principal, r contracts.AP
 		return s.recordingOperation(ctx, p, r)
 	case "ai":
 		return s.testOperation(ctx, p, r)
+	case "assist":
+		return s.assistOperation(ctx, r)
 	case "engine":
 		return s.runtimeOperation(ctx, r)
 	case "request", "auth", "studio":
