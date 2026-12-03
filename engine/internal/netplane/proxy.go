@@ -664,6 +664,16 @@ func (n *Netplane) connect(l *listener, c *boundConn, w http.ResponseWriter, r *
 		return
 	}
 	conn, scheme, useH2 := source, "http", false
+	if first[0] == 0x16 && !l.decrypts(host) {
+		if e = source.SetDeadline(time.Time{}); e != nil {
+			recordGap("http_tunnel_protocol_deadline_failed", e)
+			return
+		}
+		if e = passthrough(tunnelCtx, source, r.Host); e != nil {
+			recordGap("http_tunnel_passthrough_failed", e)
+		}
+		return
+	}
 	if first[0] == 0x16 { // TLS handshake record; crypto/tls validates the rest.
 		leaf, err := l.CA.Leaf(host)
 		if err != nil {

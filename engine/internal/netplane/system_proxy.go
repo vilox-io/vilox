@@ -76,6 +76,9 @@ func systemProxyBypassed(host string) bool {
 }
 
 func currentSystemProxy(ctx context.Context) systemProxyPolicy {
+	if policy, owned := ownedUpstream(); owned {
+		return policy
+	}
 	systemProxyCache.Lock()
 	defer systemProxyCache.Unlock()
 	now := time.Now()
