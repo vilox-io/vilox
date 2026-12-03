@@ -3,7 +3,6 @@ package authority
 import (
 	"context"
 	"dev.vilox/engine/internal/errs"
-	"encoding/json"
 	"errors"
 	"log/slog"
 	"reflect"
@@ -17,20 +16,19 @@ import (
 	"dev.vilox/engine/internal/store"
 )
 
-// nativeScope is a read/input generation binding within the existing hold. It
+// nativeScope is a read/input binding within the existing hold. It
 // neither owns the device nor serializes a second execution lane.
 type nativeScope struct {
-	authority                    *Authority
-	workspace, attempt           string
-	hold                         contracts.Hold
-	device                       contracts.Device
-	inputs                       store.InputState
-	targetApp                    string
-	app, viewport, treeStructure string
-	sequence                     uint64
-	capture                      *contracts.Observation
-	observations, evidence       []string
-	record                       func(context.Context, contracts.Observation) error
+	authority              *Authority
+	workspace, attempt     string
+	hold                   contracts.Hold
+	device                 contracts.Device
+	inputs                 store.InputState
+	targetApp              string
+	sequence               uint64
+	capture                *contracts.Observation
+	observations, evidence []string
+	record                 func(context.Context, contracts.Observation) error
 }
 
 func (a *Authority) nativeScope(ctx context.Context, workspace, hold, attempt string) (*nativeScope, error) {
@@ -113,7 +111,7 @@ func (s *nativeScope) read(ctx context.Context, options providers.CaptureOptions
 	return observation, s.acceptFrame(ctx, observation)
 }
 
-// candidateState checks the existing device lane before and after a read. A
+// candidateState checks the existing device lane and refreshes control facts. A
 // nonzero receipt time is supplied only after validating that native response.
 func (s *nativeScope) candidateState(ctx context.Context, received time.Time) (store.InputState, error) {
 	lane := s.authority.lane(s.device.DeviceID)
@@ -138,9 +136,6 @@ func (s *nativeScope) candidateStateLocked(ctx context.Context, received time.Ti
 	state, err := s.authority.Store.InputState(ctx, s.hold.OwnerID, s.device.DeviceID)
 	if err != nil {
 		return state, err
-	}
-	if state != s.inputs || state.Pending || current.ActiveInputID != "" {
-		return state, errors.New("ACTIONABILITY_INPUT_CHANGED")
 	}
 	if !received.IsZero() {
 		// A matching candidate proves this connection is live, without
@@ -183,10 +178,6 @@ func (s *nativeScope) readFacts(ctx context.Context, complete bool, options prov
 	if _, err := s.authority.inputPolicy(ctx, s.workspace, s.attempt, s.hold); err != nil {
 		return contracts.Observation{}, err
 	}
-	before, err := s.candidateState(ctx, time.Time{})
-	if err != nil {
-		return contracts.Observation{}, err
-	}
 	provider := s.authority.providers[s.device.Platform]
 	if provider == nil {
 		return contracts.Observation{}, errors.New("PROVIDER_UNAVAILABLE")
@@ -223,13 +214,13 @@ func (s *nativeScope) readFacts(ctx context.Context, complete bool, options prov
 	if err = providers.ValidateCandidate(candidate, s.device, options); err != nil {
 		return contracts.Observation{}, &observationError{"OBSERVATION_NATIVE_VALIDATION_FAILED", err}
 	}
-	return s.acceptCandidate(ctx, candidate, received, before)
+	return s.acceptCandidate(ctx, candidate, received)
 }
 
-// Validation and frame acceptance share one state-lane generation. No cached
-// identity survives an unlock: Stop, connection and input changes are reread
-// after the device response, before any native facts enter the scope.
-func (s *nativeScope) acceptCandidate(ctx context.Context, candidate contracts.NativeCandidate, received time.Time, before store.InputState) (contracts.Observation, error) {
+// Validation and frame acceptance share one state lane. Stop and connection
+// changes are checked after the device response, before native facts enter the
+// scope.
+func (s *nativeScope) acceptCandidate(ctx context.Context, candidate contracts.NativeCandidate, received time.Time) (contracts.Observation, error) {
 	policy, err := s.authority.inputPolicy(ctx, s.workspace, s.attempt, s.hold)
 	if err != nil {
 		return contracts.Observation{}, err
@@ -240,9 +231,6 @@ func (s *nativeScope) acceptCandidate(ctx context.Context, candidate contracts.N
 	after, err := s.candidateStateLocked(ctx, received)
 	if err != nil {
 		return contracts.Observation{}, err
-	}
-	if before != after {
-		return contracts.Observation{}, errors.New("ACTIONABILITY_INPUT_CHANGED")
 	}
 	treeComplete := candidate.TreeComplete
 	projected := contracts.Observation{DeviceID: s.device.DeviceID, Epoch: s.device.Epoch, SessionID: candidate.SessionID,
@@ -262,17 +250,6 @@ func (s *nativeScope) acceptFrame(ctx context.Context, observation contracts.Obs
 	lane := s.authority.lane(s.device.DeviceID)
 	lane.Lock()
 	defer lane.Unlock()
-	current, err := s.authority.Device(ctx, s.device.DeviceID)
-	if err != nil {
-		return err
-	}
-	state, err := s.authority.Store.InputState(ctx, s.hold.OwnerID, s.device.DeviceID)
-	if err != nil {
-		return err
-	}
-	if state != s.inputs || state.Pending || current.ActiveInputID != "" {
-		return errors.New("ACTIONABILITY_INPUT_CHANGED")
-	}
 	holder, err := s.authority.Hold(ctx, s.hold.HoldID, s.workspace)
 	if err != nil {
 		return err
@@ -284,10 +261,6 @@ func (s *nativeScope) acceptFrame(ctx context.Context, observation contracts.Obs
 }
 
 var errNativeAppOutOfScope = errors.New("APP_CONTEXT_OUT_OF_SCOPE")
-
-// A validated frame can invalidate the previous App/window binding without
-// changing the session, input generation or ownership of this read.
-var errNativeFrameIdentityChanged = &observationError{"OBSERVATION_CAPTURE_CHANGED", errors.New("ACTIONABILITY_FRAME_IDENTITY_CHANGED")}
 
 // Conditions name their target like actions do. AllowedApps grants access;
 // it never makes an unrelated foreground window the implicit predicate target.
@@ -311,22 +284,16 @@ func (s *nativeScope) bindConditionApp(ctx context.Context, app string) error {
 }
 
 func (s *nativeScope) resampleCapture(err error) bool {
-	if err == errNativeFrameIdentityChanged {
-		// A following independent sample must establish the new frame binding.
-		// Keep sequence/content validation across the discarded transition.
-		s.app, s.viewport, s.treeStructure = "", "", ""
-	}
 	return ObservationFailureCode(err) == "OBSERVATION_CAPTURE_CHANGED"
 }
 
-// Called only after ownership and input generation were checked under the
-// state lane. Keep the frame's identity/sequence contract common to both reads.
+// Keep the frame's sequence contract common to both reads.
 func (s *nativeScope) acceptFrameContent(ctx context.Context, policy contracts.Workspace, observation contracts.Observation) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if !observation.AfterSettled || observation.InputStateHash != observedInputHash(s.hold.OwnerID, s.device.DeviceID, s.inputs) {
-		return errors.New("ACTIONABILITY_INPUT_CHANGED")
+	if !observation.AfterSettled {
+		return errors.New("ACTIONABILITY_OBSERVATION_INVALID")
 	}
 	sequence, err := strconv.ParseUint(observation.CaptureSeq, 10, 64)
 	if err != nil || sequence == 0 {
@@ -356,16 +323,6 @@ func (s *nativeScope) acceptFrameContent(ctx context.Context, policy contracts.W
 				"observedApp", observation.AppContext, "expectedApp", contracts.AppID(policy.Apps, s.device.Platform, s.device.Kind))
 		}
 		return errNativeAppOutOfScope
-	}
-	view, err := json.Marshal(observation.Viewport)
-	if err != nil {
-		return err
-	}
-	if s.app == "" {
-		s.app, s.viewport, s.treeStructure = observation.AppContext, string(view), observation.TreeStructure
-	}
-	if observation.AppContext != s.app || string(view) != s.viewport || observation.TreeStructure != s.treeStructure {
-		return errNativeFrameIdentityChanged
 	}
 	return nil
 }
@@ -456,9 +413,6 @@ func (s *nativeScope) waitCapture(ctx context.Context, stable bool, policy nativ
 			frame, err = s.readFacts(ctx, false, policy.candidateCapture())
 		}
 		if err != nil {
-			if stable && err == errNativeFrameIdentityChanged {
-				return contracts.Observation{}, err
-			}
 			// A plain wait includes the declared App becoming foreground.
 			// This exact scope rejection has already validated the sample;
 			// it cannot satisfy a predicate or become the returned input frame.

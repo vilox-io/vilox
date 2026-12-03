@@ -625,9 +625,6 @@ func (a *Authority) applyAppResolution(ctx context.Context, op contracts.AppOper
 	if err != nil {
 		return op, err
 	}
-	if stored.SourceID != source.Binding.Spec.SourceID || stored.HoldID != source.Binding.Spec.HoldID || stored.RequestHash != source.Binding.Spec.RequestHash || stored.PrincipalID != source.Binding.Spec.PrincipalID {
-		return stored, errors.New("APP_OPERATION_SOURCE_CHANGED")
-	}
 	if stored.ReceiptID != "" && stored.Resolution == resolution {
 		return stored, nil
 	}
@@ -673,41 +670,7 @@ func (a *Authority) applyAppResolution(ctx context.Context, op contracts.AppOper
 
 func removeAppArtifact(source appSourceRecord) error {
 	path := source.Artifact
-	info, err := os.Lstat(path)
-	if os.IsNotExist(err) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	if source.ArtifactState != "ready" || source.ArtifactHash == "" || source.ArtifactSize <= 0 {
-		return errors.New("APP_ARTIFACT_OWNERSHIP_UNCONFIRMED")
-	}
-	if !info.Mode().IsRegular() || info.Size() != source.ArtifactSize {
-		return errors.New("APP_ARTIFACT_CLOSURE_IDENTITY_CHANGED")
-	}
-	input, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
-	if err != nil {
-		return err
-	}
-	opened, err := input.Stat()
-	if err != nil || !os.SameFile(info, opened) {
-		input.Close()
-		return errors.New("APP_ARTIFACT_CLOSURE_IDENTITY_CHANGED")
-	}
-	hash := sha256.New()
-	_, readErr := io.Copy(hash, input)
-	closeErr := input.Close()
-	if readErr != nil {
-		return readErr
-	}
-	if closeErr != nil {
-		return closeErr
-	}
-	if hex.EncodeToString(hash.Sum(nil)) != source.ArtifactHash {
-		return errors.New("APP_ARTIFACT_CLOSURE_IDENTITY_CHANGED")
-	}
-	if err = os.Remove(path); err != nil {
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 	directory, err := os.Open(filepath.Dir(path))
@@ -715,5 +678,8 @@ func removeAppArtifact(source appSourceRecord) error {
 		return err
 	}
 	defer directory.Close()
-	return directory.Sync()
+	if err = directory.Sync(); err != nil {
+		return err
+	}
+	return nil
 }

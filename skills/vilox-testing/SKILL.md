@@ -57,25 +57,28 @@ blockers, not permission to call another control stack.
 
 ## CLI 与 MCP 对应
 
-MCP 工具按功能分组，CLI 使用 `contracts/schema.json` 中每个方法的 `cli` 名称：
+每个 MCP 工具都有同名 CLI 子命令：去掉 `vilox_` 前缀，并把下划线换成连字符。
+13 个命令为 `act`、`app`、`assert`、`config`、`devices`、`explore`、
+`net-capture`、`net-mock`、`recording`、`screen`、`test-run`、`trace`、
+`workspace`。`vilox help` 与 `vilox help <command>` 列出同一份 catalog。
 
-- `vilox_workspace` -> `workspace`
-- `vilox_devices` -> `devices`
-- `vilox_app` -> `app`
-- `vilox_screen` -> `screen`
-- `vilox_act` -> `screen act` / `screen scroll` + `input`
-- `vilox_assert` -> `screen wait` / `screen collect`
-- `vilox_net_capture` -> `net capture`
-- `vilox_net_mock` -> `net mock`
-- `vilox_test_run` -> `test` / `case` / `verify`
-- `vilox_trace` -> `trace`
-- `vilox_explore` -> `explore`
-- `vilox_recording` -> `recording`
-- `vilox_config` -> `config` / `plugin`
+统一用法是 `vilox <command> --json '<arguments>'`，或 `vilox <command> --json @file.json`。
+传入对象就是 MCP `tools/call` 的 `arguments`（包含 `action`、`params`，需要时可含
+`workspaceId`），CLI 与 MCP 走同一个工具处理函数。成功时 stdout 是该工具返回的
+JSON；失败时 stdout 为 `{"error":{"code":...,"message":...}}` 并以非零码退出。
+`--workspace ID` / `VILOX_WORKSPACE` 也可作为一次性 CLI 的连接范围。
 
-通过 catalog 分派的 CLI 操作默认输出 JSON：`main.go` 将 Engine 响应原样写到
-stdout，`--json` 只是显式标明默认格式。`vilox help`、无参数首页和 `vilox exec`
-等本地命令不保证 JSON。
+已有 CLI 命令全部保留。与新命令同名的旧入口（如 `devices`、`app`、`workspace`、
+`screen`、`trace`、`config`）在紧跟命令出现 `--json` 时进入 MCP 等价路径，否则保持
+原有行为；`vilox test` 仍是采集/执行/报告工作流，`vilox test-run` 是 MCP 等价的一次性
+工具。
+
+示例：
+
+```sh
+vilox devices --json '{"action":"list","params":{"refresh":true}}'
+vilox --workspace WORKSPACE_ID screen --json '{"action":"observe","params":{"holdId":"HOLD_ID"}}'
+```
 
 The packaged MCP uses its own `runtime/bin/vilox` and the matching Vilox Studio engine at
 `~/Library/Application Support/dev.vilox.studio`. An offline engine does not prevent

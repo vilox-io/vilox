@@ -273,7 +273,7 @@ func (s *Store) readNetworkBindingSources(ctx context.Context, workspace, query 
 	reuse, _ := ctx.Value(networkBindingSourceReadReuseKey{}).(*NetworkBindingSourceReadReuse)
 	if reuse != nil {
 		if reuse.workspace != workspace {
-			return nil, errors.New("NETWORK_BINDING_SOURCE_READ_OWNER_CHANGED")
+			return nil, errors.New("NETWORK_BINDING_SOURCE_READ_SCOPE_INVALID")
 		}
 		reuse.stats.Queries++
 		started := time.Now()

@@ -248,7 +248,7 @@ func (c *Client) AcceptRegister(ctx context.Context, expectedSDKDeviceID string)
 	body, err := ReadFrame(c.connection)
 	if err != nil {
 		_ = c.Close()
-		return Discovery{}, errors.New("APP_SDK_REGISTRATION_UNCONFIRMED")
+		return Discovery{}, errors.New("APP_SDK_REGISTRATION_UNAVAILABLE")
 	}
 	var notification message
 	if json.Unmarshal(body, &notification) != nil || notification.JSONRPC != "2.0" || notification.Method != "register" || notification.ID != nil {

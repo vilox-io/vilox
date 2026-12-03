@@ -45,9 +45,6 @@ func (o *Orchestrator) finalizeRunDevice(ctx context.Context, r contracts.Run, d
 		}
 		return err
 	}
-	if current.OwnerKind != "run" {
-		return errors.New("RUN_DEVICE_OWNER_CHANGED")
-	}
 	var result error
 	if current.State != "released" {
 		stop, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)

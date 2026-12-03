@@ -261,35 +261,10 @@ func (b *Bridge) Call(ctx context.Context, request BridgeRequest, progress func(
 	}
 	stop := context.AfterFunc(ctx, func() { b.cancel(); b.input.Close() })
 	defer stop()
-	// Registry mutation and first-byte admission share one lock. It covers
-	// only stdin writing, so disabling does not wait for the SDK response.
-	admission, err := b.manager.lock()
-	if err != nil {
-		return response, err
-	}
-	values, err := b.manager.registry()
-	if err == nil {
-		registered, exists := values[b.Plugin.ID]
-		switch {
-		case !exists:
-			err = errors.New("PLUGIN_NOT_INSTALLED")
-		case !registered.Enabled:
-			err = errors.New("PLUGIN_DISABLED")
-		case registered.Version != b.Plugin.Version:
-			err = errors.New("PLUGIN_VERSION_CHANGED")
-		case registered.Kind != "cli" || registered.Command != b.Plugin.Command:
-			err = errors.New("PLUGIN_REGISTRY_INVALID")
-		}
-	}
-	if err == nil {
-		err = ctx.Err()
-	}
-	if err != nil {
-		unlock(admission)
+	if err := ctx.Err(); err != nil {
 		return response, err
 	}
 	written, err := b.input.Write(append(encoded, '\n'))
-	unlock(admission)
 	if written > 0 {
 		response.Settlement = "unknown"
 		response.Dispatched = true

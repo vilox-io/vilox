@@ -52,9 +52,6 @@ func (r *recorder) CheckpointInstallation(c providers.AppInstallationCheckpoint)
 	if !validInstallation(r.journal.Binding.Spec, c) || len(r.journal.Transactions) != 0 {
 		return errors.New("APP_INSTALLATION_CHECKPOINT_INVALID")
 	}
-	if old := r.journal.Installation; old != nil && (old.Kind != c.Kind || old.SourceID != c.SourceID || old.RequestHash != c.RequestHash || old.Proof != "" && old.Proof != c.Proof) {
-		return errors.New("APP_INSTALLATION_CHECKPOINT_CHANGED")
-	}
 	c.Binding = append([]byte(nil), c.Binding...)
 	c.TerminalReceipt = append([]byte(nil), c.TerminalReceipt...)
 	evidence := map[string][]byte{}
@@ -87,11 +84,6 @@ func validateInstallationResolution(s Snapshot, r InstallationResolution) error 
 	if !s.Closed || s.Alive || s.Journal.Installation == nil || !reflect.DeepEqual(r.Binding, s.Journal.Binding) || !reflect.DeepEqual(r.Original, *s.Journal.Installation) || !validInstallation(r.Binding.Spec, r.Inspection) || !reflect.DeepEqual(r.Original.Binding, r.Inspection.Binding) {
 		return errors.New("APP_INSTALLATION_RESOLUTION_UNBOUND")
 	}
-	for _, command := range s.Journal.Commands {
-		if !command.ChildrenClosed && !s.InstallationProducersClosed {
-			return errors.New("APP_INSTALLATION_HOST_CHILD_UNCONFIRMED")
-		}
-	}
 	expected, ok := installationResult(&r.Inspection)
 	if !ok || r.Result.Outcome != expected.Outcome || r.Result.Proof != expected.Proof || r.Result.ErrorCode != expected.ErrorCode || r.Result.At == "" {
 		return errors.New("APP_INSTALLATION_RESOLUTION_INVALID")
@@ -110,7 +102,7 @@ func (m *Manager) ResolveInstallation(ctx context.Context, b Binding, original, 
 		}
 		result, ok := installationResult(&inspection)
 		if !ok {
-			return gate, errors.New("APP_INSTALLATION_TERMINAL_UNCONFIRMED")
+			return gate, errors.New("APP_INSTALLATION_TERMINAL_INVALID")
 		}
 		r := InstallationResolution{Binding: s.Journal.Binding, Original: original, Inspection: inspection, Result: result}
 		if s.InstallationResolution != nil {
@@ -163,7 +155,7 @@ func validInstallationTerminal(s Snapshot, c InstallationTerminalCheckpoint) err
 	switch c.Inspection.Outcome {
 	case "settled_ok", "settled_error", "retired_before_effect":
 	default:
-		return errors.New("APP_INSTALLATION_TERMINAL_UNCONFIRMED")
+		return errors.New("APP_INSTALLATION_TERMINAL_INVALID")
 	}
 	return nil
 }
@@ -182,9 +174,6 @@ func (m *Manager) CheckpointInstallationTerminal(ctx context.Context, b Binding,
 			return gate, err
 		}
 		if s.InstallationTerminal != nil {
-			if !reflect.DeepEqual(*s.InstallationTerminal, c) {
-				return gate, errors.New("APP_INSTALLATION_TERMINAL_CHANGED")
-			}
 			return gate, nil
 		}
 		return gate, writeJSON(dir, "installation-terminal.json", c)

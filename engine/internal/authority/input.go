@@ -382,7 +382,7 @@ func (n *inputDispatch) settle(ctx context.Context, reply contracts.NativeExecut
 		}
 	} else {
 		if !matches(i, receipt) || !terminal(receipt) || receipt.Source != "verified_tool_receipt" {
-			i.Diagnostic = contracts.NativeInputDiagnostic{Stage: "reply", Causes: []string{"NATIVE_RECEIPT_UNCONFIRMED"}}
+			i.Diagnostic = contracts.NativeInputDiagnostic{Stage: "reply", Causes: []string{"NATIVE_RECEIPT_INVALID"}}
 			return a.uncertainLocked(workspace, i)
 		}
 		i.Receipt = receipt

@@ -511,14 +511,7 @@ func (o *Orchestrator) refreshGoalObservation(ctx context.Context, workspace str
 	if err != nil {
 		return current, err
 	}
-	hold, err := o.Authority.Hold(ctx, a.HoldID, workspace)
-	if err != nil {
-		return current, err
-	}
-	if hold.OwnerKind != "run" || hold.State != "active" {
-		return current, errors.New("MODEL_CONTEXT_CHANGED")
-	}
-	if current.DeviceID != original.DeviceID || current.Epoch != original.Epoch || current.SessionID != original.SessionID || current.StudioInstanceID != original.StudioInstanceID || current.AppContext != original.AppContext || current.InputStateHash != original.InputStateHash || current.Origin != original.Origin || original.Origin.HoldID != a.HoldID || !sameGoalJSON(current.Viewport, original.Viewport) {
+	if current.AppContext != original.AppContext || !sameGoalJSON(current.Viewport, original.Viewport) {
 		return current, errors.New("MODEL_CONTEXT_CHANGED")
 	}
 	return current, nil

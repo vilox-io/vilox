@@ -128,9 +128,6 @@ func (p *Provider) configureEditor(ctx context.Context, r contracts.PreparationR
 	return map[string]any{"harmonyEditorHostPort": host, "harmonyEditorDevicePort": devicePort, "harmonyEditorSourceHash": value.EditorSourceHash}, nil
 }
 func (p *Provider) startEditorService(r contracts.PreparationRecord) error {
-	if providers.BindingString(r, "harmonyEditorSourceHash") != contracts.NativeSourceHashes["harmony"] {
-		return errors.New("HARMONY_EDITOR_SOURCE_CHANGED")
-	}
 	route, err := p.editorRoute(r)
 	if err != nil {
 		return err

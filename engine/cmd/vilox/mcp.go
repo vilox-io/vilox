@@ -471,13 +471,6 @@ func (s *mcpConnection) handle(ctx context.Context, req mcpRequest, release func
 	var once sync.Once
 	finish := func() { once.Do(func() { becameBound = wasUnbound && s.workspace != ""; release() }) }
 	defer finish()
-	toolResult := func(value any, err error) any {
-		if err != nil && ctx.Err() != nil {
-			rpcErr = mcpRPCError(err)
-			return nil
-		}
-		return mcpResult(value, err)
-	}
 	if err := ctx.Err(); err != nil {
 		return nil, mcpRPCError(err), false
 	}
@@ -500,87 +493,18 @@ func (s *mcpConnection) handle(ctx context.Context, req mcpRequest, release func
 		if !ok {
 			args = map[string]any{}
 		}
-		action, _ := args["action"].(string)
-		if name == "vilox_workspace" && action == "select" {
-			ws, _ := args["workspaceId"].(string)
-			selectionParams, hasParams := args["params"]
-			emptyParams, paramsObject := selectionParams.(map[string]any)
-			if ws == "" || len(args) != 2 && !(len(args) == 3 && hasParams && paramsObject && len(emptyParams) == 0) {
-				rpcErr = map[string]any{"code": -32602, "message": "workspace select requires action and an explicit workspaceId"}
-				break
-			}
-			err := s.selectWorkspace(ctx, ws)
-			result = toolResult(map[string]any{"workspaceId": s.workspace, "scopeLocked": err == nil, "runAllowed": s.permits("run.start", contracts.Methods["run.start"]), "freezeAllowed": s.permits("case.freeze", contracts.Methods["case.freeze"]), "deviceAllowed": s.permits("manual.open", contracts.Methods["manual.open"]), "networkAllowed": s.permits("network.open", contracts.Methods["network.open"])}, err)
+		value, err, toolRPCError, failed := s.callTool(ctx, name, args, finish)
+		if toolRPCError != nil {
+			rpcErr = toolRPCError
 			break
 		}
-		method := mcpserver.Resolve(name, action)
-		info, exists := contracts.Methods[method]
-		if !exists || info.MCP != name {
-			rpcErr = map[string]any{"code": -32602, "message": "Unknown tool"}
+		if err != nil && ctx.Err() != nil {
+			rpcErr = mcpRPCError(err)
 			break
 		}
-		if method != "studio.status" && method != "workspace.list" && !(contracts.DeviceManagementMethod(method) && s.requested == "" && s.workspace == "") {
-			if err := s.ready(ctx); err != nil {
-				result = toolResult(nil, err)
-				break
-			}
-		}
-		if !s.permits(method, info) {
-			rpcErr = map[string]any{"code": -32602, "message": "Tool not permitted by this connection's project policy"}
-			break
-		}
-		ws, _ := args["workspaceId"].(string)
-		if ws != "" && ws != s.workspace {
-			rpcErr = map[string]any{"code": -32602, "message": "Workspace outside selected scope"}
-			break
-		}
-		for key := range args {
-			if key != "params" && key != "workspaceId" && key != "action" {
-				rpcErr = map[string]any{"code": -32602, "message": "Invalid tool arguments"}
-				break
-			}
-		}
-		if rpcErr != nil {
-			break
-		}
-		params, ok := args["params"].(map[string]any)
-		if !ok {
-			rpcErr = map[string]any{"code": -32602, "message": "params must be an object"}
-			break
-		}
-		c := s.client
-		if c == nil && contracts.DeviceManagementMethod(method) {
-			var err error
-			c, err = s.deviceConnection(ctx)
-			if err != nil {
-				result = toolResult(nil, err)
-				break
-			}
-		}
-		if c == nil {
-			var err error
-			c, err = s.bootstrap(ctx)
-			if err != nil {
-				result = toolResult(nil, err)
-				break
-			}
-			defer c.HTTP.CloseIdleConnections()
-		}
-		workspace := s.workspace
-		finish()
-		body, err := c.Call(ctx, method, workspace, params)
-		if err == nil && method == "manual.observe" {
-			body, err = mcpserver.Screen(body)
-		}
-		result = toolResult(body, err)
-		if err == nil && mcpserver.NativeFailed(method, body) {
+		result = mcpResult(value, err)
+		if failed {
 			result.(map[string]any)["isError"] = true
-		}
-		if err == nil && returnsAppOperation(method) {
-			var op contracts.AppOperation
-			if json.Unmarshal(body, &op) == nil && !appOperationSucceeded(op) {
-				result.(map[string]any)["isError"] = true
-			}
 		}
 	case "resources/list":
 		resources := []any{}
@@ -610,4 +534,80 @@ func (s *mcpConnection) handle(ctx context.Context, req mcpRequest, release func
 		rpcErr = map[string]any{"code": -32601, "message": "Method not found"}
 	}
 	return
+}
+
+// callTool is the single MCP/CLI tool execution path. It performs the canonical
+// workspace, policy, argument and connection checks before invoking the Engine.
+// Callers only wrap the same value/error into their transport's result envelope.
+func (s *mcpConnection) callTool(ctx context.Context, name string, args map[string]any, finish func()) (value any, err error, rpcErr map[string]any, failed bool) {
+	action, _ := args["action"].(string)
+	if name == "vilox_workspace" && action == "select" {
+		ws, _ := args["workspaceId"].(string)
+		selectionParams, hasParams := args["params"]
+		emptyParams, paramsObject := selectionParams.(map[string]any)
+		if ws == "" || len(args) != 2 && !(len(args) == 3 && hasParams && paramsObject && len(emptyParams) == 0) {
+			return nil, nil, map[string]any{"code": -32602, "message": "workspace select requires action and an explicit workspaceId"}, false
+		}
+		err := s.selectWorkspace(ctx, ws)
+		return map[string]any{"workspaceId": s.workspace, "scopeLocked": err == nil, "runAllowed": s.permits("run.start", contracts.Methods["run.start"]), "freezeAllowed": s.permits("case.freeze", contracts.Methods["case.freeze"]), "deviceAllowed": s.permits("manual.open", contracts.Methods["manual.open"]), "networkAllowed": s.permits("network.open", contracts.Methods["network.open"])}, err, nil, false
+	}
+	method := mcpserver.Resolve(name, action)
+	info, exists := contracts.Methods[method]
+	if !exists || info.MCP != name {
+		return nil, nil, map[string]any{"code": -32602, "message": "Unknown tool"}, false
+	}
+	if method != "studio.status" && method != "workspace.list" && !(contracts.DeviceManagementMethod(method) && s.requested == "" && s.workspace == "") {
+		if err := s.ready(ctx); err != nil {
+			return nil, err, nil, false
+		}
+	}
+	if !s.permits(method, info) {
+		return nil, nil, map[string]any{"code": -32602, "message": "Tool not permitted by this connection's project policy"}, false
+	}
+	ws, _ := args["workspaceId"].(string)
+	if ws != "" && ws != s.workspace {
+		return nil, nil, map[string]any{"code": -32602, "message": "Workspace outside selected scope"}, false
+	}
+	for key := range args {
+		if key != "params" && key != "workspaceId" && key != "action" {
+			return nil, nil, map[string]any{"code": -32602, "message": "Invalid tool arguments"}, false
+		}
+	}
+	params, ok := args["params"].(map[string]any)
+	if !ok {
+		return nil, nil, map[string]any{"code": -32602, "message": "params must be an object"}, false
+	}
+	c := s.client
+	if c == nil && contracts.DeviceManagementMethod(method) {
+		c, err = s.deviceConnection(ctx)
+		if err != nil {
+			return nil, err, nil, false
+		}
+	}
+	if c == nil {
+		c, err = s.bootstrap(ctx)
+		if err != nil {
+			return nil, err, nil, false
+		}
+		defer c.HTTP.CloseIdleConnections()
+	}
+	workspace := s.workspace
+	if finish != nil {
+		finish()
+	}
+	body, err := c.Call(ctx, method, workspace, params)
+	if err == nil && method == "manual.observe" {
+		body, err = mcpserver.Screen(body)
+	}
+	if err != nil {
+		return nil, err, nil, false
+	}
+	failed = mcpserver.NativeFailed(method, body)
+	if returnsAppOperation(method) {
+		var op contracts.AppOperation
+		if json.Unmarshal(body, &op) == nil && !appOperationSucceeded(op) {
+			failed = true
+		}
+	}
+	return body, nil, nil, failed
 }

@@ -155,7 +155,7 @@ func TestDefaultBootRejectsMultipleOwnedLoopbackListeners(t *testing.T) {
 		fixture(t, "hdc-targets-default.txt"))
 
 	inventory, failures, err := simulatorProvider(tools).simulatorInventory(context.Background())
-	if err != nil || len(inventory) != 0 || len(failures) != 1 || failures[0].Code != "HARMONY_SIMULATOR_PORT_UNCONFIRMED" {
+	if err != nil || len(inventory) != 0 || len(failures) != 1 || failures[0].Code != "HARMONY_SIMULATOR_PORT_UNAVAILABLE" {
 		t.Fatalf("multiple listeners did not fail closed: %v %v %v", inventory, failures, err)
 	}
 }

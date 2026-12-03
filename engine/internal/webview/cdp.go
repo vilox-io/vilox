@@ -178,7 +178,7 @@ func (b *CDPBrowser) Verify(ctx context.Context) (Owner, error) {
 		return Owner{}, err
 	}
 	if owner.App != b.app || owner.ProcessID == "" || owner.ProcessStart == "" || owner.Proof == "" {
-		return Owner{}, errors.New("WEBVIEW_APP_OWNER_UNCONFIRMED")
+		return Owner{}, errors.New("WEBVIEW_APP_OWNER_INVALID")
 	}
 	return owner, nil
 }
@@ -189,7 +189,7 @@ type cdpTarget struct {
 }
 
 func (b *CDPBrowser) inventory(ctx context.Context) (Owner, []cdpTarget, error) {
-	before, err := b.Verify(ctx)
+	owner, err := b.Verify(ctx)
 	if err != nil {
 		return Owner{}, nil, err
 	}
@@ -235,14 +235,7 @@ func (b *CDPBrowser) inventory(ctx context.Context) (Owner, []cdpTarget, error) 
 		seen[entry.ID] = true
 		targets = append(targets, cdpTarget{Target{TargetID: entry.ID, App: b.app, URL: entry.URL, Title: entry.Title}, remote.EscapedPath()})
 	}
-	after, err := b.Verify(ctx)
-	if err != nil {
-		return Owner{}, nil, err
-	}
-	if before != after {
-		return Owner{}, nil, errors.New("WEBVIEW_APP_OWNER_CHANGED")
-	}
-	return after, targets, nil
+	return owner, targets, nil
 }
 func (b *CDPBrowser) Targets(ctx context.Context) (Inventory, error) {
 	owner, entries, err := b.inventory(ctx)

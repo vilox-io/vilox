@@ -304,17 +304,6 @@ func (s *Store) EvidenceReferenceRevision(ctx context.Context, workspace string)
 	err := s.reader(ctx).QueryRowContext(ctx, "SELECT coalesce((SELECT revision FROM evidence_reference_revision WHERE workspace=?),0)", workspace).Scan(&revision)
 	return revision, err
 }
-func (s *Store) EvidenceRetentionConfirmed(ctx context.Context, workspace string) error {
-	var count int
-	err := s.reader(ctx).QueryRowContext(ctx, "SELECT count(*) FROM (SELECT 1 FROM evidence_index INDEXED BY evidence_unconfirmed WHERE workspace=? AND (created_ns IS NULL OR expires_ns IS NULL) LIMIT 1)", workspace).Scan(&count)
-	if err != nil {
-		return err
-	}
-	if count != 0 {
-		return errors.New("EVIDENCE_RETENTION_UNCONFIRMED")
-	}
-	return nil
-}
 
 type EvidenceCandidate struct {
 	Item     contracts.EvidenceItem

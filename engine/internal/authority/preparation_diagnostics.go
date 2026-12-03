@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"maps"
-	"reflect"
 
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/providers"
@@ -23,7 +22,7 @@ func (a *Authority) checkpointPreparationDiagnostics(ctx context.Context, r cont
 		return r, err
 	}
 	if !inspection.ProducerClosed || len(inspection.Items) == 0 {
-		return r, errors.New("PREPARATION_DIAGNOSTICS_PRODUCER_UNCONFIRMED")
+		return r, errors.New("PREPARATION_DIAGNOSTICS_PRODUCER_UNAVAILABLE")
 	}
 	if a.Evidence == nil {
 		return r, errors.New("PREPARATION_DIAGNOSTICS_EVIDENCE_UNAVAILABLE")
@@ -52,15 +51,9 @@ func (a *Authority) checkpointPreparationDiagnostics(ctx context.Context, r cont
 	if err != nil {
 		return r, err
 	}
-	if !reflect.DeepEqual(current, r) {
-		return r, errors.New("PREPARATION_DIAGNOSTICS_OWNER_REVISION_CHANGED")
-	}
 	found := false
 	for i, res := range current.Resources {
 		if res.ResourceID == resource.ResourceID {
-			if !reflect.DeepEqual(res, resource) {
-				return r, errors.New("PREPARATION_DIAGNOSTICS_RESOURCE_CHANGED")
-			}
 			current.Resources[i].Metadata = maps.Clone(res.Metadata)
 			if current.Resources[i].Metadata == nil {
 				current.Resources[i].Metadata = map[string]any{}

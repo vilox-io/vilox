@@ -60,9 +60,6 @@ func (n *nativeOperation) act(ctx context.Context, params map[string]any) (contr
 	if err != nil {
 		return input, err
 	}
-	if state.Pending || state.AfterInput != input.InputID {
-		return input, errors.New("ACTIONABILITY_INPUT_CHANGED")
-	}
 	n.scope.inputs = state
 	return input, nil
 }

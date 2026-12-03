@@ -10,7 +10,7 @@ import (
 	"dev.vilox/engine/internal/contracts"
 )
 
-var ErrMockState = errors.New("NETWORK_MOCK_STATE_UNCONFIRMED")
+var ErrMockState = errors.New("NETWORK_MOCK_STATE_INVALID")
 
 func (s *Store) mockStateResult(ctx context.Context, err error) error {
 	if !errors.Is(err, ErrMockState) && !errors.Is(err, ErrNotFound) {

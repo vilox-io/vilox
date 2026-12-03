@@ -185,9 +185,6 @@ func (a *Authority) CheckNativeCondition(ctx context.Context, workspace, hold, a
 // changed capture. Retain that invalidation without changing the outer failure
 // code, which determines whether the caller may continue reading.
 func nativeConditionCaptureInvalidated(err error) bool {
-	if err == errNativeFrameIdentityChanged {
-		return true
-	}
 	if failure, ok := err.(*providers.NativeReadFailure); ok && providers.NativeReadFailureCode(failure) == "NATIVE_OBSERVATION_CAPTURE_CHANGED" {
 		return true
 	}

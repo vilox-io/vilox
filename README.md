@@ -27,6 +27,17 @@ vilox doctor
 
 APK、IPA 和 HAP 使用同一安装命令。普通 App 管理只需设备和包。执行已保存的测试、应用项目 Mock 或查看项目报告时，再用 `--workspace ID` 或 `VILOX_WORKSPACE` 选择项目。`vilox help app install` 显示安装参数，完整接口见[操作表](contracts/generated/operations.md)。
 
+CLI 与 MCP 的 13 个工具一一对应：`vilox <command> --json '<arguments>'`，命令名去掉
+`vilox_` 前缀并把下划线换成连字符（如 `net-capture`、`test-run`）。参数就是 MCP
+`tools/call` 的 `arguments`，也可用 `--json @file.json` 从文件读取；成功时输出工具返回
+JSON，失败时输出 `{"error":{"code":...,"message":...}}` 并非零退出。现有命令保持不变，
+同名命令在紧跟 `--json` 时使用 MCP 等价路径。
+
+~~~sh
+vilox workspace --json '{"action":"list"}'
+vilox devices --json '{"action":"list","params":{"refresh":true}}'
+~~~
+
 源码构建入口仍为本仓库 Makefile 和 packaging 工具，不新增平行工程。修改权威合同后生成输出；验证严格区分源码、构建、安装和实际运行。后续工作先读落实任务卡，遵守当轮用户明确的构建、测试与设备范围。
 
 研究入口：[研究索引](docs/research/README.md)。本轮的历史回溯、采用判断和旧文档清理记录见 [产品收敛审计](docs/research/2026-11-01-product-consolidation.md)。

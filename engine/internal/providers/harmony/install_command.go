@@ -39,12 +39,6 @@ func (p *Provider) executeInstallationCommand(ctx context.Context, b installSour
 		case <-time.After(25 * time.Millisecond):
 		}
 	}
-	if kind == "install" {
-		if hash, err := providers.ArtifactHash(b.Plan.Artifact); err != nil || hash != b.Plan.ArtifactHash {
-			_, skipErr := p.sourceCommandVia(ctx, b, "skip-command", run, phase, "source_preflight_failed")
-			return errors.Join(errors.New("HARMONY_INSTALL_SOURCE_ARTIFACT_CHANGED"), skipErr)
-		}
-	}
 	deadline, err := time.Parse(time.RFC3339Nano, b.Plan.Deadline)
 	if err != nil || time.Until(deadline) <= 0 {
 		_, skipErr := p.sourceCommandVia(ctx, b, "skip-command", run, phase, "deadline_elapsed_before_dispatch")
@@ -59,12 +53,8 @@ func (p *Provider) executeInstallationCommand(ctx context.Context, b installSour
 		_, skipErr := p.sourceCommandVia(ctx, b, "skip-command", run, phase, "source_preflight_failed")
 		return errors.Join(err, skipErr)
 	}
-	reserved, err := p.sourceCommandVia(ctx, b, "reserve-command", run, phase)
-	if err != nil {
+	if _, err = p.sourceCommandVia(ctx, b, "reserve-command", run, phase); err != nil {
 		return err
-	}
-	if string(reserved) != "command-v1\n"+sourceNonce(b)+"\n"+intent+"\n" {
-		return errors.New("HARMONY_INSTALL_COMMAND_RESERVATION_CHANGED")
 	}
 	args := []string{"-t", b.Plan.Device.DebugTarget, "uninstall", b.Plan.AppID}
 	if kind == "install" {

@@ -177,7 +177,7 @@ func (m *Manager) Prepare(ctx context.Context, spec Spec) (Binding, error) {
 		return b, ctx.Err()
 	case err = <-done:
 		if err != nil {
-			return b, errors.New("APP_SOURCE_READY_UNCONFIRMED")
+			return b, errors.New("APP_SOURCE_READY_UNAVAILABLE")
 		}
 	}
 	var j Journal
@@ -237,7 +237,7 @@ func (m *Manager) Inspect(ctx context.Context, b Binding) (Snapshot, error) {
 			return s, errors.New("APP_SOURCE_CLOSED_BINDING_MISMATCH")
 		}
 		if err = readJSON(dir, "gate.json", &s.Gate); err != nil || s.Gate != "closed" {
-			return s, errors.New("APP_SOURCE_CLOSURE_GATE_UNCONFIRMED")
+			return s, errors.New("APP_SOURCE_CLOSURE_GATE_INVALID")
 		}
 		s.Journal = Journal{Binding: Binding{Spec: b.Spec}, Commands: []CommandResult{}, Transactions: map[string]map[string]string{}}
 		var original Journal
@@ -466,7 +466,7 @@ func Run(dir string, readyFD int, execute Execute) error {
 	}
 	process, exists, err := providers.ReadRuntimeProcess(os.Getpid())
 	if err != nil || !exists {
-		return errors.New("APP_SOURCE_PROCESS_UNCONFIRMED")
+		return errors.New("APP_SOURCE_PROCESS_UNAVAILABLE")
 	}
 	j := Journal{Binding: Binding{Spec: spec, Identity: Identity{HostBoot: host, Process: process}}, Commands: []CommandResult{}, Transactions: map[string]map[string]string{}}
 	r := &recorder{dir: dir, journal: &j}
@@ -563,7 +563,7 @@ func validateJournal(j Journal) error {
 		switch j.Result.Outcome {
 		case "settled_ok", "settled_error":
 			if j.Result.Proof == "" || !commandsClosed(j.Commands) {
-				return errors.New("APP_SOURCE_RESULT_CLOSURE_UNCONFIRMED")
+				return errors.New("APP_SOURCE_RESULT_CLOSURE_INVALID")
 			}
 		case "rejected_before_effect":
 			if len(j.Commands) != 0 || j.Result.Proof == "" {

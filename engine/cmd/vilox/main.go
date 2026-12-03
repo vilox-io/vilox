@@ -68,6 +68,12 @@ func run() int {
 		}
 		return catalogHelp(os.Stdout, args[1:])
 	}
+	if mcpCLISelected(args) {
+		if *socket == "" {
+			*socket = client.Socket(*root)
+		}
+		return mcpCLICommand(*root, *socket, *workspace, args, os.Stdout)
+	}
 	if method, _ := catalogMethod(args); method == "plugin.list" || method == "plugin.install" || method == "plugin.enable" || method == "plugin.remove" {
 		return pluginCommand(*root, args)
 	}

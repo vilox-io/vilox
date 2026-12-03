@@ -56,10 +56,8 @@ type Owner struct {
 	Proof        string `json:"proof"`
 }
 
-// Inventory carries the owner verified around this exact target read and its
-// private attachment descriptors. Manager selects and attaches from one fresh
-// inventory while holding the browser owner lock, then verifies the owner after
-// document/root resolution. An inventory is never retained across operations.
+// Inventory carries the owner for this exact target read and its private
+// attachment descriptors. An inventory is never retained across operations.
 type Inventory struct {
 	Owner   Owner
 	Targets []Target
@@ -107,9 +105,8 @@ type Browser interface {
 	Verify(context.Context) (Owner, error)
 	Targets(context.Context) (Inventory, error)
 	// Attach consumes this browser's inventory within the same synchronous
-	// read/bind while the caller holds the browser owner mutex. The caller must
-	// freshly Verify the owner after attachment and document/root resolution
-	// before publishing a binding. Never persist or reuse it across operations.
+	// read/bind while the caller holds the browser owner mutex. Never persist or
+	// reuse it across operations.
 	Attach(context.Context, Inventory, string) (Page, error)
 	Close() error
 }

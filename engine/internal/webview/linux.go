@@ -60,18 +60,18 @@ func ProcessStart(raw []byte, pid string) (string, error) {
 	end := strings.LastIndex(text, ") ")
 	begin := strings.Index(text, " (")
 	if end < begin || begin < 1 || text[:begin] != pid {
-		return "", errors.New("WEBVIEW_PROCESS_START_UNCONFIRMED")
+		return "", errors.New("WEBVIEW_PROCESS_START_INVALID")
 	}
 	fields := strings.Fields(text[end+2:])
 	if len(fields) < 20 || !processNumber.MatchString(fields[19]) || fields[19] == "0" {
-		return "", errors.New("WEBVIEW_PROCESS_START_UNCONFIRMED")
+		return "", errors.New("WEBVIEW_PROCESS_START_INVALID")
 	}
 	return fields[19], nil
 }
 func ProcessUID(raw []byte) (string, error) {
 	matches := regexp.MustCompile(`(?m)^Uid:\s+([0-9]+)\s+[0-9]+\s+[0-9]+\s+[0-9]+\s*$`).FindAllStringSubmatch(string(raw), -1)
 	if len(matches) != 1 {
-		return "", errors.New("WEBVIEW_PROCESS_UID_UNCONFIRMED")
+		return "", errors.New("WEBVIEW_PROCESS_UID_INVALID")
 	}
 	return matches[0][1], nil
 }
@@ -191,13 +191,13 @@ func TCPListener(raw []byte, port int, uid string) (string, error) {
 		}
 		if p == uint64(port) && fields[3] == "0A" {
 			if fields[7] != uid || !processNumber.MatchString(fields[9]) || fields[9] == "0" {
-				return "", errors.New("WEBVIEW_TCP_OWNER_UNCONFIRMED")
+				return "", errors.New("WEBVIEW_TCP_OWNER_UNAVAILABLE")
 			}
 			found = append(found, fields[9])
 		}
 	}
 	if headers == 0 || len(found) != 1 {
-		return "", errors.New("WEBVIEW_TCP_OWNER_UNCONFIRMED")
+		return "", errors.New("WEBVIEW_TCP_OWNER_UNAVAILABLE")
 	}
 	return found[0], nil
 }

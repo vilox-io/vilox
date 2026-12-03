@@ -617,19 +617,11 @@ func (r *AgentRegistry) Execute(ctx context.Context, d contracts.Device, command
 }
 func (r *AgentRegistry) SessionStatus(ctx context.Context, d contracts.Device) (contracts.NativeExecutionStatus, error) {
 	var result contracts.NativeExecutionStatus
-	err := r.sessionCall(ctx, d, "session/status", "NativeExecutionStatus", &result)
-	if err == nil && result.SessionID != d.SessionID {
-		err = ErrNativeControlIdentityChanged
-	}
-	return result, err
+	return result, r.sessionCall(ctx, d, "session/status", "NativeExecutionStatus", &result)
 }
 func (r *AgentRegistry) StopSession(ctx context.Context, d contracts.Device) (contracts.NativeSessionStopResult, error) {
 	var result contracts.NativeSessionStopResult
-	err := r.sessionCall(ctx, d, "session/stop", "NativeSessionStopResult", &result)
-	if err == nil && result.SessionID != d.SessionID {
-		err = ErrNativeControlIdentityChanged
-	}
-	return result, err
+	return result, r.sessionCall(ctx, d, "session/stop", "NativeSessionStopResult", &result)
 }
 func (r *AgentRegistry) OpenSession(ctx context.Context, d contracts.Device) (contracts.NativeHello, error) {
 	var result contracts.NativeHello

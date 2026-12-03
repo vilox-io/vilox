@@ -64,7 +64,7 @@ func (p *Provider) Discover(ctx context.Context, selected ...contracts.Device) (
 	}
 	report.CompletedKinds = []string{"physical", "unknown"}
 	if runtimes.err != nil {
-		report.Failures = append(report.Failures, providers.DiscoveryFailure{Kind: "simulator", Code: "HARMONY_SIMULATOR_INVENTORY_UNCONFIRMED"})
+		report.Failures = append(report.Failures, providers.DiscoveryFailure{Kind: "simulator", Code: "HARMONY_SIMULATOR_INVENTORY_UNAVAILABLE"})
 	} else {
 		report.Failures = append(report.Failures, runtimes.failures...)
 		if len(runtimes.failures) == 0 {

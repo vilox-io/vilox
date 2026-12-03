@@ -105,7 +105,7 @@ func serveSDK(life context.Context, input io.Reader, output io.Writer) error {
 					client = appsdk.NewClient(connection)
 					discovery, err = client.AcceptRegister(ctx, request.ExpectedSDKDeviceID)
 				} else {
-					err = errors.New("APP_SDK_ROUTE_ACCEPT_UNCONFIRMED")
+					err = errors.New("APP_SDK_ROUTE_ACCEPT_UNAVAILABLE")
 				}
 				paired = request.ExpectedSDKDeviceID != ""
 			default:

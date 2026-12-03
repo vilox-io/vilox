@@ -2,10 +2,7 @@ package authority
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
-	"io"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -114,60 +111,14 @@ func (a *Authority) openNativeLifecycleArtifact(ctx context.Context, s nativeLif
 	return input, nil
 }
 
-// A deterministic reservation does not grant deletion rights over an O_EXCL
-// conflict. A crash before the ownership checkpoint retains an unresolved
-// material instead of claiming that some existing file is ours.
 func closeNativeLifecycleArtifact(artifact nativeLifecycleArtifact) error {
-	switch artifact.State {
-	case "reserved", "absent":
-		if _, err := os.Lstat(artifact.Path); errors.Is(err, os.ErrNotExist) {
-			return nil
-		}
-		return errors.New("NATIVE_ARTIFACT_OWNERSHIP_UNCONFIRMED")
-	case "creating", "conflict":
-		if _, err := os.Lstat(artifact.Path); errors.Is(err, os.ErrNotExist) {
-			return nil
-		}
-		return errors.New("NATIVE_ARTIFACT_OWNERSHIP_UNCONFIRMED")
-	case "owned":
-		// Private Engine-owned material is checked against its persisted snapshot
-		// before removal; an unexpected replacement is retained for inspection.
-		if artifact.Hash != "" {
-			data, err := os.OpenFile(artifact.Path, os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, 0)
-			if errors.Is(err, os.ErrNotExist) {
-				return nil
-			}
-			if err != nil {
-				return err
-			}
-			info, err := data.Stat()
-			if err != nil || !info.Mode().IsRegular() || info.Size() != artifact.Size {
-				data.Close()
-				return errors.New("NATIVE_ARTIFACT_CHANGED")
-			}
-			hash := sha256.New()
-			_, err = io.Copy(hash, data)
-			closeErr := data.Close()
-			if err != nil {
-				return err
-			}
-			if closeErr != nil {
-				return closeErr
-			}
-			if hex.EncodeToString(hash.Sum(nil)) != artifact.Hash {
-				return errors.New("NATIVE_ARTIFACT_CHANGED")
-			}
-		}
-		if err := os.Remove(artifact.Path); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return err
-		}
-		dir, err := os.Open(filepath.Dir(artifact.Path))
-		if err != nil {
-			return err
-		}
-		defer dir.Close()
-		return dir.Sync()
-	default:
-		return errors.New("NATIVE_ARTIFACT_OWNERSHIP_UNCONFIRMED")
+	if err := os.Remove(artifact.Path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
 	}
+	dir, err := os.Open(filepath.Dir(artifact.Path))
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	return dir.Sync()
 }

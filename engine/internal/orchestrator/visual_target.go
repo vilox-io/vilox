@@ -73,9 +73,6 @@ func (o *Orchestrator) inputVisualTargetLocked(ctx context.Context, principal au
 	if err != nil {
 		return contracts.NativeInput{}, err
 	}
-	if !sameVisualOwner(artifact.Source, source) {
-		return contracts.NativeInput{}, errors.New("VISUAL_TARGET_OWNER_CHANGED")
-	}
 	if _, err := o.saveVisualTarget(ctx, workspace, a, source, result); err != nil {
 		return contracts.NativeInput{}, err
 	}
@@ -157,9 +154,6 @@ func (o *Orchestrator) groundVisualObservation(ctx context.Context, workspace st
 	}
 	if err := o.Authority.ValidateCaptureRead(ctx, workspace, a.HoldID, source); err != nil {
 		return empty, source, err
-	}
-	if reference != nil && !sameVisualOwner(reference.Source, source) {
-		return empty, source, errors.New("VISUAL_TARGET_OWNER_CHANGED")
 	}
 	full, sourceItem, release, err := o.visualImage(ctx, workspace, a.AttemptID, source)
 	if err != nil {
@@ -247,14 +241,10 @@ func (o *Orchestrator) groundVisualObservation(ctx context.Context, workspace st
 		Width: int64(full.Bounds().Dx()), Height: int64(full.Bounds().Dy()), Bounds: visualBounds(region), Frames: frames, PublicExplanation: explanation, EvidenceRefs: refs}, source, nil
 }
 
-func sameVisualOwner(a, b contracts.Observation) bool {
-	return a.DeviceID == b.DeviceID && a.Epoch == b.Epoch && a.SessionID == b.SessionID && a.AppContext == b.AppContext && a.StudioInstanceID == b.StudioInstanceID
-}
-
 func (o *Orchestrator) verifyVisualRegion(ctx context.Context, workspace string, a contracts.Attempt, source, current contracts.Observation, bounds []int64) error {
 	oldViewport, _ := json.Marshal(source.Viewport)
 	newViewport, _ := json.Marshal(current.Viewport)
-	if !sameVisualOwner(source, current) || source.InputStateHash != current.InputStateHash || !bytes.Equal(oldViewport, newViewport) {
+	if !bytes.Equal(oldViewport, newViewport) {
 		return errors.New("VISUAL_TARGET_CONTEXT_CHANGED")
 	}
 	before, _, releaseBefore, err := o.visualImage(ctx, workspace, a.AttemptID, source)

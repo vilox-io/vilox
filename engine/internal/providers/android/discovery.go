@@ -57,7 +57,7 @@ func (p *Provider) runtimeIdentity(ctx context.Context, selector, target string)
 	property := func(key string) ([]byte, error) { return run("shell", shellWord("getprop")+" "+shellWord(key)) }
 	qemu, err := property("ro.kernel.qemu")
 	if err != nil {
-		return "", "", &providers.CodedCause{Code: "ANDROID_RUNTIME_KIND_UNCONFIRMED", Cause: err}
+		return "", "", &providers.CodedCause{Code: "ANDROID_RUNTIME_KIND_UNAVAILABLE", Cause: err}
 	}
 	switch strings.TrimSpace(string(qemu)) {
 	case "1":
@@ -68,7 +68,7 @@ func (p *Provider) runtimeIdentity(ctx context.Context, selector, target string)
 			raw, err = run("emu", "avd", "path")
 		}
 		if err != nil {
-			return "", "", &providers.CodedCause{Code: "ANDROID_AVD_INSTANCE_PATH_UNCONFIRMED", Cause: err}
+			return "", "", &providers.CodedCause{Code: "ANDROID_AVD_INSTANCE_PATH_UNAVAILABLE", Cause: err}
 		}
 		path, err := parseAVDPath(raw)
 		if err != nil {
@@ -78,7 +78,7 @@ func (p *Provider) runtimeIdentity(ctx context.Context, selector, target string)
 	case "0", "":
 		raw, err := property("ro.serialno")
 		if err != nil {
-			return "", "", &providers.CodedCause{Code: "ANDROID_HARDWARE_SERIAL_UNCONFIRMED", Cause: err}
+			return "", "", &providers.CodedCause{Code: "ANDROID_HARDWARE_SERIAL_UNAVAILABLE", Cause: err}
 		}
 		serial := strings.TrimSpace(string(raw))
 		if !hardwareSerial.MatchString(serial) || unknownSerial(serial) {
@@ -126,9 +126,6 @@ func (p *Provider) Discover(ctx context.Context, selected ...contracts.Device) (
 		}
 		probes.Go(func() {
 			device, failure := p.discoverCarrier(ctx, d)
-			if failure == "" && len(selected) != 0 && !targets[d.DebugTarget][device.PlatformIdentityRef] {
-				failure = "ANDROID_SELECTED_IDENTITY_CHANGED"
-			}
 			results[i] = observation{device: device, failure: failure}
 		})
 	}
@@ -148,7 +145,7 @@ func (p *Provider) Discover(ctx context.Context, selected ...contracts.Device) (
 	// uncertainty when none of a selected identity's recorded carriers verifies.
 	for _, device := range selected {
 		if !found[device.PlatformIdentityRef] {
-			report.Failures = append(report.Failures, providers.DiscoveryFailure{Kind: device.Kind, DebugTarget: device.DebugTarget, Code: "ANDROID_SELECTED_IDENTITY_UNCONFIRMED"})
+			report.Failures = append(report.Failures, providers.DiscoveryFailure{Kind: device.Kind, DebugTarget: device.DebugTarget, Code: "ANDROID_SELECTED_IDENTITY_UNAVAILABLE"})
 		}
 	}
 	report.Devices = verified
@@ -164,11 +161,11 @@ func (p *Provider) discoverCarrier(ctx context.Context, d contracts.Device) (con
 		// a shell command. The alias alone supplies no identity evidence.
 		out, err := providers.Run(ctx, providers.Command{Tool: p.Tool, Args: []string{"-s", d.DebugTarget, "emu", "avd", "path"}})
 		if err != nil {
-			return d, androidDiscoveryFailure(err, "ANDROID_AVD_INSTANCE_PATH_UNCONFIRMED")
+			return d, androidDiscoveryFailure(err, "ANDROID_AVD_INSTANCE_PATH_UNAVAILABLE")
 		}
 		path, err := parseAVDPath(out)
 		if err != nil {
-			return d, "ANDROID_AVD_INSTANCE_PATH_UNCONFIRMED"
+			return d, "ANDROID_AVD_INSTANCE_PATH_UNAVAILABLE"
 		}
 		d.PlatformIdentityRef, d.Kind = simulatorIdentityPrefix+path, "simulator"
 		d.Presence.Basis = "Android emulator console confirmed the AVD instance path"
