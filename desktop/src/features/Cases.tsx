@@ -22,6 +22,7 @@ import { CaseIterationDiff } from "./CaseIterationDiff";
 import { BaselineAssets } from "./BaselineAssets";
 import { CoverageAssets } from "./CoverageAssets";
 import { RunLauncher } from "./RunLauncher";
+import { ReproImport } from "./settings/ReproImport";
 import { appendPickedPaths, PathPicker } from "../native-picker";
 import { parseEditorJSON } from "../editor-json";
 import type { Perform, Draft, Session } from "../types";
@@ -637,11 +638,12 @@ export function CaseEditor({
       <PageHeader
         title="用例"
         description="选择一个用例，查看检查项并运行。"
-        actions={(
+        actions={(<>
+          <ReproImport workspace={workspace} online={online} />
           <Button variant="secondary" icon={<Plus size={16} strokeWidth={1.75} />} onClick={startNewDraft}>
             新建用例
           </Button>
-        )}
+        </>)}
       />
 
       <div className="cases-layout">

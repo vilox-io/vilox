@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"dev.vilox/engine/internal/contracts"
-	"dev.vilox/engine/internal/digest"
 	"dev.vilox/engine/internal/evidence"
 	"dev.vilox/engine/internal/store"
 	"google.golang.org/protobuf/proto"
@@ -147,6 +146,46 @@ func TestMockLibrarySceneSwitchAndDisable(t *testing.T) {
 	if len(rules) != 0 {
 		t.Fatalf("disabled scene rules = %#v", rules)
 	}
+}
+
+func TestMockLibraryCompilesProtobufFromCurrentDescriptor(t *testing.T) {
+	ctx := context.Background()
+	n, _ := mockLibraryTestNetplane(t)
+	messageType, descriptor := mockLibraryTestDescriptor(t)
+	n.Descriptors = mockDescriptorProvider{message: messageType, descriptor: descriptor}
+	library := emptyMockLibrary()
+	library.Rules = []contracts.MockRule{{
+		RuleID: "current-descriptor",
+		Name:   "current-descriptor",
+		Match:  contracts.MockMatch{Method: http.MethodGet, Host: "example.test", Path: "/current"},
+		Responses: []contracts.MockResponse{{
+			Kind: "replace", ResponseID: "response", Name: "response", Status: http.StatusOK, Body: `{"value":"current"}`, BodyKind: "protobuf", MessageType: messageType,
+		}},
+	}}
+	library.Scenes[0].Selections["current-descriptor"] = "response"
+	rules, err := n.compileActiveScene(ctx, library)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rules) != 1 || rules[0].SchemaDescriptorBase64 != descriptor || rules[0].MessageType != messageType {
+		t.Fatalf("rules = %#v", rules)
+	}
+}
+
+type mockDescriptorProvider struct {
+	message    string
+	descriptor string
+}
+
+func (p mockDescriptorProvider) CurrentDescriptor(context.Context) (string, error) {
+	return p.descriptor, nil
+}
+
+func (p mockDescriptorProvider) DescriptorForMessage(_ context.Context, message string) (string, error) {
+	if message == p.message {
+		return p.descriptor, nil
+	}
+	return "", nil
 }
 
 func TestMockLibraryFromFlowJSONAndProtobuf(t *testing.T) {
@@ -452,36 +491,6 @@ func TestMockLibraryWatcherReappliesCurrentScene(t *testing.T) {
 			t.Fatalf("watcher did not reapply rule: session=%#v selected=%#v", stored.Rules, selected.Library.Rules)
 		}
 		time.Sleep(20 * time.Millisecond)
-	}
-}
-
-func TestMockLibraryExportImportHash(t *testing.T) {
-	ctx := context.Background()
-	n, workspace := mockLibraryTestNetplane(t)
-	saved, err := n.SaveMockRule(ctx, workspace, "", mockLibraryTestRule("export", "export", http.MethodGet, "example.test", "/export", mockLibraryTestResponse("one", http.StatusOK, `{}`)))
-	if err != nil {
-		t.Fatal(err)
-	}
-	exported, err := n.ExportMockLibrary(ctx, workspace)
-	if err != nil {
-		t.Fatal(err)
-	}
-	raw, _ := json.Marshal(exported.Library)
-	if exported.Sha256 != digest.Hash(raw) {
-		t.Fatalf("export hash = %s", exported.Sha256)
-	}
-	if _, err = n.ImportMockLibrary(ctx, workspace, saved.Library.ScenesHash, exported.SchemaVersion, "bad", exported.Library); err == nil {
-		t.Fatal("bad import hash accepted")
-	}
-	if _, err = n.ImportMockLibrary(ctx, workspace, "wrong-scenes-hash", exported.SchemaVersion, exported.Sha256, exported.Library); !errors.Is(err, errMockFileChanged) {
-		t.Fatalf("import CAS error = %v", err)
-	}
-	imported, err := n.ImportMockLibrary(ctx, workspace, saved.Library.ScenesHash, exported.SchemaVersion, exported.Sha256, exported.Library)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(imported.Library.Rules) != 1 || imported.Library.Rules[0].RuleID != "export" {
-		t.Fatalf("imported library = %#v", imported.Library)
 	}
 }
 

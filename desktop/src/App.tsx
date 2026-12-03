@@ -442,7 +442,7 @@ export function App() {
               workspace={workspace}
               devices={devices}
               sessions={sessions}
-              deviceId={studio.selectedDeviceId}
+              deviceId={target.deviceId}
               online={online}
               perform={perform}
             />

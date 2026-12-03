@@ -31,6 +31,7 @@ type Media struct {
 	mu             sync.Mutex
 	tickets        map[string]mediaTicket
 	sessions       map[string]mediaSession
+	mjpeg          map[string]*mjpegHub
 	server         *http.Server
 	address        string
 	origins        map[string]bool
@@ -41,7 +42,7 @@ func NewMedia(a *Authority, artifact string, origins []string) (*Media, error) {
 	if e != nil {
 		return nil, e
 	}
-	m := &Media{Authority: a, ScrcpyArtifact: artifact, tickets: map[string]mediaTicket{}, sessions: map[string]mediaSession{}, address: listener.Addr().String(), origins: map[string]bool{}}
+	m := &Media{Authority: a, ScrcpyArtifact: artifact, tickets: map[string]mediaTicket{}, sessions: map[string]mediaSession{}, mjpeg: map[string]*mjpegHub{}, address: listener.Addr().String(), origins: map[string]bool{}}
 	for _, origin := range origins {
 		m.origins[origin] = true
 	}
@@ -62,7 +63,7 @@ func (m *Media) Open(ctx context.Context, actor, workspace, device, mode string)
 			return nil, errors.New("MEDIA_WORKSPACE_BUSY")
 		}
 	}
-	if mode != "h264" && mode != "screenshots" {
+	if mode != "h264" && mode != "screenshots" && mode != "mjpeg" {
 		return nil, errors.New("MEDIA_MODE_REQUIRED")
 	}
 	if mode == "h264" {
@@ -70,7 +71,15 @@ func (m *Media) Open(ctx context.Context, actor, workspace, device, mode string)
 		if !ok || cap.Status != "available" {
 			return nil, errors.New("MEDIA_H264_UNAVAILABLE")
 		}
+	} else if mode == "screenshots" {
+		cap, ok := d.Capabilities["observe"]
+		if !ok || cap.Status != "available" {
+			return nil, errors.New("MEDIA_OBSERVE_UNAVAILABLE")
+		}
 	} else {
+		if d.Platform != "ios" && d.Platform != "harmony" {
+			return nil, errors.New("MEDIA_MJPEG_UNAVAILABLE")
+		}
 		cap, ok := d.Capabilities["observe"]
 		if !ok || cap.Status != "available" {
 			return nil, errors.New("MEDIA_OBSERVE_UNAVAILABLE")
@@ -147,6 +156,10 @@ func (m *Media) frames(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	provider := m.Authority.providers[d.Platform]
+	if ticket.Mode == "mjpeg" {
+		m.serveMJPEG(ctx, socket, d)
+		return
+	}
 	if ticket.Mode == "h264" {
 		video, ok := provider.(interface {
 			Video(context.Context, contracts.Device, string) (*providers.VideoReader, error)
@@ -215,6 +228,9 @@ func (m *Media) Close() {
 	m.mu.Lock()
 	for _, session := range m.sessions {
 		session.Cancel()
+	}
+	for _, hub := range m.mjpeg {
+		hub.stop()
 	}
 	m.mu.Unlock()
 	m.server.Close()

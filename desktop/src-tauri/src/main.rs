@@ -6,8 +6,9 @@ mod engine_status;
 mod entry_state;
 mod generated_limits;
 mod picker;
-mod report_save;
 mod report_archive;
+mod report_save;
+mod reveal;
 mod tray;
 mod wireless_setup;
 use bytes::Bytes;
@@ -397,6 +398,7 @@ fn main() {
             report_archive::report_archive_evidence,
             report_archive::report_archive_close,
             picker::studio_pick,
+            reveal::studio_reveal,
             tray::studio_tray_status,
             wireless_setup::wireless_open_device_hub
         ])

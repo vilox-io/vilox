@@ -12,6 +12,7 @@ import { Bootstrap } from './Connection';
 import { UiTestBackend } from './UiTestBackend';
 import { NativeObservationFailure, ObservationFailureCode } from './NativeReadError';
 import { NativeReadAbandoned } from './NativeUiTest';
+import { MjpegStream } from './MjpegStream';
 interface ResponseError { code: string; method: string; }
 interface RequestFields { deviceId: string; sessionId: string; projection: string; fields: Array<string>; verifySDK?: boolean; }
 enum RequestStage { Handle = 'HANDLE', Send = 'RESPONSE_SEND', Dispose = 'PREPARATION_DISPOSE' }
@@ -33,6 +34,7 @@ function requestMethod(path: string): string {
     case '/v2/execute': return 'execute';
     case '/v2/act': return 'act';
     case '/v2/act/query': return 'act_query';
+    case '/v2/mjpeg': return 'mjpeg';
     default: return 'unknown';
   }
 }
@@ -48,6 +50,7 @@ export class NativeServer {
   private validator: SchemaValidator;
   private files: string;
   private output: (message: string) => void;
+  private mjpeg: MjpegStream;
   constructor(config: Bootstrap, files: string, schema: string, driver: UiTestBackend,
     output: (message: string) => void) {
     this.config = config;
@@ -56,6 +59,7 @@ export class NativeServer {
     });
     this.files = files;
     this.output = output;
+    this.mjpeg = new MjpegStream(driver);
     this.validator = new SchemaValidator(schema);
     this.runtime = new NativeRuntime(config, driver, files, output);
     LocalRuntime.record(this.files, 'prepared');
@@ -182,6 +186,15 @@ export class NativeServer {
         handling = true;
         method = requestMethod(first[1]); requestSequence++;
         sendStarted = false; sendCompleted = false; diagnostic('request_received');
+        if (first[1] === '/v2/mjpeg') {
+          const request = JSON.parse(body) as { fps: number; maxSide: number };
+          if (!Number.isInteger(request.fps) || request.fps < 1 || request.fps > 30 ||
+            !Number.isInteger(request.maxSide) || request.maxSide < 64 || request.maxSide > 8192) {
+            throw new Error('mjpeg parameters');
+          }
+          this.mjpeg.add(connection, request.fps, request.maxSide);
+          return;
+        }
         const pureRead = method === 'observe' || method === 'candidate' || method === 'app-context';
         const dispose = method === 'preparation/dispose';
         const keep = !connectionClose && !pureRead && !dispose;
@@ -299,6 +312,7 @@ export class NativeServer {
   }
   async close(): Promise<void> {
     try {
+      await this.mjpeg.close();
       await this.server.close();
       this.output('VILOX_PREPARATION_DISPOSE ' + this.config.preparationId + ' listener_closed');
       await this.runtime.dispose();

@@ -275,6 +275,19 @@
           "$ref": "#/$defs/NetworkEnvironment",
           "x-preserve-presence": true
         },
+        "networkEnvironmentSelection": {
+          "$ref": "#/$defs/NetworkEnvironmentSelection"
+        },
+        "captureHosts": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 253
+          },
+          "maxItems": 256,
+          "description": "Hosts whose TLS traffic is decrypted and recorded. Wildcards use the form *.example.com. Empty captures every host; other hosts pass through as raw TCP."
+        },
         "retiredInto": {
           "type": "string",
           "minLength": 1
@@ -797,12 +810,6 @@
             "$ref": "#/$defs/NativeInput"
           }
         },
-        "cleanup": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/ResourceClosure"
-          }
-        },
         "evidenceRefs": {
           "type": "array",
           "items": {
@@ -879,7 +886,6 @@
         "checks",
         "obligations",
         "inputs",
-        "cleanup",
         "evidenceComplete",
         "cellId",
         "assignmentRevision"
@@ -967,6 +973,18 @@
             "minLength": 1
           },
           "description": "Explicit deviceId to NetworkSession sessionId selection. Omitted or empty means no manual network session is borrowed."
+        },
+        "descriptorCommits": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "minLength": 1
+          },
+          "additionalProperties": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "Protocol descriptor source commits selected when the run started."
         },
         "deviceFailures": {
           "type": "array",
@@ -1318,6 +1336,16 @@
         },
         "responseSize": {
           "type": "string"
+        },
+        "durationMs": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "sizeBytes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
         },
         "truncated": {
           "type": "boolean"
@@ -2200,25 +2228,81 @@
       ],
       "additionalProperties": false
     },
-    "MockLibraryExport": {
+    "MockMigrationImport": {
       "type": "object",
       "properties": {
-        "schemaVersion": {
+        "rules": {
           "type": "integer",
-          "minimum": 1
+          "minimum": 0
         },
-        "sha256": {
-          "type": "string",
-          "pattern": "^[0-9a-f]{64}$"
+        "responses": {
+          "type": "integer",
+          "minimum": 0
         },
-        "library": {
-          "$ref": "#/$defs/MockLibrary"
+        "scenes": {
+          "type": "integer",
+          "minimum": 0
         }
       },
       "required": [
-        "schemaVersion",
-        "sha256",
-        "library"
+        "rules",
+        "responses",
+        "scenes"
+      ],
+      "additionalProperties": false
+    },
+    "MockMigrationSkipped": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "reason"
+      ],
+      "additionalProperties": false
+    },
+    "MockMigrationResult": {
+      "type": "object",
+      "properties": {
+        "library": {
+          "$ref": "#/$defs/MockLibrary"
+        },
+        "imported": {
+          "$ref": "#/$defs/MockMigrationImport"
+        },
+        "skipped": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/MockMigrationSkipped"
+          }
+        }
+      },
+      "required": [
+        "library",
+        "imported",
+        "skipped"
+      ],
+      "additionalProperties": false
+    },
+    "MockFromRecordingResult": {
+      "type": "object",
+      "properties": {
+        "library": {
+          "$ref": "#/$defs/MockLibrary"
+        },
+        "sceneId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "library",
+        "sceneId"
       ],
       "additionalProperties": false
     },
@@ -6770,6 +6854,109 @@
       ],
       "additionalProperties": false
     },
+    "ReproDocument": {
+      "type": "object",
+      "properties": {
+        "runId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "attemptId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "testId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1
+        },
+        "platform": {
+          "type": "string",
+          "enum": [
+            "android",
+            "ios",
+            "harmony"
+          ]
+        },
+        "deviceModel": {
+          "type": "string"
+        },
+        "appId": {
+          "type": "string"
+        },
+        "appVersion": {
+          "type": "string"
+        },
+        "networkEnvironmentSelection": {
+          "$ref": "#/$defs/NetworkEnvironmentSelection"
+        },
+        "descriptorCommits": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "attempt": {
+          "$ref": "#/$defs/Attempt"
+        }
+      },
+      "required": [
+        "runId",
+        "attemptId",
+        "testId",
+        "title",
+        "platform",
+        "deviceModel",
+        "appId",
+        "appVersion",
+        "descriptorCommits",
+        "attempt"
+      ],
+      "additionalProperties": false
+    },
+    "ReproExportResult": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "additionalProperties": false
+    },
+    "ReproImportResult": {
+      "type": "object",
+      "properties": {
+        "caseIds": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "sceneId": {
+          "type": "string"
+        },
+        "environmentSelection": {
+          "$ref": "#/$defs/NetworkEnvironmentSelection"
+        },
+        "attempt": {
+          "$ref": "#/$defs/Attempt"
+        }
+      },
+      "required": [
+        "caseIds",
+        "sceneId",
+        "attempt"
+      ],
+      "additionalProperties": false
+    },
     "ReportArchive": {
       "type": "object",
       "properties": {
@@ -7282,6 +7469,17 @@
           "type": "integer",
           "minimum": 0,
           "maximum": 4096
+        },
+        "durationMs": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "sizeBytes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "description": "Response body bytes read from upstream."
         },
         "urlPreview": {
           "type": "string",
@@ -15722,7 +15920,8 @@
           "type": "string",
           "enum": [
             "h264",
-            "screenshots"
+            "screenshots",
+            "mjpeg"
           ]
         },
         "evidence": {
@@ -15735,6 +15934,22 @@
         "expiresAt",
         "mode",
         "evidence"
+      ],
+      "additionalProperties": false
+    },
+    "DeviceLogsTicket": {
+      "type": "object",
+      "properties": {
+        "url": {
+          "type": "string"
+        },
+        "expiresAt": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "url",
+        "expiresAt"
       ],
       "additionalProperties": false
     },
@@ -17100,6 +17315,122 @@
       ],
       "additionalProperties": false
     },
+    "PluginEnvironment": {
+      "type": "object",
+      "properties": {
+        "command": {
+          "type": "string"
+        },
+        "options": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 1
+        },
+        "captureHosts": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "required": [
+        "command",
+        "options"
+      ],
+      "additionalProperties": false
+    },
+    "NetworkEnvironmentSelection": {
+      "type": "object",
+      "properties": {
+        "pluginId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "environment": {
+          "type": "string",
+          "minLength": 1
+        },
+        "color": {
+          "type": "string"
+        },
+        "overrides": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "pluginId",
+        "environment"
+      ],
+      "additionalProperties": false
+    },
+    "NetworkEnvironmentOption": {
+      "type": "object",
+      "properties": {
+        "pluginId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "values": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "pluginId",
+        "values"
+      ],
+      "additionalProperties": false
+    },
+    "NetworkEnvironmentStatus": {
+      "type": "object",
+      "properties": {
+        "pluginId": {
+          "type": "string"
+        },
+        "environment": {
+          "type": "string"
+        },
+        "color": {
+          "type": "string"
+        },
+        "overrides": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "options": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/NetworkEnvironmentOption"
+          }
+        },
+        "networkEnvironment": {
+          "$ref": "#/$defs/NetworkEnvironment",
+          "x-preserve-presence": true
+        },
+        "suggestedCaptureHosts": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "options",
+        "suggestedCaptureHosts"
+      ],
+      "additionalProperties": false
+    },
     "InstalledPlugin": {
       "type": "object",
       "properties": {
@@ -17154,6 +17485,9 @@
           "items": {
             "$ref": "#/$defs/PluginDeviceBridge"
           }
+        },
+        "environment": {
+          "$ref": "#/$defs/PluginEnvironment"
         },
         "templates": {
           "type": "array",
@@ -17770,6 +18104,82 @@
         "json",
         "evidenceId",
         "messageType"
+      ],
+      "additionalProperties": false
+    },
+    "ProtocolSourceError": {
+      "type": "object",
+      "properties": {
+        "file": {
+          "type": "string"
+        },
+        "line": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "message": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "message"
+      ],
+      "additionalProperties": false
+    },
+    "ProtocolSource": {
+      "type": "object",
+      "properties": {
+        "sourceId": {
+          "type": "string"
+        },
+        "pluginId": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "repository": {
+          "type": "string"
+        },
+        "branch": {
+          "type": "string"
+        },
+        "commit": {
+          "type": "string"
+        },
+        "compiledAt": {
+          "type": "string"
+        },
+        "branches": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "missing",
+            "ready",
+            "updating",
+            "failed"
+          ]
+        },
+        "error": {
+          "$ref": "#/$defs/ProtocolSourceError"
+        }
+      },
+      "required": [
+        "sourceId",
+        "pluginId",
+        "name",
+        "repository",
+        "branch",
+        "commit",
+        "compiledAt",
+        "branches",
+        "state"
       ],
       "additionalProperties": false
     },
@@ -24337,6 +24747,15 @@
           },
           "networkEnvironment": {
             "$ref": "#/$defs/NetworkEnvironment"
+          },
+          "captureHosts": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 253
+            },
+            "maxItems": 256
           }
         },
         "required": [],
@@ -25498,6 +25917,65 @@
         "additionalProperties": false
       }
     },
+    "repro.export": {
+      "scope": "view",
+      "mutates": true,
+      "human": false,
+      "params": {
+        "type": "object",
+        "properties": {
+          "runId": {
+            "type": "string",
+            "minLength": 1,
+            "x-cli-flag": "run"
+          },
+          "attemptId": {
+            "type": "string",
+            "minLength": 1,
+            "x-cli-flag": "attempt"
+          }
+        },
+        "required": [
+          "runId",
+          "attemptId"
+        ],
+        "additionalProperties": false
+      },
+      "workspace": "required",
+      "cli": "repro export",
+      "mcp": "vilox_repro",
+      "description": "Export one sealed failing attempt as a reproducible zip with its case sources, referenced Mock rules and replay-derived scene.",
+      "mcpPolicy": "view",
+      "result": {
+        "$ref": "#/$defs/ReproExportResult"
+      }
+    },
+    "repro.import": {
+      "scope": "run",
+      "mutates": true,
+      "human": false,
+      "params": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "additionalProperties": false
+      },
+      "workspace": "required",
+      "cli": "repro open",
+      "mcp": "vilox_repro",
+      "description": "Import a Vilox reproduction zip into this workspace without activating its scene or environment.",
+      "mcpPolicy": "run",
+      "result": {
+        "$ref": "#/$defs/ReproImportResult"
+      }
+    },
     "evidence.read": {
       "scope": "view",
       "mutates": false,
@@ -25545,6 +26023,84 @@
         }
       }
     },
+    "network.environment.get": {
+      "scope": "view",
+      "mutates": false,
+      "human": false,
+      "params": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      },
+      "workspace": "required",
+      "cli": "",
+      "mcp": "vilox_net_capture",
+      "description": "Read the workspace network environment and the environment options declared by installed CLI plugins.",
+      "mcpPolicy": "view",
+      "result": {
+        "$ref": "#/$defs/NetworkEnvironmentStatus"
+      }
+    },
+    "network.environment.set": {
+      "scope": "network.manual",
+      "mutates": true,
+      "human": false,
+      "params": {
+        "type": "object",
+        "properties": {
+          "pluginId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "environment": {
+            "type": "string",
+            "minLength": 1
+          },
+          "color": {
+            "type": "string"
+          },
+          "overrides": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "pluginId",
+          "environment"
+        ],
+        "additionalProperties": false
+      },
+      "workspace": "required",
+      "cli": "",
+      "mcp": "vilox_net_capture",
+      "description": "Resolve one plugin environment, store it on the workspace and hot-apply it to idle manual capture sessions.",
+      "mcpPolicy": "network",
+      "result": {
+        "$ref": "#/$defs/NetworkEnvironmentStatus"
+      }
+    },
+    "network.environment.clear": {
+      "scope": "network.manual",
+      "mutates": true,
+      "human": false,
+      "params": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      },
+      "workspace": "required",
+      "cli": "",
+      "mcp": "vilox_net_capture",
+      "description": "Clear the workspace network environment and hot-apply the empty environment to idle manual capture sessions.",
+      "mcpPolicy": "network",
+      "result": {
+        "$ref": "#/$defs/NetworkEnvironmentStatus"
+      }
+    },
     "network.flows": {
       "scope": "view",
       "mutates": false,
@@ -25570,6 +26126,11 @@
             "type": "integer",
             "minimum": 1,
             "maximum": 100
+          },
+          "text": {
+            "type": "string",
+            "maxLength": 16384,
+            "description": "Case-insensitive substring matched against the URL and decoded or textual request and response bodies."
           }
         },
         "required": [
@@ -26047,7 +26608,8 @@
             "type": "string",
             "enum": [
               "h264",
-              "screenshots"
+              "screenshots",
+              "mjpeg"
             ]
           }
         },
@@ -26064,6 +26626,31 @@
       "mcpPolicy": "",
       "result": {
         "$ref": "#/$defs/MediaTicket"
+      }
+    },
+    "device.logs.open": {
+      "scope": "control.manual",
+      "mutates": true,
+      "human": false,
+      "params": {
+        "type": "object",
+        "properties": {
+          "deviceId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "deviceId"
+        ],
+        "additionalProperties": false
+      },
+      "workspace": "required",
+      "cli": "",
+      "mcp": "",
+      "description": "Open a ticket for a device log WebSocket stream.",
+      "mcpPolicy": "",
+      "result": {
+        "$ref": "#/$defs/DeviceLogsTicket"
       }
     },
     "media.close": {
@@ -26300,6 +26887,59 @@
       "mcpPolicy": "view",
       "result": {
         "$ref": "#/$defs/NetworkSnapshotPage"
+      }
+    },
+    "protocol.sources.list": {
+      "scope": "view",
+      "mutates": false,
+      "human": false,
+      "params": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "workspace": "optional",
+      "cli": "",
+      "mcp": "",
+      "description": "List plugin-provided protocol descriptor sources and their machine-wide current selection.",
+      "mcpPolicy": "",
+      "result": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/ProtocolSource"
+        }
+      }
+    },
+    "protocol.source.update": {
+      "scope": "network.manual",
+      "mutates": true,
+      "human": false,
+      "params": {
+        "type": "object",
+        "properties": {
+          "sourceId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "branch": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "sourceId",
+          "branch"
+        ],
+        "additionalProperties": false
+      },
+      "workspace": "optional",
+      "cli": "",
+      "mcp": "",
+      "description": "Clone or fetch a descriptor source, compile every proto in its directory, and make the merged descriptor set current.",
+      "mcpPolicy": "",
+      "lifetime": "caller",
+      "result": {
+        "$ref": "#/$defs/ProtocolSource"
       }
     },
     "network.decodeProto": {
@@ -27372,53 +28012,30 @@
         "$ref": "#/$defs/MockLibraryWriteResult"
       }
     },
-    "mock.library.export": {
-      "scope": "view",
-      "mutates": false,
-      "human": false,
-      "params": {
-        "type": "object",
-        "properties": {},
-        "required": [],
-        "additionalProperties": false
-      },
-      "workspace": "required",
-      "cli": "",
-      "mcp": "vilox_net_mock",
-      "mcpPolicy": "view",
-      "description": "Export the Mock library with a schema version and content hash.",
-      "result": {
-        "$ref": "#/$defs/MockLibraryExport"
-      }
-    },
-    "mock.library.import": {
+    "mock.migrate": {
       "scope": "network.manual",
       "mutates": true,
       "human": false,
       "params": {
         "type": "object",
         "properties": {
-          "expectedHash": {
+          "pluginId": {
             "type": "string",
-            "description": "SHA-256 of the current mocks/scenes.json; empty when it does not exist."
+            "minLength": 1
           },
-          "schemaVersion": {
-            "type": "integer",
-            "minimum": 1
-          },
-          "sha256": {
+          "migrationId": {
             "type": "string",
-            "pattern": "^[0-9a-f]{64}$"
+            "minLength": 1
           },
-          "library": {
-            "$ref": "#/$defs/MockLibrary"
+          "input": {
+            "type": "object",
+            "additionalProperties": true
           }
         },
         "required": [
-          "expectedHash",
-          "schemaVersion",
-          "sha256",
-          "library"
+          "pluginId",
+          "migrationId",
+          "input"
         ],
         "additionalProperties": false
       },
@@ -27426,10 +28043,45 @@
       "cli": "",
       "mcp": "vilox_net_mock",
       "mcpPolicy": "network",
-      "description": "Import a Mock library after verifying its schema version and content hash.",
-      "destructive": true,
+      "description": "Run one declared plugin migration and merge its Mock library into the workspace library.",
       "result": {
-        "$ref": "#/$defs/MockLibraryWriteResult"
+        "$ref": "#/$defs/MockMigrationResult"
+      }
+    },
+    "mock.fromRecording": {
+      "scope": "network.manual",
+      "mutates": true,
+      "human": false,
+      "params": {
+        "type": "object",
+        "properties": {
+          "runId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "attemptId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "sceneName": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "runId",
+          "attemptId",
+          "sceneName"
+        ],
+        "additionalProperties": false
+      },
+      "workspace": "required",
+      "cli": "",
+      "mcp": "vilox_net_mock",
+      "mcpPolicy": "network",
+      "description": "Create Mock rules and a named scene from this attempt's recorded flows, deduplicated by method, host and path.",
+      "result": {
+        "$ref": "#/$defs/MockFromRecordingResult"
       }
     },
     "network.mockState.get": {

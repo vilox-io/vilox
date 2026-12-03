@@ -102,17 +102,44 @@ func (s *Server) workspaceOperation(ctx context.Context, p authz.Principal, r co
 		if x["backendOrigins"] != nil {
 			w.BackendOrigins = stringsParam(x, "backendOrigins")
 		}
+		captureHostsChanged := false
+		if x["captureHosts"] != nil {
+			w.CaptureHosts, e = decodeParams[[]string](x["captureHosts"])
+			if e != nil {
+				return nil, e
+			}
+			if e = netplane.ValidateCaptureHosts(w.CaptureHosts); e != nil {
+				return nil, e
+			}
+			captureHostsChanged = true
+		}
+		environmentChanged := false
 		if raw, exists := x["networkEnvironment"]; exists {
 			value, err := decodeParams[contracts.NetworkEnvironment](raw)
 			if err != nil {
 				return nil, err
 			}
 			w.NetworkEnvironment = &value
+			w.NetworkEnvironmentSelection = contracts.NetworkEnvironmentSelection{}
+			environmentChanged = true
 		}
 		if err := validateWorkspace(w); err != nil {
 			return nil, err
 		}
-		return w, s.Store.Put(ctx, "workspace", ws, ws, w)
+		if err := s.Store.Put(ctx, "workspace", ws, ws, w); err != nil {
+			return nil, err
+		}
+		if captureHostsChanged {
+			if err := s.Net.SetCaptureHosts(ctx, ws, w.CaptureHosts); err != nil {
+				return nil, err
+			}
+		}
+		if environmentChanged {
+			if _, err := s.Net.ApplyEnvironment(ctx, ws); err != nil {
+				return nil, err
+			}
+		}
+		return w, nil
 	case "policy.get":
 		w, e := s.workspace(ctx, ws)
 		return map[string]any{"policy": w.Policy, "evidence": w.Evidence}, e
@@ -155,6 +182,9 @@ func validateWorkspace(w contracts.Workspace) error {
 		if err := netplane.ValidateNetworkEnvironment(*w.NetworkEnvironment); err != nil {
 			return err
 		}
+	}
+	if err := netplane.ValidateCaptureHosts(w.CaptureHosts); err != nil {
+		return err
 	}
 	if w.WorkspaceID == "" {
 		return errors.New("WORKSPACE_REQUIRED")

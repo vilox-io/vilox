@@ -46,6 +46,9 @@ func (o *Orchestrator) Explore(ctx context.Context, workspace, hash string) (con
 		return contracts.Run{}, err
 	}
 	r := contracts.Run{RunID: runID, WorkspaceID: workspace, DefinitionHash: hash, DeviceIDs: append([]string(nil), definition.DeviceIDs...), Kind: "exploration", Lifecycle: "running", AttemptIDs: []string{}, CreatedAt: store.Now(), NetworkSessions: networkSessions, Cleanup: []contracts.ResourceClosure{}, CoverageTargets: targets, Assignments: []contracts.RunCellAssignment{}}
+	if o.DescriptorCommits != nil {
+		r.DescriptorCommits = o.DescriptorCommits()
+	}
 	for _, target := range targets {
 		r.Assignments = append(r.Assignments, contracts.RunCellAssignment{CellID: runCellID("exploration", target), DeviceID: target.RequiredDeviceID, State: "pending", AttemptIDs: []string{}})
 	}
@@ -148,7 +151,7 @@ func (o *Orchestrator) exploreDevice(ctx context.Context, r contracts.Run, devic
 			break
 		}
 	}
-	a := contracts.Attempt{CellID: assignment.CellID, AssignmentRevision: assignment.AssignmentRevision, AttemptID: store.ID("attempt"), RunID: r.RunID, TestID: "exploration", DeviceID: device, DefinitionHash: r.DefinitionHash, Lifecycle: "running", StartedAt: store.Now(), Checks: []contracts.CheckResult{}, Inputs: []contracts.NativeInput{}, Obligations: []contracts.Obligation{}, Cleanup: []contracts.ResourceClosure{}, EvidenceRefs: []string{}, EvidenceComplete: true}
+	a := contracts.Attempt{CellID: assignment.CellID, AssignmentRevision: assignment.AssignmentRevision, AttemptID: store.ID("attempt"), RunID: r.RunID, TestID: "exploration", DeviceID: device, DefinitionHash: r.DefinitionHash, Lifecycle: "running", StartedAt: store.Now(), Checks: []contracts.CheckResult{}, Inputs: []contracts.NativeInput{}, Obligations: []contracts.Obligation{}, EvidenceRefs: []string{}, EvidenceComplete: true}
 	if definition.Execution != nil {
 		var err error
 		a.Obligations, err = obligations(executionTest)

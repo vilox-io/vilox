@@ -123,7 +123,7 @@ func (n *Netplane) applyMockFileChange(ctx context.Context, workspace string) er
 	if err != nil {
 		return err
 	}
-	rules, err := compileActiveScene(ctx, state.Library)
+	rules, err := n.compileActiveScene(ctx, state.Library)
 	if err != nil {
 		return err
 	}

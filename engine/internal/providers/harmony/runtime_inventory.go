@@ -244,7 +244,7 @@ func consumeEmulatorPath(args, flag, path string) (string, bool) {
 }
 
 func (p *Provider) emulatorProcess(ctx context.Context, pid string) (string, error) {
-	raw, err := providers.Run(ctx, providers.Command{Tool: p.processTool, Args: []string{"-ww", "-p", pid, "-o", "lstart=,comm="}, Timeout: time.Second})
+	raw, err := providers.Run(ctx, providers.Command{Tool: p.processTool, Args: []string{"-ww", "-p", pid, "-o", "lstart=,comm="}})
 	fields := strings.Fields(string(raw))
 	if err != nil || len(fields) < 6 || strings.Join(fields[5:], " ") != p.emulatorTool {
 		return "", errors.New("HARMONY_SIMULATOR_EXECUTABLE_UNAVAILABLE")
@@ -311,7 +311,7 @@ func (p *Provider) ownedEmulatorListeners(ctx context.Context, pid, port string)
 		args = append(args, "-iTCP:"+port)
 	}
 	args = append(args, "-sTCP:LISTEN", "-FpnT")
-	raw, err := providers.Run(ctx, providers.Command{Tool: p.socketTool, Args: args, Timeout: time.Second})
+	raw, err := providers.Run(ctx, providers.Command{Tool: p.socketTool, Args: args})
 	if err != nil {
 		return nil, err
 	}
@@ -339,7 +339,7 @@ func (p *Provider) liveEmulatorInventory(ctx context.Context, listed []emulatorR
 		failures:    []providers.DiscoveryFailure{},
 		failedUUIDs: map[string]bool{},
 	}
-	raw, err := providers.Run(ctx, providers.Command{Tool: p.processTool, Args: []string{"-axww", "-o", "uid=,pid=,args="}, Timeout: time.Second})
+	raw, err := providers.Run(ctx, providers.Command{Tool: p.processTool, Args: []string{"-axww", "-o", "uid=,pid=,args="}})
 	if err != nil || len(raw) == 0 || len(raw) >= 4<<20 || raw[len(raw)-1] != '\n' {
 		return live, errors.New("HARMONY_SIMULATOR_PROCESS_INVENTORY_UNAVAILABLE")
 	}

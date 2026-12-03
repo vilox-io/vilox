@@ -4,6 +4,7 @@ import Darwin
 import Network
 import Security
 import XCTest
+import UIKit
 
 final class NativeServer {
   // This identifies the Runner process, not the device's kernel boot. Keep it
@@ -122,6 +123,7 @@ final class NativeServer {
   private let validator: SchemaValidator
   private let listener: NWListener
   private let controls = DispatchQueue(label: "dev.vilox.mobile.control", attributes: .concurrent)
+  private let mjpeg = MJPEGStreamer()
   private let runtimeLock = NSLock()
   private var runtime: Runtime
   private var opening = false
@@ -186,6 +188,7 @@ final class NativeServer {
     return try result!.get()
   }
   func stop() {
+    mjpeg.stop()
     listener.cancel()
     runtimeLock.lock()
     let current = runtime
@@ -444,6 +447,12 @@ final class NativeServer {
         let current = try currentRuntime(required(request.params, "sessionId"))
         observe(connection, request: request, requestStreamComplete: requestStreamComplete,
                 current: current)
+      case "/v2/mjpeg":
+        guard let fps = request.params["fps"] as? Int, let maxSide = request.params["maxSide"] as? Int,
+              fps >= 1, fps <= 30, maxSide >= 64, maxSide <= 8192 else {
+          throw ViloxError.invalid("mjpeg parameters")
+        }
+        mjpeg.add(connection.connection, fps: fps, maxSide: maxSide)
       default:
         respond(connection, value: ["code": "NATIVE_ENDPOINT_UNKNOWN"], status: 404)
       }
@@ -653,5 +662,154 @@ final class NativeServer {
       completion: .contentProcessed { error in
         if error != nil { connection.cancel() } else { finish() }
       })
+  }
+}
+
+private final class MJPEGClient {
+  private static let queue = DispatchQueue(label: "dev.vilox.mobile.mjpeg.client")
+  private let connection: NWConnection
+  private let interval: TimeInterval
+  private let maxSide: Int
+  private var ready = false
+  private var sending = false
+  private var pending: Data?
+  private var next = DispatchTime.now()
+
+  init(_ connection: NWConnection, fps: Int, maxSide: Int) {
+    self.connection = connection
+    self.interval = 1 / Double(fps)
+    self.maxSide = maxSide
+  }
+
+  func begin() {
+    let header = Data("HTTP/1.1 200 OK\r\nContent-Type: multipart/x-mixed-replace; boundary=vilox\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n".utf8)
+    connection.send(content: header, completion: .contentProcessed { [weak self] error in
+      guard let self else { return }
+      Self.queue.async {
+        if error != nil {
+          self.connection.cancel()
+          return
+        }
+        self.ready = true
+        self.pump()
+      }
+    })
+  }
+
+  func due(_ now: DispatchTime) -> Bool {
+    guard now >= next else { return false }
+    next = now + interval
+    return true
+  }
+
+  func enqueue(_ jpeg: Data) {
+    Self.queue.async {
+      self.pending = jpeg
+      self.pump()
+    }
+  }
+
+  func scaledJPEG(_ image: UIImage) -> Data? {
+    guard let cg = image.cgImage, cg.width > 0, cg.height > 0 else { return nil }
+    let longest = max(cg.width, cg.height)
+    let scale = min(1, Double(maxSide) / Double(longest))
+    let width = max(1, Int((Double(cg.width) * scale).rounded()))
+    let height = max(1, Int((Double(cg.height) * scale).rounded()))
+    let format = UIGraphicsImageRendererFormat.default()
+    format.scale = 1
+    format.opaque = true
+    let renderer = UIGraphicsImageRenderer(size: CGSize(width: width, height: height), format: format)
+    let scaled = renderer.image { _ in image.draw(in: CGRect(x: 0, y: 0, width: width, height: height)) }
+    return scaled.jpegData(compressionQuality: 0.65)
+  }
+
+  func close() {
+    Self.queue.async {
+      self.pending = nil
+      self.connection.cancel()
+    }
+  }
+
+  private func pump() {
+    guard ready, !sending, let pending else { return }
+    self.pending = nil
+    sending = true
+    var frame = Data("--vilox\r\nContent-Type: image/jpeg\r\nContent-Length: \(pending.count)\r\n\r\n".utf8)
+    frame.append(pending)
+    frame.append(Data("\r\n".utf8))
+    connection.send(content: frame, completion: .contentProcessed { [weak self] error in
+      guard let self else { return }
+      Self.queue.async {
+        self.sending = false
+        if error != nil {
+          self.pending = nil
+          self.connection.cancel()
+          return
+        }
+        self.pump()
+      }
+    })
+  }
+}
+
+private final class MJPEGStreamer {
+  private let queue = DispatchQueue(label: "dev.vilox.mobile.mjpeg.capture")
+  private var clients: [ObjectIdentifier: MJPEGClient] = [:]
+  private var running = false
+  private var epoch = 0
+
+  func add(_ connection: NWConnection, fps: Int, maxSide: Int) {
+    queue.async {
+      let key = ObjectIdentifier(connection)
+      let client = MJPEGClient(connection, fps: fps, maxSide: maxSide)
+      self.clients[key] = client
+      connection.stateUpdateHandler = { [weak self] state in
+        switch state {
+        case .failed, .cancelled:
+          self?.remove(key)
+        default:
+          break
+        }
+      }
+      client.begin()
+      if !self.running {
+        self.running = true
+        self.epoch += 1
+        self.capture(self.epoch)
+      }
+    }
+  }
+
+  func stop() {
+    queue.async {
+      self.running = false
+      self.epoch += 1
+      for client in self.clients.values { client.close() }
+      self.clients.removeAll()
+    }
+  }
+
+  private func remove(_ key: ObjectIdentifier) {
+    queue.async {
+      self.clients.removeValue(forKey: key)?.close()
+      if self.clients.isEmpty {
+        self.running = false
+        self.epoch += 1
+      }
+    }
+  }
+
+  private func capture(_ token: Int) {
+    guard token == epoch else { return }
+    guard running, !clients.isEmpty else {
+      running = false
+      return
+    }
+    let started = DispatchTime.now()
+    let image = XCUIScreen.main.screenshot().image
+    for client in clients.values where client.due(started) {
+      if let jpeg = client.scaledJPEG(image) { client.enqueue(jpeg) }
+    }
+    queue.asyncAfter(deadline: started + 1.0 / 15.0) { [weak self] in self?.capture(token) }
   }
 }

@@ -10,7 +10,7 @@ import (
 
 func (s *Server) mockOperation(ctx context.Context, workspace string, method string, params map[string]any) (any, error) {
 	expected, err := mockExpectedHash(params)
-	if method != "mock.library.get" && method != "mock.library.export" && err != nil {
+	if method != "mock.library.get" && method != "mock.migrate" && method != "mock.fromRecording" && err != nil {
 		return nil, err
 	}
 	switch method {
@@ -52,18 +52,18 @@ func (s *Server) mockOperation(ctx context.Context, workspace string, method str
 		return s.Net.DeleteMockScene(ctx, workspace, expected, str(params, "sceneId"))
 	case "mock.scene.activate":
 		return s.Net.ActivateMockScene(ctx, workspace, expected, str(params, "sceneId"))
-	case "mock.library.export":
-		return s.Net.ExportMockLibrary(ctx, workspace)
-	case "mock.library.import":
-		schemaVersion, err := decodeParams[int64](params["schemaVersion"])
-		if err != nil {
-			return nil, err
+	case "mock.migrate":
+		raw, present := params["input"]
+		if !present {
+			return nil, errors.New("INVALID_METHOD_PARAMETERS")
 		}
-		library, err := decodeParams[contracts.MockLibrary](params["library"])
+		input, err := json.Marshal(raw)
 		if err != nil {
-			return nil, err
+			return nil, errors.New("INVALID_METHOD_PARAMETERS")
 		}
-		return s.Net.ImportMockLibrary(ctx, workspace, expected, schemaVersion, str(params, "sha256"), library)
+		return s.Net.MockMigrate(ctx, workspace, str(params, "pluginId"), str(params, "migrationId"), input)
+	case "mock.fromRecording":
+		return s.Net.MockFromRecording(ctx, workspace, str(params, "runId"), str(params, "attemptId"), str(params, "sceneName"))
 	default:
 		return nil, errors.New("UNKNOWN_METHOD")
 	}

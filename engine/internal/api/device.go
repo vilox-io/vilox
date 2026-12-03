@@ -37,6 +37,8 @@ func (s *Server) deviceOperation(ctx context.Context, p authz.Principal, r contr
 		return s.Media.Open(ctx, p.ID, ws, str(x, "deviceId"), str(x, "mode"))
 	case "media.close":
 		return map[string]any{"closed": true}, s.Media.Stop(p.ID, ws, str(x, "sessionId"))
+	case "device.logs.open":
+		return s.Logs.Open(ctx, p.ID, ws, str(x, "deviceId"))
 	case "device.list":
 		devices, err := s.Authority.List(ctx, boolean(x, "refresh"), stringsParam(x, "deviceIds")...)
 		if err != nil {

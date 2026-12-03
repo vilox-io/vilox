@@ -37,10 +37,14 @@ func (s *Server) dispatch(ctx context.Context, p authz.Principal, r contracts.AP
 		return s.testOperation(ctx, p, r)
 	case "network":
 		return s.networkOperation(ctx, p, r)
+	case "protocol":
+		return s.protocolOperation(ctx, r)
 	case "mock":
 		return s.mockOperation(ctx, r.WorkspaceID, r.Method, r.Params)
 	case "report", "evidence", "baseline":
 		return s.evidenceOperation(ctx, p, r)
+	case "repro":
+		return s.reproOperation(ctx, r)
 	default:
 		return nil, errors.New("UNKNOWN_METHOD")
 	}

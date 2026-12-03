@@ -25,7 +25,6 @@ import (
 )
 
 const (
-	mockSchemaVersion    = int64(1)
 	mockDefaultSceneID   = "default"
 	mockRuleSuffix       = ".mock.json"
 	mockScenesFileName   = "scenes.json"
@@ -40,10 +39,10 @@ type mockLibraryState struct {
 	RuleFiles  map[string]string
 	RuleHashes map[string]string
 	ScenesPath string
+	Descriptor func(string) (string, error)
 }
 
 type mockScenesDocument struct {
-	SchemaVersion int64                 `json:"schemaVersion"`
 	Scenes        []contracts.MockScene `json:"scenes"`
 	ActiveSceneID string                `json:"activeSceneId"`
 }
@@ -118,6 +117,7 @@ func (n *Netplane) loadMockLibrary(ctx context.Context, workspace string) (*mock
 		RuleHashes: map[string]string{},
 		ScenesPath: filepath.Join(root, mockScenesFileName),
 	}
+	state.Descriptor = func(message string) (string, error) { return n.descriptorForMessage(ctx, message) }
 	if err := filepath.WalkDir(root, func(filePath string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
@@ -154,9 +154,6 @@ func (n *Netplane) loadMockLibrary(ctx context.Context, workspace string) (*mock
 		var document mockScenesDocument
 		if err := json.Unmarshal(rawScenes, &document); err != nil {
 			return nil, fmt.Errorf("MOCK_SCENES_FILE_INVALID: %w", err)
-		}
-		if document.SchemaVersion != mockSchemaVersion {
-			return nil, errors.New("MOCK_LIBRARY_SCHEMA_UNSUPPORTED")
 		}
 		state.Library.Scenes = document.Scenes
 		state.Library.ActiveSceneID = document.ActiveSceneID
@@ -313,7 +310,13 @@ func (n *Netplane) MockFromFlowField(ctx context.Context, workspace, expectedHas
 			return contracts.MockLibraryWriteResult{}, errors.New("MOCK_RESPONSE_SCHEMA_REQUIRED")
 		}
 		response.MessageType = schemaResponse.MessageType
-		response.SchemaRef = schemaResponse.SchemaRef
+		response.SchemaRef, err = n.descriptorOrMessage(ctx, schemaResponse.MessageType, schemaResponse.SchemaRef)
+		if err != nil {
+			return contracts.MockLibraryWriteResult{}, err
+		}
+		if response.SchemaRef == "" {
+			return contracts.MockLibraryWriteResult{}, errors.New("MOCK_RESPONSE_SCHEMA_REQUIRED")
+		}
 		response.Grpc = grpc
 		response.Patches = []contracts.ProtoPatch{{Path: tokens, Op: "set", Value: value}}
 	} else {
@@ -581,97 +584,6 @@ func (n *Netplane) ActivateMockScene(ctx context.Context, workspace, expectedHas
 	return n.publishMockLibrary(ctx, workspace)
 }
 
-func (n *Netplane) ExportMockLibrary(ctx context.Context, workspace string) (contracts.MockLibraryExport, error) {
-	n.mockMu.Lock()
-	defer n.mockMu.Unlock()
-	if err := n.ensureMockWatcher(ctx, workspace); err != nil {
-		return contracts.MockLibraryExport{}, err
-	}
-	state, err := n.loadMockLibrary(ctx, workspace)
-	if err != nil {
-		return contracts.MockLibraryExport{}, err
-	}
-	for index := range state.Library.Rules {
-		state.Library.Rules[index].Hits = 0
-	}
-	raw, err := json.Marshal(state.Library)
-	if err != nil {
-		return contracts.MockLibraryExport{}, err
-	}
-	return contracts.MockLibraryExport{SchemaVersion: mockSchemaVersion, Sha256: digest.Hash(raw), Library: state.Library}, nil
-}
-
-func (n *Netplane) ImportMockLibrary(ctx context.Context, workspace, expectedHash string, schemaVersion int64, sha256 string, library contracts.MockLibrary) (contracts.MockLibraryWriteResult, error) {
-	if schemaVersion != mockSchemaVersion {
-		return contracts.MockLibraryWriteResult{}, errors.New("MOCK_LIBRARY_SCHEMA_UNSUPPORTED")
-	}
-	raw, err := json.Marshal(library)
-	if err != nil {
-		return contracts.MockLibraryWriteResult{}, err
-	}
-	if digest.Hash(raw) != sha256 {
-		return contracts.MockLibraryWriteResult{}, errors.New("MOCK_LIBRARY_HASH_MISMATCH")
-	}
-	var imported contracts.MockLibrary
-	if err := json.Unmarshal(raw, &imported); err != nil {
-		return contracts.MockLibraryWriteResult{}, err
-	}
-	normalizeMockLibrary(&imported)
-	for index := range imported.Rules {
-		imported.Rules[index].Hash = ""
-		imported.Rules[index].Hits = 0
-	}
-	n.mockMu.Lock()
-	defer n.mockMu.Unlock()
-	if err := n.ensureMockWatcher(ctx, workspace); err != nil {
-		return contracts.MockLibraryWriteResult{}, err
-	}
-	state, err := n.loadMockLibrary(ctx, workspace)
-	if err != nil {
-		return contracts.MockLibraryWriteResult{}, err
-	}
-	if state.Library.ScenesHash != expectedHash {
-		return contracts.MockLibraryWriteResult{}, errMockFileChanged
-	}
-	next := &mockLibraryState{
-		Library:    imported,
-		RuleFiles:  map[string]string{},
-		RuleHashes: map[string]string{},
-		ScenesPath: state.ScenesPath,
-	}
-	if err := validateMockLibrary(ctx, next); err != nil {
-		return contracts.MockLibraryWriteResult{}, err
-	}
-	root := filepath.Dir(state.ScenesPath)
-	keep := map[string]bool{}
-	for index := range imported.Rules {
-		rulePath, err := mockRulePath(root, imported.Rules[index])
-		if err != nil {
-			return contracts.MockLibraryWriteResult{}, err
-		}
-		if keep[rulePath] {
-			return contracts.MockLibraryWriteResult{}, errors.New("MOCK_RULE_NAME_DUPLICATE")
-		}
-		keep[rulePath] = true
-		if err := writeMockRuleFile(rulePath, imported.Rules[index]); err != nil {
-			return contracts.MockLibraryWriteResult{}, err
-		}
-		next.RuleFiles[imported.Rules[index].RuleID] = rulePath
-	}
-	if err := n.writeMockScenes(next); err != nil {
-		return contracts.MockLibraryWriteResult{}, err
-	}
-	for _, filePath := range state.RuleFiles {
-		if keep[filepath.Clean(filePath)] {
-			continue
-		}
-		if err := os.Remove(filePath); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return contracts.MockLibraryWriteResult{}, err
-		}
-	}
-	return n.publishMockLibrary(ctx, workspace)
-}
-
 func (n *Netplane) writeChangedMockRule(ctx context.Context, workspace string, state *mockLibraryState, rule *contracts.MockRule, oldPath string) error {
 	root := filepath.Dir(state.ScenesPath)
 	rulePath, err := mockRulePath(root, *rule)
@@ -703,7 +615,6 @@ func (n *Netplane) writeChangedMockRule(ctx context.Context, workspace string, s
 
 func (n *Netplane) writeMockScenes(state *mockLibraryState) error {
 	document := mockScenesDocument{
-		SchemaVersion: mockSchemaVersion,
 		Scenes:        state.Library.Scenes,
 		ActiveSceneID: state.Library.ActiveSceneID,
 	}
@@ -773,7 +684,7 @@ func (n *Netplane) publishMockLibrary(ctx context.Context, workspace string) (co
 	if err != nil {
 		return contracts.MockLibraryWriteResult{}, err
 	}
-	rules, err := compileActiveScene(ctx, state.Library)
+	rules, err := n.compileActiveScene(ctx, state.Library)
 	if err != nil {
 		return contracts.MockLibraryWriteResult{}, err
 	}
@@ -914,7 +825,7 @@ func validateMockLibrary(ctx context.Context, state *mockLibraryState) error {
 				return fmt.Errorf("MOCK_RESPONSE_DUPLICATE_ID: rules[%d].responses[%d]", ruleIndex, responseIndex)
 			}
 			responseIDs[response.ResponseID] = true
-			if err := validateMockResponse(ctx, response); err != nil {
+			if err := validateMockResponse(ctx, response, state.Descriptor); err != nil {
 				return fmt.Errorf("rules[%d].responses[%d]: %w", ruleIndex, responseIndex, err)
 			}
 		}
@@ -955,7 +866,17 @@ func mockMatchKey(match contracts.MockMatch) string {
 	return string(raw)
 }
 
-func validateMockResponse(ctx context.Context, response contracts.MockResponse) error {
+func mockResponseDescriptor(descriptor func(string) (string, error), response contracts.MockResponse) (string, error) {
+	if response.SchemaRef != "" {
+		return response.SchemaRef, nil
+	}
+	if descriptor == nil || response.MessageType == "" {
+		return "", nil
+	}
+	return descriptor(response.MessageType)
+}
+
+func validateMockResponse(ctx context.Context, response contracts.MockResponse, descriptor func(string) (string, error)) error {
 	switch response.Kind {
 	case "replace":
 		switch response.BodyKind {
@@ -968,13 +889,17 @@ func validateMockResponse(ctx context.Context, response contracts.MockResponse) 
 				return errors.New("MOCK_RESPONSE_TEXT_INVALID")
 			}
 		case "protobuf":
-			if response.MessageType == "" || response.SchemaRef == "" {
+			schema, err := mockResponseDescriptor(descriptor, response)
+			if err != nil {
+				return err
+			}
+			if response.MessageType == "" || schema == "" {
 				return errors.New("MOCK_RESPONSE_SCHEMA_REQUIRED")
 			}
 			if !json.Valid([]byte(response.Body)) {
 				return errors.New("MOCK_RESPONSE_JSON_INVALID")
 			}
-			schemas, err := LoadProto(ctx, nil, nil, response.SchemaRef)
+			schemas, err := LoadProto(ctx, nil, nil, schema)
 			if err != nil {
 				return fmt.Errorf("MOCK_RESPONSE_ENCODE_FAILED: %w", err)
 			}
@@ -997,10 +922,14 @@ func validateMockResponse(ctx context.Context, response contracts.MockResponse) 
 			return nil
 		}
 		if len(response.Patches) != 0 {
-			if response.MessageType == "" || response.SchemaRef == "" {
+			schema, err := mockResponseDescriptor(descriptor, response)
+			if err != nil {
+				return err
+			}
+			if response.MessageType == "" || schema == "" {
 				return errors.New("MOCK_RESPONSE_SCHEMA_REQUIRED")
 			}
-			schemas, err := LoadProto(ctx, nil, nil, response.SchemaRef)
+			schemas, err := LoadProto(ctx, nil, nil, schema)
 			if err != nil {
 				return fmt.Errorf("MOCK_RESPONSE_ENCODE_FAILED: %w", err)
 			}
@@ -1019,6 +948,14 @@ func validateMockResponse(ctx context.Context, response contracts.MockResponse) 
 }
 
 func compileActiveScene(ctx context.Context, library contracts.MockLibrary) ([]Rule, error) {
+	return compileActiveSceneWithDescriptor(ctx, library, nil)
+}
+
+func (n *Netplane) compileActiveScene(ctx context.Context, library contracts.MockLibrary) ([]Rule, error) {
+	return compileActiveSceneWithDescriptor(ctx, library, func(message string) (string, error) { return n.descriptorForMessage(ctx, message) })
+}
+
+func compileActiveSceneWithDescriptor(ctx context.Context, library contracts.MockLibrary, descriptor func(string) (string, error)) ([]Rule, error) {
 	scene, err := activeMockScene(&library)
 	if err != nil {
 		return nil, err
@@ -1037,7 +974,7 @@ func compileActiveScene(ctx context.Context, library contracts.MockLibrary) ([]R
 		if response == nil {
 			return nil, fmt.Errorf("MOCK_SCENE_SELECTION_INVALID: %s", mockRule.RuleID)
 		}
-		compiled, err := compileMockResponse(ctx, mockRule.Match, *response)
+		compiled, err := compileMockResponseWithDescriptor(ctx, mockRule.Match, *response, descriptor)
 		if err != nil {
 			return nil, err
 		}
@@ -1051,6 +988,10 @@ func compileActiveScene(ctx context.Context, library contracts.MockLibrary) ([]R
 }
 
 func compileMockResponse(ctx context.Context, match contracts.MockMatch, response contracts.MockResponse) (Rule, error) {
+	return compileMockResponseWithDescriptor(ctx, match, response, nil)
+}
+
+func compileMockResponseWithDescriptor(ctx context.Context, match contracts.MockMatch, response contracts.MockResponse, descriptor func(string) (string, error)) (Rule, error) {
 	rule := Rule{ID: "", Method: strings.ToUpper(match.Method), Host: match.Host, Path: match.Path,
 		Query: match.QueryContains, RequestHeaders: match.HeaderContains, DelayMs: response.DelayMs}
 	switch response.Kind {
@@ -1062,10 +1003,14 @@ func compileMockResponse(ctx context.Context, match contracts.MockMatch, respons
 		case "json", "text":
 			rule.Body = response.Body
 		case "protobuf":
-			if response.MessageType == "" || response.SchemaRef == "" {
+			schema, err := mockResponseDescriptor(descriptor, response)
+			if err != nil {
+				return Rule{}, err
+			}
+			if response.MessageType == "" || schema == "" {
 				return Rule{}, errors.New("MOCK_RESPONSE_SCHEMA_REQUIRED")
 			}
-			schemas, err := LoadProto(ctx, nil, nil, response.SchemaRef)
+			schemas, err := LoadProto(ctx, nil, nil, schema)
 			if err != nil {
 				return Rule{}, fmt.Errorf("MOCK_RESPONSE_ENCODE_FAILED: %w", err)
 			}
@@ -1074,7 +1019,7 @@ func compileMockResponse(ctx context.Context, match contracts.MockMatch, respons
 			}
 			rule.Body = response.Body
 			rule.MessageType = response.MessageType
-			rule.SchemaDescriptorBase64 = response.SchemaRef
+			rule.SchemaDescriptorBase64 = schema
 		case "binaryBase64":
 			rule.BodyBase64 = response.Body
 		default:
@@ -1100,7 +1045,14 @@ func compileMockResponse(ctx context.Context, match contracts.MockMatch, respons
 			rule.Action = "patch"
 			rule.Patches = append([]contracts.ProtoPatch{}, response.Patches...)
 			rule.MessageType = response.MessageType
-			rule.SchemaDescriptorBase64 = response.SchemaRef
+			schema, err := mockResponseDescriptor(descriptor, response)
+			if err != nil {
+				return Rule{}, err
+			}
+			if schema == "" {
+				return Rule{}, errors.New("MOCK_RESPONSE_SCHEMA_REQUIRED")
+			}
+			rule.SchemaDescriptorBase64 = schema
 			rule.Grpc = response.Grpc
 			return rule, nil
 		}
@@ -1202,12 +1154,19 @@ func (n *Netplane) mockResponseFromFlow(ctx context.Context, workspace string, f
 	schemaResponse := mockFlowSchemaResponse(rule, scene)
 	if grpc || protobufMediaType(contentType) {
 		if schemaResponse != nil {
+			schema, err := n.descriptorOrMessage(ctx, schemaResponse.MessageType, schemaResponse.SchemaRef)
+			if err != nil {
+				return contracts.MockResponse{}, contracts.MockMatch{}, err
+			}
+			if schema == "" {
+				return contracts.MockResponse{}, contracts.MockMatch{}, errors.New("MOCK_RESPONSE_SCHEMA_REQUIRED")
+			}
 			payload := body
 			if grpc {
 				payload, err = DecodeUnary(body, firstHeaderValue(headers, "Grpc-Encoding"))
 			}
 			if err == nil {
-				schemas, loadErr := LoadProto(ctx, nil, nil, schemaResponse.SchemaRef)
+				schemas, loadErr := LoadProto(ctx, nil, nil, schema)
 				if loadErr == nil {
 					var encoded []byte
 					encoded, err = schemas.ToJSON(schemaResponse.MessageType, payload)
@@ -1215,7 +1174,7 @@ func (n *Netplane) mockResponseFromFlow(ctx context.Context, workspace string, f
 						response.Body = string(encoded)
 						response.BodyKind = "protobuf"
 						response.MessageType = schemaResponse.MessageType
-						response.SchemaRef = schemaResponse.SchemaRef
+						response.SchemaRef = schema
 					}
 				}
 			}
@@ -1427,7 +1386,9 @@ func (n *Netplane) compileNamedMocks(ctx context.Context, workspace string, sele
 		if response == nil {
 			return nil, fmt.Errorf("MOCK_RESPONSE_NOT_FOUND: %s/%s", selection.RuleName, selection.ResponseName)
 		}
-		compiled, err := compileMockResponse(ctx, rule.Match, *response)
+		compiled, err := compileMockResponseWithDescriptor(ctx, rule.Match, *response, func(message string) (string, error) {
+			return n.descriptorForMessage(ctx, message)
+		})
 		if err != nil {
 			return nil, err
 		}

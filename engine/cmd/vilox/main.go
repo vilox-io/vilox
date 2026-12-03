@@ -74,6 +74,12 @@ func run() int {
 		}
 		return mcpCLICommand(*root, *socket, *workspace, args, os.Stdout)
 	}
+	if args[0] == "repro" && len(args) > 1 && args[1] == "open" {
+		if *socket == "" {
+			*socket = client.Socket(*root)
+		}
+		return reproOpenCommand(*root, *socket, *workspace, args[2:], os.Stdout)
+	}
 	if method, _ := catalogMethod(args); method == "plugin.list" || method == "plugin.install" || method == "plugin.enable" || method == "plugin.remove" {
 		return pluginCommand(*root, args)
 	}

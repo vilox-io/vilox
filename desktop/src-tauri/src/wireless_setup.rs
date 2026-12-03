@@ -25,7 +25,10 @@ pub async fn wireless_open_device_hub() -> Result<(), String> {
     if !tool.is_absolute() || !tool.ends_with("usr/bin/devicectl") {
         return Err("DEVICE_HUB_XCODE_UNAVAILABLE".into());
     }
-    let developer = tool.ancestors().nth(3).ok_or("DEVICE_HUB_XCODE_UNAVAILABLE")?;
+    let developer = tool
+        .ancestors()
+        .nth(3)
+        .ok_or("DEVICE_HUB_XCODE_UNAVAILABLE")?;
     let app = developer
         .parent()
         .ok_or("DEVICE_HUB_XCODE_UNAVAILABLE")?

@@ -2,7 +2,6 @@ import type { MethodParams } from "../generated/protocol";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
-  Camera,
   ChevronDown,
   ChevronRight,
   FileText,
@@ -62,6 +61,7 @@ import { RunLauncher } from "./RunLauncher";
 import { deviceLabel } from "../device-state";
 import type { ReportArchiveSource } from "../report-archive";
 import { useStudio } from "../StudioContext";
+import { AttemptReproActions } from "./settings/AttemptReproActions";
 import "../styles/runs.css";
 
 export async function reviewRecordedCheck(workspace: string, attemptId: string, check: CheckResult, invoke: typeof call = call): Promise<string> {
@@ -204,14 +204,6 @@ function inputState(input: NativeInput) {
 }
 function inputResult(input: NativeInput) {
   return nativeInputStates[input.settlement].label;
-}
-function attemptInputSummary(inputs: NativeInput[]) {
-  if (inputs.length === 0) return { state: "unverified", label: "无输入记录" };
-  const states = inputs.map(inputState);
-  const state = ["fail", "running", "unverified"].find((value) => states.includes(value)) ?? "pass";
-  const counts = new Map<NativeInput["settlement"], number>();
-  for (const input of inputs) counts.set(input.settlement, (counts.get(input.settlement) ?? 0) + 1);
-  return { state, label: [...counts].map(([settlement, count]) => `${nativeInputStates[settlement].label} ${count}`).join(" · ") };
 }
 const nativeDiagnosticStages: Record<NonNullable<NativeInput["diagnostic"]>["stage"], string> = {
   dispatch: "请求派发", reply: "记录校验", state: "执行关联", persist: "记录持久化",
@@ -608,6 +600,16 @@ function attemptFailureMessage(attempt: Attempt) {
     "没有形成通过结论，查看证据。";
 }
 
+function evidenceIncompleteReason(attempt: Attempt) {
+  const reasons: Record<string, string> = {
+    required_evidence_unavailable_at_seal: "封存时所需证据不可用",
+  };
+  const reason = attempt.verdict?.reasons?.find(value =>
+    value !== "evidence_incomplete" && value !== "attempt_failed" && value !== "required_check_missing_or_unverified");
+  if (reason) return reasons[reason] ?? reason;
+  return attempt.evidenceRefs?.length ? "" : "没有记录证据引用";
+}
+
 function attemptDuration(attempt: Attempt) {
   if (!attempt.startedAt) return "—";
   const start = Date.parse(attempt.startedAt);
@@ -617,6 +619,67 @@ function attemptDuration(attempt: Attempt) {
   if (seconds < 60) return `${seconds} 秒`;
   const minutes = Math.floor(seconds / 60);
   return `${minutes} 分 ${seconds % 60} 秒`;
+}
+
+export function AttemptOutcome({
+  attempt,
+  evidence,
+}: {
+  attempt: Attempt;
+  evidence?: {
+    open: (id: string) => Promise<void>;
+    review: string;
+    reviewReason: (check: CheckResult) => string;
+    onReview: (check: CheckResult) => void;
+  };
+}) {
+  const evidenceReason = evidenceIncompleteReason(attempt);
+  return <>
+    {attempt.lifecycle === "failed" && attempt.checks.length === 0 && !attempt.authorFailures?.length &&
+      <p className="run-warning-text">本次尝试没有业务检查，通常在准备阶段失败。</p>}
+    <div className="run-badge-row">
+      <Badge tone={runStateTone(attemptResultState(attempt))}>{runStateLabel(attemptResultState(attempt))}</Badge>
+      <Badge tone={attempt.checks.length && attempt.checks.every(check => check.status === "pass") ? "ok" : "warn"}>
+        检查 {attempt.checks.filter(check => check.status === "pass").length}/{attempt.checks.length}
+      </Badge>
+    </div>
+    {!attempt.evidenceComplete && <p className="run-warning-text">证据不完整{evidenceReason ? `：${evidenceReason}` : ""}</p>}
+    <section className="run-check-list">
+      <h3>检查项</h3>
+      {attempt.checks.map(check => <article className="run-check" key={check.obligationId}>
+        <div className="run-check-head">
+          <Badge tone={check.status === "pass" ? "ok" : check.status === "fail" ? "err" : "warn"}>
+            {check.status === "pass" ? "通过" : check.status === "fail" ? "失败" : check.status === "skip" ? "跳过" : "需要准备"}
+          </Badge>
+          <strong>{check.obligationId}</strong>
+          <small>{check.required ? "必选" : "可选"} · {check.source} · {check.method}</small>
+        </div>
+        {check.afterUnknownInput && <p className="run-warning-text">发生在未知输入之后，不作为干净结论。</p>}
+        {check.message && <p>{check.message}</p>}
+        {evidence && <>
+          <ReportEvidenceReferences key={attempt.attemptId + check.obligationId} evidenceRefs={check.evidenceRefs} label="检查证据" openEvidence={evidence.open} />
+          <div className="run-inline-actions">
+            <Button
+              size="sm"
+              variant="ghost"
+              disabledReason={evidence.reviewReason(check)}
+              onClick={() => evidence.onReview(check)}
+            >只读复核</Button>
+          </div>
+        </>}
+      </article>)}
+      {!attempt.checks.length && <p className="run-muted">没有业务检查。</p>}
+      {evidence?.review && <p className="run-review-note">复核：{evidence.review}</p>}
+    </section>
+    {!!attempt.authorFailures?.length && <section className="run-check-list">
+      <h3>执行错误</h3>
+      {attempt.authorFailures.map((failure, index) => <article className="run-check" key={index}>
+        <strong>{authorStages[failure.stage]}</strong>
+        <small>第 {failure.index + 1} 项 · <code>{failure.code}</code></small>
+        {failure.message && <p>{failure.message}</p>}
+      </article>)}
+    </section>}
+  </>;
 }
 
 function attemptEvidence(report: Report, attempt: Attempt): EvidenceEntry[] {
@@ -714,25 +777,35 @@ function ReportFailureCard({
     });
     return () => { active = false; };
   }, [screenshot, workspace, online, archive]);
-  return <button type="button" className="run-failure-card" onClick={open}>
-    <span className="run-failure-thumb" aria-hidden="true">
-      {thumbnail ? <img src={thumbnail} alt="" /> : <Camera size={16} strokeWidth={1.75} />}
-    </span>
-    <span className="run-failure-copy">
-      <span className="run-failure-heading">
-        <StatusDot tone="err" label="失败" />
-        <strong>{attemptTitle(report, attempt)}</strong>
-        <small>{deviceLabel(devices?.find(device => device.deviceId === attempt.deviceId), attempt.deviceId)}</small>
+  return <div className={"run-failure-card has-actions" + (thumbnail ? " has-thumb" : "")}>
+    <button type="button" className={"run-failure-main" + (thumbnail ? " has-thumb" : "")} onClick={open}>
+      {thumbnail && <span className="run-failure-thumb" aria-hidden="true">
+        <img src={thumbnail} alt="" />
+      </span>}
+      <span className="run-failure-copy">
+        <span className="run-failure-heading">
+          <StatusDot tone="err" label="失败" />
+          <strong>{attemptTitle(report, attempt)}</strong>
+          <small>{deviceLabel(devices?.find(device => device.deviceId === attempt.deviceId), attempt.deviceId)}</small>
+        </span>
+        <span className="run-failure-message">{attemptFailureMessage(attempt)}</span>
       </span>
-      <span className="run-failure-message">{attemptFailureMessage(attempt)}</span>
-    </span>
-    <ChevronRight size={16} strokeWidth={1.75} />
-  </button>;
+      <ChevronRight size={16} strokeWidth={1.75} />
+    </button>
+    {!archive && <div className="run-failure-actions">
+      <AttemptReproActions
+        workspace={workspace}
+        runId={report.run.runId}
+        attemptId={attempt.attemptId}
+        online={online}
+        compact
+      />
+    </div>}
+  </div>;
 }
 
 function ReportDeviceFailureCard({ report, failure }: { report: Report; failure: RunDeviceFailure }) {
   return <div className="run-failure-card is-static">
-    <span className="run-failure-thumb" aria-hidden="true"><Camera size={16} strokeWidth={1.75} /></span>
     <span className="run-failure-copy">
       <span className="run-failure-heading">
         <StatusDot tone="warn" label="需要准备" />
@@ -924,14 +997,6 @@ function ReportAttemptDrawer({
   const screenshots = screenshotEvidence(entries);
   const trees = uiEvidence(entries);
   const network = networkEvidence(entries);
-  const nativeInputs = reportNativeInputs(report);
-  const inputOrigins = new Map(report.nativeInputOrigins.map(origin => [origin.inputId, origin]));
-  const selectedInputs = attempt ? nativeInputs.filter(input => {
-    const origin = inputOrigins.get(input.inputId);
-    return origin?.runId === report.run.runId && origin.deviceId === attempt.deviceId &&
-      origin.attemptId === attempt.attemptId && input.attemptId === attempt.attemptId;
-  }) : [];
-  const selectedInputSummary = attemptInputSummary(selectedInputs);
   useEffect(() => {
     setPayload(null);
     setUnavailable("");
@@ -1022,59 +1087,30 @@ function ReportAttemptDrawer({
       {evidencePreview()}
 
       {tab === "overview" && <div className="run-evidence-overview">
-        {attempt.lifecycle === "failed" && attempt.checks.length === 0 && !attempt.authorFailures?.length &&
-          <p className="run-warning-text">本次尝试没有业务检查，通常在准备阶段失败。</p>}
         {!archive && <GeneratedDraftLink attempt={attempt} workspace={workspace} reportWorkspace={report.workspaceId} online={online} openDraft={openDraft} />}
-        <div className="run-badge-row">
-          <Badge tone={runStateTone(attemptResultState(attempt))}>{runStateLabel(attemptResultState(attempt))}</Badge>
-          <Badge tone={attempt.checks.length && attempt.checks.every(check => check.status === "pass") ? "ok" : "warn"}>
-            检查 {attempt.checks.filter(check => check.status === "pass").length}/{attempt.checks.length}
-          </Badge>
-          <Badge tone={runStateTone(selectedInputSummary.state)}>输入 {selectedInputSummary.label}</Badge>
-          <Badge tone={attempt.evidenceComplete ? "ok" : "err"}>证据{attempt.evidenceComplete ? "完整" : "不完整"}</Badge>
-          <Badge tone={attempt.cleanup.every(item => item.status === "closed") ? "ok" : "err"}>清理</Badge>
-        </div>
-        <section className="run-check-list">
-          <h3>检查项</h3>
-          {attempt.checks.map(check => <article className="run-check" key={check.obligationId}>
-            <div className="run-check-head">
-              <Badge tone={check.status === "pass" ? "ok" : check.status === "fail" ? "err" : "warn"}>
-                {check.status === "pass" ? "通过" : check.status === "fail" ? "失败" : check.status === "skip" ? "跳过" : "需要准备"}
-              </Badge>
-              <strong>{check.obligationId}</strong>
-              <small>{check.required ? "必选" : "可选"} · {check.source} · {check.method}</small>
-            </div>
-            {check.afterUnknownInput && <p className="run-warning-text">发生在未知输入之后，不作为干净结论。</p>}
-            {check.message && <p>{check.message}</p>}
-            <ReportEvidenceReferences key={attempt.attemptId + check.obligationId} evidenceRefs={check.evidenceRefs} label="检查证据" openEvidence={async id => {
+        <AttemptOutcome
+          attempt={attempt}
+          evidence={!archive ? {
+            open: async id => {
               const entry = entries.find(item => item.id === id) ?? { id };
               await readEvidence(entry);
-            }} />
-            {!archive && <div className="run-inline-actions">
-              <Button
-                size="sm"
-                variant="ghost"
-                disabledReason={!online ? "引擎未连接"
-                  : !check.evidenceRefs?.length ? "没有证据"
-                    : check.status === "not_run" || check.status === "skip" || check.assertion?.state !== "available" ? "没有可复核的断言"
-                      : check.assertion.value || check.assertion.web ? "此证据类型不支持复核" : ""}
-                onClick={() => void perform(async () => {
-                  setReview(await reviewRecordedCheck(workspace, attempt.attemptId, check));
-                }, "只读复核已记录，不改变原结论。")}
-              >只读复核</Button>
-            </div>}
-          </article>)}
-          {!attempt.checks.length && <p className="run-muted">没有业务检查。</p>}
-          {review && <p className="run-review-note">复核：{review}</p>}
-        </section>
-        {!!attempt.authorFailures?.length && <section className="run-check-list">
-          <h3>执行错误</h3>
-          {attempt.authorFailures.map((failure, index) => <article className="run-check" key={index}>
-            <strong>{authorStages[failure.stage]}</strong>
-            <small>第 {failure.index + 1} 项 · <code>{failure.code}</code></small>
-            {failure.message && <p>{failure.message}</p>}
-          </article>)}
-        </section>}
+            },
+            review,
+            reviewReason: check => !online ? "引擎未连接"
+              : !check.evidenceRefs?.length ? "没有证据"
+                : check.status === "not_run" || check.status === "skip" || check.assertion?.state !== "available" ? "没有可复核的断言"
+                  : check.assertion.value || check.assertion.web ? "此证据类型不支持复核" : "",
+            onReview: check => void perform(async () => {
+              setReview(await reviewRecordedCheck(workspace, attempt.attemptId, check));
+            }, "只读复核已记录，不改变原结论。"),
+          } : undefined}
+        />
+        {!archive && attemptFailed(attempt) && <AttemptReproActions
+          workspace={workspace}
+          runId={report.run.runId}
+          attemptId={attempt.attemptId}
+          online={online}
+        />}
         {!!attempt.attachments?.length && <section className="run-check-list">
           <h3>附件</h3>
           {attempt.attachments.map(attachment => <button type="button" className="run-evidence-item" key={attachment.evidenceId} onClick={() => void readEvidence({ id: attachment.evidenceId, attachment })}>
@@ -1082,16 +1118,6 @@ function ReportAttemptDrawer({
             <ChevronRight size={16} strokeWidth={1.75} />
           </button>)}
         </section>}
-        <section className="run-check-list">
-          <h3>清理</h3>
-          {attempt.cleanup.length
-            ? attempt.cleanup.map(item => <div className="run-cleanup-row" key={item.resourceId}>
-              <StatusDot tone={item.status === "closed" ? "ok" : "err"} label={item.status === "closed" ? "已结束" : "需要准备"} />
-              <span>{item.kind}</span>
-              <small>{item.reason ?? item.status}</small>
-            </div>)
-            : <p className="run-muted">没有未结算的清理记录。</p>}
-        </section>
         <GoalTrace goals={report.goals ?? []} devices={devices} attemptId={attempt.attemptId} />
       </div>}
 

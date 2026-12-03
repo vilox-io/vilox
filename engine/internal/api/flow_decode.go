@@ -32,12 +32,20 @@ func (s *Server) decodeNetworkFlow(ctx context.Context, p authz.Principal, r con
 	if err := p.Require("view", r.WorkspaceID, false); err != nil {
 		return nil, err
 	}
-	configuration, contextRelease, err := s.decoderContext(ctx, r.WorkspaceID, str(r.Params, "contextId"), str(r.Params, "pluginId"), str(r.Params, "pluginVersion"), str(r.Params, "decoderId"))
+	contextID := str(r.Params, "contextId")
+	pluginID := str(r.Params, "pluginId")
+	configuration, contextRelease, err := s.decoderContext(ctx, r.WorkspaceID, contextID, pluginID, str(r.Params, "pluginVersion"), str(r.Params, "decoderId"))
 	if err != nil {
 		return nil, err
 	}
 	defer contextRelease()
-	value, release, err := (flowdecode.Service{Store: s.Store, Evidence: s.Evidence}).Decode(ctx, r.WorkspaceID, str(r.Params, "flowId"), str(r.Params, "pluginId"), str(r.Params, "pluginVersion"), str(r.Params, "decoderId"), p.ID, configuration)
+	if contextID == "" && len(configuration) == 0 && s.Protocol != nil && s.Protocol.HasSources(pluginID) {
+		configuration, err = s.Protocol.DecoderContext(ctx)
+		if err != nil {
+			return nil, err
+		}
+	}
+	value, release, err := (flowdecode.Service{Store: s.Store, Evidence: s.Evidence}).Decode(ctx, r.WorkspaceID, str(r.Params, "flowId"), pluginID, str(r.Params, "pluginVersion"), str(r.Params, "decoderId"), p.ID, configuration)
 	if err != nil {
 		return nil, err
 	}

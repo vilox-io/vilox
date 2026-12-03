@@ -19,105 +19,41 @@ import (
 	"io"
 	"path"
 	"strings"
-	"time"
 )
 
 type Schemas struct{ Files *protoregistry.Files }
 
-var protoCompilers = make(chan struct{}, 2)
-var protoCompileMemory = newCaptureMemory(128<<20, 128<<20)
-
-// Input limits and conservative descriptor/AST reservations bound admitted
-// compiler work. The charge covers both compilation and retained descriptors;
-// it is not a claim that source bytes measure exact Go heap usage.
-func protoSchemaCharge(sources map[string]string, roots []string, descriptorBase64 string) (int, error) {
-	if descriptorBase64 != "" {
-		if sources != nil || roots != nil {
-			return 0, errors.New("PROTO_SCHEMA_SOURCE_EXCLUSIVE")
-		}
-		if len(descriptorBase64) > base64.StdEncoding.EncodedLen(16<<20) {
-			return 0, errors.New("PROTO_SCHEMA_BUDGET_EXCEEDED")
-		}
-		charge := 1<<20 + base64.StdEncoding.DecodedLen(len(descriptorBase64))*64 + 32<<10
-		if charge > 128<<20 {
-			return 0, errors.New("PROTO_SCHEMA_BUDGET_EXCEEDED")
-		}
-		return charge, nil
-	}
-	if len(sources) == 0 || len(sources) > 256 || len(roots) == 0 || len(roots) > 256 {
-		return 0, errors.New("PROTO_SCHEMA_BUDGET_EXCEEDED")
-	}
-	charge := 1 << 20
-	for name, source := range sources {
-		if len(source) > 16<<20 || len(name) > 4096 {
-			return 0, errors.New("PROTO_SCHEMA_BUDGET_EXCEEDED")
-		}
-		charge += (len(name)+len(source))*64 + 32<<10
-		if charge > 128<<20 {
-			return 0, errors.New("PROTO_SCHEMA_BUDGET_EXCEEDED")
-		}
-	}
-	for _, root := range roots {
-		if len(root) > 4096 {
-			return 0, errors.New("PROTO_SCHEMA_BUDGET_EXCEEDED")
-		}
-	}
-	return charge, nil
-}
-
 func CompileProto(ctx context.Context, sources map[string]string, roots []string) (*Schemas, error) {
-	charge, err := protoSchemaCharge(sources, roots, "")
-	if err != nil {
-		return nil, err
-	}
-	return withProtoAdmission(ctx, charge, func(ctx context.Context) (*Schemas, error) {
-		return compileProtoSources(ctx, sources, roots)
-	})
+	return compileProtoSources(ctx, sources, roots)
 }
 
 // LoadProto accepts one frozen schema closure: text sources with roots, or an
-// encoded FileDescriptorSet. Both consume the same bounded loader admission.
+// encoded FileDescriptorSet.
 func LoadProto(ctx context.Context, sources map[string]string, roots []string, descriptorBase64 string) (*Schemas, error) {
 	if descriptorBase64 == "" {
 		return CompileProto(ctx, sources, roots)
 	}
-	charge, err := protoSchemaCharge(sources, roots, descriptorBase64)
-	if err != nil {
+	data, err := base64.StdEncoding.Strict().DecodeString(descriptorBase64)
+	if err != nil || base64.StdEncoding.EncodeToString(data) != descriptorBase64 {
+		return nil, errors.New("PROTO_DESCRIPTOR_BASE64_INVALID")
+	}
+	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	return withProtoAdmission(ctx, charge, func(ctx context.Context) (*Schemas, error) {
-		data, err := base64.StdEncoding.Strict().DecodeString(descriptorBase64)
-		if err != nil || base64.StdEncoding.EncodeToString(data) != descriptorBase64 {
-			return nil, errors.New("PROTO_DESCRIPTOR_BASE64_INVALID")
-		}
-		if len(data) > 16<<20 {
-			return nil, errors.New("PROTO_SCHEMA_BUDGET_EXCEEDED")
-		}
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		return DescriptorSet(data)
-	})
+	return DescriptorSet(data)
 }
 
-func withProtoAdmission(ctx context.Context, charge int, load func(context.Context) (*Schemas, error)) (*Schemas, error) {
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	select {
-	case protoCompilers <- struct{}{}:
-	case <-ctx.Done():
-		return nil, ctx.Err()
+// schemaBytes is the retained input size used by the separate rule-memory
+// budget. It is not a proto compiler admission limit.
+func schemaBytes(sources map[string]string, roots []string, descriptorBase64 string) int {
+	size := len(descriptorBase64)
+	for name, source := range sources {
+		size += len(name) + len(source)
 	}
-	defer func() { <-protoCompilers }()
-	if !protoCompileMemory.acquire("compiler", charge) {
-		return nil, errors.New("PROTO_COMPILE_MEMORY_BUDGET_EXCEEDED")
+	for _, root := range roots {
+		size += len(root)
 	}
-	defer protoCompileMemory.release("compiler", charge)
-	schemas, err := load(ctx)
-	if err == nil {
-		err = ctx.Err()
-	}
-	return schemas, err
+	return size
 }
 
 func compileProtoSources(ctx context.Context, sources map[string]string, roots []string) (*Schemas, error) {

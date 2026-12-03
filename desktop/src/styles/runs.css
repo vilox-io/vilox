@@ -1187,7 +1187,7 @@
 
 .run-failure-card {
   display: grid;
-  grid-template-columns: 76px minmax(0, 1fr) 16px;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--s3);
   align-items: center;
   width: 100%;
@@ -1208,6 +1208,7 @@
 }
 
 .run-failure-card.is-static {
+  grid-template-columns: minmax(0, 1fr);
   cursor: default;
 }
 

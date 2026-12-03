@@ -25,6 +25,7 @@ type flowCapture struct {
 	source                                           store.NetworkFlowSource
 	ctx                                              context.Context
 	cancel                                           context.CancelFunc
+	started                                          time.Time
 	flow                                             contracts.Flow
 	exchange                                         contracts.NetworkExchange
 	request, outgoing                                *http.Request
@@ -411,6 +412,10 @@ func (record *flowCapture) persist(w http.ResponseWriter) {
 	} else {
 		record.queueEvidence("network_exchange", metadata.Bytes(), func(flow *contracts.Flow, id string) { flow.ExchangeRef = id })
 	}
+	record.flow.DurationMs = time.Since(record.started).Milliseconds()
+	if record.responseBody != nil {
+		record.flow.SizeBytes = record.responseBody.total
+	}
 	if interrupted {
 		record.flow.Lifecycle = "interrupted"
 		record.flow.Incomplete = true
@@ -549,7 +554,7 @@ func (n *Netplane) forward(l *listener, c *boundConn, w http.ResponseWriter, r *
 		flow.AppIdentity = "unverified_token"
 	}
 	source := c.requestSource(binding.Info, flow.FlowID)
-	capture := &flowCapture{n: n, l: l, binding: binding, source: source, ctx: ctx, cancel: cancel, flow: flow, request: r, requestBody: newCapture(r.Body, n.captureMemory, l.workspaceID), scope: &rewriteScope{pool: n.captureMemory, workspace: l.workspaceID}}
+	capture := &flowCapture{n: n, l: l, binding: binding, source: source, ctx: ctx, cancel: cancel, started: time.Now(), flow: flow, request: r, requestBody: newCapture(r.Body, n.captureMemory, l.workspaceID), scope: &rewriteScope{pool: n.captureMemory, workspace: l.workspaceID}}
 	capture.exchange = contracts.NetworkExchange{Version: 1, FlowID: flow.FlowID, Request: requestMetadata(r)}
 	capture.requestBody.expected = r.ContentLength
 	if r.ContentLength != 0 {

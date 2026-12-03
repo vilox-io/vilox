@@ -40,6 +40,7 @@ Source: `contracts/schema.json`. MCP names identify canonical tools; the declare
 | `device.connection.switchWireless` | `vilox devices connection switch-wireless` | — | — | required | `control.manual` |
 | `device.diagnostics` | `vilox devices diagnostics` | `vilox_devices` | view | optional | `view` |
 | `device.list` | `vilox devices` | `vilox_devices` | view | optional | `view` |
+| `device.logs.open` | — | — | — | required | `control.manual` |
 | `device.operation.get` | `vilox app status` | `vilox_app` | view | optional | `view` |
 | `device.prepare` | `vilox agent install` | `vilox_devices` | device | required | `control.manual` |
 | `device.readiness` | `vilox devices readiness` | `vilox_devices` | view | optional | `view` |
@@ -68,9 +69,9 @@ Source: `contracts/schema.json`. MCP names identify canonical tools; the declare
 | `media.open` | — | — | — | required | `control.manual` |
 | `mock.fromFlow` | — | `vilox_net_mock` | network | required | `network.manual` |
 | `mock.fromFlowField` | — | `vilox_net_mock` | network | required | `network.manual` |
-| `mock.library.export` | — | `vilox_net_mock` | view | required | `view` |
+| `mock.fromRecording` | — | `vilox_net_mock` | network | required | `network.manual` |
 | `mock.library.get` | — | `vilox_net_mock` | view | required | `view` |
-| `mock.library.import` | — | `vilox_net_mock` | network | required | `network.manual` |
+| `mock.migrate` | — | `vilox_net_mock` | network | required | `network.manual` |
 | `mock.rule.delete` | — | `vilox_net_mock` | network | required | `network.manual` |
 | `mock.rule.save` | — | `vilox_net_mock` | network | required | `network.manual` |
 | `mock.scene.activate` | — | `vilox_net_mock` | network | required | `network.manual` |
@@ -92,6 +93,9 @@ Source: `contracts/schema.json`. MCP names identify canonical tools; the declare
 | `network.decoder.context.delete` | `vilox net capture context delete` | `vilox_net_capture` | network | required | `network.manual` |
 | `network.decoder.context.list` | `vilox net capture context list` | `vilox_net_capture` | view | required | `view` |
 | `network.decoders` | `vilox net capture decoders` | `vilox_net_capture` | view | required | `view` |
+| `network.environment.clear` | — | `vilox_net_capture` | network | required | `network.manual` |
+| `network.environment.get` | — | `vilox_net_capture` | view | required | `view` |
+| `network.environment.set` | — | `vilox_net_capture` | network | required | `network.manual` |
 | `network.flowRead` | `vilox net capture read` | `vilox_net_capture` | view | required | `view` |
 | `network.flows` | `vilox net capture flows` | `vilox_net_capture` | view | required | `view` |
 | `network.labCertificate` | — | — | — | optional | `engine.manage` |
@@ -118,6 +122,8 @@ Source: `contracts/schema.json`. MCP names identify canonical tools; the declare
 | `plugin.remove` | `vilox plugin remove` | — | — | optional | `policy.admin` |
 | `policy.get` | `vilox config policy` | `vilox_config` | view | required | `view` |
 | `policy.update` | `vilox config policy-set` | — | — | required | `policy.admin` |
+| `protocol.source.update` | — | — | — | optional | `network.manual` |
+| `protocol.sources.list` | — | — | — | optional | `view` |
 | `recording.input` | `vilox recording input` | `vilox_recording` | device | required | `control.manual` |
 | `recording.start` | `vilox recording start` | `vilox_recording` | device | required | `control.manual` |
 | `recording.status` | `vilox recording status` | `vilox_recording` | device | required | `control.manual` |
@@ -130,6 +136,8 @@ Source: `contracts/schema.json`. MCP names identify canonical tools; the declare
 | `report.get` | `vilox trace show` | `vilox_trace` | view | required | `view` |
 | `report.open` | `vilox trace report-open` | `vilox_trace` | view | required | `view` |
 | `report.renew` | `vilox trace report-renew` | `vilox_trace` | view | required | `view` |
+| `repro.export` | `vilox repro export` | `vilox_repro` | view | required | `view` |
+| `repro.import` | `vilox repro open` | `vilox_repro` | run | required | `run` |
 | `run.assign` | `vilox test assign` | `vilox_test_run` | run | required | `run` |
 | `run.cancel` | `vilox test cancel` | `vilox_test_run` | run | required | `run` |
 | `run.cancelDevice` | `vilox test cancel-device` | `vilox_test_run` | run | required | `run` |

@@ -50,10 +50,17 @@ func (n *Netplane) DecodeProto(ctx context.Context, workspace, actor string, par
 	} else if params.Encoding != "" && params.Encoding != "identity" {
 		return nil, errors.New("PROTO_ENCODING_REQUIRES_FRAME")
 	}
-	charge, err := protoSchemaCharge(params.SchemaSources, params.SchemaRoots, params.SchemaDescriptorBase64)
-	if err != nil {
-		return nil, err
+	if len(params.SchemaSources) == 0 && len(params.SchemaRoots) == 0 && params.SchemaDescriptorBase64 == "" {
+		current, err := n.descriptorForMessage(ctx, params.MessageType)
+		if err != nil {
+			return nil, err
+		}
+		if current == "" {
+			return nil, errors.New("PROTO_DESCRIPTOR_MESSAGE_NOT_FOUND")
+		}
+		params.SchemaDescriptorBase64 = current
 	}
+	charge := schemaBytes(params.SchemaSources, params.SchemaRoots, params.SchemaDescriptorBase64)
 	if !n.ruleMemory.acquire(workspace, charge) {
 		return nil, errRuleMemory
 	}

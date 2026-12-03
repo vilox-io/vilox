@@ -4,7 +4,7 @@ package contracts
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "6098391ea5f4e24f5843cd4e246b8dd6e3b6d1c788fd75b1a2be0e658e9da9cd"
+const SchemaHash = "119ab89e1a12855685bfcebab4e2842684af0a38429c7c52d206f0f41b9c76f2"
 const NativeSchemaHash = "5e36e95b6953084c8c7d04103e1881a402aabf8d41af1d49c4d60a23a2867029"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
@@ -240,7 +240,6 @@ type Attempt struct {
 	Checks             []CheckResult       `json:"checks"`
 	Obligations        []Obligation        `json:"obligations"`
 	Inputs             []NativeInput       `json:"inputs"`
-	Cleanup            []ResourceClosure   `json:"cleanup"`
 	EvidenceRefs       []string            `json:"evidenceRefs,omitempty,omitzero"`
 	EvidenceComplete   bool                `json:"evidenceComplete"`
 	Verdict            Verdict             `json:"verdict,omitempty,omitzero"`
@@ -1505,6 +1504,10 @@ type DeviceControl struct {
 	Basis     string `json:"basis"`
 	SessionID string `json:"sessionId,omitempty,omitzero"`
 }
+type DeviceLogsTicket struct {
+	URL       string `json:"url"`
+	ExpiresAt string `json:"expiresAt"`
+}
 type DeviceOccupancy struct {
 	DeviceID    string `json:"deviceId"`
 	HoldID      string `json:"holdId"`
@@ -1760,6 +1763,8 @@ type Flow struct {
 	ResponseHash             string                      `json:"responseHash,omitempty,omitzero"`
 	RequestSize              string                      `json:"requestSize,omitempty,omitzero"`
 	ResponseSize             string                      `json:"responseSize,omitempty,omitzero"`
+	DurationMs               int64                       `json:"durationMs,omitempty,omitzero"`
+	SizeBytes                int64                       `json:"sizeBytes,omitempty,omitzero"`
 	Truncated                bool                        `json:"truncated,omitempty,omitzero"`
 	Incomplete               bool                        `json:"incomplete,omitempty,omitzero"`
 	Error                    string                      `json:"error,omitempty,omitzero"`
@@ -2366,6 +2371,7 @@ type InstalledPlugin struct {
 	Commands      []PluginCommand         `json:"commands,omitempty,omitzero"`
 	Decoders      []PluginDecoder         `json:"decoders,omitempty,omitzero"`
 	DeviceBridges []PluginDeviceBridge    `json:"deviceBridges,omitempty,omitzero"`
+	Environment   PluginEnvironment       `json:"environment,omitempty,omitzero"`
 	Templates     []TestingPluginTemplate `json:"templates,omitempty,omitzero"`
 	Assets        []TestingPluginAsset    `json:"assets,omitempty,omitzero"`
 	Enabled       bool                    `json:"enabled"`
@@ -2384,6 +2390,10 @@ type MediaTicket struct {
 	Mode      string `json:"mode"`
 	Evidence  bool   `json:"evidence"`
 }
+type MockFromRecordingResult struct {
+	Library MockLibrary `json:"library"`
+	SceneID string      `json:"sceneId"`
+}
 type MockLibrary struct {
 	Rules         []MockRule  `json:"rules"`
 	Scenes        []MockScene `json:"scenes"`
@@ -2395,11 +2405,6 @@ type MockLibraryApplied struct {
 	DeviceID  string `json:"deviceId"`
 	State     string `json:"state"`
 }
-type MockLibraryExport struct {
-	SchemaVersion int64       `json:"schemaVersion"`
-	Sha256        string      `json:"sha256"`
-	Library       MockLibrary `json:"library"`
-}
 type MockLibraryWriteResult struct {
 	Library MockLibrary          `json:"library"`
 	Applied []MockLibraryApplied `json:"applied"`
@@ -2410,6 +2415,20 @@ type MockMatch struct {
 	Path           string            `json:"path"`
 	QueryContains  map[string]string `json:"queryContains,omitempty,omitzero"`
 	HeaderContains map[string]string `json:"headerContains,omitempty,omitzero"`
+}
+type MockMigrationImport struct {
+	Rules     int64 `json:"rules"`
+	Responses int64 `json:"responses"`
+	Scenes    int64 `json:"scenes"`
+}
+type MockMigrationResult struct {
+	Library  MockLibrary            `json:"library"`
+	Imported MockMigrationImport    `json:"imported"`
+	Skipped  []MockMigrationSkipped `json:"skipped"`
+}
+type MockMigrationSkipped struct {
+	Name   string `json:"name"`
+	Reason string `json:"reason"`
 }
 type MockResponse struct {
 	Kind        string               `json:"kind"`
@@ -3441,6 +3460,25 @@ type NetworkEnvironment struct {
 	HostsOverrides         map[string]string   `json:"hostsOverrides,omitempty,omitzero"`
 	RequestHeaderOverrides map[string][]string `json:"requestHeaderOverrides,omitempty,omitzero"`
 }
+type NetworkEnvironmentOption struct {
+	PluginID string   `json:"pluginId"`
+	Values   []string `json:"values"`
+}
+type NetworkEnvironmentSelection struct {
+	PluginID    string            `json:"pluginId"`
+	Environment string            `json:"environment"`
+	Color       string            `json:"color,omitempty,omitzero"`
+	Overrides   map[string]string `json:"overrides,omitempty,omitzero"`
+}
+type NetworkEnvironmentStatus struct {
+	PluginID              string                     `json:"pluginId,omitempty,omitzero"`
+	Environment           string                     `json:"environment,omitempty,omitzero"`
+	Color                 string                     `json:"color,omitempty,omitzero"`
+	Overrides             map[string]string          `json:"overrides,omitempty,omitzero"`
+	Options               []NetworkEnvironmentOption `json:"options"`
+	NetworkEnvironment    *NetworkEnvironment        `json:"networkEnvironment,omitempty,omitzero"`
+	SuggestedCaptureHosts []string                   `json:"suggestedCaptureHosts"`
+}
 type NetworkExchange struct {
 	Version           int64                   `json:"version"`
 	FlowID            string                  `json:"flowId"`
@@ -3532,6 +3570,8 @@ type NetworkFlowSummary struct {
 	Truncated           bool                     `json:"truncated,omitempty,omitzero"`
 	ExchangeRef         string                   `json:"exchangeRef,omitempty,omitzero"`
 	StreamChunkCount    int64                    `json:"streamChunkCount,omitempty,omitzero"`
+	DurationMs          int64                    `json:"durationMs,omitempty,omitzero"`
+	SizeBytes           int64                    `json:"sizeBytes,omitempty,omitzero"`
 	URLPreview          string                   `json:"urlPreview"`
 	URLTruncated        bool                     `json:"urlTruncated"`
 	MethodPreview       string                   `json:"methodPreview"`
@@ -4017,6 +4057,11 @@ type PluginDeviceBridge struct {
 	SchemaPath string `json:"schemaPath"`
 	DevicePort int64  `json:"devicePort,omitempty,omitzero"`
 }
+type PluginEnvironment struct {
+	Command      string   `json:"command"`
+	Options      []string `json:"options"`
+	CaptureHosts []string `json:"captureHosts,omitempty,omitzero"`
+}
 type PluginFamily struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
@@ -4073,6 +4118,23 @@ type ProtoPatch struct {
 	Path  []string        `json:"path"`
 	Op    string          `json:"op"`
 	Value json.RawMessage `json:"value,omitempty,omitzero"`
+}
+type ProtocolSource struct {
+	SourceID   string              `json:"sourceId"`
+	PluginID   string              `json:"pluginId"`
+	Name       string              `json:"name"`
+	Repository string              `json:"repository"`
+	Branch     string              `json:"branch"`
+	Commit     string              `json:"commit"`
+	CompiledAt string              `json:"compiledAt"`
+	Branches   []string            `json:"branches"`
+	State      string              `json:"state"`
+	Error      ProtocolSourceError `json:"error,omitempty,omitzero"`
+}
+type ProtocolSourceError struct {
+	File    string `json:"file,omitempty,omitzero"`
+	Line    int64  `json:"line,omitempty,omitzero"`
+	Message string `json:"message"`
 }
 type ProxyRoute struct {
 	RouteID             string                `json:"routeId"`
@@ -4259,6 +4321,28 @@ type ReportViewLease struct {
 	ExpiresAt   string   `json:"expiresAt"`
 	EvidenceIDs []string `json:"evidenceIds"`
 }
+type ReproDocument struct {
+	RunID                       string                      `json:"runId"`
+	AttemptID                   string                      `json:"attemptId"`
+	TestID                      string                      `json:"testId"`
+	Title                       string                      `json:"title"`
+	Platform                    string                      `json:"platform"`
+	DeviceModel                 string                      `json:"deviceModel"`
+	AppID                       string                      `json:"appId"`
+	AppVersion                  string                      `json:"appVersion"`
+	NetworkEnvironmentSelection NetworkEnvironmentSelection `json:"networkEnvironmentSelection,omitempty,omitzero"`
+	DescriptorCommits           map[string]string           `json:"descriptorCommits"`
+	Attempt                     Attempt                     `json:"attempt"`
+}
+type ReproExportResult struct {
+	Path string `json:"path"`
+}
+type ReproImportResult struct {
+	CaseIDs              []string                    `json:"caseIds"`
+	SceneID              string                      `json:"sceneId"`
+	EnvironmentSelection NetworkEnvironmentSelection `json:"environmentSelection,omitempty,omitzero"`
+	Attempt              Attempt                     `json:"attempt"`
+}
 type RequestBodyArrayMatch struct {
 	Path     string          `json:"path"`
 	MinItems int64           `json:"minItems"`
@@ -4295,6 +4379,7 @@ type Run struct {
 	AllowFlaky         bool                `json:"allowFlaky,omitempty,omitzero"`
 	CancelledDeviceIDs []string            `json:"cancelledDeviceIds,omitempty,omitzero"`
 	NetworkSessions    map[string]string   `json:"networkSessions,omitempty,omitzero"`
+	DescriptorCommits  map[string]string   `json:"descriptorCommits,omitempty,omitzero"`
 	DeviceFailures     []RunDeviceFailure  `json:"deviceFailures,omitempty,omitzero"`
 	Debug              bool                `json:"debug,omitempty,omitzero"`
 	SourceRunID        string              `json:"sourceRunId,omitempty,omitzero"`
@@ -4812,18 +4897,20 @@ type WirelessPairResult struct {
 	CheckedAt       string `json:"checkedAt"`
 }
 type Workspace struct {
-	WorkspaceID        string              `json:"workspaceId"`
-	Name               string              `json:"name"`
-	Root               string              `json:"root"`
-	Apps               map[string]string   `json:"apps"`
-	AllowedApps        map[string][]string `json:"allowedApps,omitempty,omitzero"`
-	BackendOrigins     []string            `json:"backendOrigins,omitempty,omitzero"`
-	Devices            map[string]string   `json:"devices,omitempty,omitzero"`
-	Policy             map[string]any      `json:"policy"`
-	CreatedAt          string              `json:"createdAt"`
-	Evidence           map[string]any      `json:"evidence"`
-	NetworkEnvironment *NetworkEnvironment `json:"networkEnvironment,omitempty,omitzero"`
-	RetiredInto        string              `json:"retiredInto,omitempty,omitzero"`
+	WorkspaceID                 string                      `json:"workspaceId"`
+	Name                        string                      `json:"name"`
+	Root                        string                      `json:"root"`
+	Apps                        map[string]string           `json:"apps"`
+	AllowedApps                 map[string][]string         `json:"allowedApps,omitempty,omitzero"`
+	BackendOrigins              []string                    `json:"backendOrigins,omitempty,omitzero"`
+	Devices                     map[string]string           `json:"devices,omitempty,omitzero"`
+	Policy                      map[string]any              `json:"policy"`
+	CreatedAt                   string                      `json:"createdAt"`
+	Evidence                    map[string]any              `json:"evidence"`
+	NetworkEnvironment          *NetworkEnvironment         `json:"networkEnvironment,omitempty,omitzero"`
+	NetworkEnvironmentSelection NetworkEnvironmentSelection `json:"networkEnvironmentSelection,omitempty,omitzero"`
+	CaptureHosts                []string                    `json:"captureHosts,omitempty,omitzero"`
+	RetiredInto                 string                      `json:"retiredInto,omitempty,omitzero"`
 }
 type WorkspaceFileContent struct {
 	Path   string `json:"path"`
@@ -4888,8 +4975,13 @@ var Methods = map[string]MethodInfo{
 	"report.get":                       {"view", false, false, "required", "trace show", "vilox_trace", "view", "report.get through the authoritative Vilox Engine.", "rpc", false},
 	"report.export":                    {"view", true, false, "required", "trace export", "vilox_trace", "view", "report.export through the authoritative Vilox Engine.", "rpc", false},
 	"report.brief":                     {"view", true, false, "required", "trace brief", "vilox_trace", "view", "report.brief through the authoritative Vilox Engine.", "rpc", false},
+	"repro.export":                     {"view", true, false, "required", "repro export", "vilox_repro", "view", "Export one sealed failing attempt as a reproducible zip with its case sources, referenced Mock rules and replay-derived scene.", "rpc", false},
+	"repro.import":                     {"run", true, false, "required", "repro open", "vilox_repro", "run", "Import a Vilox reproduction zip into this workspace without activating its scene or environment.", "rpc", false},
 	"evidence.read":                    {"view", false, false, "required", "trace evidence", "vilox_trace", "view", "evidence.read through the authoritative Vilox Engine.", "rpc", false},
 	"network.status":                   {"view", false, false, "required", "net capture status", "vilox_net_capture", "view", "network.status through the authoritative Vilox Engine.", "rpc", false},
+	"network.environment.get":          {"view", false, false, "required", "", "vilox_net_capture", "view", "Read the workspace network environment and the environment options declared by installed CLI plugins.", "rpc", false},
+	"network.environment.set":          {"network.manual", true, false, "required", "", "vilox_net_capture", "network", "Resolve one plugin environment, store it on the workspace and hot-apply it to idle manual capture sessions.", "rpc", false},
+	"network.environment.clear":        {"network.manual", true, false, "required", "", "vilox_net_capture", "network", "Clear the workspace network environment and hot-apply the empty environment to idle manual capture sessions.", "rpc", false},
 	"network.flows":                    {"view", false, false, "required", "net capture flows", "vilox_net_capture", "view", "network.flows through the authoritative Vilox Engine.", "rpc", false},
 	"network.open":                     {"network.manual", true, false, "required", "net capture start", "vilox_net_capture", "network", "Open one independent explicit capture/Mock listener. No system proxy or capture scope is changed by opening the listener; explicit address mode also supports computer clients.", "rpc", false},
 	"network.apply":                    {"network.manual", true, false, "required", "net mock apply", "vilox_net_mock", "network", "network.apply through the authoritative Vilox Engine.", "rpc", false},
@@ -4907,6 +4999,7 @@ var Methods = map[string]MethodInfo{
 	"studio.snapshot":                  {"view", false, false, "optional", "", "", "", "Read current device ownership and requested history collections in one SQLite snapshot. Defaults to first 50 items per collection; knownRevisions suppresses unchanged body reads. Empty collections requests only current facts and revision metadata. History is never implicitly unbounded.", "rpc", false},
 	"run.cancelDevice":                 {"run", true, false, "required", "test cancel-device", "vilox_test_run", "run", "run.cancelDevice through the authoritative Vilox Engine.", "rpc", false},
 	"media.open":                       {"control.manual", true, false, "required", "", "", "", "media.open through the authoritative Vilox Engine.", "rpc", false},
+	"device.logs.open":                 {"control.manual", true, false, "required", "", "", "", "Open a ticket for a device log WebSocket stream.", "rpc", false},
 	"media.close":                      {"control.manual", true, false, "required", "", "", "", "media.close through the authoritative Vilox Engine.", "rpc", false},
 	"report.open":                      {"view", true, false, "required", "trace report-open", "vilox_trace", "view", "report.open through the authoritative Vilox Engine.", "rpc", false},
 	"report.renew":                     {"view", true, false, "required", "trace report-renew", "vilox_trace", "view", "report.renew through the authoritative Vilox Engine.", "rpc", false},
@@ -4915,6 +5008,8 @@ var Methods = map[string]MethodInfo{
 	"case.planDraft":                   {"run", true, false, "required", "case plan", "vilox_test_run", "run", "case.planDraft through the authoritative Vilox Engine.", "caller", false},
 	"run.details":                      {"view", false, false, "required", "test details", "vilox_test_run", "view", "run.details through the authoritative Vilox Engine.", "rpc", false},
 	"network.snapshots":                {"view", false, false, "required", "net capture snapshots", "vilox_net_capture", "view", "network.snapshots through the authoritative Vilox Engine.", "rpc", false},
+	"protocol.sources.list":            {"view", false, false, "optional", "", "", "", "List plugin-provided protocol descriptor sources and their machine-wide current selection.", "rpc", false},
+	"protocol.source.update":           {"network.manual", true, false, "optional", "", "", "", "Clone or fetch a descriptor source, compile every proto in its directory, and make the merged descriptor set current.", "caller", false},
 	"network.decodeProto":              {"view", false, true, "required", "", "", "", "network.decodeProto through the authoritative Vilox Engine.", "rpc", false},
 	"device.candidates":                {"view", false, false, "optional", "devices candidates", "vilox_devices", "view", "device.candidates through the authoritative Vilox Engine.", "rpc", false},
 	"network.route":                    {"view", false, false, "required", "net capture route", "vilox_net_capture", "view", "network.route through the authoritative Vilox Engine.", "rpc", false},
@@ -4949,8 +5044,8 @@ var Methods = map[string]MethodInfo{
 	"mock.scene.save":                  {"network.manual", true, false, "required", "", "vilox_net_mock", "network", "Create or replace one Mock scene.", "rpc", false},
 	"mock.scene.delete":                {"network.manual", true, false, "required", "", "vilox_net_mock", "network", "Delete one non-active Mock scene.", "rpc", true},
 	"mock.scene.activate":              {"network.manual", true, false, "required", "", "vilox_net_mock", "network", "Activate one Mock scene for the workspace.", "rpc", false},
-	"mock.library.export":              {"view", false, false, "required", "", "vilox_net_mock", "view", "Export the Mock library with a schema version and content hash.", "rpc", false},
-	"mock.library.import":              {"network.manual", true, false, "required", "", "vilox_net_mock", "network", "Import a Mock library after verifying its schema version and content hash.", "rpc", true},
+	"mock.migrate":                     {"network.manual", true, false, "required", "", "vilox_net_mock", "network", "Run one declared plugin migration and merge its Mock library into the workspace library.", "rpc", false},
+	"mock.fromRecording":               {"network.manual", true, false, "required", "", "vilox_net_mock", "network", "Create Mock rules and a named scene from this attempt's recorded flows, deduplicated by method, host and path.", "rpc", false},
 	"network.mockState.get":            {"view", false, false, "required", "net mock status", "vilox_net_mock", "view", "Read a pinned Mock state generation.", "rpc", false},
 	"network.mockState.reset":          {"network.manual", true, false, "required", "net mock reset", "vilox_net_mock", "network", "Create a new Mock state generation; existing bindings keep their pins until explicit apply.", "rpc", true},
 	"device.operation.get":             {"view", false, false, "optional", "app status", "vilox_app", "view", "Read the original device operation and its recorded outcome without dispatching or replaying effects.", "rpc", false},
@@ -5006,4 +5101,4 @@ var Methods = map[string]MethodInfo{
 	"device.connection.switchWireless": {"control.manual", true, true, "required", "devices connection switch-wireless", "", "", "Switch an already prepared Android, iOS or Harmony native execution session to the network carrier the Engine currently discovers for the same hardware identity, preserving its native identity, ownership, closure obligations and unknown-input fence. The caller never supplies an IP or port; zero or several discovered carriers return WIRELESS_CARRIER_NOT_DISCOVERED or WIRELESS_CARRIER_AMBIGUOUS, and iOS returns WIRELESS_DEVICE_NOT_FOUND until the iPhone is paired and visible on the local network. Platform trust must already be established through device.wireless.pair; this never performs first-time pairing. Apple manages the CoreDevice network connection; Vilox selects only the paired localNetwork entry.", "rpc", false},
 }
 
-var NativeSourceHashes = map[string]string{"android": "9c9209beb573af9517f7081f3427135d5235c135521930c09681779e3d125edc", "ios": "a15d730a4ced91da27e7b0205f1a1d513fc93cdfbc32fb168f1d690584909b61", "harmony": "77f68bc64e499ab15aecbd86bb2d88f1d221e769973a2c00d16fffd378c8ee48"}
+var NativeSourceHashes = map[string]string{"android": "9c9209beb573af9517f7081f3427135d5235c135521930c09681779e3d125edc", "ios": "f8cedf48743fd256106093696031e1a9acacdf1921ad2a3a912caffa28de3ccf", "harmony": "654121f1b24682ddcdc43a3d22bc1f3caf6f9581c5f807c06bace1b8b570922e"}
