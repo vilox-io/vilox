@@ -154,7 +154,7 @@ policy_scopes={'view':{'view'}, 'device':{'device.manage','control.manual'}, 'ne
 for method,info in methodmeta.items():
     if bool(info['mcp']) != bool(info['mcpPolicy']) or info['mcp'] and (info['scope'] not in policy_scopes.get(info['mcpPolicy'],set()) or info['human'] and info['mcpPolicy']!='freeze'):
         sys.exit('Invalid MCP policy metadata: '+method)
-operation_lines = ['# Generated Vilox operation catalog', '', 'Source: `contracts/schema.json`. MCP names identify canonical tools; the declared project policy and delegated scope determine exposure. Empty entries are internal, require interactive approval, or are served by a local lifecycle command.', '', '| Engine method | CLI | MCP | MCP policy | Workspace | Scope |', '|---|---|---|---|---|---|']
+operation_lines = ['# Generated Vilox operation catalog', '', 'Source: `contracts/schema.json`. MCP names identify canonical tools. Empty entries are internal or served by a local lifecycle command.', '', '| Engine method | CLI | MCP | MCP policy | Workspace | Scope |', '|---|---|---|---|---|---|']
 for method, info in sorted(methodmeta.items()):
     operation_lines.append('| `' + method + '` | ' + ('`vilox ' + info['cli'] + '`' if info['cli'] else '—') + ' | ' + ('`' + info['mcp'] + '`' if info['mcp'] else '—') + ' | ' + (info['mcpPolicy'] or '—') + ' | ' + info['workspace'] + ' | `' + info['scope'] + '` |')
 out['contracts/generated/operations.md'] = ('\n'.join(operation_lines) + '\n').encode()

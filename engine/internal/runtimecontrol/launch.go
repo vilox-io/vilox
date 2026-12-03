@@ -10,7 +10,6 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
-	"syscall"
 	"time"
 
 	"dev.vilox/engine/internal/client"
@@ -35,16 +34,12 @@ type Launch struct {
 	WebListen             string
 }
 
+// ReadStatus reports the instance recorded in the state directory. A stopped
+// instance has no socket to call, so its last record is the answer.
 func (l Launch) ReadStatus(ctx context.Context) (Status, error) {
 	var record Instance
 	if err := l.Paths.Read("instance", &record); err != nil {
 		return Status{}, err
-	}
-	if record.StateRoot != l.State {
-		return Status{}, errors.New("RUNTIME_STATE_ROOT_CONFLICT")
-	}
-	if record.ProtocolVersion != contracts.ProtocolVersion || record.SchemaHash != contracts.SchemaHash {
-		return Status{}, errors.New("RUNTIME_VERSION_CONFLICT")
 	}
 	if record.Phase == "stopped" {
 		return Status{Instance: record}, nil
@@ -54,37 +49,26 @@ func (l Launch) ReadStatus(ctx context.Context) (Status, error) {
 		return Status{}, err
 	}
 	var status Status
-	if json.Unmarshal(body, &status) != nil || status.RuntimeID != record.RuntimeID || status.StoreID != record.StoreID || status.StateRoot != l.State || status.ProtocolVersion != contracts.ProtocolVersion || status.SchemaHash != contracts.SchemaHash {
-		return Status{}, errors.New("RUNTIME_IDENTITY_MISMATCH")
+	if err := json.Unmarshal(body, &status); err != nil {
+		return Status{}, err
 	}
 	return status, nil
 }
 
-// EnsureStarted starts or reconnects the installed Engine. A persisted explicit
-// stop requires Start, even if the old Engine could not finish shutting down.
+// EnsureStarted reuses the Engine that owns the state directory or starts one.
 func (l Launch) EnsureStarted(ctx context.Context) (Status, error) {
-	return l.start(ctx, "", "", false)
+	return l.start(ctx)
 }
 
 // Start is the operator's explicit request to start the shared Engine.
 func (l Launch) Start(ctx context.Context) (Status, error) {
-	return l.start(ctx, "", "", true)
+	return l.start(ctx)
 }
 
-// Recover restarts only the explicitly named, exited Engine. Native inputs and
-// resource records remain in the same store and are reconciled by its owners;
-// this does not certify their completion or replay any operation.
-func (l Launch) Recover(ctx context.Context, expectedRuntimeID, source string) (Status, error) {
-	if expectedRuntimeID == "" {
-		return Status{}, errors.New("RUNTIME_RECOVERY_ID_REQUIRED")
-	}
-	return l.start(ctx, expectedRuntimeID, source, true)
-}
-
-// Only the bootstrap lock is held while waiting for a new instance. The child
-// takes the engine lock before opening state. No failed connection or launch
-// timeout kills or replays an existing Engine or native input.
-func (l Launch) start(ctx context.Context, recoveryID, source string, explicit bool) (Status, error) {
+// start returns the live Engine for this state directory. A new Engine starts
+// only when engine.status is unreachable, or after stopping an Engine whose
+// protocol version differs from this binary.
+func (l Launch) start(ctx context.Context) (Status, error) {
 	var err error
 	l.State, err = filepath.Abs(l.State)
 	if err != nil {
@@ -98,6 +82,20 @@ func (l Launch) start(ctx context.Context, recoveryID, source string, explicit b
 		return Status{}, err
 	}
 	defer lock.Close()
+	statusContext, cancelStatus := StartupContext(ctx)
+	status, statusErr := l.ReadStatus(statusContext)
+	cancelStatus()
+	if err := ctx.Err(); err != nil {
+		return Status{}, err
+	}
+	if statusErr == nil && status.Phase != "stopped" {
+		if status.ProtocolVersion == contracts.ProtocolVersion {
+			return status, nil
+		}
+		if err = l.stop(ctx, status); err != nil {
+			return status, err
+		}
+	}
 	if l.Payload == "" && l.Binary == "" {
 		var installed Installed
 		if err = l.Paths.Read("active", &installed); err == nil {
@@ -106,98 +104,20 @@ func (l Launch) start(ctx context.Context, recoveryID, source string, explicit b
 			return Status{}, err
 		}
 	}
-	statusContext, cancelStatus := StartupContext(ctx)
-	status, statusErr := l.ReadStatus(statusContext)
-	cancelStatus()
-	if err := ctx.Err(); err != nil {
-		return Status{}, err
-	}
-	if recoveryID != "" && statusErr == nil && status.Phase != "stopped" {
-		return status, errors.New("RUNTIME_IN_USE")
-	}
-	if recoveryID == "" && statusErr == nil && status.Phase != "stopped" {
-		if status.Phase != "ready" {
-			return status, ErrEngineClosing
-		}
-		if l.Payload != "" {
-			manifest, e := payload.Load(l.Payload)
-			if e != nil {
-				return status, e
-			}
-			if manifest.InstallationID == "" || manifest.InstallationID != status.PayloadID {
-				return status, errors.New("RUNTIME_PAYLOAD_CONFLICT")
-			}
-		}
-		return status, nil
-	}
 	var prior Instance
 	readErr := l.Paths.Read("instance", &prior)
 	if readErr != nil && !os.IsNotExist(readErr) {
 		return Status{}, readErr
 	}
-	if readErr == nil && prior.StateRoot != l.State {
-		return Status{}, errors.New("RUNTIME_STATE_ROOT_CONFLICT")
-	}
-	if recoveryID != "" {
-		if readErr != nil || prior.RuntimeID != recoveryID {
-			return Status{}, errors.New("RUNTIME_ID_MISMATCH")
-		}
-		if prior.Phase == "stopped" {
-			return Status{}, errors.New("RUNTIME_RECOVERY_NOT_REQUIRED")
-		}
-	}
-	restartExited := recoveryID == "" && readErr == nil && prior.Phase != "stopped"
-	if restartExited && (prior.RuntimeID == "" || prior.PID <= 0 || prior.PayloadID == "" || l.Payload == "") {
-		return Status{Instance: prior}, statusErr
-	}
-	if !explicit && readErr == nil && prior.Phase == "stopped" {
-		if statusErr != nil {
-			return Status{Instance: prior}, statusErr
-		}
-		return status, errors.New("ENGINE_STOPPED")
-	}
-	engineLock, err := l.Paths.Lock(ctx, "engine", false)
+	engineLock, err := l.Paths.Lock(ctx, "engine", true)
 	if err != nil {
-		if restartExited {
-			return Status{Instance: prior}, errors.Join(statusErr, err)
-		}
-		return Status{}, err
+		return Status{Instance: prior}, errors.Join(statusErr, err)
 	}
-	if restartExited {
-		// Signal 0 only asks whether the recorded PID exists. An occupied PID
-		// (even if reused) or an indeterminate answer is not proof of exit.
-		// The Engine itself must take this same lock before opening the store.
-		exited := errors.Is(syscall.Kill(prior.PID, 0), syscall.ESRCH)
-		engineLock.Close()
-		if !exited {
-			return Status{Instance: prior}, statusErr
-		}
-		if !explicit && prior.ShutdownID != "" {
-			return Status{Instance: prior}, errors.New("ENGINE_STOPPED")
-		}
-		if l.Socket != "" && l.Socket != prior.Socket {
-			return Status{Instance: prior}, errors.New("RUNTIME_SOCKET_CONFLICT")
-		}
-	} else {
-		engineLock.Close()
-	}
-	if recoveryID != "" && source != "" {
-		installed, installErr := l.Paths.install(ctx, source, recoveryID)
-		if installErr != nil {
-			return Status{}, installErr
-		}
-		l.Payload = installed.Manifest
-	}
+	engineLock.Close()
 	if l.Payload != "" {
 		manifest, loadErr := payload.Load(l.Payload)
 		if loadErr != nil {
 			return Status{}, loadErr
-		}
-		if manifest.InstallationID == "" {
-			return Status{}, errors.New("RUNTIME_PAYLOAD_NOT_INSTALLED")
-		}
-		if restartExited && manifest.InstallationID != prior.PayloadID {
-			return Status{Instance: prior}, errors.New("RUNTIME_PAYLOAD_CONFLICT")
 		}
 		base := filepath.Dir(l.Payload)
 		l.Binary, err = l.Paths.publishExecutable(ctx, base, manifest.Files["bin/vilox-engine"].Size)
@@ -252,16 +172,11 @@ func (l Launch) start(ctx context.Context, recoveryID, source string, explicit b
 	if err = startManaged(readyContext, label, l.Paths.Root, l.Binary, args); err != nil {
 		return Status{}, err
 	}
-	type receipt struct {
-		record Instance
-		pid    int
-		err    error
-	}
-	ready := make(chan receipt, 1)
+	ready := make(chan error, 1)
 	go func() {
 		connection, err := listener.Accept()
 		if err != nil {
-			ready <- receipt{err: err}
+			ready <- err
 			return
 		}
 		defer connection.Close()
@@ -269,35 +184,51 @@ func (l Launch) start(ctx context.Context, recoveryID, source string, explicit b
 		defer stopClose()
 		deadline, _ := readyContext.Deadline()
 		_ = connection.SetDeadline(deadline)
-		pid, err := localipc.PeerPID(connection)
-		if err != nil {
-			ready <- receipt{err: err}
-			return
-		}
-		var instance Instance
+		var receipt json.RawMessage
 		decoder := json.NewDecoder(io.LimitReader(connection, 64<<10))
-		err = decoder.Decode(&instance)
+		err = decoder.Decode(&receipt)
 		if err == nil {
 			_, err = connection.Write([]byte{1})
 		}
-		ready <- receipt{record: instance, pid: pid, err: err}
+		ready <- err
 	}()
 	select {
 	case <-readyContext.Done():
 		return Status{}, readyContext.Err()
-	case value := <-ready:
-		if value.err != nil {
-			return Status{}, value.err
+	case err := <-ready:
+		if err != nil {
+			return Status{}, err
 		}
-		if value.record.PID != value.pid || value.record.StateRoot != l.State || value.record.SchemaHash != contracts.SchemaHash {
-			return Status{}, errors.New("RUNTIME_IDENTITY_MISMATCH")
-		}
-		status, err := l.ReadStatus(readyContext)
-		if err == nil && (status.RuntimeID != value.record.RuntimeID || status.StoreID != value.record.StoreID || status.PID != value.pid) {
-			return Status{}, errors.New("RUNTIME_IDENTITY_MISMATCH")
-		}
-		return status, err
 	}
+	// The ready receipt is written before the HTTP listeners accept, so wait
+	// until engine.status answers for the new process.
+	for {
+		status, statusErr := l.ReadStatus(readyContext)
+		if statusErr == nil {
+			if status.Phase == "stopped" {
+				return status, errors.New("ENGINE_STOPPED")
+			}
+			return status, nil
+		}
+		select {
+		case <-readyContext.Done():
+			return Status{}, errors.Join(statusErr, readyContext.Err())
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+}
+
+// stop asks the running instance to drain and waits for its process to release
+// the engine lock before another binary opens the same state.
+func (l Launch) stop(ctx context.Context, status Status) error {
+	if _, err := client.New(status.OperatorSocket, "").Call(ctx, "engine.stop", "", map[string]any{"drain": true}); err != nil {
+		return err
+	}
+	lock, err := l.Paths.Lock(ctx, "engine", true)
+	if err != nil {
+		return err
+	}
+	return lock.Close()
 }
 
 // A published endpoint owns the default Web origin across runtime replacement.
@@ -332,8 +263,7 @@ func NotifyReady(ctx context.Context, path string, instance Instance) error {
 	if err := json.NewEncoder(connection).Encode(instance); err != nil {
 		return err
 	}
-	// Keep the connection open until the launcher has read its kernel peer PID.
-	// Darwin stops providing LOCAL_PEERPID once the peer disconnects.
+	// Keep the connection open until the launcher acknowledges the receipt.
 	var ack [1]byte
 	if _, err := io.ReadFull(connection, ack[:]); err != nil {
 		return err

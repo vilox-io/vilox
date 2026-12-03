@@ -68,10 +68,10 @@ func selectWirelessCoreDevice(devices []wirelessCoreDevice, target string) (wire
 	return wirelessCoreDevice{}, errors.New("IOS_DISCOVERED_COREDEVICE_TARGET_REQUIRED")
 }
 
-func (p *Provider) DiscoverWireless(ctx context.Context) (contracts.WirelessDiscovery, error) {
+func (p *Provider) DiscoverWireless(ctx context.Context) (providers.WirelessDiscovery, error) {
 	devices, err := p.wirelessCoreDevices(ctx)
 	if err != nil {
-		return contracts.WirelessDiscovery{}, err
+		return providers.WirelessDiscovery{}, err
 	}
 	candidates := []contracts.WirelessCandidate{}
 	for _, device := range devices {
@@ -95,40 +95,40 @@ func (p *Provider) DiscoverWireless(ctx context.Context) (contracts.WirelessDisc
 		candidates = append(candidates, candidate)
 	}
 	sort.Slice(candidates, func(i, j int) bool { return candidates[i].Target < candidates[j].Target })
-	return contracts.WirelessDiscovery{Platform: "ios", Candidates: candidates, CheckedAt: store.Now()}, nil
+	return providers.WirelessDiscovery{Platform: "ios", Candidates: candidates, CheckedAt: store.Now()}, nil
 }
 
-func (p *Provider) PairWireless(ctx context.Context, target, code string) (contracts.WirelessPairResult, error) {
+func (p *Provider) PairWireless(ctx context.Context, target, code string) (providers.WirelessPairResult, error) {
 	devices, err := p.wirelessCoreDevices(ctx)
 	if err != nil {
-		return contracts.WirelessPairResult{}, err
+		return providers.WirelessPairResult{}, err
 	}
 	before, err := selectWirelessCoreDevice(devices, target)
 	if err != nil {
-		return contracts.WirelessPairResult{}, err
+		return providers.WirelessPairResult{}, err
 	}
 	if code != "" {
-		return contracts.WirelessPairResult{}, errors.New("IOS_PAIRING_CODE_UNSUPPORTED")
+		return providers.WirelessPairResult{}, errors.New("IOS_PAIRING_CODE_UNSUPPORTED")
 	}
 	if err := ctx.Err(); err != nil {
-		return contracts.WirelessPairResult{}, &providers.WirelessDebugError{Code: "IOS_PAIRING_NOT_DISPATCHED", Cause: err}
+		return providers.WirelessPairResult{}, &providers.WirelessDebugError{Code: "IOS_PAIRING_NOT_DISPATCHED", Cause: err}
 	}
 	raw, err := providers.Run(ctx, providers.Command{Tool: p.Tool, Args: []string{"devicectl", "manage", "pair", "--device", target, "--json-output", "/dev/stdout", "--omit-deprecated-fields-in-json"}, Timeout: 60 * time.Second})
 	if err != nil {
-		return contracts.WirelessPairResult{}, err
+		return providers.WirelessPairResult{}, err
 	}
 	var response struct {
 		Info struct{ Outcome string } `json:"info"`
 	}
 	if contracts.DecodeJSON(raw, &response) != nil || response.Info.Outcome != "success" {
-		return contracts.WirelessPairResult{}, errors.New("devicectl pair returned an unsuccessful response")
+		return providers.WirelessPairResult{}, errors.New("devicectl pair returned an unsuccessful response")
 	}
 	properties := before.Properties
 	udid := properties.Hardware.UDID
 	if udid == "" || strings.ContainsAny(udid, " ,\t\r\n\x00") {
-		return contracts.WirelessPairResult{}, errors.New("devicectl pair returned an invalid UDID")
+		return providers.WirelessPairResult{}, errors.New("devicectl pair returned an invalid UDID")
 	}
-	return contracts.WirelessPairResult{Platform: "ios", Stage: "paired", Target: target, PairingIdentity: udid, CheckedAt: store.Now()}, nil
+	return providers.WirelessPairResult{Platform: "ios", Stage: "paired", Target: target, PairingIdentity: udid, CheckedAt: store.Now()}, nil
 }
 
 func requireWirelessCoreDevice(device wirelessCoreDevice) error {

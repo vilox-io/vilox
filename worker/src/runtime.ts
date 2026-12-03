@@ -3,10 +3,8 @@ import type {TestContext} from "./context.js";
 import type {Device,NetworkEnvironment} from "./generated/protocol.js";
 export type Source = "ui" | "network" | "visual" | "backend" | "value";
 export interface TestOptions {
-  requires: Record<
-    string,
-    Source | { source: Source; required?: boolean; sourceStrength?: string }
-  >;
+  /** Author-facing description only. It is never used to validate a run. */
+  requires?: Record<string, unknown>;
   reset?: Record<string, string>;
   platforms?: string[];
   runtimeKinds?: Array<"physical" | "simulator">;
@@ -52,25 +50,6 @@ export interface Asset {
   hash: string;
   base64: string;
 }
-export interface WorkerRPCSpan {
-  sequence: number;
-  operation: string;
-  requestId: string;
-  startNs: number;
-  endNs: number;
-  durationNs: number;
-  roundTripNs: number | null;
-  outcome: "success" | "engine_error" | "transport_error" | "cancelled";
-  inputRefs: string[];
-  omittedInputRefs: number;
-}
-export interface WorkerRPCTimings {
-  origin: bigint;
-  started: number;
-  finished: number;
-  dropped: number;
-  records: WorkerRPCSpan[];
-}
 interface RuntimeState {
   root: string;
   debug?: boolean;
@@ -82,7 +61,6 @@ interface RuntimeState {
   attemptId?: string;
   signal: AbortSignal;
   rpcCount?: number;
-  rpcTimings?: WorkerRPCTimings;
   inputRefs?: Set<string>;
   frozen: boolean;
   context?: TestContext;

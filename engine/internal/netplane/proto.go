@@ -113,14 +113,6 @@ func requireExplicitOneofSwitch(target protoreflect.Message, field protoreflect.
 	return nil
 }
 
-func (s *Schemas) Patch(message string, raw []byte, patches []Patch) ([]byte, error) {
-	value, err := s.patchMessage(message, raw, patches)
-	if err != nil {
-		return nil, err
-	}
-	return proto.MarshalOptions{Deterministic: true}.Marshal(value)
-}
-
 func (s *Schemas) patchMessage(message string, raw []byte, patches []Patch) (proto.Message, error) {
 	d, e := s.Files.FindDescriptorByName(protoreflect.FullName(message))
 	if e != nil {

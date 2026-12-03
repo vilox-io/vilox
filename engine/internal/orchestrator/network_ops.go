@@ -1,0 +1,692 @@
+package orchestrator
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/url"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+
+	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/extensions"
+	"dev.vilox/engine/internal/netplane"
+	"dev.vilox/engine/internal/rundir"
+	"dev.vilox/engine/internal/store"
+)
+
+func (o *Orchestrator) networkFlows(c *cellRun, params map[string]any) stepOutcome {
+	if o.Net == nil {
+		return stepOutcome{Err: errors.New("CAPTURE_UNAVAILABLE")}
+	}
+	flows := o.Net.FlowsSince(c.device.DeviceID, c.flowStart())
+	host, path := getString(params, "host"), getString(params, "path")
+	method := strings.ToUpper(getString(params, "method"))
+	limit := 100
+	if value, ok := contracts.JSONInteger(params["limit"]); ok && value > 0 {
+		limit = int(value)
+	}
+	facts := []contracts.NetworkFlowFact{}
+	for _, flow := range flows {
+		if host != "" && !flowMatchesHost(flow.URL, host) {
+			continue
+		}
+		if path != "" && !strings.Contains(flow.URL, path) {
+			continue
+		}
+		if method != "" && flow.Method != method {
+			continue
+		}
+		facts = append(facts, flowFact(flow))
+		if len(facts) >= limit {
+			break
+		}
+	}
+	raw, _ := json.Marshal(facts)
+	evidenceID := ""
+	if o.Evidence != nil {
+		if item, err := c.putEvidence("network_flow", raw); err == nil {
+			evidenceID = item.EvidenceID
+		}
+	}
+	return stepOutcome{Value: map[string]any{
+		"evidenceId": evidenceID,
+		"facts": map[string]any{
+			"bindingId": "device:" + c.device.DeviceID,
+			"readAt":    time.Now().UTC().Format(time.RFC3339Nano),
+			"complete":  true,
+			"hasMore":   len(facts) >= limit,
+			"flows":     facts,
+		},
+	}}
+}
+
+func (o *Orchestrator) networkFields(c *cellRun, params map[string]any) stepOutcome {
+	if o.Net == nil {
+		return stepOutcome{Err: errors.New("CAPTURE_UNAVAILABLE")}
+	}
+	flowID := getString(params, "flowId")
+	flow, err := o.Net.Flow(flowID)
+	if err != nil {
+		return stepOutcome{Err: err}
+	}
+	part := getString(params, "part")
+	var body string
+	switch part {
+	case "request", "requestHeaders":
+		body = flow.RequestBody
+	case "response", "deliveredResponse", "responseHeaders":
+		body = flow.ResponseBody
+	case "query":
+		body = queryJSON(flow.URL)
+	default:
+		return stepOutcome{Err: errors.New("NETWORK_FIELD_PART_INVALID")}
+	}
+	paths, _ := params["paths"].([]any)
+	values := map[string]any{}
+	for _, rawPath := range paths {
+		path, _ := rawPath.(string)
+		value := lookupJSONPath(body, path)
+		encoded := ""
+		if value != nil {
+			if raw, err := json.Marshal(value); err == nil {
+				encoded = string(raw)
+			}
+		}
+		values[path] = map[string]any{"present": value != nil, "json": encoded}
+	}
+	facts := map[string]any{
+		"flowId":       flowID,
+		"bindingId":    "device:" + flow.DeviceID,
+		"part":         part,
+		"readAt":       time.Now().UTC().Format(time.RFC3339Nano),
+		"evidenceRefs": []string{},
+		"values":       values,
+	}
+	evidenceID := ""
+	if o.Evidence != nil {
+		raw, _ := json.Marshal(facts)
+		if item, err := c.putEvidence("network_flow", raw); err == nil {
+			evidenceID = item.EvidenceID
+			facts["evidenceRefs"] = []string{evidenceID}
+		}
+	}
+	return stepOutcome{Value: map[string]any{"evidenceId": evidenceID, "facts": facts}}
+}
+
+func (o *Orchestrator) networkRequest(ctx context.Context, c *cellRun, params map[string]any) stepOutcome {
+	if o.Net == nil {
+		return stepOutcome{Err: errors.New("CAPTURE_UNAVAILABLE")}
+	}
+	match := object(params, "match")
+	obligationID := getString(params, "obligationId")
+	times := 1
+	if value, ok := contracts.JSONInteger(params["times"]); ok {
+		times = int(value)
+	}
+	timeout := durationParam(params, 10*time.Second)
+	deadline := time.Now().Add(timeout)
+	seen := map[string]bool{}
+	var matched []netplane.FlowSummary
+	for {
+		for _, flow := range o.Net.FlowsSince(c.device.DeviceID, c.flowStart()) {
+			if seen[flow.FlowID] || !flowMatches(flow, match) {
+				continue
+			}
+			if needsFlowDetail(match) {
+				detail, err := o.Net.Flow(flow.FlowID)
+				if err != nil || !flowDetailMatches(detail, match) {
+					continue
+				}
+			}
+			seen[flow.FlowID] = true
+			matched = append(matched, flow)
+		}
+		if len(matched) >= times || time.Now().After(deadline) {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return stepOutcome{Err: ctx.Err()}
+		case <-time.After(150 * time.Millisecond):
+		}
+	}
+	result := map[string]any{
+		"bindingId": "device:" + c.device.DeviceID,
+		"readAt":    time.Now().UTC().Format(time.RFC3339Nano),
+		"requests":  o.capturedRequests(c, matched),
+		"count":     len(matched),
+		"complete":  true,
+	}
+	if obligationID == "" {
+		return stepOutcome{Value: result}
+	}
+	assertion := &rundirAssertionType{ID: obligationID, Kind: "network", Expected: fmt.Sprintf("at least %d matching request(s)", times), Actual: fmt.Sprintf("%d matching request(s)", len(matched))}
+	result["check"] = map[string]any{"status": "pass", "obligationId": obligationID}
+	if len(matched) < times {
+		result["check"] = map[string]any{"status": "fail", "obligationId": obligationID}
+		return stepOutcome{Assertion: assertion, Value: result, Err: errors.New("ASSERTION_FAILED: matching request did not arrive")}
+	}
+	return stepOutcome{Assertion: assertion, Value: result}
+}
+
+// checkNetwork is the legacy rule-hit assertion. New cases use net.request;
+// this remains for existing cases that assert a named Mock rule was served.
+func (o *Orchestrator) checkNetwork(ctx context.Context, c *cellRun, params map[string]any) stepOutcome {
+	if o.Net == nil {
+		return stepOutcome{Err: errors.New("CAPTURE_UNAVAILABLE")}
+	}
+	id, rule := getString(params, "obligationId"), getString(params, "rule")
+	assertion := rundirAssertion(id, "network", rule, "")
+	timeout := durationParam(params, 10*time.Second)
+	deadline := time.Now().Add(timeout)
+	for {
+		for _, flow := range o.Net.FlowsSince(c.device.DeviceID, c.flowStart()) {
+			if !flow.Mock {
+				continue
+			}
+			detail, err := o.Net.Flow(flow.FlowID)
+			if err != nil {
+				continue
+			}
+			if rule == "" || detail.RuleID == rule {
+				assertion.Actual = flow.FlowID
+				return stepOutcome{Assertion: assertion, Target: rule, Value: map[string]any{"status": "pass", "obligationId": id}}
+			}
+		}
+		if time.Now().After(deadline) {
+			assertion.Actual = "mock rule not served"
+			return stepOutcome{Assertion: assertion, Target: rule, Err: errors.New("ASSERTION_FAILED: mock rule was not served")}
+		}
+		select {
+		case <-ctx.Done():
+			return stepOutcome{Assertion: assertion, Target: rule, Err: ctx.Err()}
+		case <-time.After(150 * time.Millisecond):
+		}
+	}
+}
+
+// networkObserve is one non-blocking read of the requests that arrived after a
+// caller-supplied sequence.
+func (o *Orchestrator) networkObserve(c *cellRun, params map[string]any) stepOutcome {
+	if o.Net == nil {
+		return stepOutcome{Err: errors.New("CAPTURE_UNAVAILABLE")}
+	}
+	after := c.flowStart()
+	if value, ok := contracts.JSONInteger(params["afterSeq"]); ok {
+		after = value
+	}
+	match := object(params, "match")
+	matched := []netplane.FlowSummary{}
+	maxSeq := after
+	for _, flow := range o.Net.FlowsSince(c.device.DeviceID, after) {
+		if flow.Seq > maxSeq {
+			maxSeq = flow.Seq
+		}
+		if flowMatches(flow, match) {
+			matched = append(matched, flow)
+		}
+	}
+	return stepOutcome{Value: map[string]any{
+		"bindingId":       "device:" + c.device.DeviceID,
+		"readAt":          time.Now().UTC().Format(time.RFC3339Nano),
+		"afterSeq":        maxSeq,
+		"requests":        o.capturedRequests(c, matched),
+		"complete":        true,
+		"pendingFlowIds":  []string{},
+		"resolvedFlowIds": flowIDs(matched),
+	}}
+}
+
+func (o *Orchestrator) networkMock(ctx context.Context, c *cellRun, params map[string]any) stepOutcome {
+	if o.Net == nil {
+		return stepOutcome{Err: errors.New("CAPTURE_UNAVAILABLE")}
+	}
+	rules := []netplane.Rule{}
+	if raw, ok := params["rules"]; ok {
+		encoded, _ := json.Marshal(raw)
+		var declared []netplane.Rule
+		if err := json.Unmarshal(encoded, &declared); err != nil {
+			return stepOutcome{Err: errors.New("MOCK_RULES_INVALID")}
+		}
+		rules = append(rules, declared...)
+	}
+	if raw, ok := params["selections"]; ok {
+		encoded, _ := json.Marshal(raw)
+		var selections []contracts.MockSelection
+		if err := json.Unmarshal(encoded, &selections); err != nil {
+			return stepOutcome{Err: errors.New("MOCK_SELECTIONS_INVALID")}
+		}
+		named, err := netplane.CompileNamed(c.workspace.Root, selections)
+		if err != nil {
+			return stepOutcome{Err: err}
+		}
+		rules = append(rules, named...)
+	}
+	if len(rules) == 0 {
+		return stepOutcome{Err: errors.New("MOCK_RULES_REQUIRED")}
+	}
+	registration := mockRegistration{id: store.ID("mock"), rules: rules}
+	c.mocks = append(c.mocks, registration)
+	total := c.applyMocks()
+	return stepOutcome{Value: map[string]any{
+		"mockId": registration.id, "bindingId": "device:" + c.device.DeviceID,
+		"version": "1", "rulesHash": "", "ruleRevision": "", "rules": total,
+	}}
+}
+
+func (o *Orchestrator) networkUnmock(ctx context.Context, c *cellRun, params map[string]any) stepOutcome {
+	if o.Net == nil {
+		return stepOutcome{Err: errors.New("CAPTURE_UNAVAILABLE")}
+	}
+	id := getString(params, "mockId")
+	if id == "" {
+		return stepOutcome{Err: errors.New("MOCK_ID_REQUIRED")}
+	}
+	found := false
+	remaining := c.mocks[:0]
+	for _, registration := range c.mocks {
+		if registration.id == id {
+			found = true
+			continue
+		}
+		remaining = append(remaining, registration)
+	}
+	if !found {
+		return stepOutcome{Err: errors.New("MOCK_NOT_FOUND")}
+	}
+	c.mocks = remaining
+	c.applyMocks()
+	return stepOutcome{Value: map[string]any{"mockId": id}}
+}
+
+// applyMocks makes the case's declared rules plus every live registration the
+// device's current override, in declaration order.
+func (c *cellRun) applyMocks() int {
+	rules := append([]netplane.Rule{}, c.rules...)
+	for _, registration := range c.mocks {
+		rules = append(rules, registration.rules...)
+	}
+	if c.o.Net != nil {
+		c.o.Net.SetDeviceMocks(c.device.DeviceID, rules)
+	}
+	return len(rules)
+}
+
+func (o *Orchestrator) networkCapture(ctx context.Context, c *cellRun, params map[string]any) stepOutcome {
+	if o.Net == nil {
+		return stepOutcome{Err: errors.New("CAPTURE_UNAVAILABLE")}
+	}
+	match := object(params, "match")
+	timeout := durationParam(params, 10*time.Second)
+	deadline := time.Now().Add(timeout)
+	for {
+		for _, flow := range o.Net.FlowsSince(c.device.DeviceID, c.flowStart()) {
+			if flowMatches(flow, match) {
+				detail, err := o.Net.Flow(flow.FlowID)
+				if err != nil {
+					return stepOutcome{Err: err}
+				}
+				captured, err := o.capturedRequest(c, flow, detail)
+				if err != nil {
+					return stepOutcome{Err: err}
+				}
+				return stepOutcome{Value: captured, Target: flow.URL}
+			}
+		}
+		if time.Now().After(deadline) {
+			return stepOutcome{Err: errors.New("NETWORK_CAPTURE_TIMEOUT")}
+		}
+		select {
+		case <-ctx.Done():
+			return stepOutcome{Err: ctx.Err()}
+		case <-time.After(150 * time.Millisecond):
+		}
+	}
+}
+
+func (o *Orchestrator) networkProxy(ctx context.Context, c *cellRun) stepOutcome {
+	if o.Net == nil {
+		return stepOutcome{Err: errors.New("CAPTURE_UNAVAILABLE")}
+	}
+	proxy, err := o.Net.EnsureDevice(ctx, c.device)
+	if err != nil {
+		return stepOutcome{Err: err}
+	}
+	return stepOutcome{Value: map[string]any{"proxy": proxy}}
+}
+
+func (o *Orchestrator) networkDecode(ctx context.Context, c *cellRun, params map[string]any) stepOutcome {
+	if o.Net == nil {
+		return stepOutcome{Err: errors.New("CAPTURE_UNAVAILABLE")}
+	}
+	var query contracts.AttemptNetDecodeParams
+	if err := decodeOperationParams(params, &query); err != nil {
+		return stepOutcome{Err: err}
+	}
+	flow, err := o.Net.Flow(query.FlowID)
+	if err != nil {
+		return stepOutcome{Err: err}
+	}
+	input, err := decoderInput(flow)
+	if err != nil {
+		return stepOutcome{Err: err}
+	}
+	manager := extensions.Manager{Root: o.Store.Root, Kind: "cli"}
+	_, output, err := manager.Decode(ctx, query.PluginID, query.PluginVersion, query.DecoderID, input, nil)
+	if err != nil {
+		return stepOutcome{Err: err}
+	}
+	return stepOutcome{Value: map[string]any{"output": output}}
+}
+
+func decoderInput(flow netplane.Flow) ([]byte, error) {
+	payloads := map[string][]byte{}
+	input := contracts.Flow{
+		FlowID:              flow.FlowID,
+		BindingID:           flow.BindingID,
+		DeviceID:            flow.DeviceID,
+		Method:              flow.Method,
+		URL:                 flow.URL,
+		Status:              flow.Status,
+		RuleID:              flow.RuleID,
+		SourceLevel:         flow.SourceLevel,
+		RequestHeaders:      flow.RequestHeaders,
+		ResponseHeaders:     flow.ResponseHeaders,
+		ResponseTrailers:    flow.ResponseTrailers,
+		DurationMs:          flow.DurationMs,
+		Truncated:           flow.Truncated,
+		Incomplete:          flow.Incomplete,
+		Error:               flow.Error,
+		DecodeError:         flow.DecodeError,
+		At:                  flow.At,
+		Protocol:            flow.Protocol,
+		RequestContentType:  flow.RequestHeaders["Content-Type"],
+		ResponseContentType: flow.ResponseHeaders["Content-Type"],
+		Grpc:                flow.Grpc,
+		GrpcStatus:          flowHeader(flow.ResponseTrailers, flow.ResponseHeaders, "Grpc-Status"),
+		GrpcStatusMessage:   flowHeader(flow.ResponseTrailers, flow.ResponseHeaders, "Grpc-Message"),
+		RequestComplete:     !flow.Truncated,
+		SessionID:           flow.SessionID,
+		Generation:          flow.Generation,
+		Lifecycle:           "open",
+	}
+	if flow.Status != 0 && !flow.Incomplete {
+		input.Lifecycle = "closed"
+	}
+	request, err := decoderBody(flow.RequestBody, flow.RequestBodyBase64)
+	if err != nil {
+		return nil, err
+	}
+	if len(request) != 0 {
+		ref := flow.FlowID + ":request"
+		payloads[ref] = request
+		input.RequestBodyRef = ref
+		if flow.RequestDecoded {
+			input.RequestDecodedBodyRef = ref
+		}
+	}
+	response, err := decoderBody(flow.ResponseBody, flow.ResponseBodyBase64)
+	if err != nil {
+		return nil, err
+	}
+	if len(response) != 0 {
+		ref := flow.FlowID + ":response"
+		payloads[ref] = response
+		input.ResponseBodyRef = ref
+		if flow.ResponseDecoded {
+			input.ResponseDecodedBodyRef = ref
+		}
+	}
+	return json.Marshal(map[string]any{"flow": input, "payloads": payloads})
+}
+
+func decoderBody(body string, encoded bool) ([]byte, error) {
+	if body == "" {
+		return nil, nil
+	}
+	if !encoded {
+		return []byte(body), nil
+	}
+	return base64.StdEncoding.DecodeString(body)
+}
+
+func flowHeader(trailers, headers map[string]string, name string) string {
+	if value := trailers[name]; value != "" {
+		return value
+	}
+	return headers[name]
+}
+
+func flowFact(flow netplane.FlowSummary) contracts.NetworkFlowFact {
+	status := "closed"
+	incomplete := false
+	if flow.Error != "" {
+		status, incomplete = "failed", true
+	}
+	ruleID := flow.RuleIDPreview
+	if flow.RuleIDTruncated {
+		ruleID = ""
+	}
+	return contracts.NetworkFlowFact{FlowID: flow.FlowID, Method: flow.Method, URL: flow.URL, Status: flow.Status, RuleID: ruleID, Lifecycle: status, Incomplete: incomplete, Truncated: flow.Truncated}
+}
+
+func (o *Orchestrator) capturedRequests(c *cellRun, flows []netplane.FlowSummary) []map[string]any {
+	requests := make([]map[string]any, 0, len(flows))
+	for _, flow := range flows {
+		detail, err := o.Net.Flow(flow.FlowID)
+		if err != nil {
+			continue
+		}
+		captured, err := o.capturedRequest(c, flow, detail)
+		if err != nil {
+			continue
+		}
+		requests = append(requests, captured)
+	}
+	return requests
+}
+
+func (o *Orchestrator) capturedRequest(c *cellRun, summary netplane.FlowSummary, detail netplane.Flow) (map[string]any, error) {
+	headers := map[string][]string{}
+	for name, value := range detail.RequestHeaders {
+		headers[name] = []string{value}
+	}
+	query := map[string][]string{}
+	if parsed, err := url.Parse(detail.URL); err == nil {
+		query = parsed.Query()
+	}
+	body := detail.RequestBody
+	if body != "" && !detail.RequestBodyBase64 {
+		body = base64.StdEncoding.EncodeToString([]byte(body))
+	}
+	captured := map[string]any{
+		"flow":         flowFact(summary),
+		"headers":      headers,
+		"query":        query,
+		"bodyBase64":   body,
+		"evidenceRefs": []string{},
+	}
+	if o.Evidence != nil {
+		if raw, err := json.Marshal(captured); err == nil {
+			if item, err := c.putEvidence("network_flow", raw); err == nil {
+				captured["evidenceRefs"] = []string{item.EvidenceID}
+			}
+		}
+	}
+	return captured, nil
+}
+
+func flowIDs(flows []netplane.FlowSummary) []string {
+	ids := make([]string, 0, len(flows))
+	for _, flow := range flows {
+		ids = append(ids, flow.FlowID)
+	}
+	return ids
+}
+
+func flowMatches(flow netplane.FlowSummary, match map[string]any) bool {
+	if host := getString(match, "host"); host != "" && !flowMatchesHost(flow.URL, host) {
+		return false
+	}
+	if hosts, ok := match["hosts"].([]any); ok && len(hosts) > 0 {
+		allowed := false
+		for _, raw := range hosts {
+			host, _ := raw.(string)
+			if host != "" && flowMatchesHost(flow.URL, host) {
+				allowed = true
+				break
+			}
+		}
+		if !allowed {
+			return false
+		}
+	}
+	if method := getString(match, "method"); method != "" && !strings.EqualFold(flow.Method, method) {
+		return false
+	}
+	parsed, err := url.Parse(flow.URL)
+	if err != nil {
+		return false
+	}
+	if path := getString(match, "path"); path != "" && parsed.Path != path {
+		return false
+	}
+	if pattern := getString(match, "pathRegex"); pattern != "" {
+		compiled, err := regexp.Compile(pattern)
+		if err != nil || !compiled.MatchString(parsed.Path) {
+			return false
+		}
+	}
+	return true
+}
+
+func needsFlowDetail(match map[string]any) bool {
+	return match["query"] != nil || match["headers"] != nil || match["body"] != nil
+}
+
+func flowDetailMatches(flow netplane.Flow, match map[string]any) bool {
+	parsed, err := url.Parse(flow.URL)
+	if err != nil {
+		return false
+	}
+	if query, ok := match["query"].(map[string]any); ok {
+		values := parsed.Query()
+		for key, raw := range query {
+			want, _ := raw.(string)
+			if !slices.Contains(values[key], want) {
+				return false
+			}
+		}
+	}
+	if headers, ok := match["headers"].(map[string]any); ok {
+		for key, raw := range headers {
+			want, _ := raw.(string)
+			matched := false
+			for name, value := range flow.RequestHeaders {
+				if strings.EqualFold(name, key) && value == want {
+					matched = true
+					break
+				}
+			}
+			if !matched {
+				return false
+			}
+		}
+	}
+	if body, ok := match["body"].(map[string]any); ok {
+		if !requestBodyMatches(flow.RequestBody, body) {
+			return false
+		}
+	}
+	return true
+}
+
+func requestBodyMatches(body string, match map[string]any) bool {
+	if body == "" {
+		return false
+	}
+	if _, ok := match["messageType"]; ok {
+		return false
+	}
+	if _, ok := match["arrays"]; ok {
+		return false
+	}
+	fields, ok := match["fields"].(map[string]any)
+	if !ok {
+		return false
+	}
+	var document any
+	if json.Unmarshal([]byte(body), &document) != nil {
+		return false
+	}
+	for path, want := range fields {
+		actual := lookupJSONPathValue(document, path)
+		if actual == nil {
+			return false
+		}
+		actualJSON, err := json.Marshal(actual)
+		if err != nil {
+			return false
+		}
+		wantJSON, err := json.Marshal(want)
+		if err != nil || string(actualJSON) != string(wantJSON) {
+			return false
+		}
+	}
+	return true
+}
+
+func flowMatchesHost(raw, host string) bool {
+	parsed, err := url.Parse(raw)
+	if err != nil {
+		return false
+	}
+	return strings.EqualFold(parsed.Hostname(), host)
+}
+
+func queryJSON(raw string) string {
+	parsed, err := url.Parse(raw)
+	if err != nil {
+		return "{}"
+	}
+	values := map[string][]string(parsed.Query())
+	encoded, _ := json.Marshal(values)
+	return string(encoded)
+}
+
+func lookupJSONPath(body, path string) any {
+	if body == "" {
+		return nil
+	}
+	var value any
+	if json.Unmarshal([]byte(body), &value) != nil {
+		return body
+	}
+	return lookupJSONPathValue(value, path)
+}
+
+func lookupJSONPathValue(value any, path string) any {
+	path = strings.TrimPrefix(path, "/")
+	if path == "" {
+		return value
+	}
+	for _, part := range strings.Split(path, "/") {
+		switch current := value.(type) {
+		case map[string]any:
+			value = current[part]
+		default:
+			return nil
+		}
+	}
+	return value
+}
+
+// rundirAssertionType is the JSON shape of rundir.Assertion. It is kept local
+// so network results can be assembled without importing the writer package in
+// every helper.
+type rundirAssertionType = rundir.Assertion

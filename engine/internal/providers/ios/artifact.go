@@ -18,6 +18,7 @@ const runnerAppName = "ViloxAutomation-Runner.app"
 type bundleInfo struct {
 	ID         string `json:"CFBundleIdentifier"`
 	Executable string `json:"CFBundleExecutable"`
+	Version    string `json:"CFBundleVersion"`
 }
 
 func (p *Provider) bundleInfo(ctx context.Context, bundle string) (bundleInfo, error) {
@@ -132,25 +133,68 @@ func (p *Provider) ValidateInstallArtifact(ctx context.Context, d contracts.Devi
 	return p.validateInstallBundle(ctx, d, bundle, app)
 }
 
-func (p *Provider) runnerProductExecutable(ctx context.Context, descriptor string, entries []providers.ProductEntry, digest string) (string, error) {
-	executable := ""
+func (p *Provider) testProducts(ctx context.Context, descriptor string) ([]providers.ProductEntry, error) {
+	document, err := p.readTestRun(ctx, descriptor)
+	if err != nil {
+		return nil, err
+	}
+	if err = configureTestRun(document, descriptor, ""); err != nil {
+		return nil, err
+	}
+	entries, err := providers.TestProductPlan(descriptor, document)
+	if err != nil {
+		return nil, err
+	}
+	if _, err = p.runnerProductExecutable(ctx, descriptor, entries); err != nil {
+		return nil, err
+	}
+	return entries, nil
+}
+
+func runnerBundlePath(entries []providers.ProductEntry) (string, bool) {
+	bundle := ""
 	for _, entry := range entries {
-		if !strings.HasSuffix(entry.Path, "/"+runnerAppName+"/Info.plist") {
+		if filepath.Base(entry.Path) != "Info.plist" || filepath.Base(filepath.Dir(entry.Path)) != runnerAppName {
 			continue
 		}
-		bundle := filepath.Join(filepath.Dir(descriptor), filepath.Dir(entry.Path))
-		info, err := p.bundleInfo(ctx, bundle)
-		if err != nil || info.ID != runnerBundleID || executable != "" {
-			return "", errors.New("invalid iOS Runner product")
+		if bundle != "" {
+			return "", false
 		}
-		hash, err := providers.ArtifactHash(filepath.Join(bundle, info.Executable))
-		if err != nil || hash != digest {
-			return "", errors.New("iOS Runner product does not match the delivery")
-		}
-		executable = info.Executable
+		bundle = filepath.Dir(entry.Path)
 	}
-	if executable == "" {
+	return bundle, bundle != ""
+}
+
+func (p *Provider) runnerBundle(ctx context.Context, descriptor string) (string, bundleInfo, error) {
+	document, err := p.readTestRun(ctx, descriptor)
+	if err != nil {
+		return "", bundleInfo{}, err
+	}
+	entries, err := providers.TestProductPlan(descriptor, document)
+	if err != nil {
+		return "", bundleInfo{}, err
+	}
+	relative, ok := runnerBundlePath(entries)
+	if !ok {
+		return "", bundleInfo{}, errors.New("invalid iOS Runner product")
+	}
+	bundle := filepath.Join(filepath.Dir(descriptor), relative)
+	info, err := p.bundleInfo(ctx, bundle)
+	if err != nil || info.ID != runnerBundleID {
+		return "", bundleInfo{}, errors.New("invalid iOS Runner product")
+	}
+	return bundle, info, nil
+}
+
+func (p *Provider) runnerProductExecutable(ctx context.Context, descriptor string, entries []providers.ProductEntry) (string, error) {
+	relative, ok := runnerBundlePath(entries)
+	if !ok {
 		return "", errors.New("invalid iOS Runner product")
 	}
-	return executable, nil
+	bundle := filepath.Join(filepath.Dir(descriptor), relative)
+	info, err := p.bundleInfo(ctx, bundle)
+	if err != nil || info.ID != runnerBundleID {
+		return "", errors.New("invalid iOS Runner product")
+	}
+	return info.Executable, nil
 }

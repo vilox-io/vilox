@@ -2,77 +2,100 @@ package orchestrator
 
 import (
 	"context"
-	"dev.vilox/engine/internal/contracts"
-	"dev.vilox/engine/internal/providers"
-	"dev.vilox/engine/internal/store"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
+
+	"dev.vilox/engine/internal/providers"
 )
 
-func (o *Orchestrator) checkVisual(ctx context.Context, w contracts.Workspace, a contracts.Attempt, p map[string]any) (contracts.CheckResult, error) {
-	id := getString(p, "obligationId")
-	def, definitionErr := o.attemptExecutionDefinition(ctx, w.WorkspaceID, a)
-	if definitionErr != nil {
-		return contracts.CheckResult{}, definitionErr
+// checkVisual compares the current frame with a baseline file stored under
+// cases/**/__baselines__. Baselines are ordinary files; there is no baseline
+// registry or approval record.
+func (o *Orchestrator) checkVisual(ctx context.Context, c *cellRun, params map[string]any) stepOutcome {
+	id, baseline := getString(params, "obligationId"), getString(params, "baseline")
+	target := baseline
+	assertion := rundirAssertion(id, "visual", baseline, "")
+	path, err := baselinePath(c.workspace.Root, baseline)
+	if err != nil {
+		return stepOutcome{Target: target, Assertion: assertion, Err: err}
 	}
-	baselines, _ := def.Config["frozenBaselines"].(map[string]any)
-	value, ok := baselines[getString(p, "baseline")]
-	if !ok {
-		return contracts.CheckResult{}, errors.New("FROZEN_BASELINE_REQUIRED")
+	_, raw, err := c.observeCombined(ctx)
+	if err != nil {
+		return stepOutcome{Target: target, Assertion: assertion, Err: errors.New("SCREENSHOT_UNAVAILABLE: " + err.Error())}
 	}
-	raw, _ := json.Marshal(value)
-	var baseline struct {
-		EvidenceID  string `json:"evidenceId"`
-		WorkspaceID string `json:"workspaceId"`
-		Hash        string `json:"hash"`
+	if len(raw.Screenshot) == 0 {
+		return stepOutcome{Target: target, Assertion: assertion, Err: errors.New("SCREENSHOT_UNAVAILABLE")}
 	}
-	if json.Unmarshal(raw, &baseline) != nil || baseline.WorkspaceID != w.WorkspaceID {
-		return contracts.CheckResult{}, errors.New("FROZEN_BASELINE_REQUIRED")
+	expected, err := os.ReadFile(path)
+	if err != nil {
+		return stepOutcome{Target: target, Assertion: assertion, Err: err}
 	}
-	// The expected frame comes from this definition's frozen baseline, never
-	// from the new observation. Preserve its role and identity in the assertion.
-	assertionParams := map[string]any{"obligationId": id, "baseline": p["baseline"], "evidenceId": baseline.EvidenceID, "hash": baseline.Hash}
-	observation, e := o.Authority.Observe(ctx, w.WorkspaceID, a.HoldID, contracts.ObservePixels, providers.CaptureOptions{Keyboard: true})
-	if e != nil || !observation.AfterSettled {
-		return o.recordCheck(ctx, w, a, id, "visual", "odiff", "unverified", []string{}, "settled screenshot unavailable", executedCheckRequest{"check.visual", assertionParams})
-	}
-	expected, _, releaseExpected, e := o.Evidence.ReadOwned(ctx, baseline.EvidenceID, w.WorkspaceID)
-	if e != nil {
-		return contracts.CheckResult{}, e
-	}
-	defer releaseExpected()
-	actual, _, releaseActual, e := o.Evidence.ReadOwned(ctx, observation.ScreenshotRef, w.WorkspaceID)
-	if e != nil {
-		return contracts.CheckResult{}, e
-	}
-	defer releaseActual()
-	dir := filepath.Join(o.Store.Root, "comparisons", store.ID("visual"))
-	if e = os.MkdirAll(dir, 0700); e != nil {
-		return contracts.CheckResult{}, e
+	dir, err := os.MkdirTemp("", "vilox-visual-")
+	if err != nil {
+		return stepOutcome{Target: target, Assertion: assertion, Err: err}
 	}
 	defer os.RemoveAll(dir)
-	aPath, bPath := filepath.Join(dir, "baseline.png"), filepath.Join(dir, "actual.png")
-	if e = os.WriteFile(aPath, expected, 0600); e != nil {
-		return contracts.CheckResult{}, e
+	expectedPath, actualPath := filepath.Join(dir, "baseline.png"), filepath.Join(dir, "actual.png")
+	if err := os.WriteFile(expectedPath, expected, 0600); err != nil {
+		return stepOutcome{Target: target, Assertion: assertion, Err: err}
 	}
-	if e = os.WriteFile(bPath, actual, 0600); e != nil {
-		return contracts.CheckResult{}, e
+	if err := os.WriteFile(actualPath, raw.Screenshot, 0600); err != nil {
+		return stepOutcome{Target: target, Assertion: assertion, Err: err}
 	}
-	output, e := providers.Run(ctx, providers.Command{Tool: o.Workers.Node, Args: []string{filepath.Join(filepath.Dir(o.Workers.Bootstrap), "visual.js"), aPath, bPath}})
-	status := "unverified"
-	if e == nil {
-		var result struct {
-			Equal bool `json:"equal"`
-			Valid bool `json:"valid"`
+	output, err := providers.Run(ctx, providers.Command{Tool: o.Workers.Node, Args: []string{filepath.Join(filepath.Dir(o.Workers.Bootstrap), "visual.js"), expectedPath, actualPath}})
+	if err != nil {
+		return stepOutcome{Target: target, Assertion: assertion, Err: err}
+	}
+	var result struct {
+		Equal bool `json:"equal"`
+		Valid bool `json:"valid"`
+	}
+	if json.Unmarshal(output, &result) != nil || !result.Valid {
+		return stepOutcome{Target: target, Assertion: assertion, Err: errors.New("VISUAL_COMPARISON_INVALID")}
+	}
+	assertion.Actual = fmt.Sprintf("equal=%v", result.Equal)
+	if !result.Equal {
+		return stepOutcome{Target: target, Assertion: assertion, Err: errors.New("ASSERTION_FAILED: screenshot differs from baseline")}
+	}
+	return stepOutcome{Target: target, Assertion: assertion, Value: map[string]any{"status": "pass", "obligationId": id}}
+}
+
+func baselinePath(root, baseline string) (string, error) {
+	if baseline == "" {
+		return "", errors.New("BASELINE_REQUIRED")
+	}
+	clean := filepath.Clean(filepath.FromSlash(baseline))
+	if filepath.IsAbs(clean) || strings.HasPrefix(clean, "..") {
+		return "", errors.New("BASELINE_PATH_INVALID")
+	}
+	candidates := []string{filepath.Join(root, clean), filepath.Join(root, "cases", clean)}
+	if !strings.Contains(clean, "__baselines__") {
+		candidates = append(candidates, filepath.Join(root, "cases", "__baselines__", clean))
+	}
+	for _, candidate := range candidates {
+		if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
+			return candidate, nil
 		}
-		if json.Unmarshal(output, &result) == nil && result.Valid {
-			status = "fail"
-			if result.Equal {
-				status = "pass"
-			}
-		}
 	}
-	return o.recordCheck(ctx, w, a, id, "visual", "odiff", status, []string{baseline.EvidenceID, observation.ScreenshotRef}, "", executedCheckRequest{"check.visual", assertionParams})
+	matches := []string{}
+	_ = filepath.WalkDir(filepath.Join(root, "cases"), func(path string, entry os.DirEntry, err error) error {
+		if err != nil || entry.IsDir() {
+			return nil
+		}
+		if filepath.Base(path) == filepath.Base(clean) && strings.Contains(filepath.ToSlash(path), "__baselines__") {
+			matches = append(matches, path)
+		}
+		return nil
+	})
+	if len(matches) == 1 {
+		return matches[0], nil
+	}
+	if len(matches) > 1 {
+		return "", errors.New("BASELINE_AMBIGUOUS")
+	}
+	return "", errors.New("BASELINE_NOT_FOUND")
 }

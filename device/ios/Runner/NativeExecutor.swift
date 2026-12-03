@@ -4,42 +4,6 @@ import ImageIO
 import os
 import CryptoKit
 
-// Physical pixel regions use exclusive right/bottom edges, without tolerance.
-private enum NativeVisualGuard {
-    enum Failure: Error { case invalid, changed }
-    static func bounds(_ value: Any, width: Int, height: Int, x: Double, y: Double) throws -> [Int] {
-        guard let object = value as? [String: Any], object.count == 1,
-              let numbers = object["bounds"] as? [NSNumber], numbers.count == 4,
-              numbers.allSatisfy({ CFGetTypeID($0) != CFBooleanGetTypeID() && $0.doubleValue.isFinite && $0.doubleValue >= 0 && $0.doubleValue <= Double(Int32.max) && $0.doubleValue.rounded() == $0.doubleValue }) else { throw Failure.invalid }
-        let edges = numbers.map { $0.intValue }
-        guard edges[0] < edges[2], edges[1] < edges[3], edges[2] <= width, edges[3] <= height,
-              x.isFinite, y.isFinite, x >= Double(edges[0]), x < Double(edges[2]), y >= Double(edges[1]), y < Double(edges[3]) else { throw Failure.invalid }
-        return edges
-    }
-    private static func pixels(_ png: Data, width: Int, height: Int, bounds: [Int]) throws -> Data {
-        let columns = bounds[2] - bounds[0], rows = bounds[3] - bounds[1]
-        // Two region buffers consume at most 32 MiB; source PNGs are bounded
-        // separately. Unsupported regions reject before any input is sent.
-        guard columns > 0, rows > 0, columns <= 16384, rows <= 16384, columns <= (4 * 1024 * 1024) / rows,
-              let source = CGImageSourceCreateWithData(png as CFData, nil),
-              let image = CGImageSourceCreateImageAtIndex(source, 0, nil), image.width == width, image.height == height,
-              let cropped = image.cropping(to: CGRect(x: bounds[0], y: bounds[1], width: columns, height: rows)) else { throw Failure.invalid }
-        var data = Data(count: columns * rows * 4)
-        let rendered = data.withUnsafeMutableBytes { storage -> Bool in
-            guard let context = CGContext(data: storage.baseAddress, width: columns, height: rows, bitsPerComponent: 8, bytesPerRow: columns * 4,
-                                          space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue) else { return false }
-            context.setBlendMode(.copy)
-            context.draw(cropped, in: CGRect(x: 0, y: 0, width: columns, height: rows))
-            return true
-        }
-        guard rendered else { throw Failure.invalid }
-        return data
-    }
-    static func unchanged(_ source: Data, _ live: Data, width: Int, height: Int, bounds: [Int]) throws -> Bool {
-        return try pixels(source, width: width, height: height, bounds: bounds) == pixels(live, width: width, height: height, bounds: bounds)
-    }
-}
-
 // Native hit points stay local to an input's target activation anchor. A later
 // read cannot move that anchor, even when the accessibility frame agrees.
 private enum NativeHitPointGuard {
@@ -60,8 +24,8 @@ private enum NativeHitPointGuard {
     }
 }
 
-// Input revalidates the one retained native target, independently of the
-// observation's whole-screen bookends. Node IDs never select a new tree index.
+// Input revalidates the one retained native target. Node IDs never select a
+// new tree index.
 private enum NativeTargetValidation {
     enum Failure: Error { case changed, rejected(String) }
     static func requiredFields(_ fields: [String]?) -> Set<String> {
@@ -354,7 +318,7 @@ final class NativeExecutor {
         var dependencies = Set<String>()
         let plans = selectors.map(NativeSelector.readPlan)
         for plan in plans { dependencies.formUnion(plan.nativeFields) }
-        // Selection which itself needs V, text value bookends, keyboard
+        // Selection which itself needs visibility, text values, keyboard
         // inventory, clickable facts or the Host interpreter chooses the
         // complete acquisition plan before any native request.
         let targeted = !selectors.isEmpty && includeVisibility &&
@@ -800,22 +764,6 @@ final class NativeExecutor {
             keyboardVisible: source.keyboardVisible, png: source.png)
     }
 
-    private func validateVisualPixels(_ source: Capture, bounds: [Int]) throws {
-        guard source.sessionId == session.id,
-              let size = source.viewport["physicalSize"] as? [Int],
-              let logical = source.viewport["logicalSize"] as? [Int] else { throw NativeVisualGuard.Failure.invalid }
-        let value = try ViloxNativeEvents.screenshot(for: XCUIApplication(bundleIdentifier: source.app))
-        guard let geometry = value["geometry"] as? [String: Any],
-              geometry["foreground"] as? Bool == true,
-              geometry["orientation"] as? Int == source.orientation,
-              geometry["width"] as? Double == Double(logical[0]),
-              geometry["height"] as? Double == Double(logical[1]),
-              value["width"] as? Int == size[0], value["height"] as? Int == size[1],
-              let png = value["png"] as? Data,
-              source.sessionId == session.id else { throw NativeVisualGuard.Failure.invalid }
-        guard try NativeVisualGuard.unchanged(source.png, png, width: size[0], height: size[1], bounds: bounds) else { throw NativeVisualGuard.Failure.changed }
-    }
-
     private func prepare(_ operation: String, _ params: [String: Any], _ source: Capture, requestId: String, targetGuard: [String: Any]?) throws -> [Step] {
         func eventPoints(_ points: [CGPoint]) throws -> [CGPoint] {
             try ViloxNativeEvents.eventSynthesisPoints(for: XCUIApplication(bundleIdentifier: source.app),
@@ -871,14 +819,6 @@ final class NativeExecutor {
             var tap = try record(operation, point: point, duration: duration)
             tap.activationPoint = point
             if params["selector"] != nil { tap.before = activationGuard(point) }
-            if let guardValue = params["visualGuard"] {
-                guard let size = source.viewport["physicalSize"] as? [Int], let x = params["x"] as? Double, let y = params["y"] as? Double else { throw NativeVisualGuard.Failure.invalid }
-                let bounds = try NativeVisualGuard.bounds(guardValue, width: size[0], height: size[1], x: x, y: y)
-                // Record construction and all potentially slow preflight reads
-                // finish first. Fresh pixel/geometry checks run immediately
-                // before the one owned native dispatch, without a second tree.
-                tap.before = { try self.validateVisualPixels(source, bounds: bounds) }
-            }
             return [tap]
         case "type":
             guard let text = params["text"] as? String else { throw ViloxError.invalid("resolved text required") }
@@ -1026,9 +966,6 @@ final class NativeExecutor {
               let operation = command["operation"] as? String, let params = command["params"] as? [String: Any],
               let target = params["app"] as? String, allowed.contains(target) else {
             terminal("rejected", "NATIVE_APP_OUTSIDE_SCOPE"); return
-        }
-        if params["visualGuard"] != nil && (!["tap", "longPress", "doubleTap"].contains(operation) || params["selector"] != nil) {
-            terminal("rejected", "NATIVE_VISUAL_GUARD_INVALID"); return
         }
         let app = XCUIApplication(bundleIdentifier: target)
         if operation == "launch" || operation == "activate" || operation == "terminate" {
@@ -1312,7 +1249,6 @@ extension NativeExecutor {
         private var scrollProjectionCapture = ""
         private static let scrollProgressDiagnostics = ProcessInfo.processInfo.environment["VILOX_EXECUTION_TIMINGS"] == "1"
         private static let scrollContentFields: Set<String> = ["text", "label", "placeholder", "checked", "selected", "focused"]
-        private var quiescencePending: Bool
         private struct Measurement {
             var durationNs: UInt64 = 0
             var count = 0
@@ -1389,7 +1325,6 @@ extension NativeExecutor {
 
         init(_ executor: NativeExecutor, _ request: NativeActRequest, _ task: ExecutionSession.Task, started: UInt64) {
             self.executor = executor; self.request = request; self.task = task
-            quiescencePending = ["tap", "longPress", "doubleTap", "swipe", "drag", "pinch", "setChecked", "scrollUntil"].contains(request.action.kind)
             let budget = UInt64(clamping: request.timeoutMs).multipliedReportingOverflow(by: 1_000_000)
             let end = started.addingReportingOverflow(budget.partialValue)
             deadline = budget.overflow || end.overflow ? UInt64.max : end.partialValue
@@ -1480,7 +1415,7 @@ extension NativeExecutor {
             guard frame.app == request.app, frame.treeComplete else { throw NativeActFailureError.code("APP_NOT_FOREGROUND") }
             return frame
         }
-        // A changed AX bookend rejects that candidate, not the authored action.
+        // A changed read rejects that candidate, not the authored action.
         // Reacquire only before admission under this action's original deadline;
         // SDK unavailability and all post-dispatch outcomes retain their errors.
         private func admissionSample() async throws -> Capture {
@@ -2251,38 +2186,6 @@ extension NativeExecutor {
             }
             return result
         }
-        private func waitForInputPresentation() throws {
-            let previous = beginMeasurement("presentation_wait")
-            defer { endMeasurement(previous) }
-            try check()
-            let previousTrace = Thread.current.threadDictionary["ViloxExecutionTrace"]
-            Thread.current.threadDictionary["ViloxExecutionTrace"] = request.actionId
-            defer {
-                if let previousTrace { Thread.current.threadDictionary["ViloxExecutionTrace"] = previousTrace }
-                else { Thread.current.threadDictionary.removeObject(forKey: "ViloxExecutionTrace") }
-            }
-            do {
-                let app = XCUIApplication(bundleIdentifier: request.app)
-                guard try ViloxNativeEvents.foreground(for: app).boolValue else {
-                    throw NativeActFailureError.code("APP_NOT_FOREGROUND")
-                }
-                try check()
-                let now = DispatchTime.now().uptimeNanoseconds
-                guard now < deadline else { throw NativeActFailureError.code("TIMEOUT") }
-                let remaining = Double(deadline - now) / 1_000_000_000
-                // XCTest's animation monitor can remain active for the whole
-                // action budget even when the main run loop is idle. Bound only
-                // this presentation barrier; the subsequent fresh capture,
-                // target identity and hit-test checks still decide admission.
-                _ = try ViloxNativeEvents.waitForQuiescence(for: app, timeout: min(remaining, 2))
-            } catch let error as NativeActFailureError { throw error }
-            catch { try check(); throw NativeActFailureError.code("TARGET_FACT_UNAVAILABLE") }
-            try check()
-            // This barrier admits pointer input and settles scroll search's
-            // terminal predicate. A timed-out animation monitor does not prove
-            // target instability by itself; callers must reread and validate it.
-            quiescencePending = false
-        }
         private func admit(_ initial: Capture, _ actionTarget: NativeActTarget?) async throws -> (Capture, Target?, [Step]) {
             var frame = initial, target: Target?
             var prepared: [Step]
@@ -2295,24 +2198,16 @@ extension NativeExecutor {
                     if request.action.kind == "scrollUntil" && request.target == nil {
                         guard let until = request.action.until else { throw NativeActFailureError.code("INVALID_REQUEST") }
                         let region = try implicitScrollRegion(frame, until: until)
-                        target = try resolve(&frame, index: region, fields: ["class", "scrollable"], requiresInput: !quiescencePending)
+                        target = try resolve(&frame, index: region, fields: ["class", "scrollable"], requiresInput: false)
                     } else {
-                        target = try actionTarget.map { try resolve(&frame, $0, requiresInput: request.action.kind != "setChecked" && !quiescencePending) }
+                        target = try actionTarget.map { try resolve(&frame, $0, requiresInput: request.action.kind != "setChecked") }
                     }
                     if let target { result.target = info(frame, target) }
                     if request.action.kind == "setChecked" {
                         guard let index = target?.index, let checked = frame.nodes[index]["checked"] as? Bool,
                               !(frame.nodes[index]["unavailableFields"] as? [String] ?? []).contains("checked") else { throw NativeActFailureError.code("TARGET_FACT_UNAVAILABLE") }
                         if checked == request.action.checked { return (frame, target, []) }
-                        if !quiescencePending { target = try actionTarget.map { try resolve(&frame, $0) } }
-                    }
-                    if quiescencePending {
-                        try waitForInputPresentation()
-                        // Conditional input first reads its predicate without
-                        // a hit-point lookup. Only an unsatisfied predicate
-                        // waits, then resolves again from post-wait facts.
-                        frame = try await admissionSample()
-                        continue
+                        target = try actionTarget.map { try resolve(&frame, $0) }
                     }
                     // A native list can appear before its asynchronous rows.
                     // A frame without native cells cannot admit a traversal:
@@ -2355,30 +2250,17 @@ extension NativeExecutor {
                 if request.action.kind == "key", request.target != nil, request.target?.selector == nil { throw NativeActFailureError.code("TARGET_REQUIRED") }
                 if request.action.kind == "type" && request.action.mode == "keys" { throw NativeActFailureError.code("TEXT_ACTION_UNSUPPORTED") }
                 executor.current = request.app
-                if quiescencePending && !["scrollUntil", "setChecked"].contains(request.action.kind) {
-                    phase("wait")
-                    try waitForInputPresentation()
-                    phase("resolve")
-                }
                 var frame = try await admissionSample(), target: Target?
                 let original = frame
                 phase("wait")
                 let actionTarget = request.target
                 if request.action.kind == "scrollUntil" {
                     guard let until = request.action.until else { throw NativeActFailureError.code("INVALID_REQUEST") }
-                    var satisfied = try untilVisible(frame, until)
+                    let satisfied = try untilVisible(frame, until)
                     if !satisfied {
                         // A zero-swipe search consumes only the current predicate.
                         // It must not wait for a gesture region it will never use.
                         if request.action.maxSwipes == 0 { throw NativeActFailureError.code("SCROLL_EXHAUSTED") }
-                        // Settle the pending presentation before resolving a gesture
-                        // region: navigation can expose the target without a swipe.
-                        // This uses the same request deadline and barrier as admit().
-                        if quiescencePending {
-                            try waitForInputPresentation()
-                            frame = try await admissionSample()
-                            satisfied = try untilVisible(frame, until)
-                        }
                     }
                     if satisfied {
                         phase("verify")
@@ -2402,12 +2284,7 @@ extension NativeExecutor {
                     while true {
                         if try untilVisible(frame, until) {
                             if swipes == 0 { break }
-                            // A closed input record and a fresh visible AX frame
-                            // admit another search gesture during scroll inertia.
-                            // Success additionally requires the predicate to survive
-                            // the SDK's full presentation barrier and a new read.
                             phase("wait")
-                            try waitForInputPresentation()
                             frame = try await admissionSample()
                             if try untilVisible(frame, until) { break }
                             if let max = request.action.maxSwipes, swipes >= max { throw NativeActFailureError.code("SCROLL_EXHAUSTED") }
@@ -2518,8 +2395,9 @@ extension NativeExecutor {
     }
 }
 
-// Both bookends use this pure projection of their own frozen raw nodes. No
-// snapshot/AX getter or native target binding belongs in this conversion.
+// The observation and its peer tree use this pure projection of frozen raw
+// nodes. No snapshot/AX getter or native target binding belongs in this
+// conversion.
 private enum NativeCaptureTree {
     struct Projection {
         let nodes: [[String: Any]]

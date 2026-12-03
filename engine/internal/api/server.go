@@ -6,15 +6,10 @@ import (
 	"net"
 	"net/http"
 	"sync"
-	"sync/atomic"
 	"time"
 
-	"dev.vilox/engine/internal/appsdk"
 	"dev.vilox/engine/internal/authority"
-	"dev.vilox/engine/internal/devicehostroute"
 	"dev.vilox/engine/internal/devicestream"
-	"dev.vilox/engine/internal/evidence"
-	"dev.vilox/engine/internal/flowdecode"
 	"dev.vilox/engine/internal/localipc"
 	"dev.vilox/engine/internal/model"
 	"dev.vilox/engine/internal/netplane"
@@ -25,26 +20,19 @@ import (
 )
 
 type Server struct {
-	DecodeStreams      *flowdecode.FlowStreamService
-	SDK                *appsdk.Manager
-	Media              *authority.Media
-	Logs               *devicestream.Logs
-	Store              *store.Store
-	Authority          *authority.Authority
-	Orchestrator       *orchestrator.Orchestrator
-	Net                *netplane.Netplane
-	HostRoutes         *devicehostroute.Manager
-	Evidence           *evidence.Store
-	Model              *model.Gateway
-	Protocol           *protocolsource.Manager
-	Socket             string
-	OperatorSocket     string
-	Runtime            *runtimecontrol.Lifecycle
-	server             *http.Server
-	mutation           sync.Mutex
-	workspaceAdmission sync.Map
-	archiveStreams     sync.Map
-	archiveClosing     atomic.Bool
+	Media          *authority.Media
+	Logs           *devicestream.Logs
+	Store          *store.Store
+	Authority      *authority.Authority
+	Orchestrator   *orchestrator.Orchestrator
+	Net            *netplane.Netplane
+	Model          *model.Gateway
+	Protocol       *protocolsource.Manager
+	Socket         string
+	OperatorSocket string
+	Runtime        *runtimecontrol.Lifecycle
+	server         *http.Server
+	mutation       sync.Mutex
 }
 
 // Serve reports readiness only after the private socket and HTTP handler exist.
@@ -68,7 +56,8 @@ func (s *Server) Serve(ctx context.Context, ready func() error) error {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /rpc", s.rpc)
 	mux.HandleFunc("GET /events", s.events)
-	mux.HandleFunc("GET /report/archive", s.reportArchiveStream)
+	mux.HandleFunc("GET /v1/events", s.events)
+	mux.HandleFunc("GET /v1/files", s.file)
 	s.server = &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second, MaxHeaderBytes: 1 << 16, BaseContext: func(net.Listener) context.Context { return serveCtx }, ConnContext: func(ctx context.Context, connection net.Conn) context.Context {
 		return context.WithValue(ctx, transportKey{}, transportIdentity{Verified: localipc.SameUser(connection), Operator: operator != nil && connection.LocalAddr().String() == s.OperatorSocket})
 	}}
@@ -106,7 +95,6 @@ func (s *Server) Serve(ctx context.Context, ready func() error) error {
 }
 
 func (s *Server) shutdown(ctx context.Context) error {
-	s.cancelArchiveStreams()
 	if s.Orchestrator != nil {
 		s.Orchestrator.StopAdmission()
 	}
@@ -125,9 +113,5 @@ func (s *Server) shutdown(ctx context.Context) error {
 		runErr = s.Orchestrator.Close(ctx)
 	}
 	httpErr := <-httpDone
-	var routeErr error
-	if s.HostRoutes != nil {
-		routeErr = s.HostRoutes.CloseOwned(ctx)
-	}
-	return errors.Join(runErr, httpErr, routeErr)
+	return errors.Join(runErr, httpErr)
 }

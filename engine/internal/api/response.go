@@ -9,9 +9,6 @@ import (
 
 	"dev.vilox/engine/internal/authority"
 	"dev.vilox/engine/internal/contracts"
-	"dev.vilox/engine/internal/evidence"
-	"dev.vilox/engine/internal/netplane"
-	"dev.vilox/engine/internal/orchestrator"
 	"dev.vilox/engine/internal/store"
 	"dev.vilox/engine/internal/workersup"
 )
@@ -26,9 +23,6 @@ type ownedResponse struct {
 func (s *Server) response(result any, e error) contracts.APIResponse {
 	seq, _ := s.Store.Seq(context.Background())
 	if e == nil {
-		if page, ok := result.(contracts.RunTracePage); ok {
-			seq = page.AsOf
-		}
 		if snapshot, ok := result.(map[string]any); ok {
 			if cursor, ok := snapshot["asOf"].(string); ok {
 				seq = cursor
@@ -41,14 +35,6 @@ func (s *Server) response(result any, e error) contracts.APIResponse {
 		code = "OPERATION_FAILED"
 	}
 	data := any(nil)
-	var exportErr *evidence.ExportFailure
-	if errors.As(e, &exportErr) {
-		data = map[string]any{"reportExport": exportErr.Receipt}
-	}
-	var admissionErr *appAdmissionError
-	if errors.As(e, &admissionErr) {
-		data = map[string]any{"appAdmission": "rejected_before_effect"}
-	}
 	var appErr *appOperationError
 	if errors.As(e, &appErr) {
 		fields := map[string]any{"operationId": appErr.operationID, "state": appErr.state}
@@ -59,25 +45,6 @@ func (s *Server) response(result any, e error) contracts.APIResponse {
 			fields["errorDetail"] = appErr.detail
 		}
 		data = fields
-	}
-	var applyErr *netplane.ApplyError
-	if errors.As(e, &applyErr) {
-		code = applyErr.Error()
-		return contracts.APIResponse{Error: contracts.APIError{Code: code, Message: publicMessage(code), Data: map[string]any{"receipt": applyErr.Receipt, "receiptPersisted": false}}, AsOf: seq}
-	}
-	var verificationErr *orchestrator.VerificationError
-	if errors.As(e, &verificationErr) {
-		data = map[string]any{"verificationId": verificationErr.VerificationID, "state": verificationErr.State}
-	}
-	var routeErr *routePreparationError
-	if errors.As(e, &routeErr) {
-		code = "PROXY_ROUTE_PREPARATION_FAILED"
-		data = map[string]any{"sessionId": routeErr.sessionID, "route": routeErr.route, "causeCode": routeErr.causeCode()}
-	}
-	var captureErr *netplane.CapturePreparationError
-	if errors.As(e, &captureErr) {
-		code = captureErr.Code
-		data = map[string]any{"session": captureErr.Session}
 	}
 	var a *authority.Error
 	if errors.As(e, &a) {

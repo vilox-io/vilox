@@ -47,64 +47,6 @@ func splitGRPCFrame(raw []byte) (payload, remaining []byte, compressed bool, err
 	return raw[5:end], raw[end:], compressed, nil
 }
 
-// GRPCReader reads explicitly framed messages without waiting for stream EOF.
-// Its wire and decoded budgets apply to the entire stream. The caller owns the
-// source's cancellation and close; Next never adds a deadline or retries it.
-type GRPCReader struct {
-	source   io.Reader
-	encoding string
-	wire     int
-	decoded  int
-	err      error
-}
-
-func NewGRPCReader(source io.Reader, encoding string) *GRPCReader {
-	return &GRPCReader{source: source, encoding: encoding}
-}
-
-// Next returns io.EOF only at a frame boundary. Any malformed or interrupted
-// frame is terminal: subsequent calls return the same error without consuming
-// more bytes or interpreting the remainder as an unframed message.
-func (r *GRPCReader) Next() (GRPCMessage, error) {
-	if r.err != nil {
-		return GRPCMessage{}, r.err
-	}
-	message, err := r.next()
-	if err != nil {
-		r.err = err
-	}
-	return message, err
-}
-
-func (r *GRPCReader) next() (GRPCMessage, error) {
-	var header [5]byte
-	read, err := io.ReadFull(r.source, header[:])
-	if err != nil {
-		if err == io.EOF && read == 0 {
-			return GRPCMessage{}, io.EOF
-		}
-		return GRPCMessage{}, fmt.Errorf("truncated gRPC frame header: %w", err)
-	}
-	length, compressed, err := grpcFrameHeader(header[:])
-	if err != nil {
-		return GRPCMessage{}, err
-	}
-	if uint64(length)+5 > uint64(maxCapturedBody-r.wire) {
-		return GRPCMessage{}, errGRPCSize
-	}
-	payload := make([]byte, int(length))
-	if _, err := io.ReadFull(r.source, payload); err != nil {
-		return GRPCMessage{}, fmt.Errorf("truncated gRPC frame payload: %w", err)
-	}
-	r.wire += 5 + len(payload)
-	body, err := decodeGRPCMessage(payload, compressed, r.encoding, maxCapturedBody-r.decoded)
-	if err != nil {
-		return GRPCMessage{}, err
-	}
-	r.decoded += len(body)
-	return GRPCMessage{Compressed: compressed, Body: body}, nil
-}
-
 type grpcDecompressor struct {
 	io.ReadCloser
 	source *bytes.Reader

@@ -35,31 +35,28 @@ func (c *deviceStreamCarrier) transport(ctx context.Context, r devicestream.Reco
 	return &lifecycleTransport{provider: c.provider, id: m["transportId"], target: m["target"], identity: r.PlatformIdentityRef}, nil
 }
 
-func (c *deviceStreamCarrier) Open(ctx context.Context, r devicestream.Record) (net.Conn, string, error) {
+func (c *deviceStreamCarrier) Open(ctx context.Context, r devicestream.Record) (net.Conn, error) {
 	t, err := c.transport(ctx, r)
 	if err != nil {
-		return nil, "", &devicestream.Error{Code: "ANDROID_DEVICE_STREAM_PRECHECK_FAILED", BeforeEffect: true, Cause: err}
+		return nil, &devicestream.Error{Code: "ANDROID_DEVICE_STREAM_PRECHECK_FAILED", BeforeEffect: true, Cause: err}
 	}
 	network, server, err := adbServerAddress()
 	if err != nil {
-		return nil, "", &devicestream.Error{Code: "ANDROID_DEVICE_STREAM_PRECHECK_FAILED", BeforeEffect: true, Cause: err}
+		return nil, &devicestream.Error{Code: "ANDROID_DEVICE_STREAM_PRECHECK_FAILED", BeforeEffect: true, Cause: err}
 	}
 	conn, err := openADBStream(ctx, network, server, t.id, "tcp:"+strconv.Itoa(r.DevicePort))
 	if err != nil {
 		if conn != nil {
 			if closeErr := conn.Close(); closeErr != nil && !errors.Is(closeErr, net.ErrClosed) {
-				return nil, "", errors.Join(err, closeErr)
+				return nil, errors.Join(err, closeErr)
 			}
 		}
-		return nil, "", &devicestream.Error{Code: "ANDROID_DEVICE_STREAM_OPEN_FAILED_CLOSED", ClosedProof: devicestream.Proof("owned-adb-stream-closed", r), Cause: err}
+		return nil, &devicestream.Error{Code: "ANDROID_DEVICE_STREAM_OPEN_FAILED", Cause: err}
 	}
-	return conn, devicestream.Proof("pinned-adb-stream", r), nil
+	return conn, nil
 }
 
 func (c *deviceStreamCarrier) Verify(ctx context.Context, r devicestream.Record) error {
 	_, err := c.transport(ctx, r)
 	return err
-}
-func (*deviceStreamCarrier) Close(context.Context, devicestream.Record) (string, error) {
-	return "", devicestream.Reject("DEVICE_STREAM_LOCAL_SOCKET_OWNER_REQUIRED")
 }

@@ -1,7 +1,6 @@
 package netplane
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -32,9 +31,6 @@ func (s *rewriteScope) buffer() *captureBuffer {
 	buffer := &captureBuffer{pool: s.pool, workspace: s.workspace, data: []byte{}}
 	s.buffers = append(s.buffers, buffer)
 	return buffer
-}
-func (input *rewriteInput) replay(reader io.Reader) io.Reader {
-	return io.MultiReader(bytes.NewReader(input.buffer.Bytes()), bytes.NewReader(input.tail), reader)
 }
 func (s *rewriteScope) read(ctx context.Context, reader io.Reader) (*rewriteInput, error) {
 	input := &rewriteInput{buffer: s.buffer()}

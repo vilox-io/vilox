@@ -1,154 +1,157 @@
+// Package flowdecode decodes captured bodies against the protocol descriptor
+// selected by the active platform plugin.
 package flowdecode
 
 import (
 	"bytes"
-	"context"
+	"compress/gzip"
+	"compress/zlib"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
-	"sort"
-	"strconv"
+	"fmt"
+	"io"
 	"strings"
 
-	"dev.vilox/engine/internal/contracts"
-	"dev.vilox/engine/internal/digest"
-	"dev.vilox/engine/internal/evidence"
-	"dev.vilox/engine/internal/extensions"
-	"dev.vilox/engine/internal/store"
+	"dev.vilox/engine/internal/protodescriptor"
+	"github.com/klauspost/compress/zstd"
+	"google.golang.org/protobuf/encoding/protojson"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protoreflect"
+	"google.golang.org/protobuf/reflect/protoregistry"
+	"google.golang.org/protobuf/types/dynamicpb"
 )
 
-type Service struct {
-	Store    *store.Store
-	Evidence *evidence.Store
+const maxDecodedBody = 1 << 20
+
+func DecodeGRPC(descriptorBase64, method string, raw []byte, encoding string) ([]json.RawMessage, error) {
+	return decodeGRPC(descriptorBase64, method, raw, encoding, false)
 }
 
-// Decode materializes only host-owned Flow references. No caller can
-// supply a payload, command, entrypoint, descriptor or alternative flow object.
-func (s Service) Decode(ctx context.Context, workspace, flowID, pluginID, version, decoderID, actorID string, configuration []byte) (result contracts.NetworkFlowDecodeResult, release func(), err error) {
-	var flow contracts.Flow
-	flowRevision, err := s.Store.GetInWorkspace(ctx, "flow", flowID, workspace, &flow)
+// DecodeGRPCRequest decodes the client's framed messages against the method's
+// input type.
+func DecodeGRPCRequest(descriptorBase64, method string, raw []byte, encoding string) ([]json.RawMessage, error) {
+	return decodeGRPC(descriptorBase64, method, raw, encoding, true)
+}
+
+func decodeGRPC(descriptorBase64, method string, raw []byte, encoding string, request bool) ([]json.RawMessage, error) {
+	files, message, err := methodMessage(descriptorBase64, method, request)
 	if err != nil {
-		return result, nil, err
+		return nil, err
 	}
-	if flow.FlowID != flowID {
-		return result, nil, errors.New("NETWORK_DECODER_FLOW_ID_MISMATCH")
-	}
-	flowBytes, err := json.Marshal(flow)
-	if err != nil {
-		return result, nil, err
-	}
-	inputBytes := len(flowBytes) + len(`{"flow":,"payloads":{}}`)
-	if inputBytes > contracts.RPCRequestBytes {
-		return result, nil, errors.New("PLUGIN_DECODER_INPUT_TOO_LARGE")
-	}
-	payloads := map[string][]byte{}
-	sources := []contracts.EvidenceItem{}
-	refs := map[string]struct{ kind, hash, size string }{}
-	complete := flow.Lifecycle == "closed" && !flow.Incomplete && !flow.Truncated
-	for _, item := range []struct {
-		ref, kind, hash, size string
-		complete              bool
-	}{
-		{flow.RequestBodyRef, "request_body", flow.RequestHash, flow.RequestSize, complete || flow.RequestComplete},
-		{flow.ResponseBodyRef, "response_body", flow.ResponseHash, flow.ResponseSize, complete},
-		{flow.RequestDecodedBodyRef, "decoded_request_body", "", "", complete || flow.RequestComplete},
-		{flow.ResponseDecodedBodyRef, "decoded_response_body", "", "", complete},
-		{flow.ForwardedRequestBodyRef, "forwarded_request_body", flow.ForwardedRequestHash, flow.ForwardedRequestSize, complete},
-		{flow.DeliveredResponseBodyRef, "delivered_response_body", flow.DeliveredResponseHash, flow.DeliveredResponseSize, complete},
-	} {
-		// A committed upload can be decoded while its response is still open
-		// or interrupted. Request evidence retains its own integrity checks.
-		if item.complete && item.ref != "" {
-			if previous, exists := refs[item.ref]; exists && previous.kind != item.kind {
-				return result, nil, errors.New("NETWORK_DECODER_EVIDENCE_IDENTITY_MISMATCH")
-			}
-			refs[item.ref] = struct{ kind, hash, size string }{item.kind, item.hash, item.size}
+	messages := []json.RawMessage{}
+	for len(raw) > 0 {
+		if len(raw) < 5 {
+			return nil, errors.New("GRPC_FRAME_TRUNCATED")
 		}
-	}
-	keys := make([]string, 0, len(refs))
-	for ref := range refs {
-		keys = append(keys, ref)
-	}
-	sort.Strings(keys)
-	for _, ref := range keys {
-		expected := refs[ref]
-		body, item, release, err := s.Evidence.ReadOwned(ctx, ref, workspace)
+		compressed := raw[0] == 1
+		if raw[0] > 1 {
+			return nil, errors.New("GRPC_COMPRESSION_FLAG_INVALID")
+		}
+		length := int(binary.BigEndian.Uint32(raw[1:5]))
+		if length < 0 || length > len(raw)-5 {
+			return nil, errors.New("GRPC_FRAME_TRUNCATED")
+		}
+		payload := raw[5 : 5+length]
+		raw = raw[5+length:]
+		if payload, err = decompress(payload, compressed, encoding); err != nil {
+			return nil, err
+		}
+		data, err := messageJSON(files, message, payload)
 		if err != nil {
-			return result, nil, err
+			return nil, err
 		}
-		defer release()
-		if item.Truncated || item.Kind != expected.kind || item.FlowID != "" && item.FlowID != flow.FlowID || item.BindingID != "" && item.BindingID != flow.BindingID ||
-			expected.hash != "" && item.Hash != expected.hash || expected.size != "" && item.Size != expected.size {
-			return result, nil, errors.New("NETWORK_DECODER_EVIDENCE_IDENTITY_MISMATCH")
+		messages = append(messages, data)
+	}
+	return messages, nil
+}
+
+func methodMessage(descriptorBase64, method string, request bool) (*protoregistry.Files, protoreflect.FullName, error) {
+	files, err := descriptorFiles(descriptorBase64)
+	if err != nil {
+		return nil, "", err
+	}
+	trimmed := strings.TrimPrefix(method, "/")
+	service, name, found := strings.Cut(trimmed, "/")
+	if !found || service == "" || name == "" {
+		return nil, "", errors.New("GRPC_METHOD_PATH_INVALID")
+	}
+	descriptor, err := files.FindDescriptorByName(protoreflect.FullName(service))
+	if err != nil {
+		return nil, "", err
+	}
+	serviceDescriptor, ok := descriptor.(protoreflect.ServiceDescriptor)
+	if !ok {
+		return nil, "", errors.New("GRPC_SERVICE_DESCRIPTOR_REQUIRED")
+	}
+	methodDescriptor := serviceDescriptor.Methods().ByName(protoreflect.Name(name))
+	if methodDescriptor == nil {
+		return nil, "", fmt.Errorf("GRPC_METHOD_NOT_FOUND: %s", method)
+	}
+	if request {
+		return files, methodDescriptor.Input().FullName(), nil
+	}
+	return files, methodDescriptor.Output().FullName(), nil
+}
+
+func descriptorFiles(encoded string) (*protoregistry.Files, error) {
+	if encoded == "" {
+		return nil, errors.New("PROTOCOL_DESCRIPTOR_UNAVAILABLE")
+	}
+	raw, err := base64.StdEncoding.DecodeString(encoded)
+	if err != nil {
+		return nil, err
+	}
+	return protodescriptor.Parse(raw)
+}
+
+func messageJSON(files *protoregistry.Files, name protoreflect.FullName, raw []byte) (json.RawMessage, error) {
+	descriptor, err := files.FindDescriptorByName(name)
+	if err != nil {
+		return nil, err
+	}
+	message, ok := descriptor.(protoreflect.MessageDescriptor)
+	if !ok {
+		return nil, errors.New("PROTOCOL_MESSAGE_DESCRIPTOR_REQUIRED")
+	}
+	value := dynamicpb.NewMessage(message)
+	if err = proto.Unmarshal(raw, value); err != nil {
+		return nil, err
+	}
+	return protojson.MarshalOptions{UseProtoNames: true, Resolver: dynamicpb.NewTypes(files)}.Marshal(value)
+}
+
+func decompress(payload []byte, compressed bool, encoding string) ([]byte, error) {
+	if !compressed {
+		return payload, nil
+	}
+	var reader io.ReadCloser
+	var err error
+	switch strings.ToLower(encoding) {
+	case "gzip":
+		reader, err = gzip.NewReader(bytes.NewReader(payload))
+	case "deflate":
+		reader, err = zlib.NewReader(bytes.NewReader(payload))
+	case "zstd":
+		var decoder *zstd.Decoder
+		decoder, err = zstd.NewReader(bytes.NewReader(payload), zstd.WithDecoderConcurrency(1), zstd.WithDecoderMaxMemory(maxDecodedBody))
+		if err == nil {
+			reader = decoder.IOReadCloser()
 		}
-		keyJSON, _ := json.Marshal(ref)
-		inputBytes += len(keyJSON) + base64.StdEncoding.EncodedLen(len(body)) + len(`:""`)
-		if len(payloads) != 0 {
-			inputBytes++ // JSON member separator.
-		}
-		if inputBytes > contracts.RPCRequestBytes {
-			return result, nil, errors.New("PLUGIN_DECODER_INPUT_TOO_LARGE")
-		}
-		payloads[ref], sources = body, append(sources, item)
+	default:
+		return nil, errors.New("GRPC_COMPRESSION_UNSUPPORTED")
 	}
-	input, err := json.Marshal(map[string]any{"flow": flow, "payloads": payloads})
 	if err != nil {
-		return result, nil, err
+		return nil, err
 	}
-	plugin, output, err := (extensions.Manager{Root: s.Store.Root, Kind: "cli"}).Decode(ctx, pluginID, version, decoderID, input, configuration)
+	defer reader.Close()
+	body, err := io.ReadAll(io.LimitReader(reader, maxDecodedBody+1))
 	if err != nil {
-		return result, nil, err
+		return nil, err
 	}
-	if err := contracts.Validate("FlowDecodeOutput", output); err != nil {
-		return result, nil, errors.New("PLUGIN_DECODER_OUTPUT_INVALID")
+	if len(body) > maxDecodedBody {
+		return nil, errors.New("GRPC_DECODED_BODY_TOO_LARGE")
 	}
-	encoded, err := json.Marshal(output)
-	if err != nil {
-		return result, nil, err
-	}
-	var decoded contracts.FlowDecodeOutput
-	reader := json.NewDecoder(bytes.NewReader(encoded))
-	reader.UseNumber()
-	if err := reader.Decode(&decoded); err != nil || decoded.FlowID != flow.FlowID {
-		return result, nil, errors.New("PLUGIN_DECODER_FLOW_ID_MISMATCH")
-	}
-	for _, section := range decoded.Sections {
-		for _, ref := range section.EvidenceIDs {
-			if _, belongs := refs[ref]; !belongs {
-				return result, nil, errors.New("PLUGIN_DECODER_FOREIGN_EVIDENCE")
-			}
-		}
-	}
-	// Arbitrary decoder JSON may contain numbers outside a client's numeric
-	// range. Carry the original JSON text across RPC; the sealed artifact below
-	// retains the same typed output and source evidence.
-	result = contracts.NetworkFlowDecodeResult{PluginID: plugin.ID, PluginVersion: plugin.Version, DecoderID: decoderID, OutputJSON: string(encoded)}
-	// Account for the actual result plus the same outer RPC shape before writing
-	// a persistent artifact. Evidence IDs have this fixed host-generated length.
-	result.EvidenceID = "ev_" + strings.Repeat("0", 32)
-	response, err := json.Marshal(contracts.APIResponse{Result: result, AsOf: strconv.FormatInt(1<<63-1, 10)})
-	if err != nil || len(response) > contracts.RPCResponseBytes {
-		return result, nil, errors.New("PLUGIN_DECODER_OUTPUT_TOO_LARGE")
-	}
-	manifestBytes, err := json.Marshal(plugin.Manifest)
-	if err != nil {
-		return result, nil, err
-	}
-	artifact, err := json.Marshal(map[string]any{
-		"pluginId": plugin.ID, "pluginVersion": plugin.Version, "pluginManifestHash": digest.Hash(manifestBytes), "decoderId": decoderID,
-		"workspaceId": workspace, "actorId": actorID, "flow": flow, "flowRevision": strconv.FormatInt(flowRevision, 10), "sourceEvidence": sources, "output": decoded,
-		"contextHash": digest.Hash(configuration), "context": json.RawMessage(configuration),
-	})
-	if err != nil || len(artifact) > contracts.RPCResponseBytes {
-		return result, nil, errors.New("PLUGIN_DECODER_OUTPUT_TOO_LARGE")
-	}
-	items, release, err := s.Evidence.PutStagePinned(ctx, workspace, []evidence.StageWrite{{Kind: "network_decode", Body: artifact}}, func(items []contracts.EvidenceItem) ([]store.Doc, []store.EventData, error) {
-		item := items[0]
-		return []store.Doc{{Kind: "network_decode", ID: item.EvidenceID, Workspace: workspace, Value: map[string]any{"evidenceId": item.EvidenceID, "flowId": flow.FlowID, "pluginId": plugin.ID, "pluginVersion": plugin.Version, "decoderId": decoderID, "sourceEvidenceIds": keys}}}, nil, nil
-	})
-	if err != nil {
-		return result, nil, err
-	}
-	result.EvidenceID = items[0].EvidenceID
-	return result, release, nil
+	return body, nil
 }

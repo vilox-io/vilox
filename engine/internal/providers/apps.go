@@ -32,29 +32,38 @@ type PreparedAppLifecycle interface {
 
 // AppInspector reads the selected installed App's authoritative platform
 // metadata. Component declarations are not a launch or execution permission.
+type AppInspection struct {
+	DeviceID      string
+	Platform      string
+	App           contracts.InstalledApp
+	LaunchTargets []contracts.AppLaunchTarget
+	Source        string
+	ObservedAt    string
+}
+
 type AppInspector interface {
-	InspectApp(context.Context, contracts.Device, string) (contracts.AppInspection, error)
+	InspectApp(context.Context, contracts.Device, string) (AppInspection, error)
 }
 
 // InspectionFromInventory retains platform inventory identity/completeness and
 // requires an exact selected App. It does not invent missing platform fields.
-func InspectionFromInventory(d contracts.Device, appID string, inventory contracts.AppInventory) (contracts.AppInspection, error) {
+func InspectionFromInventory(d contracts.Device, appID string, inventory contracts.AppInventory) (AppInspection, error) {
 	if inventory.DeviceID != d.DeviceID || !inventory.Complete {
-		return contracts.AppInspection{}, errors.New("App inventory does not identify the requested device")
+		return AppInspection{}, errors.New("App inventory does not identify the requested device")
 	}
 	var found *contracts.InstalledApp
 	for index := range inventory.Apps {
 		if inventory.Apps[index].AppID == appID {
 			if found != nil {
-				return contracts.AppInspection{}, errors.New("APP_INSPECTION_APP_AMBIGUOUS")
+				return AppInspection{}, errors.New("APP_INSPECTION_APP_AMBIGUOUS")
 			}
 			found = &inventory.Apps[index]
 		}
 	}
 	if found == nil {
-		return contracts.AppInspection{}, errors.New("APP_NOT_INSTALLED")
+		return AppInspection{}, errors.New("APP_NOT_INSTALLED")
 	}
-	return contracts.AppInspection{DeviceID: d.DeviceID, Platform: d.Platform, App: *found, Source: inventory.Source, ObservedAt: inventory.ObservedAt}, nil
+	return AppInspection{DeviceID: d.DeviceID, Platform: d.Platform, App: *found, Source: inventory.Source, ObservedAt: inventory.ObservedAt}, nil
 }
 
 // AppCommands is the admitted execution source's durable command boundary.
@@ -63,12 +72,6 @@ func InspectionFromInventory(d contracts.Device, appID string, inventory contrac
 type AppCommands interface {
 	Run(context.Context, Command) ([]byte, error)
 	RunFile(context.Context, Command, string) ([]byte, error)
-	Transaction(string, map[string]string) error
-}
-
-type AppTransactionManager interface {
-	InspectAppTransaction(context.Context, contracts.Device, AppRequest, map[string]string) (string, error)
-	RetireAppTransaction(context.Context, contracts.Device, AppRequest, map[string]string, AppCommands) (string, error)
 }
 
 // AppFailureInterpreter recognizes a complete platform refusal from the
@@ -142,38 +145,8 @@ type AppInstallationCheckpoint struct {
 	MaterialClosed  bool   `json:"materialClosed"`
 }
 
-// Terminal evidence ends the platform producer. Local artifact cleanup is a
-// separate fact; a retired-before-effect source need not invent an old done.
-func (c AppInstallationCheckpoint) HasTerminalEvidence() bool {
-	if !c.ProducerClosed || c.Proof == "" {
-		return false
-	}
-	if c.Outcome == "retired_before_effect" && len(c.Evidence["claim/retired"]) > 0 && len(c.Evidence["producer.closed"]) > 0 {
-		return true
-	}
-	if c.Outcome == "retired_before_effect" && len(c.Evidence["job"]) > 0 && len(c.Evidence["prepared"]) > 0 &&
-		len(c.Evidence["claim/owner"]) > 0 && len(c.Evidence["claim/decision"]) > 0 && len(c.Evidence["producer.closed"]) > 0 {
-		return true
-	}
-	if len(c.Evidence["job"]) == 0 || len(c.Evidence["ready"]) == 0 {
-		return false
-	}
-	switch c.Outcome {
-	case "settled_ok", "settled_error":
-		return len(c.TerminalReceipt) > 0
-	case "retired_before_effect":
-		return len(c.Evidence["done"]) > 0 || len(c.Evidence["producer.closed"]) > 0
-	default:
-		return false
-	}
-}
-
 type AppInstallationOwner struct{ SourceID, OperationID, WorkspaceID, RequestHash, Deadline string }
 type AppInstallationRecorder interface {
 	InstallationOwner() AppInstallationOwner
 	CheckpointInstallation(AppInstallationCheckpoint) error
-}
-type AppInstallationRecovery interface {
-	InspectAppInstallation(context.Context, contracts.Device, AppRequest, AppInstallationCheckpoint) (AppInstallationCheckpoint, error)
-	RetireAppInstallation(context.Context, contracts.Device, AppRequest, AppInstallationCheckpoint, AppCommands) (AppInstallationCheckpoint, error)
 }

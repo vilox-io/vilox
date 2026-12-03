@@ -43,16 +43,6 @@ func (e *NativeReadFailure) Unwrap() error {
 	return e.cause
 }
 
-// NativeReadFailureCode is the preparation receipt's sole trusted read-error
-// extractor. An arbitrary error with the same text is not a typed native proof.
-func NativeReadFailureCode(err error) string {
-	var failure *NativeReadFailure
-	if errors.As(err, &failure) && failure != nil && validObservationFailureCode(string(failure.code)) {
-		return string(failure.code)
-	}
-	return ""
-}
-
 func validObservationFailureCode(code string) bool {
 	return contracts.Validate("NativeReadError", map[string]any{"method": "observe", "code": code}) == nil
 }

@@ -14,7 +14,6 @@ import (
 
 type Provider struct {
 	*providers.PlatformProvider
-	ime imeSessions
 }
 
 func New(tool string, r *providers.AgentRegistry) *Provider {
@@ -218,9 +217,6 @@ func (p *Provider) ClosePreparationResource(ctx context.Context, r contracts.Pre
 		proof, err = p.closeOwnedNativeProcess(ctx, r, r.BaseDevice)
 	} else {
 		proof, err = p.PlatformProvider.ClosePreparationResource(ctx, r, resource)
-	}
-	if err == nil && (resource.Kind == "android_native_process" || resource.Kind == "native_launcher") {
-		err = p.endSessionIME(ctx, preparationDevice(r))
 	}
 	return proof, err
 }

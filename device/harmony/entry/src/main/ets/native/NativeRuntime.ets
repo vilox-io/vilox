@@ -1,5 +1,3 @@
-import { CertificateSetup, CertificateSetupError } from '../certificate/CertificateSetup';
-import { NativeHarmonyCertificateMaterialRequest, NativeHarmonyCertificateReadRequest, NativeHarmonyCertificateResult } from '../protocol/Generated';
 import util from '@ohos.util';
 import { abilityDelegatorRegistry } from '@kit.TestKit';
 import { NativeCommand, NativeExecutionReply, NativeExecutionStatus, NativeSessionStopResult, NativeHello, NativeCandidate, NativeAppContext,
@@ -30,48 +28,16 @@ export class NativeRuntime {
   private driver: UiTestBackend;
   private opening: boolean = false;
   private disposing: boolean = false;
-  private certificates: CertificateSetup;
   private output: (message: string) => void;
   // Receipts live for this entire session. Opening a new session discards the
   // ledger atomically with replacing the executor; no count-based eviction can
   // make an accepted action eligible for a second injection.
   private actions: Map<string, ActRecord> = new Map();
-  constructor(config: Bootstrap, driver: UiTestBackend, files: string,
-    output: (message: string) => void) {
+  constructor(config: Bootstrap, driver: UiTestBackend, output: (message: string) => void) {
     this.config = config; this.driver = driver;
-    this.certificates = new CertificateSetup(files);
     this.output = output;
     this.session = new ExecutionSession(util.generateRandomUUID(true));
     this.executor = new NativeExecutor(this.session, config.allowedApps, driver, output);
-  }
-  async certificate(method: string, input: NativeHarmonyCertificateMaterialRequest | NativeHarmonyCertificateReadRequest): Promise<NativeHarmonyCertificateResult> {
-    if (this.disposing || input.deviceId !== this.config.deviceId || input.preparationId !== this.config.preparationId) {
-      throw new ExecutionAdmissionFailure('HARMONY_CERTIFICATE_CONTROLLER_CHANGED');
-    }
-    const task = this.session.beginRead(input.sessionId);
-    try {
-      this.session.check(task);
-      let operationId: string;
-      if (method === 'material') {
-        const request = input as NativeHarmonyCertificateMaterialRequest;
-        await this.certificates.receive(request.caMaterial, { deviceId: this.config.deviceId,
-          preparationId: this.config.preparationId, caSha256: this.config.harmonyCaSha256 }, (): void => this.session.check(task));
-        operationId = request.caMaterial.operationId;
-      } else {
-        operationId = (input as NativeHarmonyCertificateReadRequest).operationId;
-      }
-      const exact = this.certificates.operation(operationId);
-      if (exact.record.request.deviceId !== this.config.deviceId || exact.record.request.preparationId !== this.config.preparationId) {
-        throw new ExecutionAdmissionFailure('HARMONY_CERTIFICATE_OPERATION_OWNER_CHANGED');
-      }
-      if (method === 'query') { await this.certificates.query(exact.record.request); }
-      this.session.check(task);
-      return { protocolVersion: '2.0.0', deviceId: this.config.deviceId, preparationId: this.config.preparationId,
-        sessionId: input.sessionId, caMaterial: this.certificates.operation(operationId) };
-    } catch (error) {
-      if (error instanceof ExecutionAdmissionFailure) { throw error; }
-      throw new ExecutionAdmissionFailure(error instanceof CertificateSetupError ? (error as CertificateSetupError).reason : 'HARMONY_CERTIFICATE_OPERATION_UNCONFIRMED');
-    } finally { this.session.finish(task); }
   }
   private async qualifySDK(): Promise<void> {
     // AbilityDelegator's shell executor belongs to the original aa-test
@@ -107,9 +73,6 @@ export class NativeRuntime {
   status(id: string): NativeExecutionStatus { this.session.requireSession(id); return this.session.status(); }
   stop(id: string): NativeSessionStopResult { return this.session.stop(id); }
   prepareDispose(request: NativePreparationDisposeRequest): NativePreparationDisposeResult {
-    if (request.deviceId !== this.config.deviceId || request.preparationId !== this.config.preparationId) {
-      throw new ExecutionAdmissionFailure('NATIVE_PREPARATION_OWNER_CHANGED');
-    }
     this.session.requireSession(request.sessionId);
     if (this.disposing || this.opening) { throw new ExecutionAdmissionFailure('NATIVE_PREPARATION_DISPOSING'); }
     const status = this.session.status();

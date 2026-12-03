@@ -1,161 +1,74 @@
 # Generated Vilox operation catalog
 
-Source: `contracts/schema.json`. MCP names identify canonical tools; the declared project policy and delegated scope determine exposure. Empty entries are internal, require interactive approval, or are served by a local lifecycle command.
+Source: `contracts/schema.json`. MCP names identify canonical tools. Empty entries are internal or served by a local lifecycle command.
 
 | Engine method | CLI | MCP | MCP policy | Workspace | Scope |
 |---|---|---|---|---|---|
-| `ai.lock.review` | `vilox ai lock review` | — | — | required | `run` |
+| `app.install` | `vilox app install` | `vilox_app` | device | required | `device.manage` |
+| `app.launch` | `vilox app launch` | `vilox_app` | device | required | `device.manage` |
+| `app.list` | `vilox app list` | `vilox_app` | device | required | `device.manage` |
+| `app.stop` | `vilox app stop` | `vilox_app` | device | required | `device.manage` |
+| `app.uninstall` | `vilox app uninstall` | `vilox_app` | device | required | `device.manage` |
 | `attempt.op` | — | — | — | required | `attempt` |
-| `baseline.accept` | — | — | — | required | `policy.admin` |
-| `baseline.export` | — | — | — | required | `view` |
-| `baseline.import` | — | — | — | required | `policy.admin` |
-| `case.collect` | `vilox test collect` | `vilox_test_run` | run | required | `run` |
-| `case.exportTS` | `vilox test export` | `vilox_test_run` | view | required | `view` |
-| `case.freeze` | `vilox test freeze` | `vilox_test_run` | freeze | required | `run` |
-| `case.get` | `vilox case get` | `vilox_test_run` | view | required | `view` |
-| `case.list` | `vilox case list` | `vilox_test_run` | view | required | `view` |
-| `case.planDraft` | `vilox case plan` | `vilox_test_run` | run | required | `run` |
-| `case.prepareDraft` | `vilox test prepare-draft` | `vilox_test_run` | run | required | `run` |
-| `case.qualify` | `vilox case qualify` | `vilox_test_run` | run | required | `run` |
-| `case.save` | `vilox case save` | `vilox_test_run` | run | required | `run` |
-| `case.tryDraft` | `vilox case try` | `vilox_test_run` | run | required | `run` |
-| `coverage.get` | `vilox coverage get` | `vilox_test_run` | view | required | `view` |
-| `coverage.import` | `vilox coverage import` | `vilox_test_run` | run | required | `run` |
-| `coverage.list` | `vilox coverage list` | `vilox_test_run` | view | required | `view` |
-| `coverage.preview` | `vilox coverage preview` | `vilox_test_run` | view | required | `view` |
-| `debug.resume` | `vilox test debug-resume` | `vilox_test_run` | run | required | `run` |
-| `debug.status` | `vilox test debug-status` | `vilox_test_run` | view | required | `view` |
-| `device.alias` | `vilox devices alias` | — | — | required | `policy.admin` |
-| `device.app.inspect` | `vilox app inspect` | `vilox_app` | view | optional | `view` |
-| `device.app.install` | `vilox app install` | `vilox_app` | device | optional | `device.manage` |
-| `device.app.launch` | `vilox app launch` | `vilox_app` | device | optional | `device.manage` |
-| `device.app.list` | `vilox app list` | `vilox_app` | view | optional | `view` |
-| `device.app.open-url` | `vilox app open-url` | `vilox_app` | device | optional | `device.manage` |
-| `device.app.sdk.call` | `vilox app sdk call` | `vilox_app` | device | required | `control.manual` |
-| `device.app.sdk.close` | `vilox app sdk close` | `vilox_app` | device | required | `control.manual` |
-| `device.app.sdk.connect` | `vilox app sdk connect` | `vilox_app` | device | required | `control.manual` |
-| `device.app.terminate` | `vilox app terminate` | `vilox_app` | device | optional | `device.manage` |
-| `device.app.uninstall` | `vilox app uninstall` | `vilox_app` | device | optional | `device.manage` |
-| `device.candidates` | `vilox devices candidates` | `vilox_devices` | view | optional | `view` |
-| `device.connection.switchWireless` | `vilox devices connection switch-wireless` | — | — | required | `control.manual` |
-| `device.diagnostics` | `vilox devices diagnostics` | `vilox_devices` | view | optional | `view` |
-| `device.list` | `vilox devices` | `vilox_devices` | view | optional | `view` |
-| `device.logs.open` | — | — | — | required | `control.manual` |
-| `device.operation.get` | `vilox app status` | `vilox_app` | view | optional | `view` |
-| `device.prepare` | `vilox agent install` | `vilox_devices` | device | required | `control.manual` |
-| `device.readiness` | `vilox devices readiness` | `vilox_devices` | view | optional | `view` |
-| `device.wireless.connect` | `vilox devices wireless connect` | `vilox_devices` | device | required | `control.manual` |
-| `device.wireless.discover` | `vilox devices wireless discover` | `vilox_devices` | view | optional | `view` |
-| `device.wireless.pair` | `vilox devices wireless pair` | `vilox_devices` | device | required | `control.manual` |
-| `engine.status` | — | — | — | optional | `view` |
-| `engine.stop` | — | — | — | optional | `engine.manage` |
-| `evidence.read` | `vilox trace evidence` | `vilox_trace` | view | required | `view` |
-| `explore.prepare` | `vilox explore prepare` | `vilox_explore` | run | required | `run` |
-| `explore.start` | `vilox explore start` | `vilox_explore` | run | required | `run` |
-| `goal.decide` | `vilox explore decide` | `vilox_explore` | run | required | `run` |
-| `goal.get` | `vilox explore status` | `vilox_explore` | view | required | `view` |
-| `input.get` | `vilox input get` | `vilox_act` | view | required | `view` |
-| `manual.action` | `vilox screen act` | `vilox_act` | device | required | `control.manual` |
-| `manual.close` | `vilox screen close` | `vilox_screen` | device | required | `control.manual` |
-| `manual.collect` | `vilox screen collect` | `vilox_assert` | device | required | `control.manual` |
-| `manual.input` | — | — | — | required | `control.manual` |
-| `manual.observe` | `vilox screen observe` | `vilox_screen` | device | required | `control.manual` |
-| `manual.open` | `vilox screen open` | `vilox_screen` | device | required | `control.manual` |
-| `manual.renew` | `vilox screen renew` | `vilox_screen` | device | required | `control.manual` |
-| `manual.scroll` | `vilox screen scroll` | `vilox_act` | device | required | `control.manual` |
-| `manual.stop` | `vilox screen stop` | `vilox_screen` | device | required | `control.manual` |
-| `manual.wait` | `vilox screen wait` | `vilox_assert` | device | required | `control.manual` |
-| `media.close` | — | — | — | required | `control.manual` |
-| `media.open` | — | — | — | required | `control.manual` |
-| `mock.fromFlow` | — | `vilox_net_mock` | network | required | `network.manual` |
-| `mock.fromFlowField` | — | `vilox_net_mock` | network | required | `network.manual` |
-| `mock.fromRecording` | — | `vilox_net_mock` | network | required | `network.manual` |
-| `mock.library.get` | — | `vilox_net_mock` | view | required | `view` |
-| `mock.migrate` | — | `vilox_net_mock` | network | required | `network.manual` |
-| `mock.rule.delete` | — | `vilox_net_mock` | network | required | `network.manual` |
-| `mock.rule.save` | — | `vilox_net_mock` | network | required | `network.manual` |
-| `mock.scene.activate` | — | `vilox_net_mock` | network | required | `network.manual` |
-| `mock.scene.delete` | — | `vilox_net_mock` | network | required | `network.manual` |
-| `mock.scene.save` | — | `vilox_net_mock` | network | required | `network.manual` |
-| `mock.select` | — | `vilox_net_mock` | network | required | `network.manual` |
-| `model.configure` | `vilox config model-set` | — | — | required | `policy.admin` |
-| `model.get` | `vilox config model` | `vilox_config` | view | required | `view` |
-| `model.review` | `vilox config model-review` | `vilox_config` | run | required | `run` |
-| `network.apply` | `vilox net mock apply` | `vilox_net_mock` | network | required | `network.manual` |
-| `network.ca` | `vilox net capture ca` | `vilox_net_capture` | network | required | `network.manual` |
-| `network.close` | `vilox net capture close` | `vilox_net_capture` | network | required | `network.manual` |
-| `network.decodeFlow` | `vilox net capture decode` | `vilox_net_capture` | network | required | `network.manual` |
-| `network.decodeProto` | — | — | — | required | `view` |
-| `network.decodeStream.close` | `vilox net capture stream close` | `vilox_net_capture` | network | required | `network.manual` |
-| `network.decodeStream.open` | `vilox net capture stream open` | `vilox_net_capture` | network | required | `network.manual` |
-| `network.decodeStream.read` | `vilox net capture stream read` | `vilox_net_capture` | view | required | `view` |
-| `network.decoder.context.create` | `vilox net capture context create` | `vilox_net_capture` | network | required | `network.manual` |
-| `network.decoder.context.delete` | `vilox net capture context delete` | `vilox_net_capture` | network | required | `network.manual` |
-| `network.decoder.context.list` | `vilox net capture context list` | `vilox_net_capture` | view | required | `view` |
-| `network.decoders` | `vilox net capture decoders` | `vilox_net_capture` | view | required | `view` |
-| `network.environment.clear` | — | `vilox_net_capture` | network | required | `network.manual` |
-| `network.environment.get` | — | `vilox_net_capture` | view | required | `view` |
-| `network.environment.set` | — | `vilox_net_capture` | network | required | `network.manual` |
-| `network.flowRead` | `vilox net capture read` | `vilox_net_capture` | view | required | `view` |
-| `network.flows` | `vilox net capture flows` | `vilox_net_capture` | view | required | `view` |
-| `network.labCertificate` | — | — | — | optional | `engine.manage` |
-| `network.mockState.get` | `vilox net mock status` | `vilox_net_mock` | view | required | `view` |
-| `network.mockState.reset` | `vilox net mock reset` | `vilox_net_mock` | network | required | `network.manual` |
-| `network.open` | `vilox net capture start` | `vilox_net_capture` | network | required | `network.manual` |
-| `network.recording.export` | `vilox net recording export` | `vilox_net_capture` | view | required | `view` |
-| `network.review` | `vilox net capture review` | `vilox_net_capture` | network | required | `network.manual` |
-| `network.route` | `vilox net capture route` | `vilox_net_capture` | view | required | `view` |
-| `network.rules.save` | `vilox net mock save` | `vilox_net_mock` | network | required | `network.manual` |
-| `network.snapshot` | `vilox net capture snapshot` | `vilox_net_capture` | network | required | `network.manual` |
-| `network.snapshotFlows` | `vilox net capture snapshot-flows` | `vilox_net_capture` | view | required | `view` |
-| `network.snapshotInfo` | `vilox net capture snapshot-info` | `vilox_net_capture` | view | required | `view` |
-| `network.snapshots` | `vilox net capture snapshots` | `vilox_net_capture` | view | required | `view` |
-| `network.status` | `vilox net capture status` | `vilox_net_capture` | view | required | `view` |
-| `network.streamChunks` | `vilox net capture stream-chunks` | `vilox_net_capture` | view | required | `view` |
-| `plugin.copyAsset` | — | — | — | required | `run` |
-| `plugin.createCase` | — | — | — | required | `run` |
-| `plugin.deviceBridges` | `vilox plugin bridges` | `vilox_config` | view | required | `view` |
-| `plugin.enable` | `vilox plugin enable` | — | — | optional | `policy.admin` |
-| `plugin.install` | `vilox plugin install` | — | — | optional | `policy.admin` |
-| `plugin.list` | `vilox plugin list` | `vilox_config` | view | optional | `view` |
-| `plugin.readAsset` | — | — | — | optional | `view` |
-| `plugin.remove` | `vilox plugin remove` | — | — | optional | `policy.admin` |
-| `policy.get` | `vilox config policy` | `vilox_config` | view | required | `view` |
-| `policy.update` | `vilox config policy-set` | — | — | required | `policy.admin` |
-| `protocol.source.update` | — | — | — | optional | `network.manual` |
-| `protocol.sources.list` | — | — | — | optional | `view` |
-| `recording.input` | `vilox recording input` | `vilox_recording` | device | required | `control.manual` |
-| `recording.start` | `vilox recording start` | `vilox_recording` | device | required | `control.manual` |
-| `recording.status` | `vilox recording status` | `vilox_recording` | device | required | `control.manual` |
-| `recording.stop` | `vilox recording stop` | `vilox_recording` | device | required | `control.manual` |
-| `report.brief` | `vilox trace brief` | `vilox_trace` | view | required | `view` |
-| `report.close` | `vilox trace report-close` | `vilox_trace` | view | required | `view` |
-| `report.export` | `vilox trace export` | `vilox_trace` | view | required | `view` |
-| `report.exportClose` | `vilox trace export-close` | `vilox_trace` | view | required | `view` |
-| `report.exportRead` | `vilox trace export-read` | `vilox_trace` | view | required | `view` |
-| `report.get` | `vilox trace show` | `vilox_trace` | view | required | `view` |
-| `report.open` | `vilox trace report-open` | `vilox_trace` | view | required | `view` |
-| `report.renew` | `vilox trace report-renew` | `vilox_trace` | view | required | `view` |
-| `repro.export` | `vilox repro export` | `vilox_repro` | view | required | `view` |
-| `repro.import` | `vilox repro open` | `vilox_repro` | run | required | `run` |
-| `run.assign` | `vilox test assign` | `vilox_test_run` | run | required | `run` |
-| `run.cancel` | `vilox test cancel` | `vilox_test_run` | run | required | `run` |
-| `run.cancelDevice` | `vilox test cancel-device` | `vilox_test_run` | run | required | `run` |
-| `run.details` | `vilox test details` | `vilox_test_run` | view | required | `view` |
-| `run.list` | `vilox test list` | `vilox_test_run` | view | required | `view` |
-| `run.start` | `vilox test start` | `vilox_test_run` | run | required | `run` |
-| `run.status` | `vilox test status` | `vilox_test_run` | view | required | `view` |
-| `run.trace` | `vilox trace run` | `vilox_trace` | view | required | `view` |
-| `run.triage` | `vilox trace triage` | `vilox_trace` | run | required | `run` |
-| `studio.page` | `vilox history list` | — | — | required | `view` |
-| `studio.snapshot` | — | — | — | optional | `view` |
-| `studio.status` | — | — | — | optional | `view` |
-| `verification.report` | `vilox verify report` | `vilox_test_run` | view | required | `view` |
-| `verification.status` | `vilox verify status` | `vilox_test_run` | view | required | `view` |
-| `verification.submit` | `vilox verify submit` | `vilox_test_run` | run | required | `run` |
-| `workspace.create` | `vilox workspace create` | — | — | optional | `policy.admin` |
-| `workspace.fileRead` | — | — | — | required | `view` |
-| `workspace.files` | — | — | — | required | `view` |
+| `capture.ca` | `vilox capture ca` | `vilox_capture` | network | required | `network.manual` |
+| `capture.flow` | `vilox capture flow` | `vilox_capture` | network | required | `network.manual` |
+| `capture.flows` | `vilox capture flows` | `vilox_capture` | network | required | `network.manual` |
+| `capture.start` | `vilox capture start` | `vilox_capture` | network | required | `network.manual` |
+| `capture.stop` | `vilox capture stop` | `vilox_capture` | network | required | `network.manual` |
+| `case.baseline` | `vilox case baseline` | `vilox_case` | run | required | `run` |
+| `case.check` | `vilox case check` | `vilox_case` | view | required | `view` |
+| `case.delete` | `vilox case delete` | `vilox_case` | run | required | `run` |
+| `case.history` | `vilox case history` | `vilox_case` | view | required | `view` |
+| `case.list` | `vilox case list` | `vilox_case` | view | required | `view` |
+| `case.qualify` | `vilox case qualify` | `vilox_case` | run | required | `run` |
+| `case.read` | `vilox case read` | `vilox_case` | view | required | `view` |
+| `case.record.start` | `vilox case record.start` | `vilox_case` | device | required | `control.manual` |
+| `case.record.stop` | `vilox case record.stop` | `vilox_case` | run | required | `run` |
+| `case.save` | `vilox case save` | `vilox_case` | run | required | `run` |
+| `context.publish` | `vilox context publish` | `vilox_context` | view | required | `view` |
+| `context.read` | `vilox context read` | `vilox_context` | view | required | `view` |
+| `context.search` | `vilox context search` | `vilox_context` | view | required | `view` |
+| `context.sources` | `vilox context sources` | `vilox_context` | view | required | `view` |
+| `device.act` | `vilox device act` | `vilox_device` | device | required | `control.manual` |
+| `device.connect` | `vilox device connect` | `vilox_device` | device | optional | `device.manage` |
+| `device.list` | `vilox device list` | `vilox_device` | device | optional | `device.manage` |
+| `device.logs` | `vilox device logs` | `vilox_device` | device | required | `control.manual` |
+| `device.observe` | `vilox device observe` | `vilox_device` | device | required | `control.manual` |
+| `device.prepare` | `vilox device prepare` | `vilox_device` | device | required | `device.manage` |
+| `device.rename` | `vilox device rename` | `vilox_device` | device | optional | `device.manage` |
+| `device.screen` | `vilox device screen` | `vilox_device` | device | required | `control.manual` |
+| `engine.events` | `vilox engine events` | `vilox_engine` | view | optional | `view` |
+| `engine.status` | `vilox engine status` | `vilox_engine` | view | optional | `view` |
+| `engine.stop` | `vilox engine stop` | `vilox_engine` | view | optional | `view` |
+| `env.get` | `vilox env get` | `vilox_env` | view | required | `view` |
+| `env.hosts` | `vilox env hosts` | `vilox_env` | network | required | `network.manual` |
+| `env.set` | `vilox env set` | `vilox_env` | network | required | `network.manual` |
+| `mock.delete` | `vilox mock delete` | `vilox_mock` | network | required | `network.manual` |
+| `mock.fromFlow` | `vilox mock fromFlow` | `vilox_mock` | network | required | `network.manual` |
+| `mock.list` | `vilox mock list` | `vilox_mock` | network | required | `network.manual` |
+| `mock.save` | `vilox mock save` | `vilox_mock` | network | required | `network.manual` |
+| `mock.scene` | `vilox mock scene` | `vilox_mock` | network | required | `network.manual` |
+| `mock.select` | `vilox mock select` | `vilox_mock` | network | required | `network.manual` |
+| `model.get` | `vilox model get` | `vilox_model` | view | required | `view` |
+| `model.set` | `vilox model set` | `vilox_model` | view | required | `view` |
+| `plugin.call` | `vilox plugin call` | `vilox_plugin` | view | optional | `view` |
+| `plugin.enable` | `vilox plugin enable` | `vilox_plugin` | view | optional | `view` |
+| `plugin.install` | `vilox plugin install` | `vilox_plugin` | view | optional | `view` |
+| `plugin.list` | `vilox plugin list` | `vilox_plugin` | view | optional | `view` |
+| `plugin.remove` | `vilox plugin remove` | `vilox_plugin` | view | optional | `view` |
+| `run.cancel` | `vilox run cancel` | `vilox_run` | run | required | `run` |
+| `run.export` | `vilox run export` | `vilox_run` | view | required | `view` |
+| `run.get` | `vilox run get` | `vilox_run` | view | required | `view` |
+| `run.import` | `vilox run import` | `vilox_run` | run | required | `run` |
+| `run.list` | `vilox run list` | `vilox_run` | view | required | `view` |
+| `run.rerun` | `vilox run rerun` | `vilox_run` | run | required | `run` |
+| `run.start` | `vilox run start` | `vilox_run` | run | required | `run` |
+| `run.step` | `vilox run step` | `vilox_run` | run | required | `run` |
+| `run.triage` | `vilox run triage` | `vilox_run` | view | required | `view` |
+| `task.get` | `vilox task get` | `vilox_task` | view | required | `view` |
+| `task.list` | `vilox task list` | `vilox_task` | view | required | `view` |
+| `task.plan` | `vilox task plan` | `vilox_task` | run | required | `run` |
+| `task.start` | `vilox task start` | `vilox_task` | run | required | `run` |
+| `workspace.create` | `vilox workspace create` | `vilox_workspace` | view | optional | `view` |
 | `workspace.list` | `vilox workspace list` | `vilox_workspace` | view | optional | `view` |
-| `workspace.retire` | `vilox workspace retire` | — | — | required | `policy.admin` |
-| `workspace.update` | `vilox workspace update` | — | — | required | `policy.admin` |
+| `workspace.update` | `vilox workspace update` | `vilox_workspace` | view | optional | `view` |

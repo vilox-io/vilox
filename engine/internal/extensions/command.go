@@ -21,11 +21,33 @@ import (
 // RunCommand executes one command declared by a CLI plugin and returns its JSON
 // object result. The registry version and package lease cover the process.
 func (m Manager) RunCommand(ctx context.Context, id, version, command string, input []byte) (Installed, map[string]any, error) {
+	p, stdout, err := m.RunDeclared(ctx, id, version, command, nil, input)
+	if err != nil {
+		return p, nil, err
+	}
+	var output map[string]any
+	decoder := json.NewDecoder(bytes.NewReader(stdout))
+	decoder.UseNumber()
+	if err := decoder.Decode(&output); err != nil || output == nil || decoder.Decode(new(any)) != io.EOF {
+		return p, nil, errors.New("PLUGIN_COMMAND_OUTPUT_INVALID")
+	}
+	return p, output, nil
+}
+
+// RunDeclared executes one declared command with optional argv arguments and
+// returns raw stdout. Callers construct arguments from validated values; stdin
+// remains the JSON contract shared with RunCommand.
+func (m Manager) RunDeclared(ctx context.Context, id, version, command string, args []string, input []byte) (Installed, []byte, error) {
 	if len(input) > contracts.RPCRequestBytes {
 		return Installed{}, nil, errors.New("PLUGIN_COMMAND_INPUT_TOO_LARGE")
 	}
 	if command == "" || strings.Join(strings.Fields(command), " ") != command {
 		return Installed{}, nil, errors.New("PLUGIN_COMMAND_INVALID")
+	}
+	for _, arg := range args {
+		if strings.ContainsRune(arg, 0) {
+			return Installed{}, nil, errors.New("PLUGIN_COMMAND_ARGUMENT_INVALID")
+		}
 	}
 	m.Kind = "cli"
 	p, release, err := m.Acquire(id, version)
@@ -46,11 +68,11 @@ func (m Manager) RunCommand(ctx context.Context, id, version, command string, in
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	entry := filepath.Join(p.Directory, p.Entrypoint)
-	binary, args := entry, strings.Fields(command)
+	binary, argv := entry, append(strings.Fields(command), args...)
 	if p.Runtime != "" {
-		binary, args = p.Runtime, append([]string{entry}, args...)
+		binary, argv = p.Runtime, append([]string{entry}, argv...)
 	}
-	cmd := exec.CommandContext(ctx, binary, args...)
+	cmd := exec.CommandContext(ctx, binary, argv...)
 	cmd.Env = append(os.Environ(), "VILOX_STATE="+m.Root, "VILOX_PLUGIN_ROOT="+p.Directory)
 	cmd.Dir, cmd.Stdin = p.Directory, bytes.NewReader(input)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
@@ -81,11 +103,5 @@ func (m Manager) RunCommand(ctx context.Context, id, version, command string, in
 	if runErr != nil {
 		return p, nil, errors.New("PLUGIN_COMMAND_EXECUTION_FAILED")
 	}
-	var output map[string]any
-	decoder := json.NewDecoder(bytes.NewReader(stdout.Bytes()))
-	decoder.UseNumber()
-	if err := decoder.Decode(&output); err != nil || output == nil || decoder.Decode(new(any)) != io.EOF {
-		return p, nil, errors.New("PLUGIN_COMMAND_OUTPUT_INVALID")
-	}
-	return p, output, nil
+	return p, stdout.Bytes(), nil
 }

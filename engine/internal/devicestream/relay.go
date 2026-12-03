@@ -2,7 +2,6 @@ package devicestream
 
 import (
 	"errors"
-	"io"
 	"net"
 	"sync"
 )
@@ -18,47 +17,6 @@ type relay struct {
 	closeErr error
 	stopping bool
 	once     sync.Once
-}
-
-func newRelay(address string, upstream net.Conn) (*relay, error) {
-	l, err := net.Listen("tcp4", address)
-	if err != nil {
-		return nil, err
-	}
-	r := &relay{listener: l, upstream: upstream, done: make(chan struct{})}
-	go func() {
-		defer close(r.done)
-		peer, err := l.Accept()
-		r.mu.Lock()
-		r.peer = peer
-		stopping := r.stopping
-		r.mu.Unlock()
-		r.noteError(l.Close())
-		if err != nil {
-			r.stopHandles()
-			return
-		}
-		if stopping {
-			r.noteError(peer.Close())
-			return
-		}
-		copied := make(chan struct{}, 2)
-		go func() { _, _ = io.Copy(upstream, peer); copied <- struct{}{} }()
-		go func() { _, _ = io.Copy(peer, upstream); copied <- struct{}{} }()
-		<-copied
-		r.stopHandles()
-		<-copied
-	}()
-	return r, nil
-}
-
-func (r *relay) closed() bool {
-	select {
-	case <-r.done:
-		return true
-	default:
-		return false
-	}
 }
 
 func (r *relay) close() error {

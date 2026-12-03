@@ -1,277 +1,201 @@
 package orchestrator
 
 import (
+	"bytes"
 	"context"
-	"errors"
-	"sync"
+	"encoding/json"
+	"fmt"
+	"image"
+	"image/jpeg"
+	"image/png"
+	"log/slog"
+	"time"
 
 	"dev.vilox/engine/internal/contracts"
-	"dev.vilox/engine/internal/errs"
-	"dev.vilox/engine/internal/evidence"
-	"dev.vilox/engine/internal/store"
+	"dev.vilox/engine/internal/providers"
+	"dev.vilox/engine/internal/rundir"
 )
 
-const stepTerminalEvent = "attempt.step_terminal"
-
-type authoredStepBoundary struct{}
-type authoredStepContext struct{}
-
-// Returned describes the RPC boundary, not the business effect or an assertion
-// verdict. Original input settlements remain the authority for physical effects.
-type stepTerminalFact struct {
-	RunID        string   `json:"runId"`
-	AttemptID    string   `json:"attemptId"`
-	DeviceID     string   `json:"deviceId"`
-	StepID       string   `json:"stepId"`
-	Ordinal      int64    `json:"ordinal"`
-	Operation    string   `json:"operation"`
-	StartedAt    string   `json:"startedAt"`
-	FinishedAt   string   `json:"finishedAt"`
-	Status       string   `json:"status"`
-	ErrorCode    string   `json:"errorCode,omitempty"`
-	InputRefs    []string `json:"inputRefs"`
-	EvidenceRefs []string `json:"evidenceRefs"`
+// stepOutcome is what one authored operation contributes to steps.jsonl.
+// Value is returned to the worker unchanged; the rest is reporting metadata.
+type stepOutcome struct {
+	Value     any
+	Assertion *rundir.Assertion
+	Target    string
+	Err       error
 }
 
-type authoredStep struct {
-	mu        sync.Mutex
-	workspace string
-	fact      stepTerminalFact
-	owner     *attemptStepTrace
+// beginStep reserves the next step index. Steps are recorded even when the
+// operation fails, so a failed run always names the step that failed.
+func (c *cellRun) beginStep() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.nextStep++
+	return c.nextStep
 }
 
-type attemptStepTrace struct {
-	mu       sync.Mutex
-	expected int64
-	durable  int64
-	failed   int64
-	pending  []*evidence.ObservationReceipt
-}
-
-type stepTraceSummary struct {
-	Expected int64 `json:"expectedSteps"`
-	Durable  int64 `json:"durableSteps"`
-	Failed   int64 `json:"failedSteps"`
-	Pending  int64 `json:"pendingSteps"`
-}
-
-func (s *attemptStepTrace) reapLocked() {
-	pending := s.pending[:0]
-	for _, receipt := range s.pending {
-		completed, err := receipt.Result()
-		if !completed {
-			pending = append(pending, receipt)
-		} else if err != nil {
-			s.failed++
-		} else {
-			s.durable++
+func (c *cellRun) recordStep(ctx context.Context, index int, operation string, started time.Time, outcome stepOutcome) error {
+	status := rundir.StatusPassed
+	message := ""
+	var evidenceErr error
+	if outcome.Err != nil {
+		status = rundir.StatusFailed
+		message = outcome.Err.Error()
+	}
+	step := rundir.Step{
+		Index:      index,
+		Action:     operation,
+		Target:     outcome.Target,
+		StartedAt:  started.UTC().Format(time.RFC3339Nano),
+		DurationMs: time.Since(started).Milliseconds(),
+		Status:     status,
+		Error:      message,
+		Assertion:  outcome.Assertion,
+	}
+	// Evidence reads happen after the authored operation's own duration is
+	// fixed; a slow screenshot must not change the step latency.
+	if status == rundir.StatusFailed || outcome.Assertion != nil {
+		var screenshot, tree string
+		screenshot, tree, evidenceErr = c.captureStepEvidence(ctx, index)
+		if evidenceErr != nil {
+			// An assertion without a readable current frame is unverified, not
+			// passed. A failed action keeps its own error and still reports.
+			if outcome.Assertion != nil {
+				status = rundir.StatusFailed
+				step.Status = status
+			}
+			if step.Error == "" {
+				step.Error = evidenceErr.Error()
+			}
 		}
+		step.Screenshot, step.Tree = screenshot, tree
 	}
-	clear(s.pending[len(pending):])
-	s.pending = pending
+	if err := c.cell.Step(step); err != nil {
+		slog.Error("write run step", "runId", c.runID, "caseId", c.cell.CaseID(), "deviceId", c.device.DeviceID, "error", err)
+		c.recordFailure(index, err)
+		return err
+	}
+	if status == rundir.StatusFailed {
+		c.recordFailure(index, outcome.Err)
+	}
+	if evidenceErr != nil && outcome.Assertion != nil {
+		return evidenceErr
+	}
+	return nil
 }
 
-func (s *attemptStepTrace) summaryLocked() stepTraceSummary {
-	return stepTraceSummary{Expected: s.expected, Durable: s.durable, Failed: s.failed, Pending: s.expected - s.durable - s.failed}
+func (c *cellRun) recordFailure(index int, err error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.failedStep == 0 {
+		c.failedStep = index
+		c.reason = operationErrorCode(err)
+	}
+	c.lastFailed = index
 }
 
-func (o *Orchestrator) beginAuthoredStep(ctx context.Context, workspace string, attempt contracts.Attempt, operation string) (context.Context, *authoredStep) {
-	if boundary, _ := ctx.Value(authoredStepBoundary{}).(bool); !boundary || operation == "debug.checkpoint" {
-		return ctx, nil
-	}
-	startedAt := store.Now()
-	value, _ := o.stepTraces.LoadOrStore(attempt.AttemptID, &attemptStepTrace{})
-	owner := value.(*attemptStepTrace)
-	owner.mu.Lock()
-	owner.reapLocked()
-	owner.expected++
-	ordinal := owner.expected
-	owner.mu.Unlock()
-	step := &authoredStep{workspace: workspace, owner: owner, fact: stepTerminalFact{
-		RunID: attempt.RunID, AttemptID: attempt.AttemptID, DeviceID: attempt.DeviceID,
-		StepID: store.ID("step"), Ordinal: ordinal, Operation: publicStepOperation(operation), StartedAt: startedAt,
-		InputRefs: []string{}, EvidenceRefs: []string{},
-	}}
-	// The recursive visual-input implementation keeps this reference collector,
-	// while the consumed boundary prevents a second author step.
-	ctx = context.WithValue(ctx, authoredStepBoundary{}, false)
-	return context.WithValue(ctx, authoredStepContext{}, step), step
-}
-
-func (o *Orchestrator) finishAuthoredStep(ctx context.Context, step *authoredStep, result any, operationErr error) {
-	finishedAt := store.Now()
-	step.mu.Lock()
-	step.addResultLocked(result)
-	step.fact.FinishedAt = finishedAt
-	step.fact.Status = "returned"
-	if operationErr != nil {
-		step.fact.Status = "error"
-		if errors.Is(operationErr, context.Canceled) || errs.HasCode(operationErr, "ATTEMPT_CANCELLED") {
-			step.fact.Status = "cancelled"
-		}
-		step.fact.ErrorCode = errs.CodeOf(operationErr)
-		if step.fact.ErrorCode == "" {
-			step.fact.ErrorCode = "OPERATION_FAILED"
-		}
-	}
-	fact := step.fact
-	fact.InputRefs = append([]string{}, fact.InputRefs...)
-	fact.EvidenceRefs = append([]string{}, fact.EvidenceRefs...)
-	step.mu.Unlock()
-
-	owner := step.owner
-	owner.mu.Lock()
-	defer owner.mu.Unlock()
-	owner.reapLocked()
-	if o.Evidence == nil {
-		owner.failed++
-		return
-	}
-	// Cancellation of the author cannot erase a terminal fact. This bounded,
-	// nonwaiting admission does not retry or change the operation's return value.
-	receipt, err := o.Evidence.EnqueueObservation(context.WithoutCancel(ctx), step.workspace, nil, []store.EventData{{
-		Workspace: step.workspace, Kind: stepTerminalEvent, Subject: fact.AttemptID, Data: fact,
-	}})
+// captureStepEvidence writes the screenshot and interface tree for an
+// assertion or failed step. Both reads are direct provider reads; nothing is
+// retained outside the run directory.
+func (c *cellRun) captureStepEvidence(ctx context.Context, index int) (string, string, error) {
+	captureCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	observation, err := c.provider.Observe(captureCtx, c.device, contracts.ObserveCombined, providers.CaptureOptions{Keyboard: true})
 	if err != nil {
-		owner.failed++
-		return
+		// Some executors cannot return tree and pixels in one call. A failure
+		// step still keeps whichever half is readable.
+		pixels, pixelErr := c.provider.Observe(captureCtx, c.device, contracts.ObservePixels, providers.CaptureOptions{})
+		if pixelErr != nil {
+			return "", "", fmt.Errorf("step evidence unavailable: %v", err)
+		}
+		observation = pixels
 	}
-	owner.pending = append(owner.pending, receipt)
+	if err := providers.ValidateObservation(observation, c.device); err != nil {
+		return "", "", err
+	}
+	screenshot, tree := "", ""
+	if len(observation.Screenshot) != 0 {
+		encoded, err := screenshotJPEG(observation.Screenshot)
+		if err != nil {
+			return "", "", fmt.Errorf("step screenshot invalid: %v", err)
+		}
+		path, err := c.cell.File(fmt.Sprintf("step-%03d.jpg", index), encoded)
+		if err != nil {
+			return "", "", err
+		}
+		screenshot = path
+	}
+	if len(observation.Tree) != 0 {
+		raw, err := json.MarshalIndent(map[string]any{
+			"projection": observation.Projection,
+			"appContext": observation.AppContext,
+			"viewport":   observation.Viewport,
+			"tree":       observation.Tree,
+		}, "", "  ")
+		if err != nil {
+			return screenshot, "", err
+		}
+		path, err := c.cell.File(fmt.Sprintf("tree-%03d.json", index), append(raw, '\n'))
+		if err != nil {
+			return screenshot, "", err
+		}
+		tree = path
+	}
+	return screenshot, tree, nil
 }
 
-// addAttemptEvidence calls this only after the exact references belong to this
-// attempt. It also covers refs created before an operation returns an error.
-func recordStepEvidence(ctx context.Context, workspace, attemptID string, refs []string) {
-	step, _ := ctx.Value(authoredStepContext{}).(*authoredStep)
-	if step == nil || step.workspace != workspace || step.fact.AttemptID != attemptID {
-		return
+func screenshotJPEG(raw []byte) ([]byte, error) {
+	if len(raw) > 32<<20 {
+		return nil, fmt.Errorf("screenshot too large")
 	}
-	step.mu.Lock()
-	defer step.mu.Unlock()
-	step.fact.EvidenceRefs = appendStepRefs(step.fact.EvidenceRefs, refs...)
+	decoded, err := png.Decode(bytes.NewReader(raw))
+	if err != nil {
+		// The executors currently return PNG. Accept JPEG input as-is so an
+		// executor that already encodes JPEG does not need a second codec.
+		if _, decodeErr := jpeg.Decode(bytes.NewReader(raw)); decodeErr == nil {
+			return raw, nil
+		}
+		return nil, err
+	}
+	var out bytes.Buffer
+	if err := jpeg.Encode(&out, downscaleScreenshot(decoded), &jpeg.Options{Quality: 82}); err != nil {
+		return nil, err
+	}
+	return out.Bytes(), nil
 }
 
-func appendStepRefs(target []string, refs ...string) []string {
-	for _, ref := range refs {
-		if ref != "" && !contains(target, ref) {
-			target = append(target, ref)
+// Screenshots in run directories are for humans. Cap the long side so a
+// 1440x3200 phone frame stays readable without multi-megabyte files.
+func downscaleScreenshot(source image.Image) image.Image {
+	bounds := source.Bounds()
+	long := bounds.Dx()
+	if bounds.Dy() > long {
+		long = bounds.Dy()
+	}
+	if long <= 1600 {
+		return source
+	}
+	scale := float64(1600) / float64(long)
+	width := int(float64(bounds.Dx()) * scale)
+	height := int(float64(bounds.Dy()) * scale)
+	target := image.NewRGBA(image.Rect(0, 0, width, height))
+	for y := 0; y < height; y++ {
+		sourceY := bounds.Min.Y + y*bounds.Dy()/height
+		for x := 0; x < width; x++ {
+			sourceX := bounds.Min.X + x*bounds.Dx()/width
+			target.Set(x, y, source.At(sourceX, sourceY))
 		}
 	}
 	return target
 }
 
-func (s *authoredStep) addInputLocked(input contracts.NativeInput) {
-	if input.OwnerID == s.fact.RunID && input.AttemptID == s.fact.AttemptID && input.DeviceID == s.fact.DeviceID {
-		s.fact.InputRefs = appendStepRefs(s.fact.InputRefs, input.InputID)
+func operationErrorCode(err error) string {
+	if err == nil {
+		return ""
 	}
-}
-
-// Enumerate trusted Engine DTOs, never serialize or recursively search arbitrary
-// backend/model/SDK values for similarly named keys.
-func (s *authoredStep) addResultLocked(result any) {
-	switch result := result.(type) {
-	case contracts.NativeInput:
-		s.addInputLocked(result)
-	case contracts.NativeOperationOutcome:
-		s.fact.InputRefs = appendStepRefs(s.fact.InputRefs, result.InputRefs...)
-		s.fact.EvidenceRefs = appendStepRefs(s.fact.EvidenceRefs, result.EvidenceRefs...)
-	case contracts.AppSDKCallResult:
-		s.addInputLocked(result.Input)
-	case contracts.GoalResult:
-		for _, input := range result.Inputs {
-			s.addInputLocked(input)
-		}
-		s.fact.EvidenceRefs = appendStepRefs(s.fact.EvidenceRefs, result.EvidenceRefs...)
-	case contracts.Observation:
-		s.fact.EvidenceRefs = appendStepRefs(s.fact.EvidenceRefs, result.TreeRef, result.ScreenshotRef)
-	case contracts.NativeReadResult:
-		s.fact.EvidenceRefs = appendStepRefs(s.fact.EvidenceRefs, result.EvidenceRefs...)
-	case contracts.CheckResult:
-		s.fact.EvidenceRefs = appendStepRefs(s.fact.EvidenceRefs, result.EvidenceRefs...)
-	case contracts.NetworkRequestResult:
-		for _, request := range result.Requests {
-			s.fact.EvidenceRefs = appendStepRefs(s.fact.EvidenceRefs, request.EvidenceRefs...)
-		}
-		if result.Check != nil {
-			s.fact.EvidenceRefs = appendStepRefs(s.fact.EvidenceRefs, result.Check.EvidenceRefs...)
-		}
-	case contracts.NetworkCapturedRequest:
-		s.fact.EvidenceRefs = appendStepRefs(s.fact.EvidenceRefs, result.EvidenceRefs...)
-	case contracts.NetworkFlowDecodeResult:
-		s.fact.EvidenceRefs = appendStepRefs(s.fact.EvidenceRefs, result.EvidenceID)
-	case contracts.EvidenceItem:
-		s.fact.EvidenceRefs = appendStepRefs(s.fact.EvidenceRefs, result.EvidenceID)
-	case map[string]any:
-		// artifact.attach returns this Engine-created envelope. Other maps may
-		// be arbitrary backend/model data and cannot contribute references.
-		if s.fact.Operation == "artifact.attach" {
-			ref, _ := result["evidenceId"].(string)
-			s.fact.EvidenceRefs = appendStepRefs(s.fact.EvidenceRefs, ref)
-		}
+	code := err.Error()
+	if len(code) > 160 {
+		code = code[:160]
 	}
-}
-
-func (o *Orchestrator) drainStepTrace(ctx context.Context, attemptID string) (stepTraceSummary, error) {
-	value, exists := o.stepTraces.Load(attemptID)
-	if !exists {
-		return stepTraceSummary{}, nil
-	}
-	owner := value.(*attemptStepTrace)
-	owner.mu.Lock()
-	owner.reapLocked()
-	pending := append([]*evidence.ObservationReceipt(nil), owner.pending...)
-	owner.mu.Unlock()
-	for _, receipt := range pending {
-		if err := receipt.Wait(ctx); err != nil && ctx.Err() != nil {
-			break
-		}
-	}
-	owner.mu.Lock()
-	owner.reapLocked()
-	summary := owner.summaryLocked()
-	owner.mu.Unlock()
-	if summary.Pending != 0 {
-		return summary, errors.New("STEP_TRACE_DRAIN_UNRESOLVED")
-	}
-	if summary.Failed != 0 {
-		return summary, errors.New("STEP_TRACE_INCOMPLETE")
-	}
-	return summary, nil
-}
-
-// Operation labels come from the canonical method catalog, so an invalid direct
-// internal call cannot turn arbitrary operation text into trace metadata.
-var stepOperations = sync.OnceValue(func() map[string]bool {
-	schema := contracts.MethodSchema("attempt.op")
-	definitions, _ := schema["$defs"].(map[string]any)
-	request, _ := definitions["AttemptOperationRequest"].(map[string]any)
-	branches, _ := request["oneOf"].([]any)
-	names := map[string]bool{}
-	for _, branch := range branches {
-		ref, _ := branch.(map[string]any)["$ref"].(string)
-		const prefix = "#/$defs/"
-		if len(ref) <= len(prefix) || ref[:len(prefix)] != prefix {
-			continue
-		}
-		definition, _ := definitions[ref[len(prefix):]].(map[string]any)
-		properties, _ := definition["properties"].(map[string]any)
-		operation, _ := properties["operation"].(map[string]any)
-		if name, _ := operation["const"].(string); name != "" {
-			names[name] = true
-		}
-	}
-	return names
-})
-
-func publicStepOperation(operation string) string {
-	if stepOperations()[operation] {
-		return operation
-	}
-	return "unknown"
-}
-
-func (o *Orchestrator) sealStepTrace(attemptID string) (stepTraceSummary, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), attemptOperationDrainTimeout)
-	defer cancel()
-	return o.drainStepTrace(ctx, attemptID)
+	return code
 }

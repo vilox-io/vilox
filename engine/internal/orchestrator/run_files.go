@@ -1,0 +1,862 @@
+package orchestrator
+
+import (
+	"archive/zip"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"sort"
+	"strings"
+	"time"
+
+	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/protocolsource"
+	"dev.vilox/engine/internal/providers"
+	"dev.vilox/engine/internal/rundir"
+	"dev.vilox/engine/internal/workersup"
+)
+
+type RunRequest struct {
+	Cases       []string
+	Devices     []string
+	Cells       []rundir.CellRef
+	App         RunApp
+	Commits     map[string]rundir.Commit
+	Kind        string
+	Repeat      int
+	Scene       map[string]any
+	RerunOf     string
+	Environment map[string]any
+}
+
+type RunApp struct {
+	Platform string `json:"platform,omitempty"`
+	Source   string `json:"source,omitempty"`
+	Build    string `json:"build,omitempty"`
+	Commit   string `json:"commit,omitempty"`
+	Path     string `json:"path,omitempty"`
+}
+
+// SetProviders wires the platform executors used by device queues.
+func (o *Orchestrator) SetProviders(values []providers.Provider) {
+	o.Providers = map[string]providers.Provider{}
+	for _, value := range values {
+		o.Providers[value.Platform()] = value
+	}
+}
+
+// StartFiles creates runs/<runId>/run.json and starts one queue per device.
+func (o *Orchestrator) StartFiles(ctx context.Context, workspace string, request RunRequest) (string, error) {
+	if len(request.Cases) == 0 || len(request.Devices) == 0 {
+		return "", errors.New("RUN_CASES_AND_DEVICES_REQUIRED")
+	}
+	kind := request.Kind
+	if kind == "" {
+		kind = "run"
+	}
+	if kind != "run" && kind != "qualify" {
+		return "", errors.New("RUN_KIND_INVALID")
+	}
+	repeat := request.Repeat
+	if repeat == 0 {
+		repeat = 1
+		if kind == "qualify" {
+			repeat = 2
+		}
+	}
+	if repeat < 1 {
+		return "", errors.New("RUN_REPEAT_INVALID")
+	}
+	w, err := o.workspaceRecord(ctx, workspace)
+	if err != nil {
+		return "", err
+	}
+	cases, entries, err := resolveRunCases(w.Root, request.Cases)
+	if err != nil {
+		return "", err
+	}
+	definition, err := o.Collect(ctx, workspace, entries, nil, "")
+	if err != nil {
+		return "", err
+	}
+	for index := range cases {
+		if test, ok := manifestTestForCase(w.Root, definition.Manifest, cases[index].Path); ok {
+			cases[index].TestID = test.TestID
+			cases[index].Title = test.Title
+		}
+	}
+	devices := []contracts.Device{}
+	app := rundir.App{
+		Platform: request.App.Platform, Source: request.App.Source,
+		Build: request.App.Build, Commit: request.App.Commit, Path: request.App.Path,
+	}
+	platforms := map[string]bool{}
+	seenDevices := map[string]bool{}
+	for _, id := range request.Devices {
+		if seenDevices[id] {
+			return "", errors.New("RUN_DEVICE_DUPLICATE")
+		}
+		seenDevices[id] = true
+		device, err := o.Authority.LiveDevice(ctx, id)
+		if err != nil {
+			return "", err
+		}
+		if o.Providers[device.Platform] == nil {
+			return "", errors.New("PROVIDER_UNAVAILABLE")
+		}
+		devices = append(devices, device)
+		platforms[device.Platform] = true
+		if app.Platform == "" {
+			app.Platform = device.Platform
+		}
+		app.AppID = w.Apps[device.Platform]
+	}
+	if len(platforms) != 1 && request.App.Platform == "" {
+		app = rundir.App{}
+	}
+	commits := request.Commits
+	if request.RerunOf == "" {
+		commits, err = o.resolveRunCommits(ctx, workspace, request.App)
+		if err != nil {
+			return "", err
+		}
+	}
+	plan := rundir.Plan{
+		Kind: kind, Repeat: repeat, RerunOf: request.RerunOf,
+		Cases: cases, Devices: append([]string{}, request.Devices...),
+		Cells:       append([]rundir.CellRef{}, request.Cells...),
+		App:         app,
+		Environment: request.Environment, Scene: request.Scene, Commits: commits,
+		DefinitionHash: definition.DefinitionHash,
+	}
+	run, err := rundir.Create(w.Root, plan)
+	if err != nil {
+		return "", err
+	}
+	tests := map[string]workersup.ManifestTest{}
+	for _, test := range definition.Manifest {
+		tests[test.TestID] = test
+	}
+	runCtx, cancel := context.WithCancelCause(context.Background())
+	state := &fileRun{o: o, run: run, ctx: runCtx, cancel: cancel, devices: append([]string{}, request.Devices...), workspace: workspace}
+	batches := map[string][]*queuedCell{}
+	count := 0
+	for _, device := range devices {
+		provider := o.Providers[device.Platform]
+		for _, item := range cases {
+			if !cellSelected(run, item.CaseID, device.DeviceID) {
+				continue
+			}
+			test, collected := tests[item.TestID]
+			if !collected {
+				test, collected = manifestTestForCase(run.Root(), definition.Manifest, item.Path)
+			}
+			batches[device.DeviceID] = append(batches[device.DeviceID], &queuedCell{
+				state: state, caseItem: item, test: test, definition: definition,
+				provider: provider, deviceID: device.DeviceID,
+				collected: collected, applicable: collected && runTestApplies(test, device),
+			})
+			count++
+		}
+	}
+	if count == 0 {
+		cancel(nil)
+		_ = run.Finish(rundir.StatusSkipped)
+		return "", errors.New("RUN_SELECTION_EMPTY")
+	}
+	state.remaining.Store(int32(count))
+	o.runMu.Lock()
+	if o.closing {
+		o.runMu.Unlock()
+		cancel(ErrStopping)
+		_ = run.Finish(rundir.StatusCancelled)
+		return "", ErrStopping
+	}
+	o.fileRuns.Store(run.ID(), state)
+	o.enqueueCells(batches)
+	o.runMu.Unlock()
+	return run.ID(), nil
+}
+
+func (o *Orchestrator) resolveRunCommits(ctx context.Context, workspace string, app RunApp) (map[string]rundir.Commit, error) {
+	commits := map[string]rundir.Commit{}
+	resolution := protocolsource.Resolution{Commits: map[string]string{}, Fallback: map[string]bool{}}
+	if o.Protocol == nil {
+		return commits, nil
+	}
+	if app.Platform != "" || app.Source != "" || app.Build != "" || app.Commit != "" {
+		resolved, err := o.Protocol.Resolve(ctx, protocolsource.App{
+			Platform: app.Platform, Source: app.Source, Build: app.Build,
+			Commit: app.Commit, Workspace: workspace,
+		})
+		if err != nil {
+			return nil, err
+		}
+		resolution = resolved
+	}
+	sources, err := o.Protocol.Sources()
+	if err != nil {
+		return nil, err
+	}
+	for _, source := range sources {
+		commit, fallback := resolution.Commits[source.ID], resolution.Fallback[source.ID]
+		if commit == "" {
+			commit, fallback = "master", true
+		}
+		commits[source.ID] = rundir.Commit{SHA: commit, Fallback: fallback}
+	}
+	for id, sha := range resolution.Commits {
+		if _, exists := commits[id]; !exists {
+			commits[id] = rundir.Commit{SHA: sha, Fallback: resolution.Fallback[id]}
+		}
+	}
+	return commits, nil
+}
+
+// DeviceAppCommit returns the build commit selected for one device. It is
+// in-memory and exists only while the run owns the device.
+func (o *Orchestrator) DeviceAppCommit(deviceID string) string {
+	value, ok := o.appCommits.Load(deviceID)
+	if !ok {
+		return ""
+	}
+	return value.(string)
+}
+
+func runTestApplies(test workersup.ManifestTest, device contracts.Device) bool {
+	platforms := test.Options.Platforms
+	runtimes := test.Options.RuntimeKinds
+	return (len(platforms) == 0 || slices.Contains(platforms, device.Platform)) &&
+		(len(runtimes) == 0 || slices.Contains(runtimes, device.Kind))
+}
+
+func (o *Orchestrator) waitForDevice(ctx context.Context, deviceID string) (contracts.Device, error) {
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	for {
+		device, err := o.Authority.LiveDevice(ctx, deviceID)
+		if err == nil {
+			return device, nil
+		}
+		select {
+		case <-ctx.Done():
+			return contracts.Device{}, ctx.Err()
+		case <-ticker.C:
+		}
+	}
+}
+
+func lastCellResult(run *rundir.Run, caseID, deviceID string) rundir.CellResult {
+	result := rundir.CellResult{}
+	for _, cell := range run.Results() {
+		if cell.CaseID == caseID && cell.DeviceID == deviceID {
+			result = cell
+		}
+	}
+	return result
+}
+
+func (o *Orchestrator) finishUnstartedCells(run *rundir.Run, reason string) {
+	finished := map[string]bool{}
+	for _, cell := range run.Results() {
+		finished[cell.CaseID+"\x00"+cell.DeviceID] = true
+	}
+	for _, item := range run.Plan().Cases {
+		for _, device := range run.Plan().Devices {
+			if !cellSelected(run, item.CaseID, device) {
+				continue
+			}
+			if finished[item.CaseID+"\x00"+device] {
+				continue
+			}
+			cell := run.Cell(item.CaseID, device)
+			cell.Begin()
+			_ = cell.Finish(rundir.StatusCancelled, reason, 0)
+		}
+	}
+}
+
+func cellSelected(run *rundir.Run, caseID, deviceID string) bool {
+	cells := run.Plan().Cells
+	if len(cells) == 0 {
+		return true
+	}
+	for _, cell := range cells {
+		if cell.CaseID == caseID && cell.DeviceID == deviceID {
+			return true
+		}
+	}
+	return false
+}
+
+func resolveRunCases(root string, paths []string) ([]rundir.Case, []string, error) {
+	cases := []rundir.Case{}
+	entries := []string{}
+	seen := map[string]bool{}
+	for _, original := range paths {
+		relative, err := workspacePath(root, original)
+		if err != nil {
+			return nil, nil, err
+		}
+		if seen[relative] {
+			continue
+		}
+		seen[relative] = true
+		info, err := os.Stat(filepath.Join(root, filepath.FromSlash(relative)))
+		if err != nil {
+			return nil, nil, err
+		}
+		if info.IsDir() {
+			return nil, nil, errors.New("RUN_CASE_PATH_IS_DIRECTORY")
+		}
+		cases = append(cases, rundir.Case{CaseID: relative, Path: relative})
+		entries = append(entries, relative)
+	}
+	return cases, entries, nil
+}
+
+func workspacePath(root, name string) (string, error) {
+	if !filepath.IsAbs(name) {
+		clean := filepath.ToSlash(filepath.Clean(filepath.FromSlash(name)))
+		if clean == "." || clean == ".." || strings.HasPrefix(clean, "../") {
+			return "", errors.New("WORKSPACE_PATH_ESCAPES_ROOT")
+		}
+		return clean, nil
+	}
+	absolute, err := filepath.Abs(name)
+	if err != nil {
+		return "", err
+	}
+	base, err := filepath.Abs(root)
+	if err != nil {
+		return "", err
+	}
+	relative, err := filepath.Rel(base, absolute)
+	if err != nil {
+		return "", err
+	}
+	relative = filepath.ToSlash(relative)
+	if relative == "." || relative == ".." || strings.HasPrefix(relative, "../") || filepath.IsAbs(relative) {
+		return "", errors.New("WORKSPACE_PATH_ESCAPES_ROOT")
+	}
+	return relative, nil
+}
+
+func manifestTestForCase(root string, manifest []workersup.ManifestTest, file string) (workersup.ManifestTest, bool) {
+	clean := path.Clean(filepath.ToSlash(file))
+	for _, test := range manifest {
+		candidate := test.File
+		if filepath.IsAbs(candidate) {
+			if relative, err := filepath.Rel(root, candidate); err == nil {
+				candidate = relative
+			}
+		}
+		if path.Clean(filepath.ToSlash(candidate)) == clean {
+			return test, true
+		}
+	}
+	return workersup.ManifestTest{}, false
+}
+
+// FileRun returns the run.json and result.json for one run.
+func (o *Orchestrator) FileRun(ctx context.Context, workspace, runID string) (map[string]any, error) {
+	w, err := o.workspaceRecord(ctx, workspace)
+	if err != nil {
+		return nil, err
+	}
+	run, err := rundir.Open(w.Root, runID)
+	if err != nil {
+		return nil, err
+	}
+	record := run.Record()
+	return map[string]any{"run": run.Record(), "result": map[string]any{
+		"runId": runID, "status": record.Status, "startedAt": record.StartedAt,
+		"finishedAt": record.FinishedAt, "cells": run.Results(),
+	}, "attempts": []any{}, "matrix": run.Results(), "goals": []any{}, "asOf": record.FinishedAt}, nil
+}
+
+func (o *Orchestrator) FileRuns(ctx context.Context, workspace string) ([]rundir.Summary, error) {
+	w, err := o.workspaceRecord(ctx, workspace)
+	if err != nil {
+		return nil, err
+	}
+	return rundir.List(w.Root)
+}
+
+func (o *Orchestrator) CancelFileRun(ctx context.Context, workspace, runID string) error {
+	w, err := o.workspaceRecord(ctx, workspace)
+	if err != nil {
+		return err
+	}
+	run, err := rundir.Open(w.Root, runID)
+	if err != nil {
+		return err
+	}
+	if value, exists := o.fileRuns.Load(runID); exists {
+		o.cancelFileState(value.(*fileRun))
+		return nil
+	}
+	if terminalRunStatus(run.Record().Status) {
+		return nil
+	}
+	o.dropRunStep(runID)
+	o.finishUnstartedCells(run, "CANCELLED")
+	return run.Finish(rundir.StatusCancelled)
+}
+
+func (o *Orchestrator) RerunFileRun(ctx context.Context, workspace, runID string, cells []RunCellRef) (string, error) {
+	w, err := o.workspaceRecord(ctx, workspace)
+	if err != nil {
+		return "", err
+	}
+	run, err := rundir.Open(w.Root, runID)
+	if err != nil {
+		return "", err
+	}
+	plan := run.Plan()
+	paths, devices, selected := rerunSelection(run, cells)
+	if len(paths) == 0 || len(devices) == 0 {
+		return "", errors.New("RUN_RERUN_EMPTY")
+	}
+	return o.StartFiles(ctx, workspace, RunRequest{
+		Cases: paths, Devices: devices, Cells: selected, Kind: plan.Kind, Repeat: plan.Repeat,
+		App: RunApp{
+			Platform: plan.App.Platform, Source: plan.App.Source,
+			Build: plan.App.Build, Commit: plan.App.Commit, Path: plan.App.Path,
+		},
+		Commits: plan.Commits, Scene: plan.Scene, Environment: plan.Environment, RerunOf: runID,
+	})
+}
+
+type RunCellRef struct {
+	CaseID   string `json:"caseId"`
+	DeviceID string `json:"deviceId"`
+}
+
+func rerunSelection(run *rundir.Run, cells []RunCellRef) ([]string, []string, []rundir.CellRef) {
+	plan := run.Plan()
+	byPath := map[string]rundir.Case{}
+	for _, item := range plan.Cases {
+		byPath[item.CaseID] = item
+	}
+	caseSeen, deviceSeen := map[string]bool{}, map[string]bool{}
+	paths, devices := []string{}, []string{}
+	selected := []rundir.CellRef{}
+	if len(cells) > 0 {
+		for _, cell := range cells {
+			item, ok := byPath[cell.CaseID]
+			if !ok || cell.DeviceID == "" {
+				continue
+			}
+			if !caseSeen[item.Path] {
+				caseSeen[item.Path] = true
+				paths = append(paths, item.Path)
+			}
+			if !deviceSeen[cell.DeviceID] {
+				deviceSeen[cell.DeviceID] = true
+				devices = append(devices, cell.DeviceID)
+			}
+			selected = append(selected, rundir.CellRef{CaseID: item.CaseID, DeviceID: cell.DeviceID})
+		}
+		return paths, devices, selected
+	}
+	last := map[string]string{}
+	for _, result := range run.Results() {
+		last[result.CaseID+"\x00"+result.DeviceID] = result.Status
+	}
+	for _, item := range plan.Cases {
+		for _, device := range plan.Devices {
+			if last[item.CaseID+"\x00"+device] != rundir.StatusFailed {
+				continue
+			}
+			if !caseSeen[item.Path] {
+				caseSeen[item.Path] = true
+				paths = append(paths, item.Path)
+			}
+			if !deviceSeen[device] {
+				deviceSeen[device] = true
+				devices = append(devices, device)
+			}
+			selected = append(selected, rundir.CellRef{CaseID: item.CaseID, DeviceID: device})
+		}
+	}
+	return paths, devices, selected
+}
+
+func terminalRunStatus(status string) bool {
+	return status == rundir.StatusPassed || status == rundir.StatusFailed || status == rundir.StatusSkipped || status == rundir.StatusCancelled
+}
+
+// TriageFileRun reads one cell's steps.jsonl and failure evidence.
+func (o *Orchestrator) TriageFileRun(ctx context.Context, workspace, runID, cellID string) (map[string]any, error) {
+	w, err := o.workspaceRecord(ctx, workspace)
+	if err != nil {
+		return nil, err
+	}
+	run, err := rundir.Open(w.Root, runID)
+	if err != nil {
+		return nil, err
+	}
+	caseID, deviceID := splitCellID(cellID)
+	if caseID == "" || deviceID == "" {
+		return nil, errors.New("RUN_CELL_ID_REQUIRED")
+	}
+	cellDir := filepath.Join(run.Dir(), filepath.FromSlash(caseID), deviceID)
+	steps, err := readSteps(filepath.Join(cellDir, "steps.jsonl"))
+	if err != nil {
+		return nil, err
+	}
+	failedStep := -1
+	summary := "no failed step"
+	for _, step := range steps {
+		if step.Status == "failed" || step.Error != "" {
+			failedStep = step.Index
+			summary = step.Action + " " + step.Target
+			if step.Error != "" {
+				summary += ": " + step.Error
+			}
+			break
+		}
+	}
+	relative := func(name string) string {
+		file := filepath.Join(cellDir, name)
+		if _, err := os.Stat(file); err != nil {
+			return ""
+		}
+		value, _ := filepath.Rel(run.Dir(), file)
+		return filepath.ToSlash(value)
+	}
+	return map[string]any{
+		"summary": summary, "failedStep": failedStep,
+		"evidence": map[string]any{
+			"cell": cellID, "screenshot": relative(fmt.Sprintf("step-%03d.jpg", failedStep)),
+			"tree":      relative(fmt.Sprintf("tree-%03d.json", failedStep)),
+			"deviceLog": relative("device.log"), "flows": relative("flows.jsonl"),
+		},
+	}, nil
+}
+
+func splitCellID(cellID string) (string, string) {
+	cellID = strings.TrimSuffix(filepath.ToSlash(cellID), "/")
+	index := strings.LastIndex(cellID, "/")
+	if index <= 0 || index == len(cellID)-1 {
+		return "", ""
+	}
+	return cellID[:index], cellID[index+1:]
+}
+
+func readSteps(file string) ([]rundir.Step, error) {
+	raw, err := os.ReadFile(file)
+	if errors.Is(err, os.ErrNotExist) {
+		return []rundir.Step{}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	steps := []rundir.Step{}
+	for _, line := range bytes.Split(raw, []byte("\n")) {
+		if len(bytes.TrimSpace(line)) == 0 {
+			continue
+		}
+		var step rundir.Step
+		if err := json.Unmarshal(line, &step); err != nil {
+			return nil, err
+		}
+		steps = append(steps, step)
+	}
+	return steps, nil
+}
+
+var localImport = regexp.MustCompile(`(?:from\s+|import\s*)["']([^"']+)["']`)
+
+// ExportFileRun writes <workspace>/.vilox/exports/<runId>.vilox.zip.
+func (o *Orchestrator) ExportFileRun(ctx context.Context, workspace, runID string, cells []RunCellRef) (string, error) {
+	w, err := o.workspaceRecord(ctx, workspace)
+	if err != nil {
+		return "", err
+	}
+	run, err := rundir.Open(w.Root, runID)
+	if err != nil {
+		return "", err
+	}
+	files := map[string][]byte{}
+	plan := run.Plan()
+	bundle := map[string]any{
+		"runId": runID, "kind": plan.Kind, "repeat": plan.Repeat, "rerunOf": plan.RerunOf,
+		"cases": plan.Cases, "devices": plan.Devices, "cells": plan.Cells, "appRef": plan.App,
+		"environment": plan.Environment, "scene": plan.Scene, "commits": plan.Commits,
+	}
+	raw, err := json.MarshalIndent(bundle, "", "  ")
+	if err != nil {
+		return "", err
+	}
+	files["bundle.json"] = append(raw, '\n')
+	casePaths := []string{}
+	for _, item := range run.Plan().Cases {
+		casePaths = append(casePaths, item.Path)
+	}
+	for name, data := range collectCaseSources(w.Root, casePaths) {
+		files[name] = data
+	}
+	for name, data := range collectMockSources(w.Root, casePaths) {
+		files[name] = data
+	}
+	result := filteredResult(run, cells)
+	resultRaw, err := json.MarshalIndent(result, "", "  ")
+	if err != nil {
+		return "", err
+	}
+	files["result/result.json"] = append(resultRaw, '\n')
+	for _, cell := range result.Cells {
+		if cell.Status != rundir.StatusFailed {
+			continue
+		}
+		dir := filepath.Join(run.Dir(), filepath.FromSlash(cell.CaseID), cell.DeviceID)
+		entries, _ := os.ReadDir(dir)
+		for _, entry := range entries {
+			if entry.IsDir() {
+				continue
+			}
+			data, err := os.ReadFile(filepath.Join(dir, entry.Name()))
+			if err != nil {
+				return "", err
+			}
+			files[path.Join("result", cell.CaseID, cell.DeviceID, entry.Name())] = data
+		}
+	}
+	target := filepath.Join(w.Root, ".vilox", "exports", runID+".vilox.zip")
+	if err := os.MkdirAll(filepath.Dir(target), 0755); err != nil {
+		return "", err
+	}
+	if err := writeZip(target, files); err != nil {
+		return "", err
+	}
+	return target, nil
+}
+
+type fileResult struct {
+	RunID  string              `json:"runId"`
+	Status string              `json:"status"`
+	Cells  []rundir.CellResult `json:"cells"`
+}
+
+func filteredResult(run *rundir.Run, cells []RunCellRef) fileResult {
+	results := run.Results()
+	if len(cells) > 0 {
+		wanted := map[string]bool{}
+		for _, cell := range cells {
+			wanted[cell.CaseID+"\x00"+cell.DeviceID] = true
+		}
+		filtered := []rundir.CellResult{}
+		for _, result := range results {
+			if wanted[result.CaseID+"\x00"+result.DeviceID] {
+				filtered = append(filtered, result)
+			}
+		}
+		results = filtered
+	}
+	return fileResult{RunID: run.ID(), Status: run.Record().Status, Cells: results}
+}
+
+func collectCaseSources(root string, entries []string) map[string][]byte {
+	files := map[string][]byte{}
+	queue := append([]string{}, entries...)
+	for len(queue) > 0 {
+		name := filepath.ToSlash(filepath.Clean(queue[0]))
+		queue = queue[1:]
+		if _, ok := files[name]; ok {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(name)))
+		if err != nil {
+			continue
+		}
+		files[name] = data
+		for _, match := range localImport.FindAllStringSubmatch(string(data), -1) {
+			if !strings.HasPrefix(match[1], ".") {
+				continue
+			}
+			resolved := resolveLocalImport(filepath.Join(root, filepath.Dir(filepath.FromSlash(name))), match[1])
+			relative, err := workspacePath(root, resolved)
+			if err == nil {
+				queue = append(queue, relative)
+			}
+		}
+	}
+	return files
+}
+
+func resolveLocalImport(base, spec string) string {
+	target := filepath.Join(base, filepath.FromSlash(spec))
+	candidates := []string{target, target + ".ts", target + ".tsx", target + ".js", filepath.Join(target, "index.ts")}
+	for _, candidate := range candidates {
+		if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
+			return candidate
+		}
+	}
+	return target
+}
+
+var mockReference = regexp.MustCompile(`(?:context\.net\.mock|mock)\(\s*["']([^"']+)["']`)
+
+func collectMockSources(root string, cases []string) map[string][]byte {
+	names := map[string]bool{}
+	for _, item := range cases {
+		data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(item)))
+		if err != nil {
+			continue
+		}
+		for _, match := range mockReference.FindAllStringSubmatch(string(data), -1) {
+			names[match[1]] = true
+		}
+	}
+	files := map[string][]byte{}
+	scenes := filepath.Join(root, "mocks", "scenes.json")
+	if data, err := os.ReadFile(scenes); err == nil {
+		files["mocks/scenes.json"] = data
+	}
+	_ = filepath.WalkDir(filepath.Join(root, "mocks"), func(file string, entry os.DirEntry, err error) error {
+		if err != nil || entry.IsDir() || !strings.HasSuffix(entry.Name(), ".mock.json") {
+			return nil
+		}
+		stem := strings.TrimSuffix(entry.Name(), ".mock.json")
+		if len(names) > 0 && !names[stem] {
+			return nil
+		}
+		relative, err := filepath.Rel(root, file)
+		if err != nil {
+			return nil
+		}
+		data, err := os.ReadFile(file)
+		if err == nil {
+			files[filepath.ToSlash(relative)] = data
+		}
+		return nil
+	})
+	return files
+}
+
+func writeZip(target string, files map[string][]byte) error {
+	directory := filepath.Dir(target)
+	temp, err := os.CreateTemp(directory, ".tmp-*.zip")
+	if err != nil {
+		return err
+	}
+	name := temp.Name()
+	defer os.Remove(name)
+	writer := zip.NewWriter(temp)
+	keys := make([]string, 0, len(files))
+	for key := range files {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		entry, err := writer.Create(key)
+		if err != nil {
+			writer.Close()
+			temp.Close()
+			return err
+		}
+		if _, err = entry.Write(files[key]); err != nil {
+			writer.Close()
+			temp.Close()
+			return err
+		}
+	}
+	if err = writer.Close(); err != nil {
+		temp.Close()
+		return err
+	}
+	if err = temp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(name, target)
+}
+
+// ImportFileRun extracts a run package below imported/<runId prefix>/.
+func (o *Orchestrator) ImportFileRun(ctx context.Context, workspace, archive string) (map[string]any, error) {
+	w, err := o.workspaceRecord(ctx, workspace)
+	if err != nil {
+		return nil, err
+	}
+	if !filepath.IsAbs(archive) {
+		archive = filepath.Join(w.Root, filepath.FromSlash(archive))
+	}
+	reader, err := zip.OpenReader(archive)
+	if err != nil {
+		return nil, err
+	}
+	defer reader.Close()
+	runID := ""
+	for _, file := range reader.File {
+		if file.Name == "bundle.json" {
+			raw, readErr := readZipFile(file)
+			if readErr != nil {
+				return nil, readErr
+			}
+			var bundle struct {
+				RunID string `json:"runId"`
+			}
+			if json.Unmarshal(raw, &bundle) == nil {
+				runID = bundle.RunID
+			}
+		}
+	}
+	if runID == "" {
+		runID = time.Now().UTC().Format("20060102-150405")
+	}
+	prefix := runID
+	if len(prefix) > 8 {
+		prefix = prefix[:8]
+	}
+	destination := filepath.Join(w.Root, "imported", prefix)
+	cases, mocks := []string{}, []string{}
+	for _, file := range reader.File {
+		clean := path.Clean(file.Name)
+		if clean == "." || strings.HasPrefix(clean, "../") || path.IsAbs(clean) {
+			return nil, errors.New("RUN_IMPORT_PATH_INVALID")
+		}
+		target := filepath.Join(destination, filepath.FromSlash(clean))
+		if err := os.MkdirAll(filepath.Dir(target), 0755); err != nil {
+			return nil, err
+		}
+		if file.FileInfo().IsDir() {
+			continue
+		}
+		data, err := readZipFile(file)
+		if err != nil {
+			return nil, err
+		}
+		if err := os.WriteFile(target, data, 0644); err != nil {
+			return nil, err
+		}
+		relative, _ := filepath.Rel(w.Root, target)
+		relative = filepath.ToSlash(relative)
+		if strings.HasPrefix(clean, "cases/") {
+			cases = append(cases, relative)
+		}
+		if strings.HasPrefix(clean, "mocks/") {
+			mocks = append(mocks, relative)
+		}
+	}
+	sort.Strings(cases)
+	sort.Strings(mocks)
+	return map[string]any{"cases": cases, "mocks": mocks, "runId": runID, "caseIds": cases, "sceneId": ""}, nil
+}
+
+func readZipFile(file *zip.File) ([]byte, error) {
+	reader, err := file.Open()
+	if err != nil {
+		return nil, err
+	}
+	defer reader.Close()
+	return io.ReadAll(reader)
+}

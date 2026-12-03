@@ -31,23 +31,23 @@ class ViloxInstrumentation : Instrumentation() {
 
     override fun onStart() {
         val context = targetContext
-        var preparationId = ""
         var native: NativeRuntime? = null
         var service: java.io.Closeable? = null
         var listener: ServerSocket? = null
         synchronized(lifecycle) { if (destroyed) return; RuntimeState.message = "测试程序正在启动" }
         try {
             val config = BootstrapConfig.parse(JSONObject(File(context.filesDir, "bootstrap.json").readText()))
-            preparationId = config.preparationId
-            RuntimeDiagnostics.record(context, "foreground_service", preparationId)
             service = RuntimeService.start(context)
             if (destroyed) return
             uiAutomation.serviceInfo = uiAutomation.serviceInfo.apply {
                 flags = flags or AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
             }
             native = NativeRuntime(uiAutomation, config, context, requireNotNull(userId))
-            RuntimeDiagnostics.record(context, "listen", preparationId)
             listener = ServerSocket(config.port, 8, InetAddress.getByName(config.listenHost))
+            val pending = File(context.filesDir, "native-diagnostic.pending")
+            pending.writeText(JSONObject().put("phase", "listening").put("preparationId", config.preparationId)
+                .put("errorClass", "").put("pid", android.os.Process.myPid()).put("listenPort", listener.localPort).toString())
+            check(pending.renameTo(File(context.filesDir, "native-diagnostic.json")))
             synchronized(lifecycle) {
                 if (destroyed) return
                 RuntimeState.runtime = native
@@ -55,18 +55,16 @@ class ViloxInstrumentation : Instrumentation() {
                 RuntimeState.message = "设备程序已启动，执行详情请在电脑查看"
             }
             RuntimeService.refreshNotification(context)
-            RuntimeDiagnostics.record(context, "listening", preparationId, listenPort = listener.localPort)
             while (!listener.isClosed) {
                 val connection = listener.accept()
                 connections.add(connection)
                 try { controls.execute { try { serve(connection, native) } finally { connections.remove(connection) } } }
                 catch (_: java.util.concurrent.RejectedExecutionException) { connections.remove(connection); connection.close() }
             }
-        } catch (error: Exception) {
+        } catch (_: Exception) {
             synchronized(lifecycle) {
                 if (!destroyed) {
-                    RuntimeDiagnostics.failed(context, preparationId, error)
-                    RuntimeState.message = "设备程序不可用；请在电脑查看诊断"
+                    RuntimeState.message = "设备程序不可用；请重新连接"
                 }
             }
         } finally {

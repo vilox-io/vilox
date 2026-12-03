@@ -28,7 +28,6 @@ type Provider struct {
 	emulatorTool   string
 	processTool    string
 	socketTool     string
-	ime            imeSessions
 	editorMu       sync.Mutex
 	editorServices map[string]*editorCaptureService
 }
@@ -305,15 +304,10 @@ func (p *Provider) ExecutePreparation(ctx context.Context, r contracts.Preparati
 		}
 		return providers.PreparationResult{Resources: providers.FinishedResources(r, index, "owned-editor-service:"+r.PreparationID, true)}, nil
 	case "editor_forward":
-		route, err := p.editorRoute(r)
-		if err != nil {
+		if err := p.openEditorForward(ctx, r); err != nil {
 			return providers.PreparationResult{}, err
 		}
-		proof, err := p.OpenHostRoute(ctx, route)
-		if err != nil {
-			return providers.PreparationResult{}, err
-		}
-		return providers.PreparationResult{Resources: providers.FinishedResources(r, index, proof, true)}, nil
+		return providers.PreparationResult{Resources: providers.FinishedResources(r, index, "harmony-editor-forward:"+r.PreparationID, true)}, nil
 	case "uitest_material":
 		return p.installUiTestBridge(ctx, r, index)
 	case "uitest_forward":
@@ -435,11 +429,7 @@ func (p *Provider) ClosePreparationResource(ctx context.Context, r contracts.Pre
 		return p.closeEditorJobs(ctx, r, r.BaseDevice)
 	}
 	if resource.Kind == "harmony_editor_forward" {
-		route, err := p.editorRoute(r)
-		if err != nil {
-			return "", err
-		}
-		return p.CloseHostRoute(ctx, route)
+		return p.closeEditorForward(ctx, r)
 	}
 	if strings.HasPrefix(resource.Kind, "harmony_uitest_") {
 		return p.closeUiTestBridgeResource(ctx, r, resource)

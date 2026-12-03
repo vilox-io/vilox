@@ -1,6 +1,4 @@
 import {
-  CircleDot,
-  Crosshair,
   FileText,
   House,
   Play,
@@ -18,63 +16,77 @@ export const PAGES = [
   { id: "runs", label: "运行", icon: Play },
   { id: "network", label: "抓包", icon: RadioTower },
   { id: "plugins", label: "插件", icon: Plug },
-  { id: "inspect", label: "检查器", icon: Crosshair },
-  { id: "record", label: "录制", icon: CircleDot },
   { id: "settings", label: "设置", icon: SettingsIcon },
 ] as const satisfies ReadonlyArray<{ id: string; label: string; icon: LucideIcon }>;
 
-// These routes remain directly addressable from CLI and task context.
-export const CONTEXT_PAGES = new Set<string>(["inspect", "record"]);
-export const MAIN_PAGES = PAGES.filter(page => !CONTEXT_PAGES.has(page.id));
-
 export type Page = typeof PAGES[number]["id"];
 
-export const SETTINGS_TABS = { engine: "引擎", project: "项目", models: "模型", permissions: "权限与存储" } as const;
+export const PRIMARY_PAGES = PAGES.filter(page => !["plugins", "settings"].includes(page.id));
+export const SECONDARY_PAGES = PAGES.filter(page => ["plugins", "settings"].includes(page.id));
+
+export const SETTINGS_TABS = {
+  workspace: "工作区",
+  engine: "引擎",
+  model: "模型",
+  sources: "数据来源",
+  capture: "抓包",
+} as const;
 export type SettingsTab = keyof typeof SETTINGS_TABS;
 
-export function pageFromHash(hash: string): Page {
-  return PAGES.find(page => hash.split("?", 1)[0] === "#/" + page.id)?.id ?? "overview";
+export interface RouteTarget {
+  page: Page;
+  workspaceId: string;
+  deviceId: string;
+  runId: string;
+  settingsTab?: SettingsTab;
 }
 
-export function routeTarget(hash: string) {
-  const page = pageFromHash(hash);
-  const query = new URLSearchParams(hash.split("?").slice(1).join("?"));
+function isPage(value: string): value is Page {
+  return PAGES.some(page => page.id === value);
+}
+
+export function routeTarget(hash: string): RouteTarget {
+  const [path, search = ""] = hash.replace(/^#\/?/, "").split("?", 2);
+  const page = isPage(path) ? path : "overview";
+  const query = new URLSearchParams(search);
   const tab = query.get("tab");
-  const settingsTab = page === "settings" && tab !== null && Object.hasOwn(SETTINGS_TABS, tab) ? tab as SettingsTab : undefined;
-  return { page, settingsTab, workspaceId: query.get("workspaceId") ?? "", deviceId: query.get("deviceId") ?? "", runId: query.get("runId") ?? "" };
+  return {
+    page,
+    workspaceId: query.get("workspaceId") ?? "",
+    deviceId: query.get("deviceId") ?? "",
+    runId: query.get("runId") ?? "",
+    settingsTab: page === "settings" && tab && Object.hasOwn(SETTINGS_TABS, tab)
+      ? tab as SettingsTab
+      : undefined,
+  };
+}
+
+export interface NavigateParams {
+  deviceId?: string;
+  runId?: string;
+  settingsTab?: SettingsTab;
 }
 
 export function createNavigation(browser: Pick<Window, "location" | "history" | "addEventListener" | "removeEventListener">) {
   const listeners = new Set<() => void>();
-  const read = () => pageFromHash(browser.location.hash);
-  const canonicalize = () => {
-    const route = routeTarget(browser.location.hash);
-    const query = new URLSearchParams();
-    if (["inspect", "record"].includes(route.page)) {
-      for (const key of ["workspaceId", "deviceId", "runId"] as const) if (route[key]) query.set(key, route[key]);
-    }
-    if (route.page === "network" && route.deviceId) query.set("deviceId", route.deviceId);
-    if (route.settingsTab) query.set("tab", route.settingsTab);
-    const hash = "#/" + read() + (query.size ? "?" + query : "");
-    if (browser.location.hash !== hash) browser.history.replaceState(null, "", hash);
-  };
+  const read = () => routeTarget(browser.location.hash).page;
   const changed = () => {
-    canonicalize();
     for (const listener of listeners) listener();
   };
   return {
     read,
-    navigate(page: Page, params?: { deviceId?: string }) {
+    target: () => routeTarget(browser.location.hash),
+    navigate(page: Page, params: NavigateParams = {}) {
       const query = new URLSearchParams();
-      if (page === "network" && params?.deviceId) query.set("deviceId", params.deviceId);
+      if (params.deviceId) query.set("deviceId", params.deviceId);
+      if (params.runId) query.set("runId", params.runId);
+      if (params.settingsTab) query.set("tab", params.settingsTab);
       const hash = "#/" + page + (query.size ? "?" + query : "");
-      if (browser.location.hash === hash) return;
-      browser.location.hash = hash;
-      changed();
+      if (browser.location.hash !== hash) browser.location.hash = hash;
+      else changed();
     },
     subscribe(listener: () => void) {
       if (listeners.size === 0) {
-        canonicalize();
         browser.addEventListener("hashchange", changed);
         browser.addEventListener("popstate", changed);
       }

@@ -2,7 +2,6 @@
 """Build a local Studio App, optionally with a DMG, from one verified plugin runtime."""
 from pathlib import Path
 import argparse
-import hashlib
 import json
 import os
 import plistlib
@@ -18,12 +17,6 @@ from local_signing import (require_idle, runtime_signing, sign_app, signature,
 
 def write_json(path, value):
     path.write_text(json.dumps(value, ensure_ascii=False, indent=2) + '\n')
-
-
-def file_inventory(folder):
-    return {path.relative_to(folder).as_posix(): {
-        'sha256': hashlib.sha256(path.read_bytes()).hexdigest(), 'size': path.stat().st_size,
-    } for path in sorted(folder.rglob('*')) if path.is_file() and path.name != '.DS_Store'}
 
 
 def verify_frontend_config(config):
@@ -99,10 +92,6 @@ def build_candidate(plugin, output=None, sign_identity=None, unsigned=False, *, 
         write_json(output / 'runtime-prepared.json', prepared)
         phase = 'verify shared Studio frontend'
         verify_frontend_config(json.loads((ROOT / 'desktop/src-tauri/tauri.conf.json').read_text()))
-        frontend_files = file_inventory(ROOT / 'desktop/src-tauri/resources/runtime/web')
-        if not frontend_files or frontend_files != file_inventory(material.plugin / 'runtime/web'):
-            raise RuntimeError('Studio frontend differs from the verified browser runtime')
-        write_json(output / 'embedded-frontend-source.json', frontend_files)
         phase = 'prepare Studio assets and notices'
         subprocess.run(['node', str(ROOT / 'packaging/build-icons.mjs')], check=True)
         subprocess.run(['python3', str(ROOT / 'packaging/sbom.py')], check=True)
@@ -116,8 +105,6 @@ def build_candidate(plugin, output=None, sign_identity=None, unsigned=False, *, 
         if compliance.exists():
             shutil.rmtree(compliance)
         shutil.copytree(compliance_source, compliance)
-        compliance_files = file_inventory(compliance)
-        write_json(output / 'app-compliance.json', compliance_files)
         require_unchanged(source_hash, 'Studio asset preparation')
         # Full Studio notices are separate App resources. The canonical runtime,
         # including its original manifest, remains byte-identical to the plugin.
@@ -145,9 +132,6 @@ def build_candidate(plugin, output=None, sign_identity=None, unsigned=False, *, 
         subprocess.run(['npm', 'run', 'tauri', '--', 'build', '--debug', '--bundles', 'app'],
                        cwd=ROOT / 'desktop', env=environment, check=True)
         require_unchanged(source_hash, 'Studio compilation')
-        selected = checked_plugin(plugin, source_hash)
-        if selected.manifest_bytes != material.manifest_bytes:
-            raise RuntimeError('Selected plugin runtime changed during Studio compilation')
         if not sign_identity and signature(built_app, verify=False).get('signature') == 'ad-hoc':
             # Tauri may leave an outer ad-hoc seal before runtime resources are
             # embedded. An unsigned candidate must become genuinely unsigned;
@@ -155,8 +139,6 @@ def build_candidate(plugin, output=None, sign_identity=None, unsigned=False, *, 
             subprocess.run(['codesign', '--remove-signature', str(built_app)], check=True)
         phase = 'verify built Studio application'
         cli = verify_built_application(built_app, material)
-        if file_inventory(built_app / 'Contents/Resources/compliance') != compliance_files:
-            raise RuntimeError('Built application notices differ from the selected inventory')
         if sign_identity:
             phase = 'sign local Studio candidate'
             sign_app(built_app, sign_identity)
@@ -170,19 +152,14 @@ def build_candidate(plugin, output=None, sign_identity=None, unsigned=False, *, 
             raise RuntimeError('Studio, Engine and CLI have different signing identities')
         phase = 'retain verified Studio application'
         app = output / 'Vilox Studio.app'
-        app_files = file_inventory(built_app)
         shutil.copytree(built_app, app, symlinks=True)
         phase = 'verify retained Studio application'
-        if file_inventory(app) != app_files:
-            raise RuntimeError('Retained candidate application differs from the verified build')
         app_identity = signature(app)
         if any(app_identity[key] != value for key, value in built_identity.items() if key != 'path'):
             raise RuntimeError('Retained candidate application signing identity differs')
         verify_built_application(app, material)
         if sign_identity:
             write_json(output / 'development-signing.json', app_identity)
-        app_inventory = output / 'app-files.json'
-        write_json(app_inventory, app_files)
         version = material.manifest['version']
         dmg = None
         if package_format == 'dmg':
@@ -201,18 +178,14 @@ def build_candidate(plugin, output=None, sign_identity=None, unsigned=False, *, 
         after = require_unchanged(source_hash, packaging_phase)
         write_json(output / 'source-after.json', after)
         verify_built_application(app, material)
-        if file_inventory(app) != app_files or signature(app) != app_identity:
+        if signature(app) != app_identity:
             raise RuntimeError('Retained candidate application changed during ' + packaging_phase)
         receipt = {'candidate': True, 'scope': 'local-studio-candidate', 'format': package_format,
                    'sourceTreeSha256': source_hash,
                    'sourceBeforeSha256': source_hash, 'sourceAfterSha256': after['sourceTreeSha256'],
                    'sourceUnchanged': True, 'plugin': str(material.plugin), 'version': version,
-                   'runtimeManifestSha256': material.manifest_hash,
                    'runtimeFiles': len(material.manifest['files']), 'cli': cli,
                    'app': str(app), 'dmg': str(dmg) if dmg is not None else None,
-                   'appInventory': str(app_inventory),
-                   'appInventorySha256': hashlib.file_digest(app_inventory.open('rb'), 'sha256').hexdigest(),
-                   'dmgSha256': hashlib.file_digest(dmg.open('rb'), 'sha256').hexdigest() if dmg is not None else None,
                    'productionNotarized': False, 'developerIDSigningPerformed': False,
                    'developmentSigningPerformed': bool(sign_identity),
                    'localSigning': {**selection, 'runtime': runtime_identity, 'app': app_identity},
@@ -250,7 +223,6 @@ def install_product(app, plugin, cli_destination=None):
     with tempfile.TemporaryDirectory(prefix='.vilox-product-', dir=destination.parent) as temporary:
         stage = Path(temporary) / destination.name
         shutil.copytree(app, stage, symlinks=True)
-        if file_inventory(stage) != file_inventory(app): raise RuntimeError('Product staging differs')
         signature(stage)
         require_idle(directories=[destination])
         current = destination.lstat() if destination.exists() or destination.is_symlink() else None

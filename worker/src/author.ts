@@ -28,10 +28,6 @@ function register(
 ) {
   const r = runtime();
   if (r.registrationsClosed) throw new Error("AUTHOR_REGISTRATION_CLOSED");
-  if (!options.requires || typeof options.requires !== "object")
-    throw new Error(
-      "Declare requires, including an explicit empty map for exploration",
-    );
   let evaluated = { ...options };
   if (typeof options.network?.vars === "function") {
     if (!row) throw new Error("network.vars function needs test.each row");

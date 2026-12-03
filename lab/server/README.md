@@ -112,10 +112,10 @@ points the Lab App at the fixture through the device proxy. For example:
 
 ```sh
 python3 lab/run.py \
-  --engine-socket ACTUAL_OPERATOR_SOCKET --workspace EXACT_WORKSPACE_ID \
+  --workspace EXACT_WORKSPACE_ID \
   --device EXACT_IOS_DEVICE_ID \
   --output /absolute/new-output/new-run.json \
-  --entry-point flows.vilox.ts
+  --case acceptance/blocker-flow.vilox.ts
 ```
 
 Physical iOS automatically selects the unique current HTTP LAN origin advertised

@@ -76,9 +76,6 @@ func (p *Provider) PlanPreparation(ctx context.Context, r contracts.PreparationR
 		}
 		return p.PlatformProvider.PlanPreparation(ctx, r, prep)
 	}
-	if filepath.Base(prep.Artifact) != "vilox-ios-agent-delivery.json" {
-		return r, &providers.PrepareError{Code: "IOS_AGENT_DELIVERY_REQUIRED", BeforeEffect: true}
-	}
 	if simulator {
 		if e := providers.VerifyIOSSimulator(ctx, p.Tool, r.BaseDevice); e != nil {
 			return r, e
@@ -111,19 +108,13 @@ func (p *Provider) PlanPreparation(ctx context.Context, r contracts.PreparationR
 	if e = p.SetupParameters(ctx, &r, prep, artifact); e != nil {
 		return r, e
 	}
-	delivery, descriptor, entries, e := p.deliveryProducts(ctx, artifact)
+	entries, e := p.testProducts(ctx, artifact)
 	if e != nil {
 		return r, e
 	}
-	if e = p.validateDelivery(ctx, artifact, delivery); e != nil {
-		return r, e
-	}
 	r.Parameters["productEntries"] = entries
-	r.Parameters["iosAgentDelivery"] = delivery
-	r.Parameters["testDescriptor"] = delivery.Descriptor
-	runnerHash := componentByRole(delivery, "runner").ExecutableSHA256
-	r.Parameters["runnerExecutableHash"] = runnerHash
-	executable, e := p.runnerProductExecutable(ctx, descriptor, entries, runnerHash)
+	r.Parameters["testDescriptor"] = filepath.Base(artifact)
+	executable, e := p.runnerProductExecutable(ctx, artifact, entries)
 	if e != nil {
 		return r, e
 	}

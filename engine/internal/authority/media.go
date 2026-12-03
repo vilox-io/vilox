@@ -1,237 +1,149 @@
 package authority
 
 import (
+	"bytes"
 	"context"
-	"crypto/rand"
-	"crypto/sha256"
-	"dev.vilox/engine/internal/contracts"
-	"dev.vilox/engine/internal/providers"
-	"dev.vilox/engine/internal/store"
-	"encoding/hex"
-	"errors"
-	"github.com/gorilla/websocket"
+	"io"
+	"mime/multipart"
 	"net"
 	"net/http"
 	"strconv"
-	"sync"
 	"time"
+
+	"dev.vilox/engine/internal/contracts"
 )
 
-type mediaTicket struct {
-	Actor, Workspace, Device, Mode string
-	Expires                        time.Time
-}
-type mediaSession struct {
-	Actor, Workspace string
-	Cancel           context.CancelFunc
-}
+// Media serves the live MJPEG screen for Studio. It holds no device ownership
+// and has no session state beyond the HTTP connection.
 type Media struct {
 	Authority      *Authority
 	ScrcpyArtifact string
-	mu             sync.Mutex
-	tickets        map[string]mediaTicket
-	sessions       map[string]mediaSession
-	mjpeg          map[string]*mjpegHub
-	server         *http.Server
 	address        string
-	origins        map[string]bool
+	server         *http.Server
 }
 
 func NewMedia(a *Authority, artifact string, origins []string) (*Media, error) {
-	listener, e := net.Listen("tcp", "127.0.0.1:0")
-	if e != nil {
-		return nil, e
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return nil, err
 	}
-	m := &Media{Authority: a, ScrcpyArtifact: artifact, tickets: map[string]mediaTicket{}, sessions: map[string]mediaSession{}, mjpeg: map[string]*mjpegHub{}, address: listener.Addr().String(), origins: map[string]bool{}}
-	for _, origin := range origins {
-		m.origins[origin] = true
-	}
+	m := &Media{Authority: a, ScrcpyArtifact: artifact, address: listener.Addr().String()}
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /frames", m.frames)
+	mux.HandleFunc("GET /screen", m.screen)
 	m.server = &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second, MaxHeaderBytes: 8192}
 	go m.server.Serve(listener)
 	return m, nil
 }
-func (m *Media) Open(ctx context.Context, actor, workspace, device, mode string) (map[string]any, error) {
-	d, e := m.Authority.Device(ctx, device)
-	if e != nil {
-		return nil, e
+
+func (m *Media) Screen(ctx context.Context, deviceID string, fps, maxSide int) (string, error) {
+	if _, err := m.Authority.LiveDevice(ctx, deviceID); err != nil {
+		return "", err
 	}
-	if d.HoldID != "" {
-		h, e := m.Authority.Hold(ctx, d.HoldID, workspace)
-		if e != nil || h.WorkspaceID != workspace {
-			return nil, errors.New("MEDIA_WORKSPACE_BUSY")
-		}
+	if fps <= 0 {
+		fps = 10
 	}
-	if mode != "h264" && mode != "screenshots" && mode != "mjpeg" {
-		return nil, errors.New("MEDIA_MODE_REQUIRED")
+	if maxSide <= 0 {
+		maxSide = 1280
 	}
-	if mode == "h264" {
-		cap, ok := d.Capabilities["preview.h264"]
-		if !ok || cap.Status != "available" {
-			return nil, errors.New("MEDIA_H264_UNAVAILABLE")
-		}
-	} else if mode == "screenshots" {
-		cap, ok := d.Capabilities["observe"]
-		if !ok || cap.Status != "available" {
-			return nil, errors.New("MEDIA_OBSERVE_UNAVAILABLE")
-		}
-	} else {
-		if d.Platform != "ios" && d.Platform != "harmony" {
-			return nil, errors.New("MEDIA_MJPEG_UNAVAILABLE")
-		}
-		cap, ok := d.Capabilities["observe"]
-		if !ok || cap.Status != "available" {
-			return nil, errors.New("MEDIA_OBSERVE_UNAVAILABLE")
-		}
-	}
-	raw := make([]byte, 32)
-	if _, e = rand.Read(raw); e != nil {
-		return nil, e
-	}
-	secret := hex.EncodeToString(raw)
-	hash := sha256.Sum256(raw)
-	key := hex.EncodeToString(hash[:])
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	for k, t := range m.tickets {
-		if time.Now().After(t.Expires) {
-			delete(m.tickets, k)
-		}
-	}
-	if len(m.tickets) >= 64 {
-		return nil, errors.New("MEDIA_TICKET_BUDGET")
-	}
-	m.tickets[key] = mediaTicket{Actor: actor, Workspace: workspace, Device: device, Mode: mode, Expires: time.Now().Add(30 * time.Second)}
-	return map[string]any{"url": "ws://" + m.address + "/frames?ticket=" + secret, "expiresAt": time.Now().Add(30 * time.Second).UTC().Format(time.RFC3339Nano), "mode": mode, "evidence": false}, nil
+	query := "?deviceId=" + deviceID + "&fps=" + strconv.Itoa(fps) + "&maxSide=" + strconv.Itoa(maxSide)
+	return "http://" + m.address + "/screen" + query, nil
 }
-func (m *Media) frames(w http.ResponseWriter, r *http.Request) {
-	origin := r.Header.Get("Origin")
-	if !m.origins[origin] {
-		http.Error(w, "origin denied", 403)
+
+func (m *Media) screen(w http.ResponseWriter, r *http.Request) {
+	deviceID := r.URL.Query().Get("deviceId")
+	fps, _ := strconv.Atoi(r.URL.Query().Get("fps"))
+	maxSide, _ := strconv.Atoi(r.URL.Query().Get("maxSide"))
+	if fps <= 0 {
+		fps = 10
+	}
+	if maxSide <= 0 {
+		maxSide = 1280
+	}
+	release, err := m.Authority.holdDevice(deviceID, "studio")
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusConflict)
 		return
 	}
-	raw, e := hex.DecodeString(r.URL.Query().Get("ticket"))
-	if e != nil || len(raw) != 32 {
-		http.Error(w, "ticket denied", 403)
+	defer release()
+	device, err := m.Authority.LiveDevice(r.Context(), deviceID)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusNotFound)
 		return
 	}
-	hash := sha256.Sum256(raw)
-	key := hex.EncodeToString(hash[:])
-	m.mu.Lock()
-	ticket, ok := m.tickets[key]
-	if ok {
-		delete(m.tickets, key)
-	}
-	m.mu.Unlock()
-	if !ok || time.Now().After(ticket.Expires) {
-		http.Error(w, "ticket expired or consumed", 403)
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		http.Error(w, "streaming unsupported", http.StatusInternalServerError)
 		return
 	}
-	upgrader := websocket.Upgrader{CheckOrigin: func(r *http.Request) bool { return m.origins[r.Header.Get("Origin")] }, HandshakeTimeout: 5 * time.Second}
-	socket, e := upgrader.Upgrade(w, r, nil)
-	if e != nil {
+	w.Header().Set("Content-Type", "multipart/x-mixed-replace; boundary=frame")
+	w.WriteHeader(http.StatusOK)
+	writer := multipart.NewWriter(w)
+	if err := writer.SetBoundary("frame"); err != nil {
 		return
 	}
-	defer socket.Close()
-	socket.SetReadLimit(1024)
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	id := store.ID("preview")
-	m.mu.Lock()
-	m.sessions[id] = mediaSession{Actor: ticket.Actor, Workspace: ticket.Workspace, Cancel: cancel}
-	m.mu.Unlock()
-	defer func() { m.mu.Lock(); delete(m.sessions, id); m.mu.Unlock() }()
-	go func() {
-		for {
-			if _, _, err := socket.ReadMessage(); err != nil {
-				cancel()
-				return
-			}
-		}
-	}()
-	_ = socket.WriteJSON(map[string]any{"sessionId": id, "previewOnly": true})
-	d, e := m.Authority.Device(ctx, ticket.Device)
-	if e != nil {
-		return
-	}
-	provider := m.Authority.providers[d.Platform]
-	if ticket.Mode == "mjpeg" {
-		m.serveMJPEG(ctx, socket, d)
-		return
-	}
-	if ticket.Mode == "h264" {
-		video, ok := provider.(interface {
-			Video(context.Context, contracts.Device, string) (*providers.VideoReader, error)
+	interval := time.Second / time.Duration(fps)
+	source := m.Authority.providers[device.Platform]
+	if device.Platform != "android" {
+		streamer := source.(interface {
+			MJPEG(context.Context, contracts.Device, int, int) (io.ReadCloser, error)
 		})
-		if !ok {
-			return
-		}
-		stream, e := video.Video(ctx, d, m.ScrcpyArtifact)
-		if e != nil {
+		stream, err := streamer.MJPEG(r.Context(), device, fps, maxSide)
+		if err != nil {
 			return
 		}
 		defer stream.Close()
+		reader := multipart.NewReader(stream, "vilox")
 		for {
-			packet, e := stream.Next()
-			if e != nil {
+			part, err := reader.NextPart()
+			if err != nil {
 				return
 			}
-			packet.ReceivedAt = store.Now()
-			socket.SetWriteDeadline(time.Now().Add(2 * time.Second))
-			if e = socket.WriteJSON(packet); e != nil {
+			frame, err := io.ReadAll(part)
+			if err != nil || writeJPEGPart(writer, frame) != nil {
 				return
 			}
+			flusher.Flush()
 		}
 	}
-	if provider == nil {
-		return
-	}
-	ticker := time.NewTicker(500 * time.Millisecond)
+	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for {
-		releaseNative, e := m.Authority.nativeTurn(ctx, d.DeviceID)
-		if e != nil {
+		observation, err := m.Authority.ObserveDevice(r.Context(), deviceID, false)
+		if err != nil {
 			return
 		}
-		observation, e := provider.Observe(ctx, d, contracts.ObservePixels, providers.CaptureOptions{Keyboard: true})
-		releaseNative()
-		if e != nil {
+		if err = writeJPEGPart(writer, observation.Screenshot); err != nil {
 			return
 		}
-		packet := providers.VideoPacket{Seq: observation.CaptureSeq, Codec: "png", PTS: strconv.FormatInt(time.Now().UnixMicro(), 10), Data: observation.Screenshot, ReceivedAt: store.Now()}
-		socket.SetWriteDeadline(time.Now().Add(2 * time.Second))
-		if e = socket.WriteJSON(packet); e != nil {
-			return
-		}
+		flusher.Flush()
 		select {
-		case <-ctx.Done():
+		case <-r.Context().Done():
 			return
 		case <-ticker.C:
 		}
 	}
 }
-func (m *Media) Stop(actor, workspace, id string) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	session, ok := m.sessions[id]
-	if !ok {
+
+func writeJPEGPart(writer *multipart.Writer, frame []byte) error {
+	if len(frame) == 0 {
 		return nil
 	}
-	if session.Actor != actor || session.Workspace != workspace {
-		return errors.New("FORBIDDEN")
+	part, err := writer.CreatePart(map[string][]string{"Content-Type": {"image/jpeg"}})
+	if err != nil {
+		return err
 	}
-	session.Cancel()
+	if _, err = io.Copy(part, bytes.NewReader(frame)); err != nil {
+		return err
+	}
 	return nil
 }
+
 func (m *Media) Close() {
-	m.mu.Lock()
-	for _, session := range m.sessions {
-		session.Cancel()
+	if m != nil && m.server != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		if err := m.server.Shutdown(ctx); err != nil {
+			_ = m.server.Close()
+		}
 	}
-	for _, hub := range m.mjpeg {
-		hub.stop()
-	}
-	m.mu.Unlock()
-	m.server.Close()
 }

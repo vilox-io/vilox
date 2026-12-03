@@ -2,112 +2,148 @@ package orchestrator
 
 import (
 	"context"
-	"dev.vilox/engine/internal/contracts"
-	"dev.vilox/engine/internal/webview"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
+
+	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/webview"
 )
 
-func (o *Orchestrator) webScope(ctx context.Context, w contracts.Workspace, a contracts.Attempt) (webview.Scope, contracts.Device, error) {
-	d, err := o.Authority.Device(ctx, a.DeviceID)
-	if err != nil {
-		return webview.Scope{}, d, err
-	}
-	h, err := o.Authority.Hold(ctx, a.HoldID, w.WorkspaceID)
-	if err != nil {
-		return webview.Scope{}, d, err
-	}
-	app := contracts.AppID(w.Apps, d.Platform, d.Kind)
-	if app == "" {
-		return webview.Scope{}, d, errors.New("WORKSPACE_APP_NOT_DECLARED")
-	}
-	scope := webview.Scope{WorkspaceID: w.WorkspaceID, HoldID: h.HoldID, OwnerID: h.OwnerID, OwnerScope: h.OwnerKind, AttemptID: a.AttemptID, App: app}
-	run, err := o.Status(ctx, w.WorkspaceID, a.RunID)
-	if err != nil {
-		return scope, d, err
-	}
-	if run.Kind == "exploration" {
-		var exploration ExplorationDefinition
-		if _, err = o.Store.GetInWorkspace(ctx, "exploration_definition", a.DefinitionHash, w.WorkspaceID, &exploration); err != nil {
-			return scope, d, err
-		}
-		if exploration.Execution == nil {
-			return scope, d, nil
-		}
-	}
-	definition, err := o.attemptExecutionDefinition(ctx, w.WorkspaceID, a)
-	if err != nil {
-		return scope, d, err
-	}
-	apps, _ := definition.Config["app"].(map[string]any)
-	platformApp, _ := apps[d.Platform].(map[string]any)
+// SetWebViews wires the DOM reader shared by check.web operations.
+func (o *Orchestrator) SetWebViews(m *webview.Manager) { o.WebViews = m }
+
+// webScope identifies the run-owned browser. The run id is the owner; there is
+// no separate hold record in the new execution model.
+func (o *Orchestrator) webScope(c *cellRun) (webview.Scope, error) {
+	owner := "run:" + c.runID
+	scope := webview.Scope{WorkspaceID: c.workspaceID, HoldID: owner, AttemptID: c.attemptID, OwnerID: owner, OwnerScope: "run", App: c.appID}
+	apps, _ := c.definition.Config["app"].(map[string]any)
+	platformApp, _ := apps[c.device.Platform].(map[string]any)
 	if raw, exists := platformApp["webviewPort"]; exists {
 		port, ok := contracts.JSONInteger(raw)
 		if !ok || port < 1025 || port > 65535 {
-			return scope, d, errors.New("INVALID_FROZEN_WEBVIEW_PORT")
+			return scope, errors.New("WEBVIEW_PORT_INVALID")
 		}
 		scope.DebugPort = int(port)
 	}
-	return scope, d, nil
+	return scope, nil
 }
 
-func (o *Orchestrator) webOperation(ctx context.Context, w contracts.Workspace, a contracts.Attempt, operation string, params map[string]any) (any, error) {
-	manager := o.Authority.WebViews
-	if manager == nil {
-		return nil, errors.New("WEBVIEW_UNAVAILABLE")
-	}
-	scope, d, err := o.webScope(ctx, w, a)
+func (o *Orchestrator) webAnchor(ctx context.Context, c *cellRun) (webview.NativeAnchor, error) {
+	observation, err := c.observeTree(ctx)
 	if err != nil {
-		return nil, err
+		return webview.NativeAnchor{}, err
 	}
-	anchor, release, err := o.Authority.ObserveWebContext(ctx, w.WorkspaceID, a.HoldID, a.AttemptID)
+	scope, err := o.webScope(c)
 	if err != nil {
-		return nil, err
+		return webview.NativeAnchor{}, err
 	}
-	defer release()
-	if err = o.addAttemptEvidence(ctx, w.WorkspaceID, a.AttemptID, []string{anchor.EvidenceRef}); err != nil {
-		return nil, err
+	return webview.NativeAnchor{
+		AnchorID:         "run:" + c.attemptID,
+		WorkspaceID:      scope.WorkspaceID,
+		HoldID:           scope.HoldID,
+		OwnerID:          scope.OwnerID,
+		DeviceID:         c.device.DeviceID,
+		Epoch:            c.device.Epoch,
+		SessionID:        c.device.SessionID,
+		AppContext:       observation.AppContext,
+		StudioInstanceID: "run",
+	}, nil
+}
+
+func (o *Orchestrator) webOperation(ctx context.Context, c *cellRun, operation string, params map[string]any) stepOutcome {
+	if o.WebViews == nil {
+		return stepOutcome{Err: errors.New("WEBVIEW_UNAVAILABLE")}
 	}
-	if err = o.Authority.ValidateWebAnchorRead(ctx, w.WorkspaceID, a.HoldID, anchor); err != nil {
-		return nil, err
+	manager := o.WebViews
+	scope, err := o.webScope(c)
+	if err != nil {
+		return stepOutcome{Err: err}
 	}
-	var result any
+	anchor, err := o.webAnchor(ctx, c)
+	if err != nil {
+		return stepOutcome{Err: err}
+	}
 	switch operation {
 	case "web.targets":
-		result, err = manager.Targets(ctx, scope, d, anchor)
+		targets, err := manager.Targets(ctx, scope, c.device, anchor)
+		if err != nil {
+			return stepOutcome{Err: err}
+		}
+		return stepOutcome{Value: targets}
 	case "web.bind":
 		var request contracts.WebBindRequest
-		if err = decodeOperationParams(params, &request); err != nil {
-			return nil, err
+		if err := decodeOperationParams(params, &request); err != nil {
+			return stepOutcome{Err: err}
 		}
-		var binding contracts.WebBinding
-		binding, err = manager.Bind(ctx, scope, d, anchor, request)
-		if err == nil {
-			err = o.Authority.EnableWebBinding(ctx, w.WorkspaceID, a.HoldID, anchor, binding)
+		binding, err := manager.Bind(ctx, scope, c.device, anchor, request)
+		if err != nil {
+			return stepOutcome{Err: err}
 		}
-		result = binding
+		return stepOutcome{Value: binding}
 	case "web.inspect":
 		var request contracts.WebInspectRequest
-		if err = decodeOperationParams(params, &request); err != nil {
-			return nil, err
+		if err := decodeOperationParams(params, &request); err != nil {
+			return stepOutcome{Err: err}
 		}
-		var inspection contracts.WebInspection
-		inspection, err = manager.Inspect(ctx, scope, d, anchor, request)
-		if err == nil {
-			err = o.addAttemptEvidence(ctx, w.WorkspaceID, a.AttemptID, []string{inspection.EvidenceRef})
+		inspection, err := manager.Inspect(ctx, scope, c.device, anchor, request)
+		if err != nil {
+			return stepOutcome{Err: err}
 		}
-		result = inspection
+		return stepOutcome{Value: inspection}
 	default:
-		return nil, errors.New("UNKNOWN_WEBVIEW_OPERATION")
+		return stepOutcome{Err: errors.New("UNKNOWN_WEBVIEW_OPERATION")}
 	}
-	if err != nil {
-		return nil, err
+}
+
+func (o *Orchestrator) checkWeb(ctx context.Context, c *cellRun, params map[string]any) stepOutcome {
+	if err := contracts.Validate("AttemptCheckWebParams", params); err != nil {
+		return stepOutcome{Err: err}
 	}
-	if err = o.Authority.ValidateWebAnchorRead(ctx, w.WorkspaceID, a.HoldID, anchor); err != nil {
-		return nil, err
+	id := getString(params, "obligationId")
+	matcher := getString(params, "matcher")
+	expected := params["expected"]
+	assertion := rundirAssertion(id, "web", expected, "")
+	timeout := durationParam(params, 10*time.Second)
+	deadline := time.Now().Add(timeout)
+	for {
+		inspection := o.webOperation(ctx, c, "web.inspect", params)
+		if inspection.Err != nil {
+			return stepOutcome{Assertion: assertion, Err: inspection.Err}
+		}
+		view, _ := inspection.Value.(contracts.WebInspection)
+		matched, known := webMatches(view, matcher, expected)
+		if negated, _ := params["negated"].(bool); negated && known {
+			matched = !matched
+		}
+		assertion.Actual = webActual(view)
+		if known && matched {
+			return stepOutcome{Assertion: assertion, Value: map[string]any{"status": "pass", "obligationId": id}}
+		}
+		if time.Now().After(deadline) {
+			if !known {
+				return stepOutcome{Assertion: assertion, Err: errors.New("ASSERTION_UNVERIFIED: DOM facts unavailable")}
+			}
+			return stepOutcome{Assertion: assertion, Err: errors.New("ASSERTION_FAILED: DOM did not satisfy the expectation")}
+		}
+		select {
+		case <-ctx.Done():
+			return stepOutcome{Assertion: assertion, Err: ctx.Err()}
+		case <-time.After(150 * time.Millisecond):
+		}
 	}
-	return result, nil
+}
+
+func webActual(view contracts.WebInspection) string {
+	if !view.Complete {
+		return "incomplete DOM"
+	}
+	if len(view.Elements) == 1 {
+		return view.Elements[0].Text
+	}
+	return fmt.Sprintf("elements=%d", view.Total)
 }
 
 func webMatches(view contracts.WebInspection, matcher string, expected any) (bool, bool) {
@@ -115,8 +151,8 @@ func webMatches(view contracts.WebInspection, matcher string, expected any) (boo
 		return false, false
 	}
 	if matcher == "count" {
-		n, ok := contracts.JSONInteger(expected)
-		return ok && view.Total == n, ok
+		value, ok := contracts.JSONInteger(expected)
+		return ok && view.Total == value, ok
 	}
 	if matcher == "hidden" && view.Total == 0 {
 		return true, true
@@ -124,77 +160,31 @@ func webMatches(view contracts.WebInspection, matcher string, expected any) (boo
 	if view.Total != 1 || len(view.Elements) != 1 {
 		return false, false
 	}
-	e := view.Elements[0]
+	element := view.Elements[0]
 	switch matcher {
 	case "visible":
-		v, ok := expected.(bool)
-		return ok && e.Visible == v, ok
+		value, ok := expected.(bool)
+		return ok && element.Visible == value, ok
 	case "hidden":
-		return !e.Visible, true
+		return !element.Visible, true
 	case "text":
-		v, ok := expected.(string)
-		// Layout whitespace belongs to rendered text semantics. Normalize both
-		// sides here; raw evidence and input-value comparisons remain exact.
-		return ok && e.TextComplete && strings.Join(strings.Fields(e.Text), " ") == strings.Join(strings.Fields(v), " "), ok && e.TextComplete
+		value, ok := expected.(string)
+		return ok && element.TextComplete && strings.Join(strings.Fields(element.Text), " ") == strings.Join(strings.Fields(value), " "), ok && element.TextComplete
 	case "value":
-		v, ok := expected.(string)
-		return ok && e.ValueAvailable && e.Value != nil && *e.Value == v, ok && e.ValueAvailable && e.Value != nil
+		value, ok := expected.(string)
+		return ok && element.ValueAvailable && element.Value != nil && *element.Value == value, ok && element.ValueAvailable && element.Value != nil
 	case "enabled":
-		v, ok := expected.(bool)
-		return ok && e.Enabled == v, ok
+		value, ok := expected.(bool)
+		return ok && element.Enabled == value, ok
 	case "editable":
-		v, ok := expected.(bool)
-		return ok && e.Editable == v, ok
+		value, ok := expected.(bool)
+		return ok && element.Editable == value, ok
 	case "focused":
-		v, ok := expected.(bool)
-		return ok && e.Focused == v, ok
+		value, ok := expected.(bool)
+		return ok && element.Focused == value, ok
 	case "checked":
-		v, ok := expected.(bool)
-		return ok && e.Checked != nil && *e.Checked == v, ok && e.Checked != nil
+		value, ok := expected.(bool)
+		return ok && element.Checked != nil && *element.Checked == value, ok && element.Checked != nil
 	}
 	return false, false
-}
-
-func (o *Orchestrator) checkWeb(ctx context.Context, w contracts.Workspace, a contracts.Attempt, params map[string]any) (contracts.CheckResult, error) {
-	if err := contracts.Validate("AttemptCheckWebParams", params); err != nil {
-		return contracts.CheckResult{}, err
-	}
-	checkCtx, cancel := context.WithTimeout(ctx, durationParam(params, 10000))
-	defer cancel()
-	end, _ := checkCtx.Deadline()
-	status, message := "fail", "DOM did not satisfy the frozen expectation"
-	refs := []string{}
-	for {
-		value, err := o.webOperation(checkCtx, w, a, "web.inspect", map[string]any{"contextId": params["contextId"], "selector": params["selector"]})
-		if err != nil {
-			return o.recordCheck(ctx, w, a, getString(params, "obligationId"), "ui", "dom-tree", "unverified", refs, "DOM observation unavailable: "+err.Error(), executedCheckRequest{"check.web", params})
-		}
-		view := value.(contracts.WebInspection)
-		refs = []string{view.EvidenceRef}
-		matched, known := webMatches(view, getString(params, "matcher"), params["expected"])
-		if negated, _ := params["negated"].(bool); negated && known {
-			matched = !matched
-		}
-		if !known {
-			status = "unverified"
-		} else {
-			status = "fail"
-		}
-		if known && matched {
-			status, message = "pass", ""
-			break
-		}
-		if time.Now().After(end) {
-			break
-		}
-		select {
-		case <-checkCtx.Done():
-			if ctx.Err() != nil {
-				return contracts.CheckResult{}, ctx.Err()
-			}
-			return o.recordCheck(ctx, w, a, getString(params, "obligationId"), "ui", "dom-tree", status, refs, message, executedCheckRequest{"check.web", params})
-		case <-time.After(100 * time.Millisecond):
-		}
-	}
-	return o.recordCheck(ctx, w, a, getString(params, "obligationId"), "ui", "dom-tree", status, refs, message, executedCheckRequest{"check.web", params})
 }

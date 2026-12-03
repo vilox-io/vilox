@@ -191,11 +191,11 @@ func Claim(r contracts.PreparationRecord, d contracts.Device, prior *contracts.P
 	case "native":
 		// Explicit preparation may claim an unprepared device. A retained
 		// session or preparation still requires its actual resource closure.
-		if d.HoldID != "" || d.ActiveInputID != "" || prior != nil && !closed {
+		if prior != nil && !closed {
 			return r, d, errors.New("DEVICE_BINDING_MUST_CLOSE_OR_IS_BUSY")
 		}
 	case "wireless":
-		if d.HoldID != "" || d.ActiveInputID != "" || prior == nil || prior.State != "completed" {
+		if prior == nil || prior.State != "completed" {
 			return r, d, errors.New("READY_PREPARATION_REQUIRED_FOR_WIRELESS")
 		}
 		r.Dependencies = []string{prior.PreparationID}

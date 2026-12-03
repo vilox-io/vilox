@@ -56,18 +56,6 @@ func (t *memoryTxn) commit() {
 	}
 }
 
-// mark and restore delimit a SAVEPOINT. Rows are immutable once stored, so a
-// shallow copy of the pending map is enough.
-func (t *memoryTxn) mark() map[string]*memoryRow {
-	copied := make(map[string]*memoryRow, len(t.changes))
-	for key, row := range t.changes {
-		copied[key] = row
-	}
-	return copied
-}
-
-func (t *memoryTxn) restore(m map[string]*memoryRow) { t.changes = m }
-
 // lookup runs with memoryMu held by the transaction.
 func (t *memoryTxn) lookup(kind, id string) (memoryRow, bool) {
 	key := memoryKey(kind, id)
@@ -82,8 +70,8 @@ func (t *memoryTxn) lookup(kind, id string) (memoryRow, bool) {
 }
 
 func (t *memoryTxn) write(d Doc) error {
-	if d.ReadOnly || d.OwnerGuard != nil {
-		if d.ReadOnly && (d.Expected == nil && d.Check == nil || d.CreateOnly || d.Value != nil || d.Delete) {
+	if d.ReadOnly {
+		if d.Expected == nil && d.Check == nil || d.CreateOnly || d.Value != nil {
 			return errors.New("read-only guard requires an expected revision or condition and no mutation")
 		}
 		row, ok := t.lookup(d.Kind, d.ID)
@@ -98,24 +86,6 @@ func (t *memoryTxn) write(d Doc) error {
 				return &guardRejection{cause: err}
 			}
 		}
-		if d.OwnerGuard != nil {
-			if err := d.OwnerGuard.Check(row.body); err != nil {
-				return &guardRejection{cause: err}
-			}
-		}
-		if d.ReadOnly {
-			return nil
-		}
-	}
-	if d.Delete {
-		if d.Expected == nil || d.CreateOnly || d.Value != nil {
-			return errors.New("deletion requires an expected revision and no replacement")
-		}
-		row, ok := t.lookup(d.Kind, d.ID)
-		if !ok || row.workspace != d.Workspace || row.revision != *d.Expected {
-			return ErrConflict
-		}
-		t.changes[memoryKey(d.Kind, d.ID)] = nil
 		return nil
 	}
 	body, err := json.Marshal(d.Value)

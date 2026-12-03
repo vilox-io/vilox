@@ -1,216 +1,229 @@
-import { call } from "./bridge";
-import {
-  cacheReport,
-  cachedReport,
-  ReportCacheWriteError,
-} from "./cache";
-import type {
-  Workspace,
-  Device,
-  DeviceOccupancy,
-  DiscoveryCandidate,
-  Hold,
-  PreparationSummary,
-  Run,
-  RunReport,
-  CaseVersion,
-  StudioRejectedDocument,
-} from "./generated/protocol";
-import type { Draft, Session } from "./types";
-import type { CaseDraftOpenRequest } from "./features/Cases";
-import type { DownloadFeedback } from "./native-download";
-import type { StudioCollection } from "./snapshot-refresh";
-export type { StudioSnapshot, StudioHistoryPage } from "./generated/protocol";
-export type HistoryState = Partial<
-  Record<
-    StudioCollection,
-    { revision: string; nextCursor?: string; count: number; rejected: StudioRejectedDocument[]; stale: boolean }
-  >
->;
-export type StudioConnection = "connecting" | "online" | "failed";
-export interface StudioState {
-  workspaces: Workspace[];
-  workspace: string;
-  devices: Device[];
-  deviceOccupancies: DeviceOccupancy[];
-  candidates: DiscoveryCandidate[];
-  manualHolds: Hold[];
-  preparations: PreparationSummary[];
-  runs: Run[];
-  drafts: Draft[];
-  versions: CaseVersion[];
-  sessions: Session[];
-  draftOpenRequest: CaseDraftOpenRequest | undefined;
-  history: HistoryState;
-  loadingPages: StudioCollection[];
-  historyError: string;
-  connection: StudioConnection;
-  snapshotAsOf: string;
-  busy: boolean;
-  error: string;
-  reportCacheWarning: string;
-  notice: string;
-  downloads: DownloadFeedback[];
-  dialog: "workspace" | "run" | "explore" | null;
-  report: RunReport | null;
-  exploreDevices: string[];
-  selectedRun: Run | null;
-  search: boolean;
-  connectionRevision: number;
-  runActivity: Record<string, string>;
-  startupComplete: boolean;
-  selectedDeviceId: string;
-  workbenchDefinition: string;
-  workbenchDevices: string[];
-}
-export type StudioUpdate<T> = T | ((before: T) => T);
-export function createStudioStore(workspace: string, startupComplete: boolean) {
-  let state: StudioState = {
-    workspace,
-    startupComplete,
-    workspaces: [],
-    devices: [],
-    deviceOccupancies: [],
-    candidates: [],
-    manualHolds: [],
-    preparations: [],
-    runs: [],
-    drafts: [],
-    versions: [],
-    sessions: [],
-    draftOpenRequest: undefined,
-    history: {},
-    loadingPages: [],
-    historyError: "",
-    connection: "connecting",
-    snapshotAsOf: "0",
-    busy: false,
-    error: "",
-    reportCacheWarning: "",
-    notice: "",
-    downloads: [],
-    dialog: null,
-    report: null,
-    exploreDevices: [],
-    selectedRun: null,
-    search: false,
-    connectionRevision: 0,
-    runActivity: {},
-    selectedDeviceId: "",
-    workbenchDefinition: "",
-    workbenchDevices: [],
-  };
-  const listeners = new Set<() => void>();
-  const setters = new Map<keyof StudioState, unknown>();
-  let transactions = 0,
-    changed = false;
-  function publish() {
-    if (!transactions && changed) {
-      changed = false;
-      for (const listener of [...listeners]) listener();
-    }
-  }
-  function set<K extends keyof StudioState>(
-    key: K,
-    update: StudioUpdate<StudioState[K]>,
-  ) {
-    const value =
-      typeof update === "function"
-        ? (update as (previous: StudioState[K]) => StudioState[K])(state[key])
-        : update;
-    if (Object.is(state[key], value)) return;
-    state = { ...state, [key]: value };
-    changed = true;
-    publish();
-  }
-  return {
-    read: () => state,
-    set,
-    subscribe(listener: () => void) {
-      listeners.add(listener);
-      return () => {
-        listeners.delete(listener);
-      };
-    },
-    setter<K extends keyof StudioState>(
-      key: K,
-    ): (value: StudioUpdate<StudioState[K]>) => void {
-      if (!setters.has(key))
-        setters.set(key, (value: StudioUpdate<StudioState[K]>) =>
-          set(key, value),
-        );
-      return setters.get(key) as (value: StudioUpdate<StudioState[K]>) => void;
-    },
-    transaction<T>(action: () => T): T {
-      transactions++;
-      try {
-        return action();
-      } finally {
-        transactions--;
-        publish();
-      }
-    },
-  };
+import type { BadgeTone } from "./ui";
+
+export type ConnectionState = "connecting" | "online" | "offline";
+export type Platform = "android" | "ios" | "harmony";
+export type DeviceState = "idle" | "running" | "needsPrepare" | "error";
+export type RunStatus = "queued" | "running" | "passed" | "failed" | "skipped" | "cancelled";
+
+export interface WorkspaceView {
+  workspaceId: string;
+  name: string;
+  root: string;
+  apps?: Record<string, string>;
+  plugins?: Record<string, unknown>;
+  environment?: Record<string, unknown>;
 }
 
-export async function openCurrentReport(
-  {
-    workspace,
-    runId,
-    online,
-    current,
-    opened,
-    unavailable,
-    cacheUnavailable,
-  }: {
-    workspace: string;
-    runId: string;
-    online: boolean;
-    current: () => boolean;
-    opened: (report: RunReport) => void;
-    unavailable: (message: string) => void;
-    cacheUnavailable: (message: string) => void;
-  },
-  io = {
-    read: (workspace: string, runId: string) =>
-      call("report.get", workspace, { runId }),
-    remember: cacheReport,
-    cached: cachedReport,
-  },
-) {
-  if (!current()) return;
-  try {
-    let cacheWarning = "";
-    let value = online
-      ? await io.read(workspace, runId)
-      : await io.cached(runId);
-    if (!current()) return;
-    if (
-      value.workspaceId !== workspace ||
-      value.run.workspaceId !== workspace ||
-      value.run.runId !== runId
-    )
-      throw new Error("报告身份与当前运行或工作区不一致");
-    if (online) {
-      try {
-        value = await io.remember(value);
-      } catch (error) {
-        if (!(error instanceof ReportCacheWriteError)) throw error;
-        value = error.report;
-        cacheWarning = error.message;
-      }
-      if (!current()) return;
-      if (
-        value.workspaceId !== workspace ||
-        value.run.workspaceId !== workspace ||
-        value.run.runId !== runId
-      )
-        throw new Error("已校验报告身份与当前运行或工作区不一致");
-    }
-    if (current()) opened(value);
-    if (cacheWarning && current()) cacheUnavailable(cacheWarning);
-  } catch (error) {
-    if (current())
-      unavailable(error instanceof Error ? error.message : "报告不可用");
-  }
+export interface DeviceView {
+  deviceId: string;
+  name: string;
+  platform: Platform;
+  kind: string;
+  connection: string;
+  osVersion: string;
+  state: DeviceState;
+  occupiedBy?: string;
+}
+
+export interface RunSummary {
+  runId: string;
+  kind?: string;
+  status: RunStatus;
+  rerunOf?: string;
+  createdAt?: string;
+  startedAt?: string;
+  finishedAt?: string;
+  devices: string[];
+  cases: string[];
+}
+
+export interface TaskBasis {
+  type: string;
+  ref: string;
+}
+
+export interface TaskPoint {
+  id: string;
+  text: string;
+  basis: TaskBasis | null;
+  cases: string[];
+  new: boolean;
+  mocks: string[];
+}
+
+export interface PlannedMock {
+  name: string;
+  point: string;
+  rule: Record<string, unknown>;
+}
+
+export interface TaskView {
+  id: string;
+  title: string;
+  input: { text?: string; tapd?: string; mr?: string };
+  app?: { platform?: string; source?: string; build?: string; commit?: string };
+  points: TaskPoint[];
+  devices: string[];
+  runs: string[];
+  status: "planned" | "running" | "done";
+  warnings?: string[];
+  plannedMocks?: PlannedMock[];
+}
+
+export interface PluginSource {
+  id: string;
+  kind: "protocol" | "code" | "knowledge" | string;
+  name?: string;
+  repository?: string;
+  directory?: string;
+  description?: string;
+}
+
+export interface PluginAction {
+  id: string;
+  name: string;
+  description?: string;
+  command: string;
+}
+
+export interface PluginEnvironment {
+  command: string;
+  options: string[];
+  captureHosts?: string[];
+}
+
+export interface PluginMigration {
+  id: string;
+  name: string;
+  command: string;
+}
+
+export interface PluginView {
+  id: string;
+  name: string;
+  version: string;
+  kind: string;
+  description?: string;
+  family?: { id: string; name: string };
+  enabled: boolean;
+  directory?: string;
+  problem?: string;
+  sources?: PluginSource[];
+  environment?: PluginEnvironment;
+  migrations?: PluginMigration[];
+  actions?: PluginAction[];
+}
+
+export interface ModelView {
+  provider?: string;
+  model?: string;
+  reasoning?: string;
+}
+
+export interface ContextSourceView {
+  id?: string;
+  sourceId?: string;
+  kind: "protocol" | "code" | "knowledge" | string;
+  plugin: string;
+  name?: string;
+  repository?: string;
+  commit?: string;
+  fallback?: boolean;
+}
+
+export interface EngineStatusView {
+  runtimeId?: string;
+  pid?: number;
+  phase?: string;
+  protocolVersion?: string;
+  stateRoot?: string;
+  startedAt?: string;
+  inFlight?: number;
+}
+
+const PLATFORM_LABELS: Record<string, string> = {
+  android: "Android",
+  ios: "iOS",
+  harmony: "HarmonyOS",
+};
+
+const DEVICE_STATE_LABELS: Record<DeviceState, string> = {
+  idle: "空闲",
+  running: "运行中",
+  needsPrepare: "需要准备",
+  error: "出错",
+};
+
+const RUN_STATUS: Record<RunStatus, { label: string; tone: BadgeTone }> = {
+  queued: { label: "排队中", tone: "muted" },
+  running: { label: "运行中", tone: "info" },
+  passed: { label: "通过", tone: "ok" },
+  failed: { label: "失败", tone: "err" },
+  skipped: { label: "跳过", tone: "muted" },
+  cancelled: { label: "已取消", tone: "muted" },
+};
+
+export function platformLabel(platform: string) {
+  return PLATFORM_LABELS[platform] ?? platform;
+}
+
+export function deviceKindLabel(kind: string) {
+  if (kind === "physical") return "真机";
+  if (kind === "simulator") return "模拟器";
+  return "设备";
+}
+
+export function deviceStateLabel(state: string) {
+  return DEVICE_STATE_LABELS[state as DeviceState] ?? state;
+}
+
+export function deviceStateTone(state: string): BadgeTone {
+  if (state === "running") return "info";
+  if (state === "needsPrepare") return "warn";
+  if (state === "error") return "err";
+  return "muted";
+}
+
+export function runStatus(status: string) {
+  return RUN_STATUS[status as RunStatus] ?? { label: status, tone: "muted" as BadgeTone };
+}
+
+export function caseNameFromPath(path: string) {
+  const name = path.split("/").pop() ?? path;
+  return name.replace(/\.vilox\.ts$/, "");
+}
+
+export function relativeTime(value?: string) {
+  if (!value) return "—";
+  const time = new Date(value).getTime();
+  if (!Number.isFinite(time)) return "—";
+  const delta = Date.now() - time;
+  if (delta < 60_000) return "刚刚";
+  if (delta < 3_600_000) return Math.floor(delta / 60_000) + " 分钟前";
+  if (delta < 86_400_000) return Math.floor(delta / 3_600_000) + " 小时前";
+  if (delta < 7 * 86_400_000) return Math.floor(delta / 86_400_000) + " 天前";
+  return new Date(time).toLocaleDateString("zh-CN", { month: "numeric", day: "numeric" });
+}
+
+export function isToday(value?: string) {
+  if (!value) return false;
+  const date = new Date(value);
+  const now = new Date();
+  return date.getFullYear() === now.getFullYear()
+    && date.getMonth() === now.getMonth()
+    && date.getDate() === now.getDate();
+}
+
+export function runPassRate(runs: RunSummary[]) {
+  const finished = runs.filter(run => run.status === "passed" || run.status === "failed");
+  if (!finished.length) return "—";
+  return Math.round(finished.filter(run => run.status === "passed").length / finished.length * 100) + "%";
+}
+
+export function taskNeedsConfirm(task: TaskView) {
+  return task.points.some(point => point.new) || (task.plannedMocks?.length ?? 0) > 0;
+}
+
+export function taskMissingBasis(task: TaskView) {
+  return task.points.filter(point => !point.basis).length;
 }

@@ -2,9 +2,7 @@ import {asset} from "./author.js";
 import { randomUUID } from "node:crypto";
 import { ownOperation, sendOperation, op, OpError } from "./operation.js";
 import { runtime } from "./runtime.js";
-import { parseLosslessJSON, type LosslessJSONValue } from "./json.js";
-import type {FlowDecodeOutput,FlowDecodeSection} from "./generated/protocol.js";
-import type { AttemptNetRequestParams, AttemptNetCaptureParams, CheckResult, NetworkCapturedRequest, NetworkMockMutation, NetworkMockRegistration, NetworkRequestMatch, NetworkRequestResult, NetworkRule,NetworkRecording,AttemptNetRecordStartParams,AttemptNetDecodeParams,NetworkFlowDecodeResult,AttemptNetObserveParams,NetworkRequestObservation } from "./generated/protocol.js";
+import type { AttemptNetRequestParams, AttemptNetCaptureParams, AttemptNetDecodeParams, CheckResult, NetworkCapturedRequest, NetworkFlowDecodeResult, NetworkMockMutation, NetworkMockRegistration, NetworkRequestMatch, NetworkRequestResult, NetworkRule,NetworkRecording,AttemptNetRecordStartParams,AttemptNetObserveParams,NetworkRequestObservation } from "./generated/protocol.js";
 
 /** Live waits stop after at least times matches; they do not prove an exact count. */
 export interface NetworkWaitOptions { times?: number; timeoutMs?: number; signal?: AbortSignal; recordingId?: never }
@@ -18,12 +16,6 @@ export interface NetworkRequestAssertion {
 }
 export interface NetworkMockHandle extends NetworkMockRegistration { stop(): Promise<NetworkMockMutation> }
 export interface NetworkRecordingHandle extends NetworkRecording { stop(options?: {signal?: AbortSignal}): Promise<NetworkRecording> }
-export interface NetworkDecodedFlowOutput extends Omit<FlowDecodeOutput, "sections"> {
-  sections: Array<Omit<FlowDecodeSection, "data"> & {data?: Record<string, LosslessJSONValue>}>;
-}
-/** outputJSON preserves JSON numeric types and literals for attachment/export.
- * output exposes safe fields normally and exact numeric literals as JSONNumber. */
-export interface NetworkDecodedFlowResult extends NetworkFlowDecodeResult { output: NetworkDecodedFlowOutput }
 function readSignal(signal?: AbortSignal): AbortSignal {
   return signal ? AbortSignal.any([runtime().signal, signal]) : runtime().signal;
 }
@@ -88,14 +80,9 @@ export function createNetworkScope() {
       ownOperation(() => sendOperation<NetworkCapturedRequest>("net.capture", {
         match, ...(options.timeoutMs === undefined ? {} : {timeoutMs:options.timeoutMs}), ...(options.decode ? { decode: options.decode } : {}),
       }, readSignal(options.signal))),
+    decode: (flowId: string, decoder: Omit<AttemptNetDecodeParams, "flowId">, options: {signal?: AbortSignal} = {}): Promise<NetworkFlowDecodeResult> =>
+      ownOperation(() => sendOperation<NetworkFlowDecodeResult>("net.decode", {flowId, ...decoder}, readSignal(options.signal))),
     mock,
-    decode: (flowId: string, decoder: Omit<AttemptNetDecodeParams,"flowId">, options: {signal?: AbortSignal} = {}): Promise<NetworkDecodedFlowResult> =>
-      ownOperation(async () => {
-        if(decoder.contextAsset!==undefined)asset(decoder.contextAsset);
-        const result = await sendOperation<NetworkFlowDecodeResult>("net.decode", {flowId,...decoder},readSignal(options.signal));
-        const output = parseLosslessJSON(result.outputJSON) as unknown as NetworkDecodedFlowOutput;
-        return {...result, output};
-      }),
     replay: (assetPath: string): Promise<NetworkMockHandle> => ownOperation(async () => {
       asset(assetPath); // Verify this exact file belongs to the frozen closure before dispatch.
       return trackMock(await op<NetworkMockRegistration>("net.replay", {assetPath}));

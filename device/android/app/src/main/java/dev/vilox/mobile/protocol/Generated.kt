@@ -34,64 +34,6 @@ const val PROTOCOL_VERSION = "2.0.0"
   val `requestId`: String? = null,
   val `state`: String,
 )
-@Serializable data class HarmonyCertificateMaterial(
-  val `operationId`: String,
-  val `deviceId`: String,
-  val `preparationId`: String,
-  val `networkSessionId`: String,
-  val `caDer`: String,
-  val `caSha256`: String,
-)
-@Serializable data class HarmonyCertificateOperation(
-  val `operationId`: String,
-  val `currentOperationId`: String,
-  val `record`: HarmonyCertificateRecord,
-)
-@Serializable data class HarmonyCertificateRecord(
-  val `version`: Long,
-  val `request`: HarmonyCertificateMaterial,
-  val `material`: HarmonyCertificateValidation,
-  val `trust`: HarmonyCertificateTrust,
-  val `lastCompleteTrust`: HarmonyCertificateTrust? = null,
-  val `querySequence`: Long,
-  val `actions`: List<HarmonyCertificateUIAction>,
-  val `updatedAt`: String,
-)
-@Serializable data class HarmonyCertificateTrust(
-  val `state`: String,
-  val `scope`: String,
-  val `observedAt`: String,
-  val `matches`: List<HarmonyCertificateTrustMatch>,
-  val `sdkCode`: Long? = null,
-  val `error`: String? = null,
-)
-@Serializable data class HarmonyCertificateTrustMatch(
-  val `uri`: String,
-  val `enabled`: Boolean,
-  val `systemCaDer`: String,
-  val `derSha256`: String,
-  val `fingerprintSha256`: String,
-  val `subjectName`: String,
-)
-@Serializable data class HarmonyCertificateUIAction(
-  val `actionId`: String,
-  val `kind`: String,
-  val `stage`: String,
-  val `state`: String,
-  val `admittedAt`: String,
-  val `observedAt`: String? = null,
-  val `uri`: String? = null,
-  val `fileSha256`: String? = null,
-  val `sdkCode`: Long? = null,
-  val `error`: String? = null,
-)
-@Serializable data class HarmonyCertificateValidation(
-  val `derBytes`: Long,
-  val `selfSignedCA`: Boolean,
-  val `checkedAt`: String,
-  val `notBefore`: String,
-  val `notAfter`: String,
-)
 @Serializable data class IOSAgentControlBinding(
   val `controlPreparationId`: String,
   val `deviceId`: String,
@@ -100,7 +42,6 @@ const val PROTOCOL_VERSION = "2.0.0"
   val `engineIdentity`: String,
   val `bootstrapSHA256`: String,
   val `agentIncarnationId`: String,
-  val `sourceIdentity`: IOSPacketTunnelSourceIdentity,
   val `state`: String,
   val `observedAt`: String,
   val `activeOperationId`: String? = null,
@@ -115,7 +56,6 @@ typealias IOSAgentControlBindingReference = IOSAgentControlBinding
   val `principalId`: String,
   val `engineIdentity`: String,
   val `nonce`: String,
-  val `delivery`: IOSPacketTunnelDeliveryIdentity,
   val `networkSessionId`: String,
 )
 typealias IOSAgentControlBootstrapReference = IOSAgentControlBootstrap
@@ -139,7 +79,6 @@ typealias IOSAgentControlRequestReference = IOSAgentControlRequest
   val `nonce`: String,
   val `payloadSHA256`: String,
   val `agentIncarnationId`: String,
-  val `sourceIdentity`: IOSPacketTunnelSourceIdentity,
   val `state`: String,
   val `quiescent`: Boolean,
   val `observedAt`: String,
@@ -166,7 +105,6 @@ typealias IOSAgentControlResponseReference = IOSAgentControlResponse
 @Serializable data class IOSPacketSourceFrontierInventory(
   val `owner`: NativeNetworkCaptureOwner,
   val `planHash`: String,
-  val `sourceIdentity`: IOSPacketTunnelSourceIdentity,
   val `fenceRequestId`: String,
   val `hostStopRequestId`: String? = null,
   val `eventHighWatermark`: String,
@@ -195,104 +133,6 @@ typealias IOSAgentControlResponseReference = IOSAgentControlResponse
   val `originalControlBootstrapSHA256`: String,
   val `controllerControlBootstrapSHA256`: String,
   val `controlKind`: String,
-)
-@Serializable data class IOSPacketTunnelCaptureScope(
-  val `kind`: String,
-)
-@Serializable data class IOSPacketTunnelCarrierTLS(
-  val `version`: String,
-  val `serverSPKISHA256`: String,
-  val `protocol`: String,
-)
-@Serializable data class IOSPacketTunnelConfigurationLeaseFacts(
-  val `leaseId`: String,
-  val `networkSessionId`: String,
-  val `configurationId`: String,
-  val `baselineHash`: String,
-  val `state`: String,
-  val `configurationHash`: String? = null,
-  val `observedAt`: String? = null,
-)
-@Serializable data class IOSPacketTunnelDNSPolicy(
-  val `source`: String,
-  val `primaryServiceId`: String,
-  val `networkIdentity`: String,
-  val `resolverAddress`: String,
-  val `hash`: String,
-)
-@Serializable data class IOSPacketTunnelDeliveryIdentity(
-  val `agentBundleId`: String,
-  val `providerBundleId`: String,
-  val `agentExecutableSHA256`: String,
-  val `providerExecutableSHA256`: String,
-  val `agentSignerSHA256`: String,
-  val `providerSignerSHA256`: String,
-)
-@Serializable data class IOSPacketTunnelIPv4(
-  val `address`: String,
-  val `subnetMask`: String,
-)
-@Serializable data class IOSPacketTunnelIPv6(
-  val `address`: String,
-  val `prefixLength`: Long,
-)
-@Serializable data class IOSPacketTunnelPlan(
-  val `sourceIdentity`: IOSPacketTunnelSourceIdentity,
-  val `configurationBaselineHash`: String,
-  val `persistentConfigurationHash`: String,
-  val `captureScope`: IOSPacketTunnelCaptureScope,
-  val `routingMethod`: String,
-  val `engineIdentity`: String,
-  val `carrierAddress`: String,
-  val `carrierTLS`: IOSPacketTunnelCarrierTLS,
-  val `carrierTokenSHA256`: String,
-  val `ipv4`: IOSPacketTunnelIPv4,
-  val `ipv6`: IOSPacketTunnelIPv6,
-  val `dnsServers`: List<String>,
-  val `dnsPolicy`: IOSPacketTunnelDNSPolicy,
-  val `mtu`: Long,
-  val `includeAllNetworks`: Boolean,
-  val `excludeLocalNetworks`: Boolean,
-  val `excludeDeviceCommunication`: Boolean,
-  val `excludeAPNs`: Boolean,
-  val `excludeCellularServices`: Boolean,
-  val `mandatoryPlatformExceptions`: List<String>,
-  val `authorizationPolicyHash`: String,
-  val `captureCASHA256`: String,
-  val `configurationLeaseId`: String,
-)
-@Serializable data class IOSPacketTunnelRoutingFacts(
-  val `supported`: Boolean,
-  val `minimumOSVersion`: String,
-  val `sourceIdentity`: IOSPacketTunnelSourceIdentity? = null,
-  val `configurationBaselineHash`: String? = null,
-  val `persistentConfigurationHash`: String? = null,
-  val `systemVPNStatus`: String,
-  val `osStatusObservedAt`: String? = null,
-  val `unavailableReason`: String? = null,
-  val `configurationPresence`: String? = null,
-  val `configurationObservedAt`: String? = null,
-)
-@Serializable data class IOSPacketTunnelSourceFacts(
-  val `sourceIdentity`: IOSPacketTunnelSourceIdentity,
-  val `providerRunId`: String? = null,
-  val `systemVPNStatus`: String,
-  val `osStatusObservedAt`: String? = null,
-  val `journalObservedAt`: String,
-  val `packetPumpState`: String,
-  val `carrierState`: String,
-  val `stopReason`: String? = null,
-  val `configurationRestored`: Boolean,
-  val `configurationRestoredHash`: String? = null,
-  val `configurationPresence`: String,
-  val `configurationObservedAt`: String? = null,
-  val `configurationLease`: IOSPacketTunnelConfigurationLeaseFacts,
-)
-@Serializable data class IOSPacketTunnelSourceIdentity(
-  val `delivery`: IOSPacketTunnelDeliveryIdentity,
-  val `configurationId`: String,
-  val `appGroupId`: String,
-  val `ownerEpoch`: String,
 )
 @Serializable data class NativeActAction(
   val `kind`: String,
@@ -488,27 +328,6 @@ typealias NativeActFailure = String
   val `state`: String,
   val `activeRequestId`: String? = null,
 )
-@Serializable data class NativeHarmonyCertificateMaterialRequest(
-  val `protocolVersion`: String,
-  val `deviceId`: String,
-  val `preparationId`: String,
-  val `sessionId`: String,
-  val `caMaterial`: HarmonyCertificateMaterial,
-)
-@Serializable data class NativeHarmonyCertificateReadRequest(
-  val `protocolVersion`: String,
-  val `deviceId`: String,
-  val `preparationId`: String,
-  val `sessionId`: String,
-  val `operationId`: String,
-)
-@Serializable data class NativeHarmonyCertificateResult(
-  val `protocolVersion`: String,
-  val `deviceId`: String,
-  val `preparationId`: String,
-  val `sessionId`: String,
-  val `caMaterial`: HarmonyCertificateOperation,
-)
 @Serializable data class NativeHello(
   val `protocolVersion`: String,
   val `deviceId`: String,
@@ -535,7 +354,6 @@ typealias NativeActFailure = String
   val `queryOnly`: Boolean,
   val `networkSessionId`: String,
   val `leaseId`: String,
-  val `sourceIdentity`: IOSPacketTunnelSourceIdentity,
   val `baselineHash`: String,
   val `persistentConfigurationHash`: String,
   val `controllerPreparationId`: String,
@@ -547,10 +365,8 @@ typealias NativeActFailure = String
   val `requestId`: String,
   val `networkSessionId`: String,
   val `leaseId`: String,
-  val `sourceIdentity`: IOSPacketTunnelSourceIdentity,
   val `baselineHash`: String,
   val `operation`: NativeIOSConfigurationRestoreOperation,
-  val `configurationLease`: IOSPacketTunnelConfigurationLeaseFacts? = null,
   val `systemVPNStatus`: String,
   val `osStatusObservedAt`: String? = null,
   val `configurationPresence`: String,
@@ -565,7 +381,6 @@ typealias NativeActFailure = String
   val `owner`: NativeNetworkCaptureOwner,
   val `planHash`: String,
   val `controllerPreparationId`: String,
-  val `sourceIdentity`: IOSPacketTunnelSourceIdentity,
   val `after`: String,
   val `limit`: Long,
 )
@@ -574,7 +389,6 @@ typealias NativeActFailure = String
   val `owner`: NativeNetworkCaptureOwner,
   val `planHash`: String,
   val `controllerPreparationId`: String,
-  val `sourceIdentity`: IOSPacketTunnelSourceIdentity,
   val `requestId`: String,
   val `hostStopRequestId`: String? = null,
 )
@@ -583,7 +397,6 @@ typealias NativeActFailure = String
   val `owner`: NativeNetworkCaptureOwner,
   val `planHash`: String,
   val `controllerPreparationId`: String,
-  val `sourceIdentity`: IOSPacketTunnelSourceIdentity,
   val `operation`: NativeNetworkCaptureOperation,
   val `frontierJson`: String,
   val `frontierSHA256`: String,
@@ -596,7 +409,6 @@ typealias NativeActFailure = String
   val `owner`: NativeNetworkCaptureOwner,
   val `planHash`: String,
   val `controllerPreparationId`: String,
-  val `sourceIdentity`: IOSPacketTunnelSourceIdentity,
   val `requestId`: String,
 )
 @Serializable data class NativeIOSPacketSourceObserveResult(
@@ -604,7 +416,6 @@ typealias NativeActFailure = String
   val `owner`: NativeNetworkCaptureOwner,
   val `planHash`: String,
   val `controllerPreparationId`: String,
-  val `sourceIdentity`: IOSPacketTunnelSourceIdentity,
   val `requestId`: String,
   val `capture`: NativeNetworkCaptureResult,
   val `fence`: NativeIOSPacketSourceFenceResult? = null,
@@ -614,7 +425,6 @@ typealias NativeActFailure = String
   val `owner`: NativeNetworkCaptureOwner,
   val `planHash`: String,
   val `controllerPreparationId`: String,
-  val `sourceIdentity`: IOSPacketTunnelSourceIdentity,
   val `requestId`: String,
   val `proof`: IOSPacketSourceRetirementProof,
 )
@@ -673,7 +483,6 @@ typealias NativeActFailure = String
   val `carrierAddress`: String? = null,
   val `carrierToken`: String? = null,
   val `captureHostAddresses`: List<String>? = null,
-  val `iosPacketTunnelPlan`: IOSPacketTunnelPlan? = null,
 )
 @Serializable data class NativeNetworkCaptureResult(
   val `protocolVersion`: String,
@@ -702,7 +511,6 @@ typealias NativeActFailure = String
   val `permission`: String,
   val `admissionProof`: CaptureAdmissionProof? = null,
   val `systemConsent`: CaptureSystemConsent? = null,
-  val `iosPacketTunnel`: IOSPacketTunnelSourceFacts? = null,
   val `iosForegroundHandoff`: IOSForegroundHandoffFacts? = null,
 )
 @Serializable data class NativeNetworkCaptureRoutingRequest(
@@ -710,7 +518,6 @@ typealias NativeActFailure = String
   val `deviceId`: String,
   val `preparationId`: String,
   val `platform`: String? = null,
-  val `iosPacketTunnelDeliveryIdentity`: IOSPacketTunnelDeliveryIdentity? = null,
   val `observationKind`: String? = null,
   val `owner`: NativeNetworkCaptureOwner? = null,
   val `requestId`: String? = null,
@@ -724,7 +531,6 @@ typealias NativeActFailure = String
   val `platform`: String,
   val `networkId`: Long? = null,
   val `permission`: String,
-  val `iosPacketTunnel`: IOSPacketTunnelRoutingFacts? = null,
   val `observationKind`: String? = null,
   val `owner`: NativeNetworkCaptureOwner? = null,
   val `requestId`: String? = null,

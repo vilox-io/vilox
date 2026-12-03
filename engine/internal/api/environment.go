@@ -10,11 +10,23 @@ import (
 	"dev.vilox/engine/internal/netplane"
 )
 
+func (s *Server) environmentOperation(ctx context.Context, r contracts.APIRequest) (any, error) {
+	switch r.Method {
+	case "env.get":
+		return s.environmentGet(ctx, r.WorkspaceID)
+	case "env.set":
+		return s.environmentSet(ctx, r)
+	case "env.hosts":
+		return s.environmentHosts(ctx, r)
+	}
+	return nil, errors.New("UNKNOWN_METHOD")
+}
+
 func (s *Server) environmentPlugins() ([]extensions.Installed, error) {
 	return (extensions.Manager{Root: s.Store.Root, Kind: "cli"}).List()
 }
 
-func (s *Server) networkEnvironmentGet(ctx context.Context, workspace string) (contracts.NetworkEnvironmentStatus, error) {
+func (s *Server) environmentGet(ctx context.Context, workspace string) (contracts.NetworkEnvironmentStatus, error) {
 	w, err := s.workspace(ctx, workspace)
 	if err != nil {
 		return contracts.NetworkEnvironmentStatus{}, err
@@ -23,26 +35,39 @@ func (s *Server) networkEnvironmentGet(ctx context.Context, workspace string) (c
 	if err != nil {
 		return contracts.NetworkEnvironmentStatus{}, err
 	}
-	return networkEnvironmentStatus(w, plugins), nil
+	return environmentStatus(w, plugins), nil
 }
 
-func (s *Server) networkEnvironmentSet(ctx context.Context, r contracts.APIRequest) (contracts.NetworkEnvironmentStatus, error) {
-	pluginID, environment := str(r.Params, "pluginId"), str(r.Params, "environment")
-	if pluginID == "" || environment == "" {
-		return contracts.NetworkEnvironmentStatus{}, errors.New("NETWORK_ENVIRONMENT_PLUGIN_AND_VALUE_REQUIRED")
+func (s *Server) environmentSet(ctx context.Context, r contracts.APIRequest) (contracts.NetworkEnvironmentStatus, error) {
+	environment := str(r.Params, "environment")
+	if environment == "" {
+		return contracts.NetworkEnvironmentStatus{}, errors.New("NETWORK_ENVIRONMENT_VALUE_REQUIRED")
 	}
 	plugins, err := s.environmentPlugins()
 	if err != nil {
 		return contracts.NetworkEnvironmentStatus{}, err
 	}
+	w, err := s.workspace(ctx, r.WorkspaceID)
+	if err != nil {
+		return contracts.NetworkEnvironmentStatus{}, err
+	}
+	pluginID := str(r.Params, "pluginId")
+	if pluginID == "" {
+		pluginID = w.NetworkEnvironmentSelection.PluginID
+	}
 	var selected *extensions.Installed
 	for index := range plugins {
-		if plugins[index].ID == pluginID && plugins[index].Enabled {
-			selected = &plugins[index]
-			break
+		plugin := &plugins[index]
+		if !plugin.Enabled || plugin.Environment == nil {
+			continue
 		}
+		if pluginID != "" && plugin.ID != pluginID {
+			continue
+		}
+		selected = plugin
+		break
 	}
-	if selected == nil || selected.Environment == nil {
+	if selected == nil {
 		return contracts.NetworkEnvironmentStatus{}, errors.New("NETWORK_ENVIRONMENT_PLUGIN_UNAVAILABLE")
 	}
 	option := false
@@ -71,7 +96,7 @@ func (s *Server) networkEnvironmentSet(ctx context.Context, r contracts.APIReque
 	if err != nil {
 		return contracts.NetworkEnvironmentStatus{}, err
 	}
-	_, output, err := (extensions.Manager{Root: s.Store.Root, Kind: "cli"}).RunCommand(ctx, pluginID, selected.Version, selected.Environment.Command, payload)
+	_, output, err := (extensions.Manager{Root: s.Store.Root, Kind: "cli"}).RunCommand(ctx, selected.ID, selected.Version, selected.Environment.Command, payload)
 	if err != nil {
 		return contracts.NetworkEnvironmentStatus{}, err
 	}
@@ -83,13 +108,9 @@ func (s *Server) networkEnvironmentSet(ctx context.Context, r contracts.APIReque
 	if err := contracts.DecodeJSON(raw, &value); err != nil || netplane.ValidateNetworkEnvironment(value) != nil {
 		return contracts.NetworkEnvironmentStatus{}, errors.New("PLUGIN_ENVIRONMENT_OUTPUT_INVALID")
 	}
-	selection := contracts.NetworkEnvironmentSelection{PluginID: pluginID, Environment: environment, Color: str(r.Params, "color"), Overrides: overrides}
+	selection := contracts.NetworkEnvironmentSelection{PluginID: selected.ID, Environment: environment, Color: str(r.Params, "color"), Overrides: overrides}
 	s.mutation.Lock()
 	defer s.mutation.Unlock()
-	w, err := s.workspace(ctx, r.WorkspaceID)
-	if err != nil {
-		return contracts.NetworkEnvironmentStatus{}, err
-	}
 	w.NetworkEnvironment = &value
 	w.NetworkEnvironmentSelection = selection
 	if err := validateWorkspace(w); err != nil {
@@ -105,39 +126,44 @@ func (s *Server) networkEnvironmentSet(ctx context.Context, r contracts.APIReque
 	if err != nil {
 		return contracts.NetworkEnvironmentStatus{}, err
 	}
-	return networkEnvironmentStatus(w, plugins), nil
+	return environmentStatus(w, plugins), nil
 }
 
-func (s *Server) networkEnvironmentClear(ctx context.Context, workspace string) (contracts.NetworkEnvironmentStatus, error) {
+func (s *Server) environmentHosts(ctx context.Context, r contracts.APIRequest) ([]string, error) {
+	if r.Params["hosts"] == nil {
+		w, err := s.workspace(ctx, r.WorkspaceID)
+		if err != nil {
+			return nil, err
+		}
+		return append([]string{}, w.CaptureHosts...), nil
+	}
+	hosts, err := decodeParams[[]string](r.Params["hosts"])
+	if err != nil {
+		return nil, err
+	}
+	if err := netplane.ValidateCaptureHosts(hosts); err != nil {
+		return nil, err
+	}
 	s.mutation.Lock()
 	defer s.mutation.Unlock()
-	w, err := s.workspace(ctx, workspace)
+	w, err := s.workspace(ctx, r.WorkspaceID)
 	if err != nil {
-		return contracts.NetworkEnvironmentStatus{}, err
+		return nil, err
 	}
-	w.NetworkEnvironment = nil
-	w.NetworkEnvironmentSelection = contracts.NetworkEnvironmentSelection{}
+	w.CaptureHosts = hosts
 	if err := validateWorkspace(w); err != nil {
-		return contracts.NetworkEnvironmentStatus{}, err
+		return nil, err
 	}
 	if err := s.Store.Put(ctx, "workspace", w.WorkspaceID, w.WorkspaceID, w); err != nil {
-		return contracts.NetworkEnvironmentStatus{}, err
+		return nil, err
 	}
-	if _, err := s.Net.ApplyEnvironment(ctx, workspace); err != nil {
-		return contracts.NetworkEnvironmentStatus{}, err
+	if err := s.Net.SetCaptureHosts(ctx, w.WorkspaceID, w.CaptureHosts); err != nil {
+		return nil, err
 	}
-	plugins, err := s.environmentPlugins()
-	if err != nil {
-		return contracts.NetworkEnvironmentStatus{}, err
-	}
-	w, err = s.workspace(ctx, workspace)
-	if err != nil {
-		return contracts.NetworkEnvironmentStatus{}, err
-	}
-	return networkEnvironmentStatus(w, plugins), nil
+	return append([]string{}, hosts...), nil
 }
 
-func networkEnvironmentStatus(w contracts.Workspace, plugins []extensions.Installed) contracts.NetworkEnvironmentStatus {
+func environmentStatus(w contracts.Workspace, plugins []extensions.Installed) contracts.NetworkEnvironmentStatus {
 	status := contracts.NetworkEnvironmentStatus{Options: []contracts.NetworkEnvironmentOption{}, SuggestedCaptureHosts: []string{}, NetworkEnvironment: w.NetworkEnvironment}
 	selection := w.NetworkEnvironmentSelection
 	status.PluginID, status.Environment, status.Color, status.Overrides = selection.PluginID, selection.Environment, selection.Color, selection.Overrides

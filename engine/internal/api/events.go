@@ -6,29 +6,13 @@ import (
 	"net/http"
 	"strconv"
 	"time"
-
-	"dev.vilox/engine/internal/contracts"
 )
 
 func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 	workspace := r.URL.Query().Get("workspace")
 	permitted := func() bool {
-		principal, err := s.authenticate(r)
-		if err != nil || !principal.Has("view", workspace) || workspace == "" && !principal.IsOperator() {
-			return false
-		}
-		if principal.Kind == "mcp" || principal.Kind == "program" {
-			if workspace == "" {
-				return false
-			}
-			var project contracts.Workspace
-			if _, err = s.Store.Get(r.Context(), "workspace", workspace, &project); err != nil {
-				return false
-			}
-			policy, _ := project.Policy[principal.Kind].(map[string]any)
-			return policy["view"] != false
-		}
-		return true
+		_, err := s.authenticate(r)
+		return err == nil
 	}
 	if !permitted() {
 		http.Error(w, "forbidden", 403)

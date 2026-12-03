@@ -38,7 +38,7 @@ class BilibiliPackageTest(unittest.TestCase):
         self.state = Path(tempfile.mkdtemp(dir=self.directory, prefix="state-"))
         result = self.command("plugin", "install", "--source", str(self.archive))
         self.assertEqual(result["id"], "vilox-bilibili")
-        self.assertEqual(result["version"], "1.1.2")
+        self.assertEqual(result["version"], "1.2.0")
 
     def command(self, *arguments, payload=None, succeeds=True):
         completed = subprocess.run(

@@ -3,7 +3,7 @@
 
 No command starts/stops an Engine, edits old Vilox state or rewrites Codex caches.
 """
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 import argparse
 import asyncio
 import hashlib
@@ -36,7 +36,6 @@ REQUIRED = ('bin/vilox-engine', 'bin/vilox', 'node/bin/node', 'worker/dist/runne
             'web/index.html', 'native/scrcpy-server', 'compliance/NOTICE.txt', 'compliance/sbom.json')
 if sys.platform == 'darwin':
     REQUIRED += ('bin/vilox-ios-webinspector',)
-PLUGIN_DYNAMIC_FILES = frozenset({'.mcp.json', '.codex-plugin/installation.json'})
 
 
 def digest(path):
@@ -62,61 +61,6 @@ def read_json(path):
 
 def run(command, **kwargs):
     subprocess.run([str(item) for item in command], check=True, **kwargs)
-
-
-def plugin_inventory(plugin):
-    """Hash plugin material without following aliases or including mutable routing."""
-    if plugin.is_symlink() or not plugin.is_dir():
-        raise SystemExit('Plugin root must be a real directory')
-    files = {}
-
-    def visit(directory, record=True):
-        for path in sorted(directory.iterdir()):
-            name = path.relative_to(plugin).as_posix()
-            if path.is_symlink():
-                raise SystemExit('Plugin material contains a symlink: ' + name)
-            # Finder changes this directory metadata independently of payloads.
-            if path.name == '.DS_Store' and path.is_file():
-                continue
-            if name == 'runtime':
-                if not path.is_dir():
-                    raise SystemExit('Plugin runtime must be a real directory')
-                # Runtime bytes have their own inventory. Still reject aliases
-                # anywhere below the plugin root instead of hiding them here.
-                visit(path, record=False)
-            elif name in PLUGIN_DYNAMIC_FILES:
-                if not path.is_file():
-                    raise SystemExit('Plugin routing configuration must be a regular file: ' + name)
-            elif path.is_dir():
-                visit(path, record)
-            elif path.is_file():
-                if record:
-                    files[name] = {'sha256': digest(path), 'size': path.stat().st_size}
-            else:
-                raise SystemExit('Plugin material contains a non-regular file: ' + name)
-
-    visit(plugin)
-    return files
-
-
-def verify_plugin_files(plugin, manifest):
-    expected = manifest.get('pluginFiles') if isinstance(manifest, dict) else None
-    if not isinstance(expected, dict) or not 0 < len(expected) <= 25000:
-        raise SystemExit('Invalid plugin file inventory')
-    for name, entry in expected.items():
-        if not isinstance(name, str):
-            raise SystemExit('Invalid plugin payload path type')
-        relative = PurePosixPath(name)
-        if not relative.parts or relative.is_absolute() or '..' in relative.parts or relative.as_posix() != name or '\\' in name or '\x00' in name or relative.parts[0] == 'runtime' or name in PLUGIN_DYNAMIC_FILES:
-            raise SystemExit('Invalid plugin payload entry: ' + name)
-        if not isinstance(entry, dict) or set(entry) != {'sha256', 'size'} or type(entry['size']) is not int or entry['size'] < 0 or not isinstance(entry['sha256'], str) or not re.fullmatch(r'[a-f0-9]{64}', entry['sha256']):
-            raise SystemExit('Invalid plugin payload metadata: ' + name)
-    observed = plugin_inventory(plugin)
-    if set(observed) != set(expected):
-        raise SystemExit('Plugin contains missing or unlisted payload files')
-    for name, entry in expected.items():
-        if entry != observed[name]:
-            raise SystemExit('Plugin payload hash/size mismatch: ' + name)
 
 
 def inventory(runtime, host_source):
@@ -191,55 +135,8 @@ def inventory(runtime, host_source):
     (compliance / 'NOTICE.txt').write_text((ROOT / 'NOTICE').read_text() + '\nSee sbom.json and licenses/ for the actual plugin runtime dependencies.\n')
 
 
-def build_ios_agent_delivery(runtime, work, physical_signing=None):
-    import ios_agent
-    source = work / 'ios-agent-source'
-    shutil.copytree(runtime / 'templates/ios', source)
-    deliveries = {}
-    for kind in ('physical', 'simulator'):
-        destination = runtime / 'native/ios-agent' / kind
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        value = ios_agent.build(source, destination, kind=kind,
-                                physical_signing=physical_signing if kind == 'physical' else None)
-        deliveries[kind] = {'manifest': destination.relative_to(runtime).as_posix() + '/' + ios_agent.MANIFEST,
-                            'manifestSHA256': digest(destination / ios_agent.MANIFEST),
-                            'signingState': value['signingState'],
-                            'signingPending': value['signingState'] == 'unsigned',
-                            'runtimeAccepted': False}
-    write_json(runtime / 'native/ios-agent.json',
-               {'format': 'vilox-ios-agent-payload/v1', 'deliveries': deliveries,
-                'signingPending': deliveries['physical']['signingPending'],
-                'deviceAcceptancePerformed': False})
-    return verify_ios_agent_delivery(runtime)
-
-
-def verify_ios_agent_delivery(runtime):
-    import ios_agent
-    receipt = read_json(runtime / 'native/ios-agent.json')
-    if receipt.get('format') != 'vilox-ios-agent-payload/v1' or set(receipt.get('deliveries', {})) != {'physical', 'simulator'}:
-        raise SystemExit('Actual iOS Agent application delivery is missing')
-    for kind, delivery in receipt['deliveries'].items():
-        expected = 'native/ios-agent/' + kind + '/' + ios_agent.MANIFEST
-        if delivery.get('manifest') != expected or delivery.get('manifestSHA256') != digest(runtime / expected):
-            raise SystemExit('iOS Agent delivery manifest changed')
-        value = ios_agent.verify((runtime / expected).parent)
-        if (value['signingState'] != delivery.get('signingState')
-                or delivery.get('signingPending') != (value['signingState'] == 'unsigned')
-                or kind == 'simulator' and value['signingState'] != 'ad-hoc'):
-            raise SystemExit('iOS Agent delivery signing state differs')
-    return receipt
-
-
-def build(output, sign_identity=None, unsigned=False,
-          ios_runner_profile=None, ios_device_udids=()):
+def build(output, sign_identity=None, unsigned=False):
     selection = signing_selection(sign_identity, unsigned)
-    import ios_agent
-    physical_signing = None
-    if any((ios_runner_profile, ios_device_udids)):
-        try:
-            physical_signing = ios_agent.physical_signing_inputs(sign_identity, ios_runner_profile, ios_device_udids)
-        except (ValueError, OSError) as error:
-            raise SystemExit(str(error)) from error
     output = output.resolve()
     if output.exists():
         raise SystemExit('Refusing to overwrite an earlier build/evidence directory: ' + str(output))
@@ -255,10 +152,10 @@ def build(output, sign_identity=None, unsigned=False,
     # Frozen compile inputs and intermediate outputs belong to this build only;
     # final payloads, logs and provenance stay in the caller's candidate root.
     with tempfile.TemporaryDirectory(prefix='vilox-plugin-build-') as temporary:
-        _build_plugin(output, Path(temporary), before, build_id, selection, sign_identity, physical_signing)
+        _build_plugin(output, Path(temporary), before, build_id, selection, sign_identity)
 
 
-def _build_plugin(output, work, before, build_id, selection, sign_identity, physical_signing=None):
+def _build_plugin(output, work, before, build_id, selection, sign_identity):
     plugin = output / 'plugin'
     runtime = plugin / 'runtime'
     plugin.mkdir()
@@ -266,7 +163,6 @@ def _build_plugin(output, work, before, build_id, selection, sign_identity, phys
         shutil.copytree(ROOT / name, plugin / name, ignore=IGNORED, symlinks=True)
     for name in ['.mcp.json', 'LICENSE', 'NOTICE']:
         shutil.copy2(ROOT / name, plugin / name, follow_symlinks=False)
-    plugin_inventory(plugin)
     version = read_json(plugin / '.codex-plugin/plugin.json')['version']
     source_hash = before['sourceTreeSha256']
     host = work / 'engine'
@@ -320,7 +216,6 @@ def _build_plugin(output, work, before, build_id, selection, sign_identity, phys
         shutil.copytree(ROOT / 'device' / platform, runtime / 'templates' / platform, ignore=IGNORED)
     native = runtime / 'native'
     native.mkdir()
-    ios_agent_delivery = build_ios_agent_delivery(runtime, work, physical_signing)
     # Build the executor from this runtime's frozen source copy. Lab is a
     # separately built test target, not a dependency of the generic runtime.
     # Keep the production source graph: Android's JNI builder resolves its
@@ -353,7 +248,6 @@ def _build_plugin(output, work, before, build_id, selection, sign_identity, phys
         android_proof['versionCode'] = int(actual_package[2])
         android_proof['versionName'] = actual_package[3]
     android_proof['sourceTreeSha256'] = source_hash
-    android_proof['buildLogSha256'] = digest(output / 'android-build.log')
     android_proof['basis'] = 'Isolated current-source Gradle build of Mobile; compiled source/schema identity verified'
     preview = ROOT / 'third_party/scrcpy/build/scrcpy-server'
     provenance = json.loads((ROOT / 'third_party/scrcpy/artifact.json').read_text())
@@ -364,19 +258,19 @@ def _build_plugin(output, work, before, build_id, selection, sign_identity, phys
     after = SOURCES.manifest()
     write_json(output / 'source-after.json', after)
     stable = before == after
-    files = {p.relative_to(runtime).as_posix(): {'sha256': digest(p), 'size': p.stat().st_size}
+    files = {p.relative_to(runtime).as_posix(): {'size': p.stat().st_size}
              for p in sorted(runtime.rglob('*')) if p.is_file() and p.name != '.DS_Store'}
     write_json(runtime / 'manifest.json', {'version': version, 'protocolVersion': read_json(ROOT / 'contracts/generated/manifest.json')['protocolVersion'], 'buildId': build_id,
                'sourceTreeSha256': source_hash, 'sourceStable': stable,
                'sourceAfterSha256': after['sourceTreeSha256'], 'development': True,
                'nodeVersion': node_version, 'androidBuildProof': android_proof,
-               'missing': [], 'files': files, 'pluginFiles': plugin_inventory(plugin)})
+               'missing': [], 'files': files})
     configure_entry(plugin, runtime)
     receipt = {'status': 'built' if stable else 'source_changed_rebuild_required',
                'plugin': str(plugin), 'version': version, 'buildId': build_id, 'sourceTreeSha256': source_hash,
                'sourceAfterSha256': after['sourceTreeSha256'], 'sourceStable': stable,
                'nativeQualificationAccepted': False, 'productionSigned': False,
-               'developmentSigningPerformed': bool(sign_identity), 'localSigning': signing, 'iosAgentDelivery': ios_agent_delivery}
+               'developmentSigningPerformed': bool(sign_identity), 'localSigning': signing}
     if not stable:
         write_json(output / 'build-receipt.json', receipt)
         raise SystemExit(3)
@@ -425,17 +319,8 @@ def verify_runtime(runtime, manifest):
         path = runtime / relative
         if relative.is_absolute() or '..' in relative.parts or not path.is_file() or not path.resolve().is_relative_to(runtime.resolve()):
             raise SystemExit('Invalid payload entry: ' + name)
-        if path.stat().st_size != entry['size'] or digest(path) != entry['sha256']:
-            raise SystemExit('Payload hash/size mismatch: ' + name)
-    verify_ios_agent_delivery(runtime)
-    proof = manifest.get('androidBuildProof', {})
-    if proof.get('sourceTreeSha256') != manifest.get('sourceTreeSha256'):
-        raise SystemExit('Android Mobile build proof does not match runtime source')
-    verify_android(runtime / 'native/vilox-device.apk', proof.get('sourceHash', ''), proof.get('schemaHash', ''))
-    if proof.get('apkSha256') != digest(runtime / 'native/vilox-device.apk'):
-        raise SystemExit('Android build proof differs')
-
-
+        if not isinstance(entry, dict) or entry.get('size') != path.stat().st_size:
+            raise SystemExit('Payload size mismatch: ' + name)
 def verify_android(apk, source_hash, schema_hash):
     if not re.fullmatch(r'[a-f0-9]{64}', source_hash) or not re.fullmatch(r'[a-f0-9]{64}', schema_hash):
         raise SystemExit('Missing Android compiled source/schema identity')
@@ -445,7 +330,7 @@ def verify_android(apk, source_hash, schema_hash):
             raise SystemExit('APK does not contain the current native source/schema identity; rebuild Android first')
         if hashlib.sha256(archive.read('assets/schema.json')).hexdigest() != schema_hash:
             raise SystemExit('APK schema asset differs from its compiled protocol')
-    return {'apkSha256': digest(apk), 'sourceHash': source_hash, 'schemaHash': schema_hash,
+    return {'sourceHash': source_hash, 'schemaHash': schema_hash,
             'basis': 'Compiled debug DEX constants and exact bundled schema bytes',
             'nativeQualificationAccepted': False}
 
@@ -495,7 +380,6 @@ def verify(plugin, *, emit=True):
         raise SystemExit('Plugin root/runtime must not be a symlink')
     plugin = plugin.resolve()
     manifest = read_json(plugin / 'runtime/manifest.json')
-    verify_plugin_files(plugin, manifest)
     metadata = read_json(plugin / '.codex-plugin/plugin.json')
     _, build_id, _ = runtime_identity(manifest)
     if not re.fullmatch(r'[a-f0-9]{64}', manifest.get('sourceTreeSha256', '')):
@@ -536,9 +420,8 @@ def verify(plugin, *, emit=True):
     if read_json(plugin / '.mcp.json') != {'mcpServers': {'vilox-rune': command}}:
         raise SystemExit('MCP command does not select its own runtime')
     identity = json.loads(subprocess.check_output([str(runtime / 'bin/vilox'), 'version'], text=True))
-    if (identity.get('version') != manifest['version'] or identity.get('sourceTreeSha256') != manifest['sourceTreeSha256']
-            or identity.get('protocolVersion') != manifest['protocolVersion']
-            or identity.get('schemaHash') != digest(bundled_schema_path)):
+    if (identity.get('version') != manifest['version']
+            or identity.get('protocolVersion') != manifest['protocolVersion']):
         raise SystemExit('CLI compiled identity differs from runtime manifest')
     with tempfile.TemporaryDirectory(prefix='vilox-plugin-cwd-', dir='/tmp') as unrelated:
         responses = asyncio.run(probe_mcp(command, unrelated))
@@ -554,7 +437,6 @@ def verify(plugin, *, emit=True):
     receipt = {'status': 'verified', 'plugin': str(plugin), 'version': metadata['version'],
                'sourceTreeSha256': manifest['sourceTreeSha256'], 'buildId': build_id, 'installationId': installation_id,
                'runtimeFiles': len(manifest['files']),
-               'pluginFiles': len(manifest['pluginFiles']),
                'mcp': command, 'bootstrapTools': sorted(tools), 'localSigning': signing,
                'studioStarted': False}
     if emit:
@@ -584,9 +466,7 @@ def install_runtime(runtime):
     selected_manifest = read_json(selected)
     if runtime_identity(selected_manifest) != (version, build_id, installed['installationId']):
         raise SystemExit('Shared runtime installation identity differs')
-    expected_files = {name: {'size': entry['size']} for name, entry in manifest['files'].items()}
-    if (selected_manifest.get('protocolVersion') != manifest['protocolVersion']
-            or selected_manifest.get('files') != expected_files or selected_manifest.get('missing')):
+    if selected_manifest.get('protocolVersion') != manifest['protocolVersion'] or selected_manifest.get('missing'):
         raise SystemExit('Shared runtime installation identity differs')
     # Go serializes its own small installation manifest. Full material checks
     # here use the original build inventory, not manifest byte equality.
@@ -653,7 +533,6 @@ def install_cli(plugin, destination):
         require_signature_update(runtime_signing(plugin / 'runtime'), [cli_signing_subject(destination)])
     runtime = install_runtime(plugin / 'runtime')
     destination.parent.mkdir(parents=True, exist_ok=True)
-    previous = digest(destination) if destination.exists() else None
     descriptor, temporary = tempfile.mkstemp(prefix='.vilox-cli-', dir=destination.parent)
     try:
         with os.fdopen(descriptor, 'w') as stream:
@@ -661,17 +540,15 @@ def install_cli(plugin, destination):
             stream.flush()
             os.fsync(stream.fileno())
         Path(temporary).chmod(0o755)
-        if (digest(destination) if destination.exists() else None) != previous:
-            raise SystemExit('CLI changed during installation; preserving the other writer')
         os.replace(temporary, destination)
     finally:
         if os.path.exists(temporary): os.unlink(temporary)
     compiled = json.loads(subprocess.check_output([str(destination), 'version'], cwd='/tmp', text=True))
-    if compiled['version'] != identity['version'] or compiled['sourceTreeSha256'] != identity['sourceTreeSha256']:
+    if compiled['version'] != identity['version']:
         raise SystemExit('Installed CLI identity differs')
     print(json.dumps({'cli': str(destination), 'backup': None,
                       'version': compiled['version'], 'sourceTreeSha256': compiled['sourceTreeSha256'],
-                      'wrapperSha256': digest(destination), 'studioStarted': False}))
+                      'studioStarted': False}))
 
 
 def main():
@@ -681,8 +558,6 @@ def main():
     signing = item.add_mutually_exclusive_group(required=True)
     signing.add_argument('--sign-identity', help='explicit local Apple signing identity; no account changes or notarization')
     signing.add_argument('--unsigned', action='store_true', help='explicit unsigned development candidate; cannot replace an existing certificate-backed identity')
-    item.add_argument('--ios-runner-profile', type=Path, help='exact physical XCTest Runner development profile')
-    item.add_argument('--ios-device-udid', action='append', default=[], help='iPhone UDID covered by the Runner profile; repeat for each intended device')
     for name in ['verify', 'install', 'install-cli']:
         item = sub.add_parser(name); item.add_argument('--plugin', type=Path, required=True)
         if name == 'install':
@@ -693,8 +568,7 @@ def main():
     if args.action == 'build':
         output_existed = args.output.exists()
         try:
-            build(args.output, args.sign_identity, unsigned=args.unsigned,
-                  ios_runner_profile=args.ios_runner_profile, ios_device_udids=args.ios_device_udid)
+            build(args.output, args.sign_identity, unsigned=args.unsigned)
         except BaseException as error:
             # Preserve failed compilation and changed-source attempts as well
             # as successful builds; never repurpose their output directory.

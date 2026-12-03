@@ -16,7 +16,6 @@ typedef NS_ENUM(NSInteger, ViloxNativeErrorCode) {
 @interface ViloxNativeEvents : NSObject
 + (nullable NSNumber *)foregroundForApplication:(XCUIApplication *)app error:(NSError **)error;
 + (nullable NSDictionary *)geometryForApplication:(XCUIApplication *)app error:(NSError **)error;
-+ (nullable NSDictionary *)screenshotForApplication:(XCUIApplication *)app error:(NSError **)error;
 + (nullable NSDictionary *)captureForApplication:(XCUIApplication *)app projection:(NSString *)projection fields:(NSSet<NSString *> *)fields error:(NSError **)error;
 + (nullable NSDictionary *)actionSampleForApplication:(XCUIApplication *)app fields:(NSSet<NSString *> *)fields error:(NSError **)error;
 // One pure binding plan over this sample's final canonical frozen nodes.
@@ -38,10 +37,6 @@ typedef NS_ENUM(NSInteger, ViloxNativeErrorCode) {
 + (nullable NSDictionary *)candidateForApplication:(XCUIApplication *)app fields:(NSSet<NSString *> *)fields
                                   matchingIndices:(NSArray<NSDictionary<NSString *, NSIndexSet *> *> * _Nullable (^)(NSDictionary *, NSError **))matchingIndices
                                           current:(BOOL (^)(NSError **))current error:(NSError **)error;
-// Uses XCTest's own quiescence wait under the caller's bounded budget. A false
-// result only means the animation monitor did not settle; callers must reread
-// target facts and decide from that fresh capture.
-+ (nullable NSNumber *)waitForQuiescenceForApplication:(XCUIApplication *)app timeout:(NSTimeInterval)timeout error:(NSError **)error;
 // Resolve only the retained AX target for input preflight; never recapture the full screen.
 + (nullable NSDictionary *)targetStateForElement:(XCUIElement *)element application:(XCUIApplication *)app fields:(NSSet<NSString *> *)fields error:(NSError **)error;
 // Independent daemon routing at the SDK activation point. YES proves target

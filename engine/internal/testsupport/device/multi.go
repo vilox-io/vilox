@@ -118,13 +118,6 @@ func (m *Multi) AppContext(ctx context.Context, d contracts.Device) (string, err
 	return p.AppContext(ctx, d)
 }
 
-func (m *Multi) ObserveCandidate(ctx context.Context, d contracts.Device, options providers.CaptureOptions) (contracts.NativeCandidate, error) {
-	p, err := m.p(d)
-	if err != nil {
-		return contracts.NativeCandidate{}, err
-	}
-	return p.ObserveCandidate(ctx, d, options)
-}
 func (m *Multi) Execute(ctx context.Context, d contracts.Device, c contracts.NativeCommand) (contracts.NativeExecutionReply, error) {
 	p, err := m.p(d)
 	if err != nil {

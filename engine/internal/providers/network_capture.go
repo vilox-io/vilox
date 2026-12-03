@@ -26,7 +26,6 @@ type NetworkCapturePlan struct {
 	NetworkID               int64
 	CarrierAddress          string
 	CarrierToken            string
-	IOSPacketTunnelPlan     *contracts.IOSPacketTunnelPlan
 }
 
 // HarmonySimulatorInstance is the capture-relevant fact of one live emulator:
@@ -57,24 +56,6 @@ type NetworkCaptureAdapter interface {
 	NetworkCaptureStatus(context.Context, contracts.Device, NetworkCapturePlan, contracts.NativeNetworkCaptureStatusRequest) (contracts.NativeNetworkCaptureResult, error)
 	NetworkCaptureStop(context.Context, contracts.Device, NetworkCapturePlan, contracts.NativeNetworkCaptureStopRequest) (contracts.NativeNetworkCaptureResult, error)
 	NetworkCaptureEvents(context.Context, contracts.Device, contracts.NativeNetworkCaptureEventsRequest) (contracts.NativeNetworkCaptureEventsResult, error)
-}
-
-// NetworkCaptureReader cannot dispatch a capture mutation. A source observer
-// owns only its temporary host carrier, never a preparation/Registry binding.
-type NetworkCaptureReader interface {
-	NetworkCaptureStatus(context.Context, contracts.Device, NetworkCapturePlan, contracts.NativeNetworkCaptureStatusRequest) (contracts.NativeNetworkCaptureResult, error)
-	NetworkCaptureEvents(context.Context, contracts.Device, contracts.NativeNetworkCaptureEventsRequest) (contracts.NativeNetworkCaptureEventsResult, error)
-}
-type NetworkCaptureSourceObserver interface {
-	NetworkCaptureReader
-	Close() error
-}
-
-// On error, a nil observer may be returned only after every acquired host
-// carrier has been closed and joined. If joining cannot finish, Open must not
-// return and its caller's registered scope continues to fence host shutdown.
-type NetworkCaptureSourceObserverProvider interface {
-	OpenNetworkCaptureSourceObserver(context.Context, contracts.Device, contracts.PreparationRecord, NetworkCapturePlan) (NetworkCaptureSourceObserver, error)
 }
 
 // NetworkCaptureRoutingAdapter is independent so manual capture adapters need
@@ -124,21 +105,20 @@ type PreparationSourceLifecycle interface {
 // SourceTerminationReceipt separates the formal stop acknowledgement, actual
 // process exit and system observation. Unknown OS state is not disconnection.
 type SourceTerminationReceipt struct {
-	PreparationID       string                                `json:"preparationId"`
-	SourceResourceID    string                                `json:"sourceResourceId"`
-	DeviceID            string                                `json:"deviceId"`
-	PlatformIdentityRef string                                `json:"platformIdentityRef"`
-	BootIdentity        string                                `json:"bootIdentity"`
-	BundleID            string                                `json:"bundleId"`
-	StopOutput          string                                `json:"stopOutput"`
-	ProcessInventory    string                                `json:"processInventory"`
-	ProcessExited       bool                                  `json:"processExited"`
-	PlatformState       string                                `json:"platformState"`
-	PlatformOutput      string                                `json:"platformOutput"`
-	ObservedAt          string                                `json:"observedAt"`
-	Harmony             *HarmonyCaptureSourceFacts            `json:"harmony,omitempty"`
-	Android             *AndroidCaptureSourceFacts            `json:"android,omitempty"`
-	IOSPacketTunnel     *contracts.IOSPacketTunnelSourceFacts `json:"iosPacketTunnel,omitempty"`
+	PreparationID       string                     `json:"preparationId"`
+	SourceResourceID    string                     `json:"sourceResourceId"`
+	DeviceID            string                     `json:"deviceId"`
+	PlatformIdentityRef string                     `json:"platformIdentityRef"`
+	BootIdentity        string                     `json:"bootIdentity"`
+	BundleID            string                     `json:"bundleId"`
+	StopOutput          string                     `json:"stopOutput"`
+	ProcessInventory    string                     `json:"processInventory"`
+	ProcessExited       bool                       `json:"processExited"`
+	PlatformState       string                     `json:"platformState"`
+	PlatformOutput      string                     `json:"platformOutput"`
+	ObservedAt          string                     `json:"observedAt"`
+	Harmony             *HarmonyCaptureSourceFacts `json:"harmony,omitempty"`
+	Android             *AndroidCaptureSourceFacts `json:"android,omitempty"`
 }
 
 // Harmony OS retirement is independent of a native generation tombstone.

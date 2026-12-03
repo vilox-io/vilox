@@ -13,7 +13,6 @@ import time
 
 DISPLAY_NAME = 'Vilox Automation'
 RUNNER_ID = 'dev.vilox.automation.xctrunner'
-APP_GROUP = 'group.dev.vilox.agent'
 p = argparse.ArgumentParser()
 p.add_argument('--products', required=True)
 p.add_argument('--check-only', action='store_true')
@@ -54,8 +53,8 @@ def test_code(bundle):
     return test
 
 def sign_test_code(bundle, identity):
-    # The Runner process owns App Group access. Its loaded MH_BUNDLE receives
-    # a code signature from the same identity, without process entitlements.
+    # The loaded MH_BUNDLE receives a code signature from the same identity,
+    # without process entitlements.
     test = test_code(bundle)
     subprocess.run(['codesign', '--force', '--sign', identity, '--timestamp=none', str(test)],
                    check=True, capture_output=True)
@@ -69,9 +68,7 @@ def profile(path):
     app_id = entitlements.get('application-identifier', '')
     teams = value.get('TeamIdentifier', [])
     if len(teams) != 1 or app_id != teams[0] + '.' + RUNNER_ID:
-        raise SystemExit('Runner App Group requires the explicit wrapper App ID and one actual profile Team')
-    if APP_GROUP not in entitlements.get('com.apple.security.application-groups', []):
-        raise SystemExit('Runner profile does not authorize group.dev.vilox.agent')
+        raise SystemExit('Runner requires the explicit wrapper App ID and one actual profile Team')
     if value['ExpirationDate'].replace(tzinfo=datetime.timezone.utc) <= datetime.datetime.now(datetime.timezone.utc):
         raise SystemExit('Runner profile has expired')
     return value
@@ -103,14 +100,10 @@ def checked(bundle):
                                         capture_output=True, text=True, check=True)
         if 'Signature=adhoc' not in test_signature.stderr:
             raise SystemExit('Simulator XCTest loadable code must use the same ad-hoc signing mode')
-        if actual_entitlements(bundle).get('com.apple.security.application-groups') != [APP_GROUP]:
-            raise SystemExit('Actual simulator Runner executable lacks its exact App Group entitlement')
         subprocess.run(['codesign', '--verify', '--deep', '--strict', str(bundle)], check=True, capture_output=True)
     elif not unsigned:
         entitlement = actual_entitlements(bundle)
         authorized = profile(bundle / 'embedded.mobileprovision')
-        if entitlement.get('com.apple.security.application-groups') != [APP_GROUP]:
-            raise SystemExit('Actual Runner executable lacks its exact App Group entitlement')
         if entitlement.get('application-identifier') != authorized['Entitlements']['application-identifier']:
             raise SystemExit('Runner executable App ID differs from its embedded profile')
         if entitlement.get('com.apple.developer.team-identifier') != authorized['TeamIdentifier'][0]:
@@ -168,7 +161,6 @@ with tempfile.TemporaryDirectory(prefix='.vilox-runner-brand-', dir=products) as
     elif simulator_adhoc:
         sign_test_code(candidate, '-')
         old = actual_entitlements(runner)
-        old['com.apple.security.application-groups'] = [APP_GROUP]
         entitlement_path = staging / 'wrapper.entitlements'
         entitlement_path.write_bytes(plistlib.dumps(old))
         subprocess.run(['codesign', '--force', '--sign', '-', '--entitlements', str(entitlement_path),
@@ -179,7 +171,6 @@ with tempfile.TemporaryDirectory(prefix='.vilox-runner-brand-', dir=products) as
         old = actual_entitlements(runner)
         old['application-identifier'] = authorized['Entitlements']['application-identifier']
         old['com.apple.developer.team-identifier'] = authorized['TeamIdentifier'][0]
-        old['com.apple.security.application-groups'] = [APP_GROUP]
         if 'get-task-allow' in authorized['Entitlements']:
             old['get-task-allow'] = authorized['Entitlements']['get-task-allow']
         entitlement_path = staging / 'wrapper.entitlements'

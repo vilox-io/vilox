@@ -967,9 +967,6 @@
           "type": "string",
           "pattern": "^[0-9a-f]{64}$"
         },
-        "delivery": {
-          "$ref": "native.schema.json#/$defs/IOSPacketTunnelDeliveryIdentity"
-        },
         "networkSessionId": {
           "type": "string",
           "minLength": 1
@@ -984,7 +981,6 @@
         "principalId",
         "engineIdentity",
         "nonce",
-        "delivery",
         "networkSessionId"
       ],
       "additionalProperties": false
@@ -1020,9 +1016,6 @@
           "type": "string",
           "minLength": 1
         },
-        "sourceIdentity": {
-          "$ref": "native.schema.json#/$defs/IOSPacketTunnelSourceIdentity"
-        },
         "state": {
           "type": "string",
           "enum": [
@@ -1047,7 +1040,6 @@
         "engineIdentity",
         "bootstrapSHA256",
         "agentIncarnationId",
-        "sourceIdentity",
         "state",
         "observedAt"
       ],
@@ -1150,9 +1142,6 @@
           "type": "string",
           "minLength": 1
         },
-        "sourceIdentity": {
-          "$ref": "native.schema.json#/$defs/IOSPacketTunnelSourceIdentity"
-        },
         "state": {
           "type": "string",
           "enum": [
@@ -1187,7 +1176,6 @@
         "nonce",
         "payloadSHA256",
         "agentIncarnationId",
-        "sourceIdentity",
         "state",
         "quiescent",
         "observedAt",
@@ -1202,14 +1190,10 @@
         "controlPreparationId": {
           "type": "string",
           "minLength": 1
-        },
-        "sourceIdentity": {
-          "$ref": "native.schema.json#/$defs/IOSPacketTunnelSourceIdentity"
         }
       },
       "required": [
-        "controlPreparationId",
-        "sourceIdentity"
+        "controlPreparationId"
       ],
       "additionalProperties": false
     },

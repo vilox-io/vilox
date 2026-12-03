@@ -51,9 +51,14 @@ class BootstrapProvider : ContentProvider() {
         authorized()
         val ctx = requireNotNull(context)
         if (uri.path == "/diagnostics") {
-            val diagnostic = RuntimeDiagnostics.read(ctx)
             val fields = arrayOf("phase", "preparationId", "errorClass", "pid", "listenPort")
-            return MatrixCursor(fields).apply { addRow(fields.map { diagnostic.optString(it) }.toTypedArray()) }
+            val file = File(ctx.filesDir, "native-diagnostic.json")
+            return MatrixCursor(fields).apply {
+                if (file.isFile) {
+                    val diagnostic = org.json.JSONObject(file.readText())
+                    addRow(fields.map { diagnostic.optString(it) }.toTypedArray())
+                }
+            }
         }
         if (uri.path == "/configuration") {
             val fields = arrayOf("deviceId", "preparationId", "allowedApps", "listenHost", "port", "commandScript")

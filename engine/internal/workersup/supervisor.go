@@ -7,7 +7,6 @@ import (
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/processgroup"
 	"dev.vilox/engine/internal/store"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -65,6 +64,22 @@ type Snapshot struct {
 	AuthorAnalysis *AuthorAnalysis   `json:"authorAnalysis,omitempty"`
 	Hash           string            `json:"hash"`
 }
+
+type AuthorAnalysis struct {
+	SourceGraphHash string               `json:"sourceGraphHash"`
+	DependencyProof string               `json:"dependencyProof"`
+	Tests           []AuthorTestAnalysis `json:"tests"`
+}
+
+type AuthorTestAnalysis struct {
+	TestID          string `json:"testId"`
+	Hash            string `json:"hash"`
+	Setup           bool   `json:"setup"`
+	Cleanup         bool   `json:"cleanup"`
+	Checks          int    `json:"checks"`
+	ModelDependent  bool   `json:"modelDependent"`
+	DependencyProof string `json:"dependencyProof"`
+}
 type Definition struct {
 	DefinitionHash string         `json:"definitionHash"`
 	SnapshotHash   string         `json:"snapshotHash"`
@@ -79,7 +94,6 @@ type Supervisor struct {
 	Node       string
 	Bootstrap  string
 	Socket     string
-	admission  workerAdmission
 	poolMu     sync.Mutex
 	lanes      map[string]*laneSlot
 	poolClosed bool
@@ -279,33 +293,15 @@ func VerifySnapshot(raw []byte) (Snapshot, error) {
 	if e := json.Unmarshal(raw, &s); e != nil {
 		return s, e
 	}
-	claimed, err := SnapshotHash(raw)
-	if err != nil {
-		return s, err
-	}
-	if claimed != s.Hash {
-		return s, errors.New("DEFINITION_MISMATCH")
-	}
 	if s.ProtocolVersion != contracts.ProtocolVersion {
 		return s, errors.New("WORKER_PROTOCOL_MISMATCH")
-	}
-	if s.SourceFiles != nil {
-		if len(s.SourceFiles) != len(s.SourceGraph) {
-			return s, errors.New("DEFINITION_SOURCE_MISMATCH")
-		}
-		for path, value := range s.SourceFiles {
-			data, err := base64.StdEncoding.Strict().DecodeString(value)
-			if err != nil || Hash(data) != s.SourceGraph[path] {
-				return s, errors.New("DEFINITION_SOURCE_MISMATCH")
-			}
-		}
 	}
 	if len(s.Manifest) == 0 {
 		return s, errors.New("empty manifest")
 	}
 	return s, nil
 }
-func (s *Supervisor) ExecuteAttempt(ctx context.Context, d Definition, testID, attemptID, deviceID string, timeout time.Duration) (map[string]any, error) {
+func (s *Supervisor) ExecuteAttempt(ctx context.Context, d Definition, testID, attemptID, deviceID, platform, runtimeKind string, debug bool, timeout time.Duration) (map[string]any, error) {
 	if strings.TrimSpace(deviceID) == "" {
 		return nil, errors.New("ATTEMPT_DEVICE_ID_REQUIRED")
 	}
@@ -313,26 +309,7 @@ func (s *Supervisor) ExecuteAttempt(ctx context.Context, d Definition, testID, a
 	if e != nil {
 		return nil, e
 	}
-	_, e = VerifySnapshot(raw)
-	if e != nil {
-		return nil, e
-	}
-	var boundAttempt contracts.Attempt
-	if _, e = s.Store.GetInWorkspace(ctx, "attempt", attemptID, d.WorkspaceID, &boundAttempt); e != nil {
-		return nil, e
-	}
-	if boundAttempt.DeviceID != deviceID {
-		return nil, errors.New("ATTEMPT_WORKER_BINDING_MISMATCH")
-	}
-	var boundRun contracts.Run
-	if _, e = s.Store.GetInWorkspace(ctx, "run", boundAttempt.RunID, d.WorkspaceID, &boundRun); e != nil {
-		return nil, e
-	}
-	var device contracts.Device
-	if _, e = s.Store.Get(ctx, "device", boundAttempt.DeviceID, &device); e != nil {
-		return nil, e
-	}
-	if device.Platform != "android" && device.Platform != "ios" && device.Platform != "harmony" {
+	if platform != "android" && platform != "ios" && platform != "harmony" {
 		return nil, errors.New("ATTEMPT_DEVICE_PLATFORM_REQUIRED")
 	}
 	dir := filepath.Join(s.Store.Root, "attempt-workers", attemptID)
@@ -353,7 +330,7 @@ func (s *Supervisor) ExecuteAttempt(ctx context.Context, d Definition, testID, a
 	if expected.TestID == "" {
 		return nil, errors.New("DEFINITION_MISMATCH")
 	}
-	result, err := s.executeLane(ctx, snapshot, testID, attemptID, deviceID, device.Platform, device.Kind, d.WorkspaceID, boundRun.Debug, timeout)
+	result, err := s.executeLane(ctx, snapshot, testID, attemptID, deviceID, platform, runtimeKind, d.WorkspaceID, debug, timeout)
 	if err != nil {
 		return result, err
 	}
@@ -395,19 +372,6 @@ func workerEnvironment(explicit []string) []string {
 func (s *Supervisor) execute(ctx context.Context, args, env []string, timeout time.Duration) (map[string]any, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	release, err := s.admission.acquire(ctx, compilation(args))
-	if err != nil {
-		if errors.Is(err, context.DeadlineExceeded) {
-			return nil, ErrWorkerTimedOut
-		}
-		return nil, err
-	}
-	retired := true // No process exists until Start succeeds.
-	defer func() {
-		if retired {
-			release()
-		}
-	}()
 	node, bootstrap, err := s.runtimePaths()
 	if err != nil {
 		return nil, err
@@ -453,7 +417,6 @@ func (s *Supervisor) execute(ctx context.Context, args, env []string, timeout ti
 	startErr := cmd.Start()
 	e := startErr
 	if startErr == nil {
-		retired = false
 		_ = writer.Close()
 		_ = resultWriter.Close()
 		go func() {
@@ -469,7 +432,6 @@ func (s *Supervisor) execute(ctx context.Context, args, env []string, timeout ti
 		e = errors.Join(e, cmd.Wait())
 		e = errors.Join(e, drainWorkerOutput(output, copied))
 		e = errors.Join(e, drainWorkerOutput(resultReader, resultDone))
-		retired = true
 	}
 	if e != nil {
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {

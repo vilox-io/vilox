@@ -24,7 +24,7 @@ await expect.uiState('keyboard', { property: 'keyboardVisible' }).toEqual(true);
 await expect.uiState('hidden', { property: 'keyboardVisible' }).toEqual(false, { timeoutMs: 10000 });
 ```
 
-这两个检查项在 `requires` 中声明为 `ui`。`uiState` 只支持 `keyboardVisible`，期望值必须是 boolean；默认期限与其他 UI 断言相同，为 10 秒。它通过 `check.ui` 等待真实当前状态，不接受 selector、历史 observation 或任意 callback，不执行输入。Lab 键盘用例已将两处即时布尔快照更正为该条件断言；检查项 ID 与 true/false 预期不变，这是作者的等待语义更正，源码字节随之变化。
+这两个检查项可以在 `requires` 中写明 `ui` 以便阅读。`requires` 是可选的说明字段，不参与运行校验。`uiState` 只支持 `keyboardVisible`，期望值必须是 boolean；默认期限与其他 UI 断言相同，为 10 秒。它通过 `check.ui` 等待真实当前状态，不接受 selector、历史 observation 或任意 callback，不执行输入。
 
 `agent.waitFor(predicate, options)` 默认向谓词提供树观察。图像谓词明确指定
 `projection: "pixels"` 或 `"combined"`；自行查询 WebView、流量或其他状态的谓词使用
@@ -32,21 +32,10 @@ await expect.uiState('hidden', { property: 'keyboardVisible' }).toEqual(false, {
 谓词和间隔，观察请求收到该期限的取消信号；等待不执行输入，也不代表业务检查通过。
 
 The package exports `defineConfig`, `test`, `fixture`, `Locator`, `expect`,
-`Agent`, `plan`, `explore`, `replay`, `report` and the typed
-`EnginePort`. `Agent` can observe, wait and watch without bypassing the Engine;
-actions still enter through the same `attempt.op` admission path. Planning and
-reporting use an explicit Engine port and never create a second runner.
-
-Freezing a reviewed draft is an explicit Studio or interactive CLI action
-through the Engine's `case.freeze` method. The program delegation cannot
-approve a draft, so the SDK does not expose a misleading `freeze()` shortcut.
-
-When author code calls `plan`, `explore`, `replay` or `report` outside an attempt,
-`vilox --workspace ID exec` injects `VILOX_ENGINE_SOCKET` and `VILOX_WORKSPACE_ID`.
-Requests are identified as `program` and follow the workspace `program` policy.
-Device and Network domains are independent and use the same Engine API without this
-author module. The author API performs the Engine schema handshake before the first
-request. Attempt workers identify themselves with their attempt ID over `VILOX_SOCKET`.
+`Agent` and the typed `EnginePort`. `Agent.check` is the visual assertion entry
+point and `Agent.waitFor` is a pure predicate polling helper; selector actions
+still enter through the same `attempt.op` path. Tests save as ordinary
+TypeScript files.
 
 Vilox 内置的测试作者模块，随匹配的 Runtime 提供，不单独发布 npm 包。使用 `test`、`test.each(data.csv(...))`、test 级 `fixture`、`expect.ui`、`net.expectHit` 编写用例。
 
@@ -59,13 +48,13 @@ Vilox 内置的测试作者模块，随匹配的 Runtime 提供，不单独发�
 项目中同名 npm 包，也不执行它的依赖。收集产物保留此运行时身份，执行时必须匹配。
 编辑器类型配置与普通 Node 裸运行是不同边界；没有 Vilox 的收集/执行工具不能直接运行导出的 TS。
 
-用例必须声明检查项及来源。收集冻结模块图和所有声明的数据资产；执行只读快照。动态资产路径请在 `defineConfig({assets:[...]})` 明确列出。没有 beforeAll、suite/worker 级 fixture，也没有无条件的原生输入重试。唯一例外是目标缺失时先尝试一次报告记录与恢复：`systemDialogs: "accept"`（默认）下处理识别出的系统弹窗，其他前台 App 则先匹配工作区 `autoDismiss` 规则、再匹配安全模态按钮；随后用新的操作/输入身份重试原动作一次。弹窗点击本身不重放，处理不了仍按原错误失败。`ctx.ui.tap/type` 和 `Locator` 不重发已经写入输入日志的未知动作；`ctx.ui.locator(selector, obligationId)` 或 `expect(locator, obligationId)` 的期望 ID 必须对应冻结的 `requires` 检查项。需要默认稳定 ID 时可用 `locatorId(selector)` 同时声明同名 obligation。每次自动处理都写入 `auto-dismiss-*` 报告附件，包含来源、包名、按钮及前后截图/树引用。
+`requires` 是可选的说明字段,只用于阅读,不限制断言或运行。收集冻结模块图和配置声明的数据资产;执行只读快照。动态资产路径请在 `defineConfig({assets:[...]})` 明确列出。没有 beforeAll、suite/worker 级 fixture,也没有无条件的原生输入重试。唯一例外是目标缺失时先尝试一次报告记录与恢复:`systemDialogs: "accept"`(默认)下处理识别出的系统弹窗,其他前台 App 则先匹配工作区 `autoDismiss` 规则、再匹配安全模态按钮;随后用新的操作/输入身份重试原动作一次。弹窗点击本身不重放,处理不了仍按原错误失败。`ctx.ui.tap/type` 和 `Locator` 不重发已经写入输入日志的未知动作。每次自动处理都写入 `auto-dismiss-*` 报告附件,包含来源、包名、按钮及前后截图/树引用。
 
 用数据清单生成 Mock 变体时，在注册 `test(...)` 前调用 `asset(path)` 读出每个变体，再由测试函数使用已读到的内容。这样漏声明的文件会在收集时报出具体路径，不用等设备跑到那个变体。`network.scope` 也在收集时核对；找不到具名 scope 会指出用例和 scope。测试体中按运行结果计算的路径仍须事先声明，收集不会试跑测试体或设备操作来推断路径。
 
 `await ctx.app.launch(...)`、`terminate(...)` 和 `background(...)` 返回 `settlement: 'settled_ok'` 的原生输入回执；未成功结算时 API 会抛出错误。App 生命周期回执不是 Locator 的 `status` 结果，等待调用完成即可继续检查实际界面。
 
-TypeScript 是唯一用例作者语言。Studio 草稿保存真实源码；项目收集冻结模块图、数据、配置与 runtime，冻结和导出均保留该源码。模型只生成经过校验的结构化计划，由宿主一次编译为 SDK 调用；Worker 不解释步骤计划。
+TypeScript 是唯一用例作者语言。Studio 直接保存真实源码;项目收集冻结模块图、数据、配置与 runtime。模型只用于计划或生成用例源码,运行时不调用模型(`agent.check` 的视觉判断除外)。
 
 `Locator.type(text)` 默认追加，`Locator.fill(text)` 始终替换。录制和探索保留追加/替换语义，只生成待复核的 TypeScript 草稿。目标可能在屏幕外时使用 `scrollIntoViewIfNeeded()`，需要滚动时保留真实原生输入与回执，失败或中断不会继续点击。
 
@@ -76,37 +65,17 @@ TypeScript 是唯一用例作者语言。Studio 草稿保存真实源码；项�
 `scrollIntoViewIfNeeded({ container })` 将明确的容器作为手势区域，并在其真实后代中检查目标可见性。自定义 View 没有 AX `scrollable` 事实，也可以指定该区域；省略容器时才依据这项事实推断唯一滚动区域。命中、身份、应用范围和操作时限仍由执行器检查，未观察到目标不会因为发出过滑动就通过。
 
 
-## Goal execution
+### 视觉断言
 
-`agent.act(goal, { inputs, until, allowVision })` advances a complete goal through the Engine's shared goal loop. Named inputs require exact `text` and `replace` values. Completion conditions use a portable selector, `visible`/`text`/`checked`, and an explicit expected value. A result contains actual child inputs and recorded steps; completing an operation is not a business verdict. The author runtime creates one `operationId` before submission. The obsolete `hints` and single-input result shape are not accepted.
-
-Set `decisionSource: "host"` to let an external host answer the same Engine-issued finite questions using `goal.get`/`goal.decide`; Engine retains ordering, input and cancellation ownership. This mode does not require a configured decider and does not qualify the initial run as AI-free. Optional `web: {url, rootPath, until}` binds App-owned DOM targets through the existing WebView Manager. Generated WebView SDK calls preserve that scope and explicit input data; capture-local IDs are not reusable selectors. Model-dependent `agent.act` calls remain ineligible for zero-model qualification, including host-guided steps.
-
-Qualification uses the immutable collector's static dependency proof for an SDK effect closure. Plain JSON values, primitive string/number operations, finite data-array transforms and statically resolved pure helpers in the frozen module graph can compose with SDK calls; names and TypeScript casts do not establish callable provenance. Array predicates must be synchronous pure computations. Possibly empty iteration contributes no mandatory setup or check, and unresolved loops, imports, coercion hooks and capability escapes remain unproven. Each test needs actual setup and cleanup hooks, declared obligations and checks. Model calls, ambient Node capabilities, dynamic calls and opaque helpers cannot gain model-free qualification. Eligible sources run twice in fresh attempts with inference forbidden; ordinary TypeScript execution does not imply qualification.
-
-
-### 按用途读取界面
-
-`agent.query(instruction, schema)`默认只取树，结构化结果由生成用途回答。
-图像问答明确传`{ projection: "pixels" }`或`combined`，使用视觉用途；
-传`observationId`可复用同一设备/App的已有帧。
-
-`agent.readText({ observationId?, bounds? })`使用单独分配的文字提取用途，
-支持RapidOCR API及具备图像能力的Chat Completions／Anthropic连接。
-ROI不缩放；返回原文、原图坐标四边形、真实OCR score（如果有）、
-reader配置身份和来源证据。结果是普通只读事实，不提供click/type；
-模型或OCR结果不等于检查通过，也不能当作稳定原生selector。
-
-`agent.act`的有限候选决策继续使用Decision／Jev协议；传图不会把决策
-改为通用视觉生成。Jev图像资产需显式开启experimentalImages，否则
-明确失败。普通selector操作、确定性网络检查、固定图像基线无需模型。
+普通 selector 操作、确定性网络检查、固定图像基线无需模型。模型只用于
+`agent.check` 的视觉断言判断,报告会明确标记“模型判断”。
 
 Locator 的原子动作接受 `NativeActionOptions`：`app`、`verify`、`capture` 和
 `timeoutMs`。显式 `app` 必须在冻结授权与当前授权的交集中；省略时由 Engine 选择当前
 授权的前台 App。动作和复合滚动的验证、截图由同一原生 Act 执行；Worker 不补读或重放。
 
-`ctx.net.mock(rules)` 注册当前 attempt 的规则并返回带 `mockId`、`ruleRevision`、
-`rulesHash` 的句柄；`await handle.stop()` 移除注册，未显式移除的注册在测试清理时回收。
+`ctx.net.mock(rules)` 注册当前 attempt 的规则并返回带 `mockId` 的句柄；
+`await handle.stop()` 移除注册，未显式移除的注册在测试清理时回收。
 `ctx.net.request(match)` 创建请求期望，`.wait({times,timeoutMs,signal})` 等待 Engine
 请求事件并返回计数、完整性和原始证据；这里 `times` 是最少等待数量，不能证明精确次数。
 `expect(request, obligationId).toHaveBeenCalled()` 与
