@@ -84,16 +84,11 @@ func (p *Provider) executeInstallationStep(ctx context.Context, r contracts.Prep
 		return result, err
 	}
 	if s.Outcome != "settled_ok" && s.Outcome != "settled_error" {
-		return result, errors.New("HARMONY_INSTALL_SOURCE_OUTCOME_UNCONFIRMED")
+		return result, errors.New("HARMONY_INSTALL_SOURCE_OUTCOME_INVALID")
 	}
 	result.Resources = providers.FinishedResources(r, index, s.Proof, false)
 	if s.Outcome == "settled_error" {
 		return result, &providers.AppTerminalError{Code: s.terminalFailureCode(), Proof: s.Proof}
-	}
-	// Preserve the original terminal proof even if the new candidate identity
-	// cannot be checked; this failure must not publish a ready native executor.
-	if err = p.verifyPreparationIdentity(ctx, r); err != nil {
-		return result, err
 	}
 	return result, nil
 }

@@ -27,8 +27,6 @@ type deviceLane struct {
 }
 
 type readSessionOpening struct {
-	from contracts.Device
-	to   string
 	done chan struct{}
 	err  error
 }

@@ -56,11 +56,11 @@ func harmonyBundleUID(raw []byte, app string) (string, error) {
 	text := strings.TrimSpace(string(raw))
 	start := strings.IndexByte(text, '{')
 	if start < 0 {
-		return "", errors.New("HARMONY_WEBVIEW_BUNDLE_UID_UNCONFIRMED")
+		return "", errors.New("HARMONY_WEBVIEW_BUNDLE_UID_INVALID")
 	}
 	prefix := strings.TrimSpace(text[:start])
 	if prefix != "" && prefix != app+":" {
-		return "", errors.New("HARMONY_WEBVIEW_BUNDLE_UID_UNCONFIRMED")
+		return "", errors.New("HARMONY_WEBVIEW_BUNDLE_UID_INVALID")
 	}
 	root, err := webViewUniqueObject([]byte(text[start:]))
 	if err != nil {
@@ -76,19 +76,16 @@ func harmonyBundleUID(raw []byte, app string) (string, error) {
 		UID        *int64 `json:"uid"`
 	}
 	if contracts.DecodeJSON(info, &document) != nil || document.Name != app || document.BundleName != "" && document.BundleName != app || document.UID == nil || *document.UID <= 0 {
-		return "", errors.New("HARMONY_WEBVIEW_BUNDLE_UID_UNCONFIRMED")
+		return "", errors.New("HARMONY_WEBVIEW_BUNDLE_UID_INVALID")
 	}
 	return strconv.FormatInt(*document.UID, 10), nil
 }
 
 func (a *harmonyWebViewAdapter) owner(ctx context.Context, d contracts.Device, app string, port int) (webview.Owner, error) {
 	defer executiontrace.Stage(ctx, "webview.owner")()
-	if err := a.provider.verifyDeviceIdentity(ctx, d); err != nil {
-		return webview.Owner{}, err
-	}
 	foreground, err := a.provider.AppContext(ctx, d)
 	if err != nil || foreground != app {
-		return webview.Owner{}, errors.New("HARMONY_WEBVIEW_FOREGROUND_UNCONFIRMED")
+		return webview.Owner{}, errors.New("HARMONY_WEBVIEW_FOREGROUND_MISMATCH")
 	}
 	raw, err := a.provider.shell(ctx, d, []string{"ps", "-A", "-o", "PID,UID,NAME"})
 	if err != nil {
@@ -107,14 +104,13 @@ func (a *harmonyWebViewAdapter) owner(ctx context.Context, d contracts.Device, a
 	// The PID comes from the selected App's process inventory. Read the related
 	// kernel and BundleManager facts in one HDC stream; each command must finish
 	// successfully before the next text record. HDC shell drops NUL bytes, so
-	// use the ASCII record separator instead. The hardware checks still enclose
-	// the entire read, and no owner fact is cached between DOM operations.
+	// use the ASCII record separator instead. No owner fact is cached between
+	// DOM operations.
 	commands := [][]string{
 		{"cat", "/proc/" + main.PID + "/status"},
 		{"bm", "dump", "-n", app},
 		{"cat", "/proc/" + main.PID + "/stat"},
 		{"cat", "/proc/net/tcp", "/proc/net/tcp6"},
-		{"bm", "get", "--udid"},
 	}
 	var script strings.Builder
 	script.WriteString("set -e\n")
@@ -156,16 +152,6 @@ func (a *harmonyWebViewAdapter) owner(ctx context.Context, d contracts.Device, a
 	if err != nil {
 		return webview.Owner{}, err
 	}
-	// This is the final command in the same selected HDC stream, after every
-	// process/socket fact. Keep the enclosing hardware read without a separate
-	// client process and round trip; no hardware or owner fact is cached.
-	observed, err := hardwareIdentityFromOutput(facts[4])
-	if err != nil {
-		return webview.Owner{}, err
-	}
-	if "harmony:"+observed != d.PlatformIdentityRef {
-		return webview.Owner{}, errors.New("HARMONY_DEBUG_CARRIER_IDENTITY_CHANGED")
-	}
 	return webview.Owner{App: app, ProcessID: main.PID, ProcessStart: start, Proof: webview.Proof(map[string]any{"hardware": d.PlatformIdentityRef, "mainPID": main.PID, "mainStart": start, "bundleUID": bundleUID, "kernelUID": uid, "inode": inode, "port": port})}, nil
 }
 
@@ -189,7 +175,7 @@ func harmonyForwardPresent(raw []byte, target, local, remote string) (bool, erro
 			continue
 		}
 		if found || row.Target != target || row.Second != remote {
-			return false, errors.New("HARMONY_WEBVIEW_FORWARD_OWNER_CHANGED")
+			return false, errors.New("HARMONY_WEBVIEW_FORWARD_OWNER_MISMATCH")
 		}
 		found = true
 	}
@@ -215,7 +201,7 @@ func (a *harmonyWebViewAdapter) ConfirmForwardAbsent(ctx context.Context, metada
 		return "", err
 	}
 	if present {
-		return "", errors.New("HARMONY_WEBVIEW_FORWARD_CLOSURE_UNCONFIRMED")
+		return "", errors.New("HARMONY_WEBVIEW_FORWARD_STILL_PRESENT")
 	}
 	return "owned-hdc-forward-absent:" + target + ":" + local + ":" + remote, nil
 }
@@ -234,9 +220,6 @@ func (a *harmonyWebViewAdapter) Open(ctx context.Context, d contracts.Device, ap
 	}
 	local, remote := "tcp:"+strconv.Itoa(port), "tcp:"+strconv.Itoa(options.DebugPort)
 	command := func(callCtx context.Context, args ...string) ([]byte, error) {
-		if err := a.provider.verifyDeviceIdentity(callCtx, d); err != nil {
-			return nil, err
-		}
 		return providers.Run(callCtx, providers.Command{Tool: a.provider.Tool, Args: append([]string{"-t", d.DebugTarget}, args...), Timeout: 3 * time.Second})
 	}
 	raw, err := command(ctx, "fport", "ls")
@@ -265,35 +248,15 @@ func (a *harmonyWebViewAdapter) Open(ctx context.Context, d contracts.Device, ap
 				return err
 			}
 		}
-		raw, err = command(closeCtx, "fport", "ls")
-		if err != nil {
-			return err
-		}
-		present, err = harmonyForwardPresent(raw, d.DebugTarget, local, remote)
-		if err != nil || present {
-			return errors.New("HARMONY_WEBVIEW_FORWARD_CLOSURE_UNCONFIRMED")
-		}
 		return resources.Closed(closeCtx, resource, "owned-hdc-forward-absent:"+d.DebugTarget+":"+local+":"+remote)
 	}
 	if _, err := command(ctx, "fport", local, remote); err != nil {
 		closeCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		_ = closeRoute(closeCtx)
 		cancel()
-		return nil, errors.New("HARMONY_WEBVIEW_FORWARD_CREATION_UNCONFIRMED")
-	}
-	raw, err = command(ctx, "fport", "ls")
-	present, verifyErr := harmonyForwardPresent(raw, d.DebugTarget, local, remote)
-	if err != nil || verifyErr != nil || !present {
-		closeCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		_ = closeRoute(closeCtx)
-		cancel()
-		return nil, errors.New("HARMONY_WEBVIEW_FORWARD_CREATION_UNCONFIRMED")
+		return nil, err
 	}
 	return webview.NewCDPBrowser(fmt.Sprintf("http://127.0.0.1:%d", port), app, func(verifyCtx context.Context) (webview.Owner, error) {
-		owner, err := a.owner(verifyCtx, d, app, options.DebugPort)
-		if err == nil && owner != before {
-			return webview.Owner{}, errors.New("HARMONY_WEBVIEW_APP_OR_SOCKET_CHANGED")
-		}
-		return owner, err
+		return a.owner(verifyCtx, d, app, options.DebugPort)
 	}, closeRoute)
 }

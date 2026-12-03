@@ -35,8 +35,6 @@ type Launch struct {
 	WebListen             string
 }
 
-var errRuntimeStateUnconfirmed = errors.New("RUNTIME_STATE_UNCONFIRMED")
-
 func (l Launch) ReadStatus(ctx context.Context) (Status, error) {
 	var record Instance
 	if err := l.Paths.Read("instance", &record); err != nil {
@@ -49,16 +47,11 @@ func (l Launch) ReadStatus(ctx context.Context) (Status, error) {
 		return Status{}, errors.New("RUNTIME_VERSION_CONFLICT")
 	}
 	if record.Phase == "stopped" {
-		lock, err := l.Paths.Lock(context.Background(), "engine", false)
-		if err != nil {
-			return Status{}, errors.New("RUNTIME_EXIT_UNCONFIRMED")
-		}
-		lock.Close()
 		return Status{Instance: record}, nil
 	}
 	body, err := client.New(record.OperatorSocket, "").Call(ctx, "engine.status", "", map[string]any{})
 	if err != nil {
-		return Status{}, errRuntimeStateUnconfirmed
+		return Status{}, err
 	}
 	var status Status
 	if json.Unmarshal(body, &status) != nil || status.RuntimeID != record.RuntimeID || status.StoreID != record.StoreID || status.StateRoot != l.State || status.ProtocolVersion != contracts.ProtocolVersion || status.SchemaHash != contracts.SchemaHash {
@@ -154,7 +147,7 @@ func (l Launch) start(ctx context.Context, recoveryID, source string, explicit b
 		}
 	}
 	restartExited := recoveryID == "" && readErr == nil && prior.Phase != "stopped"
-	if restartExited && (!errors.Is(statusErr, errRuntimeStateUnconfirmed) || prior.RuntimeID == "" || prior.PID <= 0 || prior.PayloadID == "" || l.Payload == "") {
+	if restartExited && (prior.RuntimeID == "" || prior.PID <= 0 || prior.PayloadID == "" || l.Payload == "") {
 		return Status{Instance: prior}, statusErr
 	}
 	if !explicit && readErr == nil && prior.Phase == "stopped" {
@@ -291,10 +284,13 @@ func (l Launch) start(ctx context.Context, recoveryID, source string, explicit b
 	}()
 	select {
 	case <-readyContext.Done():
-		return Status{}, errors.New("RUNTIME_START_UNCONFIRMED")
+		return Status{}, readyContext.Err()
 	case value := <-ready:
-		if value.err != nil || value.record.PID != value.pid || value.record.StateRoot != l.State || value.record.SchemaHash != contracts.SchemaHash {
-			return Status{}, errors.New("RUNTIME_START_UNCONFIRMED")
+		if value.err != nil {
+			return Status{}, value.err
+		}
+		if value.record.PID != value.pid || value.record.StateRoot != l.State || value.record.SchemaHash != contracts.SchemaHash {
+			return Status{}, errors.New("RUNTIME_IDENTITY_MISMATCH")
 		}
 		status, err := l.ReadStatus(readyContext)
 		if err == nil && (status.RuntimeID != value.record.RuntimeID || status.StoreID != value.record.StoreID || status.PID != value.pid) {

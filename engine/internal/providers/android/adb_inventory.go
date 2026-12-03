@@ -13,7 +13,7 @@ type adbTransport struct{ target, id, state string }
 func adbInventory(raw []byte) ([]adbTransport, error) {
 	lines := strings.Split(strings.ReplaceAll(string(raw), "\r\n", "\n"), "\n")
 	if len(raw) == 0 || raw[len(raw)-1] != '\n' || lines[0] != "List of devices attached" {
-		return nil, errors.New("ANDROID_TRANSPORT_INVENTORY_UNCONFIRMED")
+		return nil, errors.New("invalid adb devices output")
 	}
 	rows := []adbTransport{}
 	ids, targets := map[string]bool{}, map[string]bool{}
@@ -23,12 +23,12 @@ func adbInventory(raw []byte) ([]adbTransport, error) {
 			continue
 		}
 		if len(fields) < 2 {
-			return nil, errors.New("ANDROID_TRANSPORT_INVENTORY_UNCONFIRMED")
+			return nil, errors.New("invalid adb devices output")
 		}
 		switch fields[1] {
 		case "device", "offline", "unauthorized", "authorizing", "connecting", "bootloader", "recovery", "rescue", "sideload", "host":
 		default:
-			return nil, errors.New("ANDROID_TRANSPORT_INVENTORY_UNCONFIRMED")
+			return nil, errors.New("invalid adb devices output")
 		}
 		id := ""
 		for _, field := range fields[2:] {
@@ -38,12 +38,12 @@ func adbInventory(raw []byte) ([]adbTransport, error) {
 			value := strings.TrimPrefix(field, "transport_id:")
 			number, err := strconv.ParseUint(value, 10, 64)
 			if id != "" || err != nil || number == 0 || strconv.FormatUint(number, 10) != value {
-				return nil, errors.New("ANDROID_TRANSPORT_INVENTORY_UNCONFIRMED")
+				return nil, errors.New("invalid adb devices output")
 			}
 			id = value
 		}
 		if id == "" || ids[id] || targets[fields[0]] {
-			return nil, errors.New("ANDROID_TRANSPORT_INVENTORY_UNCONFIRMED")
+			return nil, errors.New("invalid adb devices output")
 		}
 		ids[id], targets[fields[0]] = true, true
 		rows = append(rows, adbTransport{target: fields[0], id: id, state: fields[1]})
@@ -61,5 +61,5 @@ func lifecycleTransportID(inventory, target string) (string, error) {
 			return row.id, nil
 		}
 	}
-	return "", errors.New("ANDROID_LIFECYCLE_TRANSPORT_UNCONFIRMED")
+	return "", errors.New("adb device target not found")
 }

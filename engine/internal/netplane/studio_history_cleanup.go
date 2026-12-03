@@ -11,10 +11,8 @@ func (n *Netplane) StudioHistorySessionRegistered(id string) bool {
 	return n.listeners[id] != nil
 }
 
-// The listener registry owns in-progress admission/retirement too. Hold its
-// existing gate through canonical history deletion so a closing listener whose
-// binding already retired cannot lose its Session before final reconciliation.
-// The callback performs only the bounded Store transaction and run-owner check.
+// The listener registry owns in-progress admission. Hold its gate through
+// canonical history deletion. The callback performs the Store transaction.
 func (n *Netplane) WithInactiveHistorySessions(ids []string, remove func() error) error {
 	if len(ids) == 0 {
 		return remove()

@@ -36,13 +36,15 @@ func (n *Netplane) CloseRunCaptureSource(ctx context.Context, p authz.Principal,
 	if err := p.Require("network.manual", workspace, true); err != nil {
 		return err
 	}
-	var session Session
-	if _, err := n.DB.GetInWorkspace(ctx, "network_session", sessionID, workspace, &session); err != nil {
-		return err
+	n.mu.Lock()
+	l := n.listeners[sessionID]
+	if l == nil {
+		n.mu.Unlock()
+		return nil
 	}
-	if requestID == "" || hold.HoldID == "" || hold.WorkspaceID != workspace || hold.OwnerKind != "run" ||
-		hold.OwnerID == "" || hold.DeviceID != session.DeviceID || session.Owner.Kind != "run" ||
-		session.Owner.RunID != hold.OwnerID {
+	session := l.session
+	n.mu.Unlock()
+	if requestID == "" || hold.HoldID == "" || hold.WorkspaceID != workspace || hold.OwnerKind != "run" || hold.OwnerID == "" {
 		return errors.New("NETWORK_SESSION_OWNER_CHANGED")
 	}
 	if (input.ControllerArtifact != "" || input.ControllerTestArtifact != "" || controllerPlan != nil) &&
@@ -59,10 +61,14 @@ func (n *Netplane) CloseSessionSource(ctx context.Context, p authz.Principal, wo
 	if requestID == "" || input.PreparationID == "" {
 		return errors.New("NETWORK_CAPTURE_SOURCE_INTENT_INVALID")
 	}
-	var session Session
-	if _, err := n.DB.GetInWorkspace(ctx, "network_session", sessionID, workspace, &session); err != nil {
-		return err
+	n.mu.Lock()
+	l := n.listeners[sessionID]
+	if l == nil {
+		n.mu.Unlock()
+		return nil
 	}
+	session := l.session
+	n.mu.Unlock()
 	if (input.ControllerArtifact != "" || input.ControllerTestArtifact != "") && session.Capture.Facts.Platform != "harmony" {
 		return errors.New("NETWORK_CAPTURE_SOURCE_CONTROLLER_PRODUCTS_SCOPE_INVALID")
 	}
@@ -96,11 +102,5 @@ func (n *Netplane) preparationCaptureSession(ctx context.Context, prep contracts
 }
 
 func (n *Netplane) AfterPreparationSourceClose(ctx context.Context, prep contracts.PreparationRecord, resource contracts.ResourceClosure, authorization *providers.SourceRetirementAuthorization) error {
-	if authorization == nil {
-		return nil
-	}
-	if authorization.WorkspaceID != prep.WorkspaceID || resource.ResourceID != authorization.SourceResourceID {
-		return errors.New("NETWORK_CAPTURE_SOURCE_TERMINATION_UNCONFIRMED")
-	}
 	return nil
 }

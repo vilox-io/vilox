@@ -18,7 +18,7 @@ import (
 	"dev.vilox/engine/internal/store"
 )
 
-func TestCloseDeviceLessHostProxySessionRetiresSourceRows(t *testing.T) {
+func TestCloseDeviceLessHostProxySessionKeepsSourceRows(t *testing.T) {
 	ctx := context.Background()
 	db, err := store.Open(filepath.Join(t.TempDir(), "state"))
 	if err != nil {
@@ -145,13 +145,13 @@ func TestCloseDeviceLessHostProxySessionRetiresSourceRows(t *testing.T) {
 
 	rows, err = n.DB.NetworkBindingSources(ctx, workspace, bindingID)
 	if err != nil {
-		t.Fatalf("read retired source rows: %v", err)
+		t.Fatalf("read source rows after close: %v", err)
 	}
 	if len(rows) == 0 {
-		t.Fatal("source rows = 0 after close, want retired rows")
+		t.Fatal("source rows = 0 after close")
 	}
 	for _, row := range rows {
-		if row.State != "retired" || row.RetiredAt == "" {
+		if row.State != "active" || row.RetiredAt != "" {
 			t.Fatalf("source row after close = %#v", row)
 		}
 	}

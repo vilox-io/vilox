@@ -1,7 +1,7 @@
 import type {NativeOperationArgs} from "./operation-contract.js";
 import {randomUUID} from "node:crypto";
 import type {TestContext} from "./context.js";
-import {runtime,hash} from "./runtime.js";
+import {hash} from "./runtime.js";
 import {op,ownOperation,OpError} from "./operation.js";
 import {immutableSelector,textMatch,descendant,SelectorError,type Selector} from "./selector.js";
 import {CollectError,type CollectOptions,type CollectResult} from "./collect.js";
@@ -89,7 +89,6 @@ export class Locator {
   }
   private async native(...args: NativeOperationArgs): Promise<NativeOperationOutcome> {
     const outcome = await op<NativeOperationOutcome>(...args);
-    if (outcome.status === "interrupted") runtime().fenced = true;
     if (outcome.status !== "succeeded" && outcome.status !== "noop")
       throw new OpError(outcome.code || (outcome.status === "running" ? "NATIVE_OPERATION_IN_PROGRESS" : "NATIVE_OPERATION_INCOMPLETE"), outcome);
     return outcome;
@@ -148,7 +147,6 @@ export class Locator {
         container: options.container.selector, start: options.start.selector, end: options.end.selector,
         fields: Object.fromEntries(Object.entries(options.fields).map(([name, field]) => [name, { ...field, ...(field.selector ? { selector: immutableSelector(field.selector) } : {}) }])),
         stableKey: options.stableKey, direction: options.direction ?? "up", maxPages: options.maxPages ?? 20, maxItems: options.maxItems ?? 1000, ...(options.timeoutMs === undefined ? {} : {timeoutMs:options.timeoutMs}) });
-      if (outcome.status === "interrupted") runtime().fenced = true;
       if (!outcome.collect) throw new OpError(outcome.code || "COLLECT_RESULT_UNAVAILABLE", outcome);
       const collection = outcome.collect as CollectResult; // scalar fields are enforced by NativeCollectResult schema
       if (outcome.code || !["succeeded", "partial"].includes(outcome.status)) {

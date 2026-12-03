@@ -17,7 +17,7 @@ const maxWebKitExecutable = 512 << 20
 // Bind the exact installed executable's digest to one unchanged open file and
 // pathname. Relay application labels are not derived from Mach-O entitlements.
 func simulatorWebKitExecutable(ctx context.Context, path string, architectures []string) (string, error) {
-	invalid := errors.New("IOS_WEBVIEW_SIMULATOR_IDENTITY_UNCONFIRMED")
+	invalid := errors.New("invalid iOS simulator WebKit executable identity")
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}

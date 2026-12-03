@@ -2,9 +2,6 @@ package devicehostroute
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"io"
 	"net"
@@ -18,8 +15,7 @@ import (
 
 // Selection identifies the immutable service owner, not an App or a native VPN.
 type Selection struct {
-	Route     contracts.HostServiceRoute `json:"route"`
-	OwnerHash string                     `json:"ownerHash"`
+	Route contracts.HostServiceRoute `json:"route"`
 }
 
 type CaptureConnection struct {
@@ -74,20 +70,6 @@ type relayConnection struct {
 	closeErr         error
 }
 
-type relayReceipt struct {
-	RelayID, RouteID, OwnerHash, CarrierAddress string
-	State                                       string
-}
-
-func routeOwner(r record) string {
-	// Readiness updates these fields; none may change the target or
-	// the original carrier generation admitted by Create.
-	r.State, r.Operation, r.ErrorCode, r.UpdatedAt = "", "", "", ""
-	b, _ := json.Marshal(r)
-	h := sha256.Sum256(b)
-	return hex.EncodeToString(h[:])
-}
-
 func (m *Manager) reserveRelay(ctx context.Context, listen, upstream string) (*relay, error) {
 	ln, err := net.Listen("tcp", listen)
 	if err != nil {
@@ -97,13 +79,8 @@ func (m *Manager) reserveRelay(ctx context.Context, listen, upstream string) (*r
 		attachments: map[string]bool{}, connections: map[string]*relayConnection{}, done: make(chan struct{})}, nil
 }
 
-func relayDoc(r record) store.Doc {
-	return store.Doc{Kind: "host_route_relay", ID: r.RelayID, Workspace: r.WorkspaceID, CreateOnly: true,
-		Value: relayReceipt{RelayID: r.RelayID, RouteID: r.RouteID, OwnerHash: routeOwner(r), CarrierAddress: r.CarrierAddress, State: "listening"}}
-}
-
 func (m *Manager) startRelay(r record, live *relay) {
-	live.selection = Selection{Route: r.HostServiceRoute, OwnerHash: routeOwner(r)}
+	live.selection = Selection{Route: r.HostServiceRoute}
 	m.mu.Lock()
 	m.relays[r.RouteID] = live
 	m.mu.Unlock()
@@ -116,7 +93,7 @@ func (r *relay) serve() {
 		r.mu.Lock()
 		defer r.mu.Unlock()
 		for key, a := range r.upstreamAdmissions {
-			a.err = errors.Join(errors.New("HOST_ROUTE_UPSTREAM_ADMISSION_UNCONFIRMED"), r.closeErr)
+			a.err = r.closeErr
 			close(a.done)
 			delete(r.upstreamAdmissions, key)
 		}
@@ -331,21 +308,11 @@ func (r *relay) drain(ctx context.Context, connections []*relayConnection) error
 	return errors.Join(cleanup, observationErr)
 }
 
-func (m *Manager) relayReceipt(ctx context.Context, route record) (relayReceipt, int64, error) {
-	var receipt relayReceipt
-	revision, err := m.db.GetInWorkspace(ctx, "host_route_relay", route.RelayID, route.WorkspaceID, &receipt)
-	return receipt, revision, err
-}
-
 // Keep the listener bound while the exact remote mapping can still target it.
 // Closing it before carrier readback could hand the port to another owner.
-func (m *Manager) fenceRelay(ctx context.Context, route record) error {
+func (m *Manager) fenceRelay(route record) error {
 	if route.RelayID == "" {
 		return nil
-	}
-	receipt, revision, err := m.relayReceipt(ctx, route)
-	if err != nil {
-		return err
 	}
 	m.mu.Lock()
 	live := m.relays[route.RouteID]
@@ -357,21 +324,15 @@ func (m *Manager) fenceRelay(ctx context.Context, route record) error {
 	live.closing, live.capture = true, nil
 	stopped := live.stopping
 	live.mu.Unlock()
-	if receipt.State == "closed" || receipt.State == "fenced" && !stopped {
-		return nil
-	}
 	if stopped {
-		return errors.New("HOST_ROUTE_RELAY_RETIREMENT_UNCONFIRMED")
+		return errors.New("HOST_ROUTE_RELAY_PRODUCER_STILL_ACTIVE")
 	}
-	receipt.State = "fenced"
-	return m.db.Batch(ctx, []store.Doc{{Kind: "host_route_relay", ID: route.RelayID, Workspace: route.WorkspaceID, Value: receipt, Expected: &revision}}, "device.route_relay_fenced", route.RouteID, receipt)
+	return nil
 }
 
-// stop closes the actual local producers even when their durable metadata could
-// not be read or updated. Publishing their terminal receipt additionally needs
-// checkStopped and the original durable owner in retireOwnedRelay.
+// stop closes and joins the actual local producers.
 func (r *relay) stop(ctx context.Context) error {
-	return r.stopHost(ctx, true)
+	return r.stopHost(ctx)
 }
 
 func (r *relay) checkStopped() error {
@@ -391,37 +352,17 @@ func (r *relay) checkStopped() error {
 	return nil
 }
 
-// A caller that could not acquire the route's ownership lane may only stop
-// local producers. It cannot race attachment receipt revisions or claim proof.
-func (r *relay) forceStop(ctx context.Context) error {
-	return errors.Join(errors.New("HOST_ROUTE_RELAY_RETIREMENT_UNCONFIRMED"), r.stopHost(ctx, false))
-}
-
-func (r *relay) stopHost(ctx context.Context, publishAttachments bool) error {
+func (r *relay) stopHost(ctx context.Context) error {
 	r.mu.Lock()
 	r.closing, r.stopping, r.capture = true, true, nil
 	connections := make([]*relayConnection, 0, len(r.connections))
 	for _, c := range r.connections {
 		connections = append(connections, c)
 	}
-	ids := make([]string, 0, len(r.attachments))
-	if publishAttachments {
-		for id := range r.attachments {
-			ids = append(ids, id)
-		}
-	}
 	r.mu.Unlock()
 	var result error
 	if err := r.listener.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
 		result = errors.Join(result, err)
-	}
-	retiring := make([]attachmentRetirement, 0, len(ids))
-	for _, id := range ids {
-		receipt, err := r.manager.beginAttachmentRetirement(ctx, r.selection, id)
-		result = errors.Join(result, err)
-		if err == nil {
-			retiring = append(retiring, receipt)
-		}
 	}
 	cleanup := r.drain(ctx, connections)
 	var observationErr error
@@ -438,9 +379,9 @@ func (r *relay) stopHost(ctx context.Context, publishAttachments bool) error {
 	if err := errors.Join(cleanup, observationErr, retirementErr); err != nil {
 		return err
 	}
-	for _, receipt := range retiring {
-		result = errors.Join(result, r.manager.finishAttachmentRetirement(ctx, r, receipt))
-	}
+	r.mu.Lock()
+	clear(r.attachments)
+	r.mu.Unlock()
 	return result
 }
 
@@ -457,110 +398,10 @@ func (m *Manager) retireRelay(ctx context.Context, route record) error {
 	return m.retireOwnedRelay(ctx, live)
 }
 
-// retireRelayAfterAbsence reconciles a relay owned by an interrupted Engine.
-// The caller has just proven the exact remote carrier absent. The replacement
-// Engine may retire durable relay state only when it also proves no local
-// listener owns the carrier and every attachment producer already retired.
-func (m *Manager) retireRelayAfterAbsence(ctx context.Context, route record, absenceProof string) error {
-	if route.RelayID == "" || route.CarrierAddress == "" || absenceProof == "" {
-		return errors.New("HOST_ROUTE_RELAY_RETIREMENT_UNCONFIRMED")
-	}
-	current, routeRevision, err := m.load(ctx, route.WorkspaceID, route.RouteID)
-	if err != nil {
-		return err
-	}
-	if current.WorkspaceID != route.WorkspaceID || current.State == "closed" {
-		return errors.New("HOST_ROUTE_RELAY_OWNER_CHANGED")
-	}
-	m.mu.Lock()
-	live := m.relays[route.RouteID]
-	m.mu.Unlock()
-	if live != nil {
-		return m.retireRelay(ctx, route)
-	}
-	receipt, revision, err := m.relayReceipt(ctx, current)
-	if err != nil {
-		return err
-	}
-	if receipt.State == "closed" {
-		return nil
-	}
-	if err := m.retiredRelayAttachments(ctx, route); err != nil {
-		return err
-	}
-	// Binding the exact carrier proves this process does not retain the
-	// predecessor's listener. Hold it only long enough to establish that fact;
-	// route admission remains blocked until the closed receipt publishes.
-	probe, err := net.Listen("tcp", route.CarrierAddress)
-	if err != nil {
-		return errors.Join(errors.New("HOST_ROUTE_RELAY_PRODUCER_STILL_ACTIVE"), err)
-	}
-	if err := probe.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
-		return err
-	}
-	receipt.State = "closed"
-	return m.db.Batch(ctx, []store.Doc{
-		{Kind: "host_service_route", ID: route.RouteID, Workspace: route.WorkspaceID, Expected: &routeRevision, ReadOnly: true},
-		{Kind: "host_route_relay", ID: route.RelayID, Workspace: route.WorkspaceID, Value: receipt, Expected: &revision},
-	}, "device.route_replacement_relay_retired", route.RouteID, map[string]any{
-		"carrierAddress": route.CarrierAddress,
-		"carrierProof":   absenceProof,
-	})
-}
-
-// retiredRelayAttachments proves no attachment belonging to this route can
-// still admit traffic. It is used only after the route lane is held and the
-// exact remote carrier is absent.
-func (m *Manager) retiredRelayAttachments(ctx context.Context, route record) error {
-	rows, err := m.db.List(ctx, "host_route_relay_attachment", route.WorkspaceID)
-	if err != nil {
-		return err
-	}
-	for _, raw := range rows {
-		var attachment attachmentReceipt
-		if err := json.Unmarshal(raw, &attachment); err != nil {
-			return err
-		}
-		if attachment.RelayID == route.RelayID && attachment.RouteID != route.RouteID {
-			return errors.New("HOST_ROUTE_RELAY_ATTACHMENT_OWNER_CHANGED")
-		}
-		if attachment.RouteID != route.RouteID {
-			continue
-		}
-		retired := attachment.ProducersRetired &&
-			(attachment.State == "detached" || attachment.State == "never_attached")
-		if attachment.AttachmentID == "" || !retired {
-			return errors.New("HOST_ROUTE_RELAY_ATTACHMENT_STILL_ACTIVE")
-		}
-	}
-	return nil
-}
-
-// The caller holds this original relay's route lane. A successful actual stop
-// and callback join is durable independently of remote mapping absence; it
-// cannot release the route's port or retire the route by itself.
+// The caller holds this relay's route lane.
 func (m *Manager) retireOwnedRelay(ctx context.Context, live *relay) error {
 	if err := errors.Join(live.stop(ctx), live.checkStopped()); err != nil {
 		return err
 	}
-	selected := live.selection
-	route, routeRevision, err := m.load(ctx, selected.Route.WorkspaceID, selected.Route.RouteID)
-	if err != nil {
-		return err
-	}
-	if selected.Route.StudioInstance != m.studio || route.StudioInstance != m.studio {
-		return errors.New("HOST_ROUTE_RELAY_OWNER_CHANGED")
-	}
-	receipt, revision, err := m.relayReceipt(ctx, route)
-	if err != nil {
-		return err
-	}
-	if receipt.State == "closed" {
-		return nil
-	}
-	receipt.State = "closed"
-	return m.db.Batch(ctx, []store.Doc{
-		{Kind: "host_service_route", ID: route.RouteID, Workspace: route.WorkspaceID, Expected: &routeRevision, ReadOnly: true},
-		{Kind: "host_route_relay", ID: route.RelayID, Workspace: route.WorkspaceID, Value: receipt, Expected: &revision},
-	}, "device.route_relay_retired", route.RouteID, receipt)
+	return nil
 }

@@ -161,7 +161,7 @@
     ]
   },
   "ios": {
-    "sourceHash": "f3fb5f198afb36daa536f1256680ed2f219dee35cf685745a530f5926a3772a8",
+    "sourceHash": "e097bea491f2e08e15da1f8d318f5d2e3d05ea6de7033cebc7ddedca31c49bed",
     "files": [
       {
         "path": "device/ios/Assets.xcassets/AppIcon.appiconset/Contents.json",
@@ -237,7 +237,7 @@
       },
       {
         "path": "device/ios/brand-runner.py",
-        "sha256": "39d2538378fc792bb66de687a399cf78b2839cf7dbe92c5466deaddc8d2288c9"
+        "sha256": "7cc5b5e00e4cd35e33b6bdcdd0bc6f3d24ba60cc194d04bf85b2c53ab9576226"
       },
       {
         "path": "device/ios/generate-project.py",

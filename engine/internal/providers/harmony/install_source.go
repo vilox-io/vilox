@@ -62,8 +62,11 @@ func (p *Provider) uploadInstallationSourceFile(ctx context.Context, d contracts
 		"/bin/toybox fsync " + word(final) + " " + word(b.Root) + "; " +
 		"printf 'VILOX_INSTALL_SOURCE_FILE_INSTALLED\\n'"
 	raw, err := p.installationShellVia(ctx, d, script, run)
-	if err != nil || string(raw) != "VILOX_INSTALL_SOURCE_FILE_INSTALLED\n" {
-		return errors.Join(errors.New("HARMONY_INSTALL_SOURCE_FILE_UNCONFIRMED"), err)
+	if err != nil {
+		return err
+	}
+	if string(raw) != "VILOX_INSTALL_SOURCE_FILE_INSTALLED\n" {
+		return errors.New("HARMONY_INSTALL_SOURCE_FILE_INVALID")
 	}
 	return nil
 }
@@ -100,7 +103,7 @@ func (p *Provider) installationShellVia(ctx context.Context, d contracts.Device,
 	raw = bytes.ReplaceAll(raw, []byte("\r\n"), []byte("\n"))
 	index := bytes.LastIndex(raw, []byte("\n"+marker))
 	if index < 0 || !bytes.HasSuffix(raw, []byte("\n")) {
-		return raw, errors.New("HARMONY_INSTALL_SOURCE_REMOTE_EXIT_UNCONFIRMED")
+		return raw, errors.New("HARMONY_INSTALL_SOURCE_REMOTE_EXIT_INVALID")
 	}
 	code := string(raw[index+1+len(marker) : len(raw)-1])
 	if !sourceDecimal(code, false) {
@@ -120,7 +123,7 @@ func (p *Provider) sourceCommandVia(ctx context.Context, b installSourceBinding,
 
 func (p *Provider) sourceCommandViaOn(ctx context.Context, b installSourceBinding, carrier contracts.Device, mode string, run installationMutator, args ...string) ([]byte, error) {
 	if !sourceHex(b.ScriptHash) {
-		return nil, errors.New("HARMONY_INSTALL_SOURCE_SCRIPT_UNCONFIRMED")
+		return nil, errors.New("HARMONY_INSTALL_SOURCE_SCRIPT_INVALID")
 	}
 	words := []string{"/bin/sh", b.Root + "/source.sh", mode, b.Root, sourceNonce(b), b.ScriptHash, b.JobHash}
 	words = append(words, args...)
@@ -137,9 +140,6 @@ func (p *Provider) sourceCommandViaOn(ctx context.Context, b installSourceBindin
 func (p *Provider) prepareInstallation(ctx context.Context, plan installSourcePlan, run installationMutator) (installSourceBinding, error) {
 	b, err := plannedInstallSource(plan)
 	if err != nil {
-		return b, err
-	}
-	if err = p.verifyDeviceIdentity(ctx, plan.Device); err != nil {
 		return b, err
 	}
 	b.JobHash = sourceHash(sourceJob(b))
@@ -408,9 +408,6 @@ func (p *Provider) inspectInstallationOn(ctx context.Context, b installSourceBin
 	if b.Root != sourceRoot(b.Plan) {
 		return s, sourceRecordMismatch("root")
 	}
-	if err := p.verifyDeviceIdentity(ctx, carrier); err != nil {
-		return s, err
-	}
 	if b.ScriptHash == "" || b.JobHash == "" || b.RootIdentity == "" || b.Stage == "planned" || b.Stage == "directory_created" || b.Stage == "material_uploaded" {
 		body := `set -eu
 root=` + word(b.Root) + `
@@ -478,9 +475,6 @@ func (p *Provider) dispatchInstallation(ctx context.Context, b installSourceBind
 	}
 	if b.Stage != "ready" {
 		return errors.New("HARMONY_INSTALL_SOURCE_NOT_READY")
-	}
-	if err := p.verifyDeviceIdentity(ctx, b.Plan.Device); err != nil {
-		return err
 	}
 	if _, err := p.sourceCommandVia(ctx, b, "claim", run, "dispatch", b.ReadyHash); err != nil {
 		return err

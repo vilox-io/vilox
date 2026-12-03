@@ -68,12 +68,11 @@ for (;;) {
     testId: frame.testId,
     hash: test.hash,
     status: "completed",
-    fenced: false,
     error: "",
     threadId: 4242,
     pid: process.pid,
     retireLane: false,
-    result: { testId: frame.testId, hash: test.hash, status: "completed", fenced: false, error: "" }
+    result: { testId: frame.testId, hash: test.hash, status: "completed", error: "" }
   });
 }
 `

@@ -9,25 +9,26 @@ import (
 )
 
 // Closing a Session stops its listener, closes its producers and removes the
-// device-side capture configuration. Successful teardown ends the Session,
-// including Engine shutdown and restart recovery; pausing is only an explicit
-// Resume/Borrow transition. A local error never leaves the Session half-open;
-// the remaining cleanup still runs, the old state is preserved and the failure
-// is reported.
+// device-side capture configuration. A local error never leaves the Session
+// half-open; the remaining cleanup still runs and the failure is reported.
 func (n *Netplane) closeSession(ctx context.Context, workspace, id string, shutdown bool) (resultErr error) {
-	var session Session
-	if _, err := n.DB.GetInWorkspace(ctx, "network_session", id, workspace, &session); err != nil {
-		return err
-	}
-	if !shutdown && session.Owner.RunID != "" {
-		return errors.New("SESSION_BORROWED")
-	}
-
 	n.mu.Lock()
 	l := n.listeners[id]
+	if l == nil {
+		n.mu.Unlock()
+		return nil
+	}
+	if l.session.WorkspaceID != workspace {
+		n.mu.Unlock()
+		return errors.New("FORBIDDEN")
+	}
+	if !shutdown && l.session.Owner.RunID != "" {
+		n.mu.Unlock()
+		return errors.New("SESSION_BORROWED")
+	}
+	session := l.session
 	if l != nil {
 		l.closing = true
-		l.retiring = true
 	}
 	var endpoints []contracts.NetworkAttemptEndpoint
 	if l != nil {
@@ -44,7 +45,7 @@ func (n *Netplane) closeSession(ctx context.Context, workspace, id string, shutd
 		select {
 		case <-l.serveDone:
 		case <-ctx.Done():
-			closeErr = errors.Join(closeErr, errors.New("NETWORK_LISTENER_STOP_UNCONFIRMED"), ctx.Err())
+			closeErr = errors.Join(closeErr, ctx.Err())
 		}
 		for _, e := range endpoints {
 			closeErr = errors.Join(closeErr, n.CloseAttempt(ctx, e.WorkspaceID, e.SessionID, e.DeviceID, e.RunID, e.AttemptID))
@@ -52,7 +53,7 @@ func (n *Netplane) closeSession(ctx context.Context, workspace, id string, shutd
 		_, producerErr := n.closeBindings(ctx, l, "")
 		closeErr = errors.Join(closeErr, producerErr)
 	}
-	if session.RouteID != "" {
+	if l != nil && session.RouteID != "" {
 		if n.Routes == nil {
 			closeErr = errors.Join(closeErr, errors.New("PROXY_ROUTE_MANAGER_UNAVAILABLE"))
 		} else {
@@ -66,8 +67,8 @@ func (n *Netplane) closeSession(ctx context.Context, workspace, id string, shutd
 	persist, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
 	if closeErr == nil {
-		var final Session
-		revision, err := n.DB.GetInWorkspace(persist, "network_session", id, workspace, &final)
+		final := session
+		revision, err := n.DB.GetInWorkspace(persist, "network_session", id, workspace, &Session{})
 		if err == nil {
 			final.State = "ended"
 			final.Capture.State = "closed"
@@ -172,9 +173,11 @@ func (n *Netplane) closeSelectedBindings(ctx context.Context, l *listener, owner
 		b.Info.State = "sealed"
 		b.Info.ClosedAt = store.Now()
 		result = b.Info
-		docs = append(docs, store.Doc{Kind: "binding", ID: b.Info.BindingID, Workspace: l.workspaceID, Value: b.Info})
 	}
-	writeErr := n.DB.Batch(persist, docs, "network.bindings_retired", result.BindingID, map[string]any{"ownerId": owner})
+	var writeErr error
+	if len(docs) != 0 {
+		writeErr = n.DB.Batch(persist, docs, "network.recordings_cancelled", result.BindingID, map[string]any{"ownerId": owner})
+	}
 	if writeErr == nil {
 		remaining := []*runtimeBinding{}
 		for _, b := range l.pending {

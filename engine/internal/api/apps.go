@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"strings"
-	"time"
 
 	"dev.vilox/engine/internal/authz"
 	"dev.vilox/engine/internal/contracts"
@@ -25,11 +24,10 @@ func (e *appOperationError) Error() string {
 	if e.code != "" {
 		return e.code
 	}
-	return "APP_OPERATION_RESULT_UNCONFIRMED"
+	return "APP_OPERATION_FAILED"
 }
 
 // Only ManageApp's explicit no-operation return can establish this boundary.
-// A missing transport response or a failed read after admission cannot.
 type appAdmissionError struct{ cause error }
 
 func (e *appAdmissionError) Error() string { return e.cause.Error() }
@@ -58,33 +56,11 @@ func (s *Server) appOperation(ctx context.Context, p authz.Principal, r contract
 		return nil, &appAdmissionError{cause: err}
 	}
 	if err != nil && op.OperationID != "" {
-		// Return the durable locator even when cancellation/disk failure prevents
-		// saving the final result. Never present the proposed outcome as persisted.
-		read, cancel := context.WithTimeout(context.Background(), time.Second)
-		defer cancel()
-		state := "unconfirmed"
-		stored, readErr := s.Authority.AppOperation(read, r.WorkspaceID, id)
-		if readErr == nil {
-			state = stored.State
-			switch stored.State {
-			case "settled_ok":
-				return stored, nil
-			case "failed", "rejected_before_effect", "settled_error":
-				code := stored.ErrorCode
-				if code == "" {
-					code = errs.CodeOf(err)
-				}
-				if code == "" {
-					code = "APP_OPERATION_FAILED"
-				}
-				detail := stored.Proof
-				if detail == "" {
-					detail = err.Error()
-				}
-				return nil, &appOperationError{operationID: id, state: state, code: code, detail: detail}
-			}
+		code := errs.CodeOf(err)
+		if code == "" {
+			code = "APP_OPERATION_FAILED"
 		}
-		return nil, &appOperationError{operationID: id, state: state}
+		return nil, &appOperationError{operationID: id, state: op.State, code: code, detail: err.Error()}
 	}
 	return op, err
 }

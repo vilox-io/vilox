@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -115,29 +114,13 @@ func leftoverRunnerHosts(psOutput []byte, udid string, self int) []int {
 }
 
 func stopLeftoverRunnerHosts(ctx context.Context, hosts []int) error {
-	remaining := append([]int(nil), hosts...)
-	for _, pid := range remaining {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	for _, pid := range hosts {
 		if err := syscall.Kill(pid, syscall.SIGTERM); err != nil && !errors.Is(err, syscall.ESRCH) {
-			continue
+			_ = syscall.Kill(pid, syscall.SIGKILL)
 		}
-	}
-	deadline := time.Now().Add(2 * time.Second)
-	for len(remaining) > 0 && time.Now().Before(deadline) {
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(100 * time.Millisecond):
-		}
-		alive := remaining[:0]
-		for _, pid := range remaining {
-			if err := syscall.Kill(pid, 0); err == nil || !errors.Is(err, syscall.ESRCH) {
-				alive = append(alive, pid)
-			}
-		}
-		remaining = alive
-	}
-	for _, pid := range remaining {
-		_ = syscall.Kill(pid, syscall.SIGKILL)
 	}
 	return nil
 }
@@ -162,59 +145,13 @@ func (p *Provider) stopScheduledSimulatorRunner(ctx context.Context, d contracts
 	if !scheduled {
 		return nil
 	}
-	var terminateErr error
-	if pid != "" {
-		_, terminateErr = p.simulator(ctx, d, "terminate", runnerBundleID)
+	if pid == "" {
+		return nil
 	}
-	deadline := time.NewTimer(3 * time.Second)
-	defer deadline.Stop()
-	for {
-		_, scheduled, err := p.runnerState(ctx, d)
-		if err != nil {
-			return fmt.Errorf("IOS_SIMULATOR_RUNNER_STOP_FAILED: %w", err)
-		}
-		if !scheduled {
-			return nil
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-deadline.C:
-			if terminateErr != nil {
-				return fmt.Errorf("IOS_SIMULATOR_RUNNER_STOP_FAILED: %w", terminateErr)
-			}
-			return errors.New("IOS_SIMULATOR_RUNNER_STOP_FAILED: runner still scheduled")
-		case <-time.After(200 * time.Millisecond):
-		}
+	if _, err := p.simulator(ctx, d, "terminate", runnerBundleID); err != nil {
+		return fmt.Errorf("IOS_SIMULATOR_RUNNER_STOP_FAILED: %w", err)
 	}
-}
-
-func (p *Provider) currentSimulatorRunner(ctx context.Context, r contracts.PreparationRecord) (string, error) {
-	pid, scheduled, err := p.runnerState(ctx, r.BaseDevice)
-	if err != nil || !scheduled || pid == "" {
-		return "", errors.New("IOS_SIMULATOR_RUNNER_PROCESS_UNCONFIRMED")
-	}
-	raw, err := p.simulator(ctx, r.BaseDevice, "get_app_container", runnerBundleID, "app")
-	if err != nil {
-		return "", err
-	}
-	bundle := strings.TrimSpace(string(raw))
-	id, _, _ := iosTarget(r.BaseDevice)
-	if !filepath.IsAbs(bundle) || strings.ContainsAny(bundle, "\r\n\x00") || !strings.Contains(bundle, "/Devices/"+id+"/data/Containers/Bundle/Application/") {
-		return "", errors.New("IOS_SIMULATOR_RUNNER_CONTAINER_UNCONFIRMED")
-	}
-	info, err := p.bundleInfo(ctx, bundle)
-	if err != nil || info.ID != runnerBundleID || info.Executable != providers.Parameter(r, "runnerExecutableName") {
-		return "", errors.New("IOS_SIMULATOR_RUNNER_BUNDLE_MISMATCH")
-	}
-	executable := filepath.Join(bundle, info.Executable)
-	raw, err = providers.Run(ctx, providers.Command{Tool: p.processTool, Args: []string{"-p", pid, "-o", "pid=,comm="}})
-	line := strings.TrimSpace(string(raw))
-	fields := strings.Fields(line)
-	if err != nil || len(fields) < 2 || fields[0] != pid || strings.ContainsAny(line, "\r\n") || strings.TrimSpace(strings.TrimPrefix(line, fields[0])) != executable {
-		return "", errors.New("IOS_SIMULATOR_RUNNER_PROCESS_IDENTITY_CHANGED")
-	}
-	return pid, nil
+	return nil
 }
 
 func (p *Provider) ClosePreparationResource(ctx context.Context, r contracts.PreparationRecord, resource contracts.ResourceClosure) (string, error) {
@@ -237,32 +174,8 @@ func (p *Provider) ClosePreparationResource(ctx context.Context, r contracts.Pre
 	if pid == "" {
 		return "", errors.New("IOS_SIMULATOR_RUNNER_JOB_STILL_SCHEDULED")
 	}
-	currentPID, err := p.currentSimulatorRunner(ctx, r)
-	if err != nil {
+	if _, err := p.simulator(ctx, r.BaseDevice, "terminate", runnerBundleID); err != nil {
 		return "", err
 	}
-	if currentPID != pid {
-		return "", errors.New("IOS_SIMULATOR_RUNNER_CHANGED_DURING_READ")
-	}
-	if _, err := p.simulator(ctx, r.BaseDevice, "terminate", runnerBundleID); err != nil {
-		return "", errors.New("IOS_SIMULATOR_RUNNER_TERMINATION_UNCONFIRMED")
-	}
-	deadline := time.NewTimer(5 * time.Second)
-	defer deadline.Stop()
-	for {
-		_, scheduled, err := p.runnerState(ctx, r.BaseDevice)
-		if err != nil {
-			return "", err
-		}
-		if !scheduled {
-			return "owned-ios-simulator-runner-closed:" + r.PreparationID + ":" + pid, nil
-		}
-		select {
-		case <-ctx.Done():
-			return "", ctx.Err()
-		case <-deadline.C:
-			return "", errors.New("IOS_SIMULATOR_RUNNER_STILL_PRESENT")
-		case <-time.After(100 * time.Millisecond):
-		}
-	}
+	return "owned-ios-simulator-runner-closed:" + r.PreparationID + ":" + pid, nil
 }

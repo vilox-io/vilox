@@ -1,26 +1,16 @@
 package netplane
 
 import (
-	"bytes"
 	"context"
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/store"
-	"encoding/json"
 	"errors"
 )
-
-// Compare wire values, not Go's incidental numeric containers: stored dynamic
-// rule bodies use json.Number while callers may hold exact integer Go values.
-func sameSession(a, b Session) bool {
-	left, leftErr := json.Marshal(a)
-	right, rightErr := json.Marshal(b)
-	return leftErr == nil && rightErr == nil && bytes.Equal(left, right)
-}
 
 // The Serve completion signal is a local listener fact. Database state alone
 // cannot prove that a phone still has a proxy to connect to.
 func listenerLive(l *listener) bool {
-	if l == nil || l.closing || l.retiring {
+	if l == nil || l.closing {
 		return false
 	}
 	select {
@@ -65,52 +55,20 @@ func (n *Netplane) ClaimProxyRoute(ctx context.Context, expected Session, route 
 	}
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	var current Session
-	revision, err := n.DB.GetInWorkspace(ctx, "network_session", expected.SessionID, expected.WorkspaceID, &current)
-	if err != nil {
-		return err
-	}
-	l := n.listeners[current.SessionID]
-	if n.shuttingDown || !sameSession(current, expected) || !sessionRouteOwner(current, l) || !listenerLive(l) ||
-		l.session.SessionID != current.SessionID || !sameSession(l.session, current) ||
-		route.WorkspaceID != current.WorkspaceID ||
+	l := n.listeners[expected.SessionID]
+	if n.shuttingDown || !listenerLive(l) || l.session.WorkspaceID != expected.WorkspaceID ||
+		route.WorkspaceID != l.session.WorkspaceID ||
 		route.State != "planned" || route.RouteID == "" || route.ResourceID == "" {
 		return errors.New("PROXY_ROUTE_SESSION_CHANGED")
 	}
-	docs := []store.Doc{}
-	if route.Kind == "reverse" {
-		// A missing transport mapping is not permission to inherit an old
-		// unresolved owner's port. Keep its historical route guard.
-		rows, err := n.DB.List(ctx, "proxy_route", "")
-		if err != nil {
-			return err
-		}
-		for _, raw := range rows {
-			var previous contracts.ProxyRoute
-			if err := contracts.DecodeJSON(raw, &previous); err != nil {
-				return err
-			}
-			if previous.RouteID == current.RouteID || previous.Kind != "reverse" || previous.PlatformIdentityRef != route.PlatformIdentityRef || previous.ProxyAddress != route.ProxyAddress {
-				continue
-			}
-			oldRevision, err := n.DB.GetInWorkspace(ctx, "proxy_route", previous.RouteID, previous.WorkspaceID, &previous)
-			if err != nil {
-				return err
-			}
-			docs = append(docs, store.Doc{Kind: "proxy_route", ID: previous.RouteID, Workspace: previous.WorkspaceID, Expected: &oldRevision, ReadOnly: true})
-		}
+	revision, err := n.DB.GetInWorkspace(ctx, "network_session", expected.SessionID, expected.WorkspaceID, &Session{})
+	if err != nil {
+		return err
 	}
-	if current.RouteID != "" {
-		var previous contracts.ProxyRoute
-		oldRevision, err := n.DB.GetInWorkspace(ctx, "proxy_route", current.RouteID, current.WorkspaceID, &previous)
-		if err != nil {
-			return err
-		}
-		docs = append(docs, store.Doc{Kind: "proxy_route", ID: previous.RouteID, Workspace: current.WorkspaceID, Expected: &oldRevision, ReadOnly: true})
-	}
+	current := l.session
 	current.RouteID = route.RouteID
-	docs = append(docs, store.Doc{Kind: "network_session", ID: current.SessionID, Workspace: current.WorkspaceID, Value: current, Expected: &revision},
-		store.Doc{Kind: "proxy_route", ID: route.RouteID, Workspace: current.WorkspaceID, Value: route, CreateOnly: true})
+	docs := []store.Doc{{Kind: "network_session", ID: current.SessionID, Workspace: current.WorkspaceID, Value: current, Expected: &revision},
+		{Kind: "proxy_route", ID: route.RouteID, Workspace: current.WorkspaceID, Value: route, CreateOnly: true}}
 	if err := n.DB.Batch(ctx, docs, "network.route_planned", route.RouteID, nil); err != nil {
 		return err
 	}
@@ -122,10 +80,14 @@ func (n *Netplane) PrepareProxyRoute(ctx context.Context, workspace, sessionID s
 	if n.Routes == nil {
 		return contracts.ProxyRoute{}, errors.New("PROXY_ROUTE_MANAGER_UNAVAILABLE")
 	}
-	var session Session
-	if _, err := n.DB.GetInWorkspace(ctx, "network_session", sessionID, workspace, &session); err != nil {
-		return contracts.ProxyRoute{}, err
+	n.mu.Lock()
+	l := n.listeners[sessionID]
+	if !listenerLive(l) || l.session.WorkspaceID != workspace {
+		n.mu.Unlock()
+		return contracts.ProxyRoute{}, errors.New("PROXY_ROUTE_LISTENER_UNAVAILABLE")
 	}
+	session := l.session
+	n.mu.Unlock()
 	if session.DeviceID == "" {
 		return contracts.ProxyRoute{}, errors.New("NETWORK_DEVICE_ASSOCIATION_REQUIRED")
 	}
@@ -159,14 +121,11 @@ func (n *Netplane) ProxyEndpoint(ctx context.Context, workspace, sessionID, devi
 	}
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	if n.shuttingDown || !runEndpointMatches(l, workspace, runID, bindingID) || e.closing || l.endpoints[expected.AttemptID] != e || route.EndpointID != expected.EndpointID || route.AttemptID != expected.AttemptID {
-		return contracts.NetworkProxyEndpoint{}, errors.New("NETWORK_RUN_ENDPOINT_CHANGED")
+	revision, err := n.DB.GetInWorkspace(ctx, "network_endpoint", expected.EndpointID, workspace, &contracts.NetworkAttemptEndpoint{})
+	if err != nil {
+		return contracts.NetworkProxyEndpoint{}, err
 	}
-	var stored contracts.NetworkAttemptEndpoint
-	revision, err := n.DB.GetInWorkspace(ctx, "network_endpoint", expected.EndpointID, workspace, &stored)
-	if err != nil || stored.State != "active" || stored.BindingID != bindingID || stored.RouteID != route.RouteID || stored.AppID != expected.AppID || stored.ClientGeneration != expected.ClientGeneration {
-		return contracts.NetworkProxyEndpoint{}, errors.New("NETWORK_RUN_ENDPOINT_CHANGED")
-	}
+	stored := expected
 	stored.Delivered = true
 	docs := []store.Doc{{Kind: "network_endpoint", ID: stored.EndpointID, Workspace: workspace, Value: stored, Expected: &revision}}
 	if err := n.DB.Batch(ctx, docs, "network.endpoint_delivered", stored.EndpointID, nil); err != nil {

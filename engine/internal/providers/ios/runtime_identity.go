@@ -22,37 +22,29 @@ func (p *Provider) simulatorBoot(ctx context.Context, d contracts.Device) (strin
 	}
 	hostBoot, err := providers.ReadHostRuntimeBoot()
 	if err != nil || !coreDeviceUUID.MatchString(hostBoot) {
-		return "", errors.New("IOS_SIMULATOR_HOST_BOOT_UNCONFIRMED")
+		return "", errors.New("iOS simulator host boot identity unavailable")
 	}
 	readManager := func() (providers.RuntimeProcessIdentity, error) {
 		raw, err := p.simulator(ctx, d, "spawn", "launchctl", "managerpid")
 		pid, parseErr := strconv.Atoi(strings.TrimSpace(string(raw)))
 		if err != nil || parseErr != nil || pid <= 1 {
-			return providers.RuntimeProcessIdentity{}, errors.New("IOS_SIMULATOR_BOOT_MANAGER_UNCONFIRMED")
+			return providers.RuntimeProcessIdentity{}, errors.New("iOS simulator boot manager unavailable")
 		}
 		process, exists, err := providers.ReadRuntimeProcess(pid)
 		if err != nil || !exists || process.Seconds == 0 || process.Microseconds >= 1_000_000 || !filepath.IsAbs(process.Executable) || !strings.HasSuffix(process.Executable, "/Contents/Resources/RuntimeRoot/sbin/launchd_sim") {
-			return providers.RuntimeProcessIdentity{}, errors.New("IOS_SIMULATOR_BOOT_PROCESS_UNCONFIRMED")
+			return providers.RuntimeProcessIdentity{}, errors.New("iOS simulator boot process unavailable")
 		}
 		return process, nil
 	}
-	before, err := readManager()
+	manager, err := readManager()
 	if err != nil {
 		return "", err
-	}
-	after, err := readManager()
-	if err != nil || before != after {
-		return "", errors.New("IOS_SIMULATOR_BOOT_CHANGED_DURING_READ")
-	}
-	currentHostBoot, err := providers.ReadHostRuntimeBoot()
-	if err != nil || currentHostBoot != hostBoot {
-		return "", errors.New("IOS_SIMULATOR_HOST_BOOT_CHANGED_DURING_READ")
 	}
 	raw, err := json.Marshal(struct {
 		Simulator string
 		HostBoot  string
 		Manager   providers.RuntimeProcessIdentity
-	}{udid, strings.ToLower(hostBoot), before})
+	}{udid, strings.ToLower(hostBoot), manager})
 	if err != nil {
 		return "", err
 	}
@@ -75,7 +67,7 @@ func (p *Provider) runtimeBoot(ctx context.Context, d contracts.Device, hello co
 	value := hello.BootIdentity
 	generation, namespaced := strings.CutPrefix(value, prefix)
 	if !namespaced || !coreDeviceUUID.MatchString(generation) {
-		return providers.RuntimeBootIdentity{}, errors.New("IOS_PHYSICAL_NATIVE_PROCESS_GENERATION_UNCONFIRMED")
+		return providers.RuntimeBootIdentity{}, errors.New("invalid iOS native process generation")
 	}
 	return providers.RuntimeBootIdentity{Value: value, Source: "physical iOS native hello: native Runner process generation; changes on process replacement or device restart, not a kernel boot UUID"}, nil
 }

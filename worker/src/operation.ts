@@ -23,7 +23,7 @@ export class OpError extends Error {
   }
 }
 const failureCodes = new Set([
-  "DEFINITION_MISMATCH", "OBSERVATION_CONNECTION_INTERRUPTED", "NATIVE_TRANSPORT_FAILED", "OPERATION_FAILED", "NATIVE_EXECUTION_INTERRUPTED", "INPUT_FENCED",
+  "DEFINITION_MISMATCH", "OBSERVATION_CONNECTION_INTERRUPTED", "NATIVE_TRANSPORT_FAILED", "OPERATION_FAILED", "NATIVE_EXECUTION_INTERRUPTED",
   "CANCELLED", "FIXTURE_CLEANUP_UNRESOLVED", "UNSAFE_JSON_INTEGER", "ATTEMPT_LIFECYCLE_CLOSED",
 ]);
 export function authorFailureCode(error: unknown, operation = false): string {
@@ -106,7 +106,6 @@ export async function sendOperation<T>(
   if (readSignal && operation !== "observe" && operation !== "native.read" && operation !== "net.request" && operation !== "net.capture" && operation !== "net.decode" && operation !== "net.record.stop" && operation !== "net.observe" && operation !== "debug.checkpoint") throw new Error("READ_CANCELLATION_REQUIRES_READ_OPERATION");
   if (readSignal?.aborted) throw readSignal.reason;
   if (nativeInput) {
-    if (r.fenced) throw new OpError("INPUT_FENCED", { notAdmitted: true });
     if (r.signal.aborted) throw new OpError("CANCELLED", { notAdmitted: true });
   }
   // The checkpoint and actual dispatch must describe the same JSON value even
@@ -122,7 +121,6 @@ export async function sendOperation<T>(
       throw new OpError("DEBUG_CHECKPOINT_RESULT_INVALID",checkpoint);
     if (r.signal.aborted) throw new OpError("CANCELLED",{notAdmitted:true});
     if (readSignal?.aborted) throw readSignal.reason;
-    if (nativeInput && r.fenced) throw new OpError("INPUT_FENCED",{notAdmitted:true});
   }
   const timings = operation === "debug.checkpoint" ? undefined : r.rpcTimings;
   // attempt.op is mutation-journal free. A fresh correlation ID never changes
@@ -161,11 +159,6 @@ export async function sendOperation<T>(
     const fail = (error: unknown) => {
       if (complete) return;
       complete = true;
-      // Only an actual connect failure proves that this socket delivered no
-      // request. The peer can receive bytes before the local finish event;
-      // write/read failures and missing replies therefore remain uncertain.
-      const connectFailed = error instanceof Error && "syscall" in error && error.syscall === "connect";
-      if (nativeInput && !connectFailed) r.fenced = true;
       rej(readSignal?.aborted ? readSignal.reason : error);
     };
     const req = http.request(
@@ -245,10 +238,6 @@ export async function sendOperation<T>(
               // Admission errors (invalid author parameters, denied scope,
               // lifecycle conflicts) use non-200 HTTP statuses with the same
               // canonical error envelope. Preserve that actual Engine error.
-              if (
-                ["NATIVE_EXECUTION_INTERRUPTED", "INPUT_FENCED", "APP_SDK_UNCONFIRMED"].includes(result.error.code)
-              )
-                r.fenced = true;
               responseReceived = true;
               complete = true;
               rej(new OpError(result.error.code, result.error.data, result.error.message));

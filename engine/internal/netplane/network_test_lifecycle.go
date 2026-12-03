@@ -72,15 +72,10 @@ func (n *Netplane) beginSessionLifecycleOperation(ctx context.Context, id string
 	return context.WithValue(ctx, sessionLifecycleContextKey{}, id), release, nil
 }
 
-// NetworkTestLifecycle is the single owner of the NetworkTestSession state
-// machine. It is computed from the persisted Session and the current device
-// facts on every read; nothing here is stored as a separate static field, so
-// an Engine restart, a lost carrier or a new boot are reflected without a
-// migration or a second lifecycle record.
+// NetworkTestLifecycle is computed from the live Session listener and current
+// device facts on every read.
 //
-//	preparing -> authorization_required -> ca_required -> ready <-> borrowed
-//	ready|borrowed -> carrier_lost -> rebinding -> ready|borrowed
-//	rebinding (boot/identity changed) | closing | unresolved -> cut_pending -> closed
+//	ready <-> borrowed; a missing device or listener is carrier_lost.
 type NetworkTestLifecycle struct {
 	State    string
 	Code     string
@@ -104,23 +99,11 @@ func (l NetworkTestLifecycle) AdmissionError() error {
 }
 
 // transportLive reports whether this Engine process still serves the Session
-// listener. After an Engine restart no listener exists, so every persisted
-// non-ended Session is a lost carrier until it is rebound; this is computed,
-// never written as a separate restart record.
+// listener.
 func (n *Netplane) transportLive(sessionID string) bool {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	return !n.shuttingDown && listenerLive(n.listeners[sessionID])
-}
-
-// closureLive reports whether this Engine process is executing a closure for
-// the Session right now. It is memory-only: a persisted closing/unresolved
-// state without a live closer is an interrupted closure, never "pending".
-func (n *Netplane) closureLive(sessionID string) bool {
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	l := n.listeners[sessionID]
-	return l != nil && (l.closing || l.captureRestoring)
 }
 
 // NetworkTestLifecycle is the single entry for API projection and Run
@@ -136,7 +119,7 @@ func (n *Netplane) NetworkTestLifecycle(ctx context.Context, s Session) (Network
 		}
 		found = false
 	}
-	return ComputeNetworkTestLifecycle(s, d, found, n.transportLive(s.SessionID), n.closureLive(s.SessionID)), d, found, nil
+	return ComputeNetworkTestLifecycle(s, d, found, n.transportLive(s.SessionID), false), d, found, nil
 }
 
 // ComputeNetworkTestLifecycle derives the one external state. deviceFound is
@@ -146,13 +129,13 @@ func (n *Netplane) NetworkTestLifecycle(ctx context.Context, s Session) (Network
 // carrier_lost, not a second restart branch.
 func ComputeNetworkTestLifecycle(s Session, d contracts.Device, deviceFound, transportLive, closureLive bool) NetworkTestLifecycle {
 	c := s.Capture
-	l := NetworkTestLifecycle{Recovery: networkTestRecovery(s, closureLive)}
+	l := NetworkTestLifecycle{}
 	switch {
 	case s.State == "ended":
 		l.State = "closed"
 		return l
-	case s.State == "closing" || s.State == "unresolved":
-		l.State, l.Code = "cut_pending", l.Recovery.CutCode
+	case s.State == "closing":
+		l.State, l.Code = "cut_pending", "CUT_LOCAL_CLOSURE_RUNNING"
 		return l
 	}
 	scope := c.Scope
@@ -178,22 +161,6 @@ func ComputeNetworkTestLifecycle(s Session, d contracts.Device, deviceFound, tra
 		l.State, l.Code = "carrier_lost", "NETWORK_TRANSPORT_NOT_SERVING"
 		return l
 	}
-	// Same identity and boot on a new carrier/connection generation: rebind
-	// the endpoint under the unchanged scope and grant.
-	// The bound generation is the frozen scope generation until a rebind
-	// advances the fact; a rebind in progress stays rebinding until its route
-	// and real traffic are verified again.
-	if bound := boundConnectionGeneration(s); bound != "" && d.ConnectionGeneration != bound || c.Facts.RebindState == "verifying" {
-		l.State, l.Code = "rebinding", "DEVICE_CARRIER_REBINDING"
-		if c.Facts.RebindState == "verifying" && c.Facts.RebindErrorCode != "" {
-			l.Code = c.Facts.RebindErrorCode
-		}
-		return l
-	}
-	if l.Recovery.Cut != "clear" {
-		l.State, l.Code = "cut_pending", l.Recovery.CutCode
-		return l
-	}
 	if ca := NetworkTestCA(s); c.Scope.Authority.Kind == "definition" && ca.State == "not_ready" {
 		l.State, l.Code = "ca_required", ca.Code
 		return l
@@ -204,43 +171,6 @@ func ComputeNetworkTestLifecycle(s Session, d contracts.Device, deviceFound, tra
 		l.State = "ready"
 	}
 	return l
-}
-
-// firstCode keeps the leading stable code of a joined error for projection.
-func firstCode(err error, fallback string) string {
-	code, _, _ := strings.Cut(err.Error(), "\n")
-	if code = strings.TrimSpace(code); code == "" {
-		return fallback
-	}
-	return code
-}
-
-// networkTestRecovery reads the explicit outcome written at closure. The Cut
-// is pending only while this Engine actually runs a closer for the Session.
-// A persisted closing/unresolved state without a live closer (Engine restart,
-// crashed closer) is an interrupted closure: it reports the recorded Cut when
-// one exists, otherwise blocked with CUT_CLOSURE_INTERRUPTED, which the same
-// formal stop/cleanup re-drives through every closer. It is never a permanent
-// pending. Evidence is taken only from the recorded outcome and never fences.
-func networkTestRecovery(s Session, closureLive bool) contracts.NetworkTestSessionRecovery {
-	c := s.Capture
-	recorded := c.Facts.ClosureOutcome
-	r := contracts.NetworkTestSessionRecovery{Cut: "clear", Evidence: "complete"}
-	if recorded.Evidence == "gap" {
-		r.Evidence, r.EvidenceCode = "gap", recorded.EvidenceCode
-	}
-	closing := s.State == "closing" || s.State == "unresolved" || c.State == "closing"
-	switch {
-	case closing && closureLive:
-		r.Cut, r.CutCode = "pending", "CUT_LOCAL_CLOSURE_RUNNING"
-	case recorded.Cut == "blocked":
-		r.Cut, r.CutCode = "blocked", recorded.CutCode
-	case closing:
-		r.Cut, r.CutCode = "blocked", "CUT_CLOSURE_INTERRUPTED"
-	case c.State == "unresolved" && recorded.Cut != "clear":
-		r.Cut, r.CutCode = "blocked", "CUT_DEVICE_SOURCE_EFFECT_UNRESOLVED"
-	}
-	return r
 }
 
 // NetworkTestCA projects the single Vilox CA trust facts with the unified

@@ -84,7 +84,7 @@ func (o *Orchestrator) PrepareExploration(ctx context.Context, workspace string,
 		}
 		targets[id] = explorationTarget{Platform: device.Platform, RuntimeKind: device.Kind}
 	}
-	w, guard, err := o.workspaceBoundary(ctx, workspace)
+	w, err := o.workspaceRecord(ctx, workspace)
 	if err != nil {
 		return contracts.ExplorationPreparation{}, err
 	}
@@ -141,15 +141,12 @@ func (o *Orchestrator) PrepareExploration(ctx context.Context, workspace string,
 		if err = o.validateExplorationDefinition(workspace, hash, existing); err != nil {
 			return contracts.ExplorationPreparation{}, err
 		}
-		if err = o.checkWorkspaceRevision(ctx, guard); err != nil {
-			return contracts.ExplorationPreparation{}, err
-		}
 		return explorationPreparation(hash, existing), nil
 	}
 	if !errors.Is(err, store.ErrNotFound) {
 		return contracts.ExplorationPreparation{}, err
 	}
-	err = o.Store.Batch(ctx, []store.Doc{guard, {Kind: "exploration_definition", ID: hash, Workspace: workspace, Value: definition, CreateOnly: true}}, "exploration.definition_frozen", hash, nil)
+	err = o.Store.Batch(ctx, []store.Doc{{Kind: "exploration_definition", ID: hash, Workspace: workspace, Value: definition, CreateOnly: true}}, "exploration.definition_frozen", hash, nil)
 	if errors.Is(err, store.ErrConflict) {
 		_, readErr := o.Store.GetInWorkspace(ctx, "exploration_definition", hash, workspace, &existing)
 		if readErr != nil {
@@ -159,9 +156,6 @@ func (o *Orchestrator) PrepareExploration(ctx context.Context, workspace string,
 			return contracts.ExplorationPreparation{}, err
 		}
 		if err = o.validateExplorationDefinition(workspace, hash, existing); err != nil {
-			return contracts.ExplorationPreparation{}, err
-		}
-		if err = o.checkWorkspaceRevision(ctx, guard); err != nil {
 			return contracts.ExplorationPreparation{}, err
 		}
 		return explorationPreparation(hash, existing), nil
@@ -219,27 +213,27 @@ func (o *Orchestrator) explorationModelConfigurations(ctx context.Context, works
 	return configs, nil
 }
 
-func (o *Orchestrator) validateExplorationAdmission(ctx context.Context, workspace, hash string, definition ExplorationDefinition) (store.Doc, map[string]string, error) {
-	current, guard, err := o.workspaceBoundary(ctx, workspace)
+func (o *Orchestrator) validateExplorationAdmission(ctx context.Context, workspace, hash string, definition ExplorationDefinition) (map[string]string, error) {
+	current, err := o.workspaceRecord(ctx, workspace)
 	if err != nil {
-		return store.Doc{}, nil, err
+		return nil, err
 	}
 	frozen := definition.Workspace
 	if current.Root != frozen.Root || !reflect.DeepEqual(current.Apps, frozen.Apps) || !reflect.DeepEqual(current.AllowedApps, frozen.AllowedApps) || !reflect.DeepEqual(current.BackendOrigins, frozen.BackendOrigins) || !reflect.DeepEqual(current.NetworkEnvironment, frozen.NetworkEnvironment) {
-		return store.Doc{}, nil, errors.New("EXPLORATION_WORKSPACE_SCOPE_CHANGED")
+		return nil, errors.New("EXPLORATION_WORKSPACE_SCOPE_CHANGED")
 	}
 	for _, id := range definition.DeviceIDs {
 		device, err := o.Authority.Device(ctx, id)
 		if err != nil {
-			return store.Doc{}, nil, err
+			return nil, err
 		}
 		if definition.DeviceTargets[id] != (explorationTarget{Platform: device.Platform, RuntimeKind: device.Kind}) {
-			return store.Doc{}, nil, errors.New("EXPLORATION_DEVICE_TARGET_CHANGED")
+			return nil, errors.New("EXPLORATION_DEVICE_TARGET_CHANGED")
 		}
 	}
 	needsNetwork, err := explorationNeedsNetwork(definition)
 	if err != nil {
-		return store.Doc{}, nil, err
+		return nil, err
 	}
 	needs := map[string]bool{}
 	for _, id := range definition.DeviceIDs {
@@ -247,7 +241,7 @@ func (o *Orchestrator) validateExplorationAdmission(ctx context.Context, workspa
 	}
 	resolved, err := o.requireNetworkSessions(ctx, workspace, hash, definition.DeviceIDs, needs)
 	if err != nil {
-		return store.Doc{}, nil, err
+		return nil, err
 	}
-	return guard, resolved, nil
+	return resolved, nil
 }

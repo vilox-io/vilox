@@ -36,11 +36,11 @@ func (c *IOSDeviceStreamCarrier) core(ctx context.Context, d contracts.Device) (
 		} `json:"result"`
 	}
 	if contracts.DecodeJSON(raw, &response) != nil || response.Info.Outcome != "success" || response.Result.Identifier == "" {
-		return "", devicestream.Reject("IOS_DEVICE_STREAM_PAIRING_UNCONFIRMED")
+		return "", errors.New("iOS device stream pairing unavailable")
 	}
 	p := response.Result.Properties
 	if p.Hardware.Platform != "iOS" || p.Hardware.Reality != "physical" || p.Hardware.UDID != udid || p.Connection.State == "" || p.Connection.PairingState != "paired" {
-		return "", devicestream.Reject("IOS_DEVICE_STREAM_PAIRING_UNCONFIRMED")
+		return "", errors.New("iOS device stream pairing unavailable")
 	}
 	return response.Result.Identifier, nil
 }
@@ -110,28 +110,21 @@ func (c *IOSDeviceStreamCarrier) Plan(ctx context.Context, d contracts.Device, p
 }
 
 func (c *IOSDeviceStreamCarrier) Verify(ctx context.Context, r devicestream.Record) error {
-	if r.DevicePort < 1 || r.DevicePort > 65535 {
+	if r.DevicePort < 1 || r.DevicePort > 65535 || r.Kind != "socket" {
 		return devicestream.Reject("IOS_DEVICE_STREAM_BINDING_INVALID")
 	}
 	if r.RuntimeKind == "simulator" {
-		if r.Kind != "socket" || r.Metadata["sdkAddress"] != net.JoinHostPort("127.0.0.1", strconv.Itoa(r.DevicePort)) {
+		if r.Metadata["sdkAddress"] != net.JoinHostPort("127.0.0.1", strconv.Itoa(r.DevicePort)) {
 			return devicestream.Reject("IOS_DEVICE_STREAM_BINDING_INVALID")
 		}
-		return VerifyIOSSimulator(ctx, c.Tool, devicestream.Device(r))
+		return nil
 	}
-	core, err := c.core(ctx, devicestream.Device(r))
-	if err != nil || core != r.Metadata["coreDeviceId"] || r.Metadata["udid"] != r.DebugTarget || r.Kind != "socket" {
-		return errors.Join(err, devicestream.Reject("IOS_DEVICE_STREAM_CARRIER_CHANGED"))
+	if r.Metadata["udid"] != r.DebugTarget || r.Metadata["coreDeviceId"] == "" {
+		return devicestream.Reject("IOS_DEVICE_STREAM_BINDING_INVALID")
 	}
-	mux, raw, stop, err := OpenIOSMux(ctx)
-	if err != nil {
-		return err
-	}
-	defer stop()
-	defer raw.Close()
-	id, err := exactMuxDevice(mux, r.DebugTarget)
-	if err != nil || strconv.Itoa(id) != r.Metadata["muxDeviceId"] {
-		return errors.Join(err, devicestream.Reject("IOS_DEVICE_STREAM_CARRIER_CHANGED"))
+	id, err := strconv.Atoi(r.Metadata["muxDeviceId"])
+	if err != nil || id < 1 {
+		return devicestream.Reject("IOS_DEVICE_STREAM_BINDING_INVALID")
 	}
 	return nil
 }
@@ -149,14 +142,8 @@ func (c *IOSDeviceStreamCarrier) Open(ctx context.Context, r devicestream.Record
 	}
 	defer stop()
 	id, err := exactMuxDevice(mux, r.DebugTarget)
-	if err == nil && strconv.Itoa(id) != r.Metadata["muxDeviceId"] {
-		err = errors.New("IOS_DEVICE_STREAM_CARRIER_CHANGED")
-	}
 	if err == nil {
 		err = mux.Connect(id, uint16(r.DevicePort))
-	}
-	if err == nil {
-		_, err = c.core(ctx, devicestream.Device(r))
 	}
 	if err == nil {
 		stop()
@@ -177,6 +164,6 @@ func (c *IOSDeviceStreamCarrier) Open(ctx context.Context, r devicestream.Record
 func (*IOSDeviceStreamCarrier) Close(context.Context, devicestream.Record) (string, error) {
 	return "", devicestream.Reject("DEVICE_STREAM_LOCAL_SOCKET_OWNER_REQUIRED")
 }
-func (*IOSDeviceStreamCarrier) ConfirmAbsent(context.Context, devicestream.Record) (string, error) {
-	return "", errors.New("DEVICE_STREAM_ORIGINAL_SOCKET_OWNER_UNCONFIRMED")
+func (*IOSDeviceStreamCarrier) ConfirmAbsent(_ context.Context, r devicestream.Record) (string, error) {
+	return devicestream.Proof("ios-device-stream-source-owned", r), nil
 }

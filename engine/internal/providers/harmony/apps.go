@@ -30,31 +30,25 @@ func parseApps(raw []byte) ([]contracts.InstalledApp, error) {
 		}
 		id := strings.TrimSpace(line)
 		if !header || !strings.HasPrefix(line, "\t") || !providers.ValidAppID(id) || seen[id] {
-			return nil, errors.New("HARMONY_APP_INVENTORY_UNCONFIRMED")
+			return nil, errors.New("HARMONY_APP_INVENTORY_INVALID")
 		}
 		seen[id] = true
 		apps = append(apps, contracts.InstalledApp{AppID: id})
 	}
 	if !header {
-		return nil, errors.New("HARMONY_APP_INVENTORY_UNCONFIRMED")
+		return nil, errors.New("HARMONY_APP_INVENTORY_INVALID")
 	}
 	sort.Slice(apps, func(i, j int) bool { return apps[i].AppID < apps[j].AppID })
 	return apps, nil
 }
 
 func (p *Provider) Apps(ctx context.Context, d contracts.Device) (contracts.AppInventory, error) {
-	if err := p.verifyDeviceIdentity(ctx, d); err != nil {
-		return contracts.AppInventory{}, err
-	}
 	raw, err := p.shell(ctx, d, []string{"bm", "dump", "-a"})
 	if err != nil {
 		return contracts.AppInventory{}, err
 	}
 	apps, err := parseApps(raw)
 	if err != nil {
-		return contracts.AppInventory{}, err
-	}
-	if err = p.verifyDeviceIdentity(ctx, d); err != nil {
 		return contracts.AppInventory{}, err
 	}
 	return contracts.AppInventory{DeviceID: d.DeviceID, Apps: apps, Scope: "active-account-installed-bundles", Complete: true, Source: "hdc-bundle-manager", ObservedAt: time.Now().UTC().Format(time.RFC3339Nano)}, nil
@@ -78,7 +72,7 @@ func (p *Provider) InterpretAppFailure(d contracts.Device, r providers.AppReques
 	if failure := installFailure(stdout, stderr, r.AppID, r.Artifact); failure != nil {
 		return failure, nil
 	}
-	return nil, errors.New("HARMONY_INSTALL_RECEIPT_UNCONFIRMED")
+	return nil, errors.New("HARMONY_INSTALL_NOT_TERMINAL")
 }
 
 func (p *Provider) ExecuteApp(ctx context.Context, d contracts.Device, r providers.AppRequest, commands providers.AppCommands) (string, error) {
@@ -87,9 +81,6 @@ func (p *Provider) ExecuteApp(ctx context.Context, d contracts.Device, r provide
 	}
 	if r.Action == "open-url" {
 		return "", providers.RejectApp(errors.New("HARMONY_APP_SCOPED_URL_UNSUPPORTED"))
-	}
-	if err := p.verifyDeviceIdentity(ctx, d); err != nil {
-		return "", providers.RejectApp(err)
 	}
 	if r.Action == "install" {
 		if err := p.ValidateInstallArtifact(ctx, d, r.AppID, r.Artifact); err != nil {
@@ -128,12 +119,9 @@ func (p *Provider) ExecuteApp(ctx context.Context, d contracts.Device, r provide
 		// Terminate is idempotent: its end state is the App not running. The
 		// platform reports a deterministic error body when the package is absent,
 		// which already satisfies that end state; treat only that exact receipt
-		// as a completed no-op. Any other output stays unconfirmed.
+		// as a completed no-op. Any other output is invalid.
 	} else if err != nil || !regexp.MustCompile(`(?m)^`+regexp.QuoteMeta(expected)+`\r?$`).Match(raw) {
-		return "", errors.New("HARMONY_APP_TOOL_RECEIPT_UNCONFIRMED")
-	}
-	if err := p.verifyDeviceIdentity(ctx, d); err != nil {
-		return "", err
+		return "", errors.New("HARMONY_APP_TOOL_RECEIPT_INVALID")
 	}
 	return "hdc-" + r.Action + ":" + r.AppID + ":" + digest.Hash(raw), nil
 }

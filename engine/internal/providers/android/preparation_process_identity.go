@@ -19,8 +19,11 @@ func canonicalDecimal(value string, bits int, positive bool) bool {
 // including init, rather than interpreting empty/partial output as absence.
 func nativeProcessInventory(ctx context.Context, transport *lifecycleTransport) ([]nativeProcess, error) {
 	raw, err := transport.shell(ctx, []string{"ps", "-A", "-o", "UID,PID,NAME"})
-	if err != nil || len(raw) == 0 || len(raw) >= 4<<20 || raw[len(raw)-1] != '\n' {
-		return nil, errors.New("ANDROID_NATIVE_UID_INVENTORY_UNCONFIRMED")
+	if err != nil {
+		return nil, err
+	}
+	if len(raw) == 0 || len(raw) >= 4<<20 || raw[len(raw)-1] != '\n' {
+		return nil, errors.New("invalid Android process inventory")
 	}
 	lines := strings.Split(strings.TrimSpace(string(raw)), "\n")
 	if strings.Join(strings.Fields(lines[0]), " ") != "UID PID NAME" {

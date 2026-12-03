@@ -39,21 +39,9 @@ func (p *Provider) verifiedPreparationTransportForBoot(ctx context.Context, r co
 	if err != nil {
 		return nil, err
 	}
-	original.boot = boot
-	transport := original
-	if err = transport.verify(ctx); err != nil {
-		selected := r.BaseDevice
-		selected.DebugTarget = original.target
-		transport, err = p.pinTransport(ctx, selected, boot)
-		if err != nil {
-			return nil, err
-		}
-	}
-	user, err := p.currentUser(ctx, transport)
-	if err != nil || user != providers.BindingString(r, "androidUserId") {
-		return nil, errors.New("ANDROID_PREPARATION_USER_CHANGED_OR_UNCONFIRMED")
-	}
-	return transport, nil
+	selected := r.BaseDevice
+	selected.DebugTarget = original.target
+	return p.pinTransport(ctx, selected, boot)
 }
 
 func (p *Provider) cleanupPreparationTransport(ctx context.Context, r contracts.PreparationRecord) (*lifecycleTransport, error) {
@@ -70,8 +58,7 @@ func (p *Provider) Reattach(ctx context.Context, d contracts.Device, r contracts
 	if err != nil {
 		return d, err
 	}
-	transport.boot = providers.BindingString(r, "androidNativeBootIdentity")
-	if !bootUUID.MatchString(transport.boot) {
+	if !bootUUID.MatchString(providers.BindingString(r, "androidNativeBootIdentity")) {
 		return d, errors.New("ANDROID_NATIVE_LAUNCH_BOOT_REQUIRED")
 	}
 	d.DebugTarget = transport.target
@@ -81,8 +68,11 @@ func (p *Provider) Reattach(ctx context.Context, d contracts.Device, r contracts
 func transportBoot(ctx context.Context, transport *lifecycleTransport) (string, error) {
 	out, err := transport.shell(ctx, []string{"cat", "/proc/sys/kernel/random/boot_id"})
 	boot := strings.ToLower(strings.TrimSpace(string(out)))
-	if err != nil || !bootUUID.MatchString(boot) {
-		return "", errors.New("ANDROID_BOOT_IDENTITY_UNCONFIRMED")
+	if err != nil {
+		return "", err
+	}
+	if !bootUUID.MatchString(boot) {
+		return "", errors.New("invalid Android boot identity")
 	}
 	return boot, nil
 }

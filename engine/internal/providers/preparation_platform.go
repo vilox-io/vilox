@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"dev.vilox/engine/internal/contracts"
-	"dev.vilox/engine/internal/proxyroute"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -15,7 +14,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"strconv"
-	"strings"
 	"time"
 )
 
@@ -111,19 +109,13 @@ func (p *PlatformProvider) LoadBootstrap(r contracts.PreparationRecord) (NativeB
 	return b, raw, err
 }
 
-// verifyNativeEndpoint binds every connection to an owned debug forward or the
-// exact paired CoreDevice tunnel, including reconnects after Engine restart.
-func (p *PlatformProvider) verifyNativeEndpoint(ctx context.Context, d contracts.Device, endpoint string) error {
+// verifyNativeEndpoint validates the address the prepared executor dials.
+func (p *PlatformProvider) verifyNativeEndpoint(_ context.Context, d contracts.Device, endpoint string) error {
 	u, err := url.Parse(endpoint)
-	if err != nil {
+	if err != nil || u.Scheme != "http" || u.Hostname() == "" || u.Port() == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
 		return errors.New("NATIVE_DEBUG_CARRIER_ENDPOINT_REQUIRED")
 	}
-	if p.Name == "ios" && d.Kind == "physical" {
-		expected, err := IOSControlEndpoint(ctx, p.Tool, d.DebugTarget)
-		if err != nil || endpoint != expected {
-			return errors.New("IOS_DEVICE_ROUTE_MISMATCH")
-		}
-	} else if ip := net.ParseIP(u.Hostname()); ip == nil || !ip.IsLoopback() {
+	if (p.Name != "ios" || d.Kind != "physical") && (net.ParseIP(u.Hostname()) == nil || !net.ParseIP(u.Hostname()).IsLoopback()) {
 		return errors.New("NATIVE_LOOPBACK_FORWARD_REQUIRED")
 	}
 	return nil
@@ -187,7 +179,7 @@ func (p *PlatformProvider) ConnectPrepared(ctx context.Context, r contracts.Prep
 			defer cancel()
 			closeErr := agent.Close(closed)
 			if waitingForHello && resultErr != nil {
-				code := "NATIVE_HELLO_UNCONFIRMED"
+				code := resultErr.Error()
 				var protocol *ProtocolError
 				var preparation *PrepareError
 				if errors.As(resultErr, &preparation) && preparation.Code != "" {
@@ -197,7 +189,7 @@ func (p *PlatformProvider) ConnectPrepared(ctx context.Context, r contracts.Prep
 				} else if errors.Is(context.Cause(readiness), launcherExited) {
 					code = launcherExited.Error()
 				} else if ctx.Err() != nil {
-					code = "NATIVE_HELLO_CANCELLED"
+					code = ctx.Err().Error()
 				}
 				result, resultErr = startupFailure(code, errors.Join(resultErr, closeErr), closeErr == nil)
 			} else if closeErr != nil {
@@ -247,9 +239,6 @@ func (p *PlatformProvider) ConnectPrepared(ctx context.Context, r contracts.Prep
 	if hello, err = p.qualifySDK(ctx, agent, next, hello); err != nil {
 		return PreparationResult{}, err
 	}
-	if r.Kind == "wireless" && hello.Session.SessionID != next.SessionID {
-		return PreparationResult{}, errors.New("WIRELESS_NATIVE_SESSION_CHANGED")
-	}
 	next.SessionID = hello.Session.SessionID
 	next.PreparationID = r.PreparationID
 	next.Platform = p.Name
@@ -285,8 +274,6 @@ func (p *PlatformProvider) ConnectPrepared(ctx context.Context, r contracts.Prep
 		return PreparationResult{Binding: binding}, err
 	}
 	keep = true
-	next.ConnectionGeneration = agent.ConnectionGeneration()
-	binding["connectionGeneration"] = next.ConnectionGeneration
 	return PreparationResult{Device: next, Binding: binding, Resources: FinishedResources(r, index, "native-session:"+next.SessionID, true)}, nil
 }
 
@@ -325,13 +312,6 @@ func (p *PlatformProvider) ClosePreparationResource(ctx context.Context, r contr
 		if _, err := Run(ctx, Command{Tool: p.Tool, Args: args}); err != nil {
 			return "", err
 		}
-		present, err := p.debugTargetPresent(ctx, address)
-		if err != nil {
-			return "", err
-		}
-		if present {
-			return "", errors.New("WIRELESS_DISCONNECT_UNCONFIRMED")
-		}
 		return "debug-target-absent:" + address, nil
 	default:
 		return "", errors.New("PREPARATION_CLOSURE_KIND_UNSUPPORTED")
@@ -351,90 +331,14 @@ func (p *PlatformProvider) ClosePreparationForward(ctx context.Context, r contra
 	if target == "" {
 		return "", errors.New("FORWARD_OWNER_REQUIRED")
 	}
-	listArgs := []string{"forward", "--list"}
+	args := []string{"-s", serial, "forward", "--remove", local}
 	if p.Name == "harmony" {
-		listArgs = []string{"-t", serial, "fport", "ls"}
+		args = []string{"-t", serial, "fport", "rm", local, target}
 	}
-	inventory := func() (bool, error) {
-		raw, err := Run(ctx, Command{Tool: p.Tool, Args: listArgs})
-		if err != nil {
-			return false, err
-		}
-		if p.Name == "harmony" {
-			rows, err := proxyroute.HDCInventory(raw, serial)
-			if err != nil {
-				return false, errors.Join(errors.New("FORWARD_INVENTORY_UNCONFIRMED"), err)
-			}
-			found := false
-			for _, row := range rows {
-				if row.First != local {
-					continue
-				}
-				if found || row.Target != serial || row.Second != target || row.Direction != "forward" {
-					return false, errors.New("FORWARD_OWNERSHIP_CHANGED")
-				}
-				found = true
-			}
-			return found, nil
-		}
-		if p.Name != "android" {
-			return false, errors.New("FORWARD_PLATFORM_UNSUPPORTED")
-		}
-		lines := strings.Split(strings.TrimSpace(string(raw)), "\n")
-		found := false
-		for _, line := range lines {
-			f := strings.Fields(line)
-			if len(f) == 0 {
-				continue
-			}
-			if len(f) != 3 || !validForwardEndpoint(f[1]) || !validForwardEndpoint(f[2]) {
-				return false, errors.New("FORWARD_INVENTORY_UNCONFIRMED")
-			}
-			if f[1] == local {
-				if f[0] != serial || f[2] != target {
-					return false, errors.New("FORWARD_OWNERSHIP_CHANGED")
-				}
-				found = true
-			}
-		}
-		return found, nil
-	}
-	found, err := inventory()
-	if err != nil {
+	if _, err := Run(ctx, Command{Tool: p.Tool, Args: args}); err != nil {
 		return "", err
 	}
-	if found {
-		args := []string{"-s", serial, "forward", "--remove", local}
-		if p.Name == "harmony" {
-			args = []string{"-t", serial, "fport", "rm", local, target}
-		}
-		if _, err = Run(ctx, Command{Tool: p.Tool, Args: args}); err != nil {
-			return "", err
-		}
-		remaining, checkErr := inventory()
-		if checkErr != nil {
-			return "", checkErr
-		}
-		if remaining {
-			return "", errors.New("FORWARD_CLOSURE_UNCONFIRMED")
-		}
-	}
 	return "owned-forward-absent:" + serial + ":" + local, nil
-}
-func validForwardEndpoint(value string) bool {
-	kind, address, ok := strings.Cut(value, ":")
-	if !ok || address == "" {
-		return false
-	}
-	switch kind {
-	case "tcp":
-		port, e := strconv.Atoi(address)
-		return e == nil && port > 0 && port <= 65535
-	case "localabstract", "localreserved", "localfilesystem", "dev", "dev-raw", "jdwp", "vsock", "acceptfd":
-		return true
-	default:
-		return false
-	}
 }
 func ArtifactHash(path string) (string, error) {
 	file, err := os.Open(path)

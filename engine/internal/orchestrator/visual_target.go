@@ -117,11 +117,6 @@ func (o *Orchestrator) executeGroundedVisual(ctx context.Context, principal auth
 }
 
 func (o *Orchestrator) saveVisualTarget(ctx context.Context, workspace string, a contracts.Attempt, source contracts.Observation, result contracts.VisualTargetResult) (contracts.VisualTargetResult, error) {
-	_, guard, err := o.workspaceBoundary(ctx, workspace)
-	if err != nil {
-		return contracts.VisualTargetResult{}, err
-	}
-
 	if err := o.Authority.ValidateCaptureRead(ctx, workspace, a.HoldID, source); err != nil {
 		return contracts.VisualTargetResult{}, err
 	}
@@ -141,7 +136,7 @@ func (o *Orchestrator) saveVisualTarget(ctx context.Context, workspace string, a
 		return contracts.VisualTargetResult{}, err
 	}
 	artifact := visualTargetArtifact{AttemptID: a.AttemptID, HoldID: a.HoldID, Source: source, Result: result}
-	if err := o.Store.Batch(ctx, []store.Doc{guard, {Kind: "visual_target", ID: result.TargetID, Workspace: workspace, CreateOnly: true, Value: artifact}}, "agent.visual_target", a.AttemptID, map[string]any{"targetId": result.TargetID, "evidenceId": item.EvidenceID}); err != nil {
+	if err := o.Store.Batch(ctx, []store.Doc{{Kind: "visual_target", ID: result.TargetID, Workspace: workspace, CreateOnly: true, Value: artifact}}, "agent.visual_target", a.AttemptID, map[string]any{"targetId": result.TargetID, "evidenceId": item.EvidenceID}); err != nil {
 		return contracts.VisualTargetResult{}, err
 	}
 	return result, nil
@@ -160,11 +155,6 @@ func (o *Orchestrator) groundVisualObservation(ctx context.Context, workspace st
 	if strings.TrimSpace(description) == "" {
 		return empty, contracts.Observation{}, errors.New("VISUAL_DESCRIPTION_REQUIRED")
 	}
-	_, guard, err := o.workspaceBoundary(ctx, workspace)
-	if err != nil {
-		return empty, contracts.Observation{}, err
-	}
-
 	if err := o.Authority.ValidateCaptureRead(ctx, workspace, a.HoldID, source); err != nil {
 		return empty, source, err
 	}
@@ -250,9 +240,6 @@ func (o *Orchestrator) groundVisualObservation(ctx context.Context, workspace st
 		explanation = getString(decision, "publicExplanation")
 	}
 	if err := o.Authority.ValidateCaptureRead(ctx, workspace, a.HoldID, source); err != nil {
-		return empty, source, err
-	}
-	if err := o.checkWorkspaceRevision(ctx, guard); err != nil {
 		return empty, source, err
 	}
 	return contracts.VisualTargetResult{Description: description, Precision: precision, ObservationID: source.ObsID, CaptureSeq: source.CaptureSeq,

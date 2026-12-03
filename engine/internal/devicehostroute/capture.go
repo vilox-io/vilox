@@ -2,26 +2,10 @@ package devicehostroute
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
-	"slices"
 
 	"dev.vilox/engine/internal/contracts"
-	"dev.vilox/engine/internal/store"
 )
-
-// The relay attachment owns socket admission and producer retirement. Netplane's
-// separate host_route_capture record owns the decoding session and rule binding.
-type attachmentReceipt struct {
-	AttachmentID, RelayID, RouteID, OwnerHash string
-	State                                     string
-	NewConnectionsOnly, ProducersRetired      bool
-}
-
-type attachmentRetirement struct {
-	receipt  attachmentReceipt
-	revision int64
-}
 
 func (m *Manager) SupportsCapture(platform string) bool {
 	if m == nil || platform != "android" && platform != "harmony" && platform != "ios" {
@@ -43,38 +27,6 @@ func captureDeviceAvailable(device contracts.Device) bool {
 		device.SessionID != "" && device.Control.SessionID == device.SessionID
 }
 
-// CaptureGuards join the consumer admission transaction. They contain no locks
-// or IO, so selecting the consumer binding under its own mutex is safe.
-func (m *Manager) CaptureGuards(selected Selection) []store.Doc {
-	route := selected.Route
-	guards := admissionGuards(route)
-	deviceCheck := guards[1].Check
-	guards[1].Check = func(raw json.RawMessage) error {
-		if err := deviceCheck(raw); err != nil {
-			return err
-		}
-		var device contracts.Device
-		if err := contracts.DecodeJSON(raw, &device); err != nil {
-			return err
-		}
-		if !captureDeviceAvailable(device) {
-			return errors.New("HOST_ROUTE_CAPTURE_DEVICE_CHANGED")
-		}
-		return nil
-	}
-	return append(guards,
-		store.Doc{Kind: "host_service_route", ID: route.RouteID, Workspace: route.WorkspaceID, ReadOnly: true, Check: func(raw json.RawMessage) error {
-			var r record
-			if err := json.Unmarshal(raw, &r); err != nil {
-				return err
-			}
-			if r.State != "ready" || r.RelayID == "" {
-				return errors.New("HOST_ROUTE_CAPTURE_OWNER_CHANGED")
-			}
-			return nil
-		}})
-}
-
 func (m *Manager) captureRoute(ctx context.Context, workspace, id string, device contracts.Device) (Selection, *relay, error) {
 	r, _, err := m.load(ctx, workspace, id)
 	if err != nil {
@@ -83,11 +35,11 @@ func (m *Manager) captureRoute(ctx context.Context, workspace, id string, device
 	if r.Kind != "reverse" || !m.SupportsCapture(r.Platform) {
 		return Selection{}, nil, Reject("HOST_ROUTE_CAPTURE_REVERSE_REQUIRED")
 	}
-	if r.State != "ready" || r.StudioInstance != m.studio || r.RelayID == "" {
+	if r.State != "ready" || r.RelayID == "" {
 		return Selection{}, nil, errors.New("HOST_ROUTE_CAPTURE_OWNED_RELAY_REQUIRED")
 	}
-	if device.DeviceID != r.DeviceID || device.PlatformIdentityRef != r.PlatformIdentityRef || device.Platform != r.Platform || device.Kind != r.RuntimeKind || device.DebugTarget != r.DebugTarget || device.BootIdentity != r.BootIdentity || device.ConnectionGeneration != r.ConnectionGeneration || !captureDeviceAvailable(device) {
-		return Selection{}, nil, errors.New("HOST_ROUTE_CAPTURE_DEVICE_CHANGED")
+	if !captureDeviceAvailable(device) {
+		return Selection{}, nil, errors.New("HOST_ROUTE_CAPTURE_RELAY_UNAVAILABLE")
 	}
 	m.mu.Lock()
 	live := m.relays[id]
@@ -104,7 +56,7 @@ func (m *Manager) captureRoute(ctx context.Context, workspace, id string, device
 	if err := m.adapters[r.Platform].VerifyHostRoute(ctx, r.carrierBinding()); err != nil {
 		return Selection{}, nil, err
 	}
-	return Selection{Route: r.HostServiceRoute, OwnerHash: routeOwner(r)}, live, nil
+	return Selection{Route: r.HostServiceRoute}, live, nil
 }
 
 func (m *Manager) SelectCapture(ctx context.Context, workspace, id string, device contracts.Device) (Selection, error) {
@@ -115,15 +67,6 @@ func (m *Manager) SelectCapture(ctx context.Context, workspace, id string, devic
 	defer unlock()
 	selected, _, err := m.captureRoute(ctx, workspace, id, device)
 	return selected, err
-}
-
-func (m *Manager) attachment(ctx context.Context, selected Selection, id string) (attachmentReceipt, int64, error) {
-	var receipt attachmentReceipt
-	revision, err := m.db.GetInWorkspace(ctx, "host_route_relay_attachment", id, selected.Route.WorkspaceID, &receipt)
-	if err == nil && receipt.RelayID == "" {
-		err = errors.New("HOST_ROUTE_CAPTURE_OWNER_CHANGED")
-	}
-	return receipt, revision, err
 }
 
 func (m *Manager) AttachCapture(ctx context.Context, selected Selection, id string, accept CaptureAccept) error {
@@ -160,31 +103,18 @@ func (m *Manager) attachCapture(ctx context.Context, selected Selection, lease, 
 		if live.capture.id != id {
 			return errors.New("HOST_ROUTE_CAPTURE_BUSY")
 		}
-		if _, _, err := m.attachment(ctx, selected, id); err != nil {
-			return err
-		}
 		return nil
 	}
 	if len(live.attachments) != 0 {
 		return errors.New("HOST_ROUTE_CAPTURE_DRAIN_REQUIRED")
-	}
-	if _, _, err := m.attachment(ctx, selected, id); err == nil {
-		return errors.New("HOST_ROUTE_CAPTURE_ATTACHMENT_RETIRED")
-	} else if !errors.Is(err, store.ErrNotFound) {
-		return err
-	}
-	receipt := attachmentReceipt{AttachmentID: id, RelayID: live.id, RouteID: selected.Route.RouteID, OwnerHash: selected.OwnerHash, State: "attached", NewConnectionsOnly: true}
-	docs := append(m.CaptureGuards(selected), store.Doc{Kind: "host_route_relay_attachment", ID: id, Workspace: selected.Route.WorkspaceID, Value: receipt, CreateOnly: true})
-	if err := m.db.Batch(ctx, docs, "device.route_capture_attached", id, receipt); err != nil {
-		return err
 	}
 	live.capture = &relayCapture{id: id, accept: accept}
 	live.attachments[id] = true
 	return nil
 }
 
-// CaptureAttached is a read-only check of the selected owner and current
-// admission callback. Callers must not hold their consumer mutex here.
+// CaptureAttached checks the live admission callback. Callers must not hold
+// their consumer mutex here.
 func (m *Manager) CaptureAttached(ctx context.Context, selected Selection, id string) error {
 	unlock, err := m.lock(ctx, selected.Route.RouteID)
 	if err != nil {
@@ -202,41 +132,9 @@ func (m *Manager) CaptureAttached(ctx context.Context, selected Selection, id st
 	live.mu.Lock()
 	defer live.mu.Unlock()
 	if live.closing || live.closeErr != nil || live.capture == nil || live.capture.id != id || !live.attachments[id] {
-		return errors.New("HOST_ROUTE_CAPTURE_ATTACHMENT_UNCONFIRMED")
-	}
-	if _, _, err := m.attachment(ctx, selected, id); err != nil {
-		return err
+		return errors.New("HOST_ROUTE_CAPTURE_RELAY_UNAVAILABLE")
 	}
 	return nil
-}
-
-func (m *Manager) beginAttachmentRetirement(ctx context.Context, selected Selection, id string) (attachmentRetirement, error) {
-	receipt, revision, err := m.attachment(ctx, selected, id)
-	retirement := attachmentRetirement{receipt: receipt, revision: revision}
-	if err != nil {
-		return retirement, err
-	}
-	if receipt.State == "retiring" {
-		return retirement, nil
-	}
-	receipt.State = "retiring"
-	err = m.db.Batch(ctx, []store.Doc{{Kind: "host_route_relay_attachment", ID: id, Workspace: selected.Route.WorkspaceID, Value: receipt, Expected: &revision}}, "device.route_capture_retiring", id, receipt)
-	retirement.receipt, retirement.revision = receipt, revision+1
-	return retirement, err
-}
-
-func (m *Manager) finishAttachmentRetirement(ctx context.Context, live *relay, retirement attachmentRetirement) error {
-	receipt := retirement.receipt
-	receipt.State = "detached"
-	receipt.ProducersRetired = true
-	err := m.db.Batch(ctx, []store.Doc{{Kind: "host_route_relay_attachment", ID: receipt.AttachmentID, Workspace: live.selection.Route.WorkspaceID, Value: receipt, Expected: &retirement.revision}}, "device.route_capture_detached", receipt.AttachmentID, receipt)
-	live.mu.Lock()
-	if err == nil {
-		delete(live.attachments, receipt.AttachmentID)
-	}
-	live.closeErr = errors.Join(live.closeErr, err)
-	live.mu.Unlock()
-	return err
 }
 
 func (m *Manager) DetachCapture(ctx context.Context, selected Selection, id string) error {
@@ -245,46 +143,16 @@ func (m *Manager) DetachCapture(ctx context.Context, selected Selection, id stri
 		return err
 	}
 	defer unlock()
-	receipt, _, receiptErr := m.attachment(ctx, selected, id)
-	retired := receipt.State == "detached" || receipt.State == "never_attached"
-	if receiptErr == nil && receipt.ProducersRetired && retired {
-		// Route close can retire this source before its consumer session closes.
-		// The exact durable proof remains valid after the live relay is gone.
-		return nil
-	}
 	m.mu.Lock()
 	live := m.relays[selected.Route.RouteID]
 	m.mu.Unlock()
 	if live == nil {
-		return errors.Join(receiptErr, errors.New("HOST_ROUTE_CAPTURE_RELAY_UNAVAILABLE"))
+		return errors.New("HOST_ROUTE_CAPTURE_RELAY_UNAVAILABLE")
 	}
 	live.mu.Lock()
-	if errors.Is(receiptErr, store.ErrNotFound) && !live.attachments[id] && (live.capture == nil || live.capture.id != id) {
-		found := false
-		for _, c := range live.connections {
-			found = found || c.attachment == id
-		}
-		if !found {
-			// An attaching consumer journal may precede a rejected AttachCapture.
-			// Prove absence from this exact live admission owner, never from a
-			// missing receipt or a missing Engine alone.
-			receipt = attachmentReceipt{AttachmentID: id, RelayID: live.id, RouteID: selected.Route.RouteID, OwnerHash: selected.OwnerHash,
-				State: "never_attached", NewConnectionsOnly: true, ProducersRetired: true}
-			docs := []store.Doc{{Kind: "host_service_route", ID: selected.Route.RouteID, Workspace: selected.Route.WorkspaceID, ReadOnly: true, Check: func(raw json.RawMessage) error {
-				var current record
-				if err := json.Unmarshal(raw, &current); err != nil {
-					return err
-				}
-				return nil
-			}}, {Kind: "host_route_relay_attachment", ID: id, Workspace: selected.Route.WorkspaceID, Value: receipt, CreateOnly: true}}
-			err := m.db.Batch(ctx, docs, "device.route_capture_never_attached", id, receipt)
-			live.mu.Unlock()
-			return err
-		}
-	}
 	if !live.attachments[id] || live.capture != nil && live.capture.id != id {
 		live.mu.Unlock()
-		return errors.Join(receiptErr, errors.New("HOST_ROUTE_CAPTURE_OWNER_CHANGED"))
+		return nil
 	}
 	live.capture = nil
 	connections := []*relayConnection{}
@@ -294,12 +162,13 @@ func (m *Manager) DetachCapture(ctx context.Context, selected Selection, id stri
 		}
 	}
 	live.mu.Unlock()
-	retirement, err := m.beginAttachmentRetirement(ctx, selected, id)
-	result := errors.Join(receiptErr, err, live.drain(ctx, connections))
-	if result != nil {
-		return result
+	if err := live.drain(ctx, connections); err != nil {
+		return err
 	}
-	return m.finishAttachmentRetirement(ctx, live, retirement)
+	live.mu.Lock()
+	delete(live.attachments, id)
+	live.mu.Unlock()
+	return nil
 }
 
 func (m *Manager) ClaimCaptureLease(ctx context.Context, selected Selection, id string) error {
@@ -317,7 +186,7 @@ func (m *Manager) ClaimCaptureLease(ctx context.Context, selected Selection, id 
 		return err
 	}
 	if id == "" {
-		return errors.New("HOST_ROUTE_CAPTURE_OWNER_CHANGED")
+		return errors.New("HOST_ROUTE_CAPTURE_LEASE_CHANGED")
 	}
 	live.mu.Lock()
 	if live.lease != "" && live.lease != id || live.capture != nil || len(live.attachments) != 0 {
@@ -333,18 +202,6 @@ func (m *Manager) ClaimCaptureLease(ctx context.Context, selected Selection, id 
 	return live.drain(ctx, connections)
 }
 
-func (m *Manager) CaptureLeaseGuards(selected Selection, id string) []store.Doc {
-	return m.CaptureGuards(selected)
-}
-
-// Removing a rule from the original leased relay requires proof of ownership,
-// even after the executor disconnects. It does not admit new traffic.
-func (m *Manager) CaptureLeaseRemovalGuards(selected Selection, id string) []store.Doc {
-	return slices.DeleteFunc(m.CaptureGuards(selected), func(guard store.Doc) bool { return guard.Kind == "device" })
-}
-
-// Return is authorized by the consumer only after its run's client retirement.
-// A newly restored manual attachment may already own admission at this point.
 func (m *Manager) ReleaseCaptureLease(ctx context.Context, selected Selection, id, manualAttachment string) error {
 	unlock, err := m.lock(ctx, selected.Route.RouteID)
 	if err != nil {
@@ -390,7 +247,7 @@ func (m *Manager) CaptureLeaseIdle(ctx context.Context, selected Selection, id s
 	live.mu.Lock()
 	defer live.mu.Unlock()
 	if live.lease != id || live.capture != nil || len(live.attachments) != 0 || len(live.connections) != 0 || live.closeErr != nil {
-		return errors.New("HOST_ROUTE_CAPTURE_PRODUCERS_UNCONFIRMED")
+		return errors.New("HOST_ROUTE_CAPTURE_LEASE_CHANGED")
 	}
 	return nil
 }

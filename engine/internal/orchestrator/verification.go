@@ -222,7 +222,7 @@ func (o *Orchestrator) runAdmissionDocuments(ctx context.Context, run contracts.
 		if admission.draft == nil || run.Kind != "draft" && run.Kind != "qualification" {
 			return nil, errors.New("DRAFT_ADMISSION_MISMATCH")
 		}
-		return []store.Doc{admission.draft.guard}, nil
+		return nil, nil
 	}
 	id, _ := admission.request["verificationId"].(string)
 	var current map[string]any
@@ -244,7 +244,6 @@ func (o *Orchestrator) runAdmissionDocuments(ctx context.Context, run contracts.
 		if err := validateAutomaticDraft(admission.draft.snapshot); err != nil {
 			return nil, err
 		}
-		docs = append(docs, admission.draft.guard)
 	} else if run.Kind != "regression" || current["state"] != nil || getString(current, "definitionHash") != "" && current["definitionHash"] != run.DefinitionHash {
 		return nil, errors.New("VERIFICATION_ADMISSION_MISMATCH")
 	}

@@ -402,15 +402,7 @@ func (s *streamCapture) commitBatch(batch *streamBatch, body []byte, kind string
 	if err != nil {
 		return err
 	}
-	var binding contracts.Binding
-	bindingRev, err := r.n.DB.GetInWorkspace(ctx, "binding", flow.BindingID, r.l.workspaceID, &binding)
-	if err != nil {
-		return err
-	}
-	if binding.State != "active" && binding.State != "draining" && binding.State != "unresolved" {
-		return errors.New("NETWORK_STREAM_OWNER_CHANGED")
-	}
-	if flow.Lifecycle != "open" || binding.Revision != flow.Generation {
+	if flow.Lifecycle != "open" {
 		return errors.New("NETWORK_STREAM_OWNER_CHANGED")
 	}
 	if len(flow.StreamEvidenceRefs) >= contracts.MaxNetworkStreamChunks {
@@ -429,7 +421,7 @@ func (s *streamCapture) commitBatch(batch *streamBatch, body []byte, kind string
 		if err := contracts.Validate("Flow", flow); err != nil {
 			return nil, nil, err
 		}
-		return []store.Doc{{Kind: "binding", ID: binding.BindingID, Workspace: r.l.workspaceID, Expected: &bindingRev, ReadOnly: true}, {Kind: "flow", ID: flow.FlowID, Workspace: r.l.workspaceID, Value: flow, Expected: &flowRev}, {Kind: "network_stream_chunk", ID: chunk.ChunkID, Workspace: r.l.workspaceID, Value: chunk, CreateOnly: true}}, []store.EventData{{Workspace: r.l.workspaceID, Kind: "network.stream_committed", Subject: flow.FlowID, Data: map[string]any{"chunkId": chunk.ChunkID, "sequence": chunk.Sequence}}}, nil
+		return []store.Doc{{Kind: "flow", ID: flow.FlowID, Workspace: r.l.workspaceID, Value: flow, Expected: &flowRev}, {Kind: "network_stream_chunk", ID: chunk.ChunkID, Workspace: r.l.workspaceID, Value: chunk, CreateOnly: true}}, []store.EventData{{Workspace: r.l.workspaceID, Kind: "network.stream_committed", Subject: flow.FlowID, Data: map[string]any{"chunkId": chunk.ChunkID, "sequence": chunk.Sequence}}}, nil
 	})
 	if err == nil {
 		s.sequence++

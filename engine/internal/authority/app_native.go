@@ -50,23 +50,23 @@ func (a *Authority) selectNativeAppSource(ctx context.Context, workspace string,
 
 // This policy is tied to the exact admitted management operation. It is never
 // used by a Run or by a caller-supplied manual input to widen lifecycle scope.
-func (a *Authority) managementAppInputPolicy(ctx context.Context, workspace, id, operation, app string, holder contracts.Hold, d contracts.Device) (*contracts.AppOperation, int64, error) {
+func (a *Authority) managementAppInputPolicy(ctx context.Context, workspace, id, operation, app string, holder contracts.Hold) (*contracts.AppOperation, error) {
 	if holder.OwnerKind != "management" {
-		return nil, 0, nil
+		return nil, nil
 	}
 	var op contracts.AppOperation
-	revision, err := a.Store.GetInWorkspace(ctx, "app_operation", holder.OwnerID, workspace, &op)
+	_, err := a.Store.GetInWorkspace(ctx, "app_operation", holder.OwnerID, workspace, &op)
 	if err != nil {
-		return nil, 0, err
+		return nil, err
 	}
 	source, err := a.appSource(ctx, op)
 	if err != nil {
-		return nil, 0, err
+		return nil, err
 	}
-	if source.Native == nil || source.Native.InputID != id || source.Native.Operation != operation || op.AppID != app || op.State != "dispatching" || !sameRecoveryGeneration(source.Binding.Spec.Device, d) {
-		return nil, 0, errors.New("APP_NATIVE_INPUT_OWNER_CHANGED")
+	if source.Native == nil || source.Native.InputID != id || source.Native.Operation != operation || op.AppID != app || op.State != "dispatching" {
+		return nil, errors.New("APP_NATIVE_INPUT_OWNER_CHANGED")
 	}
-	return &op, revision, nil
+	return &op, nil
 }
 
 func authorizeManagementApp(policy contracts.Workspace, platform, kind, app string) error {
@@ -117,9 +117,6 @@ func (a *Authority) reconcileNativeApp(ctx context.Context, op contracts.AppOper
 	if err != nil {
 		return op, err
 	}
-	if input.Operation != source.Native.Operation || input.SessionID != source.Binding.Spec.Device.SessionID {
-		return op, errors.New("APP_NATIVE_INPUT_OWNER_CHANGED")
-	}
 	result := appsource.Result{At: input.FinishedAt, ErrorCode: input.ErrorCode}
 	if result.At == "" {
 		result.At = input.CreatedAt
@@ -131,12 +128,8 @@ func (a *Authority) reconcileNativeApp(ctx context.Context, op contracts.AppOper
 		result.Outcome = "rejected_before_effect"
 	case "interrupted":
 		result.Outcome = "settled_error"
-		if result.ErrorCode == "" {
-			result.ErrorCode = "APP_NATIVE_INPUT_UNCONFIRMED"
-		}
 	default:
 		result.Outcome = "settled_error"
-		result.ErrorCode = "APP_NATIVE_INPUT_UNCONFIRMED"
 	}
 	result.Proof = a.nativeAppInputProof(input)
 	return a.applyAppResolution(ctx, op, source, result)

@@ -22,9 +22,6 @@ func (a *Authority) AdmitRunExecution(ctx context.Context, workspace, run string
 	}
 	defer lane.Unlock()
 	original, hold, err := a.runExecutionSnapshot(ctx, workspace, run, expected)
-	if err == nil && original.SessionID != expected.SessionID {
-		err = controlAdmissionChanged()
-	}
 	if err == nil {
 		_, err = a.completedPreparationBinding(ctx, original)
 	}
@@ -45,8 +42,7 @@ func (a *Authority) runExecutionSnapshot(ctx context.Context, workspace, run str
 	if err != nil {
 		return d, h, err
 	}
-	if expected.WorkspaceID != workspace || expected.OwnerID != run || expected.OwnerKind != "run" || expected.State != "active" ||
-		h.WorkspaceID != workspace || h.OwnerKind != "run" || h.State != "active" ||
+	if h.WorkspaceID != workspace || h.OwnerKind != "run" || h.State != "active" ||
 		d.HoldID != h.HoldID || d.SessionID != h.SessionID {
 		return d, h, errors.New("RUN_NATIVE_HOLD_SCOPE_MISMATCH")
 	}
@@ -57,8 +53,4 @@ func (a *Authority) runExecutionSnapshot(ctx context.Context, workspace, run str
 		return d, h, errors.New("NATIVE_TRANSPORT_NOT_REATTACHED")
 	}
 	return d, h, nil
-}
-
-func controlAdmissionChanged() error {
-	return &Error{Code: "DEVICE_CONTROL_CONNECTION_CHANGED", NotAdmitted: true, Settlement: "not_sent"}
 }

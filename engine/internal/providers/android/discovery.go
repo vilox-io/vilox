@@ -25,7 +25,7 @@ func validAVDPath(path string) bool {
 func parseAVDPath(raw []byte) (string, error) {
 	lines := strings.Split(strings.TrimSuffix(strings.ReplaceAll(string(raw), "\r\n", "\n"), "\n"), "\n")
 	if len(lines) != 2 || lines[1] != "OK" || !validAVDPath(lines[0]) {
-		return "", errors.New("ANDROID_AVD_INSTANCE_PATH_UNCONFIRMED")
+		return "", errors.New("invalid Android AVD instance path")
 	}
 	return lines[0], nil
 }
@@ -82,11 +82,11 @@ func (p *Provider) runtimeIdentity(ctx context.Context, selector, target string)
 		}
 		serial := strings.TrimSpace(string(raw))
 		if !hardwareSerial.MatchString(serial) || unknownSerial(serial) {
-			return "", "", errors.New("ANDROID_HARDWARE_SERIAL_UNCONFIRMED")
+			return "", "", errors.New("invalid Android hardware serial")
 		}
 		return "android:" + serial, "physical", nil
 	default:
-		return "", "", errors.New("ANDROID_RUNTIME_KIND_UNCONFIRMED")
+		return "", "", errors.New("invalid Android runtime kind")
 	}
 }
 
@@ -200,29 +200,14 @@ func androidDiscoveryFailure(err error, fallback string) string {
 	return fallback
 }
 
-func (p *Provider) verifyDeviceIdentity(ctx context.Context, d contracts.Device) error {
-	kind, err := identityKind(d.PlatformIdentityRef)
-	if err != nil || d.Platform != "android" || d.Kind != kind {
-		return errors.New("ANDROID_CANONICAL_DEVICE_REQUIRED")
-	}
-	identity, observedKind, err := p.runtimeIdentity(ctx, "-s", d.DebugTarget)
-	if err != nil {
-		return &providers.CodedCause{Code: "ANDROID_DEBUG_CARRIER_IDENTITY_UNCONFIRMED", Cause: err}
-	}
-	if identity != d.PlatformIdentityRef || observedKind != kind {
-		return errors.New("ANDROID_DEBUG_CARRIER_IDENTITY_CHANGED")
-	}
-	return nil
-}
-
 func (p *Provider) Boot(ctx context.Context, d contracts.Device) (string, error) {
-	if err := p.verifyDeviceIdentity(ctx, d); err != nil {
-		return "", err
-	}
 	out, err := p.shell(ctx, d, []string{"cat", "/proc/sys/kernel/random/boot_id"})
 	boot := strings.ToLower(strings.TrimSpace(string(out)))
-	if err != nil || !bootUUID.MatchString(boot) {
-		return "", errors.New("ANDROID_BOOT_IDENTITY_UNCONFIRMED")
+	if err != nil {
+		return "", err
+	}
+	if !bootUUID.MatchString(boot) {
+		return "", errors.New("invalid Android boot identity")
 	}
 	return boot, nil
 }
@@ -235,10 +220,6 @@ func (p *Provider) ObserveKernelBoot(ctx context.Context, d contracts.Device) (l
 	}
 	boot, err := transportBoot(ctx, transport)
 	if err != nil {
-		return observation, err
-	}
-	transport.boot = boot
-	if err = transport.verify(ctx); err != nil {
 		return observation, err
 	}
 	return lifecycle.KernelBootObservation{PlatformIdentityRef: transport.identity, RuntimeKind: d.Kind, DebugTarget: transport.target, CarrierID: transport.id, Before: boot, After: boot}, nil

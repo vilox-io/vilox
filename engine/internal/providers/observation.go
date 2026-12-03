@@ -116,7 +116,7 @@ func validateNativeTree(tree []contracts.UINode, structure string, width, height
 			}
 			seen[n.NodeID] = true
 			if requireVisibility && n.Visible == nil {
-				return errors.New("NATIVE_NODE_VISIBILITY_UNCONFIRMED")
+				return errors.New("native node visibility is missing")
 			}
 			b := n.Bounds
 			if len(b) != 4 || b[0] < 0 || b[1] < 0 || b[2] < b[0] || b[3] < b[1] || b[2] > int64(width) || b[3] > int64(height) {

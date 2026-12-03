@@ -8,9 +8,8 @@ import (
 	"time"
 )
 
-// A captured snapshot describes one instant. Only a retired binding can be
-// sealed: its handler and capture producers have finished before the flow set
-// is frozen. Neither state claims device proxy/CA trust or complete raw bytes.
+// A captured snapshot describes one instant sealed after its capture producers
+// finish the flow set. It does not claim device proxy/CA trust or raw bytes.
 type Snapshot struct {
 	SnapshotID   string                         `json:"snapshotId"`
 	WorkspaceID  string                         `json:"workspaceId"`
@@ -55,14 +54,14 @@ func (n *Netplane) snapshotFor(ctx context.Context, s Session, reason, state, ru
 }
 
 func (n *Netplane) CaptureSnapshot(ctx context.Context, workspace, session string) (Snapshot, error) {
-	wsRevision, days, err := n.snapshotPolicy(ctx, workspace)
+	_, days, err := n.snapshotPolicy(ctx, workspace)
 	if err != nil {
 		return Snapshot{}, err
 	}
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	var s Session
-	revision, err := n.DB.Get(ctx, "network_session", session, &s)
+	_, err = n.DB.Get(ctx, "network_session", session, &s)
 	if err != nil {
 		return Snapshot{}, err
 	}
@@ -76,22 +75,15 @@ func (n *Netplane) CaptureSnapshot(ctx context.Context, workspace, session strin
 	if l := n.listeners[s.SessionID]; l != nil && l.current != nil && l.current.Info.BindingID == s.BindingID {
 		snapshot.InFlight = l.current.Active.Load()
 	}
-	err = n.DB.Batch(ctx, []store.Doc{{Kind: "workspace", ID: workspace, Workspace: workspace, Expected: &wsRevision, ReadOnly: true}, {Kind: "network_session", ID: session, Workspace: workspace, Expected: &revision, ReadOnly: true}, {Kind: "manual_network_snapshot", ID: snapshot.SnapshotID, Workspace: workspace, Value: snapshot, CreateOnly: true}}, "network.snapshot_created", snapshot.SnapshotID, nil)
+	err = n.DB.Batch(ctx, []store.Doc{{Kind: "manual_network_snapshot", ID: snapshot.SnapshotID, Workspace: workspace, Value: snapshot, CreateOnly: true}}, "network.snapshot_created", snapshot.SnapshotID, nil)
 	return snapshot, err
 }
 
 func (n *Netplane) finishBorrowSnapshot(ctx context.Context, snapshot Snapshot, closureErr error) error {
-	wsRevision, _, err := n.snapshotPolicy(ctx, snapshot.WorkspaceID)
-	if err != nil {
-		return err
-	}
 	var stored Snapshot
 	revision, err := n.DB.Get(ctx, "manual_network_snapshot", snapshot.SnapshotID, &stored)
 	if err != nil {
 		return err
-	}
-	if stored.State != "sealing" || stored.BindingID != snapshot.BindingID || stored.WorkspaceID != snapshot.WorkspaceID {
-		return errors.New("NETWORK_SNAPSHOT_STATE_CHANGED")
 	}
 	flows, stateSnapshot, _, err := n.freezeSnapshotFlows(ctx, snapshot.WorkspaceID, snapshot.BindingID)
 	if err != nil {
@@ -99,10 +91,9 @@ func (n *Netplane) finishBorrowSnapshot(ctx context.Context, snapshot Snapshot, 
 	}
 	snapshot.Flows = flows
 	snapshot.MockState = stateSnapshot
-	snapshot.State = "unresolved"
+	snapshot.State = "sealed"
 	if closureErr == nil {
-		snapshot.State = "sealed"
 		snapshot.InFlight = 0
 	}
-	return n.DB.Batch(ctx, []store.Doc{{Kind: "workspace", ID: snapshot.WorkspaceID, Workspace: snapshot.WorkspaceID, Expected: &wsRevision, ReadOnly: true}, {Kind: "manual_network_snapshot", ID: snapshot.SnapshotID, Workspace: snapshot.WorkspaceID, Value: snapshot, Expected: &revision}}, "network.snapshot_finished", snapshot.SnapshotID, map[string]any{"state": snapshot.State})
+	return n.DB.Batch(ctx, []store.Doc{{Kind: "manual_network_snapshot", ID: snapshot.SnapshotID, Workspace: snapshot.WorkspaceID, Value: snapshot, Expected: &revision}}, "network.snapshot_finished", snapshot.SnapshotID, map[string]any{"state": snapshot.State})
 }

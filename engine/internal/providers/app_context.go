@@ -11,7 +11,7 @@ import (
 // creates neither a screenshot nor an actionable observation or input frame.
 func (p *PlatformProvider) AppContext(ctx context.Context, d contracts.Device) (string, error) {
 	if p == nil || p.Registry == nil {
-		return "", errors.New("NATIVE_APP_CONTEXT_UNCONFIRMED")
+		return "", errors.New("native control registry unavailable")
 	}
 	agent, err := p.Registry.Get(d)
 	if err != nil {
@@ -21,10 +21,9 @@ func (p *PlatformProvider) AppContext(ctx context.Context, d contracts.Device) (
 }
 
 func readAppContext(ctx context.Context, agent *Agent, d contracts.Device) (string, error) {
-	unconfirmed := errors.New("NATIVE_APP_CONTEXT_UNCONFIRMED")
 	params := contracts.NativeSessionRequest{SessionID: d.SessionID}
 	if contracts.Validate("NativeSessionRequest", params) != nil {
-		return "", unconfirmed
+		return "", errors.New("invalid native app-context request")
 	}
 	var current contracts.NativeAppContext
 	if err := agent.Call(ctx, "app-context", params, &current); err != nil {
@@ -32,7 +31,7 @@ func readAppContext(ctx context.Context, agent *Agent, d contracts.Device) (stri
 	}
 	// Agent.Call validates and decodes the native wire shape exactly once.
 	if current.DeviceID != d.DeviceID || current.SessionID != d.SessionID {
-		return "", unconfirmed
+		return "", errors.New("native app-context response does not match the prepared device")
 	}
 	return current.AppContext, nil
 }

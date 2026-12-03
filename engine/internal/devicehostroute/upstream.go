@@ -17,7 +17,7 @@ type UpstreamOwner struct {
 
 type UpstreamUse struct {
 	Owner                                      UpstreamOwner
-	RouteID, RelayID, ConnectionID, OwnerHash  string
+	RouteID, RelayID, ConnectionID             string
 	DeviceAddress, HostAddress, CarrierAddress string
 }
 
@@ -69,16 +69,11 @@ func (m *Manager) DialUpstream(ctx context.Context, owner UpstreamOwner, network
 		return nil, true, err
 	}
 	defer unlock()
-	route, _, err := m.load(ctx, owner.WorkspaceID, live.selection.Route.RouteID)
-	if err != nil {
-		return nil, true, err
-	}
-	if route.WorkspaceID != owner.WorkspaceID || route.PlatformIdentityRef != owner.PlatformIdentityRef || route.BootIdentity != owner.BootIdentity || route.DeviceAddress != address || route.Kind != "reverse" || route.State != "ready" || route.StudioInstance != m.studio || route.HostAddress != live.upstream || route.CarrierAddress != live.listener.Addr().String() {
-		return nil, true, errors.New("HOST_ROUTE_UPSTREAM_OWNER_CHANGED")
-	}
 	if network != "tcp" && network != "tcp4" && network != "tcp6" {
 		return nil, true, errors.New("HOST_ROUTE_UPSTREAM_TCP_REQUIRED")
 	}
+	route := live.selection.Route
+	carrierAddress := live.listener.Addr().String()
 	live.mu.Lock()
 	if live.closing || live.closeErr != nil || live.capture != nil || live.lease != "" || len(live.attachments) != 0 {
 		live.mu.Unlock()
@@ -87,12 +82,12 @@ func (m *Manager) DialUpstream(ctx context.Context, owner UpstreamOwner, network
 	// Holding relay.mu until the local endpoint is registered prevents Accept
 	// from racing ahead of this handoff. The route lane excludes attach/close;
 	// it is released only after real Accept publication and producer tracking.
-	conn, err = (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}).DialContext(ctx, "tcp", route.CarrierAddress)
+	conn, err = (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}).DialContext(ctx, "tcp", carrierAddress)
 	if err != nil {
 		live.mu.Unlock()
 		return nil, true, err
 	}
-	a := &upstreamAdmission{done: make(chan struct{}), use: UpstreamUse{Owner: owner, RouteID: route.RouteID, RelayID: live.id, OwnerHash: routeOwner(route), DeviceAddress: route.DeviceAddress, HostAddress: route.HostAddress, CarrierAddress: route.CarrierAddress}}
+	a := &upstreamAdmission{done: make(chan struct{}), use: UpstreamUse{Owner: owner, RouteID: route.RouteID, RelayID: live.id, DeviceAddress: route.DeviceAddress, HostAddress: route.HostAddress, CarrierAddress: carrierAddress}}
 	if live.upstreamAdmissions == nil {
 		live.upstreamAdmissions = map[string]*upstreamAdmission{}
 	}

@@ -266,7 +266,7 @@ func (m Manager) OpenDecoderStream(ctx context.Context, id, version, decoderID s
 		waitErr := cmd.Wait()
 		if err := processgroup.Retire(cmd.Process.Pid, cmd.ProcessState); err != nil {
 			d.mu.Lock()
-			d.retirementError = errors.New("PLUGIN_DECODER_STREAM_EXIT_UNCONFIRMED")
+			d.retirementError = errors.New("PLUGIN_DECODER_STREAM_EXECUTION_FAILED")
 			d.mu.Unlock()
 			d.setError(d.retirementError)
 			cancel()

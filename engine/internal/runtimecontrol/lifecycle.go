@@ -91,7 +91,7 @@ func (c *Lifecycle) inventory(ctx context.Context) ([]Resource, error) {
 	}
 	resources, err := c.resources(ctx)
 	if err != nil {
-		return nil, errors.New("RUNTIME_RESOURCES_UNCONFIRMED")
+		return nil, err
 	}
 	return resources, nil
 }
@@ -174,7 +174,7 @@ func (c *Lifecycle) StartStop() {
 		if err != nil {
 			c.finalizing = false
 			c.instance.Phase = "needs_attention"
-			c.instance.Reason = "RESOURCE_CLOSURE_UNCONFIRMED"
+			c.instance.Reason = ""
 			_ = c.paths.Write("instance", c.instance)
 			c.mu.Unlock()
 			return
@@ -190,16 +190,13 @@ func (c *Lifecycle) Stopped(result error) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	next := c.instance
+	next.Reason = ""
 	if result != nil {
 		next.Phase = "interrupted"
-		next.Reason = "SHUTDOWN_UNCONFIRMED"
 	} else {
 		next.Phase = "stopped"
-		next.Reason = ""
 	}
 	if err := c.paths.Write("instance", next); err != nil {
-		c.instance.Phase = "interrupted"
-		c.instance.Reason = "SHUTDOWN_RECEIPT_UNCONFIRMED"
 		return err
 	}
 	c.instance = next

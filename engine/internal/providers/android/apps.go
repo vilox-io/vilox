@@ -22,7 +22,7 @@ func parseApps(raw []byte) ([]contracts.InstalledApp, error) {
 	for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
 		id := strings.TrimPrefix(strings.TrimSpace(line), "package:")
 		if !strings.HasPrefix(strings.TrimSpace(line), "package:") || !inventoryID.MatchString(id) || seen[id] {
-			return nil, errors.New("ANDROID_APP_INVENTORY_UNCONFIRMED")
+			return nil, errors.New("invalid Android package inventory")
 		}
 		seen[id] = true
 		apps = append(apps, contracts.InstalledApp{AppID: id})
@@ -44,9 +44,6 @@ func (p *Provider) Apps(ctx context.Context, d contracts.Device) (contracts.AppI
 	if err != nil {
 		return contracts.AppInventory{}, err
 	}
-	if err = t.verify(ctx); err != nil {
-		return contracts.AppInventory{}, err
-	}
 	return contracts.AppInventory{DeviceID: d.DeviceID, Apps: apps, Scope: "current-user-installed-packages", Complete: true, Source: "adb-package-manager", ObservedAt: time.Now().UTC().Format(time.RFC3339Nano)}, nil
 }
 
@@ -61,7 +58,7 @@ func (p *Provider) AppArtifactIdentity(ctx context.Context, d contracts.Device, 
 	}
 	matches := regexp.MustCompile(`(?m)^package: name='([^']+)'`).FindAllSubmatch(raw, -1)
 	if len(matches) != 1 || !packageID.MatchString(string(matches[0][1])) {
-		return "", errors.New("APK_PACKAGE_IDENTITY_UNCONFIRMED")
+		return "", errors.New("invalid APK package identity")
 	}
 	id := string(matches[0][1])
 	return id, nil
@@ -126,7 +123,7 @@ func (p *Provider) ExecuteApp(ctx context.Context, d contracts.Device, r provide
 		return "", err
 	}
 	if r.Action == "uninstall" && strings.TrimSpace(string(raw)) != "Success" || r.Action == "terminate" && strings.TrimSpace(string(raw)) != "" || (r.Action == "launch" || r.Action == "open-url") && !strings.Contains(string(raw), "Status: ok") {
-		return "", errors.New("ANDROID_APP_TOOL_RECEIPT_UNCONFIRMED")
+		return "", errors.New("unexpected Android App tool response")
 	}
 	return "adb-" + r.Action + ":" + r.AppID + ":" + sha(raw), nil
 }
@@ -159,11 +156,11 @@ func (p *Provider) InterpretAppFailure(d contracts.Device, r providers.AppReques
 	}
 	lines := strings.Split(strings.TrimSuffix(strings.ReplaceAll(string(stdout), "\r\n", "\n"), "\n"), "\n")
 	if len(stderr) != 0 || len(lines) != 2 || !strings.HasPrefix(lines[0], "Starting: ") {
-		return nil, errors.New("ANDROID_APP_OPEN_URL_RECEIPT_UNCONFIRMED")
+		return nil, errors.New("unexpected Android App open-url response")
 	}
 	intent := openURLIntent.FindStringSubmatch(strings.TrimPrefix(lines[0], "Starting: "))
 	if len(intent) != 3 || intent[2] != r.AppID || lines[1] != "Error: Activity not started, unable to resolve Intent { act=android.intent.action.VIEW dat="+intent[1]+" flg=0x10000000 pkg="+r.AppID+" }" {
-		return nil, errors.New("ANDROID_APP_OPEN_URL_RECEIPT_UNCONFIRMED")
+		return nil, errors.New("unexpected Android App open-url response")
 	}
 	return &providers.AppTerminalError{Code: "ANDROID_APP_URL_NOT_RESOLVED", Proof: "adb-open-url-refusal:" + r.AppID + ":" + sha(stdout), Stdout: stdout, Stderr: stderr}, nil
 }

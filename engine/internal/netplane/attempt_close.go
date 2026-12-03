@@ -7,18 +7,16 @@ import (
 	"time"
 
 	"dev.vilox/engine/internal/contracts"
-	"dev.vilox/engine/internal/store"
 )
 
-// CloseAttempt retires one exact attempt endpoint. Every local owner is closed
-// even when an earlier step fails, and the endpoint is recorded as closed only
-// after all of them succeed.
+// CloseAttempt closes one exact attempt endpoint. Every local owner is closed
+// even when an earlier step fails.
 func (n *Netplane) CloseAttempt(ctx context.Context, workspace, sessionID, device, run, attempt string) error {
 	n.mu.Lock()
 	l := n.listeners[sessionID]
 	if l == nil {
 		n.mu.Unlock()
-		return n.closeRecoveredRunEndpoints(ctx, workspace, sessionID, device, run, attempt)
+		return nil
 	}
 	if l.session.WorkspaceID != workspace {
 		n.mu.Unlock()
@@ -27,11 +25,7 @@ func (n *Netplane) CloseAttempt(ctx context.Context, workspace, sessionID, devic
 	e := l.endpoints[attempt]
 	if e == nil {
 		n.mu.Unlock()
-		return n.closeRecoveredRunEndpoints(ctx, workspace, sessionID, device, run, attempt)
-	}
-	if e.info.WorkspaceID != workspace {
-		n.mu.Unlock()
-		return errors.New("NETWORK_ENDPOINT_OWNER_CHANGED")
+		return nil
 	}
 	if e.closing {
 		n.mu.Unlock()
@@ -57,18 +51,13 @@ func (n *Netplane) CloseAttempt(ctx context.Context, workspace, sessionID, devic
 	select {
 	case <-e.done:
 	case <-ctx.Done():
-		cleanupErr = errors.Join(cleanupErr, errors.New("NETWORK_ENDPOINT_LISTENER_UNCONFIRMED"), ctx.Err())
+		cleanupErr = errors.Join(cleanupErr, ctx.Err())
 	}
 	_, bindingErr := n.closeSelectedBindings(ctx, l, run, func(b *runtimeBinding) bool {
 		return b != nil && b.Info.EndpointID == identity.EndpointID
 	})
 	cleanupErr = errors.Join(cleanupErr, bindingErr)
 
-	if cleanupErr == nil {
-		persist, cancel := capturePersistence(ctx)
-		cleanupErr = n.markEndpointClosed(persist, workspace, identity)
-		cancel()
-	}
 	n.mu.Lock()
 	if e.closing {
 		e.closing = false
@@ -80,36 +69,6 @@ func (n *Netplane) CloseAttempt(ctx context.Context, workspace, sessionID, devic
 	return cleanupErr
 }
 
-func (n *Netplane) closeRecoveredRunEndpoints(ctx context.Context, workspace, sessionID, device, run, attempt string) error {
-	endpoints, err := n.RunEndpoints(ctx, workspace, run, device)
-	if err != nil {
-		return err
-	}
-	var result error
-	found := false
-	for _, endpoint := range endpoints {
-		if attempt != "" && endpoint.AttemptID != attempt || endpoint.SessionID != sessionID || endpoint.DeviceID != device {
-			continue
-		}
-		found = true
-		if endpoint.State == "closed" {
-			continue
-		}
-		if err := n.closeAttemptRouteAndCapture(ctx, workspace, endpoint); err != nil {
-			result = errors.Join(result, err)
-			continue
-		}
-		persist, cancel := capturePersistence(ctx)
-		err := n.markEndpointClosed(persist, workspace, endpoint)
-		cancel()
-		result = errors.Join(result, err)
-	}
-	if !found {
-		return nil
-	}
-	return result
-}
-
 func (n *Netplane) closeAttemptRouteAndCapture(ctx context.Context, workspace string, endpoint contracts.NetworkAttemptEndpoint) error {
 	var result error
 	if _, err := n.closeAttemptCapture(ctx, workspace, endpoint); err != nil {
@@ -119,26 +78,12 @@ func (n *Netplane) closeAttemptRouteAndCapture(ctx context.Context, workspace st
 		return result
 	}
 	if n.Routes == nil {
-		return errors.Join(result, errors.New("PROXY_ENDPOINT_ROUTE_CLOSE_UNCONFIRMED"))
+		return errors.Join(result, errors.New("PROXY_ROUTE_MANAGER_UNAVAILABLE"))
 	}
 	routeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	_, err := n.Routes.Close(routeCtx, workspace, endpoint.RouteID)
 	cancel()
 	return errors.Join(result, err)
-}
-
-func (n *Netplane) markEndpointClosed(ctx context.Context, workspace string, identity contracts.NetworkAttemptEndpoint) error {
-	var stored contracts.NetworkAttemptEndpoint
-	revision, err := n.DB.GetInWorkspace(ctx, "network_endpoint", identity.EndpointID, workspace, &stored)
-	if err != nil {
-		return err
-	}
-	if stored.State == "closed" {
-		return nil
-	}
-	stored.State, stored.ClosedAt = "closed", store.Now()
-	docs := []store.Doc{{Kind: "network_endpoint", ID: stored.EndpointID, Workspace: workspace, Value: stored, Expected: &revision}}
-	return n.DB.Batch(ctx, docs, "network.endpoint_closed", stored.EndpointID, map[string]any{"closed": true})
 }
 
 // CloseRun retires all bindings and endpoints owned by one run while leaving
@@ -150,21 +95,9 @@ func (n *Netplane) CloseRun(ctx context.Context, workspace, sessionID, device, o
 		n.mu.Unlock()
 		return contracts.Binding{}, errors.New("NETWORK_SESSION_OWNER_CHANGED")
 	}
-	n.mu.Unlock()
 	if listener == nil {
-		var session Session
-		if _, err := n.DB.GetInWorkspace(ctx, "network_session", sessionID, workspace, &session); err != nil {
-			return contracts.Binding{}, err
-		}
-		if session.Owner.Kind != "run" {
-			return contracts.Binding{}, errors.New("NETWORK_SESSION_OWNER_CHANGED")
-		}
-		return contracts.Binding{}, n.closeSession(ctx, workspace, sessionID, true)
-	}
-	n.mu.Lock()
-	if n.listeners[sessionID] != listener {
 		n.mu.Unlock()
-		return contracts.Binding{}, errors.New("NETWORK_SESSION_OWNER_CHANGED")
+		return contracts.Binding{}, nil
 	}
 	endpoints := []contracts.NetworkAttemptEndpoint{}
 	for _, endpoint := range listener.endpoints {

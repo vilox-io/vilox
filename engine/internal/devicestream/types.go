@@ -61,13 +61,12 @@ type Record struct {
 	Metadata             map[string]string `json:"metadata"`
 	PayloadHash          string            `json:"payloadHash"`
 	ErrorCode            string            `json:"errorCode,omitempty"`
-	HostOwner            *HostOwner        `json:"hostOwner,omitempty"`
 	CreatedAt            string            `json:"createdAt"`
 	UpdatedAt            string            `json:"updatedAt"`
 }
 
 // Socket descriptors stay in the Engine process; they are never inherited by
-// the extension bridge. Recovery may retire them only from this exact identity.
+// the extension bridge.
 type HostOwner struct {
 	HostBoot     string `json:"hostBoot"`
 	PID          int    `json:"pid"`

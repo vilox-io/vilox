@@ -59,7 +59,7 @@ func (s *Service) read(ctx context.Context, ws, principal, id string) (session, 
 }
 func (s *Service) Start(ctx context.Context, ws, principal, holdID, title string) (contracts.RecordingSession, error) {
 	var h contracts.Hold
-	hr, err := s.Store.GetInWorkspace(ctx, "hold", holdID, ws, &h)
+	_, err := s.Store.GetInWorkspace(ctx, "hold", holdID, ws, &h)
 	if err != nil {
 		return contracts.RecordingSession{}, err
 	}
@@ -67,7 +67,7 @@ func (s *Service) Start(ctx context.Context, ws, principal, holdID, title string
 		return contracts.RecordingSession{}, errors.New("FORBIDDEN")
 	}
 	var d contracts.Device
-	dr, err := s.Store.Get(ctx, "device", h.DeviceID, &d)
+	_, err = s.Store.Get(ctx, "device", h.DeviceID, &d)
 	if err != nil {
 		return contracts.RecordingSession{}, err
 	}
@@ -80,7 +80,7 @@ func (s *Service) Start(ctx context.Context, ws, principal, holdID, title string
 	id := store.ID("recording")
 	record := session{RecordingSession: contracts.RecordingSession{RecordingID: id, WorkspaceID: ws, DeviceID: h.DeviceID, HoldID: h.HoldID, Epoch: h.Epoch, SessionID: d.SessionID, State: "recording", Steps: []contracts.RecordedStep{}}, Principal: principal, Owner: h.OwnerID, Title: title}
 	record.Source = Source(title, record.Steps)
-	docs := []store.Doc{{Kind: "recording_session", ID: id, Workspace: ws, Value: record, CreateOnly: true}, {Kind: "recording_hold", ID: h.HoldID, Workspace: ws, Value: map[string]string{"recordingId": id}, CreateOnly: true}, {Kind: "hold", ID: h.HoldID, Workspace: ws, Expected: &hr, ReadOnly: true}, {Kind: "device", ID: d.DeviceID, Expected: &dr, ReadOnly: true}}
+	docs := []store.Doc{{Kind: "recording_session", ID: id, Workspace: ws, Value: record, CreateOnly: true}, {Kind: "recording_hold", ID: h.HoldID, Workspace: ws, Value: map[string]string{"recordingId": id}, CreateOnly: true}}
 	err = s.Store.Batch(ctx, docs, "recording.started", id, nil)
 	return record.RecordingSession, err
 }
@@ -92,9 +92,6 @@ func (s *Service) original(ctx context.Context, record session, id string) (*con
 	}
 	if err != nil {
 		return nil, err
-	}
-	if input.InputID != id || input.HoldID != record.HoldID || input.OwnerID != record.Owner || input.DeviceID != record.DeviceID || input.Epoch != record.Epoch || input.SessionID != record.SessionID {
-		return nil, errors.New("RECORDING_INPUT_IDENTITY_MISMATCH")
 	}
 	return &input, nil
 }
@@ -152,9 +149,6 @@ func (s *Service) derive(ctx context.Context, record session) (session, *contrac
 		record.ErrorCode = "RECORDING_OPERATION_FAILED"
 		record.Failure = record.ErrorCode
 		record.PendingOperationID = ""
-	} else {
-		record.State = "incomplete"
-		record.ErrorCode = "RECORDING_OPERATION_UNCONFIRMED"
 	}
 	return record, input, op.Assertion, op.SDK, nil
 }
@@ -164,35 +158,7 @@ func (s *Service) Status(ctx context.Context, ws, principal, id string) (contrac
 		return record.RecordingSession, err
 	}
 	record, _, _, _, err = s.derive(ctx, record)
-	if err == nil {
-		record, err = s.currentSession(ctx, record)
-	}
 	return record.RecordingSession, err
-}
-
-// A recording is bound to one real manual owner and native generation. Status
-// reads those exact rows, including after MCP EOF/revoke, without recreating a
-// hold or turning a pending original operation into a new dispatch.
-func (s *Service) currentSession(ctx context.Context, record session) (session, error) {
-	if record.State == "stopped" || record.Publishing {
-		return record, nil
-	}
-	var h contracts.Hold
-	_, he := s.Store.GetInWorkspace(ctx, "hold", record.HoldID, record.WorkspaceID, &h)
-	var d contracts.Device
-	_, de := s.Store.Get(ctx, "device", record.DeviceID, &d)
-	if he != nil && !errors.Is(he, store.ErrNotFound) || de != nil && !errors.Is(de, store.ErrNotFound) {
-		return record, errors.Join(he, de)
-	}
-	if he != nil || de != nil || h.PrincipalID != record.Principal || h.OwnerID != record.Owner || h.OwnerKind != "manual" || h.State != "active" ||
-		h.Epoch != record.Epoch || h.DeviceID != record.DeviceID || d.HoldID != record.HoldID || d.Epoch != record.Epoch || d.SessionID != record.SessionID {
-		record.State = "incomplete"
-		if record.Failure == "" {
-			record.Failure = "RECORDING_HOLD_CHANGED"
-		}
-		record.ErrorCode = record.Failure
-	}
-	return record, nil
 }
 func (s *Service) Input(ctx context.Context, ws, principal string, request Request) (contracts.RecordingInputResult, error) {
 	record, revision, err := s.read(ctx, ws, principal, request.RecordingID)
@@ -215,9 +181,6 @@ func (s *Service) Input(ctx context.Context, ws, principal string, request Reque
 			input, assertion, sdk = nil, old.Assertion, old.SDK
 		}
 		if e == nil {
-			view, e = s.currentSession(ctx, view)
-		}
-		if input == nil && e == nil {
 			input, e = s.original(ctx, record, request.OperationID)
 		}
 		if sdk == nil {
@@ -231,19 +194,8 @@ func (s *Service) Input(ctx context.Context, ws, principal string, request Reque
 	if !errors.Is(err, store.ErrNotFound) {
 		return contracts.RecordingInputResult{}, err
 	}
-	record, err = s.currentSession(ctx, record)
-	if err != nil {
-		return contracts.RecordingInputResult{}, err
-	}
 	if record.State != "recording" || record.StopRequested || record.PendingOperationID != "" {
 		return contracts.RecordingInputResult{}, errors.New("RECORDING_NOT_ADMITTING")
-	}
-	var hold contracts.Hold
-	if _, err = s.Store.GetInWorkspace(ctx, "hold", record.HoldID, ws, &hold); err != nil {
-		return contracts.RecordingInputResult{}, err
-	}
-	if hold.PrincipalID != principal || hold.OwnerKind != "manual" || hold.Epoch != record.Epoch || hold.State != "active" {
-		return contracts.RecordingInputResult{}, errors.New("RECORDING_HOLD_CHANGED")
 	}
 	var observation contracts.Observation
 	if request.ObservationID == "" && request.Operation != "launch" && request.Operation != "terminate" && request.Operation != "app.sdk.call" {
@@ -372,10 +324,6 @@ func (s *Service) Stop(ctx context.Context, ws, principal, id string) (contracts
 	if record.Publishing {
 		return record.RecordingSession, nil
 	}
-	record, err = s.currentSession(ctx, record)
-	if err != nil {
-		return record.RecordingSession, err
-	}
 	record.StopRequested = true
 	record.State = "stopping"
 	if err = s.Store.Batch(ctx, []store.Doc{{Kind: "recording_session", ID: id, Workspace: ws, Expected: &revision, Value: record}}, "recording.stopping", id, nil); err != nil {
@@ -392,9 +340,6 @@ func (s *Service) Stop(ctx context.Context, ws, principal, id string) (contracts
 	}
 	record.Publishing = true
 	record.State = "incomplete"
-	// Before crossing into the ordinary draft writer, keep an explicit durable
-	// unresolved publication marker. A crash cannot create a second draft.
-	record.ErrorCode = "RECORDING_DRAFT_UNCONFIRMED"
 	if err = s.Store.Batch(ctx, []store.Doc{{Kind: "recording_session", ID: id, Workspace: ws, Expected: &revision, Value: record}}, "recording.publishing", id, nil); err != nil {
 		return record.RecordingSession, err
 	}

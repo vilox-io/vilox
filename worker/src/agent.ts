@@ -1,4 +1,4 @@
-import { op, OpError, runtime, type TestContext } from "./index.js";
+import { op, OpError, type TestContext } from "./index.js";
 import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import type { AuthorOperationRunner } from "./author-operation.js";
@@ -24,7 +24,6 @@ function settledInput(value: unknown, inputId: string, operation?: string): Nati
   const input = value as NativeInput | undefined;
   if (!input || input.inputId !== inputId || operation && input.operation !== operation ||
       !["settled_ok", "settled_error", "not_sent", "rejected_before_effect"].includes(input.settlement)) {
-    runtime().fenced = true;
     throw new OpError("NATIVE_EXECUTION_INTERRUPTED", { inputId });
   }
   if (input.settlement !== "settled_ok") throw new OpError("NATIVE_INPUT_FAILED", input);
@@ -109,10 +108,10 @@ export class Agent {
       const result = await op<GoalResult>("agent.act", { ...options, goal, operationId });
       if (!result || result.operationId !== operationId || !["completed", "explored"].includes(result.status) ||
           result.stage !== "finished" || result.code !== "" || !Array.isArray(result.inputs) || !Array.isArray(result.steps) || !Array.isArray(result.evidenceRefs))
-        { runtime().fenced = true; throw new OpError("GOAL_RESULT_INVALID", result); }
+        { throw new OpError("GOAL_RESULT_INVALID", result); }
       const refs = result.steps.flatMap(step => step.inputRefs);
       if (new Set(refs).size !== refs.length || result.inputs.length !== refs.length ||
-          result.inputs.some(input => !refs.includes(input.inputId))) { runtime().fenced = true; throw new OpError("GOAL_RESULT_INVALID", result); }
+          result.inputs.some(input => !refs.includes(input.inputId))) { throw new OpError("GOAL_RESULT_INVALID", result); }
       for (const input of result.inputs) settledInput(input, input.inputId);
       return result;
     });

@@ -33,7 +33,7 @@ func (o *Orchestrator) Explore(ctx context.Context, workspace, hash string) (con
 	if err := o.validateExplorationDefinition(workspace, hash, definition); err != nil {
 		return contracts.Run{}, err
 	}
-	guard, networkSessions, err := o.validateExplorationAdmission(ctx, workspace, hash, definition)
+	networkSessions, err := o.validateExplorationAdmission(ctx, workspace, hash, definition)
 	if err != nil {
 		return contracts.Run{}, err
 	}
@@ -49,7 +49,7 @@ func (o *Orchestrator) Explore(ctx context.Context, workspace, hash string) (con
 	for _, target := range targets {
 		r.Assignments = append(r.Assignments, contracts.RunCellAssignment{CellID: runCellID("exploration", target), DeviceID: target.RequiredDeviceID, State: "pending", AttemptIDs: []string{}})
 	}
-	docs := []store.Doc{guard, {Kind: "run", ID: r.RunID, Workspace: workspace, Value: r, CreateOnly: true}, {Kind: "run_native_scope", ID: r.RunID, Workspace: workspace, Value: emptyNativeScope(r), CreateOnly: true}}
+	docs := []store.Doc{{Kind: "run", ID: r.RunID, Workspace: workspace, Value: r, CreateOnly: true}, {Kind: "run_native_scope", ID: r.RunID, Workspace: workspace, Value: emptyNativeScope(r), CreateOnly: true}}
 	for _, id := range r.DeviceIDs {
 		device, err := o.Authority.Device(ctx, id)
 		if err != nil {
@@ -550,11 +550,6 @@ func (o *Orchestrator) ModelReview(ctx context.Context, workspace, attemptID, ob
 	if assertion.Value != nil || assertion.Web != nil || assertion.NetworkRequest != nil {
 		return nil, errors.New("REVIEW_SOURCE_UNSUPPORTED")
 	}
-	_, guard, e := o.workspaceBoundary(ctx, workspace)
-	if e != nil {
-		return nil, e
-	}
-
 	// Report roots retain all raw dependencies. Only this server-selected,
 	// current-policy-approved subset may cross the model egress boundary.
 	refs := []string{}
@@ -618,9 +613,6 @@ func (o *Orchestrator) ModelReview(ctx context.Context, workspace, attemptID, ob
 	if !adequate {
 		return nil, errors.New("REVIEW_CONTEXT_UNAVAILABLE")
 	}
-	if e = o.checkWorkspaceRevision(ctx, guard); e != nil {
-		return nil, e
-	}
 	if gateway == nil {
 		return nil, errors.New("MODEL_GATEWAY_UNAVAILABLE")
 	}
@@ -650,13 +642,8 @@ func (o *Orchestrator) ModelReview(ctx context.Context, workspace, attemptID, ob
 		(!contains(review.EvidenceRefs, paired.Current.ScreenshotRef) || !contains(review.EvidenceRefs, paired.Reference.ScreenshotRef)) {
 		return nil, errors.New("MODEL_REVIEW_OUTPUT_UNVERIFIED")
 	}
-	_, currentGuard, e := o.workspaceBoundary(ctx, workspace)
-	if e != nil {
-		return nil, e
-	}
-
 	annotation := map[string]any{"obligationId": obligationID, "method": "model_review", "result": result, "changesSealedVerdict": false}
-	if e = o.Store.Batch(ctx, []store.Doc{currentGuard}, "model.readonly_review", attemptID, annotation); e != nil {
+	if e = o.Store.BatchEvents(ctx, nil, "model.readonly_review", attemptID, annotation, []string{workspace}); e != nil {
 		return nil, e
 	}
 	return result, nil

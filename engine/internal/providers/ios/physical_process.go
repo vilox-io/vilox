@@ -40,11 +40,11 @@ func (p *Provider) physicalCoreDevice(ctx context.Context, udid string) (string,
 		} `json:"result"`
 	}
 	if contracts.DecodeJSON(raw, &response) != nil || response.Info.Outcome != "success" || !coreDeviceUUID.MatchString(response.Result.Identifier) {
-		return "", errors.New("IOS_PHYSICAL_COREDEVICE_IDENTITY_UNCONFIRMED")
+		return "", errors.New("invalid iOS CoreDevice identity")
 	}
 	properties := response.Result.Properties
 	if properties.Hardware.UDID != udid || properties.Hardware.Platform != "iOS" || properties.Hardware.Reality != "physical" {
-		return "", errors.New("IOS_PHYSICAL_COREDEVICE_IDENTITY_UNCONFIRMED")
+		return "", errors.New("invalid iOS CoreDevice identity")
 	}
 	if properties.Connection.State == "unavailable" {
 		return "", errors.New("IOS_PHYSICAL_COREDEVICE_UNAVAILABLE")
@@ -58,7 +58,7 @@ func (p *Provider) physicalCoreDevice(ctx context.Context, udid string) (string,
 func physicalFilePath(raw string) (string, error) {
 	value, err := url.Parse(raw)
 	if err != nil || value.Scheme != "file" || value.Host != "" || value.User != nil || value.RawQuery != "" || value.Fragment != "" || !filepath.IsAbs(value.Path) || strings.ContainsAny(value.Path, "\\\x00\r\n") || filepath.Clean(value.Path) != strings.TrimSuffix(value.Path, "/") {
-		return "", errors.New("IOS_PHYSICAL_EXECUTABLE_PATH_UNCONFIRMED")
+		return "", errors.New("invalid iOS executable path")
 	}
 	return filepath.Clean(value.Path), nil
 }
@@ -76,12 +76,12 @@ func (p *Provider) physicalAppBundle(ctx context.Context, udid, coreID, appID st
 		} `json:"result"`
 	}
 	if contracts.DecodeJSON(raw, &response) != nil || response.Info.Outcome != "success" || response.Result.DeviceIdentifier != coreID || response.Result.Apps == nil {
-		return "", errors.New("IOS_PHYSICAL_APP_INVENTORY_UNCONFIRMED")
+		return "", errors.New("invalid iOS physical App inventory")
 	}
 	bundle := ""
 	for _, app := range response.Result.Apps {
 		if app.ID == "" {
-			return "", errors.New("IOS_PHYSICAL_APP_INVENTORY_UNCONFIRMED")
+			return "", errors.New("invalid iOS physical App inventory")
 		}
 		if app.ID != appID {
 			continue
@@ -91,7 +91,7 @@ func (p *Provider) physicalAppBundle(ctx context.Context, udid, coreID, appID st
 		}
 		bundle, err = physicalFilePath(app.URL)
 		if err != nil || !strings.HasSuffix(bundle, ".app") {
-			return "", errors.New("IOS_PHYSICAL_RUNNER_BUNDLE_UNCONFIRMED")
+			return "", errors.New("invalid iOS Runner bundle path")
 		}
 	}
 	return bundle, nil
@@ -127,12 +127,12 @@ func (p *Provider) inspectPhysicalApp(ctx context.Context, d contracts.Device, a
 		} `json:"result"`
 	}
 	if contracts.DecodeJSON(raw, &response) != nil || response.Info.Outcome != "success" || response.Result.DeviceIdentifier != coreID || len(response.Result.Processes) == 0 {
-		return physicalAppInventory{}, errors.New("IOS_PHYSICAL_PROCESS_INVENTORY_UNCONFIRMED")
+		return physicalAppInventory{}, errors.New("invalid iOS process inventory")
 	}
 	seen := map[int64]bool{}
 	for index, process := range response.Result.Processes {
 		if process.PID <= 0 || process.PID > 1<<31-1 || seen[process.PID] {
-			return physicalAppInventory{}, errors.New("IOS_PHYSICAL_PROCESS_INVENTORY_UNCONFIRMED")
+			return physicalAppInventory{}, errors.New("invalid iOS process inventory")
 		}
 		seen[process.PID] = true
 		path, err := physicalFilePath(process.Executable)
@@ -140,15 +140,6 @@ func (p *Provider) inspectPhysicalApp(ctx context.Context, d contracts.Device, a
 			return physicalAppInventory{}, err
 		}
 		response.Result.Processes[index].Executable = path
-	}
-	// A reinstall or device remapping during inventory invalidates the read.
-	againBundle, err := p.physicalAppBundle(ctx, udid, coreID, appID)
-	if err != nil {
-		return physicalAppInventory{}, err
-	}
-	againCore, err := p.physicalCoreDevice(ctx, udid)
-	if err != nil || againCore != coreID || againBundle != bundle {
-		return physicalAppInventory{}, errors.New("IOS_PHYSICAL_RUNNER_IDENTITY_CHANGED_DURING_READ")
 	}
 	return physicalAppInventory{coreID: coreID, bundle: bundle, processes: response.Result.Processes}, nil
 }
@@ -165,24 +156,24 @@ func (p *Provider) physicalRunnerProcess(ctx context.Context, r contracts.Prepar
 		return inventory, nil, err
 	}
 	if inventory.bundle != "" && filepath.Base(inventory.bundle) != runnerAppName {
-		return inventory, nil, errors.New("IOS_PHYSICAL_RUNNER_INSTALLATION_UNCONFIRMED")
+		return inventory, nil, errors.New("iOS Runner installation does not match the plan")
 	}
 	var main *physicalProcess
 	for _, process := range inventory.processes {
 		if inventory.bundle == "" {
 			if strings.HasSuffix(process.Executable, "/"+runnerAppName+"/"+name) {
-				return inventory, nil, errors.New("IOS_PHYSICAL_RUNNER_INSTALLATION_UNCONFIRMED")
+				return inventory, nil, errors.New("iOS Runner installation does not match the plan")
 			}
 			continue
 		}
 		if !strings.HasPrefix(process.Executable, inventory.bundle+string(filepath.Separator)) {
 			if strings.HasSuffix(process.Executable, "/"+runnerAppName+"/"+name) {
-				return inventory, nil, errors.New("IOS_PHYSICAL_RUNNER_INSTALLATION_UNCONFIRMED")
+				return inventory, nil, errors.New("iOS Runner installation does not match the plan")
 			}
 			continue
 		}
 		if process.Executable != filepath.Join(inventory.bundle, name) || main != nil {
-			return inventory, nil, errors.New("IOS_PHYSICAL_RUNNER_PROCESS_OWNER_CHANGED")
+			return inventory, nil, errors.New("iOS Runner process does not match the planned bundle")
 		}
 		current := process
 		main = &current
@@ -207,13 +198,6 @@ func (p *Provider) stopPhysicalRunner(ctx context.Context, r contracts.Preparati
 	if err := p.terminatePhysicalProcess(ctx, udid, process.PID, providers.Run); err != nil {
 		return fmt.Errorf("IOS_PHYSICAL_RUNNER_STOP_FAILED: %w", err)
 	}
-	_, again, err := p.physicalRunnerProcess(ctx, r)
-	if err != nil {
-		return err
-	}
-	if again != nil {
-		return errors.New("IOS_PHYSICAL_RUNNER_STOP_FAILED: runner still present")
-	}
 	return nil
 }
 
@@ -233,22 +217,12 @@ func (p *Provider) closePhysicalRunner(ctx context.Context, r contracts.Preparat
 	if main != nil {
 		currentPID = main.PID
 	}
-	bundle := inventory.bundle
 	if currentPID != 0 {
 		// CoreDevice exposes process termination by PID. Use only the main Runner
 		// found in the current same-device, installed-bundle inventory above;
 		// the preparation's old PID is never a dispatch argument.
 		if err := p.terminatePhysicalProcess(ctx, udid, currentPID, providers.Run); err != nil {
 			return "", err
-		}
-		again, err := p.inspectPhysicalApp(ctx, r.BaseDevice, runnerBundleID)
-		if err != nil || again.coreID != inventory.coreID || again.bundle != inventory.bundle {
-			return "", errors.New("IOS_PHYSICAL_RUNNER_CLOSURE_INVENTORY_UNCONFIRMED")
-		}
-		for _, process := range again.processes {
-			if strings.HasPrefix(process.Executable, bundle+string(filepath.Separator)) {
-				return "", errors.New("IOS_PHYSICAL_RUNNER_PROCESS_STILL_PRESENT")
-			}
 		}
 	}
 	return "physical-runner-bundle-process-absent:" + r.PreparationID + ":" + udid + ":" + inventory.coreID, nil
@@ -264,8 +238,11 @@ func (p *Provider) terminatePhysicalProcess(ctx context.Context, udid string, pi
 	var receipt struct {
 		Info struct{ Outcome string } `json:"info"`
 	}
-	if err != nil || contracts.DecodeJSON(raw, &receipt) != nil || receipt.Info.Outcome != "success" {
-		return errors.New("IOS_PROCESS_TERMINATION_UNCONFIRMED")
+	if err != nil {
+		return err
+	}
+	if contracts.DecodeJSON(raw, &receipt) != nil || receipt.Info.Outcome != "success" {
+		return errors.New("devicectl process terminate returned no success receipt")
 	}
 	return nil
 }

@@ -156,7 +156,6 @@ async function loadAuthorModules(
     ),
     currentFile: "",
     signal,
-    fenced: false,
     frozen: false,
     registrationsClosed: configurationOnly,
   };

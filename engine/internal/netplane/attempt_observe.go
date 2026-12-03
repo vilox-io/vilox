@@ -24,7 +24,7 @@ func (n *Netplane) ObserveAttempt(ctx context.Context, workspace, bindingID stri
 		return result, err
 	}
 	defer plan.close()
-	binding, _, err := n.lockAttemptBinding(ctx, workspace, bindingID)
+	binding, err := n.lockAttemptBinding(ctx, workspace, bindingID)
 	if err != nil {
 		return result, err
 	}
@@ -46,9 +46,6 @@ func (n *Netplane) ObserveAttempt(ctx context.Context, workspace, bindingID stri
 		wake := n.DB.Wake()
 		changed := false
 		_, _, err := n.DB.Snapshot(queryCtx, func(read context.Context) (any, error) {
-			if _, err := n.attemptScopeGuards(read, workspace, binding); err != nil {
-				return nil, err
-			}
 			seq, err := n.DB.Seq(read)
 			if err != nil {
 				return nil, err
@@ -77,9 +74,6 @@ func (n *Netplane) ObserveAttempt(ctx context.Context, workspace, bindingID stri
 				var flow contracts.Flow
 				if err := contracts.DecodeJSON(change.Body, &flow); err != nil {
 					return nil, err
-				}
-				if flow.BindingID != bindingID {
-					return nil, errors.New("NETWORK_FACT_BINDING_MISMATCH")
 				}
 				value, err := n.evaluateRequest(read, workspace, flow, plan, &contracts.NetworkCaptureDecode{Format: "base64"}, true)
 				if err != nil {

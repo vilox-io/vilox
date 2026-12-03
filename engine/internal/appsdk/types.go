@@ -4,7 +4,6 @@ package appsdk
 
 import (
 	"dev.vilox/engine/internal/contracts"
-	"dev.vilox/engine/internal/devicestream"
 	"dev.vilox/engine/internal/extensions"
 )
 
@@ -24,20 +23,18 @@ type CallRequest struct {
 	ExpectedSDKDeviceID string         `json:"expectedSDKDeviceId,omitempty"`
 }
 type Session struct {
-	SessionID       string                  `json:"sessionId"`
-	SDKSessionID    string                  `json:"sdkSessionId,omitempty"`
-	WorkspaceID     string                  `json:"workspaceId"`
-	HoldID          string                  `json:"holdId"`
-	AttemptID       string                  `json:"attemptId,omitempty"`
-	DeviceID        string                  `json:"deviceId"`
-	NativeSessionID string                  `json:"nativeSessionId"`
-	Epoch           string                  `json:"epoch"`
-	OwnerKind       string                  `json:"ownerKind"`
-	OwnerID         string                  `json:"ownerId"`
-	ProcessOwner    *devicestream.HostOwner `json:"processOwner,omitempty"`
-	StreamID        string                  `json:"streamId"`
-	StreamAttempted bool                    `json:"streamAttempted"`
-	ManifestHash    string                  `json:"manifestHash,omitempty"`
+	SessionID       string `json:"sessionId"`
+	SDKSessionID    string `json:"sdkSessionId,omitempty"`
+	WorkspaceID     string `json:"workspaceId"`
+	HoldID          string `json:"holdId"`
+	AttemptID       string `json:"attemptId,omitempty"`
+	DeviceID        string `json:"deviceId"`
+	NativeSessionID string `json:"nativeSessionId"`
+	Epoch           string `json:"epoch"`
+	OwnerKind       string `json:"ownerKind"`
+	OwnerID         string `json:"ownerId"`
+	StreamID        string `json:"streamId"`
+	ManifestHash    string `json:"manifestHash,omitempty"`
 	ConnectRequest
 	SDKDeviceID string                  `json:"sdkDeviceId,omitempty"`
 	Identity    map[string]any          `json:"identity"`

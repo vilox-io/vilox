@@ -85,21 +85,11 @@ func (m *Manager) priorCall(ctx context.Context, workspace, hold, attempt, input
 	if s.WorkspaceID != workspace || s.App != app {
 		return conflict()
 	}
-	if s.DeviceID != input.DeviceID || s.Epoch != input.Epoch || s.NativeSessionID != input.SessionID {
-		return conflict()
-	}
 	if s.PluginID != q.PluginID || s.PluginVersion != q.PluginVersion || s.BridgeID != q.BridgeID || s.ManifestHash != payload["manifestHash"] || s.SDKSessionID == "" || s.SDKSessionID != payload["sdkSessionId"] || s.SDKDeviceID == "" {
 		return conflict()
 	}
 	if q.ExpectedSDKDeviceID != "" && q.ExpectedSDKDeviceID != s.SDKDeviceID {
 		return empty, true, errors.New("APP_SDK_REGISTRATION_IDENTITY_MISMATCH")
-	}
-	holder, err := m.authority.Hold(ctx, hold, workspace)
-	if err != nil {
-		return empty, true, err
-	}
-	if holder.OwnerKind != s.OwnerKind {
-		return conflict()
 	}
 	effect := ""
 	for _, tool := range s.Tools {
@@ -116,12 +106,6 @@ func (m *Manager) priorCall(ctx context.Context, workspace, hold, attempt, input
 		return conflict()
 	}
 	input, value, err := m.authority.SDKCall(ctx, workspace, hold, attempt, inputID, app, request, nil)
-	if err != nil {
-		var unknown *authority.Error
-		if !errors.As(err, &unknown) || unknown.Code != "APP_SDK_UNCONFIRMED" {
-			return empty, true, err
-		}
-	}
 	return inputCallResult(s, effect, input, value), true, err
 }
 
@@ -223,9 +207,6 @@ func (m *Manager) Call(ctx context.Context, workspace, hold, attempt, inputID, a
 		}
 		if !reply.Dispatched {
 			return answer, nil
-		}
-		if reply.Settlement != "completed" {
-			return answer, errors.New("APP_SDK_UNCONFIRMED")
 		}
 		proof := authority.SDKProof{RequestID: command.RequestID, NativeSessionID: command.NativeSessionID, PluginID: s.PluginID, ManifestHash: s.ManifestHash, SDKSessionID: s.SDKSessionID, Tool: q.Tool, PayloadHash: command.PayloadHash, Status: "completed", Effect: "applied"}
 		if reply.Error != nil {

@@ -24,7 +24,7 @@ func (p *Provider) hardwareIdentity(ctx context.Context, d contracts.Device) (st
 func hardwareIdentityFromOutput(out []byte) (string, error) {
 	matches := hardwareUDID.FindAllStringSubmatch(string(out), -1)
 	if len(matches) != 1 {
-		return "", errors.New("HARMONY_UDID_UNCONFIRMED")
+		return "", errors.New("HARMONY_UDID_INVALID")
 	}
 	return strings.ToUpper(matches[0][1]), nil
 }
@@ -109,7 +109,7 @@ func (p *Provider) Discover(ctx context.Context, selected ...contracts.Device) (
 	result := make([]contracts.Device, 0, len(identified))
 	for index, d := range identified {
 		if failed[index] {
-			report.Failures = append(report.Failures, providers.DiscoveryFailure{Kind: d.Kind, DebugTarget: d.DebugTarget, Code: "HARMONY_IDENTITY_UNCONFIRMED"})
+			report.Failures = append(report.Failures, providers.DiscoveryFailure{Kind: d.Kind, DebugTarget: d.DebugTarget, Code: "HARMONY_IDENTITY_INVALID"})
 		} else {
 			result = append(result, d)
 		}
@@ -118,38 +118,16 @@ func (p *Provider) Discover(ctx context.Context, selected ...contracts.Device) (
 	return report, nil
 }
 
-func (p *Provider) verifyPreparationIdentity(ctx context.Context, r contracts.PreparationRecord) error {
-	expected := providers.BindingString(r, "harmonyUDID")
-	if !hardwareUDID.MatchString(expected) || r.BaseDevice.PlatformIdentityRef != "harmony:"+expected {
-		return errors.New("HARMONY_PREPARATION_HARDWARE_BINDING_REQUIRED")
-	}
-	observed, err := p.hardwareIdentity(ctx, r.BaseDevice)
-	if err != nil {
-		return &providers.CodedCause{Code: "HARMONY_DEBUG_CARRIER_IDENTITY_UNCONFIRMED", Cause: err}
-	}
-	if observed != expected {
-		return errors.New("HARMONY_DEBUG_CARRIER_IDENTITY_CHANGED")
-	}
-	return nil
-}
-
 // Read the same public system-startup fact used by preparation's native hello.
 // Shell procfs access is not an authority to invent another boot identity.
 func (p *Provider) Boot(ctx context.Context, d contracts.Device) (string, error) {
-	return p.bootFromNative(ctx, d, false)
+	return p.bootFromNative(ctx, d)
 }
 
-func (p *Provider) verifyDeviceIdentity(ctx context.Context, d contracts.Device) error {
+func validateDeviceIdentity(d contracts.Device) error {
 	expected := strings.TrimPrefix(d.PlatformIdentityRef, "harmony:")
 	if d.Platform != "harmony" || d.PlatformIdentityRef != "harmony:"+expected || !hardwareUDID.MatchString(expected) {
 		return errors.New("HARMONY_CANONICAL_DEVICE_REQUIRED")
-	}
-	observed, err := p.hardwareIdentity(ctx, d)
-	if err != nil {
-		return &providers.CodedCause{Code: "HARMONY_DEBUG_CARRIER_IDENTITY_UNCONFIRMED", Cause: err}
-	}
-	if observed != expected {
-		return errors.New("HARMONY_DEBUG_CARRIER_IDENTITY_CHANGED")
 	}
 	return nil
 }
@@ -158,9 +136,8 @@ func (p *Provider) verifyDeviceIdentity(ctx context.Context, d contracts.Device)
 // pinned carrier; otherwise require exactly one current alias of this hardware.
 // In particular, HDC's Unknown/Unauthorized rows are not connected candidates.
 func (p *Provider) ResolvePreparationCarrier(ctx context.Context, d contracts.Device) (contracts.Device, error) {
-	expected := strings.TrimPrefix(d.PlatformIdentityRef, "harmony:")
-	if d.Platform != "harmony" || d.PlatformIdentityRef != "harmony:"+expected || !hardwareUDID.MatchString(expected) {
-		return d, errors.New("HARMONY_CANONICAL_DEVICE_REQUIRED")
+	if err := validateDeviceIdentity(d); err != nil {
+		return d, err
 	}
 	report, err := p.Discover(ctx, d)
 	if err != nil {
@@ -168,29 +145,19 @@ func (p *Provider) ResolvePreparationCarrier(ctx context.Context, d contracts.De
 	}
 	var candidates []contracts.Device
 	for _, found := range report.Devices {
-		if found.DebugTarget == d.DebugTarget && found.PlatformIdentityRef != d.PlatformIdentityRef {
-			return d, errors.New("HARMONY_DEBUG_CARRIER_IDENTITY_CHANGED")
-		}
 		if found.Platform == d.Platform && found.PlatformIdentityRef == d.PlatformIdentityRef {
 			candidates = append(candidates, found)
 		}
 	}
 	for _, found := range candidates {
 		if found.DebugTarget == d.DebugTarget {
-			return d, p.verifyDeviceIdentity(ctx, d)
-		}
-	}
-	for _, failure := range report.Failures {
-		if failure.DebugTarget == d.DebugTarget && failure.Code != "HARMONY_TARGET_NOT_CONNECTED" && failure.Code != "HARMONY_TARGET_UNAUTHORIZED" {
-			return d, errors.New("HARMONY_DEBUG_CARRIER_IDENTITY_UNCONFIRMED")
+			return d, nil
 		}
 	}
 	if len(candidates) != 1 {
-		return d, errors.New("HARMONY_CURRENT_CARRIER_UNCONFIRMED")
+		return d, errors.New("HARMONY_CURRENT_CARRIER_REQUIRED")
 	}
 	selected := d
 	selected.DebugTarget = candidates[0].DebugTarget
-	// A second canonical read fences the selection. No discovered display,
-	// session or boot value is copied over the original Device identity.
-	return selected, p.verifyDeviceIdentity(ctx, selected)
+	return selected, nil
 }

@@ -16,8 +16,11 @@ func (p *Provider) verifyConfiguration(ctx context.Context, t *lifecycleTranspor
 	}
 	expected := fmt.Sprintf("Row: 0 deviceId=%s, preparationId=%s, allowedApps=%s, listenHost=%s, port=%d, commandScript=%s", config.DeviceID, config.PreparationID, apps, config.ListenHost, config.Port, config.CommandScript)
 	raw, err := t.shell(ctx, []string{"content", "query", "--user", user, "--uri", "content://dev.vilox.mobile.bootstrap/configuration"})
-	if err != nil || strings.TrimSpace(string(raw)) != expected {
-		return errors.New("ANDROID_CONFIGURATION_CHANGED_OR_UNCONFIRMED")
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(string(raw)) != expected {
+		return errors.New("Android bootstrap configuration does not match the prepared configuration")
 	}
 	return nil
 }

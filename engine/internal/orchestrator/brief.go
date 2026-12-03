@@ -22,7 +22,7 @@ func (o *Orchestrator) writeBrief(ctx context.Context, workspace, runID, attempt
 	if envelope["workspaceId"] != workspace {
 		return "", errors.New("FORBIDDEN")
 	}
-	w, guard, err := o.workspaceBoundary(ctx, workspace)
+	w, err := o.workspaceRecord(ctx, workspace)
 	if err != nil {
 		return "", err
 	}
@@ -59,9 +59,6 @@ func (o *Orchestrator) writeBrief(ctx context.Context, workspace, runID, attempt
 	if err != nil {
 		return "", err
 	}
-	if err = o.checkWorkspaceRevision(ctx, guard); err != nil {
-		return "", err
-	}
 	root, err := filepath.EvalSymlinks(w.Root)
 	if err != nil {
 		return "", err
@@ -87,9 +84,6 @@ func (o *Orchestrator) writeBrief(ctx context.Context, workspace, runID, attempt
 		if !info.IsDir() {
 			return "", errors.New("BRIEF_PATH_NOT_DIRECTORY")
 		}
-	}
-	if err = o.checkWorkspaceRevision(ctx, guard); err != nil {
-		return "", err
 	}
 	sealedPath := filepath.Join(dir, sealedName)
 	if err = os.WriteFile(sealedPath, payload, 0600); err != nil {

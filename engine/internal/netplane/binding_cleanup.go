@@ -32,6 +32,6 @@ func bindingCleanupResult(bindings []*runtimeBinding) error {
 
 func (c *boundConn) closeOwnedResource() {
 	if err := c.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
-		c.recordSourceFailure(errors.Join(errors.New("NETWORK_SOURCE_CLOSE_UNCONFIRMED"), err))
+		c.recordSourceFailure(err)
 	}
 }

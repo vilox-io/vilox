@@ -59,14 +59,14 @@ func ADBReverseInventory(raw []byte) ([]Mapping, error) {
 func HDCInventory(raw []byte, selectedTarget string) ([]Mapping, error) {
 	result := []Mapping{}
 	if selectedTarget == "" {
-		return nil, errors.New("HDC_PROXY_ROUTE_TARGET_UNCONFIRMED")
+		return nil, errors.New("HDC_PROXY_ROUTE_INVENTORY_INVALID")
 	}
 	text := strings.TrimSpace(string(raw))
 	if text == "[Empty]" {
 		return result, nil
 	}
 	if text == "" {
-		return nil, errors.New("HDC_PROXY_ROUTE_INVENTORY_UNCONFIRMED")
+		return nil, errors.New("HDC_PROXY_ROUTE_INVENTORY_INVALID")
 	}
 	// providers.Run already strips the hdc client's own stdout warning lines.
 	lines := strings.Split(text, "\n")
@@ -108,8 +108,8 @@ func ReverseMatch(mappings []Mapping, target, device, host string) (bool, error)
 		if mapping.Direction != "reverse" || mapping.First != device || target != "" && mapping.Target != target {
 			continue
 		}
-		if mapping.Second != host || found {
-			return false, errors.New("PROXY_REVERSE_OWNER_CHANGED")
+		if mapping.Second != host {
+			continue
 		}
 		found = true
 	}

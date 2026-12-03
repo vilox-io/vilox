@@ -18,14 +18,13 @@ import (
 // hold. There is no second operation or recovery owner. A persisted permit is
 // necessary but insufficient: only the original live call may dispatch it.
 type nativeLifecycleSource struct {
-	Spec              providers.LifecycleSourceSpec        `json:"spec"`
-	Binding           providers.LifecycleSourceBinding     `json:"binding"`
-	OwnerScope        string                               `json:"ownerScope"`
-	WorkspaceRevision int64                                `json:"workspaceRevision"`
-	Phase             string                               `json:"phase"`
-	Artifact          nativeLifecycleArtifact              `json:"artifact"`
-	Inspection        *providers.LifecycleSourceInspection `json:"inspection,omitempty"`
-	Error             string                               `json:"error,omitempty"`
+	Spec       providers.LifecycleSourceSpec        `json:"spec"`
+	Binding    providers.LifecycleSourceBinding     `json:"binding"`
+	OwnerScope string                               `json:"ownerScope"`
+	Phase      string                               `json:"phase"`
+	Artifact   nativeLifecycleArtifact              `json:"artifact"`
+	Inspection *providers.LifecycleSourceInspection `json:"inspection,omitempty"`
+	Error      string                               `json:"error,omitempty"`
 }
 
 type nativeLifecycleArtifact struct {
@@ -154,8 +153,8 @@ type lifecycleAdmission struct {
 	call      *liveCall
 }
 
-func (a *Authority) inputLifecycleSource(ctx context.Context, workspace string, h contracts.Hold, d contracts.Device, i contracts.NativeInput, command contracts.NativeCommand, p providers.LifecycleSource, scope *inputScope, budget time.Duration, settledState *store.InputState) (contracts.NativeInput, error) {
-	reservation, err := a.admitLifecycleSource(ctx, workspace, h, d, i, command, scope, budget)
+func (a *Authority) inputLifecycleSource(ctx context.Context, workspace string, h contracts.Hold, d contracts.Device, i contracts.NativeInput, command contracts.NativeCommand, p providers.LifecycleSource, budget time.Duration, settledState *store.InputState) (contracts.NativeInput, error) {
+	reservation, err := a.admitLifecycleSource(ctx, workspace, h, d, i, command, budget)
 	if reservation == nil {
 		return i, err
 	}
@@ -197,10 +196,6 @@ func (a *Authority) inputLifecycleSource(ctx context.Context, workspace string, 
 	if err = a.checkpointLifecycle(s, "input.lifecycle_artifact"); err != nil {
 		return a.lifecycleUncertain(s, i)
 	}
-	if err = a.guardLifecyclePreparation(nativeCtx, i, s, d); err != nil {
-		return a.failLifecycleSource(nativeCtx, i, s, p, err, false)
-	}
-
 	binding, prepareErr := p.PrepareLifecycle(nativeCtx, copyLifecycleSpec(s.Spec))
 	if err = validateLifecycleBinding(s, binding); err != nil {
 		// Never replace the original specification with untrusted adapter output.
@@ -223,7 +218,7 @@ func (a *Authority) inputLifecycleSource(ctx context.Context, workspace string, 
 		}
 		return a.failLifecycleSource(nativeCtx, i, s, p, prepareErr, true)
 	}
-	if err = a.permitLifecycle(nativeCtx, i, s, d); err != nil {
+	if err = a.permitLifecycle(nativeCtx, i, s); err != nil {
 		return a.failLifecycleSource(nativeCtx, i, s, p, err, true)
 	}
 	// A lost permit acknowledgement is inspected on this exact source; it never
@@ -260,7 +255,7 @@ func (a *Authority) inputLifecycleSource(ctx context.Context, workspace string, 
 	return result, nil
 }
 
-func (a *Authority) admitLifecycleSource(ctx context.Context, workspace string, h contracts.Hold, d contracts.Device, i contracts.NativeInput, command contracts.NativeCommand, scope *inputScope, budget time.Duration) (reservation *lifecycleAdmission, err error) {
+func (a *Authority) admitLifecycleSource(ctx context.Context, workspace string, h contracts.Hold, d contracts.Device, i contracts.NativeInput, command contracts.NativeCommand, budget time.Duration) (reservation *lifecycleAdmission, err error) {
 	lane := a.lane(d.DeviceID)
 	lane.Lock()
 	defer lane.Unlock()
@@ -276,14 +271,14 @@ func (a *Authority) admitLifecycleSource(ctx context.Context, workspace string, 
 	if outer, ok := ctx.Deadline(); ok && outer.Before(operationDeadline) {
 		operationDeadline = outer
 	}
-	s := nativeLifecycleSource{Spec: providers.LifecycleSourceSpec{SourceID: sourceID, RequestHash: i.PayloadHash, WorkspaceID: workspace, HoldID: h.HoldID, OwnerID: h.OwnerID, AttemptID: i.AttemptID, Deadline: operationDeadline.UTC().Format(time.RFC3339Nano), Device: d, Command: command}, OwnerScope: h.OwnerKind, WorkspaceRevision: scope.revision, Phase: "reserved", Artifact: nativeLifecycleArtifact{Path: destination, Original: original, State: "reserved"}}
+	s := nativeLifecycleSource{Spec: providers.LifecycleSourceSpec{SourceID: sourceID, RequestHash: i.PayloadHash, WorkspaceID: workspace, HoldID: h.HoldID, OwnerID: h.OwnerID, AttemptID: i.AttemptID, Deadline: operationDeadline.UTC().Format(time.RFC3339Nano), Device: d, Command: command}, OwnerScope: h.OwnerKind, Phase: "reserved", Artifact: nativeLifecycleArtifact{Path: destination, Original: original, State: "reserved"}}
 	s.Spec = copyLifecycleSpec(s.Spec)
 	s.Binding.Spec = copyLifecycleSpec(s.Spec)
 	if err = a.nativeLifecycleArtifactOrigin(ctx, &s); err != nil {
 		return reservation, err
 	}
 	docs := []store.Doc{{Kind: "input", ID: i.InputID, Workspace: workspace, Value: i, CreateOnly: true}, {Kind: "native_lifecycle_source", ID: i.InputID, Workspace: workspace, Value: s, CreateOnly: true}}
-	if err = a.commitInputAdmission(ctx, scope, d.DeviceID, docs, "input.lifecycle_reserved", i.InputID); err != nil {
+	if err = a.commitInputAdmission(ctx, docs, "input.lifecycle_reserved", i.InputID); err != nil {
 		return reservation, err
 	}
 	deadline, _ := time.Parse(time.RFC3339Nano, s.Spec.Deadline)
@@ -305,7 +300,7 @@ func (a *Authority) admitLifecycleSource(ctx context.Context, workspace string, 
 	// Cancellation still closes admission before local materialization or the
 	// external lifecycle producer starts. Once admitted, nativeCtx owns settlement.
 	admissionCtx, admissionDone := context.WithDeadline(ctx, deadline)
-	err = a.commitInputAdmission(admissionCtx, scope, d.DeviceID, []store.Doc{{Kind: "input", ID: i.InputID, Workspace: workspace, Value: dispatch}, {Kind: "device", ID: d.DeviceID, Value: next}, {Kind: "native_lifecycle_source", ID: i.InputID, Workspace: workspace, Value: s}}, "input.lifecycle_preparing", i.InputID)
+	err = a.commitInputAdmission(admissionCtx, []store.Doc{{Kind: "input", ID: i.InputID, Workspace: workspace, Value: dispatch}, {Kind: "device", ID: d.DeviceID, Value: next}, {Kind: "native_lifecycle_source", ID: i.InputID, Workspace: workspace, Value: s}}, "input.lifecycle_preparing", i.InputID)
 	cancelled := admissionCtx.Err()
 	admissionDone()
 	if err != nil {
@@ -362,7 +357,7 @@ func (a *Authority) checkpointLifecycle(s nativeLifecycleSource, event string) e
 	return a.Store.Batch(context.Background(), []store.Doc{{Kind: "native_lifecycle_source", ID: s.Spec.Command.RequestID, Workspace: s.Spec.WorkspaceID, Value: s, Expected: &rev}}, event, s.Spec.Command.RequestID, nil)
 }
 
-func (a *Authority) permitLifecycle(ctx context.Context, i contracts.NativeInput, s nativeLifecycleSource, expected contracts.Device) error {
+func (a *Authority) permitLifecycle(ctx context.Context, i contracts.NativeInput, s nativeLifecycleSource) error {
 	lane := a.lane(i.DeviceID)
 	lane.Lock()
 	defer lane.Unlock()
@@ -379,33 +374,8 @@ func (a *Authority) permitLifecycle(ctx context.Context, i contracts.NativeInput
 	if original.Phase != "prepared" || !reflect.DeepEqual(original.Binding, s.Binding) || !s.Binding.Ready {
 		return errors.New("NATIVE_LIFECYCLE_SOURCE_NOT_PREPARED")
 	}
-	h, err := a.Hold(ctx, s.Spec.HoldID, s.Spec.WorkspaceID)
-	if err != nil {
-		return err
-	}
-	var d contracts.Device
-	dr, err := a.Store.Get(ctx, "device", i.DeviceID, &d)
-	if err != nil {
-		return err
-	}
-	if h.State != "active" || !sameControlIdentity(expected, d) || d.ActiveInputID != i.InputID || d.HoldID != h.HoldID {
-		return errors.New("NATIVE_LIFECYCLE_OWNER_CHANGED")
-	}
-	scope, err := a.inputPolicy(ctx, s.Spec.WorkspaceID, i.AttemptID, h)
-	if err != nil {
-		return err
-	}
-	if scope.revision != s.WorkspaceRevision {
-		return errors.New("INPUT_POLICY_CHANGED")
-	}
-	var hr int64
-	hr, err = a.Store.GetInWorkspace(ctx, "hold", h.HoldID, s.Spec.WorkspaceID, &h)
-	if err != nil {
-		return err
-	}
-	scope.guards = append(scope.guards, store.Doc{Kind: "hold", ID: h.HoldID, Workspace: s.Spec.WorkspaceID, Expected: &hr, ReadOnly: true}, store.Doc{Kind: "device", ID: d.DeviceID, Expected: &dr, ReadOnly: true})
 	s.Phase = "permitted"
-	return a.commitInputAdmission(ctx, &scope, i.DeviceID, []store.Doc{{Kind: "native_lifecycle_source", ID: i.InputID, Workspace: s.Spec.WorkspaceID, Value: s}}, "input.lifecycle_permitted", i.InputID)
+	return a.commitInputAdmission(ctx, []store.Doc{{Kind: "native_lifecycle_source", ID: i.InputID, Workspace: s.Spec.WorkspaceID, Value: s}}, "input.lifecycle_permitted", i.InputID)
 }
 
 func (a *Authority) completeReservedLifecycle(i contracts.NativeInput, s nativeLifecycleSource, cause error) (contracts.NativeInput, error) {
@@ -615,44 +585,6 @@ func awaitLifecycleInspection(ctx context.Context, p providers.LifecycleSource, 
 	}
 }
 
-// Preparation can create remote material, so recheck its original admitted
-// owner immediately after local freezing too. The later permit performs a
-// second guarded admission after the returned binding has been committed.
-func (a *Authority) guardLifecyclePreparation(ctx context.Context, i contracts.NativeInput, s nativeLifecycleSource, expected contracts.Device) error {
-	lane := a.lane(i.DeviceID)
-	lane.Lock()
-	defer lane.Unlock()
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	h, err := a.Hold(ctx, s.Spec.HoldID, s.Spec.WorkspaceID)
-	if err != nil {
-		return err
-	}
-	var d contracts.Device
-	dr, err := a.Store.Get(ctx, "device", i.DeviceID, &d)
-	if err != nil {
-		return err
-	}
-	if h.State != "active" || !sameControlIdentity(expected, d) || d.ActiveInputID != i.InputID {
-		return errors.New("NATIVE_LIFECYCLE_OWNER_CHANGED")
-	}
-	scope, err := a.inputPolicy(ctx, s.Spec.WorkspaceID, i.AttemptID, h)
-	if err != nil {
-		return err
-	}
-	if scope.revision != s.WorkspaceRevision {
-		return errors.New("INPUT_POLICY_CHANGED")
-	}
-	var hr int64
-	hr, err = a.Store.GetInWorkspace(ctx, "hold", h.HoldID, s.Spec.WorkspaceID, &h)
-	if err != nil {
-		return err
-	}
-	scope.guards = append(scope.guards, store.Doc{Kind: "hold", ID: h.HoldID, Workspace: s.Spec.WorkspaceID, Expected: &hr, ReadOnly: true}, store.Doc{Kind: "device", ID: d.DeviceID, Expected: &dr, ReadOnly: true})
-	return a.commitInputAdmission(ctx, &scope, i.DeviceID, nil, "", i.InputID)
-}
-
 // No package material may be removed before the original host owner has
 // committed its bounded lossless source records. Retire may first seal a gate;
 // a newly produced terminal record is persisted before the cleanup-only call.
@@ -698,9 +630,6 @@ func (a *Authority) retireLifecycleSource(ctx context.Context, i contracts.Nativ
 	i, err = a.applyLifecycleInspection(context.WithoutCancel(ctx), i, s, closed, true)
 	if err != nil {
 		return i, err
-	}
-	if !closed.ProducerClosed || !closed.MaterialClosed {
-		return i, errors.New("NATIVE_LIFECYCLE_SOURCE_CLOSURE_UNCONFIRMED")
 	}
 	return i, nil
 }

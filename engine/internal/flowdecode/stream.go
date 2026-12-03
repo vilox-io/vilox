@@ -10,11 +10,9 @@ import (
 
 	"dev.vilox/engine/internal/authz"
 	"dev.vilox/engine/internal/contracts"
-	"dev.vilox/engine/internal/devicestream"
 	"dev.vilox/engine/internal/digest"
 	"dev.vilox/engine/internal/evidence"
 	"dev.vilox/engine/internal/extensions"
-	"dev.vilox/engine/internal/providers"
 	"dev.vilox/engine/internal/store"
 )
 
@@ -134,24 +132,11 @@ func (s *FlowStreamService) Open(ctx context.Context, workspace string, p authz.
 		return fail(err)
 	}
 	e.pins = append(e.pins, pin)
-	e.data.ProcessAttempted = true
 	if err = s.save(life, e.data); err != nil {
 		return fail(err)
 	}
 	decoder, init, err := s.plugins.OpenDecoderStream(life, q.PluginID, q.PluginVersion, q.DecoderID, flow, configuration, func(d *extensions.DecoderStream) error {
 		e.decoder = d
-		boot, err := providers.ReadHostRuntimeBoot()
-		if err != nil {
-			return err
-		}
-		process, exists, err := providers.ReadRuntimeProcess(d.ProcessID())
-		if err != nil {
-			return err
-		}
-		if !exists {
-			return errors.New("NETWORK_STREAM_DECODER_PROCESS_UNCONFIRMED")
-		}
-		e.data.ProcessOwner = &devicestream.HostOwner{HostBoot: boot, PID: process.PID, UID: process.UID, StartSeconds: process.Seconds, StartMicros: process.Microseconds, Executable: process.Executable}
 		manifest, err := os.ReadFile(filepath.Join(d.Plugin.Directory, "vilox-plugin.json"))
 		if err != nil {
 			return err
@@ -183,9 +168,6 @@ func (s *FlowStreamService) Open(ctx context.Context, workspace string, p authz.
 
 func (s *FlowStreamService) save(ctx context.Context, d streamStored) error {
 	return s.db.Put(ctx, "network_decode_stream", d.SessionID, d.WorkspaceID, d)
-}
-func sameStreamFlow(a, b contracts.Flow) bool {
-	return a.FlowID == b.FlowID && a.BindingID == b.BindingID && a.SessionID == b.SessionID && a.DeviceID == b.DeviceID && a.Generation == b.Generation && a.URL == b.URL && a.Method == b.Method
 }
 func (s *FlowStreamService) chunk(ctx context.Context, e *streamEntry, flow contracts.Flow, c contracts.NetworkStreamChunk) error {
 	if c.SessionID != flow.SessionID {
@@ -236,10 +218,6 @@ func (s *FlowStreamService) run(e *streamEntry) {
 		state, err := s.net.StreamState(e.life, e.data.WorkspaceID, e.data.FlowID, e.data.SourceCursor, 100)
 		if err != nil {
 			cause = err
-			return
-		}
-		if !sameStreamFlow(e.data.Flow, state.Flow) {
-			cause = errors.New("NETWORK_STREAM_DECODER_SOURCE_MISMATCH")
 			return
 		}
 		for _, c := range state.Chunks {

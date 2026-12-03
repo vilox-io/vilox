@@ -240,9 +240,6 @@ func (a *Authority) ConfirmControl(ctx context.Context, observed contracts.Devic
 	if err != nil {
 		return current, err
 	}
-	if !sameControlConnection(observed, current) {
-		return current, &Error{Code: "DEVICE_CONTROL_CONNECTION_CHANGED", NotAdmitted: true, Settlement: "not_sent"}
-	}
 	err = RequireControl(current)
 	if current.Control == probe.control {
 		var unavailable *Error

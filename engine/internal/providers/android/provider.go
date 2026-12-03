@@ -44,7 +44,7 @@ func (p *Provider) PlanPreparation(ctx context.Context, r contracts.PreparationR
 	}
 	transport, e := p.pinTransport(ctx, r.BaseDevice, "")
 	if e != nil {
-		return r, &providers.PrepareError{Code: "ANDROID_PREPARATION_TRANSPORT_UNCONFIRMED", BeforeEffect: true, Cause: e}
+		return r, e
 	}
 	if e = p.SetupParameters(ctx, &r, prep, artifact); e != nil {
 		return r, e
@@ -167,11 +167,8 @@ func (p *Provider) executeNativePreparation(ctx context.Context, r contracts.Pre
 		if e != nil {
 			return result, e
 		}
-		if err := p.verifyNativeProcess(ctx, r, transport, process); err != nil {
-			return result, err
-		}
-		if result.Device.BootIdentity != process.BootIdentity || result.Device.SessionID == "" {
-			return result, errors.New("ANDROID_NATIVE_PROCESS_BINDING_CHANGED")
+		if result.Device.SessionID == "" {
+			return result, errors.New("empty native session")
 		}
 		process.SessionID = result.Device.SessionID
 		result.Binding["androidNativeProcess"] = process
@@ -183,7 +180,7 @@ func (p *Provider) executeNativePreparation(ctx context.Context, r contracts.Pre
 
 func (p *Provider) hideAndroidErrorDialogs(ctx context.Context, transport *lifecycleTransport) error {
 	if _, err := transport.shell(ctx, []string{"settings", "put", "global", "hide_error_dialogs", "1"}); err != nil {
-		return &providers.PrepareError{Code: "ANDROID_HIDE_ERROR_DIALOGS_UNCONFIRMED", Cause: err}
+		return err
 	}
 	return nil
 }
@@ -248,10 +245,6 @@ func (p *Provider) executeCarrierPreparation(ctx context.Context, r contracts.Pr
 		}
 		if transport.target != carrier.DebugTarget {
 			return result, errors.New("ANDROID_REQUESTED_WIRELESS_CARRIER_NOT_VERIFIED")
-		}
-		user, err := p.currentUser(ctx, transport)
-		if err != nil || user != providers.BindingString(r, "androidUserId") {
-			return result, errors.New("ANDROID_PREPARATION_USER_CHANGED_OR_UNCONFIRMED")
 		}
 		result.Binding = map[string]any{"androidTransportId": transport.id, "debugTarget": carrier.DebugTarget}
 		return result, nil

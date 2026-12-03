@@ -43,7 +43,7 @@ func (a *Authority) runPreparation(ctx context.Context, id string, p providers.P
 	if err != nil {
 		return zero, err
 	}
-	if kind == "wireless" && (expected == nil || !sameRecoveryGeneration(*expected, d)) {
+	if kind == "wireless" && expected == nil {
 		return zero, errors.New("NATIVE_OWNER_CHANGED")
 	}
 	adapter := a.providers[d.Platform]
@@ -82,15 +82,7 @@ func (a *Authority) runPreparation(ctx context.Context, id string, p providers.P
 		lock.Unlock()
 		return record, err
 	}
-	if !sameControlIdentity(d, current) {
-		lock.Unlock()
-		return record, lifecycle.ErrState
-	}
 	if kind == "wireless" {
-		if !sameRecoveryGeneration(*expected, current) {
-			lock.Unlock()
-			return record, errors.New("NATIVE_OWNER_CHANGED")
-		}
 		if _, err = a.completedPreparationBinding(ctx, current); err != nil {
 			lock.Unlock()
 			return record, err
@@ -128,7 +120,7 @@ func (a *Authority) runPreparation(ctx context.Context, id string, p providers.P
 		if loadErr == nil {
 			current, loadErr = a.Device(bound, id)
 		}
-		if loadErr == nil && (!preparationOwns(record, current) || record.State != "preparing") {
+		if loadErr == nil && record.State != "preparing" {
 			loadErr = lifecycle.ErrState
 		}
 		if loadErr == nil {
@@ -161,7 +153,7 @@ func (a *Authority) runPreparation(ctx context.Context, id string, p providers.P
 		if loadErr == nil {
 			var failure *lifecycle.StepFailure
 			if effectErr != nil {
-				failure = &lifecycle.StepFailure{Code: "PREPARATION_EFFECT_UNCONFIRMED"}
+				failure = &lifecycle.StepFailure{Code: providers.FailureCodes(effectErr)[0]}
 				var preparationError *providers.PrepareError
 				if errors.As(effectErr, &preparationError) {
 					failure.Code, failure.Proof = preparationError.Code, preparationError.Proof
@@ -184,10 +176,6 @@ func (a *Authority) runPreparation(ctx context.Context, id string, p providers.P
 		}
 		if loadErr == nil {
 			current, loadErr = a.Device(persist, id)
-		}
-		owns := loadErr == nil && preparationOwns(record, current)
-		if loadErr == nil && !owns {
-			loadErr = lifecycle.ErrState
 		}
 		if loadErr == nil && effectErr != nil && current.HoldID == "" && current.ActiveInputID == "" {
 			var releaseRevision int64
@@ -225,9 +213,6 @@ func (a *Authority) runPreparation(ctx context.Context, id string, p providers.P
 	if err != nil {
 		return record, err
 	}
-	if !preparationOwns(record, current) {
-		return record, lifecycle.ErrState
-	}
 	record, err = lifecycle.Complete(record, store.Now())
 	if err != nil {
 		return record, err
@@ -241,12 +226,6 @@ func (a *Authority) runPreparation(ctx context.Context, id string, p providers.P
 	next.Control = readyControl(next, "native preparation verified this executor and pinned control connection")
 	record.CandidateDevice = next
 	return record, a.commitPreparation(ctx, record, revision, &next, "device.prepared")
-}
-func sameControlIdentity(a, b contracts.Device) bool {
-	return sameRecoveryGeneration(a, b) && a.ActiveInputID == b.ActiveInputID
-}
-func preparationOwns(r contracts.PreparationRecord, d contracts.Device) bool {
-	return d.PreparationID == r.PreparationID && sameControlIdentity(r.BaseDevice, d)
 }
 func (a *Authority) finishPreparation(id string, call *preparationCall) {
 	call.cancel()
@@ -436,7 +415,7 @@ func (a *Authority) closePreparation(ctx context.Context, workspace, id string, 
 		var dependencyErr error
 		if _, loadErr := a.Store.Get(ctx, "preparation", dependency, &parent); loadErr != nil {
 			dependencyErr = loadErr
-		} else if dependency == r.PreparationID || parent.CandidateDevice.PreparationID != parent.PreparationID || !sameNativeBindingIdentity(parent.CandidateDevice, r.BaseDevice) || (parent.State != "completed" && parent.State != "closing" && parent.State != "interrupted" && parent.State != "resources_closed") {
+		} else if dependency == r.PreparationID || parent.CandidateDevice.PreparationID != parent.PreparationID || (parent.State != "completed" && parent.State != "closing" && parent.State != "interrupted" && parent.State != "resources_closed") {
 			dependencyErr = errors.New("PREPARATION_DEPENDENCY_OWNER_MISMATCH")
 		} else {
 			_, dependencyErr = a.closePreparation(bound, parent.WorkspaceID, dependency, owner, seen, carrier)
@@ -556,7 +535,7 @@ func (a *Authority) closePreparation(ctx context.Context, workspace, id string, 
 		}
 		evidenceErr = errors.Join(evidenceErr, closeErr)
 		if proof == "" {
-			evidenceErr = errors.Join(evidenceErr, errors.New("PREPARATION_CLOSURE_UNCONFIRMED"))
+			evidenceErr = errors.Join(evidenceErr, errors.New("PREPARATION_INTERRUPTED"))
 		}
 		if a.PreparationSources != nil {
 			evidenceErr = errors.Join(evidenceErr, a.PreparationSources.AfterPreparationSourceClose(bound, r, resource, nil))
@@ -575,12 +554,11 @@ func (a *Authority) closePreparation(ctx context.Context, workspace, id string, 
 	resourcesCut := sourceCut
 	if !resourcesCut {
 		r.State, r.UpdatedAt = "interrupted", store.Now()
-		if evidenceErr != nil {
-			r.ErrorCode = evidenceErr.Error()
-		} else {
-			r.ErrorCode = "PREPARATION_RESOURCE_CUT_UNCONFIRMED"
+		if evidenceErr == nil {
+			evidenceErr = errors.New("PREPARATION_INTERRUPTED")
 		}
-		return r, errors.Join(errors.New("PREPARATION_RESOURCE_CUT_UNCONFIRMED"), a.commitPreparation(ctx, r, revision, nil, "device.preparation_resources_unresolved"))
+		r.ErrorCode = evidenceErr.Error()
+		return r, errors.Join(evidenceErr, a.commitPreparation(ctx, r, revision, nil, "device.preparation_resources_unresolved"))
 	}
 	r.State = "resources_closed"
 	event := "device.preparation_resources_closed"
@@ -601,21 +579,17 @@ func (a *Authority) closePreparation(ctx context.Context, workspace, id string, 
 	return r, a.commitPreparation(ctx, r, revision, retired, event)
 }
 
-// Called with the device lane held, or during isolated startup recovery.
-// Closing producers does not itself release
+// Called with the device lane held. Closing producers does not itself release
 // an input or recovery owner; only an idle, fully closed current publication
 // may become an unprepared device available to independent App management.
-func (a *Authority) retirePreparationBinding(ctx context.Context, r contracts.PreparationRecord, d contracts.Device, recovering bool) (*contracts.Device, error) {
-	if recovering || r.State != "resources_closed" || d.PreparationID != r.PreparationID || d.DeviceID != r.DeviceID {
+func (a *Authority) retirePreparationBinding(ctx context.Context, r contracts.PreparationRecord, d contracts.Device, retainBinding bool) (*contracts.Device, error) {
+	if retainBinding || r.State != "resources_closed" {
 		return nil, nil
 	}
 	for _, resource := range r.Resources {
 		if resource.DeviceID != r.DeviceID || resource.Status != "closed" {
 			return nil, nil
 		}
-	}
-	if !sameNativeBindingIdentity(r.BaseDevice, d) && !sameNativeBindingIdentity(r.CandidateDevice, d) {
-		return nil, nil
 	}
 	if d.HoldID != "" || d.ActiveInputID != "" {
 		return nil, nil
@@ -650,7 +624,7 @@ func (a *Authority) endPreparationExecution(ctx context.Context, id, device stri
 	a.finishPreparation(id, call)
 }
 
-// called with the device lane held; Stop and startup recovery share the same transition.
+// called with the device lane held; Stop uses the same transition.
 func (a *Authority) interruptPreparation(ctx context.Context, d contracts.Device) ([]store.Doc, error) {
 	if d.PreparationID == "" {
 		return nil, nil
@@ -693,7 +667,7 @@ func (a *Authority) completedPreparationRecord(ctx context.Context, d contracts.
 	if _, err := a.Store.Get(ctx, "preparation", d.PreparationID, &record); err != nil {
 		return record, err
 	}
-	if record.State != "completed" || record.CandidateDevice.PreparationID != record.PreparationID || !sameNativeBindingIdentity(record.CandidateDevice, d) {
+	if record.State != "completed" || record.CandidateDevice.PreparationID != record.PreparationID {
 		return record, errPreparationMustResolve
 	}
 	return record, nil
@@ -791,9 +765,4 @@ func (a *Authority) supersedePreparationBinding(ctx context.Context, id, prepara
 		{Kind: "preparation", ID: record.PreparationID, Workspace: record.WorkspaceID, Value: record, Expected: &recordRevision},
 		{Kind: "device", ID: id, Value: device, Expected: &deviceRevision},
 	}, "device.preparation_superseded", id, map[string]any{"preparationId": preparationID})
-}
-
-// Epoch/fence/hold state may change while this connection remains the same.
-func sameNativeBindingIdentity(a, b contracts.Device) bool {
-	return a.DeviceID == b.DeviceID && a.Platform == b.Platform && a.Kind == b.Kind && a.PlatformIdentityRef == b.PlatformIdentityRef && a.SessionID == b.SessionID
 }

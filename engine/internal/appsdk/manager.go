@@ -13,11 +13,8 @@ import (
 	"dev.vilox/engine/internal/devicestream"
 	"dev.vilox/engine/internal/digest"
 	"dev.vilox/engine/internal/extensions"
-	"dev.vilox/engine/internal/providers"
 	"dev.vilox/engine/internal/store"
 )
-
-var errAppSDKScopeChanged = errors.New("APP_SDK_SCOPE_CHANGED")
 
 const (
 	appSDKReadinessWindow = 20 * time.Second
@@ -72,8 +69,7 @@ func lock(ctx context.Context, e *entry) error {
 func unlock(e *entry) { <-e.gate }
 
 func retryableAppSDKReadiness(errorCode string) bool {
-	return errorCode == "APP_SDK_ROUTE_CONNECT_FAILED" ||
-		errorCode == "APP_SDK_RESPONSE_UNCONFIRMED"
+	return errorCode == "APP_SDK_ROUTE_CONNECT_FAILED"
 }
 
 func (m *Manager) openAppSDKSession(ctx context.Context, b *extensions.Bridge, address, expectedSDKDeviceID string) (extensions.BridgeResponse, error) {
@@ -146,24 +142,8 @@ func (m *Manager) Connect(ctx context.Context, workspace, hold, attempt string, 
 			unlock(e)
 			return e.session, nil
 		}
-		if !errors.Is(err, errAppSDKScopeChanged) {
-			unlock(e)
-			return e.session, err
-		}
-		closeErr := m.closeEntry(ctx, e)
 		unlock(e)
-		if closeErr != nil {
-			return e.session, closeErr
-		}
-		m.mu.Lock()
-		if m.sessions[k] == e {
-			delete(m.sessions, k)
-		}
-		if m.byID[e.session.SessionID] == e {
-			delete(m.byID, e.session.SessionID)
-		}
-		m.mu.Unlock()
-		return m.Connect(ctx, workspace, hold, attempt, q)
+		return e.session, err
 	}
 	defer unlock(e)
 	if err = m.save(ctx, e); err == nil {
@@ -188,35 +168,16 @@ func (m *Manager) connect(ctx context.Context, e *entry) error {
 		return err
 	}
 	e.bridge = b
-	boot, err := providers.ReadHostRuntimeBoot()
-	if err != nil {
-		return err
-	}
-	process, exists, err := providers.ReadRuntimeProcess(b.ProcessID())
-	if err != nil {
-		return err
-	}
-	if !exists {
-		return errors.New("APP_SDK_BRIDGE_PROCESS_UNCONFIRMED")
-	}
-	s.ProcessOwner = &devicestream.HostOwner{HostBoot: boot, PID: process.PID, UID: process.UID, StartSeconds: process.Seconds, StartMicros: process.Microseconds, Executable: process.Executable}
-	if err = m.save(ctx, e); err != nil {
-		return err
-	}
 	manifest, err := os.ReadFile(filepath.Join(b.Plugin.Directory, "vilox-plugin.json"))
 	if err != nil {
 		return err
 	}
 	s.ManifestHash = digest.Hash(manifest)
-	s.StreamAttempted = true
 	if err = m.save(ctx, e); err != nil {
 		return err
 	}
 	e.stream, err = m.streams.Open(ctx, s.WorkspaceID, devicestream.Request{StreamID: s.StreamID, DeviceID: s.DeviceID, PluginID: s.PluginID, PluginVersion: s.PluginVersion, BridgeID: s.BridgeID, AppID: s.App, HoldID: s.HoldID, AttemptID: s.AttemptID})
 	if err != nil {
-		if e.stream.StreamID == "" {
-			s.StreamAttempted = false
-		}
 		return err
 	}
 	r := e.stream
@@ -271,14 +232,7 @@ func (m *Manager) verify(ctx context.Context, e *entry) error {
 		return errors.New("APP_SDK_SESSION_CLOSED")
 	}
 	s := e.session
-	d, _, err := m.authority.SDKScope(ctx, s.WorkspaceID, s.HoldID, s.AttemptID, s.App)
-	if err != nil {
-		return err
-	}
-	if d.DeviceID != s.DeviceID || d.SessionID != s.NativeSessionID || d.Epoch != s.Epoch {
-		return errAppSDKScopeChanged
-	}
-	_, err = m.streams.Verify(ctx, s.WorkspaceID, s.StreamID)
+	_, err := m.streams.Verify(ctx, s.WorkspaceID, s.StreamID)
 	return err
 }
 func (m *Manager) closeEntry(ctx context.Context, e *entry) error {
@@ -296,7 +250,7 @@ func (m *Manager) closeEntry(ctx context.Context, e *entry) error {
 		}
 	}
 	if err := errors.Join(bridgeErr, streamErr); err != nil {
-		e.session.State = "unresolved"
+		e.session.State = "failed"
 		return errors.Join(err, m.save(ctx, e))
 	}
 	e.session.State, e.session.ClosedAt = "closed", store.Now()
@@ -304,20 +258,14 @@ func (m *Manager) closeEntry(ctx context.Context, e *entry) error {
 }
 
 // The caller has sealed this SDK session and retired its exact producer. Stream
-// admission is durable before Carrier.Open, and admitted stream records are not
-// deleted. No record for this server-generated ID therefore proves no carrier
-// was admitted.
+// admission is durable before Carrier.Open, and an absent stream has nothing
+// to close.
 func (m *Manager) closeRetiredStream(ctx context.Context, workspace, id string) error {
 	_, err := m.streams.Close(ctx, workspace, id)
-	if !errors.Is(err, store.ErrNotFound) {
-		return err
-	}
-	var existing devicestream.Record
-	_, lookupErr := m.db.GetInWorkspace(ctx, "device_stream", id, workspace, &existing)
-	if errors.Is(lookupErr, store.ErrNotFound) {
+	if errors.Is(err, store.ErrNotFound) {
 		return nil
 	}
-	return errors.Join(err, lookupErr)
+	return err
 }
 
 func (m *Manager) CloseSession(ctx context.Context, workspace, id string) error {

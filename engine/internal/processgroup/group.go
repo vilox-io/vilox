@@ -2,13 +2,12 @@
 package processgroup
 
 import (
+	"context"
 	"errors"
 	"os"
 	"syscall"
 	"time"
 )
-
-var ErrExitUnconfirmed = errors.New("PROCESS_GROUP_EXIT_UNCONFIRMED")
 
 const (
 	termGrace  = 250 * time.Millisecond
@@ -19,7 +18,7 @@ const (
 // member, and the supervisor never enumerates the machine's process table.
 func Signal(pid int, signal syscall.Signal) error {
 	if pid <= 0 {
-		return ErrExitUnconfirmed
+		return syscall.EINVAL
 	}
 	err := syscall.Kill(-pid, signal)
 	if errors.Is(err, syscall.ESRCH) {
@@ -45,7 +44,7 @@ func Wait(pid int, until time.Time) error {
 	for {
 		gone, err := Gone(pid)
 		if err != nil && !errors.Is(err, syscall.EPERM) {
-			return errors.Join(ErrExitUnconfirmed, err)
+			return err
 		}
 		if gone {
 			return nil
@@ -56,7 +55,7 @@ func Wait(pid int, until time.Time) error {
 		lastErr = err
 		select {
 		case <-timer.C:
-			return errors.Join(ErrExitUnconfirmed, lastErr)
+			return errors.Join(context.DeadlineExceeded, lastErr)
 		case <-tick.C:
 		}
 	}
@@ -68,7 +67,7 @@ func Wait(pid int, until time.Time) error {
 // A process deliberately detached with setsid is outside this group boundary.
 func Retire(pid int, parent *os.ProcessState) error {
 	if parent == nil || parent.Pid() != pid {
-		return ErrExitUnconfirmed
+		return syscall.EINVAL
 	}
 	deadline := time.Now().Add(retireWait)
 	gone, err := Gone(pid)
@@ -76,7 +75,7 @@ func Retire(pid int, parent *os.ProcessState) error {
 		if errors.Is(err, syscall.EPERM) {
 			return Wait(pid, deadline)
 		}
-		return errors.Join(ErrExitUnconfirmed, err)
+		return err
 	}
 	if gone {
 		return nil
@@ -88,7 +87,7 @@ func Retire(pid int, parent *os.ProcessState) error {
 		if errors.Is(err, syscall.EPERM) {
 			return Wait(pid, deadline)
 		}
-		return errors.Join(ErrExitUnconfirmed, err)
+		return err
 	}
 	if err = Wait(pid, time.Now().Add(termGrace)); err == nil {
 		return nil
@@ -100,7 +99,7 @@ func Retire(pid int, parent *os.ProcessState) error {
 		if errors.Is(err, syscall.EPERM) {
 			return Wait(pid, deadline)
 		}
-		return errors.Join(ErrExitUnconfirmed, err)
+		return err
 	}
 	return Wait(pid, deadline)
 }

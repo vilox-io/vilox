@@ -121,17 +121,12 @@ func (p *Provider) InspectApp(ctx context.Context, d contracts.Device, appID str
 	if err != nil {
 		return contracts.AppInspection{}, err
 	}
-	// Apps' closing hardware check starts the enclosure for this fresh metadata
-	// read. shell quotes each word, including the exact caller-selected App ID.
 	raw, err := p.shell(ctx, d, []string{"bm", "dump", "-n", appID})
 	if err != nil {
 		return contracts.AppInspection{}, err
 	}
 	app, targets, err := appInspectionMetadata(raw, appID)
 	if err != nil {
-		return contracts.AppInspection{}, err
-	}
-	if err := p.verifyDeviceIdentity(ctx, d); err != nil {
 		return contracts.AppInspection{}, err
 	}
 	inspection.App = app

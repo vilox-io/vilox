@@ -79,7 +79,6 @@ func (o *Orchestrator) TryDraftPrepared(ctx context.Context, workspace, caseID s
 type collectedDraftDefinition struct {
 	definition workersup.Definition
 	snapshot   map[string]any
-	guard      store.Doc
 }
 
 // Read and validate the entire exact document before decoding the collection

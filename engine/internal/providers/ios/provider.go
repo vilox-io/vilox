@@ -33,11 +33,11 @@ func (p *Provider) physicalPreparationRoute(ctx context.Context, udid, transport
 	}
 	endpoint, carrier, err := providers.IOSControlRoute(ctx, p.Tool, udid)
 	if err != nil {
-		return "", &providers.PrepareError{Code: "IOS_DEVICE_ROUTE_UNCONFIRMED", BeforeEffect: true, Cause: err}
+		return "", err
 	}
 	if transport != "" {
 		if carrier.Kind != "usb" && carrier.Kind != "wifi" {
-			return "", &providers.PrepareError{Code: "IOS_DEVICE_ROUTE_UNCONFIRMED", BeforeEffect: true}
+			return "", &providers.PrepareError{Code: "IOS_DEVICE_ROUTE_MISMATCH", BeforeEffect: true}
 		}
 		expected := "usb"
 		if transport == "network" {

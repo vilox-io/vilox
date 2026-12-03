@@ -12,10 +12,13 @@ import (
 
 func (p *Provider) currentUser(ctx context.Context, transport *lifecycleTransport) (string, error) {
 	out, err := transport.shell(ctx, []string{"am", "get-current-user"})
+	if err != nil {
+		return "", err
+	}
 	user := strings.TrimSpace(string(out))
 	n, parseErr := strconv.ParseUint(user, 10, 32)
-	if err != nil || parseErr != nil || strconv.FormatUint(n, 10) != user {
-		return "", errors.New("ANDROID_CURRENT_USER_UNCONFIRMED")
+	if parseErr != nil || strconv.FormatUint(n, 10) != user {
+		return "", errors.New("invalid Android current user")
 	}
 	return user, nil
 }
@@ -33,28 +36,11 @@ func (p *Provider) forceStopOwnedMobile(ctx context.Context, r contracts.Prepara
 		return errors.New("ANDROID_PREPARATION_USER_BINDING_REQUIRED")
 	}
 	out, err := transport.shell(ctx, []string{"am", "force-stop", "--user", user, "dev.vilox.mobile"})
-	if err != nil || strings.TrimSpace(string(out)) != "" {
-		return errors.New("ANDROID_OWNED_MOBILE_STOP_UNCONFIRMED")
-	}
-	return p.verifyMobileProcessAbsent(ctx, transport, user)
-}
-
-// The executor runs under the prepared Android user; other users keep their
-// own process. A remaining process means the stop did not take effect.
-func (p *Provider) verifyMobileProcessAbsent(ctx context.Context, transport *lifecycleTransport, user string) error {
-	userID, err := strconv.ParseUint(user, 10, 32)
-	if err != nil {
-		return errors.New("ANDROID_PREPARATION_USER_BINDING_REQUIRED")
-	}
-	processes, err := nativeProcessInventory(ctx, transport)
 	if err != nil {
 		return err
 	}
-	for _, process := range processes {
-		uid, _ := strconv.ParseUint(process.uid, 10, 32)
-		if uid/100000 == userID && (process.name == "dev.vilox.mobile" || strings.HasPrefix(process.name, "dev.vilox.mobile:")) {
-			return errors.New("ANDROID_OWNED_MOBILE_PROCESS_STILL_PRESENT")
-		}
+	if strings.TrimSpace(string(out)) != "" {
+		return errors.New("am force-stop returned output")
 	}
 	return nil
 }

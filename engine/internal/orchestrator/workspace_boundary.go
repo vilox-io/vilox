@@ -4,32 +4,20 @@ import (
 	"context"
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/digest"
-	"dev.vilox/engine/internal/store"
 	"encoding/base64"
 	"errors"
 )
 
-func (o *Orchestrator) workspaceBoundary(ctx context.Context, workspace string) (contracts.Workspace, store.Doc, error) {
+func (o *Orchestrator) workspaceRecord(ctx context.Context, workspace string) (contracts.Workspace, error) {
 	var w contracts.Workspace
-	revision, err := o.Store.Get(ctx, "workspace", workspace, &w)
+	_, err := o.Store.Get(ctx, "workspace", workspace, &w)
 	if err != nil {
-		return w, store.Doc{}, err
+		return w, err
 	}
 	if w.WorkspaceID != workspace {
-		return w, store.Doc{}, errors.New("WORKSPACE_SCOPE_MISMATCH")
+		return w, errors.New("WORKSPACE_SCOPE_MISMATCH")
 	}
-	return w, store.Doc{Kind: "workspace", ID: workspace, Workspace: workspace, Expected: &revision, ReadOnly: true}, nil
-}
-func (o *Orchestrator) checkWorkspaceRevision(ctx context.Context, guard store.Doc) error {
-	var w contracts.Workspace
-	revision, err := o.Store.Get(ctx, "workspace", guard.ID, &w)
-	if err != nil {
-		return err
-	}
-	if guard.Expected == nil || revision != *guard.Expected || w.WorkspaceID != guard.Workspace {
-		return errors.New("WORKSPACE_REVISION_CHANGED")
-	}
-	return nil
+	return w, nil
 }
 func verifiedReport(workspace, runID string, report map[string]any) (map[string]any, error) {
 	encoded, _ := report["sealedPayloadBase64"].(string)

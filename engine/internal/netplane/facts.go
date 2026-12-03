@@ -28,9 +28,6 @@ func (n *Netplane) AttemptFields(ctx context.Context, workspace, binding string,
 	if _, err := n.DB.GetInWorkspace(ctx, "flow", q.FlowID, workspace, &flow); err != nil {
 		return result, err
 	}
-	if flow.BindingID != binding {
-		return result, errors.New("NETWORK_FACT_BINDING_MISMATCH")
-	}
 	metadataPart := q.Part == "requestHeaders" || q.Part == "responseHeaders" || q.Part == "query"
 	var body []byte
 	var refs []string

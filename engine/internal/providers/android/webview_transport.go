@@ -3,7 +3,6 @@ package android
 import (
 	"context"
 	"errors"
-	"fmt"
 	"strings"
 
 	"dev.vilox/engine/internal/contracts"
@@ -24,11 +23,12 @@ func (p *Provider) pinWebViewTransport(ctx context.Context, d contracts.Device) 
 		return nil, err
 	}
 	reader := &webViewTransport{network: network, server: server}
-	_, err = p.selectHardwareTransport(ctx, d, "", func(t *lifecycleTransport, ctx context.Context) error {
-		reader.lifecycleTransport = t
-		return reader.bindRuntime(ctx)
-	})
+	transport, err := p.pinTransport(ctx, d, "")
 	if err != nil {
+		return nil, err
+	}
+	reader.lifecycleTransport = transport
+	if err = reader.bindRuntime(ctx); err != nil {
 		return nil, err
 	}
 	return reader, nil
@@ -37,14 +37,14 @@ func (p *Provider) pinWebViewTransport(ctx context.Context, d contracts.Device) 
 func (reader *webViewTransport) bindRuntime(ctx context.Context) error {
 	raw, err := reader.read(ctx, "cat /proc/sys/kernel/random/boot_id")
 	if err != nil {
-		return fmt.Errorf("ANDROID_WEBVIEW_RUNTIME_UNCONFIRMED: %w", err)
+		return err
 	}
 	boot := strings.TrimSpace(string(raw))
 	if !bootUUID.MatchString(boot) {
-		return errors.New("ANDROID_WEBVIEW_RUNTIME_UNCONFIRMED")
+		return errors.New("invalid Android boot identity")
 	}
 	reader.runtimeBoot = boot
-	return reader.lifecycleTransport.verify(ctx)
+	return nil
 }
 
 func (t *webViewTransport) read(ctx context.Context, script string) ([]byte, error) {

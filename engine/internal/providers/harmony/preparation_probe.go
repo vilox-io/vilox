@@ -3,7 +3,6 @@ package harmony
 import (
 	"context"
 	"errors"
-	"strings"
 
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/providers"
@@ -27,21 +26,6 @@ func (p *Provider) TerminatePreparationCaptureSource(ctx context.Context, r cont
 		return receipt, err
 	}
 	receipt.StopOutput = string(out)
-	rows, err := p.nativeSourceProcessTable(ctx, carrier)
-	if err != nil {
-		return receipt, err
-	}
-	if nativeSourceAppPresent(rows) {
-		return receipt, errors.New("HARMONY_OWNED_RUNNER_PROCESS_STILL_PRESENT")
-	}
-	if providers.BindingString(r, "harmonyUiTestBackend") == "public-api26" {
-		if err := p.confirmPublicUiTestClosed(ctx, r, carrier); err != nil {
-			return receipt, err
-		}
-	}
-	if err := p.verifyDeviceIdentity(ctx, carrier); err != nil {
-		return receipt, err
-	}
 	receipt.ProcessExited = true
 	receipt.PlatformState = "disconnected"
 	receipt.ObservedAt = store.Now()
@@ -56,35 +40,7 @@ func (p *Provider) validateOwnedNativeSource(ctx context.Context, r contracts.Pr
 	if !hardwareUDID.MatchString(expected) || carrier.PlatformIdentityRef != "harmony:"+expected {
 		return errors.New("HARMONY_PREPARATION_HARDWARE_BINDING_REQUIRED")
 	}
-	return p.verifyDeviceIdentity(ctx, carrier)
-}
-
-func (p *Provider) ObservePreparationCaptureSource(ctx context.Context, r contracts.PreparationRecord, resource contracts.ResourceClosure, carrier contracts.Device, receipt providers.SourceTerminationReceipt) (providers.SourceTerminationReceipt, error) {
-	if resource.Kind != "harmony_native_process" {
-		return receipt, errors.New("PREPARATION_RESOURCE_OWNER_MISMATCH")
-	}
-	if err := p.validateOwnedNativeSource(ctx, r, carrier); err != nil {
-		return receipt, err
-	}
-	rows, err := p.nativeSourceProcessTable(ctx, carrier)
-	if err != nil {
-		return receipt, err
-	}
-	if nativeSourceAppPresent(rows) {
-		return receipt, errors.New("HARMONY_OWNED_RUNNER_PROCESS_STILL_PRESENT")
-	}
-	if providers.BindingString(r, "harmonyUiTestBackend") == "public-api26" {
-		if err := p.confirmPublicUiTestClosed(ctx, r, carrier); err != nil {
-			return receipt, err
-		}
-	}
-	if err := p.verifyDeviceIdentity(ctx, carrier); err != nil {
-		return receipt, err
-	}
-	receipt.ProcessExited = true
-	receipt.PlatformState = "disconnected"
-	receipt.ObservedAt = store.Now()
-	return receipt, nil
+	return validateDeviceIdentity(carrier)
 }
 
 func (p *Provider) closeNativeSourceLauncher(ctx context.Context, r contracts.PreparationRecord) (string, error) {
@@ -94,30 +50,13 @@ func (p *Provider) closeNativeSourceLauncher(ctx context.Context, r contracts.Pr
 			continue
 		}
 		if launcher != nil || resource.ResourceID != r.PreparationID+":native_launcher" {
-			return "", errors.New("HARMONY_NATIVE_LAUNCHER_OWNER_UNCONFIRMED")
+			return "", errors.New("HARMONY_NATIVE_LAUNCHER_BINDING_REQUIRED")
 		}
 		copy := resource
 		launcher = &copy
 	}
 	if launcher == nil {
-		return "", errors.New("HARMONY_NATIVE_LAUNCHER_OWNER_UNCONFIRMED")
+		return "", errors.New("HARMONY_NATIVE_LAUNCHER_BINDING_REQUIRED")
 	}
 	return p.PlatformProvider.ClosePreparationResource(ctx, r, *launcher)
-}
-
-func (p *Provider) nativeSourceProcessTable(ctx context.Context, carrier contracts.Device) (map[int]string, error) {
-	raw, err := p.shell(ctx, carrier, []string{"ps", "-A", "-o", "PID,NAME"})
-	if err != nil {
-		return nil, err
-	}
-	return completeProcessTable(raw)
-}
-
-func nativeSourceAppPresent(rows map[int]string) bool {
-	for _, name := range rows {
-		if name == "dev.vilox.mobile" || strings.HasPrefix(name, "dev.vilox.mobile:") {
-			return true
-		}
-	}
-	return false
 }

@@ -8,7 +8,6 @@ import (
 	"os"
 
 	"dev.vilox/engine/internal/contracts"
-	"dev.vilox/engine/internal/store"
 	"dev.vilox/engine/internal/workersup"
 )
 
@@ -73,8 +72,7 @@ func (o *Orchestrator) resolveDraftDefinition(ctx context.Context, workspace, ca
 	if err = validatePreparedDraftDefinition(definition, workspace, definitionHash, draft.Source, preparation, kind, project); err != nil {
 		return collectedDraftDefinition{}, err
 	}
-	return collectedDraftDefinition{definition: definition, snapshot: snapshot,
-		guard: store.Doc{Kind: "case_draft", ID: caseID, Workspace: workspace, Expected: &revision, ReadOnly: true}}, nil
+	return collectedDraftDefinition{definition: definition, snapshot: snapshot}, nil
 }
 
 func validatePreparedDraftDefinition(definition workersup.Definition, workspace, hash, source string, preparation map[string]any, kind, project string) error {

@@ -38,14 +38,14 @@ type PreparationCarrierCloser interface {
 
 func ValidatePreparationCarrier(r contracts.PreparationRecord, carrier contracts.Device) error {
 	expected := r.CandidateDevice
-	if expected.DeviceID == "" || expected.PlatformIdentityRef == "" || expected.BootIdentity == "" || carrier.SessionID == "" || carrier.DebugTarget == "" ||
+	if expected.DeviceID == "" || expected.PlatformIdentityRef == "" || carrier.SessionID == "" || carrier.DebugTarget == "" ||
 		!WirelessNetworkAddress(carrier.DebugTarget) && carrier.Platform != "harmony" {
 		return errors.New("PREPARATION_CARRIER_IDENTITY_REQUIRED")
 	}
 	// A new UI execution session does not replace the configured native source.
 	// The platform closer verifies that source's bootstrap/process ownership;
-	// this carrier must still reach the same hardware in the same device boot.
-	if carrier.DeviceID != expected.DeviceID || carrier.Platform != expected.Platform || carrier.Kind != expected.Kind || carrier.PlatformIdentityRef != expected.PlatformIdentityRef || carrier.BootIdentity != expected.BootIdentity {
+	// this carrier must still reach the same hardware.
+	if carrier.DeviceID != expected.DeviceID || carrier.Platform != expected.Platform || carrier.Kind != expected.Kind || carrier.PlatformIdentityRef != expected.PlatformIdentityRef {
 		return errors.New("PREPARATION_CARRIER_IDENTITY_MISMATCH")
 	}
 	return nil

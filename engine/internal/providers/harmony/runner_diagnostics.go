@@ -8,39 +8,10 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"time"
 
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/providers"
 )
-
-type runnerDiagnosticOwner struct {
-	PreparationID       string `json:"preparationId"`
-	DeviceID            string `json:"deviceId"`
-	PlatformIdentityRef string `json:"platformIdentityRef"`
-	StudioInstance      string `json:"studioInstance"`
-	ProcessKey          string `json:"processKey"`
-}
-
-func diagnosticOwner(r contracts.PreparationRecord) runnerDiagnosticOwner {
-	return runnerDiagnosticOwner{r.PreparationID, r.DeviceID, r.BaseDevice.PlatformIdentityRef, r.StudioInstance, providers.ProcessKey(r)}
-}
-
-type runnerTerminal struct {
-	Version          string                `json:"version"`
-	Owner            runnerDiagnosticOwner `json:"owner"`
-	State            string                `json:"state"`
-	ProducerClosed   bool                  `json:"producerClosed"`
-	At               string                `json:"at"`
-	Error            string                `json:"error,omitempty"`
-	StdoutCloseError string                `json:"stdoutCloseError,omitempty"`
-	StderrCloseError string                `json:"stderrCloseError,omitempty"`
-}
-
-type runnerProducerClosure struct {
-	ResourceID string `json:"resourceId"`
-	Kind       string `json:"kind"`
-}
 
 // Runner stdout/stderr can grow without bound when a test emits verbose device
 // output. Evidence publication budgets a single pinned write at roughly three
@@ -107,34 +78,15 @@ func (p *Provider) startRunner(r contracts.PreparationRecord, args []string) err
 	if err != nil {
 		return errors.Join(err, out.Close())
 	}
-	owner := diagnosticOwner(r)
-	if err = writeRunnerReceipt(filepath.Join(dir, "intent.json"), owner); err != nil {
-		return errors.Join(err, out.Close(), diagnostic.Close())
-	}
-	save := func(waitErr error, started bool) error {
+	save := func() error {
 		// StartObserved invokes this only after Wait has drained both streams.
-		// Return persistence/close errors so the owned child cannot retire silently.
 		outErr := errors.Join(out.Sync(), out.Close())
 		diagnosticErr := errors.Join(diagnostic.Sync(), diagnostic.Close())
-		receipt := runnerTerminal{Version: "1", Owner: owner, State: "exited",
-			ProducerClosed: outErr == nil && diagnosticErr == nil, At: time.Now().UTC().Format(time.RFC3339Nano)}
-		if !started {
-			receipt.State = "not_started"
-		}
-		if waitErr != nil {
-			receipt.Error = waitErr.Error()
-		}
-		if outErr != nil {
-			receipt.StdoutCloseError = outErr.Error()
-		}
-		if diagnosticErr != nil {
-			receipt.StderrCloseError = diagnosticErr.Error()
-		}
-		return errors.Join(outErr, diagnosticErr, writeRunnerReceipt(filepath.Join(dir, "terminal.json"), receipt))
+		return errors.Join(outErr, diagnosticErr)
 	}
 	if err = p.Registry.Processes.StartObserved(providers.ProcessKey(r), p.Tool, args, out, diagnostic,
-		func(waitErr error) error { return save(waitErr, true) }); err != nil {
-		return errors.Join(err, save(err, false))
+		func(error) error { return save() }); err != nil {
+		return errors.Join(err, save())
 	}
 	return nil
 }
@@ -144,67 +96,35 @@ func (p *Provider) InspectPreparationDiagnostics(ctx context.Context, r contract
 	if resource.Kind != "private_material" || resource.ResourceID != r.PreparationID+":private_material" {
 		return result, errors.New("PREPARATION_RESOURCE_OWNER_MISMATCH")
 	}
-	producerClosure := []runnerProducerClosure{}
-	for _, res := range r.Resources {
-		if res.Kind == "private_material" {
+	dir := p.runnerDiagnosticDir(r)
+	diagnostic := map[string]any{"version": "1"}
+	metadata := map[string]string{"preparationId": r.PreparationID, "deviceId": r.DeviceID,
+		"platformIdentityRef": r.BaseDevice.PlatformIdentityRef, "processKey": providers.ProcessKey(r)}
+	for _, stream := range []string{"stdout", "stderr"} {
+		if err := ctx.Err(); err != nil {
+			return result, err
+		}
+		raw, err := os.ReadFile(filepath.Join(dir, stream+".log"))
+		if errors.Is(err, os.ErrNotExist) {
+			diagnostic["gap"] = "HARMONY_RUNNER_DIAGNOSTIC_SOURCE_MISSING"
 			continue
 		}
-		producerClosure = append(producerClosure, runnerProducerClosure{res.ResourceID, res.Kind})
-	}
-	owner := diagnosticOwner(r)
-	dir := p.runnerDiagnosticDir(r)
-	diagnostic := map[string]any{"version": "1", "owner": owner, "producerClosure": producerClosure}
-	metadata := map[string]string{"preparationId": r.PreparationID, "deviceId": r.DeviceID,
-		"platformIdentityRef": r.BaseDevice.PlatformIdentityRef, "processKey": owner.ProcessKey}
-	var raw []byte
-	_, err := os.ReadFile(filepath.Join(dir, "intent.json"))
-	if errors.Is(err, os.ErrNotExist) {
-		// Preparations that failed before launch or predate capture have no
-		// recoverable output. Preserve that gap instead of inventing an empty log.
-		diagnostic["gap"] = "HARMONY_RUNNER_DIAGNOSTIC_SOURCE_MISSING"
-	} else {
 		if err != nil {
 			return result, err
 		}
-		raw, err = os.ReadFile(filepath.Join(dir, "terminal.json"))
-		if errors.Is(err, os.ErrNotExist) {
-			// Host loss cannot reconstruct the missing exit/drain receipt.
-			diagnostic["gap"] = "HARMONY_RUNNER_DIAGNOSTIC_TERMINAL_MISSING"
-		} else {
-			if err != nil {
-				return result, err
+		diagnostic[stream+"Bytes"] = len(raw)
+		if len(raw) > 0 {
+			archived, truncated := boundRunnerStream(raw)
+			if truncated {
+				digest := sha256.Sum256(raw)
+				diagnostic[stream+"Truncated"] = true
+				diagnostic[stream+"OriginalBytes"] = len(raw)
+				diagnostic[stream+"OriginalSha256"] = hex.EncodeToString(digest[:])
 			}
-			var terminal runnerTerminal
-			if err = contracts.DecodeJSON(raw, &terminal); err != nil {
-				return result, err
-			}
-			if terminal.Version != "1" || (terminal.State != "exited" && terminal.State != "not_started") {
-				return result, errors.New("HARMONY_RUNNER_DIAGNOSTIC_TERMINAL_INVALID")
-			}
-			diagnostic["terminal"] = terminal
-		}
-		for _, stream := range []string{"stdout", "stderr"} {
-			if err = ctx.Err(); err != nil {
-				return result, err
-			}
-			raw, err = os.ReadFile(filepath.Join(dir, stream+".log"))
-			if err != nil {
-				return result, err
-			}
-			diagnostic[stream+"Bytes"] = len(raw)
-			if len(raw) > 0 {
-				archived, truncated := boundRunnerStream(raw)
-				if truncated {
-					digest := sha256.Sum256(raw)
-					diagnostic[stream+"Truncated"] = true
-					diagnostic[stream+"OriginalBytes"] = len(raw)
-					diagnostic[stream+"OriginalSha256"] = hex.EncodeToString(digest[:])
-				}
-				result.Items = append(result.Items, providers.PreparationDiagnostic{Kind: "harmony-runner-" + stream, Bytes: archived, Metadata: metadata})
-			}
+			result.Items = append(result.Items, providers.PreparationDiagnostic{Kind: "harmony-runner-" + stream, Bytes: archived, Metadata: metadata})
 		}
 	}
-	raw, err = json.Marshal(diagnostic)
+	raw, err := json.Marshal(diagnostic)
 	if err != nil {
 		return result, err
 	}

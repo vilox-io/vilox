@@ -28,7 +28,6 @@ type inputAdmission struct {
 	requestHash  string
 	payloadHash  string
 	holder       contracts.Hold
-	preview      contracts.Device
 	scope        inputScope
 	params       map[string]any
 	wireParams   map[string]any
@@ -54,7 +53,7 @@ type inputDispatch struct {
 func (n *inputAdmission) admit(ctx context.Context) (*inputDispatch, contracts.NativeInput, error) {
 	a := n.authority
 	workspace, attempt, id, op, sourceID := n.workspace, n.attempt, n.id, n.operation, n.sourceID
-	h, preview, scope := n.holder, n.preview, n.scope
+	h, scope := n.holder, n.scope
 	hold, hash, requestHash := h.HoldID, n.payloadHash, n.requestHash
 	params, wireParams, auditPayload, app := n.params, n.wireParams, n.auditPayload, n.app
 	policy := scope.workspace
@@ -63,12 +62,12 @@ func (n *inputAdmission) admit(ctx context.Context) (*inputDispatch, contracts.N
 		return nil, contracts.NativeInput{}, err
 	}
 	defer m.Unlock()
-	holdRevision, e := a.Store.GetInWorkspace(ctx, "hold", hold, workspace, &h)
+	_, e := a.Store.GetInWorkspace(ctx, "hold", hold, workspace, &h)
 	if e != nil {
 		return nil, contracts.NativeInput{}, e
 	}
 	var d contracts.Device
-	deviceRevision, e := a.Store.Get(ctx, "device", h.DeviceID, &d)
+	_, e = a.Store.Get(ctx, "device", h.DeviceID, &d)
 	if e != nil {
 		return nil, contracts.NativeInput{}, e
 	}
@@ -86,14 +85,11 @@ func (n *inputAdmission) admit(ctx context.Context) (*inputDispatch, contracts.N
 	if !errors.Is(e, store.ErrNotFound) {
 		return nil, old, e
 	}
-	if e = inputOwnershipError(h, d, id); e != nil {
-		return nil, old, e
+	if h.State != "active" {
+		return nil, old, &Error{Code: "HOLD_NOT_ACTIVE", InputID: id, Settlement: "not_sent", NotAdmitted: true}
 	}
 	if d.ActiveInputID != "" {
 		return nil, old, &Error{Code: "DEVICE_BUSY", InputID: id, NotAdmitted: true, Settlement: "not_sent"}
-	}
-	if !sameControlConnection(preview, d) {
-		return nil, old, &Error{Code: "DEVICE_CONTROL_CONNECTION_CHANGED", InputID: id, NotAdmitted: true, Settlement: "not_sent"}
 	}
 	if e = RequireControl(d); e != nil {
 		return nil, old, e
@@ -124,7 +120,7 @@ func (n *inputAdmission) admit(ctx context.Context) (*inputDispatch, contracts.N
 		if sourceID == "" {
 			return nil, old, &Error{Code: "WEB_NATIVE_ANCHOR_REQUIRED", InputID: id, NotAdmitted: true, Settlement: "not_sent"}
 		}
-		revision, err := a.Store.GetInWorkspace(ctx, "web_native_anchor", sourceID, workspace, &anchor)
+		_, err := a.Store.GetInWorkspace(ctx, "web_native_anchor", sourceID, workspace, &anchor)
 		if err != nil {
 			return nil, old, err
 		}
@@ -142,7 +138,6 @@ func (n *inputAdmission) admit(ctx context.Context) (*inputDispatch, contracts.N
 			return nil, old, errors.New("WEBVIEW_UNAVAILABLE")
 		}
 		wireParams["app"], auditPayload["app"] = app, app
-		scope.guards = append(scope.guards, store.Doc{Kind: "web_native_anchor", ID: sourceID, Workspace: workspace, Expected: &revision, ReadOnly: true})
 	}
 	if RequiresObservation(op) {
 		if sourceID == "" {
@@ -200,7 +195,6 @@ func (n *inputAdmission) admit(ctx context.Context) (*inputDispatch, contracts.N
 	d.NativeSequence++
 	sequence := strconv.FormatInt(d.NativeSequence, 10)
 	i := contracts.NativeInput{InputID: id, HoldID: h.HoldID, Sequence: sequence, SessionID: d.SessionID, CertaintyMode: cap.CertaintyMode, OwnerID: h.OwnerID, DeviceID: d.DeviceID, AttemptID: attempt, Epoch: h.Epoch, PayloadHash: hash, AuthoredRequestHash: requestHash, Operation: op, Payload: auditPayload, StudioState: "planned", Settlement: "not_sent", CreatedAt: store.Now()}
-	scope.guards = append(scope.guards, store.Doc{Kind: "hold", ID: hold, Workspace: workspace, Expected: &holdRevision, ReadOnly: true}, store.Doc{Kind: "device", ID: d.DeviceID, Expected: &deviceRevision, ReadOnly: true})
 	n.scope = scope
 	command := contracts.NativeCommand{ProtocolVersion: contracts.NativeProtocolVersion, RequestID: id, SessionID: d.SessionID, Sequence: sequence, Operation: op, Params: wireParams, TargetGuard: targetGuard}
 	if RequiresObservation(op) {
@@ -221,9 +215,8 @@ func (n *inputDispatch) persistLocked(ctx context.Context) (*inputDispatch, cont
 	a := n.admission.authority
 	workspace, id, h, d, i := n.admission.workspace, n.input.InputID, n.holder, n.device, n.input
 	attempt, hash, requestHash := n.admission.attempt, n.admission.payloadHash, n.admission.requestHash
-	scope := n.admission.scope
 	var e error
-	if e = a.commitInputAdmission(ctx, &scope, d.DeviceID, []store.Doc{{Kind: "input", ID: id, Workspace: workspace, Value: i, CreateOnly: true}}, "input.updated", id); e != nil {
+	if e = a.commitInputAdmission(ctx, []store.Doc{{Kind: "input", ID: id, Workspace: workspace, Value: i, CreateOnly: true}}, "input.updated", id); e != nil {
 		if errors.Is(e, store.ErrConflict) {
 			var raced contracts.NativeInput
 			if _, readErr := a.Store.Get(ctx, "input", id, &raced); readErr == nil {
@@ -250,7 +243,7 @@ func (n *inputDispatch) persistLocked(ctx context.Context) (*inputDispatch, cont
 	dispatch.Settlement = "running"
 	nextDevice := d
 	nextDevice.ActiveInputID = id
-	if e = a.commitInputAdmission(ctx, &scope, d.DeviceID, []store.Doc{{Kind: "input", ID: id, Workspace: workspace, Value: dispatch}, {Kind: "device", ID: d.DeviceID, Value: nextDevice}}, "input.dispatching", id); e != nil {
+	if e = a.commitInputAdmission(ctx, []store.Doc{{Kind: "input", ID: id, Workspace: workspace, Value: dispatch}, {Kind: "device", ID: d.DeviceID, Value: nextDevice}}, "input.dispatching", id); e != nil {
 		if errors.Is(e, store.ErrConflict) {
 			return nil, i, &Error{Code: "INPUT_POLICY_CHANGED", InputID: id, Settlement: "not_sent", NotAdmitted: true}
 		}
@@ -407,10 +400,6 @@ func (n *inputDispatch) settle(ctx context.Context, reply contracts.NativeExecut
 	if loadErr != nil {
 		a.poisoned.Store(true)
 		return i, loadErr
-	}
-	if current.SessionID != d.SessionID || current.HoldID != h.HoldID {
-		i.Diagnostic = contracts.NativeInputDiagnostic{Stage: "state", Causes: []string{"NATIVE_SESSION_OWNER_CHANGED"}}
-		return a.uncertainLocked(workspace, i)
 	}
 	if current.ActiveInputID == id {
 		current.ActiveInputID = ""

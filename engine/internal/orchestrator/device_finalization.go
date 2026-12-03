@@ -94,7 +94,7 @@ func (o *Orchestrator) resetOwnedRunDevice(ctx context.Context, run contracts.Ru
 		if hold.OwnerKind != "run" || hold.WorkspaceID != run.WorkspaceID ||
 			actual.OwnerKind != "run" ||
 			actual.State != hold.State || actual.State != "active" || actual.Epoch != hold.Epoch || d.Epoch != hold.Epoch ||
-			d.HoldID != hold.HoldID || actual.SessionID != d.SessionID {
+			d.HoldID != hold.HoldID {
 			return errors.New("RUN_DEVICE_OWNER_CHANGED")
 		}
 		return ctx.Err()

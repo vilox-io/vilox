@@ -36,16 +36,13 @@ func (p *Provider) Apps(ctx context.Context, d contracts.Device) (contracts.AppI
 			Version string `json:"CFBundleShortVersionString"`
 		}
 		if contracts.DecodeJSON(raw, &entries) != nil || entries == nil {
-			return contracts.AppInventory{}, errors.New("IOS_SIMULATOR_APP_INVENTORY_UNCONFIRMED")
+			return contracts.AppInventory{}, errors.New("invalid iOS simulator App inventory")
 		}
 		for key, entry := range entries {
 			if !providers.ValidAppID(key) || entry.ID != key {
-				return contracts.AppInventory{}, errors.New("IOS_SIMULATOR_APP_INVENTORY_UNCONFIRMED")
+				return contracts.AppInventory{}, errors.New("invalid iOS simulator App inventory")
 			}
 			apps = append(apps, contracts.InstalledApp{AppID: key, Name: entry.Name, Version: entry.Version})
-		}
-		if err := providers.VerifyIOSSimulator(ctx, p.Tool, d); err != nil {
-			return contracts.AppInventory{}, err
 		}
 	} else {
 		source = "devicectl-app-inventory"
@@ -69,18 +66,15 @@ func (p *Provider) Apps(ctx context.Context, d contracts.Device) (contracts.AppI
 			} `json:"result"`
 		}
 		if contracts.DecodeJSON(raw, &response) != nil || response.Info.Outcome != "success" || response.Result.Device != core || response.Result.Apps == nil {
-			return contracts.AppInventory{}, errors.New("IOS_PHYSICAL_APP_INVENTORY_UNCONFIRMED")
+			return contracts.AppInventory{}, errors.New("invalid iOS physical App inventory")
 		}
 		seen := map[string]bool{}
 		for _, entry := range response.Result.Apps {
 			if !providers.ValidAppID(entry.ID) || seen[entry.ID] {
-				return contracts.AppInventory{}, errors.New("IOS_PHYSICAL_APP_INVENTORY_UNCONFIRMED")
+				return contracts.AppInventory{}, errors.New("invalid iOS physical App inventory")
 			}
 			seen[entry.ID] = true
 			apps = append(apps, contracts.InstalledApp{AppID: entry.ID, Name: entry.Name, Version: entry.Version})
-		}
-		if again, err := p.physicalCoreDevice(ctx, id); err != nil || again != core {
-			return contracts.AppInventory{}, errors.New("IOS_PHYSICAL_APP_INVENTORY_IDENTITY_CHANGED")
 		}
 	}
 	sort.Slice(apps, func(i, j int) bool { return apps[i].AppID < apps[j].AppID })
@@ -122,14 +116,12 @@ func (p *Provider) ExecuteApp(ctx context.Context, d contracts.Device, r provide
 		}
 		return p.installBundle(ctx, d, r.AppID, bundle, commands.Run)
 	}
-	core := ""
 	if simulator {
 		if err := providers.VerifyIOSSimulator(ctx, p.Tool, d); err != nil {
 			return "", providers.RejectApp(err)
 		}
 	} else {
-		core, err = p.physicalCoreDevice(ctx, id)
-		if err != nil {
+		if _, err := p.physicalCoreDevice(ctx, id); err != nil {
 			return "", providers.RejectApp(err)
 		}
 	}
@@ -142,10 +134,7 @@ func (p *Provider) ExecuteApp(ctx context.Context, d contracts.Device, r provide
 			return "", err
 		}
 		if r.Action == "launch" && !regexp.MustCompile(`(?m)^`+regexp.QuoteMeta(r.AppID)+`: [0-9]+\r?$`).Match(raw) {
-			return "", errors.New("IOS_SIMULATOR_LAUNCH_RECEIPT_UNCONFIRMED")
-		}
-		if err := providers.VerifyIOSSimulator(ctx, p.Tool, d); err != nil {
-			return "", err
+			return "", errors.New("simctl launch returned an unexpected receipt")
 		}
 		return "simctl-" + r.Action + ":" + r.AppID + ":" + digest.Hash(raw), nil
 	}
@@ -158,17 +147,11 @@ func (p *Provider) ExecuteApp(ctx context.Context, d contracts.Device, r provide
 	var receipt struct {
 		Info struct{ Outcome string } `json:"info"`
 	}
-	if err != nil || contracts.DecodeJSON(raw, &receipt) != nil || receipt.Info.Outcome != "success" {
-		return "", errors.New("IOS_APP_TOOL_RECEIPT_UNCONFIRMED")
+	if err != nil {
+		return "", err
 	}
-	if r.Action == "uninstall" {
-		installed, err := p.installed(ctx, d, r.AppID)
-		if err != nil || installed {
-			return "", errors.New("IOS_UNINSTALL_INVENTORY_UNCONFIRMED")
-		}
-	}
-	if again, err := p.physicalCoreDevice(ctx, id); err != nil || again != core {
-		return "", errors.New("IOS_PHYSICAL_APP_OPERATION_IDENTITY_CHANGED")
+	if contracts.DecodeJSON(raw, &receipt) != nil || receipt.Info.Outcome != "success" {
+		return "", errors.New("devicectl did not return a success receipt")
 	}
 	return "devicectl-" + r.Action + ":" + r.AppID + ":" + digest.Hash(raw), nil
 }
@@ -204,21 +187,12 @@ func (p *Provider) terminatePhysicalApp(ctx context.Context, d contracts.Device,
 	}
 	if pid == 0 {
 		if childPresent {
-			return "", providers.RejectApp(errors.New("IOS_PHYSICAL_APP_MAIN_PROCESS_UNCONFIRMED"))
+			return "", providers.RejectApp(errors.New("iOS physical App main process not found"))
 		}
 		return "physical-app-process-absent:" + appID, nil
 	}
 	if err := p.terminatePhysicalProcess(ctx, identity, pid, commands.Run); err != nil {
 		return "", err
-	}
-	after, err := p.inspectPhysicalApp(ctx, d, appID)
-	if err != nil || after.coreID != before.coreID || after.bundle != before.bundle {
-		return "", errors.New("IOS_PHYSICAL_APP_CLOSURE_IDENTITY_CHANGED")
-	}
-	for _, process := range after.processes {
-		if strings.HasPrefix(process.Executable, before.bundle+string(filepath.Separator)) {
-			return "", errors.New("IOS_PHYSICAL_APP_PROCESS_STILL_PRESENT")
-		}
 	}
 	return "physical-app-process-closed:" + appID + ":" + before.coreID, nil
 }
@@ -226,12 +200,8 @@ func (p *Provider) terminatePhysicalApp(ctx context.Context, d contracts.Device,
 // PreparedAppLifecycle selects XCTest activation for management launch without
 // restarting an already running App. Unprepared management keeps CoreDevice.
 func (p *Provider) PreparedAppLifecycle(d contracts.Device, action string) (string, error) {
-	agent, err := p.Registry.Get(d)
-	if err != nil {
+	if _, err := p.Registry.Get(d); err != nil {
 		return "", err
-	}
-	if agent.ConnectionGeneration() != d.ConnectionGeneration {
-		return "", providers.ErrNativeControlIdentityChanged
 	}
 	switch action {
 	case "launch":

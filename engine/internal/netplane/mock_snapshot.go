@@ -2,7 +2,6 @@ package netplane
 
 import (
 	"context"
-	"errors"
 	"sort"
 	"strconv"
 
@@ -31,10 +30,6 @@ func (n *Netplane) mockSnapshotProgram(ctx context.Context, workspace string, bi
 		for _, flow := range flows {
 			if flow.MockState == nil || flow.MockState.RuleID != pin.RuleID || flow.MockState.RuleRevision != binding.RuleRevision {
 				continue
-			}
-			decision := flow.MockState
-			if flow.BindingID != id || decision.BindingID != id || decision.StateRef != pin.StateRef || decision.Generation != pin.Generation || decision.ProgramHash != pin.ProgramHash || decision.RuleRevision != binding.RuleRevision {
-				return result, errors.New("NETWORK_MOCK_ALLOCATION_CHANGED")
 			}
 			count++
 		}

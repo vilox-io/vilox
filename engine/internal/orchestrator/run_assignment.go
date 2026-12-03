@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"reflect"
 
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/store"
@@ -30,22 +29,11 @@ func assignmentFor(run contracts.Run, cellID string) (contracts.RunCellAssignmen
 	return contracts.RunCellAssignment{}, false
 }
 
-// The store's device revision guards the read-only Authority admission until the
-// assignment commits; acquiring the actual device remains the lane's operation.
-func (o *Orchestrator) assignmentDevice(ctx context.Context, run contracts.Run, id string) (contracts.Device, store.Doc, error) {
+// Authority admission is the assignment's device fact; acquiring it remains the
+// lane's operation.
+func (o *Orchestrator) assignmentDevice(ctx context.Context, run contracts.Run, id string) (contracts.Device, error) {
 	device, err := o.Authority.ValidateRunDevice(ctx, run.WorkspaceID, id, run.RunID)
-	if err != nil {
-		return device, store.Doc{}, err
-	}
-	var current contracts.Device
-	revision, err := o.Store.Get(ctx, "device", id, &current)
-	if err != nil {
-		return device, store.Doc{}, err
-	}
-	if !reflect.DeepEqual(device, current) {
-		return device, store.Doc{}, errors.New("RUN_ASSIGNMENT_DEVICE_CHANGED")
-	}
-	return device, store.Doc{Kind: "device", ID: id, Expected: &revision, ReadOnly: true}, nil
+	return device, err
 }
 
 // Assign changes the ownership of never-started cells as one CAS transaction.
@@ -74,11 +62,7 @@ func (o *Orchestrator) Assign(ctx context.Context, workspace, runID string, expe
 	if _, err = o.Store.GetInWorkspace(ctx, "definition", run.DefinitionHash, workspace, &definition); err != nil {
 		return run, err
 	}
-	_, workspaceGuard, err := o.workspaceBoundary(ctx, workspace)
-	if err != nil {
-		return run, err
-	}
-	docs := []store.Doc{workspaceGuard}
+	docs := []store.Doc{}
 	planned := map[string]PlannedCase{}
 	for _, cell := range plan.Cells {
 		planned[cell.CellID] = cell
@@ -125,13 +109,11 @@ func (o *Orchestrator) Assign(ctx context.Context, workspace, runID string, expe
 		}
 		device, exists := admitted[change.DeviceID]
 		if !exists {
-			var guard store.Doc
-			device, guard, err = o.assignmentDevice(ctx, run, change.DeviceID)
+			device, err = o.assignmentDevice(ctx, run, change.DeviceID)
 			if err != nil {
 				return run, err
 			}
 			admitted[change.DeviceID] = device
-			docs = append(docs, guard)
 			added = append(added, change.DeviceID)
 		}
 		if device.Platform != cell.Platform || device.Kind != cell.RuntimeKind || (cell.RequiredDeviceID != "" && cell.RequiredDeviceID != change.DeviceID) {

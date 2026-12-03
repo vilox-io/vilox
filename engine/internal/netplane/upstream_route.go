@@ -2,7 +2,6 @@ package netplane
 
 import (
 	"context"
-	"errors"
 	"net"
 
 	"dev.vilox/engine/internal/devicehostroute"
@@ -20,17 +19,11 @@ type upstreamRouteScope struct {
 func (n *Netplane) upstreamRouteContext(ctx context.Context, c *boundConn, b *runtimeBinding, flowID string) (context.Context, error) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	s := c.listener.session
-	if c.sourceGrant != sourceGrant(s, b.Info) {
-		return ctx, errors.New("NETWORK_CAPTURE_SOURCE_GRANT_CHANGED")
-	}
 	if c.sourceGrant.CaptureScope == "" {
 		return ctx, nil
 	}
+	s := c.listener.session
 	scope := s.Capture.Scope
-	if s.Capture.ScopeHash != c.sourceGrant.CaptureScope || scope.WorkspaceID != c.sourceGrant.WorkspaceID || scope.SessionID != c.sourceGrant.SessionID || scope.DeviceID != c.sourceGrant.DeviceID {
-		return ctx, errors.New("NETWORK_CAPTURE_SOURCE_SCOPE_CHANGED")
-	}
 	owner := devicehostroute.UpstreamOwner{WorkspaceID: scope.WorkspaceID, SessionID: scope.SessionID, BindingID: b.Info.BindingID, FlowID: flowID,
 		DeviceID: scope.DeviceID, PlatformIdentityRef: scope.DeviceIdentity, BootIdentity: scope.BootIdentity}
 	return context.WithValue(ctx, upstreamRouteOwnerKey{}, upstreamRouteScope{owner: owner, request: ctx}), nil

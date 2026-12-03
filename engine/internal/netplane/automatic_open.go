@@ -42,7 +42,7 @@ func (n *Netplane) CompleteAutomaticOpen(ctx context.Context, expected Session, 
 	if err != nil {
 		return current, err
 	}
-	if !sameSession(current, expected) || current.State != "opening" || current.Address != "" || current.SourceAddress != "" {
+	if current.State != "opening" || current.Address != "" || current.SourceAddress != "" {
 		return current, errors.New("NETWORK_AUTOMATIC_OPEN_INTENT_CHANGED")
 	}
 	current.Address, current.SourceAddress = address, source

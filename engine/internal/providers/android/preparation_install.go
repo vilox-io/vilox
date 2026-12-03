@@ -26,10 +26,10 @@ func (p *Provider) preparationInstall(ctx context.Context, r contracts.Preparati
 	user := providers.BindingString(r, "androidUserId")
 	out, err := transport.run(ctx, []string{"install", "-r", "--user", user, snapshot}, 2*time.Minute)
 	if err != nil {
-		return providers.PreparationResult{}, &providers.PrepareError{Code: "ANDROID_INSTALL_UNCONFIRMED", Cause: err}
+		return providers.PreparationResult{}, err
 	}
 	if !installSucceeded(out) {
-		return providers.PreparationResult{}, &providers.PrepareError{Code: "ANDROID_INSTALL_UNCONFIRMED", Cause: errors.New(strings.TrimSpace(string(out)))}
+		return providers.PreparationResult{}, errors.New(strings.TrimSpace(string(out)))
 	}
 	if err = verifyMobileArtifact(ctx, r, transport); err != nil {
 		return providers.PreparationResult{}, err

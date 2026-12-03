@@ -41,7 +41,7 @@ var windowDumpError = regexp.MustCompile(`(?i)^(?:error(?:\s|:)|\[fail\]|permiss
 // The entire official table must be complete. Total counts the whole session
 // map, but null and inactive non-system sessions may be omitted from rows.
 func keyboardStateFromWindowDump(output []byte) (bool, error) {
-	invalid := func() (bool, error) { return false, errors.New("HARMONY_WINDOW_INVENTORY_UNCONFIRMED") }
+	invalid := func() (bool, error) { return false, errors.New("HARMONY_WINDOW_INVENTORY_INVALID") }
 	if len(output) == 0 || strings.ContainsRune(string(output), '\x00') {
 		return invalid()
 	}
@@ -187,7 +187,7 @@ func (p *Provider) readKeyboardInventory(ctx context.Context, d contracts.Device
 	identity, windows, framed := strings.Cut(strings.ReplaceAll(string(out), "\r\n", "\n"), keyboardInventorySeparator)
 	matches := hardwareUDID.FindAllStringSubmatch(identity, -1)
 	if len(matches) != 1 {
-		return nil, errors.New("HARMONY_UDID_UNCONFIRMED")
+		return nil, errors.New("HARMONY_UDID_INVALID")
 	}
 	// A failed WM command must not hide a positively observed hardware change.
 	if strings.ToUpper(matches[0][1]) != expected {
@@ -203,7 +203,7 @@ func (p *Provider) readKeyboardInventory(ctx context.Context, d contracts.Device
 		if errors.Is(err, providers.ErrNativeControlIdentityChanged) {
 			return nil, errors.Join(errKeyboardSourceChanged, err)
 		}
-		return nil, errors.New("HARMONY_KEYBOARD_NATIVE_IDENTITY_UNCONFIRMED")
+		return nil, errors.New("HARMONY_KEYBOARD_NATIVE_IDENTITY_INVALID")
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err

@@ -107,9 +107,9 @@ func (a *Authority) drainNativeRead(ctx context.Context, workspace string, hold 
 		owner.state.Unlock()
 		return nil
 	}
-	if currentErr != nil || !sameRecoveryGeneration(expected, current) {
+	if currentErr != nil {
 		owner.state.Unlock()
-		return errors.Join(errors.New("NATIVE_SESSION_OWNER_CHANGED"), currentErr)
+		return currentErr
 	}
 	resume := owner.stopVersion == stopVersion
 	current, err := a.beginStopLocked(ctx, workspace, current)
@@ -122,16 +122,15 @@ func (a *Authority) drainNativeRead(ctx context.Context, workspace string, hold 
 		return err
 	}
 	stoppedSession = true
-	if !sameRecoveryGeneration(expected, stopped) {
-		// finishStop recorded the old session's proof before another owner
-		// published a replacement. That replacement is not ours to reopen.
+	if expected.SessionID != stopped.SessionID {
+		// finishStop settled a different session; this read does not reopen it.
 		return nil
 	}
 	owner.state.Lock()
 	resume = resume && owner.stopVersion == stopVersion
 	var opening *readSessionOpening
 	if resume {
-		opening = &readSessionOpening{from: stopped, done: make(chan struct{})}
+		opening = &readSessionOpening{done: make(chan struct{})}
 		owner.readOpening = opening
 	}
 	owner.state.Unlock()
@@ -150,7 +149,7 @@ func (a *Authority) drainNativeRead(ctx context.Context, workspace string, hold 
 	if err != nil {
 		return err
 	}
-	fresh, err := a.publishSessionForRead(ctx, workspace, stopped, hello, attemptID, &stopVersion)
+	fresh, err := a.publishSessionForRead(ctx, workspace, stopped, hello)
 	if err != nil {
 		return err
 	}

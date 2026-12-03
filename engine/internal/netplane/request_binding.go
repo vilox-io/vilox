@@ -60,42 +60,13 @@ func (c *boundConn) finishSource() {
 	defer c.owner.mu.Unlock()
 	c.mu.Lock()
 	ready := c.sourceClosed && c.sourceCloseConfirmed && !c.sourceRetired && c.sourceWork.Load() == 0
+	if ready {
+		c.sourceRetired = true
+	}
 	c.mu.Unlock()
 	if !ready {
 		return
 	}
-	ctx, cancel := capturePersistence(context.Background())
-	defer cancel()
-	rows, err := c.owner.DB.NetworkSourceBindings(ctx, c.listener.workspaceID, c.sourceID)
-	if err == nil && len(rows) == 0 {
-		err = errors.New("NETWORK_SOURCE_ASSOCIATION_MISSING")
-	}
-	var docs []store.Doc
-	for _, row := range rows {
-		if row.State != "active" {
-			continue
-		}
-		var old store.NetworkBindingSource
-		id := store.NetworkBindingSourceID(row.WorkspaceID, row.BindingID, row.SourceID)
-		rev, e := c.owner.DB.GetInWorkspace(ctx, "network_binding_source", id, row.WorkspaceID, &old)
-		if e != nil || old != row {
-			err = errors.Join(err, e, errors.New("NETWORK_SOURCE_ASSOCIATION_CHANGED"))
-			break
-		}
-		row.State, row.RetiredAt = "retired", store.Now()
-		docs = append(docs, store.Doc{Kind: "network_binding_source", ID: id, Workspace: row.WorkspaceID, Value: row, Expected: &rev})
-	}
-	if err == nil {
-		err = c.owner.DB.Batch(ctx, docs, "network.ingress_retired", c.sourceID, nil)
-	}
-	c.mu.Lock()
-	c.sourceRetirementErr = err
-	if err != nil {
-		c.mu.Unlock()
-		return
-	}
-	c.sourceRetired = true
-	c.mu.Unlock()
 	c.sourceWork.retire()
 	delete(c.listener.conns, c)
 }
@@ -107,11 +78,11 @@ func (c *boundConn) sourceAssociation(b contracts.Binding) store.NetworkBindingS
 		GrantHash: captureHash(c.sourceGrant), SourceKind: store.NetworkSourceIngress, TunnelID: c.sourceTunnelID, NativeConnectionID: c.sourceNativeID, State: "active"}
 }
 
-func (n *Netplane) registerSourceLocked(c *boundConn, guards ...store.Doc) error {
+func (n *Netplane) registerSourceLocked(c *boundConn) error {
 	row := c.sourceAssociation(c.binding.Info)
 	ctx, cancel := capturePersistence(context.Background())
 	defer cancel()
-	docs := append(guards, store.Doc{Kind: "network_binding_source", ID: store.NetworkBindingSourceID(row.WorkspaceID, row.BindingID, row.SourceID), Workspace: row.WorkspaceID, Value: row, CreateOnly: true})
+	docs := []store.Doc{{Kind: "network_binding_source", ID: store.NetworkBindingSourceID(row.WorkspaceID, row.BindingID, row.SourceID), Workspace: row.WorkspaceID, Value: row, CreateOnly: true}}
 	var identity any
 	if row.NativeConnectionID != "" {
 		identity = map[string]string{"bindingId": row.BindingID, "captureId": row.CaptureID, "nativeConnectionId": row.NativeConnectionID, "tunnelId": row.TunnelID}
@@ -129,16 +100,6 @@ func (n *Netplane) sourceHeadDocs(ctx context.Context, l *listener, old, next co
 		if row.State != "active" {
 			continue
 		}
-		if row.RulesGeneration != old.Revision {
-			return nil, errors.New("NETWORK_SOURCE_ASSOCIATION_OWNER_CHANGED")
-		}
-		var original store.NetworkBindingSource
-		oldID := store.NetworkBindingSourceID(row.WorkspaceID, row.BindingID, row.SourceID)
-		rev, e := n.DB.GetInWorkspace(ctx, "network_binding_source", oldID, row.WorkspaceID, &original)
-		if e != nil {
-			return nil, e
-		}
-		docs = append(docs, store.Doc{Kind: "network_binding_source", ID: oldID, Workspace: row.WorkspaceID, Expected: &rev, ReadOnly: true})
 		row.BindingID, row.RulesGeneration = next.BindingID, next.Revision
 		row.OwnerScope, row.OwnerID, row.AttemptID = next.OwnerScope, next.OwnerID, next.AttemptID
 		docs = append(docs, store.Doc{Kind: "network_binding_source", ID: store.NetworkBindingSourceID(row.WorkspaceID, row.BindingID, row.SourceID), Workspace: row.WorkspaceID, Value: row, CreateOnly: true})
@@ -160,7 +121,7 @@ func (c *boundConn) recordSourceFailure(err error) {
 func (c *boundConn) sourceFailure() error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return errors.Join(c.sourceErr, c.sourceRetirementErr)
+	return c.sourceErr
 }
 
 // Selection and enter share the publisher's lock. Once admitted, the request
@@ -169,7 +130,7 @@ func (n *Netplane) acquireRequestBinding(c *boundConn) (*runtimeBinding, func(),
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	l := c.listener
-	if n.shuttingDown || !listenerLive(l) || l.closing || l.retiring || l.captureRestoring || c.sourceContext.Err() != nil {
+	if n.shuttingDown || !listenerLive(l) || l.closing || c.sourceContext.Err() != nil {
 		return nil, nil, errors.New("NETWORK_CAPTURE_SOURCE_ADMISSION_CLOSED")
 	}
 	b := l.current
@@ -180,22 +141,21 @@ func (n *Netplane) acquireRequestBinding(c *boundConn) (*runtimeBinding, func(),
 		}
 		b = e.current
 	}
-	if b == nil || b.Info.OwnerScope == "manual" && l.session.State != "active" || !b.Info.Ready || b.Info.State != "active" || c.sourceGrant != sourceGrant(l.session, b.Info) {
-		return nil, nil, errors.New("NETWORK_CAPTURE_SOURCE_GRANT_CHANGED")
+	if b == nil || b.Info.OwnerScope == "manual" && l.session.State != "active" || !b.Info.Ready || b.Info.State != "active" {
+		return nil, nil, errors.New("NETWORK_CAPTURE_SOURCE_OWNER_CHANGED")
 	}
 	if !b.enter() {
 		return nil, nil, errors.New("NETWORK_BINDING_SEALED")
 	}
 	return b, func() {
 		b.Active.Add(-1)
-		n.retireRulesBinding(c.listener, b)
+		n.retireRulesBinding(b)
 	}, nil
 }
 
 // Called by the final request publisher, never by a detached background job.
-// The binding is sealed once its producers and transport have stopped; a
-// failed closure write is recorded, not retried.
-func (n *Netplane) retireRulesBinding(l *listener, b *runtimeBinding) {
+// The binding is sealed once its producers and transport have stopped.
+func (n *Netplane) retireRulesBinding(b *runtimeBinding) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	if !b.rulesRetired || b.Active.Load() != 0 || b.Info.State == "sealed" {
@@ -204,26 +164,22 @@ func (n *Netplane) retireRulesBinding(l *listener, b *runtimeBinding) {
 	b.stop()
 	b.Transport.CloseIdleConnections()
 	b.Info.State, b.Info.Ready, b.Info.ClosedAt = "sealed", false, store.Now()
-	ctx, cancel := capturePersistence(context.Background())
-	defer cancel()
-	if err := n.DB.Batch(ctx, []store.Doc{{Kind: "binding", ID: b.Info.BindingID, Workspace: l.workspaceID, Value: b.Info}}, "network.rules_binding_retired", b.Info.BindingID, nil); err != nil {
-		b.recordCleanupFailure(err)
-	}
 }
 
 // Only same-grant manual rules publication enters here. Real owner, endpoint,
 // route or capture changes keep activate's explicit source drain/attach path.
-func (n *Netplane) publishRulesHeadLocked(ctx context.Context, l *listener, old, next *runtimeBinding, revision int64, guard func(contracts.Binding) ([]store.Doc, error)) (contracts.Binding, error) {
+func (n *Netplane) publishRulesHeadLocked(ctx context.Context, l *listener, old, next *runtimeBinding, guard func(contracts.Binding) ([]store.Doc, error)) (contracts.Binding, error) {
 	next.Info.Ready, next.Info.State = true, "active"
 	docs := []store.Doc{{Kind: "binding", ID: next.Info.BindingID, Workspace: l.workspaceID, Value: next.Info, CreateOnly: true}}
-	if guard == nil {
-		return next.Info, errors.New("NETWORK_RULES_PUBLICATION_OWNER_REQUIRED")
+	var extra []store.Doc
+	if guard != nil {
+		var err error
+		extra, err = guard(next.Info)
+		if err != nil {
+			return next.Info, err
+		}
+		docs = append(docs, extra...)
 	}
-	extra, err := guard(next.Info)
-	if err != nil {
-		return next.Info, err
-	}
-	docs = append(docs, extra...)
 	sourceDocs, err := n.sourceHeadDocs(ctx, l, old.Info, next.Info)
 	if err != nil {
 		return next.Info, err
@@ -265,14 +221,11 @@ func (n *Netplane) identifySource(c *boundConn, tunnel, native string) error {
 	}
 	docs := []store.Doc{}
 	for _, row := range rows {
-		if row.State != "active" || row.TunnelID != "" || row.NativeConnectionID != "" {
-			return errors.New("NETWORK_SOURCE_IDENTITY_CHANGED")
-		}
 		id := store.NetworkBindingSourceID(row.WorkspaceID, row.BindingID, row.SourceID)
 		var old store.NetworkBindingSource
 		rev, e := n.DB.GetInWorkspace(ctx, "network_binding_source", id, row.WorkspaceID, &old)
-		if e != nil || old != row {
-			return errors.Join(e, errors.New("NETWORK_SOURCE_ASSOCIATION_CHANGED"))
+		if e != nil {
+			return e
 		}
 		row.TunnelID, row.NativeConnectionID = tunnel, native
 		docs = append(docs, store.Doc{Kind: "network_binding_source", ID: id, Workspace: row.WorkspaceID, Value: row, Expected: &rev})

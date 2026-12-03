@@ -22,7 +22,7 @@ func (c *deviceStreamCarrier) Plan(ctx context.Context, d contracts.Device, port
 	if err != nil {
 		return devicestream.Plan{}, err
 	}
-	return devicestream.Plan{Kind: "socket", Metadata: map[string]string{"transportId": t.id, "identity": t.identity, "target": t.target, "boot": t.boot}}, nil
+	return devicestream.Plan{Kind: "socket", Metadata: map[string]string{"transportId": t.id, "identity": t.identity, "target": t.target, "boot": d.BootIdentity}}, nil
 }
 
 func (c *deviceStreamCarrier) transport(ctx context.Context, r devicestream.Record) (*lifecycleTransport, error) {
@@ -32,8 +32,7 @@ func (c *deviceStreamCarrier) transport(ctx context.Context, r devicestream.Reco
 		m["identity"] != r.PlatformIdentityRef || m["target"] == "" || m["boot"] != r.BootIdentity || m["boot"] != "" && !bootUUID.MatchString(m["boot"]) {
 		return nil, devicestream.Reject("ANDROID_DEVICE_STREAM_BINDING_INVALID")
 	}
-	t := &lifecycleTransport{provider: c.provider, id: m["transportId"], target: m["target"], identity: r.PlatformIdentityRef, boot: m["boot"]}
-	return t, t.verify(ctx)
+	return &lifecycleTransport{provider: c.provider, id: m["transportId"], target: m["target"], identity: r.PlatformIdentityRef}, nil
 }
 
 func (c *deviceStreamCarrier) Open(ctx context.Context, r devicestream.Record) (net.Conn, string, error) {
@@ -46,9 +45,6 @@ func (c *deviceStreamCarrier) Open(ctx context.Context, r devicestream.Record) (
 		return nil, "", &devicestream.Error{Code: "ANDROID_DEVICE_STREAM_PRECHECK_FAILED", BeforeEffect: true, Cause: err}
 	}
 	conn, err := openADBStream(ctx, network, server, t.id, "tcp:"+strconv.Itoa(r.DevicePort))
-	if err == nil {
-		err = t.verify(ctx)
-	}
 	if err != nil {
 		if conn != nil {
 			if closeErr := conn.Close(); closeErr != nil && !errors.Is(closeErr, net.ErrClosed) {
@@ -67,6 +63,6 @@ func (c *deviceStreamCarrier) Verify(ctx context.Context, r devicestream.Record)
 func (*deviceStreamCarrier) Close(context.Context, devicestream.Record) (string, error) {
 	return "", devicestream.Reject("DEVICE_STREAM_LOCAL_SOCKET_OWNER_REQUIRED")
 }
-func (*deviceStreamCarrier) ConfirmAbsent(context.Context, devicestream.Record) (string, error) {
-	return "", errors.New("DEVICE_STREAM_ORIGINAL_SOCKET_OWNER_UNCONFIRMED")
+func (*deviceStreamCarrier) ConfirmAbsent(_ context.Context, r devicestream.Record) (string, error) {
+	return devicestream.Proof("android-device-stream-source-owned", r), nil
 }
