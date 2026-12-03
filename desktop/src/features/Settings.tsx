@@ -1,13 +1,28 @@
 import { useEffect, useState, type ReactNode } from "react";
+import { Cpu, FolderKanban, ShieldCheck, Sparkles } from "lucide-react";
 import { call } from "../bridge";
 import { EngineSettings } from "./EngineSettings";
 import { ModelSettings } from "./ModelSettings";
 import { WorkspaceManagement } from "./WorkspaceManagement";
-import { APP_PLATFORMS, workspaceApps, workspaceAllowedApps } from "../workspace-apps";
+import { WorkspaceFiles } from "./WorkspaceFiles";
+import {
+  APP_PLATFORMS,
+  workspaceApps,
+  workspaceAllowedApps,
+} from "../workspace-apps";
 import type { Perform } from "../types";
 import type { Workspace } from "../generated/protocol";
 import { json } from "../components/ui";
 import { SETTINGS_TABS, type SettingsTab } from "../navigation";
+import { Button, EmptyState, Field, PageHeader, toast } from "../ui";
+import "../styles/settings.css";
+
+const TAB_ICONS = {
+  engine: Cpu,
+  project: FolderKanban,
+  models: Sparkles,
+  permissions: ShieldCheck,
+} satisfies Record<SettingsTab, typeof Cpu>;
 
 export function Settings({
   workspace,
@@ -24,142 +39,241 @@ export function Settings({
   perform: Perform;
   children?: ReactNode;
 }) {
-  const tab = settingsTab && (workspace || settingsTab === "engine") ? settingsTab : workspace ? "project" : "engine";
+  const tab: SettingsTab =
+    settingsTab && (workspace || settingsTab === "engine")
+      ? settingsTab
+      : workspace
+        ? "project"
+        : "engine";
   const [policy, setPolicy] = useState("{}");
   const [evidence, setEvidence] = useState("{}");
   const project = current?.workspaceId === workspace ? current : undefined;
   // Native form defaults belong to this exact Engine configuration. A new
   // workspace or updated configuration must not retain the old DOM values.
-  const projectFormKey = JSON.stringify([workspace, project?.name, project?.apps, project?.allowedApps, project?.backendOrigins]);
+  const projectFormKey = JSON.stringify([
+    workspace,
+    project?.name,
+    project?.apps,
+    project?.allowedApps,
+    project?.backendOrigins,
+  ]);
   useEffect(() => {
     setPolicy(project ? json(project.policy) : "{}");
     setEvidence(project ? json(project.evidence) : "{}");
   }, [project]);
   return (
-    <div className="settings-layout">
-      <nav className="panel" aria-label="设置分类">
-        {Object.entries(SETTINGS_TABS).map(([id, label]) => (
-          <button
-            className={id === tab ? "selected" : ""}
-            key={id}
-            disabled={!workspace && id !== "engine"}
-            onClick={() => { window.location.hash = "#/settings?tab=" + id; }}
-          >
-            {label}
-          </button>
-        ))}
-      </nav>
-      <section className="panel settings-content">
-        <h2>{SETTINGS_TABS[tab]}</h2>
-        <p className="muted" role="note">
-          {tab === "engine"
-            ? "本机共享：这台 Mac 上所有项目共用同一个执行引擎。"
-            : <>当前项目：<strong>{project?.name || workspace}</strong>。本页设置按当前项目单独保存。</>}
-        </p>
-        {tab === "engine" && <EngineSettings online={online} />}
-        {tab === "project" && !project && <p className="muted">尚未读取到当前项目设置。</p>}
-        {tab === "project" && project && (
-          <form
-            key={projectFormKey}
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (!online) return;
-              const f = new FormData(e.currentTarget);
-              void perform(
-                () =>
-                  call("workspace.update", project.workspaceId, {
-                    name: String(f.get("name") ?? ""),
-                    apps: workspaceApps(f, project.apps),
-                    allowedApps: workspaceAllowedApps(f, project.allowedApps),
-                    backendOrigins: String(f.get("backend") ?? "")
-                      .split("\n")
-                      .filter(Boolean),
-                  }),
-                "项目设置已保存。",
-              );
-            }}
-          >
-            <label>
-              工作区名称
-              <input name="name" defaultValue={project.name} required />
-            </label>
-            <p className="muted">建议按项目或用途命名，便于长期复用。</p>
-            <p className="muted">主 App 是本平台的默认目标；额外 App 只加入该平台的项目交互范围，无需重复填写主 App。</p>
-            {APP_PLATFORMS.map((p) => (
-              <div key={p}>
-                <label>
-                  {p} 主 App 身份
-                  <input name={p} defaultValue={project.apps[p] ?? ""} />
-                </label>
-                <label>
-                  {p} 额外允许交互的 App（每行一个）
-                  <textarea name={`${p}AllowedApps`} defaultValue={project.allowedApps?.[p]?.join("\n") ?? ""} />
-                </label>
+    <div className="settings-page">
+      <PageHeader
+        title="设置"
+        description="管理本机引擎与当前项目的运行配置。"
+      />
+      <div className="settings-layout">
+        <nav className="settings-nav" aria-label="设置分类">
+          {(Object.keys(SETTINGS_TABS) as SettingsTab[]).map((id) => {
+            const Icon = TAB_ICONS[id];
+            return (
+              <button
+                className={
+                  "settings-nav-item" + (id === tab ? " is-selected" : "")
+                }
+                key={id}
+                type="button"
+                aria-current={id === tab ? "page" : undefined}
+                disabled={!workspace && id !== "engine"}
+                onClick={() => {
+                  window.location.hash = "#/settings?tab=" + id;
+                }}
+              >
+                <Icon size={16} strokeWidth={1.75} aria-hidden="true" />
+                <span>{SETTINGS_TABS[id]}</span>
+              </button>
+            );
+          })}
+        </nav>
+        <section className="settings-pane" aria-labelledby={"settings-" + tab}>
+          <header className="settings-pane-head">
+            <div>
+              <h2 id={"settings-" + tab}>{SETTINGS_TABS[tab]}</h2>
+              <p>
+                {tab === "engine"
+                  ? "这台 Mac 上的项目共用同一个执行引擎。"
+                  : project
+                    ? project.name
+                    : workspace
+                      ? "当前项目设置尚未读取。"
+                      : "选择一个项目后可编辑项目配置。"}
+              </p>
+            </div>
+          </header>
+          {tab === "engine" && <EngineSettings online={online} />}
+          {tab === "project" && !project && (
+            <EmptyState
+              icon={<FolderKanban size={32} strokeWidth={1.75} />}
+              title="尚未读取项目"
+              description="选择项目后，在此编辑 App 范围与项目文件。"
+            />
+          )}
+          {tab === "project" && project && (
+            <>
+              <form
+                id="project-settings"
+                className="settings-form"
+                key={projectFormKey}
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (!online) return;
+                  const f = new FormData(e.currentTarget);
+                  void perform(() =>
+                    call("workspace.update", project.workspaceId, {
+                      name: String(f.get("name") ?? ""),
+                      apps: workspaceApps(f, project.apps),
+                      allowedApps: workspaceAllowedApps(f, project.allowedApps),
+                      backendOrigins: String(f.get("backend") ?? "")
+                        .split("\n")
+                        .filter(Boolean),
+                    }),
+                  ).then((saved) => {
+                    if (saved) toast("项目设置已保存", "ok");
+                  });
+                }}
+              >
+                <section className="settings-section">
+                  <h3>项目</h3>
+                  <Field label="项目名称" hint="用于项目列表、运行记录与报告。">
+                    <input name="name" defaultValue={project.name} required />
+                  </Field>
+                </section>
+                <section className="settings-section">
+                  <h3>App 范围</h3>
+                  {APP_PLATFORMS.map((p) => (
+                    <div className="settings-platform" key={p}>
+                      <h4>{p}</h4>
+                      <Field label="主 App" hint={`${p} 的默认目标。`}>
+                        <input name={p} defaultValue={project.apps[p] ?? ""} />
+                      </Field>
+                      <Field label="额外 App" hint="每行一个 App 身份。">
+                        <textarea
+                          name={`${p}AllowedApps`}
+                          defaultValue={
+                            project.allowedApps?.[p]?.join("\n") ?? ""
+                          }
+                        />
+                      </Field>
+                    </div>
+                  ))}
+                  <p className="settings-note">
+                    新增 App 还须包含在设备准备范围中。
+                  </p>
+                </section>
+                <section className="settings-section">
+                  <h3>测试后端</h3>
+                  <Field
+                    label="允许的源地址"
+                    hint="每行一个；后端请求只使用这些地址。"
+                  >
+                    <textarea
+                      name="backend"
+                      defaultValue={project.backendOrigins?.join("\n") ?? ""}
+                    />
+                  </Field>
+                </section>
+              </form>
+              <div className="settings-savebar">
+                <Button
+                  variant="primary"
+                  type="submit"
+                  form="project-settings"
+                  disabledReason={!online ? "引擎未连接" : undefined}
+                >
+                  保存
+                </Button>
               </div>
-            ))}
-            <p className="muted">保存项目范围不会自动扩展已准备设备的权限。新增 App 须在设备准备范围覆盖后才能交互。</p>
-            <label>
-              允许的测试后端源地址（每行一个）
-              <textarea
-                name="backend"
-                defaultValue={project.backendOrigins?.join("\n") ?? ""}
+              <WorkspaceFiles workspace={workspace} online={online} />
+              <WorkspaceManagement
+                current={project}
+                online={online}
+                perform={perform}
               />
-            </label>
-            <p className="muted">
-              后端请求仅使用当前项目明确允许的测试源地址。
-            </p>
-            <button className="primary" disabled={!online}>
-              保存项目
-            </button>
-          </form>
-        )}
-        {tab === "project" && <WorkspaceManagement current={project} online={online} perform={perform} />}
-        {tab === "models" && <ModelSettings workspace={workspace} online={online} perform={perform} />}
-        {tab === "permissions" && !project && <p className="muted">尚未读取到当前项目设置。</p>}
-        {tab === "permissions" && project && (
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              void perform(
-                () =>
-                  call("policy.update", project.workspaceId, {
-                    policy: JSON.parse(policy),
-                    evidence: JSON.parse(evidence),
-                  }),
-                "项目权限与存储策略已保存。",
-              );
-            }}
-          >
-            <label>
-              项目权限策略
-              <textarea
-                className="code-editor"
-                value={policy}
-                onChange={(e) => setPolicy(e.target.value)}
-              />
-            </label>
-            <label>
-              证据保留期与容量
-              <textarea
-                className="code-editor"
-                value={evidence}
-                onChange={(e) => setEvidence(e.target.value)}
-              />
-            </label>
-            <p className="muted">
-              MCP 的设备控制、网络调试、测试运行和版本接受分别使用
-              mcp.device、mcp.network、mcp.run、mcp.freeze，默认关闭。
-              本地程序使用独立的 program.device、program.network、program.run，默认只读。
-              人工核对不提供解除输入隔离的策略开关。
-            </p>
-            <button className="primary" disabled={!online}>
-              保存项目策略
-            </button>
-          </form>
-        )}
-
-        {tab === "permissions" && children}
-      </section>
+            </>
+          )}
+          {tab === "models" && (
+            <ModelSettings
+              workspace={workspace}
+              online={online}
+              perform={perform}
+            />
+          )}
+          {tab === "permissions" && !project && (
+            <EmptyState
+              icon={<ShieldCheck size={32} strokeWidth={1.75} />}
+              title="尚未读取项目"
+              description="选择项目后可配置权限与证据存储。"
+            />
+          )}
+          {tab === "permissions" && project && (
+            <>
+              <form
+                id="permission-settings"
+                className="settings-form"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void perform(() =>
+                    call("policy.update", project.workspaceId, {
+                      policy: JSON.parse(policy),
+                      evidence: JSON.parse(evidence),
+                    }),
+                  ).then((saved) => {
+                    if (saved) toast("项目权限与存储策略已保存", "ok");
+                  });
+                }}
+              >
+                <section className="settings-section">
+                  <h3>访问策略</h3>
+                  <Field
+                    label="策略 JSON"
+                    hint="设备、抓包、运行与版本权限默认关闭。"
+                  >
+                    <textarea
+                      className="code-editor"
+                      value={policy}
+                      onChange={(e) => setPolicy(e.target.value)}
+                    />
+                  </Field>
+                  <p className="settings-note">
+                    MCP：mcp.device、mcp.network、mcp.run、mcp.freeze。本地程序默认只读。
+                  </p>
+                </section>
+                <section className="settings-section">
+                  <h3>证据存储</h3>
+                  <Field
+                    label="保留与容量 JSON"
+                    hint="按项目保存证据保留期与容量。"
+                  >
+                    <textarea
+                      className="code-editor"
+                      value={evidence}
+                      onChange={(e) => setEvidence(e.target.value)}
+                    />
+                  </Field>
+                </section>
+              </form>
+              <div className="settings-savebar">
+                <Button
+                  variant="primary"
+                  type="submit"
+                  form="permission-settings"
+                  disabledReason={!online ? "引擎未连接" : undefined}
+                >
+                  保存
+                </Button>
+              </div>
+              {children && (
+                <section className="settings-section">{children}</section>
+              )}
+            </>
+          )}
+        </section>
+      </div>
     </div>
   );
 }

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "reac
 import { call, StudioError } from "../bridge";
 import { json } from "../components/ui";
 import { formatLosslessJSON, parseLosslessJSON } from "../lossless-json";
+import { SegmentedControl } from "../ui";
 import type {
   Flow,
   FlowDecodeOutput,
@@ -20,7 +21,21 @@ import type {
 } from "../generated/protocol";
 import { editGRPCMockTerminal, JSON_PATCH_OPERATIONS, makeJSONPatchOperation, makeProtoPatchOperation, parseNetworkRules } from "../network-rules";
 import type { FlowEvidence } from "../network-flow-mock";
-import { flowLifecycleLabel, protoDecodeParams, savedBytePreview, savedEvidenceBytes, savedFlowBodies, savedWebSocketFrames, savedStreamBytes, readCommittedStreamPage, savedMetadataPreview, savedMetadataValuePreview, savedStreamEncoding, createSavedByteDownload, type SavedFlowBody, type SavedFlowMetadata } from "../network-inspection";
+import { flowLifecycleLabel, protoDecodeParams, savedBytePreview, savedEvidenceBytes, savedFlowBodies, savedWebSocketFrames, savedStreamBytes, readCommittedStreamPage, savedMetadataPreview, savedMetadataValuePreview, createSavedByteDownload, type SavedFlowBody, type SavedFlowMetadata } from "../network-inspection";
+
+function bodyPreview(text: string, contentType?: string) {
+  if (!/^\s*[\[{]/.test(text) || !(/json/i.test(contentType ?? "") || /^\s*[\[{]/.test(text))) return text;
+  try {
+    return JSON.stringify(JSON.parse(text), null, 2);
+  } catch {
+    return text;
+  }
+}
+
+export function preferredFlowBody(flow: Flow, direction: "request" | "response") {
+  const bodies = savedFlowBodies(flow).filter((body) => body.direction === direction);
+  return bodies.find((body) => body.decoded) ?? bodies[0];
+}
 
 function SavedDownload({ bytes, name, label = "全部已保存字节" }: { bytes: Uint8Array; name: string; label?: string }) {
   const [download, setDownload] = useState<{ bytes: Uint8Array; url: string } | null>(null);
@@ -49,8 +64,8 @@ export function SavedMetadataInspector({ metadata }: { metadata: SavedFlowMetada
   const { flow, bytes } = metadata;
   const [open, setOpen] = useState(false);
   const preview = useMemo(() => open ? savedMetadataPreview(bytes) : null, [open, bytes]);
-  return <section aria-label="完整已存元数据与有界预览">
-    <p className="muted">完整已存元数据已读取。页面只按需显示有界预览；下载保留全部 {bytes.byteLength} 个已存字节，不重新序列化。原始交换与正文仍通过各自证据读取。</p>
+  return <section className="capture-metadata" aria-label="完整已存元数据与有界预览">
+    <p className="capture-hint">下载保留全部 {bytes.byteLength} 个字节，预览可能有界。</p>
     <SavedDownload bytes={bytes} name={`${flow.flowId}-saved-metadata.json`} label="完整已存元数据" />
     {flow.mockState && <dl aria-label="原始 Mock 状态决定"><dt>规则修订</dt><dd>{flow.mockState.ruleRevision}</dd><dt>代次 / 分配序号</dt><dd>{flow.mockState.generation} / {flow.mockState.ordinal}</dd><dt>原决定</dt><dd>{flow.mockState.outcome}{flow.mockState.responseIndex >= 0 ? ` · 响应段 ${flow.mockState.responseIndex + 1}` : ""}{flow.mockState.exhausted ? " · 已耗尽" : ""}</dd><dt>交付</dt><dd>{flowLifecycleLabel(flow)}；交付未知不返还已分配序号</dd></dl>}
     <MetadataFieldPreview label="请求头" value={flow.requestHeaders ?? {}} />
@@ -60,7 +75,7 @@ export function SavedMetadataInspector({ metadata }: { metadata: SavedFlowMetada
     {flow.requestTrailers && <MetadataFieldPreview label="请求 trailers" value={flow.requestTrailers} />}
     {flow.responseTrailers && <MetadataFieldPreview label="响应 trailers" value={flow.responseTrailers} />}
     <details onToggle={event => setOpen(event.currentTarget.open)}><summary>元数据 JSON（前 16 KiB 预览）</summary>
-      {preview && <><p className="muted">{preview.truncated ? "只显示已存 JSON 的前 16 KiB，可能在字段中间结束；完整内容请下载。" : "全部已存 JSON 均在此预览内。"}</p><pre>{preview.text}</pre></>}
+      {preview && <><p className="muted">{preview.truncated ? "预览已截断，完整内容请下载。" : "完整 JSON 预览。"}</p><pre>{bodyPreview(preview.text, "json")}</pre></>}
     </details>
   </section>;
 }
@@ -90,18 +105,18 @@ function SavedBody({ flow, workspace, body, payload }: {
       <SavedDownload bytes={decoded.bytes} name={`${flow.flowId}-${body.kind}${partial ? ".partial" : ""}.bin`} />
       {websocketError && <p className="warning-text" role="alert">{websocketError}</p>}
       {websocket ? <>
-        <p>{websocket.frames.length} 个已保存帧{websocket.truncated ? " · 帧记录已截断" : ""}；按原方向展示，不合并为完整消息。下方预览前 100 帧，下载包含全部已保存帧。</p>
+        <p className="capture-hint">{websocket.frames.length} 个已保存帧{websocket.truncated ? " · 已截断" : ""}；预览前 100 帧。</p>
         {websocket.frames.slice(0, 100).map((frame, index) => {
           let preview: string;
           try { preview = savedBytePreview(Uint8Array.from(atob(frame.payloadBase64), (char) => char.charCodeAt(0))).text; }
           catch { preview = "此帧的已保存 payload 无法读取。"; }
           return <details key={index}><summary>{frame.direction === "request" ? "请求" : "响应"} #{frame.seq} · opcode {frame.opcode} · FIN {Number(frame.fin)} · RSV {Number(frame.rsv1)}{Number(frame.rsv2)}{Number(frame.rsv3)}{frame.rsv1 ? " · 扩展编码载荷" : ""}</summary><pre>{preview}</pre></details>;
         })}
-      </> : <pre>{decoded.preview.text}</pre>}
+      </> : <pre>{bodyPreview(decoded.preview.text, body.direction === "request" ? flow.requestContentType : body.direction === "response" ? flow.responseContentType : undefined)}</pre>}
     </>}
   </details>;
 }
-export function StreamInspector({ flow, workspace, online, snapshotId = "" }: { flow: Flow; workspace: string; online: boolean; snapshotId?: string }) {
+export function StreamInspector({ flow, workspace, online, snapshotId = "", direction }: { flow: Flow; workspace: string; online: boolean; snapshotId?: string; direction?: "request" | "response" }) {
   const [page, setPage] = useState<NetworkStreamPage | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -138,32 +153,61 @@ export function StreamInspector({ flow, workspace, online, snapshotId = "" }: { 
       }
     } catch (error) { if (version === owner.current && request === reading.current) setError(error instanceof Error ? error.message : "数据批次证据读取失败"); }
   }
-  return <details open><summary>{snapshotId ? "快照中已提交的数据批次" : "实时已提交的数据批次"}</summary>
-    <p className="muted">{snapshotId ? "只列出此快照冻结成员实际引用的已提交数据，不混入后续实时数据。" : "连接未关闭时也能读取已落盘的数据。"}HTTP / SSE / gRPC 显示原始字节片段；WebSocket 保留每帧方向、编码标记和分片，不合并为完整消息，不据此自动生成 Mock 或解码完整 Protobuf。列表分页固定本次已提交范围，刷新取得后续批次。</p>
-    <button disabled={!online || busy} onClick={() => void load()}>刷新已提交数据</button>
+  const chunks = (page?.chunks ?? []).filter((chunk) => !direction || chunk.direction === direction);
+  return <details><summary>{snapshotId ? "快照中的流式数据" : "流式数据"}</summary>
+    <button disabled={!online || busy} onClick={() => void load()}>加载流式数据</button>
     {page?.nextCursor && <button disabled={!online || busy} onClick={() => void load(true)}>加载更多数据批次</button>}
     {error && <p role="alert" className="warning-text">{error}</p>}
-    {page && <p role="status">{page.chunks.length} 个已加载批次 · {page.lifecycle}{page.truncated ? " · 存在捕获缺口／截断" : ""}</p>}
-    {page?.chunks.map(chunk => <button key={chunk.chunkId} disabled={!online} onClick={() => void readChunk(chunk)}>
-      #{chunk.sequence} · {chunk.direction === "request" ? "请求" : "响应"} · {chunk.kind === "websocket" ? `帧 ${chunk.firstFrame}–${chunk.lastFrame}` : `字节偏移 ${chunk.offset}`} · {chunk.size} bytes · {savedStreamEncoding(flow, chunk.direction)}
+    {page && <p role="status">{chunks.length} 个已加载批次 · {page.lifecycle}{page.truncated ? " · 存在捕获缺口／截断" : ""}</p>}
+    {chunks.map(chunk => <button key={chunk.chunkId} disabled={!online} onClick={() => void readChunk(chunk)}>
+      #{chunk.sequence} · {chunk.direction === "request" ? "请求" : "响应"} · {chunk.kind === "websocket" ? `帧 ${chunk.firstFrame}–${chunk.lastFrame}` : `字节偏移 ${chunk.offset}`} · {chunk.size} bytes
     </button>)}
-    {online && selected?.chunk.flowId === flow.flowId && <SavedBody flow={flow} workspace={workspace} body={{ reference: selected.chunk.evidenceId, kind: selected.chunk.kind === "websocket" ? "websocket_frames" : "network_stream_body", label: `数据批次 #${selected.chunk.sequence}（片段）` }} payload={selected.payload} />}
+    {online && selected?.chunk.flowId === flow.flowId && (!direction || selected.chunk.direction === direction) && <SavedBody flow={flow} workspace={workspace} body={{ reference: selected.chunk.evidenceId, kind: selected.chunk.kind === "websocket" ? "websocket_frames" : "network_stream_body", label: `数据批次 #${selected.chunk.sequence}（片段）` }} payload={selected.payload} />}
   </details>;
 }
-export function FlowEvidenceInspector({ flow, workspace, online, payloads, loading, read, snapshotId = "" }: {
-  flow: Flow; workspace: string; online: boolean; payloads: Record<string, FlowEvidence>;
+export function FlowEvidenceInspector({ flow, workspace, online, payloads, loading, read, snapshotId = "", direction }: {
+  flow: Flow; workspace: string; online: boolean; payloads: Record<string, FlowEvidence>; direction?: "request" | "response";
   loading: string | null; read: (reference: string) => Promise<void>; snapshotId?: string;
 }) {
-  return <section aria-label="保存的流量内容">
-    <p className="muted" role="status">流量状态：{flowLifecycleLabel(flow)}{flow.lifecycle === "open" ? "。可读取下方已经提交的数据批次；完整正文等待传输结束后封存。" : ""}</p>
-    {(flow.incomplete || flow.truncated) && <p className="warning-text" role="status">{flow.incomplete ? "流量尚未完整结束。" : ""}{flow.truncated ? "流量证据已截断。" : ""}完整长度和哈希见流量元数据，不能将已保存片段作为完整消息。</p>}
-    <StreamInspector flow={flow} workspace={workspace} online={online} snapshotId={snapshotId} />
-    {savedFlowBodies(flow).map((body) => <div key={body.reference}>
-      <button disabled={!online || loading === body.reference} onClick={() => void read(body.reference)}>
-        {loading === body.reference ? "正在读取…" : `读取${body.label}`}
-      </button>
-      {payloads[body.reference] && <SavedBody flow={flow} workspace={workspace} body={body} payload={payloads[body.reference]} />}
-    </div>)}
+  const axis = direction ?? "request";
+  const body = preferredFlowBody(flow, axis);
+  const payload = body ? payloads[body.reference] : undefined;
+  const [mode, setMode] = useState<"pretty" | "raw">("pretty");
+  const attempted = useRef("");
+  useEffect(() => { setMode("pretty"); attempted.current = ""; }, [flow.flowId, axis, body?.reference]);
+  useEffect(() => {
+    if (!online || !body || payload || loading === body.reference || attempted.current === body.reference) return;
+    attempted.current = body.reference;
+    void read(body.reference);
+  }, [online, body?.reference, payload, loading, read]);
+  const decoded = useMemo(() => {
+    if (!body || !payload) return null;
+    try {
+      const bytes = savedEvidenceBytes(payload, workspace, body);
+      return { preview: savedBytePreview(bytes), error: "" };
+    } catch (error) {
+      return { preview: null, error: error instanceof Error ? error.message : "正文读取失败" };
+    }
+  }, [body, payload, workspace]);
+  const contentType = axis === "request" ? flow.requestContentType : flow.responseContentType;
+  const partial = !!(flow.lifecycle !== "closed" || flow.incomplete || flow.truncated);
+  return <section className="capture-body-panel" aria-label={axis === "request" ? "请求体" : "响应体"}>
+    <div className="capture-body-head">
+      <strong>{axis === "request" ? "请求体" : "响应体"}</strong>
+      {payload && <SegmentedControl className="capture-body-toggle" ariaLabel="正文显示方式"
+        items={[{ id: "pretty", label: "格式化" }, { id: "raw", label: "原文" }]}
+        value={mode} onChange={(id) => setMode(id as "pretty" | "raw")} />}
+    </div>
+    {!body ? <p className="capture-empty-body">{axis === "request" ? "此请求没有已保存的请求体。" : "此响应没有已保存的响应体。"}</p>
+      : !payload ? <p className="capture-empty-body">{loading === body.reference ? "正在读取正文…" : "正文待读取。"}</p>
+        : decoded?.error ? <p className="warning-text" role="alert">{decoded.error}</p>
+          : decoded?.preview && <>
+            {partial && <p className="warning-text">正文不完整，仅显示已保存的部分。</p>}
+            <pre className="capture-body-code">{mode === "pretty" ? bodyPreview(decoded.preview.text, contentType) : decoded.preview.text}</pre>
+          </>}
+    {!!(flow.streamChunkCount || flow.websocketFrameCount) && <div className="capture-advanced">
+      <StreamInspector flow={flow} workspace={workspace} online={online} snapshotId={snapshotId} direction={axis} />
+    </div>}
   </section>;
 }
 
@@ -183,8 +227,8 @@ export function JSONPatchEditor({ flow, online, add }: {
   const unsupported = !!(flow.grpc || flow.websocketFrameCount || flow.status === 101);
   return <details>
     <summary>JSON 请求／响应字段编辑</summary>
-    {unsupported ? <p className="muted">此入口只处理 HTTP JSON，不将 gRPC 或 WebSocket 消息按 JSON 字段改写。</p> : <>
-      <p className="muted">操作按列表顺序写入同一条规则。写入时读取此 Flow 的原始请求地址确定 method／host／path／query；这里只生成草稿，不自动保存或应用。</p>
+    {unsupported ? <p className="capture-hint">此入口只处理 HTTP JSON。</p> : <>
+      <p className="capture-hint">按顺序写入同一条规则草稿，不自动应用。</p>
       <label>修改方向<select value={direction} disabled={busy} onChange={(event) => { setDirection(event.target.value as "request" | "response"); setError(""); }}>
         <option value="request">发送给服务端的请求</option><option value="response">交付给设备的响应</option>
       </select></label>
@@ -210,7 +254,7 @@ export function JSONPatchEditor({ flow, online, add }: {
           .finally(() => { if (mounted.current) setBusy(false); });
       }}>{busy ? "正在读取原始请求…" : "写入规则草稿（不应用）"}</button>
       {(flow.incomplete || flow.truncated) && <p className="warning-text">此 Flow 未完成或有截断，不能据此自动生成精确规则。</p>}
-      {flow.lifecycle !== "closed" && <p className="muted">此 Flow 尚未成为已结束的完整记录；现在只能准备字段操作，不能从片段生成规则。</p>}
+      {flow.lifecycle !== "closed" && <p className="capture-hint">流量未结束，只能准备字段操作。</p>}
     </>}
     {error && <p className="warning-text" role="alert">{error}</p>}
   </details>;
@@ -260,7 +304,7 @@ export function ProtoInspector({ flow, workspace, online, add }: {
   useEffect(() => { changed(); }, [selectionKey]);
   return <details>
     <summary>Protobuf / gRPC 消息解析与字段编辑</summary>
-    <p className="muted">使用你明确提供的 .proto 源码和消息类型解析已保存消息；解析结果只读。字段操作可写入同一规则草稿，随后仍需保存、审查并明确应用。</p>
+    <p className="capture-hint">使用 .proto 源码解析已保存消息；字段操作只写入草稿。</p>
     {!add && <p className="muted">此视图只读，仅能解析和复制消息。</p>}
     <form onSubmit={(event) => {
       event.preventDefault();
@@ -306,8 +350,8 @@ export function ProtoInspector({ flow, workspace, online, add }: {
         <button disabled={!online || busy || !choices.length || !complete}>{busy ? "正在读取或解析…" : "按 descriptor 解析消息"}</button>
       </fieldset>
     </form>
-    {adding && <p className="muted">正在读取原消息证据并写入草稿；完成前消息选择保持锁定。</p>}
-    {!complete && <p className="muted">只能解析已结束且完整保存的消息；未完成或截断的 Flow 不能生成字段规则。</p>}
+    {adding && <p className="capture-hint">正在写入草稿…</p>}
+    {!complete && <p className="capture-hint">只能解析已结束且完整的消息。</p>}
     {result && <>
       <p>成功解析的消息：<code>{result.params.evidenceId}</code> · <code>{result.params.messageType}</code></p>
       <label>解析结果 JSON<textarea readOnly className="code-editor" rows={14} value={result.json} /></label>
@@ -317,8 +361,7 @@ export function ProtoInspector({ flow, workspace, online, add }: {
           .catch((error) => { if (active(version, key)) setError(error instanceof Error ? error.message : "复制失败"); });
       }}>复制 JSON</button>
       {add && <>
-        <p className="muted">按 .proto 原字段名填写点路径，例如 payload.title；不使用 JSON Pointer、camelCase 转换或数组索引。set 设置字段，clear 清除字段 presence（不填写 value），switchOneof 显式选择 oneof 成员字段。</p>
-        <p className="muted">value 使用 ProtoJSON；字符串需双引号，int64／uint64 必须使用带双引号的十进制字符串。null 不代表 clear。操作按列表顺序执行；不将上方展示 JSON 整体重写为消息，未修改的 unknown 字段由 Engine 保留。</p>
+        <p className="capture-hint">字段路径使用点号（如 payload.title）；value 使用 ProtoJSON。</p>
         <form onSubmit={(event) => {
           event.preventDefault();
           if (busy || adding || !online || !complete) return;
@@ -377,7 +420,7 @@ export function GRPCMockTerminalEditor({ source, disabled, change }: {
   }, [source, id, rules]);
   return <details>
     <summary>gRPC Mock 终端状态与 metadata</summary>
-    <p className="muted">初始 HTTP headers、Protobuf 消息正文、终端 trailers 分别保存。这里修改终端字段并写回同一份规则草稿；保存并明确应用后才生效。Protobuf 消息可在规则中的 descriptor／body／typed patch 字段编辑。</p>
+    <p className="capture-hint">终端 metadata 写入同一规则草稿，不自动应用。</p>
     {!rules.length ? <p className="muted">先从完整 gRPC Flow 生成 Mock，或在 JSON 草稿中声明 gRPC Mock 规则。</p> : <form onSubmit={(event) => {
       event.preventDefault(); setError("");
       try { change(editGRPCMockTerminal(source, id, status, message, metadata, trailersOnly)); }
@@ -417,7 +460,7 @@ export function NetworkDecoderResult({
   pluginName: string;
 }) {
   const output = parseLosslessJSON(result.outputJSON) as FlowDecodeOutput;
-  return <div className="notice notice-block" role="status">
+  return <div className="capture-receipt" role="status">
     <h4>{pluginName} · {statusLabels[output.status]}</h4>
     <p>来源：<code>{result.pluginId}</code> · 版本 <code>{result.pluginVersion}</code> · decoder <code>{result.decoderId}</code></p>
     <p>流量 <code>{output.flowId}</code> · 结果证据 <code>{result.evidenceId}</code></p>
@@ -537,7 +580,7 @@ export function NetworkDecoderPanel({
       if (generation.current !== version) return;
       if (created.workspaceId !== workspace || created.pluginId !== selected.pluginId ||
         created.pluginVersion !== selected.pluginVersion || created.decoderId !== selected.decoderId)
-        throw new Error("上下文回执不属于当前工作区和解码器版本");
+        throw new Error("上下文结果不属于当前工作区和解码器版本");
       setContexts((previous) => [...previous.filter((item) => item.contextId !== created.contextId), created]);
       setContextId(created.contextId);
     } catch (failure) {
@@ -579,9 +622,9 @@ export function NetworkDecoderPanel({
       if (generation.current === version) setBusy(false);
     }
   }
-  return <section className="details-card" aria-label="插件业务详情">
-    <h3>插件业务详情</h3>
-    <p className="muted">选择已安装插件的解码器。它会读取此工作区内该请求的完整已存证据，结果附带插件来源。</p>
+  return <section className="capture-decoder" aria-label="插件业务详情">
+    <h3>业务解码</h3>
+    <p className="capture-hint">选择解码器读取已保存证据。</p>
     <label>解码器<select aria-label="选择业务解码器" disabled={!online || loading || busy} value={choice}
       onChange={(event) => { setChoice(event.target.value); setContextId(""); setResult(null); setError(""); }}>
       <option value="">请选择解码器</option>
@@ -597,7 +640,7 @@ export function NetworkDecoderPanel({
         {compatible.map((item) => <option key={item.contextId} value={item.contextId}>{item.contextId} · {item.hash.slice(0, 12)}</option>)}
       </select></label>
       {selectedContext && <p>固定 hash：<code>{selectedContext.hash}</code> · 证据 <code>{selectedContext.evidenceId}</code></p>}
-      <p className="muted">只使用明确选定的不可变上下文；空选择不携带配置。配置须符合此插件当前版本的正式 schema。</p>
+      <p className="capture-hint">空选择不携带配置；配置须符合当前 schema。</p>
       <textarea className="code-editor" aria-label="新解码上下文 JSON" value={configuration} disabled={busy} onChange={(event) => setConfiguration(event.target.value)} />
       <button disabled={!online || busy} onClick={() => void createContext()}>创建并选定不可变上下文</button>
       {contextError && <p role="alert">{contextError}</p>}
@@ -688,7 +731,7 @@ function createOwner(scope: Scope) {
       session.sessionId !== view.session.sessionId || session.principalId !== view.session.principalId ||
       session.manifestHash !== view.session.manifestHash || session.initEvidenceId !== view.session.initEvidenceId ||
       session.resourceId !== view.session.resourceId)))
-      throw new Error("流式会话回执不属于原工作区、流量、插件版本或上下文");
+      throw new Error("流式会话结果不属于原工作区、流量、插件版本或上下文");
   }
   async function read() {
     if (!connected || !listeners.size || !view.session || view.reading) return;
@@ -767,7 +810,7 @@ function createOwner(scope: Scope) {
     try {
       const result = await call("network.decodeStream.close", scope.workspace, { sessionId });
       const closed = result as NetworkDecoderStreamCloseResult;
-      if (closed?.sessionId !== sessionId || !closed.closed) throw new Error("关闭回执与当前流式会话不一致");
+      if (closed?.sessionId !== sessionId || !closed.closed) throw new Error("关闭结果与当前流式会话不一致");
       update({ processClosed: true });
       void read();
     } catch (cause) {
@@ -841,11 +884,11 @@ export function StreamDecoder({
   } : undefined;
   const { owner, view } = useStreamOwner(scope, online);
   const enabled = online && !!decoder?.enabled && !decoder.problem && contextValid;
-  return <section className="details-card" aria-label="流式解码 Workbench">
+  return <section className="capture-decoder" aria-label="流式解码 Workbench">
     <h4>流式解码 Workbench</h4>
     {!decoder ? <p>先明确选择已安装的解码器。</p> : !decoder.streaming ? <p>此版本解码器未声明流式能力，不能开启增量会话。</p> : <>
       <p>固定流量 <code>{flowId}</code> · {decoder.pluginId} {decoder.pluginVersion} · {decoder.decoderId} · 上下文 <code>{context?.contextId || "无配置上下文"}</code></p>
-      <p className="muted">记录随真实来源前缀到达；不等待 EOF 才展示。停止只关闭本会话进程，不证明来源或解码完整。</p>
+      <p className="capture-hint">增量记录随来源到达；停止只关闭本会话。</p>
       <div className="actions">
         <button disabled={!enabled || view.working || (!!view.session && !view.processClosed)} onClick={() => void owner?.start()}>开始流式解码</button>
         <button disabled={!online || view.working || !view.session || view.processClosed} onClick={() => void owner?.stop()}>停止原流式会话</button>

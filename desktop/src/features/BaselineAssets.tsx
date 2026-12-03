@@ -104,19 +104,22 @@ function contextFrom(form: FormData): BaselineContext {
   };
 }
 function confirmedRecord(value: unknown, workspace: string, name?: string): BaselineRecord {
-  const approval = approvalValue(value), record = object(value, "原基线批准回执");
+  const approval = approvalValue(value), record = object(value, "原基线批准记录");
   if (approval.workspaceId !== workspace || name !== undefined && approval.name !== name)
-    throw new Error("基线批准回执身份不一致。");
+    throw new Error("基线批准记录身份不一致。");
   if (record.importSource !== undefined) {
-    const source = object(record.importSource, "导入源回执");
-    if (typeof source.sha256 !== "string" || typeof source.evidenceId !== "string" || !source.evidenceId.trim()) throw new Error("导入源回执不完整。");
+    const source = object(record.importSource, "导入源记录");
+    if (typeof source.sha256 !== "string" || typeof source.evidenceId !== "string" || !source.evidenceId.trim()) throw new Error("导入源记录不完整。");
     approvalValue(source.importedApproval); contextValue(source.declaredContext);
   }
   return record as unknown as BaselineRecord;
 }
 
-export function BaselineAssets({ workspace, online }: { workspace: string; online: boolean }) {
-  const [open, setOpen] = useState(false);
+export function BaselineAssets({ workspace, online, open, onClose }: {
+  workspace: string; online: boolean; open?: boolean; onClose?: () => void;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const visible = open ?? expanded;
   const [name, setName] = useState("");
   const [evidenceId, setEvidenceId] = useState("");
   const [evidence, setEvidence] = useState<EvidencePayload>();
@@ -137,7 +140,7 @@ export function BaselineAssets({ workspace, online }: { workspace: string; onlin
   const current = (version: number, visit: number) => mounted.current && scope.current.version === version && generation.current === visit;
   useEffect(() => {
     mounted.current = true;
-    setOpen(false); setName(""); setEvidenceId(""); setEvidence(undefined); setEvidenceReady(false); setAcceptChecked(false);
+    setExpanded(false); setName(""); setEvidenceId(""); setEvidence(undefined); setEvidenceReady(false); setAcceptChecked(false);
     setSourceType(""); setExported(undefined); setImported(undefined); setImportName(""); setImportReady(false); setImportChecked(false);
     setReceipt(undefined); setError(""); setBusy("");
     return () => { mounted.current = false; generation.current++; };
@@ -171,19 +174,20 @@ export function BaselineAssets({ workspace, online }: { workspace: string; onlin
       const confirmed = confirmedRecord(record, workspace, chosenName);
       if (method === "baseline.accept" && confirmed.evidenceId !== evidence!.item.evidenceId ||
           method === "baseline.import" && confirmed.importSource?.sha256 !== imported!.hash)
-        throw new Error("基线批准回执与原截图或来源文件不一致。");
+        throw new Error("基线批准记录与原截图或来源文件不一致。");
       if (current(version, visit)) { setReceipt(confirmed); setAcceptChecked(false); setImportChecked(false); }
     } catch (error) { if (current(version, visit)) setError(message(error)); }
     finally { inFlight.current = false; if (mounted.current) setBusy(""); }
   }
   const blocked = !online || !!busy;
+  const close = () => onClose ? onClose() : setExpanded(false);
   return <>
-    <button type="button" onClick={() => setOpen(true)}>视觉基线</button>
-    {open && <Modal title="测试资产 · 视觉基线" close={() => setOpen(false)}><div className="baseline-assets">
+    {open === undefined && <button type="button" onClick={() => setExpanded(true)}>视觉基线</button>}
+    {visible && <Modal title="测试资产 · 视觉基线" close={close}><div className="baseline-assets">
       <p>当前工作区 <code>{workspace}</code>。视觉基线只表达人工批准的静态视觉预期，不证明业务逻辑或本次运行通过。本面板只读取已有截图证据，不操作设备。</p>
       {error && <p role="alert" className="warning-text">{error}</p>}
-      {receipt && <section aria-label="本地人工批准回执"><h3>本地人工批准回执</h3><ApprovalFacts record={receipt} />
-        {receipt.importSource && <><p>导入源文件证据 ID <code>{receipt.importSource.evidenceId}</code> · SHA-256 <code>{receipt.importSource.sha256}</code>。源文件的原批准身份仍是导入声明；以上批准人为本次本地回执。</p>
+      {receipt && <section aria-label="本地人工批准记录"><h3>本地人工批准记录</h3><ApprovalFacts record={receipt} />
+        {receipt.importSource && <><p>导入源文件证据 ID <code>{receipt.importSource.evidenceId}</code> · SHA-256 <code>{receipt.importSource.sha256}</code>。源文件的原批准身份仍是导入声明；以上批准人为本次本地记录。</p>
           <details><summary>保留的原批准与上下文（导入声明）</summary><ApprovalFacts record={receipt.importSource.importedApproval} /><ContextFacts context={receipt.importSource.declaredContext} /></details></>}
       </section>}
       <section><h3>批准已有截图</h3><p className="muted">填写当前工作区已存在的截图证据 ID，读取并核对后人工批准。相同名称会更新本地基线指向。</p>

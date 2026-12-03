@@ -1,11 +1,23 @@
 import { useEffect, useRef, useState } from "react";
+import { RefreshCw } from "lucide-react";
 import { call } from "../bridge";
 import { useStudio } from "../StudioContext";
 import type { DebugCheckpoint, DebugStatus } from "../generated/protocol";
-import { Badge, date, json } from "../components/ui";
+import { Badge, Button } from "../ui";
+import { date, json } from "../components/ui";
 
-export function Debug({ runId: requested = "" }: {runId?: string}) {
-  const {workspace, online, runActivity} = useStudio();
+function checkpointTone(status: DebugCheckpoint["status"]): "ok" | "warn" | "err" | "info" | "muted" {
+  return status === "paused" ? "warn" : status === "released" ? "ok" : status === "cancelled" ? "muted" : "err";
+}
+const checkpointLabels: Record<DebugCheckpoint["status"], string> = {
+  paused: "等待放行",
+  released: "已放行",
+  cancelled: "已取消",
+  unavailable: "不可用",
+};
+
+export function Debug({ runId: requested = "" }: { runId?: string }) {
+  const { workspace, online, runActivity } = useStudio();
   const runId = requested;
   const [status, setStatus] = useState<DebugStatus>();
   const [error, setError] = useState("");
@@ -14,49 +26,60 @@ export function Debug({ runId: requested = "" }: {runId?: string}) {
   const scope = useRef(0), mutation = useRef(false);
   useEffect(() => {
     const visit = ++scope.current;
-    setStatus(undefined); setError(""); setBusy(false); mutation.current=false;
+    setStatus(undefined); setError(""); setBusy(false); mutation.current = false;
     return () => { if (scope.current === visit) scope.current++; };
   }, [workspace, runId, online]);
   useEffect(() => {
     if (!online || !runId) return;
     let active = true;
-    void call("debug.status",workspace,{runId}).then(value => {
-      if (active) {setStatus(value);setError("");}
-    }).catch(cause => {if (active) setError(cause instanceof Error ? cause.message : "调试状态读取失败");});
-    return () => {active=false;};
-  }, [workspace,runId,online,runActivity[runId],revision]);
+    void call("debug.status", workspace, { runId }).then(value => {
+      if (active) { setStatus(value); setError(""); }
+    }).catch(cause => { if (active) setError(cause instanceof Error ? cause.message : "调试状态读取失败"); });
+    return () => { active = false; };
+  }, [workspace, runId, online, runActivity[runId], revision]);
   async function resume(checkpoint: DebugCheckpoint, mode: "step" | "continue") {
     if (!online || mutation.current || checkpoint.runId !== runId || checkpoint.status !== "paused") return;
     const visit = scope.current;
-    mutation.current=true;setBusy(true);setError("");
+    mutation.current = true; setBusy(true); setError("");
     try {
-      const value = await call("debug.resume",workspace,{runId,attemptId:checkpoint.attemptId,checkpointId:checkpoint.checkpointId,mode});
+      const value = await call("debug.resume", workspace, { runId, attemptId: checkpoint.attemptId, checkpointId: checkpoint.checkpointId, mode });
       if (value.runId !== runId || value.attemptId !== checkpoint.attemptId || value.checkpointId !== checkpoint.checkpointId || value.mode !== mode || !value.resumed)
-        throw new Error("放行回执与原 checkpoint 不一致");
-    } catch(cause) {
+        throw new Error("断点放行结果不一致");
+    } catch (cause) {
       if (visit === scope.current) setError(cause instanceof Error ? cause.message : "放行请求失败");
     } finally {
-      if (visit === scope.current) {mutation.current=false;setBusy(false);setRevision(value => value+1);}
+      if (visit === scope.current) { mutation.current = false; setBusy(false); setRevision(value => value + 1); }
     }
   }
   if (status?.enabled === false) return null;
-  return <section className="panel" aria-label="SDK 调试门禁">
-    <h2>SDK 操作断点</h2>
-    <p className="muted">运行创建时开启调试，Engine 会在每个真实 SDK 操作前暂停。这里不能暂停任意 JavaScript；单步仅放行当前尝试的一项操作。</p>
-    <div className="actions"><button disabled={!online || !runId || busy} onClick={() => setRevision(value => value+1)}>只读刷新断点</button></div>
-    {!online && <p role="status">执行引擎连接尚未就绪，暂时无法读取或放行操作。</p>}
-    {error && <p role="alert">{error}</p>}
+  return <section className="run-debug" id="run-debug" aria-label="调试断点">
+    <div className="run-section-heading">
+      <h2>断点</h2>
+      <Button
+        size="sm"
+        variant="ghost"
+        icon={<RefreshCw size={16} strokeWidth={1.75} />}
+        disabled={!online || !runId || busy}
+        onClick={() => setRevision(value => value + 1)}
+      >刷新</Button>
+    </div>
+    {!online && <p className="run-muted">引擎未连接，暂不能读取断点。</p>}
+    {error && <p className="run-warning-text" role="alert">{error}</p>}
     {status?.runId === runId && <>
-      <p role="status">{status.enabled ? "此运行已开启 SDK 调试" : "此运行未开启调试，不能事后插入断点"}</p>
-      {status.checkpoints.map(checkpoint => <article className="check-card" key={checkpoint.checkpointId} data-checkpoint={checkpoint.checkpointId}>
-        <div className="panel-heading"><strong>{checkpoint.operation}</strong><Badge state={checkpoint.status}>{checkpoint.status}</Badge></div>
-        <p><code>{checkpoint.attemptId}</code> · {date(checkpoint.createdAt)} · {checkpoint.mode}</p>
-        <pre>{json(checkpoint.params)}</pre>
-        <div className="actions"><button disabled={!online || busy || checkpoint.status!=="paused"} onClick={() => void resume(checkpoint,"step")}>单步放行此操作</button>
-          <button disabled={!online || busy || checkpoint.status!=="paused"} onClick={() => void resume(checkpoint,"continue")}>继续此尝试</button></div>
-        <p className="muted">继续仅影响此 attempt，其他设备和尝试的断点保持原状态。</p>
+      <p className="run-muted">{status.enabled ? "此运行已开启调试。" : "此运行未开启调试，不能事后插入断点。"}</p>
+      {status.checkpoints.map(checkpoint => <article className="run-checkpoint" key={checkpoint.checkpointId} data-checkpoint={checkpoint.checkpointId}>
+        <div className="run-checkpoint-head">
+          <strong>{checkpoint.operation}</strong>
+          <Badge tone={checkpointTone(checkpoint.status)}>{checkpointLabels[checkpoint.status]}</Badge>
+        </div>
+        <small><code>{checkpoint.attemptId}</code> · {date(checkpoint.createdAt)} · {checkpoint.mode}</small>
+        <details><summary>参数</summary><pre>{json(checkpoint.params)}</pre></details>
+        <div className="run-inline-actions">
+          <Button size="sm" variant="secondary" disabled={!online || busy || checkpoint.status !== "paused"} onClick={() => void resume(checkpoint, "step")}>单步</Button>
+          <Button size="sm" variant="secondary" disabled={!online || busy || checkpoint.status !== "paused"} onClick={() => void resume(checkpoint, "continue")}>继续</Button>
+        </div>
       </article>)}
-      {!status.checkpoints.length && <p>尚无 SDK checkpoint；这不表示设备输入已经完成。</p>}
+      {!status.checkpoints.length && <p className="run-empty-line">还没有断点。</p>}
     </>}
   </section>;
 }

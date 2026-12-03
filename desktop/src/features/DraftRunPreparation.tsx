@@ -2,6 +2,7 @@ import { useState } from "react";
 import { DeviceChoices } from "../components/ui";
 import { deviceLabel } from "../device-state";
 import type { CollectedDefinition, Device } from "../generated/protocol";
+import "../styles/runs.css";
 
 // Read App identity only from the prepared definition, including an explicitly
 // empty map. Current project suggestions cannot authorize another draft's App.
@@ -22,7 +23,7 @@ export function DraftRunPreparation({ definition, apps, devices, online, blocked
   const [deviceIds, setDeviceIds] = useState<string[]>([]);
   const [error, setError] = useState("");
   const deviceApps = Object.fromEntries(devices.flatMap(device => apps[device.platform] ? [[device.deviceId, apps[device.platform]]] : []));
-  return <form onChange={event => {
+  return <form className="draft-prep" onChange={event => {
     const selected = new FormData(event.currentTarget).getAll("devices").map(String);
     if (selected.join("\n") !== deviceIds.join("\n")) setDeviceIds(selected);
   }} onSubmit={event => {
@@ -32,12 +33,19 @@ export function DraftRunPreparation({ definition, apps, devices, online, blocked
     if (!online || blocked || selected.join("\n") !== deviceIds.join("\n")) return;
     submit(selected);
   }}>
+    <div className="section-header">
+      <div>
+        <span className="section-eyebrow">执行准备</span>
+        <h2>{action === "qualify" ? "选择资格验证设备" : "选择草稿试跑设备"}</h2>
+        <p>只使用本次版本中的 App 快照；设备选择不会改写用例。</p>
+      </div>
+    </div>
     <p>本次执行种类：<strong>{action === "qualify" ? "无需模型资格验证（qualification）" : "草稿试跑（draft）"}</strong></p>
-    <p>不可变执行定义：<code>{definition.definitionHash}</code> · {definition.manifest.length} 个用例/数据行。</p>
+    <p>本次版本：r{revision} · {definition.manifest.length} 个用例/数据行。</p>
     <DeviceChoices devices={devices} selected={deviceIds} allowUnready />
     {deviceIds.map(deviceId => <p className="muted" key={deviceId}>{deviceLabel(devices.find(device => device.deviceId === deviceId), deviceId)} 的定义 App：<code>{deviceApps[deviceId] || "此定义未声明该平台 App"}</code></p>)}
     {error && <p role="alert">{error}</p>}
-    <button className="primary" disabled={!online || blocked || !deviceIds.length}>
+    <button className="btn btn-primary" disabled={!online || blocked || !deviceIds.length}>
       {action === "qualify" ? `验证 r${revision}` : `试跑 r${revision}`}
     </button>
   </form>;

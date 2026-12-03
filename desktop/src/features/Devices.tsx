@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { Smartphone } from "lucide-react";
 import { useStudio } from "../StudioContext";
 import { call, StudioError } from "../bridge";
 import type { Perform, Draft, Session } from "../types";
@@ -17,17 +18,9 @@ import type {
   NativeInput,
   WirelessConnectResult,
 } from "../generated/protocol";
-import {
-  Badge,
-  Empty,
-  Modal,
-  DeviceChoices,
-  date,
-  json,
-  names,
-} from "../components/ui";
+import { Badge, EmptyState } from "../ui";
 import { DevicePreparation } from "./DevicePreparation";
-import { androidDebugIssue, deviceState, canObserve, canInput, deviceCarriers, deviceOccupancyLabel } from "../device-state";
+import { androidDebugIssue, deviceState, canObserve, canInput, deviceCarriers, deviceLabel, deviceOccupancyLabel } from "../device-state";
 import { Preview } from "../Preview";
 import { createCanvasGesture, type CanvasCancellation, type CanvasPointer, type CanvasSurface } from "../canvas-gesture";
 import { recordingClient, type RecordingView } from "../recording-client";
@@ -40,17 +33,53 @@ import { selectorSuggestions } from "../inspector";
 import { AppSDKTools } from "./AppSDKTools";
 import { ManualInputReceipt, publicInputReceipt, type ManualInputReceiptFacts } from "./ManualInputReceipt";
 
-export function DeviceProxyLine({ device }: { device: Device }) {
+function moment(value?: string) {
+  return value ? new Date(value).toLocaleString("zh-CN", { hour12: false }) : "—";
+}
+
+function resolutionLabel(observation: Observation | null) {
+  const size = observation?.viewport.physicalSize;
+  if (!Array.isArray(size) || size.length < 2) return "";
+  const [width, height] = size.map(Number);
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return "";
+  return `${Math.trunc(width)} × ${Math.trunc(height)}`;
+}
+
+export function DeviceProxyLine({ device, compact = false }: { device: Device; compact?: boolean }) {
   const proxy = device.proxy;
-  if (!proxy) return null;
+  if (!proxy) {
+    if (!compact) return null;
+    return (
+      <p className="device-proxy is-compact">
+        <span>代理</span>
+        <code>未配置</code>
+      </p>
+    );
+  }
+  if (compact) {
+    const mode = proxy.mode === "automatic" ? "自动代理" : proxy.mode === "mac_system" ? "Mac 系统代理" : "手动代理";
+    return (
+      <p className="device-proxy is-compact" title={`${mode} · ${proxy.address}`}>
+        <span>代理</span>
+        <code>{proxy.address}</code>
+      </p>
+    );
+  }
   return (
     <p className="device-proxy">
       {proxy.mode === "automatic" ? <>代理：自动（<code>{proxy.address}</code>）</>
         : proxy.mode === "mac_system" ? <>代理：Mac 系统代理（<code>{proxy.address}</code>）</>
         : <>代理：请在设备 WLAN 设置里手动填 <code>{proxy.address}</code></>}
-      {proxy.mode === "manual" && <button type="button" className="subtle" onClick={() => void navigator.clipboard.writeText(proxy.address)}>复制</button>}
+      {proxy.mode === "manual" && <button type="button" className="subtle" onClick={() => {
+        void navigator.clipboard.writeText(proxy.address).then(() => deviceToast("代理地址已复制"));
+      }}>复制</button>}
     </p>
   );
+}
+
+// ui2_foundation: replace with the shared toast export once it lands.
+export function deviceToast(message: string) {
+  window.dispatchEvent(new CustomEvent("vilox:toast", { detail: { message } }));
 }
 
 const canvasCancellationNotice: Record<CanvasCancellation, string> = {
@@ -71,6 +100,7 @@ export function DeviceCard({
   onDraft,
   workspaceView = "control",
   wirelessConnection,
+  setupRequest = 0,
 }: {
   device: Device;
   preparation?: PreparationSummary;
@@ -81,6 +111,7 @@ export function DeviceCard({
   onDraft: (workspaceId: string, reference: CaseDraftBase) => void;
   workspaceView?: "control" | "inspector" | "recording";
   wirelessConnection?: WirelessConnectResult;
+  setupRequest?: number;
 }) {
   const { deviceOccupancies, workspaces } = useStudio();
   const [preview, setPreview] = useState<"h264" | "screenshots" | null>(null);
@@ -112,6 +143,7 @@ export function DeviceCard({
   const visibleFrame = frame?.key === sessionKey && eligible ? frame : null;
   const observation = visibleFrame?.observation ?? null;
   const image = visibleFrame?.image ?? "";
+  const resolution = resolutionLabel(observation);
   latest.current = { ...latest.current, key: sessionKey, owner: ownerKey, receiptScope, online, controllable: eligible, readable, activeInputId: d.activeInputId ?? "", observationId: observation?.obsId ?? "" };
   const [recordNotice, setRecordNotice] = useState("");
   const [recordingView, setRecordingView] = useState<RecordingView>({ key: sessionKey, busy: false, message: "" });
@@ -128,6 +160,15 @@ export function DeviceCard({
   const textScope = selection ? JSON.stringify([sessionKey, selection.appContext, selection.selector ?? { nodeId: selection.nodeId }]) : "";
   const [setup, setSetup] = useState(false);
   const setupSection = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!setupRequest) return;
+    setSetup(true);
+    const frame = requestAnimationFrame(() => {
+      setupSection.current?.scrollIntoView({ block: "start" });
+      setupSection.current?.focus({ preventScroll: true });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [setupRequest]);
   const [switchBusy, setSwitchBusy] = useState(false);
   const switchActive = useRef(false);
   const [switchNotice, setSwitchNotice] = useState("");
@@ -136,7 +177,7 @@ export function DeviceCard({
       .filter(carrier => ["wifi", "network"].includes(carrier.kind) && carrier.state === "available")
       .map(carrier => ({
         target: carrier.debugTarget,
-        label: carrier.kind === "wifi" ? "Wi-Fi 调试载体" : "网络调试载体",
+        label: carrier.kind === "wifi" ? "Wi-Fi 调试连接" : "网络调试连接",
       })),
     ...(wirelessConnection && wirelessConnection.platform !== "ios"
       ? [{ target: wirelessConnection.target, label: "无线入口已确认" }]
@@ -162,7 +203,7 @@ export function DeviceCard({
       try {
         const result = await call("device.connection.switchWireless", workspace, { deviceId: d.deviceId });
         if (!result || result.deviceId !== d.deviceId || result.platform !== d.platform || result.control?.sessionId !== sessionId)
-          throw new StudioError("WIRELESS_SWITCH_RECEIPT_UNCONFIRMED", "切换回执与当前设备或原生会话不一致。");
+          throw new StudioError("WIRELESS_SWITCH_RECEIPT_UNCONFIRMED", "切换结果与当前设备或原生会话不一致。");
         setSwitchNotice("已切换无线连接。请核对下方接入进度与当前原生控制状态。");
         return result;
       } catch (reason) {
@@ -386,7 +427,7 @@ export function DeviceCard({
       if (!sameOwner(ownerKey)) return;
       const captured = current(key) && latest.current.controllable && await observe(h, key);
       if (!captured && sameOwner(ownerKey)) throw new StudioError("MANUAL_READ_CONTEXT_CHANGED",
-        "执行连接或控制资格已变化，本次画面读取已结束；请核对状态后更新画面。");
+        "执行器或控制资格已变化，本次画面读取已结束；请核对状态后更新画面。");
     } finally {
       if (sameOwner(ownerKey)) setReadingOwner("");
     }
@@ -479,22 +520,22 @@ export function DeviceCard({
         let native: NativeInput | undefined;
         if ("recording" in response) {
           if (response.recording.workspaceId !== workspace || response.recording.deviceId !== d.deviceId || response.recording.holdId !== h.holdId)
-            throw new StudioError("NATIVE_EXECUTION_INTERRUPTED", "录制回执与当前控制不一致。");
+            throw new StudioError("NATIVE_EXECUTION_INTERRUPTED", "录制结果与当前控制不一致。");
           facts.recordingId = response.recording.recordingId;
           native = response.input;
         } else {
           if (response.workspaceId !== workspace || response.deviceId !== d.deviceId || response.operationId !== inputId || response.kind !== "native")
-            throw new StudioError("NATIVE_EXECUTION_INTERRUPTED", "操作回执与当前设备不一致。");
+            throw new StudioError("NATIVE_EXECUTION_INTERRUPTED", "操作结果与当前设备不一致。");
           facts.operationReceipt = { operationId: response.operationId, state: response.state, code: response.code,
             startedAt: response.startedAt, updatedAt: response.updatedAt };
           native = "inputId" in response.result ? response.result : undefined;
         }
         if (!native && "recording" in response && response.recording.state === "incomplete" && !response.recording.pendingOperationId)
           throw new StudioError(response.recording.errorCode || "RECORDING_OPERATION_FAILED", "录制原操作未完成，Engine 未登记待结算输入；未生成成功步骤。");
-        if (!native) throw new StudioError("NATIVE_EXECUTION_INTERRUPTED", "原生操作回执缺少输入结果。");
-        if (!("settlement" in native) || typeof native.settlement !== "string") throw new StudioError("NATIVE_EXECUTION_INTERRUPTED", "原生操作回执缺少有效结算结果。");
+        if (!native) throw new StudioError("NATIVE_EXECUTION_INTERRUPTED", "原生操作结果缺少输入结果。");
+        if (!("settlement" in native) || typeof native.settlement !== "string") throw new StudioError("NATIVE_EXECUTION_INTERRUPTED", "原生操作结果缺少有效结算结果。");
         if (native.deviceId !== d.deviceId || native.holdId !== h.holdId || !recording && native.inputId !== inputId)
-          throw new StudioError("NATIVE_EXECUTION_INTERRUPTED", "原生输入回执不属于当前设备与控制。");
+          throw new StudioError("NATIVE_EXECUTION_INTERRUPTED", "原生输入结果不属于当前设备与控制。");
         facts.input = publicInputReceipt(native);
         retainInputReceipt(facts);
         receipt = native;
@@ -568,26 +609,80 @@ export function DeviceCard({
       if (current(key)) return await call("manual.stop", workspace, { deviceId: d.deviceId, holdId: hold.holdId });
     }, "停止请求已登记，等待原生结算。");
   }
+  function toggleSetup() {
+    const next = !setup;
+    setSetup(next);
+    if (!next) return;
+    requestAnimationFrame(() => {
+      setupSection.current?.scrollIntoView({ block: "start" });
+      setupSection.current?.focus({ preventScroll: true });
+    });
+  }
   return (
     <article
-      className="device-card"
+      className="device-card devices-workspace-card"
       data-device-id={d.deviceId}
       data-device-state={state.status}
       data-search={(d.alias ?? "") + " " + d.model + " " + d.platform}
     >
-      <div className="device-card-title">
-        <div>
-          <h2>{d.alias || d.model || d.deviceId.slice(-8)}</h2>
-          <span className="muted">
-            {d.platform} · {d.kind === "simulator" ? "模拟器" : d.kind === "physical" ? "真机" : "环境待确认"} · {d.osVersion || "版本待检查"}
-          </span>
-        </div>
-        <Badge state={state.badge}>{state.label}</Badge>
+      {d.holdId && <p role="status" aria-label="设备占用状态">{deviceOccupancyLabel(d, deviceOccupancies, workspaces, workspace)} · <code>{d.holdId}</code></p>}
+      <div className="actions device-actions">
+        {hold ? (
+          <>
+            <button
+              disabled={!online || !eligible || acting}
+              onClick={() => void updateFrame()}
+            >
+              更新画面
+            </button>
+            <button
+              disabled={!online || acting}
+              onClick={() => void action(async (key) => {
+                initialRead.current = null;
+                capture.current++;
+                setReadyKey(""); setFrame(null); setSelection(null);
+                await call("manual.close", workspace, { holdId: hold.holdId });
+                if (current(key)) { setFrame(null); setReadyKey(""); }
+              })}
+            >
+              结束控制
+            </button>
+            <button
+              className="danger"
+              disabled={!online}
+              onClick={stop}
+            >
+              停止
+            </button>
+          </>
+        ) : (
+          <button
+            className="primary"
+            disabled={!online || !nativeReady || !!d.holdId || acting}
+            onClick={() => void action(async (key) => {
+              try {
+                const opened = await call("manual.open", workspace, { deviceId: d.deviceId });
+                const openedOwner = [workspace, d.deviceId, opened.holdId, opened.epoch, d.epoch].join(":");
+                if (sameOwner(ownerKey) || sameOwner(openedOwner)) {
+                  initialRead.current = { owner: openedOwner, holdId: opened.holdId };
+                  setControlHold(opened.holdId);
+                }
+              } catch (error) {
+                if (error instanceof StudioError && error.code === "NATIVE_APP_SCOPE_PREPARATION_REQUIRED") {
+                  if (current(key)) setSetup(true);
+                  throw new StudioError(error.code, "当前执行器尚未包含本项目的 App，请先完成下方准备步骤。", error.data);
+                }
+                throw error;
+              }
+            })}
+          >
+            手工控制
+          </button>
+        )}
+        <button disabled={!online} onClick={toggleSetup}>
+          准备步骤
+        </button>
       </div>
-      <p className="device-state-detail" role="status">{state.detail}</p>
-      {d.holdId && <p role="status" aria-label="设备占用归属">{deviceOccupancyLabel(d, deviceOccupancies, workspaces, workspace)} · <code>{d.holdId}</code></p>}
-      <p className="device-carriers">{deviceCarriers(d)}</p>
-      <DeviceProxyLine device={d} />
       {debugIssue && <p className="warning-text">{debugIssue}</p>}
       <div
         ref={canvasFrame}
@@ -640,28 +735,31 @@ export function DeviceCard({
             data-control-surface="true"
             draggable={false}
             onDragStart={(event) => event.preventDefault()}
-            alt={`${d.alias ?? d.model}，采集于 ${date(observation?.studioEnd)}`}
+            alt={`${d.alias ?? d.model}，采集于 ${moment(observation?.studioEnd)}`}
           />
         ) : (
           <div className="canvas-empty">
-            <span>▣</span>
+            <Smartphone size={32} strokeWidth={1.75} />
             <p>{hold ? "取一张新画面开始观察" : "打开手工控制后观察"}</p>
-            <small>按需截图 · 预览不代表回执</small>
+            <small>按需截图 · 预览不是操作结果</small>
           </div>
         )}
         {workspaceView === "inspector" && observation && !preview && <InspectorOverlay observation={observation}
           selected={selected?.nodeId} choose={nodeId => { if (!blocked && current(sessionKey)) setSelection(captureNativeSelection(sessionKey, observation, nodeId)); }} />}
       </div>
-      <p className="muted" role="status">{preview ? "预览中；停止预览后操作采集画面。" : workspaceView === "inspector" ? "检查模式：画面选择只读取元素事实。需要操作时请明确点击下方操作按钮。" : "采集画面：单击点击，拖动滑动（0.1–3 秒）。"}{canvasNotice && ` ${canvasNotice}`}</p>
+      <p className="devices-device-caption" role="status" aria-live="off">
+        {deviceLabel(d)}{resolution ? ` · ${resolution}` : observation ? " · 分辨率待确认" : " · 等待画面"}
+      </p>
+      <p className="muted" role="status">{preview ? "预览中。" : workspaceView === "inspector" ? "检查模式：选择元素只读取界面。" : "点击，拖动滑动。"}{canvasNotice && ` ${canvasNotice}`}</p>
       {/* Keep the hint's space when focus leaves, so buttons do not move between pointerdown and pointerup. */}
       <div className="focus-hint">
-        画布可发送设备支持的回车／退格／Esc · 文本请在本地草稿编辑 · ⌃⌥Esc 退出 · ⌘. 请求停止
+        回车／退格／Esc · ⌃⌥Esc 退出 · ⌘. 停止
       </div>
       <div className="capture-caption">
         {observation
-          ? `新采集 #${observation.captureSeq} · ${date(observation.studioEnd)}`
+          ? `新采集 #${observation.captureSeq} · ${moment(observation.studioEnd)}`
           : "尚无画面"}
-        <span>预览 ≠ 操作回执</span>
+        <span>预览 ≠ 操作结果</span>
       </div>
       <div className="actions preview-actions">
         <button
@@ -692,72 +790,22 @@ export function DeviceCard({
             <li key={key}>
               <span>{title}</span>
               <span title={d.readiness[key]?.basis}>
-                <Badge state={d.readiness[key]?.status ?? "unknown"} />
+                <Badge tone={
+                  d.readiness[key]?.status === "ready" ? "ok"
+                    : d.readiness[key]?.status === "needs_setup" ? "warn"
+                    : d.readiness[key]?.status === "unavailable" || d.readiness[key]?.status === "offline" ? "err"
+                    : "muted"
+                }>{
+                  { ready: "就绪", needs_setup: "需要设置", unavailable: "不可用", offline: "不可用", unknown: "待确认" }[d.readiness[key]?.status ?? "unknown"]
+                }</Badge>
               </span>
             </li>
           ))}
         </ul>
-        <p className="muted">设备发现：{d.presence?.basis ?? "尚未确认"} · {date(d.presence?.checkedAt)}</p>
-        <p className="muted">执行连接：{d.control?.basis ?? "尚未接入"} · {date(d.control?.checkedAt)}</p>
+        <p className="muted">设备发现：{d.presence?.basis ?? "尚未确认"} · {moment(d.presence?.checkedAt)}</p>
+        <p className="muted">执行器：{d.control?.basis ?? "尚未准备"} · {moment(d.control?.checkedAt)}</p>
         <p className="muted">代理与证书仅用于抓包和 Mock，不影响纯界面测试。</p>
       </details>
-      <div className="actions device-actions">
-        {hold ? (
-          <>
-            <button
-              disabled={!online || !eligible || acting}
-              onClick={() => void updateFrame()}
-            >
-              更新画面
-            </button>
-            <button
-              disabled={!online || acting}
-              onClick={() => void action(async (key) => {
-                initialRead.current = null;
-                capture.current++;
-                setReadyKey(""); setFrame(null); setSelection(null);
-                await call("manual.close", workspace, { holdId: hold.holdId });
-                if (current(key)) { setFrame(null); setReadyKey(""); }
-              })}
-            >
-              结束控制
-            </button>
-            <button
-              className="danger"
-              disabled={!online}
-              onClick={stop}
-            >
-              ■ 停止
-            </button>
-          </>
-        ) : (
-          <button
-            className="primary"
-            disabled={!online || !nativeReady || !!d.holdId || acting}
-            onClick={() => void action(async (key) => {
-              try {
-                const opened = await call("manual.open", workspace, { deviceId: d.deviceId });
-                const openedOwner = [workspace, d.deviceId, opened.holdId, opened.epoch, d.epoch].join(":");
-                if (sameOwner(ownerKey) || sameOwner(openedOwner)) {
-                  initialRead.current = { owner: openedOwner, holdId: opened.holdId };
-                  setControlHold(opened.holdId);
-                }
-              } catch (error) {
-                if (error instanceof StudioError && error.code === "NATIVE_APP_SCOPE_PREPARATION_REQUIRED") {
-                  if (current(key)) setSetup(true);
-                  throw new StudioError(error.code, "当前执行器尚未包含本项目的 App，请先完成下方准备步骤。", error.data);
-                }
-                throw error;
-              }
-            })}
-          >
-            手工控制
-          </button>
-        )}
-        <button disabled={!online} onClick={() => setSetup(!setup)}>
-          准备步骤
-        </button>
-      </div>
       {hold && <div className="manual-session" role="status" data-hold-id={hold.holdId}>
         {!nativeReady ? "控制连接当前不可用；原手工会话已保留"
           : d.activeInputId ? "原生操作尚未结算，暂不接收新输入"
@@ -773,9 +821,20 @@ export function DeviceCard({
       <AppSDKTools key={sessionKey} workspace={workspace} device={d} hold={hold} online={online}
         ready={eligible && readyKey === sessionKey && !acting} observedApp={observation?.appContext ?? ""} perform={perform}
         recording={recordingState ? {view:recordingState,call:recorder.sdkCall} : undefined}/>
+      {!hold && workspaceView !== "control" && (
+        <section className="device-tools">
+          <EmptyState
+            icon={<Smartphone size={32} strokeWidth={1.75} />}
+            title="还没有接管设备"
+            description="点击上方“手工控制”后读取画面和元素树。"
+          />
+        </section>
+      )}
       {hold && (
-        <details open={workspaceView !== "control" ? true : undefined}>
-          <summary>元素树与录制</summary>
+        <section className="device-tools">
+          <div className="section-heading">
+            <div><h3>元素树与录制</h3><p>检查原生节点、发送离散输入，或把当前操作保存为可复审的用例。</p></div>
+          </div>
           {observation && <InspectorSelection observation={observation} selected={selected} />}
           {recording && <p className="muted">录制中：画布点击会选择可识别的控件。重叠或自定义控件请从元素树明确选择后点击。</p>}
           <ul className="tree-list">
@@ -815,7 +874,7 @@ export function DeviceCard({
           </p>
           <button aria-pressed={recording} disabled={!online || recordingState?.busy || (!recorded && blocked) || (!!recorded && recorded.state === "stopped")}
             onClick={() => { setRecordNotice(""); void perform(() => recorded ? recorder.stop() : recorder.start()); }}>
-            {recorded && recorded.state !== "stopped" ? "■ 停止并保存录制" : recorded?.state === "stopped" ? "录制已保存" : "● 录制操作"}
+            {recorded && recorded.state !== "stopped" ? "停止并保存录制" : recorded?.state === "stopped" ? "录制已保存" : "开始录制"}
           </button>
           <button disabled={!recorded?.draft || recordingState?.busy || !online} onClick={() => { if (recorded?.draft) openRecordedDraft(recorded.draft); }}>
             查看已保存草稿（{recorded?.steps.length ?? 0}）
@@ -829,23 +888,23 @@ export function DeviceCard({
             <pre data-testid="recording-source">{recorded.source}</pre>
           </details>}
 
-        </details>
+        </section>
       )}
       {setup && (
         <div className="preparation" ref={setupSection} tabIndex={-1}>
           <h3>接入 {d.platform}</h3>
-          {wirelessConnection && <p role="status">来自无线入口：<code>{wirelessConnection.target}</code> · {wirelessConnection.checkedAt} 已确认调试网络载体，设备 <code>{d.deviceId}</code>。当前原生控制：{d.control?.status ?? "未准备"}；仍需核对下面的准备或切换结果。</p>}
+          {wirelessConnection && <p role="status">来自无线入口：<code>{wirelessConnection.target}</code> · {wirelessConnection.checkedAt} 已确认调试网络连接，设备 <code>{d.deviceId}</code>。当前原生控制：{d.control?.status ?? "未准备"}；仍需核对下面的准备或切换结果。</p>}
           <DevicePreparation device={d} preparation={preparation} />
-          {d.platform === "ios" && <p className="muted">iOS 执行器由本机 Vilox 准备执行连接时启动。请选择匹配的 .xctestrun 产物，从这里接入；设备桌面图标不提供独立启动入口。</p>}
+          {d.platform === "ios" && <p className="muted">iOS 执行器由本机 Vilox 在准备时启动。请选择匹配的 .xctestrun 产物，从这里接入；设备桌面图标不提供独立启动入口。</p>}
           <ol>
             {(d.kind === "simulator"
-              ? ["启动选定模拟器", "选择与模拟器 SDK 和 CPU 匹配的当前产物", "准备执行连接，使用 Vilox Lab 验证操作"]
+              ? ["启动选定模拟器", "选择与模拟器 SDK 和 CPU 匹配的当前产物", "准备执行器，使用 Vilox Lab 验证操作"]
               : d.platform === "ios"
               ? [
                   "开启开发者模式并信任这台电脑",
                   "选择自己的 Apple Team，构建并安装 Vilox 执行器",
                   "验证设备程序和原生操作",
-                  "需要无线使用时在 Device Hub 完成 Apple 设置，再核对 CoreDevice 网络载体和原生通道",
+                  "需要无线使用时在 Device Hub 完成 Apple 设置，再核对 CoreDevice 网络连接和原生通道",
                 ]
               : d.platform === "harmony"
                 ? [
@@ -905,19 +964,21 @@ export function DeviceCard({
                 </select>
               </label>
               <p className="muted">当前 Apple 连接：{deviceCarriers(d)}。{d.presence?.basis}
-                准备前会核对所选连接；实际载体由 Apple 管理，Vilox 不会自动切换。</p>
+                准备前会核对所选连接；实际连接由 Apple 管理，Vilox 不会自动切换。</p>
             </>}
             <button disabled={!online || !!d.holdId || (!!d.preparationId && !preparationClosed)}>
               准备此设备
             </button>
           </form>
 
-          <details open={!!wirelessConnection}>
-            <summary>切换已准备的执行连接到无线载体</summary>
-            <p className="muted">先通过无线接入入口完成系统配对与调试连接；这里核对并切换已准备的执行连接。首次接入成功不代表当前执行连接已切换。</p>
+          <section className="device-subsection">
+            <div className="section-heading">
+              <div><h3>切换执行器到无线连接</h3><p>先完成系统配对与调试连接，再切换执行器。</p></div>
+            </div>
+            <p className="muted">先通过无线入口完成系统配对与调试连接，再切换执行器。首次准备成功不代表已经切换。</p>
             {d.platform === "ios" ? (
               <p className="muted">
-                Apple 管理此设备的 CoreDevice 网络连接，无需 Android/Harmony 的载体切换。请完成 Device Hub 设置，核对当前接入与原生控制；经明确授权拔线后，再验证 Runner 和实际原生操作。
+                Apple 管理此设备的 CoreDevice 网络连接，无需 Android/Harmony 的连接切换。请完成 Device Hub 设置，核对当前接入与原生控制；经明确授权拔线后，再验证 Runner 和实际原生操作。
               </p>
             ) : (
               <form
@@ -927,18 +988,18 @@ export function DeviceCard({
                 }}
               >
                 {wirelessTargets.length ? <>
-                  <p>Engine 当前发现的无线调试载体：{wirelessTargets.map(target => <code key={target.target}>{target.target} · {target.label}</code>)}</p>
-                  <p className="muted">载体由 Engine 按同一设备身份自动发现并选择；无需也不能手工填写 IP:端口。发现多个载体时返回 WIRELESS_CARRIER_AMBIGUOUS。</p>
+                  <p>Engine 当前发现的无线调试连接：{wirelessTargets.map(target => <code key={target.target}>{target.target} · {target.label}</code>)}</p>
+                  <p className="muted">连接由 Engine 按同一设备身份自动发现并选择；无需也不能手工填写 IP:端口。发现多个连接时返回 WIRELESS_CARRIER_AMBIGUOUS。</p>
                 </> : <div role="status">
                   <p>当前设备清单没有可用的无线 carrier endpoint。请先在无线接入入口完成发现、系统配对与调试连接。</p>
                 </div>}
-                <p className="muted">原接入：<code>{d.preparationId || "尚未准备"}</code> · 原生会话：<code>{d.control?.sessionId || "待确认"}</code>。先完成准备并归还占用，再明确切换。</p>
+                <p className="muted">原准备：<code>{d.preparationId || "尚未准备"}</code> · 原生会话：<code>{d.control?.sessionId || "待确认"}</code>。先完成准备并结束占用，再明确切换。</p>
                 <button disabled={!online || !!d.holdId || !!d.activeInputId || preparation?.state !== "completed" || !d.control?.sessionId || switchBusy || !wirelessTargets.length}>
                   切换无线连接
                 </button>
               </form>
             )}
-          </details>
+          </section>
           {switchNotice && <p role="status">{switchNotice}</p>}
           <p className="muted">
             连接后即可观察与运行任务；抓包和 Mock 按需启用。

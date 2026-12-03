@@ -1,11 +1,14 @@
 import type { Device, PreparationSummary } from "../generated/protocol";
-import { Badge } from "../components/ui";
+import { Badge, type BadgeTone } from "../ui";
 
 const phases: Record<string, string> = {
-  preparing: "正在接入",
-  completed: "接入已完成",
+  preparing: "正在准备",
+  completed: "准备完成",
   closing: "正在清理",
   resources_closed: "资源已关闭",
+  needs_attention: "需要处理",
+  interrupted: "准备中断",
+  superseded: "已被替代",
 };
 const steps: Record<string, string> = {
   snapshot: "冻结选定的设备程序",
@@ -34,6 +37,17 @@ const outcomes: Record<string, string> = {
   failed: "已失败",
 };
 
+function phaseTone(state: PreparationSummary["state"]): BadgeTone {
+  if (state === "completed") return "ok";
+  if (state === "preparing" || state === "closing") return "info";
+  if (state === "resources_closed" || state === "superseded") return "muted";
+  return "err";
+}
+
+function stepTone(state: string): string {
+  return state === "completed" ? "is-complete" : state === "failed" ? "is-failed" : state === "dispatching" ? "is-running" : "";
+}
+
 // Device state and setup progress come from the same Studio snapshot/asOf.
 export function DevicePreparation({
   device,
@@ -44,28 +58,30 @@ export function DevicePreparation({
 }) {
   if (!preparation)
     return (
-      <p className="muted">
+      <p className="devices-note">
         {device.preparationId
-          ? "此项目无法读取当前接入记录，请切换到接入设备的项目处理。"
-          : "尚无接入记录。"}
+          ? "当前项目无法读取这次准备记录。"
+          : "尚未准备执行器。"}
       </p>
     );
   return (
-    <section aria-label="设备接入进度">
-      <strong>本次接入</strong>{" "}
-      <Badge state={preparation.state === "completed" ? "pass" : preparation.state === "preparing" ? "running" : "fail"}>
-        {phases[preparation.state] ?? "接入失败"}
-      </Badge>
-      <ol>
-        {preparation.steps.map((step) => (
-          <li key={step.stepId}>
-            {device.platform === "ios" && step.kind === "launch" ? "启动 iOS 执行连接" : steps[step.kind] ?? "设备接入步骤"} · {outcomes[step.state] ?? "已失败"}
+    <section className="devices-preparation" aria-label="执行器准备进度">
+      <div className="devices-section-head">
+        <div>
+          <h3>执行器准备</h3>
+          <p>步骤来自当前快照，失败项保留供排查。</p>
+        </div>
+        <Badge tone={phaseTone(preparation.state)}>{phases[preparation.state] ?? "准备失败"}</Badge>
+      </div>
+      <ol className="devices-step-list">
+        {preparation.steps.map(step => (
+          <li key={step.stepId} className={stepTone(step.state)}>
+            <span className="devices-step-dot" aria-hidden="true" />
+            <span>{device.platform === "ios" && step.kind === "launch" ? "启动 iOS 执行器" : steps[step.kind] ?? "设备准备步骤"}</span>
+            <span className="devices-step-state">{outcomes[step.state] ?? "已失败"}</span>
           </li>
         ))}
       </ol>
-      {preparation.state === "completed" && (
-        <p className="muted">执行器已连接。完成原生验证并核对项目 App 范围与权限后，再判断本次界面任务是否可以开始。</p>
-      )}
     </section>
   );
 }

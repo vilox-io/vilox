@@ -1,48 +1,116 @@
-import { useEffect, useState } from "react";
-import { useStudio } from "../StudioContext";
+import { useState } from "react";
+import {
+  Apple,
+  ArrowRight,
+  ArrowUpRight,
+  MoreHorizontal,
+  Play,
+  Plus,
+  RadioTower,
+  Smartphone,
+  TabletSmartphone,
+  Wrench,
+} from "lucide-react";
+import type { Device, Run } from "../generated/protocol";
 import { deviceLabel, deviceState } from "../device-state";
-import { Badge, date, Empty } from "../components/ui";
-import { DeviceCard } from "./Devices";
-import { LiveRun } from "./LiveRun";
-import { useRunSubmission } from "../run-submission";
-import { CoverageTargetChoices, type RunCoverageTarget } from "./Forms";
-import { TaskErrorActions } from "./TaskErrorActions";
+import { useStudio } from "../StudioContext";
+import {
+  Button,
+  Dialog,
+  EmptyState,
+  Menu,
+  PageHeader,
+  StatusDot,
+  StatStrip,
+  toast,
+  type StatusTone,
+} from "../ui";
+import { RunLauncher } from "./RunLauncher";
+import { Assistant } from "./Assistant";
+import "../styles/home.css";
 
-function TaskEntry() {
-  const studio = useStudio();
-  const { workspace, workspaces, devices, selectedDeviceId, setSelectedDeviceId, online, busy, setPage, setDialog } = studio;
-  const device = devices.find(item => item.deviceId === selectedDeviceId);
-  const project = workspaces.find(item => item.workspaceId === workspace);
-  const appId = device && project?.apps[device.platform];
-  return <section className="panel task-entry" aria-label="选择任务入口">
-    <div className="panel-heading"><div><p className="eyebrow">当前目标</p><h2>这次要解决什么问题？</h2></div>
-      <span className="muted">{project?.name ?? "尚未选择项目"}</span></div>
-    <label className="workbench-field">设备与 App
-      <select aria-label="任务目标设备" value={selectedDeviceId} disabled={!online || busy} onChange={event => setSelectedDeviceId(event.target.value)}>
-        <option value="">选择设备；独立网络可以不选</option>
-        {devices.map(item => <option key={item.deviceId} value={item.deviceId}>{deviceLabel(item)} · {item.platform}</option>)}
-      </select>
-    </label>
-    {!online && <p role="status">执行引擎未连接；设备与运行状态不可用。<a href="#/settings?tab=engine">检查引擎设置</a>。</p>}
-    {online && !devices.length && <p role="status">当前没有已发现的设备。<a href="#/devices">接入与准备设备</a>；固定覆盖任务仍可先创建并等待分配。</p>}
-    <p className="muted">智能生成与探索需要对应模型用途，固定用例无需模型。<a href="#/settings?tab=models">模型设置</a> · <a href="#/settings?tab=permissions">权限设置</a> · <a href="#/plugins">查看扩展</a>（普通 App 测试无需业务扩展）。</p>
-    {device && <p className="muted">{appId ? `项目 App：${appId}` : "项目尚未声明此平台 App；可在设备 App 管理中检查、安装或启动。"}</p>}
-    <div className="task-entry-options">
-      <article><h3>手工联调与复现</h3><p>打开设备与 App，检查、操作或录制；有复用价值时再保存用例。</p>
-        <button disabled={!online} onClick={() => setPage("devices")}>{device ? "打开所选设备与 App" : "选择或接入设备"}</button>
-        {workspace && device && <button disabled={!online} onClick={() => setPage("record")}>录制复现用例</button>}
-      </article>
-      <article><h3>执行自动测试</h3><p>从冻结用例运行，或从目标探索并留下草稿；执行与证据由同一引擎记录。</p>
-        <button disabled={!online || !workspace} onClick={() => setDialog("run")}>选择用例与设备</button>
-        <button disabled={!online || !workspace} onClick={() => { studio.setExploreDevices(device ? [device.deviceId] : []); setDialog("explore"); }}>从目标探索</button>
-      </article>
-      <article><h3>独立抓包与 Mock</h3><p>直接建立网络会话、查看请求、编辑 Mock，无需创建测试用例。</p>
-        <button disabled={!online || !workspace} onClick={() => setPage("network")}>打开网络工作区</button>
-        {!workspace && <p className="muted">先选择项目以保存流量与 Mock；不要求用例或源码。</p>}
-      </article>
-    </div>
-    {!workspace && <div className="actions"><button disabled={!online} className="primary" onClick={() => setDialog("workspace")}>创建项目工作区</button><span className="muted">设备与 App 管理可以直接使用。</span></div>}
-  </section>;
+const platformNames = { android: "Android", ios: "iOS", harmony: "HarmonyOS" } as const;
+const deviceKinds = { simulator: "模拟器", physical: "真机", unknown: "类别待确认" } as const;
+
+function PlatformIcon({ platform }: { platform: Device["platform"] }) {
+  const Icon = platform === "ios" ? Apple : platform === "harmony" ? TabletSmartphone : Smartphone;
+  return <Icon size={16} strokeWidth={1.75} aria-hidden="true" />;
+}
+
+function deviceStatus(device: Device): { tone: StatusTone; label: string } {
+  if (device.presence?.status === "absent") return { tone: "muted", label: "离线" };
+  if (device.control?.status === "needs_attention") return { tone: "err", label: "出错" };
+  const state = deviceState(device);
+  if (state.status === "busy") return { tone: "info", label: "运行中" };
+  if (state.status === "unprepared" || state.status === "unverified")
+    return { tone: "warn", label: "需要准备" };
+  return { tone: "ok", label: "空闲" };
+}
+
+function runState(run: Run) {
+  return run.sealedAt ? run.verdict?.headline ?? run.lifecycle : run.lifecycle;
+}
+
+function runResult(run: Run): { tone: StatusTone; label: string } {
+  const state = runState(run).toLowerCase();
+  if (state === "pass" || state === "passed") return { tone: "ok", label: "通过" };
+  if (state === "explored") return { tone: "ok", label: "通过" };
+  if (state === "fail" || state === "failed") return { tone: "err", label: "失败" };
+  if (state === "flaky") return { tone: "err", label: "失败" };
+  if (state === "running") return { tone: "info", label: "运行中" };
+  if (state === "cancelled" || state === "canceled") return { tone: "muted", label: "已取消" };
+  if (state === "skip" || state === "skipped" || state === "not_run" || state === "not-run")
+    return { tone: "muted", label: "跳过" };
+  return { tone: "muted", label: "跳过" };
+}
+
+function formatWhen(value?: string) {
+  if (!value) return "—";
+  const parsed = new Date(value);
+  if (Number.isNaN(parsed.getTime())) return "—";
+  return parsed.toLocaleString("zh-CN", {
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  });
+}
+
+function relativeWhen(value: string, now = Date.now()) {
+  const parsed = new Date(value).getTime();
+  if (Number.isNaN(parsed)) return "—";
+  const seconds = Math.max(0, Math.floor((now - parsed) / 1000));
+  if (seconds < 60) return "刚刚";
+  if (seconds < 3600) return `${Math.floor(seconds / 60)} 分钟前`;
+  if (seconds < 86400) return `${Math.floor(seconds / 3600)} 小时前`;
+  if (seconds < 604800) return `${Math.floor(seconds / 86400)} 天前`;
+  return formatWhen(value);
+}
+
+function sameLocalDay(value: string, now = new Date()) {
+  const parsed = new Date(value);
+  return !Number.isNaN(parsed.getTime()) &&
+    parsed.getFullYear() === now.getFullYear() &&
+    parsed.getMonth() === now.getMonth() &&
+    parsed.getDate() === now.getDate();
+}
+
+function runTitle(run: Run, versions: ReturnType<typeof useStudio>["versions"]) {
+  const version = versions.find((item) => item.definitionHash === run.definitionHash);
+  if (version) return version.title;
+  if (run.kind === "exploration") return "探索运行";
+  if (run.kind === "draft") return "草稿试验";
+  if (run.kind === "qualification") return "复跑验证";
+  return "版本回归";
+}
+
+function runDevices(run: Run, devices: Device[]) {
+  const names = run.deviceIds.map((id) =>
+    deviceLabel(devices.find((device) => device.deviceId === id), id),
+  );
+  if (!names.length) return "—";
+  return names.slice(0, 2).join("、") + (names.length > 2 ? ` +${names.length - 2}` : "");
 }
 
 export function Workbench() {
@@ -50,345 +118,372 @@ export function Workbench() {
   const {
     workspace,
     devices,
-    preparations,
-    manualHolds,
     versions,
-    drafts,
     runs,
-    selectedRun,
     online,
-    busy,
-    workbenchDefinition,
-    workbenchDevices,
-    setWorkbenchDefinition,
-    setWorkbenchDevices,
+    selectedDeviceId,
+    setSelectedDeviceId,
     setPage,
     setDialog,
+    setExploreDevices,
     setSelectedRun,
     setReport,
-    perform,
     openReport,
-    openDraft,
-    runActivity,
   } = studio;
-  const submission = useRunSubmission(workspace, perform, run => { setSelectedRun(run); setReport(null); });
-  const [coverageTargets, setCoverageTargets] = useState<RunCoverageTarget[]>([]);
-  useEffect(() => { setCoverageTargets([]); }, [workspace]);
-  const frozen = versions.filter(
-    (version) => !version.draft && version.workspaceId === workspace,
-  );
-  const definition = frozen.find(
-    (version) => version.definitionHash === workbenchDefinition,
-  );
-  const chosen = devices.filter((device) =>
-    workbenchDevices.includes(device.deviceId),
-  );
-  const canRun =
-    !!definition &&
-    coverageTargets.length > 0;
-  const activeRuns = runs.filter(
-    (run) => run.workspaceId === workspace && !run.sealedAt,
-  );
-  const selected =
-    selectedRun?.workspaceId === workspace
-      ? (runs.find((run) => run.runId === selectedRun.runId) ?? selectedRun)
-      : null;
-  const task =
-    selected ??
-    activeRuns[0] ??
-    runs.find((run) => run.workspaceId === workspace) ??
-    null;
-  const taskChoices = task
-    ? [task, ...activeRuns.filter((run) => run.runId !== task.runId)]
-    : activeRuns;
-  const preview = devices.find(device => device.deviceId === studio.selectedDeviceId) ?? chosen[0];
-  async function start() {
-    if (!online || busy || !canRun || !definition) return;
-    await submission.submit({ definitionHash: definition.definitionHash, coverageTargets, deviceIds: chosen.map(device => device.deviceId),
-      kind: "regression", allowFlaky: false });
+  const [runLauncherOpen, setRunLauncherOpen] = useState(false);
+  const [manualOpen, setManualOpen] = useState(false);
+
+  const onlineDevices = devices.filter((device) => device.presence?.status !== "absent");
+  const todayRuns = online && workspace
+    ? runs.filter((run) => run.workspaceId === workspace && sameLocalDay(run.createdAt))
+    : [];
+  const completedToday = todayRuns.filter((run) => {
+    if (!run.sealedAt) return false;
+    const state = runState(run).toLowerCase();
+    return ["pass", "passed", "fail", "failed", "flaky"].includes(state);
+  });
+  const passedToday = completedToday.filter((run) => ["pass", "passed"].includes(runState(run).toLowerCase())).length;
+  const runningToday = online && workspace
+    ? runs.filter((run) => run.workspaceId === workspace && !run.sealedAt).length
+    : "—";
+  const recentRuns = runs
+    .filter((run) => run.workspaceId === workspace)
+    .slice()
+    .sort((left, right) => Date.parse(right.createdAt) - Date.parse(left.createdAt))
+    .slice(0, 5);
+  const runBlockedReason = !online ? "引擎未连接" : !workspace ? "先选择工作区" : undefined;
+  const exploreBlockedReason = !online ? "引擎未连接" : !workspace ? "先选择工作区" : undefined;
+  const moreItems = [
+    {
+      label: "让 AI 探索",
+      onSelect: () => {
+        setExploreDevices(selectedDeviceId ? [selectedDeviceId] : []);
+        setDialog("explore");
+      },
+      disabledReason: exploreBlockedReason,
+    },
+    {
+      label: "新建工作区",
+      onSelect: () => setDialog("workspace"),
+      disabledReason: !online ? "引擎未连接" : undefined,
+    },
+  ];
+  const statItems = [
+    { label: "在线设备", value: online ? onlineDevices.length : "—" },
+    { label: "今日运行", value: online && workspace ? todayRuns.length : "—" },
+    {
+      label: "通过率",
+      value: online && workspace && completedToday.length
+        ? `${Math.round((passedToday / completedToday.length) * 100)}%`
+        : "—",
+    },
+    { label: "进行中", value: runningToday },
+  ];
+
+  function openDevicesForAdd() {
+    setSelectedDeviceId("");
+    setPage("devices");
   }
-  if (!workspace) return <div className="workbench"><TaskEntry /></div>;
+
+  function openEntry(action: "run" | "capture" | "manual") {
+    if (runBlockedReason) {
+      toast(!online ? "引擎未连接，请先重新连接。" : "先选择工作区。", "info");
+      return;
+    }
+    if (action === "run") setRunLauncherOpen(true);
+    else if (action === "capture") setPage("network");
+    else setManualOpen(true);
+  }
+
+  function inspectDevice(deviceId: string) {
+    setSelectedDeviceId(deviceId);
+    setManualOpen(false);
+    setPage("inspect");
+  }
+
+  function openRun(run: Run) {
+    if (run.sealedAt) {
+      void openReport(run.runId);
+      return;
+    }
+    setSelectedRun(run);
+    setReport(null);
+    setPage("runs");
+  }
+
   return (
-    <div className="workbench" aria-label="任务工作台">
-      <p className="page-description">
-        从问题、用例或设备开始；手工联调、自动执行和网络共用当前项目与事实。
-      </p>
-      <TaskEntry />
-      <div className="workbench-columns">
-        <section
-          className="panel workbench-launch"
-          aria-labelledby="workbench-launch-title"
+    <div className="home">
+      <PageHeader
+        title="首页"
+        description="设备、用例和抓包都从这里开始。"
+        actions={
+          <Menu
+            ariaLabel="更多"
+            trigger={
+              <>
+                <MoreHorizontal size={16} strokeWidth={1.75} />
+                <span>更多</span>
+              </>
+            }
+            items={moreItems}
+          />
+        }
+      />
+
+      <Assistant />
+
+      <StatStrip items={statItems} ariaLabel="首页概览" />
+
+      <div className="home-entries" aria-label="开始">
+        <button
+          type="button"
+          className="home-entry"
+          title={runBlockedReason}
+          onClick={() => openEntry("run")}
         >
-          <div className="panel-heading">
-            <div>
-              <p className="eyebrow">下一次任务</p>
-              <h2 id="workbench-launch-title">从一个明确目标开始</h2>
-            </div>
-            <span className="workbench-step">01 — 04</span>
-          </div>
-          <label className="workbench-field">
-            <span>01 · 选择已冻结用例</span>
-            <select
-              aria-label="工作台用例"
-              value={workbenchDefinition}
-              disabled={!online || busy}
-              onChange={(event) => setWorkbenchDefinition(event.target.value)}
+          <span className="home-entry-icon">
+            <Play size={18} strokeWidth={1.75} aria-hidden="true" />
+          </span>
+          <span className="home-entry-copy">
+            <strong>跑用例</strong>
+            <span>选用例和设备，开始一次运行。</span>
+          </span>
+          <ArrowUpRight className="home-entry-arrow" size={16} strokeWidth={1.75} aria-hidden="true" />
+        </button>
+        <button
+          type="button"
+          className="home-entry"
+          title={runBlockedReason}
+          onClick={() => openEntry("capture")}
+        >
+          <span className="home-entry-icon">
+            <RadioTower size={18} strokeWidth={1.75} aria-hidden="true" />
+          </span>
+          <span className="home-entry-copy">
+            <strong>抓包</strong>
+            <span>查看手机或电脑的请求，改 Mock。</span>
+          </span>
+          <ArrowUpRight className="home-entry-arrow" size={16} strokeWidth={1.75} aria-hidden="true" />
+        </button>
+        <button
+          type="button"
+          className="home-entry"
+          title={runBlockedReason}
+          onClick={() => openEntry("manual")}
+        >
+          <span className="home-entry-icon">
+            <Wrench size={18} strokeWidth={1.75} aria-hidden="true" />
+          </span>
+          <span className="home-entry-copy">
+            <strong>手工调试</strong>
+            <span>选一台设备，在检查器里查看和操作。</span>
+          </span>
+          <ArrowUpRight className="home-entry-arrow" size={16} strokeWidth={1.75} aria-hidden="true" />
+        </button>
+      </div>
+
+      <div className="home-grid">
+        <section className="home-section" aria-labelledby="home-devices-title">
+          <div className="home-section-head">
+            <h2 id="home-devices-title">我的设备</h2>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="home-section-all"
+              onClick={() => setPage("devices")}
             >
-              <option value="">选择要验证的版本</option>
-              {frozen.map((version) => (
-                <option
-                  key={version.caseId + ":" + version.version}
-                  value={version.definitionHash}
-                >
-                  {version.title} · v{version.version}
-                </option>
-              ))}
-            </select>
-          </label>
-          {definition && (
-            <div className="workbench-definition">
-              <strong>{definition.title}</strong>
-              <span>
-                v{definition.version} · 冻结于 {date(definition.frozenAt)}
-              </span>
-            </div>
-          )}
-          {!frozen.length && (
-            <p className="muted">
-              先在用例页完成检查并冻结版本，再启动回归任务。
-            </p>
-          )}
-          <CoverageTargetChoices targets={coverageTargets} onChange={setCoverageTargets} devices={devices}
-            candidateIds={workbenchDevices} disabled={!online || busy || submission.busy} legend="02 · 明确覆盖目标" />
-          <fieldset className="workbench-device-choices">
-            <legend>03 · 选择候选设备池</legend>
-            <p className="muted">同类设备是候选关系，不会因候选数量增加覆盖分母。</p>
-            {!workbenchDevices.length && <p role="status">候选池为空，可先创建任务并等待后续分配。</p>}
-            {devices.map((device) => {
-              const selected = workbenchDevices.includes(device.deviceId);
-              const state = deviceState(device);
-              return (
-                <label
-                  key={device.deviceId}
-                  className={
-                    "workbench-device-choice" + (selected ? " is-selected" : "")
-                  }
-                >
-                  <input
-                    type="checkbox"
-                    checked={selected}
-                    disabled={
-                      !online || busy || submission.busy
-                    }
-                    onChange={(event) =>
-                      setWorkbenchDevices((before) =>
-                        event.target.checked
-                          ? [
-                              ...before.filter((id) => id !== device.deviceId),
-                              device.deviceId,
-                            ]
-                          : before.filter((id) => id !== device.deviceId),
-                      )
+              全部
+              <ArrowRight size={16} strokeWidth={1.75} aria-hidden="true" />
+            </Button>
+          </div>
+          {!online ? (
+            <p className="home-offline-note">引擎连接后显示</p>
+          ) : !workspace ? (
+            <EmptyState
+              icon={<Smartphone size={32} strokeWidth={1.75} />}
+              title="还没有工作区"
+              description="新建工作区后开始运行和调试。"
+              action={
+                <Button size="sm" onClick={() => setDialog("workspace")}>
+                  新建工作区
+                </Button>
+              }
+            />
+          ) : (
+            <div className="home-devices">
+              {onlineDevices.map((device) => {
+                const status = deviceStatus(device);
+                return (
+                  <article
+                    className="home-device"
+                    key={device.deviceId}
+                    title={`${platformNames[device.platform]} · ${deviceKinds[device.kind]} · ${status.label}`}
+                  >
+                    <span className="home-device-icon">
+                      <PlatformIcon platform={device.platform} />
+                    </span>
+                    <span className="home-device-copy">
+                      <strong title={deviceLabel(device)}>{deviceLabel(device)}</strong>
+                      <small>
+                        {platformNames[device.platform]} · {deviceKinds[device.kind]}
+                      </small>
+                    </span>
+                    <StatusDot tone={status.tone} label={status.label} title={status.label} />
+                  </article>
+                );
+              })}
+              {!onlineDevices.length && (
+                <div className="home-devices-empty">
+                  <EmptyState
+                    icon={<Smartphone size={32} strokeWidth={1.75} />}
+                    title="还没有设备"
+                    description="用 USB 连上手机或启动模拟器后，会出现在这里。"
+                    action={
+                      <Button size="sm" icon={<Plus size={16} strokeWidth={1.75} />} onClick={openDevicesForAdd}>
+                        添加设备
+                      </Button>
                     }
                   />
-                  <span>
-                    <strong>{deviceLabel(device)}</strong>
-                    <small>
-                      {device.platform} · {device.kind === "unknown" ? "类别待确认" : device.kind === "physical" ? "真机" : "模拟器"} ·{" "}
-                      {device.holdId || device.activeInputId
-                        ? "已有任务或控制占用"
-                        : state.label}
-                    </small>
-                  </span>
-                  <Badge state={state.badge}>{state.label}</Badge>
-                </label>
-              );
-            })}
-            {!devices.length && (
-              <p className="muted">
-                {online
-                  ? "还没有可选择的设备。"
-                  : "执行引擎未连接。"}
-              </p>
-            )}
-          </fieldset>
-          <div className="workbench-launch-actions">
-            <button
-              className="primary"
-              disabled={!online || busy || submission.blocked || !canRun}
-              onClick={() => void start()}
-            >
-              {busy ? "正在处理…" : !workbenchDevices.length ? "04 · 创建任务并等待分配" : "04 · 开始运行"}
-            </button>
-            <button onClick={() => setPage("cases")}>编辑用例</button>
-            <button disabled={!online} onClick={() => setPage("devices")}>
-              接入与准备设备
-            </button>
-          </div>
-          {submission.error && <><p role="alert">{submission.error}</p><TaskErrorActions error={submission.error} code={submission.errorCode} /></>}
-          <p className="muted">
-            仅运行所选版本与设备。手工网络会话保持原有归属；需要借用时请使用“新建运行”。
-          </p>
-          {(studio.history.versions?.nextCursor ||
-            studio.history.drafts?.nextCursor) && (
-            <button className="subtle" onClick={() => setPage("cases")}>
-              前往用例页加载更多版本 →
-            </button>
-          )}
-        </section>
-        <aside className="panel workbench-library" aria-label="用例与探索入口">
-          <p className="eyebrow">把目标变成可重复的检查</p>
-          <h2>用例与探索</h2>
-          <p className="muted">
-            已有流程继续编辑；新目标先探索，再补充检查和冻结版本。
-          </p>
-          {drafts.slice(0, 3).map((draft) => (
-            <button
-              className="workbench-draft"
-              key={draft.caseId}
-              disabled={!online}
-              onClick={() =>
-                openDraft(workspace, {
-                  caseId: draft.caseId,
-                  revision: draft.revision,
-                })
-              }
-            >
-              <span>{draft.title}</span>
-              <small>草稿 · r{draft.revision} →</small>
-            </button>
-          ))}
-          <div className="actions">
-            <button onClick={() => setPage("cases")}>查看用例</button>
-            <button
-              disabled={!online}
-              onClick={() => {
-                studio.setExploreDevices(studio.selectedDeviceId ? [studio.selectedDeviceId] : []);
-                setDialog("explore");
-              }}
-            >
-              从目标探索
-            </button>
-          </div>
-          <p className="muted">
-            探索会留下草稿和发现；检查结果由实际运行记录。
-          </p>
-        </aside>
-      </div>
-      <section
-        className="workbench-current"
-        aria-labelledby="workbench-task-title"
-      >
-        <div className="panel-heading">
-          <h2 id="workbench-task-title">当前任务</h2>
-          <button className="subtle" onClick={() => setPage("runs")}>
-            全部运行 →
-          </button>
-        </div>
-        {task ? (
-          <>
-            <div className="workbench-task-summary panel">
-              <div>
-                <strong>
-                  {versions.find(
-                    (version) => version.definitionHash === task.definitionHash,
-                  )?.title ??
-                    (task.kind === "exploration" ? "自然语言探索" : "运行任务")}
-                </strong>
-                <small>
-                  {task.runId} · {date(task.createdAt)}
-                </small>
-              </div>
-              <dl>
-                <div>
-                  <dt>任务进度</dt>
-                  <dd>
-                    <Badge state={task.lifecycle} />
-                  </dd>
                 </div>
-                <div>
-                  <dt>执行结果</dt>
-                  <dd>
-                    <Badge state={task.verdict?.headline ?? task.lifecycle}>
-                      {task.verdict ? undefined : "尚无结论"}
-                    </Badge>
-                  </dd>
-                </div>
-              </dl>
-              {task.sealedAt && (
-                <button onClick={() => void openReport(task.runId)}>
-                  打开证据报告
+              )}
+              {!!onlineDevices.length && (
+                <button type="button" className="home-device-add" onClick={openDevicesForAdd}>
+                  <Plus size={16} strokeWidth={1.75} aria-hidden="true" />
+                  <span>添加设备</span>
                 </button>
               )}
             </div>
-            {taskChoices.length > 1 && (
-              <label className="workbench-field">
-                查看其他任务
-                <select
-                  aria-label="当前任务"
-                  value={task.runId}
-                  onChange={(event) =>
-                    setSelectedRun(
-                      taskChoices.find(
-                        (run) => run.runId === event.target.value,
-                      ) ?? null,
-                    )
-                  }
+          )}
+        </section>
+
+        <section className="home-section" aria-labelledby="home-runs-title">
+          <div className="home-section-head">
+            <h2 id="home-runs-title">最近运行</h2>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="home-section-all"
+              onClick={() => setPage("runs")}
+            >
+              全部
+              <ArrowRight size={16} strokeWidth={1.75} aria-hidden="true" />
+            </Button>
+          </div>
+          {!online ? (
+            <p className="home-offline-note">引擎连接后显示</p>
+          ) : !workspace ? (
+            <EmptyState
+              icon={<Play size={32} strokeWidth={1.75} />}
+              title="还没有工作区"
+              description="新建工作区后开始运行和调试。"
+              action={
+                <Button size="sm" onClick={() => setDialog("workspace")}>
+                  新建工作区
+                </Button>
+              }
+            />
+          ) : recentRuns.length ? (
+            <div className="home-run-list">
+              {recentRuns.map((run) => {
+                const result = runResult(run);
+                const title = runTitle(run, versions);
+                const deviceNames = runDevices(run, devices);
+                return (
+                  <button
+                    type="button"
+                    className="home-run-row"
+                    key={run.runId}
+                    onClick={() => openRun(run)}
+                  >
+                    <StatusDot tone={result.tone} label={result.label} />
+                    <span className="home-run-title" title={title}>
+                      {title}
+                    </span>
+                    <span className="home-run-device" title={deviceNames}>
+                      {deviceNames}
+                    </span>
+                    <time
+                      className="home-num home-run-time"
+                      dateTime={run.createdAt}
+                      title={formatWhen(run.createdAt)}
+                    >
+                      {relativeWhen(run.createdAt)}
+                    </time>
+                  </button>
+                );
+              })}
+            </div>
+          ) : (
+            <EmptyState
+              icon={<Play size={32} strokeWidth={1.75} />}
+              title="还没有运行"
+              description="跑一次用例后，结果会出现在这里。"
+              action={
+                <Button size="sm" onClick={() => setRunLauncherOpen(true)}>
+                  开始一次运行
+                </Button>
+              }
+            />
+          )}
+        </section>
+      </div>
+
+      <RunLauncher open={runLauncherOpen} onClose={() => setRunLauncherOpen(false)} />
+
+      <Dialog
+        open={manualOpen}
+        onClose={() => setManualOpen(false)}
+        title="选择设备"
+        footer={
+          <Button variant="ghost" onClick={() => setManualOpen(false)}>
+            取消
+          </Button>
+        }
+      >
+        {onlineDevices.length ? (
+          <div className="home-manual-list">
+            {onlineDevices.map((device) => {
+              const status = deviceStatus(device);
+              return (
+                <button
+                  type="button"
+                  className="home-manual-choice"
+                  key={device.deviceId}
+                  onClick={() => inspectDevice(device.deviceId)}
                 >
-                  {taskChoices.map((run) => (
-                    <option key={run.runId} value={run.runId}>
-                      {run.runId}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            )}
-            {!task.sealedAt && (
-              <LiveRun
-                key={workspace + ":" + task.runId}
-                run={task}
-                activityRevision={runActivity[task.runId]}
-                devices={devices}
-                sessions={studio.sessions}
-                workspace={workspace}
-                online={online}
-                perform={perform}
-                openReport={(id) => void openReport(id)}
-              />
-            )}
-          </>
+                  <span className="home-manual-icon">
+                    <PlatformIcon platform={device.platform} />
+                  </span>
+                  <span className="home-manual-copy">
+                    <strong>{deviceLabel(device)}</strong>
+                    <small>
+                      {platformNames[device.platform]} · {deviceKinds[device.kind]}
+                    </small>
+                  </span>
+                  <StatusDot tone={status.tone} label={status.label} />
+                </button>
+              );
+            })}
+          </div>
         ) : (
-          <Empty
-            title="还没有运行任务"
-            detail="选择上方冻结用例和设备后，本次执行、检查与证据会在这里展开。"
+          <EmptyState
+            icon={<Smartphone size={32} strokeWidth={1.75} />}
+            title="还没有设备"
+            description="接入设备后，就能在检查器里查看和操作。"
+            action={
+              <Button
+                size="sm"
+                onClick={() => {
+                  setManualOpen(false);
+                  openDevicesForAdd();
+                }}
+              >
+                添加设备
+              </Button>
+            }
           />
         )}
-      </section>
-      {preview && (
-        <details className="workbench-device-panel">
-          <summary>设备画面与控制 · {deviceLabel(preview)}</summary>
-          <p className="muted">
-            查看与手工控制使用设备当前的真实连接；手工控制占用结束后才能交给回归任务。
-          </p>
-          <DeviceCard
-            key={workspace + ":" + preview.deviceId}
-            device={preview}
-            preparation={preparations.find(
-              (item) => item.preparationId === preview.preparationId,
-            )}
-            manualHold={manualHolds.find(
-              (hold) =>
-                hold.workspaceId === workspace &&
-                hold.deviceId === preview.deviceId &&
-                hold.holdId === preview.holdId,
-            )}
-            workspace={workspace}
-            online={online}
-            perform={perform}
-            onDraft={openDraft}
-          />
-        </details>
-      )}
+      </Dialog>
     </div>
   );
 }

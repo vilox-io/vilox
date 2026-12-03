@@ -1,14 +1,27 @@
+import {
+  CircleDot,
+  Crosshair,
+  FileText,
+  House,
+  Play,
+  Plug,
+  RadioTower,
+  Settings as SettingsIcon,
+  Smartphone,
+  type LucideIcon,
+} from "lucide-react";
+
 export const PAGES = [
-  { id: "overview", label: "任务工作台", icon: "⌂" },
-  { id: "devices", label: "设备", icon: "▣" },
-  { id: "cases", label: "用例", icon: "≡" },
-  { id: "runs", label: "运行", icon: "▶" },
-  { id: "network", label: "网络", icon: "⌁" },
-  { id: "plugins", label: "插件", icon: "◇" },
-  { id: "inspect", label: "检查器", icon: "⌖" },
-  { id: "record", label: "录制", icon: "●" },
-  { id: "settings", label: "设置", icon: "⚙" },
-] as const;
+  { id: "overview", label: "首页", icon: House },
+  { id: "devices", label: "设备", icon: Smartphone },
+  { id: "cases", label: "用例", icon: FileText },
+  { id: "runs", label: "运行", icon: Play },
+  { id: "network", label: "抓包", icon: RadioTower },
+  { id: "plugins", label: "插件", icon: Plug },
+  { id: "inspect", label: "检查器", icon: Crosshair },
+  { id: "record", label: "录制", icon: CircleDot },
+  { id: "settings", label: "设置", icon: SettingsIcon },
+] as const satisfies ReadonlyArray<{ id: string; label: string; icon: LucideIcon }>;
 
 // These routes remain directly addressable from CLI and task context.
 export const CONTEXT_PAGES = new Set<string>(["inspect", "record"]);

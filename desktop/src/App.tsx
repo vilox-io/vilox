@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { ArrowLeft, Check, ChevronDown, Ellipsis, Search, X } from "lucide-react";
 import { call } from "./bridge";
-import { Empty, Modal } from "./components/ui";
 import { WorkspaceForm, RunForm } from "./features/Forms";
+import { RunLauncher } from "./features/RunLauncher";
 import { DeviceWorkspace } from "./features/DeviceWorkspace";
 import { GoalExecution } from "./features/GoalExecution";
 import { Debug } from "./features/Debug";
@@ -13,14 +14,25 @@ import { Settings } from "./features/Settings";
 import { PluginCenter } from "./features/Plugins";
 import { LiveRun } from "./features/LiveRun";
 import { Workbench } from "./features/Workbench";
+import { Assistant } from "./features/Assistant";
 import { downloadMessage } from "./native-download";
 import { openReportArchive, closeReportArchive, type ReportArchiveSource } from "./report-archive";
-import { PAGES, MAIN_PAGES, CONTEXT_PAGES, routeTarget } from "./navigation";
+import { MAIN_PAGES, CONTEXT_PAGES, routeTarget } from "./navigation";
 import type { StudioCollection } from "./snapshot-refresh";
 import { StudioContext, useStudioController } from "./StudioContext";
+import { Banner, Button, Dialog, EmptyState, Kbd, Menu, StatusDot, Toaster } from "./ui";
 export { openCurrentReport } from "./studio-state";
 
+const PRIMARY_NAV = ["overview", "devices", "cases", "runs", "network"]
+  .map(id => MAIN_PAGES.find(item => item.id === id)!);
+const SECONDARY_NAV = ["plugins", "settings"]
+  .map(id => MAIN_PAGES.find(item => item.id === id)!);
+
 export function App() {
+  useEffect(() => {
+    document.documentElement.dataset.runtime =
+      "__TAURI_INTERNALS__" in window ? "tauri" : "browser";
+  }, []);
   const [archive, setArchive] = useState<ReportArchiveSource | null>(null);
   const studio = useStudioController(!!archive);
   const [archiveBusy, setArchiveBusy] = useState(false);
@@ -141,13 +153,20 @@ export function App() {
     if (["inspect", "record"].includes(target.page) && target.workspaceId && target.workspaceId !== workspace &&
         workspaces.some(item => item.workspaceId === target.workspaceId)) chooseWorkspace(target.workspaceId);
   }, [target.page, target.workspaceId, workspace, workspaces]);
-  function historyControls(collection: StudioCollection, label: string) {
+  function historyLoadMore(collection: StudioCollection, label: string) {
     const state = history[collection];
+    if (!state?.nextCursor || state.stale) return null;
     return <div className="actions" aria-label={label + "分页"}>
-      <span className="muted">{label}：已加载 {state?.count ?? 0} 条{state?.stale ? " · 列表已变化，待刷新" : state && !state.nextCursor ? " · 已全部加载" : ""}{state && state.rejected.length > 0 ? ` · ${state.rejected.length} 条历史记录无法读取` : ""}</span>
-      {state?.nextCursor && <button type="button" disabled={!online || state.stale || loadingPages.includes(collection)} onClick={() => void loadMore(collection)}>
-        {loadingPages.includes(collection) ? "正在加载…" : "加载更多" + label}
-      </button>}
+      <Button
+        size="sm"
+        variant="ghost"
+        aria-label={"加载更多" + label}
+        title={"加载更多" + label}
+        disabled={!online || loadingPages.includes(collection)}
+        onClick={() => void loadMore(collection)}
+      >
+        {loadingPages.includes(collection) ? "正在加载…" : "加载更多"}
+      </Button>
     </div>;
   }
   const activeWorkspace = workspaces.find((w) => w.workspaceId === workspace);
@@ -163,197 +182,180 @@ export function App() {
   useEffect(() => {
     if (page !== "runs" && archiveOwner.current) closeImportedReport();
   }, [page]);
+  const navPage = page === "inspect" || page === "record" ? "devices" : page;
+  const engineTone = connection === "connecting" ? "warn" : online ? "ok" : "err";
+  const engineLabel = connection === "connecting" ? "连接中" : online ? "已连接" : "未连接";
+  const workspaceItems = [
+    {
+      label: <span className="workspace-menu-option"><span className="workspace-menu-check">{!workspace && <Check size={16} strokeWidth={1.75} />}</span>本机设备 · 无项目</span>,
+      onSelect: () => chooseWorkspace(""),
+      disabledReason: !online ? "引擎未连接" : undefined,
+    },
+    ...workspaces.map(item => ({
+      label: <span className="workspace-menu-option"><span className="workspace-menu-check">{workspace === item.workspaceId && <Check size={16} strokeWidth={1.75} />}</span>{item.name}</span>,
+      onSelect: () => chooseWorkspace(item.workspaceId),
+      disabledReason: !online ? "引擎未连接" : undefined,
+    })),
+    {
+      label: "新建工作区",
+      onSelect: () => setDialog("workspace"),
+      disabledReason: !online ? "引擎未连接" : undefined,
+    },
+  ];
+  const reportItems = [
+    ...(archiveBusy ? [{ label: "取消打开报告", onSelect: cancelArchiveOpen }] : []),
+    {
+      label: "打开报告 ZIP…",
+      onSelect: () => void importReport(),
+      disabledReason: archiveBusy ? "正在校验报告" : undefined,
+    },
+  ];
   return (
     <StudioContext.Provider value={studio}><div className="app">
       <aside className="sidebar">
-        <div className="brand">
-          <img className="brand-icon" src="/vilox-icon.png" alt="" />
-          <span>Vilox Studio</span>
+        <div className="sidebar-titlebar" data-tauri-drag-region aria-hidden="true" />
+        <div className="sidebar-head">
+          <img className="brand-icon" src="/vilox-icon.png" alt="Vilox" title="Vilox" />
+          <div className="workspace-menu">
+            <Menu
+              ariaLabel="切换工作区"
+              trigger={<>
+                <span className="workspace-trigger-label">{activeWorkspace?.name ?? "本机设备 · 无项目"}</span>
+                <ChevronDown size={16} strokeWidth={1.75} />
+              </>}
+              items={workspaceItems}
+            />
+          </div>
         </div>
-        <div className="workspace-label">当前工作区</div>
-        <select
-          aria-label="选择工作区"
-          value={workspace}
-          disabled={!online}
-          onChange={(e) => {
-            setPage(page); chooseWorkspace(e.target.value);
-          }}
-        >
-          <option value="">本机设备 · 无项目</option>
-          {workspaces.map((w) => (
-            <option key={w.workspaceId} value={w.workspaceId}>
-              {w.name}
-            </option>
-          ))}
-        </select>
         <button
-          className="subtle"
-          disabled={!online}
-          onClick={() => setDialog("workspace")}
+          type="button"
+          className="sidebar-search"
+          aria-label="搜索"
+          title="搜索（⌘K）"
+          onClick={() => setSearch(true)}
         >
-          ＋ 新建工作区
+          <Search size={16} strokeWidth={1.75} />
+          <span>搜索</span>
+          <Kbd>⌘K</Kbd>
         </button>
-        <nav aria-label="主要导航">
-          {MAIN_PAGES.filter(item => item.id !== "settings").map(
-            ({ id: name, label, icon }, i) => (
+        <div className="sidebar-nav-wrap">
+        <nav className="sidebar-nav" aria-label="主要导航">
+          {PRIMARY_NAV.map(({ id: name, label, icon: Icon }) => {
+            const shortcut = MAIN_PAGES.findIndex(item => item.id === name) + 1;
+            const active = navPage === name;
+            return (
               <button
                 key={name}
+                type="button"
                 aria-label={label}
-                className={page === name ? "selected" : ""}
-                aria-current={page === name ? "page" : undefined}
+                title={shortcut > 0 && shortcut <= 5 ? `${label}（⌘${shortcut}）` : label}
+                className={"nav-item" + (active ? " is-active" : "")}
+                aria-current={active ? "page" : undefined}
                 onClick={() => {
                   setPage(name);
                   if (name !== "runs") setReport(null);
                 }}
               >
-                <span>{icon}</span>
-                <span>{label}</span>
-                {i < 5 && <kbd>⌘{i + 1}</kbd>}
+                <Icon size={16} strokeWidth={1.75} />
+                <span className="nav-label">{label}</span>
               </button>
-            ),
-          )}
+            );
+          })}
         </nav>
         <div className="sidebar-bottom">
-          <button
-            className={page === "settings" ? "selected" : ""}
-            onClick={() => setPage("settings")}
-          >
-            ⚙ 设置
-          </button>
-          <p>一份事实，三端证据。</p>
+          <nav className="sidebar-secondary" aria-label="辅助导航">
+            {SECONDARY_NAV.map(({ id: name, label, icon: Icon }) => {
+              const active = navPage === name;
+              return (
+                <button
+                  key={name}
+                  type="button"
+                  aria-label={label}
+                  title={label}
+                  className={"nav-item" + (active ? " is-active" : "")}
+                  aria-current={active ? "page" : undefined}
+                  onClick={() => {
+                    setPage(name);
+                    setReport(null);
+                  }}
+                >
+                  <Icon size={16} strokeWidth={1.75} />
+                  <span className="nav-label">{label}</span>
+                </button>
+              );
+            })}
+          </nav>
+          <div className="sidebar-engine">
+            <StatusDot tone={engineTone} label={engineLabel} />
+            <div className="sidebar-more">
+              <Menu
+                ariaLabel="更多"
+                trigger={<Ellipsis size={16} strokeWidth={1.75} />}
+                items={reportItems}
+              />
+            </div>
+          </div>
+        </div>
         </div>
       </aside>
       <section className="shell">
-        <header className="topbar">
-          <div>
-            <span className={"status-dot " + (!archive && online ? "ready" : "")} />
-            {archive ? "报告归档 · 只读查看" : connection === "connecting"
-              ? "正在连接本机执行引擎…" : online
-                ? "这台 Mac · 执行引擎在线" : "执行引擎连接失败 · 已保存报告只读"}
-          </div>
-          <div className="top-actions">
-            <button className="subtle" onClick={() => setSearch(true)}>
-              搜索 <kbd>⌘K</kbd>
-            </button>
-          </div>
-        </header>
-        {(archive || !online) && (
-          <div className="offline-banner" role="status">
-            {archive ? "正在只读查看报告归档；无需连接 Vilox 服务。" : connection === "connecting"
-              ? "正在启动或连接本机执行引擎，确认就绪前执行操作不可用。"
-              : "尚未建立可用的执行引擎连接。可打开报告 ZIP 或本机已保存并校验的报告；执行操作不可用。"}
-            {!archive && connection === "failed" && <>
-            <button
-              disabled={busy}
-              onClick={() => void startLocalEngine()}
-            >
-              启动本机服务
-            </button>
-            <button disabled={busy} onClick={reconnect}>
-              重新连接
-            </button>
-            </>}
-          </div>
-        )}
-        {error && (
-          <div className="error-banner" role="alert">
-            ✕ {error}
-            <button aria-label="关闭错误" onClick={() => setError("")}>
-              ×
-            </button>
-          </div>
-        )}
-        {historyError && <div className="error-banner" role="alert">{historyError}</div>}
-        {notice && (
-          <div className="notice" role="status">
-            {notice}
-            <button aria-label="关闭提示" onClick={() => setNotice("")}>
-              ×
-            </button>
-          </div>
-        )}
-        {reportCacheWarning && <div className="notice" role="alert">
-          {reportCacheWarning}
-          <button aria-label="关闭离线缓存提示" onClick={() => setReportCacheWarning("")}>×</button>
-        </div>}
-        {downloads.map((download) => (
-          <div key={download.downloadId}
-            className={download.status === "failed" || download.status === "rejected" ? "error-banner" : "notice"}
-            role={download.status === "failed" || download.status === "rejected" ? "alert" : "status"}>
-            {downloadMessage(download)}
-            <button aria-label="关闭下载提示" onClick={() => setDownloads((current) => current.filter((item) => item.downloadId !== download.downloadId))}>×</button>
-          </div>
-        ))}
         <main>
-          <div className="page-title">
-            <div>
-              <p className="eyebrow">{archive ? "报告归档" : activeWorkspace?.name ?? "VILOX"}</p>
-              <h1>{archive || report ? "诊断报告" : PAGES.find(item => item.id === page)!.label}</h1>
-            </div>
-            <div className="actions">
-              <button disabled={archiveBusy} onClick={() => void importReport()}>
-                {archiveBusy ? "正在校验报告归档…" : "打开报告 ZIP"}
-              </button>
-              {archiveBusy && <button onClick={cancelArchiveOpen}>取消打开报告</button>}
-              {page === "devices" && (
-                <button
-                  disabled={!online || busy}
-                  onClick={() =>
-                    void perform(
-                      () => call("device.list", workspace, { refresh: true }),
-                      "设备连接已刷新。",
-                    )
-                  }
+          <div className="shell-main">
+            <div className="shell-alerts">
+              {archive && <Banner tone="info">正在只读查看报告归档；无需连接引擎。</Banner>}
+              {!archive && !online && (
+                <Banner
+                  tone="warn"
+                  action={<>
+                    {connection === "failed" && (
+                      <Button size="sm" disabled={busy} onClick={() => void startLocalEngine()}>启动本机服务</Button>
+                    )}
+                    <Button size="sm" disabled={busy} onClick={reconnect}>重新连接</Button>
+                  </>}
                 >
-                  ＋ 接入设备
-                </button>
+                  引擎未连接，设备和运行暂不可用
+                </Banner>
               )}
-              {page === "overview" && (
-                <>
-                  <button
-                    disabled={!online || !workspace}
-                    onClick={() => { setExploreDevices(studio.selectedDeviceId ? [studio.selectedDeviceId] : []); setDialog("explore"); }}
-                  >
-                    ◇ 自然语言探索
-                  </button>
-                  <button
-                    className="primary"
-                    disabled={!online || !workspace}
-                    onClick={() => setDialog("run")}
-                  >
-                    新建运行
-                  </button>
-                </>
+              {error && (
+                <div className="error-banner" role="alert">
+                  <X size={16} strokeWidth={1.75} />
+                  <span>{error}</span>
+                  <button aria-label="关闭错误" onClick={() => setError("")}><X size={16} strokeWidth={1.75} /></button>
+                </div>
               )}
-              {page === "runs" && !report && !archive && (
-                <button
-                  className="primary"
-                  disabled={!online || !workspace}
-                  onClick={() => setDialog("run")}
-                >
-                  新建运行
-                </button>
+              {historyError && <div className="error-banner" role="alert">{historyError}</div>}
+              {notice && (
+                <div className="notice" role="status">
+                  <span>{notice}</span>
+                  <button aria-label="关闭提示" onClick={() => setNotice("")}><X size={16} strokeWidth={1.75} /></button>
+                </div>
               )}
+              {reportCacheWarning && <div className="notice" role="alert">
+                <span>{reportCacheWarning}</span>
+                <button aria-label="关闭离线缓存提示" onClick={() => setReportCacheWarning("")}><X size={16} strokeWidth={1.75} /></button>
+              </div>}
+              {downloads.map((download) => (
+                <div key={download.downloadId}
+                  className={download.status === "failed" || download.status === "rejected" ? "error-banner" : "notice"}
+                  role={download.status === "failed" || download.status === "rejected" ? "alert" : "status"}>
+                  <span>{downloadMessage(download)}</span>
+                  <button aria-label="关闭下载提示" onClick={() => setDownloads((current) => current.filter((item) => item.downloadId !== download.downloadId))}><X size={16} strokeWidth={1.75} /></button>
+                </div>
+              ))}
             </div>
-          </div>
           {CONTEXT_PAGES.has(page) && <div className="actions context-navigation" aria-label="任务上下文">
-            <button onClick={() => setPage("overview")}>← 返回任务工作台</button>
-            <button onClick={() => setPage("devices")}>设备与 App</button>
-            <button onClick={() => setPage("runs")}>运行与证据</button>
+            <Button variant="ghost" size="sm" icon={<ArrowLeft size={16} strokeWidth={1.75} />} onClick={() => setPage("overview")}>返回首页</Button>
+            <Button variant="ghost" size="sm" onClick={() => setPage("devices")}>设备与 App</Button>
+            <Button variant="ghost" size="sm" onClick={() => setPage("runs")}>运行与证据</Button>
           </div>}
-          {archiveError && <div className="error-banner" role="alert">{archiveError}<button aria-label="关闭报告归档提示" onClick={() => setArchiveError("")}>×</button></div>}
-          {!archive && !workspace && online && !["devices", "settings", "plugins", "overview"].includes(page) && (
-            <Empty
+          {archiveError && <div className="error-banner" role="alert"><span>{archiveError}</span><button aria-label="关闭报告归档提示" onClick={() => setArchiveError("")}><X size={16} strokeWidth={1.75} /></button></div>}
+          {!archive && !workspace && online &&
+            !["devices", "settings", "plugins", "overview", "cases", "runs", "network"].includes(page) && (
+            <EmptyState
               title="建立第一个工作区"
-              detail="为同一个被测产品声明三端 App、用例和证据策略。"
-            >
-              <button
-                className="primary"
-                onClick={() => setDialog("workspace")}
-              >
-                新建工作区
-              </button>
-            </Empty>
+              description="为同一个被测产品声明三端 App、用例和证据策略。"
+              action={<Button variant="primary" onClick={() => setDialog("workspace")}>新建工作区</Button>}
+            />
           )}
           {(["devices", "inspect", "record"].includes(page)) && (!target.workspaceId || target.workspaceId === workspace) &&
             <DeviceWorkspace key={[workspace, page, target.deviceId].join(":")} deviceId={target.deviceId}
@@ -361,8 +363,7 @@ export function App() {
           {["inspect", "record"].includes(page) && target.workspaceId && target.workspaceId !== workspace &&
             <p role="alert">正在查找请求的工作区 {target.workspaceId}；工作区未匹配前不会打开设备控制或运行。</p>}
           {page === "overview" && <Workbench key={workspace} />}
-          {page === "cases" && workspace && (<>
-            {historyControls("drafts", "草稿")}{historyControls("versions", "冻结版本")}
+          {page === "cases" && (<>
             <CaseEditor
               key={workspace}
               workspace={workspace}
@@ -378,6 +379,7 @@ export function App() {
               openReport={(runId) => void openReport(runId)}
               openRequest={draftOpenRequest}
             />
+            {workspace && <>{historyLoadMore("drafts", "草稿")}{historyLoadMore("versions", "版本")}</>}
           </>)}
           {page === "runs" && archive && <ReportView
             key={archive.readerId} report={archive.report} archive={archive}
@@ -385,7 +387,6 @@ export function App() {
             perform={perform} back={closeImportedReport}
           />}
           {page === "runs" && !archive &&
-            workspace &&
             (report ? (
               <ReportView
                 key={report.run.runId}
@@ -409,7 +410,7 @@ export function App() {
                   <>
                     <LiveRun
                       activityRevision={runActivity[selectedRun.runId]}
-                      key={workspace + ":" + selectedRun.runId}
+                      key={workspace + ":" + selectedRun.runId + ":live"}
                       run={
                         runs.find((run) => run.runId === selectedRun.runId) ??
                         selectedRun
@@ -421,10 +422,9 @@ export function App() {
                       perform={perform}
                       openReport={(id) => void openReport(id)}
                     />
-                    {selectedRun.debug && <Debug key={workspace + ":" + selectedRun.runId} runId={selectedRun.runId} />}
+                    {selectedRun.debug && <Debug key={workspace + ":" + selectedRun.runId + ":debug"} runId={selectedRun.runId} />}
                   </>
                 )}
-                {historyControls("runs", "运行")}
                 <RunTable
                   runs={runs}
                   devices={devices}
@@ -433,10 +433,10 @@ export function App() {
                     if (r.sealedAt) void openReport(r.runId);
                   }}
                 />
+                {workspace && historyLoadMore("runs", "运行")}
               </>
             ))}
-          {page === "network" && workspace && (<>
-            {historyControls("sessions", "网络会话")}
+          {page === "network" && (<>
             <NetworkPage
               key={workspace}
               workspace={workspace}
@@ -446,6 +446,7 @@ export function App() {
               online={online}
               perform={perform}
             />
+            {workspace && historyLoadMore("sessions", "抓包")}
           </>)}
           {page === "plugins" && <PluginCenter workspace={workspace} online={online} created={(reference) => {
             openDraft(workspace, reference); void refresh(["drafts"]);
@@ -461,25 +462,20 @@ export function App() {
             >
             </Settings>
           )}
+          </div>
         </main>
-        <footer>
-          <span>{archive ? "报告归档 · 只读" : connection === "connecting"
-            ? "正在连接执行引擎" : online ? "由本机执行引擎管理" : "只读缓存"}</span>
-          <span aria-live="polite">
-            {busy ? "正在处理…" : "预览、回执和业务检查分别记录"}
-          </span>
-        </footer>
       </section>
-      {dialog && (
-        <Modal
+      {dialog && (dialog !== "run" || rerunSource?.workspaceId === workspace) && (
+        <Dialog
+          open
           title={
             dialog === "workspace"
               ? "新建工作区"
               : dialog === "run"
-                ? "发起冻结版本回归"
-                : "自然语言探索"
+                ? "重跑运行"
+                : "让 AI 探索"
           }
-          close={() => setDialog(null)}
+          onClose={() => setDialog(null)}
         >
           {dialog === "workspace" ? (
             <WorkspaceForm
@@ -494,7 +490,6 @@ export function App() {
               }}
             />
           ) : dialog === "run" ? (<>
-            {historyControls("versions", "冻结版本")}{historyControls("sessions", "网络会话")}
             <RunForm
               key={workspace + ":" + (rerunSource?.workspaceId === workspace ? rerunSource.runId : "")}
               workspace={workspace}
@@ -511,36 +506,32 @@ export function App() {
                 setDialog(null); setSelectedRun(run); setReport(null); setPage("runs");
               }}
             />
+            {historyLoadMore("versions", "版本")}{historyLoadMore("sessions", "抓包")}
           </>) : (<>
-            {historyControls("sessions", "网络会话")}
             <GoalExecution embedded workspace={workspace} devices={devices} online={online}
               perform={perform} initialDevices={exploreDevices} openRun={run => {
                 setSelectedRun(run); setReport(null); setDialog(null); setPage("runs");
               }} />
+            {historyLoadMore("sessions", "抓包")}
           </>)}
-        </Modal>
+        </Dialog>
       )}
-      {search && (
-        <Modal title="快速查找" close={() => setSearch(false)}>
-          <input
-            autoFocus
-            placeholder="搜索运行、设备或用例"
-            onChange={(e) => {
-              const q = e.target.value.toLowerCase();
-              document.querySelectorAll("[data-search]").forEach((el) => {
-                (el as HTMLElement).style.opacity = (
-                  el.getAttribute("data-search") ?? ""
-                )
-                  .toLowerCase()
-                  .includes(q)
-                  ? "1"
-                  : ".3";
-              });
-            }}
-          />
-          <p className="muted">⌘1–⌘5 切换页面，⌘. 停止选中的运行。</p>
-        </Modal>
+      {dialog === "run" && rerunSource?.workspaceId !== workspace && (
+        <RunLauncher
+          open
+          onClose={() => setDialog(null)}
+          caseIds={versions
+            .filter(version => version.definitionHash === studio.workbenchDefinition)
+            .map(version => version.caseId)}
+          deviceIds={studio.workbenchDevices.length
+            ? studio.workbenchDevices
+            : studio.selectedDeviceId
+              ? [studio.selectedDeviceId]
+              : []}
+        />
       )}
+      {search && <Assistant overlay onClose={() => setSearch(false)} />}
+      <Toaster />
     </div></StudioContext.Provider>
   );
 }

@@ -9,6 +9,7 @@
     "frontendDist": "resources/runtime/web"
   },
   "app": {
+    "macOSPrivateApi": true,
     "windows": [
       {
         "label": "main",
@@ -17,7 +18,13 @@
         "width": 1440,
         "height": 920,
         "minWidth": 1024,
-        "minHeight": 680
+        "minHeight": 680,
+        "transparent": true,
+        "windowEffects": {
+          "effects": [
+            "sidebar"
+          ]
+        }
       }
     ],
     "security": {
