@@ -9,6 +9,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import time
 
 DISPLAY_NAME = 'Vilox Automation'
 RUNNER_ID = 'dev.vilox.automation.xctrunner'
@@ -150,7 +151,7 @@ with tempfile.TemporaryDirectory(prefix='.vilox-runner-brand-', dir=products) as
     info['CFBundleDisplayName'] = DISPLAY_NAME
     info['CFBundleName'] = DISPLAY_NAME
     info['CFBundleShortVersionString'] = source['CFBundleShortVersionString']
-    info['CFBundleVersion'] = source['CFBundleVersion']
+    info['CFBundleVersion'] = str(int(time.time()) - 1_700_000_000)
     for key in ['CFBundleIcons', 'CFBundleIcons~ipad']:
         if key in source:
             info[key] = source[key]
