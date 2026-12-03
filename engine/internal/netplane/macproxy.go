@@ -1,0 +1,189 @@
+package netplane
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+)
+
+const macProxyFile = "mac-system-proxy.json"
+
+type macProxySetting struct {
+	Enabled bool   `json:"enabled"`
+	Server  string `json:"server"`
+	Port    int    `json:"port"`
+}
+
+type macProxySnapshot struct {
+	Service string          `json:"service"`
+	Port    int             `json:"port"`
+	Web     macProxySetting `json:"web"`
+	Secure  macProxySetting `json:"secure"`
+}
+
+var runMacCommand = func(ctx context.Context, name string, args ...string) ([]byte, error) {
+	return exec.CommandContext(ctx, name, args...).Output()
+}
+
+var macProxyOwned struct {
+	sync.Mutex
+	snapshot *macProxySnapshot
+}
+
+// primaryNetworkService maps the default route's interface to its
+// networksetup service name, e.g. en0 -> "Wi-Fi".
+func primaryNetworkService(ctx context.Context) (string, error) {
+	route, err := runMacCommand(ctx, "/sbin/route", "-n", "get", "default")
+	if err != nil {
+		return "", err
+	}
+	device := ""
+	for _, line := range strings.Split(string(route), "\n") {
+		if key, value, ok := strings.Cut(strings.TrimSpace(line), ":"); ok && key == "interface" {
+			device = strings.TrimSpace(value)
+		}
+	}
+	if device == "" {
+		return "", errors.New("MAC_DEFAULT_INTERFACE_UNAVAILABLE")
+	}
+	order, err := runMacCommand(ctx, "/usr/sbin/networksetup", "-listnetworkserviceorder")
+	if err != nil {
+		return "", err
+	}
+	service := ""
+	for _, line := range strings.Split(string(order), "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "(") && !strings.HasPrefix(line, "(Hardware") {
+			if _, name, ok := strings.Cut(line, ") "); ok {
+				service = name
+			}
+			continue
+		}
+		if strings.Contains(line, "Device: "+device+")") {
+			return service, nil
+		}
+	}
+	return "", errors.New("MAC_NETWORK_SERVICE_UNAVAILABLE")
+}
+
+func parseMacProxySetting(output []byte) macProxySetting {
+	var setting macProxySetting
+	for _, line := range strings.Split(string(output), "\n") {
+		key, value, ok := strings.Cut(line, ":")
+		if !ok {
+			continue
+		}
+		value = strings.TrimSpace(value)
+		switch strings.TrimSpace(key) {
+		case "Enabled":
+			setting.Enabled = value == "Yes"
+		case "Server":
+			setting.Server = value
+		case "Port":
+			setting.Port, _ = strconv.Atoi(value)
+		}
+	}
+	return setting
+}
+
+func applyMacProxySetting(ctx context.Context, service, kind string, setting macProxySetting) error {
+	if setting.Server != "" && setting.Port > 0 {
+		if _, err := runMacCommand(ctx, "/usr/sbin/networksetup", "-set"+kind, service, setting.Server, strconv.Itoa(setting.Port)); err != nil {
+			return err
+		}
+	}
+	state := "off"
+	if setting.Enabled {
+		state = "on"
+	}
+	_, err := runMacCommand(ctx, "/usr/sbin/networksetup", "-set"+kind+"state", service, state)
+	return err
+}
+
+// EnableMacSystemProxy points the primary service's HTTP and HTTPS proxy at
+// 127.0.0.1:port. A snapshot left by a crashed Engine is restored first so the
+// saved original is never Vilox itself.
+func EnableMacSystemProxy(ctx context.Context, stateDir string, port int) error {
+	if err := RestoreMacSystemProxy(ctx, stateDir); err != nil {
+		return err
+	}
+	service, err := primaryNetworkService(ctx)
+	if err != nil {
+		return err
+	}
+	web, err := runMacCommand(ctx, "/usr/sbin/networksetup", "-getwebproxy", service)
+	if err != nil {
+		return err
+	}
+	secure, err := runMacCommand(ctx, "/usr/sbin/networksetup", "-getsecurewebproxy", service)
+	if err != nil {
+		return err
+	}
+	snapshot := macProxySnapshot{Service: service, Port: port, Web: parseMacProxySetting(web), Secure: parseMacProxySetting(secure)}
+	raw, err := json.Marshal(snapshot)
+	if err != nil {
+		return err
+	}
+	if err = os.WriteFile(filepath.Join(stateDir, macProxyFile), raw, 0o600); err != nil {
+		return err
+	}
+	macProxyOwned.Lock()
+	macProxyOwned.snapshot = &snapshot
+	macProxyOwned.Unlock()
+	own := macProxySetting{Enabled: true, Server: "127.0.0.1", Port: port}
+	if err = applyMacProxySetting(ctx, service, "webproxy", own); err != nil {
+		return err
+	}
+	return applyMacProxySetting(ctx, service, "securewebproxy", own)
+}
+
+// RestoreMacSystemProxy reapplies the saved original settings, if any.
+func RestoreMacSystemProxy(ctx context.Context, stateDir string) error {
+	path := filepath.Join(stateDir, macProxyFile)
+	raw, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var snapshot macProxySnapshot
+	if err = json.Unmarshal(raw, &snapshot); err != nil {
+		return err
+	}
+	if err = applyMacProxySetting(ctx, snapshot.Service, "webproxy", snapshot.Web); err != nil {
+		return err
+	}
+	if err = applyMacProxySetting(ctx, snapshot.Service, "securewebproxy", snapshot.Secure); err != nil {
+		return err
+	}
+	macProxyOwned.Lock()
+	macProxyOwned.snapshot = nil
+	macProxyOwned.Unlock()
+	return os.Remove(path)
+}
+
+// ownedUpstream returns the original Mac proxy while Vilox owns the system
+// proxy, so forwarding never loops back into Vilox.
+func ownedUpstream() (systemProxyPolicy, bool) {
+	macProxyOwned.Lock()
+	defer macProxyOwned.Unlock()
+	if macProxyOwned.snapshot == nil {
+		return systemProxyPolicy{}, false
+	}
+	endpoint := func(s macProxySetting) *url.URL {
+		if !s.Enabled || s.Server == "" || s.Port <= 0 {
+			return nil
+		}
+		return &url.URL{Scheme: "http", Host: net.JoinHostPort(s.Server, strconv.Itoa(s.Port))}
+	}
+	return systemProxyPolicy{http: endpoint(macProxyOwned.snapshot.Web), https: endpoint(macProxyOwned.snapshot.Secure)}, true
+}

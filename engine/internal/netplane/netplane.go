@@ -99,6 +99,7 @@ func (b *runtimeBinding) stop() {
 type listener struct {
 	workspaceID      string
 	deviceID         string
+	decryptHosts     []string // nil decrypts every host
 	sourceAddress    string
 	pending          []*runtimeBinding
 	session          Session
