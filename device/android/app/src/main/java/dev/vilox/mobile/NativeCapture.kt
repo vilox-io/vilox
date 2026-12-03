@@ -119,6 +119,7 @@ internal class NativeCapture(private val ui: UiAutomation, private val session: 
                 synchronizedRotation = rotation
                 if (size != displaySize() || rotation != displayRotation?.invoke()) { invalidated("display-changed"); continue }
             }
+            val generation = eventGeneration.get()
             val source = try { snapshot("act", deadline, current, timing = timing) }
             catch (change: StableCapture.Changed) {
                 // Missing/replaced AX nodes and a remeasured window matrix are
@@ -126,6 +127,7 @@ internal class NativeCapture(private val ui: UiAutomation, private val session: 
                 // snapshot releases its unpublished handles before throwing.
                 invalidated(if (change is CaptureGeneration.Invalidated) "ax-generation" else "capture-changed",
                     change as? CaptureGeneration.Invalidated)
+                waitActChange(generation, deadline, current)
                 continue
             }
             var retained = false
@@ -314,7 +316,7 @@ internal class NativeCapture(private val ui: UiAutomation, private val session: 
     }
 
     @Suppress("DEPRECATION")
-    private fun windows(): List<CaptureWindow> {
+    private fun <T> readWindows(pick: (List<AccessibilityWindowInfo>) -> T): Pair<List<CaptureWindow>, T> {
         val nativeWindows = ui.windows
         try {
             require(nativeWindows.size <= 128) { "capture window budget exceeded" }
@@ -344,14 +346,19 @@ internal class NativeCapture(private val ui: UiAutomation, private val session: 
                     listOf(box.left, box.top, box.right, box.bottom), window.isActive, window.isFocused,
                     window.isAccessibilityFocused, window.title?.toString(),
                     if (Build.VERSION.SDK_INT >= 30) window.displayId else 0, region.toList(), Build.VERSION.SDK_INT >= 30)
-            }.sortedWith(compareBy<CaptureWindow> { it.layer }.thenBy { it.id })
+            }.sortedWith(compareBy<CaptureWindow> { it.layer }.thenBy { it.id }) to pick(nativeWindows)
         } finally { nativeWindows.forEach { it.recycle() } }
     }
+
+    private fun windows(): List<CaptureWindow> = readWindows { null }.first
+
+    private fun topApplicationRoot(windows: List<AccessibilityWindowInfo>): AccessibilityNodeInfo? =
+        windows.filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }.maxByOrNull { it.layer }?.root
 
     @Suppress("DEPRECATION")
     private fun activeRoot(): AccessibilityNodeInfo? {
         val nativeWindows = ui.windows
-        try { return nativeWindows.filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }.maxByOrNull { it.layer }?.root }
+        try { return topApplicationRoot(nativeWindows) }
         finally { nativeWindows.forEach { it.recycle() } }
     }
 
@@ -409,21 +416,16 @@ internal class NativeCapture(private val ui: UiAutomation, private val session: 
         try { if (Build.VERSION.SDK_INT >= 34) cacheCleared = ui.clearCache() }
         finally { timing?.let { it.cacheNs += SystemClock.elapsedRealtimeNanos() - stageStarted } }
         stageStarted = SystemClock.elapsedRealtimeNanos()
-        timing?.stage = "root"
-        val root = try { activeRoot() }
-            finally { timing?.let { it.rootNs += SystemClock.elapsedRealtimeNanos() - stageStarted } }
-            ?: throw StableCapture.Changed("root_unavailable")
+        timing?.stage = "windows"
+        val (windows, found) = try { readWindows(::topApplicationRoot) }
+            finally { timing?.let { it.windowsNs += SystemClock.elapsedRealtimeNanos() - stageStarted } }
+        observedWindows = windows
+        windowsMeasuredAtNs = SystemClock.elapsedRealtimeNanos()
+        val root = found ?: throw StableCapture.Changed("root_unavailable")
         rootWindow = root.windowId
         val targets = mutableMapOf("$capture:0" to root)
         var retained = false
         try {
-            timing?.stage = "windows"
-            stageStarted = SystemClock.elapsedRealtimeNanos()
-            val windows = try { windows() }
-                finally { timing?.let { it.windowsNs += SystemClock.elapsedRealtimeNanos() - stageStarted } }
-            observedWindows = windows
-            windowsMeasuredAtNs = SystemClock.elapsedRealtimeNanos()
-            if (windows.none { it.id == root.windowId }) throw StableCapture.Changed("root_window_unavailable")
             timing?.stage = "tree"
             stageStarted = SystemClock.elapsedRealtimeNanos()
             val nodes = try { tree(root, 0, 0, capture, budget = budget, targets = targets, fresh = true, clip = false,
