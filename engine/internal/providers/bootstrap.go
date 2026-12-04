@@ -6,9 +6,11 @@ import (
 	"dev.vilox/engine/internal/contracts"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
+	"sort"
 	"sync"
 	"time"
 )
@@ -16,8 +18,8 @@ import (
 type PrepareError struct {
 	Code         string
 	BeforeEffect bool
-	// Proof is a terminal receipt for this step's closed resources, not proof
-	// that an earlier launcher or a later native session has been retired.
+	// Proof is a terminal receipt for this step's cleanup, not proof that an
+	// earlier launcher or a later native session has exited.
 	Proof string
 	Cause error
 }
@@ -63,10 +65,10 @@ func (m *ManagedProcesses) Start(key, tool string, args []string) error {
 	return m.StartObserved(key, tool, args, io.Discard, io.Discard, nil)
 }
 
-// StartObserved uses the same ownership and retirement fence as Start. Wait
-// drains both writers before the observer runs; its durable receipt must finish
-// before Done is published. An observer failure retains the closed child so a
-// later cleanup cannot mistake the missing receipt for successful retirement.
+// StartObserved uses the same ownership as Start. Wait drains both writers
+// before the observer runs; its receipt must finish before Done is published.
+// An observer failure retains the exited child so a later cleanup cannot
+// mistake the missing receipt for a successful exit.
 func (m *ManagedProcesses) StartObserved(key, tool string, args []string, stdout, stderr io.Writer, onExit func(error) error) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -113,7 +115,7 @@ func (m *ManagedProcesses) Stop(key string) error {
 
 // ExitSignal observes only the exact retained child. Callers must already own
 // its launch receipt; a missing host child does not prove native termination.
-// Once obtained, the signal stays tied to that child across map retirement.
+// Once obtained, the signal stays tied to that child across map removal.
 func (m *ManagedProcesses) ExitSignal(key string) <-chan struct{} {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -125,18 +127,7 @@ func (m *ManagedProcesses) ExitSignal(key string) <-chan struct{} {
 	return done
 }
 
-// CheckShutdown never signals a child. A still-owned launcher is a live host
-// producer even when its preparation has already returned to the client.
-func (m *ManagedProcesses) CheckShutdown() error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if len(m.children) != 0 {
-		return errors.New("OWNED_PREPARATION_PROCESS_STILL_ACTIVE")
-	}
-	return nil
-}
-
-// This proves only closure of the owned host process; native termination requires a separate proof.
+// This proves only exit of the owned host process; native termination requires a separate proof.
 func (m *ManagedProcesses) StopAndWait(ctx context.Context, key string) error {
 	m.mu.Lock()
 	child := m.children[key]
@@ -170,6 +161,24 @@ func (m *ManagedProcesses) StopAndWait(ctx context.Context, key string) error {
 	case <-reaped.C:
 		return errors.New("owned launcher did not exit after termination")
 	}
+}
+
+// StopAll stops every child started by this Engine process.
+func (m *ManagedProcesses) StopAll(ctx context.Context) error {
+	m.mu.Lock()
+	keys := make([]string, 0, len(m.children))
+	for key := range m.children {
+		keys = append(keys, key)
+	}
+	m.mu.Unlock()
+	sort.Strings(keys)
+	var errs []error
+	for _, key := range keys {
+		if err := m.StopAndWait(ctx, key); err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", key, err))
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // RuntimeCapabilities describes operations exposed by this pinned native runtime

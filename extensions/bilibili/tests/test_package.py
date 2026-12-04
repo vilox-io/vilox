@@ -38,7 +38,7 @@ class BilibiliPackageTest(unittest.TestCase):
         self.state = Path(tempfile.mkdtemp(dir=self.directory, prefix="state-"))
         result = self.command("plugin", "install", "--source", str(self.archive))
         self.assertEqual(result["id"], "vilox-bilibili")
-        self.assertEqual(result["version"], "1.2.0")
+        self.assertEqual(result["version"], "1.3.0")
 
     def command(self, *arguments, payload=None, succeeds=True):
         completed = subprocess.run(
@@ -108,11 +108,15 @@ class BilibiliPackageTest(unittest.TestCase):
         with zipfile.ZipFile(self.archive) as archive:
             self.assertEqual(set(archive.namelist()),
                              {"README.md", "vilox-plugin.json", "package.json", "vilox-bilibili",
-                              "flow.schema.json", "flow.ts", "sdk.schema.json", "context.schema.json", "business.ts", "examples/flow-request.json",
+                              "flow.schema.json", "flow.ts", "context.schema.json", "business.ts", "examples/flow-request.json",
                               "examples/flow-response.json"})
             manifest = json.loads(archive.read("vilox-plugin.json"))
             self.assertEqual(manifest["command"], "bilibili")
-            self.assertEqual(manifest["deviceBridges"][0]["id"], "app-sdk")
+            actions = {action["id"]: action["command"] for action in manifest["actions"]}
+            self.assertEqual(actions["goblin"], "goblin")
+            self.assertEqual(actions["config-set"], "config set")
+            self.assertEqual(actions["config-get"], "config get")
+            self.assertNotIn("deviceBridges", manifest)
         help_result = subprocess.run(
             [str(self.cli), "--state", str(self.state), "help", "bilibili"],
             check=True, capture_output=True, text=True,

@@ -17,7 +17,7 @@ ROOT_FILES = (
 )
 IGNORED = {
     'node_modules', '.toolchains', '.checks', 'dist', 'target', 'build',
-    '.gradle', '.idea', '.kotlin', '.hvigor', '.build', '.cxx', 'oh_modules', '__pycache__', '.git', '.vilox',
+    '.gradle', '.idea', '.kotlin', '.hvigor', '.build', '.cxx', 'oh_modules', '__pycache__', '.git', '.vilox', 'runs',
 }
 GENERATED_DIRS = {
     'desktop/src-tauri/resources/runtime', 'desktop/src-tauri/resources/compliance',

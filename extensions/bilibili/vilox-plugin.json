@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "vilox-bilibili",
   "name": "Bilibili Protocol Tools",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "kind": "cli",
   "family": {
     "id": "bilibili",
@@ -92,6 +92,59 @@
       "name": "生成环境计划",
       "description": "从 hosts、覆盖与染色值生成网络环境计划；不应用配置。",
       "command": "environment plan"
+    },
+    {
+      "id": "config-set",
+      "name": "保存 B 站凭据",
+      "description": "把 Fawkes token、用户和知了 key 写入本机私有配置；只返回是否已设置。",
+      "command": "config set",
+      "input": {
+        "type": "object",
+        "properties": {
+          "fawkesToken": {"type": "string"},
+          "fawkesUser": {"type": "string"},
+          "zhiliaoKey": {"type": "string"}
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "id": "config-get",
+      "name": "读取 B 站凭据状态",
+      "description": "返回 Fawkes token、用户和知了 key 是否已设置，不返回值。",
+      "command": "config get"
+    },
+    {
+      "id": "goblin",
+      "name": "调用 App 内 Goblin",
+      "description": "按设备转发连接被测 App 的 GoblinX SDK，执行一次工具调用并返回结果。",
+      "command": "goblin",
+      "input": {
+        "type": "object",
+        "properties": {
+          "device": {
+            "type": "object",
+            "properties": {
+              "deviceId": {"type": "string"},
+              "platform": {"type": "string"},
+              "kind": {"type": "string"},
+              "debugTarget": {"type": "string"},
+              "appId": {"type": "string"}
+            },
+            "required": ["deviceId", "platform", "kind", "debugTarget", "appId"]
+          },
+          "input": {
+            "type": "object",
+            "properties": {
+              "tool": {"type": "string"},
+              "args": {"type": "object"}
+            },
+            "required": ["tool", "args"]
+          }
+        },
+        "required": ["device", "input"],
+        "additionalProperties": false
+      }
     }
   ],
   "environment": {
@@ -190,7 +243,19 @@
     },
     {
       "name": "descriptor",
-      "description": "按 commit 编译 bapis 完整 proto 闭包并写入 --out 指定的 .desc。"
+      "description": "按 commit 编译或复用 bapis 完整 proto 闭包，写入 ~/.vilox/bilibili/descriptors/<commit>.desc 并返回 {file}。"
+    },
+    {
+      "name": "config set",
+      "description": "从 stdin 的 JSON 更新 fawkesToken、fawkesUser、zhiliaoKey，写入 0600 的私有配置，只返回是否已设置。"
+    },
+    {
+      "name": "config get",
+      "description": "返回 fawkesToken、fawkesUser、zhiliaoKey 是否已设置，不返回值。"
+    },
+    {
+      "name": "goblin",
+      "description": "读取 {device,input:{tool,args}}，连接被测 App 内 GoblinX SDK，执行工具并返回 {result}。"
     },
     {
       "name": "resolve-app",
@@ -257,10 +322,6 @@
       "description": "替换 BroadcastFrame 的已知 Any 消息并重新打包。"
     },
     {
-      "name": "sdk serve",
-      "description": "Engine 管理的长活 App SDK JSONL 桥，仅通过显式 loopback 路由连接。"
-    },
-    {
       "name": "hassan import",
       "description": "从 Hassan 只读分页拉取规则，输出 Vilox MockLibrary 文档 {library,skipped}；同 path 的记录合并为多份响应。"
     },
@@ -295,14 +356,6 @@
     {
       "name": "flow stream",
       "description": "按已授权且连续的真实stream chunk证据输出Moss消息与WebSocket控制事实；独立JSONL协议。"
-    }
-  ],
-  "deviceBridges": [
-    {
-      "id": "app-sdk",
-      "command": "sdk serve",
-      "schemaPath": "sdk.schema.json",
-      "devicePort": 19820
     }
   ]
 }

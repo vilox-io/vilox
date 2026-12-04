@@ -499,6 +499,12 @@ export function DevicesPage({
         </section>
         <section className="devices-section">
           <h3>代理与证书</h3>
+          {selected.proxy?.address && (
+            <p className="devices-note">
+              代理地址 <code>{selected.proxy.address}</code>
+              {selected.proxy.hint ? ` · ${selected.proxy.hint}` : ""}
+            </p>
+          )}
           <div className="devices-inline">
             <ShieldCheck size={16} strokeWidth={1.75} />
             <span className="devices-note">代理和抓包证书在抓包页管理。</span>
@@ -573,6 +579,7 @@ export function DevicesPage({
                           .filter(Boolean)
                           .join(" · ")}
                       </span>
+                      {device.proxy?.hint && <span>{device.proxy.hint}</span>}
                     </span>
                     <StatusDot tone={itemState.tone} label={itemState.word} />
                   </button>

@@ -37,7 +37,9 @@ func CompileBapis(ctx context.Context, input BapisInput) (DescriptorBundle, erro
 	if input.Repository == "" || input.Reference == "" || len(input.Roots) == 0 || input.Directory != "" && !protoPath(input.Directory) {
 		return DescriptorBundle{}, errors.New("BILIBILI_BAPIS_SOURCE_INVALID")
 	}
-	resolved, err := exec.CommandContext(ctx, "git", "-C", input.Repository, "rev-parse", "--verify", "--end-of-options", input.Reference+"^{commit}").Output()
+	command := exec.CommandContext(ctx, "git", "-C", input.Repository, "rev-parse", "--verify", "--end-of-options", input.Reference+"^{commit}")
+	command.Env = gitEnv()
+	resolved, err := command.Output()
 	if err != nil {
 		return DescriptorBundle{}, errors.New("BILIBILI_BAPIS_REFERENCE_UNAVAILABLE")
 	}
@@ -117,6 +119,7 @@ func CompileBapis(ctx context.Context, input BapisInput) (DescriptorBundle, erro
 
 func gitProtoSource(ctx context.Context, repository, object string) ([]byte, error) {
 	command := exec.CommandContext(ctx, "git", "-C", repository, "show", object)
+	command.Env = gitEnv()
 	output, err := command.StdoutPipe()
 	if err != nil {
 		return nil, err

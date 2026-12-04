@@ -6,9 +6,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"os/exec"
 	"sync"
 	"time"
@@ -133,6 +135,50 @@ func (l *Logs) stream(w http.ResponseWriter, r *http.Request) {
 		}
 		flusher.Flush()
 	}
+}
+
+// Record writes one device's log stream to path until stop is called.
+func (l *Logs) Record(ctx context.Context, deviceID, path string) (func(), error) {
+	d, err := l.resolve(ctx, deviceID)
+	if err != nil {
+		return nil, err
+	}
+	streamCtx, cancel := context.WithCancel(ctx)
+	cmd, err := l.command(streamCtx, d, "")
+	if err != nil {
+		cancel()
+		return nil, err
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		cancel()
+		return nil, err
+	}
+	file, err := os.Create(path)
+	if err != nil {
+		cancel()
+		return nil, err
+	}
+	if err = cmd.Start(); err != nil {
+		cancel()
+		file.Close()
+		return nil, err
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_, _ = io.Copy(file, stdout)
+		_ = cmd.Wait()
+		_ = file.Close()
+	}()
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			cancel()
+			_ = stdout.Close()
+		})
+		<-done
+	}, nil
 }
 
 func (l *Logs) command(ctx context.Context, d contracts.Device, since string) (*exec.Cmd, error) {

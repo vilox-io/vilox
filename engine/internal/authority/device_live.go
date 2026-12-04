@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -12,17 +13,18 @@ import (
 
 var ErrDeviceNotFound = errors.New("DEVICE_NOT_FOUND")
 
-// DeviceSummary is the device.list projection. It contains only facts read
-// from the platform during this call plus the Engine's in-memory occupancy.
+// DeviceSummary is the device.list projection. Platform and occupancy fields
+// are read live; Proxy is the fixed capture plan when discovery carries none.
 type DeviceSummary struct {
-	DeviceID   string `json:"deviceId"`
-	Name       string `json:"name"`
-	Platform   string `json:"platform"`
-	Kind       string `json:"kind"`
-	Connection string `json:"connection"`
-	OSVersion  string `json:"osVersion"`
-	State      string `json:"state"`
-	OccupiedBy string `json:"occupiedBy,omitempty"`
+	DeviceID   string                `json:"deviceId"`
+	Name       string                `json:"name"`
+	Platform   string                `json:"platform"`
+	Kind       string                `json:"kind"`
+	Connection string                `json:"connection"`
+	OSVersion  string                `json:"osVersion"`
+	State      string                `json:"state"`
+	OccupiedBy string                `json:"occupiedBy,omitempty"`
+	Proxy      contracts.DeviceProxy `json:"proxy,omitempty,omitzero"`
 }
 
 // Devices performs a complete live discovery. Offline devices are absent
@@ -36,6 +38,12 @@ func (a *Authority) Devices(ctx context.Context) ([]DeviceSummary, error) {
 	occupied := a.occupancy.Snapshot()
 	for _, device := range devices {
 		owner := occupied[device.DeviceID]
+		proxy := device.Proxy
+		if proxy.Address == "" {
+			if planned, ok := a.captureProxyPlan(device); ok {
+				proxy = planned
+			}
+		}
 		out = append(out, DeviceSummary{
 			DeviceID:   device.DeviceID,
 			Name:       a.deviceName(device),
@@ -45,6 +53,7 @@ func (a *Authority) Devices(ctx context.Context) ([]DeviceSummary, error) {
 			OSVersion:  device.OSVersion,
 			State:      deviceState(device, owner),
 			OccupiedBy: owner,
+			Proxy:      proxy,
 		})
 	}
 	sort.Slice(out, func(i, j int) bool {
@@ -54,6 +63,16 @@ func (a *Authority) Devices(ctx context.Context) ([]DeviceSummary, error) {
 		return out[i].Name < out[j].Name
 	})
 	return out, nil
+}
+
+func (a *Authority) captureProxyPlan(device contracts.Device) (contracts.DeviceProxy, bool) {
+	a.mu.Lock()
+	plan := a.proxyPlanner
+	a.mu.Unlock()
+	if plan == nil {
+		return contracts.DeviceProxy{}, false
+	}
+	return plan(device)
 }
 
 // LiveDevice resolves one device from the current discovery result and merges
@@ -118,6 +137,22 @@ func (a *Authority) rememberPrepared(device contracts.Device) {
 	a.mu.Lock()
 	a.prepared[device.DeviceID] = device
 	a.mu.Unlock()
+}
+
+// NextNativeSequence allocates the next dispatch sequence for the prepared
+// native session. The executor rejects sequences that do not increase within
+// a session, so the counter belongs to the device connection rather than to
+// one attempt.
+func (a *Authority) NextNativeSequence(deviceID string) (string, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	device, ok := a.prepared[deviceID]
+	if !ok || device.SessionID == "" {
+		return "", errors.New("DEVICE_NOT_PREPARED")
+	}
+	device.NativeSequence++
+	a.prepared[deviceID] = device
+	return strconv.FormatInt(device.NativeSequence, 10), nil
 }
 
 func (a *Authority) discoverLive(ctx context.Context) ([]contracts.Device, error) {

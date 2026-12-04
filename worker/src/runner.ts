@@ -8,19 +8,19 @@ import { publicWorkerError, writeFrame } from "./worker-ipc.js";
 export { collect } from "./runner-collect.js";
 
 async function main() {
-  const [mode, input, output] = process.argv.slice(2);
+  const [mode, input, output, workspaceRoot] = process.argv.slice(2);
   if (mode === "lane") return runLane();
   const abort = new AbortController();
   process.on("SIGTERM", () => abort.abort());
   process.on("SIGINT", () => abort.abort());
   if (mode === "collect" && input && output) return collect(input, output, abort.signal);
   if (mode === "project-config" && input && output) return projectRunConfiguration(input, output, abort.signal);
-  if (mode === "attempt" && input && output) return attempt(input, output, abort.signal);
+  if (mode === "attempt" && input && output && workspaceRoot) return attempt(input, workspaceRoot, output, abort.signal);
   if (mode === "outline" && input) {
     const { outlineFile } = await import("./outline.js");
     return outlineFile(input);
   }
-  throw new Error("Usage: vilox-worker collect INPUT_JSON SNAPSHOT_JSON | project-config INPUT_JSON CONFIG_JSON | attempt SNAPSHOT_JSON TEST_ID | outline FILE | lane");
+  throw new Error("Usage: vilox-worker collect INPUT_JSON SNAPSHOT_JSON | project-config INPUT_JSON CONFIG_JSON | attempt SNAPSHOT_JSON TEST_ID WORKSPACE_ROOT | outline FILE | lane");
 }
 
 // CLI output remains available to authors. Engine results always use the

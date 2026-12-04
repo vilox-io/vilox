@@ -306,26 +306,26 @@ func (p *Provider) ExecutePreparation(ctx context.Context, r contracts.Preparati
 		}
 		// The Runner bootstrap owns this UI carrier.
 		binding := map[string]any{"endpoint": endpointText, "configurationPreparationId": r.PreparationID}
-		return providers.PreparationResult{Binding: binding, Resources: providers.FinishedResources(r, index, "scoped-xctestrun:"+r.PreparationID, true)}, nil
+		return providers.PreparationResult{Binding: binding, Resources: providers.FinishedResources(r, index, true)}, nil
 	case "launch":
 		if simulator {
 			if e := p.stopScheduledSimulatorRunner(ctx, r.BaseDevice); e != nil {
-				return providers.PreparationResult{Resources: providers.FinishedResources(r, index, "not-dispatched", false)}, e
+				return providers.PreparationResult{Resources: providers.FinishedResources(r, index, false)}, e
 			}
 		}
 		if !simulator {
 			if err := p.stopPhysicalRunner(ctx, r); err != nil {
-				return providers.PreparationResult{Resources: providers.FinishedResources(r, index, "not-dispatched", false)}, err
+				return providers.PreparationResult{Resources: providers.FinishedResources(r, index, false)}, err
 			}
 			if err := p.ValidatePreparationTransport(ctx, r.BaseDevice, providers.Preparation{Transport: providers.Parameter(r, "transport")}); err != nil {
-				return providers.PreparationResult{Resources: providers.FinishedResources(r, index, "not-dispatched", false)}, &providers.PrepareError{Code: err.Error(), BeforeEffect: true, Proof: "not-dispatched", Cause: err}
+				return providers.PreparationResult{Resources: providers.FinishedResources(r, index, false)}, &providers.PrepareError{Code: err.Error(), BeforeEffect: true, Proof: "not-dispatched", Cause: err}
 			}
 		}
 
 		if e := p.startRunner(r, []string{"test-without-building", "-xctestrun", filepath.Join(dir, "run.xctestrun"), "-destination", providers.Parameter(r, "destination"), "-only-testing:ViloxAutomation/ViloxAutomationTests/testRunNativeServer", "-parallel-testing-enabled", "NO", "-resultBundlePath", filepath.Join(dir, "result.xcresult")}); e != nil {
 			return providers.PreparationResult{}, e
 		}
-		return providers.PreparationResult{Resources: providers.FinishedResources(r, index, "owned-xcodebuild:"+r.PreparationID, true)}, nil
+		return providers.PreparationResult{Resources: providers.FinishedResources(r, index, true)}, nil
 	case "native_connect":
 		return p.ConnectPrepared(ctx, r, index, providers.BindingString(r, "endpoint"))
 	default:

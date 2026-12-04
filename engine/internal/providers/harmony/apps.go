@@ -3,9 +3,7 @@ package harmony
 import (
 	"context"
 	"errors"
-	"path/filepath"
 	"regexp"
-	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -58,23 +56,6 @@ func (p *Provider) AppArtifactIdentity(ctx context.Context, d contracts.Device, 
 	return hapIdentity(file)
 }
 
-// InterpretAppFailure reads only the original request, command and captured
-// bytes. The source owner established frozen identity before dispatch and proves
-// process closure and complete capture; the package need not still exist here.
-func (p *Provider) InterpretAppFailure(d contracts.Device, r providers.AppRequest, c providers.Command, stdout, stderr []byte) (*providers.AppTerminalError, error) {
-	if r.Action == "launch" {
-		return p.interpretLaunchFailure(d, r, c, stdout, stderr)
-	}
-	expected := strings.TrimPrefix(d.PlatformIdentityRef, "harmony:")
-	if r.Action != "install" || providers.ValidateAppRequest(r) != nil || d.Platform != "harmony" || d.PlatformIdentityRef != "harmony:"+expected || !hardwareUDID.MatchString(expected) || d.DebugTarget == "" || strings.ContainsAny(d.DebugTarget, " \t\r\n\x00") || r.Artifact == "" || !filepath.IsAbs(r.Artifact) || filepath.Clean(r.Artifact) != r.Artifact || c.Tool != p.Tool || len(c.Stdin) != 0 || !slices.Equal(c.Args, harmonyInstallArgs(d.DebugTarget, r.Artifact)) {
-		return nil, errors.New("HARMONY_INSTALL_RECEIPT_BINDING_MISMATCH")
-	}
-	if failure := installFailure(stdout, stderr, r.AppID, r.Artifact); failure != nil {
-		return failure, nil
-	}
-	return nil, errors.New("HARMONY_INSTALL_NOT_TERMINAL")
-}
-
 func (p *Provider) ExecuteApp(ctx context.Context, d contracts.Device, r providers.AppRequest, commands providers.AppCommands) (string, error) {
 	if err := providers.ValidateAppRequest(r); err != nil {
 		return "", providers.RejectApp(err)
@@ -86,14 +67,23 @@ func (p *Provider) ExecuteApp(ctx context.Context, d contracts.Device, r provide
 		if err := p.ValidateInstallArtifact(ctx, d, r.AppID, r.Artifact); err != nil {
 			return "", providers.RejectApp(err)
 		}
-		return p.executeInstallationApp(ctx, d, r, commands)
+		raw, err := commands.Run(ctx, providers.Command{Tool: p.Tool, Args: harmonyInstallArgs(d.DebugTarget, r.Artifact), Timeout: 5 * time.Minute})
+		if err != nil {
+			return "", err
+		}
+		return "hdc-install:" + r.AppID + ":" + digest.Hash(raw), nil
+	}
+	if r.Action == "uninstall" {
+		raw, err := commands.Run(ctx, providers.Command{Tool: p.Tool, Args: []string{"-t", d.DebugTarget, "uninstall", r.AppID}, Timeout: time.Minute})
+		if err != nil {
+			return "", err
+		}
+		return "hdc-uninstall:" + r.AppID + ":" + digest.Hash(raw), nil
 	}
 	var args []string
 	var expected string
 	var shell string
 	switch r.Action {
-	case "uninstall":
-		args, expected = []string{"bm", "uninstall", "-n", r.AppID}, "uninstall bundle successfully."
 	case "terminate":
 		args, expected = []string{"aa", "force-stop", r.AppID}, "force stop process successfully."
 	case "launch":
@@ -148,4 +138,27 @@ func terminateReceiptComplete(raw []byte) bool {
 	lines := strings.Split(strings.TrimRight(string(raw), "\r\n"), "\n")
 	return len(lines) >= 2 && strings.TrimRight(lines[0], "\r") == "error: failed to force stop process." &&
 		strings.HasPrefix(lines[1], "Error Code:10104002")
+}
+
+var abilityComponent = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_.]{0,255}$`)
+
+func launchShell(r providers.AppRequest) (string, error) {
+	if r.Action != "launch" || !abilityComponent.MatchString(r.Ability) || !abilityComponent.MatchString(r.Module) {
+		return "", errors.New("HARMONY_LAUNCH_ABILITY_AND_MODULE_REQUIRED")
+	}
+	args := []string{"aa", "start", "-b", r.AppID, "-a", r.Ability, "-m", r.Module}
+	for i, arg := range args {
+		args[i] = word(arg)
+	}
+	return strings.Join(args, " "), nil
+}
+
+func launchResult(output []byte, err error, r providers.AppRequest) error {
+	if err != nil {
+		return err
+	}
+	if strings.ReplaceAll(string(output), "\r\n", "\n") != "start ability successfully.\n" {
+		return errors.New("HARMONY_APP_TOOL_RECEIPT_INVALID")
+	}
+	return nil
 }

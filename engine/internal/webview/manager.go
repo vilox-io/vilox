@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/digest"
 	"dev.vilox/engine/internal/evidence"
 	"dev.vilox/engine/internal/store"
 	"encoding/hex"
@@ -137,6 +138,14 @@ func (m *Manager) browser(ctx context.Context, s Scope, d contracts.Device, fres
 			return value, nil
 		}
 		value.mu.Lock()
+		unchanged := !value.closed &&
+			value.device.PlatformIdentityRef == d.PlatformIdentityRef &&
+			value.device.Epoch == d.Epoch && value.device.SessionID == d.SessionID &&
+			value.scope.DebugPort == s.DebugPort
+		if unchanged {
+			value.mu.Unlock()
+			return value, nil
+		}
 		err := m.closeBrowser(value)
 		value.mu.Unlock()
 		if err != nil {
@@ -225,13 +234,10 @@ func (m *Manager) Bind(ctx context.Context, s Scope, d contracts.Device, anchor 
 	if request.ParentContextID != "" {
 		parent, err := m.entry(s, d, request.ParentContextID)
 		if err != nil || parent.binding.URL != request.URL || request.TargetID != "" && request.TargetID != parent.binding.TargetID {
-			return Binding{}, errors.New("WEBVIEW_PARENT_CONTEXT_CHANGED")
+			return Binding{}, errors.New("WEBVIEW_PARENT_CONTEXT_INVALID")
 		}
 		if len(request.RootPath) <= len(parent.binding.RootPath) || !reflect.DeepEqual(request.RootPath[:len(parent.binding.RootPath)], parent.binding.RootPath) {
-			return Binding{}, errors.New("WEBVIEW_PARENT_ROOT_PATH_CHANGED")
-		}
-		if err := validateFrameChain(ctx, parent.frames); err != nil {
-			return Binding{}, err
+			return Binding{}, errors.New("WEBVIEW_PARENT_ROOT_PATH_INVALID")
 		}
 		page, document, documentID, targetID, pageKey = parent.page, parent.documentObject, parent.binding.DocumentID, parent.binding.TargetID, parent.pageKey
 		documentURL, localRoots, frames = parent.documentURL, append([]Root{}, parent.localRoots...), append([]frameBoundary{}, parent.frames...)
@@ -268,6 +274,18 @@ func (m *Manager) Bind(ctx context.Context, s Scope, d contracts.Device, anchor 
 				page, pageKey = owned.page, key
 				break
 			}
+		}
+		if page != nil && request.ParentContextID == "" {
+			// A fresh top-level bind supersedes the older bindings sharing this
+			// debugger connection: their document/root objects are replaced by
+			// the new document below and must not accept later input.
+			m.mu.Lock()
+			for id, entry := range m.bindings {
+				if entry.owner == browser && entry.pageKey == pageKey {
+					delete(m.bindings, id)
+				}
+			}
+			m.mu.Unlock()
 		}
 		if page == nil {
 			// The inventory supplies the private protocol descriptor for this
@@ -348,9 +366,6 @@ func (m *Manager) Inspect(ctx context.Context, s Scope, d contracts.Device, anch
 	if entry.owner.closed {
 		return Inspection{}, errors.New("WEBVIEW_OWNER_CLOSED")
 	}
-	if err := validateFrameChain(ctx, entry.frames); err != nil {
-		return Inspection{}, err
-	}
 	config := map[string]any{"url": entry.documentURL, "rootPath": entry.localRoots, "selector": request.Selector}
 	raw, err := entry.page.Call(ctx, "Runtime.callFunctionOn", callParams(entry, inspectFunction, []any{objectArg(entry.rootObject), valueArg(config)}, false), false)
 	if err != nil {
@@ -378,9 +393,6 @@ func (m *Manager) Inspect(ctx context.Context, s Scope, d contracts.Device, anch
 			return Inspection{}, err
 		}
 		snapshot.Elements[index].Visible = snapshot.Elements[index].Visible && visible
-	}
-	if err := validateFrameChain(ctx, entry.frames); err != nil {
-		return Inspection{}, err
 	}
 	if err := m.validate(s, d, anchor); err != nil {
 		return Inspection{}, err
@@ -426,11 +438,11 @@ func (m *Manager) Inspect(ctx context.Context, s Scope, d contracts.Device, anch
 // Execute neither admits nor settles device state. It returns only the
 // matching verified-tool receipt after an admitted single-send protocol call.
 func (m *Manager) Execute(ctx context.Context, d contracts.Device, command contracts.NativeCommand, anchor NativeAnchor) (contracts.Receipt, error) {
-	var admitted contracts.NativeInput
-	if _, err := m.db.Get(ctx, "input", command.RequestID, &admitted); err != nil {
+	payload, err := json.Marshal(command.Params)
+	if err != nil {
 		return contracts.Receipt{}, err
 	}
-	receipt := contracts.Receipt{InputID: command.RequestID, PayloadHash: admitted.PayloadHash, Epoch: d.Epoch, SessionID: d.SessionID, Source: "verified_tool_receipt", At: store.Now()}
+	receipt := contracts.Receipt{InputID: command.RequestID, PayloadHash: digest.Hash(payload), Epoch: d.Epoch, SessionID: d.SessionID, Source: "verified_tool_receipt", At: store.Now()}
 	reject := func(reason string) (contracts.Receipt, error) {
 		receipt.Outcome = "rejected_before_effect"
 		receipt.TerminalBasis = reason
@@ -487,9 +499,6 @@ func (m *Manager) Execute(ctx context.Context, d contracts.Device, command contr
 	if closing {
 		return reject("WebView owner is closing")
 	}
-	if err := validateFrameChain(ctx, entry.frames); err != nil {
-		return reject(err.Error())
-	}
 	if command.Operation != "web.scroll" {
 		visible, uncovered, err := projectFramePoint(ctx, entry.frames, capture.inspection.Elements[0].Bounds)
 		if err != nil {
@@ -515,7 +524,7 @@ func (m *Manager) Execute(ctx context.Context, d contracts.Device, command contr
 		scrolled, scrollErr = scrollFrameChain(ctx, entry.frames)
 		if scrollErr != nil {
 			if scrolled || WasSent(scrollErr) {
-				return receipt, &DispatchError{Sent: true, Code: "WEBVIEW_FRAME_SCROLL_UNCONFIRMED", Cause: scrollErr}
+				return receipt, &DispatchError{Sent: true, Code: "WEBVIEW_FRAME_SCROLL_RESULT_UNAVAILABLE", Cause: scrollErr}
 			}
 			return reject(scrollErr.Error())
 		}
@@ -532,7 +541,7 @@ func (m *Manager) Execute(ctx context.Context, d contracts.Device, command contr
 	}
 	var result struct{ Phase, Reason string }
 	if remoteValue(raw, &result) != nil {
-		return receipt, &DispatchError{Sent: true, Code: "WEBVIEW_ACTION_RESULT_UNCONFIRMED"}
+		return receipt, &DispatchError{Sent: true, Code: "WEBVIEW_ACTION_RESULT_UNAVAILABLE"}
 	}
 	if result.Phase == "rejected" {
 		if scrolled {
@@ -541,7 +550,7 @@ func (m *Manager) Execute(ctx context.Context, d contracts.Device, command contr
 		return reject("DOM precondition rejected: " + result.Reason)
 	}
 	if result.Phase != "completed" {
-		return receipt, &DispatchError{Sent: true, Code: "WEBVIEW_ACTION_EFFECT_UNCONFIRMED"}
+		return receipt, &DispatchError{Sent: true, Code: "WEBVIEW_ACTION_RESULT_INVALID"}
 	}
 	// A complete protocol reply proves this synchronous DOM call ended. It does
 	// not assert navigation, network completion, foreground state, or business

@@ -21,7 +21,6 @@ internal class ExecutionSession(val deviceId: String) {
     private val lock = Any()
     private var active: Task? = null
     private var stopping = false
-    private var highestSequence = "0"
     private data class ActionRecord(val request: String, var result: NativeActResult? = null)
     private val actions = linkedMapOf<String, ActionRecord>()
 
@@ -45,9 +44,7 @@ internal class ExecutionSession(val deviceId: String) {
             is Admission.Rejected -> ActionAdmission.Rejected(when (admission.reply.code) {
                 "NATIVE_SESSION_CHANGED" -> "SESSION_CHANGED"
                 "EXECUTION_SESSION_STOPPING" -> "SESSION_STOPPING"
-                "EXECUTION_SESSION_BUSY" -> "SESSION_BUSY"
-                "EXECUTION_SEQUENCE_INVALID" -> "SEQUENCE_INVALID"
-                else -> "SEQUENCE_CONSUMED"
+                else -> "SESSION_BUSY"
             })
         }
     }
@@ -78,13 +75,6 @@ internal class ExecutionSession(val deviceId: String) {
     fun begin(requestId: String, sessionId: String, sequence: String, deadlineMs: Long? = null): Admission = synchronized(lock) {
         fun reject(code: String) = Admission.Rejected(NativeExecutionReply(requestId, sessionId, "rejected", code))
         if (sessionId != id) return@synchronized reject("NATIVE_SESSION_CHANGED")
-        if (!Regex("[1-9][0-9]{0,18}").matches(sequence))
-            return@synchronized reject("EXECUTION_SEQUENCE_INVALID")
-        if (sequence.length < highestSequence.length || sequence.length == highestSequence.length && sequence <= highestSequence)
-            return@synchronized reject("EXECUTION_SEQUENCE_CONSUMED")
-        // Remember only a scalar high-water mark. A rejected busy command must
-        // not become executable later through a transport's implicit resend.
-        highestSequence = sequence
         if (stopping) return@synchronized reject("EXECUTION_SESSION_STOPPING")
         if (active != null) return@synchronized reject("EXECUTION_SESSION_BUSY")
         Admission.Accepted(Task(requestId, sequence, deadlineMs).also { active = it })

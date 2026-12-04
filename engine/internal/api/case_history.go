@@ -4,9 +4,10 @@ import (
 	"context"
 	"errors"
 	"os/exec"
-	"path/filepath"
 	"regexp"
 	"strings"
+
+	"dev.vilox/engine/internal/orchestrator"
 )
 
 type caseHistoryVersion struct {
@@ -36,7 +37,7 @@ func (s *Server) caseHistory(ctx context.Context, workspace, original, commit st
 }
 
 func readCaseHistory(ctx context.Context, root, original, commit string) (any, error) {
-	name, err := caseHistoryPath(original)
+	name, err := orchestrator.NormalizeCasePath(root, original)
 	if err != nil {
 		return nil, err
 	}
@@ -65,17 +66,6 @@ func readCaseHistory(ctx context.Context, root, original, commit string) (any, e
 
 func isGitWorktree(ctx context.Context, root string) bool {
 	return exec.CommandContext(ctx, "git", "-C", root, "rev-parse", "--is-inside-work-tree").Run() == nil
-}
-
-func caseHistoryPath(value string) (string, error) {
-	if strings.TrimSpace(value) == "" {
-		return "", errors.New("CASE_PATH_REQUIRED")
-	}
-	name := filepath.ToSlash(filepath.Clean(value))
-	if name == "cases" || !strings.HasPrefix(name, "cases/") {
-		return "", errors.New("CASE_PATH_INVALID")
-	}
-	return name, nil
 }
 
 func parseCaseHistory(output []byte) (caseHistoryVersions, error) {

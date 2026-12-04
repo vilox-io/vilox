@@ -28,8 +28,5 @@ func (p *Provider) preparationInstall(ctx context.Context, r contracts.Preparati
 	if !installSucceeded(out) {
 		return providers.PreparationResult{}, errors.New(strings.TrimSpace(string(out)))
 	}
-	if err = verifyMobileArtifact(ctx, r, transport); err != nil {
-		return providers.PreparationResult{}, err
-	}
-	return providers.PreparationResult{Binding: map[string]any{"installedArtifactHash": providers.Parameter(r, "artifactHash")}}, nil
+	return providers.PreparationResult{}, nil
 }

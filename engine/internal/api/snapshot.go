@@ -7,7 +7,7 @@ import (
 	"dev.vilox/engine/internal/contracts"
 )
 
-func (s *Server) allowedWorkspaces(ctx context.Context, p authz.Principal, includeRetired ...bool) ([]contracts.Workspace, error) {
+func (s *Server) allowedWorkspaces(ctx context.Context, p authz.Principal) ([]contracts.Workspace, error) {
 	rows, err := s.Store.List(ctx, "workspace", "")
 	if err != nil {
 		return nil, err
@@ -17,9 +17,6 @@ func (s *Server) allowedWorkspaces(ctx context.Context, p authz.Principal, inclu
 		var workspace contracts.Workspace
 		if err = contracts.DecodeJSON(raw, &workspace); err != nil {
 			return nil, err
-		}
-		if workspace.RetiredInto != "" && (len(includeRetired) == 0 || !includeRetired[0]) {
-			continue
 		}
 		if !p.Has("view", workspace.WorkspaceID) {
 			continue

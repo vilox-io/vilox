@@ -26,7 +26,6 @@ final class ExecutionSession {
     private var state = "idle"
     private var active: Task?
     private var stopHandler: (() -> Void)?
-    private var highWater: UInt64 = 0
     private final class Action {
         let fingerprint: Data
         var result: NativeActResult?
@@ -58,12 +57,6 @@ final class ExecutionSession {
         }
         guard sessionId == id else { return reject("NATIVE_SESSION_CHANGED") }
         guard state == "idle" || state == "running" else { return reject("NATIVE_SESSION_STOPPING") }
-        guard sequence.first != "0", !sequence.isEmpty, sequence.utf8.count <= 19,
-              sequence.utf8.allSatisfy({ (48...57).contains($0) }),
-              let next = UInt64(sequence), next > highWater else { return reject("NATIVE_SEQUENCE_REJECTED") }
-        // Even a busy request is consumed. It must not become an executable
-        // command after the caller has already received a rejection.
-        highWater = next
         guard active == nil else { return reject("NATIVE_EXECUTOR_BUSY") }
         if let deadline, DispatchTime.now().uptimeNanoseconds >= deadline { return reject("TIMEOUT") }
         let task = Task(requestId: requestId, deadline: deadline)
@@ -99,8 +92,7 @@ final class ExecutionSession {
             switch reply.code {
             case "NATIVE_SESSION_CHANGED": code = "SESSION_CHANGED"
             case "NATIVE_SESSION_STOPPING": code = "SESSION_STOPPING"
-            case "NATIVE_EXECUTOR_BUSY": code = "SESSION_BUSY"
-            default: code = "SEQUENCE_CONSUMED"
+            default: code = "SESSION_BUSY"
             }
             let result = rejected(code)
             record.result = result

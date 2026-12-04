@@ -3,7 +3,7 @@ import {UnsafeJSONInteger} from "./json.js";
 import http from "node:http";
 import {randomUUID} from "node:crypto";
 import {performance} from "node:perf_hooks";
-import type {DebugCheckpointReply,NativeInput} from "./generated/protocol.js";
+import type {NativeInput} from "./generated/protocol.js";
 import {INPUT_OPERATIONS} from "./generated/protocol.js";
 import type {NativeInputArgs,OperationArgs} from "./operation-contract.js";
 import {runtime} from "./runtime.js";
@@ -139,25 +139,12 @@ export async function sendOperation<T>(
     operation === "native.action" || operation === "native.scroll";
   // Cancelling a read closes only this HTTP request. Dispatched native input
   // must still await its actual settlement, regardless of a caller's budget.
-  if (readSignal && operation !== "observe" && operation !== "native.read" && operation !== "net.request" && operation !== "net.capture" && operation !== "net.decode" && operation !== "net.record.stop" && operation !== "net.observe" && operation !== "debug.checkpoint") throw new Error("READ_CANCELLATION_REQUIRES_READ_OPERATION");
+  if (readSignal && operation !== "observe" && operation !== "native.read" && operation !== "net.request" && operation !== "net.capture" && operation !== "net.decode" && operation !== "net.record.stop" && operation !== "net.observe") throw new Error("READ_CANCELLATION_REQUIRES_READ_OPERATION");
   if (readSignal?.aborted) throw readSignal.reason;
   if (nativeInput) {
     if (r.signal.aborted) throw new OpError("CANCELLED", { notAdmitted: true });
   }
-  // The checkpoint and actual dispatch must describe the same JSON value even
-  // if author code mutates an options/body object while paused for a human.
   const wireParams: object = JSON.parse(JSON.stringify(params));
-  if (r.debug && operation !== "debug.checkpoint" && ["beforeEach","body"].includes(r.execution?.phase ?? "")) {
-    const checkpoint = await sendOperation<DebugCheckpointReply>("debug.checkpoint", {operation,params:wireParams}, readSignal ?? r.signal).catch(error => {
-      if (r.signal.aborted) throw new OpError("CANCELLED",{notAdmitted:true});
-      if (readSignal?.aborted) throw readSignal.reason;
-      throw error;
-    });
-    if (!checkpoint?.checkpointId || checkpoint.allowed !== true || !["step","continue"].includes(checkpoint.mode))
-      throw new OpError("DEBUG_CHECKPOINT_RESULT_INVALID",checkpoint);
-    if (r.signal.aborted) throw new OpError("CANCELLED",{notAdmitted:true});
-    if (readSignal?.aborted) throw readSignal.reason;
-  }
   const payload = JSON.stringify({
     method: "attempt.op",
     workspaceId: r.workspaceId,
@@ -274,7 +261,7 @@ export async function sendOperation<T>(
     // The attempt and native operation own their deadlines. Adding an HTTP
     // timer here would also impose a hidden deadline on model operations.
     req.on("error", fail);
-    if (operation !== "debug.checkpoint") r.rpcCount = (r.rpcCount ?? 0) + 1;
+    r.rpcCount = (r.rpcCount ?? 0) + 1;
     req.end(payload);
   });
   return await result;

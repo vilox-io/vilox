@@ -2,6 +2,7 @@ package runtimecontrol
 
 import (
 	"context"
+	"dev.vilox/engine/internal/client"
 	"dev.vilox/engine/internal/errs"
 	"dev.vilox/engine/internal/payload"
 	"encoding/json"
@@ -24,21 +25,65 @@ func (p Paths) publishInstalled(_ context.Context, installed Installed) (Install
 
 // Install publishes one complete versioned runtime outside App and plugin caches.
 // Reusing a build validates its manifests and the managed companion App.
-// A verified busy optional companion is explicitly deferred in Installed; the
-// Engine can then reconcile its source before that same candidate is installed
-// again to finish the companion replacement.
 // It never hashes the full runtime payload.
-// Installation does not start an Engine or replace any running payload.
+// Install owns the whole replacement: it stops the running instance, waits for
+// its process to release the engine lock, publishes the active payload pointer,
+// and starts the new payload. The bootstrap lock serializes this sequence with
+// concurrent launches, so no RPC auto-start can interleave or resurrect the
+// previous payload.
 func (p Paths) Install(ctx context.Context, source string) (Installed, error) {
 	lock, err := p.Lock(ctx, "bootstrap", true)
 	if err != nil {
 		return Installed{}, err
 	}
 	defer lock.Close()
-	return p.install(ctx, source)
+	installed, err := p.install(ctx, source)
+	if err != nil {
+		return Installed{}, err
+	}
+	// The managed instance lives in the default shared state root, the same
+	// discovery target every RPC auto-start uses.
+	state := client.DefaultRoot()
+	if state == "" {
+		return Installed{}, errors.New("RUNTIME_USER_HOME_UNAVAILABLE")
+	}
+	launch, err := NewLaunch(state, client.Socket(state))
+	if err != nil {
+		return Installed{}, err
+	}
+	_, err = launch.startLocked(ctx)
+	return installed, err
+}
+
+// stopRunning drains the live Engine and waits for its process to release the
+// engine lock, which the OS only reclaims at process exit. The lock is the
+// liveness fact: when it is free no Engine runs, whatever the last registry
+// record says (for example after a crash). The caller holds bootstrap.
+func (p Paths) stopRunning(ctx context.Context) error {
+	if lock, err := p.Lock(ctx, "engine", false); err == nil {
+		return lock.Close()
+	} else if !errs.HasCode(err, "RUNTIME_IN_USE") {
+		return err
+	}
+	var record Instance
+	if err := p.Read("instance", &record); err != nil {
+		return err
+	}
+	if _, err := client.New(record.OperatorSocket, "").Call(ctx, "engine.stop", "", map[string]any{"drain": true}); err != nil {
+		return err
+	}
+	lock, err := p.Lock(ctx, "engine", true)
+	if err != nil {
+		return err
+	}
+	return lock.Close()
 }
 
 // The caller holds bootstrap throughout selection and launch.
+// A build switch replaces the running instance before copying: acquisition of
+// the engine lock confirms the old process has exited. An unchanged build is
+// republished without a restart; the start phase then reuses the live Engine
+// for this same payload.
 func (p Paths) install(ctx context.Context, source string) (Installed, error) {
 	var zero Installed
 	source, err := filepath.Abs(source)
@@ -82,6 +127,9 @@ func (p Paths) install(ctx context.Context, source string) (Installed, error) {
 	}
 	if reuse {
 		return p.publishInstalled(ctx, active)
+	}
+	if err = p.stopRunning(ctx); err != nil {
+		return zero, err
 	}
 	engineLock, err := p.Lock(ctx, "engine", false)
 	if err != nil {
@@ -188,10 +236,7 @@ func copyRuntimeFile(source *os.Root, relative, destination string, size int64) 
 	if err != nil {
 		return err
 	}
-	copied, copyErr := io.Copy(output, io.LimitReader(input, size+1))
-	if copyErr == nil && copied != size {
-		copyErr = errors.New("RUNTIME_COPY_SIZE_CHANGED")
-	}
+	_, copyErr := io.Copy(output, input)
 	if copyErr == nil {
 		copyErr = output.Sync()
 	}

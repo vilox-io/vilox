@@ -411,7 +411,7 @@ func (p *Provider) QueryAct(ctx context.Context, device contracts.Device, query 
 	p.mu.Lock()
 	if device.SessionID != p.session {
 		p.mu.Unlock()
-		return result, providers.ErrNativeControlIdentityChanged
+		return result, errors.New("NATIVE_SESSION_CHANGED")
 	}
 	entry := p.acts[query.ActionID]
 	p.mu.Unlock()
@@ -434,7 +434,7 @@ func (p *Provider) QueryAct(ctx context.Context, device contracts.Device, query 
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if device.SessionID != p.session {
-		return result, providers.ErrNativeControlIdentityChanged
+		return result, errors.New("NATIVE_SESSION_CHANGED")
 	}
 	if entry.result == nil {
 		result.Status = "running"

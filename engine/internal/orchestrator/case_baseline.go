@@ -21,7 +21,7 @@ func (o *Orchestrator) SaveCaseBaseline(ctx context.Context, workspace, original
 		return "", err
 	}
 	defer root.Close()
-	casePath, err := normalizeCasePath(w.Root, original)
+	casePath, err := NormalizeCasePath(w.Root, original)
 	if err != nil {
 		return "", err
 	}

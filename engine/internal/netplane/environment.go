@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/textproto"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -13,9 +14,10 @@ import (
 )
 
 type networkEnvironment struct {
-	hosts   map[string]netip.Addr
-	headers http.Header
-	value   contracts.NetworkEnvironment
+	hosts       map[string]netip.Addr
+	headers     http.Header
+	upstreamCAs []string
+	value       contracts.NetworkEnvironment
 }
 
 func validEnvironmentHost(host string) bool {
@@ -41,6 +43,15 @@ func compileNetworkEnvironment(value contracts.NetworkEnvironment) (*networkEnvi
 		return nil, err
 	}
 	plan := &networkEnvironment{hosts: map[string]netip.Addr{}, headers: http.Header{}, value: contracts.NetworkEnvironment{HostsOverrides: map[string]string{}, RequestHeaderOverrides: map[string][]string{}}}
+	seenCAs := map[string]bool{}
+	for _, path := range value.UpstreamCAs {
+		if !filepath.IsAbs(path) || seenCAs[path] {
+			return nil, errors.New("NETWORK_UPSTREAM_CA_PATH_INVALID")
+		}
+		seenCAs[path] = true
+		plan.upstreamCAs = append(plan.upstreamCAs, path)
+		plan.value.UpstreamCAs = append(plan.value.UpstreamCAs, path)
+	}
 	for host, target := range value.HostsOverrides {
 		if !validEnvironmentHost(host) {
 			return nil, errors.New("NETWORK_HOST_OVERRIDE_INVALID")

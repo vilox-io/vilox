@@ -117,12 +117,6 @@ func TestDefaultBootBindsUniqueOwnedLoopbackListener(t *testing.T) {
 		runtime.HostPID != 77123 || runtime.HostStart == "" {
 		t.Fatalf("default listener bound the wrong official instance: %+v", runtime)
 	}
-	simulators, err := p.HarmonySimulatorInventory(context.Background())
-	if err != nil || len(simulators) != 1 || simulators["127.0.0.1:5557"].UUID != "977bb8e8-0498-402f-8a24-a1330fe524cb" ||
-		simulators["127.0.0.1:5557"].HostPID != 77123 {
-		t.Fatalf("sensitive capture process proof was not preserved: %v %v", simulators, err)
-	}
-
 	report, err := p.Discover(context.Background())
 	if err != nil || len(report.Failures) != 0 || len(report.Devices) != 2 {
 		t.Fatalf("default boot was not discovered: %v %v", report, err)

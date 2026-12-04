@@ -11,12 +11,13 @@ import (
 	"io/fs"
 	"net"
 	"net/http"
+	"net/http/httputil"
 	"net/url"
 	"path"
 	"strings"
 )
 
-func Handler(c *client.Client, origin, prefix string, assets fs.FS) (http.Handler, error) {
+func Handler(c *client.Client, origin, prefix string, assets fs.FS, screen http.Handler) (http.Handler, error) {
 	parsedOrigin, err := ParseOrigin(origin)
 	if err != nil {
 		return nil, err
@@ -130,7 +131,7 @@ func Handler(c *client.Client, origin, prefix string, assets fs.FS) (http.Handle
 		w.WriteHeader(response.StatusCode)
 		_, _ = w.Write(body)
 	})
-	mux.HandleFunc("GET "+prefix+"/events", func(w http.ResponseWriter, r *http.Request) {
+	events := func(w http.ResponseWriter, r *http.Request) {
 		if !authorize(w, r) {
 			return
 		}
@@ -159,6 +160,30 @@ func Handler(c *client.Client, origin, prefix string, assets fs.FS) (http.Handle
 				return
 			}
 		}
+	}
+	mux.HandleFunc("GET "+prefix+"/events", events)
+	mux.HandleFunc("GET /v1/events", events)
+
+	fileProxy := httputil.NewSingleHostReverseProxy(&url.URL{Scheme: "http", Host: "vilox"})
+	fileProxy.Transport = c.HTTP.Transport
+	fileProxy.Director = func(request *http.Request) {
+		request.URL.Scheme = "http"
+		request.URL.Host = "vilox"
+		if c.Kind != "" {
+			request.Header.Set("X-Vilox-Client", c.Kind)
+		}
+	}
+	mux.HandleFunc("GET /v1/files", func(w http.ResponseWriter, r *http.Request) {
+		if !authorize(w, r) {
+			return
+		}
+		fileProxy.ServeHTTP(w, r)
+	})
+	mux.HandleFunc("GET /v1/screen", func(w http.ResponseWriter, r *http.Request) {
+		if !authorize(w, r) {
+			return
+		}
+		screen.ServeHTTP(w, r)
 	})
 
 	if assets != nil {

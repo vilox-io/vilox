@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/store"
 	"dev.vilox/engine/internal/webview"
 )
 
@@ -95,6 +96,74 @@ func (o *Orchestrator) webOperation(ctx context.Context, c *cellRun, operation s
 		return stepOutcome{Value: inspection}
 	default:
 		return stepOutcome{Err: errors.New("UNKNOWN_WEBVIEW_OPERATION")}
+	}
+}
+
+// webInputOperation executes one admitted DOM input through the webview
+// manager, never through the device-native input path.
+func (o *Orchestrator) webInputOperation(ctx context.Context, c *cellRun, operation string, params map[string]any) stepOutcome {
+	if o.WebViews == nil {
+		return stepOutcome{Err: errors.New("WEBVIEW_UNAVAILABLE")}
+	}
+	inputID := getString(params, "inputId")
+	if inputID == "" {
+		return stepOutcome{Err: errors.New("INPUT_ID_REQUIRED")}
+	}
+	stepCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	target := operationTarget(operation, params)
+	sequence, err := c.nextSequence()
+	if err != nil {
+		return stepOutcome{Err: err}
+	}
+	wire := map[string]any{}
+	for _, key := range []string{"contextId", "captureId", "selector", "anchorId", "text"} {
+		if value, ok := params[key]; ok {
+			wire[key] = value
+		}
+	}
+	wire["app"] = c.appID
+	command := contracts.NativeCommand{
+		ProtocolVersion: contracts.NativeProtocolVersion,
+		RequestID:       inputID,
+		SessionID:       c.device.SessionID,
+		Sequence:        sequence,
+		Operation:       operation,
+		Params:          wire,
+		TimeoutMs:       remainingTimeout(stepCtx, 15*time.Second).Milliseconds(),
+	}
+	anchor, err := o.webAnchor(ctx, c)
+	if err != nil {
+		return stepOutcome{Target: target, Err: err}
+	}
+	receipt, err := o.WebViews.Execute(stepCtx, c.device, command, anchor)
+	if err != nil {
+		return stepOutcome{Target: target, Err: err}
+	}
+	switch receipt.Outcome {
+	case "native_settled_ok", "settled_ok":
+		return stepOutcome{Target: target, Value: contracts.NativeInput{
+			InputID:       inputID,
+			OwnerID:       c.runID,
+			DeviceID:      c.device.DeviceID,
+			AttemptID:     c.attemptID,
+			Epoch:         c.device.Epoch,
+			PayloadHash:   receipt.PayloadHash,
+			Operation:     operation,
+			Payload:       wire,
+			StudioState:   "dispatching",
+			Settlement:    "settled_ok",
+			CreatedAt:     store.Now(),
+			CertaintyMode: "verified_tool_receipt",
+			Sequence:      sequence,
+			SessionID:     c.device.SessionID,
+			Receipt:       receipt,
+			FinishedAt:    store.Now(),
+		}}
+	case "rejected_before_effect":
+		return stepOutcome{Target: target, Err: errors.New("INPUT_REJECTED")}
+	default:
+		return stepOutcome{Target: target, Err: errors.New("WEB_INPUT_OUTCOME_UNKNOWN")}
 	}
 }
 

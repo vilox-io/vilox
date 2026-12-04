@@ -3,13 +3,9 @@ package authority
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"image/jpeg"
 	"image/png"
-	"strconv"
-	"sync/atomic"
-	"time"
 
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/providers"
@@ -34,8 +30,6 @@ type Point struct {
 	X float64 `json:"x"`
 	Y float64 `json:"y"`
 }
-
-var actionSequence atomic.Int64
 
 func (a *Authority) ObserveDevice(ctx context.Context, id string, tree bool) (Observation, error) {
 	release, err := a.holdDevice(id, "studio")
@@ -124,12 +118,15 @@ func (a *Authority) ActDevice(ctx context.Context, id string, request ActRequest
 		params["target"] = target
 	}
 	params["action"] = action
-	sequence := actionSequence.Add(1)
+	sequence, err := a.NextNativeSequence(device.DeviceID)
+	if err != nil {
+		return err
+	}
 	command := contracts.NativeCommand{
 		ProtocolVersion: contracts.NativeProtocolVersion,
-		RequestID:       "act-" + strconv.FormatInt(sequence, 10),
+		RequestID:       "act-" + sequence,
 		SessionID:       device.SessionID,
-		Sequence:        strconv.FormatInt(sequence, 10),
+		Sequence:        sequence,
 		Operation:       "act",
 		Params:          params,
 		TimeoutMs:       30000,
@@ -147,88 +144,104 @@ func (a *Authority) ActDevice(ctx context.Context, id string, request ActRequest
 	return nil
 }
 
-func (a *Authority) ConnectDevice(ctx context.Context, platform, address, pairingCode string) (contracts.Device, error) {
+func wirelessNetworkDevice(connection providers.WirelessDebugConnection, target string) (contracts.Device, bool) {
+	for _, device := range connection.Discovery.Devices {
+		if device.PlatformIdentityRef != connection.Identity || device.Kind == "simulator" {
+			continue
+		}
+		if device.DeviceID == "" {
+			device.DeviceID = stableDeviceID(device.Platform, device.PlatformIdentityRef)
+		}
+		for _, carrier := range device.Presence.Carriers {
+			if target != "" && carrier.DebugTarget != target {
+				continue
+			}
+			if carrier.State == "available" && (carrier.Kind == "network" || carrier.Kind == "wifi") {
+				return device, true
+			}
+		}
+	}
+	return contracts.Device{}, false
+}
+
+func (a *Authority) ConnectDevice(ctx context.Context, platform, address, pairingAddress, pairingCode string) (contracts.Device, error) {
 	if a.providers[platform] == nil {
 		return contracts.Device{}, errors.New("PLATFORM_UNSUPPORTED")
 	}
-	if address == "" {
+	if address == "" && platform != "ios" {
 		return contracts.Device{}, errors.New("DEVICE_ADDRESS_REQUIRED")
 	}
-	var identity string
+	debugger, ok := a.providers[platform].(providers.WirelessDebugger)
+	if !ok {
+		return contracts.Device{}, errors.New("WIRELESS_PLATFORM_UNSUPPORTED")
+	}
+	if pairingCode != "" {
+		if platform != "android" {
+			return contracts.Device{}, errors.New("WIRELESS_PAIRING_UNSUPPORTED")
+		}
+		if pairingAddress == "" {
+			return contracts.Device{}, errors.New("DEVICE_PAIRING_ADDRESS_REQUIRED")
+		}
+	}
+	if pairingAddress != "" && platform != "android" {
+		return contracts.Device{}, errors.New("WIRELESS_PAIRING_UNSUPPORTED")
+	}
+	if platform == "android" && !providers.WirelessNetworkAddress(address) {
+		return contracts.Device{}, errors.New("EXPLICIT_DEVICE_NETWORK_ADDRESS_REQUIRED")
+	}
+	target := address
 	switch platform {
 	case "android":
 		if pairingCode != "" {
-			if _, err := providers.Run(ctx, providers.Command{Tool: "adb", Args: []string{"pair", address}, Stdin: []byte(pairingCode + "\n"), Timeout: 30 * time.Second}); err != nil {
+			pairer, ok := a.providers[platform].(providers.WirelessPairer)
+			if !ok {
+				return contracts.Device{}, errors.New("WIRELESS_PAIRING_UNSUPPORTED")
+			}
+			if _, err := pairer.PairWireless(ctx, pairingAddress, pairingCode); err != nil {
 				return contracts.Device{}, err
 			}
 		}
-		if _, err := providers.Run(ctx, providers.Command{Tool: "adb", Args: []string{"connect", address}, Timeout: 30 * time.Second}); err != nil {
-			return contracts.Device{}, err
-		}
 	case "harmony":
-		if _, err := providers.Run(ctx, providers.Command{Tool: "hdc", Args: []string{"tconn", address}, Timeout: 30 * time.Second}); err != nil {
-			return contracts.Device{}, err
+		if !providers.WirelessNetworkAddress(address) {
+			return contracts.Device{}, errors.New("EXPLICIT_REMOTE_NETWORK_ENDPOINT_REQUIRED")
 		}
 	case "ios":
-		raw, err := providers.Run(ctx, providers.Command{Tool: "xcrun", Args: []string{"devicectl", "list", "devices", "--json-output", "/dev/stdout", "--omit-deprecated-fields-in-json"}, Timeout: 15 * time.Second})
-		if err != nil {
-			return contracts.Device{}, err
-		}
-		var response struct {
-			Result struct {
-				Devices []struct {
-					Identifier string `json:"identifier"`
-					Properties struct {
-						Hardware struct {
-							UDID string `json:"udid"`
-						} `json:"hardware"`
-						Connection struct {
-							State         string `json:"state"`
-							PairingState  string `json:"pairingState"`
-							TransportType string `json:"transportType"`
-						} `json:"connection"`
-					} `json:"properties"`
-				} `json:"devices"`
-			} `json:"result"`
-		}
-		if err = json.Unmarshal(raw, &response); err != nil {
-			return contracts.Device{}, err
-		}
-		for _, device := range response.Result.Devices {
-			if device.Identifier != address {
-				continue
+		if target == "" {
+			discovery, err := debugger.DiscoverWireless(ctx)
+			if err != nil {
+				return contracts.Device{}, err
 			}
-			connection := device.Properties.Connection
-			if connection.TransportType != "localNetwork" || connection.PairingState != "paired" || connection.State != "connected" {
+			candidates := []contracts.WirelessCandidate{}
+			for _, candidate := range discovery.Candidates {
+				if candidate.Kind == "device" && candidate.Transport == "network" && candidate.PairingState == "paired" && candidate.ConnectionState == "connected" {
+					candidates = append(candidates, candidate)
+				}
+			}
+			switch len(candidates) {
+			case 0:
 				return contracts.Device{}, errors.New("IOS_WIRELESS_NOT_CONNECTED")
+			case 1:
+				target = candidates[0].Target
+			default:
+				return contracts.Device{}, errors.New("IOS_EXPLICIT_COREDEVICE_TARGET_REQUIRED")
 			}
-			identity = "ios:" + device.Properties.Hardware.UDID
-		}
-		if identity == "" {
-			return contracts.Device{}, ErrDeviceNotFound
 		}
 	default:
 		return contracts.Device{}, errors.New("PLATFORM_UNSUPPORTED")
 	}
-	devices, err := a.discoverLive(ctx)
+	connection, err := debugger.ConnectWirelessDebug(ctx, target)
 	if err != nil {
 		return contracts.Device{}, err
 	}
-	for _, device := range devices {
-		if device.DeviceID == "" {
-			device.DeviceID = stableDeviceID(device.Platform, device.PlatformIdentityRef)
-		}
-		if platform == "ios" {
-			if device.PlatformIdentityRef == identity {
-				return device, nil
-			}
-			continue
-		}
-		if device.DebugTarget == address {
-			return device, nil
-		}
+	matchTarget := target
+	if platform == "ios" {
+		matchTarget = ""
 	}
-	return contracts.Device{}, ErrDeviceNotFound
+	device, ok := wirelessNetworkDevice(connection, matchTarget)
+	if !ok {
+		return contracts.Device{}, ErrDeviceNotFound
+	}
+	return device, nil
 }
 
 func (a *Authority) holdDevice(deviceID, owner string) (func(), error) {

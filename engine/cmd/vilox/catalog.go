@@ -174,7 +174,11 @@ func catalogHelp(output io.Writer, args []string) int {
 				if short := selectorFlag(key); short != "" {
 					label = "--" + short + ", --" + short + "-id"
 				}
-				fmt.Fprintf(output, "  %s <%v> (%s)\n", label, property["type"], kind)
+				line := fmt.Sprintf("  %s <%v> (%s)", label, property["type"], kind)
+				if description, _ := property["description"].(string); description != "" {
+					line += "  " + description
+				}
+				fmt.Fprintln(output, line)
 			}
 			if command == "run.start" {
 				fmt.Fprintln(output, "  --wait  wait until the run reaches a terminal status")

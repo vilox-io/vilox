@@ -15,7 +15,7 @@ import (
 // authorization remain with the caller; execution validates again under lease.
 func (m Manager) ValidateDecoderContext(id, version, decoderID string, configuration []byte) (Installed, error) {
 	m.Kind = "cli"
-	plugin, release, err := m.Acquire(id, version)
+	plugin, release, err := m.Acquire(id)
 	if err != nil {
 		return plugin, err
 	}

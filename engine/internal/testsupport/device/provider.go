@@ -108,12 +108,9 @@ func (p *Provider) ProbeControl(ctx context.Context, d contracts.Device) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if d.SessionID != p.session {
-		return providers.ErrNativeControlIdentityChanged
+		return errors.New("NATIVE_SESSION_CHANGED")
 	}
 	return nil
-}
-func (p *Provider) Reattach(ctx context.Context, d contracts.Device, _ contracts.PreparationRecord) (contracts.Device, error) {
-	return d, p.ProbeControl(ctx, d)
 }
 func (p *Provider) ValidateInstallArtifact(context.Context, contracts.Device, string, string) error {
 	return nil
@@ -122,9 +119,6 @@ func (p *Provider) Discover(context.Context, ...contracts.Device) (providers.Dis
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return providers.Discovery{Devices: []contracts.Device{p.device()}, CompletedKinds: []string{"physical", "simulator", "unknown"}}, nil
-}
-func (p *Provider) PreparationArtifactsMatch(ctx context.Context, r contracts.PreparationRecord, requested providers.Preparation) (bool, error) {
-	return (&providers.PlatformProvider{}).PreparationArtifactsMatch(ctx, r, requested)
 }
 func (p *Provider) PlanPreparation(_ context.Context, r contracts.PreparationRecord, _ providers.Preparation) (contracts.PreparationRecord, error) {
 	providers.AddStep(&r, "test_bind")
@@ -140,12 +134,6 @@ func (p *Provider) ExecutePreparation(_ context.Context, r contracts.Preparation
 	d := p.device()
 	d.PreparationID = r.PreparationID
 	return providers.PreparationResult{Device: d}, nil
-}
-func (p *Provider) ClosePreparationResource(context.Context, contracts.PreparationRecord, contracts.ResourceClosure) (string, error) {
-	p.mu.Lock()
-	p.status = "stopped"
-	p.mu.Unlock()
-	return "isolated-executor-closed", nil
 }
 func (p *Provider) observationFacts(ctx context.Context, d contracts.Device) (providers.RawObservation, error) {
 	p.mu.Lock()
@@ -302,7 +290,7 @@ func (p *Provider) SessionStatus(_ context.Context, d contracts.Device) (contrac
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if d.SessionID != p.session {
-		return contracts.NativeExecutionStatus{}, providers.ErrNativeControlIdentityChanged
+		return contracts.NativeExecutionStatus{}, errors.New("NATIVE_SESSION_CHANGED")
 	}
 	return contracts.NativeExecutionStatus{SessionID: p.session, State: p.status, ActiveRequestID: p.active}, nil
 }
@@ -310,7 +298,7 @@ func (p *Provider) StopSession(_ context.Context, d contracts.Device) (contracts
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if d.SessionID != p.session {
-		return contracts.NativeSessionStopResult{}, providers.ErrNativeControlIdentityChanged
+		return contracts.NativeSessionStopResult{}, errors.New("NATIVE_SESSION_CHANGED")
 	}
 	switch p.status {
 	case "idle":

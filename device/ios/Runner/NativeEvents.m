@@ -47,6 +47,12 @@
 - (id)elementSnapshotAttributeDataSource;
 - (int)processID;
 - (id)accessibilityInterface;
+- (id)applicationImpl;
+- (id)currentProcess;
+- (void)waitForQuiescenceIncludingAnimationsIdle:(BOOL)animations isPreEvent:(BOOL)preEvent;
+- (BOOL)eventLoopHasIdled;
+- (BOOL)animationsHaveFinished;
+- (BOOL)isQuiescent;
 - (NSDictionary *)defaultParameters;
 - (id)requestSnapshotForElement:(id)element attributes:(NSArray *)attributes parameters:(NSDictionary *)parameters error:(NSError **)error;
 - (NSDictionary *)attributesForElement:(id)element attributes:(NSArray *)attributes error:(NSError **)error;
@@ -1013,6 +1019,39 @@ static id<XCUIElementSnapshot> ViloxSwitchActivationPart(id<XCUIElementSnapshot>
         NSThread.currentThread.threadDictionary[@"ViloxExecutionTrace"] ?: @"", (unsigned long)snapshot.elementType,
         (unsigned long)part.elementType, (unsigned long)switches);
     return part;
+}
+
+// A compound Switch exposes a label row as the selected AX Switch and the
+// actual toggle as its Switch child. The child's value is the state consumed
+// by checked actions; the parent's value can lag that native control.
+static NSString *ViloxCompoundSwitchValue(id<XCUIElementSnapshot> snapshot, NSError **error) {
+    @try {
+        NSArray *children = [snapshot.children copy] ?: @[];
+        if (![children isKindOfClass:NSArray.class]) {
+            ViloxCaptureReject(error, @"XCTest Switch children unavailable"); return nil;
+        }
+        NSMutableArray<id<XCUIElementSnapshot>> *parts = [NSMutableArray new];
+        for (id<XCUIElementSnapshot> child in children) {
+            if (child.elementType != XCUIElementTypeSwitch) continue;
+            [parts addObject:child];
+            if ([child.children count] > 0) {
+                for (id<XCUIElementSnapshot> grandchild in child.children) {
+                    if (grandchild.elementType == XCUIElementTypeSwitch) [parts addObject:grandchild];
+                }
+            }
+        }
+        if (parts.count != 1) return nil;
+        id part = parts[0];
+        if (!ViloxHasTypedGetter(part, @selector(isTruncatedValue), @encode(BOOL))) {
+            ViloxCaptureReject(error, @"XCTest Switch component value unavailable"); return nil;
+        }
+        id value = [(id)part performSelector:@selector(value)];
+        if (![value isKindOfClass:NSString.class] || [(id)part isTruncatedValue] ||
+            (![(NSString *)value isEqualToString:@"0"] && ![(NSString *)value isEqualToString:@"1"])) return nil;
+        return value;
+    } @catch (NSException *exception) {
+        ViloxCaptureReject(error, @"XCTest Switch component value exception"); return nil;
+    }
 }
 
 static id<XCUIElementSnapshot> ViloxVisibleSnapshot(id rootElement, NSDictionary *attributes, id source, id app, NSUInteger maxDepth, NSError **error) {
@@ -2065,6 +2104,52 @@ static id<XCUIElementSnapshot> ViloxVisibleScrollTarget(XCUIElement *element, XC
 }
 
 @implementation ViloxNativeEvents
++ (NSNumber *)waitForQuiescenceForApplication:(XCUIApplication *)app timeout:(NSTimeInterval)timeout error:(NSError **)error {
+    uint64_t started = mach_absolute_time();
+    NSString *requestId = NSThread.currentThread.threadDictionary[@"ViloxExecutionTrace"] ?: @"";
+    @try {
+        if (!NSThread.isMainThread || !ViloxRequires(app, @[@"applicationImpl"])) {
+            if (error) *error = ViloxEventError(@"XCTest quiescence application interface unavailable");
+            return nil;
+        }
+        id implementation = [app applicationImpl];
+        id process = ViloxRequires(implementation, @[@"currentProcess"]) ? [implementation currentProcess] : nil;
+        if (!ViloxRequires(process, @[@"waitForQuiescenceIncludingAnimationsIdle:isPreEvent:",
+                                      @"eventLoopHasIdled", @"animationsHaveFinished", @"isQuiescent"])) {
+            if (error) *error = ViloxEventError(@"XCTest quiescence process interface unavailable");
+            return nil;
+        }
+        double (*getTimeout)(void) = dlsym(RTLD_DEFAULT, "_XCTApplicationStateTimeout");
+        void (*setTimeout)(double) = dlsym(RTLD_DEFAULT, "_XCTSetApplicationStateTimeout");
+        if (!getTimeout || !setTimeout) {
+            if (error) *error = ViloxEventError(@"XCTest quiescence timeout interface unavailable");
+            return nil;
+        }
+        NSLog(@"Vilox native diagnostic: event=quiescence_begin requestId=%@ budget_ms=%.3f waitAnimations=0", requestId, timeout * 1000);
+        // One XCTest lane owns this SDK call. Restore its process-wide setting
+        // even if XCTest raises; the action owns the original absolute deadline.
+        double previous = getTimeout();
+        @try {
+            setTimeout(timeout);
+            [process waitForQuiescenceIncludingAnimationsIdle:NO isPreEvent:NO];
+        } @finally {
+            setTimeout(previous);
+        }
+        BOOL quiescent = [process isQuiescent];
+        NSLog(@"Vilox native diagnostic: event=quiescence_end requestId=%@ duration_ms=%.3f waitAnimations=0 event_loop_idle=%d animations_finished=%d quiescent=%d",
+            requestId, ViloxCaptureMilliseconds(started, mach_absolute_time()),
+            [process eventLoopHasIdled], [process animationsHaveFinished], quiescent);
+        // XCTest can continue after a monitor error. This flag is an SDK
+        // diagnostic, never proof of hit delivery or application-side success.
+        return @(quiescent);
+    } @catch (__unused NSException *exception) {
+        NSLog(@"Vilox native diagnostic: event=quiescence_exception requestId=%@ duration_ms=%.3f",
+            requestId, ViloxCaptureMilliseconds(started, mach_absolute_time()));
+        if (error) *error = ViloxEventError(@"XCTest quiescence wait raised an exception");
+        return nil;
+    }
+}
+
 + (NSNumber *)foregroundForApplication:(XCUIApplication *)app error:(NSError **)error {
     @try {
         XCUIApplicationState state = app.state;
@@ -2078,6 +2163,35 @@ static id<XCUIElementSnapshot> ViloxVisibleScrollTarget(XCUIElement *element, XC
         return nil;
     }
 }
++ (NSNumber *)animationsFinishedForApplication:(XCUIApplication *)app error:(NSError **)error {
+    @try {
+        if (!NSThread.isMainThread || !ViloxRequires(app, @[@"applicationImpl"])) {
+            if (error) *error = ViloxEventError(@"XCTest animation monitor interface unavailable");
+            return nil;
+        }
+        id implementation = [app applicationImpl];
+        id process = ViloxRequires(implementation, @[@"currentProcess"]) ? [implementation currentProcess] : nil;
+        if (!ViloxRequires(process, @[@"animationsHaveFinished"]) ||
+            !ViloxHasTypedGetter(process, @selector(animationsHaveFinished), @encode(BOOL))) {
+            if (error) *error = ViloxEventError(@"XCTest animation monitor interface unavailable");
+            return nil;
+        }
+        return @([process animationsHaveFinished]);
+    } @catch (NSException *exception) {
+        if (error) *error = ViloxEventError(@"XCTest animation monitor read raised an exception");
+        return nil;
+    }
+}
++ (BOOL)springboardAlertPresent {
+    @try {
+        XCUIApplication *springboard = [[XCUIApplication alloc] initWithBundleIdentifier:@"com.apple.springboard"];
+        return springboard.alerts.count > 0;
+    } @catch (NSException *exception) {
+        // An unreadable alert inventory is not evidence that an alert exists.
+        return NO;
+    }
+}
+
 + (NSDictionary *)geometryForApplication:(XCUIApplication *)app error:(NSError **)error {
     @try {
         if (!ViloxRequires(app, @[@"interfaceOrientation"])) {
@@ -2620,7 +2734,9 @@ static id<XCUIElementSnapshot> ViloxVisibleScrollTarget(XCUIElement *element, XC
         NSDictionary *visibility = source ? ViloxVisibilityAttributes(error) : nil;
         // A compound Switch needs its own native subtree to identify its one
         // activation part. Other targets still consume only their own facts.
-        NSUInteger depth = before.elementType == XCUIElementTypeSwitch && ViloxWantsField(fields, @"clickable") ? 100 : 0;
+        BOOL switchPartNeeded = before.elementType == XCUIElementTypeSwitch &&
+            (ViloxWantsField(fields, @"clickable") || ViloxWantsField(fields, @"checked"));
+        NSUInteger depth = switchPartNeeded ? 100 : 0;
         id<XCUIElementSnapshot> snapshot = visibility ? ViloxVisibleSnapshot(nativeElement, visibility, source, app, depth, error) : nil;
         // The selector guard owns its consumed fields. An ID-only tap on an
         // editor must not resolve or complete the editor's unrelated value.
@@ -2639,7 +2755,15 @@ static id<XCUIElementSnapshot> ViloxVisibleScrollTarget(XCUIElement *element, XC
                 return nil;
             }
         }
-        return @{@"node": ViloxSerializeCaptureNode(facts, @[], text), @"nativeFrame": facts[@"frame"],
+        NSMutableDictionary *mutableFacts = [facts mutableCopy];
+        // A compound Switch's selected row value can lag its real toggle
+        // component. Use the native child's 0/1 value when it is proven unique;
+        // the parent identity/frame/click target stay unchanged.
+        if (switchPartNeeded && ViloxWantsField(fields, @"checked") && [facts[@"type"] unsignedIntegerValue] == XCUIElementTypeSwitch) {
+            NSString *partValue = ViloxCompoundSwitchValue(snapshot, error);
+            if (partValue) mutableFacts[@"value"] = partValue;
+        }
+        return @{@"node": ViloxSerializeCaptureNode(mutableFacts, @[], text), @"nativeFrame": facts[@"frame"],
                  @"nativeIdentity": identity, @"hitPoint": facts[@"hitPoint"] ?: NSNull.null,
                  @"activationCandidates": facts[@"activationCandidates"] ?: NSNull.null};
     } @catch (NSException *exception) {

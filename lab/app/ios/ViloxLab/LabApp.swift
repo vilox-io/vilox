@@ -15,7 +15,6 @@ enum LabConfig {
     static let startup = value("labStartup") == "on"
     static let run = value("labRun") ?? ""
     static let serverInstance = value("labServerInstance") ?? ""
-    static let proxy = value("labProxy") ?? ""
     static let processId = "\(ProcessInfo.processInfo.processIdentifier):\(UUID().uuidString)"
 
     static func delayMs() -> Int {

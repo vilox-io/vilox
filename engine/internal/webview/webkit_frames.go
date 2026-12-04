@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"strconv"
 )
 
 type webKitNode struct {
@@ -126,14 +125,8 @@ func (p *webKitFramePage) Close() error { return nil } // closed with its owned 
 func (p *webKitFramePage) FrameDocument(ctx context.Context, host string) (FrameDocument, error) {
 	return p.connection.frameDocument(ctx, p.target, host)
 }
-func (p *webKitFramePage) ValidateFrame(ctx context.Context, host string, frame FrameDocument) error {
-	return p.connection.validateFrame(ctx, p.target, host, frame)
-}
 func (p *webKitPage) FrameDocument(ctx context.Context, host string) (FrameDocument, error) {
 	return p.frameDocument(ctx, p.target, host)
-}
-func (p *webKitPage) ValidateFrame(ctx context.Context, host string, frame FrameDocument) error {
-	return p.validateFrame(ctx, p.target, host, frame)
 }
 
 func (p *webKitPage) enableFrames(ctx context.Context, target string) error {
@@ -222,7 +215,7 @@ func (p *webKitPage) frameContext(ctx context.Context, target, host string) (str
 	return id, session, found, nil
 }
 func (p *webKitPage) frameDocument(ctx context.Context, target, host string) (FrameDocument, error) {
-	id, session, c, err := p.frameContext(ctx, target, host)
+	_, session, c, err := p.frameContext(ctx, target, host)
 	if err != nil {
 		return FrameDocument{}, err
 	}
@@ -234,15 +227,5 @@ func (p *webKitPage) frameDocument(ctx context.Context, target, host string) (Fr
 	if err != nil {
 		return FrameDocument{}, err
 	}
-	return FrameDocument{Page: &webKitFramePage{p, session}, ObjectID: object, FrameID: id, ContextID: strconv.Itoa(c.ID), SessionID: session}, nil
-}
-func (p *webKitPage) validateFrame(ctx context.Context, target, host string, frame FrameDocument) error {
-	id, session, c, err := p.frameContext(ctx, target, host)
-	if err != nil {
-		return err
-	}
-	if id != frame.FrameID || session != frame.SessionID || strconv.Itoa(c.ID) != frame.ContextID {
-		return errors.New("WEBVIEW_FRAME_CONTEXT_CHANGED")
-	}
-	return nil
+	return FrameDocument{Page: &webKitFramePage{p, session}, ObjectID: object}, nil
 }

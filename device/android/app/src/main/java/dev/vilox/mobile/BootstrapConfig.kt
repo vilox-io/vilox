@@ -28,7 +28,7 @@ internal data class BootstrapConfig(
             val script = value.getString("commandScript")
             require(device.isNotBlank() && Regex("[A-Za-z0-9_-]+").matches(preparation))
             require(apps.isNotEmpty() && apps.distinct().size == apps.size && apps.all {
-                Regex("[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z0-9_]+)+").matches(it)
+                it == "android" || Regex("[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z0-9_]+)+").matches(it)
             }) { "explicit native App scope required" }
             require(host == "127.0.0.1" && port == 0)
             require(script == "/data/local/tmp/vilox-app-command-$preparation.sh") { "App script must belong to this preparation" }

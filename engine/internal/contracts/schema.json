@@ -3068,6 +3068,9 @@
         },
         {
           "$ref": "#/$defs/AttemptAppSDKCall"
+        },
+        {
+          "$ref": "#/$defs/AttemptPluginCall"
         }
       ]
     },
@@ -3159,6 +3162,49 @@
           ]
         }
       ]
+    },
+    "AttemptPluginCall": {
+      "type": "object",
+      "properties": {
+        "attemptId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "operation": {
+          "const": "plugin.call"
+        },
+        "params": {
+          "$ref": "#/$defs/AttemptPluginCallParams"
+        }
+      },
+      "required": [
+        "attemptId",
+        "operation",
+        "params"
+      ],
+      "additionalProperties": false
+    },
+    "AttemptPluginCallParams": {
+      "type": "object",
+      "properties": {
+        "pluginId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "action": {
+          "type": "string",
+          "minLength": 1
+        },
+        "input": {
+          "type": "object",
+          "additionalProperties": true
+        }
+      },
+      "required": [
+        "pluginId",
+        "action"
+      ],
+      "additionalProperties": false
     },
     "AttemptResolve": {
       "type": "object",
@@ -5687,37 +5733,6 @@
       ],
       "additionalProperties": false
     },
-    "AutoDismissRule": {
-      "type": "object",
-      "description": "Workspace-owned rule for an app-specific popup. app optionally limits the rule to one App context. selector identifies the popup; tap is either exact button text or a portable selector for the dismissal target.",
-      "properties": {
-        "app": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 300
-        },
-        "selector": {
-          "$ref": "#/$defs/Selector"
-        },
-        "tap": {
-          "oneOf": [
-            {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 4096
-            },
-            {
-              "$ref": "#/$defs/Selector"
-            }
-          ]
-        }
-      },
-      "required": [
-        "selector",
-        "tap"
-      ],
-      "additionalProperties": false
-    },
     "BaselineApproval": {
       "type": "object",
       "properties": {
@@ -5899,107 +5914,6 @@
         "importedApproval",
         "declaredContext",
         "evidenceId"
-      ],
-      "additionalProperties": false
-    },
-    "Binding": {
-      "type": "object",
-      "properties": {
-        "bindingId": {
-          "type": "string"
-        },
-        "deviceId": {
-          "type": "string",
-          "minLength": 1
-        },
-        "ownerId": {
-          "type": "string"
-        },
-        "ownerScope": {
-          "type": "string"
-        },
-        "scopeHash": {
-          "type": "string"
-        },
-        "revision": {
-          "type": "string"
-        },
-        "state": {
-          "type": "string",
-          "enum": [
-            "prepared",
-            "active",
-            "draining",
-            "sealed",
-            "unresolved"
-          ]
-        },
-        "acceptedAt": {
-          "type": "string"
-        },
-        "closedAt": {
-          "type": "string"
-        },
-        "ready": {
-          "type": "boolean"
-        },
-        "drained": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 9007199254740991
-        },
-        "terminated": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 9007199254740991
-        },
-        "mockSetId": {
-          "type": "string"
-        },
-        "mockRevision": {
-          "type": "string"
-        },
-        "sessionId": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "attemptId": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "endpointId": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "ruleRevision": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "mockStates": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/NetworkMockStatePin"
-          },
-          "maxItems": 1000
-        },
-        "environment": {
-          "$ref": "#/$defs/NetworkEnvironment",
-          "x-preserve-presence": true
-        }
-      },
-      "required": [
-        "bindingId",
-        "ownerId",
-        "ownerScope",
-        "scopeHash",
-        "revision",
-        "state",
-        "ready",
-        "sessionId"
       ],
       "additionalProperties": false
     },
@@ -8127,6 +8041,10 @@
         "address": {
           "type": "string"
         },
+        "hint": {
+          "type": "string",
+          "description": "面向用户的设备代理设置提示"
+        },
         "mode": {
           "type": "string",
           "enum": [
@@ -8179,6 +8097,9 @@
         },
         "occupiedBy": {
           "type": "string"
+        },
+        "proxy": {
+          "$ref": "#/$defs/DeviceProxy"
         }
       },
       "required": [
@@ -20074,6 +19995,16 @@
             }
           },
           "description": "Case-insensitive outgoing request header replacement. Empty arrays delete the header. Host, pseudo headers, hop-by-hop and framing headers are invalid. Original request matching and evidence remain unchanged."
+        },
+        "upstreamCAs": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "uniqueItems": true,
+          "maxItems": 32,
+          "description": "Absolute paths to PEM CA files trusted for upstream TLS in addition to system roots."
         }
       },
       "required": [],
@@ -20868,142 +20799,6 @@
       ],
       "additionalProperties": false
     },
-    "NetworkMockState": {
-      "type": "object",
-      "properties": {
-        "stateRef": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "workspaceId": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "scope": {
-          "type": "string",
-          "enum": [
-            "binding",
-            "shared"
-          ]
-        },
-        "ruleRevision": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "stateId": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "originBindingId": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "originSessionId": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "ruleId": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "programHash": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "headGeneration": {
-          "type": "string",
-          "pattern": "^(0|[1-9][0-9]*)$",
-          "maxLength": 20
-        },
-        "createdAt": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        }
-      },
-      "required": [
-        "stateRef",
-        "workspaceId",
-        "scope",
-        "ruleRevision",
-        "programHash",
-        "headGeneration",
-        "createdAt"
-      ],
-      "additionalProperties": false
-    },
-    "NetworkMockStateGeneration": {
-      "type": "object",
-      "properties": {
-        "stateRef": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "generation": {
-          "type": "string",
-          "pattern": "^(0|[1-9][0-9]*)$",
-          "maxLength": 20
-        },
-        "allocated": {
-          "type": "string",
-          "pattern": "^(0|[1-9][0-9]*)$",
-          "maxLength": 20
-        },
-        "createdAt": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        }
-      },
-      "required": [
-        "stateRef",
-        "generation",
-        "allocated",
-        "createdAt"
-      ],
-      "additionalProperties": false
-    },
-    "NetworkMockStatePin": {
-      "type": "object",
-      "properties": {
-        "ruleId": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "stateRef": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "generation": {
-          "type": "string",
-          "pattern": "^(0|[1-9][0-9]*)$",
-          "maxLength": 20
-        },
-        "programHash": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        }
-      },
-      "required": [
-        "ruleId",
-        "stateRef",
-        "generation",
-        "programHash"
-      ],
-      "additionalProperties": false
-    },
     "NetworkMockStateSpec": {
       "type": "object",
       "properties": {
@@ -21032,22 +20827,6 @@
       "required": [
         "sequence",
         "exhaustion"
-      ],
-      "additionalProperties": false
-    },
-    "NetworkMockStateView": {
-      "type": "object",
-      "properties": {
-        "state": {
-          "$ref": "#/$defs/NetworkMockState"
-        },
-        "generation": {
-          "$ref": "#/$defs/NetworkMockStateGeneration"
-        }
-      },
-      "required": [
-        "state",
-        "generation"
       ],
       "additionalProperties": false
     },
@@ -22531,13 +22310,6 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 200
-        },
-        "mockStates": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/NetworkMockStatePin"
-          },
-          "maxItems": 1000
         },
         "owner": {
           "$ref": "#/$defs/NetworkSessionOwner"
@@ -27013,7 +26785,7 @@
         },
         "policy": {
           "type": "object",
-          "description": "Workspace policy. systemDialogs defaults to accept: during a test run, recognized OS permission dialogs, ANR prompts and iOS SpringBoard alerts are accepted or dismissed automatically and recorded in the report. Set systemDialogs to manual only when a human will handle system interruptions; manual preserves the existing INTERRUPTION_REQUIRES_MANUAL path. autoDismiss supplies app-specific popup rules (app optional, selector identifies the popup, tap is exact button text or a portable selector) and is evaluated before generic safe app-popup dismissal. Automatic dismissal is limited to missing-target failures or a foreground system-dialog package and never taps deny/reject or destructive actions.",
+          "description": "Workspace policy. systemDialogs defaults to accept: during a test run, recognized OS permission dialogs, ANR prompts and iOS SpringBoard alerts are accepted or dismissed automatically and recorded in the report. Set systemDialogs to manual only when a human will handle system interruptions; manual preserves the existing INTERRUPTION_REQUIRES_MANUAL path. App-owned popups remain test logic. Automatic dismissal is limited to missing-target failures or a foreground system-dialog package and never taps deny/reject or destructive actions.",
           "properties": {
             "systemDialogs": {
               "type": "string",
@@ -27023,13 +26795,6 @@
               ],
               "default": "accept",
               "description": "accept automatically handles recognized system permission dialogs, ANR prompts and iOS SpringBoard alerts. manual is honored only when explicitly set."
-            },
-            "autoDismiss": {
-              "type": "array",
-              "maxItems": 64,
-              "items": {
-                "$ref": "#/$defs/AutoDismissRule"
-              }
             }
           },
           "additionalProperties": true
@@ -27142,10 +26907,12 @@
         "type": "object",
         "properties": {
           "root": {
-            "type": "string"
+            "type": "string",
+            "description": "Directory the workspace is rooted at."
           },
           "name": {
-            "type": "string"
+            "type": "string",
+            "description": "Display name."
           }
         },
         "required": [
@@ -27170,23 +26937,28 @@
         "type": "object",
         "properties": {
           "workspaceId": {
-            "type": "string"
+            "type": "string",
+            "description": "Workspace to update; defaults to the call workspace."
           },
           "name": {
-            "type": "string"
+            "type": "string",
+            "description": "Display name."
           },
           "apps": {
             "type": "object",
+            "description": "App IDs keyed by platform: android, harmony, ios:simulator or ios:physical.",
             "additionalProperties": true
           },
           "plugins": {
             "type": "array",
+            "description": "Plugin IDs enabled for the workspace.",
             "items": {
               "type": "string"
             }
           },
           "environment": {
             "type": "object",
+            "description": "Default environment selection for the workspace.",
             "additionalProperties": true
           }
         },
@@ -27232,7 +27004,8 @@
         "type": "object",
         "properties": {
           "deviceId": {
-            "type": "string"
+            "type": "string",
+            "description": "Device to prepare for automation."
           }
         },
         "required": [
@@ -27267,17 +27040,38 @@
         "type": "object",
         "properties": {
           "platform": {
-            "type": "string"
+            "type": "string",
+            "description": "Device platform: android, ios or harmony."
           },
           "address": {
-            "type": "string"
+            "type": "string",
+            "description": "Wireless debug endpoint as host:port for Android and Harmony, or the paired CoreDevice identifier for iOS. iOS may omit it only when discovery exposes exactly one paired local-network device."
+          },
+          "pairingAddress": {
+            "type": "string",
+            "description": "Android wireless pairing endpoint as host:port. Android pairing and debug endpoints commonly use different ports."
           },
           "pairingCode": {
-            "type": "string"
+            "type": "string",
+            "description": "Android wireless pairing code. Requires pairingAddress."
           }
         },
         "required": [
           "platform"
+        ],
+        "allOf": [
+          {
+            "if": {
+              "required": [
+                "pairingCode"
+              ]
+            },
+            "then": {
+              "required": [
+                "pairingAddress"
+              ]
+            }
+          }
         ],
         "additionalProperties": true
       },
@@ -27298,10 +27092,12 @@
         "type": "object",
         "properties": {
           "deviceId": {
-            "type": "string"
+            "type": "string",
+            "description": "Target device ID."
           },
           "name": {
-            "type": "string"
+            "type": "string",
+            "description": "New display name."
           }
         },
         "required": [
@@ -27327,10 +27123,12 @@
         "type": "object",
         "properties": {
           "deviceId": {
-            "type": "string"
+            "type": "string",
+            "description": "Target device ID."
           },
           "tree": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Also return the interface tree when true."
           }
         },
         "required": [
@@ -27355,29 +27153,37 @@
         "type": "object",
         "properties": {
           "deviceId": {
-            "type": "string"
+            "type": "string",
+            "description": "Target device ID."
           },
           "action": {
-            "type": "string"
+            "type": "string",
+            "description": "One of tap, swipe, type, key, longPress, back or home."
           },
           "selector": {
             "type": "object",
+            "description": "Element selector object; matches testTag or accessibilityId first, then visible text. Omit to use x,y coordinates.",
             "additionalProperties": true
           },
           "x": {
-            "type": "integer"
+            "type": "integer",
+            "description": "Horizontal coordinate for tap or the swipe start point."
           },
           "y": {
-            "type": "integer"
+            "type": "integer",
+            "description": "Vertical coordinate for tap or the swipe start point."
           },
           "text": {
-            "type": "string"
+            "type": "string",
+            "description": "Text to enter for the type action."
           },
           "key": {
-            "type": "string"
+            "type": "string",
+            "description": "Key name for the key action, for example enter or delete."
           },
           "to": {
-            "type": "string"
+            "type": "string",
+            "description": "Swipe end point as 'x,y' screen coordinates."
           }
         },
         "required": [
@@ -27410,13 +27216,16 @@
         "type": "object",
         "properties": {
           "deviceId": {
-            "type": "string"
+            "type": "string",
+            "description": "Target device ID."
           },
           "fps": {
-            "type": "integer"
+            "type": "integer",
+            "description": "Maximum frames per second."
           },
           "maxSide": {
-            "type": "integer"
+            "type": "integer",
+            "description": "Longest frame edge in pixels; frames are scaled down to it."
           }
         },
         "required": [
@@ -27441,10 +27250,12 @@
         "type": "object",
         "properties": {
           "deviceId": {
-            "type": "string"
+            "type": "string",
+            "description": "Target device ID."
           },
           "since": {
-            "type": "string"
+            "type": "string",
+            "description": "Android logcat timestamp filter such as '12-03 10:00:00.000'; omitted streams live output."
           }
         },
         "required": [
@@ -27469,7 +27280,8 @@
         "type": "object",
         "properties": {
           "deviceId": {
-            "type": "string"
+            "type": "string",
+            "description": "Device to inventory."
           }
         },
         "required": [
@@ -27494,13 +27306,16 @@
         "type": "object",
         "properties": {
           "deviceId": {
-            "type": "string"
+            "type": "string",
+            "description": "Target device ID."
           },
           "appId": {
-            "type": "string"
+            "type": "string",
+            "description": "App ID to install for; inferred from the package when omitted."
           },
           "path": {
-            "type": "string"
+            "type": "string",
+            "description": "Workspace-relative path of the app package."
           }
         },
         "required": [
@@ -27525,10 +27340,12 @@
         "type": "object",
         "properties": {
           "deviceId": {
-            "type": "string"
+            "type": "string",
+            "description": "Target device ID."
           },
           "appId": {
-            "type": "string"
+            "type": "string",
+            "description": "App ID to remove."
           }
         },
         "required": [
@@ -27554,10 +27371,12 @@
         "type": "object",
         "properties": {
           "deviceId": {
-            "type": "string"
+            "type": "string",
+            "description": "Target device ID."
           },
           "appId": {
-            "type": "string"
+            "type": "string",
+            "description": "App ID to launch."
           }
         },
         "required": [
@@ -27583,10 +27402,12 @@
         "type": "object",
         "properties": {
           "deviceId": {
-            "type": "string"
+            "type": "string",
+            "description": "Target device ID."
           },
           "appId": {
-            "type": "string"
+            "type": "string",
+            "description": "App ID to stop."
           }
         },
         "required": [
@@ -27634,7 +27455,8 @@
         "type": "object",
         "properties": {
           "path": {
-            "type": "string"
+            "type": "string",
+            "description": "Workspace-relative case file path."
           }
         },
         "required": [
@@ -27659,10 +27481,12 @@
         "type": "object",
         "properties": {
           "path": {
-            "type": "string"
+            "type": "string",
+            "description": "Workspace-relative case file path."
           },
           "commit": {
-            "type": "string"
+            "type": "string",
+            "description": "Git commit hash; when present the file content at that commit is returned."
           }
         },
         "required": [
@@ -27694,13 +27518,16 @@
         "type": "object",
         "properties": {
           "path": {
-            "type": "string"
+            "type": "string",
+            "description": "Workspace-relative case file path."
           },
           "source": {
-            "type": "string"
+            "type": "string",
+            "description": "Complete TypeScript source replacing the file; mutually exclusive with steps."
           },
           "steps": {
             "type": "array",
+            "description": "Linear steps used to regenerate the test body, keeping the file header and test title.",
             "items": {
               "$ref": "#/$defs/CaseStep"
             }
@@ -27728,7 +27555,8 @@
         "type": "object",
         "properties": {
           "path": {
-            "type": "string"
+            "type": "string",
+            "description": "Workspace-relative case file path."
           }
         },
         "required": [
@@ -27756,7 +27584,12 @@
         "type": "object",
         "properties": {
           "path": {
-            "type": "string"
+            "type": "string",
+            "description": "Workspace-relative case file path."
+          },
+          "project": {
+            "type": "string",
+            "description": "Project selection the case declares, used to resolve the target app."
           }
         },
         "required": [
@@ -27781,10 +27614,12 @@
         "type": "object",
         "properties": {
           "path": {
-            "type": "string"
+            "type": "string",
+            "description": "Workspace-relative case file path."
           },
           "deviceIds": {
             "type": "array",
+            "description": "Device IDs to run the qualification on.",
             "items": {
               "type": "string"
             }
@@ -27822,16 +27657,20 @@
         "type": "object",
         "properties": {
           "path": {
-            "type": "string"
+            "type": "string",
+            "description": "Workspace-relative case file path."
           },
           "runId": {
-            "type": "string"
+            "type": "string",
+            "description": "Run containing the screenshot."
           },
           "cellId": {
-            "type": "string"
+            "type": "string",
+            "description": "Result cell ID inside the run."
           },
           "step": {
-            "type": "integer"
+            "type": "integer",
+            "description": "Step index whose screenshot becomes the baseline."
           }
         },
         "required": [
@@ -27868,13 +27707,16 @@
         "type": "object",
         "properties": {
           "deviceId": {
-            "type": "string"
+            "type": "string",
+            "description": "Device whose actions are recorded."
           },
           "path": {
-            "type": "string"
+            "type": "string",
+            "description": "Workspace-relative case file path to write; a new case is created when omitted."
           },
           "fromStep": {
-            "type": "integer"
+            "type": "integer",
+            "description": "Replay the case through this step index first, then record new steps after it."
           }
         },
         "required": [
@@ -27916,7 +27758,8 @@
         "type": "object",
         "properties": {
           "recordingId": {
-            "type": "string"
+            "type": "string",
+            "description": "Recording ID returned by case.record.start."
           }
         },
         "required": [
@@ -27975,27 +27818,37 @@
         "properties": {
           "cases": {
             "type": "array",
+            "description": "Workspace-relative case file paths. Append #testName (or the collected testId) to run a single test from that file.",
             "items": {
               "type": "string"
             }
           },
           "deviceIds": {
             "type": "array",
+            "description": "Device IDs; each case runs once per device.",
             "items": {
               "type": "string"
             }
           },
           "kind": {
-            "type": "string"
+            "type": "string",
+            "description": "run or qualify; qualify is the model-free double run behind case.qualify."
           },
           "repeat": {
-            "type": "integer"
+            "type": "integer",
+            "description": "Repetitions per case per device; qualify uses 2."
+          },
+          "project": {
+            "type": "string",
+            "description": "Project selection declared by the case, used to resolve the target app."
           },
           "scene": {
-            "type": "string"
+            "type": "string",
+            "description": "Mock scene activated for the run."
           },
           "app": {
             "type": "object",
+            "description": "App under test {platform, source, build, commit, path} for source commit resolution and installation.",
             "properties": {
               "platform": {
                 "type": "string"
@@ -28060,7 +27913,8 @@
         "type": "object",
         "properties": {
           "runId": {
-            "type": "string"
+            "type": "string",
+            "description": "Run ID."
           }
         },
         "required": [
@@ -28085,7 +27939,8 @@
         "type": "object",
         "properties": {
           "runId": {
-            "type": "string"
+            "type": "string",
+            "description": "Run ID."
           }
         },
         "required": [
@@ -28110,10 +27965,12 @@
         "type": "object",
         "properties": {
           "runId": {
-            "type": "string"
+            "type": "string",
+            "description": "Original run ID."
           },
           "cells": {
             "type": "array",
+            "description": "Test-level cells to rerun as {caseId, deviceId}, where caseId is the run case path#testId shown in result.json; omitted reruns the failed cells.",
             "items": {
               "type": "object",
               "properties": {
@@ -28124,7 +27981,10 @@
                   "type": "string"
                 }
               },
-              "required": [],
+              "required": [
+                "caseId",
+                "deviceId"
+              ],
               "additionalProperties": true
             }
           }
@@ -28151,10 +28011,12 @@
         "type": "object",
         "properties": {
           "runId": {
-            "type": "string"
+            "type": "string",
+            "description": "Run being stepped through."
           },
           "action": {
-            "type": "string"
+            "type": "string",
+            "description": "pause, continue or next."
           }
         },
         "required": [
@@ -28180,10 +28042,12 @@
         "type": "object",
         "properties": {
           "runId": {
-            "type": "string"
+            "type": "string",
+            "description": "Run ID."
           },
           "cellId": {
-            "type": "string"
+            "type": "string",
+            "description": "Result cell ID inside the run."
           }
         },
         "required": [
@@ -28209,12 +28073,34 @@
         "type": "object",
         "properties": {
           "runId": {
-            "type": "string"
+            "type": "string",
+            "description": "Run to export."
           },
           "cells": {
             "type": "array",
+            "description": "Test-level cells to export as {caseId, deviceId}, where caseId is the run case path#testId shown in result.json; a legacy caseId/deviceId string is also accepted. Omitted exports all evidence.",
             "items": {
-              "type": "string"
+              "oneOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "caseId": {
+                      "type": "string"
+                    },
+                    "deviceId": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "caseId",
+                    "deviceId"
+                  ],
+                  "additionalProperties": true
+                }
+              ]
             }
           }
         },
@@ -28240,7 +28126,8 @@
         "type": "object",
         "properties": {
           "file": {
-            "type": "string"
+            "type": "string",
+            "description": "Path of the .vilox.zip reproduction bundle."
           }
         },
         "required": [
@@ -28265,7 +28152,8 @@
         "type": "object",
         "properties": {
           "deviceId": {
-            "type": "string"
+            "type": "string",
+            "description": "Device to start proxying and capturing."
           }
         },
         "required": [
@@ -28290,7 +28178,8 @@
         "type": "object",
         "properties": {
           "deviceId": {
-            "type": "string"
+            "type": "string",
+            "description": "Device to stop capturing."
           }
         },
         "required": [
@@ -28315,13 +28204,16 @@
         "type": "object",
         "properties": {
           "deviceId": {
-            "type": "string"
+            "type": "string",
+            "description": "Restrict results to one device; omitted reads all devices."
           },
           "query": {
-            "type": "string"
+            "type": "string",
+            "description": "Case-insensitive substring matched against flow URL and bodies."
           },
           "sinceSeq": {
-            "type": "integer"
+            "type": "integer",
+            "description": "Only return flows with a sequence number above this value, for incremental polling."
           }
         },
         "required": [],
@@ -28347,7 +28239,8 @@
         "type": "object",
         "properties": {
           "flowId": {
-            "type": "string"
+            "type": "string",
+            "description": "Flow ID from capture.flows."
           }
         },
         "required": [
@@ -28372,7 +28265,8 @@
         "type": "object",
         "properties": {
           "deviceId": {
-            "type": "string"
+            "type": "string",
+            "description": "Device to install the CA on; omitted reads the host CA file only."
           }
         },
         "required": [],
@@ -28415,10 +28309,12 @@
         "properties": {
           "rule": {
             "type": "object",
+            "description": "Complete mock rule object with its responses.",
             "additionalProperties": true
           },
           "expectedHash": {
-            "type": "string"
+            "type": "string",
+            "description": "Hash of the rule file as read; saving fails with MOCK_FILE_CHANGED when the file changed on disk."
           }
         },
         "required": [
@@ -28443,7 +28339,8 @@
         "type": "object",
         "properties": {
           "ruleId": {
-            "type": "string"
+            "type": "string",
+            "description": "Mock rule ID."
           }
         },
         "required": [
@@ -28468,13 +28365,15 @@
         "type": "object",
         "properties": {
           "ruleId": {
-            "type": "string"
+            "type": "string",
+            "description": "Mock rule ID."
           },
           "responseId": {
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "description": "Response ID to serve in the current scene; null disables the rule."
           }
         },
         "required": [
@@ -28500,10 +28399,12 @@
         "type": "object",
         "properties": {
           "action": {
-            "type": "string"
+            "type": "string",
+            "description": "save, activate or delete."
           },
           "name": {
-            "type": "string"
+            "type": "string",
+            "description": "Scene name."
           }
         },
         "required": [
@@ -28529,9 +28430,11 @@
         "type": "object",
         "properties": {
           "flowId": {
-            "type": "string"
+            "type": "string",
+            "description": "Captured flow ID to derive the rule from."
           },
           "patch": {
+            "description": "Optional single field override {fieldPath, value}; produces a patch response instead of a replace response.",
             "$ref": "#/$defs/MockFlowPatch"
           }
         },
@@ -28577,30 +28480,43 @@
         "properties": {
           "environment": {
             "type": "string",
+            "description": "Plugin-declared environment name; mutually exclusive with upstreamCAs.",
             "minLength": 1
           },
           "pluginId": {
-            "type": "string"
+            "type": "string",
+            "description": "Plugin owning the environment; defaults to the currently selected plugin."
           },
           "color": {
-            "type": "string"
+            "type": "string",
+            "description": "Tingran color variant of the environment when the plugin declares one."
           },
           "overrides": {
             "type": "object",
+            "description": "Per-key host overrides for the environment.",
             "additionalProperties": {
               "type": "string"
             }
+          },
+          "upstreamCAs": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "uniqueItems": true,
+            "maxItems": 32,
+            "x-cli-flag": "upstream-cas",
+            "description": "Absolute PEM CA paths for upstream TLS, preserving the current environment selection."
           }
         },
-        "required": [
-          "environment"
-        ],
+        "required": [],
         "additionalProperties": true
       },
       "workspace": "required",
       "cli": "env set",
       "mcp": "vilox_env",
-      "description": "Set the current environment.",
+      "description": "Set a plugin environment or workspace upstream CA paths.",
       "mcpPolicy": "network",
       "result": {
         "$ref": "#/$defs/NetworkEnvironmentStatus"
@@ -28615,6 +28531,7 @@
         "properties": {
           "hosts": {
             "type": "array",
+            "description": "New capture host allowlist; omitted reads the current list.",
             "items": {
               "type": "string"
             }
@@ -28665,16 +28582,19 @@
         "type": "object",
         "properties": {
           "query": {
-            "type": "string"
+            "type": "string",
+            "description": "Free-text search query."
           },
           "kinds": {
             "type": "array",
+            "description": "Restrict results to source kinds: protocol, code or knowledge.",
             "items": {
               "type": "string"
             }
           },
           "app": {
             "type": "object",
+            "description": "App under test used to resolve source commits {platform, source, build, commit}; missing commits fall back to master.",
             "properties": {
               "platform": {
                 "type": "string"
@@ -28716,10 +28636,12 @@
         "type": "object",
         "properties": {
           "ref": {
-            "type": "string"
+            "type": "string",
+            "description": "Source reference returned by context.search, for example kntr@<commit>:<path>."
           },
           "app": {
             "type": "object",
+            "description": "App under test used to resolve source commits {platform, source, build, commit}; missing commits fall back to master.",
             "properties": {
               "platform": {
                 "type": "string"
@@ -28758,13 +28680,16 @@
         "type": "object",
         "properties": {
           "title": {
-            "type": "string"
+            "type": "string",
+            "description": "Knowledge entry title."
           },
           "body": {
-            "type": "string"
+            "type": "string",
+            "description": "Knowledge entry body in Markdown."
           },
           "source": {
             "type": "string",
+            "description": "Assertion basis kind: requirement, test or code.",
             "enum": [
               "requirement",
               "test",
@@ -28772,10 +28697,12 @@
             ]
           },
           "ref": {
-            "type": "string"
+            "type": "string",
+            "description": "Backing reference, for example tapd#123, runs/<runId> or kntr@<commit>:<path>."
           },
           "tags": {
             "type": "array",
+            "description": "Topic tags.",
             "items": {
               "type": "string"
             }
@@ -28838,7 +28765,8 @@
         "type": "object",
         "properties": {
           "source": {
-            "type": "string"
+            "type": "string",
+            "description": "Plugin package directory or archive path."
           }
         },
         "required": [
@@ -28863,7 +28791,8 @@
         "type": "object",
         "properties": {
           "pluginId": {
-            "type": "string"
+            "type": "string",
+            "description": "Plugin ID."
           }
         },
         "required": [
@@ -28895,10 +28824,12 @@
         "type": "object",
         "properties": {
           "pluginId": {
-            "type": "string"
+            "type": "string",
+            "description": "Plugin ID."
           },
           "enabled": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Target enabled state."
           }
         },
         "required": [
@@ -28924,13 +28855,16 @@
         "type": "object",
         "properties": {
           "pluginId": {
-            "type": "string"
+            "type": "string",
+            "description": "Plugin ID."
           },
           "action": {
-            "type": "string"
+            "type": "string",
+            "description": "Action name declared by the plugin."
           },
           "input": {
             "type": "object",
+            "description": "Action input object.",
             "additionalProperties": true
           }
         },
@@ -28958,16 +28892,20 @@
         "type": "object",
         "properties": {
           "text": {
-            "type": "string"
+            "type": "string",
+            "description": "Free-text requirement or instruction."
           },
           "tapd": {
-            "type": "string"
+            "type": "string",
+            "description": "Tapd requirement link or ID."
           },
           "mr": {
-            "type": "string"
+            "type": "string",
+            "description": "Merge request link."
           },
           "app": {
-            "type": "string"
+            "type": "string",
+            "description": "App under test as a Fawkes build or local package reference."
           }
         },
         "required": [],
@@ -28991,10 +28929,12 @@
         "type": "object",
         "properties": {
           "taskId": {
-            "type": "string"
+            "type": "string",
+            "description": "Task ID from task.plan."
           },
           "confirm": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Required true when the plan introduces new cases or new mock rules."
           }
         },
         "required": [
@@ -29029,7 +28969,8 @@
         "type": "object",
         "properties": {
           "taskId": {
-            "type": "string"
+            "type": "string",
+            "description": "Task ID."
           }
         },
         "required": [
@@ -29097,19 +29038,24 @@
         "type": "object",
         "properties": {
           "provider": {
-            "type": "string"
+            "type": "string",
+            "description": "Model provider name."
           },
           "baseUrl": {
-            "type": "string"
+            "type": "string",
+            "description": "Provider base URL."
           },
           "model": {
-            "type": "string"
+            "type": "string",
+            "description": "Model identifier."
           },
           "reasoning": {
-            "type": "string"
+            "type": "string",
+            "description": "Reasoning effort level."
           },
           "apiKeyEnv": {
-            "type": "string"
+            "type": "string",
+            "description": "Environment variable holding the provider API key."
           }
         },
         "required": [],

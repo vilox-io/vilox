@@ -82,7 +82,7 @@ func (p *Provider) Apps(ctx context.Context, d contracts.Device) (contracts.AppI
 }
 
 func (p *Provider) AppArtifactIdentity(ctx context.Context, d contracts.Device, file string) (string, error) {
-	bundle, cleanup, err := unpackIPA(file)
+	bundle, cleanup, err := artifactBundle(d, file)
 	if err != nil {
 		return "", err
 	}
@@ -106,7 +106,7 @@ func (p *Provider) ExecuteApp(ctx context.Context, d contracts.Device, r provide
 		return "", providers.RejectApp(errors.New("IOS_APP_SCOPED_URL_UNSUPPORTED"))
 	}
 	if r.Action == "install" {
-		bundle, cleanup, err := unpackIPA(r.Artifact)
+		bundle, cleanup, err := artifactBundle(d, r.Artifact)
 		if err != nil {
 			return "", providers.RejectApp(err)
 		}
@@ -199,18 +199,3 @@ func (p *Provider) terminatePhysicalApp(ctx context.Context, d contracts.Device,
 
 // PreparedAppLifecycle selects XCTest activation for management launch without
 // restarting an already running App. Unprepared management keeps CoreDevice.
-func (p *Provider) PreparedAppLifecycle(d contracts.Device, action string) (string, error) {
-	if _, err := p.Registry.Get(d); err != nil {
-		return "", err
-	}
-	switch action {
-	case "launch":
-		return "activate", nil
-	case "terminate":
-		return "terminate", nil
-	default:
-		return "", errors.New("APP_NATIVE_LIFECYCLE_UNSUPPORTED")
-	}
-}
-
-var _ providers.PreparedAppLifecycle = (*Provider)(nil)

@@ -125,20 +125,3 @@ func (s *Store) writeDocuments(ctx context.Context, tx *sql.Tx, memory *memoryTx
 	}
 	return workspace, nil
 }
-
-func writeEvents(ctx context.Context, tx *sql.Tx, events []EventData) error {
-	for _, event := range events {
-		data := event.Data
-		if data == nil {
-			data = map[string]any{}
-		}
-		raw, err := json.Marshal(data)
-		if err != nil {
-			return err
-		}
-		if _, err = tx.ExecContext(ctx, "INSERT INTO events(workspace,kind,subject,body,at) VALUES(?,?,?,?,?)", event.Workspace, event.Kind, event.Subject, raw, Now()); err != nil {
-			return err
-		}
-	}
-	return nil
-}

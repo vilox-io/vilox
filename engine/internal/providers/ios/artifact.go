@@ -120,12 +120,26 @@ func unpackIPA(artifact string) (string, func(), error) {
 	return bundle, cleanup, nil
 }
 
+func artifactBundle(d contracts.Device, artifact string) (string, func(), error) {
+	if d.Kind == "simulator" && filepath.Ext(filepath.Clean(artifact)) == ".app" {
+		info, err := os.Stat(artifact)
+		if err != nil {
+			return "", func() {}, err
+		}
+		if !info.IsDir() {
+			return "", func() {}, errors.New("IOS_APP_BUNDLE_NOT_DIRECTORY")
+		}
+		return artifact, func() {}, nil
+	}
+	return unpackIPA(artifact)
+}
+
 // Artifact admission calls this before persisting an install/reset intent.
 func (p *Provider) ValidateInstallArtifact(ctx context.Context, d contracts.Device, app, artifact string) error {
 	if _, _, err := iosTarget(d); err != nil {
 		return err
 	}
-	bundle, cleanup, err := unpackIPA(artifact)
+	bundle, cleanup, err := artifactBundle(d, artifact)
 	if err != nil {
 		return err
 	}
@@ -163,27 +177,6 @@ func runnerBundlePath(entries []providers.ProductEntry) (string, bool) {
 		bundle = filepath.Dir(entry.Path)
 	}
 	return bundle, bundle != ""
-}
-
-func (p *Provider) runnerBundle(ctx context.Context, descriptor string) (string, bundleInfo, error) {
-	document, err := p.readTestRun(ctx, descriptor)
-	if err != nil {
-		return "", bundleInfo{}, err
-	}
-	entries, err := providers.TestProductPlan(descriptor, document)
-	if err != nil {
-		return "", bundleInfo{}, err
-	}
-	relative, ok := runnerBundlePath(entries)
-	if !ok {
-		return "", bundleInfo{}, errors.New("invalid iOS Runner product")
-	}
-	bundle := filepath.Join(filepath.Dir(descriptor), relative)
-	info, err := p.bundleInfo(ctx, bundle)
-	if err != nil || info.ID != runnerBundleID {
-		return "", bundleInfo{}, errors.New("invalid iOS Runner product")
-	}
-	return bundle, info, nil
 }
 
 func (p *Provider) runnerProductExecutable(ctx context.Context, descriptor string, entries []providers.ProductEntry) (string, error) {

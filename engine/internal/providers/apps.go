@@ -23,13 +23,6 @@ type AppManager interface {
 	ExecuteApp(context.Context, contracts.Device, AppRequest, AppCommands) (string, error)
 }
 
-// PreparedAppLifecycle declares a platform's native management lifecycle.
-// It must preserve launch/activation semantics and prove the existing local
-// Registry binding. It cannot dispatch a mutation or create a replacement.
-type PreparedAppLifecycle interface {
-	PreparedAppLifecycle(contracts.Device, string) (string, error)
-}
-
 // AppInspector reads the selected installed App's authoritative platform
 // metadata. Component declarations are not a launch or execution permission.
 type AppInspection struct {
@@ -74,13 +67,6 @@ type AppCommands interface {
 	RunFile(context.Context, Command, string) ([]byte, error)
 }
 
-// AppFailureInterpreter recognizes a complete platform refusal from the
-// original recorded command. The caller proves source ownership and command
-// closure; implementations must not query the device or dispatch another effect.
-type AppFailureInterpreter interface {
-	InterpretAppFailure(contracts.Device, AppRequest, Command, []byte, []byte) (*AppTerminalError, error)
-}
-
 // AppTerminalError is reserved for an actual complete platform terminal failure.
 // A non-zero host exit, timeout, or missing callback is not this proof.
 type AppTerminalError struct {
@@ -122,31 +108,4 @@ func ValidateAppRequest(r AppRequest) error {
 	default:
 		return errors.New("APP_ACTION_UNSUPPORTED")
 	}
-}
-
-// AppInstallationCheckpoint is owned by the existing management source. The
-// platform validates Binding; it is not an Android transaction or a NativeInput.
-type AppInstallationCheckpoint struct {
-	Evidence map[string][]byte `json:"evidence,omitempty"`
-	// TerminalReceipt is the original terminal frame verified by the platform
-	// adapter. A device worker's done file is one producer, not the contract:
-	// an owned host command can finish before its device publication succeeds.
-	TerminalReceipt []byte `json:"terminalReceipt,omitempty"`
-	Kind            string `json:"kind"`
-	SourceID        string `json:"sourceId"`
-	OperationID     string `json:"operationId"`
-	RequestHash     string `json:"requestHash"`
-	Deadline        string `json:"deadline"`
-	Binding         []byte `json:"binding"`
-	Outcome         string `json:"outcome,omitempty"`
-	Proof           string `json:"proof,omitempty"`
-	ErrorCode       string `json:"errorCode,omitempty"`
-	ProducerClosed  bool   `json:"producerClosed"`
-	MaterialClosed  bool   `json:"materialClosed"`
-}
-
-type AppInstallationOwner struct{ SourceID, OperationID, WorkspaceID, RequestHash, Deadline string }
-type AppInstallationRecorder interface {
-	InstallationOwner() AppInstallationOwner
-	CheckpointInstallation(AppInstallationCheckpoint) error
 }

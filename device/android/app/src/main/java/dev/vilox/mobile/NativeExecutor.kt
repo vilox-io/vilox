@@ -60,9 +60,10 @@ internal class NativeExecutor(private val ui: UiAutomation, private val session:
     private var pressCadence: MutableList<PressCadenceFact>? = null
     private var activeAct: NativeActRequest? = null
     @Suppress("DEPRECATION")
-    private val capture = NativeCapture(ui, session, displayRotation = { inputDisplay.rotation }) {
-        android.graphics.Point().also { inputDisplay.getRealSize(it) }
-    }
+    private val capture = NativeCapture(ui, session,
+        displayRotation = { inputDisplay.rotation },
+        displaySize = { android.graphics.Point().also { inputDisplay.getRealSize(it) } },
+        inScope = allowed::contains)
     private val appCommand = AppCommand(ui, commandScript, userId)
     @Suppress("DEPRECATION")
     private val appFocus = AppFocus(ui, userId,
@@ -95,7 +96,7 @@ internal class NativeExecutor(private val ui: UiAutomation, private val session:
             override fun input(action: NativeActAction, target: ActTarget?, destination: ActTarget?, current: () -> Unit): InputCompletion {
                 val scopedCurrent = {
                     current()
-                    ui.withApplicationRoot { root ->
+                    ui.withObservationRoot(allowed::contains) { root ->
                         if (root?.packageName?.toString() != request.app) throw NativeActAbort("APP_NOT_FOREGROUND")
                     }
                 }
@@ -184,6 +185,7 @@ internal class NativeExecutor(private val ui: UiAutomation, private val session:
             return TextEdit.exposedValue(node.text?.toString(), node.isEditable, AccessibilityNodeInfoCompat.wrap(node).isShowingHintText) to node.isPassword
         }
         override fun awaitChange(generation: Long, deadline: Long, current: () -> Unit) = capture.waitActChange(generation, deadline, current)
+        override fun generation(): Long = capture.generation()
         override fun screenshot(current: () -> Unit) = capture.actScreenshot(current)
         override fun input(action: NativeActAction, target: ActTarget?, destination: ActTarget?, current: () -> Unit): InputCompletion =
             inputWithControlCheck(action, target, destination, current, current)
@@ -261,6 +263,11 @@ internal class NativeExecutor(private val ui: UiAutomation, private val session:
                                 }
                             }
                             else sequence.perform {
+                                // Focus actions can publish accessibility events
+                                // before the text mutation. Re-fence at the
+                                // mutation boundary so completion cannot be
+                                // proven by those earlier events.
+                                sequence.resetInputGeneration()
                                 TextInput.perform(context, node, text!!, action.text!!, action.mode == "replace")
                             }
                     }
@@ -374,7 +381,7 @@ internal class NativeExecutor(private val ui: UiAutomation, private val session:
                 else -> throw NativeActAbort("INVALID_REQUEST")
             }
             val expected = target?.takeIf { it.point != null }?.let(::geometryOf)
-            if (expected == null) return InputSequence(sink, current).run(body)
+            if (expected == null) return InputSequence(sink, current, capture::generation).run(body)
             val request = activeAct
             val evidence = JSONObject().put("actionId", request?.actionId ?: JSONObject.NULL).put("sessionId", session.id)
                 .put("sequence", request?.sequence ?: JSONObject.NULL).put("kind", action.kind)
@@ -464,7 +471,7 @@ internal class NativeExecutor(private val ui: UiAutomation, private val session:
                 eventIndex++
             }
         }
-        sequence = InputSequence(guarded, current)
+        sequence = InputSequence(guarded, current, capture::generation)
         val completion = sequence.run(body)
         record("end", guardActive = sequence.contactOpen)
         val result = if ((changed || geometryUnavailable) && completion.effect != "not_applied") completion.copy(
@@ -806,7 +813,7 @@ internal class NativeExecutor(private val ui: UiAutomation, private val session:
             { capture.validate(command, allowed, current) }, body,
             checkFirstContact = operation in setOf("tap", "longPress", "doubleTap"),
             checkLaterContacts = operation != "doubleTap") }
-            ?: InputSequence(sink, current).run(body)
+            ?: InputSequence(sink, current, capture::generation).run(body)
         return session.finish(admitted, if (completion.status == "interrupted") "failed" else completion.status,
             completion.code, completion.partial)
     }

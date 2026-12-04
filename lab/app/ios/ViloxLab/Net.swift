@@ -6,40 +6,24 @@ import OSLog
 /// Lab network client. Every request carries X-Lab-Client and X-Lab-Run.
 ///
 /// gRPC uses NIO HTTP/2 because URLSession does not expose trailing HEADERS.
-/// Prepared fixture TLS changes only this App's anchor for its exact HTTPS
-/// origin. Certificate chain, validity and hostname checks remain mandatory.
+/// HTTPS certificate chain, validity and hostname verification use only the
+/// platform trust store; capture CAs must be installed as user certificates.
 enum Net {
     private static let logger = Logger(subsystem: "dev.vilox.lab", category: "network")
-    private static let fixtureTLS = Result { try LabFixtureTLS.launchArgument(
-        LabConfig.value("labFixtureTLS"), instance: LabConfig.serverInstance) }
     static let session: Result<URLSession, Error> = Result {
-        let fixture = try fixtureTLS.get()
         let c = URLSessionConfiguration.ephemeral
         c.httpAdditionalHeaders = ["X-Lab-Client": "ios", "X-Lab-Run": LabConfig.run,
                                   "X-Lab-Server-Instance": LabConfig.serverInstance]
         c.requestCachePolicy = .reloadIgnoringLocalCacheData
-        if !LabConfig.proxy.isEmpty {
-            let parts = LabConfig.proxy.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false)
-            guard parts.count == 2, !parts[0].isEmpty, let port = Int(parts[1]), (1...65535).contains(port) else {
-                preconditionFailure("LAB_PROXY_INVALID")
-            }
-            // kCFNetworkProxiesHTTPS* are unavailable on iOS; dictionary keys are strings.
-            c.connectionProxyDictionary = ["HTTPEnable": 1, "HTTPProxy": String(parts[0]), "HTTPPort": port,
-                                           "HTTPSEnable": 1, "HTTPSProxy": String(parts[0]), "HTTPSPort": port]
-        }
-        return fixture?.session(configuration: c) ?? URLSession(configuration: c)
+        return URLSession(configuration: c)
     }
     static var serverDescription: String {
-        switch fixtureTLS {
-        case .success(let fixture): return fixture?.origin.absoluteString ?? LabConfig.server
-        case .failure(let error): return error.localizedDescription
-        }
+        LabConfig.server
     }
 
     static func url(_ path: String) throws -> URL {
         precondition(!LabConfig.server.isEmpty, "LAB_PREPARATION_REQUIRED: labServer")
-        let server = try fixtureTLS.get()?.origin.absoluteString ?? LabConfig.server
-        guard let url = URL(string: server + path) else { throw URLError(.badURL) }
+        guard let url = URL(string: LabConfig.server + path) else { throw URLError(.badURL) }
         return url
     }
 
@@ -125,8 +109,7 @@ enum Net {
     static func grpcEcho(_ message: String) async throws -> LabEchoReply {
         let response = try await LabGRPC.echo(url: url("/vilox.lab.v1.Lab/Echo"), message: message,
             headers: ["X-Lab-Client": "ios", "X-Lab-Run": LabConfig.run,
-                      "X-Lab-Server-Instance": LabConfig.serverInstance], fixtureTLS: fixtureTLS.get(),
-            proxy: LabConfig.proxy.isEmpty ? nil : LabConfig.proxy)
+                      "X-Lab-Server-Instance": LabConfig.serverInstance])
         return try response.echoReply()
     }
 

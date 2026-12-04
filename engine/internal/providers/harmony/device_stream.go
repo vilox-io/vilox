@@ -58,7 +58,7 @@ func streamForwardPresent(rows []proxyroute.Mapping, target, local, remote strin
 
 // A different owner may reuse the local port after our tuple disappeared.
 // That does not recreate our resource or grant permission to remove theirs.
-// Retain the existing direction ambiguity fence for an identical tuple.
+// Retain the existing direction ambiguity exclusion for an identical tuple.
 func streamOriginalTuplePresent(rows []proxyroute.Mapping, target, local, remote string) bool {
 	for _, row := range rows {
 		if row.Target == target && row.First == local && row.Second == remote {

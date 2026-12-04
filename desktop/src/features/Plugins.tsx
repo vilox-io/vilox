@@ -4,6 +4,7 @@ import { call } from "../bridge";
 import { useStudio } from "../StudioContext";
 import type { PluginSource, PluginView } from "../studio-state";
 import { PathPicker } from "../native-picker";
+import { PluginConfig } from "./settings/PluginConfig";
 import {
   Badge,
   Banner,
@@ -233,6 +234,7 @@ export function PluginCenter() {
                     </dd>
                   </div>
                 </dl>
+                <PluginConfig plugin={plugin} />
               </article>
             ))}
           </div>

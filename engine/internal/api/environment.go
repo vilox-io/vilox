@@ -39,6 +39,45 @@ func (s *Server) environmentGet(ctx context.Context, workspace string) (contract
 }
 
 func (s *Server) environmentSet(ctx context.Context, r contracts.APIRequest) (contracts.NetworkEnvironmentStatus, error) {
+	if raw, exists := r.Params["upstreamCAs"]; exists {
+		if str(r.Params, "environment") != "" {
+			return contracts.NetworkEnvironmentStatus{}, errors.New("NETWORK_ENVIRONMENT_SETTING_AMBIGUOUS")
+		}
+		paths, err := decodeParams[[]string](raw)
+		if err != nil {
+			return contracts.NetworkEnvironmentStatus{}, err
+		}
+		s.mutation.Lock()
+		defer s.mutation.Unlock()
+		w, err := s.workspace(ctx, r.WorkspaceID)
+		if err != nil {
+			return contracts.NetworkEnvironmentStatus{}, err
+		}
+		environment := contracts.NetworkEnvironment{}
+		if w.NetworkEnvironment != nil {
+			environment = *w.NetworkEnvironment
+		}
+		environment.UpstreamCAs = paths
+		w.NetworkEnvironment = &environment
+		if err := validateWorkspace(w); err != nil {
+			return contracts.NetworkEnvironmentStatus{}, err
+		}
+		if err := s.Store.Put(ctx, "workspace", w.WorkspaceID, w.WorkspaceID, w); err != nil {
+			return contracts.NetworkEnvironmentStatus{}, err
+		}
+		if _, err := s.Net.ApplyEnvironment(ctx, r.WorkspaceID); err != nil {
+			return contracts.NetworkEnvironmentStatus{}, err
+		}
+		w, err = s.workspace(ctx, r.WorkspaceID)
+		if err != nil {
+			return contracts.NetworkEnvironmentStatus{}, err
+		}
+		plugins, err := s.environmentPlugins()
+		if err != nil {
+			return contracts.NetworkEnvironmentStatus{}, err
+		}
+		return environmentStatus(w, plugins), nil
+	}
 	environment := str(r.Params, "environment")
 	if environment == "" {
 		return contracts.NetworkEnvironmentStatus{}, errors.New("NETWORK_ENVIRONMENT_VALUE_REQUIRED")

@@ -37,7 +37,7 @@ import {
   platformLabel,
   rpc,
   rerunRun,
-  runCasePaths,
+  runCaseIds,
   runDeviceIds,
   runDuration,
   runFilePath,
@@ -77,6 +77,7 @@ type RunGroup = {
 
 type MatrixRow = {
   caseId: string;
+  path?: string;
   title: string;
   cells: Record<string, RunCell | undefined>;
   failed: number;
@@ -155,14 +156,20 @@ function caseTitle(caseId: string, caseIndex: Map<string, CaseSummary>) {
   return caseIndex.get(caseId)?.title || caseFileName(caseId);
 }
 
+function plannedCase(run: RunPlan | undefined, caseId: string) {
+  return run?.cases?.find(item => typeof item !== "string" &&
+    (item.caseId === caseId || item.path === caseId));
+}
+
 function runCaseTitle(run: RunPlan | undefined, caseId: string, caseIndex: Map<string, CaseSummary>) {
-  const planned = run?.cases?.find(item => typeof item !== "string" && item.path === caseId);
+  const planned = plannedCase(run, caseId);
   return planned && typeof planned !== "string" && planned.title
     ? planned.title
     : caseTitle(caseId, caseIndex);
 }
 
 function runTitles(run: RunPlan | RunSummary, caseIndex: Map<string, CaseSummary>) {
+  if (run.caseTitles?.length) return run.caseTitles;
   return (run.cases ?? []).map(item => typeof item === "string"
     ? caseTitle(item, caseIndex)
     : item.title || caseTitle(item.path, caseIndex));
@@ -182,7 +189,7 @@ function buildMatrix(
   const latestResults = new Map<string, RunCell>();
   for (const cell of resultCells) latestResults.set(cellKey(cell.caseId, cell.deviceId), cell);
   const caseIds = [...new Set([
-    ...(plannedCells.length ? plannedCells.map(cell => cell.caseId) : runCasePaths(run)),
+    ...(plannedCells.length ? plannedCells.map(cell => cell.caseId) : runCaseIds(run)),
     ...resultCells.map(cell => cell.caseId),
   ])];
   const deviceIds = [...new Set([
@@ -198,9 +205,12 @@ function buildMatrix(
       cells[deviceId] = latestResults.get(key) ?? { caseId, deviceId, status: fallback };
     }
     const failed = Object.values(cells).filter(cell => cell?.status === "failed").length;
-    const title = resultCells.find(cell => cell.caseId === caseId)?.title
-      || runCaseTitle(run, caseId, caseIndex);
-    return { caseId, title, cells, failed };
+    const result = resultCells.find(cell => cell.caseId === caseId);
+    const planned = plannedCase(run, caseId);
+    const title = result?.title || runCaseTitle(run, caseId, caseIndex);
+    const casePath = result?.casePath
+      || (planned && typeof planned !== "string" ? planned.path : caseId.split("#")[0]);
+    return { caseId, path: casePath, title, cells, failed };
   }).sort((a, b) => b.failed - a.failed || a.title.localeCompare(b.title, "zh-CN"));
   return {
     rows,
@@ -402,7 +412,7 @@ function ResultMatrix({
       render: row => (
         <div className="s4-case-cell">
           <strong>{row.title}</strong>
-          <small>{row.caseId}</small>
+          <small>{row.path || row.caseId}</small>
         </div>
       ),
     },
@@ -738,7 +748,7 @@ function RunDetail({
 }
 
 export default function RunsPage() {
-  const { workspace, workspaceInfo, devices, online, setPage } = useStudio();
+  const { workspace, workspaceInfo, devices, online, setPage, route } = useStudio();
   const [runs, setRuns] = useState<RunSummary[]>([]);
   const [caseIndex, setCaseIndex] = useState<Map<string, CaseSummary>>(new Map());
   const [selectedRunId, setSelectedRunId] = useState("");
@@ -766,6 +776,7 @@ export default function RunsPage() {
   const [flowsLoading, setFlowsLoading] = useState(false);
   const [flowsError, setFlowsError] = useState("");
   const [selectedFlowId, setSelectedFlowId] = useState("");
+  const appliedRouteRun = useRef("");
   const eventTimer = useRef<number | undefined>(undefined);
 
   const deviceList = devices as unknown as DeviceLike[];
@@ -815,6 +826,13 @@ export default function RunsPage() {
       active = false;
     };
   }, [workspace, online, revision]);
+
+  useEffect(() => {
+    if (!route.runId || appliedRouteRun.current === route.runId) return;
+    if (!runs.some(run => run.runId === route.runId)) return;
+    appliedRouteRun.current = route.runId;
+    setSelectedRunId(route.runId);
+  }, [route.runId, runs]);
 
   useEffect(() => {
     if (!workspace || !online) return;

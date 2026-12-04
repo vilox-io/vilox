@@ -46,7 +46,7 @@ func (s *Server) testOperation(ctx context.Context, p authz.Principal, r contrac
 		}
 		return map[string]any{}, nil
 	case "case.check":
-		return s.Orchestrator.CheckCase(ctx, ws, str(x, "path"))
+		return s.Orchestrator.CheckCase(ctx, ws, str(x, "path"), str(x, "project"))
 	case "case.qualify":
 		runID, err := s.Orchestrator.QualifyCase(ctx, ws, str(x, "path"), stringsParam(x, "deviceIds"))
 		if err != nil {
@@ -86,7 +86,7 @@ func (s *Server) testOperation(ctx context.Context, p authz.Principal, r contrac
 		}
 		runID, err := s.Orchestrator.StartFiles(ctx, ws, orchestrator.RunRequest{
 			Cases: stringsParam(x, "cases"), Devices: stringsParam(x, "deviceIds"), Kind: str(x, "kind"),
-			Repeat: repeat, App: app, Scene: sceneParam(x["scene"]),
+			Repeat: repeat, App: app, Scene: sceneParam(x["scene"]), Project: str(x, "project"),
 		})
 		if err != nil {
 			return nil, err

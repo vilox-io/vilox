@@ -15,7 +15,7 @@ func (o *Orchestrator) QualifyCase(ctx context.Context, workspace, original stri
 		return "", err
 	}
 	defer root.Close()
-	name, err := normalizeCasePath(w.Root, original)
+	name, err := NormalizeCasePath(w.Root, original)
 	if err != nil {
 		return "", err
 	}

@@ -44,27 +44,6 @@ func (p *Provider) verifiedPreparationTransportForBoot(ctx context.Context, r co
 	return p.pinTransport(ctx, selected, boot)
 }
 
-func (p *Provider) cleanupPreparationTransport(ctx context.Context, r contracts.PreparationRecord) (*lifecycleTransport, error) {
-	return p.verifiedPreparationTransport(ctx, r)
-}
-
-// Reattachment preserves the preparation's Android user as well as its hardware
-// and native session. A replacement ADB handle does not replace those owners.
-func (p *Provider) Reattach(ctx context.Context, d contracts.Device, r contracts.PreparationRecord) (contracts.Device, error) {
-	if d.DeviceID != r.DeviceID || d.PreparationID != r.PreparationID || d.Platform != r.BaseDevice.Platform || d.Kind != r.BaseDevice.Kind || d.PlatformIdentityRef != r.BaseDevice.PlatformIdentityRef || d.SessionID == "" || d.SessionID != r.CandidateDevice.SessionID {
-		return d, errors.New("ANDROID_PREPARATION_CARRIER_BINDING_REQUIRED")
-	}
-	transport, err := p.verifiedPreparationTransport(ctx, r)
-	if err != nil {
-		return d, err
-	}
-	if !bootUUID.MatchString(providers.BindingString(r, "androidNativeBootIdentity")) {
-		return d, errors.New("ANDROID_NATIVE_LAUNCH_BOOT_REQUIRED")
-	}
-	d.DebugTarget = transport.target
-	return p.nativeProviderOnTransport(transport).Reattach(ctx, d, r)
-}
-
 func transportBoot(ctx context.Context, transport *lifecycleTransport) (string, error) {
 	out, err := transport.shell(ctx, []string{"cat", "/proc/sys/kernel/random/boot_id"})
 	boot := strings.ToLower(strings.TrimSpace(string(out)))

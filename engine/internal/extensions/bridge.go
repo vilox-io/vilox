@@ -78,7 +78,7 @@ type Bridge struct {
 
 func (m Manager) OpenBridge(ctx context.Context, id, version, bridgeID string) (*Bridge, error) {
 	m.Kind = "cli"
-	plugin, release, err := m.Acquire(id, version)
+	plugin, release, err := m.Acquire(id)
 	if err != nil {
 		return nil, err
 	}

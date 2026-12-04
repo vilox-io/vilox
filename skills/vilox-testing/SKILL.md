@@ -52,8 +52,8 @@ vilox case check --path cases/pause.vilox.ts
 ```
 
 `case.read` 只对顶层线性 `await` 调用返回 `steps` 和 `editable=true`;含循环、条件或
-公共函数时走代码视图。`case.save` 可直接保存草稿;`case.qualify` 等价于两次
-`run.start`,不另存验证状态。
+公共函数时走代码视图。`case.save` 可直接保存草稿;`case.qualify` 是一次
+`kind=qualify, repeat=2` 的运行,不调用模型,不另存验证状态。
 
 ## 运行与证据
 
@@ -76,6 +76,13 @@ vilox run get --run-id RUN_ID
 - `capture.start/stop/flows/flow/ca` 管理抓包。
 - `mock.list/save/delete/select/scene/fromFlow` 管理 `mocks/` 文件规则。
 - `env.get/set/hosts` 管理环境和抓包域名白名单。
+
+抓包使用系统代理和 Vilox CA。Android 由 Engine 自动设置系统代理;HarmonyOS
+模拟器由 Engine 在抓包期间建立固定端口反向映射,结束或关闭时撤销,在 WLAN
+代理中填 `127.0.0.1:<端口>`;
+HarmonyOS 真机和 iPhone 真机在 WLAN/Wi-Fi 代理中填 Mac 局域网 IP 加端口;
+iOS 模拟器在抓包期间临时使用 Mac 系统代理,结束时恢复。`device.list` 的
+`proxy.address`、`proxy.hint` 给出应填地址和提示。
 
 当前场景只有一份;修改后立即作用于所有设备。运行中用例用
 `context.net.mock(规则名, 响应名)` 声明的规则只在本格优先,结束即撤销。

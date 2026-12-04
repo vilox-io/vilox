@@ -4,7 +4,6 @@ import util from '@ohos.util';
 import cryptoFramework from '@ohos.security.cryptoFramework';
 import deviceInfo from '@ohos.deviceInfo';
 import connection from '@ohos.net.connection';
-import { certificateManager } from '@kit.DeviceCertificateKit';
 import grpc from 'liblabgrpc.so';
 
 // Lab network client. Every request carries X-Lab-Client and X-Lab-Run.
@@ -38,13 +37,6 @@ export function labServer(): string {
   return server;
 }
 
-function labProxy(): http.HttpProxy | undefined {
-  const value = AppStorage.get<string>('labProxy') ?? '';
-  if (value.length === 0) { return undefined; }
-  const index = value.lastIndexOf(':');
-  return { host: value.substring(0, index), port: Number(value.substring(index + 1)), exclusionList: [] };
-}
-
 function headers(json: boolean): Record<string, string> {
   const h: Record<string, string> = {
     'X-Lab-Client': 'harmony',
@@ -69,8 +61,6 @@ export async function labRequest(method: http.RequestMethod, path: string, body?
       connectTimeout: 10000,
       expectDataType: http.HttpDataType.STRING,
     };
-    const proxy = labProxy();
-    if (proxy !== undefined) { options.usingProxy = proxy; }
     if (h2 === true) { options.usingProtocol = http.HttpProtocol.HTTP2; }
     const res = await client.request(labServer() + path, options);
     return { code: res.responseCode, body: typeof res.result === 'string' ? res.result : '' };
@@ -109,8 +99,6 @@ export function labWsEcho(text: string): Promise<string> {
     });
     ws.on('error', (err) => { reject(err); });
     const options: webSocket.WebSocketRequestOptions = { header: headers(false) };
-    const proxy = labProxy();
-    if (proxy !== undefined) { options.proxy = proxy; }
     ws.connect(url, options);
   });
 }
@@ -160,8 +148,6 @@ function labStream(path: string, onChunk: (chunk: Uint8Array) => void,
     client.on('dataEnd', () => { ended = true; finish(); });
     const options: http.HttpRequestOptions = { method: http.RequestMethod.GET, header: headers(false),
       readTimeout: 30000, connectTimeout: 10000 };
-    const proxy = labProxy();
-    if (proxy !== undefined) { options.usingProxy = proxy; }
     client.requestInStream(labServer() + path, options)
       .then((code: number) => {
         status = code;
@@ -246,44 +232,11 @@ export async function labBodyFixture(fixture: LabBodyFixture, cancellation: LabR
 }
 
 // Unary /vilox.lab.v1.Lab/Echo uses one native HTTP2 request. Its completion
-// includes the final trailers and complete body. Other Lab protocols continue
-// to use their system clients. Raw wire preservation belongs to capture.
+// includes the final trailers and complete body. HTTPS verification uses the
+// platform system store plus certificates installed as user certificates; the
+// Lab App has no private anchor. Other Lab protocols continue to use their
+// system clients. Raw wire preservation belongs to capture.
 interface LabGrpcError extends Error { code?: string | number; stage?: string; requestCount?: number; }
-interface LabGrpcFixtureTLS { origin: string; instance: string; caDerBase64: string; caSha256: string; }
-
-async function grpcFixtureCA(origin: string): Promise<string> {
-  if (!origin.startsWith('https://')) { return ''; }
-  const value = AppStorage.get<string>('labFixtureTLS');
-  if (!value) { throw new Error('LAB_GRPC_TLS_FIXTURE_REQUIRED'); }
-  const fixture = JSON.parse(value) as LabGrpcFixtureTLS;
-  if (fixture.origin !== origin || fixture.instance !== AppStorage.get<string>('labServerInstance') ||
-      !/^[0-9a-f]{64}$/.test(fixture.caSha256)) {
-    throw new Error('LAB_GRPC_TLS_FIXTURE_MISMATCH');
-  }
-  const base64 = new util.Base64Helper();
-  const der = base64.decodeSync(fixture.caDerBase64);
-  const md = cryptoFramework.createMd('SHA256');
-  md.updateSync({ data: der });
-  const digest = Array.from(md.digestSync().data).map((byte: number): string => byte.toString(16).padStart(2, '0')).join('');
-  if (digest !== fixture.caSha256 || base64.encodeToStringSync(der) !== fixture.caDerBase64) {
-    throw new Error('LAB_GRPC_TLS_CA_MISMATCH');
-  }
-  // This Lab-only transport uses the exact frozen root after the OS confirms
-  // it is enabled. libcurl still verifies the peer chain and host name.
-  const listing = await certificateManager.getAllUserTrustedCertificates(certificateManager.CertScope.CURRENT_USER);
-  for (const item of listing.certList ?? []) {
-    const detail = (await certificateManager.getUserTrustedCertificate(item.uri)).certInfo;
-    if (detail && detail.uri === item.uri && detail.state &&
-        detail.fingerprintSha256.toLowerCase().replace(/[:\s]/g, '') === digest) {
-      const lines: string[] = [];
-      for (let offset = 0; offset < fixture.caDerBase64.length; offset += 64) {
-        lines.push(fixture.caDerBase64.slice(offset, offset + 64));
-      }
-      return '-----BEGIN CERTIFICATE-----\n' + lines.join('\n') + '\n-----END CERTIFICATE-----\n';
-    }
-  }
-  throw new Error('LAB_GRPC_TLS_CA_NOT_TRUSTED');
-}
 
 function logGrpcFailure(stage: string, requestInvoked: boolean, error: Object): void {
   const detail = error as LabGrpcError;
@@ -311,13 +264,11 @@ export async function labGrpcEcho(message: string): Promise<LabGrpcReply> {
     h['Content-Type'] = 'application/grpc';
     h['TE'] = 'trailers';
     const origin = labServer();
-    stage = 'tls_policy';
-    const caPem = await grpcFixtureCA(origin);
     stage = 'system_proxy';
-    const proxy = labProxy() ?? await connection.getDefaultHttpProxy();
+    const proxy = await connection.getDefaultHttpProxy();
     stage = 'request'; requestInvoked = true;
     const res = await grpc.post(util.generateRandomUUID(true), origin + '/vilox.lab.v1.Lab/Echo',
-      h, frame.buffer, proxy, caPem);
+      h, frame.buffer, proxy);
     stage = 'response_status';
     if (res.responseCode !== 200) { throw new Error('HTTP ' + res.responseCode); }
     stage = 'response_trailers';

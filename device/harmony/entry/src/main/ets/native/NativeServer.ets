@@ -2,7 +2,7 @@ import socket from '@ohos.net.socket';
 import util from '@ohos.util';
 import systemDateTime from '@ohos.systemDateTime';
 import { BusinessError } from '@ohos.base';
-import { NativeCommand, NativeActRequest, NativeActQuery, NativePreparationDisposeRequest } from '../protocol/Generated';
+import { NativeCommand, NativeActRequest, NativeActQuery } from '../protocol/Generated';
 import { NativeRuntime } from './NativeRuntime';
 import { ExecutionAdmissionFailure, ExecutionStopped } from './ExecutionSession';
 import { LocalRuntime } from './LocalRuntime';
@@ -14,14 +14,14 @@ import { NativeReadAbandoned } from './NativeUiTest';
 import { MjpegStream } from './MjpegStream';
 interface ResponseError { code: string; method: string; }
 interface RequestFields { deviceId: string; sessionId: string; projection: string; fields: Array<string>; verifySDK?: boolean; }
-enum RequestStage { Handle = 'HANDLE', Send = 'RESPONSE_SEND', Dispose = 'PREPARATION_DISPOSE' }
+interface MjpegParameters { fps: number; maxSide: number; }
+enum RequestStage { Handle = 'HANDLE', Send = 'RESPONSE_SEND' }
 function requestMethod(path: string): string {
   switch (path) {
     case '/v2/hello': return 'hello';
     case '/v2/session/open': return 'session/open';
     case '/v2/session/status': return 'session_status';
     case '/v2/session/stop': return 'session_stop';
-    case '/v2/preparation/dispose': return 'preparation/dispose';
     case '/v2/observe': return 'observe';
     case '/v2/candidate': return 'candidate';
     case '/v2/app-context': return 'app-context';
@@ -33,11 +33,10 @@ function requestMethod(path: string): string {
   }
 }
 export class NativeServer {
-  private stopped?: () => void;
-  private stopFailed?: (error: Error) => void;
-  private closed: Promise<void>;
   private connectionSequence: number = 0;
-  async waitUntilClosed(): Promise<void> { await this.closed; }
+  // The executor serves until the platform terminates its process; there is no
+  // RPC shutdown path. Awaiting this promise is awaiting process exit.
+  async waitUntilClosed(): Promise<void> { await new Promise<void>((resolve: () => void): void => {}); }
   private server: socket.TCPSocketServer = socket.constructTCPSocketServerInstance();
   private runtime: NativeRuntime;
   private config: Bootstrap;
@@ -48,9 +47,6 @@ export class NativeServer {
   constructor(config: Bootstrap, files: string, schema: string, driver: UiTestBackend,
     output: (message: string) => void) {
     this.config = config;
-    this.closed = new Promise<void>((resolve: () => void, reject: (error: Error) => void) => {
-      this.stopped = resolve; this.stopFailed = reject;
-    });
     this.files = files;
     this.output = output;
     this.mjpeg = new MjpegStream(driver);
@@ -181,7 +177,7 @@ export class NativeServer {
         method = requestMethod(first[1]); requestSequence++;
         sendStarted = false; sendCompleted = false; diagnostic('request_received');
         if (first[1] === '/v2/mjpeg') {
-          const request = JSON.parse(body) as { fps: number; maxSide: number };
+          const request = JSON.parse(body) as MjpegParameters;
           if (!Number.isInteger(request.fps) || request.fps < 1 || request.fps > 30 ||
             !Number.isInteger(request.maxSide) || request.maxSide < 64 || request.maxSide > 8192) {
             throw new Error('mjpeg parameters');
@@ -190,8 +186,7 @@ export class NativeServer {
           return;
         }
         const pureRead = method === 'observe' || method === 'candidate' || method === 'app-context';
-        const dispose = method === 'preparation/dispose';
-        const keep = !connectionClose && !pureRead && !dispose;
+        const keep = !connectionClose && !pureRead;
         const current = pureRead && readLifetime === 'connection' ? (): void => {
           if (unavailable) { throw new NativeReadAbandoned(); }
         } : undefined;
@@ -201,13 +196,6 @@ export class NativeServer {
           stage = RequestStage.Send;
           await respond('200 OK', result, keep);
           if (!keep || unavailable) { await close(); }
-          // SDK send completion is not proof that the client received the reply.
-          // A failed write cannot enter final disposal or be replaced by EOF.
-          if (dispose) {
-            stage = RequestStage.Dispose;
-            this.output('VILOX_PREPARATION_DISPOSE ' + this.config.preparationId + ' response_sent');
-            await this.close();
-          }
         }).catch(async (error: Error) => {
           if (error instanceof NativeReadAbandoned) { await close(); return; }
           const failedStage = stage;
@@ -251,11 +239,6 @@ export class NativeServer {
     });
   }
   private async handle(path: string, body: string, current?: () => void): Promise<Object> {
-    if (path === '/v2/preparation/dispose') {
-      const dispose = JSON.parse(body) as NativePreparationDisposeRequest;
-      this.validator.validate('NativePreparationDisposeRequest', dispose);
-      return this.runtime.prepareDispose(dispose);
-    }
     const readSchema: string | undefined = path === '/v2/observe' ? 'NativeObservationRequest' :
       path === '/v2/candidate' ? 'NativeCandidateRequest' : path === '/v2/app-context' ? 'NativeSessionRequest' : undefined;
     let request: RequestFields;
@@ -296,19 +279,4 @@ export class NativeServer {
     if (path === '/v2/candidate') { return this.runtime.candidate(request.sessionId, request.fields, current); }
     throw new ExecutionAdmissionFailure('NATIVE_METHOD_UNSUPPORTED');
   }
-  async close(): Promise<void> {
-    try {
-      await this.mjpeg.close();
-      await this.server.close();
-      this.output('VILOX_PREPARATION_DISPOSE ' + this.config.preparationId + ' listener_closed');
-      await this.runtime.dispose();
-      this.output('VILOX_PREPARATION_DISPOSE ' + this.config.preparationId + ' runtime_disposed');
-      LocalRuntime.record(this.files, 'closed');
-      if (this.stopped) { this.stopped(); }
-    } catch (error) {
-      if (this.stopFailed) { this.stopFailed(error as Error); }
-      throw error as Error;
-    }
-  }
-
 }

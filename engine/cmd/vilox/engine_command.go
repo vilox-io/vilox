@@ -48,11 +48,16 @@ func engineCommand(root, socket string, args []string) int {
 	switch args[0] {
 	case "install":
 		flags := flag.NewFlagSet("engine install", flag.ContinueOnError)
-		runtime := flags.String("runtime", "", "verified payload directory to install without starting")
+		runtime := flags.String("runtime", "", "verified payload directory to install: stop, replace and start")
 		if flags.Parse(args[1:]) != nil || flags.NArg() != 0 || *runtime == "" {
 			return 64
 		}
-		result, err = paths.Install(operation, *runtime)
+		// One bounded budget covers the copy, the drain of the running Engine
+		// and the new process's readiness; install never returns before the
+		// replacement owns the state directory.
+		budget, cancelInstall := context.WithTimeout(operation, 5*time.Minute)
+		defer cancelInstall()
+		result, err = paths.Install(budget, *runtime)
 	case "start":
 		flags := flag.NewFlagSet("engine start", flag.ContinueOnError)
 		runtime := flags.String("runtime", "", "verified payload directory to install/reuse")
@@ -125,7 +130,7 @@ func engineCommand(root, socket string, args []string) int {
 			timer.Stop()
 		}
 		if waitCtx.Err() != nil {
-			err = errors.New("RUNTIME_EXIT_UNCONFIRMED")
+			err = waitCtx.Err()
 		}
 	default:
 		return 64

@@ -19,6 +19,7 @@ import (
 
 func mcpCommand(input io.Reader, output io.Writer, root, socket, workspace string, args []string) int {
 	if len(args) != 0 {
+		fmt.Fprintln(os.Stderr, "vilox mcp  (stdio MCP server, no arguments)")
 		return 64
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

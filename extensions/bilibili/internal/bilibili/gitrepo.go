@@ -180,28 +180,39 @@ func (r *gitRepo) files(ctx context.Context, commit, directory string) ([]string
 	return strings.Fields(string(output)), nil
 }
 
-func (r *gitRepo) grep(ctx context.Context, commit, query, pathspec string, limit int) ([]string, error) {
+func (r *gitRepo) grep(ctx context.Context, commit, query string, pathspec []string, limit int) ([]string, []string, error) {
 	args := []string{"grep", "-n", "-I", "-F", "--no-color", "-e", query, commit}
-	if pathspec != "" {
-		args = append(args, "--", pathspec)
+	if len(pathspec) != 0 {
+		args = append(args, "--")
+		args = append(args, pathspec...)
 	}
-	output, err := r.output(ctx, 8<<20, args...)
+	command := exec.CommandContext(ctx, "git", append([]string{"-C", r.dir, "--no-pager"}, args...)...)
+	command.Env = gitEnv()
+	var stdout, stderr bytes.Buffer
+	command.Stdout = &limitedBuffer{buffer: &stdout, limit: 8 << 20}
+	command.Stderr = &limitedBuffer{buffer: &stderr, limit: 8 << 20}
+	err := command.Run()
+	missing := missingObjects(stderr.String())
 	if err != nil {
 		var exit *exec.ExitError
 		if errors.As(err, &exit) && exit.ExitCode() == 1 {
-			return nil, nil
+			return nil, missing, nil
 		}
-		return nil, err
+		return nil, missing, err
 	}
-	lines := strings.Split(strings.TrimSuffix(string(output), "\n"), "\n")
+	if stdout.Len() == 0 {
+		return nil, missing, nil
+	}
+	lines := strings.Split(strings.TrimSuffix(stdout.String(), "\n"), "\n")
 	if len(lines) > limit {
 		lines = lines[:limit]
 	}
-	return lines, nil
+	return lines, missing, nil
 }
 
 func (r *gitRepo) output(ctx context.Context, limit int, args ...string) ([]byte, error) {
 	command := exec.CommandContext(ctx, "git", append([]string{"-C", r.dir, "--no-pager"}, args...)...)
+	command.Env = gitEnv()
 	var stdout, stderr bytes.Buffer
 	command.Stdout = &limitedBuffer{buffer: &stdout, limit: limit}
 	command.Stderr = &limitedBuffer{buffer: &stderr, limit: 64 << 10}
@@ -221,6 +232,7 @@ func runGit(ctx context.Context, dir string, args ...string) ([]byte, error) {
 		args = append([]string{"-C", dir}, args...)
 	}
 	command := exec.CommandContext(ctx, "git", args...)
+	command.Env = gitEnv()
 	var stdout, stderr bytes.Buffer
 	command.Stdout, command.Stderr = &stdout, &stderr
 	if err := command.Run(); err != nil {
@@ -231,6 +243,32 @@ func runGit(ctx context.Context, dir string, args ...string) ([]byte, error) {
 		return nil, fmt.Errorf("%w: %s", err, message)
 	}
 	return stdout.Bytes(), nil
+}
+
+var missingObject = regexp.MustCompile(`'([^']+)': unable to read`)
+
+func gitEnv() []string {
+	environment := []string{}
+	for _, value := range os.Environ() {
+		if !strings.HasPrefix(value, "GIT_NO_LAZY_FETCH=") {
+			environment = append(environment, value)
+		}
+	}
+	return append(environment, "GIT_NO_LAZY_FETCH=1")
+}
+
+func missingObjects(stderr string) []string {
+	names := []string{}
+	seen := map[string]bool{}
+	for _, match := range missingObject.FindAllStringSubmatch(stderr, -1) {
+		_, name, ok := strings.Cut(match[1], ":")
+		if !ok || seen[name] {
+			continue
+		}
+		seen[name] = true
+		names = append(names, name)
+	}
+	return names
 }
 
 type limitedBuffer struct {

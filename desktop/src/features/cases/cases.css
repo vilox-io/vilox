@@ -662,6 +662,21 @@
   gap: 16px;
 }
 
+.case-import-file {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.case-import-file span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .case-drawer-copy {
   margin: 0;
   color: var(--text-muted);

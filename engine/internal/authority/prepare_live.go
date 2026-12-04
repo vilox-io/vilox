@@ -7,6 +7,7 @@ import (
 
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/providers"
+	"dev.vilox/engine/internal/store"
 )
 
 var errPreparationUnsupported = errors.New("DEVICE_PREPARATION_UNSUPPORTED")
@@ -32,7 +33,7 @@ func (a *Authority) PrepareDevice(ctx context.Context, id string, preparation pr
 		host = provider.StudioInstance()
 	}
 	record := contracts.PreparationRecord{
-		PreparationID:   id,
+		PreparationID:   store.ID("prepare"),
 		WorkspaceID:     preparation.WorkspaceID,
 		DeviceID:        id,
 		Kind:            "native",

@@ -1,8 +1,7 @@
 import util from '@ohos.util';
 import { abilityDelegatorRegistry } from '@kit.TestKit';
 import { NativeCommand, NativeExecutionReply, NativeExecutionStatus, NativeSessionStopResult, NativeHello, NativeCandidate, NativeAppContext,
-  NativeActRequest, NativeActResult, NativeActQuery, NativeActQueryResult,
-  NativePreparationDisposeRequest, NativePreparationDisposeResult } from '../protocol/Generated';
+  NativeActRequest, NativeActResult, NativeActQuery, NativeActQueryResult } from '../protocol/Generated';
 import { ExecutionSession, ExecutionTask, ExecutionAdmissionFailure } from './ExecutionSession';
 import { Bootstrap } from './Connection';
 import { NativeExecutor, Capture } from './NativeExecutor';
@@ -27,7 +26,6 @@ export class NativeRuntime {
   private config: Bootstrap;
   private driver: UiTestBackend;
   private opening: boolean = false;
-  private disposing: boolean = false;
   private output: (message: string) => void;
   // Receipts live for this entire session. Opening a new session discards the
   // ledger atomically with replacing the executor; no count-based eviction can
@@ -53,7 +51,6 @@ export class NativeRuntime {
     this.output('VILOX_SDK_QUALIFICATION ' + JSON.stringify({ preparationId: this.config.preparationId,
       sessionId: this.session.id, confirmed: confirmed, exitCode: result?.exitCode, sdkCode: sdkCode }));
     if (!confirmed) {
-      this.session.requireRestart();
       throw new ExecutionAdmissionFailure('HARMONY_TEST_OBSERVER_UNAVAILABLE');
     }
   }
@@ -72,26 +69,9 @@ export class NativeRuntime {
   }
   status(id: string): NativeExecutionStatus { this.session.requireSession(id); return this.session.status(); }
   stop(id: string): NativeSessionStopResult { return this.session.stop(id); }
-  prepareDispose(request: NativePreparationDisposeRequest): NativePreparationDisposeResult {
-    this.session.requireSession(request.sessionId);
-    if (this.disposing || this.opening) { throw new ExecutionAdmissionFailure('NATIVE_PREPARATION_DISPOSING'); }
-    const status = this.session.status();
-    if (status.state !== 'idle' && status.state !== 'stopped') {
-      throw new ExecutionAdmissionFailure('NATIVE_PREPARATION_NOT_SETTLED');
-    }
-    this.disposing = true;
-    this.session.stop(request.sessionId);
-    return { deviceId: request.deviceId, preparationId: request.preparationId, sessionId: request.sessionId, state: 'accepted' };
-  }
-  async dispose(): Promise<void> {
-    if (!this.disposing || this.session.status().state !== 'stopped') {
-      throw new ExecutionAdmissionFailure('NATIVE_PREPARATION_NOT_SETTLED');
-    }
-    await this.executor.close();
-  }
   async open(id: string): Promise<NativeHello> {
     this.session.requireSession(id);
-    if (this.disposing || this.opening || this.session.status().state !== 'stopped') {
+    if (this.opening || this.session.status().state !== 'stopped') {
       throw new ExecutionAdmissionFailure('NATIVE_SESSION_NOT_STOPPED');
     }
     this.opening = true;
@@ -104,11 +84,6 @@ export class NativeRuntime {
       this.executor = new NativeExecutor(this.session, this.config.allowedApps, this.driver, this.output);
       this.actions.clear();
       return await this.hello(this.config.deviceId);
-    } catch (error) {
-      // Failed cleanup cannot open admission to resources whose lifetime is
-      // uncertain. Only an owned platform executor restart can replace them.
-      this.session.requireRestart();
-      throw error as Error;
     } finally { this.opening = false; }
   }
   private actResult(request: NativeActRequest, failure: string): NativeActResult {
@@ -139,12 +114,9 @@ export class NativeRuntime {
     } catch (error) {
       const code = error instanceof ExecutionAdmissionFailure ? error.code : '';
       return this.actResult(request, code === 'NATIVE_SESSION_CHANGED' ? 'SESSION_CHANGED' : code === 'NATIVE_SESSION_BUSY' ?
-        'SESSION_BUSY' : code === 'NATIVE_SEQUENCE_REJECTED' ? 'SEQUENCE_CONSUMED' : 'SESSION_STOPPING');
+        'SESSION_BUSY' : 'SESSION_STOPPING');
     }
-    // Admission settles in this finally whatever the executor or cleanup does:
-    // a hung SDK promise loses its task lane at the deadline instead of holding
-    // the session forever.
-    let uncertain = false;
+    // Admission settles in this finally whatever the executor or cleanup does.
     try {
       let result: NativeActResult;
       try { result = await this.executor.act(request, task); }
@@ -152,20 +124,18 @@ export class NativeRuntime {
         result = this.actResult(request, task.inFlight ? 'INJECTION_UNCONFIRMED' : 'INJECTION_FAILED');
         result.effect = task.inFlight ? 'unknown' : task.completedEffects > 0 ? 'applied' : 'not_applied';
       }
-      uncertain = task.inFlight || task.resourceUncertain;
-      if (!uncertain) {
+      if (!task.inFlight) {
         try { await this.driver.cleanup(true); }
         catch (error) {
-          uncertain = true;
-          // Resource closure uncertainty closes admission, but cannot erase a
-          // settled SDK input completion from the receipt.
+          // Cleanup uncertainty cannot erase a settled SDK input completion
+          // from the receipt.
           if (result.failure === undefined) { result.failure = 'CAPTURE_FAILED'; }
         }
       }
       if (result.failure === undefined && this.session.status().state === 'stopping') { result.failure = 'CANCELLED'; }
       if (result.failure === undefined && task.deadline !== undefined && actNow() >= task.deadline) { result.failure = 'TIMEOUT'; }
       return result;
-    } finally { this.session.finish(task, uncertain || task.inFlight || task.resourceUncertain); }
+    } finally { this.session.finish(task); }
   }
   async queryAct(request: NativeActQuery): Promise<NativeActQueryResult> {
     this.session.requireSession(request.sessionId);
@@ -190,34 +160,32 @@ export class NativeRuntime {
       const code = error instanceof ExecutionAdmissionFailure ? error.code : 'NATIVE_REQUEST_INVALID';
       return this.session.reply(command, 'rejected', code);
     }
-    let uncertain = false;
     // Admission settles in this finally whatever the executor or cleanup does.
     try {
       let result: NativeExecutionReply;
       try { this.session.check(task); result = await this.executor.execute(command, task); }
       catch (error) {
-        uncertain = task.inFlight || task.resourceUncertain;
+        const uncertain = task.inFlight;
         const timedOut = error instanceof ExecutionAdmissionFailure && error.code === 'TIMEOUT';
         const stopped = this.session.status().state === 'stopping';
         result = this.session.reply(command, uncertain || stopped ? 'interrupted' : task.completedEffects > 0 ? 'failed' : 'rejected',
           uncertain ? 'NATIVE_SDK_COMPLETION_UNCONFIRMED' : stopped ? 'NATIVE_SESSION_STOPPING' : timedOut ? 'TIMEOUT' : 'NATIVE_OPERATION_FAILED', task.completedEffects > 0);
       }
-      uncertain = uncertain || task.resourceUncertain;
-      if (!uncertain) {
+      if (!task.inFlight) {
         try { await this.driver.cleanup(true); }
         catch (error) {
-          uncertain = true;
-          result = this.session.reply(command, 'interrupted', 'NATIVE_CLEANUP_UNCONFIRMED', task.completedEffects > 0);
+          result = this.session.reply(command, task.completedEffects > 0 ? 'failed' : 'interrupted',
+            'NATIVE_CLEANUP_UNCONFIRMED', task.completedEffects > 0);
         }
       }
       if (this.session.status().state === 'stopping' && result.status !== 'interrupted') {
         result = this.session.reply(command, 'interrupted', 'NATIVE_SESSION_STOPPING', task.completedEffects > 0);
       }
-      if (!uncertain && result.status === 'completed' && actNow() >= task.deadline!) {
+      if (result.status === 'completed' && actNow() >= task.deadline!) {
         result = this.session.reply(command, task.completedEffects > 0 ? 'failed' : 'rejected', 'TIMEOUT', task.completedEffects > 0);
       }
       return result;
-    } finally { this.session.finish(task, uncertain || task.inFlight || task.resourceUncertain); }
+    } finally { this.session.finish(task); }
   }
   private async read<T>(id: string, action: (current: () => void) => Promise<T>, current?: () => void): Promise<T> {
     let task: ExecutionTask;
@@ -229,9 +197,7 @@ export class NativeRuntime {
       throw new NativeObservationFailure(code);
     }
     const check = (): void => { this.session.check(task); if (current) { current(); } };
-    let uncertain = false;
-    // Admission settles in this finally whatever the read or cleanup does. A
-    // cleanup rejection makes resource closure unconfirmed.
+    // Admission settles in this finally whatever the read or cleanup does.
     try {
       let result: T | undefined;
       let failure: Object | undefined;
@@ -241,7 +207,6 @@ export class NativeRuntime {
       }
       try { await this.driver.cleanup(true); }
       catch (error) {
-        uncertain = true;
         if (failure instanceof NativeObservationFailure) { failure.recordStage(CaptureStage.Cleanup, error); }
         else { failure = new NativeObservationFailure(ObservationFailureCode.CaptureFailed, CaptureStage.Cleanup, error); }
       }
@@ -249,7 +214,7 @@ export class NativeRuntime {
         if (failure !== undefined) { throw failure as Error; }
         check(); this.executor.commitRead(); return result as T;
       } finally { this.executor.discardRead(); }
-    } finally { this.session.finish(task, uncertain || task.inFlight || task.resourceUncertain); }
+    } finally { this.session.finish(task); }
   }
   async observe(id: string, projection: string, current?: () => void): Promise<Capture> {
     return this.read(id, (check: () => void) => this.executor.observe(projection, check), current);

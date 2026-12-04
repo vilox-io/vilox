@@ -24,7 +24,6 @@ const steps: Record<string, string> = {
   forward: "建立调试连接",
   launch: "启动设备程序",
   native_connect: "核对原生通道",
-  native_fence: "确认设备已停止旧操作",
   wireless_pair: "配对无线调试",
   wireless_port: "分配连接",
   wireless_connect: "连接无线调试",
