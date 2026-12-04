@@ -34,16 +34,12 @@ export default class EntryAbility extends UIAbility {
     const server = want.parameters?.['labServer'];
     const delay = want.parameters?.['labRenderDelay'];
     const instance = want.parameters?.['labServerInstance'];
-    const proxy = want.parameters?.['labProxy'];
     const run = want.parameters?.['labRun'];
     const startup = want.parameters?.['labStartup'];
     // This launch owns the setting; an absent/off argument clears an earlier on.
     AppStorage.setOrCreate<boolean>('labStartup', startup === 'on');
-    const tls = want.parameters?.['labFixtureTLS'];
-    AppStorage.setOrCreate<string>('labFixtureTLS', typeof tls === 'string' ? tls : '');
     if (typeof server === 'string') { AppStorage.setOrCreate<string>('labServer', server.replace(/\/+$/, '')); }
     if (typeof instance === 'string') { AppStorage.setOrCreate<string>('labServerInstance', instance); }
-    if (typeof proxy === 'string') { AppStorage.setOrCreate<string>('labProxy', proxy); }
     if (typeof delay === 'string') { AppStorage.setOrCreate<string>('labRenderDelay', delay); }
     if (typeof run === 'string') { AppStorage.setOrCreate<string>('labRun', run); }
     // Record launch delivery and synchronous storage facts, never parameter contents.
@@ -52,7 +48,6 @@ export default class EntryAbility extends UIAbility {
       coldStarts: AppStorage.get<number>('labColdStarts'),
       server: launchParameterFact(want, 'labServer', typeof server === 'string' ? server.replace(/\/+$/, '') : undefined),
       serverInstance: launchParameterFact(want, 'labServerInstance', typeof instance === 'string' ? instance : undefined),
-      proxy: launchParameterFact(want, 'labProxy', typeof proxy === 'string' ? proxy : undefined),
       run: launchParameterFact(want, 'labRun', typeof run === 'string' ? run : undefined),
       startup: launchParameterFact(want, 'labStartup', startup === 'on'),
       renderDelay: launchParameterFact(want, 'labRenderDelay', typeof delay === 'string' ? delay : undefined)

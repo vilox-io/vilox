@@ -85,7 +85,6 @@ type Action = contracts.WebAction
 type Page interface {
 	Call(context.Context, string, map[string]any, bool) (json.RawMessage, error)
 	FrameDocument(context.Context, string) (FrameDocument, error)
-	ValidateFrame(context.Context, string, FrameDocument) error
 	Close() error
 }
 
@@ -93,8 +92,8 @@ type Page interface {
 // page. Protocol frame/context identity selects its document, never its URL or
 // a new debugger inventory entry. Page may route to an attached iframe session.
 type FrameDocument struct {
-	Page                                    Page
-	ObjectID, FrameID, ContextID, SessionID string
+	Page     Page
+	ObjectID string
 }
 
 type Browser interface {

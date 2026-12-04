@@ -1,7 +1,6 @@
 import SwiftUI
 import WebKit
 import UIKit
-import Network
 
 // ---- animations ----------------------------------------------------------
 
@@ -263,14 +262,6 @@ struct LabWebView: UIViewRepresentable {
 
     func makeUIView(context: Context) -> WKWebView {
         let configuration = WKWebViewConfiguration()
-        if !LabConfig.proxy.isEmpty, #available(iOS 17.0, *) {
-            let parts = LabConfig.proxy.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false)
-            guard parts.count == 2, !parts[0].isEmpty, let port = Int(parts[1]), (1...65535).contains(port) else {
-                preconditionFailure("LAB_PROXY_INVALID")
-            }
-            let endpoint = NWEndpoint.hostPort(host: NWEndpoint.Host(String(parts[0])), port: NWEndpoint.Port(rawValue: UInt16(port))!)
-            configuration.websiteDataStore.proxyConfigurations = [ProxyConfiguration(httpCONNECTProxy: endpoint)]
-        }
         let web = WKWebView(frame: .zero, configuration: configuration)
         if #available(iOS 16.4, *) { web.isInspectable = true }
         web.navigationDelegate = context.coordinator

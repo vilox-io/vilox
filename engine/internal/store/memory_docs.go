@@ -126,28 +126,6 @@ func (t *memoryTxn) write(d Doc) error {
 }
 
 // all overlays pending changes on the committed map. memoryMu is held.
-func (t *memoryTxn) all() []memoryRecord {
-	rows := make([]memoryRecord, 0, len(t.s.memory)+len(t.changes))
-	for key, row := range t.s.memory {
-		if pending, ok := t.changes[key]; ok {
-			if pending == nil {
-				continue
-			}
-			row = *pending
-		}
-		rows = append(rows, memoryRecord{ID: row.id, memoryRow: row})
-	}
-	for key, row := range t.changes {
-		if row == nil {
-			continue
-		}
-		if _, ok := t.s.memory[key]; ok {
-			continue
-		}
-		rows = append(rows, memoryRecord{ID: row.id, memoryRow: *row})
-	}
-	return rows
-}
 
 func (s *Store) getMemory(kind, id, workspace string, checkWorkspace bool, out any) (int64, error) {
 	s.memoryMu.RLock()

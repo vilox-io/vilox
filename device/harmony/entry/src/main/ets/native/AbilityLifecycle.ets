@@ -141,12 +141,11 @@ function selectAbility(records: Array<AbilityRecord>, query: AbilityLifecycleQue
 export class AbilityLifecycle {
   private deadline: number;
   private current: () => void;
-  private unsettled: () => void;
   private diagnostic: (sample: AbilityLifecycleDiagnostic) => void;
   private time: LifecycleTime;
-  constructor(deadline: number, current: () => void, unsettled: () => void, diagnostic: (sample: AbilityLifecycleDiagnostic) => void,
+  constructor(deadline: number, current: () => void, diagnostic: (sample: AbilityLifecycleDiagnostic) => void,
     time: LifecycleTime = new SystemLifecycleTime()) {
-    this.deadline = deadline; this.current = current; this.unsettled = unsettled; this.diagnostic = diagnostic; this.time = time;
+    this.deadline = deadline; this.current = current; this.diagnostic = diagnostic; this.time = time;
   }
   async read(query: AbilityLifecycleQuery): Promise<AbilityLifecycleResult> {
     return this.observe(query, false);
@@ -203,11 +202,10 @@ export class AbilityLifecycle {
         try {
           shell = await delegator.executeShellCommand('aa dump -l', 0);
         } catch (error) {
-          this.unsettled(); drained = false; throw error as Error;
+          drained = false; throw error as Error;
         }
         exitCode = shell?.exitCode;
         drained = shell !== undefined && Number.isInteger(exitCode) && exitCode! >= 0 && exitCode! <= 65535 && (exitCode! & 127) !== 127;
-        if (!drained) { this.unsettled(); }
         remaining();
         this.current();
         if (!drained) { result = { status: 'read_failed', reason: 'shell_completion_unconfirmed' }; return finish(); }

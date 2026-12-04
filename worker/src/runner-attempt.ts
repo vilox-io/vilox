@@ -1,6 +1,5 @@
 import {AuthorRuntimeError,DefinitionMismatchError} from "./author-error.js";
 import { readFile, writeFile } from "node:fs/promises";
-import { dirname } from "node:path";
 import { pathToFileURL } from "node:url";
 import { finalizeRegistrations, installRuntime, hash, executeRegistration, type Runtime } from "./index.js";
 import {applyProjectDefaults} from "./project.js";
@@ -11,7 +10,7 @@ import type { Snapshot } from "./runner-types.js";
 import {isDevicePlatform,isDeviceRuntimeKind} from "./runtime.js";
 import "./author-loader.js";
 async function readJSON(path: string) { return parseJSON(await readFile(path, "utf8")); }
-export async function attempt(snapshotPath: string, testId: string, signal: AbortSignal) {
+export async function attempt(snapshotPath: string, workspaceRoot: string, testId: string, signal: AbortSignal) {
   const deviceId = process.env.VILOX_DEVICE_ID;
   if (!deviceId?.trim()) throw new Error("ATTEMPT_DEVICE_ID_REQUIRED");
   const platform = process.env.VILOX_DEVICE_PLATFORM;
@@ -35,7 +34,7 @@ export async function attempt(snapshotPath: string, testId: string, signal: Abor
     throw new DefinitionMismatchError("DEFINITION_MISMATCH: author source bytes");
   const r: Runtime = {
     mode: "attempt",
-    root: dirname(snapshotPath),
+    root: workspaceRoot,
     tests: [],
     assets: s.assets,
     currentFile: "",

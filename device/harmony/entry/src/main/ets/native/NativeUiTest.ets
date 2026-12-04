@@ -253,6 +253,11 @@ export class NativeComponent implements NativeComponentHandle {
   async getText(): Promise<string> { return this.bridge.call<string>('Component.getText', this.ref, []); }
   async isFocused(): Promise<boolean> { return this.bridge.call<boolean>('Component.isFocused', this.ref, []); }
   async click(): Promise<void> { await this.bridge.call<Object>('Component.click', this.ref, []); }
+  async inputText(text: string, mode?: NativeInputMode): Promise<void> {
+    if (mode === undefined) { await this.bridge.call<Object>('Component.inputText', this.ref, [text]); return; }
+    const typed: NativeInputMode = { addition: mode.addition, paste: mode.paste };
+    await this.bridge.call<Object>('Component.inputText', this.ref, [text, typed]);
+  }
 }
 
 class BridgePointers implements NativePointers {

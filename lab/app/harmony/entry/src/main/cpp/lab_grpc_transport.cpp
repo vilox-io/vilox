@@ -10,6 +10,8 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <sys/stat.h>
+#include <unistd.h>
 #include <vector>
 #include "ThirdPartyNotices.h"
 
@@ -18,6 +20,14 @@ constexpr size_t MAX_REQUEST_FRAME = (1U << 20) + 5; // Server request payload l
 // EchoReply preserves the string field and adds count: a one-byte field tag
 // followed by a uint64 varint of at most ten bytes (server/grpc.go).
 constexpr size_t MAX_RESPONSE_FRAME = MAX_REQUEST_FRAME + 1 + 10;
+// OpenHarmony netstack loads preset CA files from this system directory and
+// user-installed CA files from per-user directories. The path and uid mapping
+// match http_client_constant.cpp and http_exec.h in communication_netstack:
+// USER_CERT_ROOT_PATH is the "0" user, and other users use getuid()/200000.
+constexpr const char *SYSTEM_CA_PATH = "/etc/security/certificates";
+constexpr const char *USER_CA_BASE_PATH = "/data/certificates/user_cacerts/";
+constexpr const char *USER_CA_ROOT_PATH = "/data/certificates/user_cacerts/0/";
+constexpr uid_t UID_TRANSFORM_DIVISOR = 200000;
 struct Request;
 struct Environment {
     std::map<std::string, Request *> pending; // Accessed only on the ArkTS thread.
@@ -28,7 +38,7 @@ struct Request {
     Environment *owner;
     napi_deferred deferred = nullptr;
     napi_async_work work = nullptr;
-    std::string token, url, proxyHost, proxyUser, proxyPassword, caPem;
+    std::string token, url, proxyHost, proxyUser, proxyPassword;
     CURL *client = nullptr;
     int32_t proxyPort = 0;
     std::vector<std::string> exclusions;
@@ -36,6 +46,7 @@ struct Request {
     std::vector<uint8_t> input, body;
     std::map<std::string, std::string> headers, trailers;
     std::atomic<bool> cancelled {false};
+    bool tls = false;
     bool headersComplete = false;
     bool dispatched = false;
     long status = 0;
@@ -159,7 +170,7 @@ int BeforeRequest(void *user, char *, char *, int, int)
         request.Fail("request", "LAB_GRPC_REPLAY_REFUSED", "Automatic gRPC request replay is disabled");
         return CURL_PREREQFUNC_ABORT;
     }
-    if (!request.caPem.empty()) {
+    if (request.tls) {
         curl_tlssessioninfo *tls = nullptr;
         const unsigned char *alpn = nullptr;
         unsigned int length = 0;
@@ -174,6 +185,41 @@ int BeforeRequest(void *user, char *, char *, int, int)
     }
     request.dispatched = true;
     return CURL_PREREQFUNC_OK;
+}
+
+bool IsDirectory(const char *path)
+{
+    struct stat info {};
+    return path != nullptr && stat(path, &info) == 0 && S_ISDIR(info.st_mode);
+}
+
+std::string UserCaDirectory()
+{
+    return USER_CA_BASE_PATH + std::to_string(getuid() / UID_TRANSFORM_DIVISOR);
+}
+
+void AppendCaPath(std::vector<std::string> &paths, const std::string &path)
+{
+    if (path.empty() || !IsDirectory(path.c_str())) return;
+    if (std::find(paths.begin(), paths.end(), path) == paths.end()) paths.push_back(path);
+}
+
+std::string CaPath()
+{
+    // OpenSSL loads hash-named files from each directory, like netstack's
+    // SSL_CTX_load_verify_locations calls. The "0" root is also a valid user
+    // scope; the current user directory is derived from the process uid.
+    std::vector<std::string> paths;
+    AppendCaPath(paths, SYSTEM_CA_PATH);
+    AppendCaPath(paths, USER_CA_ROOT_PATH);
+    AppendCaPath(paths, UserCaDirectory());
+    AppendCaPath(paths, USER_CA_BASE_PATH);
+    std::string joined;
+    for (const auto &path : paths) {
+        if (!joined.empty()) joined += ':';
+        joined += path;
+    }
+    return joined;
 }
 
 void Execute(napi_env, void *data)
@@ -198,11 +244,9 @@ void Execute(napi_env, void *data)
     const std::string scheme(schemeValue), host(hostValue);
     curl_free(schemeValue); curl_free(hostValue);
     const bool tls = scheme == "https";
+    request.tls = tls;
     if (!tls && scheme != "http") {
         request.Fail("request_prepare", "LAB_GRPC_INVALID_URL", "gRPC URL must use HTTP or HTTPS"); return;
-    }
-    if (tls != !request.caPem.empty()) {
-        request.Fail("tls_policy", "LAB_GRPC_TLS_SCOPE_MISMATCH", "HTTPS gRPC requires the trusted Lab fixture CA"); return;
     }
     if (!tls) {
         bool permitted = false;
@@ -228,13 +272,13 @@ void Execute(napi_env, void *data)
     char error[CURL_ERROR_SIZE] {};
     const bool useProxy = !request.proxyHost.empty() && !Excluded(host, request.exclusions);
     request.client = client.get();
-    curl_blob ca{request.caPem.data(), request.caPem.size(), CURL_BLOB_NOCOPY};
+    const std::string caPath = CaPath();
     const CURLcode options[] = {
         curl_easy_setopt(client.get(), CURLOPT_URL, request.url.c_str()),
         curl_easy_setopt(client.get(), CURLOPT_PROTOCOLS_STR, tls ? "https" : "http"),
         curl_easy_setopt(client.get(), CURLOPT_SSL_VERIFYPEER, 1L),
         curl_easy_setopt(client.get(), CURLOPT_SSL_VERIFYHOST, 2L),
-        curl_easy_setopt(client.get(), CURLOPT_CAINFO_BLOB, tls ? &ca : nullptr),
+        curl_easy_setopt(client.get(), CURLOPT_CAPATH, tls && !caPath.empty() ? caPath.c_str() : nullptr),
         curl_easy_setopt(client.get(), CURLOPT_POST, 1L),
         curl_easy_setopt(client.get(), CURLOPT_POSTFIELDS, request.input.data()),
         curl_easy_setopt(client.get(), CURLOPT_POSTFIELDSIZE_LARGE, static_cast<curl_off_t>(request.input.size())),
@@ -332,8 +376,7 @@ void Complete(napi_env env, napi_status status, void *data)
 }
 bool ReadArguments(napi_env env, napi_value *args, Request &request)
 {
-    if (!String(env, args[0], request.token) || request.token.empty() || !String(env, args[1], request.url) ||
-        !String(env, args[5], request.caPem) || request.caPem.size() > 16384) return false;
+    if (!String(env, args[0], request.token) || request.token.empty() || !String(env, args[1], request.url)) return false;
     napi_value names; uint32_t count = 0;
     if (napi_get_property_names(env, args[2], &names) != napi_ok || napi_get_array_length(env, names, &count) != napi_ok) return false;
     for (uint32_t i = 0; i < count; i++) {
@@ -363,11 +406,11 @@ bool ReadArguments(napi_env env, napi_value *args, Request &request)
 }
 napi_value Post(napi_env env, napi_callback_info info)
 {
-    size_t argc = 6; napi_value args[6]; void *data = nullptr;
+    size_t argc = 5; napi_value args[5]; void *data = nullptr;
     napi_get_cb_info(env, info, &argc, args, nullptr, &data);
     auto *owner = static_cast<Environment *>(data);
     auto request = std::make_unique<Request>(); request->owner = owner;
-    if (argc != 6 || !ReadArguments(env, args, *request)) {
+    if (argc != 5 || !ReadArguments(env, args, *request)) {
         napi_throw_type_error(env, "LAB_GRPC_INVALID_REQUEST", "Invalid unary gRPC request arguments"); return nullptr;
     }
     if (owner->closing || owner->pending.find(request->token) != owner->pending.end()) {

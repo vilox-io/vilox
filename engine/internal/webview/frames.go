@@ -56,29 +56,10 @@ func bindRoots(ctx context.Context, page Page, document, url string, local []Roo
 	if err != nil {
 		return failed(err)
 	}
-	if err := validateFrameChain(ctx, frames); err != nil {
-		return failed(err)
-	}
 	return page, document, url, root, local, frames, nil
 }
 func frameCall(ctx context.Context, f frameBoundary, function string, args []any, mutation bool) ([]byte, error) {
 	return f.page.Call(ctx, "Runtime.callFunctionOn", map[string]any{"objectId": f.document, "functionDeclaration": function, "arguments": append([]any{objectArg(f.root), objectArg(f.host), valueArg(f.config())}, args...), "returnByValue": true}, mutation)
-}
-func validateFrameChain(ctx context.Context, frames []frameBoundary) error {
-	for _, frame := range frames {
-		raw, err := frameCall(ctx, frame, frameCheckFunction, nil, false)
-		if err != nil {
-			return err
-		}
-		var valid bool
-		if remoteValue(raw, &valid) != nil || !valid {
-			return errors.New("WEBVIEW_FRAME_OWNER_CHANGED")
-		}
-		if err := frame.page.ValidateFrame(ctx, frame.host, frame.child); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 func projectFramePoint(ctx context.Context, frames []frameBoundary, box Box) (bool, bool, error) {
 	x, y := box.X+box.Width/2, box.Y+box.Height/2
@@ -120,12 +101,12 @@ func scrollFrameChain(ctx context.Context, frames []frameBoundary) (bool, error)
 		if err != nil {
 			return sent || WasSent(err), err
 		}
-		var result struct{ Phase string }
-		if remoteValue(raw, &result) != nil {
-			return true, errors.New("WEBVIEW_FRAME_SCROLL_UNCONFIRMED")
+		var result struct{ Phase, Reason string }
+		if err := remoteValue(raw, &result); err != nil {
+			return true, err
 		}
 		if result.Phase != "completed" {
-			return sent || result.Phase != "rejected", errors.New("WEBVIEW_FRAME_SCROLL_UNCONFIRMED")
+			return sent || result.Phase != "rejected", errors.New("webview frame scroll rejected: " + result.Reason)
 		}
 		sent = true
 	}

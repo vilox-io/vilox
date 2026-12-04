@@ -131,33 +131,3 @@ func validateDeviceIdentity(d contracts.Device) error {
 	}
 	return nil
 }
-
-// Inventory aliases are carriers, never source identities. Keep a qualified
-// pinned carrier; otherwise require exactly one current alias of this hardware.
-// In particular, HDC's Unknown/Unauthorized rows are not connected candidates.
-func (p *Provider) ResolvePreparationCarrier(ctx context.Context, d contracts.Device) (contracts.Device, error) {
-	if err := validateDeviceIdentity(d); err != nil {
-		return d, err
-	}
-	report, err := p.Discover(ctx, d)
-	if err != nil {
-		return d, err
-	}
-	var candidates []contracts.Device
-	for _, found := range report.Devices {
-		if found.Platform == d.Platform && found.PlatformIdentityRef == d.PlatformIdentityRef {
-			candidates = append(candidates, found)
-		}
-	}
-	for _, found := range candidates {
-		if found.DebugTarget == d.DebugTarget {
-			return d, nil
-		}
-	}
-	if len(candidates) != 1 {
-		return d, errors.New("HARMONY_CURRENT_CARRIER_REQUIRED")
-	}
-	selected := d
-	selected.DebugTarget = candidates[0].DebugTarget
-	return selected, nil
-}

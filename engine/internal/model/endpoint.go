@@ -66,7 +66,7 @@ func resolveLoopback(ctx context.Context, resolver ipResolver, host string) ([]n
 }
 
 func (g *Gateway) newHTTPClient(c Config, localOnly bool) (*http.Client, error) {
-	u, local, err := validateEndpoint(c, localOnly)
+	_, local, err := validateEndpoint(c, localOnly)
 	if err != nil {
 		return nil, err
 	}
@@ -78,11 +78,10 @@ func (g *Gateway) newHTTPClient(c Config, localOnly bool) (*http.Client, error) 
 		MaxIdleConns: 16, MaxIdleConnsPerHost: 8, IdleConnTimeout: 90 * time.Second,
 		TLSHandshakeTimeout: 10 * time.Second, ForceAttemptHTTP2: true}
 	if local {
-		expected := u.Hostname()
 		transport.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
 			host, port, err := net.SplitHostPort(address)
-			if err != nil || !strings.EqualFold(host, expected) {
-				return nil, errors.New("MODEL_LOCAL_DIAL_TARGET_CHANGED")
+			if err != nil {
+				return nil, err
 			}
 			ips, err := resolveLoopback(ctx, resolver, host)
 			if err != nil {

@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"path/filepath"
 	"strings"
 	"time"
 )
@@ -20,6 +19,9 @@ type pluginConfig struct {
 	ZhiliaoSpace  string                      `json:"zhiliaoSpace,omitempty"`
 	ZhiliaoFolder string                      `json:"zhiliaoFolder,omitempty"`
 	FawkesApp     string                      `json:"fawkesApp,omitempty"`
+	FawkesToken   string                      `json:"fawkesToken,omitempty"`
+	FawkesUser    string                      `json:"fawkesUser,omitempty"`
+	ZhiliaoKey    string                      `json:"zhiliaoKey,omitempty"`
 }
 
 type pluginConnection struct {
@@ -28,17 +30,9 @@ type pluginConnection struct {
 }
 
 func loadConfig() (pluginConfig, error) {
-	state := os.Getenv("VILOX_STATE")
-	if state == "" {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return pluginConfig{}, err
-		}
-		state = filepath.Join(home, ".vilox")
-	}
-	name := os.Getenv("VILOX_BILIBILI_CONFIG")
-	if name == "" {
-		name = filepath.Join(state, "plugins", "config", "bilibili.json")
+	name, err := configPath()
+	if err != nil {
+		return pluginConfig{}, err
 	}
 	raw, err := os.ReadFile(name)
 	if errors.Is(err, os.ErrNotExist) {
@@ -134,8 +128,8 @@ func zhiliaoConnection() (pluginConfig, pluginConnection, error) {
 	if connection.Headers == nil {
 		connection.Headers = map[string]any{}
 	}
-	if _, ok := connection.Headers["Authorization"]; !ok {
-		connection.Headers["Authorization"] = map[string]any{"env": "ZHILIAO_API_KEY"}
+	if _, ok := connection.Headers["Authorization"]; !ok && config.ZhiliaoKey != "" {
+		connection.Headers["Authorization"] = config.ZhiliaoKey
 	}
 	return config, connection, nil
 }
@@ -199,9 +193,12 @@ func zhiliaoResults(data any) []SearchResult {
 		if !ok {
 			continue
 		}
-		id, _ := record["id"].(string)
+		id, _ := record["sourceId"].(string)
 		if id == "" {
 			id, _ = record["documentId"].(string)
+		}
+		if id == "" {
+			id, _ = record["id"].(string)
 		}
 		if id == "" {
 			continue

@@ -32,6 +32,19 @@ func takeWait(args []string) ([]string, bool) {
 	return out, wait
 }
 
+func takeHelp(args []string) ([]string, bool) {
+	out := make([]string, 0, len(args))
+	help := false
+	for _, arg := range args {
+		if arg == "--help" || arg == "-h" {
+			help = true
+			continue
+		}
+		out = append(out, arg)
+	}
+	return out, help
+}
+
 func run() int {
 	f := flag.NewFlagSet("vilox", flag.ContinueOnError)
 	root := f.String("state", client.DefaultRoot(), "state root")
@@ -90,6 +103,17 @@ func run() int {
 		return runProgramCommand(ctx, c, *workspace, program)
 	}
 	args, wait := takeWait(args)
+	args, help := takeHelp(args)
+	if help {
+		if len(args) == 0 {
+			return catalogHelp(os.Stdout, nil)
+		}
+		if method, _ := catalogMethod(args); method == "" && args[0] == "engine" {
+			fmt.Fprintln(os.Stdout, "vilox engine install --runtime DIR | start [--runtime DIR] [--if-needed] | status | stop [--drain] [--wait]")
+			return 0
+		}
+		return catalogHelp(os.Stdout, args)
+	}
 	if args[0] == "engine" {
 		if method, _ := catalogMethod(args); method == "" {
 			return engineCommand(*root, *socket, args[1:])

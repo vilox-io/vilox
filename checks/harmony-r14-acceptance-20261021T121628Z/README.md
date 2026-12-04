@@ -1,5 +1,11 @@
 # Harmony r14 bounded acceptance evidence
 
+> Historical acceptance evidence from 2026-10-21. The original run, result and
+> evidence files are preserved below, but terms such as seal, fence, hold,
+> closure and epoch describe removed defensive mechanisms and do not represent
+> the current product. Current architecture and usage are documented in the
+> [root README](../../README.md).
+
 Run `run_df9084757815d7cf1cc3ac41e5bef2e1` is **undetermined**. Of 13 applicable original cases, 4 passed, 4 text cases ended with known native errors, 1 swipe remains unknown, and 4 did not start. No expectations, retries, timeouts, source code, or contracts were edited. No freeze occurred.
 
 The collected definition is `c693410dd5df79c53450d3325a750c13c23a9cb27bc9987e1df7e54658aaca92`, snapshot `b39bab3e79211debdb6ce5bcd358df11d8744348d9d407ac493660453e54e342`. Its manifest is deeply equal to r13 definition `fe80265e2fb3f4ccef5a0f283e1b814fdfeae82c9e518d5a192a2487a8a38745`. Only the author run target paths were changed to r14; generated frozen artifact hashes consequently describe the actual r14 packages. The original 43 applicable required assertions remain: 12 passed, 20 were recorded not_run in started attempts, and 11 belong to cases never started.

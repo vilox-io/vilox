@@ -13,12 +13,13 @@ import (
 // from the platform on each call; only the current process's prepared
 // execution connection and occupancy are remembered.
 type Authority struct {
-	mu        sync.Mutex
-	providers map[string]providers.Provider
-	occupancy *occupy.Table
-	aliases   map[string]string
-	prepared  map[string]contracts.Device
-	Emit      func(event map[string]any)
+	mu           sync.Mutex
+	providers    map[string]providers.Provider
+	occupancy    *occupy.Table
+	aliases      map[string]string
+	prepared     map[string]contracts.Device
+	proxyPlanner func(contracts.Device) (contracts.DeviceProxy, bool)
+	Emit         func(event map[string]any)
 }
 
 func New(ps []providers.Provider) *Authority {
@@ -36,6 +37,12 @@ func New(ps []providers.Provider) *Authority {
 
 func (a *Authority) Provider(platform string) providers.Provider {
 	return a.providers[platform]
+}
+
+func (a *Authority) SetProxyPlanner(plan func(contracts.Device) (contracts.DeviceProxy, bool)) {
+	a.mu.Lock()
+	a.proxyPlanner = plan
+	a.mu.Unlock()
 }
 
 func stableDeviceID(platform, identityRef string) string {

@@ -26,7 +26,8 @@ export async function runLane(): Promise<void> {
       continue;
     }
     if (frame.type !== "attempt" || active || typeof frame.attemptId !== "string" ||
-        typeof frame.snapshotPath !== "string" || typeof frame.testId !== "string" ||
+        typeof frame.snapshotPath !== "string" || typeof frame.workspaceRoot !== "string" ||
+        typeof frame.testId !== "string" ||
         typeof frame.deviceId !== "string" || !isDevicePlatform(frame.platform) ||
         !isDeviceRuntimeKind(frame.runtimeKind) ||
         typeof frame.workspaceId !== "string" || typeof frame.socket !== "string" ||
@@ -51,7 +52,7 @@ export async function runLane(): Promise<void> {
     });
     current.done = (async () => {
       try {
-        const result = await attempt(frame.snapshotPath as string, frame.testId as string, abort.signal);
+        const result = await attempt(frame.snapshotPath as string, frame.workspaceRoot as string, frame.testId as string, abort.signal);
         writeFrame({type: "attemptResult", attemptId: frame.attemptId, pid: process.pid,
           threadId: process.pid, retireLane: true, result});
       } catch (error) {

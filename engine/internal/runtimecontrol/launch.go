@@ -68,6 +68,11 @@ func (l Launch) Start(ctx context.Context) (Status, error) {
 // start returns the live Engine for this state directory. A new Engine starts
 // only when engine.status is unreachable, or after stopping an Engine whose
 // protocol version differs from this binary.
+//
+// The bootstrap lock is held across payload selection and launch, so an
+// install replacing the active payload either completes before this start
+// enters or waits for this start to finish; the active record is always read
+// after any in-flight replacement has published the new pointer.
 func (l Launch) start(ctx context.Context) (Status, error) {
 	var err error
 	l.State, err = filepath.Abs(l.State)
@@ -82,6 +87,19 @@ func (l Launch) start(ctx context.Context) (Status, error) {
 		return Status{}, err
 	}
 	defer lock.Close()
+	return l.startLocked(ctx)
+}
+
+// startLocked is the body of start for callers already holding bootstrap.
+func (l Launch) startLocked(ctx context.Context) (Status, error) {
+	var err error
+	l.State, err = filepath.Abs(l.State)
+	if err != nil {
+		return Status{}, err
+	}
+	if err = l.Paths.Prepare(l.State); err != nil {
+		return Status{}, err
+	}
 	statusContext, cancelStatus := StartupContext(ctx)
 	status, statusErr := l.ReadStatus(statusContext)
 	cancelStatus()

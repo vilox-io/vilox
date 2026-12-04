@@ -13,27 +13,8 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"strconv"
 	"time"
 )
-
-// Single-file packages are identified by their bytes. Platforms with dependent
-// products also compare those products before reusing a prepared executor.
-func (p *PlatformProvider) PreparationArtifactsMatch(_ context.Context, record contracts.PreparationRecord, requested Preparation) (bool, error) {
-	for _, artifact := range []struct{ path, key string }{{requested.Artifact, "artifactHash"}, {requested.TestArtifact, "testArtifactHash"}} {
-		if artifact.path == "" {
-			continue
-		}
-		hash, err := ArtifactHash(artifact.path)
-		if err != nil {
-			return false, err
-		}
-		if hash != Parameter(record, artifact.key) {
-			return false, nil
-		}
-	}
-	return true, nil
-}
 
 func (p *PlatformProvider) PlanPreparation(ctx context.Context, r contracts.PreparationRecord, prep Preparation) (contracts.PreparationRecord, error) {
 	if r.Kind == "wireless" {
@@ -166,7 +147,7 @@ func (p *PlatformProvider) ConnectPrepared(ctx context.Context, r contracts.Prep
 		failed := PreparationResult{}
 		if transportClosed {
 			failure.Proof = "native-hello-transport-not-bound:" + r.PreparationID
-			failed.Resources = FinishedResources(r, index, failure.Proof, false)
+			failed.Resources = FinishedResources(r, index, false)
 		}
 		return failed, failure
 	}
@@ -277,72 +258,9 @@ func (p *PlatformProvider) ConnectPrepared(ctx context.Context, r contracts.Prep
 		return PreparationResult{Binding: binding}, err
 	}
 	keep = true
-	return PreparationResult{Device: next, Binding: binding, Resources: FinishedResources(r, index, "native-session:"+next.SessionID, true)}, nil
+	return PreparationResult{Device: next, Binding: binding, Resources: FinishedResources(r, index, true)}, nil
 }
 
-func (p *PlatformProvider) ClosePreparationResource(ctx context.Context, r contracts.PreparationRecord, resource contracts.ResourceClosure) (string, error) {
-	switch resource.Kind {
-	case "native_transport":
-		if r.CandidateDevice.DeviceID != "" {
-			if err := p.Registry.CloseBinding(ctx, r.CandidateDevice); err != nil {
-				return "", err
-			}
-		}
-		return "host-transport-closed:" + r.PreparationID, nil
-	case "private_material":
-		if err := os.RemoveAll(PreparationDir(p.Registry, r)); err != nil {
-			return "", err
-		}
-		return "private-material-deleted:" + r.PreparationID, nil
-	case "native_launcher":
-		if r.StudioInstance != p.Registry.InstanceID {
-			return p.priorLauncherClosure(ctx, r)
-		}
-		if err := p.Registry.Processes.StopAndWait(ctx, ProcessKey(r)); err != nil {
-			return "", err
-		}
-		return "owned-launcher-closed:" + r.PreparationID, nil
-	case "native_forward":
-		return p.ClosePreparationForward(ctx, r, BindingInt(r, "forwardPort"), BindingString(r, "forwardTarget"))
-	case "wireless_connection":
-		address := Parameter(r, "address")
-		args := []string{"disconnect", address}
-		if p.Name == "harmony" {
-			args = []string{"tconn", address, "-remove"}
-		}
-		// OpenHarmony's official hdc guide defines tconn IP:port -remove.
-		// https://gitee.com/openharmony/docs/blob/cfe2f20652890eb686ba2a5555287f465d8758bf/zh-cn/application-dev/dfx/hdc.md
-		if _, err := Run(ctx, Command{Tool: p.Tool, Args: args}); err != nil {
-			return "", err
-		}
-		return "debug-target-absent:" + address, nil
-	default:
-		return "", errors.New("PREPARATION_CLOSURE_KIND_UNSUPPORTED")
-	}
-}
-
-// ClosePreparationForward retires one exact recorded debug-carrier mapping.
-func (p *PlatformProvider) ClosePreparationForward(ctx context.Context, r contracts.PreparationRecord, port int, target string) (string, error) {
-	if port < 1024 || port > 65535 {
-		return "", errors.New("FORWARD_RECEIPT_REQUIRED")
-	}
-	local := "tcp:" + strconv.Itoa(port)
-	serial := BindingString(r, "debugTarget")
-	if serial == "" {
-		serial = r.BaseDevice.DebugTarget
-	}
-	if target == "" {
-		return "", errors.New("FORWARD_OWNER_REQUIRED")
-	}
-	args := []string{"-s", serial, "forward", "--remove", local}
-	if p.Name == "harmony" {
-		args = []string{"-t", serial, "fport", "rm", local, target}
-	}
-	if _, err := Run(ctx, Command{Tool: p.Tool, Args: args}); err != nil {
-		return "", err
-	}
-	return "owned-forward-absent:" + serial + ":" + local, nil
-}
 func ArtifactHash(path string) (string, error) {
 	file, err := os.Open(path)
 	if err != nil {

@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"mime"
 	"net"
 	"net/http"
 	"net/http/httptrace"
@@ -120,40 +119,12 @@ func NewAgentWithDialer(endpoint string, dial func(context.Context, string, stri
 	return &Agent{root: root, cancel: cancel, BaseURL: endpoint, Control: client(2, true), Read: client(2, true), InputClient: client(1, true)}, nil
 }
 
-func networkCaptureShapes(method string) (request, response string) {
-	switch method {
-	case "network-capture/configuration-restore":
-		return "NativeIOSConfigurationRestoreRequest", "NativeIOSConfigurationRestoreResult"
-	case "network-capture/routing":
-		return "NativeNetworkCaptureRoutingRequest", "NativeNetworkCaptureRoutingResult"
-	case "network-capture/prepare":
-		return "NativeNetworkCapturePrepareRequest", "NativeNetworkCaptureResult"
-	case "network-capture/consent", "network-capture/start":
-		return "NativeNetworkCaptureMutationRequest", "NativeNetworkCaptureResult"
-	case "network-capture/stop":
-		return "NativeNetworkCaptureStopRequest", "NativeNetworkCaptureResult"
-	case "network-capture/status":
-		return "NativeNetworkCaptureStatusRequest", "NativeNetworkCaptureResult"
-	case "network-capture/events":
-		return "NativeNetworkCaptureEventsRequest", "NativeNetworkCaptureEventsResult"
-	}
-	return "", ""
-}
-
 func (a *Agent) Call(ctx context.Context, method string, in, out any) error {
-	captureRequest, captureResponse := networkCaptureShapes(method)
 	qualification := method == "session/open"
 	if request, ok := in.(contracts.NativeHelloRequest); method == "hello" && ok {
 		qualification = request.VerifySDK
 	}
-	if captureRequest != "" && contracts.Validate(captureRequest, in) != nil {
-		return &TransportError{Cause: &ProtocolError{Code: "NATIVE_REQUEST_SHAPE_INVALID"}}
-	}
 	read := method == "observe" || method == "app-context"
-	captureWait := false
-	if request, ok := in.(contracts.NativeNetworkCaptureStatusRequest); method == "network-capture/status" && ok {
-		captureWait = request.WaitForSettlement
-	}
 	fail := func(code observationFailureCode, err error) error {
 		if read {
 			// Log the retained cause before authority reconnect/drain handling can
@@ -187,12 +158,7 @@ func (a *Agent) Call(ctx context.Context, method string, in, out any) error {
 	ctx = bound
 	defer executiontrace.Stage(ctx, "native.rpc."+method)()
 	budget := NativeReadTimeout
-	if method == "session/status" || method == "session/stop" {
-		budget = nativeControlTimeout
-	}
-	// Capture owns its caller deadline and the Engine's already frozen stop
-	// budget. UI read/control caps cannot replace either of those facts.
-	if method != "execute" && method != "act" && method != "act/query" && captureRequest == "" {
+	if method != "execute" && method != "act" && method != "act/query" {
 		// An action/condition owns its read deadline. Only unbounded reads
 		// need the transport default; short control operations keep their cap.
 		if _, bounded := ctx.Deadline(); !read || !bounded {
@@ -216,7 +182,7 @@ func (a *Agent) Call(ctx context.Context, method string, in, out any) error {
 	if id := executiontrace.TraceID(ctx); id != "" {
 		r.Header.Set("X-Vilox-Trace-ID", id)
 	}
-	if read || captureWait {
+	if read {
 		// This internal read contract keeps the request stream open until the
 		// response. A peer FIN then explicitly abandons the read, rather than
 		// being mistaken for a generic HTTP client's legitimate half-close.
@@ -234,7 +200,7 @@ func (a *Agent) Call(ctx context.Context, method string, in, out any) error {
 	client := a.Control
 	if method == "execute" || method == "act" {
 		client = a.InputClient
-	} else if read || captureWait {
+	} else if read {
 		client = a.Read
 	}
 	resp, e := client.Do(r)
@@ -243,7 +209,7 @@ func (a *Agent) Call(ctx context.Context, method string, in, out any) error {
 	}
 	defer resp.Body.Close()
 	limit := int64(8 << 20)
-	if (read || captureRequest != "") && resp.StatusCode != http.StatusOK {
+	if read && resp.StatusCode != http.StatusOK {
 		limit = 4096
 	}
 	readBody := executiontrace.Stage(ctx, "native.response_body")
@@ -253,11 +219,6 @@ func (a *Agent) Call(ctx context.Context, method string, in, out any) error {
 		return fail(observationTransportFailed, &TransportError{Written: true, Cause: e})
 	}
 	if int64(len(body)) > limit {
-		if captureRequest != "" && resp.StatusCode != http.StatusOK {
-			slog.WarnContext(ctx, "Native capture HTTP response rejected", "deviceId", a.DeviceID,
-				"method", method, "httpStatus", resp.StatusCode, "responseCode", "NATIVE_RESPONSE_TOO_LARGE")
-			return &ProtocolError{Code: "NATIVE_RESPONSE_TOO_LARGE", Cause: fmt.Errorf("native %s: status %d", method, resp.StatusCode)}
-		}
 		return fail(observationResponseInvalid, &ProtocolError{Code: "NATIVE_RESPONSE_TOO_LARGE"})
 	}
 	if resp.StatusCode != 200 {
@@ -270,26 +231,13 @@ func (a *Agent) Call(ctx context.Context, method string, in, out any) error {
 				return &ProtocolError{Code: failure.Code}
 			}
 		}
-		var cause error = fmt.Errorf("native %s: status %d", method, resp.StatusCode)
-		if captureRequest != "" {
-			code := nativeCaptureFailureCode(resp, body, method)
-			if code != "" {
-				cause = &CodedCause{Code: code, Cause: cause}
-			}
-			slog.WarnContext(ctx, "Native capture HTTP response rejected", "deviceId", a.DeviceID,
-				"method", method, "httpStatus", resp.StatusCode, "nativeCode", code)
-		}
-		return &ProtocolError{Code: "NATIVE_HTTP_RESPONSE_INVALID", Cause: cause}
+		return &ProtocolError{Code: "NATIVE_HTTP_RESPONSE_INVALID", Cause: fmt.Errorf("native %s: status %d", method, resp.StatusCode)}
 	}
 	shape := map[string]string{
-		"session/stop": "NativeSessionStopResult", "execute": "NativeExecutionReply",
-		"preparation/dispose": "NativePreparationDisposeResult",
-		"act":                 "NativeActResult", "act/query": "NativeActQueryResult",
+		"execute": "NativeExecutionReply",
+		"act":     "NativeActResult", "act/query": "NativeActQueryResult",
 		"app-context": "NativeAppContext",
 	}[method]
-	if captureResponse != "" {
-		shape = captureResponse
-	}
 	defer executiontrace.Stage(ctx, "native.validate_decode")()
 	if shape != "" && contracts.Validate(shape, json.RawMessage(body)) != nil {
 		return fail(observationValidationFailed, &ProtocolError{Code: "NATIVE_RESPONSE_SHAPE_INVALID"})
@@ -304,54 +252,6 @@ func (a *Agent) Call(ctx context.Context, method string, in, out any) error {
 		return fail(observationDecodeFailed, &ProtocolError{Code: "NATIVE_RESPONSE_TRAILING_DATA"})
 	}
 	return nil
-}
-
-// Current capture producers return either {code} or {code, method}. A method
-// supplied by the native peer must identify this exact call. Retain only the
-// bounded diagnostic, never arbitrary response fields or content.
-func nativeCaptureFailureCode(response *http.Response, body []byte, expectedMethod string) string {
-	media, _, err := mime.ParseMediaType(response.Header.Get("Content-Type"))
-	if err != nil || media != "application/json" {
-		return ""
-	}
-	decoder := json.NewDecoder(bytes.NewReader(body))
-	token, err := decoder.Token()
-	if err != nil || token != json.Delim('{') {
-		return ""
-	}
-	var code string
-	seenCode, seenMethod := false, false
-	for decoder.More() {
-		key, err := decoder.Token()
-		if err != nil {
-			return ""
-		}
-		switch key {
-		case "code":
-			if seenCode || decoder.Decode(&code) != nil || !publicCauseCode.MatchString(code) {
-				return ""
-			}
-			seenCode = true
-		case "method":
-			var method string
-			if seenMethod || decoder.Decode(&method) != nil || method != expectedMethod {
-				return ""
-			}
-			seenMethod = true
-		default:
-			return ""
-		}
-	}
-	if !seenCode {
-		return ""
-	}
-	if token, err = decoder.Token(); err != nil || token != json.Delim('}') {
-		return ""
-	}
-	if _, err = decoder.Token(); err != io.EOF {
-		return ""
-	}
-	return code
 }
 
 type Command struct {
@@ -594,32 +494,6 @@ func (r *AgentRegistry) Execute(ctx context.Context, d contracts.Device, command
 		return result, errors.New("NATIVE_EXECUTION_REPLY_INVALID")
 	}
 	return result, nil
-}
-func (r *AgentRegistry) SessionStatus(ctx context.Context, d contracts.Device) (contracts.NativeExecutionStatus, error) {
-	var result contracts.NativeExecutionStatus
-	return result, r.sessionCall(ctx, d, "session/status", &result)
-}
-func (r *AgentRegistry) StopSession(ctx context.Context, d contracts.Device) (contracts.NativeSessionStopResult, error) {
-	var result contracts.NativeSessionStopResult
-	return result, r.sessionCall(ctx, d, "session/stop", &result)
-}
-func (r *AgentRegistry) OpenSession(ctx context.Context, d contracts.Device) (contracts.NativeHello, error) {
-	var result contracts.NativeHello
-	err := r.sessionCall(ctx, d, "session/open", &result)
-	if err == nil {
-		err = ValidateHello(result, d)
-	}
-	return result, err
-}
-func (r *AgentRegistry) sessionCall(ctx context.Context, d contracts.Device, method string, out any) error {
-	agent, err := r.Get(d)
-	if err != nil {
-		return err
-	}
-	if err = agent.Call(ctx, method, contracts.NativeSessionRequest{SessionID: d.SessionID}, out); err != nil {
-		return err
-	}
-	return nil
 }
 func (r *AgentRegistry) Observe(ctx context.Context, d contracts.Device, projection contracts.ObservationProjection, options CaptureOptions) (RawObservation, error) {
 	agent, err := r.Get(d)

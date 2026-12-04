@@ -6,9 +6,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/url"
+	"os"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -18,6 +21,89 @@ import (
 	"dev.vilox/engine/internal/rundir"
 	"dev.vilox/engine/internal/store"
 )
+
+type networkRecordingState struct {
+	id         string
+	afterSeq   int64
+	throughSeq int64
+	startedAt  string
+	stoppedAt  string
+	state      string
+	match      map[string]any
+	count      int64
+}
+
+func (o *Orchestrator) networkRecordStart(c *cellRun, params map[string]any) stepOutcome {
+	if o.Net == nil {
+		return stepOutcome{Err: errors.New("CAPTURE_UNAVAILABLE")}
+	}
+	recording := &networkRecordingState{
+		id:        store.ID("recording"),
+		afterSeq:  lastFlowSeq(o.Net.FlowsSince(c.device.DeviceID, 0)),
+		startedAt: time.Now().UTC().Format(time.RFC3339Nano),
+		state:     "recording",
+		match:     object(params, "match"),
+	}
+	c.recordings[recording.id] = recording
+	return stepOutcome{Value: networkRecordingValue(c, recording)}
+}
+
+func (o *Orchestrator) networkRecordStop(c *cellRun, params map[string]any) stepOutcome {
+	if o.Net == nil {
+		return stepOutcome{Err: errors.New("CAPTURE_UNAVAILABLE")}
+	}
+	id := getString(params, "recordingId")
+	if id == "" {
+		return stepOutcome{Err: errors.New("RECORDING_ID_REQUIRED")}
+	}
+	recording := c.recordings[id]
+	if recording == nil {
+		return stepOutcome{Err: errors.New("NETWORK_RECORDING_NOT_FOUND")}
+	}
+	if recording.state == "recording" {
+		recording.throughSeq = lastFlowSeq(o.Net.FlowsSince(c.device.DeviceID, recording.afterSeq))
+		recording.stoppedAt = time.Now().UTC().Format(time.RFC3339Nano)
+		recording.state = "complete"
+		recording.count = int64(len(o.recordingFlows(c, recording.afterSeq, recording.throughSeq, recording.match)))
+	}
+	return stepOutcome{Value: networkRecordingValue(c, recording)}
+}
+
+func networkRecordingValue(c *cellRun, recording *networkRecordingState) contracts.NetworkRecording {
+	value := contracts.NetworkRecording{
+		RecordingID:  recording.id,
+		BindingID:    c.device.DeviceID,
+		AttemptID:    c.attemptID,
+		State:        recording.state,
+		StartedAt:    recording.startedAt,
+		AfterSeq:     recording.afterSeq,
+		Count:        recording.count,
+		EvidenceRefs: []string{},
+	}
+	if recording.stoppedAt != "" {
+		value.StoppedAt = recording.stoppedAt
+		through := recording.throughSeq
+		value.ThroughSeq = &through
+	}
+	return value
+}
+
+func (o *Orchestrator) recordingFlows(c *cellRun, after, through int64, match map[string]any) []netplane.FlowSummary {
+	matched := []netplane.FlowSummary{}
+	for _, flow := range o.Net.FlowsSince(c.device.DeviceID, after) {
+		if flow.Seq > through || !flowMatches(flow, match) {
+			continue
+		}
+		if needsFlowDetail(match) {
+			detail, err := o.Net.Flow(flow.FlowID)
+			if err != nil || !flowDetailMatches(detail, match) {
+				continue
+			}
+		}
+		matched = append(matched, flow)
+	}
+	return matched
+}
 
 func (o *Orchestrator) networkFlows(c *cellRun, params map[string]any) stepOutcome {
 	if o.Net == nil {
@@ -122,6 +208,9 @@ func (o *Orchestrator) networkRequest(ctx context.Context, c *cellRun, params ma
 	if o.Net == nil {
 		return stepOutcome{Err: errors.New("CAPTURE_UNAVAILABLE")}
 	}
+	if recordingID := getString(params, "recordingId"); recordingID != "" {
+		return o.networkRequestRecording(c, params, recordingID)
+	}
 	match := object(params, "match")
 	obligationID := getString(params, "obligationId")
 	times := 1
@@ -162,6 +251,40 @@ func (o *Orchestrator) networkRequest(ctx context.Context, c *cellRun, params ma
 		"count":     len(matched),
 		"complete":  true,
 	}
+	if obligationID == "" {
+		return stepOutcome{Value: result}
+	}
+	assertion := &rundirAssertionType{ID: obligationID, Kind: "network", Expected: fmt.Sprintf("at least %d matching request(s)", times), Actual: fmt.Sprintf("%d matching request(s)", len(matched))}
+	result["check"] = map[string]any{"status": "pass", "obligationId": obligationID}
+	if len(matched) < times {
+		result["check"] = map[string]any{"status": "fail", "obligationId": obligationID}
+		return stepOutcome{Assertion: assertion, Value: result, Err: errors.New("ASSERTION_FAILED: matching request did not arrive")}
+	}
+	return stepOutcome{Assertion: assertion, Value: result}
+}
+
+func (o *Orchestrator) networkRequestRecording(c *cellRun, params map[string]any, recordingID string) stepOutcome {
+	recording := c.recordings[recordingID]
+	if recording == nil {
+		return stepOutcome{Err: errors.New("NETWORK_RECORDING_NOT_FOUND")}
+	}
+	if recording.state == "recording" {
+		return stepOutcome{Err: errors.New("NETWORK_RECORDING_NOT_STOPPED")}
+	}
+	match := object(params, "match")
+	times := 1
+	if value, ok := contracts.JSONInteger(params["times"]); ok {
+		times = int(value)
+	}
+	matched := o.recordingFlows(c, recording.afterSeq, recording.throughSeq, match)
+	result := map[string]any{
+		"bindingId": "device:" + c.device.DeviceID,
+		"readAt":    time.Now().UTC().Format(time.RFC3339Nano),
+		"requests":  o.capturedRequests(c, matched),
+		"count":     len(matched),
+		"complete":  true,
+	}
+	obligationID := getString(params, "obligationId")
 	if obligationID == "" {
 		return stepOutcome{Value: result}
 	}
@@ -312,9 +435,90 @@ func (c *cellRun) applyMocks() int {
 		rules = append(rules, registration.rules...)
 	}
 	if c.o.Net != nil {
-		c.o.Net.SetDeviceMocks(c.device.DeviceID, rules)
+		c.o.Net.SetAttemptMocks(c.device.DeviceID, c.attemptID, rules)
 	}
 	return len(rules)
+}
+
+// networkReplay compiles a workspace replay archive into the same sequence
+// rules an authored Mock rule uses, then registers them through the ordinary
+// attempt mock path. Unknown requests fail closed; any App's recorded traffic
+// replays identically. The archive is read from the workspace like asset().
+func (o *Orchestrator) networkReplay(ctx context.Context, c *cellRun, params map[string]any) stepOutcome {
+	if o.Net == nil {
+		return stepOutcome{Err: errors.New("CAPTURE_UNAVAILABLE")}
+	}
+	assetPath := getString(params, "assetPath")
+	if assetPath == "" {
+		return stepOutcome{Err: errors.New("NETWORK_REPLAY_ASSET_REQUIRED")}
+	}
+	root, err := os.OpenRoot(c.workspace.Root)
+	if err != nil {
+		return stepOutcome{Err: err}
+	}
+	defer root.Close()
+	file, err := root.Open(assetPath)
+	if err != nil {
+		return stepOutcome{Err: err}
+	}
+	body, err := io.ReadAll(file)
+	file.Close()
+	if err != nil {
+		return stepOutcome{Err: err}
+	}
+	var archive contracts.NetworkReplayArchive
+	if err := contracts.DecodeJSON(body, &archive); err != nil {
+		return stepOutcome{Err: err}
+	}
+	if err := contracts.Validate("NetworkReplayArchive", archive); err != nil {
+		return stepOutcome{Err: err}
+	}
+	rules, err := replayArchiveRules(archive, store.ID("replay"))
+	if err != nil {
+		return stepOutcome{Err: err}
+	}
+	registration := mockRegistration{id: store.ID("mock"), rules: rules}
+	c.mocks = append(c.mocks, registration)
+	total := c.applyMocks()
+	return stepOutcome{Value: map[string]any{
+		"mockId": registration.id, "bindingId": "device:" + c.device.DeviceID,
+		"version": "1", "rulesHash": "", "ruleRevision": "", "rules": total,
+	}}
+}
+
+// replayArchiveRules groups entries by wire identity in file order; repeated
+// calls to one identity consume its recorded responses in order, and an
+// unrecorded request fails closed rather than passing through.
+func replayArchiveRules(archive contracts.NetworkReplayArchive, prefix string) ([]netplane.Rule, error) {
+	rules := []netplane.Rule{}
+	indices := map[string]int{}
+	for _, entry := range archive.Entries {
+		if err := validateNetworkReplayURL(entry.URL); err != nil {
+			return nil, err
+		}
+		key := entry.Method + "\n" + entry.URL + "\n" + entry.RequestBodySHA256
+		index, exists := indices[key]
+		if !exists {
+			index = len(rules)
+			indices[key] = index
+			rules = append(rules, netplane.Rule{
+				ID: prefix + "_" + strconv.Itoa(index), Action: "mock",
+				Method: entry.Method, URL: entry.URL, RequestBodySHA256: entry.RequestBodySHA256,
+				State: &contracts.NetworkMockStateSpec{Exhaustion: "failClosed", Sequence: []contracts.NetworkMockStep{}},
+			})
+		}
+		rules[index].State.Sequence = append(rules[index].State.Sequence, contracts.NetworkMockStep{Count: 1, Response: entry.Response})
+	}
+	rules = append(rules, netplane.Rule{ID: prefix + "_unrecorded", Action: "error"})
+	return rules, nil
+}
+
+func validateNetworkReplayURL(raw string) error {
+	parsed, err := url.Parse(raw)
+	if err != nil || parsed.Host == "" || parsed.Scheme != "http" && parsed.Scheme != "https" {
+		return errors.New("NETWORK_REPLAY_URL_INVALID")
+	}
+	return nil
 }
 
 func (o *Orchestrator) networkCapture(ctx context.Context, c *cellRun, params map[string]any) stepOutcome {
@@ -357,7 +561,15 @@ func (o *Orchestrator) networkProxy(ctx context.Context, c *cellRun) stepOutcome
 	if err != nil {
 		return stepOutcome{Err: err}
 	}
-	return stepOutcome{Value: map[string]any{"proxy": proxy}}
+	return stepOutcome{Value: contracts.NetworkProxyEndpoint{
+		RouteID:        "route:" + c.device.DeviceID,
+		SessionID:      c.device.SessionID,
+		BindingID:      "device:" + c.device.DeviceID,
+		ProxyAddress:   proxy,
+		SourceStrength: "route-only",
+		EndpointID:     "proxy:" + proxy,
+		AttemptID:      c.attemptID,
+	}}
 }
 
 func (o *Orchestrator) networkDecode(ctx context.Context, c *cellRun, params map[string]any) stepOutcome {

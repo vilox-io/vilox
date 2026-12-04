@@ -201,33 +201,6 @@ func (p *Provider) stopPhysicalRunner(ctx context.Context, r contracts.Preparati
 	return nil
 }
 
-func (p *Provider) closePhysicalRunner(ctx context.Context, r contracts.PreparationRecord, resource contracts.ResourceClosure) (string, error) {
-	if err := ownedRunnerResource(r, resource, "ios_physical_process"); err != nil {
-		return "", err
-	}
-	udid, simulator, err := iosTarget(r.BaseDevice)
-	if err != nil || simulator || r.BaseDevice.DebugTarget != udid {
-		return "", errors.New("IOS_PHYSICAL_RUNNER_TARGET_REQUIRED")
-	}
-	inventory, main, err := p.physicalRunnerProcess(ctx, r)
-	if err != nil {
-		return "", err
-	}
-	currentPID := int64(0)
-	if main != nil {
-		currentPID = main.PID
-	}
-	if currentPID != 0 {
-		// CoreDevice exposes process termination by PID. Use only the main Runner
-		// found in the current same-device, installed-bundle inventory above;
-		// the preparation's old PID is never a dispatch argument.
-		if err := p.terminatePhysicalProcess(ctx, udid, currentPID, providers.Run); err != nil {
-			return "", err
-		}
-	}
-	return "physical-runner-bundle-process-absent:" + r.PreparationID + ":" + udid + ":" + inventory.coreID, nil
-}
-
 // The caller supplies a PID from its fresh app-scoped inventory. This check
 // only validates the official tool completion; it never finds or caches PIDs.
 func (p *Provider) terminatePhysicalProcess(ctx context.Context, udid string, pid int64, run func(context.Context, providers.Command) ([]byte, error)) error {

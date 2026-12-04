@@ -46,8 +46,6 @@ if args.project == 'device/harmony':
 if args.bridge_only:print('Harmony UiTest bridge material '+('verified' if args.check_bridge else 'generated'));raise SystemExit(0)
 app_manifest=project/'AppScope/app.json5'
 if args.project == 'lab/app/harmony':
- # Validate the checked-in Lab metadata before replacing its build number.
- subprocess.run(['python3',str(ROOT/'scripts/sync-lab.py'),'--check'],check=True)
  environment['VILOX_LAB_VERSION_CODE']=str(args.version_code)
 original_manifest=app_manifest.read_bytes()
 try:

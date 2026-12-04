@@ -23,6 +23,16 @@ func (s *Server) caseRecordStart(ctx context.Context, r contracts.APIRequest) (a
 	}
 	deviceID := str(r.Params, "deviceId")
 	file := str(r.Params, "path")
+	if file != "" {
+		w, err := s.workspace(ctx, r.WorkspaceID)
+		if err != nil {
+			return nil, err
+		}
+		file, err = orchestrator.NormalizeCasePath(w.Root, file)
+		if err != nil {
+			return nil, err
+		}
+	}
 	if s.Authority != nil {
 		recording.Default.SetEmit(s.Authority.Emit)
 	}

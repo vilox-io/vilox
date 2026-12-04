@@ -100,7 +100,17 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 		return digest.Hash(ca.Cert.Raw), nil
 	}
 	androidTool := providers.InstalledTool("adb")
-	ps := []providers.Provider{android.New(androidTool, registry), iosProvider, harmonyProvider}
+	androidExecutor := ""
+	if c.payloadManifest != "" {
+		androidExecutor = filepath.Join(filepath.Dir(c.payloadManifest), "native", "vilox-device.apk")
+	} else if c.scrcpy != "" {
+		androidExecutor = filepath.Join(filepath.Dir(c.scrcpy), "vilox-device.apk")
+	}
+	ps := []providers.Provider{android.New(androidTool, registry, androidExecutor), iosProvider, harmonyProvider}
+	providersByPlatform := map[string]providers.Provider{}
+	for _, provider := range ps {
+		providersByPlatform[provider.Platform()] = provider
+	}
 	providersFinished(nil)
 	a := authority.New(ps)
 	a.Emit = func(event map[string]any) {
@@ -127,6 +137,14 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 	}
 	n.Descriptors = protocolSources
 	defer func() { result = errors.Join(result, n.Close()) }()
+	n.ProxyPlatforms = providersByPlatform
+	a.SetProxyPlanner(func(device contracts.Device) (contracts.DeviceProxy, bool) {
+		proxy, err := n.DeviceProxyPlan(device)
+		if err != nil {
+			return contracts.DeviceProxy{}, false
+		}
+		return proxy, true
+	})
 
 	streamCarriers := map[string]devicestream.Carrier{"ios": &providers.IOSDeviceStreamCarrier{Tool: providers.InstalledTool("xcrun")}}
 	for _, provider := range ps {
@@ -135,7 +153,7 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 		}
 	}
 	streams := devicestream.New(streamCarriers, func(ctx context.Context, workspace, id, version, bridgeID string) (devicestream.Declaration, error) {
-		plugin, release, err := plugins.Acquire(id, version)
+		plugin, release, err := plugins.Acquire(id)
 		if err != nil {
 			return devicestream.Declaration{}, err
 		}
@@ -180,20 +198,7 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 	gateway := model.New(db, ev)
 	defer gateway.Close()
 	orch.SetModel(gateway)
-	studioFinished := startup.begin("studio.open")
-	studio, e := openStudio(c)
-	studioFinished(e)
-	if e != nil {
-		return e
-	}
-	defer func() { result = errors.Join(result, studio.Close()) }()
-	browserURL := ""
-	origins := []string{"tauri://localhost", "http://tauri.localhost", "https://tauri.localhost"}
-	if studio != nil {
-		browserURL = studio.URL
-		origins = append(origins, browserURL)
-	}
-	media, e := authority.NewMedia(a, c.scrcpy, origins)
+	media, e := authority.NewMedia(a, c.scrcpy)
 	if e != nil {
 		return e
 	}
@@ -205,6 +210,18 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 	defer logs.Close()
 	server := &api.Server{Media: media, Logs: logs, Store: db, Authority: a, Orchestrator: orch, Net: n, Model: gateway, Protocol: protocolSources, Socket: c.socket, OperatorSocket: client.OperatorSocket(c.socket)}
 	orch.EnsureRunNetwork = server.EnsureRunNetwork
+	orch.RecordLogs = logs.Record
+	studioFinished := startup.begin("studio.open")
+	studio, e := openStudio(c, media.ServeScreen)
+	studioFinished(e)
+	if e != nil {
+		return e
+	}
+	defer func() { result = errors.Join(result, studio.Close()) }()
+	browserURL := ""
+	if studio != nil {
+		browserURL = studio.URL
+	}
 	instance := runtimecontrol.Instance{RuntimeID: runtimecontrol.ID("runtime"), StoreID: storeIdentity.ID, StateRoot: c.root, Socket: c.socket, OperatorSocket: server.OperatorSocket, PID: os.Getpid(), StartedAt: store.Now(), Phase: "ready", ProtocolVersion: contracts.ProtocolVersion, SchemaHash: contracts.SchemaHash, WebURL: browserURL}
 	if c.payloadManifest != "" {
 		manifest, err := payload.Load(c.payloadManifest)
@@ -249,11 +266,12 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 		}
 		return err
 	})
-	return errors.Join(e, registry.Processes.CheckShutdown())
+	return e
 }
 
 func shutdownEngine(ctx context.Context, orch *orchestrator.Orchestrator, n *netplane.Netplane, processes *providers.ManagedProcesses, db *store.Store) error {
+	processErr := processes.StopAll(ctx)
 	macErr := netplane.RestoreMacSystemProxy(ctx, db.Root)
 	runErr := orch.Close(ctx)
-	return errors.Join(macErr, runErr, n.Close(), processes.CheckShutdown())
+	return errors.Join(processErr, macErr, runErr, n.Close())
 }

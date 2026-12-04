@@ -84,7 +84,7 @@ func (p *PlatformProvider) executeWireless(ctx context.Context, r contracts.Prep
 		if !success {
 			return PreparationResult{}, errors.New("wireless connect command returned an unexpected response")
 		}
-		resources := FinishedResources(r, index, "network-debug-target:"+address, true)
+		resources := FinishedResources(r, index, true)
 		if strings.Contains(text, "already connected") || strings.Contains(text, "target is connected") {
 			for i := range resources {
 				resources[i].Status = "closed"
@@ -101,7 +101,7 @@ func (p *PlatformProvider) executeWireless(ctx context.Context, r contracts.Prep
 		if _, err := Run(ctx, Command{Tool: p.Tool, Args: args}); err != nil {
 			return PreparationResult{}, err
 		}
-		return PreparationResult{Resources: FinishedResources(r, index, "network-native-forward:"+strconv.Itoa(port), true)}, nil
+		return PreparationResult{Resources: FinishedResources(r, index, true)}, nil
 	case "wireless_native":
 		if p.Name == "ios" {
 			endpoint, carrier, err := IOSControlRoute(ctx, p.Tool, address)

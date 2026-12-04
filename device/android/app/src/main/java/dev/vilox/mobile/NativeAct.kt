@@ -25,6 +25,7 @@ internal interface ActDriver {
     fun check(target: ActTarget, current: () -> Unit)
     fun input(action: NativeActAction, target: ActTarget?, destination: ActTarget?, current: () -> Unit): InputCompletion
     fun value(target: ActTarget, current: () -> Unit): Pair<String, Boolean>?
+    fun generation(): Long
     fun awaitChange(generation: Long, deadline: Long, current: () -> Unit)
     fun screenshot(current: () -> Unit): ActScreenshot
 }
@@ -59,6 +60,7 @@ internal class NativeAct(private val driver: ActDriver, private val now: () -> L
         var before: JSONArray? = null
         var chosen: ActTarget? = null
         var replacedValue: String? = null
+        var textInputGeneration: Long? = null
         var destination: ActTarget? = null
         var scrollInputAttempts = 0L
         var scrollInputsCompleted = 0L
@@ -110,9 +112,11 @@ internal class NativeAct(private val driver: ActDriver, private val now: () -> L
             scrollInputAttempts = scrollInputAttempts, scrollInputsCompleted = scrollInputsCompleted,
             lastInput = lastInput)
         fun check() {
+            // The action's own deadline wins over a concurrent stop/abandon:
+            // expiring before input is dispatched is TIMEOUT, not a cancellation.
+            if (now() >= deadline) throw NativeActAbort("TIMEOUT")
             try { current() } catch (_: ExecutionSession.Stopped) { throw NativeActAbort("CANCELLED") }
                 catch (_: ReadAbandoned) { throw NativeActAbort("CANCELLED") }
-            if (now() >= deadline) throw NativeActAbort("TIMEOUT")
         }
         fun sample(pointer: Boolean, waitForForeground: Boolean = false): ActFrame {
             var foregroundWaitingAt: Long? = null
@@ -345,7 +349,15 @@ internal class NativeAct(private val driver: ActDriver, private val now: () -> L
             } finally { Log.i("ViloxTiming", summary.toString()) }
         }
         fun scrollVisibility(initial: ActFrame, waitForForeground: Boolean = false): ScrollVisibility {
-            var baseline = visibleScrollTarget(initial) ?: return ScrollVisibility(initial, false)
+            val first = visibleScrollTarget(initial) ?: return ScrollVisibility(initial, false)
+            // Every caller shares this terminal appearance claim. A positive
+            // answer decides that no more input is needed, so it must observe
+            // the target itself in one quiet pair: a single frame can race the
+            // content transition the scroll just triggered (a node can appear
+            // in the tree before layout publishes its final position) and
+            // hand a transient fact to the next step. Negative answers only
+            // decide that another swipe is owed; they stay single-frame.
+            var baseline = first
             var stableSince = now()
             scrollVisibilityBaseline = baseline
             try {
@@ -390,10 +402,14 @@ internal class NativeAct(private val driver: ActDriver, private val now: () -> L
             return ScrollObservation(region, facts, scrollInputsCompleted)
         }
         fun ready(initial: ActFrame, spec: NativeActTarget, pointer: Boolean,
-                  to: NativeActTarget? = null, waitForForeground: Boolean = false, onUnready: () -> Unit = {}): Ready {
+                  to: NativeActTarget? = null, waitForForeground: Boolean = false, stabilize: Boolean = true,
+                  onUnready: () -> Unit = {}): Ready {
             var frame = initial
             var stableSince: Long? = null
-            val requiredStabilityMs = if (pointer && spec.selector != null) targetStabilityWindowMs else 0L
+            // scrollUntil's container is only the swipe carrier, never the
+            // click target: it needs reachability, not the quiet interval.
+            // Stability is reserved for the final click admission.
+            val requiredStabilityMs = if (stabilize && pointer && spec.selector != null) targetStabilityWindowMs else 0L
             fun resetStability() { readinessBaseline = null; stableSince = null }
             try { while (true) {
                 check()
@@ -481,7 +497,7 @@ internal class NativeAct(private val driver: ActDriver, private val now: () -> L
             } } finally { readinessBaseline = null }
         }
         fun admit(initial: ActFrame, spec: NativeActTarget, pointer: Boolean,
-                  to: NativeActTarget? = null): Ready {
+                  to: NativeActTarget? = null, stabilize: Boolean = true): Ready {
             var frame = initial
             var resample = false
             var lastRejection: String? = null
@@ -492,7 +508,7 @@ internal class NativeAct(private val driver: ActDriver, private val now: () -> L
                     if (resample) frame = sample(pointer, waitForForeground = true)
                     // A later observation of a different readiness failure
                     // supersedes the previous explicit coverage rejection.
-                    resolved = ready(frame, spec, pointer, to, waitForForeground = true) { lastRejection = null }
+                    resolved = ready(frame, spec, pointer, to, waitForForeground = true, stabilize) { lastRejection = null }
                     resolved.target?.let {
                         if (request.action.kind != "setChecked" || checked(it) != request.action.checked)
                             driver.check(it, ::check)
@@ -578,7 +594,8 @@ internal class NativeAct(private val driver: ActDriver, private val now: () -> L
             val waiting = now()
             phase = "wait"; phaseStarted = waiting
             if ((kind != "key" || inputTarget != null) && (kind != "scrollUntil" || scrollNeedsInput)) {
-                val resolved = admit(frame, inputTarget!!, pointer, if (kind == "drag" || kind == "swipe") request.action.to else null)
+                val resolved = admit(frame, inputTarget!!, pointer, if (kind == "drag" || kind == "swipe") request.action.to else null,
+                    stabilize = kind != "scrollUntil")
                 frame = resolved.frame; chosen = resolved.target; destination = resolved.destination
                 targetInfo = chosen?.info()
             }
@@ -593,6 +610,12 @@ internal class NativeAct(private val driver: ActDriver, private val now: () -> L
                     if (current != null && !current.second && current.first != request.action.text!!) {
                         replacedValue = current.first
                     }
+                } else if (kind == "type" && request.action.mode == "append") {
+                    // The app may transform, truncate or reject the submitted
+                    // text. Completion therefore uses the pre-input AX
+                    // generation as the fence for publication, never an exact
+                    // app-specific value.
+                    textInputGeneration = driver.generation()
                 }
                 if (kind == "scrollUntil") {
                     var swipes = 0L
@@ -614,7 +637,7 @@ internal class NativeAct(private val driver: ActDriver, private val now: () -> L
                             val previous = chosen
                             val next = if (previous?.point != null) target(searchFrame, inputTarget!!, true) else null
                             val resolved = if (previous != null && next != null && equivalent(previous, next) && presented(previous, next))
-                                Ready(searchFrame, next) else ready(searchFrame, inputTarget!!, true, waitForForeground = false)
+                                Ready(searchFrame, next) else ready(searchFrame, inputTarget!!, true, waitForForeground = false, stabilize = false)
                             chosen = resolved.target; searchFrame = resolved.frame
                             targetInfo = chosen?.info()
                             continue
@@ -670,7 +693,7 @@ internal class NativeAct(private val driver: ActDriver, private val now: () -> L
                                 // possible input.
                                 logDownGuardRetry(attempt, request.actionId, request.sessionId, request.sequence)
                                 searchFrame = sample(true)
-                                val resolved = admit(searchFrame, inputTarget!!, true)
+                                val resolved = admit(searchFrame, inputTarget!!, true, stabilize = false)
                                 searchFrame = resolved.frame
                                 chosen = resolved.target
                                 targetInfo = chosen?.info()
@@ -731,13 +754,16 @@ internal class NativeAct(private val driver: ActDriver, private val now: () -> L
                     recordInput(settled, "input")
                     effect = settled.effect
                     if (settled.status != "completed") throw NativeActAbort(inputFailure(settled))
+                    if (kind == "type" && request.action.mode == "append" && settled.inputGeneration != null)
+                        textInputGeneration = settled.inputGeneration
                 }
             } finally { actMs = now() - acting }
             val verifying = now()
             phase = "verify"; phaseStarted = verifying
             try {
                 val verify = request.verify
-                val mustVerify = kind == "setChecked" || replacedValue != null || verify != null && verify.kind != "none"
+                val mustVerify = kind == "setChecked" || replacedValue != null || textInputGeneration != null ||
+                    verify != null && verify.kind != "none"
                 while (mustVerify) {
                     check()
                     val checkedMatches = if (kind == "setChecked") {
@@ -774,7 +800,8 @@ internal class NativeAct(private val driver: ActDriver, private val now: () -> L
                         matched
                     } else true
                     val replaceMatches = replacedValue == null || chosen?.let { driver.value(it, ::check) }?.let { it.first != replacedValue } == true
-                    val matched = checkedMatches && replaceMatches && when (verify?.kind ?: "none") {
+                    val appendMatches = textInputGeneration == null || driver.generation() > textInputGeneration!!
+                    val matched = checkedMatches && replaceMatches && appendMatches && when (verify?.kind ?: "none") {
                         "none" -> true
                         "valueEquals" -> {
                             val value = chosen?.let { driver.value(it, ::check) }
@@ -829,6 +856,9 @@ internal class NativeAct(private val driver: ActDriver, private val now: () -> L
             }
             val failure = when (error) {
                 is NativeActAbort -> error.code
+                // A capture read exhausts only at the action deadline; inside
+                // one action it is never a broken tree, it is the TIMEOUT.
+                is CaptureUnavailable -> "TIMEOUT"
                 is ExecutionSession.Stopped -> "CANCELLED"
                 is ReadAbandoned -> "CANCELLED"
                 is IllegalArgumentException -> "INVALID_REQUEST"

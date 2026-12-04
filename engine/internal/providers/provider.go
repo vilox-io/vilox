@@ -62,9 +62,8 @@ type Provider interface {
 	AppContext(context.Context, contracts.Device) (string, error)
 	Observe(context.Context, contracts.Device, contracts.ObservationProjection, CaptureOptions) (RawObservation, error)
 	Execute(context.Context, contracts.Device, contracts.NativeCommand) (contracts.NativeExecutionReply, error)
-	SessionStatus(context.Context, contracts.Device) (contracts.NativeExecutionStatus, error)
-	StopSession(context.Context, contracts.Device) (contracts.NativeSessionStopResult, error)
-	OpenSession(context.Context, contracts.Device) (contracts.NativeHello, error)
 	Reset(context.Context, contracts.Device, ResetRequest) (string, error)
 	Boot(context.Context, contracts.Device) (string, error)
+	SetDeviceProxy(context.Context, contracts.Device, string) error
+	ClearDeviceProxy(context.Context, contracts.Device) error
 }

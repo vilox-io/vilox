@@ -140,7 +140,7 @@ type DecoderStream struct {
 
 func (m Manager) OpenDecoderStream(ctx context.Context, id, version, decoderID string, flow contracts.Flow, configuration []byte, started func(*DecoderStream) error) (*DecoderStream, DecoderStreamResponse, error) {
 	m.Kind = "cli"
-	p, release, err := m.Acquire(id, version)
+	p, release, err := m.Acquire(id)
 	if err != nil {
 		return nil, DecoderStreamResponse{}, err
 	}

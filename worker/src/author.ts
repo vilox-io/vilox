@@ -1,4 +1,4 @@
-import {errorDiagnostics,DefinitionMismatchError,CollectionValidationError} from "./author-error.js";
+import {errorDiagnostics} from "./author-error.js";
 import {readFileSync,realpathSync} from "node:fs";
 import {resolve,relative,sep} from "node:path";
 import {runtime,hash,type TestOptions,type Registration,type AuthorHook,type AuthorFailure,type AuthorExecution} from "./runtime.js";
@@ -125,26 +125,11 @@ export function asset(path: string): Buffer {
   const r = runtime();
   if (!path || path.startsWith("/") || path.split(/[\\/]/).includes(".."))
     throw new Error("Asset must be inside workspace");
-  let a = r.assets[path];
-  if (a) {
-    const b = Buffer.from(a.base64, "base64");
-    if (hash(b) !== a.hash) throw new DefinitionMismatchError("DEFINITION_MISMATCH: asset hash");
-    return b;
-  }
-  if (r.frozen) {
-    if (r.mode === "collect") throw new CollectionValidationError("AUTHOR_ASSET_NOT_FROZEN", JSON.stringify(path));
-    throw new DefinitionMismatchError(`DEFINITION_MISMATCH: missing frozen asset ${JSON.stringify(path)}`);
-  }
   const full = realpathSync(resolve(r.root, path));
   const rel = relative(realpathSync(r.root), full);
   if (rel === ".." || rel.startsWith(".." + sep))
     throw new Error("Asset escapes workspace");
-  const b = readFileSync(full);
-  if (b.length > 32 * 1024 * 1024)
-    throw new Error("Asset exceeds 32MB freeze budget");
-  a = { path, hash: hash(b), base64: b.toString("base64") };
-  r.assets[path] = a;
-  return b;
+  return readFileSync(full);
 }
 function csv(text: string): Record<string, string>[] {
   const rows: string[][] = [];

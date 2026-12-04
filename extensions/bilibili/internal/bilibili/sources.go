@@ -33,7 +33,7 @@ func ResolveApp(ctx context.Context, input ResolveAppInput) (Resolution, error) 
 		return result, err
 	}
 	commit := strings.TrimSpace(input.Commit)
-	if commit == "" && input.Source == "fawkes" && input.Build != "" {
+	if commit == "" && input.Build != "" {
 		commit, err = fawkesBuildCommit(ctx, input.Platform, input.Build)
 		if err != nil {
 			return result, err
@@ -112,6 +112,7 @@ func bapisPinnedCommit(ctx context.Context, kntr *gitRepo, commit string) (strin
 type SearchInput struct {
 	Query          string   `json:"query"`
 	Kinds          []string `json:"kinds,omitempty"`
+	Paths          []string `json:"paths,omitempty"`
 	Commit         string   `json:"commit,omitempty"`
 	AppCommit      string   `json:"appCommit,omitempty"`
 	ProtocolCommit string   `json:"protocolCommit,omitempty"`
@@ -126,6 +127,7 @@ type SearchResult struct {
 
 type SearchOutput struct {
 	Results []SearchResult `json:"results"`
+	Skipped int            `json:"skipped"`
 }
 
 func SearchSources(ctx context.Context, input SearchInput) (SearchOutput, error) {
@@ -147,6 +149,7 @@ func SearchSources(ctx context.Context, input SearchInput) (SearchOutput, error)
 		commit = "master"
 	}
 	output := SearchOutput{Results: []SearchResult{}}
+	skipped := map[string]bool{}
 	if kinds["code"] || kinds["knowledge"] {
 		kntr, err := openRepo("kntr")
 		if err != nil {
@@ -157,9 +160,16 @@ func SearchSources(ctx context.Context, input SearchInput) (SearchOutput, error)
 			return output, err
 		}
 		if kinds["code"] {
-			lines, err := kntr.grep(ctx, resolved, input.Query, "", 20)
+			paths := input.Paths
+			if len(paths) == 0 {
+				paths = []string{"srcs/"}
+			}
+			lines, missing, err := kntr.grep(ctx, resolved, input.Query, paths, 20)
 			if err != nil {
 				return output, err
+			}
+			for _, name := range missing {
+				skipped[name] = true
 			}
 			for _, line := range lines {
 				if result, ok := grepResult("kntr", "kntr", resolved, line); ok {
@@ -168,9 +178,12 @@ func SearchSources(ctx context.Context, input SearchInput) (SearchOutput, error)
 			}
 		}
 		if kinds["knowledge"] {
-			lines, err := kntr.grep(ctx, resolved, input.Query, ":(glob)**/.knowledge/**", 20)
+			lines, missing, err := kntr.grep(ctx, resolved, input.Query, []string{":(glob)**/.knowledge/**"}, 20)
 			if err != nil {
 				return output, err
+			}
+			for _, name := range missing {
+				skipped[name] = true
 			}
 			for _, line := range lines {
 				if result, ok := grepResult("knowledge", "knowledge", resolved, line); ok {
@@ -202,9 +215,12 @@ func SearchSources(ctx context.Context, input SearchInput) (SearchOutput, error)
 		if err != nil {
 			return output, err
 		}
-		lines, err := bapis.grep(ctx, resolved, input.Query, "bilibili", 20)
+		lines, missing, err := bapis.grep(ctx, resolved, input.Query, []string{"bilibili"}, 20)
 		if err != nil {
 			return output, err
+		}
+		for _, name := range missing {
+			skipped[name] = true
 		}
 		for _, line := range lines {
 			if result, ok := grepResult("bapis", "bapis", resolved, line); ok {
@@ -219,6 +235,7 @@ func SearchSources(ctx context.Context, input SearchInput) (SearchOutput, error)
 		}
 		output.Results = append(output.Results, results...)
 	}
+	output.Skipped = len(skipped)
 	return output, nil
 }
 
@@ -288,7 +305,7 @@ func parseRef(ref string) (repository, commit, name string, err error) {
 	return repository, parts[0], parts[1], nil
 }
 
-func CompileDescriptor(ctx context.Context, reference, out string) (map[string]any, error) {
+func CompileDescriptor(ctx context.Context, reference string) (map[string]any, error) {
 	bapis, err := openRepo("bapis")
 	if err != nil {
 		return nil, err
@@ -296,6 +313,14 @@ func CompileDescriptor(ctx context.Context, reference, out string) (map[string]a
 	commit, err := bapis.resolve(ctx, reference)
 	if err != nil {
 		return nil, err
+	}
+	home, err := repoHome()
+	if err != nil {
+		return nil, err
+	}
+	file := filepath.Join(home, "descriptors", commit+".desc")
+	if _, err := os.Stat(file); err == nil {
+		return map[string]any{"file": file}, nil
 	}
 	paths, err := bapis.files(ctx, commit, "bilibili")
 	if err != nil {
@@ -329,10 +354,10 @@ func CompileDescriptor(ctx context.Context, reference, out string) (map[string]a
 	if err != nil {
 		return nil, err
 	}
-	if err := writeFileAtomic(out, bundle.Descriptor); err != nil {
+	if err := writeFileAtomic(file, bundle.Descriptor); err != nil {
 		return nil, err
 	}
-	return map[string]any{"commit": commit, "file": out, "sha256": bundle.Source.SHA256, "roots": len(roots)}, nil
+	return map[string]any{"file": file}, nil
 }
 
 func writeFileAtomic(name string, data []byte) error {

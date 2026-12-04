@@ -172,9 +172,6 @@ func (m Manager) Install(ctx context.Context, source string, reserved []string) 
 	}
 	contributions := []Installed{{Manifest: p}}
 	for id, r := range values {
-		if id == p.ID && r.Kind != p.Kind {
-			return Installed{}, errors.New("PLUGIN_KIND_CHANGED")
-		}
 		if id != p.ID && p.Kind == "cli" && r.Command == p.Command {
 			installed, err := m.installed(id, r)
 			if err != nil {
@@ -239,7 +236,7 @@ func (m Manager) Enable(id string, enabled bool) (Installed, error) {
 
 // Acquire selects the active version and leases it under the registry lock.
 // Removal cannot unlink the selected package between lookup and lease creation.
-func (m Manager) Acquire(id, expectedVersion string) (Installed, func(), error) {
+func (m Manager) Acquire(id string) (Installed, func(), error) {
 	lock, err := m.lock()
 	if err != nil {
 		return Installed{}, nil, err
@@ -258,9 +255,6 @@ func (m Manager) Acquire(id, expectedVersion string) (Installed, func(), error) 
 	}
 	if !r.Enabled {
 		return Installed{}, nil, errors.New("PLUGIN_DISABLED")
-	}
-	if r.Version != expectedVersion {
-		return Installed{}, nil, errors.New("PLUGIN_VERSION_CHANGED")
 	}
 	p, err := m.installed(id, r)
 	if err != nil {

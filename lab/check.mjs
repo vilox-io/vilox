@@ -130,24 +130,39 @@ async function preparationChecks(directory) {
   });
   const { launchArguments, open, backendState } = await import(pathToFileURL(helper).href);
   function fixture(platform) {
+    const deadline = Date.now() + 60_000;
     sdk.installRuntime({
       mode: 'attempt', root: directory, tests: [], assets: {}, currentFile: '', deviceId: 'device-a',
-      platform, deadline: Date.now() + 60_000, signal: new AbortController().signal, fenced: false, frozen: true,
+      platform, deadline, signal: new AbortController().signal, fenced: false, frozen: true,
     });
     const events = [];
     const backendCalls = [];
     return {
       events,
       backendCalls,
-      ui: { observe: async () => { assert.fail('Lab preparation must not call ui.observe to discover device identity'); } },
+      timeouts: Object.freeze({
+        assertionMs: 5000,
+        remainingMs: () => {
+          const remaining = Math.floor(deadline - Date.now());
+          if (remaining < 1) throw new Error('TEST_TIMEOUT');
+          return remaining;
+        },
+      }),
+      ui: {
+        observe: async () => { assert.fail('Lab preparation must not call ui.observe to discover device identity'); },
+        locator: () => ({
+          click: async () => {},
+          scrollIntoViewIfNeeded: async () => {},
+          waitFor: async () => {},
+        }),
+      },
       backend: { get: async (path, options) => {
         backendCalls.push({ path, options });
         assert.deepEqual(options, { origin: 'http://127.0.0.1:8787' }, 'Lab must query preparation from the host origin');
         if (path.startsWith('/qa/state?run=')) return { counts: {}, requests: [], logins: 0, orders: [], wsMessages: 0, sseStreams: 0, grpcCalls: 0 };
         assert.equal(path, '/qa/preparation');
-        return { instance: 'lab-instance', tlsFixture: { caDerBase64: 'AA==', caSha256: '00' } };
+        return { instance: 'lab-instance' };
       } },
-      net: { proxy: async () => ({ proxyAddress: '127.0.0.1:41234' }) },
       app: {
         terminate: async () => { events.push({ type: 'terminate' }); },
         launch: async options => { events.push({ type: 'launch', options }); },
@@ -155,9 +170,6 @@ async function preparationChecks(directory) {
     };
   }
   const checks = [];
-  const fixtureTLS = {
-    origin: 'https://lab.vilox.test:9443', instance: 'lab-instance', caDerBase64: 'AA==', caSha256: '00',
-  };
   const androidArguments = {
     labServer: 'https://lab.vilox.test:9443', labServerInstance: 'lab-instance', labRenderDelay: 'off',
     labRun: 'local-run', labStartup: 'off',
@@ -168,14 +180,10 @@ async function preparationChecks(directory) {
     assert.deepEqual(context.backendCalls, [{
       path: '/qa/preparation', options: { origin: 'http://127.0.0.1:8787' },
     }]);
-    if (platform === 'android') {
-      assert.deepEqual(args, androidArguments);
-    } else {
-      const { labFixtureTLS, ...withoutFixtureTLS } = args;
-      assert.deepEqual(withoutFixtureTLS, { ...androidArguments, labProxy: '127.0.0.1:41234' });
-      assert.deepEqual(JSON.parse(labFixtureTLS), fixtureTLS);
-    }
-    checks.push(platform + ' launch arguments carry the shared Lab endpoint and platform TLS fixture');
+    assert.deepEqual(args, androidArguments);
+    assert.equal('labProxy' in args, false);
+    assert.equal('labFixtureTLS' in args, false);
+    checks.push(platform + ' launch arguments carry only the shared Lab endpoint');
   }
   const stateContext = fixture('android');
   await backendState(stateContext, 'state-run');

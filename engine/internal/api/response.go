@@ -35,6 +35,10 @@ func (s *Server) response(result any, e error) contracts.APIResponse {
 		code = "OPERATION_FAILED"
 	}
 	data := any(nil)
+	var carrier interface{ OutcomeData() any }
+	if errors.As(e, &carrier) {
+		data = carrier.OutcomeData()
+	}
 	var appErr *appOperationError
 	if errors.As(e, &appErr) {
 		fields := map[string]any{"operationId": appErr.operationID, "state": appErr.state}
@@ -101,7 +105,6 @@ func publicMessage(code string) string {
 	messages["COVERAGE_MANIFEST_PARENT_INVALID"] = "需求引用了不存在的父需求 ID。"
 	messages["COVERAGE_MANIFEST_PARENT_CYCLE"] = "需求的父子引用形成了循环。"
 	messages["COVERAGE_READINESS_REASON_REQUIRED"] = "待确认、冲突或不适用的变体必须说明原因。"
-	messages["COVERAGE_SOURCE_CHANGED"] = "覆盖源文件已在预览后变化，请重新预览并核对。"
 	messages["COVERAGE_REVISION_CONFLICT"] = "覆盖索引已有新版本，请重新预览版本差异后再导入。"
 	messages["COVERAGE_REVISION_INVALID"] = "覆盖索引版本记录不完整或不一致，请保留原记录并检查。"
 	messages["COVERAGE_RUN_SCOPE_INVALID"] = "所选运行不属于当前工作区，未关联到覆盖矩阵。"

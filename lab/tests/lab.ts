@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { runtime, type TestContext } from '@vilox/test';
+import { type TestContext } from '@vilox/test';
 
 // Shared Lab helpers. No sleeps anywhere: every wait is on UI or backend state.
 
@@ -14,17 +14,9 @@ export const deviceBackendURL = (context: TestContext, path: string) =>
 export const backendOrigin = (context: TestContext) => HOST_ORIGIN;
 
 export async function launchArguments(context: TestContext, run: string, renderDelay = 'off') {
-  const prep = await context.backend.get<{ instance: string; tlsFixture: { caDerBase64: string; caSha256: string } }>(
-    '/qa/preparation', { origin: HOST_ORIGIN });
-  const args: Record<string, string> = { labServer: DEVICE_ORIGIN, labServerInstance: prep.instance,
+  const prep = await context.backend.get<{ instance: string }>('/qa/preparation', { origin: HOST_ORIGIN });
+  return { labServer: DEVICE_ORIGIN, labServerInstance: prep.instance,
     labRenderDelay: renderDelay, labRun: run, labStartup: 'off' };
-  const platform = runtime().platform;
-  if (platform === 'ios' || platform === 'harmony') {
-    args.labFixtureTLS = JSON.stringify({ origin: DEVICE_ORIGIN, instance: prep.instance,
-      caDerBase64: prep.tlsFixture.caDerBase64, caSha256: prep.tlsFixture.caSha256 });
-    args.labProxy = (await context.net.proxy()).proxyAddress;
-  }
-  return args;
 }
 
 export async function open(context: TestContext, screen: string, options: { renderDelay?: string } = {}): Promise<string> {

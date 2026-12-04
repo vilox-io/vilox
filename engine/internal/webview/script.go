@@ -14,50 +14,40 @@ func fixedFunction(parameters, body string) string {
 	return "function(" + parameters + "){\"use strict\";" + domSource + "\n" + body + "}"
 }
 
-var resolveRootFunction = fixedFunction("config", `if(!this.defaultView || this.defaultView.document!==this || this.URL!==config.url)throw Error("DOCUMENT_CHANGED");return rootPath(this,config.rootPath);`)
-var inspectFunction = fixedFunction("root,config", `live(this,root,config);const all=query(root,config.selector);const nodes=all.slice(0,1000);const shown=rootVisible(this,config.rootPath);return{snapshot:{complete:all.length<=1000,total:all.length,elements:nodes.map(element=>{const value=state(element);value.visible=value.visible&&shown;return value})},nodes};`)
+var resolveRootFunction = fixedFunction("config", `return rootPath(this,config.rootPath);`)
+var inspectFunction = fixedFunction("root,config", `if(this.location&&config.url&&this.location.href!==config.url)throw Error("WEBVIEW_DOCUMENT_UNAVAILABLE");const all=query(root,config.selector);const nodes=all.slice(0,1000);const shown=rootVisible(this,config.rootPath);return{snapshot:{complete:all.length<=1000,total:all.length,elements:nodes.map(element=>{const value=state(element);value.visible=value.visible&&shown;return value})},nodes};`)
 var snapshotFunction = `function(){"use strict";return this.snapshot;}`
-var frameHostFunction = fixedFunction("root,config", `live(this,root,config);const hosts=root.querySelectorAll(config.selector);if(hosts.length!==1||!['IFRAME','FRAME'].includes(hosts[0].tagName))throw Error("FRAME_OWNER_UNAVAILABLE");return hosts[0];`)
-var frameCheckFunction = fixedFunction("root,host,config", `live(this,root,config);const hosts=root.querySelectorAll(config.selector);return hosts.length===1&&hosts[0]===host&&host.isConnected;`)
-var frameRenderedFunction = fixedFunction("root,host,config", `live(this,root,config);const hosts=root.querySelectorAll(config.selector);return hosts.length===1&&hosts[0]===host&&rendered(host)&&rootRendered(this,config.rootPath);`)
-var framePointFunction = fixedFunction("root,host,config,point", `live(this,root,config);const hosts=root.querySelectorAll(config.selector);if(hosts.length!==1||hosts[0]!==host)throw Error("FRAME_OWNER_CHANGED");const box=host.getBoundingClientRect();if(host.offsetWidth<=0||host.offsetHeight<=0)return{x:0,y:0,visible:false,uncovered:false};const x=box.x+(host.clientLeft+point.x)*box.width/host.offsetWidth,y=box.y+(host.clientTop+point.y)*box.height/host.offsetHeight;const shown=point.x>=0&&point.y>=0&&point.x<host.clientWidth&&point.y<host.clientHeight&&visible(host)&&rootVisible(this,config.rootPath)&&x>=0&&y>=0&&x<this.defaultView.innerWidth&&y<this.defaultView.innerHeight;return{x,y,visible:shown,uncovered:shown&&this.defaultView.getComputedStyle(host).transform==='none'&&targetPointUncovered(this,config.rootPath,root,host,x,y)};`)
-var frameScrollFunction = fixedFunction("root,host,config", `let effected=false;try{live(this,root,config);const hosts=root.querySelectorAll(config.selector);if(hosts.length!==1||hosts[0]!==host||!rendered(host)||!rootRendered(this,config.rootPath))throw Error("FRAME_OWNER_CHANGED_OR_HIDDEN");effected=true;host.scrollIntoView({block:'center',inline:'center',behavior:'instant'});live(this,root,config);if(!host.isConnected)throw Error("FRAME_REMOVED");return{phase:'completed'};}catch(error){return{phase:effected?'uncertain':'rejected'};}`)
+var frameHostFunction = fixedFunction("root,config", `const hosts=root.querySelectorAll(config.selector);if(hosts.length!==1||!['IFRAME','FRAME'].includes(hosts[0].tagName))throw Error("FRAME_OWNER_UNAVAILABLE");return hosts[0];`)
+var frameRenderedFunction = fixedFunction("root,host,config", `return rendered(host)&&rootRendered(this,config.rootPath);`)
+var framePointFunction = fixedFunction("root,host,config,point", `const box=host.getBoundingClientRect();if(host.offsetWidth<=0||host.offsetHeight<=0)return{x:0,y:0,visible:false,uncovered:false};const x=box.x+(host.clientLeft+point.x)*box.width/host.offsetWidth,y=box.y+(host.clientTop+point.y)*box.height/host.offsetHeight;const shown=point.x>=0&&point.y>=0&&point.x<host.clientWidth&&point.y<host.clientHeight&&visible(host)&&rootVisible(this,config.rootPath)&&x>=0&&y>=0&&x<this.defaultView.innerWidth&&y<this.defaultView.innerHeight;return{x,y,visible:shown,uncovered:shown&&this.defaultView.getComputedStyle(host).transform==='none'&&targetPointUncovered(this,config.rootPath,root,host,x,y)};`)
+var frameScrollFunction = fixedFunction("root,host,config", `if(!rendered(host)||!rootRendered(this,config.rootPath))return{phase:'rejected',reason:'frame not rendered'};host.scrollIntoView({block:'center',inline:'center',behavior:'instant'});return{phase:'completed'};`)
 var actionFunction = fixedFunction("root,capture,config", `
-let effected=false;
 try{
- live(this,root,config);
+ if(this.location&&config.url&&this.location.href!==config.url)throw Error("WEBVIEW_DOCUMENT_UNAVAILABLE");
  if(!capture || !capture.snapshot)throw Error("CAPTURE_UNAVAILABLE");
- const matches=query(root,config.selector);
- if(!capture.snapshot.complete || capture.nodes.length!==1 || matches.length!==1 || matches[0]!==capture.nodes[0])throw Error("TARGET_CHANGED_OR_AMBIGUOUS");
- const element=matches[0],before=state(element),expected=capture.snapshot.elements[0];
+ if(!capture.snapshot.complete || capture.nodes.length!==1)throw Error("TARGET_CAPTURE_INCOMPLETE");
+ const element=capture.nodes[0],before=state(element);
  before.visible=before.visible&&rootVisible(this,config.rootPath);
- if(!before.enabled || JSON.stringify(before)!==JSON.stringify(expected))throw Error("TARGET_CHANGED_OR_NOT_ACTIONABLE");
+ if(!element.isConnected)throw Error("TARGET_REMOVED");
+ if(!before.enabled)throw Error("TARGET_NOT_ENABLED");
  if(config.operation==="scroll") {
   if(!rendered(element) || !rootRendered(this,config.rootPath))throw Error("TARGET_NOT_RENDERED");
-  effected=true;element.scrollIntoView({block:"center",inline:"center",behavior:"instant"});
-  live(this,root,config);const fresh=query(root,config.selector);
-  if(!element.isConnected || fresh.length!==1 || fresh[0]!==element)throw Error("TARGET_CHANGED_AFTER_EFFECT");
+  element.scrollIntoView({block:"center",inline:"center",behavior:"instant"});
   return{phase:"completed"};
  }
  if(!before.visible || !rootVisible(this,config.rootPath))throw Error("ROOT_OR_TARGET_NOT_VISIBLE");
  if(!targetUncovered(this,config.rootPath,root,element))throw Error("TARGET_COVERED");
  if(config.operation==="fill" && !before.editable)throw Error("NOT_EDITABLE");
- const current=()=>{live(this,root,config);const fresh=query(root,config.selector);if(!element.isConnected || fresh.length!==1 || fresh[0]!==element || !state(element).editable)throw Error("TARGET_CHANGED_AFTER_EFFECT");};
- live(this,root,config);
- if(config.operation==="click") { effected=true;element.click();return{phase:"completed"}; }
- effected=true;element.focus();
- current();if(element.getRootNode().activeElement!==element)throw Error("FOCUS_NOT_CONFIRMED");
+ if(config.operation==="click") { element.click();return{phase:"completed"}; }
+ element.focus();
  const view=element.ownerDocument.defaultView;
  const prototype=element.tagName==="TEXTAREA"?view.HTMLTextAreaElement.prototype:view.HTMLInputElement.prototype;
  const setter=Object.getOwnPropertyDescriptor(prototype,"value").set;
  setter.call(element,config.text);
- current();
  element.dispatchEvent(new view.Event("input",{bubbles:true}));
- current();
  element.dispatchEvent(new view.Event("change",{bubbles:true}));
- current();if(element.value!==config.text)throw Error("VALUE_NOT_CONFIRMED");
  return{phase:"completed"};
-}catch(error){return{phase:effected?"uncertain":"rejected",reason:String(error && error.message || "DOM_FAILED").slice(0,120)};}
+}catch(error){return{phase:"rejected",reason:String(error && error.message || "DOM_FAILED").slice(0,120)};}
 `)
 
 func validateSelector(s Selector) error {

@@ -23,7 +23,7 @@ func TestResetRuntimeStateKeepsCasesConfigurationAndDeviceAlias(t *testing.T) {
 	}
 	device := contracts.Device{
 		DeviceID: deviceID, PlatformIdentityRef: "ios:keep", Platform: "ios", Model: "iPhone", OSVersion: "18.0",
-		Alias: "lab phone", BootIdentity: "boot_keep", Kind: "physical", Epoch: "epoch_old",
+		Alias: "office phone", BootIdentity: "boot_keep", Kind: "physical", Epoch: "epoch_old",
 		HoldID: "hold_old", ActiveInputID: "input_old",
 		DebugTarget: "target_old", PreparationID: "preparation_old", SessionID: "session_old",
 		NativeSequence: 7,
@@ -41,7 +41,7 @@ func TestResetRuntimeStateKeepsCasesConfigurationAndDeviceAlias(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err = db.Put(ctx, "device_alias", deviceID, "", map[string]string{"alias": "lab phone"}); err != nil {
+	if err = db.Put(ctx, "device_alias", deviceID, "", map[string]string{"alias": "office phone"}); err != nil {
 		t.Fatal(err)
 	}
 	for _, document := range []struct {
@@ -81,11 +81,11 @@ func TestResetRuntimeStateKeepsCasesConfigurationAndDeviceAlias(t *testing.T) {
 	if _, err := db.Get(ctx, "device_alias", deviceID, &alias); err != nil {
 		t.Fatalf("kept device alias: %v", err)
 	}
-	if alias["alias"] != "lab phone" {
+	if alias["alias"] != "office phone" {
 		t.Fatalf("device alias = %#v", alias)
 	}
-	if _, err := db.Get(ctx, "definition", "definition_keep", &map[string]any{}); err != nil {
-		t.Fatalf("kept definition: %v", err)
+	if _, err := db.Get(ctx, "definition", "definition_keep", &map[string]any{}); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("definition after restart = %v, want live-only (ErrNotFound)", err)
 	}
 	for _, table := range startupRuntimeTables {
 		var count int64
@@ -97,7 +97,7 @@ func TestResetRuntimeStateKeepsCasesConfigurationAndDeviceAlias(t *testing.T) {
 		}
 	}
 	var kindCount int64
-	if err := db.DB.QueryRowContext(ctx, "SELECT count(*) FROM docs WHERE kind NOT IN ('definition','device_alias')").Scan(&kindCount); err != nil {
+	if err := db.DB.QueryRowContext(ctx, "SELECT count(*) FROM docs WHERE kind NOT IN ('device_alias')").Scan(&kindCount); err != nil {
 		t.Fatal(err)
 	}
 	if kindCount != 0 {

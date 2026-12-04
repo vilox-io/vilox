@@ -1,9 +1,8 @@
 # Harmony UiTest boundary
 
-Vilox owns native admission, local stop, epochs and the durable input journal in
-its App executor. One preparation-owned official UiTest extension process serves
-all framework reads and input primitives. Importing `@ohos.UiTest` in another
-process opens a competing AAMS connection, so that path is absent.
+The Harmony App executor reads native UI state and submits input through one
+official UiTest extension process. Importing `@ohos.UiTest` in another process
+opens a competing AAMS connection, so that path is absent.
 
 The adapter was traced against OpenHarmony `testfwk_arkxtest` commit
 `a9a8b4700b0b79ee0057f36de6e351d7e647a656`:
@@ -11,12 +10,9 @@ The adapter was traced against OpenHarmony `testfwk_arkxtest` commit
 - `uitest/addon/extension_c_api.h` and `extension_executor.cpp` define official
   `startCapture("dumpLayout")` and `callThroughMessage({api,this,args})` APIs.
   The retained Apache-2.0 header is under `device/harmony/uitest`. Vilox compiles
-  its adapter for arm64 and x86_64 with the official installed NDK, packages
-  both products in the main HAP, validates the selected ELF before setup and
-  transfers the selected frozen product with a read-back SHA-256 check.
-- Engine records material, loopback forward and process ownership before each
-  setup effect. Every response must match the native-source hash frozen in that
-  preparation and its binding, including after an Engine update. The bridge accepts only the executor's fixed
+  its adapter for arm64 and x86_64 with the official installed NDK and packages
+  both products in the main HAP. Setup selects one bridge binary and transfers
+  it through the loopback forward. The bridge accepts only the executor's fixed
   API allowlist, validates caller types and request framing, and never retries.
 - Screenshot descriptors are opened and immediately unlinked inside the same
   UiTest process. Bounded PNG bytes return directly over loopback. Neither a
@@ -25,7 +21,7 @@ The adapter was traced against OpenHarmony `testfwk_arkxtest` commit
   `Component.getAccessibilityId` as the numeric accessibility identity;
   `On.id` / `Component.getId` are business resource ids. The executor uses
   actual native component handles, releases temporary backend objects at the
-  operation boundary and retains only its preparation's driver handle.
+  operation boundary and retains one driver handle for the active session.
 - `uitest/core/ui_model.cpp` serializes real child edges, accessibility id,
   host window id, hashcode, bounds, visibility and interaction attributes.
   `widget_operator.cpp` resolves retained widgets for click/replacement input.

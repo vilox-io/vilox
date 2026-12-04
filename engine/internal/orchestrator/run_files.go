@@ -32,6 +32,7 @@ type RunRequest struct {
 	Commits     map[string]rundir.Commit
 	Kind        string
 	Repeat      int
+	Project     string
 	Scene       map[string]any
 	RerunOf     string
 	Environment map[string]any
@@ -79,19 +80,17 @@ func (o *Orchestrator) StartFiles(ctx context.Context, workspace string, request
 	if err != nil {
 		return "", err
 	}
-	cases, entries, err := resolveRunCases(w.Root, request.Cases)
+	selections, entries, err := resolveRunCases(w.Root, request.Cases)
 	if err != nil {
 		return "", err
 	}
-	definition, err := o.Collect(ctx, workspace, entries, nil, "")
+	definition, err := o.Collect(ctx, workspace, entries, nil, request.Project)
 	if err != nil {
 		return "", err
 	}
-	for index := range cases {
-		if test, ok := manifestTestForCase(w.Root, definition.Manifest, cases[index].Path); ok {
-			cases[index].TestID = test.TestID
-			cases[index].Title = test.Title
-		}
+	cases, err := runCasesForManifest(w.Root, definition.Manifest, selections)
+	if err != nil {
+		return "", err
 	}
 	devices := []contracts.Device{}
 	app := rundir.App{
@@ -135,7 +134,6 @@ func (o *Orchestrator) StartFiles(ctx context.Context, workspace string, request
 		Cells:       append([]rundir.CellRef{}, request.Cells...),
 		App:         app,
 		Environment: request.Environment, Scene: request.Scene, Commits: commits,
-		DefinitionHash: definition.DefinitionHash,
 	}
 	run, err := rundir.Create(w.Root, plan)
 	if err != nil {
@@ -156,9 +154,6 @@ func (o *Orchestrator) StartFiles(ctx context.Context, workspace string, request
 				continue
 			}
 			test, collected := tests[item.TestID]
-			if !collected {
-				test, collected = manifestTestForCase(run.Root(), definition.Manifest, item.Path)
-			}
 			batches[device.DeviceID] = append(batches[device.DeviceID], &queuedCell{
 				state: state, caseItem: item, test: test, definition: definition,
 				provider: provider, deviceID: device.DeviceID,
@@ -297,30 +292,41 @@ func cellSelected(run *rundir.Run, caseID, deviceID string) bool {
 	return false
 }
 
-func resolveRunCases(root string, paths []string) ([]rundir.Case, []string, error) {
-	cases := []rundir.Case{}
+type runCaseSelection struct {
+	Path string
+	Test string
+}
+
+func resolveRunCases(root string, paths []string) ([]runCaseSelection, []string, error) {
+	selections := []runCaseSelection{}
 	entries := []string{}
 	seen := map[string]bool{}
 	for _, original := range paths {
-		relative, err := workspacePath(root, original)
+		name, testName := original, ""
+		if index := strings.Index(original, "#"); index >= 0 {
+			name, testName = original[:index], original[index+1:]
+			if name == "" || testName == "" {
+				return nil, nil, errors.New("RUN_CASE_SELECTOR_INVALID")
+			}
+		}
+		relative, err := workspacePath(root, name)
 		if err != nil {
 			return nil, nil, err
 		}
-		if seen[relative] {
-			continue
+		selections = append(selections, runCaseSelection{Path: relative, Test: testName})
+		if !seen[relative] {
+			seen[relative] = true
+			info, err := os.Stat(filepath.Join(root, filepath.FromSlash(relative)))
+			if err != nil {
+				return nil, nil, err
+			}
+			if info.IsDir() {
+				return nil, nil, errors.New("RUN_CASE_PATH_IS_DIRECTORY")
+			}
+			entries = append(entries, relative)
 		}
-		seen[relative] = true
-		info, err := os.Stat(filepath.Join(root, filepath.FromSlash(relative)))
-		if err != nil {
-			return nil, nil, err
-		}
-		if info.IsDir() {
-			return nil, nil, errors.New("RUN_CASE_PATH_IS_DIRECTORY")
-		}
-		cases = append(cases, rundir.Case{CaseID: relative, Path: relative})
-		entries = append(entries, relative)
 	}
-	return cases, entries, nil
+	return selections, entries, nil
 }
 
 func workspacePath(root, name string) (string, error) {
@@ -350,8 +356,9 @@ func workspacePath(root, name string) (string, error) {
 	return relative, nil
 }
 
-func manifestTestForCase(root string, manifest []workersup.ManifestTest, file string) (workersup.ManifestTest, bool) {
+func manifestTestsForFile(root string, manifest []workersup.ManifestTest, file string) []workersup.ManifestTest {
 	clean := path.Clean(filepath.ToSlash(file))
+	tests := []workersup.ManifestTest{}
 	for _, test := range manifest {
 		candidate := test.File
 		if filepath.IsAbs(candidate) {
@@ -360,10 +367,64 @@ func manifestTestForCase(root string, manifest []workersup.ManifestTest, file st
 			}
 		}
 		if path.Clean(filepath.ToSlash(candidate)) == clean {
-			return test, true
+			tests = append(tests, test)
 		}
 	}
-	return workersup.ManifestTest{}, false
+	return tests
+}
+
+func runCasesForManifest(root string, manifest []workersup.ManifestTest, selections []runCaseSelection) ([]rundir.Case, error) {
+	cases := []rundir.Case{}
+	seen := map[string]bool{}
+	for _, selection := range selections {
+		tests := manifestTestsForFile(root, manifest, selection.Path)
+		if selection.Test != "" {
+			matched := []workersup.ManifestTest{}
+			for _, test := range tests {
+				if test.TestID == selection.Test {
+					matched = []workersup.ManifestTest{test}
+					break
+				}
+			}
+			if len(matched) == 0 {
+				for _, test := range tests {
+					if test.Title == selection.Test {
+						matched = append(matched, test)
+					}
+				}
+			}
+			if len(matched) == 0 {
+				return nil, errors.New("RUN_CASE_TEST_NOT_FOUND")
+			}
+			if len(matched) > 1 {
+				return nil, errors.New("RUN_CASE_TEST_AMBIGUOUS")
+			}
+			tests = matched
+		}
+		if len(tests) == 0 {
+			// Preserve the explicit "not collected" cell for a file that
+			// registers no tests, rather than inventing a test identity.
+			if !seen[selection.Path] {
+				seen[selection.Path] = true
+				cases = append(cases, rundir.Case{CaseID: selection.Path, Path: selection.Path})
+			}
+			continue
+		}
+		for _, test := range tests {
+			caseID := selection.Path + "#" + test.TestID
+			if test.TestID == "" {
+				caseID = selection.Path
+			}
+			if seen[caseID] {
+				continue
+			}
+			seen[caseID] = true
+			cases = append(cases, rundir.Case{
+				CaseID: caseID, Path: selection.Path, Title: test.Title, TestID: test.TestID,
+			})
+		}
+	}
+	return cases, nil
 }
 
 // FileRun returns the run.json and result.json for one run.
@@ -422,7 +483,10 @@ func (o *Orchestrator) RerunFileRun(ctx context.Context, workspace, runID string
 		return "", err
 	}
 	plan := run.Plan()
-	paths, devices, selected := rerunSelection(run, cells)
+	paths, devices, selected, err := rerunSelection(run, cells)
+	if err != nil {
+		return "", err
+	}
 	if len(paths) == 0 || len(devices) == 0 {
 		return "", errors.New("RUN_RERUN_EMPTY")
 	}
@@ -441,24 +505,28 @@ type RunCellRef struct {
 	DeviceID string `json:"deviceId"`
 }
 
-func rerunSelection(run *rundir.Run, cells []RunCellRef) ([]string, []string, []rundir.CellRef) {
+func rerunSelection(run *rundir.Run, cells []RunCellRef) ([]string, []string, []rundir.CellRef, error) {
 	plan := run.Plan()
-	byPath := map[string]rundir.Case{}
+	byCase := map[string]rundir.Case{}
 	for _, item := range plan.Cases {
-		byPath[item.CaseID] = item
+		byCase[item.CaseID] = item
 	}
 	caseSeen, deviceSeen := map[string]bool{}, map[string]bool{}
 	paths, devices := []string{}, []string{}
 	selected := []rundir.CellRef{}
 	if len(cells) > 0 {
 		for _, cell := range cells {
-			item, ok := byPath[cell.CaseID]
-			if !ok || cell.DeviceID == "" {
-				continue
+			if cell.DeviceID == "" {
+				return nil, nil, nil, errors.New("RUN_CELLS_INVALID")
 			}
-			if !caseSeen[item.Path] {
-				caseSeen[item.Path] = true
-				paths = append(paths, item.Path)
+			item, ok := byCase[cell.CaseID]
+			if !ok {
+				return nil, nil, nil, errors.New("RUN_CELL_NOT_FOUND")
+			}
+			selector := runCaseSelector(item)
+			if !caseSeen[selector] {
+				caseSeen[selector] = true
+				paths = append(paths, selector)
 			}
 			if !deviceSeen[cell.DeviceID] {
 				deviceSeen[cell.DeviceID] = true
@@ -466,7 +534,7 @@ func rerunSelection(run *rundir.Run, cells []RunCellRef) ([]string, []string, []
 			}
 			selected = append(selected, rundir.CellRef{CaseID: item.CaseID, DeviceID: cell.DeviceID})
 		}
-		return paths, devices, selected
+		return paths, devices, selected, nil
 	}
 	last := map[string]string{}
 	for _, result := range run.Results() {
@@ -477,9 +545,10 @@ func rerunSelection(run *rundir.Run, cells []RunCellRef) ([]string, []string, []
 			if last[item.CaseID+"\x00"+device] != rundir.StatusFailed {
 				continue
 			}
-			if !caseSeen[item.Path] {
-				caseSeen[item.Path] = true
-				paths = append(paths, item.Path)
+			selector := runCaseSelector(item)
+			if !caseSeen[selector] {
+				caseSeen[selector] = true
+				paths = append(paths, selector)
 			}
 			if !deviceSeen[device] {
 				deviceSeen[device] = true
@@ -488,7 +557,14 @@ func rerunSelection(run *rundir.Run, cells []RunCellRef) ([]string, []string, []
 			selected = append(selected, rundir.CellRef{CaseID: item.CaseID, DeviceID: device})
 		}
 	}
-	return paths, devices, selected
+	return paths, devices, selected, nil
+}
+
+func runCaseSelector(item rundir.Case) string {
+	if item.TestID != "" {
+		return item.Path + "#" + item.TestID
+	}
+	return item.Path
 }
 
 func terminalRunStatus(status string) bool {
@@ -589,9 +665,21 @@ func (o *Orchestrator) ExportFileRun(ctx context.Context, workspace, runID strin
 	}
 	files := map[string][]byte{}
 	plan := run.Plan()
+	results, err := filteredResults(run, cells)
+	if err != nil {
+		return "", err
+	}
+	selectedCases, selectedDevices, selectedCells, err := exportSelection(plan, results, cells)
+	if err != nil {
+		return "", err
+	}
+	exportedPlan := plan
+	exportedPlan.Cases = selectedCases
+	exportedPlan.Devices = selectedDevices
+	exportedPlan.Cells = selectedCells
 	bundle := map[string]any{
 		"runId": runID, "kind": plan.Kind, "repeat": plan.Repeat, "rerunOf": plan.RerunOf,
-		"cases": plan.Cases, "devices": plan.Devices, "cells": plan.Cells, "appRef": plan.App,
+		"cases": exportedPlan.Cases, "devices": exportedPlan.Devices, "cells": exportedPlan.Cells, "appRef": plan.App,
 		"environment": plan.Environment, "scene": plan.Scene, "commits": plan.Commits,
 	}
 	raw, err := json.MarshalIndent(bundle, "", "  ")
@@ -600,7 +688,7 @@ func (o *Orchestrator) ExportFileRun(ctx context.Context, workspace, runID strin
 	}
 	files["bundle.json"] = append(raw, '\n')
 	casePaths := []string{}
-	for _, item := range run.Plan().Cases {
+	for _, item := range exportedPlan.Cases {
 		casePaths = append(casePaths, item.Path)
 	}
 	for name, data := range collectCaseSources(w.Root, casePaths) {
@@ -609,7 +697,7 @@ func (o *Orchestrator) ExportFileRun(ctx context.Context, workspace, runID strin
 	for name, data := range collectMockSources(w.Root, casePaths) {
 		files[name] = data
 	}
-	result := filteredResult(run, cells)
+	result := fileResult{RunID: run.ID(), Status: run.Record().Status, Cells: results}
 	resultRaw, err := json.MarshalIndent(result, "", "  ")
 	if err != nil {
 		return "", err
@@ -648,11 +736,22 @@ type fileResult struct {
 	Cells  []rundir.CellResult `json:"cells"`
 }
 
-func filteredResult(run *rundir.Run, cells []RunCellRef) fileResult {
+func filteredResults(run *rundir.Run, cells []RunCellRef) ([]rundir.CellResult, error) {
 	results := run.Results()
 	if len(cells) > 0 {
+		byCase := map[string]bool{}
+		for _, item := range run.Plan().Cases {
+			byCase[item.CaseID] = true
+		}
+		devices := map[string]bool{}
+		for _, device := range run.Plan().Devices {
+			devices[device] = true
+		}
 		wanted := map[string]bool{}
 		for _, cell := range cells {
+			if cell.DeviceID == "" || !byCase[cell.CaseID] || !devices[cell.DeviceID] {
+				return nil, errors.New("RUN_CELL_NOT_FOUND")
+			}
 			wanted[cell.CaseID+"\x00"+cell.DeviceID] = true
 		}
 		filtered := []rundir.CellResult{}
@@ -663,7 +762,49 @@ func filteredResult(run *rundir.Run, cells []RunCellRef) fileResult {
 		}
 		results = filtered
 	}
-	return fileResult{RunID: run.ID(), Status: run.Record().Status, Cells: results}
+	return results, nil
+}
+
+func exportSelection(plan rundir.Plan, results []rundir.CellResult, cells []RunCellRef) ([]rundir.Case, []string, []rundir.CellRef, error) {
+	if len(cells) == 0 {
+		return plan.Cases, plan.Devices, plan.Cells, nil
+	}
+	wantedCases, wantedDevices := map[string]bool{}, map[string]bool{}
+	for _, cell := range cells {
+		wantedCases[cell.CaseID] = true
+		wantedDevices[cell.DeviceID] = true
+	}
+	cases := []rundir.Case{}
+	for _, item := range plan.Cases {
+		if wantedCases[item.CaseID] {
+			cases = append(cases, item)
+		}
+	}
+	devices := []string{}
+	for _, device := range plan.Devices {
+		if wantedDevices[device] {
+			devices = append(devices, device)
+		}
+	}
+	selected := []rundir.CellRef{}
+	if len(plan.Cells) > 0 {
+		for _, cell := range plan.Cells {
+			if wantedCases[cell.CaseID] && wantedDevices[cell.DeviceID] {
+				selected = append(selected, cell)
+			}
+		}
+	}
+	if len(selected) == 0 {
+		for _, result := range results {
+			if wantedCases[result.CaseID] && wantedDevices[result.DeviceID] {
+				selected = append(selected, rundir.CellRef{CaseID: result.CaseID, DeviceID: result.DeviceID})
+			}
+		}
+	}
+	if len(cases) == 0 || len(devices) == 0 {
+		return nil, nil, nil, errors.New("RUN_CELL_NOT_FOUND")
+	}
+	return cases, devices, selected, nil
 }
 
 func collectCaseSources(root string, entries []string) map[string][]byte {

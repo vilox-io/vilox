@@ -52,10 +52,10 @@ func (o *Orchestrator) collectTypeScript(ctx context.Context, workspace string, 
 	copyConfig["authoring"] = map[string]any{"kind": "typescript", "entryPoints": append([]string{}, entries...)}
 	var d workersup.Definition
 	if source == nil {
-		d, e = o.Workers.Collect(ctx, workspace, w.Root, entries, copyConfig)
+		d, e = o.Workers.Collect(ctx, w.Root, entries, copyConfig)
 	} else {
 		copyConfig["authoring"] = map[string]any{"kind": "typescript", "sourceHash": workersup.Hash([]byte(*source))}
-		d, e = o.Workers.CollectSource(ctx, workspace, w.Root, *source, copyConfig)
+		d, e = o.Workers.CollectSource(ctx, w.Root, *source, copyConfig)
 	}
 	if e != nil {
 		return d, e

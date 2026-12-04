@@ -107,10 +107,17 @@ type capturePlane struct {
 	endpoints       map[string]*captureEndpoint
 	retired         map[string]*captureEndpoint
 	deviceMocks     map[string][]Rule
+	mockAttempts    map[string]string
+	mockStates      map[string]*mockSequenceState
 	sceneRules      []Rule
 	sceneWorkspace  string
 	environment     *networkEnvironment
 	macProxyStarted bool
+}
+
+type mockSequenceState struct {
+	step      int
+	remaining int64
 }
 
 type captureDevice struct {
@@ -121,7 +128,16 @@ type captureDevice struct {
 	Reverse   bool
 	SystemSet bool
 	Active    bool
+	Proxy     DeviceProxyMode
 }
+
+type DeviceProxyMode string
+
+const (
+	DeviceProxyAutomatic DeviceProxyMode = "automatic"
+	DeviceProxyMacSystem DeviceProxyMode = "mac_system"
+	DeviceProxyManual    DeviceProxyMode = "manual"
+)
 
 type captureEndpoint struct {
 	proxy     string
@@ -139,10 +155,12 @@ type captureEndpoint struct {
 
 func newCapturePlane() *capturePlane {
 	return &capturePlane{
-		devices:     map[string]*captureDevice{},
-		endpoints:   map[string]*captureEndpoint{},
-		retired:     map[string]*captureEndpoint{},
-		deviceMocks: map[string][]Rule{},
+		devices:      map[string]*captureDevice{},
+		endpoints:    map[string]*captureEndpoint{},
+		retired:      map[string]*captureEndpoint{},
+		deviceMocks:  map[string][]Rule{},
+		mockAttempts: map[string]string{},
+		mockStates:   map[string]*mockSequenceState{},
 	}
 }
 
@@ -172,8 +190,9 @@ func (n *Netplane) SetWorkspace(ctx context.Context, workspace string) error {
 	return nil
 }
 
-// EnsureDevice opens the device's fixed proxy port and points the device at it.
-// The Mac system proxy is changed only for an iOS simulator.
+// EnsureDevice opens the device's fixed proxy port and routes the device to it.
+// Android uses a global setting, HarmonyOS simulator a reverse route, iOS
+// simulator the Mac system proxy; physical devices use the LAN address.
 func (n *Netplane) EnsureDevice(ctx context.Context, device contracts.Device) (string, error) {
 	if n == nil || n.capture == nil {
 		return "", errors.New("NETPLANE_UNAVAILABLE")
@@ -200,17 +219,18 @@ func (n *Netplane) EnsureDevice(ctx context.Context, device contracts.Device) (s
 			return "", err
 		}
 	}
-	host := "127.0.0.1"
 	listenHost := "127.0.0.1"
-	if device.Kind == "physical" {
+	if device.Kind != "simulator" {
+		listenHost = "0.0.0.0"
+	}
+	proxy := net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
+	if device.Kind != "simulator" {
 		lan, probeErr := localRouteSource(ctx, "223.5.5.5")
 		if probeErr != nil {
 			return "", probeErr
 		}
-		host = lan.String()
-		listenHost = "0.0.0.0"
+		proxy = net.JoinHostPort(lan.String(), strconv.Itoa(port))
 	}
-	proxy := net.JoinHostPort(host, strconv.Itoa(port))
 	key := strconv.Itoa(port)
 
 	n.capture.mu.Lock()
@@ -259,14 +279,21 @@ func (n *Netplane) EnsureDevice(ctx context.Context, device contracts.Device) (s
 		n.capture.mu.Unlock()
 	}
 	if device.Platform == "android" {
-		if err := setAndroidProxy(ctx, device, proxy); err != nil {
+		if err := n.setDeviceProxy(ctx, device, proxy); err != nil {
 			return "", err
 		}
 		n.capture.mu.Lock()
 		n.capture.devices[device.DeviceID].SystemSet = true
 		n.capture.mu.Unlock()
 	}
-	if device.Kind == "simulator" && (device.Platform == "android" || device.Platform == "harmony") {
+	if device.Platform == "harmony" && device.Kind == "simulator" {
+		if err := n.setDeviceProxy(ctx, device, proxy); err != nil {
+			return "", err
+		}
+		n.capture.mu.Lock()
+		n.capture.devices[device.DeviceID].Reverse = true
+		n.capture.mu.Unlock()
+	} else if device.Kind == "simulator" && device.Platform == "android" {
 		if err := addDeviceReverse(ctx, device, port); err != nil {
 			return "", err
 		}
@@ -274,7 +301,36 @@ func (n *Netplane) EnsureDevice(ctx context.Context, device contracts.Device) (s
 		n.capture.devices[device.DeviceID].Reverse = true
 		n.capture.mu.Unlock()
 	}
+	n.capture.mu.Lock()
+	if capture := n.capture.devices[device.DeviceID]; capture != nil {
+		capture.Proxy = deviceProxyMode(device)
+	}
+	n.capture.mu.Unlock()
 	return proxy, nil
+}
+
+func (n *Netplane) setDeviceProxy(ctx context.Context, device contracts.Device, proxy string) error {
+	if provider := n.proxyProvider(device.Platform); provider != nil {
+		return provider.SetDeviceProxy(ctx, device, proxy)
+	}
+	if device.Platform == "android" {
+		return setAndroidProxy(ctx, device, proxy)
+	}
+	if device.Platform == "harmony" {
+		_, port, err := net.SplitHostPort(proxy)
+		if err != nil {
+			return err
+		}
+		number, err := strconv.Atoi(port)
+		if err != nil {
+			return err
+		}
+		if device.Kind != "simulator" {
+			return nil
+		}
+		return addDeviceReverse(ctx, device, number)
+	}
+	return nil
 }
 
 func localRouteSource(ctx context.Context, peer string) (netip.Addr, error) {
@@ -293,7 +349,7 @@ func (n *Netplane) ensureSceneLoaded() error {
 	if loaded {
 		return nil
 	}
-	return n.ReloadScene()
+	return n.reloadScene()
 }
 
 func (n *Netplane) ensureCaptureWorkspace(ctx context.Context) error {
@@ -368,16 +424,32 @@ func (n *Netplane) StopDevice(ctx context.Context, deviceID string) error {
 	if ep != nil {
 		result = errors.Join(result, ep.server.Close())
 	}
-	if systemSet && device.Device.Platform == "android" {
-		result = errors.Join(result, clearAndroidProxy(ctx, device.Device))
-	}
-	if reverse {
-		result = errors.Join(result, removeDeviceReverse(ctx, device.Device, device.Port))
+	if n.proxyProvider(device.Device.Platform) != nil {
+		if systemSet && device.Device.Platform == "android" {
+			result = errors.Join(result, n.clearDeviceProxy(ctx, device.Device))
+		}
+		if reverse {
+			result = errors.Join(result, n.clearDeviceProxy(ctx, device.Device))
+		}
+	} else {
+		if systemSet && device.Device.Platform == "android" {
+			result = errors.Join(result, clearAndroidProxy(ctx, device.Device))
+		}
+		if reverse {
+			result = errors.Join(result, removeDeviceReverse(ctx, device.Device, device.Port))
+		}
 	}
 	if restoreMac {
 		result = errors.Join(result, RestoreMacSystemProxy(ctx, n.DB.Root))
 	}
 	return result
+}
+
+func (n *Netplane) clearDeviceProxy(ctx context.Context, device contracts.Device) error {
+	if provider := n.proxyProvider(device.Platform); provider != nil {
+		return provider.ClearDeviceProxy(ctx, device)
+	}
+	return nil
 }
 
 func (n *Netplane) DeviceProxy(deviceID string) string {
@@ -394,11 +466,83 @@ func (n *Netplane) DeviceProxy(deviceID string) string {
 	return ""
 }
 
+// DeviceProxyPlan returns the address, setup mode and user-facing hint for a
+// device's fixed capture entry. It does not open a listener or change device
+// settings.
+func (n *Netplane) DeviceProxyPlan(device contracts.Device) (contracts.DeviceProxy, error) {
+	if n == nil || n.capture == nil {
+		return contracts.DeviceProxy{}, errors.New("NETPLANE_UNAVAILABLE")
+	}
+	iosSimulator := device.Platform == "ios" && device.Kind == "simulator"
+	port := MacProxyPort
+	if !iosSimulator {
+		identity := device.PlatformIdentityRef
+		if identity == "" {
+			identity = device.DeviceID
+		}
+		var err error
+		port, err = DevicePort(n.DB.Root, identity)
+		if err != nil {
+			return contracts.DeviceProxy{}, err
+		}
+	}
+	address := net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
+	if device.Kind != "simulator" {
+		lan, err := localRouteSource(context.Background(), "223.5.5.5")
+		if err != nil {
+			return contracts.DeviceProxy{}, err
+		}
+		address = net.JoinHostPort(lan.String(), strconv.Itoa(port))
+	}
+	return contracts.DeviceProxy{
+		Address: address,
+		Mode:    string(deviceProxyMode(device)),
+		Hint:    deviceProxyHint(device, address, port),
+	}, nil
+}
+
+func deviceProxyMode(device contracts.Device) DeviceProxyMode {
+	if device.Platform == "ios" && device.Kind == "simulator" {
+		return DeviceProxyMacSystem
+	}
+	if device.Platform == "android" {
+		return DeviceProxyAutomatic
+	}
+	return DeviceProxyManual
+}
+
+func deviceProxyHint(device contracts.Device, address string, _ int) string {
+	switch {
+	case device.Platform == "harmony":
+		return "在 WLAN 代理里填 " + address
+	case device.Platform == "ios" && device.Kind == "physical":
+		return "在 Wi-Fi 代理里填 " + address
+	case device.Platform == "ios":
+		return "抓包期间使用 Mac 系统代理，结束后恢复"
+	case device.Platform == "android":
+		return "抓包命令自动设置 Android 系统代理"
+	default:
+		return ""
+	}
+}
+
 func (n *Netplane) SetDeviceMocks(deviceID string, rules []Rule) {
+	n.SetAttemptMocks(deviceID, "", rules)
+}
+
+func (n *Netplane) SetAttemptMocks(deviceID, attemptID string, rules []Rule) {
 	if n == nil || n.capture == nil {
 		return
 	}
 	n.capture.mu.Lock()
+	if n.capture.mockAttempts[deviceID] != attemptID {
+		for key := range n.capture.mockStates {
+			if strings.HasPrefix(key, deviceID+"\x00") {
+				delete(n.capture.mockStates, key)
+			}
+		}
+		n.capture.mockAttempts[deviceID] = attemptID
+	}
 	n.capture.deviceMocks[deviceID] = append([]Rule(nil), rules...)
 	n.capture.mu.Unlock()
 }
@@ -409,6 +553,12 @@ func (n *Netplane) ClearDeviceMocks(deviceID string) {
 	}
 	n.capture.mu.Lock()
 	delete(n.capture.deviceMocks, deviceID)
+	delete(n.capture.mockAttempts, deviceID)
+	for key := range n.capture.mockStates {
+		if strings.HasPrefix(key, deviceID+"\x00") {
+			delete(n.capture.mockStates, key)
+		}
+	}
 	n.capture.mu.Unlock()
 }
 
@@ -417,6 +567,19 @@ func (n *Netplane) ReloadScene() error {
 	if n == nil || n.capture == nil {
 		return nil
 	}
+	n.capture.mu.Lock()
+	hasPorts := len(n.capture.endpoints) != 0
+	if !hasPorts {
+		n.capture.sceneWorkspace = ""
+	}
+	n.capture.mu.Unlock()
+	if !hasPorts {
+		return nil
+	}
+	return n.reloadScene()
+}
+
+func (n *Netplane) reloadScene() error {
 	if err := n.ensureCaptureWorkspace(context.Background()); err != nil {
 		return err
 	}
@@ -713,6 +876,10 @@ func (n *Netplane) connectCapture(ep *captureEndpoint, w http.ResponseWriter, r 
 }
 
 func (n *Netplane) forwardUncaptured(w http.ResponseWriter, r *http.Request, scheme string) {
+	if webSocketUpgrade(r) {
+		n.tunnelWebSocket(w, r, scheme, nil, nil, time.Now(), nil, n.captureEnvironment())
+		return
+	}
 	outgoing := r.Clone(r.Context())
 	outgoing.RequestURI = ""
 	if outgoing.URL.Scheme == "" {
@@ -723,6 +890,11 @@ func (n *Netplane) forwardUncaptured(w http.ResponseWriter, r *http.Request, sch
 	}
 	outgoing.Host = outgoing.URL.Host
 	removeRequestHop(outgoing.Header, r.Header)
+	tlsConfig, err := upstreamTLSClientConfig(n.captureEnvironment())
+	if err != nil {
+		http.Error(w, "upstream TLS trust unavailable", http.StatusBadGateway)
+		return
+	}
 	transport := &http.Transport{
 		Proxy: func(req *http.Request) (*url.URL, error) {
 			if systemProxyBypassed(req.URL.Hostname()) {
@@ -731,11 +903,11 @@ func (n *Netplane) forwardUncaptured(w http.ResponseWriter, r *http.Request, sch
 			return currentSystemProxy(req.Context()).forRequest(req)
 		},
 		ForceAttemptHTTP2: true,
+		TLSClientConfig:   tlsConfig,
 	}
 	response, err := transport.RoundTrip(outgoing)
 	if err != nil {
-		http.Error(w, "upstream unavailable", http.StatusBadGateway)
-		return
+		panic(http.ErrAbortHandler)
 	}
 	defer response.Body.Close()
 	headers := response.Header.Clone()
@@ -825,6 +997,21 @@ func (n *Netplane) forwardCapture(w http.ResponseWriter, r *http.Request, scheme
 	flow.RequestBody, flow.RequestBodyBase64 = bodyText(decodedRequest)
 
 	rule := n.matchCaptureRule(flow.DeviceID, r)
+	if rule != nil && rule.Action == "mock" && rule.State != nil {
+		var exhausted string
+		rule, exhausted = n.advanceMockSequence(flow.DeviceID, *rule)
+		switch exhausted {
+		case "passThrough":
+			rule = nil
+		case "failClosed":
+			flow.RuleID = rule.ID
+			flow.Mock = true
+			flow.Error = "mock_sequence_exhausted"
+			http.Error(w, "mock sequence exhausted", http.StatusBadGateway)
+			n.finishFlow(ep, flow, started, "")
+			return
+		}
+	}
 	if rule != nil {
 		flow.RuleID = rule.ID
 		n.recordMockHit(ep.workspace, rule.ID)
@@ -938,6 +1125,17 @@ func (n *Netplane) forwardCapture(w http.ResponseWriter, r *http.Request, scheme
 			flow.Patched = true
 		}
 	}
+	if webSocketUpgrade(r) {
+		n.tunnelWebSocket(w, r, scheme, ep, flow, started, rule, environment)
+		return
+	}
+	tlsConfig, err := upstreamTLSClientConfig(environment)
+	if err != nil {
+		flow.Error = "upstream_tls_config_error"
+		http.Error(w, "upstream TLS trust unavailable", http.StatusBadGateway)
+		n.finishFlow(ep, flow, started, "")
+		return
+	}
 	transport := &http.Transport{
 		Proxy: func(req *http.Request) (*url.URL, error) {
 			if systemProxyBypassed(req.URL.Hostname()) {
@@ -946,6 +1144,7 @@ func (n *Netplane) forwardCapture(w http.ResponseWriter, r *http.Request, scheme
 			return currentSystemProxy(req.Context()).forRequest(req)
 		},
 		ForceAttemptHTTP2: true,
+		TLSClientConfig:   tlsConfig,
 	}
 	if environment != nil {
 		originalHost := outgoing.URL.Hostname()
@@ -960,15 +1159,14 @@ func (n *Netplane) forwardCapture(w http.ResponseWriter, r *http.Request, scheme
 			}
 			outgoing.URL.Host = net.JoinHostPort(target.String(), port)
 			outgoing.Host = originalAuthority
-			transport.TLSClientConfig = &tls.Config{ServerName: originalHost}
+			transport.TLSClientConfig.ServerName = originalHost
 		}
 	}
 	response, err := transport.RoundTrip(outgoing)
 	if err != nil {
 		flow.Error = "upstream_error"
-		http.Error(w, "upstream unavailable", http.StatusBadGateway)
 		n.finishFlow(ep, flow, started, "")
-		return
+		panic(http.ErrAbortHandler)
 	}
 	defer response.Body.Close()
 	flow.Status = int64(response.StatusCode)
@@ -1051,6 +1249,44 @@ func (w flushWriter) Write(body []byte) (int, error) {
 	n, err := w.writer.Write(body)
 	w.flusher.Flush()
 	return n, err
+}
+
+func (n *Netplane) advanceMockSequence(deviceID string, rule Rule) (*Rule, string) {
+	state := rule.State
+	if state == nil {
+		return &rule, ""
+	}
+	stateID := state.StateID
+	if stateID == "" {
+		stateID = rule.ID
+	}
+	key := deviceID + "\x00" + stateID
+	n.capture.mu.Lock()
+	position := n.capture.mockStates[key]
+	if position == nil {
+		position = &mockSequenceState{}
+		n.capture.mockStates[key] = position
+	}
+	stepIndex := position.step
+	if stepIndex < len(state.Sequence) {
+		step := state.Sequence[stepIndex]
+		if position.remaining == 0 {
+			position.remaining = step.Count
+		}
+		position.remaining--
+		if position.remaining == 0 {
+			position.step++
+		}
+		n.capture.mu.Unlock()
+		materialized := responseRule(rule, step.Response)
+		return &materialized, ""
+	}
+	n.capture.mu.Unlock()
+	if state.Exhaustion == "repeatLast" && len(state.Sequence) != 0 {
+		materialized := responseRule(rule, state.Sequence[len(state.Sequence)-1].Response)
+		return &materialized, ""
+	}
+	return &rule, state.Exhaustion
 }
 
 func (n *Netplane) matchCaptureRule(deviceID string, r *http.Request) *Rule {
@@ -1330,11 +1566,20 @@ func (n *Netplane) closeCapture() error {
 	}
 	ctx := context.Background()
 	for _, device := range devices {
-		if device.SystemSet && device.Device.Platform == "android" {
-			result = errors.Join(result, clearAndroidProxy(ctx, device.Device))
-		}
-		if device.Reverse {
-			result = errors.Join(result, removeDeviceReverse(ctx, device.Device, device.Port))
+		if n.proxyProvider(device.Device.Platform) != nil {
+			if device.SystemSet && device.Device.Platform == "android" {
+				result = errors.Join(result, n.clearDeviceProxy(ctx, device.Device))
+			}
+			if device.Reverse {
+				result = errors.Join(result, n.clearDeviceProxy(ctx, device.Device))
+			}
+		} else {
+			if device.SystemSet && device.Device.Platform == "android" {
+				result = errors.Join(result, clearAndroidProxy(ctx, device.Device))
+			}
+			if device.Reverse {
+				result = errors.Join(result, removeDeviceReverse(ctx, device.Device, device.Port))
+			}
 		}
 	}
 	if restore {

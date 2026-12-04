@@ -56,7 +56,7 @@ func (o *Orchestrator) caseRoot(ctx context.Context, workspace string) (contract
 	return w, root, nil
 }
 
-func normalizeCasePath(root, given string) (string, error) {
+func NormalizeCasePath(root, given string) (string, error) {
 	name := strings.TrimSpace(given)
 	if name == "" {
 		return "", errors.New("CASE_PATH_REQUIRED")
@@ -72,13 +72,8 @@ func normalizeCasePath(root, given string) (string, error) {
 	if !fs.ValidPath(name) || name == "." || strings.Contains(name, "\\") {
 		return "", errors.New("CASE_PATH_INVALID")
 	}
-	if !strings.HasPrefix(name, "cases/") || !strings.HasSuffix(name, ".vilox.ts") {
+	if !strings.HasSuffix(name, ".vilox.ts") {
 		return "", errors.New("CASE_PATH_INVALID")
-	}
-	for _, segment := range strings.Split(name, "/") {
-		if segment == "__baselines__" || segment == ".." || segment == "." {
-			return "", errors.New("CASE_PATH_INVALID")
-		}
 	}
 	return name, nil
 }
@@ -141,25 +136,31 @@ func (o *Orchestrator) qualificationMarks(ctx context.Context, workspace string)
 			return nil, err
 		}
 		results := run.Results()
+		files := map[string][]rundir.Case{}
 		for _, item := range run.Plan().Cases {
-			if _, exists := marks[item.CaseID]; exists {
+			if _, exists := marks[item.Path]; exists {
 				continue
 			}
+			files[item.Path] = append(files[item.Path], item)
+		}
+		for name, items := range files {
 			cells := 0
 			verified := summary.Status == rundir.StatusPassed
-			for _, result := range results {
-				if result.CaseID != item.CaseID {
-					continue
-				}
-				cells++
-				if result.Status != rundir.StatusPassed {
-					verified = false
+			for _, item := range items {
+				for _, result := range results {
+					if result.CaseID != item.CaseID {
+						continue
+					}
+					cells++
+					if result.Status != rundir.StatusPassed {
+						verified = false
+					}
 				}
 			}
 			if cells == 0 {
 				verified = false
 			}
-			marks[item.CaseID] = caseMarks{verified: verified, lastRunID: summary.RunID}
+			marks[name] = caseMarks{verified: verified, lastRunID: summary.RunID}
 		}
 	}
 	return marks, nil
@@ -176,15 +177,19 @@ func (o *Orchestrator) ListCases(ctx context.Context, workspace string) ([]CaseS
 		return nil, err
 	}
 	items := []CaseSummary{}
-	err = fs.WalkDir(root.FS(), "cases", func(name string, entry fs.DirEntry, walkErr error) error {
+	err = fs.WalkDir(root.FS(), ".", func(name string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
-			if errors.Is(walkErr, fs.ErrNotExist) && name == "cases" {
+			if errors.Is(walkErr, fs.ErrNotExist) && name == "." {
 				return fs.SkipAll
 			}
 			return walkErr
 		}
 		if entry.IsDir() {
-			if entry.Name() == "__baselines__" {
+			switch entry.Name() {
+			case "node_modules", "runs", ".vilox":
+				return fs.SkipDir
+			}
+			if strings.HasPrefix(entry.Name(), ".") && name != "." {
 				return fs.SkipDir
 			}
 			return nil
@@ -218,7 +223,7 @@ func (o *Orchestrator) ReadCase(ctx context.Context, workspace, original string)
 		return CaseView{}, err
 	}
 	defer root.Close()
-	name, err := normalizeCasePath(w.Root, original)
+	name, err := NormalizeCasePath(w.Root, original)
 	if err != nil {
 		return CaseView{}, err
 	}
@@ -237,13 +242,13 @@ func (o *Orchestrator) ReadCase(ctx context.Context, workspace, original string)
 	return view, nil
 }
 
-func (o *Orchestrator) CheckCase(ctx context.Context, workspace, original string) (CaseCheck, error) {
+func (o *Orchestrator) CheckCase(ctx context.Context, workspace, original, project string) (CaseCheck, error) {
 	w, root, err := o.caseRoot(ctx, workspace)
 	if err != nil {
 		return CaseCheck{}, err
 	}
 	defer root.Close()
-	name, err := normalizeCasePath(w.Root, original)
+	name, err := NormalizeCasePath(w.Root, original)
 	if err != nil {
 		return CaseCheck{}, err
 	}
@@ -257,7 +262,7 @@ func (o *Orchestrator) CheckCase(ctx context.Context, workspace, original string
 	if len(outline.Errors) > 0 {
 		return CaseCheck{OK: false, Errors: outline.Errors}, nil
 	}
-	_, err = o.Collect(ctx, workspace, []string{name}, nil, "")
+	_, err = o.Collect(ctx, workspace, []string{name}, nil, project)
 	if err != nil {
 		return CaseCheck{OK: false, Errors: []CaseParseError{collectCaseError(err)}}, nil
 	}
@@ -289,7 +294,7 @@ func (o *Orchestrator) DeleteCase(ctx context.Context, workspace, original strin
 		return err
 	}
 	defer root.Close()
-	name, err := normalizeCasePath(w.Root, original)
+	name, err := NormalizeCasePath(w.Root, original)
 	if err != nil {
 		return err
 	}
@@ -309,7 +314,7 @@ func (o *Orchestrator) SaveCase(ctx context.Context, workspace, original string,
 		return CaseView{}, err
 	}
 	defer root.Close()
-	name, err := normalizeCasePath(w.Root, original)
+	name, err := NormalizeCasePath(w.Root, original)
 	if err != nil {
 		return CaseView{}, err
 	}
@@ -363,7 +368,7 @@ func (o *Orchestrator) ExecuteRecordingPrefix(ctx context.Context, workspace, or
 		return err
 	}
 	defer root.Close()
-	name, err := normalizeCasePath(w.Root, original)
+	name, err := NormalizeCasePath(w.Root, original)
 	if err != nil {
 		return err
 	}
@@ -430,7 +435,7 @@ func (o *Orchestrator) ExecuteRecordingPrefix(ctx context.Context, workspace, or
 	cell := run.Cell(name, deviceID)
 	if err := o.ExecuteCell(ctx, CellJob{
 		Run: run, Cell: cell, Definition: definition, Test: test,
-		CasePath: name, Device: device, Provider: provider,
+		CasePath: name, WorkspaceID: workspace, Device: device, Provider: provider,
 	}); err != nil {
 		return err
 	}

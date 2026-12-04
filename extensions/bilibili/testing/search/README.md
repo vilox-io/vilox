@@ -41,7 +41,7 @@ python3 extensions/bilibili/testing/search/generate.py \
 The output includes `batch.json`, six `.vilox.ts` authors, and
 `denominator70.json`. Existing output is rejected. The original JSON response,
 gRPC frame and source oracle remain unchanged. The parent owns formal import,
-qualification, execution, sealed report review and precise coverage binding.
+qualification, execution, actual run-result review and precise coverage binding.
 R227's 16 already passed loading cases need no rerun and are not automatically
 rebound to this new definition. Missing old packages, comparison conditions or
 original expectations cannot be supplied by the current output's appearance.

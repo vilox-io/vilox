@@ -21,7 +21,7 @@ def build(output: Path):
     with tempfile.TemporaryDirectory(prefix="vilox-bilibili-build-") as temporary:
         package = Path(temporary) / "package"
         package.mkdir()
-        for name in ("vilox-plugin.json", "package.json", "README.md", "flow.schema.json", "flow.ts", "sdk.schema.json", "context.schema.json", "business.ts"):
+        for name in ("vilox-plugin.json", "package.json", "README.md", "flow.schema.json", "flow.ts", "context.schema.json", "business.ts"):
             shutil.copyfile(source / name, package / name)
         shutil.copytree(source / "examples", package / "examples")
         subprocess.run(

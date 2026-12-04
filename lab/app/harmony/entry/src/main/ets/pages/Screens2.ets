@@ -239,12 +239,6 @@ export struct HybridScreen {
 
   aboutToAppear(): void {
     webview.WebviewController.setWebDebuggingAccess(true, 9222);
-    const value = AppStorage.get<string>('labProxy') ?? '';
-    if (value.length > 0) {
-      const config = new webview.ProxyConfig();
-      config.insertProxyRule('http://' + value, webview.ProxySchemeFilter.MATCH_ALL_SCHEMES);
-      webview.ProxyController.applyProxyOverride(config, () => {});
-    }
   }
 
   build() {

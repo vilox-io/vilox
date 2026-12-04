@@ -1,113 +1,99 @@
-# Vilox Lab execution and acceptance
+# Vilox Lab
 
-`tests/acceptance/deadlines.vilox.ts` verifies the actual three-platform deadline
-path: default action inheritance, an explicit short action budget, outer-case
-expiry and independent continuation. A long explicit action wait must outlast the
-removed thirty-second cap and report TIMEOUT with no input applied.
-Collect it with current sources and `run.timeouts.assertion` to verify
-the configurable assertion default. It does not reuse historical definitions.
+Lab is the repository's controlled test fixture: three platform demo apps,
+one deterministic backend and the `.vilox.ts` cases used to verify Engine,
+Worker and device executors. It is an internal demo input, not a Vilox product
+or product requirement.
 
-Android native UI/performance acceptance uses the non-debuggable Release Lab, signed with the
-local Android debug certificate because Lab is a local test target. Build it from
-the repository root with
-`.toolchains/gradle-8.13/bin/gradle -p lab/app/android :app:assembleRelease --no-daemon`;
-the APK is
-`lab/app/android/app/build/outputs/apk/release/app-release.apk`. Debug builds remain
-for interactive debugging. The same test assertions and deadlines apply to both;
-a slow Debug run must not be counted as a Release acceptance result.
+## Build the demo apps
 
-For Android DOM acceptance, build `:app:assembleWebviewAcceptance` and install
-`lab/app/android/app/build/outputs/apk/webviewAcceptance/app-webviewAcceptance.apk`.
-This internal Lab variant copies the Release settings and enables `debuggable`.
-Vilox uses `run-as` to prove the App process owns the WebView socket. Turning
-on WebView debugging alone does not grant that process read. Keep these DOM
-results separate from performance measurements on the non-debuggable Release.
-
-`run.py` invokes the new CLI and writes its JSON result. The App reaches the
-backend at `https://lab.vilox.test:9443` through the device proxy; the selected
-workspace provides the `lab.vilox.test` host override. Mac-side QA checks use
-`http://127.0.0.1:8787`.
-
-For local acceptance, start the backend with automatic fixture TLS:
+Android Release fixture:
 
 ```sh
-lab-server \
-  --engine-operator-socket /absolute/path/engine.sock.operator \
-  --fixture-tls-directory /absolute/new-material-directory
+.toolchains/gradle-8.13/bin/gradle -p lab/app/android :app:assembleRelease --no-daemon
 ```
 
-It serves the Lab fixture certificate for `lab.vilox.test`. See
-[server/README.md](server/README.md) for ports and explicit-interface selection.
-Fixture mode sends a leaf CSR to the selected Engine's private operator socket
-and receives a leaf signed by that Engine's public Vilox CA. The CA private key
-remains in Engine, and TLS verification is never disabled.
+The APK is `lab/app/android/app/build/outputs/apk/release/app-release.apk`.
+For WebView debugging acceptance, build `:app:assembleWebviewAcceptance`; the
+output is `lab/app/android/app/build/outputs/apk/webviewAcceptance/app-webviewAcceptance.apk`.
 
-Use an already running Engine and already selected devices. Workspace root for
-this example is `lab/tests`:
+iOS and Harmony projects live under `lab/app/ios` and `lab/app/harmony`; build
+them with the platform SDK used by the corresponding device. Deployment target
+expectations are Android 8/API 26, iOS 16 and Harmony API 20.
+
+## Start the backend
+
+```sh
+go -C lab/server build -o /absolute/new-output/lab-server .
+/absolute/new-output/lab-server \
+  --fixture-tls-directory /absolute/new-output/fresh-tls-material
+```
+
+Fixture mode creates its own CA and writes `ca.pem`. Ports, explicit address
+selection and the public preparation endpoint are documented in
+[server/README.md](server/README.md). The generated CA is only the Vilox-side
+upstream trust input for decrypting/reconnecting to lab-server; the Lab App
+does not receive it and contains no private certificate trust logic.
+
+## Run cases
+
+Use an existing workspace and exact device IDs. `--upstream-ca` records the
+backend CA in workspace environment configuration before starting the run:
 
 ```sh
 python3 lab/run.py --workspace WORKSPACE_ID \
+  --upstream-ca /absolute/new-output/fresh-tls-material/ca.pem \
   --device ANDROID_ID --device HARMONY_ID --device IOS_SIM_ID --device IOS_PHYSICAL_ID \
-  --output /absolute/path/new-run.json \
+  --output /absolute/new-output/new-run.json \
   --case forms.vilox.ts --case ui.vilox.ts --case readiness.vilox.ts \
   --case network.vilox.ts --case hybrid.vilox.ts \
   --case lifecycle.vilox.ts --case shop.vilox.ts \
   --case components.vilox.ts
 ```
 
-`account.vilox.ts` and `network-variants.vilox.ts` exercise capture and Mock. The
-runner exits 0 only when `vilox run start --cases ... --device-ids ... --wait`
-exits 0 and writes the CLI's JSON result before returning.
+The runner invokes `vilox run start --cases ... --device-ids ... --wait`,
+prints its JSON and writes it to `--output`. It exits zero only when the CLI
+exits zero; building, installing, device execution, network capture and
+business conclusions remain separate evidence layers.
 
-`open()` supplies the fixed device endpoint and live server instance in the
-portable `app.launch({ arguments })` map. The iOS native executor writes this map
-to `XCUIApplication.launchEnvironment`; the iOS Lab reads only the launched app's
-`ProcessInfo.environment` for these values. It does not fall back to command-line
-arguments. Native requests include that instance, so a different backend returns
-an explicit conflict. QA backend requests explicitly use `HOST_ORIGIN`.
+## Checks
 
-All native builds run `python3 scripts/sync-lab.py --check`; stale release metadata
-fails before packaging. Run `python3 scripts/sync-lab.py` after a product release
-change, then regenerate the iOS project. The release source is
-`.codex-plugin/plugin.json`; the existing product native build number is read from
-`device/harmony/AppScope/app.json5`. This never changes the Dev version. Minimum
-Lab deployment targets are Android 8/API 26, iOS 16 and Harmony API 20. SwiftUI
-onChange uses the iOS 16 signature; Harmony's explicit Web debugger port requires
-API 20. iOS web inspection additionally needs iOS 16.4 or newer.
+Offline protocol and author checks:
 
-All platforms register the HTTP/2, gRPC and Hybrid cases. Missing capabilities fail
-rather than removing the case from platform coverage:
+```sh
+go -C lab/server test ./...
+python3 lab/app/ios/tests/check-grpc.py
+node lab/check.mjs
+```
 
-| Capability | Implemented path | Acceptance still required |
-| --- | --- | --- |
-| HTTP/2 | HTTPS fixture with ALPN `h2` for simulator regression. Cleartext HTTP/2 remains available for dedicated protocol checks. | Device negotiation; backend `proto` must be `HTTP/2.0` |
-| gRPC | Unary framed response with final trailers. On Harmony, Lab's native client verifies the peer chain and hostname against the frozen Vilox CA after confirming that the OS has enabled that root. | Require HTTP/2, a complete response and `grpc-status: 0` on the actual device. |
-| Hybrid | Platform WebView debugging and the same DOM/iframe case | Three platform provider paths; iOS inspection requires 16.4+ |
-| Gestures | Atomic `longPress` and `doubleTap` author APIs | Each platform injector must support the actual actions; unsupported is a failure |
-| Notifications | Harmony requests the system dialog and reads the platform enabled state | System-dialog acceptance; service errors remain errors, `unknown` is not success |
-| Crash recovery | OS PID plus process-lifetime UUID, synchronous crash-source marker, deliberate fatal error, new process generation on launch | Device run; an uncertain tap fails and is not swallowed. This proves process replacement after the trigger, not an Engine OS-crash-log detector |
+These checks use ephemeral local peers or fixture inputs. They do not install
+the Lab app, contact a device, or prove capture on a real target.
 
-After rebuilding Worker, run `node lab/check.mjs` with the product Node 24 runtime.
-It typechecks Lab against the built author declarations without skipping declaration
-checks, requires TypeScript to reject an invalid native observation projection, runs the real Worker
-collector, and checks launch arguments. It
-also statically verifies that the production iOS executor transports that map
-through `launchEnvironment` and that the Lab consumes only that channel. Its
-fixtures use no device, backend or Engine connection. Any type or collection
-error exits nonzero. Lab declares no automatic case recovery or retry; the first
-failure is preserved. Native long press uses 1500 ms, the official Harmony UiTest API
-20 minimum duration; the original Lab spec does not prescribe 1200 ms.
+Capture requires the device or simulator to trust the Vilox capture CA in the
+platform user trust store. Lab Apps use the same default system/user trust
+model as ordinary Apps; they do not pin certificates or accept backend material
+through launch arguments.
 
-Go tests under `engine/internal/devicehostroute` cover real SQLite claims and TCP
-forwarding, and provider tests run the production pinned carriers against isolated
-fake command processes. None of these checks installs or contacts a device.
+Capture also follows each platform's ordinary system-proxy path. The Lab Apps
+receive no proxy launch argument and do not set a per-app proxy:
 
-The rendering/component/media/startup additions use actual platform views and
-players. `labStartup=on` enters the in-app splash on cold launch; normal attempts
-explicitly pass `off`. This does not simulate the OS launch window. Media fixtures
-are generated geometric content, checked by `python3 lab/generate-media.py --check`;
-only explicit regeneration requires ffmpeg. Build inputs never download media.
+- Android emulator and physical device: Engine sets the Android global
+  `http_proxy` automatically for the capture session.
+- iOS simulator: Engine sets the Mac system proxy while capture is active and
+  restores it afterwards.
+- HarmonyOS emulator: Engine maps a fixed HDC reverse port. Enter
+  `127.0.0.1:<port>` once in the emulator WLAN proxy settings.
+- HarmonyOS and iPhone physical devices: enter `<Mac LAN IP>:<port>` in the
+  device WLAN/Wi-Fi proxy settings. No HDC reverse route is used.
 
-See [COVERAGE.md](COVERAGE.md) for the scene matrix and the distinction between
-interaction, decoder state, pixel evidence and visual/model acceptance. Parent
-device acceptance of these additions remains pending.
+The HarmonyOS emulator reverse mapping exists only while capture is active;
+Engine removes it when capture stops or closes. The saved WLAN proxy entry then
+points at a closed device-side route until the next capture session.
+
+The exact HarmonyOS WLAN proxy menu path is not confirmed in the available
+official material. Open the WLAN settings for the connected network and use the
+proxy entry shown by that system build; do not assume a version-specific menu
+path.
+
+See [COVERAGE.md](COVERAGE.md) for the scene matrix and the distinction
+between interaction, decoder state, pixel evidence and visual/model review.

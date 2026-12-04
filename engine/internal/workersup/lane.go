@@ -184,7 +184,7 @@ func (lane *workerLane) stop() {
 	})
 }
 
-func (s *Supervisor) executeLane(ctx context.Context, snapshot, testID, attemptID, deviceID, platform, runtimeKind, workspace string, debug bool, timeout time.Duration) (map[string]any, error) {
+func (s *Supervisor) executeLane(ctx context.Context, snapshot, workspaceRoot, testID, attemptID, deviceID, platform, runtimeKind, workspace string, debug bool, timeout time.Duration) (map[string]any, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	slot, release, err := s.lane(ctx, deviceID)
@@ -207,7 +207,7 @@ func (s *Supervisor) executeLane(ctx context.Context, snapshot, testID, attemptI
 	}
 	lane := slot.worker
 	deadline, _ := ctx.Deadline()
-	request := map[string]any{"deadlineEpochMs": deadline.UnixMilli(), "type": "attempt", "attemptId": attemptID, "testId": testID, "snapshotPath": snapshot, "deviceId": deviceID, "platform": platform, "runtimeKind": runtimeKind, "debug": debug, "workspaceId": workspace, "socket": s.Socket}
+	request := map[string]any{"deadlineEpochMs": deadline.UnixMilli(), "type": "attempt", "attemptId": attemptID, "testId": testID, "snapshotPath": snapshot, "workspaceRoot": workspaceRoot, "deviceId": deviceID, "platform": platform, "runtimeKind": runtimeKind, "debug": debug, "workspaceId": workspace, "socket": s.Socket}
 	err = writeWorkerFrame(lane.control, request)
 	var frame map[string]any
 	if err == nil {

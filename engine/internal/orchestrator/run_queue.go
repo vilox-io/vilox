@@ -253,7 +253,7 @@ func (o *Orchestrator) executeQueuedCell(ctx context.Context, item *queuedCell) 
 		}
 		_ = o.ExecuteCell(ctx, CellJob{
 			Run: run, Cell: cell, Definition: item.definition, Test: item.test,
-			CasePath: item.caseItem.Path, Device: current, Provider: item.provider,
+			CasePath: item.caseItem.Path, WorkspaceID: item.state.workspace, Device: current, Provider: item.provider,
 		})
 		last := lastCellResult(run, item.caseItem.CaseID, item.deviceID)
 		if _, err := o.Authority.LiveDevice(context.WithoutCancel(ctx), item.deviceID); err == nil && last.Reason != "DEVICE_DISCONNECTED" {
@@ -269,7 +269,7 @@ func (o *Orchestrator) executeQueuedCell(ctx context.Context, item *queuedCell) 
 		}
 		_ = o.ExecuteCell(ctx, CellJob{
 			Run: run, Cell: cell, Definition: item.definition, Test: item.test,
-			CasePath: item.caseItem.Path, Device: current, Provider: item.provider,
+			CasePath: item.caseItem.Path, WorkspaceID: item.state.workspace, Device: current, Provider: item.provider,
 		})
 		if _, err := o.Authority.LiveDevice(context.WithoutCancel(ctx), item.deviceID); err != nil {
 			return

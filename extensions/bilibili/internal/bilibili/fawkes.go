@@ -36,7 +36,7 @@ func newFawkesClient(ctx context.Context) (*fawkesClient, error) {
 	connection := connection(config, "fawkes", fawkesMCP)
 	client := &fawkesClient{
 		url:     connection.URL,
-		headers: map[string]string{"fawkes-mcp-token": os.Getenv("FAWKES_MCP_TOKEN"), "fawkes-mcp-user": os.Getenv("FAWKES_MCP_USER")},
+		headers: map[string]string{"fawkes-mcp-token": config.FawkesToken, "fawkes-mcp-user": config.FawkesUser},
 	}
 	for name, value := range connection.Headers {
 		if resolved := headerValue(value); resolved != "" {
@@ -56,7 +56,7 @@ func (c *fawkesClient) initialize(ctx context.Context) error {
 	result, header, err := c.request(ctx, "initialize", map[string]any{
 		"protocolVersion": "2025-06-18",
 		"capabilities":    map[string]any{},
-		"clientInfo":      map[string]any{"name": "vilox-bilibili", "version": "1.2.0"},
+		"clientInfo":      map[string]any{"name": "vilox-bilibili", "version": "1.3.0"},
 	})
 	if err != nil {
 		return err

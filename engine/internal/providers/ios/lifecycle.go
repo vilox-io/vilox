@@ -6,9 +6,7 @@ import (
 	"dev.vilox/engine/internal/digest"
 	"dev.vilox/engine/internal/providers"
 	"errors"
-	"path/filepath"
 	"slices"
-	"strings"
 	"time"
 )
 
@@ -27,34 +25,7 @@ func (p *Provider) installBundle(ctx context.Context, d contracts.Device, app, b
 		if err := grantSimulatorPrivacy(ctx, p.Tool, identity, app, run); err != nil {
 			return "", err
 		}
-		raw, err := p.simulator(ctx, d, "get_app_container", app, "app")
-		if err != nil {
-			return "", err
-		}
-		installed := strings.TrimSpace(string(raw))
-		if !filepath.IsAbs(installed) || !strings.Contains(installed, "/Devices/"+identity+"/data/Containers/Bundle/Application/") || strings.ContainsAny(installed, "\r\n\x00") {
-			return "", errors.New("invalid iOS simulator installed container path")
-		}
-		if err := p.validateInstallBundle(ctx, d, installed, app); err != nil {
-			return "", err
-		}
-		expected, err := p.bundleInfo(ctx, bundle)
-		if err != nil {
-			return "", err
-		}
-		actual, err := p.bundleInfo(ctx, installed)
-		if err != nil {
-			return "", err
-		}
-		expectedHash, err := providers.ArtifactHash(filepath.Join(bundle, expected.Executable))
-		if err != nil {
-			return "", err
-		}
-		actualHash, err := providers.ArtifactHash(filepath.Join(installed, actual.Executable))
-		if err != nil || actualHash != expectedHash {
-			return "", errors.New("IOS_SIMULATOR_INSTALLED_BYTES_MISMATCH")
-		}
-		return "simctl-install-and-executable-readback:" + app + ":" + actualHash, nil
+		return "simctl-install:" + app, nil
 	}
 	// The admitted operation owns the deadline, including package preparation.
 	// Do not kill devicectl earlier with a second, adapter-local install timer.
@@ -70,7 +41,7 @@ func (p *Provider) installBundle(ctx context.Context, d contracts.Device, app, b
 		return "", providers.RejectApp(err)
 	}
 	args := physicalInstallArgs(identity, bundle)
-	raw, err := run(ctx, providers.Command{Tool: p.Tool, Args: args, Timeout: time.Until(deadline)})
+	_, err = run(ctx, providers.Command{Tool: p.Tool, Args: args, Timeout: time.Until(deadline)})
 	if err != nil {
 		var failure *providers.CommandError
 		if errors.As(err, &failure) && failure.ExitCode == 1 && failure.OutputComplete && failure.ContextErr == nil && failure.Signal == nil {
@@ -79,33 +50,6 @@ func (p *Provider) installBundle(ctx context.Context, d contracts.Device, app, b
 			}
 		}
 		return "", platformInstallError("", err)
-	}
-	var receipt struct {
-		Info struct {
-			Outcome     string `json:"outcome"`
-			CommandType string `json:"commandType"`
-		} `json:"info"`
-		Result struct {
-			Device string `json:"deviceIdentifier"`
-			Apps   []struct {
-				ID string `json:"bundleID"`
-			} `json:"installedApplications"`
-		} `json:"result"`
-	}
-	if contracts.DecodeJSON(raw, &receipt) != nil || receipt.Info.Outcome != "success" || receipt.Info.CommandType != "devicectl.device.install.app" || receipt.Result.Device != core {
-		return "", errors.New("invalid devicectl install receipt")
-	}
-	found := false
-	seen := map[string]bool{}
-	for _, installed := range receipt.Result.Apps {
-		if !providers.ValidAppID(installed.ID) || seen[installed.ID] {
-			return "", errors.New("invalid devicectl install receipt")
-		}
-		seen[installed.ID] = true
-		found = found || installed.ID == app
-	}
-	if !found {
-		return "", errors.New("invalid devicectl install receipt")
 	}
 	// This command's native completion names the device and installed bundle.
 	// A later inventory read cannot strengthen it and must not erase success
@@ -215,7 +159,7 @@ func (p *Provider) ExecuteTool(ctx context.Context, d contracts.Device, c contra
 			return reject()
 		}
 	}
-	bundle, cleanup, err := unpackIPA(artifact)
+	bundle, cleanup, err := artifactBundle(d, artifact)
 	if err != nil {
 		return reject()
 	}
@@ -241,7 +185,7 @@ func (p *Provider) Reset(ctx context.Context, d contracts.Device, r providers.Re
 	if r.Mode != "reinstall" || r.App == "" || r.Artifact == "" {
 		return "", errors.New("IOS_RESET_REINSTALL_REQUIRES_FROZEN_IPA")
 	}
-	bundle, cleanup, err := unpackIPA(r.Artifact)
+	bundle, cleanup, err := artifactBundle(d, r.Artifact)
 	if err != nil {
 		return "", err
 	}

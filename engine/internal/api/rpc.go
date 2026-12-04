@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -9,6 +10,12 @@ import (
 
 	"dev.vilox/engine/internal/contracts"
 )
+
+type webRequestKey struct{}
+
+func webRequest(ctx context.Context) bool {
+	return ctx.Value(webRequestKey{}) == true
+}
 
 func (s *Server) rpc(w http.ResponseWriter, r *http.Request) {
 	principal, e := s.authenticate(r)
@@ -67,7 +74,11 @@ func (s *Server) rpc(w http.ResponseWriter, r *http.Request) {
 		}
 		defer finish()
 	}
-	result, e := s.dispatch(r.Context(), principal, request)
+	ctx := r.Context()
+	if r.Header.Get("X-Vilox-Client") == "web" {
+		ctx = context.WithValue(ctx, webRequestKey{}, true)
+	}
+	result, e := s.dispatch(ctx, principal, request)
 	if owned, ok := result.(ownedResponse); ok {
 		defer owned.release()
 		result = owned.value

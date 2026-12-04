@@ -6,8 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"path/filepath"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"dev.vilox/engine/internal/contracts"
@@ -22,13 +22,14 @@ import (
 // CellJob is one case × device unit handed to the step executor. The run
 // scheduler owns device queues and passes a device that is ready for input.
 type CellJob struct {
-	Run        *rundir.Run
-	Cell       *rundir.Cell
-	Definition workersup.Definition
-	Test       workersup.ManifestTest
-	CasePath   string
-	Device     contracts.Device
-	Provider   providers.Provider
+	Run         *rundir.Run
+	Cell        *rundir.Cell
+	Definition  workersup.Definition
+	Test        workersup.ManifestTest
+	CasePath    string
+	WorkspaceID string
+	Device      contracts.Device
+	Provider    providers.Provider
 }
 
 // cellRun is the in-memory attempt behind one attemptId. It is the only state
@@ -45,14 +46,15 @@ type cellRun struct {
 	provider     providers.Provider
 	workspace    contracts.Workspace
 	appID        string
+	appPath      string
 	attemptID    string
-	sequence     atomic.Int64
 	mu           sync.Mutex
 	nextStep     int
 	failedStep   int
 	lastFailed   int
 	reason       string
 	canceled     bool
+	flowStartSeq int64
 	flowSeq      int64
 	flows        []netplane.FlowSummary
 	flowOnce     sync.Once
@@ -61,6 +63,7 @@ type cellRun struct {
 	observations map[string]contracts.Observation
 	rules        []netplane.Rule
 	mocks        []mockRegistration
+	recordings   map[string]*networkRecordingState
 	evidence     []string
 }
 
@@ -78,7 +81,7 @@ func (o *Orchestrator) ExecuteCell(ctx context.Context, job CellJob) error {
 	if job.Provider == nil {
 		return errors.New("DEVICE_PROVIDER_REQUIRED")
 	}
-	workspace, err := o.Workspace(ctx, job.Definition.WorkspaceID)
+	workspace, err := o.Workspace(ctx, job.WorkspaceID)
 	if err != nil {
 		return err
 	}
@@ -87,9 +90,19 @@ func (o *Orchestrator) ExecuteCell(ctx context.Context, job CellJob) error {
 		o: o, runID: job.Run.ID(), casePath: job.CasePath, workspaceID: workspace.WorkspaceID,
 		cell: job.Cell, definition: job.Definition, test: job.Test, device: job.Device,
 		provider: job.Provider, workspace: workspace, appID: frozenApp(job.Definition, job.Device.Platform, job.Device.Kind),
+		appPath:   job.Run.Plan().App.Path,
 		attemptID: attemptID, flowsDone: make(chan struct{}), observations: map[string]contracts.Observation{},
+		recordings: map[string]*networkRecordingState{},
 	}
 	job.Cell.Begin()
+	if o.RecordLogs != nil {
+		stopLogs, err := o.RecordLogs(ctx, c.device.DeviceID, filepath.Join(job.Cell.Dir(), "device.log"))
+		if err != nil {
+			slog.Warn("start run device log", "runId", c.runID, "caseId", job.Cell.CaseID(), "deviceId", c.device.DeviceID, "error", err)
+		} else {
+			defer stopLogs()
+		}
+	}
 	o.stepTraces.Store(attemptID, c)
 	defer o.stepTraces.Delete(attemptID)
 
@@ -97,6 +110,16 @@ func (o *Orchestrator) ExecuteCell(ctx context.Context, job CellJob) error {
 	defer func() {
 		c.closeFlows(context.WithoutCancel(ctx))
 		c.dropEvidence()
+		if c.o.Net != nil && c.device.Platform == "harmony" {
+			if err := c.o.Net.StopDevice(context.WithoutCancel(ctx), c.device.DeviceID); err != nil {
+				slog.Error("release Harmony capture route", "runId", c.runID, "deviceId", c.device.DeviceID, "error", err)
+			}
+		}
+		if c.o.Net != nil && c.device.Platform == "ios" && c.device.Kind == "simulator" {
+			if err := netplane.RestoreMacSystemProxy(context.WithoutCancel(ctx), c.o.Net.DB.Root); err != nil {
+				slog.Error("restore Mac system proxy", "runId", c.runID, "deviceId", c.device.DeviceID, "error", err)
+			}
+		}
 		if err := job.Cell.Finish(status, reason, c.failedStep); err != nil {
 			slog.Error("finish run cell", "runId", c.runID, "caseId", job.Cell.CaseID(), "deviceId", c.device.DeviceID, "error", err)
 		}
@@ -112,14 +135,19 @@ func (o *Orchestrator) ExecuteCell(ctx context.Context, job CellJob) error {
 		return nil
 	}
 	if o.Net != nil {
+		if err := o.Net.SetWorkspace(ctx, c.workspaceID); err != nil {
+			reason = operationFailure(err)
+			return nil
+		}
 		if _, err := o.Net.EnsureDevice(ctx, c.device); err != nil {
 			reason = "CAPTURE_UNAVAILABLE"
 			return nil
 		}
-		o.Net.SetDeviceMocks(c.device.DeviceID, rules)
+		c.flowStartSeq = lastFlowSeq(o.Net.FlowsSince(c.device.DeviceID, 0))
+		o.Net.SetAttemptMocks(c.device.DeviceID, c.attemptID, rules)
 		c.rules = rules
 		defer o.Net.ClearDeviceMocks(c.device.DeviceID)
-		c.flowSeq = lastFlowSeq(o.Net.FlowsSince(c.device.DeviceID, 0))
+		c.flowSeq = c.flowStartSeq
 		flowCtx, cancelFlows := context.WithCancel(ctx)
 		c.flowCancel = cancelFlows
 		go c.pollFlows(flowCtx)
@@ -131,7 +159,7 @@ func (o *Orchestrator) ExecuteCell(ctx context.Context, job CellJob) error {
 	timeout := cellTimeout(c.test)
 	execution, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	result, executeErr := o.Workers.ExecuteAttempt(execution, c.definition, c.test.TestID, attemptID,
+	result, executeErr := o.Workers.ExecuteAttempt(execution, c.definition, c.workspaceID, c.workspace.Root, c.test.TestID, attemptID,
 		c.device.DeviceID, c.device.Platform, c.device.Kind, false, timeout)
 	failures, failureErr := authorFailures(result)
 	switch {
@@ -193,7 +221,7 @@ func (c *cellRun) prepare(ctx context.Context) error {
 	if mode == "" {
 		return nil
 	}
-	artifact := resetArtifact(c.o, c.definition, c.device)
+	artifact := resetArtifact(c.definition, c.device, c.workspace.Root, c.appPath)
 	if mode == "reinstall" && artifact == "" {
 		return errors.New("REINSTALL_ARTIFACT_REQUIRED")
 	}
@@ -213,14 +241,18 @@ func (c *cellRun) pollFlows(ctx context.Context) {
 			if c.o.Net == nil {
 				return
 			}
-			for _, flow := range c.o.Net.FlowsSince(c.device.DeviceID, c.flowStart()) {
-				c.mu.Lock()
+			c.mu.Lock()
+			after := c.flowSeq
+			c.mu.Unlock()
+			flows := c.o.Net.FlowsSince(c.device.DeviceID, after)
+			c.mu.Lock()
+			for _, flow := range flows {
 				c.flows = append(c.flows, flow)
 				if flow.Seq > c.flowSeq {
 					c.flowSeq = flow.Seq
 				}
-				c.mu.Unlock()
 			}
+			c.mu.Unlock()
 		}
 	}
 }
@@ -238,14 +270,18 @@ func (c *cellRun) closeFlows(ctx context.Context) {
 			case <-ctx.Done():
 				break
 			}
-			for _, flow := range c.o.Net.FlowsSince(c.device.DeviceID, c.flowStart()) {
-				c.mu.Lock()
+			c.mu.Lock()
+			after := c.flowSeq
+			c.mu.Unlock()
+			flows := c.o.Net.FlowsSince(c.device.DeviceID, after)
+			c.mu.Lock()
+			for _, flow := range flows {
 				c.flows = append(c.flows, flow)
 				if flow.Seq > c.flowSeq {
 					c.flowSeq = flow.Seq
 				}
-				c.mu.Unlock()
 			}
+			c.mu.Unlock()
 		}
 		c.mu.Lock()
 		flows := append([]netplane.FlowSummary{}, c.flows...)
@@ -268,7 +304,7 @@ func (c *cellRun) closeFlows(ctx context.Context) {
 func (c *cellRun) flowStart() int64 {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.flowSeq
+	return c.flowStartSeq
 }
 
 // putEvidence keeps model/attachment bytes only for the life of this cell.

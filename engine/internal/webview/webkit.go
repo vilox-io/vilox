@@ -111,7 +111,7 @@ func (w *inspectorWire) send(selector string, args map[string]any) error {
 	for len(frame) > 0 {
 		n, err := w.conn.Write(frame)
 		if err != nil || n <= 0 {
-			return errors.New("WEBKIT_WRITE_UNCONFIRMED")
+			return errors.New("WEBKIT_WRITE_FAILED")
 		}
 		frame = frame[n:]
 	}
@@ -679,7 +679,7 @@ func (p *webKitPage) call(ctx context.Context, target, method string, params map
 	if err := p.wire.send("_rpc_forwardSocketData:", map[string]any{"WIRApplicationIdentifierKey": p.app.ID, "WIRPageIdentifierKey": p.page.ID, "WIRSessionIdentifierKey": p.sender, "WIRSenderKey": p.sender, "WIRSocketDataKey": outer}); err != nil {
 		sendStage()
 		p.closed = true
-		return nil, &DispatchError{Sent: mutation, Code: "WEBKIT_WRITE_UNCONFIRMED"}
+		return nil, &DispatchError{Sent: mutation, Code: "WEBKIT_WRITE_FAILED", Cause: err}
 	}
 	sendStage()
 	sendDuration := time.Since(sendStarted)
@@ -695,7 +695,7 @@ func (p *webKitPage) call(ctx context.Context, target, method string, params map
 			p.closed = true
 			slog.WarnContext(ctx, "WebKit command response unavailable", "method", method, "app", p.app.Bundle,
 				"wire", p.wire.identifier, "target", p.target, "cause", err, "underlyingCause", errors.Unwrap(err), "contextError", deadline.Err(), "sendDurationNs", sendDuration.Nanoseconds(), "queued", len(p.wire.messages), "received", received)
-			return nil, &DispatchError{Sent: mutation, Code: "WEBKIT_REPLY_UNCONFIRMED", Cause: err}
+			return nil, &DispatchError{Sent: mutation, Code: "WEBKIT_REPLY_UNAVAILABLE", Cause: err}
 		}
 		var envelope struct {
 			ID     int             `json:"id"`

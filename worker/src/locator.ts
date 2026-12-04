@@ -9,7 +9,7 @@ export function locatorId(selector: Selector): string {
   return `locator-${hash(JSON.stringify(selector)).slice(0, 16)}`;
 }
 export type NativeActionOptions = Pick<NativeActionRequest, "app" | "verify" | "capture" | "timeoutMs">;
-export interface NativeReadOptions { timeoutMs?: number }
+export interface NativeReadOptions { timeoutMs?: number; app?: string }
 export interface NativeWaitOptions { state?: "visible" | "hidden"; timeoutMs?: number; app?: string }
 export interface TextLocatorOptions { exact?: boolean }
 export interface RoleLocatorOptions { name?: string | RegExp; exact?: boolean }

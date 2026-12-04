@@ -74,20 +74,6 @@ func activeRuntimeHoldsFromBodies(bodies []json.RawMessage) []runtimeHold {
 	return holds
 }
 
-func activeRuntimeHoldsFromRecords(rows []memoryRecord, workspace string) []runtimeHold {
-	holds := []runtimeHold{}
-	for _, row := range rows {
-		if row.kind != "hold" || workspace != "" && row.workspace != workspace {
-			continue
-		}
-		hold := decodeRuntimeHold(row.ID, row.workspace, row.body)
-		if hold.Value.State == "active" {
-			holds = append(holds, hold)
-		}
-	}
-	return holds
-}
-
 func (s *Store) activeRuntimeHolds(workspace string) []runtimeHold {
 	return activeRuntimeHoldsFromBodies(s.listMemory("hold", workspace, nil))
 }

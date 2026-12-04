@@ -33,18 +33,17 @@ func run(args []string, input io.Reader, output, diagnostics io.Writer) int {
 	streamEncoding := flags.String("encoding", "identity", "stream transport encoding for moss stream")
 	descriptor := flags.String("descriptor", "", "optional local FileDescriptorSet (.desc)")
 	descriptorCommit := flags.String("commit", "", "protocol source commit for descriptor")
-	descriptorOut := flags.String("out", "", "descriptor output file")
 	flags.Usage = func() {
 		fmt.Fprintln(diagnostics, "vilox bilibili <command> <operation> [options]")
-		fmt.Fprintln(diagnostics, "Commands: flow decode/stream, environment plan, hassan fetch/rules/import, legacy import, ad correlate/query, export curl/grpcurl, image preview, bsr fetch/references, descriptor, sdk serve, schema compile, method resolve, grpc decode/encode, headers decode, mock error, neuron decode/query, moss decode/rewrite/stream, resolve-app, search, read, publish, tapd read, fawkes download")
-		fmt.Fprintln(diagnostics, "JSON commands read one object; flow stream and sdk serve use JSONL; moss stream reads framed bytes.")
+		fmt.Fprintln(diagnostics, "Commands: flow decode/stream, environment plan, hassan fetch/rules/import, legacy import, ad correlate/query, export curl/grpcurl, image preview, bsr fetch/references, descriptor, goblin, config set/get, schema compile, method resolve, grpc decode/encode, headers decode, mock error, neuron decode/query, moss decode/rewrite/stream, resolve-app, search, read, publish, tapd read, fawkes download")
+		fmt.Fprintln(diagnostics, "JSON commands read one object; flow stream uses JSONL; moss stream reads framed bytes.")
 		flags.PrintDefaults()
 	}
 	if len(args) == 1 && (args[0] == "help" || args[0] == "--help" || args[0] == "-h") {
 		flags.Usage()
 		return 0
 	}
-	single := args[0] == "descriptor" || args[0] == "resolve-app" || args[0] == "search" || args[0] == "read" || args[0] == "publish"
+	single := args[0] == "descriptor" || args[0] == "resolve-app" || args[0] == "search" || args[0] == "read" || args[0] == "publish" || args[0] == "goblin"
 	if len(args) < 2 && !single {
 		flags.Usage()
 		return 64
@@ -72,11 +71,11 @@ func run(args []string, input io.Reader, output, diagnostics io.Writer) int {
 		return 64
 	}
 	if command == "descriptor" {
-		if *descriptorCommit == "" || *descriptorOut == "" {
+		if *descriptorCommit == "" {
 			fmt.Fprintln(diagnostics, "BILIBILI_DESCRIPTOR_ARGUMENTS_REQUIRED")
 			return 64
 		}
-		result, err := bilibili.CompileDescriptor(context.Background(), *descriptorCommit, *descriptorOut)
+		result, err := bilibili.CompileDescriptor(context.Background(), *descriptorCommit)
 		if err != nil {
 			fmt.Fprintln(diagnostics, err)
 			return 65
@@ -99,13 +98,6 @@ func run(args []string, input io.Reader, output, diagnostics io.Writer) int {
 			if errors.Is(err, netplane.ErrGRPCCompression) {
 				err = fmt.Errorf("UNSUPPORTED_ENCODING: %w", err)
 			}
-			fmt.Fprintln(diagnostics, err)
-			return 65
-		}
-		return 0
-	}
-	if command == "sdk serve" {
-		if err := serveSDK(context.Background(), input, output); err != nil {
 			fmt.Fprintln(diagnostics, err)
 			return 65
 		}
@@ -204,6 +196,23 @@ func execute(ctx context.Context, command string, data []byte, descriptor string
 		}
 		return bilibili.ResolveApp(ctx, input)
 	}
+	if command == "config set" {
+		var input bilibili.ConfigUpdate
+		if err := parse(data, &input); err != nil {
+			return nil, err
+		}
+		return bilibili.SetConfig(input)
+	}
+	if command == "config get" {
+		return bilibili.GetConfig()
+	}
+	if command == "goblin" {
+		var input goblinInput
+		if err := parse(data, &input); err != nil {
+			return nil, err
+		}
+		return callGoblin(ctx, input)
+	}
 	if command == "search" {
 		var input bilibili.SearchInput
 		if err := parse(data, &input); err != nil {
@@ -213,7 +222,8 @@ func execute(ctx context.Context, command string, data []byte, descriptor string
 	}
 	if command == "read" {
 		var input struct {
-			Ref string `json:"ref"`
+			Ref    string `json:"ref"`
+			Commit string `json:"commit"`
 		}
 		if err := parse(data, &input); err != nil {
 			return nil, err

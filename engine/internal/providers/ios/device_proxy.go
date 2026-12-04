@@ -13,7 +13,7 @@ import (
 )
 
 func (p *Provider) SetDeviceProxy(ctx context.Context, d contracts.Device, address string) error {
-	// iOS routes the Lab app explicitly; there is no command-line system proxy.
+	// iOS simulators use the Mac system proxy set by Engine during capture.
 	return nil
 }
 

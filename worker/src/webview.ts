@@ -10,7 +10,6 @@ type WebOperationCode =
   | "WEB_CHECKED_STATE_UNAVAILABLE"
   | "WEB_CHECK_TIMEOUT_INVALID"
   | "WEB_FRAME_URL_REQUIRED"
-  | "WEB_INSPECTION_CONTEXT_CHANGED"
   | "WEB_INSPECTION_INCOMPLETE"
   | "WEB_NATIVE_ANCHOR_REQUIRED"
   | "WEB_OBLIGATION_REQUIRED"
@@ -114,8 +113,8 @@ export class WebPage {
     webActive(this.lifecycle);
     const result = await this.read<WebInspection>("web.inspect", { contextId: this.binding.contextId, selector: value });
     webActive(this.lifecycle);
-    if (result.binding.contextId !== this.binding.contextId || result.binding.documentId !== this.binding.documentId || result.binding.app !== this.binding.app || result.binding.deviceId !== this.binding.deviceId || result.binding.url !== this.binding.url || result.binding.epoch !== this.binding.epoch || result.binding.sessionId !== this.binding.sessionId || JSON.stringify(result.binding.rootPath) !== JSON.stringify(this.binding.rootPath) || !result.captureId || !result.evidenceRef || !Array.isArray(result.elements))
-      throw new WebOperationError("WEB_INSPECTION_CONTEXT_CHANGED");
+    if (!result.captureId || !result.evidenceRef || !Array.isArray(result.elements))
+      throw new WebOperationError("WEB_INSPECTION_INCOMPLETE");
     return result;
   }
   async mutate(operation: "web.click" | "web.fill" | "web.scroll", value: WebSelector, text?: string): Promise<unknown> {

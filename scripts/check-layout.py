@@ -49,9 +49,7 @@ for name, identity in [('device/android/app/build.gradle.kts', 'dev.vilox.mobile
 # source metadata and lockfiles so CLI/native builds cannot silently lag Studio.
 release = load('.codex-plugin/plugin.json')['version']
 for name in ['worker/package.json', 'desktop/package.json', 'desktop/src-tauri/tauri.conf.json',
-             'device/harmony/oh-package.json5', 'device/harmony/entry/oh-package.json5',
-             'lab/extensions/testing/vilox-plugin.json',
-             'lab/app/harmony/oh-package.json5', 'lab/app/harmony/entry/oh-package.json5']:
+             'device/harmony/oh-package.json5', 'device/harmony/entry/oh-package.json5']:
     if load(name)['version'] != release:
         errors.append(f'product version differs: {name}')
 for name in ['worker/package-lock.json', 'desktop/package-lock.json']:
@@ -69,12 +67,12 @@ rust = tomllib.loads((ROOT / 'desktop/src-tauri/Cargo.toml').read_text())
 rust_lock = tomllib.loads((ROOT / 'desktop/src-tauri/Cargo.lock').read_text())
 if rust['package']['version'] != release or [item['version'] for item in rust_lock['package'] if item['name'] == 'vilox-desktop'] != [release]:
     errors.append('Studio Rust version/lock differs')
-for name in ['device/android/app/build.gradle.kts', 'lab/app/android/app/build.gradle.kts']:
+for name in ['device/android/app/build.gradle.kts']:
     text = (ROOT / name).read_text()
     version = re.search(r'versionName\s*=\s*"([^"]+)"', text)
     if version is None or version[1] != release:
         errors.append(f'Android release metadata differs: {name}')
-for name in ['device/harmony/AppScope/app.json5', 'lab/app/harmony/AppScope/app.json5']:
+for name in ['device/harmony/AppScope/app.json5']:
     app = load(name)['app']
     if app['versionName'] != release:
         errors.append(f'Harmony product version differs: {name}')

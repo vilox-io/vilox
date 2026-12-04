@@ -7,6 +7,7 @@ import (
 	"dev.vilox/engine/internal/workersup"
 	"encoding/json"
 	"errors"
+	"path/filepath"
 	"strings"
 )
 
@@ -120,14 +121,44 @@ func frozenApp(d workersup.Definition, platform, kind string) string {
 	app, _ := apps[platform].(string)
 	return app
 }
-func resetArtifact(o *Orchestrator, definition workersup.Definition, device contracts.Device) string {
-	asset, err := contracts.InstallArtifactFor(definition.Config, device)
-	if err != nil || asset == nil {
+func resetArtifact(definition workersup.Definition, device contracts.Device, workspaceRoot, appPath string) string {
+	if appPath != "" {
+		if filepath.IsAbs(appPath) {
+			return appPath
+		}
+		return filepath.Join(workspaceRoot, appPath)
+	}
+	run, _ := definition.Config["run"].(map[string]any)
+	install, _ := run["install"].(map[string]any)
+	targets, _ := install["targets"].([]any)
+	selected := ""
+	for _, value := range targets {
+		target, _ := value.(map[string]any)
+		platform, _ := target["platform"].(string)
+		if platform != device.Platform {
+			continue
+		}
+		kinds, _ := target["runtimeKinds"].([]any)
+		matches := device.Kind == "unknown" && len(kinds) == 2
+		for _, kind := range kinds {
+			if kind == device.Kind {
+				matches = true
+			}
+		}
+		if !matches {
+			continue
+		}
+		path, _ := target["path"].(string)
+		if path == "" || selected != "" {
+			return ""
+		}
+		selected = path
+	}
+	if selected == "" {
 		return ""
 	}
-	path, err := o.Workers.ArtifactPath(asset)
-	if err != nil {
-		return ""
+	if filepath.IsAbs(selected) {
+		return selected
 	}
-	return path
+	return filepath.Join(workspaceRoot, selected)
 }

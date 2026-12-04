@@ -23,8 +23,10 @@ export interface RunCommit {
 }
 
 export interface RunCaseRef {
+  caseId?: string;
   path: string;
   title?: string;
+  testId?: string;
 }
 
 export interface RunDeviceRef {
@@ -41,6 +43,7 @@ export interface RunPlan {
   kind?: RunKind | string;
   status?: RunStatus;
   cases?: Array<string | RunCaseRef>;
+  caseTitles?: string[];
   devices?: Array<string | RunDeviceRef>;
   deviceIds?: string[];
   cells?: Array<{ caseId: string; deviceId: string }>;
@@ -60,6 +63,7 @@ export interface RunPlan {
 export interface RunCell {
   caseId: string;
   casePath?: string;
+  testId?: string;
   title?: string;
   attempt?: number;
   deviceId: string;
@@ -88,6 +92,7 @@ export interface RunSummary {
   status: RunStatus;
   kind?: RunKind | string;
   cases?: Array<string | RunCaseRef>;
+  caseTitles?: string[];
   devices?: Array<string | RunDeviceRef>;
   deviceIds?: string[];
   startedAt?: string;
@@ -186,6 +191,10 @@ export function casePath(value: string | RunCaseRef) {
 
 export function runCasePaths(run: RunPlan | RunSummary) {
   return (run.cases ?? []).map(casePath);
+}
+
+export function runCaseIds(run: RunPlan | RunSummary) {
+  return (run.cases ?? []).map(value => typeof value === "string" ? value : value.caseId || value.path);
 }
 
 export function deviceRefId(value: string | RunDeviceRef) {

@@ -24,7 +24,7 @@ type studio struct {
 	err      error
 }
 
-func openStudio(c config) (_ *studio, result error) {
+func openStudio(c config, screen http.HandlerFunc) (_ *studio, result error) {
 	if c.webAddress == "" {
 		return nil, nil
 	}
@@ -43,7 +43,7 @@ func openStudio(c config) (_ *studio, result error) {
 		return nil, err
 	}
 	s.URL = "http://" + s.listener.Addr().String()
-	handler, err := webui.Handler(client.New(client.OperatorSocket(c.socket), ""), s.URL, "/__vilox", assets.FS())
+	handler, err := webui.Handler(client.New(client.OperatorSocket(c.socket), "web"), s.URL, "/__vilox", assets.FS(), screen)
 	if err != nil {
 		return nil, err
 	}

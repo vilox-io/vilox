@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"strconv"
 )
 
 type cdpContext struct {
@@ -86,14 +85,8 @@ func (p *cdpFramePage) Close() error { return nil } // session is owned by the p
 func (p *cdpFramePage) FrameDocument(ctx context.Context, host string) (FrameDocument, error) {
 	return p.connection.frameDocument(ctx, p.session, host)
 }
-func (p *cdpFramePage) ValidateFrame(ctx context.Context, host string, frame FrameDocument) error {
-	return p.connection.validateFrame(ctx, p.session, host, frame)
-}
 func (p *CDPPage) FrameDocument(ctx context.Context, host string) (FrameDocument, error) {
 	return p.frameDocument(ctx, "", host)
-}
-func (p *CDPPage) ValidateFrame(ctx context.Context, host string, frame FrameDocument) error {
-	return p.validateFrame(ctx, "", host, frame)
 }
 
 func (p *CDPPage) enableFrames(ctx context.Context, session string) error {
@@ -157,9 +150,8 @@ func (p *CDPPage) frameContext(ctx context.Context, session, host string) (strin
 	}
 	return v.Node.FrameID, childSession, found, nil
 }
-func cdpContextIdentity(c cdpContext) string { return strconv.Itoa(c.ID) + ":" + c.UniqueID }
 func (p *CDPPage) frameDocument(ctx context.Context, session, host string) (FrameDocument, error) {
-	id, target, c, err := p.frameContext(ctx, session, host)
+	_, target, c, err := p.frameContext(ctx, session, host)
 	if err != nil {
 		return FrameDocument{}, err
 	}
@@ -172,15 +164,5 @@ func (p *CDPPage) frameDocument(ctx context.Context, session, host string) (Fram
 	if err != nil {
 		return FrameDocument{}, err
 	}
-	return FrameDocument{Page: &cdpFramePage{p, target}, ObjectID: object, FrameID: id, ContextID: cdpContextIdentity(c), SessionID: target}, nil
-}
-func (p *CDPPage) validateFrame(ctx context.Context, session, host string, frame FrameDocument) error {
-	id, target, c, err := p.frameContext(ctx, session, host)
-	if err != nil {
-		return err
-	}
-	if id != frame.FrameID || target != frame.SessionID || cdpContextIdentity(c) != frame.ContextID {
-		return errors.New("WEBVIEW_FRAME_CONTEXT_CHANGED")
-	}
-	return nil
+	return FrameDocument{Page: &cdpFramePage{p, target}, ObjectID: object}, nil
 }

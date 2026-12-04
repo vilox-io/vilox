@@ -20,19 +20,21 @@ export function WirelessConnection({
   const { workspace, online, refreshDevices } = useStudio();
   const [platform, setPlatform] = useState<Platform>("android");
   const [address, setAddress] = useState("");
+  const [pairingAddress, setPairingAddress] = useState("");
   const [pairingCode, setPairingCode] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [connected, setConnected] = useState<DeviceConnectResult>();
-  const currentStep = connected ? 3 : address.trim() ? 2 : 1;
+  const currentStep = connected ? 3 : platform === "ios" || address.trim() ? 2 : 1;
 
   async function connect() {
     if (!online || !workspace || busy) return;
     if (platform !== "ios" && !address.trim()) return;
+    if (platform === "android" && pairingCode.trim() && !pairingAddress.trim()) return;
     setBusy(true);
     setError("");
     try {
-      const result = await connectDevice(workspace, platform, address, pairingCode);
+      const result = await connectDevice(workspace, platform, address, pairingAddress, pairingCode);
       setConnected(result);
       await refreshDevices();
       toast("无线设备已连接", "ok");
@@ -59,6 +61,7 @@ export function WirelessConnection({
         onChange={id => {
           setPlatform(id as Platform);
           setAddress("");
+          setPairingAddress("");
           setPairingCode("");
           setConnected(undefined);
           setError("");
@@ -75,9 +78,11 @@ export function WirelessConnection({
           {!connected && (
             <div className="wireless-step-body">
               <p>{platform === "ios"
-                ? "在设备上确认开发者模式,并保证 Mac 与设备在同一网络。"
+                ? "确认设备已与这台 Mac 配对,开发者模式已打开,并保证两者在同一网络。"
                 : "在设置里打开开发者选项和无线调试,电脑与手机连同一 Wi-Fi。"}</p>
-              <p>在设备上查看无线调试地址，然后填写到下一步。</p>
+              <p>{platform === "ios"
+                ? "已配对设备通过 Wi-Fi 出现时即可直接连接。"
+                : "在设备上查看无线调试地址，然后填写到下一步。"}</p>
             </div>
           )}
         </li>
@@ -91,10 +96,12 @@ export function WirelessConnection({
           {!connected && (
             <div className="wireless-step-body">
               <Field
-                label={platform === "ios" ? "设备标识" : "地址"}
+                label={platform === "ios" ? "设备标识（可选）" : "调试地址"}
                 hint={platform === "ios"
-                  ? "填写 devicectl 中已配对并在网络上的设备 identifier。"
-                  : "Android 填 IP:端口,鸿蒙填 hdc 网络调试地址。"}
+                  ? "留空时自动选择唯一已配对且已在网络上的设备；有多台时填写 devicectl 中的 identifier。"
+                  : platform === "android"
+                    ? "填设备无线调试页显示的 IP:端口；这不是配对端口。"
+                    : "填 hdc 网络调试地址 IP:端口。"}
               >
                 <input
                   className="devices-control"
@@ -109,23 +116,34 @@ export function WirelessConnection({
                 />
               </Field>
               {platform === "android" && (
-                <Field label="六位配对码" hint="仅这次连接需要,不会保存。">
-                  <input
-                    className="devices-control"
-                    value={pairingCode}
-                    onChange={event => setPairingCode(event.target.value.replace(/\D/g, "").slice(0, 6))}
-                    inputMode="numeric"
-                    autoComplete="off"
-                    placeholder="000000"
-                    disabled={busy}
-                  />
-                </Field>
+                <>
+                  <Field label="配对地址（可选）" hint="填“使用配对码配对设备”页显示的 IP:端口。">
+                    <input
+                      className="devices-control"
+                      value={pairingAddress}
+                      onChange={event => setPairingAddress(event.target.value)}
+                      placeholder="192.168.1.20:41000"
+                      disabled={busy}
+                    />
+                  </Field>
+                  <Field label="六位配对码" hint="仅这次连接需要,不会保存；填写时必须同时填配对地址。">
+                    <input
+                      className="devices-control"
+                      value={pairingCode}
+                      onChange={event => setPairingCode(event.target.value.replace(/\D/g, "").slice(0, 6))}
+                      inputMode="numeric"
+                      autoComplete="off"
+                      placeholder="000000"
+                      disabled={busy}
+                    />
+                  </Field>
+                </>
               )}
               <div className="wireless-connect-actions">
                 <Button
                   variant="primary"
                   icon={<Cable size={16} strokeWidth={1.75} />}
-                  disabled={!online || busy || !address.trim()}
+                  disabled={!online || busy || (platform !== "ios" && !address.trim()) || (platform === "android" && !!pairingCode.trim() && !pairingAddress.trim())}
                   disabledReason={!online ? "引擎未连接" : undefined}
                   onClick={() => void connect()}
                 >

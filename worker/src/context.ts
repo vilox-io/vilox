@@ -34,6 +34,9 @@ export interface TestContext {
   readonly timeouts: Readonly<{ assertionMs: number; remainingMs: () => number }>;
   web: WebViews;
   agent: Agent;
+  plugin: {
+    call: (pluginId: string, action: string, input?: Record<string, unknown>) => Promise<unknown>;
+  };
   app: {
     readonly id: string;
     launch: (options?: NativeInputParams<"launch">) => Promise<SettledNativeInput>;
@@ -48,7 +51,7 @@ export interface TestContext {
     drag: (p: NativeInputParams<"drag">) => Promise<unknown>;
     pinch: (p: NativeInputParams<"pinch">) => Promise<unknown>;
     key: (key: NativeInputParams<"key">["key"]) => Promise<unknown>;
-    observe: (options?: { projection?: Observation["projection"]; signal?: AbortSignal }) => Promise<unknown>;
+    observe: (options?: { projection?: Observation["projection"]; signal?: AbortSignal }) => Promise<Observation>;
     read: (request: NativeReadRequest, options?: { signal?: AbortSignal }) => Promise<NativeReadResult>;
     keyboardVisible: () => Promise<boolean>;
     wait: (s: Selector, timeoutMs?: number) => Promise<unknown>;
@@ -152,6 +155,9 @@ export async function makeContext(
     timeouts: Object.freeze({ assertionMs, remainingMs }),
     agent: undefined as unknown as Agent,
     web: createWebViews(op, input, { run: ownOperation, signal: r.signal, deadline: r.deadline }, assertionMs),
+    plugin: {
+      call: (pluginId, action, input) => op("plugin.call", { pluginId, action, ...(input === undefined ? {} : { input }) }),
+    },
     app: {
       id: appIdFor((r.projectConfig?.workspaceSnapshot as {apps?:Record<string,string>} | undefined)?.apps, r.platform, r.runtimeKind),
       ...locators,

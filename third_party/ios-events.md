@@ -8,10 +8,11 @@ call in `WebDriverAgentLib/Utilities/FBXCTestDaemonsProxy.m`.
 
 Upstream: https://github.com/appium/WebDriverAgent/tree/3d6a4e03cdd673e540289c610f7e189f8ffea434
 
-Vilox constructs and journals its own bounded records, validates selectors at runtime,
-and consumes the actual daemon completion. It does not embed a WDA server or use a
-public synchronous tap as evidence that an event settled. Errors and missing callbacks
-remain unresolved. Device/OS qualification is separately required before managed input.
+Vilox constructs and submits its own bounded event records, validates selectors at
+runtime, and consumes the actual daemon completion. It does not embed a WDA server
+or use a public synchronous tap as evidence that an event settled. Errors and
+missing callbacks remain unresolved. Device/OS qualification is separately
+required before managed input.
 
 ## Focused editor clearing
 
@@ -25,13 +26,13 @@ units, without upstream whitespace trimming, placeholder equality shortcuts,
 HID shortcuts, triple taps or repeated deletion attempts.
 
 The same retained native editor supplies the complete value and identity.
-Immediately before deletion, input admission rechecks identity, unit count,
-empty/secure state, focus, and the original public value when available. The
-deletion record is submitted once. Its acknowledgement only proves SDK
-completion; the same editor must actually report empty before replacement
-text is sent. An already empty editor needs no deletion. Final content
-confirmation remains the request's verification policy. Append retains its
-caret-to-end and text records.
+Immediately before deletion, the current editor identity, unit count,
+empty/secure state, focus and original public value are read again when
+available. The deletion record is submitted once. Its acknowledgement only
+proves SDK completion; the same editor must actually report empty before
+replacement text is sent. An already empty editor needs no deletion. Final
+content confirmation remains the request's verification policy. Append retains
+its caret-to-end and text records.
 
 Secure values remain inside the native value reader. Its internal
 `deletionUnits` field reports the observed complete native string's length,
@@ -105,7 +106,7 @@ data differ, and no native component is reduced to a computed hash. The native
 token-only constructor permits both numeric element components to be zero, so
 `elementID > 0` is not a validity requirement for the complete identity. No
 payload-dictionary, object hash, label or traversal-index identity is substituted.
-The key stays inside capture; query binding still uses the original AX element.
+The key stays inside capture; selector resolution still uses the original AX element.
 The key identifies a native AX target, not a unique position in the structural
 tree. Actual iOS 27 simulator capture returned two distinct Other snapshots with
 native AX equality, identical frames and one child each. Their structural
@@ -168,10 +169,9 @@ application query; a descendant with an aliased root AX identity never becomes
 the root. Internal bindings map occurrence indices to native elements, while
 the public observation keeps its existing capture-local `seq:index` node IDs.
 These positions identify structure and never substitute for native target
-identity. Selector input requires a source binding and the same complete AX
-identity to be uniquely bindable in the live capture; absent or ambiguous
-bindings are rejected before dispatch. Explicit coordinate input retains its
-existing semantics. Each required editable query result must match its original V1
+identity. Selector input resolves the original AX target from the live capture
+and rejects an absent or ambiguous target before dispatch. Explicit coordinate
+input retains its existing semantics. Each required editable read must match its original V1
 identity, type, frame, identifier and placeholder, and must be untruncated. Only
 these single-element F1/F2 facts are read; their children are not treated as a tree.
 

@@ -82,9 +82,6 @@ function query(root, selector) {
   }
   return nodes;
 }
-function live(document, root, config) {
-  if (!document.defaultView || document.defaultView.document !== document || document.URL !== config.url || rootPath(document, config.rootPath) !== root) throw Error("DOCUMENT_OR_ROOT_CHANGED");
-}
 function rootVisible(document, path) {
   // A shadow host's box/center need not contain its rendered child. Frame
   // viewport projection is checked in each protocol-owned document instead.

@@ -4,7 +4,7 @@ package contracts
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "d1ef8b7e791157fa807803065ffa173ec4bf87650d20da3cbac04765e8454cc4"
+const SchemaHash = "810308146703b0ba07d35171c1afd46a491f9a35686f1a6d7397f566803ef2c7"
 const NativeSchemaHash = "3ca2a8d0ae6b9ace9a88a10487bbd37b292221562a615014add484a0f75b2f94"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
@@ -608,6 +608,16 @@ type AttemptPinchParams struct {
 	ObservationID string    `json:"observationId,omitempty,omitzero"`
 	Selector      Selector  `json:"selector,omitempty,omitzero"`
 }
+type AttemptPluginCall struct {
+	AttemptID string                  `json:"attemptId"`
+	Operation any                     `json:"operation"`
+	Params    AttemptPluginCallParams `json:"params"`
+}
+type AttemptPluginCallParams struct {
+	PluginID string         `json:"pluginId"`
+	Action   string         `json:"action"`
+	Input    map[string]any `json:"input,omitempty,omitzero"`
+}
 type AttemptResolve struct {
 	AttemptID string               `json:"attemptId"`
 	Operation any                  `json:"operation"`
@@ -951,11 +961,6 @@ type AuthorTestOptions struct {
 	Recovery     map[string]any    `json:"recovery,omitempty,omitzero"`
 	TimeoutMs    int64             `json:"timeoutMs,omitempty,omitzero"`
 }
-type AutoDismissRule struct {
-	App      string   `json:"app,omitempty,omitzero"`
-	Selector Selector `json:"selector"`
-	Tap      any      `json:"tap"`
-}
 type BaselineApproval struct {
 	BaselineID  string `json:"baselineId"`
 	WorkspaceID string `json:"workspaceId"`
@@ -987,28 +992,6 @@ type BaselineImportSource struct {
 	ImportedApproval BaselineApproval `json:"importedApproval"`
 	DeclaredContext  BaselineContext  `json:"declaredContext"`
 	EvidenceID       string           `json:"evidenceId"`
-}
-type Binding struct {
-	BindingID    string                `json:"bindingId"`
-	DeviceID     string                `json:"deviceId,omitempty,omitzero"`
-	OwnerID      string                `json:"ownerId"`
-	OwnerScope   string                `json:"ownerScope"`
-	ScopeHash    string                `json:"scopeHash"`
-	Revision     string                `json:"revision"`
-	State        string                `json:"state"`
-	AcceptedAt   string                `json:"acceptedAt,omitempty,omitzero"`
-	ClosedAt     string                `json:"closedAt,omitempty,omitzero"`
-	Ready        bool                  `json:"ready"`
-	Drained      int64                 `json:"drained,omitempty,omitzero"`
-	Terminated   int64                 `json:"terminated,omitempty,omitzero"`
-	MockSetID    string                `json:"mockSetId,omitempty,omitzero"`
-	MockRevision string                `json:"mockRevision,omitempty,omitzero"`
-	SessionID    string                `json:"sessionId"`
-	AttemptID    string                `json:"attemptId,omitempty,omitzero"`
-	EndpointID   string                `json:"endpointId,omitempty,omitzero"`
-	RuleRevision string                `json:"ruleRevision,omitempty,omitzero"`
-	MockStates   []NetworkMockStatePin `json:"mockStates,omitempty,omitzero"`
-	Environment  *NetworkEnvironment   `json:"environment,omitempty,omitzero"`
 }
 type Capability struct {
 	Operation       string            `json:"operation"`
@@ -1382,17 +1365,19 @@ type DevicePresence struct {
 }
 type DeviceProxy struct {
 	Address string `json:"address"`
+	Hint    string `json:"hint,omitempty,omitzero"`
 	Mode    string `json:"mode"`
 }
 type DeviceSummary struct {
-	DeviceID   string `json:"deviceId"`
-	Name       string `json:"name"`
-	Platform   string `json:"platform"`
-	Kind       string `json:"kind"`
-	Connection string `json:"connection"`
-	OSVersion  string `json:"osVersion,omitempty,omitzero"`
-	State      string `json:"state"`
-	OccupiedBy string `json:"occupiedBy,omitempty,omitzero"`
+	DeviceID   string      `json:"deviceId"`
+	Name       string      `json:"name"`
+	Platform   string      `json:"platform"`
+	Kind       string      `json:"kind"`
+	Connection string      `json:"connection"`
+	OSVersion  string      `json:"osVersion,omitempty,omitzero"`
+	State      string      `json:"state"`
+	OccupiedBy string      `json:"occupiedBy,omitempty,omitzero"`
+	Proxy      DeviceProxy `json:"proxy,omitempty,omitzero"`
 }
 type DiscoveryCandidate struct {
 	CandidateID string `json:"candidateId"`
@@ -3042,6 +3027,7 @@ type NetworkEndpointClient struct {
 type NetworkEnvironment struct {
 	HostsOverrides         map[string]string   `json:"hostsOverrides,omitempty,omitzero"`
 	RequestHeaderOverrides map[string][]string `json:"requestHeaderOverrides,omitempty,omitzero"`
+	UpstreamCAs            []string            `json:"upstreamCAs,omitempty,omitzero"`
 }
 type NetworkEnvironmentOption struct {
 	PluginID string   `json:"pluginId"`
@@ -3196,39 +3182,10 @@ type NetworkMockSnapshot struct {
 	AsOf         string                       `json:"asOf"`
 	States       []NetworkMockCounterSnapshot `json:"states"`
 }
-type NetworkMockState struct {
-	StateRef        string `json:"stateRef"`
-	WorkspaceID     string `json:"workspaceId"`
-	Scope           string `json:"scope"`
-	RuleRevision    string `json:"ruleRevision"`
-	StateID         string `json:"stateId,omitempty,omitzero"`
-	OriginBindingID string `json:"originBindingId,omitempty,omitzero"`
-	OriginSessionID string `json:"originSessionId,omitempty,omitzero"`
-	RuleID          string `json:"ruleId,omitempty,omitzero"`
-	ProgramHash     string `json:"programHash"`
-	HeadGeneration  string `json:"headGeneration"`
-	CreatedAt       string `json:"createdAt"`
-}
-type NetworkMockStateGeneration struct {
-	StateRef   string `json:"stateRef"`
-	Generation string `json:"generation"`
-	Allocated  string `json:"allocated"`
-	CreatedAt  string `json:"createdAt"`
-}
-type NetworkMockStatePin struct {
-	RuleID      string `json:"ruleId"`
-	StateRef    string `json:"stateRef"`
-	Generation  string `json:"generation"`
-	ProgramHash string `json:"programHash"`
-}
 type NetworkMockStateSpec struct {
 	StateID    string            `json:"stateId,omitempty,omitzero"`
 	Sequence   []NetworkMockStep `json:"sequence"`
 	Exhaustion string            `json:"exhaustion"`
-}
-type NetworkMockStateView struct {
-	State      NetworkMockState           `json:"state"`
-	Generation NetworkMockStateGeneration `json:"generation"`
 }
 type NetworkMockStep struct {
 	Count    int64               `json:"count"`
@@ -3414,7 +3371,6 @@ type NetworkSession struct {
 	RulesOmitted  bool                   `json:"rulesOmitted,omitempty,omitzero"`
 	RouteID       string                 `json:"routeId,omitempty,omitzero"`
 	RuleRevision  string                 `json:"ruleRevision,omitempty,omitzero"`
-	MockStates    []NetworkMockStatePin  `json:"mockStates,omitempty,omitzero"`
 	Owner         NetworkSessionOwner    `json:"owner"`
 	Capture       NetworkSessionCapture  `json:"capture,omitempty,omitzero"`
 	Handover      NetworkSessionHandover `json:"handover,omitempty,omitzero"`
@@ -4272,7 +4228,7 @@ var Methods = map[string]MethodInfo{
 	"mock.scene":        {"network.manual", true, false, "required", "mock scene", "vilox_mock", "network", "Save, activate or delete a mock scene.", "rpc", false},
 	"mock.fromFlow":     {"network.manual", true, false, "required", "mock fromFlow", "vilox_mock", "network", "Create a mock rule from a captured flow.", "rpc", false},
 	"env.get":           {"view", false, false, "required", "env get", "vilox_env", "view", "Read the current environment.", "rpc", false},
-	"env.set":           {"network.manual", true, false, "required", "env set", "vilox_env", "network", "Set the current environment.", "rpc", false},
+	"env.set":           {"network.manual", true, false, "required", "env set", "vilox_env", "network", "Set a plugin environment or workspace upstream CA paths.", "rpc", false},
 	"env.hosts":         {"network.manual", true, false, "required", "env hosts", "vilox_env", "network", "Read or replace capture host allowlist.", "rpc", false},
 	"context.sources":   {"view", false, false, "required", "context sources", "vilox_context", "view", "List declared protocol, code and knowledge sources.", "rpc", false},
 	"context.search":    {"view", false, false, "required", "context search", "vilox_context", "view", "Search declared sources.", "rpc", false},
@@ -4295,4 +4251,4 @@ var Methods = map[string]MethodInfo{
 	"attempt.op":        {"attempt", false, false, "required", "", "", "", "attempt.op through the authoritative Vilox Engine.", "caller", false},
 }
 
-var NativeSourceHashes = map[string]string{"android": "3d70a8e7fb3cce4ac125fff4366e1f121c4feaeadcff9f92f6bd4d3c5b600d61", "ios": "8462431e459b95a50574e65b8f2ab9906aa40c930eb78e034aeec3d7e75a7144", "harmony": "b91e7c7b9b4dc51f325835eed2a853969caacee1ae0d839b04070c7cf5001a37"}
+var NativeSourceHashes = map[string]string{"android": "acf99293f62f05a761c27fd7e130ba913bf1491abd2e05b1ba20d9902dd4b156", "ios": "deff21c9184ef1dc34dbbc2e89d74917ac7cadf73c97f0687af6bf961d94db11", "harmony": "3012f0ab15a475c3f0ca7d659b69efa064b6db041b6a1c54aa35095513559de9"}

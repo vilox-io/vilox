@@ -101,7 +101,7 @@ func Run(dir string, readyFD int, execute Execute) error {
 		}
 	}
 	result := Result{Outcome: "ok", At: now()}
-	if effectErr := execute(ctx, spec, runner{spec: spec}); effectErr != nil {
+	if effectErr := execute(ctx, spec, runner{}); effectErr != nil {
 		result.Outcome = "failed"
 		result.ErrorCode = operationErrorCode(effectErr)
 	}
