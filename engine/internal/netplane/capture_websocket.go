@@ -1,0 +1,222 @@
+package netplane
+
+import (
+	"bufio"
+	"context"
+	"crypto/tls"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+)
+
+func webSocketUpgrade(r *http.Request) bool {
+	if r == nil || r.ProtoMajor != 1 || r.Method != http.MethodGet {
+		return false
+	}
+	return headerHasToken(r.Header, "Connection", "upgrade") &&
+		headerHasToken(r.Header, "Upgrade", "websocket")
+}
+
+func headerHasToken(header http.Header, name, token string) bool {
+	for _, value := range header.Values(name) {
+		for _, part := range strings.Split(value, ",") {
+			if strings.EqualFold(strings.TrimSpace(part), token) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func upstreamTarget(requestURL *url.URL, scheme string, environment *networkEnvironment) (address, serverName, authority string) {
+	host := requestURL.Hostname()
+	port := requestURL.Port()
+	if port == "" {
+		port = "80"
+		if scheme == "https" {
+			port = "443"
+		}
+	}
+	target := host
+	if environment != nil {
+		if address, ok := environment.hosts[strings.ToLower(host)]; ok {
+			target = address.String()
+		}
+	}
+	return net.JoinHostPort(target, port), host, requestURL.Host
+}
+
+func (n *Netplane) tunnelWebSocket(w http.ResponseWriter, r *http.Request, scheme string, ep *captureEndpoint,
+	flow *Flow, started time.Time, rule *Rule, environment *networkEnvironment) {
+	if !webSocketUpgrade(r) {
+		http.Error(w, "websocket upgrade required", http.StatusBadRequest)
+		return
+	}
+	address, serverName, authority := upstreamTarget(r.URL, scheme, environment)
+	ctx := r.Context()
+	upstream, err := dialTunnel(ctx, address)
+	if err != nil {
+		if flow != nil {
+			flow.Error = "upstream_error"
+			n.finishFlow(ep, flow, started, "")
+		}
+		panic(http.ErrAbortHandler)
+	}
+	defer upstream.Close()
+	if scheme == "https" {
+		roots, err := upstreamTLSClientConfig(environment)
+		if err != nil {
+			if flow != nil {
+				flow.Error = "upstream_tls_config_error"
+				n.finishFlow(ep, flow, started, "")
+			}
+			panic(http.ErrAbortHandler)
+		}
+		tlsConfig := roots.Clone()
+		tlsConfig.ServerName = serverName
+		tlsConfig.NextProtos = []string{"http/1.1"}
+		secure := tls.Client(upstream, tlsConfig)
+		if err := secure.HandshakeContext(ctx); err != nil {
+			if flow != nil {
+				flow.Error = "upstream_error"
+				n.finishFlow(ep, flow, started, "")
+			}
+			panic(http.ErrAbortHandler)
+		}
+		upstream = secure
+	}
+	headers := r.Header.Clone()
+	if environment != nil {
+		environment.applyHeaders(headers)
+	}
+	if rule != nil && (rule.Action == "requestHeaders" || len(rule.RequestHeaderOverrides) != 0) {
+		for name, values := range rule.RequestHeaderOverrides {
+			headers.Del(name)
+			for _, value := range values {
+				headers.Add(name, value)
+			}
+		}
+	}
+	headers.Del("Proxy-Connection")
+	headers.Del("Proxy-Authorization")
+	headers.Set("Host", authority)
+	if err := writeWebSocketRequest(upstream, r, headers, authority); err != nil {
+		if flow != nil {
+			flow.Error = "upstream_error"
+			n.finishFlow(ep, flow, started, "")
+		}
+		panic(http.ErrAbortHandler)
+	}
+	reader := bufio.NewReader(upstream)
+	response, err := http.ReadResponse(reader, r)
+	if err != nil {
+		if flow != nil {
+			flow.Error = "upstream_error"
+			n.finishFlow(ep, flow, started, "")
+		}
+		panic(http.ErrAbortHandler)
+	}
+	if flow != nil {
+		flow.Status = int64(response.StatusCode)
+		flow.ResponseHeaders = headerMap(response.Header)
+	}
+	if response.StatusCode != http.StatusSwitchingProtocols {
+		defer response.Body.Close()
+		for name, values := range response.Header {
+			for _, value := range values {
+				w.Header().Add(name, value)
+			}
+		}
+		w.WriteHeader(response.StatusCode)
+		_, _ = io.Copy(w, response.Body)
+		if flow != nil {
+			n.finishFlow(ep, flow, started, "")
+		}
+		return
+	}
+	hijacker, ok := w.(http.Hijacker)
+	if !ok {
+		if flow != nil {
+			flow.Error = "websocket_hijack_unavailable"
+			n.finishFlow(ep, flow, started, "")
+		}
+		http.Error(w, "websocket hijack unavailable", http.StatusInternalServerError)
+		return
+	}
+	client, buffered, err := hijacker.Hijack()
+	if err != nil {
+		if flow != nil {
+			flow.Error = "websocket_hijack_failed"
+			n.finishFlow(ep, flow, started, "")
+		}
+		return
+	}
+	defer client.Close()
+	if err := writeWebSocketResponse(buffered, response); err != nil {
+		if flow != nil {
+			n.finishFlow(ep, flow, started, "")
+		}
+		return
+	}
+	if flow != nil {
+		n.finishFlow(ep, flow, started, "")
+	}
+	relayTunnel(ctx, &bufferedConn{Conn: client, reader: buffered.Reader}, &bufferedConn{Conn: upstream, reader: reader})
+}
+
+func writeWebSocketRequest(writer io.Writer, r *http.Request, headers http.Header, authority string) error {
+	if _, err := fmt.Fprintf(writer, "%s %s HTTP/1.1\r\nHost: %s\r\n", r.Method, r.URL.RequestURI(), authority); err != nil {
+		return err
+	}
+	for name, values := range headers {
+		if strings.EqualFold(name, "Host") {
+			continue
+		}
+		for _, value := range values {
+			if _, err := fmt.Fprintf(writer, "%s: %s\r\n", name, value); err != nil {
+				return err
+			}
+		}
+	}
+	_, err := io.WriteString(writer, "\r\n")
+	return err
+}
+
+func writeWebSocketResponse(writer *bufio.ReadWriter, response *http.Response) error {
+	if _, err := fmt.Fprintf(writer, "HTTP/1.1 %s\r\n", response.Status); err != nil {
+		return err
+	}
+	for name, values := range response.Header {
+		for _, value := range values {
+			if _, err := fmt.Fprintf(writer, "%s: %s\r\n", name, value); err != nil {
+				return err
+			}
+		}
+	}
+	if _, err := io.WriteString(writer, "\r\n"); err != nil {
+		return err
+	}
+	return writer.Flush()
+}
+
+func relayTunnel(ctx context.Context, client, upstream net.Conn) {
+	done := make(chan struct{}, 2)
+	go func() {
+		_, _ = io.Copy(upstream, client)
+		_ = upstream.Close()
+		done <- struct{}{}
+	}()
+	go func() {
+		_, _ = io.Copy(client, upstream)
+		_ = client.Close()
+		done <- struct{}{}
+	}()
+	select {
+	case <-done:
+	case <-ctx.Done():
+	}
+}

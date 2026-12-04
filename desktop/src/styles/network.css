@@ -2983,7 +2983,7 @@
 
 .mock-capture-layout {
   display: grid;
-  grid-template-columns: 220px minmax(0, 1fr) minmax(400px, 470px);
+  grid-template-columns: 200px minmax(0, 1fr) minmax(340px, 380px);
   width: 100%;
   height: 100%;
   min-height: 0;
@@ -3317,7 +3317,7 @@
 
 .mock-flow-table {
   width: 100%;
-  min-width: 560px;
+  min-width: 500px;
   border-collapse: collapse;
   table-layout: fixed;
 }
@@ -3336,15 +3336,11 @@
   text-align: left;
 }
 
-.mock-flow-table th:nth-child(1) { width: 64px; }
-.mock-flow-table th:nth-child(2) { width: 54px; }
-.mock-flow-table th:nth-child(3) { width: 180px; }
-.mock-flow-table th:nth-child(5) { width: 66px; }
-.mock-flow-table th:nth-child(6) { width: 70px; }
-.mock-flow-table th:nth-child(7) {
-  width: 0;
-  padding: 0;
-}
+.mock-flow-table th:nth-child(1) { width: 56px; }
+.mock-flow-table th:nth-child(2) { width: 48px; }
+.mock-flow-table th:nth-child(3) { width: 150px; }
+.mock-flow-table th:nth-child(5) { width: 60px; }
+.mock-flow-table th:nth-child(6) { width: 80px; }
 
 .mock-flow-table td {
   height: 42px;
@@ -4815,7 +4811,7 @@
   }
 }
 
-@media (max-width: 900px) {
+@media (max-width: 1399px) {
   .mock-capture-page {
     height: auto;
     min-height: 0;
@@ -4823,6 +4819,9 @@
   .mock-capture-layout {
     grid-template-columns: 180px minmax(0, 1fr);
     height: auto;
+  }
+  .mock-center {
+    min-height: 520px;
   }
   .mock-right {
     grid-column: 1 / -1;

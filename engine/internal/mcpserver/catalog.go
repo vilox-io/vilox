@@ -80,7 +80,11 @@ func Tools() []any {
 			readOnly = readOnly && !info.Mutates
 			destructive = destructive || info.Destructive
 		}
-		tools = append(tools, map[string]any{"name": name, "description": descriptions[name], "inputSchema": map[string]any{"type": "object", "properties": map[string]any{"action": map[string]any{"type": "string", "enum": actions}, "workspaceId": map[string]any{"type": "string", "minLength": 1}, "params": map[string]any{"type": "object"}}, "required": []string{"action"}, "additionalProperties": false, "oneOf": variants, "$defs": definitions}, "annotations": map[string]any{"readOnlyHint": readOnly, "destructiveHint": destructive}})
+		tools = append(tools, map[string]any{"name": name, "description": descriptions[name], "inputSchema": map[string]any{"type": "object", "properties": map[string]any{
+			"action":      map[string]any{"type": "string", "enum": actions, "description": "Operation to run, named after the resource method."},
+			"workspaceId": map[string]any{"type": "string", "minLength": 1, "description": "Workspace ID; reused by later calls until changed."},
+			"params":      map[string]any{"type": "object", "description": "Action-specific parameters; see the matching action variant."},
+		}, "required": []string{"action"}, "additionalProperties": false, "oneOf": variants, "$defs": definitions}, "annotations": map[string]any{"readOnlyHint": readOnly, "destructiveHint": destructive}})
 	}
 	return tools
 }

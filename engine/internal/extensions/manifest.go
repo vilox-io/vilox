@@ -53,8 +53,8 @@ type ResolveApp struct {
 	Command string `json:"command"`
 }
 
-// Descriptor compiles one protocol commit. The Engine invokes it as
-// "<command> --commit <sha> --out <file>" and reads the written file.
+// Descriptor resolves one protocol commit. The Engine invokes it as
+// "<command> --commit <sha>" and reads the file returned on stdout.
 type DescriptorCommand struct {
 	Command string `json:"command"`
 }

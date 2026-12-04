@@ -37,6 +37,14 @@ typedef NS_ENUM(NSInteger, ViloxNativeErrorCode) {
 + (nullable NSDictionary *)candidateForApplication:(XCUIApplication *)app fields:(NSSet<NSString *> *)fields
                                   matchingIndices:(NSArray<NSDictionary<NSString *, NSIndexSet *> *> * _Nullable (^)(NSDictionary *, NSError **))matchingIndices
                                           current:(BOOL (^)(NSError **))current error:(NSError **)error;
+// Uses XCTest's own quiescence wait under the caller's bounded budget. A false
+// result only means the animation monitor did not settle; callers must reread
+// target facts and decide from that fresh capture.
++ (nullable NSNumber *)waitForQuiescenceForApplication:(XCUIApplication *)app timeout:(NSTimeInterval)timeout error:(NSError **)error;
+// Read-only snapshot of XCTest's animation monitor. YES means no animation is
+// running anywhere in the App; NO is unknown scope (the animation may belong
+// to an unrelated view), so callers must decide with target-local evidence.
++ (nullable NSNumber *)animationsFinishedForApplication:(XCUIApplication *)app error:(NSError **)error;
 // Resolve only the retained AX target for input preflight; never recapture the full screen.
 + (nullable NSDictionary *)targetStateForElement:(XCUIElement *)element application:(XCUIApplication *)app fields:(NSSet<NSString *> *)fields error:(NSError **)error;
 // Independent daemon routing at the SDK activation point. YES proves target
@@ -73,6 +81,11 @@ typedef NS_ENUM(NSInteger, ViloxNativeErrorCode) {
                             timeout:(NSTimeInterval)timeout error:(NSError **)error;
 // Read-only transition confirmation; call after the synchronous desktop activation returns.
 + (BOOL)confirmBackgroundForApplication:(XCUIApplication *)app timeout:(NSTimeInterval)timeout;
+
+// System-owned alerts are hosted by SpringBoard even when the tested App
+// remains foreground. This is a read fact used to select the observation
+// source, not an input authority.
++ (BOOL)springboardAlertPresent;
 @end
 
 NS_ASSUME_NONNULL_END

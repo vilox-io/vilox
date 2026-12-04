@@ -135,7 +135,7 @@ internal class AppCommand(private val ui: UiAutomation, private val path: String
         return listOf("am", "force-stop", "--user", userId.toString(), app)
     }
     // Opening the stream submits the process. Callers guard only this handoff;
-    // draining the original result does not hold the Stop/fence lock.
+    // draining the original result does not hold the session lock.
     fun start(sequence: String, mode: String, args: List<String>): InputStream {
         require(Regex("[1-9][0-9]{0,18}").matches(sequence) && mode in listOf("launch", "resume", "terminate"))
         require(args.size >= 2 && args[0] == "am" && args[1] == if(mode == "terminate") "force-stop" else "start")
@@ -155,7 +155,7 @@ internal class AppCommand(private val ui: UiAutomation, private val path: String
         if (Build.VERSION.SDK_INT >= 31) {
             val pipes = ui.executeShellCommandRwe(command)
             // This command has no stdin. Close the SDK's write descriptor so its
-            // own forwarding thread can retire after the original command.
+            // own forwarding thread can exit after the original command.
             try { pipes[1].close() } catch (error: Exception) {
                 for (pipe in listOf(pipes[0], pipes[2])) {
                     try { pipe.close() } catch (closeError: Exception) { error.addSuppressed(closeError) }

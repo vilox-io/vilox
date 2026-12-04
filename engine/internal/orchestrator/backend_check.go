@@ -32,7 +32,7 @@ func (o *Orchestrator) backendOperation(ctx context.Context, c *cellRun, params 
 	if err != nil {
 		return stepOutcome{Err: err}
 	}
-	return stepOutcome{Value: map[string]any{"origin": origin, "path": getString(params, "path"), "response": body}, Target: origin + getString(params, "path")}
+	return stepOutcome{Value: body, Target: origin + getString(params, "path")}
 }
 
 func (o *Orchestrator) checkBackend(ctx context.Context, c *cellRun, params map[string]any) stepOutcome {

@@ -34,8 +34,8 @@ class MjpegClient {
   }
 
   start(): void {
-    this.connection.send('HTTP/1.1 200 OK\r\nContent-Type: multipart/x-mixed-replace; boundary=vilox\r\n' +
-      'Cache-Control: no-store\r\nConnection: close\r\n\r\n').then((): void => {
+    this.connection.send({ data: 'HTTP/1.1 200 OK\r\nContent-Type: multipart/x-mixed-replace; boundary=vilox\r\n' +
+      'Cache-Control: no-store\r\nConnection: close\r\n\r\n' }).then((): void => {
       this.ready = true;
       this.pump();
     }).catch((): void => this.close());
@@ -91,7 +91,7 @@ class MjpegClient {
     const jpeg = this.pending;
     this.pending = undefined;
     this.sending = true;
-    this.connection.send(frameBytes(jpeg)).then((): void => {
+    this.connection.send({ data: frameBytes(jpeg) }).then((): void => {
       this.sending = false;
       this.pump();
     }).catch((): void => this.close());

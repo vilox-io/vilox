@@ -50,7 +50,7 @@ func (m Manager) RunDeclared(ctx context.Context, id, version, command string, a
 		}
 	}
 	m.Kind = "cli"
-	p, release, err := m.Acquire(id, version)
+	p, release, err := m.Acquire(id)
 	if err != nil {
 		return Installed{}, nil, err
 	}

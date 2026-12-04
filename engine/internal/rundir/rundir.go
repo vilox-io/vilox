@@ -28,17 +28,16 @@ const (
 
 // Plan is the immutable part of run.json.
 type Plan struct {
-	Kind           string            `json:"kind"`
-	Repeat         int               `json:"repeat,omitempty"`
-	RerunOf        string            `json:"rerunOf,omitempty"`
-	Cases          []Case            `json:"cases"`
-	Devices        []string          `json:"devices"`
-	Cells          []CellRef         `json:"cells,omitempty"`
-	App            App               `json:"app,omitempty"`
-	Environment    map[string]any    `json:"environment,omitempty"`
-	Scene          map[string]any    `json:"scene,omitempty"`
-	Commits        map[string]Commit `json:"commits,omitempty"`
-	DefinitionHash string            `json:"definitionHash,omitempty"`
+	Kind        string            `json:"kind"`
+	Repeat      int               `json:"repeat,omitempty"`
+	RerunOf     string            `json:"rerunOf,omitempty"`
+	Cases       []Case            `json:"cases"`
+	Devices     []string          `json:"devices"`
+	Cells       []CellRef         `json:"cells,omitempty"`
+	App         App               `json:"app,omitempty"`
+	Environment map[string]any    `json:"environment,omitempty"`
+	Scene       map[string]any    `json:"scene,omitempty"`
+	Commits     map[string]Commit `json:"commits,omitempty"`
 }
 
 type Case struct {
@@ -91,6 +90,9 @@ type Result struct {
 // disconnect appends another row and keeps the earlier one.
 type CellResult struct {
 	CaseID     string `json:"caseId"`
+	CasePath   string `json:"casePath,omitempty"`
+	TestID     string `json:"testId,omitempty"`
+	Title      string `json:"title,omitempty"`
 	DeviceID   string `json:"deviceId"`
 	Attempt    int    `json:"attempt,omitempty"`
 	Status     string `json:"status"`
@@ -112,6 +114,7 @@ type Summary struct {
 	FinishedAt string   `json:"finishedAt,omitempty"`
 	Devices    []string `json:"devices"`
 	Cases      []string `json:"cases"`
+	CaseTitles []string `json:"caseTitles,omitempty"`
 }
 
 // Step is one line of steps.jsonl.
@@ -236,14 +239,16 @@ func List(workspaceRoot string) ([]Summary, error) {
 			return nil, err
 		}
 		cases := make([]string, 0, len(record.Cases))
+		titles := make([]string, 0, len(record.Cases))
 		for _, item := range record.Cases {
 			cases = append(cases, item.Path)
+			titles = append(titles, item.Title)
 		}
 		out = append(out, Summary{
 			RunID: record.RunID, Kind: record.Kind, Status: record.Status,
 			RerunOf: record.RerunOf, CreatedAt: record.CreatedAt,
 			StartedAt: record.StartedAt, FinishedAt: record.FinishedAt,
-			Devices: append([]string{}, record.Devices...), Cases: cases,
+			Devices: append([]string{}, record.Devices...), Cases: cases, CaseTitles: titles,
 		})
 	}
 	sort.Slice(out, func(i, j int) bool {
@@ -297,7 +302,14 @@ func (r *Run) Cell(caseID, deviceID string) *Cell {
 	if cell := r.byCell[key]; cell != nil {
 		return cell
 	}
-	cell := &Cell{run: r, caseID: caseID, deviceID: deviceID}
+	casePath, testID, title := "", "", ""
+	for _, item := range r.record.Cases {
+		if item.CaseID == caseID {
+			casePath, testID, title = item.Path, item.TestID, item.Title
+			break
+		}
+	}
+	cell := &Cell{run: r, caseID: caseID, casePath: casePath, testID: testID, title: title, deviceID: deviceID}
 	path, err := filepath.Rel(r.dir, filepath.Join(r.dir, filepath.FromSlash(caseID), deviceID))
 	if err != nil || strings.HasPrefix(path, "..") || filepath.IsAbs(path) {
 		cell.err = errors.New("RUN_CELL_PATH_INVALID")
@@ -350,6 +362,9 @@ func (r *Run) writeResult() error {
 type Cell struct {
 	run      *Run
 	caseID   string
+	casePath string
+	testID   string
+	title    string
 	deviceID string
 	dir      string
 	err      error
@@ -436,7 +451,8 @@ func (c *Cell) Finish(status, reason string, failedStep int) error {
 	}
 	finished := time.Now()
 	c.run.cells = append(c.run.cells, CellResult{
-		CaseID: c.caseID, DeviceID: c.deviceID, Attempt: c.attempt,
+		CaseID: c.caseID, CasePath: c.casePath, TestID: c.testID, Title: c.title,
+		DeviceID: c.deviceID, Attempt: c.attempt,
 		Status: status, DurationMs: finished.Sub(started).Milliseconds(),
 		FailedStep: failedStep, Reason: reason,
 		StartedAt: started.UTC().Format(time.RFC3339Nano), FinishedAt: finished.UTC().Format(time.RFC3339Nano),

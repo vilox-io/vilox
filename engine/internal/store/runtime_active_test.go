@@ -17,15 +17,9 @@ func TestActiveMemoryHoldIsRuntimeResource(t *testing.T) {
 
 	const (
 		workspace = "workspace_hold_source"
-		target    = "workspace_hold_target"
 		holdID    = "hold_memory_active"
 		deviceID  = "device_hold_memory"
 	)
-	for _, id := range []string{workspace, target} {
-		if err := db.Put(ctx, "workspace", id, id, contracts.Workspace{WorkspaceID: id}); err != nil {
-			t.Fatal(err)
-		}
-	}
 	hold := contracts.Hold{
 		HoldID: holdID, DeviceID: deviceID, WorkspaceID: workspace,
 		OwnerID: "manual_owner", OwnerKind: "manual", Epoch: "1", State: "active",
@@ -53,12 +47,5 @@ func TestActiveMemoryHoldIsRuntimeResource(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("live resources = %#v", resources)
-	}
-
-	if _, err := db.RetireWorkspace(ctx,
-		contracts.Workspace{WorkspaceID: workspace}, 1,
-		contracts.Workspace{WorkspaceID: target}, 1,
-	); err == nil || err.Error() != "WORKSPACE_RESOURCE_ACTIVE" {
-		t.Fatalf("retirement with active memory hold = %v", err)
 	}
 }

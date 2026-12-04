@@ -1,16 +1,22 @@
 package orchestrator
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image"
+	"image/draw"
+	"image/png"
 	"log/slog"
 	"time"
 
 	"dev.vilox/engine/internal/authz"
 	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/digest"
+	"dev.vilox/engine/internal/extensions"
 	"dev.vilox/engine/internal/providers"
 	uiselect "dev.vilox/engine/internal/selector"
 	"dev.vilox/engine/internal/store"
@@ -96,6 +102,8 @@ func (o *Orchestrator) executeOperation(ctx context.Context, c *cellRun, operati
 		return o.checkWeb(ctx, c, params)
 	case "web.targets", "web.bind", "web.inspect":
 		return o.webOperation(ctx, c, operation, params)
+	case "web.click", "web.fill", "web.scroll":
+		return o.webInputOperation(ctx, c, operation, params)
 	case "backend":
 		return o.backendOperation(ctx, c, params)
 	case "agent.check":
@@ -108,22 +116,30 @@ func (o *Orchestrator) executeOperation(ctx context.Context, c *cellRun, operati
 		return o.networkFields(c, params)
 	case "net.request":
 		return o.networkRequest(ctx, c, params)
+	case "net.record.start":
+		return o.networkRecordStart(c, params)
+	case "net.record.stop":
+		return o.networkRecordStop(c, params)
 	case "net.mock":
 		return o.networkMock(ctx, c, params)
 	case "net.unmock":
 		return o.networkUnmock(ctx, c, params)
+	case "net.replay":
+		return o.networkReplay(ctx, c, params)
 	case "net.capture":
 		return o.networkCapture(ctx, c, params)
 	case "net.proxy":
 		return o.networkProxy(ctx, c)
 	case "net.decode":
 		return o.networkDecode(ctx, c, params)
+	case "plugin.call":
+		return o.pluginCall(ctx, c, params)
 	case "native.read":
 		return o.nativeReadOperation(ctx, c, params)
 	case "artifact.screenshot":
 		return o.artifactScreenshot(ctx, c, params)
 	case "artifact.attach":
-		return stepOutcome{Value: map[string]any{"name": getString(params, "name"), "evidenceId": getString(params, "evidenceId")}}
+		return o.artifactAttach(c, params)
 	case "fixture.open", "fixture.close":
 		return fixtureOperation(operation, params)
 	case "debug.checkpoint":
@@ -131,6 +147,48 @@ func (o *Orchestrator) executeOperation(ctx context.Context, c *cellRun, operati
 	default:
 		return stepOutcome{Err: errors.New("UNKNOWN_OPERATION")}
 	}
+}
+
+func (o *Orchestrator) pluginCall(ctx context.Context, c *cellRun, params map[string]any) stepOutcome {
+	pluginID, actionID := getString(params, "pluginId"), getString(params, "action")
+	target := pluginID + "/" + actionID
+	manager := extensions.Manager{Root: o.Store.Root}
+	plugins, err := manager.List()
+	if err != nil {
+		return stepOutcome{Target: target, Err: err}
+	}
+	for _, plugin := range plugins {
+		if plugin.ID != pluginID {
+			continue
+		}
+		if plugin.Problem != "" {
+			return stepOutcome{Target: target, Err: errors.New("PLUGIN_PACKAGE_UNAVAILABLE")}
+		}
+		if !plugin.Enabled {
+			return stepOutcome{Target: target, Err: errors.New("PLUGIN_DISABLED")}
+		}
+		for _, action := range plugin.Actions {
+			if action.ID != actionID {
+				continue
+			}
+			payload, err := json.Marshal(map[string]any{
+				"device": map[string]any{
+					"deviceId":    c.device.DeviceID,
+					"platform":    c.device.Platform,
+					"kind":        c.device.Kind,
+					"debugTarget": c.device.DebugTarget,
+					"appId":       c.appID,
+				},
+				"input": object(params, "input"),
+			})
+			if err != nil {
+				return stepOutcome{Target: target, Err: err}
+			}
+			_, output, err := manager.RunCommand(ctx, plugin.ID, plugin.Version, action.Command, payload)
+			return stepOutcome{Target: target, Value: output, Err: err}
+		}
+	}
+	return stepOutcome{Target: target, Err: errors.New("PLUGIN_ACTION_NOT_FOUND")}
 }
 
 func (c *cellRun) markCancelled() {
@@ -149,15 +207,18 @@ func (o *Orchestrator) inputOperation(ctx context.Context, c *cellRun, operation
 	stepCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	target := operationTarget(operation, params)
-	wire := map[string]any{}
+	wire := map[string]any{"app": c.appID}
+	var frame contracts.Observation
+	haveFrame := false
 	switch operation {
 	case "tap", "longPress", "doubleTap":
 		if raw, exists := params["selector"]; exists && raw != nil {
-			nodeID, err := c.resolveStableTarget(stepCtx, raw, remainingTimeout(stepCtx, 15*time.Second))
+			nodeID, observation, err := c.resolveStableTarget(stepCtx, raw, remainingTimeout(stepCtx, 15*time.Second))
 			if err != nil {
 				return stepOutcome{Target: target, Err: err}
 			}
-			wire["nodeId"] = nodeID
+			wire["selector"] = map[string]any{"nodeId": nodeID}
+			frame, haveFrame = observation, true
 		} else {
 			wire["x"], wire["y"] = params["x"], params["y"]
 		}
@@ -165,12 +226,13 @@ func (o *Orchestrator) inputOperation(ctx context.Context, c *cellRun, operation
 			wire["durationMs"] = duration
 		}
 	case "type":
-		nodeID, err := c.resolveOne(stepCtx, params["selector"])
+		nodeID, observation, err := c.resolveOne(stepCtx, params["selector"])
 		if err != nil {
 			return stepOutcome{Target: target, Err: err}
 		}
-		wire["nodeId"] = nodeID
+		wire["selector"] = map[string]any{"nodeId": nodeID}
 		wire["text"] = getString(params, "text")
+		frame, haveFrame = observation, true
 		if replace, ok := params["replace"].(bool); ok {
 			wire["replace"] = replace
 		}
@@ -185,25 +247,48 @@ func (o *Orchestrator) inputOperation(ctx context.Context, c *cellRun, operation
 		if center, ok := params["center"]; ok {
 			wire["center"] = center
 		} else if raw, exists := params["selector"]; exists && raw != nil {
-			nodeID, err := c.resolveOne(stepCtx, raw)
+			nodeID, observation, err := c.resolveOne(stepCtx, raw)
 			if err != nil {
 				return stepOutcome{Target: target, Err: err}
 			}
-			wire["nodeId"] = nodeID
+			wire["selector"] = map[string]any{"nodeId": nodeID}
+			frame, haveFrame = observation, true
 		}
 		wire["scale"] = params["scale"]
 		if duration, ok := params["durationMs"]; ok {
 			wire["durationMs"] = duration
 		}
 	}
+	sequence, err := c.nextSequence()
+	if err != nil {
+		return stepOutcome{Err: err}
+	}
 	command := contracts.NativeCommand{
 		ProtocolVersion: contracts.NativeProtocolVersion,
 		RequestID:       inputID,
 		SessionID:       c.device.SessionID,
-		Sequence:        fmt.Sprint(c.sequence.Add(1)),
+		Sequence:        sequence,
 		Operation:       operation,
 		Params:          wire,
 		TimeoutMs:       15000,
+	}
+	// Coordinate input authority is bound to one captured frame on the device.
+	// A selector-driven input reuses the frame its node was resolved from;
+	// coordinate-driven input needs one fresh capture. Keys carry no frame.
+	if operation != "key" && operation != "launch" && operation != "terminate" {
+		if !haveFrame {
+			observation, err := c.observeTree(stepCtx)
+			if err != nil {
+				return stepOutcome{Target: target, Err: err}
+			}
+			frame = observation
+		}
+		command.Observation = contracts.NativeCaptureRef{
+			CaptureSeq: frame.CaptureSeq,
+			AppContext: frame.AppContext,
+			Viewport:   frame.Viewport,
+			SessionID:  frame.SessionID,
+		}
 	}
 	return c.executeCommand(stepCtx, command, target)
 }
@@ -230,13 +315,37 @@ func (o *Orchestrator) appOperation(ctx context.Context, c *cellRun, operation s
 	if launchType := getString(params, "launchType"); launchType != "" {
 		wire["launchType"] = launchType
 	}
+	var observation contracts.NativeCaptureRef
+	if operation == "background" {
+		raw, observeErr := c.provider.Observe(stepCtx, c.device, contracts.ObserveTree, providers.CaptureOptions{})
+		if observeErr != nil {
+			return stepOutcome{Err: observeErr}
+		}
+		if observeErr = providers.ValidateObservation(raw, c.device); observeErr != nil {
+			return stepOutcome{Err: observeErr}
+		}
+		if duration, ok := params["durationMs"]; ok {
+			wire["durationMs"] = duration
+		}
+		observation = contracts.NativeCaptureRef{
+			CaptureSeq: raw.CaptureSeq,
+			AppContext: raw.AppContext,
+			Viewport:   raw.Viewport,
+			SessionID:  raw.SessionID,
+		}
+	}
+	sequence, err := c.nextSequence()
+	if err != nil {
+		return stepOutcome{Err: err}
+	}
 	command := contracts.NativeCommand{
 		ProtocolVersion: contracts.NativeProtocolVersion,
 		RequestID:       inputID,
 		SessionID:       c.device.SessionID,
-		Sequence:        fmt.Sprint(c.sequence.Add(1)),
+		Sequence:        sequence,
 		Operation:       operation,
 		Params:          wire,
+		Observation:     observation,
 		TimeoutMs:       15000,
 	}
 	return c.executeCommand(stepCtx, command, c.appID)
@@ -244,8 +353,9 @@ func (o *Orchestrator) appOperation(ctx context.Context, c *cellRun, operation s
 
 // nativeActionOperation is the Locator action entry point. It sends one
 // NativeActRequest so resolution, injection and verification stay a single
-// device round trip. Pointer actions still re-read the target position before
-// the request, as the click contract requires.
+// device round trip. The selector goes straight to the native act, whose own
+// readiness, stability and coverage admission inside the same deadline is the
+// click contract; the engine does not pre-resolve it a second time.
 func (o *Orchestrator) nativeActionOperation(ctx context.Context, c *cellRun, params map[string]any) stepOutcome {
 	operationID := getString(params, "operationId")
 	action := getString(params, "action")
@@ -253,29 +363,32 @@ func (o *Orchestrator) nativeActionOperation(ctx context.Context, c *cellRun, pa
 	if operationID == "" || action == "" || !hasSelector || selector == nil {
 		return stepOutcome{Err: errors.New("NATIVE_ACTION_REQUEST_INVALID")}
 	}
-	if app := getString(params, "app"); app != "" && app != c.appID {
-		return stepOutcome{Err: errors.New("ATTEMPT_APP_MISMATCH")}
+	app := getString(params, "app")
+	if app == "" {
+		app = c.appID
+	} else if app != c.appID {
+		if !systemDialogPackage(c.device.Platform, app) || !systemDialogsAccepted(c.workspace) ||
+			action != "tap" || !selectorUsesDialogPackage(selector, app) {
+			return stepOutcome{Err: errors.New("ATTEMPT_APP_MISMATCH")}
+		}
 	}
 	timeout := durationParam(params, 30*time.Second)
 	stepCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	switch action {
-	case "tap", "longPress", "doubleTap":
-		if _, err := c.resolveStableTarget(stepCtx, selector, remainingTimeout(stepCtx, timeout)); err != nil {
-			return stepOutcome{Err: err}
-		}
-	}
 	wire, err := nativeActAction(action, selector, params)
 	if err != nil {
 		return stepOutcome{Err: err}
 	}
-	sequence := fmt.Sprint(c.sequence.Add(1))
+	sequence, err := c.nextSequence()
+	if err != nil {
+		return stepOutcome{Err: err}
+	}
 	request := map[string]any{
 		"protocolVersion": contracts.NativeProtocolVersion,
 		"actionId":        operationID,
 		"sessionId":       c.device.SessionID,
 		"sequence":        sequence,
-		"app":             c.appID,
+		"app":             app,
 		"target":          map[string]any{"selector": selector},
 		"action":          wire,
 		"timeoutMs":       remainingTimeout(stepCtx, timeout).Milliseconds(),
@@ -311,7 +424,10 @@ func (o *Orchestrator) nativeScrollOperation(ctx context.Context, c *cellRun, pa
 	if value, ok := params["maxSwipes"]; ok {
 		wire["maxSwipes"] = value
 	}
-	sequence := fmt.Sprint(c.sequence.Add(1))
+	sequence, err := c.nextSequence()
+	if err != nil {
+		return stepOutcome{Err: err}
+	}
 	request := map[string]any{
 		"protocolVersion": contracts.NativeProtocolVersion,
 		"actionId":        operationID,
@@ -321,6 +437,9 @@ func (o *Orchestrator) nativeScrollOperation(ctx context.Context, c *cellRun, pa
 		"action":          wire,
 		"timeoutMs":       remainingTimeout(stepCtx, timeout).Milliseconds(),
 		"capture":         "none",
+	}
+	if container, ok := params["container"]; ok && container != nil {
+		request["target"] = map[string]any{"selector": container}
 	}
 	command := contracts.NativeCommand{
 		ProtocolVersion: contracts.NativeProtocolVersion,
@@ -391,9 +510,54 @@ func nativeActAction(action string, selector any, params map[string]any) (map[st
 	return wire, nil
 }
 
+// errActTimeout is the action-deadline outcome while no input was dispatched:
+// the waiter inside resolveStableTarget reports it wherever the deadline
+// expires, and the owning operation turns it into the not_applied outcome.
+var errActTimeout = errors.New("TIMEOUT")
+
+// actOutcomeError keeps the device-settled action outcome on the error path,
+// so the worker still reads the exact failure code and effect from one shape.
+type actOutcomeError struct {
+	code    string
+	outcome map[string]any
+}
+
+func (e actOutcomeError) Error() string    { return e.code }
+func (e actOutcomeError) OutcomeData() any { return e.outcome }
+
+// actTimeoutOutcome is the worker-facing outcome when the deadline expires
+// before any input was sent. It is a result, not a transport failure: the
+// worker reads the failure code and the not_applied effect from one shape.
+func actTimeoutOutcome(operationID, sessionID string) map[string]any {
+	return map[string]any{
+		"operationId":     operationID,
+		"status":          "failed",
+		"code":            "TIMEOUT",
+		"observationRefs": []string{},
+		"inputRefs":       []string{},
+		"evidenceRefs":    []string{},
+		"act": contracts.NativeActResult{
+			ActionID:  operationID,
+			SessionID: sessionID,
+			Effect:    "not_applied",
+			Failure:   "TIMEOUT",
+			Timing:    contracts.NativeActTiming{},
+		},
+	}
+}
+
 func (c *cellRun) executeActCommand(ctx context.Context, command contracts.NativeCommand, operationID string) stepOutcome {
 	reply, err := c.provider.Execute(ctx, c.device, command)
 	if err != nil {
+		// A transport/execution error surfacing exactly at the action deadline,
+		// before any input was dispatched, is the same not_applied timeout as a
+		// waiter expiring — never a transport failure. Inside the deadline the
+		// executor abandons a slow read as CANCELLED/Stopped; once the deadline
+		// has passed that outcome is the action's TIMEOUT, not a broken pipe.
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			outcome := actTimeoutOutcome(operationID, c.device.SessionID)
+			return stepOutcome{Value: outcome, Err: actOutcomeError{code: "TIMEOUT", outcome: outcome}}
+		}
 		return stepOutcome{Err: err}
 	}
 	result := map[string]any{
@@ -416,7 +580,7 @@ func (c *cellRun) executeActCommand(ctx context.Context, command contracts.Nativ
 		}
 		result["status"] = "failed"
 		result["code"] = code
-		return stepOutcome{Value: result, Err: errors.New(code)}
+		return stepOutcome{Value: result, Err: actOutcomeError{code: code, outcome: result}}
 	case "interrupted":
 		code := reply.Code
 		if code == "" {
@@ -424,7 +588,7 @@ func (c *cellRun) executeActCommand(ctx context.Context, command contracts.Nativ
 		}
 		result["status"] = "interrupted"
 		result["code"] = code
-		return stepOutcome{Value: result, Err: errors.New(code)}
+		return stepOutcome{Value: result, Err: actOutcomeError{code: code, outcome: result}}
 	default:
 		return stepOutcome{Value: result, Err: errors.New("NATIVE_ACTION_FAILED")}
 	}
@@ -447,7 +611,28 @@ func (c *cellRun) executeCommand(ctx context.Context, command contracts.NativeCo
 	}
 	switch reply.Status {
 	case "completed":
-		return stepOutcome{Target: target, Value: map[string]any{"ok": true, "status": reply.Status}}
+		payload, err := json.Marshal(command.Params)
+		if err != nil {
+			return stepOutcome{Target: target, Err: err}
+		}
+		return stepOutcome{Target: target, Value: contracts.NativeInput{
+			InputID:       command.RequestID,
+			OwnerID:       c.runID,
+			DeviceID:      c.device.DeviceID,
+			AttemptID:     c.attemptID,
+			Epoch:         c.device.Epoch,
+			PayloadHash:   digest.Hash(payload),
+			Operation:     command.Operation,
+			Payload:       command.Params,
+			StudioState:   "dispatching",
+			Settlement:    "settled_ok",
+			CreatedAt:     store.Now(),
+			CertaintyMode: "native_rpc",
+			Sequence:      command.Sequence,
+			SessionID:     c.device.SessionID,
+			Execution:     reply,
+			FinishedAt:    store.Now(),
+		}}
 	case "rejected":
 		code := reply.Code
 		if code == "" {
@@ -463,6 +648,10 @@ func (c *cellRun) executeCommand(ctx context.Context, command contracts.NativeCo
 	default:
 		return stepOutcome{Target: target, Err: errors.New("NATIVE_ACTION_FAILED")}
 	}
+}
+
+func (c *cellRun) nextSequence() (string, error) {
+	return c.o.Authority.NextNativeSequence(c.device.DeviceID)
 }
 
 func operationTarget(operation string, params map[string]any) string {
@@ -488,67 +677,95 @@ func operationTarget(operation string, params map[string]any) string {
 
 // resolveOne resolves exactly one node from a fresh tree, the same frame an
 // input will act on. It never resolves against a stale stored observation.
-func (c *cellRun) resolveOne(ctx context.Context, selector any) (string, error) {
+func (c *cellRun) resolveOne(ctx context.Context, selector any) (string, contracts.Observation, error) {
 	observation, err := c.observeTree(ctx)
 	if err != nil {
-		return "", err
+		return "", observation, err
 	}
 	resolved, err := uiselect.Resolve(observation, selector)
 	if err != nil {
-		return "", err
+		return "", observation, err
 	}
 	if !resolved.Complete {
-		return "", uiselect.ErrFactsUnavailable
+		return "", observation, uiselect.ErrFactsUnavailable
 	}
 	if len(resolved.Nodes) == 0 {
-		return "", errors.New("LOCATOR_UNAVAILABLE")
+		return "", observation, errors.New("LOCATOR_UNAVAILABLE")
 	}
 	if len(resolved.Nodes) > 1 {
-		return "", errors.New("LOCATOR_AMBIGUOUS")
+		return "", observation, errors.New("LOCATOR_AMBIGUOUS")
 	}
-	return resolved.Nodes[0].NodeID, nil
+	return resolved.Nodes[0].NodeID, observation, nil
 }
 
-// resolveStableTarget reads the target twice before a pointer action. The
-// first read establishes a position; while the same selector reports different
-// bounds the read is repeated until two consecutive reads agree or the step
-// budget is exhausted. It never waits for the whole screen to stop changing.
-func (c *cellRun) resolveStableTarget(ctx context.Context, selector any, timeout time.Duration) (string, error) {
+// resolveStableTarget waits for the target inside the action's own deadline.
+// The screen is re-read at the shared observation interval until the selector
+// matches exactly one node and two consecutive reads agree on its bounds; a
+// real failure (selector invalid, executor gone, facts unavailable, system
+// dialog) still ends the wait immediately. Whatever step the deadline expires
+// in — reading the screen, transport, or resolution — the outcome is TIMEOUT,
+// and no input has been dispatched yet.
+func (c *cellRun) resolveStableTarget(ctx context.Context, selector any, timeout time.Duration) (string, contracts.Observation, error) {
 	if timeout <= 0 {
 		timeout = 15 * time.Second
 	}
 	deadline := time.Now().Add(timeout)
+	expired := func() bool {
+		return errors.Is(ctx.Err(), context.DeadlineExceeded) || !time.Now().Before(deadline)
+	}
+	wait := func() error {
+		select {
+		case <-ctx.Done():
+			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+				return errActTimeout
+			}
+			return ctx.Err()
+		case <-time.After(100 * time.Millisecond):
+			return nil
+		}
+	}
 	var previous []int64
 	for {
 		observation, err := c.observeTree(ctx)
 		if err != nil {
-			return "", err
+			if expired() {
+				return "", observation, errActTimeout
+			}
+			if err = settleObservationConflict(ctx, deadline, err); err == nil {
+				continue
+			}
+			if errors.Is(err, context.DeadlineExceeded) || expired() {
+				return "", observation, errActTimeout
+			}
+			return "", observation, err
+		}
+		if pkg := systemDialogApp(c.device.Platform, observation); pkg != "" && !selectorUsesDialogPackage(selector, pkg) {
+			return "", observation, errors.New("OBSERVATION_SYSTEM_DIALOG")
 		}
 		resolved, err := uiselect.Resolve(observation, selector)
 		if err != nil {
-			return "", err
+			return "", observation, err
 		}
 		if !resolved.Complete {
-			return "", uiselect.ErrFactsUnavailable
-		}
-		if len(resolved.Nodes) == 0 {
-			return "", errors.New("LOCATOR_UNAVAILABLE")
+			return "", observation, uiselect.ErrFactsUnavailable
 		}
 		if len(resolved.Nodes) > 1 {
-			return "", errors.New("LOCATOR_AMBIGUOUS")
+			return "", observation, errors.New("LOCATOR_AMBIGUOUS")
 		}
-		node := resolved.Nodes[0]
-		if previous != nil && sameBounds(previous, node.Bounds) {
-			return node.NodeID, nil
+		if len(resolved.Nodes) == 1 {
+			node := resolved.Nodes[0]
+			if previous != nil && sameBounds(previous, node.Bounds) {
+				return node.NodeID, observation, nil
+			}
+			previous = node.Bounds
+		} else {
+			previous = nil
 		}
-		previous = node.Bounds
-		if time.Now().After(deadline) {
-			return "", errors.New("LOCATOR_UNSTABLE")
+		if expired() {
+			return "", observation, errActTimeout
 		}
-		select {
-		case <-ctx.Done():
-			return "", ctx.Err()
-		case <-time.After(100 * time.Millisecond):
+		if err := wait(); err != nil {
+			return "", observation, err
 		}
 	}
 }
@@ -624,14 +841,64 @@ func (o *Orchestrator) artifactScreenshot(ctx context.Context, c *cellRun, param
 	if len(raw.Screenshot) == 0 || o.Evidence == nil {
 		return stepOutcome{Err: errors.New("SCREENSHOT_UNAVAILABLE")}
 	}
-	item, err := c.putEvidence("screenshot", raw.Screenshot)
+	full, err := png.Decode(bytes.NewReader(raw.Screenshot))
+	if err != nil {
+		return stepOutcome{Err: errors.New("SCREENSHOT_UNAVAILABLE")}
+	}
+	b := nodes[0].Bounds
+	region := image.Rect(int(b[0]), int(b[1]), int(b[2]), int(b[3]))
+	if !region.In(full.Bounds()) || region.Empty() {
+		return stepOutcome{Err: errors.New("SCREENSHOT_GEOMETRY_CHANGED")}
+	}
+	crop := image.NewRGBA(image.Rect(0, 0, region.Dx(), region.Dy()))
+	draw.Draw(crop, crop.Bounds(), full, region.Min, draw.Src)
+	var encoded bytes.Buffer
+	if err := png.Encode(&encoded, crop); err != nil {
+		return stepOutcome{Err: err}
+	}
+	item, err := c.putEvidence("screenshot", encoded.Bytes())
 	if err != nil {
 		return stepOutcome{Err: err}
 	}
 	return stepOutcome{Value: map[string]any{
 		"evidenceId": item.EvidenceID,
 		"nodeId":     nodes[0].NodeID,
-		"base64":     base64.StdEncoding.EncodeToString(raw.Screenshot),
+		"base64":     base64.StdEncoding.EncodeToString(encoded.Bytes()),
 		"bounds":     nodes[0].Bounds,
 	}}
+}
+
+// artifactAttach persists one author attachment inside the run directory.
+// Text and JSON bodies arrive inline; image attachments reference the
+// screenshot evidence the Locator already produced, verified against this
+// cell's own evidence reads. The run report keeps the bytes, never the
+// transient evidence store.
+func (o *Orchestrator) artifactAttach(c *cellRun, params map[string]any) stepOutcome {
+	name, contentType := getString(params, "name"), getString(params, "contentType")
+	if name == "" || contentType == "" {
+		return stepOutcome{Err: errors.New("ATTACHMENT_IDENTITY_REQUIRED")}
+	}
+	var body []byte
+	ref := getString(params, "evidenceId")
+	if ref != "" {
+		if contentType != "image/png" {
+			return stepOutcome{Err: errors.New("ATTACHMENT_CONTENT_UNSUPPORTED")}
+		}
+		data, _, release, err := o.Evidence.ReadOwned(context.Background(), ref, c.workspaceID)
+		if err != nil {
+			return stepOutcome{Err: errors.New("ATTACHMENT_SOURCE_UNAVAILABLE")}
+		}
+		defer release()
+		body = data
+	} else {
+		if contentType != "text/plain" && contentType != "application/json" {
+			return stepOutcome{Err: errors.New("ATTACHMENT_CONTENT_UNSUPPORTED")}
+		}
+		body = []byte(getString(params, "text"))
+	}
+	path, err := c.cell.File("attachments/"+name, body)
+	if err != nil {
+		return stepOutcome{Err: err}
+	}
+	return stepOutcome{Value: map[string]any{"name": name, "evidenceId": ref, "file": path}}
 }

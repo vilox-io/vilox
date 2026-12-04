@@ -155,7 +155,6 @@ func (p *PlatformProvider) Observe(c context.Context, d contracts.Device, projec
 	return p.Registry.Observe(c, d, projection, options)
 }
 
-var ErrNativeControlIdentityChanged = errors.New("NATIVE_CONTROL_IDENTITY_CHANGED")
 var ErrNativeExecutorRestartRequired = errors.New("NATIVE_EXECUTOR_RESTART_REQUIRED")
 var ErrNativeExecutionStopped = errors.New("NATIVE_EXECUTION_STOPPED")
 
@@ -221,15 +220,6 @@ func (p *PlatformProvider) CurrentHello(ctx context.Context, d contracts.Device)
 func (p *PlatformProvider) Execute(ctx context.Context, d contracts.Device, command contracts.NativeCommand) (contracts.NativeExecutionReply, error) {
 	return p.Registry.Execute(ctx, d, command)
 }
-func (p *PlatformProvider) SessionStatus(ctx context.Context, d contracts.Device) (contracts.NativeExecutionStatus, error) {
-	return p.Registry.SessionStatus(ctx, d)
-}
-func (p *PlatformProvider) StopSession(ctx context.Context, d contracts.Device) (contracts.NativeSessionStopResult, error) {
-	return p.Registry.StopSession(ctx, d)
-}
-func (p *PlatformProvider) OpenSession(ctx context.Context, d contracts.Device) (contracts.NativeHello, error) {
-	return p.Registry.OpenSession(ctx, d)
-}
 func (p *PlatformProvider) Reset(context.Context, contracts.Device, ResetRequest) (string, error) {
 	return "", errors.New("RESET_GATE_NOT_VERIFIED")
 }
@@ -247,64 +237,6 @@ func (p *PlatformProvider) Boot(ctx context.Context, d contracts.Device) (string
 		return "", errors.New("boot identity missing")
 	}
 	return boot, nil
-}
-
-func (p *PlatformProvider) Reattach(ctx context.Context, d contracts.Device, preparation contracts.PreparationRecord) (contracts.Device, error) {
-	endpoint, _ := preparation.BindingProof["endpoint"].(string)
-	if p.Name == "ios" && d.Kind == "physical" {
-		var err error
-		endpoint, err = IOSControlEndpoint(ctx, p.Tool, d.DebugTarget)
-		if err != nil {
-			return d, err
-		}
-	}
-	if endpoint == "" {
-		return d, errors.New("NATIVE_BINDING_RECORD_REQUIRED")
-	}
-	agent, e := p.openAgent(ctx, d, endpoint)
-	if e != nil {
-		return d, e
-	}
-	retained := false
-	defer func() {
-		if !retained {
-			_ = agent.Close(context.Background())
-		}
-	}()
-	var hello contracts.NativeHello
-	if e = agent.Call(ctx, "hello", map[string]any{"deviceId": d.DeviceID}, &hello); e != nil {
-		return d, e
-	}
-	if ValidateHello(hello, d) != nil || hello.Session.SessionID != d.SessionID {
-		return d, &ProtocolError{Code: "EXISTING_NATIVE_INSTANCE_NOT_VERIFIED"}
-	}
-	// A native HTTP server can outlive its shell-owned SDK observer. Qualify
-	// that channel before admitting idle reuse; active history remains
-	// attachable for status/stop without concurrent SDK work.
-	if hello.Session.State == "idle" {
-		if hello, e = p.qualifySDK(ctx, agent, d, hello); e != nil {
-			return d, e
-		}
-	}
-	if p.Name == "android" {
-		agent.AndroidUserID = BindingString(preparation, "androidUserId")
-	}
-	if p.Name == "android" || p.Name == "harmony" || p.Name == "ios" {
-		agent.ConfigurationPreparationID = BindingString(preparation, "configurationPreparationId")
-		if agent.ConfigurationPreparationID == "" {
-			return d, errors.New("NATIVE_CONFIGURATION_SOURCE_REQUIRED")
-		}
-	}
-	if e = p.Registry.Replace(ctx, d, agent); e != nil {
-		return d, e
-	}
-	retained = true
-	p.observeRuntimeBoot(ctx, &d, hello)
-	d.Readiness["program"] = contracts.Readiness{Status: "ready", Basis: "same native instance over the platform debug carrier reattached without restarting Runner", CheckedAt: store.Now()}
-	if hello.Session.State == "restart_required" || hello.Session.State == "stopped" || hello.Session.State == "stopping" {
-		d.Control = contracts.DeviceControl{Status: "needs_attention", CheckedAt: store.Now(), SessionID: d.SessionID, Basis: "native session reports " + hello.Session.State}
-	}
-	return d, nil
 }
 
 // Qualification is distinct from control liveness: cached UI facts cannot

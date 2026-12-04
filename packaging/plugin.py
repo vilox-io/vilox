@@ -298,7 +298,7 @@ def configure_entry(plugin, runtime):
     runtime = runtime.resolve()
     _, build_id, installation_id = runtime_identity(read_json(runtime / 'manifest.json'))
     write_json(plugin / '.mcp.json', {'mcpServers': {'vilox-rune': {
-        'command': str(runtime / 'bin/vilox'), 'args': ['mcp', '--runtime', str(runtime)]}}})
+        'command': str(runtime / 'bin/vilox'), 'args': ['mcp']}}})
     write_json(plugin / '.codex-plugin/installation.json', {
         'runtime': str(runtime), 'buildId': build_id, 'installationId': installation_id})
 
@@ -416,7 +416,7 @@ def verify(plugin, *, emit=True):
                 or installed_manifest.get('files') != expected_files or installed_manifest.get('missing')):
             raise SystemExit('Installed runtime identity differs from its bundled copy')
         verify_runtime(runtime, manifest)
-    command = {'command': str(runtime / 'bin/vilox'), 'args': ['mcp', '--runtime', str(runtime)]}
+    command = {'command': str(runtime / 'bin/vilox'), 'args': ['mcp']}
     if read_json(plugin / '.mcp.json') != {'mcpServers': {'vilox-rune': command}}:
         raise SystemExit('MCP command does not select its own runtime')
     identity = json.loads(subprocess.check_output([str(runtime / 'bin/vilox'), 'version'], text=True))
@@ -429,11 +429,9 @@ def verify(plugin, *, emit=True):
         raise SystemExit('MCP response does not match installed product version')
     tools = {item['name'] for item in responses[1]['result']['tools']}
     catalog = read_json(runtime / 'worker/dist/generated/schema.json')['x-methods']
-    expected = {'vilox_workspace'} | {info['mcp'] for name, info in catalog.items()
-        if info['mcp'] and (name in {'studio.status', 'workspace.list'} or
-            info['workspace'] == 'optional' and name.startswith('device.'))}
+    expected = {info['mcp'] for info in catalog.values() if info['mcp']}
     if tools != expected:
-        raise SystemExit('Unbound MCP differs from the bundled device/bootstrap catalog')
+        raise SystemExit('MCP tools differ from the bundled command catalog')
     receipt = {'status': 'verified', 'plugin': str(plugin), 'version': metadata['version'],
                'sourceTreeSha256': manifest['sourceTreeSha256'], 'buildId': build_id, 'installationId': installation_id,
                'runtimeFiles': len(manifest['files']),

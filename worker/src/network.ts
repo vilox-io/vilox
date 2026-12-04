@@ -107,7 +107,7 @@ export function createNetworkScope() {
     cleanup: async () => {
       // Engine also reclaims registrations at attempt close. Ordinary author
       // teardown remains observable while this context still owns the rules.
-      // Unstopped recordings belong to Engine attempt retirement, which marks
+      // Unstopped recordings belong to the Engine's attempt close, which marks
       // them cancelled. Waiting here for a streaming response would block exit.
       const outcomes = await Promise.allSettled([...registrations].reverse().map(handle => handle.stop()));
       const failure = outcomes.find(outcome => outcome.status === "rejected");

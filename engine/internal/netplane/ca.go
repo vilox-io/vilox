@@ -199,7 +199,7 @@ func installDeviceCA(ctx context.Context, device contracts.Device, caPath string
 		if device.DebugTarget == "" {
 			return false, errors.New("HARMONY_DEBUG_TARGET_REQUIRED")
 		}
-		remote := "/storage/media/100/local/files/Download/vilox-ca.pem"
+		remote := "/storage/media/100/local/files/Docs/Download/vilox-ca.pem"
 		if err := runTool(ctx, "hdc", "-t", device.DebugTarget, "file", "send", caPath, remote); err != nil {
 			return false, err
 		}

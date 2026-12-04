@@ -9,11 +9,33 @@ import (
 	"time"
 
 	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/errs"
 	"dev.vilox/engine/internal/providers"
 	"dev.vilox/engine/internal/rundir"
 	uiselect "dev.vilox/engine/internal/selector"
 	"dev.vilox/engine/internal/store"
 )
+
+func observationConflict(err error) bool {
+	return errs.HasCode(err, "NATIVE_OBSERVATION_CAPTURE_CHANGED") || errs.HasCode(err, "NATIVE_OBSERVATION_BUSY")
+}
+
+// settleObservationConflict discards a torn frame while the existing polling
+// deadline remains. Other observation failures stay final.
+func settleObservationConflict(ctx context.Context, deadline time.Time, err error) error {
+	if !observationConflict(err) {
+		return err
+	}
+	if time.Now().After(deadline) {
+		return err
+	}
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(100 * time.Millisecond):
+		return nil
+	}
+}
 
 func (c *cellRun) observe(ctx context.Context, projection contracts.ObservationProjection) (contracts.Observation, providers.RawObservation, error) {
 	options := providers.CaptureOptions{Keyboard: contracts.ObservationHasTree(projection)}
@@ -85,6 +107,9 @@ func (o *Orchestrator) waitOperation(ctx context.Context, c *cellRun, params map
 	for {
 		observation, err := c.observeTree(ctx)
 		if err != nil {
+			if err = settleObservationConflict(ctx, deadline, err); err == nil {
+				continue
+			}
 			return stepOutcome{Target: operationTarget("wait", params), Err: err}
 		}
 		matched, known, actual, err := uiCondition(observation, condition, expected, selector, app)
@@ -93,6 +118,9 @@ func (o *Orchestrator) waitOperation(ctx context.Context, c *cellRun, params map
 		}
 		if known && matched {
 			return stepOutcome{Value: observation, Target: operationTarget("wait", params)}
+		}
+		if pkg := systemDialogApp(c.device.Platform, observation); pkg != "" && !selectorUsesDialogPackage(selector, pkg) {
+			return stepOutcome{Target: operationTarget("wait", params), Err: errors.New("OBSERVATION_SYSTEM_DIALOG")}
 		}
 		if known {
 			lastActual = actual
@@ -132,6 +160,9 @@ func (o *Orchestrator) checkUI(ctx context.Context, c *cellRun, params map[strin
 	for {
 		observation, err := c.observeTree(ctx)
 		if err != nil {
+			if err = settleObservationConflict(ctx, deadline, err); err == nil {
+				continue
+			}
 			return stepOutcome{Target: target, Assertion: assertion, Err: err}
 		}
 		matched, known, actual, err := uiCondition(observation, matcher, expected, selector, getString(params, "app"))
@@ -142,6 +173,9 @@ func (o *Orchestrator) checkUI(ctx context.Context, c *cellRun, params map[strin
 		if known && matched {
 			assertion.Actual = actual
 			return stepOutcome{Target: target, Assertion: assertion, Value: map[string]any{"status": "pass", "obligationId": id}}
+		}
+		if pkg := systemDialogApp(c.device.Platform, observation); pkg != "" && !selectorUsesDialogPackage(selector, pkg) {
+			return stepOutcome{Target: target, Assertion: assertion, Err: errors.New("OBSERVATION_SYSTEM_DIALOG")}
 		}
 		if time.Now().After(deadline) {
 			assertion.Actual = lastActual
@@ -184,6 +218,9 @@ func (o *Orchestrator) nativeReadOperation(ctx context.Context, c *cellRun, para
 		observation, err := c.observeTree(ctx)
 		if err != nil {
 			return stepOutcome{Err: err}
+		}
+		if pkg := systemDialogApp(c.device.Platform, observation); pkg != "" && !selectorUsesDialogPackage(request.Selector, pkg) {
+			return stepOutcome{Err: errors.New("OBSERVATION_SYSTEM_DIALOG")}
 		}
 		read, err := readObservationProperty(observation, request)
 		if err != nil {

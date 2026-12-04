@@ -22,10 +22,6 @@ targets:
         buildPhase: resources
       - path: ../web/lab-clip.mp4
         buildPhase: resources
-    preBuildScripts:
-      - name: Verify Lab product release
-        script: 'python3 "$SRCROOT/../../../scripts/sync-lab.py" --check'
-        basedOnDependencyAnalysis: false
     postBuildScripts:
       - name: Stamp Lab build number
         script: |

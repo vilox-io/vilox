@@ -20,12 +20,3 @@ func plannedRunner(record contracts.PreparationRecord) (string, error) {
 
 // The persisted launch intent owns only this preparation's Runner. Cleanup
 // observes the live platform process instead of requiring another receipt.
-func ownedRunnerResource(record contracts.PreparationRecord, resource contracts.ResourceClosure, kind string) error {
-	if _, err := plannedRunner(record); err != nil {
-		return err
-	}
-	if resource.Kind != kind || resource.ResourceID != record.PreparationID+":"+kind {
-		return errors.New("PREPARATION_RESOURCE_OWNER_MISMATCH")
-	}
-	return nil
-}

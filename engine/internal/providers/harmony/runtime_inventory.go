@@ -81,27 +81,6 @@ func (p *Provider) SimulatorInventory(ctx context.Context) (map[string]emulatorR
 	return p.simulatorInventory(ctx)
 }
 
-// HarmonySimulatorInventory projects the same proven discovery inventory into
-// the capture layer's exact VM-process scope. Any discovery failure is a
-// closed failure here: an unproven instance must never capture.
-func (p *Provider) HarmonySimulatorInventory(ctx context.Context) (map[string]providers.HarmonySimulatorInstance, error) {
-	instances, failures, err := p.simulatorInventory(ctx)
-	if err != nil {
-		return nil, err
-	}
-	if len(failures) != 0 {
-		return nil, errors.New("HARMONY_SIMULATOR_INVENTORY_UNAVAILABLE")
-	}
-	out := make(map[string]providers.HarmonySimulatorInstance, len(instances))
-	for target, instance := range instances {
-		if instance.HostPID == 0 {
-			return nil, errors.New("HARMONY_SIMULATOR_PROCESS_UNAVAILABLE")
-		}
-		out[target] = providers.HarmonySimulatorInstance{UUID: instance.UUID, HostPID: instance.HostPID}
-	}
-	return out, nil
-}
-
 func (p *Provider) simulatorInventory(ctx context.Context) (map[string]emulatorRuntime, []providers.DiscoveryFailure, error) {
 	raw, err := providers.Run(ctx, providers.Command{Tool: p.emulatorTool, Args: []string{"-list", "-details"}, Timeout: 3 * time.Second})
 	if err != nil {

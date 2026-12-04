@@ -44,6 +44,9 @@ interface CaptureRow {
   deviceId: string;
   name: string;
   online: boolean;
+  platform: DeviceView["platform"];
+  kind: string;
+  proxy?: DeviceView["proxy"];
 }
 
 type DialogState =
@@ -133,6 +136,9 @@ export default function CapturePage({
     deviceId: device.deviceId,
     name: device.name || device.deviceId,
     online: device.connection !== "offline",
+    platform: device.platform,
+    kind: device.kind,
+    proxy: device.proxy,
   }));
   const scene = library ? activeScene(library) : null;
   const selectedRule = library?.rules.find((rule) => rule.ruleId === selectedRuleId) ?? null;
@@ -570,10 +576,25 @@ export default function CapturePage({
                         >
                           {proxy}
                         </button>
+                      ) : row.proxy?.address && row.proxy.hint ? (
+                        <button
+                          type="button"
+                          className="mock-device-address"
+                          title="复制代理地址"
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            copyText(row.proxy!.address, "已复制代理地址");
+                          }}
+                        >
+                          {row.proxy.address}
+                        </button>
                       ) : (
                         <span className="mock-device-address">
                           {row.online ? "开始后分配代理地址" : "设备离线"}
                         </span>
+                      )}
+                      {(!proxy || !row.online) && row.proxy?.hint && (
+                        <span className="mock-device-address">{row.proxy.hint}</span>
                       )}
                     </div>
                   );

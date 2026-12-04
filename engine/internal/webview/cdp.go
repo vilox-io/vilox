@@ -96,14 +96,14 @@ func (p *CDPPage) call(ctx context.Context, session string, method string, param
 	if err := p.conn.WriteJSON(request); err != nil {
 		p.closed = true
 		_ = p.conn.Close()
-		return nil, &DispatchError{Sent: mutation, Code: "WEBVIEW_PROTOCOL_WRITE_UNCONFIRMED"}
+		return nil, &DispatchError{Sent: mutation, Code: "WEBVIEW_PROTOCOL_WRITE_FAILED", Cause: err}
 	}
 	for {
 		_, body, err := p.conn.ReadMessage()
 		if err != nil {
 			p.closed = true
 			_ = p.conn.Close()
-			return nil, &DispatchError{Sent: mutation, Code: "WEBVIEW_PROTOCOL_REPLY_UNCONFIRMED"}
+			return nil, &DispatchError{Sent: mutation, Code: "WEBVIEW_PROTOCOL_REPLY_UNAVAILABLE", Cause: err}
 		}
 		var message struct {
 			ID        int             `json:"id"`
@@ -301,7 +301,7 @@ func (b *CDPBrowser) Close() error {
 	}
 	if len(failures) > 0 {
 		b.mu.Lock()
-		b.closeErr = fmt.Errorf("WEBVIEW_CLOSE_UNCONFIRMED: %w", errors.Join(failures...))
+		b.closeErr = fmt.Errorf("WEBVIEW_CLOSE_FAILED: %w", errors.Join(failures...))
 		b.mu.Unlock()
 	}
 	return b.closeErr

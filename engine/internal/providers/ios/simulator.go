@@ -153,29 +153,3 @@ func (p *Provider) stopScheduledSimulatorRunner(ctx context.Context, d contracts
 	}
 	return nil
 }
-
-func (p *Provider) ClosePreparationResource(ctx context.Context, r contracts.PreparationRecord, resource contracts.ResourceClosure) (string, error) {
-	if resource.Kind == "ios_physical_process" {
-		return p.closePhysicalRunner(ctx, r, resource)
-	}
-	if resource.Kind != "ios_simulator_process" {
-		return p.PlatformProvider.ClosePreparationResource(ctx, r, resource)
-	}
-	if err := ownedRunnerResource(r, resource, "ios_simulator_process"); err != nil {
-		return "", err
-	}
-	pid, scheduled, err := p.runnerState(ctx, r.BaseDevice)
-	if err != nil {
-		return "", err
-	}
-	if !scheduled {
-		return "simulator-runner-job-absent:" + r.PreparationID, nil
-	}
-	if pid == "" {
-		return "", errors.New("IOS_SIMULATOR_RUNNER_JOB_STILL_SCHEDULED")
-	}
-	if _, err := p.simulator(ctx, r.BaseDevice, "terminate", runnerBundleID); err != nil {
-		return "", err
-	}
-	return "owned-ios-simulator-runner-closed:" + r.PreparationID + ":" + pid, nil
-}

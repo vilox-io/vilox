@@ -87,7 +87,6 @@ func NewLab() *Lab {
 		value := map[string]any{"instance": l.instance, "network": l.fixtureNetwork(request.Context()),
 			"untrustedTlsOrigins": []string{}}
 		if l.tlsFixture != nil {
-			value["tlsFixture"] = l.tlsFixture
 			value["untrustedTlsOrigins"] = append([]string{}, l.tlsFixture.UntrustedTLSOrigins...)
 		}
 		writeJSON(w, 200, value)

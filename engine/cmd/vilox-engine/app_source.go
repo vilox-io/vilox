@@ -24,7 +24,7 @@ func runAppSource(args []string) error {
 		var manager providers.AppManager
 		switch s.Device.Platform {
 		case "android":
-			manager = android.New(providers.InstalledTool("adb"), nil)
+			manager = android.New(providers.InstalledTool("adb"), nil, "")
 		case "ios":
 			manager = ios.New(providers.InstalledTool("xcrun"), nil)
 		case "harmony":

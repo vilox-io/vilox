@@ -97,11 +97,13 @@ export async function connectDevice(
   workspace: string,
   platform: "android" | "ios" | "harmony",
   address: string,
+  pairingAddress?: string,
   pairingCode?: string,
 ): Promise<DeviceConnectResult> {
   const value = await featureCall("device.connect", workspace, {
     platform,
     ...(address.trim() ? { address: address.trim() } : {}),
+    ...(pairingAddress?.trim() ? { pairingAddress: pairingAddress.trim() } : {}),
     ...(pairingCode?.trim() ? { pairingCode: pairingCode.trim() } : {}),
   });
   return value && typeof value === "object" ? value as DeviceConnectResult : {};

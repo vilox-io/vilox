@@ -15,7 +15,7 @@ export interface LabGrpcResponse {
 }
 export interface LabGrpcTransport {
   post(token: string, url: string, headers: Record<string, string>, body: ArrayBuffer,
-    proxy: LabGrpcProxy, caPem: string): Promise<LabGrpcResponse>;
+    proxy: LabGrpcProxy): Promise<LabGrpcResponse>;
   cancel(token: string): void;
 }
 declare const transport: LabGrpcTransport;

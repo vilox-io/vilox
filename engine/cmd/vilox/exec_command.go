@@ -52,7 +52,7 @@ func parseProgramCommand(workspace string, args []string) (programCommand, error
 }
 
 func runProgramCommand(ctx context.Context, c *client.Client, workspace string, program programCommand) (code int) {
-	body, err := c.Call(ctx, "studio.status", "", map[string]any{})
+	body, err := c.Call(ctx, "engine.status", "", map[string]any{})
 	var status struct{ ProtocolVersion, SchemaHash string }
 	if err != nil || json.Unmarshal(body, &status) != nil || status.ProtocolVersion != contracts.ProtocolVersion || status.SchemaHash != contracts.SchemaHash {
 		if err != nil {

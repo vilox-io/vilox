@@ -27,6 +27,7 @@ type Orchestrator struct {
 	Protocol         *protocolsource.Manager
 	WebViews         *webview.Manager
 	EnsureRunNetwork func(ctx context.Context, workspace, deviceID, definitionHash string) (string, error)
+	RecordLogs       func(ctx context.Context, deviceID, path string) (func(), error)
 	mu               sync.Mutex
 	runMu            sync.Mutex
 	closing          bool

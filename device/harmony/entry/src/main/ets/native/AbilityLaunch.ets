@@ -5,10 +5,7 @@ function shellWord(value: string): string {
   return "'" + value.replace(/'/g, "'\"'\"'") + "'";
 }
 
-export function abilityLaunchCommand(app: string, ability: string, parameters?: Record<string, string>): string {
-  if (!/^[A-Za-z0-9_.]+$/.test(app) || !/^[A-Za-z0-9_.$]+$/.test(ability)) { throw new Error('ability_identity_invalid'); }
-  // Keep the first token literal: executeShellCommand checks its aa allowlist.
-  let command = 'aa start -b ' + shellWord(app) + ' -a ' + shellWord(ability);
+function appendParameters(command: string, parameters?: Record<string, string>): string {
   if (parameters) {
     for (const key of Object.keys(parameters).sort()) {
       const value = parameters[key];
@@ -20,6 +17,21 @@ export function abilityLaunchCommand(app: string, ability: string, parameters?: 
     }
   }
   return command;
+}
+
+export function abilityLaunchCommand(app: string, ability: string, parameters?: Record<string, string>): string {
+  if (!/^[A-Za-z0-9_.]+$/.test(app) || !/^[A-Za-z0-9_.$]+$/.test(ability)) { throw new Error('ability_identity_invalid'); }
+  // Keep the first token literal: executeShellCommand checks its aa allowlist.
+  return appendParameters('aa start -b ' + shellWord(app) + ' -a ' + shellWord(ability), parameters);
+}
+
+// Omitting -a is an implicit Want. Bundle scope plus the launcher action is
+// the official home-entry launch; adding entity.system.home makes this build's
+// system AppSelector offer the target as an external opener instead of
+// starting its PAGE ability.
+export function implicitHomeLaunchCommand(app: string, parameters?: Record<string, string>): string {
+  if (!/^[A-Za-z0-9_.]+$/.test(app)) { throw new Error('ability_identity_invalid'); }
+  return appendParameters('aa start -b ' + shellWord(app) + ' -A ohos.want.action.home', parameters);
 }
 
 export function abilityCommandCompletion(result: abilityDelegatorRegistry.ShellCmdResult | undefined, operation: string): string {

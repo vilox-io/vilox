@@ -34,9 +34,3 @@ dependencies {
     // H2 prior knowledge (gRPC, HTTP/2 screens), WebSocket and streaming SSE.
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
 }
-
-// Fail a build whose Lab metadata drifted from the single product release source.
-val verifyLabRelease by tasks.registering(Exec::class) {
-    commandLine("python3", rootProject.file("../../../scripts/sync-lab.py"), "--check")
-}
-tasks.named("preBuild").configure { dependsOn(verifyLabRelease) }

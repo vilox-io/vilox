@@ -11,7 +11,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -75,7 +74,6 @@ type Manager struct {
 	Plugins extensions.Manager
 
 	mu        sync.Mutex
-	compileMu sync.Mutex
 	lastRaw   []byte
 	commits   map[string]string
 	fallbacks map[string]bool
@@ -139,11 +137,9 @@ func (m *Manager) Resolve(ctx context.Context, app App) (Resolution, error) {
 	return result, nil
 }
 
-// Descriptor returns the cached descriptor for the app commit. A protocol
-// source with no resolved commit falls back to master.
+// Descriptor returns the plugin-owned descriptor file for the app commit. A
+// protocol source with no resolved commit falls back to master.
 func (m *Manager) Descriptor(ctx context.Context, workspace, appCommit string) (string, error) {
-	m.compileMu.Lock()
-	defer m.compileMu.Unlock()
 	bindings, err := m.protocolBindings()
 	if err != nil {
 		return "", err
@@ -174,12 +170,8 @@ func (m *Manager) Descriptor(ctx context.Context, workspace, appCommit string) (
 		m.commits[key] = commit
 		m.fallbacks[key] = fallback
 		m.mu.Unlock()
-		path := m.descriptorPath(item.plugin.ID, commit)
-		if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
-			if err = m.compile(ctx, item.plugin, commit, path); err != nil {
-				return "", err
-			}
-		} else if err != nil {
+		path, err := m.descriptorFile(ctx, item.plugin, commit)
+		if err != nil {
 			return "", err
 		}
 		paths = append(paths, path)
@@ -413,41 +405,21 @@ func (m *Manager) DecoderContext(ctx context.Context) ([]byte, error) {
 	return json.Marshal(map[string]any{"descriptorBase64": current, "source": map[string]any{"kind": "desc", "reference": strings.Join(commits, ",")}, "complete": true})
 }
 
-func (m *Manager) compile(ctx context.Context, plugin extensions.Installed, commit, path string) error {
+func (m *Manager) descriptorFile(ctx context.Context, plugin extensions.Installed, commit string) (string, error) {
 	if plugin.Descriptor == nil {
-		return errors.New("PLUGIN_DESCRIPTOR_UNAVAILABLE")
+		return "", errors.New("PLUGIN_DESCRIPTOR_UNAVAILABLE")
 	}
-	directory := filepath.Dir(path)
-	if err := os.MkdirAll(directory, 0o700); err != nil {
-		return err
-	}
-	temp, err := os.CreateTemp(directory, ".desc-")
+	_, output, err := m.Plugins.RunDeclared(ctx, plugin.ID, plugin.Version, plugin.Descriptor.Command, []string{"--commit", commit}, nil)
 	if err != nil {
-		return err
+		return "", err
 	}
-	tempPath := temp.Name()
-	if err := temp.Close(); err != nil {
-		os.Remove(tempPath)
-		return err
+	var result struct {
+		File string `json:"file"`
 	}
-	if err := os.Remove(tempPath); err != nil {
-		return err
+	if json.Unmarshal(output, &result) != nil || result.File == "" {
+		return "", errors.New("PLUGIN_DESCRIPTOR_FILE_INVALID")
 	}
-	args := []string{"--commit", commit, "--out", tempPath}
-	if _, _, err := m.Plugins.RunDeclared(ctx, plugin.ID, plugin.Version, plugin.Descriptor.Command, args, nil); err != nil {
-		os.Remove(tempPath)
-		return err
-	}
-	info, err := os.Stat(tempPath)
-	if err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
-		os.Remove(tempPath)
-		return errors.New("PLUGIN_DESCRIPTOR_FILE_INVALID")
-	}
-	if err := os.Rename(tempPath, path); err != nil {
-		os.Remove(tempPath)
-		return err
-	}
-	return nil
+	return result.File, nil
 }
 
 func (m *Manager) mergedDescriptor(paths []string) (string, []byte, error) {
@@ -545,10 +517,6 @@ func (m *Manager) contextPlugins() ([]extensions.Installed, error) {
 		}
 	}
 	return result, nil
-}
-
-func (m *Manager) descriptorPath(pluginID, commit string) string {
-	return filepath.Join(m.Root, pluginID, "descriptors", commit+".desc")
 }
 
 func writeAtomic(name string, data []byte) error {

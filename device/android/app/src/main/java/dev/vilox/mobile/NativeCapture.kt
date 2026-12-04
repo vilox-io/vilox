@@ -35,7 +35,8 @@ internal object CaptureBounds {
 }
 
 internal class NativeCapture(private val ui: UiAutomation, private val session: ExecutionSession,
-    private val displayRotation: (() -> Int)? = null, private val displaySize: () -> android.graphics.Point) {
+    private val displayRotation: (() -> Int)? = null, private val displaySize: () -> android.graphics.Point,
+    private val inScope: (String) -> Boolean) {
     private val seq = AtomicLong()
     // The input sink waits for WindowManager transactions before a touch down.
     // Resolve its @TestApi barrier once, then revalidate the retained target
@@ -169,6 +170,8 @@ internal class NativeCapture(private val ui: UiAutomation, private val session: 
         current()
     }
 
+    fun generation(): Long = eventGeneration.get()
+
     fun actScreenshot(current: () -> Unit): ActScreenshot = observe("pixels", current).let {
         ActScreenshot(it.getString("screenshot"), it.getString("captureSeq"), it.getString("appContext"))
     }
@@ -227,8 +230,15 @@ internal class NativeCapture(private val ui: UiAutomation, private val session: 
             val childStarted = SystemClock.elapsedRealtimeNanos()
             // Measures the public lookup, including cache hits and SDK waiting;
             // it is not a claim that each lookup caused a remote transaction.
-            val child = try { if (Build.VERSION.SDK_INT >= 33) node.getChild(index, descendantPrefetch) else node.getChild(index) }
-                finally { budget.childLookup(SystemClock.elapsedRealtimeNanos() - childStarted) }
+            val child = try {
+                try {
+                    if (Build.VERSION.SDK_INT >= 33) node.getChild(index, descendantPrefetch) else node.getChild(index)
+                } catch (_: NullPointerException) {
+                    // The platform integrity check dereferences a vanished child
+                    // while a window is being replaced; discard this frame.
+                    throw CaptureChanged("child_lookup_unavailable")
+                }
+            } finally { budget.childLookup(SystemClock.elapsedRealtimeNanos() - childStarted) }
             if (fresh && child == null) throw CaptureChanged("child_unavailable")
             val found = tree(child, width, height, capture, "$path/$index", budget, targets, fresh, clip, deadline, current,
                 fields = fields)
@@ -322,10 +332,6 @@ internal class NativeCapture(private val ui: UiAutomation, private val session: 
 
     private fun windows(): List<CaptureWindow> = readWindows { null }.first
 
-    private fun topApplicationRoot(windows: List<AccessibilityWindowInfo>): AccessibilityNodeInfo? =
-        windows.filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }.maxByOrNull { it.layer }
-            ?.let { if (Build.VERSION.SDK_INT >= 33) it.getRoot(descendantPrefetch) else it.root }
-
     private fun syncInputSurface(capture: String, deadline: Long, current: () -> Unit) {
         val started = SystemClock.elapsedRealtimeNanos()
         try {
@@ -380,7 +386,7 @@ internal class NativeCapture(private val ui: UiAutomation, private val session: 
         finally { timing?.let { it.cacheNs += SystemClock.elapsedRealtimeNanos() - stageStarted } }
         stageStarted = SystemClock.elapsedRealtimeNanos()
         timing?.stage = "windows"
-        val (windows, found) = try { readWindows(::topApplicationRoot) }
+        val (windows, found) = try { readWindows { selectObservationRoot(it, inScope) } }
             finally { timing?.let { it.windowsNs += SystemClock.elapsedRealtimeNanos() - stageStarted } }
         observedWindows = windows
         windowsMeasuredAtNs = SystemClock.elapsedRealtimeNanos()
@@ -439,14 +445,24 @@ internal class NativeCapture(private val ui: UiAutomation, private val session: 
 
     private fun readSnapshot(capture: String, size: Point, current: () -> Unit, fields: Set<String>? = null,
                              timing: CaptureTiming): Snapshot {
-        val source = snapshot(capture, null, current, fields = fields, timing = timing)
-        var accepted = false
-        try {
-            current()
-            if (size != displaySize()) throw CaptureChanged("display_changed")
-            accepted = true
-            return source
-        } finally { if (!accepted) releaseTargets(source.targets) }
+        while (true) {
+            val generation = eventGeneration.get()
+            val source = try { snapshot(capture, null, current, fields = fields, timing = timing) }
+                catch (change: CaptureChanged) {
+                    // A published read observes the same replacement window as
+                    // action readiness. Discard the torn frame and wait for a
+                    // real event/checkpoint instead of returning a transient 409.
+                    waitActChange(generation, SystemClock.uptimeMillis() + 50, current)
+                    continue
+                }
+            var accepted = false
+            try {
+                current()
+                if (size != displaySize()) throw CaptureChanged("display_changed")
+                accepted = true
+                return source
+            } finally { if (!accepted) releaseTargets(source.targets) }
+        }
     }
 
     private inline fun <Value> timedRead(projection: String, current: () -> Unit,
@@ -584,7 +600,7 @@ internal class NativeCapture(private val ui: UiAutomation, private val session: 
             val sessionId = session.id
             timing.stage = "root"
             val rootStarted = SystemClock.elapsedRealtimeNanos()
-            val identity = try { ui.withApplicationRoot { root ->
+            val identity = try { ui.withObservationRoot(inScope) { root ->
                 requireNotNull(root) { "active App unavailable" }
                 root.packageName.toString() to root.windowId
             } } finally { timing.rootNs += SystemClock.elapsedRealtimeNanos() - rootStarted }
@@ -641,9 +657,15 @@ internal class NativeCapture(private val ui: UiAutomation, private val session: 
         NativePreflight.require(app in allowed, NativePreflight.Code.APP_OUT_OF_SCOPE)
         val operation = command.getString("operation")
         if (operation in listOf("launch", "terminate")) return
+        if (operation == "key") {
+            // Key input has no coordinate or captured-node authority: it is
+            // delivered to the live focused target, so a captured frame is
+            // neither required nor meaningful here.
+            return
+        }
         val source = frame(command)
         NativePreflight.require(source.app == app, NativePreflight.Code.APP_CONTEXT_CHANGED)
-        if (operation == "type" || operation == "key") return
+        if (operation == "type") return
         val size = NativePreflight.stage(NativePreflight.Code.VIEWPORT_CHANGED) { displaySize() }
         NativePreflight.require(source.width == size.x && source.height == size.y, NativePreflight.Code.VIEWPORT_CHANGED)
         val pointer = operation in listOf("tap", "longPress", "doubleTap", "swipe", "gesture", "drag", "pinch")

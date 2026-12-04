@@ -13,6 +13,7 @@ import {
   Sparkles,
   SquareCode,
   StepForward,
+  Upload,
 } from "lucide-react";
 import {
   Badge,
@@ -20,6 +21,8 @@ import {
   Dialog,
   Drawer,
   EmptyState,
+  Field,
+  Input,
   Menu,
   PageHeader,
   SegmentedControl,
@@ -124,12 +127,19 @@ export default function CasesPage() {
   const [latestRunId, setLatestRunId] = useState("");
   const [activeRunId, setActiveRunId] = useState("");
   const [actionError, setActionError] = useState("");
+  const [importOpen, setImportOpen] = useState(false);
+  const [importName, setImportName] = useState("");
+  const [importPath, setImportPath] = useState("");
+  const [importText, setImportText] = useState("");
+  const [importError, setImportError] = useState("");
+  const [importBusy, setImportBusy] = useState(false);
 
   const detailVisit = useRef(0);
   const loadedPath = useRef("");
   const saveRef = useRef<() => Promise<boolean>>(async () => true);
   const savePromise = useRef<Promise<boolean> | null>(null);
   const stepTimer = useRef(0);
+  const importFile = useRef<HTMLInputElement>(null);
 
   const loadCaseList = useCallback(async (quiet = false) => {
     if (!workspace || !online) {
@@ -360,6 +370,68 @@ export default function CasesPage() {
     toast("录制已写入用例", "ok");
   }
 
+  function openImport() {
+    setImportOpen(true);
+    setImportName("");
+    setImportPath("");
+    setImportText("");
+    setImportError("");
+  }
+
+  async function chooseImportFile(file?: File) {
+    if (!file) return;
+    if (!file.name.endsWith(".vilox.ts")) {
+      setImportError("请选择 .vilox.ts 文件");
+      return;
+    }
+    setImportName(file.name);
+    setImportPath(`cases/${file.name}`);
+    setImportText(await file.text());
+    setImportError("");
+  }
+
+  async function submitImport() {
+    if (!workspace || !online || !importText) return;
+    const path = importPath.trim();
+    const segments = path.split("/");
+    if (!path.endsWith(".vilox.ts") || path.startsWith("/") ||
+        segments.some(segment => segment === "" || segment === "." || segment === "..")) {
+      setImportError("路径需为工作区内的 .vilox.ts 文件");
+      return;
+    }
+    if (cases.some(item => item.path === path)) {
+      setImportError("目标文件已存在，换一个路径。");
+      return;
+    }
+    setImportBusy(true);
+    setImportError("");
+    try {
+      await caseApi.saveSource(workspace, path, importText);
+      setImportOpen(false);
+      await loadCaseList(true);
+      setSelectedPath(path);
+      toast("用例已导入", "ok");
+    } catch (cause) {
+      setImportError(cause instanceof Error ? cause.message : "导入用例失败");
+    } finally {
+      setImportBusy(false);
+    }
+  }
+
+  function exportCurrent() {
+    if (!detail) return;
+    const blob = new Blob([source], { type: "text/typescript;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = detail.path.split("/").pop() || "case.vilox.ts";
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 30_000);
+    toast("用例已导出", "ok");
+  }
+
   const filtered = useMemo(() => {
     const needle = query.trim().toLowerCase();
     if (!needle) return cases;
@@ -414,6 +486,8 @@ export default function CasesPage() {
                 { label: "版本对比", onSelect: () => void openModal("version"), disabledReason: !online ? "引擎未连接" : !selectedPath ? "先选择一个用例" : undefined },
                 { label: "AI 修改", onSelect: () => void openModal("ai"), disabledReason: !online ? "引擎未连接" : !selectedPath ? "先选择一个用例" : undefined },
                 { label: "检查用例", onSelect: () => void checkCase(), disabledReason: !online ? "引擎未连接" : !selectedPath ? "先选择一个用例" : undefined },
+                { label: "导入用例…", onSelect: openImport, disabledReason: !online ? "引擎未连接" : undefined },
+                { label: "导出当前用例", onSelect: exportCurrent, disabledReason: !detail ? "先选择一个用例" : undefined },
               ]}
             />
           </>
@@ -453,7 +527,12 @@ export default function CasesPage() {
               <EmptyState
                 icon={<FileText size={32} strokeWidth={1.75} />}
                 title={query ? "没有匹配的用例" : "还没有用例"}
-                description={query ? "换一个关键词。" : "在 cases/ 目录里添加 .vilox.ts 文件。"}
+                description={query ? "换一个关键词。" : "在工作区里添加 .vilox.ts 文件。"}
+                action={!query && online && workspace ? (
+                  <Button size="sm" variant="secondary" icon={<Upload size={16} strokeWidth={1.75} />} onClick={openImport}>
+                    导入用例
+                  </Button>
+                ) : undefined}
               />
             )}
             {groups.map(([directory, items]) => (
@@ -738,6 +817,57 @@ export default function CasesPage() {
           </Dialog>
         </>
       )}
+
+      <Dialog
+        open={importOpen}
+        onClose={() => setImportOpen(false)}
+        title="导入用例"
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setImportOpen(false)}>取消</Button>
+            <Button
+              variant="primary"
+              disabled={importBusy || !importText}
+              disabledReason={!importText ? "先选择用例文件" : undefined}
+              onClick={() => void submitImport()}
+            >
+              {importBusy ? "…" : "导入"}
+            </Button>
+          </>
+        }
+      >
+        <div className="case-dialog-stack">
+          <input
+            ref={importFile}
+            type="file"
+            accept=".ts"
+            hidden
+            onChange={event => void chooseImportFile(event.target.files?.[0])}
+          />
+          <div className="case-import-file">
+            <Button
+              size="sm"
+              variant="secondary"
+              icon={<Upload size={16} strokeWidth={1.75} />}
+              onClick={() => importFile.current?.click()}
+            >
+              选择文件
+            </Button>
+            <span>{importName || "未选择 .vilox.ts 文件"}</span>
+          </div>
+          <Field
+            label="目标路径"
+            hint="保存到工作区，例如 cases/login.vilox.ts。"
+          >
+            <Input
+              value={importPath}
+              placeholder="cases/example.vilox.ts"
+              onChange={event => setImportPath(event.target.value)}
+            />
+          </Field>
+          {importError && <p className="case-error-text" role="alert">{importError}</p>}
+        </div>
+      </Dialog>
     </div>
   );
 }

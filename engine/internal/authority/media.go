@@ -7,6 +7,7 @@ import (
 	"mime/multipart"
 	"net"
 	"net/http"
+	"net/url"
 	"strconv"
 	"time"
 
@@ -22,14 +23,14 @@ type Media struct {
 	server         *http.Server
 }
 
-func NewMedia(a *Authority, artifact string, origins []string) (*Media, error) {
+func NewMedia(a *Authority, artifact string) (*Media, error) {
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		return nil, err
 	}
 	m := &Media{Authority: a, ScrcpyArtifact: artifact, address: listener.Addr().String()}
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /screen", m.screen)
+	mux.HandleFunc("GET /screen", m.ServeScreen)
 	m.server = &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second, MaxHeaderBytes: 8192}
 	go m.server.Serve(listener)
 	return m, nil
@@ -39,17 +40,28 @@ func (m *Media) Screen(ctx context.Context, deviceID string, fps, maxSide int) (
 	if _, err := m.Authority.LiveDevice(ctx, deviceID); err != nil {
 		return "", err
 	}
+	return "http://" + m.address + "/screen?" + screenQuery(deviceID, fps, maxSide), nil
+}
+
+func (m *Media) ScreenPath(ctx context.Context, deviceID string, fps, maxSide int) (string, error) {
+	if _, err := m.Authority.LiveDevice(ctx, deviceID); err != nil {
+		return "", err
+	}
+	return "/v1/screen?" + screenQuery(deviceID, fps, maxSide), nil
+}
+
+func screenQuery(deviceID string, fps, maxSide int) string {
 	if fps <= 0 {
 		fps = 10
 	}
 	if maxSide <= 0 {
 		maxSide = 1280
 	}
-	query := "?deviceId=" + deviceID + "&fps=" + strconv.Itoa(fps) + "&maxSide=" + strconv.Itoa(maxSide)
-	return "http://" + m.address + "/screen" + query, nil
+	values := url.Values{"deviceId": []string{deviceID}, "fps": []string{strconv.Itoa(fps)}, "maxSide": []string{strconv.Itoa(maxSide)}}
+	return values.Encode()
 }
 
-func (m *Media) screen(w http.ResponseWriter, r *http.Request) {
+func (m *Media) ServeScreen(w http.ResponseWriter, r *http.Request) {
 	deviceID := r.URL.Query().Get("deviceId")
 	fps, _ := strconv.Atoi(r.URL.Query().Get("fps"))
 	maxSide, _ := strconv.Atoi(r.URL.Query().Get("maxSide"))

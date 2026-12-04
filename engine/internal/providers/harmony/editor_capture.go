@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -30,8 +29,7 @@ const (
 
 type harmonyBootstrap struct {
 	providers.NativeBootstrap
-	EditorPort       int    `json:"editorPort"`
-	EditorSourceHash string `json:"editorSourceHash"`
+	EditorPort int `json:"editorPort"`
 }
 type editorCaptureService struct {
 	server   *http.Server
@@ -45,7 +43,6 @@ type editorCaptureService struct {
 type editorCaptureRequest struct {
 	PreparationID string `json:"preparationId"`
 	DeviceID      string `json:"deviceId"`
-	SourceHash    string `json:"sourceHash"`
 	RemainingMs   int64  `json:"remainingMs"`
 }
 type editorCaptureDiagnostic struct {
@@ -56,7 +53,6 @@ type editorCaptureDiagnostic struct {
 type editorCaptureReply struct {
 	PreparationID string                   `json:"preparationId"`
 	DeviceID      string                   `json:"deviceId"`
-	SourceHash    string                   `json:"sourceHash"`
 	Settled       bool                     `json:"settled"`
 	Layout        json.RawMessage          `json:"editorLayout,omitempty"`
 	Failure       *editorCaptureDiagnostic `json:"editorFailure,omitempty"`
@@ -64,7 +60,6 @@ type editorCaptureReply struct {
 type editorCaptureJob struct {
 	PreparationID string `json:"preparationId"`
 	DeviceID      string `json:"deviceId"`
-	SourceHash    string `json:"sourceHash"`
 	Nonce         string `json:"nonce"`
 	ExitCode      *int   `json:"exitCode,omitempty"`
 }
@@ -85,8 +80,7 @@ type editorCarrier struct {
 func (p *Provider) editorForward(r contracts.PreparationRecord) (editorCarrier, error) {
 	host := providers.BindingInt(r, "harmonyEditorHostPort")
 	remote := providers.BindingInt(r, "harmonyEditorDevicePort")
-	if !uiTestPreparationID.MatchString(r.PreparationID) || host < 1024 || host > 65535 || remote < editorDevicePortFirst || remote > editorDevicePortLast ||
-		!uiTestHash.MatchString(providers.BindingString(r, "harmonyEditorSourceHash")) {
+	if !uiTestPreparationID.MatchString(r.PreparationID) || host < 1024 || host > 65535 || remote < editorDevicePortFirst || remote > editorDevicePortLast {
 		return editorCarrier{}, errors.New("HARMONY_EDITOR_BINDING_INVALID")
 	}
 	if err := validateDeviceIdentity(r.BaseDevice); err != nil {
@@ -135,37 +129,6 @@ func (p *Provider) openEditorForward(ctx context.Context, r contracts.Preparatio
 	return p.dispatchEditorForward(ctx, r, route)
 }
 
-func (p *Provider) ensureEditorForward(ctx context.Context, r contracts.PreparationRecord) error {
-	route, err := p.editorForward(r)
-	if err != nil {
-		return err
-	}
-	present, err := p.editorForwardPresent(ctx, r, route)
-	if err != nil || present {
-		return err
-	}
-	return p.dispatchEditorForward(ctx, r, route)
-}
-
-func (p *Provider) closeEditorForward(ctx context.Context, r contracts.PreparationRecord) (string, error) {
-	route, err := p.editorForward(r)
-	if err != nil {
-		return "", err
-	}
-	present, err := p.editorForwardPresent(ctx, r, route)
-	if err != nil {
-		return "", err
-	}
-	if !present {
-		return "harmony-editor-forward-absent:" + r.PreparationID, nil
-	}
-	_, err = providers.Run(ctx, providers.Command{Tool: p.Tool, Args: []string{"-t", r.BaseDevice.DebugTarget, "fport", "rm", route.deviceNode, route.hostNode}, Timeout: 10 * time.Second})
-	if err != nil {
-		return "", err
-	}
-	return "harmony-editor-forward-closed:" + r.PreparationID, nil
-}
-
 func (p *Provider) configureEditor(ctx context.Context, r contracts.PreparationRecord, bootstrap providers.NativeBootstrap) (map[string]any, error) {
 	host, err := providers.FreePort()
 	if err != nil {
@@ -185,7 +148,7 @@ func (p *Provider) configureEditor(ctx context.Context, r contracts.PreparationR
 	if devicePort == 0 {
 		return nil, errors.New("HARMONY_EDITOR_DEVICE_PORT_EXHAUSTED")
 	}
-	value := harmonyBootstrap{NativeBootstrap: bootstrap, EditorPort: devicePort, EditorSourceHash: contracts.NativeSourceHashes["harmony"]}
+	value := harmonyBootstrap{NativeBootstrap: bootstrap, EditorPort: devicePort}
 	raw, err := json.Marshal(value)
 	if err != nil {
 		return nil, err
@@ -197,7 +160,7 @@ func (p *Provider) configureEditor(ctx context.Context, r contracts.PreparationR
 	if err := os.WriteFile(filepath.Join(dir, "connection.json"), raw, 0600); err != nil {
 		return nil, err
 	}
-	return map[string]any{"harmonyEditorHostPort": host, "harmonyEditorDevicePort": devicePort, "harmonyEditorSourceHash": value.EditorSourceHash}, nil
+	return map[string]any{"harmonyEditorHostPort": host, "harmonyEditorDevicePort": devicePort}, nil
 }
 func (p *Provider) startEditorService(r contracts.PreparationRecord) error {
 	route, err := p.editorForward(r)
@@ -232,8 +195,7 @@ func (p *Provider) serveEditorCapture(root context.Context, service *editorCaptu
 	var in editorCaptureRequest
 	decoder := json.NewDecoder(http.MaxBytesReader(w, request.Body, 4096))
 	decoder.DisallowUnknownFields()
-	if decoder.Decode(&in) != nil || decoder.Decode(new(any)) != io.EOF || in.PreparationID != r.PreparationID || in.DeviceID != r.DeviceID ||
-		in.SourceHash != providers.BindingString(r, "harmonyEditorSourceHash") || in.RemainingMs < 1 || in.RemainingMs > 2147483647 {
+	if decoder.Decode(&in) != nil || decoder.Decode(new(any)) != io.EOF || in.RemainingMs < 1 || in.RemainingMs > 2147483647 {
 		http.Error(w, "invalid editor request", http.StatusBadRequest)
 		return
 	}
@@ -265,7 +227,7 @@ func (p *Provider) serveEditorCapture(root context.Context, service *editorCaptu
 	_ = json.NewEncoder(w).Encode(result)
 }
 func (p *Provider) captureEditorLayout(ctx context.Context, r contracts.PreparationRecord) (reply editorCaptureReply) {
-	reply = editorCaptureReply{PreparationID: r.PreparationID, DeviceID: r.DeviceID, SourceHash: providers.BindingString(r, "harmonyEditorSourceHash")}
+	reply = editorCaptureReply{PreparationID: r.PreparationID, DeviceID: r.DeviceID}
 	stage := "request_identity"
 	defer func() {
 		if reply.Layout == nil && reply.Failure == nil {
@@ -278,7 +240,7 @@ func (p *Provider) captureEditorLayout(ctx context.Context, r contracts.Preparat
 		stage = "request_identity"
 		return
 	}
-	job := editorCaptureJob{PreparationID: r.PreparationID, DeviceID: r.DeviceID, SourceHash: reply.SourceHash, Nonce: hex.EncodeToString(nonce)}
+	job := editorCaptureJob{PreparationID: r.PreparationID, DeviceID: r.DeviceID, Nonce: hex.EncodeToString(nonce)}
 	dir := editorJobsDir(p, r)
 	if os.MkdirAll(dir, 0700) != nil {
 		reply.Settled = true
@@ -298,7 +260,7 @@ func (p *Provider) captureEditorLayout(ctx context.Context, r contracts.Preparat
 	// persisted before replying; losing HDC does not manufacture remote closure.
 	script := "set -eu\numask 077\nmkdir " + word(remote) + "\nset +e\n/system/bin/uitest dumpLayout -i -p " + word(remote+"/layout.json") + " >/dev/null 2>/dev/null\ncode=$?\nprintf '%s\\n' \"$code\" > " + word(remote+"/done") + "\n"
 	stage = "dump"
-	if _, err := p.installationShell(ctx, r.BaseDevice, script); err != nil {
+	if _, err := p.runShellScript(ctx, r.BaseDevice, script); err != nil {
 		return
 	}
 	stage = "exit"
@@ -324,7 +286,7 @@ func (p *Provider) captureEditorLayout(ctx context.Context, r contracts.Preparat
 	}
 	stage = "read"
 	// HDC's shell text channel can retain a `cat` child after the remote file
-	// has reached EOF, which fences every later editor read. Use HDC's bounded
+	// has reached EOF, which blocks every later editor read. Use HDC's bounded
 	// file transport for the completed shell-owned file instead.
 	layout, err := p.readEditorLayoutFile(ctx, r.BaseDevice, remote+"/layout.json")
 	if err != nil {
@@ -386,7 +348,7 @@ func persistEditorJob(path string, raw []byte) error {
 }
 func deadlineOf(ctx context.Context) time.Time { deadline, _ := ctx.Deadline(); return deadline }
 func (p *Provider) editorJobExit(ctx context.Context, r contracts.PreparationRecord, job editorCaptureJob) (int, error) {
-	raw, err := p.installationShell(ctx, r.BaseDevice, "cat "+word(editorJobRoot(job)+"/done")+" 2>&1")
+	raw, err := p.runShellScript(ctx, r.BaseDevice, "cat "+word(editorJobRoot(job)+"/done")+" 2>&1")
 	if err != nil {
 		return 0, err
 	}
@@ -410,111 +372,12 @@ func (p *Provider) settleEditorJob(ctx context.Context, r contracts.PreparationR
 	}
 	remote := word(editorJobRoot(job))
 	script := "set -eu\nif [ -e " + remote + " ] || [ -L " + remote + " ]; then\nrm -r " + remote + "\nfi\n"
-	_, err := p.installationShell(ctx, r.BaseDevice, script)
+	_, err := p.runShellScript(ctx, r.BaseDevice, script)
 	if err != nil {
 		return err
 	}
 	return os.Remove(local)
 }
-func (p *Provider) closeEditorService(ctx context.Context, r contracts.PreparationRecord) (string, error) {
-	p.editorMu.Lock()
-	service := p.editorServices[r.PreparationID]
-	p.editorMu.Unlock()
-	if service != nil {
-		service.mu.Lock()
-		service.stopping = true
-		service.mu.Unlock()
-		service.cancel()
-		if err := service.server.Shutdown(ctx); err != nil {
-			return "", err
-		}
-		service.calls.Wait()
-		select {
-		case <-service.done:
-		case <-ctx.Done():
-			return "", ctx.Err()
-		}
-	}
-	p.editorMu.Lock()
-	delete(p.editorServices, r.PreparationID)
-	p.editorMu.Unlock()
-	return "owned-editor-host-drained:" + r.PreparationID, nil
-}
-
-func (p *Provider) closeEditorJobs(ctx context.Context, r contracts.PreparationRecord, carrier contracts.Device) (string, error) {
-	// The editor service and its jobs belong to the prepared hardware before
-	// the Runner connects; there may never have been a native session.
-	if err := validatePreparationHardwareCarrier(r, carrier); err != nil {
-		return "", err
-	}
-	p.editorMu.Lock()
-	active := p.editorServices[r.PreparationID]
-	p.editorMu.Unlock()
-	if active != nil {
-		return "", errors.New("HARMONY_EDITOR_HOST_STILL_ACTIVE")
-	}
-	transportRecord := r
-	transportRecord.BaseDevice = carrier
-	entries, err := os.ReadDir(editorJobsDir(p, r))
-	if err != nil && !os.IsNotExist(err) {
-		return "", err
-	}
-	for _, entry := range entries {
-		name := entry.Name()
-		if entry.IsDir() || len(name) != 37 || !strings.HasSuffix(name, ".json") {
-			return "", errors.New("HARMONY_EDITOR_JOB_INVALID")
-		}
-		raw, err := os.ReadFile(filepath.Join(editorJobsDir(p, r), name))
-		if err != nil {
-			return "", err
-		}
-		var job editorCaptureJob
-		if json.Unmarshal(raw, &job) != nil || job.SourceHash != providers.BindingString(r, "harmonyEditorSourceHash") || job.Nonce+".json" != name || len(job.Nonce) != 32 || strings.ContainsAny(job.Nonce, "/\\") {
-			return "", errors.New("HARMONY_EDITOR_JOB_OWNER_MISMATCH")
-		}
-		if _, err := hex.DecodeString(job.Nonce); err != nil {
-			return "", err
-		}
-		if job.ExitCode != nil && (*job.ExitCode < 0 || *job.ExitCode > 255) {
-			return "", errors.New("HARMONY_EDITOR_EXIT_INVALID")
-		}
-		if job.ExitCode == nil {
-			status, err := p.editorJobExit(ctx, transportRecord, job)
-			if err != nil {
-				return "", err
-			}
-			job.ExitCode = &status
-		}
-		if err := p.settleEditorJob(ctx, transportRecord, job, filepath.Join(editorJobsDir(p, r), name)); err != nil {
-			return "", err
-		}
-	}
-	return fmt.Sprintf("owned-editor-jobs-drained:%s", r.PreparationID), nil
-}
 
 // The installed executor/controller stays unchanged. Reattach restores only
 // this preparation's host read listener and its originally declared carrier.
-func (p *Provider) reattachEditorService(ctx context.Context, r contracts.PreparationRecord) error {
-	owned := false
-	for _, resource := range r.Resources {
-		if resource.Kind != "harmony_editor_service" {
-			continue
-		}
-		if owned || resource.ResourceID != r.PreparationID+":harmony_editor_service" || resource.Status == "closed" {
-			return errors.New("HARMONY_EDITOR_SERVICE_OWNER_MISMATCH")
-		}
-		owned = true
-	}
-	if !owned {
-		return errors.New("HARMONY_EDITOR_SERVICE_BINDING_REQUIRED")
-	}
-	p.editorMu.Lock()
-	existing := p.editorServices[r.PreparationID]
-	p.editorMu.Unlock()
-	if existing == nil {
-		if err := p.startEditorService(r); err != nil {
-			return err
-		}
-	}
-	return p.ensureEditorForward(ctx, r)
-}

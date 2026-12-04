@@ -31,6 +31,7 @@ import {
   StatStrip,
   StatusDot,
 } from "../ui";
+import { RunLauncher } from "./RunLauncher";
 import "../styles/home.css";
 
 function taskInput(text: string) {
@@ -65,6 +66,7 @@ export function Home() {
   const [tasks, setTasks] = useState<TaskView[]>([]);
   const [task, setTask] = useState<TaskView>();
   const [taskError, setTaskError] = useState("");
+  const [launcherOpen, setLauncherOpen] = useState(false);
   const composer = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
@@ -270,7 +272,7 @@ export function Home() {
           />
 
           <div className="home-entries">
-            <button type="button" className="home-entry" onClick={() => studio.navigate("runs")}>
+            <button type="button" className="home-entry" onClick={() => setLauncherOpen(true)}>
               <span className="home-entry-icon"><Play size={18} strokeWidth={1.75} /></span>
               <span className="home-entry-copy">
                 <strong>跑用例</strong>
@@ -390,6 +392,11 @@ export function Home() {
           </section>
         </>
       )}
+      <RunLauncher
+        open={launcherOpen}
+        onClose={() => setLauncherOpen(false)}
+        onStarted={() => { void studio.refreshRuns(); }}
+      />
     </div>
   );
 }

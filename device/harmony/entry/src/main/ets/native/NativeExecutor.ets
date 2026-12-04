@@ -9,7 +9,7 @@ import systemDateTime from '@ohos.systemDateTime';
 import { Capability, NativeActRequest, NativeActResult, NativeCandidate, NativeCaptureEvidence, NativeCaptureRef, NativeCommand, NativeExecutionReply, NativeTargetGuard, UINode } from '../protocol/Generated';
 import { NativeAct, ActFrame, ActPort, ActFailure, ActStageTimer, NativeTargetChanged, actNow } from './NativeAct';
 import { ExecutionSession, ExecutionTask, ExecutionAdmissionFailure, ExecutionStopped } from './ExecutionSession';
-import { abilityLaunchCommand, abilityCommandCompletion } from './AbilityLaunch';
+import { abilityLaunchCommand, implicitHomeLaunchCommand, abilityCommandCompletion } from './AbilityLaunch';
 import { AbilityIdentity, AbilityLifecycle, AbilityLifecycleDiagnostic } from './AbilityLifecycle';
 import { LayoutCapture, LayoutSnapshot, LayoutIdentity, parseNativeLayoutRead, sameLayoutIdentity, editorSelectorTree } from './NativeLayout';
 import { CaptureStage, NativeObservationFailure, ObservationFailureCode, NativeAPIFailure, nativeSDKCode,
@@ -194,7 +194,6 @@ export class NativeExecutor implements ActPort {
       try { await this.driver.cleanup(true); }
       catch (error) {
         outcome = 'cleanup_failed'; failedStage = timing.current(); timing.start('failureDiagnostic');
-        task.resourceUncertain = true;
         phase = 'cleanup'; readAPI = 'BackendObjectsCleaner'; failed(error as Object, 'cleanup_exception');
         throw new ActFailure('CAPTURE_FAILED');
       } finally {
@@ -244,7 +243,7 @@ export class NativeExecutor implements ActPort {
         if (!task.inFlight) {
           timing.start('cleanup');
           try { await this.driver.cleanup(true); }
-          catch (error) { replyReturned = false; failedStage = 'cleanup'; task.resourceUncertain = true; throw new ActFailure('CAPTURE_FAILED'); }
+          catch (error) { replyReturned = false; failedStage = 'cleanup'; throw new ActFailure('CAPTURE_FAILED'); }
         }
       } finally {
         timing.stop();
@@ -695,7 +694,7 @@ export class NativeExecutor implements ActPort {
       sequence: command.sequence, operation: command.operation, timeMs: actNow(), phase: phase }));
   }
   private abilityLifecycle(command: NativeCommand, task: ExecutionTask): AbilityLifecycle {
-    return new AbilityLifecycle(task.deadline!, (): void => this.session.check(task), (): void => { task.resourceUncertain = true; },
+    return new AbilityLifecycle(task.deadline!, (): void => this.session.check(task),
       (sample: AbilityLifecycleDiagnostic): void => {
         this.diagnostic('VILOX_ABILITY_LIFECYCLE ' + JSON.stringify({ requestId: command.requestId, sessionId: command.sessionId,
           sequence: command.sequence, operation: command.operation, timeMs: actNow(), sample: sample }));
@@ -810,20 +809,94 @@ export class NativeExecutor implements ActPort {
         completedEffects: task.completedEffects, inputInFlight: task.inFlight }));
     }
   }
+  private async keyOwned(command: NativeCommand, task: ExecutionTask, frame: NodeFrame): Promise<OperationCompletion> {
+    const p = command.params as Params;
+    let action: () => Promise<void>;
+    switch (p.key) {
+      case 'Back': action = () => this.driver.pressBack(); break;
+      case 'Escape': action = () => this.driver.triggerKey(keyCode.KeyCode.KEYCODE_ESCAPE); break;
+      case 'Enter': action = () => this.driver.triggerKey(keyCode.KeyCode.KEYCODE_ENTER); break;
+      case 'Backspace': action = () => this.driver.triggerKey(keyCode.KeyCode.KEYCODE_DEL); break;
+      case 'Home': action = () => this.driver.triggerKey(keyCode.KeyCode.KEYCODE_HOME); break;
+      case 'Tab': action = () => this.driver.triggerKey(keyCode.KeyCode.KEYCODE_TAB); break;
+      default: return this.completion('rejected', 'key unsupported');
+    }
+    await this.dispatchCurrent(command, task, frame, action);
+    if (p.selector !== undefined) {
+      try { await this.focusedKeyState(command, task, frame, true); }
+      catch (error) {
+        const code = nativeSDKCode(error as Object);
+        const basis = 'focused_key_completed_readback_failed' + (code === undefined ? '' : ' sdkCode=' + String(code));
+        this.diagnostic('VILOX_EDITOR_READ session=' + command.sessionId + ' sequence=' + command.sequence +
+          ' sourceCaptureSeq=' + frame.sequence + ' phase=key_readback_failed ' + basis);
+        // The key already completed. A failed read is a failed outcome,
+        // never permission to repeat that key or call it unconfirmed.
+        return this.completion('failed', basis);
+      }
+    }
+    return this.completion('completed', 'key_completed');
+  }
   private async inputText(command: NativeCommand, task: ExecutionTask, frame: NodeFrame): Promise<OperationCompletion> {
     const params = command.params as Params;
     const selected = frame.nodes.filter((node: UINode) => node.nodeId === params.selector?.nodeId);
     if (selected.length !== 1 || selected[0].editable !== true) { return this.completion('rejected', 'native_editable_target_unverified'); }
+    // Harmony's component inventory returns no App widgets once the software
+    // keyboard owns focus, by either public selector. The focused editor still
+    // exists in the unfiltered editor window; bind that retained identity and
+    // dispatch text through its point instead of re-entering the empty inventory.
+    const captured = this.capturedTarget(params.selector, command);
+    await this.editorBinding(captured, command, task);
+    const identity = captured.identity;
     const bounds = selected[0].bounds;
     if (bounds[2] <= bounds[0] || bounds[3] <= bounds[1]) { return this.completion('rejected', 'text_target_unavailable'); }
-    const point: NativePoint = {
-      x: Math.floor((bounds[0] + bounds[2]) / 2),
-      y: Math.floor((bounds[1] + bounds[3]) / 2)
-    };
-    await this.dispatchCurrent(command, task, frame,
-      () => this.driver.inputText(point, params.text!, { addition: !params.replace, paste: true }),
-      undefined, { api: 'Driver.inputText', coordinateSpace: 'display_px', points: [[point.x, point.y]] });
+    const point: NativePoint = { x: Math.floor((bounds[0] + bounds[2]) / 2), y: Math.floor((bounds[1] + bounds[3]) / 2) };
+    const text = params.text!;
+    await this.dispatchCurrent(command, task, frame, async () => {
+      if (params.replace) {
+        // Component.clearText deletes once per old UTF-8 byte, so a long
+        // value exhausts the step deadline and poisons the session. The SDK's
+        // constant key sequence selects all and deletes in two actions.
+        await this.driver.click(point.x, point.y);
+        await this.driver.triggerCombineKeys(keyCode.KeyCode.KEYCODE_CTRL_LEFT, keyCode.KeyCode.KEYCODE_A);
+        await this.driver.triggerKey(keyCode.KeyCode.KEYCODE_DEL);
+      }
+      await this.driver.inputText(point, text, { addition: true, paste: true });
+      // UiTest literal paste can prepend one separating space. Confirm that
+      // exact shape before removing the character; never strip an App value.
+      const pasted = await this.editorText(captured, command, task);
+      if (pasted === ' ' + text) {
+        await this.driver.triggerCombineKeys(keyCode.KeyCode.KEYCODE_CTRL_LEFT, keyCode.KeyCode.KEYCODE_MOVE_HOME);
+        await this.driver.triggerKey(keyCode.KeyCode.KEYCODE_FORWARD_DEL);
+      }
+    }, undefined, { api: 'Driver.inputText', coordinateSpace: 'display_px', points: [[point.x, point.y]] });
     return this.completion('completed', 'text_input_completed');
+  }
+  private async editorBinding(captured: CapturedTarget, command: NativeCommand, task: ExecutionTask): Promise<void> {
+    const layout = await this.layout(captured.frame.app, captured.frame.sequence, captured.frame.width,
+      captured.frame.height, LayoutReadPurpose.Editor, undefined, undefined, 'layout', task.deadline);
+    this.session.check(task);
+    const matches = layout.nodes.filter((_: UINode, index: number): boolean =>
+      sameLayoutIdentity(captured.identity, layout.identities[index]));
+    this.diagnostic('VILOX_EDITOR_READ session=' + command.sessionId + ' sequence=' + command.sequence +
+      ' sourceCaptureSeq=' + captured.frame.sequence + ' phase=type_admission purpose=' + LayoutReadPurpose.Editor +
+      ' basis=' + layout.basis + ' identity=' + JSON.stringify(captured.identity) + ' matchCount=' + String(matches.length));
+    if (matches.length !== 1) { throw new NativeTargetChanged('text editor identity changed'); }
+    const actual = matches[0];
+    // Focus is an effect of the click that precedes replace, not an admission
+    // fact: a fill may legitimately target an editor that is not yet focused.
+    if (actual.id !== captured.node.id || actual.class !== captured.node.class || actual.editable !== true ||
+        typeof actual.text !== 'string' || !actual.enabled) {
+      throw new NativeTargetChanged('text editor facts changed');
+    }
+  }
+  private async editorText(captured: CapturedTarget, command: NativeCommand, task: ExecutionTask): Promise<string> {
+    const layout = await this.layout(captured.frame.app, captured.frame.sequence, captured.frame.width,
+      captured.frame.height, LayoutReadPurpose.Editor, undefined, undefined, 'layout', task.deadline);
+    this.session.check(task);
+    const matches = layout.nodes.filter((_: UINode, index: number): boolean =>
+      sameLayoutIdentity(captured.identity, layout.identities[index]));
+    if (matches.length !== 1 || typeof matches[0].text !== 'string') { throw new NativeTargetChanged('text editor value changed'); }
+    return matches[0].text;
   }
   private speed(distance: number, durationMs?: number, defaultDurationMs?: number): number {
     if (durationMs === undefined) {
@@ -911,9 +984,24 @@ export class NativeExecutor implements ActPort {
       return this.completion( completion === 'completed' ? 'completed' : 'failed', 'aa_force_stop_completed');
     }
     if (command.operation === 'launch') {
-      if (!p.abilityName || !/^[A-Za-z0-9_.$]+$/.test(p.abilityName)) { return this.completion( 'rejected', 'explicit ability name required'); }
-      const shell = abilityLaunchCommand(p.app, p.abilityName, p.arguments);
+      if (p.abilityName !== undefined && !/^[A-Za-z0-9_.$]+$/.test(p.abilityName)) { return this.completion( 'rejected', 'explicit ability name invalid'); }
+      const shell = p.abilityName === undefined ? implicitHomeLaunchCommand(p.app, p.arguments) : abilityLaunchCommand(p.app, p.abilityName, p.arguments);
       return this.launchAbility(command, task, shell);
+    }
+    if (command.operation === 'key' && p.selector === undefined && this.actFrame === undefined) {
+      // Key input without a captured editor targets the live focused receiver,
+      // so a capture frame is neither required nor meaningful. Geometry and
+      // focus are resampled at dispatch; this matches the Android executor's
+      // explicit exemption of keys from capture-frame authority.
+      const focusedWindow = await this.driver.findWindow({ bundleName: p.app, focused: true });
+      if (!focusedWindow) { return this.completion( 'rejected', 'stale App context'); }
+      const displaySize = await this.driver.getDisplaySize();
+      const displayRotation = await this.driver.getDisplayRotation();
+      this.session.check(task);
+      const liveFrame: NodeFrame = { sequence: '', app: p.app, sessionId: command.sessionId,
+        rotation: displayRotation, width: displaySize.x, height: displaySize.y, nodes: [], identities: [],
+        png: new ArrayBuffer(0), layoutPurpose: LayoutReadPurpose.Screen, layoutBasis: undefined };
+      return this.keyOwned(command, task, liveFrame);
     }
     const frame = this.actFrame !== undefined && this.actFrame.sequence === command.observation?.captureSeq ? this.actFrame :
       this.frames.find((source: NodeFrame) => source.sequence === command.observation?.captureSeq && source.app === p.app && source.sessionId === command.sessionId);
@@ -980,30 +1068,7 @@ export class NativeExecutor implements ActPort {
           return this.inputText(command, task, frame);
         }
         case 'key': {
-          let action: () => Promise<void>;
-          switch (p.key) {
-            case 'Back': action = () => this.driver.pressBack(); break;
-            case 'Escape': action = () => this.driver.triggerKey(keyCode.KeyCode.KEYCODE_ESCAPE); break;
-            case 'Enter': action = () => this.driver.triggerKey(keyCode.KeyCode.KEYCODE_ENTER); break;
-            case 'Backspace': action = () => this.driver.triggerKey(keyCode.KeyCode.KEYCODE_DEL); break;
-            case 'Home': action = () => this.driver.triggerKey(keyCode.KeyCode.KEYCODE_HOME); break;
-            case 'Tab': action = () => this.driver.triggerKey(keyCode.KeyCode.KEYCODE_TAB); break;
-            default: return this.completion('rejected', 'key unsupported');
-          }
-          await this.dispatchCurrent(command, task, frame, action);
-          if (p.selector !== undefined) {
-            try { await this.focusedKeyState(command, task, frame, true); }
-            catch (error) {
-              const code = nativeSDKCode(error as Object);
-              const basis = 'focused_key_completed_readback_failed' + (code === undefined ? '' : ' sdkCode=' + String(code));
-              this.diagnostic('VILOX_EDITOR_READ session=' + command.sessionId + ' sequence=' + command.sequence +
-                ' sourceCaptureSeq=' + frame.sequence + ' phase=key_readback_failed ' + basis);
-              // The key already completed. A failed read is a failed outcome,
-              // never permission to repeat that key or call it unconfirmed.
-              return this.completion('failed', basis);
-            }
-          }
-          break;
+          return this.keyOwned(command, task, frame);
         }
         case 'swipe': case 'gesture': case 'drag': {
           if (!p.from || !p.to || p.from.length !== 2 || p.to.length !== 2 || !p.from.concat(p.to).every((n: number) => Number.isFinite(n)) || p.from[0] < 0 || p.from[0] >= currentSize.x || p.to[0] < 0 || p.to[0] >= currentSize.x || p.from[1] < 0 || p.from[1] >= currentSize.y || p.to[1] < 0 || p.to[1] >= currentSize.y) { return this.completion( 'rejected', 'gesture malformed'); }
@@ -1049,8 +1114,8 @@ export class NativeExecutor implements ActPort {
           break;
         }
         case 'background': {
-          if (p.durationMs !== undefined && (!Number.isInteger(p.durationMs) || p.durationMs < 0 || p.durationMs > 10000 || p.launchType !== 'singleton' || !p.abilityName || !/^[A-Za-z0-9_.$]+$/.test(p.abilityName))) { return this.completion( 'rejected', 'declared singleton foreground ability and bounded duration required'); }
-          const shell = p.durationMs === undefined ? '' : abilityLaunchCommand(p.app, p.abilityName!, p.arguments);
+          if (p.durationMs !== undefined && (!Number.isInteger(p.durationMs) || p.durationMs < 0 || p.durationMs > 10000)) { return this.completion( 'rejected', 'bounded duration required'); }
+          if (p.abilityName !== undefined && !/^[A-Za-z0-9_.$]+$/.test(p.abilityName)) { return this.completion( 'rejected', 'explicit ability name invalid'); }
           const lifecycle = this.abilityLifecycle(command, task);
           const before = await lifecycle.read({ bundleName: p.app, abilityName: p.abilityName, state: 'FOREGROUND' });
           if (before.status !== 'confirmed') { return this.completion('rejected', 'background_foreground_' + before.status); }
@@ -1082,7 +1147,7 @@ export class NativeExecutor implements ActPort {
               state: 'BACKGROUND', expected: identity });
             if (resumable.status !== 'confirmed') { return this.completion('failed', 'background_completed_resume_' + resumable.status); }
             this.session.check(task);
-            return this.launchAbility(command, task, shell, identity);
+            return this.launchAbility(command, task, abilityLaunchCommand(p.app, identity.abilityName, p.arguments), identity);
           }
           return this.completion('completed', 'home_completed_target_background');
         }

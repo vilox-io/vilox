@@ -31,7 +31,8 @@ function cellsOf(result: unknown, casePath = ""): CellRow[] {
     const cell = row as Record<string, unknown>;
     const deviceId = typeof cell.deviceId === "string" ? cell.deviceId : "";
     const caseId = typeof cell.caseId === "string" ? cell.caseId : "";
-    if (casePath && caseId && caseId !== casePath) return [];
+    const rowPath = typeof cell.casePath === "string" ? cell.casePath : caseId.split("#")[0];
+    if (casePath && caseId && rowPath !== casePath) return [];
     const rawId = typeof cell.cellId === "string" ? cell.cellId : "";
     const id = rawId || [caseId, deviceId].filter(Boolean).join("/") || `cell-${index}`;
     const label = [caseId && caseId.split("/").pop(), deviceId].filter(Boolean).join(" · ") || `格 ${index + 1}`;

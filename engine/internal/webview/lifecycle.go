@@ -38,6 +38,11 @@ func (m *Manager) forgetClosedBrowser(browser *browserOwner) {
 			delete(m.browsers, key)
 		}
 	}
+	for id, binding := range m.bindings {
+		if binding.owner == browser {
+			delete(m.bindings, id)
+		}
+	}
 	m.mu.Unlock()
 	browser.pages = nil
 }
@@ -47,6 +52,13 @@ func (m *Manager) closeBrowser(browser *browserOwner) error {
 		return browser.closeErr
 	}
 	browser.closed = true
+	m.mu.Lock()
+	for id, binding := range m.bindings {
+		if binding.owner == browser {
+			delete(m.bindings, id)
+		}
+	}
+	m.mu.Unlock()
 	var failures []error
 	for _, page := range browser.pages {
 		if err := closePage(page); err != nil {

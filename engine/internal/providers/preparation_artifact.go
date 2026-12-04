@@ -13,23 +13,20 @@ import (
 	"strings"
 )
 
-// FreezeFile reads the selected object through one descriptor and checks its preflight
-// digest while creating an exclusive private snapshot. Device tools never read the draft.
+// FreezeFile reads the selected object through one descriptor while creating an
+// exclusive private snapshot. Device tools never read the draft.
 func FreezeFile(r *AgentRegistry, record contracts.PreparationRecord) (string, error) {
-	return FreezeNamedFile(r, record, "artifact", "artifactHash", "artifact")
+	return FreezeNamedFile(r, record, "artifact", "artifact")
 }
-func FreezeNamedFile(r *AgentRegistry, record contracts.PreparationRecord, sourceKey, hashKey, name string) (string, error) {
+func FreezeNamedFile(r *AgentRegistry, record contracts.PreparationRecord, sourceKey, name string) (string, error) {
 	source := Parameter(record, sourceKey)
 	target := filepath.Join(PreparationDir(r, record), name+filepath.Ext(source))
 	if err := os.MkdirAll(filepath.Dir(target), 0700); err != nil {
 		return "", err
 	}
-	hash, err := copyArtifactFile(source, target)
+	_, err := copyArtifactFile(source, target)
 	if err != nil {
 		return "", err
-	}
-	if hash != Parameter(record, hashKey) {
-		return "", errors.New("PREPARATION_ARTIFACT_CHANGED")
 	}
 	return target, nil
 }
@@ -75,7 +72,6 @@ func copyArtifactFile(source, target string) (string, error) {
 // ProductEntry freezes only products actually named by the xctestrun, not its whole directory.
 type ProductEntry struct {
 	Path      string `json:"path"`
-	Hash      string `json:"hash,omitempty"`
 	Link      string `json:"link,omitempty"`
 	Mode      uint32 `json:"mode"`
 	Directory bool   `json:"directory"`
@@ -174,11 +170,6 @@ func TestProductPlan(descriptor string, document map[string]any) ([]ProductEntry
 				if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(item.Link) {
 					return errors.New("IOS_SIGNED_PRODUCT_OUT_OF_SCOPE")
 				}
-			} else if !entry.IsDir() {
-				item.Hash, err = ArtifactHash(current)
-				if err != nil {
-					return err
-				}
 			}
 			entries[relative] = item
 			return nil
@@ -233,32 +224,21 @@ func FreezeTestProducts(r *AgentRegistry, record contracts.PreparationRecord) (s
 		}
 		if entry.Link != "" {
 			actual, e := os.Readlink(original)
-			if e != nil || actual != entry.Link {
-				return "", "", errors.New("IOS_PRODUCT_LINK_CHANGED")
+			if e != nil {
+				return "", "", e
 			}
-			if err = os.Symlink(entry.Link, destination); err != nil {
+			if err = os.Symlink(actual, destination); err != nil {
 				return "", "", err
 			}
 			continue
 		}
-		hash, e := copyArtifactFile(original, destination)
-		if e != nil {
+		if _, e := copyArtifactFile(original, destination); e != nil {
 			return "", "", e
-		}
-		if hash != entry.Hash {
-			return "", "", errors.New("IOS_PRODUCT_CHANGED")
 		}
 		if err = os.Chmod(destination, os.FileMode(entry.Mode)); err != nil {
 			return "", "", err
 		}
 	}
 	descriptor := filepath.Join(target, filepath.Base(Parameter(record, "artifact")))
-	hash, err := ArtifactHash(descriptor)
-	if err != nil {
-		return "", "", err
-	}
-	if hash != Parameter(record, "artifactHash") {
-		return "", "", errors.New("PREPARATION_ARTIFACT_CHANGED")
-	}
 	return descriptor, target, nil
 }

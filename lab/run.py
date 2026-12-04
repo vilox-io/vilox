@@ -22,6 +22,25 @@ def command(args):
     return argv
 
 
+def configure_upstream_cas(args):
+    if not args.upstream_ca:
+        return True
+    executable = args.vilox or os.environ.get("VILOX_CLI") or "vilox"
+    argv = [executable]
+    if args.workspace:
+        argv += ["--workspace", args.workspace]
+    paths = [str(Path(path).resolve()) for path in args.upstream_ca]
+    argv += ["env", "set", "--upstream-cas", json.dumps(paths, separators=(",", ":"))]
+    completed = subprocess.run(argv, text=True, capture_output=True)
+    if completed.stderr:
+        sys.stderr.write(completed.stderr)
+    if completed.returncode != 0:
+        if completed.stdout:
+            sys.stderr.write(completed.stdout)
+        return False
+    return True
+
+
 def parse_output(text):
     try:
         return json.loads(text)
@@ -46,11 +65,15 @@ def main():
     parser.add_argument("--case", dest="cases", action="append", required=True,
                         help="Case path relative to the workspace; repeat for each file")
     parser.add_argument("--scene", help="Mock scene name")
+    parser.add_argument("--upstream-ca", action="append", default=[],
+                        help="PEM CA path for upstream TLS; repeat as needed")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     output = args.output.resolve()
     if output.exists():
         parser.error("--output must not exist")
+    if not configure_upstream_cas(args):
+        return 1
     try:
         completed = subprocess.run(
             command(args),

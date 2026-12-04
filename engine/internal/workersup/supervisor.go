@@ -1,7 +1,6 @@
 package workersup
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"dev.vilox/engine/internal/contracts"
@@ -81,13 +80,9 @@ type AuthorTestAnalysis struct {
 	DependencyProof string `json:"dependencyProof"`
 }
 type Definition struct {
-	DefinitionHash string         `json:"definitionHash"`
-	SnapshotHash   string         `json:"snapshotHash"`
-	WorkspaceID    string         `json:"workspaceId"`
-	SnapshotPath   string         `json:"snapshotPath"`
-	Manifest       []ManifestTest `json:"manifest"`
-	Config         map[string]any `json:"config"`
-	CreatedAt      string         `json:"createdAt"`
+	SnapshotPath string
+	Manifest     []ManifestTest
+	Config       map[string]any
 }
 type Supervisor struct {
 	Store      *store.Store
@@ -115,8 +110,6 @@ func (e *CollectionError) PublicMessage() string {
 		return "动态资产引用需要在 vilox.config.ts 的 assets 数组中显式列出完整文件集合。"
 	case "INVALID_EXPLICIT_ASSET_CLOSURE":
 		return "assets 必须是工作区内文件路径组成的数组。"
-	case "AUTHOR_ASSET_NOT_FROZEN":
-		return e.withAuthorDetail("用例注册读取了未纳入运行定义的资产；请在 vilox.config.ts 的 assets 中声明该文件。")
 	case "FROZEN_MOCK_SCOPE_MISSING":
 		return e.withAuthorDetail("用例引用了不存在的 Mock scope；请核对用例与项目配置中的名称。")
 	case "UNSCOPED_MOCK_RULES_UNSUPPORTED":
@@ -146,7 +139,7 @@ func (e *CollectionError) withAuthorDetail(message string) string {
 func collectionFailure(result map[string]any) error {
 	code, _ := result["error"].(string)
 	switch code {
-	case "DYNAMIC_ASSET_REQUIRES_EXPLICIT_CONFIG_ASSETS", "INVALID_EXPLICIT_ASSET_CLOSURE", "AUTHOR_ASSET_NOT_FROZEN", "FROZEN_MOCK_SCOPE_MISSING", "UNSCOPED_MOCK_RULES_UNSUPPORTED", "INVALID_MOCK_SCOPES", "INVALID_MOCK_CONFIG", "INVALID_MOCKSET", "UNSAFE_JSON_INTEGER":
+	case "DYNAMIC_ASSET_REQUIRES_EXPLICIT_CONFIG_ASSETS", "INVALID_EXPLICIT_ASSET_CLOSURE", "FROZEN_MOCK_SCOPE_MISSING", "UNSCOPED_MOCK_RULES_UNSUPPORTED", "INVALID_MOCK_SCOPES", "INVALID_MOCK_CONFIG", "INVALID_MOCKSET", "UNSAFE_JSON_INTEGER":
 		author, err := authorEnvelope(result, "collect")
 		if err != nil {
 			return err
@@ -161,28 +154,27 @@ func collectionFailure(result map[string]any) error {
 }
 
 func Hash(b []byte) string { h := sha256.Sum256(b); return hex.EncodeToString(h[:]) }
-func (s *Supervisor) Collect(ctx context.Context, workspace, root string, entries []string, config map[string]any) (Definition, error) {
+func (s *Supervisor) Collect(ctx context.Context, root string, entries []string, config map[string]any) (Definition, error) {
 	request := map[string]any{"root": root, "entryPoints": entries}
 	if config != nil {
 		request["config"] = config
 	}
-	return s.collect(ctx, workspace, root, request)
+	return s.collect(ctx, root, request)
 }
 
-func (s *Supervisor) CollectSource(ctx context.Context, workspace, root, source string, config map[string]any) (Definition, error) {
+func (s *Supervisor) CollectSource(ctx context.Context, root, source string, config map[string]any) (Definition, error) {
 	request := map[string]any{"root": root, "entryPoints": []string{}, "source": source}
 	if config != nil {
 		request["config"] = config
 	}
-	return s.collect(ctx, workspace, root, request)
+	return s.collect(ctx, root, request)
 }
 
-func (s *Supervisor) collect(ctx context.Context, workspace, root string, request map[string]any) (definition Definition, resultErr error) {
+func (s *Supervisor) collect(ctx context.Context, root string, request map[string]any) (Definition, error) {
 	dir := filepath.Join(s.Store.Root, "jobs", store.ID("collect"))
 	if e := os.MkdirAll(dir, 0700); e != nil {
 		return Definition{}, e
 	}
-	defer func() { resultErr = errors.Join(resultErr, os.RemoveAll(dir)) }()
 	input := filepath.Join(dir, "input.json")
 	snapshot := filepath.Join(dir, "snapshot.json")
 	body, e := json.Marshal(request)
@@ -200,108 +192,13 @@ func (s *Supervisor) collect(ctx context.Context, workspace, root string, reques
 	if e != nil {
 		return Definition{}, e
 	}
-	snap, e := VerifySnapshot(raw)
-	if e != nil {
+	var snap Snapshot
+	if e = json.Unmarshal(raw, &snap); e != nil {
 		return Definition{}, e
 	}
-	artifacts, e := s.freezeArtifacts(ctx, root, snap.Config)
-	if e != nil {
-		return Definition{}, e
-	}
-	snap.Config["frozenInstallArtifacts"] = artifacts
-	defHash := DefinitionIdentity(workspace, Hash(raw), artifacts)
-	frozenDir := filepath.Join(s.Store.Root, "definitions", defHash)
-	if e = os.MkdirAll(frozenDir, 0700); e != nil {
-		return Definition{}, e
-	}
-	frozenPath := filepath.Join(frozenDir, "snapshot.json")
-	if e = publishSnapshot(frozenPath, raw); e != nil {
-		return Definition{}, e
-	}
-	d := Definition{DefinitionHash: defHash, SnapshotHash: Hash(raw), WorkspaceID: workspace, SnapshotPath: frozenPath, Manifest: snap.Manifest, Config: snap.Config, CreatedAt: store.Now()}
-	var existing Definition
-	if _, e = s.Store.Get(ctx, "definition", defHash, &existing); e == nil {
-		if existing.WorkspaceID != workspace || existing.SnapshotHash != d.SnapshotHash || existing.SnapshotPath != frozenPath {
-			return Definition{}, errors.New("IMMUTABLE_DEFINITION_CONFLICT")
-		}
-		return existing, nil
-	} else if !errors.Is(e, store.ErrNotFound) {
-		return Definition{}, e
-	}
-	e = s.Store.Batch(ctx, []store.Doc{{Kind: "definition", ID: defHash, Workspace: workspace, Value: d, CreateOnly: true}}, "definition.frozen", defHash, nil)
-	if errors.Is(e, store.ErrConflict) {
-		if _, readErr := s.Store.Get(ctx, "definition", defHash, &existing); readErr == nil && existing.WorkspaceID == workspace && existing.SnapshotHash == d.SnapshotHash && existing.SnapshotPath == frozenPath {
-			return existing, nil
-		}
-	}
-	return d, e
+	return Definition{SnapshotPath: snapshot, Manifest: snap.Manifest, Config: snap.Config}, nil
 }
-
-// Publish complete bytes once. Recollection reads an existing immutable file;
-// it never reopens a read-only snapshot for writing or overwrites another job.
-func publishSnapshot(path string, raw []byte) error {
-	if old, err := os.ReadFile(path); err == nil {
-		if !bytes.Equal(old, raw) {
-			return errors.New("IMMUTABLE_DEFINITION_CONFLICT")
-		}
-		return nil
-	} else if !os.IsNotExist(err) {
-		return err
-	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".snapshot-")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name())
-	if err = tmp.Chmod(0400); err == nil {
-		_, err = tmp.Write(raw)
-	}
-	if err == nil {
-		err = tmp.Sync()
-	}
-	closeErr := tmp.Close()
-	if err != nil {
-		return err
-	}
-	if closeErr != nil {
-		return closeErr
-	}
-	if err = os.Link(tmp.Name(), path); err != nil {
-		if !os.IsExist(err) {
-			return err
-		}
-		old, readErr := os.ReadFile(path)
-		if readErr != nil {
-			return readErr
-		}
-		if !bytes.Equal(old, raw) {
-			return errors.New("IMMUTABLE_DEFINITION_CONFLICT")
-		}
-	}
-	directory, err := os.Open(filepath.Dir(path))
-	if err != nil {
-		return err
-	}
-	defer directory.Close()
-	return directory.Sync()
-}
-func VerifySnapshot(raw []byte) (Snapshot, error) {
-	var s Snapshot
-	if len(raw) > 64<<20 {
-		return s, errors.New("snapshot too large")
-	}
-	if e := json.Unmarshal(raw, &s); e != nil {
-		return s, e
-	}
-	if s.ProtocolVersion != contracts.ProtocolVersion {
-		return s, errors.New("WORKER_PROTOCOL_MISMATCH")
-	}
-	if len(s.Manifest) == 0 {
-		return s, errors.New("empty manifest")
-	}
-	return s, nil
-}
-func (s *Supervisor) ExecuteAttempt(ctx context.Context, d Definition, testID, attemptID, deviceID, platform, runtimeKind string, debug bool, timeout time.Duration) (map[string]any, error) {
+func (s *Supervisor) ExecuteAttempt(ctx context.Context, d Definition, workspaceID, workspaceRoot, testID, attemptID, deviceID, platform, runtimeKind string, debug bool, timeout time.Duration) (map[string]any, error) {
 	if strings.TrimSpace(deviceID) == "" {
 		return nil, errors.New("ATTEMPT_DEVICE_ID_REQUIRED")
 	}
@@ -330,7 +227,7 @@ func (s *Supervisor) ExecuteAttempt(ctx context.Context, d Definition, testID, a
 	if expected.TestID == "" {
 		return nil, errors.New("DEFINITION_MISMATCH")
 	}
-	result, err := s.executeLane(ctx, snapshot, testID, attemptID, deviceID, platform, runtimeKind, d.WorkspaceID, debug, timeout)
+	result, err := s.executeLane(ctx, snapshot, workspaceRoot, testID, attemptID, deviceID, platform, runtimeKind, workspaceID, debug, timeout)
 	if err != nil {
 		return result, err
 	}

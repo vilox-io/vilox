@@ -43,7 +43,7 @@ func projectWorkspaceSnapshot(def workersup.Definition, requested string, snapsh
 		}
 		return snapshot, nil
 	}
-	if requested == "" || project.Name != requested {
+	if requested != "" && project.Name != requested {
 		return snapshot, errors.New("PROJECT_SELECTION_MISMATCH")
 	}
 	if app, _ := project.Use["app"].(string); app != "" {

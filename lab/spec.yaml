@@ -369,7 +369,7 @@ screens:
       - { id: lab-net-rest, kind: button, text: "REST" }
       - { id: lab-net-rest-result, kind: text, text: "REST: Item 0, Item 1, Item 2", behaviour: "GET /api/items?page=0&size=3" }
       - { id: lab-net-grpc, kind: button, text: "gRPC" }
-      - { id: lab-net-grpc-result, kind: text, text: "gRPC: hello", behaviour: "Unary /vilox.lab.v1.Lab/Echo {message: hello} over h2c" }
+      - { id: lab-net-grpc-result, kind: text, text: "gRPC: hello", behaviour: "Unary /vilox.lab.v1.Lab/Echo {message: hello}. HTTPS endpoints use platform system/user trust only; cleartext endpoints use h2c." }
       - { id: lab-net-ws, kind: button, text: "WebSocket" }
       - { id: lab-net-ws-result, kind: text, text: "WebSocket: echo:ping", behaviour: "Connect /api/ws, send ping, show the first reply, close." }
       - { id: lab-net-sse, kind: button, text: "SSE" }
@@ -457,7 +457,7 @@ server:
     - "GET  /api/drop -> connection closed without a response"
     - "GET  /api/sse?count=&intervalMs= -> text/event-stream, events tick-1..tick-{count}, then event: done"
     - "GET  /api/ws -> WebSocket (RFC 6455). Text frames are echoed as echo:{text}. Ping -> pong. Close -> close."
-    - "POST /vilox.lab.v1.Lab/Echo -> gRPC unary over h2c. EchoRequest{string message=1} -> EchoReply{string message=1; int64 count=2}"
+    - "POST /vilox.lab.v1.Lab/Echo -> gRPC unary. Cleartext endpoints use h2c; HTTPS endpoints use HTTP/2 over TLS with platform system/user trust. EchoRequest{string message=1} -> EchoReply{string message=1; int64 count=2}"
     - "GET  /web/frame -> HTML for the cross-origin iframe"
   faultInjection:
     query: "Any /api request accepts ?labDelay=ms, ?labStatus=code, ?labDrop=1."

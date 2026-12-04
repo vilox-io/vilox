@@ -21,30 +21,9 @@ func (s *Server) workspaceOperation(ctx context.Context, p authz.Principal, r co
 	ws := r.WorkspaceID
 	switch r.Method {
 	case "workspace.list":
-		return s.allowedWorkspaces(ctx, p, boolean(x, "includeRetired"))
+		return s.allowedWorkspaces(ctx, p)
 	case "workspace.create":
 		return createWorkspace(ctx, s.Store, x)
-	case "workspace.retire":
-		targetID := str(x, "targetWorkspaceId")
-		if targetID == ws {
-			return nil, errors.New("WORKSPACE_RETIRE_SELF")
-		}
-		if err := p.Require("policy.admin", targetID, true); err != nil {
-			return nil, err
-		}
-		var source, target contracts.Workspace
-		sourceRevision, err := s.Store.GetScoped(ctx, "workspace", ws, ws, &source)
-		if err != nil {
-			return nil, err
-		}
-		targetRevision, err := s.Store.GetScoped(ctx, "workspace", targetID, targetID, &target)
-		if err != nil {
-			return nil, err
-		}
-		if source.WorkspaceID != ws || target.WorkspaceID != targetID {
-			return nil, errors.New("WORKSPACE_IDENTITY_MISMATCH")
-		}
-		return s.Store.RetireWorkspace(ctx, source, sourceRevision, target, targetRevision)
 	case "workspace.update":
 		s.mutation.Lock()
 		defer s.mutation.Unlock()
@@ -64,17 +43,26 @@ func (s *Server) workspaceOperation(ctx context.Context, p authz.Principal, r co
 		if x["plugins"] != nil {
 			w.Plugins = stringsParam(x, "plugins")
 		}
-		if x["environment"] != nil {
-			w.Environment, e = decodeParams[map[string]any](x["environment"])
-			if e != nil {
-				return nil, e
+		environmentChanged := false
+		if raw, exists := x["environment"]; exists {
+			value, err := decodeParams[contracts.NetworkEnvironment](raw)
+			if err != nil {
+				return nil, err
 			}
+			w.NetworkEnvironment = &value
+			w.NetworkEnvironmentSelection = contracts.NetworkEnvironmentSelection{}
+			environmentChanged = true
 		}
 		if err := validateWorkspace(w); err != nil {
 			return nil, err
 		}
 		if err := s.Store.Put(ctx, "workspace", ws, ws, w); err != nil {
 			return nil, err
+		}
+		if environmentChanged {
+			if _, err := s.Net.ApplyEnvironment(ctx, ws); err != nil {
+				return nil, err
+			}
 		}
 		return w, nil
 	case "policy.get":
@@ -206,17 +194,6 @@ func validateWorkspacePolicy(policy map[string]any) error {
 		mode, ok := value.(string)
 		if !ok || mode != "accept" && mode != "manual" {
 			return errors.New("INVALID_SYSTEM_DIALOGS_POLICY")
-		}
-	}
-	if value, exists := policy["autoDismiss"]; exists {
-		rules, ok := value.([]any)
-		if !ok || len(rules) > 64 {
-			return errors.New("INVALID_AUTO_DISMISS_RULES")
-		}
-		for _, rule := range rules {
-			if contracts.Validate("AutoDismissRule", rule) != nil {
-				return errors.New("INVALID_AUTO_DISMISS_RULE")
-			}
 		}
 	}
 	return nil

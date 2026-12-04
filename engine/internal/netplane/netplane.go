@@ -10,6 +10,7 @@ import (
 
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/evidence"
+	"dev.vilox/engine/internal/providers"
 	"dev.vilox/engine/internal/store"
 	"golang.org/x/net/http/httpguts"
 )
@@ -22,6 +23,8 @@ type Netplane struct {
 	Descriptors     DescriptorProvider
 	AppCommit       func(deviceID string) string
 	Descriptor      func(ctx context.Context, workspace, appCommit string) (string, error)
+	Proxy           providers.Provider
+	ProxyPlatforms  map[string]providers.Provider
 	descriptorMu    sync.Mutex
 	descriptorCache map[string]string
 	ruleMemory      *captureMemory
@@ -37,9 +40,17 @@ func New(s *store.Store, e *evidence.Store) *Netplane {
 		DB:              s,
 		Evidence:        e,
 		descriptorCache: map[string]string{},
+		ProxyPlatforms:  map[string]providers.Provider{},
 		ruleMemory:      newCaptureMemory(contracts.MaxCaptureMemoryBytes, contracts.MaxWorkspaceCaptureMemoryBytes),
 		capture:         newCapturePlane(),
 	}
+}
+
+func (n *Netplane) proxyProvider(platform string) providers.Provider {
+	if n.ProxyPlatforms != nil {
+		return n.ProxyPlatforms[platform]
+	}
+	return n.Proxy
 }
 
 func ValidateRules(ctx context.Context, rules []Rule) error {

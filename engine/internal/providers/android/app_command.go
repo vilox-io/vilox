@@ -5,7 +5,6 @@ import (
 	_ "embed"
 	"errors"
 	"regexp"
-	"strings"
 
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/providers"
@@ -35,24 +34,5 @@ func (p *Provider) prepareAppCommand(ctx context.Context, record contracts.Prepa
 	if string(out) != "app-command-ready\n" {
 		return providers.PreparationResult{}, errors.New("unexpected Android app-command response")
 	}
-	return providers.PreparationResult{Resources: providers.FinishedResources(record, index, "android-app-command:"+record.PreparationID, true)}, nil
-}
-
-func (p *Provider) closeAppCommand(ctx context.Context, record contracts.PreparationRecord) (string, error) {
-	path, err := appCommandPath(record)
-	if err != nil {
-		return "", err
-	}
-	transport, err := p.verifiedPreparationTransport(ctx, record)
-	if err != nil {
-		return "", err
-	}
-	out, err := transport.shell(ctx, []string{"rm", "-f", path, path + ".tmp"})
-	if err != nil {
-		return "", err
-	}
-	if strings.TrimSpace(string(out)) != "" {
-		return "", errors.New("Android app-command removal returned output")
-	}
-	return "android-app-command-removed:" + record.PreparationID, nil
+	return providers.PreparationResult{Resources: providers.FinishedResources(record, index, true)}, nil
 }

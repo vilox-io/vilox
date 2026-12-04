@@ -21,6 +21,7 @@ function observation({appContext = "com.android.permissioncontroller", tree = []
 
 function androidPermission() {
   return observation({
+    appContext: "com.example.app",
     screenshotRef: "shot-before",
     treeRef: "tree-before",
     tree: [{
@@ -141,7 +142,7 @@ test("explicit manual policy preserves INTERRUPTION_REQUIRES_MANUAL", async () =
   );
 });
 
-test("generic app modal dismisses a safe button once and records app source", async () => {
+test("generic app modal remains test logic and is not auto-dismissed", async () => {
   installRuntime(runtime("attempt", {systemDialogs: "accept"}));
   const before = observation({
     appContext: "com.example.app",
@@ -166,81 +167,23 @@ test("generic app modal dismisses a safe button once and records app source", as
       }],
     }],
   });
-  const after = observation({appContext: "com.example.app"});
   let observed = 0;
-  const {context, attachments, points} = baseContext(async () => observed++ === 0 ? before : after);
+  const {context, attachments, clicks, points} = baseContext(async () => {
+    observed++;
+    return before;
+  });
   let sends = 0;
-  await autoDismissOperation(context, "tap", {}, async () => {
-    sends++;
-    if (sends === 1) throw new OpError("LOCATOR_UNAVAILABLE", {});
-    return {status: "succeeded"};
-  });
-  assert.equal(sends, 2);
-  assert.equal(points.length, 1);
-  assert.equal(points[0].observationId, "obs-1");
-  const record = attachments[0].body;
-  assert.equal(record.source, "app");
-  assert.equal(record.package, "com.example.app");
-  assert.equal(record.button, "我知道了");
-  assert.equal(record.before.screenshotRef, "app-before");
-});
-
-test("workspace autoDismiss rules are matched before the generic app modal", async () => {
-  installRuntime(runtime("attempt", {
-    systemDialogs: "accept",
-    autoDismiss: [{app: "com.example.app", selector: {role: "dialog"}, tap: "以后再说"}],
-  }));
-  const before = observation({
-    appContext: "com.example.app",
-    screenshotRef: "rule-before",
-    treeRef: "rule-tree-before",
-    tree: [{
-      nodeId: "app-dialog",
-      text: "",
-      package: "com.example.app",
-      role: "dialog",
-      bounds: [100, 500, 900, 1500],
-      enabled: true,
-      visible: true,
-      children: [{
-        nodeId: "generic",
-        text: "同意",
-        package: "com.example.app",
-        bounds: [150, 1300, 400, 1420],
-        enabled: true,
-        clickable: true,
-        visible: true,
-      }, {
-        nodeId: "custom",
-        text: "以后再说",
-        package: "com.example.app",
-        bounds: [550, 1300, 850, 1420],
-        enabled: true,
-        clickable: true,
-        visible: true,
-      }],
-    }],
-  });
-  const after = observation({appContext: "com.example.app"});
-  let observed = 0;
-  const {context, attachments, clicks} = baseContext(
-    async () => observed++ === 0 ? before : after,
-    async ({queries}) => ({
-      observationId: "obs-1",
-      results: queries.map(query => ({queryId: query.queryId, complete: true, nodeIds: [query.queryId === "q0" ? "app-dialog" : "custom"], unavailableReasons: []})),
+  await assert.rejects(
+    autoDismissOperation(context, "tap", {}, async () => {
+      sends++;
+      if (sends === 1) throw new OpError("LOCATOR_UNAVAILABLE", {});
+      return {status: "succeeded"};
     }),
+    error => error instanceof OpError && error.code === "LOCATOR_UNAVAILABLE",
   );
-  let sends = 0;
-  await autoDismissOperation(context, "tap", {}, async () => {
-    sends++;
-    if (sends === 1) throw new OpError("LOCATOR_UNAVAILABLE", {});
-    return {status: "succeeded"};
-  });
-  assert.equal(sends, 2);
-  assert.equal(clicks.length, 1);
-  assert.match(JSON.stringify(clicks[0].selector), /以后再说/);
-  const record = attachments[0].body;
-  assert.equal(record.source, "app");
-  assert.equal(record.button, "以后再说");
-  assert.equal(record.ruleIndex, 0);
+  assert.equal(sends, 1);
+  assert.equal(observed, 1);
+  assert.equal(clicks.length, 0);
+  assert.equal(points.length, 0);
+  assert.equal(attachments.length, 0);
 });

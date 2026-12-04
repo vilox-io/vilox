@@ -23,6 +23,7 @@ export interface DeviceView {
   osVersion: string;
   state: DeviceState;
   occupiedBy?: string;
+  proxy?: { address: string; hint?: string; mode: "automatic" | "mac_system" | "manual" };
 }
 
 export interface RunSummary {

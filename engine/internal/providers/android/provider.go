@@ -14,10 +14,14 @@ import (
 
 type Provider struct {
 	*providers.PlatformProvider
+	ExecutorArtifact string
 }
 
-func New(tool string, r *providers.AgentRegistry) *Provider {
-	p := &Provider{PlatformProvider: &providers.PlatformProvider{Name: "android", Tool: tool, Registry: r}}
+func New(tool string, r *providers.AgentRegistry, executorArtifact string) *Provider {
+	p := &Provider{
+		PlatformProvider: &providers.PlatformProvider{Name: "android", Tool: tool, Registry: r},
+		ExecutorArtifact: executorArtifact,
+	}
 	p.DialAgent = p.openNativeAgent
 	p.RuntimeBoot = func(ctx context.Context, device contracts.Device, _ contracts.NativeHello) (providers.RuntimeBootIdentity, error) {
 		value, err := p.Boot(ctx, device)
@@ -32,6 +36,9 @@ func (p *Provider) PlanPreparation(ctx context.Context, r contracts.PreparationR
 			return r, err
 		}
 		return p.PlatformProvider.PlanPreparation(ctx, r, prep)
+	}
+	if prep.Artifact == "" {
+		prep.Artifact = p.ExecutorArtifact
 	}
 	artifact, e := filepath.Abs(prep.Artifact)
 	if e != nil {
@@ -53,10 +60,6 @@ func (p *Provider) PlanPreparation(ctx context.Context, r contracts.PreparationR
 	if !packageID.MatchString(providers.Parameter(r, "app")) {
 		return r, errors.New("ANDROID_APP_ID_REQUIRED")
 	}
-	signer, e := verifiedMobileAPKSigner(ctx, artifact)
-	if e != nil {
-		return r, e
-	}
 	user, e := p.currentUser(ctx, transport)
 	if e != nil {
 		return r, e
@@ -66,24 +69,15 @@ func (p *Provider) PlanPreparation(ctx context.Context, r contracts.PreparationR
 		return r, e
 	}
 	r.Parameters["artifactHash"] = hash
-	r.Parameters["artifactSignerSha256"] = signer
 	r.BindingProof["androidUserId"] = user
 	boot, e := transportBoot(ctx, transport)
 	if e != nil {
 		return r, e
 	}
 	r.BindingProof["androidNativeBootIdentity"] = boot
-	installedHash, e := installedMobileHash(ctx, transport, user)
-	if e != nil {
-		return r, e
-	}
 	providers.AddStep(&r, "configure", "private_material")
 	providers.AddStep(&r, "hide_error_dialogs")
-	if installedHash == hash {
-		providers.AddStep(&r, "verify_installation")
-	} else {
-		providers.AddStep(&r, "install")
-	}
+	providers.AddStep(&r, "install")
 	providers.AddStep(&r, "app_command", "android_app_command")
 	providers.AddStep(&r, "bootstrap")
 	providers.AddStep(&r, "launch", "android_native_process", "native_launcher")
@@ -122,7 +116,7 @@ func (p *Provider) executeNativePreparation(ctx context.Context, r contracts.Pre
 		if e = p.SaveBootstrap(r, bootstrap); e != nil {
 			return providers.PreparationResult{}, e
 		}
-		return providers.PreparationResult{Binding: map[string]any{"artifactSnapshot": snapshot}, Resources: providers.FinishedResources(r, index, "connection-settings:"+r.PreparationID, true)}, nil
+		return providers.PreparationResult{Binding: map[string]any{"artifactSnapshot": snapshot}, Resources: providers.FinishedResources(r, index, true)}, nil
 	case "hide_error_dialogs":
 		if e = p.hideAndroidErrorDialogs(ctx, transport); e != nil {
 			return providers.PreparationResult{}, e
@@ -130,11 +124,6 @@ func (p *Provider) executeNativePreparation(ctx context.Context, r contracts.Pre
 		return providers.PreparationResult{}, nil
 	case "install":
 		return p.preparationInstall(ctx, r, index, transport)
-	case "verify_installation":
-		if err := verifyMobileArtifact(ctx, r, transport); err != nil {
-			return providers.PreparationResult{}, err
-		}
-		return providers.PreparationResult{Binding: map[string]any{"installedArtifactHash": providers.Parameter(r, "artifactHash")}}, nil
 	case "app_command":
 		return p.prepareAppCommand(ctx, r, index, transport)
 	case "bootstrap":
@@ -154,12 +143,12 @@ func (p *Provider) executeNativePreparation(ctx context.Context, r contracts.Pre
 		if e = p.startNativeProducer(ctx, r, transport); e != nil {
 			return providers.PreparationResult{}, e
 		}
-		return providers.PreparationResult{Resources: providers.FinishedResources(r, index, "owned-instrumentation:"+r.PreparationID, true)}, nil
+		return providers.PreparationResult{Resources: providers.FinishedResources(r, index, true)}, nil
 	case "native_connect":
 		process, e := p.waitNativeEndpoint(ctx, r, transport)
 		if e != nil {
 			proof := "native-listener-transport-not-opened:" + r.PreparationID
-			return providers.PreparationResult{Resources: providers.FinishedResources(r, index, proof, false)},
+			return providers.PreparationResult{Resources: providers.FinishedResources(r, index, false)},
 				&providers.PrepareError{Code: e.Error(), BeforeEffect: true, Proof: proof, Cause: e}
 		}
 		result, e := p.nativeProviderOnTransport(transport).ConnectPrepared(ctx, r, index, process.Endpoint)
@@ -206,19 +195,6 @@ func androidTool(name string) (string, error) {
 		}
 	}
 	return "", fmt.Errorf("official Android SDK build tool unavailable")
-}
-
-func (p *Provider) ClosePreparationResource(ctx context.Context, r contracts.PreparationRecord, resource contracts.ResourceClosure) (string, error) {
-	var proof string
-	var err error
-	if resource.Kind == "android_app_command" {
-		proof, err = p.closeAppCommand(ctx, r)
-	} else if resource.Kind == "android_native_process" {
-		proof, err = p.closeOwnedNativeProcess(ctx, r, r.BaseDevice)
-	} else {
-		proof, err = p.PlatformProvider.ClosePreparationResource(ctx, r, resource)
-	}
-	return proof, err
 }
 
 func (p *Provider) executeCarrierPreparation(ctx context.Context, r contracts.PreparationRecord, index int) (providers.PreparationResult, error) {

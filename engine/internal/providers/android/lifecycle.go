@@ -35,9 +35,6 @@ func (p *Provider) ExecuteTool(ctx context.Context, d contracts.Device, c contra
 	if c.Operation != "install" && c.Operation != "reset" {
 		return reject("ANDROID_TOOL_OPERATION_UNSUPPORTED")
 	}
-	if c.SessionID == "" || c.SessionID != d.SessionID {
-		return reject("NATIVE_CONTROL_IDENTITY_CHANGED")
-	}
 	app, _ := c.Params["app"].(string)
 	if !packageID.MatchString(app) {
 		return reject("ANDROID_APP_IDENTITY_INVALID")

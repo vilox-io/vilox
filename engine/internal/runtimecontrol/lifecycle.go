@@ -3,6 +3,7 @@ package runtimecontrol
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"sync"
 	"time"
 )
@@ -166,15 +167,10 @@ func (c *Lifecycle) StartStop() {
 		}
 		c.mu.Lock()
 		c.stopping = false
-		if err != nil {
-			c.finalizing = false
-			c.instance.Phase = "needs_attention"
-			c.instance.Reason = ""
-			_ = c.paths.Write("instance", c.instance)
-			c.mu.Unlock()
-			return
-		}
 		c.mu.Unlock()
+		if err != nil {
+			slog.Error("engine shutdown failed", "error", err)
+		}
 		if c.exit != nil {
 			c.exit()
 		}

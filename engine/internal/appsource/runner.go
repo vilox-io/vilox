@@ -10,9 +10,7 @@ import (
 	"dev.vilox/engine/internal/providers"
 )
 
-type runner struct {
-	spec Spec
-}
+type runner struct{}
 
 func (runner) Run(ctx context.Context, command providers.Command) ([]byte, error) {
 	return providers.Run(ctx, command)
@@ -34,18 +32,4 @@ func (runner) RunFile(ctx context.Context, command providers.Command, path strin
 	}
 	command.Stdin = data
 	return providers.Run(ctx, command)
-}
-
-func (r runner) InstallationOwner() providers.AppInstallationOwner {
-	return providers.AppInstallationOwner{
-		SourceID:    r.spec.SourceID,
-		OperationID: r.spec.OperationID,
-		WorkspaceID: r.spec.WorkspaceID,
-		RequestHash: r.spec.RequestHash,
-		Deadline:    r.spec.Deadline,
-	}
-}
-
-func (runner) CheckpointInstallation(providers.AppInstallationCheckpoint) error {
-	return nil
 }

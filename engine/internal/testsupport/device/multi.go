@@ -67,13 +67,6 @@ func (m *Multi) Discover(ctx context.Context, selected ...contracts.Device) (pro
 	}
 	return providers.Discovery{Devices: out, CompletedKinds: []string{"physical", "simulator", "unknown"}}, nil
 }
-func (m *Multi) PreparationArtifactsMatch(ctx context.Context, r contracts.PreparationRecord, args providers.Preparation) (bool, error) {
-	p, err := m.p(r.BaseDevice)
-	if err != nil {
-		return false, err
-	}
-	return p.PreparationArtifactsMatch(ctx, r, args)
-}
 func (m *Multi) PlanPreparation(ctx context.Context, r contracts.PreparationRecord, args providers.Preparation) (contracts.PreparationRecord, error) {
 	p, e := m.p(r.BaseDevice)
 	if e != nil {
@@ -94,13 +87,6 @@ func (m *Multi) ExecutePreparation(ctx context.Context, r contracts.PreparationR
 		return providers.PreparationResult{}, e
 	}
 	return p.ExecutePreparation(ctx, r, index)
-}
-func (m *Multi) ClosePreparationResource(ctx context.Context, r contracts.PreparationRecord, c contracts.ResourceClosure) (string, error) {
-	p, e := m.p(r.BaseDevice)
-	if e != nil {
-		return "", e
-	}
-	return p.ClosePreparationResource(ctx, r, c)
 }
 func (m *Multi) Observe(ctx context.Context, d contracts.Device, projection contracts.ObservationProjection, options providers.CaptureOptions) (providers.RawObservation, error) {
 	p, e := m.p(d)
@@ -160,13 +146,6 @@ func (m *Multi) OpenSession(ctx context.Context, d contracts.Device) (contracts.
 		return contracts.NativeHello{}, err
 	}
 	return p.OpenSession(ctx, d)
-}
-func (m *Multi) Reattach(ctx context.Context, d contracts.Device, r contracts.PreparationRecord) (contracts.Device, error) {
-	p, err := m.p(d)
-	if err != nil {
-		return d, err
-	}
-	return p.Reattach(ctx, d, r)
 }
 func (m *Multi) Reset(ctx context.Context, d contracts.Device, request providers.ResetRequest) (string, error) {
 	p, e := m.p(d)

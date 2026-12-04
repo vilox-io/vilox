@@ -42,8 +42,8 @@ export class DirectUiTest implements UiTestBackend {
   async invoke<T>(api: string, action: () => Promise<T>): Promise<T> {
     if (this.current) { this.current(); }
     if (this.session.active !== 0) { throw new Error('concurrent official UiTest call rejected'); }
-    this.session.active++;
     const finished = executionStage(this.preparationId, 'sdk.' + api);
+    this.session.active++;
     try {
       const result = await action();
       if (this.current) { this.current(); }
@@ -51,7 +51,10 @@ export class DirectUiTest implements UiTestBackend {
     } catch (error) {
       if (error instanceof NativeReadAbandoned) { throw error; }
       throw new NativeAPIFailure(error, api);
-    } finally { this.session.active--; finished(); }
+    } finally {
+      this.session.active--;
+      finished();
+    }
   }
   async cleanup(drain: boolean = false): Promise<void> {
     // A direct call is awaited to its actual settlement, including abandoned
@@ -192,6 +195,7 @@ class DirectComponent implements NativeComponentHandle {
   async getText(): Promise<string> { return this.owner.invoke('UiComponent.getText', () => this.component.getText()); }
   async isFocused(): Promise<boolean> { return this.owner.invoke('UiComponent.isFocused', () => this.component.isFocused()); }
   async click(): Promise<void> { await this.owner.invoke('UiComponent.click', () => this.component.click()); }
+  async inputText(text: string): Promise<void> { await this.owner.invoke('UiComponent.inputText', () => this.component.inputText(text)); }
 }
 
 class DirectResourceComponent implements NativeComponentHandle {
@@ -214,6 +218,10 @@ class DirectResourceComponent implements NativeComponentHandle {
   async getText(): Promise<string> { return this.owner.invoke('Component.getText', () => this.component.getText()); }
   async isFocused(): Promise<boolean> { return this.owner.invoke('Component.isFocused', () => this.component.isFocused()); }
   async click(): Promise<void> { await this.owner.invoke('Component.click', () => this.component.click()); }
+  async inputText(text: string, mode?: NativeInputMode): Promise<void> {
+    if (mode === undefined) { await this.owner.invoke('Component.inputText', () => this.component.inputText(text)); return; }
+    await this.owner.invoke('Component.inputText', () => this.component.inputText(text, { addition: mode.addition, paste: mode.paste }));
+  }
 }
 
 class DirectPointers implements NativePointers {

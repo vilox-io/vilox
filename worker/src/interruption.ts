@@ -47,15 +47,11 @@ export interface InterruptionResult {
   manualInstructions?: string;
 }
 
-type DialogSource = "system" | "app";
 interface DialogPlan {
-  source: DialogSource;
   platform: string;
   package: string;
   button: string;
   selector?: Selector;
-  point?: {x:number;y:number;observationId:string};
-  ruleIndex?: number;
 }
 interface DialogOutcome {
   status: "absent" | "handled" | "failed";
@@ -74,22 +70,48 @@ interface NodeEntry {
 const dialogRecoveryScope = new AsyncLocalStorage<boolean>();
 const RECOVERABLE_OPERATIONS = new Set([
   "tap","type","swipe","longPress","doubleTap","drag","pinch","key",
-  "wait","resolve","native.read","native.action","native.scroll","observe",
+  "wait","resolve","native.read","native.action","native.scroll","observe","check.ui",
 ]);
-const SYSTEM_PACKAGES: Record<string,readonly string[]> = {
-  android: ["com.android.permissioncontroller","com.google.android.permissioncontroller","com.android.packageinstaller","android"],
-  ios: ["com.apple.springboard"],
-  harmony: ["com.ohos.permissionmanager","com.huawei.hmos.permissionmanager"],
+const MAX_SYSTEM_DIALOG_RECOVERIES = 1;
+
+interface SystemDialogRule {
+  packages: readonly string[];
+  buttons: readonly string[];
+}
+const SYSTEM_DIALOGS: Record<string,readonly SystemDialogRule[]> = {
+  android: [
+    {
+      packages: ["com.android.permissioncontroller","com.google.android.permissioncontroller"],
+      buttons: [
+        "仅在使用中允许","使用应用时允许","仅本次允许","仅允许一次","允许一次","始终允许","允许","好","确定",
+        "While using the app","Allow only while using the app","Only this time","Allow once","Allow","Allow all the time","OK","Continue",
+      ],
+    },
+    { packages: ["com.android.packageinstaller"], buttons: [] },
+    { packages: ["android"], buttons: ["等待","Wait"] },
+  ],
+  ios: [
+    {
+      packages: ["com.apple.springboard"],
+      buttons: [
+        "允许","仅允许一次","允许一次","好","确定","继续",
+        "Allow While Using App","Allow Once","Only this time","While using the app","Allow","OK","Continue",
+      ],
+    },
+  ],
+  harmony: [
+    {
+      packages: ["com.ohos.permissionmanager","com.huawei.hmos.permissionmanager"],
+      buttons: [
+        "仅在使用中允许","使用应用时允许","仅本次允许","仅允许一次","允许一次","允许","好","确定",
+        "Allow only while using the app","Only this time","Allow","OK","Continue",
+      ],
+    },
+  ],
 };
-const SYSTEM_BUTTONS = ["允许","仅在使用中允许","Allow","While using","OK","好","确定"];
-const ANR_BUTTONS = ["等待","Wait"];
-const APP_DISMISS_BUTTONS = [
-  "同意","同意并继续","我知道了","知道了","以后再说","暂不更新","稍后","跳过","关闭","取消","不再提醒",
-  "Not now","Later","Skip","Close","OK",
-];
 const DANGEROUS_BUTTONS = [
   "拒绝","不允许","删除","卸载","付款","支付","购买","Deny","Don't Allow","Delete","Uninstall",
-  "Pay","Buy","Purchase","Remove",
+  "Pay","Buy","Purchase","Remove","关闭应用","Close app","Force quit","强行停止","Force stop",
 ];
 
 const object = (value: unknown): value is Record<string,unknown> =>
@@ -105,22 +127,16 @@ export function systemDialogsPolicy(): "accept" | "manual" {
   return workspacePolicy().systemDialogs === "manual" ? "manual" : "accept";
 }
 
-function autoDismissRules(): unknown[] {
-  const value = workspacePolicy().autoDismiss;
-  return Array.isArray(value) ? value : [];
+function systemDialogRules(platform: string): readonly SystemDialogRule[] {
+  return SYSTEM_DIALOGS[platform] ?? [];
 }
 
-function systemPackages(platform: string): readonly string[] {
-  return SYSTEM_PACKAGES[platform] ?? [];
+function systemDialogRuleForPackage(platform: string, pkg: string): SystemDialogRule | undefined {
+  return systemDialogRules(platform).find(rule => rule.packages.includes(pkg));
 }
 
-function isSystemPackage(platform: string, appContext: string): boolean {
-  return systemPackages(platform).includes(appContext);
-}
-
-function isSystemObservation(observation: Observation): boolean {
-  const platform = runtime().platform;
-  return typeof platform === "string" && isSystemPackage(platform, observation.appContext);
+function isSystemPackage(platform: string, pkg: string): boolean {
+  return systemDialogRuleForPackage(platform,pkg) !== undefined;
 }
 
 function isVisible(node: UINode): boolean {
@@ -170,27 +186,10 @@ function contains(outer: Bounds, inner: Bounds): boolean {
   return inner.x1 >= outer.x1-2 && inner.y1 >= outer.y1-2 && inner.x2 <= outer.x2+2 && inner.y2 <= outer.y2+2;
 }
 
-function viewport(observation: Observation): {width:number;height:number} | undefined {
-  const value = observation.viewport?.logicalSize;
-  if (!Array.isArray(value) || value.length !== 2 || value.some(item => typeof item !== "number" || !Number.isFinite(item) || item <= 0))
-    return undefined;
-  return {width:value[0],height:value[1]};
-}
-
 function withinEntry(entry: NodeEntry, ancestor: NodeEntry): boolean {
   if (entry.node === ancestor.node || entry.ancestors.includes(ancestor.node)) return true;
   const inner = bounds(entry.node), outer = bounds(ancestor.node);
   return !!inner && !!outer && contains(outer,inner);
-}
-
-function clickTarget(entry: NodeEntry, modal: NodeEntry): NodeEntry | undefined {
-  if (entry.node.clickable === true) return entry;
-  for (let index = entry.ancestors.length - 1; index >= 0; index--) {
-    const ancestor = entry.ancestors[index];
-    if (ancestor === modal.node) break;
-    if (ancestor.clickable === true && isVisible(ancestor)) return {node:ancestor,ancestors:entry.ancestors.slice(0,index)};
-  }
-  return undefined;
 }
 
 function dangerous(text: string): boolean {
@@ -198,28 +197,41 @@ function dangerous(text: string): boolean {
   return DANGEROUS_BUTTONS.some(item => normalize(item) === value) ||
     /\b(delete|uninstall|pay|buy|purchase|remove)\b/.test(value) ||
     /\bcancel\s+subscription\b/.test(value) ||
-    ["拒绝","不允许","删除","卸载","付款","支付","购买","取消订阅"].some(item => value.includes(item));
+    ["拒绝","不允许","删除","卸载","付款","支付","购买","取消订阅","关闭应用","强行停止"].some(item => value.includes(item));
 }
 
-function systemButtonRank(text: string, anr: boolean): number {
+function systemButtonRank(text: string, rule: SystemDialogRule): number {
   const value = normalize(text);
   if (dangerous(value)) return -1;
-  if (anr) return ANR_BUTTONS.some(item => normalize(item) === value) ? 0 : -1;
-  const exact = SYSTEM_BUTTONS.findIndex(item => normalize(item) === value);
+  const exact = rule.buttons.findIndex(item => normalize(item) === value);
   if (exact >= 0) return exact;
   if (value.includes("while using")) return 3;
   if (value.includes("使用") && value.includes("允许")) return 1;
   return -1;
 }
 
-function appButtonRank(text: string): number {
-  const value = normalize(text);
-  if (dangerous(value)) return -1;
-  return APP_DISMISS_BUTTONS.findIndex(item => normalize(item) === value);
-}
-
 function textSelector(node: UINode, text: string): Selector {
   return typeof node.text === "string" && node.text.trim() === text ? {text} : {label:text};
+}
+
+function systemPackageFromEntries(platform: string, observation: Observation, entries: NodeEntry[]): string | undefined {
+  if (isSystemPackage(platform,observation.appContext)) return observation.appContext;
+  const present = new Set<string>();
+  for (const entry of entries) {
+    if (!isVisible(entry.node)) continue;
+    const chain = [entry.node,...entry.ancestors];
+    for (const node of chain) {
+      if (typeof node.package === "string" && isSystemPackage(platform,node.package)) {
+        present.add(node.package);
+        break;
+      }
+    }
+  }
+  return present.size === 1 ? [...present][0] : undefined;
+}
+
+function systemObservationPackage(platform: string, observation: Observation): string | undefined {
+  return systemPackageFromEntries(platform,observation,nodeEntries(observation));
 }
 
 function systemButtonSelector(platform: string, pkg: string, entry: NodeEntry, text: string, alertClass?: string): Selector {
@@ -234,11 +246,12 @@ function systemButtonSelector(platform: string, pkg: string, entry: NodeEntry, t
 }
 
 export function detectSystemDialog(platform: string, observation: Observation): DialogPlan | null {
-  const pkg = observation.appContext;
-  if (!isSystemPackage(platform,pkg)) return null;
   const entries = nodeEntries(observation);
   if (entries.length === 0) return null;
-  const anr = platform === "android" && pkg === "android";
+  const pkg = systemPackageFromEntries(platform,observation,entries);
+  if (!pkg) return null;
+  const rule = systemDialogRuleForPackage(platform,pkg);
+  if (!rule) return null;
   let alertClass: string | undefined;
   let alertNodes: NodeEntry[] = [];
   if (platform === "ios") {
@@ -258,7 +271,7 @@ export function detectSystemDialog(platform: string, observation: Observation): 
   for (const entry of candidates) {
     const text = nodeText(entry.node);
     if (!text) continue;
-    const rank = systemButtonRank(text,anr);
+    const rank = systemButtonRank(text,rule);
     if (rank >= 0 && rank < selectedRank) {
       selected = entry;
       selectedRank = rank;
@@ -267,114 +280,9 @@ export function detectSystemDialog(platform: string, observation: Observation): 
   }
   if (!selected) return null;
   return {
-    source:"system", platform, package:pkg, button:selectedText,
+    platform, package:pkg, button:selectedText,
     selector:immutableSelector(systemButtonSelector(platform,pkg,selected,selectedText,platform === "ios" ? alertClass : undefined)),
   };
-}
-
-function modalNode(entry: NodeEntry, observation: Observation): boolean {
-  if (!isVisible(entry.node)) return false;
-  const kind = normalize(`${entry.node.class ?? ""} ${entry.node.role ?? ""}`);
-  if (/(dialog|alert|popup|modal|sheet|overlay|popover)/.test(kind)) return true;
-  const box = bounds(entry.node), screen = viewport(observation);
-  if (!box || !screen || box.x2-box.x1 < screen.width*0.9 || box.y2-box.y1 < screen.height*0.9) return false;
-  if (/(float|window)/.test(kind)) return true;
-  return entry.ancestors.length === 1 && entry.node.clickable !== true && !nodeText(entry.node) &&
-    entry.node.children?.length === 1;
-}
-
-function closeIcon(entry: NodeEntry, modal: NodeEntry): boolean {
-  if (nodeText(entry.node) || entry.node.clickable !== true || !isVisible(entry.node)) return false;
-  const inner = bounds(entry.node), outer = bounds(modal.node);
-  if (!inner || !outer || !contains(outer,inner)) return false;
-  const width = outer.x2-outer.x1, height = outer.y2-outer.y1;
-  const x = (inner.x1+inner.x2)/2, y = (inner.y1+inner.y2)/2;
-  return x >= outer.x1+width*0.7 && y <= outer.y1+height*0.3 &&
-    inner.x2-inner.x1 <= width*0.3 && inner.y2-inner.y1 <= height*0.3;
-}
-
-export function detectGenericAppDialog(platform: string, observation: Observation): DialogPlan | null {
-  if (isSystemPackage(platform,observation.appContext)) return null;
-  const entries = nodeEntries(observation);
-  if (entries.length === 0) return null;
-  let best: {rank:number;plan:DialogPlan} | undefined;
-  for (const modal of entries.filter(entry => modalNode(entry,observation))) {
-    for (const entry of entries) {
-      if (entry.node === modal.node || !withinEntry(entry,modal) || !isVisible(entry.node)) continue;
-      const text = nodeText(entry.node);
-      if (!text) continue;
-      const rank = appButtonRank(text);
-      if (rank < 0 || best && best.rank <= rank) continue;
-      const target = clickTarget(entry,modal);
-      const box = target && bounds(target.node);
-      if (!box) continue;
-      best = {
-        rank,
-        plan: {
-          source:"app", platform, package:observation.appContext, button:text,
-          point:{x:(box.x1+box.x2)/2,y:(box.y1+box.y2)/2,observationId:observation.obsId},
-        },
-      };
-    }
-    if (best) continue;
-    for (const entry of entries) {
-      if (!closeIcon(entry,modal)) continue;
-      const box = bounds(entry.node);
-      if (!box) continue;
-      best = {
-        rank:Number.MAX_SAFE_INTEGER,
-        plan: {
-          source:"app", platform, package:observation.appContext, button:"close",
-          point:{x:(box.x1+box.x2)/2,y:(box.y1+box.y2)/2,observationId:observation.obsId},
-        },
-      };
-      break;
-    }
-  }
-  return best?.plan ?? null;
-}
-
-async function detectCustomRule(context: TestContext, platform: string, observation: Observation): Promise<DialogPlan | null> {
-  const rules = autoDismissRules();
-  if (rules.length === 0) return null;
-  for (const [index,raw] of rules.entries()) {
-    if (!object(raw) || !object(raw.selector) || raw.tap === undefined) continue;
-    if (raw.app !== undefined && (typeof raw.app !== "string" || raw.app !== observation.appContext)) continue;
-    const tapSource = raw.tap;
-    let tapSelector: Selector;
-    if (typeof tapSource === "string") {
-      tapSelector = {kind:"or",locators:[{text:tapSource},{label:tapSource}]};
-    } else if (object(tapSource)) {
-      tapSelector = tapSource as Selector;
-    } else {
-      continue;
-    }
-    try {
-      const [selectors,targets] = await resolveNodes(
-        context.ui.resolve,
-        observation as Observation & SelectorCapture,
-        [raw.selector as Selector,tapSelector],
-        context.signal,
-      );
-      if (selectors.length === 0 || targets.length !== 1) continue;
-      const target = targets[0] as unknown as UINode;
-      if (dangerous(nodeText(target))) continue;
-      const targetBounds = bounds(target);
-      const inside = selectors.some(node => {
-        const box = bounds(node as unknown as UINode);
-        return node.nodeId === target.nodeId || !!box && !!targetBounds && contains(box,targetBounds);
-      });
-      if (!inside) continue;
-      return {
-        source:"app", platform, package:observation.appContext,
-        button:nodeText(target) || "custom",
-        selector:immutableSelector(tapSelector), ruleIndex:index,
-      };
-    } catch {
-      continue;
-    }
-  }
-  return null;
 }
 
 function capture(observation: Observation, visibleMatches = 1): InterruptionCapture {
@@ -402,9 +310,6 @@ async function observeDialog(context: TestContext): Promise<Observation> {
 }
 
 async function clickPlan(context: TestContext, plan: DialogPlan): Promise<NativeOperationOutcome | Record<string,unknown>> {
-  if (plan.point) {
-    return await context.ui.tapPoint(plan.point) as unknown as Record<string,unknown>;
-  }
   if (!plan.selector) throw new OpError("AUTO_DISMISS_TARGET_REQUIRED",plan);
   const app = plan.package && plan.package !== "unknown" ? {app:plan.package} : {};
   return await context.ui.locator(plan.selector).click({...app,timeoutMs:context.timeouts.remainingMs()}) as NativeOperationOutcome;
@@ -413,16 +318,13 @@ async function clickPlan(context: TestContext, plan: DialogPlan): Promise<Native
 async function dismissObservation(
   context: TestContext,
   observation: Observation,
-  options: {systemOnly?: boolean},
 ): Promise<DialogOutcome> {
   const platform = runtime().platform as string;
   const before = capture(observation);
-  const systemPresent = isSystemPackage(platform,observation.appContext);
+  const systemPresent = systemObservationPackage(platform,observation) !== undefined;
   let plan: DialogPlan | null = null;
   if (systemPresent) {
     if (systemDialogsPolicy() === "accept") plan = detectSystemDialog(platform,observation);
-  } else if (!options.systemOnly) {
-    plan = await detectCustomRule(context,platform,observation) ?? detectGenericAppDialog(platform,observation);
   }
   if (!plan) return {status:"absent",before,systemPresent};
   try {
@@ -448,12 +350,17 @@ function errorCode(error: unknown): string {
 
 function missingTarget(error: unknown): boolean {
   if (!(error instanceof OpError)) return false;
-  if (["LOCATOR_UNAVAILABLE","OBSERVATION_WAIT_TIMEOUT","TARGET_NOT_FOUND","TARGET_NOT_VISIBLE","TARGET_COVERED"].includes(error.code)) return true;
+  if (["LOCATOR_UNAVAILABLE","OBSERVATION_WAIT_TIMEOUT","OBSERVATION_SYSTEM_DIALOG","TARGET_NOT_FOUND","TARGET_NOT_VISIBLE","TARGET_COVERED","APP_NOT_FOREGROUND"].includes(error.code)) return true;
   const details = error.details;
   if (!object(details)) return false;
-  if (["LOCATOR_UNAVAILABLE","TARGET_NOT_FOUND","TARGET_NOT_VISIBLE","TARGET_COVERED"].includes(String(details.code))) return true;
-  if (["LOCATOR_UNAVAILABLE","TARGET_NOT_FOUND","TARGET_NOT_VISIBLE","TARGET_COVERED"].includes(String(details.errorCode))) return true;
-  return object(details.act) && ["TARGET_NOT_FOUND","TARGET_NOT_VISIBLE","TARGET_COVERED"].includes(String(details.act.failure));
+  if (["LOCATOR_UNAVAILABLE","TARGET_NOT_FOUND","TARGET_NOT_VISIBLE","TARGET_COVERED","APP_NOT_FOREGROUND"].includes(String(details.code))) return true;
+  if (["LOCATOR_UNAVAILABLE","TARGET_NOT_FOUND","TARGET_NOT_VISIBLE","TARGET_COVERED","APP_NOT_FOREGROUND"].includes(String(details.errorCode))) return true;
+  return object(details.act) && ["TARGET_NOT_FOUND","TARGET_NOT_VISIBLE","TARGET_COVERED","APP_NOT_FOREGROUND"].includes(String(details.act.failure));
+}
+
+function isSystemObservation(observation: Observation): boolean {
+  const platform = runtime().platform;
+  return typeof platform === "string" && systemObservationPackage(platform,observation) !== undefined;
 }
 
 function resolveMissing(result: unknown): boolean {
@@ -478,11 +385,10 @@ async function attachAutoDismiss(
     kind:"autoDismiss",
     id,
     status:outcome.status,
-    source:outcome.plan?.source,
+    source:"system",
     platform:runtime().platform,
     package:outcome.plan?.package,
     button:outcome.plan?.button,
-    ...(outcome.plan?.ruleIndex === undefined ? {} : {ruleIndex:outcome.plan.ruleIndex}),
     trigger:{operation:trigger.operation,...(trigger.error === undefined ? {} : {errorCode:errorCode(trigger.error)})},
     before:outcome.before,
     ...(outcome.after ? {after:outcome.after} : {}),
@@ -501,7 +407,7 @@ async function tryAutoDismiss(
 ): Promise<boolean> {
   return dialogRecoveryScope.run(true,async () => {
     const observation = trigger.observation ?? await observeDialog(context);
-    const outcome = await dismissObservation(context,observation,{});
+    const outcome = await dismissObservation(context,observation);
     if (outcome.status === "absent") return false;
     await attachAutoDismiss(context,outcome,trigger);
     return outcome.status === "handled";
@@ -511,8 +417,8 @@ async function tryAutoDismiss(
 /**
  * One operation-level hook. It only reacts to a missing target, a system
  * foreground observation, or an explicit observe result showing that system
- * package. A single attempt is made; after dispatch the original operation is
- * retried once, never the dismissal click.
+ * package. One recovered boundary re-enters with the operation's original
+ * deadline, so the recovery does not extend the case budget.
  */
 export async function autoDismissOperation(
   context: TestContext,
@@ -522,32 +428,35 @@ export async function autoDismissOperation(
 ): Promise<unknown> {
   if (dialogRecoveryScope.getStore() || runtime().mode !== "attempt" || !RECOVERABLE_OPERATIONS.has(operation))
     return send();
-  let result: unknown;
-  try {
-    result = await send();
-  } catch (error) {
-    if (!missingTarget(error)) throw error;
-    let handled = false;
-    try { handled = await tryAutoDismiss(context,{operation,error}); }
-    catch { handled = false; }
-    if (!handled) throw error;
-    return send();
-  }
-  if (operation === "resolve" && resolveMissing(result) ||
-      operation === "native.read" && readMissing(result)) {
-    let handled = false;
-    try { handled = await tryAutoDismiss(context,{operation}); }
-    catch { handled = false; }
-    if (handled) return send();
+  for (let recovered = 0; ; recovered++) {
+    let result: unknown;
+    try {
+      result = await send();
+    } catch (error) {
+      if (!missingTarget(error) || recovered >= MAX_SYSTEM_DIALOG_RECOVERIES) throw error;
+      let handled = false;
+      try { handled = await tryAutoDismiss(context,{operation,error}); }
+      catch { handled = false; }
+      if (!handled) throw error;
+      continue;
+    }
+    const missing = operation === "resolve" && resolveMissing(result) ||
+      operation === "native.read" && readMissing(result);
+    const system = operation === "observe" && object(result) &&
+      isSystemObservation(result as unknown as Observation);
+    if (missing || system) {
+      if (recovered >= MAX_SYSTEM_DIALOG_RECOVERIES) return result;
+      let handled = false;
+      try {
+        handled = await tryAutoDismiss(context,{
+          operation,
+          ...(system ? {observation:result as unknown as Observation} : {}),
+        });
+      } catch { handled = false; }
+      if (handled) continue;
+    }
     return result;
   }
-  if (operation === "observe" && object(result) && isSystemObservation(result as unknown as Observation)) {
-    let handled = false;
-    try { handled = await tryAutoDismiss(context,{operation,observation:result as unknown as Observation}); }
-    catch { handled = false; }
-    if (handled) return send();
-  }
-  return result;
 }
 
 // This is an explicit authored operation, not a global input interceptor.
@@ -584,7 +493,7 @@ export function handleInterruption(context: TestContext, declaration: Interrupti
       const observation = await observeDialog(context);
       result.before = capture(observation);
       await attach("detected");
-      const outcome = await dismissObservation(context,observation,{systemOnly:true});
+      const outcome = await dismissObservation(context,observation);
       if (outcome.status !== "absent") await attachAutoDismiss(context,outcome,{operation:"handleInterruption"});
       result.evidenceRefs = [...new Set([...result.evidenceRefs,...outcome.before.evidenceRefs])];
       if (outcome.after) {
@@ -632,8 +541,6 @@ export function handleInterruption(context: TestContext, declaration: Interrupti
     const scoped = (selector: Selector): Selector => immutableSelector({kind:"and",locators:[selector,{package:app}]});
     const blocker = scoped({kind:"and",locators:[request.blocker,{visible:true}]});
     const captureApp = async (observation: Observation): Promise<InterruptionCapture> => {
-      if (observation.appContext !== app)
-        throw new OpError("INTERRUPTION_APP_CHANGED",{expectedApp:app,observedApp:observation.appContext,observationId:observation.obsId});
       const [nodes] = await resolveNodes(context.ui.resolve,observation as Observation & SelectorCapture,[blocker],context.signal);
       const captured = capture(observation,nodes.length);
       result.evidenceRefs = [...new Set([...result.evidenceRefs,...captured.evidenceRefs])];

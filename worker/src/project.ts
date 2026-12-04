@@ -44,13 +44,15 @@ export function selectProject(config: Record<string,unknown>): void {
   const selection = config.projectSelection;
   const requested = Object.hasOwn(config,"projectSelection");
   delete config.projectSelection;
-  if (!requested) {
-    if (projects) throw new CollectionValidationError("PROJECT_SELECTION_REQUIRED");
-    return;
+  let selected: AuthorProject | undefined;
+  if (requested) {
+    if (!text(selection)) invalid();
+    selected = projects?.find(project => project.name === selection);
+    if (!selected) throw new CollectionValidationError("PROJECT_NOT_FOUND");
+  } else {
+    selected = projects?.[0];
+    if (!selected) return;
   }
-  if (!text(selection)) invalid();
-  const selected = projects?.find(project => project.name === selection);
-  if (!selected) throw new CollectionValidationError("PROJECT_NOT_FOUND");
   config.selectedProject = JSON.parse(JSON.stringify(selected,checkedJSONValue));
   if (selected.use?.app !== undefined) {
     const snapshot = config.workspaceSnapshot;

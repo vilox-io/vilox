@@ -6,7 +6,7 @@ import "context"
 // configuration keep their documents; everything a run, session, capture or
 // preparation produced is removed before the next process starts serving.
 const startupKeepPredicate = `kind IN (
- 'definition','workspace','store_identity','network_ca','device_alias','app_source',
+ 'workspace','store_identity','network_ca','device_alias','app_source',
  'case_draft','case_version','model_settings','coverage_head','coverage_revision'
 ) OR (kind='network_rule_revision' AND length(id)=38)`
 

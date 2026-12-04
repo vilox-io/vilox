@@ -26,7 +26,7 @@ func (m Manager) Decode(ctx context.Context, id, version, decoderID string, inpu
 		return Installed{}, nil, errors.New("PLUGIN_DECODER_INPUT_TOO_LARGE")
 	}
 	m.Kind = "cli"
-	p, release, err := m.Acquire(id, version)
+	p, release, err := m.Acquire(id)
 	if err != nil {
 		return Installed{}, nil, err
 	}

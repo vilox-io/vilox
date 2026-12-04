@@ -236,7 +236,7 @@ func (g *Gateway) Set(ctx context.Context, workspace string, params map[string]a
 		return g.Configure(ctx, workspace, map[string]any{
 			"expectedRevision": current.Revision,
 			"connections":      []Config{connection},
-			"bindings":         map[string]string{GenerateCapability: connection.ConnectionID},
+			"bindings":         capabilityBindings(connection),
 		})
 	}
 	index := 0
@@ -261,12 +261,28 @@ func (g *Gateway) Set(ctx context.Context, workspace string, params map[string]a
 	if bindings == nil {
 		bindings = map[string]string{}
 	}
-	bindings[GenerateCapability] = current.Connections[index].ConnectionID
+	for capability, id := range capabilityBindings(current.Connections[index]) {
+		bindings[capability] = id
+	}
 	return g.Configure(ctx, workspace, map[string]any{
 		"expectedRevision": current.Revision,
 		"connections":      current.Connections,
 		"bindings":         bindings,
 	})
+}
+
+// capabilityBindings assigns every capability the connection's protocol
+// supports to that connection. Generate is always bound because Set requires
+// a generation-capable protocol; vision and readText follow the same matrix
+// so a configured model can also answer visual checks.
+func capabilityBindings(connection Config) map[string]string {
+	bindings := map[string]string{GenerateCapability: connection.ConnectionID}
+	for _, capability := range []string{VisionCapability, ReadTextCapability} {
+		if supports(connection.Protocol, capability) {
+			bindings[capability] = connection.ConnectionID
+		}
+	}
+	return bindings
 }
 
 func providerProtocol(provider string) (string, bool) {
