@@ -262,7 +262,8 @@ func (o *Orchestrator) CheckCase(ctx context.Context, workspace, original, proje
 	if len(outline.Errors) > 0 {
 		return CaseCheck{OK: false, Errors: outline.Errors}, nil
 	}
-	_, err = o.Collect(ctx, workspace, []string{name}, nil, project)
+	definition, err := o.Collect(ctx, workspace, []string{name}, nil, project)
+	o.Workers.ReleaseDefinition(definition)
 	if err != nil {
 		return CaseCheck{OK: false, Errors: []CaseParseError{collectCaseError(err)}}, nil
 	}
@@ -391,6 +392,7 @@ func (o *Orchestrator) ExecuteRecordingPrefix(ctx context.Context, workspace, or
 	if err != nil {
 		return err
 	}
+	defer o.Workers.ReleaseDefinition(definition)
 	if len(definition.Manifest) != 1 {
 		return errors.New("RECORDING_PREFIX_TEST_REQUIRED")
 	}

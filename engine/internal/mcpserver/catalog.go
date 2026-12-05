@@ -18,7 +18,7 @@ var descriptions = map[string]string{
 	"vilox_mock":      "List, save and delete Mock rules; select responses and scenes; create rules from captured flows.",
 	"vilox_env":       "Read and set the current environment and capture host allowlist.",
 	"vilox_context":   "List, search and read protocol, code and knowledge sources; publish knowledge entries.",
-	"vilox_plugin":    "List, install, remove, enable and call plugins.",
+	"vilox_plugin":    "List, install, remove, enable, configure and call plugins.",
 	"vilox_task":      "Plan, start and inspect test tasks.",
 	"vilox_model":     "Read and update model settings.",
 	"vilox_engine":    "Read Engine status and stop the Engine.",

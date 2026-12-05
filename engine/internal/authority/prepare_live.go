@@ -39,6 +39,10 @@ func (a *Authority) PrepareDevice(ctx context.Context, id string, preparation pr
 	if err != nil {
 		return providers.Prepared{}, err
 	}
+	directories, _ := adapter.(providers.PreparationDirectories)
+	if directories != nil {
+		directories.TrackPreparation(id, record.PreparationID)
+	}
 	for index := range record.Steps {
 		step := record.Steps[index].Kind
 		a.emitPreparation(preparation.WorkspaceID, id, step, false, nil)
@@ -58,6 +62,9 @@ func (a *Authority) PrepareDevice(ctx context.Context, id string, preparation pr
 	prepared := providers.Prepared{Device: record.CandidateDevice}
 	prepared.Device.DeviceID = id
 	prepared.Device.PreparationID = record.PreparationID
+	if directories != nil {
+		directories.CompletePreparation(id, record.PreparationID)
+	}
 	a.rememberPrepared(prepared.Device)
 	return prepared, nil
 }

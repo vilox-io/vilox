@@ -125,11 +125,19 @@ func (s *Supervisor) CollectSource(ctx context.Context, root, source string, con
 	return s.collect(ctx, root, request)
 }
 
-func (s *Supervisor) collect(ctx context.Context, root string, request map[string]any) (Definition, error) {
+func (s *Supervisor) collect(ctx context.Context, root string, request map[string]any) (definition Definition, err error) {
 	dir := filepath.Join(s.Store.Root, "jobs", store.ID("collect"))
 	if e := os.MkdirAll(dir, 0700); e != nil {
 		return Definition{}, e
 	}
+	// A failed collection produces no definition for anyone to release, so the
+	// directory it created is removed here. Successful definitions keep it
+	// until ReleaseDefinition.
+	defer func() {
+		if err != nil {
+			_ = os.RemoveAll(dir)
+		}
+	}()
 	input := filepath.Join(dir, "input.json")
 	snapshot := filepath.Join(dir, "snapshot.json")
 	body, e := json.Marshal(request)
@@ -153,6 +161,17 @@ func (s *Supervisor) collect(ctx context.Context, root string, request map[strin
 	}
 	return Definition{SnapshotPath: snapshot, Manifest: snap.Manifest, Config: snap.Config}, nil
 }
+
+// ReleaseDefinition removes the collection snapshot behind d. The caller that
+// requested the definition owns that snapshot until the last attempt using it
+// has finished; export and import read run files, not this snapshot.
+func (s *Supervisor) ReleaseDefinition(d Definition) {
+	if d.SnapshotPath == "" {
+		return
+	}
+	_ = os.RemoveAll(filepath.Dir(d.SnapshotPath))
+}
+
 func (s *Supervisor) ExecuteAttempt(ctx context.Context, d Definition, workspaceID, workspaceRoot, testID, attemptID, deviceID, platform, runtimeKind string, timeout time.Duration) (map[string]any, error) {
 	if strings.TrimSpace(deviceID) == "" {
 		return nil, errors.New("ATTEMPT_DEVICE_ID_REQUIRED")
@@ -168,6 +187,7 @@ func (s *Supervisor) ExecuteAttempt(ctx context.Context, d Definition, workspace
 	if e = os.MkdirAll(dir, 0700); e != nil {
 		return nil, e
 	}
+	defer func() { _ = os.RemoveAll(dir) }()
 	snapshot := filepath.Join(dir, "snapshot.json")
 	if e = os.WriteFile(snapshot, raw, 0400); e != nil {
 		return nil, e

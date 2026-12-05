@@ -56,7 +56,7 @@ func (c *fawkesClient) initialize(ctx context.Context) error {
 	result, header, err := c.request(ctx, "initialize", map[string]any{
 		"protocolVersion": "2025-06-18",
 		"capabilities":    map[string]any{},
-		"clientInfo":      map[string]any{"name": "vilox-bilibili", "version": "1.3.0"},
+		"clientInfo":      map[string]any{"name": "vilox-bilibili", "version": "1.3.1"},
 	})
 	if err != nil {
 		return err

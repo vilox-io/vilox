@@ -412,18 +412,52 @@ func dropHDCDiagnosticLines(raw []byte) []byte {
 }
 
 type AgentRegistry struct {
-	Root      string
-	Workspace func(context.Context, string) (contracts.Workspace, error)
-	Processes *ManagedProcesses
-	mu        sync.RWMutex
-	agents    map[string]*Agent
-	forwards  forwardOwner
+	Root         string
+	Workspace    func(context.Context, string) (contracts.Workspace, error)
+	Processes    *ManagedProcesses
+	mu           sync.RWMutex
+	agents       map[string]*Agent
+	preparations map[string]map[string]bool
+	forwards     forwardOwner
 }
 
 var ErrNativeBindingUnavailable = errors.New("NATIVE_TRANSPORT_NOT_PREPARED")
 
 func NewRegistry() *AgentRegistry {
-	return &AgentRegistry{agents: map[string]*Agent{}, Processes: NewProcesses()}
+	return &AgentRegistry{agents: map[string]*Agent{}, preparations: map[string]map[string]bool{}, Processes: NewProcesses()}
+}
+
+// TrackPreparation records that preparationID belongs to deviceID before its
+// steps create files. A later successful preparation uses this to remove the
+// device's superseded directories without touching another device's.
+func (r *AgentRegistry) TrackPreparation(deviceID, preparationID string) {
+	if r == nil || deviceID == "" || preparationID == "" {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.preparations[deviceID] == nil {
+		r.preparations[deviceID] = map[string]bool{}
+	}
+	r.preparations[deviceID][preparationID] = true
+}
+
+// CompletePreparation removes the device's earlier preparation directories
+// once preparationID is ready and bound. The current directory stays.
+func (r *AgentRegistry) CompletePreparation(deviceID, preparationID string) {
+	if r == nil || deviceID == "" || preparationID == "" {
+		return
+	}
+	r.mu.Lock()
+	previous := r.preparations[deviceID]
+	r.preparations[deviceID] = map[string]bool{preparationID: true}
+	r.mu.Unlock()
+	for id := range previous {
+		if id == preparationID {
+			continue
+		}
+		_ = os.RemoveAll(filepath.Join(r.Root, "preparations", id))
+	}
 }
 func (r *AgentRegistry) Get(d contracts.Device) (*Agent, error) {
 	if r == nil {

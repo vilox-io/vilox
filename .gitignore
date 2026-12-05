@@ -2,6 +2,9 @@ node_modules/
 /output/
 /outputs/
 /.playwright-cli/
+/checks/
+/desktop/output/
+/desktop/.playwright-cli/
 .vilox/
 __vilox_draft__.vilox.ts
 __pycache__/
@@ -43,5 +46,6 @@ DerivedData/
 
 # lab-server is built from source (see lab/server/README.md)
 /lab/server/server
+/lab/runs/
 /engine/vilox
 AGENTS.local.md
