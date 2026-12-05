@@ -139,7 +139,7 @@ func resetArtifact(definition workersup.Definition, device contracts.Device, wor
 			continue
 		}
 		kinds, _ := target["runtimeKinds"].([]any)
-		matches := device.Kind == "unknown" && len(kinds) == 2
+		matches := false
 		for _, kind := range kinds {
 			if kind == device.Kind {
 				matches = true

@@ -133,12 +133,17 @@ Mock 场景)、`project`、`app`。返回 `{runId}`;CLI 加 `--wait` 会等到�
 `capture.start --device DEVICE_ID` 返回 `{proxy}`,即该设备抓包端口的代理地址。
 `capture.flows` 列出流量摘要(可用 `deviceId`、`query` 过滤,`sinceSeq` 增量轮询);
 `capture.flow --flow-id` 读单条流量的解码报文;`capture.ca` 不带 `deviceId` 时
-读 CA 的 PEM 和 SHA-256,带 `deviceId` 时把 CA 装到设备上。抓包中的流量由
-Engine 推送 `capture.flow` 事件(CLI `vilox engine events` 或 SSE 读取),
-事件数据只是摘要,不含报文 body。
+返回 CA 文件路径,带 `deviceId` 时按平台安装或交付 CA 并返回 `{file}`,
+Android/iOS 另含 `installed`。抓包中的流量由 Engine 推送 `capture.flow` 事件
+(CLI `vilox engine events` 或 SSE 读取),事件数据只是摘要,不含报文 body。
 
-抓包使用系统代理和 Vilox CA,CA 只需安装一次;证书和私钥以 `vilox-ca.pem`、
-`vilox-ca-key.pem` 保存在 Engine 状态目录。代理路径按平台:
+抓包使用系统代理和 Vilox CA。CA 只有一张,装一次永久有效,Engine 不会删除设备
+上的 CA;证书和私钥以 `vilox-ca.pem`、`vilox-ca-key.pem` 保存在 Engine 状态
+目录。安装是一次性的显式操作:`capture.ca --device-id` 在 Android/iOS 模拟器上
+直接安装(Android 先比对设备上同位置的证书,一致就不再推送),在 Android 真机上
+把证书推到 `/sdcard/Download` 供手动信任,在鸿蒙上传到 Download 并打开证书管理;
+iOS 真机需用户在设备上自行安装。`capture.start` 和运行用例不会安装证书。代理
+路径按平台:
 
 - Android(模拟器和真机):Engine 自动设置系统代理。
 - iOS 模拟器:抓包期间临时切 Mac 系统代理,结束或关闭时恢复。Mac 入口只解密
