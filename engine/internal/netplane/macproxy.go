@@ -28,6 +28,7 @@ type macProxySnapshot struct {
 	Port    int             `json:"port"`
 	Web     macProxySetting `json:"web"`
 	Secure  macProxySetting `json:"secure"`
+	Socks   macProxySetting `json:"socks"`
 }
 
 var runMacCommand = func(ctx context.Context, name string, args ...string) ([]byte, error) {
@@ -208,10 +209,10 @@ func applyMacProxySetting(ctx context.Context, service, kind string, setting mac
 	return err
 }
 
-// EnableMacSystemProxy points the primary service's HTTP and HTTPS proxy at
-// 127.0.0.1:port. The current settings are the original only when they are not
-// Vilox's own endpoint; a leftover Vilox endpoint is reported instead of being
-// recorded as the original.
+// EnableMacSystemProxy points the primary service's HTTP, HTTPS and SOCKS
+// proxy slots at 127.0.0.1:port. The current settings are the original only
+// when they are not Vilox's own endpoint; a leftover Vilox endpoint is
+// reported instead of being recorded as the original.
 func EnableMacSystemProxy(ctx context.Context, stateDir string, port int) error {
 	service, err := primaryNetworkService(ctx)
 	if err != nil {
@@ -225,8 +226,18 @@ func EnableMacSystemProxy(ctx context.Context, stateDir string, port int) error 
 	if err != nil {
 		return err
 	}
-	snapshot := macProxySnapshot{Service: service, Port: port, Web: parseMacProxySetting(web), Secure: parseMacProxySetting(secure)}
-	if macProxySettingIsVilox(snapshot.Web, port) || macProxySettingIsVilox(snapshot.Secure, port) {
+	socks, err := runMacCommand(ctx, "/usr/sbin/networksetup", "-getsocksfirewallproxy", service)
+	if err != nil {
+		return err
+	}
+	snapshot := macProxySnapshot{
+		Service: service,
+		Port:    port,
+		Web:     parseMacProxySetting(web),
+		Secure:  parseMacProxySetting(secure),
+		Socks:   parseMacProxySetting(socks),
+	}
+	if macProxySettingIsVilox(snapshot.Web, port) || macProxySettingIsVilox(snapshot.Secure, port) || macProxySettingIsVilox(snapshot.Socks, port) {
 		return errors.New("MAC_PROXY_SNAPSHOT_IS_VILOX")
 	}
 	raw, err := json.Marshal(snapshot)
@@ -243,7 +254,10 @@ func EnableMacSystemProxy(ctx context.Context, stateDir string, port int) error 
 	if err = applyMacProxySetting(ctx, service, "webproxy", own); err != nil {
 		return err
 	}
-	return applyMacProxySetting(ctx, service, "securewebproxy", own)
+	if err = applyMacProxySetting(ctx, service, "securewebproxy", own); err != nil {
+		return err
+	}
+	return applyMacProxySetting(ctx, service, "socksfirewallproxy", own)
 }
 
 // A disabled setting is not in effect, so its leftover endpoint (networksetup
@@ -275,6 +289,10 @@ func RestoreMacSystemProxy(ctx context.Context, stateDir string) error {
 	if err != nil {
 		return err
 	}
+	socks, err := runMacCommand(ctx, "/usr/sbin/networksetup", "-getsocksfirewallproxy", snapshot.Service)
+	if err != nil {
+		return err
+	}
 	currentWeb := parseMacProxySetting(web)
 	if currentWeb.Enabled && currentWeb.Server == "127.0.0.1" && currentWeb.Port == snapshot.Port {
 		if err = applyMacProxySetting(ctx, snapshot.Service, "webproxy", snapshot.Web); err != nil {
@@ -284,6 +302,12 @@ func RestoreMacSystemProxy(ctx context.Context, stateDir string) error {
 	currentSecure := parseMacProxySetting(secure)
 	if currentSecure.Enabled && currentSecure.Server == "127.0.0.1" && currentSecure.Port == snapshot.Port {
 		if err = applyMacProxySetting(ctx, snapshot.Service, "securewebproxy", snapshot.Secure); err != nil {
+			return err
+		}
+	}
+	currentSocks := parseMacProxySetting(socks)
+	if currentSocks.Enabled && currentSocks.Server == "127.0.0.1" && currentSocks.Port == snapshot.Port {
+		if err = applyMacProxySetting(ctx, snapshot.Service, "socksfirewallproxy", snapshot.Socks); err != nil {
 			return err
 		}
 	}

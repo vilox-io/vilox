@@ -4,17 +4,19 @@ from pathlib import Path
 import argparse,hashlib,json,os,subprocess,tempfile,time,zipfile
 ROOT=Path(__file__).resolve().parent.parent
 parser=argparse.ArgumentParser();parser.add_argument('--project',default='device/harmony',choices=['device/harmony','lab/app/harmony']);parser.add_argument('--target',default='default',choices=['default','ohosTest']);parser.add_argument('--deveco',default='/Applications/DevEco-Studio.app/Contents')
-parser.add_argument('--version-code',type=int,default=int(time.time())-1_700_000_000,help='build number; pass the same value when building the main and ohosTest HAPs of one executor');parser.add_argument('--sdk',help='OpenHarmony SDK root containing 26.0.0; defaults to OHOS_BASE_SDK_HOME for Mobile/runner')
+parser.add_argument('--version-code',type=int,default=int(time.time())-1_700_000_000,help='build number; pass the same value when building the main and ohosTest HAPs of one executor');parser.add_argument('--sdk',help='SDK root for the selected project: OpenHarmony for the executor, HarmonyOS for Lab')
 parser.add_argument('--bridge-only',action='store_true',help='compile or check both official UiTest bridge ABIs without building a HAP');parser.add_argument('--check-bridge',action='store_true',help='require byte-identical existing bridge ABIs without changing source');args=parser.parse_args()
 if args.project!='device/harmony' and (args.bridge_only or args.check_bridge):parser.error('UiTest bridge options require device/harmony')
 devecoRoot=Path(args.deveco);project=ROOT/args.project
-node=devecoRoot/'tools/node';environment={**os.environ,'NODE_HOME':str(node),'DEVECO_SDK_HOME':str(devecoRoot/'sdk'),'PATH':str(node/'bin')+os.pathsep+os.environ.get('PATH','')}
+node=devecoRoot/'tools/node';environment={**os.environ,'NODE_HOME':str(node),'PATH':str(node/'bin')+os.pathsep+os.environ.get('PATH','')}
+environment.setdefault('DEVECO_SDK_HOME', str(devecoRoot/'sdk'))
 if args.sdk:
  sdk=Path(args.sdk).expanduser().resolve()
- if not (sdk/'26.0.0/ets/oh-uni-package.json').exists() and not (sdk/'26.0.0/ets/oh-uni-package.json5').exists():
-  if not (sdk/'26.0.0/ets/api/@ohos.UiTest.d.ts').is_file(): raise SystemExit('OpenHarmony SDK26 ETS component required')
- environment['OHOS_BASE_SDK_HOME']=str(sdk)
- environment.pop('DEVECO_SDK_HOME',None)
+ if args.project == 'lab/app/harmony':
+  environment['DEVECO_SDK_HOME'] = str(sdk)
+ else:
+  environment['OHOS_BASE_SDK_HOME'] = str(sdk)
+  environment.pop('DEVECO_SDK_HOME', None)
 (ROOT/'.checks').mkdir(exist_ok=True);log=ROOT/'.checks'/('harmony-'+args.project.replace('/','-')+'-'+args.target+'.log')
 if args.project == 'device/harmony':
  # Compile against the current source identity, not a previous generation's

@@ -61,38 +61,47 @@ func (n *Netplane) connectCapture(ep *captureEndpoint, w http.ResponseWriter, r 
 	if err := rw.Flush(); err != nil {
 		return
 	}
+	n.tunnelCapture(ep, &bufferedConn{Conn: raw, reader: rw.Reader}, r.Host, host, r.Context())
+}
+
+// tunnelCapture carries one negotiated CONNECT tunnel through capture or
+// passthrough. It is the single implementation behind both entry points: an
+// HTTP CONNECT request and a SOCKS5 CONNECT handshake. Uncaptured hosts relay
+// raw; captured hosts serve plain HTTP when the client does not open TLS, and
+// are MITM'd when the first byte is a TLS handshake.
+func (n *Netplane) tunnelCapture(ep *captureEndpoint, conn *bufferedConn, target, host string, ctx context.Context) {
 	if !n.captureHost(ep, host) {
-		_ = passthrough(r.Context(), &bufferedConn{Conn: raw, reader: rw.Reader}, r.Host)
+		_ = passthrough(ctx, conn, target)
 		return
 	}
-	first, err := rw.Reader.Peek(1)
+	first, err := conn.reader.Peek(1)
 	if err != nil {
 		return
 	}
 	if first[0] != 0x16 {
 		handler := http.HandlerFunc(func(out http.ResponseWriter, in *http.Request) {
 			in.URL.Scheme = "http"
-			in.URL.Host = r.Host
+			in.URL.Host = target
 			n.forwardCapture(out, in, "http", ep)
 		})
-		serveOneConn(&bufferedConn{Conn: raw, reader: rw.Reader}, handler)
+		serveOneConn(conn, handler)
 		return
 	}
 	leaf, err := ep.ca.Leaf(host)
 	if err != nil {
 		return
 	}
-	tunnel := tls.Server(&bufferedConn{Conn: raw, reader: rw.Reader}, &tls.Config{
+	tunnel := tls.Server(conn, &tls.Config{
 		MinVersion:   tls.VersionTLS12,
 		Certificates: []tls.Certificate{*leaf},
 		NextProtos:   []string{"h2", "http/1.1"},
 	})
-	if err := tunnel.HandshakeContext(r.Context()); err != nil {
+	if err := tunnel.HandshakeContext(ctx); err != nil {
 		return
 	}
 	handler := http.HandlerFunc(func(out http.ResponseWriter, in *http.Request) {
 		in.URL.Scheme = "https"
-		in.URL.Host = r.Host
+		in.URL.Host = target
 		n.forwardCapture(out, in, "https", ep)
 	})
 	if tunnel.ConnectionState().NegotiatedProtocol == "h2" {

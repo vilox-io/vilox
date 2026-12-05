@@ -17,6 +17,7 @@ const systemProxyRefreshInterval = 5 * time.Second
 type systemProxyPolicy struct {
 	http  *url.URL
 	https *url.URL
+	socks *url.URL
 }
 
 var systemProxyCache struct {
@@ -80,7 +81,7 @@ func currentSystemProxy(ctx context.Context) systemProxyPolicy {
 	return policy
 }
 
-func parseSystemProxy(data []byte) systemProxyPolicy {
+func parseSystemProxyValues(data []byte) map[string]string {
 	values := map[string]string{}
 	for _, line := range strings.Split(string(data), "\n") {
 		key, value, ok := strings.Cut(strings.TrimSpace(line), ":")
@@ -89,9 +90,15 @@ func parseSystemProxy(data []byte) systemProxyPolicy {
 		}
 		values[strings.TrimSpace(key)] = strings.Trim(strings.TrimSpace(value), `"`)
 	}
+	return values
+}
+
+func parseSystemProxy(data []byte) systemProxyPolicy {
+	values := parseSystemProxyValues(data)
 	return systemProxyPolicy{
 		http:  parseSystemProxyEndpoint(values, "HTTP"),
 		https: parseSystemProxyEndpoint(values, "HTTPS"),
+		socks: parseSystemProxySOCKS(values),
 	}
 }
 
@@ -110,8 +117,27 @@ func parseSystemProxyEndpoint(values map[string]string, prefix string) *url.URL 
 	return &url.URL{Scheme: "http", Host: net.JoinHostPort(host, strconv.Itoa(port))}
 }
 
+// SOCKS endpoints come from scutil's SOCKSProxy/SOCKSPort keys. The upstream
+// forwarding path intentionally never uses them: a SOCKS client reaches Vilox
+// directly, and forwarding back through a third party's SOCKS slot would pass
+// the user's unrelated traffic into software Vilox does not control.
+func parseSystemProxySOCKS(values map[string]string) *url.URL {
+	if values["SOCKSEnable"] != "1" {
+		return nil
+	}
+	host := values["SOCKSProxy"]
+	port, err := strconv.Atoi(values["SOCKSPort"])
+	if err != nil || host == "" || strings.TrimSpace(host) != host ||
+		strings.ContainsAny(host, "/@?#\\") || port < 1 || port > 65535 {
+		return nil
+	}
+	return &url.URL{Scheme: "socks5", Host: net.JoinHostPort(host, strconv.Itoa(port))}
+}
+
 // macProxyPointsAtVilox reads the live system proxy instead of the cached
-// upstream policy: a takeover has to be visible at the next network step.
+// upstream policy: a takeover has to be visible at the next network step. All
+// three slots must point at Vilox; a third party rewriting any one of them is
+// reported as a takeover.
 func macProxyPointsAtVilox(ctx context.Context, port int) (bool, error) {
 	output, err := runMacCommand(ctx, "/usr/sbin/scutil", "--proxy")
 	if err != nil {
@@ -120,16 +146,18 @@ func macProxyPointsAtVilox(ctx context.Context, port int) (bool, error) {
 	policy := parseSystemProxy(output)
 	want := net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
 	return policy.http != nil && policy.http.Host == want &&
-		policy.https != nil && policy.https.Host == want, nil
+		policy.https != nil && policy.https.Host == want &&
+		policy.socks != nil && policy.socks.Host == want, nil
 }
 
-// LiveSystemProxy reports the host's current HTTP and HTTPS proxy endpoints.
-// It reads the live preference instead of the forwarding cache so diagnostics
-// show the value the user would see, and it never changes the preference.
-func LiveSystemProxy(ctx context.Context) (httpEndpoint, httpsEndpoint string, err error) {
+// LiveSystemProxy reports the host's current HTTP, HTTPS and SOCKS proxy
+// endpoints. It reads the live preference instead of the forwarding cache so
+// diagnostics show the value the user would see, and it never changes the
+// preference.
+func LiveSystemProxy(ctx context.Context) (httpEndpoint, httpsEndpoint, socksEndpoint string, err error) {
 	output, err := runMacCommand(ctx, "/usr/sbin/scutil", "--proxy")
 	if err != nil {
-		return "", "", err
+		return "", "", "", err
 	}
 	policy := parseSystemProxy(output)
 	if policy.http != nil {
@@ -138,5 +166,8 @@ func LiveSystemProxy(ctx context.Context) (httpEndpoint, httpsEndpoint string, e
 	if policy.https != nil {
 		httpsEndpoint = policy.https.String()
 	}
-	return httpEndpoint, httpsEndpoint, nil
+	if policy.socks != nil {
+		socksEndpoint = policy.socks.String()
+	}
+	return httpEndpoint, httpsEndpoint, socksEndpoint, nil
 }
