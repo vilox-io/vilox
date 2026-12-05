@@ -15,6 +15,22 @@ func fixedFunction(parameters, body string) string {
 }
 
 var resolveRootFunction = fixedFunction("config", `return rootPath(this,config.rootPath);`)
+
+// A frame bind must resolve the document the frame's committed navigation
+// produced, never the initial about:blank document a pending navigation is
+// about to replace: every later inspect/action compares that document's URL
+// against the bind expectation. The URL check rides inside this single
+// evaluation so a matching frame costs exactly one round trip. A mismatch
+// yields null (no object), which the caller treats as a navigation still in
+// flight and waits out within the protocol deadline.
+func frameDocumentExpression(url string) string {
+	encoded, err := json.Marshal(url)
+	if err != nil {
+		return "null"
+	}
+	return "document.location.href===" + string(encoded) + "?document:null"
+}
+
 var inspectFunction = fixedFunction("root,config", `if(this.location&&config.url&&this.location.href!==config.url)throw Error("WEBVIEW_DOCUMENT_UNAVAILABLE");const all=query(root,config.selector);const nodes=all.slice(0,1000);const shown=rootVisible(this,config.rootPath);return{snapshot:{complete:all.length<=1000,total:all.length,elements:nodes.map(element=>{const value=state(element);value.visible=value.visible&&shown;return value})},nodes};`)
 var snapshotFunction = `function(){"use strict";return this.snapshot;}`
 var frameHostFunction = fixedFunction("root,config", `const hosts=root.querySelectorAll(config.selector);if(hosts.length!==1||!['IFRAME','FRAME'].includes(hosts[0].tagName))throw Error("FRAME_OWNER_UNAVAILABLE");return hosts[0];`)
