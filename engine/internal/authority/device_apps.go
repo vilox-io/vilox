@@ -51,7 +51,7 @@ func (a *Authority) RunApp(ctx context.Context, id, action, appID, path string) 
 			return AppResult{}, err
 		}
 	}
-	if _, err = manager.ExecuteApp(ctx, device, request, appCommands{}); err != nil {
+	if err = manager.ExecuteApp(ctx, device, request, appCommands{}); err != nil {
 		return AppResult{}, err
 	}
 	return AppResult{DeviceID: device.DeviceID, AppID: request.AppID, Action: request.Action}, nil

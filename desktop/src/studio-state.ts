@@ -20,10 +20,17 @@ export interface DeviceView {
   platform: Platform;
   kind: string;
   connection: string;
-  osVersion: string;
+  osVersion?: string;
   state: DeviceState;
   occupiedBy?: string;
   proxy?: { address: string; hint?: string; mode: "automatic" | "mac_system" | "manual" };
+}
+
+export interface DeviceDiscoveryFailure {
+  platform: Platform;
+  source: string;
+  code: string;
+  message: string;
 }
 
 export interface RunSummary {

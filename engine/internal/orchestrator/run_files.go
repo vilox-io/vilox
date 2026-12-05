@@ -432,10 +432,100 @@ func (o *Orchestrator) FileRun(ctx context.Context, workspace, runID string) (ma
 		return nil, err
 	}
 	record := run.Record()
+	attachments, err := scanRunAttachments(run)
+	if err != nil {
+		return nil, err
+	}
 	return map[string]any{"run": run.Record(), "result": map[string]any{
 		"runId": runID, "status": record.Status, "startedAt": record.StartedAt,
-		"finishedAt": record.FinishedAt, "cells": run.Results(),
+		"finishedAt": record.FinishedAt, "cells": run.Results(), "attachments": attachments,
 	}, "matrix": run.Results(), "asOf": record.FinishedAt}, nil
+}
+
+// RunAttachment describes one artifact a test attached inside its cell.
+type RunAttachment struct {
+	Name        string `json:"name"`
+	ContentType string `json:"contentType"`
+	Size        int64  `json:"size"`
+	Step        int    `json:"step"`
+}
+
+// scanRunAttachments lists each cell's attachments directory. The step an
+// attachment belongs to is recovered from steps.jsonl, where the
+// artifact.attach step records the attachment name as its target.
+func scanRunAttachments(run *rundir.Run) (map[string][]RunAttachment, error) {
+	out := map[string][]RunAttachment{}
+	// Walk planned cells rather than result rows: a running cell has no result
+	// yet but may already hold attachments, and a retried cell appends one row
+	// per attempt into the same directory.
+	type cellRef struct{ caseID, deviceID string }
+	cells := []cellRef{}
+	seen := map[string]bool{}
+	for _, item := range run.Plan().Cases {
+		for _, device := range run.Plan().Devices {
+			if !cellSelected(run, item.CaseID, device) {
+				continue
+			}
+			key := item.CaseID + "\x00" + device
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			cells = append(cells, cellRef{item.CaseID, device})
+		}
+	}
+	for _, cell := range cells {
+		cellDir := filepath.Join(run.Dir(), filepath.FromSlash(cell.caseID), cell.deviceID)
+		dir := filepath.Join(cellDir, "attachments")
+		entries, err := os.ReadDir(dir)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		steps, err := readSteps(filepath.Join(cellDir, "steps.jsonl"))
+		if err != nil {
+			return nil, err
+		}
+		stepByName := map[string]int{}
+		for _, step := range steps {
+			if step.Action == "artifact.attach" && step.Target != "" {
+				stepByName[step.Target] = step.Index
+			}
+		}
+		key := cell.caseID + "/" + cell.deviceID
+		for _, entry := range entries {
+			if entry.IsDir() {
+				continue
+			}
+			info, err := entry.Info()
+			if err != nil {
+				return nil, err
+			}
+			out[key] = append(out[key], RunAttachment{
+				Name:        entry.Name(),
+				ContentType: attachmentContentType(entry.Name()),
+				Size:        info.Size(),
+				Step:        stepByName[entry.Name()],
+			})
+		}
+		sort.Slice(out[key], func(i, j int) bool { return out[key][i].Step < out[key][j].Step })
+	}
+	return out, nil
+}
+
+func attachmentContentType(name string) string {
+	switch strings.ToLower(filepath.Ext(name)) {
+	case ".png":
+		return "image/png"
+	case ".jpg", ".jpeg":
+		return "image/jpeg"
+	case ".json":
+		return "application/json"
+	default:
+		return "text/plain"
+	}
 }
 
 func (o *Orchestrator) FileRuns(ctx context.Context, workspace string) ([]rundir.Summary, error) {
@@ -698,10 +788,25 @@ func (o *Orchestrator) ExportFileRun(ctx context.Context, workspace, runID strin
 	}
 	files["result/result.json"] = append(resultRaw, '\n')
 	for _, cell := range result.Cells {
+		dir := filepath.Join(run.Dir(), filepath.FromSlash(cell.CaseID), cell.DeviceID)
+		// Attachments are exported for every selected cell: a passing test
+		// attaches artifacts too. Other evidence files stay limited to failed
+		// cells, where they carry the reproduction.
+		attachDir := filepath.Join(dir, "attachments")
+		attachEntries, _ := os.ReadDir(attachDir)
+		for _, entry := range attachEntries {
+			if entry.IsDir() {
+				continue
+			}
+			data, err := os.ReadFile(filepath.Join(attachDir, entry.Name()))
+			if err != nil {
+				return "", err
+			}
+			files[path.Join("result", cell.CaseID, cell.DeviceID, "attachments", entry.Name())] = data
+		}
 		if cell.Status != rundir.StatusFailed {
 			continue
 		}
-		dir := filepath.Join(run.Dir(), filepath.FromSlash(cell.CaseID), cell.DeviceID)
 		entries, _ := os.ReadDir(dir)
 		for _, entry := range entries {
 			if entry.IsDir() {

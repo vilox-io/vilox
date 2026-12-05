@@ -3,55 +3,49 @@ package ios
 import (
 	"context"
 	"dev.vilox/engine/internal/contracts"
-	"dev.vilox/engine/internal/digest"
 	"dev.vilox/engine/internal/providers"
 	"errors"
 	"slices"
 	"time"
 )
 
-func (p *Provider) installBundle(ctx context.Context, d contracts.Device, app, bundle string, run func(context.Context, providers.Command) ([]byte, error)) (string, error) {
+func (p *Provider) installBundle(ctx context.Context, d contracts.Device, app, bundle string, run func(context.Context, providers.Command) ([]byte, error)) error {
 	identity, simulator, err := iosTarget(d)
 	if err != nil {
-		return "", err
+		return err
 	}
 	if simulator {
 		if err := providers.VerifyIOSSimulator(ctx, p.Tool, d); err != nil {
-			return "", err
+			return err
 		}
 		if _, err := run(ctx, providers.Command{Tool: p.Tool, Args: []string{"simctl", "install", identity, bundle}}); err != nil {
-			return "", platformInstallError("", err)
+			return platformInstallError("", err)
 		}
-		if err := grantSimulatorPrivacy(ctx, p.Tool, identity, app, run); err != nil {
-			return "", err
-		}
-		return "simctl-install:" + app, nil
+		return grantSimulatorPrivacy(ctx, p.Tool, identity, app, run)
 	}
 	// The admitted operation owns the deadline, including package preparation.
 	// Do not kill devicectl earlier with a second, adapter-local install timer.
 	deadline, ok := ctx.Deadline()
 	if !ok {
-		return "", providers.RejectApp(errors.New("IOS_INSTALL_DEADLINE_REQUIRED"))
+		return providers.RejectApp(errors.New("IOS_INSTALL_DEADLINE_REQUIRED"))
 	}
-	core, err := p.physicalCoreDevice(ctx, identity)
-	if err != nil {
-		return "", providers.RejectApp(err)
+	if _, err := p.physicalCoreDevice(ctx, identity); err != nil {
+		return providers.RejectApp(err)
 	}
 	args := physicalInstallArgs(identity, bundle)
-	_, err = run(ctx, providers.Command{Tool: p.Tool, Args: args, Timeout: time.Until(deadline)})
-	if err != nil {
+	if _, err = run(ctx, providers.Command{Tool: p.Tool, Args: args, Timeout: time.Until(deadline)}); err != nil {
 		var failure *providers.CommandError
 		if errors.As(err, &failure) && failure.ExitCode == 1 && failure.OutputComplete && failure.ContextErr == nil && failure.Signal == nil {
 			if terminal := physicalInstallStorageFailure(args, bundle, failure.Stdout, failure.Stderr); terminal != nil {
-				return "", terminal
+				return terminal
 			}
 		}
-		return "", platformInstallError("", err)
+		return platformInstallError("", err)
 	}
 	// This command's native completion names the device and installed bundle.
 	// A later inventory read cannot strengthen it and must not erase success
 	// if that unrelated query disconnects or reaches the operation deadline.
-	return "devicectl-install:" + core + ":" + app, nil
+	return nil
 }
 
 func grantSimulatorPrivacy(ctx context.Context, tool, udid, app string, run func(context.Context, providers.Command) ([]byte, error)) error {
@@ -102,23 +96,22 @@ func physicalInstallStorageFailure(args []string, bundle string, stdout, stderr 
 		preflight.UserInfo.AdditionalDiskSpaceRequired.Int <= 0 || preflight.UserInfo.TotalDiskSpaceRequired.Int <= 0 {
 		return nil
 	}
-	return &providers.AppTerminalError{Code: "IOS_INSTALL_INSUFFICIENT_STORAGE",
-		Proof: "coredevice-install-insufficient-storage:" + digest.Hash(stdout), Stdout: stdout, Stderr: stderr}
+	return &providers.AppTerminalError{Code: "IOS_INSTALL_INSUFFICIENT_STORAGE", Stdout: stdout, Stderr: stderr}
 }
 
-func (p *Provider) resetBundle(ctx context.Context, d contracts.Device, app, bundle string) (string, error) {
+func (p *Provider) resetBundle(ctx context.Context, d contracts.Device, app, bundle string) error {
 	identity, simulator, err := iosTarget(d)
 	if err != nil {
-		return "", err
+		return err
 	}
 	if simulator {
 		if _, err := p.simulator(ctx, d, "uninstall", app); err != nil {
-			return "", err
+			return err
 		}
 	} else {
 		raw, err := providers.Run(ctx, providers.Command{Tool: p.Tool, Args: []string{"devicectl", "device", "uninstall", "app", "--device", identity, app, "--json-output", "/dev/stdout"}, Timeout: time.Minute})
 		if err != nil {
-			return "", err
+			return err
 		}
 		var receipt struct {
 			Info struct {
@@ -126,71 +119,23 @@ func (p *Provider) resetBundle(ctx context.Context, d contracts.Device, app, bun
 			} `json:"info"`
 		}
 		if contracts.DecodeJSON(raw, &receipt) != nil || receipt.Info.Outcome != "success" {
-			return "", errors.New("invalid devicectl uninstall receipt")
+			return errors.New("invalid devicectl uninstall receipt")
 		}
 	}
-	proof, err := p.installBundle(ctx, d, app, bundle, providers.Run)
-	if err != nil {
-		return "", err
-	}
-	return proof + ":keychain-not-cleared", nil
+	return p.installBundle(ctx, d, app, bundle, providers.Run)
 }
 
-func (p *Provider) ExecuteTool(ctx context.Context, d contracts.Device, c contracts.NativeCommand) (contracts.Receipt, error) {
-	if c.Operation != "install" && c.Operation != "reset" {
-		return contracts.Receipt{}, errors.New("IOS_TOOL_OPERATION_UNSUPPORTED")
-	}
-	r := contracts.Receipt{InputID: c.RequestID, Epoch: d.Epoch, SessionID: d.SessionID, Source: "verified_tool_receipt", At: time.Now().UTC().Format(time.RFC3339Nano)}
-	reject := func() (contracts.Receipt, error) {
-		r.Outcome = "rejected_before_effect"
-		r.TerminalBasis = "iOS target or frozen artifact rejected before platform mutation"
-		return r, nil
-	}
-	app, _ := c.Params["app"].(string)
-	artifact, _ := c.Params["artifact"].(string)
-	if _, _, err := iosTarget(d); err != nil {
-		return reject()
-	}
-	if c.Operation == "reset" {
-		if mode, _ := c.Params["mode"].(string); mode != "reinstall" {
-			return reject()
-		}
-	}
-	bundle, cleanup, err := artifactBundle(d, artifact)
-	if err != nil {
-		return reject()
-	}
-	defer cleanup()
-	if err := p.validateInstallBundle(ctx, d, bundle, app); err != nil {
-		return reject()
-	}
-	var proof string
-	if c.Operation == "reset" {
-		proof, err = p.resetBundle(ctx, d, app, bundle)
-	} else {
-		proof, err = p.installBundle(ctx, d, app, bundle, providers.Run)
-	}
-	if err != nil {
-		return r, err
-	}
-	r.Outcome = "native_settled_ok"
-	r.TerminalBasis = proof
-	return r, nil
-}
-
-func (p *Provider) Reset(ctx context.Context, d contracts.Device, r providers.ResetRequest) (string, error) {
+func (p *Provider) Reset(ctx context.Context, d contracts.Device, r providers.ResetRequest) error {
 	if r.Mode != "reinstall" || r.App == "" || r.Artifact == "" {
-		return "", errors.New("IOS_RESET_REINSTALL_REQUIRES_IPA")
+		return errors.New("IOS_RESET_REINSTALL_REQUIRES_IPA")
 	}
 	bundle, cleanup, err := artifactBundle(d, r.Artifact)
 	if err != nil {
-		return "", err
+		return err
 	}
 	defer cleanup()
 	if err := p.validateInstallBundle(ctx, d, bundle, r.App); err != nil {
-		return "", err
+		return err
 	}
 	return p.resetBundle(ctx, d, r.App, bundle)
 }
-
-var _ providers.ToolExecutor = (*Provider)(nil)

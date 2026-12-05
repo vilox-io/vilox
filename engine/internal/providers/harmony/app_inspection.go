@@ -1,15 +1,12 @@
 package harmony
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"sort"
 	"strings"
-	"time"
 
 	"dev.vilox/engine/internal/contracts"
-	"dev.vilox/engine/internal/providers"
 )
 
 // BMS serializes BundleInfo, HapModuleInfo and AbilityInfo in bm dump -n.
@@ -110,27 +107,4 @@ func appInspectionMetadata(raw []byte, appID string) (contracts.InstalledApp, []
 		return targets[i].Module < targets[j].Module
 	})
 	return contracts.InstalledApp{AppID: appID, Version: bundle.VersionName}, targets, nil
-}
-
-func (p *Provider) InspectApp(ctx context.Context, d contracts.Device, appID string) (providers.AppInspection, error) {
-	inventory, err := p.Apps(ctx, d)
-	if err != nil {
-		return providers.AppInspection{}, err
-	}
-	inspection, err := providers.InspectionFromInventory(d, appID, inventory)
-	if err != nil {
-		return providers.AppInspection{}, err
-	}
-	raw, err := p.shell(ctx, d, []string{"bm", "dump", "-n", appID})
-	if err != nil {
-		return providers.AppInspection{}, err
-	}
-	app, targets, err := appInspectionMetadata(raw, appID)
-	if err != nil {
-		return providers.AppInspection{}, err
-	}
-	inspection.App = app
-	inspection.LaunchTargets = targets
-	inspection.ObservedAt = time.Now().UTC().Format(time.RFC3339Nano)
-	return inspection, nil
 }

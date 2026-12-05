@@ -12,6 +12,7 @@ import { call, startEngine, StudioError, subscribe, type EngineEvent } from "./b
 import { createNavigation, routeTarget, type NavigateParams, type Page, type RouteTarget } from "./navigation";
 import type {
   ConnectionState,
+  DeviceDiscoveryFailure,
   DeviceView,
   RunSummary,
   WorkspaceView,
@@ -34,10 +35,12 @@ export interface StudioController {
   refreshWorkspaces: () => Promise<void>;
 
   devices: DeviceView[];
+  deviceFailures: DeviceDiscoveryFailure[];
   refreshDevices: () => Promise<void>;
   runs: RunSummary[];
   refreshRuns: () => Promise<void>;
   openRun: (runId: string) => void;
+  subscribeEngineEvents: (listener: (event: EngineEvent) => void) => () => void;
 
   page: Page;
   route: RouteTarget;
@@ -71,10 +74,12 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     () => localStorage.getItem("vilox:selected-workspace") ?? "",
   );
   const [devices, setDevices] = useState<DeviceView[]>([]);
+  const [deviceFailures, setDeviceFailures] = useState<DeviceDiscoveryFailure[]>([]);
   const [runs, setRuns] = useState<RunSummary[]>([]);
   const workspaceRef = useRef(workspace);
   workspaceRef.current = workspace;
   const mount = useRef(0);
+  const eventListeners = useRef(new Set<(event: EngineEvent) => void>());
   const online = connection === "online";
 
   const refreshWorkspaces = useCallback(async () => {
@@ -121,6 +126,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       setConnection("offline");
       setWorkspaces([]);
       setDevices([]);
+      setDeviceFailures([]);
       setRuns([]);
       setError(messageOf(reason));
     }
@@ -136,16 +142,18 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!online || !workspace) {
       setDevices([]);
+      setDeviceFailures([]);
       setRuns([]);
       return;
     }
     let active = true;
     void Promise.all([
-      call("device.list", workspace, {}) as unknown as Promise<DeviceView[]>,
+      call("device.list", workspace, {}),
       call("run.list", workspace, {}) as unknown as Promise<RunSummary[]>,
     ]).then(([nextDevices, nextRuns]) => {
       if (!active) return;
-      setDevices(nextDevices);
+      setDevices(nextDevices.devices);
+      setDeviceFailures(nextDevices.failures ?? []);
       setRuns(nextRuns);
     }).catch(reason => {
       if (active) setError(messageOf(reason));
@@ -159,13 +167,19 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     let disposed = false;
     let timer = 0;
     const refresh = (event: EngineEvent) => {
+      for (const listener of eventListeners.current) listener(event);
       const kind = (event.kind ?? "").toLowerCase();
       window.clearTimeout(timer);
       timer = window.setTimeout(() => {
         if (disposed) return;
         if (!kind || kind.includes("device") || kind.includes("app")) {
           void call("device.list", workspace, {})
-            .then(value => { if (!disposed) setDevices(value as unknown as DeviceView[]); })
+            .then(value => {
+              if (!disposed) {
+                setDevices(value.devices);
+                setDeviceFailures(value.failures ?? []);
+              }
+            })
             .catch(() => {});
         }
         if (!kind || kind.includes("run")) {
@@ -178,12 +192,13 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     void subscribe(workspace, refresh, () => {
       if (!disposed) {
         setConnection("offline");
-        setError("引擎事件流已断开，请重新连接");
       }
     }, "0").then(value => {
       if (disposed) value();
       else dispose = value;
-    }).catch(() => {});
+    }).catch(() => {
+      if (!disposed) setConnection("offline");
+    });
     return () => {
       disposed = true;
       window.clearTimeout(timer);
@@ -191,11 +206,19 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     };
   }, [online, workspace]);
 
+  const subscribeEngineEvents = useCallback((listener: (event: EngineEvent) => void) => {
+    eventListeners.current.add(listener);
+    return () => {
+      eventListeners.current.delete(listener);
+    };
+  }, []);
+
   const chooseWorkspace = useCallback((workspaceId: string) => {
     if (workspaceRef.current === workspaceId) return;
     workspaceRef.current = workspaceId;
     setWorkspace(workspaceId);
     setDevices([]);
+    setDeviceFailures([]);
     setRuns([]);
     if (workspaceId) localStorage.setItem("vilox:selected-workspace", workspaceId);
     else localStorage.removeItem("vilox:selected-workspace");
@@ -221,7 +244,9 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   const refreshDevices = useCallback(async () => {
     if (!online || !workspace) return;
     try {
-      setDevices(await call("device.list", workspace, {}) as unknown as DeviceView[]);
+      const value = await call("device.list", workspace, {});
+      setDevices(value.devices);
+      setDeviceFailures(value.failures ?? []);
     } catch (reason) {
       setError(messageOf(reason));
     }
@@ -265,10 +290,12 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       createWorkspace,
       refreshWorkspaces,
       devices,
+      deviceFailures,
       refreshDevices,
       runs,
       refreshRuns,
       openRun,
+      subscribeEngineEvents,
       page,
       route,
       navigate,

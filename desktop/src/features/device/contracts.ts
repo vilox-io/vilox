@@ -9,7 +9,7 @@ type FeatureCall = (
 
 const featureCall = call as unknown as FeatureCall;
 
-type DeviceScreenTicket = { url: string };
+type DeviceScreenTicket = { url: string; mode?: string };
 type DeviceLogsTicket = { url: string };
 export type DeviceObservation = {
   screenshot: string;
@@ -38,15 +38,14 @@ export async function openDeviceScreen(
   deviceId: string,
   options?: { fps?: number; maxSide?: number },
 ): Promise<DeviceScreenTicket> {
-  return ticket(
-    await featureCall("device.screen", workspace, {
-      deviceId,
-      ...(options?.fps ? { fps: options.fps } : {}),
-      ...(options?.maxSide ? { maxSide: options.maxSide } : {}),
-    }),
-    "DEVICE_SCREEN_UNAVAILABLE",
-    "设备画面暂不可用。",
-  );
+  const value = await featureCall("device.screen", workspace, {
+    deviceId,
+    ...(options?.fps ? { fps: options.fps } : {}),
+    ...(options?.maxSide ? { maxSide: options.maxSide } : {}),
+  });
+  const base = ticket(value, "DEVICE_SCREEN_UNAVAILABLE", "设备画面暂不可用。");
+  const mode = (value as { mode?: unknown }).mode;
+  return { url: base.url, mode: typeof mode === "string" ? mode : undefined };
 }
 
 export async function observeDevice(

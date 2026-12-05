@@ -20,39 +20,7 @@ type AppManager interface {
 	AppArtifactIdentity(context.Context, contracts.Device, string) (string, error)
 	// ExecuteApp receives the admitted source's immutable absolute deadline.
 	// Platform transfers must not renew it or impose an earlier receipt cutoff.
-	ExecuteApp(context.Context, contracts.Device, AppRequest, AppCommands) (string, error)
-}
-
-// AppInspector reads the selected installed App's authoritative platform
-// metadata. Component declarations are not a launch or execution permission.
-type AppInspection struct {
-	DeviceID      string
-	Platform      string
-	App           contracts.InstalledApp
-	LaunchTargets []contracts.AppLaunchTarget
-	Source        string
-	ObservedAt    string
-}
-
-// InspectionFromInventory retains platform inventory identity/completeness and
-// requires an exact selected App. It does not invent missing platform fields.
-func InspectionFromInventory(d contracts.Device, appID string, inventory contracts.AppInventory) (AppInspection, error) {
-	if inventory.DeviceID != d.DeviceID || !inventory.Complete {
-		return AppInspection{}, errors.New("App inventory does not identify the requested device")
-	}
-	var found *contracts.InstalledApp
-	for index := range inventory.Apps {
-		if inventory.Apps[index].AppID == appID {
-			if found != nil {
-				return AppInspection{}, errors.New("APP_INSPECTION_APP_AMBIGUOUS")
-			}
-			found = &inventory.Apps[index]
-		}
-	}
-	if found == nil {
-		return AppInspection{}, errors.New("APP_NOT_INSTALLED")
-	}
-	return AppInspection{DeviceID: d.DeviceID, Platform: d.Platform, App: *found, Source: inventory.Source, ObservedAt: inventory.ObservedAt}, nil
+	ExecuteApp(context.Context, contracts.Device, AppRequest, AppCommands) error
 }
 
 // AppCommands is the admitted execution source's durable command boundary.
@@ -66,7 +34,7 @@ type AppCommands interface {
 // AppTerminalError is reserved for an actual complete platform terminal failure.
 // A non-zero host exit, timeout, or missing callback is not this proof.
 type AppTerminalError struct {
-	Code, Proof    string
+	Code           string
 	Stdout, Stderr []byte // Exact command streams interpreted as the terminal failure.
 }
 

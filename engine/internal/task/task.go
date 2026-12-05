@@ -655,11 +655,13 @@ func (s *Service) devices(ctx context.Context, workspace string) ([]DeviceSummar
 	if err != nil {
 		return nil, err
 	}
-	var devices []DeviceSummary
-	if err := convert(value, &devices); err != nil {
+	var result struct {
+		Devices []DeviceSummary `json:"devices"`
+	}
+	if err := convert(value, &result); err != nil {
 		return nil, errors.New("DEVICE_LIST_RESULT_INVALID")
 	}
-	return devices, nil
+	return result.Devices, nil
 }
 
 func (s *Service) mockNames(ctx context.Context, workspace string) (map[string]bool, error) {

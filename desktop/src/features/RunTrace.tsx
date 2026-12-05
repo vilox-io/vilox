@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { CircleCheck, CircleDashed, CircleSlash, CircleX } from "lucide-react";
-import type { RunAssertion, RunStep } from "../run-submission";
+import type { RunAssertion, RunAttachment, RunStep } from "../run-submission";
 import { formatDuration } from "../run-submission";
 import { Badge, EmptyState, Skeleton } from "../ui";
 import { engineFileUrl } from "../report-download";
@@ -94,12 +94,14 @@ export function RunTrace({
   error,
   selectedIndex,
   onSelect,
+  attachmentsByStep,
 }: {
   steps: RunStep[];
   loading: boolean;
   error: string;
   selectedIndex: number;
   onSelect: (index: number) => void;
+  attachmentsByStep?: Map<number, RunAttachment[]>;
 }) {
   if (loading && !steps.length) {
     return <div className="s4-step-skeleton"><Skeleton lines={6} /></div>;
@@ -133,6 +135,13 @@ export function RunTrace({
               </span>
               {step.error && <span className="s4-step-error">{step.error}</span>}
               {step.assertion && <AssertionSummary assertion={step.assertion} />}
+              {(attachmentsByStep?.get(step.index)?.length ?? 0) > 0 && (
+                <span className="s4-step-attachments">
+                  {attachmentsByStep!.get(step.index)!.map(attachment => (
+                    <span key={attachment.name} className="s4-step-attachment">{attachment.name}</span>
+                  ))}
+                </span>
+              )}
             </span>
             <span className="s4-step-time">{formatDuration(step.durationMs)}</span>
           </button>

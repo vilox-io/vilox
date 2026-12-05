@@ -10,7 +10,7 @@ import {
   Square,
   X,
 } from "lucide-react";
-import type { MockRule } from "../generated/protocol";
+import type { CaptureFlowEvent, MockRule } from "../generated/protocol";
 import type { DeviceView } from "../studio-state";
 import { useStudio } from "../StudioContext";
 import { Button, Dialog, EmptyState, StatusDot, Tabs, toast } from "../ui";
@@ -75,16 +75,43 @@ function nativeStudio() {
   return "__TAURI_INTERNALS__" in window;
 }
 
+function flowOrder(left: CaptureFlowSummary, right: CaptureFlowSummary) {
+  if (left.seq !== undefined && right.seq !== undefined) return right.seq - left.seq;
+  return right.at.localeCompare(left.at);
+}
+
+function captureSummary(value: CaptureFlowEvent): CaptureFlowSummary {
+  return {
+    ...value,
+    method: value.method ?? value.methodPreview,
+    url: value.url ?? value.urlPreview,
+    ...(value.ruleId ?? (value.ruleIdTruncated ? undefined : value.ruleIdPreview)
+      ? { ruleId: value.ruleId ?? value.ruleIdPreview }
+      : {}),
+  };
+}
+
+function mergeFlows(current: CaptureFlowSummary[], next: CaptureFlowSummary[]) {
+  const merged = new Map<string, CaptureFlowSummary>();
+  for (const flow of current) merged.set(flow.flowId, flow);
+  for (const flow of next) {
+    merged.set(flow.flowId, { ...merged.get(flow.flowId), ...flow });
+  }
+  return [...merged.values()].sort(flowOrder);
+}
+
 export default function CapturePage({
   workspace,
   devices,
   deviceId,
   online,
+  subscribeEngineEvents,
 }: {
   workspace: string;
   devices: DeviceView[];
   deviceId?: string;
   online: boolean;
+  subscribeEngineEvents: ReturnType<typeof useStudio>["subscribeEngineEvents"];
 }) {
   const [mainTab, setMainTab] = useState<MainTab>("traffic");
   const [library, setLibrary] = useState<MockList | null>(null);
@@ -194,35 +221,42 @@ export default function CapturePage({
       return;
     }
     let cancelled = false;
-    let timer = 0;
     const device = deviceFilter === "__local__" ? "" : deviceFilter;
     setFlowsLoading(true);
-    async function tick() {
+    async function load() {
       try {
         const next = await captureFlows(workspace, device, activeQuery);
         if (cancelled) return;
-        setFlows(
-          [...next].sort((left, right) => {
-            if (left.seq !== undefined && right.seq !== undefined) return right.seq - left.seq;
-            return right.at.localeCompare(left.at);
-          }),
-        );
+        setFlows(next);
         setFlowsError("");
       } catch (reason) {
         if (!cancelled) setFlowsError(reason instanceof Error ? reason.message : "流量读取失败");
       } finally {
-        if (!cancelled) {
-          setFlowsLoading(false);
-          timer = window.setTimeout(tick, 1000);
-        }
+        if (!cancelled) setFlowsLoading(false);
       }
     }
-    void tick();
+    void load();
     return () => {
       cancelled = true;
-      window.clearTimeout(timer);
     };
   }, [workspace, online, deviceFilter, activeQuery, flowRevision]);
+
+  useEffect(() => {
+    if (!workspace || !online) return;
+    const device = deviceFilter === "__local__" ? "" : deviceFilter;
+    const unsubscribe = subscribeEngineEvents(event => {
+      if (event.kind !== "capture.flow") return;
+      const data = event.data as CaptureFlowEvent | undefined;
+      if (!data?.flowId) return;
+      const summary = captureSummary(data);
+      if (device && summary.deviceId !== device) return;
+      setFlows(current => mergeFlows(current, [summary]));
+      setFlowsError("");
+    });
+    return () => {
+      unsubscribe();
+    };
+  }, [workspace, online, deviceFilter, subscribeEngineEvents]);
 
   async function startCapture(row: CaptureRow) {
     if (!online || !row.deviceId || captureBusy) return;
@@ -425,7 +459,7 @@ export default function CapturePage({
   }
 
   async function mockFlow(flow: CaptureFlowSummary) {
-    if (!workspace || mockingFlow) return;
+    if (!workspace || mockingFlow || flow.lifecycle === "open") return;
     setMockingFlow(flow.flowId);
     try {
       const result = await mockFromFlow(workspace, flow.flowId);
@@ -773,7 +807,7 @@ export default function CapturePage({
                                 <button
                                   type="button"
                                   className="mock-mock-this"
-                                  disabled={!online || mockingFlow === flow.flowId}
+                                  disabled={!online || mockingFlow === flow.flowId || flow.lifecycle === "open"}
                                   onClick={(event) => {
                                     event.stopPropagation();
                                     void mockFlow(flow);
@@ -883,7 +917,7 @@ export default function CapturePage({
                 />
               ) : summary ? (
                 <FlowInspector
-                  key={summary.flowId}
+                  key={`${summary.flowId}:${summary.lifecycle ?? "closed"}`}
                   summary={summary}
                   workspace={workspace}
                   online={online}
@@ -975,6 +1009,14 @@ export default function CapturePage({
 }
 
 export function Network() {
-  const { workspace, devices, online, route } = useStudio();
-  return <CapturePage workspace={workspace} devices={devices} deviceId={route.deviceId} online={online} />;
+  const { workspace, devices, online, route, subscribeEngineEvents } = useStudio();
+  return (
+    <CapturePage
+      workspace={workspace}
+      devices={devices}
+      deviceId={route.deviceId}
+      online={online}
+      subscribeEngineEvents={subscribeEngineEvents}
+    />
+  );
 }

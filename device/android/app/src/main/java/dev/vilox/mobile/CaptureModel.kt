@@ -5,7 +5,7 @@ import android.view.accessibility.AccessibilityEvent
 internal class CaptureChanged(reason: String = "NATIVE_CAPTURE_CHANGED", val rootMissing: Boolean = false) : IllegalStateException(reason)
 internal class CaptureUnavailable(cause: Throwable? = null) : IllegalStateException("NATIVE_CAPTURE_UNAVAILABLE", cause)
 
-/** Accessibility event sequence used to wake a retry after a discarded read. */
+/** Accessibility event sequence used to wake a bounded readiness wait after a discarded read. */
 internal class CaptureGeneration {
     data class Event(val generation: Long, val type: Int, val windowId: Int, val contentChanges: Int, val timeMs: Long)
     @Volatile private var latest = Event(0, 0, -1, 0, 0)

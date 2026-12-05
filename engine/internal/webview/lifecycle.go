@@ -15,20 +15,8 @@ func closePage(page *pageOwner) error {
 	return page.closeErr
 }
 
-func releasePins(browser *browserOwner, attempt string, all bool) {
-	kept := browser.pins[:0]
-	for _, pin := range browser.pins {
-		if all || pin.attempt == attempt {
-			pin.release()
-		} else {
-			kept = append(kept, pin)
-		}
-	}
-	browser.pins = kept
-}
-
 func (m *Manager) forgetClosedBrowser(browser *browserOwner) {
-	if !browser.closed || browser.closeErr != nil || len(browser.pins) != 0 {
+	if !browser.closed || browser.closeErr != nil {
 		return
 	}
 	m.mu.Lock()
@@ -106,7 +94,6 @@ func (m *Manager) CloseAttempt(ctx context.Context, workspace, attempt string) e
 		if err := m.closeBrowser(browser); err != nil {
 			failures = append(failures, err)
 		} else {
-			releasePins(browser, attempt, false)
 			m.forgetClosedBrowser(browser)
 		}
 		browser.mu.Unlock()

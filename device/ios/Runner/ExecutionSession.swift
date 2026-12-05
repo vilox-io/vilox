@@ -116,31 +116,6 @@ final class ExecutionSession {
         for waiter in waiters { waiter(result) }
     }
 
-    func queryAct(sessionId: String, actionId: String, waitMs: Int64,
-                  completion: @escaping (NativeActQueryResult) -> Void) throws {
-        lock.lock()
-        guard sessionId == id else { lock.unlock(); throw Failure.changed }
-        guard let record = actions[actionId] else {
-            lock.unlock(); completion(NativeActQueryResult(actionId: actionId, status: "unknown")); return
-        }
-        if let result = record.result {
-            lock.unlock(); completion(NativeActQueryResult(actionId: actionId, status: "finished", result: result)); return
-        }
-        guard waitMs > 0 else {
-            lock.unlock(); completion(NativeActQueryResult(actionId: actionId, status: "running")); return
-        }
-        let waiter = UUID()
-        record.waiters[waiter] = { result in
-            completion(NativeActQueryResult(actionId: actionId, status: "finished", result: result))
-        }
-        lock.unlock()
-        DispatchQueue.global().asyncAfter(deadline: .now() + .milliseconds(Int(waitMs))) {
-            self.lock.lock()
-            let pending = record.waiters.removeValue(forKey: waiter) != nil
-            self.lock.unlock()
-            if pending { completion(NativeActQueryResult(actionId: actionId, status: "running")) }
-        }
-    }
 
     // Capture handoffs share the XCTest input slot, while the independent VPN
     // owner survives execution-session stop/replacement. Stop cleanup remains

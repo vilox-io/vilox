@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"dev.vilox/engine/internal/contracts"
-	"dev.vilox/engine/internal/digest"
 	"dev.vilox/engine/internal/providers"
 )
 
@@ -56,29 +55,27 @@ func (p *Provider) AppArtifactIdentity(ctx context.Context, d contracts.Device, 
 	return hapIdentity(file)
 }
 
-func (p *Provider) ExecuteApp(ctx context.Context, d contracts.Device, r providers.AppRequest, commands providers.AppCommands) (string, error) {
+func (p *Provider) ExecuteApp(ctx context.Context, d contracts.Device, r providers.AppRequest, commands providers.AppCommands) error {
 	if err := providers.ValidateAppRequest(r); err != nil {
-		return "", providers.RejectApp(err)
+		return providers.RejectApp(err)
 	}
 	if r.Action == "open-url" {
-		return "", providers.RejectApp(errors.New("HARMONY_APP_SCOPED_URL_UNSUPPORTED"))
+		return providers.RejectApp(errors.New("HARMONY_APP_SCOPED_URL_UNSUPPORTED"))
 	}
 	if r.Action == "install" {
 		if err := p.ValidateInstallArtifact(ctx, d, r.AppID, r.Artifact); err != nil {
-			return "", providers.RejectApp(err)
+			return providers.RejectApp(err)
 		}
-		raw, err := commands.Run(ctx, providers.Command{Tool: p.Tool, Args: harmonyInstallArgs(d.DebugTarget, r.Artifact), Timeout: 5 * time.Minute})
-		if err != nil {
-			return "", err
+		if _, err := commands.Run(ctx, providers.Command{Tool: p.Tool, Args: harmonyInstallArgs(d.DebugTarget, r.Artifact), Timeout: 5 * time.Minute}); err != nil {
+			return err
 		}
-		return "hdc-install:" + r.AppID + ":" + digest.Hash(raw), nil
+		return nil
 	}
 	if r.Action == "uninstall" {
-		raw, err := commands.Run(ctx, providers.Command{Tool: p.Tool, Args: []string{"-t", d.DebugTarget, "uninstall", r.AppID}, Timeout: time.Minute})
-		if err != nil {
-			return "", err
+		if _, err := commands.Run(ctx, providers.Command{Tool: p.Tool, Args: []string{"-t", d.DebugTarget, "uninstall", r.AppID}, Timeout: time.Minute}); err != nil {
+			return err
 		}
-		return "hdc-uninstall:" + r.AppID + ":" + digest.Hash(raw), nil
+		return nil
 	}
 	var args []string
 	var expected string
@@ -90,21 +87,21 @@ func (p *Provider) ExecuteApp(ctx context.Context, d contracts.Device, r provide
 		if r.Ability == "" || r.Module == "" {
 			raw, err := p.shell(ctx, d, []string{"bm", "dump", "-n", r.AppID})
 			if err != nil {
-				return "", providers.RejectApp(err)
+				return providers.RejectApp(err)
 			}
 			_, targets, err := appInspectionMetadata(raw, r.AppID)
 			if err != nil {
-				return "", providers.RejectApp(err)
+				return providers.RejectApp(err)
 			}
 			if len(targets) == 0 {
-				return "", providers.RejectApp(errors.New("HARMONY_LAUNCH_TARGET_NOT_FOUND"))
+				return providers.RejectApp(errors.New("HARMONY_LAUNCH_TARGET_NOT_FOUND"))
 			}
 			r.Ability, r.Module = targets[0].Ability, targets[0].Module
 		}
 		var err error
 		shell, err = launchShell(r)
 		if err != nil {
-			return "", providers.RejectApp(err)
+			return providers.RejectApp(err)
 		}
 	}
 	if shell == "" {
@@ -117,7 +114,7 @@ func (p *Provider) ExecuteApp(ctx context.Context, d contracts.Device, r provide
 	raw, err := commands.Run(ctx, providers.Command{Tool: p.Tool, Args: []string{"-t", d.DebugTarget, "shell", shell}, Timeout: time.Minute})
 	if r.Action == "launch" {
 		if err := launchResult(raw, err); err != nil {
-			return "", err
+			return err
 		}
 	} else if r.Action == "terminate" && err == nil && terminateReceiptComplete(raw) {
 		// Terminate is idempotent: its end state is the App not running. The
@@ -125,9 +122,9 @@ func (p *Provider) ExecuteApp(ctx context.Context, d contracts.Device, r provide
 		// which already satisfies that end state; treat only that exact receipt
 		// as a completed no-op. Any other output is invalid.
 	} else if err != nil || !regexp.MustCompile(`(?m)^`+regexp.QuoteMeta(expected)+`\r?$`).Match(raw) {
-		return "", errors.New("HARMONY_APP_TOOL_RECEIPT_INVALID")
+		return errors.New("HARMONY_APP_TOOL_RECEIPT_INVALID")
 	}
-	return "hdc-" + r.Action + ":" + r.AppID + ":" + digest.Hash(raw), nil
+	return nil
 }
 
 // aa force-stop exits 0 with this exact terminal body when the bundle is not

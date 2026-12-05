@@ -149,7 +149,7 @@ func (p *PlatformProvider) Discover(ctx context.Context, selected ...contracts.D
 		}
 		out = append(out, contracts.Device{Kind: kind, PlatformIdentityRef: p.Name + ":" + id[0], DebugTarget: id[0], Platform: p.Name, Model: model, Epoch: "1", Readiness: readiness, Capabilities: map[string]contracts.Capability{}, Presence: contracts.DevicePresence{Carriers: []contracts.DeviceCarrier{{DebugTarget: id[0], Kind: carrier, State: "available"}}}})
 	}
-	return Discovery{Devices: out, CompletedKinds: []string{"physical", "simulator", "unknown"}}, nil
+	return Discovery{Devices: out}, nil
 }
 func (p *PlatformProvider) Observe(c context.Context, d contracts.Device, projection contracts.ObservationProjection, options CaptureOptions) (RawObservation, error) {
 	return p.Registry.Observe(c, d, projection, options)

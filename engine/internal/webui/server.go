@@ -179,7 +179,7 @@ func Handler(c *client.Client, origin, prefix string, assets fs.FS, screen http.
 		}
 		fileProxy.ServeHTTP(w, r)
 	})
-	mux.HandleFunc("GET /v1/screen", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET /v1/video", func(w http.ResponseWriter, r *http.Request) {
 		if !authorize(w, r) {
 			return
 		}

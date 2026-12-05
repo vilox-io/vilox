@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/errs"
+	"dev.vilox/engine/internal/providers"
 )
 
 var ErrDeviceNotFound = errors.New("DEVICE_NOT_FOUND")
@@ -27,13 +29,29 @@ type DeviceSummary struct {
 	Proxy      contracts.DeviceProxy `json:"proxy,omitempty,omitzero"`
 }
 
+// DiscoveryFailureSummary is one live inventory or endpoint failure. It never
+// suppresses the devices verified beside it.
+type DiscoveryFailureSummary struct {
+	Platform string `json:"platform"`
+	Source   string `json:"source"`
+	Code     string `json:"code"`
+	Message  string `json:"message"`
+}
+
+// DeviceList is the device.list result. Devices and failures are both read in
+// the same live discovery pass.
+type DeviceList struct {
+	Devices  []DeviceSummary           `json:"devices"`
+	Failures []DiscoveryFailureSummary `json:"failures,omitempty"`
+}
+
 // Devices performs a complete live discovery. Offline devices are absent
 // because nothing is retained between calls.
-func (a *Authority) Devices(ctx context.Context) ([]DeviceSummary, error) {
-	devices, err := a.discoverLive(ctx)
-	if err != nil {
-		return nil, err
-	}
+func (a *Authority) Devices(ctx context.Context) (DeviceList, error) {
+	// device.list is the inventory surface: discovery errors are facts in its
+	// result, not a reason to discard the verified devices beside them. The
+	// single-device accessors still receive discoverLive's error directly.
+	devices, failures, _ := a.discoverLive(ctx)
 	out := make([]DeviceSummary, 0, len(devices))
 	occupied := a.occupancy.Snapshot()
 	for _, device := range devices {
@@ -62,7 +80,7 @@ func (a *Authority) Devices(ctx context.Context) ([]DeviceSummary, error) {
 		}
 		return out[i].Name < out[j].Name
 	})
-	return out, nil
+	return DeviceList{Devices: out, Failures: failures}, nil
 }
 
 func (a *Authority) captureProxyPlan(device contracts.Device) (contracts.DeviceProxy, bool) {
@@ -78,7 +96,7 @@ func (a *Authority) captureProxyPlan(device contracts.Device) (contracts.DeviceP
 // LiveDevice resolves one device from the current discovery result and merges
 // the execution connection prepared in this Engine process.
 func (a *Authority) LiveDevice(ctx context.Context, id string) (contracts.Device, error) {
-	devices, err := a.discoverLive(ctx)
+	devices, _, err := a.discoverLive(ctx)
 	if err != nil {
 		return contracts.Device{}, err
 	}
@@ -160,19 +178,25 @@ func (a *Authority) NextNativeSequence(deviceID string) (string, error) {
 	return strconv.FormatInt(device.NativeSequence, 10), nil
 }
 
-func (a *Authority) discoverLive(ctx context.Context) ([]contracts.Device, error) {
+func (a *Authority) discoverLive(ctx context.Context) ([]contracts.Device, []DiscoveryFailureSummary, error) {
 	platforms := make([]string, 0, len(a.providers))
 	for platform := range a.providers {
 		platforms = append(platforms, platform)
 	}
 	sort.Strings(platforms)
 	var result []contracts.Device
+	var failures []DiscoveryFailureSummary
 	var resultErr error
 	for _, platform := range platforms {
 		report, err := a.providers[platform].Discover(ctx)
 		if err != nil {
+			if len(report.Failures) == 0 {
+				failures = append(failures, discoveryErrorFailure(platform, err))
+			}
 			resultErr = errors.Join(resultErr, err)
-			continue
+		}
+		for _, failure := range report.Failures {
+			failures = append(failures, discoveryFailureSummary(platform, failure))
 		}
 		for _, device := range report.Devices {
 			if device.PlatformIdentityRef == "" {
@@ -187,9 +211,26 @@ func (a *Authority) discoverLive(ctx context.Context) ([]contracts.Device, error
 		}
 	}
 	if len(result) == 0 {
-		return nil, resultErr
+		return nil, failures, resultErr
 	}
-	return result, nil
+	return result, failures, nil
+}
+
+func discoveryFailureSummary(platform string, failure providers.DiscoveryFailure) DiscoveryFailureSummary {
+	message := failure.Message
+	if message == "" {
+		message = failure.Code
+	}
+	return DiscoveryFailureSummary{Platform: platform, Source: failure.Source, Code: failure.Code, Message: message}
+}
+
+func discoveryErrorFailure(platform string, err error) DiscoveryFailureSummary {
+	code := errs.CodeOf(err)
+	if code == "" {
+		code = "PLATFORM_DISCOVERY_UNAVAILABLE"
+	}
+	source := map[string]string{"android": "adb", "harmony": "hdc", "ios": "coredevice"}[platform]
+	return DiscoveryFailureSummary{Platform: platform, Source: source, Code: code, Message: err.Error()}
 }
 
 func (a *Authority) deviceName(device contracts.Device) string {

@@ -23,13 +23,8 @@ type browserOwner struct {
 	browser  Browser
 	closed   bool
 	mu       sync.Mutex
-	pins     []evidencePin
 	pages    map[string]*pageOwner
 	closeErr error
-}
-type evidencePin struct {
-	attempt string
-	release func()
 }
 type pageOwner struct {
 	page     Page
@@ -407,22 +402,17 @@ func (m *Manager) Inspect(ctx context.Context, s Scope, d contracts.Device, anch
 	// canonical WebInspection envelope and acquires its evidenceRef afterward;
 	// a snapshot must not contain an impossible self-reference or empty ref.
 	payload := evidenceJSON(map[string]any{"version": 1, "binding": inspection.Binding, "captureId": inspection.CaptureID, "complete": inspection.Complete, "total": inspection.Total, "elements": inspection.Elements})
-	item, release, err := m.evidence.PutPinned(ctx, s.WorkspaceID, "dom_snapshot", payload)
+	item, err := m.evidence.Put(ctx, s.WorkspaceID, "dom_snapshot", payload)
 	if err != nil {
 		return Inspection{}, err
 	}
 	inspection.EvidenceRef = item.EvidenceID
 	if err := contracts.Validate("WebInspection", inspection); err != nil {
-		release()
 		return Inspection{}, errors.New("WEBVIEW_INSPECTION_CONTRACT_INVALID")
 	}
 	if err := m.db.Put(ctx, "webview_capture", inspection.CaptureID, s.WorkspaceID, inspection); err != nil {
-		release()
 		return Inspection{}, err
 	}
-	// Keep the producer pin until owner cleanup. The Orchestrator persists its
-	// attempt/check evidence references before closing this owner.
-	entry.owner.pins = append(entry.owner.pins, evidencePin{attempt: s.AttemptID, release: release})
 	entry.order = append(entry.order, inspection.CaptureID)
 	for len(entry.order) > 16 {
 		old := entry.order[0]
@@ -559,15 +549,13 @@ func (m *Manager) Execute(ctx context.Context, d contracts.Device, command contr
 	persist, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
 	digest := sha256.Sum256(raw)
-	proof, release, err := m.evidence.PutPinned(persist, entry.scope.WorkspaceID, "dom_protocol_receipt", evidenceJSON(map[string]any{"inputId": command.RequestID, "contextId": action.ContextID, "captureId": action.CaptureID, "operation": command.Operation, "replyHash": hex.EncodeToString(digest[:]), "phase": result.Phase}))
+	proof, err := m.evidence.Put(persist, entry.scope.WorkspaceID, "dom_protocol_receipt", evidenceJSON(map[string]any{"inputId": command.RequestID, "contextId": action.ContextID, "captureId": action.CaptureID, "operation": command.Operation, "replyHash": hex.EncodeToString(digest[:]), "phase": result.Phase}))
 	if err != nil {
 		return receipt, &DispatchError{Sent: true, Code: "WEBVIEW_RECEIPT_DURABILITY_UNAVAILABLE"}
 	}
 	if err := m.db.Put(persist, "webview_input_receipt", command.RequestID, entry.scope.WorkspaceID, map[string]any{"evidenceId": proof.EvidenceID, "inputId": command.RequestID}); err != nil {
-		release()
 		return receipt, &DispatchError{Sent: true, Code: "WEBVIEW_RECEIPT_DURABILITY_UNAVAILABLE"}
 	}
-	entry.owner.pins = append(entry.owner.pins, evidencePin{attempt: entry.scope.AttemptID, release: release})
 	receipt.Outcome = "native_settled_ok"
 	receipt.At = store.Now()
 	receipt.TerminalBasis = "dom-protocol-reply:" + proof.EvidenceID
@@ -618,7 +606,6 @@ func (m *Manager) closeOwner(ctx context.Context, workspace, owner, device strin
 		if err := m.closeBrowser(browser); err != nil {
 			failures = append(failures, err)
 		} else {
-			releasePins(browser, "", true)
 			m.forgetClosedBrowser(browser)
 		}
 		browser.mu.Unlock()
