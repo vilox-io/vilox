@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"strings"
 
 	"dev.vilox/engine/internal/executiontrace"
 )
@@ -26,7 +27,23 @@ type inferenceDisabled struct{}
 // All provider protocols share one owned transport. A request is submitted
 // once; malformed answers and interrupted POSTs never trigger hidden retries.
 func (g *Gateway) postJSON(ctx context.Context, c Config, body any, responseLimit int64) ([]byte, error) {
-	return g.requestJSON(ctx, c, http.MethodPost, c.Endpoint, body, responseLimit)
+	return g.requestJSON(ctx, c, http.MethodPost, protocolURL(c), body, responseLimit)
+}
+
+// protocolURL turns the configured base URL (for example
+// https://api.openai.com/v1) into the protocol's call URL. A URL that already
+// ends with the call path is used as-is.
+func protocolURL(c Config) string {
+	suffix := map[string]string{
+		"openai-responses":   "/responses",
+		"chat-completions":   "/chat/completions",
+		"anthropic-messages": "/messages",
+	}[c.Protocol]
+	base := strings.TrimRight(c.Endpoint, "/")
+	if suffix == "" || strings.HasSuffix(base, suffix) {
+		return base
+	}
+	return base + suffix
 }
 
 func (g *Gateway) requestJSON(ctx context.Context, c Config, method, endpoint string, body any, responseLimit int64) ([]byte, error) {
