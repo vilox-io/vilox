@@ -1,6 +1,7 @@
 package ios
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"path/filepath"
@@ -126,6 +127,9 @@ func (p *Provider) ExecuteApp(ctx context.Context, d contracts.Device, r provide
 	if simulator {
 		raw, err := commands.Run(ctx, providers.Command{Tool: p.Tool, Args: []string{"simctl", r.Action, id, r.AppID}})
 		if err != nil {
+			if r.Action == "terminate" && simulatorTerminateReceiptComplete(err) {
+				return nil
+			}
 			return err
 		}
 		if r.Action == "launch" && !regexp.MustCompile(`(?m)^`+regexp.QuoteMeta(r.AppID)+`: [0-9]+\r?$`).Match(raw) {
@@ -149,6 +153,21 @@ func (p *Provider) ExecuteApp(ctx context.Context, d contracts.Device, r provide
 		return errors.New("devicectl did not return a success receipt")
 	}
 	return nil
+}
+
+// Terminate is idempotent: its end state is the App not running. simctl exits
+// 3 with this exact terminal line when the App is already absent, which
+// already satisfies that end state. Any other output remains an error.
+func simulatorTerminateReceiptComplete(err error) bool {
+	var failure *providers.CommandError
+	if !errors.As(err, &failure) || failure.ExitCode != 3 || failure.ContextErr != nil || failure.Signal != nil || !failure.OutputComplete {
+		return false
+	}
+	if len(bytes.TrimSpace(failure.Stdout)) != 0 {
+		return false
+	}
+	lines := strings.Split(strings.TrimRight(string(failure.Stderr), "\r\n"), "\n")
+	return strings.TrimSuffix(lines[len(lines)-1], "\r") == "found nothing to terminate"
 }
 
 var _ providers.AppManager = (*Provider)(nil)

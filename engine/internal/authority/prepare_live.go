@@ -41,7 +41,9 @@ func (a *Authority) PrepareDevice(ctx context.Context, id string, preparation pr
 	}
 	directories, _ := adapter.(providers.PreparationDirectories)
 	if directories != nil {
-		directories.TrackPreparation(id, record.PreparationID)
+		if err := directories.RecordPreparation(id, record.PreparationID); err != nil {
+			return providers.Prepared{}, err
+		}
 	}
 	for index := range record.Steps {
 		step := record.Steps[index].Kind

@@ -107,8 +107,9 @@ func (p *Provider) startRunner(r contracts.PreparationRecord, args []string) err
 	// xcodebuild observer removes it once the host process has exited and the
 	// bundle is closed. Vilox never reads the bundle; keeping it would let it
 	// grow for the whole runner lifetime. A crashed Engine leaves it behind,
-	// but the preparation directory itself is removed by the next successful
-	// preparation, so growth stays bounded by one runner lifetime.
+	// but the next successful preparation for the same device removes every
+	// earlier directory recorded for it, including directories left by a
+	// previous Engine process, so growth stays bounded by one runner lifetime.
 	resultBundle := filepath.Join(providers.PreparationDir(p.Registry, r), "result.xcresult")
 	removeResultBundle := func() {
 		if err := os.RemoveAll(resultBundle); err != nil {
