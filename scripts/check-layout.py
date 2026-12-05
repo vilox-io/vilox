@@ -129,6 +129,22 @@ for path in sources.sources():
     if re.search(r'vilox-next|Vilox Next|ViloxNext|Vilox-Next|dev\.vilox\.vx|@vilox-next|\bVx[A-Z]|\bVX_|\.vx\.', text):
         errors.append(f'temporary product identity remains: {relative}')
 
+# Lab is an ordinary consumer of the public product. Product code must not
+# name it, so a Lab-only branch cannot hide inside the general base.
+lab_reference = re.compile(r'(?<![\w.-])lab/(?:app|tests|server|spec)|ViloxLab|lab-server|dev\.vilox\.lab')
+for path in sources.sources():
+    relative = path.relative_to(ROOT)
+    if relative.parts[0] not in {'contracts', 'desktop', 'device', 'engine', 'extensions', 'worker'}:
+        continue
+    if path.suffix in {'.png', '.ico', '.icns', '.jpg'} or path.name.endswith('.lock'):
+        continue
+    try:
+        text = path.read_text()
+    except UnicodeDecodeError:
+        continue
+    if lab_reference.search(text):
+        errors.append(f'product code references Lab: {relative}')
+
 if errors:
     raise SystemExit('\n'.join(errors))
 print('Sole root, canonical Vilox identities, author runtime and Go responsibility boundaries verified.')
