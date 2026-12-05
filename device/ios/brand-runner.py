@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Brand the XCTest execution component and verify its actual App Group signature."""
+"""Brand the XCTest execution component and verify its actual wrapper signature."""
 from pathlib import Path
 import argparse
 import datetime

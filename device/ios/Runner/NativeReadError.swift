@@ -2,9 +2,7 @@ import Foundation
 
 // Only these controlled stages may become a public native read failure.
 // Arbitrary NSError/exception descriptions never enter the response.
-enum NativeObservationFailure: String, Error, CaseIterable {
-    case busy = "NATIVE_OBSERVATION_BUSY"
-    case sessionChanged = "NATIVE_OBSERVATION_SESSION_CHANGED"
+enum NativeObservationFailure: String, Error {
     case sessionStopping = "NATIVE_OBSERVATION_SESSION_STOPPING"
     case captureFailed = "NATIVE_OBSERVATION_CAPTURE_FAILED"
     case captureChanged = "NATIVE_OBSERVATION_CAPTURE_CHANGED"
@@ -75,7 +73,7 @@ struct NativeObservationResponse {
     private static func failed(_ failure: NativeObservationFailure, method: NativeReadMethod) -> NativeObservationResponse {
         // The enum contains only fixed ASCII codes, so this error response does
         // not need the encoder whose failure it may be reporting.
-        let conflict = failure == .busy || failure == .sessionChanged || failure == .sessionStopping || failure == .captureChanged
+        let conflict = failure == .sessionStopping || failure == .captureChanged
         return NativeObservationResponse(status: conflict ? 409 : 500,
             body: Data("{\"code\":\"\(failure.rawValue)\",\"method\":\"\(method.rawValue)\"}".utf8))
     }

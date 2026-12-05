@@ -183,7 +183,6 @@ vilox plugin call --json '{"pluginId":"PLUGIN_ID","action":"ACTION_ID","input":{
 | `lab/` | 内部受控测试靶场和 demo 输入；不是产品入口 |
 | `fixtures/` | 协议和网络测试输入 |
 | `packaging/` | 本地运行时、CLI、插件与 Studio 打包工具 |
-| `docs/research/` | 固定上游提交与选读范围的源码研究，不是当前产品说明 |
 
 ## 开发
 

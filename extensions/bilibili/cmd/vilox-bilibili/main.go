@@ -321,8 +321,8 @@ func execute(ctx context.Context, command string, data []byte, descriptor string
 	case "hassan import", "legacy import":
 		if command == "hassan import" {
 			var input struct {
-				BaseURL          string `json:"baseUrl"`
-				AuthorizationEnv string `json:"authorizationEnv,omitempty"`
+				BaseURL          string            `json:"baseUrl"`
+				AuthorizationEnv string            `json:"authorizationEnv,omitempty"`
 				Environment      string            `json:"environment"`
 				Rules            []json.RawMessage `json:"rules,omitempty"`
 			}

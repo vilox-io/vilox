@@ -256,4 +256,3 @@ func DecodeUnary(raw []byte, encoding string) ([]byte, error) {
 	}
 	return decodeGRPCMessage(payload, compressed, encoding, maxCapturedBody)
 }
-

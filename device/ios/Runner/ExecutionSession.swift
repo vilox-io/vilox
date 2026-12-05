@@ -117,32 +117,6 @@ final class ExecutionSession {
     }
 
 
-    // Capture handoffs share the XCTest input slot, while the independent VPN
-    // owner survives execution-session stop/replacement. Stop cleanup remains
-    // possible after an AX session has stopped; it cannot overlap AX effects.
-    func beginCaptureControl(requestId: String) throws -> Task {
-        lock.lock()
-        defer { lock.unlock() }
-        guard active == nil else { throw Failure.busy }
-        let task = Task(requestId: requestId)
-        active = task
-        if state == "idle" { state = "running" }
-        return task
-    }
-    func checkCaptureControl(_ task: Task) throws {
-        lock.lock()
-        defer { lock.unlock() }
-        guard active === task else { throw Failure.changed }
-    }
-    func finishCaptureControl(_ task: Task) {
-        lock.lock()
-        defer { lock.unlock() }
-        guard active === task else { return }
-        active = nil
-        if state == "running" { state = "idle" }
-        else if state == "stopping" { state = "stopped" }
-    }
-
     func beginRead(sessionId: String) throws -> Task {
         lock.lock()
         defer { lock.unlock() }

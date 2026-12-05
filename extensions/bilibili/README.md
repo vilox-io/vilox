@@ -18,7 +18,9 @@ vilox plugin call --json '{"pluginId":"vilox-bilibili","action":"config-get"}'
 ```
 
 The archive contains the current platform binary, `vilox-plugin.json`,
-`business.ts`, `flow.ts`, the decoder schemas, examples and this README. Go
+`package.json`, `business.ts`, `flow.ts`, the decoder output and context
+schemas, examples and this README. The protocol `.proto` sources are embedded in
+the binary at build time, not shipped as a separate archive directory. Go
 cross-builds use the existing module. No CA, private credential, internal
 endpoint default or generated binary is committed.
 
@@ -29,7 +31,12 @@ installed decoder, `flow stream` for the declared streaming decoder, and the
 environment/migration commands for their own Engine methods. They are not a
 separate root CLI namespace.
 
-### Actions
+### Common actions
+
+Frequently called subset of the manifest actions. Studio uses `config-get` and
+`config-set` for its plugin card; every declared action is callable through
+`plugin.call`. The complete list with input schemas is the `actions` array in
+`vilox-plugin.json`.
 
 | Action | Input | Behavior |
 | --- | --- | --- |
@@ -102,10 +109,8 @@ The manifest declares three source families:
 - `kntr`: tested-App code and `.knowledge` routing;
 - `zhiliao`: 知了 knowledge documents.
 
-Code repositories are bare repositories under `~/.vilox/bilibili`. `kntr.git`
-shares the developer checkout's objects through `objects/info/alternates`
-instead of cloning the full repository. All Git subprocesses set
-`GIT_NO_LAZY_FETCH=1`.
+Code repositories are bare repositories under `~/.vilox/bilibili`. All Git
+subprocesses set `GIT_NO_LAZY_FETCH=1`.
 
 Fawkes and 知了 credentials are read from
 `~/.vilox/bilibili/config.json` (`fawkesToken`, `fawkesUser`, `zhiliaoKey`),
@@ -153,9 +158,10 @@ Malformed framing never falls back to bare protobuf. Unary grpcurl export
 requires one message and resolves it using the exact complete descriptor
 attached to the export.
 
-Nine built-in binary metadata schemas cover locale, metadata, fawkes,
-restriction, exps, device, network and status. Repeated/comma-joined values,
-padded/unpadded base64 and HTTP/1 folded trailers are supported.
+Built-in protocol descriptors embedded in the binary cover locale, metadata,
+fawkes, restriction, exps, device, network and gRPC status details.
+Repeated/comma-joined values, padded/unpadded base64 and HTTP/1 folded trailers
+are supported.
 
 `mock error` maps -509→8, -503→14, otherwise→2. The outer rich status agrees
 with `grpc-status`; the inner `bilibili.rpc.Status` and `bili-status-code`
@@ -287,28 +293,6 @@ Moss gRPC framing uses the shared incremental reader
 FIN/opcode facts; controls remain separate sections. Unknown extensions or
 compression, orphan continuations and malformed fragments produce explicit
 partial diagnostics. This CLI path does not prove live Studio stream rendering.
-
-## Search fixture audit
-
-Audit the exact Release search response offline without changing App requests or
-recording semantics:
-
-```sh
-python3 extensions/bilibili/testing/search_fixture.py audit <evidence.json> --output search-audit.json
-```
-
-The command exits 65 when no valid closed response is present. Import and
-generation preserve source bytes:
-
-```sh
-python3 extensions/bilibili/testing/search_fixture.py import \
-  --archive /path/to/closed-replay-archive.json \
-  --case-id <case-id> --output /path/to/new-fixture-directory
-```
-
-A 502, incomplete or timeout flow, overlay-only SearchAll asset, or invented
-success metadata is rejected. Import does not claim UI, Wise, billing or runtime
-business acceptance.
 
 ## Verification and limits
 

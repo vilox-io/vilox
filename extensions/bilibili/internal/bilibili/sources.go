@@ -39,30 +39,26 @@ func ResolveApp(ctx context.Context, input ResolveAppInput) (Resolution, error) 
 			return result, err
 		}
 	}
-	if commit == "" || commit == "master" {
-		resolved, err := kntr.resolve(ctx, "master")
-		if err != nil {
-			result.Commits["kntr"] = "master"
-		} else {
-			result.Commits["kntr"] = resolved
-		}
-		result.Fallback["kntr"] = true
-	} else {
-		if !commitPattern.MatchString(commit) {
-			return result, errors.New("BILIBILI_COMMIT_INVALID")
-		}
-		resolved, err := kntr.resolve(ctx, commit)
-		if err != nil {
-			fallback, fallbackErr := kntr.resolve(ctx, "master")
-			if fallbackErr != nil {
-				result.Commits["kntr"] = "master"
-			} else {
-				result.Commits["kntr"] = fallback
+	// A tested package that declares no version uses master; fallback reports
+	// that choice or a commit that master had to replace.
+	ref, fallback := commit, false
+	if ref == "" || ref == "master" {
+		ref, fallback = "master", true
+	} else if !commitPattern.MatchString(ref) {
+		return result, errors.New("BILIBILI_COMMIT_INVALID")
+	}
+	resolved, err := kntr.resolve(ctx, ref)
+	if err != nil {
+		fallback, resolved = true, "master"
+		if ref != "master" {
+			if master, masterErr := kntr.resolve(ctx, "master"); masterErr == nil {
+				resolved = master
 			}
-			result.Fallback["kntr"] = true
-		} else {
-			result.Commits["kntr"] = resolved
 		}
+	}
+	result.Commits["kntr"] = resolved
+	if fallback {
+		result.Fallback["kntr"] = true
 	}
 	bapis, err := bapisPinnedCommit(ctx, kntr, result.Commits["kntr"])
 	if err != nil {

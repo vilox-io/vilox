@@ -39,7 +39,7 @@ for target, typ, bundle, sources, minimum in target_specs:
     resources = [add('resource:' + target + path, f'isa = PBXBuildFile; fileRef = {ID("ref:" + path)};') for path in resource_files]
     resource_phase = add('resources:' + target, 'isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (' + ','.join(resources) + '); runOnlyForDeploymentPostprocessing = 0;')
     framework_builds = []
-    for framework in ['Network.framework', 'Security.framework']:
+    for framework in ['Network.framework']:
         reference = add('framework-ref:' + framework, f'isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = {framework}; path = System/Library/Frameworks/{framework}; sourceTree = SDKROOT;')
         framework_builds.append(add('framework-build:' + target + framework, f'isa = PBXBuildFile; fileRef = {reference};'))
     framework_phase = add('frameworks:' + target, 'isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (' + ','.join(framework_builds) + '); runOnlyForDeploymentPostprocessing = 0;')
@@ -57,7 +57,7 @@ for target, typ, bundle, sources, minimum in target_specs:
         configurations.append(add('cfg:' + target + name, 'isa = XCBuildConfiguration; name = ' + name + '; buildSettings = {' + ''.join(q(key) + ' = ' + q(value) + ';' for key, value in settings.items()) + '};'))
     cfg = add('cfglist:' + target, 'isa = XCConfigurationList; buildConfigurations = (' + ','.join(configurations) + '); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release;')
     targets.append(add('target:' + target, f'isa = PBXNativeTarget; buildConfigurationList = {cfg}; buildPhases = (' + ','.join(phases) + '); buildRules = (); dependencies = (' + ','.join(dependencies) + f'); name = {target}; productName = {target}; productReference = {product}; productType = "com.apple.product-type.{typ}";'))
-framework_refs = [ID('framework-ref:' + item) for item in ['Network.framework', 'Security.framework']]
+framework_refs = [ID('framework-ref:' + item) for item in ['Network.framework']]
 main = add('main', 'isa = PBXGroup; children = (' + ','.join([ID('ref:' + path) for path in files] + framework_refs + [ID('products')]) + '); sourceTree = "<group>";')
 add('products', 'isa = PBXGroup; children = (' + ','.join(products) + '); name = Products; sourceTree = "<group>";')
 project_cfgs = [add('projectcfg:' + name, f'isa = XCBuildConfiguration; name = {name}; buildSettings = {{ CLANG_ENABLE_MODULES = YES; }};') for name in ['Debug', 'Release']]
