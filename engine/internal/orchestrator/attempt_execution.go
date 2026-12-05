@@ -107,16 +107,6 @@ func (o *Orchestrator) ExecuteCell(ctx context.Context, job CellJob) error {
 	defer func() {
 		c.closeFlows(context.WithoutCancel(ctx))
 		c.dropEvidence()
-		if c.o.Net != nil && c.device.Platform == "harmony" {
-			if err := c.o.Net.StopDevice(context.WithoutCancel(ctx), c.device.DeviceID); err != nil {
-				slog.Error("release Harmony capture route", "runId", c.runID, "deviceId", c.device.DeviceID, "error", err)
-			}
-		}
-		if c.o.Net != nil && c.device.Platform == "ios" && c.device.Kind == "simulator" {
-			if err := netplane.RestoreMacSystemProxy(context.WithoutCancel(ctx), c.o.Net.DB.Root); err != nil {
-				slog.Error("restore Mac system proxy", "runId", c.runID, "deviceId", c.device.DeviceID, "error", err)
-			}
-		}
 		if err := job.Cell.Finish(status, reason, c.failedStep); err != nil {
 			slog.Error("finish run cell", "runId", c.runID, "caseId", job.Cell.CaseID(), "deviceId", c.device.DeviceID, "error", err)
 		}

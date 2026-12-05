@@ -3,6 +3,8 @@ package orchestrator
 import (
 	"context"
 	"errors"
+	"log/slog"
+	"os"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -216,11 +218,51 @@ func (o *Orchestrator) executeDeviceBatch(deviceID string, batch []*queuedCell) 
 		}
 		return
 	}
+	defer o.finishDeviceBatch(context.WithoutCancel(ctx), deviceID, batch)
 	for _, item := range batch {
 		if !o.executeQueuedCell(ctx, item) {
 			item.state.cellDone()
 		}
 	}
+}
+
+// finishDeviceBatch returns the device to the user once every queued cell for
+// this run has finished. The surrounding lease is still held here.
+func (o *Orchestrator) finishDeviceBatch(ctx context.Context, deviceID string, batch []*queuedCell) {
+	device, err := o.Authority.LiveDevice(ctx, deviceID)
+	if err != nil {
+		slog.Error("read device for batch cleanup", "deviceId", deviceID, "error", err)
+	} else {
+		appID := frozenApp(batch[0].definition, device.Platform, device.Kind)
+		manager, ok := o.Providers[device.Platform].(providers.AppManager)
+		if appID == "" {
+			slog.Warn("skip batch app terminate", "deviceId", deviceID, "reason", "APP_ID_NOT_DECLARED")
+		} else if !ok {
+			slog.Warn("skip batch app terminate", "deviceId", deviceID, "appId", appID, "reason", "APP_MANAGEMENT_UNSUPPORTED")
+		} else if err := manager.ExecuteApp(ctx, device, providers.AppRequest{Action: "terminate", AppID: appID}, batchCommands{}); err != nil {
+			slog.Warn("terminate batch app", "deviceId", deviceID, "appId", appID, "error", err)
+		}
+	}
+	if o.Net != nil {
+		if err := o.Net.StopDevice(ctx, deviceID); err != nil {
+			slog.Error("release device proxy", "deviceId", deviceID, "error", err)
+		}
+	}
+}
+
+type batchCommands struct{}
+
+func (batchCommands) Run(ctx context.Context, command providers.Command) ([]byte, error) {
+	return providers.Run(ctx, command)
+}
+
+func (batchCommands) RunFile(ctx context.Context, command providers.Command, path string) ([]byte, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	command.Stdin = data
+	return providers.Run(ctx, command)
 }
 
 func (o *Orchestrator) acquireQueuedDevice(ctx context.Context, deviceID, runID string) (func(), error) {

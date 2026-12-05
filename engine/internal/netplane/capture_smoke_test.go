@@ -107,7 +107,7 @@ func TestCaptureSmoke(t *testing.T) {
 	}
 
 	n.SetDeviceMocks("device_smoke", []Rule{{ID: "mock_tls", Method: "GET", Host: "example.test", Path: "/tls", Action: "mock", Status: 200, Body: "secure"}})
-	ca, err := ReadHostCA(db)
+	ca, err := HostCA(db)
 	if err != nil {
 		t.Fatal(err)
 	}

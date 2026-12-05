@@ -17,7 +17,9 @@ import (
 	"fmt"
 	"math/big"
 	"net"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -34,60 +36,65 @@ type CA struct {
 }
 
 const (
-	hostCARecordID      = "host"
 	captureLeafLifetime = 365 * 24 * time.Hour
+	hostCAPath          = "vilox-ca.pem"
+	hostCAKeyPath       = "vilox-ca-key.pem"
 )
 
-func EnsureHostCA(db *store.Store) (*CA, error) {
-	return hostCA(context.Background(), db, true)
+// HostCA returns the one Vilox CA. vilox-ca.pem is the certificate users
+// install on devices; vilox-ca-key.pem stays on this Mac and signs the
+// per-host certificates the proxy presents when it decrypts HTTPS. The pair
+// is created once, on first Engine start, and is never replaced afterwards.
+func HostCA(db *store.Store) (*CA, error) {
+	certPath := filepath.Join(db.Root, hostCAPath)
+	keyPath := filepath.Join(db.Root, hostCAKeyPath)
+	certPEM, certErr := os.ReadFile(certPath)
+	keyPEM, keyErr := os.ReadFile(keyPath)
+	if certErr == nil && keyErr == nil {
+		return parseHostCA(certPEM, keyPEM)
+	}
+	if !errors.Is(certErr, os.ErrNotExist) || !errors.Is(keyErr, os.ErrNotExist) {
+		// One half missing would silently invalidate every installed device CA.
+		return nil, errors.New("HOST_CA_CORRUPT")
+	}
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return nil, err
+	}
+	serial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 128))
+	if err != nil {
+		return nil, err
+	}
+	tmpl := &x509.Certificate{SerialNumber: serial, Subject: pkix.Name{CommonName: "Vilox CA"}, NotBefore: time.Now().Add(-time.Minute), NotAfter: time.Now().AddDate(2, 0, 0), IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign | x509.KeyUsageCRLSign}
+	cert, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		return nil, err
+	}
+	pk, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		return nil, err
+	}
+	certPEM = pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert})
+	keyPEM = pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: pk})
+	if err := writeHostCAFile(keyPath, keyPEM, 0o600); err != nil {
+		return nil, err
+	}
+	if err := writeHostCAFile(certPath, certPEM, 0o600); err != nil {
+		return nil, err
+	}
+	return parseHostCA(certPEM, keyPEM)
 }
 
-func ReadHostCA(db *store.Store) (*CA, error) {
-	return hostCA(context.Background(), db, false)
+func writeHostCAFile(path string, content []byte, mode os.FileMode) error {
+	if err := os.WriteFile(path, content, mode); err != nil {
+		return err
+	}
+	return os.Chmod(path, mode)
 }
 
-func hostCA(ctx context.Context, db *store.Store, create bool) (*CA, error) {
-	var saved struct {
-		Certificate string `json:"certificate"`
-		PrivateKey  string `json:"privateKey"`
-	}
-	_, e := db.Get(ctx, "network_ca", hostCARecordID, &saved)
-	if errors.Is(e, store.ErrNotFound) {
-		if !create {
-			return nil, errors.New("HOST_CA_NOT_CONFIGURED")
-		}
-		key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-		if err != nil {
-			return nil, err
-		}
-		serial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 128))
-		if err != nil {
-			return nil, err
-		}
-		tmpl := &x509.Certificate{SerialNumber: serial, Subject: pkix.Name{CommonName: "Vilox CA"}, NotBefore: time.Now().Add(-time.Minute), NotAfter: time.Now().AddDate(2, 0, 0), IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign | x509.KeyUsageCRLSign}
-		cert, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
-		if err != nil {
-			return nil, err
-		}
-		pk, err := x509.MarshalPKCS8PrivateKey(key)
-		if err != nil {
-			return nil, err
-		}
-		saved.Certificate = string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert}))
-		saved.PrivateKey = string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: pk}))
-		err = db.Batch(ctx, []store.Doc{{Kind: "network_ca", ID: hostCARecordID, Value: saved, CreateOnly: true}}, "", "", nil)
-		if err != nil && !errors.Is(err, store.ErrConflict) {
-			return nil, err
-		}
-		_, err = db.Get(ctx, "network_ca", hostCARecordID, &saved)
-		if err != nil {
-			return nil, err
-		}
-	} else if e != nil {
-		return nil, e
-	}
-	cb, certRest := pem.Decode([]byte(saved.Certificate))
-	kb, keyRest := pem.Decode([]byte(saved.PrivateKey))
+func parseHostCA(certPEM, keyPEM []byte) (*CA, error) {
+	cb, certRest := pem.Decode(certPEM)
+	kb, keyRest := pem.Decode(keyPEM)
 	if cb == nil || cb.Type != "CERTIFICATE" || kb == nil || kb.Type != "PRIVATE KEY" || len(bytes.TrimSpace(certRest)) != 0 || len(bytes.TrimSpace(keyRest)) != 0 {
 		return nil, errors.New("HOST_CA_CORRUPT")
 	}
@@ -110,10 +117,10 @@ func hostCA(ctx context.Context, db *store.Store, create bool) (*CA, error) {
 	if !ok {
 		return nil, errors.New("HOST_CA_KEY_UNSUPPORTED")
 	}
-	if _, err := tls.X509KeyPair([]byte(saved.Certificate), []byte(saved.PrivateKey)); err != nil {
+	if _, err := tls.X509KeyPair(certPEM, keyPEM); err != nil {
 		return nil, errors.New("HOST_CA_KEY_MISMATCH")
 	}
-	return &CA{Cert: cert, Key: ec, PEM: []byte(saved.Certificate), leaves: map[string]*tls.Certificate{}}, nil
+	return &CA{Cert: cert, Key: ec, PEM: certPEM, leaves: map[string]*tls.Certificate{}}, nil
 }
 func (c *CA) Leaf(host string) (*tls.Certificate, error) {
 	c.mu.Lock()
@@ -155,7 +162,7 @@ func (c *CA) Leaf(host string) (*tls.Certificate, error) {
 // installDeviceCA installs the host CA where the platform permits it and
 // reports whether the trust store now contains it. Physical Android and iOS
 // devices require a user-confirmed install, so the file is only delivered.
-func installDeviceCA(ctx context.Context, device contracts.Device, caPath string, cert *x509.Certificate) (bool, error) {
+func installDeviceCA(ctx context.Context, device contracts.Device, caPath string, caPEM []byte, cert *x509.Certificate) (bool, error) {
 	switch device.Platform {
 	case "android":
 		if device.DebugTarget == "" {
@@ -170,13 +177,17 @@ func installDeviceCA(ctx context.Context, device contracts.Device, caPath string
 		if err := adbRun(ctx, device.DebugTarget, "wait-for-device"); err != nil {
 			return false, err
 		}
+		target := "/data/misc/user/0/cacerts-added/" + androidCAName(cert)
+		remote, err := adbOutput(ctx, device.DebugTarget, "shell", "cat", target)
+		if err == nil && bytes.Equal(remote, caPEM) {
+			return true, nil
+		}
 		if err := adbRun(ctx, device.DebugTarget, "push", caPath, "/data/local/tmp/vilox-ca.pem"); err != nil {
 			return false, err
 		}
 		if err := adbRun(ctx, device.DebugTarget, "shell", "mkdir", "-p", "/data/misc/user/0/cacerts-added"); err != nil {
 			return false, err
 		}
-		target := "/data/misc/user/0/cacerts-added/" + androidCAName(cert)
 		for _, args := range [][]string{
 			{"shell", "cp", "/data/local/tmp/vilox-ca.pem", target},
 			{"shell", "chmod", "644", target},
@@ -210,6 +221,11 @@ func installDeviceCA(ctx context.Context, device contracts.Device, caPath string
 
 func adbRun(ctx context.Context, target string, args ...string) error {
 	return runTool(ctx, "adb", append([]string{"-s", target}, args...)...)
+}
+
+func adbOutput(ctx context.Context, target string, args ...string) ([]byte, error) {
+	cmd := exec.CommandContext(ctx, "adb", append([]string{"-s", target}, args...)...)
+	return cmd.Output()
 }
 
 func runTool(ctx context.Context, name string, args ...string) error {
