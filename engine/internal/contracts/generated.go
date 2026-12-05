@@ -4,8 +4,8 @@ package contracts
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "394f2b4946dc57604f905f02ad1c08cacce0dbbfbbb1326e752cdaa3eae713a2"
-const NativeSchemaHash = "97a186c677d6a294b6743f27e2cac36c7e93e821158126d9c01747d4ba1a7b6d"
+const SchemaHash = "5b0a12ba88cebdca808b6305f279a1dd3628ab9eb1e1564055a207233f55f274"
+const NativeSchemaHash = "08ea59e257d4e7d8658f80347ea98f0a3b014cf0d2cc263ca6869279cf41fad0"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
 const RPCResponseBytes = 67108864
@@ -2503,4 +2503,4 @@ var Methods = map[string]MethodInfo{
 	"attempt.op":        {"attempt", false, false, "required", "", "", "", "attempt.op through the authoritative Vilox Engine.", "caller", false},
 }
 
-var NativeSourceHashes = map[string]string{"android": "e8471c29ee9df3a415aae890c0fd679cc7f97a3f8f0765cf0fc3ba7d0121046c", "ios": "5b0981eb65dd312c6b521d0d44c0c43a15f3c06cf4ec242f6b9896a72c485d1f", "harmony": "328fba46aad51de10090c5142ac78a45759a93c9b99cf81eb47c73fcbe20c4ec"}
+var NativeSourceHashes = map[string]string{"android": "3b7178d02c58e827cb820497f076a85d8a7d792c1279dcec8c910a502d206972", "ios": "e6c2e0615b721b4c722494d422258b864cd7aabf6199447f689bdee5b14a0026", "harmony": "9b4d463f17c22c17fd2b84db8e93df39c4d84dd9e99a49879f9f51dff5a93f82"}

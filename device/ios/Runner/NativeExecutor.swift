@@ -1322,6 +1322,9 @@ extension NativeExecutor {
         private var dispatchReturns = 0
         private var dispatchThrows = 0
         private var nativeAckSuccesses = 0
+        // Last stability verdict from the target-local pixel probe. The action
+        // deadline remains the only bound; a timeout keeps this reason readable.
+        private var lastStabilityRejection: String?
         // Only fixed plan tags and bounded numeric aggregates are retained.
         // This action owns the dictionary across successful and failed samples.
         private let scrollReadPlans = NSMutableDictionary()
@@ -1588,29 +1591,47 @@ extension NativeExecutor {
             return max(abs(dx), abs(dy))
         }
 
-        // True: pixels prove the target translated more than one logical point.
-        // False: best match stays at the stationary position.
-        // nil: pixel evidence is unavailable; motion remains unproven.
+        private enum PixelVerdict {
+            case stationary   // painted at the AX frame; safe to admit
+            case moving       // rendered target translated away from the AX frame
+            case unrendered   // flat AX core is background, not a painted control
+            case unproven     // no usable pixel evidence
+        }
+
+        // .moving: pixels prove rendered motion at the AX frame (a translated
+        //          texture, or a flat core the AX frame does not actually show).
+        // .stationary: pixels show the rendered target stationary at the AX frame.
+        // .unrendered: the AX core is flat background, so the model layer has
+        //          moved ahead of the render; the caller must resample.
+        // .unproven: pixel evidence is unavailable; motion remains unproven.
+        // A flat target core carries no texture, so template matching cannot
+        // locate it. That is exactly the case where the AX frame has already
+        // jumped to the animation endpoint while the rendered control is still
+        // outside it: the core sampled as the template is blank background, so
+        // the probe has no position to match. Compare that core with the 4pt
+        // band immediately around the AX frame in the same screenshot: a solid
+        // control painted there differs from its surroundings, while background
+        // at a model-only endpoint does not.
         private func pixelMotion(frame: Capture, target: Target,
-                                 firstShot: CGImage, afterShot: CGImage) -> Bool? {
+                                 firstShot: CGImage, afterShot: CGImage) -> PixelVerdict {
             let bounds = target.bounds
             guard bounds.count == 4,
                   let transform = frame.viewport["transform"] as? [Double], transform.count == 6,
-                  transform[0] > 0, transform[3] > 0 else { return nil }
+                  transform[0] > 0, transform[3] > 0 else { return .unproven }
             let widthLogical = Double(bounds[2] - bounds[0]) / transform[0]
             let heightLogical = Double(bounds[3] - bounds[1]) / transform[3]
-            guard widthLogical >= 4, heightLogical >= 4 else { return nil }
+            guard widthLogical >= 4, heightLogical >= 4 else { return .unproven }
             // Search margin: one quarter of the smaller dimension. This is
             // strictly smaller than the target itself, so the match cannot lock
             // onto a repeated neighbour one whole control away.
             let margin = min(widthLogical, heightLogical) / 4
-            guard margin >= 1.5 else { return nil }
+            guard margin >= 1.5 else { return .unproven }
             guard let templateGeo = Self.cropGeometry(CGSize(width: firstShot.width, height: firstShot.height),
                                                       frame: frame, boundsPhysical: bounds, marginPoints: 0),
                   let searchGeo = Self.cropGeometry(CGSize(width: afterShot.width, height: afterShot.height),
                                                     frame: frame, boundsPhysical: bounds, marginPoints: margin),
                   let rawTemplate = Self.rawGrayscale(firstShot, rect: templateGeo.rect),
-                  let rawSearch = Self.rawGrayscale(afterShot, rect: searchGeo.rect) else { return nil }
+                  let rawSearch = Self.rawGrayscale(afterShot, rect: searchGeo.rect) else { return .unproven }
             // One shared downscale factor keeps both grids identical. Both raw
             // crops start at their own rect origin, so their cells align.
             let factor = max(1, Int((Double(max(rawSearch.width, rawSearch.height)) / Double(Self.pixelProbeMaxDimension)).rounded(.up)))
@@ -1619,15 +1640,77 @@ extension NativeExecutor {
                                                  pointsPerPixelY: templateGeo.pointsPerPixelY),
                   let search = Self.downsample(rawSearch, factor: factor,
                                                pointsPerPixelX: searchGeo.pointsPerPixelX,
-                                               pointsPerPixelY: searchGeo.pointsPerPixelY) else { return nil }
+                                               pointsPerPixelY: searchGeo.pointsPerPixelY) else { return .unproven }
             // Stationary position of the template origin inside the search
             // crop, in cells. Derived from the actual (clamped) rects and their
             // own screenshot grids; no assumed margin.
             let expectedX = (templateGeo.rect.minX - searchGeo.rect.minX) / Double(factor)
             let expectedY = (templateGeo.rect.minY - searchGeo.rect.minY) / Double(factor)
-            guard let displacement = Self.motionDisplacement(template: template, search: search,
-                                                            expectedX: expectedX, expectedY: expectedY) else { return nil }
-            return displacement > 1.0
+            if let displacement = Self.motionDisplacement(template: template, search: search,
+                                                          expectedX: expectedX, expectedY: expectedY) {
+                return displacement > 1.0 ? .moving : .stationary
+            }
+            // A textured core that could not be matched is an in-place content
+            // change, not a position claim; only a flat core needs this check.
+            guard Self.isFlat(template) else { return .unproven }
+            guard let painted = Self.paintedFlatCore(rawTemplate, rect: templateGeo.rect, image: firstShot,
+                                                     pointsPerPixelX: templateGeo.pointsPerPixelX,
+                                                     pointsPerPixelY: templateGeo.pointsPerPixelY) else { return .unproven }
+            return painted ? .stationary : .unrendered
+        }
+
+        // A flat core has no positional signal; the same threshold
+        // motionDisplacement uses for its template variance.
+        private static func isFlat(_ crop: PixelCrop) -> Bool {
+            let count = crop.width * crop.height
+            guard count > 0 else { return true }
+            var mean = 0.0
+            for value in crop.pixels { mean += Double(value) }
+            mean /= Double(count)
+            var variance = 0.0
+            for value in crop.pixels { let delta = Double(value) - mean; variance += delta * delta }
+            return variance <= Double(count) * 4
+        }
+
+        // True when a flat AX core is a surface painted at the AX frame; false
+        // when it is background and the model layer has moved ahead of the
+        // render. Each side of the 4pt band is sampled independently. A control
+        // approaching from one side differs from at most that one side, while a
+        // painted control may share its color with one touching neighbour, so
+        // all but one sampled side must differ from the core.
+        //
+        // motionDisplacement treats a core as flat while varT <= count*4, i.e.
+        // an RMS deviation of at most 2 gray levels. A mean separation must
+        // clear twice that floor (4 gray levels) to be a distinct surface;
+        // smaller differences stay background variation.
+        private static func paintedFlatCore(_ core: (pixels: [UInt8], width: Int, height: Int),
+                                            rect: CGRect, image: CGImage,
+                                            pointsPerPixelX: Double, pointsPerPixelY: Double) -> Bool? {
+            guard !core.pixels.isEmpty else { return nil }
+            func mean(_ pixels: [UInt8]) -> Double {
+                var sum = 0.0
+                for value in pixels { sum += Double(value) }
+                return sum / Double(pixels.count)
+            }
+            let coreMean = mean(core.pixels)
+            let x0 = Int(max(0, rect.minX.rounded(.down))), y0 = Int(max(0, rect.minY.rounded(.down)))
+            let x1 = x0 + core.width, y1 = y0 + core.height
+            let bandX = max(6, Int((4.0 / pointsPerPixelX).rounded(.up)))
+            let bandY = max(6, Int((4.0 / pointsPerPixelY).rounded(.up)))
+            let sides = [
+                CGRect(x: x0 - bandX, y: y0, width: bandX, height: y1 - y0),
+                CGRect(x: x1, y: y0, width: bandX, height: y1 - y0),
+                CGRect(x: x0, y: y0 - bandY, width: x1 - x0, height: bandY),
+                CGRect(x: x0, y: y1, width: x1 - x0, height: bandY),
+            ]
+            var compared = 0, distinct = 0
+            for side in sides {
+                guard let band = Self.rawGrayscale(image, rect: side) else { continue }
+                compared += 1
+                if abs(mean(band.pixels) - coreMean) > 4.0 { distinct += 1 }
+            }
+            guard compared > 0 else { return nil }
+            return distinct >= max(1, compared - 1)
         }
 
         init(_ executor: NativeExecutor, _ request: NativeActRequest, _ task: ExecutionSession.Task, started: UInt64) {
@@ -2535,19 +2618,32 @@ extension NativeExecutor {
                     // Decide from target-local pixel displacement instead of
                     // global animation state; XCTest's monitor can report idle
                     // while such an animator is still running.
-                    if pixelAction, let target = second, target.index != nil {
-                        let afterShot = XCUIScreen.main.screenshot().image.cgImage
-                        if let firstShot, let afterShot, pixelMotion(frame: resolvedNext, target: target,
-                                                                      firstShot: firstShot, afterShot: afterShot) == true {
+                    lastStabilityRejection = nil
+                    if pixelAction, let target = second, target.index != nil,
+                       let firstShot, let afterShot = XCUIScreen.main.screenshot().image.cgImage {
+                        switch pixelMotion(frame: resolvedNext, target: target,
+                                           firstShot: firstShot, afterShot: afterShot) {
+                        case .stationary, .unproven:
+                            break
+                        case .moving:
                             // The AX pair is stale because the model layer
                             // already holds the endpoint; resample under the
                             // same act deadline and rebuild the pair.
+                            frame = try await admissionSample()
+                            continue
+                        case .unrendered:
+                            // Keep the reason readable if the deadline expires
+                            // before the control is painted at its AX frame.
+                            lastStabilityRejection = "TARGET_NOT_RENDERED_AT_AX_FRAME"
                             frame = try await admissionSample()
                             continue
                         }
                     }
                     return (resolvedNext, second)
                 }
+                // The AX pair itself is unstable; that is a different reason
+                // from a rendered target missing at its AX frame.
+                lastStabilityRejection = nil
                 frame = resolvedNext
             }
         }
@@ -2851,7 +2947,10 @@ extension NativeExecutor {
                 try await verify(selectedFrame, selectedTarget)
                 try captureAfter(original)
                 try check()
-            } catch let error as NativeActFailureError { result.failure = error.code }
+            } catch let error as NativeActFailureError {
+                result.failure = error.code == "TIMEOUT" && result.effect == "not_applied"
+                    ? (lastStabilityRejection ?? error.code) : error.code
+            }
             catch NativeTargetValidation.Failure.changed { result.failure = "TARGET_NOT_STABLE" }
             catch { result.failure = "TARGET_FACT_UNAVAILABLE" }
             phase("done")
