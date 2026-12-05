@@ -143,8 +143,8 @@ test('empty advertising comparisons fail before observing or decoding for both e
   const calls = []
   const business = createBilibili({ async observe() { calls.push('observe'); throw new Error('unexpected observation') }, async decode() { calls.push('decode'); throw new Error('unexpected decode') } })
   for (const kind of ['billing', 'ui']) {
-    await assert.rejects(business.ad[kind]({ correlationId: 'TEST_IDENTIFIER', event: 'show' }).toHaveBeenReported({ afterSeq: 0, expected: {} }), /AD_EXPECTED_FIELDS_REQUIRED/)
-    await assert.rejects(business.flow('popular-report').ad[kind]({ correlationId: 'TEST_IDENTIFIER', event: 'show' }).toHaveBeenReported({ expected: {} }), /AD_EXPECTED_FIELDS_REQUIRED/)
+    assert.throws(() => business.ad[kind]({ correlationId: 'TEST_IDENTIFIER', event: 'show' }).toHaveBeenReported({ afterSeq: 0, expected: {} }), /AD_EXPECTED_FIELDS_REQUIRED/)
+    await assert.rejects(Promise.resolve(business.flow('popular-report').ad[kind]({ correlationId: 'TEST_IDENTIFIER', event: 'show' }).toHaveBeenReported({ expected: {} })), /AD_EXPECTED_FIELDS_REQUIRED/)
   }
   assert.deepEqual(calls, [])
 })

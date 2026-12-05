@@ -24,11 +24,7 @@ export interface StudioController {
   busy: boolean;
   error: string;
   setError: (message: string) => void;
-  notice: string;
-  setNotice: (message: string) => void;
-  perform: <T>(work: () => Promise<T>, success?: string) => Promise<T | undefined>;
   reconnect: () => void;
-  startLocalEngine: () => Promise<void>;
 
   workspaces: WorkspaceView[];
   workspace: string;
@@ -36,13 +32,11 @@ export interface StudioController {
   chooseWorkspace: (workspaceId: string) => void;
   createWorkspace: (root: string, name: string) => Promise<WorkspaceView | undefined>;
   refreshWorkspaces: () => Promise<void>;
-  refresh: () => Promise<void>;
 
   devices: DeviceView[];
   refreshDevices: () => Promise<void>;
   runs: RunSummary[];
   refreshRuns: () => Promise<void>;
-  selectedRunId: string;
   openRun: (runId: string) => void;
 
   page: Page;
@@ -72,15 +66,12 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   const [connection, setConnection] = useState<ConnectionState>("connecting");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
   const [workspaces, setWorkspaces] = useState<WorkspaceView[]>([]);
   const [workspace, setWorkspace] = useState(
     () => localStorage.getItem("vilox:selected-workspace") ?? "",
   );
   const [devices, setDevices] = useState<DeviceView[]>([]);
   const [runs, setRuns] = useState<RunSummary[]>([]);
-  const [selectedRunId, setSelectedRunId] = useState("");
-  const [dataRevision, setDataRevision] = useState(0);
   const workspaceRef = useRef(workspace);
   workspaceRef.current = workspace;
   const mount = useRef(0);
@@ -95,6 +86,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       ?? values[0];
     const workspaceId = next?.workspaceId ?? "";
     setWorkspace(workspaceId);
+    workspaceRef.current = workspaceId;
     if (workspaceId) localStorage.setItem("vilox:selected-workspace", workspaceId);
     else localStorage.removeItem("vilox:selected-workspace");
   }, []);
@@ -124,7 +116,6 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       workspaceRef.current = workspaceId;
       if (workspaceId) localStorage.setItem("vilox:selected-workspace", workspaceId);
       setConnection("online");
-      setDataRevision(value => value + 1);
     } catch (reason) {
       if (visit !== mount.current) return;
       setConnection("offline");
@@ -160,7 +151,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       if (active) setError(messageOf(reason));
     });
     return () => { active = false; };
-  }, [online, workspace, dataRevision]);
+  }, [online, workspace]);
 
   useEffect(() => {
     if (!online || !workspace) return;
@@ -184,7 +175,12 @@ export function StudioProvider({ children }: { children: ReactNode }) {
         }
       }, 200);
     };
-    void subscribe(workspace, refresh, () => {}, "0").then(value => {
+    void subscribe(workspace, refresh, () => {
+      if (!disposed) {
+        setConnection("offline");
+        setError("引擎事件流已断开，请重新连接");
+      }
+    }, "0").then(value => {
       if (disposed) value();
       else dispose = value;
     }).catch(() => {});
@@ -199,7 +195,6 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     if (workspaceRef.current === workspaceId) return;
     workspaceRef.current = workspaceId;
     setWorkspace(workspaceId);
-    setSelectedRunId("");
     setDevices([]);
     setRuns([]);
     if (workspaceId) localStorage.setItem("vilox:selected-workspace", workspaceId);
@@ -223,10 +218,6 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     }
   }, [chooseWorkspace, refreshWorkspaces]);
 
-  const refresh = useCallback(async () => {
-    setDataRevision(value => value + 1);
-  }, []);
-
   const refreshDevices = useCallback(async () => {
     if (!online || !workspace) return;
     try {
@@ -245,37 +236,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     }
   }, [online, workspace]);
 
-  const perform = useCallback(async <T,>(work: () => Promise<T>, success?: string) => {
-    setBusy(true);
-    setError("");
-    try {
-      const result = await work();
-      if (success) toast(success, "ok");
-      return result;
-    } catch (reason) {
-      setError(messageOf(reason));
-      return undefined;
-    } finally {
-      setBusy(false);
-    }
-  }, []);
-
-  const startLocalEngine = useCallback(async () => {
-    setConnection("connecting");
-    setError("");
-    try {
-      await startEngine(true);
-      await refreshWorkspaces();
-      setConnection("online");
-      setDataRevision(value => value + 1);
-    } catch (reason) {
-      setConnection("offline");
-      setError(messageOf(reason));
-    }
-  }, [refreshWorkspaces]);
-
   const openRun = useCallback((runId: string) => {
-    setSelectedRunId(runId);
     navigation.navigate("runs", { runId });
   }, [navigation]);
 
@@ -296,23 +257,17 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       busy,
       error,
       setError,
-      notice,
-      setNotice,
-      perform,
       reconnect: () => { void connect(); },
-      startLocalEngine,
       workspaces,
       workspace,
       workspaceInfo,
       chooseWorkspace,
       createWorkspace,
       refreshWorkspaces,
-      refresh,
       devices,
       refreshDevices,
       runs,
       refreshRuns,
-      selectedRunId,
       openRun,
       page,
       route,

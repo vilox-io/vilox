@@ -32,13 +32,8 @@ type harmonyBootstrap struct {
 	EditorPort int `json:"editorPort"`
 }
 type editorCaptureService struct {
-	server   *http.Server
-	done     chan struct{}
-	cancel   context.CancelFunc
-	lane     sync.Mutex
-	mu       sync.Mutex
-	stopping bool
-	calls    sync.WaitGroup
+	server *http.Server
+	lane   sync.Mutex
 }
 type editorCaptureRequest struct {
 	PreparationID string `json:"preparationId"`
@@ -179,15 +174,14 @@ func (p *Provider) startEditorService(r contracts.PreparationRecord) error {
 	if err != nil {
 		return err
 	}
-	root, cancel := context.WithCancel(context.Background())
-	service := &editorCaptureService{done: make(chan struct{}), cancel: cancel}
+	service := &editorCaptureService{}
 	service.server = &http.Server{ReadHeaderTimeout: 3 * time.Second, ReadTimeout: 3 * time.Second,
-		Handler: http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) { p.serveEditorCapture(root, service, r, w, request) })}
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) { p.serveEditorCapture(service, r, w, request) })}
 	p.editorServices[r.PreparationID] = service
-	go func() { defer close(service.done); _ = service.server.Serve(listener) }()
+	go func() { _ = service.server.Serve(listener) }()
 	return nil
 }
-func (p *Provider) serveEditorCapture(root context.Context, service *editorCaptureService, r contracts.PreparationRecord, w http.ResponseWriter, request *http.Request) {
+func (p *Provider) serveEditorCapture(service *editorCaptureService, r contracts.PreparationRecord, w http.ResponseWriter, request *http.Request) {
 	if request.Method != http.MethodPost || request.URL.Path != "/"+r.PreparationID+"/editor-layout" || request.URL.RawQuery != "" {
 		http.NotFound(w, request)
 		return
@@ -195,19 +189,11 @@ func (p *Provider) serveEditorCapture(root context.Context, service *editorCaptu
 	var in editorCaptureRequest
 	decoder := json.NewDecoder(http.MaxBytesReader(w, request.Body, 4096))
 	decoder.DisallowUnknownFields()
-	if decoder.Decode(&in) != nil || decoder.Decode(new(any)) != io.EOF || in.RemainingMs < 1 || in.RemainingMs > 2147483647 {
+	if decoder.Decode(&in) != nil || decoder.Decode(new(any)) != io.EOF || in.PreparationID != r.PreparationID || in.DeviceID != r.DeviceID ||
+		in.RemainingMs < 1 || in.RemainingMs > 2147483647 {
 		http.Error(w, "invalid editor request", http.StatusBadRequest)
 		return
 	}
-	service.mu.Lock()
-	if service.stopping {
-		service.mu.Unlock()
-		http.Error(w, "editor source stopping", http.StatusServiceUnavailable)
-		return
-	}
-	service.calls.Add(1)
-	service.mu.Unlock()
-	defer service.calls.Done()
 	// The App's one SDK lane dispatches a single read. Reject overlap rather than
 	// queueing it beyond its owning operation deadline.
 	if !service.lane.TryLock() {
@@ -217,8 +203,6 @@ func (p *Provider) serveEditorCapture(root context.Context, service *editorCaptu
 	defer service.lane.Unlock()
 	ctx, cancel := context.WithTimeout(request.Context(), time.Duration(in.RemainingMs)*time.Millisecond)
 	defer cancel()
-	stop := context.AfterFunc(root, cancel)
-	defer stop()
 	deadline, _ := ctx.Deadline()
 	_ = http.NewResponseController(w).SetWriteDeadline(deadline)
 	result := p.captureEditorLayout(ctx, r)
@@ -309,11 +293,12 @@ func (p *Provider) readEditorLayoutFile(ctx context.Context, d contracts.Device,
 		return nil, err
 	}
 	path := local.Name()
+	deadline, _ := ctx.Deadline()
 	if err = local.Close(); err == nil {
 		_, err = providers.Run(ctx, providers.Command{
 			Tool:    p.Tool,
 			Args:    []string{"-t", d.DebugTarget, "file", "recv", remote, path},
-			Timeout: time.Until(deadlineOf(ctx)),
+			Timeout: time.Until(deadline),
 		})
 	}
 	defer os.Remove(path)
@@ -346,7 +331,6 @@ func persistEditorJob(path string, raw []byte) error {
 	}
 	return errors.Join(dir.Sync(), dir.Close())
 }
-func deadlineOf(ctx context.Context) time.Time { deadline, _ := ctx.Deadline(); return deadline }
 func (p *Provider) editorJobExit(ctx context.Context, r contracts.PreparationRecord, job editorCaptureJob) (int, error) {
 	raw, err := p.runShellScript(ctx, r.BaseDevice, "cat "+word(editorJobRoot(job)+"/done")+" 2>&1")
 	if err != nil {
@@ -378,6 +362,3 @@ func (p *Provider) settleEditorJob(ctx context.Context, r contracts.PreparationR
 	}
 	return os.Remove(local)
 }
-
-// The installed executor/controller stays unchanged. Reattach restores only
-// this preparation's host read listener and its originally declared carrier.

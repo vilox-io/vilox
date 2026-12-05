@@ -1,3 +1,4 @@
+// Package devicestream provides live device log streaming.
 package devicestream
 
 import (
@@ -192,9 +193,11 @@ func (l *Logs) command(ctx context.Context, d contracts.Device, since string) (*
 			return nil, errors.New("DEVICE_LOGS_UNSUPPORTED")
 		}
 		args := []string{"-s", target, "logcat", "-v", "threadtime"}
-		if since != "" {
-			args = append(args, "-T", since)
+		// Without -T logcat replays the whole ring buffer since boot first.
+		if since == "" {
+			since = "1"
 		}
+		args = append(args, "-T", since)
 		return exec.CommandContext(ctx, l.tools.Android, args...), nil
 	case "harmony":
 		if l.tools.Harmony == "" {

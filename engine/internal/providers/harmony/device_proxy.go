@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net"
+	"net/netip"
 	"strconv"
 	"strings"
 	"time"
@@ -17,36 +18,28 @@ import (
 // host proxy through a fixed-port HDC reverse route; physical devices use the
 // Mac LAN address directly. The user fills the proxy once in WLAN settings.
 func (p *Provider) SetDeviceProxy(ctx context.Context, d contracts.Device, address string) error {
+	if d.Kind != "simulator" {
+		return nil
+	}
 	port, err := proxyPort(address)
 	if err != nil {
 		return err
-	}
-	if d.Kind != "simulator" {
-		return nil
 	}
 	route, err := p.reverseRoute(ctx, d, port)
 	if err != nil {
 		return err
 	}
-	present, err := p.reversePresent(ctx, d, route)
-	if err != nil {
+	if err := p.clearReverse(ctx, d, port); err != nil {
 		return err
-	}
-	if present {
-		p.rememberProxyPort(d.DeviceID, port)
-		return nil
 	}
 	if err := p.dispatchReverse(ctx, d, route); err != nil {
 		return err
 	}
-	p.rememberProxyPort(d.DeviceID, port)
+	p.setProxyPort(d.DeviceID, port)
 	return nil
 }
 
 func (p *Provider) ClearDeviceProxy(ctx context.Context, d contracts.Device) error {
-	if d.DebugTarget == "" {
-		return errors.New("HARMONY_DEBUG_TARGET_REQUIRED")
-	}
 	if d.Kind != "simulator" {
 		return nil
 	}
@@ -54,12 +47,11 @@ func (p *Provider) ClearDeviceProxy(ctx context.Context, d contracts.Device) err
 	if port == 0 {
 		return nil
 	}
-	node := "tcp:" + strconv.Itoa(port)
-	_, err := providers.Run(ctx, providers.Command{Tool: p.Tool, Args: []string{"-t", d.DebugTarget, "rport", "rm", node, node}, Timeout: 10 * time.Second})
-	if err == nil {
-		p.forgetProxyPort(d.DeviceID)
+	if err := p.clearReverse(ctx, d, port); err != nil {
+		return err
 	}
-	return err
+	p.forgetProxyPort(d.DeviceID)
+	return nil
 }
 
 type harmonyReverseRoute struct {
@@ -72,11 +64,32 @@ func proxyPort(address string) (int, error) {
 	if err != nil || host == "" || port == "" {
 		return 0, errors.New("HARMONY_PROXY_ADDRESS_INVALID")
 	}
+	ip, ipErr := netip.ParseAddr(host)
+	if ipErr != nil || !ip.IsLoopback() {
+		return 0, errors.New("HARMONY_PROXY_ADDRESS_INVALID")
+	}
 	number, err := strconv.Atoi(port)
 	if err != nil || number < 1 || number > 65535 || strconv.Itoa(number) != port {
 		return 0, errors.New("HARMONY_PROXY_ADDRESS_INVALID")
 	}
 	return number, nil
+}
+
+func (p *Provider) clearReverse(ctx context.Context, d contracts.Device, port int) error {
+	if d.Platform != "harmony" || d.DebugTarget == "" || strings.ContainsAny(d.DebugTarget, " \t\r\n") {
+		return errors.New("HARMONY_EXPLICIT_DEBUG_TARGET_REQUIRED")
+	}
+	node := "tcp:" + strconv.Itoa(port)
+	rows, err := p.proxyInventory(ctx, d.DebugTarget)
+	if err != nil {
+		return err
+	}
+	present, err := proxyroute.ReverseMatch(rows, d.DebugTarget, node, node)
+	if err != nil || !present {
+		return err
+	}
+	_, err = providers.Run(ctx, providers.Command{Tool: p.Tool, Args: []string{"-t", d.DebugTarget, "rport", "rm", node, node}, Timeout: 10 * time.Second})
+	return err
 }
 
 func (p *Provider) reverseRoute(ctx context.Context, d contracts.Device, port int) (harmonyReverseRoute, error) {
@@ -87,20 +100,12 @@ func (p *Provider) reverseRoute(ctx context.Context, d contracts.Device, port in
 	return harmonyReverseRoute{deviceNode: node, hostNode: node}, nil
 }
 
-func (p *Provider) reversePresent(ctx context.Context, d contracts.Device, route harmonyReverseRoute) (bool, error) {
-	mappings, err := p.proxyInventory(ctx, d.DebugTarget)
-	if err != nil {
-		return false, err
-	}
-	return proxyroute.ReverseMatch(mappings, d.DebugTarget, route.deviceNode, route.hostNode)
-}
-
 func (p *Provider) dispatchReverse(ctx context.Context, d contracts.Device, route harmonyReverseRoute) error {
 	_, err := providers.Run(ctx, providers.Command{Tool: p.Tool, Args: []string{"-t", d.DebugTarget, "rport", route.deviceNode, route.hostNode}, Timeout: 10 * time.Second})
 	return err
 }
 
-func (p *Provider) rememberProxyPort(deviceID string, port int) {
+func (p *Provider) setProxyPort(deviceID string, port int) {
 	p.proxyMu.Lock()
 	p.proxyPorts[deviceID] = port
 	p.proxyMu.Unlock()

@@ -11,7 +11,7 @@ import (
 	"strings"
 )
 
-func frozenMockScopes(config map[string]any) (map[string]any, error) {
+func declaredMockScopes(config map[string]any) (map[string]any, error) {
 	if _, exists := config["rules"]; exists {
 		return nil, errors.New("UNSCOPED_MOCK_RULES_UNSUPPORTED")
 	}
@@ -21,16 +21,16 @@ func frozenMockScopes(config map[string]any) (map[string]any, error) {
 	}
 	scopes, ok := value.(map[string]any)
 	if !ok || scopes == nil {
-		return nil, errors.New("INVALID_FROZEN_MOCK_SCOPES")
+		return nil, errors.New("INVALID_MOCK_SCOPES")
 	}
 	for scope, value := range scopes {
 		rules, ok := value.([]any)
 		if strings.TrimSpace(scope) == "" || !ok || rules == nil {
-			return nil, errors.New("INVALID_FROZEN_MOCK_SCOPES")
+			return nil, errors.New("INVALID_MOCK_SCOPES")
 		}
 		for _, value := range rules {
 			if rule, ok := value.(map[string]any); !ok || rule == nil {
-				return nil, errors.New("INVALID_FROZEN_MOCK_SCOPES")
+				return nil, errors.New("INVALID_MOCK_SCOPES")
 			}
 		}
 	}
@@ -38,7 +38,7 @@ func frozenMockScopes(config map[string]any) (map[string]any, error) {
 }
 
 func networkRules(ctx context.Context, d workersup.Definition, t workersup.ManifestTest) ([]netplane.Rule, error) {
-	scopes, err := frozenMockScopes(d.Config)
+	scopes, err := declaredMockScopes(d.Config)
 	if err != nil {
 		return nil, err
 	}
@@ -47,7 +47,7 @@ func networkRules(ctx context.Context, d workersup.Definition, t workersup.Manif
 		var exists bool
 		value, exists = scopes[t.Options.Network.Scope]
 		if !exists {
-			return nil, errors.New("FROZEN_MOCK_SCOPE_MISSING")
+			return nil, errors.New("MOCK_SCOPE_MISSING")
 		}
 	}
 	resolved, e := substitute(value, t.Options.Network.Vars)

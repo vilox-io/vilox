@@ -2,7 +2,7 @@
 // attempt isolate; implementation modules never create a second SDK identity.
 export const VERSION = "1.1.1";
 export {runtime,installRuntime,hash} from "./runtime.js";
-export type {Source,TestOptions,Registration,AuthorHook,AuthorFailure,Asset,Runtime} from "./runtime.js";
+export type {Source,TestOptions,Registration,AuthorHook,AuthorFailure,Runtime} from "./runtime.js";
 export {test,beforeEach,afterEach,defineConfig,asset,data,executeRegistration,finalizeRegistrations} from "./author.js";
 export {OpError,op} from "./operation.js";
 export {Locator,locatorId} from "./locator.js";

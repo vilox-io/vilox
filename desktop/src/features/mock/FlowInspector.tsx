@@ -7,6 +7,7 @@ import {
   byteText,
   flowLocation,
   flowMockLabel,
+  methodClass,
   originalResponseBody,
   requestBody,
   responseBody,
@@ -132,7 +133,7 @@ export function FlowInspector({
             </button>
           </div>
           <div className="mock-request-line">
-            <span className={"mock-method " + (flow?.method ?? summary.method).toLowerCase()}>
+            <span className={"mock-method " + methodClass(flow?.method ?? summary.method)}>
               {flow?.method ?? summary.method}
             </span>
             <code title={flow?.url ?? summary.url}>{flow?.url ?? summary.url}</code>

@@ -61,11 +61,10 @@ func (p *Provider) ExecuteTool(ctx context.Context, d contracts.Device, c contra
 		return reject(err.Error())
 	}
 	if c.Operation == "reset" {
-		proof, err := resetOnTransport(ctx, transport, user, reset)
-		if err != nil {
+		if _, err := resetOnTransport(ctx, transport, user, reset); err != nil {
 			return receipt, err
 		}
-		receipt.TerminalBasis = proof
+		receipt.TerminalBasis = "android-app-reset-tool-completed"
 	} else {
 		output, err := transport.run(ctx, androidAppInstallArgs(user, artifact), 2*time.Minute)
 		if err != nil {
@@ -82,7 +81,7 @@ func (p *Provider) ExecuteTool(ctx context.Context, d contracts.Device, c contra
 
 func validateReplacementAPK(ctx context.Context, app, artifact string) error {
 	if artifact == "" {
-		return errors.New("FROZEN_INSTALL_ARTIFACT_REQUIRED")
+		return errors.New("INSTALL_ARTIFACT_REQUIRED")
 	}
 	aapt, err := androidTool("aapt2")
 	if err != nil {
@@ -90,7 +89,7 @@ func validateReplacementAPK(ctx context.Context, app, artifact string) error {
 	}
 	info, err := providers.Run(ctx, providers.Command{Tool: aapt, Args: []string{"dump", "badging", artifact}})
 	if err != nil || !strings.Contains(string(info), "package: name='"+app+"'") {
-		return errors.New("FROZEN_APK_PACKAGE_IDENTITY_MISMATCH")
+		return errors.New("APK_PACKAGE_IDENTITY_MISMATCH")
 	}
 	return nil
 }
@@ -121,6 +120,9 @@ func (p *Provider) Reset(ctx context.Context, d contracts.Device, request provid
 	}
 	return resetOnTransport(ctx, transport, user, request)
 }
+
+// The Reset string result is part of the provider contract but no caller reads
+// it; the platform effect and its terminal check are the whole result.
 func resetOnTransport(ctx context.Context, transport *lifecycleTransport, user string, request providers.ResetRequest) (string, error) {
 	switch request.Mode {
 	case "app-data":
@@ -131,7 +133,7 @@ func resetOnTransport(ctx context.Context, transport *lifecycleTransport, user s
 		if strings.TrimSpace(string(output)) != "Success" {
 			return "", errors.New("pm clear did not return Success")
 		}
-		return "pm-clear:" + request.App + ":" + sha(output), nil
+		return "", nil
 	case "reinstall":
 		output, err := transport.shell(ctx, []string{"pm", "uninstall", "--user", user, request.App})
 		if err != nil {
@@ -147,7 +149,7 @@ func resetOnTransport(ctx context.Context, transport *lifecycleTransport, user s
 		if !installSucceeded(out) {
 			return "", errors.New("adb reinstall did not return Success")
 		}
-		return "reinstall:" + request.App + ":" + sha(out), nil
+		return "", nil
 	default:
 		return "", errors.New("RESET_UNSUPPORTED")
 	}

@@ -125,7 +125,7 @@ internal class NativeCapture(private val ui: UiAutomation, private val session: 
                 // the same discarded read as an event-generation change.
                 // snapshot releases its unpublished handles before throwing.
                 invalidated("capture-changed")
-                waitActChange(generation, deadline, current)
+                waitActChange(generation, deadline, current, change.rootMissing)
                 continue
             }
             var retained = false
@@ -154,7 +154,7 @@ internal class NativeCapture(private val ui: UiAutomation, private val session: 
         }
     }
 
-    fun waitActChange(generation: Long, deadline: Long, current: () -> Unit) {
+    fun waitActChange(generation: Long, deadline: Long, current: () -> Unit, waitFull: Boolean = false) {
         synchronized(eventSignal) {
             if (eventGeneration.get() == generation) {
                 current()
@@ -165,6 +165,13 @@ internal class NativeCapture(private val ui: UiAutomation, private val session: 
                 // Return at the existing control checkpoint so the caller
                 // remeasures readiness instead of retaining an old frame.
                 eventSignal.wait(minOf(remaining, 50))
+            } else if (waitFull) {
+                // A missing in-scope root is not a torn frame with a newer
+                // event to consume: the window list itself has no candidate.
+                // Spend the same 50ms control checkpoint before another full
+                // window read, and still wake early on a real AX event.
+                val remaining = deadline - SystemClock.uptimeMillis()
+                if (remaining > 0) eventSignal.wait(minOf(remaining, 50))
             }
         }
         current()
@@ -345,8 +352,6 @@ internal class NativeCapture(private val ui: UiAutomation, private val session: 
         }
     }
 
-    private data class SourceValidation(val generation: Long, val windows: List<CaptureWindow>)
-
     private fun windowFacts(windows: List<CaptureWindow>): JSONArray = JSONArray(windows.map { window ->
         JSONObject().put("id", window.id).put("type", window.type).put("layer", window.layer)
             .put("parentId", window.parentId ?: JSONObject.NULL).put("childIds", JSONArray(window.childIds))
@@ -368,7 +373,6 @@ internal class NativeCapture(private val ui: UiAutomation, private val session: 
         var invalidation: String? = null
         var rootWindow: Int? = null
         var observedWindows: List<CaptureWindow>? = null
-        var validatedWindows: List<CaptureWindow>? = null
         var windowsMeasuredAtNs: Long? = null
         var cacheCleared = false
         val generation = eventGeneration.get()
@@ -390,7 +394,7 @@ internal class NativeCapture(private val ui: UiAutomation, private val session: 
             finally { timing?.let { it.windowsNs += SystemClock.elapsedRealtimeNanos() - stageStarted } }
         observedWindows = windows
         windowsMeasuredAtNs = SystemClock.elapsedRealtimeNanos()
-        val root = found ?: throw CaptureChanged("root_unavailable")
+        val root = found ?: throw CaptureChanged("root_unavailable", rootMissing = true)
         rootWindow = root.windowId
         val targets = mutableMapOf("$capture:0" to root)
         var retained = false
@@ -407,10 +411,8 @@ internal class NativeCapture(private val ui: UiAutomation, private val session: 
             } }
             timing?.stage = "consistency"
             current()
-            val validation = SourceValidation(eventGeneration.get(), windows)
-            validatedWindows = validation.windows
             val fingerprint = CaptureFingerprint(sessionId, root.packageName?.toString() ?: "unknown", root.windowId,
-                validation.generation, windows)
+                eventGeneration.get(), windows)
             return Snapshot(fingerprint, nodes, targets.toMap()).also { retained = true; outcome = "completed" }
         } finally {
             if (!retained) releaseTargets(targets)
@@ -435,8 +437,7 @@ internal class NativeCapture(private val ui: UiAutomation, private val session: 
                 // complete routing, hierarchy and focus facts above.
                 .put("windowsMeasuredAtNs", windowsMeasuredAtNs ?: JSONObject.NULL)
                 .put("observedWindows", observedWindows?.let(::windowFacts) ?: JSONObject.NULL)
-                .put("validatedWindows", validatedWindows?.let(::windowFacts) ?: JSONObject.NULL)
-                .put("rootIdentityRevalidated", validatedWindows != null)
+                .put("rootIdentityRevalidated", outcome == "completed")
                 // Latest hints may be newer than the event captured by this read.
                 .put("latestEventType", latest.type).put("latestEventWindow", latest.windowId)
                 .put("latestContentChanges", latest.contentChanges).put("latestEventTimeMs", latest.timeMs).toString())
@@ -452,7 +453,7 @@ internal class NativeCapture(private val ui: UiAutomation, private val session: 
                     // A published read observes the same replacement window as
                     // action readiness. Discard the torn frame and wait for a
                     // real event/checkpoint instead of returning a transient 409.
-                    waitActChange(generation, SystemClock.uptimeMillis() + 50, current)
+                    waitActChange(generation, SystemClock.uptimeMillis() + 50, current, change.rootMissing)
                     continue
                 }
             var accepted = false
@@ -528,13 +529,12 @@ internal class NativeCapture(private val ui: UiAutomation, private val session: 
         } finally { releaseTargets(source.targets) }
     }
 
-    private fun publish(capture: String, projection: String, frame: Frame, peer: JSONArray? = null): JSONObject {
+    private fun publish(capture: String, projection: String, frame: Frame): JSONObject {
         val proof = JSONObject().put("method", when (projection) {
             "tree" -> "tree-only-v1"
             "pixels" -> "pixels-only-v1"
             else -> "android-ax-bookends-v1"
         }).put("source", JSONObject().put("sessionId", frame.sessionId))
-        if (peer != null) proof.put("peerTree", peer)
         val result = JSONObject().put("projection", projection).put("capture", proof)
             .put("appContext", frame.app).put("captureSeq", capture).put("sessionId", frame.sessionId)
             .put("viewport", JSONObject().put("physicalSize", JSONArray(listOf(frame.width, frame.height)))

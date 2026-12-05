@@ -48,7 +48,7 @@ func (p *Provider) PlanPreparation(ctx context.Context, r contracts.PreparationR
 	if e != nil || !info.Mode().IsRegular() || !strings.HasSuffix(artifact, ".apk") {
 		return r, &providers.PrepareError{Code: "ANDROID_EXECUTOR_APK_REQUIRED", BeforeEffect: true}
 	}
-	transport, e := p.pinTransport(ctx, r.BaseDevice, "")
+	transport, e := p.pinTransport(ctx, r.BaseDevice)
 	if e != nil {
 		return r, e
 	}
@@ -207,11 +207,10 @@ func (p *Provider) executeCarrierPreparation(ctx context.Context, r contracts.Pr
 		}
 		carrier := r.BaseDevice
 		carrier.DebugTarget = providers.Parameter(r, "address")
-		_, boot, err := frozenWirelessIdentity(r)
-		if err != nil {
+		if _, _, err := frozenWirelessIdentity(r); err != nil {
 			return result, err
 		}
-		transport, err := p.pinTransport(ctx, carrier, boot)
+		transport, err := p.pinTransport(ctx, carrier)
 		if err != nil {
 			return result, err
 		}
@@ -226,9 +225,6 @@ func (p *Provider) executeCarrierPreparation(ctx context.Context, r contracts.Pr
 			return providers.PreparationResult{}, err
 		}
 		result, err := p.nativeProviderOnTransport(transport).ConnectPrepared(ctx, r, index, providers.BindingString(r, "endpoint"))
-		if err == nil {
-			err = p.verifyWirelessTransport(ctx, r, transport)
-		}
 		if err == nil {
 			result.Binding["androidTransportId"] = transport.id
 			result.Binding["debugTarget"] = transport.target

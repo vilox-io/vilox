@@ -35,7 +35,7 @@ func (p *Provider) openNativeAgent(ctx context.Context, d contracts.Device, endp
 	}
 	// The carrier is replaceable. Hardware identity is checked on attachment;
 	// the subsequent hello verifies the actual execution session.
-	transport, err := p.pinTransport(ctx, d, "")
+	transport, err := p.pinTransport(ctx, d)
 	if err != nil {
 		return nil, err
 	}

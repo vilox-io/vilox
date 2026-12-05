@@ -11,7 +11,6 @@ import (
 	"strings"
 
 	"dev.vilox/engine/extensions/bilibili/internal/netplane"
-	"dev.vilox/engine/internal/digest"
 	"github.com/bufbuild/protocompile/ast"
 	"github.com/bufbuild/protocompile/parser"
 	"github.com/bufbuild/protocompile/reporter"
@@ -26,9 +25,6 @@ type BapisInput struct {
 	Directory  string   `json:"directory,omitempty"`
 	Reference  string   `json:"reference"`
 	Roots      []string `json:"roots"`
-	// Includes is an explicit frozen import closure (for example protoc's
-	// standard Google schemas); no compiler or filesystem fallback is hidden.
-	Includes map[string]string `json:"includes,omitempty"`
 }
 
 // CompileBapis reads the selected commit without checkout, fetch, or worktree
@@ -53,11 +49,6 @@ func CompileBapis(ctx context.Context, input BapisInput) (DescriptorBundle, erro
 		}
 	}
 	sources := map[string]string{}
-	for _, root := range input.Roots {
-		if _, shadowed := input.Includes[root]; shadowed {
-			return DescriptorBundle{}, errors.New("BILIBILI_BAPIS_ROOT_SOURCE_CONFLICT")
-		}
-	}
 	charge := 0
 	var visit func(string) error
 	visit = func(name string) error {
@@ -67,15 +58,13 @@ func CompileBapis(ctx context.Context, input BapisInput) (DescriptorBundle, erro
 		if _, exists := sources[name]; exists {
 			return nil
 		}
-		var data []byte
-		if supplied, exists := input.Includes[name]; exists {
-			data = []byte(supplied)
-		} else {
-			var err error
-			data, err = gitProtoSource(ctx, input.Repository, commit+":"+path.Join(input.Directory, name))
-			if err != nil {
-				return errors.New("BILIBILI_BAPIS_IMPORT_UNAVAILABLE: " + name)
-			}
+		object := path.Join(input.Directory, name)
+		if _, err := gitProtoSource(ctx, input.Repository, commit+":"+object); err != nil {
+			object = "third_party/" + name
+		}
+		data, err := gitProtoSource(ctx, input.Repository, commit+":"+object)
+		if err != nil {
+			return errors.New("BILIBILI_BAPIS_IMPORT_UNAVAILABLE: " + name)
 		}
 		charge += len(data)
 		if charge > 16<<20 {
@@ -114,7 +103,7 @@ func CompileBapis(ctx context.Context, input BapisInput) (DescriptorBundle, erro
 	if err != nil {
 		return DescriptorBundle{}, err
 	}
-	return DescriptorBundle{Descriptor: data, Complete: true, Source: DescriptorSource{Kind: "bapis", Endpoint: input.Repository, Reference: input.Reference, Commit: commit, SHA256: digest.Hash(data)}}, nil
+	return DescriptorBundle{Descriptor: data, Complete: true, Source: DescriptorSource{Kind: "bapis", Endpoint: input.Repository, Reference: input.Reference, Commit: commit}}, nil
 }
 
 func gitProtoSource(ctx context.Context, repository, object string) ([]byte, error) {
@@ -149,7 +138,7 @@ func ImportDescriptor(data []byte, reference string) (DescriptorBundle, error) {
 	if _, err := netplane.DescriptorSet(data); err != nil {
 		return DescriptorBundle{}, err
 	}
-	return DescriptorBundle{Descriptor: data, Complete: true, Source: DescriptorSource{Kind: "desc", Reference: reference, SHA256: digest.Hash(data)}}, nil
+	return DescriptorBundle{Descriptor: data, Complete: true, Source: DescriptorSource{Kind: "desc", Reference: reference}}, nil
 }
 
 func protoPath(name string) bool {

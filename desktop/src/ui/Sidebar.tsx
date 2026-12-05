@@ -2,7 +2,7 @@ import { PanelLeftClose, PanelLeftOpen, type LucideIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { StatusDot, type StatusTone } from "./StatusDot";
 
-export interface SidebarItem {
+interface SidebarItem {
   id: string;
   label: string;
   icon: LucideIcon;
@@ -29,14 +29,14 @@ export function Sidebar({
   collapsed,
   onToggle,
 }: SidebarProps) {
-  function nav(item: SidebarItem, compact = false) {
+  function nav(item: SidebarItem) {
     const Icon = item.icon;
     const selected = active === item.id;
     return (
       <button
         key={item.id}
         type="button"
-        className={["sidebar-nav-item", compact ? "sidebar-nav-item--compact" : "", selected ? "is-active" : ""].filter(Boolean).join(" ")}
+        className={["sidebar-nav-item", selected ? "is-active" : ""].filter(Boolean).join(" ")}
         aria-current={selected ? "page" : undefined}
         aria-label={collapsed ? item.label : undefined}
         title={collapsed ? item.label : undefined}

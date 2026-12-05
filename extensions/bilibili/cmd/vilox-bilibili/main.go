@@ -228,7 +228,7 @@ func execute(ctx context.Context, command string, data []byte, descriptor string
 		if err := parse(data, &input); err != nil {
 			return nil, err
 		}
-		return bilibili.ReadSource(ctx, input.Ref)
+		return bilibili.ReadSource(ctx, input.Ref, input.Commit)
 	}
 	if command == "publish" {
 		var input bilibili.PublishInput
@@ -323,19 +323,27 @@ func execute(ctx context.Context, command string, data []byte, descriptor string
 			var input struct {
 				BaseURL          string `json:"baseUrl"`
 				AuthorizationEnv string `json:"authorizationEnv,omitempty"`
-				Environment      string `json:"environment"`
+				Environment      string            `json:"environment"`
+				Rules            []json.RawMessage `json:"rules,omitempty"`
 			}
 			if err := parse(data, &input); err != nil {
 				return nil, err
 			}
-			if input.BaseURL == "" {
-				input.BaseURL = "http://hassan.bilibili.co"
+			records := input.Rules
+			if records == nil {
+				if input.Environment == "" {
+					return nil, errors.New("BILIBILI_HASSAN_ENVIRONMENT_REQUIRED")
+				}
+				if input.BaseURL == "" {
+					input.BaseURL = "http://hassan.bilibili.co"
+				}
+				var err error
+				records, err = (bilibili.RemoteClient{Config: bilibili.RemoteConfig{BaseURL: input.BaseURL, AuthorizationEnv: input.AuthorizationEnv}}).HassanRules(ctx, input.Environment)
+				if err != nil {
+					return nil, err
+				}
 			}
-			records, err := (bilibili.RemoteClient{Config: bilibili.RemoteConfig{BaseURL: input.BaseURL, AuthorizationEnv: input.AuthorizationEnv}}).HassanRules(ctx, input.Environment)
-			if err != nil {
-				return nil, err
-			}
-			export, err := protocol.HassanLibrary(ctx, records)
+			export, err := protocol.HassanLibrary(records)
 			if err != nil {
 				return nil, err
 			}

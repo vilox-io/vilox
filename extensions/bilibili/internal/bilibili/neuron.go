@@ -1,7 +1,6 @@
 package bilibili
 
 import (
-	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,17 +11,6 @@ import (
 	"google.golang.org/protobuf/reflect/protoregistry"
 	"google.golang.org/protobuf/types/dynamicpb"
 )
-
-const infocSchemaPath = "infoc/infoc.proto"
-
-//go:embed schemas/infoc/infoc.proto
-var infocSchemaSource string
-
-// InfocSchema supplies the business schema to the platform's existing proto
-// compiler. The business decoder owns no compiler, registry or network state.
-func InfocSchema() (sources map[string]string, roots []string) {
-	return map[string]string{infocSchemaPath: infocSchemaSource}, []string{infocSchemaPath}
-}
 
 // NeuronDecoder uses a caller-owned, immutable descriptor registry. Network
 // evidence ownership, HTTP content decoding and flow selection belong to the

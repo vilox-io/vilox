@@ -2,9 +2,13 @@ package netplane
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/textproto"
+	"net/url"
+	"regexp"
 	"strings"
 	"sync"
 
@@ -54,16 +58,15 @@ func (n *Netplane) proxyProvider(platform string) providers.Provider {
 }
 
 func ValidateRules(ctx context.Context, rules []Rule) error {
-	plan, err := compileRulePlan(ctx, validationRuleMemory, "validation", rules)
-	if err == nil {
-		plan.close()
+	if err := ctx.Err(); err != nil {
+		return err
 	}
-	return err
+	return validateRuleShapes(ctx, rules)
 }
 
-func validateRuleShapes(rules []Rule) error {
+func validateRuleShapes(ctx context.Context, rules []Rule) error {
 	ids := map[string]bool{}
-	for _, rule := range rules {
+	for index, rule := range rules {
 		if err := contracts.Validate("NetworkRule", rule); err != nil {
 			return errors.New("INVALID_NETWORK_RULE")
 		}
@@ -73,10 +76,27 @@ func validateRuleShapes(rules []Rule) error {
 		ids[rule.ID] = true
 		if rule.State != nil {
 			for _, step := range rule.State.Sequence {
-				if err := validateRuleShapes([]Rule{responseRule(rule, step.Response)}); err != nil {
+				if err := validateRuleShapes(ctx, []Rule{responseRule(rule, step.Response)}); err != nil {
 					return err
 				}
 			}
+		}
+		if rule.PathRegex != "" {
+			if rule.Path != "" {
+				return errors.New("NETWORK_PATH_MATCH_EXCLUSIVE")
+			}
+			if _, err := regexp.Compile(rule.PathRegex); err != nil {
+				return err
+			}
+		}
+		if rule.URL != "" {
+			parsed, err := url.Parse(rule.URL)
+			if err != nil || parsed.Host == "" || parsed.Scheme != "http" && parsed.Scheme != "https" {
+				return errors.New("NETWORK_REPLAY_URL_INVALID")
+			}
+		}
+		if err := validateRequestBodyMatch(ctx, rule); err != nil {
+			return err
 		}
 		headerNames := map[string]bool{}
 		for key, values := range rule.Headers {
@@ -95,6 +115,25 @@ func validateRuleShapes(rules []Rule) error {
 			headerNames[name] = true
 			if name == "grpc-encoding" && len(values) != 1 {
 				return errors.New("gRPC encoding requires one header value")
+			}
+		}
+		if len(rule.RequestHeaderOverrides) != 0 {
+			blocked := map[string]bool{"host": true, "connection": true, "keep-alive": true, "te": true, "trailer": true, "transfer-encoding": true, "upgrade": true, "content-length": true}
+			names := map[string]bool{}
+			for key, values := range rule.RequestHeaderOverrides {
+				lower := strings.ToLower(key)
+				if !httpguts.ValidHeaderFieldName(key) || blocked[lower] || strings.HasPrefix(lower, "proxy-") {
+					return errors.New("invalid request header override name")
+				}
+				if names[lower] {
+					return errors.New("duplicate request header override")
+				}
+				names[lower] = true
+				for _, value := range values {
+					if !httpguts.ValidHeaderFieldValue(value) || textproto.TrimString(value) != value {
+						return errors.New("invalid or noncanonical request header override value")
+					}
+				}
 			}
 		}
 		if rule.DelayMs < 0 || rule.DelayMs > 60000 {
@@ -128,9 +167,52 @@ func validateRuleShapes(rules []Rule) error {
 			if rule.MessageType == "" || len(rule.Patches) == 0 {
 				return errors.New("typed patch requires message type and operations")
 			}
+			schemas, err := ruleSchemas(ctx, rule)
+			if err != nil {
+				return err
+			}
+			for patchIndex := range rule.Patches {
+				if _, err := schemas.patchMessage(rule.MessageType, nil, rule.Patches[:patchIndex+1]); err != nil {
+					return fmt.Errorf("rules[%d].patches[%d]: %w", index, patchIndex, err)
+				}
+			}
+		}
+		if rule.Action == "mock" && rule.MessageType != "" && rule.BodyBase64 == "" {
+			schemas, err := ruleSchemas(ctx, rule)
+			if err != nil {
+				return err
+			}
+			if _, err := schemas.FromJSON(rule.MessageType, []byte(rule.Body)); err != nil {
+				return err
+			}
+		}
+		if rule.Action == "mock" && rule.Grpc && rule.BodyBase64 != "" {
+			body, err := base64.StdEncoding.Strict().DecodeString(rule.BodyBase64)
+			if err != nil {
+				return errors.New("invalid mock wire body")
+			}
+			if _, err := DecodeGRPC(body, ruleHeader(rule, "Grpc-Encoding")); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
+}
+
+func ruleSchemas(ctx context.Context, rule Rule) (*Schemas, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return LoadProto(ctx, rule.SchemaSources, rule.SchemaRoots, rule.SchemaDescriptorBase64)
+}
+
+func ruleHeader(rule Rule, name string) string {
+	for key, value := range rule.Headers {
+		if strings.EqualFold(key, name) && len(value) > 0 {
+			return value[0]
+		}
+	}
+	return ""
 }
 
 func (n *Netplane) Close() error {

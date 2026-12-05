@@ -178,7 +178,7 @@ func (o *Orchestrator) checkWeb(ctx context.Context, c *cellRun, params map[stri
 	timeout := durationParam(params, 10*time.Second)
 	deadline := time.Now().Add(timeout)
 	for {
-		inspection := o.webOperation(ctx, c, "web.inspect", params)
+		inspection := o.webOperation(ctx, c, "web.inspect", map[string]any{"contextId": params["contextId"], "selector": params["selector"]})
 		if inspection.Err != nil {
 			return stepOutcome{Assertion: assertion, Err: inspection.Err}
 		}

@@ -6,9 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/url"
 	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -91,7 +91,7 @@ func networkRecordingValue(c *cellRun, recording *networkRecordingState) contrac
 func (o *Orchestrator) recordingFlows(c *cellRun, after, through int64, match map[string]any) []netplane.FlowSummary {
 	matched := []netplane.FlowSummary{}
 	for _, flow := range o.Net.FlowsSince(c.device.DeviceID, after) {
-		if flow.Seq > through || !flowMatches(flow, match) {
+		if flow.Seq <= after || flow.Seq > through || !flowMatches(flow, match) {
 			continue
 		}
 		if needsFlowDetail(match) {
@@ -163,10 +163,14 @@ func (o *Orchestrator) networkFields(c *cellRun, params map[string]any) stepOutc
 	part := getString(params, "part")
 	var body string
 	switch part {
-	case "request", "requestHeaders":
+	case "request":
 		body = flow.RequestBody
-	case "response", "deliveredResponse", "responseHeaders":
+	case "response", "deliveredResponse":
 		body = flow.ResponseBody
+	case "requestHeaders":
+		body = headersJSON(flow.RequestHeaders)
+	case "responseHeaders":
+		body = headersJSON(flow.ResponseHeaders)
 	case "query":
 		body = queryJSON(flow.URL)
 	default:
@@ -254,7 +258,7 @@ func (o *Orchestrator) networkRequest(ctx context.Context, c *cellRun, params ma
 	if obligationID == "" {
 		return stepOutcome{Value: result}
 	}
-	assertion := &rundirAssertionType{ID: obligationID, Kind: "network", Expected: fmt.Sprintf("at least %d matching request(s)", times), Actual: fmt.Sprintf("%d matching request(s)", len(matched))}
+	assertion := &rundir.Assertion{ID: obligationID, Kind: "network", Expected: fmt.Sprintf("at least %d matching request(s)", times), Actual: fmt.Sprintf("%d matching request(s)", len(matched))}
 	result["check"] = map[string]any{"status": "pass", "obligationId": obligationID}
 	if len(matched) < times {
 		result["check"] = map[string]any{"status": "fail", "obligationId": obligationID}
@@ -288,11 +292,11 @@ func (o *Orchestrator) networkRequestRecording(c *cellRun, params map[string]any
 	if obligationID == "" {
 		return stepOutcome{Value: result}
 	}
-	assertion := &rundirAssertionType{ID: obligationID, Kind: "network", Expected: fmt.Sprintf("at least %d matching request(s)", times), Actual: fmt.Sprintf("%d matching request(s)", len(matched))}
+	assertion := &rundir.Assertion{ID: obligationID, Kind: "network", Expected: fmt.Sprintf("exactly %d matching request(s) in recording", times), Actual: fmt.Sprintf("%d matching request(s)", len(matched))}
 	result["check"] = map[string]any{"status": "pass", "obligationId": obligationID}
-	if len(matched) < times {
+	if len(matched) != times {
 		result["check"] = map[string]any{"status": "fail", "obligationId": obligationID}
-		return stepOutcome{Assertion: assertion, Value: result, Err: errors.New("ASSERTION_FAILED: matching request did not arrive")}
+		return stepOutcome{Assertion: assertion, Value: result, Err: fmt.Errorf("ASSERTION_FAILED: expected exactly %d matching request(s), got %d", times, len(matched))}
 	}
 	return stepOutcome{Assertion: assertion, Value: result}
 }
@@ -393,6 +397,9 @@ func (o *Orchestrator) networkMock(ctx context.Context, c *cellRun, params map[s
 	if len(rules) == 0 {
 		return stepOutcome{Err: errors.New("MOCK_RULES_REQUIRED")}
 	}
+	if err := netplane.ValidateRules(ctx, rules); err != nil {
+		return stepOutcome{Err: err}
+	}
 	registration := mockRegistration{id: store.ID("mock"), rules: rules}
 	c.mocks = append(c.mocks, registration)
 	total := c.applyMocks()
@@ -443,26 +450,17 @@ func (c *cellRun) applyMocks() int {
 // networkReplay compiles a workspace replay archive into the same sequence
 // rules an authored Mock rule uses, then registers them through the ordinary
 // attempt mock path. Unknown requests fail closed; any App's recorded traffic
-// replays identically. The archive is read from the workspace like asset().
+// replays identically.
 func (o *Orchestrator) networkReplay(ctx context.Context, c *cellRun, params map[string]any) stepOutcome {
 	if o.Net == nil {
 		return stepOutcome{Err: errors.New("CAPTURE_UNAVAILABLE")}
 	}
 	assetPath := getString(params, "assetPath")
-	if assetPath == "" {
+	relative, err := workspacePath(c.workspace.Root, assetPath)
+	if err != nil {
 		return stepOutcome{Err: errors.New("NETWORK_REPLAY_ASSET_REQUIRED")}
 	}
-	root, err := os.OpenRoot(c.workspace.Root)
-	if err != nil {
-		return stepOutcome{Err: err}
-	}
-	defer root.Close()
-	file, err := root.Open(assetPath)
-	if err != nil {
-		return stepOutcome{Err: err}
-	}
-	body, err := io.ReadAll(file)
-	file.Close()
+	body, err := os.ReadFile(filepath.Join(c.workspace.Root, filepath.FromSlash(relative)))
 	if err != nil {
 		return stepOutcome{Err: err}
 	}
@@ -475,6 +473,9 @@ func (o *Orchestrator) networkReplay(ctx context.Context, c *cellRun, params map
 	}
 	rules, err := replayArchiveRules(archive, store.ID("replay"))
 	if err != nil {
+		return stepOutcome{Err: err}
+	}
+	if err := netplane.ValidateRules(ctx, rules); err != nil {
 		return stepOutcome{Err: err}
 	}
 	registration := mockRegistration{id: store.ID("mock"), rules: rules}
@@ -871,6 +872,11 @@ func queryJSON(raw string) string {
 	return string(encoded)
 }
 
+func headersJSON(headers map[string]string) string {
+	encoded, _ := json.Marshal(headers)
+	return string(encoded)
+}
+
 func lookupJSONPath(body, path string) any {
 	if body == "" {
 		return nil
@@ -897,8 +903,3 @@ func lookupJSONPathValue(value any, path string) any {
 	}
 	return value
 }
-
-// rundirAssertionType is the JSON shape of rundir.Assertion. It is kept local
-// so network results can be assembled without importing the writer package in
-// every helper.
-type rundirAssertionType = rundir.Assertion

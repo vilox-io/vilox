@@ -1,6 +1,6 @@
 import type { CaptureFlow, CaptureFlowSummary } from "./features/mock/rpc";
 
-export interface FlowLocation {
+interface FlowLocation {
   host: string;
   path: string;
 }
@@ -43,7 +43,7 @@ function binaryPreview(bytes: Uint8Array) {
     .join(" ")}`;
 }
 
-export function decodeBody(value?: string, base64 = false) {
+function decodeBody(value?: string, base64 = false) {
   if (!value) return "";
   if (!base64) return value;
   try {
@@ -74,33 +74,26 @@ export function originalResponseBody(flow: CaptureFlow) {
   return flow.mock || flow.patched ? "" : responseBody(flow);
 }
 
-export function flowIsMocked(flow: Pick<CaptureFlowSummary, "mock" | "patched">) {
-  return Boolean(flow.mock || flow.patched);
-}
-
 export function flowMockLabel(flow: Pick<CaptureFlowSummary, "mock" | "patched">) {
   if (flow.patched) return "改字段";
   if (flow.mock) return "Mock";
   return "";
 }
 
-export function flowSize(flow: CaptureFlow) {
-  const request = requestBody(flow);
-  const response = responseBody(flow);
-  return {
-    request: request ? bodyByteLength(request) : undefined,
-    response: response ? bodyByteLength(response) : undefined,
-  };
+export function methodClass(method: string) {
+  switch (method.toUpperCase()) {
+    case "POST":
+      return "is-post";
+    case "PUT":
+    case "PATCH":
+      return "is-write";
+    case "DELETE":
+      return "is-delete";
+    case "OPTIONS":
+    case "HEAD":
+      return "is-weak";
+    default:
+      return "is-get";
+  }
 }
 
-export function headerValue(
-  headers: Record<string, string> | undefined,
-  name: string,
-) {
-  if (!headers) return "";
-  const wanted = name.toLowerCase();
-  for (const [key, value] of Object.entries(headers)) {
-    if (key.toLowerCase() === wanted) return value;
-  }
-  return "";
-}

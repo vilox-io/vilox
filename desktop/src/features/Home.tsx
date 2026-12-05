@@ -2,8 +2,6 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowRight,
   CircleAlert,
-  FileText,
-  FlaskConical,
   MousePointer2,
   Play,
   Plus,

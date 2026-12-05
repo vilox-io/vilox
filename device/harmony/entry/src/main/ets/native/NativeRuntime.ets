@@ -1,6 +1,6 @@
 import util from '@ohos.util';
 import { abilityDelegatorRegistry } from '@kit.TestKit';
-import { NativeCommand, NativeExecutionReply, NativeExecutionStatus, NativeSessionStopResult, NativeHello, NativeCandidate, NativeAppContext,
+import { NativeCommand, NativeExecutionReply, NativeExecutionStatus, NativeSessionStopResult, NativeHello, NativeAppContext,
   NativeActRequest, NativeActResult, NativeActQuery, NativeActQueryResult } from '../protocol/Generated';
 import { ExecutionSession, ExecutionTask, ExecutionAdmissionFailure } from './ExecutionSession';
 import { Bootstrap } from './Connection';
@@ -218,9 +218,6 @@ export class NativeRuntime {
   }
   async observe(id: string, projection: string, current?: () => void): Promise<Capture> {
     return this.read(id, (check: () => void) => this.executor.observe(projection, check), current);
-  }
-  async candidate(id: string, fields: Array<string>, current?: () => void): Promise<NativeCandidate> {
-    return this.read(id, (check: () => void) => this.executor.candidate(fields, check), current);
   }
   async appContext(id: string, current?: () => void): Promise<NativeAppContext> {
     const app = await this.read(id, async (check: () => void) => {

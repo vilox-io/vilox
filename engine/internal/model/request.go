@@ -73,9 +73,6 @@ func (g *Gateway) requestHTTP(ctx context.Context, c Config, req *http.Request, 
 	if c.Protocol == "anthropic-messages" {
 		req.Header.Set("anthropic-version", "2023-06-01")
 	}
-	if c.Protocol == "typesafe-systemone" && c.ExperimentalImages {
-		req.Header.Set("TypeSafe-Danger-Zone-Images", "true")
-	}
 	response, err := client.Do(req)
 	if err != nil {
 		if ctx.Err() != nil {

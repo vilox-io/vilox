@@ -9,8 +9,8 @@ type FeatureCall = (
 
 const featureCall = call as unknown as FeatureCall;
 
-export type DeviceScreenTicket = { url: string };
-export type DeviceLogsTicket = { url: string };
+type DeviceScreenTicket = { url: string };
+type DeviceLogsTicket = { url: string };
 export type DeviceObservation = {
   screenshot: string;
   appId: string;

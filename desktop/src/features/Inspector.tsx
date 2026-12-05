@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useState } from "react";
 import { Braces, Copy, ScanSearch, ShieldAlert } from "lucide-react";
 import type { UINode } from "../generated/protocol";
 import { inspectableBounds, selectorSuggestions } from "../inspector";
@@ -16,14 +16,6 @@ export type InspectionSnapshot = {
 
 export function inspectorNodes(nodes: UINode[]): UINode[] {
   return nodes.flatMap(node => [node, ...inspectorNodes(node.children ?? [])]);
-}
-
-export function InspectorToolbar({ children }: { children?: ReactNode }) {
-  return (
-    <div className="inspector-toolbar" role="toolbar">
-      {children}
-    </div>
-  );
 }
 
 export function InspectorElementTree({
@@ -239,9 +231,3 @@ export function InspectorProperties({
   );
 }
 
-export function InspectorSelection(props: {
-  snapshot: InspectionSnapshot;
-  selected: UINode | null;
-}) {
-  return <InspectorProperties {...props} />;
-}

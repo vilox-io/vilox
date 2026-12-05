@@ -18,8 +18,7 @@
       "type": "object",
       "required": [
         "kind",
-        "reference",
-        "sha256"
+        "reference"
       ],
       "additionalProperties": false,
       "properties": {
@@ -57,10 +56,6 @@
         "failedModules": {
           "type": "object",
           "maxProperties": 0
-        },
-        "sha256": {
-          "type": "string",
-          "pattern": "^[0-9a-f]{64}$"
         }
       }
     },

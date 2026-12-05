@@ -89,9 +89,7 @@ func (c *cellRun) recordFailure(index int, err error) {
 	defer c.mu.Unlock()
 	if c.failedStep == 0 {
 		c.failedStep = index
-		c.reason = operationErrorCode(err)
 	}
-	c.lastFailed = index
 }
 
 // captureStepEvidence writes the screenshot and interface tree for an
@@ -187,15 +185,4 @@ func downscaleScreenshot(source image.Image) image.Image {
 		}
 	}
 	return target
-}
-
-func operationErrorCode(err error) string {
-	if err == nil {
-		return ""
-	}
-	code := err.Error()
-	if len(code) > 160 {
-		code = code[:160]
-	}
-	return code
 }

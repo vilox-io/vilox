@@ -36,7 +36,6 @@ export async function attempt(snapshotPath: string, workspaceRoot: string, testI
     mode: "attempt",
     root: workspaceRoot,
     tests: [],
-    assets: s.assets,
     currentFile: "",
     socket: process.env.VILOX_SOCKET,
     workspaceId: process.env.VILOX_WORKSPACE,
@@ -45,9 +44,7 @@ export async function attempt(snapshotPath: string, workspaceRoot: string, testI
     platform,
     runtimeKind,
     deadline,
-    debug: process.env.VILOX_DEBUG === "1",
     signal,
-    frozen: true,
   };
   installRuntime(r);
   const bundlePath = snapshotPath + ".attempt.mjs";

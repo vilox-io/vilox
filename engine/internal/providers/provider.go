@@ -3,12 +3,10 @@ package providers
 import (
 	"context"
 	"dev.vilox/engine/internal/contracts"
-	"encoding/json"
 )
 
 type RawObservation struct {
 	Projection      contracts.ObservationProjection
-	Capture         json.RawMessage `json:"capture"`
 	TreeStructure   string
 	TreeComplete    *bool
 	Tree            []contracts.UINode

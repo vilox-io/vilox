@@ -1,4 +1,4 @@
-import type { TestOptions, Asset } from "./index.js";
+import type { TestOptions } from "./index.js";
 export interface ManifestTest {
   testId: string;
   title: string;
@@ -14,7 +14,6 @@ export interface Snapshot {
   bundle: string;
   bundleHash: string;
   manifest: ManifestTest[];
-  assets: Record<string, Asset>;
   config: Record<string, unknown>;
   sourceGraph: Record<string, string>;
   sourceFiles?: Record<string, string>;

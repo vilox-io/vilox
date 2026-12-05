@@ -97,14 +97,3 @@ export async function startEngine(explicit: boolean): Promise<void> {
   }
 }
 
-export async function openDeviceHub(): Promise<void> {
-  if (!native()) {
-    throw new StudioError("DEVICE_HUB_DESKTOP_REQUIRED", "请在 Vilox Studio 中打开 Device Hub。");
-  }
-  try {
-    const { invoke } = await import("@tauri-apps/api/core");
-    await invoke("wireless_open_device_hub");
-  } catch {
-    throw new StudioError("DEVICE_HUB_OPEN_FAILED", "系统未能打开 Device Hub，请从 Xcode 的 Open Developer Tool 菜单打开。");
-  }
-}

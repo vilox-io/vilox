@@ -139,19 +139,18 @@ export class DirectUiTest implements UiTestBackend {
       if (selector.kind === ComponentSelectorKind.Type && selector.text !== undefined) { expression = expression.text(selector.text); }
       const targets = await this.invoke('Driver.findComponents', () => this.session.driver.findComponents(expression));
       current();
-      if (targets === null) { throw new NativeComponentLookupFailure(ComponentLookupShape.Null); }
-      if (targets === undefined) { throw new NativeComponentLookupFailure(ComponentLookupShape.Undefined); }
-      if (!Array.isArray(targets)) { throw new NativeComponentLookupFailure(ComponentLookupShape.Invalid); }
-      if (targets.length > 10000) { throw new NativeComponentLookupFailure(ComponentLookupShape.TooMany); }
-      return targets.map((target: Component) => new DirectResourceComponent(this, target, selector.kind));
+      return this.materialize(targets).map((target: Component) => new DirectResourceComponent(this, target, selector.kind));
     }
     const targets = await this.invoke('UiDriver.findComponents', () => this.session.ax.findComponents(BY.id(Number(selector.value))));
     current();
+    return this.materialize(targets).map((target: UiComponent) => new DirectComponent(this, target));
+  }
+  private materialize<T>(targets: Array<T> | null | undefined): Array<T> {
     if (targets === null) { throw new NativeComponentLookupFailure(ComponentLookupShape.Null); }
     if (targets === undefined) { throw new NativeComponentLookupFailure(ComponentLookupShape.Undefined); }
     if (!Array.isArray(targets)) { throw new NativeComponentLookupFailure(ComponentLookupShape.Invalid); }
     if (targets.length > 10000) { throw new NativeComponentLookupFailure(ComponentLookupShape.TooMany); }
-    return targets.map((target: UiComponent) => new DirectComponent(this, target));
+    return targets;
   }
   async getDisplaySize(): Promise<NativePoint> { return this.invoke('Driver.getDisplaySize', () => this.session.driver.getDisplaySize(0)); }
   async getDisplayRotation(): Promise<number> { return this.invoke('Driver.getDisplayRotation', () => this.session.driver.getDisplayRotation(0)); }
@@ -181,7 +180,6 @@ class DirectWindow implements NativeWindowHandle {
   private window: UiWindow;
   constructor(owner: DirectUiTest, window: UiWindow) { this.owner = owner; this.window = window; }
   async getBundleName(): Promise<string> { return this.owner.invoke('UiWindow.getBundleName', () => this.window.getBundleName()); }
-  async isFocused(): Promise<boolean> { return this.owner.invoke('UiWindow.isFocused', () => this.window.isFocused()); }
 }
 class DirectComponent implements NativeComponentHandle {
   private owner: DirectUiTest;
@@ -192,10 +190,7 @@ class DirectComponent implements NativeComponentHandle {
     if (!Number.isInteger(value) || value < 0 || value > 2147483647) { throw new NativeComponentLookupFailure(ComponentLookupShape.Invalid); }
     return { value: String(value) };
   }
-  async getText(): Promise<string> { return this.owner.invoke('UiComponent.getText', () => this.component.getText()); }
-  async isFocused(): Promise<boolean> { return this.owner.invoke('UiComponent.isFocused', () => this.component.isFocused()); }
   async click(): Promise<void> { await this.owner.invoke('UiComponent.click', () => this.component.click()); }
-  async inputText(text: string): Promise<void> { await this.owner.invoke('UiComponent.inputText', () => this.component.inputText(text)); }
 }
 
 class DirectResourceComponent implements NativeComponentHandle {
@@ -208,20 +203,14 @@ class DirectResourceComponent implements NativeComponentHandle {
   async getBindingFacts(): Promise<NativeComponentBindingFacts> {
     const value = await this.owner.invoke('Component.getId', () => this.component.getId());
     const type = await this.owner.invoke('Component.getType', () => this.component.getType());
-    const text = await this.getText();
+    const text = await this.owner.invoke('Component.getText', () => this.component.getText());
     const sdkBounds = await this.owner.invoke('Component.getBounds', () => this.component.getBounds());
     const bounds: NativeComponentRect = { left: sdkBounds.left, top: sdkBounds.top, right: sdkBounds.right, bottom: sdkBounds.bottom };
     const resource: NativeResourceComponentFacts = { id: value, type: type, text: text, bounds: bounds };
     const facts: NativeComponentBindingFacts = { value: this.kind === ComponentSelectorKind.ResourceId ? value : type, resource: resource };
     return facts;
   }
-  async getText(): Promise<string> { return this.owner.invoke('Component.getText', () => this.component.getText()); }
-  async isFocused(): Promise<boolean> { return this.owner.invoke('Component.isFocused', () => this.component.isFocused()); }
   async click(): Promise<void> { await this.owner.invoke('Component.click', () => this.component.click()); }
-  async inputText(text: string, mode?: NativeInputMode): Promise<void> {
-    if (mode === undefined) { await this.owner.invoke('Component.inputText', () => this.component.inputText(text)); return; }
-    await this.owner.invoke('Component.inputText', () => this.component.inputText(text, { addition: mode.addition, paste: mode.paste }));
-  }
 }
 
 class DirectPointers implements NativePointers {

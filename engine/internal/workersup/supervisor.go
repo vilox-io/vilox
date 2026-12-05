@@ -21,63 +21,24 @@ import (
 )
 
 type ManifestTest struct {
-	TestID   string `json:"testId"`
-	Title    string `json:"title"`
-	File     string `json:"file"`
-	LineHash string `json:"lineHash"`
-	Hash     string `json:"hash"`
-	Options  struct {
-		Requires     map[string]json.RawMessage `json:"requires"`
-		Reset        map[string]string          `json:"reset"`
-		Platforms    []string                   `json:"platforms"`
-		RuntimeKinds []string                   `json:"runtimeKinds"`
+	TestID  string `json:"testId"`
+	Title   string `json:"title"`
+	File    string `json:"file"`
+	Options struct {
+		Reset        map[string]string `json:"reset"`
+		Platforms    []string          `json:"platforms"`
+		RuntimeKinds []string          `json:"runtimeKinds"`
 		Network      struct {
 			Scope       string                        `json:"scope"`
 			Vars        map[string]any                `json:"vars"`
 			Environment *contracts.NetworkEnvironment `json:"environment,omitempty"`
 		} `json:"network"`
-		Recovery struct {
-			Max       int    `json:"max"`
-			Baseline  string `json:"baseline"`
-			TimeoutMs int    `json:"timeoutMs"`
-		} `json:"recovery"`
-		Retry     int `json:"retry"`
 		TimeoutMs int `json:"timeoutMs"`
 	} `json:"options"`
-	Row map[string]string `json:"row"`
 }
 type Snapshot struct {
-	Version         string         `json:"version"`
-	ProtocolVersion string         `json:"protocolVersion"`
-	Bundle          string         `json:"bundle"`
-	BundleHash      string         `json:"bundleHash"`
-	Manifest        []ManifestTest `json:"manifest"`
-	Assets          map[string]struct {
-		Path   string `json:"path"`
-		Hash   string `json:"hash"`
-		Base64 string `json:"base64"`
-	} `json:"assets"`
-	Config         map[string]any    `json:"config"`
-	SourceGraph    map[string]string `json:"sourceGraph"`
-	SourceFiles    map[string]string `json:"sourceFiles,omitempty"`
-	AuthorAnalysis *AuthorAnalysis   `json:"authorAnalysis,omitempty"`
-	Hash           string            `json:"hash"`
-}
-
-type AuthorAnalysis struct {
-	SourceGraphHash string               `json:"sourceGraphHash"`
-	DependencyProof string               `json:"dependencyProof"`
-	Tests           []AuthorTestAnalysis `json:"tests"`
-}
-
-type AuthorTestAnalysis struct {
-	TestID          string `json:"testId"`
-	Hash            string `json:"hash"`
-	Setup           bool   `json:"setup"`
-	Cleanup         bool   `json:"cleanup"`
-	Checks          int    `json:"checks"`
-	ModelDependent  bool   `json:"modelDependent"`
-	DependencyProof string `json:"dependencyProof"`
+	Manifest []ManifestTest `json:"manifest"`
+	Config   map[string]any `json:"config"`
 }
 type Definition struct {
 	SnapshotPath string
@@ -106,11 +67,7 @@ func (e *CollectionError) Unwrap() error { return e.cause }
 func (e *CollectionError) Error() string { return e.code }
 func (e *CollectionError) PublicMessage() string {
 	switch e.code {
-	case "DYNAMIC_ASSET_REQUIRES_EXPLICIT_CONFIG_ASSETS":
-		return "动态资产引用需要在 vilox.config.ts 的 assets 数组中显式列出完整文件集合。"
-	case "INVALID_EXPLICIT_ASSET_CLOSURE":
-		return "assets 必须是工作区内文件路径组成的数组。"
-	case "FROZEN_MOCK_SCOPE_MISSING":
+	case "MOCK_SCOPE_MISSING":
 		return e.withAuthorDetail("用例引用了不存在的 Mock scope；请核对用例与项目配置中的名称。")
 	case "UNSCOPED_MOCK_RULES_UNSUPPORTED":
 		return "Mock 规则必须放在具名 scope 中；项目配置和 MockSet 不支持顶层 rules。"
@@ -139,7 +96,7 @@ func (e *CollectionError) withAuthorDetail(message string) string {
 func collectionFailure(result map[string]any) error {
 	code, _ := result["error"].(string)
 	switch code {
-	case "DYNAMIC_ASSET_REQUIRES_EXPLICIT_CONFIG_ASSETS", "INVALID_EXPLICIT_ASSET_CLOSURE", "FROZEN_MOCK_SCOPE_MISSING", "UNSCOPED_MOCK_RULES_UNSUPPORTED", "INVALID_MOCK_SCOPES", "INVALID_MOCK_CONFIG", "INVALID_MOCKSET", "UNSAFE_JSON_INTEGER":
+	case "MOCK_SCOPE_MISSING", "UNSCOPED_MOCK_RULES_UNSUPPORTED", "INVALID_MOCK_SCOPES", "INVALID_MOCK_CONFIG", "INVALID_MOCKSET", "UNSAFE_JSON_INTEGER":
 		author, err := authorEnvelope(result, "collect")
 		if err != nil {
 			return err
@@ -198,7 +155,7 @@ func (s *Supervisor) collect(ctx context.Context, root string, request map[strin
 	}
 	return Definition{SnapshotPath: snapshot, Manifest: snap.Manifest, Config: snap.Config}, nil
 }
-func (s *Supervisor) ExecuteAttempt(ctx context.Context, d Definition, workspaceID, workspaceRoot, testID, attemptID, deviceID, platform, runtimeKind string, debug bool, timeout time.Duration) (map[string]any, error) {
+func (s *Supervisor) ExecuteAttempt(ctx context.Context, d Definition, workspaceID, workspaceRoot, testID, attemptID, deviceID, platform, runtimeKind string, timeout time.Duration) (map[string]any, error) {
 	if strings.TrimSpace(deviceID) == "" {
 		return nil, errors.New("ATTEMPT_DEVICE_ID_REQUIRED")
 	}
@@ -227,7 +184,7 @@ func (s *Supervisor) ExecuteAttempt(ctx context.Context, d Definition, workspace
 	if expected.TestID == "" {
 		return nil, errors.New("DEFINITION_MISMATCH")
 	}
-	result, err := s.executeLane(ctx, snapshot, workspaceRoot, testID, attemptID, deviceID, platform, runtimeKind, workspaceID, debug, timeout)
+	result, err := s.executeLane(ctx, snapshot, workspaceRoot, testID, attemptID, deviceID, platform, runtimeKind, workspaceID, timeout)
 	if err != nil {
 		return result, err
 	}

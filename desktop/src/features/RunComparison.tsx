@@ -5,6 +5,7 @@ import {
   type RunGet,
   type RunSummary,
   caseFileName,
+  cellKey,
   deviceName,
   formatDuration,
   getRun,
@@ -74,7 +75,7 @@ export function RunComparison({
   const rows = useMemo(() => {
     const map = new Map<string, ComparisonCell>();
     const add = (cell: RunCell, side: "left" | "right") => {
-      const key = cell.caseId + "\u0000" + cell.deviceId;
+      const key = cellKey(cell.caseId, cell.deviceId);
       const current = map.get(key) ?? { caseId: cell.caseId, deviceId: cell.deviceId };
       current[side] = cell;
       map.set(key, current);
@@ -157,7 +158,7 @@ export function RunComparison({
                   {rows.map(row => {
                     const changed = row.left?.status !== row.right?.status;
                     return (
-                      <tr key={row.caseId + "\u0000" + row.deviceId}>
+                      <tr key={cellKey(row.caseId, row.deviceId)}>
                         <td>{row.left?.title || row.right?.title || caseFileName(row.caseId)}</td>
                         <td>{deviceName(row.deviceId, devices)}</td>
                         <td>{row.left ? <RunStatusBadge status={row.left.status} /> : "—"}</td>

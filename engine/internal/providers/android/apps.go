@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"regexp"
-	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -32,7 +31,7 @@ func parseApps(raw []byte) ([]contracts.InstalledApp, error) {
 }
 
 func (p *Provider) Apps(ctx context.Context, d contracts.Device) (contracts.AppInventory, error) {
-	t, err := p.pinTransport(ctx, d, "")
+	t, err := p.pinTransport(ctx, d)
 	if err != nil {
 		return contracts.AppInventory{}, err
 	}
@@ -68,7 +67,7 @@ func (p *Provider) ExecuteApp(ctx context.Context, d contracts.Device, r provide
 	if err := providers.ValidateAppRequest(r); err != nil {
 		return "", providers.RejectApp(err)
 	}
-	t, err := p.pinTransport(ctx, d, "")
+	t, err := p.pinTransport(ctx, d)
 	if err != nil {
 		return "", providers.RejectApp(err)
 	}
@@ -116,7 +115,7 @@ func (p *Provider) ExecuteApp(ctx context.Context, d contracts.Device, r provide
 		var platformErr *providers.CommandError
 		if r.Action == "open-url" && errors.As(err, &platformErr) && platformErr.ContextErr == nil &&
 			platformErr.Signal == nil && platformErr.ExitCode == 1 && platformErr.OutputComplete {
-			if terminal, _ := p.InterpretAppFailure(d, r, command, platformErr.Stdout, platformErr.Stderr); terminal != nil {
+			if terminal, _ := p.InterpretAppFailure(r, platformErr.Stdout, platformErr.Stderr); terminal != nil {
 				return "", terminal
 			}
 		}
@@ -125,7 +124,7 @@ func (p *Provider) ExecuteApp(ctx context.Context, d contracts.Device, r provide
 	if r.Action == "uninstall" && strings.TrimSpace(string(raw)) != "Success" || r.Action == "terminate" && strings.TrimSpace(string(raw)) != "" || (r.Action == "launch" || r.Action == "open-url") && !strings.Contains(string(raw), "Status: ok") {
 		return "", errors.New("unexpected Android App tool response")
 	}
-	return "adb-" + r.Action + ":" + r.AppID + ":" + sha(raw), nil
+	return "", nil
 }
 
 func openURLArgs(user string, r providers.AppRequest) []string {
@@ -140,20 +139,11 @@ func appShellCommand(t *lifecycleTransport, args []string, timeout time.Duration
 	return providers.Command{Tool: t.provider.Tool, Args: []string{"-t", t.id, "shell", strings.Join(words, " ")}, Timeout: timeout}
 }
 
-var openURLUser = regexp.MustCompile(`^'am' 'start' '-W' '--user' '([0-9]+)' `)
 var openURLIntent = regexp.MustCompile(`^Intent \{ act=android\.intent\.action\.VIEW dat=([^[:space:]{}]+) pkg=([a-zA-Z0-9_.-]+) \}$`)
 
 // The package-bound ActivityManager response can positively reject the exact
 // open before starting an Activity. A generic adb exit code cannot.
-func (p *Provider) InterpretAppFailure(d contracts.Device, r providers.AppRequest, c providers.Command, stdout, stderr []byte) (*providers.AppTerminalError, error) {
-	if d.Platform != "android" || r.Action != "open-url" || providers.ValidateAppRequest(r) != nil ||
-		c.Tool != p.Tool || len(c.Args) != 4 || c.Args[0] != "-t" || c.Args[2] != "shell" || len(c.Stdin) != 0 {
-		return nil, errors.New("ANDROID_APP_OPEN_URL_RECEIPT_BINDING_MISMATCH")
-	}
-	user := openURLUser.FindStringSubmatch(c.Args[3])
-	if len(user) != 2 || !slices.Equal(c.Args, appShellCommand(&lifecycleTransport{provider: p, id: c.Args[1]}, openURLArgs(user[1], r), 0).Args) {
-		return nil, errors.New("ANDROID_APP_OPEN_URL_RECEIPT_BINDING_MISMATCH")
-	}
+func (p *Provider) InterpretAppFailure(r providers.AppRequest, stdout, stderr []byte) (*providers.AppTerminalError, error) {
 	lines := strings.Split(strings.TrimSuffix(strings.ReplaceAll(string(stdout), "\r\n", "\n"), "\n"), "\n")
 	if len(stderr) != 0 || len(lines) != 2 || !strings.HasPrefix(lines[0], "Starting: ") {
 		return nil, errors.New("unexpected Android App open-url response")
@@ -162,5 +152,5 @@ func (p *Provider) InterpretAppFailure(d contracts.Device, r providers.AppReques
 	if len(intent) != 3 || intent[2] != r.AppID || lines[1] != "Error: Activity not started, unable to resolve Intent { act=android.intent.action.VIEW dat="+intent[1]+" flg=0x10000000 pkg="+r.AppID+" }" {
 		return nil, errors.New("unexpected Android App open-url response")
 	}
-	return &providers.AppTerminalError{Code: "ANDROID_APP_URL_NOT_RESOLVED", Proof: "adb-open-url-refusal:" + r.AppID + ":" + sha(stdout), Stdout: stdout, Stderr: stderr}, nil
+	return &providers.AppTerminalError{Code: "ANDROID_APP_URL_NOT_RESOLVED", Stdout: stdout, Stderr: stderr}, nil
 }

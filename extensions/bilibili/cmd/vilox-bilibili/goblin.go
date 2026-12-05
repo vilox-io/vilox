@@ -55,9 +55,6 @@ func callGoblin(ctx context.Context, input goblinInput) (map[string]any, error) 
 	}
 	defer client.Close()
 	id := strconv.FormatInt(time.Now().UnixNano(), 10)
-	if _, err := client.Discover(ctx, id+"-discover"); err != nil {
-		return nil, err
-	}
 	raw, err := client.Invoke(ctx, id+"-invoke", input.Input.Tool, input.Input.Args)
 	if err != nil {
 		return nil, err

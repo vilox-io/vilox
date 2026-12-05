@@ -138,8 +138,6 @@ func RenderStep(step Step) (string, error) {
 			}
 		}
 		return "await context.app." + step.Operation + "(" + literal(options) + ");", nil
-	case "app.sdk.call":
-		return "await context.app.sdk.call(" + literal(params) + ");", nil
 	case "assert":
 		if selectorParam(params) == nil {
 			return "", errors.New("RECORDED_SELECTOR_REQUIRED")

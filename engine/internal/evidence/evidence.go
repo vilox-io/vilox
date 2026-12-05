@@ -80,8 +80,6 @@ func (s *Store) ReadModelOwned(ctx context.Context, id, workspace string) ([]byt
 	return s.ReadOwned(ctx, id, workspace)
 }
 
-func (s *Store) Lease(id string) func() { return func() {} }
-
 // Delete removes one transient item. Run reports keep their own copies under
 // runs/<runId>/; this store only backs live model and attachment reads.
 func (s *Store) Delete(id string) {
@@ -90,17 +88,3 @@ func (s *Store) Delete(id string) {
 	s.mu.Unlock()
 	_ = os.Remove(filepath.Join(s.root, id+".bin"))
 }
-
-func (s *Store) Verify(ctx context.Context, id, workspace string) (contracts.EvidenceItem, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	value, ok := s.items[id]
-	if !ok || value.workspace != workspace {
-		return contracts.EvidenceItem{}, errors.New("EVIDENCE_NOT_FOUND")
-	}
-	return value.item, nil
-}
-
-func (s *Store) Collect(ctx context.Context, workspace string, now time.Time) error { return nil }
-
-func (s *Store) Close(ctx context.Context) error { return nil }

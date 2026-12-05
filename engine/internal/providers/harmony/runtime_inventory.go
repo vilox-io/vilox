@@ -74,13 +74,6 @@ func indexEmulatorInventory(instances []emulatorRuntime) (map[string]emulatorRun
 	return result, failures
 }
 
-// SimulatorInventory is the exported inventory proof shared with the capture
-// layer. It is exactly the discovery pipeline: official instance metadata,
-// the exact live executable and its owned HDC listener. Keys are HDC targets.
-func (p *Provider) SimulatorInventory(ctx context.Context) (map[string]emulatorRuntime, []providers.DiscoveryFailure, error) {
-	return p.simulatorInventory(ctx)
-}
-
 func (p *Provider) simulatorInventory(ctx context.Context) (map[string]emulatorRuntime, []providers.DiscoveryFailure, error) {
 	raw, err := providers.Run(ctx, providers.Command{Tool: p.emulatorTool, Args: []string{"-list", "-details"}, Timeout: 3 * time.Second})
 	if err != nil {

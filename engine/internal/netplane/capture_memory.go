@@ -16,13 +16,9 @@ func newCaptureMemory(global, workspace int) *captureMemory {
 }
 
 func (m *captureMemory) acquire(workspace string, size int) bool {
-	return m.acquireWithHeadroom(workspace, size, 0)
-}
-
-func (m *captureMemory) acquireWithHeadroom(workspace string, size, headroom int) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if size < 0 || size > m.globalLimit-m.used-headroom || size > m.workspaceLimit-m.workspaces[workspace]-headroom {
+	if size < 0 || size > m.globalLimit-m.used || size > m.workspaceLimit-m.workspaces[workspace] {
 		return false
 	}
 	m.used += size
@@ -38,12 +34,6 @@ func (m *captureMemory) release(workspace string, size int) {
 	if m.workspaces[workspace] == 0 {
 		delete(m.workspaces, workspace)
 	}
-}
-
-func (m *captureMemory) available(workspace string) int {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return min(m.globalLimit-m.used, m.workspaceLimit-m.workspaces[workspace])
 }
 
 // Unlike bytes.Buffer, capacity growth is explicit and both the old and new

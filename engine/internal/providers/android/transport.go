@@ -21,7 +21,7 @@ type lifecycleTransport struct {
 }
 
 func (p *Provider) pinLifecycleTransport(ctx context.Context, d contracts.Device) (*lifecycleTransport, error) {
-	return p.pinTransport(ctx, d, "")
+	return p.pinTransport(ctx, d)
 }
 
 // Tool inputs belong to the prepared executor's user, even if the foreground
@@ -42,7 +42,7 @@ func (p *Provider) preparedAndroidUser(ctx context.Context, d contracts.Device) 
 	return user, nil
 }
 
-func (p *Provider) pinTransport(ctx context.Context, d contracts.Device, _ string) (*lifecycleTransport, error) {
+func (p *Provider) pinTransport(ctx context.Context, d contracts.Device) (*lifecycleTransport, error) {
 	return p.selectHardwareTransport(ctx, d)
 }
 

@@ -106,12 +106,8 @@ func (p Paths) install(ctx context.Context, source string) (Installed, error) {
 			return zero, errors.New("RUNTIME_INSTALLED_IDENTITY_INVALID")
 		}
 		if active.BuildID == manifest.BuildID && active.Version == manifest.Version {
-			current, err := payload.Load(active.Manifest)
-			if err != nil {
+			if _, err := payload.Load(active.Manifest); err != nil {
 				return zero, err
-			}
-			if current.Version != active.Version || current.BuildID != active.BuildID || current.InstallationID != active.InstallationID {
-				return zero, errors.New("RUNTIME_INSTALLED_IDENTITY_INVALID")
 			}
 			reuse = true
 		}
@@ -124,8 +120,6 @@ func (p Paths) install(ctx context.Context, source string) (Installed, error) {
 		if err = preserveSigningIdentity(ctx, []string{filepath.Join(base, "bin", "vilox-engine"), filepath.Join(base, "bin", "vilox")}, previousExecutables...); err != nil {
 			return zero, err
 		}
-	}
-	if reuse {
 		return p.publishInstalled(ctx, active)
 	}
 	if err = p.stopRunning(ctx); err != nil {
@@ -139,13 +133,6 @@ func (p Paths) install(ctx context.Context, source string) (Installed, error) {
 		return zero, err
 	}
 	defer engineLock.Close()
-	var instance Instance
-	err = p.Read("instance", &instance)
-	if err == nil && instance.Phase != "stopped" {
-		return zero, errors.New("RUNTIME_UPDATE_REQUIRES_STOP")
-	} else if err != nil && !os.IsNotExist(err) {
-		return zero, err
-	}
 	if manifest.InstallationID != "" {
 		// An explicitly selected installed payload already owns its durable files.
 		// Switching builds must not create another copy or installation identity.

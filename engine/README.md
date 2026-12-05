@@ -26,7 +26,6 @@ describes source layout and does not certify device or business acceptance.
 | `internal/webui`, `internal/localipc` | Shared local frontend transport and process IPC support. |
 | `internal/webview` | WebView DOM transport over the platform debugging channel. |
 | `internal/store` | Derived indexes and rebuildable caches. Workspace files are authoritative. |
-| `internal/testsupport` | Test-only provider doubles. |
 
 ## Boundaries
 

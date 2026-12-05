@@ -14,7 +14,7 @@ import {
 } from "../run-submission";
 import { Badge, Button, Drawer, EmptyState, Field, Input, Skeleton, StatusDot } from "../ui";
 
-export interface RunLauncherProps {
+interface RunLauncherProps {
   open: boolean;
   onClose: () => void;
   caseIds?: string[];
@@ -28,10 +28,6 @@ function matchesCase(caseItem: CaseSummary, value: string) {
 
 function casePlatforms(caseItem: CaseSummary) {
   return (caseItem.platforms ?? []).map(value => value.split(/[.:]/)[0]);
-}
-
-function matchesPlatform(device: DeviceLike, platform: string) {
-  return !platform || device.platform === platform;
 }
 
 export function RunLauncher({

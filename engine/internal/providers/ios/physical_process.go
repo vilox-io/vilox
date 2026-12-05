@@ -46,9 +46,6 @@ func (p *Provider) physicalCoreDevice(ctx context.Context, udid string) (string,
 	if properties.Hardware.UDID != udid || properties.Hardware.Platform != "iOS" || properties.Hardware.Reality != "physical" {
 		return "", errors.New("invalid iOS CoreDevice identity")
 	}
-	if properties.Connection.State == "unavailable" {
-		return "", errors.New("IOS_PHYSICAL_COREDEVICE_UNAVAILABLE")
-	}
 	if properties.Connection.State != "connected" || properties.Connection.PairingState != "paired" {
 		return "", errors.New("IOS_PHYSICAL_COREDEVICE_NOT_READY")
 	}
@@ -126,7 +123,7 @@ func (p *Provider) inspectPhysicalApp(ctx context.Context, d contracts.Device, a
 			Processes        []physicalProcess `json:"runningProcesses"`
 		} `json:"result"`
 	}
-	if contracts.DecodeJSON(raw, &response) != nil || response.Info.Outcome != "success" || response.Result.DeviceIdentifier != coreID || len(response.Result.Processes) == 0 {
+	if contracts.DecodeJSON(raw, &response) != nil || response.Info.Outcome != "success" || response.Result.DeviceIdentifier != coreID {
 		return physicalAppInventory{}, errors.New("invalid iOS process inventory")
 	}
 	seen := map[int64]bool{}

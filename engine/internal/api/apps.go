@@ -10,26 +10,9 @@ import (
 	"dev.vilox/engine/internal/recording"
 )
 
-type appOperationError struct {
-	operationID string
-	state       string
-	code        string
-	detail      string
-}
-
-func (e *appOperationError) Error() string {
-	if e.code != "" {
-		return e.code
-	}
-	return "APP_OPERATION_FAILED"
-}
-
 func (s *Server) appOperation(ctx context.Context, _ authz.Principal, r contracts.APIRequest) (any, error) {
 	x := r.Params
 	action := strings.TrimPrefix(r.Method, "app.")
-	if strings.HasPrefix(r.Method, "device.app.") {
-		action = strings.TrimPrefix(r.Method, "device.app.")
-	}
 	switch action {
 	case "list":
 		return s.Authority.ListApps(ctx, str(x, "deviceId"))

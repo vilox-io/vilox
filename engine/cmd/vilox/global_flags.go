@@ -31,7 +31,7 @@ func globalFlags(args []string) (global, command []string) {
 		}
 		if isOption && values[name] {
 			global = append(global, arg)
-			if values[name] && !assigned && i+1 < len(args) {
+			if !assigned && i+1 < len(args) {
 				i++
 				global = append(global, args[i])
 			}

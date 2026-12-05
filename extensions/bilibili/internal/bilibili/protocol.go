@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/url"
 	"strings"
 
 	"google.golang.org/protobuf/encoding/protojson"
@@ -30,18 +29,19 @@ func NewProtocol(files *protoregistry.Files) (*Protocol, error) {
 }
 
 // MethodName preserves the two path aliases from mitmproxy-addons/const.
+// The /sub request is an HTTP upgrade URL, so its query is part of the alias
+// rather than a gRPC call component.
 func MethodName(path string) (protoreflect.FullName, error) {
 	if path == "/bilibili.app.viewunite.mock.v1.View/View" {
 		path = "/bilibili.app.viewunite.v1.View/View"
 	}
-	if strings.HasPrefix(path, "/sub?platform=web") {
+	if path == "/sub?platform=web" {
 		path = "/bilibili.broadcast.v1.BroadcastTunnel/CreateTunnel"
 	}
-	u, err := url.ParseRequestURI(path)
-	if err != nil || u.RawQuery != "" || u.Fragment != "" {
+	if strings.ContainsAny(path, "?#") {
 		return "", errors.New("BILIBILI_GRPC_PATH_INVALID")
 	}
-	parts := strings.Split(strings.TrimPrefix(u.Path, "/"), "/")
+	parts := strings.Split(strings.TrimPrefix(path, "/"), "/")
 	if len(parts) != 2 {
 		return "", errors.New("BILIBILI_GRPC_PATH_INVALID")
 	}

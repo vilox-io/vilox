@@ -37,9 +37,6 @@ func (p *Provider) installBundle(ctx context.Context, d contracts.Device, app, b
 	if err != nil {
 		return "", providers.RejectApp(err)
 	}
-	if err := ctx.Err(); err != nil {
-		return "", providers.RejectApp(err)
-	}
 	args := physicalInstallArgs(identity, bundle)
 	_, err = run(ctx, providers.Command{Tool: p.Tool, Args: args, Timeout: time.Until(deadline)})
 	if err != nil {
@@ -183,7 +180,7 @@ func (p *Provider) ExecuteTool(ctx context.Context, d contracts.Device, c contra
 
 func (p *Provider) Reset(ctx context.Context, d contracts.Device, r providers.ResetRequest) (string, error) {
 	if r.Mode != "reinstall" || r.App == "" || r.Artifact == "" {
-		return "", errors.New("IOS_RESET_REINSTALL_REQUIRES_FROZEN_IPA")
+		return "", errors.New("IOS_RESET_REINSTALL_REQUIRES_IPA")
 	}
 	bundle, cleanup, err := artifactBundle(d, r.Artifact)
 	if err != nil {

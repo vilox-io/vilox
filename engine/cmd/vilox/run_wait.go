@@ -13,10 +13,8 @@ import (
 var errRunResponseInvalid = errors.New("RUN_RESPONSE_INVALID")
 
 func runStatus(value map[string]any) string {
-	for _, key := range []string{"status", "state", "lifecycle"} {
-		if status, _ := value[key].(string); status != "" {
-			return status
-		}
+	if status, _ := value["status"].(string); status != "" {
+		return status
 	}
 	return ""
 }

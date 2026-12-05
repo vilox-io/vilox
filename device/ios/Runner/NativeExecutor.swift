@@ -1416,7 +1416,223 @@ extension NativeExecutor {
             NativeExecutor.logScrollFrame(String(decoding: data, as: UTF8.self))
         }
 
+        // MARK: Target-local pixel motion probe
+        // iOS accessibility frames read the UIView model layer, which jumps to
+        // the animation's end value as soon as an animator starts. Two AX
+        // samples therefore look stable while the rendered pixels still move,
+        // and XCTest hit-testing uses the same model layer, so a tap on the end
+        // position fires the handler early. When XCTest's animation monitor
+        // reports no running animation, there is no such gap and admission is
+        // already proven. When it reports some animation (possibly an unrelated
+        // spinner), the only honest target-local evidence is the pixels: crop
+        // the target core at the first sample and find its best match inside the
+        // target rect plus margin at the second sample. Content changes inside a
+        // stationary target (video cover, inner spinner) leave the best match at
+        // the stationary offset; only real translation moves it.
+
+        private struct CropGeometry {
+            let rect: CGRect        // actual, clamped screenshot pixel rect
+            let pointsPerPixelX: Double
+            let pointsPerPixelY: Double
+        }
+
+        private struct PixelCrop {
+            let pixels: [UInt8]
+            let width: Int
+            let height: Int
+            let pointsPerCell: Double
+            let pointsPerCellY: Double
+        }
+
+        private static let pixelProbeMaxDimension = 96
+
+        // Actual crop rect in this screenshot's own pixel grid for the capture
+        // bounds expanded by margin logical points. Bounds are physical units of
+        // the capture viewport; divide by the transform to get logical points,
+        // then multiply by this screenshot's points-per-pixel ratio.
+        private static func cropGeometry(_ cgSize: CGSize, frame: Capture,
+                                         boundsPhysical: [Int], marginPoints: Double) -> CropGeometry? {
+            guard boundsPhysical.count == 4, boundsPhysical[2] > boundsPhysical[0], boundsPhysical[3] > boundsPhysical[1],
+                  let logical = frame.viewport["logicalSize"] as? [Int], logical.count == 2, logical[0] > 0, logical[1] > 0,
+                  let transform = frame.viewport["transform"] as? [Double], transform.count == 6,
+                  transform[0] > 0, transform[3] > 0, cgSize.width > 0, cgSize.height > 0 else { return nil }
+            let pointsPerPixelX = Double(logical[0]) / Double(cgSize.width)
+            let pointsPerPixelY = Double(logical[1]) / Double(cgSize.height)
+            let x0 = Double(boundsPhysical[0]) / transform[0] - marginPoints
+            let y0 = Double(boundsPhysical[1]) / transform[3] - marginPoints
+            let x1 = Double(boundsPhysical[2]) / transform[0] + marginPoints
+            let y1 = Double(boundsPhysical[3]) / transform[3] + marginPoints
+            let px0 = max(0, x0 / pointsPerPixelX)
+            let py0 = max(0, y0 / pointsPerPixelY)
+            let px1 = min(Double(cgSize.width), x1 / pointsPerPixelX)
+            let py1 = min(Double(cgSize.height), y1 / pointsPerPixelY)
+            guard px1 - px0 >= 6, py1 - py0 >= 6 else { return nil }
+            return CropGeometry(rect: CGRect(x: px0, y: py0, width: px1 - px0, height: py1 - py0),
+                                pointsPerPixelX: pointsPerPixelX, pointsPerPixelY: pointsPerPixelY)
+        }
+
+        // Crop one screenshot region at full resolution into grayscale. The
+        // rect is in screenshot pixel coordinates, y-down as UIKit frames are.
+        private static func rawGrayscale(_ image: CGImage, rect: CGRect) -> (pixels: [UInt8], width: Int, height: Int)? {
+            let x = Int(max(0, rect.minX.rounded(.down)))
+            let y = Int(max(0, rect.minY.rounded(.down)))
+            let w = Int(min(Double(image.width), rect.maxX.rounded(.up))) - x
+            let h = Int(min(Double(image.height), rect.maxY.rounded(.up))) - y
+            guard w >= 6, h >= 6, let cropped = image.cropping(to: CGRect(x: x, y: y, width: w, height: h)) else { return nil }
+            var pixels = [UInt8](repeating: 0, count: w * h)
+            let drawn: Bool = pixels.withUnsafeMutableBytes { buffer in
+                guard let base = buffer.baseAddress,
+                      let context = CGContext(data: base, width: w, height: h,
+                                              bitsPerComponent: 8, bytesPerRow: w,
+                                              space: CGColorSpaceCreateDeviceGray(),
+                                              bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return false }
+                context.interpolationQuality = .none
+                context.draw(cropped, in: CGRect(x: 0, y: 0, width: w, height: h))
+                return true
+            }
+            guard drawn else { return nil }
+            return (pixels, w, h)
+        }
+
+        // Box-filter downsample by an integer factor shared by both probe
+        // bitmaps, so template and search grids stay aligned.
+        private static func downsample(_ raw: (pixels: [UInt8], width: Int, height: Int), factor: Int,
+                                       pointsPerPixelX: Double, pointsPerPixelY: Double) -> PixelCrop? {
+            guard factor >= 1 else { return nil }
+            let width = raw.width / factor, height = raw.height / factor
+            guard width >= 3, height >= 3, width <= 512, height <= 512 else { return nil }
+            var out = [UInt8](repeating: 0, count: width * height)
+            for oy in 0..<height {
+                for ox in 0..<width {
+                    var sum = 0
+                    for dy in 0..<factor {
+                        let row = (oy * factor + dy) * raw.width
+                        for dx in 0..<factor { sum += Int(raw.pixels[row + ox * factor + dx]) }
+                    }
+                    out[oy * width + ox] = UInt8(sum / (factor * factor))
+                }
+            }
+            return PixelCrop(pixels: out, width: width, height: height,
+                             pointsPerCell: pointsPerPixelX * Double(factor),
+                             pointsPerCellY: pointsPerPixelY * Double(factor))
+        }
+
+        // Normalized cross-correlation of the target-core template inside the
+        // target-plus-margin search window. expectedX/expectedY are the actual
+        // cell offset of the template rect's origin inside the search rect, so
+        // the stationary position is derived from the real crops rather than an
+        // assumed margin. Returns the displacement in logical points.
+        private static func motionDisplacement(template: PixelCrop, search: PixelCrop,
+                                               expectedX: Double, expectedY: Double) -> Double? {
+            let tw = template.width, th = template.height
+            let sw = search.width, sh = search.height
+            guard tw >= 4, th >= 4, sw > tw, sh > th else { return nil }
+            let count = tw * th
+            var meanT = 0.0
+            for v in template.pixels { meanT += Double(v) }
+            meanT /= Double(count)
+            var varT = 0.0
+            for v in template.pixels { let d = Double(v) - meanT; varT += d * d }
+            // A flat region (solid colour) carries no positional signal and
+            // must never be turned into a false motion claim.
+            guard varT > Double(count) * 4 else { return nil }
+            var scores = [Double](repeating: -2.0, count: (sw - tw + 1) * (sh - th + 1))
+            let scoreW = sw - tw + 1
+            var bestScore = -2.0, bestX = 0, bestY = 0
+            for oy in 0...(sh - th) {
+                for ox in 0...(sw - tw) {
+                    var meanS = 0.0
+                    for ty in 0..<th {
+                        let row = (oy + ty) * sw + ox
+                        for tx in 0..<tw { meanS += Double(search.pixels[row + tx]) }
+                    }
+                    meanS /= Double(count)
+                    var covariance = 0.0, varianceS = 0.0
+                    for ty in 0..<th {
+                        let rowS = (oy + ty) * sw + ox
+                        let rowT = ty * tw
+                        for tx in 0..<tw {
+                            let ds = Double(search.pixels[rowS + tx]) - meanS
+                            let dt = Double(template.pixels[rowT + tx]) - meanT
+                            covariance += ds * dt
+                            varianceS += ds * ds
+                        }
+                    }
+                    guard varianceS > Double(count) * 4 else { continue }
+                    let score = covariance / sqrt(varianceS * varT)
+                    scores[oy * scoreW + ox] = score
+                    if score > bestScore { bestScore = score; bestX = ox; bestY = oy }
+                }
+            }
+            // A weak best match means the template is not actually present in
+            // the window (occluded, fully redrawn or transient), so position is
+            // unproven and the probe stays silent rather than guessing.
+            guard bestScore > 0.45 else { return nil }
+            // Parabolic sub-cell refinement on the score surface, so the probe
+            // resolves well below one downsampled cell.
+            func refine(_ a: Double, _ b: Double, _ c: Double) -> Double {
+                let denominator = a - 2 * b + c
+                guard abs(denominator) > 1e-9 else { return 0 }
+                return max(-0.5, min(0.5, 0.5 * (a - c) / denominator))
+            }
+            var subX = 0.0, subY = 0.0
+            if bestX > 0, bestX + 1 < scoreW {
+                subX = refine(scores[bestY * scoreW + bestX - 1], scores[bestY * scoreW + bestX],
+                              scores[bestY * scoreW + bestX + 1])
+            }
+            if bestY > 0, bestY + 1 < (sh - th + 1) {
+                subY = refine(scores[(bestY - 1) * scoreW + bestX], scores[bestY * scoreW + bestX],
+                              scores[(bestY + 1) * scoreW + bestX])
+            }
+            let dx = (Double(bestX) + subX - expectedX) * search.pointsPerCell
+            let dy = (Double(bestY) + subY - expectedY) * search.pointsPerCellY
+            return max(abs(dx), abs(dy))
+        }
+
+        // True: pixels prove the target translated more than one logical point.
+        // False: best match stays at the stationary position.
+        // nil: pixel evidence is unavailable; motion remains unproven.
+        private func pixelMotion(frame: Capture, target: Target,
+                                 firstShot: CGImage, afterShot: CGImage) -> Bool? {
+            let bounds = target.bounds
+            guard bounds.count == 4,
+                  let transform = frame.viewport["transform"] as? [Double], transform.count == 6,
+                  transform[0] > 0, transform[3] > 0 else { return nil }
+            let widthLogical = Double(bounds[2] - bounds[0]) / transform[0]
+            let heightLogical = Double(bounds[3] - bounds[1]) / transform[3]
+            guard widthLogical >= 4, heightLogical >= 4 else { return nil }
+            // Search margin: one quarter of the smaller dimension. This is
+            // strictly smaller than the target itself, so the match cannot lock
+            // onto a repeated neighbour one whole control away.
+            let margin = min(widthLogical, heightLogical) / 4
+            guard margin >= 1.5 else { return nil }
+            guard let templateGeo = Self.cropGeometry(CGSize(width: firstShot.width, height: firstShot.height),
+                                                      frame: frame, boundsPhysical: bounds, marginPoints: 0),
+                  let searchGeo = Self.cropGeometry(CGSize(width: afterShot.width, height: afterShot.height),
+                                                    frame: frame, boundsPhysical: bounds, marginPoints: margin),
+                  let rawTemplate = Self.rawGrayscale(firstShot, rect: templateGeo.rect),
+                  let rawSearch = Self.rawGrayscale(afterShot, rect: searchGeo.rect) else { return nil }
+            // One shared downscale factor keeps both grids identical. Both raw
+            // crops start at their own rect origin, so their cells align.
+            let factor = max(1, Int((Double(max(rawSearch.width, rawSearch.height)) / Double(Self.pixelProbeMaxDimension)).rounded(.up)))
+            guard let template = Self.downsample(rawTemplate, factor: factor,
+                                                 pointsPerPixelX: templateGeo.pointsPerPixelX,
+                                                 pointsPerPixelY: templateGeo.pointsPerPixelY),
+                  let search = Self.downsample(rawSearch, factor: factor,
+                                               pointsPerPixelX: searchGeo.pointsPerPixelX,
+                                               pointsPerPixelY: searchGeo.pointsPerPixelY) else { return nil }
+            // Stationary position of the template origin inside the search
+            // crop, in cells. Derived from the actual (clamped) rects and their
+            // own screenshot grids; no assumed margin.
+            let expectedX = (templateGeo.rect.minX - searchGeo.rect.minX) / Double(factor)
+            let expectedY = (templateGeo.rect.minY - searchGeo.rect.minY) / Double(factor)
+            guard let displacement = Self.motionDisplacement(template: template, search: search,
+                                                            expectedX: expectedX, expectedY: expectedY) else { return nil }
+            return displacement > 1.0
+        }
+
         init(_ executor: NativeExecutor, _ request: NativeActRequest, _ task: ExecutionSession.Task, started: UInt64) {
+
             self.executor = executor; self.request = request; self.task = task
             let budget = UInt64(clamping: request.timeoutMs).multipliedReportingOverflow(by: 1_000_000)
             let end = started.addingReportingOverflow(budget.partialValue)
@@ -2251,6 +2467,11 @@ extension NativeExecutor {
         // submitted from a single moving observation.
         private func stableCandidate(_ initial: Capture, _ actionTarget: NativeActTarget?) async throws -> (frame: Capture, target: Target?) {
             var frame = initial
+            // A pointer action bound to a real selector can be fired by a UIView
+            // animation whose AX frame already reads the endpoint. Other actions
+            // (keyboard, scroll carrier) have no such click-anchor gap.
+            let pixelAction = actionTarget?.selector != nil &&
+                ["tap", "longPress", "doubleTap", "setChecked"].contains(request.action.kind)
             while true {
                 let beforeFrame = frame
                 var resolvedFrame = beforeFrame
@@ -2269,6 +2490,13 @@ extension NativeExecutor {
                     return (resolvedFrame, first)
                 }
                 try check()
+                // Capture the visual target once here, before the stability
+                // window. On devices whose AX layer tracks the model layer,
+                // this pair of screenshots is the only evidence that the
+                // rendered pixels moved while AX frames stayed at the endpoint.
+                let idleAtFirst = pixelAction &&
+                    (try? ViloxNativeEvents.animationsFinished(for: XCUIApplication(bundleIdentifier: request.app)))?.boolValue == true
+                let firstShot = pixelAction && !idleAtFirst ? XCUIScreen.main.screenshot().image.cgImage : nil
                 let firstSampledAt = DispatchTime.now().uptimeNanoseconds
                 try await awaitStabilityWindow(since: firstSampledAt)
                 try check()
@@ -2305,6 +2533,30 @@ extension NativeExecutor {
                     : scrollSurface ? NativeTargetValidation.scrollSurfaceFields(selectorFieldSet)
                     : NativeTargetValidation.requiredFields(selectorFields)
                 if try equivalent(first, frame: resolvedFrame, second, frame: resolvedNext, fields: consumed) {
+                    // Model-layer AX frames are blind to an in-flight UIView
+                    // animation. Ask XCTest whether any animation is running:
+                    // true means there is no such gap, so admit immediately at
+                    // zero extra cost. false may be an unrelated spinner, so
+                    // decide from target-local pixel displacement instead of
+                    // waiting for global animation idle.
+                    if pixelAction, let target = second, target.index != nil {
+                        let animationsFinished = (try? ViloxNativeEvents.animationsFinished(for: XCUIApplication(bundleIdentifier: request.app)))?.boolValue
+                        if animationsFinished != true {
+                            if idleAtFirst {
+                                frame = resolvedNext
+                                continue
+                            }
+                            let afterShot = XCUIScreen.main.screenshot().image.cgImage
+                            if let firstShot, let afterShot, pixelMotion(frame: resolvedNext, target: target,
+                                                                          firstShot: firstShot, afterShot: afterShot) == true {
+                                // The AX pair is stale because the model layer
+                                // already holds the endpoint; resample under the
+                                // same act deadline and rebuild the pair.
+                                frame = try await admissionSample()
+                                continue
+                            }
+                        }
+                    }
                     return (resolvedNext, second)
                 }
                 frame = resolvedNext

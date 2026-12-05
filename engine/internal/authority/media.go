@@ -96,9 +96,13 @@ func (m *Media) ServeScreen(w http.ResponseWriter, r *http.Request) {
 	interval := time.Second / time.Duration(fps)
 	source := m.Authority.providers[device.Platform]
 	if device.Platform != "android" {
-		streamer := source.(interface {
+		streamer, ok := source.(interface {
 			MJPEG(context.Context, contracts.Device, int, int) (io.ReadCloser, error)
 		})
+		if !ok {
+			http.Error(w, "DEVICE_MJPEG_UNSUPPORTED", http.StatusNotImplemented)
+			return
+		}
 		stream, err := streamer.MJPEG(r.Context(), device, fps, maxSide)
 		if err != nil {
 			return

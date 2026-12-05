@@ -51,9 +51,6 @@ type cellRun struct {
 	mu           sync.Mutex
 	nextStep     int
 	failedStep   int
-	lastFailed   int
-	reason       string
-	canceled     bool
 	flowStartSeq int64
 	flowSeq      int64
 	flows        []netplane.FlowSummary
@@ -160,7 +157,7 @@ func (o *Orchestrator) ExecuteCell(ctx context.Context, job CellJob) error {
 	execution, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	result, executeErr := o.Workers.ExecuteAttempt(execution, c.definition, c.workspaceID, c.workspace.Root, c.test.TestID, attemptID,
-		c.device.DeviceID, c.device.Platform, c.device.Kind, false, timeout)
+		c.device.DeviceID, c.device.Platform, c.device.Kind, timeout)
 	failures, failureErr := authorFailures(result)
 	switch {
 	case ctx.Err() != nil:
@@ -183,20 +180,11 @@ func (o *Orchestrator) ExecuteCell(ctx context.Context, job CellJob) error {
 		if o.deviceGone(ctx, c.device.DeviceID) {
 			reason = "DEVICE_DISCONNECTED"
 		}
-		if c.lastFailed != 0 {
-			c.failedStep = c.lastFailed
-		}
 	} else {
-		// A dialog recovery retry can leave an earlier failed step behind. The
-		// worker's completed result wins; the cell did not fail.
 		c.failedStep = 0
 	}
 	return nil
 }
-
-// deviceGone distinguishes a transport loss from an authored failure. A
-// disconnected device is reported with its own reason so the scheduler can
-// requeue this cell once after the device returns.
 func (o *Orchestrator) deviceGone(ctx context.Context, deviceID string) bool {
 	if o.Authority == nil {
 		return false
@@ -268,7 +256,6 @@ func (c *cellRun) closeFlows(ctx context.Context) {
 			select {
 			case <-c.flowsDone:
 			case <-ctx.Done():
-				break
 			}
 			c.mu.Lock()
 			after := c.flowSeq
@@ -307,7 +294,6 @@ func (c *cellRun) flowStart() int64 {
 	return c.flowStartSeq
 }
 
-// putEvidence keeps model/attachment bytes only for the life of this cell.
 func (c *cellRun) putEvidence(kind string, body []byte) (contracts.EvidenceItem, error) {
 	if c.o.Evidence == nil {
 		return contracts.EvidenceItem{}, errors.New("EVIDENCE_STORE_UNAVAILABLE")

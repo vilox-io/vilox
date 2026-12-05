@@ -27,10 +27,10 @@ export class LocalRuntime {
       const path = directory + '/vilox-native-runtime.json';
       if (fs.statSync(path).size > 1024) { return '本机诊断记录不可读'; }
       const value = JSON.parse(fs.readTextSync(path)) as RuntimeDiagnostic;
-      if (['prepared', 'listening', 'closed'].indexOf(value.phase) < 0) {
+      if (['prepared', 'listening'].indexOf(value.phase) < 0) {
         return '本机诊断记录不可读';
       }
-      const phase = value.phase === 'listening' ? '已监听' : value.phase === 'closed' ? '已关闭' : '已准备';
+      const phase = value.phase === 'listening' ? '已监听' : '已准备';
       return '上次程序阶段：' + phase + '；当前可用性由电脑检查';
     } catch (error) { return '尚无本机程序记录；请在电脑准备测试'; }
   }
