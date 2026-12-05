@@ -299,8 +299,9 @@ func (batchCommands) RunFile(ctx context.Context, command providers.Command, pat
 // device serialize on a per-device mutex: while one run prepares, others
 // wait, and once it finishes every later caller observes the prepared session
 // (or its absence) instead of racing a second preparation. A device that
-// already carries a live session is never prepared again here; the manual
-// `vilox device prepare` remains the explicit way to replace it.
+// already carries a live session is only reused when it was prepared for the
+// same workspace; a different workspace triggers re-preparation so the
+// device-side allowed app scope matches the cases about to run.
 func (o *Orchestrator) ensureRunDevicePrepared(ctx context.Context, deviceID, workspace string) error {
 	value, _ := o.prepareLocks.LoadOrStore(deviceID, &sync.Mutex{})
 	lock := value.(*sync.Mutex)
@@ -310,7 +311,7 @@ func (o *Orchestrator) ensureRunDevicePrepared(ctx context.Context, deviceID, wo
 	if err != nil {
 		return err
 	}
-	if live.SessionID != "" {
+	if live.SessionID != "" && o.Authority.PreparedWorkspace(deviceID) == workspace {
 		return nil
 	}
 	_, err = o.Authority.PrepareDevice(ctx, deviceID, providers.Preparation{WorkspaceID: workspace})

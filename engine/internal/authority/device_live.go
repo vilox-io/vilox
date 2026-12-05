@@ -173,6 +173,21 @@ func (a *Authority) rememberPrepared(device contracts.Device) {
 	a.mu.Unlock()
 }
 
+func (a *Authority) rememberPreparedWorkspace(device contracts.Device, workspace string) {
+	a.mu.Lock()
+	a.prepared[device.DeviceID] = device
+	a.preparedWorkspace[device.DeviceID] = workspace
+	a.mu.Unlock()
+}
+
+// PreparedWorkspace returns the workspace that most recently prepared this
+// device, or empty when the device was never prepared in this process.
+func (a *Authority) PreparedWorkspace(deviceID string) string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.preparedWorkspace[deviceID]
+}
+
 // NextNativeSequence allocates the next dispatch sequence for the prepared
 // native session. The executor rejects sequences that do not increase within
 // a session, so the counter belongs to the device connection rather than to
