@@ -74,7 +74,7 @@ type Action = contracts.WebAction
 // The returned raw value is the protocol method's result (without its envelope).
 type Page interface {
 	Call(context.Context, string, map[string]any, bool) (json.RawMessage, error)
-	FrameDocument(context.Context, string) (FrameDocument, error)
+	FrameDocument(context.Context, string, string) (FrameDocument, error)
 	Close() error
 }
 

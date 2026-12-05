@@ -123,11 +123,11 @@ func (p *webKitFramePage) Call(ctx context.Context, method string, params map[st
 	return p.connection.call(ctx, p.target, method, params, mutation)
 }
 func (p *webKitFramePage) Close() error { return nil } // closed with its owned page relay
-func (p *webKitFramePage) FrameDocument(ctx context.Context, host string) (FrameDocument, error) {
-	return p.connection.frameDocument(ctx, p.target, host)
+func (p *webKitFramePage) FrameDocument(ctx context.Context, host string, url string) (FrameDocument, error) {
+	return p.connection.frameDocument(ctx, p.target, host, url)
 }
-func (p *webKitPage) FrameDocument(ctx context.Context, host string) (FrameDocument, error) {
-	return p.frameDocument(ctx, p.target, host)
+func (p *webKitPage) FrameDocument(ctx context.Context, host string, url string) (FrameDocument, error) {
+	return p.frameDocument(ctx, p.target, host, url)
 }
 
 func (p *webKitPage) enableFrames(ctx context.Context, target string) error {
@@ -297,12 +297,12 @@ func (p *webKitPage) frameContext(ctx context.Context, target, host string) (str
 	p.mu.Unlock()
 	return id, session, found, stale, nil
 }
-func (p *webKitPage) frameDocument(ctx context.Context, target, host string) (FrameDocument, error) {
+func (p *webKitPage) frameDocument(ctx context.Context, target, host, url string) (FrameDocument, error) {
 	frameID, session, c, stale, err := p.frameContext(ctx, target, host)
 	if err != nil {
 		return FrameDocument{}, err
 	}
-	params := map[string]any{"expression": "document", "contextId": c.ID, "returnByValue": false, "objectGroup": "vilox"}
+	params := map[string]any{"expression": frameDocumentExpression(url), "contextId": c.ID, "returnByValue": false, "objectGroup": "vilox"}
 	raw, err := p.call(ctx, session, "Runtime.evaluate", params, false)
 	if err != nil {
 		return FrameDocument{}, err
