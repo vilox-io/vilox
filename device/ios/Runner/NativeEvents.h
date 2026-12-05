@@ -41,10 +41,6 @@ typedef NS_ENUM(NSInteger, ViloxNativeErrorCode) {
 // result only means the animation monitor did not settle; callers must reread
 // target facts and decide from that fresh capture.
 + (nullable NSNumber *)waitForQuiescenceForApplication:(XCUIApplication *)app timeout:(NSTimeInterval)timeout error:(NSError **)error;
-// Read-only snapshot of XCTest's animation monitor. YES means no animation is
-// running anywhere in the App; NO is unknown scope (the animation may belong
-// to an unrelated view), so callers must decide with target-local evidence.
-+ (nullable NSNumber *)animationsFinishedForApplication:(XCUIApplication *)app error:(NSError **)error;
 // Resolve only the retained AX target for input preflight; never recapture the full screen.
 + (nullable NSDictionary *)targetStateForElement:(XCUIElement *)element application:(XCUIApplication *)app fields:(NSSet<NSString *> *)fields error:(NSError **)error;
 // Independent daemon routing at the SDK activation point. YES proves target

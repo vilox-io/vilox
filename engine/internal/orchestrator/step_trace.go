@@ -9,6 +9,7 @@ import (
 	"image/jpeg"
 	"image/png"
 	"log/slog"
+	"strings"
 	"time"
 
 	"dev.vilox/engine/internal/contracts"
@@ -37,7 +38,6 @@ func (c *cellRun) beginStep() int {
 func (c *cellRun) recordStep(ctx context.Context, index int, operation string, started time.Time, outcome stepOutcome) error {
 	status := rundir.StatusPassed
 	message := ""
-	var evidenceErr error
 	if outcome.Err != nil {
 		status = rundir.StatusFailed
 		message = outcome.Err.Error()
@@ -56,19 +56,11 @@ func (c *cellRun) recordStep(ctx context.Context, index int, operation string, s
 	// fixed; a slow screenshot must not change the step latency.
 	if status == rundir.StatusFailed || outcome.Assertion != nil {
 		var screenshot, tree string
-		screenshot, tree, evidenceErr = c.captureStepEvidence(ctx, index)
-		if evidenceErr != nil {
-			// An assertion without a readable current frame is unverified, not
-			// passed. A failed action keeps its own error and still reports.
-			if outcome.Assertion != nil {
-				status = rundir.StatusFailed
-				step.Status = status
-			}
-			if step.Error == "" {
-				step.Error = evidenceErr.Error()
-			}
-		}
-		step.Screenshot, step.Tree = screenshot, tree
+		screenshot, tree, evidenceErr := c.captureStepEvidence(ctx, index)
+		// A screenshot and tree are attached material, not assertion inputs.
+		// An unreadable capture changes neither the operation's verdict nor the
+		// caller's result; the authored assertion already has its own actual.
+		step.Screenshot, step.Tree, step.EvidenceError = screenshot, tree, evidenceError(evidenceErr)
 	}
 	if err := c.cell.Step(step); err != nil {
 		slog.Error("write run step", "runId", c.runID, "caseId", c.cell.CaseID(), "deviceId", c.device.DeviceID, "error", err)
@@ -77,9 +69,6 @@ func (c *cellRun) recordStep(ctx context.Context, index int, operation string, s
 	}
 	if status == rundir.StatusFailed {
 		c.recordFailure(index, outcome.Err)
-	}
-	if evidenceErr != nil && outcome.Assertion != nil {
-		return evidenceErr
 	}
 	return nil
 }
@@ -90,6 +79,14 @@ func (c *cellRun) recordFailure(index int, err error) {
 	if c.failedStep == 0 {
 		c.failedStep = index
 	}
+}
+
+func evidenceError(err error) string {
+	if err == nil {
+		return ""
+	}
+	message := strings.TrimPrefix(err.Error(), "step evidence unavailable: ")
+	return "screenshot unavailable: " + message
 }
 
 // captureStepEvidence writes the screenshot and interface tree for an

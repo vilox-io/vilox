@@ -2163,25 +2163,6 @@ static id<XCUIElementSnapshot> ViloxVisibleScrollTarget(XCUIElement *element, XC
         return nil;
     }
 }
-+ (NSNumber *)animationsFinishedForApplication:(XCUIApplication *)app error:(NSError **)error {
-    @try {
-        if (!NSThread.isMainThread || !ViloxRequires(app, @[@"applicationImpl"])) {
-            if (error) *error = ViloxEventError(@"XCTest animation monitor interface unavailable");
-            return nil;
-        }
-        id implementation = [app applicationImpl];
-        id process = ViloxRequires(implementation, @[@"currentProcess"]) ? [implementation currentProcess] : nil;
-        if (!ViloxRequires(process, @[@"animationsHaveFinished"]) ||
-            !ViloxHasTypedGetter(process, @selector(animationsHaveFinished), @encode(BOOL))) {
-            if (error) *error = ViloxEventError(@"XCTest animation monitor interface unavailable");
-            return nil;
-        }
-        return @([process animationsHaveFinished]);
-    } @catch (NSException *exception) {
-        if (error) *error = ViloxEventError(@"XCTest animation monitor read raised an exception");
-        return nil;
-    }
-}
 + (BOOL)springboardAlertPresent {
     @try {
         XCUIApplication *springboard = [[XCUIApplication alloc] initWithBundleIdentifier:@"com.apple.springboard"];
