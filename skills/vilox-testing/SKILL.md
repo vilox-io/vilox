@@ -141,7 +141,9 @@ Engine 推送 `capture.flow` 事件(CLI `vilox engine events` 或 SSE 读取),
 `vilox-ca-key.pem` 保存在 Engine 状态目录。代理路径按平台:
 
 - Android(模拟器和真机):Engine 自动设置系统代理。
-- iOS 模拟器:抓包期间临时切 Mac 系统代理,结束或关闭时恢复。
+- iOS 模拟器:抓包期间临时切 Mac 系统代理,结束或关闭时恢复。Mac 入口只解密
+  `captureHosts` 和当前环境 `hostsOverrides` 中的域名;两者都为空时不解密 HTTPS,
+  其他流量经原系统代理直通,原代理为空时直连。
 - HarmonyOS 模拟器:Engine 在抓包期间用 `hdc rport` 建立固定端口反向映射,
   结束或关闭时撤销;在 WLAN 代理中填 `127.0.0.1:<端口>`。
 - HarmonyOS 真机和 iPhone 真机:在 WLAN/Wi-Fi 代理中手动填 Mac 局域网
