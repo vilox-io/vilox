@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { call } from "../bridge";
 import { useStudio } from "../StudioContext";
-import type { ModelView } from "../studio-state";
+import type { ModelSettings as ModelSettingsResult } from "../generated/protocol";
 import { Button, Field, Input, Select, toast } from "../ui";
 
 const REASONING = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
@@ -9,24 +9,32 @@ const REASONING = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
 export function ModelSettings() {
   const { online, workspace, setError } = useStudio();
   const [provider, setProvider] = useState("");
+  const [baseUrl, setBaseUrl] = useState("");
   const [model, setModel] = useState("");
   const [reasoning, setReasoning] = useState("");
+  const [apiKey, setApiKey] = useState("");
+  const [apiKeySet, setApiKeySet] = useState(false);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
 
+  function show(settings: ModelSettingsResult) {
+    const bound = settings.bindings.generate;
+    const connection = settings.connections.find(item => item.connectionId === bound) ?? settings.connections[0];
+    setProvider(connection?.provider ?? "");
+    setBaseUrl(connection?.endpoint ?? "");
+    setModel(connection?.model ?? "");
+    setReasoning(connection?.reasoningEffort ?? "");
+    setApiKeySet(connection?.apiKeySet ?? false);
+    setApiKey("");
+  }
+
   useEffect(() => {
-    setProvider("");
-    setModel("");
-    setReasoning("");
+    show({ workspaceId: "", revision: 0, connections: [], bindings: {} } as ModelSettingsResult);
     if (!online || !workspace) return;
     let active = true;
     setLoading(true);
     void call("model.get", workspace, {}).then(value => {
-      if (!active) return;
-      const settings = value as unknown as ModelView;
-      setProvider(settings.provider ?? "");
-      setModel(settings.model ?? "");
-      setReasoning(settings.reasoning ?? "");
+      if (active) show(value as ModelSettingsResult);
     }).catch(reason => {
       if (active) setError(reason instanceof Error ? reason.message : String(reason));
     }).finally(() => {
@@ -40,11 +48,14 @@ export function ModelSettings() {
     setSaving(true);
     setError("");
     try {
-      await call("model.set", workspace, {
+      const params: Record<string, string> = {
         provider: provider.trim(),
+        baseUrl: baseUrl.trim(),
         model: model.trim(),
         reasoning,
-      });
+      };
+      if (apiKey.trim()) params.apiKey = apiKey.trim();
+      show(await call("model.set", workspace, params) as ModelSettingsResult);
       toast("模型设置已保存", "ok");
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason));
@@ -53,6 +64,7 @@ export function ModelSettings() {
     }
   }
 
+  const busy = loading || saving;
   return (
     <section className="settings-section" aria-label="模型">
       <div className="settings-section-head">
@@ -64,41 +76,28 @@ export function ModelSettings() {
         <p className="settings-offline-note">连接引擎后显示模型设置。</p>
       ) : (
         <div className="settings-form">
-          <Field label="Provider" hint="OpenAI 兼容服务或 anthropic。">
-            <Input
-              value={provider}
-              disabled={loading || saving}
-              placeholder="openai"
-              onChange={event => setProvider(event.target.value)}
-            />
+          <Field label="Provider" hint="OpenAI 兼容服务填 openai，Claude 填 anthropic。">
+            <Input value={provider} disabled={busy} placeholder="openai" onChange={event => setProvider(event.target.value)} />
+          </Field>
+          <Field label="服务地址" hint="例如 https://api.openai.com/v1 或本机网关地址。">
+            <Input value={baseUrl} disabled={busy} placeholder="https://..." onChange={event => setBaseUrl(event.target.value)} />
           </Field>
           <Field label="Model" hint="直接填写模型名，例如 gpt-6.2-sol。">
-            <Input
-              value={model}
-              disabled={loading || saving}
-              placeholder="模型名"
-              onChange={event => setModel(event.target.value)}
-            />
+            <Input value={model} disabled={busy} placeholder="模型名" onChange={event => setModel(event.target.value)} />
+          </Field>
+          <Field label="API Key" hint={apiKeySet ? "已保存。留空表示不修改。" : "保存在本机 Engine，不会回显。"}>
+            <Input type="password" autoComplete="off" value={apiKey} disabled={busy} placeholder={apiKeySet ? "••••••••" : "sk-..."} onChange={event => setApiKey(event.target.value)} />
           </Field>
           <Field label="推理强度" hint="服务不支持时留空。">
-            <Select
-              value={reasoning}
-              disabled={loading || saving}
-              onChange={event => setReasoning(event.target.value)}
-            >
+            <Select value={reasoning} disabled={busy} onChange={event => setReasoning(event.target.value)}>
               <option value="">默认</option>
               {REASONING.map(value => <option key={value} value={value}>{value}</option>)}
             </Select>
           </Field>
           <div className="settings-actions">
-            <Button
-              variant="primary"
-              disabled={loading || saving || !model.trim()}
-              onClick={() => void save()}
-            >
+            <Button variant="primary" disabled={busy || !model.trim() || !baseUrl.trim()} onClick={() => void save()}>
               {saving ? "..." : "保存"}
             </Button>
-            <span className="settings-note">任务计划和用例生成使用这里的模型。</span>
           </div>
         </div>
       )}

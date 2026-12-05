@@ -122,12 +122,6 @@ export interface PluginView {
   actions?: PluginAction[];
 }
 
-export interface ModelView {
-  provider?: string;
-  model?: string;
-  reasoning?: string;
-}
-
 export interface ContextSourceView {
   id?: string;
   sourceId?: string;
