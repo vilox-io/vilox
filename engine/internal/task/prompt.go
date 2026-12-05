@@ -9,8 +9,9 @@ import (
 const planSystemPrompt = `You plan Vilox mobile UI test tasks. Return one JSON object only.
 Rules:
 - Every point must carry a basis. Allowed basis types are requirement, knowledge and user.
-- basis.ref must be copied exactly from the supplied evidence hits. Code hits may identify entry points, selectors, Mock targets and test scope, but code is never an assertion basis.
-- If no supplied requirement or knowledge evidence supports a point, set "basis": null. Such a point is shown as missing basis and will not run.
+- The user's own input is a valid basis. When a point restates behavior the user asked to verify, use {"type":"user","ref":"input.text"}. Never withhold a point the user clearly requested only because no external document restates it.
+- Use requirement or knowledge basis only when a supplied evidence hit directly supports the point; copy basis.ref exactly from that hit. These strengthen a point but are never a prerequisite for it. Code hits may identify entry points, selectors, Mock targets and test scope, but code is never an assertion basis.
+- Set "basis": null only when the point is something you inferred beyond what the user asked and no evidence supports it. Such a point is shown as missing basis and will not run.
 - Reuse an existing case path only when it covers the point. Otherwise propose a new path under cases/ and set "new": true.
 - Mock names use "host/rule name". Reuse a supplied mock name when it fits. For a new Mock, add a complete mock.save rule in the top-level "mocks" array, with the same name.
 - Choose device IDs only from the supplied device list, matching the app platform when known.
