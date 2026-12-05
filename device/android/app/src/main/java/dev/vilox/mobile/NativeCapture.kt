@@ -56,9 +56,10 @@ internal class NativeCapture(private val ui: UiAutomation, private val session: 
     } }
     private data class Frame(val app: String, val sessionId: String, val width: Int, val height: Int, val windowId: Int,
                              val windows: List<CaptureWindow>, val nodes: JSONArray,
-                             val targets: Map<String, AccessibilityNodeInfo>, val png: ByteArray, val rotation: Int?)
+                             val targets: Map<String, AccessibilityNodeInfo>, val png: ByteArray, val rotation: Int?,
+                             val treeComplete: Boolean = true)
     private data class Snapshot(val fingerprint: CaptureFingerprint, val nodes: JSONArray,
-                                val targets: Map<String, AccessibilityNodeInfo>)
+                                val targets: Map<String, AccessibilityNodeInfo>, val treeComplete: Boolean = true)
     private class CaptureTiming(val captureSeq: String, val projection: String) {
         var attempts = 0
         var cacheNs = 0L; var rootNs = 0L; var treeNs = 0L; var windowsNs = 0L
@@ -450,6 +451,14 @@ internal class NativeCapture(private val ui: UiAutomation, private val session: 
             val generation = eventGeneration.get()
             val source = try { snapshot(capture, null, current, fields = fields, timing = timing) }
                 catch (change: CaptureChanged) {
+                    // A missing in-scope root is a stable observation fact, not
+                    // a torn frame. Return an empty observation with an unknown
+                    // app context so case deadlines continue polling in the
+                    // Engine instead of burning device time on transport 409s.
+                    if (change.rootMissing) {
+                        return Snapshot(CaptureFingerprint(session.id, "unknown", -1,
+                            eventGeneration.get(), emptyList()), JSONArray(), emptyMap(), treeComplete = false)
+                    }
                     // A published read observes the same replacement window as
                     // action readiness. Discard the torn frame and wait for a
                     // real event/checkpoint instead of returning a transient 409.
@@ -517,7 +526,7 @@ internal class NativeCapture(private val ui: UiAutomation, private val session: 
             val nodes = source.nodes
             clipTree(nodes, size.x, size.y)
             timing.stage = "projection"
-            return@timedRead JSONObject().put("treeStructure", "hierarchical").put("treeComplete", true).put("tree", nodes)
+            return@timedRead JSONObject().put("treeStructure", "hierarchical").put("treeComplete", source.treeComplete).put("tree", nodes)
                 .put("appContext", source.fingerprint.app).put("captureSeq", capture)
                 .put("sessionId", source.fingerprint.sessionId)
                 .put("viewport", JSONObject().put("physicalSize", JSONArray(listOf(size.x, size.y)))
@@ -536,7 +545,7 @@ internal class NativeCapture(private val ui: UiAutomation, private val session: 
                 .put("logicalSize", JSONArray(listOf(frame.width, frame.height)))
                 .put("orientation", if (frame.width > frame.height) "landscape" else "portrait")
                 .put("transform", JSONArray(listOf(1, 0, 0, 1, 0, 0))))
-        if (projection != "pixels") result.put("treeStructure", "hierarchical").put("treeComplete", true)
+        if (projection != "pixels") result.put("treeStructure", "hierarchical").put("treeComplete", frame.treeComplete)
             .put("tree", frame.nodes).put("keyboardVisible", frame.windows.any { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD })
         if (projection != "tree") result.put("screenshot", Base64.encodeToString(frame.png, Base64.NO_WRAP))
         synchronized(frames) {
@@ -588,7 +597,8 @@ internal class NativeCapture(private val ui: UiAutomation, private val session: 
                 clipTree(source.nodes, size.x, size.y)
                 timing.stage = "publish"
                 return@timedRead publish(capture, projection, Frame(source.fingerprint.app, source.fingerprint.sessionId, size.x, size.y,
-                    source.fingerprint.activeWindowId, source.fingerprint.windows, source.nodes, source.targets, byteArrayOf(), rotation)).also { retained = true }
+                    source.fingerprint.activeWindowId, source.fingerprint.windows, source.nodes, source.targets, byteArrayOf(), rotation,
+                    source.treeComplete)).also { retained = true }
             } finally { if (!retained) releaseTargets(source.targets) }
         }
         if (projection == "pixels") {
@@ -610,7 +620,7 @@ internal class NativeCapture(private val ui: UiAutomation, private val session: 
                 val encoded = encodeScreenshot(image, current, timing)
                 timing.stage = "publish"
                 return@timedRead publish(capture, projection, Frame(identity.first, sessionId, size.x, size.y, identity.second,
-                    windows, JSONArray(), emptyMap(), encoded, rotation))
+                    windows, JSONArray(), emptyMap(), encoded, rotation, treeComplete = false))
             } finally { image.recycle() }
         }
         require(projection == "combined") { "unknown observation projection" }
@@ -624,7 +634,8 @@ internal class NativeCapture(private val ui: UiAutomation, private val session: 
             val encoded = encodeScreenshot(image, current, timing)
             timing.stage = "publish"
             return@timedRead publish(capture, projection, Frame(source.fingerprint.app, source.fingerprint.sessionId, image.width, image.height,
-                source.fingerprint.activeWindowId, source.fingerprint.windows, source.nodes, source.targets, encoded, rotation)).also { retained = true }
+                source.fingerprint.activeWindowId, source.fingerprint.windows, source.nodes, source.targets, encoded, rotation,
+                source.treeComplete)).also { retained = true }
         } finally {
             image.recycle()
             if (!retained) releaseTargets(source.targets)
