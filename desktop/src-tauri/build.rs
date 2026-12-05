@@ -5,16 +5,8 @@ fn main() {
             "events_start",
             "events_stop",
             "engine_start",
-            "engine_status",
-            "report_save",
-            "report_cancel",
-            "report_archive_open",
-            "report_archive_evidence",
-            "report_archive_close",
             "studio_pick",
             "studio_reveal",
-            "studio_tray_status",
-            "wireless_open_device_hub",
         ]),
     ))
     .expect("Tauri application manifest");

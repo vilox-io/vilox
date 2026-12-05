@@ -31,12 +31,6 @@ func New(tool string, r *providers.AgentRegistry, executorArtifact string) *Prov
 }
 
 func (p *Provider) PlanPreparation(ctx context.Context, r contracts.PreparationRecord, prep providers.Preparation) (contracts.PreparationRecord, error) {
-	if r.Kind == "wireless" {
-		if _, _, err := frozenWirelessIdentity(r); err != nil {
-			return r, err
-		}
-		return p.PlatformProvider.PlanPreparation(ctx, r, prep)
-	}
 	if prep.Artifact == "" {
 		prep.Artifact = p.ExecutorArtifact
 	}
@@ -55,8 +49,6 @@ func (p *Provider) PlanPreparation(ctx context.Context, r contracts.PreparationR
 	if e = p.SetupParameters(ctx, &r, prep, artifact); e != nil {
 		return r, e
 	}
-	r.BindingProof["androidTransportId"] = transport.id
-	r.BindingProof["debugTarget"] = transport.target
 	if !packageID.MatchString(providers.Parameter(r, "app")) {
 		return r, errors.New("ANDROID_APP_ID_REQUIRED")
 	}
@@ -64,31 +56,18 @@ func (p *Provider) PlanPreparation(ctx context.Context, r contracts.PreparationR
 	if e != nil {
 		return r, e
 	}
-	hash, e := providers.ArtifactHash(artifact)
-	if e != nil {
-		return r, e
-	}
-	r.Parameters["artifactHash"] = hash
 	r.BindingProof["androidUserId"] = user
-	boot, e := transportBoot(ctx, transport)
-	if e != nil {
-		return r, e
-	}
-	r.BindingProof["androidNativeBootIdentity"] = boot
-	providers.AddStep(&r, "configure", "private_material")
+	providers.AddStep(&r, "configure")
 	providers.AddStep(&r, "hide_error_dialogs")
 	providers.AddStep(&r, "install")
-	providers.AddStep(&r, "app_command", "android_app_command")
+	providers.AddStep(&r, "app_command")
 	providers.AddStep(&r, "bootstrap")
-	providers.AddStep(&r, "launch", "android_native_process", "native_launcher")
+	providers.AddStep(&r, "launch", "native_launcher")
 	providers.AddStep(&r, "native_connect", "native_transport")
 	return r, nil
 }
 
 func (p *Provider) ExecutePreparation(ctx context.Context, r contracts.PreparationRecord, index int) (providers.PreparationResult, error) {
-	if r.Kind == "wireless" {
-		return p.executeCarrierPreparation(ctx, r, index)
-	}
 	transport, e := p.verifiedPreparationTransport(ctx, r)
 	if e != nil {
 		return providers.PreparationResult{}, e
@@ -116,7 +95,7 @@ func (p *Provider) executeNativePreparation(ctx context.Context, r contracts.Pre
 		if e = p.SaveBootstrap(r, bootstrap); e != nil {
 			return providers.PreparationResult{}, e
 		}
-		return providers.PreparationResult{Binding: map[string]any{"artifactSnapshot": snapshot}, Resources: providers.FinishedResources(r, index, true)}, nil
+		return providers.PreparationResult{Binding: map[string]any{"artifactSnapshot": snapshot}}, nil
 	case "hide_error_dialogs":
 		if e = p.hideAndroidErrorDialogs(ctx, transport); e != nil {
 			return providers.PreparationResult{}, e
@@ -125,7 +104,7 @@ func (p *Provider) executeNativePreparation(ctx context.Context, r contracts.Pre
 	case "install":
 		return p.preparationInstall(ctx, r, index, transport)
 	case "app_command":
-		return p.prepareAppCommand(ctx, r, index, transport)
+		return providers.PreparationResult{}, p.prepareAppCommand(ctx, r, transport)
 	case "bootstrap":
 		config, raw, err := p.LoadBootstrap(r)
 		if err != nil {
@@ -145,20 +124,18 @@ func (p *Provider) executeNativePreparation(ctx context.Context, r contracts.Pre
 		}
 		return providers.PreparationResult{Resources: providers.FinishedResources(r, index, true)}, nil
 	case "native_connect":
-		process, e := p.waitNativeEndpoint(ctx, r, transport)
+		endpoint, e := p.waitNativeEndpoint(ctx, r, transport)
 		if e != nil {
 			return providers.PreparationResult{Resources: providers.FinishedResources(r, index, false)},
 				&providers.PrepareError{Code: e.Error(), BeforeEffect: true, Cause: e}
 		}
-		result, e := p.nativeProviderOnTransport(transport).ConnectPrepared(ctx, r, index, process.Endpoint)
+		result, e := p.nativeProviderOnTransport(transport).ConnectPrepared(ctx, r, index, endpoint)
 		if e != nil {
 			return result, e
 		}
 		if result.Device.SessionID == "" {
 			return result, errors.New("empty native session")
 		}
-		process.SessionID = result.Device.SessionID
-		result.Binding["androidNativeProcess"] = process
 		return result, nil
 	default:
 		return providers.PreparationResult{}, errors.New("UNKNOWN_PREPARATION_STEP")
@@ -194,42 +171,4 @@ func androidTool(name string) (string, error) {
 		}
 	}
 	return "", fmt.Errorf("official Android SDK build tool unavailable")
-}
-
-func (p *Provider) executeCarrierPreparation(ctx context.Context, r contracts.PreparationRecord, index int) (providers.PreparationResult, error) {
-	step := r.Steps[index].Kind
-	switch step {
-	case "wireless_connect":
-		result, err := p.PlatformProvider.ExecutePreparation(ctx, r, index)
-		if err != nil {
-			return result, err
-		}
-		carrier := r.BaseDevice
-		carrier.DebugTarget = providers.Parameter(r, "address")
-		if _, _, err := frozenWirelessIdentity(r); err != nil {
-			return result, err
-		}
-		transport, err := p.pinTransport(ctx, carrier)
-		if err != nil {
-			return result, err
-		}
-		if transport.target != carrier.DebugTarget {
-			return result, errors.New("ANDROID_REQUESTED_WIRELESS_CARRIER_NOT_VERIFIED")
-		}
-		result.Binding = map[string]any{"androidTransportId": transport.id, "debugTarget": carrier.DebugTarget}
-		return result, nil
-	case "wireless_native":
-		transport, err := p.verifiedWirelessTransport(ctx, r)
-		if err != nil {
-			return providers.PreparationResult{}, err
-		}
-		result, err := p.nativeProviderOnTransport(transport).ConnectPrepared(ctx, r, index, providers.BindingString(r, "endpoint"))
-		if err == nil {
-			result.Binding["androidTransportId"] = transport.id
-			result.Binding["debugTarget"] = transport.target
-		}
-		return result, err
-	default:
-		return providers.PreparationResult{}, errors.New("UNKNOWN_PREPARATION_STEP")
-	}
 }

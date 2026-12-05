@@ -24,21 +24,7 @@ func (p *Provider) shell(ctx context.Context, d contracts.Device, args []string)
 	return providers.Run(ctx, providers.Command{Tool: p.Tool, Args: []string{"-s", d.DebugTarget, "shell", strings.Join(words, " ")}})
 }
 
-func validateReplacementAPK(ctx context.Context, app, artifact string) error {
-	if artifact == "" {
-		return errors.New("INSTALL_ARTIFACT_REQUIRED")
-	}
-	aapt, err := androidTool("aapt2")
-	if err != nil {
-		return err
-	}
-	info, err := providers.Run(ctx, providers.Command{Tool: aapt, Args: []string{"dump", "badging", artifact}})
-	if err != nil || !strings.Contains(string(info), "package: name='"+app+"'") {
-		return errors.New("APK_PACKAGE_IDENTITY_MISMATCH")
-	}
-	return nil
-}
-func validateReset(ctx context.Context, r providers.ResetRequest) error {
+func (p *Provider) validateReset(ctx context.Context, d contracts.Device, r providers.ResetRequest) error {
 	if !packageID.MatchString(r.App) {
 		return errors.New("RESET_APP_SCOPE_REQUIRED")
 	}
@@ -46,13 +32,13 @@ func validateReset(ctx context.Context, r providers.ResetRequest) error {
 	case "app-data":
 		return nil
 	case "reinstall":
-		return validateReplacementAPK(ctx, r.App, r.Artifact)
+		return p.ValidateInstallArtifact(ctx, d, r.App, r.Artifact)
 	default:
 		return errors.New("RESET_UNSUPPORTED")
 	}
 }
 func (p *Provider) Reset(ctx context.Context, d contracts.Device, request providers.ResetRequest) error {
-	if err := validateReset(ctx, request); err != nil {
+	if err := p.validateReset(ctx, d, request); err != nil {
 		return err
 	}
 	user, err := p.preparedAndroidUser(ctx, d)
