@@ -2,6 +2,7 @@ import {asset} from "./author.js";
 import { randomUUID } from "node:crypto";
 import { ownOperation, sendOperation, op, OpError } from "./operation.js";
 import { runtime } from "./runtime.js";
+import { duration } from "./duration.js";
 import type { AttemptNetRequestParams, AttemptNetCaptureParams, AttemptNetDecodeParams, CheckResult, NetworkCapturedRequest, NetworkFlowDecodeResult, NetworkMockMutation, NetworkMockRegistration, NetworkRequestMatch, NetworkRequestResult, NetworkRule,NetworkRecording,AttemptNetRecordStartParams,AttemptNetObserveParams,NetworkRequestObservation } from "./generated/protocol.js";
 
 /** Live waits stop after at least times matches; they do not prove an exact count. */
@@ -74,6 +75,12 @@ export function createNetworkScope() {
   }
   return {
     request: (match: NetworkRequestMatch, obligationId?: string) => new NetworkRequestExpectation(structuredClone(match), obligationId),
+    expectHit: (obligationId: string, options: { rule: string; within?: string }): Promise<unknown> =>
+      ownOperation(() => op("check.network", {
+        obligationId,
+        rule: options.rule,
+        timeoutMs: duration(options.within ?? `${runtime().context!.timeouts.assertionMs}ms`),
+      })),
     observe: (params: AttemptNetObserveParams, options: {signal?: AbortSignal} = {}): Promise<NetworkRequestObservation> =>
       ownOperation(() => sendOperation<NetworkRequestObservation>("net.observe", params, readSignal(options.signal))),
     capture: (match: NetworkRequestMatch, options: Omit<AttemptNetCaptureParams, "match"> & { signal?: AbortSignal } = {}): Promise<NetworkCapturedRequest> =>

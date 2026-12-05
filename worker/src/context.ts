@@ -65,6 +65,7 @@ export interface TestContext {
   net: {
     mock: ReturnType<typeof createNetworkScope>["mock"];
     request: (match: NetworkRequestMatch, obligationId?: string) => NetworkRequestExpectation;
+    expectHit: ReturnType<typeof createNetworkScope>["expectHit"];
     observe: ReturnType<typeof createNetworkScope>["observe"];
     capture: (match: NetworkRequestMatch, options?: Omit<AttemptNetCaptureParams, "match"> & { signal?: AbortSignal }) => Promise<NetworkCapturedRequest>;
     decode: ReturnType<typeof createNetworkScope>["decode"];
@@ -192,6 +193,7 @@ export async function makeContext(
     },
     net: {
       mock: network.mock, request: network.request, capture: network.capture, observe: network.observe,
+      expectHit: network.expectHit,
       decode: network.decode, record: network.record, replay: network.replay,
       proxy: () => op<NetworkProxyEndpoint>("net.proxy", {}),
       flows: (query = {}) => op<NetworkFlowsReadResult>("net.flows", query),

@@ -435,20 +435,21 @@ func (s *Service) Start(ctx context.Context, workspace string, params map[string
 		existingPaths = append(existingPaths, path)
 	}
 	sort.Strings(existingPaths)
+	authoredPaths := make([]string, 0, len(paths))
+	authoredPaths = append(authoredPaths, paths...)
+	allPaths := append(append([]string{}, existingPaths...), authoredPaths...)
+	sort.Strings(allPaths)
 	type runStep struct {
 		method string
 		params map[string]any
 	}
 	steps := []runStep{}
-	if len(existingPaths) > 0 {
-		params := map[string]any{"cases": existingPaths, "deviceIds": task.Devices, "kind": "run"}
+	if len(allPaths) > 0 {
+		params := map[string]any{"cases": allPaths, "deviceIds": task.Devices, "kind": "run"}
 		if task.App != (App{}) {
 			params["app"] = task.App
 		}
 		steps = append(steps, runStep{method: "run.start", params: params})
-	}
-	for _, path := range paths {
-		steps = append(steps, runStep{method: "case.qualify", params: map[string]any{"path": path, "deviceIds": task.Devices}})
 	}
 	started := []string{}
 	cancelStarted := func() {
