@@ -4971,6 +4971,11 @@
         "timeoutMs": {
           "type": "integer",
           "minimum": 1
+        },
+        "retry": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Accepted for forward compatibility. Currently has no effect because the worker does not implement per-test retry."
         }
       },
       "required": [

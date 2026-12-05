@@ -4,7 +4,7 @@ package contracts
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "50f4142516f92ae86121367f5ce7e2bcfdf3e9f298618e9618a17cf065fc5d28"
+const SchemaHash = "546d7f3a188269fc9d6499ad30e6050cf440975145d176d68ec00e9ddd86cb4d"
 const NativeSchemaHash = "08ea59e257d4e7d8658f80347ea98f0a3b014cf0d2cc263ca6869279cf41fad0"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
@@ -823,6 +823,7 @@ type AuthorTestOptions struct {
 	RuntimeKinds []string          `json:"runtimeKinds,omitempty,omitzero"`
 	Network      map[string]any    `json:"network,omitempty,omitzero"`
 	TimeoutMs    int64             `json:"timeoutMs,omitempty,omitzero"`
+	Retry        int64             `json:"retry,omitempty,omitzero"`
 }
 type Capability struct {
 	Operation       string            `json:"operation"`
