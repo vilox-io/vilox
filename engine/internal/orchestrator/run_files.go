@@ -333,6 +333,9 @@ func resolveRunCases(root string, paths []string) ([]runCaseSelection, []string,
 			seen[relative] = true
 			info, err := os.Stat(filepath.Join(root, filepath.FromSlash(relative)))
 			if err != nil {
+				if errors.Is(err, os.ErrNotExist) {
+					return nil, nil, fmt.Errorf("CASE_NOT_FOUND: %s (workspace root %s)", name, root)
+				}
 				return nil, nil, err
 			}
 			if info.IsDir() {

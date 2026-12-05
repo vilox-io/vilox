@@ -37,18 +37,20 @@ does not receive it and contains no private certificate trust logic.
 
 ## Run cases
 
-Use an existing workspace and exact device IDs. `--upstream-ca` records the
-backend CA in workspace environment configuration before starting the run:
+Use an existing workspace rooted at `lab/` and exact device IDs. Case paths are
+relative to that workspace root, so every Lab case starts with `tests/`.
+`--upstream-ca` records the backend CA in workspace environment configuration
+before starting the run:
 
 ```sh
 python3 lab/run.py --workspace WORKSPACE_ID \
   --upstream-ca /absolute/new-output/fresh-tls-material/ca.pem \
   --device ANDROID_ID --device HARMONY_ID --device IOS_SIM_ID --device IOS_PHYSICAL_ID \
   --output /absolute/new-output/new-run.json \
-  --case forms.vilox.ts --case ui.vilox.ts --case readiness.vilox.ts \
-  --case network.vilox.ts --case hybrid.vilox.ts \
-  --case lifecycle.vilox.ts --case shop.vilox.ts \
-  --case components.vilox.ts
+  --case tests/forms.vilox.ts --case tests/ui.vilox.ts --case tests/readiness.vilox.ts \
+  --case tests/network.vilox.ts --case tests/hybrid.vilox.ts \
+  --case tests/lifecycle.vilox.ts --case tests/shop.vilox.ts \
+  --case tests/components.vilox.ts
 ```
 
 The runner invokes `vilox run start --cases ... --device-ids ... --wait`,

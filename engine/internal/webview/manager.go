@@ -614,13 +614,6 @@ func (m *Manager) closeOwner(ctx context.Context, workspace, owner, device strin
 }
 
 func evidenceJSON(value any) []byte { raw, _ := json.Marshal(value); return raw }
-func (m *Manager) EvidenceForInput(ctx context.Context, workspace, id string) (string, error) {
-	var record struct {
-		EvidenceID string `json:"evidenceId"`
-	}
-	_, err := m.db.GetInWorkspace(ctx, "webview_input_receipt", id, workspace, &record)
-	return record.EvidenceID, err
-}
 
 // Close drains only this Engine's registered owners. It neither closes the DB
 // nor treats process exit as evidence that a remote forwarding rule vanished.

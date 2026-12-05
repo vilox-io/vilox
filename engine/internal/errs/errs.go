@@ -46,3 +46,17 @@ func IsCode(s string) bool {
 	}
 	return true
 }
+
+// Detail returns the diagnostic text following the leading public code, or
+// the whole text when no code leads it. The detail never changes the code.
+func Detail(err error) string {
+	if err == nil {
+		return ""
+	}
+	text := err.Error()
+	code := CodeOf(err)
+	if code == "" {
+		return text
+	}
+	return strings.TrimSpace(strings.TrimPrefix(strings.TrimPrefix(text, code), ":"))
+}

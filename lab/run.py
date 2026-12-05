@@ -14,7 +14,8 @@ def command(args):
     if args.workspace:
         argv += ["--workspace", args.workspace]
     argv += ["run", "start"]
-    argv += ["--cases", json.dumps(args.cases, separators=(",", ":"))]
+    cases = [Path(name).as_posix() for name in args.cases]
+    argv += ["--cases", json.dumps(cases, separators=(",", ":"))]
     argv += ["--device-ids", json.dumps(args.devices, separators=(",", ":"))]
     if args.scene:
         argv += ["--scene", args.scene]
@@ -63,7 +64,7 @@ def main():
     parser.add_argument("--device", dest="devices", action="append", required=True,
                         help="Device ID; repeat for each device")
     parser.add_argument("--case", dest="cases", action="append", required=True,
-                        help="Case path relative to the workspace; repeat for each file")
+                        help="Case path relative to the workspace root, including tests/; repeat for each file")
     parser.add_argument("--scene", help="Mock scene name")
     parser.add_argument("--upstream-ca", action="append", default=[],
                         help="PEM CA path for upstream TLS; repeat as needed")

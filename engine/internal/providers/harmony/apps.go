@@ -77,12 +77,11 @@ func (p *Provider) ExecuteApp(ctx context.Context, d contracts.Device, r provide
 		}
 		return nil
 	}
-	var args []string
-	var expected string
+	if r.Action == "terminate" {
+		return p.terminateApp(ctx, d, r.AppID, commands.Run)
+	}
 	var shell string
 	switch r.Action {
-	case "terminate":
-		args, expected = []string{"aa", "force-stop", r.AppID}, "force stop process successfully."
 	case "launch":
 		if r.Ability == "" || r.Module == "" {
 			raw, err := p.shell(ctx, d, []string{"bm", "dump", "-n", r.AppID})
@@ -104,24 +103,24 @@ func (p *Provider) ExecuteApp(ctx context.Context, d contracts.Device, r provide
 			return providers.RejectApp(err)
 		}
 	}
-	if shell == "" {
-		words := make([]string, len(args))
-		for i, arg := range args {
-			words[i] = word(arg)
-		}
-		shell = strings.Join(words, " ")
-	}
 	raw, err := commands.Run(ctx, providers.Command{Tool: p.Tool, Args: []string{"-t", d.DebugTarget, "shell", shell}, Timeout: time.Minute})
-	if r.Action == "launch" {
-		if err := launchResult(raw, err); err != nil {
-			return err
-		}
-	} else if r.Action == "terminate" && err == nil && terminateReceiptComplete(raw) {
+	return launchResult(raw, err)
+}
+
+// terminateApp stops the bundle's running process. A reinstall does not end
+// the previous test runner on Harmony, and that runner keeps the fixed native
+// port: a new runner would serve a stale session.
+func (p *Provider) terminateApp(ctx context.Context, d contracts.Device, appID string, run func(context.Context, providers.Command) ([]byte, error)) error {
+	words := []string{word("aa"), word("force-stop"), word(appID)}
+	raw, err := run(ctx, providers.Command{Tool: p.Tool, Args: []string{"-t", d.DebugTarget, "shell", strings.Join(words, " ")}, Timeout: time.Minute})
+	if err == nil && terminateReceiptComplete(raw) {
 		// Terminate is idempotent: its end state is the App not running. The
 		// platform reports a deterministic error body when the package is absent,
 		// which already satisfies that end state; treat only that exact receipt
 		// as a completed no-op. Any other output is invalid.
-	} else if err != nil || !regexp.MustCompile(`(?m)^`+regexp.QuoteMeta(expected)+`\r?$`).Match(raw) {
+		return nil
+	}
+	if err != nil || !regexp.MustCompile(`(?m)^force stop process successfully\.\r?$`).Match(raw) {
 		return errors.New("HARMONY_APP_TOOL_RECEIPT_INVALID")
 	}
 	return nil
