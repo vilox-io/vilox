@@ -64,7 +64,6 @@ func publicMessage(code string) string {
 	messages["INVALID_MOCK_SCOPES"] = "Mock scopes 必须是具名规则数组组成的对象，规则必须是对象。"
 	messages["INVALID_MOCK_CONFIG"] = "项目和请求配置必须是对象。"
 	messages["INVALID_MOCKSET"] = "MockSet 的根节点必须是对象。"
-	messages["HOST_CA_NOT_CONFIGURED"] = "本机测试 CA 尚未创建；建立网络会话时才会创建，读取证书不会创建它。"
 	messages["HOST_CA_CORRUPT"] = "本机测试 CA 无效；原证书记录保留，未自动替换。"
 	messages["HOST_CA_NOT_YET_VALID"] = "本机测试 CA 尚未到生效时间，不能用于 HTTPS 捕获。"
 	messages["HOST_CA_EXPIRED"] = "本机测试 CA 已过期，不能用于 HTTPS 捕获；未自动更换证书。"

@@ -192,7 +192,7 @@ func (n *Netplane) EnsureDevice(ctx context.Context, device contracts.Device) (s
 	if err := n.ensureCaptureWorkspace(ctx); err != nil {
 		return "", err
 	}
-	ca, err := EnsureHostCA(n.DB)
+	ca, err := HostCA(n.DB)
 	if err != nil {
 		return "", err
 	}
@@ -731,17 +731,11 @@ func (n *Netplane) CaptureCA(ctx context.Context, deviceID string) (map[string]a
 }
 
 func (n *Netplane) CaptureCAForDevice(ctx context.Context, device *contracts.Device) (map[string]any, error) {
-	ca, err := ReadHostCA(n.DB)
+	ca, err := HostCA(n.DB)
 	if err != nil {
-		ca, err = EnsureHostCA(n.DB)
-		if err != nil {
-			return nil, err
-		}
-	}
-	path := filepath.Join(n.DB.Root, "vilox-ca.pem")
-	if err := os.WriteFile(path, ca.PEM, 0o600); err != nil {
 		return nil, err
 	}
+	path := filepath.Join(n.DB.Root, hostCAPath)
 	result := map[string]any{
 		"file": path,
 		"pem":  string(ca.PEM), "hash": fmt.Sprintf("%x", sha256.Sum256(ca.Cert.Raw)), "trustNotVerified": true,
@@ -749,7 +743,7 @@ func (n *Netplane) CaptureCAForDevice(ctx context.Context, device *contracts.Dev
 	if device == nil {
 		return result, nil
 	}
-	installed, err := installDeviceCA(ctx, *device, path, ca.Cert)
+	installed, err := installDeviceCA(ctx, *device, path, ca.PEM, ca.Cert)
 	if err != nil {
 		return nil, err
 	}
