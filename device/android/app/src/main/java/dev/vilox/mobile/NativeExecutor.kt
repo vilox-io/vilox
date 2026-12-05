@@ -387,7 +387,6 @@ internal class NativeExecutor(private val ui: UiAutomation, private val session:
                 .put("sequence", request?.sequence ?: JSONObject.NULL).put("kind", action.kind)
                 .put("captureSeq", target!!.frame.captureSeq).put("windowId", target.frame.windowId)
                 .put("targetRef", target.ref ?: JSONObject.NULL)
-                .put("retainedTargetHandleHash", target.ref?.let { target.frame.identities[it]?.hashCode() } ?: JSONObject.NULL)
                 .put("targetBounds", target.bounds?.let { org.json.JSONArray(it.toArray().toList()) } ?: JSONObject.NULL)
                 .put("destinationRef", destination?.ref ?: JSONObject.NULL)
             val contactAdmission = action.kind in setOf("tap", "longPress", "doubleTap", "scrollUntil")
@@ -553,7 +552,7 @@ internal class NativeExecutor(private val ui: UiAutomation, private val session:
         }
         result.put("act", JSONObject().put("operation", "act").put("status", "available")
             .put("protocolVersion", PROTOCOL_VERSION).put("certaintyMode", "native_rpc")
-            .put("basis", "Device-side portable exact/contains selectors; capture-local nodeId and RE2 regex unsupported. Pointer actions require API 30 and validate window touch regions and clickable blockers exposed by AX. Native selectors compare target identity, facts and safe geometry across samples, then refresh and hit-check the live target; window frame statistics are not a native-target prerequisite. Pure coordinates retain equal completed presentation timestamps. Pointer sequences retain capture rotation and dimensions, reject observed changes before the first dispatch, and report applied when any event was accepted by the OS. Equal sampled endpoints do not exclude an unobserved transient rotation. AX cannot prove raw pointerInput or custom dispatch consumers; completed input injection does not prove business target consumption. Text keys require native KeyCharacterMap encoding. Outcomes retained until session replacement or process exit.")
+            .put("basis", "Device-side portable exact/contains selectors; capture-local nodeId and RE2 regex unsupported. Pointer actions require API 30 and validate window touch regions and clickable blockers exposed by AX. Native selectors compare target identity, facts and safe geometry across samples, then refresh and hit-check the live target; window frame statistics are not a native-target prerequisite. Pure coordinates retain equal completed presentation timestamps. Pointer sequences retain capture rotation and dimensions, reject observed changes before the first dispatch, and report applied when any event was accepted by the OS. Equal sampled endpoints do not exclude an unobserved transient rotation. AX cannot prove raw pointerInput or custom dispatch consumers; completed input injection does not prove business target consumption. Text keys require native KeyCharacterMap encoding.")
             .put("actSupport", nativeActSupport(Build.VERSION.SDK_INT)))
         return result
     }
