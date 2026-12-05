@@ -64,7 +64,7 @@ func (p *Provider) runtimeIdentity(ctx context.Context, selector, target string)
 		if selector == "-t" {
 			raw, err = p.pinnedAVDPath(ctx, target)
 		} else {
-			raw, err = run("emu", "avd", "path")
+			raw, err = p.emulatorConsole(ctx, target, 5*time.Second, "emu", "avd", "path")
 		}
 		if err != nil {
 			return "", "", &providers.CodedCause{Code: "ANDROID_AVD_INSTANCE_PATH_UNAVAILABLE", Cause: err}
@@ -158,7 +158,7 @@ func (p *Provider) discoverCarrier(ctx context.Context, d contracts.Device) (con
 	if emulatorCarrier.MatchString(d.DebugTarget) {
 		// The host console can identify the AVD even if the guest cannot run
 		// a shell command. The alias alone supplies no identity evidence.
-		out, err := providers.Run(ctx, providers.Command{Tool: p.Tool, Args: []string{"-s", d.DebugTarget, "emu", "avd", "path"}})
+		out, err := p.emulatorConsole(ctx, d.DebugTarget, 0, "emu", "avd", "path")
 		if err != nil {
 			return d, androidDiscoveryFailure(err, "ANDROID_AVD_INSTANCE_PATH_UNAVAILABLE")
 		}
