@@ -122,3 +122,21 @@ func macProxyPointsAtVilox(ctx context.Context, port int) (bool, error) {
 	return policy.http != nil && policy.http.Host == want &&
 		policy.https != nil && policy.https.Host == want, nil
 }
+
+// LiveSystemProxy reports the host's current HTTP and HTTPS proxy endpoints.
+// It reads the live preference instead of the forwarding cache so diagnostics
+// show the value the user would see, and it never changes the preference.
+func LiveSystemProxy(ctx context.Context) (httpEndpoint, httpsEndpoint string, err error) {
+	output, err := runMacCommand(ctx, "/usr/sbin/scutil", "--proxy")
+	if err != nil {
+		return "", "", err
+	}
+	policy := parseSystemProxy(output)
+	if policy.http != nil {
+		httpEndpoint = policy.http.String()
+	}
+	if policy.https != nil {
+		httpsEndpoint = policy.https.String()
+	}
+	return httpEndpoint, httpsEndpoint, nil
+}

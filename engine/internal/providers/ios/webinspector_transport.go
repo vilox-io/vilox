@@ -37,7 +37,7 @@ func (c *pairedInspectorConnection) FlushMessage() error {
 	return nil
 }
 
-func openPairedInspector(ctx context.Context, udid, helper string) (io.ReadWriteCloser, error) {
+func openPairedInspector(ctx context.Context, udid, webInspector string) (io.ReadWriteCloser, error) {
 	mux, raw, stop, err := providers.OpenIOSMux(ctx)
 	if err != nil {
 		return nil, err
@@ -58,7 +58,7 @@ func openPairedInspector(ctx context.Context, udid, helper string) (io.ReadWrite
 	if deviceID <= 0 {
 		// Select from current carrier inventory, before opening either service.
 		// CoreDevice can expose the current carrier outside legacy usbmux.
-		return openNativeInspector(ctx, udid, helper)
+		return openNativeInspector(ctx, udid, webInspector)
 	}
 	pair, err := mux.ReadPair(udid)
 	if err != nil {

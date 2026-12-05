@@ -32,24 +32,18 @@ func Action(tool, method string) string {
 
 func Resolve(tool, action string) string {
 	for method, info := range contracts.Methods {
-		if exposed(tool, method) && info.MCP == tool && Action(tool, method) == action {
+		if info.MCP == tool && Action(tool, method) == action {
 			return method
 		}
 	}
 	return ""
 }
 
-// engine.events is an SSE endpoint for CLI and Studio, not a request/response
-// MCP action. AI callers poll run.get instead.
-func exposed(tool, method string) bool {
-	return !(tool == "vilox_engine" && method == "engine.events")
-}
-
 // Tools derives each action schema and annotations from the method contract.
 func Tools() []any {
 	groups := map[string][]string{}
 	for method, info := range contracts.Methods {
-		if info.MCP != "" && exposed(info.MCP, method) {
+		if info.MCP != "" {
 			groups[info.MCP] = append(groups[info.MCP], method)
 		}
 	}

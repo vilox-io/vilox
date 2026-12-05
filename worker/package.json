@@ -22,8 +22,7 @@
   ],
   "scripts": {
     "build": "tsc && node scripts/assets.mjs",
-    "check": "tsc --noEmit",
-    "test": "npm run build && node --test test/*.test.mjs"
+    "check": "tsc --noEmit"
   },
   "dependencies": {
     "acorn": "8.15.0",

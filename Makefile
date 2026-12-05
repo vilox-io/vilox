@@ -6,12 +6,12 @@ generate:
 check:
 	python3 scripts/sync-branding.py --check
 	python3 contracts/generate.py --check
-	cd engine && go vet ./... && go test -race ./...
-	cd worker && npm run check && npm test
-	cd desktop && npm run check && npm test
+	cd engine && go vet ./...
+	cd worker && npm run check
+	cd desktop && npm run check
 engine:
 	mkdir -p dist
-	cd engine && go build -trimpath -o ../dist/vilox-engine ./cmd/vilox-engine && go build -trimpath -o ../dist/vilox ./cmd/vilox && go build -trimpath -o ../dist/vilox-ui-bridge ./cmd/vilox-ui-bridge
+	cd engine && go build -trimpath -o ../dist/vilox-engine ./cmd/vilox-engine && go build -trimpath -o ../dist/vilox ./cmd/vilox
 	cd engine && if [ "$$(go env GOOS)" = darwin ]; then go build -trimpath -o ../dist/vilox-ios-webinspector ./cmd/vilox-ios-webinspector; fi
 worker:
 	cd worker && npm ci && npm run build

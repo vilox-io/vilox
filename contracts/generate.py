@@ -24,6 +24,10 @@ def name(s):
     acr={'id':'ID','ids':'IDs','ui':'UI','api':'API','rpc':'RPC','url':'URL','ts':'TS','os':'OS'}
     return ''.join(acr.get(w.lower(),w[:1].upper()+w[1:]) for w in words)
 
+def cli_command(method):
+    """Derive the CLI command from the Engine method name."""
+    return ' '.join(re.sub(r'([a-z0-9])([A-Z])',r'\1-\2',part).lower() for part in method.split('.'))
+
 def ts_type(s, inherited=None):
     """Render structural schema facts; numeric/string bounds stay RPC validation.
 
@@ -142,7 +146,11 @@ ts.extend(['}', 'export type MethodName = keyof MethodParamsByName;',
            'export type MethodResult<M extends MethodName> = MethodResultByName[M];'])
 ts.append('export const INPUT_OPERATIONS = ' + json.dumps(list(schema['x-input-operations']), separators=(',',':')) + ' as const;')
 g.append('var InputRequiresObservation = map[string]bool{'+','.join(json.dumps(k)+':'+str(v['x-requires-observation']).lower() for k,v in schema['x-input-operations'].items())+'}')
-methodmeta={k:{**{x:v[x] for x in ['scope','mutates','human','workspace','cli','mcp','mcpPolicy','description']}, 'lifetime':v.get('lifetime','rpc'), 'destructive':v.get('destructive',False)} for k,v in schema['x-methods'].items()}
+methodmeta={}
+for k,v in schema['x-methods'].items():
+    cli=cli_command(k) if v['cli'] else ''
+    if v['cli'] and v['cli']!=cli:sys.exit('CLI name for '+k+' must be '+cli)
+    methodmeta[k]={**{x:v[x] for x in ['scope','mutates','human','workspace','mcp','mcpPolicy','description']}, 'cli':cli, 'lifetime':v.get('lifetime','rpc'), 'destructive':v.get('destructive',False)}
 if any(v['lifetime'] not in ['rpc','caller'] for v in methodmeta.values()):sys.exit('Invalid method lifetime')
 if any(type(v['destructive']) is not bool or v['destructive'] and not v['mutates'] for v in methodmeta.values()):sys.exit('Invalid destructive method metadata')
 for field in ['cli']:

@@ -37,7 +37,7 @@ type Gateway struct {
 }
 
 type EvidenceReader interface {
-	ReadModelOwned(ctx context.Context, id, workspace string) ([]byte, contracts.EvidenceItem, func(), error)
+	ReadModelOwned(ctx context.Context, id, workspace string) ([]byte, contracts.EvidenceItem, error)
 }
 
 // ReviewReference binds one evidence item to the role it plays in a review so
@@ -60,10 +60,7 @@ func (g *Gateway) Review(ctx context.Context, workspace, owner string, c Config,
 	content := []map[string]any{{"kind": "goal", "text": goal}}
 	for _, ref := range refs {
 		id := ref.EvidenceID
-		b, item, release, e := g.Evidence.ReadModelOwned(ctx, id, workspace)
-		if release != nil {
-			defer release()
-		}
+		b, item, e := g.Evidence.ReadModelOwned(ctx, id, workspace)
 		if e != nil || item.Kind == "request_body" || item.Kind == "response_body" {
 			return nil, errors.New("MODEL_EVIDENCE_POLICY_DENIED")
 		}

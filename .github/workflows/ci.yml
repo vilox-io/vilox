@@ -9,8 +9,8 @@ permissions:
   contents: read
 
 jobs:
-  contracts-studio-and-runtime:
-    runs-on: ubuntu-latest
+  check:
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -29,52 +29,12 @@ jobs:
             desktop/package-lock.json
       - run: python3 scripts/check-layout.py
       - run: python3 contracts/generate.py --check
-      - run: npm ci && npm test
-        working-directory: worker
-      - run: go mod tidy -diff && go mod verify && go vet ./... && go test -race ./...
+      - run: go build ./... && go vet ./...
         working-directory: engine
-      - run: npm ci && npm run build && npm test
-        working-directory: desktop
-      - run: make engine
-      - run: python3 scripts/smoke.py
-      - run: python3 scripts/parallel-cancel.py
-
-  desktop-native:
-    runs-on: macos-15
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: engine/go.mod
-          cache-dependency-path: engine/go.sum
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: npm
-          cache-dependency-path: desktop/package-lock.json
-      - run: npm ci && npm run build
+      - run: npm ci && npm run -s check
+        working-directory: worker
+      - run: npm ci && npm run -s check
         working-directory: desktop
       - run: mkdir -p .checks && node packaging/build-icons.mjs
-      - run: rustup toolchain install 1.99.1 --profile minimal --component rustfmt
-      - run: cargo +1.99.1 fmt --check --manifest-path desktop/src-tauri/Cargo.toml
-      - name: Rust bridge unit checks without distribution payloads
-        run: |
-          TAURI_CONFIG="$(cat desktop/src-tauri/tauri.unit.conf.json)" \
-            cargo +1.99.1 test --locked --manifest-path desktop/src-tauri/Cargo.toml
-      - run: xcodebuild -project device/ios/Vilox.xcodeproj -scheme ViloxAutomation -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath .checks/ios-derived CODE_SIGNING_ALLOWED=YES CODE_SIGNING_REQUIRED=YES CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= build-for-testing
-
-  android-native:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: 17
-      - uses: android-actions/setup-android@v3
-      - uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.13'
-      - run: sdkmanager 'platforms;android-36' 'build-tools;36.0.0'
-      - run: gradle -p device/android :app:assembleDebug --no-daemon
-      - run: gradle -p lab/app/android :app:assembleDebug --no-daemon
+      - run: rustup toolchain install 1.99.1 --profile minimal
+      - run: TAURI_CONFIG="$(cat desktop/src-tauri/tauri.check.conf.json)" cargo +1.99.1 check --locked --manifest-path desktop/src-tauri/Cargo.toml

@@ -22,8 +22,8 @@ Source: `contracts/schema.json`. MCP names identify canonical tools. Empty entri
 | `case.list` | `vilox case list` | `vilox_case` | view | required | `view` |
 | `case.qualify` | `vilox case qualify` | `vilox_case` | run | required | `run` |
 | `case.read` | `vilox case read` | `vilox_case` | view | required | `view` |
-| `case.record.start` | `vilox case record.start` | `vilox_case` | device | required | `control.manual` |
-| `case.record.stop` | `vilox case record.stop` | `vilox_case` | run | required | `run` |
+| `case.record.start` | `vilox case record start` | `vilox_case` | device | required | `control.manual` |
+| `case.record.stop` | `vilox case record stop` | `vilox_case` | run | required | `run` |
 | `case.save` | `vilox case save` | `vilox_case` | run | required | `run` |
 | `context.publish` | `vilox context publish` | `vilox_context` | view | required | `view` |
 | `context.read` | `vilox context read` | `vilox_context` | view | required | `view` |
@@ -37,14 +37,14 @@ Source: `contracts/schema.json`. MCP names identify canonical tools. Empty entri
 | `device.prepare` | `vilox device prepare` | `vilox_device` | device | required | `device.manage` |
 | `device.rename` | `vilox device rename` | `vilox_device` | device | optional | `device.manage` |
 | `device.screen` | `vilox device screen` | `vilox_device` | device | required | `control.manual` |
-| `engine.events` | `vilox engine events` | `vilox_engine` | view | optional | `view` |
+| `engine.events` | `vilox engine events` | — | — | optional | `view` |
 | `engine.status` | `vilox engine status` | `vilox_engine` | view | optional | `view` |
 | `engine.stop` | `vilox engine stop` | `vilox_engine` | view | optional | `view` |
 | `env.get` | `vilox env get` | `vilox_env` | view | required | `view` |
 | `env.hosts` | `vilox env hosts` | `vilox_env` | network | required | `network.manual` |
 | `env.set` | `vilox env set` | `vilox_env` | network | required | `network.manual` |
 | `mock.delete` | `vilox mock delete` | `vilox_mock` | network | required | `network.manual` |
-| `mock.fromFlow` | `vilox mock fromFlow` | `vilox_mock` | network | required | `network.manual` |
+| `mock.fromFlow` | `vilox mock from-flow` | `vilox_mock` | network | required | `network.manual` |
 | `mock.list` | `vilox mock list` | `vilox_mock` | network | required | `network.manual` |
 | `mock.save` | `vilox mock save` | `vilox_mock` | network | required | `network.manual` |
 | `mock.scene` | `vilox mock scene` | `vilox_mock` | network | required | `network.manual` |

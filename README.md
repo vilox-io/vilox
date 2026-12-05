@@ -14,10 +14,45 @@ Vilox 是本地优先的移动 App 验证工作台：把设备操作、用例、
 
 ### 构建并安装
 
-开发环境需要 macOS、Go 1.26 和 Node 24；构建或准备具体设备还需要对应平台 SDK 与签名能力。完整本地载荷：
+只构建 Engine、CLI 和 Worker 时，需要 Go 1.26 和 Node 24：
+
+```sh
+make engine worker
+python3 contracts/generate.py --check
+```
+
+构建可安装的完整本地载荷（CLI、MCP、Worker、Android 执行器和 Studio 前端）还需要 macOS、
+Node 运行时、Gradle、Android SDK 与 DevEco Studio：
+
+- Go 1.26、Node 24。
+- `python3 scripts/prepare-node.py` 安装锁定的 Node 运行时。
+- `python3 scripts/prepare-gradle.py` 安装锁定的 Gradle 8.13。
+- Android SDK，包含 platform 36 和 build-tools 36.0.0；通过 `ANDROID_HOME` 指定。
+- DevEco Studio 与 OpenHarmony SDK 26；打包会校验两个 ABI 的 UiTest bridge。
+- scrcpy-server 不入库，需要从锁定的上游源码构建（下载的源码归档会校验 SHA-256）：
+
+```sh
+python3 third_party/scrcpy/build.py \
+  --gradle third_party/scrcpy/source/gradlew \
+  --android-sdk "$ANDROID_HOME"
+```
+
+平台 SDK 是按需的：Xcode 只在构建 iOS 执行器或 Studio 应用时需要；DevEco Studio 只在
+构建或校验 HarmonyOS 执行器时需要。完整本地载荷因为包含 Android 执行器和 HarmonyOS
+bridge 校验，仍需要上面列出的 Android SDK 与 DevEco Studio。
+
+签名身份通过参数显式传入；不做签名时传 `--unsigned`。选择一种方式构建：
 
 ```sh
 python3 packaging/plugin.py build --output .checks/plugin-candidate --unsigned
+# 或
+python3 packaging/plugin.py build --output .checks/plugin-candidate \
+  --sign-identity 'Apple Development: Example (TEAMID)'
+```
+
+构建完成后安装 CLI：
+
+```sh
 python3 packaging/plugin.py install-cli --plugin .checks/plugin-candidate/plugin --destination ~/bin/vilox
 ```
 
@@ -32,13 +67,6 @@ vilox workspace list
 需要工作区的方法要传 `--workspace WORKSPACE_ID`，或先把同一个 ID 设为
 `VILOX_WORKSPACE`。Engine 首次启动会创建默认工作区 `~/.vilox/local`；下面的命令示例默认
 已经设置 `VILOX_WORKSPACE`。
-
-只做 Engine 和 CLI 开发时，也可以从源码构建：
-
-```sh
-make engine worker
-python3 contracts/generate.py --check
-```
 
 ### 连接设备
 
@@ -73,13 +101,13 @@ vilox device logs --device DEVICE_ID
 mkdir -p "$PWD/demo-workspace"
 vilox workspace create --root "$PWD/demo-workspace" --name demo
 export VILOX_WORKSPACE=WORKSPACE_ID
-vilox case record.start --workspace WORKSPACE_ID --device DEVICE_ID
+vilox case record start --workspace WORKSPACE_ID --device DEVICE_ID
 ```
 
-`record.start` 返回 `recordingId`；完成真实设备操作后：
+`case record start` 返回 `recordingId`；完成真实设备操作后：
 
 ```sh
-vilox case record.stop --workspace WORKSPACE_ID --recording-id RECORDING_ID
+vilox case record stop --workspace WORKSPACE_ID --recording-id RECORDING_ID
 vilox case list --workspace WORKSPACE_ID
 vilox case read --workspace WORKSPACE_ID --path cases/example.vilox.ts
 ```
@@ -123,7 +151,7 @@ vilox capture stop --workspace WORKSPACE_ID --device DEVICE_ID
 每台设备使用固定代理端口；端口就是流量来源。从一条真实流量生成 Mock，或管理当前 Mock 场景：
 
 ```sh
-vilox mock fromFlow --workspace WORKSPACE_ID --flow-id FLOW_ID
+vilox mock from-flow --workspace WORKSPACE_ID --flow-id FLOW_ID
 vilox mock list --workspace WORKSPACE_ID
 vilox mock select --workspace WORKSPACE_ID --json '{"ruleId":"RULE_ID","responseId":"RESPONSE_ID"}'
 vilox mock scene --workspace WORKSPACE_ID --action save --name regression
@@ -135,7 +163,7 @@ Mock 文件位于 `mocks/<host>/<规则名>.mock.json`，场景位于 `mocks/sce
 
 ## CLI 和 MCP
 
-CLI 按 `vilox <资源> <动作>` 调用，参数写成 `--key value`，数组和对象使用 JSON；任何方法也可以在最后用 `--json '{...}'` 传完整参数。方法调用结果输出为 JSON，`help` 输出文本说明。
+CLI 按 `vilox <资源> <动作>` 调用，命令名由契约方法名机械推导：点号变成空格，驼峰变成短横线，例如 `case.record.start` → `vilox case record start`、`mock.fromFlow` → `vilox mock from-flow`。参数写成 `--key value`，布尔值写 `true`/`false`，数字直接写，数组和对象使用 JSON；任何方法也可以在最后用 `--json '{...}'` 传完整参数。方法调用结果输出为 JSON，`help` 输出文本说明。
 
 ```sh
 vilox help
@@ -192,4 +220,4 @@ make engine worker desktop
 make check
 ```
 
-`make check` 运行 Go、Worker 和 Studio 的静态/单元检查；通过编译或单元检查不等于设备行为、抓包、安装或业务验收已经通过。提交修改前请先核对调用链和实际运行证据。
+`make check` 运行 Go、Worker 和 Studio 的静态检查；通过编译或静态检查不等于设备行为、抓包、安装或业务验收已经通过。提交修改前请先核对调用链和实际运行证据。

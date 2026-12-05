@@ -8,6 +8,7 @@ import (
 	"os"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 
 	"dev.vilox/engine/internal/contracts"
@@ -70,6 +71,52 @@ func jsonArgument(raw string) (map[string]any, error) {
 	return params, nil
 }
 
+func flagValue(flag string, definition map[string]any, raw string) (any, error) {
+	switch kind := definition["type"].(type) {
+	case string:
+		switch kind {
+		case "string":
+			return raw, nil
+		case "boolean":
+			switch raw {
+			case "true":
+				return true, nil
+			case "false":
+				return false, nil
+			}
+			return nil, fmt.Errorf("flag needs true or false: %s", flag)
+		case "integer":
+			value, err := strconv.ParseInt(raw, 10, 64)
+			if err != nil {
+				return nil, fmt.Errorf("flag needs an integer value: %s", flag)
+			}
+			return value, nil
+		case "number":
+			value, err := strconv.ParseFloat(raw, 64)
+			if err != nil {
+				return nil, fmt.Errorf("flag needs a number value: %s", flag)
+			}
+			return value, nil
+		}
+	case []any:
+		for _, item := range kind {
+			if item == "string" {
+				if raw == "null" {
+					return nil, nil
+				}
+				return raw, nil
+			}
+		}
+	}
+	var value any
+	decoder := json.NewDecoder(strings.NewReader(raw))
+	decoder.UseNumber()
+	if decoder.Decode(&value) != nil || decoder.Decode(new(any)) != io.EOF {
+		return nil, fmt.Errorf("flag needs a JSON value: %s", flag)
+	}
+	return value, nil
+}
+
 func catalogInvocation(args []string) (string, map[string]any, error) {
 	method, count := catalogMethod(args)
 	if method == "" {
@@ -124,17 +171,11 @@ func catalogInvocation(args []string) (string, map[string]any, error) {
 			return method, nil, fmt.Errorf("unknown flag: %s; use --json '<object>'", flag)
 		}
 		index++
-		if definition["type"] == "string" {
-			params[key] = args[index]
-		} else {
-			var value any
-			decoder := json.NewDecoder(strings.NewReader(args[index]))
-			decoder.UseNumber()
-			if decoder.Decode(&value) != nil || decoder.Decode(new(any)) != io.EOF {
-				return method, nil, fmt.Errorf("flag needs a JSON value: %s", flag)
-			}
-			params[key] = value
+		value, err := flagValue(flag, definition, args[index])
+		if err != nil {
+			return method, nil, err
 		}
+		params[key] = value
 	}
 	if err := contracts.Validate("method:"+method, params); err != nil {
 		return method, nil, errors.New("invalid parameters; use vilox help " + contracts.Methods[method].CLI)
@@ -142,7 +183,7 @@ func catalogInvocation(args []string) (string, map[string]any, error) {
 	return method, params, nil
 }
 
-func catalogHelp(output io.Writer, args []string) int {
+func catalogHelp(output io.Writer, args []string) error {
 	query := strings.Join(args, " ")
 	if query != "" {
 		if command, _ := catalogMethod(args); command != "" {
@@ -184,7 +225,7 @@ func catalogHelp(output io.Writer, args []string) int {
 				fmt.Fprintln(output, "  --wait  wait until the run reaches a terminal status")
 			}
 			fmt.Fprintln(output, "  --json '{...}' accepts the complete parameter object.")
-			return 0
+			return nil
 		}
 	}
 	names := make([]string, 0, len(contracts.Methods))
@@ -200,13 +241,12 @@ func catalogHelp(output io.Writer, args []string) int {
 	}
 	local := localCommandHelp(output, query)
 	if len(names) == 0 && !local {
-		fmt.Fprintln(output, "Unknown command")
-		return 64
+		return errors.New("INVALID_REQUEST: Unknown command; use vilox help")
 	}
 	if query == "" {
 		fmt.Fprintln(output, "vilox help <resource> <action>")
 	}
-	return 0
+	return nil
 }
 
 // localCommandHelp describes commands that own the local CLI or state
@@ -215,6 +255,8 @@ func localCommandHelp(output io.Writer, query string) bool {
 	entries := []struct{ name, text string }{
 		{"engine install", "vilox engine install --runtime DIR\n  Publish a verified runtime payload.\n"},
 		{"engine start", "vilox engine start [--runtime DIR] [--if-needed]\n  Start or reuse the Engine; --if-needed leaves an explicit stop in place.\n"},
+		{"doctor", "vilox doctor\n  Check local tools, Engine, devices and the Mac system proxy; prints JSON.\n"},
+		{"init", "vilox init [dir]\n  Create vilox.config.ts and cases/example.vilox.ts, then register the workspace.\n"},
 		{"web open", "vilox web open\n  Open the Studio UI in the browser.\n"},
 		{"mcp", "vilox mcp\n  Serve the MCP protocol over stdio.\n"},
 		{"exec", "vilox --workspace ID exec [--cwd DIR] COMMAND [ARG...]\n  Run a program with the Engine socket in its environment.\n"},

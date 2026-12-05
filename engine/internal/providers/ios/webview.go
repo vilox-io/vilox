@@ -169,7 +169,7 @@ func (a *iosWebViewAdapter) physicalConnection(ctx context.Context, d contracts.
 	if err != nil || simulator {
 		return nil, errors.New("IOS_PHYSICAL_WEBVIEW_TARGET_REQUIRED")
 	}
-	return openPairedInspector(ctx, id, a.provider.WebInspectorHelper)
+	return openPairedInspector(ctx, id, a.provider.WebInspector)
 }
 
 func (a *iosWebViewAdapter) Open(ctx context.Context, d contracts.Device, app string, _ webview.Options) (webview.Browser, error) {

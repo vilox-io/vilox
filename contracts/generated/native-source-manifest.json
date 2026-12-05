@@ -145,7 +145,7 @@
     ]
   },
   "ios": {
-    "sourceHash": "e6c2e0615b721b4c722494d422258b864cd7aabf6199447f689bdee5b14a0026",
+    "sourceHash": "5c71e912c4ec3ce72205dc4e6286604243f74684927f3bc81498f2ca93809ec8",
     "files": [
       {
         "path": "device/ios/Assets.xcassets/AppIcon.appiconset/Contents.json",
@@ -173,7 +173,7 @@
       },
       {
         "path": "device/ios/Runner/NativeEvents.m",
-        "sha256": "c9bc2d974ddde4673a3f44ced22e1a32689fa2f62bb00b9de5d8b8b1bb2ca10c"
+        "sha256": "03715ca00b9d1fd1b4958b0e3d9034a2be1c5625d1ad90517b48c155597fff69"
       },
       {
         "path": "device/ios/Runner/NativeExecutor.swift",
@@ -189,7 +189,7 @@
       },
       {
         "path": "device/ios/Runner/NativeServer.swift",
-        "sha256": "ec0e2e0083496403d61d4616db8c52e647525bec8090c542753e6e07885a4b45"
+        "sha256": "e446caebec83fb6df4cb1568224fe9068ed36883df0f71d9b3f6b953bcfc15c9"
       },
       {
         "path": "device/ios/Runner/ViloxAutomationTests.swift",
@@ -217,7 +217,7 @@
       },
       {
         "path": "device/ios/brand-runner.py",
-        "sha256": "f7646a24d7edb898e6ee4685645c92f5c171e06386523bf97a397ccaff0bb289"
+        "sha256": "356bbf515ed74a17bcd5eada25163a9ac96660272e5fc4d18aee1942f696aaf1"
       },
       {
         "path": "device/ios/generate-project.py",

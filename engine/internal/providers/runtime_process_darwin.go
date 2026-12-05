@@ -5,7 +5,6 @@ package providers
 /*
 #include <libproc.h>
 #include <sys/proc_info.h>
-#include <sys/sysctl.h>
 #include <errno.h>
 #include <string.h>
 static int vilox_runtime_process(int pid, struct proc_bsdinfo *info, char *path, int pathsize) {
@@ -16,15 +15,10 @@ static int vilox_runtime_process(int pid, struct proc_bsdinfo *info, char *path,
  if(proc_pidpath(pid,path,pathsize)<=0) return -1;
  return 1;
 }
-static int vilox_host_boot(char *value, size_t size) {
- return sysctlbyname("kern.bootsessionuuid",value,&size,NULL,0);
-}
 */
 import "C"
 import (
 	"errors"
-	"strings"
-	"unsafe"
 )
 
 func ReadRuntimeProcess(pid int) (RuntimeProcessIdentity, bool, error) {
@@ -41,11 +35,4 @@ func ReadRuntimeProcess(pid int) (RuntimeProcessIdentity, bool, error) {
 	default:
 		return RuntimeProcessIdentity{}, false, errors.New("libproc returned no process identity")
 	}
-}
-func ReadHostRuntimeBoot() (string, error) {
-	var value [128]byte
-	if C.vilox_host_boot((*C.char)(unsafe.Pointer(&value[0])), C.size_t(len(value))) != 0 {
-		return "", errors.New("host boot identity unavailable")
-	}
-	return strings.TrimRight(string(value[:]), "\x00"), nil
 }

@@ -847,11 +847,10 @@ func (o *Orchestrator) artifactAttach(c *cellRun, params map[string]any) stepOut
 		if contentType != "image/png" {
 			return stepOutcome{Err: errors.New("ATTACHMENT_CONTENT_UNSUPPORTED")}
 		}
-		data, _, release, err := o.Evidence.ReadOwned(context.Background(), ref, c.workspaceID)
+		data, _, err := o.Evidence.ReadOwned(context.Background(), ref, c.workspaceID)
 		if err != nil {
 			return stepOutcome{Err: errors.New("ATTACHMENT_SOURCE_UNAVAILABLE")}
 		}
-		defer release()
 		body = data
 	} else {
 		if contentType != "text/plain" && contentType != "application/json" {

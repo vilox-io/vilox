@@ -1,7 +1,7 @@
 //go:build darwin && cgo
 
-// Package inspectorhelper owns one native Apple service in a disposable process.
-package inspectorhelper
+// Package webinspector owns one native Apple service in a disposable process.
+package webinspector
 
 /*
 #cgo CFLAGS: -fblocks
@@ -159,7 +159,7 @@ import (
 	"unsafe"
 )
 
-// Run is called only by the owned helper command, never by the Engine process.
+// Run is called only by the owned webinspector command, never by the Engine process.
 // Its synchronous NSXPC calls are contained by the parent's process lifetime.
 func Run(ctx context.Context, udid string) (result error) {
 	value := C.CString(udid)

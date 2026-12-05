@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"dev.vilox/engine/internal/errs"
 	"dev.vilox/engine/internal/occupy"
 	"dev.vilox/engine/internal/providers"
 	"dev.vilox/engine/internal/rundir"
@@ -190,6 +191,33 @@ func (o *Orchestrator) executeDeviceBatch(deviceID string, batch []*queuedCell) 
 		return
 	}
 	batch = runnable
+	// A run never asks the user about preparation: the executor carried by
+	// this runtime is installed once per device when the first batch needs it.
+	// Preparation failure is terminal for every cell of this batch on this
+	// device; it is never retried inside the same run because all of this
+	// run's cells for one device share this single batch.
+	// Concurrent runs of the same device serialize here: the second one sees
+	// the prepared session the first one established instead of preparing
+	// again or failing on a transient DEVICE_BUSY.
+	prepErr := o.ensureRunDevicePrepared(ctx, deviceID, batch[0].state.workspace)
+	if prepErr != nil {
+		code := errs.CodeOf(prepErr)
+		if code == "" {
+			code = "DEVICE_PREPARE_FAILED"
+		}
+		for _, item := range batch {
+			if ctx.Err() != nil {
+				if o.markQueuedCancelled(item) {
+					item.state.cellDone()
+				}
+				continue
+			}
+			if o.markQueuedFailed(item, code) {
+				item.state.cellDone()
+			}
+		}
+		return
+	}
 	release, err := o.acquireQueuedDevice(ctx, deviceID, batch[0].state.run.ID())
 	if err != nil {
 		for _, item := range batch {
@@ -264,6 +292,29 @@ func (batchCommands) RunFile(ctx context.Context, command providers.Command, pat
 	}
 	command.Stdin = data
 	return providers.Run(ctx, command)
+}
+
+// ensureRunDevicePrepared guarantees one automatic preparation attempt per
+// device readiness transition inside this Engine process. Runs of the same
+// device serialize on a per-device mutex: while one run prepares, others
+// wait, and once it finishes every later caller observes the prepared session
+// (or its absence) instead of racing a second preparation. A device that
+// already carries a live session is never prepared again here; the manual
+// `vilox device prepare` remains the explicit way to replace it.
+func (o *Orchestrator) ensureRunDevicePrepared(ctx context.Context, deviceID, workspace string) error {
+	value, _ := o.prepareLocks.LoadOrStore(deviceID, &sync.Mutex{})
+	lock := value.(*sync.Mutex)
+	lock.Lock()
+	defer lock.Unlock()
+	live, err := o.Authority.LiveDevice(ctx, deviceID)
+	if err != nil {
+		return err
+	}
+	if live.SessionID != "" {
+		return nil
+	}
+	_, err = o.Authority.PrepareDevice(ctx, deviceID, providers.Preparation{WorkspaceID: workspace})
+	return err
 }
 
 func (o *Orchestrator) acquireQueuedDevice(ctx context.Context, deviceID, runID string) (func(), error) {

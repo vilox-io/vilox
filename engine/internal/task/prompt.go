@@ -33,7 +33,7 @@ Never call a model from the test. Do not use agent.act. Do not invent helper imp
 
 func planPrompt(input Input, app map[string]any, evidence, code []SearchHit, cases []CaseSummary, devices []DeviceSummary, mocks map[string]bool) string {
 	var sections []string
-	sections = append(sections, "Input:"+jsonBlock(map[string]any{"text": input.Text, "tapd": input.Tapd, "mr": input.MR, "app": app}))
+	sections = append(sections, "Input:"+jsonBlock(map[string]any{"text": input.Text, "issue": input.Issue, "mr": input.MR, "app": app}))
 	sections = append(sections, "Evidence hits (the only allowed basis refs):"+jsonBlock(limitHits(evidence)))
 	sections = append(sections, "Code hits (context only, never a basis):"+jsonBlock(limitHits(code)))
 	sections = append(sections, "Existing cases:"+jsonBlock(cases))

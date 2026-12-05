@@ -22,9 +22,9 @@ const (
 )
 
 type Input struct {
-	Text string `json:"text,omitempty"`
-	Tapd string `json:"tapd,omitempty"`
-	MR   string `json:"mr,omitempty"`
+	Text  string `json:"text,omitempty"`
+	Issue string `json:"issue,omitempty"`
+	MR    string `json:"mr,omitempty"`
 }
 
 type App struct {
@@ -118,8 +118,8 @@ type authoredCase struct {
 }
 
 func (s *Service) Plan(ctx context.Context, workspace string, params map[string]any) (Task, error) {
-	input := Input{Text: stringParam(params, "text"), Tapd: stringParam(params, "tapd"), MR: stringParam(params, "mr")}
-	if strings.TrimSpace(input.Text) == "" && strings.TrimSpace(input.Tapd) == "" && strings.TrimSpace(input.MR) == "" {
+	input := Input{Text: stringParam(params, "text"), Issue: stringParam(params, "issue"), MR: stringParam(params, "mr")}
+	if strings.TrimSpace(input.Text) == "" && strings.TrimSpace(input.Issue) == "" && strings.TrimSpace(input.MR) == "" {
 		return Task{}, errors.New("TASK_INPUT_REQUIRED")
 	}
 	root, err := s.Root(ctx, workspace)
@@ -136,7 +136,7 @@ func (s *Service) Plan(ctx context.Context, workspace string, params map[string]
 		}
 	}
 	queries := []string{}
-	for _, value := range []string{input.Text, input.Tapd, input.MR} {
+	for _, value := range []string{input.Text, input.Issue, input.MR} {
 		if value = strings.TrimSpace(value); value != "" {
 			queries = append(queries, value)
 		}

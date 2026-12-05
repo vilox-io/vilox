@@ -47,13 +47,13 @@ func (d *inspectorDiagnostics) Write(p []byte) (int, error) {
 func (d *inspectorDiagnostics) failure() error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	// Only this helper's fixed error records cross the provider boundary.
+	// Only this webinspector's fixed error records cross the provider boundary.
 	for _, line := range bytes.Split(d.data, []byte{'\n'}) {
 		if bytes.HasPrefix(line, []byte("IOS_WEBINSPECTOR_NATIVE_")) && string(line)+"\n" != nativeInspectorReady {
 			return errors.New(string(line))
 		}
 	}
-	return errors.New("IOS_WEBINSPECTOR_NATIVE_HELPER_EXITED")
+	return errors.New("IOS_WEBINSPECTOR_NATIVE_EXITED")
 }
 
 type nativeInspectorConnection struct {
@@ -76,18 +76,18 @@ func (c *nativeInspectorConnection) Close() error {
 	return nil
 }
 
-func openNativeInspector(ctx context.Context, udid, helper string) (io.ReadWriteCloser, error) {
+func openNativeInspector(ctx context.Context, udid, webInspector string) (io.ReadWriteCloser, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if helper == "" {
-		return nil, errors.New("IOS_WEBINSPECTOR_NATIVE_HELPER_NOT_CONFIGURED")
+	if webInspector == "" {
+		return nil, errors.New("IOS_WEBINSPECTOR_NATIVE_NOT_CONFIGURED")
 	}
-	// The launcher injects the helper from the verified immutable payload.
+	// The launcher injects the webinspector from the verified immutable payload.
 	// It owns all blocking NSXPC calls; Engine cancellation retires that exact
 	// process group, rather than leaving an uninterruptible native goroutine.
 	life, cancel := context.WithCancel(context.Background())
-	cmd := exec.CommandContext(life, helper, "--udid", udid)
+	cmd := exec.CommandContext(life, webInspector, "--udid", udid)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	cmd.Cancel = func() error { return processgroup.Signal(cmd.Process.Pid, syscall.SIGTERM) }
 	cmd.WaitDelay = 250 * time.Millisecond
@@ -110,7 +110,7 @@ func openNativeInspector(ctx context.Context, udid, helper string) (io.ReadWrite
 		output.Close()
 		input.Close()
 		cancel()
-		return nil, errors.Join(errors.New("IOS_WEBINSPECTOR_NATIVE_HELPER_START_FAILED"), err)
+		return nil, errors.Join(errors.New("IOS_WEBINSPECTOR_NATIVE_START_FAILED"), err)
 	}
 	writer.Close()
 	connection := &nativeInspectorConnection{input: input, output: output, cancel: cancel, done: make(chan struct{})}

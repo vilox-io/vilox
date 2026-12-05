@@ -5,6 +5,7 @@ import (
 	"dev.vilox/engine/internal/client"
 	"errors"
 	"flag"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -18,6 +19,7 @@ type programCommand struct {
 
 func parseProgramCommand(workspace string, args []string) (programCommand, error) {
 	f := flag.NewFlagSet("exec", flag.ContinueOnError)
+	f.SetOutput(io.Discard)
 	cwd := f.String("cwd", "", "program working directory (default: invoking directory)")
 	if err := f.Parse(args); err != nil {
 		return programCommand{}, err
