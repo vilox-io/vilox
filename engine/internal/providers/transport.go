@@ -5,6 +5,7 @@ import (
 	"context"
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/executiontrace"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -412,52 +413,109 @@ func dropHDCDiagnosticLines(raw []byte) []byte {
 }
 
 type AgentRegistry struct {
-	Root         string
-	Workspace    func(context.Context, string) (contracts.Workspace, error)
-	Processes    *ManagedProcesses
-	mu           sync.RWMutex
-	agents       map[string]*Agent
-	preparations map[string]map[string]bool
-	forwards     forwardOwner
+	Root      string
+	Workspace func(context.Context, string) (contracts.Workspace, error)
+	Processes *ManagedProcesses
+	mu        sync.RWMutex
+	agents    map[string]*Agent
+	forwards  forwardOwner
 }
 
 var ErrNativeBindingUnavailable = errors.New("NATIVE_TRANSPORT_NOT_PREPARED")
 
 func NewRegistry() *AgentRegistry {
-	return &AgentRegistry{agents: map[string]*Agent{}, preparations: map[string]map[string]bool{}, Processes: NewProcesses()}
+	return &AgentRegistry{agents: map[string]*Agent{}, Processes: NewProcesses()}
 }
 
-// TrackPreparation records that preparationID belongs to deviceID before its
-// steps create files. A later successful preparation uses this to remove the
-// device's superseded directories without touching another device's.
-func (r *AgentRegistry) TrackPreparation(deviceID, preparationID string) {
+// RecordPreparation writes the device marker before the preparation's steps
+// create files. A later successful preparation uses it to remove the device's
+// superseded directories, including ones left by an earlier Engine process.
+func (r *AgentRegistry) RecordPreparation(deviceID, preparationID string) error {
 	if r == nil || deviceID == "" || preparationID == "" {
-		return
+		return errors.New("PREPARATION_DEVICE_REQUIRED")
 	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.preparations[deviceID] == nil {
-		r.preparations[deviceID] = map[string]bool{}
+	dir := filepath.Join(r.Root, "preparations", preparationID)
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return err
 	}
-	r.preparations[deviceID][preparationID] = true
+	raw, err := json.Marshal(struct {
+		DeviceID string `json:"deviceId"`
+	}{DeviceID: deviceID})
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(dir, "device.json"), raw, 0600)
 }
 
-// CompletePreparation removes the device's earlier preparation directories
+// CompletePreparation removes every earlier directory recorded for deviceID
 // once preparationID is ready and bound. The current directory stays.
 func (r *AgentRegistry) CompletePreparation(deviceID, preparationID string) {
 	if r == nil || deviceID == "" || preparationID == "" {
 		return
 	}
-	r.mu.Lock()
-	previous := r.preparations[deviceID]
-	r.preparations[deviceID] = map[string]bool{preparationID: true}
-	r.mu.Unlock()
-	for id := range previous {
-		if id == preparationID {
+	root := filepath.Join(r.Root, "preparations")
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		if !errors.Is(err, os.ErrNotExist) {
+			slog.Warn("scan preparation directories", "path", root, "error", err)
+		}
+		return
+	}
+	for _, entry := range entries {
+		if !entry.IsDir() || entry.Name() == preparationID {
 			continue
 		}
-		_ = os.RemoveAll(filepath.Join(r.Root, "preparations", id))
+		dir := filepath.Join(root, entry.Name())
+		if preparationDeviceID(dir) != deviceID {
+			continue
+		}
+		if err := os.RemoveAll(dir); err != nil {
+			slog.Warn("remove superseded preparation", "path", dir, "error", err)
+		}
 	}
+}
+
+// preparationDeviceID returns the device recorded by a preparation directory.
+// device.json is written when planning; connection.json and run.json cover
+// directories created by earlier Engine builds.
+func preparationDeviceID(dir string) string {
+	for _, name := range []string{"device.json", "connection.json"} {
+		var record struct {
+			DeviceID string `json:"deviceId"`
+		}
+		raw, err := os.ReadFile(filepath.Join(dir, name))
+		if err == nil && json.Unmarshal(raw, &record) == nil && record.DeviceID != "" {
+			return record.DeviceID
+		}
+	}
+	// iOS embeds the bootstrap in the xctestrun handed to its runner.
+	raw, err := os.ReadFile(filepath.Join(dir, "run.json"))
+	if err != nil {
+		return ""
+	}
+	var targets map[string]json.RawMessage
+	if json.Unmarshal(raw, &targets) != nil {
+		return ""
+	}
+	for _, targetRaw := range targets {
+		var target struct {
+			EnvironmentVariables map[string]string `json:"EnvironmentVariables"`
+		}
+		if json.Unmarshal(targetRaw, &target) != nil {
+			continue
+		}
+		payload, err := base64.StdEncoding.DecodeString(target.EnvironmentVariables["VILOX_CONNECTION_BASE64"])
+		if err != nil {
+			continue
+		}
+		var bootstrap struct {
+			DeviceID string `json:"deviceId"`
+		}
+		if json.Unmarshal(payload, &bootstrap) == nil && bootstrap.DeviceID != "" {
+			return bootstrap.DeviceID
+		}
+	}
+	return ""
 }
 func (r *AgentRegistry) Get(d contracts.Device) (*Agent, error) {
 	if r == nil {
