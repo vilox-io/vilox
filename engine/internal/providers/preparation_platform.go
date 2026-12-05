@@ -17,15 +17,15 @@ func PreparationDir(r *AgentRegistry, record contracts.PreparationRecord) string
 	return filepath.Join(r.Root, "preparations", record.PreparationID)
 }
 
-// PreparationDirectories publishes a device's preparation directory and
-// removes the ones a completed preparation supersedes.
+// PreparationDirectories records a device's preparation directory and removes
+// the ones a completed preparation supersedes.
 type PreparationDirectories interface {
-	TrackPreparation(deviceID, preparationID string)
+	RecordPreparation(deviceID, preparationID string) error
 	CompletePreparation(deviceID, preparationID string)
 }
 
-func (p *PlatformProvider) TrackPreparation(deviceID, preparationID string) {
-	p.Registry.TrackPreparation(deviceID, preparationID)
+func (p *PlatformProvider) RecordPreparation(deviceID, preparationID string) error {
+	return p.Registry.RecordPreparation(deviceID, preparationID)
 }
 
 func (p *PlatformProvider) CompletePreparation(deviceID, preparationID string) {
