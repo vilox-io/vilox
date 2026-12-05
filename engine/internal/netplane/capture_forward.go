@@ -61,7 +61,11 @@ func (n *Netplane) connectCapture(ep *captureEndpoint, w http.ResponseWriter, r 
 	if err := rw.Flush(); err != nil {
 		return
 	}
-	n.tunnelCapture(ep, &bufferedConn{Conn: raw, reader: rw.Reader}, r.Host, host, r.Context())
+	// Hijacking ends the CONNECT request while the tunnel remains owned by this
+	// connection. net/http cancels the request context when the handler returns,
+	// so carrying that context into the tunnel aborts the TLS handshake and then
+	// resets clients before capture even starts.
+	n.tunnelCapture(ep, &bufferedConn{Conn: raw, reader: rw.Reader}, r.Host, host, context.Background())
 }
 
 // tunnelCapture carries one negotiated CONNECT tunnel through capture or

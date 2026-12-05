@@ -45,7 +45,7 @@ func bindRoots(ctx context.Context, page Page, document, url string, local []Roo
 		if err != nil {
 			return failed(err)
 		}
-		child, err := page.FrameDocument(ctx, host)
+		child, err := page.FrameDocument(ctx, host, step.ExpectedURL)
 		if err != nil {
 			return failed(err)
 		}
