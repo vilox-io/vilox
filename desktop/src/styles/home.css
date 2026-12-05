@@ -362,6 +362,8 @@
 .home-offline-note {
   display: flex;
   align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
   min-height: 56px;
   margin: 0;
   color: var(--text-weak);

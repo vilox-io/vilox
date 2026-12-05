@@ -92,6 +92,8 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   const mount = useRef(0);
   const eventListeners = useRef(new Set<(event: EngineEvent) => void>());
   const online = connection === "online";
+  const connectionRef = useRef(connection);
+  connectionRef.current = connection;
 
   const refreshWorkspaces = useCallback(async () => {
     const values = await call("workspace.list", "", {}) as WorkspaceView[];
@@ -101,13 +103,16 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     workspaceRef.current = workspaceId;
   }, []);
 
-  const connect = useCallback(async () => {
+  // start=true only for the user's own intent to use Studio (opening it, the
+  // reconnect button). A dropped event stream or a restored window only
+  // re-checks reachability, so an Engine the user stopped stays stopped.
+  const connect = useCallback(async (start: boolean) => {
     const visit = ++mount.current;
     setConnection("connecting");
     setError("");
-    if (nativeStudio()) {
+    if (start && nativeStudio()) {
       try {
-        await startEngine(false);
+        await startEngine(true);
       } catch (reason) {
         if (visit !== mount.current) return;
         setError(messageOf(reason));
@@ -125,7 +130,6 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       if (visit !== mount.current) return;
       setConnection("offline");
       setWorkspaces([]);
-      setDevices([]);
       setDeviceFailures([]);
       setRuns([]);
       setError(messageOf(reason));
@@ -133,7 +137,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
-    void connect();
+    void connect(true);
     return () => {
       mount.current++;
     };
@@ -141,7 +145,6 @@ export function StudioProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (!online || !workspace) {
-      setDevices([]);
       setDeviceFailures([]);
       setRuns([]);
       return;
@@ -191,7 +194,11 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     };
     void subscribe(workspace, refresh, () => {
       if (!disposed) {
-        setConnection("offline");
+        // The event stream ending proves only that the notification channel
+        // stopped, not that Engine is unreachable. Re-check the RPC fact once.
+        // connect() starts no subscription when this check fails, so a failed
+        // reconnect cannot emit vilox:offline and loop back here.
+        void connect(false);
       }
     }, "0").then(value => {
       if (disposed) value();
@@ -204,7 +211,27 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       window.clearTimeout(timer);
       dispose?.();
     };
-  }, [online, workspace]);
+  }, [online, workspace, connect]);
+
+  useEffect(() => {
+    if (!nativeStudio()) return;
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    // Tray "open" and restoring the hidden window both end in a focus event.
+    void import("@tauri-apps/api/window")
+      .then(({ getCurrentWindow }) => getCurrentWindow().onFocusChanged(({ payload: focused }) => {
+        if (focused && !disposed && connectionRef.current === "offline") void connect(false);
+      }))
+      .then(value => {
+        if (disposed) value();
+        else unlisten = value;
+      })
+      .catch(() => {});
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, [connect]);
 
   const subscribeEngineEvents = useCallback((listener: (event: EngineEvent) => void) => {
     eventListeners.current.add(listener);
@@ -282,7 +309,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       busy,
       error,
       setError,
-      reconnect: () => { void connect(); },
+      reconnect: () => { void connect(true); },
       workspaces,
       workspace,
       workspaceInfo,

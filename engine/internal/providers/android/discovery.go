@@ -115,7 +115,8 @@ func (p *Provider) Discover(ctx context.Context, selected ...contracts.Device) (
 	// unresponsive guest must not use up the budget of healthy siblings.
 	type observation struct {
 		device  contracts.Device
-		failure string
+		code    string
+		message string
 	}
 	results := make([]observation, len(report.Devices))
 	var probes sync.WaitGroup
@@ -124,17 +125,17 @@ func (p *Provider) Discover(ctx context.Context, selected ...contracts.Device) (
 			continue
 		}
 		probes.Go(func() {
-			device, failure := p.discoverCarrier(ctx, d)
-			results[i] = observation{device: device, failure: failure}
+			device, code, message := p.discoverCarrier(ctx, d)
+			results[i] = observation{device: device, code: code, message: message}
 		})
 	}
 	probes.Wait()
 	verified := []contracts.Device{}
 	found := map[string]bool{}
 	for i, result := range results {
-		if result.failure != "" {
+		if result.code != "" {
 			d := report.Devices[i]
-			report.Failures = append(report.Failures, providers.DiscoveryFailure{Kind: d.Kind, DebugTarget: d.DebugTarget, Source: "adb", Code: result.failure, Message: result.failure})
+			report.Failures = append(report.Failures, providers.DiscoveryFailure{Kind: d.Kind, DebugTarget: d.DebugTarget, Source: "adb", Code: result.code, Message: result.message})
 		} else if d := result.device; d.PlatformIdentityRef != "" {
 			verified = append(verified, d)
 			found[d.PlatformIdentityRef] = true
@@ -151,42 +152,38 @@ func (p *Provider) Discover(ctx context.Context, selected ...contracts.Device) (
 	return report, nil
 }
 
-func (p *Provider) discoverCarrier(ctx context.Context, d contracts.Device) (contracts.Device, string) {
-	if d.Readiness["debug"].Status == "needs_setup" && !emulatorCarrier.MatchString(d.DebugTarget) {
-		return d, "ANDROID_DEBUG_TARGET_NOT_READY"
+func (p *Provider) discoverCarrier(ctx context.Context, d contracts.Device) (contracts.Device, string, string) {
+	if d.Readiness["debug"].Status == "needs_setup" {
+		return d, "ANDROID_DEBUG_TARGET_NOT_READY", p.targetState(ctx, d.DebugTarget)
 	}
 	if emulatorCarrier.MatchString(d.DebugTarget) {
 		// The host console can identify the AVD even if the guest cannot run
 		// a shell command. The alias alone supplies no identity evidence.
 		out, err := p.emulatorConsole(ctx, d.DebugTarget, 0, "emu", "avd", "path")
 		if err != nil {
-			return d, androidDiscoveryFailure(err, "ANDROID_AVD_INSTANCE_PATH_UNAVAILABLE")
+			return d, androidDiscoveryFailure(err, "ANDROID_AVD_INSTANCE_PATH_UNAVAILABLE"), discoveryFailureMessage(err)
 		}
 		path, err := parseAVDPath(out)
 		if err != nil {
-			return d, "ANDROID_AVD_INSTANCE_PATH_UNAVAILABLE"
+			return d, "ANDROID_AVD_INSTANCE_PATH_UNAVAILABLE", err.Error()
 		}
 		d.PlatformIdentityRef, d.Kind = simulatorIdentityPrefix+path, "simulator"
 		d.Presence.Basis = "Android emulator console confirmed the AVD instance path"
 	} else {
 		identity, kind, err := p.runtimeIdentity(ctx, "-s", d.DebugTarget)
 		if err != nil {
-			return d, androidDiscoveryFailure(err, providers.FailureCodes(err)[0])
+			return d, androidDiscoveryFailure(err, providers.FailureCodes(err)[0]), discoveryFailureMessage(err)
 		}
 		d.PlatformIdentityRef, d.Kind = identity, kind
-	}
-	if d.Readiness["debug"].Status == "needs_setup" {
-		d.Readiness["debug"] = contracts.Readiness{Status: "unavailable", Basis: "ANDROID_DEBUG_TARGET_NOT_READY"}
-		return d, ""
 	}
 	abis, err := p.shell(ctx, d, []string{"getprop", "ro.product.cpu.abilist"})
 	if err != nil {
 		d.Readiness["debug"] = contracts.Readiness{Status: "unavailable", Basis: androidDiscoveryFailure(err, "ANDROID_DEBUG_COMMAND_FAILED")}
-		return d, ""
+		return d, "", ""
 	}
 	d.Architectures = androidABIs(string(abis))
 	d.Readiness["debug"] = contracts.Readiness{Status: "ready", Basis: "ADB shell responded on the observed carrier"}
-	return d, ""
+	return d, "", ""
 }
 
 func androidDiscoveryFailure(err error, fallback string) string {
@@ -194,6 +191,44 @@ func androidDiscoveryFailure(err error, fallback string) string {
 		return "ANDROID_DEBUG_COMMAND_TIMEOUT"
 	}
 	return fallback
+}
+
+// targetState reports what ADB currently says about an inventory target that
+// cannot execute shell commands. This is a transport-state query, not an
+// emulator console command, and is the only reason discovery knows whether the
+// target is offline, unauthorized or already usable again.
+func (p *Provider) targetState(ctx context.Context, target string) string {
+	raw, err := providers.Run(ctx, providers.Command{Tool: p.Tool, Args: []string{"-s", target, "get-state"}, Timeout: 5 * time.Second})
+	if err != nil {
+		return "ADB target state unavailable: " + discoveryFailureMessage(err)
+	}
+	state := strings.TrimSpace(string(raw))
+	if state == "" {
+		return "ADB reported no target state"
+	}
+	return "ADB target state " + state
+}
+
+// discoveryFailureMessage keeps the platform's own explanation instead of
+// repeating the stable code. Command stderr carries connection refusals and
+// missing-target errors that the code alone would hide.
+func discoveryFailureMessage(err error) string {
+	var failure *providers.CommandError
+	if !errors.As(err, &failure) {
+		return err.Error()
+	}
+	detail := strings.TrimSpace(string(failure.Stderr))
+	if detail == "" {
+		detail = strings.TrimSpace(string(failure.Stdout))
+	}
+	if detail == "" {
+		return err.Error()
+	}
+	detail = strings.Join(strings.Fields(detail), " ")
+	if runes := []rune(detail); len(runes) > 512 {
+		detail = string(runes[:512]) + "…"
+	}
+	return detail
 }
 
 func (p *Provider) Boot(ctx context.Context, d contracts.Device) (string, error) {
