@@ -204,14 +204,22 @@ func zhiliaoResults(data any) []SearchResult {
 			continue
 		}
 		title, _ := record["title"].(string)
-		snippet, _ := record["summary"].(string)
+		snippet, _ := record["chunk"].(string)
 		if snippet == "" {
-			snippet, _ = record["content"].(string)
+			snippet, _ = record["summary"].(string)
+			if snippet == "" {
+				snippet, _ = record["content"].(string)
+			}
 		}
-		if len(snippet) > 240 {
-			snippet = snippet[:240]
+		if len(snippet) > 1200 {
+			snippet = snippet[:1200]
 		}
-		results = append(results, SearchResult{Source: "zhiliao", Ref: "zhiliao:" + id, Title: title, Snippet: snippet})
+		source, _ := record["source"].(string)
+		ref := "zhiliao:" + id
+		if source != "" {
+			ref = "zhiliao:" + source + ":" + id
+		}
+		results = append(results, SearchResult{Source: "zhiliao", Ref: ref, Title: title, Snippet: snippet})
 	}
 	return results
 }
@@ -220,11 +228,22 @@ func zhiliaoRead(ctx context.Context, id string) (ReadOutput, error) {
 	if id == "" {
 		return ReadOutput{}, errors.New("BILIBILI_REF_INVALID")
 	}
+	source, sourceId := id, ""
+	if index := strings.Index(id, ":"); index > 0 {
+		source, sourceId = id[:index], id[index+1:]
+	} else if strings.HasPrefix(id, "doc_") {
+		source, sourceId = "doc", id
+	} else {
+		return ReadOutput{}, errors.New("BILIBILI_ZHILIAO_SOURCE_REQUIRED: ref carries no source type; use a fresh zhiliao:<source>:<id> ref from context.search")
+	}
+	if sourceId == "" {
+		return ReadOutput{}, errors.New("BILIBILI_REF_INVALID")
+	}
 	_, connection, err := zhiliaoConnection()
 	if err != nil {
 		return ReadOutput{}, err
 	}
-	value, err := httpJSON(ctx, http.MethodGet, strings.TrimSuffix(connection.URL, "/")+"/document/"+url.PathEscape(id), zhiliaoHeaders(connection), nil)
+	value, err := httpJSON(ctx, http.MethodPost, strings.TrimSuffix(connection.URL, "/")+"/knowledge/source", zhiliaoHeaders(connection), map[string]any{"source": source, "sourceId": sourceId})
 	if err != nil {
 		return ReadOutput{}, err
 	}
@@ -233,9 +252,9 @@ func zhiliaoRead(ctx context.Context, id string) (ReadOutput, error) {
 		return ReadOutput{}, err
 	}
 	record, _ := data.(map[string]any)
-	body, _ := record["markdown"].(string)
+	body, _ := record["content"].(string)
 	if body == "" {
-		body, _ = record["content"].(string)
+		body, _ = record["markdown"].(string)
 	}
 	return ReadOutput{Ref: "zhiliao:" + id, Body: body}, nil
 }

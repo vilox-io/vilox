@@ -1,8 +1,6 @@
-                                                               
-
 .home {
   display: grid;
-  gap: var(--s4);
+  gap: var(--s5);
   min-width: 0;
   align-content: start;
 }
@@ -11,15 +9,23 @@
   margin-bottom: 0;
 }
 
-/* Hero：首页的核心动作是"描述要测什么"，它是门面，要比其他内容更重。
-   用凸起表面 + 更宽的输入区 + 明确的 primary 动作，建立视觉重心。 */
+/* ---- 作曲家：首页唯一升起的大表面，页面其余部分全部降噪 ----
+   它是用户来首页要做的一件事，所以拿满宽、给足呼吸、唯一的品牌色存在。
+   输入框不再内套一个描边盒子：整个作曲家本身就是一个大输入区，
+   textarea 透明无边框，焦点光圈落在作曲家外壳上。 */
 .home-task {
+  position: relative;
   display: grid;
-  gap: var(--s4);
-  padding: var(--s5) var(--s5) var(--s5);
+  gap: 2px;
+  padding: 10px var(--s4) 8px;
   border: var(--border-width) solid var(--border);
   border-radius: var(--radius-panel);
   background: var(--surface);
+  transition: border-color var(--transition-fast);
+}
+
+.home-task:focus-within {
+  border-color: var(--accent-border);
 }
 
 .home-task-head {
@@ -28,6 +34,7 @@
   justify-content: space-between;
   gap: var(--s4);
   min-width: 0;
+  padding: 0 var(--s1);
 }
 
 .home-task-title {
@@ -35,7 +42,7 @@
   align-items: center;
   gap: var(--s2);
   color: var(--text);
-  font-size: var(--fs-h2);
+  font-size: 14px;
   font-weight: 600;
   letter-spacing: -0.01em;
 }
@@ -55,22 +62,22 @@
 
 .home-task-compose {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: end;
-  gap: var(--s3);
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--s2);
 }
 
 .home-task-input {
   width: 100%;
-  min-height: 72px;
-  max-height: 200px;
-  padding: var(--s3);
-  border: var(--border-width) solid var(--border);
-  border-radius: var(--radius-control);
-  background: var(--control);
+  min-height: 40px;
+  max-height: 160px;
+  padding: 2px var(--s1) 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
   color: var(--text);
-  font: 450 var(--fs-base)/22px var(--font-sans);
-  resize: vertical;
+  font: 450 14px/22px var(--font-sans);
+  resize: none;
 }
 
 .home-task-input::placeholder {
@@ -79,13 +86,21 @@
 
 .home-task-input:focus {
   outline: none;
-  border-color: var(--accent-border);
-  box-shadow: var(--focus-ring);
+  border: 0;
+  box-shadow: none;
+}
+
+.home-task-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--s2);
+  padding: 0 var(--s1) var(--s1);
 }
 
 .home-task-submit.ui-button {
-  min-width: 96px;
-  height: 36px;
+  min-width: 88px;
+  height: 30px;
 }
 
 .home-task-error {
@@ -93,15 +108,17 @@
   align-items: center;
   gap: var(--s2);
   margin: 0;
+  padding: 0 var(--s1);
   color: var(--err);
   font-size: var(--fs-sm);
 }
 
+/* ---- 生成后的计划：接在作曲家底部，与输入区一体的连续面板 ---- */
 .home-plan {
   display: grid;
   gap: var(--s3);
-  margin: 0 calc(var(--s4) * -1) calc(var(--s4) * -1);
-  padding: var(--s3) var(--s4) var(--s4);
+  margin: 0 calc(var(--s3) * -1) calc(var(--s2) * -1);
+  padding: var(--s3) var(--s3) var(--s3);
   border-top: var(--border-width) solid var(--border);
 }
 
@@ -151,7 +168,7 @@
   align-items: start;
   gap: var(--s2);
   padding: var(--s2) 0;
-  border-top: var(--border-width) solid var(--border);
+  border-top: var(--border-width) solid var(--line-2, var(--border));
 }
 
 .home-plan-point:first-child {
@@ -237,115 +254,53 @@
   font-size: var(--fs-sm);
 }
 
-/* 概况数据带：收进一张卡片，不再让数字裸奔在背景上。
-   分隔线由 .ui-stat 的 border-left 承担，卡片只给外壳和留白。 */
-.home-stats{
-  padding: var(--s3) 0;
-  border: var(--border-width) solid var(--border);
-  border-radius: var(--radius-panel);
-  background: var(--surface);
-}
-
-.home-stats .ui-stat{
-  padding-top: var(--s1);
-  padding-bottom: var(--s1);
-}
-
-.home-entries {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: var(--s3);
-  min-width: 0;
-}
-
-.home-entry {
+/* ---- 概况：一行安静的排版，数字是唯一重音 ----
+   不再是四个等权"统计卡片"，而是接在作曲家下面的一行事实。 */
+.home-vitals {
   display: flex;
-  align-items: center;
-  gap: var(--s3);
-  min-width: 0;
-  height: 72px;
-  padding: 0 var(--s4);
-  border: var(--border-width) solid var(--border-hairline);
-  border-radius: var(--radius);
-  background: var(--surface);
-  color: var(--text);
-  text-align: left;
-  cursor: pointer;
-  transition: border-color var(--transition-fast);
-}
-
-.home-entry:hover {
-  border-color: var(--border-strong);
-}
-
-.home-entry:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
-
-.home-entry-icon {
-  display: inline-grid;
-  place-items: center;
-  flex: 0 0 auto;
-  width: 36px;
-  height: 36px;
-  border-radius: 8px;
-  background: color-mix(in srgb, var(--accent) 10%, transparent);
-  color: var(--accent);
-}
-
-.home-entry-copy {
-  display: grid;
-  gap: var(--s1);
-  flex: 1;
-  min-width: 0;
-}
-
-.home-entry-copy strong {
-  color: var(--text);
-  font-size: 14px;
-  font-weight: 600;
-  line-height: 20px;
-}
-
-.home-entry-copy > span {
-  min-width: 0;
-  overflow: hidden;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--s2) var(--s5);
+  margin: calc(var(--s1) * -1) 0 0;
+  padding: 0 var(--s1);
   color: var(--text-muted);
   font-size: var(--fs-sm);
   line-height: 18px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
-.home-entry-arrow {
-  flex: 0 0 auto;
-  color: var(--text-weak);
-  opacity: 0;
-  transform: translateX(-2px);
-  transition:
-    opacity var(--transition-fast),
-    transform var(--transition-fast);
+.home-vitals strong {
+  margin-right: 3px;
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
 }
 
-.home-entry:hover .home-entry-arrow,
-.home-entry:focus-visible .home-entry-arrow {
-  opacity: 1;
-  transform: translateX(0);
+.home-vitals-live strong {
+  color: var(--accent);
 }
 
+/* ---- 分区：无卡片、无底色，靠标题 + 行列表成立 ---- */
 .home-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1.15fr) minmax(360px, 0.85fr);
-  gap: var(--s5);
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: var(--s6) var(--s6);
   align-items: start;
+  min-width: 0;
+}
+
+.home-col {
+  display: grid;
+  gap: var(--s5);
+  align-content: start;
   min-width: 0;
 }
 
 .home-section {
   display: grid;
-  gap: var(--s2);
+  gap: var(--s1);
   min-width: 0;
+  align-content: start;
 }
 
 .home-section-head {
@@ -353,20 +308,24 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--s3);
-  min-height: var(--control-height-sm);
+  min-height: 26px;
+  padding: 0 var(--s1);
 }
 
 .home-section-head h2 {
   margin: 0;
   color: var(--text);
-  font-size: var(--fs-h3);
+  font-size: 13px;
   font-weight: 600;
   line-height: 20px;
+  letter-spacing: -0.01em;
 }
 
 .home-section-all.ui-button {
-  padding-right: var(--s1);
+  height: 22px;
+  padding: 0 var(--s1);
   color: var(--text-muted);
+  font-size: var(--fs-sm);
 }
 
 .home-section-all.ui-button svg {
@@ -390,71 +349,138 @@
   line-height: 20px;
 }
 
-.home-devices {
+/* ---- 统一列表行：macOS 式 .list > .row ----
+   设备与运行共用一套行语言：圆角组容器、hairline 分隔、行高 44px、
+   图标/状态点是行内元素而不是各自为政的小徽章。 */
+.home-rows {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(148px, 1fr));
-  gap: var(--s2);
+  align-content: start;
   min-width: 0;
-}
-
-.home-device {
-  position: relative;
-  display: grid;
-  grid-template-columns: 16px minmax(0, 1fr);
-  align-items: center;
-  gap: var(--s2);
-  min-width: 0;
-  height: 56px;
-  padding: 0 var(--s3);
-  border: var(--border-width) solid var(--border-hairline);
+  border: var(--border-width) solid var(--border);
   border-radius: var(--radius);
   background: var(--surface);
+  overflow: hidden;
 }
 
-.home-device-icon{
-  display: inline-flex;
+.home-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
-  justify-content: center;
+  gap: var(--s3);
+  width: 100%;
+  min-width: 0;
+  height: 46px;
+  padding: 0 var(--s3);
+  border: 0;
+  border-bottom: var(--border-width) solid var(--line-2, var(--border));
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--transition-fast);
+}
+
+.home-row:last-child {
+  border-bottom: 0;
+}
+
+.home-row:hover {
+  border-color: transparent;
+  background: var(--surface-hover);
+}
+
+.home-row:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.home-row-icon {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
   flex: 0 0 auto;
+  border-radius: 7px;
+  background: var(--surface-2);
   color: var(--text-muted);
 }
 
-.home-device-copy {
-  display: grid;
-  gap: 0;
-  min-width: 0;
+.home-row-icon--ghost {
+  background: transparent;
+  color: var(--text-weak);
 }
 
-.home-device-copy strong {
+.home-row-copy {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+  text-align: left;
+}
+
+.home-row-copy strong {
   min-width: 0;
   overflow: hidden;
   color: var(--text);
-  font-size: 14px;
+  font-size: 13px;
   font-weight: 500;
-  line-height: 20px;
+  line-height: 18px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.home-device-copy small {
+.home-row-copy small {
   min-width: 0;
   overflow: hidden;
   color: var(--text-muted);
-  font-size: var(--fs-sm);
-  line-height: 16px;
+  font-size: 11px;
+  line-height: 15px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.home-device .ui-status {
-  position: absolute;
-  top: 50%;
-  right: var(--s3);
-  transform: translateY(-50%);
+.home-row .ui-status {
+  justify-self: end;
+  gap: 0;
+  font-size: 11px;
 }
 
-.home-device .ui-status-label {
-  display: none;
+.home-row .ui-status-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+.home-row-time {
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.home-row--action {
+  height: 40px;
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+  font-weight: 500;
+}
+
+.home-row--action:hover {
+  color: var(--text);
+}
+
+/* 运行行的状态点列宽固定，扫读时对齐 */
+.home-row--run {
+  grid-template-columns: 20px minmax(0, 1fr) auto;
+  gap: var(--s2);
+}
+
+.home-row--run .ui-status {
+  justify-self: start;
 }
 
 .home-devices-empty {
@@ -465,183 +491,54 @@
   padding: var(--s5) var(--s4);
 }
 
-.home-device-add {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: var(--s2);
-  min-width: 0;
-  height: 56px;
-  padding: 0 var(--s3);
-  border: var(--border-width) dashed var(--border-hairline);
-  border-radius: var(--radius);
-  background: transparent;
-  color: var(--text-muted);
-  font: 500 var(--fs-sm)/18px var(--font-sans);
-  cursor: pointer;
-  transition:
-    border-color var(--transition-fast),
-    background-color var(--transition-fast),
-    color var(--transition-fast);
-}
-
-.home-device-add:hover {
-  border-color: var(--border-strong);
-  background: var(--surface-hover);
-  color: var(--text);
-}
-
-.home-device-add:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
-
-.home-run-list {
-  display: grid;
-  min-width: 0;
-}
-
-.home-run-row {
-  display: grid;
-  grid-template-columns: minmax(72px, 82px) minmax(0, 1fr) minmax(72px, 0.8fr) 72px;
-  align-items: center;
-  gap: var(--s3);
-  width: 100%;
-  min-width: 0;
-  height: 32px;
-  padding: 0 var(--s2);
-  border: 0;
-  border-bottom: var(--border-width) solid var(--border-hairline);
-  border-radius: 0;
-  background: transparent;
-  color: var(--text);
-  text-align: left;
-  cursor: pointer;
-  transition: background-color var(--transition-fast);
-}
-
-.home-run-row:last-child {
-  border-bottom: 0;
-}
-
-.home-run-row:hover {
-  background: var(--surface-hover);
-}
-
-.home-run-row:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: -2px;
-}
-
-.home-run-title,
-.home-run-device {
-  display: block;
-  min-width: 0;
-  overflow: hidden;
-  font-size: var(--fs-base);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.home-run-device,
-.home-run-time {
-  color: var(--text-muted);
-  font-size: var(--fs-sm);
-}
-
-.home-run-time {
-  text-align: right;
-  white-space: nowrap;
-}
-
 .home-empty-line {
   display: flex;
   align-items: center;
-  min-height: 56px;
+  min-height: 40px;
   margin: 0;
+  padding: 0 var(--s1);
   color: var(--text-weak);
   font-size: var(--fs-sm);
 }
 
+/* ---- 任务：与设备/运行同一套行语言 ---- */
 .home-tasks {
-  padding-top: var(--s1);
-}
-
-.home-task-list {
-  display: grid;
-  border-top: var(--border-width) solid var(--border);
-}
-
-.home-task-row {
-  display: grid;
-  grid-template-columns: 60px minmax(0, 1fr) auto;
-  align-items: center;
-  gap: var(--s3);
-  min-height: var(--table-row-height);
-  padding: 0 var(--s2);
-  border: 0;
-  border-bottom: var(--border-width) solid var(--border);
-  border-radius: 0;
-  background: transparent;
-  color: var(--text);
-  text-align: left;
-  cursor: pointer;
-  transition: background-color var(--transition-fast);
-}
-
-.home-task-row:hover {
-  background: var(--surface-hover);
-}
-
-.home-task-row-title {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.home-task-row-meta {
-  color: var(--text-muted);
-  font-size: var(--fs-sm);
-  white-space: nowrap;
+  gap: var(--s1);
 }
 
 @media (max-width: 1150px) {
   .home-grid {
     grid-template-columns: 1fr;
+    gap: var(--s5);
   }
 }
 
-@media (max-width: 1000px) {
-  .home-entries {
-    grid-template-columns: 1fr;
-  }
-}
 
-@media (max-width: 760px) {
-  .home-entries {
-    grid-template-columns: 1fr;
-  }
-
-  .home-devices {
-    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
-  }
-
-  .home-task-row {
-    grid-template-columns: 60px minmax(0, 1fr);
-  }
-
-  .home-task-row-meta {
-    display: none;
-  }
-}
 
 @media (prefers-reduced-motion: reduce) {
-  .home-entry,
-  .home-entry-arrow,
-  .home-section-all.ui-button svg,
-  .home-device-add,
-  .home-run-row{
+  .home-row,
+  .home-section-all.ui-button svg {
     transition: none;
   }
 }
+
+.home-row--task {
+  grid-template-columns: 14px minmax(0, 1fr) auto;
+  height: 46px;
+}
+
+.home-row-chevron {
+  color: var(--text-weak);
+  opacity: 0;
+  transition: opacity var(--transition-fast);
+}
+
+.home-row:hover .home-row-chevron {
+  opacity: 1;
+}
+
+.home-tasks {
+  gap: var(--s1);
+}
+
+/* 旧的独立任务列表样式随布局移除，行语言统一进 .home-rows。 */

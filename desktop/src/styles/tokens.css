@@ -1,13 +1,14 @@
 :root {
   color-scheme: light;
 
-  --window-bg: #f2f3f5;
+  --window-bg: #eceef1;
   --bg: #ffffff;
   --surface: #ffffff;
-  --surface-2: #f5f6f8;
-  --surface-3: #eef0f3;
+  --surface-2: #f4f5f7;
+  --surface-3: #eaecef;
   --control: #ffffff;
   --border: rgba(0, 0, 0, 0.07);
+  --line-2: rgba(0, 0, 0, 0.05);
   --border-width: 0.5px;
   --text: #1d1d1f;
   --text-muted: #6e6e73;
@@ -59,14 +60,15 @@
   --shadow-1: var(--shadow-card);
   --shadow-2: var(--shadow-popover);
   --overlay: rgba(0, 0, 0, 0.36);
+  --selection-bg: rgba(10, 132, 255, 0.22);
   --scrollbar-size: 8px;
   --scrollbar-thumb: rgba(0, 0, 0, 0.22);
   --scrollbar-thumb-hover: rgba(0, 0, 0, 0.34);
   --banner-height: 36px;
   --skeleton-highlight: rgba(255, 255, 255, 0.58);
 
-  --accent-from: var(--accent);
-  --accent-to: var(--accent);
+  --accent-from: color-mix(in srgb, var(--accent) 100%, #ffffff 6%);
+  --accent-to: color-mix(in srgb, var(--accent) 88%, #000000);
   --button-primary-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.18);
   --button-primary-shadow:
     var(--button-primary-highlight),
@@ -172,16 +174,17 @@
   :root {
     color-scheme: dark;
 
-    --window-bg: #0f1114;
-    --bg: #16181c;
-    --surface: #1b1e23;
-    --surface-2: #22252b;
-    --surface-3: #2a2e35;
-    --control: #22252b;
+    --window-bg: #131518;
+    --bg: #1b1e23;
+    --surface: #21252b;
+    --surface-2: #272b32;
+    --surface-3: #2f343d;
+    --control: #23272e;
     --border: rgba(255, 255, 255, 0.08);
-    --text: #eef0f3;
-    --text-muted: #9ba1ab;
-    --text-weak: #62676f;
+    --line-2: rgba(255, 255, 255, 0.05);
+    --text: #f5f6f8;
+    --text-muted: #a7adb7;
+    --text-weak: #6e7480;
     --accent: #3b82f6;
     --accent-contrast: #ffffff;
     --ok: #34c188;
@@ -191,29 +194,32 @@
 
     --surface-hover: var(--surface-3);
     --border-strong: rgba(255, 255, 255, 0.14);
-    --accent-soft: rgba(59, 130, 246, 0.14);
-    --accent-soft-hover: rgba(59, 130, 246, 0.20);
-    --accent-border: rgba(59, 130, 246, 0.32);
+    --accent-soft: rgba(59, 130, 246, 0.13);
+    --accent-soft-hover: rgba(59, 130, 246, 0.19);
+    --accent-border: rgba(59, 130, 246, 0.30);
     --ok-soft: rgba(52, 193, 136, 0.12);
     --ok-border: rgba(52, 193, 136, 0.28);
     --warn-soft: rgba(245, 165, 36, 0.12);
     --warn-border: rgba(245, 165, 36, 0.28);
     --err-soft: rgba(229, 72, 77, 0.12);
     --err-border: rgba(229, 72, 77, 0.28);
-    --focus-ring: 0 0 0 2px var(--accent);
+    --focus-ring: 0 0 0 2px color-mix(in srgb, var(--accent) 65%, transparent);
     --panel-border: var(--border);
     --panel-shadow: none;
     --shadow-card: none;
-    --shadow-popover: 0 8px 24px rgba(0, 0, 0, 0.5);
+    --shadow-popover: 0 8px 24px rgba(0, 0, 0, 0.5), 0 0 0 0.5px rgba(255, 255, 255, 0.08);
     --control-highlight: none;
     --shadow-control: none;
     --shadow-1: none;
     --shadow-2: none;
     --overlay: rgba(0, 0, 0, 0.62);
+    --selection-bg: rgba(59, 130, 246, 0.30);
     --scrollbar-thumb: rgba(255, 255, 255, 0.22);
     --scrollbar-thumb-hover: rgba(255, 255, 255, 0.34);
     --skeleton-highlight: rgba(255, 255, 255, 0.06);
 
+    --accent-from: color-mix(in srgb, var(--accent) 100%, #ffffff 8%);
+    --accent-to: color-mix(in srgb, var(--accent) 90%, #000000);
     --button-primary-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.18);
     --button-primary-shadow:
       var(--button-primary-highlight),

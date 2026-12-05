@@ -407,19 +407,20 @@ export default function CasesPage() {
     <div className="case-page">
       <PageHeader
         title="用例"
-        description="按目录浏览用例，在步骤视图里修改线性用例。"
         actions={
           <>
             <Button
               variant="primary"
-              icon={<Play size={16} strokeWidth={1.75} />}
+              size="sm"
+              icon={<Play size={15} strokeWidth={1.75} />}
               disabled={!canRun}
               disabledReason={!online ? "引擎未连接" : !selectedPath ? "先选择一个用例" : undefined}
               onClick={() => void openModal("run")}
             >运行</Button>
             <Button
               variant="secondary"
-              icon={<ShieldCheck size={16} strokeWidth={1.75} />}
+              size="sm"
+              icon={<ShieldCheck size={15} strokeWidth={1.75} />}
               disabled={!canRun}
               disabledReason={!online ? "引擎未连接" : !selectedPath ? "先选择一个用例" : undefined}
               onClick={() => void openModal("qualify")}
