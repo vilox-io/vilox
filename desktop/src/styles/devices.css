@@ -16,12 +16,13 @@
   height: 100%;
   min-height: 0;
   margin-inline: 0;
-  padding: var(--s4) var(--s4) var(--s4);
+  padding: 0;
 }
 
 .shell-main:has(.devices-page) > .shell-page{
   display: flex;
   flex-direction: column;
+  padding-top: 0;
   flex: 1;
   min-height: 0;
 }
@@ -29,7 +30,7 @@
 .shell-main:has(.devices-page) > .shell-alerts:not(:empty){
   flex: 0 0 auto;
   margin-bottom: 0;
-  padding: 0;
+  padding: var(--s2) var(--s3);
 }
 
 .devices-page code {
@@ -69,14 +70,63 @@
 
 .device-studio {
   position: relative;
-  display: grid;
-  grid-template-columns: 240px minmax(0, 1fr) 332px;
+  display: flex;
+  flex-direction: column;
   flex: 1;
   min-height: 560px;
   overflow: hidden;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-panel);
   background: var(--window-bg);
+}
+
+/* 工作台顶栏：页面标题、数量与主操作住在工作区外壳里，
+   不再像浮动在工作区之上的一张独立卡片。 */
+.device-studio-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s3);
+  flex: 0 0 52px;
+  height: 52px;
+  padding: 0 var(--s3) 0 var(--s4);
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.device-studio-title {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--s2);
+  color: var(--text);
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.device-studio-count {
+  color: var(--text-weak);
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.device-studio-notices {
+  display: grid;
+  gap: var(--s2);
+  flex: 0 0 auto;
+  padding: var(--s2) var(--s3);
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.device-studio-notices .ui-banner {
+  margin: 0;
+}
+
+.device-studio-columns {
+  display: grid;
+  grid-template-columns: 240px minmax(0, 1fr) 332px;
+  flex: 1;
+  min-height: 0;
 }
 
 .device-list {
@@ -1064,8 +1114,11 @@
 
 @media (max-width: 1180px) {
   .device-studio {
-    grid-template-columns: 200px minmax(0, 1fr);
     min-height: 480px;
+  }
+
+  .device-studio-columns {
+    grid-template-columns: 200px minmax(0, 1fr);
   }
 
   .device-stage-toolbar {
@@ -1104,7 +1157,7 @@
 }
 
 @media (max-width: 1023px) {
-  .device-studio {
+  .device-studio-columns {
     display: block;
     height: auto;
     min-height: 0;

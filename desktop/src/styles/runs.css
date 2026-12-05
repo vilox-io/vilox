@@ -2,7 +2,6 @@
 .s4-runs-page{
   display: flex;
   flex-direction: column;
-  gap: var(--s3);
   width: 100%;
   height: 100%;
   min-width: 0;
@@ -11,10 +10,6 @@
 
 .s4-runs-page > .ui-page-header{
   margin-bottom: 0;
-}
-
-.s4-runs-stats{
-  padding: 2px 0 14px;
 }
 
 /* 运行是和抓包/设备同级的沉浸式三栏工作区：顶满 shell 剩余高度、
@@ -28,27 +23,77 @@
   width: 100%;
   max-width: none;
   margin-inline: 0;
-  padding: var(--s4);
+  padding: 0;
 }
 
 .shell-main:has(.s4-runs-page) > .shell-page{
   display: flex;
   flex-direction: column;
+  padding-top: 0;
   flex: 1;
   min-height: 0;
 }
 
-/* 工作台卡片：与设备页同一语言，四周 gutter、完整边框圆角，
-   内部三栏用表面色分层，不再只有一根顶边线。 */
+.shell-main:has(.s4-runs-page) > .shell-alerts:not(:empty){
+  flex: 0 0 auto;
+  margin: 0;
+  padding: var(--s2) var(--s3);
+}
+
+/* 工作台外壳：顶栏 + 统计带 + 三栏全部住在同一个圆角容器里，
+   与设备页同一语言，页面不再有漂浮在工作区上方的独立标题卡片。 */
+.s4-runs-workbench{
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 540px;
+  overflow: hidden;
+  background: var(--window-bg);
+}
+
+.s4-runs-head{
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s3);
+  flex: 0 0 52px;
+  height: 52px;
+  padding: 0 var(--s3) 0 var(--s4);
+  border-bottom: var(--border-width) solid var(--border);
+  background: var(--surface);
+}
+
+.s4-runs-title{
+  color: var(--text);
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.s4-runs-actions{
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  min-width: 0;
+}
+
+.s4-runs-stats{
+  flex: 0 0 auto;
+  padding: 0 var(--s4);
+  border-bottom: var(--border-width) solid var(--border);
+  background: var(--surface);
+}
+
+.s4-runs-stats .ui-stat{
+  padding-top: var(--s2);
+  padding-bottom: var(--s2);
+}
+
 .s4-runs-body{
   display: grid;
   grid-template-columns: 232px minmax(340px, 1fr) 360px;
   flex: 1;
-  min-height: 540px;
-  overflow: hidden;
-  border: var(--border-width) solid var(--border);
-  border-radius: var(--radius-panel);
-  background: var(--window-bg);
+  min-height: 0;
 }
 
 .s4-runs-pane{

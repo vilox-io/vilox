@@ -54,6 +54,7 @@
 .shell-main:has(.network-page) > .shell-page{
   display: flex;
   flex-direction: column;
+  padding-top: 0;
 }
 
 .shell-main:has(.network-page) > .shell-alerts:not(:empty){
@@ -226,9 +227,9 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  flex: 0 0 44px;
-  height: 44px;
-  padding: 0 12px;
+  flex: 0 0 52px;
+  height: 52px;
+  padding: 0 var(--s3) 0 var(--s4);
   border-bottom: 1px solid var(--border);
 }
 
@@ -240,7 +241,7 @@
 
 .mock-rail-head h1{
   margin: 0;
-  font-size: 13px;
+  font-size: 15px;
   font-weight: 600;
   letter-spacing: -0.01em;
 }
@@ -271,7 +272,7 @@
 
 .mock-device-card{
   margin: 2px 8px;
-  padding: 8px;
+  padding: 8px 8px 7px;
   border: 1px solid transparent;
   border-radius: 8px;
   cursor: pointer;
@@ -293,9 +294,9 @@
 
 .mock-device-top{
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
-  gap: 6px;
+  gap: 8px;
 }
 
 .mock-device-top > div{
@@ -306,8 +307,10 @@
 
 .mock-device-top strong{
   overflow: hidden;
-  font-size: 12px;
-  font-weight: 600;
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 500;
+  letter-spacing: -0.01em;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -322,7 +325,7 @@
   border: 0;
   background: transparent;
   color: var(--text-muted);
-  font: 11px/1.5 var(--font-mono);
+  font: 10.5px/1.5 var(--font-mono);
   text-align: left;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -352,9 +355,9 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  flex: 0 0 44px;
-  height: 44px;
-  padding: 0 10px;
+  flex: 0 0 52px;
+  height: 52px;
+  padding: 0 var(--s3) 0 var(--s4);
   border-bottom: 1px solid var(--border);
 }
 
@@ -363,7 +366,7 @@
 }
 
 .mock-topbar .ui-tab{
-  height: 44px;
+  height: 52px;
   padding: 0 10px;
   font-size: 12px;
 }
@@ -678,39 +681,55 @@
   opacity: 0.55;
 }
 
-/* 空态图标徽章：给纯黑空域一个视觉锚点，不再是"浮在黑洞里几个字"。 */
+/* 空态锚点：一个安静的图标片，只负责"这里有内容位"，不抢戏。 */
 .mock-empty-badge{
   display: grid;
   place-items: center;
-  width: 44px;
-  height: 44px;
+  width: 36px;
+  height: 36px;
   margin-bottom: 2px;
-  border: 1px solid var(--border);
-  border-radius: 11px;
+  border-radius: 9px;
   background: var(--surface-2);
   color: var(--text-weak);
 }
 
 .mock-flow-empty strong,
   .mock-right-empty strong{
-  color: var(--text);
+  color: var(--text-muted);
   font-size: 13px;
-  font-weight: 600;
+  font-weight: 500;
   letter-spacing: -0.01em;
 }
 
 .mock-flow-empty span,
   .mock-right-empty span{
   max-width: 300px;
-  color: var(--text-muted);
+  color: var(--text-weak);
   font-size: 12px;
   line-height: 1.55;
 }
 
 .mock-empty-actions{
   display: flex;
-  gap: 2px;
-  margin-top: 4px;
+  gap: var(--s2);
+  margin-top: 6px;
+}
+
+.mock-empty-actions .mock-text-button{
+  height: 24px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  color: var(--text-muted);
+  font-size: 11.5px;
+  box-shadow: none;
+}
+
+.mock-empty-actions .mock-text-button:hover:not(:disabled){
+  border-color: var(--border-strong);
+  background: var(--surface-hover);
+  color: var(--text);
 }
 
 .mock-detail-skeleton{
@@ -738,15 +757,20 @@
 
 .mock-method{
   display: inline-block;
-  font: 600 10px/1 var(--font-mono);
+  font: 500 10px/1 var(--font-mono);
   letter-spacing: 0.01em;
+  color: var(--text-muted);
 }
 
-.mock-method.is-get{ color: var(--accent); }
-.mock-method.is-post{ color: #30a46c; }
-.mock-method.is-write{ color: #f5a524; }
-.mock-method.is-delete{ color: #e5484d; }
-.mock-method.is-weak{ color: var(--text-weak); }
+/* 方法名统一弱灰——高密度列表里不需要每条都喊颜色，
+   状态码已经承担了"健不健康"的信号。 */
+.mock-method.is-get,
+  .mock-method.is-post,
+  .mock-method.is-write,
+  .mock-method.is-delete,
+  .mock-method.is-weak{
+  color: var(--text-muted);
+}
 
 .mock-status{
   display: inline-flex;
@@ -762,7 +786,7 @@
   font-variant-numeric: tabular-nums;
 }
 
-.mock-status.is-ok{ background: rgba(48, 164, 108, 0.12); color: #30a46c; }
+.mock-status.is-ok{ background: transparent; color: var(--text-muted); }
 .mock-status.is-warn{ background: rgba(245, 165, 36, 0.14); color: #b77900; }
 .mock-status.is-error{ background: rgba(229, 72, 77, 0.12); color: #e5484d; }
 

@@ -92,8 +92,8 @@
   width: 32px;
   height: 32px;
   border-radius: 8px;
-  background: var(--accent-soft);
-  color: var(--accent);
+  background: var(--surface-2);
+  color: var(--text-muted);
 }
 
 .plugin-card-name h2{

@@ -662,26 +662,6 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
 
   return (
     <div className="devices-page" data-testid="devices-page">
-      <PageHeader
-        title={<span className="devices-title-count">设备 <span>{visibleDevices.length}</span></span>}
-        actions={online
-          ? <Button
-              variant="primary"
-              icon={<Plus size={16} strokeWidth={1.75} />}
-              onClick={() => { setAddTab("usb"); setAddOpen(true); }}
-            >
-              添加设备
-            </Button>
-          : undefined}
-      />
-
-      {online && discoveryNotices.map(notice => (
-        <Banner key={notice.platform} tone="warn">
-          {platformLabel(notice.platform)} 设备读取失败：{notice.reason || notice.message}
-          {notice.reason && notice.reason !== notice.message ? `（${notice.message}）` : ""}
-        </Banner>
-      ))}
-
       {!online ? (
         <div className="devices-unavailable">
           <span className="devices-unavailable-copy">
@@ -701,6 +681,31 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
         />
       ) : (
         <div className="device-studio">
+          <header className="device-studio-head">
+            <span className="device-studio-title">
+              设备
+              <span className="device-studio-count">{visibleDevices.length}</span>
+            </span>
+            <Button
+              variant="primary"
+              size="sm"
+              icon={<Plus size={15} strokeWidth={1.75} />}
+              onClick={() => { setAddTab("usb"); setAddOpen(true); }}
+            >
+              添加设备
+            </Button>
+          </header>
+          {discoveryNotices.length > 0 && (
+            <div className="device-studio-notices">
+              {discoveryNotices.map(notice => (
+                <Banner key={notice.platform} tone="warn">
+                  {platformLabel(notice.platform)} 设备读取失败：{notice.reason || notice.message}
+                  {notice.reason && notice.reason !== notice.message ? `（${notice.message}）` : ""}
+                </Banner>
+              ))}
+            </div>
+          )}
+          <div className="device-studio-columns">
           <aside className="device-list" aria-label="设备列表">
             <div className="device-list-head">
               <span>在线设备</span>
@@ -912,6 +917,7 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
               {sidePanelContent}
             </aside>
           )}
+          </div>
         </div>
       )}
 
