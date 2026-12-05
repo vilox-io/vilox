@@ -165,7 +165,7 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 		return e
 	}
 	if e = startup.run(ctx, "network.ca", func(context.Context) error {
-		_, err := netplane.EnsureHostCA(db)
+		_, err := netplane.HostCA(db)
 		return err
 	}); e != nil {
 		return e

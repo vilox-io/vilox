@@ -116,6 +116,9 @@ func (p *Provider) openEditorForward(ctx context.Context, r contracts.Preparatio
 	if err != nil {
 		return err
 	}
+	if err := p.clearEditorForwards(ctx, r); err != nil {
+		return err
+	}
 	present, err := p.editorForwardPresent(ctx, r, route)
 	if err != nil {
 		return err
@@ -159,6 +162,28 @@ func (p *Provider) configureEditor(ctx context.Context, r contracts.PreparationR
 	}
 	return map[string]any{"harmonyEditorHostPort": host, "harmonyEditorDevicePort": devicePort}, nil
 }
+
+func (p *Provider) clearEditorForwards(ctx context.Context, r contracts.PreparationRecord) error {
+	rows, err := p.proxyInventory(ctx, r.BaseDevice.DebugTarget)
+	if err != nil {
+		return err
+	}
+	for _, row := range rows {
+		port, ok := strings.CutPrefix(row.First, "tcp:")
+		if !ok || row.Target != r.BaseDevice.DebugTarget || row.Direction != "reverse" {
+			continue
+		}
+		number, err := strconv.Atoi(port)
+		if err != nil || number < editorDevicePortFirst || number > editorDevicePortLast {
+			continue
+		}
+		if _, err := providers.Run(ctx, providers.Command{Tool: p.Tool, Args: []string{"-t", r.BaseDevice.DebugTarget, "rport", "rm", row.First, row.Second}, Timeout: 10 * time.Second}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (p *Provider) startEditorService(r contracts.PreparationRecord) error {
 	route, err := p.editorForward(r)
 	if err != nil {
