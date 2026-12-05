@@ -1127,11 +1127,11 @@ export default function RunsPage() {
 
   return (
     <div className="s4-runs-page">
-      <PageHeader
-        title="运行"
-        description="历史、用例 × 设备结果与失败证据。"
-        actions={online ? (
-          <>
+      <div className="s4-runs-workbench">
+      <div className="s4-runs-head">
+        <span className="s4-runs-title">运行</span>
+        {online && (
+          <div className="s4-runs-actions">
             <Menu
               ariaLabel="更多运行操作"
               trigger={<MoreHorizontal size={16} strokeWidth={1.75} />}
@@ -1151,7 +1151,8 @@ export default function RunsPage() {
             {selectedRun && (
               <Button
                 variant="secondary"
-                icon={<Download size={16} strokeWidth={1.75} />}
+                size="sm"
+                icon={<Download size={15} strokeWidth={1.75} />}
                 disabled={exportBusy}
                 onClick={() => void handleExport()}
               >
@@ -1161,7 +1162,8 @@ export default function RunsPage() {
             {runs.length > 1 && (
               <Button
                 variant="secondary"
-                icon={<GitCompare size={16} strokeWidth={1.75} />}
+                size="sm"
+                icon={<GitCompare size={15} strokeWidth={1.75} />}
                 onClick={() => setCompareOpen(true)}
               >
                 对比
@@ -1170,7 +1172,8 @@ export default function RunsPage() {
             {selectedRun && (
               <Button
                 variant="secondary"
-                icon={<RotateCcw size={16} strokeWidth={1.75} />}
+                size="sm"
+                icon={<RotateCcw size={15} strokeWidth={1.75} />}
                 disabledReason={rerunReason || undefined}
                 onClick={() => void handleRerun()}
               >
@@ -1179,15 +1182,16 @@ export default function RunsPage() {
             )}
             <Button
               variant="primary"
-              icon={<Plus size={16} strokeWidth={1.75} />}
+              size="sm"
+              icon={<Plus size={15} strokeWidth={1.75} />}
               disabledReason={newRunReason || undefined}
               onClick={() => setLauncherOpen(true)}
             >
               新建运行
             </Button>
-          </>
-        ) : undefined}
-      />
+          </div>
+        )}
+      </div>
 
       <div className="s4-runs-stats">
         {selectedRunId ? (
@@ -1331,6 +1335,7 @@ export default function RunsPage() {
             />
           </aside>
         )}
+      </div>
       </div>
 
       <RunLauncher

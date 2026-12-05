@@ -509,22 +509,30 @@ func (s *Service) authorCase(ctx context.Context, workspace, root string, task T
 		queries = append(queries, point.Text)
 	}
 	code, _ := s.searchAll(ctx, workspace, queries, []string{"code"})
-	output, err := s.Model(ctx, workspace, caseSystemPrompt, casePrompt(task, path, points, mocks, examples, code))
-	if err != nil {
-		return err
-	}
-	var authored authoredCase
-	if err := decodeModelJSON(output, &authored); err != nil || strings.TrimSpace(authored.Source) == "" {
-		return errors.New("TASK_CASE_MODEL_OUTPUT_INVALID")
-	}
-	if _, err := s.Call(ctx, workspace, "case.save", map[string]any{"path": path, "source": authored.Source}); err != nil {
-		return err
-	}
-	checked, err := s.Call(ctx, workspace, "case.check", map[string]any{"path": path})
-	if err != nil {
-		return err
-	}
-	if !checkOK(checked) {
+	prompt := casePrompt(task, path, points, mocks, examples, code)
+	for attempt := 0; attempt < 2; attempt++ {
+		output, err := s.Model(ctx, workspace, caseSystemPrompt, prompt)
+		if err != nil {
+			return err
+		}
+		var authored authoredCase
+		if err := decodeModelJSON(output, &authored); err != nil || strings.TrimSpace(authored.Source) == "" {
+			return errors.New("TASK_CASE_MODEL_OUTPUT_INVALID")
+		}
+		if _, err := s.Call(ctx, workspace, "case.save", map[string]any{"path": path, "source": authored.Source}); err != nil {
+			return err
+		}
+		checked, err := s.Call(ctx, workspace, "case.check", map[string]any{"path": path})
+		if err != nil {
+			return err
+		}
+		if checkOK(checked) {
+			return nil
+		}
+		if attempt == 0 {
+			prompt = caseCheckFeedbackPrompt(task, path, authored.Source, checkErrors(checked))
+			continue
+		}
 		return fmt.Errorf("TASK_CASE_CHECK_FAILED: %s", checkErrors(checked))
 	}
 	return nil

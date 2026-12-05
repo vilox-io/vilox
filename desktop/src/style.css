@@ -29,6 +29,23 @@ html[data-runtime="tauri"],
   scrollbar-width: thin;
   scrollbar-color: var(--scrollbar-thumb) transparent;
 }
+/* 工具软件手感：全局默认不可选中，只有内容与输入类文本可以选中复制，
+   防止拖选时按钮/标签/导航文字乱飞（参照 magpie 的 user-select 三行规则）。 */
+body{
+  user-select: none;
+}
+p, pre, code, td, small, strong, h1, h2, h3, span, li, dt, dd,
+  .ui-empty-state,
+  input, textarea{
+  user-select: text;
+}
+button, nav, th, [role="tab"], [role="button"], .sidebar,
+  button *, nav *{
+  user-select: none;
+}
+::selection{
+  background: var(--selection-bg);
+}
 *::-webkit-scrollbar{
   width: var(--scrollbar-size);
   height: var(--scrollbar-size);
@@ -892,16 +909,17 @@ html[data-runtime="tauri"] .sidebar{
   max-width: 1280px;
   min-height: 100%;
   margin-inline: auto;
-  padding: var(--s5) var(--s6) var(--s6);
+  padding: 0 var(--s5) var(--s5);
 }
 .shell-page{
   flex: 1;
   min-height: 0;
+  padding-top: var(--s5);
 }
 .shell-alerts{
   display: grid;
   gap: var(--s2);
-  margin-bottom: var(--s4);
+  margin: var(--s3) 0;
 }
 .shell-alerts:empty{
   display: none;

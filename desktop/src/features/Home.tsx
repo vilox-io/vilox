@@ -2,10 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowRight,
   CircleAlert,
-  MousePointer2,
-  Play,
   Plus,
-  RadioTower,
   Sparkles,
   Smartphone,
 } from "lucide-react";
@@ -26,11 +23,23 @@ import {
   Button,
   EmptyState,
   PageHeader,
-  StatStrip,
   StatusDot,
 } from "../ui";
 import { RunLauncher } from "./RunLauncher";
 import "../styles/home.css";
+
+function devicePlatformLabel(platform: string) {
+  if (platform === "android") return "Android";
+  if (platform === "ios") return "iOS";
+  return "HarmonyOS";
+}
+
+function deviceStateMeta(device: { state: string }) {
+  if (device.state === "running") return { tone: "info" as const, label: "运行中" };
+  if (device.state === "needsPrepare") return { tone: "warn" as const, label: "需要准备" };
+  if (device.state === "error") return { tone: "err" as const, label: "出错" };
+  return { tone: "ok" as const, label: "空闲" };
+}
 
 function taskInput(text: string) {
   const value = text.trim();
@@ -47,12 +56,6 @@ function uniqueCases(task: TaskView) {
 
 function uniqueMocks(task: TaskView) {
   return [...new Set(task.points.flatMap(point => point.mocks))];
-}
-
-function taskStatusTone(status: string) {
-  if (status === "running") return "info" as const;
-  if (status === "done") return "ok" as const;
-  return "muted" as const;
 }
 
 export function Home() {
@@ -89,6 +92,7 @@ export function Home() {
   const onlineDevices = devices.filter(device => device.state !== "error");
   const running = runs.filter(run => run.status === "running" || run.status === "queued").length;
   const today = runs.filter(run => isToday(run.createdAt)).length;
+  const passRate = runPassRate(runs);
   const planCases = task ? uniqueCases(task) : [];
   const planMocks = task ? uniqueMocks(task) : [];
   const newCases = task ? planCases.filter(path => task.points.some(point => point.new && point.cases.includes(path))) : [];
@@ -140,10 +144,7 @@ export function Home() {
 
   return (
     <div className="home">
-      <PageHeader
-        title="首页"
-        description="描述要测的内容，或者直接查看设备和运行。"
-      />
+      <PageHeader title="首页" />
 
       {!online ? (
         <div className="home-offline-note">
@@ -162,10 +163,10 @@ export function Home() {
           <section className="home-task" aria-label="智能测试任务">
             <div className="home-task-head">
               <span className="home-task-title">
-                <Sparkles size={16} strokeWidth={1.75} aria-hidden="true" />
+                <Sparkles size={15} strokeWidth={1.75} aria-hidden="true" />
                 描述要测什么
               </span>
-              <span className="home-task-hint">一句话、需求文本或外部引用（PROJ-123 / 链接）· 回车生成计划</span>
+              <span className="home-task-hint">回车生成计划 · 支持需求文本或链接</span>
             </div>
             <div className="home-task-compose">
               <textarea
@@ -182,14 +183,16 @@ export function Home() {
                   }
                 }}
               />
-              <Button
-                variant={task ? "secondary" : "primary"}
-                className="home-task-submit"
-                disabled={planning || !text.trim()}
-                onClick={() => void plan()}
-              >
-                {planning ? "..." : "生成计划"}
-              </Button>
+              <div className="home-task-actions">
+                <Button
+                  variant={task ? "secondary" : "primary"}
+                  className="home-task-submit"
+                  disabled={planning || !text.trim()}
+                  onClick={() => void plan()}
+                >
+                  {planning ? "生成中…" : "生成计划"}
+                </Button>
+              </div>
             </div>
 
             {taskError && (
@@ -269,46 +272,15 @@ export function Home() {
             )}
           </section>
 
-          <div className="home-stats">
-            <StatStrip
-              ariaLabel="首页概况"
-              items={[
-                { label: "在线设备", value: onlineDevices.length },
-                { label: "今日运行", value: today },
-                { label: "通过率", value: runPassRate(runs) },
-                { label: "进行中", value: running, tone: running ? "info" : undefined },
-              ]}
-            />
-          </div>
-
-          <div className="home-entries">
-            <button type="button" className="home-entry" onClick={() => setLauncherOpen(true)}>
-              <span className="home-entry-icon"><Play size={18} strokeWidth={1.75} /></span>
-              <span className="home-entry-copy">
-                <strong>跑用例</strong>
-                <span>选用例和设备，开始一次运行。</span>
-              </span>
-              <ArrowRight className="home-entry-arrow" size={16} strokeWidth={1.75} />
-            </button>
-            <button type="button" className="home-entry" onClick={() => studio.navigate("network")}>
-              <span className="home-entry-icon"><RadioTower size={18} strokeWidth={1.75} /></span>
-              <span className="home-entry-copy">
-                <strong>抓包</strong>
-                <span>查看手机或电脑的请求，改 Mock。</span>
-              </span>
-              <ArrowRight className="home-entry-arrow" size={16} strokeWidth={1.75} />
-            </button>
-            <button type="button" className="home-entry" onClick={() => studio.navigate("devices")}>
-              <span className="home-entry-icon"><MousePointer2 size={18} strokeWidth={1.75} /></span>
-              <span className="home-entry-copy">
-                <strong>手工调试</strong>
-                <span>选一台设备，在检查器里查看和操作。</span>
-              </span>
-              <ArrowRight className="home-entry-arrow" size={16} strokeWidth={1.75} />
-            </button>
-          </div>
+          <p className="home-vitals">
+            <span><strong>{onlineDevices.length}</strong> 台在线设备</span>
+            <span><strong>{today}</strong> 次今日运行</span>
+            <span><strong>{passRate}</strong> 通过率</span>
+            {running > 0 && <span className="home-vitals-live"><strong>{running}</strong> 进行中</span>}
+          </p>
 
           <div className="home-grid">
+            <div className="home-col">
             <section className="home-section" aria-labelledby="home-devices-title">
               <div className="home-section-head">
                 <h2 id="home-devices-title">我的设备</h2>
@@ -317,27 +289,28 @@ export function Home() {
                 </Button>
               </div>
               {onlineDevices.length ? (
-                <div className="home-devices">
+                <div className="home-rows">
                   {onlineDevices.slice(0, 4).map(device => (
                     <button
                       type="button"
-                      className="home-device"
+                      className="home-row"
                       key={device.deviceId}
                       onClick={() => studio.navigate("devices", { deviceId: device.deviceId })}
                     >
-                      <span className="home-device-icon"><Smartphone size={16} strokeWidth={1.75} /></span>
-                      <span className="home-device-copy">
+                      <span className="home-row-icon"><Smartphone size={15} strokeWidth={1.75} /></span>
+                      <span className="home-row-copy">
                         <strong>{device.name}</strong>
-                        <small>{device.platform === "android" ? "Android" : device.platform === "ios" ? "iOS" : "HarmonyOS"} · {device.kind === "simulator" ? "模拟器" : "真机"}</small>
+                        <small>{devicePlatformLabel(device.platform)} · {device.kind === "simulator" ? "模拟器" : "真机"}</small>
                       </span>
                       <StatusDot
-                        tone={device.state === "running" ? "info" : device.state === "needsPrepare" ? "warn" : "ok"}
-                        label={device.state === "running" ? "运行中" : device.state === "needsPrepare" ? "需要准备" : "空闲"}
+                        tone={deviceStateMeta(device).tone}
+                        label={deviceStateMeta(device).label}
+                        title={deviceStateMeta(device).label}
                       />
                     </button>
                   ))}
-                  <button type="button" className="home-device-add" onClick={() => studio.navigate("devices")}>
-                    <Plus size={16} strokeWidth={1.75} />
+                  <button type="button" className="home-row home-row--action" onClick={() => studio.navigate("devices")}>
+                    <span className="home-row-icon home-row-icon--ghost"><Plus size={15} strokeWidth={1.75} /></span>
                     添加设备
                   </button>
                 </div>
@@ -353,6 +326,30 @@ export function Home() {
               )}
             </section>
 
+            {activeTasks.length > 0 && (
+              <section className="home-section home-tasks" aria-labelledby="home-tasks-title">
+                <div className="home-section-head">
+                  <h2 id="home-tasks-title">任务</h2>
+                </div>
+                <div className="home-rows">
+                  {activeTasks.map(item => (
+                    <button type="button" className="home-row home-row--task" key={item.id} onClick={() => openTask(item)}>
+                      <StatusDot
+                        tone={item.status === "running" ? "info" : item.status === "done" ? "ok" : "muted"}
+                        label={item.status === "running" ? "进行中" : item.status === "done" ? "已完成" : "待运行"}
+                        title={item.status === "running" ? "进行中" : item.status === "done" ? "已完成" : "待运行"}
+                      />
+                      <span className="home-row-copy">
+                        <strong>{item.title}</strong>
+                        <small>{item.points.length} 个要点 · {item.devices.length} 台设备</small>
+                      </span>
+                      <ArrowRight className="home-row-chevron" size={14} strokeWidth={1.75} />
+                    </button>
+                  ))}
+                </div>
+              </section>
+            )}
+            </div>
             <section className="home-section" aria-labelledby="home-runs-title">
               <div className="home-section-head">
                 <h2 id="home-runs-title">最近运行</h2>
@@ -361,45 +358,27 @@ export function Home() {
                 </Button>
               </div>
               {runs.length ? (
-                <div className="home-run-list">
+                <div className="home-rows">
                   {runs.slice(0, 5).map(run => {
                     const status = runStatus(run.status);
                     return (
-                      <button type="button" className="home-run-row" key={run.runId} onClick={() => studio.openRun(run.runId)}>
-                        <StatusDot tone={status.tone === "ok" ? "ok" : status.tone === "err" ? "err" : status.tone === "info" ? "info" : "muted"} label={status.label} />
-                        <span className="home-run-title">{run.cases.length === 1 ? caseNameFromPath(run.cases[0]) : `${run.cases.length} 条用例`}</span>
-                        <span className="home-run-device">{run.devices.map(id => devices.find(device => device.deviceId === id)?.name ?? id).join("、") || "—"}</span>
-                        <span className="home-run-time">{relativeTime(run.createdAt ?? run.startedAt)}</span>
+                      <button type="button" className="home-row home-row--run" key={run.runId} onClick={() => studio.openRun(run.runId)}>
+                        <StatusDot tone={status.tone === "ok" ? "ok" : status.tone === "err" ? "err" : status.tone === "info" ? "info" : "muted"} label={status.label} title={status.label} />
+                        <span className="home-row-copy">
+                          <strong>{run.cases.length === 1 ? caseNameFromPath(run.cases[0]) : `${run.cases.length} 条用例`}</strong>
+                          <small>{run.devices.map(id => devices.find(device => device.deviceId === id)?.name ?? id).join("、") || "—"}</small>
+                        </span>
+                        <span className="home-row-time">{relativeTime(run.createdAt ?? run.startedAt)}</span>
                       </button>
                     );
                   })}
                 </div>
               ) : (
-                <p className="home-empty-line">还没有运行记录。</p>
+                <p className="home-empty-line">还没有运行记录。在上方描述要测的内容，计划确认后自动开始。</p>
               )}
             </section>
           </div>
 
-          <section className="home-section home-tasks" aria-labelledby="home-tasks-title">
-            <div className="home-section-head">
-              <h2 id="home-tasks-title">进行中和最近的任务</h2>
-            </div>
-            {activeTasks.length ? (
-              <div className="home-task-list">
-                {activeTasks.map(item => (
-                  <button type="button" className="home-task-row" key={item.id} onClick={() => openTask(item)}>
-                    <Badge tone={taskStatusTone(item.status)}>
-                      {item.status === "running" ? "进行中" : item.status === "done" ? "已完成" : "待运行"}
-                    </Badge>
-                    <span className="home-task-row-title">{item.title}</span>
-                    <span className="home-task-row-meta">{item.points.length} 个要点 · {item.devices.length} 台设备</span>
-                  </button>
-                ))}
-              </div>
-            ) : (
-              <p className="home-empty-line">还没有任务。在上方描述要测的内容。</p>
-            )}
-          </section>
         </>
       )}
       <RunLauncher

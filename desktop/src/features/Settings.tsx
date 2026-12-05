@@ -23,10 +23,7 @@ export function Settings({ tab }: { tab?: SettingsTab }) {
 
   return (
     <div className="settings-page">
-      <PageHeader
-        title="设置"
-        description="工作区、引擎、模型、数据来源和抓包域名。"
-      />
+      <PageHeader title="设置" />
       <div className="settings-layout">
         <nav className="settings-nav" aria-label="设置分类">
           {TABS.map(({ id, icon: Icon }) => (

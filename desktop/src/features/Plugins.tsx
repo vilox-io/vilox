@@ -126,11 +126,11 @@ export function PluginCenter() {
     <div className="plugin-page">
       <PageHeader
         title="插件"
-        description="安装平台工具、数据来源和业务动作。"
         actions={
           <Button
             variant="primary"
-            icon={<Upload size={16} strokeWidth={1.75} />}
+            size="sm"
+            icon={<Upload size={15} strokeWidth={1.75} />}
             disabled={!online || busy}
             onClick={() => setImporting(true)}
           >
