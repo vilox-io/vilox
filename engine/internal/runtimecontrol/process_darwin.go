@@ -58,7 +58,7 @@ func launchdDefinition(label, root, binary string, args []string) []byte {
 	// Preserve tool discovery and explicit execution diagnostics; launchd
 	// supplies the user session. Diagnostics do not widen domain access.
 	out.WriteString(`<key>EnvironmentVariables</key><dict>`)
-	for _, name := range []string{"PATH", "ANDROID_HOME", "ANDROID_SDK_ROOT", "JAVA_HOME", "DEVECO_SDK_HOME", "HDC_SERVER_PORT", "OHOS_HDC_SERVER_PORT", "VILOX_EXECUTION_TIMINGS"} {
+	for _, name := range []string{"PATH", "ANDROID_HOME", "ANDROID_SDK_ROOT", "JAVA_HOME", "DEVECO_SDK_HOME", "HDC_HOME", "HDC_SERVER_PORT", "OHOS_HDC_SERVER_PORT", "VILOX_EXECUTION_TIMINGS"} {
 		if text, exists := os.LookupEnv(name); exists {
 			value("key", name)
 			value("string", text)

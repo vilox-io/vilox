@@ -20,13 +20,11 @@ func InstalledTool(name string) string {
 // stacks where using the wrong vendor tool is actively harmful and must fail
 // closed instead of silently falling through to PATH.
 func InstalledToolE(name string) (string, error) {
+	if name == "hdc" {
+		return installedHDC()
+	}
 	if path, e := exec.LookPath(name); e == nil {
-		if name != "hdc" {
-			return path, nil
-		}
-		if e = ValidateOpenHarmonyHDC(path); e == nil {
-			return path, nil
-		}
+		return path, nil
 	}
 	home, _ := os.UserHomeDir()
 	candidates := []string{}
@@ -37,38 +35,53 @@ func InstalledToolE(name string) (string, error) {
 				candidates = append(candidates, filepath.Join(base, "platform-tools/adb"))
 			}
 		}
-	case "hdc":
-		if root := os.Getenv("HDC_HOME"); root != "" {
-			candidates = append(candidates, filepath.Join(root, "hdc"))
-		}
-		for _, root := range []string{
-			os.Getenv("OHOS_BASE_SDK_HOME"),
-			os.Getenv("DEVECO_SDK_HOME"),
-			os.Getenv("SDK_HOME"),
-			"/Applications/DevEco-Studio.app/Contents/sdk",
-			filepath.Join(home, "Library/Huawei/Sdk/openharmony"),
-		} {
-			if root != "" {
-				candidates = append(candidates, hdcSDKCandidates(root)...)
-			}
-		}
 	case "xcrun":
 		candidates = []string{"/usr/bin/xcrun"}
 	}
 	for _, path := range candidates {
 		if info, e := os.Stat(path); e == nil && info.Mode().IsRegular() && info.Mode().Perm()&0111 != 0 {
-			if name == "hdc" {
-				if e = ValidateOpenHarmonyHDC(path); e != nil {
-					continue
-				}
-			}
 			return path, nil
 		}
 	}
-	if name == "hdc" {
-		return "", errors.New("OpenHarmony hdc tool unavailable")
-	}
 	return name, nil
+}
+
+// installedHDC treats HDC_HOME as the user's explicit choice. Automatic
+// discovery considers every known SDK root and selects the newest API version
+// instead of the first directory that happens to contain an hdc.
+func installedHDC() (string, error) {
+	if root := os.Getenv("HDC_HOME"); root != "" {
+		path := filepath.Join(root, "hdc")
+		if ValidateOpenHarmonyHDC(path) != nil {
+			return "", errors.New("OpenHarmony hdc tool unavailable")
+		}
+		return path, nil
+	}
+	home, _ := os.UserHomeDir()
+	candidates := []string{}
+	for _, root := range []string{
+		os.Getenv("OHOS_BASE_SDK_HOME"),
+		os.Getenv("DEVECO_SDK_HOME"),
+		os.Getenv("SDK_HOME"),
+		"/Applications/DevEco-Studio.app/Contents/sdk",
+		filepath.Join(home, "Library/Huawei/Sdk/openharmony"),
+	} {
+		if root != "" {
+			candidates = append(candidates, hdcSDKCandidates(root)...)
+		}
+	}
+	if path, err := exec.LookPath("hdc"); err == nil {
+		candidates = append(candidates, path)
+	}
+	sort.SliceStable(candidates, func(i, j int) bool {
+		return compareVersions(hdcVersion(candidates[i]), hdcVersion(candidates[j])) > 0
+	})
+	for _, path := range candidates {
+		if ValidateOpenHarmonyHDC(path) == nil {
+			return path, nil
+		}
+	}
+	return "", errors.New("OpenHarmony hdc tool unavailable")
 }
 
 // ValidateOpenHarmonyHDC proves a candidate belongs to the OpenHarmony
@@ -96,47 +109,52 @@ func ValidateOpenHarmonyHDC(path string) error {
 }
 
 // DevEco embeds default/openharmony; standalone OpenHarmony SDKs have numeric
-// API-version directories (for example 26.0.0). An explicit tool on PATH wins.
+// API-version directories (for example 26.0.0).
 func hdcSDKCandidates(root string) []string {
 	result := []string{filepath.Join(root, "toolchains", "hdc")}
-	type version struct {
-		name  string
-		parts []uint64
-	}
-	versions := []version{}
 	entries, _ := os.ReadDir(root)
 	for _, entry := range entries {
-		parts := []uint64{}
-		for _, part := range strings.Split(entry.Name(), ".") {
-			number, err := strconv.ParseUint(part, 10, 64)
-			if err != nil || strconv.FormatUint(number, 10) != part {
-				parts = nil
-				break
-			}
-			parts = append(parts, number)
+		if _, ok := numericVersion(entry.Name()); ok {
+			result = append(result, filepath.Join(root, entry.Name(), "toolchains", "hdc"))
 		}
-		if len(parts) > 0 {
-			versions = append(versions, version{entry.Name(), parts})
-		}
-	}
-	sort.Slice(versions, func(i, j int) bool {
-		left, right := versions[i].parts, versions[j].parts
-		for n := 0; n < len(left) || n < len(right); n++ {
-			var a, b uint64
-			if n < len(left) {
-				a = left[n]
-			}
-			if n < len(right) {
-				b = right[n]
-			}
-			if a != b {
-				return a > b
-			}
-		}
-		return versions[i].name > versions[j].name
-	})
-	for _, version := range versions {
-		result = append(result, filepath.Join(root, version.name, "toolchains", "hdc"))
 	}
 	return append(result, filepath.Join(root, "default", "openharmony", "toolchains", "hdc"))
+}
+
+func numericVersion(name string) ([]uint64, bool) {
+	parts := []uint64{}
+	for _, part := range strings.Split(name, ".") {
+		number, err := strconv.ParseUint(part, 10, 64)
+		if err != nil || strconv.FormatUint(number, 10) != part {
+			return nil, false
+		}
+		parts = append(parts, number)
+	}
+	return parts, len(parts) > 0
+}
+
+// hdcVersion reads the SDK version directory above toolchains. SDKs without a
+// numeric directory (DevEco's default/openharmony) rank below versioned ones.
+func hdcVersion(path string) []uint64 {
+	parts, _ := numericVersion(filepath.Base(filepath.Dir(filepath.Dir(path))))
+	return parts
+}
+
+func compareVersions(left, right []uint64) int {
+	for index := 0; index < len(left) || index < len(right); index++ {
+		var a, b uint64
+		if index < len(left) {
+			a = left[index]
+		}
+		if index < len(right) {
+			b = right[index]
+		}
+		if a != b {
+			if a > b {
+				return 1
+			}
+			return -1
+		}
+	}
+	return 0
 }

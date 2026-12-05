@@ -43,10 +43,11 @@ const (
 
 var hostCAMu sync.Mutex
 
-// HostCA returns the one Vilox CA. vilox-ca.pem is the certificate users
-// install on devices; vilox-ca-key.pem stays on this Mac and signs the
-// per-host certificates the proxy presents when it decrypts HTTPS. The pair
-// is created once, on first Engine start, and is never replaced afterwards.
+// HostCA returns the one Vilox CA. vilox-ca.pem is the certificate devices
+// trust, installed by Engine on Android and iOS simulators and by the user
+// elsewhere; vilox-ca-key.pem stays on this Mac and signs the per-host
+// certificates the proxy presents when it decrypts HTTPS. The pair is created
+// once, on first Engine start, and is never replaced afterwards.
 func HostCA(db *store.Store) (*CA, error) {
 	hostCAMu.Lock()
 	defer hostCAMu.Unlock()

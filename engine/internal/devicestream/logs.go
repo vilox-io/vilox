@@ -65,11 +65,32 @@ func (l *Logs) harmonyDeviceNow(ctx context.Context, target string) (time.Time, 
 	if err != nil {
 		return time.Time{}, err
 	}
-	now, err := time.ParseInLocation("2006-01-02 15:04:05", strings.TrimSpace(string(out)), time.UTC)
-	if err != nil {
+	now, ok := harmonyClockValue(out)
+	if !ok {
 		return time.Time{}, errors.New("HARMONY_DEVICE_CLOCK_UNREADABLE")
 	}
 	return now, nil
+}
+
+// The hdc client writes its own warning lines to stdout, so the device
+// command's answer is the one line carrying the exact date format.
+func harmonyClockValue(out []byte) (time.Time, bool) {
+	value := ""
+	for _, line := range strings.Split(string(out), "\n") {
+		line = strings.TrimSpace(line)
+		if _, err := time.Parse("2006-01-02 15:04:05", line); err != nil {
+			continue
+		}
+		if value != "" {
+			return time.Time{}, false
+		}
+		value = line
+	}
+	if value == "" {
+		return time.Time{}, false
+	}
+	now, err := time.ParseInLocation("2006-01-02 15:04:05", value, time.UTC)
+	return now, err == nil
 }
 
 // copyHarmonyLogs drops the replayed buffer: stamped lines before the device
