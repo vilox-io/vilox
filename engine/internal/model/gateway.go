@@ -40,18 +40,26 @@ type EvidenceReader interface {
 	ReadModelOwned(ctx context.Context, id, workspace string) ([]byte, contracts.EvidenceItem, func(), error)
 }
 
+// ReviewReference binds one evidence item to the role it plays in a review so
+// the model can tell CURRENT from REFERENCE when several images are supplied.
+type ReviewReference struct {
+	Role       string
+	EvidenceID string
+}
+
 func New(s *store.Store, e EvidenceReader) *Gateway {
 	return &Gateway{Store: s, Evidence: e}
 }
 
 // Review binds the executed assertion to its selected original evidence.
-func (g *Gateway) Review(ctx context.Context, workspace, owner string, c Config, refs []string, goal string) (map[string]any, error) {
+func (g *Gateway) Review(ctx context.Context, workspace, owner string, c Config, refs []ReviewReference, goal string) (map[string]any, error) {
 	if !supports(c.Protocol, GenerateCapability) {
 		return nil, errors.New("MODEL_GENERATION_PROTOCOL_REQUIRED")
 	}
 	images := []string{}
 	content := []map[string]any{{"kind": "goal", "text": goal}}
-	for _, id := range refs {
+	for _, ref := range refs {
+		id := ref.EvidenceID
 		b, item, release, e := g.Evidence.ReadModelOwned(ctx, id, workspace)
 		if release != nil {
 			defer release()
@@ -67,13 +75,21 @@ func (g *Gateway) Review(ctx context.Context, workspace, owner string, c Config,
 				return nil, errors.New("MODEL_IMAGE_TOO_LARGE")
 			}
 			images = append(images, base64.StdEncoding.EncodeToString(b))
-			content = append(content, map[string]any{"kind": "screenshot", "evidenceRef": id, "imageIndex": len(images) - 1})
+			entry := map[string]any{"kind": "screenshot", "evidenceRef": id, "imageIndex": len(images) - 1}
+			if ref.Role != "" {
+				entry["role"] = strings.ToUpper(ref.Role)
+			}
+			content = append(content, entry)
 			continue
 		}
 		if len(b) > 64<<10 {
 			return nil, errors.New("MODEL_CONTEXT_TOO_LARGE")
 		}
-		content = append(content, map[string]any{"kind": item.Kind, "evidenceRef": id, "text": string(b)})
+		entry := map[string]any{"kind": item.Kind, "evidenceRef": id, "text": string(b)}
+		if ref.Role != "" {
+			entry["role"] = strings.ToUpper(ref.Role)
+		}
+		content = append(content, entry)
 	}
 	promptBytes, _ := json.Marshal(content)
 	prompt := string(promptBytes)
@@ -100,7 +116,7 @@ func (g *Gateway) Review(ctx context.Context, workspace, owner string, c Config,
 	}
 	allowedRefs := map[string]bool{}
 	for _, ref := range refs {
-		allowedRefs[ref] = true
+		allowedRefs[ref.EvidenceID] = true
 	}
 	if cited, ok := value["evidenceRefs"].([]any); ok {
 		for _, ref := range cited {

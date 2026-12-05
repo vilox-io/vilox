@@ -23,6 +23,7 @@ type ManifestTest struct {
 	Title   string `json:"title"`
 	File    string `json:"file"`
 	Options struct {
+		Requires     map[string]any    `json:"requires"`
 		Reset        map[string]string `json:"reset"`
 		Platforms    []string          `json:"platforms"`
 		RuntimeKinds []string          `json:"runtimeKinds"`

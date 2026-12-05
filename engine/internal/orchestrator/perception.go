@@ -47,6 +47,13 @@ func (c *cellRun) observe(ctx context.Context, projection contracts.ObservationP
 		return contracts.Observation{}, providers.RawObservation{}, err
 	}
 	observation := normalizeObservation(c, raw)
+	if len(raw.Screenshot) != 0 {
+		item, err := c.putEvidence("screenshot", raw.Screenshot)
+		if err != nil {
+			return contracts.Observation{}, providers.RawObservation{}, err
+		}
+		observation.ScreenshotRef = item.EvidenceID
+	}
 	c.mu.Lock()
 	c.observations[observation.ObsID] = observation
 	c.mu.Unlock()

@@ -27,6 +27,7 @@ type DeviceSummary struct {
 	State      string                `json:"state"`
 	OccupiedBy string                `json:"occupiedBy,omitempty"`
 	Proxy      contracts.DeviceProxy `json:"proxy,omitempty,omitzero"`
+	CA         contracts.Readiness   `json:"ca,omitempty,omitzero"`
 }
 
 // DiscoveryFailureSummary is one live inventory or endpoint failure. It never
@@ -54,6 +55,9 @@ func (a *Authority) Devices(ctx context.Context) (DeviceList, error) {
 	devices, failures, _ := a.discoverLive(ctx)
 	out := make([]DeviceSummary, 0, len(devices))
 	occupied := a.occupancy.Snapshot()
+	a.mu.Lock()
+	caProbe := a.caReadiness
+	a.mu.Unlock()
 	for _, device := range devices {
 		owner := occupied[device.DeviceID]
 		proxy := device.Proxy
@@ -61,6 +65,12 @@ func (a *Authority) Devices(ctx context.Context) (DeviceList, error) {
 			if planned, ok := a.captureProxyPlan(device); ok {
 				proxy = planned
 			}
+		}
+		if caProbe != nil {
+			if device.Readiness == nil {
+				device.Readiness = map[string]contracts.Readiness{}
+			}
+			device.Readiness["ca"] = caProbe(ctx, device)
 		}
 		out = append(out, DeviceSummary{
 			DeviceID:   device.DeviceID,
@@ -72,6 +82,7 @@ func (a *Authority) Devices(ctx context.Context) (DeviceList, error) {
 			State:      deviceState(device, owner),
 			OccupiedBy: owner,
 			Proxy:      proxy,
+			CA:         device.Readiness["ca"],
 		})
 	}
 	sort.Slice(out, func(i, j int) bool {
