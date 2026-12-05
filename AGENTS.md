@@ -1,0 +1,67 @@
+# Vilox 仓库规则（任何 AI 改这个仓库前必读）
+
+本文件是产品与代码的唯一规则来源。README、skill、注释与本文件冲突时以本文件为准，并顺手把冲突处改掉。
+本机环境（设备 ID、SDK 路径、签名、未完成事项）在仓库根的 `AGENTS.local.md`，不提交。
+
+## 产品是什么
+
+- Vilox 是通用移动端测试底座，将来开源。换任何 App 都要能跑，要求快、准、稳、可信。B 站能力只在 `extensions/bilibili` 私有插件里，底座代码不得出现 B 站逻辑。
+- 组成：Engine（Go，单机单进程）、三端设备执行器（`device/`）、Worker（`@vilox/test` 用例运行时）、Studio（Mac App）、CLI 与 MCP、插件。
+- CLI 和 MCP 与 Engine 方法一一对应，输出 JSON，不做交互式确认。AI 通过它们使用 Vilox，所以接口名、字段、错误码要能直接读懂，不能留已删机制的字段。
+- Vilox Test（本仓库）给测试同学独立使用，也给开发自测。Vilox Dev 是另一个产品，负责改代码、提 MR，按需调用 Vilox Test。两边共用用例、Mock、运行报告，都能读写知了。
+- `lab/` 是外部验收靶场，不属于产品。产品代码不得引用 `lab/`。
+- 将来会有云端派发用例、设备在异地。现在不做 Hub，但运行要能打包携带（运行包可导出、在另一台机器导入重跑），Engine 的接口不能依赖 Studio 的本地状态。
+
+## 状态模型
+
+- 实时：设备列表就是 adb、hdc、simctl 当下读到的结果，离线即消失。没有持久化设备、恢复、对账、重连接管。
+- 运行记录是磁盘上的 run 目录，不往数据库存报错历史。用例和 Mock 是磁盘文件。
+- 谁建立谁撤销：端口映射、系统代理、WebView 会话、执行器进程，在格或批次结束时由建立它的那一层撤销。Engine 退出后不留东西。
+- CA 例外：一张 Vilox CA，装一次永久有效，Vilox 永远不删设备上的 CA，跑用例时也不自动安装，只检测（`device list` 的 `ca` 字段）。安装是显式操作：`vilox capture ca --device-id <id>` 或 Studio 上的按钮。
+
+## 抓包
+
+- 只用系统代理加 Vilox CA。没有设备端 VPN，没有 Mac 系统扩展，和哥布林没有关系。
+- Android 由 Engine 自动设置代理并做反向转发。鸿蒙模拟器在 WLAN 代理里填 `127.0.0.1:9102`。真机填 Mac 局域网 IP 加端口。
+- iOS 模拟器：运行期间 Engine 临时把 Mac 系统代理指向自己，只解密 captureHosts 和 hostsOverrides 里的域名，其他流量转给原来的代理（例如 Clash），结束后恢复原值。运行中系统代理被别的程序改走，报 `MAC_PROXY_TAKEN_OVER`，不抢回。
+- Vilox 不操作 Clash 等其他代理软件，也不要求 Mac 信任 Vilox CA。
+
+## 禁止
+
+这个仓库之前被写进了大量防御代码，花了很多轮才删掉。以下写法一律不许再加：
+
+- 为了让用例通过去改用例、断言、超时，或放宽等待、加重试。用例失败先查底座，修法要对任何 App 成立。
+- 重试、兜底、fallback、静默降级、“再试一次”、自动重放结果未知的操作。
+- 哈希或摘要自校验（同一进程自己写、自己读、自己比对）。
+- 只写不读、只判断非空、只在本进程内比对的版本号、revision、generation、owner、ownership、proof 字段。
+- 恢复、对账（reconcile）、closure、retire、fence、admission 账本、重连后接管。
+- 为没发生过、也说不出具体失败场景的风险加保护。要加保护，先写清具体失败场景和证据。
+- 同一件事写两份：第二套 runner、协议、兼容层、平行实现。改之前先找已有实现。
+- 新增单测。仓库不维护单测；测已删行为的旧测试可以删。
+- 建 git worktree（磁盘紧），`rm -rf`（删文件用 `git rm` 或 `find … -delete`）。
+
+要保留的是真实约束：外部输入和跨进程边界的校验、锁、并发槽、deadline、平台返回的错误分类、资源的建立与撤销、路径穿越和权限等安全边界。删掉一处保护之前，先确认它确实多余。
+
+## 改动流程
+
+- 改契约：只改 `contracts/*.schema.json`，再运行 `python3 contracts/generate.py`。改了 `device/` 的源码也要重新生成（生成物里有源码哈希）。提交前单独运行 `python3 contracts/generate.py --check` 并确认退出码为 0，不要接管道。
+- 改了鸿蒙 uitest 源码：运行 `python3 scripts/build-harmony.py --bridge-only`，把两个 `.so` 一起提交。
+- 检查命令：
+  - Go：在 `engine/` 下 `gofmt -l ./internal ./cmd`、`go build ./...`、`go vet ./...`
+  - Worker、Studio 前端：`npm run -s check`
+  - Studio Rust：`desktop/src-tauri` 下 `cargo check`
+  - Android：`device/android` 下用 login shell 跑 `gradle :app:assembleDebug`
+  - 鸿蒙：`python3 scripts/build-harmony.py --target default` 和 `--target ohosTest`
+  - iOS：`xcodebuild … build-for-testing`
+- 改了 Engine 或设备端，必须重新打包安装（见 `packaging/upgrade.md`），再对设备重新 `vilox device prepare`，然后上设备跑用例。
+- 汇报时分清四件事：编译通过、构建出包、安装成功、设备上用例通过。设备结果要写 runId。
+
+## 验收基线
+
+2026-12-05，HEAD `6286b0a2`：Android、鸿蒙、iOS 三台模拟器各跑 Lab 全量 65 格，全部通过。之后的改动不能让这个结果退化。
+
+## 多 Agent 协作
+
+- 主线程负责方案和判断标准，逐份审子线程的 diff，审完再提交。
+- 写代码的子线程只按给定方案实现。遇到方案没覆盖的问题，停下回报，不要自己扩大改动范围。
+- 子线程不 commit，不启停 Engine，不碰不属于自己的设备。
