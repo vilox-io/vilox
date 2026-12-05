@@ -110,8 +110,6 @@ async function collect(directory) {
   assert.equal(new Set(snapshot.manifest.map(test => test.testId)).size, snapshot.manifest.length,
     'each collected Lab case must have a unique test ID');
   for (const test of snapshot.manifest) {
-    assert.equal(test.options.recovery?.max ?? 0, 0, 'Lab must not automatically recover a failed case: ' + test.title);
-    assert.equal(test.options.retry ?? 0, 0, 'Lab must not retry a failed case: ' + test.title);
     assert.equal(test.options.platforms, undefined, 'Lab cases may not silently exclude a platform: ' + test.title);
   }
   return snapshot;

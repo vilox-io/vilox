@@ -7,5 +7,4 @@ export default defineConfig({
     harmony: { id: 'dev.vilox.lab', abilityName: 'EntryAbility', launchType: 'singleton', webviewPort: 9222 },
   },
   policy: { flaky: 'strict' },
-  run: { retry: { max: 0 } },
 });

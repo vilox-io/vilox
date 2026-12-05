@@ -17,7 +17,7 @@ import (
 )
 
 type flowStream struct {
-	flow       contracts.Flow
+	flow       bilibili.Flow
 	protocol   *bilibili.Protocol
 	cursor     *extensions.DecoderStreamCursor
 	directions map[string]*mossDirection
@@ -121,7 +121,13 @@ func serveFlowStream(ctx context.Context, input io.Reader, output io.Writer, des
 		response := streamResponse(request.Type, request.FlowID, "0")
 		sections := []bilibili.FlowSection{}
 		if request.Type == "init" {
-			if session != nil || request.Flow == nil || request.FlowID == "" || request.Flow.FlowID != request.FlowID || request.Chunk != nil || request.Complete != nil {
+			var flow bilibili.Flow
+			if len(request.Flow) != 0 {
+				if err := json.Unmarshal(request.Flow, &flow); err != nil {
+					return err
+				}
+			}
+			if session != nil || flow.FlowID == "" || request.FlowID == "" || flow.FlowID != request.FlowID || request.Chunk != nil || request.Complete != nil {
 				return errors.New("BILIBILI_STREAM_INIT_INVALID")
 			}
 			var bundle *bilibili.DescriptorBundle
@@ -146,17 +152,17 @@ func serveFlowStream(ctx context.Context, input io.Reader, output io.Writer, des
 			if err != nil {
 				return err
 			}
-			if _, err := url.ParseRequestURI(request.Flow.URL); err != nil {
+			if _, err := url.ParseRequestURI(flow.URL); err != nil {
 				return errors.New("BILIBILI_STREAM_FLOW_URL_INVALID")
 			}
-			session = &flowStream{flow: *request.Flow, protocol: protocol, cursor: extensions.NewDecoderStreamCursor(request.FlowID), directions: map[string]*mossDirection{}, websocket: map[string]*mossWebsocket{}}
+			session = &flowStream{flow: flow, protocol: protocol, cursor: extensions.NewDecoderStreamCursor(request.FlowID), directions: map[string]*mossDirection{}, websocket: map[string]*mossWebsocket{}}
 			if bundle != nil {
 				section := bilibili.FlowSection{ID: "descriptor.context", Kind: "metadata", Title: "Declared immutable descriptor context"}
 				finishSection(&section, map[string]any{"descriptorSource": bundle.Source, "complete": bundle.Complete}, nil)
 				sections = append(sections, section)
 			}
 		} else {
-			if session == nil || request.FlowID != session.flow.FlowID || request.Flow != nil || request.Context != nil {
+			if session == nil || request.FlowID != session.flow.FlowID || len(request.Flow) != 0 || request.Context != nil {
 				return errors.New("BILIBILI_STREAM_FLOW_MISMATCH")
 			}
 			switch request.Type {

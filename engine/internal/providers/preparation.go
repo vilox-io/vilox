@@ -19,26 +19,21 @@ type PreparationResult struct {
 }
 
 func AddStep(r *contracts.PreparationRecord, kind string, kinds ...string) {
-	step := contracts.PreparationStep{StepID: r.PreparationID + ":" + kind, Kind: kind, State: "planned", ResourceIDs: []string{}}
+	step := contracts.PreparationStep{StepID: r.PreparationID + ":" + kind, Kind: kind, ResourceIDs: []string{}}
 	for _, resourceKind := range kinds {
 		id := r.PreparationID + ":" + resourceKind
 		step.ResourceIDs = append(step.ResourceIDs, id)
-		r.Resources = append(r.Resources, contracts.ResourceClosure{ResourceID: id, Kind: resourceKind, OwnerScope: "studio", OwnerID: r.PreparationID, DeviceID: r.DeviceID, Status: "pending", Metadata: map[string]any{"preparationId": r.PreparationID}})
+		r.Resources = append(r.Resources, contracts.ResourceClosure{ResourceID: id, Kind: resourceKind})
 	}
 	r.Steps = append(r.Steps, step)
 }
-func FinishedResources(r contracts.PreparationRecord, index int, persistent bool) []contracts.ResourceClosure {
+func FinishedResources(r contracts.PreparationRecord, index int) []contracts.ResourceClosure {
 	out := []contracts.ResourceClosure{}
 	for _, id := range r.Steps[index].ResourceIDs {
 		for _, resource := range r.Resources {
 			if resource.ResourceID == id {
 				out = append(out, resource)
 			}
-		}
-	}
-	for i := range out {
-		if !persistent {
-			out[i].Status = "closed"
 		}
 	}
 	return out
@@ -51,11 +46,11 @@ func Parameter(r contracts.PreparationRecord, key string) string {
 	return v
 }
 func BindingString(r contracts.PreparationRecord, key string) string {
-	v, _ := r.BindingProof[key].(string)
+	v, _ := r.Bindings[key].(string)
 	return v
 }
 func BindingInt(r contracts.PreparationRecord, key string) int {
-	value, ok := contracts.JSONInteger(r.BindingProof[key])
+	value, ok := contracts.JSONInteger(r.Bindings[key])
 	if !ok || int64(int(value)) != value {
 		return 0
 	}
