@@ -4,7 +4,7 @@ package contracts
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "29a944a863ca8b6b9055ca39daabe51765a7fe642df323fc428325dc9a1fcaf2"
+const SchemaHash = "50f4142516f92ae86121367f5ce7e2bcfdf3e9f298618e9618a17cf065fc5d28"
 const NativeSchemaHash = "08ea59e257d4e7d8658f80347ea98f0a3b014cf0d2cc263ca6869279cf41fad0"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
@@ -174,6 +174,16 @@ type AttemptCheckBackendParams struct {
 	Path         string `json:"path"`
 	Expected     any    `json:"expected,omitempty,omitzero"`
 	Origin       string `json:"origin,omitempty,omitzero"`
+}
+type AttemptCheckNetwork struct {
+	AttemptID string                    `json:"attemptId"`
+	Operation any                       `json:"operation"`
+	Params    AttemptCheckNetworkParams `json:"params"`
+}
+type AttemptCheckNetworkParams struct {
+	ObligationID string `json:"obligationId"`
+	Rule         string `json:"rule"`
+	TimeoutMs    int64  `json:"timeoutMs,omitempty,omitzero"`
 }
 type AttemptCheckUI struct {
 	AttemptID string               `json:"attemptId"`
@@ -657,6 +667,15 @@ type AuthorPlanCheckBackendParams struct {
 type AuthorPlanCheckBackendStep struct {
 	Operation string                       `json:"operation"`
 	Params    AuthorPlanCheckBackendParams `json:"params"`
+}
+type AuthorPlanCheckNetworkParams struct {
+	ObligationID string `json:"obligationId"`
+	Rule         string `json:"rule"`
+	TimeoutMs    int64  `json:"timeoutMs,omitempty,omitzero"`
+}
+type AuthorPlanCheckNetworkStep struct {
+	Operation string                       `json:"operation"`
+	Params    AuthorPlanCheckNetworkParams `json:"params"`
 }
 type AuthorPlanCheckUIParams struct {
 	ObligationID string   `json:"obligationId"`

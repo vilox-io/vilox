@@ -630,6 +630,48 @@
       ],
       "additionalProperties": false
     },
+    "AttemptCheckNetwork": {
+      "type": "object",
+      "properties": {
+        "attemptId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "operation": {
+          "const": "check.network"
+        },
+        "params": {
+          "$ref": "#/$defs/AttemptCheckNetworkParams"
+        }
+      },
+      "required": [
+        "attemptId",
+        "operation",
+        "params"
+      ],
+      "additionalProperties": false
+    },
+    "AttemptCheckNetworkParams": {
+      "type": "object",
+      "properties": {
+        "obligationId": {
+          "type": "string"
+        },
+        "rule": {
+          "type": "string"
+        },
+        "timeoutMs": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9223372036854
+        }
+      },
+      "required": [
+        "obligationId",
+        "rule"
+      ],
+      "additionalProperties": false
+    },
     "AttemptCheckUI": {
       "type": "object",
       "properties": {
@@ -2217,6 +2259,9 @@
           "$ref": "#/$defs/AttemptCheckBackend"
         },
         {
+          "$ref": "#/$defs/AttemptCheckNetwork"
+        },
+        {
           "$ref": "#/$defs/AttemptCheckValue"
         },
         {
@@ -3404,6 +3449,44 @@
       ],
       "additionalProperties": false
     },
+    "AuthorPlanCheckNetworkParams": {
+      "type": "object",
+      "properties": {
+        "obligationId": {
+          "type": "string"
+        },
+        "rule": {
+          "type": "string"
+        },
+        "timeoutMs": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9223372036854
+        }
+      },
+      "required": [
+        "obligationId",
+        "rule"
+      ],
+      "additionalProperties": false
+    },
+    "AuthorPlanCheckNetworkStep": {
+      "type": "object",
+      "properties": {
+        "operation": {
+          "type": "string",
+          "const": "check.network"
+        },
+        "params": {
+          "$ref": "#/$defs/AuthorPlanCheckNetworkParams"
+        }
+      },
+      "required": [
+        "operation",
+        "params"
+      ],
+      "additionalProperties": false
+    },
     "AuthorPlanCheckUIParams": {
       "type": "object",
       "properties": {
@@ -4410,6 +4493,9 @@
         },
         {
           "$ref": "#/$defs/AuthorPlanCheckBackendStep"
+        },
+        {
+          "$ref": "#/$defs/AuthorPlanCheckNetworkStep"
         },
         {
           "$ref": "#/$defs/AuthorPlanCheckValueStep"
