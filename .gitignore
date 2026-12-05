@@ -43,3 +43,4 @@ DerivedData/
 
 # lab-server is built from source (see lab/server/README.md)
 /lab/server/server
+/engine/vilox
