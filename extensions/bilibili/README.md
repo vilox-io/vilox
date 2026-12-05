@@ -95,6 +95,7 @@ message.
 | `legacy import` | `{directory:"/absolute/old/mitmproxy"}`; read `<host>/<path>` bodies into `{library,skipped}` |
 | `ad correlate` | `{body,correlationId?,targets:[{adCB:"/data/ad_info/ad_cb",requestId:"/data/ad_info/request_id",prefix:"business_card-"}]}` |
 | `ad query` | `{report:{reportKind,reports:[...]},query:{correlationId,event?,expected?:{...}}}` |
+| `wise audit` | `{captured,case,adCb,sourceId,events,expectations,captureWindows?}`; byte-exact audit of one sealed recording window, exit 65 when unsatisfied |
 | `export curl/grpcurl` | `{flow,bodyBase64,descriptorBase64?}`; command plus named base64 attachments, never executes |
 | `image preview` | `{bodyBase64}`; standalone browser AVIF preview attachment |
 
@@ -172,6 +173,18 @@ match was found.
 Advertising decode retains every upload and repeated monitor query parameter.
 Correlation modifies only explicit existing JSON pointers; missing targets fail
 atomically and untouched 64-bit JSON integers remain exact.
+
+`wise audit` restores the original Popular byte-level field oracle. It reads one
+sealed closed recording window (the `net.request(...).wait({recordingId})`
+result plus its `window`), decodes every upload with lossless number handling
+(`json.Decoder.UseNumber`, so unsafe 64-bit identifiers never collapse through a
+float64 the way the JS decoder does), and compares each declared scalar field by
+exact string. The original case-family filter (`ad_cb`, `src_id`, event set) is
+validated against the supplied metadata. It never fetches traffic or resolves
+the acceptance plan; the recording boundary stays a separate caller review. The
+document is written first, then the command exits 65 when the exact-count or
+field-subset assertions are not satisfied in that window, mirroring the original
+`oracle.py` contract.
 
 ## Author helper
 

@@ -139,6 +139,12 @@
       "command": "ad correlate"
     },
     {
+      "id": "wise-audit",
+      "name": "审计 wise 上报字段",
+      "description": "对一份封闭抓包窗口逐字段精确审计 wise 上报字节，保留大整数精度。",
+      "command": "wise audit"
+    },
+    {
       "id": "image-preview",
       "name": "生成 AVIF 预览",
       "description": "生成使用浏览器 AVIF 解码的独立预览文档。",
@@ -424,6 +430,10 @@
     {
       "name": "ad query",
       "description": "按关联 ID、事件和期望字段筛选全部上报。"
+    },
+    {
+      "name": "wise audit",
+      "description": "对一份封闭抓包窗口逐字段精确审计 wise 上报字节，保留大整数精度，断言不满足时退出码为 65。"
     },
     {
       "name": "export curl",

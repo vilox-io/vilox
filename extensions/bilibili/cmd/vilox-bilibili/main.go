@@ -35,7 +35,7 @@ func run(args []string, input io.Reader, output, diagnostics io.Writer) int {
 	descriptorCommit := flags.String("commit", "", "protocol source commit for descriptor")
 	flags.Usage = func() {
 		fmt.Fprintln(diagnostics, "vilox bilibili <command> <operation> [options]")
-		fmt.Fprintln(diagnostics, "Commands: flow decode/stream, environment plan, hassan fetch/rules/import, legacy import, ad correlate/query, export curl/grpcurl, image preview, bsr fetch/references, descriptor, goblin, schema compile, method resolve, grpc decode/encode, headers decode, mock error, neuron decode/query, moss decode/rewrite/stream, resolve-app, search, read, publish, tapd read, fawkes download")
+		fmt.Fprintln(diagnostics, "Commands: flow decode/stream, environment plan, hassan fetch/rules/import, legacy import, ad correlate/query, wise audit, export curl/grpcurl, image preview, bsr fetch/references, descriptor, goblin, schema compile, method resolve, grpc decode/encode, headers decode, mock error, neuron decode/query, moss decode/rewrite/stream, resolve-app, search, read, publish, tapd read, fawkes download")
 		fmt.Fprintln(diagnostics, "JSON commands read one object; flow stream uses JSONL; moss stream reads framed bytes.")
 		flags.PrintDefaults()
 	}
@@ -119,6 +119,14 @@ func run(args []string, input io.Reader, output, diagnostics io.Writer) int {
 	if err := json.NewEncoder(output).Encode(result); err != nil {
 		fmt.Fprintln(diagnostics, err)
 		return 74
+	}
+	// oracle.py exited 65 when the original field/count assertions were not
+	// satisfied in the window, so callers can branch on the audit verdict
+	// without parsing the document. The result is still written first.
+	if command == "wise audit" {
+		if audit, ok := result.(bilibili.WiseAuditResult); ok && !audit.OriginalAssertionsSatisfiedInThisWindow {
+			return 65
+		}
 	}
 	return 0
 }
@@ -260,6 +268,13 @@ func execute(ctx context.Context, command string, data []byte, descriptor string
 			return nil, err
 		}
 		return bilibili.InjectCorrelation(input)
+	}
+	if command == "wise audit" {
+		var input bilibili.WiseAuditInput
+		if err := parse(data, &input); err != nil {
+			return nil, err
+		}
+		return bilibili.AuditWise(input)
 	}
 	if result, handled, err := remoteCommand(ctx, command, data); handled {
 		return result, err
