@@ -277,11 +277,31 @@ func (o *Orchestrator) networkRequestRecording(c *cellRun, params map[string]any
 		times = int(value)
 	}
 	matched := o.recordingFlows(c, recording.afterSeq, recording.throughSeq, match)
+	requests := o.capturedRequests(c, matched)
+	evidenceRefs := []string{}
+	seenEvidence := map[string]bool{}
+	for _, request := range requests {
+		refs, _ := request["evidenceRefs"].([]string)
+		for _, ref := range refs {
+			if ref == "" || seenEvidence[ref] {
+				continue
+			}
+			seenEvidence[ref] = true
+			evidenceRefs = append(evidenceRefs, ref)
+		}
+	}
 	result := map[string]any{
 		"readAt":   time.Now().UTC().Format(time.RFC3339Nano),
-		"requests": o.capturedRequests(c, matched),
+		"requests": requests,
 		"count":    len(matched),
 		"complete": true,
+		"window": map[string]any{
+			"recordingId":  recording.id,
+			"afterSeq":     recording.afterSeq,
+			"throughSeq":   recording.throughSeq,
+			"match":        match,
+			"evidenceRefs": evidenceRefs,
+		},
 	}
 	obligationID := getString(params, "obligationId")
 	if obligationID == "" {
