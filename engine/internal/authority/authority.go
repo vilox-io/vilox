@@ -19,6 +19,7 @@ type Authority struct {
 	occupancy    *occupy.Table
 	aliases      map[string]string
 	prepared     map[string]contracts.Device
+	preparedWorkspace map[string]string
 	proxyPlanner func(contracts.Device) (contracts.DeviceProxy, bool)
 	caReadiness  func(context.Context, contracts.Device) contracts.Readiness
 	SaveAlias    func(ctx context.Context, deviceID, name string) error
@@ -35,6 +36,7 @@ func New(ps []providers.Provider) *Authority {
 		occupancy: occupy.New(),
 		aliases:   map[string]string{},
 		prepared:  map[string]contracts.Device{},
+		preparedWorkspace: map[string]string{},
 	}
 }
 
