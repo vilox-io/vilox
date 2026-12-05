@@ -89,7 +89,7 @@ export struct AccountScreen {
             Column({ space: 8 }) {
               ForEach(this.items, (item: string, index: number) => {
                 Text(item).id('lab-search-item-' + index)
-              }, (item: string, index: number) => index.toString())
+              }, (item: string, index: number) => index.toString() + ':' + item)
             }.alignItems(HorizontalAlign.Start).width('100%')
           }.align(Alignment.TopStart).layoutWeight(1).id('lab-search-results')
         }

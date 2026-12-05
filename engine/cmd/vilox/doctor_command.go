@@ -295,23 +295,37 @@ func doctorDeviceCheck(device doctorDevice) doctorCheck {
 func doctorMacProxyCheck(ctx context.Context, engineRunning bool) doctorCheck {
 	proxyCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	httpEndpoint, httpsEndpoint, err := netplane.LiveSystemProxy(proxyCtx)
+	httpEndpoint, httpsEndpoint, socksEndpoint, err := netplane.LiveSystemProxy(proxyCtx)
 	if err != nil {
 		return doctorCheck{"mac.proxy", "unavailable", "无法读取 Mac 系统代理", "在终端运行 scutil --proxy 检查"}
 	}
-	endpoints := make([]string, 0, 2)
+	endpoints := make([]string, 0, 3)
 	if httpEndpoint != "" {
 		endpoints = append(endpoints, "HTTP "+httpEndpoint)
 	}
 	if httpsEndpoint != "" {
 		endpoints = append(endpoints, "HTTPS "+httpsEndpoint)
 	}
+	if socksEndpoint != "" {
+		endpoints = append(endpoints, "SOCKS "+socksEndpoint)
+	}
 	if len(endpoints) == 0 {
-		return doctorCheck{"mac.proxy", "ok", "Mac 系统未启用 HTTP/HTTPS 代理", ""}
+		return doctorCheck{"mac.proxy", "ok", "Mac 系统未启用 HTTP/HTTPS/SOCKS 代理", ""}
 	}
 	detail := "Mac 系统代理指向 " + strings.Join(endpoints, "，")
-	if !engineRunning && (doctorViloxProxy(httpEndpoint) || doctorViloxProxy(httpsEndpoint)) {
-		return doctorCheck{"mac.proxy", "needs_setup", detail + "，但 Engine 未运行", "在 系统设置 > 网络 > 代理 中关闭 HTTP/HTTPS 代理，或运行 vilox engine start"}
+	viloxOwned := doctorViloxProxy(httpEndpoint) || doctorViloxProxy(httpsEndpoint) || doctorViloxProxy(socksEndpoint)
+	if !engineRunning && viloxOwned {
+		return doctorCheck{"mac.proxy", "needs_setup", detail + "，但 Engine 未运行", "在 系统设置 > 网络 > 代理 中关闭 HTTP/HTTPS/SOCKS 代理，或运行 vilox engine start"}
+	}
+	thirdParty := ""
+	for _, endpoint := range []string{httpEndpoint, httpsEndpoint, socksEndpoint} {
+		if endpoint != "" && !doctorViloxProxy(endpoint) {
+			thirdParty = endpoint
+			break
+		}
+	}
+	if engineRunning && viloxOwned && thirdParty != "" {
+		return doctorCheck{"mac.proxy", "ok", detail + "；检测到第三方代理共存，vilox 已接管级联入口，原代理作为上游继续使用", ""}
 	}
 	return doctorCheck{"mac.proxy", "ok", detail, ""}
 }
