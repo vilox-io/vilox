@@ -765,7 +765,7 @@ func (n *Netplane) serveCapture(ep *captureEndpoint, w http.ResponseWriter, r *h
 		if r.URL.Host == "" {
 			r.URL.Host = r.Host
 		}
-		if !n.captureHost(host) {
+		if !n.captureHost(ep, host) {
 			n.forwardUncaptured(w, r, "http")
 			return
 		}
@@ -792,7 +792,7 @@ func (n *Netplane) connectCapture(ep *captureEndpoint, w http.ResponseWriter, r 
 	if err := rw.Flush(); err != nil {
 		return
 	}
-	if !n.captureHost(host) {
+	if !n.captureHost(ep, host) {
 		_ = passthrough(r.Context(), &bufferedConn{Conn: raw, reader: rw.Reader}, r.Host)
 		return
 	}
@@ -890,15 +890,29 @@ func serveOneConn(conn net.Conn, handler http.Handler) {
 	_ = server.Serve(listener)
 }
 
-func (n *Netplane) captureHost(host string) bool {
+func (n *Netplane) captureHost(ep *captureEndpoint, host string) bool {
 	n.capture.mu.Lock()
 	hosts := append([]string(nil), n.capture.hosts...)
+	environment := n.capture.environment
 	n.capture.mu.Unlock()
+	if ep.port == MacProxyPort {
+		patterns := hosts
+		if environment != nil {
+			for name := range environment.hosts {
+				patterns = append(patterns, name)
+			}
+		}
+		return captureHostMatches(host, patterns)
+	}
 	if len(hosts) == 0 {
 		return true
 	}
+	return captureHostMatches(host, hosts)
+}
+
+func captureHostMatches(host string, patterns []string) bool {
 	host = strings.ToLower(strings.TrimSuffix(host, "."))
-	for _, allowed := range hosts {
+	for _, allowed := range patterns {
 		allowed = strings.ToLower(strings.TrimSuffix(allowed, "."))
 		if allowed == host {
 			return true
