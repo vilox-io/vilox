@@ -39,16 +39,9 @@ func (p *Provider) runtimeBoot(ctx context.Context, d contracts.Device, hello co
 		value, err := p.simulatorBoot(ctx, d)
 		return providers.RuntimeBootIdentity{Value: value, Source: "CoreSimulator launchctl managerpid and launchd_sim libproc PID/start, scoped to simulator UDID"}, err
 	}
-	// iOS apps cannot read a kernel boot UUID. The Runner instead declares a
-	// narrower process lifetime: reconnect/session-open keep it, while process
-	// replacement or a device restart invalidates all bindings using it.
-	const prefix = "ios-native-process:"
-	value := hello.BootIdentity
-	generation, namespaced := strings.CutPrefix(value, prefix)
-	if !namespaced || !coreDeviceUUID.MatchString(generation) {
-		return providers.RuntimeBootIdentity{}, errors.New("invalid iOS native process generation")
-	}
-	return providers.RuntimeBootIdentity{Value: value, Source: "physical iOS native hello: native Runner process generation; changes on process replacement or device restart, not a kernel boot UUID"}, nil
+	// iOS apps cannot read a kernel boot identity; a physical iPhone reports
+	// boot readiness as unavailable.
+	return providers.RuntimeBootIdentity{}, errors.New("IOS_PHYSICAL_BOOT_IDENTITY_UNAVAILABLE")
 }
 
 func (p *Provider) Boot(ctx context.Context, d contracts.Device) (string, error) {

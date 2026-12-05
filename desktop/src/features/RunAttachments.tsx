@@ -183,15 +183,13 @@ export function RunAttachments({
   runId,
   cell,
   attachments,
-  defaultOpen,
 }: {
   workspace: string;
   runId: string;
   cell: RunCell;
   attachments: RunAttachment[];
-  defaultOpen?: boolean;
 }) {
-  const [open, setOpen] = useState(defaultOpen ?? attachments.length <= 3);
+  const [open, setOpen] = useState(attachments.length <= 3);
   if (!attachments.length) return null;
   return (
     <div className="s4-attachments">

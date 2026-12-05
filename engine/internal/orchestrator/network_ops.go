@@ -296,42 +296,6 @@ func (o *Orchestrator) networkRequestRecording(c *cellRun, params map[string]any
 	return stepOutcome{Assertion: assertion, Value: result}
 }
 
-// checkNetwork is the legacy rule-hit assertion. New cases use net.request;
-// this remains for existing cases that assert a named Mock rule was served.
-func (o *Orchestrator) checkNetwork(ctx context.Context, c *cellRun, params map[string]any) stepOutcome {
-	if o.Net == nil {
-		return stepOutcome{Err: errors.New("CAPTURE_UNAVAILABLE")}
-	}
-	id, rule := getString(params, "obligationId"), getString(params, "rule")
-	assertion := rundirAssertion(id, "network", rule, "")
-	timeout := durationParam(params, 10*time.Second)
-	deadline := time.Now().Add(timeout)
-	for {
-		for _, flow := range o.Net.FlowsSince(c.device.DeviceID, c.flowStart()) {
-			if !flow.Mock {
-				continue
-			}
-			detail, err := o.Net.Flow(flow.FlowID)
-			if err != nil {
-				continue
-			}
-			if rule == "" || detail.RuleID == rule {
-				assertion.Actual = flow.FlowID
-				return stepOutcome{Assertion: assertion, Target: rule, Value: map[string]any{"status": "pass", "obligationId": id}}
-			}
-		}
-		if time.Now().After(deadline) {
-			assertion.Actual = "mock rule not served"
-			return stepOutcome{Assertion: assertion, Target: rule, Err: errors.New("ASSERTION_FAILED: mock rule was not served")}
-		}
-		select {
-		case <-ctx.Done():
-			return stepOutcome{Assertion: assertion, Target: rule, Err: ctx.Err()}
-		case <-time.After(150 * time.Millisecond):
-		}
-	}
-}
-
 // networkObserve is one non-blocking read of the requests that arrived after a
 // caller-supplied sequence.
 func (o *Orchestrator) networkObserve(c *cellRun, params map[string]any) stepOutcome {

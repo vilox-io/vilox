@@ -1,7 +1,6 @@
-import { readFrames, writeFrame } from "./worker-ipc.js";
+import { publicWorkerError, readFrames, writeFrame } from "./worker-ipc.js";
 import { attempt } from "./runner-attempt.js";
 import { AuthorRuntimeError, authorErrorEnvelope } from "./author-error.js";
-import { publicWorkerError } from "./worker-ipc.js";
 import {isDevicePlatform,isDeviceRuntimeKind} from "./runtime.js";
 
 interface ActiveAttempt {

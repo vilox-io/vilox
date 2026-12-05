@@ -95,7 +95,7 @@ func TestCaptureSmoke(t *testing.T) {
 	}
 
 	host := upstreamURL.Hostname()
-	n.SetDeviceMocks("device_smoke", []Rule{{ID: "mock_smoke", Method: "GET", Host: host, Path: "/hello", Action: "mock", Status: 201, Headers: map[string][]string{"Content-Type": {"text/plain"}}, Body: "mocked"}})
+	n.SetAttemptMocks("device_smoke", "", []Rule{{ID: "mock_smoke", Method: "GET", Host: host, Path: "/hello", Action: "mock", Status: 201, Headers: map[string][]string{"Content-Type": {"text/plain"}}, Body: "mocked"}})
 	response, err = client.Get(upstream.URL + "/hello")
 	if err != nil {
 		t.Fatal(err)
@@ -106,7 +106,7 @@ func TestCaptureSmoke(t *testing.T) {
 		t.Fatalf("mock response = %d %q", response.StatusCode, body)
 	}
 
-	n.SetDeviceMocks("device_smoke", []Rule{{ID: "mock_tls", Method: "GET", Host: "example.test", Path: "/tls", Action: "mock", Status: 200, Body: "secure"}})
+	n.SetAttemptMocks("device_smoke", "", []Rule{{ID: "mock_tls", Method: "GET", Host: "example.test", Path: "/tls", Action: "mock", Status: 200, Body: "secure"}})
 	ca, err := HostCA(db)
 	if err != nil {
 		t.Fatal(err)

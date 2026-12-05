@@ -1,27 +1,12 @@
 import { CircleStop, Radio } from "lucide-react";
-import type { RunCell, RunPlan, RunResult, RunStatus } from "../run-submission";
+import type { RunCell, RunPlan, RunResult } from "../run-submission";
 import { formatDuration, isRunActive, runDuration } from "../run-submission";
+import { runStatus } from "../studio-state";
 import { Badge, Button, StatStrip, StatusDot } from "../ui";
 
-const runStates: Record<RunStatus, { label: string; tone: "ok" | "warn" | "err" | "info" | "muted" }> = {
-  queued: { label: "运行中", tone: "muted" },
-  running: { label: "运行中", tone: "info" },
-  passed: { label: "通过", tone: "ok" },
-  failed: { label: "失败", tone: "err" },
-  skipped: { label: "跳过", tone: "muted" },
-  cancelled: { label: "已取消", tone: "muted" },
-};
-
-export function runStatusLabel(status?: string) {
-  return runStates[status as RunStatus]?.label ?? "运行中";
-}
-
-export function runStatusTone(status?: string) {
-  return runStates[status as RunStatus]?.tone ?? "muted";
-}
-
 export function RunStatusBadge({ status }: { status?: string }) {
-  return <Badge tone={runStatusTone(status)}>{runStatusLabel(status)}</Badge>;
+  const value = runStatus(status ?? "");
+  return <Badge tone={value.tone}>{value.label}</Badge>;
 }
 
 export function countCells(cells: RunCell[]) {
@@ -68,12 +53,13 @@ export function LiveRun({
   const completed = cells.filter(cell => !isRunActive(cell.status)).length;
   const progress = total ? Math.round((completed / total) * 100) : 0;
   const active = isRunActive(run.status);
+  const status = runStatus(run.status);
   return (
     <section className="s4-live" aria-label="运行进度">
       <div className="s4-live-head">
         <StatusDot
-          tone={runStatusTone(run.status)}
-          label={runStatusLabel(run.status)}
+          tone={status.tone}
+          label={status.label}
           title={active ? "运行事件到达时自动刷新" : undefined}
         />
         {active && <span className="s4-live-pulse"><Radio size={13} strokeWidth={1.75} />实时</span>}
@@ -101,7 +87,7 @@ export function LiveRun({
         <span style={{ width: `${progress}%` }} />
       </div>
       {result?.status && result.status !== run.status && (
-        <p className="s4-muted">结果文件状态：{runStatusLabel(result.status)}</p>
+        <p className="s4-muted">结果文件状态：{runStatus(result.status).label}</p>
       )}
     </section>
   );

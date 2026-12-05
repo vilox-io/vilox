@@ -20,7 +20,6 @@ import (
 	"dev.vilox/engine/internal/model"
 	"dev.vilox/engine/internal/netplane"
 	"dev.vilox/engine/internal/orchestrator"
-	"dev.vilox/engine/internal/payload"
 	"dev.vilox/engine/internal/protocolsource"
 	"dev.vilox/engine/internal/providers"
 	"dev.vilox/engine/internal/providers/android"
@@ -139,6 +138,14 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 	}
 	web := webview.New(db, ev, adapters)
 	defer func() { result = errors.Join(result, web.Close(context.Background())) }()
+	// Provider processes and platform forwards belong to this Engine process.
+	// Release them on every exit path, including a signal that never reaches
+	// engine.stop.
+	defer func() {
+		cleanup, cancel := context.WithTimeout(context.Background(), orchestrator.ShutdownTimeout)
+		defer cancel()
+		result = errors.Join(result, registry.Processes.StopAll(cleanup), harmonyProvider.Close(cleanup))
+	}()
 	n := netplane.New(db, ev)
 	plugins := extensions.Manager{Root: db.Root, Kind: "cli"}
 	protocolSources, err := protocolsource.NewForUser(plugins)
@@ -211,15 +218,7 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 		browserURL = studio.URL
 	}
 	instance := runtimecontrol.Instance{RuntimeID: runtimecontrol.ID("runtime"), StoreID: storeIdentity.ID, StateRoot: c.root, Socket: c.socket, OperatorSocket: server.OperatorSocket, PID: os.Getpid(), StartedAt: store.Now(), Phase: "ready", ProtocolVersion: contracts.ProtocolVersion, SchemaHash: contracts.SchemaHash, WebURL: browserURL}
-	if c.payloadManifest != "" {
-		manifest, err := payload.Load(c.payloadManifest)
-		if err != nil {
-			return err
-		}
-		instance.PayloadID = manifest.InstallationID
-	}
-
-	lifecycle, e = runtimecontrol.NewLifecycle(c.paths, instance, server.RuntimeResources)
+	lifecycle, e = runtimecontrol.NewLifecycle(c.paths, instance)
 	if e != nil {
 		return e
 	}

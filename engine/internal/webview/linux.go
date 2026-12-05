@@ -1,9 +1,6 @@
 package webview
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"regexp"
 	"sort"
@@ -55,30 +52,12 @@ func ProcessTable(raw []byte, app string) ([]LinuxProcess, error) {
 	sort.Slice(result, func(i, j int) bool { return result[i].PID < result[j].PID })
 	return result, nil
 }
-func ProcessStart(raw []byte, pid string) (string, error) {
-	text := strings.TrimSpace(string(raw))
-	end := strings.LastIndex(text, ") ")
-	begin := strings.Index(text, " (")
-	if end < begin || begin < 1 || text[:begin] != pid {
-		return "", errors.New("WEBVIEW_PROCESS_START_INVALID")
-	}
-	fields := strings.Fields(text[end+2:])
-	if len(fields) < 20 || !processNumber.MatchString(fields[19]) || fields[19] == "0" {
-		return "", errors.New("WEBVIEW_PROCESS_START_INVALID")
-	}
-	return fields[19], nil
-}
 func ProcessUID(raw []byte) (string, error) {
 	matches := regexp.MustCompile(`(?m)^Uid:\s+([0-9]+)\s+[0-9]+\s+[0-9]+\s+[0-9]+\s*$`).FindAllStringSubmatch(string(raw), -1)
 	if len(matches) != 1 {
 		return "", errors.New("WEBVIEW_PROCESS_UID_INVALID")
 	}
 	return matches[0][1], nil
-}
-func Proof(value any) string {
-	raw, _ := json.Marshal(value)
-	sum := sha256.Sum256(raw)
-	return hex.EncodeToString(sum[:])
 }
 
 type UnixSocket struct{ Name, PID, Inode string }
@@ -163,9 +142,8 @@ func OwnsSocket(raw []byte, inode string) bool {
 	return false
 }
 
-// The caller binds the kernel UID to an exact OS bundle identity and process
-// generation. This check only validates the listener inventory, not that App
-// mapping; socket labels and process-name substrings are never ownership proof.
+// The caller binds the listener to the App's kernel UID. This check only
+// validates the listener inventory, not the App mapping.
 func TCPListener(raw []byte, port int, uid string) (string, error) {
 	if port < 1025 || port > 65535 || !processNumber.MatchString(uid) {
 		return "", errors.New("WEBVIEW_TCP_BINDING_REQUIRED")

@@ -27,44 +27,44 @@ func (p *Provider) WebViewAdapter() webview.Adapter { return &iosWebViewAdapter{
 func (a *iosWebViewAdapter) foreground(ctx context.Context, d contracts.Device, app string) error {
 	return a.verifyAppContext(ctx, d, app)
 }
-func (a *iosWebViewAdapter) simulatorOwner(ctx context.Context, d contracts.Device, app string) (webview.WebKitOwner, error) {
+func (a *iosWebViewAdapter) simulatorPID(ctx context.Context, d contracts.Device, app string) (string, error) {
 	if err := a.foreground(ctx, d, app); err != nil {
-		return webview.WebKitOwner{}, err
+		return "", err
 	}
 	raw, err := a.provider.simulator(ctx, d, "get_app_container", app, "app")
 	if err != nil {
-		return webview.WebKitOwner{}, err
+		return "", err
 	}
 	bundle := strings.TrimSpace(string(raw))
 	id, _, err := iosTarget(d)
 	if err != nil || !filepath.IsAbs(bundle) || !strings.Contains(bundle, "/Devices/"+id+"/data/Containers/Bundle/Application/") || strings.ContainsAny(bundle, "\x00\r\n") {
-		return webview.WebKitOwner{}, errors.New("invalid iOS WebView simulator bundle path")
+		return "", errors.New("invalid iOS WebView simulator bundle path")
 	}
 	info, err := a.provider.bundleInfo(ctx, bundle)
 	if err != nil || info.ID != app {
-		return webview.WebKitOwner{}, errors.New("IOS_WEBVIEW_SIMULATOR_BUNDLE_DIFFERS")
+		return "", errors.New("IOS_WEBVIEW_SIMULATOR_BUNDLE_DIFFERS")
 	}
 	executable := filepath.Join(bundle, info.Executable)
 	raw, err = providers.Run(ctx, providers.Command{Tool: a.provider.processTool, Args: []string{"-axo", "pid=,lstart=,comm="}, Timeout: 3 * time.Second})
 	if err != nil {
-		return webview.WebKitOwner{}, err
+		return "", err
 	}
-	owner := webview.Owner{}
+	pid := ""
 	count := 0
 	for _, line := range strings.Split(string(raw), "\n") {
 		match := webViewProcessLine.FindStringSubmatch(line)
 		if len(match) == 4 && match[3] == executable {
 			count++
-			owner = webview.Owner{App: app, ProcessID: match[1], ProcessStart: match[2], Proof: webview.Proof([]any{d.PlatformIdentityRef, match[1], match[2], executable})}
+			pid = match[1]
 		}
 	}
 	if count != 1 {
-		return webview.WebKitOwner{}, errors.New("IOS_WEBVIEW_SIMULATOR_PROCESS_MISSING_OR_AMBIGUOUS")
+		return "", errors.New("IOS_WEBVIEW_SIMULATOR_PROCESS_MISSING_OR_AMBIGUOUS")
 	}
 	if err := simulatorWebKitExecutable(executable); err != nil {
-		return webview.WebKitOwner{}, err
+		return "", err
 	}
-	return webview.WebKitOwner{Native: owner}, nil
+	return pid, nil
 }
 
 type physicalApp struct {
@@ -76,24 +76,24 @@ type physicalProcess struct {
 	Executable string `json:"executable"`
 }
 
-func physicalWebViewOwner(app string, apps []physicalApp, processes []physicalProcess) (webview.Owner, error) {
+func physicalWebViewPID(app string, apps []physicalApp, processes []physicalProcess) (string, error) {
 	bundle := ""
 	for _, entry := range apps {
 		if entry.ID == app {
 			if bundle != "" {
-				return webview.Owner{}, errors.New("IOS_WEBVIEW_APP_BUNDLE_AMBIGUOUS")
+				return "", errors.New("IOS_WEBVIEW_APP_BUNDLE_AMBIGUOUS")
 			}
 			value, err := url.Parse(entry.URL)
 			if err != nil || value.Scheme != "file" || value.Host != "" || !filepath.IsAbs(value.Path) {
-				return webview.Owner{}, errors.New("invalid iOS WebView App bundle path")
+				return "", errors.New("invalid iOS WebView App bundle path")
 			}
 			bundle = filepath.Clean(value.Path)
 		}
 	}
 	if bundle == "" {
-		return webview.Owner{}, errors.New("IOS_WEBVIEW_APP_NOT_INSTALLED")
+		return "", errors.New("IOS_WEBVIEW_APP_NOT_INSTALLED")
 	}
-	owner := webview.Owner{}
+	pid := ""
 	count := 0
 	for _, process := range processes {
 		value, err := url.Parse(process.Executable)
@@ -102,36 +102,34 @@ func physicalWebViewOwner(app string, apps []physicalApp, processes []physicalPr
 		}
 		if strings.HasPrefix(filepath.Clean(value.Path), bundle+string(filepath.Separator)) {
 			if process.PID <= 0 {
-				return webview.Owner{}, errors.New("IOS_WEBVIEW_PROCESS_PID_INVALID")
+				return "", errors.New("IOS_WEBVIEW_PROCESS_PID_INVALID")
 			}
 			count++
-			owner = webview.Owner{App: app, ProcessID: strconv.FormatInt(process.PID, 10), Proof: webview.Proof([]any{app, bundle, process.PID, process.Executable})}
+			pid = strconv.FormatInt(process.PID, 10)
 		}
 	}
 	if count != 1 {
-		return webview.Owner{}, errors.New("IOS_WEBVIEW_PROCESS_MISSING_OR_AMBIGUOUS")
+		return "", errors.New("IOS_WEBVIEW_PROCESS_MISSING_OR_AMBIGUOUS")
 	}
-	// CoreDevice proves PID and installed executable. The WebKitBrowser adds the
-	// actual inspector App-connection generation, and pins Document remote
-	// objects. This does not invent a physical-process start timestamp.
-	return owner, nil
+	// CoreDevice identifies the PID whose executable lives in the installed App.
+	return pid, nil
 }
-func (a *iosWebViewAdapter) physicalOwner(ctx context.Context, d contracts.Device, app string) (webview.Owner, error) {
+func (a *iosWebViewAdapter) physicalPID(ctx context.Context, d contracts.Device, app string) (string, error) {
 	id, simulator, err := iosTarget(d)
 	if err != nil || simulator {
-		return webview.Owner{}, errors.New("IOS_PHYSICAL_WEBVIEW_TARGET_REQUIRED")
+		return "", errors.New("IOS_PHYSICAL_WEBVIEW_TARGET_REQUIRED")
 	}
 	if _, err := providers.IOSControlEndpoint(ctx, a.provider.Tool, id); err != nil {
-		return webview.Owner{}, err
+		return "", err
 	}
 	if err := a.foreground(ctx, d, app); err != nil {
-		return webview.Owner{}, err
+		return "", err
 	}
 	appsRead := executiontrace.Stage(ctx, "webkit.owner.app_inventory")
 	raw, err := providers.Run(ctx, providers.Command{Tool: a.provider.Tool, Args: []string{"devicectl", "device", "info", "apps", "--device", id, "--json-output", "/dev/stdout"}, Timeout: 5 * time.Second})
 	appsRead()
 	if err != nil {
-		return webview.Owner{}, err
+		return "", err
 	}
 	var apps struct {
 		Info struct {
@@ -142,13 +140,13 @@ func (a *iosWebViewAdapter) physicalOwner(ctx context.Context, d contracts.Devic
 		} `json:"result"`
 	}
 	if contracts.DecodeJSON(raw, &apps) != nil || apps.Info.Outcome != "success" || apps.Result.Apps == nil {
-		return webview.Owner{}, errors.New("invalid iOS WebView App inventory")
+		return "", errors.New("invalid iOS WebView App inventory")
 	}
 	processesRead := executiontrace.Stage(ctx, "webkit.owner.process_inventory")
 	raw, err = providers.Run(ctx, providers.Command{Tool: a.provider.Tool, Args: []string{"devicectl", "device", "info", "processes", "--device", id, "--json-output", "/dev/stdout"}, Timeout: 5 * time.Second})
 	processesRead()
 	if err != nil {
-		return webview.Owner{}, err
+		return "", err
 	}
 	var processes struct {
 		Info struct {
@@ -159,13 +157,9 @@ func (a *iosWebViewAdapter) physicalOwner(ctx context.Context, d contracts.Devic
 		} `json:"result"`
 	}
 	if contracts.DecodeJSON(raw, &processes) != nil || processes.Info.Outcome != "success" || processes.Result.Processes == nil {
-		return webview.Owner{}, errors.New("invalid iOS WebView process inventory")
+		return "", errors.New("invalid iOS WebView process inventory")
 	}
-	owner, err := physicalWebViewOwner(app, apps.Result.Apps, processes.Result.Processes)
-	if err != nil {
-		return webview.Owner{}, err
-	}
-	return owner, nil
+	return physicalWebViewPID(app, apps.Result.Apps, processes.Result.Processes)
 }
 
 // Physical WebInspector uses the already paired Apple device service. CoreDevice
@@ -178,8 +172,8 @@ func (a *iosWebViewAdapter) physicalConnection(ctx context.Context, d contracts.
 	return openPairedInspector(ctx, id, a.provider.WebInspectorHelper)
 }
 
-func (a *iosWebViewAdapter) Open(ctx context.Context, d contracts.Device, app string, _ webview.Options, resources webview.Resources) (webview.Browser, error) {
-	if !webview.ValidApp(app) || resources == nil {
+func (a *iosWebViewAdapter) Open(ctx context.Context, d contracts.Device, app string, _ webview.Options) (webview.Browser, error) {
+	if !webview.ValidApp(app) {
 		return nil, errors.New("IOS_WEBVIEW_EXPLICIT_APP_REQUIRED")
 	}
 	_, simulator, err := iosTarget(d)
@@ -191,20 +185,20 @@ func (a *iosWebViewAdapter) Open(ctx context.Context, d contracts.Device, app st
 	// a restarted App invalidates this browser and an explicit fresh bind opens
 	// another. Re-enumerating every installed App/process between DOM capture
 	// and input can expire an otherwise current capture on a physical device.
-	var pinned webview.WebKitOwner
+	var pid string
 	if simulator {
-		pinned, err = a.simulatorOwner(ctx, d, app)
+		pid, err = a.simulatorPID(ctx, d, app)
 	} else {
-		pinned.Native, err = a.physicalOwner(ctx, d, app)
+		pid, err = a.physicalPID(ctx, d, app)
 	}
 	if err != nil {
 		return nil, err
 	}
-	verify := func(callCtx context.Context) (webview.WebKitOwner, error) {
+	verify := func(callCtx context.Context) (string, error) {
 		if err := a.foreground(callCtx, d, app); err != nil {
-			return webview.WebKitOwner{}, err
+			return "", err
 		}
-		return pinned, nil
+		return pid, nil
 	}
 	dial := func(callCtx context.Context) (io.ReadWriteCloser, error) {
 		if !simulator {
@@ -224,5 +218,5 @@ func (a *iosWebViewAdapter) Open(ctx context.Context, d contracts.Device, app st
 		}
 		return (&net.Dialer{Timeout: 5 * time.Second}).DialContext(callCtx, "unix", socket)
 	}
-	return webview.NewWebKitBrowser(ctx, app, dial, verify, resources)
+	return webview.NewWebKitBrowser(ctx, app, dial, verify)
 }

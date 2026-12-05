@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Boxes, Database, FileCode, MoreHorizontal, Plug, Upload } from "lucide-react";
 import { call } from "../bridge";
 import { useStudio } from "../StudioContext";
-import type { PluginSource, PluginView } from "../studio-state";
+import { contextKindLabel, type PluginSource, type PluginView } from "../studio-state";
 import { PathPicker } from "../native-picker";
 import { PluginConfig } from "./settings/PluginConfig";
 import {
@@ -22,12 +22,6 @@ import {
 } from "../ui";
 import "../styles/settings.css";
 
-const SOURCE_LABELS: Record<string, string> = {
-  protocol: "协议",
-  code: "代码",
-  knowledge: "知识",
-};
-
 function sourceIcon(kind: string) {
   if (kind === "knowledge") return Database;
   if (kind === "code") return FileCode;
@@ -43,7 +37,7 @@ function SourceList({ sources }: { sources: PluginSource[] }) {
           <li key={source.id}>
             <Icon size={14} strokeWidth={1.75} aria-hidden="true" />
             <span>{source.name || source.id}</span>
-            <Badge tone="muted">{SOURCE_LABELS[source.kind] ?? source.kind}</Badge>
+            <Badge tone="muted">{contextKindLabel(source.kind)}</Badge>
             {source.repository && <code>{source.repository}</code>}
           </li>
         );

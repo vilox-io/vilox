@@ -25,7 +25,6 @@ import {
   caseFileName,
   cellDirectory,
   cellKey,
-  deviceKindLabel,
   deviceName,
   exportRun,
   formatDuration,
@@ -34,7 +33,6 @@ import {
   isRunActive,
   listCases,
   listRuns,
-  platformLabel,
   rpc,
   rerunRun,
   runCaseIds,
@@ -44,6 +42,7 @@ import {
   runStartedAt,
   saveFlowAsMock,
 } from "../run-submission";
+import { deviceSummaryLine, platformLabel } from "../device-display";
 import { downloadEngineFile, fileName, readEngineText } from "../report-download";
 import { pickRunBundle } from "../report-archive";
 import {
@@ -197,13 +196,13 @@ function buildMatrix(
     ...(plannedCells.length ? plannedCells.map(cell => cell.deviceId) : runDeviceIds(run)),
     ...resultCells.map(cell => cell.deviceId),
   ])];
-  const fallback = isRunActive(run.status) ? "queued" : run.status === "cancelled" ? "cancelled" : "skipped";
+  const missingStatus = isRunActive(run.status) ? "queued" : run.status === "cancelled" ? "cancelled" : "skipped";
   const rows = caseIds.map(caseId => {
     const cells: Record<string, RunCell | undefined> = {};
     for (const deviceId of deviceIds) {
       const key = cellKey(caseId, deviceId);
       if (plannedKeys && !plannedKeys.has(key) && !latestResults.has(key)) continue;
-      cells[deviceId] = latestResults.get(key) ?? { caseId, deviceId, status: fallback, durationMs: 0, failedStep: 0 };
+      cells[deviceId] = latestResults.get(key) ?? { caseId, deviceId, status: missingStatus, durationMs: 0, failedStep: 0 };
     }
     const failed = Object.values(cells).filter(cell => cell?.status === "failed").length;
     const result = resultCells.find(cell => cell.caseId === caseId);
@@ -420,11 +419,7 @@ function ResultMatrix({
       label: (
         <span className="s4-device-column">
           <strong>{deviceName(deviceId, devices)}</strong>
-          <small>
-            {platformLabel(devices.find(device => device.deviceId === deviceId)?.platform)}
-            {" · "}
-            {deviceKindLabel(devices.find(device => device.deviceId === deviceId)?.kind)}
-          </small>
+          <small>{deviceSummaryLine(devices.find(device => device.deviceId === deviceId))}</small>
         </span>
       ),
       width: 178,
@@ -776,7 +771,7 @@ export default function RunsPage() {
   const [listError, setListError] = useState("");
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState("");
-  const [revision, setRevision] = useState(0);
+  const [refreshKey, setRefreshKey] = useState(0);
   const [query, setQuery] = useState("");
   const [launcherOpen, setLauncherOpen] = useState(false);
   const [compareOpen, setCompareOpen] = useState(false);
@@ -812,7 +807,7 @@ export default function RunsPage() {
     if (!workspace || !online) return;
     const unsubscribe = subscribeEngineEvents(() => {
       window.clearTimeout(eventTimer.current);
-      eventTimer.current = window.setTimeout(() => setRevision(value => value + 1), 300);
+      eventTimer.current = window.setTimeout(() => setRefreshKey(value => value + 1), 300);
     });
     return () => {
       window.clearTimeout(eventTimer.current);
@@ -837,7 +832,7 @@ export default function RunsPage() {
     return () => {
       active = false;
     };
-  }, [workspace, online, revision]);
+  }, [workspace, online, refreshKey]);
 
   useEffect(() => {
     if (!route.runId || appliedRouteRun.current === route.runId) return;
@@ -884,7 +879,7 @@ export default function RunsPage() {
     return () => {
       active = false;
     };
-  }, [workspace, online, selectedRunId, revision]);
+  }, [workspace, online, selectedRunId, refreshKey]);
 
   const selectedRun = loaded?.run.runId === selectedRunId ? loaded.run : undefined;
   const selectedResult = selectedRun ? loaded?.result ?? null : null;
@@ -953,7 +948,7 @@ export default function RunsPage() {
     return () => {
       active = false;
     };
-  }, [workspace, selectedRunId, selectedCell, revision]);
+  }, [workspace, selectedRunId, selectedCell, refreshKey]);
 
   useEffect(() => {
     if (!workspace || !selectedRunId || !selectedCell) {
@@ -979,7 +974,7 @@ export default function RunsPage() {
     return () => {
       active = false;
     };
-  }, [workspace, selectedRunId, selectedCell, revision]);
+  }, [workspace, selectedRunId, selectedCell, refreshKey]);
 
   const groups = useMemo(() => {
     const needle = query.trim().toLowerCase();
@@ -1010,7 +1005,7 @@ export default function RunsPage() {
   };
 
   function bump() {
-    setRevision(value => value + 1);
+    setRefreshKey(value => value + 1);
   }
 
   async function handleRerun() {
@@ -1052,10 +1047,10 @@ export default function RunsPage() {
         ...(cell ? { cells: [{ caseId: cell.caseId, deviceId: cell.deviceId }] } : {}),
       });
       const root = workspaceInfo?.root?.replace(/\/+$/, "");
-      const path = root && result.file.startsWith(root + "/")
-        ? result.file.slice(root.length + 1)
-        : result.file;
-      await downloadEngineFile(workspace, path, fileName(result.file));
+      const path = root && result.path.startsWith(root + "/")
+        ? result.path.slice(root.length + 1)
+        : result.path;
+      await downloadEngineFile(workspace, path, fileName(result.path));
       toast(cell ? "这一格的复现包已导出" : "复现包已导出", "ok");
     } catch (reason) {
       toast(reason instanceof Error ? reason.message : "导出失败", "err");

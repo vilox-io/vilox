@@ -2,12 +2,9 @@ package providers
 
 import (
 	"context"
-	"crypto/sha256"
 	"dev.vilox/engine/internal/contracts"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"io"
 	"net"
 	"net/url"
 	"os"
@@ -16,18 +13,6 @@ import (
 	"time"
 )
 
-func (p *PlatformProvider) PlanPreparation(ctx context.Context, r contracts.PreparationRecord, prep Preparation) (contracts.PreparationRecord, error) {
-	if r.Kind == "wireless" {
-		return p.planWireless(ctx, r)
-	}
-	return r, &PrepareError{Code: "PLATFORM_PREPARATION_REQUIRED", BeforeEffect: true}
-}
-func (p *PlatformProvider) ExecutePreparation(ctx context.Context, r contracts.PreparationRecord, index int) (PreparationResult, error) {
-	if r.Kind == "wireless" {
-		return p.executeWireless(ctx, r, index)
-	}
-	return PreparationResult{}, errors.New("UNKNOWN_PREPARATION_STEP")
-}
 func PreparationDir(r *AgentRegistry, record contracts.PreparationRecord) string {
 	return filepath.Join(r.Root, "preparations", record.PreparationID)
 }
@@ -69,7 +54,7 @@ func (p *PlatformProvider) SetupParameters(ctx context.Context, r *contracts.Pre
 		r.Parameters["systemDialogApps"] = system
 	}
 	r.Parameters["teamId"] = prep.TeamID
-	r.BindingProof = map[string]any{"preparationId": r.PreparationID, "platformIdentityRef": r.BaseDevice.PlatformIdentityRef, "studioInstance": r.StudioInstance, "processKey": ProcessKey(*r), "debugTarget": r.BaseDevice.DebugTarget, "artifact": artifact}
+	r.BindingProof = map[string]any{"preparationId": r.PreparationID, "platformIdentityRef": r.BaseDevice.PlatformIdentityRef, "processKey": ProcessKey(*r), "debugTarget": r.BaseDevice.DebugTarget, "artifact": artifact}
 	return nil
 }
 func (p *PlatformProvider) SaveBootstrap(r contracts.PreparationRecord, b NativeBootstrap) error {
@@ -118,9 +103,6 @@ func FreePort() (int, error) {
 }
 func (p *PlatformProvider) ConnectPrepared(ctx context.Context, r contracts.PreparationRecord, index int, endpoint string) (result PreparationResult, resultErr error) {
 	device := r.BaseDevice
-	if r.Kind == "wireless" {
-		device.DebugTarget = Parameter(r, "address")
-	}
 	// Setup inherits its caller's operation lifetime (ordinary prepare RPCs
 	// already own the shared preparation budget). A slow but live launcher is
 	// not another deadline. Its exact exit, caller cancellation, formal close
@@ -129,8 +111,7 @@ func (p *PlatformProvider) ConnectPrepared(ctx context.Context, r contracts.Prep
 	defer stopReadiness(nil)
 	launcherExited := errors.New("NATIVE_LAUNCHER_EXITED_BEFORE_HELLO")
 	for _, resource := range r.Resources {
-		if resource.Kind == "native_launcher" && resource.Status != "closed" &&
-			r.StudioInstance == p.Registry.InstanceID {
+		if resource.Kind == "native_launcher" {
 			exited := p.Registry.Processes.ExitSignal(ProcessKey(r))
 			go func() {
 				select {
@@ -181,7 +162,6 @@ func (p *PlatformProvider) ConnectPrepared(ctx context.Context, r contracts.Prep
 		}
 	}()
 	var hello contracts.NativeHello
-	diagnosed := false
 	// This loop only reads the same identity. It never repeats installation, bootstrap or launch.
 	for {
 		err = agent.Call(readiness, "hello", contracts.NativeHelloRequest{DeviceID: r.DeviceID}, &hello)
@@ -195,13 +175,6 @@ func (p *PlatformProvider) ConnectPrepared(ctx context.Context, r contracts.Prep
 		var protocol *ProtocolError
 		if errors.As(err, &protocol) {
 			return PreparationResult{}, err
-		}
-		var transport *TransportError
-		if !diagnosed && p.HelloFailure != nil && readiness.Err() == nil && errors.As(err, &transport) {
-			diagnosed = true
-			if failure := p.HelloFailure(readiness, r, err); failure != nil {
-				return PreparationResult{}, failure
-			}
 		}
 		select {
 		case <-readiness.Done():
@@ -230,9 +203,6 @@ func (p *PlatformProvider) ConnectPrepared(ctx context.Context, r contracts.Prep
 		next.DebugTarget = r.BaseDevice.DebugTarget
 	}
 	next.Capabilities = RuntimeCapabilities(p.Name, hello.Capabilities)
-	if r.Kind == "wireless" {
-		next.DebugTarget = Parameter(r, "address")
-	}
 	next.Readiness = map[string]contracts.Readiness{
 		"debug":   {Status: "ready", Basis: "platform debug carrier present"},
 		"program": {Status: "ready", Basis: "native execution session ready"},
@@ -260,35 +230,11 @@ func (p *PlatformProvider) ConnectPrepared(ctx context.Context, r contracts.Prep
 	return PreparationResult{Device: next, Binding: binding, Resources: FinishedResources(r, index, true)}, nil
 }
 
-func ArtifactHash(path string) (string, error) {
-	file, err := os.Open(path)
-	if err != nil {
-		return "", err
-	}
-	defer file.Close()
-	info, err := file.Stat()
-	if err != nil {
-		return "", err
-	}
-	if !info.Mode().IsRegular() || info.Size() > 2<<30 {
-		return "", errors.New("PREPARATION_ARTIFACT_BUDGET")
-	}
-	digest := sha256.New()
-	count, err := io.Copy(digest, io.LimitReader(file, 2<<30+1))
-	if err != nil {
-		return "", err
-	}
-	if count > 2<<30 {
-		return "", errors.New("PREPARATION_ARTIFACT_BUDGET")
-	}
-	return hex.EncodeToString(digest.Sum(nil)), nil
-}
-
 // SystemConfigurationApps declares configuration applications whose native
 // access is prepared once. This is capability, not workspace authority.
 func SystemConfigurationApps(platform string) []string {
 	if platform == "ios" {
-		return []string{"com.apple.Preferences", "dev.vilox.agent"}
+		return []string{"com.apple.Preferences"}
 	}
 	return nil
 }

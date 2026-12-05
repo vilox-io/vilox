@@ -15,8 +15,8 @@ export interface ActFrame {
 }
 export interface ActPort {
   diagnostic(message: string): void;
-  changeGeneration(current: () => void): Promise<string | undefined>;
-  waitForChange(generation: string | undefined, current: () => void, task: ExecutionTask): Promise<void>;
+  changeToken(current: () => void): Promise<string | undefined>;
+  waitForChange(token: string | undefined, current: () => void, task: ExecutionTask): Promise<void>;
   readActFrame(app: string, current: () => void, task: ExecutionTask, purpose: LayoutReadPurpose, pixels?: boolean, sampleIndex?: number): Promise<ActFrame>;
   performAct(operation: string, params: Record<string, Object>, frame: ActFrame, task: ExecutionTask,
     admit: Array<UINode>): Promise<NativeExecutionReply>;
@@ -296,7 +296,7 @@ export class NativeAct {
     if (!checked && (verify === undefined || verify.kind === 'none')) { return; }
     const current = (): void => this.session.check(task);
     for (;;) {
-      current(); const generation = await this.port.changeGeneration(current);
+      current(); const token = await this.port.changeToken(current);
       const frame = await this.port.readActFrame(request.app, current, task, LayoutReadPurpose.Screen); current();
       const node = target === undefined ? undefined : this.sameNode(frame, original, target);
       let matched = true;
@@ -325,7 +325,7 @@ export class NativeAct {
         matched = matched && nodes.length === 1 && nodes[0].visible === true;
       }
       if (matched) { return; }
-      await this.port.waitForChange(generation, current, task);
+      await this.port.waitForChange(token, current, task);
     }
   }
   private async capture(request: NativeActRequest, task: ExecutionTask, original: ActFrame, result: NativeActResult): Promise<void> {
@@ -390,8 +390,8 @@ export class NativeAct {
       if (action.kind === 'longPress' && action.durationMs !== undefined && action.durationMs < 1500) { throw new ActFailure('INVALID_REQUEST'); }
       let swipes = 0; let initialFrame: ActFrame | undefined;
       for (;;) {
-        timing?.start('generation');
-        current(); const generation = await this.port.changeGeneration(current); let frame: ActFrame;
+        timing?.start('eventToken');
+        current(); const token = await this.port.changeToken(current); let frame: ActFrame;
         const purpose = action.kind === 'type' || action.kind === 'key' && request.target !== undefined ? LayoutReadPurpose.Editor : LayoutReadPurpose.Screen;
         timing?.start(samplesStarted === 0 ? 'initialSample' : 'subsequentSample'); samplesStarted++;
         try { frame = await this.port.readActFrame(request.app, current, task, purpose, false, samplesStarted); }
@@ -399,7 +399,7 @@ export class NativeAct {
           if (error instanceof NativeTargetChanged) {
             previousScrollObservation = undefined; noNewFactRounds = 0;
             finishStage(); stage = 'wait'; timing?.start('conditionWait');
-            await this.port.waitForChange(generation, current, task); continue;
+            await this.port.waitForChange(token, current, task); continue;
           }
           throw error as Error;
         }
@@ -522,12 +522,12 @@ export class NativeAct {
           if (error instanceof NativeTargetChanged) {
             previousScrollObservation = undefined; noNewFactRounds = 0;
             finishStage(); stage = 'wait'; timing?.start('conditionWait');
-            await this.port.waitForChange(generation, current, task); continue;
+            await this.port.waitForChange(token, current, task); continue;
           }
           if (error instanceof ActFailure && ['TARGET_NOT_FOUND', 'TARGET_NOT_VISIBLE', 'TARGET_NOT_ENABLED'].includes(error.code)) {
             previousScrollObservation = undefined; noNewFactRounds = 0;
             finishStage(); stage = 'wait'; timing?.start('conditionWait');
-            await this.port.waitForChange(generation, current, task); continue;
+            await this.port.waitForChange(token, current, task); continue;
           }
           throw error as Error;
         }

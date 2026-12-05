@@ -34,8 +34,8 @@ type Launch struct {
 	WebListen             string
 }
 
-// ReadStatus reports the instance recorded in the state directory. A stopped
-// instance has no socket to call, so its last record is the answer.
+// ReadStatus reports the instance recorded in the per-user runtime registry.
+// A stopped instance has no socket to call, so its last record is the answer.
 func (l Launch) ReadStatus(ctx context.Context) (Status, error) {
 	var record Instance
 	if err := l.Paths.Read("instance", &record); err != nil {
@@ -56,13 +56,14 @@ func (l Launch) ReadStatus(ctx context.Context) (Status, error) {
 }
 
 // EnsureStarted reuses the Engine that owns the state directory or starts one.
+// A persisted explicit stop is left untouched; only Start overrides it.
 func (l Launch) EnsureStarted(ctx context.Context) (Status, error) {
-	return l.start(ctx)
+	return l.start(ctx, false)
 }
 
 // Start is the operator's explicit request to start the shared Engine.
 func (l Launch) Start(ctx context.Context) (Status, error) {
-	return l.start(ctx)
+	return l.start(ctx, true)
 }
 
 // start returns the live Engine for this state directory. A new Engine starts
@@ -73,7 +74,7 @@ func (l Launch) Start(ctx context.Context) (Status, error) {
 // install replacing the active payload either completes before this start
 // enters or waits for this start to finish; the active record is always read
 // after any in-flight replacement has published the new pointer.
-func (l Launch) start(ctx context.Context) (Status, error) {
+func (l Launch) start(ctx context.Context, explicit bool) (Status, error) {
 	var err error
 	l.State, err = filepath.Abs(l.State)
 	if err != nil {
@@ -87,19 +88,6 @@ func (l Launch) start(ctx context.Context) (Status, error) {
 		return Status{}, err
 	}
 	defer lock.Close()
-	return l.startLocked(ctx)
-}
-
-// startLocked is the body of start for callers already holding bootstrap.
-func (l Launch) startLocked(ctx context.Context) (Status, error) {
-	var err error
-	l.State, err = filepath.Abs(l.State)
-	if err != nil {
-		return Status{}, err
-	}
-	if err = l.Paths.Prepare(l.State); err != nil {
-		return Status{}, err
-	}
 	statusContext, cancelStatus := StartupContext(ctx)
 	status, statusErr := l.ReadStatus(statusContext)
 	cancelStatus()
@@ -126,6 +114,9 @@ func (l Launch) startLocked(ctx context.Context) (Status, error) {
 	readErr := l.Paths.Read("instance", &prior)
 	if readErr != nil && !os.IsNotExist(readErr) {
 		return Status{}, readErr
+	}
+	if !explicit && readErr == nil && prior.Phase == "stopped" {
+		return Status{Instance: prior}, errors.New("ENGINE_STOPPED")
 	}
 	engineLock, err := l.Paths.Lock(ctx, "engine", true)
 	if err != nil {
@@ -218,10 +209,10 @@ func (l Launch) startLocked(ctx context.Context) (Status, error) {
 			return Status{}, err
 		}
 	}
-	// The ready receipt is written before the HTTP listeners accept, so wait
-	// until engine.status answers for the new process.
+	// The ready receipt is written before the HTTP listeners accept, so this
+	// bounded observation waits for the new process to serve engine.status.
 	for {
-		status, statusErr := l.ReadStatus(readyContext)
+		status, statusErr = l.ReadStatus(readyContext)
 		if statusErr == nil {
 			if status.Phase == "stopped" {
 				return status, errors.New("ENGINE_STOPPED")

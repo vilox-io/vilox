@@ -72,7 +72,15 @@ const RECOVERABLE_OPERATIONS = new Set([
   "tap","type","swipe","longPress","doubleTap","drag","pinch","key",
   "wait","resolve","native.read","native.action","native.scroll","observe","check.ui",
 ]);
-const MAX_SYSTEM_DIALOG_RECOVERIES = 1;
+const MISSING_TARGET_CODES = new Set([
+  "LOCATOR_UNAVAILABLE","TARGET_NOT_FOUND","TARGET_NOT_VISIBLE","TARGET_COVERED","APP_NOT_FOREGROUND",
+]);
+const MISSING_ACT_FAILURES = new Set([
+  "TARGET_NOT_FOUND","TARGET_NOT_VISIBLE","TARGET_COVERED","APP_NOT_FOREGROUND",
+]);
+const OBSERVATION_MISSING_CODES = new Set([
+  ...MISSING_TARGET_CODES,"OBSERVATION_WAIT_TIMEOUT","OBSERVATION_SYSTEM_DIALOG",
+]);
 
 interface SystemDialogRule {
   packages: readonly string[];
@@ -350,12 +358,14 @@ function errorCode(error: unknown): string {
 
 function missingTarget(error: unknown): boolean {
   if (!(error instanceof OpError)) return false;
-  if (["LOCATOR_UNAVAILABLE","OBSERVATION_WAIT_TIMEOUT","OBSERVATION_SYSTEM_DIALOG","TARGET_NOT_FOUND","TARGET_NOT_VISIBLE","TARGET_COVERED","APP_NOT_FOREGROUND"].includes(error.code)) return true;
   const details = error.details;
+  if (object(details) && object(details.act)) {
+    return details.act.effect === "not_applied" &&
+      MISSING_ACT_FAILURES.has(String(details.act.failure));
+  }
+  if (OBSERVATION_MISSING_CODES.has(error.code)) return true;
   if (!object(details)) return false;
-  if (["LOCATOR_UNAVAILABLE","TARGET_NOT_FOUND","TARGET_NOT_VISIBLE","TARGET_COVERED","APP_NOT_FOREGROUND"].includes(String(details.code))) return true;
-  if (["LOCATOR_UNAVAILABLE","TARGET_NOT_FOUND","TARGET_NOT_VISIBLE","TARGET_COVERED","APP_NOT_FOREGROUND"].includes(String(details.errorCode))) return true;
-  return object(details.act) && ["TARGET_NOT_FOUND","TARGET_NOT_VISIBLE","TARGET_COVERED","APP_NOT_FOREGROUND"].includes(String(details.act.failure));
+  return MISSING_TARGET_CODES.has(String(details.code)) || MISSING_TARGET_CODES.has(String(details.errorCode));
 }
 
 function isSystemObservation(observation: Observation): boolean {
@@ -417,46 +427,35 @@ async function tryAutoDismiss(
 /**
  * One operation-level hook. It only reacts to a missing target, a system
  * foreground observation, or an explicit observe result showing that system
- * package. One recovered boundary re-enters with the operation's original
- * deadline, so the recovery does not extend the case budget.
+ * package. One recovered boundary re-enters once; an explicit operation
+ * timeout is shortened to its original deadline.
  */
 export async function autoDismissOperation(
   context: TestContext,
   operation: string,
-  _params: object,
   send: () => Promise<unknown>,
 ): Promise<unknown> {
   if (dialogRecoveryScope.getStore() || runtime().mode !== "attempt" || !RECOVERABLE_OPERATIONS.has(operation))
     return send();
-  for (let recovered = 0; ; recovered++) {
-    let result: unknown;
-    try {
-      result = await send();
-    } catch (error) {
-      if (!missingTarget(error) || recovered >= MAX_SYSTEM_DIALOG_RECOVERIES) throw error;
-      let handled = false;
-      try { handled = await tryAutoDismiss(context,{operation,error}); }
-      catch { handled = false; }
-      if (!handled) throw error;
-      continue;
-    }
-    const missing = operation === "resolve" && resolveMissing(result) ||
-      operation === "native.read" && readMissing(result);
-    const system = operation === "observe" && object(result) &&
-      isSystemObservation(result as unknown as Observation);
-    if (missing || system) {
-      if (recovered >= MAX_SYSTEM_DIALOG_RECOVERIES) return result;
-      let handled = false;
-      try {
-        handled = await tryAutoDismiss(context,{
-          operation,
-          ...(system ? {observation:result as unknown as Observation} : {}),
-        });
-      } catch { handled = false; }
-      if (handled) continue;
-    }
-    return result;
+  let result: unknown;
+  try {
+    result = await send();
+  } catch (error) {
+    if (!missingTarget(error)) throw error;
+    const handled = await tryAutoDismiss(context,{operation,error}).catch(() => false);
+    if (!handled) throw error;
+    return send();
   }
+  const missing = operation === "resolve" && resolveMissing(result) ||
+    operation === "native.read" && readMissing(result);
+  const system = operation === "observe" && object(result) &&
+    isSystemObservation(result as unknown as Observation);
+  if (!missing && !system) return result;
+  const handled = await tryAutoDismiss(context,{
+    operation,
+    ...(system ? {observation:result as unknown as Observation} : {}),
+  }).catch(() => false);
+  return handled ? send() : result;
 }
 
 // This is an explicit authored operation, not a global input interceptor.

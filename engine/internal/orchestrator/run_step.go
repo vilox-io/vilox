@@ -24,7 +24,7 @@ func (o *Orchestrator) stepState(runID string) *runStepState {
 
 // RunStep pauses a live run or advances it by one step.
 func (o *Orchestrator) RunStep(ctx context.Context, workspace, runID, action string) (map[string]any, error) {
-	w, err := o.workspaceRecord(ctx, workspace)
+	w, err := o.Workspace(ctx, workspace)
 	if err != nil {
 		return nil, err
 	}
@@ -32,7 +32,7 @@ func (o *Orchestrator) RunStep(ctx context.Context, workspace, runID, action str
 	if err != nil {
 		return nil, err
 	}
-	if terminalRunStatus(run.Record().Status) {
+	if rundir.Terminal(run.Record().Status) {
 		return nil, errors.New("RUN_NOT_RUNNING")
 	}
 	state := o.stepState(runID)

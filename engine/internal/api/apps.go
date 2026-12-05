@@ -26,7 +26,7 @@ func (s *Server) appOperation(ctx context.Context, _ authz.Principal, r contract
 			recording.Default.Capture(r.WorkspaceID, str(x, "deviceId"), "launch", x)
 		}
 		return result, err
-	case "stop", "terminate":
+	case "stop":
 		result, err := s.Authority.RunApp(ctx, str(x, "deviceId"), "stop", str(x, "appId"), "")
 		if err == nil {
 			recording.Default.Capture(r.WorkspaceID, str(x, "deviceId"), "terminate", x)

@@ -35,8 +35,10 @@ export interface UiTestBackend {
   accessibilityScope(): AccessibilityScope;
   forObservation(current: () => void): UiTestBackend;
   cleanup(drain?: boolean): Promise<void>;
-  changeGeneration(): Promise<string | undefined>;
-  waitForChange(generation: string, maximumMs: number): Promise<void>;
+  // Opaque wake markers. Their value only proves that a later sample is fresh;
+  // it is not an external version or proof field.
+  changeToken(): Promise<string | undefined>;
+  waitForChange(token: string, maximumMs: number): Promise<void>;
   layout(purpose: LayoutReadPurpose, deadline?: number): Promise<NativeLayoutRead>;
   screenshot(): Promise<ArrayBuffer>;
   findWindow(filter: NativeWindowFilter): Promise<NativeWindowHandle | null>;

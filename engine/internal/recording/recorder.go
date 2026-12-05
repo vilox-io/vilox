@@ -22,7 +22,6 @@ type Session struct {
 	State       string `json:"state"`
 	Steps       []Step `json:"steps"`
 	Skipped     []Skip `json:"skipped"`
-	Failure     string `json:"failure,omitempty"`
 }
 
 type Skip struct {
@@ -107,7 +106,6 @@ func (m *Manager) FinishPreparation(workspace, id string, failure error) {
 	}
 	if failure != nil {
 		session.State = StateFailed
-		session.Failure = failure.Error()
 	} else {
 		session.State = StateRecording
 	}

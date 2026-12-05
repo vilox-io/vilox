@@ -19,7 +19,7 @@ type Scope struct {
 	OwnerID     string `json:"ownerId"`
 	OwnerScope  string `json:"ownerScope"`
 	App         string `json:"app"`
-	DebugPort   int    `json:"-"` // Declared App debugger route; adapters verify its actual OS owner.
+	DebugPort   int    `json:"-"` // Declared App debugger route; adapters verify its foreground App.
 }
 
 type Target = contracts.WebTarget
@@ -43,19 +43,9 @@ type NativeAnchor struct {
 	EvidenceRef        string                      `json:"evidenceRef,omitempty"`
 }
 
-// Owner is a fresh OS process/socket identity. Equality must not be based only
-// on an App name, a reusable PID, or a URL supplied by the debug endpoint.
-type Owner struct {
-	App          string `json:"app"`
-	ProcessID    string `json:"processId"`
-	ProcessStart string `json:"processStart"`
-	Proof        string `json:"proof"`
-}
-
-// Inventory carries the owner for this exact target read and its private
-// attachment descriptors. An inventory is never retained across operations.
+// Inventory carries the targets for this exact read and its private attachment
+// descriptors. An inventory is never retained across operations.
 type Inventory struct {
-	Owner   Owner
 	Targets []Target
 	browser Browser
 	attach  func(context.Context, string) (Page, error)
@@ -97,7 +87,6 @@ type FrameDocument struct {
 }
 
 type Browser interface {
-	Verify(context.Context) (Owner, error)
 	Targets(context.Context) (Inventory, error)
 	// Attach consumes this browser's inventory within the same synchronous
 	// read/bind while the caller holds the browser owner mutex. Never persist or
@@ -106,15 +95,8 @@ type Browser interface {
 	Close() error
 }
 
-// Resources names adapter-owned resources. The adapter retains their open
-// state in memory. It does not grant device control.
-type Resources interface {
-	Prepare(context.Context, string, map[string]any) (string, error)
-	Closed(context.Context, string, string) error
-}
-
 type Adapter interface {
-	Open(context.Context, contracts.Device, string, Options, Resources) (Browser, error)
+	Open(context.Context, contracts.Device, string, Options) (Browser, error)
 }
 
 type Options struct{ DebugPort int }

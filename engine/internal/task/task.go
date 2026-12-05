@@ -169,10 +169,10 @@ func (s *Service) Plan(ctx context.Context, workspace string, params map[string]
 	if err := decodeModelJSON(output, &planned); err != nil {
 		return Task{}, errors.New("TASK_PLAN_MODEL_OUTPUT_INVALID")
 	}
-	return s.normalizePlan(root, workspace, planned, input, app, evidence, cases, devices, mocks)
+	return s.normalizePlan(root, planned, input, app, evidence, cases, devices, mocks)
 }
 
-func (s *Service) normalizePlan(root, workspace string, planned planModel, input Input, app map[string]any, evidence []SearchHit, cases []CaseSummary, devices []DeviceSummary, mocks map[string]bool) (Task, error) {
+func (s *Service) normalizePlan(root string, planned planModel, input Input, app map[string]any, evidence []SearchHit, cases []CaseSummary, devices []DeviceSummary, mocks map[string]bool) (Task, error) {
 	if strings.TrimSpace(planned.Title) == "" {
 		return Task{}, errors.New("TASK_PLAN_TITLE_REQUIRED")
 	}
@@ -288,6 +288,7 @@ func (s *Service) normalizePlan(root, workspace string, planned planModel, input
 		for _, path := range point.Cases {
 			if !existingCases[path] {
 				point.New = true
+				break
 			}
 		}
 		if point.New && !source.New {
@@ -593,7 +594,7 @@ func (s *Service) refresh(root string, task *Task) {
 			allDone = false
 			continue
 		}
-		if !terminal(run.Record().Status) {
+		if !rundir.Terminal(run.Record().Status) {
 			allDone = false
 		}
 	}
@@ -807,15 +808,6 @@ func runIDOf(value any) (string, error) {
 		return "", errors.New("RUN_ID_MISSING")
 	}
 	return result.RunID, nil
-}
-
-func terminal(status string) bool {
-	switch status {
-	case "passed", "failed", "skipped", "cancelled":
-		return true
-	default:
-		return false
-	}
 }
 
 func checkOK(value any) bool {

@@ -1,6 +1,12 @@
 import type {TestContext} from "./context.js";
 import type {Device,NetworkEnvironment} from "./generated/protocol.js";
-export type Source = "ui" | "network" | "visual" | "backend" | "value";
+/** Lifecycle registration supplied by the one author execution owner. */
+export type AuthorOperationRunner = <T>(action: () => Promise<T>) => Promise<T>;
+export interface AuthorOperationLifecycle {
+  readonly run: AuthorOperationRunner;
+  readonly signal: AbortSignal;
+  readonly deadline: number;
+}
 export interface TestOptions {
   /** Author-facing description only. It is never used to validate a run. */
   requires?: Record<string, unknown>;
@@ -14,8 +20,6 @@ export interface TestOptions {
       | Record<string, unknown>
       | ((row: Record<string, string>) => Record<string, unknown>);
   };
-  /** Accepted in authored cases as an explicit no-retry declaration. No runner retries or recovers a failed case. */
-  retry?: number;
   timeoutMs?: number;
 }
 export interface Registration {
@@ -54,7 +58,7 @@ interface RuntimeState {
   inputRefs?: Set<string>;
   context?: TestContext;
   projectConfig?: Record<string, unknown>;
-  dialogRecovery?: (operation: string, params: object, send: () => Promise<unknown>) => Promise<unknown>;
+  dialogRecovery?: (operation: string, send: () => Promise<unknown>) => Promise<unknown>;
   hooks?: AuthorHook[];
   registrationsClosed?: boolean;
   execution?: AuthorExecution;
@@ -69,7 +73,7 @@ export function isDevicePlatform(value: unknown): value is Device["platform"] {
 export function isDeviceRuntimeKind(value: unknown): value is "physical" | "simulator" {
   return value === "physical" || value === "simulator";
 }
-export const runtimeKey = Symbol.for("dev.vilox.author.runtime");
+const runtimeKey = Symbol.for("dev.vilox.author.runtime");
 export function runtime(): Runtime {
   const r = (globalThis as Record<symbol, Runtime>)[runtimeKey];
   if (!r)

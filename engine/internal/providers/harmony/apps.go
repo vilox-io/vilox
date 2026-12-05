@@ -89,7 +89,7 @@ func (p *Provider) ExecuteApp(ctx context.Context, d contracts.Device, r provide
 			if err != nil {
 				return providers.RejectApp(err)
 			}
-			_, targets, err := appInspectionMetadata(raw, r.AppID)
+			targets, err := appInspectionMetadata(raw, r.AppID)
 			if err != nil {
 				return providers.RejectApp(err)
 			}

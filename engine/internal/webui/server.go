@@ -227,5 +227,5 @@ func ParseOrigin(raw string) (*url.URL, error) {
 	return origin, nil
 }
 func AllowsRequest(raw string, origin *url.URL, request *http.Request) bool {
-	return origin != nil && request.Host == origin.Host && (request.Header.Get("Origin") == raw || request.Method == "GET" && request.Header.Get("Origin") == "" && request.Header.Get("Sec-Fetch-Site") == "same-origin" && origin != nil && request.Host == origin.Host)
+	return origin != nil && request.Host == origin.Host && (request.Header.Get("Origin") == raw || request.Method == "GET" && request.Header.Get("Origin") == "" && request.Header.Get("Sec-Fetch-Site") == "same-origin")
 }

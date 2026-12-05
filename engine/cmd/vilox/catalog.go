@@ -193,18 +193,38 @@ func catalogHelp(output io.Writer, args []string) int {
 			names = append(names, method)
 		}
 	}
-	if len(names) == 0 {
-		fmt.Fprintln(output, "Unknown command")
-		return 64
-	}
 	sort.Slice(names, func(i, j int) bool { return contracts.Methods[names[i]].CLI < contracts.Methods[names[j]].CLI })
 	for _, method := range names {
 		info := contracts.Methods[method]
 		fmt.Fprintf(output, "vilox %s\n  %s\n", info.CLI, info.Description)
 	}
+	local := localCommandHelp(output, query)
+	if len(names) == 0 && !local {
+		fmt.Fprintln(output, "Unknown command")
+		return 64
+	}
 	if query == "" {
 		fmt.Fprintln(output, "vilox help <resource> <action>")
-		fmt.Fprintln(output, "vilox mcp")
 	}
 	return 0
+}
+
+// localCommandHelp describes commands that own the local CLI or state
+// directory and therefore have no contract method.
+func localCommandHelp(output io.Writer, query string) bool {
+	entries := []struct{ name, text string }{
+		{"engine install", "vilox engine install --runtime DIR\n  Publish a verified runtime payload.\n"},
+		{"engine start", "vilox engine start [--runtime DIR] [--if-needed]\n  Start or reuse the Engine; --if-needed leaves an explicit stop in place.\n"},
+		{"web open", "vilox web open\n  Open the Studio UI in the browser.\n"},
+		{"mcp", "vilox mcp\n  Serve the MCP protocol over stdio.\n"},
+		{"exec", "vilox --workspace ID exec [--cwd DIR] COMMAND [ARG...]\n  Run a program with the Engine socket in its environment.\n"},
+	}
+	matched := false
+	for _, entry := range entries {
+		if query == "" || strings.HasPrefix(entry.name, query) {
+			fmt.Fprint(output, entry.text)
+			matched = true
+		}
+	}
+	return matched
 }

@@ -162,7 +162,7 @@ export function WirelessConnection({
           </div>
           {connected && (
             <div className="wireless-step-body">
-              <p><Smartphone size={15} strokeWidth={1.75} /> {connected.name || connected.deviceId || names[platform]} 已连接。</p>
+              <p><Smartphone size={15} strokeWidth={1.75} /> {connected.deviceId || names[platform]} 已连接。</p>
               <Badge tone="ok">无线连接</Badge>
             </div>
           )}

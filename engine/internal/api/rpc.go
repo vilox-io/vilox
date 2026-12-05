@@ -72,7 +72,7 @@ func (s *Server) rpc(w http.ResponseWriter, r *http.Request) {
 	// Lifecycle commands serialize their own state. Status stays available while
 	// domain services drain, without admitting another domain operation.
 	if s.Runtime != nil && !runtimeMethod(request.Method) {
-		finish, err := s.Runtime.Begin(closureMethod(request.Method) || !info.Mutates)
+		finish, err := s.Runtime.Begin(allowedWhileClosing(request.Method) || !info.Mutates)
 		if err != nil {
 			s.write(w, nil, err, 409)
 			return

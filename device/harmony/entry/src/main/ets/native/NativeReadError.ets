@@ -35,13 +35,8 @@ export function nativeSDKCode(error: Object): number | undefined {
 
 export class NativeAPIFailure extends Error {
   readonly code?: number;
-  readonly lookupAPI?: string;
-  constructor(cause?: Object, api?: string) {
+  constructor(cause?: Object) {
     super('native API completion unconfirmed');
-    // Fixed tags distinguish the two lookup RPCs without App data or SDK text.
-    if (api === 'On.accessibilityId') { this.lookupAPI = 'selector_create'; }
-    if (api === 'On.inWindow') { this.lookupAPI = 'application_filter'; }
-    if (api === 'Driver.findComponents') { this.lookupAPI = 'driver_find_components'; }
     if (cause !== undefined) { this.code = nativeSDKCode(cause); }
   }
 }

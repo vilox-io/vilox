@@ -24,13 +24,6 @@ func ValidateCaptureHosts(hosts []string) error {
 	return nil
 }
 
-func captureHosts(hosts []string) []string {
-	if len(hosts) == 0 {
-		return nil
-	}
-	return append([]string{}, hosts...)
-}
-
 func (n *Netplane) SetCaptureHosts(ctx context.Context, workspace string, hosts []string) error {
 	if err := ValidateCaptureHosts(hosts); err != nil {
 		return err
@@ -43,7 +36,7 @@ func (n *Netplane) SetCaptureHosts(ctx context.Context, workspace string, hosts 
 	}
 	n.capture.mu.Lock()
 	if n.capture.workspaceID == workspace {
-		n.capture.hosts = captureHosts(hosts)
+		n.capture.hosts = append([]string{}, hosts...)
 	}
 	n.capture.mu.Unlock()
 	return nil

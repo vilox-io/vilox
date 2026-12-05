@@ -4,7 +4,6 @@ import (
 	"context"
 	"dev.vilox/engine/internal/authz"
 	"dev.vilox/engine/internal/contracts"
-	"dev.vilox/engine/internal/runtimecontrol"
 	"errors"
 	"net/http"
 )
@@ -42,7 +41,10 @@ func runtimeMethod(method string) bool {
 	}
 	return false
 }
-func closureMethod(method string) bool {
+
+// allowedWhileClosing admits the one mutating request that must still reach a
+// run while the Engine drains.
+func allowedWhileClosing(method string) bool {
 	return method == "run.cancel"
 }
 func (s *Server) runtimeOperation(ctx context.Context, r contracts.APIRequest) (any, error) {
@@ -51,17 +53,14 @@ func (s *Server) runtimeOperation(ctx context.Context, r contracts.APIRequest) (
 	}
 	switch r.Method {
 	case "engine.status":
-		return s.Runtime.Status(ctx)
+		return s.Runtime.Status(), nil
 	case "engine.stop":
 		drain, _ := r.Params["drain"].(bool)
-		status, err := s.Runtime.Stop(ctx, drain)
+		status, err := s.Runtime.Stop(drain)
 		if err != nil {
 			return status, err
 		}
 		return ownedResponse{value: status, release: s.Runtime.StartStop}, nil
 	}
 	return nil, errors.New("UNKNOWN_METHOD")
-}
-func (s *Server) RuntimeResources(ctx context.Context) ([]runtimecontrol.Resource, error) {
-	return []runtimecontrol.Resource{}, nil
 }

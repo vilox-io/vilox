@@ -220,9 +220,8 @@ func (o *Orchestrator) executeDeviceBatch(deviceID string, batch []*queuedCell) 
 	}
 	defer o.finishDeviceBatch(context.WithoutCancel(ctx), deviceID, batch)
 	for _, item := range batch {
-		if !o.executeQueuedCell(ctx, item) {
-			item.state.cellDone()
-		}
+		o.executeQueuedCell(ctx, item)
+		item.state.cellDone()
 	}
 }
 
@@ -286,26 +285,34 @@ func (o *Orchestrator) acquireQueuedDevice(ctx context.Context, deviceID, runID 
 	}
 }
 
-func (o *Orchestrator) executeQueuedCell(ctx context.Context, item *queuedCell) bool {
+// executeQueuedCell runs every scheduled attempt for one cell. Every exit path
+// leaves exactly one result row, so the batch settles the cell afterwards.
+func (o *Orchestrator) executeQueuedCell(ctx context.Context, item *queuedCell) {
 	run := item.state.run
 	cell := run.Cell(item.caseItem.CaseID, item.deviceID)
 	if ctx.Err() != nil {
-		return o.markQueuedCancelled(item)
+		o.markQueuedCancelled(item)
+		return
 	}
 	for attempt := 0; attempt < run.Plan().Repeat; attempt++ {
 		if ctx.Err() != nil {
-			return false
+			return
 		}
-		current, err := o.waitForDevice(ctx, item.deviceID)
+		current, err := o.Authority.LiveDevice(ctx, item.deviceID)
 		if err != nil {
-			return o.markQueuedCancelled(item)
+			if ctx.Err() != nil {
+				o.markQueuedCancelled(item)
+			} else {
+				cell.Begin()
+				_ = cell.Finish(rundir.StatusFailed, operationFailure(err), 0)
+			}
+			return
 		}
 		_ = o.ExecuteCell(ctx, CellJob{
 			Run: run, Cell: cell, Definition: item.definition, Test: item.test,
 			CasePath: item.caseItem.Path, WorkspaceID: item.state.workspace, Device: current, Provider: item.provider,
 		})
 	}
-	return false
 }
 
 func (o *Orchestrator) cancelFileState(state *fileRun) {

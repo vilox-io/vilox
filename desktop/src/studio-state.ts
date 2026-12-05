@@ -1,49 +1,23 @@
 import type { BadgeTone } from "./ui";
+import type {
+  ContextSource,
+  DeviceSummary,
+  DiscoveryFailure,
+  EngineStatus,
+  InstalledPlugin,
+  PluginSource as GeneratedPluginSource,
+  RunSummary as GeneratedRunSummary,
+  Workspace,
+} from "./generated/protocol";
 
 export type ConnectionState = "connecting" | "online" | "offline";
 export type Platform = "android" | "ios" | "harmony";
-export type DeviceState = "idle" | "running" | "needsPrepare" | "error";
-export type RunStatus = "queued" | "running" | "passed" | "failed" | "skipped" | "cancelled";
+export type RunStatus = GeneratedRunSummary["status"];
 
-export interface WorkspaceView {
-  workspaceId: string;
-  name: string;
-  root: string;
-  apps?: Record<string, string>;
-  plugins?: Record<string, unknown>;
-  environment?: Record<string, unknown>;
-}
-
-export interface DeviceView {
-  deviceId: string;
-  name: string;
-  platform: Platform;
-  kind: string;
-  connection: string;
-  osVersion?: string;
-  state: DeviceState;
-  occupiedBy?: string;
-  proxy?: { address: string; hint?: string; mode: "automatic" | "mac_system" | "manual" };
-}
-
-export interface DeviceDiscoveryFailure {
-  platform: Platform;
-  source: string;
-  code: string;
-  message: string;
-}
-
-export interface RunSummary {
-  runId: string;
-  kind?: string;
-  status: RunStatus;
-  rerunOf?: string;
-  createdAt?: string;
-  startedAt?: string;
-  finishedAt?: string;
-  devices: string[];
-  cases: string[];
-}
+export type WorkspaceView = Workspace;
+export type DeviceView = DeviceSummary;
+export type DeviceDiscoveryFailure = DiscoveryFailure;
+export type RunSummary = GeneratedRunSummary;
 
 export interface TaskBasis {
   type: string;
@@ -78,70 +52,10 @@ export interface TaskView {
   plannedMocks?: PlannedMock[];
 }
 
-export interface PluginSource {
-  id: string;
-  kind: "protocol" | "code" | "knowledge" | string;
-  name?: string;
-  repository?: string;
-  directory?: string;
-  description?: string;
-}
-
-export interface PluginAction {
-  id: string;
-  name: string;
-  description?: string;
-  command: string;
-}
-
-export interface PluginEnvironment {
-  command: string;
-  options: string[];
-  captureHosts?: string[];
-}
-
-export interface PluginMigration {
-  id: string;
-  name: string;
-  command: string;
-}
-
-export interface PluginView {
-  id: string;
-  name: string;
-  version: string;
-  kind: string;
-  description?: string;
-  family?: { id: string; name: string };
-  enabled: boolean;
-  directory?: string;
-  problem?: string;
-  sources?: PluginSource[];
-  environment?: PluginEnvironment;
-  migrations?: PluginMigration[];
-  actions?: PluginAction[];
-}
-
-export interface ContextSourceView {
-  id?: string;
-  sourceId?: string;
-  kind: "protocol" | "code" | "knowledge" | string;
-  plugin: string;
-  name?: string;
-  repository?: string;
-  commit?: string;
-  fallback?: boolean;
-}
-
-export interface EngineStatusView {
-  runtimeId?: string;
-  pid?: number;
-  phase?: string;
-  protocolVersion?: string;
-  stateRoot?: string;
-  startedAt?: string;
-  inFlight?: number;
-}
+export type PluginSource = GeneratedPluginSource;
+export type PluginView = InstalledPlugin;
+export type ContextSourceView = ContextSource;
+export type EngineStatusView = EngineStatus;
 
 const RUN_STATUS: Record<RunStatus, { label: string; tone: BadgeTone }> = {
   queued: { label: "排队中", tone: "muted" },
@@ -159,6 +73,16 @@ export function runStatus(status: string) {
 export function caseNameFromPath(path: string) {
   const name = path.split("/").pop() ?? path;
   return name.replace(/\.vilox\.ts$/, "");
+}
+
+const CONTEXT_KIND_LABELS: Record<string, string> = {
+  protocol: "协议",
+  code: "代码",
+  knowledge: "知识",
+};
+
+export function contextKindLabel(kind: string) {
+  return CONTEXT_KIND_LABELS[kind] ?? kind;
 }
 
 export function relativeTime(value?: string) {

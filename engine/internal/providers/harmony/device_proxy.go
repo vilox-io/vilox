@@ -88,7 +88,7 @@ func (p *Provider) clearReverse(ctx context.Context, d contracts.Device, port in
 	if err != nil || !present {
 		return err
 	}
-	_, err = providers.Run(ctx, providers.Command{Tool: p.Tool, Args: []string{"-t", d.DebugTarget, "rport", "rm", node, node}, Timeout: 10 * time.Second})
+	_, err = providers.Run(ctx, providers.Command{Tool: p.Tool, Args: []string{"-t", d.DebugTarget, "fport", "rm", node, node}, Timeout: 10 * time.Second})
 	return err
 }
 

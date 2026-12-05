@@ -2,9 +2,7 @@ package providers
 
 import (
 	"context"
-	"crypto/rand"
 	"dev.vilox/engine/internal/contracts"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -31,14 +29,6 @@ type NativeBootstrap struct {
 	ListenHost    string   `json:"listenHost"`
 	AllowedApps   []string `json:"allowedApps"`
 	CommandScript string   `json:"commandScript,omitempty"`
-}
-
-func randomID() string {
-	b := make([]byte, 16)
-	if _, err := rand.Read(b); err != nil {
-		panic(err)
-	}
-	return hex.EncodeToString(b)
 }
 
 // NewBootstrap configures one native executor over its platform debug carrier.
@@ -93,20 +83,6 @@ func (m *ManagedProcesses) StartObserved(key, tool string, args []string, stdout
 		m.mu.Unlock()
 	}()
 	return nil
-}
-func (m *ManagedProcesses) Stop(key string) error {
-	m.mu.Lock()
-	child := m.children[key]
-	m.mu.Unlock()
-	if child == nil {
-		return nil
-	}
-	select {
-	case <-child.Done:
-		return child.ObserverError
-	default:
-	}
-	return child.Command.Process.Signal(os.Interrupt)
 }
 
 // ExitSignal observes only the exact retained child. Callers must already own

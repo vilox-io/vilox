@@ -159,24 +159,12 @@ func ReadManifest(directory string) (Manifest, error) {
 		}
 		seen := map[string]bool{}
 		for _, decoder := range m.Decoders {
-			declared := 0
-			for _, command := range m.Commands {
-				if command.Name == decoder.Command {
-					declared++
-				}
-			}
-			if !identifier.MatchString(decoder.ID) || seen[decoder.ID] || decoder.Command == "" || declared != 1 || strings.Join(strings.Fields(decoder.Command), " ") != decoder.Command || !RelativePath(decoder.SchemaPath) {
+			if !identifier.MatchString(decoder.ID) || seen[decoder.ID] || !declaredCommand(m.Commands, decoder.Command) || !RelativePath(decoder.SchemaPath) {
 				return m, errors.New("PLUGIN_DECODER_MANIFEST_INVALID")
 			}
 			seen[decoder.ID] = true
 			if decoder.StreamCommand != "" {
-				declared = 0
-				for _, command := range m.Commands {
-					if command.Name == decoder.StreamCommand {
-						declared++
-					}
-				}
-				if declared != 1 || strings.Join(strings.Fields(decoder.StreamCommand), " ") != decoder.StreamCommand {
+				if !declaredCommand(m.Commands, decoder.StreamCommand) {
 					return m, errors.New("PLUGIN_DECODER_STREAM_COMMAND_INVALID")
 				}
 			}
@@ -246,13 +234,7 @@ func ReadManifest(directory string) (Manifest, error) {
 			seen[migration.ID] = true
 		}
 		if m.Environment != nil {
-			declared := 0
-			for _, command := range m.Commands {
-				if command.Name == m.Environment.Command {
-					declared++
-				}
-			}
-			if m.Environment.Command == "" || declared != 1 || strings.Join(strings.Fields(m.Environment.Command), " ") != m.Environment.Command || len(m.Environment.Options) == 0 {
+			if !declaredCommand(m.Commands, m.Environment.Command) || len(m.Environment.Options) == 0 {
 				return m, errors.New("PLUGIN_ENVIRONMENT_INVALID")
 			}
 			options := map[string]bool{}

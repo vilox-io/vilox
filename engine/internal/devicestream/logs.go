@@ -28,16 +28,9 @@ type LogTools struct {
 	IOS     string
 }
 
-type logSession struct {
-	cancel context.CancelFunc
-}
-
 type Logs struct {
 	resolve func(context.Context, string) (contracts.Device, error)
 	tools   LogTools
-	mu      sync.Mutex
-	live    map[int64]logSession
-	next    int64
 	server  *http.Server
 	address string
 }
@@ -105,8 +98,7 @@ func NewLogs(resolve func(context.Context, string) (contracts.Device, error), to
 	if err != nil {
 		return nil, err
 	}
-	l := &Logs{resolve: resolve, tools: tools, live: map[int64]logSession{},
-		address: listener.Addr().String()}
+	l := &Logs{resolve: resolve, tools: tools, address: listener.Addr().String()}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /logs", l.stream)
 	l.server = &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second, MaxHeaderBytes: 8192}
@@ -164,16 +156,6 @@ func (l *Logs) stream(w http.ResponseWriter, r *http.Request) {
 	defer func() {
 		cancel()
 		_ = cmd.Wait()
-	}()
-	l.mu.Lock()
-	l.next++
-	id := l.next
-	l.live[id] = logSession{cancel: cancel}
-	l.mu.Unlock()
-	defer func() {
-		l.mu.Lock()
-		delete(l.live, id)
-		l.mu.Unlock()
 	}()
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
@@ -292,10 +274,5 @@ func (l *Logs) command(ctx context.Context, d contracts.Device, since string) (*
 }
 
 func (l *Logs) Close() {
-	l.mu.Lock()
-	for _, session := range l.live {
-		session.cancel()
-	}
-	l.mu.Unlock()
 	l.server.Close()
 }

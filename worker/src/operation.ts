@@ -105,26 +105,24 @@ function dispatchOperation<T>(operation: string, params: object, signal?: AbortS
       ? effectiveParams.timeoutMs : undefined;
     const deadline = explicitTimeout === undefined ? undefined : started + explicitTimeout;
     let calls = 0;
-    return withDialogRecovery<T>(operation,effectiveParams,() =>
-      sendOperation<T>(operation,calls++ === 0 ? effectiveParams : retryParams(operation,effectiveParams,deadline),signal));
+    return withDialogRecovery<T>(operation,() =>
+      sendOperation<T>(operation,calls++ === 0 ? effectiveParams : recoveryParams(effectiveParams,deadline),signal));
   });
 }
 
-function withDialogRecovery<T>(operation: string, params: object, send: () => Promise<T>): Promise<T> {
+function withDialogRecovery<T>(operation: string, send: () => Promise<T>): Promise<T> {
   const recover = runtime().dialogRecovery;
-  return recover ? recover(operation, params, send) as Promise<T> : send();
+  return recover ? recover(operation, send) as Promise<T> : send();
 }
 
-// A recovery retry is a new pre-effect action identity. The original failed
-// before dispatch with LOCATOR_UNAVAILABLE/OBSERVATION_WAIT_TIMEOUT, so neither
-// its operationId nor inputId may be replayed.
-function retryParams(operation: string, params: object, deadline?: number): object {
-  const timed = ["native.action","native.scroll","native.read","wait","check.ui"].includes(operation);
-  if (!("operationId" in params) && !("inputId" in params) && !timed) return params;
+// A recovered operation is a new pre-effect action identity. The dialog blocked
+// dispatch, so neither its operationId nor inputId may be replayed. An explicit
+// operation timeout is shortened to the original deadline.
+function recoveryParams(params: object, deadline?: number): object {
   const copy: Record<string,unknown> = {...params};
   if (typeof copy.operationId === "string") copy.operationId = randomUUID();
   if (typeof copy.inputId === "string") copy.inputId = randomUUID();
-  if (timed && deadline !== undefined) copy.timeoutMs = Math.max(1,Math.floor(deadline-performance.now()));
+  if (deadline !== undefined && typeof copy.timeoutMs === "number") copy.timeoutMs = Math.max(1,Math.floor(deadline-performance.now()));
   return copy;
 }
 export async function sendOperation<T>(

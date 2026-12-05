@@ -76,7 +76,7 @@ func (o *Orchestrator) StartFiles(ctx context.Context, workspace string, request
 	if repeat < 1 {
 		return "", errors.New("RUN_REPEAT_INVALID")
 	}
-	w, err := o.workspaceRecord(ctx, workspace)
+	w, err := o.Workspace(ctx, workspace)
 	if err != nil {
 		return "", err
 	}
@@ -225,22 +225,6 @@ func runTestApplies(test workersup.ManifestTest, device contracts.Device) bool {
 	runtimes := test.Options.RuntimeKinds
 	return (len(platforms) == 0 || slices.Contains(platforms, device.Platform)) &&
 		(len(runtimes) == 0 || slices.Contains(runtimes, device.Kind))
-}
-
-func (o *Orchestrator) waitForDevice(ctx context.Context, deviceID string) (contracts.Device, error) {
-	ticker := time.NewTicker(time.Second)
-	defer ticker.Stop()
-	for {
-		device, err := o.Authority.LiveDevice(ctx, deviceID)
-		if err == nil {
-			return device, nil
-		}
-		select {
-		case <-ctx.Done():
-			return contracts.Device{}, ctx.Err()
-		case <-ticker.C:
-		}
-	}
 }
 
 func lastCellResult(run *rundir.Run, caseID, deviceID string) rundir.CellResult {
@@ -423,7 +407,7 @@ func runCasesForManifest(root string, manifest []workersup.ManifestTest, selecti
 
 // FileRun returns the run.json and result.json for one run.
 func (o *Orchestrator) FileRun(ctx context.Context, workspace, runID string) (map[string]any, error) {
-	w, err := o.workspaceRecord(ctx, workspace)
+	w, err := o.Workspace(ctx, workspace)
 	if err != nil {
 		return nil, err
 	}
@@ -529,7 +513,7 @@ func attachmentContentType(name string) string {
 }
 
 func (o *Orchestrator) FileRuns(ctx context.Context, workspace string) ([]rundir.Summary, error) {
-	w, err := o.workspaceRecord(ctx, workspace)
+	w, err := o.Workspace(ctx, workspace)
 	if err != nil {
 		return nil, err
 	}
@@ -537,7 +521,7 @@ func (o *Orchestrator) FileRuns(ctx context.Context, workspace string) ([]rundir
 }
 
 func (o *Orchestrator) CancelFileRun(ctx context.Context, workspace, runID string) error {
-	w, err := o.workspaceRecord(ctx, workspace)
+	w, err := o.Workspace(ctx, workspace)
 	if err != nil {
 		return err
 	}
@@ -549,7 +533,7 @@ func (o *Orchestrator) CancelFileRun(ctx context.Context, workspace, runID strin
 		o.cancelFileState(value.(*fileRun))
 		return nil
 	}
-	if terminalRunStatus(run.Record().Status) {
+	if rundir.Terminal(run.Record().Status) {
 		return nil
 	}
 	o.dropRunStep(runID)
@@ -558,7 +542,7 @@ func (o *Orchestrator) CancelFileRun(ctx context.Context, workspace, runID strin
 }
 
 func (o *Orchestrator) RerunFileRun(ctx context.Context, workspace, runID string, cells []RunCellRef) (string, error) {
-	w, err := o.workspaceRecord(ctx, workspace)
+	w, err := o.Workspace(ctx, workspace)
 	if err != nil {
 		return "", err
 	}
@@ -651,13 +635,9 @@ func runCaseSelector(item rundir.Case) string {
 	return item.Path
 }
 
-func terminalRunStatus(status string) bool {
-	return status == rundir.StatusPassed || status == rundir.StatusFailed || status == rundir.StatusSkipped || status == rundir.StatusCancelled
-}
-
 // TriageFileRun reads one cell's steps.jsonl and failure evidence.
 func (o *Orchestrator) TriageFileRun(ctx context.Context, workspace, runID, cellID string) (map[string]any, error) {
-	w, err := o.workspaceRecord(ctx, workspace)
+	w, err := o.Workspace(ctx, workspace)
 	if err != nil {
 		return nil, err
 	}
@@ -739,7 +719,7 @@ var localImport = regexp.MustCompile(`(?:from\s+|import\s*)["']([^"']+)["']`)
 
 // ExportFileRun writes <workspace>/.vilox/exports/<runId>.vilox.zip.
 func (o *Orchestrator) ExportFileRun(ctx context.Context, workspace, runID string, cells []RunCellRef) (string, error) {
-	w, err := o.workspaceRecord(ctx, workspace)
+	w, err := o.Workspace(ctx, workspace)
 	if err != nil {
 		return "", err
 	}
@@ -1023,7 +1003,7 @@ func writeZip(target string, files map[string][]byte) error {
 
 // ImportFileRun extracts a run package below imported/<runId prefix>/.
 func (o *Orchestrator) ImportFileRun(ctx context.Context, workspace, archive string) (map[string]any, error) {
-	w, err := o.workspaceRecord(ctx, workspace)
+	w, err := o.Workspace(ctx, workspace)
 	if err != nil {
 		return nil, err
 	}
@@ -1053,9 +1033,14 @@ func (o *Orchestrator) ImportFileRun(ctx context.Context, workspace, archive str
 	if runID == "" {
 		runID = time.Now().UTC().Format("20060102-150405")
 	}
+	// The prefix becomes a path segment below the workspace, so it must stay a
+	// single ordinary name: a crafted bundle runId must not choose the target.
 	prefix := runID
 	if len(prefix) > 8 {
 		prefix = prefix[:8]
+	}
+	if prefix == "." || prefix == ".." || strings.ContainsAny(prefix, `/\`) {
+		prefix = time.Now().UTC().Format("20060102-150405")
 	}
 	destination := filepath.Join(w.Root, "imported", prefix)
 	cases, mocks := []string{}, []string{}

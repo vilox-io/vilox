@@ -14,27 +14,23 @@ func (p *Provider) proxyInventory(ctx context.Context, target string) ([]proxyro
 	if err != nil {
 		return nil, err
 	}
-	if len(raw) >= 4<<20 {
-		return nil, errors.New("HARMONY_PROXY_REVERSE_INVENTORY_INCOMPLETE")
-	}
 	return proxyroute.HDCInventory(raw, target)
 }
 
-// HDC's host forward namespace is shared by every selected device. Removal is
-// tuple-based, so an identical non-forward tuple makes removal unsafe.
+// `fport rm` is tuple-based and also removes reverse tasks, so an identical
+// non-forward tuple would be deleted instead of this device's forward.
 func streamForwardPresent(rows []proxyroute.Mapping, target, local, remote string) (bool, error) {
 	found := false
 	for _, row := range rows {
-		if row.Target == target && row.First == local && row.Second == remote && row.Direction != "forward" {
-			return false, errors.New("HARMONY_FORWARD_DIRECTION_AMBIGUOUS")
-		}
-		if row.Direction != "forward" || row.First != local {
+		if row.First != local {
 			continue
 		}
-		if found || row.Target != target || row.Second != remote {
-			return false, errors.New("HARMONY_FORWARD_OWNER_MISMATCH")
+		if row.Second == remote && row.Direction != "forward" {
+			return false, errors.New("HARMONY_FORWARD_DIRECTION_AMBIGUOUS")
 		}
-		found = true
+		if row.Direction == "forward" && row.Target == target && row.Second == remote {
+			found = true
+		}
 	}
 	return found, nil
 }

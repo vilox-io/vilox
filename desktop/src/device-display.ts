@@ -1,0 +1,64 @@
+import type { DeviceSummary } from "./generated/protocol";
+import type { StatusTone } from "./ui";
+
+const PLATFORM_LABELS: Record<string, string> = {
+  android: "Android",
+  ios: "iOS",
+  harmony: "HarmonyOS",
+};
+
+const KIND_LABELS: Record<string, string> = {
+  physical: "真机",
+  simulator: "模拟器",
+  unknown: "环境待确认",
+};
+
+const CONNECTION_LABELS: Record<string, string> = {
+  usb: "USB",
+  wireless: "无线",
+  wifi: "无线",
+  network: "网络",
+  local: "本机",
+  simulator: "模拟器",
+};
+
+export function platformLabel(platform?: string) {
+  return PLATFORM_LABELS[platform ?? ""] ?? platform ?? "未知平台";
+}
+
+export function deviceKindLabel(kind?: string) {
+  if (!kind) return "设备";
+  return KIND_LABELS[kind] ?? kind;
+}
+
+export function connectionLabel(connection?: string) {
+  return CONNECTION_LABELS[connection ?? ""] || connection || "连接方式未提供";
+}
+
+export function deviceName(
+  device?: Pick<DeviceSummary, "deviceId" | "name"> & { alias?: string; model?: string },
+  fallbackId = "",
+) {
+  const name = device?.name?.trim() || device?.alias?.trim() || device?.model?.trim();
+  return name || (device?.deviceId || fallbackId).slice(-8);
+}
+
+export function deviceSummaryLine(
+  device?: Pick<DeviceSummary, "platform" | "kind"> & { osVersion?: string },
+  withVersion = false,
+) {
+  return `${platformLabel(device?.platform)} · ${deviceKindLabel(device?.kind)}`
+    + (withVersion && device?.osVersion ? ` · ${device.osVersion}` : "");
+}
+
+export function deviceStatus(device: Pick<DeviceSummary, "state" | "connection" | "occupiedBy">) {
+  if (device.connection === "offline")
+    return { tone: "muted" as StatusTone, label: "离线", selectable: false, reason: "设备离线", detail: "设备已离线。" };
+  if (device.state === "running" || device.occupiedBy)
+    return { tone: "info" as StatusTone, label: "运行中", selectable: false, reason: "设备正在使用", detail: "设备正被任务占用。" };
+  if (device.state === "needsPrepare")
+    return { tone: "warn" as StatusTone, label: "需要准备", selectable: false, reason: "先在设备页准备这台设备", detail: "完成系统调试并准备执行器。" };
+  if (device.state === "error")
+    return { tone: "err" as StatusTone, label: "出错", selectable: false, reason: "设备当前出错", detail: "执行器需要处理，请查看诊断。" };
+  return { tone: "ok" as StatusTone, label: "空闲", selectable: true, reason: "", detail: "执行器已连接，可以直接操作。" };
+}

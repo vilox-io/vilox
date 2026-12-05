@@ -7,13 +7,12 @@ import (
 
 type clientKey struct {
 	workspace, connection, provider, endpoint string
-	localOnly                                 bool
 }
 
 // Connections belong to the gateway configuration, not to individual model
 // requests. Credentials remain request headers, never shared transport state.
-func (g *Gateway) httpClient(c Config, localOnly bool) (*http.Client, error) {
-	key := clientKey{c.WorkspaceID, c.ConnectionID, c.Provider, c.Endpoint, localOnly}
+func (g *Gateway) httpClient(c Config) (*http.Client, error) {
+	key := clientKey{c.WorkspaceID, c.ConnectionID, c.Provider, c.Endpoint}
 	g.clientsMu.Lock()
 	defer g.clientsMu.Unlock()
 	if g.closed {
@@ -22,7 +21,7 @@ func (g *Gateway) httpClient(c Config, localOnly bool) (*http.Client, error) {
 	if client := g.clients[key]; client != nil {
 		return client, nil
 	}
-	client, err := g.newHTTPClient(c, localOnly)
+	client, err := g.newHTTPClient(c)
 	if err != nil {
 		return nil, err
 	}

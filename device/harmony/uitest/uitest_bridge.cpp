@@ -20,6 +20,9 @@
 #error Native source identity must come from the generated manifest
 #endif
 using namespace OHOS::uitest;
+// The packaging step verifies that this object carries the source hash it was
+// compiled from. That is a build-artifact fact, not a runtime self-check.
+__attribute__((used)) const char kViloxSourceIdentity[] = VILOX_NATIVE_SOURCE_SHA256;
 namespace {
 constexpr size_t MaxLayout = 8 * 1024 * 1024;
 constexpr size_t MaxRequest = 1024 * 1024;
@@ -75,10 +78,6 @@ bool Send(int client, const std::string &body, bool ok) {
         }
     }
     return true;
-}
-std::string Identity() {
-    return std::string("\"sourceHash\":\"") + VILOX_NATIVE_SOURCE_SHA256 +
-        "\",\"preparationId\":\"" + preparationId + "\",\"pid\":" + std::to_string(getpid());
 }
 bool Reference(const std::string &value, const std::string &kind) {
     const std::string prefix = kind + "#";
@@ -278,7 +277,7 @@ bool Serve(int client) {
     const std::string route = "/" + preparationId + "/";
     const bool hello = request.line == "GET " + route + "hello HTTP/1.1";
     const bool stop = request.line == "POST " + route + "close HTTP/1.1";
-    if ((hello || stop) && request.body.empty()) { Send(client, "{" + Identity() + "}", true); return stop; }
+    if ((hello || stop) && request.body.empty()) { Send(client, "{}", true); return stop; }
     // A framework call is synchronous and never replayed. If it stalls, this
     // owned process exits; the Engine replaces the interrupted execution session.
     alarm(25);
@@ -317,7 +316,7 @@ bool Serve(int client) {
         }
     }
     alarm(0);
-    Send(client, ok ? "{" + Identity() + "," + body + "}" : "{}", ok);
+    Send(client, ok ? "{" + body + "}" : "{}", ok);
     return false;
 }
 }

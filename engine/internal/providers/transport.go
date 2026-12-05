@@ -412,25 +412,25 @@ func dropHDCDiagnosticLines(raw []byte) []byte {
 }
 
 type AgentRegistry struct {
-	InstanceID string
-	Root       string
-	Workspace  func(context.Context, string) (contracts.Workspace, error)
-	Processes  *ManagedProcesses
-	mu         sync.RWMutex
-	agents     map[string]*Agent
+	Root      string
+	Workspace func(context.Context, string) (contracts.Workspace, error)
+	Processes *ManagedProcesses
+	mu        sync.RWMutex
+	agents    map[string]*Agent
+	forwards  forwardOwner
 }
 
 var ErrNativeBindingUnavailable = errors.New("NATIVE_TRANSPORT_NOT_PREPARED")
 
 func NewRegistry() *AgentRegistry {
-	return &AgentRegistry{InstanceID: randomID(), agents: map[string]*Agent{}, Processes: NewProcesses()}
+	return &AgentRegistry{agents: map[string]*Agent{}, Processes: NewProcesses()}
 }
 func (r *AgentRegistry) Get(d contracts.Device) (*Agent, error) {
 	if r == nil {
 		return nil, errors.New("NATIVE_TRANSPORT_NOT_PREPARED")
 	}
 	r.mu.RLock()
-	a := r.agents[bindingKey(d)]
+	a := r.agents[d.DeviceID]
 	r.mu.RUnlock()
 	if a == nil {
 		return nil, ErrNativeBindingUnavailable
@@ -438,9 +438,6 @@ func (r *AgentRegistry) Get(d contracts.Device) (*Agent, error) {
 	return a, nil
 }
 
-func bindingKey(d contracts.Device) string {
-	return d.DeviceID
-}
 func (r *AgentRegistry) Bind(d contracts.Device, a *Agent) error {
 	if d.DeviceID == "" || a == nil {
 		return errors.New("NATIVE_BINDING_DEVICE_REQUIRED")
@@ -448,8 +445,7 @@ func (r *AgentRegistry) Bind(d contracts.Device, a *Agent) error {
 	a.DeviceID = d.DeviceID
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	key := bindingKey(d)
-	old := r.agents[key]
+	old := r.agents[d.DeviceID]
 	if old != nil && old != a {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 		defer cancel()
@@ -457,7 +453,7 @@ func (r *AgentRegistry) Bind(d contracts.Device, a *Agent) error {
 			return err
 		}
 	}
-	r.agents[key] = a
+	r.agents[d.DeviceID] = a
 	return nil
 }
 
