@@ -110,13 +110,18 @@ func (p *Provider) simulatorInventory(ctx context.Context) (map[string]emulatorR
 	return result, failures, nil
 }
 
-// The official inventory names the instance directory. The CLI's instancePath
-// flag instead selects its parent and appends the requested name itself.
-func emulatorInstanceRoot(name, path string) (string, bool) {
-	if name == "" || !filepath.IsAbs(path) || filepath.Clean(path) != path || filepath.Base(path) != name || strings.ContainsAny(path, "\x00\r\n") {
+// DevEco starts a deployed instance with `-hvd <name> -path <deployed>`, where
+// the instance directory is <deployed>/<name>. The documented flag is the
+// instance directory itself, so a path ending in the instance name is already
+// complete.
+func emulatorInstanceDir(name, path string) (string, bool) {
+	if name == "" || !filepath.IsAbs(path) || filepath.Clean(path) != path || strings.ContainsAny(path, "\x00\r\n") {
 		return "", false
 	}
-	return filepath.Dir(path), true
+	if filepath.Base(path) == name {
+		return path, true
+	}
+	return filepath.Join(path, name), true
 }
 
 func liveEmulatorPort(command, tool string, instance emulatorRuntime) (string, bool) {
@@ -139,13 +144,29 @@ func liveEmulatorPort(command, tool string, instance emulatorRuntime) (string, b
 	if !matched {
 		return "", false
 	}
-	// ps renders argv without quoting. Match path arguments against DevEco's
-	// inventory before splitting the remaining scalar arguments.
-	if root, ok := emulatorInstanceRoot(instance.Name, instance.InstancePath); strings.Contains(tail, "-instancePath ") {
-		if !ok {
-			return "", false
+	// ps renders argv without quoting. Match the instance directory against
+	// DevEco's inventory before splitting the remaining scalar arguments.
+	// -instancePath and -path are aliases; either may name the instance
+	// directory or its deployed parent.
+	if strings.Contains(tail, "-instancePath ") || strings.Contains(tail, "-path ") {
+		consumed := false
+		for _, flag := range []string{"-instancePath", "-path"} {
+			for _, value := range []string{instance.InstancePath, filepath.Dir(instance.InstancePath)} {
+				dir, ok := emulatorInstanceDir(instance.Name, value)
+				if !ok || dir != instance.InstancePath {
+					continue
+				}
+				if remaining, ok := consumeEmulatorPath(tail, flag, value); ok {
+					tail = remaining
+					consumed = true
+					break
+				}
+			}
+			if consumed {
+				break
+			}
 		}
-		if tail, ok = consumeEmulatorPath(tail, "-instancePath", root); !ok {
+		if !consumed {
 			return "", false
 		}
 	}

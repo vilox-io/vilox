@@ -107,6 +107,9 @@ func (o *Orchestrator) StartFiles(ctx context.Context, workspace string, request
 		if err != nil {
 			return "", err
 		}
+		if err = o.requireDeviceKind(ctx, device); err != nil {
+			return "", err
+		}
 		if o.Providers[device.Platform] == nil {
 			return "", errors.New("PROVIDER_UNAVAILABLE")
 		}
@@ -173,6 +176,40 @@ func (o *Orchestrator) StartFiles(ctx context.Context, workspace string, request
 	o.enqueueCells(batches)
 	o.runMu.Unlock()
 	return run.ID(), nil
+}
+
+// A run can only execute on a device whose runtime kind the platform
+// inventory proved. Workers require physical or simulator, and discovering the
+// kind is Engine's responsibility, not theirs.
+func (o *Orchestrator) requireDeviceKind(ctx context.Context, device contracts.Device) error {
+	if device.Kind != "unknown" {
+		return nil
+	}
+	detail := "no discovery failure reported"
+	if list, err := o.Authority.Devices(ctx); err == nil {
+		reasons := []string{}
+		for _, failure := range list.Failures {
+			if failure.Platform != device.Platform {
+				continue
+			}
+			code := failure.Code
+			if code == "" {
+				code = failure.Message
+			}
+			if code == "" {
+				code = "UNKNOWN"
+			}
+			reason := failure.Source + "/" + code
+			if failure.Message != "" && failure.Message != code {
+				reason += " (" + failure.Message + ")"
+			}
+			reasons = append(reasons, reason)
+		}
+		if len(reasons) > 0 {
+			detail = strings.Join(reasons, "; ")
+		}
+	}
+	return fmt.Errorf("DEVICE_KIND_UNKNOWN: %s %s: %s", device.Platform, device.DebugTarget, detail)
 }
 
 func (o *Orchestrator) resolveRunCommits(ctx context.Context, workspace string, app RunApp) (map[string]rundir.Commit, error) {
