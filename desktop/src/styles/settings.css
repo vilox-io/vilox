@@ -270,9 +270,10 @@
 .settings-layout{
   display: grid;
   grid-template-columns: 180px minmax(0, 1fr);
-  align-items: start;
+  align-items: stretch;
   gap: var(--s5);
   min-width: 0;
+  height: 100%;
 }
 
 .settings-nav{
@@ -281,7 +282,7 @@
   display: grid;
   align-content: start;
   gap: 2px;
-  min-height: 420px;
+  align-self: stretch;
   padding: 4px 12px 4px 0;
   border-right: 1px solid var(--border);
 }

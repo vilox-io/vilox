@@ -4,8 +4,11 @@ import { formatDuration, isRunActive, runDuration } from "../run-submission";
 import { runStatus } from "../studio-state";
 import { Badge, Button, StatStrip, StatusDot } from "../ui";
 
-export function RunStatusBadge({ status }: { status?: string }) {
+/* 高密度重复场景（历史列表、结果矩阵）用色点+文字降噪；
+   详情头部等单一焦点处用徽章强调。同一状态两种重量，避免满屏色块。 */
+export function RunStatusBadge({ status, dot = false }: { status?: string; dot?: boolean }) {
   const value = runStatus(status ?? "");
+  if (dot) return <StatusDot tone={value.tone} label={value.label} />;
   return <Badge tone={value.tone}>{value.label}</Badge>;
 }
 

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Check, ChevronDown, Folder, X } from "lucide-react";
+import { Check, ChevronDown, Folder, Unplug, X } from "lucide-react";
 import { StudioProvider, useStudio } from "./StudioContext";
 import { PRIMARY_PAGES, SECONDARY_PAGES, type Page } from "./navigation";
 import { Home } from "./features/Home";
@@ -27,39 +27,43 @@ function lastPathSegment(path: string) {
 function WorkspaceMenu({ onCreate }: { onCreate: () => void }) {
   const { workspaces, workspace, workspaceInfo, chooseWorkspace, online } = useStudio();
   return (
-    <Menu
-      ariaLabel="切换工作区"
-      trigger={
-        <>
-          <span className="brand-mark" aria-hidden="true">V</span>
-          <span className="workspace-trigger-copy">
-            <span className="workspace-trigger-label">{workspaceInfo?.name ?? "工作区"}</span>
-          </span>
-          <ChevronDown className="workspace-trigger-chevron" size={16} strokeWidth={1.75} />
-        </>
-      }
-      items={[
-        ...workspaces.map(item => ({
-          label: (
-            <span className="workspace-menu-option">
-              <span className="workspace-menu-check">
-                {workspace === item.workspaceId && <Check size={16} strokeWidth={1.75} />}
-              </span>
-              <span className="workspace-menu-copy">
-                <span>{item.name}</span>
-                <small>{lastPathSegment(item.root)}</small>
-              </span>
+    <div className="workspace-menu">
+      <Menu
+        ariaLabel="切换工作区"
+        trigger={
+          <>
+            <span className="workspace-trigger-mark" aria-hidden="true">
+              {(workspaceInfo?.name ?? "工").slice(0, 1)}
             </span>
-          ),
-          onSelect: () => chooseWorkspace(item.workspaceId),
-        })),
-        {
-          label: "新建工作区",
-          onSelect: onCreate,
-          disabledReason: online ? undefined : "引擎未连接",
-        },
-      ]}
-    />
+            <span className="workspace-trigger-copy">
+              <span className="workspace-trigger-label">{workspaceInfo?.name ?? "工作区"}</span>
+            </span>
+            <ChevronDown className="workspace-trigger-chevron" size={14} strokeWidth={1.75} />
+          </>
+        }
+        items={[
+          ...workspaces.map(item => ({
+            label: (
+              <span className="workspace-menu-option">
+                <span className="workspace-menu-check">
+                  {workspace === item.workspaceId && <Check size={16} strokeWidth={1.75} />}
+                </span>
+                <span className="workspace-menu-copy">
+                  <span>{item.name}</span>
+                  <small>{lastPathSegment(item.root)}</small>
+                </span>
+              </span>
+            ),
+            onSelect: () => chooseWorkspace(item.workspaceId),
+          })),
+          {
+            label: "新建工作区",
+            onSelect: onCreate,
+            disabledReason: online ? undefined : "引擎未连接",
+          },
+        ]}
+      />
+    </div>
   );
 }
 
@@ -110,12 +114,22 @@ function StudioShell() {
   return (
     <div className="app">
       <Sidebar
-        items={PRIMARY_PAGES.map(page => ({ id: page.id, label: page.label, icon: page.icon }))}
-        footerItems={SECONDARY_PAGES.map(page => ({ id: page.id, label: page.label, icon: page.icon }))}
+        items={PRIMARY_PAGES.map(page => ({
+          id: page.id,
+          label: page.label,
+          icon: page.icon,
+          group: page.group,
+        }))}
+        footerItems={SECONDARY_PAGES.map(page => ({
+          id: page.id,
+          label: page.label,
+          icon: page.icon,
+          group: page.group,
+        }))}
         active={studio.page}
         onNavigate={id => studio.navigate(id as Page)}
         header={<WorkspaceMenu onCreate={openCreate} />}
-        status={{ tone: engineTone, label: engineLabel }}
+        status={{ tone: engineTone, label: `Engine ${engineLabel}` }}
         collapsed={collapsed}
         onToggle={() => setCollapsed(current => !current)}
       />
@@ -124,13 +138,19 @@ function StudioShell() {
           <div className="shell-main">
             <div className="shell-alerts">
               {!studio.online && (
-                <div className="ui-banner ui-banner--warn" role="status">
-                  <span className="ui-banner-message">与 Engine 断开</span>
-                  <span className="ui-banner-action">
-                    <Button size="sm" disabled={studio.connection === "connecting"} onClick={studio.reconnect}>
-                      重新连接
-                    </Button>
+                <div className="engine-offline-bar" role="status">
+                  <Unplug size={14} strokeWidth={1.75} aria-hidden="true" />
+                  <span className="engine-offline-text">
+                    {studio.connection === "connecting" ? "正在连接引擎…" : "引擎未连接"}
                   </span>
+                  <button
+                    type="button"
+                    className="engine-offline-action"
+                    disabled={studio.connection === "connecting"}
+                    onClick={studio.reconnect}
+                  >
+                    重新连接
+                  </button>
                 </div>
               )}
               {studio.error && (

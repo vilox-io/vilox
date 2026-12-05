@@ -117,6 +117,66 @@ async fn request_fn(
 ) -> Result<hyper::Response<hyper::body::Incoming>, String> {
     request(b, path, "POST", body, None).await
 }
+// Run evidence files live behind the same operator socket as /rpc and /events.
+// The packaged webview cannot reach them through a relative /v1/files URL, so
+// the bridge forwards the bytes and the shell assembles blobs locally.
+#[tauri::command]
+async fn engine_file_read(
+    state: tauri::State<'_, Arc<Bridge>>,
+    workspace_id: String,
+    path: String,
+) -> Result<Vec<u8>, String> {
+    if workspace_id.is_empty()
+        || workspace_id.len() > 256
+        || !workspace_id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-' || c == '.')
+    {
+        return Err("FILE_WORKSPACE_INVALID".into());
+    }
+    if path.is_empty()
+        || path.len() > 4096
+        || !path.starts_with("runs/")
+        || path.split('/').any(|segment| segment.is_empty() || segment == "." || segment == "..")
+        || path.chars().any(char::is_control)
+    {
+        return Err("FILE_PATH_INVALID".into());
+    }
+    let query = format!(
+        "/v1/files?workspaceId={}&path={}",
+        urlencoded(&workspace_id),
+        urlencoded(&path)
+    );
+    let mut response = request(&state, &query, "GET", Bytes::new(), None).await?;
+    if response.status().as_u16() == 404 {
+        return Err("FILE_NOT_FOUND".into());
+    }
+    if !response.status().is_success() {
+        return Err(format!("FILE_UNAVAILABLE_{}", response.status().as_u16()));
+    }
+    let mut buffer = Vec::new();
+    while let Some(frame) = response.body_mut().frame().await {
+        let frame = frame.map_err(|_| "FILE_READ_INTERRUPTED".to_string())?;
+        if let Ok(data) = frame.into_data() {
+            if buffer.len() + data.len() > RPC_RESPONSE_BYTES {
+                return Err("FILE_TOO_LARGE".into());
+            }
+            buffer.extend_from_slice(&data)
+        }
+    }
+    Ok(buffer)
+}
+fn urlencoded(value: &str) -> String {
+    value
+        .bytes()
+        .map(|byte| match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                (byte as char).to_string()
+            }
+            _ => format!("%{byte:02X}"),
+        })
+        .collect()
+}
 #[tauri::command]
 async fn events_start(
     app: tauri::AppHandle,
@@ -336,6 +396,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             engine_call,
+            engine_file_read,
             events_start,
             events_stop,
             engine_start,
