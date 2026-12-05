@@ -40,3 +40,6 @@ DerivedData/
 
 /third_party/scrcpy/source/
 /third_party/scrcpy/source.tar.gz
+
+# lab-server is built from source (see lab/server/README.md)
+/lab/server/server
