@@ -33,10 +33,11 @@ type DeviceSummary struct {
 // DiscoveryFailureSummary is one live inventory or endpoint failure. It never
 // suppresses the devices verified beside it.
 type DiscoveryFailureSummary struct {
-	Platform string `json:"platform"`
-	Source   string `json:"source"`
-	Code     string `json:"code"`
-	Message  string `json:"message"`
+	Platform    string `json:"platform"`
+	DebugTarget string `json:"debugTarget,omitempty"`
+	Source      string `json:"source"`
+	Code        string `json:"code"`
+	Message     string `json:"message"`
 }
 
 // DeviceList is the device.list result. Devices and failures are both read in
@@ -231,7 +232,7 @@ func discoveryFailureSummary(platform string, failure providers.DiscoveryFailure
 	if message == "" {
 		message = failure.Code
 	}
-	return DiscoveryFailureSummary{Platform: platform, Source: failure.Source, Code: failure.Code, Message: message}
+	return DiscoveryFailureSummary{Platform: platform, DebugTarget: failure.DebugTarget, Source: failure.Source, Code: failure.Code, Message: message}
 }
 
 func discoveryErrorFailure(platform string, err error) DiscoveryFailureSummary {

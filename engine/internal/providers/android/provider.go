@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/providers"
@@ -15,6 +16,7 @@ import (
 type Provider struct {
 	*providers.PlatformProvider
 	ExecutorArtifact string
+	consoleLocks     sync.Map
 }
 
 func New(tool string, r *providers.AgentRegistry, executorArtifact string) *Provider {

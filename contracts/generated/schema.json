@@ -5632,6 +5632,10 @@
             "harmony"
           ]
         },
+        "debugTarget": {
+          "type": "string",
+          "description": "ADB, hdc or coredevice target whose discovery failed."
+        },
         "source": {
           "type": "string",
           "description": "Inventory source that failed, such as coredevice, simctl, adb, hdc, usbmux or emulator."
