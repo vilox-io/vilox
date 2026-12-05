@@ -105,12 +105,45 @@ func (p *Provider) Discover(ctx context.Context, selected ...contracts.Device) (
 	for index, d := range identified {
 		if failed[index] {
 			report.Failures = append(report.Failures, providers.DiscoveryFailure{Kind: d.Kind, DebugTarget: d.DebugTarget, Source: "hdc", Code: "HARMONY_IDENTITY_INVALID", Message: "HARMONY_IDENTITY_INVALID"})
-		} else {
-			result = append(result, d)
+			continue
 		}
+		// The udid proves a complete authorized HarmonyOS system, not its kind.
+		// Only now can a USB serial or a remote TCP endpoint be called physical.
+		if d.Kind == "unknown" {
+			kind, reason := physicalTargetKind(d)
+			d.Kind = kind
+			if kind == "unknown" {
+				report.Failures = append(report.Failures, providers.DiscoveryFailure{Kind: kind, DebugTarget: d.DebugTarget, Source: "hdc", Code: "HARMONY_TARGET_KIND_UNKNOWN", Message: reason})
+			}
+		}
+		result = append(result, d)
 	}
 	report.Devices = result
 	return report, nil
+}
+
+// physicalTargetKind is the single carrier rule shared by USB and Wi-Fi. An
+// owned emulator listener was already classified before the udid probe; a USB
+// serial or an explicitly connected non-loopback TCP endpoint is the hardware
+// that remains. Anything else keeps its unknown kind with the reason why.
+func physicalTargetKind(d contracts.Device) (string, string) {
+	for _, carrier := range d.Presence.Carriers {
+		if carrier.DebugTarget != d.DebugTarget || carrier.State != "available" {
+			continue
+		}
+		switch carrier.Kind {
+		case "usb":
+			return "physical", ""
+		case "network":
+			if providers.WirelessNetworkAddress(d.DebugTarget) {
+				return "physical", ""
+			}
+			return "unknown", "TCP endpoint is loopback or is not a complete network address"
+		default:
+			return "unknown", carrier.Kind + " carrier cannot prove physical hardware"
+		}
+	}
+	return "unknown", "no HDC carrier was observed"
 }
 
 // Read the same public system-startup fact used by preparation's native hello.

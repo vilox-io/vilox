@@ -17,7 +17,9 @@ import (
 
 type Provider struct {
 	*providers.PlatformProvider
-	WebInspectorHelper                string
+	WebInspector                      string
+	ExecutorArtifactSimulator         string
+	ExecutorArtifactPhysical          string
 	plistTool, processTool, xcodeTool string
 }
 
@@ -54,6 +56,13 @@ func (p *Provider) PlanPreparation(ctx context.Context, r contracts.PreparationR
 	identity, simulator, targetErr := iosTarget(r.BaseDevice)
 	if targetErr != nil {
 		return r, targetErr
+	}
+	if prep.Artifact == "" {
+		if simulator {
+			prep.Artifact = p.ExecutorArtifactSimulator
+		} else {
+			prep.Artifact = p.ExecutorArtifactPhysical
+		}
 	}
 	if simulator {
 		if e := providers.VerifyIOSSimulator(ctx, p.Tool, r.BaseDevice); e != nil {

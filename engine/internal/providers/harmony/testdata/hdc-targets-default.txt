@@ -1,2 +1,0 @@
-127.0.0.1:5557 TCP Connected localhost hdc
-127.0.0.1:5558 TCP Connected localhost hdc

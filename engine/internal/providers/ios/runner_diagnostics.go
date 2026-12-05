@@ -3,6 +3,7 @@ package ios
 import (
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -102,8 +103,23 @@ func (p *Provider) startRunner(r contracts.PreparationRecord, args []string) err
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return err
 	}
+	// The result bundle is established by this launch and owned by it: the
+	// xcodebuild observer removes it once the host process has exited and the
+	// bundle is closed. Vilox never reads the bundle; keeping it would let it
+	// grow for the whole runner lifetime. A crashed Engine leaves it behind,
+	// but the preparation directory itself is removed by the next successful
+	// preparation, so growth stays bounded by one runner lifetime.
+	resultBundle := filepath.Join(providers.PreparationDir(p.Registry, r), "result.xcresult")
+	removeResultBundle := func() {
+		if err := os.RemoveAll(resultBundle); err != nil {
+			slog.Warn("remove runner result bundle", "path", resultBundle, "error", err)
+		}
+	}
 	out, diagnostic := newRunnerTail(), newRunnerTail()
 	save := func(waitErr error, started bool) error {
+		if started {
+			removeResultBundle()
+		}
 		receipt := runnerTerminal{Version: "2", State: "exited", At: time.Now().UTC().Format(time.RFC3339Nano), Stdout: out.snapshot(), Stderr: diagnostic.snapshot()}
 		if !started {
 			receipt.State = "not_started"

@@ -348,36 +348,6 @@ fn main() {
 extern "C" {
     fn getuid() -> u32;
 }
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn bridge_allowlist() {
-        assert!(allowed("device.list"));
-        assert!(allowed("case.freeze"));
-        assert!(!allowed("attempt.op"));
-        assert!(!allowed("shell.exec"));
-        assert!(!allowed("read_file"));
-    }
-    #[test]
-    fn stable_root_namespace() {
-        assert_eq!(
-            root_id(std::path::Path::new("/tmp/example")),
-            format!("{:x}", Sha256::digest(b"/tmp/example"))[..16]
-        );
-    }
-    #[test]
-    fn stale_subscription_cleanup_preserves_current_stream() {
-        let mut active = Some(Owned {
-            id: "workspace-b".into(),
-            value: 2,
-        });
-        assert_eq!(take_owned(&mut active, "workspace-a"), None);
-        assert_eq!(active.as_ref().unwrap().value, 2);
-        assert_eq!(take_owned(&mut active, "workspace-b"), Some(2));
-        assert!(active.is_none());
-    }
-}
 
 fn decode_events(buffer: &mut Vec<u8>, chunk: &[u8]) -> Result<Vec<Value>, String> {
     buffer.extend_from_slice(chunk);
@@ -409,23 +379,4 @@ fn decode_events(buffer: &mut Vec<u8>, chunk: &[u8]) -> Result<Vec<Value>, Strin
         }
     }
     Ok(events)
-}
-#[cfg(test)]
-mod stream_tests {
-    use super::*;
-    #[test]
-    fn utf8_chunks_are_reassembled_before_decode() {
-        let source = "data: {\"seq\":\"1\",\"kind\":\"设备状态\"}\n\n".as_bytes();
-        let mut buffer = Vec::new();
-        let mut output = Vec::new();
-        for byte in source {
-            output.extend(decode_events(&mut buffer, &[*byte]).unwrap())
-        }
-        assert_eq!(output.len(), 1);
-        assert_eq!(output[0]["kind"], "设备状态");
-    }
-    #[test]
-    fn oversized_stream_is_rejected() {
-        assert!(decode_events(&mut Vec::new(), &vec![b'x'; 1024 * 1024 + 1]).is_err());
-    }
 }

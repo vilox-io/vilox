@@ -64,7 +64,9 @@ func Load(path string) (Manifest, error) {
 	}
 	requiredFiles := []string{"bin/vilox-engine", "bin/vilox", "node/bin/node", "worker/dist/runner.js", "worker/dist/index.js", "native/vilox-device.apk", "native/scrcpy-server", "compliance/NOTICE.txt", "compliance/sbom.json"}
 	if runtime.GOOS == "darwin" {
-		requiredFiles = append(requiredFiles, "bin/vilox-ios-webinspector")
+		requiredFiles = append(requiredFiles, "bin/vilox-ios-webinspector",
+			"native/harmony/entry-default-unsigned.hap", "native/harmony/entry-ohosTest-unsigned.hap",
+			"native/ios-simulator/vilox-simulator.xctestrun")
 	}
 	for _, required := range requiredFiles {
 		if _, ok := manifest.Files[required]; !ok {

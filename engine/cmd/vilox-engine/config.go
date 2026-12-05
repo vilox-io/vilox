@@ -12,17 +12,17 @@ import (
 )
 
 type config struct {
-	paths                 runtimecontrol.Paths
-	root                  string
-	socket                string
-	scrcpy                string
-	iosWebInspectorHelper string
-	worker                string
-	payloadManifest       string
-	webAddress            string
-	webAssets             string
-	node                  string
-	readySocket           string
+	paths           runtimecontrol.Paths
+	root            string
+	socket          string
+	scrcpy          string
+	iosWebInspector string
+	worker          string
+	payloadManifest string
+	webAddress      string
+	webAssets       string
+	node            string
+	readySocket     string
 }
 
 // Parsing validates configuration before the Engine opens state or assembles
@@ -39,7 +39,7 @@ func parseConfig(args []string) (config, error) {
 	flags.StringVar(&c.root, "state", client.DefaultRoot(), "Vilox Engine state directory")
 	flags.StringVar(&c.socket, "socket", "", "restricted local control socket")
 	flags.StringVar(&c.scrcpy, "scrcpy", "", "pinned scrcpy preview artifact")
-	flags.StringVar(&c.iosWebInspectorHelper, "ios-webinspector-helper", "", "matching payload iOS WebInspector helper")
+	flags.StringVar(&c.iosWebInspector, "ios-webinspector", "", "matching payload iOS WebInspector")
 	flags.StringVar(&c.worker, "worker", "", "matching worker bootstrap")
 	flags.StringVar(&c.payloadManifest, "payload-manifest", "", "exact packaged runtime manifest")
 	flags.StringVar(&c.webAddress, "web-listen", "", "loopback Studio endpoint (for example 127.0.0.1:5123)")

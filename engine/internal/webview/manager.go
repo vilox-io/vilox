@@ -2,19 +2,16 @@ package webview
 
 import (
 	"context"
-	"crypto/sha256"
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/digest"
 	"dev.vilox/engine/internal/evidence"
 	"dev.vilox/engine/internal/store"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"reflect"
 	"sort"
 	"sync"
-	"time"
 )
 
 type browserOwner struct {
@@ -55,7 +52,6 @@ type boundContext struct {
 	order                      []string
 }
 type Manager struct {
-	db             *store.Store
 	evidence       *evidence.Store
 	adapters       map[string]Adapter
 	mu             sync.Mutex
@@ -72,8 +68,8 @@ type Manager struct {
 	shuttingDown bool
 }
 
-func New(db *store.Store, ev *evidence.Store, adapters map[string]Adapter) *Manager {
-	return &Manager{db: db, evidence: ev, adapters: adapters, openings: map[string]*browserOpening{}, browsers: map[string]*browserOwner{}, allBrowsers: map[*browserOwner]struct{}{}, bindings: map[string]*boundContext{}, closed: map[string]bool{}, closedAttempts: map[string]bool{}, known: map[string]struct {
+func New(ev *evidence.Store, adapters map[string]Adapter) *Manager {
+	return &Manager{evidence: ev, adapters: adapters, openings: map[string]*browserOpening{}, browsers: map[string]*browserOwner{}, allBrowsers: map[*browserOwner]struct{}{}, bindings: map[string]*boundContext{}, closed: map[string]bool{}, closedAttempts: map[string]bool{}, known: map[string]struct {
 		scope  Scope
 		device contracts.Device
 	}{}}
@@ -97,7 +93,7 @@ func (m *Manager) scopeClosed(s Scope, device string) bool {
 }
 
 func (m *Manager) validate(s Scope, d contracts.Device, anchor NativeAnchor) error {
-	if m.db == nil || m.evidence == nil || s.WorkspaceID == "" || s.HoldID == "" || s.OwnerID == "" || s.App == "" || d.DeviceID == "" {
+	if m.evidence == nil || s.WorkspaceID == "" || s.HoldID == "" || s.OwnerID == "" || s.App == "" || d.DeviceID == "" {
 		return errors.New("WEBVIEW_ENGINE_SCOPE_REQUIRED")
 	}
 	m.mu.Lock()
@@ -410,9 +406,6 @@ func (m *Manager) Inspect(ctx context.Context, s Scope, d contracts.Device, anch
 	if err := contracts.Validate("WebInspection", inspection); err != nil {
 		return Inspection{}, errors.New("WEBVIEW_INSPECTION_CONTRACT_INVALID")
 	}
-	if err := m.db.Put(ctx, "webview_capture", inspection.CaptureID, s.WorkspaceID, inspection); err != nil {
-		return Inspection{}, err
-	}
 	entry.order = append(entry.order, inspection.CaptureID)
 	for len(entry.order) > 16 {
 		old := entry.order[0]
@@ -544,21 +537,10 @@ func (m *Manager) Execute(ctx context.Context, d contracts.Device, command contr
 	}
 	// A complete protocol reply proves this synchronous DOM call ended. It does
 	// not assert navigation, network completion, foreground state, or business
-	// correctness. Those are subsequent observations. Rechecking App state with
-	// a cancelled caller would discard the original command's known completion.
-	persist, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-	defer cancel()
-	digest := sha256.Sum256(raw)
-	proof, err := m.evidence.Put(persist, entry.scope.WorkspaceID, "dom_protocol_receipt", evidenceJSON(map[string]any{"inputId": command.RequestID, "contextId": action.ContextID, "captureId": action.CaptureID, "operation": command.Operation, "replyHash": hex.EncodeToString(digest[:]), "phase": result.Phase}))
-	if err != nil {
-		return receipt, &DispatchError{Sent: true, Code: "WEBVIEW_RECEIPT_DURABILITY_UNAVAILABLE"}
-	}
-	if err := m.db.Put(persist, "webview_input_receipt", command.RequestID, entry.scope.WorkspaceID, map[string]any{"evidenceId": proof.EvidenceID, "inputId": command.RequestID}); err != nil {
-		return receipt, &DispatchError{Sent: true, Code: "WEBVIEW_RECEIPT_DURABILITY_UNAVAILABLE"}
-	}
+	// correctness. Those are subsequent observations.
 	receipt.Outcome = "native_settled_ok"
 	receipt.At = store.Now()
-	receipt.TerminalBasis = "dom-protocol-reply:" + proof.EvidenceID
+	receipt.TerminalBasis = "dom-protocol-reply"
 	return receipt, nil
 }
 

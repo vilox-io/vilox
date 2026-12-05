@@ -16,7 +16,10 @@ vilox <资源> <动作> --key value
 vilox <资源> <动作> --json '{"...":"..."}'
 ```
 
-数组和对象参数直接写成 JSON。`vilox help` 或 `vilox help <资源> <动作>` 列出
+命令名由契约方法名机械推导:点号变成空格,驼峰变成短横线,例如
+`case.record.start` 是 `vilox case record start`、`mock.fromFlow` 是
+`vilox mock from-flow`。布尔值写 `true`/`false`,数字直接写,数组和对象参数
+直接写成 JSON。`vilox help` 或 `vilox help <资源> <动作>` 列出
 每个方法的参数。需要工作区的方法必须显式指定:用 `--workspace WORKSPACE_ID`
 或环境变量 `VILOX_WORKSPACE`,否则 CLI 直接报错。Engine 首次启动会创建默认
 工作区(根目录 `~/.vilox/local`),用 `workspace.list` 拿到它的 ID。
@@ -82,12 +85,12 @@ vilox case check --path cases/pause.vilox.ts
 录制真实设备操作生成用例:
 
 ```sh
-vilox case record.start --device DEVICE_ID            # 返回 {recordingId, state}
-vilox case record.stop --recording-id RECORDING_ID    # 返回 {path, source, skipped}
+vilox case record start --device DEVICE_ID            # 返回 {recordingId, state}
+vilox case record stop --recording-id RECORDING_ID    # 返回 {path, source, skipped}
 ```
 
-`record.start` 可传 `path` 写入既有用例,或传 `fromStep` 先回放到某一步再接着录。
-`record.stop` 的 `skipped` 列出未能转成步骤的动作及原因。
+`case record start` 可传 `path` 写入既有用例,或传 `fromStep` 先回放到某一步再接着录。
+`case record stop` 的 `skipped` 列出未能转成步骤的动作及原因。
 
 `case.qualify --path ... --device-ids '["ID"]'` 是一次 `kind=qualify, repeat=2`
 的运行,不调用模型,返回 `{runId}`;验证结论以运行结果为准,不另存验证状态。
@@ -191,7 +194,7 @@ null 停用该规则);`mock.scene --action save|activate|delete` 管理场景。
 - `model.get` 读模型设置(连接列表 `connections` 和绑定 `bindings`,API key 永不
   返回,只有 `apiKeySet` 布尔);`model.set` 可更新 `provider`、`baseUrl`、`model`、
   `apiKey`、`apiKeyEnv`、`reasoning`(`none/minimal/low/medium/high/xhigh/max`)。
-- `task.plan` 从文本、Tapd 或 MR 起草测试任务,`task.start --task-id` 启动
+- `task.plan` 从文本、外部引用(`issue`,如 `PROJ-123` 或链接)或 MR 起草测试任务,`task.start --task-id` 启动
   (计划引入新用例或新 Mock 规则时要求 `confirm: true`),`task.get/list` 查看。
 - `context.sources` 列出已声明的协议、代码和知识来源;`context.search` 搜索,
   `context.read --ref` 读具体引用;`context.publish` 把测试结论发布为知识条目。

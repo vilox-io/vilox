@@ -42,7 +42,7 @@ export interface PlannedMock {
 export interface TaskView {
   id: string;
   title: string;
-  input: { text?: string; tapd?: string; mr?: string };
+  input: { text?: string; issue?: string; mr?: string };
   app?: { platform?: string; source?: string; build?: string; commit?: string };
   points: TaskPoint[];
   devices: string[];

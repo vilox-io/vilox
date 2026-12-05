@@ -1,0 +1,231 @@
+# 写用例：`@vilox/test` 作者 API
+
+用例是工作区 `cases/**/*.vilox.ts` 下的普通 TypeScript 文件，通过 `@vilox/test` 导入 API。本文以 `worker/src` 的实际导出为准。
+
+## 一个最小用例
+
+```ts
+import { expect, test } from '@vilox/test';
+
+test('启动并看到首屏文本', { timeoutMs: 60000 }, async ctx => {
+  await ctx.app.launch();
+  await ctx.ui.observe();
+  await expect(ctx.ui.getByText('登录'), '首屏文本').toBeVisible();
+});
+```
+
+`vilox init` 生成的就是这个骨架。运行：
+
+```sh
+vilox run start --cases '["cases/example.vilox.ts"]' --device-ids '["DEVICE_ID"]' --wait
+```
+
+## 项目配置 `vilox.config.ts`
+
+工作区根目录的 `vilox.config.ts` 用 `defineConfig` 声明被测 App 和策略。Harmony 需要 `abilityName`；`webviewPort` 是鸿蒙 WebView 调试端口：
+
+```ts
+import { defineConfig } from '@vilox/test';
+
+export default defineConfig({
+  app: {
+    android: { id: 'com.example.app' },
+    ios: { id: 'com.example.app' },
+    harmony: { id: 'com.example.app', abilityName: 'EntryAbility', launchType: 'singleton', webviewPort: 9222 },
+  },
+});
+```
+
+可选的 `run.timeouts` 控制预算：`run: { timeouts: { test: '3m', assertion: '10s' } }`（默认值即如此）。系统弹窗策略在工作区层（`policy.systemDialogs`）：默认 `accept`，运行期间识别到的系统权限弹窗、ANR 提示和 iOS SpringBoard 警告会自动处理并记入报告；只有确定要人工处理系统弹窗时才设为 `manual`（此时未处理的系统中断走 `INTERRUPTION_REQUIRES_MANUAL`）。App 自己的弹窗始终属于用例逻辑，见 `ctx.ui.handleInterruption`。
+
+## `test` 与钩子
+
+`test(title, options, fn)` 注册一条用例；`fn` 收到唯一的 `ctx: TestContext`。
+
+- `test.each(rows)`：按行展开参数化用例，标题里的 `$name` 会被行值替换，行值同时出现在 `ctx.row`。
+- `beforeEach(fn)` / `afterEach(fn)`：当前文件的每条用例前后执行。也可以写成 `test.beforeEach` / `test.afterEach`。
+- 常用 `options`：`timeoutMs`（毫秒）、`platforms`（`['android','ios','harmony']` 子集）、`runtimeKinds`（`['physical','simulator']` 子集）、`requires`（面向读者的前置说明，不参与校验）、`network`（本格网络范围与变量）。
+
+`timeoutMs` 未显式给出时，继承 `vilox.config.ts` 里 `run.timeouts.test`（`"30s"` 这类写法，`duration()` 支持 `ms`/`s`/`m`）；断言预算来自 `run.timeouts.assertion`。
+
+## Locator：找到界面元素
+
+`ctx.ui` 提供五种语义定位加任意选择器：
+
+```ts
+ctx.ui.getByRole('button', { name: '登录' })
+ctx.ui.getByLabel('用户名')
+ctx.ui.getByTestId('lab-login-submit')
+ctx.ui.getByPlaceholder('输入用户名')
+ctx.ui.getByText('欢迎', { exact: true })   // 字符串默认精确，也可传 RegExp
+ctx.ui.locator({ id: 'lab-login-submit' })
+```
+
+Locator 是惰性的，可以继续收窄：`locator.getByText(...)`、`locator.locator({...})`、`filter({ hasText, hasNotText, has, hasNot })`、`and/or`、`nth/first/last`。
+
+## 操作
+
+```ts
+await locator.click();
+await locator.longPress({ durationMs: 1500 });
+await locator.doubleTap();
+await locator.fill('小明');          // 等价于 type(text, { replace: true })
+await locator.type('-suffix');       // 追加
+await locator.clear();
+await locator.check();               // setChecked(true)
+await locator.dragTo(target);
+await locator.pinch(0.5);
+await locator.scroll('up');
+await locator.scrollIntoViewIfNeeded({ container, direction: 'up', maxSwipes: 10 });
+```
+
+`ctx.ui` 直接操作：`tap`/`tapPoint`/`type`/`swipe`/`drag`/`pinch`/`key('Enter')`。坐标类操作必须带 `observationId`，先 `ctx.ui.observe()` 再操作，避免点到一个已经不在那里的位置。
+
+App 级操作：`ctx.app.launch({ arguments })`、`ctx.app.terminate()`、`ctx.app.background(durationMs)`。`ctx.app.id` 是配置解析出的当前 App ID。
+
+## 读取与等待
+
+```ts
+await locator.textContent();
+await locator.inputValue();
+await locator.isEnabled(); await locator.isFocused(); await locator.isChecked();
+await locator.count();
+await locator.boundingBox();
+await locator.screenshot();          // PNG Buffer，可经 testInfo.attach 归档
+await locator.waitFor({ state: 'visible', timeoutMs: 5000 });
+```
+
+界面级：`ctx.ui.observe({ projection: 'tree' | 'pixels' | 'combined' })` 抓当前界面；`ctx.ui.keyboardVisible()` 读键盘状态。
+
+规则：不写 `sleep`。所有等待都落在 UI 状态、网络状态或后端状态上。
+
+## 断言 `expect`
+
+`expect` 按被断言对象分派：
+
+```ts
+// Locator
+await expect(locator, 'obligation-id').toBeVisible();
+await expect(locator, 'id').toHaveText('Welcome, 小明');
+await expect(locator, 'id').toBeChecked();
+await expect(locator, 'id').not.toBeChecked();
+
+// 任意值
+await expect(count, 'id').toEqual(1);
+
+// Web 元素（见下）
+await expect(page.locator('#submit'), 'id').toBeEnabled();
+
+// 网络请求
+await expect(request, 'id').toHaveBeenCalled();
+```
+
+第二个参数是 obligationId：这条断言在运行证据里的身份。断言在断言预算内自动重试，超时才失败。另有三个具名入口：`expect.ui(id, selector)`、`expect.uiState(id, { property: 'keyboardVisible' })`、`expect.visual(id, baseline)`、`expect.backend(id, path, { origin })`。
+
+## 网络：`ctx.net`
+
+```ts
+// 声明本格 Mock，格结束自动撤销
+const handle = await ctx.net.mock('规则名', '响应名');     // 引用工作区已有规则
+const inline = await ctx.net.mock([{ id: 'my-rule', action: 'mock', method: 'GET',
+  host: 'api.example.com', path: '/items', status: 200,
+  headers: { 'Content-Type': ['application/json'] }, body: '[]' }]);
+await handle.stop();
+
+// 等待并断言真实请求。match 字段：host/hosts、path、pathRegex、method、query、headers、body
+const request = ctx.net.request({ host: 'lab.vilox.test', method: 'POST', path: '/api/login' });
+await expect(request, 'login-once').toHaveBeenCalled();
+await expect(request, 'login-query').toHaveBeenCalledWith({ query: { q: '中文' } });
+
+// 抓一条完整请求/响应
+const captured = await ctx.net.capture({ host: 'lab.vilox.test', path: '/api/items' });
+
+// 录制一段固定窗口流量，之后可断言精确次数
+const recording = await ctx.net.record();
+// ...操作...
+await recording.stop();
+await expect(request, 'twice').toHaveBeenCalled({ recordingId: recording.recordingId, times: 2 });
+
+// 查看流量与字段（flows 参数：host/path/method/limit）
+await ctx.net.flows({ host: 'lab.vilox.test', limit: 50 });
+await ctx.net.replay('mocks/saved-flow.json');   // 用工作区内录好的流量做 Mock
+```
+
+## WebView：`ctx.web`
+
+```ts
+const targets = await ctx.web.targets();
+const page = await ctx.web.page({ url: targets[0].url, targetId: targets[0].targetId });
+
+await page.locator('#name').fill('Vilox');
+await page.getByRole('button', { name: '提交' }).click();
+await expect(page.locator('#result'), 'web-result').toHaveText('ok');
+
+const shadow = await page.shadow('#host');       // Shadow DOM
+const frame = await page.frame('iframe', expectedUrl);  // iframe
+```
+
+Web Locator 支持 `click/fill/clear/scrollIntoViewIfNeeded/waitFor` 和一组 `is*`/`textContent/inputValue/boundingBox/count` 读取；断言含 `toBeVisible/Hidden/Enabled/Disabled/Editable/Checked/Focused/toHaveText/toHaveValue/toHaveCount` 及 `.not`。
+
+## `agent.check`：模型断言
+
+`ctx.agent.check(expectation, obligationId, options?)` 把一句自然语言期望交给配置的模型，对着当前界面（或指定的 `observations`/`observationId`）判断真假，结果写进运行证据。适合"布局是否合理"这类难以选择器化的断言：
+
+```ts
+await ctx.agent.check('页面顶部显示用户昵称，且没有错位', 'layout-nickname');
+```
+
+配套的 `ctx.agent.waitFor(predicate, options)` 按间隔轮询界面（`projection` 取 `tree`/`pixels`/`combined`/`none`），谓词返回非 `false` 即成功，常用于等待某个 WebView target 出现。
+
+## 后端直通：`ctx.backend`
+
+当后端可达时直接断言服务端事实，不绕 UI：
+
+```ts
+const state = await ctx.backend.get('/qa/state', { origin: 'http://127.0.0.1:8787' });
+await ctx.backend.post('/qa/reset', {});
+await ctx.backend.delete('/qa/cache');
+```
+
+## Fixture 与资源
+
+```ts
+import { fixture } from '@vilox/test';
+
+export const account = fixture('account', async (ctx, use) => {
+  const created = await createAccount(ctx);
+  await use(created);        // 用例拿到值
+  await cleanup(created);    // use 返回后自动执行清理
+});
+
+// 用例里：
+const acct = await ctx.use(account);
+```
+
+同名 fixture 每格只 setup 一次，支持依赖（setup 里再 `ctx.use` 别的 fixture），循环依赖报 `FIXTURE_DEPENDENCY_CYCLE`。格结束按依赖反序清理，清理失败计入用例失败。
+
+## 数据与附件
+
+```ts
+import { data, asset } from '@vilox/test';
+
+const rows = data.csv('cases/data/accounts.csv');   // 配 test.each
+const json = data.json('cases/data/payload.json');
+const bytes = asset('cases/data/image.png');        // Buffer，不得逃出工作区
+
+await ctx.testInfo.attach('screenshot', { body: pngBuffer, contentType: 'image/png' });
+await ctx.testInfo.attach('notes', { body: '文本', contentType: 'text/plain' });
+```
+
+## 录制与编辑
+
+```sh
+vilox case record start --device DEVICE_ID [--path cases/new.vilox.ts] [--from-step N]
+vilox case record stop --recording-id RECORDING_ID
+```
+
+录制把真实设备操作翻译成 `locator.click()`、`type()` 等调用写入用例文件；`fromStep` 先回放前 N 步再接着录。录完通常要手工编辑：把脆弱的坐标操作换成语义 Locator、补上断言、抽公共 helper。编辑后用 `vilox case check --path cases/x.vilox.ts` 做类型检查与收集验证，`vilox case qualify` 可以无模型连跑两遍验证稳定性。
+
+## 插件调用
+
+用例里可以调用已安装插件声明的 action：`ctx.plugin.call(pluginId, action, input?)`。

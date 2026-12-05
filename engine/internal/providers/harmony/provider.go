@@ -20,13 +20,15 @@ import (
 
 type Provider struct {
 	*providers.PlatformProvider
-	emulatorTool   string
-	processTool    string
-	socketTool     string
-	editorMu       sync.Mutex
-	editorServices map[string]*editorCaptureService
-	proxyMu        sync.Mutex
-	proxyPorts     map[string]int
+	ExecutorArtifact     string
+	ExecutorTestArtifact string
+	emulatorTool         string
+	processTool          string
+	socketTool           string
+	editorMu             sync.Mutex
+	editorServices       map[string]*editorCaptureService
+	proxyMu              sync.Mutex
+	proxyPorts           map[string]int
 }
 
 func New(tool string, r *providers.AgentRegistry) *Provider {
@@ -123,6 +125,12 @@ func hapMetadata(path string) (hapManifest, error) {
 func hapIdentity(path string) (string, error) { m, e := hapMetadata(path); return m.App.BundleName, e }
 
 func (p *Provider) PlanPreparation(ctx context.Context, r contracts.PreparationRecord, prep providers.Preparation) (contracts.PreparationRecord, error) {
+	if prep.Artifact == "" {
+		prep.Artifact = p.ExecutorArtifact
+	}
+	if prep.TestArtifact == "" {
+		prep.TestArtifact = p.ExecutorTestArtifact
+	}
 	artifact, e := filepath.Abs(prep.Artifact)
 	if e != nil {
 		return r, e

@@ -45,14 +45,24 @@ func takeHelp(args []string) ([]string, bool) {
 	return out, help
 }
 
+func helpCommand(args []string) int {
+	if err := catalogHelp(os.Stdout, args); err != nil {
+		writeCLIError(os.Stderr, err)
+		return cliErrorExit(err)
+	}
+	return 0
+}
+
 func run() int {
 	f := flag.NewFlagSet("vilox", flag.ContinueOnError)
+	f.SetOutput(io.Discard)
 	root := f.String("state", client.DefaultRoot(), "state root")
 	socket := f.String("socket", "", "UDS endpoint")
 	workspace := f.String("workspace", os.Getenv("VILOX_WORKSPACE"), "workspace ID (or explicit VILOX_WORKSPACE)")
 	_ = f.Bool("json", false, "emit JSON (the default output format)")
 	global, args := globalFlags(os.Args[1:])
-	if f.Parse(global) != nil {
+	if err := f.Parse(global); err != nil {
+		writeCLIError(os.Stderr, errors.New("INVALID_REQUEST: "+err.Error()))
 		return 64
 	}
 	if len(args) == 0 {
@@ -71,9 +81,9 @@ func run() int {
 	}
 	if args[0] == "help" {
 		if len(args) == 1 {
-			return catalogHelp(os.Stdout, nil)
+			return helpCommand(nil)
 		}
-		return catalogHelp(os.Stdout, args[1:])
+		return helpCommand(args[1:])
 	}
 	if args[0] == "mcp" {
 		if *socket == "" {
@@ -86,6 +96,12 @@ func run() int {
 			*socket = client.Socket(*root)
 		}
 		return webCommand(*root, *socket, args[1:])
+	}
+	if args[0] == "doctor" {
+		return doctorCommand(*root, *socket, args[1:])
+	}
+	if args[0] == "init" {
+		return initCommand(*root, *socket, args[1:])
 	}
 	if args[0] == "exec" {
 		program, err := parseProgramCommand(*workspace, args[1:])
@@ -113,13 +129,13 @@ func run() int {
 	args, help := takeHelp(args)
 	if help {
 		if len(args) == 0 {
-			return catalogHelp(os.Stdout, nil)
+			return helpCommand(nil)
 		}
 		if method, _ := catalogMethod(args); method == "" && args[0] == "engine" {
 			fmt.Fprintln(os.Stdout, "vilox engine install --runtime DIR | start [--runtime DIR] [--if-needed] | status | stop [--drain] [--wait]")
 			return 0
 		}
-		return catalogHelp(os.Stdout, args)
+		return helpCommand(args)
 	}
 	method, params, parseErr := catalogInvocation(args)
 	if parseErr != nil {

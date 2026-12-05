@@ -16687,7 +16687,7 @@
         "additionalProperties": true
       },
       "workspace": "required",
-      "cli": "case record.start",
+      "cli": "case record start",
       "mcp": "vilox_case",
       "description": "Start recording device actions into a case.",
       "mcpPolicy": "device",
@@ -16730,7 +16730,7 @@
         "additionalProperties": true
       },
       "workspace": "required",
-      "cli": "case record.stop",
+      "cli": "case record stop",
       "mcp": "vilox_case",
       "description": "Stop recording and save the case file.",
       "mcpPolicy": "run",
@@ -17445,7 +17445,7 @@
         "additionalProperties": true
       },
       "workspace": "required",
-      "cli": "mock fromFlow",
+      "cli": "mock from-flow",
       "mcp": "vilox_mock",
       "description": "Create a mock rule from a captured flow.",
       "mcpPolicy": "network",
@@ -17699,7 +17699,7 @@
           },
           "ref": {
             "type": "string",
-            "description": "Backing reference, for example tapd#123, runs/<runId> or repo@<commit>:<path>."
+            "description": "Backing reference, for example PROJ-123, runs/<runId> or repo@<commit>:<path>."
           },
           "tags": {
             "type": "array",
@@ -17956,9 +17956,9 @@
             "type": "string",
             "description": "Free-text requirement or instruction."
           },
-          "tapd": {
+          "issue": {
             "type": "string",
-            "description": "Tapd requirement link or ID."
+            "description": "External issue reference, for example PROJ-123 or a URL."
           },
           "mr": {
             "type": "string",
@@ -17975,7 +17975,7 @@
       "workspace": "required",
       "cli": "task plan",
       "mcp": "vilox_task",
-      "description": "Draft a task plan from text, Tapd or MR input.",
+      "description": "Draft a task plan from text, issue or MR input.",
       "mcpPolicy": "run",
       "result": {
         "type": "object",
@@ -18190,9 +18190,9 @@
       },
       "workspace": "optional",
       "cli": "engine events",
-      "mcp": "vilox_engine",
+      "mcp": "",
       "description": "Subscribe to Engine events over SSE.",
-      "mcpPolicy": "view",
+      "mcpPolicy": "",
       "result": {
         "type": "array",
         "items": {

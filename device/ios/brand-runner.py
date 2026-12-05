@@ -22,10 +22,19 @@ args = p.parse_args()
 products = Path(args.products).resolve()
 runner = products / 'ViloxAutomation-Runner.app'
 assets = runner / 'PlugIns' / 'ViloxAutomation.xctest'
-unsigned = os.environ.get('CODE_SIGNING_ALLOWED') == 'NO'
+# Explicit runner signing material means this build is signed even when the
+# xcodebuild preflight was bypassed with CODE_SIGNING_ALLOWED=NO: iphoneos
+# targets otherwise demand a locally registered profile before compiling,
+# while the only signing decision Vilox accepts is the explicit post-build
+# re-signing below. `unsigned` remains the compile-only product where no
+# signing material was provided at all.
+manual_signing = args.signing_identity not in (None, '-') and args.runner_profile
+unsigned = os.environ.get('CODE_SIGNING_ALLOWED') == 'NO' and not manual_signing
 simulator_adhoc = not unsigned and os.environ.get('PLATFORM_NAME') == 'iphonesimulator'
 if simulator_adhoc and (os.environ.get('CODE_SIGN_IDENTITY') != '-'
                         or args.signing_identity not in (None, '-') or args.runner_profile):
+    raise SystemExit('Simulator Runner branding requires the explicit local ad-hoc identity "-" and no phone profile')
+if os.environ.get('PLATFORM_NAME') == 'iphonesimulator' and manual_signing:
     raise SystemExit('Simulator Runner branding requires the explicit local ad-hoc identity "-" and no phone profile')
 
 def read(bundle):
@@ -67,12 +76,35 @@ def profile(path):
     entitlements = value.get('Entitlements', {})
     app_id = entitlements.get('application-identifier', '')
     teams = value.get('TeamIdentifier', [])
-    if len(teams) != 1 or app_id != teams[0] + '.' + RUNNER_ID:
+    # A development wildcard profile (<team>.*) is an explicit profile for this
+    # team and covers the Runner App ID without registering a new one; the
+    # wrapper entitlement still carries the exact Runner App ID and is checked
+    # against it below. Anything else must name the exact Runner App ID.
+    wildcard = teams[0] + '.*' if len(teams) == 1 else ''
+    if len(teams) != 1 or (app_id != teams[0] + '.' + RUNNER_ID and app_id != wildcard):
         raise SystemExit('Runner requires the explicit wrapper App ID and one actual profile Team')
     if value['ExpirationDate'].replace(tzinfo=datetime.timezone.utc) <= datetime.datetime.now(datetime.timezone.utc):
         raise SystemExit('Runner profile has expired')
     return value
 
+def profile_app_id(authorized):
+    """The exact App ID the Runner process must claim for this profile.
+
+    A wildcard profile embeds <team>.* while the signed process entitlement
+    still names the exact Runner App ID, matching how Xcode automatic signing
+    combines the two. An exact profile names it directly.
+    """
+    app_id = authorized['Entitlements']['application-identifier']
+    team = authorized['TeamIdentifier'][0]
+    if app_id == team + '.*':
+        return team + '.' + RUNNER_ID
+    return app_id
+
+def app_id_matches_profile(entitlement_app_id, authorized):
+    profile_app = authorized['Entitlements']['application-identifier']
+    if profile_app.endswith('.*'):
+        return entitlement_app_id == profile_app_id(authorized)
+    return entitlement_app_id == profile_app
 def checked(bundle):
     info = read(bundle)
     code_type(bundle, 'EXECUTE')
@@ -104,7 +136,7 @@ def checked(bundle):
     elif not unsigned:
         entitlement = actual_entitlements(bundle)
         authorized = profile(bundle / 'embedded.mobileprovision')
-        if entitlement.get('application-identifier') != authorized['Entitlements']['application-identifier']:
+        if not app_id_matches_profile(entitlement.get('application-identifier', ''), authorized):
             raise SystemExit('Runner executable App ID differs from its embedded profile')
         if entitlement.get('com.apple.developer.team-identifier') != authorized['TeamIdentifier'][0]:
             raise SystemExit('Runner executable Team differs from its embedded profile')
@@ -169,7 +201,7 @@ with tempfile.TemporaryDirectory(prefix='.vilox-runner-brand-', dir=products) as
         sign_test_code(candidate, args.signing_identity)
         authorized = profile(Path(args.runner_profile).resolve())
         old = actual_entitlements(runner)
-        old['application-identifier'] = authorized['Entitlements']['application-identifier']
+        old['application-identifier'] = profile_app_id(authorized)
         old['com.apple.developer.team-identifier'] = authorized['TeamIdentifier'][0]
         if 'get-task-allow' in authorized['Entitlements']:
             old['get-task-allow'] = authorized['Entitlements']['get-task-allow']

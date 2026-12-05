@@ -2,7 +2,7 @@ package main
 
 import (
 	"context"
-	"dev.vilox/engine/internal/providers/ios/inspectorhelper"
+	"dev.vilox/engine/internal/providers/ios/webinspector"
 	"fmt"
 	"os"
 	"os/signal"
@@ -16,7 +16,7 @@ func main() {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
-	if err := inspectorhelper.Run(ctx, os.Args[2]); err != nil {
+	if err := webinspector.Run(ctx, os.Args[2]); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
