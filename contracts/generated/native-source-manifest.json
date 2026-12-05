@@ -1,6 +1,6 @@
 {
   "android": {
-    "sourceHash": "61d13e1a82d85278139eca07624d8f1651e6890860a95bb7ba765347a720b205",
+    "sourceHash": "e8471c29ee9df3a415aae890c0fd679cc7f97a3f8f0765cf0fc3ba7d0121046c",
     "files": [
       {
         "path": "device/android/app/build.gradle.kts",
@@ -84,7 +84,7 @@
       },
       {
         "path": "device/android/app/src/main/java/dev/vilox/mobile/PointerPress.kt",
-        "sha256": "8fb8d451cbef56873801316d501740d72656a97ee4093cffe2c438775b3ca179"
+        "sha256": "a260886743fb5c857583f9a5b174977769416320321289c36bbfe3d9b692078d"
       },
       {
         "path": "device/android/app/src/main/java/dev/vilox/mobile/RuntimeService.kt",
