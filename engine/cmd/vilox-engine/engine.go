@@ -162,6 +162,7 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 		}
 		return proxy, true
 	})
+	a.SetCAReadiness(n.CAReadiness)
 	supervisor := &workersup.Supervisor{Store: db, Node: c.node, Bootstrap: c.worker, Socket: c.socket}
 	defer func() {
 		cleanup, cancel := context.WithTimeout(context.Background(), orchestrator.ShutdownTimeout)

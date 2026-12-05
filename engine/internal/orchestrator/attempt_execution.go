@@ -7,6 +7,7 @@ import (
 	"errors"
 	"log/slog"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -62,6 +63,7 @@ type cellRun struct {
 	mocks        []mockRegistration
 	recordings   map[string]*networkRecordingState
 	evidence     []string
+	caChecked    bool
 }
 
 type mockRegistration struct {
@@ -126,8 +128,18 @@ func (o *Orchestrator) ExecuteCell(ctx context.Context, job CellJob) error {
 			reason = operationFailure(err)
 			return nil
 		}
+		if captureInUse(c.workspace, c.test, rules) {
+			if caReason := caNotInstalled(ctx, o.Net, c.device); caReason != "" {
+				reason = caReason
+				return nil
+			}
+			c.caChecked = true
+		}
 		if _, err := o.Net.EnsureDevice(ctx, c.device); err != nil {
-			reason = "CAPTURE_UNAVAILABLE"
+			reason = errs.CodeOf(err)
+			if reason == "" {
+				reason = "CAPTURE_UNAVAILABLE"
+			}
 			return nil
 		}
 		c.flowStartSeq = lastFlowSeq(o.Net.FlowsSince(c.device.DeviceID, 0))
@@ -336,4 +348,15 @@ func operationFailure(err error) string {
 		return "OPERATION_FAILED"
 	}
 	return code
+}
+
+// caNotInstalled reports why capture cannot start, or "" when the device is
+// known to trust the Vilox CA or its trust store cannot be read.
+func caNotInstalled(ctx context.Context, n *netplane.Netplane, device contracts.Device) string {
+	ca := n.CAReadiness(ctx, device)
+	if ca.Status != "needs_setup" {
+		return ""
+	}
+	detail := strings.TrimPrefix(ca.Basis, "CA_NOT_INSTALLED: ")
+	return "CA_NOT_INSTALLED: 设备未安装 Vilox 抓包证书（" + detail + "）。先执行：vilox capture ca --device-id " + device.DeviceID
 }

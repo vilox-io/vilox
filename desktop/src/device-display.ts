@@ -51,6 +51,19 @@ export function deviceSummaryLine(
     + (withVersion && device?.osVersion ? ` · ${device.osVersion}` : "");
 }
 
+export function captureCALabel(ca?: DeviceSummary["ca"]) {
+  switch (ca?.status) {
+    case "ready":
+      return "已安装";
+    case "needs_setup":
+      return "未安装";
+    case "unknown":
+      return "无法检测";
+    default:
+      return "待确认";
+  }
+}
+
 export function deviceStatus(device: Pick<DeviceSummary, "state" | "connection" | "occupiedBy">) {
   if (device.connection === "offline")
     return { tone: "muted" as StatusTone, label: "离线", selectable: false, reason: "设备离线", detail: "设备已离线。" };

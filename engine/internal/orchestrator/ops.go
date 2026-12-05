@@ -11,6 +11,7 @@ import (
 	"image/draw"
 	"image/png"
 	"log/slog"
+	"strings"
 	"time"
 
 	"dev.vilox/engine/internal/authz"
@@ -67,6 +68,17 @@ func (o *Orchestrator) Op(ctx context.Context, principal authz.Principal, worksp
 }
 
 func (o *Orchestrator) executeOperation(ctx context.Context, c *cellRun, operation string, params map[string]any) stepOutcome {
+	if strings.HasPrefix(operation, "net.") && o.Net != nil {
+		if err := o.Net.CheckIOSSimulatorProxy(ctx, c.device); err != nil {
+			return stepOutcome{Err: err}
+		}
+		if !c.caChecked {
+			c.caChecked = true
+			if reason := caNotInstalled(ctx, o.Net, c.device); reason != "" {
+				return stepOutcome{Err: errors.New(reason)}
+			}
+		}
+	}
 	switch operation {
 	case "launch", "terminate", "background":
 		return o.appOperation(ctx, c, operation, params)

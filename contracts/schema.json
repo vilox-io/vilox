@@ -44,6 +44,10 @@
         },
         "proxy": {
           "$ref": "#/$defs/DeviceProxy"
+        },
+        "ca": {
+          "$ref": "#/$defs/Readiness",
+          "description": "Capture CA readiness. status ready means the Vilox CA is in the device trust store, needs_setup means it is absent, unknown means this platform cannot be read without a privileged path. basis carries the evidence code."
         }
       },
       "required": [

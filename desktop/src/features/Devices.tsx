@@ -44,7 +44,8 @@ import {
   type InspectionSnapshot,
 } from "./Inspector";
 import { LogPanel } from "./device/LogPanel";
-import { connectionLabel, deviceKindLabel, deviceStatus, platformLabel } from "../device-display";
+import { captureCALabel, connectionLabel, deviceKindLabel, deviceStatus, platformLabel } from "../device-display";
+import { captureCA } from "./mock/rpc";
 import { WirelessConnection } from "./WirelessConnection";
 import { Preview } from "../Preview";
 import {
@@ -146,6 +147,8 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
   const [renameError, setRenameError] = useState("");
   const [preparingId, setPreparingId] = useState("");
   const [prepareError, setPrepareError] = useState("");
+  const [caBusy, setCaBusy] = useState(false);
+  const [caError, setCAError] = useState("");
   const [recordingBusy, setRecordingBusy] = useState(false);
   const [frameRevision, setFrameRevision] = useState(0);
   const [frameBusy, setFrameBusy] = useState(false);
@@ -290,6 +293,24 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
         : "无法开始录制。");
     } finally {
       setRecordingBusy(false);
+    }
+  }
+
+  async function installCA() {
+    if (!selected || !online || !workspace || caBusy) return;
+    setCaBusy(true);
+    setCAError("");
+    try {
+      const result = await captureCA(workspace, selected.deviceId);
+      await refreshDevices();
+      if (result.installed) toast("抓包证书已安装", "ok");
+      else if (selected.platform === "android" || selected.platform === "harmony")
+        toast("证书已放到设备上，请在系统设置中信任", "info");
+      else toast("证书文件已生成，请在 iPhone 上手动安装并信任", "info");
+    } catch (reason) {
+      setCAError(reason instanceof Error ? reason.message : "证书安装失败。");
+    } finally {
+      setCaBusy(false);
     }
   }
 
@@ -493,7 +514,18 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
           )}
           <div className="devices-inline">
             <ShieldCheck size={16} strokeWidth={1.75} />
-            <span className="devices-note">代理和抓包证书在抓包页管理。</span>
+            <span className="devices-note">
+              抓包证书
+              <StatusDot
+                tone={selected.ca?.status === "ready" ? "ok" : selected.ca?.status === "needs_setup" ? "warn" : "muted"}
+                label={captureCALabel(selected.ca)}
+              />
+            </span>
+            {selected.ca?.status !== "ready" && (
+              <Button size="sm" variant="primary" disabled={!online || caBusy} onClick={() => void installCA()}>
+                {caBusy ? "安装中..." : "安装证书"}
+              </Button>
+            )}
             <Button
               size="sm"
               variant="ghost"
@@ -506,6 +538,10 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
               打开抓包
             </Button>
           </div>
+          {selected.ca?.status === "unknown" && (
+            <p className="devices-note">{selected.ca.basis || "这个平台没有只读的证书查询接口。"}</p>
+          )}
+          {caError && <p className="devices-note">{caError}</p>}
         </section>
       </div>
     </Drawer>
@@ -572,6 +608,7 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
                           .filter(Boolean)
                           .join(" · ")}
                       </span>
+                      <span>抓包证书 · {captureCALabel(device.ca)}</span>
                       {device.proxy?.hint && <span>{device.proxy.hint}</span>}
                     </span>
                     <StatusDot tone={itemState.tone} label={itemState.label} />

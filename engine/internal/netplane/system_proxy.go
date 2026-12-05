@@ -109,3 +109,16 @@ func parseSystemProxyEndpoint(values map[string]string, prefix string) *url.URL 
 	// HTTPS destinations. HTTPS reaches the upstream through CONNECT.
 	return &url.URL{Scheme: "http", Host: net.JoinHostPort(host, strconv.Itoa(port))}
 }
+
+// macProxyPointsAtVilox reads the live system proxy instead of the cached
+// upstream policy: a takeover has to be visible at the next network step.
+func macProxyPointsAtVilox(ctx context.Context, port int) (bool, error) {
+	output, err := runMacCommand(ctx, "/usr/sbin/scutil", "--proxy")
+	if err != nil {
+		return false, err
+	}
+	policy := parseSystemProxy(output)
+	want := net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
+	return policy.http != nil && policy.http.Host == want &&
+		policy.https != nil && policy.https.Host == want, nil
+}
