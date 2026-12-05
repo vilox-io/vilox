@@ -67,6 +67,33 @@ func networkRules(ctx context.Context, d workersup.Definition, t workersup.Manif
 	}
 	return rules, nil
 }
+
+// captureInUse reports whether one cell's declared behavior needs the proxy to
+// decrypt TLS: mock rules, capture hosts, environment overrides and tests that
+// assert network facts all imply capture. A cell with none of those only uses
+// the UI and must run without the capture CA.
+func captureInUse(w contracts.Workspace, t workersup.ManifestTest, rules []netplane.Rule) bool {
+	if len(rules) > 0 || t.Options.Network.Scope != "" || t.Options.Network.Environment != nil {
+		return true
+	}
+	if len(w.CaptureHosts) > 0 || w.NetworkEnvironment != nil {
+		return true
+	}
+	for _, requirement := range t.Options.Requires {
+		switch value := requirement.(type) {
+		case string:
+			if value == "network" {
+				return true
+			}
+		case map[string]any:
+			if value["source"] == "network" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func substitute(v any, vars map[string]any) (any, error) {
 	switch x := v.(type) {
 	case string:

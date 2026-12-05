@@ -192,6 +192,8 @@ func parseMacProxySetting(output []byte) macProxySetting {
 	return setting
 }
 
+// applyMacProxySetting writes the saved endpoint before the state, including
+// for a disabled original, so its server and port survive the restore.
 func applyMacProxySetting(ctx context.Context, service, kind string, setting macProxySetting) error {
 	if setting.Server != "" && setting.Port > 0 {
 		if _, err := runMacCommand(ctx, "/usr/sbin/networksetup", "-set"+kind, service, setting.Server, strconv.Itoa(setting.Port)); err != nil {
@@ -207,12 +209,10 @@ func applyMacProxySetting(ctx context.Context, service, kind string, setting mac
 }
 
 // EnableMacSystemProxy points the primary service's HTTP and HTTPS proxy at
-// 127.0.0.1:port. A snapshot left by a crashed Engine is restored first so the
-// saved original is never Vilox itself.
+// 127.0.0.1:port. The current settings are the original only when they are not
+// Vilox's own endpoint; a leftover Vilox endpoint is reported instead of being
+// recorded as the original.
 func EnableMacSystemProxy(ctx context.Context, stateDir string, port int) error {
-	if err := RestoreMacSystemProxy(ctx, stateDir); err != nil {
-		return err
-	}
 	service, err := primaryNetworkService(ctx)
 	if err != nil {
 		return err
@@ -226,6 +226,9 @@ func EnableMacSystemProxy(ctx context.Context, stateDir string, port int) error 
 		return err
 	}
 	snapshot := macProxySnapshot{Service: service, Port: port, Web: parseMacProxySetting(web), Secure: parseMacProxySetting(secure)}
+	if macProxySettingIsVilox(snapshot.Web, port) || macProxySettingIsVilox(snapshot.Secure, port) {
+		return errors.New("MAC_PROXY_SNAPSHOT_IS_VILOX")
+	}
 	raw, err := json.Marshal(snapshot)
 	if err != nil {
 		return err
@@ -241,6 +244,12 @@ func EnableMacSystemProxy(ctx context.Context, stateDir string, port int) error 
 		return err
 	}
 	return applyMacProxySetting(ctx, service, "securewebproxy", own)
+}
+
+// A disabled setting is not in effect, so its leftover endpoint (networksetup
+// cannot clear one) is never mistaken for Vilox still owning the proxy.
+func macProxySettingIsVilox(setting macProxySetting, port int) bool {
+	return setting.Enabled && setting.Port == port && (setting.Server == "127.0.0.1" || setting.Server == "localhost")
 }
 
 // RestoreMacSystemProxy reapplies the saved original settings if the system

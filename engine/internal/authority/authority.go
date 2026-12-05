@@ -20,6 +20,7 @@ type Authority struct {
 	aliases      map[string]string
 	prepared     map[string]contracts.Device
 	proxyPlanner func(contracts.Device) (contracts.DeviceProxy, bool)
+	caReadiness  func(context.Context, contracts.Device) contracts.Readiness
 	SaveAlias    func(ctx context.Context, deviceID, name string) error
 	Emit         func(event map[string]any)
 }
@@ -40,6 +41,14 @@ func New(ps []providers.Provider) *Authority {
 func (a *Authority) SetProxyPlanner(plan func(contracts.Device) (contracts.DeviceProxy, bool)) {
 	a.mu.Lock()
 	a.proxyPlanner = plan
+	a.mu.Unlock()
+}
+
+// SetCAReadiness wires the capture CA probe into the device projection. The
+// Authority itself does not own the CA or the platform tools.
+func (a *Authority) SetCAReadiness(probe func(context.Context, contracts.Device) contracts.Readiness) {
+	a.mu.Lock()
+	a.caReadiness = probe
 	a.mu.Unlock()
 }
 

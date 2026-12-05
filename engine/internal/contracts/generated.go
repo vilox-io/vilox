@@ -4,7 +4,7 @@ package contracts
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "ca74185ee010fae255925246779cac213320728cbf1a89a9d5fe61a836c46f02"
+const SchemaHash = "394f2b4946dc57604f905f02ad1c08cacce0dbbfbbb1326e752cdaa3eae713a2"
 const NativeSchemaHash = "97a186c677d6a294b6743f27e2cac36c7e93e821158126d9c01747d4ba1a7b6d"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
@@ -957,6 +957,7 @@ type DeviceSummary struct {
 	State      string      `json:"state"`
 	OccupiedBy string      `json:"occupiedBy,omitempty,omitzero"`
 	Proxy      DeviceProxy `json:"proxy,omitempty,omitzero"`
+	Ca         Readiness   `json:"ca,omitempty,omitzero"`
 }
 type DiscoveryFailure struct {
 	Platform string `json:"platform"`
@@ -2502,4 +2503,4 @@ var Methods = map[string]MethodInfo{
 	"attempt.op":        {"attempt", false, false, "required", "", "", "", "attempt.op through the authoritative Vilox Engine.", "caller", false},
 }
 
-var NativeSourceHashes = map[string]string{"android": "e8471c29ee9df3a415aae890c0fd679cc7f97a3f8f0765cf0fc3ba7d0121046c", "ios": "5b0981eb65dd312c6b521d0d44c0c43a15f3c06cf4ec242f6b9896a72c485d1f", "harmony": "328fba46aad51de10090c5142ac78a45759a93c9b99cf81eb47c73fcbe20c4ec"}
+var NativeSourceHashes = map[string]string{"android": "61d13e1a82d85278139eca07624d8f1651e6890860a95bb7ba765347a720b205", "ios": "5b0981eb65dd312c6b521d0d44c0c43a15f3c06cf4ec242f6b9896a72c485d1f", "harmony": "328fba46aad51de10090c5142ac78a45759a93c9b99cf81eb47c73fcbe20c4ec"}

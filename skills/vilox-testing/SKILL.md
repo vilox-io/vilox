@@ -39,7 +39,7 @@ MCP(`vilox mcp`,stdio)把同一批方法合并成 13 个工具,参数为
 - `device.list` 不需要工作区,返回 `{devices, failures}`:`devices` 是
   `deviceId`、平台(`android/ios/harmony`)、`kind`(`physical/simulator/unknown`)、
   连接方式、系统版本、状态(`idle/running/needsPrepare/error`)、占用者
-  `occupiedBy` 和 `proxy`;`failures` 是 adb、hdc、simctl、devicectl 等
+  `occupiedBy`、`proxy` 和抓包证书状态 `ca`;`failures` 是 adb、hdc、simctl、devicectl 等
   发现源各自的 `{platform, source, code, message}` 失败记录。设备数少或为空时
   先看 `failures`,不要当作没有设备。
 - `device.connect` 配对连接无线设备:`platform` 必填;Android 用
@@ -153,6 +153,26 @@ iOS 真机需用户在设备上自行安装。`capture.start` 和运行用例不
   结束或关闭时撤销;在 WLAN 代理中填 `127.0.0.1:<端口>`。
 - HarmonyOS 真机和 iPhone 真机:在 WLAN/Wi-Fi 代理中手动填 Mac 局域网
   IP 加端口。
+
+`device.list` 的 `ca` 就是这台设备的证书状态:`status=ready` 已安装、
+`needs_setup` 未安装、`unknown` 无法检测,`basis` 给出检测依据。检测只读、不
+root、不安装:
+
+- Android:仅当 adb 已经是 root 时读 `/data/misc/user/0/cacerts-added/<hash>.0`
+  并与 `vilox-ca.pem` 比对;AndroidCAStore 对用户证书的可见性未文档化且随版本
+  不一致,执行器没有可靠依据,未 root 时为 `unknown`。
+- iOS 模拟器:只读宿主机上的模拟器信任库
+  `~/Library/Developer/CoreSimulator/Devices/<UDID>/data/private/var/protected/trustd/private/TrustStore.sqlite3`,
+  用证书 SHA-256 查 `tsettings`;文件不存在或查询失败为 `unknown`(`simctl keychain`
+  本身只能添加或重置)。
+- iOS 真机、鸿蒙:没有只读的信任库查询(`SecTrustCopyAnchorCertificates`/鸿蒙
+  证书管理查询不向普通执行器开放),为 `unknown`。
+
+用到抓包的格(mock 规则、`captureHosts`、环境 `hostsOverrides`、`requires`
+声明 `network`,或运行中调用 `net.*`)在开始前若目标是 `needs_setup`,该格直接
+失败为 `CA_NOT_INSTALLED`,并在原因里给出 `vilox capture ca --device-id <id>`;
+`unknown` 不拦。Studio 设备页显示同一状态,未安装时提供"安装证书"按钮,效果
+等同 `capture.ca`。
 
 `device.list` 中每台的 `proxy.address`、`proxy.hint`、`proxy.mode`
 (`automatic/mac_system/manual`)给出应填地址和提示。

@@ -220,6 +220,29 @@ func (n *Netplane) EnsureDevice(ctx context.Context, device contracts.Device) (s
 	return proxy, nil
 }
 
+// CheckIOSSimulatorProxy fails when another program has replaced the Mac system
+// proxy while an iOS simulator cell depends on it. It deliberately does not
+// reapply Vilox's proxy: the cell must fail instead of running without capture.
+func (n *Netplane) CheckIOSSimulatorProxy(ctx context.Context, device contracts.Device) error {
+	if n == nil || n.capture == nil || device.Platform != "ios" || device.Kind != "simulator" {
+		return nil
+	}
+	n.capture.mu.Lock()
+	started := n.capture.macProxyStarted
+	n.capture.mu.Unlock()
+	if !started {
+		return nil
+	}
+	owned, err := macProxyPointsAtVilox(ctx, MacProxyPort)
+	if err != nil {
+		return err
+	}
+	if !owned {
+		return errors.New("MAC_PROXY_TAKEN_OVER")
+	}
+	return nil
+}
+
 func (n *Netplane) setDeviceProxy(ctx context.Context, device contracts.Device, proxy string) error {
 	if provider := n.proxyProvider(device.Platform); provider != nil {
 		return provider.SetDeviceProxy(ctx, device, proxy)
