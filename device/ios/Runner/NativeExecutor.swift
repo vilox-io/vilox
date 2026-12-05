@@ -2494,9 +2494,7 @@ extension NativeExecutor {
                 // window. On devices whose AX layer tracks the model layer,
                 // this pair of screenshots is the only evidence that the
                 // rendered pixels moved while AX frames stayed at the endpoint.
-                let idleAtFirst = pixelAction &&
-                    (try? ViloxNativeEvents.animationsFinished(for: XCUIApplication(bundleIdentifier: request.app)))?.boolValue == true
-                let firstShot = pixelAction && !idleAtFirst ? XCUIScreen.main.screenshot().image.cgImage : nil
+                let firstShot = pixelAction ? XCUIScreen.main.screenshot().image.cgImage : nil
                 let firstSampledAt = DispatchTime.now().uptimeNanoseconds
                 try await awaitStabilityWindow(since: firstSampledAt)
                 try check()
@@ -2534,27 +2532,19 @@ extension NativeExecutor {
                     : NativeTargetValidation.requiredFields(selectorFields)
                 if try equivalent(first, frame: resolvedFrame, second, frame: resolvedNext, fields: consumed) {
                     // Model-layer AX frames are blind to an in-flight UIView
-                    // animation. Ask XCTest whether any animation is running:
-                    // true means there is no such gap, so admit immediately at
-                    // zero extra cost. false may be an unrelated spinner, so
-                    // decide from target-local pixel displacement instead of
-                    // waiting for global animation idle.
+                    // animation, whose model frame already reads the endpoint.
+                    // Decide from target-local pixel displacement instead of
+                    // global animation state; XCTest's monitor can report idle
+                    // while such an animator is still running.
                     if pixelAction, let target = second, target.index != nil {
-                        let animationsFinished = (try? ViloxNativeEvents.animationsFinished(for: XCUIApplication(bundleIdentifier: request.app)))?.boolValue
-                        if animationsFinished != true {
-                            if idleAtFirst {
-                                frame = resolvedNext
-                                continue
-                            }
-                            let afterShot = XCUIScreen.main.screenshot().image.cgImage
-                            if let firstShot, let afterShot, pixelMotion(frame: resolvedNext, target: target,
-                                                                          firstShot: firstShot, afterShot: afterShot) == true {
-                                // The AX pair is stale because the model layer
-                                // already holds the endpoint; resample under the
-                                // same act deadline and rebuild the pair.
-                                frame = try await admissionSample()
-                                continue
-                            }
+                        let afterShot = XCUIScreen.main.screenshot().image.cgImage
+                        if let firstShot, let afterShot, pixelMotion(frame: resolvedNext, target: target,
+                                                                      firstShot: firstShot, afterShot: afterShot) == true {
+                            // The AX pair is stale because the model layer
+                            // already holds the endpoint; resample under the
+                            // same act deadline and rebuild the pair.
+                            frame = try await admissionSample()
+                            continue
                         }
                     }
                     return (resolvedNext, second)
