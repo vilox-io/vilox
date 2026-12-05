@@ -7,7 +7,6 @@ import android.os.ParcelFileDescriptor
 import android.util.Base64
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
-import java.security.MessageDigest
 import java.util.UUID
 import org.json.JSONObject
 
@@ -86,7 +85,6 @@ internal data class AppCommandResult(val exitCode: Int, val output: String, val 
             if (stream == null) return JSONObject().put("availability", "missing")
             return JSONObject().put("availability", "captured").put("capturedSize", stream.bytes.size)
                 .put("observedSize", stream.observedSize)
-                .put("sha256", MessageDigest.getInstance("SHA-256").digest(stream.bytes).joinToString("") { "%02x".format(it) })
                 .put("complete", stream.complete).put("truncated", stream.truncated)
                 .put("chunks", (stream.bytes.size + chunkSize - 1) / chunkSize)
                 .put("readFailure", stream.readFailure ?: JSONObject.NULL)
