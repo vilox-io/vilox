@@ -1,10 +1,5 @@
 package dev.vilox.mobile
 
-import java.security.cert.X509Certificate
-import java.security.cert.CertificateFactory
-import java.security.MessageDigest
-import java.security.KeyStore
-import android.util.Base64
 import android.app.UiAutomation
 import android.content.Context
 import dev.vilox.mobile.protocol.PROTOCOL_VERSION
@@ -39,33 +34,6 @@ internal class NativeRuntime(
         .put("deviceId", config.deviceId).put("platform", "android")
         .put("session", encoded(session.status())).put("capabilities", executor.capabilities())
 
-    private fun captureTrust(payload: JSONObject): JSONObject {
-        require(payload.getString("deviceId") == config.deviceId &&
-            payload.getString("preparationId") == config.preparationId) { "NETWORK_CAPTURE_TRUST_BINDING_CHANGED" }
-        val expected = payload.getString("caSha256")
-        val expectedDigest = expected.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
-        val certificateFactory = CertificateFactory.getInstance("X.509")
-        val rootDER = Base64.decode(payload.getString("caDer"), Base64.DEFAULT)
-        val digest = MessageDigest.getInstance("SHA-256")
-        require(MessageDigest.isEqual(digest.digest(rootDER), expectedDigest)) {
-            "NETWORK_CAPTURE_TRUST_REQUEST_INVALID"
-        }
-        val leafDER = Base64.decode(payload.getString("leafDer"), Base64.DEFAULT)
-        val leaf = certificateFactory.generateCertificate(leafDER.inputStream()) as X509Certificate
-        val trustedRoots = KeyStore.getInstance("AndroidCAStore").apply { load(null) }
-        val trusted = trustedRoots.aliases().asSequence().any { alias ->
-            val installedRoot = trustedRoots.getCertificate(alias) as? X509Certificate ?: return@any false
-            if (!MessageDigest.isEqual(digest.digest(installedRoot.encoded), expectedDigest)) return@any false
-            runCatching {
-                installedRoot.checkValidity()
-                leaf.checkValidity()
-                leaf.verify(installedRoot.publicKey)
-            }.isSuccess
-        }
-        return JSONObject().put("deviceId", config.deviceId).put("preparationId", config.preparationId)
-            .put("caSha256", expected).put("trustVerified", trusted)
-    }
-
     private fun verifySdk(expectedSessionId: String? = null) {
         val (current, native, task) = synchronized(lifecycle) {
             if (expectedSessionId != null) require(expectedSessionId == session.id) { "EXECUTION_SESSION_CHANGED" }
@@ -76,14 +44,13 @@ internal class NativeRuntime(
             android.util.Log.e("ViloxNative", "SDK qualification failed: preparationId=" +
                 config.preparationId + " sessionId=" + current.id, error)
             throw NativeQualificationFailure()
-        } finally { current.finishRead(task) }
+        } finally { current.release(task) }
     }
 
     fun request(path: String, payload: JSONObject, readCurrent: () -> Unit = {}): JSONObject {
         val started = System.nanoTime()
         try {
         when (path) {
-            "/v2/network-capture/trust" -> return captureTrust(payload)
             "/v2/hello" -> {
                 require(payload.getString("deviceId") == config.deviceId) { "EXECUTION_DEVICE_CHANGED" }
                 if (payload.optBoolean("verifySDK")) verifySdk()
@@ -120,7 +87,7 @@ internal class NativeRuntime(
                 val deadlineMs = if (timeoutMs > Long.MAX_VALUE - startedMs) Long.MAX_VALUE else startedMs + timeoutMs
                 val (native, admission) = synchronized(lifecycle) {
                     Pair(executor, session.begin(payload.getString("requestId"),
-                        payload.getString("sessionId"), payload.getString("sequence"), deadlineMs))
+                        payload.getString("sessionId"), deadlineMs))
                 }
                 return when (admission) {
                     is ExecutionSession.Admission.Rejected -> encoded(admission.reply)
@@ -130,21 +97,24 @@ internal class NativeRuntime(
             "/v2/act" -> {
                 val request = Json.decodeFromString<NativeActRequest>(payload.toString())
                 val (current, native, admission) = synchronized(lifecycle) {
-                    Triple(session, executor, session.beginAction(request.actionId, request.sessionId,
-                        request.sequence, canonical(payload)))
+                    Triple(session, executor, session.begin(request.actionId, request.sessionId))
                 }
                 val result = when (admission) {
-                    is ExecutionSession.ActionAdmission.Existing -> admission.result ?: throw NativeActionRunning()
-                    is ExecutionSession.ActionAdmission.Rejected -> NativeActResult(request.actionId, request.sessionId,
-                        "not_applied", admission.code, timing = NativeActTiming(0, 0, 0, 0))
-                    is ExecutionSession.ActionAdmission.Accepted -> {
+                    is ExecutionSession.Admission.Rejected -> NativeActResult(request.actionId, request.sessionId,
+                        "not_applied", when (admission.reply.code) {
+                            "NATIVE_SESSION_CHANGED" -> "SESSION_CHANGED"
+                            "EXECUTION_SESSION_STOPPING" -> "SESSION_STOPPING"
+                            else -> "SESSION_BUSY"
+                        }, timing = NativeActTiming(0, 0, 0, 0))
+                    is ExecutionSession.Admission.Accepted -> {
                         val completed = try { native.act(request, admission.task, readCurrent) }
                         catch (error: Exception) {
                             android.util.Log.e("ViloxNative", "Act outcome unavailable actionId=${request.actionId}", error)
-                            NativeActResult(request.actionId, request.sessionId, "not_applied", "INJECTION_UNCONFIRMED",
+                            NativeActResult(request.actionId, request.sessionId, "unknown", "INJECTION_UNCONFIRMED",
                                 timing = NativeActTiming(0, 0, 0, 0))
+                        } finally {
+                            current.release(admission.task)
                         }
-                        current.finishAction(admission.task, completed)
                         completed
                     }
                 }
@@ -185,7 +155,7 @@ internal class NativeRuntime(
                 catch (error: Exception) {
                     android.util.Log.e("ViloxNative", "native read failed: $path", error)
                     throw NativeReadFailure("NATIVE_OBSERVATION_CAPTURE_FAILED")
-                } finally { current.finishRead(task) }
+                } finally { current.release(task) }
             }
             else -> throw IllegalArgumentException("NATIVE_METHOD_UNSUPPORTED")
         }
@@ -201,16 +171,6 @@ internal class NativeRuntime(
         }
     }
 
-    private fun canonical(value: Any): String = when (value) {
-        is JSONObject -> value.keys().asSequence().toList().sorted().joinToString(",", "{", "}") {
-            JSONObject.quote(it) + ":" + canonical(value.get(it))
-        }
-        is org.json.JSONArray -> (0 until value.length()).joinToString(",", "[", "]") { canonical(value.get(it)) }
-        is String -> JSONObject.quote(value)
-        is Number -> java.math.BigDecimal(value.toString()).stripTrailingZeros().toPlainString()
-        else -> value.toString()
-    }
-
     /** Closing a running SDK call is never presented as completed cleanup. */
     fun close() = synchronized(lifecycle) {
         if (session.stop().state == "stopped") executor.close()
@@ -220,4 +180,3 @@ internal class NativeRuntime(
 internal class NativeReadFailure(val code: String) : IllegalStateException(code)
 internal class NativeQualificationFailure : IllegalStateException("NATIVE_SDK_CHANNEL_UNAVAILABLE")
 internal class ReadAbandoned : IllegalStateException("NATIVE_READ_ABANDONED")
-internal class NativeActionRunning : IllegalStateException("NATIVE_ACTION_RUNNING")

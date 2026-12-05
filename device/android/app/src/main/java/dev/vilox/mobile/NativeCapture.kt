@@ -530,12 +530,7 @@ internal class NativeCapture(private val ui: UiAutomation, private val session: 
     }
 
     private fun publish(capture: String, projection: String, frame: Frame): JSONObject {
-        val proof = JSONObject().put("method", when (projection) {
-            "tree" -> "tree-only-v1"
-            "pixels" -> "pixels-only-v1"
-            else -> "android-ax-bookends-v1"
-        }).put("source", JSONObject().put("sessionId", frame.sessionId))
-        val result = JSONObject().put("projection", projection).put("capture", proof)
+        val result = JSONObject().put("projection", projection)
             .put("appContext", frame.app).put("captureSeq", capture).put("sessionId", frame.sessionId)
             .put("viewport", JSONObject().put("physicalSize", JSONArray(listOf(frame.width, frame.height)))
                 .put("logicalSize", JSONArray(listOf(frame.width, frame.height)))
@@ -702,7 +697,6 @@ internal class NativeCapture(private val ui: UiAutomation, private val session: 
         val ref = selected?.getString("nodeId")
         return JSONObject().put("captureSeq", command.getJSONObject("observation").getString("captureSeq"))
             .put("windowId", source.windowId).put("targetRef", ref ?: JSONObject.NULL)
-            .put("retainedTargetHandleHash", ref?.let { source.targets[it]?.hashCode() } ?: JSONObject.NULL)
             .put("targetBounds", selected?.optJSONArray("bounds") ?: JSONObject.NULL)
     }
 

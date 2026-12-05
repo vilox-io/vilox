@@ -118,9 +118,6 @@ class ViloxInstrumentation : Instrumentation() {
                     }
                     respond(connection, JSONObject().put("code", error.code).put("method", frame.path.substringAfterLast('/')), status, true)
                     return@use
-                } catch (_: NativeActionRunning) {
-                    respond(connection, JSONObject().put("code", "NATIVE_ACTION_RUNNING").put("method", "act"), 409, true)
-                    return@use
                 } catch (_: Exception) {
                     respond(connection, JSONObject().put("code", "NATIVE_REQUEST_INVALID").put("method", frame.path.substringAfterLast('/')), 400, true)
                     return@use
