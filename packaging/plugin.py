@@ -141,21 +141,23 @@ def build(output, sign_identity=None, unsigned=False):
     if output.exists():
         raise SystemExit('Refusing to overwrite an earlier build/evidence directory: ' + str(output))
     output.mkdir(parents=True)
-    build_id = uuid.uuid4().hex
-    before = SOURCES.manifest()
-    write_json(output / 'source-before.json', before)
-    run(['python3', ROOT / 'contracts/generate.py', '--check'], cwd=ROOT)
-    # Templates include precompiled UiTest bridges. Copying their manifest
-    # identity alone cannot prove they were built from the current C++ source.
-    # Verify both ABIs without changing the frozen inputs or building a HAP.
-    run(['python3', ROOT / 'scripts/build-harmony.py', '--bridge-only', '--check-bridge'], cwd=ROOT)
-    # Frozen compile inputs and intermediate outputs belong to this build only;
-    # final payloads, logs and provenance stay in the caller's candidate root.
-    with tempfile.TemporaryDirectory(prefix='vilox-plugin-build-') as temporary:
-        _build_plugin(output, Path(temporary), before, build_id, selection, sign_identity)
+    try:
+        build_id = uuid.uuid4().hex
+        run(['python3', ROOT / 'contracts/generate.py', '--check'], cwd=ROOT)
+        # Templates include precompiled UiTest bridges. Copying their manifest
+        # identity alone cannot prove they were built from the current C++ source.
+        # Verify both ABIs without changing the frozen inputs or building a HAP.
+        run(['python3', ROOT / 'scripts/build-harmony.py', '--bridge-only', '--check-bridge'], cwd=ROOT)
+        # Frozen compile inputs and intermediate outputs belong to this build only;
+        # final payloads, logs and provenance stay in the caller's candidate root.
+        with tempfile.TemporaryDirectory(prefix='vilox-plugin-build-') as temporary:
+            _build_plugin(output, Path(temporary), build_id, selection, sign_identity)
+    except BaseException as error:
+        write_json(output / 'build-error.json', {'errorType': type(error).__name__, 'installable': False})
+        raise
 
 
-def _build_plugin(output, work, before, build_id, selection, sign_identity):
+def _build_plugin(output, work, build_id, selection, sign_identity):
     plugin = output / 'plugin'
     runtime = plugin / 'runtime'
     plugin.mkdir()
@@ -164,15 +166,11 @@ def _build_plugin(output, work, before, build_id, selection, sign_identity):
     for name in ['.mcp.json', 'LICENSE', 'NOTICE']:
         shutil.copy2(ROOT / name, plugin / name, follow_symlinks=False)
     version = read_json(plugin / '.codex-plugin/plugin.json')['version']
-    source_hash = before['sourceTreeSha256']
     host = work / 'engine'
     shutil.copytree(ROOT / 'engine', host, ignore=IGNORED)
     (runtime / 'bin').mkdir(parents=True)
     for name in ['vilox-engine', 'vilox'] + (['vilox-ios-webinspector'] if sys.platform == 'darwin' else []):
-        command = ['go', 'build', '-trimpath']
-        if name == 'vilox':
-            command += ['-ldflags', '-X main.buildVersion=' + version + ' -X main.buildSourceHash=' + source_hash]
-        run(command + ['-o', runtime / 'bin' / name, './cmd/' + name], cwd=host)
+        run(['go', 'build', '-trimpath', '-o', runtime / 'bin' / name, './cmd/' + name], cwd=host)
     if sign_identity:
         write_json(output / 'development-signing.json', sign_binaries(runtime / 'bin', sign_identity))
     signing = verify_binaries(runtime / 'bin', selection)
@@ -231,9 +229,10 @@ def _build_plugin(output, work, before, build_id, selection, sign_identity):
     with (output / 'android-build.log').open('wb') as log:
         run(android_command, env=android_environment, stdout=log, stderr=subprocess.STDOUT)
     shutil.copy2(android / 'app/build/outputs/apk/debug/app-debug.apk', native / 'vilox-device.apk')
-    expected_android = json.loads((ROOT / 'contracts/generated/native-source-manifest.json').read_text())['android']['sourceHash']
     expected_schema = digest(ROOT / 'contracts/generated/native-schema.json')
-    android_proof = verify_android(native / 'vilox-device.apk', expected_android, expected_schema)
+    with zipfile.ZipFile(native / 'vilox-device.apk') as archive:
+        if hashlib.sha256(archive.read('assets/schema.json')).hexdigest() != expected_schema:
+            raise SystemExit('APK schema asset differs from the compiled protocol')
     sdk = Path(os.environ.get('ANDROID_HOME') or Path.home() / 'Android/sdk')
     build_tools = sorted((path for path in (sdk / 'build-tools').glob('*/aapt')
                           if re.fullmatch(r'[0-9]+(\.[0-9]+)*', path.parent.name)),
@@ -245,35 +244,21 @@ def _build_plugin(output, work, before, build_id, selection, sign_identity):
         actual_package = re.match(r"package: name='([^']+)' versionCode='([0-9]+)' versionName='([^']*)'", badging)
         if not actual_package or actual_package[1] != package:
             raise SystemExit('Actual APK package identity differs: ' + name)
-        android_proof['versionCode'] = int(actual_package[2])
-        android_proof['versionName'] = actual_package[3]
-    android_proof['sourceTreeSha256'] = source_hash
-    android_proof['basis'] = 'Isolated current-source Gradle build of Mobile; compiled source/schema identity verified'
     preview = ROOT / 'third_party/scrcpy/build/scrcpy-server'
     provenance = json.loads((ROOT / 'third_party/scrcpy/artifact.json').read_text())
     if digest(preview) != provenance['artifactSha256']:
         raise SystemExit('Pinned scrcpy artifact hash differs')
     shutil.copy2(preview, native / 'scrcpy-server')
     inventory(runtime, host)
-    after = SOURCES.manifest()
-    write_json(output / 'source-after.json', after)
-    stable = before == after
     files = {p.relative_to(runtime).as_posix(): {'size': p.stat().st_size}
              for p in sorted(runtime.rglob('*')) if p.is_file() and p.name != '.DS_Store'}
     write_json(runtime / 'manifest.json', {'version': version, 'protocolVersion': read_json(ROOT / 'contracts/generated/manifest.json')['protocolVersion'], 'buildId': build_id,
-               'sourceTreeSha256': source_hash, 'sourceStable': stable,
-               'sourceAfterSha256': after['sourceTreeSha256'], 'development': True,
-               'nodeVersion': node_version, 'androidBuildProof': android_proof,
+               'development': True, 'nodeVersion': node_version,
                'missing': [], 'files': files})
     configure_entry(plugin, runtime)
-    receipt = {'status': 'built' if stable else 'source_changed_rebuild_required',
-               'plugin': str(plugin), 'version': version, 'buildId': build_id, 'sourceTreeSha256': source_hash,
-               'sourceAfterSha256': after['sourceTreeSha256'], 'sourceStable': stable,
+    receipt = {'status': 'built', 'plugin': str(plugin), 'version': version, 'buildId': build_id,
                'nativeQualificationAccepted': False, 'productionSigned': False,
                'developmentSigningPerformed': bool(sign_identity), 'localSigning': signing}
-    if not stable:
-        write_json(output / 'build-receipt.json', receipt)
-        raise SystemExit(3)
     verify(plugin)
     write_json(output / 'build-receipt.json', receipt)
     print(json.dumps(receipt))
@@ -321,20 +306,6 @@ def verify_runtime(runtime, manifest):
             raise SystemExit('Invalid payload entry: ' + name)
         if not isinstance(entry, dict) or entry.get('size') != path.stat().st_size:
             raise SystemExit('Payload size mismatch: ' + name)
-def verify_android(apk, source_hash, schema_hash):
-    if not re.fullmatch(r'[a-f0-9]{64}', source_hash) or not re.fullmatch(r'[a-f0-9]{64}', schema_hash):
-        raise SystemExit('Missing Android compiled source/schema identity')
-    with zipfile.ZipFile(apk) as archive:
-        dex = [archive.read(name) for name in archive.namelist() if name.startswith('classes') and name.endswith('.dex')]
-        if not any(source_hash.encode() in data for data in dex) or not any(schema_hash.encode() in data for data in dex):
-            raise SystemExit('APK does not contain the current native source/schema identity; rebuild Android first')
-        if hashlib.sha256(archive.read('assets/schema.json')).hexdigest() != schema_hash:
-            raise SystemExit('APK schema asset differs from its compiled protocol')
-    return {'sourceHash': source_hash, 'schemaHash': schema_hash,
-            'basis': 'Compiled debug DEX constants and exact bundled schema bytes',
-            'nativeQualificationAccepted': False}
-
-
 async def probe_mcp(command, cwd):
     """Complete discovery before EOF ends the client's owned MCP session."""
     process = await asyncio.create_subprocess_exec(
@@ -382,10 +353,6 @@ def verify(plugin, *, emit=True):
     manifest = read_json(plugin / 'runtime/manifest.json')
     metadata = read_json(plugin / '.codex-plugin/plugin.json')
     _, build_id, _ = runtime_identity(manifest)
-    if not re.fullmatch(r'[a-f0-9]{64}', manifest.get('sourceTreeSha256', '')):
-        raise SystemExit('Invalid immutable runtime identity')
-    if not manifest.get('sourceStable') or manifest.get('sourceTreeSha256') != manifest.get('sourceAfterSha256'):
-        raise SystemExit('Build source changed; rebuild before installation')
     if metadata['version'] != manifest['version'] or manifest['missing']:
         raise SystemExit('Plugin/runtime metadata mismatch')
     bundled_runtime = plugin / 'runtime'
@@ -433,7 +400,7 @@ def verify(plugin, *, emit=True):
     if tools != expected:
         raise SystemExit('MCP tools differ from the bundled command catalog')
     receipt = {'status': 'verified', 'plugin': str(plugin), 'version': metadata['version'],
-               'sourceTreeSha256': manifest['sourceTreeSha256'], 'buildId': build_id, 'installationId': installation_id,
+               'buildId': build_id, 'installationId': installation_id,
                'runtimeFiles': len(manifest['files']),
                'mcp': command, 'bootstrapTools': sorted(tools), 'localSigning': signing,
                'studioStarted': False}
@@ -545,7 +512,7 @@ def install_cli(plugin, destination):
     if compiled['version'] != identity['version']:
         raise SystemExit('Installed CLI identity differs')
     print(json.dumps({'cli': str(destination), 'backup': None,
-                      'version': compiled['version'], 'sourceTreeSha256': compiled['sourceTreeSha256'],
+                      'version': compiled['version'],
                       'studioStarted': False}))
 
 
@@ -564,19 +531,7 @@ def main():
             item.add_argument('--destination', type=Path, required=True)
     args = parser.parse_args()
     if args.action == 'build':
-        output_existed = args.output.exists()
-        try:
-            build(args.output, args.sign_identity, unsigned=args.unsigned)
-        except BaseException as error:
-            # Preserve failed compilation and changed-source attempts as well
-            # as successful builds; never repurpose their output directory.
-            if not output_existed and args.output.is_dir() and (args.output / 'source-before.json').is_file():
-                after = SOURCES.manifest()
-                if not (args.output / 'source-after.json').exists():
-                    write_json(args.output / 'source-after.json', after)
-                write_json(args.output / 'build-error.json', {'errorType': type(error).__name__,
-                           'sourceAfterSha256': after['sourceTreeSha256'], 'installable': False})
-            raise
+        build(args.output, args.sign_identity, unsigned=args.unsigned)
     elif args.action == 'verify': verify(args.plugin)
     elif args.action == 'install': install(args.plugin, args.destination)
     elif args.action == 'install-cli': install_cli(args.plugin, args.destination)

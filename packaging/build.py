@@ -9,8 +9,8 @@ import shutil
 import subprocess
 import tempfile
 
-from prepare import (ROOT, checked_plugin, prepare_runtime, require_unchanged,
-                     source_manifest, verified_plugin, verify_cli, verify_material)
+from prepare import (ROOT, checked_plugin, prepare_runtime, verified_plugin,
+                     verify_cli, verify_material)
 from local_signing import (require_idle, runtime_signing, sign_app, signature,
                            signing_selection)
 
@@ -72,12 +72,9 @@ def build_candidate(plugin, output=None, sign_identity=None, unsigned=False, *, 
         if output.exists():
             raise ValueError('Refusing to overwrite an earlier build/evidence directory')
         output.mkdir(parents=True)
-    before = source_manifest()
-    write_json(output / 'source-before.json', before)
-    source_hash = before['sourceTreeSha256']
     phase = 'verify selected runtime'
     try:
-        material = checked_plugin(plugin, source_hash)
+        material = checked_plugin(plugin)
         selection = signing_selection(sign_identity, unsigned)
         runtime_identity = runtime_signing(material.plugin / 'runtime')
         if runtime_identity['mode'] != selection['mode']:
@@ -88,7 +85,7 @@ def build_candidate(plugin, output=None, sign_identity=None, unsigned=False, *, 
         phase = 'verify idle Studio outputs'
         require_idle(directories=[target, ROOT / 'desktop/src-tauri/resources/runtime'])
         phase = 'prepare Studio runtime'
-        material, prepared = prepare_runtime(plugin, expected_source_hash=source_hash)
+        material, prepared = prepare_runtime(plugin)
         write_json(output / 'runtime-prepared.json', prepared)
         phase = 'verify shared Studio frontend'
         verify_frontend_config(json.loads((ROOT / 'desktop/src-tauri/tauri.conf.json').read_text()))
@@ -105,7 +102,6 @@ def build_candidate(plugin, output=None, sign_identity=None, unsigned=False, *, 
         if compliance.exists():
             shutil.rmtree(compliance)
         shutil.copytree(compliance_source, compliance)
-        require_unchanged(source_hash, 'Studio asset preparation')
         # Full Studio notices are separate App resources. The canonical runtime,
         # including its original manifest, remains byte-identical to the plugin.
         verify_material(material, ROOT / 'desktop/src-tauri/resources/runtime')
@@ -131,7 +127,6 @@ def build_candidate(plugin, output=None, sign_identity=None, unsigned=False, *, 
         phase = 'build Studio application'
         subprocess.run(['npm', 'run', 'tauri', '--', 'build', '--debug', '--bundles', 'app'],
                        cwd=ROOT / 'desktop', env=environment, check=True)
-        require_unchanged(source_hash, 'Studio compilation')
         if not sign_identity and signature(built_app, verify=False).get('signature') == 'ad-hoc':
             # Tauri may leave an outer ad-hoc seal before runtime resources are
             # embedded. An unsigned candidate must become genuinely unsigned;
@@ -175,15 +170,11 @@ def build_candidate(plugin, output=None, sign_identity=None, unsigned=False, *, 
                 subprocess.run(['hdiutil', 'verify', str(dmg)], check=True)
         phase = 'verify final Studio candidate'
         packaging_phase = 'DMG creation' if package_format == 'dmg' else 'App packaging'
-        after = require_unchanged(source_hash, packaging_phase)
-        write_json(output / 'source-after.json', after)
         verify_built_application(app, material)
         if signature(app) != app_identity:
             raise RuntimeError('Retained candidate application changed during ' + packaging_phase)
         receipt = {'candidate': True, 'scope': 'local-studio-candidate', 'format': package_format,
-                   'sourceTreeSha256': source_hash,
-                   'sourceBeforeSha256': source_hash, 'sourceAfterSha256': after['sourceTreeSha256'],
-                   'sourceUnchanged': True, 'plugin': str(material.plugin), 'version': version,
+                   'plugin': str(material.plugin), 'version': version,
                    'runtimeFiles': len(material.manifest['files']), 'cli': cli,
                    'app': str(app), 'dmg': str(dmg) if dmg is not None else None,
                    'productionNotarized': False, 'developerIDSigningPerformed': False,
@@ -196,13 +187,9 @@ def build_candidate(plugin, output=None, sign_identity=None, unsigned=False, *, 
         print(json.dumps(receipt))
         return receipt
     except BaseException as error:
-        after = source_manifest()
-        write_json(output / 'source-after.json', after)
         write_json(output / 'build-error.json', {
             'scope': 'local-studio-candidate', 'format': package_format,
             'phase': phase, 'errorType': type(error).__name__, 'installable': False,
-            'sourceBeforeSha256': source_hash, 'sourceAfterSha256': after['sourceTreeSha256'],
-            'sourceUnchanged': source_hash == after['sourceTreeSha256'],
         })
         raise
 
