@@ -2,15 +2,11 @@
 mod download;
 #[path = "engine_start.rs"]
 mod engine_startup;
-mod engine_status;
 mod entry_state;
 mod generated_limits;
 mod picker;
-mod report_archive;
-mod report_save;
 mod reveal;
 mod tray;
-mod wireless_setup;
 use bytes::Bytes;
 use generated_limits::{RPC_REQUEST_BYTES, RPC_RESPONSE_BYTES};
 use http_body_util::{BodyExt, Full};
@@ -245,58 +241,10 @@ async fn engine_start(
     .await
 }
 
-#[tauri::command]
-async fn engine_status(
-    window: tauri::WebviewWindow,
-    app: tauri::AppHandle,
-    state: tauri::State<'_, Arc<Bridge>>,
-) -> Result<Value, String> {
-    if !picker::trusted_page(
-        window.label(),
-        &window.url().map_err(|_| "STUDIO_CALLER_REJECTED")?,
-    ) {
-        return Err("STUDIO_CALLER_REJECTED".into());
-    }
-    let binary = app
-        .path()
-        .resource_dir()
-        .map_err(|_| "STUDIO_RUNTIME_UNAVAILABLE")?
-        .join("runtime/bin/vilox");
-    if !binary.is_file() {
-        return Err("STUDIO_RUNTIME_UNAVAILABLE".into());
-    }
-    let manifest: Value =
-        serde_json::from_str(include_str!("../../../contracts/generated/manifest.json"))
-            .map_err(|_| "STUDIO_RUNTIME_UNAVAILABLE")?;
-    let mut command = tokio::process::Command::new(binary);
-    command
-        .arg("--state")
-        .arg(&state.root)
-        .args(["engine", "status"]);
-    engine_status::read(
-        command,
-        engine_startup::Identity {
-            state_root: state.root.clone(),
-            operator_socket: state.socket.clone(),
-            protocol_version: manifest["protocolVersion"]
-                .as_str()
-                .ok_or("STUDIO_RUNTIME_UNAVAILABLE")?
-                .into(),
-            schema_hash: manifest["schemaHash"]
-                .as_str()
-                .ok_or("STUDIO_RUNTIME_UNAVAILABLE")?
-                .into(),
-        },
-    )
-    .await
-}
-
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(picker::Pickers::default())
-        .manage(report_save::Saves::default())
-        .manage(report_archive::Archives::default())
         .setup(|app| {
             let selected = entry_state::resolve(
                 app.path().data_dir()?.join("dev.vilox.studio"),
@@ -391,16 +339,8 @@ fn main() {
             events_start,
             events_stop,
             engine_start,
-            engine_status,
-            report_save::report_save,
-            report_save::report_cancel,
-            report_archive::report_archive_open,
-            report_archive::report_archive_evidence,
-            report_archive::report_archive_close,
             picker::studio_pick,
-            reveal::studio_reveal,
-            tray::studio_tray_status,
-            wireless_setup::wireless_open_device_hub
+            reveal::studio_reveal
         ])
         .run(tauri::generate_context!())
         .expect("Vilox could not start")

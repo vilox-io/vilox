@@ -57,12 +57,11 @@ func (d *inspectorDiagnostics) failure() error {
 }
 
 type nativeInspectorConnection struct {
-	input      io.WriteCloser
-	output     *os.File
-	cancel     context.CancelFunc
-	done       chan struct{}
-	once       sync.Once
-	retirement error
+	input  io.WriteCloser
+	output *os.File
+	cancel context.CancelFunc
+	done   chan struct{}
+	once   sync.Once
 }
 
 func (c *nativeInspectorConnection) Read(p []byte) (int, error)  { return c.output.Read(p) }
@@ -74,7 +73,7 @@ func (c *nativeInspectorConnection) Close() error {
 		c.cancel()
 		<-c.done
 	})
-	return c.retirement
+	return nil
 }
 
 func openNativeInspector(ctx context.Context, udid, helper string) (io.ReadWriteCloser, error) {
@@ -117,7 +116,6 @@ func openNativeInspector(ctx context.Context, udid, helper string) (io.ReadWrite
 	connection := &nativeInspectorConnection{input: input, output: output, cancel: cancel, done: make(chan struct{})}
 	go func() {
 		cmd.Wait()
-		connection.retirement = processgroup.Retire(cmd.Process.Pid, cmd.ProcessState)
 		close(connection.done)
 	}()
 	select {
