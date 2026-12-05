@@ -16,6 +16,22 @@ import (
 func PreparationDir(r *AgentRegistry, record contracts.PreparationRecord) string {
 	return filepath.Join(r.Root, "preparations", record.PreparationID)
 }
+
+// PreparationDirectories publishes a device's preparation directory and
+// removes the ones a completed preparation supersedes.
+type PreparationDirectories interface {
+	TrackPreparation(deviceID, preparationID string)
+	CompletePreparation(deviceID, preparationID string)
+}
+
+func (p *PlatformProvider) TrackPreparation(deviceID, preparationID string) {
+	p.Registry.TrackPreparation(deviceID, preparationID)
+}
+
+func (p *PlatformProvider) CompletePreparation(deviceID, preparationID string) {
+	p.Registry.CompletePreparation(deviceID, preparationID)
+}
+
 func (p *PlatformProvider) SetupParameters(ctx context.Context, r *contracts.PreparationRecord, prep Preparation, artifact string) error {
 	if p.Registry.Workspace == nil {
 		return &PrepareError{Code: "WORKSPACE_APP_SCOPE_REQUIRED", BeforeEffect: true}

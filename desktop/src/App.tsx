@@ -177,7 +177,7 @@ function StudioShell() {
           }}
         >
           <Field label="名称" hint="显示在侧栏的工作区切换里。">
-            <Input value={name} onChange={event => setName(event.target.value)} placeholder={lastPathSegment(root) || "例如：哔哩哔哩"} autoFocus />
+            <Input value={name} onChange={event => setName(event.target.value)} placeholder={lastPathSegment(root) || "例如：我的项目"} autoFocus />
           </Field>
           <div className="ui-field settings-path-field">
             <label className="ui-field-label" htmlFor="workspace-root">目录</label>

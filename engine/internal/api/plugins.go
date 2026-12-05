@@ -57,6 +57,14 @@ func (s *Server) pluginOperation(ctx context.Context, r contracts.APIRequest) (a
 			}
 		}
 		return nil, errors.New("PLUGIN_ACTION_NOT_FOUND")
+	case "plugin.settings.get":
+		return m.ReadSettings(str(x, "pluginId"))
+	case "plugin.settings.set":
+		values, err := decodeParams[map[string]string](x["values"])
+		if err != nil {
+			return nil, err
+		}
+		return m.SetSettings(str(x, "pluginId"), values)
 	}
 	return nil, errors.New("UNKNOWN_METHOD")
 }

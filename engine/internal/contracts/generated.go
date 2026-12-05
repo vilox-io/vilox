@@ -4,7 +4,7 @@ package contracts
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "401c7d542a18565e1945070c5f6de703627e102fe40ee3c7712ba24c811cd795"
+const SchemaHash = "26c52edf11f484f2a26833024fe6e05c00e2af8849708ca928b77aff6636b941"
 const NativeSchemaHash = "08ea59e257d4e7d8658f80347ea98f0a3b014cf0d2cc263ca6869279cf41fad0"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
@@ -1254,6 +1254,8 @@ type InstalledPlugin struct {
 	Actions       []PluginAction    `json:"actions,omitempty,omitzero"`
 	Migrations    []PluginMigration `json:"migrations,omitempty,omitzero"`
 	Environment   PluginEnvironment `json:"environment,omitempty,omitzero"`
+	Settings      []PluginSetting   `json:"settings,omitempty,omitzero"`
+	SettingsPath  string            `json:"settingsPath,omitempty,omitzero"`
 	Enabled       bool              `json:"enabled"`
 	Directory     string            `json:"directory"`
 	Problem       string            `json:"problem,omitempty,omitzero"`
@@ -2036,6 +2038,20 @@ type PluginMigration struct {
 type PluginResolveApp struct {
 	Command string `json:"command"`
 }
+type PluginSetting struct {
+	Key    string `json:"key"`
+	Label  string `json:"label"`
+	Hint   string `json:"hint,omitempty,omitzero"`
+	Secret bool   `json:"secret,omitempty,omitzero"`
+}
+type PluginSettingValue struct {
+	Key   string `json:"key"`
+	Set   bool   `json:"set"`
+	Value string `json:"value,omitempty,omitzero"`
+}
+type PluginSettings struct {
+	Values []PluginSettingValue `json:"values"`
+}
 type PluginSource struct {
 	ID          string `json:"id"`
 	Kind        string `json:"kind"`
@@ -2434,74 +2450,76 @@ type MethodInfo struct {
 }
 
 var Methods = map[string]MethodInfo{
-	"workspace.list":    {"view", false, false, "optional", "workspace list", "vilox_workspace", "view", "List workspaces.", "rpc", false},
-	"workspace.create":  {"view", true, false, "optional", "workspace create", "vilox_workspace", "view", "Create a workspace rooted at a directory.", "rpc", false},
-	"workspace.update":  {"view", true, false, "optional", "workspace update", "vilox_workspace", "view", "Update workspace name, apps, plugins or environment.", "rpc", false},
-	"device.list":       {"device.manage", false, false, "optional", "device list", "vilox_device", "device", "List currently connected devices from adb, hdc, simctl and devicectl.", "rpc", false},
-	"device.prepare":    {"device.manage", true, false, "required", "device prepare", "vilox_device", "device", "Prepare a device for automation; progress arrives on engine.events.", "rpc", false},
-	"device.connect":    {"device.manage", true, false, "optional", "device connect", "vilox_device", "device", "Pair and connect a wireless device.", "rpc", false},
-	"device.rename":     {"device.manage", true, false, "optional", "device rename", "vilox_device", "device", "Rename a device.", "rpc", false},
-	"device.observe":    {"control.manual", false, false, "required", "device observe", "vilox_device", "device", "Capture a screenshot and optionally the interface tree.", "rpc", false},
-	"device.act":        {"control.manual", true, false, "required", "device act", "vilox_device", "device", "Perform one native action on a device.", "rpc", false},
-	"device.screen":     {"control.manual", false, false, "required", "device screen", "vilox_device", "device", "Return the live MJPEG URL for a device.", "rpc", false},
-	"device.logs":       {"control.manual", false, false, "required", "device logs", "vilox_device", "device", "Return the device log SSE URL.", "rpc", false},
-	"app.list":          {"device.manage", false, false, "required", "app list", "vilox_app", "device", "List installed apps on a device.", "rpc", false},
-	"app.install":       {"device.manage", true, false, "required", "app install", "vilox_app", "device", "Install an app package on a device.", "rpc", false},
-	"app.uninstall":     {"device.manage", true, false, "required", "app uninstall", "vilox_app", "device", "Uninstall an app from a device.", "rpc", false},
-	"app.launch":        {"device.manage", true, false, "required", "app launch", "vilox_app", "device", "Launch an app on a device.", "rpc", false},
-	"app.stop":          {"device.manage", true, false, "required", "app stop", "vilox_app", "device", "Stop an app on a device.", "rpc", false},
-	"case.list":         {"view", false, false, "required", "case list", "vilox_case", "view", "List case files in the workspace.", "rpc", false},
-	"case.read":         {"view", false, false, "required", "case read", "vilox_case", "view", "Read a case source and, for linear cases, its steps.", "rpc", false},
-	"case.history":      {"view", false, false, "required", "case history", "vilox_case", "view", "List a case file's git history or read the file at a commit.", "rpc", false},
-	"case.save":         {"run", true, false, "required", "case save", "vilox_case", "run", "Save a case source or generated steps.", "rpc", false},
-	"case.delete":       {"run", true, false, "required", "case delete", "vilox_case", "run", "Delete a case file.", "rpc", false},
-	"case.check":        {"view", false, false, "required", "case check", "vilox_case", "view", "Type-check and collect a case file.", "rpc", false},
-	"case.qualify":      {"run", true, false, "required", "case qualify", "vilox_case", "run", "Run a case twice without a model to verify it.", "rpc", false},
-	"case.baseline":     {"run", true, false, "required", "case baseline", "vilox_case", "run", "Save a run screenshot as a case baseline.", "rpc", false},
-	"case.record.start": {"control.manual", true, false, "required", "case record.start", "vilox_case", "device", "Start recording device actions into a case.", "rpc", false},
-	"case.record.stop":  {"run", true, false, "required", "case record.stop", "vilox_case", "run", "Stop recording and save the case file.", "rpc", false},
-	"run.start":         {"run", true, false, "required", "run start", "vilox_run", "run", "Start a run of cases on devices.", "rpc", false},
-	"run.list":          {"view", false, false, "required", "run list", "vilox_run", "view", "List runs from the workspace runs directory.", "rpc", false},
-	"run.get":           {"view", false, false, "required", "run get", "vilox_run", "view", "Read run.json and result.json for a run.", "rpc", false},
-	"run.cancel":        {"run", true, false, "required", "run cancel", "vilox_run", "run", "Cancel a run.", "rpc", false},
-	"run.rerun":         {"run", true, false, "required", "run rerun", "vilox_run", "run", "Rerun failed cells or the selected cells.", "rpc", false},
-	"run.step":          {"run", true, false, "required", "run step", "vilox_run", "run", "Pause, continue or advance a run one step.", "rpc", false},
-	"run.triage":        {"view", false, false, "required", "run triage", "vilox_run", "view", "Summarize a failed run cell and its evidence.", "rpc", false},
-	"run.export":        {"view", false, false, "required", "run export", "vilox_run", "view", "Export a reproduction zip for a run.", "rpc", false},
-	"run.import":        {"run", true, false, "required", "run import", "vilox_run", "run", "Import a reproduction zip into the workspace.", "rpc", false},
-	"capture.start":     {"network.manual", true, false, "required", "capture start", "vilox_capture", "network", "Start capture on a device and return its proxy address.", "rpc", false},
-	"capture.stop":      {"network.manual", true, false, "required", "capture stop", "vilox_capture", "network", "Stop capture on a device.", "rpc", false},
-	"capture.flows":     {"network.manual", false, false, "required", "capture flows", "vilox_capture", "network", "List captured flows.", "rpc", false},
-	"capture.flow":      {"network.manual", false, false, "required", "capture flow", "vilox_capture", "network", "Read one captured flow with decoded bodies.", "rpc", false},
-	"capture.ca":        {"network.manual", false, false, "required", "capture ca", "vilox_capture", "network", "Read or install the capture CA certificate.", "rpc", false},
-	"mock.list":         {"network.manual", false, false, "required", "mock list", "vilox_mock", "network", "List mock rules, scenes and the current scene.", "rpc", false},
-	"mock.save":         {"network.manual", true, false, "required", "mock save", "vilox_mock", "network", "Save a mock rule.", "rpc", false},
-	"mock.delete":       {"network.manual", true, false, "required", "mock delete", "vilox_mock", "network", "Delete a mock rule.", "rpc", false},
-	"mock.select":       {"network.manual", true, false, "required", "mock select", "vilox_mock", "network", "Select a response for a rule in the current scene.", "rpc", false},
-	"mock.scene":        {"network.manual", true, false, "required", "mock scene", "vilox_mock", "network", "Save, activate or delete a mock scene.", "rpc", false},
-	"mock.fromFlow":     {"network.manual", true, false, "required", "mock fromFlow", "vilox_mock", "network", "Create a mock rule from a captured flow.", "rpc", false},
-	"env.get":           {"view", false, false, "required", "env get", "vilox_env", "view", "Read the current environment.", "rpc", false},
-	"env.set":           {"network.manual", true, false, "required", "env set", "vilox_env", "network", "Set a plugin environment or workspace upstream CA paths.", "rpc", false},
-	"env.hosts":         {"network.manual", true, false, "required", "env hosts", "vilox_env", "network", "Read or replace capture host allowlist.", "rpc", false},
-	"context.sources":   {"view", false, false, "required", "context sources", "vilox_context", "view", "List declared protocol, code and knowledge sources.", "rpc", false},
-	"context.search":    {"view", false, false, "required", "context search", "vilox_context", "view", "Search declared sources.", "rpc", false},
-	"context.read":      {"view", false, false, "required", "context read", "vilox_context", "view", "Read a source reference.", "rpc", false},
-	"context.publish":   {"view", true, false, "required", "context publish", "vilox_context", "view", "Publish a knowledge entry.", "rpc", false},
-	"plugin.list":       {"view", false, false, "optional", "plugin list", "vilox_plugin", "view", "List installed plugins and declared capabilities.", "rpc", false},
-	"plugin.install":    {"view", true, false, "optional", "plugin install", "vilox_plugin", "view", "Install a plugin.", "rpc", false},
-	"plugin.remove":     {"view", true, false, "optional", "plugin remove", "vilox_plugin", "view", "Remove a plugin.", "rpc", false},
-	"plugin.enable":     {"view", true, false, "optional", "plugin enable", "vilox_plugin", "view", "Enable or disable a plugin.", "rpc", false},
-	"plugin.call":       {"view", true, false, "optional", "plugin call", "vilox_plugin", "view", "Call a plugin-declared action.", "rpc", false},
-	"task.plan":         {"run", true, false, "required", "task plan", "vilox_task", "run", "Draft a task plan from text, Tapd or MR input.", "rpc", false},
-	"task.start":        {"run", true, false, "required", "task start", "vilox_task", "run", "Start a planned task.", "rpc", false},
-	"task.get":          {"view", false, false, "required", "task get", "vilox_task", "view", "Read a task.", "rpc", false},
-	"task.list":         {"view", false, false, "required", "task list", "vilox_task", "view", "List tasks.", "rpc", false},
-	"model.get":         {"view", false, false, "required", "model get", "vilox_model", "view", "Read model settings.", "rpc", false},
-	"model.set":         {"view", true, false, "required", "model set", "vilox_model", "view", "Update model settings.", "rpc", false},
-	"engine.status":     {"view", false, false, "optional", "engine status", "vilox_engine", "view", "Read Engine status.", "rpc", false},
-	"engine.stop":       {"view", true, false, "optional", "engine stop", "vilox_engine", "view", "Stop the Engine.", "rpc", false},
-	"engine.events":     {"view", false, false, "optional", "engine events", "vilox_engine", "view", "Subscribe to Engine events over SSE.", "rpc", false},
-	"attempt.op":        {"attempt", false, false, "required", "", "", "", "attempt.op through the authoritative Vilox Engine.", "caller", false},
+	"workspace.list":      {"view", false, false, "optional", "workspace list", "vilox_workspace", "view", "List workspaces.", "rpc", false},
+	"workspace.create":    {"view", true, false, "optional", "workspace create", "vilox_workspace", "view", "Create a workspace rooted at a directory.", "rpc", false},
+	"workspace.update":    {"view", true, false, "optional", "workspace update", "vilox_workspace", "view", "Update workspace name, apps, plugins or environment.", "rpc", false},
+	"device.list":         {"device.manage", false, false, "optional", "device list", "vilox_device", "device", "List currently connected devices from adb, hdc, simctl and devicectl.", "rpc", false},
+	"device.prepare":      {"device.manage", true, false, "required", "device prepare", "vilox_device", "device", "Prepare a device for automation; progress arrives on engine.events.", "rpc", false},
+	"device.connect":      {"device.manage", true, false, "optional", "device connect", "vilox_device", "device", "Pair and connect a wireless device.", "rpc", false},
+	"device.rename":       {"device.manage", true, false, "optional", "device rename", "vilox_device", "device", "Rename a device.", "rpc", false},
+	"device.observe":      {"control.manual", false, false, "required", "device observe", "vilox_device", "device", "Capture a screenshot and optionally the interface tree.", "rpc", false},
+	"device.act":          {"control.manual", true, false, "required", "device act", "vilox_device", "device", "Perform one native action on a device.", "rpc", false},
+	"device.screen":       {"control.manual", false, false, "required", "device screen", "vilox_device", "device", "Return the live MJPEG URL for a device.", "rpc", false},
+	"device.logs":         {"control.manual", false, false, "required", "device logs", "vilox_device", "device", "Return the device log SSE URL.", "rpc", false},
+	"app.list":            {"device.manage", false, false, "required", "app list", "vilox_app", "device", "List installed apps on a device.", "rpc", false},
+	"app.install":         {"device.manage", true, false, "required", "app install", "vilox_app", "device", "Install an app package on a device.", "rpc", false},
+	"app.uninstall":       {"device.manage", true, false, "required", "app uninstall", "vilox_app", "device", "Uninstall an app from a device.", "rpc", false},
+	"app.launch":          {"device.manage", true, false, "required", "app launch", "vilox_app", "device", "Launch an app on a device.", "rpc", false},
+	"app.stop":            {"device.manage", true, false, "required", "app stop", "vilox_app", "device", "Stop an app on a device.", "rpc", false},
+	"case.list":           {"view", false, false, "required", "case list", "vilox_case", "view", "List case files in the workspace.", "rpc", false},
+	"case.read":           {"view", false, false, "required", "case read", "vilox_case", "view", "Read a case source and, for linear cases, its steps.", "rpc", false},
+	"case.history":        {"view", false, false, "required", "case history", "vilox_case", "view", "List a case file's git history or read the file at a commit.", "rpc", false},
+	"case.save":           {"run", true, false, "required", "case save", "vilox_case", "run", "Save a case source or generated steps.", "rpc", false},
+	"case.delete":         {"run", true, false, "required", "case delete", "vilox_case", "run", "Delete a case file.", "rpc", false},
+	"case.check":          {"view", false, false, "required", "case check", "vilox_case", "view", "Type-check and collect a case file.", "rpc", false},
+	"case.qualify":        {"run", true, false, "required", "case qualify", "vilox_case", "run", "Run a case twice without a model to verify it.", "rpc", false},
+	"case.baseline":       {"run", true, false, "required", "case baseline", "vilox_case", "run", "Save a run screenshot as a case baseline.", "rpc", false},
+	"case.record.start":   {"control.manual", true, false, "required", "case record.start", "vilox_case", "device", "Start recording device actions into a case.", "rpc", false},
+	"case.record.stop":    {"run", true, false, "required", "case record.stop", "vilox_case", "run", "Stop recording and save the case file.", "rpc", false},
+	"run.start":           {"run", true, false, "required", "run start", "vilox_run", "run", "Start a run of cases on devices.", "rpc", false},
+	"run.list":            {"view", false, false, "required", "run list", "vilox_run", "view", "List runs from the workspace runs directory.", "rpc", false},
+	"run.get":             {"view", false, false, "required", "run get", "vilox_run", "view", "Read run.json and result.json for a run.", "rpc", false},
+	"run.cancel":          {"run", true, false, "required", "run cancel", "vilox_run", "run", "Cancel a run.", "rpc", false},
+	"run.rerun":           {"run", true, false, "required", "run rerun", "vilox_run", "run", "Rerun failed cells or the selected cells.", "rpc", false},
+	"run.step":            {"run", true, false, "required", "run step", "vilox_run", "run", "Pause, continue or advance a run one step.", "rpc", false},
+	"run.triage":          {"view", false, false, "required", "run triage", "vilox_run", "view", "Summarize a failed run cell and its evidence.", "rpc", false},
+	"run.export":          {"view", false, false, "required", "run export", "vilox_run", "view", "Export a reproduction zip for a run.", "rpc", false},
+	"run.import":          {"run", true, false, "required", "run import", "vilox_run", "run", "Import a reproduction zip into the workspace.", "rpc", false},
+	"capture.start":       {"network.manual", true, false, "required", "capture start", "vilox_capture", "network", "Start capture on a device and return its proxy address.", "rpc", false},
+	"capture.stop":        {"network.manual", true, false, "required", "capture stop", "vilox_capture", "network", "Stop capture on a device.", "rpc", false},
+	"capture.flows":       {"network.manual", false, false, "required", "capture flows", "vilox_capture", "network", "List captured flows.", "rpc", false},
+	"capture.flow":        {"network.manual", false, false, "required", "capture flow", "vilox_capture", "network", "Read one captured flow with decoded bodies.", "rpc", false},
+	"capture.ca":          {"network.manual", false, false, "required", "capture ca", "vilox_capture", "network", "Read or install the capture CA certificate.", "rpc", false},
+	"mock.list":           {"network.manual", false, false, "required", "mock list", "vilox_mock", "network", "List mock rules, scenes and the current scene.", "rpc", false},
+	"mock.save":           {"network.manual", true, false, "required", "mock save", "vilox_mock", "network", "Save a mock rule.", "rpc", false},
+	"mock.delete":         {"network.manual", true, false, "required", "mock delete", "vilox_mock", "network", "Delete a mock rule.", "rpc", false},
+	"mock.select":         {"network.manual", true, false, "required", "mock select", "vilox_mock", "network", "Select a response for a rule in the current scene.", "rpc", false},
+	"mock.scene":          {"network.manual", true, false, "required", "mock scene", "vilox_mock", "network", "Save, activate or delete a mock scene.", "rpc", false},
+	"mock.fromFlow":       {"network.manual", true, false, "required", "mock fromFlow", "vilox_mock", "network", "Create a mock rule from a captured flow.", "rpc", false},
+	"env.get":             {"view", false, false, "required", "env get", "vilox_env", "view", "Read the current environment.", "rpc", false},
+	"env.set":             {"network.manual", true, false, "required", "env set", "vilox_env", "network", "Set a plugin environment or workspace upstream CA paths.", "rpc", false},
+	"env.hosts":           {"network.manual", true, false, "required", "env hosts", "vilox_env", "network", "Read or replace capture host allowlist.", "rpc", false},
+	"context.sources":     {"view", false, false, "required", "context sources", "vilox_context", "view", "List declared protocol, code and knowledge sources.", "rpc", false},
+	"context.search":      {"view", false, false, "required", "context search", "vilox_context", "view", "Search declared sources.", "rpc", false},
+	"context.read":        {"view", false, false, "required", "context read", "vilox_context", "view", "Read a source reference.", "rpc", false},
+	"context.publish":     {"view", true, false, "required", "context publish", "vilox_context", "view", "Publish a knowledge entry.", "rpc", false},
+	"plugin.list":         {"view", false, false, "optional", "plugin list", "vilox_plugin", "view", "List installed plugins and declared capabilities.", "rpc", false},
+	"plugin.install":      {"view", true, false, "optional", "plugin install", "vilox_plugin", "view", "Install a plugin.", "rpc", false},
+	"plugin.remove":       {"view", true, false, "optional", "plugin remove", "vilox_plugin", "view", "Remove a plugin.", "rpc", false},
+	"plugin.enable":       {"view", true, false, "optional", "plugin enable", "vilox_plugin", "view", "Enable or disable a plugin.", "rpc", false},
+	"plugin.call":         {"view", true, false, "optional", "plugin call", "vilox_plugin", "view", "Call a plugin-declared action.", "rpc", false},
+	"plugin.settings.get": {"view", false, false, "optional", "plugin settings get", "vilox_plugin", "view", "Read declared plugin settings; secret values are never echoed.", "rpc", false},
+	"plugin.settings.set": {"view", true, false, "optional", "plugin settings set", "vilox_plugin", "view", "Write declared plugin settings to the plugin's private config file.", "rpc", false},
+	"task.plan":           {"run", true, false, "required", "task plan", "vilox_task", "run", "Draft a task plan from text, Tapd or MR input.", "rpc", false},
+	"task.start":          {"run", true, false, "required", "task start", "vilox_task", "run", "Start a planned task.", "rpc", false},
+	"task.get":            {"view", false, false, "required", "task get", "vilox_task", "view", "Read a task.", "rpc", false},
+	"task.list":           {"view", false, false, "required", "task list", "vilox_task", "view", "List tasks.", "rpc", false},
+	"model.get":           {"view", false, false, "required", "model get", "vilox_model", "view", "Read model settings.", "rpc", false},
+	"model.set":           {"view", true, false, "required", "model set", "vilox_model", "view", "Update model settings.", "rpc", false},
+	"engine.status":       {"view", false, false, "optional", "engine status", "vilox_engine", "view", "Read Engine status.", "rpc", false},
+	"engine.stop":         {"view", true, false, "optional", "engine stop", "vilox_engine", "view", "Stop the Engine.", "rpc", false},
+	"engine.events":       {"view", false, false, "optional", "engine events", "vilox_engine", "view", "Subscribe to Engine events over SSE.", "rpc", false},
+	"attempt.op":          {"attempt", false, false, "required", "", "", "", "attempt.op through the authoritative Vilox Engine.", "caller", false},
 }
 
 var NativeSourceHashes = map[string]string{"android": "3b7178d02c58e827cb820497f076a85d8a7d792c1279dcec8c910a502d206972", "ios": "e6c2e0615b721b4c722494d422258b864cd7aabf6199447f689bdee5b14a0026", "harmony": "9b4d463f17c22c17fd2b84db8e93df39c4d84dd9e99a49879f9f51dff5a93f82"}

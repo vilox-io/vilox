@@ -18,15 +18,16 @@ import (
 // fileRun coordinates one run across all device queues. remaining counts cells
 // that have not yet produced their final result row.
 type fileRun struct {
-	o         *Orchestrator
-	run       *rundir.Run
-	ctx       context.Context
-	cancel    context.CancelCauseFunc
-	workspace string
-	devices   []string
-	remaining atomic.Int32
-	once      sync.Once
-	cancelled atomic.Bool
+	o          *Orchestrator
+	run        *rundir.Run
+	ctx        context.Context
+	cancel     context.CancelCauseFunc
+	workspace  string
+	devices    []string
+	definition workersup.Definition
+	remaining  atomic.Int32
+	once       sync.Once
+	cancelled  atomic.Bool
 }
 
 func (r *fileRun) cellDone() {
@@ -46,6 +47,7 @@ func (r *fileRun) finalize() {
 		for _, device := range r.devices {
 			r.o.appCommits.Delete(device)
 		}
+		r.o.Workers.ReleaseDefinition(r.definition)
 		r.o.fileRuns.Delete(r.run.ID())
 		r.cancel(nil)
 	})
