@@ -25,6 +25,10 @@
   flex-direction: column;
   height: 100%;
   min-height: 0;
+  width: 100%;
+  max-width: none;
+  margin-inline: 0;
+  padding: var(--s4);
 }
 
 .shell-main:has(.s4-runs-page) > .shell-page{
@@ -34,13 +38,16 @@
   min-height: 0;
 }
 
+/* 工作台卡片：与设备页同一语言，四周 gutter、完整边框圆角，
+   内部三栏用表面色分层，不再只有一根顶边线。 */
 .s4-runs-body{
   display: grid;
   grid-template-columns: 232px minmax(340px, 1fr) 360px;
   flex: 1;
   min-height: 540px;
   overflow: hidden;
-  border-top: var(--border-width) solid var(--border);
+  border: var(--border-width) solid var(--border);
+  border-radius: var(--radius-panel);
   background: var(--window-bg);
 }
 
