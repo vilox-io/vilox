@@ -1,0 +1,107 @@
+- generic [ref=f5e3]:
+  - complementary [ref=f5e4]:
+    - generic [ref=f5e6]:
+      - img "Vilox" [ref=f5e7]
+      - button "切换工作区" [ref=f5e10] [cursor=pointer]:
+        - generic [ref=f5e11]: Bilibili 广告
+    - button "搜索" [ref=f5e14] [cursor=pointer]:
+      - generic [ref=f5e19]: ⌘K
+    - generic [ref=f5e20]:
+      - navigation "主要导航" [ref=f5e21]:
+        - button "首页" [ref=f5e22] [cursor=pointer]
+        - button "设备" [ref=f5e27] [cursor=pointer]
+        - button "用例" [ref=f5e31] [cursor=pointer]
+        - button "运行" [ref=f5e36] [cursor=pointer]
+        - button "抓包" [ref=f5e40] [cursor=pointer]
+      - generic [ref=f5e49]:
+        - navigation "辅助导航" [ref=f5e50]:
+          - button "插件" [ref=f5e51] [cursor=pointer]
+          - button "设置" [ref=f5e55] [cursor=pointer]
+        - generic [ref=f5e60]:
+          - status [ref=f5e61]:
+            - generic [ref=f5e63]: 已连接
+          - button "更多" [ref=f5e66] [cursor=pointer]
+  - main [ref=f5e72]:
+    - generic [ref=f5e73]:
+      - generic "任务上下文" [ref=f5e74]:
+        - button "返回首页" [ref=f5e76] [cursor=pointer]
+        - button "设备与 App" [ref=f5e81] [cursor=pointer]
+        - button "运行与证据" [ref=f5e83] [cursor=pointer]
+      - generic [ref=f5e134]:
+        - generic [ref=f5e135]:
+          - generic [ref=f5e136]:
+            - heading "Pixel 8" [level=1] [ref=f5e137]
+            - button "返回设备" [ref=f5e140] [cursor=pointer]
+          - paragraph [ref=f5e144]: Android · 真机 · Android 15 · 运行中
+        - tablist [ref=f5e146]:
+          - tab "App 管理" [ref=f5e147] [cursor=pointer]
+          - tab "手工控制" [ref=f5e148] [cursor=pointer]
+          - tab "检查器" [selected] [ref=f5e149] [cursor=pointer]
+          - tab "录制" [ref=f5e150] [cursor=pointer]
+        - article [ref=f5e152]:
+          - status "设备占用状态" [ref=f5e153]:
+            - text: 当前项目占用 ·
+            - code [ref=f5e154]: hold-1
+          - generic [ref=f5e155]:
+            - button "更新画面" [ref=f5e156] [cursor=pointer]
+            - button "结束控制" [ref=f5e157] [cursor=pointer]
+            - button "停止" [ref=f5e158] [cursor=pointer]
+            - button "准备步骤" [ref=f5e159] [cursor=pointer]
+          - generic "Pixel 8设备画布；按 Control Option Escape 退出焦点" [ref=f5e160]:
+            - img "Pixel 8，采集于 2026/12/3 10:00:00" [ref=f5e208]
+            - group "当前采集画面的元素框":
+              - button "header_title" [ref=f5e209]
+              - button "recommended_tab" [ref=f5e210]
+              - button "video_title" [ref=f5e211]
+              - button "video_meta" [ref=f5e212]
+              - button "second_video_title" [ref=f5e213]
+              - button "comment_text" [ref=f5e214]
+          - status [ref=f5e166]: Pixel 8 · 1080 × 2400
+          - status [ref=f5e167]: 检查模式：选择元素只读取界面。
+          - generic [ref=f5e168]:
+            - button "实时截图" [ref=f5e169] [cursor=pointer]
+            - button "H.264 视频" [disabled] [ref=f5e170]
+          - status [ref=f5e171]: 手工会话已连接 · 续约正常
+          - generic [ref=f5e172]:
+            - generic [ref=f5e174]:
+              - heading "元素树与录制" [level=3] [ref=f5e175]
+              - paragraph [ref=f5e176]: 检查原生节点、发送离散输入，或把当前操作保存为可复审的用例。
+            - generic [ref=f5e215]:
+              - generic [ref=f5e216]:
+                - heading "属性" [level=3] [ref=f5e217]
+                - generic [ref=f5e218]: 未选择
+              - generic [ref=f5e219]:
+                - strong [ref=f5e228]: 选择一个元素
+                - paragraph [ref=f5e229]: 点击画面或元素树查看属性与定位建议。
+            - list [ref=f5e177]:
+              - listitem [ref=f5e230]:
+                - button "header_title 外卖" [ref=f5e231] [cursor=pointer]
+              - listitem [ref=f5e232]:
+                - button "recommended_tab 推荐" [ref=f5e233] [cursor=pointer]
+              - listitem [ref=f5e234]:
+                - button "video_title 广告卡片与详情页的 Mock 数据" [ref=f5e235] [cursor=pointer]
+              - listitem [ref=f5e236]:
+                - button "video_meta 3.2 万播放 · 12 小时前" [ref=f5e237] [cursor=pointer]
+              - listitem [ref=f5e238]:
+                - button "second_video_title 客户端请求、响应与 gRPC 协议" [ref=f5e239] [cursor=pointer]
+              - listitem [ref=f5e240]:
+                - button "comment_text 这个视图可以用来检查元素树。" [ref=f5e241] [cursor=pointer]
+            - button "点击选中控件" [disabled] [ref=f5e178]
+            - generic [ref=f5e179]:
+              - generic [ref=f5e180]:
+                - generic [ref=f5e181]: 设备文本
+                - textbox "设备输入文本" [disabled] [ref=f5e182]:
+                  - /placeholder: 先从当前元素树选择目标；支持中文输入法和粘贴，点击下方按钮才发送。
+                - generic [ref=f5e183]: 先从元素树选择输入目标。
+              - generic [ref=f5e184]:
+                - button "替换" [disabled] [ref=f5e186]
+                - button "追加" [disabled] [ref=f5e191]
+                - button "清空" [disabled] [ref=f5e195]
+            - generic "设备离散按键" [ref=f5e200]:
+              - button "回车" [ref=f5e201] [cursor=pointer]
+              - button "退格" [ref=f5e202] [cursor=pointer]
+              - button "Esc（Escape）" [ref=f5e203] [cursor=pointer]
+              - button "返回（Back）" [ref=f5e204] [cursor=pointer]
+            - paragraph [ref=f5e205]: Esc 发送 Escape 按键，返回发送 Back 按键。
+            - button "开始录制" [ref=f5e206] [cursor=pointer]
+            - button "查看已保存草稿（0）" [disabled] [ref=f5e207]

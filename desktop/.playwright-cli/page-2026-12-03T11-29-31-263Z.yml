@@ -1,0 +1,71 @@
+- generic [ref=f49e3]:
+  - complementary [ref=f49e4]:
+    - generic [ref=f49e6]:
+      - img "Vilox" [ref=f49e7]
+      - button "切换工作区" [ref=f49e10] [cursor=pointer]:
+        - generic [ref=f49e11]: 本机设备 · 无项目
+    - button "搜索" [ref=f49e14] [cursor=pointer]:
+      - generic [ref=f49e19]: ⌘K
+    - generic [ref=f49e20]:
+      - navigation "主要导航" [ref=f49e21]:
+        - button "首页" [ref=f49e22] [cursor=pointer]
+        - button "设备" [ref=f49e27] [cursor=pointer]
+        - button "用例" [ref=f49e31] [cursor=pointer]
+        - button "运行" [ref=f49e36] [cursor=pointer]
+        - button "抓包" [ref=f49e40] [cursor=pointer]
+      - generic [ref=f49e49]:
+        - navigation "辅助导航" [ref=f49e50]:
+          - button "插件" [ref=f49e51] [cursor=pointer]
+          - button "设置" [ref=f49e55] [cursor=pointer]
+        - generic [ref=f49e60]:
+          - status [ref=f49e61]:
+            - generic [ref=f49e63]: 连接中
+          - button "更多" [ref=f49e66] [cursor=pointer]
+  - main [ref=f49e72]:
+    - generic [ref=f49e73]:
+      - status [ref=f49e75]:
+        - generic [ref=f49e79]: 引擎未连接，设备和运行暂不可用
+        - button "重新连接" [ref=f49e82] [cursor=pointer]
+      - generic [ref=f49e83]:
+        - generic [ref=f49e84]:
+          - generic [ref=f49e85]:
+            - heading "首页" [level=1] [ref=f49e86]
+            - button "更多" [ref=f49e89] [cursor=pointer]
+          - paragraph [ref=f49e95]: 设备、用例和抓包都从这里开始。
+        - generic "首页概览" [ref=f49e96]:
+          - generic [ref=f49e97]:
+            - term [ref=f49e98]: 在线设备
+            - definition [ref=f49e99]: —
+          - generic [ref=f49e100]:
+            - term [ref=f49e101]: 今日运行
+            - definition [ref=f49e102]: —
+          - generic [ref=f49e103]:
+            - term [ref=f49e104]: 通过率
+            - definition [ref=f49e105]: —
+          - generic [ref=f49e106]:
+            - term [ref=f49e107]: 进行中
+            - definition [ref=f49e108]: —
+        - generic "开始" [ref=f49e109]:
+          - button "跑用例 选用例和设备，开始一次运行。" [ref=f49e110] [cursor=pointer]:
+            - generic [ref=f49e114]:
+              - strong [ref=f49e115]: 跑用例
+              - generic [ref=f49e116]: 选用例和设备，开始一次运行。
+          - button "抓包 查看手机或电脑的请求，改 Mock。" [ref=f49e120] [cursor=pointer]:
+            - generic [ref=f49e129]:
+              - strong [ref=f49e130]: 抓包
+              - generic [ref=f49e131]: 查看手机或电脑的请求，改 Mock。
+          - button "手工调试 选一台设备，在检查器里查看和操作。" [ref=f49e135] [cursor=pointer]:
+            - generic [ref=f49e139]:
+              - strong [ref=f49e140]: 手工调试
+              - generic [ref=f49e141]: 选一台设备，在检查器里查看和操作。
+        - generic [ref=f49e145]:
+          - region "我的设备" [ref=f49e146]:
+            - generic [ref=f49e147]:
+              - heading "我的设备" [level=2] [ref=f49e148]
+              - button "全部" [ref=f49e150] [cursor=pointer]
+            - paragraph [ref=f49e153]: 引擎连接后显示
+          - region "最近运行" [ref=f49e154]:
+            - generic [ref=f49e155]:
+              - heading "最近运行" [level=2] [ref=f49e156]
+              - button "全部" [ref=f49e158] [cursor=pointer]
+            - paragraph [ref=f49e161]: 引擎连接后显示

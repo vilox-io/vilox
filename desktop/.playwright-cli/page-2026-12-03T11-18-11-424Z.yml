@@ -1,0 +1,43 @@
+- generic [ref=f18e3]:
+  - complementary [ref=f18e4]:
+    - generic [ref=f18e6]:
+      - img "Vilox" [ref=f18e7]
+      - button "切换工作区" [ref=f18e10] [cursor=pointer]:
+        - generic [ref=f18e11]: 本机设备 · 无项目
+    - button "搜索" [ref=f18e14] [cursor=pointer]:
+      - generic [ref=f18e19]: ⌘K
+    - generic [ref=f18e20]:
+      - navigation "主要导航" [ref=f18e21]:
+        - button "首页" [ref=f18e22] [cursor=pointer]
+        - button "设备" [ref=f18e27] [cursor=pointer]
+        - button "用例" [ref=f18e31] [cursor=pointer]
+        - button "运行" [ref=f18e36] [cursor=pointer]
+        - button "抓包" [ref=f18e40] [cursor=pointer]
+      - generic [ref=f18e49]:
+        - navigation "辅助导航" [ref=f18e50]:
+          - button "插件" [ref=f18e51] [cursor=pointer]
+          - button "设置" [ref=f18e55] [cursor=pointer]
+        - generic [ref=f18e60]:
+          - status [ref=f18e61]:
+            - generic [ref=f18e63]: 连接中
+          - button "更多" [ref=f18e66] [cursor=pointer]
+  - main [ref=f18e72]:
+    - generic [ref=f18e73]:
+      - status [ref=f18e75]:
+        - generic [ref=f18e79]: 引擎未连接，设备和运行暂不可用
+        - button "重新连接" [ref=f18e82] [cursor=pointer]
+      - generic [ref=f18e83]:
+        - generic [ref=f18e84]:
+          - generic [ref=f18e85]:
+            - heading "用例" [level=1] [ref=f18e86]
+            - button "新建用例" [ref=f18e89] [cursor=pointer]
+          - paragraph [ref=f18e92]: 选择一个用例，查看检查项并运行。
+        - generic [ref=f18e93]:
+          - complementary [ref=f18e94]:
+            - textbox "搜索用例" [ref=f18e99]
+            - paragraph [ref=f18e101]: 还没有用例。
+            - generic [ref=f18e102]: 0 项
+          - generic [ref=f18e106]:
+            - strong [ref=f18e111]: 还没有用例
+            - paragraph [ref=f18e112]: 新建一个用例，或让 AI 探索生成草稿。
+            - button "新建用例" [ref=f18e115] [cursor=pointer]

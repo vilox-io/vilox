@@ -1,4 +1,3 @@
-import {createHash} from "node:crypto";
 import type {TestContext} from "./context.js";
 import type {Device,NetworkEnvironment} from "./generated/protocol.js";
 export type Source = "ui" | "network" | "visual" | "backend" | "value";
@@ -23,12 +22,10 @@ export interface Registration {
   id: string;
   title: string;
   file: string;
-  lineHash: string;
   options: TestOptions;
   row?: Record<string, string>;
   fn: (ctx: TestContext) => Promise<void>;
   hooks?: AuthorHook[];
-  hash: string;
 }
 export interface AuthorHook {
   stage: "beforeEach" | "afterEach";
@@ -83,7 +80,4 @@ export function runtime(): Runtime {
 }
 export function installRuntime(r: Runtime) {
   (globalThis as Record<symbol, Runtime>)[runtimeKey] = r;
-}
-export function hash(value: string | Uint8Array) {
-  return createHash("sha256").update(value).digest("hex");
 }

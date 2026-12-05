@@ -1,0 +1,52 @@
+- generic [ref=e3]:
+  - complementary [ref=e4]:
+    - generic [ref=e6]:
+      - img "Vilox" [ref=e7]
+      - button "切换工作区" [ref=e10] [cursor=pointer]:
+        - generic [ref=e11]: 本机设备 · 无项目
+    - button "搜索" [ref=e14] [cursor=pointer]:
+      - generic [ref=e19]: ⌘K
+    - generic [ref=e20]:
+      - navigation "主要导航" [ref=e21]:
+        - button "首页" [ref=e22] [cursor=pointer]
+        - button "设备" [ref=e27] [cursor=pointer]
+        - button "用例" [ref=e31] [cursor=pointer]
+        - button "运行" [ref=e36] [cursor=pointer]
+        - button "抓包" [ref=e40] [cursor=pointer]
+      - generic [ref=e49]:
+        - navigation "辅助导航" [ref=e50]:
+          - button "插件" [ref=e51] [cursor=pointer]
+          - button "设置" [ref=e55] [cursor=pointer]
+        - generic [ref=e60]:
+          - status [ref=e61]:
+            - generic [ref=e63]: 连接中
+          - button "更多" [ref=e66] [cursor=pointer]
+  - main [ref=e72]:
+    - generic [ref=e73]:
+      - status [ref=e75]:
+        - generic [ref=e79]: 引擎未连接，设备和运行暂不可用
+        - button "重新连接" [ref=e82] [cursor=pointer]
+      - generic [ref=e83]:
+        - generic [ref=e84]:
+          - generic [ref=e85]:
+            - heading "运行" [level=1] [ref=e86]
+            - generic [ref=e87]:
+              - generic [ref=e88]:
+                - group "筛选运行状态" [ref=e89]:
+                  - button "全部" [pressed] [ref=e90] [cursor=pointer]
+                  - button "运行中" [ref=e92] [cursor=pointer]
+                  - button "失败" [ref=e94] [cursor=pointer]
+                  - button "通过" [ref=e96] [cursor=pointer]
+                - button "筛选运行设备" [ref=e99] [cursor=pointer]:
+                  - generic [ref=e100]: 设备：全部
+              - generic [ref=e103]:
+                - generic [ref=e104]: 引擎未连接
+                - button "新建运行" [disabled] [ref=e105]
+          - paragraph [ref=e108]: 查看运行进度与结果。
+        - generic [ref=e109]: 0 次运行
+        - generic [ref=e111]:
+          - strong [ref=e116]: 还没有运行
+          - paragraph [ref=e117]: 选用例和设备后开始。
+          - generic [ref=e119]:
+            - generic [ref=e120]: 引擎未连接
+            - button "新建运行" [disabled] [ref=e121]

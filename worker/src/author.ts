@@ -1,25 +1,14 @@
 import {errorDiagnostics} from "./author-error.js";
+import {createHash} from "node:crypto";
 import {readFileSync,realpathSync} from "node:fs";
 import {resolve,relative,sep} from "node:path";
-import {runtime,hash,type TestOptions,type Registration,type AuthorHook,type AuthorFailure,type AuthorExecution} from "./runtime.js";
+import {runtime,type TestOptions,type Registration,type AuthorHook,type AuthorFailure,type AuthorExecution} from "./runtime.js";
 import {makeContext,type TestContext} from "./context.js";
 import {duration} from "./duration.js";
 import {authorFailureCode} from "./operation.js";
 import {validAuthorOptions} from "./project.js";
 import {parseJSON} from "./json.js";
 import {normalizeRunConfig} from "./run-config.js";
-function stable(value: unknown): unknown {
-  if (typeof value === "function")
-    throw new Error("unfrozen function in options");
-  if (Array.isArray(value)) return value.map(stable);
-  if (value && typeof value === "object")
-    return Object.fromEntries(
-      Object.keys(value)
-        .sort()
-        .map((k) => [k, stable((value as Record<string, unknown>)[k])]),
-    );
-  return value;
-}
 function register(
   title: string,
   options: TestOptions,
@@ -36,16 +25,7 @@ function register(
       network: { ...options.network, vars: options.network.vars(row) },
     };
   }
-  const body = JSON.stringify(
-    stable({
-      title,
-      options: evaluated,
-      row: row ?? null,
-      file: r.currentFile,
-      fn: fn.toString(),
-    }),
-  );
-  const digest = hash(body);
+  if (typeof fn !== "function") throw new Error("AUTHOR_TEST_REQUIRES_FUNCTION");
   if (
     r.tests.some(
       (t) => t.title === title && JSON.stringify(t.row) === JSON.stringify(row),
@@ -53,16 +33,17 @@ function register(
   )
     throw new Error("Duplicate test title/row");
   r.tests.push({
-    id: hash(
-      r.currentFile + ":" + title + ":" + JSON.stringify(row ?? null),
-    ).slice(0, 32),
+    // Stable cell identity: it names the run directory, so it must stay a
+    // path-safe token that does not change when the test body changes.
+    id: createHash("sha256")
+      .update(r.currentFile + ":" + title + ":" + JSON.stringify(row ?? null))
+      .digest("hex")
+      .slice(0, 32),
     title,
     file: r.currentFile,
-    lineHash: hash(fn.toString()),
     options: evaluated,
     row,
     fn,
-    hash: digest,
   });
 }
 interface TestFn {
@@ -268,18 +249,6 @@ export function finalizeRegistrations(config: Record<string, unknown>): void {
     if (!validAuthorOptions(options))
       throw new Error("INVALID_AUTHOR_TEST_OPTIONS");
     registration.options = options;
-    registration.hash = hash(
-      JSON.stringify(
-        stable({
-          title: registration.title,
-          options,
-          row: registration.row ?? null,
-          file: registration.file,
-          fn: registration.fn.toString(),
-          hooks: registration.hooks.map(hook => ({ stage: hook.stage, file: hook.file, fn: hook.fn.toString() })),
-        }),
-      ),
-    );
   }
   runtime().registrationsClosed = true;
 }

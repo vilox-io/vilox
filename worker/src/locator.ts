@@ -1,12 +1,12 @@
 import type {NativeOperationArgs} from "./operation-contract.js";
 import {randomUUID} from "node:crypto";
 import type {TestContext} from "./context.js";
-import {hash} from "./runtime.js";
 import {op,ownOperation,OpError} from "./operation.js";
 import {immutableSelector,textMatch,descendant,SelectorError,type Selector} from "./selector.js";
 import type {NativeReadRequest,NativeOperationOutcome,NativeActionRequest} from "./generated/protocol.js";
-export function locatorId(selector: Selector): string {
-  return `locator-${hash(JSON.stringify(selector)).slice(0, 16)}`;
+let locatorSequence = 0;
+export function locatorId(_selector: Selector): string {
+  return `locator-${++locatorSequence}`;
 }
 export type NativeActionOptions = Pick<NativeActionRequest, "app" | "verify" | "capture" | "timeoutMs">;
 export interface NativeReadOptions { timeoutMs?: number; app?: string }
@@ -79,7 +79,7 @@ export class Locator {
     const result = await op<{ base64: string; evidenceId: string; bounds: number[] }>("artifact.screenshot", { selector: this.selector });
     if (typeof result.base64 !== "string" || !result.evidenceId || !validBounds(result.bounds)) throw new SelectorError("SCREENSHOT_EVIDENCE_REQUIRED");
     const bytes = Buffer.from(result.base64, "base64");
-    screenshotEvidence.set(bytes, { evidenceId: result.evidenceId, bounds: result.bounds, hash: hash(bytes) });
+    screenshotEvidence.set(bytes, { evidenceId: result.evidenceId, bounds: result.bounds });
     return bytes;
   }
   async boundingBox(options: NativeReadOptions = {}): Promise<{ x: number; y: number; width: number; height: number }> {
@@ -141,7 +141,7 @@ export class Locator {
   }
 }
 
-export const screenshotEvidence = new WeakMap<Uint8Array, { evidenceId: string; bounds: number[]; hash: string }>();
+export const screenshotEvidence = new WeakMap<Uint8Array, { evidenceId: string; bounds: number[] }>();
 function validBounds(value: unknown): value is number[] {
   return Array.isArray(value) && value.length === 4 && value.every(n => typeof n === "number" && Number.isFinite(n)) && value[2] > value[0] && value[3] > value[1];
 }

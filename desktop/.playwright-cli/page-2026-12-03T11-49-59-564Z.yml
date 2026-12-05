@@ -1,0 +1,41 @@
+- generic [ref=f4e3]:
+  - complementary [ref=f4e4]:
+    - generic [ref=f4e6]:
+      - img "Vilox" [ref=f4e7]
+      - button "切换工作区" [ref=f4e10] [cursor=pointer]:
+        - generic [ref=f4e11]: Bilibili 广告
+    - button "搜索" [ref=f4e14] [cursor=pointer]:
+      - generic [ref=f4e19]: ⌘K
+    - generic [ref=f4e20]:
+      - navigation "主要导航" [ref=f4e21]:
+        - button "首页" [ref=f4e22] [cursor=pointer]
+        - button "设备" [ref=f4e27] [cursor=pointer]
+        - button "用例" [ref=f4e31] [cursor=pointer]
+        - button "运行" [ref=f4e36] [cursor=pointer]
+        - button "抓包" [ref=f4e40] [cursor=pointer]
+      - generic [ref=f4e49]:
+        - navigation "辅助导航" [ref=f4e50]:
+          - button "插件" [ref=f4e51] [cursor=pointer]
+          - button "设置" [ref=f4e55] [cursor=pointer]
+        - generic [ref=f4e60]:
+          - status [ref=f4e61]:
+            - generic [ref=f4e63]: 已连接
+          - button "更多" [ref=f4e66] [cursor=pointer]
+  - main [ref=f4e72]:
+    - generic [ref=f4e246]:
+      - generic [ref=f4e247]:
+        - generic [ref=f4e248]:
+          - heading "插件" [level=1] [ref=f4e249]
+          - generic [ref=f4e250]:
+            - button "刷新插件" [ref=f4e252] [cursor=pointer]
+            - button "导入插件" [ref=f4e260] [cursor=pointer]
+        - paragraph [ref=f4e265]: 管理平台工具、业务解码与 App SDK 桥。
+      - generic [ref=f4e266]:
+        - tablist [ref=f4e267]:
+          - tab "插件 0" [selected] [ref=f4e268] [cursor=pointer]:
+            - text: 插件
+            - generic [ref=f4e269]: "0"
+          - tab "App SDK 0" [ref=f4e270] [cursor=pointer]:
+            - text: App SDK
+            - generic [ref=f4e271]: "0"
+        - generic [ref=f4e272]: 0 个已安装

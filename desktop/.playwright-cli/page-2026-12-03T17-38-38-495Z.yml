@@ -1,0 +1,208 @@
+- generic [ref=f4e3]:
+  - complementary [ref=f4e4]:
+    - generic [ref=f4e6]:
+      - button "切换工作区" [ref=f4e9] [cursor=pointer]:
+        - generic [aria-hidden] [ref=f4e10]: V
+        - generic [ref=f4e11]:
+          - generic [ref=f4e247]: 哔哩哔哩 · 回归
+          - generic [ref=f4e248]: kntr
+      - button "收起侧栏" [ref=f4e14] [cursor=pointer]
+    - navigation "主要导航" [ref=f4e18]:
+      - button "首页" [ref=f4e19] [cursor=pointer]
+      - button "设备" [ref=f4e24] [cursor=pointer]
+      - button "用例" [ref=f4e28] [cursor=pointer]
+      - button "运行" [ref=f4e33] [cursor=pointer]
+      - button "抓包" [ref=f4e37] [cursor=pointer]
+    - generic [ref=f4e46]:
+      - navigation "设置与插件" [ref=f4e47]:
+        - button "插件" [ref=f4e48] [cursor=pointer]
+        - button "设置" [ref=f4e52] [cursor=pointer]
+      - status [ref=f4e58]:
+        - generic [ref=f4e60]: 已连接
+  - main [ref=f4e62]:
+    - generic [ref=f4e92]:
+      - complementary "抓包来源和证书" [ref=f4e93]:
+        - heading "抓包" [level=1] [ref=f4e103]
+        - generic [ref=f4e104]:
+          - generic [ref=f4e105]:
+            - text: 来源
+            - generic [ref=f4e106]: "2"
+          - button "Pixel 9 Pro 开始 开始后分配代理地址" [ref=f4e107] [cursor=pointer]:
+            - generic [ref=f4e108]:
+              - generic [ref=f4e109]:
+                - strong [ref=f4e110]: Pixel 9 Pro
+                - status [ref=f4e111]:
+                  - generic [ref=f4e113]: 未抓包
+              - button "开始" [ref=f4e115]
+            - generic [ref=f4e119]: 开始后分配代理地址
+          - button "iPhone 17 Pro 开始 开始后分配代理地址" [ref=f4e120] [cursor=pointer]:
+            - generic [ref=f4e121]:
+              - generic [ref=f4e122]:
+                - strong [ref=f4e123]: iPhone 17 Pro
+                - status [ref=f4e124]:
+                  - generic [ref=f4e126]: 未抓包
+              - button "开始" [ref=f4e128]
+            - generic [ref=f4e132]: 开始后分配代理地址
+          - generic [ref=f4e133] [cursor=pointer]:
+            - generic [ref=f4e135]:
+              - strong [ref=f4e136]: Mac 本机
+              - status [ref=f4e137]:
+                - generic [ref=f4e139]: 随 iOS 模拟器
+            - generic [ref=f4e140]: 连接 iOS 模拟器后共用抓包端口
+          - generic [ref=f4e141]: 证书
+          - button "查看 CA" [ref=f4e143] [cursor=pointer]
+          - paragraph [ref=f4e149]: 真机安装证书后,需要在系统设置中手动信任。
+      - region "流量与 Mock 规则" [ref=f4e150]:
+        - generic [ref=f4e151]:
+          - tablist [ref=f4e152]:
+            - tab "流量 4" [selected] [ref=f4e153] [cursor=pointer]:
+              - text: 流量
+              - generic [ref=f4e154]: "4"
+            - tab "Mock 规则 2" [ref=f4e155] [cursor=pointer]:
+              - text: Mock 规则
+              - generic [ref=f4e156]: "2"
+          - button "UAT · 染色 ad-test" [ref=f4e158] [cursor=pointer]
+        - generic [ref=f4e167]:
+          - searchbox "搜索流量" [ref=f4e172]
+          - status [ref=f4e174]:
+            - generic [ref=f4e176]: 等待开始
+          - button "刷新流量" [ref=f4e177] [cursor=pointer]
+        - table [ref=f4e184]:
+          - rowgroup [ref=f4e185]:
+            - row [ref=f4e186]:
+              - columnheader "方法" [ref=f4e187]
+              - columnheader "状态" [ref=f4e188]
+              - columnheader "Host" [ref=f4e189]
+              - columnheader "Path" [ref=f4e190]
+              - columnheader "耗时" [ref=f4e191]
+              - columnheader "操作" [ref=f4e192]
+          - rowgroup [ref=f4e193]:
+            - row [active] [ref=f4e249]:
+              - cell "GET" [ref=f4e195]
+              - cell "200" [ref=f4e197]
+              - cell "api.bilibili.com" [ref=f4e199]
+              - cell "/x/player/pause?aid=114514&cid=223344 Mock · 播放页暂停广告" [ref=f4e200]:
+                - generic [ref=f4e201]: /x/player/pause?aid=114514&cid=223344
+                - generic [ref=f4e202]: Mock · 播放页暂停广告
+              - cell [ref=f4e250]:
+                - button "Mock 这个" [ref=f4e251] [cursor=pointer]
+            - row [ref=f4e204]:
+              - cell "GET" [ref=f4e205]
+              - cell "200" [ref=f4e207]
+              - cell "app.bilibili.com" [ref=f4e209]
+              - cell "/x/feed/index?idx=1" [ref=f4e210]
+              - cell "92 ms" [ref=f4e212]
+              - cell "Mock 这个":
+                - button "Mock 这个"
+            - row [ref=f4e213]:
+              - cell "POST" [ref=f4e214]
+              - cell "503" [ref=f4e216]
+              - cell "api.bilibili.com" [ref=f4e218]
+              - cell "/x/order/detail" [ref=f4e219]
+              - cell "640 ms" [ref=f4e221]
+              - cell "Mock 这个":
+                - button "Mock 这个"
+            - row [ref=f4e222]:
+              - cell "GET" [ref=f4e223]
+              - cell "200" [ref=f4e225]
+              - cell "api.bilibili.com" [ref=f4e227]
+              - cell "/x/v2/reply/main?type=1&oid=114 改字段" [ref=f4e228]:
+                - generic [ref=f4e229]: /x/v2/reply/main?type=1&oid=114
+                - generic [ref=f4e230]: 改字段
+              - cell "78 ms" [ref=f4e231]
+              - cell "Mock 这个":
+                - button "Mock 这个"
+        - generic [ref=f4e232]:
+          - generic [ref=f4e233]: 4 条请求
+          - generic [ref=f4e234]: 悬停请求行,点“Mock 这个”创建规则
+      - complementary "详情与规则编辑" [ref=f4e235]:
+        - generic [ref=f4e252]:
+          - generic [ref=f4e254]:
+            - generic [ref=f4e255]:
+              - generic [ref=f4e256]: "200"
+              - generic [ref=f4e257]: HTTP/2
+              - generic [ref=f4e258]: Mock · 播放页暂停广告
+              - button "Mock 这个" [ref=f4e262] [cursor=pointer]
+            - generic [ref=f4e263]:
+              - generic [ref=f4e264]: GET
+              - code [ref=f4e265]: https://api.bilibili.com/x/player/pause?aid=114514&cid=223344
+          - tablist [ref=f4e266]:
+            - tab "请求" [ref=f4e267] [cursor=pointer]
+            - tab "响应" [selected] [ref=f4e268] [cursor=pointer]
+          - generic [ref=f4e270]:
+            - generic [ref=f4e271]:
+              - generic [ref=f4e272]:
+                - strong [ref=f4e273]: "200"
+                - generic [ref=f4e274]: 状态
+              - generic [ref=f4e275]:
+                - strong [ref=f4e276]: 141 B
+                - generic [ref=f4e277]: 响应大小
+              - generic [ref=f4e278]:
+                - strong [ref=f4e279]: 186 ms
+                - generic [ref=f4e280]: 耗时
+            - generic [ref=f4e281]:
+              - generic [ref=f4e282]:
+                - strong [ref=f4e283]: Mock 响应
+                - generic [ref=f4e284]: 来自当前 Mock 场景
+                - group "Mock 响应显示方式" [ref=f4e285]:
+                  - button "格式化" [pressed] [ref=f4e286] [cursor=pointer]
+                  - button "原文" [ref=f4e288] [cursor=pointer]
+              - generic [ref=f4e290]:
+                - generic [ref=f4e291]:
+                  - button "折叠" [ref=f4e292] [cursor=pointer]
+                  - generic [ref=f4e296]:
+                    - text: 折叠到
+                    - combobox "折叠到第几层" [ref=f4e297]:
+                      - option "1 层"
+                      - option "2 层" [selected]
+                      - option "3 层"
+                      - option "4 层"
+                      - option "5 层"
+                      - option "6 层"
+                  - button "搜索" [ref=f4e298] [cursor=pointer]
+                  - generic [ref=f4e302]: 点击字段复制路径
+                  - generic [ref=f4e303]: 只读
+                - generic "Mock 响应" [ref=f4e304]:
+                  - generic [ref=f4e306]:
+                    - generic [aria-hidden] [ref=f4e307]:
+                      - generic [ref=f4e308]:
+                        - generic [ref=f4e309]: "1"
+                        - generic [ref=f4e310]: "2"
+                        - generic [ref=f4e311]: "3"
+                        - generic [ref=f4e312]: "4"
+                        - generic [ref=f4e313]: "5"
+                        - generic [ref=f4e314]: "6"
+                        - generic [ref=f4e315]: "7"
+                        - generic [ref=f4e316]: "8"
+                        - generic [ref=f4e317]: "9"
+                        - generic [ref=f4e318]: "10"
+                        - generic [ref=f4e319]: "11"
+                        - generic [ref=f4e320]: "12"
+                        - generic [ref=f4e321]: "13"
+                        - generic [ref=f4e322]: "14"
+                        - generic [ref=f4e323]: "15"
+                      - generic [ref=f4e324]:
+                        - generic [ref=f4e325]: ⌄
+                        - generic [ref=f4e326]: ⌄
+                        - generic [ref=f4e327]: ⌄
+                        - generic [ref=f4e328]: ⌄
+                    - textbox [ref=f4e331]:
+                      - generic [ref=f4e332]: "{"
+                      - generic [ref=f4e334]: "\"code\": 0,"
+                      - generic [ref=f4e335]: "\"message\": \"0\","
+                      - generic [ref=f4e336]: "\"data\": {"
+                      - generic [ref=f4e337]: "\"pause_ad\": {"
+                      - generic [ref=f4e338]: "\"title\": \"限时 199 元\","
+                      - generic [ref=f4e339]: "\"price\": 199,"
+                      - generic [ref=f4e340]: "\"cta\": \"立即购买\","
+                      - generic [ref=f4e341]: "\"duration\": 8"
+                      - generic [ref=f4e342]: "},"
+                      - generic [ref=f4e343]: "\"user\": {"
+                      - generic [ref=f4e344]: "\"mid\": 12345678"
+                      - generic [ref=f4e345]: "}"
+                      - generic [ref=f4e346]: "}"
+                      - generic [ref=f4e347]: "}"
+            - group [ref=f4e349]:
+              - generic "响应头 2" [ref=f4e350] [cursor=pointer]:
+                - text: 响应头
+                - generic [ref=f4e351]: "2"

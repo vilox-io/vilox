@@ -1,0 +1,32 @@
+- generic [ref=f1e3]:
+  - complementary [ref=f1e4]:
+    - generic [ref=f1e6]:
+      - button "切换工作区" [ref=f1e9] [cursor=pointer]:
+        - generic [aria-hidden] [ref=f1e10]: V
+        - generic [ref=f1e11]: 工作区未选择
+      - button "收起侧栏" [ref=f1e14] [cursor=pointer]
+    - navigation "主要导航" [ref=f1e18]:
+      - button "首页" [ref=f1e19] [cursor=pointer]
+      - button "设备" [ref=f1e24] [cursor=pointer]
+      - button "用例" [ref=f1e28] [cursor=pointer]
+      - button "运行" [ref=f1e33] [cursor=pointer]
+      - button "抓包" [ref=f1e37] [cursor=pointer]
+    - generic [ref=f1e46]:
+      - navigation "设置与插件" [ref=f1e47]:
+        - button "插件" [ref=f1e48] [cursor=pointer]
+        - button "设置" [ref=f1e52] [cursor=pointer]
+      - status [ref=f1e58]:
+        - generic [ref=f1e60]: 未连接
+  - main [ref=f1e62]:
+    - generic [ref=f1e63]:
+      - generic [ref=f1e64]:
+        - status [ref=f1e65]:
+          - generic [ref=f1e66]: 引擎未连接，设备和运行暂不可用
+          - button "重新连接" [ref=f1e69] [cursor=pointer]
+        - alert [ref=f1e70]:
+          - generic [ref=f1e71]: "Failed to execute 'json' on 'Response': Unexpected end of JSON input"
+          - button "关闭错误" [ref=f1e72] [cursor=pointer]
+      - generic [ref=f1e78]:
+        - strong [ref=f1e87]: 选择或创建工作区后开始抓包
+        - paragraph [ref=f1e88]: 从左上角选择已有工作区,或新建一个。
+        - button "新建工作区" [ref=f1e91] [cursor=pointer]

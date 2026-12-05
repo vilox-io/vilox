@@ -223,13 +223,12 @@ func (s *Supervisor) executeLane(ctx context.Context, snapshot, workspaceRoot, t
 	if err == nil && (frame["type"] != "attemptResult" || frame["attemptId"] != attemptID) {
 		err = errors.New("WORKER_INVALID_RESULT")
 	}
-	retire, _ := frame["retireLane"].(bool)
 	// Cancellation wins even if a result and the cancellation became ready
 	// together. A canceled attempt never leaves its producer lane reusable.
 	if ctx.Err() != nil {
 		err = ctx.Err()
 	}
-	if err != nil || retire {
+	if err != nil {
 		lane.stop()
 		<-lane.done
 		slot.worker = nil

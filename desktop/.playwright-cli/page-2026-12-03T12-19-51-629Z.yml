@@ -1,0 +1,71 @@
+- generic [ref=e3]:
+  - complementary [ref=e4]:
+    - generic [ref=e6]:
+      - img "Vilox" [ref=e7]
+      - button "切换工作区" [ref=e10] [cursor=pointer]:
+        - generic [ref=e11]: 本机设备 · 无项目
+    - button "搜索" [ref=e14] [cursor=pointer]:
+      - generic [ref=e19]: ⌘K
+    - generic [ref=e20]:
+      - navigation "主要导航" [ref=e21]:
+        - button "首页" [ref=e22] [cursor=pointer]
+        - button "设备" [ref=e27] [cursor=pointer]
+        - button "用例" [ref=e31] [cursor=pointer]
+        - button "运行" [ref=e36] [cursor=pointer]
+        - button "抓包" [ref=e40] [cursor=pointer]
+      - generic [ref=e49]:
+        - navigation "辅助导航" [ref=e50]:
+          - button "插件" [ref=e51] [cursor=pointer]
+          - button "设置" [ref=e55] [cursor=pointer]
+        - generic [ref=e60]:
+          - status [ref=e61]:
+            - generic [ref=e63]: 连接中
+          - button "更多" [ref=e66] [cursor=pointer]
+  - main [ref=e72]:
+    - generic [ref=e73]:
+      - status [ref=e75]:
+        - generic [ref=e79]: 引擎未连接，设备和运行暂不可用
+        - button "重新连接" [ref=e82] [cursor=pointer]
+      - generic [ref=e83]:
+        - generic [ref=e84]:
+          - generic [ref=e85]:
+            - heading "首页" [level=1] [ref=e86]
+            - button "更多" [ref=e89] [cursor=pointer]
+          - paragraph [ref=e95]: 设备、用例和抓包都从这里开始。
+        - generic "首页概览" [ref=e96]:
+          - generic [ref=e97]:
+            - term [ref=e98]: 在线设备
+            - definition [ref=e99]: —
+          - generic [ref=e100]:
+            - term [ref=e101]: 今日运行
+            - definition [ref=e102]: —
+          - generic [ref=e103]:
+            - term [ref=e104]: 通过率
+            - definition [ref=e105]: —
+          - generic [ref=e106]:
+            - term [ref=e107]: 进行中
+            - definition [ref=e108]: —
+        - generic "开始" [ref=e109]:
+          - button "跑用例 选用例和设备，开始一次运行。" [ref=e110] [cursor=pointer]:
+            - generic [ref=e114]:
+              - strong [ref=e115]: 跑用例
+              - generic [ref=e116]: 选用例和设备，开始一次运行。
+          - button "抓包 查看手机或电脑的请求，改 Mock。" [ref=e120] [cursor=pointer]:
+            - generic [ref=e129]:
+              - strong [ref=e130]: 抓包
+              - generic [ref=e131]: 查看手机或电脑的请求，改 Mock。
+          - button "手工调试 选一台设备，在检查器里查看和操作。" [ref=e135] [cursor=pointer]:
+            - generic [ref=e139]:
+              - strong [ref=e140]: 手工调试
+              - generic [ref=e141]: 选一台设备，在检查器里查看和操作。
+        - generic [ref=e145]:
+          - region "我的设备" [ref=e146]:
+            - generic [ref=e147]:
+              - heading "我的设备" [level=2] [ref=e148]
+              - button "全部" [ref=e150] [cursor=pointer]
+            - paragraph [ref=e153]: 引擎连接后显示
+          - region "最近运行" [ref=e154]:
+            - generic [ref=e155]:
+              - heading "最近运行" [level=2] [ref=e156]
+              - button "全部" [ref=e158] [cursor=pointer]
+            - paragraph [ref=e161]: 引擎连接后显示

@@ -1,0 +1,75 @@
+- generic [ref=f3e3]:
+  - complementary [ref=f3e4]:
+    - generic [ref=f3e8]:
+      - generic [ref=f3e9]: 哔哩哔哩 · 回归
+      - generic [ref=f3e10]: kntr
+    - navigation "主要导航" [ref=f3e11]:
+      - button "首页" [ref=f3e12] [cursor=pointer]
+      - button "设备" [ref=f3e17] [cursor=pointer]
+      - button "用例" [ref=f3e21] [cursor=pointer]
+      - button "运行" [ref=f3e26] [cursor=pointer]
+      - button "抓包" [ref=f3e30] [cursor=pointer]
+    - generic [ref=f3e39]:
+      - navigation "设置与插件" [ref=f3e40]:
+        - button "插件" [ref=f3e41] [cursor=pointer]
+        - button "设置" [ref=f3e45] [cursor=pointer]
+      - generic [ref=f3e50]:
+        - status [ref=f3e51]:
+          - generic [ref=f3e53]: 已连接
+        - button "收起侧栏" [ref=f3e54] [cursor=pointer]
+  - main [ref=f3e59]:
+    - generic [ref=f3e62]:
+      - generic [ref=f3e63]:
+        - generic [ref=f3e64]:
+          - heading "运行" [level=1] [ref=f3e65]
+          - generic [ref=f3e66]:
+            - button "更多运行操作" [ref=f3e68] [cursor=pointer]
+            - button "对比" [ref=f3e74] [cursor=pointer]
+            - button "新建运行" [ref=f3e82] [cursor=pointer]
+        - paragraph [ref=f3e85]: 历史、用例 × 设备结果与失败证据。
+      - generic "运行统计" [ref=f3e87]:
+        - generic [ref=f3e88]:
+          - term [ref=f3e89]: 通过
+          - definition [ref=f3e90]: "0"
+        - generic [ref=f3e91]:
+          - term [ref=f3e92]: 失败
+          - definition [ref=f3e93]: "0"
+        - generic [ref=f3e94]:
+          - term [ref=f3e95]: 跳过
+          - definition [ref=f3e96]: "0"
+        - generic [ref=f3e97]:
+          - term [ref=f3e98]: 耗时
+          - definition [ref=f3e99]: 3 分 0 秒
+      - generic [ref=f3e100]:
+        - complementary "运行历史" [ref=f3e101]:
+          - generic [ref=f3e102]:
+            - generic [ref=f3e103]: 运行历史
+            - generic [ref=f3e104]: "3"
+          - textbox "搜索运行" [ref=f3e110]:
+            - /placeholder: 搜索用例或运行
+          - generic [ref=f3e111]:
+            - generic [ref=f3e113]:
+              - button "失败 18 分钟前 暂停广告 0 元隐藏按钮 等 3 个用例 运行 · 6 分 0 秒 · 2 台设备 · 1 次重跑" [ref=f3e114] [cursor=pointer]:
+                - generic [ref=f3e115]:
+                  - generic [ref=f3e116]: 失败
+                  - generic [ref=f3e117]: 18 分钟前
+                - strong [ref=f3e118]: 暂停广告 0 元隐藏按钮 等 3 个用例
+                - generic [ref=f3e119]: 运行 · 6 分 0 秒 · 2 台设备 · 1 次重跑
+              - button "展开重跑记录" [ref=f3e120] [cursor=pointer]
+            - button "通过 2 小时前 首页 Banner 运行 · 8 分 0 秒 · 1 台设备" [ref=f3e125] [cursor=pointer]:
+              - generic [ref=f3e126]:
+                - generic [ref=f3e127]: 通过
+                - generic [ref=f3e128]: 2 小时前
+              - strong [ref=f3e129]: 首页 Banner
+              - generic [ref=f3e130]: 运行 · 8 分 0 秒 · 1 台设备
+        - main "运行结果" [ref=f3e131]:
+          - generic [ref=f3e132]: 结果
+          - generic [ref=f3e135]:
+            - strong [ref=f3e140]: 还没有运行记录
+            - paragraph [ref=f3e141]: 选择用例和设备，开始第一次运行。
+            - button "新建运行" [ref=f3e144] [cursor=pointer]
+        - complementary "结果详情" [ref=f3e147]:
+          - generic [ref=f3e148]: 详情
+          - generic [ref=f3e150]:
+            - strong [ref=f3e155]: 选择一个结果格
+            - paragraph [ref=f3e156]: 查看步骤、截图、界面树、日志和流量。
