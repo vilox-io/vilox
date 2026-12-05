@@ -195,7 +195,7 @@ func (g *Gateway) Configure(ctx context.Context, workspace string, params map[st
 }
 
 // Set updates the generation connection. With no connection configured it
-// creates one from provider, baseUrl, model and optional apiKeyEnv.
+// creates one from provider, baseUrl, model and an optional apiKey or apiKeyEnv.
 func (g *Gateway) Set(ctx context.Context, workspace string, params map[string]any) (Settings, error) {
 	current, err := g.Configuration(ctx, workspace)
 	if err != nil {
@@ -221,6 +221,7 @@ func (g *Gateway) Set(ctx context.Context, workspace string, params map[string]a
 			Model:           modelName,
 			ReasoningEffort: stringParam(params, "reasoning"),
 			APIKeyEnv:       strings.TrimSpace(stringParam(params, "apiKeyEnv")),
+			APIKey:          strings.TrimSpace(stringParam(params, "apiKey")),
 		}
 		return g.Configure(ctx, workspace, map[string]any{
 			"expectedRevision": current.Revision,
@@ -238,13 +239,32 @@ func (g *Gateway) Set(ctx context.Context, workspace string, params map[string]a
 		}
 	}
 	if value, ok := params["provider"].(string); ok && value != "" {
-		current.Connections[index].Provider = value
+		provider := strings.ToLower(strings.TrimSpace(value))
+		protocol, ok := providerProtocol(provider)
+		if !ok || !supports(protocol, GenerateCapability) {
+			return Settings{}, errors.New("MODEL_PROTOCOL_UNSUPPORTED")
+		}
+		current.Connections[index].Provider = provider
+		current.Connections[index].Protocol = protocol
 	}
 	if value, ok := params["model"].(string); ok && value != "" {
 		current.Connections[index].Model = value
 	}
+	if value, ok := params["baseUrl"].(string); ok && strings.TrimSpace(value) != "" {
+		current.Connections[index].Endpoint = strings.TrimSpace(value)
+	}
 	if value, ok := params["reasoning"].(string); ok {
 		current.Connections[index].ReasoningEffort = value
+	}
+	// The Engine runs under launchd and never sees shell exports, so a key can
+	// be stored directly. Setting one form clears the other.
+	if value, ok := params["apiKey"].(string); ok && strings.TrimSpace(value) != "" {
+		current.Connections[index].APIKey = strings.TrimSpace(value)
+		current.Connections[index].APIKeyEnv = ""
+	}
+	if value, ok := params["apiKeyEnv"].(string); ok && strings.TrimSpace(value) != "" {
+		current.Connections[index].APIKeyEnv = strings.TrimSpace(value)
+		current.Connections[index].APIKey = ""
 	}
 	bindings := current.Bindings
 	if bindings == nil {
