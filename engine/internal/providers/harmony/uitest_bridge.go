@@ -111,15 +111,30 @@ func (p *Provider) installUiTestBridge(ctx context.Context, r contracts.Preparat
 	return providers.PreparationResult{Resources: providers.FinishedResources(r, index, true)}, nil
 }
 
-func uiTestBridgeHello(ctx context.Context, r contracts.PreparationRecord) error {
+type uiTestBridge struct {
+	preparationID string
+	port          int
+}
+
+func uiTestBridgeFor(r contracts.PreparationRecord) (uiTestBridge, error) {
 	port := providers.BindingInt(r, "harmonyUiTestForwardPort")
-	if port < 1024 || port > 65535 {
+	if port < 1024 || port > 65535 || !uiTestPreparationID.MatchString(r.PreparationID) {
+		return uiTestBridge{}, errors.New("HARMONY_UITEST_BRIDGE_BINDING_REQUIRED")
+	}
+	return uiTestBridge{preparationID: r.PreparationID, port: port}, nil
+}
+
+func uiTestBridgeRequest(ctx context.Context, bridge uiTestBridge, operation string) error {
+	if !uiTestPreparationID.MatchString(bridge.preparationID) || bridge.port < 1024 || bridge.port > 65535 {
 		return errors.New("HARMONY_UITEST_BRIDGE_BINDING_REQUIRED")
 	}
-	if !uiTestPreparationID.MatchString(r.PreparationID) {
-		return errors.New("HARMONY_UITEST_BRIDGE_BINDING_REQUIRED")
+	method := http.MethodGet
+	if operation == "close" {
+		method = http.MethodPost
+	} else if operation != "hello" {
+		return errors.New("HARMONY_UITEST_BRIDGE_OPERATION_INVALID")
 	}
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("http://127.0.0.1:%d/%s/hello", port, r.PreparationID), nil)
+	request, err := http.NewRequestWithContext(ctx, method, fmt.Sprintf("http://127.0.0.1:%d/%s/%s", bridge.port, bridge.preparationID, operation), nil)
 	if err != nil {
 		return err
 	}
@@ -137,6 +152,23 @@ func uiTestBridgeHello(ctx context.Context, r contracts.PreparationRecord) error
 	return nil
 }
 
+var uiTestDaemon = regexp.MustCompile(`uitest start-daemon singleness --extension-name vilox-uitest-prepare_[0-9a-f]{32}\.so (prepare_[0-9a-f]{32}) 37192`)
+
+// runningUiTestBridges reads the device's process table, not Engine memory:
+// a daemon left by an earlier preparation or an earlier Engine keeps the
+// singleness slot and the bridge port until it is closed.
+func (p *Provider) runningUiTestBridges(ctx context.Context, d contracts.Device) ([]string, error) {
+	out, err := p.shell(ctx, d, []string{"ps", "-ef"})
+	if err != nil {
+		return nil, err
+	}
+	ids := []string{}
+	for _, m := range uiTestDaemon.FindAllStringSubmatch(string(out), -1) {
+		ids = append(ids, m[1])
+	}
+	return ids, nil
+}
+
 func uiTestBridgeStartFailure(code string, cause error) (providers.PreparationResult, error) {
 	if code == "" {
 		code = errs.CodeOf(cause)
@@ -152,16 +184,42 @@ func (p *Provider) startUiTestBridge(ctx context.Context, r contracts.Preparatio
 	if err != nil {
 		return providers.PreparationResult{}, err
 	}
-	if err := uiTestBridgeHello(ctx, r); err == nil {
+	bridge, err := uiTestBridgeFor(r)
+	if err != nil {
+		return providers.PreparationResult{}, err
+	}
+	if err := uiTestBridgeRequest(ctx, bridge, "hello"); err == nil {
 		return providers.PreparationResult{Resources: providers.FinishedResources(r, index, true)}, nil
+	}
+	ready, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	stale, err := p.runningUiTestBridges(ready, r.BaseDevice)
+	if err != nil {
+		return uiTestBridgeStartFailure("", err)
+	}
+	for _, id := range stale {
+		// The forward already maps the bridge port to the device listener the
+		// stale daemon holds. Its own close route ends OnRun once; never signal.
+		_ = uiTestBridgeRequest(ready, uiTestBridge{preparationID: id, port: bridge.port}, "close")
+	}
+	for len(stale) > 0 {
+		if stale, err = p.runningUiTestBridges(ready, r.BaseDevice); err != nil {
+			return uiTestBridgeStartFailure("HARMONY_UITEST_BRIDGE_STALE_DAEMON", err)
+		}
+		if len(stale) == 0 {
+			break
+		}
+		select {
+		case <-ready.Done():
+			return uiTestBridgeStartFailure("HARMONY_UITEST_BRIDGE_STALE_DAEMON", ready.Err())
+		case <-time.After(100 * time.Millisecond):
+		}
 	}
 	if _, err := p.shell(ctx, r.BaseDevice, []string{"uitest", "start-daemon", "singleness", "--extension-name", name, r.PreparationID, "37192"}); err != nil {
 		return uiTestBridgeStartFailure("", err)
 	}
-	ready, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
 	for {
-		if err := uiTestBridgeHello(ready, r); err == nil {
+		if err := uiTestBridgeRequest(ready, bridge, "hello"); err == nil {
 			return providers.PreparationResult{Resources: providers.FinishedResources(r, index, true)}, nil
 		}
 		select {
