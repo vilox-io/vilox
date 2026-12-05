@@ -15652,7 +15652,11 @@
           },
           "apiKeyEnv": {
             "type": "string",
-            "description": "Environment variable holding the provider API key."
+            "description": "Environment variable holding the provider API key. It must be visible to the Engine process, which macOS starts through launchd without shell exports."
+          },
+          "apiKey": {
+            "type": "string",
+            "description": "Provider API key stored by the Engine for this connection. Never returned; model.get reports apiKeySet."
           }
         },
         "required": [],
