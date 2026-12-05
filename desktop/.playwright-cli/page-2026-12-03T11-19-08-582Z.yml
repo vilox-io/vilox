@@ -1,0 +1,53 @@
+- generic [ref=f25e3]:
+  - complementary [ref=f25e4]:
+    - generic [ref=f25e6]:
+      - img "Vilox" [ref=f25e7]
+      - button "切换工作区" [ref=f25e10] [cursor=pointer]:
+        - generic [ref=f25e11]: 本机设备 · 无项目
+    - button "搜索" [ref=f25e14] [cursor=pointer]:
+      - generic [ref=f25e19]: ⌘K
+    - generic [ref=f25e20]:
+      - navigation "主要导航" [ref=f25e21]:
+        - button "首页" [ref=f25e22] [cursor=pointer]
+        - button "设备" [ref=f25e27] [cursor=pointer]
+        - button "用例" [ref=f25e31] [cursor=pointer]
+        - button "运行" [ref=f25e36] [cursor=pointer]
+        - button "抓包" [ref=f25e40] [cursor=pointer]
+      - generic [ref=f25e49]:
+        - navigation "辅助导航" [ref=f25e50]:
+          - button "插件" [ref=f25e51] [cursor=pointer]
+          - button "设置" [ref=f25e55] [cursor=pointer]
+        - generic [ref=f25e60]:
+          - status [ref=f25e61]:
+            - generic [ref=f25e63]: 连接中
+          - button "更多" [ref=f25e66] [cursor=pointer]
+  - main [ref=f25e72]:
+    - generic [ref=f25e73]:
+      - status [ref=f25e75]:
+        - generic [ref=f25e79]: 引擎未连接，设备和运行暂不可用
+        - button "重新连接" [ref=f25e82] [cursor=pointer]
+      - generic [ref=f25e200]:
+        - generic [ref=f25e201]:
+          - heading "设置" [level=1] [ref=f25e203]
+          - paragraph [ref=f25e204]: 管理本机引擎与当前项目的运行配置。
+        - generic [ref=f25e205]:
+          - navigation "设置分类" [ref=f25e206]:
+            - button "引擎" [ref=f25e207] [cursor=pointer]
+            - button "项目" [disabled] [ref=f25e212]
+            - button "模型" [disabled] [ref=f25e216]
+            - button "权限与存储" [disabled] [ref=f25e221]
+          - region "引擎" [ref=f25e226]:
+            - generic [ref=f25e228]:
+              - heading "引擎" [level=2] [ref=f25e229]
+              - paragraph [ref=f25e230]: 这台 Mac 上的项目共用同一个执行引擎。
+            - generic "引擎生命周期" [ref=f25e231]:
+              - generic [ref=f25e232]:
+                - status [ref=f25e233]:
+                  - generic [ref=f25e235]: 未连接
+                - button "刷新" [disabled] [ref=f25e237]
+              - status [ref=f25e244]:
+                - generic [ref=f25e248]: 引擎未连接，连接后可查询本机服务。
+              - generic [ref=f25e249]:
+                - strong [ref=f25e254]: 尚未读取引擎状态
+                - paragraph [ref=f25e255]: 刷新后读取当前实例、资源和在途请求。
+                - button "读取状态" [disabled] [ref=f25e258]

@@ -1,0 +1,120 @@
+- generic [ref=f10e3]:
+  - complementary [ref=f10e4]:
+    - generic [ref=f10e6]:
+      - img "Vilox" [ref=f10e7]
+      - button "切换工作区" [ref=f10e10] [cursor=pointer]:
+        - generic [ref=f10e11]: Bilibili 广告
+    - button "搜索" [ref=f10e14] [cursor=pointer]:
+      - generic [ref=f10e19]: ⌘K
+    - generic [ref=f10e20]:
+      - navigation "主要导航" [ref=f10e21]:
+        - button "首页" [ref=f10e22] [cursor=pointer]
+        - button "设备" [ref=f10e27] [cursor=pointer]
+        - button "用例" [ref=f10e31] [cursor=pointer]
+        - button "运行" [ref=f10e36] [cursor=pointer]
+        - button "抓包" [ref=f10e40] [cursor=pointer]
+      - generic [ref=f10e49]:
+        - navigation "辅助导航" [ref=f10e50]:
+          - button "插件" [ref=f10e51] [cursor=pointer]
+          - button "设置" [ref=f10e55] [cursor=pointer]
+        - generic [ref=f10e60]:
+          - status [ref=f10e61]:
+            - generic [ref=f10e63]: 已连接
+          - button "更多" [ref=f10e66] [cursor=pointer]
+  - main [ref=f10e72]:
+    - generic [ref=f10e73]:
+      - generic "任务上下文" [ref=f10e74]:
+        - button "返回首页" [ref=f10e76] [cursor=pointer]
+        - button "设备与 App" [ref=f10e81] [cursor=pointer]
+        - button "运行与证据" [ref=f10e83] [cursor=pointer]
+      - generic [ref=f10e84]:
+        - generic [ref=f10e85]:
+          - generic [ref=f10e86]:
+            - heading "Pixel 8" [level=1] [ref=f10e235]
+            - button "返回设备" [ref=f10e237] [cursor=pointer]
+          - paragraph [ref=f10e100]: Android · 真机 · Android 15 · 运行中
+        - tablist [ref=f10e242]:
+          - tab "App 管理" [ref=f10e243] [cursor=pointer]
+          - tab "手工控制" [selected] [ref=f10e244] [cursor=pointer]
+          - tab "检查器" [ref=f10e245] [cursor=pointer]
+          - tab "录制" [ref=f10e246] [cursor=pointer]
+        - article [ref=f10e247]:
+          - status "设备占用状态" [ref=f10e248]:
+            - text: 当前项目占用 ·
+            - code [ref=f10e249]: hold-1
+          - generic [ref=f10e250]:
+            - button "更新画面" [ref=f10e251] [cursor=pointer]
+            - button "结束控制" [ref=f10e252] [cursor=pointer]
+            - button "停止" [ref=f10e253] [cursor=pointer]
+            - button "准备步骤" [ref=f10e254] [cursor=pointer]
+          - generic "Pixel 8设备画布；按 Control Option Escape 退出焦点" [ref=f10e255]:
+            - generic [ref=f10e256]:
+              - paragraph [ref=f10e259]: 取一张新画面开始观察
+              - generic [ref=f10e260]: 按需截图 · 预览不是操作结果
+          - status [ref=f10e261]: Pixel 8 · 等待画面
+          - status [ref=f10e262]: 点击，拖动滑动。
+          - generic [ref=f10e263]:
+            - text: 尚无画面
+            - generic [ref=f10e264]: 预览 ≠ 操作结果
+          - generic [ref=f10e265]:
+            - button "实时截图" [ref=f10e266] [cursor=pointer]
+            - button "H.264 视频" [disabled] [ref=f10e267]
+          - group [ref=f10e268]:
+            - generic "连接诊断" [ref=f10e269] [cursor=pointer]
+          - status [ref=f10e270]: 原手工会话已保留，请更新画面后继续
+          - generic [ref=f10e271]:
+            - generic [ref=f10e272]:
+              - generic [ref=f10e273]:
+                - heading "App SDK 工具" [level=1] [ref=f10e274]
+                - generic [ref=f10e275]: 空闲
+              - paragraph [ref=f10e277]: 连接 App SDK 桥，发现并调用设备工具。
+            - status [ref=f10e278]:
+              - generic [ref=f10e282]: 手工会话尚未就绪，暂不接收新的 SDK 调用。
+            - generic [ref=f10e283]:
+              - generic [ref=f10e284]:
+                - generic [ref=f10e285]:
+                  - heading "SDK 桥" [level=3] [ref=f10e286]
+                  - paragraph [ref=f10e287]: 每个桥独立显示版本与可用状态。
+                - button "刷新" [ref=f10e289] [cursor=pointer]
+              - generic [ref=f10e296]:
+                - strong [ref=f10e302]: 没有可用的桥
+                - paragraph [ref=f10e303]: 安装带 App SDK 桥的插件后刷新。
+            - generic [ref=f10e304]:
+              - heading "连接" [level=3] [ref=f10e305]
+              - generic [ref=f10e306]:
+                - generic [ref=f10e307]:
+                  - generic [ref=f10e308]: 授权 App
+                  - textbox "App SDK 目标 App" [disabled] [ref=f10e309]
+                  - generic [ref=f10e310]: 设备上已接入 SDK 的 App。
+                - generic [ref=f10e311]:
+                  - generic [ref=f10e312]: SDK deviceId
+                  - textbox "预期 SDK deviceId" [disabled] [ref=f10e313]
+                  - generic [ref=f10e314]: 共享宿主通道时必填。
+              - generic [ref=f10e315]:
+                - button "连接并发现工具" [disabled] [ref=f10e317]
+                - button "关闭 SDK 通道" [ref=f10e319] [cursor=pointer]
+            - paragraph [ref=f10e320]: 关闭桥或 socket 只释放本地通道资源。
+          - generic [ref=f10e321]:
+            - generic [ref=f10e323]:
+              - heading "元素树与录制" [level=3] [ref=f10e324]
+              - paragraph [ref=f10e325]: 检查原生节点、发送离散输入，或把当前操作保存为可复审的用例。
+            - list
+            - button "点击选中控件" [disabled] [ref=f10e326]
+            - generic [ref=f10e327]:
+              - generic [ref=f10e328]:
+                - generic [ref=f10e329]: 设备文本
+                - textbox "设备输入文本" [disabled] [ref=f10e330]:
+                  - /placeholder: 先从当前元素树选择目标；支持中文输入法和粘贴，点击下方按钮才发送。
+                - generic [ref=f10e331]: 先从元素树选择输入目标。
+              - generic [ref=f10e332]:
+                - button "替换" [disabled] [ref=f10e334]
+                - button "追加" [disabled] [ref=f10e339]
+                - button "清空" [disabled] [ref=f10e343]
+            - generic "设备离散按键" [ref=f10e348]:
+              - button "回车" [disabled] [ref=f10e349]
+              - button "退格" [disabled] [ref=f10e350]
+              - button "Esc（Escape）" [disabled] [ref=f10e351]
+              - button "返回（Back）" [disabled] [ref=f10e352]
+            - paragraph [ref=f10e353]: Esc 发送 Escape 按键，返回发送 Back 按键。
+            - button "开始录制" [disabled] [ref=f10e354]
+            - button "查看已保存草稿（0）" [disabled] [ref=f10e355]

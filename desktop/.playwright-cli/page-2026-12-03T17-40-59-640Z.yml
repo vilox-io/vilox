@@ -1,0 +1,121 @@
+- generic [ref=f12e3]:
+  - complementary [ref=f12e4]:
+    - generic [ref=f12e6]:
+      - button "切换工作区" [ref=f12e9] [cursor=pointer]:
+        - generic [aria-hidden] [ref=f12e10]: V
+        - generic [ref=f12e11]: 哔哩哔哩 · 回归
+      - button "收起侧栏" [ref=f12e15] [cursor=pointer]
+    - navigation "主要导航" [ref=f12e19]:
+      - button "首页" [ref=f12e20] [cursor=pointer]
+      - button "设备" [ref=f12e25] [cursor=pointer]
+      - button "用例" [ref=f12e29] [cursor=pointer]
+      - button "运行" [ref=f12e34] [cursor=pointer]
+      - button "抓包" [ref=f12e38] [cursor=pointer]
+    - generic [ref=f12e47]:
+      - navigation "设置与插件" [ref=f12e48]:
+        - button "插件" [ref=f12e49] [cursor=pointer]
+        - button "设置" [ref=f12e53] [cursor=pointer]
+      - status [ref=f12e59]:
+        - generic [ref=f12e61]: 已连接
+  - main [ref=f12e63]:
+    - generic [ref=f12e67]:
+      - complementary "抓包来源和证书" [ref=f12e68]:
+        - heading "抓包" [level=1] [ref=f12e78]
+        - generic [ref=f12e79]:
+          - generic [ref=f12e80]:
+            - text: 来源
+            - generic [ref=f12e81]: "2"
+          - button "Pixel 9 Pro 开始 开始后分配代理地址" [ref=f12e82] [cursor=pointer]:
+            - generic [ref=f12e83]:
+              - generic [ref=f12e84]:
+                - strong [ref=f12e85]: Pixel 9 Pro
+                - status [ref=f12e86]:
+                  - generic [ref=f12e88]: 未抓包
+              - button "开始" [ref=f12e90]
+            - generic [ref=f12e94]: 开始后分配代理地址
+          - button "iPhone 17 Pro 开始 开始后分配代理地址" [ref=f12e95] [cursor=pointer]:
+            - generic [ref=f12e96]:
+              - generic [ref=f12e97]:
+                - strong [ref=f12e98]: iPhone 17 Pro
+                - status [ref=f12e99]:
+                  - generic [ref=f12e101]: 未抓包
+              - button "开始" [ref=f12e103]
+            - generic [ref=f12e107]: 开始后分配代理地址
+          - generic [ref=f12e108] [cursor=pointer]:
+            - generic [ref=f12e110]:
+              - strong [ref=f12e111]: Mac 本机
+              - status [ref=f12e112]:
+                - generic [ref=f12e114]: 随 iOS 模拟器
+            - generic [ref=f12e115]: 连接 iOS 模拟器后共用抓包端口
+          - generic [ref=f12e116]: 证书
+          - button "查看 CA" [ref=f12e118] [cursor=pointer]
+          - paragraph [ref=f12e124]: 真机安装证书后,需要在系统设置中手动信任。
+      - region "流量与 Mock 规则" [ref=f12e125]:
+        - generic [ref=f12e126]:
+          - tablist [ref=f12e127]:
+            - tab "流量 4" [ref=f12e128] [cursor=pointer]:
+              - text: 流量
+              - generic [ref=f12e129]: "4"
+            - tab "Mock 规则 2" [active] [selected] [ref=f12e130] [cursor=pointer]:
+              - text: Mock 规则
+              - generic [ref=f12e131]: "2"
+          - button "UAT · 染色 ad-test" [ref=f12e133] [cursor=pointer]
+        - generic [ref=f12e222]:
+          - generic [ref=f12e223]:
+            - generic [ref=f12e224]:
+              - generic [ref=f12e225]: 场景
+              - combobox "Mock 场景" [ref=f12e226]:
+                - option "UAT 手工" [selected]
+                - option "空场景"
+            - button "新建场景" [ref=f12e227] [cursor=pointer]
+            - button "场景更多操作" [ref=f12e230] [cursor=pointer]
+            - button "全部暂停" [ref=f12e235] [cursor=pointer]
+          - generic [ref=f12e239]:
+            - searchbox [ref=f12e244]
+            - switch "只看开启" [ref=f12e245] [cursor=pointer]
+        - generic [ref=f12e248]:
+          - generic [ref=f12e249]:
+            - generic [ref=f12e250]:
+              - strong [ref=f12e252]: api.bilibili.com
+              - generic [ref=f12e253]: "1"
+            - button "取消星标 播放页暂停广告 GET /x/player/pause 限时 199 元 改字段 12次 规则更多操作" [ref=f12e254]:
+              - button "取消星标" [ref=f12e255] [cursor=pointer]
+              - generic [ref=f12e258]:
+                - generic [ref=f12e259]: 播放页暂停广告
+                - generic [ref=f12e260]:
+                  - generic [ref=f12e261]: GET
+                  - code [ref=f12e262]: /x/player/pause
+              - switch "暂停这条规则" [checked] [ref=f12e263] [cursor=pointer]
+              - generic [ref=f12e265]:
+                - combobox "播放页暂停广告 的响应" [ref=f12e266]:
+                  - option "不改"
+                  - option "限时 199 元" [selected]
+                - generic [ref=f12e267]: 改字段
+              - generic "当前场景生效后命中次数" [ref=f12e268]: 12次
+              - button "规则更多操作" [ref=f12e271] [cursor=pointer]
+          - generic [ref=f12e276]:
+            - generic [ref=f12e277]:
+              - strong [ref=f12e279]: app.bilibili.com
+              - generic [ref=f12e280]: "1"
+            - button "星标规则 暂停广告空列表 GET /x/splash/list 空列表 整段替换 3次 规则更多操作" [ref=f12e281]:
+              - button "星标规则" [ref=f12e282] [cursor=pointer]
+              - generic [ref=f12e285]:
+                - generic [ref=f12e286]: 暂停广告空列表
+                - generic [ref=f12e287]:
+                  - generic [ref=f12e288]: GET
+                  - code [ref=f12e289]: /x/splash/list
+              - switch "暂停这条规则" [checked] [ref=f12e290] [cursor=pointer]
+              - generic [ref=f12e292]:
+                - combobox "暂停广告空列表 的响应" [ref=f12e293]:
+                  - option "不改"
+                  - option "空列表" [selected]
+                - generic [ref=f12e294]: 整段替换
+              - generic "当前场景生效后命中次数" [ref=f12e295]: 3次
+              - button "规则更多操作" [ref=f12e298] [cursor=pointer]
+      - complementary "详情与规则编辑" [ref=f12e210]:
+        - generic [ref=f12e211]:
+          - strong [ref=f12e217]: 选择一条请求或规则
+          - generic [ref=f12e218]: 请求详情、原始/Mock 响应对照和规则编辑会显示在这里。
+          - generic [ref=f12e219]:
+            - button "看流量" [ref=f12e220] [cursor=pointer]
+            - button "看 Mock 规则" [ref=f12e221] [cursor=pointer]

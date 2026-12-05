@@ -1,7 +1,7 @@
 import {errorDiagnostics} from "./author-error.js";
 import {randomUUID} from "node:crypto";
 import {AsyncLocalStorage} from "node:async_hooks";
-import {runtime,hash,type Registration} from "./runtime.js";
+import {runtime,type Registration} from "./runtime.js";
 import {op,opInput,opWithSignal,ownOperation,OpError} from "./operation.js";
 import {Locator,screenshotEvidence,type TextLocatorOptions,type RoleLocatorOptions} from "./locator.js";
 import {textMatch,SelectorError,type Selector} from "./selector.js";
@@ -223,7 +223,7 @@ export async function makeContext(
         if (typeof attachment.body === "string")
           return op("artifact.attach", { name, contentType: attachment.contentType, text: attachment.body });
         const evidence = screenshotEvidence.get(attachment.body);
-        if (!evidence || evidence.hash !== hash(attachment.body) || attachment.contentType !== "image/png")
+        if (!evidence || attachment.contentType !== "image/png")
           throw new Error("ATTACHMENT_REQUIRES_ORIGINAL_SCREENSHOT_EVIDENCE");
         return op("artifact.attach", { name, contentType: attachment.contentType, evidenceId: evidence.evidenceId, bounds: evidence.bounds });
       },

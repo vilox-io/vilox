@@ -1,0 +1,79 @@
+- generic [ref=f133e3]:
+  - complementary [ref=f133e4]:
+    - generic [ref=f133e6]:
+      - img "Vilox" [ref=f133e7]
+      - button "切换工作区" [ref=f133e10] [cursor=pointer]:
+        - generic [ref=f133e11]: Bilibili 广告
+    - button "搜索" [ref=f133e14] [cursor=pointer]:
+      - generic [ref=f133e19]: ⌘K
+    - generic [ref=f133e20]:
+      - navigation "主要导航" [ref=f133e21]:
+        - button "首页" [ref=f133e22] [cursor=pointer]
+        - button "设备" [ref=f133e27] [cursor=pointer]
+        - button "用例" [ref=f133e31] [cursor=pointer]
+        - button "运行" [ref=f133e36] [cursor=pointer]
+        - button "抓包" [ref=f133e40] [cursor=pointer]
+      - generic [ref=f133e49]:
+        - navigation "辅助导航" [ref=f133e50]:
+          - button "插件" [active] [ref=f133e51] [cursor=pointer]
+          - button "设置" [ref=f133e55] [cursor=pointer]
+        - generic [ref=f133e60]:
+          - status [ref=f133e61]:
+            - generic [ref=f133e63]: 已连接
+          - button "更多" [ref=f133e66] [cursor=pointer]
+  - main [ref=f133e72]:
+    - generic [ref=f133e128]:
+      - generic [ref=f133e129]:
+        - generic [ref=f133e130]:
+          - heading "插件" [level=1] [ref=f133e131]
+          - generic [ref=f133e132]:
+            - button "刷新插件" [ref=f133e134] [cursor=pointer]
+            - button "导入插件" [ref=f133e142] [cursor=pointer]
+        - paragraph [ref=f133e147]: 管理平台工具、业务解码与 App SDK 桥。
+      - generic [ref=f133e148]:
+        - tablist [ref=f133e149]:
+          - tab "插件 3" [selected] [ref=f133e150] [cursor=pointer]:
+            - text: 插件
+            - generic [ref=f133e151]: "3"
+          - tab "App SDK 1" [ref=f133e152] [cursor=pointer]:
+            - text: App SDK
+            - generic [ref=f133e153]: "1"
+        - generic [ref=f133e154]: 3 个已安装
+      - generic [ref=f133e155]:
+        - region "Bilibili" [ref=f133e156]:
+          - generic [ref=f133e157]:
+            - generic [ref=f133e158]:
+              - heading "Bilibili" [level=3] [ref=f133e159]
+              - paragraph [ref=f133e160]:
+                - text: 扩展入口
+                - code [ref=f133e161]: bilibili
+            - generic [ref=f133e162]: 2 个能力包
+          - generic [ref=f133e163]:
+            - article [ref=f133e164]:
+              - generic [ref=f133e168]:
+                - generic [ref=f133e169]:
+                  - button "Bilibili 业务解码" [ref=f133e170] [cursor=pointer]
+                  - generic [ref=f133e171]: 2.4.1
+                - paragraph [ref=f133e172]: 解析 Bilibili 客户端请求、响应与 gRPC 协议
+              - switch "停用 Bilibili 业务解码" [checked] [ref=f133e173] [cursor=pointer]
+              - button "Bilibili 业务解码更多操作" [ref=f133e177] [cursor=pointer]
+            - article [ref=f133e182]:
+              - generic [ref=f133e194]:
+                - generic [ref=f133e195]:
+                  - button "Bilibili 测试资产" [ref=f133e196] [cursor=pointer]
+                  - generic [ref=f133e197]: 1.8.0
+                - paragraph [ref=f133e198]: 广告卡片与详情页的 Mock 数据和 TypeScript 用例模板
+              - switch "停用 Bilibili 测试资产" [checked] [ref=f133e199] [cursor=pointer]
+              - button "Bilibili 测试资产更多操作" [ref=f133e203] [cursor=pointer]
+        - region "Harmony UI Test" [ref=f133e208]:
+          - generic [ref=f133e209]:
+            - heading "Harmony UI Test" [level=3] [ref=f133e211]
+            - generic [ref=f133e212]: 1 个能力包
+          - article [ref=f133e214]:
+            - generic [ref=f133e218]:
+              - generic [ref=f133e219]:
+                - button "Harmony UI Test" [ref=f133e220] [cursor=pointer]
+                - generic [ref=f133e221]: 0.9.3
+              - paragraph [ref=f133e222]: HarmonyOS 原生 UI 快照与交互桥
+            - switch "启用 Harmony UI Test" [ref=f133e223] [cursor=pointer]
+            - button "Harmony UI Test更多操作" [ref=f133e227] [cursor=pointer]

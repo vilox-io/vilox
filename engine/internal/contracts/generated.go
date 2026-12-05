@@ -4,7 +4,7 @@ package contracts
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "96cfed99e7fe344630db4faa0ba1c11dbd70cb334cf48de9434f34a29fba0950"
+const SchemaHash = "45d6143f7db84cb417036ca260f74c0bdc5c5076bea76c355852b7d1206f89a9"
 const NativeSchemaHash = "3ca2a8d0ae6b9ace9a88a10487bbd37b292221562a615014add484a0f75b2f94"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
@@ -1418,17 +1418,6 @@ type IOSPacketSourceRetirementProof struct {
 	ControllerControlBootstrapSHA256 string   `json:"controllerControlBootstrapSHA256"`
 	ControlKind                      string   `json:"controlKind"`
 }
-type InputReconciliation struct {
-	InputID         string           `json:"inputId"`
-	DeviceID        string           `json:"deviceId"`
-	SessionID       string           `json:"sessionId"`
-	ActionID        string           `json:"actionId"`
-	Status          string           `json:"status"`
-	CheckedAt       string           `json:"checkedAt"`
-	Result          *NativeActResult `json:"result,omitempty,omitzero"`
-	EvidenceRefs    []string         `json:"evidenceRefs,omitempty,omitzero"`
-	EvidenceFailure string           `json:"evidenceFailure,omitempty,omitzero"`
-}
 type InstalledApp struct {
 	AppID   string `json:"appId"`
 	Name    string `json:"name,omitempty,omitzero"`
@@ -2101,27 +2090,6 @@ type NativeReadResult struct {
 	Value        any      `json:"value,omitempty,omitzero"`
 	Code         string   `json:"code,omitempty,omitzero"`
 	EvidenceRefs []string `json:"evidenceRefs"`
-}
-type NativeReconciliationEntry struct {
-	InputID     string              `json:"inputId"`
-	HoldID      string              `json:"holdId"`
-	DeviceID    string              `json:"deviceId"`
-	SessionID   string              `json:"sessionId"`
-	ActionID    string              `json:"actionId"`
-	PayloadHash string              `json:"payloadHash"`
-	Proof       InputReconciliation `json:"proof"`
-}
-type NativeReconciliationSupplement struct {
-	WorkspaceID             string                      `json:"workspaceId"`
-	RunID                   string                      `json:"runId"`
-	OriginalManifestHash    string                      `json:"originalManifestHash"`
-	AsOf                    string                      `json:"asOf"`
-	CheckedAt               string                      `json:"checkedAt"`
-	SupplementHash          string                      `json:"supplementHash"`
-	SupplementPayloadBase64 string                      `json:"supplementPayloadBase64"`
-	Inputs                  []NativeReconciliationEntry `json:"inputs"`
-	EvidenceManifest        []EvidenceItem              `json:"evidenceManifest"`
-	MissingEvidenceRefs     []string                    `json:"missingEvidenceRefs"`
 }
 type NativeScrollRequest struct {
 	OperationID string          `json:"operationId"`

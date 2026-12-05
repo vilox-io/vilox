@@ -1,0 +1,141 @@
+- generic [ref=f9e3]:
+  - complementary [ref=f9e4]:
+    - generic [ref=f9e6]:
+      - generic [ref=f9e8]:
+        - generic [ref=f9e9]: 哔哩哔哩 · 回归
+        - generic [ref=f9e10]: kntr
+      - button "收起侧栏" [ref=f9e11] [cursor=pointer]
+    - navigation "主要导航" [ref=f9e15]:
+      - button "首页" [ref=f9e16] [cursor=pointer]
+      - button "设备" [ref=f9e21] [cursor=pointer]
+      - button "用例" [ref=f9e25] [cursor=pointer]
+      - button "运行" [ref=f9e30] [cursor=pointer]
+      - button "抓包" [ref=f9e34] [cursor=pointer]
+    - generic [ref=f9e43]:
+      - navigation "设置与插件" [ref=f9e44]:
+        - button "插件" [ref=f9e45] [cursor=pointer]
+        - button "设置" [ref=f9e49] [cursor=pointer]
+      - status [ref=f9e55]:
+        - generic [ref=f9e57]: 已连接
+  - main [ref=f9e59]:
+    - generic [ref=f9e62]:
+      - generic [ref=f9e63]:
+        - generic [ref=f9e64]:
+          - heading "运行" [level=1] [ref=f9e65]
+          - generic [ref=f9e66]:
+            - button "更多运行操作" [ref=f9e68] [cursor=pointer]
+            - button "导出" [ref=f9e74] [cursor=pointer]
+            - button "对比" [ref=f9e80] [cursor=pointer]
+            - generic [ref=f9e87]:
+              - generic [ref=f9e88]: 这次运行没有失败格
+              - button "重跑失败的" [disabled] [ref=f9e89]
+            - button "新建运行" [ref=f9e95] [cursor=pointer]
+        - paragraph [ref=f9e98]: 历史、用例 × 设备结果与失败证据。
+      - generic "运行统计" [ref=f9e100]:
+        - generic [ref=f9e101]:
+          - term [ref=f9e102]: 通过
+          - definition [ref=f9e103]: "1"
+        - generic [ref=f9e104]:
+          - term [ref=f9e105]: 失败
+          - definition [ref=f9e106]: "0"
+        - generic [ref=f9e107]:
+          - term [ref=f9e108]: 跳过
+          - definition [ref=f9e109]: "0"
+        - generic [ref=f9e110]:
+          - term [ref=f9e111]: 耗时
+          - definition [ref=f9e112]: 2 秒
+      - generic [ref=f9e113]:
+        - complementary "运行历史" [ref=f9e114]:
+          - generic [ref=f9e115]:
+            - generic [ref=f9e116]: 运行历史
+            - generic [ref=f9e117]: "3"
+          - textbox "搜索运行" [ref=f9e123]:
+            - /placeholder: 搜索用例或运行
+          - generic [ref=f9e124]:
+            - generic [ref=f9e125]:
+              - generic [ref=f9e126]:
+                - button "失败 18 分钟前 暂停广告 0 元隐藏按钮 等 3 个用例 运行 · 6 分 0 秒 · 2 台设备 · 1 次重跑" [ref=f9e127] [cursor=pointer]:
+                  - generic [ref=f9e128]:
+                    - generic [ref=f9e129]: 失败
+                    - generic [ref=f9e130]: 18 分钟前
+                  - strong [ref=f9e131]: 暂停广告 0 元隐藏按钮 等 3 个用例
+                  - generic [ref=f9e132]: 运行 · 6 分 0 秒 · 2 台设备 · 1 次重跑
+                - button "收起重跑记录" [expanded] [ref=f9e133] [cursor=pointer]
+              - button "通过 8 分钟前 重跑 run-2026 3 分 0 秒" [ref=f9e136] [cursor=pointer]:
+                - generic [ref=f9e137]:
+                  - generic [ref=f9e138]: 通过
+                  - generic [ref=f9e139]: 8 分钟前
+                - strong [ref=f9e140]: 重跑 run-2026
+                - generic [ref=f9e141]: 3 分 0 秒
+            - button "通过 2 小时前 首页 Banner 运行 · 8 分 0 秒 · 1 台设备" [ref=f9e144] [cursor=pointer]:
+              - generic [ref=f9e145]:
+                - generic [ref=f9e146]: 通过
+                - generic [ref=f9e147]: 2 小时前
+              - strong [ref=f9e148]: 首页 Banner
+              - generic [ref=f9e149]: 运行 · 8 分 0 秒 · 1 台设备
+        - main "运行结果" [ref=f9e150]:
+          - generic [ref=f9e151]:
+            - generic [ref=f9e152]: 结果
+            - generic [ref=f9e153]: 1 个用例 · 1 台设备
+          - generic [ref=f9e154]:
+            - generic [ref=f9e155]:
+              - generic [ref=f9e156]:
+                - generic [ref=f9e157]:
+                  - heading "运行" [level=2] [ref=f9e158]
+                  - generic [ref=f9e159]: 通过
+                  - generic [ref=f9e160]: 重跑 run-2026
+                - paragraph [ref=f9e161]: 暂停广告 0 元隐藏按钮 · 12/03 09:22 · 2 秒
+              - code [ref=f9e162]: run-20261203
+            - region "运行进度" [ref=f9e163]:
+              - generic [ref=f9e164]:
+                - status [ref=f9e165]:
+                  - generic [ref=f9e167]: 通过
+                - generic [ref=f9e168]: 1 / 1 格 · 100%
+              - progressbar "运行进度" [ref=f9e169]
+            - generic [ref=f9e171]:
+              - generic [ref=f9e172]: 1 通过
+              - generic [ref=f9e173]: 0 失败
+              - generic [ref=f9e174]: 0 跳过
+              - generic [ref=f9e175]: 0 未结束
+            - table [ref=f9e178]:
+              - rowgroup [ref=f9e179]:
+                - row [ref=f9e180]:
+                  - columnheader "用例" [ref=f9e181]
+                  - columnheader "Pixel 8 Pro Android · 真机" [ref=f9e182]:
+                    - generic [ref=f9e183]:
+                      - strong [ref=f9e184]: Pixel 8 Pro
+                      - generic [ref=f9e185]: Android · 真机
+              - rowgroup [ref=f9e186]:
+                - row [ref=f9e187]:
+                  - cell "暂停广告 0 元隐藏按钮 cases/ad/pause-free.vilox.ts" [ref=f9e188]:
+                    - generic [ref=f9e189]:
+                      - strong [ref=f9e190]: 暂停广告 0 元隐藏按钮
+                      - generic [ref=f9e191]: cases/ad/pause-free.vilox.ts
+                  - cell [ref=f9e192]:
+                    - button "通过 2 秒" [ref=f9e193] [cursor=pointer]:
+                      - generic [ref=f9e194]: 通过
+                      - generic [ref=f9e195]: 2 秒
+        - complementary "结果详情" [ref=f9e196]:
+          - generic [ref=f9e197]:
+            - generic [ref=f9e198]: 详情
+            - generic [ref=f9e199]: 通过
+          - generic [ref=f9e200]:
+            - generic [ref=f9e201]:
+              - generic [ref=f9e202]:
+                - strong [ref=f9e203]: 暂停广告 0 元隐藏按钮
+                - button "导出此格" [ref=f9e205] [cursor=pointer]
+              - paragraph [ref=f9e210]: Pixel 8 Pro · 2 秒
+            - group [ref=f9e211]:
+              - generic "› App 与环境" [ref=f9e212] [cursor=pointer]
+            - tablist [ref=f9e214]:
+              - tab "步骤 7" [ref=f9e215] [cursor=pointer]:
+                - text: 步骤
+                - generic [ref=f9e216]: "7"
+              - tab "截图" [active] [selected] [ref=f9e217] [cursor=pointer]
+              - tab "界面树" [ref=f9e218] [cursor=pointer]
+              - tab "日志" [ref=f9e219] [cursor=pointer]
+              - tab "流量 3" [ref=f9e220] [cursor=pointer]:
+                - text: 流量
+                - generic [ref=f9e221]: "3"
+            - figure "步骤 6 · check.ui" [ref=f9e325]:
+              - img "步骤 6 截图" [ref=f9e326]

@@ -64,7 +64,7 @@ export function selectProject(config: Record<string,unknown>): void {
 }
 
 // Both collection and frozen attempt registration use the same defaults before
-// normal finalization computes option hashes and validates budgets and hooks.
+// normal finalization validates budgets, selectors, and hooks.
 export function applyProjectDefaults(config: Record<string,unknown>, registrations: Registration[]): void {
   const project = config.selectedProject as AuthorProject | undefined;
   if (!project?.use) return;

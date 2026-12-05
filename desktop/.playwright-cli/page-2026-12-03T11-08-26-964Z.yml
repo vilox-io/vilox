@@ -1,0 +1,75 @@
+- generic [ref=f73e3]:
+  - complementary [ref=f73e4]:
+    - generic [ref=f73e6]:
+      - img "Vilox" [ref=f73e7]
+      - button "切换工作区" [ref=f73e10] [cursor=pointer]:
+        - generic [ref=f73e11]: Bilibili 广告
+    - button "搜索" [ref=f73e14] [cursor=pointer]:
+      - generic [ref=f73e19]: ⌘K
+    - generic [ref=f73e20]:
+      - navigation "主要导航" [ref=f73e21]:
+        - button "首页" [ref=f73e22] [cursor=pointer]
+        - button "设备" [ref=f73e27] [cursor=pointer]
+        - button "用例" [ref=f73e31] [cursor=pointer]
+        - button "运行" [ref=f73e36] [cursor=pointer]
+        - button "抓包" [ref=f73e40] [cursor=pointer]
+      - generic [ref=f73e49]:
+        - navigation "辅助导航" [ref=f73e50]:
+          - button "插件" [ref=f73e51] [cursor=pointer]
+          - button "设置" [ref=f73e55] [cursor=pointer]
+        - generic [ref=f73e60]:
+          - status [ref=f73e61]:
+            - generic [ref=f73e63]: 已连接
+          - button "更多" [ref=f73e66] [cursor=pointer]
+  - main [ref=f73e72]:
+    - generic [ref=f73e74]:
+      - generic [ref=f73e75]:
+        - heading "设置" [level=1] [ref=f73e77]
+        - paragraph [ref=f73e78]: 管理本机引擎与当前项目的运行配置。
+      - generic [ref=f73e79]:
+        - navigation "设置分类" [ref=f73e80]:
+          - button "引擎" [ref=f73e81] [cursor=pointer]
+          - button "项目" [ref=f73e86] [cursor=pointer]
+          - button "模型" [ref=f73e90] [cursor=pointer]
+          - button "权限与存储" [ref=f73e95] [cursor=pointer]
+        - region "引擎" [ref=f73e100]:
+          - generic [ref=f73e102]:
+            - heading "引擎" [level=2] [ref=f73e103]
+            - paragraph [ref=f73e104]: 这台 Mac 上的项目共用同一个执行引擎。
+          - generic "引擎生命周期" [ref=f73e105]:
+            - generic [ref=f73e106]:
+              - status [ref=f73e107]:
+                - generic [ref=f73e109]: 已连接
+              - button "刷新" [ref=f73e111] [cursor=pointer]
+            - generic [ref=f73e128]:
+              - heading "状态" [level=3] [ref=f73e129]
+              - generic [ref=f73e130]:
+                - generic [ref=f73e131]:
+                  - generic [ref=f73e132]: 实例
+                  - code [ref=f73e133]: engine-local-1
+                - generic [ref=f73e134]:
+                  - generic [ref=f73e135]: 状态
+                  - generic [ref=f73e136]: 运行中
+                - generic [ref=f73e137]:
+                  - generic [ref=f73e138]: 在途请求
+                  - strong [ref=f73e139]: "0"
+            - generic [ref=f73e140]:
+              - heading "资源" [level=3] [ref=f73e141]
+              - table [ref=f73e143]:
+                - rowgroup [ref=f73e144]:
+                  - row [ref=f73e145]:
+                    - columnheader "类型" [ref=f73e146]
+                    - columnheader "标识" [ref=f73e147]
+                    - columnheader "项目" [ref=f73e148]
+                - rowgroup [ref=f73e149]:
+                  - row [ref=f73e150]:
+                    - cell [ref=f73e151]:
+                      - generic [ref=f73e152]:
+                        - strong [ref=f73e157]: 没有占用中的资源
+                        - paragraph [ref=f73e158]: 引擎当前没有受管会话。
+            - generic [ref=f73e159]:
+              - heading "生命周期" [level=3] [ref=f73e160]
+              - generic [ref=f73e161]:
+                - button "停止空闲引擎" [ref=f73e163] [cursor=pointer]
+                - button "结束工作并停止" [ref=f73e168] [cursor=pointer]
+              - paragraph [ref=f73e172]: 结束工作会取消当前测试并关闭受管会话。

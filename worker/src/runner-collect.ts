@@ -11,14 +11,12 @@ import { pathToFileURL, fileURLToPath } from "node:url";
 import {
   finalizeRegistrations,
   installRuntime,
-  hash,
   VERSION,
   type Registration,
   type Runtime,
 } from "./index.js";
 import { PROTOCOL_VERSION } from "./generated/protocol.js";
 import { checkedJSONValue, parseJSON } from "./json.js";
-import { snapshotHash } from "./snapshot.js";
 import type { ManifestTest, Snapshot } from "./runner-types.js";
 import { authorRuntimeSpecifier } from "./author-loader.js";
 import { selectProject, applyProjectDefaults } from "./project.js";
@@ -39,8 +37,6 @@ function manifest(t: Registration): ManifestTest {
     testId: t.id,
     title: t.title,
     file: t.file,
-    lineHash: t.lineHash,
-    hash: t.hash,
     options: t.options,
     row: t.row,
   };
@@ -88,25 +84,11 @@ interface AuthorInput {
   config?: Record<string, unknown>;
   source?: string;
 }
-type CollectionInputs = Pick<Snapshot, "sourceGraph"> & {
-  sourceFiles: Record<string, string>;
-};
-function retainCollectionBytes(
-  inputs: Map<string, Buffer>,
-  path: string,
-  bytes: Buffer,
-) {
-  const previous = inputs.get(path);
-  if (previous && !previous.equals(bytes))
-    throw new CollectionValidationError("AUTHOR_SOURCE_BYTES_CONFLICT");
-  inputs.set(path, bytes);
-}
 async function loadAuthorModules(
   input: AuthorInput,
   outputPath: string,
   signal: AbortSignal,
   configurationOnly = false,
-  configuration?: CollectionInputs,
 ) {
   const root = await realpath(input.root);
   const entries = await Promise.all(
@@ -126,16 +108,6 @@ async function loadAuthorModules(
     registrationsClosed: configurationOnly,
   };
   installRuntime(r);
-  const authoredBytes = new Map<string, Buffer>();
-  const inputBytes = new Map<string, Buffer>();
-  for (const [path, base64] of Object.entries(
-    configuration?.sourceFiles ?? {},
-  )) {
-    const bytes = Buffer.from(base64, "base64");
-    if (hash(bytes) !== configuration!.sourceGraph[path])
-      throw new CollectionValidationError("AUTHOR_SOURCE_BYTES_CONFLICT");
-    retainCollectionBytes(inputBytes, await rootPath(root, path), bytes);
-  }
   const sdkDirectory = dirname(
     fileURLToPath(new URL("index.js", import.meta.url)),
   );
@@ -144,10 +116,6 @@ async function loadAuthorModules(
   if (input.source !== undefined) {
     if (entries.length > 0) throw new Error("COLLECTION_SOURCE_AMBIGUOUS");
     imports = `globalThis[Symbol.for('dev.vilox.author.runtime')].currentFile=${JSON.stringify(inlineFile)};\n${input.source}`;
-    const full = resolve(root, inlineFile),
-      bytes = Buffer.from(input.source);
-    retainCollectionBytes(inputBytes, full, bytes);
-    authoredBytes.set(full, bytes);
   }
   if (configurationOnly) {
     const configPath = resolve(root, "vilox.config.ts");
@@ -203,9 +171,7 @@ async function loadAuthorModules(
                   );
               }
               const bytes =
-                inputBytes.get(args.path) ?? (await readFile(args.path));
-              retainCollectionBytes(inputBytes, args.path, bytes);
-              authoredBytes.set(args.path, bytes);
+                await readFile(args.path);
               const text = bytes.toString("utf8");
               const loader: Loader = /\.tsx$/.test(args.path)
                 ? "tsx"
@@ -224,10 +190,7 @@ async function loadAuthorModules(
             b.onLoad({ filter: /\.json$/ }, async (args) => {
               if (configurationOnly)
                 await rootPath(root, relative(root, args.path));
-              const bytes =
-                inputBytes.get(args.path) ?? (await readFile(args.path));
-              retainCollectionBytes(inputBytes, args.path, bytes);
-              authoredBytes.set(args.path, bytes);
+              const bytes = await readFile(args.path);
               return { contents: bytes, loader: "json" };
             });
           },
@@ -248,25 +211,13 @@ async function loadAuthorModules(
   if (!bytes) throw new WorkerInfrastructureError(new Error("Bundle missing"));
   await workerIO(() => writeFile(modulePath, bytes, { mode: 0o600 }));
   await import(pathToFileURL(modulePath).href);
-  const sourceGraph: Record<string, string> = { ...configuration?.sourceGraph };
-  const sourceFiles: Record<string, string> = { ...configuration?.sourceFiles };
+  const sourceGraph: Record<string, string> = {};
   if (input.source !== undefined) {
-    sourceGraph[inlineFile] = hash(input.source);
-    sourceFiles[inlineFile] = Buffer.from(input.source).toString("base64");
+    sourceGraph[inlineFile] = "";
   }
   for (const p of Object.keys(result.metafile.inputs)) {
-    const full = resolve(root, p);
     if (p === "vilox-collection-entry.ts") continue;
-    // These are the bytes supplied to esbuild, before author registration ran.
-    // Rereading here could bind a changed workspace file to an older bundle.
-    const sourceBytes = authoredBytes.get(full);
-    if (!sourceBytes)
-      throw new CollectionValidationError("AUTHOR_SOURCE_BYTES_UNAVAILABLE");
-    const digest = hash(sourceBytes);
-    if (Object.hasOwn(sourceGraph, p) && sourceGraph[p] !== digest)
-      throw new CollectionValidationError("AUTHOR_SOURCE_BYTES_CONFLICT");
-    sourceGraph[p] = digest;
-    sourceFiles[p] = sourceBytes.toString("base64");
+    sourceGraph[p] = "";
   }
   return {
     root,
@@ -274,7 +225,6 @@ async function loadAuthorModules(
     r,
     bytes,
     sourceGraph,
-    sourceFiles,
   };
 }
 
@@ -342,17 +292,12 @@ async function collectAuthored(
   frozenConfig = JSON.parse(
     JSON.stringify(frozenConfig, checkedConfigurationValue),
   );
-  const { out, r, bytes, sourceGraph, sourceFiles } =
-    await loadAuthorModules(
-      { ...input, config: frozenConfig },
-      outputPath,
-      signal,
-      false,
-      {
-        sourceGraph: configuration.sourceGraph,
-        sourceFiles: configuration.sourceFiles,
-      },
-    );
+  const { out, r, bytes, sourceGraph } = await loadAuthorModules(
+    { ...input, config: frozenConfig },
+    outputPath,
+    signal,
+    false,
+  );
   applyProjectDefaults(frozenConfig, r.tests);
   finalizeRegistrations(frozenConfig);
   const scopes = frozenConfig.mockScopes as Record<string, unknown> | undefined;
@@ -364,23 +309,19 @@ async function collectAuthored(
         `test ${JSON.stringify(test.title)}, scope ${JSON.stringify(scope)}`,
       );
   }
-  const data: Omit<Snapshot, "hash"> = {
+  const data: Snapshot = {
     version: VERSION,
     protocolVersion: PROTOCOL_VERSION,
     bundle: Buffer.from(bytes).toString("base64"),
-    bundleHash: hash(bytes),
     manifest: r.tests.map(manifest),
     config: frozenConfig,
-    sourceGraph,
-    sourceFiles,
+    sourceGraph: { ...configuration.sourceGraph, ...sourceGraph },
   };
   if (data.manifest.length === 0) throw new Error("No registered tests");
-  const frozen = JSON.parse(JSON.stringify(data, checkedJSONValue));
-  const value = { ...frozen, hash: snapshotHash(frozen) };
+  const value = JSON.parse(JSON.stringify(data, checkedJSONValue));
   await workerIO(() => writeFile(out, JSON.stringify(value), { mode: 0o600 }));
   return {
     snapshotPath: out,
-    definitionHash: value.hash,
     manifest: value.manifest,
   };
 }
@@ -421,10 +362,9 @@ export async function projectRunConfiguration(
     if (!config || typeof config !== "object" || Array.isArray(config))
       throw new CollectionValidationError("INVALID_MOCK_CONFIG");
     const run = normalizeRunConfig(config);
-    const frozen = JSON.parse(
+    const value = JSON.parse(
       JSON.stringify({ run, sourceGraph }, checkedConfigurationValue),
     );
-    const value = { ...frozen, hash: snapshotHash(frozen) };
     await workerIO(() =>
       writeFile(out, JSON.stringify(value), { mode: 0o600 }),
     );

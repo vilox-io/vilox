@@ -1,12 +1,11 @@
 ---
 name: vilox-testing
-description: 使用 Vilox 在 Android、iOS 或 HarmonyOS 真机与模拟器上规划、执行和回归移动 App 测试,并保留截图、界面树、日志、流量和运行结果。普通咨询、架构讨论、工具比较和静态代码审查不触发设备测试。
+description: 使用 Vilox 在 Android、iOS 或 HarmonyOS 真机与模拟器上规划、探索、执行和回归移动 App 测试，并保留可核查证据。普通咨询、架构讨论、工具比较和静态代码审查不触发设备测试。
 ---
 
 # Vilox testing
 
-只在用户要求实际运行设备测试时使用。先确认所选工作区、App 和确切设备;
-不要用同型号的另一台设备替代。
+只在用户要求实际运行设备测试时使用。先确认所选工作区、App 和确切设备；不要用同型号的另一台设备替代。本文每个方法名、参数和返回形状都以 `contracts/schema.json` 的 `x-methods` 为准。
 
 ## 入口
 
@@ -17,26 +16,50 @@ vilox <资源> <动作> --key value
 vilox <资源> <动作> --json '{"...":"..."}'
 ```
 
-MCP 把同一批方法合并成 13 个工具,参数为
-`{"action":"<动作>","workspaceId":"...","params":{...}}`:
+数组和对象参数直接写成 JSON。`vilox help` 或 `vilox help <资源> <动作>` 列出
+每个方法的参数。需要工作区的方法必须显式指定:用 `--workspace WORKSPACE_ID`
+或环境变量 `VILOX_WORKSPACE`,否则 CLI 直接报错。Engine 首次启动会创建默认
+工作区(根目录 `~/.vilox/local`),用 `workspace.list` 拿到它的 ID。
+
+MCP(`vilox mcp`,stdio)把同一批方法合并成 13 个工具,参数为
+`{"action":"<动作>","workspaceId":"...","params":{...}}`,`action` 是方法名去掉
+资源前缀的部分(例如 `device.list` 在 `vilox_device` 里是 `list`,
+`case.record.start` 在 `vilox_case` 里是 `record.start`):
 
 `vilox_workspace`、`vilox_device`、`vilox_app`、`vilox_case`、`vilox_run`、
 `vilox_capture`、`vilox_mock`、`vilox_env`、`vilox_context`、`vilox_plugin`、
 `vilox_task`、`vilox_model`、`vilox_engine`。
 
-先调用 `workspace.list`;选择工作区后,同一连接自动补 `workspaceId`。没有项目时
-Engine 使用 `~/.vilox/local`。设备列表每次实时读取,不要相信旧缓存。
+先调用 `workspace.list`;同一 MCP 连接复用最近一次传入的 `workspaceId`,直到
+传入新值。`engine.events` 是 SSE 端点,不作为 MCP action 暴露;MCP 调用者用
+`run.get` 轮询运行状态。设备列表每次实时读取,不要相信旧缓存。
 
 ## 设备与 App
 
-- `device.list` 返回 `deviceId`、平台、类型、连接状态和占用者。
-- `device.prepare` 准备所选设备;进度从 `engine.events` 读取。
-- `device.observe`、`device.act` 用于查看和直接操作;`device.act` 支持
-  `tap/swipe/type/key/longPress/back/home`。
-- `device.screen`、`device.logs` 返回实时 MJPEG/SSE 地址。
-- `app.list/install/uninstall/launch/stop` 直接管理 App。安装包必须是本机真实路径。
+- `device.list` 不需要工作区,返回 `{devices, failures}`:`devices` 是
+  `deviceId`、平台(`android/ios/harmony`)、`kind`(`physical/simulator/unknown`)、
+  连接方式、系统版本、状态(`idle/running/needsPrepare/error`)、占用者
+  `occupiedBy` 和 `proxy`;`failures` 是 adb、hdc、simctl、devicectl 等
+  发现源各自的 `{platform, source, code, message}` 失败记录。设备数少或为空时
+  先看 `failures`,不要当作没有设备。
+- `device.connect` 配对连接无线设备:`platform` 必填;Android 用
+  `address`+`pairingAddress`+`pairingCode`,Harmony 用 `address`,iOS 用配对后的
+  CoreDevice 标识。`device.rename` 改显示名。
+- `device.prepare` 准备所选设备;进度事件(type 为 `device.prepare`)从
+  `engine.events`(CLI/SSE)读取,返回 `{ok, reason}`。
+- `device.observe` 返回 `{screenshot(base64 JPEG), appId}`,`tree=true` 时附带
+  界面树。`device.act` 直接操作:`action` 是
+  `tap/swipe/type/key/longPress/back/home` 之一,用 `selector`(先匹配
+  testTag/accessibilityId,再匹配可见文本)或 `x`/`y` 坐标,`type` 用 `text`,
+  `swipe` 用 `to: "x,y"`。
+- `device.screen` 返回实时画面地址 `{url, expiresAt, mode}`;`mode` 是
+  `h264`(Android,scrcpy)、`screenshots` 或 `mjpeg` 之一,该地址不是证据。
+  可用 `fps`、`maxSide` 限制帧率和尺寸。`device.logs` 返回设备日志 SSE 地址。
+- `app.list/install/uninstall/launch/stop` 直接管理 App。`app.install` 的
+  `path` 是工作区相对路径,`appId` 缺省时从安装包推断。
 
-显式选择设备。未经用户授权,不要卸载 App、改代理/证书、重启设备或覆盖其他生产者。
+显式选择设备。未经用户授权,不要卸载 App、安装或改动证书、重启设备或覆盖其他
+生产者占用的设备。
 
 ## 用例
 
@@ -51,9 +74,25 @@ vilox case save --path cases/pause.vilox.ts --source "$(cat cases/pause.vilox.ts
 vilox case check --path cases/pause.vilox.ts
 ```
 
-`case.read` 只对顶层线性 `await` 调用返回 `steps` 和 `editable=true`;含循环、条件或
-公共函数时走代码视图。`case.save` 可直接保存草稿;`case.qualify` 是一次
-`kind=qualify, repeat=2` 的运行,不调用模型,不另存验证状态。
+`case.read` 返回 `{path, source, editable}`,只对顶层线性 `await` 调用附加
+`steps`;含循环、条件或公共函数时 `editable=false`,走代码视图。`case.save`
+接受完整 `source`,或接受 `steps`(线性步骤数组,保留文件头和测试标题重新生成
+测试体),两者互斥。`case.check` 做类型检查并返回 `{ok, errors}`。
+
+录制真实设备操作生成用例:
+
+```sh
+vilox case record.start --device DEVICE_ID            # 返回 {recordingId, state}
+vilox case record.stop --recording-id RECORDING_ID    # 返回 {path, source, skipped}
+```
+
+`record.start` 可传 `path` 写入既有用例,或传 `fromStep` 先回放到某一步再接着录。
+`record.stop` 的 `skipped` 列出未能转成步骤的动作及原因。
+
+`case.qualify --path ... --device-ids '["ID"]'` 是一次 `kind=qualify, repeat=2`
+的运行,不调用模型,返回 `{runId}`;验证结论以运行结果为准,不另存验证状态。
+`case.baseline` 把某次运行某一步的截图存为用例基线;`case.history` 读用例的
+git 历史或指定提交的内容;`case.delete` 删除用例文件。
 
 ## 运行与证据
 
@@ -63,10 +102,24 @@ vilox run list
 vilox run get --run-id RUN_ID
 ```
 
-`run.start` 每台设备顺序执行;`run.json`、`result.json`、`steps.jsonl`、截图、
-界面树、`device.log` 和 `flows.jsonl` 都在 `runs/<runId>/`。状态只有
+`run.start` 的 `cases` 是工作区相对路径,可追加 `#testName` 只跑文件中的一个
+测试;`deviceIds` 每台设备每用例运行一格。可选 `repeat`、`scene`(运行期间激活的
+Mock 场景)、`project`、`app`。返回 `{runId}`;CLI 加 `--wait` 会等到运行结束再输出。
+
+`run.json`、`result.json`、每一步的 `steps.jsonl`、截图、失败或断言步骤的
+界面树、设备日志和流量摘要都在 `runs/<runId>/`。状态只有
 `queued/running/passed/failed/skipped/cancelled`。设备断开、抓包中断或读不到画面
 都是 `failed`,不要伪造通过。
+
+运行控制与复现:
+
+- `run.cancel --run-id` 取消;`run.step --run-id --action pause|continue|next`
+  暂停、继续或单步。
+- `run.rerun --run-id` 重跑失败格,或用 `cells`(`[{caseId, deviceId}]`)指定格,
+  返回新 `{runId}`。
+- `run.triage --run-id --cell-id` 汇总失败格的证据(截图、界面树、日志、流量)
+  供定位。
+- `run.export --run-id` 导出 `.vilox.zip` 复现包,`run.import --file` 导入。
 
 回归只跑已有用例不需要确认。新写用例或新 Mock 先给用户看计划;用户确认后再
 保存和运行。失败时读取失败格步骤、截图、界面树、日志和流量,不要无依据重跑未知输入。
@@ -77,15 +130,45 @@ vilox run get --run-id RUN_ID
 - `mock.list/save/delete/select/scene/fromFlow` 管理 `mocks/` 文件规则。
 - `env.get/set/hosts` 管理环境和抓包域名白名单。
 
-抓包使用系统代理和 Vilox CA。Android 由 Engine 自动设置系统代理;HarmonyOS
-模拟器由 Engine 在抓包期间建立固定端口反向映射,结束或关闭时撤销,在 WLAN
-代理中填 `127.0.0.1:<端口>`;
-HarmonyOS 真机和 iPhone 真机在 WLAN/Wi-Fi 代理中填 Mac 局域网 IP 加端口;
-iOS 模拟器在抓包期间临时使用 Mac 系统代理,结束时恢复。`device.list` 的
-`proxy.address`、`proxy.hint` 给出应填地址和提示。
+`capture.start --device DEVICE_ID` 返回 `{proxy}`,即该设备抓包端口的代理地址。
+`capture.flows` 列出流量摘要(可用 `deviceId`、`query` 过滤,`sinceSeq` 增量轮询);
+`capture.flow --flow-id` 读单条流量的解码报文;`capture.ca` 不带 `deviceId` 时
+读 CA 的 PEM 和 SHA-256,带 `deviceId` 时把 CA 装到设备上。抓包中的流量由
+Engine 推送 `capture.flow` 事件(CLI `vilox engine events` 或 SSE 读取),
+事件数据只是摘要,不含报文 body。
 
-当前场景只有一份;修改后立即作用于所有设备。运行中用例用
-`context.net.mock(规则名, 响应名)` 声明的规则只在本格优先,结束即撤销。
+抓包使用系统代理和 Vilox CA,CA 只需安装一次;证书和私钥以 `vilox-ca.pem`、
+`vilox-ca-key.pem` 保存在 Engine 状态目录。代理路径按平台:
+
+- Android(模拟器和真机):Engine 自动设置系统代理。
+- iOS 模拟器:抓包期间临时切 Mac 系统代理,结束或关闭时恢复。
+- HarmonyOS 模拟器:Engine 在抓包期间用 `hdc rport` 建立固定端口反向映射,
+  结束或关闭时撤销;在 WLAN 代理中填 `127.0.0.1:<端口>`。
+- HarmonyOS 真机和 iPhone 真机:在 WLAN/Wi-Fi 代理中手动填 Mac 局域网
+  IP 加端口。
+
+`device.list` 中每台的 `proxy.address`、`proxy.hint`、`proxy.mode`
+(`automatic/mac_system/manual`)给出应填地址和提示。
+
+Mock 规则文件在 `mocks/<host>/<规则名>.mock.json`,场景在 `mocks/scenes.json`。
+当前场景只有一份,修改后立即作用于所有已抓包设备。`mock.fromFlow` 从一条
+真实流量生成规则;`mock.select` 在当前场景里为规则选响应(`responseId` 为
+null 停用该规则);`mock.scene --action save|activate|delete` 管理场景。
+运行中的用例用 `context.net.mock(规则名, 响应名)` 声明的规则只在本格优先,
+结束即撤销。
+
+`env.hosts` 不带参数读当前抓包域名白名单,带 `hosts` 整体替换。
+
+## 模型、任务与知识
+
+- `model.get` 读模型设置(连接列表 `connections` 和绑定 `bindings`,API key 永不
+  返回,只有 `apiKeySet` 布尔);`model.set` 可更新 `provider`、`baseUrl`、`model`、
+  `apiKey`、`apiKeyEnv`、`reasoning`(`none/minimal/low/medium/high/xhigh/max`)。
+- `task.plan` 从文本、Tapd 或 MR 起草测试任务,`task.start --task-id` 启动
+  (计划引入新用例或新 Mock 规则时要求 `confirm: true`),`task.get/list` 查看。
+- `context.sources` 列出已声明的协议、代码和知识来源;`context.search` 搜索,
+  `context.read --ref` 读具体引用;`context.publish` 把测试结论发布为知识条目。
+- `engine.status` 读 Engine 状态;`engine.stop` 停止 Engine。
 
 ## 结果汇报
 

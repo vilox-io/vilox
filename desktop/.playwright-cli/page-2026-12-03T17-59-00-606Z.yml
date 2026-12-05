@@ -1,0 +1,53 @@
+- generic [ref=f5e3]:
+  - complementary [ref=f5e4]:
+    - generic [ref=f5e8]:
+      - generic [ref=f5e9]: 哔哩哔哩 · 回归
+      - generic [ref=f5e10]: kntr
+    - navigation "主要导航" [ref=f5e11]:
+      - button "首页" [ref=f5e12] [cursor=pointer]
+      - button "设备" [ref=f5e17] [cursor=pointer]
+      - button "用例" [ref=f5e21] [cursor=pointer]
+      - button "运行" [ref=f5e26] [cursor=pointer]
+      - button "抓包" [ref=f5e30] [cursor=pointer]
+    - generic [ref=f5e39]:
+      - navigation "设置与插件" [ref=f5e40]:
+        - button "插件" [ref=f5e41] [cursor=pointer]
+        - button "设置" [ref=f5e45] [cursor=pointer]
+      - generic [ref=f5e50]:
+        - status [ref=f5e51]:
+          - generic [ref=f5e53]: 已连接
+        - button "收起侧栏" [ref=f5e54] [cursor=pointer]
+  - main [ref=f5e59]:
+    - generic [ref=f5e62]:
+      - generic [ref=f5e63]:
+        - heading "运行" [level=1] [ref=f5e65]
+        - paragraph [ref=f5e66]: 历史、用例 × 设备结果与失败证据。
+      - generic "运行统计" [ref=f5e68]:
+        - generic [ref=f5e69]:
+          - term [ref=f5e70]: 通过
+          - definition [ref=f5e71]: —
+        - generic [ref=f5e72]:
+          - term [ref=f5e73]: 失败
+          - definition [ref=f5e74]: —
+        - generic [ref=f5e75]:
+          - term [ref=f5e76]: 跳过
+          - definition [ref=f5e77]: —
+        - generic [ref=f5e78]:
+          - term [ref=f5e79]: 耗时
+          - definition [ref=f5e80]: —
+      - generic [ref=f5e81]:
+        - complementary "运行历史" [ref=f5e82]:
+          - generic [ref=f5e83]:
+            - generic [ref=f5e84]: 运行历史
+            - generic [ref=f5e85]: "0"
+          - textbox "搜索运行" [ref=f5e91]:
+            - /placeholder: 搜索用例或运行
+          - generic [ref=f5e93]:
+            - strong [ref=f5e98]: 运行记录暂不可用
+            - paragraph [ref=f5e99]: 引擎未连接,连接后可以查看历史。
+        - main "运行结果" [ref=f5e100]:
+          - generic [ref=f5e101]: 结果
+          - paragraph [ref=f5e104]: 引擎未连接，运行记录暂不可用。
+        - complementary "结果详情" [ref=f5e105]:
+          - generic [ref=f5e106]: 详情
+          - paragraph [ref=f5e108]: 引擎未连接，证据暂不可用。
