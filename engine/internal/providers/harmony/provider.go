@@ -228,6 +228,19 @@ func (p *Provider) ExecutePreparation(ctx context.Context, r contracts.Preparati
 		return p.installUiTestBridge(ctx, r, index)
 	case "uitest_forward":
 		port := providers.BindingInt(r, "harmonyUiTestForwardPort")
+		// Each preparation picks a new host port; drop this device's earlier
+		// forwards to the bridge so they do not accumulate.
+		rows, err := p.proxyInventory(ctx, target)
+		if err != nil {
+			return providers.PreparationResult{}, err
+		}
+		for _, row := range rows {
+			if row.Target == target && row.Direction == "forward" && row.Second == "tcp:37192" {
+				if _, err := providers.Run(ctx, providers.Command{Tool: p.Tool, Args: []string{"-t", target, "fport", "rm", row.First, row.Second}, Timeout: 10 * time.Second}); err != nil {
+					return providers.PreparationResult{}, err
+				}
+			}
+		}
 		if _, err := providers.Run(ctx, providers.Command{Tool: p.Tool, Args: []string{"-t", target, "fport", "tcp:" + strconv.Itoa(port), "tcp:37192"}}); err != nil {
 			return providers.PreparationResult{}, err
 		}

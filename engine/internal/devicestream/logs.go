@@ -13,6 +13,9 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"regexp"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -37,6 +40,64 @@ type Logs struct {
 	next    int64
 	server  *http.Server
 	address string
+}
+
+var harmonyLogStamp = regexp.MustCompile(`^(\d{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2})(?:\.(\d{3}))?`)
+
+// harmonyLogTime reads hilog's year-less device-local stamp. Both the stream
+// start and every line are read from the device clock, so host time zone and
+// clock skew never enter the comparison. The year nearest the start is used,
+// which keeps a December buffer from leaking in after New Year.
+func harmonyLogTime(line string, started time.Time) (time.Time, bool) {
+	fields := harmonyLogStamp.FindStringSubmatch(line)
+	if fields == nil {
+		return time.Time{}, false
+	}
+	n := func(i int) int { v, _ := strconv.Atoi(fields[i]); return v }
+	ms := 0
+	if fields[6] != "" {
+		ms = n(6)
+	}
+	value := time.Date(started.Year(), time.Month(n(1)), n(2), n(3), n(4), n(5), ms*int(time.Millisecond), time.UTC)
+	if previous := value.AddDate(-1, 0, 0); value.Sub(started) > 180*24*time.Hour && started.Sub(previous) < 180*24*time.Hour {
+		value = previous
+	}
+	return value, true
+}
+
+// harmonyDeviceNow reads the device clock, because hilog has no "since"
+// option and replays its whole buffer; line stamps are device-local too.
+func (l *Logs) harmonyDeviceNow(ctx context.Context, target string) (time.Time, error) {
+	out, err := exec.CommandContext(ctx, l.tools.Harmony, "-t", target, "shell", "date", "+%Y-%m-%d %H:%M:%S").Output()
+	if err != nil {
+		return time.Time{}, err
+	}
+	now, err := time.ParseInLocation("2006-01-02 15:04:05", strings.TrimSpace(string(out)), time.UTC)
+	if err != nil {
+		return time.Time{}, errors.New("HARMONY_DEVICE_CLOCK_UNREADABLE")
+	}
+	return now, nil
+}
+
+// copyHarmonyLogs drops the replayed buffer: stamped lines before the device
+// start time, and unstamped continuation lines that belong to them.
+func copyHarmonyLogs(dst io.Writer, src io.Reader, started time.Time) error {
+	scanner := bufio.NewScanner(src)
+	scanner.Buffer(make([]byte, 64<<10), 1<<20)
+	live := false
+	for scanner.Scan() {
+		line := scanner.Text()
+		if at, ok := harmonyLogTime(line, started); ok {
+			live = !at.Before(started)
+		}
+		if !live {
+			continue
+		}
+		if _, err := fmt.Fprintln(dst, line); err != nil {
+			return err
+		}
+	}
+	return scanner.Err()
 }
 
 func NewLogs(resolve func(context.Context, string) (contracts.Device, error), tools LogTools) (*Logs, error) {
@@ -160,6 +221,14 @@ func (l *Logs) Record(ctx context.Context, deviceID, path string) (func(), error
 		cancel()
 		return nil, err
 	}
+	var started time.Time
+	if d.Platform == "harmony" {
+		if started, err = l.harmonyDeviceNow(streamCtx, d.DebugTarget); err != nil {
+			cancel()
+			file.Close()
+			return nil, err
+		}
+	}
 	if err = cmd.Start(); err != nil {
 		cancel()
 		file.Close()
@@ -168,7 +237,11 @@ func (l *Logs) Record(ctx context.Context, deviceID, path string) (func(), error
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		_, _ = io.Copy(file, stdout)
+		if d.Platform == "harmony" {
+			_ = copyHarmonyLogs(file, stdout, started)
+		} else {
+			_, _ = io.Copy(file, stdout)
+		}
 		_ = cmd.Wait()
 		_ = file.Close()
 	}()
