@@ -35,8 +35,8 @@ import "../styles/home.css";
 function taskInput(text: string) {
   const value = text.trim();
   if (/^https?:\/\//i.test(value)) {
-    if (/tapd/i.test(value)) return { tapd: value };
     if (/gitlab|merge_requests|\/mr\//i.test(value)) return { mr: value };
+    return { issue: value };
   }
   return { text: value };
 }
@@ -133,7 +133,7 @@ export function Home() {
 
   function openTask(value: TaskView) {
     setTask(value);
-    setText(value.input.text ?? value.input.tapd ?? value.input.mr ?? "");
+    setText(value.input.text ?? value.input.issue ?? value.input.mr ?? "");
     setTaskError("");
     composer.current?.focus();
   }
@@ -155,7 +155,7 @@ export function Home() {
                 <Sparkles size={16} strokeWidth={1.75} aria-hidden="true" />
                 描述要测什么
               </span>
-              <span className="home-task-hint">一句话、需求文本或 TAPD 链接 · 回车生成计划</span>
+              <span className="home-task-hint">一句话、需求文本或外部引用（PROJ-123 / 链接）· 回车生成计划</span>
             </div>
             <div className="home-task-compose">
               <textarea

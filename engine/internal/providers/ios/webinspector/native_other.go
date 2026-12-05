@@ -1,6 +1,6 @@
 //go:build !darwin || !cgo
 
-package inspectorhelper
+package webinspector
 
 import (
 	"context"

@@ -1,1 +1,0 @@
-{{UID}} 77123 {{EMULATOR}} -start vilox -noWindow

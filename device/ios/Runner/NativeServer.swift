@@ -621,7 +621,7 @@ final class NativeServer {
 private final class MJPEGClient {
   private static let queue = DispatchQueue(label: "dev.vilox.mobile.mjpeg.client")
   private let connection: NWConnection
-  private let interval: TimeInterval
+  fileprivate let interval: TimeInterval
   private let maxSide: Int
   private var ready = false
   private var sending = false
@@ -754,7 +754,7 @@ private final class MJPEGStreamer {
 
   private func capture(_ token: Int) {
     guard token == epoch else { return }
-    guard running, !clients.isEmpty else {
+    guard running, let interval = clients.values.map(\.interval).min() else {
       running = false
       return
     }
@@ -763,6 +763,6 @@ private final class MJPEGStreamer {
     for client in clients.values where client.due(started) {
       if let jpeg = client.scaledJPEG(image) { client.enqueue(jpeg) }
     }
-    queue.asyncAfter(deadline: started + 1.0 / 15.0) { [weak self] in self?.capture(token) }
+    queue.asyncAfter(deadline: started + interval) { [weak self] in self?.capture(token) }
   }
 }

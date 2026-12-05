@@ -83,7 +83,7 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 	}
 	providersFinished := startup.begin("providers.assemble")
 	iosProvider := ios.New(providers.InstalledTool("xcrun"), registry)
-	iosProvider.WebInspectorHelper = c.iosWebInspectorHelper
+	iosProvider.WebInspector = c.iosWebInspector
 	harmonyTool, harmonyToolErr := providers.InstalledToolE("hdc")
 	if harmonyToolErr != nil {
 		providersFinished(harmonyToolErr)
@@ -93,7 +93,19 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 	androidTool := providers.InstalledTool("adb")
 	androidExecutor := ""
 	if c.payloadManifest != "" {
-		androidExecutor = filepath.Join(filepath.Dir(c.payloadManifest), "native", "vilox-device.apk")
+		nativeDir := filepath.Join(filepath.Dir(c.payloadManifest), "native")
+		androidExecutor = filepath.Join(nativeDir, "vilox-device.apk")
+		harmonyProvider.ExecutorArtifact = filepath.Join(nativeDir, "harmony", "entry-default-unsigned.hap")
+		harmonyProvider.ExecutorTestArtifact = filepath.Join(nativeDir, "harmony", "entry-ohosTest-unsigned.hap")
+		iosProvider.ExecutorArtifactSimulator = filepath.Join(nativeDir, "ios-simulator", "vilox-simulator.xctestrun")
+		// The physical iOS executor is only in the payload when the packager
+		// signed it with a development profile; a payload built
+		// --without-ios-physical leaves physical preparation to an explicit
+		// artifact, exactly like a bare engine without a payload.
+		physical := filepath.Join(nativeDir, "ios-physical", "vilox-physical.xctestrun")
+		if info, statErr := os.Stat(physical); statErr == nil && info.Mode().IsRegular() {
+			iosProvider.ExecutorArtifactPhysical = physical
+		}
 	} else if c.scrcpy != "" {
 		androidExecutor = filepath.Join(filepath.Dir(c.scrcpy), "vilox-device.apk")
 	}
@@ -136,7 +148,7 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 			adapters[provider.Platform()] = v.WebViewAdapter()
 		}
 	}
-	web := webview.New(db, ev, adapters)
+	web := webview.New(ev, adapters)
 	defer func() { result = errors.Join(result, web.Close(context.Background())) }()
 	// Provider processes and platform forwards belong to this Engine process.
 	// Release them on every exit path, including a signal that never reaches

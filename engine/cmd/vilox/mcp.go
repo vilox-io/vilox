@@ -363,12 +363,14 @@ func mcpResult(value any, err error) map[string]any {
 		}
 		return result
 	}
-	var text string
-	if raw, ok := value.(json.RawMessage); ok {
-		text = string(raw)
-	} else {
-		raw, _ := json.Marshal(value)
-		text = string(raw)
+	var raw json.RawMessage
+	raw, ok := value.(json.RawMessage)
+	if !ok {
+		raw, _ = json.Marshal(value)
 	}
-	return map[string]any{"content": []any{map[string]any{"type": "text", "text": text}}}
+	result := map[string]any{"content": []any{map[string]any{"type": "text", "text": string(raw)}}}
+	if json.Valid(raw) {
+		result["structuredContent"] = raw
+	}
+	return result
 }

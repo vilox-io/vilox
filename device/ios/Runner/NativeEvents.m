@@ -2,7 +2,6 @@
 #import <dlfcn.h>
 #import <mach/mach_time.h>
 #import <string.h>
-#import <CommonCrypto/CommonDigest.h>
 
 // Event declarations were checked against the pinned WDA private headers.
 // Native capture additionally validates the current XCTest AX interfaces; see third_party/ios-events.md.
@@ -1643,83 +1642,6 @@ static NSNumber *ViloxScrollHitOwnsRegion(id target, id hit, id source, id clien
     return unavailable(@"XCTest scroll hit parent hierarchy exceeds budget");
 }
 
-static NSString *ViloxAXDigest(NSString *identity) {
-    if (!identity) return @"unavailable";
-    NSData *bytes = [identity dataUsingEncoding:NSUTF8StringEncoding];
-    unsigned char digest[CC_SHA256_DIGEST_LENGTH];
-    CC_SHA256(bytes.bytes, (CC_LONG)bytes.length, digest);
-    NSMutableString *result = [NSMutableString stringWithCapacity:CC_SHA256_DIGEST_LENGTH * 2];
-    for (NSUInteger index = 0; index < CC_SHA256_DIGEST_LENGTH; index++) [result appendFormat:@"%02x", digest[index]];
-    return result;
-}
-
-// Diagnostic only. Full native identities stay private; retain field equality
-// and SHA256 correlation rather than token bytes, labels or AX descriptions.
-static void ViloxLogAXEquality(id first, id last, NSString *relation) {
-    NSString *firstIdentity = ViloxAXIdentity(first), *lastIdentity = ViloxAXIdentity(last);
-    BOOL known = firstIdentity != nil && lastIdentity != nil;
-    id firstToken = known ? [first token] : nil, lastToken = known ? [last token] : nil;
-    NSLog(@"Vilox native diagnostic: event=activation_owner_facts requestId=%@ reason=missing_hit_identity relation=%@ known=%d first_digest=%@ last_digest=%@ native_equal=%d reverse_equal=%d encoded_equal=%d pid_equal=%d origin_equal=%d element_hash_equal=%d element_id_equal=%d token_equal=%d first_pid=%d last_pid=%d first_origin=%llu last_origin=%llu",
-        NSThread.currentThread.threadDictionary[@"ViloxExecutionTrace"] ?: @"", relation, known,
-        ViloxAXDigest(firstIdentity), ViloxAXDigest(lastIdentity), known && [first isEqual:last], known && [last isEqual:first],
-        known && [firstIdentity isEqualToString:lastIdentity], known && [first processIdentifier] == [last processIdentifier],
-        known && [first originPlatform] == [last originPlatform], known && [first elementOrHash] == [last elementOrHash],
-        known && [first elementID] == [last elementID], known && (firstToken == lastToken || [firstToken isEqual:lastToken]),
-        known ? [first processIdentifier] : 0, known ? [last processIdentifier] : 0,
-        known ? [first originPlatform] : 0, known ? [last originPlatform] : 0);
-}
-
-// Only an already-refused missing hit enters this bounded, read-only parent
-// inspection. It cannot change admission or add work to successful hit tests.
-static void ViloxLogMissingHitParents(id target, id hit, id part, id source, id app) {
-    @try {
-        ViloxLogAXEquality(target, hit, @"target_hit");
-        if (part) ViloxLogAXEquality(part, hit, @"part_hit");
-        id client = [(id)XCUIDevice.sharedDevice accessibilityInterface];
-        Class snapshotClass = NSClassFromString(@"XCElementSnapshot");
-        NSError *error = nil;
-        NSDictionary *visibility = ViloxVisibilityAttributes(&error);
-        if (!visibility) return;
-        NSSet *attributes = [snapshotClass axAttributesForElementSnapshotKeyPaths:@[@"parent"] isMacOS:NO];
-        SEL selector = @selector(attributesForElement:attributes:error:);
-        NSMethodSignature *signature = [client methodSignatureForSelector:selector];
-        if (attributes.count != 1 || !signature || signature.numberOfArguments != 5 ||
-            strcmp(signature.methodReturnType, @encode(id)) != 0 ||
-            strcmp([signature getArgumentTypeAtIndex:2], @encode(id)) != 0 ||
-            strcmp([signature getArgumentTypeAtIndex:3], @encode(id)) != 0 ||
-            strcmp([signature getArgumentTypeAtIndex:4], @encode(NSError * __autoreleasing *)) != 0) return;
-        id key = attributes.anyObject, current = hit;
-        NSMutableSet *visited = [NSMutableSet new];
-        for (NSUInteger depth = 0; depth < 100; depth++) {
-            NSString *identity = ViloxAXIdentity(current);
-            if (!identity || [visited containsObject:identity] || [current processIdentifier] != [source processID]) {
-                NSLog(@"Vilox native diagnostic: event=activation_owner_facts requestId=%@ reason=missing_hit_parent_stop depth=%lu identity_known=%d cycle=%d source_pid_equal=%d",
-                    NSThread.currentThread.threadDictionary[@"ViloxExecutionTrace"] ?: @"", (unsigned long)depth,
-                    identity != nil, identity && [visited containsObject:identity], identity && [current processIdentifier] == [source processID]);
-                return;
-            }
-            [visited addObject:identity];
-            id<XCUIElementSnapshot> snapshot = ViloxVisibleSnapshot(current, visibility, source, app, 0, &error);
-            BOOL bound = snapshot && [ViloxSnapshotIdentity(snapshot) isEqualToString:identity];
-            NSLog(@"Vilox native diagnostic: event=activation_owner_facts requestId=%@ reason=missing_hit_parent depth=%lu digest=%@ pid=%d origin=%llu type_known=%d type=%lu snapshot_bound=%d target_equal=%d part_equal=%d",
-                NSThread.currentThread.threadDictionary[@"ViloxExecutionTrace"] ?: @"", (unsigned long)depth,
-                ViloxAXDigest(identity), [current processIdentifier], [current originPlatform], snapshot != nil,
-                snapshot ? (unsigned long)snapshot.elementType : 0, bound, [current isEqual:target], part && [current isEqual:part]);
-            if (!bound || error || [current isEqual:target] || (part && [current isEqual:part]) || snapshot.elementType == XCUIElementTypeApplication) return;
-            NSDictionary *values = [client attributesForElement:current attributes:@[key] error:&error];
-            if (!values || error || !values[key]) {
-                NSLog(@"Vilox native diagnostic: event=activation_owner_facts requestId=%@ reason=missing_hit_parent_unavailable depth=%lu error=%d parent_present=%d",
-                    NSThread.currentThread.threadDictionary[@"ViloxExecutionTrace"] ?: @"", (unsigned long)depth, error != nil, values[key] != nil);
-                return;
-            }
-            current = values[key];
-        }
-    } @catch (NSException *exception) {
-        NSLog(@"Vilox native diagnostic: event=activation_owner_facts requestId=%@ reason=missing_hit_diagnostic_exception",
-            NSThread.currentThread.threadDictionary[@"ViloxExecutionTrace"] ?: @"");
-    }
-}
-
 typedef NS_ENUM(NSUInteger, ViloxActivationHitTestStage) {
     ViloxActivationGeometry,
     ViloxActivationTarget,
@@ -2849,7 +2771,6 @@ static id<XCUIElementSnapshot> ViloxVisibleScrollTarget(XCUIElement *element, XC
             if (ownership.targetCount != 1) return ViloxActivationHitTestReject(error, ViloxActivationTargetAlias, nativeError);
             if (ownership.hitCount == 0) {
                 if (!ViloxControlOwnsRelatedHit(target, provenPart, hit, targetPath, occurrences, YES, source, app, geometry, eventPoint, error)) {
-                    ViloxLogMissingHitParents(nativeElement, hit, partElement, source, app);
                     return ViloxActivationHitTestReject(error, ViloxActivationHitMissing, nativeError);
                 }
                 reaches = @YES;

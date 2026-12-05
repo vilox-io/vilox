@@ -4,7 +4,7 @@ package contracts
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "26c52edf11f484f2a26833024fe6e05c00e2af8849708ca928b77aff6636b941"
+const SchemaHash = "29a944a863ca8b6b9055ca39daabe51765a7fe642df323fc428325dc9a1fcaf2"
 const NativeSchemaHash = "08ea59e257d4e7d8658f80347ea98f0a3b014cf0d2cc263ca6869279cf41fad0"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
@@ -2474,8 +2474,8 @@ var Methods = map[string]MethodInfo{
 	"case.check":          {"view", false, false, "required", "case check", "vilox_case", "view", "Type-check and collect a case file.", "rpc", false},
 	"case.qualify":        {"run", true, false, "required", "case qualify", "vilox_case", "run", "Run a case twice without a model to verify it.", "rpc", false},
 	"case.baseline":       {"run", true, false, "required", "case baseline", "vilox_case", "run", "Save a run screenshot as a case baseline.", "rpc", false},
-	"case.record.start":   {"control.manual", true, false, "required", "case record.start", "vilox_case", "device", "Start recording device actions into a case.", "rpc", false},
-	"case.record.stop":    {"run", true, false, "required", "case record.stop", "vilox_case", "run", "Stop recording and save the case file.", "rpc", false},
+	"case.record.start":   {"control.manual", true, false, "required", "case record start", "vilox_case", "device", "Start recording device actions into a case.", "rpc", false},
+	"case.record.stop":    {"run", true, false, "required", "case record stop", "vilox_case", "run", "Stop recording and save the case file.", "rpc", false},
 	"run.start":           {"run", true, false, "required", "run start", "vilox_run", "run", "Start a run of cases on devices.", "rpc", false},
 	"run.list":            {"view", false, false, "required", "run list", "vilox_run", "view", "List runs from the workspace runs directory.", "rpc", false},
 	"run.get":             {"view", false, false, "required", "run get", "vilox_run", "view", "Read run.json and result.json for a run.", "rpc", false},
@@ -2495,7 +2495,7 @@ var Methods = map[string]MethodInfo{
 	"mock.delete":         {"network.manual", true, false, "required", "mock delete", "vilox_mock", "network", "Delete a mock rule.", "rpc", false},
 	"mock.select":         {"network.manual", true, false, "required", "mock select", "vilox_mock", "network", "Select a response for a rule in the current scene.", "rpc", false},
 	"mock.scene":          {"network.manual", true, false, "required", "mock scene", "vilox_mock", "network", "Save, activate or delete a mock scene.", "rpc", false},
-	"mock.fromFlow":       {"network.manual", true, false, "required", "mock fromFlow", "vilox_mock", "network", "Create a mock rule from a captured flow.", "rpc", false},
+	"mock.fromFlow":       {"network.manual", true, false, "required", "mock from-flow", "vilox_mock", "network", "Create a mock rule from a captured flow.", "rpc", false},
 	"env.get":             {"view", false, false, "required", "env get", "vilox_env", "view", "Read the current environment.", "rpc", false},
 	"env.set":             {"network.manual", true, false, "required", "env set", "vilox_env", "network", "Set a plugin environment or workspace upstream CA paths.", "rpc", false},
 	"env.hosts":           {"network.manual", true, false, "required", "env hosts", "vilox_env", "network", "Read or replace capture host allowlist.", "rpc", false},
@@ -2510,7 +2510,7 @@ var Methods = map[string]MethodInfo{
 	"plugin.call":         {"view", true, false, "optional", "plugin call", "vilox_plugin", "view", "Call a plugin-declared action.", "rpc", false},
 	"plugin.settings.get": {"view", false, false, "optional", "plugin settings get", "vilox_plugin", "view", "Read declared plugin settings; secret values are never echoed.", "rpc", false},
 	"plugin.settings.set": {"view", true, false, "optional", "plugin settings set", "vilox_plugin", "view", "Write declared plugin settings to the plugin's private config file.", "rpc", false},
-	"task.plan":           {"run", true, false, "required", "task plan", "vilox_task", "run", "Draft a task plan from text, Tapd or MR input.", "rpc", false},
+	"task.plan":           {"run", true, false, "required", "task plan", "vilox_task", "run", "Draft a task plan from text, issue or MR input.", "rpc", false},
 	"task.start":          {"run", true, false, "required", "task start", "vilox_task", "run", "Start a planned task.", "rpc", false},
 	"task.get":            {"view", false, false, "required", "task get", "vilox_task", "view", "Read a task.", "rpc", false},
 	"task.list":           {"view", false, false, "required", "task list", "vilox_task", "view", "List tasks.", "rpc", false},
@@ -2518,8 +2518,8 @@ var Methods = map[string]MethodInfo{
 	"model.set":           {"view", true, false, "required", "model set", "vilox_model", "view", "Update model settings.", "rpc", false},
 	"engine.status":       {"view", false, false, "optional", "engine status", "vilox_engine", "view", "Read Engine status.", "rpc", false},
 	"engine.stop":         {"view", true, false, "optional", "engine stop", "vilox_engine", "view", "Stop the Engine.", "rpc", false},
-	"engine.events":       {"view", false, false, "optional", "engine events", "vilox_engine", "view", "Subscribe to Engine events over SSE.", "rpc", false},
+	"engine.events":       {"view", false, false, "optional", "engine events", "", "", "Subscribe to Engine events over SSE.", "rpc", false},
 	"attempt.op":          {"attempt", false, false, "required", "", "", "", "attempt.op through the authoritative Vilox Engine.", "caller", false},
 }
 
-var NativeSourceHashes = map[string]string{"android": "3b7178d02c58e827cb820497f076a85d8a7d792c1279dcec8c910a502d206972", "ios": "e6c2e0615b721b4c722494d422258b864cd7aabf6199447f689bdee5b14a0026", "harmony": "9b4d463f17c22c17fd2b84db8e93df39c4d84dd9e99a49879f9f51dff5a93f82"}
+var NativeSourceHashes = map[string]string{"android": "3b7178d02c58e827cb820497f076a85d8a7d792c1279dcec8c910a502d206972", "ios": "5c71e912c4ec3ce72205dc4e6286604243f74684927f3bc81498f2ca93809ec8", "harmony": "9b4d463f17c22c17fd2b84db8e93df39c4d84dd9e99a49879f9f51dff5a93f82"}

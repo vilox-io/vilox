@@ -68,21 +68,21 @@ func (s *Store) Put(ctx context.Context, workspace, kind string, body []byte) (c
 	return item, nil
 }
 
-func (s *Store) ReadOwned(ctx context.Context, id, workspace string) ([]byte, contracts.EvidenceItem, func(), error) {
+func (s *Store) ReadOwned(ctx context.Context, id, workspace string) ([]byte, contracts.EvidenceItem, error) {
 	s.mu.Lock()
 	value, ok := s.items[id]
 	s.mu.Unlock()
 	if !ok || value.workspace != workspace {
-		return nil, contracts.EvidenceItem{}, nil, errors.New("EVIDENCE_NOT_FOUND")
+		return nil, contracts.EvidenceItem{}, errors.New("EVIDENCE_NOT_FOUND")
 	}
 	body, err := os.ReadFile(filepath.Join(s.root, id+".bin"))
 	if err != nil {
-		return nil, contracts.EvidenceItem{}, nil, err
+		return nil, contracts.EvidenceItem{}, err
 	}
-	return body, value.item, func() {}, nil
+	return body, value.item, nil
 }
 
-func (s *Store) ReadModelOwned(ctx context.Context, id, workspace string) ([]byte, contracts.EvidenceItem, func(), error) {
+func (s *Store) ReadModelOwned(ctx context.Context, id, workspace string) ([]byte, contracts.EvidenceItem, error) {
 	return s.ReadOwned(ctx, id, workspace)
 }
 
