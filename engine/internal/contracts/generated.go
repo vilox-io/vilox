@@ -4,7 +4,7 @@ package contracts
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "5b0a12ba88cebdca808b6305f279a1dd3628ab9eb1e1564055a207233f55f274"
+const SchemaHash = "401c7d542a18565e1945070c5f6de703627e102fe40ee3c7712ba24c811cd795"
 const NativeSchemaHash = "08ea59e257d4e7d8658f80347ea98f0a3b014cf0d2cc263ca6869279cf41fad0"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
@@ -960,10 +960,11 @@ type DeviceSummary struct {
 	Ca         Readiness   `json:"ca,omitempty,omitzero"`
 }
 type DiscoveryFailure struct {
-	Platform string `json:"platform"`
-	Source   string `json:"source"`
-	Code     string `json:"code"`
-	Message  string `json:"message"`
+	Platform    string `json:"platform"`
+	DebugTarget string `json:"debugTarget,omitempty,omitzero"`
+	Source      string `json:"source"`
+	Code        string `json:"code"`
+	Message     string `json:"message"`
 }
 type EngineStatus struct {
 	RuntimeID       string `json:"runtimeId"`
