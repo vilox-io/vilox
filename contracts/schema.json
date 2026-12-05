@@ -215,7 +215,7 @@
         },
         "bootIdentity": {
           "type": "string",
-          "description": "Platform-observed runtime lifetime boundary: kernel boot nonce for Android, system boot count for Harmony, verified simulator runtime root-process lifetime for iOS Simulator, and namespaced native process generation for physical iOS. Physical iOS does not claim kernel boot continuity; replacing its native Runner invalidates this identity. Unavailable until proven by the platform adapter."
+          "description": "Platform-observed runtime lifetime boundary: kernel boot nonce for Android, system boot count for Harmony, and verified simulator runtime root-process lifetime for iOS Simulator. Unavailable until proven by the platform adapter."
         },
         "epoch": {
           "type": "string"
@@ -272,9 +272,6 @@
         },
         "sessionId": {
           "type": "string"
-        },
-        "iosAgentControl": {
-          "$ref": "shared.schema.json#/$defs/IOSAgentControlBinding"
         },
         "proxy": {
           "$ref": "#/$defs/DeviceProxy"
@@ -609,48 +606,11 @@
         },
         "kind": {
           "type": "string"
-        },
-        "ownerScope": {
-          "type": "string",
-          "enum": [
-            "attempt",
-            "run",
-            "manual",
-            "studio",
-            "management",
-            "device",
-            "network_session"
-          ]
-        },
-        "ownerId": {
-          "type": "string"
-        },
-        "status": {
-          "type": "string",
-          "enum": [
-            "pending",
-            "closing",
-            "closed",
-            "failed",
-            "unresolved"
-          ]
-        },
-        "reason": {
-          "type": "string"
-        },
-        "deviceId": {
-          "type": "string"
-        },
-        "metadata": {
-          "type": "object"
         }
       },
       "required": [
         "resourceId",
-        "kind",
-        "ownerScope",
-        "ownerId",
-        "status"
+        "kind"
       ],
       "additionalProperties": false
     },
@@ -1152,13 +1112,22 @@
     },
     "Flow": {
       "type": "object",
+      "description": "One captured HTTP exchange returned by capture.flow. Bodies are inline (base64 when requestBodyBase64/responseBodyBase64 is true); capture.flows returns list summaries.",
       "properties": {
         "flowId": {
           "type": "string"
         },
+        "seq": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
         "deviceId": {
           "type": "string",
           "minLength": 1
+        },
+        "sourceLevel": {
+          "type": "string"
         },
         "method": {
           "type": "string"
@@ -1171,14 +1140,16 @@
           "minimum": 0,
           "maximum": 9007199254740991
         },
-        "ruleId": {
+        "protocol": {
           "type": "string"
         },
-        "sourceLevel": {
+        "at": {
           "type": "string"
         },
-        "appIdentity": {
-          "type": "string"
+        "durationMs": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
         },
         "requestHeaders": {
           "type": "object",
@@ -1192,33 +1163,32 @@
             "type": "string"
           }
         },
-        "requestBodyRef": {
+        "responseTrailers": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "requestBody": {
           "type": "string"
         },
-        "responseBodyRef": {
+        "requestBodyBase64": {
+          "type": "boolean"
+        },
+        "responseBody": {
           "type": "string"
         },
-        "requestHash": {
+        "responseBodyBase64": {
+          "type": "boolean"
+        },
+        "requestDecoded": {
+          "type": "boolean"
+        },
+        "responseDecoded": {
+          "type": "boolean"
+        },
+        "originalResponseBody": {
           "type": "string"
-        },
-        "responseHash": {
-          "type": "string"
-        },
-        "requestSize": {
-          "type": "string"
-        },
-        "responseSize": {
-          "type": "string"
-        },
-        "durationMs": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 9007199254740991
-        },
-        "sizeBytes": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 9007199254740991
         },
         "truncated": {
           "type": "boolean"
@@ -1226,153 +1196,31 @@
         "incomplete": {
           "type": "boolean"
         },
+        "mock": {
+          "type": "boolean"
+        },
+        "patched": {
+          "type": "boolean"
+        },
+        "ruleId": {
+          "type": "string"
+        },
+        "grpc": {
+          "type": "boolean"
+        },
         "error": {
           "type": "string"
         },
         "decodeError": {
           "type": "string"
-        },
-        "at": {
-          "type": "string"
-        },
-        "protocol": {
-          "type": "string"
-        },
-        "requestDecodedBodyRef": {
-          "type": "string"
-        },
-        "responseDecodedBodyRef": {
-          "type": "string"
-        },
-        "requestContentType": {
-          "type": "string"
-        },
-        "responseContentType": {
-          "type": "string"
-        },
-        "requestContentEncoding": {
-          "type": "string"
-        },
-        "responseContentEncoding": {
-          "type": "string"
-        },
-        "requestTrailers": {
-          "type": "object",
-          "additionalProperties": {
-            "type": "string"
-          }
-        },
-        "responseTrailers": {
-          "type": "object",
-          "additionalProperties": {
-            "type": "string"
-          }
-        },
-        "grpc": {
-          "type": "boolean"
-        },
-        "grpcFrameCount": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 9007199254740991
-        },
-        "grpcStatus": {
-          "type": "string"
-        },
-        "grpcStatusMessage": {
-          "type": "string"
-        },
-        "websocketFrameCount": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 9007199254740991
-        },
-        "forwardedRequestBodyRef": {
-          "type": "string"
-        },
-        "forwardedRequestHash": {
-          "type": "string"
-        },
-        "forwardedRequestSize": {
-          "type": "string"
-        },
-        "deliveredResponseBodyRef": {
-          "type": "string"
-        },
-        "deliveredResponseHash": {
-          "type": "string"
-        },
-        "deliveredResponseSize": {
-          "type": "string"
-        },
-        "forwardedRequestHeaders": {
-          "type": "object",
-          "additionalProperties": {
-            "type": "string"
-          }
-        },
-        "deliveredResponseHeaders": {
-          "type": "object",
-          "additionalProperties": {
-            "type": "string"
-          }
-        },
-        "exchangeRef": {
-          "type": "string"
-        },
-        "lifecycle": {
-          "type": "string",
-          "enum": [
-            "open",
-            "closed",
-            "interrupted"
-          ]
-        },
-        "streamChunkCount": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 4096
-        },
-        "streamEvidenceRefs": {
-          "type": "array",
-          "items": {
-            "type": "string",
-            "pattern": "^ev_"
-          },
-          "maxItems": 4096,
-          "description": "Durable evidence dependency closure, committed atomically with immutable chunk metadata; includes pending and completed flows. At most 4096; excess capture is explicitly truncated while forwarding continues."
-        },
-        "mockState": {
-          "$ref": "#/$defs/NetworkMockDecision",
-          "x-preserve-presence": true
-        },
-        "ruleSnapshotId": {
-          "type": "string",
-          "minLength": 1
-        },
-        "requestComplete": {
-          "type": "boolean",
-          "description": "Producer-confirmed complete request body; a pending or incomplete response cannot stand in for this fact."
-        },
-        "transportFacts": {
-          "$ref": "#/$defs/NativeStreamTransportFacts",
-          "x-preserve-presence": true
-        },
-        "hostRouteSource": {
-          "$ref": "#/$defs/HostRouteFlowSource",
-          "x-preserve-presence": true,
-          "description": "Actual route connection provenance. Never proof of App process or UID attribution."
-        },
-        "explicitProxySource": {
-          "$ref": "#/$defs/ExplicitProxyFlowSource",
-          "x-preserve-presence": true
         }
       },
       "required": [
         "flowId",
+        "seq",
+        "sourceLevel",
         "method",
         "url",
-        "sourceLevel",
         "at"
       ],
       "additionalProperties": false
@@ -1687,17 +1535,12 @@
         },
         "activeSceneId": {
           "type": "string"
-        },
-        "scenesHash": {
-          "type": "string",
-          "description": "SHA-256 of the raw mocks/scenes.json bytes. Empty when scenes.json does not exist yet."
         }
       },
       "required": [
         "rules",
         "scenes",
-        "activeSceneId",
-        "scenesHash"
+        "activeSceneId"
       ],
       "additionalProperties": false
     },
@@ -2679,10 +2522,7 @@
         "kind": {
           "type": "string",
           "enum": [
-            "native",
-            "wireless",
-            "boot",
-            "agent_control"
+            "native"
           ]
         },
         "state": {
@@ -2703,8 +2543,9 @@
         "candidateDevice": {
           "$ref": "#/$defs/Device"
         },
-        "bindingProof": {
-          "type": "object"
+        "bindings": {
+          "type": "object",
+          "description": "Per-step output bindings (endpoint, forwarded port, Android user ID, configuration preparation ID)."
         },
         "resources": {
           "type": "array",
@@ -2714,9 +2555,6 @@
         },
         "parameters": {
           "type": "object"
-        },
-        "studioInstance": {
-          "type": "string"
         },
         "createdAt": {
           "type": "string"
@@ -2732,12 +2570,6 @@
           "items": {
             "$ref": "#/$defs/PreparationStep"
           }
-        },
-        "dependencies": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
         }
       },
       "required": [
@@ -2749,17 +2581,14 @@
         "baseDevice",
         "resources",
         "parameters",
-        "studioInstance",
         "createdAt",
         "updatedAt",
-        "steps",
-        "dependencies"
+        "steps"
       ],
       "additionalProperties": false
     },
     "PreparationStep": {
       "type": "object",
-      "additionalProperties": false,
       "properties": {
         "stepId": {
           "type": "string"
@@ -2767,38 +2596,19 @@
         "kind": {
           "type": "string"
         },
-        "state": {
-          "type": "string",
-          "enum": [
-            "planned",
-            "dispatching",
-            "completed",
-            "failed",
-            "unknown"
-          ]
-        },
         "resourceIds": {
           "type": "array",
           "items": {
             "type": "string"
           }
-        },
-        "startedAt": {
-          "type": "string"
-        },
-        "finishedAt": {
-          "type": "string"
-        },
-        "errorCode": {
-          "type": "string"
         }
       },
       "required": [
         "stepId",
         "kind",
-        "state",
         "resourceIds"
-      ]
+      ],
+      "additionalProperties": false
     },
     "DeviceCarrier": {
       "type": "object",
@@ -2918,9 +2728,6 @@
         },
         {
           "$ref": "#/$defs/AttemptCheckUI"
-        },
-        {
-          "$ref": "#/$defs/AttemptCheckNetwork"
         },
         {
           "$ref": "#/$defs/AttemptCheckBackend"
@@ -3619,51 +3426,6 @@
       ],
       "additionalProperties": false
     },
-    "AttemptCheckNetworkParams": {
-      "type": "object",
-      "properties": {
-        "obligationId": {
-          "type": "string"
-        },
-        "rule": {
-          "type": "string"
-        },
-        "timeoutMs": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 9223372036854
-        },
-        "sourceStrength": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "obligationId",
-        "rule"
-      ],
-      "additionalProperties": false
-    },
-    "AttemptCheckNetwork": {
-      "type": "object",
-      "properties": {
-        "attemptId": {
-          "type": "string",
-          "minLength": 1
-        },
-        "operation": {
-          "const": "check.network"
-        },
-        "params": {
-          "$ref": "#/$defs/AttemptCheckNetworkParams"
-        }
-      },
-      "required": [
-        "attemptId",
-        "operation",
-        "params"
-      ],
-      "additionalProperties": false
-    },
     "AttemptCheckBackendParams": {
       "type": "object",
       "properties": {
@@ -4220,12 +3982,6 @@
         "observationId": {
           "type": "string",
           "minLength": 1
-        },
-        "launchType": {
-          "type": "string",
-          "enum": [
-            "singleton"
-          ]
         }
       },
       "required": [
@@ -5454,6 +5210,23 @@
     "ReproImportResult": {
       "type": "object",
       "properties": {
+        "cases": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "mocks": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "runId": {
+          "type": "string"
+        },
         "caseIds": {
           "type": "array",
           "items": {
@@ -5463,18 +5236,14 @@
         },
         "sceneId": {
           "type": "string"
-        },
-        "environmentSelection": {
-          "$ref": "#/$defs/NetworkEnvironmentSelection"
-        },
-        "attempt": {
-          "$ref": "#/$defs/Attempt"
         }
       },
       "required": [
+        "cases",
+        "mocks",
+        "runId",
         "caseIds",
-        "sceneId",
-        "attempt"
+        "sceneId"
       ],
       "additionalProperties": false
     },
@@ -8979,15 +8748,10 @@
         "mockId": {
           "type": "string",
           "minLength": 1
-        },
-        "version": {
-          "type": "string",
-          "minLength": 1
         }
       },
       "required": [
-        "mockId",
-        "version"
+        "mockId"
       ],
       "additionalProperties": false
     },
@@ -9658,10 +9422,6 @@
           },
           "required": [],
           "additionalProperties": false
-        },
-        "retry": {
-          "type": "integer",
-          "minimum": 0
         },
         "timeoutMs": {
           "type": "integer",
@@ -10536,47 +10296,6 @@
       ],
       "additionalProperties": false
     },
-    "AuthorPlanCheckNetworkParams": {
-      "type": "object",
-      "properties": {
-        "obligationId": {
-          "type": "string"
-        },
-        "rule": {
-          "type": "string"
-        },
-        "timeoutMs": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 9223372036854
-        },
-        "sourceStrength": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "obligationId",
-        "rule"
-      ],
-      "additionalProperties": false
-    },
-    "AuthorPlanCheckNetworkStep": {
-      "type": "object",
-      "properties": {
-        "operation": {
-          "type": "string",
-          "const": "check.network"
-        },
-        "params": {
-          "$ref": "#/$defs/AuthorPlanCheckNetworkParams"
-        }
-      },
-      "required": [
-        "operation",
-        "params"
-      ],
-      "additionalProperties": false
-    },
     "AuthorPlanCheckBackendParams": {
       "type": "object",
       "properties": {
@@ -10906,9 +10625,6 @@
           "$ref": "#/$defs/AuthorPlanCheckUIStep"
         },
         {
-          "$ref": "#/$defs/AuthorPlanCheckNetworkStep"
-        },
-        {
           "$ref": "#/$defs/AuthorPlanCheckBackendStep"
         },
         {
@@ -11101,25 +10817,6 @@
       "additionalProperties": false,
       "description": "The immutable plan part of run.json, as written by engine/internal/rundir."
     },
-    "EngineResource": {
-      "type": "object",
-      "properties": {
-        "kind": {
-          "type": "string"
-        },
-        "id": {
-          "type": "string"
-        },
-        "workspaceId": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "kind",
-        "id"
-      ],
-      "additionalProperties": false
-    },
     "EngineStatus": {
       "type": "object",
       "properties": {
@@ -11147,16 +10844,7 @@
         "schemaHash": {
           "type": "string"
         },
-        "payloadId": {
-          "type": "string"
-        },
         "phase": {
-          "type": "string"
-        },
-        "shutdownId": {
-          "type": "string"
-        },
-        "reason": {
           "type": "string"
         },
         "webURL": {
@@ -11164,12 +10852,6 @@
         },
         "pid": {
           "type": "integer"
-        },
-        "resources": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/EngineResource"
-          }
         },
         "inFlight": {
           "type": "integer"
@@ -11185,9 +10867,7 @@
         "startedAt",
         "protocolVersion",
         "schemaHash",
-        "payloadId",
         "phase",
-        "resources",
         "inFlight"
       ],
       "additionalProperties": false
@@ -11471,24 +11151,17 @@
     },
     "NetworkCA": {
       "type": "object",
+      "description": "Capture CA material. file is the absolute generated certificate path; installed is reported only where the platform has an explicit install step (Android/iOS).",
       "properties": {
-        "pem": {
+        "file": {
           "type": "string"
         },
-        "hash": {
-          "type": "string",
-          "pattern": "^[0-9a-f]{64}$",
-          "description": "SHA-256 over the DER certificate bytes, the same fingerprint shown on devices and used for TLS trust."
-        },
-        "trustNotVerified": {
-          "type": "boolean",
-          "const": true
+        "installed": {
+          "type": "boolean"
         }
       },
       "required": [
-        "pem",
-        "hash",
-        "trustNotVerified"
+        "file"
       ],
       "additionalProperties": false
     },
@@ -11764,101 +11437,55 @@
       ],
       "additionalProperties": false
     },
-    "FailureTriageAssessment": {
-      "type": "object",
-      "properties": {
-        "category": {
-          "type": "string",
-          "enum": [
-            "app_defect",
-            "test_outdated",
-            "environment",
-            "infrastructure",
-            "unverified"
-          ]
-        },
-        "summary": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 4000
-        },
-        "evidenceRefs": {
-          "type": "array",
-          "items": {
-            "type": "string",
-            "minLength": 1
-          },
-          "uniqueItems": true
-        },
-        "suggestedPlan": {
-          "$ref": "#/$defs/AuthorPlan"
-        }
-      },
-      "required": [
-        "category",
-        "summary",
-        "evidenceRefs"
-      ],
-      "additionalProperties": false
-    },
     "FailureTriage": {
       "type": "object",
       "properties": {
-        "triageId": {
-          "type": "string",
-          "minLength": 1
-        },
-        "workspaceId": {
-          "type": "string",
-          "minLength": 1
-        },
-        "runId": {
-          "type": "string",
-          "minLength": 1
-        },
-        "attemptId": {
-          "type": "string",
-          "minLength": 1
-        },
-        "definitionHash": {
-          "type": "string",
-          "minLength": 1
-        },
-        "sourceHash": {
-          "type": "string",
-          "minLength": 1
-        },
-        "assessment": {
-          "$ref": "#/$defs/FailureTriageAssessment"
-        },
-        "proposedSource": {
+        "summary": {
           "type": "string"
         },
-        "patch": {
-          "type": "string"
+        "failedStep": {
+          "type": "integer",
+          "minimum": -1
         },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time"
-        },
-        "reviewRequired": {
-          "type": "boolean",
-          "const": true
+        "evidence": {
+          "$ref": "#/$defs/FailureTriageEvidence"
         }
       },
       "required": [
-        "triageId",
-        "workspaceId",
-        "runId",
-        "attemptId",
-        "definitionHash",
-        "sourceHash",
-        "assessment",
-        "createdAt",
-        "reviewRequired"
+        "summary",
+        "failedStep",
+        "evidence"
       ],
       "additionalProperties": false,
-      "description": "Model advice over a sealed failed attempt. It never changes the authoritative verdict or saves a draft; any generated TypeScript patch requires explicit review."
+      "description": "Deterministic summary of one failed run cell read from its steps and evidence files. No model call, no verdict change."
+    },
+    "FailureTriageEvidence": {
+      "type": "object",
+      "properties": {
+        "cell": {
+          "type": "string"
+        },
+        "screenshot": {
+          "type": "string"
+        },
+        "tree": {
+          "type": "string"
+        },
+        "deviceLog": {
+          "type": "string"
+        },
+        "flows": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "cell",
+        "screenshot",
+        "tree",
+        "deviceLog",
+        "flows"
+      ],
+      "additionalProperties": false
     },
     "NetworkRecording": {
       "type": "object",
@@ -12280,35 +11907,6 @@
                 }
               },
               "required": [],
-              "additionalProperties": false
-            },
-            "retry": {
-              "type": "integer",
-              "minimum": 0
-            },
-            "recovery": {
-              "type": "object",
-              "properties": {
-                "max": {
-                  "type": "integer",
-                  "minimum": 0
-                },
-                "baseline": {
-                  "type": "string",
-                  "enum": [
-                    "beforeEach",
-                    "reset"
-                  ]
-                },
-                "timeoutMs": {
-                  "type": "integer",
-                  "minimum": 1
-                }
-              },
-              "required": [
-                "max",
-                "baseline"
-              ],
               "additionalProperties": false
             },
             "timeoutMs": {
@@ -15471,7 +15069,12 @@
       "human": false,
       "params": {
         "type": "object",
-        "properties": {},
+        "properties": {
+          "drain": {
+            "type": "boolean",
+            "description": "Wait for in-flight requests to drain before stopping instead of rejecting with ENGINE_BUSY."
+          }
+        },
         "required": [],
         "additionalProperties": true
       },

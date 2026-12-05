@@ -6,7 +6,7 @@ export function normalizeRunConfig(config: Record<string, unknown>) {
   const raw = config.run;
   if (raw !== undefined && (!raw || typeof raw !== "object" || Array.isArray(raw)))
     throw new Error("INVALID_PROJECT_RUN_POLICY");
-  const { retry: _retry, recovery: _recovery, ...declared } = (raw ?? {}) as { retry?: unknown; recovery?: unknown; timeouts?: { test?: string; assertion?: string } };
+  const declared = (raw ?? {}) as { timeouts?: { test?: string; assertion?: string } };
   if (declared.timeouts !== undefined && (!declared.timeouts || typeof declared.timeouts !== "object" || Array.isArray(declared.timeouts)))
     throw new Error("INVALID_PROJECT_RUN_POLICY");
   for (const key of ["test", "assertion"] as const) {

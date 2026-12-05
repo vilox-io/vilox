@@ -10,7 +10,7 @@ interface Preparation {
 test.afterEach(async context => { await context.app.terminate(); });
 
 test('TLS 资格：不受信任上游在应用数据前被拒绝，后续请求按录制边界计数', {
-  platforms: ['android', 'ios', 'harmony'], runtimeKinds: ['simulator', 'physical'], retry: 0, timeoutMs: 180000,
+  platforms: ['android', 'ios', 'harmony'], runtimeKinds: ['simulator', 'physical'], timeoutMs: 180000,
   requires: { tlsError: 'ui', tlsBackendZero: 'value', httpResult: 'ui',
     httpBackendOnce: 'value', recording: 'value', httpOnce: 'network' },
 }, async context => {

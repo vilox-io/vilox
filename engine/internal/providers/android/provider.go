@@ -56,7 +56,7 @@ func (p *Provider) PlanPreparation(ctx context.Context, r contracts.PreparationR
 	if e != nil {
 		return r, e
 	}
-	r.BindingProof["androidUserId"] = user
+	r.Bindings["androidUserId"] = user
 	providers.AddStep(&r, "configure")
 	providers.AddStep(&r, "hide_error_dialogs")
 	providers.AddStep(&r, "install")
@@ -122,11 +122,11 @@ func (p *Provider) executeNativePreparation(ctx context.Context, r contracts.Pre
 		if e = p.startNativeProducer(ctx, r, transport); e != nil {
 			return providers.PreparationResult{}, e
 		}
-		return providers.PreparationResult{Resources: providers.FinishedResources(r, index, true)}, nil
+		return providers.PreparationResult{Resources: providers.FinishedResources(r, index)}, nil
 	case "native_connect":
 		endpoint, e := p.waitNativeEndpoint(ctx, r, transport)
 		if e != nil {
-			return providers.PreparationResult{Resources: providers.FinishedResources(r, index, false)},
+			return providers.PreparationResult{Resources: providers.FinishedResources(r, index)},
 				&providers.PrepareError{Code: e.Error(), BeforeEffect: true, Cause: e}
 		}
 		result, e := p.nativeProviderOnTransport(transport).ConnectPrepared(ctx, r, index, endpoint)

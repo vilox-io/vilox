@@ -555,7 +555,7 @@ func (o *Orchestrator) networkDecode(ctx context.Context, c *cellRun, params map
 
 func decoderInput(flow netplane.Flow) ([]byte, error) {
 	payloads := map[string][]byte{}
-	input := contracts.Flow{
+	input := decoderFlow{
 		FlowID:              flow.FlowID,
 		DeviceID:            flow.DeviceID,
 		Method:              flow.Method,
@@ -609,6 +609,41 @@ func decoderInput(flow netplane.Flow) ([]byte, error) {
 		}
 	}
 	return json.Marshal(map[string]any{"flow": input, "payloads": payloads})
+}
+
+// decoderFlow is the plugin flow-decode input. It carries the captured
+// metadata plus body references into the payload map; it is separate from the
+// capture.flow wire result, which returns bodies inline.
+type decoderFlow struct {
+	FlowID                 string            `json:"flowId"`
+	DeviceID               string            `json:"deviceId,omitempty"`
+	Method                 string            `json:"method"`
+	URL                    string            `json:"url"`
+	Status                 int64             `json:"status,omitempty"`
+	RuleID                 string            `json:"ruleId,omitempty"`
+	SourceLevel            string            `json:"sourceLevel,omitempty"`
+	RequestHeaders         map[string]string `json:"requestHeaders,omitempty"`
+	ResponseHeaders        map[string]string `json:"responseHeaders,omitempty"`
+	RequestTrailers        map[string]string `json:"requestTrailers,omitempty"`
+	ResponseTrailers       map[string]string `json:"responseTrailers,omitempty"`
+	RequestBodyRef         string            `json:"requestBodyRef,omitempty"`
+	ResponseBodyRef        string            `json:"responseBodyRef,omitempty"`
+	RequestDecodedBodyRef  string            `json:"requestDecodedBodyRef,omitempty"`
+	ResponseDecodedBodyRef string            `json:"responseDecodedBodyRef,omitempty"`
+	RequestContentType     string            `json:"requestContentType,omitempty"`
+	ResponseContentType    string            `json:"responseContentType,omitempty"`
+	DurationMs             int64             `json:"durationMs,omitempty"`
+	Truncated              bool              `json:"truncated,omitempty"`
+	Incomplete             bool              `json:"incomplete,omitempty"`
+	Error                  string            `json:"error,omitempty"`
+	DecodeError            string            `json:"decodeError,omitempty"`
+	At                     string            `json:"at,omitempty"`
+	Protocol               string            `json:"protocol,omitempty"`
+	Grpc                   bool              `json:"grpc,omitempty"`
+	GrpcStatus             string            `json:"grpcStatus,omitempty"`
+	GrpcStatusMessage      string            `json:"grpcStatusMessage,omitempty"`
+	RequestComplete        bool              `json:"requestComplete,omitempty"`
+	Lifecycle              string            `json:"lifecycle,omitempty"`
 }
 
 func decoderBody(body string, encoded bool) ([]byte, error) {

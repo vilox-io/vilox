@@ -17,7 +17,6 @@ type DecoderStreamChunk struct {
 	Direction  string `json:"direction"`
 	Offset     string `json:"offset"`
 	EvidenceID string `json:"evidenceId"`
-	Hash       string `json:"hash"`
 	Body       []byte `json:"bodyBase64"`
 }
 
@@ -26,7 +25,7 @@ type DecoderStreamChunk struct {
 type DecoderStreamRequest struct {
 	Type     string              `json:"type"`
 	FlowID   string              `json:"flowId"`
-	Flow     *contracts.Flow     `json:"flow,omitempty"`
+	Flow     json.RawMessage     `json:"flow,omitempty"`
 	Context  json.RawMessage     `json:"context,omitempty"`
 	Chunk    *DecoderStreamChunk `json:"chunk,omitempty"`
 	Complete *bool               `json:"complete,omitempty"`

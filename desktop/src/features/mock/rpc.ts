@@ -1,8 +1,10 @@
 import { call } from "../../bridge";
 import type {
+  Flow,
   MethodName,
   MockRule,
   MockScene,
+  NetworkCA,
   NetworkEnvironmentStatus,
   NetworkFlowSummary,
 } from "../../generated/protocol";
@@ -11,10 +13,7 @@ export interface CaptureStart {
   proxy: string;
 }
 
-export interface CaptureCA {
-  file?: string;
-  installed?: boolean;
-}
+export type CaptureCA = NetworkCA;
 
 export type CaptureFlowSummary = Omit<NetworkFlowSummary, "urlPreview" | "methodPreview" | "ruleIdPreview"> & {
   seq?: number;
@@ -26,18 +25,7 @@ export type CaptureFlowSummary = Omit<NetworkFlowSummary, "urlPreview" | "method
   error?: string;
 };
 
-export interface CaptureFlow extends CaptureFlowSummary {
-  protocol?: string;
-  requestHeaders?: Record<string, string>;
-  responseHeaders?: Record<string, string>;
-  requestBody?: string;
-  requestBodyBase64?: boolean;
-  responseBody?: string;
-  responseBodyBase64?: boolean;
-  originalResponseBody?: string;
-  incomplete?: boolean;
-  ruleId?: string;
-}
+export type CaptureFlow = Flow;
 
 export interface MockList {
   rules: MockRule[];
