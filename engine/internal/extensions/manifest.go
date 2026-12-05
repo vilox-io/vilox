@@ -83,22 +83,6 @@ type Environment struct {
 	CaptureHosts []string `json:"captureHosts,omitempty"`
 }
 
-type Template struct {
-	ID          string         `json:"id"`
-	Title       string         `json:"title"`
-	Description string         `json:"description"`
-	Source      string         `json:"source"`
-	SourceKind  string         `json:"sourceKind"`
-	MockScopes  map[string]any `json:"mockScopes,omitempty"`
-}
-
-type Asset struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
-	Kind string `json:"kind"`
-	Path string `json:"path"`
-}
-
 type Family struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
@@ -124,8 +108,6 @@ type Manifest struct {
 	Actions       []Action           `json:"actions,omitempty"`
 	Migrations    []Migration        `json:"migrations,omitempty"`
 	Environment   *Environment       `json:"environment,omitempty"`
-	Templates     []Template         `json:"templates,omitempty"`
-	Assets        []Asset            `json:"assets,omitempty"`
 }
 
 type Installed struct {
@@ -166,7 +148,7 @@ func ReadManifest(directory string) (Manifest, error) {
 	}
 	switch m.Kind {
 	case "cli":
-		if !identifier.MatchString(m.Command) || strings.Contains(m.Command, ".") || !RelativePath(m.Entrypoint) || len(m.Templates) != 0 || len(m.Assets) != 0 || m.Runtime != "" && filepath.Base(m.Runtime) != m.Runtime {
+		if !identifier.MatchString(m.Command) || strings.Contains(m.Command, ".") || !RelativePath(m.Entrypoint) || m.Runtime != "" && filepath.Base(m.Runtime) != m.Runtime {
 			return m, errors.New("PLUGIN_CLI_MANIFEST_INVALID")
 		}
 		if err = validateCommandNamespaces(m.Commands); err != nil {
@@ -284,29 +266,6 @@ func ReadManifest(directory string) (Manifest, error) {
 				if host != strings.TrimSpace(host) || host != strings.TrimSuffix(host, ".") || len(host) > 253 || !captureHost.MatchString(strings.ToLower(host)) {
 					return m, errors.New("PLUGIN_ENVIRONMENT_CAPTURE_HOST_INVALID")
 				}
-			}
-		}
-	case "testing":
-		if m.Command != "" || m.Entrypoint != "" || m.Runtime != "" || len(m.Commands) != 0 || len(m.Decoders) != 0 || len(m.Sources) != 0 || m.ResolveApp != nil || m.Descriptor != nil || m.Context != nil || len(m.Actions) != 0 || len(m.Migrations) != 0 || m.Environment != nil || len(m.Templates) == 0 && len(m.Assets) == 0 {
-			return m, errors.New("PLUGIN_TESTING_MANIFEST_INVALID")
-		}
-		seen := map[string]bool{}
-		for _, t := range m.Templates {
-			if !identifier.MatchString(t.ID) || seen[t.ID] || t.Title == "" || !RelativePath(t.Source) || t.SourceKind != "typescript" {
-				return m, errors.New("PLUGIN_TEMPLATE_INVALID")
-			}
-			seen[t.ID] = true
-			if err = regularFile(directory, t.Source); err != nil {
-				return m, err
-			}
-		}
-		for _, a := range m.Assets {
-			if !identifier.MatchString(a.ID) || seen[a.ID] || a.Name == "" || !RelativePath(a.Path) || a.Kind != "fixture" && a.Kind != "protocol" && a.Kind != "recipe" {
-				return m, errors.New("PLUGIN_ASSET_INVALID")
-			}
-			seen[a.ID] = true
-			if err = regularFile(directory, a.Path); err != nil {
-				return m, err
 			}
 		}
 	default:

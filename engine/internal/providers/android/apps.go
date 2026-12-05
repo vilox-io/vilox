@@ -63,17 +63,17 @@ func (p *Provider) AppArtifactIdentity(ctx context.Context, d contracts.Device, 
 	return id, nil
 }
 
-func (p *Provider) ExecuteApp(ctx context.Context, d contracts.Device, r providers.AppRequest, commands providers.AppCommands) (string, error) {
+func (p *Provider) ExecuteApp(ctx context.Context, d contracts.Device, r providers.AppRequest, commands providers.AppCommands) error {
 	if err := providers.ValidateAppRequest(r); err != nil {
-		return "", providers.RejectApp(err)
+		return providers.RejectApp(err)
 	}
 	t, err := p.pinTransport(ctx, d)
 	if err != nil {
-		return "", providers.RejectApp(err)
+		return providers.RejectApp(err)
 	}
 	user, err := p.currentUser(ctx, t)
 	if err != nil {
-		return "", providers.RejectApp(err)
+		return providers.RejectApp(err)
 	}
 	var args []string
 	switch r.Action {
@@ -89,20 +89,20 @@ func (p *Provider) ExecuteApp(ctx context.Context, d contracts.Device, r provide
 		raw, err := t.shell(ctx, []string{"cmd", "package", "resolve-activity", "--brief", "--user", user,
 			"-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER", "-p", r.AppID})
 		if err != nil {
-			return "", providers.RejectApp(err)
+			return providers.RejectApp(err)
 		}
 		component := ""
 		for _, line := range strings.Split(string(raw), "\n") {
 			line = strings.TrimSpace(line)
 			if strings.HasPrefix(line, r.AppID+"/") && regexp.MustCompile(`^[A-Za-z0-9_.$]+/[A-Za-z0-9_.$]+$`).MatchString(line) {
 				if component != "" {
-					return "", providers.RejectApp(errors.New("ANDROID_LAUNCH_COMPONENT_AMBIGUOUS"))
+					return providers.RejectApp(errors.New("ANDROID_LAUNCH_COMPONENT_AMBIGUOUS"))
 				}
 				component = line
 			}
 		}
 		if component == "" {
-			return "", providers.RejectApp(errors.New("ANDROID_APP_NOT_LAUNCHABLE"))
+			return providers.RejectApp(errors.New("ANDROID_APP_NOT_LAUNCHABLE"))
 		}
 		// Preserve the Home launcher intent, including task-reset semantics.
 		// A component-only start changes the Intent received by the App.
@@ -116,15 +116,15 @@ func (p *Provider) ExecuteApp(ctx context.Context, d contracts.Device, r provide
 		if r.Action == "open-url" && errors.As(err, &platformErr) && platformErr.ContextErr == nil &&
 			platformErr.Signal == nil && platformErr.ExitCode == 1 && platformErr.OutputComplete {
 			if terminal, _ := p.InterpretAppFailure(r, platformErr.Stdout, platformErr.Stderr); terminal != nil {
-				return "", terminal
+				return terminal
 			}
 		}
-		return "", err
+		return err
 	}
 	if r.Action == "uninstall" && strings.TrimSpace(string(raw)) != "Success" || r.Action == "terminate" && strings.TrimSpace(string(raw)) != "" || (r.Action == "launch" || r.Action == "open-url") && !strings.Contains(string(raw), "Status: ok") {
-		return "", errors.New("unexpected Android App tool response")
+		return errors.New("unexpected Android App tool response")
 	}
-	return "", nil
+	return nil
 }
 
 func openURLArgs(user string, r providers.AppRequest) []string {

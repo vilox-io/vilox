@@ -1,4 +1,4 @@
-import { call, subscribe, type EngineEvent } from "./bridge";
+import { call, type EngineEvent } from "./bridge";
 
 export type CaseRecordingState = "preparing" | "recording" | "failed";
 
@@ -40,20 +40,14 @@ function caseRecordingUpdate(event: EngineEvent, recordingId: string): CaseRecor
   };
 }
 
-export async function watchCaseRecording(
-  workspace: string,
+export function watchCaseRecording(
   recordingId: string,
   onChange: (update: CaseRecordingUpdate) => void,
-): Promise<() => void> {
+  subscribeEngineEvents: (listener: (event: EngineEvent) => void) => () => void,
+): () => void {
   const deliver = (event: EngineEvent) => {
     const update = caseRecordingUpdate(event, recordingId);
     if (update) onChange(update);
   };
-  if ("__TAURI_INTERNALS__" in window) {
-    const { listen } = await import("@tauri-apps/api/event");
-    return listen<{ event?: EngineEvent }>("vilox:change", ({ payload }) => {
-      if (payload?.event) deliver(payload.event);
-    });
-  }
-  return subscribe(workspace, deliver, () => {}, "0");
+  return subscribeEngineEvents(deliver);
 }

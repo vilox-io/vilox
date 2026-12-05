@@ -52,21 +52,21 @@ func indexEmulatorInventory(instances []emulatorRuntime) (map[string]emulatorRun
 	ambiguous := map[string]bool{}
 	for _, instance := range instances {
 		if !emulatorUUID.MatchString(instance.UUID) || instance.Running != "true" && instance.Running != "false" || identities[instance.UUID] != 1 {
-			failures = append(failures, providers.DiscoveryFailure{Kind: "simulator", Code: "HARMONY_SIMULATOR_INSTANCE_INVALID"})
+			failures = append(failures, providers.DiscoveryFailure{Kind: "simulator", Source: "emulator", Code: "HARMONY_SIMULATOR_INSTANCE_INVALID", Message: "HARMONY_SIMULATOR_INSTANCE_INVALID"})
 			continue
 		}
 		if instance.Running != "true" {
 			continue
 		}
 		if _, ok := validEmulatorPort(instance.Port); !ok {
-			failures = append(failures, providers.DiscoveryFailure{Kind: "simulator", Code: "HARMONY_SIMULATOR_PORT_UNAVAILABLE"})
+			failures = append(failures, providers.DiscoveryFailure{Kind: "simulator", Source: "emulator", Code: "HARMONY_SIMULATOR_PORT_UNAVAILABLE", Message: "HARMONY_SIMULATOR_PORT_UNAVAILABLE"})
 			continue
 		}
 		target := "127.0.0.1:" + instance.Port
 		if _, duplicate := result[target]; duplicate || ambiguous[target] {
 			delete(result, target)
 			ambiguous[target] = true
-			failures = append(failures, providers.DiscoveryFailure{Kind: "simulator", DebugTarget: target, Code: "HARMONY_SIMULATOR_PORT_AMBIGUOUS"})
+			failures = append(failures, providers.DiscoveryFailure{Kind: "simulator", DebugTarget: target, Source: "emulator", Code: "HARMONY_SIMULATOR_PORT_AMBIGUOUS", Message: "HARMONY_SIMULATOR_PORT_AMBIGUOUS"})
 			continue
 		}
 		result[target] = instance
@@ -107,7 +107,7 @@ func (p *Provider) simulatorInventory(ctx context.Context) (map[string]emulatorR
 	result, failures := indexEmulatorInventory(listed)
 	failures = append(failures, live.failures...)
 	if liveErr != nil {
-		failures = append(failures, providers.DiscoveryFailure{Kind: "simulator", Code: "HARMONY_SIMULATOR_PROCESS_UNAVAILABLE"})
+		failures = append(failures, providers.DiscoveryFailure{Kind: "simulator", Source: "emulator", Code: "HARMONY_SIMULATOR_PROCESS_UNAVAILABLE", Message: "HARMONY_SIMULATOR_PROCESS_UNAVAILABLE"})
 	}
 	return result, failures, nil
 }
@@ -345,13 +345,13 @@ func (p *Provider) liveEmulatorInventory(ctx context.Context, listed []emulatorR
 			before, err := p.emulatorProcess(ctx, fields[1])
 			if err != nil {
 				live.failedUUIDs[instance.UUID] = true
-				live.failures = append(live.failures, providers.DiscoveryFailure{Kind: "simulator", Code: "HARMONY_SIMULATOR_PROCESS_UNAVAILABLE"})
+				live.failures = append(live.failures, providers.DiscoveryFailure{Kind: "simulator", Source: "emulator", Code: "HARMONY_SIMULATOR_PROCESS_UNAVAILABLE", Message: "HARMONY_SIMULATOR_PROCESS_UNAVAILABLE"})
 				continue
 			}
 			listeners, err := p.ownedEmulatorListeners(ctx, fields[1], port)
 			if err != nil || len(listeners) != 1 {
 				live.failedUUIDs[instance.UUID] = true
-				live.failures = append(live.failures, providers.DiscoveryFailure{Kind: "simulator", Code: "HARMONY_SIMULATOR_PORT_UNAVAILABLE"})
+				live.failures = append(live.failures, providers.DiscoveryFailure{Kind: "simulator", Source: "emulator", Code: "HARMONY_SIMULATOR_PORT_UNAVAILABLE", Message: "HARMONY_SIMULATOR_PORT_UNAVAILABLE"})
 				continue
 			}
 			port = listeners[0]
@@ -365,7 +365,7 @@ func (p *Provider) liveEmulatorInventory(ctx context.Context, listed []emulatorR
 				ambiguous[target] = true
 				live.failedUUIDs[existing.UUID] = true
 				live.failedUUIDs[instance.UUID] = true
-				live.failures = append(live.failures, providers.DiscoveryFailure{Kind: "simulator", DebugTarget: target, Code: "HARMONY_SIMULATOR_PORT_AMBIGUOUS"})
+				live.failures = append(live.failures, providers.DiscoveryFailure{Kind: "simulator", DebugTarget: target, Source: "emulator", Code: "HARMONY_SIMULATOR_PORT_AMBIGUOUS", Message: "HARMONY_SIMULATOR_PORT_AMBIGUOUS"})
 				continue
 			}
 			instance.Port = port
@@ -385,7 +385,7 @@ func (p *Provider) hdcInventory(ctx context.Context) (providers.Discovery, map[s
 }
 
 func parseHDCTargets(raw []byte) (providers.Discovery, map[string]bool, error) {
-	report := providers.Discovery{Devices: []contracts.Device{}, CompletedKinds: []string{}, Failures: []providers.DiscoveryFailure{}}
+	report := providers.Discovery{Devices: []contracts.Device{}, Failures: []providers.DiscoveryFailure{}}
 	local := map[string]bool{}
 	text := strings.TrimSpace(string(raw))
 	if text == "" {
@@ -427,7 +427,7 @@ func parseHDCTargets(raw []byte) (providers.Discovery, map[string]bool, error) {
 			if fields[2] == "Unauthorized" {
 				code = "HARMONY_TARGET_UNAUTHORIZED"
 			}
-			report.Failures = append(report.Failures, providers.DiscoveryFailure{Kind: "unknown", DebugTarget: fields[0], Code: code})
+			report.Failures = append(report.Failures, providers.DiscoveryFailure{Kind: "unknown", DebugTarget: fields[0], Source: "hdc", Code: code, Message: code})
 			continue
 		}
 		local[fields[0]] = fields[3] == "localhost"

@@ -24,61 +24,6 @@ func (p *Provider) shell(ctx context.Context, d contracts.Device, args []string)
 	return providers.Run(ctx, providers.Command{Tool: p.Tool, Args: []string{"-s", d.DebugTarget, "shell", strings.Join(words, " ")}})
 }
 
-// ExecuteTool is the official-tool boundary; it is never a native execution RPC.
-func (p *Provider) ExecuteTool(ctx context.Context, d contracts.Device, c contracts.NativeCommand) (contracts.Receipt, error) {
-	receipt := contracts.Receipt{InputID: c.RequestID, Epoch: d.Epoch, SessionID: d.SessionID, Source: "verified_tool_receipt", At: time.Now().UTC().Format(time.RFC3339Nano)}
-	reject := func(code string) (contracts.Receipt, error) {
-		receipt.Outcome = "rejected_before_effect"
-		receipt.TerminalBasis = code
-		return receipt, nil
-	}
-	if c.Operation != "install" && c.Operation != "reset" {
-		return reject("ANDROID_TOOL_OPERATION_UNSUPPORTED")
-	}
-	app, _ := c.Params["app"].(string)
-	if !packageID.MatchString(app) {
-		return reject("ANDROID_APP_IDENTITY_INVALID")
-	}
-	artifact, _ := c.Params["artifact"].(string)
-	reset := providers.ResetRequest{App: app, Artifact: artifact}
-	if c.Operation == "install" {
-		if err := validateReplacementAPK(ctx, app, artifact); err != nil {
-			return reject("ANDROID_INSTALL_ARTIFACT_INVALID")
-		}
-	}
-	if c.Operation == "reset" {
-		reset.Mode, _ = c.Params["mode"].(string)
-		if err := validateReset(ctx, reset); err != nil {
-			return reject("ANDROID_RESET_INVALID")
-		}
-	}
-	user, err := p.preparedAndroidUser(ctx, d)
-	if err != nil {
-		return reject(err.Error())
-	}
-	transport, err := p.pinLifecycleTransport(ctx, d)
-	if err != nil {
-		return reject(err.Error())
-	}
-	if c.Operation == "reset" {
-		if _, err := resetOnTransport(ctx, transport, user, reset); err != nil {
-			return receipt, err
-		}
-		receipt.TerminalBasis = "android-app-reset-tool-completed"
-	} else {
-		output, err := transport.run(ctx, androidAppInstallArgs(user, artifact), 2*time.Minute)
-		if err != nil {
-			return receipt, err
-		}
-		if !installSucceeded(output) {
-			return receipt, errors.New("adb install did not return Success")
-		}
-		receipt.TerminalBasis = "android-package-install-tool-completed"
-	}
-	receipt.Outcome = "native_settled_ok"
-	return receipt, nil
-}
-
 func validateReplacementAPK(ctx context.Context, app, artifact string) error {
 	if artifact == "" {
 		return errors.New("INSTALL_ARTIFACT_REQUIRED")
@@ -106,52 +51,50 @@ func validateReset(ctx context.Context, r providers.ResetRequest) error {
 		return errors.New("RESET_UNSUPPORTED")
 	}
 }
-func (p *Provider) Reset(ctx context.Context, d contracts.Device, request providers.ResetRequest) (string, error) {
+func (p *Provider) Reset(ctx context.Context, d contracts.Device, request providers.ResetRequest) error {
 	if err := validateReset(ctx, request); err != nil {
-		return "", err
+		return err
 	}
 	user, err := p.preparedAndroidUser(ctx, d)
 	if err != nil {
-		return "", err
+		return err
 	}
 	transport, err := p.pinLifecycleTransport(ctx, d)
 	if err != nil {
-		return "", err
+		return err
 	}
 	return resetOnTransport(ctx, transport, user, request)
 }
 
-// The Reset string result is part of the provider contract but no caller reads
-// it; the platform effect and its terminal check are the whole result.
-func resetOnTransport(ctx context.Context, transport *lifecycleTransport, user string, request providers.ResetRequest) (string, error) {
+func resetOnTransport(ctx context.Context, transport *lifecycleTransport, user string, request providers.ResetRequest) error {
 	switch request.Mode {
 	case "app-data":
 		output, err := transport.shell(ctx, []string{"pm", "clear", "--user", user, request.App})
 		if err != nil {
-			return "", err
+			return err
 		}
 		if strings.TrimSpace(string(output)) != "Success" {
-			return "", errors.New("pm clear did not return Success")
+			return errors.New("pm clear did not return Success")
 		}
-		return "", nil
+		return nil
 	case "reinstall":
 		output, err := transport.shell(ctx, []string{"pm", "uninstall", "--user", user, request.App})
 		if err != nil {
-			return "", err
+			return err
 		}
 		if strings.TrimSpace(string(output)) != "Success" {
-			return "", errors.New("pm uninstall did not return Success")
+			return errors.New("pm uninstall did not return Success")
 		}
 		out, err := transport.run(ctx, androidAppReinstallArgs(user, request.Artifact), 2*time.Minute)
 		if err != nil {
-			return "", err
+			return err
 		}
 		if !installSucceeded(out) {
-			return "", errors.New("adb reinstall did not return Success")
+			return errors.New("adb reinstall did not return Success")
 		}
-		return "", nil
+		return nil
 	default:
-		return "", errors.New("RESET_UNSUPPORTED")
+		return errors.New("RESET_UNSUPPORTED")
 	}
 }
 func installSucceeded(output []byte) bool {

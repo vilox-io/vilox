@@ -10,9 +10,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
-	"net/netip"
 	"net/url"
 	"os"
 	"os/exec"
@@ -39,10 +39,7 @@ const (
 
 type FlowSummary struct {
 	FlowID          string `json:"flowId"`
-	SessionID       string `json:"sessionId"`
-	BindingID       string `json:"bindingId"`
 	DeviceID        string `json:"deviceId,omitempty"`
-	Generation      string `json:"generation"`
 	SourceLevel     string `json:"sourceLevel"`
 	Seq             int64  `json:"seq"`
 	Method          string `json:"method"`
@@ -68,9 +65,6 @@ type Flow struct {
 	FlowID               string            `json:"flowId"`
 	Seq                  int64             `json:"seq"`
 	DeviceID             string            `json:"deviceId,omitempty"`
-	SessionID            string            `json:"sessionId"`
-	BindingID            string            `json:"bindingId"`
-	Generation           string            `json:"generation"`
 	SourceLevel          string            `json:"sourceLevel"`
 	Method               string            `json:"method"`
 	URL                  string            `json:"url"`
@@ -223,7 +217,7 @@ func (n *Netplane) EnsureDevice(ctx context.Context, device contracts.Device) (s
 	}
 	proxy := net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
 	if device.Kind != "simulator" {
-		lan, probeErr := localRouteSource(ctx, "223.5.5.5")
+		lan, probeErr := macLANAddress(ctx)
 		if probeErr != nil {
 			return "", probeErr
 		}
@@ -323,15 +317,6 @@ func (n *Netplane) setDeviceProxy(ctx context.Context, device contracts.Device, 
 		return addDeviceReverse(ctx, device, number)
 	}
 	return nil
-}
-
-func localRouteSource(ctx context.Context, peer string) (netip.Addr, error) {
-	connection, err := (&net.Dialer{}).DialContext(ctx, "udp", net.JoinHostPort(peer, "9"))
-	if err != nil {
-		return netip.Addr{}, err
-	}
-	defer connection.Close()
-	return connection.LocalAddr().(*net.UDPAddr).AddrPort().Addr().Unmap(), nil
 }
 
 func (n *Netplane) ensureSceneLoaded() error {
@@ -477,7 +462,7 @@ func (n *Netplane) DeviceProxyPlan(device contracts.Device) (contracts.DevicePro
 	}
 	address := net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
 	if device.Kind != "simulator" {
-		lan, err := localRouteSource(context.Background(), "223.5.5.5")
+		lan, err := macLANAddress(context.Background())
 		if err != nil {
 			return contracts.DeviceProxy{}, err
 		}
@@ -955,7 +940,6 @@ func (n *Netplane) forwardCapture(w http.ResponseWriter, r *http.Request, scheme
 		flow.SourceLevel = "L2"
 	}
 	flow.Grpc = grpcMediaType(r.Header.Get("Content-Type"))
-	flow.SessionID = flow.FlowID
 	ep.mu.Lock()
 	ep.seq++
 	flow.Seq = ep.seq
@@ -965,8 +949,7 @@ func (n *Netplane) forwardCapture(w http.ResponseWriter, r *http.Request, scheme
 		}
 	}
 	ep.mu.Unlock()
-	flow.BindingID = flow.DeviceID
-	flow.Generation = strconv.FormatInt(flow.Seq, 10)
+	n.publishFlowEvent(ep, flow, "open")
 	flow.RequestHeaders = headerMap(r.Header)
 	requestBody, replay, truncated, err := captureRequestBody(r)
 	if err != nil {
@@ -1353,12 +1336,48 @@ func (n *Netplane) finishFlow(ep *captureEndpoint, flow *Flow, started time.Time
 		ep.flows = ep.flows[1:]
 	}
 	ep.mu.Unlock()
+	lifecycle := "closed"
+	if flow.Incomplete {
+		lifecycle = "interrupted"
+	}
+	n.publishFlowEvent(ep, flow, lifecycle)
+}
+
+func previewText(value string, limit int) (string, bool) {
+	runes := []rune(value)
+	if len(runes) <= limit {
+		return value, false
+	}
+	return string(runes[:limit]), true
+}
+
+func (n *Netplane) publishFlowEvent(ep *captureEndpoint, flow *Flow, lifecycle string) {
+	if err := n.DB.Append(context.Background(), ep.workspace, "capture.flow", flow.FlowID, captureFlowEventSummary(flow, lifecycle)); err != nil {
+		slog.Warn("Capture flow event append failed", "workspace", ep.workspace, "flowId", flow.FlowID, "error", err)
+	}
+}
+
+func captureFlowEventSummary(flow *Flow, lifecycle string) contracts.NetworkFlowSummary {
+	urlPreview, urlTruncated := previewText(flow.URL, 2048)
+	methodPreview, methodTruncated := previewText(flow.Method, 128)
+	ruleIDPreview, ruleIDTruncated := previewText(flow.RuleID, 200)
+	return contracts.NetworkFlowSummary{
+		FlowID: flow.FlowID, DeviceID: flow.DeviceID,
+		Status: flow.Status, SourceLevel: flow.SourceLevel, At: flow.At,
+		Protocol: flow.Protocol, Grpc: flow.Grpc, Lifecycle: lifecycle, Incomplete: flow.Incomplete,
+		Truncated: flow.Truncated, DurationMs: flow.DurationMs,
+		Seq: flow.Seq, Method: flow.Method, URL: flow.URL, RuleID: flow.RuleID,
+		Mock: flow.Mock, Patched: flow.Patched, Error: flow.Error,
+		SizeBytes:  int64(len(flow.RequestBody) + len(flow.ResponseBody)),
+		URLPreview: urlPreview, URLTruncated: urlTruncated,
+		MethodPreview: methodPreview, MethodTruncated: methodTruncated,
+		RuleIDPreview: ruleIDPreview, RuleIDTruncated: ruleIDTruncated,
+	}
 }
 
 func summarizeFlow(flow *Flow) FlowSummary {
 	return FlowSummary{FlowID: flow.FlowID, Seq: flow.Seq, DeviceID: flow.DeviceID, Method: flow.Method,
 		URL: flow.URL, Status: flow.Status, At: flow.At, DurationMs: flow.DurationMs,
-		SessionID: flow.SessionID, BindingID: flow.BindingID, Generation: flow.Generation,
 		SourceLevel: flow.SourceLevel, Truncated: flow.Truncated, Incomplete: flow.Incomplete,
 		SizeBytes:  int64(len(flow.RequestBody) + len(flow.ResponseBody)),
 		URLPreview: flow.URL, MethodPreview: flow.Method, RuleIDPreview: flow.RuleID,

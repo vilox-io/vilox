@@ -68,6 +68,6 @@ export function selectProject(config: Record<string,unknown>): void {
 export function applyProjectDefaults(config: Record<string,unknown>, registrations: Registration[]): void {
   const project = config.selectedProject as AuthorProject | undefined;
   if (!project?.use) return;
-  const {app: _app,...defaults} = project.use;
+  const {app: _app, retry: _retry, recovery: _recovery, ...defaults} = project.use;
   for (const registration of registrations) registration.options = {...defaults,...registration.options};
 }

@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"dev.vilox/engine/internal/contracts"
-	"dev.vilox/engine/internal/digest"
 	"dev.vilox/engine/internal/providers"
 )
 
@@ -94,31 +93,31 @@ func (p *Provider) AppArtifactIdentity(ctx context.Context, d contracts.Device, 
 	return info.ID, nil
 }
 
-func (p *Provider) ExecuteApp(ctx context.Context, d contracts.Device, r providers.AppRequest, commands providers.AppCommands) (string, error) {
+func (p *Provider) ExecuteApp(ctx context.Context, d contracts.Device, r providers.AppRequest, commands providers.AppCommands) error {
 	if err := providers.ValidateAppRequest(r); err != nil {
-		return "", providers.RejectApp(err)
+		return providers.RejectApp(err)
 	}
 	id, simulator, err := iosTarget(d)
 	if err != nil {
-		return "", providers.RejectApp(err)
+		return providers.RejectApp(err)
 	}
 	if r.Action == "open-url" {
-		return "", providers.RejectApp(errors.New("IOS_APP_SCOPED_URL_UNSUPPORTED"))
+		return providers.RejectApp(errors.New("IOS_APP_SCOPED_URL_UNSUPPORTED"))
 	}
 	if r.Action == "install" {
 		bundle, cleanup, err := artifactBundle(d, r.Artifact)
 		if err != nil {
-			return "", providers.RejectApp(err)
+			return providers.RejectApp(err)
 		}
 		defer cleanup()
 		if err := p.validateInstallBundle(ctx, d, bundle, r.AppID); err != nil {
-			return "", providers.RejectApp(err)
+			return providers.RejectApp(err)
 		}
 		return p.installBundle(ctx, d, r.AppID, bundle, commands.Run)
 	}
 	if !simulator {
 		if _, err := p.physicalCoreDevice(ctx, id); err != nil {
-			return "", providers.RejectApp(err)
+			return providers.RejectApp(err)
 		}
 	}
 	if r.Action == "terminate" && !simulator {
@@ -127,12 +126,12 @@ func (p *Provider) ExecuteApp(ctx context.Context, d contracts.Device, r provide
 	if simulator {
 		raw, err := commands.Run(ctx, providers.Command{Tool: p.Tool, Args: []string{"simctl", r.Action, id, r.AppID}})
 		if err != nil {
-			return "", err
+			return err
 		}
 		if r.Action == "launch" && !regexp.MustCompile(`(?m)^`+regexp.QuoteMeta(r.AppID)+`: [0-9]+\r?$`).Match(raw) {
-			return "", errors.New("simctl launch returned an unexpected receipt")
+			return errors.New("simctl launch returned an unexpected receipt")
 		}
-		return "simctl-" + r.Action + ":" + r.AppID + ":" + digest.Hash(raw), nil
+		return nil
 	}
 	args := []string{"devicectl", "device", "process", "launch", "--device", id, r.AppID}
 	if r.Action == "uninstall" {
@@ -144,27 +143,27 @@ func (p *Provider) ExecuteApp(ctx context.Context, d contracts.Device, r provide
 		Info struct{ Outcome string } `json:"info"`
 	}
 	if err != nil {
-		return "", err
+		return err
 	}
 	if contracts.DecodeJSON(raw, &receipt) != nil || receipt.Info.Outcome != "success" {
-		return "", errors.New("devicectl did not return a success receipt")
+		return errors.New("devicectl did not return a success receipt")
 	}
-	return "devicectl-" + r.Action + ":" + r.AppID + ":" + digest.Hash(raw), nil
+	return nil
 }
 
 var _ providers.AppManager = (*Provider)(nil)
 
-func (p *Provider) terminatePhysicalApp(ctx context.Context, d contracts.Device, appID string, commands providers.AppCommands) (string, error) {
+func (p *Provider) terminatePhysicalApp(ctx context.Context, d contracts.Device, appID string, commands providers.AppCommands) error {
 	identity, simulator, err := iosTarget(d)
 	if err != nil || simulator {
-		return "", providers.RejectApp(errors.New("IOS_PHYSICAL_TARGET_REQUIRED"))
+		return providers.RejectApp(errors.New("IOS_PHYSICAL_TARGET_REQUIRED"))
 	}
 	before, err := p.inspectPhysicalApp(ctx, d, appID)
 	if err != nil {
-		return "", providers.RejectApp(err)
+		return providers.RejectApp(err)
 	}
 	if before.bundle == "" {
-		return "physical-app-not-installed:" + appID, nil
+		return nil
 	}
 	pid := int64(0)
 	childPresent := false
@@ -177,18 +176,15 @@ func (p *Provider) terminatePhysicalApp(ctx context.Context, d contracts.Device,
 			continue
 		}
 		if pid != 0 {
-			return "", providers.RejectApp(errors.New("IOS_PHYSICAL_APP_MAIN_PROCESS_AMBIGUOUS"))
+			return providers.RejectApp(errors.New("IOS_PHYSICAL_APP_MAIN_PROCESS_AMBIGUOUS"))
 		}
 		pid = process.PID
 	}
 	if pid == 0 {
 		if childPresent {
-			return "", providers.RejectApp(errors.New("iOS physical App main process not found"))
+			return providers.RejectApp(errors.New("iOS physical App main process not found"))
 		}
-		return "physical-app-process-absent:" + appID, nil
+		return nil
 	}
-	if err := p.terminatePhysicalProcess(ctx, identity, pid, commands.Run); err != nil {
-		return "", err
-	}
-	return "physical-app-process-closed:" + appID + ":" + before.coreID, nil
+	return p.terminatePhysicalProcess(ctx, identity, pid, commands.Run)
 }

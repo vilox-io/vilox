@@ -17,9 +17,6 @@ func main() {
 
 func run() error {
 	syscall.Umask(0077)
-	if len(os.Args) > 1 && os.Args[1] == "--internal-app-source" {
-		return runAppSource(os.Args[2:])
-	}
 	c, err := parseConfig(os.Args[1:])
 	if err != nil {
 		return err

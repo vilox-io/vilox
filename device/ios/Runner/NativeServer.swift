@@ -425,14 +425,6 @@ final class NativeServer {
           }
           if let task { current.executor.act(action, task: task, started: started) }
         }
-      case "/v2/act/query":
-        try validator.validate("NativeActQuery", request.params)
-        let query = try JSONDecoder().decode(NativeActQuery.self, from: jsonBytes(request.params))
-        let current = try currentRuntime(query.sessionId)
-        try current.session.queryAct(sessionId: query.sessionId, actionId: query.actionId, waitMs: query.waitMs ?? 0) { result in
-          do { self.respond(connection, value: try self.object(result)) }
-          catch { connection.connection.cancel() }
-        }
       case "/v2/observe", "/v2/candidate", "/v2/app-context":
         try validator.validate(request.path == "/v2/observe" ? "NativeObservationRequest" : request.path == "/v2/candidate" ? "NativeCandidateRequest" : "NativeSessionRequest", request.params)
         if request.path == "/v2/candidate" {

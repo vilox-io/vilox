@@ -1,26 +1,26 @@
 import { useState } from "react";
 import { call } from "./bridge";
+import type {
+  Run as GeneratedRun,
+  RunApp as GeneratedRunApp,
+  RunAttachment as GeneratedRunAttachment,
+  RunCell as GeneratedRunCell,
+  RunCommit as GeneratedRunCommit,
+  RunDetails as GeneratedRunDetails,
+  RunResult as GeneratedRunResult,
+  RunSummary as GeneratedRunSummary,
+} from "./generated/protocol";
 
 export type RunStatus = "queued" | "running" | "passed" | "failed" | "skipped" | "cancelled";
 export type RunKind = "run" | "qualify";
 
-export interface RunApp {
-  platform?: string;
-  appId?: string;
-  name?: string;
-  version?: string;
-  build?: string;
-  source?: string;
-  path?: string;
-  commit?: string;
-}
-
-export interface RunCommit {
-  source: string;
-  sha: string;
-  repo?: string;
-  fallback?: boolean;
-}
+export type RunApp = GeneratedRunApp;
+export type RunCommit = GeneratedRunCommit & { source?: string; repo?: string };
+export type RunAttachment = GeneratedRunAttachment;
+export type RunCell = GeneratedRunCell;
+export type RunResult = GeneratedRunResult;
+export type RunSummary = GeneratedRunSummary;
+export type RunPlan = GeneratedRun;
 
 export interface RunCaseRef {
   caseId?: string;
@@ -29,82 +29,6 @@ export interface RunCaseRef {
   testId?: string;
 }
 
-export interface RunDeviceRef {
-  deviceId: string;
-  name?: string;
-  platform?: string;
-  kind?: string;
-  connection?: string;
-  osVersion?: string;
-}
-
-export interface RunPlan {
-  runId: string;
-  kind?: RunKind | string;
-  status?: RunStatus;
-  cases?: Array<string | RunCaseRef>;
-  caseTitles?: string[];
-  devices?: Array<string | RunDeviceRef>;
-  deviceIds?: string[];
-  cells?: Array<{ caseId: string; deviceId: string }>;
-  app?: RunApp | null;
-  environment?: unknown;
-  mockScene?: string | null;
-  scene?: unknown;
-  commits?: RunCommit[] | Record<string, string | Omit<RunCommit, "source">>;
-  startedAt?: string;
-  finishedAt?: string;
-  createdAt?: string;
-  durationMs?: number;
-  rerunOf?: string;
-  repeat?: number;
-}
-
-export interface RunCell {
-  caseId: string;
-  casePath?: string;
-  testId?: string;
-  title?: string;
-  attempt?: number;
-  deviceId: string;
-  deviceName?: string;
-  platform?: string;
-  kind?: string;
-  osVersion?: string;
-  status: RunStatus;
-  durationMs?: number;
-  failedStep?: number;
-  reason?: string;
-  app?: RunApp | null;
-  dir?: string;
-}
-
-export interface RunResult {
-  status?: RunStatus;
-  startedAt?: string;
-  finishedAt?: string;
-  durationMs?: number;
-  cells?: RunCell[];
-}
-
-export interface RunSummary {
-  runId: string;
-  status: RunStatus;
-  kind?: RunKind | string;
-  cases?: Array<string | RunCaseRef>;
-  caseTitles?: string[];
-  devices?: Array<string | RunDeviceRef>;
-  deviceIds?: string[];
-  startedAt?: string;
-  finishedAt?: string;
-  createdAt?: string;
-  durationMs?: number;
-  rerunOf?: string;
-  passed?: number;
-  failed?: number;
-  skipped?: number;
-  total?: number;
-}
 
 export interface RunAssertion {
   id?: string;
@@ -165,8 +89,8 @@ export interface DeviceLike {
 }
 
 export interface RunGet {
-  run: RunPlan;
-  result: RunResult | null;
+  run: GeneratedRunDetails["run"];
+  result: GeneratedRunDetails["result"] | null;
 }
 
 export interface RunImport {
@@ -189,29 +113,21 @@ export function runCaseIds(run: RunPlan | RunSummary) {
   return (run.cases ?? []).map(value => typeof value === "string" ? value : value.caseId || value.path);
 }
 
-function deviceRefId(value: string | RunDeviceRef) {
-  return typeof value === "string" ? value : value.deviceId;
-}
-
 export function runDeviceIds(run: RunPlan | RunSummary) {
-  return [
-    ...(run.devices ?? []).map(deviceRefId),
-    ...(run.deviceIds ?? []),
-  ].filter((value, index, all) => !!value && all.indexOf(value) === index);
+  return (run.devices ?? []).filter((value, index, all) => !!value && all.indexOf(value) === index);
 }
 
 export function cellKey(caseId: string, deviceId: string) {
   return caseId + "\u0000" + deviceId;
 }
 
-export function cellDirectory(runId: string, cell: Pick<RunCell, "caseId" | "deviceId" | "dir">) {
-  if (cell.dir) return cell.dir.replace(/^\/+/, "");
+export function cellDirectory(runId: string, cell: Pick<RunCell, "caseId" | "deviceId">) {
   return `runs/${runId}/${cell.caseId}/${cell.deviceId}`;
 }
 
 export function runFilePath(
   runId: string,
-  cell: Pick<RunCell, "caseId" | "deviceId" | "dir">,
+  cell: Pick<RunCell, "caseId" | "deviceId">,
   file?: string,
 ) {
   if (!file) return "";
@@ -270,8 +186,6 @@ function runFinishedAt(run: RunPlan | RunSummary) {
 }
 
 export function runDuration(run: RunPlan | RunSummary, result?: RunResult | null, cells?: RunCell[]) {
-  if (result?.durationMs !== undefined) return result.durationMs;
-  if (run.durationMs !== undefined) return run.durationMs;
   const start = Date.parse(runStartedAt(run));
   const end = isRunActive(run.status)
     ? Date.now()

@@ -10,8 +10,8 @@ export interface RecordedReportOptions { recordingId: string; times: number; sig
 export type ReportOptions = ObserveOptions | RecordedReportOptions
 export interface BusinessMatch { host: string; path?: string; pathRegex?: string }
 export interface RecordingWindow { recordingId: string; afterSeq: number; throughSeq: number; match: {host?: string; path?: string; pathRegex?: string}; evidenceRefs: string[] }
-export interface RecordedRequests { bindingId: string; readAt: string; requests: { flow: { flowId: string } }[]; count: number; complete: boolean; window?: RecordingWindow }
-export interface Observation { bindingId: string; readAt: string; afterSeq: number; requests: { flow: { flowId: string } }[]; complete: boolean; pendingFlowIds: string[]; resolvedFlowIds: string[] }
+export interface RecordedRequests { readAt: string; requests: { flow: { flowId: string } }[]; count: number; complete: boolean; window?: RecordingWindow }
+export interface Observation { readAt: string; afterSeq: number; requests: { flow: { flowId: string } }[]; complete: boolean; pendingFlowIds: string[]; resolvedFlowIds: string[] }
 export interface BusinessNet {
   request?(match: BusinessMatch): { wait(options: {recordingId: string; signal?: AbortSignal; timeoutMs?: never}): Promise<RecordedRequests> }
   observe?(params: { match: { host: string; path?: string; pathRegex?: string }; afterSeq: number; timeoutMs?: number }, options?: { signal?: AbortSignal }): Promise<Observation>

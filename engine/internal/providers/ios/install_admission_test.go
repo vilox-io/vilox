@@ -120,7 +120,7 @@ exit 9
 	provider := New(tool, nil)
 	device := contracts.Device{Platform: "ios", Kind: "simulator", PlatformIdentityRef: providers.IOSSimulatorPrefix + udid, DebugTarget: udid, OSVersion: "17.0"}
 	failure := &providers.CommandError{ExitCode: 1, OutputComplete: true, Stderr: []byte("Unable to install\n  because the device is locked")}
-	_, err := provider.installBundle(context.Background(), device, "com.example.app", "/fixture/Example.app", func(context.Context, providers.Command) ([]byte, error) {
+	err := provider.installBundle(context.Background(), device, "com.example.app", "/fixture/Example.app", func(context.Context, providers.Command) ([]byte, error) {
 		return nil, failure
 	})
 	if !strings.Contains(err.Error(), "PLATFORM_COMMAND_FAILED: Unable to install because the device is locked") {

@@ -74,22 +74,18 @@ func DiscoverIOS(ctx context.Context, tool string) (Discovery, error) {
 	go func() { devices, err := DiscoverIOSSimulators(ctx, tool); simChannel <- simResult{devices, err} }()
 	go func() { devices, err := iosUSBPresence(ctx); usbChannel <- usbResult{devices, err} }()
 	core, sim, usb := <-coreChannel, <-simChannel, <-usbChannel
-	result := Discovery{Devices: []contracts.Device{}, CompletedKinds: []string{}, Failures: []DiscoveryFailure{}}
+	result := Discovery{Devices: []contracts.Device{}, Failures: []DiscoveryFailure{}}
 	if core.err != nil {
-		result.Failures = append(result.Failures, DiscoveryFailure{Kind: "physical", Code: "IOS_PLATFORM_INVENTORY_UNAVAILABLE"})
+		result.Failures = append(result.Failures, DiscoveryFailure{Kind: "physical", Source: "coredevice", Code: "IOS_PLATFORM_INVENTORY_UNAVAILABLE", Message: core.err.Error()})
 	} else {
 		result.Devices = append(result.Devices, physicalIOSDevices(core.devices, usb.devices)...)
-		if usb.err == nil {
-			result.CompletedKinds = append(result.CompletedKinds, "physical")
-		}
 	}
 	if usb.err != nil {
-		result.Failures = append(result.Failures, DiscoveryFailure{Kind: "physical", Code: "IOS_USB_INVENTORY_UNAVAILABLE"})
+		result.Failures = append(result.Failures, DiscoveryFailure{Kind: "physical", Source: "usbmux", Code: "IOS_USB_INVENTORY_UNAVAILABLE", Message: usb.err.Error()})
 	}
 	if sim.err != nil {
-		result.Failures = append(result.Failures, DiscoveryFailure{Kind: "simulator", Code: "IOS_SIMULATOR_INVENTORY_UNAVAILABLE"})
+		result.Failures = append(result.Failures, DiscoveryFailure{Kind: "simulator", Source: "simctl", Code: "IOS_SIMULATOR_INVENTORY_UNAVAILABLE", Message: sim.err.Error()})
 	} else {
-		result.CompletedKinds = append(result.CompletedKinds, "simulator")
 		for _, device := range sim.devices {
 			for _, metadata := range core.devices {
 				if metadata.Properties.Hardware.Platform == "iOS" && metadata.Properties.Hardware.Reality == "simulated" && metadata.Properties.Hardware.UDID == device.DebugTarget {

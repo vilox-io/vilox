@@ -46,6 +46,10 @@ export function FlowInspector({
     setError("");
     setEditField(null);
     if (!online || !workspace) return;
+    if (summary.lifecycle === "open") {
+      setLoading(false);
+      return;
+    }
     let active = true;
     setLoading(true);
     void captureFlow(workspace, summary.flowId)
@@ -61,7 +65,7 @@ export function FlowInspector({
     return () => {
       active = false;
     };
-  }, [summary.flowId, workspace, online]);
+  }, [summary.flowId, summary.lifecycle, workspace, online]);
 
   const rule: MockRule | null = useMemo(() => {
     if (!library) return null;
@@ -114,7 +118,8 @@ export function FlowInspector({
             <span className={"mock-status " + ((summary.status ?? 0) >= 400 ? "is-error" : "")}>
               {summary.status ?? "—"}
             </span>
-            <span className="mock-protocol">{flow?.protocol ?? "HTTP"}</span>
+            <span className="mock-protocol">{flow?.protocol ?? summary.protocol ?? "HTTP"}</span>
+            {summary.lifecycle === "open" && <span className="mock-badge">请求进行中</span>}
             {mockLabel && (
               <span className="mock-badge">
                 <Braces size={12} strokeWidth={1.75} />
@@ -126,7 +131,7 @@ export function FlowInspector({
             <button
               type="button"
               className="mock-mock-this"
-              disabled={!online || mocking}
+              disabled={!online || mocking || summary.lifecycle === "open"}
               onClick={onMock}
             >
               {mocking ? "创建中..." : "Mock 这个"}
@@ -163,6 +168,13 @@ export function FlowInspector({
       <div className="mock-inspector-body">
         {loading && (
           <div className="mock-detail-skeleton">
+            <span />
+            <span />
+            <span />
+          </div>
+        )}
+        {summary.lifecycle === "open" && !loading && (
+          <div className="mock-detail-skeleton" aria-label="请求进行中">
             <span />
             <span />
             <span />

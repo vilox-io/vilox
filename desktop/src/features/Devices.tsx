@@ -31,7 +31,7 @@ import {
   renameDevice,
   startRecording,
 } from "./device/contracts";
-import type { DeviceView } from "../studio-state";
+import type { DeviceView, Platform } from "../studio-state";
 import { useStudio } from "../StudioContext";
 import { localizeDeviceReason } from "../device-state";
 import { canvasPoint } from "../geometry";
@@ -143,12 +143,29 @@ export function DevicesPage({
   const {
     workspace,
     devices,
+    deviceFailures,
     online,
     refreshDevices,
     setPage,
     navigate,
   } = useStudio();
   const visibleDevices = devices;
+  const discoveryNotices = useMemo(() => {
+    const byPlatform = new Map<Platform, { message: string; reason: string }>();
+    for (const failure of deviceFailures) {
+      const message = failure.message || failure.code;
+      const localizedMessage = localizeDeviceReason(message);
+      const reason = localizedMessage !== message ? localizedMessage : localizeDeviceReason(failure.code);
+      const existing = byPlatform.get(failure.platform);
+      if (!existing || (!existing.reason && reason)) {
+        byPlatform.set(failure.platform, {
+          message,
+          reason,
+        });
+      }
+    }
+    return [...byPlatform.entries()].map(([platform, failure]) => ({ platform, ...failure }));
+  }, [deviceFailures]);
   const [selectedId, setSelectedId] = useState(initialDeviceId);
   const [panel, setPanel] = useState<Panel>(initialPanel);
   const [addOpen, setAddOpen] = useState(false);
@@ -347,9 +364,9 @@ export function DevicesPage({
   }
 
   function pointFromEvent(clientX: number, clientY: number) {
-    const image = stage.current?.querySelector<HTMLImageElement>("img.preview-media");
-    if (!image) return null;
-    const rect = image.getBoundingClientRect();
+    const media = stage.current?.querySelector<HTMLElement>(".preview-media");
+    if (!media) return null;
+    const rect = media.getBoundingClientRect();
     return canvasPoint(clientX, clientY, rect, [screenSize.width, screenSize.height]);
   }
 
@@ -538,6 +555,13 @@ export function DevicesPage({
             </Button>
           : undefined}
       />
+
+      {online && discoveryNotices.map(notice => (
+        <Banner key={notice.platform} tone="warn">
+          {platformNames[notice.platform]} 设备读取失败：{notice.reason || notice.message}
+          {notice.reason && notice.reason !== notice.message ? `（${notice.message}）` : ""}
+        </Banner>
+      ))}
 
       {!online ? (
         <div className="devices-unavailable">

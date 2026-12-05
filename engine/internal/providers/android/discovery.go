@@ -134,7 +134,7 @@ func (p *Provider) Discover(ctx context.Context, selected ...contracts.Device) (
 	for i, result := range results {
 		if result.failure != "" {
 			d := report.Devices[i]
-			report.Failures = append(report.Failures, providers.DiscoveryFailure{Kind: d.Kind, DebugTarget: d.DebugTarget, Code: result.failure})
+			report.Failures = append(report.Failures, providers.DiscoveryFailure{Kind: d.Kind, DebugTarget: d.DebugTarget, Source: "adb", Code: result.failure, Message: result.failure})
 		} else if d := result.device; d.PlatformIdentityRef != "" {
 			verified = append(verified, d)
 			found[d.PlatformIdentityRef] = true
@@ -144,7 +144,7 @@ func (p *Provider) Discover(ctx context.Context, selected ...contracts.Device) (
 	// uncertainty when none of a selected identity's recorded carriers verifies.
 	for _, device := range selected {
 		if !found[device.PlatformIdentityRef] {
-			report.Failures = append(report.Failures, providers.DiscoveryFailure{Kind: device.Kind, DebugTarget: device.DebugTarget, Code: "ANDROID_SELECTED_IDENTITY_UNAVAILABLE"})
+			report.Failures = append(report.Failures, providers.DiscoveryFailure{Kind: device.Kind, DebugTarget: device.DebugTarget, Source: "adb", Code: "ANDROID_SELECTED_IDENTITY_UNAVAILABLE", Message: "ANDROID_SELECTED_IDENTITY_UNAVAILABLE"})
 		}
 	}
 	report.Devices = verified

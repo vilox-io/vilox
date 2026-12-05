@@ -5,7 +5,6 @@ import dev.vilox.mobile.protocol.NativeExecutionReply
 import dev.vilox.mobile.protocol.NativeExecutionStatus
 import dev.vilox.mobile.protocol.NativeSessionStopResult
 import dev.vilox.mobile.protocol.NativeActResult
-import dev.vilox.mobile.protocol.NativeActQueryResult
 
 /** One live UI task. Act outcomes live exactly as long as this in-memory session. */
 internal class ExecutionSession(val deviceId: String) {
@@ -55,21 +54,6 @@ internal class ExecutionSession(val deviceId: String) {
         checkNotNull(actions[task.requestId]).result = result
         active = null
         (lock as java.lang.Object).notifyAll()
-    }
-
-    fun queryAction(sessionId: String, actionId: String, waitMs: Long, current: () -> Unit = {}): NativeActQueryResult {
-        val started = System.nanoTime()
-        synchronized(lock) {
-            while (true) {
-                current()
-                val record = if (sessionId == id) actions[actionId] else null
-                if (record == null) return NativeActQueryResult(actionId, "unknown")
-                record.result?.let { return NativeActQueryResult(actionId, "finished", it) }
-                val remaining = waitMs - (System.nanoTime() - started) / 1_000_000
-                if (remaining <= 0) return NativeActQueryResult(actionId, "running")
-                (lock as java.lang.Object).wait(minOf(remaining, 100))
-            }
-        }
     }
 
     fun begin(requestId: String, sessionId: String, sequence: String, deadlineMs: Long? = null): Admission = synchronized(lock) {

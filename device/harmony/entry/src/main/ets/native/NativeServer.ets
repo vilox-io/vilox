@@ -2,7 +2,7 @@ import socket from '@ohos.net.socket';
 import util from '@ohos.util';
 import systemDateTime from '@ohos.systemDateTime';
 import { BusinessError } from '@ohos.base';
-import { NativeCommand, NativeActRequest, NativeActQuery } from '../protocol/Generated';
+import { NativeCommand, NativeActRequest } from '../protocol/Generated';
 import { NativeRuntime } from './NativeRuntime';
 import { ExecutionAdmissionFailure, ExecutionStopped } from './ExecutionSession';
 import { LocalRuntime } from './LocalRuntime';
@@ -26,7 +26,6 @@ function requestMethod(path: string): string {
     case '/v2/app-context': return 'app-context';
     case '/v2/execute': return 'execute';
     case '/v2/act': return 'act';
-    case '/v2/act/query': return 'act_query';
     case '/v2/mjpeg': return 'mjpeg';
     default: return 'unknown';
   }
@@ -263,11 +262,6 @@ export class NativeServer {
       const action = JSON.parse(body) as NativeActRequest;
       this.validator.validate('NativeActRequest', action);
       return this.runtime.act(action);
-    }
-    if (path === '/v2/act/query') {
-      const query = JSON.parse(body) as NativeActQuery;
-      this.validator.validate('NativeActQuery', query);
-      return this.runtime.queryAct(query);
     }
     if (readSchema === undefined) { this.validator.validate('NativeSessionRequest', request); }
     if (path === '/v2/session/status') { return this.runtime.status(request.sessionId); }

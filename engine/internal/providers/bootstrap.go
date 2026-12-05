@@ -18,10 +18,7 @@ import (
 type PrepareError struct {
 	Code         string
 	BeforeEffect bool
-	// Proof is a terminal receipt for this step's cleanup, not proof that an
-	// earlier launcher or a later native session has exited.
-	Proof string
-	Cause error
+	Cause        error
 }
 
 func (e *PrepareError) Error() string { return e.Code }

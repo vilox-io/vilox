@@ -67,11 +67,7 @@ func (a *Authority) PrepareDevice(ctx context.Context, id string, preparation pr
 		}
 		record.Resources = append(record.Resources, result.Resources...)
 	}
-	prepared := providers.Prepared{
-		Device:       record.CandidateDevice,
-		BindingProof: record.BindingProof,
-		Resources:    record.Resources,
-	}
+	prepared := providers.Prepared{Device: record.CandidateDevice}
 	prepared.Device.DeviceID = id
 	prepared.Device.PreparationID = record.PreparationID
 	a.rememberPrepared(prepared.Device)

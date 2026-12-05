@@ -150,11 +150,6 @@ internal class NativeRuntime(
                 }
                 return encoded(result)
             }
-            "/v2/act/query" -> {
-                val current = synchronized(lifecycle) { session }
-                return encoded(current.queryAction(payload.getString("sessionId"), payload.getString("actionId"),
-                    payload.optLong("waitMs", 0), readCurrent))
-            }
             "/v2/observe", "/v2/candidate", "/v2/app-context" -> {
                 val (current, native, task) = synchronized(lifecycle) {
                     if (payload.getString("sessionId") != session.id) throw NativeReadFailure("NATIVE_OBSERVATION_SESSION_CHANGED")

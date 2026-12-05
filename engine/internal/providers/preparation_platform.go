@@ -146,7 +146,6 @@ func (p *PlatformProvider) ConnectPrepared(ctx context.Context, r contracts.Prep
 		failure := &PrepareError{Code: code, BeforeEffect: transportClosed, Cause: cause}
 		failed := PreparationResult{}
 		if transportClosed {
-			failure.Proof = "native-hello-transport-not-bound:" + r.PreparationID
 			failed.Resources = FinishedResources(r, index, false)
 		}
 		return failed, failure

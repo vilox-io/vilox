@@ -134,13 +134,6 @@ func TestDefaultBootBindsUniqueOwnedLoopbackListener(t *testing.T) {
 		unrelated.PlatformIdentityRef != "harmony:"+capturedSimulatorUDID {
 		t.Fatalf("unrelated loopback phone borrowed simulator identity: %+v", unrelated)
 	}
-	foundKind := false
-	for _, kind := range report.CompletedKinds {
-		foundKind = foundKind || kind == "simulator"
-	}
-	if !foundKind {
-		t.Fatalf("simulator discovery was not completed: %v", report.CompletedKinds)
-	}
 }
 
 func TestDefaultBootRejectsMultipleOwnedLoopbackListeners(t *testing.T) {

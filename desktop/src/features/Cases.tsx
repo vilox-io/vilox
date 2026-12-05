@@ -792,6 +792,7 @@ export default function CasesPage() {
             path={detail.path}
             fromStep={recordStep ?? undefined}
             onFinished={(path) => void recordingFinished(path)}
+            subscribeEngineEvents={studio.subscribeEngineEvents}
           />
           <Dialog
             open={modal === "check"}

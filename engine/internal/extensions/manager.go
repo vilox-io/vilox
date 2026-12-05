@@ -77,7 +77,7 @@ func (m Manager) save(values map[string]registration) error {
 }
 
 func (m Manager) installed(id string, r registration) (Installed, error) {
-	if !identifier.MatchString(id) || !version.MatchString(r.Version) || r.Kind != "cli" && r.Kind != "testing" {
+	if !identifier.MatchString(id) || !version.MatchString(r.Version) || r.Kind != "cli" {
 		return Installed{}, errors.New("PLUGIN_REGISTRY_INVALID")
 	}
 	dir := filepath.Join(m.directory(), "packages", id, r.Version)
@@ -113,7 +113,7 @@ func (m Manager) List() ([]Installed, error) {
 		}
 		p, err := m.installed(id, r)
 		if err != nil {
-			if !identifier.MatchString(id) || !version.MatchString(r.Version) || r.Kind != "cli" && r.Kind != "testing" {
+			if !identifier.MatchString(id) || !version.MatchString(r.Version) || r.Kind != "cli" {
 				return nil, errors.New("PLUGIN_REGISTRY_INVALID")
 			}
 			p = Installed{Manifest: Manifest{ID: id, Name: id, Version: r.Version, Kind: r.Kind, Command: r.Command}, Enabled: r.Enabled, Directory: filepath.Join(m.directory(), "packages", id, r.Version), Problem: err.Error()}
