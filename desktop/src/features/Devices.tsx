@@ -116,11 +116,13 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
     devices,
     deviceFailures,
     online,
+    connection,
     refreshDevices,
+    reconnect,
     setPage,
     navigate,
   } = useStudio();
-  const visibleDevices = devices;
+  const visibleDevices = online ? devices : [];
   const discoveryNotices = useMemo(() => {
     const byPlatform = new Map<Platform, { message: string; reason: string }>();
     for (const failure of deviceFailures) {
@@ -571,8 +573,13 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
 
       {!online ? (
         <div className="devices-unavailable">
-          <Smartphone size={16} strokeWidth={1.75} />
-          <span>引擎未连接,设备暂不可用。</span>
+          <span className="devices-unavailable-copy">
+            <Smartphone size={16} strokeWidth={1.75} />
+            暂时读不到设备（与 Engine 断开）
+          </span>
+          <Button size="sm" disabled={connection === "connecting"} onClick={reconnect}>
+            重新连接
+          </Button>
         </div>
       ) : !visibleDevices.length ? (
         <EmptyState

@@ -146,7 +146,17 @@ export function Home() {
       />
 
       {!online ? (
-        <p className="home-offline-note">连接引擎后可以创建任务、查看设备和运行记录。</p>
+        <div className="home-offline-note">
+          <span>暂时读不到设备（与 Engine 断开）</span>
+          <Button
+            variant="secondary"
+            size="sm"
+            disabled={studio.connection === "connecting"}
+            onClick={studio.reconnect}
+          >
+            重新连接
+          </Button>
+        </div>
       ) : (
         <>
           <section className="home-task" aria-label="智能测试任务">

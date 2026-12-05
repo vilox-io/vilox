@@ -241,7 +241,29 @@ func discoveryErrorFailure(platform string, err error) DiscoveryFailureSummary {
 		code = "PLATFORM_DISCOVERY_UNAVAILABLE"
 	}
 	source := map[string]string{"android": "adb", "harmony": "hdc", "ios": "coredevice"}[platform]
-	return DiscoveryFailureSummary{Platform: platform, Source: source, Code: code, Message: err.Error()}
+	return DiscoveryFailureSummary{Platform: platform, Source: source, Code: code, Message: discoveryErrorMessage(err)}
+}
+
+// discoveryErrorMessage keeps the platform tool's own diagnostic for an
+// inventory-wide failure, where no provider DiscoveryFailure exists. The
+// code alone cannot distinguish a missing daemon from a refused connection.
+func discoveryErrorMessage(err error) string {
+	var failure *providers.CommandError
+	if !errors.As(err, &failure) {
+		return err.Error()
+	}
+	detail := strings.TrimSpace(string(failure.Stderr))
+	if detail == "" {
+		detail = strings.TrimSpace(string(failure.Stdout))
+	}
+	if detail == "" {
+		return err.Error()
+	}
+	detail = strings.Join(strings.Fields(detail), " ")
+	if runes := []rune(detail); len(runes) > 512 {
+		detail = string(runes[:512]) + "…"
+	}
+	return detail
 }
 
 func (a *Authority) deviceName(device contracts.Device) string {
