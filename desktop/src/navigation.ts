@@ -9,20 +9,34 @@ import {
   type LucideIcon,
 } from "lucide-react";
 
+export const NAV_GROUP_LABELS = {
+  home: "",
+  test: "测试",
+  debug: "调试",
+  footer: "设置与插件",
+} as const;
+
+export type PageGroup = keyof typeof NAV_GROUP_LABELS;
+
 export const PAGES = [
-  { id: "overview", label: "首页", icon: House },
-  { id: "devices", label: "设备", icon: Smartphone },
-  { id: "cases", label: "用例", icon: FileText },
-  { id: "runs", label: "运行", icon: Play },
-  { id: "network", label: "抓包", icon: RadioTower },
-  { id: "plugins", label: "插件", icon: Plug },
-  { id: "settings", label: "设置", icon: SettingsIcon },
-] as const satisfies ReadonlyArray<{ id: string; label: string; icon: LucideIcon }>;
+  { id: "overview", label: "首页", icon: House, group: "home" },
+  { id: "devices", label: "设备", icon: Smartphone, group: "test" },
+  { id: "cases", label: "用例", icon: FileText, group: "test" },
+  { id: "runs", label: "运行", icon: Play, group: "test" },
+  { id: "network", label: "抓包", icon: RadioTower, group: "debug" },
+  { id: "plugins", label: "插件", icon: Plug, group: "footer" },
+  { id: "settings", label: "设置", icon: SettingsIcon, group: "footer" },
+] as const satisfies ReadonlyArray<{
+  id: string;
+  label: string;
+  icon: LucideIcon;
+  group: PageGroup;
+}>;
 
 export type Page = typeof PAGES[number]["id"];
 
-export const PRIMARY_PAGES = PAGES.filter(page => !["plugins", "settings"].includes(page.id));
-export const SECONDARY_PAGES = PAGES.filter(page => ["plugins", "settings"].includes(page.id));
+export const PRIMARY_PAGES = PAGES.filter(page => page.group !== "footer");
+export const SECONDARY_PAGES = PAGES.filter(page => page.group === "footer");
 
 export const SETTINGS_TABS = {
   workspace: "工作区",

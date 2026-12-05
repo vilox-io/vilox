@@ -1,20 +1,20 @@
 :root {
   color-scheme: light;
 
-  --window-bg: #f3f4f6;
+  --window-bg: #f2f3f5;
   --bg: #ffffff;
   --surface: #ffffff;
-  --surface-2: #f5f5f7;
+  --surface-2: #f5f6f8;
   --surface-3: #eef0f3;
   --control: #ffffff;
-  --border: rgba(0, 0, 0, 0.06);
+  --border: rgba(0, 0, 0, 0.07);
   --border-width: 0.5px;
   --text: #1d1d1f;
   --text-muted: #6e6e73;
   --text-weak: #aeaeb2;
   --accent: #0a84ff;
   --accent-contrast: #ffffff;
-  --ok: #30a46c;
+  --ok: #34c188;
   --warn: #f5a524;
   --err: #e5484d;
   --sidebar-bg: var(--window-bg);
@@ -33,24 +33,25 @@
   --font-mono: "SF Mono", ui-monospace, Menlo, monospace;
   --fs-base: 13px;
   --fs-sm: 12px;
+  --fs-xs: 11px;
   --fs-h3: 13px;
   --fs-h2: 16px;
-  --fs-h1: 20px;
+  --fs-h1: 22px;
 
-  --surface-hover: rgba(0, 0, 0, 0.04);
+  --surface-hover: var(--surface-3);
   --border-strong: rgba(0, 0, 0, 0.14);
-  --accent-soft: rgba(10, 132, 255, 0.12);
+  --accent-soft: rgba(10, 132, 255, 0.10);
   --accent-soft-hover: rgba(10, 132, 255, 0.18);
   --accent-border: rgba(10, 132, 255, 0.32);
-  --ok-soft: rgba(48, 164, 108, 0.12);
-  --ok-border: rgba(48, 164, 108, 0.28);
+  --ok-soft: rgba(52, 193, 136, 0.12);
+  --ok-border: rgba(52, 193, 136, 0.28);
   --warn-soft: rgba(245, 165, 36, 0.12);
   --warn-border: rgba(245, 165, 36, 0.28);
   --err-soft: rgba(229, 72, 77, 0.12);
   --err-border: rgba(229, 72, 77, 0.28);
-  --focus-ring: 0 0 0 3px rgba(10, 132, 255, 0.35);
+  --focus-ring: 0 0 0 2px var(--accent);
   --panel-border: var(--border);
-  --panel-shadow: 0 1px 2px rgba(0, 0, 0, 0.04), 0 4px 16px rgba(0, 0, 0, 0.04);
+  --panel-shadow: none;
   --shadow-card: none;
   --shadow-popover: 0 8px 24px rgba(0, 0, 0, 0.12);
   --control-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.72);
@@ -64,8 +65,8 @@
   --banner-height: 36px;
   --skeleton-highlight: rgba(255, 255, 255, 0.58);
 
-  --accent-from: #2b8cff;
-  --accent-to: #0a7cff;
+  --accent-from: var(--accent);
+  --accent-to: var(--accent);
   --button-primary-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.18);
   --button-primary-shadow:
     var(--button-primary-highlight),
@@ -151,7 +152,7 @@
   --sidebar-width: 220px;
   --table-row-height: 32px;
 
-  --text-2xs: 11px;
+  --text-2xs: var(--fs-xs);
   --text-xs: 12px;
   --text-sm: var(--fs-sm);
   --text-body: var(--fs-base);
@@ -171,39 +172,39 @@
   :root {
     color-scheme: dark;
 
-    --window-bg: #0b0b0d;
-    --bg: #111113;
-    --surface: #111113;
-    --surface-2: #18181b;
-    --surface-3: #1b1b1f;
-    --control: #1b1b1f;
-    --border: #26262b;
-    --text: #f4f4f5;
-    --text-muted: #a1a1aa;
-    --text-weak: #71717a;
-    --accent: #0a84ff;
+    --window-bg: #0f1114;
+    --bg: #16181c;
+    --surface: #1b1e23;
+    --surface-2: #22252b;
+    --surface-3: #2a2e35;
+    --control: #22252b;
+    --border: rgba(255, 255, 255, 0.08);
+    --text: #eef0f3;
+    --text-muted: #9ba1ab;
+    --text-weak: #62676f;
+    --accent: #3b82f6;
     --accent-contrast: #ffffff;
-    --ok: #30a46c;
+    --ok: #34c188;
     --warn: #f5a524;
     --err: #e5484d;
     --sidebar-bg: var(--window-bg);
 
-    --surface-hover: #2e2e34;
-    --border-strong: #2e2e34;
-    --accent-soft: rgba(10, 132, 255, 0.12);
-    --accent-soft-hover: rgba(10, 132, 255, 0.18);
-    --accent-border: rgba(10, 132, 255, 0.32);
-    --ok-soft: rgba(48, 164, 108, 0.12);
-    --ok-border: rgba(48, 164, 108, 0.28);
+    --surface-hover: var(--surface-3);
+    --border-strong: rgba(255, 255, 255, 0.14);
+    --accent-soft: rgba(59, 130, 246, 0.14);
+    --accent-soft-hover: rgba(59, 130, 246, 0.20);
+    --accent-border: rgba(59, 130, 246, 0.32);
+    --ok-soft: rgba(52, 193, 136, 0.12);
+    --ok-border: rgba(52, 193, 136, 0.28);
     --warn-soft: rgba(245, 165, 36, 0.12);
     --warn-border: rgba(245, 165, 36, 0.28);
     --err-soft: rgba(229, 72, 77, 0.12);
     --err-border: rgba(229, 72, 77, 0.28);
-    --focus-ring: 0 0 0 3px rgba(10, 132, 255, 0.35);
+    --focus-ring: 0 0 0 2px var(--accent);
     --panel-border: var(--border);
     --panel-shadow: none;
     --shadow-card: none;
-    --shadow-popover: none;
+    --shadow-popover: 0 8px 24px rgba(0, 0, 0, 0.5);
     --control-highlight: none;
     --shadow-control: none;
     --shadow-1: none;

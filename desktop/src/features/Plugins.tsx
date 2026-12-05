@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Boxes, Database, FileCode, MoreHorizontal, Plug, Upload } from "lucide-react";
+import { Boxes, ChevronRight, Database, FileCode, MoreHorizontal, Plug, Upload } from "lucide-react";
 import { call } from "../bridge";
 import { useStudio } from "../StudioContext";
 import { contextKindLabel, type PluginSource, type PluginView } from "../studio-state";
@@ -55,6 +55,8 @@ export function PluginCenter() {
   const [source, setSource] = useState("");
   const [busy, setBusy] = useState(false);
   const [removing, setRemoving] = useState<PluginView>();
+  const [pluginDetailId, setPluginDetailId] = useState("");
+  const detailPlugin = plugins.find(plugin => plugin.id === pluginDetailId);
 
   async function refresh() {
     if (!online) return;
@@ -154,81 +156,90 @@ export function PluginCenter() {
           <div className="plugin-cards">
             {plugins.map(plugin => (
               <article className="plugin-card" key={plugin.id}>
-                <header className="plugin-card-head">
-                  <div className="plugin-card-name">
+                <button
+                  type="button"
+                  className="ui-list-row plugin-card-head plugin-card-open"
+                  aria-label={`查看 ${plugin.name} 详情`}
+                  style={{
+                    width: "100%",
+                    padding: 0,
+                    border: 0,
+                    background: "transparent",
+                    color: "var(--text)",
+                    textAlign: "left",
+                    cursor: "pointer",
+                  }}
+                  onClick={() => setPluginDetailId(plugin.id)}
+                >
+                  <span className="plugin-card-name">
                     <span className="plugin-card-icon"><Boxes size={16} strokeWidth={1.75} /></span>
-                    <div>
-                      <h2>{plugin.name}</h2>
-                      <span>{plugin.family?.name ?? plugin.id}</span>
-                    </div>
-                  </div>
-                  <div className="plugin-card-actions">
-                    <Badge tone="muted">{plugin.version}</Badge>
-                    {plugin.problem && <Badge tone="err">不可用</Badge>}
-                    <Switch
-                      checked={plugin.enabled}
-                      disabled={busy}
-                      ariaLabel={(plugin.enabled ? "停用 " : "启用 ") + plugin.name}
-                      onChange={checked => void setEnabled(plugin, checked)}
-                    />
-                    <Menu
-                      ariaLabel={plugin.name + "更多操作"}
-                      trigger={<MoreHorizontal size={16} strokeWidth={1.75} />}
-                      items={[
-                        {
-                          label: plugin.enabled ? "停用" : "启用",
-                          onSelect: () => void setEnabled(plugin, !plugin.enabled),
-                          disabledReason: busy ? "正在更新插件" : undefined,
-                        },
-                        {
-                          label: "卸载",
-                          danger: true,
-                          onSelect: () => setRemoving(plugin),
-                          disabledReason: busy ? "正在更新插件" : undefined,
-                        },
-                      ]}
-                    />
-                  </div>
-                </header>
-                {plugin.description && <p className="plugin-card-description">{plugin.description}</p>}
-                {plugin.problem && <Banner tone="err">{plugin.problem}</Banner>}
-                <dl className="plugin-capability-groups">
-                  <div>
-                    <dt>来源</dt>
-                    <dd>
-                      {plugin.sources?.length
-                        ? <SourceList sources={plugin.sources} />
-                        : <span className="plugin-none">未声明</span>}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt>环境</dt>
-                    <dd>
-                      {plugin.environment ? (
-                        <span className="plugin-options">
-                          {plugin.environment.options.map(option => <Badge tone="muted" key={option}>{option}</Badge>)}
+                    <span
+                      className="plugin-card-copy"
+                      style={{ display: "grid", flex: 1, gap: "var(--s1)", minWidth: 0 }}
+                    >
+                      <span
+                        className="plugin-card-title"
+                        style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: "var(--s2)", minWidth: 0 }}
+                      >
+                        <h2>{plugin.name}</h2>
+                        <Badge tone="muted">{plugin.version}</Badge>
+                        {plugin.problem && <Badge tone="err">不可用</Badge>}
+                      </span>
+                      {plugin.description && (
+                        <span
+                          className="plugin-card-description"
+                          style={{
+                            display: "-webkit-box",
+                            overflow: "hidden",
+                            WebkitBoxOrient: "vertical",
+                            WebkitLineClamp: 2,
+                          }}
+                        >
+                          {plugin.description}
                         </span>
-                      ) : <span className="plugin-none">未声明</span>}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt>迁移</dt>
-                    <dd>
-                      {plugin.migrations?.length
-                        ? <span className="plugin-options">{plugin.migrations.map(item => <Badge tone="muted" key={item.id}>{item.name}</Badge>)}</span>
-                        : <span className="plugin-none">无</span>}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt>动作</dt>
-                    <dd>
-                      {plugin.actions?.length
-                        ? <span className="plugin-options">{plugin.actions.map(item => <Badge tone="muted" key={item.id}>{item.name}</Badge>)}</span>
-                        : <span className="plugin-none">无</span>}
-                    </dd>
-                  </div>
-                </dl>
+                      )}
+                    </span>
+                  </span>
+                  <ChevronRight size={16} strokeWidth={1.75} color="var(--text-weak)" aria-hidden="true" />
+                </button>
+                {plugin.problem && <Banner tone="err">{plugin.problem}</Banner>}
                 <PluginConfig plugin={plugin} />
+                <footer
+                  className="plugin-card-actions"
+                  style={{
+                    justifyContent: "flex-end",
+                    paddingTop: "var(--s2)",
+                    borderTop: "var(--border-width) solid var(--border)",
+                  }}
+                >
+                  <Switch
+                    checked={plugin.enabled}
+                    disabled={busy}
+                    ariaLabel={(plugin.enabled ? "停用 " : "启用 ") + plugin.name}
+                    onChange={checked => void setEnabled(plugin, checked)}
+                  />
+                  <Menu
+                    ariaLabel={plugin.name + "更多操作"}
+                    trigger={<MoreHorizontal size={16} strokeWidth={1.75} />}
+                    items={[
+                      {
+                        label: "查看详情",
+                        onSelect: () => setPluginDetailId(plugin.id),
+                      },
+                      {
+                        label: plugin.enabled ? "停用" : "启用",
+                        onSelect: () => void setEnabled(plugin, !plugin.enabled),
+                        disabledReason: busy ? "正在更新插件" : undefined,
+                      },
+                      {
+                        label: "卸载",
+                        danger: true,
+                        onSelect: () => setRemoving(plugin),
+                        disabledReason: busy ? "正在更新插件" : undefined,
+                      },
+                    ]}
+                  />
+                </footer>
               </article>
             ))}
           </div>
@@ -281,6 +292,54 @@ export function PluginCenter() {
           {error && <Banner tone="err">{error}</Banner>}
         </form>
       </Drawer>
+
+      {detailPlugin && (
+        <Drawer
+          open
+          onClose={() => setPluginDetailId("")}
+          title={detailPlugin.name}
+          width={560}
+        >
+          {detailPlugin.problem && <Banner tone="err">{detailPlugin.problem}</Banner>}
+          {detailPlugin.description && <p className="plugin-card-description">{detailPlugin.description}</p>}
+          <dl className="plugin-capability-groups">
+            <div>
+              <dt>来源</dt>
+              <dd>
+                {detailPlugin.sources?.length
+                  ? <SourceList sources={detailPlugin.sources} />
+                  : <span className="plugin-none">未声明</span>}
+              </dd>
+            </div>
+            <div>
+              <dt>环境</dt>
+              <dd>
+                {detailPlugin.environment ? (
+                  <span className="plugin-options">
+                    {detailPlugin.environment.options.map(option => <Badge tone="muted" key={option}>{option}</Badge>)}
+                  </span>
+                ) : <span className="plugin-none">未声明</span>}
+              </dd>
+            </div>
+            <div>
+              <dt>迁移</dt>
+              <dd>
+                {detailPlugin.migrations?.length
+                  ? <span className="plugin-options">{detailPlugin.migrations.map(item => <Badge tone="muted" key={item.id}>{item.name}</Badge>)}</span>
+                  : <span className="plugin-none">无</span>}
+              </dd>
+            </div>
+            <div>
+              <dt>动作</dt>
+              <dd>
+                {detailPlugin.actions?.length
+                  ? <span className="plugin-options">{detailPlugin.actions.map(item => <Badge tone="muted" key={item.id}>{item.name}</Badge>)}</span>
+                  : <span className="plugin-none">无</span>}
+              </dd>
+            </div>
+          </dl>
+        </Drawer>
+      )}
 
       <Dialog
         open={Boolean(removing)}

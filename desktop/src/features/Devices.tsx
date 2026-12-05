@@ -74,6 +74,20 @@ const panelItems = [
   { id: "apps", label: "App" },
 ];
 
+function useMediaQuery(query: string) {
+  const [matches, setMatches] = useState(() => window.matchMedia(query).matches);
+
+  useEffect(() => {
+    const media = window.matchMedia(query);
+    const update = () => setMatches(media.matches);
+    update();
+    media.addEventListener("change", update);
+    return () => media.removeEventListener("change", update);
+  }, [query]);
+
+  return matches;
+}
+
 function deviceLabel(device?: DeviceView, deviceId = device?.deviceId ?? "") {
   if (!device) return deviceId.slice(-8);
   return device.name?.trim() || `${platformLabel(device.platform)} · ${deviceKindLabel(device.kind)} · ${device.deviceId.slice(-8)}`;
@@ -122,6 +136,8 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
     setPage,
     navigate,
   } = useStudio();
+  const compactLayout = useMediaQuery("(max-width: 1180px)");
+  const drawerLayout = useMediaQuery("(max-width: 1023px)");
   const visibleDevices = online ? devices : [];
   const discoveryNotices = useMemo(() => {
     const byPlatform = new Map<Platform, { message: string; reason: string }>();
@@ -141,6 +157,7 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
   }, [deviceFailures]);
   const [selectedId, setSelectedId] = useState(initialDeviceId);
   const [panel, setPanel] = useState<Panel>("inspect");
+  const [sidePanelOpen, setSidePanelOpen] = useState(() => !compactLayout);
   const [addOpen, setAddOpen] = useState(false);
   const [addTab, setAddTab] = useState<AddTab>("usb");
   const [detailOpen, setDetailOpen] = useState(false);
@@ -179,6 +196,10 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
   }, [initialDeviceId]);
 
   useEffect(() => {
+    setSidePanelOpen(!compactLayout);
+  }, [compactLayout]);
+
+  useEffect(() => {
     if (!visibleDevices.length) {
       if (!initialSelection.current) setSelectedId("");
       return;
@@ -197,6 +218,8 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
 
   const selected = visibleDevices.find(device => device.deviceId === selectedId);
   const state = selected ? deviceStatus(selected) : undefined;
+  const needsPrepare = selected?.state === "needsPrepare";
+  const inspecting = sidePanelOpen && panel === "inspect";
   const inspectionNodes = useMemo(
     () => inspection ? inspectorNodes(inspection.tree) : [],
     [inspection],
@@ -222,10 +245,10 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
   }, [workspace, selectedId]);
 
   useEffect(() => {
-    if (panel !== "inspect" || !selected || inspection || inspectionBusy ||
+    if (!inspecting || !selected || inspection || inspectionBusy ||
         state?.label === "需要准备" || state?.label === "出错") return;
     void inspectTree();
-  }, [panel, selectedId, state?.label]);
+  }, [inspecting, selectedId, state?.label]);
 
   async function inspectTree() {
     if (!selected || !online || inspectionBusy) return;
@@ -272,7 +295,7 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
         throw new Error(localizeDeviceReason(outcome?.reason) || "准备失败。");
       await refreshDevices();
       toast("设备已准备", "ok");
-      if (panel === "inspect") void inspectTree();
+      if (inspecting) void inspectTree();
     } catch (reason) {
       setPrepareError(reason instanceof Error
         ? localizeDeviceReason(reason.message) || "准备失败。"
@@ -344,7 +367,7 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
       if (outcome?.ok === false) throw new Error("设备没有执行这次操作。");
       setInspection(undefined);
       setSelectedNodeId("");
-      if (panel === "inspect") void inspectTree();
+      if (inspecting) void inspectTree();
       return true;
     } catch (reason) {
       setFrameError(reason instanceof Error
@@ -364,7 +387,7 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
   }
 
   function pointerDown(event: ReactPointerEvent<HTMLDivElement>) {
-    if (event.button !== 0 || panel === "inspect") return;
+    if (event.button !== 0 || inspecting) return;
     const point = pointFromEvent(event.clientX, event.clientY);
     if (!point) return;
     event.preventDefault();
@@ -416,6 +439,15 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
     const x = Math.round((selectedNode.bounds[0] + selectedNode.bounds[2]) / 2);
     const y = Math.round((selectedNode.bounds[1] + selectedNode.bounds[3]) / 2);
     void act({ action: "tap", x, y });
+  }
+
+  function toggleInspector() {
+    if (inspecting) {
+      setSidePanelOpen(false);
+      return;
+    }
+    setPanel("inspect");
+    setSidePanelOpen(true);
   }
 
   async function submitText(event: FormEvent) {
@@ -508,10 +540,11 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
         </section>
         <section className="devices-section">
           <h3>代理与证书</h3>
-          {selected.proxy?.address && (
+          {(selected.proxy?.address || selected.proxy?.hint) && (
             <p className="devices-note">
-              代理地址 <code>{selected.proxy.address}</code>
-              {selected.proxy.hint ? ` · ${selected.proxy.hint}` : ""}
+              {selected.proxy?.address && <>代理地址 <code>{selected.proxy.address}</code></>}
+              {selected.proxy?.address && selected.proxy?.hint && <br />}
+              {selected.proxy?.hint && <>代理提示 {selected.proxy.hint}</>}
             </p>
           )}
           <div className="devices-inline">
@@ -547,6 +580,84 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
         </section>
       </div>
     </Drawer>
+  );
+
+  const sidePanelContent = (
+    <>
+      <Tabs items={panelItems} value={panel} onChange={id => setPanel(id as Panel)} />
+      <div className="device-side-content">
+        {panel === "inspect" && (
+          <div className="device-inspect-panel">
+            <div className="device-panel-actions">
+              <Button
+                size="sm"
+                variant="ghost"
+                icon={<RefreshCw size={15} strokeWidth={1.75} />}
+                disabled={!selected || !online || inspectionBusy}
+                onClick={() => void inspectTree()}
+              >
+                {inspectionBusy ? "读取中..." : "刷新界面"}
+              </Button>
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={!selectedNode || !online || frameBusy}
+                onClick={tapSelectedNode}
+              >
+                点击所选
+              </Button>
+            </div>
+            {inspectionError && <Banner tone="err">{inspectionError}</Banner>}
+            {!inspection ? (
+              <EmptyState
+                icon={<ScanSearch size={32} strokeWidth={1.75} />}
+                title={inspectionBusy ? "正在读取界面" : "还没有界面树"}
+                description={inspectionBusy ? "稍后显示元素和定位建议。" : "点击刷新界面读取当前元素。"}
+              />
+            ) : (
+              <>
+                <div className="device-tree-search">
+                  <ScanSearch size={14} strokeWidth={1.75} aria-hidden="true" />
+                  <input
+                    value={treeQuery}
+                    onChange={event => setTreeQuery(event.target.value)}
+                    placeholder="筛选元素"
+                    aria-label="筛选元素"
+                  />
+                  <span>{filteredNodes.length}</span>
+                </div>
+                <div className="device-tree-scroll">
+                  {filteredNodes.length
+                    ? <InspectorElementTree
+                        nodes={filteredNodes}
+                        selectedId={selectedNodeId}
+                        onSelect={setSelectedNodeId}
+                      />
+                    : <p className="devices-note">没有匹配的元素。</p>}
+                </div>
+                <InspectorProperties snapshot={inspection} selected={selectedNode} />
+              </>
+            )}
+          </div>
+        )}
+        {panel === "logs" && selected && (
+          <LogPanel
+            key={selected.deviceId}
+            workspace={workspace}
+            deviceId={selected.deviceId}
+            active
+          />
+        )}
+        {panel === "apps" && selected && (
+          <AppManagement
+            key={selected.deviceId}
+            workspace={workspace}
+            device={selected}
+            online={online}
+          />
+        )}
+      </div>
+    </>
   );
 
   return (
@@ -598,25 +709,23 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
             <div className="device-list-rows">
               {visibleDevices.map(device => {
                 const itemState = deviceStatus(device);
-                const occupied = deviceOccupiedText(device);
                 return (
                   <button
                     type="button"
                     key={device.deviceId}
-                    className={"device-list-row" + (device.deviceId === selectedId ? " is-selected" : "")}
+                    className={[
+                      "ui-list-row",
+                      "device-list-row",
+                      device.deviceId === selectedId ? "is-selected" : "",
+                    ].filter(Boolean).join(" ")}
                     onClick={() => setSelectedId(device.deviceId)}
                   >
                     <span className="device-list-platform"><PlatformIcon device={device} /></span>
                     <span className="device-list-copy">
-                      <strong>{deviceLabel(device)}</strong>
-                      <span>{platformLabel(device.platform)} · {deviceKindLabel(device.kind)}</span>
-                      <span>
-                        {[connectionLabel(device.connection), occupied !== "未占用" ? occupied : ""]
-                          .filter(Boolean)
-                          .join(" · ")}
+                      <strong title={deviceLabel(device)}>{deviceLabel(device)}</strong>
+                      <span title={`${platformLabel(device.platform)} · ${deviceKindLabel(device.kind)} · ${connectionLabel(device.connection)}`}>
+                        {platformLabel(device.platform)} · {deviceKindLabel(device.kind)} · {connectionLabel(device.connection)}
                       </span>
-                      <span>抓包证书 · {captureCALabel(device.ca)}</span>
-                      {device.proxy?.hint && <span>{device.proxy.hint}</span>}
                     </span>
                     <StatusDot tone={itemState.tone} label={itemState.label} />
                   </button>
@@ -646,8 +755,16 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
               <div className="device-stage-actions">
                 <Button
                   size="sm"
+                  variant={needsPrepare ? "primary" : "secondary"}
                   icon={<Cable size={15} strokeWidth={1.75} />}
                   disabled={!selected || !online || !!preparingId}
+                  disabledReason={!selected
+                    ? "先选择设备"
+                    : !online
+                      ? "等待 Engine 连接"
+                      : preparingId
+                        ? "正在准备设备"
+                        : undefined}
                   onClick={() => void performPrepare()}
                 >
                   {preparingId ? "准备中..." : "准备设备"}
@@ -655,24 +772,39 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
                 <Button
                   size="sm"
                   variant="ghost"
-                  icon={<Wifi size={15} strokeWidth={1.75} />}
-                  onClick={() => { setAddTab("wireless"); setAddOpen(true); }}
-                >
-                  无线连接
-                </Button>
-                <Button
-                  size="sm"
-                  variant="ghost"
                   icon={<CirclePlay size={15} strokeWidth={1.75} />}
                   disabled={!selected || !online || recordingBusy}
+                  disabledReason={!selected
+                    ? "先选择设备"
+                    : !online
+                      ? "等待 Engine 连接"
+                      : recordingBusy
+                        ? "正在开始录制"
+                        : undefined}
                   onClick={() => void beginRecording()}
                 >
                   {recordingBusy ? "正在开始" : "开始录制"}
                 </Button>
+                {compactLayout && (
+                  <Button
+                    size="sm"
+                    variant={inspecting ? "secondary" : "ghost"}
+                    icon={<ScanSearch size={15} strokeWidth={1.75} />}
+                    aria-pressed={inspecting}
+                    onClick={toggleInspector}
+                  >
+                    {inspecting ? "收起检查" : "元素检查"}
+                  </Button>
+                )}
                 <Menu
-                  ariaLabel="设备操作"
+                  ariaLabel="更多设备操作"
                   trigger={<Ellipsis size={16} strokeWidth={1.75} />}
                   items={[
+                    {
+                      label: "无线连接",
+                      onSelect: () => { setAddTab("wireless"); setAddOpen(true); },
+                      disabledReason: online ? undefined : "等待 Engine 连接",
+                    },
                     {
                       label: "设备详情",
                       onSelect: () => setDetailOpen(true),
@@ -716,7 +848,7 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
                       deviceId={selected.deviceId}
                       onGeometry={(width, height) => setScreenSize({ width, height })}
                     />
-                    {panel === "inspect" && inspection && (
+                    {inspecting && inspection && (
                       <InspectorOverlay
                         snapshot={inspection}
                         selected={selectedNodeId}
@@ -724,8 +856,8 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
                       />
                     )}
                     <div
-                      className={"device-touch-surface" + (panel === "inspect" ? " is-disabled" : "")}
-                      tabIndex={panel === "inspect" ? -1 : 0}
+                      className={"device-touch-surface" + (inspecting ? " is-disabled" : "")}
+                      tabIndex={inspecting ? -1 : 0}
                       aria-label="设备操作画面,点击、滑动或长按"
                       onPointerDown={pointerDown}
                       onPointerUp={pointerUp}
@@ -775,86 +907,26 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
             </footer>
           </section>
 
-          <aside className="device-side-panel">
-            <Tabs items={panelItems} value={panel} onChange={id => setPanel(id as Panel)} />
-            <div className="device-side-content">
-              {panel === "inspect" && (
-                <div className="device-inspect-panel">
-                  <div className="device-panel-actions">
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      icon={<RefreshCw size={15} strokeWidth={1.75} />}
-                      disabled={!selected || !online || inspectionBusy}
-                      onClick={() => void inspectTree()}
-                    >
-                      {inspectionBusy ? "读取中..." : "刷新界面"}
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      disabled={!selectedNode || !online || frameBusy}
-                      onClick={tapSelectedNode}
-                    >
-                      点击所选
-                    </Button>
-                  </div>
-                  {inspectionError && <Banner tone="err">{inspectionError}</Banner>}
-                  {!inspection ? (
-                    <EmptyState
-                      icon={<ScanSearch size={32} strokeWidth={1.75} />}
-                      title={inspectionBusy ? "正在读取界面" : "还没有界面树"}
-                      description={inspectionBusy ? "稍后显示元素和定位建议。" : "点击刷新界面读取当前元素。"}
-                    />
-                  ) : (
-                    <>
-                      <div className="device-tree-search">
-                        <ScanSearch size={14} strokeWidth={1.75} aria-hidden="true" />
-                        <input
-                          value={treeQuery}
-                          onChange={event => setTreeQuery(event.target.value)}
-                          placeholder="筛选元素"
-                          aria-label="筛选元素"
-                        />
-                        <span>{filteredNodes.length}</span>
-                      </div>
-                      <div className="device-tree-scroll">
-                        {filteredNodes.length
-                          ? <InspectorElementTree
-                              nodes={filteredNodes}
-                              selectedId={selectedNodeId}
-                              onSelect={setSelectedNodeId}
-                            />
-                          : <p className="devices-note">没有匹配的元素。</p>}
-                      </div>
-                      <InspectorProperties snapshot={inspection} selected={selectedNode} />
-                    </>
-                  )}
-                </div>
-              )}
-              {panel === "logs" && selected && (
-                <LogPanel
-                  key={selected.deviceId}
-                  workspace={workspace}
-                  deviceId={selected.deviceId}
-                  active
-                />
-              )}
-              {panel === "apps" && selected && (
-                <AppManagement
-                  key={selected.deviceId}
-                  workspace={workspace}
-                  device={selected}
-                  online={online}
-                />
-              )}
-            </div>
-          </aside>
+          {sidePanelOpen && !drawerLayout && (
+            <aside className="device-side-panel">
+              {sidePanelContent}
+            </aside>
+          )}
         </div>
       )}
 
       {addDrawer}
       {detailDrawer}
+      {drawerLayout && (
+        <Drawer
+          open={sidePanelOpen}
+          onClose={() => setSidePanelOpen(false)}
+          title="设备检查"
+          width={420}
+        >
+          <div className="device-side-panel-content">{sidePanelContent}</div>
+        </Drawer>
+      )}
       <Dialog
         open={renameOpen}
         onClose={() => setRenameOpen(false)}
