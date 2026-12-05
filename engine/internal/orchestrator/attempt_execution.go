@@ -108,6 +108,11 @@ func (o *Orchestrator) ExecuteCell(ctx context.Context, job CellJob) error {
 	status, reason := rundir.StatusFailed, ""
 	defer func() {
 		c.closeFlows(context.WithoutCancel(ctx))
+		if o.WebViews != nil {
+			if err := o.WebViews.CloseAttempt(context.WithoutCancel(ctx), c.workspaceID, c.attemptID); err != nil {
+				slog.Warn("close attempt webviews", "runId", c.runID, "caseId", job.Cell.CaseID(), "deviceId", c.device.DeviceID, "error", err)
+			}
+		}
 		c.dropEvidence()
 		if err := job.Cell.Finish(status, reason, c.failedStep); err != nil {
 			slog.Error("finish run cell", "runId", c.runID, "caseId", job.Cell.CaseID(), "deviceId", c.device.DeviceID, "error", err)

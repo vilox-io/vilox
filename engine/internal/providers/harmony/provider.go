@@ -227,6 +227,9 @@ func (p *Provider) ExecutePreparation(ctx context.Context, r contracts.Preparati
 		}
 		return providers.PreparationResult{Resources: providers.FinishedResources(r, index)}, nil
 	case "launch":
+		if e := p.terminateApp(ctx, r.BaseDevice, "dev.vilox.mobile", providers.Run); e != nil {
+			return providers.PreparationResult{}, e
+		}
 		_, raw, e := p.LoadBootstrap(r)
 		if e != nil {
 			return providers.PreparationResult{}, e

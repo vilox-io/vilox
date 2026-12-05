@@ -65,7 +65,7 @@ python3 lab/run.py \
   --upstream-ca /absolute/new-output/fresh-tls-material/ca.pem \
   --device EXACT_DEVICE_ID \
   --output /absolute/new-output/new-run.json \
-  --case network.vilox.ts
+  --case tests/network.vilox.ts
 ```
 
 Only Vilox trusts the generated lab-server CA as an upstream CA through the

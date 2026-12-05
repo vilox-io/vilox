@@ -54,7 +54,13 @@ func (s *Server) response(result any, e error) contracts.APIResponse {
 		code = "REVISION_CONFLICT"
 	}
 
-	return contracts.APIResponse{Error: contracts.APIError{Code: code, Message: publicMessage(code), Data: data}, AsOf: seq}
+	message := publicMessage(code)
+	if message == code {
+		if message = errs.Detail(e); message == "" {
+			message = code
+		}
+	}
+	return contracts.APIResponse{Error: contracts.APIError{Code: code, Message: message, Data: data}, AsOf: seq}
 }
 func publicMessage(code string) string {
 	messages := map[string]string{"NATIVE_EXECUTION_INTERRUPTED": "本次执行已中断；恢复连接后可从用例开头重新运行。", "NOT_FOUND": "对象不存在。", "FORBIDDEN": "没有此操作的权限。"}
