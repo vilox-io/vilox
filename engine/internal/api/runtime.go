@@ -53,7 +53,8 @@ func (s *Server) runtimeOperation(ctx context.Context, r contracts.APIRequest) (
 	case "engine.status":
 		return s.Runtime.Status(ctx)
 	case "engine.stop":
-		status, err := s.Runtime.Stop(ctx, true)
+		drain, _ := r.Params["drain"].(bool)
+		status, err := s.Runtime.Stop(ctx, drain)
 		if err != nil {
 			return status, err
 		}
@@ -62,13 +63,5 @@ func (s *Server) runtimeOperation(ctx context.Context, r contracts.APIRequest) (
 	return nil, errors.New("UNKNOWN_METHOD")
 }
 func (s *Server) RuntimeResources(ctx context.Context) ([]runtimecontrol.Resource, error) {
-	resources, err := s.Store.LiveRuntimeResources(ctx)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]runtimecontrol.Resource, 0, len(resources))
-	for _, r := range resources {
-		out = append(out, runtimecontrol.Resource{Kind: r.Kind, ID: r.ID, WorkspaceID: r.Workspace})
-	}
-	return out, nil
+	return []runtimecontrol.Resource{}, nil
 }

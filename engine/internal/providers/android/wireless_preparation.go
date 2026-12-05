@@ -41,8 +41,7 @@ func frozenWirelessIdentity(r contracts.PreparationRecord) (string, string, erro
 }
 
 func (p *Provider) verifiedWirelessTransport(ctx context.Context, r contracts.PreparationRecord) (*lifecycleTransport, error) {
-	_, boot, err := frozenWirelessIdentity(r)
-	if err != nil {
+	if _, _, err := frozenWirelessIdentity(r); err != nil {
 		return nil, err
 	}
 	// The connect step must have published this exact requested address. A
@@ -52,19 +51,9 @@ func (p *Provider) verifiedWirelessTransport(ctx context.Context, r contracts.Pr
 	}
 	carrier := r.BaseDevice
 	carrier.DebugTarget = providers.Parameter(r, "address")
-	transport, err := p.pinTransport(ctx, carrier, boot)
+	transport, err := p.pinTransport(ctx, carrier)
 	if err != nil {
 		return nil, err
 	}
-	if err := p.verifyWirelessTransport(ctx, r, transport); err != nil {
-		return nil, err
-	}
 	return transport, nil
-}
-
-func (p *Provider) verifyWirelessTransport(ctx context.Context, r contracts.PreparationRecord, transport *lifecycleTransport) error {
-	if transport.target != providers.Parameter(r, "address") {
-		return errors.New("ANDROID_REQUESTED_WIRELESS_CARRIER_NOT_VERIFIED")
-	}
-	return nil
 }

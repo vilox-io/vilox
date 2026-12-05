@@ -1,9 +1,7 @@
 package providers
 
 import (
-	"crypto/sha256"
 	"dev.vilox/engine/internal/contracts"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -24,31 +22,29 @@ func FreezeNamedFile(r *AgentRegistry, record contracts.PreparationRecord, sourc
 	if err := os.MkdirAll(filepath.Dir(target), 0700); err != nil {
 		return "", err
 	}
-	_, err := copyArtifactFile(source, target)
-	if err != nil {
+	if err := copyArtifactFile(source, target); err != nil {
 		return "", err
 	}
 	return target, nil
 }
-func copyArtifactFile(source, target string) (string, error) {
+func copyArtifactFile(source, target string) error {
 	info, err := os.Lstat(source)
 	if err != nil {
-		return "", err
+		return err
 	}
 	if !info.Mode().IsRegular() {
-		return "", errors.New("PREPARATION_ARTIFACT_NOT_REGULAR")
+		return errors.New("PREPARATION_ARTIFACT_NOT_REGULAR")
 	}
 	input, err := os.Open(source)
 	if err != nil {
-		return "", err
+		return err
 	}
 	defer input.Close()
 	output, err := os.OpenFile(target, os.O_CREATE|os.O_EXCL|os.O_WRONLY, info.Mode().Perm()&0700)
 	if err != nil {
-		return "", err
+		return err
 	}
-	hash := sha256.New()
-	_, err = io.Copy(io.MultiWriter(output, hash), io.LimitReader(input, 2<<30+1))
+	_, err = io.Copy(output, io.LimitReader(input, 2<<30+1))
 	if err == nil {
 		err = output.Sync()
 	}
@@ -57,16 +53,16 @@ func copyArtifactFile(source, target string) (string, error) {
 		err = closeErr
 	}
 	if err != nil {
-		return "", err
+		return err
 	}
 	stat, err := os.Stat(target)
 	if err != nil {
-		return "", err
+		return err
 	}
 	if stat.Size() > 2<<30 {
-		return "", errors.New("PREPARATION_ARTIFACT_BUDGET")
+		return errors.New("PREPARATION_ARTIFACT_BUDGET")
 	}
-	return hex.EncodeToString(hash.Sum(nil)), nil
+	return nil
 }
 
 // ProductEntry freezes only products actually named by the xctestrun, not its whole directory.
@@ -192,7 +188,7 @@ func PreparedTestProducts(record contracts.PreparationRecord) ([]ProductEntry, e
 	}
 	var entries []ProductEntry
 	if err = json.Unmarshal(raw, &entries); err != nil || len(entries) == 0 {
-		return nil, errors.New("IOS_FROZEN_PRODUCT_PLAN_REQUIRED")
+		return nil, errors.New("IOS_PRODUCT_PLAN_REQUIRED")
 	}
 	return entries, nil
 }
@@ -232,7 +228,7 @@ func FreezeTestProducts(r *AgentRegistry, record contracts.PreparationRecord) (s
 			}
 			continue
 		}
-		if _, e := copyArtifactFile(original, destination); e != nil {
+		if e := copyArtifactFile(original, destination); e != nil {
 			return "", "", e
 		}
 		if err = os.Chmod(destination, os.FileMode(entry.Mode)); err != nil {

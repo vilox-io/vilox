@@ -83,6 +83,7 @@ type Flow struct {
 	ResponseTrailers     map[string]string `json:"responseTrailers,omitempty"`
 	RequestBody          string            `json:"requestBody,omitempty"`
 	RequestBodyBase64    bool              `json:"requestBodyBase64,omitempty"`
+	RequestBodySHA256    string            `json:"-"`
 	ResponseBody         string            `json:"responseBody,omitempty"`
 	ResponseBodyBase64   bool              `json:"responseBodyBase64,omitempty"`
 	RequestDecoded       bool              `json:"requestDecoded,omitempty"`
@@ -105,7 +106,6 @@ type capturePlane struct {
 	hosts           []string
 	devices         map[string]*captureDevice
 	endpoints       map[string]*captureEndpoint
-	retired         map[string]*captureEndpoint
 	deviceMocks     map[string][]Rule
 	mockAttempts    map[string]string
 	mockStates      map[string]*mockSequenceState
@@ -128,7 +128,6 @@ type captureDevice struct {
 	Reverse   bool
 	SystemSet bool
 	Active    bool
-	Proxy     DeviceProxyMode
 }
 
 type DeviceProxyMode string
@@ -157,7 +156,6 @@ func newCapturePlane() *capturePlane {
 	return &capturePlane{
 		devices:      map[string]*captureDevice{},
 		endpoints:    map[string]*captureEndpoint{},
-		retired:      map[string]*captureEndpoint{},
 		deviceMocks:  map[string][]Rule{},
 		mockAttempts: map[string]string{},
 		mockStates:   map[string]*mockSequenceState{},
@@ -250,7 +248,6 @@ func (n *Netplane) EnsureDevice(ctx context.Context, device contracts.Device) (s
 			n.serveCapture(ep, w, r)
 		})}
 		n.capture.endpoints[key] = ep
-		delete(n.capture.retired, key)
 		go func() {
 			_ = ep.server.Serve(listener)
 		}()
@@ -301,11 +298,6 @@ func (n *Netplane) EnsureDevice(ctx context.Context, device contracts.Device) (s
 		n.capture.devices[device.DeviceID].Reverse = true
 		n.capture.mu.Unlock()
 	}
-	n.capture.mu.Lock()
-	if capture := n.capture.devices[device.DeviceID]; capture != nil {
-		capture.Proxy = deviceProxyMode(device)
-	}
-	n.capture.mu.Unlock()
 	return proxy, nil
 }
 
@@ -404,9 +396,6 @@ func (n *Netplane) StopDevice(ctx context.Context, deviceID string) error {
 	}
 	if !remaining {
 		delete(n.capture.endpoints, device.Key)
-		if ep != nil {
-			n.capture.retired[device.Key] = ep
-		}
 	}
 	iosRemaining := false
 	for _, current := range n.capture.devices {
@@ -626,9 +615,6 @@ func (n *Netplane) captureFlows(deviceID, query string, seq int64) []FlowSummary
 		if ep := n.capture.endpoints[address]; ep != nil {
 			endpoints = append(endpoints, ep)
 		}
-		if ep := n.capture.retired[address]; ep != nil {
-			endpoints = append(endpoints, ep)
-		}
 	}
 	n.capture.mu.Unlock()
 	result := []FlowSummary{}
@@ -659,9 +645,6 @@ func (n *Netplane) Flow(id string) (Flow, error) {
 	n.capture.mu.Lock()
 	endpoints := make([]*captureEndpoint, 0, len(n.capture.endpoints))
 	for _, ep := range n.capture.endpoints {
-		endpoints = append(endpoints, ep)
-	}
-	for _, ep := range n.capture.retired {
 		endpoints = append(endpoints, ep)
 	}
 	n.capture.mu.Unlock()
@@ -993,10 +976,21 @@ func (n *Netplane) forwardCapture(w http.ResponseWriter, r *http.Request, scheme
 	}
 	r.Body = replay
 	flow.Truncated = truncated
+	if !truncated {
+		flow.RequestBodySHA256 = fmt.Sprintf("%x", sha256.Sum256(requestBody))
+	}
 	decodedRequest := decodeCapturedBody(requestBody, r.Header.Get("Content-Encoding"))
 	flow.RequestBody, flow.RequestBodyBase64 = bodyText(decodedRequest)
 
-	rule := n.matchCaptureRule(flow.DeviceID, r)
+	matchContext, cancelMatch := context.WithTimeout(r.Context(), 30*time.Second)
+	rule, matchErr := n.matchCaptureRule(matchContext, flow.DeviceID, r, requestBody, truncated, flow.RequestBodySHA256)
+	cancelMatch()
+	if matchErr != nil {
+		flow.Error = "request_match_unavailable"
+		http.Error(w, "request match unavailable", http.StatusBadGateway)
+		n.finishFlow(ep, flow, started, "")
+		return
+	}
 	if rule != nil && rule.Action == "mock" && rule.State != nil {
 		var exhausted string
 		rule, exhausted = n.advanceMockSequence(flow.DeviceID, *rule)
@@ -1115,7 +1109,13 @@ func (n *Netplane) forwardCapture(w http.ResponseWriter, r *http.Request, scheme
 		}
 	}
 	if rule != nil && rule.Direction == "request" {
-		patched, patchErr := n.applyCapturePatch(ep.workspace, rule, decodedRequest, r.Header.Get("Grpc-Encoding"))
+		var patched []byte
+		var patchErr error
+		if rule.Action == "jsonPatch" && !jsonMediaType(r.Header.Get("Content-Type")) {
+			patchErr = errors.New("JSON_CONTENT_TYPE_REQUIRED")
+		} else {
+			patched, patchErr = n.applyCapturePatch(ep.workspace, rule, decodedRequest, r.Header.Get("Grpc-Encoding"))
+		}
 		if patchErr == nil {
 			outgoing.Body = io.NopCloser(bytes.NewReader(patched))
 			outgoing.ContentLength = int64(len(patched))
@@ -1123,6 +1123,12 @@ func (n *Netplane) forwardCapture(w http.ResponseWriter, r *http.Request, scheme
 			outgoing.Header.Set("Content-Length", strconv.Itoa(len(patched)))
 			flow.RequestBody, flow.RequestBodyBase64 = bodyText(patched)
 			flow.Patched = true
+		} else if rule.OnError != "passThrough" {
+			flow.Incomplete = true
+			flow.Error = "request_rewrite_not_applied"
+			http.Error(w, "request rewrite failed", http.StatusBadGateway)
+			n.finishFlow(ep, flow, started, "")
+			return
 		}
 	}
 	if webSocketUpgrade(r) {
@@ -1201,7 +1207,13 @@ func (n *Netplane) forwardCapture(w http.ResponseWriter, r *http.Request, scheme
 		}
 		decoded := decodeCapturedBody(raw, response.Header.Get("Content-Encoding"))
 		flow.ResponseBody, flow.ResponseBodyBase64 = bodyText(decoded)
-		patched, patchErr := n.applyCapturePatch(ep.workspace, rule, decoded, response.Header.Get("Grpc-Encoding"))
+		var patched []byte
+		var patchErr error
+		if rule.Action == "jsonPatch" && !jsonMediaType(response.Header.Get("Content-Type")) {
+			patchErr = errors.New("JSON_CONTENT_TYPE_REQUIRED")
+		} else {
+			patched, patchErr = n.applyCapturePatch(ep.workspace, rule, decoded, response.Header.Get("Grpc-Encoding"))
+		}
 		if patchErr == nil {
 			flow.OriginalResponseBody = flow.ResponseBody
 			flow.ResponseBody, flow.ResponseBodyBase64 = bodyText(patched)
@@ -1211,6 +1223,13 @@ func (n *Netplane) forwardCapture(w http.ResponseWriter, r *http.Request, scheme
 			w.WriteHeader(response.StatusCode)
 			_, _ = w.Write(patched)
 		} else {
+			if rule.OnError != "passThrough" {
+				flow.Incomplete = true
+				flow.Error = "response_rewrite_not_applied"
+				http.Error(w, "response rewrite failed", http.StatusBadGateway)
+				n.finishFlow(ep, flow, started, "")
+				return
+			}
 			w.WriteHeader(response.StatusCode)
 			_, _ = w.Write(raw)
 		}
@@ -1289,34 +1308,36 @@ func (n *Netplane) advanceMockSequence(deviceID string, rule Rule) (*Rule, strin
 	return &rule, state.Exhaustion
 }
 
-func (n *Netplane) matchCaptureRule(deviceID string, r *http.Request) *Rule {
+func (n *Netplane) matchCaptureRule(ctx context.Context, deviceID string, r *http.Request, requestBody []byte, truncated bool, requestBodySHA256 string) (*Rule, error) {
 	n.capture.mu.Lock()
 	deviceRules := append([]Rule{}, n.capture.deviceMocks[deviceID]...)
 	sceneRules := append([]Rule{}, n.capture.sceneRules...)
 	n.capture.mu.Unlock()
-	if rule := selectCaptureRule(deviceRules, r); rule != nil {
-		return rule
+	if rule, err := selectCaptureRule(ctx, deviceRules, r, requestBody, truncated, requestBodySHA256); err != nil || rule != nil {
+		return rule, err
 	}
-	return selectCaptureRule(sceneRules, r)
+	return selectCaptureRule(ctx, sceneRules, r, requestBody, truncated, requestBodySHA256)
 }
 
-func selectCaptureRule(rules []Rule, r *http.Request) *Rule {
+func selectCaptureRule(ctx context.Context, rules []Rule, r *http.Request, requestBody []byte, truncated bool, requestBodySHA256 string) (*Rule, error) {
 	if len(rules) == 0 {
-		return nil
+		return nil, nil
 	}
 	patterns := map[string]*regexp.Regexp{}
-	valid := rules[:0]
 	for _, rule := range rules {
-		if rule.PathRegex != "" {
-			pattern, err := regexp.Compile(rule.PathRegex)
-			if err != nil {
-				continue
-			}
-			patterns[rule.PathRegex] = pattern
+		if rule.PathRegex == "" {
+			continue
 		}
-		valid = append(valid, rule)
+		if pattern := patterns[rule.PathRegex]; pattern != nil {
+			continue
+		}
+		pattern, err := regexp.Compile(rule.PathRegex)
+		if err != nil {
+			return nil, err
+		}
+		patterns[rule.PathRegex] = pattern
 	}
-	return selectRule(valid, &requestMatch{request: r, patterns: patterns})
+	return selectRule(ctx, rules, &requestMatch{request: r, patterns: patterns, sha256: requestBodySHA256, body: requestBodyMatcher{request: r, wire: requestBody}, bodyUnavailable: truncated})
 }
 
 func (n *Netplane) finishFlow(ep *captureEndpoint, flow *Flow, started time.Time, failure string) {
@@ -1431,19 +1452,21 @@ func (n *Netplane) mockRuleBody(ctx context.Context, rule Rule) ([]byte, error) 
 		if descriptor == "" && n.Descriptors != nil {
 			descriptor, _ = n.Descriptors.DescriptorForMessage(ctx, rule.MessageType)
 		}
-		if descriptor != "" {
-			schemas, err := LoadProto(ctx, nil, nil, descriptor)
+		if descriptor == "" && len(rule.SchemaSources) == 0 && len(rule.SchemaRoots) == 0 {
+			return nil, errors.New("COMPILED_SCHEMA_REQUIRED")
+		}
+		schemas, err := LoadProto(ctx, rule.SchemaSources, rule.SchemaRoots, descriptor)
+		if err != nil {
+			return nil, err
+		}
+		if body, err = schemas.FromJSON(rule.MessageType, body); err != nil {
+			return nil, err
+		}
+		if rule.Grpc {
+			encoding := firstHeaderValue(rule.Headers, "grpc-encoding")
+			body, err = EncodeGRPC([]GRPCMessage{{Compressed: encoding != "" && encoding != "identity", Body: body}}, encoding)
 			if err != nil {
 				return nil, err
-			}
-			if body, err = schemas.FromJSON(rule.MessageType, body); err != nil {
-				return nil, err
-			}
-			if rule.Grpc {
-				body, err = EncodeGRPC([]GRPCMessage{{Body: body}}, firstHeaderValue(rule.Headers, "grpc-encoding"))
-				if err != nil {
-					return nil, err
-				}
 			}
 		}
 	}
@@ -1474,7 +1497,7 @@ func (n *Netplane) applyCapturePatch(workspace string, rule *Rule, body []byte, 
 	if descriptor == "" && n.Descriptors != nil {
 		descriptor, _ = n.Descriptors.DescriptorForMessage(context.Background(), rule.MessageType)
 	}
-	if descriptor == "" || rule.MessageType == "" {
+	if rule.MessageType == "" || descriptor == "" && len(rule.SchemaSources) == 0 && len(rule.SchemaRoots) == 0 {
 		return nil, errors.New("COMPILED_SCHEMA_REQUIRED")
 	}
 	var err error
@@ -1483,7 +1506,7 @@ func (n *Netplane) applyCapturePatch(workspace string, rule *Rule, body []byte, 
 			return nil, err
 		}
 	}
-	schemas, err := LoadProto(context.Background(), nil, nil, descriptor)
+	schemas, err := LoadProto(context.Background(), rule.SchemaSources, rule.SchemaRoots, descriptor)
 	if err != nil {
 		return nil, err
 	}
@@ -1495,7 +1518,7 @@ func (n *Netplane) applyCapturePatch(workspace string, rule *Rule, body []byte, 
 	if err != nil || !rule.Grpc {
 		return body, err
 	}
-	return EncodeGRPC([]GRPCMessage{{Body: body}}, encoding)
+	return EncodeGRPC([]GRPCMessage{{Compressed: encoding != "" && encoding != "identity", Body: body}}, encoding)
 }
 
 func setAndroidProxy(ctx context.Context, device contracts.Device, proxy string) error {
@@ -1557,7 +1580,6 @@ func (n *Netplane) closeCapture() error {
 	restore := n.capture.macProxyStarted
 	n.capture.endpoints = map[string]*captureEndpoint{}
 	n.capture.devices = map[string]*captureDevice{}
-	n.capture.retired = map[string]*captureEndpoint{}
 	n.capture.macProxyStarted = false
 	n.capture.mu.Unlock()
 	var result error

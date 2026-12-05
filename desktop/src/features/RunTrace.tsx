@@ -71,7 +71,7 @@ function StepIcon({ status }: { status: string }) {
   return <CircleDashed size={16} strokeWidth={1.75} />;
 }
 
-export function assertionValue(value: unknown) {
+function assertionValue(value: unknown) {
   if (value === undefined) return "—";
   if (value === null) return "null";
   if (typeof value === "string") return value;

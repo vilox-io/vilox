@@ -45,16 +45,9 @@ export interface AuthorExecution {
   rejectedOperations: Array<{ job: { readonly observed: boolean }; index: number; error: unknown }>;
   failures: AuthorFailure[];
 }
-export interface Asset {
-  path: string;
-  hash: string;
-  base64: string;
-}
 interface RuntimeState {
   root: string;
-  debug?: boolean;
   tests: Registration[];
-  assets: Record<string, Asset>;
   currentFile: string;
   socket?: string;
   workspaceId?: string;
@@ -62,7 +55,6 @@ interface RuntimeState {
   signal: AbortSignal;
   rpcCount?: number;
   inputRefs?: Set<string>;
-  frozen: boolean;
   context?: TestContext;
   projectConfig?: Record<string, unknown>;
   dialogRecovery?: (operation: string, params: object, send: () => Promise<unknown>) => Promise<unknown>;

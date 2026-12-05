@@ -24,21 +24,14 @@ func (p *Provider) simulatorBoot(ctx context.Context, d contracts.Device) (strin
 	if err != nil || !coreDeviceUUID.MatchString(hostBoot) {
 		return "", errors.New("iOS simulator host boot identity unavailable")
 	}
-	readManager := func() (providers.RuntimeProcessIdentity, error) {
-		raw, err := p.simulator(ctx, d, "spawn", "launchctl", "managerpid")
-		pid, parseErr := strconv.Atoi(strings.TrimSpace(string(raw)))
-		if err != nil || parseErr != nil || pid <= 1 {
-			return providers.RuntimeProcessIdentity{}, errors.New("iOS simulator boot manager unavailable")
-		}
-		process, exists, err := providers.ReadRuntimeProcess(pid)
-		if err != nil || !exists || process.Seconds == 0 || process.Microseconds >= 1_000_000 || !filepath.IsAbs(process.Executable) || !strings.HasSuffix(process.Executable, "/Contents/Resources/RuntimeRoot/sbin/launchd_sim") {
-			return providers.RuntimeProcessIdentity{}, errors.New("iOS simulator boot process unavailable")
-		}
-		return process, nil
+	managerpid, err := p.simulator(ctx, d, "spawn", "launchctl", "managerpid")
+	pid, parseErr := strconv.Atoi(strings.TrimSpace(string(managerpid)))
+	if err != nil || parseErr != nil || pid <= 1 {
+		return "", errors.New("iOS simulator boot manager unavailable")
 	}
-	manager, err := readManager()
-	if err != nil {
-		return "", err
+	manager, exists, err := providers.ReadRuntimeProcess(pid)
+	if err != nil || !exists || manager.Seconds == 0 || manager.Microseconds >= 1_000_000 || !filepath.IsAbs(manager.Executable) || !strings.HasSuffix(manager.Executable, "/Contents/Resources/RuntimeRoot/sbin/launchd_sim") {
+		return "", errors.New("iOS simulator boot process unavailable")
 	}
 	raw, err := json.Marshal(struct {
 		Simulator string
@@ -86,9 +79,6 @@ func (p *Provider) Boot(ctx context.Context, d contracts.Device) (string, error)
 	}
 	var hello contracts.NativeHello
 	if err := agent.Call(ctx, "hello", map[string]any{"deviceId": d.DeviceID}, &hello); err != nil {
-		return "", err
-	}
-	if err := providers.ValidateHello(hello, d); err != nil {
 		return "", err
 	}
 	proof, err := p.runtimeBoot(ctx, d, hello)

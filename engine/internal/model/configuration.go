@@ -15,9 +15,7 @@ import (
 
 const (
 	GenerateCapability = "generate"
-	DecideCapability   = "decide"
 	VisionCapability   = "vision"
-	ReadTextCapability = "readText"
 )
 
 type settingsData struct {
@@ -118,14 +116,8 @@ func (g *Gateway) Configuration(ctx context.Context, workspace string) (Settings
 
 func supports(protocol, capability string) bool {
 	switch protocol {
-	case "openai-responses":
-		return capability == GenerateCapability || capability == VisionCapability || capability == ReadTextCapability || capability == DecideCapability
-	case "chat-completions", "anthropic-messages":
-		return capability == GenerateCapability || capability == VisionCapability || capability == ReadTextCapability
-	case "rapidocr-api":
-		return capability == ReadTextCapability
-	case "openai-decisions", "typesafe-systemone":
-		return capability == DecideCapability
+	case "openai-responses", "chat-completions", "anthropic-messages":
+		return capability == GenerateCapability || capability == VisionCapability
 	default:
 		return false
 	}
@@ -159,14 +151,11 @@ func (g *Gateway) Configure(ctx context.Context, workspace string, params map[st
 		if _, duplicate := connections[connection.ConnectionID]; duplicate {
 			return Settings{}, errors.New("MODEL_CONNECTION_DUPLICATE")
 		}
-		if !supports(connection.Protocol, GenerateCapability) && !supports(connection.Protocol, DecideCapability) && !supports(connection.Protocol, ReadTextCapability) {
+		if !supports(connection.Protocol, GenerateCapability) {
 			return Settings{}, errors.New("MODEL_PROTOCOL_UNSUPPORTED")
 		}
 		if connection.OutputTokenLimit != 0 && connection.Protocol != "anthropic-messages" {
 			return Settings{}, errors.New("MODEL_OUTPUT_TOKEN_LIMIT_UNSUPPORTED")
-		}
-		if connection.ExperimentalImages && connection.Protocol != "typesafe-systemone" {
-			return Settings{}, errors.New("MODEL_EXPERIMENTAL_IMAGES_UNSUPPORTED")
 		}
 		if err := validateHeaders(connection.Headers); err != nil {
 			return Settings{}, err
@@ -273,11 +262,11 @@ func (g *Gateway) Set(ctx context.Context, workspace string, params map[string]a
 
 // capabilityBindings assigns every capability the connection's protocol
 // supports to that connection. Generate is always bound because Set requires
-// a generation-capable protocol; vision and readText follow the same matrix
-// so a configured model can also answer visual checks.
+// a generation-capable protocol; vision follows the same matrix so a
+// configured model can also answer visual checks.
 func capabilityBindings(connection Config) map[string]string {
 	bindings := map[string]string{GenerateCapability: connection.ConnectionID}
-	for _, capability := range []string{VisionCapability, ReadTextCapability} {
+	for _, capability := range []string{VisionCapability} {
 		if supports(connection.Protocol, capability) {
 			bindings[capability] = connection.ConnectionID
 		}
@@ -293,10 +282,6 @@ func providerProtocol(provider string) (string, bool) {
 		return "anthropic-messages", true
 	case "local":
 		return "chat-completions", true
-	case "typesafe":
-		return "typesafe-systemone", true
-	case "rapidocr":
-		return "rapidocr-api", true
 	default:
 		return "", false
 	}
@@ -308,7 +293,7 @@ func stringParam(params map[string]any, key string) string {
 }
 
 func (g *Gateway) Start(ctx context.Context, workspace, capability string) (Config, *Session, error) {
-	if capability != GenerateCapability && capability != DecideCapability && capability != VisionCapability && capability != ReadTextCapability {
+	if capability != GenerateCapability && capability != VisionCapability {
 		return Config{}, nil, errors.New("MODEL_CAPABILITY_INVALID")
 	}
 	settings, err := g.Configuration(ctx, workspace)

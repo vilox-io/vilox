@@ -21,7 +21,7 @@ func (s *Server) deviceOperation(ctx context.Context, _ authz.Principal, r contr
 	case "device.list":
 		return s.Authority.Devices(ctx)
 	case "device.prepare":
-		prepared, err := s.Authority.PrepareDevice(ctx, str(x, "deviceId"), providers.Preparation{
+		_, err := s.Authority.PrepareDevice(ctx, str(x, "deviceId"), providers.Preparation{
 			WorkspaceID:  r.WorkspaceID,
 			Artifact:     str(x, "artifact"),
 			TestArtifact: str(x, "testArtifact"),
@@ -31,7 +31,6 @@ func (s *Server) deviceOperation(ctx context.Context, _ authz.Principal, r contr
 		if err != nil {
 			return map[string]any{"ok": false, "reason": err.Error()}, nil
 		}
-		_ = prepared
 		return map[string]any{"ok": true}, nil
 	case "device.connect":
 		return s.Authority.ConnectDevice(ctx, str(x, "platform"), str(x, "address"), str(x, "pairingAddress"), str(x, "pairingCode"))

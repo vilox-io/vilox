@@ -5,13 +5,8 @@ import { Diagnostic, linter, lintGutter } from "@codemirror/lint";
 import { Compartment, EditorState, Prec, StateEffect, StateField, type Extension } from "@codemirror/state";
 import { Decoration, EditorView, keymap, type DecorationSet } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
-import { useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ChevronDown, ChevronUp, ChevronsDownUp, Search, X } from "lucide-react";
-
-export interface CodeEditorHandle {
-  focus: () => void;
-  save: () => void;
-}
 
 interface SearchResult {
   from: number;
@@ -180,7 +175,6 @@ export function CodeEditor({
   ariaLabel,
   minHeight = 180,
   className = "",
-  handle,
 }: {
   value: string;
   onChange?: (value: string) => void;
@@ -193,7 +187,6 @@ export function CodeEditor({
   ariaLabel: string;
   minHeight?: number;
   className?: string;
-  handle?: Ref<CodeEditorHandle>;
 }) {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
@@ -260,11 +253,6 @@ export function CodeEditor({
     }
     moveToMatch(index);
   }
-
-  useImperativeHandle(handle, () => ({
-    focus: () => view.current?.focus(),
-    save: () => callbacks.current.onSave?.(),
-  }), []);
 
   useEffect(() => {
     if (!host.current) return;
@@ -432,4 +420,3 @@ export function CodeEditor({
   </div>;
 }
 
-export { foldToDepth };

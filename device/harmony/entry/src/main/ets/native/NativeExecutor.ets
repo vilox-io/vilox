@@ -6,7 +6,7 @@ import keyCode from '@ohos.multimodalInput.keyCode';
 import { abilityDelegatorRegistry } from '@kit.TestKit';
 import util from '@ohos.util';
 import systemDateTime from '@ohos.systemDateTime';
-import { Capability, NativeActRequest, NativeActResult, NativeCandidate, NativeCaptureEvidence, NativeCaptureRef, NativeCommand, NativeExecutionReply, NativeTargetGuard, UINode } from '../protocol/Generated';
+import { Capability, NativeActRequest, NativeActResult, NativeCaptureEvidence, NativeCaptureRef, NativeCommand, NativeExecutionReply, NativeTargetGuard, UINode } from '../protocol/Generated';
 import { NativeAct, ActFrame, ActPort, ActFailure, ActStageTimer, NativeTargetChanged, actNow } from './NativeAct';
 import { ExecutionSession, ExecutionTask, ExecutionAdmissionFailure, ExecutionStopped } from './ExecutionSession';
 import { abilityLaunchCommand, implicitHomeLaunchCommand, abilityCommandCompletion } from './AbilityLaunch';
@@ -38,7 +38,6 @@ export class NativeExecutor implements ActPort {
   private session: ExecutionSession;
   private allowed: Array<string>;
   private pendingCapture?: PendingCapture;
-  private pendingCandidate?: NativeCandidate;
   private actFrame?: ActFrame;
   private output: (message: string) => void;
   constructor(session: ExecutionSession, allowed: Array<string>, driver: UiTestBackend,
@@ -257,64 +256,12 @@ export class NativeExecutor implements ActPort {
       }
     }
   }
-  // Candidate facts guide a later full observation. They grant no input
-  // authority and never enter the retained capture frames.
-  async candidate(fields: Array<string>, current?: () => void): Promise<NativeCandidate> {
-    if (current) { current(); }
-    const driver = current === undefined ? this.driver : this.driver.forObservation(current);
-    const started = actNow();
-    let stage: CaptureStage = CaptureStage.Window;
-    let readAPI = 'Driver.findWindow';
-    let validation: string | undefined;
-    let failure: NativeObservationFailure | undefined;
-    let candidate: NativeCandidate | undefined;
-    try {
-      const sessionId = this.session.id;
-      readAPI = 'UiWindow.getBundleName';
-      const app = await this.readFocusedWindowApp(driver, current, 'focused_window_missing');
-      if (typeof app !== 'string') { validation = 'foreground_app_invalid'; throw new Error('foreground application unavailable'); }
-      stage = CaptureStage.Geometry;
-      readAPI = 'Driver.getDisplaySize';
-      const size = await driver.getDisplaySize();
-      if (current) { current(); }
-      readAPI = 'Driver.getDisplayRotation';
-      const rotation = await driver.getDisplayRotation();
-      if (current) { current(); }
-      if (!Number.isSafeInteger(size.x) || !Number.isSafeInteger(size.y) || size.x < 1 || size.y < 1 ||
-          !Number.isInteger(rotation) || rotation < 0 || rotation > 3) { validation = 'display_geometry_invalid'; throw new Error('display geometry unavailable'); }
-      const sequence = String(this.seq + 1);
-      stage = CaptureStage.Layout;
-      // Candidate is read-only and retains no input handle. Its App tree needs
-      // neither foreign-window AX collision inventory nor unrequested fields.
-      // UiTest still supplies one complete dump; no extra per-field SDK reads.
-      readAPI = 'UiTestBackend.layout';
-      const read = await driver.layout(LayoutReadPurpose.Screen);
-      readAPI = 'parseNativeLayoutRead';
-      const layout = parseNativeLayoutRead(read, app, sequence, size.x, size.y, false, fields);
-      if (current) { current(); }
-      const viewport: Viewport = { physicalSize: [size.x, size.y], logicalSize: [size.x, size.y], orientation: size.x > size.y ? 'landscape' : 'portrait', transform: [1, 0, 0, 1, 0, 0] };
-      candidate = { captureSeq: sequence, sessionId: sessionId,
-        appContext: app, viewport: viewport, tree: layout.tree, treeStructure: 'hierarchical', treeComplete: true };
-    } catch (error) {
-      if (error instanceof NativeReadAbandoned) { throw error; }
-      failure = error instanceof NativeObservationFailure ? error : new NativeObservationFailure(ObservationFailureCode.CaptureFailed, stage, error);
-      if (failure.diagnostics.length === 0) { failure.recordStage(stage); }
-      this.diagnostic('VILOX_CANDIDATE_READ_FAILED ' + JSON.stringify({ sessionId: this.session.id,
-        timeMs: actNow(), elapsedMs: Math.max(0, actNow() - started), stage: stage, readAPI: readAPI,
-        code: failure.code, validation: validation, sdkCode: nativeSDKCode(error as Object) }));
-      throw failure;
-    }
-    if (current) { current(); }
-    if (candidate === undefined) { throw new NativeObservationFailure(ObservationFailureCode.CaptureFailed, CaptureStage.FinalRead); }
-    this.pendingCandidate = candidate;
-    return candidate;
-  }
   async observe(projection: string, current?: () => void): Promise<Capture> {
     if (current) { current(); }
     const driver = current === undefined ? this.driver : this.driver.forObservation(current);
     let stage: CaptureStage = CaptureStage.Window;
     let failure: NativeObservationFailure | undefined;
-    let pending: PendingCapture | undefined;
+    let pending: PendingCapture;
     try {
     const sessionId = this.session.id;
     const app = await this.readFocusedWindowApp(driver, current, 'focused native window unavailable');
@@ -331,7 +278,6 @@ export class NativeExecutor implements ActPort {
     stage = CaptureStage.Screenshot;
     const png = projection === 'tree' ? new ArrayBuffer(0) : await this.screenshot(driver);
     if (current) { current(); }
-    stage = CaptureStage.Screenshot;
     const screenshot = projection === 'tree' ? undefined : new util.Base64Helper().encodeToStringSync(new Uint8Array(png));
     const viewport: Viewport = { physicalSize: [size.x, size.y], logicalSize: [size.x, size.y], orientation: size.x > size.y ? 'landscape' : 'portrait', transform: [1, 0, 0, 1, 0, 0] };
     const capture: NativeCaptureEvidence = { method: projection === 'tree' ? 'tree-only-v1' : projection === 'pixels' ? 'pixels-only-v1' : 'harmony-uitest-bookends-v1', source: { sessionId: this.session.id } };
@@ -348,14 +294,10 @@ export class NativeExecutor implements ActPort {
       throw failure;
     }
     if (current) { current(); }
-    if (pending === undefined) { throw new Error('native capture unavailable'); }
     this.pendingCapture = pending;
     return pending.capture;
   }
   commitRead(): void {
-    if (this.pendingCandidate !== undefined) {
-      this.seq++;
-    }
     if (this.pendingCapture !== undefined) {
       const frame = this.pendingCapture.frame;
       this.seq++;
@@ -364,7 +306,7 @@ export class NativeExecutor implements ActPort {
     }
     this.discardRead();
   }
-  discardRead(): void { this.pendingCandidate = undefined; this.pendingCapture = undefined; }
+  discardRead(): void { this.pendingCapture = undefined; }
   private async layout(app: string, sequence: string, width: number, height: number, purpose: LayoutReadPurpose,
     driver?: UiTestBackend, timing?: ActStageTimer, prefix: string = 'layout', deadline?: number): Promise<LayoutSnapshot> {
     timing?.start(prefix + 'Read');
@@ -422,7 +364,7 @@ export class NativeExecutor implements ActPort {
     const local = source.nodes.filter((node: UINode) => node.nodeId === selector.nodeId);
     if (local.length !== 1) { throw new Error('selector must match one local native node'); }
     let identity = source.identities[source.nodes.indexOf(local[0])];
-    // Component.inputText addresses the retained window-local editor directly.
+    // Typing targets the editor at its captured bounds (Driver.inputText).
     // A software keyboard can temporarily omit that editor from a simultaneous
     // merged screen inventory; pointer visibility is not an input precondition.
     const directText = command.operation === 'type';
@@ -1018,7 +960,6 @@ export class NativeExecutor implements ActPort {
     }
     const currentSize = await this.driver.getDisplaySize();
     const viewport = command.observation?.viewport as Viewport;
-    if (!viewport) { return this.completion( 'rejected', 'geometry changed'); }
     if (currentSize.x !== viewport.physicalSize[0] || currentSize.y !== viewport.physicalSize[1]) {
       if (this.actFrame !== undefined) { throw new NativeTargetChanged('native display changed before binding'); }
       return this.completion( 'rejected', 'geometry changed');

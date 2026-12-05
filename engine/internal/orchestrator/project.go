@@ -3,9 +3,7 @@ package orchestrator
 import (
 	"encoding/json"
 	"errors"
-	"maps"
 	"slices"
-	"strings"
 
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/workersup"
@@ -31,20 +29,15 @@ func definitionProject(def workersup.Definition) (*contracts.AuthorProject, erro
 }
 
 // The author selects a project, but cannot enlarge the workspace's App scope.
-// Compare the worker's returned scope with the independently derived snapshot.
-func projectWorkspaceSnapshot(def workersup.Definition, requested string, snapshot WorkspaceSnapshot) (WorkspaceSnapshot, error) {
+// The worker binds the selected project into the definition snapshot; the
+// engine only verifies the app stays inside the workspace's declared scope.
+func validateProjectScope(def workersup.Definition, snapshot WorkspaceSnapshot) error {
 	project, err := definitionProject(def)
 	if err != nil {
-		return snapshot, err
+		return err
 	}
 	if project == nil {
-		if requested != "" {
-			return snapshot, errors.New("PROJECT_NOT_FOUND")
-		}
-		return snapshot, nil
-	}
-	if requested != "" && project.Name != requested {
-		return snapshot, errors.New("PROJECT_SELECTION_MISMATCH")
+		return nil
 	}
 	if app, _ := project.Use["app"].(string); app != "" {
 		authorized := slices.Contains(snapshot.AllowedApps[project.Platform], app)
@@ -55,15 +48,8 @@ func projectWorkspaceSnapshot(def workersup.Definition, requested string, snapsh
 			}
 		}
 		if !authorized {
-			return snapshot, errors.New("PROJECT_APP_NOT_AUTHORIZED")
+			return errors.New("PROJECT_APP_NOT_AUTHORIZED")
 		}
-		snapshot.Apps = maps.Clone(snapshot.Apps)
-		for key := range snapshot.Apps {
-			if strings.HasPrefix(key, project.Platform+":") {
-				delete(snapshot.Apps, key)
-			}
-		}
-		snapshot.Apps[project.Platform] = app
 	}
-	return snapshot, nil
+	return nil
 }

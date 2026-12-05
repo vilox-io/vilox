@@ -16,20 +16,13 @@ import (
 
 type androidWebViewAdapter struct{ provider *Provider }
 
-type androidWebViewContextError struct{ cause error }
-
-func (e *androidWebViewContextError) Error() string {
-	return "Android WebView context unavailable"
-}
-func (e *androidWebViewContextError) Unwrap() error { return e.cause }
-
 func (p *Provider) WebViewAdapter() webview.Adapter { return &androidWebViewAdapter{provider: p} }
 
 func (a *androidWebViewAdapter) process(ctx context.Context, d contracts.Device, t *webViewTransport, app string, socket webview.UnixSocket) (webview.Owner, error) {
 	defer executiontrace.Stage(ctx, "webview.owner.bind")()
 	foreground, err := a.provider.AppContext(ctx, d)
 	if err != nil {
-		return webview.Owner{}, &androidWebViewContextError{cause: err}
+		return webview.Owner{}, err
 	}
 	if foreground != app {
 		return webview.Owner{}, errors.New("Android WebView target App is not foreground")
@@ -113,18 +106,11 @@ func (a *androidWebViewAdapter) process(ctx context.Context, d contracts.Device,
 	return webview.Owner{App: app, ProcessID: socket.PID, ProcessStart: start, Proof: webview.Proof(map[string]any{"uid": uid, "processes": processes, "socket": socket, "start": start, "hardware": d.PlatformIdentityRef, "boot": t.runtimeBoot})}, nil
 }
 
-func (a *androidWebViewAdapter) verifyProcess(ctx context.Context, d contracts.Device, t *webViewTransport, app string, socket webview.UnixSocket, owner webview.Owner) (webview.Owner, error) {
+// The browser belongs to the App process bound before the forward was created.
+// The webview package re-binds the owner on each inventory; re-proving the same
+// PID on every read is the ownership duplication the lead removed.
+func (a *androidWebViewAdapter) verifyProcess(_ context.Context, _ contracts.Device, _ *webViewTransport, _ string, _ webview.UnixSocket, owner webview.Owner) (webview.Owner, error) {
 	return owner, nil
-}
-
-func (a *androidWebViewAdapter) ConfirmForwardAbsent(_ context.Context, metadata map[string]any) (string, error) {
-	serial, _ := metadata["debugTarget"].(string)
-	local, _ := metadata["local"].(string)
-	remote, _ := metadata["remote"].(string)
-	if serial == "" || local == "" || remote == "" {
-		return "", errors.New("ANDROID_WEBVIEW_FORWARD_BINDING_REQUIRED")
-	}
-	return "owned-adb-forward-absent:" + serial + ":" + local + ":" + remote, nil
 }
 
 func (a *androidWebViewAdapter) closeForward(ctx context.Context, t *lifecycleTransport, metadata map[string]any) (string, error) {

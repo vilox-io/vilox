@@ -48,15 +48,12 @@ func (o *Orchestrator) SaveCaseBaseline(ctx context.Context, workspace, original
 			break
 		}
 	}
-	if selected == nil && stepIndex < len(steps) {
-		selected = &steps[stepIndex]
-	}
 	if selected == nil {
 		return "", errors.New("CASE_BASELINE_STEP_NOT_FOUND")
 	}
 	screenshot := selected.Screenshot
 	if screenshot == "" {
-		screenshot = filepath.ToSlash(filepath.Join(filepath.FromSlash(caseID), deviceID, fmt.Sprintf("step-%03d.jpg", selected.Index)))
+		return "", errors.New("CASE_BASELINE_SCREENSHOT_INVALID")
 	}
 	clean := filepath.Clean(filepath.FromSlash(screenshot))
 	if filepath.IsAbs(clean) || clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) {

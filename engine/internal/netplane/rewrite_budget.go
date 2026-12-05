@@ -1,10 +1,6 @@
 package netplane
 
-import (
-	"context"
-	"errors"
-	"io"
-)
+import "errors"
 
 var errRewriteMemory = errors.New("REWRITE_MEMORY_BUDGET_EXCEEDED")
 var errRewriteSize = errors.New("REWRITE_BODY_BUDGET_EXCEEDED")
@@ -15,10 +11,6 @@ type rewriteScope struct {
 	pool      *captureMemory
 	workspace string
 	buffers   []*captureBuffer
-}
-type rewriteInput struct {
-	buffer *captureBuffer
-	tail   []byte
 }
 
 func (s *rewriteScope) close() {
@@ -31,49 +23,6 @@ func (s *rewriteScope) buffer() *captureBuffer {
 	buffer := &captureBuffer{pool: s.pool, workspace: s.workspace, data: []byte{}}
 	s.buffers = append(s.buffers, buffer)
 	return buffer
-}
-func (s *rewriteScope) read(ctx context.Context, reader io.Reader) (*rewriteInput, error) {
-	input := &rewriteInput{buffer: s.buffer()}
-	buffer := input.buffer
-	for {
-		if err := ctx.Err(); err != nil {
-			return input, err
-		}
-		if buffer.Len() > maxCapturedBody {
-			return input, errRewriteSize
-		}
-		if buffer.Len() == cap(buffer.data) {
-			capacity := min(maxCapturedBody+1, max(32<<10, cap(buffer.data)*2), s.pool.available(s.workspace))
-			if capacity <= buffer.Len() || !buffer.reserve(capacity) {
-				// This fixed one-byte I/O probe distinguishes EOF from exhausted
-				// growth without allocating an unbudgeted body-sized buffer.
-				var probe [1]byte
-				n, err := reader.Read(probe[:])
-				if n == 0 && err == io.EOF {
-					return input, nil
-				}
-				if n > 0 {
-					input.tail = append(input.tail, probe[:n]...)
-				}
-				if err != nil && err != io.EOF {
-					return input, err
-				}
-				return input, errRewriteMemory
-			}
-		}
-		before := buffer.Len()
-		n, err := reader.Read(buffer.data[before:cap(buffer.data)])
-		buffer.data = buffer.data[:before+n]
-		if err == io.EOF {
-			if buffer.Len() > maxCapturedBody {
-				return input, errRewriteSize
-			}
-			return input, nil
-		}
-		if err != nil {
-			return input, err
-		}
-	}
 }
 func (s *rewriteScope) copy(data []byte) (*captureBuffer, error) {
 	if len(data) > maxCapturedBody {

@@ -25,7 +25,7 @@ func Connect(ctx context.Context, launch Launch, start bool) (*client.Client, er
 	if status.Phase == "stopped" {
 		return nil, errors.New("ENGINE_STOPPED")
 	}
-	if status.Phase != "ready" && status.Phase != "closing" && status.Phase != "needs_attention" {
+	if status.Phase != "ready" && status.Phase != "closing" {
 		return nil, ErrEngineClosing
 	}
 	c := client.New(status.OperatorSocket, "")

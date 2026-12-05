@@ -64,7 +64,7 @@ func (o *Orchestrator) RunStep(ctx context.Context, workspace, runID, action str
 	}
 	paused := state.paused
 	state.mu.Unlock()
-	return map[string]any{"runId": runID, "enabled": true, "paused": paused, "checkpoints": []any{}}, nil
+	return map[string]any{"runId": runID, "paused": paused}, nil
 }
 
 // waitRunStep blocks before one worker operation while the run is paused.

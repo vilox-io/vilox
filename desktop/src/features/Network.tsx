@@ -14,7 +14,8 @@ import type { MockRule } from "../generated/protocol";
 import type { DeviceView } from "../studio-state";
 import { useStudio } from "../StudioContext";
 import { Button, Dialog, EmptyState, StatusDot, Tabs, toast } from "../ui";
-import { durationText, flowLocation, flowMockLabel } from "../network-inspection";
+import { durationText, flowLocation, flowMockLabel, methodClass } from "../network-inspection";
+import { fileName } from "../report-download";
 import { EnvironmentTag } from "./mock/EnvironmentTag";
 import { FlowInspector } from "./mock/FlowInspector";
 import { MockRuleEditor } from "./mock/MockRuleEditor";
@@ -55,23 +56,6 @@ type DialogState =
   | { kind: "rule-rename"; value: string; rule: MockRule }
   | { kind: "rule-delete"; rule: MockRule };
 
-function methodClass(method: string) {
-  switch (method.toUpperCase()) {
-    case "POST":
-      return "is-post";
-    case "PUT":
-    case "PATCH":
-      return "is-write";
-    case "DELETE":
-      return "is-delete";
-    case "OPTIONS":
-    case "HEAD":
-      return "is-weak";
-    default:
-      return "is-get";
-  }
-}
-
 function statusClass(status?: number) {
   if (status === undefined) return "";
   if (status >= 500) return "is-error";
@@ -85,10 +69,6 @@ function copyText(value: string, message = "已复制") {
     () => toast(message, "ok"),
     () => toast("复制失败", "err"),
   );
-}
-
-function fileName(path: string) {
-  return path.split(/[\\/]/).pop() || path;
 }
 
 function nativeStudio() {
@@ -125,7 +105,7 @@ export default function CapturePage({
   const [editorEpoch, setEditorEpoch] = useState(0);
   const [dialog, setDialog] = useState<DialogState | null>(null);
   const [dialogBusy, setDialogBusy] = useState(false);
-  const [captures, setCaptures] = useState<Record<string, string>>({});
+  const [captureSession, setCaptureSession] = useState<Record<string, string>>({});
   const [captureBusy, setCaptureBusy] = useState("");
   const [ca, setCA] = useState<CaptureCA | null>(null);
   const [caBusy, setCABusy] = useState(false);
@@ -144,10 +124,18 @@ export default function CapturePage({
   const selectedRule = library?.rules.find((rule) => rule.ruleId === selectedRuleId) ?? null;
   const summary = flows.find((flow) => flow.flowId === selectedFlowId) ?? null;
   const selectedRow = rows.find((row) => row.key === deviceFilter) ?? null;
-  const activeCount = Object.keys(captures).length;
+  const activeCount = Object.keys(captureSession).length;
   const caFile = ca?.file ?? "";
   const caDeviceId =
-    deviceFilter && deviceFilter !== "__local__" ? deviceFilter : Object.keys(captures)[0] ?? "";
+    deviceFilter && deviceFilter !== "__local__" ? deviceFilter : Object.keys(captureSession)[0] ?? "";
+
+  useEffect(() => {
+    const liveIds = new Set(rows.map((row) => row.deviceId));
+    setCaptureSession((current) => {
+      const entries = Object.entries(current).filter(([deviceId]) => liveIds.has(deviceId));
+      return entries.length === Object.keys(current).length ? current : Object.fromEntries(entries);
+    });
+  }, [devices]);
 
   function loadLibrary() {
     return mockList(workspace).then((value) => {
@@ -241,7 +229,7 @@ export default function CapturePage({
     setCaptureBusy(row.key);
     try {
       const value = await captureStart(workspace, row.deviceId);
-      setCaptures((current) => ({ ...current, [row.deviceId]: value.proxy }));
+      setCaptureSession((current) => ({ ...current, [row.deviceId]: value.proxy }));
       setDeviceFilter(row.key);
       setMainTab("traffic");
       toast(`已开始抓包 · ${value.proxy}`, "ok");
@@ -258,7 +246,7 @@ export default function CapturePage({
     setCaptureBusy(row.key);
     try {
       await captureStop(workspace, row.deviceId);
-      setCaptures((current) => {
+      setCaptureSession((current) => {
         const next = { ...current };
         delete next[row.deviceId];
         return next;
@@ -516,7 +504,7 @@ export default function CapturePage({
                   来源 <span>{rows.length}</span>
                 </div>
                 {rows.map((row) => {
-                  const proxy = captures[row.deviceId];
+                  const proxy = captureSession[row.deviceId];
                   const active = Boolean(proxy);
                   return (
                     <div
@@ -701,12 +689,12 @@ export default function CapturePage({
                         tone={activeCount ? "info" : "muted"}
                         label={activeCount ? `${activeCount} 台抓包中` : "等待开始"}
                       />
-                      {selectedRow && captures[selectedRow.deviceId] ? (
+                      {selectedRow && captureSession[selectedRow.deviceId] ? (
                         <button
                           type="button"
-                          onClick={() => copyText(captures[selectedRow.deviceId], "已复制代理地址")}
+                          onClick={() => copyText(captureSession[selectedRow.deviceId], "已复制代理地址")}
                         >
-                          {captures[selectedRow.deviceId]}
+                          {captureSession[selectedRow.deviceId]}
                         </button>
                       ) : null}
                     </span>
@@ -987,6 +975,6 @@ export default function CapturePage({
 }
 
 export function Network() {
-  const { workspace, devices, online } = useStudio();
-  return <CapturePage workspace={workspace} devices={devices} online={online} />;
+  const { workspace, devices, online, route } = useStudio();
+  return <CapturePage workspace={workspace} devices={devices} deviceId={route.deviceId} online={online} />;
 }

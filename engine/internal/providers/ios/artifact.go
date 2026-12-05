@@ -50,7 +50,7 @@ func (p *Provider) validateInstallBundle(ctx context.Context, d contracts.Device
 
 func unpackIPA(artifact string) (string, func(), error) {
 	if filepath.Ext(artifact) != ".ipa" {
-		return "", func() {}, errors.New("FROZEN_IPA_REQUIRED")
+		return "", func() {}, errors.New("IPA_REQUIRED")
 	}
 	dir, err := os.MkdirTemp("", "vilox-ipa-")
 	if err != nil {
@@ -147,41 +147,42 @@ func (p *Provider) ValidateInstallArtifact(ctx context.Context, d contracts.Devi
 	return p.validateInstallBundle(ctx, d, bundle, app)
 }
 
-func (p *Provider) testProducts(ctx context.Context, descriptor string) ([]providers.ProductEntry, error) {
+func (p *Provider) testProducts(ctx context.Context, descriptor string) ([]providers.ProductEntry, string, error) {
 	document, err := p.readTestRun(ctx, descriptor)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	if err = configureTestRun(document, descriptor, ""); err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	entries, err := providers.TestProductPlan(descriptor, document)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
-	if _, err = p.runnerProductExecutable(ctx, descriptor, entries); err != nil {
-		return nil, err
+	executable, err := p.runnerProductExecutable(ctx, descriptor, entries)
+	if err != nil {
+		return nil, "", err
 	}
-	return entries, nil
+	return entries, executable, nil
 }
 
-func runnerBundlePath(entries []providers.ProductEntry) (string, bool) {
+func runnerBundlePath(entries []providers.ProductEntry) string {
 	bundle := ""
 	for _, entry := range entries {
 		if filepath.Base(entry.Path) != "Info.plist" || filepath.Base(filepath.Dir(entry.Path)) != runnerAppName {
 			continue
 		}
 		if bundle != "" {
-			return "", false
+			return ""
 		}
 		bundle = filepath.Dir(entry.Path)
 	}
-	return bundle, bundle != ""
+	return bundle
 }
 
 func (p *Provider) runnerProductExecutable(ctx context.Context, descriptor string, entries []providers.ProductEntry) (string, error) {
-	relative, ok := runnerBundlePath(entries)
-	if !ok {
+	relative := runnerBundlePath(entries)
+	if relative == "" {
 		return "", errors.New("invalid iOS Runner product")
 	}
 	bundle := filepath.Join(filepath.Dir(descriptor), relative)

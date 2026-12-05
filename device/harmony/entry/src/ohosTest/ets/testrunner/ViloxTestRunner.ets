@@ -103,7 +103,7 @@ export default class ViloxTestRunner implements TestRunner {
           !config.deviceId || !Number.isInteger(config.port) || config.port < 1 || config.port > 65535 ||
           !Number.isInteger(config.editorPort) || config.editorPort < 1024 || config.editorPort > 65535 ||
           !Array.isArray(config.allowedApps) || config.allowedApps.length === 0 ||
-          Object.keys(config).some((key: string) => !['deviceId','preparationId','listenHost','port','allowedApps','editorPort','harmonyCaSha256'].includes(key))) {
+          Object.keys(config).some((key: string) => !['deviceId','preparationId','listenHost','port','allowedApps','editorPort'].includes(key))) {
         throw new Error('native bootstrap invalid');
       }
       report('schema');

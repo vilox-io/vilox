@@ -401,6 +401,9 @@ func (n *Netplane) SaveMockRule(ctx context.Context, workspace, expectedHash str
 			scene.Selections[rule.RuleID] = rule.Responses[0].ResponseID
 		}
 		err = validateMockLibrary(ctx, state)
+		if err == nil {
+			_, err = compileMockScene(ctx, state.Library, scene.Selections)
+		}
 	}
 	var hash string
 	if err == nil {

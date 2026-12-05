@@ -4,7 +4,7 @@ package contracts
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "810308146703b0ba07d35171c1afd46a491f9a35686f1a6d7397f566803ef2c7"
+const SchemaHash = "6706dfe95bf679646fd14aee495be6e6848a312f55808d2bea950110017d65e5"
 const NativeSchemaHash = "3ca2a8d0ae6b9ace9a88a10487bbd37b292221562a615014add484a0f75b2f94"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
@@ -164,30 +164,6 @@ type AppResult struct {
 	AppID    string `json:"appId,omitempty,omitzero"`
 	Action   string `json:"action"`
 }
-type AppSDKCallParams struct {
-	PluginID            string         `json:"pluginId"`
-	PluginVersion       string         `json:"pluginVersion"`
-	BridgeID            string         `json:"bridgeId"`
-	ExpectedSDKDeviceID string         `json:"expectedSDKDeviceId,omitempty,omitzero"`
-	InputID             string         `json:"inputId"`
-	Tool                string         `json:"tool"`
-	Params              map[string]any `json:"params"`
-	App                 string         `json:"app,omitempty,omitzero"`
-}
-type AppSDKConnectParams struct {
-	PluginID            string `json:"pluginId"`
-	PluginVersion       string `json:"pluginVersion"`
-	BridgeID            string `json:"bridgeId"`
-	ExpectedSDKDeviceID string `json:"expectedSDKDeviceId,omitempty,omitzero"`
-	App                 string `json:"app,omitempty,omitzero"`
-}
-type AppSDKTool struct {
-	ID          string         `json:"id"`
-	Title       string         `json:"title"`
-	Description string         `json:"description"`
-	Parameters  map[string]any `json:"parameters"`
-	Effect      any            `json:"effect"`
-}
 type Attempt struct {
 	AttemptID          string              `json:"attemptId"`
 	RunID              string              `json:"runId"`
@@ -228,16 +204,6 @@ type AttemptAgentCheckParams struct {
 	Expectation   string                 `json:"expectation"`
 	Observations  AgentCheckObservations `json:"observations,omitempty,omitzero"`
 	ObservationID string                 `json:"observationId,omitempty,omitzero"`
-}
-type AttemptAppSDKCall struct {
-	AttemptID string           `json:"attemptId"`
-	Operation string           `json:"operation"`
-	Params    AppSDKCallParams `json:"params"`
-}
-type AttemptAppSDKConnect struct {
-	AttemptID string              `json:"attemptId"`
-	Operation string              `json:"operation"`
-	Params    AppSDKConnectParams `json:"params"`
 }
 type AttemptArtifactAttach struct {
 	AttemptID string                      `json:"attemptId"`
@@ -356,15 +322,6 @@ type AttemptCheckWebParams struct {
 	Expected     any         `json:"expected"`
 	TimeoutMs    int64       `json:"timeoutMs,omitempty,omitzero"`
 	Negated      bool        `json:"negated,omitempty,omitzero"`
-}
-type AttemptDebugCheckpoint struct {
-	AttemptID string                       `json:"attemptId"`
-	Operation string                       `json:"operation"`
-	Params    AttemptDebugCheckpointParams `json:"params"`
-}
-type AttemptDebugCheckpointParams struct {
-	Operation string         `json:"operation"`
-	Params    map[string]any `json:"params"`
 }
 type AttemptDoubleTap struct {
 	AttemptID string                 `json:"attemptId"`
@@ -1286,27 +1243,6 @@ type CoverageVariant struct {
 	Reason       string                `json:"reason"`
 	Bindings     []CoverageBinding     `json:"bindings"`
 	StaticProofs []CoverageStaticProof `json:"staticProofs"`
-}
-type DebugCheckpoint struct {
-	RunID        string         `json:"runId"`
-	AttemptID    string         `json:"attemptId"`
-	CheckpointID string         `json:"checkpointId"`
-	Operation    string         `json:"operation"`
-	Params       map[string]any `json:"params"`
-	Status       string         `json:"status"`
-	Mode         string         `json:"mode"`
-	CreatedAt    string         `json:"createdAt"`
-	FinishedAt   string         `json:"finishedAt,omitempty,omitzero"`
-}
-type DebugCheckpointReply struct {
-	CheckpointID string `json:"checkpointId"`
-	Mode         string `json:"mode"`
-	Allowed      bool   `json:"allowed"`
-}
-type DebugStatus struct {
-	RunID       string            `json:"runId"`
-	Enabled     bool              `json:"enabled"`
-	Checkpoints []DebugCheckpoint `json:"checkpoints"`
 }
 type Device struct {
 	DeviceID            string                 `json:"deviceId"`
@@ -4251,4 +4187,4 @@ var Methods = map[string]MethodInfo{
 	"attempt.op":        {"attempt", false, false, "required", "", "", "", "attempt.op through the authoritative Vilox Engine.", "caller", false},
 }
 
-var NativeSourceHashes = map[string]string{"android": "acf99293f62f05a761c27fd7e130ba913bf1491abd2e05b1ba20d9902dd4b156", "ios": "deff21c9184ef1dc34dbbc2e89d74917ac7cadf73c97f0687af6bf961d94db11", "harmony": "3012f0ab15a475c3f0ca7d659b69efa064b6db041b6a1c54aa35095513559de9"}
+var NativeSourceHashes = map[string]string{"android": "a2619d828537720747b29950da77dc53e4e01d75819fc3d8a0c259e61883fdd3", "ios": "c05bc6c7a7486d87d14a9ad09f5c5c9160d9af6a811de90235c027bed2ba829c", "harmony": "a983e81618ab4610a475c7b3884dee1ad3c5fd258512a4a38311d239b8734e41"}

@@ -14,7 +14,7 @@ import (
 func (p *Provider) ValidateInstallArtifact(ctx context.Context, d contracts.Device, app, artifact string) error {
 	m, err := hapMetadata(artifact)
 	if err != nil || m.App.BundleName != app {
-		return errors.New("FROZEN_HAP_BUNDLE_ID_MISMATCH")
+		return errors.New("HAP_BUNDLE_ID_MISMATCH")
 	}
 	if err = validateDeviceIdentity(d); err != nil {
 		return err

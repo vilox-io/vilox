@@ -3,8 +3,6 @@ package main
 import (
 	"context"
 	"dev.vilox/engine/internal/client"
-	"dev.vilox/engine/internal/contracts"
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -52,17 +50,8 @@ func parseProgramCommand(workspace string, args []string) (programCommand, error
 }
 
 func runProgramCommand(ctx context.Context, c *client.Client, workspace string, program programCommand) (code int) {
-	body, err := c.Call(ctx, "engine.status", "", map[string]any{})
-	var status struct{ ProtocolVersion, SchemaHash string }
-	if err != nil || json.Unmarshal(body, &status) != nil || status.ProtocolVersion != contracts.ProtocolVersion || status.SchemaHash != contracts.SchemaHash {
-		if err != nil {
-			writeCLIError(os.Stderr, err)
-		} else {
-			fmt.Fprintln(os.Stderr, "ENGINE_HANDSHAKE_FAILED")
-		}
-		if err != nil {
-			return cliErrorExit(err)
-		}
+	if err := checkEngine(ctx, c, "exec"); err != nil {
+		writeCLIError(os.Stderr, err)
 		return 69
 	}
 	command := exec.CommandContext(ctx, program.args[0], program.args[1:]...)

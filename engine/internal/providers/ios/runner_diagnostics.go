@@ -20,8 +20,6 @@ import (
 // The native runner can live for hours. Keep its last diagnostic bytes, not an
 // ever-growing stdout file. Hash and byte count describe the full drained stream.
 const runnerTailBytes = 64 << 10
-const runnerReceiptLimit = 256 << 10
-const runnerSummaryLimit = 64 << 10
 
 type runnerOutput struct {
 	Tail       []byte `json:"tail"`

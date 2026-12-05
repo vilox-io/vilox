@@ -34,10 +34,6 @@ type AppInspection struct {
 	ObservedAt    string
 }
 
-type AppInspector interface {
-	InspectApp(context.Context, contracts.Device, string) (AppInspection, error)
-}
-
 // InspectionFromInventory retains platform inventory identity/completeness and
 // requires an exact selected App. It does not invent missing platform fields.
 func InspectionFromInventory(d contracts.Device, appID string, inventory contracts.AppInventory) (AppInspection, error) {

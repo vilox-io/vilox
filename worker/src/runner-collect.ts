@@ -10,7 +10,6 @@ import { resolve, relative, sep, dirname } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
 import {
   finalizeRegistrations,
-  asset,
   installRuntime,
   hash,
   VERSION,
@@ -89,7 +88,7 @@ interface AuthorInput {
   config?: Record<string, unknown>;
   source?: string;
 }
-type CollectionInputs = Pick<Snapshot, "sourceGraph" | "assets"> & {
+type CollectionInputs = Pick<Snapshot, "sourceGraph"> & {
   sourceFiles: Record<string, string>;
 };
 function retainCollectionBytes(
@@ -101,24 +100,6 @@ function retainCollectionBytes(
   if (previous && !previous.equals(bytes))
     throw new CollectionValidationError("AUTHOR_SOURCE_BYTES_CONFLICT");
   inputs.set(path, bytes);
-}
-async function captureCollectionAsset(
-  r: Runtime,
-  path: string,
-  inputs: Map<string, Buffer>,
-) {
-  const full = await rootPath(r.root, path);
-  const previous = inputs.get(full) ?? inputs.get(resolve(r.root, path));
-  if (!Object.hasOwn(r.assets, path) && previous)
-    r.assets[path] = {
-      path,
-      hash: hash(previous),
-      base64: previous.toString("base64"),
-    };
-  const bytes = asset(path);
-  retainCollectionBytes(inputs, full, bytes);
-  retainCollectionBytes(inputs, resolve(r.root, path), bytes);
-  return bytes;
 }
 async function loadAuthorModules(
   input: AuthorInput,
@@ -140,15 +121,8 @@ async function loadAuthorModules(
     mode: "collect",
     root,
     tests: [],
-    assets: Object.fromEntries(
-      Object.entries(configuration?.assets ?? {}).map(([path, value]) => [
-        path,
-        { ...value },
-      ]),
-    ),
     currentFile: "",
     signal,
-    frozen: false,
     registrationsClosed: configurationOnly,
   };
   installRuntime(r);
@@ -162,8 +136,6 @@ async function loadAuthorModules(
       throw new CollectionValidationError("AUTHOR_SOURCE_BYTES_CONFLICT");
     retainCollectionBytes(inputBytes, await rootPath(root, path), bytes);
   }
-  for (const path of Object.keys(r.assets))
-    await captureCollectionAsset(r, path, inputBytes);
   const sdkDirectory = dirname(
     fileURLToPath(new URL("index.js", import.meta.url)),
   );
@@ -275,10 +247,7 @@ async function loadAuthorModules(
   const bytes = result.outputFiles.find((f) => f.path === modulePath)?.contents;
   if (!bytes) throw new WorkerInfrastructureError(new Error("Bundle missing"));
   await workerIO(() => writeFile(modulePath, bytes, { mode: 0o600 }));
-  if (!configurationOnly) r.frozen = true;
   await import(pathToFileURL(modulePath).href);
-  for (const path of Object.keys(r.assets))
-    await captureCollectionAsset(r, path, inputBytes);
   const sourceGraph: Record<string, string> = { ...configuration?.sourceGraph };
   const sourceFiles: Record<string, string> = { ...configuration?.sourceFiles };
   if (input.source !== undefined) {
@@ -306,7 +275,6 @@ async function loadAuthorModules(
     bytes,
     sourceGraph,
     sourceFiles,
-    inputBytes,
   };
 }
 
@@ -349,31 +317,13 @@ async function collectAuthored(
     };
   }
   JSON.stringify(frozenConfig, checkedConfigurationValue);
-  const declaredAssets = frozenConfig.assets;
-  if (
-    declaredAssets !== undefined &&
-    (!Array.isArray(declaredAssets) ||
-      declaredAssets.some((path) => typeof path !== "string"))
-  )
-    throw new CollectionValidationError("INVALID_EXPLICIT_ASSET_CLOSURE");
-  for (const path of (declaredAssets as string[] | undefined) ?? []) {
-    await captureCollectionAsset(
-      configuration.r,
-      path,
-      configuration.inputBytes,
-    );
-  }
   const network = frozenConfig.network as { mockset?: string } | undefined;
   if (network?.mockset) {
     const mockset = JSON.parse(
       JSON.stringify(
         (await import("yaml")).default.parse(
           (
-            await captureCollectionAsset(
-              configuration.r,
-              network.mockset,
-              configuration.inputBytes,
-            )
+            await readFile(await rootPath(configuration.r.root, network.mockset))
           ).toString("utf8"),
         ),
         checkedJSONValue,
@@ -401,7 +351,6 @@ async function collectAuthored(
       {
         sourceGraph: configuration.sourceGraph,
         sourceFiles: configuration.sourceFiles,
-        assets: configuration.r.assets,
       },
     );
   applyProjectDefaults(frozenConfig, r.tests);
@@ -411,7 +360,7 @@ async function collectAuthored(
     const scope = test.options.network?.scope;
     if (scope && (!scopes || !Object.hasOwn(scopes, scope)))
       throw new CollectionValidationError(
-        "FROZEN_MOCK_SCOPE_MISSING",
+        "MOCK_SCOPE_MISSING",
         `test ${JSON.stringify(test.title)}, scope ${JSON.stringify(scope)}`,
       );
   }
@@ -421,7 +370,6 @@ async function collectAuthored(
     bundle: Buffer.from(bytes).toString("base64"),
     bundleHash: hash(bytes),
     manifest: r.tests.map(manifest),
-    assets: r.assets,
     config: frozenConfig,
     sourceGraph,
     sourceFiles,
@@ -473,10 +421,6 @@ export async function projectRunConfiguration(
     if (!config || typeof config !== "object" || Array.isArray(config))
       throw new CollectionValidationError("INVALID_MOCK_CONFIG");
     const run = normalizeRunConfig(config);
-    // data/asset reads performed while evaluating configuration are inputs too;
-    // the ordinary collector freezes them in its separate asset closure.
-    for (const [path, value] of Object.entries(r.assets))
-      sourceGraph[path] = value.hash;
     const frozen = JSON.parse(
       JSON.stringify({ run, sourceGraph }, checkedConfigurationValue),
     );

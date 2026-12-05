@@ -3,7 +3,6 @@ export interface NativeInputMode { addition: boolean; paste: boolean; }
 export interface NativeWindowFilter { focused: boolean; bundleName?: string; }
 export interface NativeWindowHandle {
   getBundleName(): Promise<string>;
-  isFocused(): Promise<boolean>;
 }
 export enum ComponentSelectorKind { AccessibilityId = 'accessibility_id', ResourceId = 'resource_id', Type = 'type' }
 export interface NativeComponentSelector { kind: ComponentSelectorKind; value: string; text?: string; }
@@ -15,10 +14,7 @@ export interface NativeResourceComponentFacts { id: string; type: string; text: 
 export interface NativeComponentBindingFacts { value: string; resource?: NativeResourceComponentFacts; }
 export interface NativeComponentHandle {
   getBindingFacts(): Promise<NativeComponentBindingFacts>;
-  getText(): Promise<string>;
-  isFocused(): Promise<boolean>;
   click(): Promise<void>;
-  inputText(text: string, mode?: NativeInputMode): Promise<void>;
 }
 export interface NativePointers { inject(speed: number): Promise<boolean>; }
 

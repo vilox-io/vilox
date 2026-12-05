@@ -74,6 +74,22 @@ function candidate(frame: ActFrame, node: UINode): NativeActCandidate {
   return { bounds: node.bounds, id: node.id, text: node.text, label: node.label, class: node.class,
     nodeRef: reference(frame.identities[frame.nodes.indexOf(node)]) };
 }
+function uniqueTarget(frame: ActFrame, matches: Array<UINode>, result: NativeActResult): ResolvedTarget {
+  if (matches.length === 0) {
+    result.target = { bounds: [0, 0, 0, 0], matchCount: 0 };
+    throw new ActFailure('TARGET_NOT_FOUND');
+  }
+  if (matches.length > 1) {
+    result.target = { bounds: [0, 0, 0, 0], matchCount: matches.length };
+    result.candidates = matches.slice(0, 16).map((node: UINode): NativeActCandidate => candidate(frame, node));
+    throw new ActFailure('AMBIGUOUS');
+  }
+  const node = matches[0];
+  const info: NativeActTargetInfo = { bounds: node.bounds, matchCount: 1,
+    nodeRef: reference(frame.identities[frame.nodes.indexOf(node)]) };
+  result.target = info;
+  return { node: node, bounds: node.bounds, info: info };
+}
 function nodePath(frame: ActFrame, node: UINode): Array<UINode> {
   let path: Array<UINode> = [];
   const visit = (children: Array<UINode>, parents: Array<UINode>): boolean => {
@@ -202,17 +218,7 @@ export class NativeAct {
     frame.nodes.forEach((node: UINode): void => { byId.set(node.nodeId, node); });
     const matches = selected.map((node: UINode): UINode => byId.get(node.nodeId)!);
     if (matched !== undefined) { matched(matches.length); }
-    if (matches.length === 0) { result.target = { bounds: [0, 0, 0, 0], matchCount: 0 }; throw new ActFailure('TARGET_NOT_FOUND'); }
-    if (matches.length > 1) {
-      result.target = { bounds: [0, 0, 0, 0], matchCount: matches.length };
-      result.candidates = matches.slice(0, 16).map((node: UINode): NativeActCandidate => candidate(frame, node));
-      throw new ActFailure('AMBIGUOUS');
-    }
-    const node = matches[0];
-    const info: NativeActTargetInfo = { bounds: node.bounds, matchCount: 1,
-      nodeRef: reference(frame.identities[frame.nodes.indexOf(node)]) };
-    result.target = info;
-    return { node: node, bounds: node.bounds, info: info };
+    return uniqueTarget(frame, matches, result);
   }
   private implicitScrollRegion(frame: ActFrame, until: Selector, matches: Array<UINode>, result: NativeActResult,
     current: () => void, matched: (count: number) => void): ResolvedTarget {
@@ -229,20 +235,7 @@ export class NativeAct {
     };
     const region = (nodes: Array<UINode>): ResolvedTarget => {
       matched(nodes.length);
-      if (nodes.length === 0) {
-        result.target = { bounds: [0, 0, 0, 0], matchCount: 0 };
-        throw new ActFailure('TARGET_NOT_FOUND');
-      }
-      if (nodes.length > 1) {
-        result.target = { bounds: [0, 0, 0, 0], matchCount: nodes.length };
-        result.candidates = nodes.slice(0, 16).map((node: UINode): NativeActCandidate => candidate(frame, node));
-        throw new ActFailure('AMBIGUOUS');
-      }
-      const node = nodes[0];
-      const info: NativeActTargetInfo = { bounds: node.bounds, matchCount: 1,
-        nodeRef: reference(frame.identities[frame.nodes.indexOf(node)]) };
-      result.target = info;
-      return { node: node, bounds: node.bounds, info: info };
+      return uniqueTarget(frame, nodes, result);
     };
     let anchor = matches.length === 1 ? matches[0] : undefined;
     const expression = until as SelectorDescendant;

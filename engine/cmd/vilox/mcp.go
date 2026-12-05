@@ -61,16 +61,8 @@ func (s *mcpConnection) ensure(ctx context.Context) (*client.Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	body, err := c.Call(ctx, "engine.status", "", map[string]any{})
-	if err != nil {
+	if err := checkEngine(ctx, c, "MCP"); err != nil {
 		return nil, err
-	}
-	var status struct {
-		Protocol string `json:"protocolVersion"`
-		Schema   string `json:"schemaHash"`
-	}
-	if json.Unmarshal(body, &status) != nil || status.Protocol != contracts.ProtocolVersion || status.Schema != contracts.SchemaHash {
-		return nil, fmt.Errorf("ENGINE_HANDSHAKE_FAILED: engine and MCP contracts do not match")
 	}
 	s.client = c
 	return c, nil

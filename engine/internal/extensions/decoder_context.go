@@ -10,23 +10,6 @@ import (
 	"dev.vilox/engine/internal/contracts"
 )
 
-// ValidateDecoderContext validates a prospective immutable asset using the
-// exact installed contribution. Storage ownership, hashes and workspace
-// authorization remain with the caller; execution validates again under lease.
-func (m Manager) ValidateDecoderContext(id, version, decoderID string, configuration []byte) (Installed, error) {
-	m.Kind = "cli"
-	plugin, release, err := m.Acquire(id)
-	if err != nil {
-		return plugin, err
-	}
-	defer release()
-	for _, decoder := range plugin.Decoders {
-		if decoder.ID == decoderID {
-			return plugin, validateDecoderContext(plugin, decoder, configuration)
-		}
-	}
-	return plugin, errors.New("PLUGIN_DECODER_NOT_DECLARED")
-}
 func validateDecoderContext(plugin Installed, decoder Decoder, configuration []byte) error {
 	if decoder.ContextSchemaPath == "" {
 		return errors.New("PLUGIN_DECODER_CONTEXT_NOT_DECLARED")

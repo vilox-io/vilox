@@ -15,7 +15,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
-	"strings"
 	"sync"
 
 	"dev.vilox/engine/internal/extensions"
@@ -206,20 +205,6 @@ func (m *Manager) Sources() ([]SourceInfo, error) {
 	return result, nil
 }
 
-// Commits returns the most recent resolved commit per source ID for run.json.
-func (m *Manager) Commits() map[string]string {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	result := make(map[string]string, len(m.commits))
-	for key, commit := range m.commits {
-		_, id, ok := strings.Cut(key, "/")
-		if ok {
-			result[id] = commit
-		}
-	}
-	return result
-}
-
 func (m *Manager) Search(ctx context.Context, query string, kinds []string, commit string) ([]SearchResult, error) {
 	plugins, err := m.contextPlugins()
 	if err != nil {
@@ -320,21 +305,7 @@ func (m *Manager) Publish(ctx context.Context, input PublishInput) (string, erro
 	return "", errors.New("PLUGIN_CONTEXT_PUBLISH_UNAVAILABLE")
 }
 
-func (m *Manager) HasSources(pluginID string) bool {
-	bindings, err := m.protocolBindings()
-	if err != nil {
-		return false
-	}
-	for _, item := range bindings {
-		if item.plugin.ID == pluginID {
-			return true
-		}
-	}
-	return false
-}
-
-// CurrentDescriptor and DescriptorForMessage remain for the capture decoder
-// until it reads a descriptor from the selected run.
+// CurrentDescriptor returns the most recent merged descriptor for the capture decoder.
 func (m *Manager) CurrentDescriptor(context.Context) (string, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -388,21 +359,6 @@ func (m *Manager) DescriptorForMessage(ctx context.Context, message string) (str
 		return "", err
 	}
 	return base64.StdEncoding.EncodeToString(data), nil
-}
-
-func (m *Manager) DecoderContext(ctx context.Context) ([]byte, error) {
-	current, err := m.CurrentDescriptor(ctx)
-	if err != nil || current == "" {
-		return nil, err
-	}
-	m.mu.Lock()
-	commits := make([]string, 0, len(m.commits))
-	for key, commit := range m.commits {
-		commits = append(commits, key+"@"+commit)
-	}
-	m.mu.Unlock()
-	sort.Strings(commits)
-	return json.Marshal(map[string]any{"descriptorBase64": current, "source": map[string]any{"kind": "desc", "reference": strings.Join(commits, ",")}, "complete": true})
 }
 
 func (m *Manager) descriptorFile(ctx context.Context, plugin extensions.Installed, commit string) (string, error) {

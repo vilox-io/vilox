@@ -8,7 +8,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"reflect"
 
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/recording"
@@ -60,15 +59,8 @@ func (o *Orchestrator) collectTypeScript(ctx context.Context, workspace string, 
 	if e != nil {
 		return d, e
 	}
-	snapshot, e = projectWorkspaceSnapshot(d, project, snapshot)
-	if e != nil {
+	if e := validateProjectScope(d, snapshot); e != nil {
 		return d, e
-	}
-	b, _ := json.Marshal(snapshot)
-	var expected any
-	json.Unmarshal(b, &expected)
-	if !reflect.DeepEqual(d.Config["workspaceSnapshot"], expected) {
-		return d, errors.New("AUTHOR_CONFIG_SCOPE_MISMATCH")
 	}
 	return d, nil
 }

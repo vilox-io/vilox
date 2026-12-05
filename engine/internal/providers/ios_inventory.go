@@ -99,6 +99,9 @@ func DiscoverIOS(ctx context.Context, tool string) (Discovery, error) {
 			result.Devices = append(result.Devices, device)
 		}
 	}
+	if core.err != nil && sim.err != nil {
+		return result, errors.Join(core.err, sim.err)
+	}
 	return result, nil
 }
 

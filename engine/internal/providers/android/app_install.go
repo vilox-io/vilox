@@ -30,7 +30,7 @@ func (p *Provider) installApp(ctx context.Context, d contracts.Device, r provide
 	if !installSucceeded(out) {
 		return "", errors.New(strings.TrimSpace(string(out)))
 	}
-	return "adb-install:" + r.AppID + ":" + sha(out), nil
+	return "", nil
 }
 
 func androidAppInstallArgs(user, artifact string) []string {

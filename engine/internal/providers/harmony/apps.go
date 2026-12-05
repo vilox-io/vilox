@@ -19,7 +19,7 @@ func parseApps(raw []byte) ([]contracts.InstalledApp, error) {
 	apps := []contracts.InstalledApp{}
 	seen, header := map[string]bool{}, false
 	for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
-		if regexp.MustCompile(`^ID: [0-9]+:$`).MatchString(line) {
+		if appAccountHeader.MatchString(line) {
 			if header {
 				return nil, errors.New("HARMONY_APP_ACCOUNT_AMBIGUOUS")
 			}
@@ -116,7 +116,7 @@ func (p *Provider) ExecuteApp(ctx context.Context, d contracts.Device, r provide
 	}
 	raw, err := commands.Run(ctx, providers.Command{Tool: p.Tool, Args: []string{"-t", d.DebugTarget, "shell", shell}, Timeout: time.Minute})
 	if r.Action == "launch" {
-		if err := launchResult(raw, err, r); err != nil {
+		if err := launchResult(raw, err); err != nil {
 			return "", err
 		}
 	} else if r.Action == "terminate" && err == nil && terminateReceiptComplete(raw) {
@@ -141,6 +141,7 @@ func terminateReceiptComplete(raw []byte) bool {
 }
 
 var abilityComponent = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_.]{0,255}$`)
+var appAccountHeader = regexp.MustCompile(`^ID: [0-9]+:$`)
 
 func launchShell(r providers.AppRequest) (string, error) {
 	if r.Action != "launch" || !abilityComponent.MatchString(r.Ability) || !abilityComponent.MatchString(r.Module) {
@@ -153,7 +154,7 @@ func launchShell(r providers.AppRequest) (string, error) {
 	return strings.Join(args, " "), nil
 }
 
-func launchResult(output []byte, err error, r providers.AppRequest) error {
+func launchResult(output []byte, err error) error {
 	if err != nil {
 		return err
 	}

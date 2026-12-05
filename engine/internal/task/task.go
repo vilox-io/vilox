@@ -450,19 +450,27 @@ func (s *Service) Start(ctx context.Context, workspace string, params map[string
 		steps = append(steps, runStep{method: "case.qualify", params: map[string]any{"path": path, "deviceIds": task.Devices}})
 	}
 	started := []string{}
+	cancelStarted := func() {
+		for _, runID := range started {
+			_, _ = s.Call(context.WithoutCancel(ctx), workspace, "run.cancel", map[string]any{"runId": runID})
+		}
+	}
 	for _, step := range steps {
 		result, err := s.Call(ctx, workspace, step.method, step.params)
 		if err != nil {
+			cancelStarted()
 			return nil, err
 		}
 		runID, err := runIDOf(result)
 		if err != nil {
+			cancelStarted()
 			return nil, err
 		}
 		started = append(started, runID)
 		task.Runs = append(task.Runs, runID)
 		task.Status = StatusRunning
 		if err := s.write(root, id, &task); err != nil {
+			cancelStarted()
 			return nil, err
 		}
 	}
@@ -715,8 +723,12 @@ func (s *Service) selectDevices(declared []string, platform string, devices []De
 		return result
 	}
 	for _, device := range devices {
-		if platform == "" || strings.EqualFold(device.Platform, platform) {
+		if platform != "" && !strings.EqualFold(device.Platform, platform) {
+			continue
+		}
+		if !seen[device.DeviceID] {
 			result = append(result, device.DeviceID)
+			seen[device.DeviceID] = true
 		}
 	}
 	return result

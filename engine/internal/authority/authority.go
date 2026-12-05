@@ -1,6 +1,7 @@
 package authority
 
 import (
+	"context"
 	"sync"
 
 	"dev.vilox/engine/internal/contracts"
@@ -19,6 +20,7 @@ type Authority struct {
 	aliases      map[string]string
 	prepared     map[string]contracts.Device
 	proxyPlanner func(contracts.Device) (contracts.DeviceProxy, bool)
+	SaveAlias    func(ctx context.Context, deviceID, name string) error
 	Emit         func(event map[string]any)
 }
 
@@ -35,13 +37,17 @@ func New(ps []providers.Provider) *Authority {
 	}
 }
 
-func (a *Authority) Provider(platform string) providers.Provider {
-	return a.providers[platform]
-}
-
 func (a *Authority) SetProxyPlanner(plan func(contracts.Device) (contracts.DeviceProxy, bool)) {
 	a.mu.Lock()
 	a.proxyPlanner = plan
+	a.mu.Unlock()
+}
+
+func (a *Authority) SetAliases(aliases map[string]string) {
+	a.mu.Lock()
+	for id, name := range aliases {
+		a.aliases[id] = name
+	}
 	a.mu.Unlock()
 }
 

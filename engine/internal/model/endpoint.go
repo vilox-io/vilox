@@ -27,7 +27,7 @@ func validateEndpoint(c Config, localOnly bool) (*url.URL, bool, error) {
 	if err != nil || u.User != nil || u.Host == "" || u.RawQuery != "" || u.Fragment != "" || u.Opaque != "" {
 		return nil, false, errors.New("MODEL_ENDPOINT_INVALID")
 	}
-	if c.Provider != "local" && c.Provider != "openai" && c.Provider != "anthropic" && c.Provider != "typesafe" && c.Provider != "rapidocr" {
+	if c.Provider != "local" && c.Provider != "openai" && c.Provider != "anthropic" {
 		return nil, false, errors.New("MODEL_PROVIDER_INVALID")
 	}
 	local := c.Provider == "local" || localOnly

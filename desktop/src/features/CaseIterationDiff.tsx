@@ -46,8 +46,8 @@ function diffLines(previous: string, current: string): DiffLine[] {
       j++;
     }
   }
-  while (i < before.length) result.push({ kind: "remove", text: before[i], previous: ++i });
-  while (j < after.length) result.push({ kind: "add", text: after[j], current: ++j });
+  while (i < before.length) { result.push({ kind: "remove", text: before[i], previous: i + 1 }); i++; }
+  while (j < after.length) { result.push({ kind: "add", text: after[j], current: j + 1 }); j++; }
   return result;
 }
 

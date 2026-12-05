@@ -27,13 +27,6 @@ type Decoder struct {
 	StreamCommand     string `json:"streamCommand,omitempty"`
 }
 
-type DeviceBridge struct {
-	ID         string `json:"id"`
-	Command    string `json:"command"`
-	SchemaPath string `json:"schemaPath"`
-	DevicePort int    `json:"devicePort,omitempty"`
-}
-
 // Source is a data source declared by a plugin. The Engine routes knowledge
 // and code reads to the plugin command declared by Context and protocol
 // descriptors to Descriptor; it never imports a plugin implementation.
@@ -124,7 +117,6 @@ type Manifest struct {
 	Runtime       string             `json:"runtime,omitempty"`
 	Commands      []Command          `json:"commands,omitempty"`
 	Decoders      []Decoder          `json:"decoders,omitempty"`
-	DeviceBridges []DeviceBridge     `json:"deviceBridges,omitempty"`
 	Sources       []Source           `json:"sources,omitempty"`
 	ResolveApp    *ResolveApp        `json:"resolveApp,omitempty"`
 	Descriptor    *DescriptorCommand `json:"descriptor,omitempty"`
@@ -219,22 +211,6 @@ func ReadManifest(directory string) (Manifest, error) {
 			}
 		}
 		seen = map[string]bool{}
-		for _, bridge := range m.DeviceBridges {
-			declared := 0
-			for _, command := range m.Commands {
-				if command.Name == bridge.Command {
-					declared++
-				}
-			}
-			if !identifier.MatchString(bridge.ID) || seen[bridge.ID] || bridge.Command == "" || declared != 1 || strings.Join(strings.Fields(bridge.Command), " ") != bridge.Command || !RelativePath(bridge.SchemaPath) || bridge.DevicePort < 0 || bridge.DevicePort > 65535 {
-				return m, errors.New("PLUGIN_BRIDGE_MANIFEST_INVALID")
-			}
-			seen[bridge.ID] = true
-			if err = regularFile(directory, bridge.SchemaPath); err != nil {
-				return m, err
-			}
-		}
-		seen = map[string]bool{}
 		protocolSources := false
 		for _, source := range m.Sources {
 			if !identifier.MatchString(source.ID) || seen[source.ID] || source.Kind != "protocol" && source.Kind != "code" && source.Kind != "knowledge" {
@@ -311,7 +287,7 @@ func ReadManifest(directory string) (Manifest, error) {
 			}
 		}
 	case "testing":
-		if m.Command != "" || m.Entrypoint != "" || m.Runtime != "" || len(m.Commands) != 0 || len(m.Decoders) != 0 || len(m.DeviceBridges) != 0 || len(m.Sources) != 0 || m.ResolveApp != nil || m.Descriptor != nil || m.Context != nil || len(m.Actions) != 0 || len(m.Migrations) != 0 || m.Environment != nil || len(m.Templates) == 0 && len(m.Assets) == 0 {
+		if m.Command != "" || m.Entrypoint != "" || m.Runtime != "" || len(m.Commands) != 0 || len(m.Decoders) != 0 || len(m.Sources) != 0 || m.ResolveApp != nil || m.Descriptor != nil || m.Context != nil || len(m.Actions) != 0 || len(m.Migrations) != 0 || m.Environment != nil || len(m.Templates) == 0 && len(m.Assets) == 0 {
 			return m, errors.New("PLUGIN_TESTING_MANIFEST_INVALID")
 		}
 		seen := map[string]bool{}

@@ -118,6 +118,11 @@ func (a *Authority) RenameDevice(ctx context.Context, id, name string) (contract
 	if name == "" {
 		return contracts.Device{}, errors.New("DEVICE_NAME_REQUIRED")
 	}
+	if a.SaveAlias != nil {
+		if err = a.SaveAlias(ctx, id, name); err != nil {
+			return contracts.Device{}, err
+		}
+	}
 	a.mu.Lock()
 	a.aliases[id] = name
 	a.mu.Unlock()
@@ -232,9 +237,6 @@ func deviceState(device contracts.Device, owner string) string {
 	}
 	if readiness, ok := device.Readiness["debug"]; ok && readiness.Status == "needs_setup" {
 		return "needsPrepare"
-	}
-	if device.Presence.Status != "" && device.Presence.Status != "present" {
-		return "error"
 	}
 	return "idle"
 }

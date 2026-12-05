@@ -7,6 +7,27 @@ import (
 	"dev.vilox/engine/internal/contracts"
 )
 
+// workspaceViewAllowed applies the same per-workspace view rule as RPC
+// methods to the event stream and run-file endpoints, which do not carry an
+// APIRequest.
+func (s *Server) workspaceViewAllowed(ctx context.Context, p authz.Principal, workspace string) bool {
+	if workspace == "" {
+		return p.IsOperator()
+	}
+	if !p.Has("view", workspace) {
+		return false
+	}
+	if p.Kind != "mcp" && p.Kind != "program" {
+		return true
+	}
+	var project contracts.Workspace
+	if _, err := s.Store.Get(ctx, "workspace", workspace, &project); err != nil {
+		return false
+	}
+	policy, _ := project.Policy[p.Kind].(map[string]any)
+	return policy["view"] != false
+}
+
 func (s *Server) allowedWorkspaces(ctx context.Context, p authz.Principal) ([]contracts.Workspace, error) {
 	rows, err := s.Store.List(ctx, "workspace", "")
 	if err != nil {

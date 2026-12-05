@@ -6,7 +6,7 @@ import { nativeSDKCode } from './NativeReadError';
 
 interface EditorLayoutDiagnostic { stage: string; code?: number; exitCode?: number; bytes?: number; }
 interface EditorLayoutReply {
-  preparationId: string; deviceId: string; sourceHash: string; settled: boolean;
+  preparationId: string; deviceId: string; settled: boolean;
   editorLayout?: Array<Object>; editorFailure?: EditorLayoutDiagnostic;
 }
 export class EditorLayoutFailure extends Error {
@@ -46,7 +46,7 @@ export class EditorLayoutReader {
         method: http.RequestMethod.POST,
         header: { 'Content-Type': 'application/json' },
         extraData: JSON.stringify({ preparationId: this.config.preparationId, deviceId: this.config.deviceId,
-          sourceHash: this.config.editorSourceHash, remainingMs: remaining }),
+          remainingMs: remaining }),
         expectDataType: http.HttpDataType.STRING, usingCache: false, usingProxy: false,
         connectTimeout: remaining, readTimeout: remaining, maxLimit: 9 * 1024 * 1024
       });

@@ -97,7 +97,7 @@ function dispatchOperation<T>(operation: string, params: object, signal?: AbortS
     const boundObservation = "observationId" in params && params.observationId !== undefined;
     if (omittedTimeout && (operation === "wait" || (operation === "check.ui" && !boundObservation))) {
       const context = runtime().context;
-      if (!context) throw new Error("FROZEN_ASSERTION_BUDGET_REQUIRED");
+      if (!context) throw new Error("ASSERTION_BUDGET_REQUIRED");
       effectiveParams = { ...params, timeoutMs: context.timeouts.assertionMs };
     }
     const started = performance.now();

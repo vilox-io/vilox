@@ -3581,16 +3581,7 @@
           "$ref": "#/$defs/AttemptNetReplay"
         },
         {
-          "$ref": "#/$defs/AttemptDebugCheckpoint"
-        },
-        {
           "$ref": "#/$defs/AttemptNetObserve"
-        },
-        {
-          "$ref": "#/$defs/AttemptAppSDKConnect"
-        },
-        {
-          "$ref": "#/$defs/AttemptAppSDKCall"
         },
         {
           "$ref": "#/$defs/AttemptPluginCall"
@@ -16336,154 +16327,6 @@
       ],
       "additionalProperties": false
     },
-    "DebugCheckpoint": {
-      "type": "object",
-      "properties": {
-        "runId": {
-          "type": "string",
-          "minLength": 1
-        },
-        "attemptId": {
-          "type": "string",
-          "minLength": 1
-        },
-        "checkpointId": {
-          "type": "string",
-          "minLength": 1
-        },
-        "operation": {
-          "type": "string",
-          "minLength": 1
-        },
-        "params": {
-          "type": "object"
-        },
-        "status": {
-          "type": "string",
-          "enum": [
-            "paused",
-            "released",
-            "cancelled",
-            "unavailable"
-          ]
-        },
-        "mode": {
-          "type": "string",
-          "enum": [
-            "step",
-            "continue"
-          ]
-        },
-        "createdAt": {
-          "type": "string",
-          "minLength": 1
-        },
-        "finishedAt": {
-          "type": "string",
-          "minLength": 1
-        }
-      },
-      "required": [
-        "runId",
-        "attemptId",
-        "checkpointId",
-        "operation",
-        "params",
-        "status",
-        "mode",
-        "createdAt"
-      ],
-      "additionalProperties": false
-    },
-    "DebugStatus": {
-      "type": "object",
-      "properties": {
-        "runId": {
-          "type": "string",
-          "minLength": 1
-        },
-        "enabled": {
-          "type": "boolean"
-        },
-        "checkpoints": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/DebugCheckpoint"
-          }
-        }
-      },
-      "required": [
-        "runId",
-        "enabled",
-        "checkpoints"
-      ],
-      "additionalProperties": false
-    },
-    "AttemptDebugCheckpointParams": {
-      "type": "object",
-      "properties": {
-        "operation": {
-          "type": "string",
-          "minLength": 1
-        },
-        "params": {
-          "type": "object"
-        }
-      },
-      "required": [
-        "operation",
-        "params"
-      ],
-      "additionalProperties": false
-    },
-    "DebugCheckpointReply": {
-      "type": "object",
-      "properties": {
-        "checkpointId": {
-          "type": "string",
-          "minLength": 1
-        },
-        "mode": {
-          "type": "string",
-          "enum": [
-            "step",
-            "continue"
-          ]
-        },
-        "allowed": {
-          "const": true,
-          "type": "boolean"
-        }
-      },
-      "required": [
-        "checkpointId",
-        "mode",
-        "allowed"
-      ],
-      "additionalProperties": false
-    },
-    "AttemptDebugCheckpoint": {
-      "type": "object",
-      "properties": {
-        "attemptId": {
-          "type": "string",
-          "minLength": 1
-        },
-        "operation": {
-          "type": "string",
-          "const": "debug.checkpoint"
-        },
-        "params": {
-          "$ref": "#/$defs/AttemptDebugCheckpointParams"
-        }
-      },
-      "required": [
-        "attemptId",
-        "operation",
-        "params"
-      ],
-      "additionalProperties": false
-    },
     "WorkspaceFileEntry": {
       "type": "object",
       "properties": {
@@ -16544,8 +16387,7 @@
             "swipe",
             "launch",
             "terminate",
-            "assert",
-            "app.sdk.call"
+            "assert"
           ]
         },
         "params": {
@@ -16692,163 +16534,6 @@
         }
       },
       "required": [],
-      "additionalProperties": false
-    },
-    "AppSDKConnectParams": {
-      "type": "object",
-      "properties": {
-        "pluginId": {
-          "type": "string",
-          "minLength": 1
-        },
-        "pluginVersion": {
-          "type": "string",
-          "minLength": 1
-        },
-        "bridgeId": {
-          "type": "string",
-          "minLength": 1
-        },
-        "expectedSDKDeviceId": {
-          "type": "string",
-          "minLength": 1
-        },
-        "app": {
-          "type": "string",
-          "minLength": 1,
-          "description": "Explicit authorized target App; omission selects only the frozen workspace platform App."
-        }
-      },
-      "required": [
-        "pluginId",
-        "pluginVersion",
-        "bridgeId"
-      ],
-      "additionalProperties": false
-    },
-    "AppSDKCallParams": {
-      "type": "object",
-      "properties": {
-        "pluginId": {
-          "type": "string",
-          "minLength": 1
-        },
-        "pluginVersion": {
-          "type": "string",
-          "minLength": 1
-        },
-        "bridgeId": {
-          "type": "string",
-          "minLength": 1
-        },
-        "expectedSDKDeviceId": {
-          "type": "string",
-          "minLength": 1
-        },
-        "inputId": {
-          "type": "string",
-          "minLength": 1
-        },
-        "tool": {
-          "type": "string",
-          "minLength": 1
-        },
-        "params": {
-          "type": "object",
-          "additionalProperties": true
-        },
-        "app": {
-          "type": "string",
-          "minLength": 1,
-          "description": "Explicit authorized target App; omission selects only the frozen workspace platform App."
-        }
-      },
-      "required": [
-        "pluginId",
-        "pluginVersion",
-        "bridgeId",
-        "inputId",
-        "tool",
-        "params"
-      ],
-      "additionalProperties": false
-    },
-    "AppSDKTool": {
-      "type": "object",
-      "properties": {
-        "id": {
-          "type": "string",
-          "minLength": 1
-        },
-        "title": {
-          "type": "string"
-        },
-        "description": {
-          "type": "string"
-        },
-        "parameters": {
-          "type": "object",
-          "additionalProperties": true
-        },
-        "effect": {
-          "enum": [
-            "read",
-            "write",
-            "unknown"
-          ]
-        }
-      },
-      "required": [
-        "id",
-        "title",
-        "description",
-        "parameters",
-        "effect"
-      ],
-      "additionalProperties": false
-    },
-    "AttemptAppSDKConnect": {
-      "type": "object",
-      "properties": {
-        "attemptId": {
-          "type": "string",
-          "minLength": 1
-        },
-        "operation": {
-          "type": "string",
-          "const": "app.sdk.connect"
-        },
-        "params": {
-          "$ref": "#/$defs/AppSDKConnectParams"
-        }
-      },
-      "required": [
-        "attemptId",
-        "operation",
-        "params"
-      ],
-      "additionalProperties": false
-    },
-    "AttemptAppSDKCall": {
-      "type": "object",
-      "properties": {
-        "attemptId": {
-          "type": "string",
-          "minLength": 1
-        },
-        "operation": {
-          "type": "string",
-          "const": "app.sdk.call"
-        },
-        "params": {
-          "$ref": "#/$defs/AppSDKCallParams"
-        }
-      },
-      "required": [
-        "attemptId",
-        "operation",
-        "params"
-      ],
       "additionalProperties": false
     },
     "NetworkBindingSnapshot": {
@@ -22157,7 +21842,8 @@
       "description": "Pause, continue or advance a run one step.",
       "mcpPolicy": "run",
       "result": {
-        "$ref": "#/$defs/DebugStatus"
+        "type": "object",
+        "additionalProperties": true
       }
     },
     "run.triage": {

@@ -8,7 +8,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { Button, EmptyState } from "../../ui";
-import { newStep, selectorFromTarget, selectorOperations, selectorValue, stepDetail, stepTarget, type StepDraft } from "./steps";
+import { newStep, selectorFromTarget, selectorOperations, stepDetail, stepTarget, type StepDraft } from "./steps";
 
 function indexed(steps: StepDraft[]) {
   return steps.map((step, index) => step.index === index ? step : { ...step, index });
@@ -85,7 +85,6 @@ export function StepsView({
       return;
     }
     const params = parsed as Record<string, unknown>;
-    const selector = selectorValue(params);
     replace(steps.indexOf(step), {
       params,
       ...(selectorOperations(step.operation)

@@ -52,10 +52,7 @@ func (o *Orchestrator) checkBackend(ctx context.Context, c *cellRun, params map[
 		return stepOutcome{Assertion: assertion, Target: origin + path, Err: err}
 	}
 	actualJSON, _ := json.Marshal(actual)
-	var expectedValue any
-	rawExpected, _ := json.Marshal(params["expected"])
-	_ = json.Unmarshal(rawExpected, &expectedValue)
-	expectedJSON, _ := json.Marshal(expectedValue)
+	expectedJSON, _ := json.Marshal(params["expected"])
 	assertion.Actual = string(actualJSON)
 	if !bytes.Equal(actualJSON, expectedJSON) {
 		return stepOutcome{Assertion: assertion, Target: origin + path, Err: fmt.Errorf("ASSERTION_FAILED: expected %s, got %s", expectedJSON, actualJSON)}

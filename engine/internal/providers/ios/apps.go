@@ -116,11 +116,7 @@ func (p *Provider) ExecuteApp(ctx context.Context, d contracts.Device, r provide
 		}
 		return p.installBundle(ctx, d, r.AppID, bundle, commands.Run)
 	}
-	if simulator {
-		if err := providers.VerifyIOSSimulator(ctx, p.Tool, d); err != nil {
-			return "", providers.RejectApp(err)
-		}
-	} else {
+	if !simulator {
 		if _, err := p.physicalCoreDevice(ctx, id); err != nil {
 			return "", providers.RejectApp(err)
 		}
@@ -196,6 +192,3 @@ func (p *Provider) terminatePhysicalApp(ctx context.Context, d contracts.Device,
 	}
 	return "physical-app-process-closed:" + appID + ":" + before.coreID, nil
 }
-
-// PreparedAppLifecycle selects XCTest activation for management launch without
-// restarting an already running App. Unprepared management keeps CoreDevice.

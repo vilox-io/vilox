@@ -26,7 +26,12 @@ func (s *Server) rpc(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, contracts.RPCRequestBytes)
 	body, e := io.ReadAll(r.Body)
 	if e != nil {
-		s.write(w, nil, errors.New("REQUEST_TOO_LARGE"), 413)
+		var tooLarge *http.MaxBytesError
+		if errors.As(e, &tooLarge) {
+			s.write(w, nil, errors.New("REQUEST_TOO_LARGE"), 413)
+			return
+		}
+		s.write(w, nil, errors.New("REQUEST_BODY_UNAVAILABLE"), 400)
 		return
 	}
 	var request contracts.APIRequest

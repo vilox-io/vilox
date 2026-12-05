@@ -159,9 +159,8 @@ func (p *Provider) readKeyboardInventory(ctx context.Context, d contracts.Device
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	expected := strings.TrimPrefix(d.PlatformIdentityRef, "harmony:")
-	if d.Platform != "harmony" || d.PlatformIdentityRef != "harmony:"+expected || !hardwareUDID.MatchString(expected) {
-		return nil, errors.New("HARMONY_CANONICAL_DEVICE_REQUIRED")
+	if err := validateDeviceIdentity(d); err != nil {
+		return nil, err
 	}
 	stage := executiontrace.Stage(ctx, "harmony.keyboard.inventory")
 	out, commandErr := p.shell(ctx, d, []string{"sh", "-c", keyboardInventoryCommand})

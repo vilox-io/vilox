@@ -145,7 +145,7 @@ func run() int {
 	}
 	defer c.HTTP.CloseIdleConnections()
 	if method != "engine.status" {
-		if err := checkEngine(ctx, c); err != nil {
+		if err := checkEngine(ctx, c, "CLI"); err != nil {
 			writeCLIError(os.Stderr, err)
 			return cliErrorExit(err)
 		}
@@ -169,7 +169,7 @@ func run() int {
 	return 0
 }
 
-func checkEngine(ctx context.Context, c *client.Client) error {
+func checkEngine(ctx context.Context, c *client.Client, who string) error {
 	body, err := c.Call(ctx, "engine.status", "", map[string]any{})
 	if err != nil {
 		return err
@@ -179,7 +179,7 @@ func checkEngine(ctx context.Context, c *client.Client) error {
 		Schema   string `json:"schemaHash"`
 	}
 	if json.Unmarshal(body, &status) != nil || status.Protocol != contracts.ProtocolVersion || status.Schema != contracts.SchemaHash {
-		return fmt.Errorf("ENGINE_HANDSHAKE_FAILED: engine and CLI contracts do not match")
+		return fmt.Errorf("ENGINE_HANDSHAKE_FAILED: engine and %s contracts do not match", who)
 	}
 	return nil
 }

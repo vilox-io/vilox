@@ -44,10 +44,6 @@ export function toast(message: string, tone: ToastTone = "info") {
   return id;
 }
 
-export function useToast() {
-  return toast;
-}
-
 const icons = { ok: CircleCheck, err: CircleX, info: Info } as const;
 
 export function Toaster() {
@@ -58,17 +54,6 @@ export function Toaster() {
     toastListeners.add(sync);
     sync();
     return () => { toastListeners.delete(sync); };
-  }, []);
-
-  useEffect(() => {
-    function handleToast(event: Event) {
-      const detail = (event as CustomEvent<{ message?: unknown; tone?: unknown }>).detail;
-      if (!detail || typeof detail.message !== "string" || !detail.message) return;
-      const tone = detail.tone === "ok" || detail.tone === "err" ? detail.tone : "info";
-      toast(detail.message, tone);
-    }
-    window.addEventListener("vilox:toast", handleToast);
-    return () => window.removeEventListener("vilox:toast", handleToast);
   }, []);
 
   if (!items.length) return null;
