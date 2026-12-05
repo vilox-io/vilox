@@ -8,7 +8,7 @@
 - Vilox 是通用移动端测试底座，将来开源。换任何 App 都要能跑，要求快、准、稳、可信。B 站能力只在 `extensions/bilibili` 私有插件里，底座代码不得出现 B 站逻辑。
 - 组成：Engine（Go，单机单进程）、三端设备执行器（`device/`）、Worker（`@vilox/test` 用例运行时）、Studio（Mac App）、CLI 与 MCP、插件。
 - CLI 和 MCP 与 Engine 方法一一对应，输出 JSON，不做交互式确认。AI 通过它们使用 Vilox，所以接口名、字段、错误码要能直接读懂，不能留已删机制的字段。
-- Vilox Test（本仓库）给测试同学独立使用，也给开发自测。Vilox Dev 是另一个产品，负责改代码、提 MR，按需调用 Vilox Test。两边共用用例、Mock、运行报告，都能读写知了。
+- Vilox Test（本仓库）给测试同学独立使用，也给开发自测。Vilox Dev 是另一个产品，负责改代码、提 MR，按需调用 Vilox Test。两边共用用例、Mock 和运行报告。
 - `lab/` 是外部验收靶场，不属于产品。产品代码不得引用 `lab/`。
 - 将来会有云端派发用例、设备在异地。现在不做 Hub，但运行要能打包携带（运行包可导出、在另一台机器导入重跑），Engine 的接口不能依赖 Studio 的本地状态。
 
@@ -21,7 +21,7 @@
 
 ## 抓包
 
-- 只用系统代理加 Vilox CA。没有设备端 VPN，没有 Mac 系统扩展，和哥布林没有关系。
+- 只用系统代理加 Vilox CA。没有设备端 VPN，没有 Mac 系统扩展，也不依赖被测 App 内置的调试工具。
 - Android 由 Engine 自动设置代理并做反向转发。鸿蒙模拟器在 WLAN 代理里填 `127.0.0.1:9102`。真机填 Mac 局域网 IP 加端口。
 - iOS 模拟器：运行期间 Engine 临时把 Mac 系统代理指向自己，只解密 captureHosts 和 hostsOverrides 里的域名，其他流量转给原来的代理（例如 Clash），结束后恢复原值。运行中系统代理被别的程序改走，报 `MAC_PROXY_TAKEN_OVER`，不抢回。
 - Vilox 不操作 Clash 等其他代理软件，也不要求 Mac 信任 Vilox CA。

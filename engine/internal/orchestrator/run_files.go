@@ -88,6 +88,12 @@ func (o *Orchestrator) StartFiles(ctx context.Context, workspace string, request
 	if err != nil {
 		return "", err
 	}
+	definitionOwned := true
+	defer func() {
+		if definitionOwned {
+			o.Workers.ReleaseDefinition(definition)
+		}
+	}()
 	cases, err := runCasesForManifest(w.Root, definition.Manifest, selections)
 	if err != nil {
 		return "", err
@@ -141,7 +147,7 @@ func (o *Orchestrator) StartFiles(ctx context.Context, workspace string, request
 		tests[test.TestID] = test
 	}
 	runCtx, cancel := context.WithCancelCause(context.Background())
-	state := &fileRun{o: o, run: run, ctx: runCtx, cancel: cancel, devices: append([]string{}, request.Devices...), workspace: workspace}
+	state := &fileRun{o: o, run: run, ctx: runCtx, cancel: cancel, devices: append([]string{}, request.Devices...), workspace: workspace, definition: definition}
 	batches := map[string][]*queuedCell{}
 	count := 0
 	for _, device := range devices {
@@ -175,6 +181,7 @@ func (o *Orchestrator) StartFiles(ctx context.Context, workspace string, request
 	o.fileRuns.Store(run.ID(), state)
 	o.enqueueCells(batches)
 	o.runMu.Unlock()
+	definitionOwned = false
 	return run.ID(), nil
 }
 

@@ -83,6 +83,15 @@ type Environment struct {
 	CaptureHosts []string `json:"captureHosts,omitempty"`
 }
 
+// Setting declares one value the Engine reads and writes in the plugin's own
+// private config file. Labels and hints are product copy owned by the plugin.
+type Setting struct {
+	Key    string `json:"key"`
+	Label  string `json:"label"`
+	Hint   string `json:"hint,omitempty"`
+	Secret bool   `json:"secret,omitempty"`
+}
+
 type Family struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
@@ -108,6 +117,8 @@ type Manifest struct {
 	Actions       []Action           `json:"actions,omitempty"`
 	Migrations    []Migration        `json:"migrations,omitempty"`
 	Environment   *Environment       `json:"environment,omitempty"`
+	Settings      []Setting          `json:"settings,omitempty"`
+	SettingsPath  string             `json:"settingsPath,omitempty"`
 }
 
 type Installed struct {
@@ -120,9 +131,16 @@ type Installed struct {
 var identifier = regexp.MustCompile(`^[a-z][a-z0-9]*(?:[.-][a-z0-9]+)*$`)
 var version = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+(?:-[a-zA-Z0-9.-]+)?$`)
 var captureHost = regexp.MustCompile(`^(?:\*\.)?(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`)
+var settingKey = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]*$`)
 
 func RelativePath(path string) bool {
 	return path != "" && path != "." && !filepath.IsAbs(path) && filepath.Clean(path) == path && path != ".." && !strings.HasPrefix(path, ".."+string(filepath.Separator)) && !strings.ContainsAny(path, "\\\x00")
+}
+
+// homePath is a portable "~/"-relative path declared by a plugin. It never
+// escapes the user's home directory.
+func homePath(path string) bool {
+	return strings.HasPrefix(path, "~/") && RelativePath(strings.TrimPrefix(path, "~/"))
 }
 
 func ReadManifest(directory string) (Manifest, error) {
@@ -249,6 +267,16 @@ func ReadManifest(directory string) (Manifest, error) {
 					return m, errors.New("PLUGIN_ENVIRONMENT_CAPTURE_HOST_INVALID")
 				}
 			}
+		}
+		seenSettings := map[string]bool{}
+		for _, setting := range m.Settings {
+			if !settingKey.MatchString(setting.Key) || seenSettings[setting.Key] || strings.TrimSpace(setting.Label) == "" || setting.Label != strings.TrimSpace(setting.Label) || setting.Hint != strings.TrimSpace(setting.Hint) {
+				return m, errors.New("PLUGIN_SETTING_INVALID")
+			}
+			seenSettings[setting.Key] = true
+		}
+		if m.SettingsPath != "" && !homePath(m.SettingsPath) {
+			return m, errors.New("PLUGIN_SETTINGS_PATH_INVALID")
 		}
 	default:
 		return m, errors.New("PLUGIN_KIND_UNSUPPORTED")

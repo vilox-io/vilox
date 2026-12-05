@@ -159,7 +159,7 @@ MCP 按资源提供 13 个工具：`vilox_workspace`、`vilox_device`、`vilox_a
 
 ## 插件机制
 
-开源底座不包含特定业务逻辑。插件在 `vilox-plugin.json` 中声明协议、代码、知识来源、环境、迁移和动作；Engine 只按声明调用插件命令，不知道 B 站或其他业务的实现。
+开源底座不包含特定业务逻辑。插件在 `vilox-plugin.json` 中声明协议、代码、知识来源、环境、迁移和动作；Engine 只按声明调用插件命令，不知道具体业务的实现。
 
 ```sh
 vilox plugin install --source /absolute/path/package.vilox-plugin
@@ -167,7 +167,7 @@ vilox plugin list
 vilox plugin call --json '{"pluginId":"PLUGIN_ID","action":"ACTION_ID","input":{}}'
 ```
 
-`extensions/bilibili` 是私有 B 站能力插件的源码示例，不属于开源底座运行所必需的部分。
+业务插件不属于开源底座运行所必需的部分，可以独立构建、安装到自己的工作区。
 
 ## 目录结构
 

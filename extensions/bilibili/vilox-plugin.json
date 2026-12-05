@@ -2,13 +2,34 @@
   "schemaVersion": 1,
   "id": "vilox-bilibili",
   "name": "Bilibili Protocol Tools",
-  "version": "1.3.0",
+  "version": "1.3.1",
   "kind": "cli",
   "family": {
     "id": "bilibili",
     "name": "哔哩哔哩"
   },
   "description": "可独立卸载的 B 站插件：Fawkes 构建解析、kntr/bapis/知了来源、协议描述符、环境与 Mock 迁移。",
+  "settingsPath": "~/.vilox/bilibili/config.json",
+  "settings": [
+    {
+      "key": "fawkesToken",
+      "label": "Fawkes token",
+      "hint": "Fawkes MCP 访问 token",
+      "secret": true
+    },
+    {
+      "key": "fawkesUser",
+      "label": "Fawkes 用户",
+      "hint": "Fawkes MCP 用户标识",
+      "secret": true
+    },
+    {
+      "key": "zhiliaoKey",
+      "label": "知了 key",
+      "hint": "知了知识库 API key",
+      "secret": true
+    }
+  ],
   "command": "bilibili",
   "entrypoint": "vilox-bilibili",
   "decoders": [
@@ -92,27 +113,6 @@
       "name": "生成环境计划",
       "description": "从 hosts、覆盖与染色值生成网络环境计划；不应用配置。",
       "command": "environment plan"
-    },
-    {
-      "id": "config-set",
-      "name": "保存 B 站凭据",
-      "description": "把 Fawkes token、用户和知了 key 写入本机私有配置；只返回是否已设置。",
-      "command": "config set",
-      "input": {
-        "type": "object",
-        "properties": {
-          "fawkesToken": {"type": "string"},
-          "fawkesUser": {"type": "string"},
-          "zhiliaoKey": {"type": "string"}
-        },
-        "additionalProperties": false
-      }
-    },
-    {
-      "id": "config-get",
-      "name": "读取 B 站凭据状态",
-      "description": "返回 Fawkes token、用户和知了 key 是否已设置，不返回值。",
-      "command": "config get"
     },
     {
       "id": "hassan-fetch",
@@ -340,14 +340,6 @@
     {
       "name": "descriptor",
       "description": "按 commit 编译或复用 bapis 完整 proto 闭包，写入 ~/.vilox/bilibili/descriptors/<commit>.desc 并返回 {file}。"
-    },
-    {
-      "name": "config set",
-      "description": "从 stdin 的 JSON 更新 fawkesToken、fawkesUser、zhiliaoKey，写入 0600 的私有配置，只返回是否已设置。"
-    },
-    {
-      "name": "config get",
-      "description": "返回 fawkesToken、fawkesUser、zhiliaoKey 是否已设置，不返回值。"
     },
     {
       "name": "goblin",

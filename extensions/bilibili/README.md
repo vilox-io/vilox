@@ -1,4 +1,4 @@
-# Bilibili extension 1.3.0
+# Bilibili extension 1.3.1
 
 This optional CLI plugin owns Bilibili protocol decoding, source lookup,
 environment planning, Mock migration and GoblinX tool calls. Engine calls only
@@ -14,7 +14,7 @@ Build and install the package with the normal plugin manager:
 python3 extensions/bilibili/build.py --output /tmp/bilibili.vilox-plugin
 vilox plugin install --source /tmp/bilibili.vilox-plugin
 vilox plugin list
-vilox plugin call --json '{"pluginId":"vilox-bilibili","action":"config-get"}'
+vilox plugin settings get --json '{"pluginId":"vilox-bilibili"}'
 ```
 
 The archive contains the current platform binary, `vilox-plugin.json`,
@@ -33,8 +33,9 @@ separate root CLI namespace.
 
 ### Common actions
 
-Frequently called subset of the manifest actions. Studio uses `config-get` and
-`config-set` for its plugin card; every declared action is callable through
+Frequently called subset of the manifest actions. Settings are declared by the
+manifest and read or written through `plugin.settings.get` and
+`plugin.settings.set`; every declared action is callable through
 `plugin.call`. The complete list with input schemas is the `actions` array in
 `vilox-plugin.json`.
 
@@ -43,8 +44,6 @@ Frequently called subset of the manifest actions. Studio uses `config-get` and
 | `fawkes-download` | `{app?,build,out}` | Read one Fawkes build and download its unique artifact |
 | `tapd-read` | `{type:"bug"\|"story"\|"tcase",project,id}` | Read the TAPD item text |
 | `environment-plan` | `{environment,hostsText?,overrides?,color?}` | Build a `networkEnvironment`; does not apply it |
-| `config-set` | `{fawkesToken?,fawkesUser?,zhiliaoKey?}` | Merge supplied credentials into the private config |
-| `config-get` | none | Return which credentials are set, never their values |
 | `goblin` | `{device:{deviceId,platform,kind,debugTarget,appId},input:{tool,args}}` | Call one tool in the App's GoblinX SDK |
 
 Example environment plan through the generic plugin API:
@@ -76,8 +75,6 @@ message.
 | `publish` | `{title,body,source,ref,tags}`; create a 知了 document with source metadata |
 | `tapd read` | `{type:"bug"\|"story"\|"tcase",project,id}` |
 | `fawkes download` | `{app?,build,out}` |
-| `config set` | stdin `{fawkesToken?,fawkesUser?,zhiliaoKey?}`; write private config with mode 0600 |
-| `config get` | Return `{fawkesToken,fawkesUser,zhiliaoKey}` as booleans |
 | `goblin` | Call the App's GoblinX SDK once and return `{result}` |
 | `flow stream` | Streaming decoder; JSONL init/chunk/end protocol with captured flow chunks |
 | `flow decode` | Decode one complete flow payload into declared detail sections |
@@ -114,10 +111,10 @@ subprocesses set `GIT_NO_LAZY_FETCH=1`.
 
 Fawkes and 知了 credentials are read from
 `~/.vilox/bilibili/config.json` (`fawkesToken`, `fawkesUser`, `zhiliaoKey`),
-not shell environment variables. `config set` preserves omitted fields and
-writes the file atomically with mode 0600. `config get` returns booleans only.
-Studio renders the three password fields under the Bilibili plugin card and
-calls the declared `config-set` and `config-get` actions.
+not shell environment variables. The manifest declares these settings and the
+file path; Engine merges supplied values into the file atomically with mode
+0600 and reports only whether secret values are set. Studio renders the
+declared settings under the plugin card without knowing which plugin owns them.
 
 ## Descriptor and remote provenance
 

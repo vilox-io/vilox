@@ -38,7 +38,7 @@ class BilibiliPackageTest(unittest.TestCase):
         self.state = Path(tempfile.mkdtemp(dir=self.directory, prefix="state-"))
         result = self.command("plugin", "install", "--source", str(self.archive))
         self.assertEqual(result["id"], "vilox-bilibili")
-        self.assertEqual(result["version"], "1.3.0")
+        self.assertEqual(result["version"], "1.3.1")
 
     def command(self, *arguments, payload=None, succeeds=True):
         completed = subprocess.run(
@@ -148,8 +148,9 @@ class BilibiliPackageTest(unittest.TestCase):
             self.assertEqual(manifest["command"], "bilibili")
             actions = {action["id"]: action["command"] for action in manifest["actions"]}
             self.assertEqual(actions["goblin"], "goblin")
-            self.assertEqual(actions["config-set"], "config set")
-            self.assertEqual(actions["config-get"], "config get")
+            self.assertEqual(manifest["settingsPath"], "~/.vilox/bilibili/config.json")
+            self.assertEqual([setting["key"] for setting in manifest["settings"]],
+                             ["fawkesToken", "fawkesUser", "zhiliaoKey"])
             self.assertNotIn("deviceBridges", manifest)
         help_result = subprocess.run(
             [str(self.cli), "--state", str(self.state), "help", "plugin", "call"],

@@ -7378,6 +7378,15 @@
         "environment": {
           "$ref": "#/$defs/PluginEnvironment"
         },
+        "settings": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PluginSetting"
+          }
+        },
+        "settingsPath": {
+          "type": "string"
+        },
         "enabled": {
           "type": "boolean"
         },
@@ -13764,6 +13773,62 @@
       ],
       "additionalProperties": false
     },
+    "PluginSetting": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "hint": {
+          "type": "string"
+        },
+        "secret": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "key",
+        "label"
+      ],
+      "additionalProperties": false
+    },
+    "PluginSettingValue": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "set": {
+          "type": "boolean"
+        },
+        "value": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "key",
+        "set"
+      ],
+      "additionalProperties": false
+    },
+    "PluginSettings": {
+      "type": "object",
+      "properties": {
+        "values": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PluginSettingValue"
+          }
+        }
+      },
+      "required": [
+        "values"
+      ],
+      "additionalProperties": false
+    },
     "PluginSource": {
       "type": "object",
       "properties": {
@@ -17573,7 +17638,7 @@
         "properties": {
           "ref": {
             "type": "string",
-            "description": "Source reference returned by context.search, for example kntr@<commit>:<path>."
+            "description": "Source reference returned by context.search, for example repo@<commit>:<path>."
           },
           "app": {
             "type": "object",
@@ -17634,7 +17699,7 @@
           },
           "ref": {
             "type": "string",
-            "description": "Backing reference, for example tapd#123, runs/<runId> or kntr@<commit>:<path>."
+            "description": "Backing reference, for example tapd#123, runs/<runId> or repo@<commit>:<path>."
           },
           "tags": {
             "type": "array",
@@ -17820,6 +17885,66 @@
         "additionalProperties": true
       }
     },
+    "plugin.settings.get": {
+      "scope": "view",
+      "mutates": false,
+      "human": false,
+      "params": {
+        "type": "object",
+        "properties": {
+          "pluginId": {
+            "type": "string",
+            "description": "Plugin ID."
+          }
+        },
+        "required": [
+          "pluginId"
+        ],
+        "additionalProperties": true
+      },
+      "workspace": "optional",
+      "cli": "plugin settings get",
+      "mcp": "vilox_plugin",
+      "description": "Read declared plugin settings; secret values are never echoed.",
+      "mcpPolicy": "view",
+      "result": {
+        "$ref": "#/$defs/PluginSettings"
+      }
+    },
+    "plugin.settings.set": {
+      "scope": "view",
+      "mutates": true,
+      "human": false,
+      "params": {
+        "type": "object",
+        "properties": {
+          "pluginId": {
+            "type": "string",
+            "description": "Plugin ID."
+          },
+          "values": {
+            "type": "object",
+            "description": "Setting values keyed by the names declared in the plugin manifest.",
+            "additionalProperties": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "pluginId",
+          "values"
+        ],
+        "additionalProperties": true
+      },
+      "workspace": "optional",
+      "cli": "plugin settings set",
+      "mcp": "vilox_plugin",
+      "description": "Write declared plugin settings to the plugin's private config file.",
+      "mcpPolicy": "view",
+      "result": {
+        "$ref": "#/$defs/PluginSettings"
+      }
+    },
     "task.plan": {
       "scope": "run",
       "mutates": true,
@@ -17841,7 +17966,7 @@
           },
           "app": {
             "type": "string",
-            "description": "App under test as a Fawkes build or local package reference."
+            "description": "App under test as a build artifact or local package reference."
           }
         },
         "required": [],
