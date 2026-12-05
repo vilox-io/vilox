@@ -337,7 +337,7 @@ function RunHistory({
                   onClick={() => onSelect(group.root.runId)}
                 >
                   <div className="s4-history-row-top">
-                    <RunStatusBadge status={group.root.status} />
+                    <RunStatusBadge status={group.root.status} dot />
                     <span className="s4-history-time">{relativeWhen(runStartedAt(group.root))}</span>
                   </div>
                   <strong>{summaryTitle(titles)}</strong>
@@ -374,7 +374,7 @@ function RunHistory({
                   onClick={() => onSelect(child.runId)}
                 >
                   <div className="s4-history-row-top">
-                    <RunStatusBadge status={child.status} />
+                    <RunStatusBadge status={child.status} dot />
                     <span className="s4-history-time">{relativeWhen(runStartedAt(child))}</span>
                   </div>
                   <strong>重跑 {child.runId.slice(0, 8)}</strong>
@@ -432,7 +432,7 @@ function ResultMatrix({
             className={"s4-matrix-cell is-" + cell.status + (selectedKey === cellKey(cell.caseId, cell.deviceId) ? " is-selected" : "")}
             onClick={() => onSelect(cell)}
           >
-            <RunStatusBadge status={cell.status} />
+            <RunStatusBadge status={cell.status} dot />
             <span>
               {cell.durationMs !== undefined ? formatDuration(cell.durationMs) : cell.reason ?? "—"}
             </span>
@@ -706,7 +706,7 @@ function RunDetail({
         <div className="s4-detail-tabs">
           <Tabs
             items={[
-              { id: "steps", label: "步骤", count: steps.length },
+              { id: "steps", label: "步骤", count: !stepsLoading && !stepsError && steps.length ? steps.length : undefined },
               { id: "screenshot", label: "截图" },
               { id: "tree", label: "界面树" },
               { id: "logs", label: "日志" },
@@ -719,14 +719,36 @@ function RunDetail({
 
         <div className="s4-detail-body">
           {tab === "steps" && (
-            <RunTrace
-              steps={steps}
-              loading={stepsLoading}
-              error={stepsError}
-              selectedIndex={selectedStepIndex}
-              onSelect={onSelectStep}
-              attachmentsByStep={attachmentsByStep}
-            />
+            stepsError ? (
+              <EmptyState
+                title="步骤读取失败"
+                description={
+                  <>
+                    <span>{stepsError}</span>
+                    <code
+                      title={cellDirectory(run.runId, cell) + "/steps.jsonl"}
+                      style={{
+                        display: "block",
+                        marginTop: "var(--s2)",
+                        fontFamily: "var(--font-mono)",
+                        overflowWrap: "anywhere",
+                      }}
+                    >
+                      {cellDirectory(run.runId, cell) + "/steps.jsonl"}
+                    </code>
+                  </>
+                }
+              />
+            ) : (
+              <RunTrace
+                steps={steps}
+                loading={stepsLoading}
+                error=""
+                selectedIndex={selectedStepIndex}
+                onSelect={onSelectStep}
+                attachmentsByStep={attachmentsByStep}
+              />
+            )
           )}
           {tab === "screenshot" && (
             <ScreenshotView workspace={workspace} runId={run.runId} cell={cell} step={selectedStep} />

@@ -39,19 +39,27 @@
 
 /* Capture workspace */
 
-.shell-main:has(> .network-page){
-  display: flex;
-  flex-direction: column;
+/* 抓包是沉浸式工作台：顶满 shell，不吃 shell-main 的居中留白。
+   高度链条 shell(flex) -> main(flex) -> shell-main -> shell-page 全部传导，
+   任何一级断了都会让三栏布局塌陷成"内容多高就多高"的悬空盒。 */
+.shell-main:has(.network-page){
   width: 100%;
   max-width: none;
   height: 100%;
   min-height: 0;
+  margin-inline: 0;
   padding: 0;
 }
 
-.shell-main:has(> .network-page) > .shell-alerts:not(:empty){
+.shell-main:has(.network-page) > .shell-page{
+  display: flex;
+  flex-direction: column;
+}
+
+.shell-main:has(.network-page) > .shell-alerts:not(:empty){
+  flex: 0 0 auto;
   margin: 0;
-  padding: var(--s3) var(--s4);
+  padding: var(--s2) var(--s3);
 }
 
 .network-page{
@@ -182,37 +190,21 @@
   }
 }
 
-@media (max-width: 1199px) {
-  .network-page{
-    height: auto;
-    min-height: 100%;
-    overflow: visible;
-  }
-
-  
-
-  
-
-  
-}
-
 /* Capture + Mock workspace (v4). */
 
 .mock-capture-page{
-  height: calc(100vh - 88px);
-  min-height: 640px;
+  flex: 1;
+  min-height: 0;
 }
 
 .mock-capture-layout{
   display: grid;
-  grid-template-columns: 200px minmax(0, 1fr) minmax(340px, 380px);
+  grid-template-columns: 216px minmax(0, 1fr) minmax(340px, 380px);
   width: 100%;
   height: 100%;
   min-height: 0;
   overflow: hidden;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-panel);
-  background: var(--surface);
+  background: var(--window-bg);
 }
 
 .mock-rail,
@@ -227,7 +219,7 @@
   flex-direction: column;
   overflow: hidden;
   border-right: 1px solid var(--border);
-  background: var(--surface-2);
+  background: var(--surface);
 }
 
 .mock-rail-head{
@@ -353,7 +345,7 @@
 .mock-center{
   display: flex;
   flex-direction: column;
-  background: var(--surface);
+  background: var(--window-bg);
 }
 
 .mock-topbar{
@@ -384,8 +376,8 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  flex: 0 0 44px;
-  height: 44px;
+  flex: 0 0 auto;
+  min-height: 44px;
   padding: 0 10px;
   border-bottom: 1px solid var(--border);
 }
@@ -394,7 +386,9 @@
   display: flex;
   align-items: center;
   gap: 5px;
-  width: min(340px, 52%);
+  flex: 0 1 260px;
+  width: 260px;
+  min-width: 140px;
   height: 28px;
   padding: 0 7px;
   border: 1px solid var(--border);
@@ -551,7 +545,7 @@
   height: 28px;
   padding: 0 8px;
   border-bottom: 1px solid var(--border);
-  background: var(--surface);
+  background: var(--window-bg);
   color: var(--text-weak);
   font-size: 10.5px;
   font-weight: 600;
@@ -670,7 +664,7 @@
   display: grid;
   place-content: center;
   justify-items: center;
-  gap: 6px;
+  gap: 8px;
   height: 100%;
   min-height: 220px;
   padding: 24px;
@@ -681,19 +675,36 @@
 .mock-flow-empty svg,
   .mock-right-empty svg{
   color: var(--text-weak);
+  opacity: 0.55;
+}
+
+/* 空态图标徽章：给纯黑空域一个视觉锚点，不再是"浮在黑洞里几个字"。 */
+.mock-empty-badge{
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  margin-bottom: 2px;
+  border: 1px solid var(--border);
+  border-radius: 11px;
+  background: var(--surface-2);
+  color: var(--text-weak);
 }
 
 .mock-flow-empty strong,
   .mock-right-empty strong{
   color: var(--text);
   font-size: 13px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
 }
 
 .mock-flow-empty span,
   .mock-right-empty span{
   max-width: 300px;
-  font-size: 11.5px;
-  line-height: 1.6;
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 1.55;
 }
 
 .mock-empty-actions{
@@ -1985,9 +1996,14 @@
   background: rgba(245, 165, 36, 0.3);
 }
 
-@media (max-width: 1180px) {
+/* 全产品三栏工作区（抓包/设备/运行）用同一套响应式规则，与运行页对齐：
+   - 紧凑（≤1280）：三栏仍停靠，只压缩列宽、隐藏次要列，不破坏高度顶满。
+   - 重排（≤1024）：详情面板下移整行，各区域给固定可视高度，整页交给 main 滚动。
+   - 单列（≤760）：来源/列表也下移，逐栏纵向排列。
+   任何一档都不允许出现"高度塌陷成一条缝"或"悬空盒子"。 */
+@media (max-width: 1280px) {
   .mock-capture-layout{
-    grid-template-columns: 200px minmax(0, 1fr) minmax(360px, 420px);
+    grid-template-columns: 196px minmax(0, 1fr) minmax(320px, 352px);
   }
   .mock-rule-row{
     grid-template-columns: 22px minmax(0, 1fr) 30px auto 24px;
@@ -2000,22 +2016,58 @@
   }
 }
 
-@media (max-width: 1399px) {
+@media (max-width: 1180px) {
+  /* 重排：详情面板下移成整行，整页交还给 main 滚动。 */
+  .shell-main:has(.network-page){
+    height: auto;
+  }
+
   .mock-capture-page{
-    height: auto;
-    min-height: 0;
+    flex: none;
   }
+
   .mock-capture-layout{
-    grid-template-columns: 180px minmax(0, 1fr);
+    grid-template-columns: 196px minmax(0, 1fr);
     height: auto;
+    overflow: visible;
   }
+
+  .mock-rail,
   .mock-center{
-    min-height: 520px;
+    height: 68vh;
+    min-height: 460px;
   }
+
   .mock-right{
     grid-column: 1 / -1;
-    min-height: 560px;
+    height: 64vh;
+    min-height: 440px;
     border-top: 1px solid var(--border);
     border-left: 0;
+  }
+}
+
+@media (max-width: 768px) {
+  /* 单列：来源栏也下移，逐栏纵向排列。 */
+  .mock-capture-layout{
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .mock-rail{
+    height: auto;
+    min-height: 0;
+    max-height: 300px;
+    border-right: 0;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .mock-center{
+    height: 64vh;
+    min-height: 420px;
+  }
+
+  .mock-right{
+    height: auto;
+    min-height: 400px;
   }
 }

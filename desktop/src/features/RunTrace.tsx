@@ -3,7 +3,7 @@ import { CircleCheck, CircleDashed, CircleSlash, CircleX } from "lucide-react";
 import type { RunAssertion, RunAttachment, RunStep } from "../run-submission";
 import { formatDuration } from "../run-submission";
 import { Badge, EmptyState, Skeleton } from "../ui";
-import { engineFileUrl } from "../report-download";
+import { readEngineBlob, readEngineText } from "../report-download";
 
 type FileState = {
   url: string;
@@ -19,25 +19,23 @@ export function useEngineFile(workspace: string, path: string, kind: "blob" | "t
       setState({ url: "", text: "", loading: false, error: "" });
       return;
     }
-    const controller = new AbortController();
+    let active = true;
     let objectUrl = "";
     setState({ url: "", text: "", loading: true, error: "" });
     void (async () => {
       try {
-        const response = await fetch(engineFileUrl(workspace, path), { signal: controller.signal });
-        if (!response.ok) {
-          if (response.status === 404) throw new Error("文件不存在");
-          throw new Error(`读取文件失败（${response.status}）`);
-        }
         if (kind === "blob") {
-          objectUrl = URL.createObjectURL(await response.blob());
+          const blob = await readEngineBlob(workspace, path);
+          if (!active) return;
+          objectUrl = URL.createObjectURL(blob);
           setState({ url: objectUrl, text: "", loading: false, error: "" });
         } else {
-          const text = await response.text();
+          const text = await readEngineText(workspace, path);
+          if (!active) return;
           setState({ url: "", text, loading: false, error: "" });
         }
       } catch (reason) {
-        if (controller.signal.aborted) return;
+        if (!active) return;
         setState({
           url: "",
           text: "",
@@ -47,7 +45,7 @@ export function useEngineFile(workspace: string, path: string, kind: "blob" | "t
       }
     })();
     return () => {
-      controller.abort();
+      active = false;
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
   }, [workspace, path, kind]);

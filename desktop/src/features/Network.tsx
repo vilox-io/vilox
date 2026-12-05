@@ -602,7 +602,7 @@ export default function CapturePage({
                         <button
                           type="button"
                           className="mock-device-address"
-                          title="复制代理地址"
+                          title={row.proxy.hint ? `${row.proxy.address} · ${row.proxy.hint}` : "复制代理地址"}
                           onClick={(event) => {
                             event.stopPropagation();
                             copyText(row.proxy!.address, "已复制代理地址");
@@ -611,12 +611,9 @@ export default function CapturePage({
                           {row.proxy.address}
                         </button>
                       ) : (
-                        <span className="mock-device-address">
-                          {row.online ? "开始后分配代理地址" : "设备离线"}
+                        <span className="mock-device-address is-idle">
+                          {row.online ? "未抓包" : "设备离线"}
                         </span>
-                      )}
-                      {(!proxy || !row.online) && row.proxy?.hint && (
-                        <span className="mock-device-address">{row.proxy.hint}</span>
                       )}
                     </div>
                   );
@@ -823,7 +820,9 @@ export default function CapturePage({
                     </table>
                     {!flows.length && !flowsLoading && (
                       <div className="mock-flow-empty">
-                        <FileJson size={28} strokeWidth={1.5} />
+                        <div className="mock-empty-badge">
+                          <FileJson size={20} strokeWidth={1.5} />
+                        </div>
                         <strong>
                           {activeQuery
                             ? "没有匹配的流量"
@@ -928,7 +927,9 @@ export default function CapturePage({
                 />
               ) : (
                 <div className="mock-right-empty">
-                  <FileJson size={30} strokeWidth={1.5} />
+                  <div className="mock-empty-badge">
+                    <FileJson size={20} strokeWidth={1.5} />
+                  </div>
                   <strong>选择一条请求或规则</strong>
                   <span>请求详情、原始/Mock 响应对照和规则编辑会显示在这里。</span>
                   <div className="mock-empty-actions">
