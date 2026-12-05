@@ -117,16 +117,17 @@ type Summary struct {
 
 // Step is one line of steps.jsonl.
 type Step struct {
-	Index      int        `json:"index"`
-	Action     string     `json:"action"`
-	Target     string     `json:"target"`
-	StartedAt  string     `json:"startedAt"`
-	DurationMs int64      `json:"durationMs"`
-	Status     string     `json:"status"`
-	Error      string     `json:"error,omitempty"`
-	Screenshot string     `json:"screenshot,omitempty"`
-	Tree       string     `json:"tree,omitempty"`
-	Assertion  *Assertion `json:"assertion,omitempty"`
+	Index         int        `json:"index"`
+	Action        string     `json:"action"`
+	Target        string     `json:"target"`
+	StartedAt     string     `json:"startedAt"`
+	DurationMs    int64      `json:"durationMs"`
+	Status        string     `json:"status"`
+	Error         string     `json:"error,omitempty"`
+	Screenshot    string     `json:"screenshot,omitempty"`
+	Tree          string     `json:"tree,omitempty"`
+	EvidenceError string     `json:"evidenceError,omitempty"`
+	Assertion     *Assertion `json:"assertion,omitempty"`
 }
 
 type Assertion struct {
