@@ -11,8 +11,7 @@ source base. Device-side components are executors only.
 
 Capture uses a local CA and proxy ports. CA material, captured traffic and
 workspace run evidence are sensitive local data. Do not publish them, reuse CA
-material across unrelated installations, or treat deletion of the derived index
-as deletion of the underlying run files.
+material across unrelated installations.
 
 Author TypeScript and plugin commands execute as trusted local code. They are
 not a file, network or process sandbox. Model configuration and plugin

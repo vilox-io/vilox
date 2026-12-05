@@ -1,8 +1,5 @@
 # Contributing to Vilox
 
-Research records preserve their original date and limitations; they are not
-parallel product specifications.
-
 Continue the existing repository and generated contract pipeline. Read the
 affected producers and consumers before changing a contract. Keep platform
 adaptation, business extensions and author code at their owning layers.
