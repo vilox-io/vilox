@@ -17,32 +17,23 @@ type networkEnvironment struct {
 	hosts       map[string]netip.Addr
 	headers     http.Header
 	upstreamCAs []string
-	value       contracts.NetworkEnvironment
 }
+
+var blockedRequestHeaders = map[string]bool{"host": true, "connection": true, "keep-alive": true, "te": true, "trailer": true, "transfer-encoding": true, "upgrade": true, "content-length": true}
 
 func validEnvironmentHost(host string) bool {
 	name := strings.TrimSuffix(host, ".")
-	if len(name) == 0 || len(name) > 253 {
+	if len(name) == 0 || len(name) > 253 || strings.Contains(name, "*") {
 		return false
 	}
-	for _, label := range strings.Split(name, ".") {
-		if len(label) == 0 || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
-			return false
-		}
-		for _, char := range label {
-			if !(char >= 'a' && char <= 'z' || char >= 'A' && char <= 'Z' || char >= '0' && char <= '9' || char == '-') {
-				return false
-			}
-		}
-	}
-	return true
+	return captureHostPattern.MatchString(strings.ToLower(name))
 }
 
 func compileNetworkEnvironment(value contracts.NetworkEnvironment) (*networkEnvironment, error) {
 	if err := contracts.Validate("NetworkEnvironment", value); err != nil {
 		return nil, err
 	}
-	plan := &networkEnvironment{hosts: map[string]netip.Addr{}, headers: http.Header{}, value: contracts.NetworkEnvironment{HostsOverrides: map[string]string{}, RequestHeaderOverrides: map[string][]string{}}}
+	plan := &networkEnvironment{hosts: map[string]netip.Addr{}, headers: http.Header{}}
 	seenCAs := map[string]bool{}
 	for _, path := range value.UpstreamCAs {
 		if !filepath.IsAbs(path) || seenCAs[path] {
@@ -50,7 +41,6 @@ func compileNetworkEnvironment(value contracts.NetworkEnvironment) (*networkEnvi
 		}
 		seenCAs[path] = true
 		plan.upstreamCAs = append(plan.upstreamCAs, path)
-		plan.value.UpstreamCAs = append(plan.value.UpstreamCAs, path)
 	}
 	for host, target := range value.HostsOverrides {
 		if !validEnvironmentHost(host) {
@@ -65,12 +55,10 @@ func compileNetworkEnvironment(value contracts.NetworkEnvironment) (*networkEnvi
 			return nil, errors.New("NETWORK_HOST_OVERRIDE_ADDRESS_INVALID")
 		}
 		plan.hosts[name] = address
-		plan.value.HostsOverrides[name] = address.String()
 	}
-	blocked := map[string]bool{"host": true, "connection": true, "keep-alive": true, "te": true, "trailer": true, "transfer-encoding": true, "upgrade": true, "content-length": true}
 	for name, values := range value.RequestHeaderOverrides {
 		lower := strings.ToLower(name)
-		if !httpguts.ValidHeaderFieldName(name) || blocked[lower] || strings.HasPrefix(lower, "proxy-") {
+		if !httpguts.ValidHeaderFieldName(name) || blockedRequestHeaders[lower] || strings.HasPrefix(lower, "proxy-") {
 			return nil, errors.New("NETWORK_REQUEST_HEADER_OVERRIDE_INVALID")
 		}
 		canonical := http.CanonicalHeaderKey(name)
@@ -83,7 +71,6 @@ func compileNetworkEnvironment(value contracts.NetworkEnvironment) (*networkEnvi
 			}
 		}
 		plan.headers[canonical] = slices.Clone(values)
-		plan.value.RequestHeaderOverrides[canonical] = slices.Clone(values)
 	}
 	return plan, nil
 }

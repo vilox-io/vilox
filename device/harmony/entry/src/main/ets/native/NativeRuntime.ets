@@ -10,14 +10,6 @@ import { NativeObservationFailure, ObservationFailureCode, CaptureStage, nativeS
 import { actNow } from './NativeAct';
 import { runtimeBootIdentity } from './RuntimeBoot';
 
-interface ActRecord { fingerprint: string; promise?: Promise<NativeActResult>; result?: NativeActResult; }
-function canonical(value: Object): string {
-  if (value === null || typeof value !== 'object') { return JSON.stringify(value); }
-  if (Array.isArray(value)) { return '[' + (value as Array<Object>).map((item: Object): string => canonical(item)).join(',') + ']'; }
-  const object = value as Record<string, Object>;
-  return '{' + Object.keys(object).sort().map((key: string): string => JSON.stringify(key) + ':' + canonical(object[key])).join(',') + '}';
-}
-
 // Owns one execution session and one SDK lane for its entire lifetime. HTTP
 // connections own no mutable UI state and cannot turn EOF into cancellation.
 export class NativeRuntime {
@@ -27,10 +19,6 @@ export class NativeRuntime {
   private driver: UiTestBackend;
   private opening: boolean = false;
   private output: (message: string) => void;
-  // Receipts live for this entire session. Opening a new session discards the
-  // ledger atomically with replacing the executor; no count-based eviction can
-  // make an accepted action eligible for a second injection.
-  private actions: Map<string, ActRecord> = new Map();
   constructor(config: Bootstrap, driver: UiTestBackend, output: (message: string) => void) {
     this.config = config; this.driver = driver;
     this.output = output;
@@ -76,13 +64,12 @@ export class NativeRuntime {
     }
     this.opening = true;
     try {
-      // Keep the stopped session and its receipts until its original SDK
-      // observer has qualified; opening cannot repair a dead observer.
+      // Keep the stopped session until its original SDK observer has
+      // qualified; opening cannot repair a dead observer.
       await this.qualifySDK();
       await this.executor.close();
       this.session = new ExecutionSession(util.generateRandomUUID(true));
       this.executor = new NativeExecutor(this.session, this.config.allowedApps, this.driver, this.output);
-      this.actions.clear();
       return await this.hello(this.config.deviceId);
     } finally { this.opening = false; }
   }
@@ -91,19 +78,6 @@ export class NativeRuntime {
       timing: { resolve: 0, wait: 0, act: 0, verify: 0 } };
   }
   async act(request: NativeActRequest): Promise<NativeActResult> {
-    if (request.sessionId !== this.session.id) { return this.actResult(request, 'SESSION_CHANGED'); }
-    const fingerprint = canonical(JSON.parse(JSON.stringify(request)) as Object);
-    const prior = this.actions.get(request.actionId);
-    if (prior !== undefined) {
-      if (prior.fingerprint !== fingerprint) { return this.actResult(request, 'INVALID_REQUEST'); }
-      return prior.promise!;
-    }
-    const record: ActRecord = { fingerprint: fingerprint };
-    this.actions.set(request.actionId, record);
-    record.promise = this.runAct(request).then((result: NativeActResult): NativeActResult => { record.result = result; return result; });
-    return record.promise;
-  }
-  private async runAct(request: NativeActRequest): Promise<NativeActResult> {
     let task: ExecutionTask;
     try {
       const params: Record<string, Object> = {};
@@ -127,8 +101,7 @@ export class NativeRuntime {
       if (!task.inFlight) {
         try { await this.driver.cleanup(true); }
         catch (error) {
-          // Cleanup uncertainty cannot erase a settled SDK input completion
-          // from the receipt.
+          // Cleanup uncertainty cannot erase a settled SDK input completion.
           if (result.failure === undefined) { result.failure = 'CAPTURE_FAILED'; }
         }
       }

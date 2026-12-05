@@ -31,7 +31,9 @@ import {
 } from "../ui";
 import { useStudio } from "../StudioContext";
 import { Debug } from "./Debug";
-import { caseApi, platformName, type CaseCheck, type CaseDetail, type CasePlatform, type CaseSummary, type DeviceLite, type RunDetail } from "./cases/api";
+import { caseApi, type CaseCheck, type CaseDetail, type CasePlatform, type CaseSummary, type DeviceLite } from "./cases/api";
+import { platformLabel } from "../device-display";
+import { runStatus } from "../studio-state";
 import { AiTaskDrawer } from "./cases/AiTaskDrawer";
 import { BaselineDialog } from "./cases/BaselineDialog";
 import { CodeView } from "./cases/CodeView";
@@ -44,28 +46,6 @@ import { VersionDrawer } from "./cases/VersionDrawer";
 import "./cases/cases.css";
 
 type Modal = "run" | "qualify" | "debug" | "ai" | "version" | "baseline" | "check";
-
-function statusBadge(value: unknown): { tone: "ok" | "warn" | "err" | "info" | "muted"; label: string } {
-  const status = typeof value === "string" ? value : "";
-  if (status === "passed") return { tone: "ok", label: "通过" };
-  if (status === "failed") return { tone: "err", label: "失败" };
-  if (status === "running") return { tone: "info", label: "运行中" };
-  if (status === "queued") return { tone: "muted", label: "等待中" };
-  if (status === "skipped") return { tone: "muted", label: "跳过" };
-  if (status === "cancelled") return { tone: "muted", label: "已取消" };
-  return { tone: "muted", label: "未运行" };
-}
-
-function runStatus(detail?: RunDetail) {
-  const run = detail?.run;
-  const result = detail?.result;
-  if (run && typeof run.status === "string") return statusBadge(run.status);
-  if (result && typeof result === "object" && !Array.isArray(result)) {
-    const status = (result as Record<string, unknown>).status;
-    if (typeof status === "string") return statusBadge(status);
-  }
-  return statusBadge(undefined);
-}
 
 function directoryOf(path: string) {
   const parts = path.split("/").filter(Boolean);
@@ -90,13 +70,8 @@ function formatTime(value?: string) {
   });
 }
 
-function runTime(run?: Record<string, unknown>) {
-  const value = run?.finishedAt ?? run?.startedAt ?? run?.createdAt;
-  return formatTime(typeof value === "string" ? value : undefined);
-}
-
 function platformList(platforms: string[]) {
-  return platforms.map(platform => platformName(platform as "android" | "ios" | "harmony")).join(" · ");
+  return platforms.map(platform => platformLabel(platform)).join(" · ");
 }
 
 export default function CasesPage() {
@@ -123,8 +98,6 @@ export default function CasesPage() {
   const [recordStep, setRecordStep] = useState<number | null>(null);
   const [check, setCheck] = useState<CaseCheck>();
   const [baselineFile, setBaselineFile] = useState("");
-  const [lastRun, setLastRun] = useState<RunDetail>();
-  const [latestRunId, setLatestRunId] = useState("");
   const [activeRunId, setActiveRunId] = useState("");
   const [actionError, setActionError] = useState("");
   const [importOpen, setImportOpen] = useState(false);
@@ -215,42 +188,17 @@ export default function CasesPage() {
 
   useEffect(() => {
     setActiveRunId("");
-    setLatestRunId("");
   }, [selectedPath, workspace]);
 
   const summary = cases.find(item => item.path === selectedPath);
   const lastRunId = summary?.lastRunId;
-  const visibleLastRunId = activeRunId || latestRunId || lastRunId;
+  const runsForCase = selectedPath
+    ? studio.runs.filter(run => run.cases.includes(selectedPath))
+    : [];
+  const latestRunId = (runsForCase.find(run => run.status !== "running" && run.status !== "queued") ?? runsForCase[0])?.runId ?? "";
+  const visibleLastRunId = activeRunId || latestRunId || lastRunId || "";
   const baselineRunId = latestRunId || lastRunId || "";
   const runSummary = studio.runs.find(run => run.runId === visibleLastRunId);
-  const runStateKey = studio.runs.map(run => `${run.runId}:${run.status}`).join("|");
-
-  useEffect(() => {
-    let active = true;
-    if (!workspace || !online || !selectedPath) return;
-    void caseApi.runList(workspace)
-      .then(list => {
-        if (!active) return;
-        const runs = (Array.isArray(list) ? list : [])
-          .filter(run => Array.isArray(run.cases) && run.cases.includes(selectedPath));
-        const match = runs.find(run => run.status !== "running" && run.status !== "queued") ?? runs[0];
-        setLatestRunId(match?.runId ?? "");
-      })
-      .catch(() => {
-        if (active) setLatestRunId("");
-      });
-    return () => { active = false; };
-  }, [workspace, online, selectedPath, activeRunId, runStateKey]);
-
-  useEffect(() => {
-    setLastRun(undefined);
-    if (!workspace || !online || !visibleLastRunId) return;
-    let active = true;
-    void caseApi.runGet(workspace, visibleLastRunId)
-      .then(value => { if (active) setLastRun(value); })
-      .catch(() => { if (active) setLastRun(undefined); });
-    return () => { active = false; };
-  }, [workspace, online, visibleLastRunId]);
 
   async function saveCurrent(): Promise<boolean> {
     if (!workspace || !selectedPath || !detail || !dirty) return true;
@@ -452,10 +400,8 @@ export default function CasesPage() {
 
   const platforms = (summary?.platforms ?? []) as CasePlatform[];
   const canRun = Boolean(selectedPath && online && detail);
-  const runStatusValue = runSummary ? statusBadge(runSummary.status) : runStatus(lastRun);
-  const lastRunTime = runSummary
-    ? runSummary.finishedAt ?? runSummary.startedAt ?? runSummary.createdAt ?? ""
-    : lastRun?.run ? runTime(lastRun.run) : "";
+  const runStatusValue = runSummary ? runStatus(runSummary.status) : { tone: "muted" as const, label: "未运行" };
+  const lastRunTime = runSummary ? runSummary.finishedAt ?? runSummary.startedAt ?? runSummary.createdAt ?? "" : "";
 
   return (
     <div className="case-page">
@@ -594,7 +540,7 @@ export default function CasesPage() {
                   >{detail.path}</button>
                   <div className="case-badges">
                     <Badge tone={summary?.verified ? "ok" : "muted"}>{summary?.verified ? "已验证" : "未验证"}</Badge>
-                    {platforms.length ? platforms.map(platform => <Badge key={platform} tone="muted">{platformName(platform)}</Badge>) : <Badge tone="muted">通用</Badge>}
+                    {platforms.length ? platforms.map(platform => <Badge key={platform} tone="muted">{platformLabel(platform)}</Badge>) : <Badge tone="muted">通用</Badge>}
                     <Badge tone={runStatusValue.tone}>{runStatusValue.label}</Badge>
                   </div>
                 </div>

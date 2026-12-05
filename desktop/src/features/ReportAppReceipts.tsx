@@ -1,5 +1,5 @@
 import type { RunCommit, RunPlan } from "../run-submission";
-import { platformLabel } from "../run-submission";
+import { platformLabel } from "../device-display";
 import { Badge } from "../ui";
 
 function commitRows(run: RunPlan): RunCommit[] {

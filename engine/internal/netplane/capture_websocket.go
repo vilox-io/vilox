@@ -11,29 +11,28 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"golang.org/x/net/http/httpguts"
 )
 
 func webSocketUpgrade(r *http.Request) bool {
 	if r == nil || r.ProtoMajor != 1 || r.Method != http.MethodGet {
 		return false
 	}
-	return headerHasToken(r.Header, "Connection", "upgrade") &&
-		headerHasToken(r.Header, "Upgrade", "websocket")
-}
-
-func headerHasToken(header http.Header, name, token string) bool {
-	for _, value := range header.Values(name) {
-		for _, part := range strings.Split(value, ",") {
-			if strings.EqualFold(strings.TrimSpace(part), token) {
-				return true
-			}
-		}
-	}
-	return false
+	return httpguts.HeaderValuesContainsToken(r.Header.Values("Connection"), "upgrade") &&
+		httpguts.HeaderValuesContainsToken(r.Header.Values("Upgrade"), "websocket")
 }
 
 func upstreamTarget(requestURL *url.URL, scheme string, environment *networkEnvironment) (address, serverName, authority string) {
-	host := requestURL.Hostname()
+	if environment != nil {
+		if address, serverName, authority, overridden := overriddenUpstream(requestURL, scheme, environment); overridden {
+			return address, serverName, authority
+		}
+	}
+	return dialAddress(requestURL, scheme), requestURL.Hostname(), requestURL.Host
+}
+
+func dialAddress(requestURL *url.URL, scheme string) string {
 	port := requestURL.Port()
 	if port == "" {
 		port = "80"
@@ -41,13 +40,25 @@ func upstreamTarget(requestURL *url.URL, scheme string, environment *networkEnvi
 			port = "443"
 		}
 	}
-	target := host
-	if environment != nil {
-		if address, ok := environment.hosts[strings.ToLower(host)]; ok {
-			target = address.String()
+	return net.JoinHostPort(requestURL.Hostname(), port)
+}
+
+// overriddenUpstream applies a workspace host override: only the dial IP
+// changes, while the original authority and TLS validation name stay.
+func overriddenUpstream(requestURL *url.URL, scheme string, environment *networkEnvironment) (address, serverName, authority string, overridden bool) {
+	host := requestURL.Hostname()
+	target, ok := environment.hosts[strings.ToLower(host)]
+	if !ok {
+		return "", "", "", false
+	}
+	port := requestURL.Port()
+	if port == "" {
+		port = "80"
+		if scheme == "https" {
+			port = "443"
 		}
 	}
-	return net.JoinHostPort(target, port), host, requestURL.Host
+	return net.JoinHostPort(target.String(), port), host, requestURL.Host, true
 }
 
 func (n *Netplane) tunnelWebSocket(w http.ResponseWriter, r *http.Request, scheme string, ep *captureEndpoint,

@@ -1,6 +1,6 @@
 import { op, type TestContext } from "./index.js";
 import { setTimeout as delay } from "node:timers/promises";
-import type { AuthorOperationRunner } from "./author-operation.js";
+import type { AuthorOperationRunner } from "./runtime.js";
 import type { ObservationProjection, AttemptAgentCheckParams } from "./generated/protocol.js";
 
 export type AgentCheckOptions = Pick<AttemptAgentCheckParams, "observations" | "observationId">;

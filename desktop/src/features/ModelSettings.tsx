@@ -29,7 +29,12 @@ export function ModelSettings() {
   }
 
   useEffect(() => {
-    show({ workspaceId: "", revision: 0, connections: [], bindings: {} } as ModelSettingsResult);
+    setProvider("");
+    setBaseUrl("");
+    setModel("");
+    setReasoning("");
+    setApiKey("");
+    setApiKeySet(false);
     if (!online || !workspace) return;
     let active = true;
     setLoading(true);

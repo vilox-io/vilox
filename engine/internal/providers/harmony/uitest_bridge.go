@@ -118,16 +118,13 @@ type uiTestBridge struct {
 
 func uiTestBridgeFor(r contracts.PreparationRecord) (uiTestBridge, error) {
 	port := providers.BindingInt(r, "harmonyUiTestForwardPort")
-	if port < 1024 || port > 65535 || !uiTestPreparationID.MatchString(r.PreparationID) {
+	if port < 1024 || port > 65535 {
 		return uiTestBridge{}, errors.New("HARMONY_UITEST_BRIDGE_BINDING_REQUIRED")
 	}
 	return uiTestBridge{preparationID: r.PreparationID, port: port}, nil
 }
 
 func uiTestBridgeRequest(ctx context.Context, bridge uiTestBridge, operation string) error {
-	if !uiTestPreparationID.MatchString(bridge.preparationID) || bridge.port < 1024 || bridge.port > 65535 {
-		return errors.New("HARMONY_UITEST_BRIDGE_BINDING_REQUIRED")
-	}
 	method := http.MethodGet
 	if operation == "close" {
 		method = http.MethodPost

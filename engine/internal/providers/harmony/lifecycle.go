@@ -8,5 +8,5 @@ import (
 )
 
 func (p *Provider) Reset(ctx context.Context, d contracts.Device, r providers.ResetRequest) error {
-	return errors.New("HARMONY_INSTALL_DURABLE_SOURCE_REQUIRED")
+	return errors.New("HARMONY_RESET_UNSUPPORTED")
 }

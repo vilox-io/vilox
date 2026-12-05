@@ -1,5 +1,12 @@
 import { call, StudioError } from "../../bridge";
-import type { UINode } from "../../generated/protocol";
+import type {
+  AppInventory,
+  DeviceLogsTicket,
+  DeviceObservation,
+  InstalledApp,
+  ScreenTicket,
+  UINode,
+} from "../../generated/protocol";
 
 type FeatureCall = (
   method: string,
@@ -9,23 +16,8 @@ type FeatureCall = (
 
 const featureCall = call as unknown as FeatureCall;
 
-type DeviceScreenTicket = { url: string; mode?: string };
-type DeviceLogsTicket = { url: string };
-export type DeviceObservation = {
-  screenshot: string;
-  appId: string;
-  tree?: UINode[];
-};
-export type DeviceConnectResult = {
-  deviceId?: string;
-  name?: string;
-  platform?: "android" | "ios" | "harmony";
-};
-export type InstalledApp = {
-  appId: string;
-  name?: string;
-  version?: string;
-};
+export type { DeviceObservation, InstalledApp };
+export type DeviceConnectResult = { deviceId?: string; platform?: "android" | "ios" | "harmony" };
 
 function ticket(value: unknown, code: string, message: string): { url: string } {
   if (!value || typeof value !== "object" || typeof (value as { url?: unknown }).url !== "string")
@@ -37,15 +29,14 @@ export async function openDeviceScreen(
   workspace: string,
   deviceId: string,
   options?: { fps?: number; maxSide?: number },
-): Promise<DeviceScreenTicket> {
+): Promise<ScreenTicket> {
   const value = await featureCall("device.screen", workspace, {
     deviceId,
     ...(options?.fps ? { fps: options.fps } : {}),
     ...(options?.maxSide ? { maxSide: options.maxSide } : {}),
   });
-  const base = ticket(value, "DEVICE_SCREEN_UNAVAILABLE", "设备画面暂不可用。");
-  const mode = (value as { mode?: unknown }).mode;
-  return { url: base.url, mode: typeof mode === "string" ? mode : undefined };
+  ticket(value, "DEVICE_SCREEN_UNAVAILABLE", "设备画面暂不可用。");
+  return value as ScreenTicket;
 }
 
 export async function observeDevice(
@@ -105,27 +96,12 @@ export async function connectDevice(
     ...(pairingAddress?.trim() ? { pairingAddress: pairingAddress.trim() } : {}),
     ...(pairingCode?.trim() ? { pairingCode: pairingCode.trim() } : {}),
   });
-  return value && typeof value === "object" ? value as DeviceConnectResult : {};
+  return value as DeviceConnectResult;
 }
 
 export async function listApps(workspace: string, deviceId: string): Promise<InstalledApp[]> {
-  const value = await featureCall("app.list", workspace, { deviceId });
-  const source = Array.isArray(value)
-    ? value
-    : value && typeof value === "object" && Array.isArray((value as { apps?: unknown }).apps)
-      ? (value as { apps: unknown[] }).apps
-      : [];
-  return source.flatMap((item): InstalledApp[] => {
-    if (!item || typeof item !== "object") return [];
-    const app = item as Record<string, unknown>;
-    const appId = typeof app.appId === "string" ? app.appId : typeof app.id === "string" ? app.id : "";
-    if (!appId) return [];
-    return [{
-      appId,
-      ...(typeof app.name === "string" ? { name: app.name } : {}),
-      ...(typeof app.version === "string" ? { version: app.version } : {}),
-    }];
-  });
+  const value = await featureCall("app.list", workspace, { deviceId }) as AppInventory;
+  return value.apps;
 }
 
 export async function installApp(workspace: string, deviceId: string, path: string) {

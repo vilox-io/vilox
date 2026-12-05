@@ -8,11 +8,6 @@ import (
 	"time"
 )
 
-type Resource struct {
-	Kind        string `json:"kind"`
-	ID          string `json:"id"`
-	WorkspaceID string `json:"workspaceId,omitempty"`
-}
 type Instance struct {
 	RuntimeID       string `json:"runtimeId"`
 	StoreID         string `json:"storeId"`
@@ -23,16 +18,12 @@ type Instance struct {
 	StartedAt       string `json:"startedAt"`
 	ProtocolVersion string `json:"protocolVersion"`
 	SchemaHash      string `json:"schemaHash"`
-	PayloadID       string `json:"payloadId"`
 	Phase           string `json:"phase"`
-	ShutdownID      string `json:"shutdownId,omitempty"`
-	Reason          string `json:"reason,omitempty"`
 	WebURL          string `json:"webURL,omitempty"`
 }
 type Status struct {
 	Instance
-	Resources []Resource `json:"resources"`
-	InFlight  int        `json:"inFlight"`
+	InFlight int `json:"inFlight"`
 }
 type Lifecycle struct {
 	mu         sync.Mutex
@@ -40,7 +31,6 @@ type Lifecycle struct {
 	instance   Instance
 	inflight   int
 	drained    chan struct{}
-	resources  func(context.Context) ([]Resource, error)
 	shutdown   func(context.Context) error
 	exit       func()
 	stopping   bool
@@ -50,11 +40,11 @@ type Lifecycle struct {
 	ShutdownTimeout time.Duration
 }
 
-func NewLifecycle(paths Paths, instance Instance, resources func(context.Context) ([]Resource, error)) (*Lifecycle, error) {
+func NewLifecycle(paths Paths, instance Instance) (*Lifecycle, error) {
 	instance.Phase = "ready"
 	drained := make(chan struct{})
 	close(drained)
-	c := &Lifecycle{paths: paths, instance: instance, drained: drained, resources: resources, ShutdownTimeout: 2 * time.Minute}
+	c := &Lifecycle{paths: paths, instance: instance, drained: drained, ShutdownTimeout: 2 * time.Minute}
 	return c, c.paths.Write("instance", instance)
 }
 func (c *Lifecycle) SetShutdown(shutdown func(context.Context) error, exit func()) {
@@ -64,10 +54,10 @@ func (c *Lifecycle) SetShutdown(shutdown func(context.Context) error, exit func(
 
 // Begin and the transition to closing share one admission lock. The returned
 // release includes response serialization and byte transfer, not just dispatch.
-func (c *Lifecycle) Begin(closure bool) (func(), error) {
+func (c *Lifecycle) Begin(allowClosing bool) (func(), error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.finalizing || c.instance.Phase != "ready" && !closure {
+	if c.finalizing || c.instance.Phase != "ready" && !allowClosing {
 		return nil, ErrEngineClosing
 	}
 	if c.inflight == 0 {
@@ -86,48 +76,27 @@ func (c *Lifecycle) Begin(closure bool) (func(), error) {
 		})
 	}, nil
 }
-func (c *Lifecycle) inventory(ctx context.Context) ([]Resource, error) {
-	if c.resources == nil {
-		return []Resource{}, nil
-	}
-	resources, err := c.resources(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return resources, nil
-}
-func (c *Lifecycle) Status(ctx context.Context) (Status, error) {
+func (c *Lifecycle) Status() Status {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	resources, err := c.inventory(ctx)
-	return Status{Instance: c.instance, Resources: resources, InFlight: c.inflight}, err
+	return Status{Instance: c.instance, InFlight: c.inflight}
 }
 
 // Stop marks the instance before returning a receipt. StartStop is called only
 // after the response has been written.
-func (c *Lifecycle) Stop(ctx context.Context, drain bool) (Status, error) {
+func (c *Lifecycle) Stop(drain bool) (Status, error) {
 	c.mu.Lock()
-	resources, err := c.inventory(ctx)
-	if err != nil {
+	if !drain && c.inflight > 0 {
 		c.mu.Unlock()
-		return Status{}, err
-	}
-	if !drain && (len(resources) > 0 || c.inflight > 0) {
-		c.mu.Unlock()
-		status, _ := c.Status(ctx)
-		return status, errors.New("ENGINE_BUSY")
-	}
-	if c.instance.Phase == "ready" {
-		c.instance.ShutdownID = ID("shutdown")
+		return c.Status(), errors.New("ENGINE_BUSY")
 	}
 	c.instance.Phase = "closing"
-	c.instance.Reason = "explicit_stop"
-	err = c.paths.Write("instance", c.instance)
+	err := c.paths.Write("instance", c.instance)
 	c.mu.Unlock()
 	if err != nil {
 		return Status{}, err
 	}
-	return c.Status(ctx)
+	return c.Status(), nil
 }
 func (c *Lifecycle) StartStop() {
 	c.mu.Lock()
@@ -181,7 +150,6 @@ func (c *Lifecycle) Stopped(result error) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	next := c.instance
-	next.Reason = ""
 	if result != nil {
 		next.Phase = "interrupted"
 	} else {

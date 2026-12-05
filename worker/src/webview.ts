@@ -2,7 +2,7 @@ import type {
   WebBinding, WebBindRequest, WebElement, WebInspection, WebSelector, WebSelectorStep, WebTarget,
 } from "./generated/protocol.js";
 import { setTimeout as delay } from "node:timers/promises";
-import type { AuthorOperationLifecycle } from "./author-operation.js";
+import type { AuthorOperationLifecycle } from "./runtime.js";
 import type { OperationCall, NativeInputCall, OperationParams } from "./operation-contract.js";
 
 type WebOperationCode =

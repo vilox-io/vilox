@@ -103,7 +103,6 @@ export class MjpegStream {
   private clients: Map<number, MjpegClient> = new Map<number, MjpegClient>();
   private sequence: number = 0;
   private running: boolean = false;
-  private stopped: boolean = false;
   private epoch: number = 0;
 
   constructor(driver: UiTestBackend) {
@@ -111,7 +110,6 @@ export class MjpegStream {
   }
 
   add(connection: socket.TCPSocketConnection, fps: number, maxSide: number): void {
-    if (this.stopped) { return; }
     const id = ++this.sequence;
     const client = new MjpegClient(connection, fps, maxSide, (): void => {
       this.clients.delete(id);
@@ -130,17 +128,9 @@ export class MjpegStream {
     }
   }
 
-  async close(): Promise<void> {
-    this.stopped = true;
-    this.running = false;
-    this.epoch += 1;
-    for (const client of this.clients.values()) { client.close(); }
-    this.clients.clear();
-  }
-
   private capture(token: number): void {
     if (token !== this.epoch) { return; }
-    if (!this.running || this.clients.size === 0 || this.stopped) {
+    if (!this.running || this.clients.size === 0) {
       this.running = false;
       return;
     }
@@ -153,13 +143,13 @@ export class MjpegStream {
         if (!client.due(started)) { continue; }
         // A slow client keeps at most one pending frame; the next cycle wins.
         client.scaledJPEG(png).then((jpeg: ArrayBuffer): void => client.enqueue(jpeg)).catch((): void => {
-          // The next capture retries; a busy lane is not a stream failure.
+          // The next cycle simply drops this frame; a busy lane is not a stream failure.
         });
       }
     }).catch((): void => {
       // Input owns the lane; drop this screenshot and keep the stream alive.
     }).finally((): void => {
-      if (token === this.epoch && this.running && !this.stopped) {
+      if (token === this.epoch && this.running) {
         setTimeout((): void => this.capture(token), 1000 / 15);
       }
     });

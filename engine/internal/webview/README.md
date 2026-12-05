@@ -23,7 +23,7 @@
 
 ## 平台前置条件
 
-平台适配器负责建立和关闭调试通道，并证明目标进程仍是当前要操作的 App：
+平台适配器负责建立和关闭调试通道，并在每次读取前确认目标 App 仍在前台：
 
 - Android 使用应用 WebView 的 CDP 调试端口，经平台调试工具建立本机转发。
 - iOS 使用 WebKit Inspector / remote automation 可达的应用调试通道。

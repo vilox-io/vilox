@@ -7,6 +7,7 @@ import type {
   CaseHistoryVersion,
   CaseHistoryVersions,
   CaseStep,
+  DeviceSummary,
 } from "../../generated/protocol";
 
 type Invoke = (
@@ -21,40 +22,7 @@ export type CasePlatform = "android" | "ios" | "harmony";
 export type CaseSummary = CaseEntry;
 export type CaseDetail = CaseFile;
 export type { CaseCheck, CaseHistorySource, CaseHistoryVersion, CaseHistoryVersions, CaseStep };
-
-export interface DeviceLite {
-  deviceId: string;
-  name?: string;
-  alias?: string;
-  model?: string;
-  platform: CasePlatform;
-  kind?: string;
-  osVersion?: string;
-  state?: "idle" | "running" | "needsPrepare" | "error";
-  connection?: string;
-  occupiedBy?: string;
-}
-
-export interface DeviceObservation {
-  screenshot: string;
-  tree?: unknown;
-  appId?: string;
-}
-
-export interface RunDetail {
-  run?: Record<string, unknown>;
-  result?: unknown;
-}
-
-export interface RunSummary {
-  runId: string;
-  kind?: string;
-  status: string;
-  createdAt?: string;
-  startedAt?: string;
-  finishedAt?: string;
-  cases?: string[];
-}
+export type DeviceLite = DeviceSummary;
 
 function history(workspace: string, path: string): Promise<CaseHistoryVersions>;
 function history(workspace: string, path: string, commit: string): Promise<CaseHistorySource>;
@@ -84,10 +52,6 @@ export const caseApi = {
     invoke("run.start", workspace, { cases: [path], deviceIds }) as Promise<{ runId: string }>,
   runStep: (workspace: string, runId: string, action: "pause" | "continue" | "next") =>
     invoke("run.step", workspace, { runId, action }) as Promise<unknown>,
-  runGet: (workspace: string, runId: string) =>
-    invoke("run.get", workspace, { runId }) as Promise<RunDetail>,
-  runList: (workspace: string) =>
-    invoke("run.list", workspace, {}) as Promise<RunSummary[]>,
   taskPlan: (workspace: string, text: string) =>
     invoke("task.plan", workspace, { text }) as Promise<Record<string, unknown>>,
   taskStart: (workspace: string, taskId: string, confirm: boolean) =>
@@ -95,19 +59,4 @@ export const caseApi = {
       taskId,
       ...(confirm ? { confirm: true } : {}),
     }) as Promise<{ runIds?: string[] }>,
-  observe: (workspace: string, deviceId: string, tree = false) =>
-    invoke("device.observe", workspace, {
-      deviceId,
-      ...(tree ? { tree: true } : {}),
-    }) as Promise<DeviceObservation>,
-  act: (workspace: string, deviceId: string, action: Record<string, unknown>) =>
-    invoke("device.act", workspace, { deviceId, ...action }) as Promise<{ ok: boolean }>,
 };
-
-export function deviceName(device: DeviceLite) {
-  return device.name?.trim() || device.alias?.trim() || device.model?.trim() || device.deviceId.slice(-8);
-}
-
-export function platformName(platform: CasePlatform) {
-  return { android: "Android", ios: "iOS", harmony: "HarmonyOS" }[platform];
-}

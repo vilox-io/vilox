@@ -34,6 +34,17 @@ func New(s *store.Store) (*Store, error) {
 	if err := os.MkdirAll(root, 0700); err != nil {
 		return nil, err
 	}
+	// Evidence belongs to one Engine process. A previous process's files have
+	// no in-memory index and can never be read again.
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return nil, err
+	}
+	for _, entry := range entries {
+		if err := os.RemoveAll(filepath.Join(root, entry.Name())); err != nil {
+			return nil, err
+		}
+	}
 	return &Store{root: root, items: map[string]record{}}, nil
 }
 

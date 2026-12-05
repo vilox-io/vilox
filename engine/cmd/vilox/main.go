@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -15,7 +16,6 @@ import (
 )
 
 var buildVersion = "1.1.1"
-var buildSourceHash = "unversioned"
 
 func main() { os.Exit(run()) }
 
@@ -66,7 +66,7 @@ func run() int {
 		return 0
 	}
 	if args[0] == "version" {
-		_ = json.NewEncoder(os.Stdout).Encode(map[string]any{"version": buildVersion, "sourceTreeSha256": buildSourceHash, "protocolVersion": contracts.ProtocolVersion, "schemaHash": contracts.SchemaHash})
+		_ = json.NewEncoder(os.Stdout).Encode(map[string]any{"version": buildVersion, "protocolVersion": contracts.ProtocolVersion, "schemaHash": contracts.SchemaHash})
 		return 0
 	}
 	if args[0] == "help" {
@@ -90,7 +90,7 @@ func run() int {
 	if args[0] == "exec" {
 		program, err := parseProgramCommand(*workspace, args[1:])
 		if err != nil {
-			fmt.Fprintln(os.Stderr, err)
+			writeCLIError(os.Stderr, err)
 			return 64
 		}
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -101,6 +101,13 @@ func run() int {
 			return cliErrorExit(err)
 		}
 		return runProgramCommand(ctx, c, *workspace, program)
+	}
+	// Engine lifecycle commands read or own the state directory itself. They
+	// must not fall through to the RPC path, which auto-starts an Engine.
+	if args[0] == "engine" {
+		if method, _ := catalogMethod(args); len(args) == 1 || localEngineCommand(args[1]) || method == "" {
+			return engineCommand(*root, *socket, args[1:])
+		}
 	}
 	args, wait := takeWait(args)
 	args, help := takeHelp(args)
@@ -114,23 +121,18 @@ func run() int {
 		}
 		return catalogHelp(os.Stdout, args)
 	}
-	if args[0] == "engine" {
-		if method, _ := catalogMethod(args); method == "" {
-			return engineCommand(*root, *socket, args[1:])
-		}
-	}
 	method, params, parseErr := catalogInvocation(args)
 	if parseErr != nil {
-		fmt.Fprintln(os.Stderr, parseErr)
+		writeCLIError(os.Stderr, parseErr)
 		return 64
 	}
 	if method == "" {
-		fmt.Fprintln(os.Stderr, "Unknown command; use vilox help")
+		writeCLIError(os.Stderr, errors.New("INVALID_REQUEST: Unknown command; use vilox help"))
 		return 64
 	}
 	info := contracts.Methods[method]
 	if info.Workspace == "required" && *workspace == "" {
-		fmt.Fprintln(os.Stderr, "--workspace is required for this operation")
+		writeCLIError(os.Stderr, errors.New("WORKSPACE_REQUIRED: --workspace is required for this operation"))
 		return 64
 	}
 	if *socket == "" {
@@ -138,7 +140,8 @@ func run() int {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	c, err := connectEngineContext(ctx, *root, *socket, true)
+	// engine.events observes an operator-started Engine; it must not start one.
+	c, err := connectEngineContext(ctx, *root, *socket, method != "engine.events")
 	if err != nil {
 		writeCLIError(os.Stderr, err)
 		return cliErrorExit(err)
@@ -195,7 +198,7 @@ func eventsCommand(ctx context.Context, c *client.Client, workspace string, outp
 		if ctx.Err() != nil {
 			return cliErrorExit(ctx.Err())
 		}
-		fmt.Fprintln(os.Stderr, err)
+		writeCLIError(os.Stderr, err)
 		return 74
 	}
 	return 0

@@ -22,7 +22,7 @@ func loopbackName(host string) bool {
 	ip := net.ParseIP(host)
 	return ip != nil && ip.IsLoopback()
 }
-func validateEndpoint(c Config, localOnly bool) (*url.URL, bool, error) {
+func validateEndpoint(c Config) (*url.URL, bool, error) {
 	u, err := url.Parse(c.Endpoint)
 	if err != nil || u.User != nil || u.Host == "" || u.RawQuery != "" || u.Fragment != "" || u.Opaque != "" {
 		return nil, false, errors.New("MODEL_ENDPOINT_INVALID")
@@ -30,7 +30,7 @@ func validateEndpoint(c Config, localOnly bool) (*url.URL, bool, error) {
 	if c.Provider != "local" && c.Provider != "openai" && c.Provider != "anthropic" {
 		return nil, false, errors.New("MODEL_PROVIDER_INVALID")
 	}
-	local := c.Provider == "local" || localOnly
+	local := c.Provider == "local"
 	if local && !loopbackName(u.Hostname()) {
 		return nil, false, errors.New("MODEL_LOCAL_DESTINATION_REQUIRED")
 	}
@@ -65,16 +65,13 @@ func resolveLoopback(ctx context.Context, resolver ipResolver, host string) ([]n
 	return addresses, nil
 }
 
-func (g *Gateway) newHTTPClient(c Config, localOnly bool) (*http.Client, error) {
-	_, local, err := validateEndpoint(c, localOnly)
+func (g *Gateway) newHTTPClient(c Config) (*http.Client, error) {
+	_, local, err := validateEndpoint(c)
 	if err != nil {
 		return nil, err
 	}
-	resolver := g.resolver
-	if resolver == nil {
-		resolver = net.DefaultResolver
-	}
-	transport := &http.Transport{Proxy: nil, TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: g.tlsRoots},
+	resolver := net.DefaultResolver
+	transport := &http.Transport{Proxy: nil, TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12},
 		MaxIdleConns: 16, MaxIdleConnsPerHost: 8, IdleConnTimeout: 90 * time.Second,
 		TLSHandshakeTimeout: 10 * time.Second, ForceAttemptHTTP2: true}
 	if local {

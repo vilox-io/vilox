@@ -27,59 +27,26 @@ func NewBrowserSet(members []BrowserMember) (Browser, error) {
 	}
 	return &browserSet{members: members}, nil
 }
-func (b *browserSet) Verify(ctx context.Context) (Owner, error) {
-	owners := []Owner{}
-	for _, member := range b.members {
-		owner, err := member.Browser.Verify(ctx)
-		if err != nil {
-			return Owner{}, err
-		}
-		owners = append(owners, owner)
-	}
-	return b.owner(owners)
-}
-
-func (b *browserSet) owner(owners []Owner) (Owner, error) {
-	bound := make([]struct {
-		Key   string
-		Owner Owner
-	}, len(owners))
-	for i, owner := range owners {
-		if owner.App == "" || owner.ProcessID == "" || owner.ProcessStart == "" || owner.Proof == "" {
-			return Owner{}, errors.New("WEBVIEW_APP_OWNER_INVALID")
-		}
-		if owner.App != owners[0].App {
-			return Owner{}, errors.New("WEBVIEW_CROSS_APP_TARGET_REJECTED")
-		}
-		bound[i].Key, bound[i].Owner = b.members[i].Key, owner
-	}
-	return Owner{App: owners[0].App, ProcessID: owners[0].ProcessID, ProcessStart: owners[0].ProcessStart, Proof: Proof(bound)}, nil
-}
-
 func (b *browserSet) Targets(ctx context.Context) (Inventory, error) {
 	out := []Target{}
-	owners := make([]Owner, 0, len(b.members))
 	inventories := make([]Inventory, 0, len(b.members))
+	app := ""
 	for _, member := range b.members {
 		inventory, err := member.Browser.Targets(ctx)
 		if err != nil {
 			return Inventory{}, err
 		}
-		owners = append(owners, inventory.Owner)
 		inventories = append(inventories, inventory)
 		for _, target := range inventory.Targets {
-			if target.App != inventory.Owner.App {
+			if target.App == "" || app != "" && target.App != app {
 				return Inventory{}, errors.New("WEBVIEW_CROSS_APP_TARGET_REJECTED")
 			}
+			app = target.App
 			target.TargetID = base64.RawURLEncoding.EncodeToString([]byte(member.Key)) + "/" + target.TargetID
 			out = append(out, target)
 		}
 	}
-	owner, err := b.owner(owners)
-	if err != nil {
-		return Inventory{}, err
-	}
-	return Inventory{Owner: owner, Targets: out, browser: b, attach: func(ctx context.Context, id string) (Page, error) {
+	return Inventory{Targets: out, browser: b, attach: func(ctx context.Context, id string) (Page, error) {
 		return b.attach(ctx, inventories, id)
 	}}, nil
 }

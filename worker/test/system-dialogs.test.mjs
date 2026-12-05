@@ -84,14 +84,12 @@ function runtime(mode, policy) {
     mode,
     root: "/tmp",
     tests: [],
-    assets: {},
     currentFile: "",
     deviceId: "device-1",
     platform: "android",
     runtimeKind: "simulator",
     deadline: Date.now() + 60000,
     signal: new AbortController().signal,
-    frozen: true,
     projectConfig: {workspaceSnapshot: {policy}},
   };
 }
@@ -107,7 +105,7 @@ test("android permission dialog accepts Allow and records before/after evidence"
   let observed = 0;
   const {context, attachments, clicks} = baseContext(async () => observed++ === 0 ? before : after);
   let sends = 0;
-  const result = await autoDismissOperation(context, "tap", {}, async () => {
+  const result = await autoDismissOperation(context, "tap", async () => {
     sends++;
     if (sends === 1) throw new OpError("TARGET_NOT_FOUND", {});
     return {status: "succeeded"};
@@ -174,7 +172,7 @@ test("generic app modal remains test logic and is not auto-dismissed", async () 
   });
   let sends = 0;
   await assert.rejects(
-    autoDismissOperation(context, "tap", {}, async () => {
+    autoDismissOperation(context, "tap", async () => {
       sends++;
       if (sends === 1) throw new OpError("LOCATOR_UNAVAILABLE", {});
       return {status: "succeeded"};

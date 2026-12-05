@@ -97,13 +97,7 @@ func (c *cellRun) captureStepEvidence(ctx context.Context, index int) (string, s
 	defer cancel()
 	observation, err := c.provider.Observe(captureCtx, c.device, contracts.ObserveCombined, providers.CaptureOptions{Keyboard: true})
 	if err != nil {
-		// Some executors cannot return tree and pixels in one call. A failure
-		// step still keeps whichever half is readable.
-		pixels, pixelErr := c.provider.Observe(captureCtx, c.device, contracts.ObservePixels, providers.CaptureOptions{})
-		if pixelErr != nil {
-			return "", "", fmt.Errorf("step evidence unavailable: %v", err)
-		}
-		observation = pixels
+		return "", "", fmt.Errorf("step evidence unavailable: %v", err)
 	}
 	if err := providers.ValidateObservation(observation, c.device); err != nil {
 		return "", "", err

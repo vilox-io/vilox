@@ -50,7 +50,7 @@ export class DirectUiTest implements UiTestBackend {
       return result;
     } catch (error) {
       if (error instanceof NativeReadAbandoned) { throw error; }
-      throw new NativeAPIFailure(error, api);
+      throw new NativeAPIFailure(error);
     } finally {
       this.session.active--;
       finished();
@@ -63,7 +63,7 @@ export class DirectUiTest implements UiTestBackend {
     this.editor.confirmSettled();
     for (const path of this.session.files.slice()) { this.removeFile(path); }
   }
-  async changeGeneration(): Promise<string> {
+  async changeToken(): Promise<string> {
     if (this.session.observer === undefined) {
       this.session.observer = await this.invoke('Driver.createUIEventObserver', async (): Promise<UIEventObserver> => this.session.driver.createUIEventObserver());
     }
@@ -77,8 +77,8 @@ export class DirectUiTest implements UiTestBackend {
     });
     return this.session.changes.token();
   }
-  async waitForChange(generation: string, maximumMs: number): Promise<void> {
-    await this.session.changes.wait(generation, maximumMs);
+  async waitForChange(token: string, maximumMs: number): Promise<void> {
+    await this.session.changes.wait(token, maximumMs);
   }
   private removeFile(path: string): void {
     fs.unlinkSync(path);

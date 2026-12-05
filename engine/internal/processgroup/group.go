@@ -10,8 +10,8 @@ import (
 )
 
 const (
-	termGrace  = 250 * time.Millisecond
-	retireWait = 10 * time.Second
+	termGrace = 250 * time.Millisecond
+	stopWait  = 10 * time.Second
 )
 
 // The child creates its own group before exec. No other caller process is a
@@ -27,7 +27,7 @@ func Signal(pid int, signal syscall.Signal) error {
 	return err
 }
 
-func Gone(pid int) (bool, error) {
+func gone(pid int) (bool, error) {
 	err := Signal(pid, 0)
 	if errors.Is(err, os.ErrProcessDone) {
 		return true, nil
@@ -35,71 +35,50 @@ func Gone(pid int) (bool, error) {
 	return false, err
 }
 
-func Wait(pid int, until time.Time) error {
+func wait(pid int, until time.Time) error {
 	timer := time.NewTimer(time.Until(until))
 	defer timer.Stop()
 	tick := time.NewTicker(10 * time.Millisecond)
 	defer tick.Stop()
-	var lastErr error
 	for {
-		gone, err := Gone(pid)
+		exited, err := gone(pid)
 		if err != nil && !errors.Is(err, syscall.EPERM) {
 			return err
 		}
-		if gone {
+		if exited {
 			return nil
 		}
-		// Darwin killpg1 excludes SZOMB and can return EPERM while an owned
-		// group awaits reaping. EPERM never proves exit: keep observing within
-		// the original bound and require ESRCH. A persistent denial stays unknown.
-		lastErr = err
 		select {
 		case <-timer.C:
-			return errors.Join(context.DeadlineExceeded, lastErr)
+			return context.DeadlineExceeded
 		case <-tick.C:
 		}
 	}
 }
 
-// Wait(parent) is required but insufficient: command code may leave descendants
-// in the group. Only ESRCH proves the owned group has retired. A normal command
-// without descendants takes one kill(0), without a timer or process traversal.
+// Stop ends one owned process group: TERM, a short grace period, then KILL.
 // A process deliberately detached with setsid is outside this group boundary.
-func Retire(pid int, parent *os.ProcessState) error {
-	if parent == nil || parent.Pid() != pid {
-		return syscall.EINVAL
-	}
-	deadline := time.Now().Add(retireWait)
-	gone, err := Gone(pid)
-	if err != nil {
-		if errors.Is(err, syscall.EPERM) {
-			return Wait(pid, deadline)
-		}
-		return err
-	}
-	if gone {
-		return nil
-	}
-	if err = Signal(pid, syscall.SIGTERM); err != nil {
+func Stop(pid int) error {
+	if err := Signal(pid, syscall.SIGTERM); err != nil {
 		if errors.Is(err, os.ErrProcessDone) {
 			return nil
 		}
 		if errors.Is(err, syscall.EPERM) {
-			return Wait(pid, deadline)
+			return wait(pid, time.Now().Add(stopWait))
 		}
 		return err
 	}
-	if err = Wait(pid, time.Now().Add(termGrace)); err == nil {
+	if err := wait(pid, time.Now().Add(termGrace)); err == nil {
 		return nil
 	}
-	if err = Signal(pid, syscall.SIGKILL); err != nil {
+	if err := Signal(pid, syscall.SIGKILL); err != nil {
 		if errors.Is(err, os.ErrProcessDone) {
 			return nil
 		}
 		if errors.Is(err, syscall.EPERM) {
-			return Wait(pid, deadline)
+			return wait(pid, time.Now().Add(stopWait))
 		}
 		return err
 	}
-	return Wait(pid, deadline)
+	return wait(pid, time.Now().Add(stopWait))
 }

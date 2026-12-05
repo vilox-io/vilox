@@ -10,7 +10,6 @@ import { ComponentChanges, componentSubscriptionTimeout } from './ComponentChang
 import { EditorLayoutReader } from './EditorLayout';
 
 interface BridgeReply {
-  preparationId: string; pid: number;
   layout?: Object; screenshot?: string; reply?: ApiReply;
   eventGeneration?: string; events?: Array<ComponentCallback>; eventOverflow?: boolean;
 }
@@ -59,6 +58,8 @@ export class NativeUiTest implements UiTestBackend {
         connectTimeout: 3000, readTimeout: 20000, maxLimit: 24 * 1024 * 1024
       });
       if (response.responseCode !== 200 || typeof response.result !== 'string') { throw new Error('UiTest response unavailable'); }
+      // The route embeds this preparationId and the bridge only serves an exact
+      // match, so 200 already binds the reply to this extension process.
       return JSON.parse(response.result) as BridgeReply;
     } finally { request.destroy(); finished(); }
   }
@@ -71,7 +72,7 @@ export class NativeUiTest implements UiTestBackend {
       return value.result as T;
     } catch (error) {
       if (error instanceof NativeReadAbandoned) { throw error; }
-      throw new NativeAPIFailure(error, api);
+      throw new NativeAPIFailure(error);
     }
   }
   private handle(value: string, kind: string): string {
@@ -96,25 +97,25 @@ export class NativeUiTest implements UiTestBackend {
     await this.call<Object>('BackendObjectsCleaner', '', this.objects.temporary);
     this.objects.temporary = [];
   }
-  private async componentEvents(generation: string = '0', maximumMs: number = 0): Promise<string> {
-    const value = await this.request('events/' + generation + '/' + String(Math.floor(maximumMs)), this.objects.observer);
+  private async componentEvents(previous: string = '0', maximumMs: number = 0): Promise<string> {
+    const value = await this.request('events/' + previous + '/' + String(Math.floor(maximumMs)), this.objects.observer);
     if (value.eventOverflow || typeof value.eventGeneration !== 'string' || !/^(0|[1-9][0-9]*)$/.test(value.eventGeneration) || !Array.isArray(value.events)) {
-      throw new NativeAPIFailure(undefined, 'UIEventObserver.once');
+      throw new NativeAPIFailure();
     }
     for (const event of value.events) {
       if (event.api !== 'UIEventObserver.once' || event.this !== this.objects.observer || event.args.length !== 4) {
-        throw new NativeAPIFailure(undefined, 'UIEventObserver.once');
+        throw new NativeAPIFailure();
       }
       const info = event.args[0] as ComponentEventInfo;
       const kind = info.componentEventType;
       if (kind === undefined || !Number.isInteger(kind) || kind < 1 || kind > 5 || event.args[1] !== 'vilox_component#' + String(kind)) {
-        throw new NativeAPIFailure(undefined, 'UIEventObserver.once');
+        throw new NativeAPIFailure();
       }
       this.objects.changes.receive(kind);
     }
     return value.eventGeneration;
   }
-  async changeGeneration(): Promise<string | undefined> {
+  async changeToken(): Promise<string | undefined> {
     if (!(deviceInfo.sdkApiVersion >= 22)) { return undefined; }
     if (!this.objects.observer) {
       const value = await this.call<string>('Driver.createUIEventObserver', await this.driverRef(), []);
@@ -123,16 +124,16 @@ export class NativeUiTest implements UiTestBackend {
       // temporary layout handle and must not enter BackendObjectsCleaner.
       this.objects.observer = value;
     }
-    const generation = await this.componentEvents();
+    const eventSequence = await this.componentEvents();
     await this.objects.changes.arm(async (kind: number): Promise<void> => {
       const options: ComponentOptions = { timeout: componentSubscriptionTimeout };
       await this.call<Object>('UIEventObserver.once', this.objects.observer,
         ['componentEventOccur', kind, options, 'vilox_component#' + String(kind)]);
     });
-    return generation;
+    return eventSequence;
   }
-  async waitForChange(generation: string, maximumMs: number): Promise<void> {
-    await this.componentEvents(generation, maximumMs);
+  async waitForChange(token: string, maximumMs: number): Promise<void> {
+    await this.componentEvents(token, maximumMs);
   }
   async layout(purpose: LayoutReadPurpose, deadline?: number): Promise<NativeLayoutRead> {
     if (purpose === LayoutReadPurpose.Editor) { return this.editor.read(deadline, this.readCurrent); }

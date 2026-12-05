@@ -56,8 +56,7 @@ type DecoderStreamCursor struct {
 func NewDecoderStreamCursor(flowID string) *DecoderStreamCursor {
 	return &DecoderStreamCursor{flowID: flowID, offsets: map[string]int64{}, evidence: map[string]bool{}}
 }
-func (c *DecoderStreamCursor) Sequence() string           { return strconv.FormatInt(c.sequence, 10) }
-func (c *DecoderStreamCursor) HasEvidence(id string) bool { return c.evidence[id] }
+func (c *DecoderStreamCursor) Sequence() string { return strconv.FormatInt(c.sequence, 10) }
 func (c *DecoderStreamCursor) Accept(chunk DecoderStreamChunk) error {
 	sequence, err := strconv.ParseInt(chunk.Sequence, 10, 64)
 	if err != nil || chunk.Sequence != strconv.FormatInt(sequence, 10) || sequence != c.sequence+1 || sequence > contracts.MaxNetworkStreamChunks {

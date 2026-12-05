@@ -45,30 +45,9 @@ type Client struct {
 	HTTP             *http.Client
 }
 
-// DispatchState describes only this client's RPC transport. Even an HTTP
-// response does not establish whether a mutation reached native dispatch or
-// settled: callers must inspect the original request and its durable records.
-type DispatchState string
-
-const (
-	NotDispatched    DispatchState = "not_dispatched"
-	DispatchUnknown  DispatchState = "unknown"
-	ResponseReceived DispatchState = "response_received"
-)
-
-type RequestReference struct {
-	Method      string        `json:"method"`
-	WorkspaceID string        `json:"workspaceId"`
-	RequestID   string        `json:"requestId,omitempty"`
-	Mutates     bool          `json:"mutates"`
-	Dispatch    DispatchState `json:"dispatch"`
-}
-
-// CallError retains the request reference for diagnostics and the canonical
-// public API error. It never contains the request body or raw transport error.
-// Transport ambiguity is not permission to replay a mutation.
+// CallError retains the canonical public API error. It never contains the
+// request body or raw transport error.
 type CallError struct {
-	Request    RequestReference   `json:"request"`
 	APIError   contracts.APIError `json:"error"`
 	HTTPStatus int                `json:"httpStatus,omitempty"`
 	cause      error
@@ -123,9 +102,8 @@ func (c *Client) Call(ctx context.Context, method, workspace string, params map[
 	if info.Mutates {
 		id = RequestID()
 	}
-	reference := RequestReference{Method: method, WorkspaceID: workspace, RequestID: id, Mutates: info.Mutates, Dispatch: NotDispatched}
 	failure := func(code, message string, status int) *CallError {
-		return &CallError{Request: reference, APIError: contracts.APIError{Code: code, Message: message}, HTTPStatus: status, cause: ctx.Err()}
+		return &CallError{APIError: contracts.APIError{Code: code, Message: message}, HTTPStatus: status, cause: ctx.Err()}
 	}
 	req := contracts.APIRequest{Method: method, WorkspaceID: workspace, RequestID: id, Params: params}
 	raw, e := json.Marshal(req)
@@ -150,12 +128,10 @@ func (c *Client) Call(ctx context.Context, method, workspace string, params map[
 	// endpoint never redirects; preserve that response instead of resending.
 	transport := *c.HTTP
 	transport.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	reference.Dispatch = DispatchUnknown
 	resp, e := transport.Do(r)
 	if e != nil {
 		return nil, failure("STUDIO_UNREACHABLE", "The RPC transport did not return a confirmed response; the operation result is unknown.", 0)
 	}
-	reference.Dispatch = ResponseReceived
 	defer resp.Body.Close()
 	body, e := io.ReadAll(io.LimitReader(resp.Body, contracts.RPCResponseBytes+1))
 	if e != nil || len(body) > contracts.RPCResponseBytes {
@@ -174,7 +150,7 @@ func (c *Client) Call(ctx context.Context, method, workspace string, params map[
 		return nil, failure("STUDIO_RESPONSE_INVALID", "The RPC response was not a canonical result; the operation result is unknown.", resp.StatusCode)
 	}
 	if result.Error != nil {
-		return nil, &CallError{Request: reference, APIError: *result.Error, HTTPStatus: resp.StatusCode}
+		return nil, &CallError{APIError: *result.Error, HTTPStatus: resp.StatusCode}
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return nil, failure("STUDIO_HTTP_ERROR", "The RPC endpoint returned a non-success HTTP response without a canonical API error; the operation result is unknown.", resp.StatusCode)

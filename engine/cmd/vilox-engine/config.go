@@ -25,8 +25,8 @@ type config struct {
 	readySocket           string
 }
 
-// Parsing validates configuration before the Engine opens state or starts any
-// domain recovery. Filesystem preparation belongs to runEngine under its owner.
+// Parsing validates configuration before the Engine opens state or assembles
+// any domain services. Filesystem preparation belongs to runEngine.
 func parseConfig(args []string) (config, error) {
 	paths, err := runtimecontrol.DefaultPaths()
 	if err != nil {

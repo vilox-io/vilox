@@ -5,11 +5,8 @@ import {op,ownOperation,OpError} from "./operation.js";
 import {immutableSelector,textMatch,descendant,SelectorError,type Selector} from "./selector.js";
 import type {NativeReadRequest,NativeOperationOutcome,NativeActionRequest} from "./generated/protocol.js";
 let locatorSequence = 0;
-export function locatorId(_selector: Selector): string {
-  return `locator-${++locatorSequence}`;
-}
 export type NativeActionOptions = Pick<NativeActionRequest, "app" | "verify" | "capture" | "timeoutMs">;
-export interface NativeReadOptions { timeoutMs?: number; app?: string }
+export interface NativeReadOptions { timeoutMs?: number }
 export interface NativeWaitOptions { state?: "visible" | "hidden"; timeoutMs?: number; app?: string }
 export interface TextLocatorOptions { exact?: boolean }
 export interface RoleLocatorOptions { name?: string | RegExp; exact?: boolean }
@@ -20,7 +17,7 @@ export class Locator {
   readonly selector: Selector;
   constructor(private readonly context: TestContext, selector: Selector, obligationId?: string) {
     this.selector = immutableSelector(selector);
-    this.obligationId = obligationId ?? locatorId(this.selector);
+    this.obligationId = obligationId ?? `locator-${++locatorSequence}`;
   }
   locator(selector: Selector, obligationId?: string): Locator { return new Locator(this.context, descendant(this.selector, selector), obligationId); }
   getByRole(role: string, options: RoleLocatorOptions = {}): Locator { return this.locator({ role, ...(options.name === undefined ? {} : { label: textMatch(options.name, options) }) }); }

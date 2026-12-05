@@ -5,7 +5,6 @@ import (
 	"dev.vilox/engine/internal/client"
 	"errors"
 	"flag"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -24,7 +23,7 @@ func parseProgramCommand(workspace string, args []string) (programCommand, error
 		return programCommand{}, err
 	}
 	if workspace == "" || f.NArg() == 0 {
-		return programCommand{}, errors.New("Use vilox --workspace ID exec [--cwd DIR] COMMAND [ARG...].")
+		return programCommand{}, errors.New("INVALID_REQUEST: Use vilox --workspace ID exec [--cwd DIR] COMMAND [ARG...].")
 	}
 	directory := *cwd
 	if directory == "" {
@@ -75,7 +74,7 @@ func runProgramCommand(ctx context.Context, c *client.Client, workspace string, 
 		if errors.As(err, &exit) && exit.ExitCode() >= 0 {
 			return exit.ExitCode()
 		}
-		fmt.Fprintln(os.Stderr, "PROGRAM_COMMAND_UNAVAILABLE")
+		writeCLIError(os.Stderr, errors.New("PROGRAM_COMMAND_UNAVAILABLE"))
 		return 69
 	}
 	return 0

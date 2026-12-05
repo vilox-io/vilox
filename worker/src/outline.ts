@@ -350,7 +350,7 @@ function functionBody(node: ts.Expression | undefined): ts.Block | undefined {
   return undefined;
 }
 
-function diagnostics(fileName: string, source: string): OutlineDiagnostic[] {
+function diagnostics(fileName: string): OutlineDiagnostic[] {
   const options: ts.CompilerOptions = {
     target: ts.ScriptTarget.ES2023,
     module: ts.ModuleKind.ESNext,
@@ -428,7 +428,7 @@ export function outlineSource(source: string, fileName = "case.vilox.ts"): Outli
       : -1,
     bodyEnd: body ? Buffer.byteLength(source.slice(0, body.end - 1), "utf8") : -1,
     indent,
-    errors: diagnostics(fileName, source),
+    errors: diagnostics(fileName),
   };
 }
 

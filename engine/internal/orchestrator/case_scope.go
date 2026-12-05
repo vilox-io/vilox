@@ -45,7 +45,7 @@ type caseMarks struct {
 }
 
 func (o *Orchestrator) caseRoot(ctx context.Context, workspace string) (contracts.Workspace, *os.Root, error) {
-	w, err := o.workspaceRecord(ctx, workspace)
+	w, err := o.Workspace(ctx, workspace)
 	if err != nil {
 		return contracts.Workspace{}, nil, err
 	}
@@ -118,7 +118,7 @@ func caseMetadata(source string) (string, []string) {
 }
 
 func (o *Orchestrator) qualificationMarks(ctx context.Context, workspace string) (map[string]caseMarks, error) {
-	w, err := o.workspaceRecord(ctx, workspace)
+	w, err := o.Workspace(ctx, workspace)
 	if err != nil {
 		return nil, err
 	}

@@ -144,12 +144,12 @@ func (p *CDPPage) Close() error {
 	return err
 }
 
-// CDPBrowser only connects to an adapter-created local forward. verify must
-// prove the exact selected App foreground/process/socket before every call.
+// CDPBrowser only connects to an adapter-created local forward. verify confirms
+// the selected App is still foreground before every call.
 type CDPBrowser struct {
 	base       string
 	app        string
-	verify     func(context.Context) (Owner, error)
+	verify     func(context.Context) error
 	closeRoute func(context.Context) error
 	mu         sync.Mutex
 	pages      map[*CDPPage]struct{}
@@ -158,7 +158,7 @@ type CDPBrowser struct {
 	closeErr   error
 }
 
-func NewCDPBrowser(base, app string, verify func(context.Context) (Owner, error), closeRoute func(context.Context) error) (*CDPBrowser, error) {
+func NewCDPBrowser(base, app string, verify func(context.Context) error, closeRoute func(context.Context) error) (*CDPBrowser, error) {
 	u, err := url.Parse(base)
 	if err != nil || u.Scheme != "http" || u.Hostname() != "127.0.0.1" || u.Port() == "" || u.Path != "" || u.RawQuery != "" || u.User != nil || verify == nil || closeRoute == nil {
 		return nil, errors.New("WEBVIEW_OWNED_LOCAL_FORWARD_REQUIRED")
@@ -166,21 +166,14 @@ func NewCDPBrowser(base, app string, verify func(context.Context) (Owner, error)
 	return &CDPBrowser{base: base, app: app, verify: verify, closeRoute: closeRoute, pages: map[*CDPPage]struct{}{}}, nil
 }
 
-func (b *CDPBrowser) Verify(ctx context.Context) (Owner, error) {
+func (b *CDPBrowser) verifyOpen(ctx context.Context) error {
 	b.mu.Lock()
 	closed := b.closed
 	b.mu.Unlock()
 	if closed {
-		return Owner{}, errors.New("WEBVIEW_BROWSER_CLOSED")
+		return errors.New("WEBVIEW_BROWSER_CLOSED")
 	}
-	owner, err := b.verify(ctx)
-	if err != nil {
-		return Owner{}, err
-	}
-	if owner.App != b.app || owner.ProcessID == "" || owner.ProcessStart == "" || owner.Proof == "" {
-		return Owner{}, errors.New("WEBVIEW_APP_OWNER_INVALID")
-	}
-	return owner, nil
+	return b.verify(ctx)
 }
 
 type cdpTarget struct {
@@ -188,29 +181,28 @@ type cdpTarget struct {
 	Path string
 }
 
-func (b *CDPBrowser) inventory(ctx context.Context) (Owner, []cdpTarget, error) {
-	owner, err := b.Verify(ctx)
-	if err != nil {
-		return Owner{}, nil, err
+func (b *CDPBrowser) inventory(ctx context.Context) ([]cdpTarget, error) {
+	if err := b.verifyOpen(ctx); err != nil {
+		return nil, err
 	}
 	request, err := http.NewRequestWithContext(ctx, "GET", b.base+"/json/list", nil)
 	if err != nil {
-		return Owner{}, nil, err
+		return nil, err
 	}
 	transport := &http.Transport{Proxy: nil, DialContext: (&net.Dialer{Timeout: 3 * time.Second}).DialContext}
 	defer transport.CloseIdleConnections()
 	client := &http.Client{Transport: transport, Timeout: 3 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	response, err := client.Do(request)
 	if err != nil {
-		return Owner{}, nil, errors.New("WEBVIEW_TARGET_INVENTORY_UNAVAILABLE")
+		return nil, errors.New("WEBVIEW_TARGET_INVENTORY_UNAVAILABLE")
 	}
 	defer response.Body.Close()
 	if response.StatusCode != 200 {
-		return Owner{}, nil, errors.New("WEBVIEW_TARGET_INVENTORY_UNAVAILABLE")
+		return nil, errors.New("WEBVIEW_TARGET_INVENTORY_UNAVAILABLE")
 	}
 	body, err := io.ReadAll(io.LimitReader(response.Body, 1<<20+1))
 	if err != nil || len(body) > 1<<20 {
-		return Owner{}, nil, errors.New("WEBVIEW_TARGET_INVENTORY_BUDGET")
+		return nil, errors.New("WEBVIEW_TARGET_INVENTORY_BUDGET")
 	}
 	if trace := executiontrace.TraceID(ctx); trace != "" {
 		slog.InfoContext(ctx, "webview_inventory_received", "traceId", trace, "body", string(body))
@@ -220,7 +212,7 @@ func (b *CDPBrowser) inventory(ctx context.Context) (Owner, []cdpTarget, error) 
 		WebSocketDebuggerURL string `json:"webSocketDebuggerUrl"`
 	}
 	if json.Unmarshal(body, &entries) != nil || len(entries) > 128 {
-		return Owner{}, nil, errors.New("WEBVIEW_TARGET_INVENTORY_INVALID")
+		return nil, errors.New("WEBVIEW_TARGET_INVENTORY_INVALID")
 	}
 	seen := map[string]bool{}
 	targets := []cdpTarget{}
@@ -230,15 +222,15 @@ func (b *CDPBrowser) inventory(ctx context.Context) (Owner, []cdpTarget, error) 
 		}
 		remote, err := url.Parse(entry.WebSocketDebuggerURL)
 		if err != nil || remote.Scheme != "ws" || remote.User != nil || remote.RawQuery != "" || remote.Fragment != "" || !strings.HasPrefix(remote.Path, "/devtools/page/") || entry.ID == "" || seen[entry.ID] {
-			return Owner{}, nil, errors.New("WEBVIEW_TARGET_INVENTORY_INVALID")
+			return nil, errors.New("WEBVIEW_TARGET_INVENTORY_INVALID")
 		}
 		seen[entry.ID] = true
 		targets = append(targets, cdpTarget{Target{TargetID: entry.ID, App: b.app, URL: entry.URL, Title: entry.Title}, remote.EscapedPath()})
 	}
-	return owner, targets, nil
+	return targets, nil
 }
 func (b *CDPBrowser) Targets(ctx context.Context) (Inventory, error) {
-	owner, entries, err := b.inventory(ctx)
+	entries, err := b.inventory(ctx)
 	if err != nil {
 		return Inventory{}, err
 	}
@@ -246,7 +238,7 @@ func (b *CDPBrowser) Targets(ctx context.Context) (Inventory, error) {
 	for _, entry := range entries {
 		out = append(out, entry.Target)
 	}
-	return Inventory{Owner: owner, Targets: out, browser: b, attach: func(ctx context.Context, id string) (Page, error) {
+	return Inventory{Targets: out, browser: b, attach: func(ctx context.Context, id string) (Page, error) {
 		return b.attach(ctx, entries, id)
 	}}, nil
 }

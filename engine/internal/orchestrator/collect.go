@@ -48,12 +48,10 @@ func (o *Orchestrator) collectTypeScript(ctx context.Context, workspace string, 
 		copyConfig["projectSelection"] = project
 	}
 	copyConfig["workspaceSnapshot"] = snapshot
-	copyConfig["authoring"] = map[string]any{"kind": "typescript", "entryPoints": append([]string{}, entries...)}
 	var d workersup.Definition
 	if source == nil {
 		d, e = o.Workers.Collect(ctx, w.Root, entries, copyConfig)
 	} else {
-		copyConfig["authoring"] = map[string]any{"kind": "typescript", "sourceHash": workersup.Hash([]byte(*source))}
 		d, e = o.Workers.CollectSource(ctx, w.Root, *source, copyConfig)
 	}
 	if e != nil {

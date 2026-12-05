@@ -177,7 +177,7 @@ func (p *Provider) clearEditorForwards(ctx context.Context, r contracts.Preparat
 		if err != nil || number < editorDevicePortFirst || number > editorDevicePortLast {
 			continue
 		}
-		if _, err := providers.Run(ctx, providers.Command{Tool: p.Tool, Args: []string{"-t", r.BaseDevice.DebugTarget, "rport", "rm", row.First, row.Second}, Timeout: 10 * time.Second}); err != nil {
+		if _, err := providers.Run(ctx, providers.Command{Tool: p.Tool, Args: []string{"-t", r.BaseDevice.DebugTarget, "fport", "rm", row.First, row.Second}, Timeout: 10 * time.Second}); err != nil {
 			return err
 		}
 	}
@@ -224,7 +224,7 @@ func (p *Provider) stopEditorService(ctx context.Context, service *editorCapture
 	if service.target != "" {
 		stop, cancel := context.WithTimeout(ctx, 10*time.Second)
 		defer cancel()
-		_, _ = providers.Run(stop, providers.Command{Tool: p.Tool, Args: []string{"-t", service.target, "rport", "rm", service.route.deviceNode, service.route.hostNode}, Timeout: 10 * time.Second})
+		_, _ = providers.Run(stop, providers.Command{Tool: p.Tool, Args: []string{"-t", service.target, "fport", "rm", service.route.deviceNode, service.route.hostNode}, Timeout: 10 * time.Second})
 	}
 }
 
@@ -236,8 +236,10 @@ func (p *Provider) Close(ctx context.Context) error {
 	for _, service := range services {
 		p.stopEditorService(ctx, service)
 	}
+	_ = p.PlatformProvider.ReleaseHarmonyForwards(ctx)
 	return nil
 }
+
 func (p *Provider) serveEditorCapture(service *editorCaptureService, r contracts.PreparationRecord, w http.ResponseWriter, request *http.Request) {
 	if request.Method != http.MethodPost || request.URL.Path != "/"+r.PreparationID+"/editor-layout" || request.URL.RawQuery != "" {
 		http.NotFound(w, request)

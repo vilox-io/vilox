@@ -27,7 +27,6 @@ type Netplane struct {
 	Descriptors     DescriptorProvider
 	AppCommit       func(deviceID string) string
 	Descriptor      func(ctx context.Context, workspace, appCommit string) (string, error)
-	Proxy           providers.Provider
 	ProxyPlatforms  map[string]providers.Provider
 	descriptorMu    sync.Mutex
 	descriptorCache map[string]string
@@ -51,10 +50,7 @@ func New(s *store.Store, e *evidence.Store) *Netplane {
 }
 
 func (n *Netplane) proxyProvider(platform string) providers.Provider {
-	if n.ProxyPlatforms != nil {
-		return n.ProxyPlatforms[platform]
-	}
-	return n.Proxy
+	return n.ProxyPlatforms[platform]
 }
 
 func ValidateRules(ctx context.Context, rules []Rule) error {
@@ -118,11 +114,10 @@ func validateRuleShapes(ctx context.Context, rules []Rule) error {
 			}
 		}
 		if len(rule.RequestHeaderOverrides) != 0 {
-			blocked := map[string]bool{"host": true, "connection": true, "keep-alive": true, "te": true, "trailer": true, "transfer-encoding": true, "upgrade": true, "content-length": true}
 			names := map[string]bool{}
 			for key, values := range rule.RequestHeaderOverrides {
 				lower := strings.ToLower(key)
-				if !httpguts.ValidHeaderFieldName(key) || blocked[lower] || strings.HasPrefix(lower, "proxy-") {
+				if !httpguts.ValidHeaderFieldName(key) || blockedRequestHeaders[lower] || strings.HasPrefix(lower, "proxy-") {
 					return errors.New("invalid request header override name")
 				}
 				if names[lower] {
@@ -191,7 +186,7 @@ func validateRuleShapes(ctx context.Context, rules []Rule) error {
 			if err != nil {
 				return errors.New("invalid mock wire body")
 			}
-			if _, err := DecodeGRPC(body, ruleHeader(rule, "Grpc-Encoding")); err != nil {
+			if _, err := DecodeGRPC(body, firstHeaderValue(rule.Headers, "Grpc-Encoding")); err != nil {
 				return err
 			}
 		}
@@ -204,15 +199,6 @@ func ruleSchemas(ctx context.Context, rule Rule) (*Schemas, error) {
 		return nil, err
 	}
 	return LoadProto(ctx, rule.SchemaSources, rule.SchemaRoots, rule.SchemaDescriptorBase64)
-}
-
-func ruleHeader(rule Rule, name string) string {
-	for key, value := range rule.Headers {
-		if strings.EqualFold(key, name) && len(value) > 0 {
-			return value[0]
-		}
-	}
-	return ""
 }
 
 func (n *Netplane) Close() error {

@@ -60,6 +60,17 @@ function nativeStudio() {
   return "__TAURI_INTERNALS__" in window;
 }
 
+function selectWorkspace(values: WorkspaceView[], current: string) {
+  const saved = localStorage.getItem("vilox:selected-workspace") ?? "";
+  const next = values.find(item => item.workspaceId === current)
+    ?? values.find(item => item.workspaceId === saved)
+    ?? values[0];
+  const workspaceId = next?.workspaceId ?? "";
+  if (workspaceId) localStorage.setItem("vilox:selected-workspace", workspaceId);
+  else localStorage.removeItem("vilox:selected-workspace");
+  return workspaceId;
+}
+
 export function StudioProvider({ children }: { children: ReactNode }) {
   const [navigation] = useState(() => createNavigation(window));
   const hash = useSyncExternalStore(navigation.subscribe, () => window.location.hash);
@@ -85,15 +96,9 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   const refreshWorkspaces = useCallback(async () => {
     const values = await call("workspace.list", "", {}) as WorkspaceView[];
     setWorkspaces(values);
-    const saved = localStorage.getItem("vilox:selected-workspace") ?? "";
-    const next = values.find(item => item.workspaceId === workspaceRef.current)
-      ?? values.find(item => item.workspaceId === saved)
-      ?? values[0];
-    const workspaceId = next?.workspaceId ?? "";
+    const workspaceId = selectWorkspace(values, workspaceRef.current);
     setWorkspace(workspaceId);
     workspaceRef.current = workspaceId;
-    if (workspaceId) localStorage.setItem("vilox:selected-workspace", workspaceId);
-    else localStorage.removeItem("vilox:selected-workspace");
   }, []);
 
   const connect = useCallback(async () => {
@@ -112,14 +117,9 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       const values = await call("workspace.list", "", {}) as WorkspaceView[];
       if (visit !== mount.current) return;
       setWorkspaces(values);
-      const saved = localStorage.getItem("vilox:selected-workspace") ?? "";
-      const next = values.find(item => item.workspaceId === workspaceRef.current)
-        ?? values.find(item => item.workspaceId === saved)
-        ?? values[0];
-      const workspaceId = next?.workspaceId ?? "";
+      const workspaceId = selectWorkspace(values, workspaceRef.current);
       setWorkspace(workspaceId);
       workspaceRef.current = workspaceId;
-      if (workspaceId) localStorage.setItem("vilox:selected-workspace", workspaceId);
       setConnection("online");
     } catch (reason) {
       if (visit !== mount.current) return;

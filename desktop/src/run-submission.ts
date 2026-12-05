@@ -2,33 +2,26 @@ import { useState } from "react";
 import { call } from "./bridge";
 import type {
   Run as GeneratedRun,
-  RunApp as GeneratedRunApp,
   RunAttachment as GeneratedRunAttachment,
   RunCell as GeneratedRunCell,
   RunCommit as GeneratedRunCommit,
   RunDetails as GeneratedRunDetails,
+  ReproExportResult,
+  ReproImportResult,
   RunResult as GeneratedRunResult,
   RunSummary as GeneratedRunSummary,
+  DeviceSummary,
 } from "./generated/protocol";
+import { deviceName as deviceDisplayName } from "./device-display";
 
-export type RunStatus = "queued" | "running" | "passed" | "failed" | "skipped" | "cancelled";
 export type RunKind = "run" | "qualify";
 
-export type RunApp = GeneratedRunApp;
 export type RunCommit = GeneratedRunCommit & { source?: string; repo?: string };
 export type RunAttachment = GeneratedRunAttachment;
 export type RunCell = GeneratedRunCell;
 export type RunResult = GeneratedRunResult;
 export type RunSummary = GeneratedRunSummary;
 export type RunPlan = GeneratedRun;
-
-export interface RunCaseRef {
-  caseId?: string;
-  path: string;
-  title?: string;
-  testId?: string;
-}
-
 
 export interface RunAssertion {
   id?: string;
@@ -74,30 +67,15 @@ export interface CaseSummary {
   lastRunId?: string;
 }
 
-export interface DeviceLike {
-  deviceId: string;
-  name?: string;
-  alias?: string;
-  model?: string;
-  platform?: string;
-  kind?: string;
-  connection?: string;
-  osVersion?: string;
-  state?: string;
-  occupiedBy?: string;
-  presence?: { status?: string };
-}
+export type DeviceLike = DeviceSummary;
 
 export interface RunGet {
   run: GeneratedRunDetails["run"];
   result: GeneratedRunDetails["result"] | null;
 }
 
-export interface RunImport {
-  cases: string[];
-  mocks: string[];
-  runId?: string;
-}
+export type RunExport = ReproExportResult;
+export type RunImport = ReproImportResult & { cases: string[]; mocks: string[]; runId?: string };
 
 export const rpc = call as unknown as <T>(
   method: string,
@@ -143,28 +121,7 @@ export function caseFileName(path: string) {
 }
 
 export function deviceName(deviceId: string, devices: readonly DeviceLike[]) {
-  const device = devices.find(item => item.deviceId === deviceId);
-  const name = device?.name?.trim() || device?.alias?.trim() || device?.model?.trim();
-  return name || deviceId.slice(-8);
-}
-
-export function platformLabel(platform?: string) {
-  return { android: "Android", ios: "iOS", harmony: "HarmonyOS" }[platform ?? ""] ?? platform ?? "未知平台";
-}
-
-export function deviceKindLabel(kind?: string) {
-  return { physical: "真机", simulator: "模拟器" }[kind ?? ""] ?? kind ?? "设备";
-}
-
-export function deviceRunState(device: DeviceLike) {
-  if (device.connection === "offline" || device.presence?.status === "absent")
-    return { tone: "muted" as const, label: "离线", selectable: false, reason: "设备离线" };
-  if (device.state === "running" || device.occupiedBy)
-    return { tone: "info" as const, label: "运行中", selectable: false, reason: "设备正在使用" };
-  if (device.state === "idle") return { tone: "ok" as const, label: "空闲", selectable: true, reason: "" };
-  if (device.state === "needsPrepare") return { tone: "warn" as const, label: "需要准备", selectable: false, reason: "先在设备页准备这台设备" };
-  if (device.state === "error") return { tone: "err" as const, label: "出错", selectable: false, reason: "设备当前出错" };
-  return { tone: "ok" as const, label: "空闲", selectable: true, reason: "" };
+  return deviceDisplayName(devices.find(item => item.deviceId === deviceId), deviceId);
 }
 
 export function formatDuration(ms?: number) {
@@ -239,8 +196,8 @@ export async function exportRun(
   workspace: string,
   params: { runId: string; cells?: Array<{ caseId: string; deviceId: string }> },
 ) {
-  const value = await rpc<{ file: string }>("run.export", workspace, params);
-  if (!value?.file) throw new Error("导出未返回文件路径");
+  const value = await rpc<RunExport>("run.export", workspace, params);
+  if (!value?.path) throw new Error("导出未返回文件路径");
   return value;
 }
 

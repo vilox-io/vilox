@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 
 	"dev.vilox/engine/internal/client"
@@ -50,7 +49,11 @@ func writeCLIError(output io.Writer, err error) {
 		_ = json.NewEncoder(output).Encode(details)
 		return
 	}
-	fmt.Fprintln(output, err)
+	code := errs.CodeOf(err)
+	if code == "" {
+		code = "OPERATION_FAILED"
+	}
+	_ = json.NewEncoder(output).Encode(map[string]any{"error": map[string]any{"code": code, "message": err.Error()}})
 }
 
 // Codes identify command usage, authoring, permission and cancellation errors.
@@ -70,6 +73,8 @@ var cliExitCodes = map[string]int{
 	"FORBIDDEN": 77, "HUMAN_REQUIRED": 77,
 	"CANCELLED": 130, "STUDIO_REQUEST_CANCELLED": 130, "NATIVE_EXECUTION_INTERRUPTED": 130,
 	"RUN_RESPONSE_INVALID": 70,
+	"ENGINE_BUSY":          75, "ENGINE_CLOSING": 75, "ENGINE_STOPPED": 69,
+	"RUNTIME_IN_USE": 75, "RUNTIME_NOT_INSTALLED": 69,
 }
 
 func cliErrorExit(err error) int {

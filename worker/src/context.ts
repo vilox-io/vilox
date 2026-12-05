@@ -1,5 +1,4 @@
 import {errorDiagnostics} from "./author-error.js";
-import {randomUUID} from "node:crypto";
 import {AsyncLocalStorage} from "node:async_hooks";
 import {runtime,type Registration} from "./runtime.js";
 import {op,opInput,opWithSignal,ownOperation,OpError} from "./operation.js";
@@ -11,9 +10,8 @@ import {duration} from "./duration.js";
 import {appIdFor} from "./app-id.js";
 import {autoDismissOperation,handleInterruption,type InterruptionRequest,type InterruptionResult} from "./interruption.js";
 import type {NativeInputArgs,NativeInputParams,OperationParams} from "./operation-contract.js";
-import type {AttemptBackendParams,AttemptResolveParams,AttemptResolveResult,NetworkProxyEndpoint,AttemptNetFlowsParams,AttemptNetFieldsParams,NetworkFlowsReadResult,NetworkFieldsReadResult,NativeInput,NativeReadRequest,NativeReadResult,Observation} from "./generated/protocol.js";
+import type {AttemptBackendParams,AttemptResolveParams,AttemptResolveResult,NetworkProxyEndpoint,AttemptNetFlowsParams,AttemptNetFieldsParams,NetworkFlowsReadResult,NetworkFieldsReadResult,NativeInput,NativeReadRequest,NativeReadResult,Observation,NetworkRequestMatch,NetworkCapturedRequest,AttemptNetCaptureParams,AttemptNetRecordStartParams} from "./generated/protocol.js";
 import {createNetworkScope,type NetworkMockHandle,type NetworkRecordingHandle,type NetworkRequestExpectation} from "./network.js";
-import type {NetworkRequestMatch,NetworkCapturedRequest,AttemptNetCaptureParams,AttemptNetRecordStartParams} from "./generated/protocol.js";
 export interface Fixture<T> {
   name: string;
   setup: (
@@ -65,7 +63,6 @@ export interface TestContext {
     locator: (s: Selector, obligationId?: string) => Locator;
   };
   net: {
-    uniqueId: () => string;
     mock: ReturnType<typeof createNetworkScope>["mock"];
     request: (match: NetworkRequestMatch, obligationId?: string) => NetworkRequestExpectation;
     observe: ReturnType<typeof createNetworkScope>["observe"];
@@ -76,10 +73,6 @@ export interface TestContext {
     proxy: () => Promise<NetworkProxyEndpoint>;
     flows: (query?: AttemptNetFlowsParams) => Promise<NetworkFlowsReadResult>;
     fields: (query: AttemptNetFieldsParams) => Promise<NetworkFieldsReadResult>;
-    expectHit: (
-      id: string,
-      opts: { rule: string; within?: string },
-    ) => Promise<unknown>;
   };
   backend: {
     post: <T = Record<string, unknown>>(
@@ -198,18 +191,11 @@ export async function makeContext(
       ...locators,
     },
     net: {
-      uniqueId: () => randomUUID(),
       mock: network.mock, request: network.request, capture: network.capture, observe: network.observe,
       decode: network.decode, record: network.record, replay: network.replay,
       proxy: () => op<NetworkProxyEndpoint>("net.proxy", {}),
       flows: (query = {}) => op<NetworkFlowsReadResult>("net.flows", query),
       fields: (query) => op<NetworkFieldsReadResult>("net.fields", query),
-      expectHit: (id, opts) =>
-        op("check.network", {
-          obligationId: id,
-          rule: opts.rule,
-          timeoutMs: duration(opts.within ?? `${assertionMs}ms`),
-        }),
     },
     backend: {
       post: (path, body, options = {}) => op("backend", { method: "POST", path, body, ...options }),
@@ -289,7 +275,7 @@ export async function makeContext(
   };
   Object.defineProperty(context, "deviceId", { value: deviceId, writable: false, configurable: false });
   context.agent = new Agent(context, ownOperation);
-  r.dialogRecovery = (operation, params, send) => autoDismissOperation(context,operation,params,send);
+  r.dialogRecovery = (operation, send) => autoDismissOperation(context,operation,send);
   r.context = context;
   return {
     context,

@@ -5,9 +5,9 @@ import { useStudio } from "../StudioContext";
 import { caseApi, type CasePlatform, type DeviceLite } from "./cases/api";
 import { DeviceChoices } from "./cases/DeviceChoices";
 
-export function Debug({ runId: initialRunId = "", path = "", platforms }: { runId?: string; path?: string; platforms?: CasePlatform[] }) {
+export function Debug({ path = "", platforms }: { path?: string; platforms?: CasePlatform[] }) {
   const { workspace, online, devices, openRun } = useStudio();
-  const [runId, setRunId] = useState(initialRunId);
+  const [runId, setRunId] = useState("");
   const [deviceIds, setDeviceIds] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");

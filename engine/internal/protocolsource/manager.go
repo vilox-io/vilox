@@ -36,6 +36,15 @@ type Resolution struct {
 	Fallback map[string]bool   `json:"fallback,omitempty"`
 }
 
+// resolveCommit returns one source's commit. A source the plugin did not
+// resolve uses master, and the boolean reports that fallback to the reader.
+func resolveCommit(commit string, fallback bool) (string, bool) {
+	if commit != "" {
+		return commit, fallback
+	}
+	return "master", true
+}
+
 type SourceInfo struct {
 	ID         string
 	Kind       string
@@ -155,12 +164,7 @@ func (m *Manager) Descriptor(ctx context.Context, workspace, appCommit string) (
 	}
 	paths := make([]string, 0, len(bindings))
 	for _, item := range bindings {
-		commit := resolved.Commits[item.source.ID]
-		fallback := resolved.Fallback[item.source.ID]
-		if commit == "" {
-			commit = "master"
-			fallback = true
-		}
+		commit, fallback := resolveCommit(resolved.Commits[item.source.ID], resolved.Fallback[item.source.ID])
 		if !validCommit(commit) {
 			return "", errors.New("PROTOCOL_SOURCE_COMMIT_INVALID")
 		}
@@ -194,7 +198,7 @@ func (m *Manager) Sources() ([]SourceInfo, error) {
 	for _, item := range bindings {
 		key := sourceKey(item.plugin.ID, item.source.ID)
 		m.mu.Lock()
-		commit, fallback := m.commits[key], m.fallbacks[key]
+		commit, fallback := resolveCommit(m.commits[key], m.fallbacks[key])
 		m.mu.Unlock()
 		name := item.source.Name
 		if name == "" {
