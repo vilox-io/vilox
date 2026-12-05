@@ -9,20 +9,17 @@ import (
 
 	"dev.vilox/engine/extensions/bilibili/internal/netplane"
 	"dev.vilox/engine/internal/contracts"
-	"dev.vilox/engine/internal/digest"
 	"golang.org/x/net/http/httpguts"
 )
 
 type HostSnapshot struct {
 	Environment string `json:"environment"`
 	HostsText   string `json:"hostsText"`
-	SHA256      string `json:"sha256"`
 }
 
 type EnvironmentInput struct {
 	Environment string            `json:"environment"`
 	HostsText   *string           `json:"hostsText,omitempty"`
-	Cached      *HostSnapshot     `json:"cached,omitempty"`
 	Overrides   map[string]string `json:"overrides,omitempty"`
 	Color       string            `json:"color,omitempty"`
 }
@@ -37,25 +34,16 @@ type EnvironmentPlan struct {
 }
 
 // PlanEnvironment is an offline transformation, not an environment switch.
-// The caller explicitly chooses fresh exported hosts or a cached snapshot; no
-// failed remote request is concealed by a silent fallback. Local overrides win.
+// The caller explicitly supplies exported hosts; no failed remote request is
+// concealed by a silent fallback. Local overrides win.
 func PlanEnvironment(input EnvironmentInput) (EnvironmentPlan, error) {
 	if input.Environment != "fat1" && input.Environment != "uat" && input.Environment != "pre" && input.Environment != "prod" {
 		return EnvironmentPlan{}, errors.New("BILIBILI_ENVIRONMENT_UNSUPPORTED")
-	}
-	if input.HostsText != nil && input.Cached != nil {
-		return EnvironmentPlan{}, errors.New("BILIBILI_HOST_SOURCE_CONFLICT")
 	}
 	result := EnvironmentPlan{Environment: input.Environment, Source: "local", Hosts: map[string]string{}, RequestHeaders: map[string]string{}}
 	var text *string
 	if input.HostsText != nil {
 		text, result.Source = input.HostsText, "hostsText"
-	}
-	if input.Cached != nil {
-		if input.Cached.Environment != input.Environment || input.Cached.SHA256 != digest.Hash([]byte(input.Cached.HostsText)) {
-			return EnvironmentPlan{}, errors.New("BILIBILI_HOST_CACHE_IDENTITY_MISMATCH")
-		}
-		text, result.Source = &input.Cached.HostsText, "cache"
 	}
 	if text != nil {
 		var err error
@@ -63,7 +51,7 @@ func PlanEnvironment(input EnvironmentInput) (EnvironmentPlan, error) {
 		if err != nil {
 			return EnvironmentPlan{}, err
 		}
-		result.Cache = &HostSnapshot{Environment: input.Environment, HostsText: *text, SHA256: digest.Hash([]byte(*text))}
+		result.Cache = &HostSnapshot{Environment: input.Environment, HostsText: *text}
 	}
 	for host, address := range input.Overrides {
 		if !hostName(host) || net.ParseIP(address) == nil {

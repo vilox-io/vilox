@@ -13,7 +13,7 @@ import { NativeObservationFailure, ObservationFailureCode } from './NativeReadEr
 import { NativeReadAbandoned } from './NativeUiTest';
 import { MjpegStream } from './MjpegStream';
 interface ResponseError { code: string; method: string; }
-interface RequestFields { deviceId: string; sessionId: string; projection: string; fields: Array<string>; verifySDK?: boolean; }
+interface RequestFields { deviceId: string; sessionId: string; projection: string; verifySDK?: boolean; }
 interface MjpegParameters { fps: number; maxSide: number; }
 enum RequestStage { Handle = 'HANDLE', Send = 'RESPONSE_SEND' }
 function requestMethod(path: string): string {
@@ -23,7 +23,6 @@ function requestMethod(path: string): string {
     case '/v2/session/status': return 'session_status';
     case '/v2/session/stop': return 'session_stop';
     case '/v2/observe': return 'observe';
-    case '/v2/candidate': return 'candidate';
     case '/v2/app-context': return 'app-context';
     case '/v2/execute': return 'execute';
     case '/v2/act': return 'act';
@@ -185,7 +184,7 @@ export class NativeServer {
           this.mjpeg.add(connection, request.fps, request.maxSide);
           return;
         }
-        const pureRead = method === 'observe' || method === 'candidate' || method === 'app-context';
+        const pureRead = method === 'observe' || method === 'app-context';
         const keep = !connectionClose && !pureRead;
         const current = pureRead && readLifetime === 'connection' ? (): void => {
           if (unavailable) { throw new NativeReadAbandoned(); }
@@ -240,7 +239,7 @@ export class NativeServer {
   }
   private async handle(path: string, body: string, current?: () => void): Promise<Object> {
     const readSchema: string | undefined = path === '/v2/observe' ? 'NativeObservationRequest' :
-      path === '/v2/candidate' ? 'NativeCandidateRequest' : path === '/v2/app-context' ? 'NativeSessionRequest' : undefined;
+      path === '/v2/app-context' ? 'NativeSessionRequest' : undefined;
     let request: RequestFields;
     try {
       request = JSON.parse(body) as RequestFields;
@@ -276,7 +275,6 @@ export class NativeServer {
     if (path === '/v2/session/open') { return this.runtime.open(request.sessionId); }
     if (path === '/v2/app-context') { return this.runtime.appContext(request.sessionId, current); }
     if (path === '/v2/observe') { return this.runtime.observe(request.sessionId, request.projection, current); }
-    if (path === '/v2/candidate') { return this.runtime.candidate(request.sessionId, request.fields, current); }
     throw new ExecutionAdmissionFailure('NATIVE_METHOD_UNSUPPORTED');
   }
 }

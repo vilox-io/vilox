@@ -2,7 +2,7 @@ package dev.vilox.mobile
 
 import android.view.accessibility.AccessibilityEvent
 
-internal class CaptureChanged(reason: String = "NATIVE_CAPTURE_CHANGED") : IllegalStateException(reason)
+internal class CaptureChanged(reason: String = "NATIVE_CAPTURE_CHANGED", val rootMissing: Boolean = false) : IllegalStateException(reason)
 internal class CaptureUnavailable(cause: Throwable? = null) : IllegalStateException("NATIVE_CAPTURE_UNAVAILABLE", cause)
 
 /** Accessibility event sequence used to wake a retry after a discarded read. */

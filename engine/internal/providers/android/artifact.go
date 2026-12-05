@@ -16,8 +16,8 @@ func (p *Provider) ValidateInstallArtifact(ctx context.Context, d contracts.Devi
 	if !packageID.MatchString(app) {
 		return errors.New("INSTALL_APP_ID_REQUIRED")
 	}
-	if err := validateReplacementAPK(ctx, app, artifact); err != nil {
-		return err
+	if artifact == "" {
+		return errors.New("INSTALL_ARTIFACT_REQUIRED")
 	}
 	aapt, err := androidTool("aapt2")
 	if err != nil {
@@ -26,6 +26,9 @@ func (p *Provider) ValidateInstallArtifact(ctx context.Context, d contracts.Devi
 	badging, err := providers.Run(ctx, providers.Command{Tool: aapt, Args: []string{"dump", "badging", artifact}})
 	if err != nil {
 		return err
+	}
+	if !strings.Contains(string(badging), "package: name='"+app+"'") {
+		return errors.New("APK_PACKAGE_IDENTITY_MISMATCH")
 	}
 	min := regexp.MustCompile(`(?m)^minSdkVersion:'([0-9]+)'\r?$`).FindSubmatch(badging)
 	if len(min) != 2 {

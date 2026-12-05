@@ -11,7 +11,6 @@ import (
 	"syscall"
 	"time"
 
-	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/processgroup"
 )
 
@@ -184,7 +183,7 @@ func (lane *workerLane) stop() {
 	})
 }
 
-func (s *Supervisor) executeLane(ctx context.Context, snapshot, workspaceRoot, testID, attemptID, deviceID, platform, runtimeKind, workspace string, debug bool, timeout time.Duration) (map[string]any, error) {
+func (s *Supervisor) executeLane(ctx context.Context, snapshot, workspaceRoot, testID, attemptID, deviceID, platform, runtimeKind, workspace string, timeout time.Duration) (map[string]any, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	slot, release, err := s.lane(ctx, deviceID)
@@ -207,7 +206,7 @@ func (s *Supervisor) executeLane(ctx context.Context, snapshot, workspaceRoot, t
 	}
 	lane := slot.worker
 	deadline, _ := ctx.Deadline()
-	request := map[string]any{"deadlineEpochMs": deadline.UnixMilli(), "type": "attempt", "attemptId": attemptID, "testId": testID, "snapshotPath": snapshot, "workspaceRoot": workspaceRoot, "deviceId": deviceID, "platform": platform, "runtimeKind": runtimeKind, "debug": debug, "workspaceId": workspace, "socket": s.Socket}
+	request := map[string]any{"deadlineEpochMs": deadline.UnixMilli(), "type": "attempt", "attemptId": attemptID, "testId": testID, "snapshotPath": snapshot, "workspaceRoot": workspaceRoot, "deviceId": deviceID, "platform": platform, "runtimeKind": runtimeKind, "workspaceId": workspace, "socket": s.Socket}
 	err = writeWorkerFrame(lane.control, request)
 	var frame map[string]any
 	if err == nil {
@@ -221,15 +220,10 @@ func (s *Supervisor) executeLane(ctx context.Context, snapshot, workspaceRoot, t
 			err = ctx.Err()
 		}
 	}
-	threadID, validThread := contracts.JSONInteger(frame["threadId"])
-	pid, validPID := contracts.JSONInteger(frame["pid"])
-	if err == nil && (frame["type"] != "attemptResult" || frame["attemptId"] != attemptID || !validPID || pid != int64(lane.cmd.Process.Pid) || !validThread || threadID <= 0) {
+	if err == nil && (frame["type"] != "attemptResult" || frame["attemptId"] != attemptID) {
 		err = errors.New("WORKER_INVALID_RESULT")
 	}
-	retire, validRetire := frame["retireLane"].(bool)
-	if err == nil && !validRetire {
-		err = errors.New("WORKER_INVALID_RESULT")
-	}
+	retire, _ := frame["retireLane"].(bool)
 	// Cancellation wins even if a result and the cancellation became ready
 	// together. A canceled attempt never leaves its producer lane reusable.
 	if ctx.Err() != nil {
@@ -275,12 +269,11 @@ func (s *Supervisor) Close(ctx context.Context) error {
 		slots = append(slots, slot)
 	}
 	s.poolMu.Unlock()
-	var result error
 	for _, slot := range slots {
 		select {
 		case slot.guard <- struct{}{}:
 		case <-ctx.Done():
-			return errors.Join(result, ctx.Err())
+			return ctx.Err()
 		}
 		lane := slot.worker
 		if lane != nil {
@@ -289,10 +282,10 @@ func (s *Supervisor) Close(ctx context.Context) error {
 			case <-lane.done:
 			case <-ctx.Done():
 				<-slot.guard
-				return errors.Join(result, ctx.Err())
+				return ctx.Err()
 			}
 		}
 		<-slot.guard
 	}
-	return result
+	return nil
 }

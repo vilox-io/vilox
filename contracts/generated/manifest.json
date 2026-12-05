@@ -1,19 +1,19 @@
 {
-  "schemaHash": "810308146703b0ba07d35171c1afd46a491f9a35686f1a6d7397f566803ef2c7",
+  "schemaHash": "6706dfe95bf679646fd14aee495be6e6848a312f55808d2bea950110017d65e5",
   "protocolVersion": "2.0.0",
   "nativeSchemaHash": "3ca2a8d0ae6b9ace9a88a10487bbd37b292221562a615014add484a0f75b2f94",
   "nativeProtocolVersion": "2.0.0",
   "files": {
     "desktop/src-tauri/src/generated_limits.rs": "305e1ef6de5df9faa5582a13ffbadac4bfc77a112446dfa4354fd57769df2bd7",
     "contracts/generated/operations.md": "ce03bf0ba64651285554cf1777d07720f2fea223491ba9cdf9f4739d3e572551",
-    "engine/internal/contracts/generated.go": "60230928ea9a05fd7724757f8090d59646918d258986c46bad216ef7cdcd7e31",
-    "engine/internal/contracts/schema.json": "810308146703b0ba07d35171c1afd46a491f9a35686f1a6d7397f566803ef2c7",
-    "contracts/generated/protocol.ts": "db634c3cee66977dae4e7c9e109e2aafd9234218d943daebf263ca21888c0029",
-    "contracts/generated/schema.json": "810308146703b0ba07d35171c1afd46a491f9a35686f1a6d7397f566803ef2c7",
+    "engine/internal/contracts/generated.go": "ac4c3246cb107794fafe4cf94ce4e01a91318cc4456c705f0ad100a3ba83142e",
+    "engine/internal/contracts/schema.json": "6706dfe95bf679646fd14aee495be6e6848a312f55808d2bea950110017d65e5",
+    "contracts/generated/protocol.ts": "7418e070e0862dfeab5bcf3845351409f77caf19eca8a1b0eae41d88b746ffc9",
+    "contracts/generated/schema.json": "6706dfe95bf679646fd14aee495be6e6848a312f55808d2bea950110017d65e5",
     "contracts/generated/native-schema.json": "3ca2a8d0ae6b9ace9a88a10487bbd37b292221562a615014add484a0f75b2f94",
-    "worker/src/generated/protocol.ts": "db634c3cee66977dae4e7c9e109e2aafd9234218d943daebf263ca21888c0029",
-    "worker/src/generated/schema.json": "810308146703b0ba07d35171c1afd46a491f9a35686f1a6d7397f566803ef2c7",
-    "desktop/src/generated/protocol.ts": "db634c3cee66977dae4e7c9e109e2aafd9234218d943daebf263ca21888c0029",
+    "worker/src/generated/protocol.ts": "7418e070e0862dfeab5bcf3845351409f77caf19eca8a1b0eae41d88b746ffc9",
+    "worker/src/generated/schema.json": "6706dfe95bf679646fd14aee495be6e6848a312f55808d2bea950110017d65e5",
+    "desktop/src/generated/protocol.ts": "7418e070e0862dfeab5bcf3845351409f77caf19eca8a1b0eae41d88b746ffc9",
     "desktop/src/generated/network-rule-schema.ts": "ab7c4ac486d97fd851afb735a22ac7fe19db3feb42fee21f51b79563b604f1b8",
     "device/android/app/src/main/java/dev/vilox/mobile/protocol/Generated.kt": "a00a4439c63e1a117ea0f09855ac6bec30bdd9c2c4aa27387f7fd216eff423fc",
     "device/android/app/src/main/assets/schema.json": "3ca2a8d0ae6b9ace9a88a10487bbd37b292221562a615014add484a0f75b2f94",
@@ -21,9 +21,9 @@
     "device/ios/Shared/schema.json": "3ca2a8d0ae6b9ace9a88a10487bbd37b292221562a615014add484a0f75b2f94",
     "device/harmony/entry/src/main/ets/protocol/Generated.ets": "2d4cb565b3de62f74dca5735355b5d2b660a7e51802779f51ddc3888104f637c",
     "device/harmony/entry/src/main/resources/rawfile/schema.json": "3ca2a8d0ae6b9ace9a88a10487bbd37b292221562a615014add484a0f75b2f94",
-    "device/android/app/src/main/java/dev/vilox/mobile/NativeIdentity.kt": "ccdf947df74f1e6007fb733a26db39ff1c3cca79498b420c74bca2fe3c7f3e49",
-    "device/ios/Shared/NativeIdentity.swift": "9cd620ad9826c47b39d55c7d9dd7b19797d608f685b1630c71524dc80560c325",
-    "device/harmony/entry/src/main/ets/native/NativeIdentity.ets": "fb66f3e59cfa7767e4d73d7620a717ae7577761a1084e3d8be2e980e40ee00ab",
-    "contracts/generated/native-source-manifest.json": "7a1b536e48383324e23d06f623ad14a611700aeba9b6843088ba4af61c0c8642"
+    "device/android/app/src/main/java/dev/vilox/mobile/NativeIdentity.kt": "231172da40e497f3ea825fbcf816ff0620f988b7633c7ceebb63eb627c1a2a62",
+    "device/ios/Shared/NativeIdentity.swift": "6cbab210e6c51a4116420a67b7d590cb16bc6894af5943ad14a4aacbdbf00b28",
+    "device/harmony/entry/src/main/ets/native/NativeIdentity.ets": "6c86bbdb5229a9d26786bf3b1146a72f0e431fc400913038d11a93e313f46a76",
+    "contracts/generated/native-source-manifest.json": "6e6e22edbed0d11af819e8b514f6fe243e3823559f1a9159c8859fa844f6f539"
   }
 }

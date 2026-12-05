@@ -84,7 +84,7 @@ export function createNetworkScope() {
       ownOperation(() => sendOperation<NetworkFlowDecodeResult>("net.decode", {flowId, ...decoder}, readSignal(options.signal))),
     mock,
     replay: (assetPath: string): Promise<NetworkMockHandle> => ownOperation(async () => {
-      asset(assetPath); // Verify this exact file belongs to the frozen closure before dispatch.
+      asset(assetPath);
       return trackMock(await op<NetworkMockRegistration>("net.replay", {assetPath}));
     }),
     record: (options: AttemptNetRecordStartParams = {}): Promise<NetworkRecordingHandle> => ownOperation(async () => {

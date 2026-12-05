@@ -51,10 +51,12 @@ type mockRuleBuild struct {
 	rule    contracts.MockRule
 	names   map[string]bool
 	choices map[string]mockSelectionChoice
+	ids     map[string]bool
 }
 
 type mockLibraryBuilder struct {
 	rules         map[string]*mockRuleBuild
+	byID          map[string]*mockRuleBuild
 	ruleOrder     []string
 	scenes        map[string]bool
 	usedRuleNames map[string]bool
@@ -65,6 +67,7 @@ type mockLibraryBuilder struct {
 func newMockLibraryBuilder() *mockLibraryBuilder {
 	return &mockLibraryBuilder{
 		rules:         map[string]*mockRuleBuild{},
+		byID:          map[string]*mockRuleBuild{},
 		scenes:        map[string]bool{mockDefaultSceneName: true},
 		usedRuleNames: map[string]bool{},
 		seenEnvs:      map[string]bool{},
@@ -91,8 +94,10 @@ func (b *mockLibraryBuilder) rule(method, host, route, name string) *mockRuleBui
 		},
 		names:   map[string]bool{},
 		choices: map[string]mockSelectionChoice{},
+		ids:     map[string]bool{},
 	}
 	b.rules[key] = build
+	b.byID[build.rule.RuleID] = build
 	b.ruleOrder = append(b.ruleOrder, key)
 	return build
 }
@@ -110,9 +115,10 @@ func (b *mockLibraryBuilder) ruleName(host, name string) string {
 func (b *mockLibraryBuilder) addResponse(build *mockRuleBuild, response contracts.MockResponse) string {
 	response.Name = uniqueMockResponseName(build, response.Name)
 	base := response.ResponseID
-	for index := 2; build.responsesID(response.ResponseID); index++ {
+	for index := 2; build.ids[response.ResponseID]; index++ {
 		response.ResponseID = base + "-" + strconv.Itoa(index)
 	}
+	build.ids[response.ResponseID] = true
 	build.rule.Responses = append(build.rule.Responses, response)
 	return response.ResponseID
 }
@@ -128,15 +134,6 @@ func uniqueMockResponseName(build *mockRuleBuild, name string) string {
 	}
 	build.names[candidate] = true
 	return candidate
-}
-
-func (b *mockRuleBuild) responsesID(responseID string) bool {
-	for _, response := range b.rule.Responses {
-		if response.ResponseID == responseID {
-			return true
-		}
-	}
-	return false
 }
 
 func (b *mockLibraryBuilder) choose(routeKey, scene, responseID string, enabled bool) {
@@ -179,7 +176,7 @@ func (b *mockLibraryBuilder) export() MockLibraryDocument {
 		scene := contracts.MockScene{SceneID: mockSceneID(name), Name: name, Selections: map[string]any{}}
 		for index := range library.Rules {
 			rule := &library.Rules[index]
-			build := b.ruleByID(rule.RuleID)
+			build := b.byID[rule.RuleID]
 			if build == nil {
 				continue
 			}
@@ -191,15 +188,6 @@ func (b *mockLibraryBuilder) export() MockLibraryDocument {
 		library.Scenes = append(library.Scenes, scene)
 	}
 	return MockLibraryDocument{Library: library, Skipped: b.skipped}
-}
-
-func (b *mockLibraryBuilder) ruleByID(ruleID string) *mockRuleBuild {
-	for _, build := range b.rules {
-		if build.rule.RuleID == ruleID {
-			return build
-		}
-	}
-	return nil
 }
 
 func mockSceneID(name string) string {
@@ -215,7 +203,7 @@ func mockSceneID(name string) string {
 // HassanLibrary converts Hassan's read-only rule records into one Mock library.
 // Records for the same method, host and path share a rule; their distinct
 // responses become the rule's response list.
-func (p *Protocol) HassanLibrary(ctx context.Context, records []json.RawMessage) (MockLibraryDocument, error) {
+func (p *Protocol) HassanLibrary(records []json.RawMessage) (MockLibraryDocument, error) {
 	builder := newMockLibraryBuilder()
 	for _, raw := range records {
 		var item struct {

@@ -23,7 +23,7 @@ func (p *Provider) pinWebViewTransport(ctx context.Context, d contracts.Device) 
 		return nil, err
 	}
 	reader := &webViewTransport{network: network, server: server}
-	transport, err := p.pinTransport(ctx, d, "")
+	transport, err := p.pinTransport(ctx, d)
 	if err != nil {
 		return nil, err
 	}

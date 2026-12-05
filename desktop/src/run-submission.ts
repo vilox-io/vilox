@@ -185,19 +185,11 @@ export function isRunActive(status?: string) {
   return status === "queued" || status === "running";
 }
 
-export function casePath(value: string | RunCaseRef) {
-  return typeof value === "string" ? value : value.path;
-}
-
-export function runCasePaths(run: RunPlan | RunSummary) {
-  return (run.cases ?? []).map(casePath);
-}
-
 export function runCaseIds(run: RunPlan | RunSummary) {
   return (run.cases ?? []).map(value => typeof value === "string" ? value : value.caseId || value.path);
 }
 
-export function deviceRefId(value: string | RunDeviceRef) {
+function deviceRefId(value: string | RunDeviceRef) {
   return typeof value === "string" ? value : value.deviceId;
 }
 
@@ -273,7 +265,7 @@ export function runStartedAt(run: RunPlan | RunSummary) {
   return run.startedAt ?? run.createdAt ?? "";
 }
 
-export function runFinishedAt(run: RunPlan | RunSummary) {
+function runFinishedAt(run: RunPlan | RunSummary) {
   return run.finishedAt ?? "";
 }
 
@@ -307,7 +299,7 @@ export async function getRun(workspace: string, runId: string) {
   return { run: value.run, result: value.result ?? null };
 }
 
-export async function startRun(
+async function startRun(
   workspace: string,
   params: { cases: string[]; deviceIds: string[]; kind?: RunKind; repeat?: number; scene?: string },
 ) {

@@ -1,7 +1,6 @@
 package bilibili
 
 import (
-	"context"
 	"encoding/json"
 	"testing"
 
@@ -17,7 +16,7 @@ func TestHassanLibraryMergesRecordsUnderOnePath(t *testing.T) {
 		json.RawMessage(`{"id":551,"comment":"暂停广告","status":0,"path":"/x/v1/play","scene":"暂停广告","request":{"host":"api.test","method":"get"},"response":{"code":200,"body":"{\"ad\":1}","header":{"content-type":"application/json"}}}`),
 		json.RawMessage(`{"id":687,"comment":"暂停1","status":1,"path":"/x/v1/play","scene":"其它","request":{"host":"api.test","method":"get"},"response":{"code":201,"body":"{\"ad\":2}","header":{"content-type":"application/json"}}}`),
 	}
-	export, err := protocol.HassanLibrary(context.Background(), records)
+	export, err := protocol.HassanLibrary(records)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -79,7 +78,7 @@ func TestHassanLibrarySkipsRequestHeaderRules(t *testing.T) {
 	records := []json.RawMessage{
 		json.RawMessage(`{"id":7,"comment":"注入请求头","status":0,"path":"/x/v1/filter","scene_type":2,"request":{"host":"api.test","method":"get"},"modify":{"header":{"x-test":"1"}}}`),
 	}
-	export, err := protocol.HassanLibrary(context.Background(), records)
+	export, err := protocol.HassanLibrary(records)
 	if err != nil {
 		t.Fatal(err)
 	}

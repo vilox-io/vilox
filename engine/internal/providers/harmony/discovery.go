@@ -44,20 +44,19 @@ func (p *Provider) Discover(ctx context.Context, selected ...contracts.Device) (
 	}()
 	report, local, err := p.hdcInventory(ctx)
 	runtimes := <-inventory
-	// A restarted HDC server may have forgotten a running emulator. Recover
-	// missing targets and use the verbose inventory as the connection receipt.
-	for attempt := 0; runtimes.err == nil && attempt < 2 && ctx.Err() == nil; attempt++ {
-		reconnect := false
+	// HDC does not scan local emulator ports the way adb does. A running
+	// emulator the HDC server does not list is connected once, then listed.
+	if err == nil && runtimes.err == nil {
+		connected := false
 		for target := range runtimes.instances {
 			if _, registered := local[target]; !registered {
-				reconnect = true
+				connected = true
 				_, _ = providers.Run(ctx, providers.Command{Tool: p.Tool, Args: []string{"tconn", target}, Timeout: 5 * time.Second})
 			}
 		}
-		if !reconnect {
-			break
+		if connected {
+			report, local, err = p.hdcInventory(ctx)
 		}
-		report, local, err = p.hdcInventory(ctx)
 	}
 	if err != nil {
 		return providers.Discovery{}, err

@@ -6,13 +6,8 @@ import "context"
 // configuration keep their documents; everything a run, session, capture or
 // preparation produced is removed before the next process starts serving.
 const startupKeepPredicate = `kind IN (
- 'workspace','store_identity','network_ca','device_alias','app_source',
- 'case_draft','case_version','model_settings','coverage_head','coverage_revision'
-) OR (kind='network_rule_revision' AND length(id)=38)`
-
-var startupRuntimeTables = []string{
-	"events",
-}
+ 'workspace','store_identity','network_ca','device_alias','model_settings'
+)`
 
 // ResetRuntimeState removes every document and index row that belongs to a
 // previous Engine process. Devices are live memory documents; aliases persist.
@@ -26,17 +21,12 @@ func (s *Store) ResetRuntimeState(ctx context.Context) error {
 	if _, err = tx.ExecContext(ctx, `DELETE FROM docs WHERE NOT (`+startupKeepPredicate+`)`); err != nil {
 		return err
 	}
-	for _, table := range startupRuntimeTables {
-		if _, err = tx.ExecContext(ctx, `DELETE FROM `+table); err != nil {
-			return err
-		}
+	if _, err = tx.ExecContext(ctx, `DELETE FROM events`); err != nil {
+		return err
 	}
 	if err = tx.Commit(); err != nil {
 		return err
 	}
-	s.memoryMu.Lock()
-	s.memory = map[string]memoryRow{}
-	s.memoryMu.Unlock()
 	s.notify()
 	return nil
 }

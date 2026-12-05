@@ -112,7 +112,7 @@ export function SelectorPicker({
           <div className="case-picker-placeholder">
             <Crosshair size={24} strokeWidth={1.75} />
             <strong>读取设备画面后点选元素</strong>
-            <p>点选后按 testTag 或文字生成。</p>
+            <p>点选后按 id 或文字生成。</p>
           </div>
         )}
         {selected && target && (

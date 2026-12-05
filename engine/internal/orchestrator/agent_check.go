@@ -22,13 +22,6 @@ func (o *Orchestrator) agentCheck(ctx context.Context, c *cellRun, params map[st
 		assertion.Actual = "screen unavailable"
 		return stepOutcome{Assertion: assertion, Target: id, Err: errors.New("SCREENSHOT_UNAVAILABLE: " + err.Error())}
 	}
-	if o.Model == nil {
-		assertion.Actual = "model unavailable"
-		return stepOutcome{Assertion: assertion, Target: id, Err: errors.New("MODEL_GATEWAY_UNAVAILABLE")}
-	}
-	if o.Evidence == nil {
-		return stepOutcome{Assertion: assertion, Target: id, Err: errors.New("EVIDENCE_STORE_UNAVAILABLE")}
-	}
 	refs := []string{}
 	if len(raw.Screenshot) != 0 {
 		item, err := c.putEvidence("screenshot", raw.Screenshot)
@@ -49,7 +42,11 @@ func (o *Orchestrator) agentCheck(ctx context.Context, c *cellRun, params map[st
 		assertion.Actual = "no observation evidence"
 		return stepOutcome{Assertion: assertion, Target: id, Err: errors.New("MODEL_EVIDENCE_EMPTY")}
 	}
-	config, session, err := o.agentModelCapability(ctx, c.workspaceID, c.attemptID, model.VisionCapability)
+	if o.Model == nil {
+		assertion.Actual = "model unavailable"
+		return stepOutcome{Assertion: assertion, Target: id, Err: errors.New("MODEL_GATEWAY_UNAVAILABLE")}
+	}
+	config, session, err := o.Model.Start(ctx, c.workspaceID, model.VisionCapability)
 	if err != nil {
 		assertion.Actual = "model unavailable: " + err.Error()
 		return stepOutcome{Assertion: assertion, Target: id, Err: err}

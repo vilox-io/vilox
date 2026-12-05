@@ -6,7 +6,6 @@ import (
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/executiontrace"
 	"dev.vilox/engine/internal/providers"
-	"dev.vilox/engine/internal/proxyroute"
 	"dev.vilox/engine/internal/webview"
 	"encoding/json"
 	"errors"
@@ -155,57 +154,6 @@ func (a *harmonyWebViewAdapter) owner(ctx context.Context, d contracts.Device, a
 	return webview.Owner{App: app, ProcessID: main.PID, ProcessStart: start, Proof: webview.Proof(map[string]any{"hardware": d.PlatformIdentityRef, "mainPID": main.PID, "mainStart": start, "bundleUID": bundleUID, "kernelUID": uid, "inode": inode, "port": port})}, nil
 }
 
-func harmonyForwardPresent(raw []byte, target, local, remote string) (bool, error) {
-	if len(raw) >= 4<<20 {
-		return false, errors.New("HARMONY_WEBVIEW_FORWARD_INVENTORY_INCOMPLETE")
-	}
-	if strings.TrimSpace(string(raw)) == "" {
-		return false, errors.New("HARMONY_WEBVIEW_FORWARD_INVENTORY_INVALID")
-	}
-	rows, err := proxyroute.HDCInventory(raw, target)
-	if err != nil {
-		return false, errors.New("HARMONY_WEBVIEW_FORWARD_INVENTORY_INVALID")
-	}
-	if len(rows) == 0 {
-		return false, nil
-	}
-	found := false
-	for _, row := range rows {
-		if row.Direction != "forward" || row.First != local {
-			continue
-		}
-		if found || row.Target != target || row.Second != remote {
-			return false, errors.New("HARMONY_WEBVIEW_FORWARD_OWNER_MISMATCH")
-		}
-		found = true
-	}
-	return found, nil
-}
-
-func (a *harmonyWebViewAdapter) ConfirmForwardAbsent(ctx context.Context, metadata map[string]any) (string, error) {
-	target, _ := metadata["debugTarget"].(string)
-	local, _ := metadata["local"].(string)
-	remote, _ := metadata["remote"].(string)
-	if target == "" || local == "" || remote == "" {
-		return "", errors.New("HARMONY_WEBVIEW_FORWARD_BINDING_REQUIRED")
-	}
-	// These listeners belong to the host HDC server. The complete inventory
-	// can prove the original route absent after its device connection is lost;
-	// it grants no authority to remove a route or control a replacement App.
-	raw, err := providers.Run(ctx, providers.Command{Tool: a.provider.Tool, Args: []string{"-t", target, "fport", "ls"}, Timeout: 3 * time.Second})
-	if err != nil {
-		return "", err
-	}
-	present, err := harmonyForwardPresent(raw, target, local, remote)
-	if err != nil {
-		return "", err
-	}
-	if present {
-		return "", errors.New("HARMONY_WEBVIEW_FORWARD_STILL_PRESENT")
-	}
-	return "owned-hdc-forward-absent:" + target + ":" + local + ":" + remote, nil
-}
-
 func (a *harmonyWebViewAdapter) Open(ctx context.Context, d contracts.Device, app string, options webview.Options, resources webview.Resources) (webview.Browser, error) {
 	if !webview.ValidApp(app) || options.DebugPort < 1025 || options.DebugPort > 65535 || resources == nil {
 		return nil, errors.New("HARMONY_EXPLICIT_APP_DEBUG_PORT_REQUIRED")
@@ -222,11 +170,11 @@ func (a *harmonyWebViewAdapter) Open(ctx context.Context, d contracts.Device, ap
 	command := func(callCtx context.Context, args ...string) ([]byte, error) {
 		return providers.Run(callCtx, providers.Command{Tool: a.provider.Tool, Args: append([]string{"-t", d.DebugTarget}, args...), Timeout: 3 * time.Second})
 	}
-	raw, err := command(ctx, "fport", "ls")
+	rows, err := a.provider.proxyInventory(ctx, d.DebugTarget)
 	if err != nil {
 		return nil, err
 	}
-	present, err := harmonyForwardPresent(raw, d.DebugTarget, local, remote)
+	present, err := streamForwardPresent(rows, d.DebugTarget, local, remote)
 	if err != nil || present {
 		return nil, errors.New("HARMONY_WEBVIEW_FORWARD_PORT_ALREADY_OWNED")
 	}
@@ -235,11 +183,11 @@ func (a *harmonyWebViewAdapter) Open(ctx context.Context, d contracts.Device, ap
 		return nil, err
 	}
 	closeRoute := func(closeCtx context.Context) error {
-		raw, err := command(closeCtx, "fport", "ls")
+		rows, err := a.provider.proxyInventory(closeCtx, d.DebugTarget)
 		if err != nil {
 			return err
 		}
-		present, err := harmonyForwardPresent(raw, d.DebugTarget, local, remote)
+		present, err := streamForwardPresent(rows, d.DebugTarget, local, remote)
 		if err != nil {
 			return err
 		}
@@ -248,7 +196,7 @@ func (a *harmonyWebViewAdapter) Open(ctx context.Context, d contracts.Device, ap
 				return err
 			}
 		}
-		return resources.Closed(closeCtx, resource, "owned-hdc-forward-absent:"+d.DebugTarget+":"+local+":"+remote)
+		return resources.Closed(closeCtx, resource, "")
 	}
 	if _, err := command(ctx, "fport", local, remote); err != nil {
 		closeCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

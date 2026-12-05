@@ -5,9 +5,9 @@ export interface NativeEventBridge {
   invoke: (command: string, args: Record<string, unknown>) => Promise<unknown>;
 }
 
-// Claim ownership before any import/listener awaits. Serialize native commands
-// and scope both cleanup and delivery so an obsolete workspace cannot stop the
-// current stream or deliver its offline notification to the new workspace.
+// Bind the current workspace before any import/listener awaits. Serialize native
+// commands and scope both cleanup and delivery so an obsolete workspace cannot
+// stop the current stream or deliver its offline notification to the new one.
 export function createNativeEventSubscriptions(load: () => Promise<NativeEventBridge>) {
   let owner = "";
   let queue = Promise.resolve();

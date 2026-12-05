@@ -10,9 +10,13 @@ import (
 
 func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 	workspace := r.URL.Query().Get("workspace")
+	principal, err := s.authenticate(r)
+	if err != nil {
+		http.Error(w, "forbidden", 403)
+		return
+	}
 	permitted := func() bool {
-		_, err := s.authenticate(r)
-		return err == nil
+		return s.workspaceViewAllowed(r.Context(), principal, workspace)
 	}
 	if !permitted() {
 		http.Error(w, "forbidden", 403)

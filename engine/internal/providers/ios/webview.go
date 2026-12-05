@@ -61,11 +61,9 @@ func (a *iosWebViewAdapter) simulatorOwner(ctx context.Context, d contracts.Devi
 	if count != 1 {
 		return webview.WebKitOwner{}, errors.New("IOS_WEBVIEW_SIMULATOR_PROCESS_MISSING_OR_AMBIGUOUS")
 	}
-	digest, err := simulatorWebKitExecutable(ctx, executable, d.Architectures)
-	if err != nil {
+	if err := simulatorWebKitExecutable(executable); err != nil {
 		return webview.WebKitOwner{}, err
 	}
-	owner.Proof = webview.Proof([]any{owner, digest})
 	return webview.WebKitOwner{Native: owner}, nil
 }
 

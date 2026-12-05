@@ -46,7 +46,6 @@ export async function runLane(): Promise<void> {
       VILOX_DEVICE_ID: frame.deviceId,
       VILOX_DEVICE_PLATFORM: frame.platform,
       VILOX_DEVICE_RUNTIME_KIND: frame.runtimeKind,
-      VILOX_DEBUG: frame.debug === true ? "1" : "0",
       VILOX_WORKSPACE: frame.workspaceId,
       VILOX_ATTEMPT_DEADLINE_MS: String(frame.deadlineEpochMs),
     });

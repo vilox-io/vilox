@@ -40,8 +40,6 @@ func object(p map[string]any, key string) map[string]any {
 	return m
 }
 
-// Op handles one internal attempt.op call from a worker. It is not exposed in
-// the CLI or MCP; the worker keeps its fd3/fd4 frame protocol.
 func (o *Orchestrator) Op(ctx context.Context, principal authz.Principal, workspace, attemptID, operation string, params map[string]any) (any, error) {
 	if principal.Kind != "worker" || principal.AttemptID != attemptID {
 		return nil, errors.New("FORBIDDEN")
@@ -50,11 +48,7 @@ func (o *Orchestrator) Op(ctx context.Context, principal authz.Principal, worksp
 	if err != nil {
 		return nil, err
 	}
-	if c.workspaceID != workspace {
-		return nil, errors.New("FORBIDDEN")
-	}
 	if err := ctx.Err(); err != nil {
-		c.markCancelled()
 		return nil, err
 	}
 	if err := o.waitRunStep(ctx, c.runID); err != nil {
@@ -142,8 +136,6 @@ func (o *Orchestrator) executeOperation(ctx context.Context, c *cellRun, operati
 		return o.artifactAttach(c, params)
 	case "fixture.open", "fixture.close":
 		return fixtureOperation(operation, params)
-	case "debug.checkpoint":
-		return stepOutcome{Value: map[string]any{"checkpointId": store.ID("step"), "allowed": true, "mode": "continue"}}
 	default:
 		return stepOutcome{Err: errors.New("UNKNOWN_OPERATION")}
 	}
@@ -191,14 +183,6 @@ func (o *Orchestrator) pluginCall(ctx context.Context, c *cellRun, params map[st
 	return stepOutcome{Target: target, Err: errors.New("PLUGIN_ACTION_NOT_FOUND")}
 }
 
-func (c *cellRun) markCancelled() {
-	c.mu.Lock()
-	c.canceled = true
-	c.mu.Unlock()
-}
-
-// dispatchNative sends one physical action. Selectors are resolved against the
-// current tree at click time; waits only require one matching read.
 func (o *Orchestrator) inputOperation(ctx context.Context, c *cellRun, operation string, params map[string]any) stepOutcome {
 	inputID := getString(params, "inputId")
 	if inputID == "" {
@@ -270,12 +254,12 @@ func (o *Orchestrator) inputOperation(ctx context.Context, c *cellRun, operation
 		Sequence:        sequence,
 		Operation:       operation,
 		Params:          wire,
-		TimeoutMs:       15000,
+		TimeoutMs:       remainingTimeout(stepCtx, 15*time.Second).Milliseconds(),
 	}
 	// Coordinate input authority is bound to one captured frame on the device.
 	// A selector-driven input reuses the frame its node was resolved from;
 	// coordinate-driven input needs one fresh capture. Keys carry no frame.
-	if operation != "key" && operation != "launch" && operation != "terminate" {
+	if operation != "key" {
 		if !haveFrame {
 			observation, err := c.observeTree(stepCtx)
 			if err != nil {
@@ -297,9 +281,6 @@ func (o *Orchestrator) appOperation(ctx context.Context, c *cellRun, operation s
 	inputID := getString(params, "inputId")
 	if inputID == "" {
 		return stepOutcome{Err: errors.New("INPUT_ID_REQUIRED")}
-	}
-	if expected := getString(params, "expectedApp"); expected != "" && expected != c.appID {
-		return stepOutcome{Err: errors.New("ATTEMPT_APP_MISMATCH")}
 	}
 	stepCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
@@ -346,7 +327,7 @@ func (o *Orchestrator) appOperation(ctx context.Context, c *cellRun, operation s
 		Operation:       operation,
 		Params:          wire,
 		Observation:     observation,
-		TimeoutMs:       15000,
+		TimeoutMs:       remainingTimeout(stepCtx, 15*time.Second).Milliseconds(),
 	}
 	return c.executeCommand(stepCtx, command, c.appID)
 }
@@ -795,31 +776,6 @@ func fixtureOperation(operation string, params map[string]any) stepOutcome {
 		return stepOutcome{Value: map[string]any{"name": name, "status": status}}
 	}
 	return stepOutcome{Value: map[string]any{"name": name, "status": "ok"}}
-}
-
-// normalizeObservation converts one provider read to the worker-facing shape.
-func normalizeObservation(c *cellRun, raw providers.RawObservation) contracts.Observation {
-	return contracts.Observation{
-		Origin:           contracts.ObservationOrigin{HoldID: "", ConnectionHash: ""},
-		ObsID:            store.ID("obs"),
-		CaptureSeq:       raw.CaptureSeq,
-		DeviceID:         c.device.DeviceID,
-		Epoch:            c.device.Epoch,
-		AppContext:       raw.AppContext,
-		Viewport:         raw.Viewport,
-		StudioStart:      time.Now().UTC().Format(time.RFC3339Nano),
-		StudioEnd:        time.Now().UTC().Format(time.RFC3339Nano),
-		AfterSettled:     true,
-		Tree:             raw.Tree,
-		TreeStructure:    raw.TreeStructure,
-		TreeRef:          "",
-		StudioInstanceID: "run",
-		InputStateHash:   "",
-		KeyboardVisible:  raw.KeyboardVisible,
-		TreeComplete:     raw.TreeComplete,
-		SessionID:        raw.SessionID,
-		Projection:       raw.Projection,
-	}
 }
 
 func (o *Orchestrator) artifactScreenshot(ctx context.Context, c *cellRun, params map[string]any) stepOutcome {

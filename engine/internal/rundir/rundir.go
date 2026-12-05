@@ -58,11 +58,9 @@ type App struct {
 	Build    string `json:"build,omitempty"`
 	Commit   string `json:"commit,omitempty"`
 	Path     string `json:"path,omitempty"`
-	AppID    string `json:"appId,omitempty"`
 }
 
 type Commit struct {
-	Repo     string `json:"repo,omitempty"`
 	SHA      string `json:"sha"`
 	Fallback bool   `json:"fallback"`
 }
@@ -195,9 +193,6 @@ func Open(workspaceRoot, runID string) (*Run, error) {
 	var record Record
 	if err := json.Unmarshal(raw, &record); err != nil {
 		return nil, err
-	}
-	if record.RunID != runID {
-		return nil, errors.New("RUN_ID_MISMATCH")
 	}
 	run := &Run{root: workspaceRoot, id: runID, dir: dir, record: record, byCell: map[string]*Cell{}}
 	if resultRaw, err := os.ReadFile(filepath.Join(dir, "result.json")); err == nil {
@@ -509,13 +504,19 @@ func deriveStatus(cells []CellResult) string {
 		latest[cell.CaseID+"\x00"+cell.DeviceID] = cell.Status
 	}
 	status := StatusPassed
+	skipped := 0
 	for _, value := range latest {
 		switch value {
 		case StatusFailed:
 			return StatusFailed
 		case StatusCancelled:
 			status = StatusCancelled
+		case StatusSkipped:
+			skipped++
 		}
+	}
+	if len(latest) > 0 && skipped == len(latest) {
+		return StatusSkipped
 	}
 	return status
 }

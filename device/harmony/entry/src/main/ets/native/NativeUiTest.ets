@@ -231,7 +231,6 @@ export class NativeWindow implements NativeWindowHandle {
   private ref: string;
   constructor(bridge: NativeUiTest, ref: string) { this.bridge = bridge; this.ref = ref; }
   async getBundleName(): Promise<string> { return this.bridge.call<string>('UiWindow.getBundleName', this.ref, []); }
-  async isFocused(): Promise<boolean> { return this.bridge.call<boolean>('UiWindow.isFocused', this.ref, []); }
 }
 export class NativeComponent implements NativeComponentHandle {
   private bridge: NativeUiTest;
@@ -246,18 +245,11 @@ export class NativeComponent implements NativeComponentHandle {
     }
     const value = await this.bridge.call<string>('Component.getId', this.ref, []);
     const type = await this.bridge.call<string>('Component.getType', this.ref, []);
-    const text = await this.getText();
+    const text = await this.bridge.call<string>('Component.getText', this.ref, []);
     const bounds = await this.bridge.call<NativeComponentRect>('Component.getBounds', this.ref, []);
     return { value: this.kind === ComponentSelectorKind.ResourceId ? value : type, resource: { id: value, type: type, text: text, bounds: bounds } };
   }
-  async getText(): Promise<string> { return this.bridge.call<string>('Component.getText', this.ref, []); }
-  async isFocused(): Promise<boolean> { return this.bridge.call<boolean>('Component.isFocused', this.ref, []); }
   async click(): Promise<void> { await this.bridge.call<Object>('Component.click', this.ref, []); }
-  async inputText(text: string, mode?: NativeInputMode): Promise<void> {
-    if (mode === undefined) { await this.bridge.call<Object>('Component.inputText', this.ref, [text]); return; }
-    const typed: NativeInputMode = { addition: mode.addition, paste: mode.paste };
-    await this.bridge.call<Object>('Component.inputText', this.ref, [text, typed]);
-  }
 }
 
 class BridgePointers implements NativePointers {

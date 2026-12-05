@@ -97,7 +97,6 @@ func (o *Orchestrator) StartFiles(ctx context.Context, workspace string, request
 		Platform: request.App.Platform, Source: request.App.Source,
 		Build: request.App.Build, Commit: request.App.Commit, Path: request.App.Path,
 	}
-	platforms := map[string]bool{}
 	seenDevices := map[string]bool{}
 	for _, id := range request.Devices {
 		if seenDevices[id] {
@@ -112,14 +111,9 @@ func (o *Orchestrator) StartFiles(ctx context.Context, workspace string, request
 			return "", errors.New("PROVIDER_UNAVAILABLE")
 		}
 		devices = append(devices, device)
-		platforms[device.Platform] = true
 		if app.Platform == "" {
 			app.Platform = device.Platform
 		}
-		app.AppID = w.Apps[device.Platform]
-	}
-	if len(platforms) != 1 && request.App.Platform == "" {
-		app = rundir.App{}
 	}
 	commits := request.Commits
 	if request.RerunOf == "" {
@@ -441,7 +435,7 @@ func (o *Orchestrator) FileRun(ctx context.Context, workspace, runID string) (ma
 	return map[string]any{"run": run.Record(), "result": map[string]any{
 		"runId": runID, "status": record.Status, "startedAt": record.StartedAt,
 		"finishedAt": record.FinishedAt, "cells": run.Results(),
-	}, "attempts": []any{}, "matrix": run.Results(), "goals": []any{}, "asOf": record.FinishedAt}, nil
+	}, "matrix": run.Results(), "asOf": record.FinishedAt}, nil
 }
 
 func (o *Orchestrator) FileRuns(ctx context.Context, workspace string) ([]rundir.Summary, error) {
@@ -981,7 +975,7 @@ func (o *Orchestrator) ImportFileRun(ctx context.Context, workspace, archive str
 		}
 		relative, _ := filepath.Rel(w.Root, target)
 		relative = filepath.ToSlash(relative)
-		if strings.HasPrefix(clean, "cases/") {
+		if strings.HasSuffix(clean, ".vilox.ts") {
 			cases = append(cases, relative)
 		}
 		if strings.HasPrefix(clean, "mocks/") {

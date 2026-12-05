@@ -263,19 +263,22 @@ type ReadOutput struct {
 	Commit string `json:"commit,omitempty"`
 }
 
-func ReadSource(ctx context.Context, ref string) (ReadOutput, error) {
+func ReadSource(ctx context.Context, ref, commit string) (ReadOutput, error) {
 	if strings.HasPrefix(ref, "zhiliao:") {
 		return zhiliaoRead(ctx, strings.TrimPrefix(ref, "zhiliao:"))
 	}
-	repository, commit, name, err := parseRef(ref)
+	repository, value, name, err := parseRef(ref)
 	if err != nil {
 		return ReadOutput{}, err
+	}
+	if value == "master" && commit != "" {
+		value = commit
 	}
 	repo, err := openRepo(repository)
 	if err != nil {
 		return ReadOutput{}, err
 	}
-	resolved, err := repo.resolve(ctx, commit)
+	resolved, err := repo.resolve(ctx, value)
 	if err != nil {
 		return ReadOutput{}, err
 	}
@@ -335,22 +338,7 @@ func CompileDescriptor(ctx context.Context, reference string) (map[string]any, e
 	if len(roots) == 0 {
 		return nil, errors.New("PROTOCOL_SOURCE_NO_PROTOS")
 	}
-	thirdParty, err := bapis.files(ctx, commit, "third_party")
-	if err != nil {
-		return nil, err
-	}
-	includes := map[string]string{}
-	for _, name := range thirdParty {
-		if !strings.HasSuffix(name, ".proto") {
-			continue
-		}
-		raw, err := bapis.show(ctx, commit, name)
-		if err != nil {
-			return nil, err
-		}
-		includes[strings.TrimPrefix(name, "third_party/")] = string(raw)
-	}
-	bundle, err := CompileBapis(ctx, BapisInput{Repository: bapis.dir, Reference: commit, Roots: roots, Includes: includes})
+	bundle, err := CompileBapis(ctx, BapisInput{Repository: bapis.dir, Reference: commit, Roots: roots})
 	if err != nil {
 		return nil, err
 	}

@@ -1,4 +1,4 @@
-// Package appsdk connects to the GoblinX SDK inside the app under test.
+// Package appsdk makes one GoblinX JSON-RPC call inside the app under test.
 package appsdk
 
 import (
@@ -13,22 +13,6 @@ import (
 
 const DevicePort = 19820
 const MaxFrame = 10 << 20
-
-type Tool struct {
-	Group       string          `json:"group"`
-	Name        string          `json:"name"`
-	Title       string          `json:"title"`
-	Description string          `json:"description"`
-	Parameters  json.RawMessage `json:"parameters"`
-}
-
-type Discovery struct {
-	DeviceID   string `json:"device_id"`
-	DeviceName string `json:"device_name"`
-	Platform   string `json:"platform"`
-	AppVersion string `json:"app_version"`
-	Tools      []Tool `json:"tools"`
-}
 
 type RPCError struct {
 	Code    int
@@ -152,18 +136,6 @@ func (c *Client) exchange(ctx context.Context, id, method string, params any) (j
 		}
 		return response.Result, nil
 	}
-}
-
-func (c *Client) Discover(ctx context.Context, requestID string) (Discovery, error) {
-	raw, err := c.exchange(ctx, requestID, "discover", map[string]any{})
-	if err != nil {
-		return Discovery{}, err
-	}
-	var discovery Discovery
-	if json.Unmarshal(raw, &discovery) != nil || discovery.DeviceID == "" || discovery.Platform == "" || discovery.Tools == nil {
-		return Discovery{}, errors.New("APP_SDK_DISCOVERY_INVALID")
-	}
-	return discovery, nil
 }
 
 func (c *Client) Invoke(ctx context.Context, requestID, toolID string, args map[string]any) (json.RawMessage, error) {

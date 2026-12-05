@@ -42,8 +42,6 @@ func engineCommand(root, socket string, args []string) int {
 	paths := l.Paths
 	operation, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	ctx, cancel := runtimecontrol.StartupContext(operation)
-	defer cancel()
 	var result any
 	switch args[0] {
 	case "install":
@@ -66,7 +64,9 @@ func engineCommand(root, socket string, args []string) int {
 			return 64
 		}
 		if *runtime != "" {
-			if _, err = paths.Install(operation, *runtime); err != nil {
+			budget, cancelStart := context.WithTimeout(operation, 5*time.Minute)
+			defer cancelStart()
+			if _, err = paths.Install(budget, *runtime); err != nil {
 				break
 			}
 		}
@@ -77,60 +77,6 @@ func engineCommand(root, socket string, args []string) int {
 			} else {
 				result, err = l.Start(operation)
 			}
-		}
-	case "status":
-		if len(args) != 1 {
-			return 64
-		}
-		result, err = l.ReadStatus(ctx)
-	case "stop":
-		flags := flag.NewFlagSet("engine stop", flag.ContinueOnError)
-		drain := flags.Bool("drain", false, "close authorized Engine work normally")
-		wait := flags.Bool("wait", false, "wait for this instance to exit")
-		if flags.Parse(args[1:]) != nil || flags.NArg() != 0 {
-			return 64
-		}
-		var status runtimecontrol.Status
-		status, err = l.ReadStatus(ctx)
-		if err != nil {
-			break
-		}
-		if status.Phase == "stopped" {
-			result = status
-			break
-		}
-		var c *client.Client
-		c, err = runtimecontrol.Connect(ctx, l, false)
-		if err != nil {
-			break
-		}
-		result, err = c.Call(ctx, "engine.stop", "", map[string]any{"drain": *drain})
-		if err != nil || !*wait {
-			break
-		}
-		waitCtx, stop := context.WithTimeout(operation, 3*time.Minute)
-		defer stop()
-		for waitCtx.Err() == nil {
-			next, readErr := l.ReadStatus(waitCtx)
-			if readErr == nil {
-				result = next
-				if next.RuntimeID != status.RuntimeID || next.Phase == "stopped" {
-					break
-				}
-				if next.Phase == "needs_attention" || next.Phase == "interrupted" {
-					err = errors.New("RESOURCE_CLOSURE_REQUIRED")
-					break
-				}
-			}
-			timer := time.NewTimer(100 * time.Millisecond)
-			select {
-			case <-waitCtx.Done():
-			case <-timer.C:
-			}
-			timer.Stop()
-		}
-		if waitCtx.Err() != nil {
-			err = waitCtx.Err()
 		}
 	default:
 		return 64

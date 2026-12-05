@@ -20,14 +20,19 @@ type previewConn struct {
 	closeExtra func() error
 	closed     chan struct{}
 	once       sync.Once
+	mu         sync.Mutex
 	closeErr   error
 }
 
 func (c *previewConn) Close() error {
 	c.once.Do(func() {
+		c.mu.Lock()
 		c.closeErr = errors.Join(c.Conn.Close(), c.closeExtra())
+		c.mu.Unlock()
 		close(c.closed)
 	})
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	return c.closeErr
 }
 

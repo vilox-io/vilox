@@ -23,23 +23,17 @@ var ErrConflict = errors.New("revision conflict")
 var ErrNotFound = errors.New("not found")
 
 type Store struct {
-	DB       *sql.DB
-	readDB   *sql.DB
-	Root     string
-	mu       sync.Mutex
-	wake     chan struct{}
-	memoryMu sync.RWMutex
-	memory   map[string]memoryRow
+	DB     *sql.DB
+	readDB *sql.DB
+	Root   string
+	mu     sync.Mutex
+	wake   chan struct{}
 }
 type Doc struct {
 	Kind, ID, Workspace string
 	Value               any
 	Expected            *int64
 	CreateOnly          bool
-	ReadOnly            bool
-	// Check validates the current body of a read-only guard in the write
-	// transaction. It must be pure: no IO, Store calls or mutations.
-	Check func(json.RawMessage) error `json:"-"`
 }
 
 func ID(prefix string) string {
@@ -73,7 +67,7 @@ func Open(root string) (*Store, error) {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
-	s := &Store{DB: db, Root: root, wake: make(chan struct{}), memory: map[string]memoryRow{}}
+	s := &Store{DB: db, Root: root, wake: make(chan struct{})}
 	if !existing {
 		schema := `CREATE TABLE state_format(id INTEGER PRIMARY KEY CHECK(id=1),format TEXT NOT NULL);
  CREATE TABLE docs(kind TEXT NOT NULL,id TEXT NOT NULL,workspace TEXT NOT NULL,body BLOB NOT NULL,revision INTEGER NOT NULL DEFAULT 1,created TEXT NOT NULL,PRIMARY KEY(kind,id));
@@ -97,10 +91,6 @@ func Open(root string) (*Store, error) {
 			return nil, err
 		}
 	}
-	if err = s.installRuntimeIndexes(context.Background()); err != nil {
-		db.Close()
-		return nil, err
-	}
 	for _, f := range []string{StateFile, StateFile + "-wal", StateFile + "-shm"} {
 		if err = os.Chmod(filepath.Join(root, f), 0600); err != nil && !os.IsNotExist(err) {
 			db.Close()
@@ -119,9 +109,6 @@ func (s *Store) Close() error {
 func (s *Store) Wake() <-chan struct{} { s.mu.Lock(); defer s.mu.Unlock(); return s.wake }
 func (s *Store) notify()               { s.mu.Lock(); close(s.wake); s.wake = make(chan struct{}); s.mu.Unlock() }
 func (s *Store) Get(ctx context.Context, kind, id string, out any) (int64, error) {
-	if memoryKind(kind) {
-		return s.getMemory(kind, id, "", false, out)
-	}
 	var b []byte
 	var rev int64
 	err := s.reader(ctx).QueryRowContext(ctx, "SELECT body,revision FROM docs WHERE kind=? AND id=?", kind, id).Scan(&b, &rev)
@@ -134,9 +121,6 @@ func (s *Store) Get(ctx context.Context, kind, id string, out any) (int64, error
 	return rev, contracts.DecodeJSON(b, out)
 }
 func (s *Store) GetInWorkspace(ctx context.Context, kind, id, workspace string, out any) (int64, error) {
-	if memoryKind(kind) {
-		return s.getMemory(kind, id, workspace, true, out)
-	}
 	var body []byte
 	var revision int64
 	err := s.reader(ctx).QueryRowContext(ctx, "SELECT body,revision FROM docs WHERE kind=? AND id=? AND workspace=?", kind, id, workspace).Scan(&body, &revision)
@@ -150,9 +134,6 @@ func (s *Store) GetInWorkspace(ctx context.Context, kind, id, workspace string, 
 }
 
 func (s *Store) List(ctx context.Context, kind, workspace string) ([]json.RawMessage, error) {
-	if memoryKind(kind) {
-		return s.listMemory(kind, workspace, nil), nil
-	}
 	q := "SELECT body FROM docs WHERE kind=?"
 	args := []any{kind}
 	if workspace != "" {
@@ -179,16 +160,10 @@ func (s *Store) Put(ctx context.Context, kind, id, workspace string, value any) 
 	return s.Batch(ctx, []Doc{{Kind: kind, ID: id, Workspace: workspace, Value: value}}, kind+".updated", id, nil)
 }
 func (s *Store) Batch(ctx context.Context, docs []Doc, event, subject string, data any) (result error) {
-	return s.batchEvents(ctx, docs, event, subject, data, nil)
+	return s.batchEvents(ctx, docs, event, subject, data, "")
 }
 
-// Device facts are shared, while subscribers are project scoped. Commit the
-// fact and each project's notification in one transaction, without changing
-// the stored device row's scope or exposing another project's event payload.
-func (s *Store) BatchEvents(ctx context.Context, docs []Doc, event, subject string, data any, workspaces []string) error {
-	return s.batchEvents(ctx, docs, event, subject, data, workspaces)
-}
-func (s *Store) batchEvents(ctx context.Context, docs []Doc, event, subject string, data any, workspaces []string) (result error) {
+func (s *Store) batchEvents(ctx context.Context, docs []Doc, event, subject string, data any, workspace string) (result error) {
 	defer func() { result = s.writeResult(ctx, result) }()
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
@@ -199,11 +174,12 @@ func (s *Store) batchEvents(ctx context.Context, docs []Doc, event, subject stri
 			result = errors.Join(result, err)
 		}
 	}()
-	txn := s.beginMemory()
-	defer txn.done()
-	workspace, err := s.writeDocuments(ctx, tx, txn, docs)
+	docWorkspace, err := s.writeDocuments(ctx, tx, docs)
 	if err != nil {
 		return err
+	}
+	if workspace == "" {
+		workspace = docWorkspace
 	}
 	if data == nil {
 		data = map[string]any{}
@@ -212,39 +188,22 @@ func (s *Store) batchEvents(ctx context.Context, docs []Doc, event, subject stri
 	if err != nil {
 		return err
 	}
-	// A pure revision guard validates the same transaction without publishing
-	// a fictitious change. Real document writes and explicit events still wake
-	// subscribers, including writes whose caller supplied an empty event kind.
 	publishEvent := event != "" || len(docs) == 0
-	for _, doc := range docs {
-		publishEvent = publishEvent || !doc.ReadOnly
-	}
 	if publishEvent {
-		if len(workspaces) == 0 {
-			workspaces = []string{workspace}
-		}
-		seen := map[string]bool{}
-		for _, scope := range workspaces {
-			if seen[scope] {
-				continue
-			}
-			seen[scope] = true
-			if _, err = tx.ExecContext(ctx, "INSERT INTO events(workspace,kind,subject,body,at) VALUES(?,?,?,?,?)", scope, event, subject, b, Now()); err != nil {
-				return err
-			}
+		if _, err = tx.ExecContext(ctx, "INSERT INTO events(workspace,kind,subject,body,at) VALUES(?,?,?,?,?)", workspace, event, subject, b, Now()); err != nil {
+			return err
 		}
 	}
 	if err = tx.Commit(); err != nil {
 		return err
 	}
-	txn.commit()
 	if publishEvent {
 		s.notify()
 	}
 	return nil
 }
 func (s *Store) Append(ctx context.Context, workspace, event, subject string, data any) error {
-	return s.BatchEvents(ctx, nil, event, subject, data, []string{workspace})
+	return s.batchEvents(ctx, nil, event, subject, data, workspace)
 }
 func (s *Store) Seq(ctx context.Context) (string, error) {
 	var n int64

@@ -15,7 +15,6 @@ import (
 	"dev.vilox/engine/internal/client"
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/devicestream"
-	"dev.vilox/engine/internal/digest"
 	"dev.vilox/engine/internal/evidence"
 	"dev.vilox/engine/internal/extensions"
 	"dev.vilox/engine/internal/model"
@@ -92,13 +91,6 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 		return harmonyToolErr
 	}
 	harmonyProvider := harmony.New(harmonyTool, registry)
-	harmonyProvider.CertificateCAHash = func(context.Context) (string, error) {
-		ca, err := netplane.EnsureHostCA(db)
-		if err != nil {
-			return "", err
-		}
-		return digest.Hash(ca.Cert.Raw), nil
-	}
 	androidTool := providers.InstalledTool("adb")
 	androidExecutor := ""
 	if c.payloadManifest != "" {
@@ -113,6 +105,24 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 	}
 	providersFinished(nil)
 	a := authority.New(ps)
+	if rows, err := db.List(ctx, "device_alias", ""); err != nil {
+		return err
+	} else {
+		aliases := map[string]string{}
+		for _, raw := range rows {
+			var alias struct {
+				DeviceID string `json:"deviceId"`
+				Alias    string `json:"alias"`
+			}
+			if contracts.DecodeJSON(raw, &alias) == nil && alias.DeviceID != "" && alias.Alias != "" {
+				aliases[alias.DeviceID] = alias.Alias
+			}
+		}
+		a.SetAliases(aliases)
+	}
+	a.SaveAlias = func(ctx context.Context, deviceID, name string) error {
+		return db.Batch(ctx, []store.Doc{{Kind: "device_alias", ID: deviceID, Value: map[string]string{"deviceId": deviceID, "alias": name}}}, "", "", nil)
+	}
 	a.Emit = func(event map[string]any) {
 		workspace, _ := event["workspaceId"].(string)
 		kind, _ := event["type"].(string)
@@ -145,27 +155,6 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 		}
 		return proxy, true
 	})
-
-	streamCarriers := map[string]devicestream.Carrier{"ios": &providers.IOSDeviceStreamCarrier{Tool: providers.InstalledTool("xcrun")}}
-	for _, provider := range ps {
-		if carrier, ok := provider.(interface{ DeviceStreamCarrier() devicestream.Carrier }); ok {
-			streamCarriers[provider.Platform()] = carrier.DeviceStreamCarrier()
-		}
-	}
-	streams := devicestream.New(streamCarriers, func(ctx context.Context, workspace, id, version, bridgeID string) (devicestream.Declaration, error) {
-		plugin, release, err := plugins.Acquire(id)
-		if err != nil {
-			return devicestream.Declaration{}, err
-		}
-		defer release()
-		for _, bridge := range plugin.DeviceBridges {
-			if bridge.ID == bridgeID {
-				return devicestream.Declaration{DevicePort: bridge.DevicePort}, nil
-			}
-		}
-		return devicestream.Declaration{}, errors.New("PLUGIN_BRIDGE_NOT_DECLARED")
-	}, a.LiveDevice)
-	defer func() { result = errors.Join(result, streams.CloseAll(context.Background())) }()
 	supervisor := &workersup.Supervisor{Store: db, Node: c.node, Bootstrap: c.worker, Socket: c.socket}
 	defer func() {
 		cleanup, cancel := context.WithTimeout(context.Background(), orchestrator.ShutdownTimeout)
@@ -209,7 +198,6 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 	}
 	defer logs.Close()
 	server := &api.Server{Media: media, Logs: logs, Store: db, Authority: a, Orchestrator: orch, Net: n, Model: gateway, Protocol: protocolSources, Socket: c.socket, OperatorSocket: client.OperatorSocket(c.socket)}
-	orch.EnsureRunNetwork = server.EnsureRunNetwork
 	orch.RecordLogs = logs.Record
 	studioFinished := startup.begin("studio.open")
 	studio, e := openStudio(c, media.ServeScreen)
@@ -238,7 +226,7 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 	server.Runtime = lifecycle
 	lifecycle.ShutdownTimeout = orchestrator.ShutdownTimeout
 	lifecycle.SetShutdown(func(ctx context.Context) error {
-		return errors.Join(shutdownEngine(ctx, orch, n, registry.Processes, db), streams.CloseAll(ctx))
+		return errors.Join(shutdownEngine(ctx, orch, n, registry.Processes, db))
 	}, cancel)
 	var browserDone <-chan error
 	if studio != nil {

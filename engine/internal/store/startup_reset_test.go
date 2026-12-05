@@ -87,14 +87,12 @@ func TestResetRuntimeStateKeepsCasesConfigurationAndDeviceAlias(t *testing.T) {
 	if _, err := db.Get(ctx, "definition", "definition_keep", &map[string]any{}); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("definition after restart = %v, want live-only (ErrNotFound)", err)
 	}
-	for _, table := range startupRuntimeTables {
-		var count int64
-		if err := db.DB.QueryRowContext(ctx, "SELECT count(*) FROM "+table).Scan(&count); err != nil {
-			t.Fatal(err)
-		}
-		if count != 0 {
-			t.Fatalf("%s rows = %d, want 0", table, count)
-		}
+	var eventCount int64
+	if err := db.DB.QueryRowContext(ctx, "SELECT count(*) FROM events").Scan(&eventCount); err != nil {
+		t.Fatal(err)
+	}
+	if eventCount != 0 {
+		t.Fatalf("events rows = %d, want 0", eventCount)
 	}
 	var kindCount int64
 	if err := db.DB.QueryRowContext(ctx, "SELECT count(*) FROM docs WHERE kind NOT IN ('device_alias')").Scan(&kindCount); err != nil {

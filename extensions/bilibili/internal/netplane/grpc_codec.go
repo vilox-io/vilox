@@ -257,6 +257,3 @@ func DecodeUnary(raw []byte, encoding string) ([]byte, error) {
 	return decodeGRPCMessage(payload, compressed, encoding, maxCapturedBody)
 }
 
-func EncodeUnary(body []byte, encoding string) ([]byte, error) {
-	return EncodeGRPC([]GRPCMessage{{Compressed: encoding != "" && encoding != "identity", Body: body}}, encoding)
-}

@@ -159,7 +159,9 @@ func (o *Orchestrator) executeDeviceBatch(deviceID string, batch []*queuedCell) 
 	ctx := batch[0].state.ctx
 	if err := ctx.Err(); err != nil {
 		for _, item := range batch {
-			o.markQueuedCancelled(item)
+			if o.markQueuedCancelled(item) {
+				item.state.cellDone()
+			}
 		}
 		return
 	}
@@ -188,9 +190,13 @@ func (o *Orchestrator) executeDeviceBatch(deviceID string, batch []*queuedCell) 
 	if err != nil {
 		for _, item := range batch {
 			if ctx.Err() != nil || errors.Is(err, ErrStopping) {
-				o.markQueuedCancelled(item)
-			} else {
-				o.markQueuedFailed(item, err.Error())
+				if o.markQueuedCancelled(item) {
+					item.state.cellDone()
+				}
+				continue
+			}
+			if o.markQueuedFailed(item, err.Error()) {
+				item.state.cellDone()
 			}
 		}
 		return
@@ -204,13 +210,16 @@ func (o *Orchestrator) executeDeviceBatch(deviceID string, batch []*queuedCell) 
 	o.appCommits.Store(deviceID, commit)
 	if err = batch[0].state.run.Begin(); err != nil {
 		for _, item := range batch {
-			o.markQueuedFailed(item, err.Error())
+			if o.markQueuedFailed(item, err.Error()) {
+				item.state.cellDone()
+			}
 		}
 		return
 	}
 	for _, item := range batch {
-		o.executeQueuedCell(ctx, item)
-		item.state.cellDone()
+		if !o.executeQueuedCell(ctx, item) {
+			item.state.cellDone()
+		}
 	}
 }
 
@@ -235,72 +244,56 @@ func (o *Orchestrator) acquireQueuedDevice(ctx context.Context, deviceID, runID 
 	}
 }
 
-func (o *Orchestrator) executeQueuedCell(ctx context.Context, item *queuedCell) {
+func (o *Orchestrator) executeQueuedCell(ctx context.Context, item *queuedCell) bool {
 	run := item.state.run
 	cell := run.Cell(item.caseItem.CaseID, item.deviceID)
 	if ctx.Err() != nil {
-		o.markQueuedCancelled(item)
-		return
+		return o.markQueuedCancelled(item)
 	}
 	for attempt := 0; attempt < run.Plan().Repeat; attempt++ {
 		if ctx.Err() != nil {
-			return
+			return false
 		}
 		current, err := o.waitForDevice(ctx, item.deviceID)
 		if err != nil {
-			o.markQueuedCancelled(item)
-			return
+			return o.markQueuedCancelled(item)
 		}
 		_ = o.ExecuteCell(ctx, CellJob{
 			Run: run, Cell: cell, Definition: item.definition, Test: item.test,
 			CasePath: item.caseItem.Path, WorkspaceID: item.state.workspace, Device: current, Provider: item.provider,
 		})
-		last := lastCellResult(run, item.caseItem.CaseID, item.deviceID)
-		if _, err := o.Authority.LiveDevice(context.WithoutCancel(ctx), item.deviceID); err == nil && last.Reason != "DEVICE_DISCONNECTED" {
-			continue
-		}
-		if last.Status != rundir.StatusFailed {
-			continue
-		}
-		current, err = o.waitForDevice(ctx, item.deviceID)
-		if err != nil {
-			o.markQueuedCancelled(item)
-			return
-		}
-		_ = o.ExecuteCell(ctx, CellJob{
-			Run: run, Cell: cell, Definition: item.definition, Test: item.test,
-			CasePath: item.caseItem.Path, WorkspaceID: item.state.workspace, Device: current, Provider: item.provider,
-		})
-		if _, err := o.Authority.LiveDevice(context.WithoutCancel(ctx), item.deviceID); err != nil {
-			return
-		}
 	}
+	return false
 }
 
 func (o *Orchestrator) cancelFileState(state *fileRun) {
 	state.cancelled.Store(true)
 	state.cancel(context.Canceled)
 	for _, item := range o.removeQueuedRun(state.run.ID()) {
-		o.markQueuedCancelled(item)
+		if o.markQueuedCancelled(item) {
+			item.state.cellDone()
+		}
 	}
 }
 
-func (o *Orchestrator) markQueuedCancelled(item *queuedCell) {
+func (o *Orchestrator) markQueuedCancelled(item *queuedCell) bool {
 	cell := item.state.run.Cell(item.caseItem.CaseID, item.deviceID)
 	if lastCellResult(item.state.run, item.caseItem.CaseID, item.deviceID).Status == "" {
 		cell.Begin()
 		_ = cell.Finish(rundir.StatusCancelled, "CANCELLED", 0)
+		return true
 	}
-	item.state.cellDone()
+	return false
 }
 
-func (o *Orchestrator) markQueuedFailed(item *queuedCell, reason string) {
+func (o *Orchestrator) markQueuedFailed(item *queuedCell, reason string) bool {
 	cell := item.state.run.Cell(item.caseItem.CaseID, item.deviceID)
 	if lastCellResult(item.state.run, item.caseItem.CaseID, item.deviceID).Status == "" {
 		cell.Begin()
 		_ = cell.Finish(rundir.StatusFailed, reason, 0)
+		return true
 	}
-	item.state.cellDone()
+	return false
 }
 
 func (o *Orchestrator) closeDeviceQueues() {

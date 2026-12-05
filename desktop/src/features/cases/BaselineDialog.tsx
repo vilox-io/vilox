@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Image as ImageIcon } from "lucide-react";
 import { Button, Dialog, Field, Skeleton } from "../../ui";
 import { caseApi, type RunDetail } from "./api";
+import type { RunCell } from "../../run-submission";
 
 interface CellRow {
   id: string;
@@ -9,37 +10,15 @@ interface CellRow {
   failedStep?: number;
 }
 
-function cellsOf(result: unknown, casePath = ""): CellRow[] {
-  const rows: unknown[] = [];
-  if (Array.isArray(result)) rows.push(...result);
-  else if (result && typeof result === "object") {
-    const value = result as Record<string, unknown>;
-    for (const key of ["cells", "results", "matrix"]) {
-      if (Array.isArray(value[key]) && (value[key] as unknown[]).length) {
-        rows.push(...(value[key] as unknown[]));
-        break;
-      }
-    }
-    if (!rows.length) {
-      for (const item of Object.values(value)) {
-        if (Array.isArray(item)) rows.push(...item);
-      }
-    }
-  }
-  return rows.flatMap((row, index) => {
-    if (!row || typeof row !== "object") return [];
-    const cell = row as Record<string, unknown>;
-    const deviceId = typeof cell.deviceId === "string" ? cell.deviceId : "";
-    const caseId = typeof cell.caseId === "string" ? cell.caseId : "";
-    const rowPath = typeof cell.casePath === "string" ? cell.casePath : caseId.split("#")[0];
+function cellsOf(cells: RunCell[] | undefined, casePath = ""): CellRow[] {
+  return (cells ?? []).flatMap((cell, index) => {
+    const caseId = cell.caseId ?? "";
+    const deviceId = cell.deviceId ?? "";
+    const rowPath = cell.casePath ?? caseId.split("#")[0];
     if (casePath && caseId && rowPath !== casePath) return [];
-    const rawId = typeof cell.cellId === "string" ? cell.cellId : "";
-    const id = rawId || [caseId, deviceId].filter(Boolean).join("/") || `cell-${index}`;
+    const id = [caseId, deviceId].filter(Boolean).join("/") || `cell-${index}`;
     const label = [caseId && caseId.split("/").pop(), deviceId].filter(Boolean).join(" · ") || `格 ${index + 1}`;
-    const failedStep = typeof cell.failedStep === "number" && Number.isFinite(cell.failedStep)
-      ? cell.failedStep
-      : undefined;
-    return [{ id, label, failedStep }];
+    return [{ id, label, failedStep: cell.failedStep && cell.failedStep > 0 ? cell.failedStep : undefined }];
   });
 }
 
@@ -80,7 +59,8 @@ export function BaselineDialog({
       .then(value => {
         if (!active) return;
         setRun(value);
-        const first = cellsOf(value.result, path)[0];
+        const result = value.result as { cells?: RunCell[] } | null | undefined;
+        const first = cellsOf(result?.cells, path)[0];
         if (first) {
           setCellId(first.id);
           setStep(String(first.failedStep ?? 0));
@@ -95,8 +75,10 @@ export function BaselineDialog({
     return () => { active = false; };
   }, [open, runId, workspace, online, path]);
 
-  const legacyMatrix = run?.run ? (run.run as Record<string, unknown>).matrix : undefined;
-  const cells = useMemo(() => cellsOf(run?.result ?? legacyMatrix, path), [run, legacyMatrix, path]);
+  const cells = useMemo(
+    () => cellsOf((run?.result as { cells?: RunCell[] } | null | undefined)?.cells, path),
+    [run, path],
+  );
 
   async function save() {
     if (!runId || !cellId || saving) return;

@@ -80,10 +80,6 @@ type Agent struct {
 	ConfigurationPreparationID string
 }
 
-// Control receipts have a separate, bounded lifetime from an authored action.
-// This budget never grants more native readiness, input, or verification time.
-const nativeControlTimeout = 3 * time.Second
-
 // The endpoint is derived by the platform adapter from an owned debug forward
 // or the paired CoreDevice tunnel. Arbitrary LAN endpoints are never accepted.
 func NewAgent(endpoint string) (*Agent, error) {
@@ -158,7 +154,7 @@ func (a *Agent) Call(ctx context.Context, method string, in, out any) error {
 	ctx = bound
 	defer executiontrace.Stage(ctx, "native.rpc."+method)()
 	budget := NativeReadTimeout
-	if method != "execute" && method != "act" && method != "act/query" {
+	if method != "execute" && method != "act" {
 		// An action/condition owns its read deadline. Only unbounded reads
 		// need the transport default; short control operations keep their cap.
 		if _, bounded := ctx.Deadline(); !read || !bounded {
@@ -234,8 +230,8 @@ func (a *Agent) Call(ctx context.Context, method string, in, out any) error {
 		return &ProtocolError{Code: "NATIVE_HTTP_RESPONSE_INVALID", Cause: fmt.Errorf("native %s: status %d", method, resp.StatusCode)}
 	}
 	shape := map[string]string{
-		"execute": "NativeExecutionReply",
-		"act":     "NativeActResult", "act/query": "NativeActQueryResult",
+		"execute":     "NativeExecutionReply",
+		"act":         "NativeActResult",
 		"app-context": "NativeAppContext",
 	}[method]
 	defer executiontrace.Stage(ctx, "native.validate_decode")()
@@ -449,25 +445,22 @@ func (r *AgentRegistry) Bind(d contracts.Device, a *Agent) error {
 	if d.DeviceID == "" || a == nil {
 		return errors.New("NATIVE_BINDING_DEVICE_REQUIRED")
 	}
+	a.DeviceID = d.DeviceID
 	r.mu.Lock()
+	defer r.mu.Unlock()
 	key := bindingKey(d)
 	old := r.agents[key]
-	r.agents[key] = a
-	r.mu.Unlock()
 	if old != nil && old != a {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 		defer cancel()
-		return old.Close(ctx)
+		if err := old.Close(ctx); err != nil {
+			return err
+		}
 	}
+	r.agents[key] = a
 	return nil
 }
 
-// Replace publishes the newly verified connection for one device. A device has
-// one persistent executor connection; closing the old host streams does not
-// stop or reissue work in the native executor.
-func (r *AgentRegistry) Replace(ctx context.Context, d contracts.Device, agent *Agent) error {
-	return r.Bind(d, agent)
-}
 func (r *AgentRegistry) Execute(ctx context.Context, d contracts.Device, command contracts.NativeCommand) (contracts.NativeExecutionReply, error) {
 	if command.Operation == "act" {
 		return r.executeAct(ctx, d, command)
@@ -524,15 +517,4 @@ func (a *Agent) Close(ctx context.Context) error {
 	case <-ctx.Done():
 		return ctx.Err()
 	}
-}
-func (r *AgentRegistry) CloseBinding(ctx context.Context, d contracts.Device) error {
-	r.mu.Lock()
-	key := bindingKey(d)
-	agent := r.agents[key]
-	delete(r.agents, key)
-	r.mu.Unlock()
-	if agent == nil {
-		return nil
-	}
-	return agent.Close(ctx)
 }

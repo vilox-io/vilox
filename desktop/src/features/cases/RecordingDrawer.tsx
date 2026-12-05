@@ -27,7 +27,7 @@ export function RecordingDrawer({
   devices: DeviceLite[];
   path: string;
   fromStep?: number;
-  onFinished: (path: string, source: string) => void;
+  onFinished: (path: string) => void;
 }) {
   const [deviceId, setDeviceId] = useState(devices[0]?.deviceId ?? "");
   const [recordingId, setRecordingId] = useState("");
@@ -124,7 +124,7 @@ export function RecordingDrawer({
     try {
       const result = await stopCaseRecording(workspace, recordingId);
       setRecordingId("");
-      onFinished(result.path, result.source);
+      onFinished(result.path);
       onClose();
       if (result.skipped.length) {
         toast(`${result.skipped.length} 个操作未录成代码：${result.skipped.map(item => `${item.action}（${item.reason}）`).join("、")}`, "info");

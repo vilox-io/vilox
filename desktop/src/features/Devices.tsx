@@ -31,7 +31,6 @@ import {
   renameDevice,
   startRecording,
 } from "./device/contracts";
-import type { UINode } from "../generated/protocol";
 import type { DeviceView } from "../studio-state";
 import { useStudio } from "../StudioContext";
 import { localizeDeviceReason } from "../device-state";
@@ -132,7 +131,7 @@ function PlatformIcon({ device }: { device: DeviceView }) {
   return <Icon size={17} strokeWidth={1.75} aria-hidden="true" />;
 }
 
-export interface DevicesPageProps {
+interface DevicesPageProps {
   initialDeviceId?: string;
   initialPanel?: Panel;
 }

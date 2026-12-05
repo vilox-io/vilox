@@ -130,7 +130,8 @@ func (m *Manager) FinishPreparation(workspace, id string, failure error) {
 	emit(event)
 }
 
-func (m *Manager) capture(workspace, device, action string, params map[string]any) {
+// Capture appends one successful device action to the workspace's active recording.
+func (m *Manager) Capture(workspace, device, action string, params map[string]any) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	id := m.active[activeKey(workspace, device)]
@@ -147,11 +148,6 @@ func (m *Manager) capture(workspace, device, action string, params map[string]an
 	step.Index = len(session.Steps)
 	session.Steps = append(session.Steps, step)
 	m.sessions[id] = session
-}
-
-// Capture appends one successful device action to the workspace's active recording.
-func (m *Manager) Capture(workspace, device, action string, params map[string]any) {
-	m.capture(workspace, device, action, params)
 }
 
 func (m *Manager) Stop(workspace, id string) (Session, error) {

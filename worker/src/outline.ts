@@ -319,17 +319,6 @@ function stepOf(node: ts.ExpressionStatement, sourceFile: ts.SourceFile): Outlin
       source,
     };
   }
-  if (names.join(".").endsWith("app.sdk.call")) {
-    const params = objectLiteral(call.arguments[0]);
-    if (!params) return raw();
-    return {
-      index: 0,
-      operation: "app.sdk.call",
-      target: "",
-      params,
-      source,
-    };
-  }
   return raw();
 }
 

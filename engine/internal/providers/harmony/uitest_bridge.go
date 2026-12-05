@@ -111,25 +111,15 @@ func (p *Provider) installUiTestBridge(ctx context.Context, r contracts.Preparat
 	return providers.PreparationResult{Resources: providers.FinishedResources(r, index, true)}, nil
 }
 
-func uiTestBridgeRequest(ctx context.Context, r contracts.PreparationRecord, operation string) error {
+func uiTestBridgeHello(ctx context.Context, r contracts.PreparationRecord) error {
 	port := providers.BindingInt(r, "harmonyUiTestForwardPort")
 	if port < 1024 || port > 65535 {
 		return errors.New("HARMONY_UITEST_BRIDGE_BINDING_REQUIRED")
 	}
-	return uiTestBridgeRequestAt(ctx, port, r.PreparationID, operation)
-}
-
-func uiTestBridgeRequestAt(ctx context.Context, port int, binding, operation string) error {
-	if !uiTestPreparationID.MatchString(binding) {
+	if !uiTestPreparationID.MatchString(r.PreparationID) {
 		return errors.New("HARMONY_UITEST_BRIDGE_BINDING_REQUIRED")
 	}
-	method := http.MethodGet
-	if operation == "close" {
-		method = http.MethodPost
-	} else if operation != "hello" {
-		return errors.New("HARMONY_UITEST_BRIDGE_OPERATION_INVALID")
-	}
-	request, err := http.NewRequestWithContext(ctx, method, fmt.Sprintf("http://127.0.0.1:%d/%s/%s", port, binding, operation), nil)
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("http://127.0.0.1:%d/%s/hello", port, r.PreparationID), nil)
 	if err != nil {
 		return err
 	}
@@ -147,36 +137,14 @@ func uiTestBridgeRequestAt(ctx context.Context, port int, binding, operation str
 	return nil
 }
 
-func uiTestBridgeStartFailure(ctx context.Context, phase, code string, cause error) (providers.PreparationResult, error) {
+func uiTestBridgeStartFailure(code string, cause error) (providers.PreparationResult, error) {
 	if code == "" {
 		code = errs.CodeOf(cause)
 		if code == "" {
 			code = "HARMONY_UITEST_BRIDGE_START_FAILED"
 		}
 	}
-	diagnostic := map[string]any{
-		"phase": phase, "code": code, "causeCodes": providers.FailureCodes(cause),
-		"causeContextCode": uiTestBridgeContextCode(cause), "stepContextCode": uiTestBridgeContextCode(ctx.Err()),
-	}
-	var command *providers.CommandError
-	if errors.As(cause, &command) {
-		diagnostic["commandExitCode"] = command.ExitCode
-		diagnostic["commandSignaled"] = command.Signal != nil
-		diagnostic["commandOutputComplete"] = command.OutputComplete
-		diagnostic["commandContextCode"] = uiTestBridgeContextCode(command.ContextErr)
-	}
-	return providers.PreparationResult{Binding: map[string]any{"harmonyUiTestStartFailure": diagnostic}},
-		&providers.PrepareError{Code: code, Cause: cause}
-}
-
-func uiTestBridgeContextCode(err error) string {
-	if errors.Is(err, context.DeadlineExceeded) {
-		return "CONTEXT_DEADLINE_EXCEEDED"
-	}
-	if errors.Is(err, context.Canceled) {
-		return "CONTEXT_CANCELLED"
-	}
-	return ""
+	return providers.PreparationResult{}, &providers.PrepareError{Code: code, Cause: cause}
 }
 
 func (p *Provider) startUiTestBridge(ctx context.Context, r contracts.PreparationRecord, index int) (providers.PreparationResult, error) {
@@ -184,21 +152,21 @@ func (p *Provider) startUiTestBridge(ctx context.Context, r contracts.Preparatio
 	if err != nil {
 		return providers.PreparationResult{}, err
 	}
-	if err := uiTestBridgeRequest(ctx, r, "hello"); err == nil {
+	if err := uiTestBridgeHello(ctx, r); err == nil {
 		return providers.PreparationResult{Resources: providers.FinishedResources(r, index, true)}, nil
 	}
 	if _, err := p.shell(ctx, r.BaseDevice, []string{"uitest", "start-daemon", "singleness", "--extension-name", name, r.PreparationID, "37192"}); err != nil {
-		return uiTestBridgeStartFailure(ctx, "launch", "", err)
+		return uiTestBridgeStartFailure("", err)
 	}
 	ready, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	for {
-		if err := uiTestBridgeRequest(ready, r, "hello"); err == nil {
+		if err := uiTestBridgeHello(ready, r); err == nil {
 			return providers.PreparationResult{Resources: providers.FinishedResources(r, index, true)}, nil
 		}
 		select {
 		case <-ready.Done():
-			return uiTestBridgeStartFailure(ctx, "hello_readiness", "HARMONY_UITEST_BRIDGE_START_FAILED", ready.Err())
+			return uiTestBridgeStartFailure("HARMONY_UITEST_BRIDGE_START_FAILED", ready.Err())
 		case <-time.After(50 * time.Millisecond):
 		}
 	}

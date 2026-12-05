@@ -60,7 +60,7 @@ import {
   toast,
   type TableColumn,
 } from "../ui";
-import { LiveRun, RunStats, RunStatusBadge, countCells, runStatusLabel } from "./LiveRun";
+import { LiveRun, RunStats, RunStatusBadge, countCells } from "./LiveRun";
 import { AssertionSummary, RunTrace, useEngineFile } from "./RunTrace";
 import { ReportAppReceipts } from "./ReportAppReceipts";
 import { ReportDeviceSnapshots } from "./ReportDeviceSnapshots";
@@ -390,14 +390,12 @@ function RunHistory({
 }
 
 function ResultMatrix({
-  run,
   rows,
   deviceIds,
   devices,
   selectedKey,
   onSelect,
 }: {
-  run: RunPlan;
   rows: MatrixRow[];
   deviceIds: string[];
   devices: readonly DeviceLike[];
@@ -748,7 +746,7 @@ function RunDetail({
 }
 
 export default function RunsPage() {
-  const { workspace, workspaceInfo, devices, online, setPage, route } = useStudio();
+  const { workspace, workspaceInfo, devices, online, route } = useStudio();
   const [runs, setRuns] = useState<RunSummary[]>([]);
   const [caseIndex, setCaseIndex] = useState<Map<string, CaseSummary>>(new Map());
   const [selectedRunId, setSelectedRunId] = useState("");
@@ -1253,7 +1251,6 @@ export default function RunsPage() {
                 </div>
                 <div className="s4-matrix-wrap">
                   <ResultMatrix
-                    run={selectedRun}
                     rows={matrix.rows}
                     deviceIds={matrix.deviceIds}
                     devices={deviceList}

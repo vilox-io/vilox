@@ -5,7 +5,7 @@ type PickerView = { busy: boolean; error: string };
 type PickerContext = { scope: string; enabled: boolean };
 type Invoke = (request: PickerRequest) => Promise<unknown>;
 
-export function nativePickerAvailable() {
+function nativePickerAvailable() {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 }
 
@@ -58,10 +58,6 @@ export function createPathPicker(
     }
   }
   return { pick, invalidate };
-}
-
-export function appendPickedPaths(source: string, paths: string[]): string {
-  return [...new Set([...source.split("\n").map((path) => path.trim()).filter(Boolean), ...paths])].join("\n");
 }
 
 export function PathPicker({ mode, root, scope, enabled, onPick, children }: {

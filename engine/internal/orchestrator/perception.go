@@ -58,6 +58,30 @@ func (c *cellRun) observeTree(ctx context.Context) (contracts.Observation, error
 	return observation, err
 }
 
+func normalizeObservation(c *cellRun, raw providers.RawObservation) contracts.Observation {
+	return contracts.Observation{
+		Origin:           contracts.ObservationOrigin{HoldID: "", ConnectionHash: ""},
+		ObsID:            store.ID("obs"),
+		CaptureSeq:       raw.CaptureSeq,
+		DeviceID:         c.device.DeviceID,
+		Epoch:            c.device.Epoch,
+		AppContext:       raw.AppContext,
+		Viewport:         raw.Viewport,
+		StudioStart:      time.Now().UTC().Format(time.RFC3339Nano),
+		StudioEnd:        time.Now().UTC().Format(time.RFC3339Nano),
+		AfterSettled:     true,
+		Tree:             raw.Tree,
+		TreeStructure:    raw.TreeStructure,
+		TreeRef:          "",
+		StudioInstanceID: "run",
+		InputStateHash:   "",
+		KeyboardVisible:  raw.KeyboardVisible,
+		TreeComplete:     raw.TreeComplete,
+		SessionID:        raw.SessionID,
+		Projection:       raw.Projection,
+	}
+}
+
 func (c *cellRun) observeCombined(ctx context.Context) (contracts.Observation, providers.RawObservation, error) {
 	return c.observe(ctx, contracts.ObserveCombined)
 }
@@ -379,7 +403,7 @@ func checkValue(params map[string]any) stepOutcome {
 }
 
 func durationParam(params map[string]any, fallback time.Duration) time.Duration {
-	if value, ok := contracts.JSONInteger(params["timeoutMs"]); ok && value > 0 {
+	if value, ok := contracts.JSONInteger(params["timeoutMs"]); ok {
 		return time.Duration(value) * time.Millisecond
 	}
 	return fallback

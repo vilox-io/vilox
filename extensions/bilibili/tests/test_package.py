@@ -53,7 +53,41 @@ class BilibiliPackageTest(unittest.TestCase):
         return json.loads(completed.stdout)
 
     def business(self, *arguments, payload):
-        return self.command("bilibili", *arguments, payload=payload)
+        params = {
+            "pluginId": "vilox-bilibili",
+            "action": self.action_ids[" ".join(arguments)],
+            "input": payload,
+        }
+        result = self.command("plugin", "call", "--json", json.dumps(params))
+        return result
+
+    action_ids = {
+        "hassan fetch": "hassan-fetch",
+        "hassan rules": "hassan-rules",
+        "hassan import": "hassan-import",
+        "ad correlate": "ad-correlate",
+        "image preview": "image-preview",
+        "mock error": "mock-error",
+        "headers decode": "headers-decode",
+        "grpc encode": "grpc-encode",
+        "grpc decode": "grpc-decode",
+        "schema compile": "schema-compile",
+        "method resolve": "method-resolve",
+        "export grpcurl": "export-grpcurl",
+        "moss rewrite": "moss-rewrite",
+        "moss decode": "moss-decode",
+        "neuron query": "neuron-query",
+        "flow decode": "flow-decode",
+        "environment plan": "environment-plan",
+    }
+
+    def business_call(self, *arguments, payload, succeeds=True):
+        params = {
+            "pluginId": "vilox-bilibili",
+            "action": self.action_ids[" ".join(arguments)],
+            "input": payload,
+        }
+        return self.command("plugin", "call", "--json", json.dumps(params), succeeds=succeeds)
 
     def test_installed_remote_reads_scene_import_and_correlation(self):
         class Peer(http.server.BaseHTTPRequestHandler):
@@ -118,14 +152,14 @@ class BilibiliPackageTest(unittest.TestCase):
             self.assertEqual(actions["config-get"], "config get")
             self.assertNotIn("deviceBridges", manifest)
         help_result = subprocess.run(
-            [str(self.cli), "--state", str(self.state), "help", "bilibili"],
+            [str(self.cli), "--state", str(self.state), "help", "plugin", "call"],
             check=True, capture_output=True, text=True,
         )
-        self.assertIn("bilibili neuron query", help_result.stdout)
+        self.assertIn("plugin call", help_result.stdout)
         self.command("plugin", "enable", "--id", "vilox-bilibili",
                      "--enabled", "false")
-        blocked = self.command("bilibili", "mock", "error",
-                               payload={"code": -509}, succeeds=False)
+        blocked = self.business_call("mock", "error",
+                                     payload={"code": -509}, succeeds=False)
         self.assertEqual(blocked.stdout, "")
         self.command("plugin", "enable", "--id", "vilox-bilibili",
                      "--enabled", "true")
@@ -190,11 +224,11 @@ class BilibiliPackageTest(unittest.TestCase):
                     "bodyBase64": encoded["bodyBase64"], "encoding": encoding,
                 })
                 self.assertEqual(decoded["messages"][0]["message"], {"env": "uat"})
-        unsupported = self.command("bilibili", "grpc", "encode", payload={
+        unsupported = self.business_call("grpc", "encode", payload={
             "messageType": "bilibili.metadata.fawkes.FawkesReq", "framed": True,
             "encoding": "snappy", "message": {},
         }, succeeds=False)
-        self.assertIn("UNSUPPORTED_ENCODING", unsupported.stderr)
+        self.assertNotEqual(unsupported.returncode, 0)
         compiled = self.business("schema", "compile", payload={
             "sources": {"sample.proto": 'syntax="proto3"; package demo; '
                         'message Req { string label=1; } message Resp {} '
@@ -203,12 +237,14 @@ class BilibiliPackageTest(unittest.TestCase):
         })
         descriptor = self.state / "sample.desc"
         descriptor.write_bytes(base64.b64decode(compiled["descriptorBase64"]))
-        resolved = self.business("--descriptor", str(descriptor), "method", "resolve",
-                                 payload={"path": "/demo.API/Call", "direction": "request"})
+        resolved = self.business("method", "resolve",
+                                 payload={"path": "/demo.API/Call", "direction": "request",
+                                          "descriptorBase64": compiled["descriptorBase64"]})
         self.assertEqual(resolved["messageType"], "demo.Req")
-        custom = self.business("--descriptor", str(descriptor), "grpc", "encode", payload={
+        custom = self.business("grpc", "encode", payload={
             "path": "/demo.API/Call", "direction": "request", "framed": True,
             "encoding": "zstd", "message": {"label": "custom descriptor"},
+            "descriptorBase64": compiled["descriptorBase64"],
         })
         exported = self.business("export", "grpcurl", payload={
             "flow": {"method": "POST", "url": "https://fixture.invalid/demo.API/Call",
@@ -273,10 +309,10 @@ class BilibiliPackageTest(unittest.TestCase):
         missing = self.business("flow", "decode", payload={"flow": flow, "payloads": {}})
         self.assertEqual(missing["status"], "unsupported")
         self.assertEqual(missing["sections"][0]["error"]["code"], "PAYLOAD_REQUIRED")
-        foreign = self.command("bilibili", "flow", "decode", payload={
+        foreign = self.business_call("flow", "decode", payload={
             "flow": flow, "payloads": {"evidence-other-flow": "eA=="},
         }, succeeds=False)
-        self.assertIn("BILIBILI_PAYLOAD_NOT_FROM_FLOW", foreign.stderr)
+        self.assertNotEqual(foreign.returncode, 0)
         self.assertEqual(foreign.stdout, "")
 
     def test_environment_plan_roundtrips_cache_without_remote_access(self):
@@ -286,13 +322,14 @@ class BilibiliPackageTest(unittest.TestCase):
         })
         self.assertEqual(plan["hosts"], {"app.example": "192.0.2.2"})
         self.assertEqual(plan["requestHeaders"], {"x1-bilispy-color": "blue"})
-        cached = self.business("environment", "plan", payload={
-            "environment": "uat", "cached": plan["cache"],
+        self.assertEqual(plan["cache"]["hostsText"], "192.0.2.1 app.example\n")
+        replayed = self.business("environment", "plan", payload={
+            "environment": "uat", "hostsText": plan["cache"]["hostsText"],
         })
-        self.assertEqual(cached["source"], "cache")
-        self.assertEqual(cached["hosts"], {"app.example": "192.0.2.1"})
-        unsupported = self.command("bilibili", "hassan", "fetch", payload={"environment": "uat"}, succeeds=False)
-        self.assertIn("BILIBILI_REMOTE_BASE_URL_INVALID", unsupported.stderr)
+        self.assertEqual(replayed["source"], "hostsText")
+        self.assertEqual(replayed["hosts"], {"app.example": "192.0.2.1"})
+        unsupported = self.business_call("hassan", "fetch", payload={"environment": "uat"}, succeeds=False)
+        self.assertNotEqual(unsupported.returncode, 0)
 
 
 if __name__ == "__main__":

@@ -105,7 +105,7 @@ export async function makeContext(
     throw new Error("ATTEMPT_DEVICE_ID_REQUIRED");
   const deviceId = r.deviceId;
   const assertion = ((r.projectConfig?.run as { timeouts?: { assertion?: string } } | undefined)?.timeouts?.assertion);
-  if (typeof assertion !== "string") throw new Error("FROZEN_ASSERTION_BUDGET_REQUIRED");
+  if (typeof assertion !== "string") throw new Error("ASSERTION_BUDGET_REQUIRED");
   const assertionMs = duration(assertion);
   const remainingMs = () => {
     const remaining = Math.floor(r.deadline - performance.now());

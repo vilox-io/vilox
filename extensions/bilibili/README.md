@@ -35,7 +35,7 @@ separate root CLI namespace.
 | --- | --- | --- |
 | `fawkes-download` | `{app?,build,out}` | Read one Fawkes build and download its unique artifact |
 | `tapd-read` | `{type:"bug"\|"story"\|"tcase",project,id}` | Read the TAPD item text |
-| `environment-plan` | `{environment,hostsText? or cached?,overrides?,color?}` | Build a `networkEnvironment`; does not apply it |
+| `environment-plan` | `{environment,hostsText?,overrides?,color?}` | Build a `networkEnvironment`; does not apply it |
 | `config-set` | `{fawkesToken?,fawkesUser?,zhiliaoKey?}` | Merge supplied credentials into the private config |
 | `config-get` | none | Return which credentials are set, never their values |
 | `goblin` | `{device:{deviceId,platform,kind,debugTarget,appId},input:{tool,args}}` | Call one tool in the App's GoblinX SDK |
@@ -83,8 +83,8 @@ message.
 | `mock error` | `{code:-509}`; return a generic NetworkMockResponse, does not apply it |
 | `neuron decode/query` | `{bodyBase64,query?:{eventId,extendedFields?}}` |
 | `moss decode/rewrite` | `{bodyBase64,replacement?:{...}}`, complete unframed BroadcastFrame |
-| `environment plan` | `{environment,hostsText? or cached?,overrides?,color?}` |
-| `environment resolve` | `{environment,color?,overrides?,hostsPath?}`; fetch or reuse cached hosts, write `~/.vilox/bilibili/hosts/<env>.json`, return `{networkEnvironment}` |
+| `environment plan` | `{environment,hostsText?,overrides?,color?}` |
+| `environment resolve` | `{environment,color?,overrides?,hostsPath?}`; fetch hosts and write `~/.vilox/bilibili/hosts/<env>.json`, return `{networkEnvironment}` |
 | `hassan fetch` | `{baseUrl,authorizationEnv?,environment,hostsPath?,overrides?,color?}` |
 | `hassan rules` | `{baseUrl,authorizationEnv?,environment}`; read-only pagination |
 | `hassan import` | `{baseUrl?,authorizationEnv?,environment}`; paginated read plus `{library,skipped}` |

@@ -50,22 +50,7 @@ func (p *Provider) physicalPreparationRoute(ctx context.Context, udid, transport
 	return endpoint, nil
 }
 
-func (p *Provider) ValidatePreparationTransport(ctx context.Context, device contracts.Device, prep providers.Preparation) error {
-	if device.Kind != "physical" || prep.Transport == "" {
-		return nil
-	}
-	identity, _, err := iosTarget(device)
-	if err != nil {
-		return err
-	}
-	_, err = p.physicalPreparationRoute(ctx, identity, prep.Transport)
-	return err
-}
-
 func (p *Provider) PlanPreparation(ctx context.Context, r contracts.PreparationRecord, prep providers.Preparation) (contracts.PreparationRecord, error) {
-	if r.Parameters == nil {
-		r.Parameters = map[string]any{}
-	}
 	identity, simulator, targetErr := iosTarget(r.BaseDevice)
 	if targetErr != nil {
 		return r, targetErr
@@ -108,16 +93,12 @@ func (p *Provider) PlanPreparation(ctx context.Context, r contracts.PreparationR
 	if e = p.SetupParameters(ctx, &r, prep, artifact); e != nil {
 		return r, e
 	}
-	entries, e := p.testProducts(ctx, artifact)
+	entries, executable, e := p.testProducts(ctx, artifact)
 	if e != nil {
 		return r, e
 	}
 	r.Parameters["productEntries"] = entries
 	r.Parameters["testDescriptor"] = filepath.Base(artifact)
-	executable, e := p.runnerProductExecutable(ctx, artifact, entries)
-	if e != nil {
-		return r, e
-	}
 	r.Parameters["runnerBundleId"] = runnerBundleID
 	r.Parameters["runnerExecutableName"] = executable
 	if !simulator {
@@ -316,9 +297,6 @@ func (p *Provider) ExecutePreparation(ctx context.Context, r contracts.Preparati
 		if !simulator {
 			if err := p.stopPhysicalRunner(ctx, r); err != nil {
 				return providers.PreparationResult{Resources: providers.FinishedResources(r, index, false)}, err
-			}
-			if err := p.ValidatePreparationTransport(ctx, r.BaseDevice, providers.Preparation{Transport: providers.Parameter(r, "transport")}); err != nil {
-				return providers.PreparationResult{Resources: providers.FinishedResources(r, index, false)}, &providers.PrepareError{Code: err.Error(), BeforeEffect: true, Proof: "not-dispatched", Cause: err}
 			}
 		}
 

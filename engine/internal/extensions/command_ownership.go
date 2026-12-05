@@ -50,17 +50,3 @@ func CLICommandOwners(packages []Installed, namespace string) (map[string]Instal
 	}
 	return owners, nil
 }
-
-// OwnsCLICommand rechecks the selected namespace after acquiring its exact
-// manifest version. Command options and later path components are passed through.
-func (m Manifest) OwnsCLICommand(namespace, direct string) bool {
-	if m.Kind != "cli" || m.Command != namespace {
-		return false
-	}
-	for _, command := range m.Commands {
-		if directCommandNamespace(command.Name) == direct {
-			return true
-		}
-	}
-	return false
-}

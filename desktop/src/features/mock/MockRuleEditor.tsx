@@ -268,19 +268,19 @@ export function MockRuleEditor({
   }
 
   function setResponsePatch(index: number, patch: JSONPatchOperation) {
-    changeResponse((response) => {
-      const patches = [...(response.jsonPatches ?? [])];
+    changeResponse((draft) => {
+      const patches = [...(draft.jsonPatches ?? [])];
       patches[index] = patch;
-      response.jsonPatches = patches;
-      response.kind = "patch";
+      draft.jsonPatches = patches;
+      draft.kind = "patch";
     });
   }
 
-  function patchValue(response: MockResponse, index: number, patch: JSONPatchOperation) {
+  function patchValue(index: number, patch: JSONPatchOperation) {
     return patchText[jsonPatchKey(active, index)] ?? (patch.value === undefined ? "" : JSON.stringify(patch.value, null, 2));
   }
 
-  function protoPatchValue(response: MockResponse, index: number, patch: { value?: unknown }) {
+  function protoPatchValue(index: number, patch: { value?: unknown }) {
     return patchText[protoPatchKey(active, index)] ?? (patch.value === undefined ? "" : JSON.stringify(patch.value, null, 2));
   }
 
@@ -471,7 +471,7 @@ export function MockRuleEditor({
                 <button type="button" className="mock-icon-button" aria-label="删除字段" onClick={() => changeResponse((response) => {
                   response.jsonPatches = (response.jsonPatches ?? []).filter((_, item) => item !== index);
                 })}><Trash2 size={13} strokeWidth={1.75} /></button>
-                <textarea className="mock-patch-value" aria-label="字段值" rows={2} value={patchValue(current.response, index, patch)}
+                <textarea className="mock-patch-value" aria-label="字段值" rows={2} value={patchValue(index, patch)}
                   onChange={(event) => {
                     const key = jsonPatchKey(active, index);
                     setPatchText((previous) => ({ ...previous, [key]: event.target.value }));
@@ -495,7 +495,7 @@ export function MockRuleEditor({
                 <button type="button" className="mock-icon-button" aria-label="删除 Protobuf 字段" onClick={() => changeResponse((response) => {
                   response.patches = (response.patches ?? []).filter((_, item) => item !== index);
                 })}><Trash2 size={13} strokeWidth={1.75} /></button>
-                <textarea className="mock-patch-value" aria-label="Protobuf 字段值" rows={2} value={protoPatchValue(current.response, index, patch)}
+                <textarea className="mock-patch-value" aria-label="Protobuf 字段值" rows={2} value={protoPatchValue(index, patch)}
                   onChange={(event) => {
                     const key = protoPatchKey(active, index);
                     setPatchText((previous) => ({ ...previous, [key]: event.target.value }));

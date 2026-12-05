@@ -109,7 +109,7 @@ func (s *Server) testOperation(ctx context.Context, p authz.Principal, r contrac
 		if err != nil {
 			return nil, err
 		}
-		return map[string]any{"file": file, "path": file}, nil
+		return map[string]any{"path": file}, nil
 	case "run.import":
 		return s.Orchestrator.ImportFileRun(ctx, ws, str(x, "file"))
 	case "run.rerun":

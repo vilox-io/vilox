@@ -94,7 +94,7 @@ export function stepIssue(step: StepDraft) {
   const params = step.params;
   const known = [
     "tap", "click", "longPress", "type", "fill", "key", "swipe",
-    "tapPoint", "launch", "terminate", "app.sdk.call", "assert", "raw",
+    "tapPoint", "launch", "terminate", "assert", "raw",
   ];
   if (!known.includes(step.operation) && !step.source)
     return "未知操作";

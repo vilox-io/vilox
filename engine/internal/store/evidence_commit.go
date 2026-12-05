@@ -11,72 +11,17 @@ import (
 // Fixed precision makes the persisted creation key sort chronologically.
 const documentTimeFormat = "2006-01-02T15:04:05.000000000Z"
 
-// EventData is a new event within the same transaction as its documents.
-// Sequence/time are assigned by Store after all per-job guards pass.
-type EventData struct {
-	Workspace, Kind, Subject string
-	Data                     any
-}
+const plainDocumentUpsertSQL = `INSERT INTO docs(kind,id,workspace,body,created) VALUES(?,?,?,?,?)
+ ON CONFLICT(kind,id) DO UPDATE SET body=excluded.body,revision=docs.revision+1 WHERE docs.workspace=excluded.workspace`
 
-func (s *Store) writeDocuments(ctx context.Context, tx *sql.Tx, memory *memoryTxn, docs []Doc) (string, error) {
+const plainDocumentCreateSQL = `INSERT INTO docs(kind,id,workspace,body,created) VALUES(?,?,?,?,?)
+ ON CONFLICT(kind,id) DO NOTHING`
+
+func (s *Store) writeDocuments(ctx context.Context, tx *sql.Tx, docs []Doc) (string, error) {
 	workspace := ""
-	for index := 0; index < len(docs); {
-		d := docs[index]
-		index++
+	for _, d := range docs {
 		if workspace == "" {
 			workspace = d.Workspace
-		}
-		if d.Check != nil && !d.ReadOnly {
-			return "", errors.New("document condition requires a read-only guard")
-		}
-		if memoryKind(d.Kind) {
-			if err := memory.write(d); err != nil {
-				return "", err
-			}
-			continue
-		}
-		if plainDocumentWrite(d) && index < len(docs) && plainDocumentWrite(docs[index]) && d.CreateOnly == docs[index].CreateOnly {
-			start := index - 1
-			for index < len(docs) && plainDocumentWrite(docs[index]) && d.CreateOnly == docs[index].CreateOnly {
-				index++
-			}
-			scope, err := writeDocumentBlock(ctx, tx, docs[start:index])
-			if err != nil {
-				return "", err
-			}
-			if workspace == "" {
-				workspace = scope
-			}
-			continue
-		}
-		if d.ReadOnly {
-			if d.Expected == nil && d.Check == nil || d.CreateOnly || d.Value != nil {
-				return "", errors.New("read-only guard requires an expected revision or condition and no mutation")
-			}
-			var revision int64
-			var scope string
-			var body json.RawMessage
-			var err error
-			if d.Check == nil {
-				err = tx.QueryRowContext(ctx, "SELECT revision,workspace FROM docs WHERE kind=? AND id=?", d.Kind, d.ID).Scan(&revision, &scope)
-			} else {
-				err = tx.QueryRowContext(ctx, "SELECT revision,workspace,body FROM docs WHERE kind=? AND id=?", d.Kind, d.ID).Scan(&revision, &scope, &body)
-			}
-			if errors.Is(err, sql.ErrNoRows) {
-				return "", ErrConflict
-			}
-			if err != nil {
-				return "", err
-			}
-			if d.Expected != nil && revision != *d.Expected || scope != d.Workspace {
-				return "", ErrConflict
-			}
-			if d.Check != nil {
-				if err := d.Check(body); err != nil {
-					return "", &guardRejection{cause: err}
-				}
-			}
-			continue
 		}
 		b, e := json.Marshal(d.Value)
 		if e != nil {

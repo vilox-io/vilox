@@ -18,8 +18,8 @@ type EnvironmentResolveInput struct {
 }
 
 // ResolveEnvironment fetches hosts for environments with a verified Hassan
-// path, reuses a previously cached snapshot for environments without one, and
-// writes the resulting immutable snapshot to the per-user cache.
+// path and writes the exported snapshot to the per-user cache. An environment
+// without a verified path requires explicit hosts.
 func ResolveEnvironment(ctx context.Context, client RemoteClient, input EnvironmentResolveInput) (EnvironmentPlan, error) {
 	cachePath, err := environmentCachePath(input.Environment)
 	if err != nil {
@@ -42,13 +42,6 @@ func ResolveEnvironment(ctx context.Context, client RemoteClient, input Environm
 		}
 		return plan, writeEnvironmentCache(cachePath, plan.Cache)
 	}
-	cached, err := readEnvironmentCache(cachePath)
-	if err != nil {
-		return EnvironmentPlan{}, err
-	}
-	if cached != nil {
-		return PlanEnvironment(EnvironmentInput{Environment: input.Environment, Cached: cached, Overrides: input.Overrides, Color: input.Color})
-	}
 	return PlanEnvironment(EnvironmentInput{Environment: input.Environment, Overrides: input.Overrides, Color: input.Color})
 }
 
@@ -61,21 +54,6 @@ func environmentCachePath(environment string) (string, error) {
 		return "", err
 	}
 	return filepath.Join(home, ".vilox", "bilibili", "hosts", environment+".json"), nil
-}
-
-func readEnvironmentCache(path string) (*HostSnapshot, error) {
-	raw, err := os.ReadFile(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	var snapshot HostSnapshot
-	if err := json.Unmarshal(raw, &snapshot); err != nil {
-		return nil, err
-	}
-	return &snapshot, nil
 }
 
 func writeEnvironmentCache(path string, snapshot *HostSnapshot) error {

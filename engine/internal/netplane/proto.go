@@ -43,19 +43,6 @@ func LoadProto(ctx context.Context, sources map[string]string, roots []string, d
 	return DescriptorSet(data)
 }
 
-// schemaBytes is the retained input size used by the separate rule-memory
-// budget. It is not a proto compiler admission limit.
-func schemaBytes(sources map[string]string, roots []string, descriptorBase64 string) int {
-	size := len(descriptorBase64)
-	for name, source := range sources {
-		size += len(name) + len(source)
-	}
-	for _, root := range roots {
-		size += len(root)
-	}
-	return size
-}
-
 func compileProtoSources(ctx context.Context, sources map[string]string, roots []string) (*Schemas, error) {
 	for n := range sources {
 		if path.Clean(n) != n || strings.HasPrefix(n, "/") || strings.HasPrefix(n, "../") || strings.Contains(n, "\\") {

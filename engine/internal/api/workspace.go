@@ -81,9 +81,6 @@ func (s *Server) workspaceOperation(ctx context.Context, p authz.Principal, r co
 		if x["evidence"] != nil {
 			w.Evidence = object(x, "evidence")
 		}
-		if w.Policy["manualMaintenance"] == true {
-			return nil, errors.New("UNSUPPORTED_INPUT_OVERRIDE")
-		}
 		if err := validateWorkspace(w); err != nil {
 			return nil, err
 		}

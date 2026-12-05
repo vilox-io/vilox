@@ -10,13 +10,18 @@ import (
 )
 
 func (s *Server) file(w http.ResponseWriter, r *http.Request) {
-	if _, err := s.authenticate(r); err != nil {
+	principal, err := s.authenticate(r)
+	if err != nil {
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}
 	workspaceID, name := r.URL.Query().Get("workspaceId"), r.URL.Query().Get("path")
 	if workspaceID == "" || !strings.HasPrefix(name, "runs/") {
 		http.Error(w, "invalid file path", http.StatusBadRequest)
+		return
+	}
+	if !s.workspaceViewAllowed(r.Context(), principal, workspaceID) {
+		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}
 	workspace, err := s.workspace(r.Context(), workspaceID)

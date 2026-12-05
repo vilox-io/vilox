@@ -142,19 +142,6 @@ export interface EngineStatusView {
   inFlight?: number;
 }
 
-const PLATFORM_LABELS: Record<string, string> = {
-  android: "Android",
-  ios: "iOS",
-  harmony: "HarmonyOS",
-};
-
-const DEVICE_STATE_LABELS: Record<DeviceState, string> = {
-  idle: "空闲",
-  running: "运行中",
-  needsPrepare: "需要准备",
-  error: "出错",
-};
-
 const RUN_STATUS: Record<RunStatus, { label: string; tone: BadgeTone }> = {
   queued: { label: "排队中", tone: "muted" },
   running: { label: "运行中", tone: "info" },
@@ -163,27 +150,6 @@ const RUN_STATUS: Record<RunStatus, { label: string; tone: BadgeTone }> = {
   skipped: { label: "跳过", tone: "muted" },
   cancelled: { label: "已取消", tone: "muted" },
 };
-
-export function platformLabel(platform: string) {
-  return PLATFORM_LABELS[platform] ?? platform;
-}
-
-export function deviceKindLabel(kind: string) {
-  if (kind === "physical") return "真机";
-  if (kind === "simulator") return "模拟器";
-  return "设备";
-}
-
-export function deviceStateLabel(state: string) {
-  return DEVICE_STATE_LABELS[state as DeviceState] ?? state;
-}
-
-export function deviceStateTone(state: string): BadgeTone {
-  if (state === "running") return "info";
-  if (state === "needsPrepare") return "warn";
-  if (state === "error") return "err";
-  return "muted";
-}
 
 export function runStatus(status: string) {
   return RUN_STATUS[status as RunStatus] ?? { label: status, tone: "muted" as BadgeTone };

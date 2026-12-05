@@ -12,7 +12,6 @@ import (
 	"os"
 	"strings"
 
-	"dev.vilox/engine/internal/digest"
 	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protodesc"
@@ -107,7 +106,6 @@ type DescriptorSource struct {
 	Commit        string            `json:"commit,omitempty"`
 	ModuleCommits map[string]string `json:"moduleCommits,omitempty"`
 	FailedModules map[string]string `json:"failedModules,omitempty"`
-	SHA256        string            `json:"sha256"`
 }
 
 type DescriptorBundle struct {
@@ -173,7 +171,7 @@ func (c RemoteClient) BSRFetch(ctx context.Context, owners []string, reference s
 	if err != nil {
 		return DescriptorBundle{}, err
 	}
-	return DescriptorBundle{Descriptor: encoded, Complete: len(failed) == 0, Source: DescriptorSource{Kind: "bsr", Endpoint: c.Config.BaseURL, Reference: reference, Owners: owners, ModuleCommits: commits, FailedModules: failed, SHA256: digest.Hash(encoded)}}, nil
+	return DescriptorBundle{Descriptor: encoded, Complete: len(failed) == 0, Source: DescriptorSource{Kind: "bsr", Endpoint: c.Config.BaseURL, Reference: reference, Owners: owners, ModuleCommits: commits, FailedModules: failed}}, nil
 }
 
 func (c RemoteClient) BSRReferences(ctx context.Context, module string) ([]string, error) {

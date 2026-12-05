@@ -48,7 +48,7 @@ func (p *Provider) wirelessCoreDevices(ctx context.Context) ([]wirelessCoreDevic
 		if properties.Hardware.Platform != "iOS" || properties.Hardware.Reality == "simulated" {
 			continue
 		}
-		if !coreDeviceUUID.MatchString(device.Identifier) || seen[device.Identifier] || len(properties.State.Name) > 256 || len(devices) == 1024 {
+		if !coreDeviceUUID.MatchString(device.Identifier) || seen[device.Identifier] {
 			return nil, errors.New("IOS_WIRELESS_DISCOVERY_INVALID")
 		}
 		seen[device.Identifier] = true

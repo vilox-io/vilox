@@ -251,48 +251,6 @@
   background: var(--surface);
 }
 
-.case-code-editor .cm-editor {
-  height: 100%;
-  background: var(--surface);
-  color: var(--text);
-}
-
-.case-code-editor .cm-scroller {
-  overflow: auto;
-  font-family: var(--font-mono);
-  font-size: 12.5px;
-  line-height: 1.55;
-}
-
-.case-code-editor .cm-gutters {
-  border-right: 1px solid var(--border);
-  background: var(--surface-2);
-  color: var(--text-weak);
-}
-
-.case-code-editor .cm-activeLine,
-.case-code-editor .cm-activeLineGutter {
-  background: var(--surface-hover);
-}
-
-.case-code-editor .cm-focused {
-  outline: none;
-}
-
-.case-code-editor .cm-content {
-  padding: 8px 0;
-  caret-color: var(--accent);
-}
-
-.case-code-editor .cm-selectionBackground,
-.case-code-editor .cm-content ::selection {
-  background: var(--accent-soft);
-}
-
-.case-code-editor .cm-cursor {
-  border-left-color: var(--accent);
-}
-
 .case-code-editor .cm-ts-keyword {
   color: var(--accent);
 }
@@ -1011,14 +969,6 @@
   gap: 4px;
   min-height: 18px;
   padding: 0 6px;
-}
-
-.case-diff-line.is-add {
-  background: var(--ok-soft);
-}
-
-.case-diff-line.is-remove {
-  background: var(--err-soft);
 }
 
 .case-diff-number {
