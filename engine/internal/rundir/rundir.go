@@ -84,8 +84,8 @@ type Result struct {
 	Cells      []CellResult `json:"cells"`
 }
 
-// CellResult is one row of the case × device matrix. A cell retried after a
-// disconnect appends another row and keeps the earlier one.
+// CellResult is one row of the case × device matrix. A repeated run of the
+// same cell appends another row and keeps the earlier one.
 type CellResult struct {
 	CaseID     string `json:"caseId"`
 	CasePath   string `json:"casePath,omitempty"`
@@ -324,7 +324,7 @@ func (r *Run) Finish(status string) error {
 	if status == "" {
 		status = deriveStatus(r.cells)
 	}
-	if !terminal(status) {
+	if !Terminal(status) {
 		return errors.New("RUN_STATUS_INVALID")
 	}
 	if r.record.StartedAt == "" {
@@ -435,7 +435,7 @@ func (c *Cell) Finish(status, reason string, failedStep int) error {
 	if c.err != nil {
 		return c.err
 	}
-	if !terminal(status) {
+	if !Terminal(status) {
 		return errors.New("CELL_STATUS_INVALID")
 	}
 	c.run.mu.Lock()
@@ -491,7 +491,8 @@ func validRunID(id string) error {
 	return nil
 }
 
-func terminal(status string) bool {
+// Terminal reports whether a run or cell status is final.
+func Terminal(status string) bool {
 	switch status {
 	case StatusPassed, StatusFailed, StatusSkipped, StatusCancelled:
 		return true

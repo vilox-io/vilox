@@ -5,25 +5,17 @@ import {
   type CaseSummary,
   type DeviceLike,
   caseFileName,
-  deviceKindLabel,
   deviceName,
-  deviceRunState,
   listCases,
-  platformLabel,
   useRunStarter,
 } from "../run-submission";
+import { deviceStatus, deviceSummaryLine, platformLabel } from "../device-display";
 import { Badge, Button, Drawer, EmptyState, Field, Input, Skeleton, StatusDot } from "../ui";
 
 interface RunLauncherProps {
   open: boolean;
   onClose: () => void;
-  caseIds?: string[];
-  deviceIds?: string[];
   onStarted?: (runId: string) => void;
-}
-
-function matchesCase(caseItem: CaseSummary, value: string) {
-  return caseItem.path === value || caseItem.title === value || caseFileName(caseItem.path) === value;
 }
 
 function casePlatforms(caseItem: CaseSummary) {
@@ -33,8 +25,6 @@ function casePlatforms(caseItem: CaseSummary) {
 export function RunLauncher({
   open,
   onClose,
-  caseIds,
-  deviceIds,
   onStarted,
 }: RunLauncherProps) {
   const { workspace, devices, online, setPage } = useStudio();
@@ -51,8 +41,6 @@ export function RunLauncher({
     onClose();
     setPage("runs");
   });
-  const caseKey = (caseIds ?? []).join("\u0000");
-  const deviceKey = (deviceIds ?? []).join("\u0000");
   const deviceList = devices as unknown as DeviceLike[];
 
   useEffect(() => {
@@ -73,14 +61,11 @@ export function RunLauncher({
     if (!open) return;
     setQuery("");
     starter.clearError();
-    const requested = new Set(caseIds ?? []);
-    setSelectedCases(cases
-      .filter(item => requested.size === 0 ? false : [...requested].some(value => matchesCase(item, value)))
-      .map(item => item.path));
-    setSelectedDevices((deviceIds ?? []).filter(id => deviceList.some(device => device.deviceId === id)));
+    setSelectedCases([]);
+    setSelectedDevices([]);
     setRepeat("1");
     setScene("");
-  }, [open, caseKey, deviceKey, cases]);
+  }, [open]);
 
   const selectedCaseItems = useMemo(
     () => cases.filter(item => selectedCases.includes(item.path)),
@@ -213,7 +198,7 @@ export function RunLauncher({
           {deviceList.length ? (
             <div className="s4-pick-list">
               {deviceList.map(device => {
-                const state = deviceRunState(device);
+                const state = deviceStatus(device);
                 const platformMismatch = requiredPlatforms.length > 0 && !requiredPlatforms.includes(device.platform ?? "");
                 const reason = state.reason || (platformMismatch ? `所选用例只跑 ${requiredPlatforms.map(platformLabel).join(" / ")}` : "");
                 const disabled = !state.selectable || platformMismatch;
@@ -231,7 +216,7 @@ export function RunLauncher({
                     <span className="s4-pick-copy">
                       <strong>{deviceName(device.deviceId, deviceList)}</strong>
                       <small>
-                        {platformLabel(device.platform)} · {deviceKindLabel(device.kind)}
+                        {deviceSummaryLine(device)}
                         {device.occupiedBy ? ` · ${device.occupiedBy}` : ""}
                       </small>
                       {reason && <small className="s4-pick-reason">{reason}</small>}

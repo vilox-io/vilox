@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"dev.vilox/engine/internal/client"
+	"dev.vilox/engine/internal/errs"
 )
 
 var errRunResponseInvalid = errors.New("RUN_RESPONSE_INVALID")
@@ -72,7 +73,11 @@ func writeRunWaitError(output io.Writer, result json.RawMessage, err error) {
 		RunID string `json:"runId"`
 	}
 	_ = json.Unmarshal(result, &started)
-	response := map[string]any{"error": map[string]string{"message": err.Error()}}
+	code := errs.CodeOf(err)
+	if code == "" {
+		code = "OPERATION_FAILED"
+	}
+	response := map[string]any{"error": map[string]string{"code": code, "message": err.Error()}}
 	if started.RunID != "" {
 		response["runId"] = started.RunID
 		response["lastObservedRun"] = result

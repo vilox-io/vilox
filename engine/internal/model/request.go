@@ -14,16 +14,6 @@ import (
 	"dev.vilox/engine/internal/executiontrace"
 )
 
-// ProviderRejectionError carries only the HTTP status, never provider content
-// or credentials. Error retains the public code used by existing callers.
-type ProviderRejectionError struct {
-	HTTPStatus int
-}
-
-func (*ProviderRejectionError) Error() string { return "MODEL_PROVIDER_REJECTED" }
-
-type inferenceDisabled struct{}
-
 // All provider protocols share one owned transport. A request is submitted
 // once; malformed answers and interrupted POSTs never trigger hidden retries.
 func (g *Gateway) postJSON(ctx context.Context, c Config, body any, responseLimit int64) ([]byte, error) {
@@ -64,10 +54,7 @@ func (g *Gateway) requestJSON(ctx context.Context, c Config, method, endpoint st
 }
 
 func (g *Gateway) requestHTTP(ctx context.Context, c Config, req *http.Request, responseLimit int64) ([]byte, error) {
-	if disabled, _ := ctx.Value(inferenceDisabled{}).(bool); disabled {
-		return nil, errors.New("MODEL_CALLS_FORBIDDEN")
-	}
-	client, err := g.httpClient(c, false)
+	client, err := g.httpClient(c)
 	if err != nil {
 		return nil, err
 	}
@@ -101,7 +88,7 @@ func (g *Gateway) requestHTTP(ctx context.Context, c Config, req *http.Request, 
 	if response.StatusCode != http.StatusOK {
 		slog.WarnContext(ctx, "model_provider_rejected", "traceId", executiontrace.TraceID(ctx),
 			"connectionId", c.ConnectionID, "protocol", c.Protocol, "model", c.Model, "httpStatus", response.StatusCode)
-		return nil, &ProviderRejectionError{HTTPStatus: response.StatusCode}
+		return nil, errors.New("MODEL_PROVIDER_REJECTED")
 	}
 	data, err := io.ReadAll(io.LimitReader(response.Body, responseLimit+1))
 	if ctx.Err() != nil {

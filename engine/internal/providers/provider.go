@@ -49,14 +49,11 @@ type Provider interface {
 	// Selected known devices let adapters bound per-carrier enrichment to the
 	// requested identities. No selection retains complete discovery.
 	Discover(context.Context, ...contracts.Device) (Discovery, error)
-	ProbeControl(context.Context, contracts.Device) error
-	ValidateInstallArtifact(context.Context, contracts.Device, string, string) error
 	PreparationAdapter
 	AppContext(context.Context, contracts.Device) (string, error)
 	Observe(context.Context, contracts.Device, contracts.ObservationProjection, CaptureOptions) (RawObservation, error)
 	Execute(context.Context, contracts.Device, contracts.NativeCommand) (contracts.NativeExecutionReply, error)
 	Reset(context.Context, contracts.Device, ResetRequest) error
-	Boot(context.Context, contracts.Device) (string, error)
 	SetDeviceProxy(context.Context, contracts.Device, string) error
 	ClearDeviceProxy(context.Context, contracts.Device) error
 }

@@ -2,11 +2,9 @@ package workersup
 
 import (
 	"context"
-	"crypto/sha256"
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/processgroup"
 	"dev.vilox/engine/internal/store"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -110,7 +108,6 @@ func collectionFailure(result map[string]any) error {
 	return nil
 }
 
-func Hash(b []byte) string { h := sha256.Sum256(b); return hex.EncodeToString(h[:]) }
 func (s *Supervisor) Collect(ctx context.Context, root string, entries []string, config map[string]any) (Definition, error) {
 	request := map[string]any{"root": root, "entryPoints": entries}
 	if config != nil {

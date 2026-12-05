@@ -66,8 +66,8 @@ if [ "$1" = "-axww" ] && [ "$2" = "-o" ] && [ "$3" = "uid=,pid=,args=" ]; then
   printf '%%s\n' %s
   exit 0
 fi
-if [ "$1" = "-ww" ] && [ "$2" = "-p" ] && [ "$3" = "77123" ] && [ "$4" = "-o" ] && [ "$5" = "lstart=,comm=" ]; then
-  printf 'Tue Dec  1 02:49:00 2026 %s\n'
+if [ "$1" = "-ww" ] && [ "$2" = "-p" ] && [ "$3" = "77123" ] && [ "$4" = "-o" ] && [ "$5" = "comm=" ]; then
+  printf '%s\n'
   exit 0
 fi
 exit 9
@@ -113,8 +113,7 @@ func TestDefaultBootBindsUniqueOwnedLoopbackListener(t *testing.T) {
 	}
 	runtime := inventory["127.0.0.1:5557"]
 	if runtime.Name != "vilox" || runtime.UUID != "977bb8e8-0498-402f-8a24-a1330fe524cb" ||
-		runtime.Running != "true" || runtime.Port != "5557" || runtime.Architecture != "arm64" ||
-		runtime.HostPID != 77123 || runtime.HostStart == "" {
+		runtime.Running != "true" || runtime.Port != "5557" || runtime.Architecture != "arm64" {
 		t.Fatalf("default listener bound the wrong official instance: %+v", runtime)
 	}
 	report, err := p.Discover(context.Background())
@@ -165,7 +164,7 @@ if [ "$1" = "-axww" ] && [ "$2" = "-o" ] && [ "$3" = "uid=,pid=,args=" ]; then
   exit 0
 fi
 case "$3" in
-  77123|77124) printf 'Tue Dec  1 02:49:00 2026 %s\n' %s; exit 0;;
+  77123|77124) printf '%s\n' %s; exit 0;;
 esac
 exit 9
 `, tools.emulator, tools.emulator, word(tools.emulator), word(tools.emulator)))
@@ -200,7 +199,7 @@ func TestExplicitSimulatorPortStillUsesTheOwnedListener(t *testing.T) {
 		[]byte("127.0.0.1:13583 TCP Connected localhost hdc\n"))
 
 	result, failures, err := simulatorProvider(tools).simulatorInventory(context.Background())
-	if err != nil || len(failures) != 0 || len(result) != 1 || result["127.0.0.1:13583"].HostPID != 77123 {
+	if err != nil || len(failures) != 0 || len(result) != 1 || result["127.0.0.1:13583"].Port != "13583" {
 		t.Fatalf("explicit port support regressed: %v %v %v", result, failures, err)
 	}
 }

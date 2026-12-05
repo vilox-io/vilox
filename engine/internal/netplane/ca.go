@@ -41,11 +41,15 @@ const (
 	hostCAKeyPath       = "vilox-ca-key.pem"
 )
 
+var hostCAMu sync.Mutex
+
 // HostCA returns the one Vilox CA. vilox-ca.pem is the certificate users
 // install on devices; vilox-ca-key.pem stays on this Mac and signs the
 // per-host certificates the proxy presents when it decrypts HTTPS. The pair
 // is created once, on first Engine start, and is never replaced afterwards.
 func HostCA(db *store.Store) (*CA, error) {
+	hostCAMu.Lock()
+	defer hostCAMu.Unlock()
 	certPath := filepath.Join(db.Root, hostCAPath)
 	keyPath := filepath.Join(db.Root, hostCAKeyPath)
 	certPEM, certErr := os.ReadFile(certPath)

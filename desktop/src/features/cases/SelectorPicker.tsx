@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
 import { Crosshair, RefreshCw } from "lucide-react";
 import { Badge, Button, Drawer, Field, Skeleton } from "../../ui";
-import { caseApi, deviceName, type DeviceLite, type DeviceObservation } from "./api";
+import { observeDevice, type DeviceObservation } from "../device/contracts";
+import { deviceName } from "../../device-display";
+import type { DeviceLite } from "./api";
 import { DeviceShot } from "./DeviceShot";
 import { nodeLabel, observedNodes, selectorJSON, type ObservedNode } from "./tree";
 
@@ -44,7 +46,7 @@ export function SelectorPicker({
     setError("");
     setSelected(undefined);
     try {
-      setObservation(await caseApi.observe(workspace, deviceId, true));
+      setObservation(await observeDevice(workspace, deviceId, true));
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "读取界面失败");
       setObservation(undefined);

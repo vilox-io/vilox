@@ -6,6 +6,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"syscall"
@@ -30,9 +31,15 @@ func connectEngineContext(ctx context.Context, root, socket string, start bool) 
 }
 
 func engineCommand(root, socket string, args []string) int {
-	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "vilox engine install --runtime DIR | start [--runtime DIR] [--if-needed] | status | stop [--drain] [--wait]")
-		return 64
+	if len(args) == 0 || args[0] == "--help" || args[0] == "-h" {
+		fmt.Fprintln(os.Stdout, "vilox engine install --runtime DIR | start [--runtime DIR] [--if-needed] | status | stop [--drain] [--wait]")
+		return 0
+	}
+	for _, arg := range args[1:] {
+		if arg == "--help" || arg == "-h" {
+			fmt.Fprintln(os.Stdout, "vilox engine install --runtime DIR | start [--runtime DIR] [--if-needed] | status | stop [--drain] [--wait]")
+			return 0
+		}
 	}
 	l, err := runtimecontrol.NewLaunch(root, socket)
 	if err != nil {
@@ -46,22 +53,23 @@ func engineCommand(root, socket string, args []string) int {
 	switch args[0] {
 	case "install":
 		flags := flag.NewFlagSet("engine install", flag.ContinueOnError)
-		runtime := flags.String("runtime", "", "verified payload directory to install: stop, replace and start")
+		flags.SetOutput(io.Discard)
+		runtime := flags.String("runtime", "", "verified payload directory to publish")
 		if flags.Parse(args[1:]) != nil || flags.NArg() != 0 || *runtime == "" {
-			return 64
+			return usageError("vilox engine install --runtime DIR")
 		}
-		// One bounded budget covers the copy, the drain of the running Engine
-		// and the new process's readiness; install never returns before the
-		// replacement owns the state directory.
+		// One bounded budget covers the payload copy. A different build cannot
+		// be published while an Engine owns the state directory.
 		budget, cancelInstall := context.WithTimeout(operation, 5*time.Minute)
 		defer cancelInstall()
 		result, err = paths.Install(budget, *runtime)
 	case "start":
 		flags := flag.NewFlagSet("engine start", flag.ContinueOnError)
+		flags.SetOutput(io.Discard)
 		runtime := flags.String("runtime", "", "verified payload directory to install/reuse")
 		ifNeeded := flags.Bool("if-needed", false, "bootstrap or reuse without overriding an explicit stop")
 		if flags.Parse(args[1:]) != nil || flags.NArg() != 0 {
-			return 64
+			return usageError("vilox engine start [--runtime DIR] [--if-needed]")
 		}
 		if *runtime != "" {
 			budget, cancelStart := context.WithTimeout(operation, 5*time.Minute)
@@ -78,8 +86,50 @@ func engineCommand(root, socket string, args []string) int {
 				result, err = l.Start(operation)
 			}
 		}
+	case "status":
+		if len(args) != 1 {
+			return usageError("vilox engine status")
+		}
+		result, err = l.ReadStatus(operation)
+	case "stop":
+		flags := flag.NewFlagSet("engine stop", flag.ContinueOnError)
+		flags.SetOutput(io.Discard)
+		drain := flags.Bool("drain", false, "finish authorized Engine work before exiting")
+		wait := flags.Bool("wait", false, "wait for the Engine process to release the state directory")
+		if flags.Parse(args[1:]) != nil || flags.NArg() != 0 {
+			return usageError("vilox engine stop [--drain] [--wait]")
+		}
+		var status runtimecontrol.Status
+		status, err = l.ReadStatus(operation)
+		if err != nil {
+			break
+		}
+		if status.Phase == "stopped" {
+			result = status
+			break
+		}
+		var c *client.Client
+		c, err = runtimecontrol.Connect(operation, l, false)
+		if err != nil {
+			break
+		}
+		result, err = c.Call(operation, "engine.stop", "", map[string]any{"drain": *drain})
+		if err != nil || !*wait {
+			break
+		}
+		waitCtx, cancelWait := context.WithTimeout(operation, 3*time.Minute)
+		defer cancelWait()
+		// The engine lock is released by the OS when the process exits; it is
+		// the liveness fact, so no polling of the status record is needed.
+		lock, lockErr := paths.Lock(waitCtx, "engine", true)
+		if lockErr != nil {
+			err = lockErr
+			break
+		}
+		lock.Close()
+		result, err = l.ReadStatus(waitCtx)
 	default:
-		return 64
+		return usageError("vilox engine install --runtime DIR | start [--runtime DIR] [--if-needed] | status | stop [--drain] [--wait]")
 	}
 	if err != nil {
 		writeCLIError(os.Stderr, err)
@@ -91,4 +141,19 @@ func engineCommand(root, socket string, args []string) int {
 		_ = json.NewEncoder(os.Stdout).Encode(result)
 	}
 	return 0
+}
+
+func usageError(usage string) int {
+	writeCLIError(os.Stderr, errors.New("INVALID_REQUEST: "+usage))
+	return 64
+}
+
+// localEngineCommand names the Engine lifecycle commands that must be
+// answered from the state directory instead of auto-starting an Engine.
+func localEngineCommand(name string) bool {
+	switch name {
+	case "install", "start", "status", "stop":
+		return true
+	}
+	return false
 }

@@ -4,7 +4,7 @@ import (
 	"context"
 	"dev.vilox/engine/internal/runtimecontrol"
 	"encoding/json"
-	"fmt"
+	"errors"
 	"net"
 	"net/url"
 	"os"
@@ -14,8 +14,7 @@ import (
 
 func webCommand(root, socket string, args []string) int {
 	if len(args) != 1 || args[0] != "open" {
-		fmt.Fprintln(os.Stderr, "vilox web open")
-		return 64
+		return usageError("vilox web open")
 	}
 	launch, err := runtimecontrol.NewLaunch(root, socket)
 	if err != nil {
@@ -31,14 +30,14 @@ func webCommand(root, socket string, args []string) int {
 	}
 	target, err := url.Parse(status.WebURL)
 	if err != nil || target.Scheme != "http" || target.User != nil || target.RawQuery != "" || target.Fragment != "" || net.ParseIP(target.Hostname()) == nil || !net.ParseIP(target.Hostname()).IsLoopback() || target.Port() == "" {
-		fmt.Fprintln(os.Stderr, "RUNTIME_WEB_ENDPOINT_UNAVAILABLE")
+		writeCLIError(os.Stderr, errors.New("RUNTIME_WEB_ENDPOINT_UNAVAILABLE"))
 		return 69
 	}
 	if err = launchBrowser(ctx, target.String()); err != nil {
-		fmt.Fprintln(os.Stderr, "RUNTIME_BROWSER_OPEN_FAILED")
+		writeCLIError(os.Stderr, errors.New("RUNTIME_BROWSER_OPEN_FAILED"))
 		return 69
 	}
-	_ = json.NewEncoder(os.Stdout).Encode(map[string]any{"webURL": target.String(), "runtimeId": status.RuntimeID, "storeId": status.StoreID})
+	_ = json.NewEncoder(os.Stdout).Encode(map[string]any{"webURL": target.String(), "runtimeId": status.RuntimeID})
 	return 0
 }
 

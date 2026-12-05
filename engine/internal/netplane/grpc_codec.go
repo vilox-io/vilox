@@ -21,10 +21,6 @@ type GRPCMessage struct {
 
 var errGRPCSize = errors.New("GRPC_BODY_BUDGET_EXCEEDED")
 
-// ErrGRPCCompression lets protocol adapters report their own public error code
-// without parsing the unsupported encoding's diagnostic text.
-var ErrGRPCCompression = errors.New("GRPC_COMPRESSION_UNSUPPORTED")
-
 func grpcFrameHeader(header []byte) (length uint32, compressed bool, err error) {
 	if header[0] > 1 {
 		return 0, false, errors.New("invalid gRPC compression flag")
@@ -76,7 +72,7 @@ func grpcCompressionReader(raw []byte, encoding string) (io.ReadCloser, error) {
 			reader = decoder.IOReadCloser()
 		}
 	default:
-		return nil, fmt.Errorf("%w: %s", ErrGRPCCompression, encoding)
+		return nil, fmt.Errorf("GRPC_COMPRESSION_UNSUPPORTED: %s", encoding)
 	}
 	if err != nil {
 		return nil, err
@@ -93,7 +89,7 @@ func grpcCompressionWriter(out io.Writer, encoding string) (io.WriteCloser, erro
 	case "zstd":
 		return zstd.NewWriter(out, zstd.WithEncoderConcurrency(1))
 	default:
-		return nil, fmt.Errorf("%w: %s", ErrGRPCCompression, encoding)
+		return nil, fmt.Errorf("GRPC_COMPRESSION_UNSUPPORTED: %s", encoding)
 	}
 }
 

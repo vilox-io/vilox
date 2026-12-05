@@ -80,19 +80,19 @@ func harmonyBundleUID(raw []byte, app string) (string, error) {
 	return strconv.FormatInt(*document.UID, 10), nil
 }
 
-func (a *harmonyWebViewAdapter) owner(ctx context.Context, d contracts.Device, app string, port int) (webview.Owner, error) {
+func (a *harmonyWebViewAdapter) verify(ctx context.Context, d contracts.Device, app string, port int) error {
 	defer executiontrace.Stage(ctx, "webview.owner")()
 	foreground, err := a.provider.AppContext(ctx, d)
 	if err != nil || foreground != app {
-		return webview.Owner{}, errors.New("HARMONY_WEBVIEW_FOREGROUND_MISMATCH")
+		return errors.New("HARMONY_WEBVIEW_FOREGROUND_MISMATCH")
 	}
 	raw, err := a.provider.shell(ctx, d, []string{"ps", "-A", "-o", "PID,UID,NAME"})
 	if err != nil {
-		return webview.Owner{}, err
+		return err
 	}
 	processes, err := webview.ProcessTable(raw, app)
 	if err != nil {
-		return webview.Owner{}, err
+		return err
 	}
 	var main webview.LinuxProcess
 	for _, process := range processes {
@@ -108,7 +108,6 @@ func (a *harmonyWebViewAdapter) owner(ctx context.Context, d contracts.Device, a
 	commands := [][]string{
 		{"cat", "/proc/" + main.PID + "/status"},
 		{"bm", "dump", "-n", app},
-		{"cat", "/proc/" + main.PID + "/stat"},
 		{"cat", "/proc/net/tcp", "/proc/net/tcp6"},
 	}
 	var script strings.Builder
@@ -129,37 +128,31 @@ func (a *harmonyWebViewAdapter) owner(ctx context.Context, d contracts.Device, a
 	raw, err = a.provider.shell(ctx, d, []string{"sh", "-c", script.String()})
 	read()
 	if err != nil {
-		return webview.Owner{}, err
+		return err
 	}
 	facts := bytes.Split(raw, []byte{0x1e})
 	if len(facts) != len(commands) {
-		return webview.Owner{}, errors.New("HARMONY_WEBVIEW_PROCESS_SNAPSHOT_INVALID")
+		return errors.New("HARMONY_WEBVIEW_PROCESS_SNAPSHOT_INVALID")
 	}
 	uid, err := webview.ProcessUID(facts[0])
 	if err != nil {
-		return webview.Owner{}, err
+		return err
 	}
 	bundleUID, err := harmonyBundleUID(facts[1], app)
 	if err != nil || bundleUID != uid {
-		return webview.Owner{}, errors.New("HARMONY_WEBVIEW_PROCESS_BUNDLE_UID_DIFFERS")
+		return errors.New("HARMONY_WEBVIEW_PROCESS_BUNDLE_UID_DIFFERS")
 	}
-	start, err := webview.ProcessStart(facts[2], main.PID)
-	if err != nil {
-		return webview.Owner{}, err
+	if _, err := webview.TCPListener(facts[2], port, uid); err != nil {
+		return err
 	}
-	inode, err := webview.TCPListener(facts[3], port, uid)
-	if err != nil {
-		return webview.Owner{}, err
-	}
-	return webview.Owner{App: app, ProcessID: main.PID, ProcessStart: start, Proof: webview.Proof(map[string]any{"hardware": d.PlatformIdentityRef, "mainPID": main.PID, "mainStart": start, "bundleUID": bundleUID, "kernelUID": uid, "inode": inode, "port": port})}, nil
+	return nil
 }
 
-func (a *harmonyWebViewAdapter) Open(ctx context.Context, d contracts.Device, app string, options webview.Options, resources webview.Resources) (webview.Browser, error) {
-	if !webview.ValidApp(app) || options.DebugPort < 1025 || options.DebugPort > 65535 || resources == nil {
+func (a *harmonyWebViewAdapter) Open(ctx context.Context, d contracts.Device, app string, options webview.Options) (webview.Browser, error) {
+	if !webview.ValidApp(app) || options.DebugPort < 1025 || options.DebugPort > 65535 {
 		return nil, errors.New("HARMONY_EXPLICIT_APP_DEBUG_PORT_REQUIRED")
 	}
-	before, err := a.owner(ctx, d, app, options.DebugPort)
-	if err != nil {
+	if err := a.verify(ctx, d, app, options.DebugPort); err != nil {
 		return nil, err
 	}
 	port, err := providers.FreePort()
@@ -178,10 +171,6 @@ func (a *harmonyWebViewAdapter) Open(ctx context.Context, d contracts.Device, ap
 	if err != nil || present {
 		return nil, errors.New("HARMONY_WEBVIEW_FORWARD_PORT_ALREADY_OWNED")
 	}
-	resource, err := resources.Prepare(ctx, "forward", map[string]any{"platform": "harmony", "debugTarget": d.DebugTarget, "local": local, "remote": remote, "processProof": before.Proof})
-	if err != nil {
-		return nil, err
-	}
 	closeRoute := func(closeCtx context.Context) error {
 		rows, err := a.provider.proxyInventory(closeCtx, d.DebugTarget)
 		if err != nil {
@@ -196,7 +185,7 @@ func (a *harmonyWebViewAdapter) Open(ctx context.Context, d contracts.Device, ap
 				return err
 			}
 		}
-		return resources.Closed(closeCtx, resource, "")
+		return nil
 	}
 	if _, err := command(ctx, "fport", local, remote); err != nil {
 		closeCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -204,7 +193,11 @@ func (a *harmonyWebViewAdapter) Open(ctx context.Context, d contracts.Device, ap
 		cancel()
 		return nil, err
 	}
-	return webview.NewCDPBrowser(fmt.Sprintf("http://127.0.0.1:%d", port), app, func(verifyCtx context.Context) (webview.Owner, error) {
-		return a.owner(verifyCtx, d, app, options.DebugPort)
+	return webview.NewCDPBrowser(fmt.Sprintf("http://127.0.0.1:%d", port), app, func(verifyCtx context.Context) error {
+		foreground, err := a.provider.AppContext(verifyCtx, d)
+		if err != nil || foreground != app {
+			return errors.New("HARMONY_WEBVIEW_FOREGROUND_MISMATCH")
+		}
+		return nil
 	}, closeRoute)
 }

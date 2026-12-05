@@ -11,16 +11,13 @@ import { pathToFileURL, fileURLToPath } from "node:url";
 import {
   finalizeRegistrations,
   installRuntime,
-  VERSION,
   type Registration,
   type Runtime,
 } from "./index.js";
-import { PROTOCOL_VERSION } from "./generated/protocol.js";
 import { checkedJSONValue, parseJSON } from "./json.js";
 import type { ManifestTest, Snapshot } from "./runner-types.js";
 import { authorRuntimeSpecifier } from "./author-loader.js";
 import { selectProject, applyProjectDefaults } from "./project.js";
-import { normalizeRunConfig } from "./run-config.js";
 async function readJSON(path: string) {
   return parseJSON(await readFile(path, "utf8"));
 }
@@ -84,8 +81,9 @@ interface AuthorInput {
   config?: Record<string, unknown>;
   source?: string;
 }
+type AuthorModulesInput = Omit<AuthorInput, "config">;
 async function loadAuthorModules(
-  input: AuthorInput,
+  input: AuthorModulesInput,
   outputPath: string,
   signal: AbortSignal,
   configurationOnly = false,
@@ -142,7 +140,6 @@ async function loadAuthorModules(
       platform: "node",
       format: "esm",
       write: false,
-      metafile: true,
       sourcemap: false,
       banner: {
         js: "import { createRequire as __viloxCreateRequire } from 'node:module'; const require = __viloxCreateRequire(import.meta.url);",
@@ -211,20 +208,10 @@ async function loadAuthorModules(
   if (!bytes) throw new WorkerInfrastructureError(new Error("Bundle missing"));
   await workerIO(() => writeFile(modulePath, bytes, { mode: 0o600 }));
   await import(pathToFileURL(modulePath).href);
-  const sourceGraph: Record<string, string> = {};
-  if (input.source !== undefined) {
-    sourceGraph[inlineFile] = "";
-  }
-  for (const p of Object.keys(result.metafile.inputs)) {
-    if (p === "vilox-collection-entry.ts") continue;
-    sourceGraph[p] = "";
-  }
   return {
-    root,
     out,
     r,
     bytes,
-    sourceGraph,
   };
 }
 
@@ -292,8 +279,8 @@ async function collectAuthored(
   frozenConfig = JSON.parse(
     JSON.stringify(frozenConfig, checkedConfigurationValue),
   );
-  const { out, r, bytes, sourceGraph } = await loadAuthorModules(
-    { ...input, config: frozenConfig },
+  const { out, r, bytes } = await loadAuthorModules(
+    input,
     outputPath,
     signal,
     false,
@@ -310,12 +297,9 @@ async function collectAuthored(
       );
   }
   const data: Snapshot = {
-    version: VERSION,
-    protocolVersion: PROTOCOL_VERSION,
     bundle: Buffer.from(bytes).toString("base64"),
     manifest: r.tests.map(manifest),
     config: frozenConfig,
-    sourceGraph: { ...configuration.sourceGraph, ...sourceGraph },
   };
   if (data.manifest.length === 0) throw new Error("No registered tests");
   const value = JSON.parse(JSON.stringify(data, checkedJSONValue));
@@ -336,39 +320,6 @@ export async function collect(
   >[0];
   try {
     return await collectAuthored(input, outputPath, signal);
-  } catch (error) {
-    if (error instanceof WorkerInfrastructureError) throw error.original;
-    throw new AuthorRuntimeError("collect", "AUTHOR_COLLECTION_ERROR", error);
-  }
-}
-
-// Read the project's actual configuration without importing a test entry or
-// fabricating a registration. The shared module loader still records precisely
-// the bytes passed to esbuild, including imported configuration dependencies.
-export async function projectRunConfiguration(
-  inputPath: string,
-  outputPath: string,
-  signal = new AbortController().signal,
-) {
-  const input = (await readJSON(inputPath)) as { root: string };
-  try {
-    const { r, out, sourceGraph } = await loadAuthorModules(
-      { root: input.root, entryPoints: [] },
-      outputPath,
-      signal,
-      true,
-    );
-    const config = r.projectConfig === undefined ? {} : r.projectConfig;
-    if (!config || typeof config !== "object" || Array.isArray(config))
-      throw new CollectionValidationError("INVALID_MOCK_CONFIG");
-    const run = normalizeRunConfig(config);
-    const value = JSON.parse(
-      JSON.stringify({ run, sourceGraph }, checkedConfigurationValue),
-    );
-    await workerIO(() =>
-      writeFile(out, JSON.stringify(value), { mode: 0o600 }),
-    );
-    return value;
   } catch (error) {
     if (error instanceof WorkerInfrastructureError) throw error.original;
     throw new AuthorRuntimeError("collect", "AUTHOR_COLLECTION_ERROR", error);

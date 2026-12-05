@@ -7,7 +7,6 @@ import (
 	"net"
 	"os"
 	"strings"
-	"time"
 
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/store"
@@ -74,12 +73,6 @@ func (s Settings) MarshalJSON() ([]byte, error) {
 	})
 }
 
-type SettingsUpdate struct {
-	ExpectedRevision int64             `json:"expectedRevision"`
-	Connections      []Config          `json:"connections"`
-	Bindings         map[string]string `json:"bindings"`
-}
-
 // Configuration reads one atomic connection/binding snapshot. Source code,
 // credentials from other workspaces, and prior model_config records are not
 // configuration sources for this contract.
@@ -92,9 +85,6 @@ func (g *Gateway) Configuration(ctx context.Context, workspace string) (Settings
 	if _, err := g.Store.GetInWorkspace(ctx, "workspace", workspace, workspace, &project); err != nil {
 		return result, err
 	}
-	if project.WorkspaceID != workspace {
-		return result, errors.New("MODEL_CONFIG_WORKSPACE_MISMATCH")
-	}
 	var data settingsData
 	revision, err := g.Store.GetInWorkspace(ctx, "model_settings", workspace, workspace, &data)
 	if errors.Is(err, store.ErrNotFound) {
@@ -103,13 +93,11 @@ func (g *Gateway) Configuration(ctx context.Context, workspace string) (Settings
 	if err != nil {
 		return result, err
 	}
-	if data.WorkspaceID != workspace || data.Connections == nil || data.Bindings == nil {
-		return result, errors.New("MODEL_CONFIG_IDENTITY_MISMATCH")
+	if data.Connections == nil {
+		data.Connections = []Config{}
 	}
-	for _, connection := range data.Connections {
-		if connection.WorkspaceID != workspace {
-			return result, errors.New("MODEL_CONFIG_IDENTITY_MISMATCH")
-		}
+	if data.Bindings == nil {
+		data.Bindings = map[string]string{}
 	}
 	return Settings{settingsData: data, Revision: revision}, nil
 }
@@ -123,27 +111,13 @@ func supports(protocol, capability string) bool {
 	}
 }
 
-// Configure replaces a reviewed settings revision atomically, including its
-// capability assignments. There is no partial save-then-bind state.
-func (g *Gateway) Configure(ctx context.Context, workspace string, params map[string]any) (Settings, error) {
-	raw, err := json.Marshal(params)
-	if err != nil {
-		return Settings{}, err
-	}
-	var update SettingsUpdate
-	if err = json.Unmarshal(raw, &update); err != nil {
-		return Settings{}, err
-	}
-	current, err := g.Configuration(ctx, workspace)
-	if err != nil {
-		return Settings{}, err
-	}
-	if current.Revision != update.ExpectedRevision {
-		return Settings{}, store.ErrConflict
-	}
+// Configure replaces the settings document atomically, including its capability
+// assignments. The stored revision is the compare-and-swap value; there is no
+// partial save-then-bind state.
+func (g *Gateway) Configure(ctx context.Context, workspace string, expected int64, values []Config, bindings map[string]string) (Settings, error) {
 	connections := make(map[string]Config)
-	for index := range update.Connections {
-		connection := &update.Connections[index]
+	for index := range values {
+		connection := &values[index]
 		if connection.WorkspaceID != "" && connection.WorkspaceID != workspace {
 			return Settings{}, errors.New("MODEL_CONFIG_WORKSPACE_MISMATCH")
 		}
@@ -160,38 +134,34 @@ func (g *Gateway) Configure(ctx context.Context, workspace string, params map[st
 		if err := validateHeaders(connection.Headers); err != nil {
 			return Settings{}, err
 		}
-		u, local, err := validateEndpoint(*connection, false)
+		u, local, err := validateEndpoint(*connection)
 		if err != nil {
 			return Settings{}, err
 		}
 		if local {
-			resolver := g.resolver
-			if resolver == nil {
-				resolver = net.DefaultResolver
-			}
-			if _, err := resolveLoopback(ctx, resolver, u.Hostname()); err != nil {
+			if _, err := resolveLoopback(ctx, net.DefaultResolver, u.Hostname()); err != nil {
 				return Settings{}, err
 			}
 		}
 		connections[connection.ConnectionID] = *connection
 	}
-	for capability, id := range update.Bindings {
+	for capability, id := range bindings {
 		connection, found := connections[id]
 		if !found || !supports(connection.Protocol, capability) {
 			return Settings{}, errors.New("MODEL_CAPABILITY_BINDING_INVALID")
 		}
 	}
-	data := settingsData{WorkspaceID: workspace, Connections: update.Connections, Bindings: update.Bindings}
-	doc := store.Doc{Kind: "model_settings", ID: workspace, Workspace: workspace, Value: data, Expected: &update.ExpectedRevision}
-	if update.ExpectedRevision == 0 {
+	data := settingsData{WorkspaceID: workspace, Connections: values, Bindings: bindings}
+	doc := store.Doc{Kind: "model_settings", ID: workspace, Workspace: workspace, Value: data, Expected: &expected}
+	if expected == 0 {
 		doc.Expected = nil
 		doc.CreateOnly = true
 	}
-	if err := g.Store.Batch(ctx, []store.Doc{doc}, "model.settings_changed", workspace, map[string]any{"bindings": update.Bindings}); err != nil {
+	if err := g.Store.Batch(ctx, []store.Doc{doc}, "model.settings_changed", workspace, map[string]any{"bindings": bindings}); err != nil {
 		return Settings{}, err
 	}
 	g.retireClients(workspace)
-	return Settings{settingsData: data, Revision: update.ExpectedRevision + 1}, nil
+	return Settings{settingsData: data, Revision: expected + 1}, nil
 }
 
 // Set updates the generation connection. With no connection configured it
@@ -223,11 +193,7 @@ func (g *Gateway) Set(ctx context.Context, workspace string, params map[string]a
 			APIKeyEnv:       strings.TrimSpace(stringParam(params, "apiKeyEnv")),
 			APIKey:          strings.TrimSpace(stringParam(params, "apiKey")),
 		}
-		return g.Configure(ctx, workspace, map[string]any{
-			"expectedRevision": current.Revision,
-			"connections":      []Config{connection},
-			"bindings":         capabilityBindings(connection),
-		})
+		return g.Configure(ctx, workspace, current.Revision, []Config{connection}, capabilityBindings(connection))
 	}
 	index := 0
 	if id := current.Bindings[GenerateCapability]; id != "" {
@@ -273,11 +239,7 @@ func (g *Gateway) Set(ctx context.Context, workspace string, params map[string]a
 	for capability, id := range capabilityBindings(current.Connections[index]) {
 		bindings[capability] = id
 	}
-	return g.Configure(ctx, workspace, map[string]any{
-		"expectedRevision": current.Revision,
-		"connections":      current.Connections,
-		"bindings":         bindings,
-	})
+	return g.Configure(ctx, workspace, current.Revision, current.Connections, bindings)
 }
 
 // capabilityBindings assigns every capability the connection's protocol
@@ -286,10 +248,8 @@ func (g *Gateway) Set(ctx context.Context, workspace string, params map[string]a
 // configured model can also answer visual checks.
 func capabilityBindings(connection Config) map[string]string {
 	bindings := map[string]string{GenerateCapability: connection.ConnectionID}
-	for _, capability := range []string{VisionCapability} {
-		if supports(connection.Protocol, capability) {
-			bindings[capability] = connection.ConnectionID
-		}
+	if supports(connection.Protocol, VisionCapability) {
+		bindings[VisionCapability] = connection.ConnectionID
 	}
 	return bindings
 }
@@ -312,22 +272,22 @@ func stringParam(params map[string]any, key string) string {
 	return value
 }
 
-func (g *Gateway) Start(ctx context.Context, workspace, capability string) (Config, *Session, error) {
+func (g *Gateway) Start(ctx context.Context, workspace, capability string) (Config, error) {
 	if capability != GenerateCapability && capability != VisionCapability {
-		return Config{}, nil, errors.New("MODEL_CAPABILITY_INVALID")
+		return Config{}, errors.New("MODEL_CAPABILITY_INVALID")
 	}
 	settings, err := g.Configuration(ctx, workspace)
 	if err != nil {
-		return Config{}, nil, err
+		return Config{}, err
 	}
 	id := settings.Bindings[capability]
 	for _, connection := range settings.Connections {
 		if id != "" && connection.ConnectionID == id {
 			if !supports(connection.Protocol, capability) {
-				return Config{}, nil, errors.New("MODEL_CAPABILITY_BINDING_INVALID")
+				return Config{}, errors.New("MODEL_CAPABILITY_BINDING_INVALID")
 			}
-			return connection, &Session{Started: time.Now()}, nil
+			return connection, nil
 		}
 	}
-	return Config{}, nil, errors.New("MODEL_CAPABILITY_NOT_CONFIGURED")
+	return Config{}, errors.New("MODEL_CAPABILITY_NOT_CONFIGURED")
 }

@@ -3,12 +3,29 @@ package netplane
 import (
 	"bufio"
 	"context"
+	"crypto/tls"
 	"errors"
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"time"
 )
+
+// upstreamTransport dials through the Mac's current system proxy unless the
+// host is local, and trusts system roots plus the workspace's upstream CAs.
+func upstreamTransport(tlsConfig *tls.Config) *http.Transport {
+	return &http.Transport{
+		Proxy: func(req *http.Request) (*url.URL, error) {
+			if systemProxyBypassed(req.URL.Hostname()) {
+				return nil, nil
+			}
+			return currentSystemProxy(req.Context()).forRequest(req)
+		},
+		ForceAttemptHTTP2: true,
+		TLSClientConfig:   tlsConfig,
+	}
+}
 
 // dialTunnel opens a raw TCP path to address, through the Mac's upstream
 // HTTP proxy when one applies, without terminating TLS.
@@ -55,12 +72,6 @@ func passthrough(ctx context.Context, source net.Conn, address string) error {
 		return err
 	}
 	defer upstream.Close()
-	done := make(chan struct{}, 2)
-	go func() { io.Copy(upstream, source); upstream.Close(); done <- struct{}{} }()
-	go func() { io.Copy(source, upstream); source.Close(); done <- struct{}{} }()
-	select {
-	case <-done:
-	case <-ctx.Done():
-	}
+	relayTunnel(ctx, source, upstream)
 	return nil
 }

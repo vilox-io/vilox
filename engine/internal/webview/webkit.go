@@ -47,26 +47,19 @@ type inspectorWire struct {
 	closeErr    error
 	failure     error
 	identifier  string
-	resources   Resources
-	resource    string
 	selectedApp string
 	trace       bool
 }
 
-func openInspectorWire(ctx context.Context, app string, dial func(context.Context) (io.ReadWriteCloser, error), resources Resources) (*inspectorWire, error) {
+func openInspectorWire(ctx context.Context, app string, dial func(context.Context) (io.ReadWriteCloser, error)) (*inspectorWire, error) {
 	ctx, cancel := context.WithDeadline(ctx, protocolDeadline(ctx))
 	defer cancel()
-	resource, err := resources.Prepare(ctx, "inspector", map[string]any{"app": app, "protocol": "WebKitInspector"})
-	if err != nil {
-		return nil, err
-	}
 	conn, err := dial(ctx)
 	if err != nil {
-		_ = resources.Closed(context.Background(), resource, "inspector-dial-ended-before-session")
 		slog.Warn("WebKit inspector transport unavailable", "app", app, "cause", err)
 		return nil, errors.New("IOS_WEBINSPECTOR_TRANSPORT_UNAVAILABLE")
 	}
-	w := &inspectorWire{conn: conn, apps: map[string]inspectorApp{}, pages: map[string]map[string]inspectorPage{}, listing: map[string]uint64{}, changed: make(chan struct{}), messages: make(chan json.RawMessage, 256), done: make(chan struct{}), identifier: strings.ToUpper(store.ID("inspector")), resources: resources, resource: resource}
+	w := &inspectorWire{conn: conn, apps: map[string]inspectorApp{}, pages: map[string]map[string]inspectorPage{}, listing: map[string]uint64{}, changed: make(chan struct{}), messages: make(chan json.RawMessage, 256), done: make(chan struct{}), identifier: strings.ToUpper(store.ID("inspector"))}
 	w.trace = executiontrace.TraceID(ctx) != ""
 	go w.readLoop()
 	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
@@ -202,7 +195,7 @@ func number(value any) (int, bool) {
 // inactive and 1/2 are active. iOS 27 sends plist integer 2; go-ios v1.3.2 and
 // Appium remote-debugger v17.5.8 treat zero as inactive. This is a wire profile,
 // not an Apple-published enum. Unknown values never grant activity, and the
-// independent native foreground/PID/bundle proof remains required.
+// adapter still confirms the App is foreground and matches the relay PID.
 func inspectorApplicationActive(value any) (bool, bool) {
 	switch state := value.(type) {
 	case bool:
@@ -408,79 +401,62 @@ func (w *inspectorWire) close() error {
 	err := w.conn.Close()
 	if err != nil && !errors.Is(err, net.ErrClosed) {
 		w.closeErr = err
-		return w.closeErr
 	}
-	w.closeErr = w.resources.Closed(context.Background(), w.resource, "web-inspector-connection-closed:"+w.identifier)
 	return w.closeErr
 }
 
 type WebKitBrowser struct {
-	app       string
-	dial      func(context.Context) (io.ReadWriteCloser, error)
-	verify    func(context.Context) (WebKitOwner, error)
-	resources Resources
-	wire      *inspectorWire
-	mu        sync.Mutex
-	pages     map[*webKitPage]struct{}
-	closed    bool
-	closeMu   sync.Mutex
-	closeErr  error
+	app      string
+	dial     func(context.Context) (io.ReadWriteCloser, error)
+	verify   func(context.Context) (string, error)
+	wire     *inspectorWire
+	mu       sync.Mutex
+	pages    map[*webKitPage]struct{}
+	closed   bool
+	closeMu  sync.Mutex
+	closeErr error
 }
 
-func NewWebKitBrowser(ctx context.Context, app string, dial func(context.Context) (io.ReadWriteCloser, error), verify func(context.Context) (WebKitOwner, error), resources Resources) (*WebKitBrowser, error) {
+func NewWebKitBrowser(ctx context.Context, app string, dial func(context.Context) (io.ReadWriteCloser, error), verify func(context.Context) (string, error)) (*WebKitBrowser, error) {
 	ctx, cancel := context.WithDeadline(ctx, protocolDeadline(ctx))
 	defer cancel()
-	if !ValidApp(app) || dial == nil || verify == nil || resources == nil {
+	if !ValidApp(app) || dial == nil || verify == nil {
 		return nil, errors.New("WEBKIT_EXPLICIT_APP_TRANSPORT_REQUIRED")
 	}
-	wire, err := openInspectorWire(ctx, app, dial, resources)
+	wire, err := openInspectorWire(ctx, app, dial)
 	if err != nil {
 		return nil, err
 	}
-	b := &WebKitBrowser{app: app, dial: dial, verify: verify, resources: resources, wire: wire, pages: map[*webKitPage]struct{}{}}
-	if _, _, err := b.application(ctx, wire); err != nil {
+	b := &WebKitBrowser{app: app, dial: dial, verify: verify, wire: wire, pages: map[*webKitPage]struct{}{}}
+	if _, err := b.application(ctx, wire); err != nil {
 		_ = wire.close()
 		return nil, err
 	}
 	return b, nil
 }
-func (b *WebKitBrowser) application(ctx context.Context, wire *inspectorWire) (inspectorApp, WebKitOwner, error) {
-	owner, err := b.verify(ctx)
-	if err != nil || owner.Native.App != b.app || owner.Native.ProcessID == "" || owner.Native.Proof == "" {
-		return inspectorApp{}, WebKitOwner{}, errors.New("WEBKIT_NATIVE_APP_OWNER_INVALID")
+func (b *WebKitBrowser) application(ctx context.Context, wire *inspectorWire) (inspectorApp, error) {
+	pid, err := b.verify(ctx)
+	if err != nil {
+		return inspectorApp{}, err
 	}
-	id := "PID:" + owner.Native.ProcessID
+	id := "PID:" + pid
 	if err := wire.wait(ctx, func() bool { _, found := wire.apps[id]; return found }); err != nil {
-		return inspectorApp{}, WebKitOwner{}, err
+		return inspectorApp{}, err
 	}
 	wire.mu.Lock()
 	app := wire.apps[id]
 	wire.mu.Unlock()
-	// The relay routes by exact PID, independently proven against the installed
-	// App above. Its Bundle field can be a process label on Simulator, rather
-	// than the installed bundle or a Mach-O entitlement. Retain it in the relay
-	// generation/proof bookends without treating its spelling as native identity.
+	// The relay routes by its own PID. The adapter already confirmed the installed
+	// App is foreground; the relay's Bundle field can be a process label on
+	// Simulator and is not treated as installed-bundle identity.
 	if !app.Active {
 		slog.Warn("WebKit native application relay rejected", "wire", wire.identifier, "traceId", executiontrace.TraceID(ctx),
-			"nativeApp", owner.Native.App, "nativePID", owner.Native.ProcessID, "nativeProcessStart", owner.Native.ProcessStart,
+			"nativeApp", b.app,
 			"relayApp", app.ID, "relayPID", app.PID,
 			"relayBundle", app.Bundle, "relayActive", app.Active)
-		return inspectorApp{}, WebKitOwner{}, errors.New("WEBKIT_NATIVE_APP_PROCESS_NOT_ACTIVE")
+		return inspectorApp{}, errors.New("WEBKIT_NATIVE_APP_PROCESS_NOT_ACTIVE")
 	}
-	return app, owner, nil
-}
-func (b *WebKitBrowser) Verify(ctx context.Context) (Owner, error) {
-	b.mu.Lock()
-	closed := b.closed
-	b.mu.Unlock()
-	if closed {
-		return Owner{}, errors.New("WEBKIT_BROWSER_CLOSED")
-	}
-	_, before, err := b.application(ctx, b.wire)
-	if err != nil {
-		return Owner{}, err
-	}
-	return before.Native, nil
+	return app, nil
 }
 func (b *WebKitBrowser) Targets(ctx context.Context) (Inventory, error) {
 	ctx, cancel := context.WithDeadline(ctx, protocolDeadline(ctx))
@@ -493,7 +469,7 @@ func (b *WebKitBrowser) Targets(ctx context.Context) (Inventory, error) {
 	if closed {
 		return Inventory{}, errors.New("WEBKIT_BROWSER_CLOSED")
 	}
-	app, before, err := b.application(ctx, b.wire)
+	app, err := b.application(ctx, b.wire)
 	if err != nil {
 		return Inventory{}, err
 	}
@@ -515,14 +491,14 @@ func (b *WebKitBrowser) Targets(ctx context.Context) (Inventory, error) {
 		out = append(out, Target{TargetID: app.ID + "/" + page.Key, App: b.app, URL: page.URL, Title: page.Title})
 	}
 	b.wire.mu.Unlock()
-	return Inventory{Owner: before.Native, Targets: out, browser: b, attach: func(ctx context.Context, id string) (Page, error) {
-		return b.attach(ctx, app, before, entries, id)
+	return Inventory{Targets: out, browser: b, attach: func(ctx context.Context, id string) (Page, error) {
+		return b.attach(ctx, app, entries, id)
 	}}, nil
 }
 func (b *WebKitBrowser) Attach(ctx context.Context, inventory Inventory, id string) (Page, error) {
 	return inventory.attachPage(ctx, b, id)
 }
-func (b *WebKitBrowser) attach(ctx context.Context, inventoryApp inspectorApp, inventoryNative WebKitOwner, entries []inspectorPage, id string) (Page, error) {
+func (b *WebKitBrowser) attach(ctx context.Context, inventoryApp inspectorApp, entries []inspectorPage, id string) (Page, error) {
 	ctx, cancel := context.WithDeadline(ctx, protocolDeadline(ctx))
 	defer cancel()
 	found := false
@@ -534,13 +510,13 @@ func (b *WebKitBrowser) attach(ctx context.Context, inventoryApp inspectorApp, i
 	if !found {
 		return nil, errors.New("WEBKIT_TARGET_NOT_OWNED")
 	}
-	wire, err := openInspectorWire(ctx, b.app, b.dial, b.resources)
+	wire, err := openInspectorWire(ctx, b.app, b.dial)
 	if err != nil {
 		return nil, err
 	}
 	stop := context.AfterFunc(ctx, func() { _ = wire.conn.Close() })
 	defer stop()
-	app, _, err := b.application(ctx, wire)
+	app, err := b.application(ctx, wire)
 	if err != nil {
 		_ = wire.close()
 		return nil, err

@@ -1,5 +1,6 @@
 import type { RunCell, RunPlan, DeviceLike } from "../run-submission";
-import { deviceKindLabel, deviceName, platformLabel, runDeviceIds } from "../run-submission";
+import { deviceName, runDeviceIds } from "../run-submission";
+import { deviceSummaryLine } from "../device-display";
 import { Badge } from "../ui";
 
 export function ReportDeviceSnapshots({
@@ -28,12 +29,7 @@ export function ReportDeviceSnapshots({
               <strong>{deviceName(deviceId, devices)}</strong>
               {failed ? <Badge tone="err">{failed} 失败</Badge> : <Badge tone="ok">{passed} 通过</Badge>}
             </div>
-            <p>
-              {platformLabel(device?.platform)}
-              {" · "}
-              {deviceKindLabel(device?.kind)}
-              {device?.osVersion && ` · ${device.osVersion}`}
-            </p>
+            <p>{deviceSummaryLine(device, true)}</p>
           </div>
         );
       })}

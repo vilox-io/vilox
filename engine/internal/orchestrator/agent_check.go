@@ -46,13 +46,13 @@ func (o *Orchestrator) agentCheck(ctx context.Context, c *cellRun, params map[st
 		assertion.Actual = "model unavailable"
 		return stepOutcome{Assertion: assertion, Target: id, Err: errors.New("MODEL_GATEWAY_UNAVAILABLE")}
 	}
-	config, session, err := o.Model.Start(ctx, c.workspaceID, model.VisionCapability)
+	config, err := o.Model.Start(ctx, c.workspaceID, model.VisionCapability)
 	if err != nil {
 		assertion.Actual = "model unavailable: " + err.Error()
 		return stepOutcome{Assertion: assertion, Target: id, Err: err}
 	}
 	goal := "Evaluate this fixed author expectation against the supplied current observation: " + expectation
-	decision, err := o.Model.Review(ctx, c.workspaceID, c.attemptID, config, session, refs, goal)
+	decision, err := o.Model.Review(ctx, c.workspaceID, c.attemptID, config, refs, goal)
 	if err != nil {
 		assertion.Actual = "model review failed: " + err.Error()
 		return stepOutcome{Assertion: assertion, Target: id, Err: err}

@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { Image as ImageIcon } from "lucide-react";
 import { Button, Dialog, Field, Skeleton } from "../../ui";
-import { caseApi, type RunDetail } from "./api";
-import type { RunCell } from "../../run-submission";
+import { caseApi } from "./api";
+import { getRun, type RunCell } from "../../run-submission";
 
 interface CellRow {
   id: string;
@@ -39,7 +39,7 @@ export function BaselineDialog({
   online: boolean;
   onSaved: (file: string) => void;
 }) {
-  const [run, setRun] = useState<RunDetail>();
+  const [run, setRun] = useState<Awaited<ReturnType<typeof getRun>>>();
   const [cellId, setCellId] = useState("");
   const [step, setStep] = useState("0");
   const [loading, setLoading] = useState(false);
@@ -55,7 +55,7 @@ export function BaselineDialog({
     if (!runId || !online) return;
     let active = true;
     setLoading(true);
-    void caseApi.runGet(workspace, runId)
+    void getRun(workspace, runId)
       .then(value => {
         if (!active) return;
         setRun(value);

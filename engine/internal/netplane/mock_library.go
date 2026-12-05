@@ -53,7 +53,6 @@ func emptyMockLibrary() contracts.MockLibrary {
 		Rules:         []contracts.MockRule{},
 		Scenes:        []contracts.MockScene{{SceneID: mockDefaultSceneID, Name: mockDefaultSceneName, Selections: map[string]any{}}},
 		ActiveSceneID: mockDefaultSceneID,
-		ScenesHash:    "",
 	}
 }
 
@@ -145,7 +144,6 @@ func readMockLibrary(root string) (*mockLibraryState, error) {
 		}
 		state.Library.Scenes = document.Scenes
 		state.Library.ActiveSceneID = document.ActiveSceneID
-		state.Library.ScenesHash = digest.Hash(rawScenes)
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
@@ -322,7 +320,7 @@ func (n *Netplane) MockFromFlow(ctx context.Context, workspace, flowID string, p
 		mockWriteMu.Unlock()
 		return contracts.MockRuleResult{}, err
 	}
-	hash, err := n.writeChangedMockRule(state, target, "")
+	hash, err := n.writeChangedMockRule(state, target)
 	if err == nil {
 		err = n.writeMockScenes(state)
 	}
@@ -372,13 +370,11 @@ func (n *Netplane) SaveMockRule(ctx context.Context, workspace, expectedHash str
 	}
 	normalizeMockRule(&rule)
 	existing := findMockRule(state.Library.Rules, rule.RuleID)
-	oldPath := ""
 	if existing != nil {
 		if state.RuleHashes[rule.RuleID] != expectedHash {
 			mockWriteMu.Unlock()
 			return contracts.MockSaveResult{}, errMockFileChanged
 		}
-		oldPath = state.RuleFiles[rule.RuleID]
 		for index := range state.Library.Rules {
 			if state.Library.Rules[index].RuleID == rule.RuleID {
 				state.Library.Rules[index] = rule
@@ -407,7 +403,7 @@ func (n *Netplane) SaveMockRule(ctx context.Context, workspace, expectedHash str
 	}
 	var hash string
 	if err == nil {
-		hash, err = n.writeChangedMockRule(state, &rule, oldPath)
+		hash, err = n.writeChangedMockRule(state, &rule)
 	}
 	if err == nil {
 		err = n.writeMockScenes(state)
@@ -658,15 +654,13 @@ func (n *Netplane) DeleteMockScene(ctx context.Context, workspace, name string) 
 	return result, nil
 }
 
-func (n *Netplane) writeChangedMockRule(state *mockLibraryState, rule *contracts.MockRule, oldPath string) (string, error) {
+func (n *Netplane) writeChangedMockRule(state *mockLibraryState, rule *contracts.MockRule) (string, error) {
 	root := filepath.Dir(state.ScenesPath)
 	rulePath, err := mockRulePath(root, *rule)
 	if err != nil {
 		return "", err
 	}
-	if existing := state.RuleFiles[rule.RuleID]; existing != "" {
-		oldPath = existing
-	}
+	oldPath := state.RuleFiles[rule.RuleID]
 	state.RuleFiles[rule.RuleID] = rulePath
 	hash, err := writeMockRuleFile(rulePath, *rule)
 	if err != nil {
@@ -694,7 +688,6 @@ func (n *Netplane) writeMockScenes(state *mockLibraryState) error {
 	if err := writeMockFile(state.ScenesPath, raw); err != nil {
 		return err
 	}
-	state.Library.ScenesHash = digest.Hash(raw)
 	return nil
 }
 
@@ -1188,14 +1181,29 @@ func mockReplaceResponse(flow Flow, rule *contracts.MockRule, scene *contracts.M
 		}
 	}
 	if grpc {
-		response.GrpcStatus = mockGRPCStatus(firstHeaderValue(headers, "Grpc-Status"), flow.Status)
+		metadata := map[string][]string{}
+		for name, value := range flow.ResponseHeaders {
+			metadata[name] = []string{value}
+		}
+		for name, value := range flow.ResponseTrailers {
+			metadata[name] = []string{value}
+		}
+		response.GrpcStatus, err = mockGRPCStatus(firstHeaderValue(metadata, "Grpc-Status"))
+		if err != nil {
+			return contracts.MockResponse{}, err
+		}
 		response.Trailers = map[string][]string{"grpc-status": []string{strconv.FormatInt(response.GrpcStatus, 10)}}
 		for _, name := range []string{"grpc-status", "grpc-message", "grpc-status-details-bin"} {
-			for key, values := range response.Headers {
+			for key, values := range metadata {
 				if strings.EqualFold(key, name) {
 					response.Trailers[strings.ToLower(name)] = append([]string{}, values...)
-					delete(response.Headers, key)
 				}
+			}
+		}
+		for key := range response.Headers {
+			switch strings.ToLower(key) {
+			case "grpc-status", "grpc-message", "grpc-status-details-bin":
+				delete(response.Headers, key)
 			}
 		}
 	}
@@ -1292,22 +1300,13 @@ func mockResponseHeaders(source map[string][]string) map[string][]string {
 	return result
 }
 
-func mockGRPCStatus(values ...any) int64 {
-	for _, raw := range values {
-		switch value := raw.(type) {
-		case string:
-			if value == "" {
-				continue
-			}
-			parsed, err := strconv.ParseInt(value, 10, 64)
-			if err == nil && parsed >= 0 && parsed <= 16 {
-				return parsed
-			}
-		case int64:
-			if value >= 0 && value <= 16 {
-				return value
-			}
-		}
+func mockGRPCStatus(value string) (int64, error) {
+	if value == "" {
+		return 0, nil
 	}
-	return 0
+	status, err := strconv.ParseInt(value, 10, 64)
+	if err != nil || status < 0 || status > 16 || strconv.FormatInt(status, 10) != value {
+		return 0, errors.New("MOCK_FLOW_GRPC_STATUS_INVALID")
+	}
+	return status, nil
 }

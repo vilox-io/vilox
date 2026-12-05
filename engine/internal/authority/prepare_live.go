@@ -2,15 +2,12 @@ package authority
 
 import (
 	"context"
-	"errors"
 	"time"
 
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/providers"
 	"dev.vilox/engine/internal/store"
 )
-
-var errPreparationUnsupported = errors.New("DEVICE_PREPARATION_UNSUPPORTED")
 
 // PrepareDevice runs the platform's declared preparation steps and keeps the
 // resulting execution connection in this process.
@@ -24,14 +21,7 @@ func (a *Authority) PrepareDevice(ctx context.Context, id string, preparation pr
 	if err != nil {
 		return providers.Prepared{}, err
 	}
-	adapter, ok := a.providers[device.Platform].(providers.PreparationAdapter)
-	if !ok {
-		return providers.Prepared{}, errPreparationUnsupported
-	}
-	host := "studio"
-	if provider, ok := a.providers[device.Platform].(interface{ StudioInstance() string }); ok {
-		host = provider.StudioInstance()
-	}
+	adapter := a.providers[device.Platform]
 	record := contracts.PreparationRecord{
 		PreparationID:   store.ID("prepare"),
 		WorkspaceID:     preparation.WorkspaceID,
@@ -42,7 +32,6 @@ func (a *Authority) PrepareDevice(ctx context.Context, id string, preparation pr
 		CandidateDevice: device,
 		BindingProof:    map[string]any{},
 		Parameters:      map[string]any{},
-		StudioInstance:  host,
 		CreatedAt:       time.Now().UTC().Format(time.RFC3339Nano),
 		UpdatedAt:       time.Now().UTC().Format(time.RFC3339Nano),
 	}
@@ -65,7 +54,6 @@ func (a *Authority) PrepareDevice(ctx context.Context, id string, preparation pr
 		for key, value := range result.Binding {
 			record.BindingProof[key] = value
 		}
-		record.Resources = append(record.Resources, result.Resources...)
 	}
 	prepared := providers.Prepared{Device: record.CandidateDevice}
 	prepared.Device.DeviceID = id

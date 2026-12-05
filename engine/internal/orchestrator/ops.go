@@ -86,8 +86,6 @@ func (o *Orchestrator) executeOperation(ctx context.Context, c *cellRun, operati
 		return o.checkUI(ctx, c, params)
 	case "check.value":
 		return checkValue(params)
-	case "check.network":
-		return o.checkNetwork(ctx, c, params)
 	case "check.backend":
 		return o.checkBackend(ctx, c, params)
 	case "check.visual":

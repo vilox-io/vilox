@@ -7,7 +7,9 @@ import {
   watchCaseRecording,
   type CaseRecordingState,
 } from "../../recording-client";
-import { caseApi, deviceName, type DeviceLite } from "./api";
+import { actOnDevice } from "../device/contracts";
+import { deviceName } from "../../device-display";
+import type { DeviceLite } from "./api";
 import { Preview } from "../../Preview";
 import { canvasPoint } from "../../geometry";
 
@@ -122,7 +124,7 @@ export function RecordingDrawer({
     setBusy(true);
     setError("");
     try {
-      await caseApi.act(workspace, deviceId, action);
+      await actOnDevice(workspace, deviceId, action);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "设备操作失败");
     } finally {

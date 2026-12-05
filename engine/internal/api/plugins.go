@@ -16,7 +16,7 @@ func (s *Server) pluginOperation(ctx context.Context, r contracts.APIRequest) (a
 	case "plugin.list":
 		return m.List()
 	case "plugin.install":
-		return m.Install(ctx, str(x, "source"), append(contracts.CommandNamespaces(), "test", "doctor", "record", "inspect"))
+		return m.Install(ctx, str(x, "source"), contracts.CommandNamespaces())
 	case "plugin.enable":
 		return m.Enable(str(x, "pluginId"), boolean(x, "enabled"))
 	case "plugin.remove":

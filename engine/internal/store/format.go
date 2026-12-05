@@ -21,8 +21,8 @@ func sqliteURI(path string, query url.Values) string {
 }
 
 // Probe a pre-existing root without opening a writer or changing its schema,
-// journal settings or objects. There is one final storage format, no implicit
-// migration and no legacy file reader/deleter.
+// journal settings or objects. There is one final storage format: an unknown
+// format is rejected, never migrated or read.
 func existingStateFormat(root string) (bool, error) {
 	path := filepath.Join(root, StateFile)
 	if _, err := os.Stat(path); os.IsNotExist(err) {

@@ -2,7 +2,6 @@ package runtimecontrol
 
 import (
 	"context"
-	"dev.vilox/engine/internal/client"
 	"dev.vilox/engine/internal/errs"
 	"dev.vilox/engine/internal/payload"
 	"encoding/json"
@@ -19,71 +18,29 @@ type Installed struct {
 	InstallationID string `json:"installationId"`
 }
 
-func (p Paths) publishInstalled(_ context.Context, installed Installed) (Installed, error) {
+func (p Paths) publishInstalled(installed Installed) (Installed, error) {
 	return installed, p.Write("active", installed)
 }
 
 // Install publishes one complete versioned runtime outside App and plugin caches.
 // Reusing a build validates its manifests and the managed companion App.
 // It never hashes the full runtime payload.
-// Install owns the whole replacement: it stops the running instance, waits for
-// its process to release the engine lock, publishes the active payload pointer,
-// and starts the new payload. The bootstrap lock serializes this sequence with
-// concurrent launches, so no RPC auto-start can interleave or resurrect the
-// previous payload.
+// Installing never terminates a running Engine: the engine lock is the
+// liveness fact, so a build switch requires an explicit stop first. Starting
+// is a separate operator action; the managed runtime is published even when
+// no Engine runs afterwards.
 func (p Paths) Install(ctx context.Context, source string) (Installed, error) {
 	lock, err := p.Lock(ctx, "bootstrap", true)
 	if err != nil {
 		return Installed{}, err
 	}
 	defer lock.Close()
-	installed, err := p.install(ctx, source)
-	if err != nil {
-		return Installed{}, err
-	}
-	// The managed instance lives in the default shared state root, the same
-	// discovery target every RPC auto-start uses.
-	state := client.DefaultRoot()
-	if state == "" {
-		return Installed{}, errors.New("RUNTIME_USER_HOME_UNAVAILABLE")
-	}
-	launch, err := NewLaunch(state, client.Socket(state))
-	if err != nil {
-		return Installed{}, err
-	}
-	_, err = launch.startLocked(ctx)
-	return installed, err
+	return p.install(ctx, source)
 }
 
-// stopRunning drains the live Engine and waits for its process to release the
-// engine lock, which the OS only reclaims at process exit. The lock is the
-// liveness fact: when it is free no Engine runs, whatever the last registry
-// record says (for example after a crash). The caller holds bootstrap.
-func (p Paths) stopRunning(ctx context.Context) error {
-	if lock, err := p.Lock(ctx, "engine", false); err == nil {
-		return lock.Close()
-	} else if !errs.HasCode(err, "RUNTIME_IN_USE") {
-		return err
-	}
-	var record Instance
-	if err := p.Read("instance", &record); err != nil {
-		return err
-	}
-	if _, err := client.New(record.OperatorSocket, "").Call(ctx, "engine.stop", "", map[string]any{"drain": true}); err != nil {
-		return err
-	}
-	lock, err := p.Lock(ctx, "engine", true)
-	if err != nil {
-		return err
-	}
-	return lock.Close()
-}
-
-// The caller holds bootstrap throughout selection and launch.
-// A build switch replaces the running instance before copying: acquisition of
-// the engine lock confirms the old process has exited. An unchanged build is
-// republished without a restart; the start phase then reuses the live Engine
-// for this same payload.
+// The caller holds bootstrap throughout selection and publication. An
+// unchanged build is republished in place; a different build is only copied
+// when no Engine owns the state directory.
 func (p Paths) install(ctx context.Context, source string) (Installed, error) {
 	var zero Installed
 	source, err := filepath.Abs(source)
@@ -120,11 +77,10 @@ func (p Paths) install(ctx context.Context, source string) (Installed, error) {
 		if err = preserveSigningIdentity(ctx, []string{filepath.Join(base, "bin", "vilox-engine"), filepath.Join(base, "bin", "vilox")}, previousExecutables...); err != nil {
 			return zero, err
 		}
-		return p.publishInstalled(ctx, active)
+		return p.publishInstalled(active)
 	}
-	if err = p.stopRunning(ctx); err != nil {
-		return zero, err
-	}
+	// The engine lock is the liveness fact: a running Engine holds it until its
+	// process exits. Installation never terminates one behind the operator's back.
 	engineLock, err := p.Lock(ctx, "engine", false)
 	if err != nil {
 		if errs.HasCode(err, "RUNTIME_IN_USE") {
@@ -144,7 +100,7 @@ func (p Paths) install(ctx context.Context, source string) (Installed, error) {
 			return zero, err
 		}
 		installed := Installed{Manifest: filepath.Join(source, "manifest.json"), Version: manifest.Version, BuildID: manifest.BuildID, InstallationID: manifest.InstallationID}
-		return p.publishInstalled(ctx, installed)
+		return p.publishInstalled(installed)
 	}
 	versions := filepath.Join(p.Root, "versions")
 	if err = os.MkdirAll(versions, 0700); err != nil {
@@ -203,7 +159,7 @@ func (p Paths) install(ctx context.Context, source string) (Installed, error) {
 		return zero, err
 	}
 	installed := Installed{Manifest: filepath.Join(destination, "manifest.json"), Version: manifest.Version, BuildID: manifest.BuildID, InstallationID: manifest.InstallationID}
-	return p.publishInstalled(ctx, installed)
+	return p.publishInstalled(installed)
 }
 
 func copyRuntimeFile(source *os.Root, relative, destination string, size int64) error {

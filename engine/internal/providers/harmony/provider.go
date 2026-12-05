@@ -11,7 +11,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log/slog"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -36,27 +35,6 @@ func New(tool string, r *providers.AgentRegistry) *Provider {
 		return bootIdentityFromHello(hello)
 	}
 	return p
-}
-
-// Keep the original control cause in the protected Engine log before authority
-// reports DEVICE_CONTROL_UNAVAILABLE. This does not reattach or retry a hello.
-func (p *Provider) ProbeControl(ctx context.Context, d contracts.Device) error {
-	err := p.PlatformProvider.ProbeControl(ctx, d)
-	if err == nil {
-		return nil
-	}
-	attributes := []any{"deviceId", d.DeviceID, "preparationId", d.PreparationID,
-		"sessionId", d.SessionID,
-		"causes", providers.FailureCauses(err)}
-	var transport *providers.TransportError
-	if errors.As(err, &transport) {
-		attributes = append(attributes, "transportWritten", transport.Written)
-	}
-	if cause := ctx.Err(); cause != nil {
-		attributes = append(attributes, "contextError", cause.Error())
-	}
-	slog.WarnContext(ctx, "Harmony native control probe failed", attributes...)
-	return err
 }
 
 func word(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\\''") + "'" }
@@ -145,12 +123,6 @@ func hapMetadata(path string) (hapManifest, error) {
 func hapIdentity(path string) (string, error) { m, e := hapMetadata(path); return m.App.BundleName, e }
 
 func (p *Provider) PlanPreparation(ctx context.Context, r contracts.PreparationRecord, prep providers.Preparation) (contracts.PreparationRecord, error) {
-	if r.Kind == "wireless" {
-		if e := validateDeviceIdentity(r.BaseDevice); e != nil {
-			return r, &providers.PrepareError{Code: "HARMONY_HARDWARE_IDENTITY_REQUIRED", BeforeEffect: true}
-		}
-		return p.PlatformProvider.PlanPreparation(ctx, r, prep)
-	}
 	artifact, e := filepath.Abs(prep.Artifact)
 	if e != nil {
 		return r, e
@@ -161,7 +133,7 @@ func (p *Provider) PlanPreparation(ctx context.Context, r contracts.PreparationR
 	}
 	r.Parameters["testArtifact"] = testArtifact
 	target := r.BaseDevice.DebugTarget
-	if target == r.BaseDevice.PlatformIdentityRef || strings.ContainsAny(target, " \r\n") {
+	if target == "" || strings.ContainsAny(target, " \r\n") {
 		return r, errors.New("HARMONY_DEBUG_IDENTITY_INVALID")
 	}
 	if e = p.SetupParameters(ctx, &r, prep, artifact); e != nil {
@@ -170,7 +142,6 @@ func (p *Provider) PlanPreparation(ctx context.Context, r contracts.PreparationR
 	if e := validateDeviceIdentity(r.BaseDevice); e != nil {
 		return r, &providers.PrepareError{Code: "HARMONY_HARDWARE_IDENTITY_REQUIRED", BeforeEffect: true}
 	}
-	udid := strings.TrimPrefix(r.BaseDevice.PlatformIdentityRef, "harmony:")
 	api, e := p.targetAPI(ctx, r.BaseDevice)
 	if e != nil {
 		return r, &providers.PrepareError{Code: "HARMONY_TARGET_API_INVALID", BeforeEffect: true, Cause: e}
@@ -188,9 +159,6 @@ func (p *Provider) PlanPreparation(ctx context.Context, r contracts.PreparationR
 		r.BindingProof["harmonyUiTestArchitecture"] = architecture
 	}
 	r.BindingProof["harmonyUiTestBackend"] = backend
-	r.BindingProof["harmonyAPI"] = api
-	r.BindingProof["harmonyUDID"] = udid
-	r.BindingProof["harmonyRunnerBundle"] = "dev.vilox.mobile"
 	providers.AddStep(&r, "install")
 	providers.AddStep(&r, "install_test")
 	providers.AddStep(&r, "configure")
@@ -207,9 +175,6 @@ func (p *Provider) PlanPreparation(ctx context.Context, r contracts.PreparationR
 	return r, nil
 }
 func (p *Provider) ExecutePreparation(ctx context.Context, r contracts.PreparationRecord, index int) (providers.PreparationResult, error) {
-	if r.Kind == "wireless" {
-		return p.PlatformProvider.ExecutePreparation(ctx, r, index)
-	}
 	target := r.BaseDevice.DebugTarget
 	switch r.Steps[index].Kind {
 	case "install", "install_test":
@@ -228,20 +193,7 @@ func (p *Provider) ExecutePreparation(ctx context.Context, r contracts.Preparati
 		return p.installUiTestBridge(ctx, r, index)
 	case "uitest_forward":
 		port := providers.BindingInt(r, "harmonyUiTestForwardPort")
-		// Each preparation picks a new host port; drop this device's earlier
-		// forwards to the bridge so they do not accumulate.
-		rows, err := p.proxyInventory(ctx, target)
-		if err != nil {
-			return providers.PreparationResult{}, err
-		}
-		for _, row := range rows {
-			if row.Target == target && row.Direction == "forward" && row.Second == "tcp:37192" {
-				if _, err := providers.Run(ctx, providers.Command{Tool: p.Tool, Args: []string{"-t", target, "fport", "rm", row.First, row.Second}, Timeout: 10 * time.Second}); err != nil {
-					return providers.PreparationResult{}, err
-				}
-			}
-		}
-		if _, err := providers.Run(ctx, providers.Command{Tool: p.Tool, Args: []string{"-t", target, "fport", "tcp:" + strconv.Itoa(port), "tcp:37192"}}); err != nil {
+		if err := p.PlatformProvider.ForwardHarmony(ctx, r.DeviceID, target, port, providers.HarmonyUiTestDevicePort); err != nil {
 			return providers.PreparationResult{}, err
 		}
 		return providers.PreparationResult{Resources: providers.FinishedResources(r, index, true)}, nil
@@ -270,7 +222,7 @@ func (p *Provider) ExecutePreparation(ctx context.Context, r contracts.Preparati
 		return providers.PreparationResult{Binding: binding, Resources: providers.FinishedResources(r, index, true)}, nil
 	case "forward":
 		port := providers.BindingInt(r, "forwardPort")
-		if _, e := providers.Run(ctx, providers.Command{Tool: p.Tool, Args: []string{"-t", target, "fport", "tcp:" + strconv.Itoa(port), "tcp:37191"}}); e != nil {
+		if e := p.PlatformProvider.ForwardHarmony(ctx, r.DeviceID, target, port, providers.HarmonyNativeDevicePort); e != nil {
 			return providers.PreparationResult{}, e
 		}
 		return providers.PreparationResult{Resources: providers.FinishedResources(r, index, true)}, nil
@@ -290,16 +242,13 @@ func (p *Provider) ExecutePreparation(ctx context.Context, r contracts.Preparati
 		return providers.PreparationResult{Resources: providers.FinishedResources(r, index, true)}, nil
 	case "native_connect":
 		result, err := p.ConnectPrepared(ctx, r, index, providers.BindingString(r, "endpoint"))
+		if err != nil {
+			return result, err
+		}
 		if providers.BindingString(r, "harmonyUiTestBackend") == "public-api26" {
-			if err != nil {
-				return result, err
-			}
 			if err := p.ProbeControl(ctx, result.Device); err != nil {
 				return result, err
 			}
-		}
-		if err != nil {
-			return result, err
 		}
 		return result, nil
 	default:

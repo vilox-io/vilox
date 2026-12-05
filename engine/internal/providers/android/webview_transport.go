@@ -2,18 +2,16 @@ package android
 
 import (
 	"context"
-	"errors"
-	"strings"
 
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/executiontrace"
 )
 
-// A browser belongs to a live App process. Bind its reads to the verified
-// transport once; each later call reads the process start time on that stream.
+// A browser belongs to a live App process. Bind its reads to the selected
+// transport once.
 type webViewTransport struct {
 	*lifecycleTransport
-	network, server, runtimeBoot string
+	network, server string
 }
 
 func (p *Provider) pinWebViewTransport(ctx context.Context, d contracts.Device) (*webViewTransport, error) {
@@ -28,23 +26,7 @@ func (p *Provider) pinWebViewTransport(ctx context.Context, d contracts.Device) 
 		return nil, err
 	}
 	reader.lifecycleTransport = transport
-	if err = reader.bindRuntime(ctx); err != nil {
-		return nil, err
-	}
 	return reader, nil
-}
-
-func (reader *webViewTransport) bindRuntime(ctx context.Context) error {
-	raw, err := reader.read(ctx, "cat /proc/sys/kernel/random/boot_id")
-	if err != nil {
-		return err
-	}
-	boot := strings.TrimSpace(string(raw))
-	if !bootUUID.MatchString(boot) {
-		return errors.New("invalid Android boot identity")
-	}
-	reader.runtimeBoot = boot
-	return nil
 }
 
 func (t *webViewTransport) read(ctx context.Context, script string) ([]byte, error) {

@@ -7,11 +7,7 @@ export interface ManifestTest {
   row?: Record<string, string>;
 }
 export interface Snapshot {
-  version: string;
-  protocolVersion: string;
   bundle: string;
   manifest: ManifestTest[];
   config: Record<string, unknown>;
-  sourceGraph: Record<string, string>;
-  sourceFiles?: Record<string, string>;
 }

@@ -13,23 +13,22 @@ import (
 // Only a module's declared main PAGE Ability becomes a launch target. A main
 // ExtensionAbility or a non-UI Ability is valid metadata without a UI target.
 // https://github.com/openharmony/bundlemanager_bundle_framework/tree/7865b761797896f384e9465298014cdb541cb73e/interfaces/inner_api/appexecfwk_base
-func appInspectionMetadata(raw []byte, appID string) (contracts.InstalledApp, []contracts.AppLaunchTarget, error) {
+func appInspectionMetadata(raw []byte, appID string) ([]contracts.AppLaunchTarget, error) {
 	invalid := errors.New("HARMONY_APP_INSPECTION_METADATA_INVALID")
 	text := strings.TrimSpace(string(raw))
 	start := strings.IndexByte(text, '{')
 	if start < 0 {
-		return contracts.InstalledApp{}, nil, invalid
+		return nil, invalid
 	}
 	if prefix := strings.TrimSpace(text[:start]); prefix != "" && prefix != appID+":" {
-		return contracts.InstalledApp{}, nil, invalid
+		return nil, invalid
 	}
 	root, err := webViewUniqueObject([]byte(text[start:]))
 	if err != nil {
-		return contracts.InstalledApp{}, nil, invalid
+		return nil, invalid
 	}
 	var bundle struct {
 		Name            string            `json:"name"`
-		VersionName     string            `json:"versionName"`
 		EntryModuleName string            `json:"entryModuleName"`
 		Modules         []json.RawMessage `json:"hapModuleInfos"`
 	}
@@ -38,16 +37,16 @@ func appInspectionMetadata(raw []byte, appID string) (contracts.InstalledApp, []
 		BundleName string `json:"bundleName"`
 	}
 	if contracts.DecodeJSON([]byte(text[start:]), &bundle) != nil || bundle.Name != appID || len(bundle.Modules) == 0 {
-		return contracts.InstalledApp{}, nil, invalid
+		return nil, invalid
 	}
 	if _, err := webViewUniqueObject(root["applicationInfo"]); err != nil || contracts.DecodeJSON(root["applicationInfo"], &application) != nil || application.Name != appID || application.BundleName != appID {
-		return contracts.InstalledApp{}, nil, invalid
+		return nil, invalid
 	}
 	targets := []contracts.AppLaunchTarget{}
 	modules := map[string]bool{}
 	for _, rawModule := range bundle.Modules {
 		if _, err := webViewUniqueObject(rawModule); err != nil {
-			return contracts.InstalledApp{}, nil, invalid
+			return nil, invalid
 		}
 		var module struct {
 			BundleName      string            `json:"bundleName"`
@@ -58,7 +57,7 @@ func appInspectionMetadata(raw []byte, appID string) (contracts.InstalledApp, []
 			Extensions      []json.RawMessage `json:"extensionInfos"`
 		}
 		if contracts.DecodeJSON(rawModule, &module) != nil || module.BundleName != appID || module.ModuleName == "" || modules[module.ModuleName] || module.MainAbility == nil || module.MainElementName == nil || module.Abilities == nil || module.Extensions == nil || *module.MainAbility != *module.MainElementName {
-			return contracts.InstalledApp{}, nil, invalid
+			return nil, invalid
 		}
 		modules[module.ModuleName] = true
 		abilities := map[string]bool{}
@@ -67,7 +66,7 @@ func appInspectionMetadata(raw []byte, appID string) (contracts.InstalledApp, []
 		for kind, components := range [][]json.RawMessage{module.Abilities, module.Extensions} {
 			for _, rawAbility := range components {
 				if _, err := webViewUniqueObject(rawAbility); err != nil {
-					return contracts.InstalledApp{}, nil, invalid
+					return nil, invalid
 				}
 				var ability struct {
 					Name       string `json:"name"`
@@ -76,14 +75,14 @@ func appInspectionMetadata(raw []byte, appID string) (contracts.InstalledApp, []
 					Type       *int   `json:"type"`
 				}
 				if contracts.DecodeJSON(rawAbility, &ability) != nil || ability.Name == "" || abilities[ability.Name] || ability.BundleName != appID || ability.ModuleName != module.ModuleName {
-					return contracts.InstalledApp{}, nil, invalid
+					return nil, invalid
 				}
 				abilities[ability.Name] = true
 				if ability.Name == *module.MainAbility {
 					mainDeclared = true
 					if kind == 0 {
 						if ability.Type == nil {
-							return contracts.InstalledApp{}, nil, invalid
+							return nil, invalid
 						}
 						mainIsPage = *ability.Type == 1 // AbilityType::PAGE
 					}
@@ -91,14 +90,14 @@ func appInspectionMetadata(raw []byte, appID string) (contracts.InstalledApp, []
 			}
 		}
 		if *module.MainAbility != "" && !mainDeclared {
-			return contracts.InstalledApp{}, nil, invalid
+			return nil, invalid
 		}
 		if mainIsPage {
 			targets = append(targets, contracts.AppLaunchTarget{Ability: *module.MainAbility, Module: module.ModuleName})
 		}
 	}
 	if bundle.EntryModuleName != "" && !modules[bundle.EntryModuleName] {
-		return contracts.InstalledApp{}, nil, invalid
+		return nil, invalid
 	}
 	sort.Slice(targets, func(i, j int) bool {
 		if targets[i].Module == targets[j].Module {
@@ -106,5 +105,5 @@ func appInspectionMetadata(raw []byte, appID string) (contracts.InstalledApp, []
 		}
 		return targets[i].Module < targets[j].Module
 	})
-	return contracts.InstalledApp{AppID: appID, Version: bundle.VersionName}, targets, nil
+	return targets, nil
 }

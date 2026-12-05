@@ -2,14 +2,8 @@ import { useEffect, useState } from "react";
 import { RefreshCw } from "lucide-react";
 import { call } from "../../bridge";
 import { useStudio } from "../../StudioContext";
-import type { ContextSourceView } from "../../studio-state";
+import { contextKindLabel, type ContextSourceView } from "../../studio-state";
 import { Badge, Button, EmptyState, Table } from "../../ui";
-
-const KIND_LABELS: Record<string, string> = {
-  protocol: "协议",
-  code: "代码",
-  knowledge: "知识",
-};
 
 export function DataSources() {
   const { online, workspace, setError, navigate } = useStudio();
@@ -58,13 +52,13 @@ export function DataSources() {
             {
               key: "name",
               label: "来源",
-              render: source => source.name || source.id || source.sourceId || "—",
+              render: source => source.name || source.id || "—",
             },
             {
               key: "kind",
               label: "类型",
               width: 72,
-              render: source => <Badge tone="muted">{KIND_LABELS[source.kind] ?? source.kind}</Badge>,
+              render: source => <Badge tone="muted">{contextKindLabel(source.kind)}</Badge>,
             },
             { key: "plugin", label: "插件", width: 160 },
             {

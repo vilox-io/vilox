@@ -166,23 +166,10 @@ func (o *Orchestrator) ExecuteCell(ctx context.Context, job CellJob) error {
 	if status == rundir.StatusFailed && reason == "" {
 		reason = "STEP_FAILED"
 	}
-	if status == rundir.StatusFailed {
-		if o.deviceGone(ctx, c.device.DeviceID) {
-			reason = "DEVICE_DISCONNECTED"
-		}
-	} else {
+	if status != rundir.StatusFailed {
 		c.failedStep = 0
 	}
 	return nil
-}
-func (o *Orchestrator) deviceGone(ctx context.Context, deviceID string) bool {
-	if o.Authority == nil {
-		return false
-	}
-	check, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-	defer cancel()
-	_, err := o.Authority.LiveDevice(check, deviceID)
-	return err != nil
 }
 
 // attemptFor returns the in-memory cell for one worker operation.

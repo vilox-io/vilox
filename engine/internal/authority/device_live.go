@@ -114,7 +114,6 @@ func (a *Authority) LiveDevice(ctx context.Context, id string) (contracts.Device
 			device.Capabilities = prepared.Capabilities
 			device.Readiness = prepared.Readiness
 			device.Control = prepared.Control
-			device.IosAgentControl = prepared.IosAgentControl
 			device.NativeSequence = prepared.NativeSequence
 		}
 		return device, nil

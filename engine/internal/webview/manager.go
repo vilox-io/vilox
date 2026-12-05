@@ -152,7 +152,7 @@ func (m *Manager) browser(ctx context.Context, s Scope, d contracts.Device, fres
 	if adapter == nil {
 		return nil, errors.New("WEBVIEW_PLATFORM_UNAVAILABLE")
 	}
-	browser, err := adapter.Open(ctx, d, s.App, Options{DebugPort: s.DebugPort}, &resourceSink{})
+	browser, err := adapter.Open(ctx, d, s.App, Options{DebugPort: s.DebugPort})
 	if err != nil {
 		return nil, err
 	}
@@ -561,13 +561,6 @@ func (m *Manager) Execute(ctx context.Context, d contracts.Device, command contr
 	receipt.TerminalBasis = "dom-protocol-reply:" + proof.EvidenceID
 	return receipt, nil
 }
-
-type resourceSink struct{}
-
-func (r *resourceSink) Prepare(context.Context, string, map[string]any) (string, error) {
-	return store.ID("web-resource"), nil
-}
-func (r *resourceSink) Closed(context.Context, string, string) error { return nil }
 
 func (m *Manager) CloseDeviceOwner(ctx context.Context, workspace, owner, device string) error {
 	if device == "" {

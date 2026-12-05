@@ -44,9 +44,9 @@ import {
   type InspectionSnapshot,
 } from "./Inspector";
 import { LogPanel } from "./device/LogPanel";
+import { connectionLabel, deviceKindLabel, deviceStatus, platformLabel } from "../device-display";
 import { WirelessConnection } from "./WirelessConnection";
 import { Preview } from "../Preview";
-import { consoleState } from "./device/status";
 import {
   Badge,
   Banner,
@@ -66,7 +66,6 @@ import "../styles/devices.css";
 type Panel = "inspect" | "logs" | "apps";
 type AddTab = "usb" | "wireless";
 
-const platformNames = { android: "Android", ios: "iOS", harmony: "HarmonyOS" };
 const platformIcons = { android: Bot, ios: Apple, harmony: Hexagon };
 const panelItems = [
   { id: "inspect", label: "元素检查" },
@@ -74,34 +73,9 @@ const panelItems = [
   { id: "apps", label: "App" },
 ];
 
-const kindNames: Record<string, string> = {
-  physical: "真机",
-  simulator: "模拟器",
-  unknown: "环境待确认",
-};
-
-const connectionNames: Record<string, string> = {
-  usb: "USB",
-  wireless: "无线",
-  wifi: "无线",
-  network: "网络",
-  local: "本机",
-  simulator: "模拟器",
-};
-
 function deviceLabel(device?: DeviceView, deviceId = device?.deviceId ?? "") {
-  const name = device?.name.trim();
-  if (name) return name;
   if (!device) return deviceId.slice(-8);
-  return `${platformNames[device.platform]} · ${kindNames[device.kind] ?? "环境待确认"} · ${deviceId.slice(-8)}`;
-}
-
-function deviceKindLabel(device: DeviceView) {
-  return kindNames[device.kind] ?? "环境待确认";
-}
-
-function deviceConnectionText(device: DeviceView) {
-  return connectionNames[device.connection] || device.connection || "连接方式未提供";
+  return device.name?.trim() || `${platformLabel(device.platform)} · ${deviceKindLabel(device.kind)} · ${device.deviceId.slice(-8)}`;
 }
 
 function deviceOccupiedText(device: DeviceView) {
@@ -133,13 +107,9 @@ function PlatformIcon({ device }: { device: DeviceView }) {
 
 interface DevicesPageProps {
   initialDeviceId?: string;
-  initialPanel?: Panel;
 }
 
-export function DevicesPage({
-  initialDeviceId = "",
-  initialPanel = "inspect",
-}: DevicesPageProps) {
+export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
   const {
     workspace,
     devices,
@@ -167,7 +137,7 @@ export function DevicesPage({
     return [...byPlatform.entries()].map(([platform, failure]) => ({ platform, ...failure }));
   }, [deviceFailures]);
   const [selectedId, setSelectedId] = useState(initialDeviceId);
-  const [panel, setPanel] = useState<Panel>(initialPanel);
+  const [panel, setPanel] = useState<Panel>("inspect");
   const [addOpen, setAddOpen] = useState(false);
   const [addTab, setAddTab] = useState<AddTab>("usb");
   const [detailOpen, setDetailOpen] = useState(false);
@@ -221,7 +191,7 @@ export function DevicesPage({
   }, [initialDeviceId, selectedId, visibleDevices]);
 
   const selected = visibleDevices.find(device => device.deviceId === selectedId);
-  const state = selected ? consoleState(selected) : undefined;
+  const state = selected ? deviceStatus(selected) : undefined;
   const inspectionNodes = useMemo(
     () => inspection ? inspectorNodes(inspection.tree) : [],
     [inspection],
@@ -248,9 +218,9 @@ export function DevicesPage({
 
   useEffect(() => {
     if (panel !== "inspect" || !selected || inspection || inspectionBusy ||
-        state?.word === "需要准备" || state?.word === "出错") return;
+        state?.label === "需要准备" || state?.label === "出错") return;
     void inspectTree();
-  }, [panel, selectedId, state?.word]);
+  }, [panel, selectedId, state?.label]);
 
   async function inspectTree() {
     if (!selected || !online || inspectionBusy) return;
@@ -499,9 +469,9 @@ export function DevicesPage({
         <section className="devices-section">
           <h3>基本信息</h3>
           <dl className="devices-kv">
-            <div><dt>平台</dt><dd>{platformNames[selected.platform]} · {deviceKindLabel(selected)}</dd></div>
+            <div><dt>平台</dt><dd>{platformLabel(selected.platform)} · {deviceKindLabel(selected.kind)}</dd></div>
             <div><dt>系统</dt><dd>{selected.osVersion || "—"}</dd></div>
-            <div><dt>连接</dt><dd>{deviceConnectionText(selected)}</dd></div>
+            <div><dt>连接</dt><dd>{connectionLabel(selected.connection)}</dd></div>
             <div><dt>占用</dt><dd>{deviceOccupiedText(selected)}</dd></div>
             <div><dt>设备 ID</dt><dd><code>{selected.deviceId}</code></dd></div>
           </dl>
@@ -509,7 +479,7 @@ export function DevicesPage({
         <section className="devices-section">
           <div className="devices-section-head">
             <h3>执行器</h3>
-            {state && <StatusDot tone={state.tone} label={state.word} />}
+            {state && <StatusDot tone={state.tone} label={state.label} />}
           </div>
           <p className="devices-note">{state?.detail || "执行器状态待确认。"}</p>
         </section>
@@ -558,7 +528,7 @@ export function DevicesPage({
 
       {online && discoveryNotices.map(notice => (
         <Banner key={notice.platform} tone="warn">
-          {platformNames[notice.platform]} 设备读取失败：{notice.reason || notice.message}
+          {platformLabel(notice.platform)} 设备读取失败：{notice.reason || notice.message}
           {notice.reason && notice.reason !== notice.message ? `（${notice.message}）` : ""}
         </Banner>
       ))}
@@ -584,7 +554,7 @@ export function DevicesPage({
             </div>
             <div className="device-list-rows">
               {visibleDevices.map(device => {
-                const itemState = consoleState(device);
+                const itemState = deviceStatus(device);
                 const occupied = deviceOccupiedText(device);
                 return (
                   <button
@@ -596,15 +566,15 @@ export function DevicesPage({
                     <span className="device-list-platform"><PlatformIcon device={device} /></span>
                     <span className="device-list-copy">
                       <strong>{deviceLabel(device)}</strong>
-                      <span>{platformNames[device.platform]} · {deviceKindLabel(device)}</span>
+                      <span>{platformLabel(device.platform)} · {deviceKindLabel(device.kind)}</span>
                       <span>
-                        {[deviceConnectionText(device), occupied !== "未占用" ? occupied : ""]
+                        {[connectionLabel(device.connection), occupied !== "未占用" ? occupied : ""]
                           .filter(Boolean)
                           .join(" · ")}
                       </span>
                       {device.proxy?.hint && <span>{device.proxy.hint}</span>}
                     </span>
-                    <StatusDot tone={itemState.tone} label={itemState.word} />
+                    <StatusDot tone={itemState.tone} label={itemState.label} />
                   </button>
                 );
               })}
@@ -625,9 +595,9 @@ export function DevicesPage({
                 {selected && <PlatformIcon device={selected} />}
                 <div>
                   <strong>{selected ? deviceLabel(selected) : "选择设备"}</strong>
-                  <span>{selected ? `${platformNames[selected.platform]} · ${deviceKindLabel(selected)} · ${selected.osVersion || "系统待确认"}` : ""}</span>
+                  <span>{selected ? `${platformLabel(selected.platform)} · ${deviceKindLabel(selected.kind)} · ${selected.osVersion || "系统待确认"}` : ""}</span>
                 </div>
-                {state && <StatusDot tone={state.tone} label={state.word} />}
+                {state && <StatusDot tone={state.tone} label={state.label} />}
               </div>
               <div className="device-stage-actions">
                 <Button
@@ -721,7 +691,7 @@ export function DevicesPage({
                     {frameBusy && <span className="device-frame-busy">正在操作...</span>}
                   </div>
                   <p className="device-frame-caption">
-                    {selected.name || platformNames[selected.platform]} · {screenSize.width} × {screenSize.height}
+                    {selected.name || platformLabel(selected.platform)} · {screenSize.width} × {screenSize.height}
                   </p>
                 </>
               ) : (

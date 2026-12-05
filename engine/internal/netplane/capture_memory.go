@@ -44,7 +44,6 @@ type captureBuffer struct {
 	data      []byte
 }
 
-func (b *captureBuffer) Len() int      { return len(b.data) }
 func (b *captureBuffer) Bytes() []byte { return b.data }
 
 func (b *captureBuffer) reserve(capacity int) bool {

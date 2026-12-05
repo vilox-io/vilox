@@ -16,7 +16,7 @@ import { CaptureStage, NativeObservationFailure, ObservationFailureCode, NativeA
   NativeComponentLookupFailure, ComponentLookupShape } from './NativeReadError';
 import { freshConditionIntervalMs } from './ComponentChanges';
 interface Selector { nodeId: string; }
-interface Params { app: string; abilityName?: string; launchType?: string; arguments?: Record<string, string>; selector?: Selector; text?: string; replace?: boolean; key?: string; x?: number; y?: number; from?: Array<number>; to?: Array<number>; center?: Array<number>; scale?: number; durationMs?: number; }
+interface Params { app: string; abilityName?: string; arguments?: Record<string, string>; selector?: Selector; text?: string; replace?: boolean; key?: string; x?: number; y?: number; from?: Array<number>; to?: Array<number>; center?: Array<number>; scale?: number; durationMs?: number; }
 interface Viewport { physicalSize: Array<number>; logicalSize: Array<number>; orientation: string; transform: Array<number>; }
 interface NodeFrame { sequence: string; app: string; sessionId: string; rotation: number; width: number; height: number; nodes: Array<UINode>; identities: Array<LayoutIdentity>; png: ArrayBuffer; layoutPurpose: LayoutReadPurpose; layoutBasis: LayoutBasis | undefined; }
 export interface Capture { projection: string; treeStructure?: string; treeComplete?: boolean; tree?: Array<UINode>; screenshot?: string; appContext: string; viewport: Viewport; captureSeq: string; sessionId: string; capture: NativeCaptureEvidence; }
@@ -105,14 +105,14 @@ export class NativeExecutor implements ActPort {
     const action = new NativeAct(this.session, this.allowed, this);
     return action.execute(request, task);
   }
-  async changeGeneration(current: () => void): Promise<string | undefined> {
-    current(); const generation = await this.driver.changeGeneration(); current(); return generation;
+  async changeToken(current: () => void): Promise<string | undefined> {
+    current(); const token = await this.driver.changeToken(); current(); return token;
   }
-  async waitForChange(generation: string | undefined, current: () => void, task: ExecutionTask): Promise<void> {
+  async waitForChange(token: string | undefined, current: () => void, task: ExecutionTask): Promise<void> {
     current();
-    if (generation === undefined) { return; }
+    if (token === undefined) { return; }
     const remaining = task.deadline === undefined ? freshConditionIntervalMs : Math.max(0, task.deadline - actNow());
-    await this.driver.waitForChange(generation, Math.min(freshConditionIntervalMs, remaining));
+    await this.driver.waitForChange(token, Math.min(freshConditionIntervalMs, remaining));
     current();
   }
   async readActFrame(app: string, current: () => void, task: ExecutionTask, purpose: LayoutReadPurpose,
@@ -1092,7 +1092,7 @@ export class NativeExecutor implements ActPort {
           }
           return this.completion('completed', 'home_completed_target_background');
         }
-        default: return this.completion( 'rejected', 'tool receipt required or operation unsupported');
+        default: return this.completion( 'rejected', 'operation unsupported');
       }
         return this.completion( 'completed', 'uitest_operation_promise_completed');
   }

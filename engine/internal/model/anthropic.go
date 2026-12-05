@@ -34,11 +34,11 @@ func (g *Gateway) anthropicMaxTokens(ctx context.Context, c Config) (int64, erro
 	if c.OutputTokenLimit != 0 {
 		return c.OutputTokenLimit, nil
 	}
-	client, err := g.httpClient(c, false)
+	client, err := g.httpClient(c)
 	if err != nil {
 		return 0, err
 	}
-	endpoint, _, err := validateEndpoint(c, false)
+	endpoint, err := url.Parse(c.Endpoint)
 	if err != nil {
 		return 0, err
 	}

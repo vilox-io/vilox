@@ -18,8 +18,6 @@ type PlatformProvider struct {
 	Registry    *AgentRegistry
 	DialAgent   func(context.Context, contracts.Device, string) (*Agent, error)
 	RuntimeBoot func(context.Context, contracts.Device, contracts.NativeHello) (RuntimeBootIdentity, error)
-	// HelloFailure diagnoses the first failed startup read without changing SDK or input outcomes.
-	HelloFailure func(context.Context, contracts.PreparationRecord, error) error
 }
 
 // A runtime boot is separate from the execution session and the host's Agent.
@@ -60,11 +58,7 @@ func (p *PlatformProvider) openAgent(ctx context.Context, d contracts.Device, en
 	return NewAgent(endpoint)
 }
 
-func (p *PlatformProvider) Platform() string       { return p.Name }
-func (p *PlatformProvider) StudioInstance() string { return p.Registry.InstanceID }
-func (p *PlatformProvider) ValidateInstallArtifact(context.Context, contracts.Device, string, string) error {
-	return errors.New("INSTALL_QUALIFICATION_UNAVAILABLE")
-}
+func (p *PlatformProvider) Platform() string { return p.Name }
 func (p *PlatformProvider) Discover(ctx context.Context, selected ...contracts.Device) (Discovery, error) {
 	args := []string{}
 	switch p.Name {
@@ -212,31 +206,12 @@ func (p *PlatformProvider) CurrentHello(ctx context.Context, d contracts.Device)
 		return hello, ErrNativeExecutionStopped
 	}
 	// Liveness is a matching response from this prepared connection. Reading
-	// and hashing the entire historical journal on every heartbeat would make
-	// control depend on test history size. Settlement/recovery validate their
-	// own journal proof; a healthy hello never settles or releases an input.
+	// the entire historical journal on every heartbeat would make control
+	// depend on test history size.
 	return hello, nil
 }
 func (p *PlatformProvider) Execute(ctx context.Context, d contracts.Device, command contracts.NativeCommand) (contracts.NativeExecutionReply, error) {
 	return p.Registry.Execute(ctx, d, command)
-}
-func (p *PlatformProvider) Reset(context.Context, contracts.Device, ResetRequest) (string, error) {
-	return "", errors.New("RESET_GATE_NOT_VERIFIED")
-}
-func (p *PlatformProvider) Boot(ctx context.Context, d contracts.Device) (string, error) {
-	if p.Name != "android" {
-		return "", errors.New("BOOT_IDENTITY_GATE_NOT_VERIFIED")
-	}
-	id := d.DebugTarget
-	b, e := Run(ctx, Command{Tool: p.Tool, Args: []string{"-s", id, "shell", "cat", "/proc/sys/kernel/random/boot_id"}})
-	if e != nil {
-		return "", e
-	}
-	boot := strings.TrimSpace(string(b))
-	if len(boot) != 36 {
-		return "", errors.New("boot identity missing")
-	}
-	return boot, nil
 }
 
 // Qualification is distinct from control liveness: cached UI facts cannot

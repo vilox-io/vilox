@@ -1,0 +1,577 @@
+package netplane
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"crypto/tls"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"dev.vilox/engine/internal/store"
+	"golang.org/x/net/http2"
+)
+
+const captureBodyLimit = 1 << 20
+
+func (n *Netplane) serveCapture(ep *captureEndpoint, w http.ResponseWriter, r *http.Request) {
+	host, _, err := net.SplitHostPort(r.Host)
+	if err != nil {
+		host = r.Host
+	}
+	if r.Method != http.MethodConnect {
+		if r.URL.Scheme == "" {
+			r.URL.Scheme = "http"
+		}
+		if r.URL.Host == "" {
+			r.URL.Host = r.Host
+		}
+		if !n.captureHost(ep, host) {
+			n.forwardUncaptured(w, r, "http")
+			return
+		}
+		n.forwardCapture(w, r, "http", ep)
+		return
+	}
+	n.connectCapture(ep, w, r, host)
+}
+
+func (n *Netplane) connectCapture(ep *captureEndpoint, w http.ResponseWriter, r *http.Request, host string) {
+	hijacker, ok := w.(http.Hijacker)
+	if !ok {
+		http.Error(w, "CONNECT unavailable", http.StatusInternalServerError)
+		return
+	}
+	raw, rw, err := hijacker.Hijack()
+	if err != nil {
+		return
+	}
+	defer raw.Close()
+	if _, err := rw.WriteString("HTTP/1.1 200 Connection Established\r\n\r\n"); err != nil {
+		return
+	}
+	if err := rw.Flush(); err != nil {
+		return
+	}
+	if !n.captureHost(ep, host) {
+		_ = passthrough(r.Context(), &bufferedConn{Conn: raw, reader: rw.Reader}, r.Host)
+		return
+	}
+	first, err := rw.Reader.Peek(1)
+	if err != nil {
+		return
+	}
+	if first[0] != 0x16 {
+		handler := http.HandlerFunc(func(out http.ResponseWriter, in *http.Request) {
+			in.URL.Scheme = "http"
+			in.URL.Host = r.Host
+			n.forwardCapture(out, in, "http", ep)
+		})
+		serveOneConn(&bufferedConn{Conn: raw, reader: rw.Reader}, handler)
+		return
+	}
+	leaf, err := ep.ca.Leaf(host)
+	if err != nil {
+		return
+	}
+	tunnel := tls.Server(&bufferedConn{Conn: raw, reader: rw.Reader}, &tls.Config{
+		MinVersion:   tls.VersionTLS12,
+		Certificates: []tls.Certificate{*leaf},
+		NextProtos:   []string{"h2", "http/1.1"},
+	})
+	if err := tunnel.HandshakeContext(r.Context()); err != nil {
+		return
+	}
+	handler := http.HandlerFunc(func(out http.ResponseWriter, in *http.Request) {
+		in.URL.Scheme = "https"
+		in.URL.Host = r.Host
+		n.forwardCapture(out, in, "https", ep)
+	})
+	if tunnel.ConnectionState().NegotiatedProtocol == "h2" {
+		var server http2.Server
+		server.ServeConn(tunnel, &http2.ServeConnOpts{Handler: handler})
+		return
+	}
+	serveOneConn(tunnel, handler)
+}
+
+func (n *Netplane) forwardUncaptured(w http.ResponseWriter, r *http.Request, scheme string) {
+	if webSocketUpgrade(r) {
+		n.tunnelWebSocket(w, r, scheme, nil, nil, time.Now(), nil, n.captureEnvironment())
+		return
+	}
+	outgoing := r.Clone(r.Context())
+	outgoing.RequestURI = ""
+	if outgoing.URL.Scheme == "" {
+		outgoing.URL.Scheme = scheme
+	}
+	if outgoing.URL.Host == "" {
+		outgoing.URL.Host = r.Host
+	}
+	outgoing.Host = outgoing.URL.Host
+	removeRequestHop(outgoing.Header, r.Header)
+	tlsConfig, err := upstreamTLSClientConfig(n.captureEnvironment())
+	if err != nil {
+		http.Error(w, "upstream TLS trust unavailable", http.StatusBadGateway)
+		return
+	}
+	transport := upstreamTransport(tlsConfig)
+	defer transport.CloseIdleConnections()
+	response, err := transport.RoundTrip(outgoing)
+	if err != nil {
+		panic(http.ErrAbortHandler)
+	}
+	defer response.Body.Close()
+	headers := response.Header.Clone()
+	removeHop(headers)
+	for name, values := range headers {
+		for _, value := range values {
+			w.Header().Add(name, value)
+		}
+	}
+	w.WriteHeader(response.StatusCode)
+	_, _ = io.Copy(w, response.Body)
+}
+
+func serveOneConn(conn net.Conn, handler http.Handler) {
+	done := make(chan struct{})
+	listener := &oneListener{conn: conn, done: done}
+	server := &http.Server{Handler: handler}
+	_ = server.Serve(listener)
+}
+
+func (n *Netplane) captureHost(ep *captureEndpoint, host string) bool {
+	n.capture.mu.Lock()
+	hosts := append([]string(nil), n.capture.hosts...)
+	environment := n.capture.environment
+	n.capture.mu.Unlock()
+	if ep.port == MacProxyPort {
+		patterns := hosts
+		if environment != nil {
+			for name := range environment.hosts {
+				patterns = append(patterns, name)
+			}
+		}
+		return captureHostMatches(host, patterns)
+	}
+	if len(hosts) == 0 {
+		return true
+	}
+	return captureHostMatches(host, hosts)
+}
+
+func captureHostMatches(host string, patterns []string) bool {
+	host = strings.ToLower(strings.TrimSuffix(host, "."))
+	for _, allowed := range patterns {
+		allowed = strings.ToLower(strings.TrimSuffix(allowed, "."))
+		if allowed == host {
+			return true
+		}
+		if strings.HasPrefix(allowed, "*.") && strings.HasSuffix(host, allowed[1:]) {
+			return true
+		}
+	}
+	return false
+}
+
+func (n *Netplane) captureEnvironment() *networkEnvironment {
+	n.capture.mu.Lock()
+	defer n.capture.mu.Unlock()
+	return n.capture.environment
+}
+
+func (n *Netplane) forwardCapture(w http.ResponseWriter, r *http.Request, scheme string, ep *captureEndpoint) {
+	if ep == nil {
+		http.Error(w, "capture endpoint unavailable", http.StatusBadGateway)
+		return
+	}
+	started := time.Now()
+	flow := &Flow{
+		FlowID:      store.ID("flow"),
+		Method:      r.Method,
+		URL:         absoluteURL(r, scheme),
+		Protocol:    r.Proto,
+		SourceLevel: "L3",
+		At:          store.Now(),
+	}
+	if scheme == "http" {
+		flow.SourceLevel = "L2"
+	}
+	flow.Grpc = grpcMediaType(r.Header.Get("Content-Type"))
+	ep.mu.Lock()
+	ep.seq++
+	flow.Seq = ep.seq
+	if len(ep.devices) == 1 {
+		for deviceID := range ep.devices {
+			flow.DeviceID = deviceID
+		}
+	}
+	ep.mu.Unlock()
+	n.publishFlowEvent(ep, flow, "open")
+	flow.RequestHeaders = headerMap(r.Header)
+	requestBody, replay, truncated, err := captureRequestBody(r)
+	if err != nil {
+		http.Error(w, "request body unavailable", http.StatusBadGateway)
+		n.finishFlow(ep, flow, started, "REQUEST_BODY_UNAVAILABLE")
+		return
+	}
+	r.Body = replay
+	flow.Truncated = truncated
+	if !truncated {
+		flow.RequestBodySHA256 = fmt.Sprintf("%x", sha256.Sum256(requestBody))
+	}
+	decodedRequest := decodeCapturedBody(requestBody, r.Header.Get("Content-Encoding"))
+	flow.RequestBody, flow.RequestBodyBase64 = bodyText(decodedRequest)
+
+	matchContext, cancelMatch := context.WithTimeout(r.Context(), 30*time.Second)
+	rule, matchErr := n.matchCaptureRule(matchContext, flow.DeviceID, r, requestBody, truncated, flow.RequestBodySHA256)
+	cancelMatch()
+	if matchErr != nil {
+		flow.Error = "request_match_unavailable"
+		http.Error(w, "request match unavailable", http.StatusBadGateway)
+		n.finishFlow(ep, flow, started, "")
+		return
+	}
+	if rule != nil && rule.Action == "mock" && rule.State != nil {
+		var exhausted string
+		rule, exhausted = n.advanceMockSequence(flow.DeviceID, *rule)
+		switch exhausted {
+		case "passThrough":
+			rule = nil
+		case "failClosed":
+			flow.RuleID = rule.ID
+			flow.Mock = true
+			flow.Error = "mock_sequence_exhausted"
+			http.Error(w, "mock sequence exhausted", http.StatusBadGateway)
+			n.finishFlow(ep, flow, started, "")
+			return
+		}
+	}
+	if rule != nil {
+		flow.RuleID = rule.ID
+		n.recordMockHit(ep.workspace, rule.ID)
+		switch rule.Action {
+		case "error":
+			flow.Error = "injected_error"
+			http.Error(w, "injected network error", http.StatusBadGateway)
+			n.finishFlow(ep, flow, started, "")
+			return
+		case "disconnect":
+			flow.Error = "injected_disconnect"
+			flow.Incomplete = true
+			n.finishFlow(ep, flow, started, "")
+			panic(http.ErrAbortHandler)
+		case "mock":
+			flow.Mock = true
+			flow.Status = rule.Status
+			_, _ = io.Copy(io.Discard, r.Body)
+			if rule.DelayMs > 0 {
+				timer := time.NewTimer(time.Duration(rule.DelayMs) * time.Millisecond)
+				select {
+				case <-timer.C:
+				case <-r.Context().Done():
+					timer.Stop()
+					flow.Error = "request_cancelled"
+					n.finishFlow(ep, flow, started, "")
+					return
+				}
+			}
+			flow.ResponseHeaders = headerMap(rule.Headers)
+			for name, values := range rule.Headers {
+				for _, value := range values {
+					w.Header().Add(name, value)
+				}
+			}
+			body, err := n.mockRuleBody(r.Context(), *rule)
+			if err != nil {
+				flow.Error = "mock_body_unavailable"
+				http.Error(w, "mock body unavailable", http.StatusBadGateway)
+				n.finishFlow(ep, flow, started, "")
+				return
+			}
+			w.Header().Del("Content-Length")
+			if !rule.Grpc {
+				w.Header().Set("Content-Length", strconv.Itoa(len(body)))
+			}
+			if rule.Grpc && rule.GrpcTrailersOnly != nil && !*rule.GrpcTrailersOnly {
+				for name := range rule.Trailers {
+					w.Header().Add("Trailer", name)
+				}
+			}
+			if rule.Grpc && rule.GrpcTrailersOnly != nil && *rule.GrpcTrailersOnly {
+				for name, values := range rule.Trailers {
+					w.Header()[http.CanonicalHeaderKey(name)] = append([]string{}, values...)
+				}
+			}
+			if rule.Status != 0 {
+				w.WriteHeader(int(rule.Status))
+			}
+			_, _ = w.Write(body)
+			if rule.Grpc {
+				flow.ResponseTrailers = headerMap(rule.Trailers)
+				if rule.GrpcTrailersOnly == nil || !*rule.GrpcTrailersOnly {
+					for name, values := range rule.Trailers {
+						w.Header()[http.TrailerPrefix+name] = append([]string{}, values...)
+					}
+				}
+			}
+			stored := body
+			if len(stored) > captureBodyLimit {
+				stored = stored[:captureBodyLimit]
+				flow.Truncated = true
+			}
+			flow.ResponseBody, flow.ResponseBodyBase64 = bodyText(stored)
+			n.finishFlow(ep, flow, started, "")
+			return
+		}
+	}
+
+	outgoing := r.Clone(r.Context())
+	outgoing.Body = r.Body
+	outgoing.RequestURI = ""
+	if outgoing.URL.Scheme == "" {
+		outgoing.URL.Scheme = scheme
+	}
+	if outgoing.URL.Host == "" {
+		outgoing.URL.Host = r.Host
+	}
+	outgoing.Host = outgoing.URL.Host
+	removeRequestHop(outgoing.Header, r.Header)
+	environment := n.captureEnvironment()
+	if environment != nil {
+		environment.applyHeaders(outgoing.Header)
+	}
+	if rule != nil && (rule.Action == "requestHeaders" || len(rule.RequestHeaderOverrides) != 0) {
+		for name, values := range rule.RequestHeaderOverrides {
+			outgoing.Header.Del(name)
+			for _, value := range values {
+				outgoing.Header.Add(name, value)
+			}
+		}
+	}
+	if rule != nil && rule.Direction == "request" {
+		var patched []byte
+		var patchErr error
+		if rule.Action == "jsonPatch" && !jsonMediaType(r.Header.Get("Content-Type")) {
+			patchErr = errors.New("JSON_CONTENT_TYPE_REQUIRED")
+		} else {
+			patched, patchErr = n.applyCapturePatch(ep.workspace, rule, decodedRequest, r.Header.Get("Grpc-Encoding"))
+		}
+		if patchErr == nil {
+			outgoing.Body = io.NopCloser(bytes.NewReader(patched))
+			outgoing.ContentLength = int64(len(patched))
+			outgoing.Header.Del("Content-Encoding")
+			outgoing.Header.Set("Content-Length", strconv.Itoa(len(patched)))
+			flow.RequestBody, flow.RequestBodyBase64 = bodyText(patched)
+			flow.Patched = true
+		} else if rule.OnError != "passThrough" {
+			flow.Incomplete = true
+			flow.Error = "request_rewrite_not_applied"
+			http.Error(w, "request rewrite failed", http.StatusBadGateway)
+			n.finishFlow(ep, flow, started, "")
+			return
+		}
+	}
+	if webSocketUpgrade(r) {
+		n.tunnelWebSocket(w, r, scheme, ep, flow, started, rule, environment)
+		return
+	}
+	tlsConfig, err := upstreamTLSClientConfig(environment)
+	if err != nil {
+		flow.Error = "upstream_tls_config_error"
+		http.Error(w, "upstream TLS trust unavailable", http.StatusBadGateway)
+		n.finishFlow(ep, flow, started, "")
+		return
+	}
+	transport := upstreamTransport(tlsConfig)
+	defer transport.CloseIdleConnections()
+	if environment != nil {
+		address, serverName, authority, overridden := overriddenUpstream(outgoing.URL, scheme, environment)
+		if overridden {
+			outgoing.URL.Host = address
+			outgoing.Host = authority
+			transport.TLSClientConfig.ServerName = serverName
+		}
+	}
+	response, err := transport.RoundTrip(outgoing)
+	if err != nil {
+		flow.Error = "upstream_error"
+		n.finishFlow(ep, flow, started, "")
+		panic(http.ErrAbortHandler)
+	}
+	defer response.Body.Close()
+	flow.Status = int64(response.StatusCode)
+	flow.ResponseHeaders = headerMap(response.Header)
+	flow.Grpc = flow.Grpc || grpcMediaType(response.Header.Get("Content-Type"))
+	headers := response.Header.Clone()
+	removeHop(headers)
+	for name, values := range headers {
+		for _, value := range values {
+			w.Header().Add(name, value)
+		}
+	}
+	for name := range response.Trailer {
+		w.Header().Add("Trailer", name)
+	}
+	responsePatch := rule != nil && (len(rule.JsonPatches) > 0 || rule.Action == "patch") && rule.Direction != "request"
+	if responsePatch {
+		raw, readErr := io.ReadAll(io.LimitReader(response.Body, captureBodyLimit+1))
+		if readErr != nil {
+			flow.Incomplete = true
+			flow.Error = "response_incomplete"
+		}
+		if len(raw) > captureBodyLimit {
+			flow.Truncated = true
+			w.WriteHeader(response.StatusCode)
+			_, _ = w.Write(raw)
+			_, _ = io.Copy(w, response.Body)
+			flow.ResponseBody, flow.ResponseBodyBase64 = bodyText(decodeCapturedBody(raw[:captureBodyLimit], response.Header.Get("Content-Encoding")))
+			flow.ResponseTrailers = headerMap(response.Trailer)
+			n.finishFlow(ep, flow, started, "")
+			return
+		}
+		decoded := decodeCapturedBody(raw, response.Header.Get("Content-Encoding"))
+		flow.ResponseBody, flow.ResponseBodyBase64 = bodyText(decoded)
+		var patched []byte
+		var patchErr error
+		if rule.Action == "jsonPatch" && !jsonMediaType(response.Header.Get("Content-Type")) {
+			patchErr = errors.New("JSON_CONTENT_TYPE_REQUIRED")
+		} else {
+			patched, patchErr = n.applyCapturePatch(ep.workspace, rule, decoded, response.Header.Get("Grpc-Encoding"))
+		}
+		if patchErr == nil {
+			flow.OriginalResponseBody = flow.ResponseBody
+			flow.ResponseBody, flow.ResponseBodyBase64 = bodyText(patched)
+			flow.Patched = true
+			w.Header().Del("Content-Encoding")
+			w.Header().Set("Content-Length", strconv.Itoa(len(patched)))
+			w.WriteHeader(response.StatusCode)
+			_, _ = w.Write(patched)
+		} else {
+			if rule.OnError != "passThrough" {
+				flow.Incomplete = true
+				flow.Error = "response_rewrite_not_applied"
+				http.Error(w, "response rewrite failed", http.StatusBadGateway)
+				n.finishFlow(ep, flow, started, "")
+				return
+			}
+			w.WriteHeader(response.StatusCode)
+			_, _ = w.Write(raw)
+		}
+		flow.ResponseTrailers = headerMap(response.Trailer)
+		n.finishFlow(ep, flow, started, "")
+		return
+	}
+	w.WriteHeader(response.StatusCode)
+	writer := io.Writer(w)
+	if flusher, ok := w.(http.Flusher); ok && (response.ContentLength < 0 || grpcMediaType(response.Header.Get("Content-Type")) || strings.HasPrefix(strings.ToLower(response.Header.Get("Content-Type")), "text/event-stream")) {
+		writer = flushWriter{writer: w, flusher: flusher}
+	}
+	raw, truncated, err := copyCaptureBody(writer, response.Body)
+	if err != nil {
+		flow.Incomplete = true
+		flow.Error = "response_incomplete"
+	}
+	decoded := decodeCapturedBody(raw, response.Header.Get("Content-Encoding"))
+	if truncated {
+		flow.Truncated = true
+	}
+	flow.ResponseBody, flow.ResponseBodyBase64 = bodyText(decoded)
+	for name, values := range response.Trailer {
+		w.Header()[http.TrailerPrefix+name] = append([]string{}, values...)
+	}
+	flow.ResponseTrailers = headerMap(response.Trailer)
+	n.finishFlow(ep, flow, started, "")
+}
+
+type flushWriter struct {
+	writer  io.Writer
+	flusher http.Flusher
+}
+
+func (w flushWriter) Write(body []byte) (int, error) {
+	n, err := w.writer.Write(body)
+	w.flusher.Flush()
+	return n, err
+}
+
+func absoluteURL(r *http.Request, scheme string) string {
+	if r.URL.IsAbs() {
+		return r.URL.String()
+	}
+	host := r.Host
+	return scheme + "://" + host + r.URL.RequestURI()
+}
+
+func captureRequestBody(r *http.Request) ([]byte, io.ReadCloser, bool, error) {
+	if r.Body == nil {
+		return nil, http.NoBody, false, nil
+	}
+	limited := io.LimitReader(r.Body, captureBodyLimit+1)
+	prefix, err := io.ReadAll(limited)
+	if err != nil {
+		return nil, nil, false, err
+	}
+	truncated := len(prefix) > captureBodyLimit
+	raw := prefix
+	if truncated {
+		raw = raw[:captureBodyLimit]
+	}
+	replay := io.MultiReader(bytes.NewReader(prefix), r.Body)
+	return raw, io.NopCloser(replay), truncated, nil
+}
+
+func copyCaptureBody(w io.Writer, body io.Reader) ([]byte, bool, error) {
+	var captured bytes.Buffer
+	buffer := &limitedBuffer{buffer: &captured, limit: captureBodyLimit}
+	_, err := io.Copy(io.MultiWriter(w, buffer), body)
+	return captured.Bytes(), buffer.truncated, err
+}
+
+type limitedBuffer struct {
+	buffer    *bytes.Buffer
+	limit     int
+	truncated bool
+}
+
+func (w *limitedBuffer) Write(body []byte) (int, error) {
+	remaining := w.limit - w.buffer.Len()
+	if remaining > 0 {
+		if len(body) < remaining {
+			remaining = len(body)
+		}
+		_, _ = w.buffer.Write(body[:remaining])
+		if remaining < len(body) {
+			w.truncated = true
+		}
+	} else if len(body) != 0 {
+		w.truncated = true
+	}
+	return len(body), nil
+}
+
+func decodeCapturedBody(raw []byte, encoding string) []byte {
+	decoded, err := DecodeHTTPContent(raw, encoding)
+	if err != nil {
+		return raw
+	}
+	if len(decoded) > captureBodyLimit {
+		return decoded[:captureBodyLimit]
+	}
+	return decoded
+}
+
+func bodyText(body []byte) (string, bool) {
+	if utf8.Valid(body) {
+		return string(body), false
+	}
+	return base64.StdEncoding.EncodeToString(body), true
+}

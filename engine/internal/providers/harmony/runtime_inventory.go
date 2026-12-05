@@ -27,8 +27,6 @@ type emulatorRuntime struct {
 	Architecture string `json:"hw.cpu.arch"`
 	InstancePath string `json:"instancePath"`
 	ImageRoot    string `json:"imageRoot"`
-	HostPID      int    `json:"-"`
-	HostStart    string `json:"-"`
 }
 
 var emulatorUUID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
@@ -215,17 +213,12 @@ func consumeEmulatorPath(args, flag, path string) (string, bool) {
 	return before + " " + after, true
 }
 
-func (p *Provider) emulatorProcess(ctx context.Context, pid string) (string, error) {
-	raw, err := providers.Run(ctx, providers.Command{Tool: p.processTool, Args: []string{"-ww", "-p", pid, "-o", "lstart=,comm="}})
-	fields := strings.Fields(string(raw))
-	if err != nil || len(fields) < 6 || strings.Join(fields[5:], " ") != p.emulatorTool {
-		return "", errors.New("HARMONY_SIMULATOR_EXECUTABLE_UNAVAILABLE")
+func (p *Provider) emulatorProcess(ctx context.Context, pid string) error {
+	raw, err := providers.Run(ctx, providers.Command{Tool: p.processTool, Args: []string{"-ww", "-p", pid, "-o", "comm="}})
+	if err != nil || strings.TrimSpace(string(raw)) != p.emulatorTool {
+		return errors.New("HARMONY_SIMULATOR_EXECUTABLE_UNAVAILABLE")
 	}
-	start := strings.Join(fields[:5], " ")
-	if _, err := time.Parse("Mon Jan 2 15:04:05 2006", start); err != nil {
-		return "", errors.New("HARMONY_SIMULATOR_PROCESS_START_INVALID")
-	}
-	return start, nil
+	return nil
 }
 
 func emulatorListenerPorts(raw []byte, pid string) ([]string, bool) {
@@ -342,8 +335,7 @@ func (p *Provider) liveEmulatorInventory(ctx context.Context, listed []emulatorR
 			if !match {
 				continue
 			}
-			before, err := p.emulatorProcess(ctx, fields[1])
-			if err != nil {
+			if err := p.emulatorProcess(ctx, fields[1]); err != nil {
 				live.failedUUIDs[instance.UUID] = true
 				live.failures = append(live.failures, providers.DiscoveryFailure{Kind: "simulator", Source: "emulator", Code: "HARMONY_SIMULATOR_PROCESS_UNAVAILABLE", Message: "HARMONY_SIMULATOR_PROCESS_UNAVAILABLE"})
 				continue
@@ -369,7 +361,6 @@ func (p *Provider) liveEmulatorInventory(ctx context.Context, listed []emulatorR
 				continue
 			}
 			instance.Port = port
-			instance.HostPID, instance.HostStart = pid, before
 			live.instances[target] = instance
 		}
 	}

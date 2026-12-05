@@ -572,7 +572,7 @@ func protobufScalar(value protoreflect.Value, field protoreflect.FieldDescriptor
 	return nil
 }
 
-func headerMap(header http.Header) map[string]string {
+func headerMap(header map[string][]string) map[string]string {
 	result := map[string]string{}
 	for name, values := range header {
 		result[name] = strings.Join(values, ", ")
