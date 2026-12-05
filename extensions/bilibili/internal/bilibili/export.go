@@ -10,7 +10,6 @@ import (
 	"strings"
 
 	"dev.vilox/engine/extensions/bilibili/internal/netplane"
-	"dev.vilox/engine/internal/contracts"
 )
 
 type ExportFile struct {
@@ -22,9 +21,9 @@ type CommandExport struct {
 	Files   []ExportFile `json:"files"`
 }
 type ExportInput struct {
-	Flow       contracts.Flow `json:"flow"`
-	Body       []byte         `json:"bodyBase64"`
-	Descriptor []byte         `json:"descriptorBase64,omitempty"`
+	Flow       Flow   `json:"flow"`
+	Body       []byte `json:"bodyBase64"`
+	Descriptor []byte `json:"descriptorBase64,omitempty"`
 }
 
 func quote(value string) string { return "'" + strings.ReplaceAll(value, "'", "'\"'\"'") + "'" }

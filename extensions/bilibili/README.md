@@ -277,7 +277,7 @@ The decoder protocol is independent of the Goblin action:
 
 ```json
 {"type":"init","flowId":"fixture-flow","flow":{"flowId":"fixture-flow","url":"https://fixture.invalid/bilibili.broadcast.v1.BroadcastTunnel/CreateTunnel"}}
-{"type":"chunk","flowId":"fixture-flow","chunk":{"flowId":"fixture-flow","sequence":"1","kind":"body","direction":"response","offset":"0","evidenceId":"captured-evidence","hash":"captured-sha256","bodyBase64":"AAAAAAA="}}
+{"type":"chunk","flowId":"fixture-flow","chunk":{"flowId":"fixture-flow","sequence":"1","kind":"body","direction":"response","offset":"0","evidenceId":"captured-evidence","bodyBase64":"AAAAAAA="}}
 {"type":"end","flowId":"fixture-flow","complete":true}
 ```
 

@@ -108,7 +108,7 @@ func (p *Provider) installUiTestBridge(ctx context.Context, r contracts.Preparat
 	if _, err = providers.Run(ctx, providers.Command{Tool: p.Tool, Args: []string{"-t", r.BaseDevice.DebugTarget, "file", "send", path, remote}}); err != nil {
 		return providers.PreparationResult{}, err
 	}
-	return providers.PreparationResult{Resources: providers.FinishedResources(r, index, true)}, nil
+	return providers.PreparationResult{Resources: providers.FinishedResources(r, index)}, nil
 }
 
 type uiTestBridge struct {
@@ -186,7 +186,7 @@ func (p *Provider) startUiTestBridge(ctx context.Context, r contracts.Preparatio
 		return providers.PreparationResult{}, err
 	}
 	if err := uiTestBridgeRequest(ctx, bridge, "hello"); err == nil {
-		return providers.PreparationResult{Resources: providers.FinishedResources(r, index, true)}, nil
+		return providers.PreparationResult{Resources: providers.FinishedResources(r, index)}, nil
 	}
 	ready, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
@@ -217,7 +217,7 @@ func (p *Provider) startUiTestBridge(ctx context.Context, r contracts.Preparatio
 	}
 	for {
 		if err := uiTestBridgeRequest(ready, bridge, "hello"); err == nil {
-			return providers.PreparationResult{Resources: providers.FinishedResources(r, index, true)}, nil
+			return providers.PreparationResult{Resources: providers.FinishedResources(r, index)}, nil
 		}
 		select {
 		case <-ready.Done():

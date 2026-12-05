@@ -54,7 +54,7 @@ func (p *PlatformProvider) SetupParameters(ctx context.Context, r *contracts.Pre
 		r.Parameters["systemDialogApps"] = system
 	}
 	r.Parameters["teamId"] = prep.TeamID
-	r.BindingProof = map[string]any{"preparationId": r.PreparationID, "platformIdentityRef": r.BaseDevice.PlatformIdentityRef, "processKey": ProcessKey(*r), "debugTarget": r.BaseDevice.DebugTarget, "artifact": artifact}
+	r.Bindings = map[string]any{"preparationId": r.PreparationID, "platformIdentityRef": r.BaseDevice.PlatformIdentityRef, "processKey": ProcessKey(*r), "debugTarget": r.BaseDevice.DebugTarget, "artifact": artifact}
 	return nil
 }
 func (p *PlatformProvider) SaveBootstrap(r contracts.PreparationRecord, b NativeBootstrap) error {
@@ -127,7 +127,7 @@ func (p *PlatformProvider) ConnectPrepared(ctx context.Context, r contracts.Prep
 		failure := &PrepareError{Code: code, BeforeEffect: transportClosed, Cause: cause}
 		failed := PreparationResult{}
 		if transportClosed {
-			failed.Resources = FinishedResources(r, index, false)
+			failed.Resources = FinishedResources(r, index)
 		}
 		return failed, failure
 	}
@@ -227,7 +227,7 @@ func (p *PlatformProvider) ConnectPrepared(ctx context.Context, r contracts.Prep
 		return PreparationResult{Binding: binding}, err
 	}
 	keep = true
-	return PreparationResult{Device: next, Binding: binding, Resources: FinishedResources(r, index, true)}, nil
+	return PreparationResult{Device: next, Binding: binding, Resources: FinishedResources(r, index)}, nil
 }
 
 // SystemConfigurationApps declares configuration applications whose native

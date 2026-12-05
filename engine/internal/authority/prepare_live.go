@@ -30,7 +30,7 @@ func (a *Authority) PrepareDevice(ctx context.Context, id string, preparation pr
 		State:           "preparing",
 		BaseDevice:      device,
 		CandidateDevice: device,
-		BindingProof:    map[string]any{},
+		Bindings:        map[string]any{},
 		Parameters:      map[string]any{},
 		CreatedAt:       time.Now().UTC().Format(time.RFC3339Nano),
 		UpdatedAt:       time.Now().UTC().Format(time.RFC3339Nano),
@@ -52,7 +52,7 @@ func (a *Authority) PrepareDevice(ctx context.Context, id string, preparation pr
 			record.CandidateDevice = result.Device
 		}
 		for key, value := range result.Binding {
-			record.BindingProof[key] = value
+			record.Bindings[key] = value
 		}
 	}
 	prepared := providers.Prepared{Device: record.CandidateDevice}

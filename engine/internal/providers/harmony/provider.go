@@ -156,9 +156,9 @@ func (p *Provider) PlanPreparation(ctx context.Context, r contracts.PreparationR
 		if _, err := uiTestBridgeArtifact(artifact, architecture); err != nil {
 			return r, &providers.PrepareError{Code: "HARMONY_UITEST_BRIDGE_ARTIFACT_INVALID", BeforeEffect: true}
 		}
-		r.BindingProof["harmonyUiTestArchitecture"] = architecture
+		r.Bindings["harmonyUiTestArchitecture"] = architecture
 	}
-	r.BindingProof["harmonyUiTestBackend"] = backend
+	r.Bindings["harmonyUiTestBackend"] = backend
 	providers.AddStep(&r, "install")
 	providers.AddStep(&r, "install_test")
 	providers.AddStep(&r, "configure")
@@ -183,12 +183,12 @@ func (p *Provider) ExecutePreparation(ctx context.Context, r contracts.Preparati
 		if err := p.startEditorService(r); err != nil {
 			return providers.PreparationResult{}, err
 		}
-		return providers.PreparationResult{Resources: providers.FinishedResources(r, index, true)}, nil
+		return providers.PreparationResult{Resources: providers.FinishedResources(r, index)}, nil
 	case "editor_forward":
 		if err := p.openEditorForward(ctx, r); err != nil {
 			return providers.PreparationResult{}, err
 		}
-		return providers.PreparationResult{Resources: providers.FinishedResources(r, index, true)}, nil
+		return providers.PreparationResult{Resources: providers.FinishedResources(r, index)}, nil
 	case "uitest_material":
 		return p.installUiTestBridge(ctx, r, index)
 	case "uitest_forward":
@@ -196,7 +196,7 @@ func (p *Provider) ExecutePreparation(ctx context.Context, r contracts.Preparati
 		if err := p.PlatformProvider.ForwardHarmony(ctx, r.DeviceID, target, port, providers.HarmonyUiTestDevicePort); err != nil {
 			return providers.PreparationResult{}, err
 		}
-		return providers.PreparationResult{Resources: providers.FinishedResources(r, index, true)}, nil
+		return providers.PreparationResult{Resources: providers.FinishedResources(r, index)}, nil
 	case "uitest_start":
 		return p.startUiTestBridge(ctx, r, index)
 	case "configure":
@@ -219,13 +219,13 @@ func (p *Provider) ExecutePreparation(ctx context.Context, r contracts.Preparati
 			}
 			binding["harmonyUiTestForwardPort"] = capturePort
 		}
-		return providers.PreparationResult{Binding: binding, Resources: providers.FinishedResources(r, index, true)}, nil
+		return providers.PreparationResult{Binding: binding, Resources: providers.FinishedResources(r, index)}, nil
 	case "forward":
 		port := providers.BindingInt(r, "forwardPort")
 		if e := p.PlatformProvider.ForwardHarmony(ctx, r.DeviceID, target, port, providers.HarmonyNativeDevicePort); e != nil {
 			return providers.PreparationResult{}, e
 		}
-		return providers.PreparationResult{Resources: providers.FinishedResources(r, index, true)}, nil
+		return providers.PreparationResult{Resources: providers.FinishedResources(r, index)}, nil
 	case "launch":
 		_, raw, e := p.LoadBootstrap(r)
 		if e != nil {
@@ -239,7 +239,7 @@ func (p *Provider) ExecutePreparation(ctx context.Context, r contracts.Preparati
 		if e = p.startRunner(r, []string{"-t", target, "shell", strings.Join(words, " ")}); e != nil {
 			return providers.PreparationResult{}, e
 		}
-		return providers.PreparationResult{Resources: providers.FinishedResources(r, index, true)}, nil
+		return providers.PreparationResult{Resources: providers.FinishedResources(r, index)}, nil
 	case "native_connect":
 		result, err := p.ConnectPrepared(ctx, r, index, providers.BindingString(r, "endpoint"))
 		if err != nil {
@@ -265,5 +265,5 @@ func (p *Provider) executeHAPInstallation(ctx context.Context, r contracts.Prepa
 	if _, err := providers.Run(ctx, providers.Command{Tool: p.Tool, Args: harmonyInstallArgsFor(r.BaseDevice.DebugTarget, artifact, false), Timeout: 5 * time.Minute}); err != nil {
 		return providers.PreparationResult{}, err
 	}
-	return providers.PreparationResult{Resources: providers.FinishedResources(r, index, true)}, nil
+	return providers.PreparationResult{Resources: providers.FinishedResources(r, index)}, nil
 }

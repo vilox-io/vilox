@@ -291,9 +291,6 @@ func (o *Orchestrator) appOperation(ctx context.Context, c *cellRun, operation s
 			wire["abilityName"] = ability
 		}
 	}
-	if launchType := getString(params, "launchType"); launchType != "" {
-		wire["launchType"] = launchType
-	}
 	var observation contracts.NativeCaptureRef
 	if operation == "background" {
 		raw, observeErr := c.provider.Observe(stepCtx, c.device, contracts.ObserveTree, providers.CaptureOptions{})

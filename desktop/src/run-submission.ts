@@ -75,7 +75,7 @@ export interface RunGet {
 }
 
 export type RunExport = ReproExportResult;
-export type RunImport = ReproImportResult & { cases: string[]; mocks: string[]; runId?: string };
+export type RunImport = ReproImportResult;
 
 export const rpc = call as unknown as <T>(
   method: string,

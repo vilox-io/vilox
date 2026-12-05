@@ -10,7 +10,6 @@ import (
 
 	"dev.vilox/engine/extensions/bilibili/internal/bilibili"
 	"dev.vilox/engine/extensions/bilibili/internal/netplane"
-	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/digest"
 )
 
@@ -247,7 +246,7 @@ func flowDecode(ctx context.Context, data []byte, descriptor string) (bilibili.F
 	return result, nil
 }
 
-func flowBody(flow contracts.Flow, direction string, payloads map[string][]byte) ([]byte, string, error) {
+func flowBody(flow bilibili.Flow, direction string, payloads map[string][]byte) ([]byte, string, error) {
 	ref, decodedRef, encoding, hash, size := flow.RequestBodyRef, flow.RequestDecodedBodyRef, flow.RequestContentEncoding, flow.RequestHash, flow.RequestSize
 	if direction == "response" {
 		ref, decodedRef, encoding, hash, size = flow.ResponseBodyRef, flow.ResponseDecodedBodyRef, flow.ResponseContentEncoding, flow.ResponseHash, flow.ResponseSize

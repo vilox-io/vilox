@@ -49,7 +49,7 @@ func (d *mossWebsocket) pending() bool { return d.started }
 
 // RFC 7692 negotiation is read from the captured handshake, never guessed from
 // payload bytes. The decoder keeps each sender's own LZ77 context when agreed.
-func websocketCompression(flow contracts.Flow, direction string) (*mossWebsocket, error) {
+func websocketCompression(flow bilibili.Flow, direction string) (*mossWebsocket, error) {
 	d := &mossWebsocket{window: 32768, refs: []string{}}
 	response := headerValue(flow.ResponseHeaders, "sec-websocket-extensions")
 	if response == "" {

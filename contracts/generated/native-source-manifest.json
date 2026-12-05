@@ -1,6 +1,6 @@
 {
   "android": {
-    "sourceHash": "fd2b5d45e01cab4a7e2d25968e4fa6fa72750cb6407c1469a337c417f3976525",
+    "sourceHash": "e8471c29ee9df3a415aae890c0fd679cc7f97a3f8f0765cf0fc3ba7d0121046c",
     "files": [
       {
         "path": "device/android/app/build.gradle.kts",
@@ -12,7 +12,7 @@
       },
       {
         "path": "device/android/app/src/main/assets/schema.json",
-        "sha256": "3ca2a8d0ae6b9ace9a88a10487bbd37b292221562a615014add484a0f75b2f94"
+        "sha256": "97a186c677d6a294b6743f27e2cac36c7e93e821158126d9c01747d4ba1a7b6d"
       },
       {
         "path": "device/android/app/src/main/java/dev/vilox/mobile/AccessibilityNodes.kt",
@@ -112,7 +112,7 @@
       },
       {
         "path": "device/android/app/src/main/java/dev/vilox/mobile/protocol/Generated.kt",
-        "sha256": "a00a4439c63e1a117ea0f09855ac6bec30bdd9c2c4aa27387f7fd216eff423fc"
+        "sha256": "0b05d944b5bc7089e6b060c5db56dcff81ea3c0bc59520259b8fc71b3d973c7e"
       },
       {
         "path": "device/android/app/src/main/res/drawable-nodpi/vilox_icon.png",
@@ -145,7 +145,7 @@
     ]
   },
   "ios": {
-    "sourceHash": "399aee55931fd4ebcb0c7738a0b51b40f281665c64662eb4067b69538d39115d",
+    "sourceHash": "5b0981eb65dd312c6b521d0d44c0c43a15f3c06cf4ec242f6b9896a72c485d1f",
     "files": [
       {
         "path": "device/ios/Assets.xcassets/AppIcon.appiconset/Contents.json",
@@ -197,7 +197,7 @@
       },
       {
         "path": "device/ios/Shared/Generated.swift",
-        "sha256": "7abb491acaeb7b9c1dba1bed8748d609303bac9e889194813d0f7c92eeab23b0"
+        "sha256": "e04107836feb9dccb367bda66603aa3681f6403b310cf51e3fd5c17ed9400097"
       },
       {
         "path": "device/ios/Shared/JSONValue.swift",
@@ -209,7 +209,7 @@
       },
       {
         "path": "device/ios/Shared/schema.json",
-        "sha256": "3ca2a8d0ae6b9ace9a88a10487bbd37b292221562a615014add484a0f75b2f94"
+        "sha256": "97a186c677d6a294b6743f27e2cac36c7e93e821158126d9c01747d4ba1a7b6d"
       },
       {
         "path": "device/ios/Vilox.xcodeproj/project.pbxproj",
@@ -226,7 +226,7 @@
     ]
   },
   "harmony": {
-    "sourceHash": "4fb983b75561feaedd6fced89cd53a0573991854df829dcbe4750850891ceea0",
+    "sourceHash": "328fba46aad51de10090c5142ac78a45759a93c9b99cf81eb47c73fcbe20c4ec",
     "files": [
       {
         "path": "device/harmony/AppScope/app.json5",
@@ -346,7 +346,7 @@
       },
       {
         "path": "device/harmony/entry/src/main/ets/protocol/Generated.ets",
-        "sha256": "2d4cb565b3de62f74dca5735355b5d2b660a7e51802779f51ddc3888104f637c"
+        "sha256": "8ca14bf9d951d7068032d29a4d3ed49c655fdcf7c0f308d53c2d1656cfea6729"
       },
       {
         "path": "device/harmony/entry/src/main/module.json5",
@@ -370,7 +370,7 @@
       },
       {
         "path": "device/harmony/entry/src/main/resources/rawfile/schema.json",
-        "sha256": "3ca2a8d0ae6b9ace9a88a10487bbd37b292221562a615014add484a0f75b2f94"
+        "sha256": "97a186c677d6a294b6743f27e2cac36c7e93e821158126d9c01747d4ba1a7b6d"
       },
       {
         "path": "device/harmony/entry/src/ohosTest/ets/pages/Index.ets",
