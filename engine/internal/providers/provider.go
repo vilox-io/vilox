@@ -2,11 +2,17 @@ package providers
 
 import (
 	"context"
+	"encoding/json"
+
 	"dev.vilox/engine/internal/contracts"
 )
 
+// RawObservation is decoded strictly from the native observe reply, so every
+// field the executors send must be declared here even when Engine only
+// forwards it.
 type RawObservation struct {
 	Projection      contracts.ObservationProjection
+	Capture         json.RawMessage `json:"capture"`
 	TreeStructure   string
 	TreeComplete    *bool
 	Tree            []contracts.UINode
@@ -22,9 +28,7 @@ type Preparation struct {
 	WorkspaceID                               string
 }
 type Prepared struct {
-	BindingProof map[string]any
-	Device       contracts.Device
-	Resources    []contracts.ResourceClosure
+	Device contracts.Device
 }
 type ResetRequest struct{ Mode, App, Artifact string }
 
@@ -33,20 +37,11 @@ type CaptureOptions struct {
 	Keyboard bool
 }
 
-// ToolExecutor is the platform's App/installer port, separate from the native
-// UI RPC. Its reply describes the actual platform tool, never an invented
-// executor response or a test verdict.
-type ToolExecutor interface {
-	ExecuteTool(context.Context, contracts.Device, contracts.NativeCommand) (contracts.Receipt, error)
-}
-
 // A failed endpoint or inventory source cannot erase verified neighbours.
-// CompletedKinds establishes absence only for those runtime inventories.
-type DiscoveryFailure struct{ Kind, DebugTarget, Code string }
+type DiscoveryFailure struct{ Kind, DebugTarget, Source, Code, Message string }
 type Discovery struct {
-	Devices        []contracts.Device
-	CompletedKinds []string
-	Failures       []DiscoveryFailure
+	Devices  []contracts.Device
+	Failures []DiscoveryFailure
 }
 
 type Provider interface {
@@ -60,7 +55,7 @@ type Provider interface {
 	AppContext(context.Context, contracts.Device) (string, error)
 	Observe(context.Context, contracts.Device, contracts.ObservationProjection, CaptureOptions) (RawObservation, error)
 	Execute(context.Context, contracts.Device, contracts.NativeCommand) (contracts.NativeExecutionReply, error)
-	Reset(context.Context, contracts.Device, ResetRequest) (string, error)
+	Reset(context.Context, contracts.Device, ResetRequest) error
 	Boot(context.Context, contracts.Device) (string, error)
 	SetDeviceProxy(context.Context, contracts.Device, string) error
 	ClearDeviceProxy(context.Context, contracts.Device) error

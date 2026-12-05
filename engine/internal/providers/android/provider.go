@@ -147,9 +147,8 @@ func (p *Provider) executeNativePreparation(ctx context.Context, r contracts.Pre
 	case "native_connect":
 		process, e := p.waitNativeEndpoint(ctx, r, transport)
 		if e != nil {
-			proof := "native-listener-transport-not-opened:" + r.PreparationID
 			return providers.PreparationResult{Resources: providers.FinishedResources(r, index, false)},
-				&providers.PrepareError{Code: e.Error(), BeforeEffect: true, Proof: proof, Cause: e}
+				&providers.PrepareError{Code: e.Error(), BeforeEffect: true, Cause: e}
 		}
 		result, e := p.nativeProviderOnTransport(transport).ConnectPrepared(ctx, r, index, process.Endpoint)
 		if e != nil {

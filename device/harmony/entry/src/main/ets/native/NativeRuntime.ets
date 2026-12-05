@@ -1,7 +1,7 @@
 import util from '@ohos.util';
 import { abilityDelegatorRegistry } from '@kit.TestKit';
 import { NativeCommand, NativeExecutionReply, NativeExecutionStatus, NativeSessionStopResult, NativeHello, NativeAppContext,
-  NativeActRequest, NativeActResult, NativeActQuery, NativeActQueryResult } from '../protocol/Generated';
+  NativeActRequest, NativeActResult } from '../protocol/Generated';
 import { ExecutionSession, ExecutionTask, ExecutionAdmissionFailure } from './ExecutionSession';
 import { Bootstrap } from './Connection';
 import { NativeExecutor, Capture } from './NativeExecutor';
@@ -136,19 +136,6 @@ export class NativeRuntime {
       if (result.failure === undefined && task.deadline !== undefined && actNow() >= task.deadline) { result.failure = 'TIMEOUT'; }
       return result;
     } finally { this.session.finish(task); }
-  }
-  async queryAct(request: NativeActQuery): Promise<NativeActQueryResult> {
-    this.session.requireSession(request.sessionId);
-    const record = this.actions.get(request.actionId);
-    if (record === undefined) { return { actionId: request.actionId, status: 'unknown' }; }
-    if (record.result === undefined && request.waitMs !== undefined && request.waitMs > 0) {
-      let timer: number = -1;
-      try {
-        await Promise.race([record.promise!, new Promise<void>((resolve: () => void): void => { timer = setTimeout(resolve, request.waitMs!); })]);
-      } finally { clearTimeout(timer); }
-    }
-    return record.result === undefined ? { actionId: request.actionId, status: 'running' } :
-      { actionId: request.actionId, status: 'finished', result: record.result };
   }
   async execute(command: NativeCommand): Promise<NativeExecutionReply> {
     let task: ExecutionTask;

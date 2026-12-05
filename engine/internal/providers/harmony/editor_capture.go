@@ -34,6 +34,8 @@ type harmonyBootstrap struct {
 type editorCaptureService struct {
 	server *http.Server
 	lane   sync.Mutex
+	route  editorCarrier
+	target string
 }
 type editorCaptureRequest struct {
 	PreparationID string `json:"preparationId"`
@@ -162,23 +164,53 @@ func (p *Provider) startEditorService(r contracts.PreparationRecord) error {
 	if err != nil {
 		return err
 	}
+	service := &editorCaptureService{route: route, target: r.BaseDevice.DebugTarget}
+	service.server = &http.Server{ReadHeaderTimeout: 3 * time.Second, ReadTimeout: 3 * time.Second,
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) { p.serveEditorCapture(service, r, w, request) })}
 	p.editorMu.Lock()
-	defer p.editorMu.Unlock()
 	if p.editorServices == nil {
 		p.editorServices = map[string]*editorCaptureService{}
 	}
-	if _, exists := p.editorServices[r.PreparationID]; exists {
-		return errors.New("HARMONY_EDITOR_SERVICE_ALREADY_OWNED")
+	if previous, exists := p.editorServices[r.DeviceID]; exists {
+		delete(p.editorServices, r.DeviceID)
+		p.editorMu.Unlock()
+		p.stopEditorService(context.Background(), previous)
+		p.editorMu.Lock()
 	}
 	listener, err := net.Listen("tcp4", route.hostAddress)
 	if err != nil {
+		if current, owned := p.editorServices[r.DeviceID]; owned && current == service {
+			delete(p.editorServices, r.DeviceID)
+		}
+		p.editorMu.Unlock()
 		return err
 	}
-	service := &editorCaptureService{}
-	service.server = &http.Server{ReadHeaderTimeout: 3 * time.Second, ReadTimeout: 3 * time.Second,
-		Handler: http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) { p.serveEditorCapture(service, r, w, request) })}
-	p.editorServices[r.PreparationID] = service
+	p.editorServices[r.DeviceID] = service
+	p.editorMu.Unlock()
 	go func() { _ = service.server.Serve(listener) }()
+	return nil
+}
+
+// stopEditorService closes the host listener and removes the exact reverse
+// mapping this service created. It runs outside editorMu: both operations wait
+// on the device or on in-flight requests and must not serialize unrelated ones.
+func (p *Provider) stopEditorService(ctx context.Context, service *editorCaptureService) {
+	_ = service.server.Close()
+	if service.target != "" {
+		stop, cancel := context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
+		_, _ = providers.Run(stop, providers.Command{Tool: p.Tool, Args: []string{"-t", service.target, "rport", "rm", service.route.deviceNode, service.route.hostNode}, Timeout: 10 * time.Second})
+	}
+}
+
+func (p *Provider) Close(ctx context.Context) error {
+	p.editorMu.Lock()
+	services := p.editorServices
+	p.editorServices = nil
+	p.editorMu.Unlock()
+	for _, service := range services {
+		p.stopEditorService(ctx, service)
+	}
 	return nil
 }
 func (p *Provider) serveEditorCapture(service *editorCaptureService, r contracts.PreparationRecord, w http.ResponseWriter, request *http.Request) {

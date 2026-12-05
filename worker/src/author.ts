@@ -253,8 +253,6 @@ export function finalizeRegistrations(config: Record<string, unknown>): void {
   for (const registration of runtime().tests) {
     registration.hooks = (runtime().hooks ?? []).filter(hook => hook.file === registration.file);
     const options = { ...registration.options };
-    if (options.retry === undefined && projectRun?.retry?.max !== undefined)
-      options.retry = projectRun.retry.max;
     if (options.timeoutMs === undefined && projectRun?.timeouts?.test)
       options.timeoutMs = duration(projectRun.timeouts.test);
     if (
@@ -267,20 +265,7 @@ export function finalizeRegistrations(config: Record<string, unknown>): void {
       if (values !== undefined && (!Array.isArray(values) || values.length === 0 || new Set(values).size !== values.length || values.some(value => !(allowed as readonly string[]).includes(value))))
         throw new Error("INVALID_TEST_TARGET_SELECTOR");
     }
-    const recovery = options.recovery ?? projectRun.recovery;
-    if (recovery !== undefined) {
-      if (!recovery || typeof recovery !== "object" || Array.isArray(recovery) ||
-          !Number.isSafeInteger(recovery.max) || recovery.max < 0 ||
-          !["beforeEach", "reset"].includes(recovery.baseline) ||
-          recovery.timeoutMs !== undefined && (!Number.isSafeInteger(recovery.timeoutMs) || recovery.timeoutMs < 1))
-        throw new Error("INVALID_CASE_RECOVERY_POLICY");
-      if (recovery.max > 0 && recovery.baseline === "beforeEach" && !registration.hooks.some(hook => hook.stage === "beforeEach"))
-        throw new Error("CASE_RECOVERY_BASELINE_REQUIRED");
-      if (recovery.max > 0 && recovery.baseline === "reset" && (!options.reset || Object.keys(options.reset).length === 0))
-        throw new Error("CASE_RECOVERY_BASELINE_REQUIRED");
-      options.recovery = { ...recovery, timeoutMs: recovery.timeoutMs ?? 30000 };
-    }
-    if (!validAuthorOptions(options) || !Number.isSafeInteger(options.retry) || (options.retry as number) < 0)
+    if (!validAuthorOptions(options))
       throw new Error("INVALID_AUTHOR_TEST_OPTIONS");
     registration.options = options;
     registration.hash = hash(

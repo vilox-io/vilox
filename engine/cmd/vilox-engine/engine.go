@@ -200,7 +200,7 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 	server := &api.Server{Media: media, Logs: logs, Store: db, Authority: a, Orchestrator: orch, Net: n, Model: gateway, Protocol: protocolSources, Socket: c.socket, OperatorSocket: client.OperatorSocket(c.socket)}
 	orch.RecordLogs = logs.Record
 	studioFinished := startup.begin("studio.open")
-	studio, e := openStudio(c, media.ServeScreen)
+	studio, e := openStudio(c, media.ServeVideo)
 	studioFinished(e)
 	if e != nil {
 		return e
@@ -226,7 +226,7 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 	server.Runtime = lifecycle
 	lifecycle.ShutdownTimeout = orchestrator.ShutdownTimeout
 	lifecycle.SetShutdown(func(ctx context.Context) error {
-		return errors.Join(shutdownEngine(ctx, orch, n, registry.Processes, db))
+		return errors.Join(shutdownEngine(ctx, orch, n, registry.Processes, db), harmonyProvider.Close(ctx))
 	}, cancel)
 	var browserDone <-chan error
 	if studio != nil {

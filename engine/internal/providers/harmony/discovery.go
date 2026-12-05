@@ -61,14 +61,10 @@ func (p *Provider) Discover(ctx context.Context, selected ...contracts.Device) (
 	if err != nil {
 		return providers.Discovery{}, err
 	}
-	report.CompletedKinds = []string{"physical", "unknown"}
 	if runtimes.err != nil {
-		report.Failures = append(report.Failures, providers.DiscoveryFailure{Kind: "simulator", Code: "HARMONY_SIMULATOR_INVENTORY_UNAVAILABLE"})
+		report.Failures = append(report.Failures, providers.DiscoveryFailure{Kind: "simulator", Source: "emulator", Code: "HARMONY_SIMULATOR_INVENTORY_UNAVAILABLE", Message: runtimes.err.Error()})
 	} else {
 		report.Failures = append(report.Failures, runtimes.failures...)
-		if len(runtimes.failures) == 0 {
-			report.CompletedKinds = append(report.CompletedKinds, "simulator")
-		}
 	}
 	identified := make([]contracts.Device, len(report.Devices))
 	failed := make([]bool, len(report.Devices))
@@ -108,7 +104,7 @@ func (p *Provider) Discover(ctx context.Context, selected ...contracts.Device) (
 	result := make([]contracts.Device, 0, len(identified))
 	for index, d := range identified {
 		if failed[index] {
-			report.Failures = append(report.Failures, providers.DiscoveryFailure{Kind: d.Kind, DebugTarget: d.DebugTarget, Code: "HARMONY_IDENTITY_INVALID"})
+			report.Failures = append(report.Failures, providers.DiscoveryFailure{Kind: d.Kind, DebugTarget: d.DebugTarget, Source: "hdc", Code: "HARMONY_IDENTITY_INVALID", Message: "HARMONY_IDENTITY_INVALID"})
 		} else {
 			result = append(result, d)
 		}

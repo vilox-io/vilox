@@ -125,7 +125,7 @@ function StudioShell() {
             <div className="shell-alerts">
               {!studio.online && (
                 <div className="ui-banner ui-banner--warn" role="status">
-                  <span className="ui-banner-message">引擎未连接，设备和运行暂不可用</span>
+                  <span className="ui-banner-message">与 Engine 断开</span>
                   <span className="ui-banner-action">
                     <Button size="sm" disabled={studio.connection === "connecting"} onClick={studio.reconnect}>
                       重新连接

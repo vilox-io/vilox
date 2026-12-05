@@ -9,6 +9,7 @@ import {
   deviceName,
   formatDuration,
   getRun,
+  runDuration,
 } from "../run-submission";
 import { Badge, Button, Dialog, EmptyState, Field, Select, Skeleton } from "../ui";
 import { RunStatusBadge, countCells } from "./LiveRun";
@@ -135,12 +136,12 @@ export function RunComparison({
               <div>
                 <span>运行 A</span>
                 <RunStatusBadge status={left.run.status} />
-                <small>{leftCounts.passed} 通过 · {leftCounts.failed} 失败 · {formatDuration(left.result?.durationMs)}</small>
+                <small>{leftCounts.passed} 通过 · {leftCounts.failed} 失败 · {formatDuration(runDuration(left.run, left.result ?? null))}</small>
               </div>
               <div>
                 <span>运行 B</span>
                 <RunStatusBadge status={right.run.status} />
-                <small>{rightCounts.passed} 通过 · {rightCounts.failed} 失败 · {formatDuration(right.result?.durationMs)}</small>
+                <small>{rightCounts.passed} 通过 · {rightCounts.failed} 失败 · {formatDuration(runDuration(right.run, right.result ?? null))}</small>
               </div>
             </div>
             <div className="s4-table-scroll">

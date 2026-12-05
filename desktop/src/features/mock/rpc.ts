@@ -4,6 +4,7 @@ import type {
   MockRule,
   MockScene,
   NetworkEnvironmentStatus,
+  NetworkFlowSummary,
 } from "../../generated/protocol";
 
 export interface CaptureStart {
@@ -15,20 +16,15 @@ export interface CaptureCA {
   installed?: boolean;
 }
 
-export interface CaptureFlowSummary {
-  flowId: string;
+export type CaptureFlowSummary = Omit<NetworkFlowSummary, "urlPreview" | "methodPreview" | "ruleIdPreview"> & {
   seq?: number;
-  deviceId?: string;
   method: string;
   url: string;
-  status?: number;
-  at: string;
-  durationMs?: number;
+  ruleId?: string;
   mock?: boolean;
   patched?: boolean;
-  truncated?: boolean;
   error?: string;
-}
+};
 
 export interface CaptureFlow extends CaptureFlowSummary {
   protocol?: string;

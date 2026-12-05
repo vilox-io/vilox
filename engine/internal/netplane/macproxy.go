@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net"
+	"net/netip"
 	"net/url"
 	"os"
 	"os/exec"
@@ -72,6 +73,103 @@ func primaryNetworkService(ctx context.Context) (string, error) {
 		}
 	}
 	return "", errors.New("MAC_NETWORK_SERVICE_UNAVAILABLE")
+}
+
+// macLANAddress returns the IPv4 address of the first active hardware
+// interface in the macOS network service order that has a routable IPv4
+// address. The default route is never consulted: a TUN VPN owns it while
+// physical devices must reach the Mac over Wi-Fi or Ethernet. Tunnel,
+// loopback, bridge and wireless-sidecar interfaces are skipped, as are
+// link-local and benchmarking ranges. When no service qualifies the error
+// is explicit; no fallback address is ever invented.
+func macLANAddress(ctx context.Context) (netip.Addr, error) {
+	order, err := runMacCommand(ctx, "/usr/sbin/networksetup", "-listnetworkserviceorder")
+	if err != nil {
+		return netip.Addr{}, err
+	}
+	for _, device := range networkServiceDevices(string(order)) {
+		if lanInterfaceExcluded(device) {
+			continue
+		}
+		iface, err := net.InterfaceByName(device)
+		if err != nil {
+			continue
+		}
+		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagRunning == 0 {
+			continue
+		}
+		addresses, err := iface.Addrs()
+		if err != nil {
+			continue
+		}
+		for _, address := range addresses {
+			prefix, ok := address.(*net.IPNet)
+			if !ok {
+				continue
+			}
+			ip, ok := netip.AddrFromSlice(prefix.IP)
+			if !ok {
+				continue
+			}
+			ip = ip.Unmap()
+			if !ip.Is4() || !lanAddressRoutable(ip) {
+				continue
+			}
+			return ip, nil
+		}
+	}
+	return netip.Addr{}, errors.New("CAPTURE_LAN_ADDRESS_UNAVAILABLE")
+}
+
+// networkServiceDevices lists the interface devices in network service
+// order, skipping disabled services.
+func networkServiceDevices(order string) []string {
+	devices := []string{}
+	disabled := false
+	for _, line := range strings.Split(order, "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "(") && !strings.HasPrefix(line, "(Hardware") {
+			_, name, ok := strings.Cut(line, ") ")
+			if !ok {
+				disabled = false
+				continue
+			}
+			disabled = strings.HasPrefix(name, "*")
+			continue
+		}
+		if disabled {
+			continue
+		}
+		if !strings.HasPrefix(line, "(Hardware Port: ") {
+			continue
+		}
+		if _, device, ok := strings.Cut(line, "Device: "); ok {
+			devices = append(devices, strings.TrimSuffix(device, ")"))
+		}
+	}
+	return devices
+}
+
+func lanInterfaceExcluded(device string) bool {
+	for _, prefix := range []string{"utun", "ipsec", "bridge", "awdl", "llw", "lo"} {
+		if strings.HasPrefix(device, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+// lanAddressRoutable reports whether ip is a routable IPv4 a phone on the
+// LAN can dial: no loopback, no link-local, no benchmarking range.
+func lanAddressRoutable(ip netip.Addr) bool {
+	if ip.IsLoopback() || ip.IsLinkLocalUnicast() {
+		return false
+	}
+	octets := ip.As4()
+	if octets[0] == 198 && octets[1]&0xfe == 18 {
+		return false
+	}
+	return true
 }
 
 func parseMacProxySetting(output []byte) macProxySetting {

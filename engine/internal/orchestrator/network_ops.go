@@ -72,7 +72,6 @@ func (o *Orchestrator) networkRecordStop(c *cellRun, params map[string]any) step
 func networkRecordingValue(c *cellRun, recording *networkRecordingState) contracts.NetworkRecording {
 	value := contracts.NetworkRecording{
 		RecordingID:  recording.id,
-		BindingID:    c.device.DeviceID,
 		AttemptID:    c.attemptID,
 		State:        recording.state,
 		StartedAt:    recording.startedAt,
@@ -142,11 +141,10 @@ func (o *Orchestrator) networkFlows(c *cellRun, params map[string]any) stepOutco
 	return stepOutcome{Value: map[string]any{
 		"evidenceId": evidenceID,
 		"facts": map[string]any{
-			"bindingId": "device:" + c.device.DeviceID,
-			"readAt":    time.Now().UTC().Format(time.RFC3339Nano),
-			"complete":  true,
-			"hasMore":   len(facts) >= limit,
-			"flows":     facts,
+			"readAt":   time.Now().UTC().Format(time.RFC3339Nano),
+			"complete": true,
+			"hasMore":  len(facts) >= limit,
+			"flows":    facts,
 		},
 	}}
 }
@@ -191,7 +189,6 @@ func (o *Orchestrator) networkFields(c *cellRun, params map[string]any) stepOutc
 	}
 	facts := map[string]any{
 		"flowId":       flowID,
-		"bindingId":    "device:" + flow.DeviceID,
 		"part":         part,
 		"readAt":       time.Now().UTC().Format(time.RFC3339Nano),
 		"evidenceRefs": []string{},
@@ -249,11 +246,10 @@ func (o *Orchestrator) networkRequest(ctx context.Context, c *cellRun, params ma
 		}
 	}
 	result := map[string]any{
-		"bindingId": "device:" + c.device.DeviceID,
-		"readAt":    time.Now().UTC().Format(time.RFC3339Nano),
-		"requests":  o.capturedRequests(c, matched),
-		"count":     len(matched),
-		"complete":  true,
+		"readAt":   time.Now().UTC().Format(time.RFC3339Nano),
+		"requests": o.capturedRequests(c, matched),
+		"count":    len(matched),
+		"complete": true,
 	}
 	if obligationID == "" {
 		return stepOutcome{Value: result}
@@ -282,11 +278,10 @@ func (o *Orchestrator) networkRequestRecording(c *cellRun, params map[string]any
 	}
 	matched := o.recordingFlows(c, recording.afterSeq, recording.throughSeq, match)
 	result := map[string]any{
-		"bindingId": "device:" + c.device.DeviceID,
-		"readAt":    time.Now().UTC().Format(time.RFC3339Nano),
-		"requests":  o.capturedRequests(c, matched),
-		"count":     len(matched),
-		"complete":  true,
+		"readAt":   time.Now().UTC().Format(time.RFC3339Nano),
+		"requests": o.capturedRequests(c, matched),
+		"count":    len(matched),
+		"complete": true,
 	}
 	obligationID := getString(params, "obligationId")
 	if obligationID == "" {
@@ -359,7 +354,6 @@ func (o *Orchestrator) networkObserve(c *cellRun, params map[string]any) stepOut
 		}
 	}
 	return stepOutcome{Value: map[string]any{
-		"bindingId":       "device:" + c.device.DeviceID,
 		"readAt":          time.Now().UTC().Format(time.RFC3339Nano),
 		"afterSeq":        maxSeq,
 		"requests":        o.capturedRequests(c, matched),
@@ -404,8 +398,8 @@ func (o *Orchestrator) networkMock(ctx context.Context, c *cellRun, params map[s
 	c.mocks = append(c.mocks, registration)
 	total := c.applyMocks()
 	return stepOutcome{Value: map[string]any{
-		"mockId": registration.id, "bindingId": "device:" + c.device.DeviceID,
-		"version": "1", "rulesHash": "", "ruleRevision": "", "rules": total,
+		"mockId":  registration.id,
+		"version": "1", "rules": total,
 	}}
 }
 
@@ -482,8 +476,8 @@ func (o *Orchestrator) networkReplay(ctx context.Context, c *cellRun, params map
 	c.mocks = append(c.mocks, registration)
 	total := c.applyMocks()
 	return stepOutcome{Value: map[string]any{
-		"mockId": registration.id, "bindingId": "device:" + c.device.DeviceID,
-		"version": "1", "rulesHash": "", "ruleRevision": "", "rules": total,
+		"mockId":  registration.id,
+		"version": "1", "rules": total,
 	}}
 }
 
@@ -564,8 +558,6 @@ func (o *Orchestrator) networkProxy(ctx context.Context, c *cellRun) stepOutcome
 	}
 	return stepOutcome{Value: contracts.NetworkProxyEndpoint{
 		RouteID:        "route:" + c.device.DeviceID,
-		SessionID:      c.device.SessionID,
-		BindingID:      "device:" + c.device.DeviceID,
 		ProxyAddress:   proxy,
 		SourceStrength: "route-only",
 		EndpointID:     "proxy:" + proxy,
@@ -601,7 +593,6 @@ func decoderInput(flow netplane.Flow) ([]byte, error) {
 	payloads := map[string][]byte{}
 	input := contracts.Flow{
 		FlowID:              flow.FlowID,
-		BindingID:           flow.BindingID,
 		DeviceID:            flow.DeviceID,
 		Method:              flow.Method,
 		URL:                 flow.URL,
@@ -624,8 +615,6 @@ func decoderInput(flow netplane.Flow) ([]byte, error) {
 		GrpcStatus:          flowHeader(flow.ResponseTrailers, flow.ResponseHeaders, "Grpc-Status"),
 		GrpcStatusMessage:   flowHeader(flow.ResponseTrailers, flow.ResponseHeaders, "Grpc-Message"),
 		RequestComplete:     !flow.Truncated,
-		SessionID:           flow.SessionID,
-		Generation:          flow.Generation,
 		Lifecycle:           "open",
 	}
 	if flow.Status != 0 && !flow.Incomplete {

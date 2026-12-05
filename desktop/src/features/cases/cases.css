@@ -862,6 +862,27 @@
   flex: 1;
 }
 
+.case-record-live {
+  display: grid;
+  justify-items: center;
+}
+
+.case-record-live .case-device-frame {
+  touch-action: none;
+}
+
+.case-record-live .live-preview {
+  position: absolute;
+}
+
+.case-record-live .preview-media {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  user-select: none;
+}
+
 .case-history-list {
   display: grid;
   border: var(--border-width) solid var(--border);

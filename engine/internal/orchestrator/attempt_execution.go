@@ -213,7 +213,7 @@ func (c *cellRun) prepare(ctx context.Context) error {
 	if mode == "reinstall" && artifact == "" {
 		return errors.New("REINSTALL_ARTIFACT_REQUIRED")
 	}
-	_, err := c.provider.Reset(ctx, c.device, providers.ResetRequest{Mode: mode, App: c.appID, Artifact: artifact})
+	err := c.provider.Reset(ctx, c.device, providers.ResetRequest{Mode: mode, App: c.appID, Artifact: artifact})
 	return err
 }
 

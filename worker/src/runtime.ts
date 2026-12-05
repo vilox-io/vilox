@@ -15,8 +15,8 @@ export interface TestOptions {
       | Record<string, unknown>
       | ((row: Record<string, string>) => Record<string, unknown>);
   };
+  /** Accepted in authored cases as an explicit no-retry declaration. No runner retries or recovers a failed case. */
   retry?: number;
-  recovery?: { max: number; baseline: "beforeEach" | "reset"; timeoutMs?: number };
   timeoutMs?: number;
 }
 export interface Registration {

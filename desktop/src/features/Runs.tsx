@@ -9,12 +9,12 @@ import {
   RotateCcw,
   Search,
 } from "lucide-react";
-import { subscribe } from "../bridge";
 import { useStudio } from "../StudioContext";
 import {
   type CaseSummary,
   type DeviceLike,
   type RunCell,
+  type RunAttachment,
   type RunFlow,
   type RunGet,
   type RunPlan,
@@ -62,6 +62,7 @@ import {
 } from "../ui";
 import { LiveRun, RunStats, RunStatusBadge, countCells } from "./LiveRun";
 import { AssertionSummary, RunTrace, useEngineFile } from "./RunTrace";
+import { RunAttachments } from "./RunAttachments";
 import { ReportAppReceipts } from "./ReportAppReceipts";
 import { ReportDeviceSnapshots } from "./ReportDeviceSnapshots";
 import { RunComparison } from "./RunComparison";
@@ -169,7 +170,7 @@ function runCaseTitle(run: RunPlan | undefined, caseId: string, caseIndex: Map<s
 }
 
 function runTitles(run: RunPlan | RunSummary, caseIndex: Map<string, CaseSummary>) {
-  if (run.caseTitles?.length) return run.caseTitles;
+  if ("caseTitles" in run && run.caseTitles?.length) return run.caseTitles;
   return (run.cases ?? []).map(item => typeof item === "string"
     ? caseTitle(item, caseIndex)
     : item.title || caseTitle(item.path, caseIndex));
@@ -202,7 +203,7 @@ function buildMatrix(
     for (const deviceId of deviceIds) {
       const key = cellKey(caseId, deviceId);
       if (plannedKeys && !plannedKeys.has(key) && !latestResults.has(key)) continue;
-      cells[deviceId] = latestResults.get(key) ?? { caseId, deviceId, status: fallback };
+      cells[deviceId] = latestResults.get(key) ?? { caseId, deviceId, status: fallback, durationMs: 0, failedStep: 0 };
     }
     const failed = Object.values(cells).filter(cell => cell?.status === "failed").length;
     const result = resultCells.find(cell => cell.caseId === caseId);
@@ -620,6 +621,7 @@ function RunDetail({
   devices,
   cells,
   steps,
+  attachments,
   stepsLoading,
   stepsError,
   selectedStepIndex,
@@ -640,6 +642,7 @@ function RunDetail({
   devices: readonly DeviceLike[];
   cells: RunCell[];
   steps: RunStep[];
+  attachments: RunAttachment[];
   stepsLoading: boolean;
   stepsError: string;
   selectedStepIndex: number;
@@ -657,6 +660,15 @@ function RunDetail({
   const [tab, setTab] = useState<DetailTab>("steps");
   const selectedStep = steps.find(step => step.index === selectedStepIndex);
   const failedAssertion = steps.find(step => step.index === cell.failedStep)?.assertion;
+  const attachmentsByStep = useMemo(() => {
+    const map = new Map<number, RunAttachment[]>();
+    for (const attachment of attachments) {
+      const step = attachment.step ?? 0;
+      if (!map.has(step)) map.set(step, []);
+      map.get(step)!.push(attachment);
+    }
+    return map;
+  }, [attachments]);
   useEffect(() => {
     setTab("steps");
   }, [cell.caseId, cell.deviceId]);
@@ -718,6 +730,7 @@ function RunDetail({
               error={stepsError}
               selectedIndex={selectedStepIndex}
               onSelect={onSelectStep}
+              attachmentsByStep={attachmentsByStep}
             />
           )}
           {tab === "screenshot" && (
@@ -740,13 +753,20 @@ function RunDetail({
             />
           )}
         </div>
+
+        <RunAttachments
+          workspace={workspace}
+          runId={run.runId}
+          cell={cell}
+          attachments={attachments}
+        />
       </div>
     </aside>
   );
 }
 
 export default function RunsPage() {
-  const { workspace, workspaceInfo, devices, online, route } = useStudio();
+  const { workspace, workspaceInfo, devices, online, route, subscribeEngineEvents } = useStudio();
   const [runs, setRuns] = useState<RunSummary[]>([]);
   const [caseIndex, setCaseIndex] = useState<Map<string, CaseSummary>>(new Map());
   const [selectedRunId, setSelectedRunId] = useState("");
@@ -790,21 +810,15 @@ export default function RunsPage() {
 
   useEffect(() => {
     if (!workspace || !online) return;
-    let stopped = false;
-    let unsubscribe: (() => void) | undefined;
-    void subscribe(workspace, () => {
+    const unsubscribe = subscribeEngineEvents(() => {
       window.clearTimeout(eventTimer.current);
       eventTimer.current = window.setTimeout(() => setRevision(value => value + 1), 300);
-    }, () => {}).then(stop => {
-      if (stopped) stop();
-      else unsubscribe = stop;
     });
     return () => {
-      stopped = true;
       window.clearTimeout(eventTimer.current);
-      unsubscribe?.();
+      unsubscribe();
     };
-  }, [workspace, online]);
+  }, [workspace, online, subscribeEngineEvents]);
 
   useEffect(() => {
     if (!workspace || !online) return;
@@ -985,13 +999,13 @@ export default function RunsPage() {
   const failedCells = matrix.cells.filter(cell => cell.status === "failed");
   const statsRun: RunPlan = selectedRun ?? {
     runId: selectedRunId,
-    status: selectedSummary?.status,
-    cases: selectedSummary?.cases,
-    devices: selectedSummary?.devices,
-    deviceIds: selectedSummary?.deviceIds,
+    kind: selectedSummary?.kind ?? "run",
+    status: selectedSummary?.status ?? "queued",
+    cases: (selectedSummary?.cases ?? []).map(path => ({ caseId: path, path })),
+    devices: selectedSummary?.devices ?? [],
     startedAt: selectedSummary?.startedAt,
     finishedAt: selectedSummary?.finishedAt,
-    createdAt: selectedSummary?.createdAt,
+    createdAt: selectedSummary?.createdAt ?? "",
     rerunOf: selectedSummary?.rerunOf,
   };
 
@@ -1276,6 +1290,7 @@ export default function RunsPage() {
             devices={deviceList}
             cells={matrix.cells}
             steps={steps}
+            attachments={selectedResult?.attachments?.[selectedCellWithTitle.caseId + "/" + selectedCellWithTitle.deviceId] ?? []}
             stepsLoading={stepsLoading}
             stepsError={stepsError}
             selectedStepIndex={selectedStepIndex}

@@ -3,10 +3,8 @@ package api
 import (
 	"context"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
-	"strconv"
 
 	"dev.vilox/engine/internal/authz"
 	"dev.vilox/engine/internal/contracts"
@@ -103,16 +101,13 @@ func createWorkspace(ctx context.Context, db *store.Store, x map[string]any) (co
 	if e != nil {
 		return contracts.Workspace{}, e
 	}
-	w := contracts.Workspace{WorkspaceID: store.ID("workspace"), Name: str(x, "name"), Root: root, Apps: apps, AllowedApps: map[string][]string{}, BackendOrigins: stringsParam(x, "backendOrigins"), Policy: map[string]any{"flaky": "strict", "unattendedBorrowManualNet": false, "systemDialogs": "accept", "mcp": map[string]any{"view": true, "device": false, "network": false, "run": false, "freeze": false}, "program": map[string]any{"view": true, "device": false, "network": false, "run": false}}, Evidence: map[string]any{"retentionDays": 90, "maxBytes": "21474836480"}, CreatedAt: store.Now()}
+	w := contracts.Workspace{WorkspaceID: store.ID("workspace"), Name: str(x, "name"), Root: root, Apps: apps, AllowedApps: map[string][]string{}, BackendOrigins: stringsParam(x, "backendOrigins"), Policy: map[string]any{"systemDialogs": "accept", "mcp": map[string]any{"view": true, "device": false, "network": false, "run": false}, "program": map[string]any{"view": true, "device": false, "network": false, "run": false}}, CreatedAt: store.Now()}
 	if raw, exists := x["networkEnvironment"]; exists {
 		value, err := decodeParams[contracts.NetworkEnvironment](raw)
 		if err != nil {
 			return contracts.Workspace{}, err
 		}
 		w.NetworkEnvironment = &value
-	}
-	for key, value := range object(x, "evidence") {
-		w.Evidence[key] = value
 	}
 	if err := validateWorkspace(w); err != nil {
 		return contracts.Workspace{}, err
@@ -166,22 +161,6 @@ func validateWorkspace(w contracts.Workspace) error {
 	}
 	if w.WorkspaceID == "" {
 		return errors.New("WORKSPACE_REQUIRED")
-	}
-	for key, value := range w.Evidence {
-		switch key {
-		case "retentionDays":
-			n, ok := contracts.JSONInteger(value)
-			if !ok || n < 1 || n > 3650 {
-				return errors.New("INVALID_RETENTION_DAYS")
-			}
-		case "maxBytes":
-			n, err := strconv.ParseInt(fmt.Sprint(value), 10, 64)
-			if err != nil || n < 1 {
-				return errors.New("INVALID_RETENTION_MAX_BYTES")
-			}
-		default:
-			return errors.New("EVIDENCE_CONFIG_FIELD_UNKNOWN")
-		}
 	}
 	return nil
 }

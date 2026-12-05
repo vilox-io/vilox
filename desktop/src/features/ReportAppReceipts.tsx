@@ -3,11 +3,9 @@ import { platformLabel } from "../run-submission";
 import { Badge } from "../ui";
 
 function commitRows(run: RunPlan): RunCommit[] {
-  if (Array.isArray(run.commits)) return run.commits;
   if (!run.commits) return [];
   return Object.entries(run.commits).map(([source, value]) => {
-    if (typeof value === "string") return { source, sha: value };
-    return { source: value.repo || source, sha: value.sha, fallback: value.fallback };
+    return { source, sha: value.sha, fallback: value.fallback };
   });
 }
 
@@ -31,20 +29,18 @@ function sceneLabel(value: unknown) {
 export function ReportAppReceipts({ run }: { run: RunPlan }) {
   const app = run.app;
   const commits = commitRows(run);
-  const scene = sceneLabel(run.mockScene ?? run.scene);
+  const scene = sceneLabel(run.scene);
   if (!app && !commits.length && !run.environment) {
     return <p className="s4-muted">这次运行没有记录 App 或环境信息。</p>;
   }
   return (
     <div className="s4-facts">
       <dl>
-        {app?.name && <div><dt>App</dt><dd>{app.name}</dd></div>}
-        {app?.appId && <div><dt>App ID</dt><dd><code>{app.appId}</code></dd></div>}
         {app?.platform && <div><dt>平台</dt><dd>{platformLabel(app.platform)}</dd></div>}
-        {(app?.version || app?.build) && (
+        {app?.build && (
           <div>
             <dt>版本</dt>
-            <dd>{[app.version, app.build && `构建 ${app.build}`].filter(Boolean).join(" · ")}</dd>
+            <dd>{`构建 ${app.build}`}</dd>
           </div>
         )}
         {(app?.source || app?.path) && (

@@ -38,13 +38,8 @@ func New(s *store.Store) (*Store, error) {
 }
 
 func (s *Store) Put(ctx context.Context, workspace, kind string, body []byte) (contracts.EvidenceItem, error) {
-	item, _, err := s.PutPinned(ctx, workspace, kind, body)
-	return item, err
-}
-
-func (s *Store) PutPinned(ctx context.Context, workspace, kind string, body []byte) (contracts.EvidenceItem, func(), error) {
 	if err := ctx.Err(); err != nil {
-		return contracts.EvidenceItem{}, nil, err
+		return contracts.EvidenceItem{}, err
 	}
 	id := store.ID("ev")
 	sum := sha256.Sum256(body)
@@ -54,12 +49,12 @@ func (s *Store) PutPinned(ctx context.Context, workspace, kind string, body []by
 		CreatedAt: time.Now().UTC().Format(time.RFC3339Nano), Availability: "available",
 	}
 	if err := os.WriteFile(filepath.Join(s.root, id+".bin"), body, 0600); err != nil {
-		return contracts.EvidenceItem{}, nil, err
+		return contracts.EvidenceItem{}, err
 	}
 	s.mu.Lock()
 	s.items[id] = record{item: item, workspace: workspace}
 	s.mu.Unlock()
-	return item, func() {}, nil
+	return item, nil
 }
 
 func (s *Store) ReadOwned(ctx context.Context, id, workspace string) ([]byte, contracts.EvidenceItem, func(), error) {

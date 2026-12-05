@@ -56,18 +56,11 @@ func (s *Server) deviceOperation(ctx context.Context, _ authz.Principal, r contr
 		}
 		return result, err
 	case "device.screen":
-		if webRequest(ctx) {
-			path, err := s.Media.ScreenPath(ctx, str(x, "deviceId"), int(number(x, "fps")), int(number(x, "maxSide")))
-			if err != nil {
-				return nil, err
-			}
-			return map[string]any{"url": path}, nil
-		}
-		url, err := s.Media.Screen(ctx, str(x, "deviceId"), int(number(x, "fps")), int(number(x, "maxSide")))
+		ticket, err := s.Media.Ticket(ctx, str(x, "deviceId"), int(number(x, "fps")), int(number(x, "maxSide")), webRequest(ctx))
 		if err != nil {
 			return nil, err
 		}
-		return map[string]any{"url": url}, nil
+		return ticket, nil
 	case "device.logs":
 		return s.Logs.Open(ctx, str(x, "deviceId"), str(x, "since"))
 	default:

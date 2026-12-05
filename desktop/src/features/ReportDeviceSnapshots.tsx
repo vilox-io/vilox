@@ -29,10 +29,10 @@ export function ReportDeviceSnapshots({
               {failed ? <Badge tone="err">{failed} 失败</Badge> : <Badge tone="ok">{passed} 通过</Badge>}
             </div>
             <p>
-              {platformLabel(device?.platform ?? deviceCells[0]?.platform)}
+              {platformLabel(device?.platform)}
               {" · "}
-              {deviceKindLabel(device?.kind ?? deviceCells[0]?.kind)}
-              {(device?.osVersion ?? deviceCells[0]?.osVersion) && ` · ${device?.osVersion ?? deviceCells[0]?.osVersion}`}
+              {deviceKindLabel(device?.kind)}
+              {device?.osVersion && ` · ${device.osVersion}`}
             </p>
           </div>
         );
