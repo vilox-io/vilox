@@ -7,13 +7,11 @@ on:
       workspace:
         description: Registered Vilox workspace ID on this runner
         required: true
+      workspaceRoot:
+        description: Absolute workspace root that holds cases/ and receives runs/
+        required: true
       device:
         description: Explicit iOS device or simulator ID owned by this job
-        required: true
-      coverage:
-        description: Exact iOS platform and runtime kind required by this job
-        type: choice
-        options: ['ios:simulator', 'ios:physical']
         required: true
       project:
         description: Exact named iOS project declared in vilox.config.ts
@@ -34,18 +32,19 @@ jobs:
       - uses: actions/checkout@v4
       - name: Verify installed distribution
         run: vilox version --json
-      - name: Run and produce the original sealed report and captured evidence
+      - name: Run the case and wait for its terminal status
         env:
           VILOX_WORKSPACE: ${{ inputs.workspace }}
-          VILOX_DEVICE: ${{ inputs.device }}
-          VILOX_COVERAGE: ${{ inputs.coverage }}
-          VILOX_PROJECT: ${{ inputs.project }}
-          VILOX_TEST_FILE: ${{ inputs.files }}
-        run: vilox test "$VILOX_TEST_FILE" --project "$VILOX_PROJECT" --coverage "$VILOX_COVERAGE" --device "$VILOX_DEVICE" --reporter junit,html,trace --output "$RUNNER_TEMP/vilox-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
-      - name: Preserve JUnit, HTML, trace ZIP and manifest receipt even on failure
+        run: >-
+          vilox run start
+          --cases '["${{ inputs.files }}"]'
+          --device-ids '["${{ inputs.device }}"]'
+          --project '${{ inputs.project }}'
+          --wait
+      - name: Preserve run.json, result.json, steps and captured evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: vilox-ios-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/vilox-${{ github.run_id }}-${{ github.run_attempt }}/
+          path: ${{ inputs.workspaceRoot }}/runs/
           if-no-files-found: warn

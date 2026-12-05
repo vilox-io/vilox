@@ -1068,7 +1068,7 @@ final class NativeExecutor {
                 source = captured
             }
             if operation == "background" {
-                guard let source else { terminal("rejected", "NATIVE_CAPTURE_SESSION_CHANGED"); return }
+                guard source != nil else { terminal("rejected", "NATIVE_CAPTURE_SESSION_CHANGED"); return }
                 if let duration = params["durationMs"] as? Double,
                    !duration.isFinite || duration < 0 || duration > 10000 || duration.rounded() != duration {
                     terminal("rejected", "NATIVE_BACKGROUND_DURATION_INVALID"); return
@@ -1268,7 +1268,7 @@ final class NativeExecutor {
     }
 }
 
-// Act resolves against the same Capture used by legacy input. The retained
+// Act resolves against the same Capture used by direct input. The retained
 // native bindings, target guard and record submitter remain the only input path.
 extension NativeExecutor {
     @MainActor
@@ -1421,11 +1421,10 @@ extension NativeExecutor {
         // the animation's end value as soon as an animator starts. Two AX
         // samples therefore look stable while the rendered pixels still move,
         // and XCTest hit-testing uses the same model layer, so a tap on the end
-        // position fires the handler early. When XCTest's animation monitor
-        // reports no running animation, there is no such gap and admission is
-        // already proven. When it reports some animation (possibly an unrelated
-        // spinner), the only honest target-local evidence is the pixels: crop
-        // the target core at the first sample and find its best match inside the
+        // position fires the handler early. XCTest's animation monitor may
+        // report idle while such an animator runs, so the only honest
+        // target-local evidence is the pixels: crop the target core at the
+        // first sample and find its best match inside the
         // target rect plus margin at the second sample. Content changes inside a
         // stationary target (video cover, inner spinner) leave the best match at
         // the stationary offset; only real translation moves it.

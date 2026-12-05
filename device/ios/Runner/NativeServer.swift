@@ -1,17 +1,9 @@
 import Foundation
-import CryptoKit
-import Darwin
 import Network
-import Security
 import XCTest
 import UIKit
 
 final class NativeServer {
-  // This identifies the Runner process, not the device's kernel boot. Keep it
-  // across HTTP reconnects and execution-session replacement; a new process
-  // (including after device restart) must establish a new control lifetime.
-  private static let physicalProcessGeneration = "ios-native-process:" + UUID().uuidString.lowercased()
-
   private struct Request {
     let path: String
     let params: [String: Any]
@@ -331,13 +323,9 @@ final class NativeServer {
 
   private func hello(_ current: Runtime) throws -> [String: Any] {
     let networkFacts = NativeNetworkFacts.interfaces()
-    var value: [String: Any] = ["protocolVersion": "2.0.0", "deviceId": deviceId, "platform": "ios",
+    return ["protocolVersion": "2.0.0", "deviceId": deviceId, "platform": "ios",
       "session": try object(current.session.status()), "capabilities": current.capabilities,
       "networkInterfaces": networkFacts]
-    #if !targetEnvironment(simulator)
-    value["bootIdentity"] = Self.physicalProcessGeneration
-    #endif
-    return value
   }
 
   private func currentRuntime(_ sessionId: String) throws -> Runtime {
@@ -346,31 +334,6 @@ final class NativeServer {
     guard runtime.session.id == sessionId else { throw ExecutionSession.Failure.changed }
     guard !opening else { throw ExecutionSession.Failure.stopping }
     return runtime
-  }
-
-  private func captureTrust(_ params: [String: Any]) throws -> [String: Any] {
-    try validator.validate("NativeCaptureTrustRequest", params)
-    let request = try JSONDecoder().decode(NativeCaptureTrustRequest.self, from: jsonBytes(params))
-    guard request.deviceId == deviceId, request.preparationId == (try required(config, "preparationId")),
-          let der = Data(base64Encoded: request.leafDer),
-          let leaf = SecCertificateCreateWithData(nil, der as CFData) else {
-      throw ViloxError.invalid("NETWORK_CAPTURE_TRUST_REQUEST_INVALID")
-    }
-    let policy = SecPolicyCreateSSL(true, "capture-trust.vilox.invalid" as CFString)
-    var evaluation: SecTrust?
-    guard SecTrustCreateWithCertificates(leaf, policy, &evaluation) == errSecSuccess, let evaluation,
-          SecTrustSetNetworkFetchAllowed(evaluation, false) == errSecSuccess else {
-      throw ViloxError.invalid("NETWORK_CAPTURE_TRUST_EVALUATION_UNAVAILABLE")
-    }
-    var trusted = false
-    if SecTrustEvaluateWithError(evaluation, nil),
-       let chain = SecTrustCopyCertificateChain(evaluation) as? [SecCertificate], chain.count > 1, let anchor = chain.last {
-      let fingerprint = SHA256.hash(data: SecCertificateCopyData(anchor) as Data)
-        .map { String(format: "%02x", $0) }.joined()
-      trusted = fingerprint == request.caSha256
-    }
-    return try object(NativeCaptureTrustResult(deviceId: request.deviceId, preparationId: request.preparationId,
-      caSha256: request.caSha256, trustVerified: trusted))
   }
 
   private func observationCode(_ error: ExecutionSession.Failure) -> String {
@@ -384,8 +347,6 @@ final class NativeServer {
   private func route(_ connection: Session, request: Request, requestStreamComplete: Bool) throws {
     do {
       switch request.path {
-      case "/v2/network-capture/trust":
-        respond(connection, value: try captureTrust(request.params))
       case "/v2/hello":
         try validator.validate("NativeHelloRequest", request.params)
         guard try required(request.params, "deviceId") == deviceId else {

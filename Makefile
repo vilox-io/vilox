@@ -1,4 +1,4 @@
-.PHONY: generate check engine worker desktop test verify clean
+.PHONY: generate check engine worker desktop verify clean
 generate:
 	python3 scripts/sync-branding.py
 	python3 device/ios/generate-project.py
@@ -17,8 +17,6 @@ worker:
 	cd worker && npm ci && npm run build
 desktop:
 	cd desktop && npm ci && npm run build
-test: check
-	python3 scripts/smoke.py
 verify:
 	python3 scripts/verify-local.py
 clean:

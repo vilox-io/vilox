@@ -15,16 +15,14 @@ import (
 const (
 	kntrRemote  = "git@git.bilibili.co:app/kntr.git"
 	bapisRemote = "git@git.bilibili.co:bapis/bapis.git"
-	kntrObjects = "/Users/aeatho/Android/AndroidStudioProjects/kntr/.git/objects"
 )
 
 var commitPattern = regexp.MustCompile(`^[0-9a-f]{4,64}$`)
 
 type gitRepo struct {
-	dir       string
-	remote    string
-	alternate string
-	full      bool
+	dir    string
+	remote string
+	full   bool
 }
 
 func repoHome() (string, error) {
@@ -44,7 +42,6 @@ func openRepo(name string) (*gitRepo, error) {
 	switch name {
 	case "kntr":
 		repo.remote = kntrRemote
-		repo.alternate = kntrObjects
 	case "bapis":
 		repo.remote = bapisRemote
 		repo.full = true
@@ -79,15 +76,7 @@ func (r *gitRepo) ensure() error {
 	if _, err := runGit(context.Background(), r.dir, "remote", "add", "origin", r.remote); err != nil {
 		return err
 	}
-	if r.alternate != "" {
-		if _, err := os.Stat(r.alternate); err == nil {
-			if err := os.MkdirAll(filepath.Join(r.dir, "objects", "info"), 0o700); err != nil {
-				return err
-			}
-			if err := os.WriteFile(filepath.Join(r.dir, "objects", "info", "alternates"), []byte(r.alternate+"\n"), 0o600); err != nil {
-				return err
-			}
-		}
+	if !r.full {
 		for _, setting := range [][2]string{
 			{"remote.origin.promisor", "true"},
 			{"remote.origin.partialclonefilter", "blob:none"},
@@ -128,9 +117,6 @@ func (r *gitRepo) resolve(ctx context.Context, ref string) (string, error) {
 }
 
 func (r *gitRepo) fetchArgs(ref string) []string {
-	if r.alternate == "" {
-		return []string{"fetch", "origin", ref}
-	}
 	return []string{"fetch", "--filter=blob:none", "origin", ref}
 }
 

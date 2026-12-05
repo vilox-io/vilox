@@ -21,31 +21,12 @@ class Material:
     manifest: dict
     cli: dict
 
-    @property
-    def source_hash(self):
-        return self.manifest['sourceTreeSha256']
-
-
-def source_manifest():
-    return plugin_bundle.SOURCES.manifest()
-
-
-def require_unchanged(expected, phase):
-    current = source_manifest()
-    if current['sourceTreeSha256'] != expected:
-        raise RuntimeError('Authoritative source changed during ' + phase)
-    return current
-
-
 def verify_cli(runtime, manifest):
     identity = json.loads(subprocess.check_output(
         [str(runtime / 'bin/vilox'), 'version'], cwd='/tmp', text=True))
     schema_bytes = (runtime / 'worker/dist/generated/schema.json').read_bytes()
     if json.loads(schema_bytes)['protocolVersion'] != manifest['protocolVersion']:
         raise RuntimeError('Bundled schema protocol differs from the runtime manifest')
-    expected = {'version': manifest['version'], 'protocolVersion': manifest['protocolVersion']}
-    if any(identity.get(key) != value for key, value in expected.items()):
-        raise RuntimeError('Compiled CLI identity differs from the selected runtime')
     return identity
 
 
@@ -61,13 +42,9 @@ def verified_plugin(plugin):
     return Material(plugin, manifest, cli)
 
 
-def checked_plugin(plugin, expected_source_hash=None):
-    """Require verified material built from the current authoritative source."""
+def checked_plugin(plugin):
+    """Require verified material built from the current product version."""
     material = verified_plugin(plugin)
-    current = source_manifest()
-    expected = expected_source_hash or current['sourceTreeSha256']
-    if current['sourceTreeSha256'] != expected or material.source_hash != expected:
-        raise RuntimeError('Selected plugin does not match the current authoritative source')
     version = json.loads((ROOT / 'desktop/package.json').read_text())['version']
     if material.manifest['version'] != version:
         raise RuntimeError('Selected plugin version differs from the desktop product')
@@ -81,8 +58,8 @@ def verify_material(material, runtime):
     plugin_bundle.verify_runtime(runtime, material.manifest)
 
 
-def prepare_runtime(plugin, destination=None, expected_source_hash=None):
-    material = checked_plugin(plugin, expected_source_hash)
+def prepare_runtime(plugin, destination=None):
+    material = checked_plugin(plugin)
     destination = destination or ROOT / 'desktop/src-tauri/resources/runtime'
     destination = destination.absolute()
     if destination.is_symlink() or destination.exists() and not destination.is_dir():
@@ -98,7 +75,6 @@ def prepare_runtime(plugin, destination=None, expected_source_hash=None):
             candidate = staging / 'runtime'
             shutil.copytree(material.plugin / 'runtime', candidate, symlinks=False)
             verify_material(material, candidate)
-            require_unchanged(material.source_hash, 'runtime preparation')
             previous = staging / 'previous-runtime'
             previous_mode = None
             # macOS requires owner write access on a directory moved across
@@ -113,7 +89,6 @@ def prepare_runtime(plugin, destination=None, expected_source_hash=None):
                 candidate.rename(destination)
                 promoted = True
                 verify_material(material, destination)
-                require_unchanged(material.source_hash, 'runtime promotion')
             except BaseException:
                 if promoted:
                     destination.rename(staging / 'rejected-runtime')
@@ -129,7 +104,7 @@ def prepare_runtime(plugin, destination=None, expected_source_hash=None):
                 path = Path(directory)
                 path.chmod(stat.S_IMODE(path.stat().st_mode) | stat.S_IWUSR)
     receipt = {'prepared': True, 'plugin': str(material.plugin), 'runtime': str(destination),
-               'version': material.manifest['version'], 'sourceTreeSha256': material.source_hash,
+               'version': material.manifest['version'],
                'runtimeFiles': len(material.manifest['files']), 'cli': material.cli,
                'runtimeRecompiled': False, 'runtimeManifestRewritten': False,
                'studioStarted': False}

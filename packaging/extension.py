@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Package one CLI/testing extension; never vendors it into the public runtime."""
+"""Package one CLI extension; never vendors it into the public runtime."""
 
 from pathlib import Path
 import argparse
