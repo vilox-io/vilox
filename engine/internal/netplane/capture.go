@@ -62,7 +62,6 @@ type captureEndpoint struct {
 	port      int
 	ca        *CA
 	listener  net.Listener
-	server    *http.Server
 	workspace string
 	mu        sync.RWMutex
 	devices   map[string]bool
@@ -163,12 +162,15 @@ func (n *Netplane) EnsureDevice(ctx context.Context, device contracts.Device) (s
 			workspace: n.capture.workspaceID,
 			devices:   map[string]bool{}, byID: map[string]*Flow{},
 		}
-		ep.server = &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			n.serveCapture(ep, w, r)
-		})}
 		n.capture.endpoints[key] = ep
 		go func() {
-			_ = ep.server.Serve(listener)
+			for {
+				conn, acceptErr := listener.Accept()
+				if acceptErr != nil {
+					return
+				}
+				go n.serveCaptureConn(ep, conn)
+			}
 		}()
 	}
 	ep.workspace = n.capture.workspaceID
@@ -344,7 +346,7 @@ func (n *Netplane) StopDevice(ctx context.Context, deviceID string) error {
 	n.capture.mu.Unlock()
 	var result error
 	if ep != nil {
-		result = errors.Join(result, ep.server.Close())
+		result = errors.Join(result, ep.listener.Close())
 	}
 	if n.proxyProvider(device.Device.Platform) != nil {
 		if systemSet && device.Device.Platform == "android" {
@@ -760,7 +762,7 @@ func (n *Netplane) closeCapture() error {
 	n.capture.mu.Unlock()
 	var result error
 	for _, ep := range endpoints {
-		result = errors.Join(result, ep.server.Close())
+		result = errors.Join(result, ep.listener.Close())
 	}
 	ctx := context.Background()
 	for _, device := range devices {

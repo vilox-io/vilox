@@ -34,6 +34,7 @@ func (f *webKitFrames) init() {
 		f.contexts = map[string]map[int]webKitContext{}
 	}
 }
+
 func (f *webKitFrames) targetEvent(method, id, created, kind string) {
 	f.init()
 	if method == "Target.targetCreated" {
@@ -160,19 +161,91 @@ func (p *webKitPage) enableFrames(ctx context.Context, target string) error {
 	p.mu.Unlock()
 	return nil
 }
-func (p *webKitPage) frameContext(ctx context.Context, target, host string) (string, string, webKitContext, error) {
+
+// A same-process iframe commit evicts the execution context the first
+// document resolution raced with (frameNavigated clears it), then creates the
+// committed document's context. WebKit's inspector delivers both facts only
+// as asynchronous events, and this connection drains events inside its
+// serialized command loop — so the wait must pump the wire itself while no
+// command is in flight. The readiness signal is that exact eviction/creation
+// pair: a frame whose context is never replaced, or whose load failed
+// outright, never satisfies it and the original failure stands. Holding p.mu
+// across the pump keeps every other command out, so nothing else consumes or
+// observes these events mid-wait; the protocol deadline in ctx bounds it.
+func (p *webKitPage) awaitFrameDocument(ctx context.Context, frameID string, stale map[int]bool) error {
+	ctx, cancel := context.WithDeadline(ctx, protocolDeadline(ctx))
+	defer cancel()
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for {
+		contexts := p.frames.contexts
+		ready := false
+		for _, table := range contexts {
+			for id, c := range table {
+				if c.FrameID == frameID && c.Type == "normal" && !stale[id] {
+					ready = true
+				}
+			}
+		}
+		replaced := true
+	outer:
+		for id := range stale {
+			for _, table := range contexts {
+				if _, kept := table[id]; kept {
+					replaced = false
+					break outer
+				}
+			}
+		}
+		if ready && replaced {
+			return nil
+		}
+		raw, err := p.wire.next(ctx)
+		if err != nil {
+			return err
+		}
+		var envelope struct {
+			Method string `json:"method"`
+			Params struct {
+				TargetID   string `json:"targetId"`
+				Message    string `json:"message"`
+				TargetInfo struct {
+					TargetID string `json:"targetId"`
+					Type     string `json:"type"`
+				} `json:"targetInfo"`
+			} `json:"params"`
+		}
+		if json.Unmarshal(raw, &envelope) != nil {
+			continue
+		}
+		p.frames.targetEvent(envelope.Method, envelope.Params.TargetID, envelope.Params.TargetInfo.TargetID, envelope.Params.TargetInfo.Type)
+		if envelope.Method != "Target.dispatchMessageFromTarget" {
+			continue
+		}
+		var inner struct {
+			Method string          `json:"method"`
+			Params json.RawMessage `json:"params"`
+		}
+		if json.Unmarshal([]byte(envelope.Params.Message), &inner) != nil {
+			continue
+		}
+		p.frames.event(envelope.Params.TargetID, inner.Method, inner.Params)
+	}
+}
+
+func (p *webKitPage) frameContext(ctx context.Context, target, host string) (string, string, webKitContext, map[int]bool, error) {
 	if err := p.enableFrames(ctx, target); err != nil {
-		return "", "", webKitContext{}, err
+		return "", "", webKitContext{}, nil, err
 	}
 	raw, err := p.call(ctx, target, "DOM.requestNode", map[string]any{"objectId": host}, false)
 	if err != nil {
-		return "", "", webKitContext{}, err
+		return "", "", webKitContext{}, nil, err
 	}
 	var v struct {
 		NodeID int `json:"nodeId"`
 	}
 	if json.Unmarshal(raw, &v) != nil || v.NodeID == 0 {
-		return "", "", webKitContext{}, errors.New("WEBVIEW_FRAME_OWNER_UNAVAILABLE")
+		return "", "", webKitContext{}, nil, errors.New("WEBVIEW_FRAME_OWNER_UNAVAILABLE")
 	}
 	p.mu.Lock()
 	node := p.frames.nodes[target][v.NodeID]
@@ -188,20 +261,20 @@ func (p *webKitPage) frameContext(ctx context.Context, target, host string) (str
 		id = node.Document.FrameID
 	}
 	if id == "" {
-		return "", "", webKitContext{}, errors.New("WEBVIEW_FRAME_IDENTITY_UNAVAILABLE")
+		return "", "", webKitContext{}, nil, errors.New("WEBVIEW_FRAME_IDENTITY_UNAVAILABLE")
 	}
 	var found webKitContext
 	var session string
 	for _, candidateTarget := range targets {
 		if err := p.enableFrames(ctx, candidateTarget); err != nil {
-			return "", "", webKitContext{}, err
+			return "", "", webKitContext{}, nil, err
 		}
 		p.mu.Lock()
 		for _, c := range p.frames.contexts[candidateTarget] {
 			if c.FrameID == id && c.Type == "normal" {
 				if found.ID != 0 {
 					p.mu.Unlock()
-					return "", "", webKitContext{}, errors.New("WEBVIEW_FRAME_CONTEXT_AMBIGUOUS")
+					return "", "", webKitContext{}, nil, errors.New("WEBVIEW_FRAME_CONTEXT_AMBIGUOUS")
 				}
 				found = c
 				session = candidateTarget
@@ -210,22 +283,47 @@ func (p *webKitPage) frameContext(ctx context.Context, target, host string) (str
 		p.mu.Unlock()
 	}
 	if found.ID == 0 {
-		return "", "", webKitContext{}, errors.New("WEBVIEW_FRAME_CONTEXT_UNAVAILABLE")
+		return "", "", webKitContext{}, nil, errors.New("WEBVIEW_FRAME_CONTEXT_UNAVAILABLE")
 	}
-	return id, session, found, nil
+	p.mu.Lock()
+	stale := map[int]bool{}
+	for _, table := range p.frames.contexts {
+		for contextID, context := range table {
+			if context.FrameID == id {
+				stale[contextID] = true
+			}
+		}
+	}
+	p.mu.Unlock()
+	return id, session, found, stale, nil
 }
 func (p *webKitPage) frameDocument(ctx context.Context, target, host string) (FrameDocument, error) {
-	_, session, c, err := p.frameContext(ctx, target, host)
+	frameID, session, c, stale, err := p.frameContext(ctx, target, host)
 	if err != nil {
 		return FrameDocument{}, err
 	}
-	raw, err := p.call(ctx, session, "Runtime.evaluate", map[string]any{"expression": "document", "contextId": c.ID, "returnByValue": false, "objectGroup": "vilox"}, false)
+	params := map[string]any{"expression": "document", "contextId": c.ID, "returnByValue": false, "objectGroup": "vilox"}
+	raw, err := p.call(ctx, session, "Runtime.evaluate", params, false)
 	if err != nil {
 		return FrameDocument{}, err
 	}
 	object, err := remoteObject(raw)
 	if err != nil {
-		return FrameDocument{}, err
+		if waitErr := p.awaitFrameDocument(ctx, frameID, stale); waitErr == nil {
+			_, session, c, _, err = p.frameContext(ctx, target, host)
+			if err != nil {
+				return FrameDocument{}, err
+			}
+			params["contextId"] = c.ID
+			raw, err = p.call(ctx, session, "Runtime.evaluate", params, false)
+			if err != nil {
+				return FrameDocument{}, err
+			}
+			object, err = remoteObject(raw)
+		}
+		if err != nil {
+			return FrameDocument{}, err
+		}
 	}
 	return FrameDocument{Page: &webKitFramePage{p, session}, ObjectID: object}, nil
 }
