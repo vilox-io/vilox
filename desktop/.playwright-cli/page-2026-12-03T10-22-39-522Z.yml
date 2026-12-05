@@ -1,0 +1,146 @@
+- generic [ref=f8e3]:
+  - complementary [ref=f8e4]:
+    - generic [ref=f8e6]:
+      - img "Vilox" [ref=f8e7]
+      - button "切换工作区" [ref=f8e10] [cursor=pointer]:
+        - generic [ref=f8e11]: 本机设备 · 无项目
+    - generic [ref=f8e14]:
+      - navigation "主要导航" [ref=f8e15]:
+        - button "首页" [ref=f8e16] [cursor=pointer]
+        - button "设备" [ref=f8e20] [cursor=pointer]
+        - button "用例" [ref=f8e23] [cursor=pointer]
+        - button "运行" [ref=f8e27] [cursor=pointer]
+        - button "抓包" [ref=f8e30] [cursor=pointer]
+      - generic [ref=f8e38]:
+        - navigation "辅助导航" [ref=f8e39]:
+          - button "插件" [ref=f8e40] [cursor=pointer]
+          - button "设置" [ref=f8e43] [cursor=pointer]
+        - status [ref=f8e48]:
+          - generic [ref=f8e50]: 连接中
+  - main [ref=f8e52]:
+    - generic [ref=f8e53]:
+      - status [ref=f8e55]:
+        - generic [ref=f8e56]: 引擎未连接，设备和运行暂不可用
+        - button "重新连接" [ref=f8e59] [cursor=pointer]
+      - generic "页面操作" [ref=f8e60]:
+        - button "搜索" [ref=f8e62] [cursor=pointer]
+        - button "打开报告 ZIP" [ref=f8e68] [cursor=pointer]
+      - generic "任务工作台" [ref=f8e234]:
+        - generic [ref=f8e235]:
+          - generic [ref=f8e236]:
+            - generic [ref=f8e237]: Vilox Studio
+            - heading "任务工作台" [level=1] [ref=f8e238]
+            - paragraph [ref=f8e239]: 从用例、设备或一个问题开始；手工联调、自动执行和网络共用同一份事实。
+          - generic [ref=f8e240]:
+            - button "从目标探索" [disabled] [ref=f8e241]
+            - button "新建运行" [disabled] [ref=f8e242]
+        - generic [ref=f8e243]:
+          - region "开始运行" [ref=f8e244]:
+            - generic [ref=f8e245]:
+              - generic [ref=f8e246]:
+                - generic [ref=f8e247]: 下一次任务
+                - heading "开始运行" [level=2] [ref=f8e248]
+                - paragraph [ref=f8e249]: 选择一个冻结版本、覆盖目标和候选设备池。
+              - generic [ref=f8e250]: 01 — 04
+            - region "选择任务入口" [ref=f8e251]:
+              - generic [ref=f8e252]:
+                - generic [ref=f8e253]:
+                  - heading "当前目标" [level=3] [ref=f8e254]
+                  - paragraph [ref=f8e255]: 选择设备，或直接进入自动测试与网络工作区。
+                - generic [ref=f8e256]: 尚未选择项目
+              - generic [ref=f8e257]:
+                - text: 设备与 App
+                - combobox "任务目标设备" [disabled] [ref=f8e258]:
+                  - option "选择设备；独立网络可以不选" [selected]
+              - status [ref=f8e259]:
+                - text: 执行引擎未连接；设备与运行状态不可用。
+                - link "检查引擎设置" [ref=f8e260] [cursor=pointer]:
+                  - /url: "#/settings?tab=engine"
+                - text: 。
+              - paragraph [ref=f8e261]:
+                - text: 智能生成与探索需要对应模型用途，固定用例无需模型。
+                - link "模型设置" [ref=f8e262] [cursor=pointer]:
+                  - /url: "#/settings?tab=models"
+                - text: ·
+                - link "权限设置" [ref=f8e263] [cursor=pointer]:
+                  - /url: "#/settings?tab=permissions"
+                - text: ·
+                - link "查看扩展" [ref=f8e264] [cursor=pointer]:
+                  - /url: "#/plugins"
+                - text: （普通 App 测试无需业务扩展）。
+              - generic [ref=f8e265]:
+                - article [ref=f8e266]:
+                  - heading "手工联调与复现" [level=4] [ref=f8e267]
+                  - paragraph [ref=f8e268]: 打开设备与 App，检查、操作或录制；有复用价值时再保存用例。
+                  - button "选择或接入设备" [disabled] [ref=f8e270]
+                - article [ref=f8e271]:
+                  - heading "执行自动测试" [level=4] [ref=f8e272]
+                  - paragraph [ref=f8e273]: 从冻结用例运行，或从目标探索并留下草稿；执行与证据由同一引擎记录。
+                  - generic [ref=f8e274]:
+                    - button "选择用例与设备" [disabled] [ref=f8e275]
+                    - button "从目标探索" [disabled] [ref=f8e276]
+                - article [ref=f8e277]:
+                  - heading "独立抓包与 Mock" [level=4] [ref=f8e278]
+                  - paragraph [ref=f8e279]: 直接建立网络会话、查看请求、编辑 Mock，无需创建测试用例。
+                  - button "打开网络工作区" [disabled] [ref=f8e281]
+                  - paragraph [ref=f8e282]: 先选择项目以保存流量与 Mock；不要求用例或源码。
+              - generic [ref=f8e283]:
+                - button "创建项目工作区" [disabled] [ref=f8e284]
+                - generic [ref=f8e285]: 设备与 App 管理可以直接使用。
+            - generic [ref=f8e287]:
+              - generic [ref=f8e288]: 01 · 选择已冻结用例
+              - combobox "工作台用例" [disabled] [ref=f8e289]:
+                - option "选择要验证的版本" [selected]
+            - paragraph [ref=f8e290]: 先在用例页完成检查并冻结版本，再启动回归任务。
+            - group "02 · 明确覆盖目标" [ref=f8e291]:
+              - paragraph [ref=f8e293]: 先明确本次要覆盖的平台和设备类别，再选择候选设备。同一类别增加候选设备不会增加覆盖目标数。
+              - generic [ref=f8e294]:
+                - generic [ref=f8e295]:
+                  - checkbox "Android · 真机 · 已选 0 台候选设备" [disabled] [ref=f8e296]
+                  - text: Android · 真机 · 已选 0 台候选设备
+                - generic [ref=f8e297]:
+                  - checkbox "Android · 模拟器 · 已选 0 台候选设备" [disabled] [ref=f8e298]
+                  - text: Android · 模拟器 · 已选 0 台候选设备
+                - generic [ref=f8e299]:
+                  - checkbox "iOS · 真机 · 已选 0 台候选设备" [disabled] [ref=f8e300]
+                  - text: iOS · 真机 · 已选 0 台候选设备
+                - generic [ref=f8e301]:
+                  - checkbox "iOS · 模拟器 · 已选 0 台候选设备" [disabled] [ref=f8e302]
+                  - text: iOS · 模拟器 · 已选 0 台候选设备
+                - generic [ref=f8e303]:
+                  - checkbox "HarmonyOS · 真机 · 已选 0 台候选设备" [disabled] [ref=f8e304]
+                  - text: HarmonyOS · 真机 · 已选 0 台候选设备
+                - generic [ref=f8e305]:
+                  - checkbox "HarmonyOS · 模拟器 · 已选 0 台候选设备" [disabled] [ref=f8e306]
+                  - text: HarmonyOS · 模拟器 · 已选 0 台候选设备
+              - paragraph [ref=f8e307]: 已选 0 个覆盖目标。每个适用用例按这些目标统计；没有匹配候选的目标仍保留在本次覆盖范围中。
+            - group "03 · 选择候选设备池" [ref=f8e308]:
+              - paragraph [ref=f8e310]: 同类设备是候选关系，不会因候选数量增加覆盖分母。
+              - status [ref=f8e311]: 候选池为空，可先创建任务并等待后续分配。
+              - paragraph [ref=f8e312]: 执行引擎未连接。
+            - generic [ref=f8e313]:
+              - button "04 · 创建任务并等待分配" [disabled] [ref=f8e314]
+              - button "编辑用例" [ref=f8e315] [cursor=pointer]
+              - button "接入与准备设备" [disabled] [ref=f8e316]
+            - paragraph [ref=f8e317]: 仅运行所选版本与设备。手工网络会话保持原有归属；需要借用时请使用“新建运行”。
+          - complementary "正在运行" [ref=f8e318]:
+            - generic [ref=f8e319]:
+              - generic [ref=f8e320]:
+                - generic [ref=f8e321]: 实时队列
+                - heading "正在运行" [level=2] [ref=f8e322]
+                - paragraph [ref=f8e323]: 当前没有执行中的任务。
+              - button "全部运行 →" [ref=f8e324] [cursor=pointer]
+            - list [ref=f8e325]:
+              - generic [ref=f8e326]:
+                - strong [ref=f8e327]: 没有正在运行的任务
+                - paragraph [ref=f8e328]: 从左侧开始一次回归，执行进度会在这里出现。
+        - region "用例与探索入口" [ref=f8e329]:
+          - generic [ref=f8e330]:
+            - generic [ref=f8e331]:
+              - generic [ref=f8e332]: 把目标变成可重复的检查
+              - heading "用例与探索" [level=2] [ref=f8e333]
+              - paragraph [ref=f8e334]: 已有流程继续编辑；新目标先探索，再补充检查和冻结版本。
+            - generic [ref=f8e335]:
+              - button "查看用例" [ref=f8e336] [cursor=pointer]
+              - button "从目标探索" [disabled] [ref=f8e337]
+          - paragraph [ref=f8e339]: 当前还没有草稿。探索或录制会在这里留下可继续编辑的用例。

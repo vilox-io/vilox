@@ -1,0 +1,71 @@
+- generic [ref=f8e3]:
+  - complementary [ref=f8e4]:
+    - generic [ref=f8e6]:
+      - img "Vilox" [ref=f8e7]
+      - button "切换工作区" [ref=f8e10] [cursor=pointer]:
+        - generic [ref=f8e11]: 本机设备 · 无项目
+    - generic [ref=f8e14]:
+      - navigation "主要导航" [ref=f8e15]:
+        - button "首页" [ref=f8e16] [cursor=pointer]
+        - button "设备" [ref=f8e20] [cursor=pointer]
+        - button "用例" [ref=f8e23] [cursor=pointer]
+        - button "运行" [ref=f8e27] [cursor=pointer]
+        - button "抓包" [ref=f8e30] [cursor=pointer]
+      - generic [ref=f8e38]:
+        - navigation "辅助导航" [ref=f8e39]:
+          - button "插件" [ref=f8e40] [cursor=pointer]
+          - button "设置" [ref=f8e43] [cursor=pointer]
+        - status [ref=f8e48]:
+          - generic [ref=f8e50]: 连接中
+  - main [ref=f8e52]:
+    - generic [ref=f8e53]:
+      - status [ref=f8e55]:
+        - generic [ref=f8e56]: 引擎未连接，设备和运行暂不可用
+        - button "重新连接" [ref=f8e59] [cursor=pointer]
+      - generic "页面操作" [ref=f8e60]:
+        - button "搜索" [ref=f8e62] [cursor=pointer]
+        - button "打开报告 ZIP" [ref=f8e68] [cursor=pointer]
+      - generic [ref=f8e340]:
+        - generic [ref=f8e341]:
+          - generic [ref=f8e342]:
+            - generic [ref=f8e343]: Vilox Studio
+            - heading "设备" [level=1] [ref=f8e344]
+            - paragraph [ref=f8e345]: 接入、准备和管理设备；选定设备后可安装 App、检查界面或录制用例。
+          - generic [ref=f8e346]:
+            - button "设备墙预览" [disabled] [ref=f8e347]
+            - button "接入设备" [disabled] [ref=f8e348]
+        - region "当前设备" [ref=f8e350]:
+          - generic [ref=f8e352]:
+            - heading "当前设备（0）" [level=2] [ref=f8e353]
+            - paragraph [ref=f8e354]: 只显示当前已连接的设备；断开后从列表移除，再次连接沿用原设备 ID 与别名。
+        - generic [ref=f8e355]:
+          - strong [ref=f8e356]: 设备状态不可用
+          - paragraph [ref=f8e357]: 重新连接执行引擎后读取当前设备状态。
+        - region "接入无线调试设备" [ref=f8e358]:
+          - generic [ref=f8e359]:
+            - generic [ref=f8e360]:
+              - heading "接入无线调试设备" [level=2] [ref=f8e361]
+              - paragraph [ref=f8e362]: 开启系统无线调试 → 发现并选择设备 → 必要配对与无线连接核对 → 准备或切换 Vilox 执行连接。
+            - generic [ref=f8e363]:
+              - text: 设备平台
+              - combobox "设备平台" [ref=f8e364]:
+                - option "Android" [selected]
+                - option "iOS"
+                - option "HarmonyOS"
+          - heading "1. 完成系统设置" [level=3] [ref=f8e365]
+          - list [ref=f8e366]:
+            - listitem [ref=f8e367]: 确认手机为 Android 11 或更高版本，电脑与手机连接同一 Wi-Fi。
+            - listitem [ref=f8e368]: 在手机「设置 → 开发者选项 → 无线调试」开启服务，在下方发现并选择连接目标。
+            - listitem [ref=f8e369]: 首次配对时，在手机打开「使用配对码配对设备」，选择发现的配对服务并输入六位码；已配对则直接选择连接服务。
+          - paragraph [ref=f8e370]: 通常无需抄写地址。配对服务与连接服务分别发现，不能混用端口；配对确认后会再读取一次连接服务。首次 ADB 配对无需 USB。
+          - heading "2. 发现并选择设备" [level=3] [ref=f8e371]
+          - button "刷新 Android 发现" [disabled] [ref=f8e372]
+          - status [ref=f8e373]: 联网就绪后会自动读取一次本平台发现结果，也可手动刷新；无需先填写地址。
+          - heading "3. 确认系统配对与无线载体" [level=3] [ref=f8e374]
+          - paragraph [ref=f8e375]: 配对目标：请从发现列表选择。
+          - generic [ref=f8e376]:
+            - text: 六位配对码
+            - textbox "六位配对码" [disabled] [ref=f8e377]
+          - button "确认 ADB 配对" [disabled] [ref=f8e378]
+          - paragraph [ref=f8e379]: 连接目标：请从发现列表选择。
+          - button "连接并核对无线载体" [disabled] [ref=f8e380]

@@ -1,0 +1,53 @@
+- generic [ref=f18e3]:
+  - complementary [ref=f18e4]:
+    - generic [ref=f18e6]:
+      - img "Vilox" [ref=f18e7]
+      - button "切换工作区" [ref=f18e10] [cursor=pointer]:
+        - generic [ref=f18e11]: 本机设备 · 无项目
+    - button "搜索" [ref=f18e14] [cursor=pointer]:
+      - generic [ref=f18e19]: ⌘K
+    - generic [ref=f18e20]:
+      - navigation "主要导航" [ref=f18e21]:
+        - button "首页" [ref=f18e22] [cursor=pointer]
+        - button "设备" [ref=f18e27] [cursor=pointer]
+        - button "用例" [ref=f18e31] [cursor=pointer]
+        - button "运行" [ref=f18e36] [cursor=pointer]
+        - button "抓包" [ref=f18e40] [cursor=pointer]
+      - generic [ref=f18e49]:
+        - navigation "辅助导航" [ref=f18e50]:
+          - button "插件" [ref=f18e51] [cursor=pointer]
+          - button "设置" [ref=f18e55] [cursor=pointer]
+        - generic [ref=f18e60]:
+          - status [ref=f18e61]:
+            - generic [ref=f18e63]: 连接中
+          - button "更多" [ref=f18e66] [cursor=pointer]
+  - main [ref=f18e72]:
+    - generic [ref=f18e73]:
+      - status [ref=f18e75]:
+        - generic [ref=f18e79]: 引擎未连接，设备和运行暂不可用
+        - button "重新连接" [ref=f18e82] [cursor=pointer]
+      - generic "运行分页" [ref=f18e118]: 运行：已加载 0 条
+      - generic [ref=f18e120]:
+        - generic [ref=f18e121]:
+          - generic [ref=f18e122]:
+            - heading "运行" [level=1] [ref=f18e123]
+            - generic [ref=f18e124]:
+              - generic [ref=f18e125]:
+                - group "筛选运行状态" [ref=f18e126]:
+                  - button "全部" [pressed] [ref=f18e127] [cursor=pointer]
+                  - button "运行中" [ref=f18e129] [cursor=pointer]
+                  - button "失败" [ref=f18e131] [cursor=pointer]
+                  - button "通过" [ref=f18e133] [cursor=pointer]
+                - button "筛选运行设备" [ref=f18e136] [cursor=pointer]:
+                  - generic [ref=f18e137]: 设备：全部
+              - generic [ref=f18e140]:
+                - generic [ref=f18e141]: 引擎未连接
+                - button "新建运行" [disabled] [ref=f18e142]
+          - paragraph [ref=f18e145]: 查看运行进度与结果。
+        - generic [ref=f18e146]: 0 次运行
+        - generic [ref=f18e148]:
+          - strong [ref=f18e153]: 还没有运行
+          - paragraph [ref=f18e154]: 选用例和设备后开始。
+          - generic [ref=f18e156]:
+            - generic [ref=f18e157]: 引擎未连接
+            - button "新建运行" [disabled] [ref=f18e158]

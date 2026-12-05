@@ -1,0 +1,154 @@
+- generic [ref=f139e3]:
+  - complementary [ref=f139e4]:
+    - generic [ref=f139e6]:
+      - img "Vilox" [ref=f139e7]
+      - button "切换工作区" [ref=f139e10] [cursor=pointer]:
+        - generic [ref=f139e11]: Bilibili 广告
+    - button "搜索" [ref=f139e14] [cursor=pointer]:
+      - generic [ref=f139e19]: ⌘K
+    - generic [ref=f139e20]:
+      - navigation "主要导航" [ref=f139e21]:
+        - button "首页" [ref=f139e22] [cursor=pointer]
+        - button "设备" [ref=f139e27] [cursor=pointer]
+        - button "用例" [ref=f139e31] [cursor=pointer]
+        - button "运行" [ref=f139e36] [cursor=pointer]
+        - button "抓包" [ref=f139e40] [cursor=pointer]
+      - generic [ref=f139e49]:
+        - navigation "辅助导航" [ref=f139e50]:
+          - button "插件" [ref=f139e51] [cursor=pointer]
+          - button "设置" [ref=f139e55] [cursor=pointer]
+        - generic [ref=f139e60]:
+          - status [ref=f139e61]:
+            - generic [ref=f139e63]: 已连接
+          - button "更多" [ref=f139e66] [cursor=pointer]
+  - main [ref=f139e72]:
+    - generic [ref=f139e74]:
+      - generic [ref=f139e75]:
+        - heading "设置" [level=1] [ref=f139e77]
+        - paragraph [ref=f139e78]: 管理本机引擎与当前项目的运行配置。
+      - generic [ref=f139e79]:
+        - navigation "设置分类" [ref=f139e80]:
+          - button "引擎" [ref=f139e81] [cursor=pointer]
+          - button "项目" [ref=f139e86] [cursor=pointer]
+          - button "模型" [active] [ref=f139e90] [cursor=pointer]
+          - button "权限与存储" [ref=f139e95] [cursor=pointer]
+        - region "模型" [ref=f139e170]:
+          - generic [ref=f139e102]:
+            - heading "模型" [level=2] [ref=f139e171]
+            - paragraph [ref=f139e104]: Bilibili 广告
+          - generic [ref=f139e172]:
+            - generic [ref=f139e173]:
+              - generic [ref=f139e174]:
+                - generic [ref=f139e175]:
+                  - heading "用途分配" [level=3] [ref=f139e176]
+                  - paragraph [ref=f139e177]: 每个用途选择一个支持它的连接；可复用同一连接。
+                - button "刷新" [ref=f139e179] [cursor=pointer]
+              - generic [ref=f139e186]:
+                - generic [ref=f139e187]:
+                  - generic [ref=f139e188]:
+                    - generic [ref=f139e189]: 生成：需求、Mock、用例
+                    - combobox "生成：需求、Mock、用例" [ref=f139e190]:
+                      - option "未分配"
+                      - option "primary · gpt-5.4" [selected]
+                      - option "vision · vision-pro"
+                    - generic [ref=f139e191]: 用于生成需求、Mock 和用例。
+                  - generic [ref=f139e192]:
+                    - generic [ref=f139e193]: 决策：候选选择与条件问题
+                    - combobox "决策：候选选择与条件问题" [ref=f139e194]:
+                      - option "未分配"
+                      - option "primary · gpt-5.4" [selected]
+                    - generic [ref=f139e195]: 用于候选选择与条件问题。
+                  - generic [ref=f139e196]:
+                    - generic [ref=f139e197]: 视觉：截图定位与判断
+                    - combobox "视觉：截图定位与判断" [ref=f139e198]:
+                      - option "未分配"
+                      - option "primary · gpt-5.4"
+                      - option "vision · vision-pro" [selected]
+                    - generic [ref=f139e199]: 用于截图定位与判断。
+                  - generic [ref=f139e200]:
+                    - generic [ref=f139e201]: 文字提取：OCR或视觉模型
+                    - combobox "文字提取：OCR或视觉模型" [ref=f139e202]:
+                      - option "未分配"
+                      - option "primary · gpt-5.4"
+                      - option "vision · vision-pro" [selected]
+                    - generic [ref=f139e203]: 用于 OCR 或视觉文字提取。
+                - generic [ref=f139e204]:
+                  - button "保存用途" [ref=f139e206] [cursor=pointer]
+                  - generic [ref=f139e207]: 保存并读回只确认配置，不调用模型服务。
+            - generic [ref=f139e208]:
+              - generic [ref=f139e210]:
+                - heading "连接" [level=3] [ref=f139e211]
+                - paragraph [ref=f139e212]: 2 个连接；固定用例无需模型。
+              - generic [ref=f139e213]:
+                - button "primary gpt-5.4 openai-responses" [ref=f139e214] [cursor=pointer]:
+                  - generic [ref=f139e215]:
+                    - strong [ref=f139e216]: primary
+                    - generic [ref=f139e217]: gpt-5.4
+                  - generic [ref=f139e218]: openai-responses
+                - button "vision vision-pro chat-completions" [ref=f139e219] [cursor=pointer]:
+                  - generic [ref=f139e220]:
+                    - strong [ref=f139e221]: vision
+                    - generic [ref=f139e222]: vision-pro
+                  - generic [ref=f139e223]: chat-completions
+              - generic [ref=f139e224]:
+                - generic [ref=f139e225]: 编辑连接
+                - combobox "编辑连接" [ref=f139e226]:
+                  - option "新建连接" [selected]
+                  - option "primary"
+                  - option "vision"
+                - generic [ref=f139e227]: 选择已有连接，或新建一个连接。
+              - generic [ref=f139e228]:
+                - generic [ref=f139e229]:
+                  - heading "新建连接" [level=4] [ref=f139e230]
+                  - generic [ref=f139e231]:
+                    - generic [ref=f139e232]:
+                      - generic [ref=f139e233]: 连接名称
+                      - textbox "连接名称" [ref=f139e234]:
+                        - /placeholder: primary
+                      - generic [ref=f139e235]: 字母、数字、点、横线或下划线。
+                    - generic [ref=f139e236]:
+                      - generic [ref=f139e237]: 接口协议
+                      - combobox "接口协议" [ref=f139e238]:
+                        - option "OpenAI Responses：生成 / 动作决策 / 视觉 / 文字提取"
+                        - option "Chat Completions：生成 / 视觉" [selected]
+                        - option "Anthropic Messages：生成 / 视觉"
+                        - option "OpenAI Decisions：决策"
+                        - option "TypeSafe Jev System One：决策"
+                        - option "RapidOCR API：文字提取"
+                      - generic [ref=f139e239]: 选项描述接口形态，实际能力需验证。
+                    - generic [ref=f139e240]:
+                      - generic [ref=f139e241]: 请求端点
+                      - textbox "请求端点" [ref=f139e242]:
+                        - /placeholder: https://…
+                      - generic [ref=f139e243]: 完整的模型服务请求地址。
+                    - generic [ref=f139e244]:
+                      - generic [ref=f139e245]: 模型标识
+                      - textbox "模型标识" [ref=f139e246]
+                      - generic [ref=f139e247]: 服务端要求的模型标识。
+                    - generic [ref=f139e248]:
+                      - generic [ref=f139e249]: 推理程度
+                      - combobox "推理程度" [ref=f139e250]:
+                        - option "服务端默认" [selected]
+                        - option "none"
+                        - option "minimal"
+                        - option "low"
+                        - option "medium"
+                        - option "high"
+                        - option "xhigh"
+                        - option "max"
+                      - generic [ref=f139e251]: 按连接保存；不支持时显示错误，不自动降档。
+                    - generic [ref=f139e252]:
+                      - generic [ref=f139e253]: API Key
+                      - textbox "API Key" [ref=f139e254]
+                      - generic [ref=f139e255]: Bearer 认证请填写 API Key。
+                    - generic [ref=f139e256]:
+                      - generic [ref=f139e257]:
+                        - generic [ref=f139e258]:
+                          - heading "自定义请求头" [level=4] [ref=f139e259]
+                          - paragraph [ref=f139e260]: 仅用于服务要求的额外请求头。
+                        - button "添加" [ref=f139e262] [cursor=pointer]
+                      - paragraph [ref=f139e265]: 没有自定义请求头。
+                    - generic [ref=f139e266]:
+                      - checkbox "仅连接本机服务" [ref=f139e267] [cursor=pointer]
+                      - generic [ref=f139e268]: 仅连接本机服务
+                - button "保存连接" [ref=f139e271] [cursor=pointer]

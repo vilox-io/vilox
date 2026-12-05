@@ -1,10 +1,8 @@
 import {AuthorRuntimeError,DefinitionMismatchError} from "./author-error.js";
 import { readFile, writeFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
-import { finalizeRegistrations, installRuntime, hash, executeRegistration, type Runtime } from "./index.js";
+import { finalizeRegistrations, installRuntime, executeRegistration, type Runtime } from "./index.js";
 import {applyProjectDefaults} from "./project.js";
-import { PROTOCOL_VERSION } from "./generated/protocol.js";
-import { snapshotHash } from "./snapshot.js";
 import { parseJSON } from "./json.js";
 import type { Snapshot } from "./runner-types.js";
 import {isDevicePlatform,isDeviceRuntimeKind} from "./runtime.js";
@@ -22,16 +20,6 @@ export async function attempt(snapshotPath: string, workspaceRoot: string, testI
   // Convert the Engine deadline once; local elapsed time uses a monotonic clock.
   const deadline = performance.now() + (deadlineEpochMs - Date.now());
   const s = (await readJSON(snapshotPath)) as Snapshot;
-  const { hash: claimed, ...rest } = s;
-  if (
-    snapshotHash(rest) !== claimed ||
-    hash(Buffer.from(s.bundle, "base64")) !== s.bundleHash ||
-    s.protocolVersion !== PROTOCOL_VERSION
-  )
-    throw new DefinitionMismatchError();
-  if (s.sourceFiles !== undefined && (Object.keys(s.sourceFiles).length !== Object.keys(s.sourceGraph).length ||
-      Object.entries(s.sourceFiles).some(([path,base64]) => typeof base64 !== "string" || hash(Buffer.from(base64,"base64")) !== s.sourceGraph[path])))
-    throw new DefinitionMismatchError("DEFINITION_MISMATCH: author source bytes");
   const r: Runtime = {
     mode: "attempt",
     root: workspaceRoot,
@@ -58,14 +46,12 @@ export async function attempt(snapshotPath: string, workspaceRoot: string, testI
     throw new AuthorRuntimeError("registration", "AUTHOR_REGISTRATION_ERROR", error);
   }
   const reg = r.tests.find((t) => t.id === testId);
-  const expected = s.manifest.find((t) => t.testId === testId);
-  if (!reg || !expected || reg.hash !== expected.hash)
+  if (!reg || !s.manifest.some((t) => t.testId === testId))
     throw new DefinitionMismatchError();
   const failures = await executeRegistration(reg);
   const error = failures[0]?.code ?? "";
   return {
       testId,
-      hash: reg.hash,
       status: error ? "error" : "completed",
       error: error.slice(0, 200),
       failures,

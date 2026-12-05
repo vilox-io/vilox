@@ -52,11 +52,9 @@ export async function runLane(): Promise<void> {
     current.done = (async () => {
       try {
         const result = await attempt(frame.snapshotPath as string, frame.workspaceRoot as string, frame.testId as string, abort.signal);
-        writeFrame({type: "attemptResult", attemptId: frame.attemptId, pid: process.pid,
-          threadId: process.pid, retireLane: true, result});
+        writeFrame({type: "attemptResult", attemptId: frame.attemptId, result});
       } catch (error) {
-        writeFrame({type: "attemptResult", attemptId: frame.attemptId, pid: process.pid,
-          threadId: process.pid, retireLane: true,
+        writeFrame({type: "attemptResult", attemptId: frame.attemptId,
           ...(error instanceof AuthorRuntimeError
             ? authorErrorEnvelope(error)
             : {error: publicWorkerError(error)})});

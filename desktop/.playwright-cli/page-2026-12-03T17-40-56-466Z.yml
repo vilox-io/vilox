@@ -1,0 +1,123 @@
+- generic [ref=f12e3]:
+  - complementary [ref=f12e4]:
+    - generic [ref=f12e6]:
+      - button "切换工作区" [ref=f12e9] [cursor=pointer]:
+        - generic [aria-hidden] [ref=f12e10]: V
+        - generic [ref=f12e11]: 哔哩哔哩 · 回归
+      - button "收起侧栏" [ref=f12e15] [cursor=pointer]
+    - navigation "主要导航" [ref=f12e19]:
+      - button "首页" [ref=f12e20] [cursor=pointer]
+      - button "设备" [ref=f12e25] [cursor=pointer]
+      - button "用例" [ref=f12e29] [cursor=pointer]
+      - button "运行" [ref=f12e34] [cursor=pointer]
+      - button "抓包" [ref=f12e38] [cursor=pointer]
+    - generic [ref=f12e47]:
+      - navigation "设置与插件" [ref=f12e48]:
+        - button "插件" [ref=f12e49] [cursor=pointer]
+        - button "设置" [ref=f12e53] [cursor=pointer]
+      - status [ref=f12e59]:
+        - generic [ref=f12e61]: 已连接
+  - main [ref=f12e63]:
+    - generic [ref=f12e67]:
+      - complementary "抓包来源和证书" [ref=f12e68]:
+        - heading "抓包" [level=1] [ref=f12e78]
+        - generic [ref=f12e79]:
+          - generic [ref=f12e80]:
+            - text: 来源
+            - generic [ref=f12e81]: "2"
+          - button "Pixel 9 Pro 开始 开始后分配代理地址" [ref=f12e82] [cursor=pointer]:
+            - generic [ref=f12e83]:
+              - generic [ref=f12e84]:
+                - strong [ref=f12e85]: Pixel 9 Pro
+                - status [ref=f12e86]:
+                  - generic [ref=f12e88]: 未抓包
+              - button "开始" [ref=f12e90]
+            - generic [ref=f12e94]: 开始后分配代理地址
+          - button "iPhone 17 Pro 开始 开始后分配代理地址" [ref=f12e95] [cursor=pointer]:
+            - generic [ref=f12e96]:
+              - generic [ref=f12e97]:
+                - strong [ref=f12e98]: iPhone 17 Pro
+                - status [ref=f12e99]:
+                  - generic [ref=f12e101]: 未抓包
+              - button "开始" [ref=f12e103]
+            - generic [ref=f12e107]: 开始后分配代理地址
+          - generic [ref=f12e108] [cursor=pointer]:
+            - generic [ref=f12e110]:
+              - strong [ref=f12e111]: Mac 本机
+              - status [ref=f12e112]:
+                - generic [ref=f12e114]: 随 iOS 模拟器
+            - generic [ref=f12e115]: 连接 iOS 模拟器后共用抓包端口
+          - generic [ref=f12e116]: 证书
+          - button "查看 CA" [ref=f12e118] [cursor=pointer]
+          - paragraph [ref=f12e124]: 真机安装证书后,需要在系统设置中手动信任。
+      - region "流量与 Mock 规则" [ref=f12e125]:
+        - generic [ref=f12e126]:
+          - tablist [ref=f12e127]:
+            - tab "流量 4" [selected] [ref=f12e128] [cursor=pointer]:
+              - text: 流量
+              - generic [ref=f12e129]: "4"
+            - tab "Mock 规则 2" [ref=f12e130] [cursor=pointer]:
+              - text: Mock 规则
+              - generic [ref=f12e131]: "2"
+          - button "UAT · 染色 ad-test" [ref=f12e133] [cursor=pointer]
+        - generic [ref=f12e142]:
+          - searchbox "搜索流量" [ref=f12e147]
+          - status [ref=f12e149]:
+            - generic [ref=f12e151]: 等待开始
+          - button "刷新流量" [ref=f12e152] [cursor=pointer]
+        - table [ref=f12e159]:
+          - rowgroup [ref=f12e160]:
+            - row [ref=f12e161]:
+              - columnheader "方法" [ref=f12e162]
+              - columnheader "状态" [ref=f12e163]
+              - columnheader "Host" [ref=f12e164]
+              - columnheader "Path" [ref=f12e165]
+              - columnheader "耗时" [ref=f12e166]
+              - columnheader "操作" [ref=f12e167]
+          - rowgroup [ref=f12e168]:
+            - row [ref=f12e169]:
+              - cell "GET" [ref=f12e170]
+              - cell "200" [ref=f12e172]
+              - cell "api.bilibili.com" [ref=f12e174]
+              - cell "/x/player/pause?aid=114514&cid=223344 Mock · 播放页暂停广告" [ref=f12e175]:
+                - generic [ref=f12e176]: /x/player/pause?aid=114514&cid=223344
+                - generic [ref=f12e177]: Mock · 播放页暂停广告
+              - cell "186 ms" [ref=f12e178]
+              - cell "Mock 这个":
+                - button "Mock 这个"
+            - row [ref=f12e179]:
+              - cell "GET" [ref=f12e180]
+              - cell "200" [ref=f12e182]
+              - cell "app.bilibili.com" [ref=f12e184]
+              - cell "/x/feed/index?idx=1" [ref=f12e185]
+              - cell "92 ms" [ref=f12e187]
+              - cell "Mock 这个":
+                - button "Mock 这个"
+            - row [ref=f12e188]:
+              - cell "POST" [ref=f12e189]
+              - cell "503" [ref=f12e191]
+              - cell "api.bilibili.com" [ref=f12e193]
+              - cell "/x/order/detail" [ref=f12e194]
+              - cell "640 ms" [ref=f12e196]
+              - cell "Mock 这个":
+                - button "Mock 这个"
+            - row [ref=f12e197]:
+              - cell "GET" [ref=f12e198]
+              - cell "200" [ref=f12e200]
+              - cell "api.bilibili.com" [ref=f12e202]
+              - cell "/x/v2/reply/main?type=1&oid=114 改字段" [ref=f12e203]:
+                - generic [ref=f12e204]: /x/v2/reply/main?type=1&oid=114
+                - generic [ref=f12e205]: 改字段
+              - cell "78 ms" [ref=f12e206]
+              - cell "Mock 这个":
+                - button "Mock 这个"
+        - generic [ref=f12e207]:
+          - generic [ref=f12e208]: 4 条请求
+          - generic [ref=f12e209]: 悬停请求行,点“Mock 这个”创建规则
+      - complementary "详情与规则编辑" [ref=f12e210]:
+        - generic [ref=f12e211]:
+          - strong [ref=f12e217]: 选择一条请求或规则
+          - generic [ref=f12e218]: 请求详情、原始/Mock 响应对照和规则编辑会显示在这里。
+          - generic [ref=f12e219]:
+            - button "看流量" [ref=f12e220] [cursor=pointer]
+            - button "看 Mock 规则" [ref=f12e221] [cursor=pointer]

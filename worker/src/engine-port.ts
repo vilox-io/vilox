@@ -1,6 +1,6 @@
 import http from "node:http";
 import { randomUUID } from "node:crypto";
-import { METHODS, PROTOCOL_VERSION, RUNTIME_LIMITS, SCHEMA_HASH } from "./generated/protocol.js";
+import { METHODS, RUNTIME_LIMITS } from "./generated/protocol.js";
 import { parseJSON } from "./json.js";
 
 export interface EngineRequest {
@@ -60,7 +60,7 @@ function envelope(value: unknown): value is EngineResponse {
   return Object.hasOwn(record, "result") || (typeof record.asOf === "string" && record.asOf.length > 0);
 }
 
-async function request<T>(client: EngineClientConfig, input: EngineRequest, ready?: () => Promise<void>): Promise<T> {
+async function request<T>(client: EngineClientConfig, input: EngineRequest): Promise<T> {
   const mutates = (METHODS as Record<string, {mutates?: boolean}>)[input.method]?.mutates === true;
   const requestId = input.requestId ?? (mutates ? `${Date.now()}:${randomUUID().replaceAll("-", "")}` : undefined);
   const reference = Object.freeze({ method: input.method, workspaceId: input.workspaceId ?? client.workspaceId ?? "", requestId, mutates });
@@ -75,13 +75,6 @@ async function request<T>(client: EngineClientConfig, input: EngineRequest, read
   }
   if (Buffer.byteLength(body) > RUNTIME_LIMITS.rpcRequestBytes)
     throw failure("ENGINE_REQUEST_TOO_LARGE", "The RPC request exceeded its byte budget before dispatch.");
-  if (ready) {
-    try { await ready(); }
-    catch (error) {
-      if (error instanceof EnginePortError) throw failure(error.code, error.message, error.httpStatus, error.data);
-      throw failure("ENGINE_SCHEMA_MISMATCH", "The Engine protocol or schema did not match; this request was not dispatched.");
-    }
-  }
   return new Promise<T>((resolve, reject) => {
     let settled = false;
     let req: http.ClientRequest | undefined;
@@ -198,12 +191,7 @@ export function createEnginePort(client?: EngineClientConfig): EnginePort {
     if (!configured) throw new Error("ENGINE_PORT_REQUIRES_SOCKET");
     return configured;
   })();
-  let handshake: Promise<void> | undefined;
-  const ensureHandshake = () => handshake ??= request<{protocolVersion:string;schemaHash:string}>(selected, {method:"studio.status"}).then(status => {
-    if (!status || status.protocolVersion !== PROTOCOL_VERSION || status.schemaHash !== SCHEMA_HASH)
-      throw new Error("ENGINE_SCHEMA_MISMATCH");
-  });
-  const call = <T>(input: EngineRequest) => request<T>(selected, input, ensureHandshake);
+  const call = <T>(input: EngineRequest) => request<T>(selected, input);
   return {
     call,
   };
