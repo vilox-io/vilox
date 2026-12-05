@@ -21,18 +21,18 @@ func appCommandPath(record contracts.PreparationRecord) (string, error) {
 	return "/data/local/tmp/vilox-app-command-" + preparation + ".sh", nil
 }
 
-func (p *Provider) prepareAppCommand(ctx context.Context, record contracts.PreparationRecord, index int, transport *lifecycleTransport) (providers.PreparationResult, error) {
+func (p *Provider) prepareAppCommand(ctx context.Context, record contracts.PreparationRecord, transport *lifecycleTransport) error {
 	path, err := appCommandPath(record)
 	if err != nil {
-		return providers.PreparationResult{}, err
+		return err
 	}
 	script := "set -eu; umask 077; cat > " + shellWord(path+".tmp") + "; chmod 700 " + shellWord(path+".tmp") + "; mv " + shellWord(path+".tmp") + " " + shellWord(path) + "; printf 'app-command-ready\\n'"
 	out, err := providers.Run(ctx, providers.Command{Tool: p.Tool, Args: []string{"-t", transport.id, "shell", script}, Stdin: appCommandScript})
 	if err != nil {
-		return providers.PreparationResult{}, err
+		return err
 	}
 	if string(out) != "app-command-ready\n" {
-		return providers.PreparationResult{}, errors.New("unexpected Android app-command response")
+		return errors.New("unexpected Android app-command response")
 	}
-	return providers.PreparationResult{Resources: providers.FinishedResources(record, index, true)}, nil
+	return nil
 }

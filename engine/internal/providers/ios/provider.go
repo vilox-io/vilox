@@ -55,12 +55,6 @@ func (p *Provider) PlanPreparation(ctx context.Context, r contracts.PreparationR
 	if targetErr != nil {
 		return r, targetErr
 	}
-	if r.Kind == "wireless" {
-		if simulator {
-			return r, errors.New("IOS_USES_PAIRED_COREDEVICE_CARRIER")
-		}
-		return p.PlatformProvider.PlanPreparation(ctx, r, prep)
-	}
 	if simulator {
 		if e := providers.VerifyIOSSimulator(ctx, p.Tool, r.BaseDevice); e != nil {
 			return r, e
@@ -112,11 +106,6 @@ func (p *Provider) PlanPreparation(ctx context.Context, r contracts.PreparationR
 		destination = "platform=iOS Simulator,id=" + identity
 	}
 	r.Parameters["destination"] = destination
-	hash, e := providers.ArtifactHash(artifact)
-	if e != nil {
-		return r, e
-	}
-	r.Parameters["artifactHash"] = hash
 	providers.AddStep(&r, "configure", "private_material")
 	if simulator {
 		providers.AddStep(&r, "launch", "ios_simulator_process", "native_launcher")
@@ -216,9 +205,6 @@ func configureTestRun(testRun map[string]any, artifact, encoded string) error {
 	return nil
 }
 func (p *Provider) ExecutePreparation(ctx context.Context, r contracts.PreparationRecord, index int) (providers.PreparationResult, error) {
-	if r.Kind == "wireless" {
-		return p.PlatformProvider.ExecutePreparation(ctx, r, index)
-	}
 	dir := providers.PreparationDir(p.Registry, r)
 	_, simulator, targetErr := iosTarget(r.BaseDevice)
 	if targetErr != nil {

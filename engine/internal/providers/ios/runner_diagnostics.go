@@ -1,11 +1,8 @@
 package ios
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"hash"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -18,20 +15,18 @@ import (
 )
 
 // The native runner can live for hours. Keep its last diagnostic bytes, not an
-// ever-growing stdout file. Hash and byte count describe the full drained stream.
+// ever-growing stdout file.
 const runnerTailBytes = 64 << 10
 
 type runnerOutput struct {
 	Tail       []byte `json:"tail"`
 	TotalBytes int64  `json:"totalBytes"`
-	SHA256     string `json:"sha256"`
 	Truncated  bool   `json:"truncated"`
 }
 type runnerTail struct {
-	mu     sync.Mutex
-	data   []byte
-	total  int64
-	digest hash.Hash
+	mu    sync.Mutex
+	data  []byte
+	total int64
 }
 
 func appendRunnerTail(tail, p []byte, limit int) []byte {
@@ -46,21 +41,20 @@ func appendRunnerTail(tail, p []byte, limit int) []byte {
 }
 
 func newRunnerTail() *runnerTail {
-	return &runnerTail{digest: sha256.New()}
+	return &runnerTail{}
 }
 func (b *runnerTail) Write(p []byte) (int, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	n := len(p)
 	b.total += int64(n)
-	_, _ = b.digest.Write(p)
 	b.data = appendRunnerTail(b.data, p, runnerTailBytes)
 	return n, nil
 }
 func (b *runnerTail) snapshot() runnerOutput {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return runnerOutput{Tail: append([]byte{}, b.data...), TotalBytes: b.total, SHA256: hex.EncodeToString(b.digest.Sum(nil)), Truncated: b.total > int64(len(b.data))}
+	return runnerOutput{Tail: append([]byte{}, b.data...), TotalBytes: b.total, Truncated: b.total > int64(len(b.data))}
 }
 
 type runnerTerminal struct {
