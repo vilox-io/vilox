@@ -269,15 +269,17 @@ export function Home() {
             )}
           </section>
 
-          <StatStrip
-            ariaLabel="首页概况"
-            items={[
-              { label: "在线设备", value: onlineDevices.length },
-              { label: "今日运行", value: today },
-              { label: "通过率", value: runPassRate(runs) },
-              { label: "进行中", value: running, tone: running ? "info" : undefined },
-            ]}
-          />
+          <div className="home-stats">
+            <StatStrip
+              ariaLabel="首页概况"
+              items={[
+                { label: "在线设备", value: onlineDevices.length },
+                { label: "今日运行", value: today },
+                { label: "通过率", value: runPassRate(runs) },
+                { label: "进行中", value: running, tone: running ? "info" : undefined },
+              ]}
+            />
+          </div>
 
           <div className="home-entries">
             <button type="button" className="home-entry" onClick={() => setLauncherOpen(true)}>
