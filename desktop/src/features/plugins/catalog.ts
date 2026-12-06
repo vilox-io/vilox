@@ -53,7 +53,6 @@ function checkSource(result?: PluginCheckResult): SourceInfo {
     return {
       state: "latest",
       label: "最新",
-      detail: result.commit ? shortCommit(result.commit) : undefined,
     };
   }
   if (result.status === "update") {
@@ -94,7 +93,7 @@ function installedCard(
     name: plugin.name,
     version: plugin.version,
     description: plugin.description,
-    platform: plugin.upstream?.repo,
+    platform: undefined,
     installed: true,
     enabled: plugin.enabled,
     problem: plugin.problem,
@@ -127,7 +126,6 @@ function storeCard(entry: PluginStoreEntry): PluginCatalogCard {
     source: {
       state: "latest",
       label: "源已发布",
-      detail: entry.commit ? shortCommit(entry.commit) : undefined,
     },
     requiredEnv: [],
     missingEnv: [],

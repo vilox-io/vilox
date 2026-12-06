@@ -136,6 +136,7 @@ function EnvRequirements({ card }: { card: PluginCatalogCard }) {
 function CatalogCard({
   card,
   mode,
+  checking,
   busyId,
   onDetail,
   onToggle,
@@ -145,6 +146,7 @@ function CatalogCard({
 }: {
   card: PluginCatalogCard;
   mode: CardMode;
+  checking: boolean;
   busyId: string;
   onDetail: () => void;
   onToggle: (enabled: boolean) => void;
@@ -177,7 +179,11 @@ function CatalogCard({
       {card.problem && <p className="plugin-store-problem" role="alert">{card.problem}</p>}
 
       <div className="plugin-store-source-row">
-        <Badge tone={sourceTone(card.source.state)}>{card.source.label}</Badge>
+        {checking && card.upstream && !card.check ? (
+          <Badge tone="info">检查中</Badge>
+        ) : (
+          <Badge tone={sourceTone(card.source.state)}>{card.source.label}</Badge>
+        )}
         {card.source.detail && (
           <span className="plugin-store-source-detail" title={card.source.detail}>
             {card.source.detail}
@@ -473,8 +479,8 @@ export function PluginCenter() {
                   : `索引中有 ${store.length} 个插件；安装状态来自本机 registry，更新状态来自上游 commit。`}
               </p>
             </div>
-            <Badge tone={storeError ? "err" : "ok"}>
-              {storeError ? "sourceUnreachable" : "latest"}
+            <Badge tone={storeError ? "err" : "ok"} title={storeError ? "sourceUnreachable" : "latest"}>
+              {storeError ? "源不可达" : "源可用"}
             </Badge>
           </section>
 
@@ -489,7 +495,7 @@ export function PluginCenter() {
             <Input
               className="plugin-search"
               value={query}
-              placeholder="搜索插件、平台或环境变量"
+              placeholder="搜索插件或凭据"
               icon={<Search size={15} strokeWidth={1.75} />}
               onChange={event => setQuery(event.target.value)}
             />
@@ -549,6 +555,7 @@ export function PluginCenter() {
                   key={card.id}
                   card={card}
                   mode={cardMode(tab)}
+                  checking={checking}
                   busyId={busyId}
                   onDetail={() => setDetailId(card.id)}
                   onToggle={enabled => void toggle(card, enabled)}
