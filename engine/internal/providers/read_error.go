@@ -18,6 +18,7 @@ const (
 	observationResponseInvalid  observationFailureCode = "NATIVE_OBSERVATION_RESPONSE_INVALID"
 	observationDecodeFailed     observationFailureCode = "NATIVE_OBSERVATION_DECODE_FAILED"
 	observationValidationFailed observationFailureCode = "NATIVE_OBSERVATION_VALIDATION_FAILED"
+	observationCaptureChanged   observationFailureCode = "NATIVE_OBSERVATION_CAPTURE_CHANGED"
 )
 
 // NativeReadFailure exposes only a canonical fixed code. The original transport
