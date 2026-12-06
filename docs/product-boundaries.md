@@ -13,7 +13,7 @@ Vilox 是本地优先的移动研发验证工作台，不是通用 coding agent�
 
 - 业务平台能力（TAPD、知了、Fawkes、GitLab 等）通过插件提供；底座和 `$vilox` skill 只负责发现、路由和调用，不内嵌业务实现。
 - 插件商店当前是 **插件源 + 版本检测/更新 + 凭据注入**，不是上传、审核、评分、支付一体的完整商城。
-- 当前实现提供 `plugin store list` 读取 GitLab 插件索引，`plugin check` / `plugin update` 管理已安装的上游插件；安装入口仍是本地包 `plugin install --source`。直接从商店安装（`plugin.store.install`）尚待契约补齐。
+- 当前实现：`plugin store list` 读取 GitLab 插件索引，`plugin store sources` 聚合所有源的安装/更新/凭据状态；安装统一走 `plugin install`——本地包用 `--source`，源内插件用 `--store-id` 加 `--confirm`（scanStatus 为 failed 的一律拒绝），两条入口复用同一条验证安装管线；`plugin check` / `plugin update` 管理已安装的上游插件。
 - 插件运行凭据由 manifest 的 `requires.env` 声明，用户在设置页写入工作区环境变量；Engine 只在调用插件子进程时注入，读取接口不返回值。
 - 商店索引本身使用 Engine 进程的 `VILOX_PLUGIN_STORE` 和 `GITLAB_TOKEN`。如果要把这两个值迁到设置页，需要单独设计 Engine 级凭据边界，不能和插件运行凭据混为一谈。
 
