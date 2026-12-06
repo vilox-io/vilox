@@ -222,6 +222,13 @@ func (a *Agent) Call(ctx context.Context, method string, in, out any) error {
 		if read {
 			return decodeReadFailure(resp, body, method)
 		}
+		var failure struct {
+			Code   string `json:"code"`
+			Method string `json:"method"`
+		}
+		if json.Unmarshal(body, &failure) == nil && failure.Method == method && failure.Code != "" {
+			return &ProtocolError{Code: failure.Code}
+		}
 		if qualification && contracts.Validate("NativeQualificationError", json.RawMessage(body)) == nil {
 			var failure contracts.NativeQualificationError
 			if json.Unmarshal(body, &failure) == nil && failure.Method == method {
