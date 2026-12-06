@@ -14,9 +14,8 @@ var ErrBusy = errors.New("DEVICE_BUSY")
 //   - Write holds are exclusive: case execution, preparation, recording and
 //     manual operation. One write at a time, and no manual operation beside
 //     an executing run — a mistimed tap must never reach a device mid-case.
-//   - Media read holds are watching only: the live screen. They coexist with
-//     the executing write hold because scrcpy/JPEG frames do not consume the
-//     executor's native UI observation slot.
+//   - Live media streams are watching only: scrcpy/JPEG frames do not consume
+//     the executor's native UI observation slot, so they take no occupancy hold.
 //   - Native UI observation reads are the executor /observe endpoint. They
 //     serialize with execution and with each other because the device-side
 //     executor exposes one UI observation slot.
@@ -30,9 +29,6 @@ const (
 	// with every other hold: a human poking the screen owns the device for
 	// the gesture's duration.
 	Operate
-	// Observe is watching only: the live screen, a screenshot. It conflicts
-	// with Operate (the screen is being driven) but never with Execute.
-	Observe
 	// NativeObserve is a device-executor UI observation. It is read-only but
 	// mutually exclusive with Execute because both consume the same device-side
 	// UI slot.
@@ -52,7 +48,6 @@ type deviceHolds struct {
 	writeOwnerID  string
 	writeCaseID   string
 	writeCasePath string
-	reads         map[*hold]string
 	nativeReads   map[*hold]string
 }
 
@@ -77,13 +72,13 @@ func New() *Table {
 }
 
 // Acquire takes a write hold of the given kind. It returns DEVICE_BUSY while
-// any conflicting hold exists: another writer always conflicts, manual
-// operation conflicts with everything, and execution or preparation conflicts
-// with every other write. Observation reads never block a write — except an
-// Operate write, which the observers would watch mid-gesture. The returned
-// release is idempotent and only removes this acquisition.
+// any conflicting hold exists: another writer always conflicts, and execution
+// or preparation conflicts with an in-flight native UI read. Live media
+// streaming does not participate in occupancy because it does not consume the
+// executor UI slot. The returned release is idempotent and only removes this
+// acquisition.
 func (t *Table) Acquire(deviceID, owner string, kind Kind) (func(), error) {
-	if kind == Observe || kind == NativeObserve {
+	if kind == NativeObserve {
 		return nil, errors.New("OCCUPY_KIND_INVALID")
 	}
 	t.mu.Lock()
@@ -96,12 +91,9 @@ func (t *Table) Acquire(deviceID, owner string, kind Kind) (func(), error) {
 		if kind == Execute && len(holds.nativeReads) != 0 {
 			return nil, ErrBusy
 		}
-		if kind == Operate && len(holds.reads) != 0 {
-			return nil, ErrBusy
-		}
 	}
 	if holds == nil {
-		holds = &deviceHolds{reads: map[*hold]string{}, nativeReads: map[*hold]string{}}
+		holds = &deviceHolds{nativeReads: map[*hold]string{}}
 		t.owners[deviceID] = holds
 	}
 	holds.writeOwner = owner
@@ -120,7 +112,7 @@ func (t *Table) Acquire(deviceID, owner string, kind Kind) (func(), error) {
 				current.writeOwnerID = ""
 				current.writeCaseID = ""
 				current.writeCasePath = ""
-				if len(current.reads) == 0 && len(current.nativeReads) == 0 {
+				if len(current.nativeReads) == 0 {
 					delete(t.owners, deviceID)
 				}
 			}
@@ -168,39 +160,6 @@ func (t *Table) WriteOwners() map[string]WriteOwner {
 	return out
 }
 
-// AcquireRead takes a media observation hold. It coexists with execution
-// (watching a run's device is the point) and with other media observers; it
-// returns DEVICE_BUSY while the device is manually operated.
-func (t *Table) AcquireRead(deviceID, owner string) (func(), error) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	holds := t.owners[deviceID]
-	if holds != nil && holds.writeOwner != "" && holds.writeKind == Operate {
-		return nil, ErrBusy
-	}
-	if holds == nil {
-		holds = &deviceHolds{reads: map[*hold]string{}, nativeReads: map[*hold]string{}}
-		t.owners[deviceID] = holds
-	}
-	acquired := &hold{owner: owner, kind: Observe, read: true}
-	holds.reads[acquired] = owner
-	var once sync.Once
-	return func() {
-		once.Do(func() {
-			t.mu.Lock()
-			defer t.mu.Unlock()
-			current := t.owners[deviceID]
-			if current == nil {
-				return
-			}
-			delete(current.reads, acquired)
-			if len(current.reads) == 0 && len(current.nativeReads) == 0 && current.writeOwner == "" {
-				delete(t.owners, deviceID)
-			}
-		})
-	}, nil
-}
-
 // AcquireNativeRead takes the device executor UI observation slot. It never
 // waits: an executing run or another native observation makes this call fail
 // immediately, and execution cannot start while this read is in flight.
@@ -214,7 +173,7 @@ func (t *Table) AcquireNativeRead(deviceID, owner string) (func(), error) {
 		}
 	}
 	if holds == nil {
-		holds = &deviceHolds{reads: map[*hold]string{}, nativeReads: map[*hold]string{}}
+		holds = &deviceHolds{nativeReads: map[*hold]string{}}
 		t.owners[deviceID] = holds
 	}
 	acquired := &hold{owner: owner, kind: NativeObserve, read: true}
@@ -229,7 +188,7 @@ func (t *Table) AcquireNativeRead(deviceID, owner string) (func(), error) {
 				return
 			}
 			delete(current.nativeReads, acquired)
-			if len(current.reads) == 0 && len(current.nativeReads) == 0 && current.writeOwner == "" {
+			if len(current.nativeReads) == 0 && current.writeOwner == "" {
 				delete(t.owners, deviceID)
 			}
 		})
