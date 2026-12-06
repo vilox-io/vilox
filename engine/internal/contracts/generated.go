@@ -4,7 +4,7 @@ package contracts
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "b799f18beb5918280e460c3abf755ccd8a79d729708487f2705f0b76ec405375"
+const SchemaHash = "4f9f581f365a1228ae7613deb48bd0597a856fcb4e8f12f60b8dba7945a6859c"
 const NativeSchemaHash = "9c9253fac2372845df9fdb836112371fd0451df68e67aaa35024055f9fdb1e9c"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
@@ -2649,7 +2649,7 @@ var Methods = map[string]MethodInfo{
 	"agent.approve":        {"run", true, false, "required", "agent approve", "vilox_agent", "run", "Approve or deny a pending high-risk task-loop operation.", "rpc", false},
 	"agent.cancel":         {"run", true, false, "required", "agent cancel", "vilox_agent", "run", "Cancel a non-terminal Vilox task-loop session.", "rpc", false},
 	"model.get":            {"view", false, false, "required", "model get", "vilox_model", "view", "Read model settings.", "rpc", false},
-	"model.set":            {"view", true, false, "required", "model set", "vilox_model", "view", "Update model settings.", "rpc", false},
+	"model.set":            {"view", true, false, "required", "model set", "vilox_model", "view", "Update model settings: edit or create connections, switch capability bindings, or remove connections. The flat form edits the generate-bound connection for backward compatibility.", "rpc", false},
 	"engine.status":        {"view", false, false, "optional", "engine status", "vilox_engine", "view", "Read Engine status.", "rpc", false},
 	"engine.stop":          {"view", true, false, "optional", "engine stop", "vilox_engine", "view", "Stop the Engine.", "rpc", false},
 	"engine.update":        {"view", true, false, "optional", "engine update", "vilox_engine", "view", "Ask the running Engine to re-evaluate the payload selected by active.json for handover. The vilox update CLI downloads, verifies, stages and publishes releases before sending this request.", "rpc", false},
