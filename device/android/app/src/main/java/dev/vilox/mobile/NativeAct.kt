@@ -60,6 +60,7 @@ internal class NativeAct(private val driver: ActDriver, private val now: () -> L
         var before: JSONArray? = null
         var chosen: ActTarget? = null
         var replacedValue: String? = null
+        var appendedFrom: String? = null
         var destination: ActTarget? = null
         var scrollInputAttempts = 0L
         var scrollInputsCompleted = 0L
@@ -610,6 +611,17 @@ internal class NativeAct(private val driver: ActDriver, private val now: () -> L
                         replacedValue = current.first
                     }
                 }
+                if (kind == "type" && request.action.mode != "replace" && request.action.mode != "keys" && !request.action.text.isNullOrEmpty()) {
+                    // An append completes once the editor no longer reads back
+                    // the value it held before the mutation. SET_TEXT is only
+                    // dispatched asynchronously into the App; without this
+                    // proof a controlled editor that drops the write would be
+                    // reported as applied while it still shows the old value.
+                    val current = chosen?.let { driver.value(it, ::check) }
+                    if (current != null && !current.second) {
+                        appendedFrom = current.first
+                    }
+                }
                 if (kind == "scrollUntil") {
                     var swipes = 0L
                     var searchFrame = frame
@@ -711,6 +723,7 @@ internal class NativeAct(private val driver: ActDriver, private val now: () -> L
             try {
                 val verify = request.verify
                 val mustVerify = kind == "setChecked" || replacedValue != null ||
+                    appendedFrom != null ||
                     verify != null && verify.kind != "none"
                 while (mustVerify) {
                     check()
@@ -746,7 +759,8 @@ internal class NativeAct(private val driver: ActDriver, private val now: () -> L
                         matched
                     } else true
                     val replaceMatches = replacedValue == null || chosen?.let { driver.value(it, ::check) }?.let { it.first != replacedValue } == true
-                    val matched = checkedMatches && replaceMatches && when (verify?.kind ?: "none") {
+                    val appendMatches = appendedFrom == null || chosen?.let { driver.value(it, ::check) }?.let { it.first != appendedFrom } == true
+                    val matched = checkedMatches && replaceMatches && appendMatches && when (verify?.kind ?: "none") {
                         "none" -> true
                         "valueEquals" -> {
                             val value = chosen?.let { driver.value(it, ::check) }
