@@ -10,7 +10,7 @@ import {
   useRunStarter,
 } from "../run-submission";
 import { deviceStatus, deviceSummaryLine, platformLabel } from "../device-display";
-import { Badge, Button, Drawer, EmptyState, Field, Input, Skeleton, StatusDot } from "../ui";
+import { Badge, Button, Drawer, EmptyState, Field, Input, Select, Skeleton, StatusDot } from "../ui";
 
 interface RunLauncherProps {
   open: boolean;
@@ -35,6 +35,8 @@ export function RunLauncher({
   const [selectedCases, setSelectedCases] = useState<string[]>([]);
   const [selectedDevices, setSelectedDevices] = useState<string[]>([]);
   const [repeat, setRepeat] = useState("1");
+  const [order, setOrder] = useState<"sequential" | "random">("sequential");
+  const [seed, setSeed] = useState("");
   const [scene, setScene] = useState("");
   const starter = useRunStarter(workspace, runId => {
     onStarted?.(runId);
@@ -64,6 +66,8 @@ export function RunLauncher({
     setSelectedCases([]);
     setSelectedDevices([]);
     setRepeat("1");
+    setOrder("sequential");
+    setSeed("");
     setScene("");
   }, [open]);
 
@@ -80,17 +84,22 @@ export function RunLauncher({
     return !needle || (item.title + " " + item.path).toLowerCase().includes(needle);
   });
   const selectedDeviceItems = deviceList.filter(device => selectedDevices.includes(device.deviceId));
+  const seedText = seed.trim();
+  const seedValue = /^\d+$/.test(seedText) ? Number.parseInt(seedText, 10) : undefined;
+  const seedInvalid = order === "random" && seedText !== "" && (!Number.isSafeInteger(seedValue) || (seedValue ?? -1) < 0);
   const unavailable = !workspace
     ? "先选择工作区"
     : !online
       ? "引擎未连接"
       : starter.busy
         ? "正在提交"
-        : !selectedCaseItems.length
-          ? "先选用例"
-          : !selectedDeviceItems.length
-            ? "先选设备"
-            : "";
+        : seedInvalid
+          ? "随机种子要是非负整数"
+          : !selectedCaseItems.length
+            ? "先选用例"
+            : !selectedDeviceItems.length
+              ? "先选设备"
+              : "";
 
   function toggleCase(path: string, checked: boolean) {
     const next = checked
@@ -121,6 +130,8 @@ export function RunLauncher({
       deviceIds: selectedDevices,
       kind: "run",
       ...(Number.isSafeInteger(count) && count > 1 ? { repeat: count } : {}),
+      ...(order === "random" ? { order } : {}),
+      ...(order === "random" && seedValue !== undefined ? { seed: seedValue } : {}),
       ...(scene.trim() ? { scene: scene.trim() } : {}),
     });
   }
@@ -246,6 +257,23 @@ export function RunLauncher({
                 onChange={event => setRepeat(event.target.value)}
               />
             </Field>
+            <Field label="执行顺序" hint="随机只打乱每台设备队列内的用例先后。">
+              <Select value={order} onChange={event => setOrder(event.target.value as "sequential" | "random")}>
+                <option value="sequential">顺序</option>
+                <option value="random">随机</option>
+              </Select>
+            </Field>
+            {order === "random" && (
+              <Field label="随机种子" hint="留空自动用运行 ID 派生。">
+                <Input
+                  type="number"
+                  min={0}
+                  value={seed}
+                  onChange={event => setSeed(event.target.value)}
+                  placeholder="自动"
+                />
+              </Field>
+            )}
             <Field label="Mock 场景" hint="留空使用当前场景。">
               <Input
                 value={scene}

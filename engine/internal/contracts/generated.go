@@ -4,7 +4,7 @@ package contracts
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "4f9f581f365a1228ae7613deb48bd0597a856fcb4e8f12f60b8dba7945a6859c"
+const SchemaHash = "f1198c37265ceafc9482d571ee307b1f498f375f24083e25427be22fcdfe080e"
 const NativeSchemaHash = "9c9253fac2372845df9fdb836112371fd0451df68e67aaa35024055f9fdb1e9c"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
@@ -2237,6 +2237,8 @@ type ResourceClosure struct {
 }
 type Run struct {
 	Kind        string               `json:"kind"`
+	Order       string               `json:"order,omitempty,omitzero"`
+	Seed        *int64               `json:"seed,omitempty,omitzero"`
 	Repeat      int64                `json:"repeat,omitempty,omitzero"`
 	RerunOf     string               `json:"rerunOf,omitempty,omitzero"`
 	Cases       []RunCase            `json:"cases"`
@@ -2301,6 +2303,8 @@ type RunDetails struct {
 }
 type RunPlan struct {
 	Kind        string               `json:"kind"`
+	Order       string               `json:"order,omitempty,omitzero"`
+	Seed        *int64               `json:"seed,omitempty,omitzero"`
 	Repeat      int64                `json:"repeat,omitempty,omitzero"`
 	RerunOf     string               `json:"rerunOf,omitempty,omitzero"`
 	Cases       []RunCase            `json:"cases"`

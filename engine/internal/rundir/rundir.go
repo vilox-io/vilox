@@ -6,6 +6,8 @@ package rundir
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -29,6 +31,8 @@ const (
 // Plan is the immutable part of run.json.
 type Plan struct {
 	Kind        string            `json:"kind"`
+	Order       string            `json:"order,omitempty"`
+	Seed        *int64            `json:"seed,omitempty"`
 	Repeat      int               `json:"repeat,omitempty"`
 	RerunOf     string            `json:"rerunOf,omitempty"`
 	Cases       []Case            `json:"cases"`
@@ -159,6 +163,10 @@ func Create(workspaceRoot string, plan Plan) (*Run, error) {
 	id, err := newRunID()
 	if err != nil {
 		return nil, err
+	}
+	if plan.Order == "random" && plan.Seed == nil {
+		seed := deriveOrderSeed(id)
+		plan.Seed = &seed
 	}
 	dir := filepath.Join(workspaceRoot, "runs", id)
 	if err := os.MkdirAll(dir, 0755); err != nil {
@@ -529,6 +537,11 @@ func newRunID() (string, error) {
 		return "", err
 	}
 	return time.Now().UTC().Format("20060102-150405") + "-" + hex.EncodeToString(suffix[:]), nil
+}
+
+func deriveOrderSeed(runID string) int64 {
+	sum := sha256.Sum256([]byte("vilox-run-order\x00" + runID))
+	return int64(binary.BigEndian.Uint64(sum[:8]) & (1<<63 - 1))
 }
 
 func nowString() string { return time.Now().UTC().Format(time.RFC3339Nano) }
