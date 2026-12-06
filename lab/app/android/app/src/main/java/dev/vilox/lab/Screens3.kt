@@ -169,7 +169,7 @@ fun ComponentsScreen() {
 fun StartupScreen(startAutomatically: Boolean = false) {
     var phase by remember { mutableStateOf(if (startAutomatically) "showing" else "ready") }
     LaunchedEffect(phase) {
-        if (phase == "showing") { delay(2_000); phase = "completed" }
+        if (phase == "showing") { delay(6_000); phase = "completed" }
     }
     Box(Modifier.fillMaxSize()) {
         ScrollPage {
