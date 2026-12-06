@@ -160,11 +160,14 @@ func (o *Orchestrator) networkFields(c *cellRun, params map[string]any) stepOutc
 	}
 	part := getString(params, "part")
 	var body string
+	grpcDecoded := false
 	switch part {
 	case "request":
 		body = flow.RequestBody
+		grpcDecoded = flow.Grpc && flow.RequestDecoded
 	case "response", "deliveredResponse":
 		body = flow.ResponseBody
+		grpcDecoded = flow.Grpc && flow.ResponseDecoded
 	case "requestHeaders":
 		body = headersJSON(flow.RequestHeaders)
 	case "responseHeaders":
@@ -174,11 +177,12 @@ func (o *Orchestrator) networkFields(c *cellRun, params map[string]any) stepOutc
 	default:
 		return stepOutcome{Err: errors.New("NETWORK_FIELD_PART_INVALID")}
 	}
+	document := fieldDocument(body, grpcDecoded)
 	paths, _ := params["paths"].([]any)
 	values := map[string]any{}
 	for _, rawPath := range paths {
 		path, _ := rawPath.(string)
-		value := lookupJSONPath(body, path)
+		value := lookupJSONPathValue(document, path)
 		encoded := ""
 		if value != nil {
 			if raw, err := json.Marshal(value); err == nil {
@@ -885,7 +889,12 @@ func headersJSON(headers map[string]string) string {
 	return string(encoded)
 }
 
-func lookupJSONPath(body, path string) any {
+// fieldDocument parses a captured body into the document net.fields queries.
+// gRPC bodies are decoded into a JSON array with one message per frame, so a
+// unary response arrives wrapped as `[{...}]`. A single frame is unboxed to its
+// message object; multi-frame streams keep the array so numeric path segments
+// can index frames. Non-gRPC bodies are parsed as-is.
+func fieldDocument(body string, grpcDecoded bool) any {
 	if body == "" {
 		return nil
 	}
@@ -893,7 +902,12 @@ func lookupJSONPath(body, path string) any {
 	if json.Unmarshal([]byte(body), &value) != nil {
 		return body
 	}
-	return lookupJSONPathValue(value, path)
+	if grpcDecoded {
+		if frames, ok := value.([]any); ok && len(frames) == 1 {
+			return frames[0]
+		}
+	}
+	return value
 }
 
 func lookupJSONPathValue(value any, path string) any {
@@ -905,6 +919,12 @@ func lookupJSONPathValue(value any, path string) any {
 		switch current := value.(type) {
 		case map[string]any:
 			value = current[part]
+		case []any:
+			index, err := strconv.Atoi(part)
+			if err != nil || index < 0 || index >= len(current) {
+				return nil
+			}
+			value = current[index]
 		default:
 			return nil
 		}
