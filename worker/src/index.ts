@@ -3,7 +3,9 @@
 export const VERSION = "1.1.1";
 export {runtime,installRuntime} from "./runtime.js";
 export type {TestOptions,Registration,AuthorHook,AuthorFailure,Runtime} from "./runtime.js";
-export {test,beforeEach,afterEach,defineConfig,asset,data,executeRegistration,finalizeRegistrations} from "./author.js";
+export {test,beforeEach,afterEach,defineConfig,asset,data,hash,executeRegistration,finalizeRegistrations} from "./author.js";
+export {parseLosslessJSON,JSONNumber} from "./json.js";
+export type {LosslessJSONValue} from "./json.js";
 export {OpError,op} from "./operation.js";
 export {Locator} from "./locator.js";
 export type {TextLocatorOptions,RoleLocatorOptions,LocatorFilter,NativeActionOptions,NativeReadOptions,NativeWaitOptions} from "./locator.js";

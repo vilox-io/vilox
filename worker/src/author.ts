@@ -102,6 +102,10 @@ export function defineConfig<T>(config: T): T {
   return config;
 }
 
+export function hash(input: string | Buffer | Uint8Array): string {
+  return createHash("sha256").update(input).digest("hex");
+}
+
 export function asset(path: string): Buffer {
   const r = runtime();
   if (!path || path.startsWith("/") || path.split(/[\\/]/).includes(".."))
