@@ -134,7 +134,7 @@ func (o *Orchestrator) executeOperation(ctx context.Context, c *cellRun, operati
 	case "net.flows":
 		return o.networkFlows(c, params)
 	case "net.observe":
-		return o.networkObserve(c, params)
+		return o.networkObserve(ctx, c, params)
 	case "net.fields":
 		return o.networkFields(ctx, c, params)
 	case "net.request":
