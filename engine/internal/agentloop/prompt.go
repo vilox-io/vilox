@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"sort"
 	"strings"
+
+	"dev.vilox/engine/internal/contracts"
 )
 
 const systemPrompt = `You are Vilox's mobile test and device-operation agent loop.
@@ -53,7 +55,69 @@ func loopPrompt(session Session) string {
 	}
 	sort.Strings(whitelist)
 	// Prompt ordering is semantic, not security; method enforcement is in policy.go.
-	return "Allowed methods: " + strings.Join(whitelist, ", ") + "\nSession:\n" + string(raw)
+	return "Allowed methods (call them with exactly these params):\n" + methodCatalog(whitelist) + "\nSession:\n" + string(raw)
+}
+
+// methodCatalog renders each whitelisted method's params as a compact
+// field-by-field summary. The model cannot guess parameter names — the one
+// time it did, it invented goal/mode/execute for task.plan and the call
+// failed validation — so the authoritative contract schema is spelled out.
+func methodCatalog(whitelist []string) string {
+	lines := make([]string, 0, len(whitelist))
+	for _, method := range whitelist {
+		schema := contracts.MethodSchema(method)
+		params, _ := schema["properties"].(map[string]any)["params"].(map[string]any)
+		lines = append(lines, "- "+method+describeParams(params))
+	}
+	return strings.Join(lines, "\n")
+}
+
+func describeParams(params map[string]any) string {
+	if params == nil {
+		return ": no params"
+	}
+	properties, _ := params["properties"].(map[string]any)
+	if len(properties) == 0 {
+		return ": no params"
+	}
+	required := map[string]bool{}
+	for _, name := range stringSlice(params["required"]) {
+		required[name] = true
+	}
+	names := make([]string, 0, len(properties))
+	for name := range properties {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	parts := make([]string, 0, len(names))
+	for _, name := range names {
+		field, _ := properties[name].(map[string]any)
+		typ, _ := field["type"].(string)
+		if typ == "" {
+			typ = "any"
+		}
+		desc, _ := field["description"].(string)
+		entry := name + " (" + typ + ")"
+		if required[name] {
+			entry += " required"
+		}
+		if desc != "" {
+			entry += ": " + desc
+		}
+		parts = append(parts, entry)
+	}
+	return "\n    " + strings.Join(parts, "\n    ")
+}
+
+func stringSlice(value any) []string {
+	items, _ := value.([]any)
+	out := make([]string, 0, len(items))
+	for _, item := range items {
+		if text, ok := item.(string); ok {
+			out = append(out, text)
+		}
+	}
+	return out
 }
 
 func trimMessages(messages []Message) []Message {
