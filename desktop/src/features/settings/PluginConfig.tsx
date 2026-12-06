@@ -56,15 +56,12 @@ export function PluginConfig({ plugin }: { plugin: PluginView }) {
   if (!fields.length) return null;
 
   return (
-    <section
-      aria-label="插件配置"
-      style={{ display: "grid", gap: "var(--s2)", paddingTop: "var(--s2)", borderTop: "1px solid var(--border)" }}
-    >
-      <div className="settings-actions">
-        <div>
-          <p className="settings-note">配置由 Engine 写入插件声明的私有文件，不依赖 shell 环境变量。</p>
-          {plugin.settingsPath && <p className="settings-note"><code>{plugin.settingsPath}</code> · 0600</p>}
-        </div>
+    <section aria-label="插件配置" className="plugin-config">
+      <div className="plugin-config-head">
+        <p className="plugin-config-note">
+          配置由 Engine 写入插件声明的私有文件，不依赖 shell 环境变量。
+          {plugin.settingsPath && <> <code>{plugin.settingsPath}</code> · 0600</>}
+        </p>
         <Button
           variant="ghost"
           size="sm"
@@ -75,7 +72,7 @@ export function PluginConfig({ plugin }: { plugin: PluginView }) {
           刷新
         </Button>
       </div>
-      <form className="form-stack" onSubmit={event => void save(event)}>
+      <form className="settings-form plugin-config-form" onSubmit={event => void save(event)}>
         {fields.map(field => (
           <Field
             key={field.key}
@@ -92,8 +89,8 @@ export function PluginConfig({ plugin }: { plugin: PluginView }) {
           </Field>
         ))}
         {error && <Banner tone="err">{error}</Banner>}
-        <div className="settings-actions">
-          <p className="settings-note">留空的字段保持不变；密钥只显示是否已设置。</p>
+        <div className="plugin-config-actions">
+          <p className="plugin-config-note">留空的字段保持不变；密钥只显示是否已设置。</p>
           <Button
             variant="primary"
             type="submit"

@@ -614,9 +614,13 @@ html[data-runtime="tauri"] .sidebar{
 }
 .sidebar-nav-item.is-active{
   border-color: transparent;
-  background: var(--accent-soft);
+  background: var(--surface-hover);
+  color: var(--text);
+  font-weight: 600;
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+.sidebar-nav-item.is-active > svg{
   color: var(--accent);
-  font-weight: 500;
 }
 
 /* 折叠态自定义 tooltip：靠右弹出，替代延迟高、样式不可控的原生 title。

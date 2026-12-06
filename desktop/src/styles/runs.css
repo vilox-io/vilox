@@ -34,6 +34,10 @@
   min-height: 0;
 }
 
+.shell-main:has(.s4-runs-page) .ui-page-header{
+  margin-inline: 0;
+}
+
 .shell-main:has(.s4-runs-page) > .shell-alerts:not(:empty){
   flex: 0 0 auto;
   margin: 0;
@@ -221,7 +225,7 @@
 }
 
 .s4-history-row.is-selected{
-  background: var(--accent-soft);
+  background: var(--surface-hover);
   box-shadow: inset 2px 0 0 var(--accent);
 }
 
@@ -425,38 +429,6 @@
   padding-bottom: var(--s3);
 }
 
-.s4-matrix-wrap .ui-table-scroll{
-  border: 0;
-}
-
-.s4-matrix-wrap .ui-table th{
-  position: sticky;
-  top: 0;
-  z-index: 1;
-}
-
-.s4-case-cell{
-  display: grid;
-  gap: 1px;
-  min-width: 0;
-}
-
-.s4-case-cell strong{
-  overflow: hidden;
-  font-weight: 500;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.s4-case-cell small{
-  overflow: hidden;
-  color: var(--text-weak);
-  font-family: var(--font-mono);
-  font-size: 10px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .s4-device-column{
   display: grid;
   gap: 1px;
@@ -473,24 +445,151 @@
   font-weight: 400;
 }
 
-.s4-matrix-cell{
+/* 结果矩阵：grid 布局替代 table，用例首列在横向滚动时冻结在左侧。
+   表头和分组头都吸顶，长运行滚下去也知道自己在哪个文件。 */
+.s4-matrix{
+  --s4-matrix-cols: minmax(220px, 1.2fr);
+  min-width: max-content;
+  padding-bottom: var(--s2);
+}
+
+.s4-matrix-head{
+  position: sticky;
+  top: 0;
+  z-index: 3;
   display: grid;
-  justify-items: start;
-  gap: 2px;
+  grid-template-columns: var(--s4-matrix-cols);
+  border-bottom: var(--border-width) solid var(--border);
+  background: var(--surface-2);
+}
+
+.s4-matrix-head-cell{
+  display: flex;
+  align-items: center;
+  min-height: 38px;
+  padding: var(--s1) var(--s3);
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  overflow: hidden;
+}
+
+.s4-matrix-sticky{
+  position: sticky;
+  left: 0;
+  z-index: 2;
+}
+
+.s4-matrix-head-cell.s4-matrix-sticky{
+  z-index: 4;
+  background: var(--surface-2);
+  box-shadow: 1px 0 0 var(--border);
+}
+
+.s4-matrix-group-head{
+  position: sticky;
+  top: 38px;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
   width: 100%;
-  min-height: 50px;
-  padding: var(--s1) var(--s2);
-  border: 1px solid transparent;
-  border-radius: var(--radius-sm);
+  min-height: 34px;
+  padding: 0 var(--s3);
+  border: 0;
+  border-bottom: var(--border-width) solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-size: var(--fs-sm);
+  text-align: left;
+  cursor: pointer;
+}
+
+.s4-matrix-group-head:hover{
+  background: var(--surface-hover);
+}
+
+.s4-matrix-group-head svg{
+  flex: 0 0 auto;
+  color: var(--text-muted);
+}
+
+.s4-matrix-group-head strong{
+  overflow: hidden;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.s4-matrix-group-stats{
+  margin-left: auto;
+  flex: 0 0 auto;
+  color: var(--text-muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.s4-matrix-row{
+  display: grid;
+  grid-template-columns: var(--s4-matrix-cols);
+  border-bottom: var(--border-width) solid var(--border);
+}
+
+.s4-matrix-row:hover{
+  background: color-mix(in srgb, var(--surface-hover) 45%, transparent);
+}
+
+.s4-matrix-case{
+  display: flex;
+  align-items: center;
+  min-height: 34px;
+  padding: var(--s1) var(--s3);
+  background: var(--window-bg);
+  box-shadow: 1px 0 0 var(--border);
+  overflow: hidden;
+}
+
+.s4-matrix-row .s4-matrix-case{
+  background: var(--window-bg);
+}
+
+.s4-matrix-row:hover .s4-matrix-case{
+  background: var(--surface);
+}
+
+.s4-matrix-case strong{
+  overflow: hidden;
+  font-size: var(--fs-base);
+  font-weight: 450;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.s4-matrix-unit{
+  display: flex;
+  align-items: stretch;
+  min-width: 0;
+}
+
+.s4-matrix-cell{
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  width: 100%;
+  min-height: 34px;
+  padding: var(--s1) var(--s3);
+  border: 0;
+  border-radius: 0;
   background: transparent;
   color: var(--text-muted);
   text-align: left;
   cursor: pointer;
-  transition: background-color var(--transition-fast), border-color var(--transition-fast);
+  transition: background-color var(--transition-fast), box-shadow var(--transition-fast);
 }
 
 .s4-matrix-cell:hover{
-  border-color: var(--border);
   background: var(--surface-hover);
 }
 
@@ -498,17 +597,17 @@
   display: flex;
   align-items: center;
   justify-content: center;
+  min-height: 34px;
   color: var(--text-weak);
 }
 
 .s4-matrix-cell.is-empty:hover{
-  border-color: transparent;
   background: transparent;
 }
 
 .s4-matrix-cell.is-selected{
-  border-color: var(--accent-border);
-  background: var(--accent-soft);
+  background: var(--surface-hover);
+  box-shadow: inset 0 0 0 1px var(--accent-border), inset 2px 0 0 var(--accent);
 }
 
 .s4-matrix-cell span:not(.ui-badge){
@@ -517,6 +616,7 @@
   font-size: 11px;
   text-overflow: ellipsis;
   white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 
 .s4-matrix-cell small{
@@ -641,7 +741,7 @@
 }
 
 .s4-step.is-selected{
-  background: var(--accent-soft);
+  background: var(--surface-hover);
   box-shadow: inset 2px 0 0 var(--accent);
 }
 
@@ -832,7 +932,8 @@
 }
 
 .s4-flow-row.is-selected{
-  background: var(--accent-soft);
+  background: var(--surface-hover);
+  box-shadow: inset 2px 0 0 var(--accent);
 }
 
 .s4-flow-copy{
