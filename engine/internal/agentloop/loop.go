@@ -80,6 +80,10 @@ func (s *Service) Message(ctx context.Context, workspace string, params map[stri
 		return Session{}, errors.New("AGENT_INPUT_REQUIRED")
 	}
 	s.appendMessage(&session, MessageUser, strings.TrimSpace(text), nil)
+	// A user message starts a new turn: the step budget counts this turn's
+	// autonomous steps, so the counter resets here regardless of how far the
+	// previous turn got.
+	session.Step = 0
 	if session.Status == StatusWaitingUser {
 		session.Pending = nil
 		session.Status = StatusPlanning
@@ -152,11 +156,20 @@ func (s *Service) Step(ctx context.Context, workspace string, params map[string]
 		return session, nil
 	}
 	if session.Step >= session.StepBudget {
-		session.Status = StatusFailed
-		session.Error = "AGENT_STEP_BUDGET_EXHAUSTED"
-		s.appendMessage(&session, MessageSystem, "步数预算耗尽，停止执行。", nil)
-		_ = s.put(ctx, &session, "agent.session.failed", map[string]any{"error": session.Error})
-		return session, errors.New(session.Error)
+		// The budget caps one turn's autonomous steps, never the session's
+		// life: the loop stops and asks, and any user reply — "继续" or a new
+		// instruction — resets the counter and resumes. A failed session is
+		// terminal, a paused one is a conversation.
+		session.Status = StatusWaitingUser
+		session.Pending = &Approval{
+			ID:        store.ID("approval"),
+			Kind:      "step_budget",
+			Reason:    fmt.Sprintf("这一轮已连续执行 %d 步还没有结论。回复「继续」让它接着做，或直接给出新的指示。", session.Step),
+			CreatedAt: store.Now(),
+		}
+		s.appendMessage(&session, MessageAssistant, session.Pending.Reason, map[string]any{"approval": session.Pending})
+		_ = s.put(ctx, &session, "agent.session.waiting_user", map[string]any{"approval": session.Pending, "reason": "step_budget"})
+		return session, nil
 	}
 	if s.Model == nil {
 		session.Status = StatusFailed
