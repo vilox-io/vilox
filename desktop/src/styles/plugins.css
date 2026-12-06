@@ -280,6 +280,13 @@
   white-space: nowrap;
 }
 
+.plugin-store-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--s1);
+  flex: 0 0 auto;
+}
+
 .plugin-store-foot .ui-menu-trigger {
   width: 26px;
   height: 26px;
