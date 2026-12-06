@@ -361,12 +361,19 @@ export function Home() {
                 <div className="home-rows">
                   {runs.slice(0, 5).map(run => {
                     const status = runStatus(run.status);
+                    const names = run.cases.map(caseNameFromPath);
+                    const title = names.length === 1
+                      ? names[0]
+                      : names.length > 1
+                        ? `${names[0]} 等 ${names.length} 条`
+                        : "空运行";
+                    const deviceLine = run.devices.map(id => devices.find(device => device.deviceId === id)?.name ?? id).join("、");
                     return (
                       <button type="button" className="home-row home-row--run" key={run.runId} onClick={() => studio.openRun(run.runId)}>
                         <StatusDot tone={status.tone === "ok" ? "ok" : status.tone === "err" ? "err" : status.tone === "info" ? "info" : "muted"} label={status.label} title={status.label} />
                         <span className="home-row-copy">
-                          <strong>{run.cases.length === 1 ? caseNameFromPath(run.cases[0]) : `${run.cases.length} 条用例`}</strong>
-                          <small>{run.devices.map(id => devices.find(device => device.deviceId === id)?.name ?? id).join("、") || "—"}</small>
+                          <strong title={names.join("、") || title}>{title}</strong>
+                          <small title={deviceLine}>{deviceLine || "—"}</small>
                         </span>
                         <span className="home-row-time">{relativeTime(run.createdAt ?? run.startedAt)}</span>
                       </button>

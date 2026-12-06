@@ -160,41 +160,18 @@ export function PluginCenter() {
                   type="button"
                   className="ui-list-row plugin-card-head plugin-card-open"
                   aria-label={`查看 ${plugin.name} 详情`}
-                  style={{
-                    width: "100%",
-                    padding: 0,
-                    border: 0,
-                    background: "transparent",
-                    color: "var(--text)",
-                    textAlign: "left",
-                    cursor: "pointer",
-                  }}
                   onClick={() => setPluginDetailId(plugin.id)}
                 >
                   <span className="plugin-card-name">
                     <span className="plugin-card-icon"><Boxes size={16} strokeWidth={1.75} /></span>
-                    <span
-                      className="plugin-card-copy"
-                      style={{ display: "grid", flex: 1, gap: "var(--s1)", minWidth: 0 }}
-                    >
-                      <span
-                        className="plugin-card-title"
-                        style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: "var(--s2)", minWidth: 0 }}
-                      >
+                    <span className="plugin-card-copy">
+                      <span className="plugin-card-title">
                         <h2>{plugin.name}</h2>
                         <Badge tone="muted">{plugin.version}</Badge>
                         {plugin.problem && <Badge tone="err">不可用</Badge>}
                       </span>
                       {plugin.description && (
-                        <span
-                          className="plugin-card-description"
-                          style={{
-                            display: "-webkit-box",
-                            overflow: "hidden",
-                            WebkitBoxOrient: "vertical",
-                            WebkitLineClamp: 2,
-                          }}
-                        >
+                        <span className="plugin-card-description">
                           {plugin.description}
                         </span>
                       )}
@@ -204,14 +181,7 @@ export function PluginCenter() {
                 </button>
                 {plugin.problem && <Banner tone="err">{plugin.problem}</Banner>}
                 <PluginConfig plugin={plugin} />
-                <footer
-                  className="plugin-card-actions"
-                  style={{
-                    justifyContent: "flex-end",
-                    paddingTop: "var(--s2)",
-                    borderTop: "var(--border-width) solid var(--border)",
-                  }}
-                >
+                <footer className="plugin-card-actions">
                   <Switch
                     checked={plugin.enabled}
                     disabled={busy}

@@ -560,7 +560,7 @@ export default function CapturePage({
                     >
                       <div className="mock-device-top">
                         <div>
-                          <strong>{row.name}</strong>
+                          <strong title={row.name}>{row.name}</strong>
                           <StatusDot
                             tone={active ? "info" : row.online ? "muted" : "warn"}
                             label={active ? "抓包中" : row.online ? "未抓包" : "离线"}

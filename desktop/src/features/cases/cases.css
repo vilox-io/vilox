@@ -14,6 +14,10 @@
   padding-top: 0;
 }
 
+.shell-main:has(.case-page) .ui-page-header{
+  margin-inline: 0;
+}
+
 .shell-main:has(.case-page) > .shell-alerts:not(:empty){
   flex: 0 0 auto;
   margin: 0;
@@ -125,7 +129,12 @@
 }
 
 .case-tree-row.is-selected {
-  background: var(--accent-soft);
+  background: var(--surface-hover);
+  color: var(--text);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+.case-tree-row.is-selected > svg,
+.case-tree-row.is-selected .case-tree-copy strong {
   color: var(--accent);
 }
 
@@ -724,7 +733,8 @@
 }
 
 .case-device-option.is-selected {
-  background: var(--accent-soft);
+  background: var(--surface-hover);
+  box-shadow: inset 2px 0 0 var(--accent);
 }
 
 .case-device-option.is-disabled {

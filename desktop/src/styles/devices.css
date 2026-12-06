@@ -27,6 +27,10 @@
   min-height: 0;
 }
 
+.shell-main:has(.devices-page) .ui-page-header{
+  margin-inline: 0;
+}
+
 .shell-main:has(.devices-page) > .shell-alerts:not(:empty){
   flex: 0 0 auto;
   margin-bottom: 0;
@@ -698,8 +702,9 @@
 }
 
 .device-app-list button.is-selected {
-  background: var(--accent-soft);
-  color: var(--accent);
+  background: var(--surface-hover);
+  color: var(--text);
+  box-shadow: inset 2px 0 0 var(--accent);
 }
 
 .device-app-list button span,

@@ -2,7 +2,9 @@
   .plugin-page{
   display: grid;
   gap: var(--s4);
+  align-content: start;
   min-width: 0;
+  padding-top: var(--s2);
 }
 
 .settings-offline-note,
@@ -57,15 +59,15 @@
 
 .plugin-cards{
   display: grid;
-  gap: var(--s2);
+  gap: var(--s3);
   min-width: 0;
 }
 
 .plugin-card{
   display: grid;
-  gap: var(--s2);
+  gap: var(--s3);
   min-width: 0;
-  padding: var(--s3) var(--s4);
+  padding: var(--s4);
   border: var(--border-width) solid var(--border);
   border-radius: var(--radius);
   background: var(--surface);
@@ -78,11 +80,33 @@
   gap: var(--s4);
 }
 
+/* 卡片头是整行可点的展开钮：去掉按钮默认皮肤，占满宽度 */
+.plugin-card-open{
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.plugin-card-open:hover{
+  background: transparent;
+}
+
+.plugin-card-open:focus-visible{
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: var(--radius-control);
+}
+
 .plugin-card-name{
   display: flex;
   align-items: center;
   gap: var(--s3);
   min-width: 0;
+  flex: 1;
 }
 
 .plugin-card-icon{
@@ -96,6 +120,21 @@
   color: var(--text-muted);
 }
 
+.plugin-card-copy{
+  display: grid;
+  flex: 1;
+  gap: var(--s1);
+  min-width: 0;
+}
+
+.plugin-card-title{
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--s2);
+  min-width: 0;
+}
+
 .plugin-card-name h2{
   margin: 0;
   color: var(--text);
@@ -104,17 +143,14 @@
   line-height: 20px;
 }
 
-.plugin-card-name > div > span{
-  color: var(--text-muted);
-  font-size: var(--fs-sm);
-  line-height: 18px;
-}
-
 .plugin-card-actions{
   display: flex;
   align-items: center;
   flex: 0 0 auto;
   gap: var(--s2);
+  justify-content: flex-end;
+  padding-top: var(--s3);
+  border-top: var(--border-width) solid var(--border);
 }
 
 .plugin-card-actions .ui-menu-trigger{
@@ -128,9 +164,60 @@
 
 .plugin-card-description{
   margin: 0;
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
   color: var(--text-muted);
   font-size: var(--fs-sm);
   line-height: 18px;
+}
+
+/* 插件密钥配置：沿用 settings-form 的 label/control 两列规范，
+   不再一行行竖直堆满宽，节奏和设置页一致。 */
+.plugin-config{
+  display: grid;
+  gap: var(--s3);
+  min-width: 0;
+  padding-top: var(--s3);
+  border-top: var(--border-width) solid var(--border);
+}
+
+.plugin-config-head{
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--s3);
+  min-width: 0;
+}
+
+.plugin-config-note{
+  margin: 0;
+  min-width: 0;
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.plugin-config-note code{
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+
+.plugin-config-form .ui-field-label{
+  font-weight: 500;
+}
+
+.plugin-config-actions{
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--s2);
+  min-width: 0;
+}
+
+.plugin-config-actions .plugin-config-note{
+  flex: 1 1 220px;
 }
 
 .plugin-capability-groups{
@@ -311,8 +398,10 @@
 }
 
 .settings-nav-item.is-selected{
-  background: var(--accent-soft);
-  color: var(--accent);
+  background: var(--surface-hover);
+  color: var(--text);
+  box-shadow: inset 2px 0 0 var(--accent);
+  font-weight: 600;
 }
 
 .settings-nav-item.is-selected svg{
