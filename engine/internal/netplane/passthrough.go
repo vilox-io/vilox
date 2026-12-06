@@ -17,10 +17,11 @@ import (
 func upstreamTransport(tlsConfig *tls.Config) *http.Transport {
 	return &http.Transport{
 		Proxy: func(req *http.Request) (*url.URL, error) {
-			if systemProxyBypassed(req.URL.Hostname()) {
+			policy := currentSystemProxy(req.Context())
+			if systemProxyBypassed(req.URL.Hostname(), policy.exceptions) {
 				return nil, nil
 			}
-			return currentSystemProxy(req.Context()).forRequest(req)
+			return policy.forRequest(req)
 		},
 		ForceAttemptHTTP2: true,
 		TLSClientConfig:   tlsConfig,
@@ -40,7 +41,7 @@ func dialTunnel(ctx context.Context, address string) (net.Conn, error) {
 	if upstream == nil {
 		upstream = policy.http
 	}
-	if upstream == nil || systemProxyBypassed(host) {
+	if upstream == nil || systemProxyBypassed(host, policy.exceptions) {
 		return dialer.DialContext(ctx, "tcp", address)
 	}
 	conn, err := dialer.DialContext(ctx, "tcp", upstream.Host)

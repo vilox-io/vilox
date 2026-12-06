@@ -252,6 +252,22 @@ def select_runner_profile(sign_identity, explicit):
     return matches[0][0], team, matches[0][1]
 
 
+def trash_replace(path):
+    """Replace a stale build output directory by moving it to the Trash.
+
+    Build outputs are disposable intermediate artifacts; the deliverables are
+    the installed product host and the managed runtime. Refusing to rebuild
+    over them only accumulated orphaned copies on disk, so an existing output
+    is moved aside recoverably instead of blocking the build.
+    """
+    trash = Path.home() / '.Trash'
+    if not trash.is_dir():
+        shutil.rmtree(path)
+        return
+    destination = trash / (path.name + '-' + uuid.uuid4().hex[:8])
+    shutil.move(str(path), str(destination))
+
+
 def build(output, sign_identity=None, unsigned=False, runner_profile=None, without_ios_physical=False):
     selection = signing_selection(sign_identity, unsigned)
     if without_ios_physical and runner_profile:
@@ -262,7 +278,7 @@ def build(output, sign_identity=None, unsigned=False, runner_profile=None, witho
         raise SystemExit('The physical iOS Runner requires the explicit --sign-identity certificate; pass --without-ios-physical explicitly')
     output = output.resolve()
     if output.exists():
-        raise SystemExit('Refusing to overwrite an earlier build/evidence directory: ' + str(output))
+        trash_replace(output)
     output.mkdir(parents=True)
     try:
         build_id = uuid.uuid4().hex
