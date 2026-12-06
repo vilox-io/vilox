@@ -206,15 +206,55 @@ func (o *Orchestrator) inputOperation(ctx context.Context, c *cellRun, operation
 	wire := map[string]any{"app": c.appID}
 	var frame contracts.Observation
 	haveFrame := false
+	// A bound observationId makes the input capture-local: the target was
+	// resolved against one stored frame, and the input is admitted against
+	// that exact capture or rejected at once. It never re-observes or waits
+	// for a stable target; the device answers a changed or expired capture
+	// with a pre-effect rejection.
+	bound := getString(params, "observationId") != ""
+	var boundFrame contracts.Observation
+	if bound {
+		observation, err := c.storedObservation(getString(params, "observationId"))
+		if err != nil {
+			return stepOutcome{Target: target, Err: err}
+		}
+		boundFrame = observation
+	}
+	boundSelector := func(raw any) (string, error) {
+		selector, ok := raw.(map[string]any)
+		if !ok || len(selector) != 1 {
+			return "", errors.New("OBSERVED_TARGET_INVALID")
+		}
+		nodeID, ok := selector["nodeId"].(string)
+		if !ok || nodeID == "" {
+			return "", errors.New("OBSERVED_TARGET_INVALID")
+		}
+		resolved, err := uiselect.Resolve(boundFrame, map[string]any{"nodeId": nodeID})
+		if err != nil {
+			return "", err
+		}
+		if len(resolved.Nodes) != 1 {
+			return "", errors.New("OBSERVED_TARGET_INVALID")
+		}
+		return nodeID, nil
+	}
 	switch operation {
 	case "tap", "longPress", "doubleTap":
 		if raw, exists := params["selector"]; exists && raw != nil {
-			nodeID, observation, err := c.resolveStableTarget(stepCtx, raw, remainingTimeout(stepCtx, 15*time.Second))
-			if err != nil {
-				return stepOutcome{Target: target, Err: err}
+			if bound {
+				nodeID, err := boundSelector(raw)
+				if err != nil {
+					return stepOutcome{Target: target, Err: err}
+				}
+				wire["selector"] = map[string]any{"nodeId": nodeID}
+			} else {
+				nodeID, observation, err := c.resolveStableTarget(stepCtx, raw, remainingTimeout(stepCtx, 15*time.Second))
+				if err != nil {
+					return stepOutcome{Target: target, Err: err}
+				}
+				wire["selector"] = map[string]any{"nodeId": nodeID}
+				frame, haveFrame = observation, true
 			}
-			wire["selector"] = map[string]any{"nodeId": nodeID}
-			frame, haveFrame = observation, true
 		} else {
 			wire["x"], wire["y"] = params["x"], params["y"]
 		}
@@ -222,13 +262,21 @@ func (o *Orchestrator) inputOperation(ctx context.Context, c *cellRun, operation
 			wire["durationMs"] = duration
 		}
 	case "type":
-		nodeID, observation, err := c.resolveOne(stepCtx, params["selector"])
-		if err != nil {
-			return stepOutcome{Target: target, Err: err}
+		if bound {
+			nodeID, err := boundSelector(params["selector"])
+			if err != nil {
+				return stepOutcome{Target: target, Err: err}
+			}
+			wire["selector"] = map[string]any{"nodeId": nodeID}
+		} else {
+			nodeID, observation, err := c.resolveOne(stepCtx, params["selector"])
+			if err != nil {
+				return stepOutcome{Target: target, Err: err}
+			}
+			wire["selector"] = map[string]any{"nodeId": nodeID}
+			frame, haveFrame = observation, true
 		}
-		wire["selector"] = map[string]any{"nodeId": nodeID}
 		wire["text"] = getString(params, "text")
-		frame, haveFrame = observation, true
 		if replace, ok := params["replace"].(bool); ok {
 			wire["replace"] = replace
 		}
@@ -243,12 +291,20 @@ func (o *Orchestrator) inputOperation(ctx context.Context, c *cellRun, operation
 		if center, ok := params["center"]; ok {
 			wire["center"] = center
 		} else if raw, exists := params["selector"]; exists && raw != nil {
-			nodeID, observation, err := c.resolveOne(stepCtx, raw)
-			if err != nil {
-				return stepOutcome{Target: target, Err: err}
+			if bound {
+				nodeID, err := boundSelector(raw)
+				if err != nil {
+					return stepOutcome{Target: target, Err: err}
+				}
+				wire["selector"] = map[string]any{"nodeId": nodeID}
+			} else {
+				nodeID, observation, err := c.resolveOne(stepCtx, raw)
+				if err != nil {
+					return stepOutcome{Target: target, Err: err}
+				}
+				wire["selector"] = map[string]any{"nodeId": nodeID}
+				frame, haveFrame = observation, true
 			}
-			wire["selector"] = map[string]any{"nodeId": nodeID}
-			frame, haveFrame = observation, true
 		}
 		wire["scale"] = params["scale"]
 		if duration, ok := params["durationMs"]; ok {
@@ -259,6 +315,10 @@ func (o *Orchestrator) inputOperation(ctx context.Context, c *cellRun, operation
 	if err != nil {
 		return stepOutcome{Err: err}
 	}
+	// observationId is control-plane addressing for the engine-side stored
+	// frame. The device contract scopes params to device-visible fields, so
+	// it must never cross the wire.
+	delete(wire, "observationId")
 	command := contracts.NativeCommand{
 		ProtocolVersion: contracts.NativeProtocolVersion,
 		RequestID:       inputID,
@@ -272,6 +332,9 @@ func (o *Orchestrator) inputOperation(ctx context.Context, c *cellRun, operation
 	// A selector-driven input reuses the frame its node was resolved from;
 	// coordinate-driven input needs one fresh capture. Keys carry no frame.
 	if operation != "key" {
+		if bound {
+			frame, haveFrame = boundFrame, true
+		}
 		if !haveFrame {
 			observation, err := c.observeTree(stepCtx)
 			if err != nil {
@@ -284,6 +347,18 @@ func (o *Orchestrator) inputOperation(ctx context.Context, c *cellRun, operation
 			AppContext: frame.AppContext,
 			Viewport:   frame.Viewport,
 			SessionID:  frame.SessionID,
+		}
+	}
+	// Selector inputs carry the target guard the executor admits against:
+	// pointer operations compare the full captured fact snapshot, while text
+	// entry must tolerate the editor's focus/value changing as a legitimate
+	// effect of typing, so its guard is restricted to stable identity facts.
+	if wire["selector"] != nil {
+		switch operation {
+		case "tap", "longPress", "doubleTap", "pinch":
+			command.TargetGuard = contracts.NativeTargetGuard{Kind: "snapshot"}
+		case "type":
+			command.TargetGuard = contracts.NativeTargetGuard{Kind: "selector", Fields: []string{}}
 		}
 	}
 	return c.executeCommand(stepCtx, command, target)

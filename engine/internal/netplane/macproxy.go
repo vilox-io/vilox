@@ -24,11 +24,12 @@ type macProxySetting struct {
 }
 
 type macProxySnapshot struct {
-	Service string          `json:"service"`
-	Port    int             `json:"port"`
-	Web     macProxySetting `json:"web"`
-	Secure  macProxySetting `json:"secure"`
-	Socks   macProxySetting `json:"socks"`
+	Service    string          `json:"service"`
+	Port       int             `json:"port"`
+	Web        macProxySetting `json:"web"`
+	Secure     macProxySetting `json:"secure"`
+	Socks      macProxySetting `json:"socks"`
+	Exceptions []string        `json:"exceptions,omitempty"`
 }
 
 var runMacCommand = func(ctx context.Context, name string, args ...string) ([]byte, error) {
@@ -230,12 +231,17 @@ func EnableMacSystemProxy(ctx context.Context, stateDir string, port int) error 
 	if err != nil {
 		return err
 	}
+	scutilOutput, err := runMacCommand(ctx, "/usr/sbin/scutil", "--proxy")
+	if err != nil {
+		return err
+	}
 	snapshot := macProxySnapshot{
-		Service: service,
-		Port:    port,
-		Web:     parseMacProxySetting(web),
-		Secure:  parseMacProxySetting(secure),
-		Socks:   parseMacProxySetting(socks),
+		Service:    service,
+		Port:       port,
+		Web:        parseMacProxySetting(web),
+		Secure:     parseMacProxySetting(secure),
+		Socks:      parseMacProxySetting(socks),
+		Exceptions: parseSystemProxyExceptions(scutilOutput),
 	}
 	if macProxySettingIsVilox(snapshot.Web, port) || macProxySettingIsVilox(snapshot.Secure, port) || macProxySettingIsVilox(snapshot.Socks, port) {
 		return errors.New("MAC_PROXY_SNAPSHOT_IS_VILOX")
@@ -331,5 +337,9 @@ func ownedUpstream() (systemProxyPolicy, bool) {
 		}
 		return &url.URL{Scheme: "http", Host: net.JoinHostPort(s.Server, strconv.Itoa(s.Port))}
 	}
-	return systemProxyPolicy{http: endpoint(macProxyOwned.snapshot.Web), https: endpoint(macProxyOwned.snapshot.Secure)}, true
+	return systemProxyPolicy{
+		http:       endpoint(macProxyOwned.snapshot.Web),
+		https:      endpoint(macProxyOwned.snapshot.Secure),
+		exceptions: macProxyOwned.snapshot.Exceptions,
+	}, true
 }
