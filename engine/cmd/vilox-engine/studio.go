@@ -7,24 +7,27 @@ import (
 	"net/http"
 	"os"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"dev.vilox/engine/internal/client"
+	"dev.vilox/engine/internal/orchestrator"
 	"dev.vilox/engine/internal/webui"
 )
 
 // studio owns only the loopback transport and assets. Domain operations still
 // go through the same private API as the other product entry points.
 type studio struct {
-	URL      string
-	assets   *os.Root
-	listener net.Listener
-	server   *http.Server
-	close    sync.Once
-	err      error
+	URL       string
+	assets    *os.Root
+	listener  *net.TCPListener
+	handedOff atomic.Bool
+	server    *http.Server
+	close     sync.Once
+	err       error
 }
 
-func openStudio(c config, screen http.HandlerFunc) (_ *studio, result error) {
+func openStudio(c config, inherited *net.TCPListener, screen http.HandlerFunc) (_ *studio, result error) {
 	if c.webAddress == "" {
 		return nil, nil
 	}
@@ -38,9 +41,21 @@ func openStudio(c config, screen http.HandlerFunc) (_ *studio, result error) {
 			result = errors.Join(result, s.Close())
 		}
 	}()
-	s.listener, err = net.Listen("tcp", c.webAddress)
+	addr, err := net.ResolveTCPAddr("tcp", c.webAddress)
 	if err != nil {
 		return nil, err
+	}
+	if inherited == nil {
+		s.listener, err = net.ListenTCP("tcp", addr)
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		actual := inherited.Addr().(*net.TCPAddr)
+		if !actual.IP.Equal(addr.IP) || (addr.Port != 0 && actual.Port != addr.Port) {
+			return nil, errors.New("RUNTIME_INHERITED_WEB_ADDRESS_MISMATCH")
+		}
+		s.listener = inherited
 	}
 	s.URL = "http://" + s.listener.Addr().String()
 	handler, err := webui.Handler(client.New(client.OperatorSocket(c.socket), "web"), s.URL, "/__vilox", assets.FS(), screen)
@@ -51,11 +66,13 @@ func openStudio(c config, screen http.HandlerFunc) (_ *studio, result error) {
 	return s, nil
 }
 
-func (s *studio) Serve(cancel context.CancelFunc) <-chan error {
+func (s *studio) Serve(cancel context.CancelFunc) (<-chan error, error) {
+	started := make(chan struct{})
+	s.server.BaseContext = func(net.Listener) context.Context { close(started); return context.Background() }
 	done := make(chan error, 1)
 	go func() {
 		err := s.server.Serve(s.listener)
-		if errors.Is(err, http.ErrServerClosed) {
+		if errors.Is(err, http.ErrServerClosed) || s.handedOff.Load() && errors.Is(err, net.ErrClosed) {
 			err = nil
 		}
 		if err != nil {
@@ -63,7 +80,21 @@ func (s *studio) Serve(cancel context.CancelFunc) <-chan error {
 		}
 		done <- err
 	}()
-	return done
+	select {
+	case <-started:
+		return done, nil
+	case err := <-done:
+		return nil, err
+	}
+}
+
+func (s *studio) HandOff() {
+	if s == nil {
+		return
+	}
+	s.handedOff.Store(true)
+	s.server.SetKeepAlivesEnabled(false)
+	s.listener.Close()
 }
 
 func (s *studio) Close() error {
@@ -72,7 +103,14 @@ func (s *studio) Close() error {
 	}
 	s.close.Do(func() {
 		if s.server != nil {
-			s.err = s.server.Close()
+			if s.handedOff.Load() {
+				ctx, cancel := context.WithTimeout(context.Background(), orchestrator.ShutdownTimeout)
+				s.err = s.server.Shutdown(ctx)
+				cancel()
+			}
+			if err := s.server.Close(); !errors.Is(err, net.ErrClosed) {
+				s.err = errors.Join(s.err, err)
+			}
 		}
 		if s.listener != nil {
 			if err := s.listener.Close(); !errors.Is(err, net.ErrClosed) {

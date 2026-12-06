@@ -8,7 +8,7 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from "react";
-import { call, startEngine, StudioError, subscribe, type EngineEvent } from "./bridge";
+import { call, StudioError, subscribe, type EngineEvent } from "./bridge";
 import { createNavigation, routeTarget, type NavigateParams, type Page, type RouteTarget } from "./navigation";
 import type {
   ConnectionState,
@@ -56,10 +56,6 @@ function messageOf(reason: unknown) {
   return String(reason);
 }
 
-function nativeStudio() {
-  return "__TAURI_INTERNALS__" in window;
-}
-
 function selectWorkspace(values: WorkspaceView[], current: string) {
   const saved = localStorage.getItem("vilox:selected-workspace") ?? "";
   const next = values.find(item => item.workspaceId === current)
@@ -92,8 +88,6 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   const mount = useRef(0);
   const eventListeners = useRef(new Set<(event: EngineEvent) => void>());
   const online = connection === "online";
-  const connectionRef = useRef(connection);
-  connectionRef.current = connection;
 
   const refreshWorkspaces = useCallback(async () => {
     const values = await call("workspace.list", "", {}) as WorkspaceView[];
@@ -103,21 +97,12 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     workspaceRef.current = workspaceId;
   }, []);
 
-  // start=true only for the user's own intent to use Studio (opening it, the
-  // reconnect button). A dropped event stream or a restored window only
-  // re-checks reachability, so an Engine the user stopped stays stopped.
-  const connect = useCallback(async (start: boolean) => {
+  // A dropped event stream only re-checks reachability, so an Engine the user
+  // stopped stays stopped until the user explicitly reconnects.
+  const connect = useCallback(async () => {
     const visit = ++mount.current;
     setConnection("connecting");
     setError("");
-    if (start && nativeStudio()) {
-      try {
-        await startEngine(true);
-      } catch (reason) {
-        if (visit !== mount.current) return;
-        setError(messageOf(reason));
-      }
-    }
     try {
       const values = await call("workspace.list", "", {}) as WorkspaceView[];
       if (visit !== mount.current) return;
@@ -137,7 +122,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
-    void connect(true);
+    void connect();
     return () => {
       mount.current++;
     };
@@ -198,7 +183,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
         // stopped, not that Engine is unreachable. Re-check the RPC fact once.
         // connect() starts no subscription when this check fails, so a failed
         // reconnect cannot emit vilox:offline and loop back here.
-        void connect(false);
+        void connect();
       }
     }, "0").then(value => {
       if (disposed) value();
@@ -212,26 +197,6 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       dispose?.();
     };
   }, [online, workspace, connect]);
-
-  useEffect(() => {
-    if (!nativeStudio()) return;
-    let disposed = false;
-    let unlisten: (() => void) | undefined;
-    // Tray "open" and restoring the hidden window both end in a focus event.
-    void import("@tauri-apps/api/window")
-      .then(({ getCurrentWindow }) => getCurrentWindow().onFocusChanged(({ payload: focused }) => {
-        if (focused && !disposed && connectionRef.current === "offline") void connect(false);
-      }))
-      .then(value => {
-        if (disposed) value();
-        else unlisten = value;
-      })
-      .catch(() => {});
-    return () => {
-      disposed = true;
-      unlisten?.();
-    };
-  }, [connect]);
 
   const subscribeEngineEvents = useCallback((listener: (event: EngineEvent) => void) => {
     eventListeners.current.add(listener);
@@ -309,7 +274,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       busy,
       error,
       setError,
-      reconnect: () => { void connect(true); },
+      reconnect: () => { void connect(); },
       workspaces,
       workspace,
       workspaceInfo,

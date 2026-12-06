@@ -17,12 +17,15 @@ import (
 type Manager struct {
 	Root string
 	Kind string
+	Env  func(ctx context.Context) (map[string]string, error)
 }
 type registration struct {
-	Version string `json:"version"`
-	Enabled bool   `json:"enabled"`
-	Kind    string `json:"kind"`
-	Command string `json:"command,omitempty"`
+	Version         string    `json:"version"`
+	Enabled         bool      `json:"enabled"`
+	Kind            string    `json:"kind"`
+	Command         string    `json:"command,omitempty"`
+	Upstream        *Upstream `json:"upstream,omitempty"`
+	PreviousVersion string    `json:"previousVersion,omitempty"`
 }
 
 func (m Manager) directory() string { return filepath.Join(m.Root, "plugins") }
@@ -118,6 +121,9 @@ func (m Manager) List() ([]Installed, error) {
 			}
 			p = Installed{Manifest: Manifest{ID: id, Name: id, Version: r.Version, Kind: r.Kind, Command: r.Command}, Enabled: r.Enabled, Directory: filepath.Join(m.directory(), "packages", id, r.Version), Problem: err.Error()}
 		}
+		if p.Upstream == nil && r.Upstream != nil {
+			p.Upstream = cloneUpstream(r.Upstream)
+		}
 		if m.Kind == "" || p.Kind == m.Kind {
 			result = append(result, p)
 		}
@@ -197,11 +203,22 @@ func (m Manager) Install(ctx context.Context, source string, reserved []string) 
 	if err = os.Rename(temp, destination); err != nil {
 		return Installed{}, err
 	}
-	values[p.ID] = registration{Version: p.Version, Enabled: true, Kind: p.Kind, Command: p.Command}
+	if err = writePackageHash(destination); err != nil {
+		return Installed{}, errors.Join(err, os.RemoveAll(destination))
+	}
+	values[p.ID] = registration{Version: p.Version, Enabled: true, Kind: p.Kind, Command: p.Command, Upstream: cloneUpstream(p.Upstream)}
 	if err = m.save(values); err != nil {
 		return Installed{}, errors.Join(err, os.RemoveAll(destination))
 	}
 	return Installed{Manifest: p, Enabled: true, Directory: destination}, nil
+}
+
+func cloneUpstream(upstream *Upstream) *Upstream {
+	if upstream == nil {
+		return nil
+	}
+	copy := *upstream
+	return &copy
 }
 
 func (m Manager) Enable(id string, enabled bool) (Installed, error) {

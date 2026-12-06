@@ -14,16 +14,17 @@ import (
 // from the platform on each call; only the current process's prepared
 // execution connection and occupancy are remembered.
 type Authority struct {
-	mu           sync.Mutex
-	providers    map[string]providers.Provider
-	occupancy    *occupy.Table
-	aliases      map[string]string
-	prepared     map[string]contracts.Device
+	mu                sync.Mutex
+	providers         map[string]providers.Provider
+	occupancy         *occupy.Table
+	aliases           map[string]string
+	prepared          map[string]contracts.Device
 	preparedWorkspace map[string]string
-	proxyPlanner func(contracts.Device) (contracts.DeviceProxy, bool)
-	caReadiness  func(context.Context, contracts.Device) contracts.Readiness
-	SaveAlias    func(ctx context.Context, deviceID, name string) error
-	Emit         func(event map[string]any)
+	prepareLocks      map[string]*sync.Mutex
+	proxyPlanner      func(contracts.Device) (contracts.DeviceProxy, bool)
+	caReadiness       func(context.Context, contracts.Device) contracts.Readiness
+	SaveAlias         func(ctx context.Context, deviceID, name string) error
+	Emit              func(event map[string]any)
 }
 
 func New(ps []providers.Provider) *Authority {
@@ -32,12 +33,31 @@ func New(ps []providers.Provider) *Authority {
 		byPlatform[provider.Platform()] = provider
 	}
 	return &Authority{
-		providers: byPlatform,
-		occupancy: occupy.New(),
-		aliases:   map[string]string{},
-		prepared:  map[string]contracts.Device{},
+		providers:         byPlatform,
+		occupancy:         occupy.New(),
+		aliases:           map[string]string{},
+		prepared:          map[string]contracts.Device{},
 		preparedWorkspace: map[string]string{},
+		prepareLocks:      map[string]*sync.Mutex{},
 	}
+}
+
+// PrepareLock serializes preparation and preparation checks for one device.
+// The occupancy kinds separate writers from observers, but they cannot
+// express "a preparation in progress must not be read as a prepared session"
+// — the session fields land in the prepared map only at the end, so a run
+// verifying mid-install would see nothing yet and fail a device that is one
+// step from ready, or worse, read a half-written session. The mutex is the
+// fence both sides share.
+func (a *Authority) PrepareLock(deviceID string) *sync.Mutex {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	lock, ok := a.prepareLocks[deviceID]
+	if !ok {
+		lock = &sync.Mutex{}
+		a.prepareLocks[deviceID] = lock
+	}
+	return lock
 }
 
 func (a *Authority) SetProxyPlanner(plan func(contracts.Device) (contracts.DeviceProxy, bool)) {

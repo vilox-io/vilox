@@ -33,8 +33,5 @@ jobs:
         working-directory: engine
       - run: npm ci && npm run -s check
         working-directory: worker
-      - run: npm ci && npm run -s check
+      - run: npm ci && npm run -s build
         working-directory: desktop
-      - run: mkdir -p .checks && node packaging/build-icons.mjs
-      - run: rustup toolchain install 1.99.1 --profile minimal
-      - run: TAURI_CONFIG="$(cat desktop/src-tauri/tauri.check.conf.json)" cargo +1.99.1 check --locked --manifest-path desktop/src-tauri/Cargo.toml

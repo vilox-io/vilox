@@ -36,7 +36,7 @@ func (s *Server) authenticate(r *http.Request) (authz.Principal, error) {
 }
 func runtimeMethod(method string) bool {
 	switch method {
-	case "engine.status", "engine.stop":
+	case "engine.status", "engine.stop", "engine.update", "engine.updateStatus", "service.install", "service.uninstall", "service.status":
 		return true
 	}
 	return false
@@ -61,6 +61,22 @@ func (s *Server) runtimeOperation(ctx context.Context, r contracts.APIRequest) (
 			return status, err
 		}
 		return ownedResponse{value: status, release: s.Runtime.StartStop}, nil
+	case "engine.updateStatus":
+		if s.Updater == nil {
+			return contracts.UpdateStatus{State: "idle"}, nil
+		}
+		return s.Updater.Status(), nil
+	case "engine.update":
+		if s.Updater == nil {
+			return contracts.UpdateStatus{State: "idle"}, nil
+		}
+		return s.Updater.Nudge(), nil
+	case "service.install", "service.uninstall", "service.status":
+		// The service commands run in the local CLI process, never inside the
+		// Engine they start or stop: uninstall would be suicide by RPC. The
+		// contract carries the methods so the CLI surface documents them; the
+		// Engine's honest answer is that they are managed locally.
+		return nil, errors.New("SERVICE_MANAGED_LOCALLY")
 	}
 	return nil, errors.New("UNKNOWN_METHOD")
 }

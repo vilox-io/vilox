@@ -22,13 +22,16 @@ type Provider struct {
 	*providers.PlatformProvider
 	ExecutorArtifact     string
 	ExecutorTestArtifact string
-	emulatorTool         string
-	processTool          string
-	socketTool           string
-	editorMu             sync.Mutex
-	editorServices       map[string]*editorCaptureService
-	proxyMu              sync.Mutex
-	proxyPorts           map[string]int
+	// ToolFailure is an explicit provider-level availability result. Discovery
+	// reports it beside healthy platforms instead of preventing Engine startup.
+	ToolFailure    error
+	emulatorTool   string
+	processTool    string
+	socketTool     string
+	editorMu       sync.Mutex
+	editorServices map[string]*editorCaptureService
+	proxyMu        sync.Mutex
+	proxyPorts     map[string]int
 }
 
 func New(tool string, r *providers.AgentRegistry) *Provider {

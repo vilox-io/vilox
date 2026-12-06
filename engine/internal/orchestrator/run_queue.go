@@ -294,28 +294,29 @@ func (batchCommands) RunFile(ctx context.Context, command providers.Command, pat
 	return providers.Run(ctx, command)
 }
 
-// ensureRunDevicePrepared guarantees one automatic preparation attempt per
-// device readiness transition inside this Engine process. Runs of the same
-// device serialize on a per-device mutex: while one run prepares, others
-// wait, and once it finishes every later caller observes the prepared session
-// (or its absence) instead of racing a second preparation. A device that
-// already carries a live session is only reused when it was prepared for the
-// same workspace; a different workspace triggers re-preparation so the
-// device-side allowed app scope matches the cases about to run.
+// ensureRunDevicePrepared only verifies that this device carries a live
+// session prepared for this workspace. Preparation is never a run's side
+// effect: installing executors and changing device settings is the operator's
+// explicit act on the device page, and a run that would need it fails at the
+// batch boundary instead. Runs of the same device serialize on the per-device
+// mutex, which remains the fence between a device-page preparation (held by
+// the studio owner) and this verification — without it a run could read the
+// prepared map mid-install.
 func (o *Orchestrator) ensureRunDevicePrepared(ctx context.Context, deviceID, workspace string) error {
-	value, _ := o.prepareLocks.LoadOrStore(deviceID, &sync.Mutex{})
-	lock := value.(*sync.Mutex)
+	// The authority's lock is the same one PrepareDevice holds across the
+	// whole install: the check either runs before a preparation begins or
+	// after its session is complete, never against a half-written one.
+	lock := o.Authority.PrepareLock(deviceID)
 	lock.Lock()
 	defer lock.Unlock()
 	live, err := o.Authority.LiveDevice(ctx, deviceID)
 	if err != nil {
 		return err
 	}
-	if live.SessionID != "" && o.Authority.PreparedWorkspace(deviceID) == workspace {
-		return nil
+	if live.SessionID == "" || o.Authority.PreparedWorkspace(deviceID) != workspace {
+		return errors.New("DEVICE_NOT_PREPARED: prepare this device for the current workspace on the devices page first")
 	}
-	_, err = o.Authority.PrepareDevice(ctx, deviceID, providers.Preparation{WorkspaceID: workspace})
-	return err
+	return nil
 }
 
 func (o *Orchestrator) acquireQueuedDevice(ctx context.Context, deviceID, runID string) (func(), error) {

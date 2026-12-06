@@ -19,6 +19,7 @@ import (
 	"dev.vilox/engine/internal/netplane"
 	"dev.vilox/engine/internal/providers"
 	"dev.vilox/engine/internal/runtimecontrol"
+	"dev.vilox/engine/internal/toolchain"
 )
 
 type doctorCheck struct {
@@ -58,52 +59,36 @@ type doctorDeviceList struct {
 }
 
 var doctorToolFixes = map[string]string{
-	"xcrun":  "xcode-select --install",
-	"simctl": "xcode-select --install",
-	"adb":    "安装 Android SDK Platform-Tools，并把 ANDROID_HOME 指向 SDK 根目录",
-	"hdc":    "设置 HDC_HOME 指向 DevEco Studio 或 OpenHarmony SDK 的 toolchains 目录",
+	"xcrun":  "运行 vilox status --fix 触发 Xcode Command Line Tools 安装",
+	"simctl": "运行 vilox status --fix 触发 Xcode Command Line Tools 安装",
+	"adb":    "运行 vilox status --fix 自动安装 Android Platform-Tools，或设置 ANDROID_HOME",
+	"hdc":    "运行 vilox status --fix 安装受管 OpenHarmony toolchains；若已设置 OHOS_BASE_SDK_HOME，它必须指向含 toolchains/hdc 的 OpenHarmony SDK 根目录",
 }
 
-func doctorCommand(root, socket string, args []string) int {
+func statusCommand(root, socket string, args []string) int {
+	fix := false
 	for _, arg := range args {
-		if arg == "--help" || arg == "-h" {
-			fmt.Fprintln(os.Stdout, "vilox doctor\n  Check local tools, Engine, devices and the Mac system proxy; prints JSON.")
+		switch arg {
+		case "--help", "-h":
+			fmt.Fprintln(os.Stdout, "vilox status [--fix]\n  Check local tools, Engine, devices and the Mac system proxy; --fix installs missing adb, hdc and Xcode Command Line Tools. Prints JSON.")
 			return 0
+		case "--fix":
+			fix = true
+		default:
+			return usageError("vilox status [--fix]")
 		}
-	}
-	if len(args) > 0 {
-		return usageError("vilox doctor")
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	checks := make([]doctorCheck, 0, 8)
-	for _, name := range []string{"xcrun", "simctl", "adb", "hdc"} {
-		checks = append(checks, doctorToolCheck(ctx, name))
-	}
-	engineRunning := false
-	launch, err := runtimecontrol.NewLaunch(root, socket)
-	if err != nil {
-		checks = append(checks, doctorCheck{"engine", "unavailable", "无法读取 Engine 状态：" + err.Error(), "检查 state 目录权限"})
+	var checks []doctorCheck
+	if fix {
+		initialTools := doctorToolChecks(ctx)
+		fixes := doctorApplyToolFixes(ctx, initialTools)
+		checks = doctorChecks(ctx, root, socket)
+		checks = append(checks, fixes...)
 	} else {
-		statusCtx, cancelStatus := context.WithTimeout(ctx, 10*time.Second)
-		status, statusErr := launch.ReadStatus(statusCtx)
-		cancelStatus()
-		if statusErr != nil || status.Phase != "ready" && status.Phase != "closing" {
-			checks = append(checks, doctorCheck{"engine", "needs_setup", "Engine 未运行", "vilox engine start"})
-		} else {
-			clientCtx, cancelClient := context.WithTimeout(ctx, 10*time.Second)
-			c, connectErr := runtimecontrol.Connect(clientCtx, launch, false)
-			cancelClient()
-			if connectErr != nil {
-				checks = append(checks, doctorCheck{"engine", "needs_setup", "Engine 无法连接：" + connectErr.Error(), "vilox engine start"})
-			} else {
-				engineRunning = true
-				checks = append(checks, doctorCheck{"engine", "ok", fmt.Sprintf("Engine 已运行（pid %d，%s）", status.PID, status.Phase), ""})
-				checks = append(checks, doctorDeviceChecks(ctx, c)...)
-			}
-		}
+		checks = doctorChecks(ctx, root, socket)
 	}
-	checks = append(checks, doctorMacProxyCheck(ctx, engineRunning))
 	if err := json.NewEncoder(os.Stdout).Encode(map[string]any{"checks": checks}); err != nil {
 		return 1
 	}
@@ -113,6 +98,79 @@ func doctorCommand(root, socket string, args []string) int {
 		}
 	}
 	return 0
+}
+
+func doctorToolChecks(ctx context.Context) []doctorCheck {
+	checks := make([]doctorCheck, 0, 4)
+	for _, name := range []string{"xcrun", "simctl", "adb", "hdc"} {
+		checks = append(checks, doctorToolCheck(ctx, name))
+	}
+	return checks
+}
+
+func doctorApplyToolFixes(ctx context.Context, checks []doctorCheck) []doctorCheck {
+	unavailable := map[string]bool{}
+	for _, check := range checks {
+		unavailable[check.ID] = check.Status != "ok"
+	}
+	fixes := []doctorCheck{}
+	if unavailable["tool.adb"] {
+		fmt.Fprintln(os.Stderr, "补齐 Android Platform-Tools")
+		path, err := toolchain.EnsureADB(ctx, os.Stderr)
+		fixes = append(fixes, doctorFixResult("fix.adb", path, err))
+	}
+	if unavailable["tool.hdc"] {
+		fmt.Fprintln(os.Stderr, "补齐 OpenHarmony toolchains")
+		path, err := toolchain.EnsureHDC(ctx, os.Stderr)
+		fixes = append(fixes, doctorFixResult("fix.hdc", path, err))
+	}
+	if unavailable["tool.xcrun"] || unavailable["tool.simctl"] {
+		fmt.Fprintln(os.Stderr, "等待 Xcode Command Line Tools 安装")
+		err := toolchain.EnsureXcodeCLT(ctx)
+		fixes = append(fixes, doctorFixResult("fix.xcode", "Xcode Command Line Tools 可用", err))
+	}
+	return fixes
+}
+
+func doctorFixResult(id, detail string, err error) doctorCheck {
+	if err != nil {
+		return doctorCheck{id, "unavailable", "补齐失败：" + err.Error(), "检查网络或系统安装状态后重试 vilox status --fix"}
+	}
+	return doctorCheck{id, "ok", detail, ""}
+}
+
+func doctorChecks(ctx context.Context, root, socket string) []doctorCheck {
+	checks := make([]doctorCheck, 0, 8)
+	checks = append(checks, doctorToolChecks(ctx)...)
+	engineRunning := false
+	launch, err := runtimecontrol.NewLaunch(root, socket)
+	if err != nil {
+		checks = append(checks, doctorCheck{"engine", "unavailable", "无法读取 Engine 状态：" + err.Error(), "检查 state 目录权限"})
+	} else {
+		statusCtx, cancelStatus := context.WithTimeout(ctx, 10*time.Second)
+		status, statusErr := launch.ReadStatus(statusCtx)
+		cancelStatus()
+		if statusErr != nil || status.Phase != "ready" && status.Phase != "closing" {
+			fix := "需要 Engine 的命令会按需启动它；可用 vilox service status 查看登录服务状态"
+			if statusErr == nil && status.Phase == "stopped" {
+				fix = "Engine 已停止，确认恢复使用后运行 vilox engine start"
+			}
+			checks = append(checks, doctorCheck{"engine", "needs_setup", "Engine 未运行", fix})
+		} else {
+			clientCtx, cancelClient := context.WithTimeout(ctx, 10*time.Second)
+			c, connectErr := runtimecontrol.Connect(clientCtx, launch, false)
+			cancelClient()
+			if connectErr != nil {
+				checks = append(checks, doctorCheck{"engine", "needs_setup", "Engine 无法连接：" + connectErr.Error(), "运行 vilox engine status 核对实例状态"})
+			} else {
+				engineRunning = true
+				checks = append(checks, doctorCheck{"engine", "ok", fmt.Sprintf("Engine 已运行（pid %d，%s）", status.PID, status.Phase), ""})
+				checks = append(checks, doctorDeviceChecks(ctx, c)...)
+			}
+		}
+	}
+	checks = append(checks, doctorMacProxyCheck(ctx, engineRunning))
+	return checks
 }
 
 func doctorToolCheck(ctx context.Context, name string) doctorCheck {
@@ -315,7 +373,7 @@ func doctorMacProxyCheck(ctx context.Context, engineRunning bool) doctorCheck {
 	detail := "Mac 系统代理指向 " + strings.Join(endpoints, "，")
 	viloxOwned := doctorViloxProxy(httpEndpoint) || doctorViloxProxy(httpsEndpoint) || doctorViloxProxy(socksEndpoint)
 	if !engineRunning && viloxOwned {
-		return doctorCheck{"mac.proxy", "needs_setup", detail + "，但 Engine 未运行", "在 系统设置 > 网络 > 代理 中关闭 HTTP/HTTPS/SOCKS 代理，或运行 vilox engine start"}
+		return doctorCheck{"mac.proxy", "needs_setup", detail + "，但 Engine 未运行", "在 系统设置 > 网络 > 代理 中检查并移除仍指向 Vilox 的代理项"}
 	}
 	thirdParty := ""
 	for _, endpoint := range []string{httpEndpoint, httpsEndpoint, socksEndpoint} {

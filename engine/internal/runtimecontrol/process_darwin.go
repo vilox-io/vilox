@@ -11,6 +11,9 @@ import (
 	"strconv"
 )
 
+// Both launchd jobs need the same platform SDK roots and device server ports.
+var launchdToolEnv = []string{"ANDROID_HOME", "ANDROID_SDK_ROOT", "JAVA_HOME", "OHOS_BASE_SDK_HOME", "HDC_HOME", "DEVECO_SDK_HOME", "HDC_SERVER_PORT", "OHOS_HDC_SERVER_PORT"}
+
 // A dynamically loaded, one-shot user job survives its CLI/MCP/App launcher.
 // It has no login registration, demand sockets or KeepAlive restart policy.
 // Its stable label also prevents a second launch while readiness is uncertain.
@@ -58,7 +61,7 @@ func launchdDefinition(label, root, binary string, args []string) []byte {
 	// Preserve tool discovery and explicit execution diagnostics; launchd
 	// supplies the user session. Diagnostics do not widen domain access.
 	out.WriteString(`<key>EnvironmentVariables</key><dict>`)
-	for _, name := range []string{"PATH", "ANDROID_HOME", "ANDROID_SDK_ROOT", "JAVA_HOME", "DEVECO_SDK_HOME", "HDC_HOME", "HDC_SERVER_PORT", "OHOS_HDC_SERVER_PORT", "VILOX_EXECUTION_TIMINGS"} {
+	for _, name := range append([]string{"PATH", "VILOX_EXECUTION_TIMINGS"}, launchdToolEnv...) {
 		if text, exists := os.LookupEnv(name); exists {
 			value("key", name)
 			value("string", text)

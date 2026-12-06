@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 
 	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/envvars"
 	"dev.vilox/engine/internal/recording"
 	"dev.vilox/engine/internal/workersup"
 )
@@ -48,11 +49,15 @@ func (o *Orchestrator) collectTypeScript(ctx context.Context, workspace string, 
 		copyConfig["projectSelection"] = project
 	}
 	copyConfig["workspaceSnapshot"] = snapshot
+	values, err := (&envvars.Service{Store: o.Store}).Resolve(ctx, workspace)
+	if err != nil {
+		return workersup.Definition{}, err
+	}
 	var d workersup.Definition
 	if source == nil {
-		d, e = o.Workers.Collect(ctx, w.Root, entries, copyConfig)
+		d, e = o.Workers.Collect(ctx, w.Root, entries, copyConfig, values)
 	} else {
-		d, e = o.Workers.CollectSource(ctx, w.Root, *source, copyConfig)
+		d, e = o.Workers.CollectSource(ctx, w.Root, *source, copyConfig, values)
 	}
 	if e != nil {
 		return d, e

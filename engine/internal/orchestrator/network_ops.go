@@ -566,6 +566,10 @@ func (o *Orchestrator) networkDecode(ctx context.Context, c *cellRun, params map
 		return stepOutcome{Err: err}
 	}
 	manager := extensions.Manager{Root: o.Store.Root, Kind: "cli"}
+	values := c.definition.Env
+	manager.Env = func(ctx context.Context) (map[string]string, error) {
+		return values, nil
+	}
 	_, output, err := manager.Decode(ctx, query.PluginID, query.PluginVersion, query.DecoderID, input, nil)
 	if err != nil {
 		return stepOutcome{Err: err}

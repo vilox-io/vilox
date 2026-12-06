@@ -6,8 +6,10 @@ import (
 	"errors"
 	"log"
 	"log/slog"
+	"net"
 	"os"
 	"path/filepath"
+	"syscall"
 	"time"
 
 	"dev.vilox/engine/internal/api"
@@ -15,8 +17,10 @@ import (
 	"dev.vilox/engine/internal/client"
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/devicestream"
+	"dev.vilox/engine/internal/envvars"
 	"dev.vilox/engine/internal/evidence"
 	"dev.vilox/engine/internal/extensions"
+	"dev.vilox/engine/internal/handoff"
 	"dev.vilox/engine/internal/model"
 	"dev.vilox/engine/internal/netplane"
 	"dev.vilox/engine/internal/orchestrator"
@@ -37,11 +41,43 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 	if err := c.paths.Prepare(c.root); err != nil {
 		return err
 	}
-	lock, e := c.paths.Lock(ctx, "engine", false)
+	// A handover child inherits the engine lock from the daemon that spawned
+	// it: the registry never opens across the swap. Every other start takes
+	// the lock itself, and a second engine for the same state directory fails
+	// here as it always has. Adoption must happen before any spawn — once a
+	// worker or provider process exists, the lock would leak into it.
+	var lock *runtimecontrol.Lock
+	var e error
+	inherited := inheritedLockFD()
+	if inherited >= 0 {
+		lock = runtimecontrol.AdoptLock(inherited)
+		if lock == nil {
+			return errors.New("RUNTIME_LOCK_INHERIT_INVALID")
+		}
+		syscall.CloseOnExec(inherited)
+	} else {
+		lock, e = c.paths.Lock(ctx, "engine", false)
+	}
 	if e != nil {
 		return e
 	}
 	defer lock.Close()
+	// Only a child sharing the parent's engine lock can take its listeners.
+	// A failed take must exit before touching live state or probing socket paths.
+	var taken *handoff.Taken
+	if inherited >= 0 {
+		if e = os.Unsetenv(engineLockInheritEnv); e != nil {
+			return e
+		}
+		taken, e = handoff.Take(c.paths.Root, handoff.Hello{PID: os.Getpid(), Version: c.version()}, c.webAddress != "", 10*time.Second)
+		if e != nil {
+			return e
+		}
+		if taken == nil {
+			return errors.New("UPDATE_HANDOVER_OFFER_MISSING")
+		}
+		defer taken.Close()
+	}
 	var lifecycle *runtimecontrol.Lifecycle
 	defer func() {
 		if lifecycle != nil {
@@ -85,11 +121,8 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 	iosProvider := ios.New(providers.InstalledTool("xcrun"), registry)
 	iosProvider.WebInspector = c.iosWebInspector
 	harmonyTool, harmonyToolErr := providers.InstalledToolE("hdc")
-	if harmonyToolErr != nil {
-		providersFinished(harmonyToolErr)
-		return harmonyToolErr
-	}
 	harmonyProvider := harmony.New(harmonyTool, registry)
+	harmonyProvider.ToolFailure = harmonyToolErr
 	androidTool := providers.InstalledTool("adb")
 	androidExecutor := ""
 	if c.payloadManifest != "" {
@@ -164,6 +197,7 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 	if err != nil {
 		return err
 	}
+	protocolSources.Store = &envvars.Service{Store: db}
 	n.Descriptors = protocolSources
 	defer func() { result = errors.Join(result, n.Close()) }()
 	n.ProxyPlatforms = providersByPlatform
@@ -181,8 +215,10 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 		defer cancel()
 		result = errors.Join(result, supervisor.Close(cleanup))
 	}()
-	if e = startup.run(ctx, "runtime.reset", db.ResetRuntimeState); e != nil {
-		return e
+	if taken == nil {
+		if e = startup.run(ctx, "runtime.reset", db.ResetRuntimeState); e != nil {
+			return e
+		}
 	}
 	if e = startup.run(ctx, "network.ca", func(context.Context) error {
 		_, err := netplane.HostCA(db)
@@ -190,10 +226,12 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 	}); e != nil {
 		return e
 	}
-	if e = startup.run(ctx, "network.mac-proxy", func(ctx context.Context) error {
-		return netplane.RestoreMacSystemProxy(ctx, c.root)
-	}); e != nil {
-		return e
+	if taken == nil {
+		if e = startup.run(ctx, "network.mac-proxy", func(ctx context.Context) error {
+			return netplane.RestoreMacSystemProxy(ctx, c.root)
+		}); e != nil {
+			return e
+		}
 	}
 	orch := orchestrator.New(db, a, ev, n, supervisor)
 	orch.SetProviders(ps)
@@ -218,9 +256,14 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 	}
 	defer logs.Close()
 	server := &api.Server{Media: media, Logs: logs, Store: db, Authority: a, Orchestrator: orch, Net: n, Model: gateway, Protocol: protocolSources, Socket: c.socket, OperatorSocket: client.OperatorSocket(c.socket)}
+	var inheritedStudio *net.TCPListener
+	if taken != nil {
+		server.Inherited = &api.InheritedListeners{Restricted: taken.Restricted, Operator: taken.Operator}
+		inheritedStudio = taken.Studio
+	}
 	orch.RecordLogs = logs.Record
 	studioFinished := startup.begin("studio.open")
-	studio, e := openStudio(c, media.ServeVideo)
+	studio, e := openStudio(c, inheritedStudio, media.ServeVideo)
 	studioFinished(e)
 	if e != nil {
 		return e
@@ -231,18 +274,18 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 		browserURL = studio.URL
 	}
 	instance := runtimecontrol.Instance{RuntimeID: runtimecontrol.ID("runtime"), StoreID: storeIdentity.ID, StateRoot: c.root, Socket: c.socket, OperatorSocket: server.OperatorSocket, PID: os.Getpid(), StartedAt: store.Now(), Phase: "ready", ProtocolVersion: contracts.ProtocolVersion, SchemaHash: contracts.SchemaHash, WebURL: browserURL}
-	lifecycle, e = runtimecontrol.NewLifecycle(c.paths, instance)
-	if e != nil {
-		return e
-	}
-	server.Runtime = lifecycle
-	lifecycle.ShutdownTimeout = orchestrator.ShutdownTimeout
-	lifecycle.SetShutdown(func(ctx context.Context) error {
-		return errors.Join(shutdownEngine(ctx, orch, n, registry.Processes, db), harmonyProvider.Close(ctx))
-	}, cancel)
+	// The update loop watches the published pointer, never its own binary:
+	// vilox versions live in immutable trees, so "a newer build exists" is
+	// active.json naming another version, not a file's mtime changing. A
+	// source checkout has no payload version and the loop never acts.
+	loop := newUpdater()
+	server.Updater = loop
 	var browserDone <-chan error
 	if studio != nil {
-		browserDone = studio.Serve(cancel)
+		browserDone, e = studio.Serve(cancel)
+		if e != nil {
+			return e
+		}
 	}
 	defer func() {
 		_ = studio.Close()
@@ -251,6 +294,37 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 		}
 	}()
 	e = server.Serve(ctx, func() error {
+		lifecycle, e = runtimecontrol.NewLifecycle(c.paths, instance)
+		if e != nil {
+			return e
+		}
+		server.Runtime = lifecycle
+		lifecycle.ShutdownTimeout = orchestrator.ShutdownTimeout
+		lifecycle.SetShutdown(func(ctx context.Context) error {
+			return errors.Join(shutdownEngine(ctx, orch, n, registry.Processes, db), harmonyProvider.Close(ctx))
+		}, cancel)
+		if taken != nil {
+			if err := taken.Ack(); err != nil {
+				return err
+			}
+		}
+		if c.version() != "" {
+			rt := &updateRuntime{
+				paths:     c.paths,
+				config:    c,
+				lifecycle: lifecycle,
+				server:    server,
+				idle:      func() bool { return !a.AnySessionHeld() },
+				lock:      lock,
+				studio:    studio,
+				version:   c.version(),
+			}
+			go loop.serve(ctx, rt)
+		}
+		if taken != nil {
+			startup.becameReady()
+			return nil
+		}
 		if c.readySocket != "" {
 			notification, done := context.WithTimeout(ctx, time.Second)
 			defer done()

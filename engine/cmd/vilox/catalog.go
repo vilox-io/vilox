@@ -188,7 +188,7 @@ func catalogHelp(output io.Writer, args []string) error {
 	if query != "" {
 		if command, _ := catalogMethod(args); command != "" {
 			info := contracts.Methods[command]
-			fmt.Fprintf(output, "vilox %s\n  %s\n", info.CLI, info.Description)
+			fmt.Fprintf(output, "vilox %s\n  %s\n", info.CLI, methodDescription(command))
 			if info.Workspace == "required" {
 				fmt.Fprintln(output, "  Workspace: --workspace ID or VILOX_WORKSPACE.")
 			}
@@ -237,11 +237,20 @@ func catalogHelp(output io.Writer, args []string) error {
 	sort.Slice(names, func(i, j int) bool { return contracts.Methods[names[i]].CLI < contracts.Methods[names[j]].CLI })
 	for _, method := range names {
 		info := contracts.Methods[method]
-		fmt.Fprintf(output, "vilox %s\n  %s\n", info.CLI, info.Description)
+		fmt.Fprintf(output, "vilox %s\n  %s\n", info.CLI, methodDescription(method))
 	}
 	local := localCommandHelp(output, query)
-	if len(names) == 0 && !local {
+	var pluginLines []string
+	if query == "" || len(names) == 0 && !local {
+		pluginLines = pluginProjectionHelpLines(query)
+	}
+	if len(names) == 0 && !local && len(pluginLines) == 0 {
 		return errors.New("INVALID_REQUEST: Unknown command; use vilox help")
+	}
+	// Plugin operations appear only when an Engine already answers plugin.list;
+	// help never starts one just to decorate itself.
+	for _, line := range pluginLines {
+		fmt.Fprint(output, line)
 	}
 	if query == "" {
 		fmt.Fprintln(output, "vilox help <resource> <action>")
@@ -249,13 +258,26 @@ func catalogHelp(output io.Writer, args []string) error {
 	return nil
 }
 
+// methodDescription keeps the catalog's stable contract text, except where
+// the CLI surface must distinguish a local command from its RPC twin.
+func methodDescription(method string) string {
+	if method == "engine.update" {
+		return "Nudge the Engine to evaluate an already-published payload; it does not check or download the feed. Use vilox update for the local feed/download/verify/publish chain."
+	}
+	return contracts.Methods[method].Description
+}
+
 // localCommandHelp describes commands that own the local CLI or state
 // directory and therefore have no contract method.
 func localCommandHelp(output io.Writer, query string) bool {
 	entries := []struct{ name, text string }{
-		{"engine install", "vilox engine install --runtime DIR\n  Publish a verified runtime payload.\n"},
-		{"engine start", "vilox engine start [--runtime DIR] [--if-needed]\n  Start or reuse the Engine; --if-needed leaves an explicit stop in place.\n"},
-		{"doctor", "vilox doctor\n  Check local tools, Engine, devices and the Mac system proxy; prints JSON.\n"},
+		{"engine start", "vilox engine start [--runtime DIR] [--if-needed]\n  Escape hatch: start or reuse the Engine when automatic launch cannot recover it.\n"},
+		{"engine stop", "vilox engine stop [--drain] [--wait]\n  Escape hatch: stop the Engine explicitly; automatic launch leaves the stop in place.\n"},
+		{"service", "vilox service install | uninstall | status\n  Manage the login-resident Engine service (launchd). Runs locally; never contacts the Engine.\n"},
+		{"update", "vilox update [--runtime DIR]\n  Download, verify, stage and publish a payload locally, then nudge a running Engine to hand over. This is the only CLI command that downloads updates; vilox engine update is a nudge-only RPC.\n"},
+		{"test", "vilox test ...\n  Alias of vilox run: vilox test start --json '{...}' equals vilox run start --json '{...}'.\n"},
+		{"status", "vilox status [--fix]\n  Check local tools, Engine, devices and the Mac system proxy; --fix installs missing adb, hdc and Xcode Command Line Tools. Prints JSON.\n"},
+		{"doctor", "vilox status [--fix]\n  Alias for vilox status.\n"},
 		{"init", "vilox init [dir]\n  Create vilox.config.ts and cases/example.vilox.ts, then register the workspace.\n"},
 		{"web open", "vilox web open\n  Open the Studio UI in the browser.\n"},
 		{"mcp", "vilox mcp\n  Serve the MCP protocol over stdio.\n"},

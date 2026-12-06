@@ -31,6 +31,13 @@ func UserHome() (string, error) {
 }
 
 func DefaultPaths() (Paths, error) {
+	if root := os.Getenv("VILOX_RUNTIME_ROOT"); root != "" {
+		abs, err := filepath.Abs(root)
+		if err != nil {
+			return Paths{}, err
+		}
+		return Paths{Root: abs}, nil
+	}
 	home, err := UserHome()
 	return Paths{Root: filepath.Join(home, "Library", "Application Support", "dev.vilox.runtime")}, err
 }
@@ -88,14 +95,37 @@ func (p Paths) Prepare(state string) error {
 
 type Lock struct{ file *os.File }
 
+// File is the lock's descriptor, for the one use that hands it to a child
+// process: the handover spawn. Callers never close it — Close owns that.
+func (l *Lock) File() *os.File { return l.file }
+
 func (p Paths) Lock(ctx context.Context, name string, wait bool) (*Lock, error) {
+	return p.lock(ctx, name, wait)
+}
+
+// AdoptLock wraps an already-held lock descriptor inherited from the process
+// that spawned this one. The handover child owns the registry from its first
+// instruction because the parent's flock travels with the fd; the child only
+// needs the handle so its own Close releases nothing early and its lifetime
+// bookkeeping matches the ordinary path. A count check keeps the lie small:
+// one inherited owner per generation, never two daemons at once.
+func AdoptLock(fd int) *Lock {
+	return &Lock{file: os.NewFile(uintptr(fd), "engine")}
+}
+
+func (p Paths) lock(ctx context.Context, name string, wait bool) (*Lock, error) {
 	if name != "engine" && name != "bootstrap" {
 		return nil, errors.New("RUNTIME_LOCK_INVALID")
 	}
 	if err := localipc.SecureDir(p.Root); err != nil {
 		return nil, err
 	}
-	fd, err := syscall.Open(filepath.Join(p.Root, name+".lock"), syscall.O_CREAT|syscall.O_RDWR|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0600)
+	// No O_CLOEXEC: the engine lock is the one descriptor a handover spawn
+	// passes to its child through ExtraFiles, so single ownership of the
+	// state directory survives the swap without a window. Other lock users
+	// are short-lived CLI processes whose children never outlive them.
+	flags := syscall.O_CREAT | syscall.O_RDWR | syscall.O_NOFOLLOW
+	fd, err := syscall.Open(filepath.Join(p.Root, name+".lock"), flags, 0600)
 	if err != nil {
 		return nil, err
 	}

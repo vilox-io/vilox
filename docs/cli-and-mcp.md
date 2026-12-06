@@ -2,12 +2,14 @@
 
 ## 概念
 
-Vilox 的核心是单进程的 Engine。CLI（`vilox`）和 MCP 服务是同一个 Engine 方法的两种入口，方法一一对应，输出都是 JSON，不做交互式确认。AI 宿主（Codex、Claude 等）通过 MCP 使用 Vilox，所以方法名、字段和错误码都按"能直接读懂"设计。
+Vilox 的核心是单进程的 Engine。CLI（`vilox`）和 MCP 共用 Engine 的方法契约，输出 JSON。CLI 还提供本机诊断、安装与服务管理命令。AI 宿主（Codex、Claude 等）通过 MCP 使用 Vilox，所以方法名、字段和错误码都按"能直接读懂"设计。
 
-- Engine：持有设备连接、抓包平面、工作区、运行编排。首次需要时由 CLI 自动拉起，也可以显式 `vilox engine start`。
+- Engine：持有设备连接、抓包平面、工作区、运行编排。安装 Runtime 后，CLI 和 MCP 在首次调用需要 Engine 的方法时按需启动，随后复用同一实例。
 - CLI：`vilox <资源> <动作>` 调用一个方法，人机和脚本都适用。
 - MCP：`vilox mcp` 在 stdio 上起一个 MCP 服务，把方法按资源聚成 13 个工具。
-- Studio：Mac 桌面端，走同一套 Engine 接口，不持有 Engine 没有的状态。
+- Studio：在浏览器里打开的工作台，使用同一套 Engine 接口。
+
+平台工具从 `ANDROID_HOME`、`OHOS_BASE_SDK_HOME` 等环境变量发现；登录常驻服务会在 `vilox service install` 时把这些变量写入 launchd plist。
 
 ## CLI 用法
 
@@ -33,7 +35,11 @@ vilox help run start      # 单个方法的参数、必填性与说明
 
 完整方法目录（Engine 方法 ↔ CLI ↔ MCP 工具的对照表）见仓库生成的 [contracts/generated/operations.md](../contracts/generated/operations.md)，本文不手写命令参考。
 
-几个不属于 Engine 方法的本地命令：`vilox init`（生成 vilox.config.ts 和示例用例并注册工作区）、`vilox doctor`（检查本机工具、Engine、设备与 Mac 系统代理）、`vilox web open`（浏览器打开 Studio 界面）、`vilox engine install/start/status/stop`（Engine 生命周期）、`vilox exec`（带着 Engine socket 环境运行程序）。
+`vilox version` 查看 CLI 和已安装 Runtime 的版本；Engine 可连接时也会列出它的协议版本和 schema 哈希。`vilox status` 检查本机工具、Engine、设备与 Mac 系统代理。用 `vilox web open` 在浏览器打开 Studio。
+
+macOS 的登录服务使用 `vilox service install`、`vilox service status` 和 `vilox service uninstall` 管理。`service status` 查看 launchd 注册和运行状态，`vilox engine status` 查看 Engine 实例状态。
+
+已选择工作区时，Studio 的「设置 → 环境变量」可增删工作区变量。CLI 使用 `vilox env vars get` 查看变量名和设置状态，使用 `vilox env vars set` 写入。Engine 使用的本机 SDK 路径由启动环境提供，详见[设备文档](devices.md)。
 
 ## 退出码
 
@@ -72,7 +78,7 @@ MCP 把 Engine 方法按资源聚成 13 个工具：`vilox_workspace`、`vilox_d
 }
 ```
 
-`vilox` 需在 PATH 中，或写成绝对路径。配套地把 `skills/vilox-testing` 作为 skill 提供给宿主，AI 就知道何时以及如何使用这些工具。
+`vilox` 需在 PATH 中，或写成绝对路径。配套地把 `skills/vilox` 作为 `$vilox` skill 提供给宿主，AI 就知道何时以及如何使用这些工具。
 
 ### 接入 Claude Code
 

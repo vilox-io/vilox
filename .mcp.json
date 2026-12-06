@@ -1,6 +1,6 @@
 {
   "mcpServers": {
-    "vilox-rune": {
+    "vilox": {
       "command": "./dist/vilox",
       "args": [
         "mcp"

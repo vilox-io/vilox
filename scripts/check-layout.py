@@ -4,15 +4,13 @@ from pathlib import Path
 import importlib.util
 import json
 import re
-import plistlib
-import tomllib
 
 ROOT = Path(__file__).resolve().parent.parent
 obsolete = (
     'vilox-next', 'src', 'packages', 'electron', 'web', 'network', 'vendor',
     'android-helper', 'android-demo', 'ios-demo', 'harmony-demo', 'harmony-runner',
     'host', 'studio', 'host-ocr', 'agents', 'conformance', 'benchmarks', 'examples',
-    'package.json', 'package-lock.json', 'electron-builder.yml',
+    'package.json', 'package-lock.json', 'electron-builder.yml', 'desktop/src-tauri/Cargo.toml',
     'electron-builder.release.cjs', 'tsconfig.json', 'tsconfig.web.json', 'vite.config.ts',
 )
 errors = [f'obsolete build entry remains: {name}' for name in obsolete if (ROOT / name).exists()]
@@ -20,7 +18,7 @@ if (ROOT / 'engine/cmd/viloxd').exists():
     errors.append('obsolete Engine command remains: engine/cmd/viloxd')
 required = ('contracts/schema.json', 'engine/go.mod', 'engine/cmd/vilox/main.go',
             'engine/cmd/vilox-engine/main.go', 'worker/package-lock.json',
-            'desktop/package-lock.json', 'desktop/src-tauri/Cargo.lock',
+            'desktop/package-lock.json', 'desktop/index.html', 'packaging/plugin.py',
             'device/ios/Vilox.xcodeproj/project.pbxproj')
 errors += [f'missing build source: {name}' for name in required if not (ROOT / name).is_file()]
 
@@ -33,9 +31,8 @@ if load('worker/package.json')['name'] != '@vilox/test' or load('worker/package.
     errors.append('author package identity differs')
 if load('lab/tests/package.json')['devDependencies'] != {'@vilox/test': 'file:../../worker'}:
     errors.append('Lab author runtime is not the sole SDK')
-tauri = load('desktop/src-tauri/tauri.conf.json')
-if tauri['identifier'] != 'dev.vilox.studio' or tauri['productName'] != 'Vilox Studio':
-    errors.append('desktop product identity differs')
+if load('desktop/package.json')['name'] != 'vilox-desktop' or load('desktop/package.json').get('private') is not True:
+    errors.append('web desktop package identity differs')
 for name, identity in [('device/harmony/AppScope/app.json5', 'dev.vilox.mobile'),
                        ('lab/app/harmony/AppScope/app.json5', 'dev.vilox.lab')]:
     if load(name)['app']['bundleName'] != identity:
@@ -46,9 +43,9 @@ for name, identity in [('device/android/app/build.gradle.kts', 'dev.vilox.mobile
         errors.append(f'Android identity differs: {name}')
 
 # Product release identity is separate from the execution protocol. Compare
-# source metadata and lockfiles so CLI/native builds cannot silently lag Studio.
+# source metadata and lockfiles so CLI/native builds cannot silently lag the web runtime.
 release = load('.codex-plugin/plugin.json')['version']
-for name in ['worker/package.json', 'desktop/package.json', 'desktop/src-tauri/tauri.conf.json',
+for name in ['worker/package.json', 'desktop/package.json',
              'device/harmony/oh-package.json5', 'device/harmony/entry/oh-package.json5']:
     if load(name)['version'] != release:
         errors.append(f'product version differs: {name}')
@@ -63,10 +60,6 @@ for name, expression in [('worker/src/index.ts', r'export const VERSION = "([^"]
     match = re.search(expression, (ROOT / name).read_text())
     if match is None or match[1] != release:
         errors.append(f'compiled product version differs: {name}')
-rust = tomllib.loads((ROOT / 'desktop/src-tauri/Cargo.toml').read_text())
-rust_lock = tomllib.loads((ROOT / 'desktop/src-tauri/Cargo.lock').read_text())
-if rust['package']['version'] != release or [item['version'] for item in rust_lock['package'] if item['name'] == 'vilox-desktop'] != [release]:
-    errors.append('Studio Rust version/lock differs')
 for name in ['device/android/app/build.gradle.kts']:
     text = (ROOT / name).read_text()
     version = re.search(r'versionName\s*=\s*"([^"]+)"', text)
@@ -87,7 +80,7 @@ if set(re.findall(r'"MARKETING_VERSION" = "([^"]+)"', project)) != {release}:
 allowed_imports = {
     'selector': {'contracts'},
     'store': {'contracts', 'digest'},
-    'workersup': {'contracts', 'selector', 'store', 'processgroup', 'executiontrace'},
+    'workersup': {'contracts', 'selector', 'store', 'processgroup', 'executiontrace', 'envvars'},
     'processgroup': set(),
     'runtimecontrol': {'client', 'contracts', 'errs', 'localipc', 'payload', 'proxyroute'},
 }

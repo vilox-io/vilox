@@ -131,12 +131,29 @@ func (o *Orchestrator) StartFiles(ctx context.Context, workspace string, request
 			return "", err
 		}
 	}
+	environment := map[string]any{}
+	for key, value := range request.Environment {
+		if key != "processEnv" {
+			environment[key] = value
+		}
+	}
+	if len(definition.Env) > 0 {
+		keys := make([]string, 0, len(definition.Env))
+		for key := range definition.Env {
+			keys = append(keys, key)
+		}
+		sort.Strings(keys)
+		environment["processEnv"] = map[string]any{"keys": keys, "hash": definition.EnvHash}
+	}
+	if len(environment) == 0 {
+		environment = nil
+	}
 	plan := rundir.Plan{
 		Kind: kind, Repeat: repeat, RerunOf: request.RerunOf,
 		Cases: cases, Devices: append([]string{}, request.Devices...),
 		Cells:       append([]rundir.CellRef{}, request.Cells...),
 		App:         app,
-		Environment: request.Environment, Scene: request.Scene, Commits: commits,
+		Environment: environment, Scene: request.Scene, Commits: commits,
 	}
 	run, err := rundir.Create(w.Root, plan)
 	if err != nil {

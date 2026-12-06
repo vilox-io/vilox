@@ -4,7 +4,7 @@ package contracts
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "ba1dfcd8e46873c95c85f07661a15654241c719f1e4bd52e4d42f174f3056462"
+const SchemaHash = "e7321744488cc983c4cd1836a3a9128b201e70ae5c60d4ee08e0b423b64f59db"
 const NativeSchemaHash = "9c9253fac2372845df9fdb836112371fd0451df68e67aaa35024055f9fdb1e9c"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
@@ -968,16 +968,20 @@ type DeviceProxy struct {
 	Mode    string `json:"mode"`
 }
 type DeviceSummary struct {
-	DeviceID   string      `json:"deviceId"`
-	Name       string      `json:"name"`
-	Platform   string      `json:"platform"`
-	Kind       string      `json:"kind"`
-	Connection string      `json:"connection"`
-	OSVersion  string      `json:"osVersion,omitempty,omitzero"`
-	State      string      `json:"state"`
-	OccupiedBy string      `json:"occupiedBy,omitempty,omitzero"`
-	Proxy      DeviceProxy `json:"proxy,omitempty,omitzero"`
-	Ca         Readiness   `json:"ca,omitempty,omitzero"`
+	DeviceID          string      `json:"deviceId"`
+	Name              string      `json:"name"`
+	Platform          string      `json:"platform"`
+	Kind              string      `json:"kind"`
+	Connection        string      `json:"connection"`
+	OSVersion         string      `json:"osVersion,omitempty,omitzero"`
+	State             string      `json:"state"`
+	OccupiedBy        string      `json:"occupiedBy,omitempty,omitzero"`
+	OccupiedRun       string      `json:"occupiedRun,omitempty,omitzero"`
+	OccupiedCase      string      `json:"occupiedCase,omitempty,omitzero"`
+	PreparedWorkspace string      `json:"preparedWorkspace,omitempty,omitzero"`
+	Ready             bool        `json:"ready,omitempty,omitzero"`
+	Proxy             DeviceProxy `json:"proxy,omitempty,omitzero"`
+	Ca                Readiness   `json:"ca,omitempty,omitzero"`
 }
 type DiscoveryFailure struct {
 	Platform    string `json:"platform"`
@@ -999,6 +1003,23 @@ type EngineStatus struct {
 	WebURL          string `json:"webURL,omitempty,omitzero"`
 	Pid             int64  `json:"pid"`
 	InFlight        int64  `json:"inFlight"`
+}
+type EnvVarEntry struct {
+	Value     string `json:"value"`
+	Secret    bool   `json:"secret"`
+	UpdatedAt string `json:"updatedAt"`
+}
+type EnvVarResolved struct {
+	Values map[string]string `json:"values"`
+}
+type EnvVarStatus struct {
+	Set       bool   `json:"set"`
+	Secret    bool   `json:"secret"`
+	Length    int64  `json:"length,omitempty,omitzero"`
+	UpdatedAt string `json:"updatedAt,omitempty,omitzero"`
+}
+type EnvVarValues struct {
+	Values map[string]EnvVarStatus `json:"values"`
 }
 type Event struct {
 	Seq         string `json:"seq"`
@@ -1255,30 +1276,33 @@ type InstalledApp struct {
 	Version string `json:"version,omitempty,omitzero"`
 }
 type InstalledPlugin struct {
-	SchemaVersion int64             `json:"schemaVersion"`
-	ID            string            `json:"id"`
-	Name          string            `json:"name"`
-	Version       string            `json:"version"`
-	Kind          string            `json:"kind"`
-	Description   string            `json:"description"`
-	Family        PluginFamily      `json:"family,omitempty,omitzero"`
-	Command       string            `json:"command,omitempty,omitzero"`
-	Entrypoint    string            `json:"entrypoint,omitempty,omitzero"`
-	Runtime       string            `json:"runtime,omitempty,omitzero"`
-	Commands      []PluginCommand   `json:"commands,omitempty,omitzero"`
-	Decoders      []PluginDecoder   `json:"decoders,omitempty,omitzero"`
-	Sources       []PluginSource    `json:"sources,omitempty,omitzero"`
-	ResolveApp    PluginResolveApp  `json:"resolveApp,omitempty,omitzero"`
-	Descriptor    PluginDescriptor  `json:"descriptor,omitempty,omitzero"`
-	Context       PluginContext     `json:"context,omitempty,omitzero"`
-	Actions       []PluginAction    `json:"actions,omitempty,omitzero"`
-	Migrations    []PluginMigration `json:"migrations,omitempty,omitzero"`
-	Environment   PluginEnvironment `json:"environment,omitempty,omitzero"`
-	Settings      []PluginSetting   `json:"settings,omitempty,omitzero"`
-	SettingsPath  string            `json:"settingsPath,omitempty,omitzero"`
-	Enabled       bool              `json:"enabled"`
-	Directory     string            `json:"directory"`
-	Problem       string            `json:"problem,omitempty,omitzero"`
+	SchemaVersion int64              `json:"schemaVersion"`
+	ID            string             `json:"id"`
+	Name          string             `json:"name"`
+	Version       string             `json:"version"`
+	Kind          string             `json:"kind"`
+	Description   string             `json:"description"`
+	Family        PluginFamily       `json:"family,omitempty,omitzero"`
+	Command       string             `json:"command,omitempty,omitzero"`
+	Entrypoint    string             `json:"entrypoint,omitempty,omitzero"`
+	Runtime       string             `json:"runtime,omitempty,omitzero"`
+	Commands      []PluginCommand    `json:"commands,omitempty,omitzero"`
+	Decoders      []PluginDecoder    `json:"decoders,omitempty,omitzero"`
+	Sources       []PluginSource     `json:"sources,omitempty,omitzero"`
+	ResolveApp    PluginResolveApp   `json:"resolveApp,omitempty,omitzero"`
+	Descriptor    PluginDescriptor   `json:"descriptor,omitempty,omitzero"`
+	Context       PluginContext      `json:"context,omitempty,omitzero"`
+	Actions       []PluginAction     `json:"actions,omitempty,omitzero"`
+	Migrations    []PluginMigration  `json:"migrations,omitempty,omitzero"`
+	Environment   PluginEnvironment  `json:"environment,omitempty,omitzero"`
+	Settings      []PluginSetting    `json:"settings,omitempty,omitzero"`
+	SettingsPath  string             `json:"settingsPath,omitempty,omitzero"`
+	Operations    []PluginOperation  `json:"operations,omitempty,omitzero"`
+	Upstream      PluginUpstream     `json:"upstream,omitempty,omitzero"`
+	Requires      PluginRequirements `json:"requires,omitempty,omitzero"`
+	Enabled       bool               `json:"enabled"`
+	Directory     string             `json:"directory"`
+	Problem       string             `json:"problem,omitempty,omitzero"`
 }
 type JSONPatchOperation struct {
 	Op    string          `json:"op"`
@@ -2021,6 +2045,14 @@ type PluginAction struct {
 	Command     string         `json:"command"`
 	Input       map[string]any `json:"input,omitempty,omitzero"`
 }
+type PluginCheckResult struct {
+	PluginID string `json:"pluginId"`
+	Status   string `json:"status"`
+	Commit   string `json:"commit,omitempty,omitzero"`
+	Date     string `json:"date,omitempty,omitzero"`
+	Message  string `json:"message,omitempty,omitzero"`
+	Error    string `json:"error,omitempty,omitzero"`
+}
 type PluginCommand struct {
 	Name        string `json:"name"`
 	Description string `json:"description"`
@@ -2055,6 +2087,27 @@ type PluginMigration struct {
 	Command string         `json:"command"`
 	Input   map[string]any `json:"input"`
 }
+type PluginOperation struct {
+	ID          string         `json:"id"`
+	Name        string         `json:"name"`
+	Description string         `json:"description,omitempty,omitzero"`
+	Effect      string         `json:"effect"`
+	Guard       string         `json:"guard,omitempty,omitzero"`
+	Command     string         `json:"command"`
+	Input       map[string]any `json:"input,omitempty,omitzero"`
+	Output      map[string]any `json:"output,omitempty,omitzero"`
+	Cli         map[string]any `json:"cli,omitempty,omitzero"`
+}
+type PluginRequirementEnv struct {
+	Key         string `json:"key"`
+	Secret      bool   `json:"secret,omitempty,omitzero"`
+	Required    bool   `json:"required,omitempty,omitzero"`
+	Description string `json:"description,omitempty,omitzero"`
+}
+type PluginRequirements struct {
+	Env      []PluginRequirementEnv `json:"env,omitempty,omitzero"`
+	Settings []PluginRequirementEnv `json:"settings,omitempty,omitzero"`
+}
 type PluginResolveApp struct {
 	Command string `json:"command"`
 }
@@ -2079,6 +2132,22 @@ type PluginSource struct {
 	Repository  string `json:"repository,omitempty,omitzero"`
 	Directory   string `json:"directory,omitempty,omitzero"`
 	Description string `json:"description,omitempty,omitzero"`
+}
+type PluginStoreEntry struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Version     string `json:"version"`
+	Platform    string `json:"platform,omitempty,omitzero"`
+	Description string `json:"description"`
+	Commit      string `json:"commit,omitempty,omitzero"`
+	ScanStatus  string `json:"scanStatus,omitempty,omitzero"`
+	Installed   bool   `json:"installed,omitempty,omitzero"`
+}
+type PluginUpstream struct {
+	Repo   string `json:"repo"`
+	Path   string `json:"path"`
+	Ref    string `json:"ref"`
+	Commit string `json:"commit,omitempty,omitzero"`
 }
 type PreparationRecord struct {
 	PreparationID   string            `json:"preparationId"`
@@ -2307,6 +2376,12 @@ type SelectorQueryResult struct {
 	Complete           bool     `json:"complete"`
 	UnavailableReasons []string `json:"unavailableReasons"`
 }
+type ServiceStatus struct {
+	Installed bool   `json:"installed"`
+	Running   bool   `json:"running"`
+	Label     string `json:"label,omitempty,omitzero"`
+	Pid       int64  `json:"pid,omitempty,omitzero"`
+}
 type TextContains struct {
 	Mode  any    `json:"mode"`
 	Value string `json:"value"`
@@ -2341,6 +2416,11 @@ type UINode struct {
 	Selected          *bool    `json:"selected,omitempty,omitzero"`
 	Editable          *bool    `json:"editable,omitempty,omitzero"`
 	UnavailableFields []string `json:"unavailableFields,omitempty,omitzero"`
+}
+type UpdateStatus struct {
+	State   string `json:"state"`
+	Version string `json:"version,omitempty,omitzero"`
+	Error   string `json:"error,omitempty,omitzero"`
 }
 type Verdict struct {
 	Headline string   `json:"headline"`
@@ -2521,6 +2601,9 @@ var Methods = map[string]MethodInfo{
 	"env.get":             {"view", false, false, "required", "env get", "vilox_env", "view", "Read the current environment.", "rpc", false},
 	"env.set":             {"network.manual", true, false, "required", "env set", "vilox_env", "network", "Set a plugin environment or workspace upstream CA paths.", "rpc", false},
 	"env.hosts":           {"network.manual", true, false, "required", "env hosts", "vilox_env", "network", "Read or replace capture host allowlist.", "rpc", false},
+	"env.vars.get":        {"view", false, false, "required", "env vars get", "vilox_env", "view", "Read the workspace environment variables state; values are never echoed, only set state and metadata.", "rpc", false},
+	"env.vars.set":        {"view", true, false, "required", "env vars set", "vilox_env", "view", "Write workspace environment variables; merge-updates entries and deletes keys listed in remove.", "rpc", false},
+	"env.vars.resolve":    {"view", false, false, "required", "env vars resolve", "", "", "Resolve full workspace environment variable values for a local same-user CLI spawn. Not exposed as an MCP tool; values never cross a privilege boundary because the operator socket is same-user.", "rpc", false},
 	"context.sources":     {"view", false, false, "required", "context sources", "vilox_context", "view", "List declared protocol, code and knowledge sources.", "rpc", false},
 	"context.search":      {"view", false, false, "required", "context search", "vilox_context", "view", "Search declared sources.", "rpc", false},
 	"context.read":        {"view", false, false, "required", "context read", "vilox_context", "view", "Read a source reference.", "rpc", false},
@@ -2530,6 +2613,10 @@ var Methods = map[string]MethodInfo{
 	"plugin.remove":       {"view", true, false, "optional", "plugin remove", "vilox_plugin", "view", "Remove a plugin.", "rpc", false},
 	"plugin.enable":       {"view", true, false, "optional", "plugin enable", "vilox_plugin", "view", "Enable or disable a plugin.", "rpc", false},
 	"plugin.call":         {"view", true, false, "optional", "plugin call", "vilox_plugin", "view", "Call a plugin-declared action.", "rpc", false},
+	"plugin.invoke":       {"view", true, false, "optional", "plugin invoke", "vilox_plugin", "view", "Invoke a plugin operation declared in the operations contract; backs the vilox <platform> CLI projection.", "rpc", false},
+	"plugin.store.list":   {"view", false, false, "optional", "plugin store list", "vilox_plugin", "view", "List plugins published in the store index.", "rpc", false},
+	"plugin.check":        {"view", false, false, "optional", "plugin check", "vilox_plugin", "view", "Check upstream-tracked plugins for updates; reports current, update, gone or unknown per plugin.", "rpc", false},
+	"plugin.update":       {"view", true, false, "optional", "plugin update", "vilox_plugin", "view", "Update an upstream-tracked plugin to the latest upstream commit; refuses when the installed package has local modifications.", "rpc", false},
 	"plugin.settings.get": {"view", false, false, "optional", "plugin settings get", "vilox_plugin", "view", "Read declared plugin settings; secret values are never echoed.", "rpc", false},
 	"plugin.settings.set": {"view", true, false, "optional", "plugin settings set", "vilox_plugin", "view", "Write declared plugin settings to the plugin's private config file.", "rpc", false},
 	"task.plan":           {"run", true, false, "required", "task plan", "vilox_task", "run", "Draft a task plan from text, issue or MR input.", "rpc", false},
@@ -2540,6 +2627,11 @@ var Methods = map[string]MethodInfo{
 	"model.set":           {"view", true, false, "required", "model set", "vilox_model", "view", "Update model settings.", "rpc", false},
 	"engine.status":       {"view", false, false, "optional", "engine status", "vilox_engine", "view", "Read Engine status.", "rpc", false},
 	"engine.stop":         {"view", true, false, "optional", "engine stop", "vilox_engine", "view", "Stop the Engine.", "rpc", false},
+	"engine.update":       {"view", true, false, "optional", "engine update", "vilox_engine", "view", "Ask the running Engine to re-evaluate the payload selected by active.json for handover. The vilox update CLI downloads, verifies, stages and publishes releases before sending this request.", "rpc", false},
+	"engine.updateStatus": {"view", false, false, "optional", "engine update-status", "vilox_engine", "view", "Read the self-update state machine, including a ready update waiting for sessions to finish.", "rpc", false},
+	"service.install":     {"view", true, false, "optional", "service install", "", "", "Install the launchd login-resident Engine service.", "rpc", false},
+	"service.uninstall":   {"view", true, false, "optional", "service uninstall", "", "", "Remove the launchd service; the Engine stops and no longer starts at login.", "rpc", true},
+	"service.status":      {"view", false, false, "optional", "service status", "", "", "Read the launchd service install and running state.", "rpc", false},
 	"engine.events":       {"view", false, false, "optional", "engine events", "", "", "Subscribe to Engine events over SSE.", "rpc", false},
 	"attempt.op":          {"attempt", false, false, "required", "", "", "", "attempt.op through the authoritative Vilox Engine.", "caller", false},
 }

@@ -1,5 +1,13 @@
 # 插件
 
+## Codex 插件与 skill
+
+Codex 插件 `vilox` 提供一个 skill 入口 `$vilox`。可以从这里开始设备测试或开发自测，再按需查阅设备、用例和抓包说明。入口见 [SKILL.md](../skills/vilox/SKILL.md)。
+
+Codex、Pi 等外部 agent 在各自的宿主中处理项目代码。需要验证时，可以连接名为 `vilox` 的 stdio MCP 服务，或直接调用 `vilox` CLI。源码配置使用 `./dist/vilox mcp`，打包安装后使用随包运行时的 `bin/vilox mcp`。接入参数见 [CLI 与 MCP](cli-and-mcp.md)。
+
+## Engine 业务插件
+
 开源底座不包含特定业务逻辑。插件在 `vilox-plugin.json` 中声明命令、协议解码器、知识/代码来源、环境、迁移和动作；Engine 只按声明调用插件命令，不知道具体业务的实现。本文字段以 `engine/internal/extensions/manifest.go` 为准。
 
 ## 安装与管理

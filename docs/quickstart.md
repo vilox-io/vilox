@@ -4,6 +4,8 @@
 
 前提：macOS、Go 1.26、Node 24；跑哪一端就装哪一端的 SDK（Android SDK / Xcode / DevEco Studio）。以下命令都在仓库根目录执行。
 
+鸿蒙运行时依赖 `hdc`。Vilox 以 `OHOS_BASE_SDK_HOME`（指向 OpenHarmony SDK 根目录）发现它；没有本地 SDK 时，运行 `vilox status --fix` 由 Vilox 安装固定版本的 OpenHarmony toolchains。旧配置的 `HDC_HOME` 仍可读取，但新环境统一用 `OHOS_BASE_SDK_HOME`。
+
 ## 1. 构建并安装 CLI
 
 ```sh
@@ -14,10 +16,10 @@ python3 packaging/plugin.py install-cli --plugin .checks/plugin-candidate/plugin
 `install-cli` 安装受管 Runtime 并生成 `vilox` wrapper。把 `~/bin` 放进 PATH 后验证：
 
 ```sh
-vilox engine status
+vilox version
 ```
 
-说明：目前只支持从源码构建；安装包（DMG）发布之后这一节会更新。
+首次运行需要 Engine 的命令时，CLI 会按需启动已安装的 Runtime。
 
 ## 2. 打开一台模拟器
 
@@ -97,7 +99,7 @@ vilox run triage --run-id RUN_ID --cell-id CELL_ID   # 失败时看摘要
 
 ## 5. 在 Studio 里看结果
 
-Studio 是 Mac 桌面端。开发期可以直接在浏览器里打开同一套界面：
+在浏览器里打开 Studio：
 
 ```sh
 vilox web open

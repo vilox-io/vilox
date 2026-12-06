@@ -35,13 +35,30 @@ func (p Paths) Install(ctx context.Context, source string) (Installed, error) {
 		return Installed{}, err
 	}
 	defer lock.Close()
-	return p.install(ctx, source)
+	return p.install(ctx, source, true)
+}
+
+// InstallUpdate publishes a verified update payload beside a running Engine.
+// Where Install refuses to switch builds under a running Engine, the update
+// path publishes deliberately: the immutable versions/ tree means the running
+// process's files never change under it, the active.json flip is atomic, and
+// whether the Engine restarts into the new build is the update state
+// machine's decision — never the installer's. Every payload validation
+// (payload.Load, preserveSigningIdentity, fsync chain, atomic rename) is
+// identical to Install's.
+func (p Paths) InstallUpdate(ctx context.Context, source string) (Installed, error) {
+	lock, err := p.Lock(ctx, "bootstrap", true)
+	if err != nil {
+		return Installed{}, err
+	}
+	defer lock.Close()
+	return p.install(ctx, source, false)
 }
 
 // The caller holds bootstrap throughout selection and publication. An
 // unchanged build is republished in place; a different build is only copied
 // when no Engine owns the state directory.
-func (p Paths) install(ctx context.Context, source string) (Installed, error) {
+func (p Paths) install(ctx context.Context, source string, requireStopped bool) (Installed, error) {
 	var zero Installed
 	source, err := filepath.Abs(source)
 	if err != nil {
@@ -79,16 +96,19 @@ func (p Paths) install(ctx context.Context, source string) (Installed, error) {
 		}
 		return p.publishInstalled(active)
 	}
-	// The engine lock is the liveness fact: a running Engine holds it until its
-	// process exits. Installation never terminates one behind the operator's back.
-	engineLock, err := p.Lock(ctx, "engine", false)
-	if err != nil {
-		if errs.HasCode(err, "RUNTIME_IN_USE") {
-			return zero, errors.New("RUNTIME_UPDATE_REQUIRES_STOP")
+	if requireStopped {
+		// The engine lock is the liveness fact: a running Engine holds it
+		// until its process exits. Installation never terminates one behind
+		// the operator's back.
+		engineLock, err := p.Lock(ctx, "engine", false)
+		if err != nil {
+			if errs.HasCode(err, "RUNTIME_IN_USE") {
+				return zero, errors.New("RUNTIME_UPDATE_REQUIRES_STOP")
+			}
+			return zero, err
 		}
-		return zero, err
+		defer engineLock.Close()
 	}
-	defer engineLock.Close()
 	if manifest.InstallationID != "" {
 		// An explicitly selected installed payload already owns its durable files.
 		// Switching builds must not create another copy or installation identity.

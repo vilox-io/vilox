@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/envvars"
 	"dev.vilox/engine/internal/extensions"
 	"dev.vilox/engine/internal/netplane"
 )
@@ -136,7 +137,13 @@ func (s *Server) environmentSet(ctx context.Context, r contracts.APIRequest) (co
 	if err != nil {
 		return contracts.NetworkEnvironmentStatus{}, err
 	}
-	_, output, err := (extensions.Manager{Root: s.Store.Root, Kind: "cli"}).RunCommand(ctx, selected.ID, selected.Version, selected.Environment.Command, payload)
+	manager := extensions.Manager{Root: s.Store.Root, Kind: "cli"}
+	service := &envvars.Service{Store: s.Store}
+	workspaceID := r.WorkspaceID
+	manager.Env = func(ctx context.Context) (map[string]string, error) {
+		return service.Resolve(ctx, workspaceID)
+	}
+	_, output, err := manager.RunCommand(ctx, selected.ID, selected.Version, selected.Environment.Command, payload)
 	if err != nil {
 		return contracts.NetworkEnvironmentStatus{}, err
 	}

@@ -93,7 +93,12 @@ function deviceLabel(device?: DeviceView, deviceId = device?.deviceId ?? "") {
   return device.name?.trim() || `${platformLabel(device.platform)} · ${deviceKindLabel(device.kind)} · ${device.deviceId.slice(-8)}`;
 }
 
-function deviceOccupiedText(device: DeviceView) {
+function deviceOccupiedText(device: DeviceView & { occupiedCase?: string; occupiedRun?: string }) {
+  const caseId = device.occupiedCase?.trim();
+  const runId = device.occupiedRun?.trim();
+  if (caseId && runId) return `${caseId}（${runId.slice(0, 8)}）`;
+  if (caseId) return caseId;
+  if (runId) return runId.slice(0, 8);
   return device.occupiedBy ? `由 ${device.occupiedBy} 占用` : "未占用";
 }
 
@@ -534,7 +539,7 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
         <section className="devices-section">
           <div className="devices-section-head">
             <h3>执行器</h3>
-            {state && <StatusDot tone={state.tone} label={state.label} />}
+            {state && <StatusDot tone={state.tone} label={state.label} title={state.detail} />}
           </div>
           <p className="devices-note">{state?.detail || "执行器状态待确认。"}</p>
         </section>
@@ -732,7 +737,7 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
                         {platformLabel(device.platform)} · {deviceKindLabel(device.kind)} · {connectionLabel(device.connection)}
                       </span>
                     </span>
-                    <StatusDot tone={itemState.tone} label={itemState.label} />
+                    <StatusDot tone={itemState.tone} label={itemState.label} title={itemState.detail} />
                   </button>
                 );
               })}
@@ -755,7 +760,7 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
                   <strong title={selected ? deviceLabel(selected) : undefined}>{selected ? deviceLabel(selected) : "选择设备"}</strong>
                   <span>{selected ? `${platformLabel(selected.platform)} · ${deviceKindLabel(selected.kind)} · ${selected.osVersion || "系统待确认"}` : ""}</span>
                 </div>
-                {state && <StatusDot tone={state.tone} label={state.label} />}
+                {state && <StatusDot tone={state.tone} label={state.label} title={state.detail} />}
               </div>
               <div className="device-stage-actions">
                 <Button

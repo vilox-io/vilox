@@ -1,13 +1,39 @@
 """Observe resolved mobile artifacts, their POM inheritance and shipped notices."""
 from pathlib import Path
-import hashlib,io,json,re,shlex,subprocess,xml.etree.ElementTree as ET,zipfile
-from rust_licenses import fetch_verified
+import hashlib,io,json,os,re,shlex,subprocess,tempfile,urllib.request,xml.etree.ElementTree as ET,zipfile
 from source_licenses import source_record
 
 APACHE_URL='https://www.apache.org/licenses/LICENSE-2.0.txt'
 APACHE_SHA='cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30'
 
 def sha(data):return hashlib.sha256(data).hexdigest()
+
+def fetch_verified(url, expected, cache, limit=256 * 1024):
+    cache = Path(cache)
+    cache.mkdir(parents=True, exist_ok=True)
+    target = cache / expected
+    if target.is_file():
+        raw = target.read_bytes()
+        if len(raw) > limit or sha(raw) != expected:
+            raise ValueError('Cached source content differs')
+        return target
+    with urllib.request.urlopen(url, timeout=25) as response:
+        if not response.url.startswith('https://'):
+            raise ValueError('Unencrypted source redirect')
+        raw = response.read(limit + 1)
+    if len(raw) > limit or sha(raw) != expected:
+        raise ValueError('Pinned source content differs')
+    fd, name = tempfile.mkstemp(prefix='.source-', dir=cache)
+    try:
+        with os.fdopen(fd, 'wb') as out:
+            out.write(raw)
+            out.flush()
+            os.fsync(out.fileno())
+        os.replace(name, target)
+    finally:
+        Path(name).unlink(missing_ok=True)
+    return target
+
 
 def collect(root,output,cache):
     components=[];missing=[]

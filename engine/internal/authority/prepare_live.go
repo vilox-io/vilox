@@ -12,7 +12,14 @@ import (
 // PrepareDevice runs the platform's declared preparation steps and keeps the
 // resulting execution connection in this process.
 func (a *Authority) PrepareDevice(ctx context.Context, id string, preparation providers.Preparation) (providers.Prepared, error) {
-	release, err := a.holdDevice(id, "studio")
+	// The device lock is taken before the occupancy hold, in the same order
+	// the run-side verification takes them (check under the lock, never the
+	// inverse) — one order everywhere is what keeps the two sides from ever
+	// waiting on each other.
+	lock := a.PrepareLock(id)
+	lock.Lock()
+	defer lock.Unlock()
+	release, err := a.holdDeviceExecute(id, "studio")
 	if err != nil {
 		return providers.Prepared{}, err
 	}

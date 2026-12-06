@@ -6,11 +6,19 @@ import (
 	"errors"
 
 	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/envvars"
 	"dev.vilox/engine/internal/extensions"
 )
 
 func (s *Server) pluginOperation(ctx context.Context, r contracts.APIRequest) (any, error) {
 	m := extensions.Manager{Root: s.Store.Root}
+	if r.WorkspaceID != "" {
+		service := &envvars.Service{Store: s.Store}
+		workspace := r.WorkspaceID
+		m.Env = func(ctx context.Context) (map[string]string, error) {
+			return service.Resolve(ctx, workspace)
+		}
+	}
 	x := r.Params
 	switch r.Method {
 	case "plugin.list":
@@ -65,6 +73,111 @@ func (s *Server) pluginOperation(ctx context.Context, r contracts.APIRequest) (a
 			return nil, err
 		}
 		return m.SetSettings(str(x, "pluginId"), values)
+	case "plugin.invoke":
+		return s.pluginInvoke(ctx, m, x)
+	case "plugin.store.list":
+		return s.pluginStoreList(ctx, m)
+	case "plugin.check":
+		return m.CheckUpdates(ctx, str(x, "pluginId"), extensions.StoreFromEnv())
+	case "plugin.update":
+		return m.Update(ctx, str(x, "pluginId"), extensions.StoreFromEnv(), contracts.CommandNamespaces())
 	}
 	return nil, errors.New("UNKNOWN_METHOD")
+}
+
+// pluginInvoke routes one operation of a schemaVersion 2 plugin: input is
+// validated against the operation's declared input schema, the command runs
+// as any declared plugin command does, and output is validated against the
+// declared output schema. The CLI <platform> projection is a thin argv
+// rewrite onto this method.
+func (s *Server) pluginInvoke(ctx context.Context, m extensions.Manager, x map[string]any) (any, error) {
+	plugins, err := m.List()
+	if err != nil {
+		return nil, err
+	}
+	pluginID, operationID := str(x, "pluginId"), str(x, "operation")
+	for _, plugin := range plugins {
+		if plugin.ID != pluginID {
+			continue
+		}
+		if plugin.Problem != "" {
+			return nil, errors.New("PLUGIN_PACKAGE_UNAVAILABLE")
+		}
+		if !plugin.Enabled {
+			return nil, errors.New("PLUGIN_DISABLED")
+		}
+		for _, operation := range plugin.Operations {
+			if operation.ID != operationID {
+				continue
+			}
+			input := map[string]any{}
+			if raw := x["input"]; raw != nil {
+				if input, err = decodeParams[map[string]any](raw); err != nil {
+					return nil, errors.New("PLUGIN_OPERATION_INPUT_INVALID")
+				}
+			}
+			if len(operation.Input) != 0 {
+				var document map[string]any
+				if err = json.Unmarshal(operation.Input, &document); err != nil {
+					return nil, errors.New("PLUGIN_OPERATION_SCHEMA_INVALID")
+				}
+				if err = contracts.ValidateJSONSchema(document, input); err != nil {
+					return nil, errors.New("PLUGIN_OPERATION_INPUT_INVALID")
+				}
+			}
+			payload, err := json.Marshal(input)
+			if err != nil {
+				return nil, err
+			}
+			_, output, err := m.RunCommand(ctx, plugin.ID, plugin.Version, operation.Command, payload)
+			if err != nil {
+				return nil, err
+			}
+			if len(operation.Output) != 0 {
+				var document map[string]any
+				if err = json.Unmarshal(operation.Output, &document); err != nil {
+					return nil, errors.New("PLUGIN_OPERATION_SCHEMA_INVALID")
+				}
+				if err = contracts.ValidateJSONSchema(document, output); err != nil {
+					return nil, errors.New("PLUGIN_OPERATION_OUTPUT_INVALID")
+				}
+			}
+			return output, nil
+		}
+		return nil, errors.New("PLUGIN_OPERATION_NOT_FOUND")
+	}
+	return nil, errors.New("PLUGIN_NOT_FOUND")
+}
+
+// pluginStoreList joins the store index with local install state so callers
+// see what is published and whether it is already installed.
+func (s *Server) pluginStoreList(ctx context.Context, m extensions.Manager) (any, error) {
+	store := extensions.StoreFromEnv()
+	if store == nil {
+		return nil, errors.New("PLUGIN_STORE_NOT_CONFIGURED")
+	}
+	entries, err := store.Index(ctx)
+	if err != nil {
+		return nil, err
+	}
+	installed := map[string]bool{}
+	if plugins, err := m.List(); err == nil {
+		for _, plugin := range plugins {
+			installed[plugin.ID] = true
+		}
+	}
+	result := []map[string]any{}
+	for _, entry := range entries {
+		result = append(result, map[string]any{
+			"id":          entry.ID,
+			"name":        entry.Name,
+			"version":     entry.Version,
+			"platform":    entry.Platform,
+			"description": entry.Description,
+			"commit":      entry.Commit,
+			"scanStatus":  entry.ScanStatus,
+			"installed":   installed[entry.ID],
+		})
+	}
+	return result, nil
 }

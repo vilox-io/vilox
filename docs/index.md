@@ -1,6 +1,6 @@
 # Vilox 文档
 
-Vilox 是本地优先的移动 App 验证工作台：把设备操作、用例、网络抓包和 Mock、运行证据放在同一个 Engine 上，供命令行（CLI）、MCP 和 Mac Studio 使用。
+Vilox 是本地优先的移动 App 验证工作台：把设备操作、用例、网络抓包和 Mock、运行证据放在同一个 Engine 上，供命令行（CLI）、MCP 和浏览器中的 Studio 使用。
 
 支持 Android、iOS、HarmonyOS 三端的模拟器和真机。
 
