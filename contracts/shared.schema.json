@@ -67,6 +67,9 @@
         "class": {
           "type": "string"
         },
+        "typeName": {
+          "type": "string"
+        },
         "package": {
           "type": "string"
         },
@@ -351,6 +354,11 @@
           "minLength": 1
         },
         "class": {
+          "type": "string",
+          "maxLength": 4096,
+          "minLength": 1
+        },
+        "typeName": {
           "type": "string",
           "maxLength": 4096,
           "minLength": 1

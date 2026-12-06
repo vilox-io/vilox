@@ -182,6 +182,101 @@ static NSString *ViloxRole(XCUIElementType type) {
     }
 }
 
+// Stable type identity bound to the XCUIElementType enum symbols at compile
+// time, never to their rawValue numbers. ObjC cannot reflect enum member names,
+// so like WebDriverAgent this mapping is maintained by hand: every member
+// declared in the XCTest headers gets its lowerCamelCase name; a type unknown
+// to this build degrades to "other" rather than leaking a version-dependent
+// number into the contract.
+static NSString *ViloxTypeName(XCUIElementType type) {
+    switch (type) {
+        case XCUIElementTypeAny: return @"any";
+        case XCUIElementTypeOther: return @"other";
+        case XCUIElementTypeApplication: return @"application";
+        case XCUIElementTypeGroup: return @"group";
+        case XCUIElementTypeWindow: return @"window";
+        case XCUIElementTypeSheet: return @"sheet";
+        case XCUIElementTypeDrawer: return @"drawer";
+        case XCUIElementTypeAlert: return @"alert";
+        case XCUIElementTypeDialog: return @"dialog";
+        case XCUIElementTypeButton: return @"button";
+        case XCUIElementTypeRadioButton: return @"radioButton";
+        case XCUIElementTypeRadioGroup: return @"radioGroup";
+        case XCUIElementTypeCheckBox: return @"checkBox";
+        case XCUIElementTypeDisclosureTriangle: return @"disclosureTriangle";
+        case XCUIElementTypePopUpButton: return @"popUpButton";
+        case XCUIElementTypeComboBox: return @"comboBox";
+        case XCUIElementTypeMenuButton: return @"menuButton";
+        case XCUIElementTypeToolbarButton: return @"toolbarButton";
+        case XCUIElementTypePopover: return @"popover";
+        case XCUIElementTypeKeyboard: return @"keyboard";
+        case XCUIElementTypeKey: return @"key";
+        case XCUIElementTypeNavigationBar: return @"navigationBar";
+        case XCUIElementTypeTabBar: return @"tabBar";
+        case XCUIElementTypeTabGroup: return @"tabGroup";
+        case XCUIElementTypeToolbar: return @"toolbar";
+        case XCUIElementTypeStatusBar: return @"statusBar";
+        case XCUIElementTypeTable: return @"table";
+        case XCUIElementTypeTableRow: return @"tableRow";
+        case XCUIElementTypeTableColumn: return @"tableColumn";
+        case XCUIElementTypeOutline: return @"outline";
+        case XCUIElementTypeOutlineRow: return @"outlineRow";
+        case XCUIElementTypeBrowser: return @"browser";
+        case XCUIElementTypeCollectionView: return @"collectionView";
+        case XCUIElementTypeSlider: return @"slider";
+        case XCUIElementTypePageIndicator: return @"pageIndicator";
+        case XCUIElementTypeProgressIndicator: return @"progressIndicator";
+        case XCUIElementTypeActivityIndicator: return @"activityIndicator";
+        case XCUIElementTypeSegmentedControl: return @"segmentedControl";
+        case XCUIElementTypePicker: return @"picker";
+        case XCUIElementTypePickerWheel: return @"pickerWheel";
+        case XCUIElementTypeSwitch: return @"switch";
+        case XCUIElementTypeToggle: return @"toggle";
+        case XCUIElementTypeLink: return @"link";
+        case XCUIElementTypeImage: return @"image";
+        case XCUIElementTypeIcon: return @"icon";
+        case XCUIElementTypeSearchField: return @"searchField";
+        case XCUIElementTypeScrollView: return @"scrollView";
+        case XCUIElementTypeScrollBar: return @"scrollBar";
+        case XCUIElementTypeStaticText: return @"staticText";
+        case XCUIElementTypeTextField: return @"textField";
+        case XCUIElementTypeSecureTextField: return @"secureTextField";
+        case XCUIElementTypeDatePicker: return @"datePicker";
+        case XCUIElementTypeTextView: return @"textView";
+        case XCUIElementTypeMenu: return @"menu";
+        case XCUIElementTypeMenuItem: return @"menuItem";
+        case XCUIElementTypeMenuBar: return @"menuBar";
+        case XCUIElementTypeMenuBarItem: return @"menuBarItem";
+        case XCUIElementTypeMap: return @"map";
+        case XCUIElementTypeWebView: return @"webView";
+        case XCUIElementTypeIncrementArrow: return @"incrementArrow";
+        case XCUIElementTypeDecrementArrow: return @"decrementArrow";
+        case XCUIElementTypeTimeline: return @"timeline";
+        case XCUIElementTypeRatingIndicator: return @"ratingIndicator";
+        case XCUIElementTypeValueIndicator: return @"valueIndicator";
+        case XCUIElementTypeSplitGroup: return @"splitGroup";
+        case XCUIElementTypeSplitter: return @"splitter";
+        case XCUIElementTypeRelevanceIndicator: return @"relevanceIndicator";
+        case XCUIElementTypeColorWell: return @"colorWell";
+        case XCUIElementTypeHelpTag: return @"helpTag";
+        case XCUIElementTypeMatte: return @"matte";
+        case XCUIElementTypeDockItem: return @"dockItem";
+        case XCUIElementTypeRuler: return @"ruler";
+        case XCUIElementTypeRulerMarker: return @"rulerMarker";
+        case XCUIElementTypeGrid: return @"grid";
+        case XCUIElementTypeLevelIndicator: return @"levelIndicator";
+        case XCUIElementTypeCell: return @"cell";
+        case XCUIElementTypeLayoutArea: return @"layoutArea";
+        case XCUIElementTypeLayoutItem: return @"layoutItem";
+        case XCUIElementTypeHandle: return @"handle";
+        case XCUIElementTypeStepper: return @"stepper";
+        case XCUIElementTypeTab: return @"tab";
+        case XCUIElementTypeTouchBar: return @"touchBar";
+        case XCUIElementTypeStatusItem: return @"statusItem";
+        default: return @"other";
+    }
+}
+
 static BOOL ViloxHasTypedGetter(id object, SEL selector, const char *returnType) {
     if (!object || ![object respondsToSelector:selector]) return NO;
     NSMethodSignature *signature = [object methodSignatureForSelector:selector];
@@ -1687,6 +1782,7 @@ static NSDictionary *ViloxSerializeCaptureNode(NSDictionary *facts, NSArray *chi
     NSMutableArray *unavailable = [NSMutableArray new];
     if (!text) { text = @""; [unavailable addObject:@"text"]; }
     NSMutableDictionary *node = [@{@"id": facts[@"id"], @"class": [facts[@"type"] stringValue],
+                       @"typeName": ViloxTypeName(type),
                        @"text": text,
                        @"editable": @(ViloxEditableType(type)), @"childIndices": children,
                        @"bounds": @[@(rect.origin.x), @(rect.origin.y), @(CGRectGetMaxX(rect)), @(CGRectGetMaxY(rect))]} mutableCopy];

@@ -263,6 +263,7 @@ struct SelectorIdentity: Codable {
   var `id`: String?
   var `nodeId`: String?
   var `class`: String?
+  var `typeName`: String?
   var `package`: String?
   var `role`: String?
   var `text`: TextMatch?
@@ -303,6 +304,7 @@ struct UINode: Codable {
   var `id`: String?
   var `text`: String
   var `class`: String?
+  var `typeName`: String?
   var `package`: String?
   var `bounds`: [Int64]
   var `enabled`: Bool

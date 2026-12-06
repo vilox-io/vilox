@@ -212,7 +212,7 @@ func (p *parser) parse(value any, depth int) (*expressionNode, error) {
 	for _, key := range keys {
 		predicate := predicate{field: key}
 		switch key {
-		case "id", "nodeId", "class", "package", "role":
+		case "id", "nodeId", "class", "typeName", "package", "role":
 			text, ok := object[key].(string)
 			if !ok || text == "" || len(text) > contracts.SelectorTextBytes || !utf8.ValidString(text) || utf8.RuneCountInString(text) > 4096 {
 				return nil, errors.New("SELECTOR_IDENTITY_INVALID")
