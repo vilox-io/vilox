@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/envvars"
@@ -24,7 +26,7 @@ func (s *Server) pluginOperation(ctx context.Context, r contracts.APIRequest) (a
 	case "plugin.list":
 		return m.List()
 	case "plugin.install":
-		return m.Install(ctx, str(x, "source"), contracts.CommandNamespaces())
+		return s.pluginInstall(ctx, m, x)
 	case "plugin.enable":
 		return m.Enable(str(x, "pluginId"), boolean(x, "enabled"))
 	case "plugin.remove":
@@ -77,10 +79,8 @@ func (s *Server) pluginOperation(ctx context.Context, r contracts.APIRequest) (a
 		return s.pluginInvoke(ctx, m, x)
 	case "plugin.store.list":
 		return s.pluginStoreList(ctx, m)
-	case "plugin.sources":
-		return s.pluginSources(ctx, m, r)
-	case "plugin.installLocal":
-		return s.pluginInstallLocal(ctx, m, x)
+	case "plugin.store.sources":
+		return s.pluginStoreSources(ctx, m, r)
 	case "plugin.check":
 		return m.CheckUpdates(ctx, str(x, "pluginId"), extensions.StoreFromEnv())
 	case "plugin.update":
@@ -186,10 +186,10 @@ func (s *Server) pluginStoreList(ctx context.Context, m extensions.Manager) (any
 	return result, nil
 }
 
-// pluginSources answers the store page's whole question in one call: what is
-// published where, what is installed, what has an update, which credentials
-// are missing. It is internal until the contract grows a schema entry.
-func (s *Server) pluginSources(ctx context.Context, m extensions.Manager, r contracts.APIRequest) (any, error) {
+// pluginStoreSources answers the store page's whole question in one call: what
+// is published where, what is installed, what has an update, which credentials
+// are missing.
+func (s *Server) pluginStoreSources(ctx context.Context, m extensions.Manager, r contracts.APIRequest) (any, error) {
 	envValues := map[string]string{}
 	if r.WorkspaceID != "" {
 		resolved, err := s.envVarsService().Resolve(ctx, r.WorkspaceID)
@@ -201,28 +201,97 @@ func (s *Server) pluginSources(ctx context.Context, m extensions.Manager, r cont
 	return m.JoinSources(ctx, extensions.StoreFromEnv(), extensions.LocalSourceFromEnv(), envValues), nil
 }
 
-// pluginInstallLocal installs one entry of the configured local source by
-// plugin ID, resolving the package path inside the source root. The package
-// then goes through the exact validation any installed package goes through.
-func (s *Server) pluginInstallLocal(ctx context.Context, m extensions.Manager, x map[string]any) (any, error) {
-	source := extensions.LocalSourceFromEnv()
-	if source == nil || source.Root == "" {
+// pluginInstall validates the install parameters in the dispatch layer: the
+// caller either hands a local package path over verbatim (source) or names a
+// plugin published in a configured source (storeId), never both. Source
+// installs are operator-confirmed because the scan verdict is part of the
+// publishing contract, and entries whose scan failed are never installed.
+func (s *Server) pluginInstall(ctx context.Context, m extensions.Manager, x map[string]any) (any, error) {
+	source, storeID := str(x, "source"), str(x, "storeId")
+	if (source == "") == (storeID == "") {
+		return nil, errors.New("PLUGIN_INSTALL_PARAMS_INVALID")
+	}
+	if source != "" {
+		return m.Install(ctx, source, contracts.CommandNamespaces())
+	}
+	if !boolean(x, "confirm") {
+		return nil, errors.New("PLUGIN_INSTALL_CONFIRM_REQUIRED")
+	}
+	return installFromSources(ctx, m, storeID, extensions.StoreFromEnv(), extensions.LocalSourceFromEnv())
+}
+
+func installFromSources(ctx context.Context, m extensions.Manager, storeID string, store *extensions.Store, local *extensions.LocalSource) (any, error) {
+	if store == nil && (local == nil || local.Root == "") {
 		return nil, errors.New("PLUGIN_SOURCE_NOT_CONFIGURED")
 	}
-	index, err := source.Index()
+	if store != nil {
+		index, err := store.Index(ctx)
+		if err != nil {
+			return nil, err
+		}
+		for _, entry := range index {
+			if entry.ID != storeID {
+				continue
+			}
+			if entry.ScanStatus == "failed" {
+				return nil, errors.New("PLUGIN_SCAN_FAILED")
+			}
+			return installFromStoreArchive(ctx, m, store, entry)
+		}
+	}
+	if local == nil || local.Root == "" {
+		return nil, errors.New("PLUGIN_NOT_IN_SOURCE")
+	}
+	index, err := local.Index()
 	if err != nil {
 		return nil, err
 	}
-	pluginID := str(x, "pluginId")
 	for _, entry := range index {
-		if entry.ID != pluginID {
+		if entry.ID != storeID {
 			continue
 		}
-		path, err := source.PackagePath(entry)
+		if entry.ScanStatus == "failed" {
+			return nil, errors.New("PLUGIN_SCAN_FAILED")
+		}
+		path, err := local.PackagePath(entry)
 		if err != nil {
 			return nil, err
 		}
 		return m.Install(ctx, path, contracts.CommandNamespaces())
 	}
 	return nil, errors.New("PLUGIN_NOT_IN_SOURCE")
+}
+
+// installFromStoreArchive downloads the store repository at the entry's
+// pinned commit (its ref, or HEAD when neither is recorded) and extracts the
+// plugin directory out of the archive into a staging directory. Everything
+// temporary is removed when the install attempt ends, however it ends.
+func installFromStoreArchive(ctx context.Context, m extensions.Manager, store *extensions.Store, entry extensions.StoreEntry) (any, error) {
+	temp, err := os.MkdirTemp("", "vilox-plugin-install-")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(temp)
+	ref := entry.Commit
+	if ref == "" {
+		ref = entry.Ref
+	}
+	if ref == "" {
+		ref = "HEAD"
+	}
+	archivePath := filepath.Join(temp, "archive.zip")
+	if err := store.DownloadArchive(ctx, ref, archivePath); err != nil {
+		return nil, err
+	}
+	staging := filepath.Join(temp, "package")
+	if err := os.MkdirAll(staging, 0700); err != nil {
+		return nil, err
+	}
+	if err := extensions.ExtractArchiveSubdir(archivePath, entry.Path, staging); err != nil {
+		if extensions.ArchivePathEmpty(err) {
+			return nil, errors.New("PLUGIN_STORE_PACKAGE_MISSING")
+		}
+		return nil, err
+	}
+	return m.Install(ctx, staging, contracts.CommandNamespaces())
 }

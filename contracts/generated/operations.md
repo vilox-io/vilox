@@ -73,6 +73,7 @@ Source: `contracts/schema.json`. MCP names identify canonical tools. Empty entri
 | `plugin.settings.get` | `vilox plugin settings get` | `vilox_plugin` | view | optional | `view` |
 | `plugin.settings.set` | `vilox plugin settings set` | `vilox_plugin` | view | optional | `view` |
 | `plugin.store.list` | `vilox plugin store list` | `vilox_plugin` | view | optional | `view` |
+| `plugin.store.sources` | `vilox plugin store sources` | `vilox_plugin` | view | optional | `view` |
 | `plugin.update` | `vilox plugin update` | `vilox_plugin` | view | optional | `view` |
 | `run.cancel` | `vilox run cancel` | `vilox_run` | run | required | `run` |
 | `run.export` | `vilox run export` | `vilox_run` | view | required | `view` |
