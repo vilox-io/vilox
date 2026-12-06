@@ -8,6 +8,7 @@ import plistlib
 import shutil
 import subprocess
 import tempfile
+import uuid
 
 from prepare import (ROOT, checked_plugin, prepare_runtime, verified_plugin,
                      verify_cli, verify_material)
@@ -70,7 +71,13 @@ def build_candidate(plugin, output=None, sign_identity=None, unsigned=False, *, 
         if output.resolve().is_relative_to(target.resolve()):
             raise ValueError('Candidate output must be outside the rebuildable Studio target')
         if output.exists():
-            raise ValueError('Refusing to overwrite an earlier build/evidence directory')
+            # Build candidates are disposable; move a stale one to the Trash
+            # instead of refusing, so rebuilding never piles up orphan copies.
+            trash = Path.home() / '.Trash'
+            if trash.is_dir():
+                shutil.move(str(output), str(trash / (output.name + '-' + uuid.uuid4().hex[:8])))
+            else:
+                shutil.rmtree(output)
         output.mkdir(parents=True)
     phase = 'verify selected runtime'
     try:
@@ -269,7 +276,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--plugin', type=Path, required=True,
                         help='absolute path of the verified plugin from the final source freeze')
-    parser.add_argument('--output', type=Path, help='new candidate App, optional DMG and receipt directory outside target; must not exist')
+    parser.add_argument('--output', type=Path, help='candidate App, optional DMG and receipt directory outside target; a stale one is moved to the Trash')
     parser.add_argument('--cli-destination', type=Path, help='explicit matching CLI wrapper destination when --install is selected')
     parser.add_argument('--install', action='store_true', help='explicitly install the completed product, without starting UI')
     parser.add_argument('--format', choices=('app', 'dmg'), default='dmg',
