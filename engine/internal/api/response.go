@@ -64,6 +64,7 @@ func (s *Server) response(result any, e error) contracts.APIResponse {
 }
 func publicMessage(code string) string {
 	messages := map[string]string{"NATIVE_EXECUTION_INTERRUPTED": "本次执行已中断；恢复连接后可从用例开头重新运行。", "NOT_FOUND": "对象不存在。", "FORBIDDEN": "没有此操作的权限。"}
+	messages["DEVICE_OBSERVATION_EXECUTING"] = "设备正在执行用例，当前还没有可展示的执行证据快照；界面树和截图会在执行产生校验证据后恢复可读。"
 	messages["ANDROID_WEBVIEW_DEBUGGABLE_APP_REQUIRED"] = "当前 Android 包未开启应用调试，无法确认 WebView 调试连接的归属。请安装开启 debuggable 的验收包后重试。"
 	messages["REVISION_CONFLICT"] = "草稿已被修改，请重新读取并核对本地编辑后再提交。"
 	messages["UNSCOPED_MOCK_RULES_UNSUPPORTED"] = "Mock 规则必须放在具名 scope 中；项目配置和 MockSet 不支持顶层 rules。"

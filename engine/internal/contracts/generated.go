@@ -4,7 +4,7 @@ package contracts
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "f1198c37265ceafc9482d571ee307b1f498f375f24083e25427be22fcdfe080e"
+const SchemaHash = "a09d881bbe4bc34722a72a213b0ac1d9d8d03d1a237dd7301317b21dbadb3fc2"
 const NativeSchemaHash = "9c9253fac2372845df9fdb836112371fd0451df68e67aaa35024055f9fdb1e9c"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
@@ -952,9 +952,16 @@ type DeviceLogsTicket struct {
 	URL string `json:"url"`
 }
 type DeviceObservation struct {
-	Screenshot string   `json:"screenshot"`
-	Tree       []UINode `json:"tree,omitempty,omitzero"`
-	AppID      string   `json:"appId"`
+	Screenshot    string   `json:"screenshot"`
+	Tree          []UINode `json:"tree,omitempty,omitzero"`
+	AppID         string   `json:"appId"`
+	Source        string   `json:"source"`
+	Stale         bool     `json:"stale"`
+	CapturedAt    string   `json:"capturedAt"`
+	ObservationID string   `json:"observationId,omitempty,omitzero"`
+	RunID         string   `json:"runId,omitempty,omitzero"`
+	CasePath      string   `json:"casePath,omitempty,omitzero"`
+	CaseID        string   `json:"caseId,omitempty,omitzero"`
 }
 type DevicePresence struct {
 	Status    string          `json:"status"`
@@ -2580,7 +2587,7 @@ var Methods = map[string]MethodInfo{
 	"device.prepare":       {"device.manage", true, false, "required", "device prepare", "vilox_device", "device", "Prepare a device for automation; progress arrives on engine.events.", "rpc", false},
 	"device.connect":       {"device.manage", true, false, "optional", "device connect", "vilox_device", "device", "Pair and connect a wireless device.", "rpc", false},
 	"device.rename":        {"device.manage", true, false, "optional", "device rename", "vilox_device", "device", "Rename a device.", "rpc", false},
-	"device.observe":       {"control.manual", false, false, "required", "device observe", "vilox_device", "device", "Capture a screenshot and optionally the interface tree.", "rpc", false},
+	"device.observe":       {"control.manual", false, false, "required", "device observe", "vilox_device", "device", "Capture a screenshot and optionally the interface tree. While a run occupies the device this returns the run's latest validated evidence frame instead of contending for the device's single UI read slot, marked source=run-evidence and stale=true; a frame may carry only pixels or only a tree. When the run has not produced any evidence yet it fails with DEVICE_OBSERVATION_EXECUTING. Live reads (source=live, stale=false) are available whenever no run occupies the device.", "rpc", false},
 	"device.act":           {"control.manual", true, false, "required", "device act", "vilox_device", "device", "Perform one native action on a device.", "rpc", false},
 	"device.screen":        {"control.manual", false, false, "required", "device screen", "vilox_device", "device", "Return the live MJPEG URL for a device.", "rpc", false},
 	"device.logs":          {"control.manual", false, false, "required", "device logs", "vilox_device", "device", "Return the device log SSE URL.", "rpc", false},

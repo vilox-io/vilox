@@ -94,6 +94,13 @@ func (o *Orchestrator) ExecuteCell(ctx context.Context, job CellJob) error {
 		recordings: map[string]*networkRecordingState{},
 	}
 	job.Cell.Begin()
+	o.Authority.DescribeDeviceRun(c.device.DeviceID, c.runID, c.casePath, job.Cell.CaseID())
+	defer func() {
+		// Between cells the run still owns the device, so the last evidence
+		// frame stays inspectable; only the case annotation is cleared here.
+		// The batch release clears this device's run evidence.
+		o.Authority.DescribeDeviceRun(c.device.DeviceID, c.runID, "", "")
+	}()
 	if o.RecordLogs != nil {
 		stopLogs, err := o.RecordLogs(ctx, c.device.DeviceID, filepath.Join(job.Cell.Dir(), "device.log"))
 		if err != nil {

@@ -3,7 +3,8 @@
 - `device.list` 不需要工作区,返回 `{devices, failures}`:`devices` 是
   `deviceId`、平台(`android/ios/harmony`)、`kind`(`physical/simulator/unknown`)、
   连接方式、系统版本、状态(`idle/running/needsPrepare/error`)、占用者
-  `occupiedBy`、`proxy` 和抓包证书状态 `ca`;`failures` 是 adb、hdc、simctl、devicectl 等
+  `occupiedBy`、运行占用 `occupiedRun`、当前用例 `occupiedCase`、准备状态
+  `preparedWorkspace`/`ready`、`proxy` 和抓包证书状态 `ca`;`failures` 是 adb、hdc、simctl、devicectl 等
   发现源各自的 `{platform, source, code, message}` 失败记录。设备数少或为空时
   先看 `failures`,不要当作没有设备。
 - `device.connect` 配对连接无线设备:`platform` 必填;Android 用
@@ -11,8 +12,12 @@
   CoreDevice 标识。`device.rename` 改显示名。
 - `device.prepare` 准备所选设备;进度事件(type 为 `device.prepare`)从
   `engine.events`(CLI/SSE)读取,返回 `{ok, reason}`。
-- `device.observe` 返回 `{screenshot(base64 JPEG), appId}`,`tree=true` 时附带
-  界面树。`device.act` 直接操作:`action` 是
+- `device.observe` 返回 `{screenshot(base64 JPEG), appId, source, stale, capturedAt}`,
+  `tree=true` 时附带界面树。设备未被运行占用时 `source=live`；被 run 占用时不再抢
+  设备端 UI 读取槽，返回最近一次已校验执行证据帧并标 `source=run-evidence`、`stale=true`
+  及 `observationId/runId/casePath/caseId`。执行中还没有证据帧会返回
+  `DEVICE_OBSERVATION_EXECUTING`，含义是“设备正在执行用例，暂时没有可展示的执行证据快照”。
+  `stale=true` 只能作为参考，不能当成实时事实驱动高风险动作。`device.act` 直接操作:`action` 是
   `tap/swipe/type/key/longPress/back/home` 之一,用 `selector`(先匹配
   testTag/accessibilityId,再匹配可见文本)或 `x`/`y` 坐标,`type` 用 `text`,
   `swipe` 用 `to: "x,y"`。

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"dev.vilox/engine/internal/authority"
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/errs"
 	"dev.vilox/engine/internal/providers"
@@ -75,6 +76,13 @@ func (c *cellRun) observe(ctx context.Context, projection contracts.ObservationP
 	c.mu.Lock()
 	c.observations[observation.ObsID] = observation
 	c.mu.Unlock()
+	if len(raw.Tree) != 0 || len(raw.Screenshot) != 0 {
+		c.o.putRunObservation(c.device.DeviceID, authority.RunObservation{
+			Screenshot: append([]byte(nil), raw.Screenshot...), Tree: append([]contracts.UINode(nil), raw.Tree...), AppID: raw.AppContext,
+			CapturedAt: observation.StudioEnd, ObservationID: observation.ObsID,
+			RunID: c.runID, CasePath: c.casePath, CaseID: c.cell.CaseID(),
+		})
+	}
 	return observation, raw, nil
 }
 
