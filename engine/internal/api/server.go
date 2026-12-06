@@ -13,6 +13,7 @@ import (
 	"dev.vilox/engine/internal/authority"
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/devicestream"
+	"dev.vilox/engine/internal/evidence"
 	"dev.vilox/engine/internal/localipc"
 	"dev.vilox/engine/internal/model"
 	"dev.vilox/engine/internal/netplane"
@@ -26,6 +27,7 @@ type Server struct {
 	Media          *authority.Media
 	Logs           *devicestream.Logs
 	Store          *store.Store
+	Evidence       *evidence.Store
 	Authority      *authority.Authority
 	Orchestrator   *orchestrator.Orchestrator
 	Net            *netplane.Netplane
@@ -116,6 +118,8 @@ func (s *Server) AdmissionFrozen() bool {
 func blocksHandover(method string) bool {
 	switch method {
 	case "device.prepare", "device.act", "app.install", "app.uninstall", "run.start", "run.rerun", "run.import", "task.start":
+		return true
+	case "agent.create", "agent.message", "agent.step", "agent.approve":
 		return true
 	}
 	return false

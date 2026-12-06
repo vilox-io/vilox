@@ -1,398 +1,358 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
-  ArrowRight,
-  CircleAlert,
-  Plus,
-  Sparkles,
+  AppWindow,
+  ArrowUp,
+  Camera,
+  FolderKanban,
+  ListTree,
+  LoaderCircle,
+  ShieldQuestion,
   Smartphone,
+  Sparkles,
+  Wrench,
 } from "lucide-react";
 import { call } from "../bridge";
 import { useStudio } from "../StudioContext";
+import type { AppInventory, InstalledApp } from "../generated/protocol";
+import type { DeviceView } from "../studio-state";
+import { Badge, Button, PageHeader, Select } from "../ui";
+import { ConversationEntry, ConversationError } from "./home/Conversation";
 import {
-  caseNameFromPath,
-  isToday,
-  relativeTime,
-  runPassRate,
-  runStatus,
-  taskMissingBasis,
-  taskNeedsConfirm,
-  type TaskView,
-} from "../studio-state";
-import {
-  Badge,
-  Button,
-  EmptyState,
-  PageHeader,
-  StatusDot,
-} from "../ui";
-import { RunLauncher } from "./RunLauncher";
+  homeSessionAdapter,
+  type HomeConversationEntry,
+} from "./home/session";
 import "../styles/home.css";
 
-function devicePlatformLabel(platform: string) {
+type AppLoadState = "idle" | "loading" | "ready" | "error";
+
+const EXAMPLES = [
+  "验证登录页验证码错误提示",
+  "在这台设备上跑一遍首页冒烟",
+  "抓一次下单请求，生成 Mock",
+];
+
+function platformLabel(platform: string) {
   if (platform === "android") return "Android";
   if (platform === "ios") return "iOS";
   return "HarmonyOS";
 }
 
-function deviceStateMeta(device: { state: string }) {
-  if (device.state === "running") return { tone: "info" as const, label: "运行中" };
-  if (device.state === "needsPrepare") return { tone: "warn" as const, label: "需要准备" };
-  if (device.state === "error") return { tone: "err" as const, label: "出错" };
-  return { tone: "ok" as const, label: "空闲" };
+function deviceLabel(device: DeviceView) {
+  const state = device.state === "running"
+    ? "占用中"
+    : device.state === "needsPrepare"
+      ? "需准备"
+      : device.state === "error"
+        ? "出错"
+        : "空闲";
+  return `${device.name} · ${platformLabel(device.platform)} · ${state}`;
 }
 
-function taskInput(text: string) {
-  const value = text.trim();
-  if (/^https?:\/\//i.test(value)) {
-    if (/gitlab|merge_requests|\/mr\//i.test(value)) return { mr: value };
-    return { issue: value };
-  }
-  return { text: value };
-}
-
-function uniqueCases(task: TaskView) {
-  return [...new Set(task.points.flatMap(point => point.cases))];
-}
-
-function uniqueMocks(task: TaskView) {
-  return [...new Set(task.points.flatMap(point => point.mocks))];
+function messageOf(reason: unknown) {
+  return reason instanceof Error ? reason.message : String(reason);
 }
 
 export function Home() {
   const studio = useStudio();
-  const { online, workspace, devices, runs } = studio;
+  const { online, workspace, workspaces, workspaceInfo, devices, route } = studio;
+  const adapter = homeSessionAdapter();
+  const [deviceId, setDeviceId] = useState(route.deviceId);
+  const [appId, setAppId] = useState("");
+  const [apps, setApps] = useState<InstalledApp[]>([]);
+  const [appState, setAppState] = useState<AppLoadState>("idle");
+  const [appError, setAppError] = useState("");
+  const [appRefresh, setAppRefresh] = useState(0);
   const [text, setText] = useState("");
-  const [planning, setPlanning] = useState(false);
-  const [starting, setStarting] = useState(false);
-  const [tasks, setTasks] = useState<TaskView[]>([]);
-  const [task, setTask] = useState<TaskView>();
-  const [taskError, setTaskError] = useState("");
-  const [launcherOpen, setLauncherOpen] = useState(false);
+  const [sessionId, setSessionId] = useState("");
+  const [entries, setEntries] = useState<HomeConversationEntry[]>([]);
+  const [sending, setSending] = useState(false);
+  const [confirming, setConfirming] = useState("");
+  const [error, setError] = useState("");
   const composer = useRef<HTMLTextAreaElement>(null);
+  const scroller = useRef<HTMLDivElement>(null);
+  const dispose = useRef<() => void>(() => {});
+
+  const device = devices.find(item => item.deviceId === deviceId);
+  const preferredApp = device ? workspaceInfo?.apps?.[device.platform] ?? "" : "";
+  const canSend = adapter.available && online && Boolean(workspace) && Boolean(text.trim()) && !sending;
 
   useEffect(() => {
-    setTask(undefined);
-    setTasks([]);
-    setText("");
-    setTaskError("");
-    if (!online || !workspace) return;
+    if (route.deviceId) setDeviceId(route.deviceId);
+  }, [route.deviceId]);
+
+  useEffect(() => {
+    if (deviceId && !devices.some(item => item.deviceId === deviceId)) setDeviceId("");
+  }, [devices, deviceId]);
+
+  useEffect(() => {
+    setApps([]);
+    setAppId("");
+    setAppError("");
+    setAppState("idle");
+    if (!online || !workspace || !deviceId) return;
     let active = true;
-    void call("task.list", workspace, {}).then(values => {
-      if (active) setTasks(values as unknown as TaskView[]);
-    }).catch(reason => {
-      if (active) setTaskError(reason instanceof Error ? reason.message : String(reason));
+    setAppState("loading");
+    void call("app.list", workspace, { deviceId }).then((value: AppInventory) => {
+      if (!active) return;
+      setApps(value.apps);
+      setAppState("ready");
+      if (preferredApp) setAppId(current => current || preferredApp);
+    }).catch((reason: unknown) => {
+      if (!active) return;
+      setAppError(messageOf(reason));
+      setAppState("error");
     });
     return () => { active = false; };
-  }, [online, workspace]);
+  }, [online, workspace, deviceId, preferredApp, appRefresh]);
 
-  const activeTasks = useMemo(() => {
-    const rank = (status: string) => status === "running" ? 0 : status === "planned" ? 1 : 2;
-    return [...tasks].sort((left, right) => rank(left.status) - rank(right.status)).slice(0, 5);
-  }, [tasks]);
-  const onlineDevices = devices.filter(device => device.state !== "error");
-  const running = runs.filter(run => run.status === "running" || run.status === "queued").length;
-  const today = runs.filter(run => isToday(run.createdAt)).length;
-  const passRate = runPassRate(runs);
-  const planCases = task ? uniqueCases(task) : [];
-  const planMocks = task ? uniqueMocks(task) : [];
-  const newCases = task ? planCases.filter(path => task.points.some(point => point.new && point.cases.includes(path))) : [];
-  const needsConfirm = task ? taskNeedsConfirm(task) : false;
+  useEffect(() => {
+    const element = scroller.current;
+    if (element) element.scrollTop = element.scrollHeight;
+  }, [entries, error]);
 
-  async function plan() {
-    if (!text.trim() || !workspace) return;
-    setPlanning(true);
-    setTaskError("");
-    setTask(undefined);
-    try {
-      const value = await call("task.plan", workspace, taskInput(text)) as unknown as TaskView;
-      setTask(value);
-      setTasks(current => [value, ...current.filter(item => item.id !== value.id)]);
-    } catch (reason) {
-      setTaskError(reason instanceof Error ? reason.message : String(reason));
-    } finally {
-      setPlanning(false);
+  useEffect(() => () => dispose.current(), []);
+
+  function reset() {
+    if (sessionId && adapter.available) {
+      void adapter.cancel(sessionId).catch(() => {});
     }
+    dispose.current();
+    dispose.current = () => {};
+    setSessionId("");
+    setEntries([]);
+    setText("");
+    setError("");
   }
 
-  async function start() {
-    if (!task || !workspace) return;
-    setStarting(true);
-    setTaskError("");
-    try {
-      const result = await call("task.start", workspace, {
-        taskId: task.id,
-        ...(needsConfirm ? { confirm: true } : {}),
-      }) as { runIds?: string[] };
-      const runIds = result.runIds ?? [];
-      await studio.refreshRuns();
-      setTask(undefined);
-      if (runIds.length === 1) studio.openRun(runIds[0]);
-      else studio.navigate("runs");
-    } catch (reason) {
-      setTaskError(reason instanceof Error ? reason.message : String(reason));
-    } finally {
-      setStarting(false);
-    }
-  }
-
-  function openTask(value: TaskView) {
-    setTask(value);
-    setText(value.input.text ?? value.input.issue ?? value.input.mr ?? "");
-    setTaskError("");
+  function fillExample(value: string) {
+    setText(value);
     composer.current?.focus();
+  }
+
+  async function send() {
+    const value = text.trim();
+    if (!adapter.available || !value || !workspace || sending) return;
+    setSending(true);
+    setError("");
+    try {
+      let id = sessionId;
+      if (!id) {
+        const created = await adapter.create({
+          workspaceId: workspace,
+          ...(deviceId ? { deviceId } : {}),
+          ...(appId ? { appId } : {}),
+        });
+        id = created.sessionId;
+        setSessionId(id);
+        dispose.current = adapter.subscribe(
+          id,
+          entry => setEntries(current => [...current, entry]),
+          message => setError(message),
+        );
+      }
+      setEntries(current => [...current, {
+        kind: "text",
+        id: crypto.randomUUID(),
+        role: "user",
+        text: value,
+      }]);
+      setText("");
+      await adapter.send(id, value);
+    } catch (reason) {
+      setError(messageOf(reason));
+    } finally {
+      setSending(false);
+    }
+  }
+
+  async function choose(entryId: string, optionId: string) {
+    if (!adapter.available || !sessionId || confirming) return;
+    setConfirming(entryId);
+    setError("");
+    try {
+      await adapter.confirm(sessionId, entryId, optionId);
+      setEntries(current => current.map(entry =>
+        entry.kind === "confirm" && entry.id === entryId
+          ? { ...entry, resolvedOptionId: optionId }
+          : entry));
+    } catch (reason) {
+      setError(messageOf(reason));
+    } finally {
+      setConfirming("");
+    }
+  }
+
+  const appOptions = apps.slice();
+  if (appId && !appOptions.some(app => app.appId === appId)) {
+    appOptions.unshift({ appId, name: appId });
   }
 
   return (
     <div className="home">
-      <PageHeader title="首页" />
-
-      {!online ? (
-        <div className="home-offline-note">
-          <span>暂时读不到设备（与 Engine 断开）</span>
-          <Button
-            variant="secondary"
-            size="sm"
-            disabled={studio.connection === "connecting"}
-            onClick={studio.reconnect}
-          >
-            重新连接
-          </Button>
-        </div>
-      ) : (
-        <>
-          <section className="home-task" aria-label="智能测试任务">
-            <div className="home-task-head">
-              <span className="home-task-title">
-                <Sparkles size={15} strokeWidth={1.75} aria-hidden="true" />
-                描述要测什么
-              </span>
-              <span className="home-task-hint">回车生成计划 · 支持需求文本或链接</span>
-            </div>
-            <div className="home-task-compose">
-              <textarea
-                ref={composer}
-                className="home-task-input"
-                rows={2}
-                value={text}
-                placeholder="例如：暂停页广告价格为 0 时隐藏购买按钮，补一条用例并跑 Android 和 iOS"
-                onChange={event => setText(event.target.value)}
-                onKeyDown={event => {
-                  if (event.key === "Enter" && !event.shiftKey) {
-                    event.preventDefault();
-                    void plan();
-                  }
-                }}
-              />
-              <div className="home-task-actions">
-                <Button
-                  variant={task ? "secondary" : "primary"}
-                  className="home-task-submit"
-                  disabled={planning || !text.trim()}
-                  onClick={() => void plan()}
-                >
-                  {planning ? "生成中…" : "生成计划"}
-                </Button>
-              </div>
-            </div>
-
-            {taskError && (
-              <p className="home-task-error" role="alert">
-                <CircleAlert size={14} strokeWidth={1.75} aria-hidden="true" />
-                {taskError}
-              </p>
-            )}
-
-            {task && (
-              <div className="home-plan">
-                <div className="home-plan-head">
-                  <div className="home-plan-title">
-                    <h2>{task.title}</h2>
-                    <span className="home-plan-summary">
-                      {planCases.length} 条用例 · {task.devices.length} 台设备
-                      {planMocks.length ? ` · ${planMocks.length} 个 Mock` : ""}
-                    </span>
-                  </div>
-                  <div className="home-plan-badges">
-                    {newCases.length > 0 && <Badge tone="info">{newCases.length} 条新用例</Badge>}
-                    {(task.plannedMocks?.length ?? 0) > 0 && <Badge tone="info">{task.plannedMocks!.length} 个新 Mock</Badge>}
-                    {taskMissingBasis(task) > 0 && <Badge tone="warn">{taskMissingBasis(task)} 项缺少依据</Badge>}
-                  </div>
-                </div>
-                <ul className="home-plan-points">
-                  {task.points.map((point, index) => (
-                    <li className="home-plan-point" key={point.id}>
-                      <span className="home-plan-index">{index + 1}</span>
-                      <div className="home-plan-copy">
-                        <span>{point.text}</span>
-                        {(point.cases.length > 0 || point.mocks.length > 0) && (
-                          <small>
-                            {point.cases.map(caseNameFromPath).join("、")}
-                            {point.cases.length > 0 && point.mocks.length > 0 ? " · " : ""}
-                            {point.mocks.length > 0 ? "Mock：" + point.mocks.join("、") : ""}
-                          </small>
-                        )}
-                      </div>
-                      <div className="home-plan-badges">
-                        {!point.basis && <Badge tone="warn">缺少依据</Badge>}
-                        {point.new && <Badge tone="info">新用例</Badge>}
-                      </div>
-                    </li>
-                  ))}
-                </ul>
-                <div className="home-plan-devices">
-                  <span>设备</span>
-                  <div>
-                    {task.devices.map(deviceId => {
-                      const device = devices.find(item => item.deviceId === deviceId);
-                      return (
-                        <span className="home-plan-device" key={deviceId}>
-                          <Smartphone size={14} strokeWidth={1.75} aria-hidden="true" />
-                          {device?.name ?? deviceId}
-                        </span>
-                      );
-                    })}
-                  </div>
-                </div>
-                {task.warnings?.length ? (
-                  <ul className="home-plan-warnings">
-                    {task.warnings.map(warning => <li key={warning}>{warning}</li>)}
-                  </ul>
-                ) : null}
-                <div className="home-plan-actions">
-                  <span className="home-plan-note">
-                    {needsConfirm
-                      ? "包含新用例或新 Mock，确认后写入工作区并运行。"
-                      : "只跑已有用例，不需要确认。"}
-                  </span>
-                  <Button variant="primary" disabled={starting} onClick={() => void start()}>
-                    {starting ? "..." : needsConfirm ? "确认并运行" : "开始运行"}
-                  </Button>
-                </div>
-              </div>
-            )}
-          </section>
-
-          <p className="home-vitals">
-            <span><strong>{onlineDevices.length}</strong> 台在线设备</span>
-            <span><strong>{today}</strong> 次今日运行</span>
-            <span><strong>{passRate}</strong> 通过率</span>
-            {running > 0 && <span className="home-vitals-live"><strong>{running}</strong> 进行中</span>}
-          </p>
-
-          <div className="home-grid">
-            <div className="home-col">
-            <section className="home-section" aria-labelledby="home-devices-title">
-              <div className="home-section-head">
-                <h2 id="home-devices-title">我的设备</h2>
-                <Button variant="ghost" size="sm" className="home-section-all" onClick={() => studio.navigate("devices")}>
-                  全部 <ArrowRight size={14} strokeWidth={1.75} />
-                </Button>
-              </div>
-              {onlineDevices.length ? (
-                <div className="home-rows">
-                  {onlineDevices.slice(0, 4).map(device => (
-                    <button
-                      type="button"
-                      className="home-row"
-                      key={device.deviceId}
-                      onClick={() => studio.navigate("devices", { deviceId: device.deviceId })}
-                    >
-                      <span className="home-row-icon"><Smartphone size={15} strokeWidth={1.75} /></span>
-                      <span className="home-row-copy">
-                        <strong>{device.name}</strong>
-                        <small>{devicePlatformLabel(device.platform)} · {device.kind === "simulator" ? "模拟器" : "真机"}</small>
-                      </span>
-                      <StatusDot
-                        tone={deviceStateMeta(device).tone}
-                        label={deviceStateMeta(device).label}
-                        title={deviceStateMeta(device).label}
-                      />
-                    </button>
-                  ))}
-                  <button type="button" className="home-row home-row--action" onClick={() => studio.navigate("devices")}>
-                    <span className="home-row-icon home-row-icon--ghost"><Plus size={15} strokeWidth={1.75} /></span>
-                    添加设备
-                  </button>
-                </div>
-              ) : (
-                <div className="home-devices-empty">
-                  <EmptyState
-                    icon={<Smartphone size={32} strokeWidth={1.75} />}
-                    title="还没有设备"
-                    description="用 USB 连上手机或启动模拟器，会自动出现在这里。"
-                    action={<Button variant="secondary" onClick={() => studio.navigate("devices")}>添加设备</Button>}
-                  />
-                </div>
-              )}
-            </section>
-
-            {activeTasks.length > 0 && (
-              <section className="home-section home-tasks" aria-labelledby="home-tasks-title">
-                <div className="home-section-head">
-                  <h2 id="home-tasks-title">任务</h2>
-                </div>
-                <div className="home-rows">
-                  {activeTasks.map(item => (
-                    <button type="button" className="home-row home-row--task" key={item.id} onClick={() => openTask(item)}>
-                      <StatusDot
-                        tone={item.status === "running" ? "info" : item.status === "done" ? "ok" : "muted"}
-                        label={item.status === "running" ? "进行中" : item.status === "done" ? "已完成" : "待运行"}
-                        title={item.status === "running" ? "进行中" : item.status === "done" ? "已完成" : "待运行"}
-                      />
-                      <span className="home-row-copy">
-                        <strong>{item.title}</strong>
-                        <small>{item.points.length} 个要点 · {item.devices.length} 台设备</small>
-                      </span>
-                      <ArrowRight className="home-row-chevron" size={14} strokeWidth={1.75} />
-                    </button>
-                  ))}
-                </div>
-              </section>
-            )}
-            </div>
-            <section className="home-section" aria-labelledby="home-runs-title">
-              <div className="home-section-head">
-                <h2 id="home-runs-title">最近运行</h2>
-                <Button variant="ghost" size="sm" className="home-section-all" onClick={() => studio.navigate("runs")}>
-                  全部 <ArrowRight size={14} strokeWidth={1.75} />
-                </Button>
-              </div>
-              {runs.length ? (
-                <div className="home-rows">
-                  {runs.slice(0, 5).map(run => {
-                    const status = runStatus(run.status);
-                    const names = run.cases.map(caseNameFromPath);
-                    const title = names.length === 1
-                      ? names[0]
-                      : names.length > 1
-                        ? `${names[0]} 等 ${names.length} 条`
-                        : "空运行";
-                    const deviceLine = run.devices.map(id => devices.find(device => device.deviceId === id)?.name ?? id).join("、");
-                    return (
-                      <button type="button" className="home-row home-row--run" key={run.runId} onClick={() => studio.openRun(run.runId)}>
-                        <StatusDot tone={status.tone === "ok" ? "ok" : status.tone === "err" ? "err" : status.tone === "info" ? "info" : "muted"} label={status.label} title={status.label} />
-                        <span className="home-row-copy">
-                          <strong title={names.join("、") || title}>{title}</strong>
-                          <small title={deviceLine}>{deviceLine || "—"}</small>
-                        </span>
-                        <span className="home-row-time">{relativeTime(run.createdAt ?? run.startedAt)}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-              ) : (
-                <p className="home-empty-line">还没有运行记录。在上方描述要测的内容，计划确认后自动开始。</p>
-              )}
-            </section>
+      <PageHeader
+        title="首页"
+        actions={
+          <div className="home-header-actions">
+            <Badge tone={adapter.available ? "ok" : "warn"}>
+              {adapter.available ? "会话已接入" : "会话待接入"}
+            </Badge>
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={!entries.length && !text}
+              onClick={reset}
+            >
+              新会话
+            </Button>
           </div>
-
-        </>
-      )}
-      <RunLauncher
-        open={launcherOpen}
-        onClose={() => setLauncherOpen(false)}
-        onStarted={() => { void studio.refreshRuns(); }}
+        }
       />
+
+      <div className="home-chat">
+        <div className="home-chat-scroll" ref={scroller}>
+          {entries.length === 0 ? (
+            <section className="home-welcome" aria-label="开始会话">
+              <span className="home-welcome-mark" aria-hidden="true">
+                <Sparkles size={18} strokeWidth={1.75} />
+              </span>
+              <h2>在设备上验证下一个问题</h2>
+              <p>
+                一句话描述目标，vilox 会读取设备、观察界面、运行用例并整理证据。
+                遇到写入用例、安装 App、占用设备这类动作，会停下来等你确认。
+              </p>
+              <div className="home-welcome-tags">
+                <span><Wrench size={13} strokeWidth={1.75} />工具调用</span>
+                <span><ListTree size={13} strokeWidth={1.75} />界面树</span>
+                <span><Camera size={13} strokeWidth={1.75} />截图</span>
+                <span><ShieldQuestion size={13} strokeWidth={1.75} />待确认</span>
+              </div>
+              <div className="home-examples">
+                <span>试着描述</span>
+                {EXAMPLES.map(example => (
+                  <button type="button" key={example} onClick={() => fillExample(example)}>
+                    {example}
+                  </button>
+                ))}
+              </div>
+            </section>
+          ) : (
+            <div className="home-conversation">
+              {entries.map(entry => (
+                <ConversationEntry
+                  key={entry.id}
+                  entry={entry}
+                  confirming={confirming === entry.id}
+                  onConfirm={choose}
+                  onOpenRun={studio.openRun}
+                />
+              ))}
+            </div>
+          )}
+          {error && <ConversationError message={error} />}
+        </div>
+
+        <div className="home-composer">
+          <div className="home-input-dock">
+            <textarea
+              ref={composer}
+              className="home-composer-input"
+              rows={2}
+              value={text}
+              placeholder="描述要验证的目标，例如：暂停页价格为 0 时购买按钮应隐藏"
+              onChange={event => setText(event.target.value)}
+              onKeyDown={event => {
+                if (event.key === "Enter" && !event.shiftKey && canSend) {
+                  event.preventDefault();
+                  void send();
+                }
+              }}
+            />
+            <div className="home-composer-bar">
+              <div className="home-context">
+                <span className="home-context-chip">
+                  <FolderKanban size={14} strokeWidth={1.75} aria-hidden="true" />
+                  <Select
+                    aria-label="工作区"
+                    value={workspace}
+                    disabled={!workspaces.length}
+                    onChange={event => studio.chooseWorkspace(event.target.value)}
+                  >
+                    {!workspaces.length && <option value="">无工作区</option>}
+                    {workspaces.map(item => (
+                      <option key={item.workspaceId} value={item.workspaceId}>{item.name}</option>
+                    ))}
+                  </Select>
+                </span>
+                <span className="home-context-chip">
+                  <Smartphone size={14} strokeWidth={1.75} aria-hidden="true" />
+                  <Select
+                    aria-label="设备"
+                    value={deviceId}
+                    disabled={!online}
+                    onChange={event => setDeviceId(event.target.value)}
+                  >
+                    <option value="">选择设备</option>
+                    {devices.map(item => (
+                      <option key={item.deviceId} value={item.deviceId}>{deviceLabel(item)}</option>
+                    ))}
+                  </Select>
+                </span>
+                <span className="home-context-chip">
+                  <AppWindow size={14} strokeWidth={1.75} aria-hidden="true" />
+                  <Select
+                    aria-label="App"
+                    value={appId}
+                    disabled={!deviceId || appState === "loading"}
+                    onChange={event => setAppId(event.target.value)}
+                  >
+                    <option value="">{appState === "loading" ? "读取 App…" : "自动识别 App"}</option>
+                    {appOptions.map(item => (
+                      <option key={item.appId} value={item.appId}>{item.name ?? item.appId}</option>
+                    ))}
+                  </Select>
+                </span>
+                {appError && (
+                  <button
+                    type="button"
+                    className="home-context-error"
+                    onClick={() => setAppRefresh(value => value + 1)}
+                    title={appError}
+                  >
+                    App 读取失败，重试
+                  </button>
+                )}
+              </div>
+              <div className="home-composer-actions">
+                <span className="home-enter-hint">Enter 发送 · Shift+Enter 换行</span>
+                <button
+                  type="button"
+                  className="home-send"
+                  aria-label="发送"
+                  disabled={!canSend}
+                  title={adapter.available ? "发送" : "等待 home.session 契约接入"}
+                  onClick={() => void send()}
+                >
+                  {sending
+                    ? <LoaderCircle className="home-send-spinner" size={16} strokeWidth={1.75} />
+                    : <ArrowUp size={16} strokeWidth={2} />}
+                </button>
+              </div>
+            </div>
+          </div>
+          {!adapter.available ? (
+            <p className="home-loop-note">
+              会话循环尚未接入 Engine。工作区、设备和 App 选择已可用；发送会在
+              <code>home.session</code> 契约接入后启用。
+            </p>
+          ) : !online ? (
+            <p className="home-loop-note">Engine 未连接，恢复连接后才能在这个会话里执行。</p>
+          ) : (
+            <p className="home-loop-note home-loop-note--quiet">
+              上下文：{workspaceInfo?.name ?? "未选择工作区"} · {device?.name ?? "未选择设备"} · {appId || "自动识别 App"}
+            </p>
+          )}
+        </div>
+      </div>
     </div>
   );
 }
