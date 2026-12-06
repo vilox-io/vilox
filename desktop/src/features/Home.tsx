@@ -18,6 +18,7 @@ import type { AppInventory, InstalledApp } from "../generated/protocol";
 import type { DeviceView } from "../studio-state";
 import { Badge, PageHeader, Select } from "../ui";
 import { ConversationEntry, ConversationError } from "./home/Conversation";
+import { ModelSwitcher } from "./home/ModelSwitcher";
 import {
   type HomeConversationEntry,
   type HomeSessionSummary,
@@ -449,6 +450,7 @@ export function Home() {
                     ))}
                   </Select>
                 </span>
+                <ModelSwitcher />
                 <span className="home-context-chip">
                   <Smartphone size={14} strokeWidth={1.75} aria-hidden="true" />
                   <Select
