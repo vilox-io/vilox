@@ -638,6 +638,173 @@ summary:hover{
 .sidebar-nav--footer{
   gap: 2px;
 }
+
+@keyframes home-pulse {
+  0%, 100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
+  }
+}
+
+/* 侧边栏会话列表：占用导航与 footer 之间的弹性空间，可滚动。
+   它是唯一允许纵向滚动的侧栏区——导航固定少量几项，会话会越来越多。 */
+.sidebar-sessions{
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  margin-top: var(--s4);
+  border-top: var(--border-width) solid var(--border);
+  padding-top: var(--s2);
+}
+.sidebar-sessions-head{
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+  padding: 0 var(--s2) var(--s1);
+}
+.sidebar-sessions-label{
+  color: var(--text-weak);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+.sidebar-new-session{
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 var(--s2);
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color var(--transition-fast), color var(--transition-fast);
+}
+.sidebar-new-session:hover{
+  background: var(--surface-hover);
+  color: var(--text);
+}
+.sidebar-session-list{
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: grid;
+  gap: 1px;
+  align-content: start;
+  padding-bottom: var(--s2);
+}
+.sidebar-session-empty{
+  margin: var(--s3) var(--s2);
+  color: var(--text-weak);
+  font-size: var(--fs-xs);
+}
+.sidebar-session-item{
+  display: grid;
+  gap: 2px;
+  width: 100%;
+  padding: 6px var(--s2);
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+  transition: background-color var(--transition-fast);
+}
+.sidebar-session-item:hover{
+  background: var(--surface-hover);
+}
+.sidebar-session-item.is-active{
+  background: var(--surface-hover);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+.sidebar-session-item.is-opening{
+  opacity: 0.6;
+}
+.sidebar-session-item-head{
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.sidebar-session-dot{
+  flex: 0 0 auto;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+}
+.sidebar-session-dot--active{
+  background: var(--ok);
+  animation: home-pulse 1.6s ease-in-out infinite;
+}
+.sidebar-session-dot--waiting{
+  background: var(--warn);
+}
+.sidebar-session-dot--done{
+  background: var(--text-weak);
+}
+.sidebar-session-dot--failed{
+  background: var(--err);
+}
+.sidebar-session-title{
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text);
+  font-size: var(--fs-base);
+  font-weight: 500;
+  line-height: 18px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sidebar-session-item.is-active .sidebar-session-title{
+  font-weight: 600;
+}
+.sidebar-session-pending{
+  display: grid;
+  flex: 0 0 auto;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 5px;
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+.sidebar-session-item-meta{
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  padding-left: 12px;
+  color: var(--text-weak);
+  font-size: var(--fs-xs);
+  line-height: 14px;
+}
+.sidebar-session-device{
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sidebar-session-time{
+  flex: 0 0 auto;
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 折叠和小屏时隐藏会话区：折叠态只剩导航图标，小屏侧栏转为顶栏。 */
+.sidebar.is-collapsed .sidebar-sessions{
+  display: none;
+}
+
 .sidebar-footer{
   display: grid;
   gap: var(--s2);
@@ -810,6 +977,10 @@ summary:hover{
   }
 
   .sidebar-nav-section-label{
+    display: none;
+  }
+
+  .sidebar-sessions{
     display: none;
   }
 

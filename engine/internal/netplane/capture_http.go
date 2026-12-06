@@ -101,12 +101,25 @@ func (match *requestBodyMatcher) body() ([]byte, error) {
 	if match.decoded2 {
 		return match.decoded, nil
 	}
-	body, err := DecodeHTTPContent(match.wire, match.request.Header.Get("Content-Encoding"))
+	body, err := DecodeRequestPayload(match.wire, match.request.Header.Get("Content-Encoding"), match.request.Header.Get("Content-Type"), match.request.Header.Get("Grpc-Encoding"))
 	if err != nil {
 		return nil, err
 	}
-	if grpcMediaType(match.request.Header.Get("Content-Type")) {
-		body, err = DecodeUnary(body, match.request.Header.Get("Grpc-Encoding"))
+	match.decoded = body
+	match.decoded2 = true
+	return body, nil
+}
+
+// DecodeRequestPayload reduces one captured request body to its unary proto or
+// HTTP payload: content-encoding first, then the gRPC frame envelope. Mock
+// selection, request matching and field reads all query this same shape.
+func DecodeRequestPayload(wire []byte, contentEncoding, contentType, grpcEncoding string) ([]byte, error) {
+	body, err := DecodeHTTPContent(wire, contentEncoding)
+	if err != nil {
+		return nil, err
+	}
+	if grpcMediaType(contentType) {
+		body, err = DecodeUnary(body, grpcEncoding)
 		if err != nil {
 			return nil, err
 		}
@@ -114,8 +127,6 @@ func (match *requestBodyMatcher) body() ([]byte, error) {
 	if len(body) > maxCapturedBody {
 		return nil, errRewriteSize
 	}
-	match.decoded = body
-	match.decoded2 = true
 	return body, nil
 }
 
@@ -148,7 +159,7 @@ func selectRule(ctx context.Context, rules []Rule, match *requestMatch) (*Rule, 
 			if err != nil {
 				return nil, err
 			}
-			matched, err := matchRequestBody(ctx, rules[index], body)
+			matched, err := MatchBodyShape(ctx, rules[index].RequestBody, rules[index].SchemaSources, rules[index].SchemaRoots, rules[index].SchemaDescriptorBase64, body)
 			if err != nil {
 				return nil, err
 			}
@@ -165,24 +176,27 @@ func selectRule(ctx context.Context, rules []Rule, match *requestMatch) (*Rule, 
 	return selected, nil
 }
 
-func matchRequestBody(ctx context.Context, rule Rule, body []byte) (bool, error) {
-	if rule.RequestBody == nil {
+// MatchBodyShape applies one request-body contract (scalar field equality plus
+// array predicates) to a decoded unary proto or JSON payload. Mock selection
+// and captured-request matching share this exact semantics.
+func MatchBodyShape(ctx context.Context, shape *contracts.RequestBodyMatch, schemaSources map[string]string, schemaRoots []string, schemaDescriptorBase64 string, body []byte) (bool, error) {
+	if shape == nil {
 		return true, nil
 	}
 	var subject any
 	var message protoreflect.MessageDescriptor
-	if rule.RequestBody.MessageType == "" {
+	if shape.MessageType == "" {
 		value, err := strictJSON(body)
 		if err != nil {
 			return false, err
 		}
 		subject = value
 	} else {
-		schemas, err := LoadProto(ctx, rule.SchemaSources, rule.SchemaRoots, rule.SchemaDescriptorBase64)
+		schemas, err := LoadProto(ctx, schemaSources, schemaRoots, schemaDescriptorBase64)
 		if err != nil {
 			return false, err
 		}
-		descriptor, err := schemas.Files.FindDescriptorByName(protoreflect.FullName(rule.RequestBody.MessageType))
+		descriptor, err := schemas.Files.FindDescriptorByName(protoreflect.FullName(shape.MessageType))
 		if err != nil {
 			return false, err
 		}
@@ -197,7 +211,7 @@ func matchRequestBody(ctx context.Context, rule Rule, body []byte) (bool, error)
 		}
 		subject = dynamic.ProtoReflect()
 	}
-	fields, err := compileRequestFields(rule.RequestBody.Fields)
+	fields, err := compileRequestFields(shape.Fields)
 	if err != nil {
 		return false, err
 	}
@@ -213,7 +227,7 @@ func matchRequestBody(ctx context.Context, rule Rule, body []byte) (bool, error)
 	if err != nil || !matched {
 		return false, err
 	}
-	arrays, err := compileRequestArrays(rule.RequestBody.Arrays)
+	arrays, err := compileRequestArrays(shape.Arrays)
 	if err != nil {
 		return false, err
 	}

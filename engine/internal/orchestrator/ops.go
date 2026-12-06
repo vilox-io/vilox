@@ -31,6 +31,23 @@ func decodeOperationParams(params map[string]any, target any) error {
 	return contracts.DecodeJSON(raw, target)
 }
 
+// actionDeclaresDevice reports whether a v1 action input schema declares a
+// top-level device property. The schema is the plugin's own declaration, so
+// the case runtime injects the device route exactly where the action reads it.
+func actionDeclaresDevice(schema json.RawMessage) bool {
+	if len(schema) == 0 {
+		return false
+	}
+	var document struct {
+		Properties map[string]any `json:"properties"`
+	}
+	if json.Unmarshal(schema, &document) != nil {
+		return false
+	}
+	_, declared := document.Properties["device"]
+	return declared
+}
+
 func getString(p map[string]any, key string) string { s, _ := p[key].(string); return s }
 
 func object(p map[string]any, key string) map[string]any {
@@ -119,7 +136,7 @@ func (o *Orchestrator) executeOperation(ctx context.Context, c *cellRun, operati
 	case "net.observe":
 		return o.networkObserve(c, params)
 	case "net.fields":
-		return o.networkFields(c, params)
+		return o.networkFields(ctx, c, params)
 	case "net.request":
 		return o.networkRequest(ctx, c, params)
 	case "net.record.start":
@@ -175,20 +192,65 @@ func (o *Orchestrator) pluginCall(ctx context.Context, c *cellRun, params map[st
 		if !plugin.Enabled {
 			return stepOutcome{Target: target, Err: errors.New("PLUGIN_DISABLED")}
 		}
+		// The operations plane is the schema-validated contract; it wins on a
+		// colliding name because its input/output validation is authoritative.
+		// Operation input is the caller's input verbatim — device routing for
+		// operations is declared in the operation input itself, not injected.
+		for _, operation := range plugin.Operations {
+			if operation.ID != actionID {
+				continue
+			}
+			input := object(params, "input")
+			if len(operation.Input) != 0 {
+				var document map[string]any
+				if err := json.Unmarshal(operation.Input, &document); err != nil {
+					return stepOutcome{Target: target, Err: errors.New("PLUGIN_OPERATION_SCHEMA_INVALID")}
+				}
+				if err := contracts.ValidateJSONSchema(document, input); err != nil {
+					return stepOutcome{Target: target, Err: errors.New("PLUGIN_OPERATION_INPUT_INVALID")}
+				}
+			}
+			payload, err := json.Marshal(input)
+			if err != nil {
+				return stepOutcome{Target: target, Err: err}
+			}
+			_, output, err := manager.RunCommand(ctx, plugin.ID, plugin.Version, operation.Command, payload)
+			if err != nil {
+				return stepOutcome{Target: target, Value: output, Err: err}
+			}
+			if len(operation.Output) != 0 {
+				var document map[string]any
+				if err := json.Unmarshal(operation.Output, &document); err != nil {
+					return stepOutcome{Target: target, Err: errors.New("PLUGIN_OPERATION_SCHEMA_INVALID")}
+				}
+				if err := contracts.ValidateJSONSchema(document, output); err != nil {
+					return stepOutcome{Target: target, Err: errors.New("PLUGIN_OPERATION_OUTPUT_INVALID")}
+				}
+			}
+			return stepOutcome{Target: target, Value: output, Err: err}
+		}
 		for _, action := range plugin.Actions {
 			if action.ID != actionID {
 				continue
 			}
-			payload, err := json.Marshal(map[string]any{
-				"device": map[string]any{
+			// v1 action payloads spread the caller input at top level. The
+			// case device route is added only when the action's input schema
+			// declares a device property: plugins decode stdin strictly, so an
+			// undeclared device key would fail every input-driven action.
+			wire := map[string]any{}
+			for key, value := range object(params, "input") {
+				wire[key] = value
+			}
+			if actionDeclaresDevice(action.Input) {
+				wire["device"] = map[string]any{
 					"deviceId":    c.device.DeviceID,
 					"platform":    c.device.Platform,
 					"kind":        c.device.Kind,
 					"debugTarget": c.device.DebugTarget,
 					"appId":       c.appID,
-				},
-				"input": object(params, "input"),
-			})
+				}
+			}
+			payload, err := json.Marshal(wire)
 			if err != nil {
 				return stepOutcome{Target: target, Err: err}
 			}

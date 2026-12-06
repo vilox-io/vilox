@@ -11,25 +11,48 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
 
 	"dev.vilox/engine/extensions/bilibili/internal/bilibili/appsdk"
+	"dev.vilox/engine/internal/toolchain"
 )
 
+// goblinDeviceInput is the device route one in-app GoblinX call targets.
+type goblinDeviceInput struct {
+	DeviceID    string `json:"deviceId"`
+	Platform    string `json:"platform"`
+	Kind        string `json:"kind"`
+	DebugTarget string `json:"debugTarget"`
+	AppID       string `json:"appId"`
+}
+
+// goblinInput is the v2 flat shape: the device route beside the invocation.
 type goblinInput struct {
-	Device struct {
-		DeviceID    string `json:"deviceId"`
-		Platform    string `json:"platform"`
-		Kind        string `json:"kind"`
-		DebugTarget string `json:"debugTarget"`
-		AppID       string `json:"appId"`
-	} `json:"device"`
-	Input struct {
-		Tool string         `json:"tool"`
-		Args map[string]any `json:"args"`
-	} `json:"input"`
+	Device goblinDeviceInput `json:"device"`
+	Tool   string            `json:"tool"`
+	Args   map[string]any    `json:"args"`
+}
+
+func parseGoblinInput(data []byte) (goblinInput, error) {
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) != 0 && trimmed[0] == '{' {
+		var probe struct {
+			Input json.RawMessage `json:"input"`
+		}
+		decoder := json.NewDecoder(bytes.NewReader(data))
+		decoder.UseNumber()
+		if decoder.Decode(&probe) == nil && len(probe.Input) != 0 && string(probe.Input) != "null" {
+			return goblinInput{}, errors.New("GOBLIN_INPUT_MIGRATION_REQUIRED: pass device plus flat tool/args; the nested input object was removed in plugin 1.4.0")
+		}
+	}
+	var input goblinInput
+	if err := parse(data, &input); err != nil {
+		return goblinInput{}, err
+	}
+	return input, nil
 }
 
 type goblinRoute struct {
@@ -38,7 +61,7 @@ type goblinRoute struct {
 }
 
 func callGoblin(ctx context.Context, input goblinInput) (map[string]any, error) {
-	if input.Input.Tool == "" {
+	if input.Tool == "" {
 		return nil, errors.New("GOBLIN_TOOL_REQUIRED")
 	}
 	route, err := openGoblinRoute(ctx, input.Device.Platform, input.Device.Kind, input.Device.DebugTarget, input.Device.DeviceID)
@@ -55,7 +78,7 @@ func callGoblin(ctx context.Context, input goblinInput) (map[string]any, error) 
 	}
 	defer client.Close()
 	id := strconv.FormatInt(time.Now().UnixNano(), 10)
-	raw, err := client.Invoke(ctx, id+"-invoke", input.Input.Tool, input.Input.Args)
+	raw, err := client.Invoke(ctx, id+"-invoke", input.Tool, input.Args)
 	if err != nil {
 		return nil, err
 	}
@@ -126,6 +149,13 @@ func openGoblinRoute(ctx context.Context, platform, kind, debugTarget, deviceID 
 	}
 }
 
+// executable resolves a regular executable file, mirroring the Engine's own
+// candidate acceptance.
+func executable(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.Mode().IsRegular() && info.Mode().Perm()&0111 != 0
+}
+
 func goblinTool(name string) string {
 	if name != "hdc" {
 		if path, err := exec.LookPath(name); err == nil {
@@ -141,24 +171,22 @@ func goblinTool(name string) string {
 				candidates = append(candidates, filepath.Join(root, "platform-tools/adb"))
 			}
 		}
+		if path, err := toolchain.ManagedADBPath(); err == nil {
+			candidates = append(candidates, path)
+		}
 	case "hdc":
-		if root := os.Getenv("HDC_HOME"); root != "" {
-			candidates = append(candidates, filepath.Join(root, "hdc"))
+		// hdc is resolved ahead of the generic candidates: it needs the
+		// vendor validation and API-version ordering the Engine uses, not
+		// first-hit PATH semantics.
+		if path, err := resolveHDC(); err == nil {
+			return path
 		}
-		patterns := []string{
-			filepath.Join(home, "Android/hamony/Sdk/*/toolchains/hdc"),
-			filepath.Join(home, "Library/Huawei/Sdk/openharmony/*/toolchains/hdc"),
-			"/Applications/DevEco-Studio.app/Contents/sdk/*/toolchains/hdc",
-		}
-		for _, pattern := range patterns {
-			found, _ := filepath.Glob(pattern)
-			candidates = append(candidates, found...)
-		}
+		return name
 	case "iproxy":
 		candidates = append(candidates, "/opt/homebrew/bin/iproxy", "/usr/local/bin/iproxy")
 	}
 	for _, candidate := range candidates {
-		if info, err := os.Stat(candidate); err == nil && info.Mode().IsRegular() && info.Mode().Perm()&0111 != 0 {
+		if executable(candidate) {
 			return candidate
 		}
 	}
@@ -166,6 +194,123 @@ func goblinTool(name string) string {
 		return path
 	}
 	return name
+}
+
+// resolveHDC mirrors the Engine's official hdc discovery: an explicit
+// OHOS_BASE_SDK_HOME is authoritative and fails closed; HDC_HOME remains a
+// legacy input pointing directly at the directory containing hdc; automatic
+// discovery considers the known SDK roots plus the managed toolchain and
+// selects the newest valid API version.
+func resolveHDC() (string, error) {
+	if root := os.Getenv("OHOS_BASE_SDK_HOME"); root != "" {
+		return hdcFromSDKRoot(root)
+	}
+	if root := os.Getenv("HDC_HOME"); root != "" {
+		path := filepath.Join(root, "hdc")
+		if toolchain.ValidateOpenHarmonyHDC(path) != nil {
+			return "", errors.New("OpenHarmony hdc tool unavailable")
+		}
+		return path, nil
+	}
+	home, _ := os.UserHomeDir()
+	candidates := []string{}
+	for _, root := range []string{
+		os.Getenv("DEVECO_SDK_HOME"),
+		os.Getenv("SDK_HOME"),
+		"/Applications/DevEco-Studio.app/Contents/sdk",
+		filepath.Join(home, "Library/Huawei/Sdk/openharmony"),
+	} {
+		if root != "" {
+			candidates = append(candidates, hdcSDKCandidates(root)...)
+		}
+	}
+	if path, err := exec.LookPath("hdc"); err == nil {
+		candidates = append(candidates, path)
+	}
+	if path, err := toolchain.ManagedHDCPath(); err == nil {
+		candidates = append(candidates, path)
+	}
+	sort.SliceStable(candidates, func(i, j int) bool {
+		return compareVersions(hdcVersion(candidates[i]), hdcVersion(candidates[j])) > 0
+	})
+	for _, path := range candidates {
+		if toolchain.ValidateOpenHarmonyHDC(path) == nil {
+			return path, nil
+		}
+	}
+	return "", errors.New("OpenHarmony hdc tool unavailable")
+}
+
+func hdcFromSDKRoot(root string) (string, error) {
+	candidates := hdcSDKCandidates(root)
+	sort.SliceStable(candidates, func(i, j int) bool {
+		return compareVersions(hdcVersion(candidates[i]), hdcVersion(candidates[j])) > 0
+	})
+	for _, path := range candidates {
+		if toolchain.ValidateOpenHarmonyHDC(path) == nil {
+			return path, nil
+		}
+	}
+	return "", errors.New("OpenHarmony hdc tool unavailable")
+}
+
+// hdcSDKCandidates enumerates hdc copies inside one OpenHarmony SDK root.
+// DevEco embeds default/openharmony; standalone OpenHarmony SDKs carry
+// numeric API-version directories.
+func hdcSDKCandidates(root string) []string {
+	candidates := []string{}
+	for _, layout := range []string{
+		filepath.Join(root, "default", "openharmony", "toolchains", "hdc"),
+	} {
+		candidates = append(candidates, layout)
+	}
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return candidates
+	}
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		candidates = append(candidates, filepath.Join(root, entry.Name(), "toolchains", "hdc"))
+	}
+	return candidates
+}
+
+// hdcVersion extracts the dotted numeric version embedded in the path's API
+// directory, or zero for paths without one. It is a lexicographic-free
+// ordering key for comparing SDK generations.
+func hdcVersion(path string) []int {
+	parts := strings.Split(filepath.ToSlash(path), "/")
+	for _, part := range parts {
+		segments := strings.Split(part, ".")
+		if len(segments) < 2 {
+			continue
+		}
+		version := make([]int, 0, len(segments))
+		ok := true
+		for _, segment := range segments {
+			value, err := strconv.Atoi(segment)
+			if err != nil {
+				ok = false
+				break
+			}
+			version = append(version, value)
+		}
+		if ok {
+			return version
+		}
+	}
+	return []int{0}
+}
+
+func compareVersions(a, b []int) int {
+	for i := 0; i < len(a) && i < len(b); i++ {
+		if a[i] != b[i] {
+			return a[i] - b[i]
+		}
+	}
+	return len(a) - len(b)
 }
 
 func freePort() (int, error) {
