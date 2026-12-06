@@ -19,6 +19,8 @@ func Attribute(node contracts.UINode, name string) (any, bool) {
 		return node.ID, true
 	case "class":
 		return node.Class, true
+	case "typeName":
+		return node.TypeName, node.TypeName != ""
 	case "package":
 		return node.Package, true
 	case "text":

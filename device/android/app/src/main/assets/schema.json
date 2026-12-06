@@ -1469,7 +1469,7 @@
         "fields": {
           "type": "array",
           "minItems": 1,
-          "maxItems": 20,
+          "maxItems": 21,
           "uniqueItems": true,
           "items": {
             "type": "string",
@@ -1477,6 +1477,7 @@
               "id",
               "text",
               "class",
+              "typeName",
               "bounds",
               "enabled",
               "visible",
@@ -2127,6 +2128,7 @@
               "id",
               "text",
               "class",
+              "typeName",
               "package",
               "bounds",
               "inputProtection",
@@ -2145,7 +2147,7 @@
             ]
           },
           "uniqueItems": true,
-          "maxItems": 18
+          "maxItems": 19
         }
       },
       "required": [
@@ -2315,6 +2317,11 @@
           "maxLength": 4096,
           "minLength": 1
         },
+        "typeName": {
+          "type": "string",
+          "maxLength": 4096,
+          "minLength": 1
+        },
         "package": {
           "type": "string",
           "maxLength": 4096,
@@ -2478,6 +2485,9 @@
           "type": "string"
         },
         "class": {
+          "type": "string"
+        },
+        "typeName": {
           "type": "string"
         },
         "package": {

@@ -4,8 +4,8 @@ package contracts
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "546d7f3a188269fc9d6499ad30e6050cf440975145d176d68ec00e9ddd86cb4d"
-const NativeSchemaHash = "08ea59e257d4e7d8658f80347ea98f0a3b014cf0d2cc263ca6869279cf41fad0"
+const SchemaHash = "ba1dfcd8e46873c95c85f07661a15654241c719f1e4bd52e4d42f174f3056462"
+const NativeSchemaHash = "9c9253fac2372845df9fdb836112371fd0451df68e67aaa35024055f9fdb1e9c"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
 const RPCResponseBytes = 67108864
@@ -2272,6 +2272,7 @@ type SelectorIdentity struct {
 	ID          string    `json:"id,omitempty,omitzero"`
 	NodeID      string    `json:"nodeId,omitempty,omitzero"`
 	Class       string    `json:"class,omitempty,omitzero"`
+	TypeName    string    `json:"typeName,omitempty,omitzero"`
 	Package     string    `json:"package,omitempty,omitzero"`
 	Role        string    `json:"role,omitempty,omitzero"`
 	Text        TextMatch `json:"text,omitempty,omitzero"`
@@ -2322,6 +2323,7 @@ type UINode struct {
 	ID                string   `json:"id,omitempty,omitzero"`
 	Text              string   `json:"text"`
 	Class             string   `json:"class,omitempty,omitzero"`
+	TypeName          string   `json:"typeName,omitempty,omitzero"`
 	Package           string   `json:"package,omitempty,omitzero"`
 	Bounds            []int64  `json:"bounds"`
 	Enabled           bool     `json:"enabled"`
@@ -2542,4 +2544,4 @@ var Methods = map[string]MethodInfo{
 	"attempt.op":          {"attempt", false, false, "required", "", "", "", "attempt.op through the authoritative Vilox Engine.", "caller", false},
 }
 
-var NativeSourceHashes = map[string]string{"android": "36684a924c0d88e4c27c9b5dc80480b5eb57f395693c7bcb8e3b1d795f98aa98", "ios": "5c71e912c4ec3ce72205dc4e6286604243f74684927f3bc81498f2ca93809ec8", "harmony": "9b4d463f17c22c17fd2b84db8e93df39c4d84dd9e99a49879f9f51dff5a93f82"}
+var NativeSourceHashes = map[string]string{"android": "025bec86716151a45992ff6c99cba59d2fbc7c524487ccd5bac714c98448debc", "ios": "d9493f70de7f982981105e1fdde378c5783f4711b4ea2cb18598bbc880ba4a56", "harmony": "42e0ebe62061925193a26b3c0f524b0f036384c94fce30340dd6917046830cde"}

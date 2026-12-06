@@ -155,7 +155,7 @@ final class NativeExecutor {
                 capability["basis"] = "Local portable selectors (no regex or capture-local nodeId), retained native AX identity/facts/geometry and current SDK hittability/hit point rechecked before the owned record; independent daemon routing rejects proven other targets but unavailable ownership remains unknown. Native completion is input delivery, not business success or proof against arbitrary private touch interception. Type replace/append (no keys mode), Enter/Backspace with optional editable selector target; directional swipe/scrollUntil require a selector."
                 capability["actSupport"] = [
                     "actions": ["tap", "longPress", "doubleTap", "type", "key", "swipe", "drag", "pinch"].filter { exposed[$0] == true } + (touch ? ["setChecked"] : []) + (swipe ? ["scrollUntil"] : []),
-                    "selectorFields": ["id", "text", "class", "package", "role", "label", "placeholder", "hint", "enabled", "visible", "clickable", "checked", "focused", "scrollable", "selected", "editable"],
+                    "selectorFields": ["id", "text", "class", "typeName", "package", "role", "label", "placeholder", "hint", "enabled", "visible", "clickable", "checked", "focused", "scrollable", "selected", "editable"],
                     "selectorOperators": ["identity", "and", "or", "nth", "descendant", "filter"],
                     "textMatches": ["exact", "contains"], "regexDialect": "none", "regexFlags": [],
                     "typeModes": exposed["type"] == true ? ["replace", "append"] : [],
@@ -1746,7 +1746,7 @@ extension NativeExecutor {
         }
         private func fields(_ selector: Selector?) throws -> [String] {
             guard let selector else { return [] }
-            let names: Set<String> = ["id", "text", "class", "package", "role", "label", "placeholder", "hint", "enabled", "visible", "clickable", "checked", "focused", "scrollable", "selected", "editable"]
+            let names: Set<String> = ["id", "text", "class", "typeName", "package", "role", "label", "placeholder", "hint", "enabled", "visible", "clickable", "checked", "focused", "scrollable", "selected", "editable"]
             var result = Set<String>()
             func visit(_ value: Any) {
                 if let object = value as? [String: Any] {
