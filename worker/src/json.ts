@@ -49,3 +49,13 @@ export function parseLosslessJSON(text: string): LosslessJSONValue {
     return value;
   }) as LosslessJSONValue;
 }
+
+/** Engine operation results cross a JSON transport that never rounds a
+ * number: Go encodes json.Number from its exact source literal. Decode them
+ * with the same losslessness here instead of rejecting values JS cannot
+ * represent exactly; the UnsafeJSONInteger guard covers author-supplied
+ * configuration, where an oversized literal is an authoring mistake rather
+ * than captured evidence. */
+export function parseEngineResultJSON(text: string): unknown {
+  return parseLosslessJSON(text);
+}

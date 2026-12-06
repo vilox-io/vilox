@@ -7,7 +7,7 @@ import type {NativeInput} from "./generated/protocol.js";
 import {INPUT_OPERATIONS} from "./generated/protocol.js";
 import type {NativeInputArgs,OperationArgs} from "./operation-contract.js";
 import {runtime} from "./runtime.js";
-import {parseJSON} from "./json.js";
+import {parseEngineResultJSON} from "./json.js";
 import {SelectorError} from "./selector.js";
 import {AgentWaitError} from "./agent.js";
 import {WebWaitError,WebOperationError} from "./webview.js";
@@ -214,7 +214,7 @@ export async function sendOperation<T>(
         response.on("end", () => {
           if (complete) return;
           try {
-            try { envelope = parseJSON(Buffer.concat(chunks).toString()); }
+            try { envelope = parseEngineResultJSON(Buffer.concat(chunks).toString()); }
             catch (error) {
               if (error instanceof UnsafeJSONInteger) throw error;
               throw responseFailure("ENGINE_RESPONSE_INVALID", "invalid_json");
