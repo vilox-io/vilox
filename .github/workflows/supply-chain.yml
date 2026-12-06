@@ -8,8 +8,8 @@ on:
       - engine/go.sum
       - worker/package.json
       - worker/package-lock.json
-      - desktop/package.json
-      - desktop/package-lock.json
+      - studio/package.json
+      - studio/package-lock.json
       - device/**
       - packaging/**
       - third_party/**
@@ -32,11 +32,11 @@ jobs:
           cache: npm
           cache-dependency-path: |
             worker/package-lock.json
-            desktop/package-lock.json
+            studio/package-lock.json
       - run: npm ci --ignore-scripts
         working-directory: worker
       - run: npm ci --ignore-scripts
-        working-directory: desktop
+        working-directory: studio
       - run: python3 packaging/sbom.py
       - uses: actions/upload-artifact@v4
         with:

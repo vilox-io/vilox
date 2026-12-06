@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Start the desktop Vite development server on 127.0.0.1:5123."""
+"""Start the Studio Vite development server on 127.0.0.1:5123."""
 import json
 import os
 from pathlib import Path
@@ -13,7 +13,7 @@ def stop(_signal, _frame):
     raise KeyboardInterrupt
 signal.signal(signal.SIGTERM, stop)
 try:
-    vite = subprocess.Popen(['npm', 'run', 'dev'], cwd=ROOT / 'desktop',
+    vite = subprocess.Popen(['npm', 'run', 'dev'], cwd=ROOT / 'studio',
                             env=os.environ, start_new_session=True)
     children.append(vite)
     print(json.dumps({'ui': 'http://127.0.0.1:5123', 'engineStarted': False}), flush=True)

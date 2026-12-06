@@ -9,8 +9,8 @@ ROOT = Path(__file__).resolve().parent.parent
 obsolete = (
     'vilox-next', 'src', 'packages', 'electron', 'web', 'network', 'vendor',
     'android-helper', 'android-demo', 'ios-demo', 'harmony-demo', 'harmony-runner',
-    'host', 'studio', 'host-ocr', 'agents', 'conformance', 'benchmarks', 'examples',
-    'package.json', 'package-lock.json', 'electron-builder.yml', 'desktop/src-tauri/Cargo.toml',
+    'host', 'host-ocr', 'agents', 'conformance', 'benchmarks', 'examples',
+    'package.json', 'package-lock.json', 'electron-builder.yml', 'studio/src-tauri/Cargo.toml',
     'electron-builder.release.cjs', 'tsconfig.json', 'tsconfig.web.json', 'vite.config.ts',
 )
 errors = [f'obsolete build entry remains: {name}' for name in obsolete if (ROOT / name).exists()]
@@ -18,7 +18,7 @@ if (ROOT / 'engine/cmd/viloxd').exists():
     errors.append('obsolete Engine command remains: engine/cmd/viloxd')
 required = ('contracts/schema.json', 'engine/go.mod', 'engine/cmd/vilox/main.go',
             'engine/cmd/vilox-engine/main.go', 'worker/package-lock.json',
-            'desktop/package-lock.json', 'desktop/index.html', 'packaging/plugin.py',
+            'studio/package-lock.json', 'studio/index.html', 'packaging/plugin.py',
             'device/ios/Vilox.xcodeproj/project.pbxproj')
 errors += [f'missing build source: {name}' for name in required if not (ROOT / name).is_file()]
 
@@ -31,8 +31,8 @@ if load('worker/package.json')['name'] != '@vilox/test' or load('worker/package.
     errors.append('author package identity differs')
 if load('lab/tests/package.json')['devDependencies'] != {'@vilox/test': 'file:../../worker'}:
     errors.append('Lab author runtime is not the sole SDK')
-if load('desktop/package.json')['name'] != 'vilox-desktop' or load('desktop/package.json').get('private') is not True:
-    errors.append('web desktop package identity differs')
+if load('studio/package.json')['name'] != 'vilox-studio' or load('studio/package.json').get('private') is not True:
+    errors.append('web studio package identity differs')
 for name, identity in [('device/harmony/AppScope/app.json5', 'dev.vilox.mobile'),
                        ('lab/app/harmony/AppScope/app.json5', 'dev.vilox.lab')]:
     if load(name)['app']['bundleName'] != identity:
@@ -45,11 +45,11 @@ for name, identity in [('device/android/app/build.gradle.kts', 'dev.vilox.mobile
 # Product release identity is separate from the execution protocol. Compare
 # source metadata and lockfiles so CLI/native builds cannot silently lag the web runtime.
 release = load('.codex-plugin/plugin.json')['version']
-for name in ['worker/package.json', 'desktop/package.json',
+for name in ['worker/package.json', 'studio/package.json',
              'device/harmony/oh-package.json5', 'device/harmony/entry/oh-package.json5']:
     if load(name)['version'] != release:
         errors.append(f'product version differs: {name}')
-for name in ['worker/package-lock.json', 'desktop/package-lock.json']:
+for name in ['worker/package-lock.json', 'studio/package-lock.json']:
     lock = load(name)
     if lock['version'] != release or lock['packages']['']['version'] != release:
         errors.append(f'product lock version differs: {name}')
@@ -107,7 +107,7 @@ sources = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(sources)
 for path in sources.sources():
     relative = path.relative_to(ROOT)
-    if relative.parts[0] not in {'contracts', 'desktop', 'device', 'fixtures', 'engine', 'packaging', 'worker'}:
+    if relative.parts[0] not in {'contracts', 'studio', 'device', 'fixtures', 'engine', 'packaging', 'worker'}:
         continue
     if path.suffix in {'.png', '.ico', '.icns'} or path.name.endswith('.lock'):
         continue
@@ -127,7 +127,7 @@ for path in sources.sources():
 lab_reference = re.compile(r'(?<![\w.-])lab/(?:app|tests|server|spec)|ViloxLab|lab-server|dev\.vilox\.lab')
 for path in sources.sources():
     relative = path.relative_to(ROOT)
-    if relative.parts[0] not in {'contracts', 'desktop', 'device', 'engine', 'extensions', 'worker'}:
+    if relative.parts[0] not in {'contracts', 'studio', 'device', 'engine', 'extensions', 'worker'}:
         continue
     if path.suffix in {'.png', '.ico', '.icns', '.jpg'} or path.name.endswith('.lock'):
         continue
