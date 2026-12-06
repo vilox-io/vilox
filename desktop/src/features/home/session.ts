@@ -65,6 +65,15 @@ export interface HomeSessionContext {
   appId?: string;
 }
 
+export interface HomeSessionSummary {
+  id: string;
+  title: string;
+  status: string;
+  updatedAt: string;
+  deviceId?: string;
+  pending?: boolean;
+}
+
 export interface HomeSessionAdapter {
   readonly available: boolean;
   // create() may be lazy: implementations that need the first user text to
@@ -72,6 +81,12 @@ export interface HomeSessionAdapter {
   // send(). Callers must treat the returned id as an opaque correlation key
   // and keep using it for every later adapter call.
   create(context: HomeSessionContext): Promise<{ sessionId: string }>;
+  // attach() adopts a session that already exists in the engine (for example
+  // one picked from the history list) under its real engine id, so subscribe()
+  // pumps replay the full conversation. Unlike create() it is not lazy: the
+  // id is the engine session id from the start.
+  attach(sessionId: string, workspaceId: string): Promise<void>;
+  list(workspaceId: string): Promise<HomeSessionSummary[]>;
   send(sessionId: string, text: string): Promise<void>;
   confirm(sessionId: string, entryId: string, optionId: string): Promise<void>;
   cancel(sessionId: string): Promise<void>;
@@ -95,6 +110,12 @@ export class HomeSessionUnavailableError extends Error {
 export const pendingHomeSessionAdapter: HomeSessionAdapter = {
   available: false,
   async create() {
+    throw new HomeSessionUnavailableError();
+  },
+  async attach() {
+    throw new HomeSessionUnavailableError();
+  },
+  async list() {
     throw new HomeSessionUnavailableError();
   },
   async send() {

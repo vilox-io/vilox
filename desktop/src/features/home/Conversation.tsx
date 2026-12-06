@@ -151,7 +151,7 @@ function ConfirmEntry({
           <ShieldQuestion size={16} strokeWidth={1.75} />
         </span>
         <div className="home-confirm-copy">
-          <strong>需要你确认</strong>
+          <strong>{entry.options.length ? "需要你确认" : "等待你的回复"}</strong>
           <p>{entry.question}</p>
           {entry.detail && <span className="home-confirm-detail">{entry.detail}</span>}
         </div>

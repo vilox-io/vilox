@@ -9,16 +9,18 @@ import {
   ShieldQuestion,
   Smartphone,
   Sparkles,
+  SquarePen,
   Wrench,
 } from "lucide-react";
 import { call } from "../bridge";
 import { useStudio } from "../StudioContext";
 import type { AppInventory, InstalledApp } from "../generated/protocol";
 import type { DeviceView } from "../studio-state";
-import { Badge, Button, PageHeader, Select } from "../ui";
+import { Badge, PageHeader, Select } from "../ui";
 import { ConversationEntry, ConversationError } from "./home/Conversation";
 import {
   type HomeConversationEntry,
+  type HomeSessionSummary,
 } from "./home/session";
 import { homeSessionAdapter } from "./home/agentAdapter";
 import "../styles/home.css";
@@ -52,6 +54,34 @@ function messageOf(reason: unknown) {
   return reason instanceof Error ? reason.message : String(reason);
 }
 
+function relativeTime(iso: string) {
+  const at = Date.parse(iso);
+  if (Number.isNaN(at)) return "";
+  const delta = Date.now() - at;
+  if (delta < 30_000) return "刚刚";
+  if (delta < 3_600_000) return `${Math.max(1, Math.floor(delta / 60_000))} 分钟前`;
+  if (delta < 86_400_000) return `${Math.floor(delta / 3_600_000)} 小时前`;
+  if (delta < 7 * 86_400_000) return `${Math.floor(delta / 86_400_000)} 天前`;
+  const date = new Date(at);
+  return `${date.getMonth() + 1}月${date.getDate()}日`;
+}
+
+type SessionStatusTone = "active" | "waiting" | "done" | "failed";
+
+function sessionStatusTone(session: HomeSessionSummary): SessionStatusTone {
+  if (session.pending || session.status === "waiting_user") return "waiting";
+  if (session.status === "failed" || session.status === "cancelled") return "failed";
+  if (session.status === "done") return "done";
+  return "active";
+}
+
+const SESSION_STATUS_LABEL: Record<SessionStatusTone, string> = {
+  active: "进行中",
+  waiting: "待确认",
+  done: "已结束",
+  failed: "失败",
+};
+
 export function Home() {
   const studio = useStudio();
   const { online, workspace, workspaces, workspaceInfo, devices, route } = studio;
@@ -70,13 +100,61 @@ export function Home() {
   const [sending, setSending] = useState(false);
   const [confirming, setConfirming] = useState("");
   const [error, setError] = useState("");
+  const [sessionList, setSessionList] = useState<HomeSessionSummary[]>([]);
+  const [listState, setListState] = useState<"idle" | "loading" | "ready" | "error">("idle");
+  const [listEpoch, setListEpoch] = useState(0);
+  const [opening, setOpening] = useState("");
   const composer = useRef<HTMLTextAreaElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const dispose = useRef<() => void>(() => {});
+  const listRefreshTimer = useRef(0);
 
   const device = devices.find(item => item.deviceId === deviceId);
   const preferredApp = device ? workspaceInfo?.apps?.[device.platform] ?? "" : "";
   const canSend = adapter.available && online && Boolean(workspace) && Boolean(text.trim()) && !sending;
+
+  function scheduleListRefresh() {
+    window.clearTimeout(listRefreshTimer.current);
+    listRefreshTimer.current = window.setTimeout(() => {
+      setListEpoch(value => value + 1);
+    }, 1200);
+  }
+
+  // The session list is workspace-scoped: entering the page, switching the
+  // workspace and every send-triggered refresh reload it from agent.list.
+  useEffect(() => {
+    if (!adapter.available || !online || !workspace) {
+      setSessionList([]);
+      setListState("idle");
+      return;
+    }
+    let active = true;
+    setListState("loading");
+    void adapter.list(workspace).then(values => {
+      if (!active) return;
+      setSessionList(values);
+      setListState("ready");
+    }).catch(() => {
+      if (!active) return;
+      setSessionList([]);
+      setListState("error");
+    });
+    return () => { active = false; };
+  }, [adapter, online, workspace, listEpoch]);
+
+  // Sessions are scoped to a workspace, so switching workspaces drops the
+  // current conversation: it is not part of the new workspace's session set.
+  const workspaceRef = useRef(workspace);
+  useEffect(() => {
+    if (workspaceRef.current === workspace) return;
+    workspaceRef.current = workspace;
+    dispose.current();
+    dispose.current = () => {};
+    setSessionId("");
+    setEntries([]);
+    setText("");
+    setError("");
+  }, [workspace]);
 
   useEffect(() => {
     if (route.deviceId) setDeviceId(route.deviceId);
@@ -114,16 +192,55 @@ export function Home() {
 
   useEffect(() => () => dispose.current(), []);
 
-  function reset() {
-    if (sessionId && adapter.available) {
-      void adapter.cancel(sessionId).catch(() => {});
-    }
+  useEffect(() => () => window.clearTimeout(listRefreshTimer.current), []);
+
+  function subscribeTo(id: string) {
+    dispose.current = adapter.subscribe(
+      id,
+      entry => setEntries(current => {
+        // Tool cards change state as the loop advances (running -> done);
+        // the adapter republishes them under the same id, so merge by id
+        // instead of blindly appending. Order is stable: a replaced entry
+        // keeps its original position in the conversation.
+        const index = current.findIndex(existing => existing.id === entry.id);
+        if (index < 0) return [...current, entry];
+        const next = [...current];
+        next[index] = entry;
+        return next;
+      }),
+      message => setError(message),
+    );
+  }
+
+  function startNew() {
+    // Starting a new conversation never cancels the previous one: sessions
+    // outlive navigation between them and keep their state server side.
     dispose.current();
     dispose.current = () => {};
     setSessionId("");
     setEntries([]);
     setText("");
     setError("");
+    composer.current?.focus();
+  }
+
+  async function openSession(summary: HomeSessionSummary) {
+    if (!adapter.available || !workspace || opening) return;
+    if (summary.id === sessionId) return;
+    setOpening(summary.id);
+    setError("");
+    try {
+      await adapter.attach(summary.id, workspace);
+      dispose.current();
+      setEntries([]);
+      setText("");
+      setSessionId(summary.id);
+      subscribeTo(summary.id);
+    } catch (reason) {
+      setError(messageOf(reason));
+    } finally {
+      setOpening("");
+    }
   }
 
   function fillExample(value: string) {
@@ -146,21 +263,7 @@ export function Home() {
         });
         id = created.sessionId;
         setSessionId(id);
-        dispose.current = adapter.subscribe(
-          id,
-          entry => setEntries(current => {
-            // Tool cards change state as the loop advances (running -> done);
-            // the adapter republishes them under the same id, so merge by id
-            // instead of blindly appending. Order is stable: a replaced entry
-            // keeps its original position in the conversation.
-            const index = current.findIndex(existing => existing.id === entry.id);
-            if (index < 0) return [...current, entry];
-            const next = [...current];
-            next[index] = entry;
-            return next;
-          }),
-          message => setError(message),
-        );
+        subscribeTo(id);
       }
       setEntries(current => [...current, {
         kind: "text",
@@ -170,6 +273,9 @@ export function Home() {
       }]);
       setText("");
       await adapter.send(id, value);
+      // The send bumps updatedAt and may seed the title, so refresh the list
+      // once the loop has had a moment to persist the turn.
+      scheduleListRefresh();
     } catch (reason) {
       setError(messageOf(reason));
     } finally {
@@ -208,19 +314,67 @@ export function Home() {
             <Badge tone={adapter.available ? "ok" : "warn"}>
               {adapter.available ? "会话已接入" : "会话待接入"}
             </Badge>
-            <Button
-              variant="ghost"
-              size="sm"
-              disabled={!entries.length && !text}
-              onClick={reset}
-            >
-              新会话
-            </Button>
           </div>
         }
       />
 
-      <div className="home-chat">
+      <div className="home-body">
+        <aside className="home-sessions" aria-label="会话列表">
+          <button type="button" className="home-new-session" onClick={startNew}>
+            <SquarePen size={15} strokeWidth={1.75} aria-hidden="true" />
+            新会话
+          </button>
+          <div className="home-session-list">
+            {listState === "loading" && sessionList.length === 0 ? (
+              <p className="home-session-empty">读取会话…</p>
+            ) : sessionList.length === 0 ? (
+              <p className="home-session-empty">
+                {listState === "error" ? "会话列表读取失败。" : "还没有会话。描述一个目标，开始第一次验证。"}
+              </p>
+            ) : (
+              sessionList.map(session => {
+                const tone = sessionStatusTone(session);
+                const selected = session.id === sessionId;
+                const deviceName = session.deviceId
+                  ? devices.find(item => item.deviceId === session.deviceId)?.name ?? session.deviceId
+                  : "";
+                return (
+                  <button
+                    key={session.id}
+                    type="button"
+                    className={[
+                      "home-session-item",
+                      selected ? "is-active" : "",
+                      opening === session.id ? "is-opening" : "",
+                    ].filter(Boolean).join(" ")}
+                    aria-current={selected ? "true" : undefined}
+                    onClick={() => void openSession(session)}
+                  >
+                    <span className="home-session-item-head">
+                      <span
+                        className={`home-session-dot home-session-dot--${tone}`}
+                        aria-hidden="true"
+                      />
+                      <span className="home-session-title">{session.title}</span>
+                      {session.pending && (
+                        <span className="home-session-pending" title="有待确认的操作">
+                          <ShieldQuestion size={12} strokeWidth={2} aria-hidden="true" />
+                        </span>
+                      )}
+                    </span>
+                    <span className="home-session-item-meta">
+                      <span>{SESSION_STATUS_LABEL[tone]}</span>
+                      {deviceName && <span className="home-session-device">{deviceName}</span>}
+                      <span className="home-session-time">{relativeTime(session.updatedAt)}</span>
+                    </span>
+                  </button>
+                );
+              })
+            )}
+          </div>
+        </aside>
+
+        <div className="home-chat">
         <div className="home-chat-scroll" ref={scroller}>
           {entries.length === 0 ? (
             <section className="home-welcome" aria-label="开始会话">
@@ -358,6 +512,7 @@ export function Home() {
               上下文：{workspaceInfo?.name ?? "未选择工作区"} · {device?.name ?? "未选择设备"} · {appId || "自动识别 App"}
             </p>
           )}
+        </div>
         </div>
       </div>
     </div>
