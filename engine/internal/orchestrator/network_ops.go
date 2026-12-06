@@ -95,7 +95,7 @@ func (o *Orchestrator) recordingFlows(c *cellRun, after, through int64, match ma
 		}
 		if needsFlowDetail(match) {
 			detail, err := o.Net.Flow(flow.FlowID)
-			if err != nil || !flowDetailMatches(detail, match) {
+			if err != nil || !flowDetailMatches(context.Background(), detail, match) {
 				continue
 			}
 		}
@@ -149,7 +149,7 @@ func (o *Orchestrator) networkFlows(c *cellRun, params map[string]any) stepOutco
 	}}
 }
 
-func (o *Orchestrator) networkFields(c *cellRun, params map[string]any) stepOutcome {
+func (o *Orchestrator) networkFields(ctx context.Context, c *cellRun, params map[string]any) stepOutcome {
 	if o.Net == nil {
 		return stepOutcome{Err: errors.New("CAPTURE_UNAVAILABLE")}
 	}
@@ -177,7 +177,10 @@ func (o *Orchestrator) networkFields(c *cellRun, params map[string]any) stepOutc
 	default:
 		return stepOutcome{Err: errors.New("NETWORK_FIELD_PART_INVALID")}
 	}
-	document := fieldDocument(body, grpcDecoded)
+	document, err := networkFieldDocument(ctx, flow, part, body, grpcDecoded, params)
+	if err != nil {
+		return stepOutcome{Err: err}
+	}
 	paths, _ := params["paths"].([]any)
 	values := map[string]any{}
 	for _, rawPath := range paths {
@@ -233,7 +236,7 @@ func (o *Orchestrator) networkRequest(ctx context.Context, c *cellRun, params ma
 			}
 			if needsFlowDetail(match) {
 				detail, err := o.Net.Flow(flow.FlowID)
-				if err != nil || !flowDetailMatches(detail, match) {
+				if err != nil || !flowDetailMatches(ctx, detail, match) {
 					continue
 				}
 			}
@@ -798,7 +801,7 @@ func needsFlowDetail(match map[string]any) bool {
 	return match["query"] != nil || match["headers"] != nil || match["body"] != nil
 }
 
-func flowDetailMatches(flow netplane.Flow, match map[string]any) bool {
+func flowDetailMatches(ctx context.Context, flow netplane.Flow, match map[string]any) bool {
 	parsed, err := url.Parse(flow.URL)
 	if err != nil {
 		return false
@@ -828,46 +831,139 @@ func flowDetailMatches(flow netplane.Flow, match map[string]any) bool {
 		}
 	}
 	if body, ok := match["body"].(map[string]any); ok {
-		if !requestBodyMatches(flow.RequestBody, body) {
+		matched, err := requestBodyMatches(ctx, flow, body, match)
+		if err != nil || !matched {
 			return false
 		}
 	}
 	return true
 }
 
-func requestBodyMatches(body string, match map[string]any) bool {
+// requestBodyMatches applies one authored body shape to a captured request.
+// Proto shapes reuse the mock plane's exact matcher: the wire bytes are
+// reduced to their unary payload through the same content/frame decoding the
+// proxy applies, then matched with the declared schema. JSON shapes match the
+// decoded capture document as before.
+func requestBodyMatches(ctx context.Context, flow netplane.Flow, shape map[string]any, match map[string]any) (bool, error) {
+	if flow.RequestBody == "" {
+		return false, nil
+	}
+	encoded, err := json.Marshal(shape)
+	if err != nil {
+		return false, err
+	}
+	var spec contracts.RequestBodyMatch
+	if err := json.Unmarshal(encoded, &spec); err != nil {
+		return false, err
+	}
+	if spec.MessageType == "" {
+		document, err := networkFieldDocument(ctx, flow, "request", flow.RequestBody, flow.Grpc && flow.RequestDecoded, match)
+		if err != nil || document == nil {
+			return false, err
+		}
+		fields, ok := shape["fields"].(map[string]any)
+		if !ok {
+			return false, errors.New("REQUEST_FIELDS_REQUIRED")
+		}
+		for path, want := range fields {
+			actual := lookupJSONPathValue(document, path)
+			if actual == nil {
+				return false, nil
+			}
+			actualJSON, err := json.Marshal(actual)
+			if err != nil {
+				return false, err
+			}
+			wantJSON, err := json.Marshal(want)
+			if err != nil || string(actualJSON) != string(wantJSON) {
+				return false, nil
+			}
+		}
+		return true, nil
+	}
+	wire, err := capturedBodyBytes(flow.RequestBody, flow.RequestBodyBase64)
+	if err != nil {
+		return false, err
+	}
+	payload, err := netplane.DecodeRequestPayload(wire, flow.RequestHeaders["Content-Encoding"], flow.RequestHeaders["Content-Type"], flow.RequestHeaders["Grpc-Encoding"])
+	if err != nil {
+		return false, err
+	}
+	return netplane.MatchBodyShape(ctx, &spec, stringMap(match["schemaSources"]), stringList(match["schemaRoots"]), getString(match, "schemaDescriptorBase64"), payload)
+}
+
+func capturedBodyBytes(body string, encoded bool) ([]byte, error) {
 	if body == "" {
-		return false
+		return nil, nil
 	}
-	if _, ok := match["messageType"]; ok {
-		return false
+	if !encoded {
+		return []byte(body), nil
 	}
-	if _, ok := match["arrays"]; ok {
-		return false
-	}
-	fields, ok := match["fields"].(map[string]any)
+	return base64.StdEncoding.DecodeString(body)
+}
+
+func stringMap(raw any) map[string]string {
+	object, ok := raw.(map[string]any)
 	if !ok {
-		return false
+		return nil
 	}
-	var document any
-	if json.Unmarshal([]byte(body), &document) != nil {
-		return false
+	values := make(map[string]string, len(object))
+	for key, value := range object {
+		text, _ := value.(string)
+		values[key] = text
 	}
-	for path, want := range fields {
-		actual := lookupJSONPathValue(document, path)
-		if actual == nil {
-			return false
-		}
-		actualJSON, err := json.Marshal(actual)
-		if err != nil {
-			return false
-		}
-		wantJSON, err := json.Marshal(want)
-		if err != nil || string(actualJSON) != string(wantJSON) {
-			return false
-		}
+	return values
+}
+
+func stringList(raw any) []string {
+	items, ok := raw.([]any)
+	if !ok {
+		return nil
 	}
-	return true
+	values := make([]string, 0, len(items))
+	for _, item := range items {
+		text, _ := item.(string)
+		values = append(values, text)
+	}
+	return values
+}
+
+// networkFieldDocument builds the document net.fields paths query. Without a
+// messageType the captured body parses as before, unboxing a single decoded
+// gRPC frame. A declared messageType instead decodes the unary proto payload
+// against the caller's schema, independent of capture-time decoding.
+func networkFieldDocument(ctx context.Context, flow netplane.Flow, part, body string, grpcDecoded bool, params map[string]any) (any, error) {
+	if getString(params, "messageType") == "" || part == "requestHeaders" || part == "responseHeaders" || part == "query" {
+		return fieldDocument(body, grpcDecoded), nil
+	}
+	if part != "request" && part != "response" && part != "deliveredResponse" {
+		return nil, errors.New("NETWORK_FIELD_PART_INVALID")
+	}
+	if body == "" {
+		return nil, nil
+	}
+	encodedBody := part == "request" && flow.RequestBodyBase64 || part != "request" && flow.ResponseBodyBase64
+	headers := flow.ResponseHeaders
+	if part == "request" {
+		headers = flow.RequestHeaders
+	}
+	wire, err := capturedBodyBytes(body, encodedBody)
+	if err != nil {
+		return nil, err
+	}
+	payload, err := netplane.DecodeRequestPayload(wire, headers["Content-Encoding"], headers["Content-Type"], headers["Grpc-Encoding"])
+	if err != nil {
+		return nil, err
+	}
+	schemas, err := netplane.LoadProto(ctx, stringMap(params["schemaSources"]), stringList(params["schemaRoots"]), getString(params, "schemaDescriptorBase64"))
+	if err != nil {
+		return nil, err
+	}
+	decoded, err := schemas.ToJSON(getString(params, "messageType"), payload)
+	if err != nil {
+		return nil, err
+	}
+	return fieldDocument(string(decoded), false), nil
 }
 
 func flowMatchesHost(raw, host string) bool {

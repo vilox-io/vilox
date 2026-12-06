@@ -86,7 +86,19 @@ func (s *LocalSource) PackagePath(entry StoreEntry) (string, error) {
 	if err != nil {
 		return "", errors.New("PLUGIN_SOURCE_PACKAGE_MISSING")
 	}
-	if !info.IsDir() && filepath.Ext(path) != ".zip" {
+	// A source package is either an unpacked directory or one archive. The
+	// archive extensions are the ones the packager and direct --source
+	// installs already accept: .zip generically, .vilox-plugin as the
+	// product's own package artifact.
+	if info.IsDir() {
+		return path, nil
+	}
+	if !info.Mode().IsRegular() {
+		return "", errors.New("PLUGIN_SOURCE_PACKAGE_MISSING")
+	}
+	switch filepath.Ext(path) {
+	case ".zip", ".vilox-plugin":
+	default:
 		return "", errors.New("PLUGIN_SOURCE_PACKAGE_MISSING")
 	}
 	return path, nil

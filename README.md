@@ -182,7 +182,7 @@ MCP 服务：
 vilox mcp
 ```
 
-MCP 按资源提供 13 个工具：`vilox_workspace`、`vilox_device`、`vilox_app`、`vilox_case`、`vilox_run`、`vilox_capture`、`vilox_mock`、`vilox_env`、`vilox_context`、`vilox_plugin`、`vilox_task`、`vilox_model`、`vilox_engine`。调用参数形如：
+MCP 按资源提供 14 个工具：`vilox_workspace`、`vilox_device`、`vilox_app`、`vilox_case`、`vilox_run`、`vilox_capture`、`vilox_mock`、`vilox_env`、`vilox_context`、`vilox_plugin`、`vilox_task`、`vilox_agent`、`vilox_model`、`vilox_engine`。调用参数形如：
 
 ```json
 {"action":"list","workspaceId":"WORKSPACE_ID","params":{}}

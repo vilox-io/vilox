@@ -42,17 +42,19 @@ vilox device prepare --device DEVICE_ID
 仓库 `lab/` 是受控演示靶场：三个平台的 demo App、一个确定性后端和一批 `.vilox.ts` 用例。以 Android 为例构建 APK：
 
 ```sh
-.toolchains/gradle-8.13/bin/gradle -p lab/app/android :app:assembleRelease --no-daemon
+.toolchains/gradle-8.13/bin/gradle -p lab/app/android :app:assembleWebviewAcceptance --no-daemon
 ```
 
-产物在 `lab/app/android/app/build/outputs/apk/release/app-release.apk`。
+产物在 `lab/app/android/app/build/outputs/apk/webviewAcceptance/app-webviewAcceptance.apk`。
+
+用 `webviewAcceptance` 而不是 `release`：网络用例要走 Vilox 代理做 TLS 解密，Vilox CA 装在设备的用户证书库，而 Android 只有 debuggable 的 App 才信任用户证书（`debug-overrides`）。`webviewAcceptance` 与 release 同一份签名和代码，只是开了 `debuggable`，所以能被 Vilox 抓包；`release` 不可调试，TLS 握手会在代理处失败。
 
 用 `lab/` 作为工作区根创建工作区，再把包装到设备上：
 
 ```sh
 vilox workspace create --root "$PWD/lab" --name lab
 export VILOX_WORKSPACE=<上一步返回的 workspaceId>
-vilox app install --device DEVICE_ID --path app/android/app/build/outputs/apk/release/app-release.apk
+vilox app install --device DEVICE_ID --path app/android/app/build/outputs/apk/webviewAcceptance/app-webviewAcceptance.apk
 ```
 
 `--path` 是工作区相对路径（这里工作区根是 `lab/`）。
