@@ -225,6 +225,21 @@
   white-space: nowrap;
 }
 
+/* offline/unauthorized transport 的降级行:如实呈现为不可选的灰化行,
+   不影响其他设备,也不升格成平台级横幅。 */
+.device-list-row.is-degraded {
+  cursor: default;
+  opacity: 0.58;
+}
+
+.device-list-row.is-degraded:hover {
+  background: transparent;
+}
+
+.device-list-row.is-degraded strong {
+  font-weight: 500;
+}
+
 .device-list-add {
   display: flex;
   align-items: center;
@@ -364,6 +379,43 @@
   box-shadow:
     inset 0 0 0 1px var(--device-inner-border),
     0 12px 32px rgba(0, 0, 0, 0.18);
+}
+
+/* 检查模式的强提示:描边变色 + 顶部状态徽标,让用户一眼看出
+   此时点击屏幕是选控件,不会操控设备。 */
+.device-live-frame.is-inspecting {
+  border-color: var(--accent);
+  box-shadow:
+    inset 0 0 0 1px var(--accent-border),
+    0 0 0 3px var(--accent-soft),
+    0 12px 32px rgba(0, 0, 0, 0.18);
+}
+
+.device-inspect-badge {
+  position: absolute;
+  top: var(--s2);
+  left: 50%;
+  z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: calc(100% - var(--s4));
+  padding: 4px 9px;
+  border: 1px solid var(--accent-border);
+  border-radius: var(--radius-control);
+  background: var(--device-overlay);
+  color: var(--text-on-dark);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 16px;
+  white-space: nowrap;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+.device-inspect-badge svg {
+  flex: 0 0 12px;
+  color: var(--accent);
 }
 
 .device-live-frame .live-preview {
