@@ -82,3 +82,9 @@ vilox app uninstall --device DEVICE_ID --app com.example.app
 ## 占用
 
 一台设备同一时间只属一个属主：运行中的用例会占住设备，手动操作遇 `DEVICE_BUSY` 说明设备正被运行占用，等运行结束或用 `vilox run cancel` 取消。
+
+`device list` 会在本 Engine 进程内如实标出运行占用：`occupiedRun` 是持有设备的 run，`occupiedCase` 是当前执行到的工作区用例，`preparedWorkspace`/`ready` 表示这台设备在本进程里的准备事实。
+
+运行占用期间 `device observe` 不再向设备执行器争用界面读取槽。若当前用例已经产生校验观察，返回该证据帧并标记 `source=run-evidence`、`stale=true`、`capturedAt`、`observationId`、`runId`、`casePath`/`caseId`；它只是执行证据快照，不是实时画面。若还没有任何证据帧，返回 `DEVICE_OBSERVATION_EXECUTING`，表示设备正在执行用例、暂时无可展示快照。
+
+证据帧可能只有截图或只有界面树：`tree=true` 时要的界面树缺失不会报错，只返回现有内容（此时 `tree` 缺省）；只有既无截图也无界面树时才返回 `DEVICE_OBSERVATION_EXECUTING`。

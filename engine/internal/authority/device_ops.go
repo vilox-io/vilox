@@ -6,6 +6,7 @@ import (
 	"errors"
 	"image/jpeg"
 	"image/png"
+	"time"
 
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/occupy"
@@ -13,9 +14,29 @@ import (
 )
 
 type Observation struct {
-	Screenshot []byte
-	Tree       []contracts.UINode
-	AppID      string
+	Screenshot    []byte
+	Tree          []contracts.UINode
+	AppID         string
+	Source        string
+	Stale         bool
+	CapturedAt    string
+	ObservationID string
+	RunID         string
+	CasePath      string
+	CaseID        string
+}
+
+// RunObservation is the execution owner's latest validated frame available
+// for honest read-only inspection while the device UI slot is busy.
+type RunObservation struct {
+	Screenshot    []byte
+	Tree          []contracts.UINode
+	AppID         string
+	CapturedAt    string
+	ObservationID string
+	RunID         string
+	CasePath      string
+	CaseID        string
 }
 
 type ActRequest struct {
@@ -33,8 +54,25 @@ type Point struct {
 }
 
 func (a *Authority) ObserveDevice(ctx context.Context, id string, tree bool) (Observation, error) {
-	release, err := a.holdDeviceRead(id, "studio")
+	// A run owns both the device screen and the executor's single UI read
+	// slot; reading beside it would either race the executor or return a
+	// frame the run is about to replace. The run's validated evidence is the
+	// honest answer instead, and it needs no hold of its own.
+	if a.occupancy.WriteOwner(id).Run != "" {
+		return a.runEvidence(id)
+	}
+	// Not run-occupied: this is a real device read and must serialize with
+	// execution and other UI reads on the executor's single observation slot.
+	release, err := a.occupancy.AcquireNativeRead(id, "studio")
 	if err != nil {
+		if !errors.Is(err, occupy.ErrBusy) {
+			return Observation{}, err
+		}
+		// A run may have acquired between the check above and this lock. Its
+		// evidence is still the right answer; any other holder is DEVICE_BUSY.
+		if a.occupancy.WriteOwner(id).Run != "" {
+			return a.runEvidence(id)
+		}
 		return Observation{}, err
 	}
 	defer release()
@@ -59,7 +97,38 @@ func (a *Authority) ObserveDevice(ctx context.Context, id string, tree bool) (Ob
 			}
 		}
 	}
-	return Observation{Screenshot: screenshot, Tree: native.Tree, AppID: native.AppContext}, nil
+	return Observation{
+		Screenshot: screenshot, Tree: native.Tree, AppID: native.AppContext,
+		Source: "live", Stale: false, CapturedAt: time.Now().UTC().Format(time.RFC3339Nano),
+	}, nil
+}
+
+// runEvidence returns the latest validated execution frame for a device that a
+// run currently occupies. A frame may carry only pixels or only a tree; both
+// are usable evidence. Only a missing frame is DEVICE_OBSERVATION_EXECUTING.
+func (a *Authority) runEvidence(deviceID string) (Observation, error) {
+	frame, ok := a.runObservation(deviceID)
+	if !ok || (len(frame.Screenshot) == 0 && len(frame.Tree) == 0) {
+		return Observation{}, errors.New("DEVICE_OBSERVATION_EXECUTING: device is executing a run and no observation evidence is available yet")
+	}
+	capturedAt := frame.CapturedAt
+	if capturedAt == "" {
+		capturedAt = time.Now().UTC().Format(time.RFC3339Nano)
+	}
+	screenshot := frame.Screenshot
+	if len(screenshot) != 0 {
+		if image, decodeErr := png.Decode(bytes.NewReader(screenshot)); decodeErr == nil {
+			var encoded bytes.Buffer
+			if encodeErr := jpeg.Encode(&encoded, image, &jpeg.Options{Quality: 82}); encodeErr == nil {
+				screenshot = encoded.Bytes()
+			}
+		}
+	}
+	return Observation{
+		Screenshot: screenshot, Tree: frame.Tree, AppID: frame.AppID,
+		Source: "run-evidence", Stale: true, CapturedAt: capturedAt,
+		ObservationID: frame.ObservationID, RunID: frame.RunID, CasePath: frame.CasePath, CaseID: frame.CaseID,
+	}, nil
 }
 
 func (a *Authority) ActDevice(ctx context.Context, id string, request ActRequest) error {

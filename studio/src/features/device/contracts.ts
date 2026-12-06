@@ -47,11 +47,29 @@ export async function observeDevice(
   const value = await featureCall("device.observe", workspace, { deviceId, tree });
   if (!value || typeof value !== "object" || typeof (value as { screenshot?: unknown }).screenshot !== "string")
     throw new StudioError("DEVICE_OBSERVE_INVALID", "设备没有返回有效画面。");
-  const observation = value as { screenshot: string; appId?: unknown; tree?: unknown };
+  const observation = value as {
+    screenshot: string;
+    appId?: unknown;
+    tree?: unknown;
+    source?: unknown;
+    stale?: unknown;
+    capturedAt?: unknown;
+    observationId?: unknown;
+    runId?: unknown;
+    casePath?: unknown;
+    caseId?: unknown;
+  };
   return {
     screenshot: observation.screenshot,
     appId: typeof observation.appId === "string" ? observation.appId : "",
     tree: Array.isArray(observation.tree) ? observation.tree as UINode[] : undefined,
+    source: observation.source === "run-evidence" ? "run-evidence" : "live",
+    stale: observation.stale === true,
+    capturedAt: typeof observation.capturedAt === "string" ? observation.capturedAt : "",
+    observationId: typeof observation.observationId === "string" ? observation.observationId : undefined,
+    runId: typeof observation.runId === "string" ? observation.runId : undefined,
+    casePath: typeof observation.casePath === "string" ? observation.casePath : undefined,
+    caseId: typeof observation.caseId === "string" ? observation.caseId : undefined,
   };
 }
 

@@ -26,6 +26,12 @@
 
 设备正被另一个属主占用——通常是一个正在运行的批次。等设备空闲，或 `vilox run list` 找到占用中的运行后用 `vilox run cancel` 取消。
 
+### `DEVICE_OBSERVATION_EXECUTING`
+
+来源：`engine/internal/authority/device_ops.go`。
+
+设备正在执行用例，`device observe` 不能抢设备端唯一的界面读取槽；当前执行格也还没有产生可展示的校验观察证据。等执行产生证据后，同一接口会返回 `source=run-evidence`、`stale=true` 的快照；等运行结束后会恢复实时读取。
+
 ### `CASE_NOT_FOUND`
 
 来源：`engine/internal/orchestrator/run_files.go`。

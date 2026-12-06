@@ -125,11 +125,46 @@
         },
         "appId": {
           "type": "string"
+        },
+        "source": {
+          "type": "string",
+          "enum": [
+            "live",
+            "run-evidence"
+          ],
+          "description": "live means this call read the device now; run-evidence means a run occupies the device and this is the latest validated execution evidence frame."
+        },
+        "stale": {
+          "type": "boolean",
+          "description": "True when the observation is retained execution evidence rather than a current device read."
+        },
+        "capturedAt": {
+          "type": "string",
+          "description": "RFC3339 capture time of the returned frame."
+        },
+        "observationId": {
+          "type": "string",
+          "description": "Engine observation identifier for a run evidence frame."
+        },
+        "runId": {
+          "type": "string",
+          "description": "Run occupying the device when source is run-evidence."
+        },
+        "casePath": {
+          "type": "string",
+          "description": "Case path executing when the evidence frame was captured."
+        },
+        "caseId": {
+          "type": "string",
+          "description": "Run cell case identifier executing when the evidence frame was captured."
         }
       },
       "required": [
         "screenshot",
-        "appId"
+        "appId",
+        "source",
+        "stale",
+        "capturedAt"
       ],
       "additionalProperties": false
     },
@@ -13739,7 +13774,7 @@
       "workspace": "required",
       "cli": "device observe",
       "mcp": "vilox_device",
-      "description": "Capture a screenshot and optionally the interface tree.",
+      "description": "Capture a screenshot and optionally the interface tree. While a run occupies the device this returns the run's latest validated evidence frame instead of contending for the device's single UI read slot, marked source=run-evidence and stale=true; a frame may carry only pixels or only a tree. When the run has not produced any evidence yet it fails with DEVICE_OBSERVATION_EXECUTING. Live reads (source=live, stale=false) are available whenever no run occupies the device.",
       "mcpPolicy": "device",
       "result": {
         "$ref": "#/$defs/DeviceObservation"

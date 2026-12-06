@@ -6,6 +6,7 @@ const deviceReasons: Record<string, string> = {
   "PREPARATION_ARTIFACT_BUDGET": "执行器安装文件超过大小限制",
   "WORKSPACE_REQUIRED": "请先选择工作区",
   "DEVICE_BUSY": "设备正在执行其他操作",
+  "DEVICE_OBSERVATION_EXECUTING": "设备正在执行用例，暂时没有可展示的执行证据快照；执行产生校验证据后即可查看。",
   "NATIVE_SESSION_NOT_IDLE": "原执行器仍在工作，请稍后重试",
   "IOS_TARGET_REQUIRED": "无法识别 iOS 设备目标",
   "IOS_TARGET_KIND_REQUIRED": "无法确定 iOS 设备类型",

@@ -233,7 +233,12 @@ func (o *Orchestrator) executeDeviceBatch(deviceID string, batch []*queuedCell) 
 		}
 		return
 	}
+	o.Authority.DescribeDeviceRun(deviceID, batch[0].state.run.ID(), "", "")
 	defer release()
+	// Evidence belongs to the run that produced it. Clear it while the write
+	// hold still fences other runs, so the next run never sees this frame as
+	// its own execution evidence.
+	defer o.clearRunObservation(deviceID)
 	defer o.appCommits.Delete(deviceID)
 	commit := batch[0].state.run.Plan().App.Commit
 	if commit == "" {

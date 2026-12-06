@@ -44,9 +44,24 @@ func (s *Server) deviceOperation(ctx context.Context, _ authz.Principal, r contr
 		result := map[string]any{
 			"screenshot": base64.StdEncoding.EncodeToString(observation.Screenshot),
 			"appId":      observation.AppID,
+			"source":     observation.Source,
+			"stale":      observation.Stale,
+			"capturedAt": observation.CapturedAt,
 		}
-		if boolean(x, "tree") {
+		if boolean(x, "tree") && observation.Tree != nil {
 			result["tree"] = observation.Tree
+		}
+		if observation.ObservationID != "" {
+			result["observationId"] = observation.ObservationID
+		}
+		if observation.RunID != "" {
+			result["runId"] = observation.RunID
+		}
+		if observation.CasePath != "" {
+			result["casePath"] = observation.CasePath
+		}
+		if observation.CaseID != "" {
+			result["caseId"] = observation.CaseID
 		}
 		return result, nil
 	case "device.act":

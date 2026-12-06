@@ -1,0 +1,36 @@
+/* 三栏拖拽柄：6px 热区贴在栏边界上，悬停/拖拽时透出 accent。 */
+.resize-handle{
+  position: relative;
+  flex: 0 0 0;
+  width: 0;
+  z-index: 5;
+  cursor: col-resize;
+  touch-action: none;
+}
+.resize-handle::before{
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -3px;
+  width: 6px;
+}
+.resize-handle::after{
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -0.5px;
+  width: 1px;
+  background: transparent;
+  transition: background-color var(--transition-fast);
+}
+.resize-handle:hover::after,
+.resize-handle.is-dragging::after{
+  background: var(--accent);
+}
+.resize-handle.is-dragging::before{
+  /* 拖拽中放大热区，防止快速移动时滑脱。 */
+  left: -6px;
+  width: 12px;
+}

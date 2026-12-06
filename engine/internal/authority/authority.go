@@ -17,6 +17,7 @@ type Authority struct {
 	mu                sync.Mutex
 	providers         map[string]providers.Provider
 	occupancy         *occupy.Table
+	runObservations   func(deviceID string) (RunObservation, bool)
 	aliases           map[string]string
 	prepared          map[string]contracts.Device
 	preparedWorkspace map[string]string
@@ -80,6 +81,25 @@ func (a *Authority) SetAliases(aliases map[string]string) {
 		a.aliases[id] = name
 	}
 	a.mu.Unlock()
+}
+
+// SetRunObservationProvider wires the execution owner's current in-memory
+// observation evidence into manual device observation. The Authority owns the
+// occupancy fact; the run executor owns the frames it validated.
+func (a *Authority) SetRunObservationProvider(provider func(deviceID string) (RunObservation, bool)) {
+	a.mu.Lock()
+	a.runObservations = provider
+	a.mu.Unlock()
+}
+
+func (a *Authority) runObservation(deviceID string) (RunObservation, bool) {
+	a.mu.Lock()
+	provider := a.runObservations
+	a.mu.Unlock()
+	if provider == nil {
+		return RunObservation{}, false
+	}
+	return provider(deviceID)
 }
 
 func stableDeviceID(platform, identityRef string) string {
