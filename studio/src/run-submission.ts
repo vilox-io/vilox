@@ -172,7 +172,7 @@ export async function getRun(workspace: string, runId: string) {
 
 async function startRun(
   workspace: string,
-  params: { cases: string[]; deviceIds: string[]; kind?: RunKind; repeat?: number; scene?: string },
+  params: { cases: string[]; deviceIds: string[]; kind?: RunKind; repeat?: number; order?: "sequential" | "random"; seed?: number; scene?: string },
 ) {
   const value = await rpc<{ runId: string }>("run.start", workspace, params);
   if (!value?.runId) throw new Error("运行未返回 runId");

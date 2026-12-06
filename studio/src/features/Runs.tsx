@@ -8,9 +8,11 @@ import {
   Plus,
   RotateCcw,
   Search,
+  SquareCode,
 } from "lucide-react";
 import { useStudio } from "../StudioContext";
 import { uploadEngineFile } from "../engine-upload";
+import { caseApi } from "./cases/api";
 import {
   type CaseSummary,
   type DeviceLike,
@@ -49,6 +51,7 @@ import {
   Badge,
   Button,
   Dialog,
+  Drawer,
   EmptyState,
   Menu,
   PageHeader,
@@ -122,6 +125,11 @@ function runKindLabel(kind?: string) {
   if (kind === "qualify" || kind === "qualification") return "资格验证";
   if (kind === "regression") return "回归运行";
   return "运行";
+}
+
+function runOrderLabel(order?: string) {
+  if (order && order !== "random" && order !== "sequential") return order;
+  return order === "random" ? "随机" : "顺序";
 }
 
 function summaryTitle(titles: string[]) {
@@ -401,12 +409,14 @@ function ResultMatrix({
   devices,
   selectedKey,
   onSelect,
+  onShowSource,
 }: {
   rows: MatrixRow[];
   deviceIds: string[];
   devices: readonly DeviceLike[];
   selectedKey: string;
   onSelect: (cell: RunCell) => void;
+  onShowSource: (path: string) => void;
 }) {
   /* 矩阵按测试文件分组：一个文件一段，段头可折叠。
      宽表格不用 table 布局（首列会被压扁），改用 CSS grid +  sticky
@@ -473,20 +483,30 @@ function ResultMatrix({
         const isCollapsed = collapsed.has(group.path);
         return (
           <section className="s4-matrix-group" key={group.path}>
-            <button
-              type="button"
-              className="s4-matrix-group-head"
-              aria-expanded={!isCollapsed}
-              onClick={() => toggleGroup(group.path)}
-            >
-              {isCollapsed
-                ? <ChevronRight size={14} strokeWidth={1.75} />
-                : <ChevronDown size={14} strokeWidth={1.75} />}
-              <strong title={group.path}>{group.path}</strong>
-              <span className="s4-matrix-group-stats">
-                {group.passed}/{group.total} 通过{group.failed ? ` · ${group.failed} 失败` : ""}
-              </span>
-            </button>
+            <div className="s4-matrix-group-head">
+              <button
+                type="button"
+                className="s4-matrix-group-toggle"
+                aria-expanded={!isCollapsed}
+                onClick={() => toggleGroup(group.path)}
+              >
+                {isCollapsed
+                  ? <ChevronRight size={14} strokeWidth={1.75} />
+                  : <ChevronDown size={14} strokeWidth={1.75} />}
+                <strong title={group.path}>{group.path}</strong>
+                <span className="s4-matrix-group-stats">
+                  {group.passed}/{group.total} 通过{group.failed ? ` · ${group.failed} 失败` : ""}
+                </span>
+              </button>
+              <button
+                type="button"
+                className="s4-matrix-source-link"
+                onClick={() => onShowSource(group.path)}
+              >
+                <SquareCode size={14} strokeWidth={1.75} />
+                源码
+              </button>
+            </div>
             {!isCollapsed && group.rows.map(row => (
               <div className="s4-matrix-row" role="row" key={row.caseId}>
                 <div className="s4-matrix-case s4-matrix-sticky" role="rowheader">
@@ -858,7 +878,7 @@ function RunDetail({
 }
 
 export default function RunsPage() {
-  const { workspace, workspaceInfo, devices, online, route, subscribeEngineEvents } = useStudio();
+  const { workspace, workspaceInfo, devices, online, route, subscribeEngineEvents, setPage } = useStudio();
   const [runs, setRuns] = useState<RunSummary[]>([]);
   const [caseIndex, setCaseIndex] = useState<Map<string, CaseSummary>>(new Map());
   const [selectedRunId, setSelectedRunId] = useState("");
@@ -887,6 +907,10 @@ export default function RunsPage() {
   const [flowsLoading, setFlowsLoading] = useState(false);
   const [flowsError, setFlowsError] = useState("");
   const [selectedFlowId, setSelectedFlowId] = useState("");
+  const [sourcePath, setSourcePath] = useState("");
+  const [sourceText, setSourceText] = useState("");
+  const [sourceLoading, setSourceLoading] = useState(false);
+  const [sourceError, setSourceError] = useState("");
   const appliedRouteRun = useRef("");
   const eventTimer = useRef<number | undefined>(undefined);
 
@@ -899,7 +923,32 @@ export default function RunsPage() {
     setLoaded(null);
     setListError("");
     setDetailError("");
+    setSourcePath("");
+    setSourceText("");
+    setSourceError("");
   }, [workspace]);
+
+  useEffect(() => {
+    if (!sourcePath || !workspace || !online) return;
+    let active = true;
+    setSourceLoading(true);
+    setSourceError("");
+    setSourceText("");
+    void caseApi.read(workspace, sourcePath)
+      .then(value => {
+        if (!active) return;
+        setSourceText(value.source);
+      })
+      .catch(reason => {
+        if (active) setSourceError(reason instanceof Error ? reason.message : "源码读取失败");
+      })
+      .finally(() => {
+        if (active) setSourceLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [sourcePath, workspace, online]);
 
   useEffect(() => {
     if (!workspace || !online) return;
@@ -981,6 +1030,7 @@ export default function RunsPage() {
 
   const selectedRun = loaded?.run.runId === selectedRunId ? loaded.run : undefined;
   const selectedResult = selectedRun ? loaded?.result ?? null : null;
+  const sourceLines = useMemo(() => sourceText.replace(/\r\n/g, "\n").split("\n"), [sourceText]);
   const matrix = useMemo(
     () => buildMatrix(selectedRun, selectedResult, caseIndex),
     [selectedRun, selectedResult, caseIndex],
@@ -1345,6 +1395,10 @@ export default function RunsPage() {
                     <div className="s4-run-head-title">
                       <h2>{runKindLabel(selectedRun.kind)}</h2>
                       <RunStatusBadge status={selectedRun.status} />
+                      <Badge tone="muted">{runOrderLabel(selectedRun.order)}</Badge>
+                      {selectedRun.order === "random" && selectedRun.seed !== undefined && (
+                        <Badge tone="muted">seed {selectedRun.seed}</Badge>
+                      )}
                       {selectedRun.rerunOf && <Badge tone="muted">重跑 {selectedRun.rerunOf.slice(0, 8)}</Badge>}
                     </div>
                     <p>
@@ -1377,6 +1431,7 @@ export default function RunsPage() {
                     devices={deviceList}
                     selectedKey={selectedCellKey}
                     onSelect={cell => setSelectedCellKey(cellKey(cell.caseId, cell.deviceId))}
+                    onShowSource={setSourcePath}
                   />
                 </div>
               </>
@@ -1440,6 +1495,43 @@ export default function RunsPage() {
         currentRunId={selectedRunId}
         devices={deviceList}
       />
+      <Drawer
+        open={Boolean(sourcePath)}
+        onClose={() => setSourcePath("")}
+        title={sourcePath || "用例源码"}
+        width={720}
+        footer={
+          <>
+            <span className="s4-pane-count">只读源码</span>
+            <Button
+              variant="secondary"
+              onClick={() => {
+                setSourcePath("");
+                setPage("cases");
+              }}
+            >
+              在编辑器中打开
+            </Button>
+          </>
+        }
+      >
+        {sourceLoading ? (
+          <Skeleton lines={10} />
+        ) : sourceError ? (
+          <p className="s4-inline-error" role="alert">{sourceError}</p>
+        ) : sourceText ? (
+          <div className="s4-code-block s4-source-code" aria-label={`${sourcePath} 源码`}>
+            {sourceLines.map((line, index) => (
+              <div className="s4-source-line" key={index}>
+                <span className="s4-source-number">{index + 1}</span>
+                <code>{line || " "}</code>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <EmptyState title="没有源码" description="这个用例文件没有可显示的源码。" />
+        )}
+      </Drawer>
       <Dialog
         open={cancelOpen}
         onClose={() => setCancelOpen(false)}

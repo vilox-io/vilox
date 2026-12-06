@@ -4,10 +4,13 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"os"
 	"path"
 	"path/filepath"
@@ -32,6 +35,8 @@ type RunRequest struct {
 	Commits     map[string]rundir.Commit
 	Kind        string
 	Repeat      int
+	Order       string
+	Seed        *int64
 	Project     string
 	Scene       map[string]any
 	RerunOf     string
@@ -75,6 +80,16 @@ func (o *Orchestrator) StartFiles(ctx context.Context, workspace string, request
 	}
 	if repeat < 1 {
 		return "", errors.New("RUN_REPEAT_INVALID")
+	}
+	order := request.Order
+	if order == "" {
+		order = "sequential"
+	}
+	if order != "sequential" && order != "random" {
+		return "", errors.New("RUN_ORDER_INVALID")
+	}
+	if order != "random" && request.Seed != nil {
+		return "", errors.New("RUN_SEED_REQUIRES_RANDOM_ORDER")
 	}
 	w, err := o.Workspace(ctx, workspace)
 	if err != nil {
@@ -149,15 +164,22 @@ func (o *Orchestrator) StartFiles(ctx context.Context, workspace string, request
 		environment = nil
 	}
 	plan := rundir.Plan{
-		Kind: kind, Repeat: repeat, RerunOf: request.RerunOf,
+		Kind: kind, Order: order, Repeat: repeat, RerunOf: request.RerunOf,
 		Cases: cases, Devices: append([]string{}, request.Devices...),
 		Cells:       append([]rundir.CellRef{}, request.Cells...),
 		App:         app,
 		Environment: environment, Scene: request.Scene, Commits: commits,
 	}
+	if request.Seed != nil {
+		plan.Seed = request.Seed
+	}
 	run, err := rundir.Create(w.Root, plan)
 	if err != nil {
 		return "", err
+	}
+	seed := int64(0)
+	if run.Plan().Seed != nil {
+		seed = *run.Plan().Seed
 	}
 	tests := map[string]workersup.ManifestTest{}
 	for _, test := range definition.Manifest {
@@ -182,6 +204,11 @@ func (o *Orchestrator) StartFiles(ctx context.Context, workspace string, request
 			count++
 		}
 	}
+	if order == "random" {
+		for deviceID, batch := range batches {
+			shuffleQueuedCells(batch, seed, deviceID)
+		}
+	}
 	if count == 0 {
 		cancel(nil)
 		_ = run.Finish(rundir.StatusSkipped)
@@ -200,6 +227,14 @@ func (o *Orchestrator) StartFiles(ctx context.Context, workspace string, request
 	o.runMu.Unlock()
 	definitionOwned = false
 	return run.ID(), nil
+}
+
+func shuffleQueuedCells(cells []*queuedCell, seed int64, deviceID string) {
+	sum := sha256.Sum256([]byte(fmt.Sprintf("%020d\x00%s", seed, deviceID)))
+	random := rand.New(rand.NewPCG(binary.BigEndian.Uint64(sum[:8]), binary.BigEndian.Uint64(sum[8:16])))
+	random.Shuffle(len(cells), func(i, j int) {
+		cells[i], cells[j] = cells[j], cells[i]
+	})
 }
 
 // A run can only execute on a device whose runtime kind the platform
@@ -624,6 +659,7 @@ func (o *Orchestrator) RerunFileRun(ctx context.Context, workspace, runID string
 	}
 	return o.StartFiles(ctx, workspace, RunRequest{
 		Cases: paths, Devices: devices, Cells: selected, Kind: plan.Kind, Repeat: plan.Repeat,
+		Order: plan.Order, Seed: plan.Seed,
 		App: RunApp{
 			Platform: plan.App.Platform, Source: plan.App.Source,
 			Build: plan.App.Build, Commit: plan.App.Commit, Path: plan.App.Path,
@@ -809,6 +845,12 @@ func (o *Orchestrator) ExportFileRun(ctx context.Context, workspace, runID strin
 		"runId": runID, "kind": plan.Kind, "repeat": plan.Repeat, "rerunOf": plan.RerunOf,
 		"cases": exportedPlan.Cases, "devices": exportedPlan.Devices, "cells": exportedPlan.Cells, "appRef": plan.App,
 		"environment": plan.Environment, "scene": plan.Scene, "commits": plan.Commits,
+	}
+	if plan.Order != "" {
+		bundle["order"] = plan.Order
+	}
+	if plan.Seed != nil {
+		bundle["seed"] = *plan.Seed
 	}
 	raw, err := json.MarshalIndent(bundle, "", "  ")
 	if err != nil {
