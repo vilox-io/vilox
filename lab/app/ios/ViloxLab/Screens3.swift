@@ -538,7 +538,7 @@ struct StartupScreen: View {
         startupTask?.cancel()
         state = "showing"
         startupTask = Task { @MainActor in
-            do { try await Task.sleep(nanoseconds: 2_000_000_000) }
+            do { try await Task.sleep(nanoseconds: 6_000_000_000) }
             catch { return }
             guard !Task.isCancelled else { return }
             state = "completed"
