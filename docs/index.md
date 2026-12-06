@@ -2,6 +2,8 @@
 
 Vilox 是本地优先的移动 App 验证工作台：把设备操作、用例、网络抓包和 Mock、运行证据放在同一个 Engine 上，供命令行（CLI）、MCP 和浏览器中的 Studio 使用。
 
+首页会话是 Vilox 的移动验证任务执行 loop，不是通用 coding agent；插件商店当前是插件源、版本检测/更新和凭据注入，不是完整商城。外部 Codex/Pi 仍负责项目代码。
+
 支持 Android、iOS、HarmonyOS 三端的模拟器和真机。
 
 ## 目录
@@ -12,6 +14,8 @@ Vilox 是本地优先的移动 App 验证工作台：把设备操作、用例、
 - [devices.md](devices.md)：三端模拟器和真机的连接方式、无线调试、执行器就绪与 CA 状态。
 - [cli-and-mcp.md](cli-and-mcp.md)：CLI 与 MCP 的概念，以及如何接入 Codex / Claude。
 - [plugins.md](plugins.md)：插件 manifest 的全部字段和一个最小插件示例。
+- [product-boundaries.md](product-boundaries.md)：首页会话、插件商店与外部 agent 的产品边界。
+- [contract-review-agent-loop-and-plugin-store.md](contract-review-agent-loop-and-plugin-store.md)：agent loop 与插件商店的契约缺口建议。
 - [troubleshooting.md](troubleshooting.md)：常见错误码的原因和处理办法。
 
 ## 命令参考

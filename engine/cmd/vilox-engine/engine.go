@@ -255,7 +255,7 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 		return e
 	}
 	defer logs.Close()
-	server := &api.Server{Media: media, Logs: logs, Store: db, Authority: a, Orchestrator: orch, Net: n, Model: gateway, Protocol: protocolSources, Socket: c.socket, OperatorSocket: client.OperatorSocket(c.socket)}
+	server := &api.Server{Media: media, Logs: logs, Store: db, Evidence: ev, Authority: a, Orchestrator: orch, Net: n, Model: gateway, Protocol: protocolSources, Socket: c.socket, OperatorSocket: client.OperatorSocket(c.socket)}
 	var inheritedStudio *net.TCPListener
 	if taken != nil {
 		server.Inherited = &api.InheritedListeners{Restricted: taken.Restricted, Operator: taken.Operator}

@@ -9,6 +9,8 @@ Vilox 的核心是单进程的 Engine。CLI（`vilox`）和 MCP 共用 Engine �
 - MCP：`vilox mcp` 在 stdio 上起一个 MCP 服务，把方法按资源聚成 13 个工具。
 - Studio：在浏览器里打开的工作台，使用同一套 Engine 接口。
 
+首页会话是 Vilox 自己的移动验证任务 loop，不是通用 coding agent；Codex、Pi 等外部 agent 负责项目代码，需要验证时再通过同一套 CLI/MCP 调用 Vilox。完整边界见[产品边界](product-boundaries.md)。
+
 平台工具从 `ANDROID_HOME`、`OHOS_BASE_SDK_HOME` 等环境变量发现；登录常驻服务会在 `vilox service install` 时把这些变量写入 launchd plist。
 
 ## CLI 用法

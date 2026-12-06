@@ -4,7 +4,7 @@ package contracts
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "e7321744488cc983c4cd1836a3a9128b201e70ae5c60d4ee08e0b423b64f59db"
+const SchemaHash = "2d29c0c545e313534f04166edbf9b4afa173dea3ced22471239780533d95e0ce"
 const NativeSchemaHash = "9c9253fac2372845df9fdb836112371fd0451df68e67aaa35024055f9fdb1e9c"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
@@ -2623,6 +2623,13 @@ var Methods = map[string]MethodInfo{
 	"task.start":          {"run", true, false, "required", "task start", "vilox_task", "run", "Start a planned task.", "rpc", false},
 	"task.get":            {"view", false, false, "required", "task get", "vilox_task", "view", "Read a task.", "rpc", false},
 	"task.list":           {"view", false, false, "required", "task list", "vilox_task", "view", "List tasks.", "rpc", false},
+	"agent.create":        {"run", true, false, "required", "agent create", "vilox_agent", "run", "Create and advance a Vilox task-loop session for mobile testing and device operation.", "rpc", false},
+	"agent.get":           {"view", false, false, "required", "agent get", "vilox_agent", "view", "Read one Vilox task-loop session, including messages, tool calls, evidence references and pending approvals.", "rpc", false},
+	"agent.list":          {"view", false, false, "required", "agent list", "vilox_agent", "view", "List Vilox task-loop sessions in a workspace.", "rpc", false},
+	"agent.message":       {"run", true, false, "required", "agent message", "vilox_agent", "run", "Append a user message to a task-loop session and advance it.", "rpc", false},
+	"agent.step":          {"run", true, false, "required", "agent step", "vilox_agent", "run", "Advance a non-terminal task-loop session once.", "rpc", false},
+	"agent.approve":       {"run", true, false, "required", "agent approve", "vilox_agent", "run", "Approve or deny a pending high-risk task-loop operation.", "rpc", false},
+	"agent.cancel":        {"run", true, false, "required", "agent cancel", "vilox_agent", "run", "Cancel a non-terminal Vilox task-loop session.", "rpc", false},
 	"model.get":           {"view", false, false, "required", "model get", "vilox_model", "view", "Read model settings.", "rpc", false},
 	"model.set":           {"view", true, false, "required", "model set", "vilox_model", "view", "Update model settings.", "rpc", false},
 	"engine.status":       {"view", false, false, "optional", "engine status", "vilox_engine", "view", "Read Engine status.", "rpc", false},

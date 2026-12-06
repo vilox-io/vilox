@@ -21,12 +21,12 @@ const (
 )
 
 const (
-	ApprovalInstallApp       = "install_app"
-	ApprovalInstallCA        = "install_ca"
+	ApprovalInstallApp        = "install_app"
+	ApprovalInstallCA         = "install_ca"
 	ApprovalOccupancyConflict = "occupancy_conflict"
-	ApprovalOverwriteCase    = "overwrite_case"
-	ApprovalNewCase          = "new_case"
-	ApprovalNewMock          = "new_mock"
+	ApprovalOverwriteCase     = "overwrite_case"
+	ApprovalNewCase           = "new_case"
+	ApprovalNewMock           = "new_mock"
 )
 
 type Target struct {
@@ -80,28 +80,28 @@ type EvidenceRef struct {
 }
 
 type Approval struct {
-	ID       string         `json:"id"`
-	Kind     string         `json:"kind"`
-	Reason   string         `json:"reason"`
-	Method   string         `json:"method,omitempty"`
-	Params   json.RawMessage `json:"params,omitempty"`
-	Data     map[string]any `json:"data,omitempty"`
-	CreatedAt string        `json:"createdAt"`
+	ID        string          `json:"id"`
+	Kind      string          `json:"kind"`
+	Reason    string          `json:"reason"`
+	Method    string          `json:"method,omitempty"`
+	Params    json.RawMessage `json:"params,omitempty"`
+	Data      map[string]any  `json:"data,omitempty"`
+	CreatedAt string          `json:"createdAt"`
 }
 
 type Action struct {
-	Type      string          `json:"type"`
-	Method    string          `json:"method,omitempty"`
-	Params    json.RawMessage `json:"params,omitempty"`
-	Text      string          `json:"text,omitempty"`
-	Result    json.RawMessage `json:"result,omitempty"`
-	Reason    string          `json:"reason,omitempty"`
+	Type   string          `json:"type"`
+	Method string          `json:"method,omitempty"`
+	Params json.RawMessage `json:"params,omitempty"`
+	Text   string          `json:"text,omitempty"`
+	Result json.RawMessage `json:"result,omitempty"`
+	Reason string          `json:"reason,omitempty"`
 }
 
 const (
-	ActionTool        = "tool"
-	ActionAsk         = "ask"
-	ActionDone        = "done"
-	ActionFail        = "fail"
-	ActionWait        = "wait"
+	ActionTool = "tool"
+	ActionAsk  = "ask"
+	ActionDone = "done"
+	ActionFail = "fail"
+	ActionWait = "wait"
 )

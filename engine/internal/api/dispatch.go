@@ -45,6 +45,8 @@ func (s *Server) dispatch(ctx context.Context, p authz.Principal, r contracts.AP
 		return s.mockOperation(ctx, r.WorkspaceID, r.Method, r.Params)
 	case "task":
 		return s.taskOperation(ctx, p, r)
+	case "agent":
+		return s.agentOperation(ctx, p, r)
 	default:
 		return nil, errors.New("UNKNOWN_METHOD")
 	}

@@ -6,9 +6,21 @@ Codex 插件 `vilox` 提供一个 skill 入口 `$vilox`。可以从这里开始�
 
 Codex、Pi 等外部 agent 在各自的宿主中处理项目代码。需要验证时，可以连接名为 `vilox` 的 stdio MCP 服务，或直接调用 `vilox` CLI。源码配置使用 `./dist/vilox mcp`，打包安装后使用随包运行时的 `bin/vilox mcp`。接入参数见 [CLI 与 MCP](cli-and-mcp.md)。
 
+## 插件商店与凭据边界
+
+插件系统当前提供三件事：读取公司 GitLab 插件索引、检查/更新已安装的上游插件、把插件声明的运行凭据注入插件子进程。它不是上传、审核、评分、支付一体的完整商城。
+
+```sh
+vilox plugin store list
+vilox plugin check
+vilox plugin update --plugin-id PLUGIN_ID
+```
+
+商店索引由 Engine 进程环境中的 `VILOX_PLUGIN_STORE`（GitLab 项目 URL）和 `GITLAB_TOKEN` 读取；`plugin install` 目前仍从本地目录或包路径安装，直接从商店条目安装的能力尚未进入契约。插件运行凭据则来自 manifest 的 `requires.env` 声明，用户在设置页写入工作区环境变量后，Engine 只在调用插件子进程时注入，读取接口不返回值。两条凭据路径不要混用。
+
 ## Engine 业务插件
 
-开源底座不包含特定业务逻辑。插件在 `vilox-plugin.json` 中声明命令、协议解码器、知识/代码来源、环境、迁移和动作；Engine 只按声明调用插件命令，不知道具体业务的实现。本文字段以 `engine/internal/extensions/manifest.go` 为准。
+开源底座不包含特定业务逻辑。插件在 `vilox-plugin.json` 中声明命令、协议解码器、知识/代码来源、环境、迁移和动作；schemaVersion 2 还声明 `operations`、`upstream` 和 `requires`。Engine 只按声明调用插件命令，不知道具体业务的实现。本文字段以 `engine/internal/extensions/manifest.go` 为准。
 
 ## 安装与管理
 
@@ -26,11 +38,11 @@ vilox plugin remove --plugin-id PLUGIN_ID
 
 ## manifest 字段
 
-顶层必填：`schemaVersion`（目前恒为 `1`）、`id`、`name`、`version`、`kind`、`description`。
+顶层必填：`schemaVersion`（`1` 或 `2`）、`id`、`name`、`version`、`kind`、`description`。
 
 | 字段 | 类型 | 含义与约束 |
 | --- | --- | --- |
-| `schemaVersion` | number | 固定 `1`。 |
+| `schemaVersion` | number | `1` 或 `2`。`2` 增加 `operations`、`upstream`、`requires`。 |
 | `id` | string | 插件 ID，小写标识符（`^[a-z][a-z0-9]*(?:[.-][a-z0-9]+)*$`）。 |
 | `name` | string | 显示名，非空。 |
 | `version` | string | `x.y.z` 语义版本，可带预发布后缀。 |
@@ -48,6 +60,9 @@ vilox plugin remove --plugin-id PLUGIN_ID
 | `context` | object | `{search, read, publish}`：知识搜索/读取/发布命令。search 收 `{query, kinds}` 出 `{results}`；read 收 `{ref}` 出 `{ref, body, commit?}`；publish 收 `{title, body, source, ref, tags}` 出 `{url}`。 |
 | `actions` | array | 用户可调用动作，见下。 |
 | `migrations` | array | 迁移，见下。 |
+| `operations` | array | schemaVersion 2 的机器可读操作契约：`id`、`name`、`effect`（read/write/execute/admin）、`guard`（none/confirm/review/token-scope）、`command`、输入/输出 JSON Schema 和可选 CLI 投影。 |
+| `upstream` | object | schemaVersion 2 的商店追踪来源：`{repo, path, ref, commit}`；`commit` 是安装或更新时固定的提交。 |
+| `requires` | object | schemaVersion 2 的依赖声明：`{env, settings}`；缺失必需项时，依赖它的操作不可用。 |
 | `environment` | object | 环境声明，见下。 |
 | `settings` | array | 设置项，见下。 |
 | `settingsPath` | string | 设置存放路径，`~/` 开头的 home 相对路径。 |
@@ -102,6 +117,10 @@ vilox plugin remove --plugin-id PLUGIN_ID
 ### `settings[]`
 
 插件私有配置项，Engine 负责读写插件自己的配置文件，值不回显 secret。
+
+### `requires`
+
+schemaVersion 2 的依赖声明，格式为 `{env, settings}`；每项是 `{key, secret?, required?, description?}`。`env` 声明插件需要的环境变量，`settings` 声明插件需要的设置键。缺失 `required: true` 的项时，依赖它的操作不可用；secret 值只用于注入，不回显。
 
 | 字段 | 含义 |
 | --- | --- |

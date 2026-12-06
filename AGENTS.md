@@ -5,10 +5,12 @@
 
 ## 产品是什么
 
-- Vilox 是通用移动端测试底座，将来开源。换任何 App 都要能跑，要求快、准、稳、可信。B 站能力只在 `extensions/bilibili` 私有插件里，底座代码不得出现 B 站逻辑。
+- Vilox 是通用移动研发验证工作台，将来开源。换任何 App 都要能跑，要求快、准、稳、可信。B 站能力只在 `extensions/bilibili` 私有插件里，底座代码不得出现 B 站逻辑。
 - 组成：Engine（Go，单机单进程）、三端设备执行器（`device/`）、Worker（`@vilox/test` 用例运行时）、Studio（浏览器网页 UI）、CLI 与 MCP、插件。
 - CLI 和 MCP 与 Engine 方法一一对应，输出 JSON，不做交互式确认。AI 通过它们使用 Vilox，所以接口名、字段、错误码要能直接读懂，不能留已删机制的字段。
 - Vilox 只有一套产品、插件和 skill 身份：不再区分 Vilox Test / Vilox Dev；开发和测试都通过同一套 Vilox 能力完成。
+- 首页会话是 Vilox 的移动验证任务执行 loop，不是通用 coding agent。项目代码仍由 Codex/Pi 等外部 agent 负责；loop 只调用 Vilox 能力，高风险动作必须等用户确认。
+- 插件商店当前是插件源、版本检测/更新和凭据注入，不是完整商城。业务平台能力通过插件提供，底座和 `$vilox` skill 不内嵌 TAPD、知了、Fawkes、GitLab 等实现。
 - 鸿蒙 SDK 根目录统一用 `OHOS_BASE_SDK_HOME`；`HDC_HOME` 只保留为旧输入兼容。
 - `lab/` 是外部验收靶场，不属于产品。产品代码不得引用 `lab/`。
 - 将来会有云端派发用例、设备在异地。现在不做 Hub，但运行要能打包携带（运行包可导出、在另一台机器导入重跑），Engine 的接口不能依赖 Studio 的本地状态。
