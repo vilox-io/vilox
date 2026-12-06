@@ -229,7 +229,7 @@ export struct StartupScreen {
   startSplash(): void {
     this.cancelTimer();
     this.startupStatus = 'showing';
-    this.startupTimer = setTimeout(() => { this.startupStatus = 'completed'; this.startupTimer = -1; }, 2000);
+    this.startupTimer = setTimeout(() => { this.startupStatus = 'completed'; this.startupTimer = -1; }, 6000);
   }
 
   build() {
