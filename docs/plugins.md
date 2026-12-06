@@ -16,7 +16,7 @@ vilox plugin check
 vilox plugin update --plugin-id PLUGIN_ID
 ```
 
-商店索引由 Engine 进程环境中的 `VILOX_PLUGIN_STORE`（GitLab 项目 URL）和 `GITLAB_TOKEN` 读取；`plugin install` 目前仍从本地目录或包路径安装，直接从商店条目安装的能力尚未进入契约。插件运行凭据则来自 manifest 的 `requires.env` 声明，用户在设置页写入工作区环境变量后，Engine 只在调用插件子进程时注入，读取接口不返回值。两条凭据路径不要混用。
+商店索引由 Engine 进程环境中的 `VILOX_PLUGIN_STORE`（GitLab 项目 URL）和 `GITLAB_TOKEN` 读取；`plugin install` 统一处理两类安装：本地目录或包路径用 `--source`，商店/本地源条目用 `--store-id` 加 `--confirm`（scanStatus 为 failed 的一律拒绝）；`plugin store sources` 聚合所有源的安装、更新与凭据状态。插件运行凭据则来自 manifest 的 `requires.env` 声明，用户在设置页写入工作区环境变量后，Engine 只在调用插件子进程时注入，读取接口不返回值。两条凭据路径不要混用。
 
 ## Engine 业务插件
 
