@@ -67,6 +67,10 @@ export interface HomeSessionContext {
 
 export interface HomeSessionAdapter {
   readonly available: boolean;
+  // create() may be lazy: implementations that need the first user text to
+  // open the engine session can defer the real creation into the first
+  // send(). Callers must treat the returned id as an opaque correlation key
+  // and keep using it for every later adapter call.
   create(context: HomeSessionContext): Promise<{ sessionId: string }>;
   send(sessionId: string, text: string): Promise<void>;
   confirm(sessionId: string, entryId: string, optionId: string): Promise<void>;
@@ -86,10 +90,8 @@ export class HomeSessionUnavailableError extends Error {
   }
 }
 
-// TODO(contract): replace this adapter when the Engine defines the task loop.
-// Candidate surface: home.session.create, home.session.send, home.session.confirm,
-// home.session.cancel and home.session.events (SSE). This must not be routed to
-// task.plan: task.plan is the existing one-shot plan path, not a multi-turn loop.
+// Placeholder adapter kept for tests and for documenting the unavailable
+// state shape; the live home page uses homeSessionAdapter() below.
 export const pendingHomeSessionAdapter: HomeSessionAdapter = {
   available: false,
   async create() {
@@ -108,7 +110,3 @@ export const pendingHomeSessionAdapter: HomeSessionAdapter = {
     return () => {};
   },
 };
-
-export function homeSessionAdapter(): HomeSessionAdapter {
-  return pendingHomeSessionAdapter;
-}
