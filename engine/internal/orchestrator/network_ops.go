@@ -64,9 +64,22 @@ func (o *Orchestrator) networkRecordStop(c *cellRun, params map[string]any) step
 		recording.throughSeq = lastFlowSeq(o.Net.FlowsSince(c.device.DeviceID, recording.afterSeq))
 		recording.stoppedAt = time.Now().UTC().Format(time.RFC3339Nano)
 		recording.state = "complete"
-		recording.count = int64(len(o.recordingFlows(c, recording.afterSeq, recording.throughSeq, recording.match)))
+		matched := o.recordingFlows(c, recording.afterSeq, recording.throughSeq, recording.match)
+		recording.count = int64(len(matched))
+		if !capturedFlowsComplete(matched) {
+			recording.state = "incomplete"
+		}
 	}
 	return stepOutcome{Value: networkRecordingValue(c, recording)}
+}
+
+func capturedFlowsComplete(flows []netplane.FlowSummary) bool {
+	for _, flow := range flows {
+		if flow.Incomplete || flow.Truncated {
+			return false
+		}
+	}
+	return true
 }
 
 func networkRecordingValue(c *cellRun, recording *networkRecordingState) contracts.NetworkRecording {
@@ -252,11 +265,15 @@ func (o *Orchestrator) networkRequest(ctx context.Context, c *cellRun, params ma
 		case <-time.After(150 * time.Millisecond):
 		}
 	}
+	requests, err := o.capturedRequests(c, matched)
+	if err != nil {
+		return stepOutcome{Err: err}
+	}
 	result := map[string]any{
 		"readAt":   time.Now().UTC().Format(time.RFC3339Nano),
-		"requests": o.capturedRequests(c, matched),
+		"requests": requests,
 		"count":    len(matched),
-		"complete": true,
+		"complete": capturedFlowsComplete(matched),
 	}
 	if obligationID == "" {
 		return stepOutcome{Value: result}
@@ -284,12 +301,14 @@ func (o *Orchestrator) networkRequestRecording(c *cellRun, params map[string]any
 		times = int(value)
 	}
 	matched := o.recordingFlows(c, recording.afterSeq, recording.throughSeq, match)
-	requests := o.capturedRequests(c, matched)
+	requests, err := o.capturedRequests(c, matched)
+	if err != nil {
+		return stepOutcome{Err: err}
+	}
 	evidenceRefs := []string{}
 	seenEvidence := map[string]bool{}
 	for _, request := range requests {
-		refs, _ := request["evidenceRefs"].([]string)
-		for _, ref := range refs {
+		for _, ref := range request.EvidenceRefs {
 			if ref == "" || seenEvidence[ref] {
 				continue
 			}
@@ -301,7 +320,7 @@ func (o *Orchestrator) networkRequestRecording(c *cellRun, params map[string]any
 		"readAt":   time.Now().UTC().Format(time.RFC3339Nano),
 		"requests": requests,
 		"count":    len(matched),
-		"complete": true,
+		"complete": capturedFlowsComplete(matched),
 		"window": map[string]any{
 			"recordingId":  recording.id,
 			"afterSeq":     recording.afterSeq,
@@ -323,9 +342,12 @@ func (o *Orchestrator) networkRequestRecording(c *cellRun, params map[string]any
 	return stepOutcome{Assertion: assertion, Value: result}
 }
 
-// networkObserve is one non-blocking read of the requests that arrived after a
-// caller-supplied sequence.
-func (o *Orchestrator) networkObserve(c *cellRun, params map[string]any) stepOutcome {
+// networkObserve reads one event batch after the caller's cursor. Open flows
+// cannot prove their final body yet, so they are neither consumed nor reported;
+// the returned cursor only advances across terminal flows. timeoutMs is the
+// deadline for one matching terminal request, not a polling budget that can
+// skip in-progress traffic.
+func (o *Orchestrator) networkObserve(ctx context.Context, c *cellRun, params map[string]any) stepOutcome {
 	if o.Net == nil {
 		return stepOutcome{Err: errors.New("CAPTURE_UNAVAILABLE")}
 	}
@@ -334,24 +356,77 @@ func (o *Orchestrator) networkObserve(c *cellRun, params map[string]any) stepOut
 		after = value
 	}
 	match := object(params, "match")
+	deadline, wait := operationDeadline(params)
+	for {
+		batch, err := o.readNetworkObservation(ctx, c, after, match)
+		if err != nil {
+			return stepOutcome{Err: err}
+		}
+		if len(batch.Requests) != 0 || !wait || time.Now().After(deadline) {
+			return stepOutcome{Value: batch}
+		}
+		select {
+		case <-ctx.Done():
+			return stepOutcome{Err: ctx.Err()}
+		case <-time.After(150 * time.Millisecond):
+		}
+	}
+}
+
+func operationDeadline(params map[string]any) (time.Time, bool) {
+	value, ok := contracts.JSONInteger(params["timeoutMs"])
+	if !ok {
+		return time.Time{}, false
+	}
+	return time.Now().Add(time.Duration(value) * time.Millisecond), true
+}
+
+func (o *Orchestrator) readNetworkObservation(ctx context.Context, c *cellRun, after int64, match map[string]any) (contracts.NetworkRequestObservation, error) {
 	matched := []netplane.FlowSummary{}
+	terminal := []netplane.FlowSummary{}
 	maxSeq := after
+	complete := true
 	for _, flow := range o.Net.FlowsSince(c.device.DeviceID, after) {
+		if flow.Lifecycle == "open" {
+			continue
+		}
 		if flow.Seq > maxSeq {
 			maxSeq = flow.Seq
 		}
+		terminal = append(terminal, flow)
+		if flow.Incomplete || flow.Truncated {
+			complete = false
+		}
 		if flowMatches(flow, match) {
+			if needsFlowDetail(match) {
+				detail, err := o.Net.Flow(flow.FlowID)
+				if err != nil || !flowDetailMatches(ctx, detail, match) {
+					continue
+				}
+			}
 			matched = append(matched, flow)
 		}
 	}
-	return stepOutcome{Value: map[string]any{
-		"readAt":          time.Now().UTC().Format(time.RFC3339Nano),
-		"afterSeq":        maxSeq,
-		"requests":        o.capturedRequests(c, matched),
-		"complete":        true,
-		"pendingFlowIds":  []string{},
-		"resolvedFlowIds": flowIDs(matched),
-	}}
+	requests := []contracts.NetworkCapturedRequest{}
+	for _, flow := range matched {
+		detail, err := o.Net.Flow(flow.FlowID)
+		if err != nil {
+			return contracts.NetworkRequestObservation{}, err
+		}
+		captured, err := o.capturedRequest(c, flow, detail, nil)
+		if err != nil {
+			return contracts.NetworkRequestObservation{}, err
+		}
+		requests = append(requests, captured)
+	}
+	return contracts.NetworkRequestObservation{
+		ReadAt:          time.Now().UTC().Format(time.RFC3339Nano),
+		AfterSeq:        maxSeq,
+		Requests:        requests,
+		Complete:        complete && capturedFlowsComplete(terminal),
+		PendingFlowIDs:  []string{},
+		ResolvedFlowIDs: flowIDs(terminal),
+	}, nil
 }
 
 func (o *Orchestrator) networkMock(ctx context.Context, c *cellRun, params map[string]any) stepOutcome {
@@ -512,21 +587,42 @@ func (o *Orchestrator) networkCapture(ctx context.Context, c *cellRun, params ma
 		return stepOutcome{Err: errors.New("CAPTURE_UNAVAILABLE")}
 	}
 	match := object(params, "match")
+	var decode *contracts.NetworkCaptureDecode
+	if raw, exists := params["decode"]; exists {
+		encoded, err := json.Marshal(raw)
+		if err != nil {
+			return stepOutcome{Err: err}
+		}
+		decode = &contracts.NetworkCaptureDecode{}
+		if err := contracts.DecodeJSON(encoded, decode); err != nil {
+			return stepOutcome{Err: err}
+		}
+		if err := contracts.Validate("NetworkCaptureDecode", *decode); err != nil {
+			return stepOutcome{Err: errors.New("NETWORK_CAPTURE_DECODE_INVALID")}
+		}
+	}
+	if err := contracts.Validate("NetworkRequestMatch", match); err != nil {
+		return stepOutcome{Err: err}
+	}
 	timeout := durationParam(params, 10*time.Second)
 	deadline := time.Now().Add(timeout)
 	for {
 		for _, flow := range o.Net.FlowsSince(c.device.DeviceID, c.flowStart()) {
-			if flowMatches(flow, match) {
-				detail, err := o.Net.Flow(flow.FlowID)
-				if err != nil {
-					return stepOutcome{Err: err}
-				}
-				captured, err := o.capturedRequest(c, flow, detail)
-				if err != nil {
-					return stepOutcome{Err: err}
-				}
-				return stepOutcome{Value: captured, Target: flow.URL}
+			if !flowMatches(flow, match) {
+				continue
 			}
+			detail, err := o.Net.Flow(flow.FlowID)
+			if err != nil {
+				return stepOutcome{Err: err}
+			}
+			if !flowDetailMatches(ctx, detail, match) {
+				continue
+			}
+			captured, err := o.capturedRequest(c, flow, detail, decode)
+			if err != nil {
+				return stepOutcome{Err: err}
+			}
+			return stepOutcome{Value: captured, Target: flow.URL}
 		}
 		if time.Now().After(deadline) {
 			return stepOutcome{Err: errors.New("NETWORK_CAPTURE_TIMEOUT")}
@@ -707,23 +803,23 @@ func flowFact(flow netplane.FlowSummary) contracts.NetworkFlowFact {
 	return contracts.NetworkFlowFact{FlowID: flow.FlowID, Method: flow.Method, URL: flow.URL, Status: flow.Status, RuleID: ruleID, Lifecycle: status, Incomplete: incomplete, Truncated: flow.Truncated}
 }
 
-func (o *Orchestrator) capturedRequests(c *cellRun, flows []netplane.FlowSummary) []map[string]any {
-	requests := make([]map[string]any, 0, len(flows))
+func (o *Orchestrator) capturedRequests(c *cellRun, flows []netplane.FlowSummary) ([]contracts.NetworkCapturedRequest, error) {
+	requests := make([]contracts.NetworkCapturedRequest, 0, len(flows))
 	for _, flow := range flows {
 		detail, err := o.Net.Flow(flow.FlowID)
 		if err != nil {
-			continue
+			return nil, err
 		}
-		captured, err := o.capturedRequest(c, flow, detail)
+		captured, err := o.capturedRequest(c, flow, detail, nil)
 		if err != nil {
-			continue
+			return nil, err
 		}
 		requests = append(requests, captured)
 	}
-	return requests
+	return requests, nil
 }
 
-func (o *Orchestrator) capturedRequest(c *cellRun, summary netplane.FlowSummary, detail netplane.Flow) (map[string]any, error) {
+func (o *Orchestrator) capturedRequest(c *cellRun, summary netplane.FlowSummary, detail netplane.Flow, decode *contracts.NetworkCaptureDecode) (contracts.NetworkCapturedRequest, error) {
 	headers := map[string][]string{}
 	for name, value := range detail.RequestHeaders {
 		headers[name] = []string{value}
@@ -736,21 +832,94 @@ func (o *Orchestrator) capturedRequest(c *cellRun, summary netplane.FlowSummary,
 	if body != "" && !detail.RequestBodyBase64 {
 		body = base64.StdEncoding.EncodeToString([]byte(body))
 	}
-	captured := map[string]any{
-		"flow":         flowFact(summary),
-		"headers":      headers,
-		"query":        query,
-		"bodyBase64":   body,
-		"evidenceRefs": []string{},
+	captured := contracts.NetworkCapturedRequest{
+		Flow:         flowFact(summary),
+		Headers:      headers,
+		Query:        query,
+		BodyBase64:   body,
+		EvidenceRefs: []string{},
+	}
+	if decode != nil {
+		decoded, err := decodeCapturedRequestBody(detail, decode)
+		if err != nil {
+			return contracts.NetworkCapturedRequest{}, err
+		}
+		captured.Decoded = decoded
 	}
 	if o.Evidence != nil {
 		if raw, err := json.Marshal(captured); err == nil {
 			if item, err := c.putEvidence("network_flow", raw); err == nil {
-				captured["evidenceRefs"] = []string{item.EvidenceID}
+				captured.EvidenceRefs = []string{item.EvidenceID}
 			}
 		}
 	}
 	return captured, nil
+}
+
+// decodeCapturedRequestBody applies net.capture's caller-selected presentation
+// decode to the already captured request body. It does not change matching or
+// stored evidence; protobuf output uses the same schema loader as body matching.
+func decodeCapturedRequestBody(flow netplane.Flow, decode *contracts.NetworkCaptureDecode) (any, error) {
+	body, err := capturedBodyBytes(flow.RequestBody, flow.RequestBodyBase64)
+	if err != nil {
+		return nil, err
+	}
+	switch decode.Format {
+	case "base64":
+		return base64.StdEncoding.EncodeToString(body), nil
+	case "text":
+		return string(body), nil
+	case "json":
+		var value any
+		if err := json.Unmarshal(body, &value); err != nil {
+			return nil, errors.New("NETWORK_CAPTURE_DECODE_FAILED: request body is not JSON")
+		}
+		return value, nil
+	case "protobuf":
+		if flow.RequestDecoded {
+			var frames []json.RawMessage
+			if err := json.Unmarshal(body, &frames); err != nil {
+				return nil, errors.New("NETWORK_CAPTURE_DECODE_FAILED: decoded gRPC body is not a frame array")
+			}
+			if len(frames) == 1 {
+				var value any
+				if err := json.Unmarshal(frames[0], &value); err != nil {
+					return nil, err
+				}
+				return value, nil
+			}
+			var value any
+			if err := json.Unmarshal(body, &value); err != nil {
+				return nil, err
+			}
+			return value, nil
+		}
+		if decode.Framed == nil {
+			return nil, errors.New("NETWORK_CAPTURE_DECODE_FRAMED_REQUIRED")
+		}
+		payload := body
+		if *decode.Framed {
+			payload, err = netplane.DecodeUnary(body, flow.RequestHeaders["Grpc-Encoding"])
+			if err != nil {
+				return nil, err
+			}
+		}
+		schemas, err := netplane.LoadProto(context.Background(), decode.SchemaSources, decode.SchemaRoots, decode.SchemaDescriptorBase64)
+		if err != nil {
+			return nil, err
+		}
+		decoded, err := schemas.ToJSON(decode.MessageType, payload)
+		if err != nil {
+			return nil, err
+		}
+		var value any
+		if err := json.Unmarshal(decoded, &value); err != nil {
+			return nil, err
+		}
+		return value, nil
+	default:
+		return nil, errors.New("NETWORK_CAPTURE_DECODE_FORMAT_INVALID")
+	}
 }
 
 func flowIDs(flows []netplane.FlowSummary) []string {
