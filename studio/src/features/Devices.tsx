@@ -6,6 +6,7 @@ import {
   type FormEvent,
   type PointerEvent as ReactPointerEvent,
 } from "react";
+import { ResizeHandle, usePanelResize } from "../resizable";
 import {
   Apple,
   ArrowLeft,
@@ -31,6 +32,7 @@ import {
   renameDevice,
   startRecording,
 } from "./device/contracts";
+import { StudioError } from "../bridge";
 import type { DeviceView, Platform } from "../studio-state";
 import { useStudio } from "../StudioContext";
 import { localizeDeviceReason } from "../device-state";
@@ -64,6 +66,7 @@ import {
   Tabs,
   toast,
 } from "../ui";
+import "../resizable.css";
 import "../styles/devices.css";
 
 type Panel = "inspect" | "logs" | "apps";
@@ -156,6 +159,12 @@ function timestamp() {
   return new Date().toLocaleTimeString("zh-CN", { hour12: false });
 }
 
+function formatCaptureTime(value: string) {
+  const time = new Date(value);
+  if (!Number.isFinite(time.getTime())) return value || "未知时间";
+  return time.toLocaleTimeString("zh-CN", { hour12: false });
+}
+
 function PlatformIcon({ device }: { device: DeviceView }) {
   const Icon = platformIcons[device.platform];
   return <Icon size={17} strokeWidth={1.75} aria-hidden="true" />;
@@ -179,6 +188,21 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
   } = useStudio();
   const compactLayout = useMediaQuery("(max-width: 1180px)");
   const drawerLayout = useMediaQuery("(max-width: 1023px)");
+  const leftPanel = usePanelResize({
+    storageKey: "vilox:panel:devices:left",
+    defaultWidth: 240,
+    min: 180,
+    max: 340,
+    snapBelow: 132,
+    collapsedWidth: 60,
+  });
+  const rightPanel = usePanelResize({
+    storageKey: "vilox:panel:devices:right",
+    defaultWidth: 340,
+    min: 280,
+    max: 500,
+    side: "right",
+  });
   const visibleDevices = online ? devices : [];
   // offline/unauthorized 的 adb transport 仍会被平台枚举出来,如实列为降级行,
   // 不升格为平台级错误。failure 的 message 是 adb get-state 原文（含状态名）。
@@ -232,6 +256,7 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
   const [inspection, setInspection] = useState<InspectionSnapshot>();
   const [inspectionBusy, setInspectionBusy] = useState(false);
   const [inspectionError, setInspectionError] = useState("");
+  const [inspectionErrorCode, setInspectionErrorCode] = useState("");
   const [selectedNodeId, setSelectedNodeId] = useState("");
   const [treeQuery, setTreeQuery] = useState("");
   const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set());
@@ -333,6 +358,7 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
     setInspection(undefined);
     setSelectedNodeId("");
     setInspectionError("");
+    setInspectionErrorCode("");
     setTreeQuery("");
     setFrameError("");
     setScreenSize({ width: 1080, height: 2340 });
@@ -363,6 +389,7 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
     const request = ++inspectionRequest.current;
     setInspectionBusy(true);
     setInspectionError("");
+    setInspectionErrorCode("");
     try {
       const observation = await observeDevice(workspace, deviceId, true);
       const source = screenshotSource(observation.screenshot);
@@ -379,7 +406,13 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
         width,
         height,
         image: source,
-        capturedAt: timestamp(),
+        capturedAt: observation.capturedAt ?? timestamp(),
+        source: observation.source,
+        stale: observation.stale,
+        observationId: observation.observationId,
+        runId: observation.runId,
+        casePath: observation.casePath,
+        caseId: observation.caseId,
       });
       // 默认展开前两层容器,更深的层级折叠,避免大控件树一次铺开。
       const initial = new Set<string>();
@@ -396,7 +429,10 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
       setExpandedIds(initial);
     } catch (reason) {
       if (request === inspectionRequest.current) {
-        setInspectionError(reason instanceof Error ? reason.message : "界面树读取失败。");
+        setInspectionErrorCode(reason instanceof StudioError ? reason.code : "");
+        setInspectionError(reason instanceof Error
+          ? localizeDeviceReason(reason.message) || "界面树读取失败。"
+          : "界面树读取失败。");
       }
     } finally {
       if (request === inspectionRequest.current) setInspectionBusy(false);
@@ -651,6 +687,10 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
             <div><dt>系统</dt><dd>{selected.osVersion || "—"}</dd></div>
             <div><dt>连接</dt><dd>{connectionLabel(selected.connection)}</dd></div>
             <div><dt>占用</dt><dd>{deviceOccupiedText(selected)}</dd></div>
+            <div>
+              <dt>准备工作区</dt>
+              <dd>{selected.preparedWorkspace ? <code>{selected.preparedWorkspace}</code> : "未准备"}</dd>
+            </div>
             <div><dt>设备 ID</dt><dd><code>{selected.deviceId}</code></dd></div>
           </dl>
         </section>
@@ -659,7 +699,13 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
             <h3>执行器</h3>
             {state && <StatusDot tone={state.tone} label={state.label} title={state.detail} />}
           </div>
-          <p className="devices-note">{state?.detail || "执行器状态待确认。"}</p>
+          <p className="devices-note">
+            {selected.ready
+              ? `已为工作区 ${selected.preparedWorkspace} 准备好执行器，可以运行用例。`
+              : selected.preparedWorkspace
+                ? `本进程曾为工作区 ${selected.preparedWorkspace} 准备执行器，但当前执行会话未就绪，需要重新准备。`
+                : "这台设备还没有为当前工作区准备执行器。"}
+          </p>
         </section>
         <section className="devices-section">
           <h3>代理与证书</h3>
@@ -714,17 +760,7 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
             <div className="device-panel-actions">
               <Button
                 size="sm"
-                variant={inspecting ? "primary" : "secondary"}
-                icon={<ScanSearch size={15} strokeWidth={1.75} />}
-                aria-pressed={inspecting}
-                disabled={!selected || !online}
-                onClick={toggleInspector}
-              >
-                {inspecting ? "退出检查" : "检查模式"}
-              </Button>
-              <Button
-                size="sm"
-                variant="ghost"
+                variant="secondary"
                 icon={<RefreshCw size={15} strokeWidth={1.75} />}
                 disabled={!selected || !online || inspectionBusy}
                 onClick={() => void inspectTree()}
@@ -743,11 +779,25 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
               )}
             </div>
             {inspectionError && <Banner tone="err">{inspectionError}</Banner>}
+            {inspection?.source === "run-evidence" && (
+              <Banner tone="info">
+                执行中证据快照 · 捕获于 {formatCaptureTime(inspection.capturedAt)}
+                {inspection.casePath || inspection.caseId ? ` · 用例 ${inspection.casePath || inspection.caseId}` : ""}
+                {inspection.runId ? ` · 运行 ${inspection.runId.slice(0, 8)}` : ""}
+                。这不是实时读取，执行结束后请刷新界面。
+              </Banner>
+            )}
             {!inspection ? (
               <EmptyState
                 icon={<ScanSearch size={32} strokeWidth={1.75} />}
-                title={inspectionBusy ? "正在读取界面" : "还没有界面树"}
-                description={inspectionBusy ? "稍后显示元素和定位建议。" : "点击刷新界面读取当前元素。"}
+                title={inspectionBusy
+                  ? "正在读取界面"
+                  : inspectionErrorCode === "DEVICE_OBSERVATION_EXECUTING"
+                    ? "设备正在执行"
+                    : "还没有界面树"}
+                description={inspectionBusy
+                  ? "稍后显示元素和定位建议。"
+                  : inspectionError || "点击刷新界面读取当前元素。"}
               />
             ) : launcherMatch(inspection.appId, selected?.platform ?? "") ? (
               <EmptyState
@@ -768,7 +818,13 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
                   <span>{filteredNodes.length}</span>
                 </div>
                 <div className="device-tree-scroll">
-                  {searching ? (
+                  {inspection.tree.length === 0 ? (
+                    <p className="devices-note">
+                      {inspection.source === "run-evidence"
+                        ? "这张证据快照没有界面树，只能查看截图；执行产生带界面树的证据后再刷新。"
+                        : "这次观察没有返回界面树。"}
+                    </p>
+                  ) : searching ? (
                     filteredNodes.length ? (
                       <ul className="tree-list tree-list-flat">
                         {filteredNodes.map(node => (
@@ -869,7 +925,11 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
             </div>
           )}
           <div className="device-studio-columns">
-          <aside className="device-list" aria-label="设备列表">
+          <aside
+            className={"device-list" + (leftPanel.collapsed ? " is-icon-collapsed" : "")}
+            aria-label="设备列表"
+            style={{ width: leftPanel.width, flex: "0 0 auto" }}
+          >
             <div className="device-list-head">
               <span>在线设备</span>
               <Badge tone="muted">{visibleDevices.length}</Badge>
@@ -931,6 +991,7 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
               <span>无线连接</span>
             </button>
           </aside>
+          <ResizeHandle handleProps={leftPanel.handleProps} dragging={leftPanel.dragging} />
 
           <section className="device-stage-panel" aria-label="设备实时画面">
             <header className="device-stage-toolbar">
@@ -1034,30 +1095,45 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
                     {inspecting && (
                       <span className="device-inspect-badge" role="status">
                         <ScanSearch size={12} strokeWidth={2} aria-hidden="true" />
-                        检查中 · 点击不会操控设备 · Esc 退出
+                        {inspection?.source === "run-evidence"
+                          ? "执行中证据快照 · 点击只选中控件 · Esc 退出"
+                          : "检查中 · 点击不会操控设备 · Esc 退出"}
                       </span>
                     )}
-                    {inspecting && inspection?.image ? (
+                    {inspecting && inspection ? (
                       /*
                        * 检查模式用 observe 的静态截图做底图,高亮框与截图同帧,
                        * 不会出现实时视频前进后框对不上的错位。点击命中该点最深层控件。
                        */
                       <div className="device-inspect-stage">
-                        <img
-                          className="preview-media device-inspect-image"
-                          src={inspection.image}
-                          alt="设备截图"
-                          draggable={false}
-                        />
-                        <InspectorOverlay snapshot={inspection} selected={selectedNodeId} />
-                        <div
-                          className="device-touch-surface device-inspect-hitlayer"
-                          aria-label="点击选择控件"
-                          onPointerDown={event => {
-                            if (event.button !== 0) return;
-                            inspectAt(event.clientX, event.clientY);
-                          }}
-                        />
+                        {inspection.image ? (
+                          <>
+                            <img
+                              className="preview-media device-inspect-image"
+                              src={inspection.image}
+                              alt="设备截图"
+                              draggable={false}
+                            />
+                            <InspectorOverlay snapshot={inspection} selected={selectedNodeId} />
+                            <div
+                              className="device-touch-surface device-inspect-hitlayer"
+                              aria-label="点击选择控件"
+                              onPointerDown={event => {
+                                if (event.button !== 0) return;
+                                inspectAt(event.clientX, event.clientY);
+                              }}
+                            />
+                          </>
+                        ) : (
+                          <div className="device-live-empty">
+                            <ScanSearch size={28} strokeWidth={1.75} />
+                            <span>
+                              {inspection.source === "run-evidence"
+                                ? "这条执行中证据只有界面树，没有截图；请在右侧面板查看元素。"
+                                : "这次观察没有返回截图；请在右侧面板查看元素。"}
+                            </span>
+                          </div>
+                        )}
                       </div>
                     ) : (
                       <>
@@ -1083,6 +1159,9 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
                   <p className="device-frame-caption">
                     {selected.name || platformLabel(selected.platform)} · {screenSize.width} × {screenSize.height}
                     {inspecting ? " · 检查模式" : ""}
+                    {inspecting && inspection?.source === "run-evidence"
+                      ? ` · 证据快照 ${formatCaptureTime(inspection.capturedAt)}`
+                      : ""}
                   </p>
                 </>
               ) : (
@@ -1123,9 +1202,12 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
           </section>
 
           {sidePanelOpen && !drawerLayout && (
-            <aside className="device-side-panel">
+            <>
+            <ResizeHandle handleProps={rightPanel.handleProps} dragging={rightPanel.dragging} />
+            <aside className="device-side-panel" style={{ width: rightPanel.width, flex: "0 0 auto" }}>
               {sidePanelContent}
             </aside>
+            </>
           )}
           </div>
         </div>

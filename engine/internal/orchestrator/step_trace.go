@@ -12,9 +12,11 @@ import (
 	"strings"
 	"time"
 
+	"dev.vilox/engine/internal/authority"
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/providers"
 	"dev.vilox/engine/internal/rundir"
+	"dev.vilox/engine/internal/store"
 )
 
 // stepOutcome is what one authored operation contributes to steps.jsonl.
@@ -101,6 +103,21 @@ func (c *cellRun) captureStepEvidence(ctx context.Context, index int) (string, s
 	}
 	if err := providers.ValidateObservation(observation, c.device); err != nil {
 		return "", "", err
+	}
+	// The run-owned device cannot be observed live, so this validated frame is
+	// also the latest evidence a viewer may see. Keep the raw bytes: the tree
+	// coordinates belong to this exact screenshot, not a downscaled copy.
+	if len(observation.Screenshot) != 0 || len(observation.Tree) != 0 {
+		c.o.putRunObservation(c.device.DeviceID, authority.RunObservation{
+			Screenshot:    append([]byte(nil), observation.Screenshot...),
+			Tree:          append([]contracts.UINode(nil), observation.Tree...),
+			AppID:         observation.AppContext,
+			CapturedAt:    time.Now().UTC().Format(time.RFC3339Nano),
+			ObservationID: store.ID("obs"),
+			RunID:         c.runID,
+			CasePath:      c.casePath,
+			CaseID:        c.cell.CaseID(),
+		})
 	}
 	screenshot, tree := "", ""
 	if len(observation.Screenshot) != 0 {

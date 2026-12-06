@@ -2,6 +2,8 @@ package orchestrator
 
 import (
 	"context"
+	"sync"
+
 	"dev.vilox/engine/internal/authority"
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/evidence"
@@ -12,7 +14,6 @@ import (
 	"dev.vilox/engine/internal/store"
 	"dev.vilox/engine/internal/webview"
 	"dev.vilox/engine/internal/workersup"
-	"sync"
 )
 
 type Orchestrator struct {
@@ -37,6 +38,9 @@ type Orchestrator struct {
 	queueStop    chan struct{}
 	queueOnce    sync.Once
 	queueWG      sync.WaitGroup
+
+	observationMu sync.Mutex
+	observations  map[string]authority.RunObservation
 }
 
 // SetModel wires the single Engine model gateway after construction. Keeping
@@ -44,8 +48,31 @@ type Orchestrator struct {
 func (o *Orchestrator) SetModel(g *model.Gateway) { o.Model = g }
 
 func New(s *store.Store, a *authority.Authority, e *evidence.Store, n *netplane.Netplane, w *workersup.Supervisor) *Orchestrator {
-	o := &Orchestrator{Store: s, Authority: a, Evidence: e, Net: n, Workers: w, deviceQueues: map[string]*deviceQueue{}, queueStop: make(chan struct{})}
+	o := &Orchestrator{Store: s, Authority: a, Evidence: e, Net: n, Workers: w, deviceQueues: map[string]*deviceQueue{}, queueStop: make(chan struct{}), observations: map[string]authority.RunObservation{}}
+	a.SetRunObservationProvider(o.latestRunObservation)
 	return o
+}
+
+func (o *Orchestrator) latestRunObservation(deviceID string) (authority.RunObservation, bool) {
+	o.observationMu.Lock()
+	defer o.observationMu.Unlock()
+	frame, ok := o.observations[deviceID]
+	return frame, ok
+}
+
+func (o *Orchestrator) putRunObservation(deviceID string, frame authority.RunObservation) {
+	o.observationMu.Lock()
+	o.observations[deviceID] = frame
+	o.observationMu.Unlock()
+}
+
+// clearRunObservation drops the device's run evidence when the run releases
+// the device. It runs before the write hold is released, so the next run's
+// evidence cannot be removed by this one's cleanup.
+func (o *Orchestrator) clearRunObservation(deviceID string) {
+	o.observationMu.Lock()
+	delete(o.observations, deviceID)
+	o.observationMu.Unlock()
 }
 
 func (o *Orchestrator) Workspace(ctx context.Context, id string) (contracts.Workspace, error) {
