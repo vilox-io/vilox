@@ -18,12 +18,6 @@ body,
   -moz-osx-font-smoothing: grayscale;
 }
 
-html[data-runtime="tauri"],
-  html[data-runtime="tauri"] body,
-  html[data-runtime="tauri"] #root{
-  background: transparent;
-}
-
 *{
   box-sizing: border-box;
   scrollbar-width: thin;
@@ -388,9 +382,6 @@ summary:hover{
   overflow: hidden;
   background: var(--window-bg);
 }
-html[data-runtime="tauri"] .app{
-  background: transparent;
-}
 .sidebar{
   width: var(--sidebar-width);
   flex: 0 0 var(--sidebar-width);
@@ -402,16 +393,6 @@ html[data-runtime="tauri"] .app{
   border-right: 0;
   display: flex;
   flex-direction: column;
-}
-html[data-runtime="tauri"] .sidebar{
-  background: transparent;
-}
-.sidebar-titlebar{
-  flex: 0 0 52px;
-  height: 52px;
-  margin-inline: calc(var(--s3) * -1);
-  padding-left: 78px;
-  -webkit-app-region: drag;
 }
 .sidebar-brand{
   display: flex;
@@ -783,10 +764,6 @@ html[data-runtime="tauri"] .sidebar{
     height: 56px;
     padding: 0 var(--s3);
     overflow: visible;
-  }
-
-  .sidebar-titlebar{
-    display: none;
   }
 
   .sidebar-brand{

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Reproducible local acceptance only. Never discovers, installs or drives a physical device."""
 from pathlib import Path
-import argparse,concurrent.futures,hashlib,importlib.util,json,os,subprocess,tempfile,time
+import argparse,concurrent.futures,hashlib,importlib.util,json,subprocess,tempfile,time
 ROOT=Path(__file__).resolve().parent.parent
 p=argparse.ArgumentParser();p.add_argument('--native-builds',action='store_true');p.add_argument('--sign-identity',help='explicit local Apple identity for the newly built idle binaries');args=p.parse_args()
 BASE=ROOT/'.checks/verification';BASE.mkdir(parents=True,exist_ok=True)
@@ -29,7 +29,7 @@ def finish(blocked_before_build=False):
  print('local acceptance',report['success'],'report',str(OUT/'results.json'));return 0 if report['success'] else 1
 # npm build rewrites the SDK/frontend used by a running local Engine.
 # Reject before any build command, including optional native builds.
-results.append(run('studio-runtime-idle',['python3','packaging/local_signing.py','--check-idle','--binaries',str(ROOT/'dist')]))
+results.append(run('runtime-idle',['python3','packaging/local_signing.py','--check-idle','--binaries',str(ROOT/'dist')]))
 if results[-1]['exitCode']!=0:raise SystemExit(finish(blocked_before_build=True))
 # Generated source material belongs to the preparation phase, before acceptance
 # freezes all source bytes. HAP checks below may verify it but never replace it.
@@ -48,18 +48,15 @@ if before is None:before=source.manifest()
 (OUT/'source-before.json').write_text(json.dumps(before,indent=2)+'\n')
 # Process integration checks share this Mac with SDKs and simulators.
 # Bound package concurrency instead of changing their production deadlines.
-jobs=[('layout',['python3','scripts/check-layout.py'],ROOT,None),('contracts',['python3','contracts/generate.py','--check'],ROOT,None),('go',['sh','-c','go mod tidy -diff && go mod verify && go vet -p=2 ./...'],ROOT/'engine',None),('desktop',['sh','-c','npm run build'],ROOT/'desktop',None)]
-environment={**os.environ,'PATH':str(ROOT/'.toolchains/rust/bin')+os.pathsep+str(ROOT/'.toolchains/node/bin')+os.pathsep+os.environ.get('PATH','')}
-environment['TAURI_CONFIG']=(ROOT/'desktop/src-tauri/tauri.check.conf.json').read_text()
-jobs.append(('rust',['sh','-c','node packaging/build-icons.mjs && cargo fmt --check --manifest-path desktop/src-tauri/Cargo.toml && cargo check --locked --manifest-path desktop/src-tauri/Cargo.toml'],ROOT,environment))
+jobs=[('layout',['python3','scripts/check-layout.py'],ROOT,None),('contracts',['python3','contracts/generate.py','--check'],ROOT,None),('go',['sh','-c','go mod tidy -diff && go mod verify && go vet -p=2 ./...'],ROOT/'engine',None),('web',['sh','-c','npm ci --ignore-scripts --no-audit --no-fund && npm run build'],ROOT/'desktop',None)]
 with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
  for result in pool.map(lambda job:run(*job),jobs):results.append(result)
 if all(x['exitCode']==0 for x in results):
- results.append(run('studio-binaries-idle',['python3','packaging/local_signing.py','--check-idle','--binaries',str(ROOT/'dist')]))
+ results.append(run('runtime-binaries-idle',['python3','packaging/local_signing.py','--check-idle','--binaries',str(ROOT/'dist')]))
  if results[-1]['exitCode']==0:
-  results.append(run('studio-binaries',['sh','-c','mkdir -p ../dist && go build -o ../dist/vilox-engine ./cmd/vilox-engine && go build -o ../dist/vilox ./cmd/vilox'],ROOT/'engine'))
+  results.append(run('runtime-binaries',['sh','-c','mkdir -p ../dist && go build -o ../dist/vilox-engine ./cmd/vilox-engine && go build -o ../dist/vilox ./cmd/vilox'],ROOT/'engine'))
  if results[-1]['exitCode']==0 and args.sign_identity:
-  results.append(run('studio-signing',['python3','packaging/local_signing.py','--identity',args.sign_identity,'--binaries',str(ROOT/'dist')]))
+  results.append(run('runtime-signing',['python3','packaging/local_signing.py','--identity',args.sign_identity,'--binaries',str(ROOT/'dist')]))
 if args.native_builds:
  native=[('android-lab',[str(ROOT/'.toolchains/gradle-8.13/bin/gradle'),'-p','lab/app/android',':app:assembleDebug','--no-daemon'],ROOT,None),('android',[str(ROOT/'.toolchains/gradle-8.13/bin/gradle'),'-p','device/android',':app:assembleDebug','--no-daemon'],ROOT,None),('ios',['xcodebuild','-project','device/ios/Vilox.xcodeproj','-scheme','ViloxAutomation','-sdk','iphonesimulator','-destination','generic/platform=iOS Simulator','-derivedDataPath','.checks/ios-derived','CODE_SIGNING_ALLOWED=YES','CODE_SIGNING_REQUIRED=YES','CODE_SIGN_STYLE=Manual','CODE_SIGN_IDENTITY=-','DEVELOPMENT_TEAM=','build-for-testing'],ROOT,None),('ios-lab',['xcodebuild','-project','lab/app/ios/ViloxLab.xcodeproj','-scheme','ViloxLab','-sdk','iphonesimulator','-destination','generic/platform=iOS Simulator','-derivedDataPath','.checks/ios-lab-derived','CODE_SIGNING_ALLOWED=YES','CODE_SIGNING_REQUIRED=YES','CODE_SIGN_STYLE=Manual','CODE_SIGN_IDENTITY=-','DEVELOPMENT_TEAM=','build'],ROOT,None),('harmony-status',['python3','scripts/build-harmony.py','--target','default','--check-bridge'],ROOT,None),('harmony-runner',['python3','scripts/build-harmony.py','--target','ohosTest','--check-bridge'],ROOT,None),('harmony-lab',['python3','scripts/build-harmony.py','--project','lab/app/harmony','--target','default'],ROOT,None)]
  # Do not overlap SDK builds against the same project outputs.

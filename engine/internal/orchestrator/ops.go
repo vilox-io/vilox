@@ -157,6 +157,10 @@ func (o *Orchestrator) pluginCall(ctx context.Context, c *cellRun, params map[st
 	pluginID, actionID := getString(params, "pluginId"), getString(params, "action")
 	target := pluginID + "/" + actionID
 	manager := extensions.Manager{Root: o.Store.Root}
+	values := c.definition.Env
+	manager.Env = func(ctx context.Context) (map[string]string, error) {
+		return values, nil
+	}
 	plugins, err := manager.List()
 	if err != nil {
 		return stepOutcome{Target: target, Err: err}

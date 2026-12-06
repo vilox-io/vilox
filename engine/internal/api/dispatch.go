@@ -20,8 +20,13 @@ func (s *Server) dispatch(ctx context.Context, p authz.Principal, r contracts.AP
 	case "context":
 		return s.contextOperation(ctx, r)
 	case "env":
+		if strings.HasPrefix(r.Method, "env.vars.") {
+			return s.envVarsOperation(ctx, r)
+		}
 		return s.environmentOperation(ctx, r)
 	case "engine":
+		return s.runtimeOperation(ctx, r)
+	case "service":
 		return s.runtimeOperation(ctx, r)
 	case "workspace":
 		return s.workspaceOperation(ctx, p, r)

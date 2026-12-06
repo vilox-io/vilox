@@ -32,6 +32,9 @@ func hardwareIdentityFromOutput(out []byte) (string, error) {
 // HDC connect keys and TCP endpoints identify a carrier, not hardware. The
 // canonical identity is shared by its USB and explicitly connected Wi-Fi aliases.
 func (p *Provider) Discover(ctx context.Context, selected ...contracts.Device) (providers.Discovery, error) {
+	if p.ToolFailure != nil {
+		return providers.Discovery{Failures: []providers.DiscoveryFailure{{Kind: "unknown", Source: "hdc", Code: "HARMONY_HDC_UNAVAILABLE", Message: p.ToolFailure.Error()}}}, nil
+	}
 	type inventoryResult struct {
 		instances map[string]emulatorRuntime
 		failures  []providers.DiscoveryFailure

@@ -42,6 +42,22 @@
         "occupiedBy": {
           "type": "string"
         },
+        "occupiedRun": {
+          "type": "string",
+          "description": "Run currently occupying this device; empty when not occupied by a run."
+        },
+        "occupiedCase": {
+          "type": "string",
+          "description": "Case currently executing on this device; empty when no case is in flight."
+        },
+        "preparedWorkspace": {
+          "type": "string",
+          "description": "Workspace this device was prepared for in this Engine process; empty when it has not been prepared."
+        },
+        "ready": {
+          "type": "boolean",
+          "description": "Whether the device is prepared for automation in this Engine process."
+        },
         "proxy": {
           "$ref": "#/$defs/DeviceProxy"
         },
@@ -11235,6 +11251,19 @@
         "settingsPath": {
           "type": "string"
         },
+        "operations": {
+          "type": "array",
+          "description": "Machine-readable operation contract declared by a schemaVersion 2 platform plugin.",
+          "items": {
+            "$ref": "#/$defs/PluginOperation"
+          }
+        },
+        "upstream": {
+          "$ref": "#/$defs/PluginUpstream"
+        },
+        "requires": {
+          "$ref": "#/$defs/PluginRequirements"
+        },
         "enabled": {
           "type": "boolean"
         },
@@ -11254,6 +11283,364 @@
         "description",
         "enabled",
         "directory"
+      ],
+      "additionalProperties": false
+    },
+    "PluginOperation": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Stable operation ID, such as build.list."
+        },
+        "name": {
+          "type": "string",
+          "description": "Human-readable operation name."
+        },
+        "description": {
+          "type": "string"
+        },
+        "effect": {
+          "type": "string",
+          "enum": [
+            "read",
+            "write",
+            "execute",
+            "admin"
+          ]
+        },
+        "guard": {
+          "type": "string",
+          "description": "Invocation guard required before running a write-level operation.",
+          "enum": [
+            "none",
+            "confirm",
+            "review",
+            "token-scope"
+          ]
+        },
+        "command": {
+          "type": "string",
+          "description": "Command inside the plugin process that executes this operation."
+        },
+        "input": {
+          "type": "object",
+          "description": "JSON schema of the operation input object.",
+          "additionalProperties": true
+        },
+        "output": {
+          "type": "object",
+          "description": "JSON schema of the operation output object.",
+          "additionalProperties": true
+        },
+        "cli": {
+          "type": "object",
+          "properties": {
+            "namespace": {
+              "type": "string",
+              "description": "CLI namespace this operation projects to, such as fawkes build."
+            },
+            "action": {
+              "type": "string",
+              "description": "CLI action name inside the namespace, such as list."
+            }
+          },
+          "required": [
+            "namespace",
+            "action"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "effect",
+        "command"
+      ],
+      "additionalProperties": false
+    },
+    "PluginUpstream": {
+      "type": "object",
+      "description": "Upstream publishing source of a store-installed plugin.",
+      "properties": {
+        "repo": {
+          "type": "string",
+          "description": "Git repository publishing this plugin."
+        },
+        "path": {
+          "type": "string",
+          "description": "Plugin directory inside the repository."
+        },
+        "ref": {
+          "type": "string",
+          "description": "Tracked branch or tag."
+        },
+        "commit": {
+          "type": "string",
+          "description": "Commit pinned at install or update time; update detection compares it with the latest commit touching path."
+        }
+      },
+      "required": [
+        "repo",
+        "path",
+        "ref"
+      ],
+      "additionalProperties": false
+    },
+    "PluginRequirementEnv": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string",
+          "description": "Environment variable name the plugin expects."
+        },
+        "secret": {
+          "type": "boolean"
+        },
+        "required": {
+          "type": "boolean",
+          "description": "Whether the operation is disabled when the variable is missing."
+        },
+        "description": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "key"
+      ],
+      "additionalProperties": false
+    },
+    "PluginRequirements": {
+      "type": "object",
+      "properties": {
+        "env": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PluginRequirementEnv"
+          }
+        },
+        "settings": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PluginRequirementEnv"
+          }
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "PluginStoreEntry": {
+      "type": "object",
+      "description": "Plugin available from the store index.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        },
+        "platform": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "commit": {
+          "type": "string",
+          "description": "Commit the store entry is published at."
+        },
+        "scanStatus": {
+          "type": "string",
+          "description": "Static scan verdict of the published package.",
+          "enum": [
+            "passed",
+            "warnings",
+            "failed"
+          ]
+        },
+        "installed": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "version",
+        "description"
+      ],
+      "additionalProperties": false
+    },
+    "PluginCheckResult": {
+      "type": "object",
+      "description": "Update check outcome for one upstream-tracked plugin.",
+      "properties": {
+        "pluginId": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string",
+          "description": "current means the installed commit matches upstream, update means upstream moved ahead, gone means the plugin path no longer exists upstream, unknown means the check could not be completed.",
+          "enum": [
+            "current",
+            "update",
+            "gone",
+            "unknown"
+          ]
+        },
+        "commit": {
+          "type": "string",
+          "description": "Latest upstream commit touching the plugin path."
+        },
+        "date": {
+          "type": "string",
+          "description": "Commit date of the latest upstream commit."
+        },
+        "message": {
+          "type": "string",
+          "description": "Subject of the latest upstream commit."
+        },
+        "error": {
+          "type": "string",
+          "description": "Why the check is unknown."
+        }
+      },
+      "required": [
+        "pluginId",
+        "status"
+      ],
+      "additionalProperties": false
+    },
+    "EnvVarEntry": {
+      "type": "object",
+      "description": "One stored environment variable. The value is write-only over RPC: reads report state and metadata, never the value.",
+      "properties": {
+        "value": {
+          "type": "string",
+          "description": "Stored value. Write-only; never returned by env.vars.get."
+        },
+        "secret": {
+          "type": "boolean"
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "RFC 3339 time the entry was last written."
+        }
+      },
+      "required": [
+        "value",
+        "secret",
+        "updatedAt"
+      ],
+      "additionalProperties": false
+    },
+    "EnvVarStatus": {
+      "type": "object",
+      "properties": {
+        "set": {
+          "type": "boolean"
+        },
+        "secret": {
+          "type": "boolean"
+        },
+        "length": {
+          "type": "integer",
+          "description": "Value length in bytes; presence metadata only, never the value."
+        },
+        "updatedAt": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "set",
+        "secret"
+      ],
+      "additionalProperties": false
+    },
+    "EnvVarValues": {
+      "type": "object",
+      "properties": {
+        "values": {
+          "type": "object",
+          "description": "Variable state keyed by name. Values are never echoed.",
+          "additionalProperties": {
+            "$ref": "#/$defs/EnvVarStatus"
+          }
+        }
+      },
+      "required": [
+        "values"
+      ],
+      "additionalProperties": false
+    },
+    "EnvVarResolved": {
+      "type": "object",
+      "description": "Fully resolved variable values for a local same-user CLI spawn. Returned over the operator socket only; this is not a privilege boundary.",
+      "properties": {
+        "values": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "values"
+      ],
+      "additionalProperties": false
+    },
+    "UpdateStatus": {
+      "type": "object",
+      "description": "Self-update state machine of the running Engine.",
+      "properties": {
+        "state": {
+          "type": "string",
+          "description": "idle means no update activity, checking means the feed is being queried, downloading means a verified release is being staged, ready means a new version is published and waiting for handover, blocked means a ready update is deferred by running sessions or a failed handover.",
+          "enum": [
+            "idle",
+            "checking",
+            "downloading",
+            "ready",
+            "blocked"
+          ]
+        },
+        "version": {
+          "type": "string",
+          "description": "Version the state machine is working on; empty when idle."
+        },
+        "error": {
+          "type": "string",
+          "description": "Last update error; empty when none."
+        }
+      },
+      "required": [
+        "state"
+      ],
+      "additionalProperties": false
+    },
+    "ServiceStatus": {
+      "type": "object",
+      "description": "launchd service state of the login-resident Engine.",
+      "properties": {
+        "installed": {
+          "type": "boolean"
+        },
+        "running": {
+          "type": "boolean"
+        },
+        "label": {
+          "type": "string"
+        },
+        "pid": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "installed",
+        "running"
       ],
       "additionalProperties": false
     },
@@ -14686,6 +15073,91 @@
         }
       }
     },
+    "env.vars.get": {
+      "scope": "view",
+      "mutates": false,
+      "human": false,
+      "params": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": true
+      },
+      "workspace": "required",
+      "cli": "env vars get",
+      "mcp": "vilox_env",
+      "description": "Read the workspace environment variables state; values are never echoed, only set state and metadata.",
+      "mcpPolicy": "view",
+      "result": {
+        "$ref": "#/$defs/EnvVarValues"
+      }
+    },
+    "env.vars.set": {
+      "scope": "view",
+      "mutates": true,
+      "human": false,
+      "params": {
+        "type": "object",
+        "properties": {
+          "values": {
+            "type": "object",
+            "description": "Entries to write, keyed by variable name. Keys must match ^[A-Za-z_][A-Za-z0-9_]*$; VILOX_ prefixed names, proxy variables and runtime loader overrides are rejected. Merge-updated; unchanged keys keep their stored values.",
+            "additionalProperties": {
+              "type": "object",
+              "properties": {
+                "value": {
+                  "type": "string"
+                },
+                "secret": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "value",
+                "secret"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "remove": {
+            "type": "array",
+            "description": "Variable names to delete.",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [],
+        "additionalProperties": true
+      },
+      "workspace": "required",
+      "cli": "env vars set",
+      "mcp": "vilox_env",
+      "description": "Write workspace environment variables; merge-updates entries and deletes keys listed in remove.",
+      "mcpPolicy": "view",
+      "result": {
+        "$ref": "#/$defs/EnvVarValues"
+      }
+    },
+    "env.vars.resolve": {
+      "scope": "view",
+      "mutates": false,
+      "human": false,
+      "params": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": true
+      },
+      "workspace": "required",
+      "cli": "env vars resolve",
+      "mcp": "",
+      "description": "Resolve full workspace environment variable values for a local same-user CLI spawn. Not exposed as an MCP tool; values never cross a privilege boundary because the operator socket is same-user.",
+      "mcpPolicy": "",
+      "result": {
+        "$ref": "#/$defs/EnvVarResolved"
+      }
+    },
     "context.sources": {
       "scope": "view",
       "mutates": false,
@@ -15018,6 +15490,118 @@
         "additionalProperties": true
       }
     },
+    "plugin.invoke": {
+      "scope": "view",
+      "mutates": true,
+      "human": false,
+      "params": {
+        "type": "object",
+        "properties": {
+          "pluginId": {
+            "type": "string",
+            "description": "Plugin ID."
+          },
+          "operation": {
+            "type": "string",
+            "description": "Operation ID declared in the plugin manifest operations contract, such as build.list."
+          },
+          "input": {
+            "type": "object",
+            "description": "Operation input object validated against the declared input schema.",
+            "additionalProperties": true
+          }
+        },
+        "required": [
+          "pluginId",
+          "operation"
+        ],
+        "additionalProperties": true
+      },
+      "workspace": "optional",
+      "cli": "plugin invoke",
+      "mcp": "vilox_plugin",
+      "description": "Invoke a plugin operation declared in the operations contract; backs the vilox <platform> CLI projection.",
+      "mcpPolicy": "view",
+      "result": {
+        "type": "object",
+        "additionalProperties": true
+      }
+    },
+    "plugin.store.list": {
+      "scope": "view",
+      "mutates": false,
+      "human": false,
+      "params": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": true
+      },
+      "workspace": "optional",
+      "cli": "plugin store list",
+      "mcp": "vilox_plugin",
+      "description": "List plugins published in the store index.",
+      "mcpPolicy": "view",
+      "result": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/PluginStoreEntry"
+        }
+      }
+    },
+    "plugin.check": {
+      "scope": "view",
+      "mutates": false,
+      "human": false,
+      "params": {
+        "type": "object",
+        "properties": {
+          "pluginId": {
+            "type": "string",
+            "description": "Restrict the check to one plugin; omitted checks all upstream-tracked plugins."
+          }
+        },
+        "required": [],
+        "additionalProperties": true
+      },
+      "workspace": "optional",
+      "cli": "plugin check",
+      "mcp": "vilox_plugin",
+      "description": "Check upstream-tracked plugins for updates; reports current, update, gone or unknown per plugin.",
+      "mcpPolicy": "view",
+      "result": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/PluginCheckResult"
+        }
+      }
+    },
+    "plugin.update": {
+      "scope": "view",
+      "mutates": true,
+      "human": false,
+      "params": {
+        "type": "object",
+        "properties": {
+          "pluginId": {
+            "type": "string",
+            "description": "Plugin ID."
+          }
+        },
+        "required": [
+          "pluginId"
+        ],
+        "additionalProperties": true
+      },
+      "workspace": "optional",
+      "cli": "plugin update",
+      "mcp": "vilox_plugin",
+      "description": "Update an upstream-tracked plugin to the latest upstream commit; refuses when the installed package has local modifications.",
+      "mcpPolicy": "view",
+      "result": {
+        "$ref": "#/$defs/InstalledPlugin"
+      }
+    },
     "plugin.settings.get": {
       "scope": "view",
       "mutates": false,
@@ -15309,6 +15893,102 @@
       "mcpPolicy": "view",
       "result": {
         "$ref": "#/$defs/EngineStatus"
+      }
+    },
+    "engine.update": {
+      "scope": "view",
+      "mutates": true,
+      "human": false,
+      "params": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": true
+      },
+      "workspace": "optional",
+      "cli": "engine update",
+      "mcp": "vilox_engine",
+      "description": "Ask the running Engine to re-evaluate the payload selected by active.json for handover. The vilox update CLI downloads, verifies, stages and publishes releases before sending this request.",
+      "mcpPolicy": "view",
+      "result": {
+        "$ref": "#/$defs/UpdateStatus"
+      }
+    },
+    "engine.updateStatus": {
+      "scope": "view",
+      "mutates": false,
+      "human": false,
+      "params": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": true
+      },
+      "workspace": "optional",
+      "cli": "engine update-status",
+      "mcp": "vilox_engine",
+      "description": "Read the self-update state machine, including a ready update waiting for sessions to finish.",
+      "mcpPolicy": "view",
+      "result": {
+        "$ref": "#/$defs/UpdateStatus"
+      }
+    },
+    "service.install": {
+      "scope": "view",
+      "mutates": true,
+      "human": false,
+      "params": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": true
+      },
+      "workspace": "optional",
+      "cli": "service install",
+      "mcp": "",
+      "description": "Install the launchd login-resident Engine service.",
+      "mcpPolicy": "",
+      "result": {
+        "$ref": "#/$defs/ServiceStatus"
+      }
+    },
+    "service.uninstall": {
+      "scope": "view",
+      "mutates": true,
+      "human": false,
+      "destructive": true,
+      "params": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": true
+      },
+      "workspace": "optional",
+      "cli": "service uninstall",
+      "mcp": "",
+      "description": "Remove the launchd service; the Engine stops and no longer starts at login.",
+      "mcpPolicy": "",
+      "result": {
+        "$ref": "#/$defs/ServiceStatus"
+      }
+    },
+    "service.status": {
+      "scope": "view",
+      "mutates": false,
+      "human": false,
+      "params": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": true
+      },
+      "workspace": "optional",
+      "cli": "service status",
+      "mcp": "",
+      "description": "Read the launchd service install and running state.",
+      "mcpPolicy": "",
+      "result": {
+        "$ref": "#/$defs/ServiceStatus"
       }
     },
     "engine.events": {

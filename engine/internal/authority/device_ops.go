@@ -8,6 +8,7 @@ import (
 	"image/png"
 
 	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/occupy"
 	"dev.vilox/engine/internal/providers"
 )
 
@@ -32,7 +33,7 @@ type Point struct {
 }
 
 func (a *Authority) ObserveDevice(ctx context.Context, id string, tree bool) (Observation, error) {
-	release, err := a.holdDevice(id, "studio")
+	release, err := a.holdDeviceRead(id, "studio")
 	if err != nil {
 		return Observation{}, err
 	}
@@ -245,12 +246,19 @@ func (a *Authority) ConnectDevice(ctx context.Context, platform, address, pairin
 }
 
 func (a *Authority) holdDevice(deviceID, owner string) (func(), error) {
-	current := a.occupancy.Owner(deviceID)
-	if current == owner {
-		return func() {}, nil
-	}
-	if current != "" {
-		return nil, errors.New("DEVICE_BUSY")
-	}
-	return a.occupancy.Acquire(deviceID, owner)
+	return a.occupancy.Acquire(deviceID, owner, occupy.Operate)
+}
+
+// holdDeviceRead is observation's hold: watching never blocks a run, and a
+// run never blocks watching. It conflicts only with manual operation, which
+// is what "the screen is being driven" means.
+func (a *Authority) holdDeviceRead(deviceID, owner string) (func(), error) {
+	return a.occupancy.AcquireRead(deviceID, owner)
+}
+
+// holdDeviceExecute is the write hold of preparation: nothing else may write
+// or operate the device while its executor is being installed, but a viewer
+// already attached keeps its frames.
+func (a *Authority) holdDeviceExecute(deviceID, owner string) (func(), error) {
+	return a.occupancy.Acquire(deviceID, owner, occupy.Execute)
 }

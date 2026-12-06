@@ -2,7 +2,6 @@ import { useEffect, useState } from "react";
 import {
   Copy,
   FileJson,
-  FolderOpen,
   Play,
   RadioTower,
   RefreshCw,
@@ -69,10 +68,6 @@ function copyText(value: string, message = "已复制") {
     () => toast(message, "ok"),
     () => toast("复制失败", "err"),
   );
-}
-
-function nativeStudio() {
-  return "__TAURI_INTERNALS__" in window;
 }
 
 function flowOrder(left: CaptureFlowSummary, right: CaptureFlowSummary) {
@@ -303,20 +298,6 @@ export default function CapturePage({
       setCAError(reason instanceof Error ? reason.message : "证书读取失败");
     } finally {
       setCABusy(false);
-    }
-  }
-
-  async function revealCA() {
-    if (!ca?.file) return;
-    if (!nativeStudio()) {
-      copyText(ca.file, "已复制证书路径");
-      return;
-    }
-    try {
-      const { invoke } = await import("@tauri-apps/api/core");
-      await invoke("studio_reveal", { path: ca.file });
-    } catch (reason) {
-      toast(reason instanceof Error ? reason.message : "无法打开证书位置", "err");
     }
   }
 
@@ -653,17 +634,6 @@ export default function CapturePage({
                       onClick={() => copyText(caFile, "已复制证书路径")}
                     >
                       <Copy size={14} strokeWidth={1.75} />
-                    </button>
-                  )}
-                  {caFile && nativeStudio() && (
-                    <button
-                      type="button"
-                      className="mock-icon-button"
-                      title="在 Finder 显示"
-                      aria-label="在 Finder 显示"
-                      onClick={() => void revealCA()}
-                    >
-                      <FolderOpen size={14} strokeWidth={1.75} />
                     </button>
                   )}
                 </div>

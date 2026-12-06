@@ -30,6 +30,7 @@ type Lifecycle struct {
 	paths      Paths
 	instance   Instance
 	inflight   int
+	lastDone   time.Time
 	drained    chan struct{}
 	shutdown   func(context.Context) error
 	exit       func()
@@ -69,6 +70,7 @@ func (c *Lifecycle) Begin(allowClosing bool) (func(), error) {
 		once.Do(func() {
 			c.mu.Lock()
 			c.inflight--
+			c.lastDone = time.Now()
 			if c.inflight == 0 {
 				close(c.drained)
 			}
@@ -82,6 +84,38 @@ func (c *Lifecycle) Status() Status {
 	return Status{Instance: c.instance, InFlight: c.inflight}
 }
 
+// QuietFor is Idle with the settle window honestly measured: true only when
+// nothing is in flight and at least settle has passed since the last request
+// finished. An Engine that never served a request counts as quiet.
+func (c *Lifecycle) QuietFor(settle time.Duration) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.inflight != 0 {
+		return false
+	}
+	if c.lastDone.IsZero() {
+		return true
+	}
+	return time.Since(c.lastDone) >= settle
+}
+
+// Closing reports whether the instance has begun its end: update decisions
+// stop with it — a shutting-down Engine never starts a handover.
+func (c *Lifecycle) Closing() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.instance.Phase != "ready"
+}
+
+// InFlight is the count of requests being served right now. It is the update
+// loop's crisp transport fact: zero means the last byte of every answered
+// call is with its client already.
+func (c *Lifecycle) InFlight() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.inflight
+}
+
 // Stop marks the instance before returning a receipt. StartStop is called only
 // after the response has been written.
 func (c *Lifecycle) Stop(drain bool) (Status, error) {
@@ -90,6 +124,11 @@ func (c *Lifecycle) Stop(drain bool) (Status, error) {
 		c.mu.Unlock()
 		return c.Status(), errors.New("ENGINE_BUSY")
 	}
+	// The closing record carries this generation's identity for the same
+	// reason Stopped does: it is the last write before the drain, and a
+	// successor that takes over mid-drain republishes its own ready record
+	// over it — the record never claims a generation down while its
+	// replacement is up.
 	c.instance.Phase = "closing"
 	err := c.paths.Write("instance", c.instance)
 	c.mu.Unlock()
@@ -154,6 +193,18 @@ func (c *Lifecycle) Stopped(result error) error {
 		next.Phase = "interrupted"
 	} else {
 		next.Phase = "stopped"
+	}
+	// The instance record belongs to whichever generation wrote it last. A
+	// handover ends this process after its successor has already published
+	// its own ready record, and writing stopped over that would tell every
+	// launcher the Engine is down while it serves — the one stale-write
+	// that turns a clean takeover into a false death certificate. The
+	// runtimeId is the ownership fact: when the record names another
+	// generation, this one's end leaves the record alone.
+	var current Instance
+	if readErr := c.paths.Read("instance", &current); readErr == nil && current.RuntimeID != c.instance.RuntimeID {
+		c.instance = next
+		return nil
 	}
 	if err := c.paths.Write("instance", next); err != nil {
 		return err

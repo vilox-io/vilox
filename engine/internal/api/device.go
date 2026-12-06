@@ -62,7 +62,7 @@ func (s *Server) deviceOperation(ctx context.Context, _ authz.Principal, r contr
 		}
 		return ticket, nil
 	case "device.logs":
-		return s.Logs.Open(ctx, str(x, "deviceId"), str(x, "since"))
+		return s.Logs.Open(ctx, str(x, "deviceId"), str(x, "since"), webRequest(ctx))
 	default:
 		return nil, errors.New("UNKNOWN_METHOD")
 	}

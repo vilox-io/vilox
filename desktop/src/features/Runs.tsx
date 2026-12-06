@@ -10,6 +10,7 @@ import {
   Search,
 } from "lucide-react";
 import { useStudio } from "../StudioContext";
+import { uploadEngineFile } from "../engine-upload";
 import {
   type CaseSummary,
   type DeviceLike,
@@ -44,7 +45,6 @@ import {
 } from "../run-submission";
 import { deviceSummaryLine, platformLabel } from "../device-display";
 import { downloadEngineFile, fileName, readEngineText } from "../report-download";
-import { pickRunBundle } from "../report-archive";
 import {
   Badge,
   Button,
@@ -877,6 +877,7 @@ export default function RunsPage() {
   const [rerunBusy, setRerunBusy] = useState(false);
   const [exportBusy, setExportBusy] = useState(false);
   const [importBusy, setImportBusy] = useState(false);
+  const bundleInput = useRef<HTMLInputElement>(null);
   const [mockBusy, setMockBusy] = useState(false);
   const [steps, setSteps] = useState<RunStep[]>([]);
   const [stepsLoading, setStepsLoading] = useState(false);
@@ -1156,13 +1157,12 @@ export default function RunsPage() {
     }
   }
 
-  async function handleImport() {
+  async function handleImport(file: File) {
     if (!workspace || importBusy) return;
     setImportBusy(true);
     try {
-      const file = await pickRunBundle();
-      if (!file) return;
-      const result = await importRun(workspace, file);
+      const path = await uploadEngineFile(file);
+      const result = await importRun(workspace, path);
       bump();
       toast(
         `已导入 ${result.cases.length} 个用例、${result.mocks.length} 条 Mock`
@@ -1202,6 +1202,17 @@ export default function RunsPage() {
 
   return (
     <div className="s4-runs-page">
+      <input
+        ref={bundleInput}
+        type="file"
+        accept=".vilox.zip,.zip"
+        hidden
+        onChange={event => {
+          const file = event.target.files?.[0];
+          event.target.value = "";
+          if (file) void handleImport(file);
+        }}
+      />
       <div className="s4-runs-workbench">
       <div className="s4-runs-head">
         <span className="s4-runs-title">运行</span>
@@ -1213,7 +1224,7 @@ export default function RunsPage() {
               items={[
                 {
                   label: importBusy ? "导入中…" : "导入复现包…",
-                  onSelect: () => void handleImport(),
+                  onSelect: () => bundleInput.current?.click(),
                   disabledReason: !workspace ? "先选择工作区" : !online ? "引擎未连接" : importBusy ? "正在导入" : undefined,
                 },
                 {

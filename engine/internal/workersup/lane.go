@@ -17,8 +17,9 @@ import (
 var ErrWorkerSupervisorClosed = errors.New("WORKER_SUPERVISOR_CLOSED")
 
 type laneSlot struct {
-	guard  chan struct{}
-	worker *workerLane
+	guard   chan struct{}
+	worker  *workerLane
+	envHash string
 }
 
 type workerLane struct {
@@ -46,7 +47,7 @@ func (s *Supervisor) runtimePaths() (string, string, error) {
 	return node, bootstrap, nil
 }
 
-func (s *Supervisor) lane(ctx context.Context, deviceID string) (*laneSlot, func(), error) {
+func (s *Supervisor) lane(ctx context.Context, key string) (*laneSlot, func(), error) {
 	s.poolMu.Lock()
 	if s.poolClosed {
 		s.poolMu.Unlock()
@@ -55,10 +56,10 @@ func (s *Supervisor) lane(ctx context.Context, deviceID string) (*laneSlot, func
 	if s.lanes == nil {
 		s.lanes = map[string]*laneSlot{}
 	}
-	slot := s.lanes[deviceID]
+	slot := s.lanes[key]
 	if slot == nil {
 		slot = &laneSlot{guard: make(chan struct{}, 1)}
-		s.lanes[deviceID] = slot
+		s.lanes[key] = slot
 	}
 	s.poolMu.Unlock()
 	select {
@@ -81,7 +82,26 @@ func (s *Supervisor) lane(ctx context.Context, deviceID string) (*laneSlot, func
 	return slot, release, nil
 }
 
-func (s *Supervisor) startLane(ctx context.Context, deviceID string) (*workerLane, error) {
+func (s *Supervisor) deviceExecution(ctx context.Context, deviceID string) (func(), error) {
+	s.deviceMu.Lock()
+	if s.deviceLane == nil {
+		s.deviceLane = map[string]chan struct{}{}
+	}
+	guard := s.deviceLane[deviceID]
+	if guard == nil {
+		guard = make(chan struct{}, 1)
+		s.deviceLane[deviceID] = guard
+	}
+	s.deviceMu.Unlock()
+	select {
+	case guard <- struct{}{}:
+		return func() { <-guard }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+func (s *Supervisor) startLane(ctx context.Context, values map[string]string) (*workerLane, error) {
 	node, bootstrap, err := s.runtimePaths()
 	if err != nil {
 		return nil, err
@@ -106,7 +126,7 @@ func (s *Supervisor) startLane(ctx context.Context, deviceID string) (*workerLan
 	defer outputW.Close()
 	cmd := exec.Command(node, bootstrap, "lane")
 	cmd.Dir = filepath.Dir(bootstrap)
-	cmd.Env = workerEnvironment([]string{"VILOX_WORKER_IPC=1"})
+	cmd.Env = workerEnvironmentWithValues(values, []string{"VILOX_WORKER_IPC=1"})
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.ExtraFiles = []*os.File{controlR, resultW}
 	cmd.Stdout, cmd.Stderr = outputW, outputW
@@ -183,10 +203,16 @@ func (lane *workerLane) stop() {
 	})
 }
 
-func (s *Supervisor) executeLane(ctx context.Context, snapshot, workspaceRoot, testID, attemptID, deviceID, platform, runtimeKind, workspace string, timeout time.Duration) (map[string]any, error) {
+func (s *Supervisor) executeLane(ctx context.Context, d Definition, snapshot, workspaceRoot, testID, attemptID, deviceID, platform, runtimeKind, workspace string, timeout time.Duration) (map[string]any, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	slot, release, err := s.lane(ctx, deviceID)
+	releaseDevice, err := s.deviceExecution(ctx, deviceID)
+	if err != nil {
+		return nil, workerContextError(ctx, err)
+	}
+	defer releaseDevice()
+	laneKey := deviceID + "\x00" + workspace
+	slot, release, err := s.lane(ctx, laneKey)
 	if err != nil {
 		return nil, workerContextError(ctx, err)
 	}
@@ -198,9 +224,16 @@ func (s *Supervisor) executeLane(ctx context.Context, snapshot, workspaceRoot, t
 		default:
 		}
 	}
+	if slot.worker != nil && slot.envHash != d.EnvHash {
+		slot.worker.stop()
+		<-slot.worker.done
+		slot.worker = nil
+	}
 	if slot.worker == nil {
-		slot.worker, err = s.startLane(ctx, deviceID)
+		slot.worker, err = s.startLane(ctx, d.Env)
+		slot.envHash = d.EnvHash
 		if err != nil {
+			slot.envHash = ""
 			return nil, workerContextError(ctx, err)
 		}
 	}
@@ -232,6 +265,7 @@ func (s *Supervisor) executeLane(ctx context.Context, snapshot, workspaceRoot, t
 		lane.stop()
 		<-lane.done
 		slot.worker = nil
+		slot.envHash = ""
 	}
 	result, _ := frame["result"].(map[string]any)
 	if err == nil {

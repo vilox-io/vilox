@@ -12,6 +12,14 @@
 
 处理：检查对应平台工具本身能否看到设备（`adb devices` / `hdc list targets` / `xcrun simctl list`），线材、授权弹窗、开发者模式；恢复后重新 `vilox device list` 再 `vilox device prepare`。
 
+### `HARMONY_HDC_UNAVAILABLE`
+
+来源：`engine/internal/providers/tools.go`、`engine/internal/providers/harmony/discovery.go`。
+
+没有可用的 OpenHarmony `hdc`，或找到的 `hdc` 不是官方工具链（缺少 `oh-uni-package.json`，或混入 HMS Core 的 external bridge）。把 `OHOS_BASE_SDK_HOME` 指向 OpenHarmony SDK 根目录（例如包含 `26.0.0/toolchains/hdc`）；没有本地 SDK 时，运行 `vilox status --fix` 安装受管 toolchains。
+
+按需启动的 Engine 从启动它的进程继承 SDK 路径。macOS 登录服务则在执行 `vilox service install` 时把该路径写入 plist。修改路径后，等当前工作结束，再从已导出新值的终端重新安装登录服务。旧配置的 `HDC_HOME` 仍可读取，但只作为兼容输入，新环境统一用 `OHOS_BASE_SDK_HOME`。
+
 ### `DEVICE_BUSY`
 
 来源：`engine/internal/occupy/occupy.go`。
@@ -136,11 +144,13 @@ iOS 特有：无障碍树给出了目标的位置，但屏幕像素上该位置�
 
 CLI 和正在运行的 Engine 契约版本不一致——通常发生在升级其一而未重启/重装其二。
 
-处理：`vilox engine stop` 后用同一版本重新 `vilox engine start`；或按 `packaging/upgrade.md` 重装 Runtime 后重新 `device prepare`。
+运行 `vilox version`，比较 CLI 与 `daemon` 的 `protocolVersion` 和 `schemaHash`。确认当前使用的 CLI 与目标 Runtime 来自同一构建。已有本地载荷时，可用 `vilox update --runtime DIR` 发布该版本。随后再用 `vilox version` 核对运行实例。
 
 ### `ENGINE_BUSY` / `ENGINE_CLOSING` / `ENGINE_STOPPED` / `RUNTIME_IN_USE` / `RUNTIME_NOT_INSTALLED`
 
-Engine 生命周期状态：正在关闭、已停止、Runtime 被占用或未安装。按提示先 `vilox engine status` 看状态，`vilox engine stop --drain --wait` 正常结束后再操作；未安装则先 `vilox engine start` 或重装。
+- `ENGINE_BUSY`、`ENGINE_CLOSING` 或 `RUNTIME_IN_USE`：用 `vilox engine status` 确认实例状态，等待占用资源的操作结束。
+- `ENGINE_STOPPED`：实例已停止，普通命令会保留停止状态。确认恢复使用后，运行 `vilox engine start`。
+- `RUNTIME_NOT_INSTALLED`：用 `vilox version` 检查 Runtime 登记。有本地载荷时，运行 `vilox engine install --runtime DIR` 安装，再执行原命令。
 
 ### `FORBIDDEN` / `HUMAN_REQUIRED`
 

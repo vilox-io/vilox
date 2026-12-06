@@ -80,11 +80,16 @@ type PublishInput struct {
 type Manager struct {
 	Root    string
 	Plugins extensions.Manager
+	Store   envVarStore
 
 	mu        sync.Mutex
 	lastRaw   []byte
 	commits   map[string]string
 	fallbacks map[string]bool
+}
+
+type envVarStore interface {
+	Resolve(ctx context.Context, workspace string) (map[string]string, error)
 }
 
 type binding struct {
@@ -94,6 +99,18 @@ type binding struct {
 
 func New(root string, plugins extensions.Manager) *Manager {
 	return &Manager{Root: root, Plugins: plugins, commits: map[string]string{}, fallbacks: map[string]bool{}}
+}
+
+func (m *Manager) pluginsForWorkspace(workspace string) extensions.Manager {
+	plugins := m.Plugins
+	if m.Store == nil || workspace == "" {
+		return plugins
+	}
+	service := m.Store
+	plugins.Env = func(ctx context.Context) (map[string]string, error) {
+		return service.Resolve(ctx, workspace)
+	}
+	return plugins
 }
 
 func NewForUser(plugins extensions.Manager) (*Manager, error) {
@@ -114,11 +131,12 @@ func (m *Manager) Resolve(ctx context.Context, app App) (Resolution, error) {
 		if plugin.ResolveApp == nil {
 			continue
 		}
+		execPlugins := m.pluginsForWorkspace(app.Workspace)
 		input, err := json.Marshal(app)
 		if err != nil {
 			return result, err
 		}
-		_, output, err := m.Plugins.RunCommand(ctx, plugin.ID, plugin.Version, plugin.ResolveApp.Command, input)
+		_, output, err := execPlugins.RunCommand(ctx, plugin.ID, plugin.Version, plugin.ResolveApp.Command, input)
 		if err != nil {
 			return result, err
 		}
@@ -173,7 +191,7 @@ func (m *Manager) Descriptor(ctx context.Context, workspace, appCommit string) (
 		m.commits[key] = commit
 		m.fallbacks[key] = fallback
 		m.mu.Unlock()
-		path, err := m.descriptorFile(ctx, item.plugin, commit)
+		path, err := m.descriptorFile(ctx, workspace, item.plugin, commit)
 		if err != nil {
 			return "", err
 		}
@@ -209,7 +227,7 @@ func (m *Manager) Sources() ([]SourceInfo, error) {
 	return result, nil
 }
 
-func (m *Manager) Search(ctx context.Context, query string, kinds []string, commit string) ([]SearchResult, error) {
+func (m *Manager) Search(ctx context.Context, workspace, query string, kinds []string, commit string) ([]SearchResult, error) {
 	plugins, err := m.contextPlugins()
 	if err != nil {
 		return nil, err
@@ -227,7 +245,7 @@ func (m *Manager) Search(ctx context.Context, query string, kinds []string, comm
 		if plugin.Context == nil {
 			continue
 		}
-		_, output, err := m.Plugins.RunCommand(ctx, plugin.ID, plugin.Version, plugin.Context.Search, input)
+		_, output, err := m.pluginsForWorkspace(workspace).RunCommand(ctx, plugin.ID, plugin.Version, plugin.Context.Search, input)
 		if err != nil {
 			return nil, err
 		}
@@ -247,7 +265,7 @@ func (m *Manager) Search(ctx context.Context, query string, kinds []string, comm
 	return result, nil
 }
 
-func (m *Manager) Read(ctx context.Context, ref, commit string) (Document, error) {
+func (m *Manager) Read(ctx context.Context, workspace, ref, commit string) (Document, error) {
 	plugins, err := m.contextPlugins()
 	if err != nil {
 		return Document{}, err
@@ -261,7 +279,7 @@ func (m *Manager) Read(ctx context.Context, ref, commit string) (Document, error
 		if plugin.Context == nil {
 			continue
 		}
-		_, output, err := m.Plugins.RunCommand(ctx, plugin.ID, plugin.Version, plugin.Context.Read, input)
+		_, output, err := m.pluginsForWorkspace(workspace).RunCommand(ctx, plugin.ID, plugin.Version, plugin.Context.Read, input)
 		if err != nil {
 			last = err
 			continue
@@ -283,7 +301,7 @@ func (m *Manager) Read(ctx context.Context, ref, commit string) (Document, error
 	return Document{}, errors.New("CONTEXT_READ_FAILED")
 }
 
-func (m *Manager) Publish(ctx context.Context, input PublishInput) (string, error) {
+func (m *Manager) Publish(ctx context.Context, workspace string, input PublishInput) (string, error) {
 	plugins, err := m.contextPlugins()
 	if err != nil {
 		return "", err
@@ -296,7 +314,7 @@ func (m *Manager) Publish(ctx context.Context, input PublishInput) (string, erro
 		if err != nil {
 			return "", err
 		}
-		_, output, err := m.Plugins.RunCommand(ctx, plugin.ID, plugin.Version, plugin.Context.Publish, payload)
+		_, output, err := m.pluginsForWorkspace(workspace).RunCommand(ctx, plugin.ID, plugin.Version, plugin.Context.Publish, payload)
 		if err != nil {
 			return "", err
 		}
@@ -365,11 +383,11 @@ func (m *Manager) DescriptorForMessage(ctx context.Context, message string) (str
 	return base64.StdEncoding.EncodeToString(data), nil
 }
 
-func (m *Manager) descriptorFile(ctx context.Context, plugin extensions.Installed, commit string) (string, error) {
+func (m *Manager) descriptorFile(ctx context.Context, workspace string, plugin extensions.Installed, commit string) (string, error) {
 	if plugin.Descriptor == nil {
 		return "", errors.New("PLUGIN_DESCRIPTOR_UNAVAILABLE")
 	}
-	_, output, err := m.Plugins.RunDeclared(ctx, plugin.ID, plugin.Version, plugin.Descriptor.Command, []string{"--commit", commit}, nil)
+	_, output, err := m.pluginsForWorkspace(workspace).RunDeclared(ctx, plugin.ID, plugin.Version, plugin.Descriptor.Command, []string{"--commit", commit}, nil)
 	if err != nil {
 		return "", err
 	}

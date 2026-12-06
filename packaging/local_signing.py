@@ -10,7 +10,7 @@ import stat
 import subprocess
 import sys
 
-PRODUCT_ID = 'dev.vilox.studio'
+PRODUCT_ID = 'dev.vilox.runtime'
 
 
 def signing_selection(identity=None, unsigned=False):
@@ -58,8 +58,6 @@ def verify_binaries(directory, selection=None):
     paths = [directory / name for name in ('vilox-engine', 'vilox')]
     if (directory / 'vilox-ios-webinspector').exists():
         paths.append(directory / 'vilox-ios-webinspector')
-    if (directory / 'vilox-ui-bridge').exists():
-        paths.append(directory / 'vilox-ui-bridge')
     receipts = [signature(path) for path in paths]
     modes = {row['mode'] for row in receipts}
     if len(modes) != 1 or selection and modes != {selection['mode']}:
@@ -295,35 +293,13 @@ def sign_binaries(directory, identity):
     paths = [directory / name for name in ('vilox-engine', 'vilox')]
     if (directory / 'vilox-ios-webinspector').exists():
         paths.append(directory / 'vilox-ios-webinspector')
-    if (directory / 'vilox-ui-bridge').exists():
-        paths.append(directory / 'vilox-ui-bridge')
     if not all(path.is_file() and not path.is_symlink() for path in paths):
         raise ValueError('Complete owned Vilox candidate binaries are required')
     require_idle(paths)
     receipts = [_sign(path, identity) for path in paths]
     if len({row['designatedRequirement'] for row in receipts}) != 1:
-        raise RuntimeError('Studio local clients have different signing identities')
+        raise RuntimeError('Vilox local clients have different signing identities')
     return receipts
-
-
-def sign_app(app, identity, *, entitlements=None):
-    app = Path(app)
-    with (app / 'Contents/Info.plist').open('rb') as stream:
-        if plistlib.load(stream).get('CFBundleIdentifier') != PRODUCT_ID:
-            raise ValueError('Exact Vilox Studio candidate application required')
-    # Runtime binaries were signed before their immutable manifest was made.
-    # Only seal the outer application here; do not rewrite the selected runtime.
-    runtime = runtime_signing(app / 'Contents/Resources/runtime')
-    if runtime['mode'] != 'certificate':
-        raise RuntimeError('Certificate-signed Studio requires the same signed Engine and CLI')
-    require_idle(directories=[app])
-    result = _sign(app, identity, entitlements)
-    for name in ('vilox-engine', 'vilox'):
-        binary = app / 'Contents/Resources/runtime/bin' / name
-        subprocess.run(['codesign', '--verify', '--strict', '-R',
-                        '=' + result['designatedRequirement'].removeprefix('designated => '), str(binary)], check=True)
-    subprocess.run(['codesign', '--verify', '--deep', '--strict', str(app)], check=True)
-    return result
 
 
 if __name__ == '__main__':
@@ -336,7 +312,7 @@ if __name__ == '__main__':
     if args.check_idle:
         if args.identity:
             parser.error('--check-idle does not sign or accept --identity')
-        require_idle([args.binaries / name for name in ('vilox-engine', 'vilox', 'vilox-ui-bridge')])
+        require_idle([args.binaries / name for name in ('vilox-engine', 'vilox')])
     else:
         if not args.identity:
             parser.error('--identity is required for signing')

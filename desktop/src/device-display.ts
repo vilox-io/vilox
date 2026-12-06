@@ -64,11 +64,34 @@ export function captureCALabel(ca?: DeviceSummary["ca"]) {
   }
 }
 
-export function deviceStatus(device: Pick<DeviceSummary, "state" | "connection" | "occupiedBy">) {
+type DeviceStatusView = {
+  state: string;
+  connection: DeviceSummary["connection"];
+  occupiedBy?: string;
+  occupiedRun?: string;
+  occupiedCase?: string;
+  ready?: boolean;
+};
+
+function occupiedDetail(device: DeviceStatusView) {
+  const caseId = device.occupiedCase?.trim();
+  const runId = device.occupiedRun?.trim();
+  if (caseId && runId) return `正在运行 ${caseId}（${runId.slice(0, 8)}）。`;
+  if (caseId) return `正在运行 ${caseId}。`;
+  if (runId) return `正在运行 ${runId.slice(0, 8)}。`;
+  if (device.occupiedBy?.trim()) return `由 ${device.occupiedBy} 占用。`;
+  return "设备正被任务占用。";
+}
+
+export function deviceStatus(device: DeviceStatusView) {
   if (device.connection === "offline")
     return { tone: "muted" as StatusTone, label: "离线", selectable: false, reason: "设备离线", detail: "设备已离线。" };
+  if (device.state === "occupied" || device.occupiedRun || device.occupiedCase)
+    return { tone: "info" as StatusTone, label: "占用中", selectable: false, reason: "设备正在使用", detail: occupiedDetail(device) };
   if (device.state === "running" || device.occupiedBy)
-    return { tone: "info" as StatusTone, label: "运行中", selectable: false, reason: "设备正在使用", detail: "设备正被任务占用。" };
+    return { tone: "info" as StatusTone, label: "运行中", selectable: false, reason: "设备正在使用", detail: occupiedDetail(device) };
+  if (device.state === "ready" || device.ready === true)
+    return { tone: "ok" as StatusTone, label: "就绪", selectable: true, reason: "", detail: "执行器已准备，可以开始运行或手动操作。" };
   if (device.state === "needsPrepare")
     return { tone: "warn" as StatusTone, label: "需要准备", selectable: false, reason: "先在设备页准备这台设备", detail: "完成系统调试并准备执行器。" };
   if (device.state === "error")

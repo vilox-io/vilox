@@ -76,8 +76,7 @@ func run() int {
 		return 0
 	}
 	if args[0] == "version" {
-		_ = json.NewEncoder(os.Stdout).Encode(map[string]any{"version": buildVersion, "protocolVersion": contracts.ProtocolVersion, "schemaHash": contracts.SchemaHash})
-		return 0
+		return versionCommand(*root, *socket)
 	}
 	if args[0] == "help" {
 		if len(args) == 1 {
@@ -97,8 +96,8 @@ func run() int {
 		}
 		return webCommand(*root, *socket, args[1:])
 	}
-	if args[0] == "doctor" {
-		return doctorCommand(*root, *socket, args[1:])
+	if args[0] == "status" || args[0] == "doctor" {
+		return statusCommand(*root, *socket, args[1:])
 	}
 	if args[0] == "init" {
 		return initCommand(*root, *socket, args[1:])
@@ -125,11 +124,30 @@ func run() int {
 			return engineCommand(*root, *socket, args[1:])
 		}
 	}
+	// vilox test is the run alias: rewrite argv before catalog projection so
+	// every downstream mechanism (flags, --json, --wait) applies unchanged.
+	if args[0] == "test" {
+		if len(args) == 1 {
+			return helpCommand([]string{"test"})
+		}
+		if args[1] == "--help" || args[1] == "-h" {
+			// Leave the help flag in place so the alias's own help is shown.
+		} else {
+			args = append([]string{"run"}, args[1:]...)
+		}
+	}
 	args, wait := takeWait(args)
 	args, help := takeHelp(args)
 	if help {
 		if len(args) == 0 {
 			return helpCommand(nil)
+		}
+		if args[0] == "service" {
+			fmt.Fprint(os.Stdout, serviceHelpText())
+			return 0
+		}
+		if args[0] == "update" {
+			return helpCommand([]string{"update"})
 		}
 		if method, _ := catalogMethod(args); method == "" && args[0] == "engine" {
 			fmt.Fprintln(os.Stdout, "vilox engine install --runtime DIR | start [--runtime DIR] [--if-needed] | status | stop [--drain] [--wait]")
@@ -137,14 +155,42 @@ func run() int {
 		}
 		return helpCommand(args)
 	}
+	// The service commands own this machine's launchd registration locally.
+	// Routing them through the Engine RPC would let uninstall stop the very
+	// process serving the request.
+	if args[0] == "service" {
+		return serviceCommand(*root, args[1:])
+	}
+	// vilox update publishes a verified payload locally and only then nudges
+	// the Engine; the download/verify/stage chain never lives inside the RPC.
+	if args[0] == "update" {
+		return updateCommand(*root, *socket, args[1:])
+	}
 	method, params, parseErr := catalogInvocation(args)
 	if parseErr != nil {
-		writeCLIError(os.Stderr, parseErr)
+		writeCLIError(os.Stderr, errors.New("INVALID_REQUEST: "+parseErr.Error()))
 		return 64
 	}
 	if method == "" {
-		writeCLIError(os.Stderr, errors.New("INVALID_REQUEST: Unknown command; use vilox help"))
-		return 64
+		// Catalog miss: enabled platform plugins project their operations
+		// onto vilox <namespace> <action>. Resolution needs one plugin.list
+		// round trip; the projection itself stays a thin plugin.invoke call.
+		if *socket == "" {
+			*socket = client.Socket(*root)
+		}
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		c, err := connectEngineContext(ctx, *root, *socket, true)
+		if err != nil {
+			writeCLIError(os.Stderr, err)
+			return cliErrorExit(err)
+		}
+		defer c.HTTP.CloseIdleConnections()
+		if err := checkEngine(ctx, c, "CLI"); err != nil {
+			writeCLIError(os.Stderr, err)
+			return cliErrorExit(err)
+		}
+		return pluginProjectionCommand(ctx, c, *workspace, args)
 	}
 	info := contracts.Methods[method]
 	if info.Workspace == "required" && *workspace == "" {
@@ -204,13 +250,7 @@ func checkEngine(ctx context.Context, c *client.Client, who string) error {
 }
 
 func eventsCommand(ctx context.Context, c *client.Client, workspace string, output io.Writer) int {
-	response, err := c.OpenEvents(ctx, "workspace="+workspace, "")
-	if err != nil {
-		writeCLIError(os.Stderr, err)
-		return cliErrorExit(err)
-	}
-	defer response.Body.Close()
-	if _, err := io.Copy(output, response.Body); err != nil {
+	if err := c.FollowEvents(ctx, "workspace="+workspace, "", output); err != nil {
 		if ctx.Err() != nil {
 			return cliErrorExit(ctx.Err())
 		}

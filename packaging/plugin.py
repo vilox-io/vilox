@@ -33,7 +33,6 @@ SPEC.loader.exec_module(SOURCES)
 IGNORE_PATTERNS = (*SOURCES.IGNORED, *SOURCES.IGNORED_FILES,
                    '*.log', 'DerivedData', '*.xcuserstate')
 IGNORED = shutil.ignore_patterns(*IGNORE_PATTERNS)
-FRONTEND_IGNORED = shutil.ignore_patterns(*IGNORE_PATTERNS, 'src-tauri')
 REQUIRED = ('bin/vilox-engine', 'bin/vilox', 'node/bin/node', 'worker/dist/runner.js',
             'worker/dist/index.js', 'native/vilox-device.apk',
             'web/index.html', 'native/scrcpy-server', 'compliance/NOTICE.txt', 'compliance/sbom.json')
@@ -67,7 +66,7 @@ def run(command, **kwargs):
     subprocess.run([str(item) for item in command], check=True, **kwargs)
 
 
-def inventory(runtime, host_source):
+def inventory(runtime, host_source, frontend):
     """Inventory the actual Go and production npm inputs bundled by this command."""
     compliance = runtime / 'compliance'
     licenses = compliance / 'licenses'
@@ -120,15 +119,16 @@ def inventory(runtime, host_source):
             components[-1]['sourceProvenance'] = owned['sourceProvenance']
         else:
             observe(name, module.get('Version', ''), Path(module.get('Dir', '/__missing_module__')), 'go-module')
-    worker = runtime / 'worker'
-    lock = json.loads((worker / 'package-lock.json').read_text())
-    for relative, metadata in sorted(lock.get('packages', {}).items()):
-        path = worker / relative
-        if not relative.startswith('node_modules/') or metadata.get('dev') or not (path / 'package.json').is_file():
-            continue
-        package = json.loads((path / 'package.json').read_text())
-        observe(package.get('name', relative), package.get('version', ''), path,
-                'npm-production', package.get('license', 'unknown'))
+    for root, kind in [(runtime / 'worker', 'npm-production'), (frontend, 'npm-web')]:
+        lock = read_json(root / 'package-lock.json')
+        for relative, metadata in sorted(lock['packages'].items()):
+            if not relative.startswith('node_modules/') or metadata.get('dev'):
+                continue
+            path = root / relative
+            if metadata.get('optional') and not (path / 'package.json').is_file():
+                continue
+            package = read_json(path / 'package.json')
+            observe(package['name'], package['version'], path, kind, package.get('license', 'unknown'))
     observe('node', json.loads((ROOT / 'packaging/node-runtime.lock.json').read_text())['version'], runtime / 'node', 'bundled-node')
     observe('scrcpy-server', '5.0.1', ROOT / 'third_party/scrcpy', 'source-built-preview', 'Apache-2.0')
     observe('ios-event-bridge', 'pinned source adaptation', ROOT / 'third_party/ios-events.LICENSE', 'source-template', 'BSD-3-Clause')
@@ -321,10 +321,8 @@ def _build_plugin(output, work, build_id, selection, sign_identity, runner_profi
     run(npm + ['ci', '--ignore-scripts', '--no-audit', '--no-fund'], cwd=worker, env=environment)
     run(npm + ['run', 'build'], cwd=worker, env=environment)
     run(npm + ['prune', '--omit=dev', '--ignore-scripts', '--no-audit', '--no-fund'], cwd=worker, env=environment)
-    # Mac and browser use the identical production frontend and Engine.
     frontend = work / 'desktop'
-    # Vite needs web sources only; Rust and its staged runtime are built separately.
-    shutil.copytree(ROOT / 'desktop', frontend, ignore=FRONTEND_IGNORED)
+    shutil.copytree(ROOT / 'desktop', frontend, ignore=IGNORED)
     run(npm + ['ci', '--ignore-scripts', '--no-audit', '--no-fund'], cwd=frontend, env=environment)
     run(npm + ['run', 'build'], cwd=frontend, env=environment)
     shutil.copytree(frontend / 'dist', runtime / 'web')
@@ -424,7 +422,7 @@ def _build_plugin(output, work, build_id, selection, sign_identity, runner_profi
     if digest(preview) != provenance['artifactSha256']:
         raise SystemExit('Pinned scrcpy artifact hash differs')
     shutil.copy2(preview, native / 'scrcpy-server')
-    inventory(runtime, host)
+    inventory(runtime, host, frontend)
     files = {p.relative_to(runtime).as_posix(): {'size': p.stat().st_size}
              for p in sorted(runtime.rglob('*')) if p.is_file() and p.name != '.DS_Store'}
     write_json(runtime / 'manifest.json', {'version': version, 'protocolVersion': read_json(ROOT / 'contracts/generated/manifest.json')['protocolVersion'], 'buildId': build_id,
@@ -457,7 +455,7 @@ def runtime_identity(manifest):
 def configure_entry(plugin, runtime):
     runtime = runtime.resolve()
     _, build_id, installation_id = runtime_identity(read_json(runtime / 'manifest.json'))
-    write_json(plugin / '.mcp.json', {'mcpServers': {'vilox-rune': {
+    write_json(plugin / '.mcp.json', {'mcpServers': {'vilox': {
         'command': str(runtime / 'bin/vilox'), 'args': ['mcp']}}})
     write_json(plugin / '.codex-plugin/installation.json', {
         'runtime': str(runtime), 'buildId': build_id, 'installationId': installation_id})
@@ -527,6 +525,8 @@ def verify(plugin, *, emit=True):
     plugin = plugin.resolve()
     manifest = read_json(plugin / 'runtime/manifest.json')
     metadata = read_json(plugin / '.codex-plugin/plugin.json')
+    if metadata.get('name') != 'vilox':
+        raise SystemExit('Plugin identity must be vilox')
     _, build_id, _ = runtime_identity(manifest)
     if metadata['version'] != manifest['version'] or manifest['missing']:
         raise SystemExit('Plugin/runtime metadata mismatch')
@@ -559,7 +559,7 @@ def verify(plugin, *, emit=True):
             raise SystemExit('Installed runtime identity differs from its bundled copy')
         verify_runtime(runtime, manifest)
     command = {'command': str(runtime / 'bin/vilox'), 'args': ['mcp']}
-    if read_json(plugin / '.mcp.json') != {'mcpServers': {'vilox-rune': command}}:
+    if read_json(plugin / '.mcp.json') != {'mcpServers': {'vilox': command}}:
         raise SystemExit('MCP command does not select its own runtime')
     identity = json.loads(subprocess.check_output([str(runtime / 'bin/vilox'), 'version'], text=True))
     if (identity.get('version') != manifest['version']
@@ -622,7 +622,7 @@ def install(plugin, destination):
     previous_identity = destination.stat() if destination.exists() else None
     if previous_identity is not None:
         old = read_json(destination / '.codex-plugin/plugin.json')
-        if old.get('name') != 'vilox-test':
+        if old.get('name') not in {'vilox-test', 'vilox'}:
             raise SystemExit('Destination is not the Vilox plugin')
         previous_runtime = Path(read_json(destination / '.codex-plugin/installation.json')['runtime'])
         require_signature_update(runtime_signing(plugin / 'runtime'),

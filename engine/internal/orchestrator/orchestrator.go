@@ -32,7 +32,6 @@ type Orchestrator struct {
 	runSteps     sync.Map
 	appCommits   sync.Map
 	fileRuns     sync.Map
-	prepareLocks sync.Map
 	queueMu      sync.Mutex
 	deviceQueues map[string]*deviceQueue
 	queueStop    chan struct{}

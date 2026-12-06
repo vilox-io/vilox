@@ -10,8 +10,6 @@ on:
       - worker/package-lock.json
       - desktop/package.json
       - desktop/package-lock.json
-      - desktop/src-tauri/Cargo.toml
-      - desktop/src-tauri/Cargo.lock
       - device/**
       - packaging/**
       - third_party/**

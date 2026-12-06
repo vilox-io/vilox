@@ -10,6 +10,7 @@ import (
 
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/errs"
+	"dev.vilox/engine/internal/occupy"
 	"dev.vilox/engine/internal/providers"
 )
 
@@ -159,12 +160,22 @@ func (a *Authority) RenameDevice(ctx context.Context, id, name string) (contract
 	return device, nil
 }
 
+// AcquireDevice takes the executing write hold of a run or recording. It is
+// what observation is allowed beside and manual operation is not.
 func (a *Authority) AcquireDevice(deviceID, owner string) (func(), error) {
-	return a.occupancy.Acquire(deviceID, owner)
+	return a.occupancy.Acquire(deviceID, owner, occupy.Execute)
 }
 
 func (a *Authority) OccupiedBy(deviceID string) string {
 	return a.occupancy.Owner(deviceID)
+}
+
+// AnySessionHeld is the update loop's idle fact: a device session of any
+// shape — a run, a preparation, a manual gesture, a watching screen — means
+// a handover defers. Device state lives in this process and cannot migrate,
+// so restarting into a held device would cut it off mid-flight.
+func (a *Authority) AnySessionHeld() bool {
+	return a.occupancy.Held()
 }
 
 func (a *Authority) rememberPrepared(device contracts.Device) {
