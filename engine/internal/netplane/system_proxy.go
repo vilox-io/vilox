@@ -15,9 +15,10 @@ import (
 const systemProxyRefreshInterval = 5 * time.Second
 
 type systemProxyPolicy struct {
-	http  *url.URL
-	https *url.URL
-	socks *url.URL
+	http       *url.URL
+	https      *url.URL
+	socks      *url.URL
+	exceptions []string
 }
 
 var systemProxyCache struct {
@@ -44,14 +45,47 @@ func (p systemProxyPolicy) forRequest(request *http.Request) (*url.URL, error) {
 	}
 }
 
-func systemProxyBypassed(host string) bool {
+func systemProxyBypassed(host string, exceptions []string) bool {
 	host = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(host)), ".")
 	if host == "" || host == "localhost" || strings.HasSuffix(host, ".local") {
 		return true
 	}
 	ip := net.ParseIP(host)
-	return ip != nil && (ip.IsLoopback() || ip.IsPrivate() || ip.IsUnspecified() ||
-		ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast())
+	if ip != nil && (ip.IsLoopback() || ip.IsPrivate() || ip.IsUnspecified() ||
+		ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast()) {
+		return true
+	}
+	for _, exception := range exceptions {
+		if systemProxyExceptionMatches(host, ip, exception) {
+			return true
+		}
+	}
+	return false
+}
+
+func systemProxyExceptionMatches(host string, ip net.IP, exception string) bool {
+	exception = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(exception)), ".")
+	if exception == "" {
+		return false
+	}
+	if exception == "<local>" {
+		return !strings.Contains(host, ".")
+	}
+	if strings.HasPrefix(exception, "*.") {
+		suffix := strings.TrimPrefix(exception, "*.")
+		return host == suffix || strings.HasSuffix(host, "."+suffix)
+	}
+	if strings.Contains(exception, "/") {
+		if ip == nil {
+			return false
+		}
+		_, network, err := net.ParseCIDR(exception)
+		return err == nil && network.Contains(ip)
+	}
+	if exceptionIP := net.ParseIP(exception); exceptionIP != nil {
+		return ip != nil && ip.Equal(exceptionIP)
+	}
+	return host == exception
 }
 
 func currentSystemProxy(ctx context.Context) systemProxyPolicy {
@@ -96,10 +130,87 @@ func parseSystemProxyValues(data []byte) map[string]string {
 func parseSystemProxy(data []byte) systemProxyPolicy {
 	values := parseSystemProxyValues(data)
 	return systemProxyPolicy{
-		http:  parseSystemProxyEndpoint(values, "HTTP"),
-		https: parseSystemProxyEndpoint(values, "HTTPS"),
-		socks: parseSystemProxySOCKS(values),
+		http:       parseSystemProxyEndpoint(values, "HTTP"),
+		https:      parseSystemProxyEndpoint(values, "HTTPS"),
+		socks:      parseSystemProxySOCKS(values),
+		exceptions: parseSystemProxyExceptions(data),
 	}
+}
+
+func parseSystemProxyExceptions(data []byte) []string {
+	lines := strings.Split(string(data), "\n")
+	for index, line := range lines {
+		key, value, ok := strings.Cut(strings.TrimSpace(line), ":")
+		if !ok || strings.TrimSpace(key) != "ExceptionsList" {
+			continue
+		}
+		if strings.TrimSpace(value) != "<array> {" {
+			return nil
+		}
+		var exceptions []string
+		closed := false
+		for _, entry := range lines[index+1:] {
+			entry = strings.TrimSpace(entry)
+			if entry == "}" {
+				closed = true
+				break
+			}
+			_, item, ok := strings.Cut(entry, ":")
+			if !ok {
+				continue
+			}
+			item = strings.Trim(strings.TrimSpace(item), `"`)
+			if validSystemProxyException(item) {
+				exceptions = append(exceptions, item)
+			}
+		}
+		if closed {
+			return exceptions
+		}
+		return nil
+	}
+	return nil
+}
+
+func validSystemProxyException(exception string) bool {
+	exception = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(exception)), ".")
+	if exception == "" || strings.ContainsAny(exception, " \t\r\n\"'") {
+		return false
+	}
+	if exception == "<local>" {
+		return true
+	}
+	if strings.Count(exception, "*") > 1 || (strings.Contains(exception, "*") && !strings.HasPrefix(exception, "*.")) {
+		return false
+	}
+	if strings.HasPrefix(exception, "*.") {
+		return validSystemProxyExceptionSuffix(strings.TrimPrefix(exception, "*."))
+	}
+	if _, network, err := net.ParseCIDR(exception); err == nil && network != nil {
+		return true
+	}
+	if net.ParseIP(exception) != nil {
+		return true
+	}
+	return validSystemProxyExceptionSuffix(exception)
+}
+
+func validSystemProxyExceptionSuffix(suffix string) bool {
+	if suffix == "" || strings.ContainsAny(suffix, "/@?#\\") {
+		return false
+	}
+	for _, label := range strings.Split(suffix, ".") {
+		if label == "" {
+			return false
+		}
+		for _, char := range label {
+			if (char >= 'a' && char <= 'z') || (char >= '0' && char <= '9') || char == '-' {
+				continue
+			}
+			return false
+		}
+	}
+	return true
 }
 
 func parseSystemProxyEndpoint(values map[string]string, prefix string) *url.URL {

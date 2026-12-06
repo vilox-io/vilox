@@ -166,6 +166,13 @@ func (o *Orchestrator) ExecuteCell(ctx context.Context, job CellJob) error {
 	result, executeErr := o.Workers.ExecuteAttempt(execution, c.definition, c.workspaceID, c.workspace.Root, c.test.TestID, attemptID,
 		c.device.DeviceID, c.device.Platform, c.device.Kind, timeout)
 	failures, failureErr := authorFailures(result)
+	if len(failures) > 0 {
+		if raw, err := json.MarshalIndent(failures, "", "  "); err == nil {
+			if _, writeErr := job.Cell.File("failures.json", raw); writeErr != nil {
+				slog.Warn("write attempt failures", "runId", c.runID, "caseId", job.Cell.CaseID(), "deviceId", c.device.DeviceID, "error", writeErr)
+			}
+		}
+	}
 	switch {
 	case ctx.Err() != nil:
 		status, reason = rundir.StatusCancelled, "CANCELLED"
