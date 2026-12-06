@@ -60,7 +60,6 @@ internal class NativeAct(private val driver: ActDriver, private val now: () -> L
         var before: JSONArray? = null
         var chosen: ActTarget? = null
         var replacedValue: String? = null
-        var textInputGeneration: Long? = null
         var destination: ActTarget? = null
         var scrollInputAttempts = 0L
         var scrollInputsCompleted = 0L
@@ -610,12 +609,6 @@ internal class NativeAct(private val driver: ActDriver, private val now: () -> L
                     if (current != null && !current.second && current.first != request.action.text!!) {
                         replacedValue = current.first
                     }
-                } else if (kind == "type" && request.action.mode == "append") {
-                    // The app may transform, truncate or reject the submitted
-                    // text. Completion therefore uses the pre-input AX
-                    // generation as the fence for publication, never an exact
-                    // app-specific value.
-                    textInputGeneration = driver.generation()
                 }
                 if (kind == "scrollUntil") {
                     var swipes = 0L
@@ -711,15 +704,13 @@ internal class NativeAct(private val driver: ActDriver, private val now: () -> L
                     recordInput(settled, "input")
                     effect = settled.effect
                     if (settled.status != "completed") throw NativeActAbort(inputFailure(settled))
-                    if (kind == "type" && request.action.mode == "append" && settled.inputGeneration != null)
-                        textInputGeneration = settled.inputGeneration
                 }
             } finally { actMs = now() - acting }
             val verifying = now()
             phase = "verify"; phaseStarted = verifying
             try {
                 val verify = request.verify
-                val mustVerify = kind == "setChecked" || replacedValue != null || textInputGeneration != null ||
+                val mustVerify = kind == "setChecked" || replacedValue != null ||
                     verify != null && verify.kind != "none"
                 while (mustVerify) {
                     check()
@@ -755,8 +746,7 @@ internal class NativeAct(private val driver: ActDriver, private val now: () -> L
                         matched
                     } else true
                     val replaceMatches = replacedValue == null || chosen?.let { driver.value(it, ::check) }?.let { it.first != replacedValue } == true
-                    val appendMatches = textInputGeneration == null || driver.generation() > textInputGeneration!!
-                    val matched = checkedMatches && replaceMatches && appendMatches && when (verify?.kind ?: "none") {
+                    val matched = checkedMatches && replaceMatches && when (verify?.kind ?: "none") {
                         "none" -> true
                         "valueEquals" -> {
                             val value = chosen?.let { driver.value(it, ::check) }
