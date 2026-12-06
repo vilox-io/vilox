@@ -70,6 +70,33 @@ type Panel = "inspect" | "logs" | "apps";
 type AddTab = "usb" | "wireless";
 
 const platformIcons = { android: Bot, ios: Apple, harmony: Hexagon };
+
+// 三端桌面 launcher 包名前缀。observe 返回的 appId 落进这些前缀时,
+// 前台是系统桌面,元素检查没有应用界面可看。
+const LAUNCHER_APP_PREFIXES: Array<[Platform, string[]]> = [
+  ["android", [
+    "com.android.launcher",
+    "com.google.android.apps.nexuslauncher",
+    "com.miui.home",
+    "com.huawei.android.launcher",
+    "com.oppo.launcher",
+    "com.vivo.launcher",
+    "com.samsung.launcher",
+    "com.sec.android.app.launcher",
+    "com.bbk.launcher",
+  ]],
+  ["harmony", ["com.ohos.sceneboard"]],
+  ["ios", ["com.apple.springboard"]],
+];
+
+function launcherMatch(appId: string, platform: Platform | "") {
+  const id = appId.trim();
+  if (!id) return false;
+  return LAUNCHER_APP_PREFIXES.some(([target, prefixes]) =>
+    (!platform || platform === target) && prefixes.some(prefix => id.startsWith(prefix)),
+  );
+}
+
 const panelItems = [
   { id: "inspect", label: "元素检查" },
   { id: "logs", label: "日志" },
@@ -102,6 +129,13 @@ function deviceOccupiedText(device: DeviceView & { occupiedCase?: string; occupi
   if (caseId) return caseId;
   if (runId) return runId.slice(0, 8);
   return device.occupiedBy ? `由 ${device.occupiedBy} 占用` : "未占用";
+}
+
+function androidTransportState(message: string) {
+  const text = message.toLowerCase();
+  if (text.includes("unauthorized")) return "unauthorized";
+  if (text.includes("offline")) return "offline";
+  return "";
 }
 
 function imageDimensions(source: string): Promise<{ width: number; height: number }> {
@@ -146,9 +180,21 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
   const compactLayout = useMediaQuery("(max-width: 1180px)");
   const drawerLayout = useMediaQuery("(max-width: 1023px)");
   const visibleDevices = online ? devices : [];
+  // offline/unauthorized 的 adb transport 仍会被平台枚举出来,如实列为降级行,
+  // 不升格为平台级错误。failure 的 message 是 adb get-state 原文（含状态名）。
+  const degradedRows = useMemo(() => {
+    return deviceFailures
+      .filter(failure => failure.debugTarget && androidTransportState(failure.message))
+      .map(failure => ({ failure, transportState: androidTransportState(failure.message) }));
+  }, [deviceFailures]);
+  // 平台级横幅只保留给渠道整体失败（adb 本身失败等），单台 transport
+  // 的问题不再冒充「平台读取失败」。
   const discoveryNotices = useMemo(() => {
+    const degraded = new Set(degradedRows.map(row => row.failure));
     const byPlatform = new Map<Platform, { message: string; reason: string }>();
     for (const failure of deviceFailures) {
+      if (degraded.has(failure)) continue;
+      if (visibleDevices.some(device => device.platform === failure.platform)) continue;
       const message = failure.message || failure.code;
       const localizedMessage = localizeDeviceReason(message);
       const reason = localizedMessage !== message ? localizedMessage : localizeDeviceReason(failure.code);
@@ -161,10 +207,13 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
       }
     }
     return [...byPlatform.entries()].map(([platform, failure]) => ({ platform, ...failure }));
-  }, [deviceFailures]);
+  }, [deviceFailures, degradedRows, visibleDevices]);
   const [selectedId, setSelectedId] = useState(initialDeviceId);
   const [panel, setPanel] = useState<Panel>("inspect");
   const [sidePanelOpen, setSidePanelOpen] = useState(() => !compactLayout);
+  // 检查模式是显式开关,默认关闭:开着时屏幕点击用于选中控件,
+  // 关闭时屏幕永远是直接操控设备,与面板是否展示无关。
+  const [inspectMode, setInspectMode] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
   const [addTab, setAddTab] = useState<AddTab>("usb");
   const [detailOpen, setDetailOpen] = useState(false);
@@ -227,7 +276,7 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
   const selected = visibleDevices.find(device => device.deviceId === selectedId);
   const state = selected ? deviceStatus(selected) : undefined;
   const needsPrepare = selected?.state === "needsPrepare";
-  const inspecting = sidePanelOpen && panel === "inspect";
+  const inspecting = inspectMode;
   const inspectionNodes = useMemo(
     () => inspection ? inspectorNodes(inspection.tree) : [],
     [inspection],
@@ -280,6 +329,7 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
 
   useEffect(() => {
     inspectionRequest.current++;
+    setInspectMode(false);
     setInspection(undefined);
     setSelectedNodeId("");
     setInspectionError("");
@@ -287,6 +337,19 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
     setFrameError("");
     setScreenSize({ width: 1080, height: 2340 });
   }, [workspace, selectedId]);
+
+  // Esc 退出检查模式并立即恢复直接操控;输入框里按 Esc 不抢占文本编辑。
+  useEffect(() => {
+    if (!inspectMode) return;
+    const exitOnEscape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      const target = event.target as HTMLElement | null;
+      if (target?.closest("input, textarea, [contenteditable=true]")) return;
+      setInspectMode(false);
+    };
+    window.addEventListener("keydown", exitOnEscape);
+    return () => window.removeEventListener("keydown", exitOnEscape);
+  }, [inspectMode]);
 
   useEffect(() => {
     if (!inspecting || !selected || inspection || inspectionBusy ||
@@ -502,9 +565,10 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
 
   function toggleInspector() {
     if (inspecting) {
-      setSidePanelOpen(false);
+      setInspectMode(false);
       return;
     }
+    setInspectMode(true);
     setPanel("inspect");
     setSidePanelOpen(true);
   }
@@ -650,6 +714,16 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
             <div className="device-panel-actions">
               <Button
                 size="sm"
+                variant={inspecting ? "primary" : "secondary"}
+                icon={<ScanSearch size={15} strokeWidth={1.75} />}
+                aria-pressed={inspecting}
+                disabled={!selected || !online}
+                onClick={toggleInspector}
+              >
+                {inspecting ? "退出检查" : "检查模式"}
+              </Button>
+              <Button
+                size="sm"
                 variant="ghost"
                 icon={<RefreshCw size={15} strokeWidth={1.75} />}
                 disabled={!selected || !online || inspectionBusy}
@@ -657,14 +731,16 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
               >
                 {inspectionBusy ? "读取中..." : "刷新界面"}
               </Button>
-              <Button
-                size="sm"
-                variant="secondary"
-                disabled={!selectedNode || !online || frameBusy}
-                onClick={tapSelectedNode}
-              >
-                点击所选
-              </Button>
+              {inspecting && (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  disabled={!selectedNode || !online || frameBusy}
+                  onClick={tapSelectedNode}
+                >
+                  点击所选
+                </Button>
+              )}
             </div>
             {inspectionError && <Banner tone="err">{inspectionError}</Banner>}
             {!inspection ? (
@@ -672,6 +748,12 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
                 icon={<ScanSearch size={32} strokeWidth={1.75} />}
                 title={inspectionBusy ? "正在读取界面" : "还没有界面树"}
                 description={inspectionBusy ? "稍后显示元素和定位建议。" : "点击刷新界面读取当前元素。"}
+              />
+            ) : launcherMatch(inspection.appId, selected?.platform ?? "") ? (
+              <EmptyState
+                icon={<ScanSearch size={32} strokeWidth={1.75} />}
+                title="当前在系统桌面"
+                description={`前台是桌面（${inspection.appId}），未检测到前台 App。先在设备上启动要检查的 App，再刷新界面。`}
               />
             ) : (
               <>
@@ -817,6 +899,28 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
                   </button>
                 );
               })}
+              {degradedRows.map(({ failure, transportState }) => {
+                const label = transportState === "unauthorized" ? "未授权" : "离线";
+                const copy = transportState === "unauthorized"
+                  ? "USB 调试未授权,在设备上允许此电脑"
+                  : "连接已离线,重新连接后自动恢复";
+                const Icon = platformIcons[failure.platform];
+                return (
+                  <div
+                    key={failure.debugTarget}
+                    className="ui-list-row device-list-row is-degraded"
+                    aria-disabled="true"
+                    title={failure.message}
+                  >
+                    <span className="device-list-platform"><Icon size={17} strokeWidth={1.75} aria-hidden="true" /></span>
+                    <span className="device-list-copy">
+                      <strong title={failure.debugTarget}>{failure.debugTarget}</strong>
+                      <span title={copy}>{copy}</span>
+                    </span>
+                    <StatusDot tone="muted" label={label} title={failure.message} />
+                  </div>
+                );
+              })}
             </div>
             <button
               type="button"
@@ -871,17 +975,16 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
                 >
                   {recordingBusy ? "正在开始" : "开始录制"}
                 </Button>
-                {compactLayout && (
-                  <Button
-                    size="sm"
-                    variant={inspecting ? "secondary" : "ghost"}
-                    icon={<ScanSearch size={15} strokeWidth={1.75} />}
-                    aria-pressed={inspecting}
-                    onClick={toggleInspector}
-                  >
-                    {inspecting ? "收起检查" : "元素检查"}
-                  </Button>
-                )}
+                <Button
+                  size="sm"
+                  variant={inspecting ? "secondary" : "ghost"}
+                  icon={<ScanSearch size={15} strokeWidth={1.75} />}
+                  aria-pressed={inspecting}
+                  title={inspecting ? "退出检查模式，恢复直接操控（Esc）" : "进入检查模式，点击屏幕选中控件"}
+                  onClick={toggleInspector}
+                >
+                  {inspecting ? "退出检查" : "元素检查"}
+                </Button>
                 <Menu
                   ariaLabel="更多设备操作"
                   trigger={<Ellipsis size={16} strokeWidth={1.75} />}
@@ -925,9 +1028,15 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
               {selected ? (
                 <>
                   <div
-                    className="device-live-frame"
+                    className={"device-live-frame" + (inspecting ? " is-inspecting" : "")}
                     style={{ aspectRatio: `${screenSize.width} / ${screenSize.height}` }}
                   >
+                    {inspecting && (
+                      <span className="device-inspect-badge" role="status">
+                        <ScanSearch size={12} strokeWidth={2} aria-hidden="true" />
+                        检查中 · 点击不会操控设备 · Esc 退出
+                      </span>
+                    )}
                     {inspecting && inspection?.image ? (
                       /*
                        * 检查模式用 observe 的静态截图做底图,高亮框与截图同帧,
@@ -973,6 +1082,7 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
                   </div>
                   <p className="device-frame-caption">
                     {selected.name || platformLabel(selected.platform)} · {screenSize.width} × {screenSize.height}
+                    {inspecting ? " · 检查模式" : ""}
                   </p>
                 </>
               ) : (
