@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/envvars"
@@ -114,43 +115,50 @@ func (s *Server) pluginInvoke(ctx context.Context, m extensions.Manager, x map[s
 			if operation.ID != operationID {
 				continue
 			}
-			input := map[string]any{}
-			if raw := x["input"]; raw != nil {
-				if input, err = decodeParams[map[string]any](raw); err != nil {
-					return nil, errors.New("PLUGIN_OPERATION_INPUT_INVALID")
-				}
-			}
-			if len(operation.Input) != 0 {
-				var document map[string]any
-				if err = json.Unmarshal(operation.Input, &document); err != nil {
-					return nil, errors.New("PLUGIN_OPERATION_SCHEMA_INVALID")
-				}
-				if err = contracts.ValidateJSONSchema(document, input); err != nil {
-					return nil, errors.New("PLUGIN_OPERATION_INPUT_INVALID")
-				}
-			}
-			payload, err := json.Marshal(input)
-			if err != nil {
-				return nil, err
-			}
-			_, output, err := m.RunCommand(ctx, plugin.ID, plugin.Version, operation.Command, payload)
-			if err != nil {
-				return nil, err
-			}
-			if len(operation.Output) != 0 {
-				var document map[string]any
-				if err = json.Unmarshal(operation.Output, &document); err != nil {
-					return nil, errors.New("PLUGIN_OPERATION_SCHEMA_INVALID")
-				}
-				if err = contracts.ValidateJSONSchema(document, output); err != nil {
-					return nil, errors.New("PLUGIN_OPERATION_OUTPUT_INVALID")
-				}
-			}
-			return output, nil
+			return s.invokeOperation(ctx, m, plugin, operation, x["input"])
 		}
 		return nil, errors.New("PLUGIN_OPERATION_NOT_FOUND")
 	}
 	return nil, errors.New("PLUGIN_NOT_FOUND")
+}
+
+// invokeOperation runs one v2 operation with schema validation on both sides,
+// shared between plugin.invoke and the case-runtime dispatch.
+func (s *Server) invokeOperation(ctx context.Context, m extensions.Manager, plugin extensions.Installed, operation extensions.Operation, rawInput any) (any, error) {
+	input := map[string]any{}
+	var err error
+	if rawInput != nil {
+		if input, err = decodeParams[map[string]any](rawInput); err != nil {
+			return nil, errors.New("PLUGIN_OPERATION_INPUT_INVALID")
+		}
+	}
+	if len(operation.Input) != 0 {
+		var document map[string]any
+		if err = json.Unmarshal(operation.Input, &document); err != nil {
+			return nil, errors.New("PLUGIN_OPERATION_SCHEMA_INVALID")
+		}
+		if err = contracts.ValidateJSONSchema(document, input); err != nil {
+			return nil, errors.New("PLUGIN_OPERATION_INPUT_INVALID")
+		}
+	}
+	payload, err := json.Marshal(input)
+	if err != nil {
+		return nil, err
+	}
+	_, output, err := m.RunCommand(ctx, plugin.ID, plugin.Version, operation.Command, payload)
+	if err != nil {
+		return nil, err
+	}
+	if len(operation.Output) != 0 {
+		var document map[string]any
+		if err = json.Unmarshal(operation.Output, &document); err != nil {
+			return nil, errors.New("PLUGIN_OPERATION_SCHEMA_INVALID")
+		}
+		if err = contracts.ValidateJSONSchema(document, output); err != nil {
+			return nil, errors.New("PLUGIN_OPERATION_OUTPUT_INVALID")
+		}
+	}
+	return output, nil
 }
 
 // pluginStoreList joins the store index with local install state so callers
@@ -293,5 +301,91 @@ func installFromStoreArchive(ctx context.Context, m extensions.Manager, store *e
 		}
 		return nil, err
 	}
+	// A store install tracks its publishing source so plugin.check/update can
+	// answer "is there a newer commit". The synthesis is resolved against the
+	// exact commit the archive was downloaded at, never the moving ref.
+	if err = pinStoreUpstream(ctx, staging, store, entry); err != nil {
+		return nil, err
+	}
 	return m.Install(ctx, staging, contracts.CommandNamespaces())
+}
+
+// pinStoreUpstream writes the store tracking fields into the staged manifest.
+// A manifest that already pins a complete upstream (repo, path, ref and a
+// full commit) stays authoritative because the publisher controls what it
+// ships; any other case is completed or corrected from the index entry and
+// the store itself. ref is always the moving branch — never a commit SHA —
+// because update detection polls it for newer commits. commit is the exact
+// commit the package was installed at: the index pin when it is a full SHA,
+// otherwise the newest commit on the tracked ref at install time.
+func pinStoreUpstream(ctx context.Context, staging string, store *extensions.Store, entry extensions.StoreEntry) error {
+	manifestPath := filepath.Join(staging, "vilox-plugin.json")
+	raw, err := os.ReadFile(manifestPath)
+	if err != nil {
+		return err
+	}
+	var manifest map[string]any
+	if err := json.Unmarshal(raw, &manifest); err != nil {
+		return errors.New("PLUGIN_MANIFEST_INVALID")
+	}
+	if upstream, ok := manifest["upstream"].(map[string]any); ok && commitSHAString(upstream["commit"]) {
+		return nil
+	}
+
+	// The tracked ref is the moving branch update detection polls. An index
+	// ref names it; otherwise the index itself is published at HEAD, so the
+	// repository default branch is what the install tracked. A commit SHA in
+	// entry.Commit never becomes ref: polling a pinned commit can never move.
+	ref := strings.TrimSpace(entry.Ref)
+	if ref == "" {
+		ref = "HEAD"
+	}
+
+	// The installed commit is exact: the index pin when it is a full SHA,
+	// otherwise whatever the tracked ref newest commit is right now, because
+	// the archive download resolved that same ref. A non-full-SHA index pin
+	// (a short SHA) is honored for the download but cannot be represented as
+	// upstream.commit, which requires the full form; resolving the branch tip
+	// would record a commit the package was not built from, so in that one
+	// case no upstream is synthesized rather than a wrong one.
+	commit := ""
+	if commitSHAString(entry.Commit) {
+		commit = entry.Commit
+	} else {
+		if entry.Commit != "" {
+			return nil
+		}
+		sha, _, _, err := store.LastCommit(ctx, entry.Path, ref)
+		if err != nil {
+			return err
+		}
+		commit = sha
+	}
+
+	manifest["upstream"] = map[string]any{
+		"repo":   store.Project(),
+		"path":   entry.Path,
+		"ref":    ref,
+		"commit": commit,
+	}
+	encoded, err := json.MarshalIndent(manifest, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(manifestPath, append(encoded, '\n'), 0600)
+}
+
+// commitSHAString reports whether a value is a full lowercase commit SHA,
+// the only form upstream.commit accepts.
+func commitSHAString(value any) bool {
+	text, ok := value.(string)
+	if !ok || len(text) != 40 {
+		return false
+	}
+	for _, char := range text {
+		if !(char >= '0' && char <= '9' || char >= 'a' && char <= 'f') {
+			return false
+		}
+	}
+	return true
 }

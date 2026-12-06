@@ -7,7 +7,7 @@ import (
 // NativeFailed marks an explicit negative device result as a tool failure.
 func NativeFailed(method string, raw json.RawMessage) bool {
 	switch method {
-	case "device.prepare", "device.act", "run.step":
+	case "device.prepare", "device.act":
 		var result struct {
 			OK     bool   `json:"ok"`
 			Reason string `json:"reason"`

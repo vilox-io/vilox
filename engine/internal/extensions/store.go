@@ -19,9 +19,10 @@ import (
 // form is also accepted); GITLAB_TOKEN authenticates requests. The token
 // stays in the environment and never appears in a result or error.
 type Store struct {
-	api   string // GitLab API base, such as https://gitlab.example.com/api/v4
-	repo  string // url-encoded project path, such as ai-coding%2Fvilox-plugins
-	token string
+	api     string // GitLab API base, such as https://gitlab.example.com/api/v4
+	repo    string // url-encoded project path, such as ai-coding%2Fvilox-plugins
+	project string // host/path identity, such as gitlab.example.com/ai-coding/vilox-plugins
+	token   string
 }
 
 // StoreFromEnv resolves the configured store. A nil store means the operator
@@ -55,11 +56,17 @@ func ParseStore(raw, token string) (*Store, error) {
 		return nil, errors.New("PLUGIN_STORE_CONFIG_INVALID")
 	}
 	return &Store{
-		api:   u.Scheme + "://" + u.Host + "/api/v4",
-		repo:  url.PathEscape(project),
-		token: token,
+		api:     u.Scheme + "://" + u.Host + "/api/v4",
+		repo:    url.PathEscape(project),
+		project: u.Host + "/" + project,
+		token:   token,
 	}, nil
 }
+
+// Project is the store repository's host/path identity. It is provenance,
+// recorded as upstream.repo when a plugin is installed from this store; the
+// update machine never reads it back for behavior.
+func (s *Store) Project() string { return s.project }
 
 func (s *Store) client() *http.Client {
 	return &http.Client{

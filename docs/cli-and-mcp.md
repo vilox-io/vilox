@@ -6,7 +6,7 @@ Vilox 的核心是单进程的 Engine。CLI（`vilox`）和 MCP 共用 Engine �
 
 - Engine：持有设备连接、抓包平面、工作区、运行编排。安装 Runtime 后，CLI 和 MCP 在首次调用需要 Engine 的方法时按需启动，随后复用同一实例。
 - CLI：`vilox <资源> <动作>` 调用一个方法，人机和脚本都适用。
-- MCP：`vilox mcp` 在 stdio 上起一个 MCP 服务，把方法按资源聚成 13 个工具。
+- MCP：`vilox mcp` 在 stdio 上起一个 MCP 服务，把方法按资源聚成 14 个工具。
 - Studio：在浏览器里打开的工作台，使用同一套 Engine 接口。
 
 首页会话是 Vilox 自己的移动验证任务 loop，不是通用 coding agent；Codex、Pi 等外部 agent 负责项目代码，需要验证时再通过同一套 CLI/MCP 调用 Vilox。完整边界见[产品边界](product-boundaries.md)。
@@ -55,7 +55,7 @@ macOS 的登录服务使用 `vilox service install`、`vilox service status` 和
 vilox mcp
 ```
 
-MCP 把 Engine 方法按资源聚成 13 个工具：`vilox_workspace`、`vilox_device`、`vilox_app`、`vilox_case`、`vilox_run`、`vilox_capture`、`vilox_mock`、`vilox_env`、`vilox_context`、`vilox_plugin`、`vilox_task`、`vilox_model`、`vilox_engine`。
+MCP 把 Engine 方法按资源聚成 14 个工具：`vilox_workspace`、`vilox_device`、`vilox_app`、`vilox_case`、`vilox_run`、`vilox_capture`、`vilox_mock`、`vilox_env`、`vilox_context`、`vilox_plugin`、`vilox_task`、`vilox_agent`、`vilox_model`、`vilox_engine`。
 
 每个工具的调用参数形如：
 

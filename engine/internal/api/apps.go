@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"strings"
 
 	"dev.vilox/engine/internal/authz"
@@ -17,7 +18,19 @@ func (s *Server) appOperation(ctx context.Context, _ authz.Principal, r contract
 	case "list":
 		return s.Authority.ListApps(ctx, str(x, "deviceId"))
 	case "install":
-		return s.Authority.RunApp(ctx, str(x, "deviceId"), "install", str(x, "appId"), str(x, "path"))
+		path := str(x, "path")
+		if path != "" && !filepath.IsAbs(path) {
+			w, err := s.workspace(ctx, r.WorkspaceID)
+			if err != nil {
+				return nil, err
+			}
+			clean := filepath.Clean(path)
+			if clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) {
+				return nil, errors.New("APP_ARTIFACT_PATH_INVALID")
+			}
+			path = filepath.Join(w.Root, clean)
+		}
+		return s.Authority.RunApp(ctx, str(x, "deviceId"), "install", str(x, "appId"), path)
 	case "uninstall":
 		return s.Authority.RunApp(ctx, str(x, "deviceId"), "uninstall", str(x, "appId"), "")
 	case "launch":

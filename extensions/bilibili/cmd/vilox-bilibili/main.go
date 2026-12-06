@@ -205,8 +205,8 @@ func execute(ctx context.Context, command string, data []byte, descriptor string
 		return bilibili.ResolveApp(ctx, input)
 	}
 	if command == "goblin" {
-		var input goblinInput
-		if err := parse(data, &input); err != nil {
+		input, err := parseGoblinInput(data)
+		if err != nil {
 			return nil, err
 		}
 		return callGoblin(ctx, input)

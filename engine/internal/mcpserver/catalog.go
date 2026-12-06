@@ -20,6 +20,7 @@ var descriptions = map[string]string{
 	"vilox_context":   "List, search and read protocol, code and knowledge sources; publish knowledge entries.",
 	"vilox_plugin":    "List, install, remove, enable, configure and call plugins.",
 	"vilox_task":      "Plan, start and inspect test tasks.",
+	"vilox_agent":     "Create and drive task-loop agent sessions for mobile testing and device operation; message, step, approve and cancel them.",
 	"vilox_model":     "Read and update model settings.",
 	"vilox_engine":    "Read Engine status and stop the Engine.",
 }

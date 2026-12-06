@@ -1,14 +1,28 @@
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "id": "vilox-bilibili",
   "name": "Bilibili Protocol Tools",
-  "version": "1.3.1",
+  "version": "1.4.0",
   "kind": "cli",
   "family": {
     "id": "bilibili",
     "name": "哔哩哔哩"
   },
   "description": "可独立卸载的 B 站插件：Fawkes 构建解析、kntr/bapis/知了来源、协议描述符、环境与 Mock 迁移。",
+  "requires": {
+    "env": [
+      {
+        "key": "TAPD_ACCESS_TOKEN",
+        "secret": true,
+        "description": "TAPD OpenAPI access token; used when the private config has no tapd connection"
+      },
+      {
+        "key": "HASSAN_TOKEN",
+        "secret": true,
+        "description": "Hassan/BSR Authorization header value for remote environment and descriptor reads"
+      }
+    ]
+  },
   "settingsPath": "~/.vilox/bilibili/config.json",
   "settings": [
     {
@@ -84,11 +98,20 @@
       "input": {
         "type": "object",
         "properties": {
-          "app": {"type": "string"},
-          "build": {"type": "string"},
-          "out": {"type": "string"}
+          "app": {
+            "type": "string"
+          },
+          "build": {
+            "type": "string"
+          },
+          "out": {
+            "type": "string"
+          }
         },
-        "required": ["build", "out"],
+        "required": [
+          "build",
+          "out"
+        ],
         "additionalProperties": false
       }
     },
@@ -100,11 +123,25 @@
       "input": {
         "type": "object",
         "properties": {
-          "type": {"enum": ["bug", "story", "tcase"]},
-          "project": {"type": "string"},
-          "id": {"type": "string"}
+          "type": {
+            "enum": [
+              "bug",
+              "story",
+              "tcase"
+            ]
+          },
+          "project": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          }
         },
-        "required": ["type", "project", "id"],
+        "required": [
+          "type",
+          "project",
+          "id"
+        ],
         "additionalProperties": false
       }
     },
@@ -227,48 +264,1059 @@
           "device": {
             "type": "object",
             "properties": {
-              "deviceId": {"type": "string"},
-              "platform": {"type": "string"},
-              "kind": {"type": "string"},
-              "debugTarget": {"type": "string"},
-              "appId": {"type": "string"}
+              "deviceId": {
+                "type": "string"
+              },
+              "platform": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string"
+              },
+              "debugTarget": {
+                "type": "string"
+              },
+              "appId": {
+                "type": "string"
+              }
             },
-            "required": ["deviceId", "platform", "kind", "debugTarget", "appId"]
+            "required": [
+              "deviceId",
+              "platform",
+              "kind",
+              "debugTarget",
+              "appId"
+            ]
           },
-          "input": {
-            "type": "object",
-            "properties": {
-              "tool": {"type": "string"},
-              "args": {"type": "object"}
-            },
-            "required": ["tool", "args"]
+          "tool": {
+            "type": "string"
+          },
+          "args": {
+            "type": "object"
           }
         },
-        "required": ["device", "input"],
+        "required": [
+          "device",
+          "tool"
+        ],
         "additionalProperties": false
       }
     }
   ],
-  "environment": {
-    "command": "environment resolve",
-    "options": [
-      "fat1",
-      "uat",
-      "pre",
-      "prod"
-    ],
-    "captureHosts": [
-      "*.bilibili.com",
-      "*.biliapi.com",
-      "*.biliapi.net",
-      "*.bilivideo.com",
-      "*.hdslb.com",
-      "*.bilibili.co",
-      "*.b23.tv",
-      "*.biligame.com",
-      "*.biligame.net"
-    ]
-  },
+  "operations": [
+    {
+      "id": "fawkes.download",
+      "name": "下载 Fawkes 构建",
+      "effect": "execute",
+      "command": "fawkes download",
+      "description": "读取 Fawkes 构建详情并下载唯一构建产物。",
+      "input": {
+        "type": "object",
+        "properties": {
+          "app": {
+            "type": "string",
+            "description": "Fawkes App 标识；省略时使用插件私有配置"
+          },
+          "build": {
+            "type": "string",
+            "description": "Fawkes 构建 ID"
+          },
+          "platform": {
+            "type": "string",
+            "description": "平台过滤"
+          },
+          "out": {
+            "type": "string",
+            "description": "产物写入的绝对路径"
+          }
+        },
+        "required": [
+          "build",
+          "out"
+        ],
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "file": {
+            "type": "string"
+          },
+          "size": {
+            "type": "integer"
+          },
+          "url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "file",
+          "size",
+          "url"
+        ]
+      },
+      "cli": {
+        "namespace": "bilibili",
+        "action": "fawkes-download"
+      }
+    },
+    {
+      "id": "tapd.read",
+      "name": "读取 TAPD 条目",
+      "effect": "read",
+      "command": "tapd read",
+      "description": "按项目和 ID 读取 bug、story 或 tcase 原文。",
+      "input": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "enum": [
+              "bug",
+              "story",
+              "tcase"
+            ]
+          },
+          "project": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "project",
+          "id"
+        ],
+        "additionalProperties": false
+      },
+      "cli": {
+        "namespace": "bilibili",
+        "action": "tapd-read"
+      }
+    },
+    {
+      "id": "context.search",
+      "name": "检索代码与知识",
+      "effect": "read",
+      "command": "search",
+      "description": "在 kntr 代码、.knowledge、bapis 协议与知了知识库中搜索。",
+      "input": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string"
+          },
+          "kinds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "paths": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "commit": {
+            "type": "string"
+          },
+          "appCommit": {
+            "type": "string"
+          },
+          "protocolCommit": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "additionalProperties": false
+      },
+      "cli": {
+        "namespace": "bilibili",
+        "action": "search"
+      }
+    },
+    {
+      "id": "context.read",
+      "name": "读取来源条目",
+      "effect": "read",
+      "command": "read",
+      "description": "按 ref 读取 kntr、bapis 文件或知了文档。",
+      "input": {
+        "type": "object",
+        "properties": {
+          "ref": {
+            "type": "string"
+          },
+          "commit": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "ref"
+        ],
+        "additionalProperties": false
+      },
+      "cli": {
+        "namespace": "bilibili",
+        "action": "read"
+      }
+    },
+    {
+      "id": "context.publish",
+      "name": "发布知识到知了",
+      "effect": "write",
+      "command": "publish",
+      "description": "把带 source 字段的知识条目发布到知了。",
+      "guard": "confirm",
+      "input": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string"
+          },
+          "body": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          },
+          "ref": {
+            "type": "string"
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "title",
+          "body",
+          "source",
+          "ref",
+          "tags"
+        ],
+        "additionalProperties": false
+      },
+      "cli": {
+        "namespace": "bilibili",
+        "action": "publish"
+      }
+    },
+    {
+      "id": "environment.plan",
+      "name": "生成环境计划",
+      "effect": "read",
+      "command": "environment plan",
+      "description": "从 hosts、覆盖与染色值生成网络环境计划；不应用配置。",
+      "input": {
+        "type": "object",
+        "properties": {
+          "environment": {
+            "enum": [
+              "fat1",
+              "uat",
+              "pre",
+              "prod"
+            ]
+          },
+          "hostsText": {
+            "type": "string"
+          },
+          "overrides": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "color": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "environment"
+        ],
+        "additionalProperties": false
+      },
+      "cli": {
+        "namespace": "bilibili",
+        "action": "environment-plan"
+      }
+    },
+    {
+      "id": "goblin.invoke",
+      "name": "调用 App 内 Goblin",
+      "effect": "execute",
+      "command": "goblin",
+      "description": "按设备转发连接被测 App 的 GoblinX SDK，执行一次工具调用并返回结果。",
+      "input": {
+        "type": "object",
+        "properties": {
+          "device": {
+            "type": "object",
+            "properties": {
+              "deviceId": {
+                "type": "string"
+              },
+              "platform": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string"
+              },
+              "debugTarget": {
+                "type": "string"
+              },
+              "appId": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "deviceId",
+              "platform",
+              "kind",
+              "debugTarget",
+              "appId"
+            ]
+          },
+          "tool": {
+            "type": "string"
+          },
+          "args": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "device",
+          "tool"
+        ],
+        "additionalProperties": false
+      },
+      "cli": {
+        "namespace": "bilibili",
+        "action": "goblin"
+      }
+    },
+    {
+      "id": "bsr.fetch",
+      "name": "读取 BSR 描述符",
+      "effect": "read",
+      "command": "bsr fetch",
+      "description": "按 owner 与分支/引用读取 BSR 描述符，保留模块 commit 与失败信息。",
+      "input": {
+        "type": "object",
+        "properties": {
+          "baseUrl": {
+            "type": "string"
+          },
+          "authorizationEnv": {
+            "type": "string"
+          },
+          "owners": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1
+          },
+          "reference": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "owners",
+          "reference"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "id": "bsr.references",
+      "name": "列出 BSR 引用",
+      "effect": "read",
+      "command": "bsr references",
+      "description": "只读列出 BSR 模块分支与引用。",
+      "input": {
+        "type": "object",
+        "properties": {
+          "baseUrl": {
+            "type": "string"
+          },
+          "authorizationEnv": {
+            "type": "string"
+          },
+          "module": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "module"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "id": "hassan.fetch",
+      "name": "获取 Hassan 环境 hosts",
+      "effect": "read",
+      "command": "hassan fetch",
+      "description": "只读获取明确环境的 hosts，输出可校验缓存、覆盖与染色计划。",
+      "input": {
+        "type": "object",
+        "properties": {
+          "baseUrl": {
+            "type": "string"
+          },
+          "authorizationEnv": {
+            "type": "string"
+          },
+          "environment": {
+            "enum": [
+              "fat1",
+              "uat",
+              "pre",
+              "prod"
+            ]
+          },
+          "hostsPath": {
+            "type": "string"
+          },
+          "overrides": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "color": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "environment"
+        ],
+        "additionalProperties": false
+      },
+      "cli": {
+        "namespace": "bilibili",
+        "action": "hassan-fetch"
+      }
+    },
+    {
+      "id": "hassan.rules",
+      "name": "获取 Hassan 规则",
+      "effect": "read",
+      "command": "hassan rules",
+      "description": "只读分页获取 Hassan 环境规则，不写入或同步远端。",
+      "input": {
+        "type": "object",
+        "properties": {
+          "baseUrl": {
+            "type": "string"
+          },
+          "authorizationEnv": {
+            "type": "string"
+          },
+          "environment": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "environment"
+        ],
+        "additionalProperties": false
+      },
+      "cli": {
+        "namespace": "bilibili",
+        "action": "hassan-rules"
+      }
+    },
+    {
+      "id": "hassan.import",
+      "name": "导入 Hassan 规则",
+      "effect": "read",
+      "command": "hassan import",
+      "description": "把 Hassan 规则转成 Vilox MockLibrary 文档。",
+      "input": {
+        "type": "object",
+        "properties": {
+          "baseUrl": {
+            "type": "string",
+            "format": "uri"
+          },
+          "authorizationEnv": {
+            "type": "string"
+          },
+          "environment": {
+            "type": "string",
+            "minLength": 1
+          },
+          "rules": {
+            "type": "array"
+          }
+        },
+        "required": [
+          "environment"
+        ],
+        "additionalProperties": false
+      },
+      "cli": {
+        "namespace": "bilibili",
+        "action": "hassan-import"
+      }
+    },
+    {
+      "id": "neuron.decode",
+      "name": "解码 Neuron 埋点批次",
+      "effect": "read",
+      "command": "neuron decode",
+      "description": "解码完整 RecordIO / infoc.AppEvent 批次并保留错误。",
+      "input": {
+        "type": "object",
+        "properties": {
+          "bodyBase64": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "bodyBase64"
+        ],
+        "additionalProperties": false
+      },
+      "cli": {
+        "namespace": "bilibili",
+        "action": "neuron-decode"
+      }
+    },
+    {
+      "id": "neuron.query",
+      "name": "筛选 Neuron 埋点",
+      "effect": "read",
+      "command": "neuron query",
+      "description": "按 eventId 和 extendedFields 筛选完整批次中的埋点。",
+      "input": {
+        "type": "object",
+        "properties": {
+          "bodyBase64": {
+            "type": "string"
+          },
+          "query": {
+            "type": "object",
+            "properties": {
+              "eventId": {
+                "type": "string"
+              },
+              "extendedFields": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "eventId"
+            ]
+          }
+        },
+        "required": [
+          "bodyBase64",
+          "query"
+        ],
+        "additionalProperties": false
+      },
+      "cli": {
+        "namespace": "bilibili",
+        "action": "neuron-query"
+      }
+    },
+    {
+      "id": "ad.correlate",
+      "name": "注入广告关联 ID",
+      "effect": "read",
+      "command": "ad correlate",
+      "description": "在明确 JSON 指针位置注入本次关联 ID，保留其余大整数。",
+      "input": {
+        "type": "object",
+        "properties": {
+          "body": {
+            "type": "object"
+          },
+          "correlationId": {
+            "type": "string"
+          },
+          "targets": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "properties": {
+                "adCB": {
+                  "type": "string"
+                },
+                "requestId": {
+                  "type": "string"
+                },
+                "prefix": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "adCB",
+                "requestId",
+                "prefix"
+              ]
+            }
+          }
+        },
+        "required": [
+          "body",
+          "targets"
+        ],
+        "additionalProperties": false
+      },
+      "cli": {
+        "namespace": "bilibili",
+        "action": "ad-correlate"
+      }
+    },
+    {
+      "id": "ad.query",
+      "name": "查询广告上报",
+      "effect": "read",
+      "command": "ad query",
+      "description": "按关联 ID、事件和期望字段筛选全部上报。",
+      "input": {
+        "type": "object",
+        "properties": {
+          "report": {
+            "type": "object"
+          },
+          "query": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "report",
+          "query"
+        ],
+        "additionalProperties": false
+      },
+      "cli": {
+        "namespace": "bilibili",
+        "action": "ad-query"
+      }
+    },
+    {
+      "id": "export.curl",
+      "name": "导出 curl 命令",
+      "effect": "read",
+      "command": "export curl",
+      "description": "导出 curl 命令及原始请求附件，不执行命令。",
+      "input": {
+        "type": "object",
+        "properties": {
+          "flow": {
+            "type": "object"
+          },
+          "bodyBase64": {
+            "type": "string"
+          },
+          "descriptorBase64": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "flow",
+          "bodyBase64"
+        ],
+        "additionalProperties": false
+      },
+      "cli": {
+        "namespace": "bilibili",
+        "action": "export-curl"
+      }
+    },
+    {
+      "id": "flow.decode",
+      "name": "解析 flow 业务详情",
+      "effect": "read",
+      "command": "flow decode",
+      "description": "解析调用方已授权提供的完整 flow payload，返回声明的业务详情 sections。",
+      "input": {
+        "type": "object",
+        "properties": {
+          "flow": {
+            "type": "object"
+          },
+          "payloads": {
+            "type": "object"
+          },
+          "descriptorBase64": {
+            "type": "string"
+          },
+          "requestMessageType": {
+            "type": "string"
+          },
+          "responseMessageType": {
+            "type": "string"
+          },
+          "neuronQuery": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "flow",
+          "payloads"
+        ],
+        "additionalProperties": false
+      },
+      "cli": {
+        "namespace": "bilibili",
+        "action": "flow-decode"
+      }
+    },
+    {
+      "id": "grpc.decode",
+      "name": "解码 gRPC 消息",
+      "effect": "read",
+      "command": "grpc decode",
+      "description": "解码显式 gRPC 帧或裸 protobuf，支持多消息。",
+      "input": {
+        "type": "object",
+        "properties": {
+          "bodyBase64": {
+            "type": "string"
+          },
+          "messageType": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "direction": {
+            "type": "string"
+          },
+          "framed": {
+            "type": "boolean"
+          },
+          "encoding": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "bodyBase64",
+          "framed"
+        ],
+        "additionalProperties": false
+      },
+      "cli": {
+        "namespace": "bilibili",
+        "action": "grpc-decode"
+      }
+    },
+    {
+      "id": "grpc.encode",
+      "name": "编码 gRPC 消息",
+      "effect": "read",
+      "command": "grpc encode",
+      "description": "把 JSON 消息编码为显式 gRPC 帧或裸 protobuf。",
+      "input": {
+        "type": "object",
+        "properties": {
+          "bodyBase64": {
+            "type": "string"
+          },
+          "messageType": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "direction": {
+            "type": "string"
+          },
+          "framed": {
+            "type": "boolean"
+          },
+          "encoding": {
+            "type": "string"
+          },
+          "message": {},
+          "messages": {
+            "type": "array"
+          }
+        },
+        "required": [
+          "framed"
+        ],
+        "additionalProperties": false
+      },
+      "cli": {
+        "namespace": "bilibili",
+        "action": "grpc-encode"
+      }
+    },
+    {
+      "id": "headers.decode",
+      "name": "解码 x-bili 元数据",
+      "effect": "read",
+      "command": "headers decode",
+      "description": "解码 x-bili 二进制元数据及 gRPC 状态明细。",
+      "input": {
+        "type": "object",
+        "properties": {
+          "headers": {
+            "type": "object"
+          },
+          "trailers": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "headers",
+          "trailers"
+        ],
+        "additionalProperties": false
+      },
+      "cli": {
+        "namespace": "bilibili",
+        "action": "headers-decode"
+      }
+    },
+    {
+      "id": "mock.error",
+      "name": "输出 Mock 业务错误",
+      "effect": "read",
+      "command": "mock error",
+      "description": "输出通用 NetworkMockResponse 业务错误响应，不应用规则。",
+      "input": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "code"
+        ],
+        "additionalProperties": false
+      },
+      "cli": {
+        "namespace": "bilibili",
+        "action": "mock-error"
+      }
+    },
+    {
+      "id": "moss.decode",
+      "name": "解包 Moss 帧",
+      "effect": "read",
+      "command": "moss decode",
+      "description": "解包一个完整 BroadcastFrame，保留未知 Any 原始数据。",
+      "input": {
+        "type": "object",
+        "properties": {
+          "bodyBase64": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "bodyBase64"
+        ],
+        "additionalProperties": false
+      },
+      "cli": {
+        "namespace": "bilibili",
+        "action": "moss-decode"
+      }
+    },
+    {
+      "id": "moss.rewrite",
+      "name": "重写 Moss Any 消息",
+      "effect": "read",
+      "command": "moss rewrite",
+      "description": "替换 BroadcastFrame 的已知 Any 消息并重新打包。",
+      "input": {
+        "type": "object",
+        "properties": {
+          "bodyBase64": {
+            "type": "string"
+          },
+          "replacement": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "bodyBase64",
+          "replacement"
+        ],
+        "additionalProperties": false
+      },
+      "cli": {
+        "namespace": "bilibili",
+        "action": "moss-rewrite"
+      }
+    },
+    {
+      "id": "method.resolve",
+      "name": "解析 gRPC 方法消息",
+      "effect": "read",
+      "command": "method resolve",
+      "description": "按请求路径及方向解析消息类型，保留两条业务映射。",
+      "input": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "direction": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "direction"
+        ],
+        "additionalProperties": false
+      },
+      "cli": {
+        "namespace": "bilibili",
+        "action": "method-resolve"
+      }
+    },
+    {
+      "id": "schema.compile",
+      "name": "编译 proto 闭包",
+      "effect": "read",
+      "command": "schema compile",
+      "description": "把显式 proto 源码闭包导出为描述符。",
+      "input": {
+        "type": "object",
+        "properties": {
+          "sources": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "roots": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "sources",
+          "roots"
+        ],
+        "additionalProperties": false
+      },
+      "cli": {
+        "namespace": "bilibili",
+        "action": "schema-compile"
+      }
+    },
+    {
+      "id": "image.preview",
+      "name": "生成 AVIF 预览",
+      "effect": "read",
+      "command": "image preview",
+      "description": "生成使用浏览器 AVIF 解码的独立预览文档。",
+      "input": {
+        "type": "object",
+        "properties": {
+          "bodyBase64": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "bodyBase64"
+        ],
+        "additionalProperties": false
+      },
+      "cli": {
+        "namespace": "bilibili",
+        "action": "image-preview"
+      }
+    },
+    {
+      "id": "wise.audit",
+      "name": "审计 wise 上报字段",
+      "effect": "read",
+      "command": "wise audit",
+      "description": "对一份封闭抓包窗口逐字段精确审计 wise 上报字节，保留大整数精度。",
+      "input": {
+        "type": "object",
+        "properties": {
+          "captured": {},
+          "case": {
+            "type": "string"
+          },
+          "adCb": {
+            "type": "string"
+          },
+          "sourceId": {
+            "type": "integer"
+          },
+          "events": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "expectations": {
+            "type": "object"
+          },
+          "captureSha256": {
+            "type": "string"
+          },
+          "captureWindows": {
+            "type": "array"
+          }
+        },
+        "required": [
+          "captured",
+          "case",
+          "adCb",
+          "events",
+          "expectations"
+        ],
+        "additionalProperties": false
+      },
+      "cli": {
+        "namespace": "bilibili",
+        "action": "wise-audit"
+      }
+    },
+    {
+      "id": "migration.legacy",
+      "name": "迁移旧 mitmproxy 目录",
+      "effect": "read",
+      "command": "legacy import",
+      "description": "把旧 host/path Mock 目录读成 Vilox MockLibrary 文档，不写入工作区。",
+      "input": {
+        "type": "object",
+        "properties": {
+          "directory": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "directory"
+        ],
+        "additionalProperties": false
+      },
+      "cli": {
+        "namespace": "bilibili",
+        "action": "legacy-import"
+      }
+    }
+  ],
   "migrations": [
     {
       "id": "hassan",
@@ -314,6 +1362,26 @@
       }
     }
   ],
+  "environment": {
+    "command": "environment resolve",
+    "options": [
+      "fat1",
+      "uat",
+      "pre",
+      "prod"
+    ],
+    "captureHosts": [
+      "*.bilibili.com",
+      "*.biliapi.com",
+      "*.biliapi.net",
+      "*.bilivideo.com",
+      "*.hdslb.com",
+      "*.bilibili.co",
+      "*.b23.tv",
+      "*.biligame.com",
+      "*.biligame.net"
+    ]
+  },
   "commands": [
     {
       "name": "flow decode",

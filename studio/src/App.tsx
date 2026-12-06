@@ -3,6 +3,8 @@ import { Check, ChevronDown, Unplug, X } from "lucide-react";
 import { StudioProvider, useStudio } from "./StudioContext";
 import { PRIMARY_PAGES, SECONDARY_PAGES, type Page } from "./navigation";
 import { Home } from "./features/Home";
+import { useHomeSessions } from "./features/home/useHomeSessions";
+import { SidebarSessions } from "./features/home/SidebarSessions";
 import { Devices } from "./features/Devices";
 import { Cases } from "./features/Cases";
 import { Runs } from "./features/Runs";
@@ -68,6 +70,7 @@ function WorkspaceMenu({ onCreate }: { onCreate: () => void }) {
 
 function StudioShell() {
   const studio = useStudio();
+  const homeSessions = useHomeSessions();
   const [collapsed, setCollapsed] = useState(
     () => localStorage.getItem("vilox.sidebar.collapsed") === "true",
   );
@@ -106,7 +109,7 @@ function StudioShell() {
       case "network": return <Network />;
       case "plugins": return <PluginCenter />;
       case "settings": return <Settings tab={studio.route.settingsTab} />;
-      default: return <Home />;
+      default: return <Home controller={homeSessions} />;
     }
   }
 
@@ -128,6 +131,7 @@ function StudioShell() {
         active={studio.page}
         onNavigate={id => studio.navigate(id as Page)}
         header={<WorkspaceMenu onCreate={openCreate} />}
+        sessions={collapsed ? undefined : <SidebarSessions controller={homeSessions} />}
         status={{ tone: engineTone, label: `Engine ${engineLabel}` }}
         collapsed={collapsed}
         onToggle={() => setCollapsed(current => !current)}

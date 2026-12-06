@@ -17,6 +17,7 @@ export interface SidebarProps {
   active: string;
   onNavigate: (id: string) => void;
   header: ReactNode;
+  sessions?: ReactNode;
   status: { tone: StatusTone; label: string };
   collapsed: boolean;
   onToggle: () => void;
@@ -30,6 +31,7 @@ export function Sidebar({
   active,
   onNavigate,
   header,
+  sessions,
   status,
   collapsed,
   onToggle,
@@ -87,6 +89,7 @@ export function Sidebar({
           );
         })}
       </nav>
+      {sessions}
       <div className="sidebar-footer">
         <nav className="sidebar-nav sidebar-nav--footer" aria-label="设置与插件">
           {footerItems.map(item => nav(item))}

@@ -1,4 +1,4 @@
-# Bilibili extension 1.3.1
+# Bilibili extension 1.4.0
 
 This optional CLI plugin owns Bilibili protocol decoding, source lookup,
 environment planning, Mock migration and GoblinX tool calls. Engine calls only
@@ -24,6 +24,14 @@ the binary at build time, not shipped as a separate archive directory. Go
 cross-builds use the existing module. No CA, private credential, internal
 endpoint default or generated binary is committed.
 
+As a schemaVersion 2 plugin, the manifest also declares `operations`: the
+machine-readable capability surface behind `vilox bilibili <action>`, the
+`vilox_plugin` `invoke` MCP tool and the home agent loop. `vilox bilibili
+<action> --json '{...}'` projects a declared operation onto the host CLI, for
+example `vilox bilibili tapd-read --json '{"type":"story","project":"...","id":"..."}'`.
+Operations whose CLI projection is not declared (such as `bsr.fetch`) remain
+callable through `plugin.invoke` and cases; streaming commands are Engine-internal.
+
 `vilox plugin call` accepts only actions declared in the manifest. The plugin's
 other commands are selected by Engine through the corresponding manifest
 declarations: source/context commands for source lookup, `flow decode` for the
@@ -44,7 +52,7 @@ manifest and read or written through `plugin.settings.get` and
 | `fawkes-download` | `{app?,build,out}` | Read one Fawkes build and download its unique artifact |
 | `tapd-read` | `{type:"bug"\|"story"\|"tcase",project,id}` | Read the TAPD item text |
 | `environment-plan` | `{environment,hostsText?,overrides?,color?}` | Build a `networkEnvironment`; does not apply it |
-| `goblin` | `{device:{deviceId,platform,kind,debugTarget,appId},input:{tool,args}}` | Call one tool in the App's GoblinX SDK |
+| `goblin` | `{device:{deviceId,platform,kind,debugTarget,appId},tool,args}` | Call one tool in the App's GoblinX SDK |
 
 Example environment plan through the generic plugin API:
 
