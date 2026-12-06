@@ -752,7 +752,7 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
               <div className="device-stage-identity">
                 {selected && <PlatformIcon device={selected} />}
                 <div>
-                  <strong>{selected ? deviceLabel(selected) : "选择设备"}</strong>
+                  <strong title={selected ? deviceLabel(selected) : undefined}>{selected ? deviceLabel(selected) : "选择设备"}</strong>
                   <span>{selected ? `${platformLabel(selected.platform)} · ${deviceKindLabel(selected.kind)} · ${selected.osVersion || "系统待确认"}` : ""}</span>
                 </div>
                 {state && <StatusDot tone={state.tone} label={state.label} />}

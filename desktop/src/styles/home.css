@@ -9,6 +9,9 @@
   margin-bottom: 0;
 }
 
+/* 文档页的内容列：和 shell 1280 居中列分开，首页内容自己占满宽度，
+   让卡片栅格能随窗口铺开，而不是挤在左上角一窄条。 */
+
 /* ---- 作曲家：首页唯一升起的大表面，页面其余部分全部降噪 ----
    它是用户来首页要做的一件事，所以拿满宽、给足呼吸、唯一的品牌色存在。
    输入框不再内套一个描边盒子：整个作曲家本身就是一个大输入区，
@@ -17,7 +20,7 @@
   position: relative;
   display: grid;
   gap: 2px;
-  padding: 10px var(--s4) 8px;
+  padding: var(--s3) var(--s4) var(--s2);
   border: var(--border-width) solid var(--border);
   border-radius: var(--radius-panel);
   background: var(--surface);
@@ -68,7 +71,7 @@
 
 .home-task-input {
   width: 100%;
-  min-height: 40px;
+  min-height: 52px;
   max-height: 160px;
   padding: 2px var(--s1) 0;
   border: 0;
@@ -76,7 +79,7 @@
   background: transparent;
   box-shadow: none;
   color: var(--text);
-  font: 450 14px/22px var(--font-sans);
+  font: 450 15px/24px var(--font-sans);
   resize: none;
 }
 
@@ -298,7 +301,7 @@
 
 .home-section {
   display: grid;
-  gap: var(--s1);
+  gap: var(--s2);
   min-width: 0;
   align-content: start;
 }
@@ -315,9 +318,9 @@
 .home-section-head h2 {
   margin: 0;
   color: var(--text);
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 600;
-  line-height: 20px;
+  line-height: 22px;
   letter-spacing: -0.01em;
 }
 
@@ -369,7 +372,7 @@
   gap: var(--s3);
   width: 100%;
   min-width: 0;
-  height: 46px;
+  height: 54px;
   padding: 0 var(--s3);
   border: 0;
   border-bottom: var(--border-width) solid var(--line-2, var(--border));
@@ -399,10 +402,10 @@
 .home-row-icon {
   display: grid;
   place-items: center;
-  width: 28px;
-  height: 28px;
+  width: 32px;
+  height: 32px;
   flex: 0 0 auto;
-  border-radius: 7px;
+  border-radius: 8px;
   background: var(--surface-2);
   color: var(--text-muted);
 }
@@ -423,9 +426,9 @@
   min-width: 0;
   overflow: hidden;
   color: var(--text);
-  font-size: 13px;
+  font-size: 13.5px;
   font-weight: 500;
-  line-height: 18px;
+  line-height: 19px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -434,8 +437,8 @@
   min-width: 0;
   overflow: hidden;
   color: var(--text-muted);
-  font-size: 11px;
-  line-height: 15px;
+  font-size: 12px;
+  line-height: 16px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -463,7 +466,7 @@
 }
 
 .home-row--action {
-  height: 40px;
+  height: 46px;
   color: var(--text-muted);
   font-size: var(--fs-sm);
   font-weight: 500;

@@ -54,10 +54,8 @@ import {
   PageHeader,
   Skeleton,
   StatStrip,
-  Table,
   Tabs,
   toast,
-  type TableColumn,
 } from "../ui";
 import { LiveRun, RunStats, RunStatusBadge, countCells } from "./LiveRun";
 import { AssertionSummary, RunTrace, useEngineFile } from "./RunTrace";
@@ -81,6 +79,14 @@ type MatrixRow = {
   title: string;
   cells: Record<string, RunCell | undefined>;
   failed: number;
+};
+
+type MatrixGroup = {
+  path: string;
+  rows: MatrixRow[];
+  passed: number;
+  failed: number;
+  total: number;
 };
 
 function formatWhen(value?: string) {
@@ -340,8 +346,8 @@ function RunHistory({
                     <RunStatusBadge status={group.root.status} dot />
                     <span className="s4-history-time">{relativeWhen(runStartedAt(group.root))}</span>
                   </div>
-                  <strong>{summaryTitle(titles)}</strong>
-                  <span className="s4-history-meta">
+                  <strong title={summaryTitle(titles)}>{summaryTitle(titles)}</strong>
+                  <span className="s4-history-meta" title={`${runKindLabel(group.root.kind)} · ${formatDuration(runDuration(group.root))}`}>
                     {runKindLabel(group.root.kind)}
                     {" · "}
                     {formatDuration(runDuration(group.root))}
@@ -402,52 +408,121 @@ function ResultMatrix({
   selectedKey: string;
   onSelect: (cell: RunCell) => void;
 }) {
-  const columns: Array<TableColumn<MatrixRow>> = [
-    {
-      key: "case",
-      label: "用例",
-      width: 230,
-      render: row => (
-        <div className="s4-case-cell">
-          <strong>{row.title}</strong>
-          <small>{row.path || row.caseId}</small>
-        </div>
-      ),
-    },
-    ...deviceIds.map(deviceId => ({
-      key: deviceId,
-      label: (
-        <span className="s4-device-column">
-          <strong>{deviceName(deviceId, devices)}</strong>
-          <small>{deviceSummaryLine(devices.find(device => device.deviceId === deviceId))}</small>
-        </span>
-      ),
-      width: 178,
-      render: (row: MatrixRow) => {
-        const cell = row.cells[deviceId];
-        if (!cell) return <span className="s4-matrix-cell is-empty" aria-label="未包含此格">—</span>;
-        return (
-          <button
-            type="button"
-            className={"s4-matrix-cell is-" + cell.status + (selectedKey === cellKey(cell.caseId, cell.deviceId) ? " is-selected" : "")}
-            onClick={() => onSelect(cell)}
-          >
-            <RunStatusBadge status={cell.status} dot />
-            <span>
-              {cell.durationMs !== undefined ? formatDuration(cell.durationMs) : cell.reason ?? "—"}
-            </span>
-            {(cell.failedStep ?? 0) > 0 && <small>步骤 {cell.failedStep}</small>}
-          </button>
-        );
-      },
-    })),
-  ];
+  /* 矩阵按测试文件分组：一个文件一段，段头可折叠。
+     宽表格不用 table 布局（首列会被压扁），改用 CSS grid +  sticky
+     首列，横向滚动时用例标题始终钉在左边。 */
+  const groups = useMemo<MatrixGroup[]>(() => {
+    const order: string[] = [];
+    const byPath = new Map<string, MatrixRow[]>();
+    for (const row of rows) {
+      const path = row.path || row.caseId.split("#")[0];
+      if (!byPath.has(path)) {
+        byPath.set(path, []);
+        order.push(path);
+      }
+      byPath.get(path)!.push(row);
+    }
+    return order.map(path => {
+      const groupRows = byPath.get(path)!;
+      let passed = 0;
+      let failed = 0;
+      let total = 0;
+      for (const row of groupRows) {
+        for (const deviceId of deviceIds) {
+          const cell = row.cells[deviceId];
+          if (!cell) continue;
+          total += 1;
+          if (cell.status === "passed") passed += 1;
+          if (cell.status === "failed") failed += 1;
+        }
+      }
+      return { path, rows: groupRows, passed, failed, total };
+    });
+  }, [rows, deviceIds]);
+
+  const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
+  const toggleGroup = (path: string) => {
+    setCollapsed(current => {
+      const next = new Set(current);
+      if (next.has(path)) next.delete(path);
+      else next.add(path);
+      return next;
+    });
+  };
+
+  if (!rows.length) {
+    return <EmptyState title="还没有结果格" description="这次运行还没有结果格。" />;
+  }
+
+  const template = `240px repeat(${deviceIds.length}, 168px)`;
+
   return (
-    <Table
-      columns={columns}
-      rows={rows}
-      empty={<span>这次运行还没有结果格。</span>}
-    />
+    <div className="s4-matrix" role="table" aria-label="用例结果矩阵" style={{ ["--s4-matrix-cols" as string]: template }}>
+      <div className="s4-matrix-head" role="row">
+        <div className="s4-matrix-head-cell s4-matrix-sticky" role="columnheader">用例</div>
+        {deviceIds.map(deviceId => (
+          <div className="s4-matrix-head-cell" role="columnheader" key={deviceId} title={deviceId}>
+            <span className="s4-device-column">
+              <strong>{deviceName(deviceId, devices)}</strong>
+              <small>{deviceSummaryLine(devices.find(device => device.deviceId === deviceId))}</small>
+            </span>
+          </div>
+        ))}
+      </div>
+      {groups.map(group => {
+        const isCollapsed = collapsed.has(group.path);
+        return (
+          <section className="s4-matrix-group" key={group.path}>
+            <button
+              type="button"
+              className="s4-matrix-group-head"
+              aria-expanded={!isCollapsed}
+              onClick={() => toggleGroup(group.path)}
+            >
+              {isCollapsed
+                ? <ChevronRight size={14} strokeWidth={1.75} />
+                : <ChevronDown size={14} strokeWidth={1.75} />}
+              <strong title={group.path}>{group.path}</strong>
+              <span className="s4-matrix-group-stats">
+                {group.passed}/{group.total} 通过{group.failed ? ` · ${group.failed} 失败` : ""}
+              </span>
+            </button>
+            {!isCollapsed && group.rows.map(row => (
+              <div className="s4-matrix-row" role="row" key={row.caseId}>
+                <div className="s4-matrix-case s4-matrix-sticky" role="rowheader">
+                  <strong title={row.title}>{row.title}</strong>
+                </div>
+                {deviceIds.map(deviceId => {
+                  const cell = row.cells[deviceId];
+                  if (!cell) {
+                    return (
+                      <div className="s4-matrix-unit" role="cell" key={deviceId}>
+                        <span className="s4-matrix-cell is-empty" aria-label="未包含此格">—</span>
+                      </div>
+                    );
+                  }
+                  return (
+                    <div className="s4-matrix-unit" role="cell" key={deviceId}>
+                      <button
+                        type="button"
+                        className={"s4-matrix-cell is-" + cell.status + (selectedKey === cellKey(cell.caseId, cell.deviceId) ? " is-selected" : "")}
+                        onClick={() => onSelect(cell)}
+                      >
+                        <RunStatusBadge status={cell.status} dot />
+                        <span>
+                          {cell.durationMs !== undefined ? formatDuration(cell.durationMs) : cell.reason ?? "—"}
+                        </span>
+                        {(cell.failedStep ?? 0) > 0 && <small>步骤 {cell.failedStep}</small>}
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            ))}
+          </section>
+        );
+      })}
+    </div>
   );
 }
 
@@ -676,7 +751,7 @@ function RunDetail({
       <div className="s4-detail-scroll">
         <div className="s4-detail-head">
           <div className="s4-detail-title">
-            <strong>{cell.title || caseFileName(cell.caseId)}</strong>
+            <strong title={cell.title || caseFileName(cell.caseId)}>{cell.title || caseFileName(cell.caseId)}</strong>
             <Button
               size="sm"
               variant="ghost"

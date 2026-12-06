@@ -494,8 +494,8 @@ export default function CasesPage() {
                   >
                     <FileText size={16} strokeWidth={1.75} />
                     <span className="case-tree-copy">
-                      <strong>{item.title}</strong>
-                      <small>{platformList(item.platforms) || "通用"}</small>
+                      <strong title={item.title}>{item.title}</strong>
+                      <small title={platformList(item.platforms) || "通用"}>{platformList(item.platforms) || "通用"}</small>
                     </span>
                     {item.verified && <CheckCircle2 className="case-verified" size={15} strokeWidth={2} aria-label="已验证" />}
                   </button>

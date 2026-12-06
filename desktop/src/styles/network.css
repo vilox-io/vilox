@@ -57,6 +57,10 @@
   padding-top: 0;
 }
 
+.shell-main:has(.network-page) .ui-page-header{
+  margin-inline: 0;
+}
+
 .shell-main:has(.network-page) > .shell-alerts:not(:empty){
   flex: 0 0 auto;
   margin: 0;
@@ -289,7 +293,8 @@
 
 .mock-device-card.is-selected{
   border-color: var(--accent-border);
-  background: var(--accent-soft);
+  background: var(--surface-hover);
+  box-shadow: inset 2px 0 0 var(--accent);
 }
 
 .mock-device-top{
@@ -387,12 +392,14 @@
 
 .mock-search{
   display: flex;
+  flex-direction: row;
   align-items: center;
   gap: 5px;
   flex: 0 1 260px;
   width: 260px;
   min-width: 140px;
   height: 28px;
+  margin-bottom: 0;
   padding: 0 7px;
   border: 1px solid var(--border);
   border-radius: 6px;
@@ -408,12 +415,14 @@
 .mock-search input{
   flex: 1;
   min-width: 0;
-  height: 100%;
+  align-self: center;
+  height: auto;
   padding: 0;
   border: 0;
   background: transparent;
   color: var(--text);
   font-size: 12px;
+  line-height: 1.2;
   outline: 0;
 }
 
@@ -581,7 +590,7 @@
 }
 
 .mock-flow-table tbody tr.is-selected{
-  background: var(--accent-soft);
+  background: var(--surface-hover);
 }
 
 .mock-cell-host,
@@ -924,7 +933,8 @@
 }
 
 .mock-rule-row.is-selected{
-  background: var(--accent-soft);
+  background: var(--surface-hover);
+  box-shadow: inset 2px 0 0 var(--accent);
 }
 
 .mock-star{
