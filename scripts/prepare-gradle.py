@@ -3,6 +3,7 @@
 import hashlib
 import json
 import pathlib
+import shutil
 import subprocess
 import urllib.request
 import zipfile
@@ -22,8 +23,16 @@ if digest != record['sha256']:
 target = ROOT / '.toolchains' / ('gradle-' + record['version'])
 if not target.exists():
     with zipfile.ZipFile(archive) as bundle:
-        bundle.extractall(ROOT / '.toolchains', filter='data')
         for item in bundle.infolist():
+            if item.is_dir():
+                (ROOT / '.toolchains' / item.filename).mkdir(parents=True, exist_ok=True)
+                continue
+            destination = ROOT / '.toolchains' / item.filename
+            if not destination.resolve().is_relative_to((ROOT / '.toolchains').resolve()):
+                raise SystemExit('Gradle archive escapes the toolchain root: ' + item.filename)
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            with bundle.open(item) as source, destination.open('wb') as out:
+                shutil.copyfileobj(source, out)
             mode = (item.external_attr >> 16) & 0o777
             if mode:
                 (ROOT / '.toolchains' / item.filename).chmod(mode)
