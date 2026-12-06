@@ -136,12 +136,6 @@ func (m *Media) ServeVideo(w http.ResponseWriter, r *http.Request) {
 	if maxSide <= 0 {
 		maxSide = 1280
 	}
-	release, err := m.Authority.holdDeviceRead(deviceID, "studio")
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusConflict)
-		return
-	}
-	defer release()
 	device, err := m.Authority.LiveDevice(r.Context(), deviceID)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusNotFound)
