@@ -32,6 +32,7 @@ const (
 // pipeline an HTTP CONNECT would have built.
 func (n *Netplane) serveCaptureConn(ep *captureEndpoint, conn net.Conn) {
 	defer conn.Close()
+	defer ep.forgetConn(conn)
 	reader := bufio.NewReader(conn)
 	first, err := reader.Peek(1)
 	if err != nil {
