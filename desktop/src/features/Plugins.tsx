@@ -74,7 +74,7 @@ function storeProblem(message: string) {
 
 function scanMeta(status?: PluginStoreEntry["scanStatus"]) {
   if (status === "passed") return { tone: "ok" as const, label: "扫描通过" };
-  if (status === "warnings") return { tone: "warn" as const, label: "扫描警告" };
+  if (status === "warnings") return { tone: "warn" as const, label: "扫描存在警告" };
   if (status === "failed") return { tone: "err" as const, label: "扫描失败" };
   return undefined;
 }
@@ -142,6 +142,7 @@ function CatalogCard({
   onToggle,
   onRemove,
   onUpdate,
+  onInstall,
   onConfigure,
 }: {
   card: PluginCatalogCard;
@@ -152,10 +153,13 @@ function CatalogCard({
   onToggle: (enabled: boolean) => void;
   onRemove: () => void;
   onUpdate: () => void;
+  onInstall: () => void;
   onConfigure: () => void;
 }) {
   const anyBusy = busyId !== "";
   const thisBusy = busyId === "update:" + card.id;
+  const storeInstallBusy = busyId === "install-store:" + card.id;
+  const scanFailed = card.store?.scanStatus === "failed";
   const scan = scanMeta(card.store?.scanStatus);
   return (
     <article className={"plugin-store-card" + (card.problem ? " is-problem" : "")}>
@@ -225,8 +229,21 @@ function CatalogCard({
 
       {mode === "available" && (
         <footer className="plugin-store-foot">
-          <span className="plugin-store-gap">源安装待接入：Engine 还没有 plugin.store.install</span>
-          <Button variant="ghost" size="sm" onClick={onDetail}>详情</Button>
+          <span className="plugin-store-gap">
+            {scanFailed ? "静态扫描未通过，不能安装" : "确认后从插件源安装"}
+          </span>
+          <span className="plugin-store-actions">
+            <Button
+              variant="primary"
+              size="sm"
+              disabled={anyBusy}
+              disabledReason={scanFailed ? "静态扫描未通过" : undefined}
+              onClick={onInstall}
+            >
+              {storeInstallBusy ? "安装中…" : "安装"}
+            </Button>
+            <Button variant="ghost" size="sm" onClick={onDetail}>详情</Button>
+          </span>
         </footer>
       )}
 
@@ -275,6 +292,7 @@ export function PluginCenter() {
   const [importing, setImporting] = useState(false);
   const [source, setSource] = useState("");
   const [removing, setRemoving] = useState<PluginCatalogCard>();
+  const [installing, setInstalling] = useState<PluginCatalogCard>();
   const [detailId, setDetailId] = useState("");
   const epoch = useRef(0);
 
@@ -382,6 +400,7 @@ export function PluginCenter() {
         : credentials;
   const visible = filtered(tabCards);
   const detail = catalog.find(card => card.id === detailId);
+  const installScan = installing ? scanMeta(installing.store?.scanStatus) : undefined;
 
   async function install() {
     if (!source.trim()) return;
@@ -391,6 +410,22 @@ export function PluginCenter() {
       await call("plugin.install", "", { source: source.trim() });
       setImporting(false);
       setSource("");
+      toast("插件已安装", "ok");
+      await loadBase();
+      await refreshChecks();
+    } catch (reason) {
+      setError(messageOf(reason));
+    } finally {
+      setBusyId("");
+    }
+  }
+
+  async function installFromStore(card: PluginCatalogCard) {
+    setBusyId("install-store:" + card.id);
+    setError("");
+    try {
+      await call("plugin.install", "", { storeId: card.id, confirm: true });
+      setInstalling(undefined);
       toast("插件已安装", "ok");
       await loadBase();
       await refreshChecks();
@@ -561,6 +596,10 @@ export function PluginCenter() {
                   onToggle={enabled => void toggle(card, enabled)}
                   onRemove={() => setRemoving(card)}
                   onUpdate={() => void update(card)}
+                  onInstall={() => {
+                    setError("");
+                    setInstalling(card);
+                  }}
                   onConfigure={openCredentials}
                 />
               ))}
@@ -681,13 +720,66 @@ export function PluginCenter() {
 
             {detail.storeOnly && (
               <p className="plugin-detail-note">
-                当前只能从本地包导入。源内一键安装等待 Engine 提供
-                <code>plugin.store.install</code>；凭据声明也要等安装后才能从清单读取。
+                未安装时可在源插件卡片上直接安装；安装后凭据声明会从清单读取，
+                并在凭据缺口中提示需要配置的环境变量。
               </p>
             )}
           </div>
         </Drawer>
       )}
+
+      <Dialog
+        open={Boolean(installing)}
+        onClose={() => {
+          if (!busyId) setInstalling(undefined);
+        }}
+        title={installing ? `安装 ${installing.name}` : "安装插件"}
+        footer={
+          <>
+            <Button
+              variant="secondary"
+              disabled={busyId !== ""}
+              onClick={() => setInstalling(undefined)}
+            >
+              取消
+            </Button>
+            <Button
+              variant="primary"
+              disabled={busyId !== "" || installing?.store?.scanStatus === "failed"}
+              onClick={() => installing && void installFromStore(installing)}
+            >
+              {busyId === "install-store:" + installing?.id ? "安装中…" : "安装"}
+            </Button>
+          </>
+        }
+      >
+        {installing && (
+          <div className="plugin-detail">
+            <dl className="plugin-detail-meta">
+              <div><dt>插件</dt><dd>{installing.name}</dd></div>
+              <div><dt>版本</dt><dd>{installing.version}</dd></div>
+              <div>
+                <dt>扫描</dt>
+                <dd>
+                  {installScan
+                    ? <Badge tone={installScan.tone}>{installScan.label}</Badge>
+                    : <Badge tone="muted">未提供</Badge>}
+                </dd>
+              </div>
+            </dl>
+            {installing.store?.scanStatus === "warnings" && (
+              <p className="plugin-detail-note">
+                <Badge tone="warn">扫描存在警告</Badge>{" "}
+                安装前请确认插件声明的操作和数据来源。
+              </p>
+            )}
+            <p className="plugin-detail-note">
+              安装后需要在凭据页配置所需环境变量；凭据声明会在安装后从清单读取。
+            </p>
+            {error && <p className="plugin-notice plugin-notice--error" role="alert">{error}</p>}
+          </div>
+        )}
+      </Dialog>
 
       <Dialog
         open={Boolean(removing)}
