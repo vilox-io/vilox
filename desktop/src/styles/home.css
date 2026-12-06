@@ -22,6 +22,185 @@
   min-height: 0;
 }
 
+.home-body {
+  flex: 1;
+  display: grid;
+  grid-template-columns: 260px minmax(0, 1fr);
+  min-height: 0;
+}
+
+.home-sessions {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  margin-right: var(--s3);
+  border: var(--border-width) solid var(--border);
+  border-radius: var(--radius-panel);
+  background: var(--surface);
+  overflow: hidden;
+}
+
+.home-new-session {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  margin: var(--s3) var(--s3) var(--s2);
+  height: 30px;
+  border: var(--border-width) solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: var(--fs-base);
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color var(--transition-fast), background-color var(--transition-fast);
+}
+
+.home-new-session:hover {
+  border-color: var(--border-strong);
+  background: var(--surface-3);
+}
+
+.home-new-session:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.home-session-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0 var(--s2) var(--s3);
+}
+
+.home-session-empty {
+  margin: var(--s4) var(--s2) 0;
+  color: var(--text-weak);
+  font-size: var(--fs-sm);
+  line-height: 19px;
+  text-align: center;
+}
+
+.home-session-item {
+  display: grid;
+  gap: 4px;
+  width: 100%;
+  padding: 8px var(--s2);
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+  transition: background-color var(--transition-fast);
+}
+
+.home-session-item:hover {
+  background: var(--surface-2);
+}
+
+.home-session-item.is-active {
+  background: var(--accent-soft);
+}
+
+.home-session-item.is-opening {
+  opacity: 0.6;
+}
+
+.home-session-item:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.home-session-item-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.home-session-dot {
+  flex: 0 0 auto;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+}
+
+.home-session-dot--active {
+  background: var(--ok);
+  animation: home-pulse 1.6s ease-in-out infinite;
+}
+
+.home-session-dot--waiting {
+  background: var(--warn);
+}
+
+.home-session-dot--done {
+  background: var(--text-weak);
+}
+
+.home-session-dot--failed {
+  background: var(--err);
+}
+
+.home-session-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text);
+  font-size: var(--fs-base);
+  font-weight: 500;
+  line-height: 19px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.home-session-pending {
+  display: grid;
+  flex: 0 0 auto;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+
+.home-session-item-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding-left: 13px;
+  color: var(--text-weak);
+  font-size: var(--fs-xs);
+  line-height: 15px;
+}
+
+.home-session-device {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.home-session-time {
+  flex: 0 0 auto;
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+}
+
+@keyframes home-pulse {
+  0%, 100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
+  }
+}
+
 .home-chat-scroll {
   min-height: 0;
   overflow-y: auto;
@@ -669,6 +848,19 @@ button.home-evidence-item:hover {
     min-height: 0;
   }
 
+  .home-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .home-sessions {
+    margin-right: 0;
+    margin-bottom: var(--s3);
+  }
+
+  .home-session-list {
+    max-height: 180px;
+  }
+
   .home-chat {
     min-height: 520px;
   }
@@ -683,12 +875,15 @@ button.home-evidence-item:hover {
 @media (prefers-reduced-motion: reduce) {
   .home-examples button,
   .home-input-dock,
-  .home-send {
+  .home-send,
+  .home-new-session,
+  .home-session-item {
     transition: none;
   }
 
   .home-tool-spinner,
-  .home-send-spinner {
+  .home-send-spinner,
+  .home-session-dot--active {
     animation: none;
   }
 }
