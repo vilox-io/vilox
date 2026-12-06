@@ -54,6 +54,17 @@ func (c *cellRun) observe(ctx context.Context, projection contracts.ObservationP
 		}
 		observation.ScreenshotRef = item.EvidenceID
 	}
+	if len(raw.Tree) != 0 {
+		tree, err := json.Marshal(raw.Tree)
+		if err != nil {
+			return contracts.Observation{}, providers.RawObservation{}, err
+		}
+		item, err := c.putEvidence("tree", tree)
+		if err != nil {
+			return contracts.Observation{}, providers.RawObservation{}, err
+		}
+		observation.TreeRef = item.EvidenceID
+	}
 	c.mu.Lock()
 	c.observations[observation.ObsID] = observation
 	c.mu.Unlock()
