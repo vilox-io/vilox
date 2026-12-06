@@ -26,7 +26,7 @@ jobs:
           cache: npm
           cache-dependency-path: |
             worker/package-lock.json
-            desktop/package-lock.json
+            studio/package-lock.json
       - run: python3 scripts/check-layout.py
       - run: python3 contracts/generate.py --check
       - run: go build ./... && go vet ./...
@@ -34,4 +34,4 @@ jobs:
       - run: npm ci && npm run -s check
         working-directory: worker
       - run: npm ci && npm run -s build
-        working-directory: desktop
+        working-directory: studio

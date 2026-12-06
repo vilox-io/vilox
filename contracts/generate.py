@@ -174,7 +174,7 @@ out['contracts/generated/schema.json']=raw
 out['contracts/generated/native-schema.json']=native_raw
 out['worker/src/generated/protocol.ts']=out['contracts/generated/protocol.ts']
 out['worker/src/generated/schema.json']=raw
-out['desktop/src/generated/protocol.ts']=out['contracts/generated/protocol.ts']
+out['studio/src/generated/protocol.ts']=out['contracts/generated/protocol.ts']
 
 out['device/android/app/src/main/java/dev/vilox/mobile/protocol/Generated.kt']=('\n'.join(kt)+'\n').encode()
 out['device/android/app/src/main/assets/schema.json']=native_raw
