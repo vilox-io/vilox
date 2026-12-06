@@ -148,7 +148,7 @@ for k,v in schema['x-methods'].items():
     cli=cli_command(k) if v['cli'] else ''
     if v['cli'] and v['cli']!=cli:sys.exit('CLI name for '+k+' must be '+cli)
     methodmeta[k]={**{x:v[x] for x in ['scope','mutates','human','workspace','mcp','mcpPolicy','description']}, 'cli':cli, 'lifetime':v.get('lifetime','rpc'), 'destructive':v.get('destructive',False)}
-if any(v['lifetime'] not in ['rpc','caller'] for v in methodmeta.values()):sys.exit('Invalid method lifetime')
+if any(v['lifetime'] not in ['rpc','caller','stream'] for v in methodmeta.values()):sys.exit('Invalid method lifetime')
 if any(type(v['destructive']) is not bool or v['destructive'] and not v['mutates'] for v in methodmeta.values()):sys.exit('Invalid destructive method metadata')
 for field in ['cli']:
     values=[v[field] for v in methodmeta.values() if v[field]]
