@@ -252,3 +252,63 @@
   white-space: nowrap;
 }
 
+
+/* ---- 控件检查器:截图底图 + 对齐高亮框 + 点选 ---- */
+
+.device-inspect-stage {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: var(--device-frame-bg);
+}
+
+/* 截图用 object-fit:contain 居中,SVG 高亮层占满整个容器并用
+   相同的宽高比 + xMidYMid meet 做 letterbox。两者对等比缩放的
+   计算方式一致,因此控件坐标和截图像素一一对应,高亮框不错位。 */
+.device-inspect-stage .inspector-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.device-inspect-hitlayer {
+  z-index: 2;
+  cursor: crosshair;
+}
+
+.inspector-box {
+  fill: rgba(56, 132, 255, 0.08);
+  stroke: rgba(56, 132, 255, 0.35);
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
+
+.inspector-box.hovered {
+  fill: rgba(56, 132, 255, 0.14);
+  stroke: rgba(56, 132, 255, 0.6);
+}
+
+.inspector-box.selected {
+  fill: rgba(56, 132, 255, 0.18);
+  stroke: var(--accent);
+  stroke-width: 2;
+  vector-effect: non-scaling-stroke;
+}
+
+.selector-source {
+  display: block;
+  min-width: 0;
+  padding: var(--s2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--surface-2);
+  color: var(--text);
+  font: 11px/1.5 var(--font-mono);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  user-select: text;
+}
