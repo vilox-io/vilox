@@ -16158,6 +16158,26 @@
           "apiKey": {
             "type": "string",
             "description": "Provider API key stored by the Engine for this connection. Never returned; model.get reports apiKeySet."
+          },
+          "connectionId": {
+            "type": "string",
+            "description": "Edit this existing connection instead of the generate-bound one."
+          },
+          "newConnection": {
+            "type": "boolean",
+            "description": "Create a new connection with the given provider/baseUrl/model instead of editing; requires provider, baseUrl and model."
+          },
+          "bindGenerate": {
+            "type": "string",
+            "description": "Bind the generate capability to the named existing connection without otherwise editing it."
+          },
+          "bindVision": {
+            "type": "string",
+            "description": "Bind the vision capability to the named existing connection."
+          },
+          "removeConnection": {
+            "type": "boolean",
+            "description": "Remove the connection named by connectionId. Refused while any capability binds it."
           }
         },
         "required": [],
@@ -16166,7 +16186,7 @@
       "workspace": "required",
       "cli": "model set",
       "mcp": "vilox_model",
-      "description": "Update model settings.",
+      "description": "Update model settings: edit or create connections, switch capability bindings, or remove connections. The flat form edits the generate-bound connection for backward compatibility.",
       "mcpPolicy": "view",
       "result": {
         "$ref": "#/$defs/ModelSettings"
