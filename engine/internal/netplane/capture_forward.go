@@ -54,6 +54,8 @@ func (n *Netplane) connectCapture(ep *captureEndpoint, w http.ResponseWriter, r 
 	if err != nil {
 		return
 	}
+	ep.trackConn(raw)
+	defer ep.forgetConn(raw)
 	defer raw.Close()
 	if _, err := rw.WriteString("HTTP/1.1 200 Connection Established\r\n\r\n"); err != nil {
 		return

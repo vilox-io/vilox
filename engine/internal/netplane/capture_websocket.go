@@ -166,6 +166,12 @@ func (n *Netplane) tunnelWebSocket(w http.ResponseWriter, r *http.Request, schem
 		}
 		return
 	}
+	if ep != nil {
+		ep.trackConn(client)
+		defer ep.forgetConn(client)
+		ep.trackConn(upstream)
+		defer ep.forgetConn(upstream)
+	}
 	defer client.Close()
 	if err := writeWebSocketResponse(buffered, response); err != nil {
 		if flow != nil {
