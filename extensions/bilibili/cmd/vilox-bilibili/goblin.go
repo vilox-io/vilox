@@ -46,7 +46,7 @@ func callGoblin(ctx context.Context, input goblinInput) (map[string]any, error) 
 		return nil, err
 	}
 	defer route.close()
-	if err := waitGoblinRoute(ctx, route.address); err != nil {
+	if err := waitGoblinServer(ctx, route.address); err != nil {
 		return nil, err
 	}
 	client, err := appsdk.Dial(ctx, route.address)
@@ -177,20 +177,43 @@ func freePort() (int, error) {
 	return listener.Addr().(*net.TCPAddr).Port, nil
 }
 
-func waitGoblinRoute(ctx context.Context, address string) error {
-	deadline := time.Now().Add(5 * time.Second)
+// waitGoblinServer waits until the in-app GoblinX server completes one full
+// JSON-RPC round trip. A TCP connect is not evidence: adb forward accepts the
+// local socket before the app process even exists, and the server only starts
+// listening several seconds into a cold launch. The probe uses a read-only
+// tool; any complete response — result or JSON-RPC error — proves the server
+// is up, because an unknown tool is still a structured response. The window
+// is bounded and a timeout fails the call instead of degrading silently.
+func waitGoblinServer(ctx context.Context, address string) error {
+	deadline := time.Now().Add(30 * time.Second)
+	var lastErr error
 	for {
-		connection, err := net.DialTimeout("tcp", address, 200*time.Millisecond)
+		probeCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+		client, err := appsdk.Dial(probeCtx, address)
 		if err == nil {
-			return connection.Close()
+			_, err = client.Invoke(probeCtx, "route-probe", "dd.keys", map[string]any{})
+			_ = client.Close()
+			if err == nil {
+				cancel()
+				return nil
+			}
+			var rpcErr *appsdk.RPCError
+			if errors.As(err, &rpcErr) {
+				// A structured error response is a completed round trip: the
+				// server is up even when the probe tool itself is unknown.
+				cancel()
+				return nil
+			}
 		}
+		cancel()
+		lastErr = err
 		if time.Now().After(deadline) {
-			return fmt.Errorf("GOBLIN_ROUTE_UNAVAILABLE: %w", err)
+			return fmt.Errorf("GOBLIN_ROUTE_UNAVAILABLE: %w", lastErr)
 		}
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-time.After(100 * time.Millisecond):
+		case <-time.After(300 * time.Millisecond):
 		}
 	}
 }
