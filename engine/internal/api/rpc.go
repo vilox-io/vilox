@@ -54,6 +54,10 @@ func (s *Server) rpc(w http.ResponseWriter, r *http.Request) {
 		s.write(w, nil, errors.New("UNKNOWN_METHOD"), 404)
 		return
 	}
+	if info.Lifetime == "stream" {
+		s.write(w, nil, errors.New("METHOD_NOT_RPC"), 400)
+		return
+	}
 	if request.WorkspaceID == "" && info.Workspace == "required" {
 		s.write(w, nil, errors.New("WORKSPACE_REQUIRED"), 400)
 		return

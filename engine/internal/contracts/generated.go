@@ -4,7 +4,7 @@ package contracts
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "a09d881bbe4bc34722a72a213b0ac1d9d8d03d1a237dd7301317b21dbadb3fc2"
+const SchemaHash = "18f4bec1602abb15b33b0de2b0a57fbe019e65e24465b97142d27b9a8d8b8eb3"
 const NativeSchemaHash = "9c9253fac2372845df9fdb836112371fd0451df68e67aaa35024055f9fdb1e9c"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
@@ -2668,7 +2668,7 @@ var Methods = map[string]MethodInfo{
 	"service.install":      {"view", true, false, "optional", "service install", "", "", "Install the launchd login-resident Engine service.", "rpc", false},
 	"service.uninstall":    {"view", true, false, "optional", "service uninstall", "", "", "Remove the launchd service; the Engine stops and no longer starts at login.", "rpc", true},
 	"service.status":       {"view", false, false, "optional", "service status", "", "", "Read the launchd service install and running state.", "rpc", false},
-	"engine.events":        {"view", false, false, "optional", "engine events", "", "", "Subscribe to Engine events over SSE.", "rpc", false},
+	"engine.events":        {"view", false, false, "optional", "engine events", "", "", "Subscribe to Engine events over SSE. This is a CLI/SSE streaming operation, not a unary RPC method.", "stream", false},
 	"attempt.op":           {"attempt", false, false, "required", "", "", "", "attempt.op through the authoritative Vilox Engine.", "caller", false},
 }
 

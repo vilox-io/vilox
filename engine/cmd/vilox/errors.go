@@ -60,7 +60,7 @@ func writeCLIError(output io.Writer, err error) {
 // Unclassified Engine/transport failures remain unavailable; messages never
 // participate in classification and sealed run verdicts retain their own codes.
 var cliExitCodes = map[string]int{
-	"INVALID_METHOD_PARAMETERS": 64, "INVALID_JSON": 64, "INVALID_REQUEST": 64, "UNKNOWN_METHOD": 64,
+	"INVALID_METHOD_PARAMETERS": 64, "INVALID_JSON": 64, "INVALID_REQUEST": 64, "UNKNOWN_METHOD": 64, "METHOD_NOT_RPC": 64,
 	"REQUEST_TOO_LARGE": 64, "STUDIO_REQUEST_INVALID": 64, "NOT_FOUND": 64,
 	"WORKSPACE_REQUIRED": 64, "MOCK_SCOPE_MISSING": 64,
 	"CASE_NOT_FOUND":             64,

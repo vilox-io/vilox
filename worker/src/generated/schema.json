@@ -19391,14 +19391,15 @@
       "workspace": "optional",
       "cli": "engine events",
       "mcp": "",
-      "description": "Subscribe to Engine events over SSE.",
+      "description": "Subscribe to Engine events over SSE. This is a CLI/SSE streaming operation, not a unary RPC method.",
       "mcpPolicy": "",
       "result": {
         "type": "array",
         "items": {
           "$ref": "#/$defs/Event"
         }
-      }
+      },
+      "lifetime": "stream"
     },
     "attempt.op": {
       "scope": "attempt",
