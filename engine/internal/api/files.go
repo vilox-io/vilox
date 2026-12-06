@@ -16,7 +16,7 @@ func (s *Server) file(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	workspaceID, name := r.URL.Query().Get("workspaceId"), r.URL.Query().Get("path")
-	if workspaceID == "" || !strings.HasPrefix(name, "runs/") {
+	if workspaceID == "" || !filePathAllowed(name) {
 		http.Error(w, "invalid file path", http.StatusBadRequest)
 		return
 	}
@@ -52,6 +52,13 @@ func (s *Server) file(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", contentType(name))
 	http.ServeContent(w, r, info.Name(), info.ModTime(), file)
+}
+
+// filePathAllowed limits served files to run evidence and exported
+// reproduction bundles. Both are artifacts Vilox itself writes; case sources,
+// mock data and other workspace files stay unreachable through this endpoint.
+func filePathAllowed(name string) bool {
+	return strings.HasPrefix(name, "runs/") || strings.HasPrefix(name, ".vilox/exports/")
 }
 
 func contentType(name string) string {
