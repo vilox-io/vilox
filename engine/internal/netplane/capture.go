@@ -64,10 +64,44 @@ type captureEndpoint struct {
 	listener  net.Listener
 	workspace string
 	mu        sync.RWMutex
+	conns     map[net.Conn]struct{}
+	closed    bool
 	devices   map[string]bool
 	flows     []*Flow
 	byID      map[string]*Flow
 	seq       int64
+}
+
+func (ep *captureEndpoint) trackConn(conn net.Conn) bool {
+	ep.mu.Lock()
+	defer ep.mu.Unlock()
+	if ep.closed {
+		return false
+	}
+	ep.conns[conn] = struct{}{}
+	return true
+}
+
+func (ep *captureEndpoint) forgetConn(conn net.Conn) {
+	ep.mu.Lock()
+	delete(ep.conns, conn)
+	ep.mu.Unlock()
+}
+
+func (ep *captureEndpoint) close() error {
+	ep.mu.Lock()
+	ep.closed = true
+	conns := make([]net.Conn, 0, len(ep.conns))
+	for conn := range ep.conns {
+		conns = append(conns, conn)
+	}
+	ep.conns = map[net.Conn]struct{}{}
+	ep.mu.Unlock()
+	result := ep.listener.Close()
+	for _, conn := range conns {
+		result = errors.Join(result, conn.Close())
+	}
+	return result
 }
 
 func newCapturePlane() *capturePlane {
@@ -160,6 +194,7 @@ func (n *Netplane) EnsureDevice(ctx context.Context, device contracts.Device) (s
 		ep = &captureEndpoint{
 			proxy: proxy, port: port, ca: ca, listener: listener,
 			workspace: n.capture.workspaceID,
+			conns:     map[net.Conn]struct{}{},
 			devices:   map[string]bool{}, byID: map[string]*Flow{},
 		}
 		n.capture.endpoints[key] = ep
@@ -168,6 +203,10 @@ func (n *Netplane) EnsureDevice(ctx context.Context, device contracts.Device) (s
 				conn, acceptErr := listener.Accept()
 				if acceptErr != nil {
 					return
+				}
+				if !ep.trackConn(conn) {
+					_ = conn.Close()
+					continue
 				}
 				go n.serveCaptureConn(ep, conn)
 			}
@@ -345,8 +384,8 @@ func (n *Netplane) StopDevice(ctx context.Context, deviceID string) error {
 	}
 	n.capture.mu.Unlock()
 	var result error
-	if ep != nil {
-		result = errors.Join(result, ep.listener.Close())
+	if ep != nil && !remaining {
+		result = errors.Join(result, ep.close())
 	}
 	if n.proxyProvider(device.Device.Platform) != nil {
 		if systemSet && device.Device.Platform == "android" {
@@ -762,7 +801,7 @@ func (n *Netplane) closeCapture() error {
 	n.capture.mu.Unlock()
 	var result error
 	for _, ep := range endpoints {
-		result = errors.Join(result, ep.listener.Close())
+		result = errors.Join(result, ep.close())
 	}
 	ctx := context.Background()
 	for _, device := range devices {
