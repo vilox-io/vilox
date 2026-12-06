@@ -2,6 +2,10 @@
 
 Codex、Pi 等宿主负责理解需求、阅读或修改项目代码。需要验证改动时，宿主用 MCP 或 CLI 调用 Vilox，读取运行结果和证据，再决定如何修改或交付代码。按任务需要选择已配置的接口。
 
+Vilox 自己的首页会话是移动验证任务 loop，不是通用 coding agent；它和外部宿主共用同一套 method contract。会话中的高风险动作（安装/卸载 App、安装证书、准备设备、覆盖用例、安装或更新插件）必须先由用户确认。
+
+业务平台能力通过插件提供。先用 `plugin.list` 查看已安装插件，用 `plugin.invoke`（或 CLI 的 `vilox <namespace> <action>`）调用声明过的 operation；插件凭据由 manifest 的 `requires.env` 声明并从工作区环境变量注入，不要在每次调用时要求用户重复输入。
+
 ## 调用方法
 
 用 `vilox help` 或 `vilox help <资源> <动作>` 查看当前 CLI 的方法和参数。CLI 用空格分隔资源和动作，驼峰转成短横线，例如 `case.record.start` 对应 `vilox case record start`。参数可写成 `--key value` 或 `--json '{...}'`，数组与对象用 JSON。用 `vilox workspace list` 取得工作区 ID，需要工作区的方法传 `--workspace WORKSPACE_ID` 或设置 `VILOX_WORKSPACE`。

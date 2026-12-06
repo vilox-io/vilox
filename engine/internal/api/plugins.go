@@ -77,6 +77,10 @@ func (s *Server) pluginOperation(ctx context.Context, r contracts.APIRequest) (a
 		return s.pluginInvoke(ctx, m, x)
 	case "plugin.store.list":
 		return s.pluginStoreList(ctx, m)
+	case "plugin.sources":
+		return s.pluginSources(ctx, m, r)
+	case "plugin.installLocal":
+		return s.pluginInstallLocal(ctx, m, x)
 	case "plugin.check":
 		return m.CheckUpdates(ctx, str(x, "pluginId"), extensions.StoreFromEnv())
 	case "plugin.update":
@@ -180,4 +184,45 @@ func (s *Server) pluginStoreList(ctx context.Context, m extensions.Manager) (any
 		})
 	}
 	return result, nil
+}
+
+// pluginSources answers the store page's whole question in one call: what is
+// published where, what is installed, what has an update, which credentials
+// are missing. It is internal until the contract grows a schema entry.
+func (s *Server) pluginSources(ctx context.Context, m extensions.Manager, r contracts.APIRequest) (any, error) {
+	envValues := map[string]string{}
+	if r.WorkspaceID != "" {
+		resolved, err := s.envVarsService().Resolve(ctx, r.WorkspaceID)
+		if err != nil {
+			return nil, err
+		}
+		envValues = resolved
+	}
+	return m.JoinSources(ctx, extensions.StoreFromEnv(), extensions.LocalSourceFromEnv(), envValues), nil
+}
+
+// pluginInstallLocal installs one entry of the configured local source by
+// plugin ID, resolving the package path inside the source root. The package
+// then goes through the exact validation any installed package goes through.
+func (s *Server) pluginInstallLocal(ctx context.Context, m extensions.Manager, x map[string]any) (any, error) {
+	source := extensions.LocalSourceFromEnv()
+	if source == nil || source.Root == "" {
+		return nil, errors.New("PLUGIN_SOURCE_NOT_CONFIGURED")
+	}
+	index, err := source.Index()
+	if err != nil {
+		return nil, err
+	}
+	pluginID := str(x, "pluginId")
+	for _, entry := range index {
+		if entry.ID != pluginID {
+			continue
+		}
+		path, err := source.PackagePath(entry)
+		if err != nil {
+			return nil, err
+		}
+		return m.Install(ctx, path, contracts.CommandNamespaces())
+	}
+	return nil, errors.New("PLUGIN_NOT_IN_SOURCE")
 }

@@ -15789,6 +15789,213 @@
         }
       }
     },
+    "agent.create": {
+      "scope": "run",
+      "mutates": true,
+      "human": false,
+      "params": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string",
+            "description": "User instruction for the Vilox task loop."
+          },
+          "deviceId": {
+            "type": "string",
+            "description": "Optional fixed target device ID. Once set, the loop cannot switch devices."
+          },
+          "target": {
+            "type": "object",
+            "description": "Fixed session target {deviceId, app}. workspaceId must match the request workspace when present.",
+            "additionalProperties": true
+          },
+          "stepBudget": {
+            "type": "integer",
+            "description": "Maximum model/tool steps; defaults to 24 and is capped at 80."
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "additionalProperties": true
+      },
+      "workspace": "required",
+      "cli": "agent create",
+      "mcp": "vilox_agent",
+      "description": "Create and advance a Vilox task-loop session for mobile testing and device operation.",
+      "mcpPolicy": "run",
+      "result": {
+        "type": "object",
+        "additionalProperties": true
+      }
+    },
+    "agent.get": {
+      "scope": "view",
+      "mutates": false,
+      "human": false,
+      "params": {
+        "type": "object",
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "description": "Agent loop session ID."
+          }
+        },
+        "required": [
+          "sessionId"
+        ],
+        "additionalProperties": true
+      },
+      "workspace": "required",
+      "cli": "agent get",
+      "mcp": "vilox_agent",
+      "description": "Read one Vilox task-loop session, including messages, tool calls, evidence references and pending approvals.",
+      "mcpPolicy": "view",
+      "result": {
+        "type": "object",
+        "additionalProperties": true
+      }
+    },
+    "agent.list": {
+      "scope": "view",
+      "mutates": false,
+      "human": false,
+      "params": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": true
+      },
+      "workspace": "required",
+      "cli": "agent list",
+      "mcp": "vilox_agent",
+      "description": "List Vilox task-loop sessions in a workspace.",
+      "mcpPolicy": "view",
+      "result": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "additionalProperties": true
+        }
+      }
+    },
+    "agent.message": {
+      "scope": "run",
+      "mutates": true,
+      "human": false,
+      "params": {
+        "type": "object",
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "description": "Agent loop session ID."
+          },
+          "text": {
+            "type": "string",
+            "description": "User message or answer to a pending question."
+          }
+        },
+        "required": [
+          "sessionId",
+          "text"
+        ],
+        "additionalProperties": true
+      },
+      "workspace": "required",
+      "cli": "agent message",
+      "mcp": "vilox_agent",
+      "description": "Append a user message to a task-loop session and advance it.",
+      "mcpPolicy": "run",
+      "result": {
+        "type": "object",
+        "additionalProperties": true
+      }
+    },
+    "agent.step": {
+      "scope": "run",
+      "mutates": true,
+      "human": false,
+      "params": {
+        "type": "object",
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "description": "Agent loop session ID."
+          }
+        },
+        "required": [
+          "sessionId"
+        ],
+        "additionalProperties": true
+      },
+      "workspace": "required",
+      "cli": "agent step",
+      "mcp": "vilox_agent",
+      "description": "Advance a non-terminal task-loop session once.",
+      "mcpPolicy": "run",
+      "result": {
+        "type": "object",
+        "additionalProperties": true
+      }
+    },
+    "agent.approve": {
+      "scope": "run",
+      "mutates": true,
+      "human": false,
+      "params": {
+        "type": "object",
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "description": "Agent loop session ID."
+          },
+          "approved": {
+            "type": "boolean",
+            "description": "Whether the pending high-risk operation is approved. Omitting it means approved."
+          }
+        },
+        "required": [
+          "sessionId"
+        ],
+        "additionalProperties": true
+      },
+      "workspace": "required",
+      "cli": "agent approve",
+      "mcp": "vilox_agent",
+      "description": "Approve or deny a pending high-risk task-loop operation.",
+      "mcpPolicy": "run",
+      "result": {
+        "type": "object",
+        "additionalProperties": true
+      }
+    },
+    "agent.cancel": {
+      "scope": "run",
+      "mutates": true,
+      "human": false,
+      "params": {
+        "type": "object",
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "description": "Agent loop session ID."
+          }
+        },
+        "required": [
+          "sessionId"
+        ],
+        "additionalProperties": true
+      },
+      "workspace": "required",
+      "cli": "agent cancel",
+      "mcp": "vilox_agent",
+      "description": "Cancel a non-terminal Vilox task-loop session.",
+      "mcpPolicy": "run",
+      "result": {
+        "type": "object",
+        "additionalProperties": true
+      }
+    },
     "model.get": {
       "scope": "view",
       "mutates": false,

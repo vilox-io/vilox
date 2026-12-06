@@ -12,6 +12,8 @@ import (
 	"path/filepath"
 	"sort"
 	"syscall"
+
+	"dev.vilox/engine/internal/contracts"
 )
 
 type Manager struct {
@@ -159,6 +161,9 @@ func (m Manager) Install(ctx context.Context, source string, reserved []string) 
 	if err != nil {
 		return Installed{}, err
 	}
+	if !ProtocolCompatible(contracts.ProtocolVersion, p.MinProtocol) {
+		return Installed{}, errors.New("PLUGIN_PROTOCOL_INCOMPATIBLE")
+	}
 	if m.Kind != "" && p.Kind != m.Kind {
 		return Installed{}, errors.New("PLUGIN_KIND_NOT_ALLOWED")
 	}
@@ -276,6 +281,9 @@ func (m Manager) Acquire(id string) (Installed, func(), error) {
 	p, err := m.installed(id, r)
 	if err != nil {
 		return Installed{}, nil, errors.New("PLUGIN_PACKAGE_UNAVAILABLE")
+	}
+	if !ProtocolCompatible(contracts.ProtocolVersion, p.MinProtocol) {
+		return Installed{}, nil, errors.New("PLUGIN_PROTOCOL_INCOMPATIBLE")
 	}
 	f, err := os.OpenFile(filepath.Join(p.Directory, ".lease"), os.O_CREATE|os.O_RDWR, 0600)
 	if err != nil {

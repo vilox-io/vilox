@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -34,16 +35,23 @@ func (m Manager) execute(ctx context.Context, p Installed, argv []string, input 
 	if p.Runtime != "" {
 		binary, args = p.Runtime, append([]string{entry}, argv...)
 	}
-	values := map[string]string{}
+	resolved := map[string]string{}
 	if m.Env != nil {
-		resolved, err := m.Env(ctx)
+		values, err := m.Env(ctx)
 		if err != nil {
 			return nil, err
 		}
-		values = resolved
+		resolved = values
+	}
+	// Only keys the plugin declared in requires.env reach its process. The
+	// rest of the workspace credential store stays invisible to it. Required
+	// keys that are not configured fail closed before the process starts.
+	injected := NarrowEnv(p, resolved)
+	if missing := MissingRequiredEnv(p, resolved); len(missing) != 0 {
+		return nil, errors.New("PLUGIN_REQUIRES_ENV_MISSING: " + strings.Join(missing, ","))
 	}
 	cmd := exec.CommandContext(ctx, binary, args...)
-	cmd.Env = envvars.Merge(envvars.StripInternal(os.Environ()), values, []string{"VILOX_STATE=" + m.Root, "VILOX_PLUGIN_ROOT=" + p.Directory})
+	cmd.Env = envvars.Merge(envvars.StripInternal(os.Environ()), injected, []string{"VILOX_STATE=" + m.Root, "VILOX_PLUGIN_ROOT=" + p.Directory})
 	cmd.Dir, cmd.Stdin = p.Directory, bytes.NewReader(input)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	cmd.Cancel = func() error { return processgroup.Signal(cmd.Process.Pid, syscall.SIGTERM) }

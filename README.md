@@ -4,6 +4,8 @@ Vilox 是本地优先的移动 App 验证工作台：把设备操作、用例、
 
 Codex 插件名为 `vilox`，统一入口是 `$vilox`。开发自测时，Codex、Pi 等外部 agent 负责项目代码，通过 MCP 或 CLI 调用 Vilox 运行用例并读取证据。
 
+产品边界：首页会话是 Vilox 的移动验证任务 loop，不是通用 coding agent；插件商店是插件源、版本更新和凭据注入，不是完整商城。详见 [产品边界](docs/product-boundaries.md)。
+
 ## 支持环境
 
 - Android 模拟器、Android 真机

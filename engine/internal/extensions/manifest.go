@@ -171,6 +171,7 @@ type Manifest struct {
 	Operations    []Operation        `json:"operations,omitempty"`
 	Upstream      *Upstream          `json:"upstream,omitempty"`
 	Requires      *Requirements      `json:"requires,omitempty"`
+	MinProtocol   string             `json:"minProtocol,omitempty"`
 }
 
 type Installed struct {
@@ -348,7 +349,7 @@ var envKey = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 // not declare v2 fields.
 func validateV2(m Manifest) error {
 	if m.SchemaVersion < 2 {
-		if len(m.Operations) != 0 || m.Upstream != nil || m.Requires != nil {
+		if len(m.Operations) != 0 || m.Upstream != nil || m.Requires != nil || m.MinProtocol != "" {
 			return errors.New("PLUGIN_V2_FIELDS_REQUIRE_SCHEMA_VERSION_2")
 		}
 		return nil
@@ -420,7 +421,58 @@ func validateV2(m Manifest) error {
 			}
 		}
 	}
+	if m.MinProtocol != "" && !version.MatchString(m.MinProtocol) {
+		return errors.New("PLUGIN_MIN_PROTOCOL_INVALID")
+	}
 	return nil
+}
+
+// ProtocolCompatible reports whether the host protocol version satisfies the
+// plugin's declared minimum: same major version, minor at least the minimum.
+// Pre-release and patch components do not widen compatibility. An empty
+// minimum means the plugin runs on any host of this contract line.
+func ProtocolCompatible(host, minimum string) bool {
+	if minimum == "" {
+		return true
+	}
+	hostParts, ok := semverCore(host)
+	if !ok {
+		return false
+	}
+	minParts, ok := semverCore(minimum)
+	if !ok {
+		return false
+	}
+	if hostParts[0] != minParts[0] {
+		return false
+	}
+	if hostParts[1] != minParts[1] {
+		return hostParts[1] > minParts[1]
+	}
+	return true
+}
+
+func semverCore(v string) ([3]int, bool) {
+	var out [3]int
+	core := v
+	if i := strings.IndexAny(core, "-+"); i >= 0 {
+		core = core[:i]
+	}
+	parts := strings.Split(core, ".")
+	if len(parts) != 3 {
+		return out, false
+	}
+	for i, part := range parts {
+		n := 0
+		for _, c := range part {
+			if c < '0' || c > '9' {
+				return out, false
+			}
+			n = n*10 + int(c-'0')
+		}
+		out[i] = n
+	}
+	return out, true
 }
 
 var commitSHA = regexp.MustCompile(`^[0-9a-f]{40}$`)
