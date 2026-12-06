@@ -29,6 +29,20 @@ import (
 // A caller's earlier deadline always wins.
 const NativeReadTimeout = 10 * time.Second
 
+// NativeCaptureBudget bounds a single capture attempt so that one slow capture
+// cannot consume a caller's whole polling budget. It is well above the normal
+// capture cost (sub-second to ~2s) yet truncates the rare cold-start large-tree
+// snapshot that otherwise runs to the caller deadline. When it fires the read
+// is reported as a capture timeout, which polling digests as a torn frame and
+// retries within the caller's own deadline.
+const NativeCaptureBudget = 4 * time.Second
+
+// errCaptureBudgetExceeded is the context cause marking that a capture attempt
+// hit NativeCaptureBudget rather than the caller's own deadline. It is never
+// exposed publicly; it only distinguishes a digestible capture timeout from a
+// final caller-deadline or a broken connection.
+var errCaptureBudgetExceeded = errors.New("native capture budget exceeded")
+
 // TransportError reports observed request writes, not a guessed SDK result.
 // An interrupted write is never retried by the transport.
 type TransportError struct {
@@ -162,6 +176,21 @@ func (a *Agent) Call(ctx context.Context, method string, in, out any) error {
 			var cancel context.CancelFunc
 			ctx, cancel = context.WithTimeout(ctx, budget)
 			defer cancel()
+		} else if read {
+			// The caller owns an end-to-end polling deadline. A single capture
+			// must not consume all of it, or one slow cold-start snapshot would
+			// fail the whole step without giving polling a chance to read a
+			// stable frame. Cap this attempt below the caller deadline and tag
+			// the cap with a cause so a capture timeout is distinguishable from
+			// the caller's own deadline expiring.
+			if callerDeadline, ok := ctx.Deadline(); ok {
+				capDeadline := time.Now().Add(NativeCaptureBudget)
+				if capDeadline.Before(callerDeadline) {
+					var cancel context.CancelFunc
+					ctx, cancel = context.WithDeadlineCause(ctx, capDeadline, errCaptureBudgetExceeded)
+					defer cancel()
+				}
+			}
 		}
 	}
 	encoded := executiontrace.Stage(ctx, "native.encode")
@@ -202,6 +231,13 @@ func (a *Agent) Call(ctx context.Context, method string, in, out any) error {
 	}
 	resp, e := client.Do(r)
 	if e != nil {
+		if read && errors.Is(context.Cause(ctx), errCaptureBudgetExceeded) {
+			// This capture did not finish within its own budget, so the frame is
+			// unavailable rather than the connection broken. Reporting it as a
+			// capture change lets polling discard the frame and read again within
+			// the caller's own deadline, instead of failing the whole step.
+			return fail(observationCaptureChanged, &TransportError{Written: write.bytes.Load() > 0, Cause: e})
+		}
 		return fail(observationTransportFailed, &TransportError{Written: write.bytes.Load() > 0, Cause: e})
 	}
 	defer resp.Body.Close()
@@ -213,6 +249,9 @@ func (a *Agent) Call(ctx context.Context, method string, in, out any) error {
 	body, e := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	readBody()
 	if e != nil {
+		if read && errors.Is(context.Cause(ctx), errCaptureBudgetExceeded) {
+			return fail(observationCaptureChanged, &TransportError{Written: true, Cause: e})
+		}
 		return fail(observationTransportFailed, &TransportError{Written: true, Cause: e})
 	}
 	if int64(len(body)) > limit {
