@@ -208,7 +208,7 @@ vilox plugin call --json '{"pluginId":"PLUGIN_ID","action":"ACTION_ID","input":{
 | --- | --- |
 | `contracts/` | Engine 方法、CLI/MCP 和生成物的权威 schema |
 | `engine/` | Go Engine、CLI `vilox` 和 MCP 服务 |
-| `desktop/` | Studio 网页前端 |
+| `studio/` | Studio 网页前端 |
 | `worker/` | 内置 `@vilox/test` TypeScript 作者 API 与用例执行运行时 |
 | `device/` | Android、iOS、HarmonyOS 平台执行器 |
 | `extensions/` | 可独立安装的业务插件源码 |
@@ -221,7 +221,7 @@ vilox plugin call --json '{"pluginId":"PLUGIN_ID","action":"ACTION_ID","input":{
 
 ```sh
 make generate
-make engine worker desktop
+make engine worker studio
 make check
 ```
 

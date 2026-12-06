@@ -3,8 +3,8 @@ node_modules/
 /outputs/
 /.playwright-cli/
 /checks/
-/desktop/output/
-/desktop/.playwright-cli/
+/studio/output/
+/studio/.playwright-cli/
 .vilox/
 __vilox_draft__.vilox.ts
 __pycache__/

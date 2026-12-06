@@ -337,8 +337,8 @@ def _build_plugin(output, work, build_id, selection, sign_identity, runner_profi
     run(npm + ['ci', '--ignore-scripts', '--no-audit', '--no-fund'], cwd=worker, env=environment)
     run(npm + ['run', 'build'], cwd=worker, env=environment)
     run(npm + ['prune', '--omit=dev', '--ignore-scripts', '--no-audit', '--no-fund'], cwd=worker, env=environment)
-    frontend = work / 'desktop'
-    shutil.copytree(ROOT / 'desktop', frontend, ignore=IGNORED)
+    frontend = work / 'studio'
+    shutil.copytree(ROOT / 'studio', frontend, ignore=IGNORED)
     run(npm + ['ci', '--ignore-scripts', '--no-audit', '--no-fund'], cwd=frontend, env=environment)
     run(npm + ['run', 'build'], cwd=frontend, env=environment)
     shutil.copytree(frontend / 'dist', runtime / 'web')

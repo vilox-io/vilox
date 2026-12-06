@@ -12,7 +12,7 @@
     "contracts/generated/native-schema.json": "9c9253fac2372845df9fdb836112371fd0451df68e67aaa35024055f9fdb1e9c",
     "worker/src/generated/protocol.ts": "bdc9e42e6490a72fe0891e56fa8b576f36d612a173fe7049207b54f09b9676f2",
     "worker/src/generated/schema.json": "4f9f581f365a1228ae7613deb48bd0597a856fcb4e8f12f60b8dba7945a6859c",
-    "desktop/src/generated/protocol.ts": "bdc9e42e6490a72fe0891e56fa8b576f36d612a173fe7049207b54f09b9676f2",
+    "studio/src/generated/protocol.ts": "bdc9e42e6490a72fe0891e56fa8b576f36d612a173fe7049207b54f09b9676f2",
     "device/android/app/src/main/java/dev/vilox/mobile/protocol/Generated.kt": "86e9dc6405e5fd927ed6e343356ed8b58a93a4964135632c49fa8462d3efc22e",
     "device/android/app/src/main/assets/schema.json": "9c9253fac2372845df9fdb836112371fd0451df68e67aaa35024055f9fdb1e9c",
     "device/ios/Shared/Generated.swift": "e59b48261243c4b350a755115bcf81a2d0216cf7d76b4af640b906e5fe75fc17",

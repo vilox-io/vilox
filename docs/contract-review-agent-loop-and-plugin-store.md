@@ -33,6 +33,6 @@
 
 ## 遗留待办（未拍板/未实现）
 
-1. 首页 UI adapter：`HomeSessionAdapter` 对接 `agent.*`（进行中，见 `desktop/src/features/home/`）。
+1. 首页 UI adapter：`HomeSessionAdapter` 对接 `agent.*`（进行中，见 `studio/src/features/home/`）。
 2. `plugin.check` 无绕过缓存的强制重检参数，UI"检查中"态依赖 12h 缓存语义，是否需要 `refresh: true` 参数待评估。
 3. evidence 目前为进程内 transient 存储，Engine 重启后 agent 会话中的证据引用可能失效；持久化方案待设计。

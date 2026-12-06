@@ -8,7 +8,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parent.parent
 SOURCE_ROOTS = (
-    '.codex-plugin', '.github', 'contracts', 'desktop', 'device', 'docs',
+    '.codex-plugin', '.github', 'contracts', 'studio', 'device', 'docs',
     'fixtures', 'engine', 'extensions', 'lab', 'packaging', 'scripts', 'skills', 'third_party', 'worker',
 )
 ROOT_FILES = (

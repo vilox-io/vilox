@@ -51,7 +51,7 @@ for module in modules.values():
   components[-1]['sourceProvenance']=owned['sourceProvenance']
  elif folder.is_dir():observe(module['Path'],module.get('Version',''),folder,'go-runtime-module')
  else:missing.append({'name':module['Path'],'reason':'runtime source/module directory unavailable'})
-for packageRoot,kind in [(ROOT/'worker','npm-author-runtime'),(ROOT/'desktop','npm-web')]:
+for packageRoot,kind in [(ROOT/'worker','npm-author-runtime'),(ROOT/'studio','npm-web')]:
  lock=json.loads((packageRoot/'package-lock.json').read_text())
  for relative,metadata in lock.get('packages',{}).items():
   if not relative or not relative.startswith('node_modules/') or metadata.get('dev'):continue

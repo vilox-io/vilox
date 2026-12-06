@@ -94,7 +94,7 @@ func (s *LocalSource) PackagePath(entry StoreEntry) (string, error) {
 
 // PluginStatus is the unified store-facing state of one plugin across every
 // configured source: what is published, what is installed, and whether an
-// update exists. The desktop renders this directly; it never recomputes the
+// update exists. Studio renders this directly; it never recomputes the
 // join itself.
 type PluginStatus struct {
 	ID          string   `json:"id"`
