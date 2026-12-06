@@ -20,6 +20,13 @@ func observationConflict(err error) bool {
 	return errs.HasCode(err, "NATIVE_OBSERVATION_CAPTURE_CHANGED") || errs.HasCode(err, "NATIVE_OBSERVATION_BUSY")
 }
 
+// observeSettleWindow bounds how long a bare observe digests torn frames before
+// it reads a stable one. A bare observe has no caller-supplied deadline, unlike
+// wait/check. The window matches the magnitude of platform cold-start window
+// churn (the splash transition that produces torn frames), not an arbitrary
+// retry budget.
+const observeSettleWindow = 3 * time.Second
+
 // settleObservationConflict discards a torn frame while the existing polling
 // deadline remains. Other observation failures stay final.
 func settleObservationConflict(ctx context.Context, deadline time.Time, err error) error {
@@ -124,11 +131,17 @@ func (o *Orchestrator) observeOperation(ctx context.Context, c *cellRun, params 
 	default:
 		return stepOutcome{Err: errors.New("OBSERVATION_PROJECTION_INVALID")}
 	}
-	observation, _, err := c.observe(ctx, projection)
-	if err != nil {
-		return stepOutcome{Err: err}
+	deadline := time.Now().Add(observeSettleWindow)
+	for {
+		observation, _, err := c.observe(ctx, projection)
+		if err != nil {
+			if err = settleObservationConflict(ctx, deadline, err); err == nil {
+				continue
+			}
+			return stepOutcome{Err: err}
+		}
+		return stepOutcome{Value: observation, Target: string(projection)}
 	}
-	return stepOutcome{Value: observation, Target: string(projection)}
 }
 
 func (o *Orchestrator) waitOperation(ctx context.Context, c *cellRun, params map[string]any) stepOutcome {
