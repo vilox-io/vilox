@@ -40,6 +40,8 @@ import {
   InspectorElementTree,
   InspectorOverlay,
   InspectorProperties,
+  ancestorIds,
+  hitTestNode,
   inspectorNodes,
   type InspectionSnapshot,
 } from "./Inspector";
@@ -183,6 +185,7 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
   const [inspectionError, setInspectionError] = useState("");
   const [selectedNodeId, setSelectedNodeId] = useState("");
   const [treeQuery, setTreeQuery] = useState("");
+  const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set());
   const [text, setText] = useState("");
   const stage = useRef<HTMLDivElement>(null);
   const initialSelection = useRef(initialDeviceId);
@@ -230,6 +233,7 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
     [inspection],
   );
   const selectedNode = inspectionNodes.find(node => node.nodeId === selectedNodeId) ?? null;
+  const searching = treeQuery.trim().length > 0;
   const filteredNodes = useMemo(() => {
     const query = treeQuery.trim().toLowerCase();
     if (!query) return inspectionNodes;
@@ -238,6 +242,41 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
         .some(value => value?.toLowerCase().includes(query)),
     );
   }, [inspectionNodes, treeQuery]);
+
+  // 选中一个控件时展开它的全部祖先,保证在分层树里可见并能滚动到位。
+  useEffect(() => {
+    if (!selectedNodeId || !inspection) return;
+    const ancestors = ancestorIds(inspection.tree, selectedNodeId);
+    if (!ancestors.length) return;
+    setExpandedIds(previous => {
+      if (ancestors.every(id => previous.has(id))) return previous;
+      const next = new Set(previous);
+      ancestors.forEach(id => next.add(id));
+      return next;
+    });
+  }, [selectedNodeId, inspection]);
+
+  function toggleTreeNode(nodeId: string) {
+    setExpandedIds(previous => {
+      const next = new Set(previous);
+      if (next.has(nodeId)) next.delete(nodeId);
+      else next.add(nodeId);
+      return next;
+    });
+  }
+
+  function selectNode(nodeId: string) {
+    setSelectedNodeId(nodeId);
+  }
+
+  // 画面上的点击换算成控件树坐标后,命中最深层控件并选中。
+  function inspectAt(clientX: number, clientY: number) {
+    if (!inspection) return;
+    const point = pointFromEvent(clientX, clientY);
+    if (!point) return;
+    const hit = hitTestNode(inspection.tree, point.x, point.y);
+    if (hit) selectNode(hit.nodeId);
+  }
 
   useEffect(() => {
     inspectionRequest.current++;
@@ -269,14 +308,29 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
       const width = dimensions.width || screenSize.width;
       const height = dimensions.height || screenSize.height;
       if (dimensions.width && dimensions.height) setScreenSize(dimensions);
+      const tree = observation.tree ?? [];
       setInspection({
         appId: observation.appId,
-        tree: observation.tree ?? [],
+        tree,
         treeComplete: observation.tree !== undefined,
         width,
         height,
+        image: source,
         capturedAt: timestamp(),
       });
+      // 默认展开前两层容器,更深的层级折叠,避免大控件树一次铺开。
+      const initial = new Set<string>();
+      const openToDepth = (nodes: typeof tree, depth: number) => {
+        if (depth > 2) return;
+        for (const node of nodes) {
+          if ((node.children ?? []).length) {
+            initial.add(node.nodeId);
+            openToDepth(node.children ?? [], depth + 1);
+          }
+        }
+      };
+      openToDepth(tree, 0);
+      setExpandedIds(initial);
     } catch (reason) {
       if (request === inspectionRequest.current) {
         setInspectionError(reason instanceof Error ? reason.message : "界面树读取失败。");
@@ -632,13 +686,35 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
                   <span>{filteredNodes.length}</span>
                 </div>
                 <div className="device-tree-scroll">
-                  {filteredNodes.length
-                    ? <InspectorElementTree
-                        nodes={filteredNodes}
-                        selectedId={selectedNodeId}
-                        onSelect={setSelectedNodeId}
-                      />
-                    : <p className="devices-note">没有匹配的元素。</p>}
+                  {searching ? (
+                    filteredNodes.length ? (
+                      <ul className="tree-list tree-list-flat">
+                        {filteredNodes.map(node => (
+                          <li key={node.nodeId}>
+                            <button
+                              type="button"
+                              className={"tree-node tree-node-flat" + (selectedNodeId === node.nodeId ? " selected" : "")}
+                              onClick={() => selectNode(node.nodeId)}
+                            >
+                              <span className="tree-node-label">
+                                {node.text || node.id || node.label || node.class || node.nodeId}
+                              </span>
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    ) : (
+                      <p className="devices-note">没有匹配的控件。</p>
+                    )
+                  ) : (
+                    <InspectorElementTree
+                      nodes={inspection.tree}
+                      selectedId={selectedNodeId}
+                      onSelect={selectNode}
+                      expanded={expandedIds}
+                      toggle={toggleTreeNode}
+                    />
+                  )}
                 </div>
                 <InspectorProperties snapshot={inspection} selected={selectedNode} />
               </>
@@ -852,28 +928,47 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
                     className="device-live-frame"
                     style={{ aspectRatio: `${screenSize.width} / ${screenSize.height}` }}
                   >
-                    <Preview
-                      key={`${workspace}:${selected.deviceId}:${frameRevision}`}
-                      workspace={workspace}
-                      deviceId={selected.deviceId}
-                      onGeometry={(width, height) => setScreenSize({ width, height })}
-                    />
-                    {inspecting && inspection && (
-                      <InspectorOverlay
-                        snapshot={inspection}
-                        selected={selectedNodeId}
-                        choose={setSelectedNodeId}
-                      />
+                    {inspecting && inspection?.image ? (
+                      /*
+                       * 检查模式用 observe 的静态截图做底图,高亮框与截图同帧,
+                       * 不会出现实时视频前进后框对不上的错位。点击命中该点最深层控件。
+                       */
+                      <div className="device-inspect-stage">
+                        <img
+                          className="preview-media device-inspect-image"
+                          src={inspection.image}
+                          alt="设备截图"
+                          draggable={false}
+                        />
+                        <InspectorOverlay snapshot={inspection} selected={selectedNodeId} />
+                        <div
+                          className="device-touch-surface device-inspect-hitlayer"
+                          aria-label="点击选择控件"
+                          onPointerDown={event => {
+                            if (event.button !== 0) return;
+                            inspectAt(event.clientX, event.clientY);
+                          }}
+                        />
+                      </div>
+                    ) : (
+                      <>
+                        <Preview
+                          key={`${workspace}:${selected.deviceId}:${frameRevision}`}
+                          workspace={workspace}
+                          deviceId={selected.deviceId}
+                          onGeometry={(width, height) => setScreenSize({ width, height })}
+                        />
+                        <div
+                          className={"device-touch-surface" + (inspecting ? " is-disabled" : "")}
+                          tabIndex={inspecting ? -1 : 0}
+                          aria-label="设备操作画面,点击、滑动或长按"
+                          onPointerDown={pointerDown}
+                          onPointerUp={pointerUp}
+                          onPointerCancel={cancelGesture}
+                          onLostPointerCapture={cancelGesture}
+                        />
+                      </>
                     )}
-                    <div
-                      className={"device-touch-surface" + (inspecting ? " is-disabled" : "")}
-                      tabIndex={inspecting ? -1 : 0}
-                      aria-label="设备操作画面,点击、滑动或长按"
-                      onPointerDown={pointerDown}
-                      onPointerUp={pointerUp}
-                      onPointerCancel={cancelGesture}
-                      onLostPointerCapture={cancelGesture}
-                    />
                     {frameBusy && <span className="device-frame-busy">正在操作...</span>}
                   </div>
                   <p className="device-frame-caption">
