@@ -262,6 +262,7 @@ export interface SelectorIdentity {
   id?: string;
   nodeId?: string;
   class?: string;
+  typeName?: string;
   package?: string;
   role?: string;
   text?: TextMatch;
@@ -302,6 +303,7 @@ export interface UINode {
   id?: string;
   text: string;
   class?: string;
+  typeName?: string;
   package?: string;
   bounds: Array<number>;
   enabled: boolean;
