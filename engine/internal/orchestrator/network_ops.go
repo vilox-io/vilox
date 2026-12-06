@@ -881,6 +881,9 @@ func requestBodyMatches(ctx context.Context, flow netplane.Flow, shape map[strin
 		}
 		return true, nil
 	}
+	if flow.Grpc && flow.RequestDecoded {
+		return decodedRequestBodyMatches(ctx, flow.RequestBody, &spec, match)
+	}
 	wire, err := capturedBodyBytes(flow.RequestBody, flow.RequestBodyBase64)
 	if err != nil {
 		return false, err
@@ -890,6 +893,27 @@ func requestBodyMatches(ctx context.Context, flow netplane.Flow, shape map[strin
 		return false, err
 	}
 	return netplane.MatchBodyShape(ctx, &spec, stringMap(match["schemaSources"]), stringList(match["schemaRoots"]), getString(match, "schemaDescriptorBase64"), payload)
+}
+
+// decodedRequestBodyMatches matches a proto shape against a request body the
+// capture plane already decoded into its protojson frame array. Those bytes
+// are not wire data, so the unary wire reduction cannot apply; the single
+// frame is converted back to its proto payload through the declared schema and
+// matched with the exact same MatchBodyShape semantics as a wire capture.
+func decodedRequestBodyMatches(ctx context.Context, body string, spec *contracts.RequestBodyMatch, match map[string]any) (bool, error) {
+	var frames []json.RawMessage
+	if err := json.Unmarshal([]byte(body), &frames); err != nil || len(frames) != 1 {
+		return false, err
+	}
+	schemas, err := netplane.LoadProto(ctx, stringMap(match["schemaSources"]), stringList(match["schemaRoots"]), getString(match, "schemaDescriptorBase64"))
+	if err != nil {
+		return false, err
+	}
+	payload, err := schemas.FromJSON(spec.MessageType, frames[0])
+	if err != nil {
+		return false, err
+	}
+	return netplane.MatchBodyShape(ctx, spec, stringMap(match["schemaSources"]), stringList(match["schemaRoots"]), getString(match, "schemaDescriptorBase64"), payload)
 }
 
 func capturedBodyBytes(body string, encoded bool) ([]byte, error) {
@@ -930,8 +954,11 @@ func stringList(raw any) []string {
 
 // networkFieldDocument builds the document net.fields paths query. Without a
 // messageType the captured body parses as before, unboxing a single decoded
-// gRPC frame. A declared messageType instead decodes the unary proto payload
-// against the caller's schema, independent of capture-time decoding.
+// gRPC frame. A declared messageType decodes the unary proto payload against
+// the caller's schema — but only when the body is still wire bytes. When the
+// capture plane already replaced the body with its decoded protojson frame
+// array (grpcDecoded), those bytes are not wire data and must be queried
+// directly; decoding them again as a gRPC frame fails wire-format parsing.
 func networkFieldDocument(ctx context.Context, flow netplane.Flow, part, body string, grpcDecoded bool, params map[string]any) (any, error) {
 	if getString(params, "messageType") == "" || part == "requestHeaders" || part == "responseHeaders" || part == "query" {
 		return fieldDocument(body, grpcDecoded), nil
@@ -941,6 +968,9 @@ func networkFieldDocument(ctx context.Context, flow netplane.Flow, part, body st
 	}
 	if body == "" {
 		return nil, nil
+	}
+	if grpcDecoded {
+		return fieldDocument(body, true), nil
 	}
 	encodedBody := part == "request" && flow.RequestBodyBase64 || part != "request" && flow.ResponseBodyBase64
 	headers := flow.ResponseHeaders
