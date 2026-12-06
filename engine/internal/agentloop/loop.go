@@ -112,6 +112,19 @@ func (s *Service) Approve(ctx context.Context, workspace string, params map[stri
 	pending := *session.Pending
 	session.Pending = nil
 	if !approved {
+		// Denying a step-budget continuation is not an error: the user simply
+		// does not want the loop to keep burning steps on its own. The session
+		// parks in observing state and the next user message steers it. Real
+		// operation denials (install, overwrite, ...) still fail the session
+		// because the loop cannot meaningfully continue without them.
+		if pending.Kind == "step_budget" {
+			s.appendMessage(&session, MessageSystem, "好的，这一轮就到这里。告诉我下一步怎么做。", nil)
+			session.Status = StatusObserving
+			if err = s.put(ctx, &session, "agent.session.wait", map[string]any{"reason": "step_budget_denied"}); err != nil {
+				return Session{}, err
+			}
+			return session, nil
+		}
 		s.appendMessage(&session, MessageSystem, "用户拒绝了需要确认的操作。", map[string]any{"approval": pending})
 		session.Status = StatusFailed
 		session.Error = "AGENT_APPROVAL_DENIED"
