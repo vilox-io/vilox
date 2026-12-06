@@ -776,3 +776,183 @@
     max-width: none;
   }
 }
+
+/* Model connections */
+
+.model-connection-list{
+  display: grid;
+  gap: var(--s3);
+  min-width: 0;
+}
+
+.model-connection-card{
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--s3);
+  min-width: 0;
+  padding: var(--s3) var(--s4);
+  border: var(--border-width) solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  cursor: pointer;
+}
+
+.model-connection-card:hover{
+  background: var(--surface-hover);
+}
+
+.model-connection-card:focus-visible{
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.model-connection-card.is-selected{
+  border-color: var(--accent-border);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+.model-connection-card-main{
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  flex: 1;
+}
+
+.model-connection-card-title{
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--s2);
+  min-width: 0;
+}
+
+.model-connection-model{
+  overflow: hidden;
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 20px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.model-connection-card-meta{
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  min-width: 0;
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.model-connection-endpoint{
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.model-connection-card-state{
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--s2);
+  min-width: 0;
+}
+
+.model-connection-card-actions{
+  display: flex;
+  align-items: center;
+  flex: 0 0 auto;
+  gap: var(--s1);
+}
+
+.model-connection-card-actions .ui-menu-trigger{
+  width: var(--control-height);
+  height: var(--control-height);
+  padding: 0;
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+}
+
+.model-connection-editor{
+  padding-top: var(--s3);
+  border-top: var(--border-width) solid var(--border);
+}
+
+.model-connection-editor-head{
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+  min-width: 0;
+}
+
+.model-connection-editor-head h4{
+  margin: 0;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 20px;
+}
+
+.model-connection-id{
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-muted);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.model-advanced{
+  display: grid;
+  gap: var(--s3);
+  min-width: 0;
+}
+
+.model-advanced-toggle{
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  width: fit-content;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.model-advanced-toggle:hover{
+  background: transparent;
+  color: var(--text);
+}
+
+.model-advanced-toggle svg{
+  transition: transform .15s ease;
+}
+
+.model-advanced-toggle svg.is-open{
+  transform: rotate(180deg);
+}
+
+.model-key-note{
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+@media (max-width: 720px) {
+  .model-connection-card{
+    flex-direction: column;
+  }
+
+  .model-connection-card-actions{
+    align-self: flex-end;
+  }
+}
