@@ -318,13 +318,6 @@ func (a *Authority) holdDevice(deviceID, owner string) (func(), error) {
 	return a.occupancy.Acquire(deviceID, owner, occupy.Operate)
 }
 
-// holdDeviceRead is observation's hold: watching never blocks a run, and a
-// run never blocks watching. It conflicts only with manual operation, which
-// is what "the screen is being driven" means.
-func (a *Authority) holdDeviceRead(deviceID, owner string) (func(), error) {
-	return a.occupancy.AcquireRead(deviceID, owner)
-}
-
 // holdDeviceExecute is the write hold of preparation: nothing else may write
 // or operate the device while its executor is being installed, but a viewer
 // already attached keeps its frames.
