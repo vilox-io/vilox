@@ -1,12 +1,27 @@
 # Runtime 更新与入口卸载
 
 构建只生成本地候选包，不启动 Engine、不接管端口、不调用账号或公证服务。
-CLI、MCP 和 Studio 共用当前 OS 用户的本地 Runtime 登记。
+CLI、MCP 和浏览器 UI 共用当前 OS 用户的本地 Runtime 登记。
+
+## 构建与验证
+
+在仓库根目录准备好锁定的工具链、平台 SDK 和 scrcpy-server 后，运行以下命令。输出目录须为新目录。
+
+```sh
+python3 packaging/plugin.py build --output .checks/plugin-candidate --unsigned --without-ios-physical
+python3 packaging/plugin.py verify --plugin .checks/plugin-candidate/plugin
+```
+
+候选插件的 `runtime/bin/` 提供 CLI 和 Engine，`runtime/web/` 保存 Vite 构建的浏览器资源，
+同一载荷还包含 Node、Worker、设备执行器和组件清单。上述命令构建含 iOS 模拟器执行器的 macOS 开发包。
+需要 iOS 真机执行器时，构建参数改用 `--sign-identity` 指定开发证书，可用 `--runner-profile` 指定描述文件。
+`verify` 检查载荷文件、签名选择和 CLI 版本，再通过 stdio 核对 MCP 工具目录。
 
 ## 安装与更新
 
-- 打包产物中的 `bin/vilox engine install --runtime DIR` 只安装已验证载荷，不启动 Engine。
-- `engine start --runtime DIR` 安装或复用匹配载荷后启动 Engine；`--if-needed` 不会覆盖显式停止。
+- 首次安装时，运行候选载荷中的 `bin/vilox engine install --runtime DIR`，其中 `DIR` 是包含 `manifest.json` 的 Runtime 目录。安装后 Engine 按需启动。
+- 更新到本地候选载荷时，运行 `vilox update --runtime DIR`。CLI 发布载荷后通知正在运行的 Engine 重新读取 `active.json`。Engine 已停止时，下次启动会使用新载荷。
+- 通过发布源更新时，运行 `vilox update`。CLI 检查版本并下载、验证和暂存新版，再执行相同的发布流程。
 - `packaging/plugin.py install` 先调用 Go 安装器发布受管 Runtime，再把插件入口的 MCP 命令指向该受管副本。
 - `packaging/plugin.py install-cli` 安装受管 Runtime，并生成一个调用其 `bin/vilox` 的 wrapper。
 
@@ -20,7 +35,7 @@ Go 是唯一安装 writer：读取 runtime manifest，校验必需组件和实�
 
 ## 卸载边界
 
-移除 Studio、插件或 CLI wrapper 只移除对应入口；受管 Runtime、工作区、
+移除插件或 CLI wrapper 只移除对应入口；受管 Runtime、工作区、
 `runs/`、Mock、CA 和其他用户资产仍在磁盘上。当前没有自动回收 Runtime 版本
 或全量删除用户数据的命令；删除共享目录前先确认没有活动实例或其他入口引用。
 

@@ -34,6 +34,55 @@ type Launch struct {
 	WebListen       string
 }
 
+// ResolveActive reads the published payload selection exactly the way the
+// demand-start path does and answers the launch fields for it. It is the
+// shared resolution of launch.go's own start path and the daemon's launcher
+// form — the binary started with no payload flags reads the same pointer
+// instead of requiring a wrapper. The caller holds no lock: the pointer flip
+// is atomic, and a torn read is impossible by construction.
+func (l *Launch) ResolveActive() error {
+	var installed Installed
+	if err := l.Paths.Read("active", &installed); err != nil {
+		return err
+	}
+	return l.ResolvePayload(installed.Manifest)
+}
+
+// ResolvePayload fills the launch fields from the payload manifest path:
+// the binary inside its versions/ tree (never the stable-path copy, which
+// may already name a newer build) and the companion artifacts the daemon's
+// flags spell out.
+func (l *Launch) ResolvePayload(manifestPath string) error {
+	manifest, err := payload.Load(manifestPath)
+	if err != nil {
+		return err
+	}
+	base := filepath.Dir(manifestPath)
+	l.Binary = filepath.Join(base, "bin", "vilox-engine")
+	l.Payload = manifestPath
+	if info, statErr := os.Stat(l.Binary); statErr != nil || !info.Mode().IsRegular() || info.Mode()&0111 == 0 {
+		return errors.New("PAYLOAD_EXECUTABLE_REQUIRED")
+	}
+	_ = manifest
+	l.Node = filepath.Join(base, "node/bin/node")
+	l.Worker = filepath.Join(base, "worker/dist/runner.js")
+	l.Scrcpy = filepath.Join(base, "native/scrcpy-server")
+	l.IOSWebInspector = filepath.Join(base, "bin/vilox-ios-webinspector")
+	if l.WebAssets == "" {
+		l.WebAssets = filepath.Join(base, "web")
+	}
+	return nil
+}
+
+// The caller holds bootstrap while selecting the manifest and publishing its executable.
+func (p Paths) publishPayloadExecutable(ctx context.Context, manifestPath string) (string, error) {
+	manifest, err := payload.Load(manifestPath)
+	if err != nil {
+		return "", err
+	}
+	return p.publishExecutable(ctx, filepath.Dir(manifestPath), manifest.Files["bin/vilox-engine"].Size)
+}
+
 // ReadStatus reports the instance recorded in the per-user runtime registry.
 // A stopped instance has no socket to call, so its last record is the answer.
 func (l Launch) ReadStatus(ctx context.Context) (Status, error) {
@@ -124,12 +173,8 @@ func (l Launch) start(ctx context.Context, explicit bool) (Status, error) {
 	}
 	engineLock.Close()
 	if l.Payload != "" {
-		manifest, loadErr := payload.Load(l.Payload)
-		if loadErr != nil {
-			return Status{}, loadErr
-		}
 		base := filepath.Dir(l.Payload)
-		l.Binary, err = l.Paths.publishExecutable(ctx, base, manifest.Files["bin/vilox-engine"].Size)
+		l.Binary, err = l.Paths.publishPayloadExecutable(ctx, l.Payload)
 		if err != nil {
 			return Status{}, err
 		}
@@ -142,11 +187,15 @@ func (l Launch) start(ctx context.Context, explicit bool) (Status, error) {
 		}
 	}
 	if l.WebAssets != "" && l.WebListen == "" {
-		l.WebListen = "127.0.0.1:0"
 		if readErr == nil && prior.WebURL != "" {
 			l.WebListen, err = publishedWebListen(prior.WebURL)
 			if err != nil {
 				return Status{Instance: prior}, err
+			}
+		} else {
+			l.WebListen, err = availableWebListen(5123)
+			if err != nil {
+				return Status{}, err
 			}
 		}
 	}
@@ -240,8 +289,8 @@ func (l Launch) stop(ctx context.Context, status Status) error {
 	return lock.Close()
 }
 
-// A published endpoint owns the default Web origin across runtime replacement.
-// Port zero belongs only to first launch, never to an already published origin.
+// A published endpoint owns the loopback Web origin across runtime replacement.
+// A fresh launch instead chooses the first free port from its fixed base.
 func publishedWebListen(value string) (string, error) {
 	endpoint, err := url.Parse(value)
 	if err != nil || endpoint.Scheme != "http" || endpoint.User != nil || endpoint.RawQuery != "" || endpoint.ForceQuery || endpoint.Fragment != "" || (endpoint.Path != "" && endpoint.Path != "/") {
@@ -254,6 +303,23 @@ func publishedWebListen(value string) (string, error) {
 		return "", errors.New("RUNTIME_WEB_ENDPOINT_INVALID")
 	}
 	return endpoint.Host, nil
+}
+
+func availableWebListen(first int) (string, error) {
+	// The Engine binds this address itself; the probe only selects a fresh,
+	// predictable loopback port before the child process starts.
+	for port := first; port <= 65535; port++ {
+		address := "127.0.0.1:" + strconv.Itoa(port)
+		listener, err := net.Listen("tcp", address)
+		if err != nil {
+			continue
+		}
+		if err = listener.Close(); err != nil {
+			return "", err
+		}
+		return address, nil
+	}
+	return "", errors.New("RUNTIME_WEB_LISTEN_UNAVAILABLE")
 }
 
 // NotifyReady is a one-shot notification, not the Engine's lifetime owner.

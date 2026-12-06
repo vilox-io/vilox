@@ -8,7 +8,6 @@ import (
 	"dev.vilox/engine/internal/contracts"
 	"encoding/hex"
 	"encoding/json"
-	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -190,7 +189,7 @@ func (c *Client) OpenEvents(ctx context.Context, query, lastID string) (*http.Re
 	}
 	if response.StatusCode != http.StatusOK {
 		response.Body.Close()
-		return nil, fmt.Errorf("EVENT_CHANNEL_REJECTED: %d", response.StatusCode)
+		return nil, &EventChannelError{Status: response.StatusCode}
 	}
 	return response, nil
 }

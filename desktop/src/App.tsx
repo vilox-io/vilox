@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Check, ChevronDown, Folder, Unplug, X } from "lucide-react";
+import { Check, ChevronDown, Unplug, X } from "lucide-react";
 import { StudioProvider, useStudio } from "./StudioContext";
 import { PRIMARY_PAGES, SECONDARY_PAGES, type Page } from "./navigation";
 import { Home } from "./features/Home";
@@ -9,7 +9,6 @@ import { Runs } from "./features/Runs";
 import { Network } from "./features/Network";
 import { PluginCenter } from "./features/Plugins";
 import { Settings } from "./features/Settings";
-import { PathPicker } from "./native-picker";
 import {
   Button,
   Dialog,
@@ -141,7 +140,9 @@ function StudioShell() {
                 <div className="engine-offline-bar" role="status">
                   <Unplug size={14} strokeWidth={1.75} aria-hidden="true" />
                   <span className="engine-offline-text">
-                    {studio.connection === "connecting" ? "正在连接引擎…" : "引擎未连接"}
+                    {studio.connection === "connecting"
+                      ? "正在连接引擎…"
+                      : "引擎按需启动。连接失败时可运行 vilox engine status 查看实例状态，或运行 vilox service status 检查登录服务。"}
                   </span>
                   <button
                     type="button"
@@ -208,20 +209,6 @@ function StudioShell() {
                 onChange={event => setRoot(event.target.value)}
                 placeholder="/Users/you/project"
               />
-              <PathPicker
-                mode="workspace"
-                scope="workspace-create"
-                enabled={studio.online}
-                onPick={paths => {
-                  const value = paths[0] ?? "";
-                  setRoot(value);
-                  if (!name.trim()) setName(lastPathSegment(value));
-                }}
-              >
-                <Button variant="secondary" type="button" icon={<Folder size={16} strokeWidth={1.75} />}>
-                  选择
-                </Button>
-              </PathPicker>
             </span>
             <span className="ui-field-hint">用例、Mock 和运行记录都保存在这个目录。</span>
           </div>
@@ -233,9 +220,6 @@ function StudioShell() {
 }
 
 export function App() {
-  useEffect(() => {
-    document.documentElement.dataset.runtime = "__TAURI_INTERNALS__" in window ? "tauri" : "browser";
-  }, []);
   return (
     <StudioProvider>
       <StudioShell />

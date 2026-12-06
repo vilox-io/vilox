@@ -4,6 +4,7 @@ import (
 	"errors"
 	"flag"
 	"net"
+	"os"
 	"path/filepath"
 
 	"dev.vilox/engine/internal/client"
@@ -23,6 +24,20 @@ type config struct {
 	webAssets       string
 	node            string
 	readySocket     string
+}
+
+// version is this daemon's own payload version, the fact the update loop
+// compares the active pointer against. Empty for a source checkout: such an
+// engine never updates itself, exactly the released-builds-only guard.
+func (c config) version() string {
+	if c.payloadManifest == "" {
+		return ""
+	}
+	manifest, err := payload.Load(c.payloadManifest)
+	if err != nil {
+		return ""
+	}
+	return manifest.Version
 }
 
 // Parsing validates configuration before the Engine opens state or assembles
@@ -64,7 +79,11 @@ func parseConfig(args []string) (config, error) {
 		}
 	}
 	if *runtimeRoot != paths.Root {
-		return config{}, errors.New("RUNTIME_REGISTRY_OVERRIDE_DENIED")
+		root, err := filepath.Abs(*runtimeRoot)
+		if err != nil {
+			return config{}, err
+		}
+		c.paths = runtimecontrol.Paths{Root: root}
 	}
 	if c.payloadManifest != "" {
 		if _, err = payload.Load(c.payloadManifest); err != nil {
@@ -77,6 +96,30 @@ func parseConfig(args []string) (config, error) {
 	}
 	if c.socket == "" {
 		c.socket = client.Socket(c.root)
+	}
+	// The launcher form: started with no payload manifest and no explicit
+	// binary tooling, the daemon resolves the published payload itself. This
+	// is what the launchd service runs — the plist's stable path outlives any
+	// one versions/ tree, so the binary reads the active pointer exactly the
+	// way the demand-start launcher does. A source checkout unchanged: an
+	// explicit --node/--worker pair still means development layout.
+	if c.payloadManifest == "" && c.worker == "" && c.scrcpy == "" && c.iosWebInspector == "" {
+		launch := runtimecontrol.Launch{Paths: paths, State: c.root}
+		if resolveErr := launch.ResolveActive(); resolveErr == nil {
+			c.payloadManifest = launch.Payload
+			c.node = launch.Node
+			c.worker = launch.Worker
+			c.scrcpy = launch.Scrcpy
+			c.iosWebInspector = launch.IOSWebInspector
+			if c.webAssets == "" {
+				c.webAssets = launch.WebAssets
+			}
+			if _, err = payload.Load(c.payloadManifest); err != nil {
+				return config{}, err
+			}
+		} else if !os.IsNotExist(resolveErr) {
+			return config{}, resolveErr
+		}
 	}
 	return c, nil
 }

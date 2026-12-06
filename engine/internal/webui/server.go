@@ -164,9 +164,9 @@ func Handler(c *client.Client, origin, prefix string, assets fs.FS, screen http.
 	mux.HandleFunc("GET "+prefix+"/events", events)
 	mux.HandleFunc("GET /v1/events", events)
 
-	fileProxy := httputil.NewSingleHostReverseProxy(&url.URL{Scheme: "http", Host: "vilox"})
-	fileProxy.Transport = c.HTTP.Transport
-	fileProxy.Director = func(request *http.Request) {
+	operatorProxy := httputil.NewSingleHostReverseProxy(&url.URL{Scheme: "http", Host: "vilox"})
+	operatorProxy.Transport = c.HTTP.Transport
+	operatorProxy.Director = func(request *http.Request) {
 		request.URL.Scheme = "http"
 		request.URL.Host = "vilox"
 		if c.Kind != "" {
@@ -177,7 +177,13 @@ func Handler(c *client.Client, origin, prefix string, assets fs.FS, screen http.
 		if !authorize(w, r) {
 			return
 		}
-		fileProxy.ServeHTTP(w, r)
+		operatorProxy.ServeHTTP(w, r)
+	})
+	mux.HandleFunc("GET /v1/logs", func(w http.ResponseWriter, r *http.Request) {
+		if !authorize(w, r) {
+			return
+		}
+		operatorProxy.ServeHTTP(w, r)
 	})
 	mux.HandleFunc("GET /v1/video", func(w http.ResponseWriter, r *http.Request) {
 		if !authorize(w, r) {
@@ -212,7 +218,11 @@ func Handler(c *client.Client, origin, prefix string, assets fs.FS, screen http.
 				r = copy
 			}
 			w.Header().Set("X-Content-Type-Options", "nosniff")
-			w.Header().Set("Cache-Control", "no-cache")
+			if strings.HasPrefix(name, "assets/") {
+				w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+			} else {
+				w.Header().Set("Cache-Control", "no-cache")
+			}
 			w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' ws://127.0.0.1:*; object-src 'none'; frame-ancestors 'none'; base-uri 'self'")
 			files.ServeHTTP(w, r)
 		})

@@ -2,7 +2,7 @@ package main
 
 import (
 	"context"
-	"dev.vilox/engine/internal/client"
+	"encoding/json"
 	"errors"
 	"flag"
 	"io"
@@ -10,6 +10,10 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+
+	"dev.vilox/engine/internal/client"
+	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/envvars"
 )
 
 type programCommand struct {
@@ -55,6 +59,17 @@ func runProgramCommand(ctx context.Context, c *client.Client, workspace string, 
 		writeCLIError(os.Stderr, err)
 		return 69
 	}
+	raw, err := c.Call(ctx, "env.vars.resolve", workspace, map[string]any{})
+	if err != nil {
+		writeCLIError(os.Stderr, err)
+		return cliErrorExit(err)
+	}
+	var resolved contracts.EnvVarResolved
+	if err := json.Unmarshal(raw, &resolved); err != nil {
+		writeCLIError(os.Stderr, errors.New("STUDIO_RESPONSE_INVALID"))
+		return 69
+	}
+	values := resolved.Values
 	command := exec.CommandContext(ctx, program.args[0], program.args[1:]...)
 	command.Dir = program.cwd
 	command.Stdin, command.Stdout, command.Stderr = os.Stdin, os.Stdout, os.Stderr
@@ -67,7 +82,7 @@ func runProgramCommand(ctx context.Context, c *client.Client, workspace string, 
 	if socket == "" {
 		socket = c.Socket
 	}
-	command.Env = append(command.Env, "VILOX_ENGINE_SOCKET="+socket, "VILOX_WORKSPACE_ID="+workspace)
+	command.Env = envvars.Merge(envvars.StripInternal(command.Env), values, []string{"VILOX_ENGINE_SOCKET=" + socket, "VILOX_WORKSPACE_ID=" + workspace})
 	if err := command.Run(); err != nil {
 		if ctx.Err() != nil {
 			return cliErrorExit(ctx.Err())

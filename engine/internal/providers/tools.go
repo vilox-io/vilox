@@ -8,6 +8,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"dev.vilox/engine/internal/toolchain"
 )
 
 // Discover the same official tool in documented local SDK locations; never substitute another control stack.
@@ -23,18 +25,14 @@ func InstalledToolE(name string) (string, error) {
 	if name == "hdc" {
 		return installedHDC()
 	}
+	if name == "adb" {
+		return installedADB()
+	}
 	if path, e := exec.LookPath(name); e == nil {
 		return path, nil
 	}
-	home, _ := os.UserHomeDir()
 	candidates := []string{}
 	switch name {
-	case "adb":
-		for _, base := range []string{os.Getenv("ANDROID_HOME"), os.Getenv("ANDROID_SDK_ROOT"), filepath.Join(home, "Android/sdk"), filepath.Join(home, "Library/Android/sdk")} {
-			if base != "" {
-				candidates = append(candidates, filepath.Join(base, "platform-tools/adb"))
-			}
-		}
 	case "xcrun":
 		candidates = []string{"/usr/bin/xcrun"}
 	}
@@ -46,10 +44,40 @@ func InstalledToolE(name string) (string, error) {
 	return name, nil
 }
 
-// installedHDC treats HDC_HOME as the user's explicit choice. Automatic
-// discovery considers every known SDK root and selects the newest API version
+func installedADB() (string, error) {
+	home, _ := os.UserHomeDir()
+	candidates := []string{}
+	for _, base := range []string{os.Getenv("ANDROID_HOME"), os.Getenv("ANDROID_SDK_ROOT")} {
+		if base != "" {
+			candidates = append(candidates, filepath.Join(base, "platform-tools", "adb"))
+		}
+	}
+	if path, err := exec.LookPath("adb"); err == nil {
+		candidates = append(candidates, path)
+	}
+	for _, base := range []string{filepath.Join(home, "Android/sdk"), filepath.Join(home, "Library/Android/sdk")} {
+		candidates = append(candidates, filepath.Join(base, "platform-tools", "adb"))
+	}
+	if path, err := toolchain.ManagedADBPath(); err == nil {
+		candidates = append(candidates, path)
+	}
+	for _, path := range candidates {
+		if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() && info.Mode().Perm()&0111 != 0 {
+			return path, nil
+		}
+	}
+	return "adb", nil
+}
+
+// installedHDC treats OHOS_BASE_SDK_HOME as the official explicit choice; it
+// points at an OpenHarmony SDK root. HDC_HOME remains a legacy input that
+// points directly at the directory containing hdc. Automatic discovery
+// considers every other known SDK root and selects the newest API version
 // instead of the first directory that happens to contain an hdc.
 func installedHDC() (string, error) {
+	if root := os.Getenv("OHOS_BASE_SDK_HOME"); root != "" {
+		return hdcFromSDKRoot(root)
+	}
 	if root := os.Getenv("HDC_HOME"); root != "" {
 		path := filepath.Join(root, "hdc")
 		if ValidateOpenHarmonyHDC(path) != nil {
@@ -60,7 +88,6 @@ func installedHDC() (string, error) {
 	home, _ := os.UserHomeDir()
 	candidates := []string{}
 	for _, root := range []string{
-		os.Getenv("OHOS_BASE_SDK_HOME"),
 		os.Getenv("DEVECO_SDK_HOME"),
 		os.Getenv("SDK_HOME"),
 		"/Applications/DevEco-Studio.app/Contents/sdk",
@@ -71,6 +98,9 @@ func installedHDC() (string, error) {
 		}
 	}
 	if path, err := exec.LookPath("hdc"); err == nil {
+		candidates = append(candidates, path)
+	}
+	if path, err := toolchain.ManagedHDCPath(); err == nil {
 		candidates = append(candidates, path)
 	}
 	sort.SliceStable(candidates, func(i, j int) bool {
@@ -84,28 +114,26 @@ func installedHDC() (string, error) {
 	return "", errors.New("OpenHarmony hdc tool unavailable")
 }
 
-// ValidateOpenHarmonyHDC proves a candidate belongs to the OpenHarmony
-// toolchain control stack rather than HMS Core's external bridge. Version
-// strings and target-list output are identical between the two, so admission
-// uses stable package artifacts next to the executable instead.
-func ValidateOpenHarmonyHDC(path string) error {
-	if filepath.Base(path) != "hdc" {
-		return errors.New("OpenHarmony hdc tool unavailable")
-	}
-	info, e := os.Stat(path)
-	if e != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0111 == 0 {
-		return errors.New("OpenHarmony hdc tool unavailable")
-	}
-	dir := filepath.Dir(path)
-	if _, e = os.Stat(filepath.Join(dir, "oh-uni-package.json")); e != nil {
-		return errors.New("OpenHarmony hdc tool unavailable")
-	}
-	for _, external := range []string{"HdcExternal", "libexternal_hdc.dylib"} {
-		if _, e = os.Stat(filepath.Join(dir, external)); e == nil {
-			return errors.New("OpenHarmony hdc tool unavailable")
+// hdcFromSDKRoot resolves one explicitly configured OpenHarmony SDK root and
+// selects the newest valid toolchains copy inside it. An invalid explicit
+// root fails closed instead of falling through to an unrelated installation.
+func hdcFromSDKRoot(root string) (string, error) {
+	candidates := hdcSDKCandidates(root)
+	sort.SliceStable(candidates, func(i, j int) bool {
+		return compareVersions(hdcVersion(candidates[i]), hdcVersion(candidates[j])) > 0
+	})
+	for _, path := range candidates {
+		if ValidateOpenHarmonyHDC(path) == nil {
+			return path, nil
 		}
 	}
-	return nil
+	return "", errors.New("OpenHarmony hdc tool unavailable")
+}
+
+// ValidateOpenHarmonyHDC delegates to the toolchain package so downloaded and
+// user-provided copies pass exactly the same vendor boundary.
+func ValidateOpenHarmonyHDC(path string) error {
+	return toolchain.ValidateOpenHarmonyHDC(path)
 }
 
 // DevEco embeds default/openharmony; standalone OpenHarmony SDKs have numeric

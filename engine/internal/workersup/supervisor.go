@@ -43,6 +43,8 @@ type Definition struct {
 	SnapshotPath string
 	Manifest     []ManifestTest
 	Config       map[string]any
+	Env          map[string]string
+	EnvHash      string
 }
 type Supervisor struct {
 	Store      *store.Store
@@ -52,6 +54,8 @@ type Supervisor struct {
 	poolMu     sync.Mutex
 	lanes      map[string]*laneSlot
 	poolClosed bool
+	deviceMu   sync.Mutex
+	deviceLane map[string]chan struct{}
 }
 
 // Collection errors are an explicit protocol allowlist, never arbitrary author
@@ -109,23 +113,23 @@ func collectionFailure(result map[string]any) error {
 	return nil
 }
 
-func (s *Supervisor) Collect(ctx context.Context, root string, entries []string, config map[string]any) (Definition, error) {
+func (s *Supervisor) Collect(ctx context.Context, root string, entries []string, config map[string]any, env map[string]string) (Definition, error) {
 	request := map[string]any{"root": root, "entryPoints": entries}
 	if config != nil {
 		request["config"] = config
 	}
-	return s.collect(ctx, root, request)
+	return s.collect(ctx, root, request, env)
 }
 
-func (s *Supervisor) CollectSource(ctx context.Context, root, source string, config map[string]any) (Definition, error) {
+func (s *Supervisor) CollectSource(ctx context.Context, root, source string, config map[string]any, env map[string]string) (Definition, error) {
 	request := map[string]any{"root": root, "entryPoints": []string{}, "source": source}
 	if config != nil {
 		request["config"] = config
 	}
-	return s.collect(ctx, root, request)
+	return s.collect(ctx, root, request, env)
 }
 
-func (s *Supervisor) collect(ctx context.Context, root string, request map[string]any) (definition Definition, err error) {
+func (s *Supervisor) collect(ctx context.Context, root string, request map[string]any, env map[string]string) (definition Definition, err error) {
 	dir := filepath.Join(s.Store.Root, "jobs", store.ID("collect"))
 	if e := os.MkdirAll(dir, 0700); e != nil {
 		return Definition{}, e
@@ -147,7 +151,7 @@ func (s *Supervisor) collect(ctx context.Context, root string, request map[strin
 	if e = os.WriteFile(input, body, 0600); e != nil {
 		return Definition{}, e
 	}
-	_, e = s.execute(ctx, []string{"collect", input, snapshot}, nil, 2*time.Minute)
+	_, e = s.execute(ctx, []string{"collect", input, snapshot}, environmentList(env), 2*time.Minute)
 	if e != nil {
 		return Definition{}, e
 	}
@@ -159,7 +163,7 @@ func (s *Supervisor) collect(ctx context.Context, root string, request map[strin
 	if e = json.Unmarshal(raw, &snap); e != nil {
 		return Definition{}, e
 	}
-	return Definition{SnapshotPath: snapshot, Manifest: snap.Manifest, Config: snap.Config}, nil
+	return Definition{SnapshotPath: snapshot, Manifest: snap.Manifest, Config: snap.Config, Env: copyEnvironment(env), EnvHash: HashEnvironment(env)}, nil
 }
 
 // ReleaseDefinition removes the collection snapshot behind d. The caller that
@@ -202,43 +206,11 @@ func (s *Supervisor) ExecuteAttempt(ctx context.Context, d Definition, workspace
 	if expected.TestID == "" {
 		return nil, errors.New("DEFINITION_MISMATCH")
 	}
-	result, err := s.executeLane(ctx, snapshot, workspaceRoot, testID, attemptID, deviceID, platform, runtimeKind, workspaceID, timeout)
+	result, err := s.executeLane(ctx, d, snapshot, workspaceRoot, testID, attemptID, deviceID, platform, runtimeKind, workspaceID, timeout)
 	if err != nil {
 		return result, err
 	}
 	return result, validateAttemptOutcome(result, expected)
-}
-
-func runtimeOverrideEnvironment(key string) bool {
-	if strings.HasPrefix(key, "dyld_") || strings.HasPrefix(key, "esbuild_") {
-		return true
-	}
-	switch key {
-	case "node_options", "node_path", "node_icu_data", "node_extra_ca_certs", "node_compile_cache",
-		"ld_preload", "ld_library_path", "ld_audit", "openssl_conf", "openssl_modules", "openssl_engines":
-		return true
-	}
-	return false
-}
-
-// Keep author execution deterministic across entry points: inherited Node,
-// compiler and loader overrides must not change which configured runtime runs.
-// Ordinary inputs remain available; attempt-specific values come from Engine.
-func workerEnvironment(explicit []string) []string {
-	result := make([]string, 0, len(os.Environ())+len(explicit))
-	for _, value := range os.Environ() {
-		key := strings.ToLower(strings.SplitN(value, "=", 2)[0])
-		if strings.HasPrefix(key, "vilox_") || key == "http_proxy" || key == "https_proxy" || key == "all_proxy" || key == "no_proxy" || runtimeOverrideEnvironment(key) {
-			continue
-		}
-		result = append(result, value)
-	}
-	for _, value := range explicit {
-		if !runtimeOverrideEnvironment(strings.ToLower(strings.SplitN(value, "=", 2)[0])) {
-			result = append(result, value)
-		}
-	}
-	return result
 }
 
 func (s *Supervisor) execute(ctx context.Context, args, env []string, timeout time.Duration) (map[string]any, error) {
@@ -250,7 +222,7 @@ func (s *Supervisor) execute(ctx context.Context, args, env []string, timeout ti
 	}
 	cmd := exec.CommandContext(ctx, node, append([]string{bootstrap}, args...)...)
 	cmd.Dir = filepath.Dir(bootstrap)
-	cmd.Env = workerEnvironment(append(env, "VILOX_WORKER_IPC=1"))
+	cmd.Env = workerEnvironmentWithValues(environmentMap(env), []string{"VILOX_WORKER_IPC=1"})
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error {
 		if cmd.Process == nil {

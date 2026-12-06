@@ -56,7 +56,6 @@ export function Sidebar({
 
   return (
     <aside className={"sidebar" + (collapsed ? " is-collapsed" : "")}>
-      <div className="sidebar-titlebar" data-tauri-drag-region aria-hidden="true" />
       <div className="sidebar-brand">
         <span className="brand-mark" aria-hidden="true">V</span>
         {!collapsed && (

@@ -1,25 +1,21 @@
-import { Cpu, Database, FolderKanban, RadioTower, Sparkles } from "lucide-react";
+import { FolderKanban, Info, KeyRound } from "lucide-react";
 import { useStudio } from "../StudioContext";
 import { SETTINGS_TABS, type SettingsTab } from "../navigation";
 import { PageHeader } from "../ui";
-import { EngineSettings } from "./EngineSettings";
-import { ModelSettings } from "./ModelSettings";
 import { WorkspaceManagement } from "./WorkspaceManagement";
-import { CaptureHosts } from "./settings/CaptureHosts";
-import { DataSources } from "./settings/DataSources";
+import { About } from "./settings/About";
+import { EnvironmentVariables } from "./settings/EnvironmentVariables";
 import "../styles/settings.css";
 
 const TABS = [
+  { id: "env", icon: KeyRound },
   { id: "workspace", icon: FolderKanban },
-  { id: "engine", icon: Cpu },
-  { id: "model", icon: Sparkles },
-  { id: "sources", icon: Database },
-  { id: "capture", icon: RadioTower },
-] as const satisfies ReadonlyArray<{ id: SettingsTab; icon: typeof Cpu }>;
+  { id: "about", icon: Info },
+] as const satisfies ReadonlyArray<{ id: SettingsTab; icon: typeof Info }>;
 
 export function Settings({ tab }: { tab?: SettingsTab }) {
-  const { workspace } = useStudio();
-  const selected: SettingsTab = tab ?? (workspace ? "workspace" : "engine");
+  const { workspace, navigate } = useStudio();
+  const selected: SettingsTab = tab ?? (workspace ? "env" : "about");
 
   return (
     <div className="settings-page">
@@ -32,9 +28,7 @@ export function Settings({ tab }: { tab?: SettingsTab }) {
               type="button"
               className={"settings-nav-item" + (id === selected ? " is-selected" : "")}
               aria-current={id === selected ? "page" : undefined}
-              onClick={() => {
-                window.location.hash = "#/settings?tab=" + id;
-              }}
+              onClick={() => navigate("settings", { settingsTab: id })}
             >
               <Icon size={16} strokeWidth={1.75} aria-hidden="true" />
               <span>{SETTINGS_TABS[id]}</span>
@@ -45,11 +39,9 @@ export function Settings({ tab }: { tab?: SettingsTab }) {
           <header className="settings-pane-head">
             <h2>{SETTINGS_TABS[selected]}</h2>
           </header>
+          {selected === "env" && <EnvironmentVariables />}
           {selected === "workspace" && <WorkspaceManagement />}
-          {selected === "engine" && <EngineSettings />}
-          {selected === "model" && <ModelSettings />}
-          {selected === "sources" && <DataSources />}
-          {selected === "capture" && <CaptureHosts />}
+          {selected === "about" && <About />}
         </div>
       </div>
     </div>

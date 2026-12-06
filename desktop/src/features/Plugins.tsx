@@ -3,7 +3,6 @@ import { Boxes, ChevronRight, Database, FileCode, MoreHorizontal, Plug, Upload }
 import { call } from "../bridge";
 import { useStudio } from "../StudioContext";
 import { contextKindLabel, type PluginSource, type PluginView } from "../studio-state";
-import { PathPicker } from "../native-picker";
 import { PluginConfig } from "./settings/PluginConfig";
 import {
   Badge,
@@ -251,14 +250,6 @@ export function PluginCenter() {
               autoFocus
             />
           </Field>
-          <PathPicker
-            mode="plugin"
-            scope="plugin-import"
-            enabled={!busy}
-            onPick={paths => setSource(paths[0] ?? "")}
-          >
-            <Button variant="secondary" type="button">选择文件</Button>
-          </PathPicker>
           {error && <Banner tone="err">{error}</Banner>}
         </form>
       </Drawer>

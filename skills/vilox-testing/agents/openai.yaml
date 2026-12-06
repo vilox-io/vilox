@@ -1,9 +1,0 @@
-interface:
-  display_name: "Vilox Testing"
-  short_description: "在所选移动设备上探索 App、执行测试并查看截图与测试报告"
-  icon_small: "./assets/vilox-icon.png"
-  icon_large: "./assets/vilox-icon.png"
-  brand_color: "#16BED8"
-  default_prompt: "使用 $vilox-testing 在我选择的设备上测试 App，说明实际结果并提供截图或报告依据。"
-policy:
-  allow_implicit_invocation: true

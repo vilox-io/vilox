@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { AppWindow, RefreshCw, Trash2 } from "lucide-react";
 import type { DeviceView } from "../studio-state";
+import { uploadEngineFile } from "../engine-upload";
 import {
   installApp,
   launchApp,
@@ -26,18 +27,17 @@ export function AppManagement({
 }) {
   const [apps, setApps] = useState<InstalledApp[]>();
   const [appId, setAppId] = useState("");
-  const [file, setFile] = useState("");
+  const [file, setFile] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
-  const [picking, setPicking] = useState(false);
   const [error, setError] = useState("");
   const [uninstall, setUninstall] = useState<InstalledApp>();
+  const fileInput = useRef<HTMLInputElement>(null);
   const loadRequest = useRef(0);
-  const native = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
   useEffect(() => {
     setApps(undefined);
     setAppId("");
-    setFile("");
+    setFile(null);
     setError("");
     setUninstall(undefined);
     loadRequest.current++;
@@ -80,18 +80,20 @@ export function AppManagement({
     }
   }
 
-  async function pick() {
-    if (picking || busy) return;
-    setPicking(true);
+  async function installSelected() {
+    if (!file || !online || busy) return;
+    setBusy(true);
     setError("");
     try {
-      const { invoke } = await import("@tauri-apps/api/core");
-      const paths = await invoke<string[] | null>("studio_pick", { request: { mode: "package" } });
-      if (paths?.length === 1) setFile(paths[0]);
+      const path = await uploadEngineFile(file);
+      await installApp(workspace, device.deviceId, path);
+      setApps(await listApps(workspace, device.deviceId));
+      setFile(null);
+      toast("App 已安装", "ok");
     } catch (reason) {
       setError(errorText(reason));
     } finally {
-      setPicking(false);
+      setBusy(false);
     }
   }
 
@@ -180,28 +182,36 @@ export function AppManagement({
       </div>
 
       <div className="device-app-form">
-        <Field label="安装包" hint="填写 Engine 所在 Mac 的 APK、IPA 或 HAP 绝对路径。">
-          <input
-            className="devices-control"
-            value={file}
-            onChange={event => setFile(event.target.value)}
-            placeholder="/Users/me/app.apk"
-            disabled={!online || busy || picking}
-          />
+        <input
+          ref={fileInput}
+          type="file"
+          accept=".apk,.hap,.ipa,.zip"
+          hidden
+          onChange={event => {
+            setFile(event.target.files?.[0] ?? null);
+            event.target.value = "";
+          }}
+        />
+        <Field label="安装包" hint="选择 APK、IPA 或 HAP，文件会先上传到 Engine。">
+          <p className="device-panel-note">
+            {file ? `${file.name} · ${(file.size / 1024 / 1024).toFixed(1)} MB` : "尚未选择安装包"}
+          </p>
         </Field>
         <div className="device-app-actions">
-          {native && (
-            <Button size="sm" disabled={!online || busy || picking} onClick={() => void pick()}>
-              {picking ? "正在选择..." : "选择文件"}
-            </Button>
-          )}
+          <Button
+            size="sm"
+            disabled={!online || busy}
+            onClick={() => fileInput.current?.click()}
+          >
+            选择安装包
+          </Button>
           <Button
             size="sm"
             variant="secondary"
-            disabled={!online || busy || !file.trim()}
-            onClick={() => void run(() => installApp(workspace, device.deviceId, file.trim()), "App 已安装", true)}
+            disabled={!online || busy || !file}
+            onClick={() => void installSelected()}
           >
-            安装
+            {busy ? "上传并安装中..." : "上传并安装"}
           </Button>
         </div>
       </div>

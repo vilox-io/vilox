@@ -68,3 +68,12 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 }
+
+func (s *Server) deviceLogs(w http.ResponseWriter, r *http.Request) {
+	principal, err := s.authenticate(r)
+	if err != nil || !s.workspaceViewAllowed(r.Context(), principal, "") {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	s.Logs.ServeHTTP(w, r)
+}

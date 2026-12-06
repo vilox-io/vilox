@@ -35,27 +35,27 @@ func (s *Server) contextOperation(ctx context.Context, r contracts.APIRequest) (
 		}
 		return result, nil
 	case "context.search":
-		commit, err := s.contextCommit(ctx, x)
+		commit, err := s.contextCommit(ctx, r.WorkspaceID, x)
 		if err != nil {
 			return nil, err
 		}
-		values, err := s.Protocol.Search(ctx, str(x, "query"), stringsParam(x, "kinds"), commit)
+		values, err := s.Protocol.Search(ctx, r.WorkspaceID, str(x, "query"), stringsParam(x, "kinds"), commit)
 		if err != nil {
 			return nil, err
 		}
 		return values, nil
 	case "context.read":
-		commit, err := s.contextCommit(ctx, x)
+		commit, err := s.contextCommit(ctx, r.WorkspaceID, x)
 		if err != nil {
 			return nil, err
 		}
-		value, err := s.Protocol.Read(ctx, str(x, "ref"), commit)
+		value, err := s.Protocol.Read(ctx, r.WorkspaceID, str(x, "ref"), commit)
 		if err != nil {
 			return nil, err
 		}
 		return value, nil
 	case "context.publish":
-		url, err := s.Protocol.Publish(ctx, protocolsource.PublishInput{Title: str(x, "title"), Body: str(x, "body"), Source: str(x, "source"), Ref: str(x, "ref"), Tags: stringsParam(x, "tags")})
+		url, err := s.Protocol.Publish(ctx, r.WorkspaceID, protocolsource.PublishInput{Title: str(x, "title"), Body: str(x, "body"), Source: str(x, "source"), Ref: str(x, "ref"), Tags: stringsParam(x, "tags")})
 		if err != nil {
 			return nil, err
 		}
@@ -64,7 +64,7 @@ func (s *Server) contextOperation(ctx context.Context, r contracts.APIRequest) (
 	return nil, errors.New("UNKNOWN_METHOD")
 }
 
-func (s *Server) contextCommit(ctx context.Context, params map[string]any) (string, error) {
+func (s *Server) contextCommit(ctx context.Context, workspace string, params map[string]any) (string, error) {
 	app := object(params, "app")
 	if app == nil {
 		return "master", nil
@@ -73,7 +73,7 @@ func (s *Server) contextCommit(ctx context.Context, params map[string]any) (stri
 		Platform: str(app, "platform"),
 		Source:   str(app, "source"),
 		Build:    str(app, "build"),
-		Commit:   str(app, "commit"),
+		Commit:   str(app, "commit"), Workspace: workspace,
 	})
 	if err != nil {
 		return "", err

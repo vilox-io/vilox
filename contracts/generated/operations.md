@@ -40,9 +40,14 @@ Source: `contracts/schema.json`. MCP names identify canonical tools. Empty entri
 | `engine.events` | `vilox engine events` | — | — | optional | `view` |
 | `engine.status` | `vilox engine status` | `vilox_engine` | view | optional | `view` |
 | `engine.stop` | `vilox engine stop` | `vilox_engine` | view | optional | `view` |
+| `engine.update` | `vilox engine update` | `vilox_engine` | view | optional | `view` |
+| `engine.updateStatus` | `vilox engine update-status` | `vilox_engine` | view | optional | `view` |
 | `env.get` | `vilox env get` | `vilox_env` | view | required | `view` |
 | `env.hosts` | `vilox env hosts` | `vilox_env` | network | required | `network.manual` |
 | `env.set` | `vilox env set` | `vilox_env` | network | required | `network.manual` |
+| `env.vars.get` | `vilox env vars get` | `vilox_env` | view | required | `view` |
+| `env.vars.resolve` | `vilox env vars resolve` | — | — | required | `view` |
+| `env.vars.set` | `vilox env vars set` | `vilox_env` | view | required | `view` |
 | `mock.delete` | `vilox mock delete` | `vilox_mock` | network | required | `network.manual` |
 | `mock.fromFlow` | `vilox mock from-flow` | `vilox_mock` | network | required | `network.manual` |
 | `mock.list` | `vilox mock list` | `vilox_mock` | network | required | `network.manual` |
@@ -52,12 +57,16 @@ Source: `contracts/schema.json`. MCP names identify canonical tools. Empty entri
 | `model.get` | `vilox model get` | `vilox_model` | view | required | `view` |
 | `model.set` | `vilox model set` | `vilox_model` | view | required | `view` |
 | `plugin.call` | `vilox plugin call` | `vilox_plugin` | view | optional | `view` |
+| `plugin.check` | `vilox plugin check` | `vilox_plugin` | view | optional | `view` |
 | `plugin.enable` | `vilox plugin enable` | `vilox_plugin` | view | optional | `view` |
 | `plugin.install` | `vilox plugin install` | `vilox_plugin` | view | optional | `view` |
+| `plugin.invoke` | `vilox plugin invoke` | `vilox_plugin` | view | optional | `view` |
 | `plugin.list` | `vilox plugin list` | `vilox_plugin` | view | optional | `view` |
 | `plugin.remove` | `vilox plugin remove` | `vilox_plugin` | view | optional | `view` |
 | `plugin.settings.get` | `vilox plugin settings get` | `vilox_plugin` | view | optional | `view` |
 | `plugin.settings.set` | `vilox plugin settings set` | `vilox_plugin` | view | optional | `view` |
+| `plugin.store.list` | `vilox plugin store list` | `vilox_plugin` | view | optional | `view` |
+| `plugin.update` | `vilox plugin update` | `vilox_plugin` | view | optional | `view` |
 | `run.cancel` | `vilox run cancel` | `vilox_run` | run | required | `run` |
 | `run.export` | `vilox run export` | `vilox_run` | view | required | `view` |
 | `run.get` | `vilox run get` | `vilox_run` | view | required | `view` |
@@ -67,6 +76,9 @@ Source: `contracts/schema.json`. MCP names identify canonical tools. Empty entri
 | `run.start` | `vilox run start` | `vilox_run` | run | required | `run` |
 | `run.step` | `vilox run step` | `vilox_run` | run | required | `run` |
 | `run.triage` | `vilox run triage` | `vilox_run` | view | required | `view` |
+| `service.install` | `vilox service install` | — | — | optional | `view` |
+| `service.status` | `vilox service status` | — | — | optional | `view` |
+| `service.uninstall` | `vilox service uninstall` | — | — | optional | `view` |
 | `task.get` | `vilox task get` | `vilox_task` | view | required | `view` |
 | `task.list` | `vilox task list` | `vilox_task` | view | required | `view` |
 | `task.plan` | `vilox task plan` | `vilox_task` | run | required | `run` |

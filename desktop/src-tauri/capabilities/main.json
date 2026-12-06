@@ -1,1 +1,0 @@
-{"identifier":"main","description":"Only local first-party main window may invoke the restricted host bridge.","windows":["main"],"permissions":["allow-engine-call","allow-engine-file-read","allow-events-start","allow-events-stop","allow-engine-start","allow-studio-pick","allow-studio-reveal","core:event:allow-listen","core:event:allow-unlisten"]}

@@ -127,7 +127,7 @@ func NewLogs(resolve func(context.Context, string) (contracts.Device, error), to
 	return l, nil
 }
 
-func (l *Logs) Open(ctx context.Context, deviceID, since string) (map[string]any, error) {
+func (l *Logs) Open(ctx context.Context, deviceID, since string, sameOrigin bool) (map[string]any, error) {
 	d, err := l.resolve(ctx, deviceID)
 	if err != nil {
 		return nil, err
@@ -139,7 +139,15 @@ func (l *Logs) Open(ctx context.Context, deviceID, since string) (map[string]any
 	if since != "" {
 		values.Set("since", since)
 	}
-	return map[string]any{"url": "http://" + l.address + "/logs?" + values.Encode()}, nil
+	base := "/v1/logs"
+	if !sameOrigin {
+		base = "http://" + l.address + "/logs"
+	}
+	return map[string]any{"url": base + "?" + values.Encode()}, nil
+}
+
+func (l *Logs) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	l.stream(w, r)
 }
 
 func (l *Logs) stream(w http.ResponseWriter, r *http.Request) {

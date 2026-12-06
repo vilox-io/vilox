@@ -1,6 +1,8 @@
 # Vilox
 
-Vilox 是本地优先的移动 App 验证工作台：把设备操作、用例、网络抓包和 Mock、运行证据放在同一个 Engine 上，供命令行、MCP 和 Mac Studio 使用。
+Vilox 是本地优先的移动 App 验证工作台：把设备操作、用例、网络抓包和 Mock、运行证据放在同一个 Engine 上，供命令行、MCP 和浏览器 Studio 使用。
+
+Codex 插件名为 `vilox`，统一入口是 `$vilox`。开发自测时，Codex、Pi 等外部 agent 负责项目代码，通过 MCP 或 CLI 调用 Vilox 运行用例并读取证据。
 
 ## 支持环境
 
@@ -29,6 +31,7 @@ Node 运行时、Gradle、Android SDK 与 DevEco Studio：
 - `python3 scripts/prepare-gradle.py` 安装锁定的 Gradle 8.13。
 - Android SDK，包含 platform 36 和 build-tools 36.0.0；通过 `ANDROID_HOME` 指定。
 - DevEco Studio 与 OpenHarmony SDK 26；打包会校验两个 ABI 的 UiTest bridge。
+- 鸿蒙运行时以 `OHOS_BASE_SDK_HOME`（OpenHarmony SDK 根目录）发现 `hdc`；没有本地 SDK 时 `vilox status --fix` 会安装固定版本的 toolchains。旧配置的 `HDC_HOME` 仍兼容，但新环境统一用 `OHOS_BASE_SDK_HOME`。
 - scrcpy-server 不入库，需要从锁定的上游源码构建（下载的源码归档会校验 SHA-256）：
 
 ```sh
@@ -185,7 +188,7 @@ MCP 按资源提供 13 个工具：`vilox_workspace`、`vilox_device`、`vilox_a
 
 先调用 `vilox_workspace` 的 `list` 获取工作区；同一 MCP 连接会复用最近传入的 `workspaceId`。
 
-## 插件机制
+## Engine 业务插件
 
 开源底座不包含特定业务逻辑。插件在 `vilox-plugin.json` 中声明协议、代码、知识来源、环境、迁移和动作；Engine 只按声明调用插件命令，不知道具体业务的实现。
 
@@ -203,14 +206,14 @@ vilox plugin call --json '{"pluginId":"PLUGIN_ID","action":"ACTION_ID","input":{
 | --- | --- |
 | `contracts/` | Engine 方法、CLI/MCP 和生成物的权威 schema |
 | `engine/` | Go Engine、CLI `vilox` 和 MCP 服务 |
-| `desktop/` | Mac Studio 前端与 Tauri 外壳 |
+| `desktop/` | Studio 网页前端 |
 | `worker/` | 内置 `@vilox/test` TypeScript 作者 API 与用例执行运行时 |
 | `device/` | Android、iOS、HarmonyOS 平台执行器 |
 | `extensions/` | 可独立安装的业务插件源码 |
-| `skills/` | 供 AI 宿主使用的 Vilox testing skill |
+| `skills/vilox/` | `$vilox` 入口与按任务查阅的操作说明 |
 | `lab/` | 内部受控测试靶场和 demo 输入；不是产品入口 |
 | `fixtures/` | 协议和网络测试输入 |
-| `packaging/` | 本地运行时、CLI、插件与 Studio 打包工具 |
+| `packaging/` | 本地运行时、CLI、插件与 Studio 前端打包工具 |
 
 ## 开发
 

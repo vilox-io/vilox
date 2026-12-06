@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/envvars"
 	"dev.vilox/engine/internal/processgroup"
 )
 
@@ -33,8 +34,16 @@ func (m Manager) execute(ctx context.Context, p Installed, argv []string, input 
 	if p.Runtime != "" {
 		binary, args = p.Runtime, append([]string{entry}, argv...)
 	}
+	values := map[string]string{}
+	if m.Env != nil {
+		resolved, err := m.Env(ctx)
+		if err != nil {
+			return nil, err
+		}
+		values = resolved
+	}
 	cmd := exec.CommandContext(ctx, binary, args...)
-	cmd.Env = append(os.Environ(), "VILOX_STATE="+m.Root, "VILOX_PLUGIN_ROOT="+p.Directory)
+	cmd.Env = envvars.Merge(envvars.StripInternal(os.Environ()), values, []string{"VILOX_STATE=" + m.Root, "VILOX_PLUGIN_ROOT=" + p.Directory})
 	cmd.Dir, cmd.Stdin = p.Directory, bytes.NewReader(input)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	cmd.Cancel = func() error { return processgroup.Signal(cmd.Process.Pid, syscall.SIGTERM) }

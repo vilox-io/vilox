@@ -6,9 +6,10 @@
 ## 产品是什么
 
 - Vilox 是通用移动端测试底座，将来开源。换任何 App 都要能跑，要求快、准、稳、可信。B 站能力只在 `extensions/bilibili` 私有插件里，底座代码不得出现 B 站逻辑。
-- 组成：Engine（Go，单机单进程）、三端设备执行器（`device/`）、Worker（`@vilox/test` 用例运行时）、Studio（Mac App）、CLI 与 MCP、插件。
+- 组成：Engine（Go，单机单进程）、三端设备执行器（`device/`）、Worker（`@vilox/test` 用例运行时）、Studio（浏览器网页 UI）、CLI 与 MCP、插件。
 - CLI 和 MCP 与 Engine 方法一一对应，输出 JSON，不做交互式确认。AI 通过它们使用 Vilox，所以接口名、字段、错误码要能直接读懂，不能留已删机制的字段。
-- Vilox Test（本仓库）给测试同学独立使用，也给开发自测。Vilox Dev 是另一个产品，负责改代码、提 MR，按需调用 Vilox Test。两边共用用例、Mock 和运行报告。
+- Vilox 只有一套产品、插件和 skill 身份：不再区分 Vilox Test / Vilox Dev；开发和测试都通过同一套 Vilox 能力完成。
+- 鸿蒙 SDK 根目录统一用 `OHOS_BASE_SDK_HOME`；`HDC_HOME` 只保留为旧输入兼容。
 - `lab/` 是外部验收靶场，不属于产品。产品代码不得引用 `lab/`。
 - 将来会有云端派发用例、设备在异地。现在不做 Hub，但运行要能打包携带（运行包可导出、在另一台机器导入重跑），Engine 的接口不能依赖 Studio 的本地状态。
 
@@ -49,7 +50,6 @@
 - 检查命令：
   - Go：在 `engine/` 下 `gofmt -l ./internal ./cmd`、`go build ./...`、`go vet ./...`
   - Worker、Studio 前端：`npm run -s check`
-  - Studio Rust：`desktop/src-tauri` 下 `cargo check`
   - Android：`device/android` 下用 login shell 跑 `gradle :app:assembleDebug`
   - 鸿蒙：`python3 scripts/build-harmony.py --target default` 和 `--target ohosTest`
   - iOS：`xcodebuild … build-for-testing`

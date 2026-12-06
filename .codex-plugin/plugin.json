@@ -1,15 +1,15 @@
 {
-  "name": "vilox-test",
+  "name": "vilox",
   "version": "1.1.1",
-  "description": "Vilox Test：面向 Android、iOS 与 HarmonyOS 的移动 App 测试、探索与回归。",
+  "description": "通过 MCP 或 CLI 调用 Vilox，在 Android、iOS 和 HarmonyOS 设备上验证移动 App。",
   "author": {
     "name": "Vilox"
   },
   "skills": "./skills/",
   "interface": {
-    "displayName": "Vilox Test",
-    "shortDescription": "Android、iOS 与 HarmonyOS 智能测试",
-    "longDescription": "连接 Android、iOS 或 HarmonyOS 真机与模拟器，按目标探索 App、运行测试并查看截图与报告。支持界面和网络检查、Mock 与重复回归；具体可用能力取决于所选平台、设备和项目配置。",
+    "displayName": "Vilox",
+    "shortDescription": "移动研发与设备测试协作",
+    "longDescription": "使用 $vilox 在所选设备上检查界面、运行用例、配置 Mock 并读取截图、日志和运行报告。开发自测时，Codex、Pi 等外部 agent 通过 MCP 或 CLI 调用同一套验证能力。",
     "developerName": "Vilox",
     "category": "Developer Tools",
     "capabilities": [
@@ -17,11 +17,11 @@
       "Read",
       "Write"
     ],
-    "defaultPrompt": "使用 $vilox-testing 在我选择的设备上测试 App，说明实际结果并提供截图或报告依据。",
+    "defaultPrompt": "使用 $vilox 在所选设备上运行已有回归用例，给出 runId、结果和证据路径。",
     "brandColor": "#16BED8",
-    "composerIcon": "./skills/vilox-testing/assets/vilox-icon.png",
-    "logo": "./skills/vilox-testing/assets/vilox-icon.png",
-    "logoDark": "./skills/vilox-testing/assets/vilox-icon.png",
+    "composerIcon": "./skills/vilox/assets/vilox-icon.png",
+    "logo": "./skills/vilox/assets/vilox-icon.png",
+    "logoDark": "./skills/vilox/assets/vilox-icon.png",
     "screenshots": []
   },
   "mcpServers": "./.mcp.json"

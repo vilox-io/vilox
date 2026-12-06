@@ -39,11 +39,9 @@ export const PRIMARY_PAGES = PAGES.filter(page => page.group !== "footer");
 export const SECONDARY_PAGES = PAGES.filter(page => page.group === "footer");
 
 export const SETTINGS_TABS = {
+  env: "环境变量",
   workspace: "工作区",
-  engine: "引擎",
-  model: "模型",
-  sources: "数据来源",
-  capture: "抓包",
+  about: "关于",
 } as const;
 export type SettingsTab = keyof typeof SETTINGS_TABS;
 

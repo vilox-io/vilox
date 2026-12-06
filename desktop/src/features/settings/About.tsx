@@ -1,0 +1,133 @@
+import { useEffect, useState } from "react";
+import { RefreshCw, Square } from "lucide-react";
+import { call } from "../../bridge";
+import { useStudio } from "../../StudioContext";
+import type { EngineStatusView } from "../../studio-state";
+import { Button, Dialog, StatusDot, toast } from "../../ui";
+
+function phaseLabel(phase?: string) {
+  if (phase === "ready") return "运行中";
+  if (phase === "closing") return "停止中";
+  if (phase === "stopped") return "已停止";
+  return "空闲";
+}
+
+export function About() {
+  const { online, setError } = useStudio();
+  const [status, setStatus] = useState<EngineStatusView>();
+  const [loading, setLoading] = useState(false);
+  const [stopping, setStopping] = useState(false);
+  const [confirmStop, setConfirmStop] = useState(false);
+
+  async function read() {
+    if (!online) return;
+    setLoading(true);
+    setError("");
+    try {
+      setStatus(await call("engine.status", "", {}));
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    setStatus(undefined);
+    if (online) void read();
+  }, [online]);
+
+  async function stop() {
+    setStopping(true);
+    setError("");
+    try {
+      await call("engine.stop", "", {});
+      setConfirmStop(false);
+      setStatus(current => current ? { ...current, phase: "stopped" } : current);
+      toast("引擎已停止", "ok");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+    } finally {
+      setStopping(false);
+    }
+  }
+
+  return (
+    <section className="settings-section" aria-label="关于">
+      <div className="settings-section-head">
+        <div>
+          <h3>关于 Vilox</h3>
+          <p className="settings-note">本机 Engine 状态、协议版本和诊断位置。</p>
+        </div>
+        <div className="settings-actions">
+          <Button variant="ghost" size="sm" icon={<RefreshCw size={16} strokeWidth={1.75} />} disabled={!online || loading} onClick={() => void read()}>
+            刷新
+          </Button>
+        </div>
+      </div>
+      {!online ? (
+        <p className="settings-offline-note">连接引擎后显示版本和状态。</p>
+      ) : (
+        <>
+          <div className="settings-engine-summary">
+            <div>
+              <span>状态</span>
+              <StatusDot tone={status?.phase === "ready" ? "ok" : status?.phase === "closing" ? "warn" : "muted"} label={phaseLabel(status?.phase)} />
+            </div>
+            <div>
+              <span>实例</span>
+              <code>{status?.runtimeId ?? "—"}</code>
+            </div>
+            <div>
+              <span>进程</span>
+              <strong>{status?.pid ?? "—"}</strong>
+            </div>
+            <div>
+              <span>在途请求</span>
+              <strong>{status?.inFlight ?? 0}</strong>
+            </div>
+          </div>
+          <dl className="settings-definition">
+            <div>
+              <dt>协议版本</dt>
+              <dd>{status?.protocolVersion ?? "—"}</dd>
+            </div>
+            <div>
+              <dt>Schema Hash</dt>
+              <dd><code>{status?.schemaHash ?? "—"}</code></dd>
+            </div>
+            <div>
+              <dt>状态目录</dt>
+              <dd><code>{status?.stateRoot ?? "—"}</code></dd>
+            </div>
+            <div>
+              <dt>Socket</dt>
+              <dd><code>{status?.socket ?? "—"}</code></dd>
+            </div>
+          </dl>
+          <p className="settings-note">运行 <code>vilox version</code> 查看产品版本，运行 <code>vilox status</code> 检查本机环境。</p>
+          <div className="settings-actions">
+            <Button variant="danger" icon={<Square size={16} strokeWidth={1.75} />} disabled={stopping || status?.phase === "stopped"} onClick={() => setConfirmStop(true)}>
+              停止引擎
+            </Button>
+          </div>
+        </>
+      )}
+      <Dialog
+        open={confirmStop}
+        onClose={() => setConfirmStop(false)}
+        title="停止引擎"
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setConfirmStop(false)}>取消</Button>
+            <Button variant="danger" disabled={stopping} onClick={() => void stop()}>
+              {stopping ? "..." : "停止"}
+            </Button>
+          </>
+        }
+      >
+        <p>停止后当前运行和设备连接会结束，需要重新启动引擎才能继续。</p>
+      </Dialog>
+    </section>
+  );
+}
