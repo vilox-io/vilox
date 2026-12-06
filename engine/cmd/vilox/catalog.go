@@ -271,6 +271,7 @@ func methodDescription(method string) string {
 // directory and therefore have no contract method.
 func localCommandHelp(output io.Writer, query string) bool {
 	entries := []struct{ name, text string }{
+		{"engine install", "vilox engine install --runtime DIR\n  Publish a verified payload directory into the local runtime state. Runs locally; use vilox update for download/verify/publish.\n"},
 		{"engine start", "vilox engine start [--runtime DIR] [--if-needed]\n  Escape hatch: start or reuse the Engine when automatic launch cannot recover it.\n"},
 		{"engine stop", "vilox engine stop [--drain] [--wait]\n  Escape hatch: stop the Engine explicitly; automatic launch leaves the stop in place.\n"},
 		{"service", "vilox service install | uninstall | status\n  Manage the login-resident Engine service (launchd). Runs locally; never contacts the Engine.\n"},

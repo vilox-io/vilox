@@ -25,7 +25,11 @@ func (s *Server) workspaceOperation(ctx context.Context, p authz.Principal, r co
 	case "workspace.update":
 		s.mutation.Lock()
 		defer s.mutation.Unlock()
-		w, e := s.workspace(ctx, ws)
+		target := str(x, "workspaceId")
+		if target == "" {
+			target = ws
+		}
+		w, e := s.workspace(ctx, target)
 		if e != nil {
 			return nil, e
 		}
@@ -54,35 +58,15 @@ func (s *Server) workspaceOperation(ctx context.Context, p authz.Principal, r co
 		if err := validateWorkspace(w); err != nil {
 			return nil, err
 		}
-		if err := s.Store.Put(ctx, "workspace", ws, ws, w); err != nil {
+		if err := s.Store.Put(ctx, "workspace", target, target, w); err != nil {
 			return nil, err
 		}
 		if environmentChanged {
-			if _, err := s.Net.ApplyEnvironment(ctx, ws); err != nil {
+			if _, err := s.Net.ApplyEnvironment(ctx, target); err != nil {
 				return nil, err
 			}
 		}
 		return w, nil
-	case "policy.get":
-		w, e := s.workspace(ctx, ws)
-		return map[string]any{"policy": w.Policy, "evidence": w.Evidence}, e
-	case "policy.update":
-		s.mutation.Lock()
-		defer s.mutation.Unlock()
-		w, e := s.workspace(ctx, ws)
-		if e != nil {
-			return nil, e
-		}
-		if x["policy"] != nil {
-			w.Policy = object(x, "policy")
-		}
-		if x["evidence"] != nil {
-			w.Evidence = object(x, "evidence")
-		}
-		if err := validateWorkspace(w); err != nil {
-			return nil, err
-		}
-		return w, s.Store.Put(ctx, "workspace", ws, ws, w)
 	default:
 		return nil, errors.New("UNKNOWN_METHOD")
 	}
