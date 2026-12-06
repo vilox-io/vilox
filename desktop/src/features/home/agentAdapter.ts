@@ -8,6 +8,7 @@ import type {
   HomeEvidenceRef,
   HomeSessionAdapter,
   HomeSessionContext,
+  HomeSessionSummary,
   HomeToolEntry,
 } from "./session";
 
@@ -47,11 +48,15 @@ interface AgentApproval {
 interface AgentSession {
   id?: string;
   workspaceId?: string;
+  title?: string;
   status?: string;
   messages?: AgentMessage[];
   calls?: AgentToolCall[];
   pending?: AgentApproval | null;
   error?: string;
+  target?: { deviceId?: string };
+  createdAt?: string;
+  updatedAt?: string;
 }
 
 function messageOf(reason: unknown) {
@@ -128,9 +133,9 @@ function approvalOptions(pending: AgentApproval): HomeConfirmOption[] {
   // (approved: true), every other option is a denial. Ask-kind approvals are
   // really answered with free text via the composer; rendering the buttons
   // still lets the user explicitly approve or reject the pending request.
-  const isQuestion = !pending.method;
+  if (!pending.method) return [];
   return [
-    { id: "approve", label: isQuestion ? "视为同意" : "批准执行", tone: "primary" },
+    { id: "approve", label: "批准执行", tone: "primary" },
     { id: "deny", label: "拒绝", tone: "danger" },
   ];
 }
@@ -423,6 +428,42 @@ function entryFingerprint(entry: HomeConversationEntry): string {
         active: true,
       });
       return { sessionId: key };
+    },
+
+    async attach(sessionId: string, workspaceId: string) {
+      if (!sessionId) throw new Error("AGENT_SESSION_ID_MISSING");
+      if (!workspaceId) throw new Error("WORKSPACE_REQUIRED");
+      if (sessions.has(sessionId)) return;
+      // Adopt the engine session under its real id: subscribe() pumps replay
+      // the full conversation via agent.get, and send()/confirm()/cancel()
+      // hit the engine directly without the lazy-create path.
+      sessions.set(sessionId, {
+        workspaceId,
+        engineId: sessionId,
+        pushed: new Map(),
+        userMessages: new Set(),
+        pendingEchoes: [],
+        active: true,
+      });
+    },
+
+    async list(workspaceId: string) {
+      if (!workspaceId) return [];
+      const rows = await call("agent.list", workspaceId, {}) as AgentSession[];
+      const summaries: HomeSessionSummary[] = [];
+      for (const row of Array.isArray(rows) ? rows : []) {
+        if (!row.id) continue;
+        summaries.push({
+          id: row.id,
+          title: row.title?.trim() || "未命名会话",
+          status: row.status ?? "",
+          updatedAt: row.updatedAt ?? "",
+          ...(row.target?.deviceId ? { deviceId: row.target.deviceId } : {}),
+          ...(row.pending?.id ? { pending: true } : {}),
+        });
+      }
+      summaries.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+      return summaries;
     },
 
     async send(sessionId: string, text: string) {
