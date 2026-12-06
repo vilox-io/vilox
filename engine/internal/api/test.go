@@ -76,6 +76,14 @@ func (s *Server) testOperation(ctx context.Context, p authz.Principal, r contrac
 			}
 			repeat = decoded
 		}
+		var seed *int64
+		if value, exists := x["seed"]; exists {
+			decoded, err := decodeParams[int64](value)
+			if err != nil {
+				return nil, err
+			}
+			seed = &decoded
+		}
 		var app orchestrator.RunApp
 		if value, exists := x["app"]; exists {
 			decoded, err := decodeParams[orchestrator.RunApp](value)
@@ -86,7 +94,7 @@ func (s *Server) testOperation(ctx context.Context, p authz.Principal, r contrac
 		}
 		runID, err := s.Orchestrator.StartFiles(ctx, ws, orchestrator.RunRequest{
 			Cases: stringsParam(x, "cases"), Devices: stringsParam(x, "deviceIds"), Kind: str(x, "kind"),
-			Repeat: repeat, App: app, Scene: sceneParam(x["scene"]), Project: str(x, "project"),
+			Repeat: repeat, Order: str(x, "order"), Seed: seed, App: app, Scene: sceneParam(x["scene"]), Project: str(x, "project"),
 		})
 		if err != nil {
 			return nil, err
