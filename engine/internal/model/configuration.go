@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"os"
 	"strings"
@@ -171,6 +172,25 @@ func (g *Gateway) Set(ctx context.Context, workspace string, params map[string]a
 	if err != nil {
 		return Settings{}, err
 	}
+
+	// Connection-management operations take precedence over the legacy flat
+	// edit form. They all funnel into the same atomic Configure write, so a
+	// caller never observes a half-updated connection set.
+	if boolParam(params, "removeConnection") {
+		return g.removeConnection(ctx, workspace, current, strings.TrimSpace(stringParam(params, "connectionId")))
+	}
+	if bind := strings.TrimSpace(stringParam(params, "bindGenerate")); bind != "" {
+		return g.rebind(ctx, workspace, current, GenerateCapability, bind)
+	}
+	if bind := strings.TrimSpace(stringParam(params, "bindVision")); bind != "" {
+		return g.rebind(ctx, workspace, current, VisionCapability, bind)
+	}
+	if boolParam(params, "newConnection") {
+		return g.addConnection(ctx, workspace, current, params)
+	}
+	if id := strings.TrimSpace(stringParam(params, "connectionId")); id != "" {
+		return g.editConnection(ctx, workspace, current, id, params)
+	}
 	if len(current.Connections) == 0 {
 		provider := strings.ToLower(strings.TrimSpace(stringParam(params, "provider")))
 		baseURL := strings.TrimSpace(stringParam(params, "baseUrl"))
@@ -240,6 +260,127 @@ func (g *Gateway) Set(ctx context.Context, workspace string, params map[string]a
 		bindings[capability] = id
 	}
 	return g.Configure(ctx, workspace, current.Revision, current.Connections, bindings)
+}
+
+func connectionIndex(connections []Config, id string) int {
+	for index, connection := range connections {
+		if connection.ConnectionID == id {
+			return index
+		}
+	}
+	return -1
+}
+
+func boolParam(params map[string]any, key string) bool {
+	value, _ := params[key].(bool)
+	return value
+}
+
+// rebind points one capability at an existing connection. The connection must
+// support the capability; nothing else about the settings document changes.
+func (g *Gateway) rebind(ctx context.Context, workspace string, current Settings, capability, connectionID string) (Settings, error) {
+	if connectionIndex(current.Connections, connectionID) < 0 {
+		return Settings{}, errors.New("MODEL_CONNECTION_UNKNOWN")
+	}
+	bindings := map[string]string{}
+	for key, value := range current.Bindings {
+		bindings[key] = value
+	}
+	bindings[capability] = connectionID
+	return g.Configure(ctx, workspace, current.Revision, current.Connections, bindings)
+}
+
+// addConnection appends a connection built from the flat provider/baseUrl/
+// model params. The caller picks connectionId or one is derived from the
+// provider; the new connection is not bound anywhere until an explicit bind.
+func (g *Gateway) addConnection(ctx context.Context, workspace string, current Settings, params map[string]any) (Settings, error) {
+	provider := strings.ToLower(strings.TrimSpace(stringParam(params, "provider")))
+	baseURL := strings.TrimSpace(stringParam(params, "baseUrl"))
+	modelName := strings.TrimSpace(stringParam(params, "model"))
+	if provider == "" || baseURL == "" || modelName == "" {
+		return Settings{}, errors.New("MODEL_CONNECTION_PARAMETERS_REQUIRED")
+	}
+	protocol, ok := providerProtocol(provider)
+	if !ok || !supports(protocol, GenerateCapability) {
+		return Settings{}, errors.New("MODEL_PROTOCOL_UNSUPPORTED")
+	}
+	id := strings.TrimSpace(stringParam(params, "connectionId"))
+	if id == "" {
+		id = provider
+		for suffix := 2; connectionIndex(current.Connections, id) >= 0; suffix++ {
+			id = fmt.Sprintf("%s-%d", provider, suffix)
+		}
+	}
+	if connectionIndex(current.Connections, id) >= 0 {
+		return Settings{}, errors.New("MODEL_CONNECTION_DUPLICATE")
+	}
+	connection := Config{
+		WorkspaceID:     workspace,
+		ConnectionID:    id,
+		Provider:        provider,
+		Protocol:        protocol,
+		Endpoint:        baseURL,
+		Model:           modelName,
+		ReasoningEffort: stringParam(params, "reasoning"),
+		APIKeyEnv:       strings.TrimSpace(stringParam(params, "apiKeyEnv")),
+		APIKey:          strings.TrimSpace(stringParam(params, "apiKey")),
+	}
+	connections := append(append([]Config{}, current.Connections...), connection)
+	return g.Configure(ctx, workspace, current.Revision, connections, current.Bindings)
+}
+
+// editConnection applies the flat field updates to the named connection
+// rather than the generate-bound one, without touching any binding.
+func (g *Gateway) editConnection(ctx context.Context, workspace string, current Settings, connectionID string, params map[string]any) (Settings, error) {
+	index := connectionIndex(current.Connections, connectionID)
+	if index < 0 {
+		return Settings{}, errors.New("MODEL_CONNECTION_UNKNOWN")
+	}
+	connections := append([]Config{}, current.Connections...)
+	if value, ok := params["provider"].(string); ok && value != "" {
+		provider := strings.ToLower(strings.TrimSpace(value))
+		protocol, ok := providerProtocol(provider)
+		if !ok || !supports(protocol, GenerateCapability) {
+			return Settings{}, errors.New("MODEL_PROTOCOL_UNSUPPORTED")
+		}
+		connections[index].Provider = provider
+		connections[index].Protocol = protocol
+	}
+	if value, ok := params["model"].(string); ok && value != "" {
+		connections[index].Model = value
+	}
+	if value, ok := params["baseUrl"].(string); ok && strings.TrimSpace(value) != "" {
+		connections[index].Endpoint = strings.TrimSpace(value)
+	}
+	if value, ok := params["reasoning"].(string); ok {
+		connections[index].ReasoningEffort = value
+	}
+	if value, ok := params["apiKey"].(string); ok && strings.TrimSpace(value) != "" {
+		connections[index].APIKey = strings.TrimSpace(value)
+		connections[index].APIKeyEnv = ""
+	}
+	if value, ok := params["apiKeyEnv"].(string); ok && strings.TrimSpace(value) != "" {
+		connections[index].APIKeyEnv = strings.TrimSpace(value)
+		connections[index].APIKey = ""
+	}
+	return g.Configure(ctx, workspace, current.Revision, connections, current.Bindings)
+}
+
+// removeConnection drops the named connection. Removing a connection any
+// capability still binds would strand the binding, so it is refused.
+func (g *Gateway) removeConnection(ctx context.Context, workspace string, current Settings, connectionID string) (Settings, error) {
+	index := connectionIndex(current.Connections, connectionID)
+	if connectionID == "" || index < 0 {
+		return Settings{}, errors.New("MODEL_CONNECTION_UNKNOWN")
+	}
+	for capability, bound := range current.Bindings {
+		if bound == connectionID {
+			return Settings{}, fmt.Errorf("MODEL_CONNECTION_IN_USE: %s binds it", capability)
+		}
+	}
+	connections := append([]Config{}, current.Connections[:index]...)
+	connections = append(connections, current.Connections[index+1:]...)
+	return g.Configure(ctx, workspace, current.Revision, connections, current.Bindings)
 }
 
 // capabilityBindings assigns every capability the connection's protocol
