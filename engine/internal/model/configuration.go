@@ -224,23 +224,8 @@ func (g *Gateway) Set(ctx context.Context, workspace string, params map[string]a
 			}
 		}
 	}
-	if value, ok := params["provider"].(string); ok && value != "" {
-		provider := strings.ToLower(strings.TrimSpace(value))
-		protocol, ok := providerProtocol(provider)
-		if !ok || !supports(protocol, GenerateCapability) {
-			return Settings{}, errors.New("MODEL_PROTOCOL_UNSUPPORTED")
-		}
-		current.Connections[index].Provider = provider
-		current.Connections[index].Protocol = protocol
-	}
-	if value, ok := params["model"].(string); ok && value != "" {
-		current.Connections[index].Model = value
-	}
-	if value, ok := params["baseUrl"].(string); ok && strings.TrimSpace(value) != "" {
-		current.Connections[index].Endpoint = strings.TrimSpace(value)
-	}
-	if value, ok := params["reasoning"].(string); ok {
-		current.Connections[index].ReasoningEffort = value
+	if err := applyFlatUpdates(&current.Connections[index], params); err != nil {
+		return Settings{}, err
 	}
 	// The Engine runs under launchd and never sees shell exports, so a key can
 	// be stored directly. Setting one form clears the other.
@@ -337,23 +322,8 @@ func (g *Gateway) editConnection(ctx context.Context, workspace string, current 
 		return Settings{}, errors.New("MODEL_CONNECTION_UNKNOWN")
 	}
 	connections := append([]Config{}, current.Connections...)
-	if value, ok := params["provider"].(string); ok && value != "" {
-		provider := strings.ToLower(strings.TrimSpace(value))
-		protocol, ok := providerProtocol(provider)
-		if !ok || !supports(protocol, GenerateCapability) {
-			return Settings{}, errors.New("MODEL_PROTOCOL_UNSUPPORTED")
-		}
-		connections[index].Provider = provider
-		connections[index].Protocol = protocol
-	}
-	if value, ok := params["model"].(string); ok && value != "" {
-		connections[index].Model = value
-	}
-	if value, ok := params["baseUrl"].(string); ok && strings.TrimSpace(value) != "" {
-		connections[index].Endpoint = strings.TrimSpace(value)
-	}
-	if value, ok := params["reasoning"].(string); ok {
-		connections[index].ReasoningEffort = value
+	if err := applyFlatUpdates(&connections[index], params); err != nil {
+		return Settings{}, err
 	}
 	if value, ok := params["apiKey"].(string); ok && strings.TrimSpace(value) != "" {
 		connections[index].APIKey = strings.TrimSpace(value)
@@ -364,6 +334,40 @@ func (g *Gateway) editConnection(ctx context.Context, workspace string, current 
 		connections[index].APIKey = ""
 	}
 	return g.Configure(ctx, workspace, current.Revision, connections, current.Bindings)
+}
+
+// applyFlatUpdates writes the flat provider/baseUrl/model/reasoning/key
+// params into connection. Changing the endpoint or provider invalidates the
+// stored credential: a key minted for one service must never be presented to
+// another, so unless the same write supplies a replacement the key is dropped
+// and apiKeySet flips false, forcing the operator to re-enter it knowingly.
+func applyFlatUpdates(connection *Config, params map[string]any) error {
+	endpointBefore := connection.Endpoint
+	providerBefore := connection.Provider
+	if value, ok := params["provider"].(string); ok && value != "" {
+		provider := strings.ToLower(strings.TrimSpace(value))
+		protocol, ok := providerProtocol(provider)
+		if !ok || !supports(protocol, GenerateCapability) {
+			return errors.New("MODEL_PROTOCOL_UNSUPPORTED")
+		}
+		connection.Provider = provider
+		connection.Protocol = protocol
+	}
+	if value, ok := params["model"].(string); ok && value != "" {
+		connection.Model = value
+	}
+	if value, ok := params["baseUrl"].(string); ok && strings.TrimSpace(value) != "" {
+		connection.Endpoint = strings.TrimSpace(value)
+	}
+	if value, ok := params["reasoning"].(string); ok {
+		connection.ReasoningEffort = value
+	}
+	freshKey := strings.TrimSpace(stringParam(params, "apiKey")) != "" || strings.TrimSpace(stringParam(params, "apiKeyEnv")) != ""
+	if (connection.Endpoint != endpointBefore || connection.Provider != providerBefore) && !freshKey {
+		connection.APIKey = ""
+		connection.APIKeyEnv = ""
+	}
+	return nil
 }
 
 // removeConnection drops the named connection. Removing a connection any
