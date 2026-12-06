@@ -83,7 +83,7 @@ func (m Manager) Update(ctx context.Context, pluginID string, store *Store, rese
 	if err = os.MkdirAll(extracted, 0700); err != nil {
 		return Installed{}, err
 	}
-	if err = extractArchiveSubdir(archivePath, upstream.Path, extracted); err != nil {
+	if err = ExtractArchiveSubdir(archivePath, upstream.Path, extracted); err != nil {
 		return Installed{}, err
 	}
 
@@ -130,11 +130,17 @@ func (m Manager) Update(ctx context.Context, pluginID string, store *Store, rese
 	return fresh, nil
 }
 
-// extractArchiveSubdir unpacks the plugin directory out of a GitLab
+var errArchivePathEmpty = errors.New("archive path empty")
+
+// ArchivePathEmpty reports whether err means the archive does not contain the
+// requested subdirectory at all.
+func ArchivePathEmpty(err error) bool { return errors.Is(err, errArchivePathEmpty) }
+
+// ExtractArchiveSubdir unpacks the plugin directory out of a GitLab
 // repository archive zip. GitLab wraps every member in a top-level
 // "<project>-<sha>/" prefix directory; members outside the plugin path are
 // skipped. Paths are validated exactly like a plain zip install.
-func extractArchiveSubdir(archivePath, subdir, target string) error {
+func ExtractArchiveSubdir(archivePath, subdir, target string) error {
 	r, err := zip.OpenReader(archivePath)
 	if err != nil {
 		return err
@@ -184,7 +190,7 @@ func extractArchiveSubdir(archivePath, subdir, target string) error {
 		}
 	}
 	if !found {
-		return errors.New("PLUGIN_UPSTREAM_PATH_EMPTY")
+		return errArchivePathEmpty
 	}
 	return nil
 }
