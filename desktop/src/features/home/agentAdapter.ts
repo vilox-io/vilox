@@ -267,7 +267,7 @@ export function createAgentAdapter(deps: AgentAdapterDeps = {}): HomeSessionAdap
     engineId?: string;
     enginePromise?: Promise<string>;
     notify?: () => void;
-    pushed: Set<string>;
+    pushed: Map<string, string>;
     userMessages: Set<string>;
     pendingEchoes: string[];
     active: boolean;
@@ -295,9 +295,22 @@ export function createAgentAdapter(deps: AgentAdapterDeps = {}): HomeSessionAdap
     return await call("agent.get", state.workspaceId, { sessionId: state.engineId }) as AgentSession;
   }
 
+function entryFingerprint(entry: HomeConversationEntry): string {
+  if (entry.kind === "tool") {
+    return ["tool", entry.status, entry.summary ?? "", entry.detail ?? "", entry.durationMs ?? 0].join("|");
+  }
+  if (entry.kind === "confirm") {
+    return ["confirm", entry.question, entry.resolvedOptionId ?? ""].join("|");
+  }
+  if (entry.kind === "evidence") {
+    return ["evidence", entry.items.map(item => `${item.kind}:${item.ref ?? ""}:${item.runId ?? ""}`).join(",")].join("|");
+  }
+  return ["text", entry.text].join("|");
+}
+
   function publish(
     state: {
-      pushed: Set<string>;
+      pushed: Map<string, string>;
       userMessages: Set<string>;
       pendingEchoes: string[];
     },
@@ -307,8 +320,9 @@ export function createAgentAdapter(deps: AgentAdapterDeps = {}): HomeSessionAdap
     const { entries, userMessageIds } = translate(session);
     for (const id of userMessageIds) state.userMessages.add(id);
     for (const entry of entries) {
-      if (state.pushed.has(entry.id)) continue;
-      state.pushed.add(entry.id);
+      const fingerprint = entryFingerprint(entry);
+      if (state.pushed.get(entry.id) === fingerprint) continue;
+      state.pushed.set(entry.id, fingerprint);
       // Drop the engine replay of a user message the UI already echoed at
       // send time: the echo carries a random uuid, so an unseen engine id
       // with the same text is the same message arriving from the server.
@@ -332,7 +346,7 @@ export function createAgentAdapter(deps: AgentAdapterDeps = {}): HomeSessionAdap
       workspaceId: string;
       engineId?: string;
       active: boolean;
-      pushed: Set<string>;
+      pushed: Map<string, string>;
       userMessages: Set<string>;
       pendingEchoes: string[];
     },
@@ -403,7 +417,7 @@ export function createAgentAdapter(deps: AgentAdapterDeps = {}): HomeSessionAdap
         workspaceId: context.workspaceId,
         ...(context.deviceId ? { deviceId: context.deviceId } : {}),
         ...(context.appId ? { appId: context.appId } : {}),
-        pushed: new Set(),
+        pushed: new Map(),
         userMessages: new Set(),
         pendingEchoes: [],
         active: true,

@@ -148,7 +148,17 @@ export function Home() {
         setSessionId(id);
         dispose.current = adapter.subscribe(
           id,
-          entry => setEntries(current => [...current, entry]),
+          entry => setEntries(current => {
+            // Tool cards change state as the loop advances (running -> done);
+            // the adapter republishes them under the same id, so merge by id
+            // instead of blindly appending. Order is stable: a replaced entry
+            // keeps its original position in the conversation.
+            const index = current.findIndex(existing => existing.id === entry.id);
+            if (index < 0) return [...current, entry];
+            const next = [...current];
+            next[index] = entry;
+            return next;
+          }),
           message => setError(message),
         );
       }
