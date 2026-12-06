@@ -18,9 +18,9 @@ import type { DeviceView } from "../studio-state";
 import { Badge, Button, PageHeader, Select } from "../ui";
 import { ConversationEntry, ConversationError } from "./home/Conversation";
 import {
-  homeSessionAdapter,
   type HomeConversationEntry,
 } from "./home/session";
+import { homeSessionAdapter } from "./home/agentAdapter";
 import "../styles/home.css";
 
 type AppLoadState = "idle" | "loading" | "ready" | "error";
@@ -55,7 +55,9 @@ function messageOf(reason: unknown) {
 export function Home() {
   const studio = useStudio();
   const { online, workspace, workspaces, workspaceInfo, devices, route } = studio;
-  const adapter = homeSessionAdapter();
+  const [adapter] = useState(() => homeSessionAdapter({
+    subscribeEngineEvents: studio.subscribeEngineEvents,
+  }));
   const [deviceId, setDeviceId] = useState(route.deviceId);
   const [appId, setAppId] = useState("");
   const [apps, setApps] = useState<InstalledApp[]>([]);
@@ -329,7 +331,7 @@ export function Home() {
                   className="home-send"
                   aria-label="发送"
                   disabled={!canSend}
-                  title={adapter.available ? "发送" : "等待 home.session 契约接入"}
+                  title="发送"
                   onClick={() => void send()}
                 >
                   {sending
@@ -339,12 +341,7 @@ export function Home() {
               </div>
             </div>
           </div>
-          {!adapter.available ? (
-            <p className="home-loop-note">
-              会话循环尚未接入 Engine。工作区、设备和 App 选择已可用；发送会在
-              <code>home.session</code> 契约接入后启用。
-            </p>
-          ) : !online ? (
+          {!online ? (
             <p className="home-loop-note">Engine 未连接，恢复连接后才能在这个会话里执行。</p>
           ) : (
             <p className="home-loop-note home-loop-note--quiet">
