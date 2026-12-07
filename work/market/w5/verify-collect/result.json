@@ -1,0 +1,18 @@
+{
+  "runtimeRoot": "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox-market/work/market/w5/verify-collect/run-3386969661",
+  "exportPath": "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox-market/work/market/w5/verify-collect/run-3386969661/workspace/.vilox/exports/20261207-092019-843824.vilox.zip",
+  "oldCollectorSet": [
+    "cases/market-example/data/feed.json",
+    "cases/market-example/feed.vilox.ts",
+    "cases/market-example/helpers/feed.ts",
+    "mocks/market-feed.mock.json"
+  ],
+  "archiveSourceSet": [
+    "cases/market-example/data/feed.json",
+    "cases/market-example/feed.vilox.ts",
+    "cases/market-example/helpers/feed.ts",
+    "mocks/market-feed.mock.json"
+  ],
+  "equal": true,
+  "extraSources": []
+}

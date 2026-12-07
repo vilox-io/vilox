@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "id": "market-example",
+  "app": {
+    "id": "tv.danmaku.bili",
+    "name": "哔哩哔哩",
+    "platforms": [
+      "android",
+      "harmony"
+    ]
+  },
+  "entries": [
+    "feed.vilox.ts"
+  ],
+  "dependencies": [
+    {
+      "sourceId": "example-market",
+      "kind": "plugin",
+      "entryId": "bilibili-ad",
+      "revision": "2026.12.7",
+      "displayName": "Bilibili 广告插件",
+      "version": "1.0.0"
+    }
+  ],
+  "files": [
+    {
+      "path": "data/feed.json",
+      "target": "cases/market-example/data/feed.json",
+      "kind": "data"
+    },
+    {
+      "path": "feed.vilox.ts",
+      "target": "cases/market-example/feed.vilox.ts",
+      "kind": "case"
+    },
+    {
+      "path": "helpers/feed.ts",
+      "target": "cases/market-example/helpers/feed.ts",
+      "kind": "helper"
+    },
+    {
+      "path": "mocks/market-feed.mock.json",
+      "target": "mocks/market-feed.mock.json",
+      "kind": "mock"
+    }
+  ]
+}

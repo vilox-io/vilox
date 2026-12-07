@@ -1,0 +1,21 @@
+{
+  "method": "catalog.apply",
+  "workspaceId": "workspace_caef93dfd4a3dc076aa58a93aff869d7",
+  "params": {
+    "plan": {
+      "items": [],
+      "bindings": [
+        {
+          "input": "vilox-bilibili-protocol:grpc.decode/schema",
+          "entryRef": {
+            "sourceId": "vilox-assets",
+            "kind": "resource",
+            "entryId": "hello-asset",
+            "revision": "sha256:c3c9ca7fb491324482427768892a32e532c6c8f54e9a267f7440a0e0a278fd9e"
+          },
+          "versionPolicy": "fixed"
+        }
+      ]
+    }
+  }
+}
