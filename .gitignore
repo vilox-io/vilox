@@ -42,15 +42,5 @@ DerivedData/
 /engine/vilox
 AGENTS.local.md
 
-work/market/**/run-*/
-work/market/**/library/
-work/market/**/workspace/
-work/market/**/workspace-*/
-work/market/**/runtime/
-work/market/**/cache/
-work/market/**/state/git/
-work/market/**/plugin-state/
-work/market/**/resource-state/
-work/market/**/protocol-package/
-work/market/**/vilox-bilibili-protocol
-work/market/**/verify/verify
+# verification evidence and diagnostics are host-local, never committed
+/work/
