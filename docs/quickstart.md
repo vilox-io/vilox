@@ -66,13 +66,13 @@ go -C lab/server build -o /tmp/lab-server ./lab/server
 /tmp/lab-server --fixture-tls-directory /tmp/lab-tls
 ```
 
-Lab App 访问后端的域名是 `lab.vilox.test`，它要靠工作区环境的 hostsOverrides 指回本机，后端 CA 也要登记给 Engine 做上游信任。一条命令写入工作区 NetworkEnvironment：
+Lab App 直接访问后端的真实 HTTPS 地址 `https://127.0.0.1:9443`，不使用虚构域名，也不靠 hostsOverrides。后端 CA 要登记给 Engine 做上游信任；模拟器经设备侧代理映射到 `127.0.0.1`，真机改填 Mac 的局域网 IP：
 
 ```sh
-vilox workspace update --environment '{"hostsOverrides":{"lab.vilox.test":"127.0.0.1"},"upstreamCAs":["/tmp/lab-tls/ca.pem"]}'
+vilox workspace update --environment '{"upstreamCAs":["/tmp/lab-tls/ca.pem"]}'
 ```
 
-真机场景把 `127.0.0.1` 换成 Mac 的局域网 IP。只补上游 CA 不改 hosts 时也可以用 `vilox env set --upstream-cas '[...]'`，它保留现有环境只换 CA。
+真机场景把启动参数里的 `127.0.0.1` 换成 Mac 的局域网 IP。只补上游 CA 时也可以用 `vilox env set --upstream-cas '[...]'`，它保留现有环境只换 CA。
 
 再装 Vilox 抓包 CA：Lab App 通过 HTTPS 访问后端，流量经 Vilox 代理解密，设备信任库里没有 Vilox CA 时 TLS 握手就会失败；声明了网络行为的用例还会被直接拒绝（`CA_NOT_INSTALLED`）。模拟器上一条命令完成：
 

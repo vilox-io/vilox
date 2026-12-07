@@ -4,7 +4,7 @@ import { type TestContext } from '@vilox/test';
 // Shared Lab helpers. No sleeps anywhere: every wait is on UI or backend state.
 
 export const HOST_ORIGIN = 'http://127.0.0.1:8787';
-export const DEVICE_ORIGIN = 'https://lab.vilox.test:9443';
+export const DEVICE_ORIGIN = 'https://127.0.0.1:9443';
 
 export const id = (context: TestContext, value: string) => context.ui.locator({ id: value });
 

@@ -1,6 +1,6 @@
 import { defineConfig } from '@vilox/test';
 
-// Vilox Lab suite. The suite reaches the backend at https://lab.vilox.test:9443
+// Vilox Lab suite. The suite reaches the backend at https://127.0.0.1:9443
 // through the device proxy; lab/run.py configures the workspace.
 export default defineConfig({
   app: {
