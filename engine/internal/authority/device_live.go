@@ -19,20 +19,19 @@ var ErrDeviceNotFound = errors.New("DEVICE_NOT_FOUND")
 // DeviceSummary is the device.list projection. Platform and occupancy fields
 // are read live; Proxy is the fixed capture plan when discovery carries none.
 type DeviceSummary struct {
-	DeviceID          string                `json:"deviceId"`
-	Name              string                `json:"name"`
-	Platform          string                `json:"platform"`
-	Kind              string                `json:"kind"`
-	Connection        string                `json:"connection"`
-	OSVersion         string                `json:"osVersion"`
-	State             string                `json:"state"`
-	OccupiedBy        string                `json:"occupiedBy,omitempty"`
-	OccupiedRun       string                `json:"occupiedRun,omitempty"`
-	OccupiedCase      string                `json:"occupiedCase,omitempty"`
-	PreparedWorkspace string                `json:"preparedWorkspace,omitempty"`
-	Ready             bool                  `json:"ready,omitempty"`
-	Proxy             contracts.DeviceProxy `json:"proxy,omitempty,omitzero"`
-	CA                contracts.Readiness   `json:"ca,omitempty,omitzero"`
+	DeviceID     string                `json:"deviceId"`
+	Name         string                `json:"name"`
+	Platform     string                `json:"platform"`
+	Kind         string                `json:"kind"`
+	Connection   string                `json:"connection"`
+	OSVersion    string                `json:"osVersion"`
+	State        string                `json:"state"`
+	OccupiedBy   string                `json:"occupiedBy,omitempty"`
+	OccupiedRun  string                `json:"occupiedRun,omitempty"`
+	OccupiedCase string                `json:"occupiedCase,omitempty"`
+	Ready        bool                  `json:"ready,omitempty"`
+	Proxy        contracts.DeviceProxy `json:"proxy,omitempty,omitzero"`
+	CA           contracts.Readiness   `json:"ca,omitempty,omitzero"`
 }
 
 // DiscoveryFailureSummary is one live inventory or endpoint failure. It never
@@ -66,11 +65,10 @@ func (a *Authority) Devices(ctx context.Context) (DeviceList, error) {
 	a.mu.Unlock()
 	for _, device := range devices {
 		owner := occupied[device.DeviceID]
-		preparedWorkspace := a.PreparedWorkspace(device.DeviceID)
 		a.mu.Lock()
 		prepared, preparedHere := a.prepared[device.DeviceID]
 		a.mu.Unlock()
-		ready := preparedWorkspace != "" && preparedHere && prepared.PlatformIdentityRef == device.PlatformIdentityRef && prepared.SessionID != ""
+		ready := preparedHere && prepared.PlatformIdentityRef == device.PlatformIdentityRef && prepared.SessionID != ""
 		proxy := device.Proxy
 		if proxy.Address == "" {
 			if planned, ok := a.captureProxyPlan(device); ok {
@@ -84,20 +82,19 @@ func (a *Authority) Devices(ctx context.Context) (DeviceList, error) {
 			device.Readiness["ca"] = caProbe(ctx, device)
 		}
 		out = append(out, DeviceSummary{
-			DeviceID:          device.DeviceID,
-			Name:              a.deviceName(device),
-			Platform:          device.Platform,
-			Kind:              device.Kind,
-			Connection:        deviceConnection(device),
-			OSVersion:         device.OSVersion,
-			State:             deviceState(device, owner.Owner),
-			OccupiedBy:        owner.Owner,
-			OccupiedRun:       owner.Run,
-			OccupiedCase:      owner.CasePath,
-			PreparedWorkspace: preparedWorkspace,
-			Ready:             ready,
-			Proxy:             proxy,
-			CA:                device.Readiness["ca"],
+			DeviceID:     device.DeviceID,
+			Name:         a.deviceName(device),
+			Platform:     device.Platform,
+			Kind:         device.Kind,
+			Connection:   deviceConnection(device),
+			OSVersion:    device.OSVersion,
+			State:        deviceState(device, owner.Owner),
+			OccupiedBy:   owner.Owner,
+			OccupiedRun:  owner.Run,
+			OccupiedCase: owner.CasePath,
+			Ready:        ready,
+			Proxy:        proxy,
+			CA:           device.Readiness["ca"],
 		})
 	}
 	sort.Slice(out, func(i, j int) bool {
@@ -201,21 +198,6 @@ func (a *Authority) rememberPrepared(device contracts.Device) {
 	a.mu.Lock()
 	a.prepared[device.DeviceID] = device
 	a.mu.Unlock()
-}
-
-func (a *Authority) rememberPreparedWorkspace(device contracts.Device, workspace string) {
-	a.mu.Lock()
-	a.prepared[device.DeviceID] = device
-	a.preparedWorkspace[device.DeviceID] = workspace
-	a.mu.Unlock()
-}
-
-// PreparedWorkspace returns the workspace that most recently prepared this
-// device, or empty when the device was never prepared in this process.
-func (a *Authority) PreparedWorkspace(deviceID string) string {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	return a.preparedWorkspace[deviceID]
 }
 
 // NextNativeSequence allocates the next dispatch sequence for the prepared

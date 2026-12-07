@@ -9,7 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"regexp"
+	"slices"
 	"time"
 )
 
@@ -33,33 +33,7 @@ func (p *PlatformProvider) CompletePreparation(deviceID, preparationID string) {
 }
 
 func (p *PlatformProvider) SetupParameters(ctx context.Context, r *contracts.PreparationRecord, prep Preparation, artifact string) error {
-	if p.Registry.Workspace == nil {
-		return &PrepareError{Code: "WORKSPACE_APP_SCOPE_REQUIRED", BeforeEffect: true}
-	}
-	workspace, err := p.Registry.Workspace(ctx, prep.WorkspaceID)
-	if err != nil {
-		return err
-	}
-	app := contracts.AppID(workspace.Apps, p.Name, r.BaseDevice.Kind)
-	if app == "" {
-		return &PrepareError{Code: "TARGET_APP_REQUIRED", BeforeEffect: true}
-	}
 	r.Parameters["artifact"] = artifact
-	r.Parameters["app"] = app
-	apps := []string{app}
-	apps = append(apps, workspace.AllowedApps[p.Name]...)
-	seen := map[string]bool{}
-	allowed := []string{}
-	for _, app := range apps {
-		if !regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+$`).MatchString(app) {
-			return errors.New("INVALID_NATIVE_APP_SCOPE")
-		}
-		if !seen[app] {
-			allowed = append(allowed, app)
-			seen[app] = true
-		}
-	}
-	r.Parameters["allowedApps"] = allowed
 	// Execution scope and fixed OS configuration capability are distinct.
 	// The native bootstrap needs both; Authority grants business callers only
 	// their workspace/definition scope, never this preparation capability.
@@ -271,23 +245,14 @@ func SystemDialogApps(platform string) []string {
 	}
 }
 
-func AllowedApps(r contracts.PreparationRecord) []string {
-	raw, _ := json.Marshal(r.Parameters["allowedApps"])
-	var apps []string
-	_ = json.Unmarshal(raw, &apps)
+func SystemApps(r contracts.PreparationRecord) []string {
+	apps := []string{}
 	for _, key := range []string{"systemConfigurationApps", "systemDialogApps"} {
 		systemRaw, _ := json.Marshal(r.Parameters[key])
 		var system []string
 		_ = json.Unmarshal(systemRaw, &system)
 		for _, app := range system {
-			found := false
-			for _, allowed := range apps {
-				if app == allowed {
-					found = true
-					break
-				}
-			}
-			if !found {
+			if !slices.Contains(apps, app) {
 				apps = append(apps, app)
 			}
 		}

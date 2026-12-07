@@ -4,7 +4,7 @@
   `deviceId`、平台(`android/ios/harmony`)、`kind`(`physical/simulator/unknown`)、
   连接方式、系统版本、状态(`idle/running/needsPrepare/error`)、占用者
   `occupiedBy`、运行占用 `occupiedRun`、当前用例 `occupiedCase`、准备状态
-  `preparedWorkspace`/`ready`、`proxy` 和抓包证书状态 `ca`;`failures` 是 adb、hdc、simctl、devicectl 等
+  `ready`、`proxy` 和抓包证书状态 `ca`;`failures` 是 adb、hdc、simctl、devicectl 等
   发现源各自的 `{platform, source, code, message}` 失败记录。设备数少或为空时
   先看 `failures`,不要当作没有设备。
 - `device.connect` 配对连接无线设备:`platform` 必填;Android 用

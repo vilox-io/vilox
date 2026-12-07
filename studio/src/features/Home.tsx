@@ -3,7 +3,6 @@ import {
   AppWindow,
   ArrowUp,
   ArrowUpRight,
-  CircleAlert,
   LoaderCircle,
   MonitorSmartphone,
   Network,
@@ -20,12 +19,7 @@ import { ModelSwitcher } from "./home/ModelSwitcher";
 import {
   type HomeConversationEntry,
 } from "./home/session";
-import {
-  SESSION_STATUS_LABEL,
-  relativeTime as sessionRelativeTime,
-  sessionStatusTone,
-  type HomeSessionsController,
-} from "./home/useHomeSessions";
+import type { HomeSessionsController } from "./home/useHomeSessions";
 import "../styles/home.css";
 
 type AppLoadState = "idle" | "loading" | "ready" | "error";
@@ -255,11 +249,6 @@ export function Home({ controller }: { controller: HomeSessionsController }) {
   // 首页的动态就是工作本身:需要介入的(待确认、正在跑)置顶,安静的
   // 历史跟在下面。运行另有运行页,这里只在有正在跑的运行时带一行。
   const activeRuns = runs.filter(item => item.status === "running" || item.status === "queued");
-  const attentionSessions = sessions.filter(item => item.pending || sessionStatusTone(item) === "active");
-  const restingSessions = sessions
-    .filter(item => !item.pending && sessionStatusTone(item) !== "active")
-    .slice(0, 4);
-  const hasWork = attentionSessions.length + activeRuns.length + restingSessions.length > 0;
 
   const composerBlock = (
     <div className="home-composer">
@@ -343,12 +332,6 @@ export function Home({ controller }: { controller: HomeSessionsController }) {
     </div>
   );
 
-  function openSession(id: string) {
-    if (openingId) return;
-    setOpeningId(id);
-    controller.setSessionId(id);
-  }
-
   if (empty) {
     // 空态首页是工作室的门面:上面是能力(这个产品能干什么),中间是
     // 输入框,下面是正在进行的工作。没有营销口号,没有装饰插画——一个
@@ -365,8 +348,13 @@ export function Home({ controller }: { controller: HomeSessionsController }) {
             </div>
           }
         />
-        <div className={"home-console" + (hasWork ? "" : " home-console--calm")}>
+        <div className="home-console">
           <div className="home-console-inner">
+            <h2 className="home-hero-title">
+              在真实的设备上,
+              <br />
+              <span className="home-hero-title-accent">验证每一个问题</span>
+            </h2>
             <div className="home-capabilities" role="group" aria-label="能力">
               {CAPABILITIES.map(capability => (
                 <button
@@ -381,72 +369,34 @@ export function Home({ controller }: { controller: HomeSessionsController }) {
               ))}
             </div>
             {composerBlock}
-            {hasWork ? (
-              <section className="home-section home-section--activity" aria-label="工作进行时">
-                <div className="home-activity-list">
-                  {attentionSessions.map(session => {
-                    const tone = sessionStatusTone(session);
-                    return (
-                      <button
-                        key={session.id}
-                        type="button"
-                        className={"home-activity-row" + (session.pending ? " home-activity-row--attention" : "")}
-                        onClick={() => openSession(session.id)}
-                      >
-                        {session.pending
-                          ? <CircleAlert size={15} strokeWidth={1.75} aria-hidden="true" className="home-activity-icon home-activity-icon--warn" />
-                          : <LoaderCircle size={15} strokeWidth={1.75} aria-hidden="true" className="home-activity-icon home-activity-icon--spin" />}
-                        <span className="home-activity-title">{session.title}</span>
-                        <span className="home-activity-meta">
-                          {session.pending ? "待确认" : SESSION_STATUS_LABEL[tone]} · {sessionRelativeTime(session.updatedAt)}
-                        </span>
-                      </button>
-                    );
-                  })}
-                  {activeRuns.map(run => (
-                    <button
-                      key={run.runId}
-                      type="button"
-                      className="home-activity-row"
-                      onClick={() => studio.openRun(run.runId)}
-                    >
-                      <LoaderCircle size={15} strokeWidth={1.75} aria-hidden="true" className="home-activity-icon home-activity-icon--spin" />
-                      <span className="home-activity-title">{runTitle(run)}</span>
-                      <span className="home-activity-meta">
-                        运行中 · {run.cases.length} 条用例 · {run.devices.length} 台设备
-                      </span>
-                    </button>
-                  ))}
-                  {restingSessions.map(session => (
-                    <button
-                      key={session.id}
-                      type="button"
-                      className="home-activity-row home-activity-row--quiet"
-                      onClick={() => openSession(session.id)}
-                    >
-                      <span
-                        className={"home-activity-dot home-activity-dot--" + sessionStatusTone(session)}
-                        aria-hidden="true"
-                      />
-                      <span className="home-activity-title">{session.title}</span>
-                      <span className={"home-activity-meta" + (sessionStatusTone(session) === "failed" ? " home-activity-meta--err" : "")}>
-                        {SESSION_STATUS_LABEL[sessionStatusTone(session)]} · {sessionRelativeTime(session.updatedAt)}
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              </section>
-            ) : (
-              <div className="home-try" aria-label="试试这样问">
-                <span className="home-try-label">试试这样问</span>
-                {EXAMPLES.map(example => (
-                  <button type="button" key={example} className="home-try-row" onClick={() => fillExample(example)}>
-                    <span>{example}</span>
-                    <ArrowUpRight size={13} strokeWidth={1.75} aria-hidden="true" />
+            {activeRuns.length > 0 && (
+              <div className="home-running" aria-label="正在运行">
+                {activeRuns.map(run => (
+                  <button
+                    key={run.runId}
+                    type="button"
+                    className="home-running-row"
+                    onClick={() => studio.openRun(run.runId)}
+                  >
+                    <LoaderCircle size={14} strokeWidth={1.75} aria-hidden="true" className="home-running-icon" />
+                    <span className="home-running-title">{runTitle(run)}</span>
+                    <span className="home-running-meta">
+                      运行中 · {run.cases.length} 条用例 · {run.devices.length} 台设备
+                    </span>
+                    <ArrowUpRight size={13} strokeWidth={1.75} aria-hidden="true" className="home-running-go" />
                   </button>
                 ))}
               </div>
             )}
+            <div className="home-try" aria-label="试试这样问">
+              <span className="home-try-label">试试这样问</span>
+              {EXAMPLES.map(example => (
+                <button type="button" key={example} className="home-try-row" onClick={() => fillExample(example)}>
+                  <span>{example}</span>
+                  <ArrowUpRight size={13} strokeWidth={1.75} aria-hidden="true" />
+                </button>
+              ))}
+            </div>
             {error && <ConversationError message={error} />}
           </div>
         </div>

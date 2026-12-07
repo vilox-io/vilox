@@ -74,7 +74,7 @@ func (a *Authority) PrepareDevice(ctx context.Context, id string, preparation pr
 	if directories != nil {
 		directories.CompletePreparation(id, record.PreparationID)
 	}
-	a.rememberPreparedWorkspace(prepared.Device, preparation.WorkspaceID)
+	a.rememberPrepared(prepared.Device)
 	return prepared, nil
 }
 

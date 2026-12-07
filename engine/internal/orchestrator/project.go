@@ -53,3 +53,18 @@ func validateProjectScope(def workersup.Definition, snapshot WorkspaceSnapshot) 
 	}
 	return nil
 }
+
+func workspaceAppAuthorized(snapshot WorkspaceSnapshot, platform, kind, app string) bool {
+	if app == "" {
+		return false
+	}
+	if slices.Contains(snapshot.AllowedApps[platform], app) {
+		return true
+	}
+	for key, value := range snapshot.Apps {
+		if value == app && (key == platform || key == platform+":"+kind) {
+			return true
+		}
+	}
+	return false
+}

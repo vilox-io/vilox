@@ -102,8 +102,8 @@ export default class ViloxTestRunner implements TestRunner {
       if (config.preparationId !== preparation || config.listenHost !== '127.0.0.1' ||
           !config.deviceId || !Number.isInteger(config.port) || config.port < 1 || config.port > 65535 ||
           !Number.isInteger(config.editorPort) || config.editorPort < 1024 || config.editorPort > 65535 ||
-          !Array.isArray(config.allowedApps) || config.allowedApps.length === 0 ||
-          Object.keys(config).some((key: string) => !['deviceId','preparationId','listenHost','port','allowedApps','editorPort'].includes(key))) {
+          !Array.isArray(config.systemApps) || config.systemApps.length === 0 ||
+          Object.keys(config).some((key: string) => !['deviceId','preparationId','listenHost','port','systemApps','editorPort'].includes(key))) {
         throw new Error('native bootstrap invalid');
       }
       report('schema');

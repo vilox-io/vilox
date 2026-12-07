@@ -23,7 +23,7 @@ export class NativeRuntime {
     this.config = config; this.driver = driver;
     this.output = output;
     this.session = new ExecutionSession(util.generateRandomUUID(true));
-    this.executor = new NativeExecutor(this.session, config.allowedApps, driver, output);
+    this.executor = new NativeExecutor(this.session, driver, output);
   }
   private async qualifySDK(): Promise<void> {
     // AbilityDelegator's shell executor belongs to the original aa-test
@@ -69,7 +69,7 @@ export class NativeRuntime {
       await this.qualifySDK();
       await this.executor.close();
       this.session = new ExecutionSession(util.generateRandomUUID(true));
-      this.executor = new NativeExecutor(this.session, this.config.allowedApps, this.driver, this.output);
+      this.executor = new NativeExecutor(this.session, this.driver, this.output);
       return await this.hello(this.config.deviceId);
     } finally { this.opening = false; }
   }

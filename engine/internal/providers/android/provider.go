@@ -51,9 +51,6 @@ func (p *Provider) PlanPreparation(ctx context.Context, r contracts.PreparationR
 	if e = p.SetupParameters(ctx, &r, prep, artifact); e != nil {
 		return r, e
 	}
-	if !packageID.MatchString(providers.Parameter(r, "app")) {
-		return r, errors.New("ANDROID_APP_ID_REQUIRED")
-	}
 	user, e := p.currentUser(ctx, transport)
 	if e != nil {
 		return r, e
@@ -89,7 +86,7 @@ func (p *Provider) executeNativePreparation(ctx context.Context, r contracts.Pre
 		if e = os.MkdirAll(dir, 0700); e != nil {
 			return providers.PreparationResult{}, e
 		}
-		bootstrap := providers.NewBootstrap(r.DeviceID, r.PreparationID, "127.0.0.1", 0, providers.AllowedApps(r))
+		bootstrap := providers.NewBootstrap(r.DeviceID, r.PreparationID, "127.0.0.1", 0, providers.SystemApps(r))
 		bootstrap.CommandScript, e = appCommandPath(r)
 		if e != nil {
 			return providers.PreparationResult{}, e

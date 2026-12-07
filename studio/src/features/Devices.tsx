@@ -688,8 +688,8 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
             <div><dt>连接</dt><dd>{connectionLabel(selected.connection)}</dd></div>
             <div><dt>占用</dt><dd>{deviceOccupiedText(selected)}</dd></div>
             <div>
-              <dt>准备工作区</dt>
-              <dd>{selected.preparedWorkspace ? <code>{selected.preparedWorkspace}</code> : "未准备"}</dd>
+              <dt>执行器</dt>
+              <dd>{selected.ready ? "已准备" : "未准备"}</dd>
             </div>
             <div><dt>设备 ID</dt><dd><code>{selected.deviceId}</code></dd></div>
           </dl>
@@ -701,10 +701,8 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
           </div>
           <p className="devices-note">
             {selected.ready
-              ? `已为工作区 ${selected.preparedWorkspace} 准备好执行器，可以运行用例。`
-              : selected.preparedWorkspace
-                ? `本进程曾为工作区 ${selected.preparedWorkspace} 准备执行器，但当前执行会话未就绪，需要重新准备。`
-                : "这台设备还没有为当前工作区准备执行器。"}
+              ? "执行器已准备，可以运行有授权 App 的工作区用例。"
+              : "这台设备还没有准备执行器。"}
           </p>
         </section>
         <section className="devices-section">

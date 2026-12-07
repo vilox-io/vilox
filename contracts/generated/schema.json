@@ -5737,10 +5737,6 @@
           "type": "string",
           "description": "Case currently executing on this device; empty when no case is in flight."
         },
-        "preparedWorkspace": {
-          "type": "string",
-          "description": "Workspace this device was prepared for in this Engine process; empty when it has not been prepared."
-        },
         "ready": {
           "type": "boolean",
           "description": "Whether the device is prepared for automation in this Engine process."

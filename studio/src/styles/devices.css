@@ -181,7 +181,6 @@
   flex-direction: column;
   min-width: 0;
   min-height: 0;
-  border-right: 1px solid var(--border);
   background: var(--surface);
 }
 
@@ -611,7 +610,6 @@
   grid-template-rows: auto minmax(0, 1fr);
   min-width: 0;
   min-height: 0;
-  border-left: 1px solid var(--border);
   background: var(--surface);
 }
 
@@ -824,6 +822,8 @@
   display: grid;
   gap: 1px;
   width: 100%;
+  height: auto;
+  min-height: 42px;
   padding: 6px var(--s2);
   border: 0;
   border-bottom: 1px solid var(--border);

@@ -22,12 +22,14 @@ export function CodeView({
   onSave,
   onBlur,
   ariaLabel,
+  readOnly = false,
 }: {
   value: string;
-  onChange: (value: string) => void;
-  onSave: () => void;
-  onBlur: () => void;
+  onChange?: (value: string) => void;
+  onSave?: () => void;
+  onBlur?: () => void;
   ariaLabel: string;
+  readOnly?: boolean;
 }) {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
@@ -45,22 +47,24 @@ export function CodeView({
         syntaxHighlighting(typescriptHighlight),
         EditorView.lineWrapping,
         EditorState.tabSize.of(2),
+        EditorState.readOnly.of(readOnly),
+        EditorView.editable.of(!readOnly),
         EditorView.contentAttributes.of({ "aria-label": ariaLabel }),
         keymap.of([
           {
             key: "Mod-s",
             run: () => {
-              callbacks.current.onSave();
+              callbacks.current.onSave?.();
               return true;
             },
           },
         ]),
         EditorView.updateListener.of(update => {
-          if (update.docChanged && !syncing.current) callbacks.current.onChange(update.state.doc.toString());
+          if (update.docChanged && !syncing.current) callbacks.current.onChange?.(update.state.doc.toString());
         }),
         EditorView.domEventHandlers({
           blur: () => {
-            callbacks.current.onBlur();
+            callbacks.current.onBlur?.();
             return false;
           },
         }),
@@ -68,12 +72,12 @@ export function CodeView({
     });
     const editor = new EditorView({ state, parent: host.current });
     view.current = editor;
-    editor.focus();
+    if (!readOnly) editor.focus();
     return () => {
       view.current = null;
       editor.destroy();
     };
-  }, []);
+  }, [readOnly]);
 
   useEffect(() => {
     const editor = view.current;

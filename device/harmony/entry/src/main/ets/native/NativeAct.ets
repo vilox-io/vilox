@@ -199,10 +199,9 @@ function scrollObservation(frame: ActFrame, region: UINode, box: Array<number>, 
 // existing SDK primitives and ExecutionSession.step; this owns no input lane.
 export class NativeAct {
   private session: ExecutionSession;
-  private allowed: Array<string>;
   private port: ActPort;
-  constructor(session: ExecutionSession, allowed: Array<string>, port: ActPort) {
-    this.session = session; this.allowed = allowed; this.port = port;
+  constructor(session: ExecutionSession, port: ActPort) {
+    this.session = session; this.port = port;
   }
   private resolve(frame: ActFrame, target: NativeActTarget | undefined, result: NativeActResult,
     current: () => void, matched?: (count: number) => void): ResolvedTarget {
@@ -384,7 +383,7 @@ export class NativeAct {
       started = actNow();
     };
     try {
-      current(); if (!this.allowed.includes(request.app)) { throw new ActFailure('APP_OUT_OF_SCOPE'); }
+      current(); if (request.app === '') { throw new ActFailure('INVALID_REQUEST'); }
       const action = request.action;
       if (action.kind === 'type' && action.mode === 'keys') { throw new ActFailure('TEXT_ACTION_UNSUPPORTED'); }
       if (action.kind === 'longPress' && action.durationMs !== undefined && action.durationMs < 1500) { throw new ActFailure('INVALID_REQUEST'); }

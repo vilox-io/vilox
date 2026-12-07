@@ -10,11 +10,11 @@ import (
 )
 
 func (p *Provider) verifyConfiguration(ctx context.Context, t *lifecycleTransport, user string, config providers.NativeBootstrap) error {
-	apps, err := json.Marshal(config.AllowedApps)
+	apps, err := json.Marshal(config.SystemApps)
 	if err != nil {
 		return err
 	}
-	expected := fmt.Sprintf("Row: 0 deviceId=%s, preparationId=%s, allowedApps=%s, listenHost=%s, port=%d, commandScript=%s", config.DeviceID, config.PreparationID, apps, config.ListenHost, config.Port, config.CommandScript)
+	expected := fmt.Sprintf("Row: 0 deviceId=%s, preparationId=%s, systemApps=%s, listenHost=%s, port=%d, commandScript=%s", config.DeviceID, config.PreparationID, apps, config.ListenHost, config.Port, config.CommandScript)
 	raw, err := t.shell(ctx, []string{"content", "query", "--user", user, "--uri", "content://dev.vilox.mobile.bootstrap/configuration"})
 	if err != nil {
 		return err

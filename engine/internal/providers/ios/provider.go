@@ -243,7 +243,7 @@ func (p *Provider) ExecutePreparation(ctx context.Context, r contracts.Preparati
 		if e := os.MkdirAll(dir, 0700); e != nil {
 			return providers.PreparationResult{}, e
 		}
-		bootstrap := providers.NewBootstrap(r.DeviceID, r.PreparationID, endpoint.Hostname(), port, providers.AllowedApps(r))
+		bootstrap := providers.NewBootstrap(r.DeviceID, r.PreparationID, endpoint.Hostname(), port, providers.SystemApps(r))
 		snapshot = filepath.Join(products, providers.Parameter(r, "testDescriptor"))
 		testRun, e := p.readTestRun(ctx, snapshot)
 		if e != nil {
