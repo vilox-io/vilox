@@ -219,8 +219,14 @@ func (catalog Catalog) Check(baseline CatalogBaseline) CatalogCheckResult {
 		result.Reason = currentUnreadableReason(current)
 		return result
 	}
-	result.Current = current.Revision
-	if current.Revision != baseline.Revision {
+	currentRevision := baselineCurrentRevision(current, baseline)
+	if currentRevision == "" {
+		result.Status = CatalogCheckUnreadable
+		result.Reason = currentUnreadableReason(current)
+		return result
+	}
+	result.Current = currentRevision
+	if currentRevision != baseline.Revision {
 		result.Status = CatalogCheckUpdate
 		result.Reason = "entry package content digest changed"
 		return result
@@ -228,6 +234,22 @@ func (catalog Catalog) Check(baseline CatalogBaseline) CatalogCheckResult {
 	result.Status = CatalogCheckCurrent
 	result.Reason = "entry package content digest matches the installed baseline"
 	return result
+}
+
+// baselineCurrentRevision resolves what an installed baseline should be
+// compared against. Plugin installs record the vilox variant content digest as
+// their baseline, so the check compares against that same digest. Cases and
+// resources record the composite entry revision, so they compare against it.
+func baselineCurrentRevision(entry *CatalogEntry, baseline CatalogBaseline) string {
+	if baseline.Kind == "plugin" {
+		for _, variant := range entry.Variants {
+			if variant.Host == CatalogHostVilox {
+				return variant.Digest
+			}
+		}
+		return ""
+	}
+	return entry.Revision
 }
 
 func sortCatalogEntries(entries []CatalogEntry) {
