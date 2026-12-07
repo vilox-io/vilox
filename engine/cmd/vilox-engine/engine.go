@@ -201,7 +201,6 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 	n.Descriptors = protocolSources
 	defer func() { result = errors.Join(result, n.Close()) }()
 	n.ProxyPlatforms = providersByPlatform
-	n.IOSSysExtHost = c.iosSysExtHost
 	a.SetProxyPlanner(func(device contracts.Device) (contracts.DeviceProxy, bool) {
 		proxy, err := n.DeviceProxyPlan(device)
 		if err != nil {

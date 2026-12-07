@@ -30,7 +30,6 @@ type Launch struct {
 	Worker          string
 	Scrcpy          string
 	IOSWebInspector string
-	IOSSysExtHost   string
 	WebAssets       string
 	WebListen       string
 }
@@ -69,7 +68,6 @@ func (l *Launch) ResolvePayload(manifestPath string) error {
 	l.Worker = filepath.Join(base, "worker/dist/runner.js")
 	l.Scrcpy = filepath.Join(base, "native/scrcpy-server")
 	l.IOSWebInspector = filepath.Join(base, "bin/vilox-ios-webinspector")
-	l.IOSSysExtHost = filepath.Join(base, "ios-sysext", "ViloxIOSSimCaptureHost.app")
 	if l.WebAssets == "" {
 		l.WebAssets = filepath.Join(base, "web")
 	}
@@ -184,7 +182,6 @@ func (l Launch) start(ctx context.Context, explicit bool) (Status, error) {
 		l.Worker = filepath.Join(base, "worker/dist/runner.js")
 		l.Scrcpy = filepath.Join(base, "native/scrcpy-server")
 		l.IOSWebInspector = filepath.Join(base, "bin/vilox-ios-webinspector")
-		l.IOSSysExtHost = filepath.Join(base, "ios-sysext", "ViloxIOSSimCaptureHost.app")
 		if l.WebAssets == "" {
 			l.WebAssets = filepath.Join(base, "web")
 		}
@@ -219,7 +216,7 @@ func (l Launch) start(ctx context.Context, explicit bool) (Status, error) {
 	}
 	defer listener.Close()
 	args := []string{"--state", l.State, "--runtime-root", l.Paths.Root, "--ready-socket", readySocket}
-	for _, pair := range [][2]string{{"--socket", l.Socket}, {"--payload-manifest", l.Payload}, {"--node", l.Node}, {"--worker", l.Worker}, {"--scrcpy", l.Scrcpy}, {"--ios-webinspector", l.IOSWebInspector}, {"--ios-sysext-host", l.IOSSysExtHost}, {"--web-assets", l.WebAssets}, {"--web-listen", l.WebListen}} {
+	for _, pair := range [][2]string{{"--socket", l.Socket}, {"--payload-manifest", l.Payload}, {"--node", l.Node}, {"--worker", l.Worker}, {"--scrcpy", l.Scrcpy}, {"--ios-webinspector", l.IOSWebInspector}, {"--web-assets", l.WebAssets}, {"--web-listen", l.WebListen}} {
 		if pair[1] != "" {
 			args = append(args, pair[0], pair[1])
 		}
