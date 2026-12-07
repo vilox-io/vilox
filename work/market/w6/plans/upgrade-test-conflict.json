@@ -1,0 +1,18 @@
+{
+  "items": [
+    {
+      "entry": {
+        "sourceId": "vilox-cases",
+        "kind": "case",
+        "entryId": "test",
+        "revision": "sha256:0eed977d338f3ad44c95a65073c263d4c2fd896996cc39e6b2ec648482dae12a"
+      },
+      "fromRevision": "sha256:2aecc8f895fc2dd91ccf7fc54e7ce46ca2cf77a30649dc8cd242b3e45df11768",
+      "toRevision": "sha256:0eed977d338f3ad44c95a65073c263d4c2fd896996cc39e6b2ec648482dae12a",
+      "action": "upgrade",
+      "conflicts": [],
+      "missingPermissions": []
+    }
+  ],
+  "bindings": []
+}

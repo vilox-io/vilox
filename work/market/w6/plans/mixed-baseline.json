@@ -1,0 +1,54 @@
+{
+  "items": [
+    {
+      "entry": {
+        "sourceId": "vilox-cases",
+        "kind": "case",
+        "entryId": "e2e-hello",
+        "revision": "sha256:4a67daacb1750cae3ef32e9b2a5cbea7f88221cc4fc4d2d33d3243e14c75a956"
+      },
+      "action": "install",
+      "conflicts": [],
+      "missingPermissions": []
+    },
+    {
+      "entry": {
+        "sourceId": "business-ad-skills",
+        "kind": "plugin",
+        "entryId": "business-cli",
+        "revision": "cd8915a695fd6c186c3d99ec8e1d703f0f040c412b0b04a55eb262097cf9ea6d"
+      },
+      "action": "install",
+      "conflicts": [],
+      "missingPermissions": []
+    },
+    {
+      "entry": {
+        "sourceId": "vilox-cases",
+        "kind": "case",
+        "entryId": "test",
+        "revision": "sha256:e8a4cc0f5e3dcb9630ab7760b7b780a8b1129862a02ecf329061a8696fdf4beb"
+      },
+      "action": "publish",
+      "conflicts": [],
+      "missingPermissions": []
+    }
+  ],
+  "bindings": [],
+  "publishPreview": {
+    "targetSource": {
+      "sourceId": "vilox-cases",
+      "kind": "gitlab-cases",
+      "repository": "https://git.bilibili.co/xiqiang/vilox-cases.git",
+      "branch": "main",
+      "manifestPath": "cases/test/case.json",
+      "enabled": true
+    },
+    "files": [],
+    "branchRules": [],
+    "writer": {
+      "id": "caller",
+      "name": "caller"
+    }
+  }
+}
