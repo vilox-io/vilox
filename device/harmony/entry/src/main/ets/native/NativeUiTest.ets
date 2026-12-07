@@ -1,6 +1,6 @@
 import { NativePointers, UiTestBackend, NativeWindowHandle, NativeComponentHandle, AccessibilityScope,
   LayoutReadPurpose, LayoutBasis, NativeLayoutRead, ComponentLookupStage, NativeComponentSelector, ComponentSelectorKind,
-  NativeComponentBindingFacts, NativeComponentRect, NativePoint, NativeInputMode } from './UiTestBackend';
+  NativeComponentBindingFacts, NativeComponentRect, NativePoint } from './UiTestBackend';
 import http from '@ohos.net.http';
 import util from '@ohos.util';
 import { NativeAPIFailure, NativeComponentLookupFailure, ComponentLookupShape } from './NativeReadError';
@@ -207,8 +207,8 @@ export class NativeUiTest implements UiTestBackend {
   async click(x: number, y: number): Promise<void> { await this.call<Object>('Driver.click', await this.driverRef(), [x, y]); }
   async longClick(x: number, y: number, durationMs: number): Promise<void> { const point: Point = { x: x, y: y }; await this.call<Object>('Driver.longClickAt', await this.driverRef(), [point, durationMs]); }
   async doubleClick(x: number, y: number): Promise<void> { const point: Point = { x: x, y: y }; await this.call<Object>('Driver.doubleClickAt', await this.driverRef(), [point]); }
-  async inputText(point: NativePoint, text: string, mode: NativeInputMode): Promise<void> {
-    await this.call<Object>('Driver.inputText', await this.driverRef(), [point, text, mode]);
+  async inputFocusedText(text: string, deadline: number | undefined): Promise<void> {
+    await this.editor.type(text, deadline);
   }
   async pressBack(): Promise<void> { await this.call<Object>('Driver.pressBack', await this.driverRef(), []); }
   async pressHome(): Promise<void> { await this.call<Object>('Driver.pressHome', await this.driverRef(), []); }
@@ -251,14 +251,6 @@ export class NativeComponent implements NativeComponentHandle {
     return { value: this.kind === ComponentSelectorKind.ResourceId ? value : type, resource: { id: value, type: type, text: text, bounds: bounds } };
   }
   async click(): Promise<void> { await this.bridge.call<Object>('Component.click', this.ref, []); }
-  async inputText(text: string, mode: NativeInputMode): Promise<void> {
-    if (this.kind === ComponentSelectorKind.AccessibilityId) { throw new Error('legacy accessibility component text input unavailable'); }
-    await this.bridge.call<Object>('Component.inputText', this.ref, [text, mode]);
-  }
-  async clearText(): Promise<void> {
-    if (this.kind === ComponentSelectorKind.AccessibilityId) { throw new Error('legacy accessibility component text clear unavailable'); }
-    await this.bridge.call<Object>('Component.clearText', this.ref, []);
-  }
 }
 
 class BridgePointers implements NativePointers {

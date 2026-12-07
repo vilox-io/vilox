@@ -7,7 +7,7 @@ import { NativeReadAbandoned } from './NativeUiTest';
 import { ComponentChanges, componentSubscriptionTimeout } from './ComponentChanges';
 import { EditorLayoutReader } from './EditorLayout';
 import { UiTestBackend, NativeComponentHandle, NativeWindowHandle, NativeWindowFilter,
-  NativePoint, NativePointers, NativeInputMode, AccessibilityScope, LayoutReadPurpose, LayoutBasis, NativeLayoutRead,
+  NativePoint, NativePointers, AccessibilityScope, LayoutReadPurpose, LayoutBasis, NativeLayoutRead,
   NativeComponentSelector, ComponentSelectorKind, NativeComponentBindingFacts, NativeResourceComponentFacts, NativeComponentRect } from './UiTestBackend';
 
 class DirectSession {
@@ -157,8 +157,8 @@ export class DirectUiTest implements UiTestBackend {
   async click(x: number, y: number): Promise<void> { await this.invoke('Driver.click', () => this.session.driver.click(x, y)); }
   async longClick(x: number, y: number, durationMs: number): Promise<void> { await this.invoke('Driver.longClickAt', () => this.session.driver.longClickAt({ x: x, y: y }, durationMs)); }
   async doubleClick(x: number, y: number): Promise<void> { await this.invoke('Driver.doubleClickAt', () => this.session.driver.doubleClickAt({ x: x, y: y })); }
-  async inputText(point: NativePoint, text: string, mode: NativeInputMode): Promise<void> {
-    await this.invoke('Driver.inputText', () => this.session.driver.inputText(point, text, mode));
+  async inputFocusedText(text: string, deadline: number | undefined): Promise<void> {
+    await this.editor.type(text, deadline);
   }
   async pressBack(): Promise<void> { await this.invoke('Driver.pressBack', () => this.session.driver.pressBack()); }
   async pressHome(): Promise<void> { await this.invoke('Driver.pressHome', () => this.session.driver.pressHome()); }
@@ -191,12 +191,6 @@ class DirectComponent implements NativeComponentHandle {
     return { value: String(value) };
   }
   async click(): Promise<void> { await this.owner.invoke('UiComponent.click', () => this.component.click()); }
-  async inputText(text: string, mode: NativeInputMode): Promise<void> {
-    throw new Error('legacy accessibility component text input unavailable');
-  }
-  async clearText(): Promise<void> {
-    throw new Error('legacy accessibility component text clear unavailable');
-  }
 }
 
 class DirectResourceComponent implements NativeComponentHandle {
@@ -217,12 +211,6 @@ class DirectResourceComponent implements NativeComponentHandle {
     return facts;
   }
   async click(): Promise<void> { await this.owner.invoke('Component.click', () => this.component.click()); }
-  async inputText(text: string, mode: NativeInputMode): Promise<void> {
-    await this.owner.invoke('Component.inputText', () => this.component.inputText(text, mode));
-  }
-  async clearText(): Promise<void> {
-    await this.owner.invoke('Component.clearText', () => this.component.clearText());
-  }
 }
 
 class DirectPointers implements NativePointers {

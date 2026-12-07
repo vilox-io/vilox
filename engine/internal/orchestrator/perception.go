@@ -51,25 +51,30 @@ func (c *cellRun) observe(ctx context.Context, projection contracts.ObservationP
 	if err != nil {
 		return contracts.Observation{}, providers.RawObservation{}, err
 	}
+	observation, err := c.recordObservation(raw)
+	return observation, raw, err
+}
+
+func (c *cellRun) recordObservation(raw providers.RawObservation) (contracts.Observation, error) {
 	if err := providers.ValidateObservation(raw, c.device); err != nil {
-		return contracts.Observation{}, providers.RawObservation{}, err
+		return contracts.Observation{}, err
 	}
 	observation := normalizeObservation(c, raw)
 	if len(raw.Screenshot) != 0 {
 		item, err := c.putEvidence("screenshot", raw.Screenshot)
 		if err != nil {
-			return contracts.Observation{}, providers.RawObservation{}, err
+			return contracts.Observation{}, err
 		}
 		observation.ScreenshotRef = item.EvidenceID
 	}
 	if len(raw.Tree) != 0 {
 		tree, err := json.Marshal(raw.Tree)
 		if err != nil {
-			return contracts.Observation{}, providers.RawObservation{}, err
+			return contracts.Observation{}, err
 		}
 		item, err := c.putEvidence("tree", tree)
 		if err != nil {
-			return contracts.Observation{}, providers.RawObservation{}, err
+			return contracts.Observation{}, err
 		}
 		observation.TreeRef = item.EvidenceID
 	}
@@ -83,12 +88,25 @@ func (c *cellRun) observe(ctx context.Context, projection contracts.ObservationP
 			RunID: c.runID, CasePath: c.casePath, CaseID: c.cell.CaseID(),
 		})
 	}
-	return observation, raw, nil
+	return observation, nil
 }
 
 func (c *cellRun) observeTree(ctx context.Context) (contracts.Observation, error) {
 	observation, _, err := c.observe(ctx, contracts.ObserveTree)
 	return observation, err
+}
+
+func (c *cellRun) observeCondition(ctx context.Context, condition string, selector contracts.Selector) (contracts.Observation, error) {
+	if observer, ok := c.provider.(interface {
+		ObserveCandidate(context.Context, contracts.Device, contracts.Selector, string) (providers.RawObservation, error)
+	}); ok && condition == "visible" {
+		raw, err := observer.ObserveCandidate(ctx, c.device, selector, condition)
+		if err != nil {
+			return contracts.Observation{}, err
+		}
+		return c.recordObservation(raw)
+	}
+	return c.observeTree(ctx)
 }
 
 func normalizeObservation(c *cellRun, raw providers.RawObservation) contracts.Observation {
@@ -173,7 +191,7 @@ func (o *Orchestrator) waitOperation(ctx context.Context, c *cellRun, params map
 	deadline := time.Now().Add(timeout)
 	var lastActual string
 	for {
-		observation, err := c.observeTree(ctx)
+		observation, err := c.observeCondition(ctx, condition, selector)
 		if err != nil {
 			if err = settleObservationConflict(ctx, deadline, err); err == nil {
 				continue
@@ -231,7 +249,7 @@ func (o *Orchestrator) checkUI(ctx context.Context, c *cellRun, params map[strin
 	deadline := time.Now().Add(timeout)
 	var lastActual string
 	for {
-		observation, err := c.observeTree(ctx)
+		observation, err := c.observeCondition(ctx, matcher, selector)
 		if err != nil {
 			if err = settleObservationConflict(ctx, deadline, err); err == nil {
 				continue
