@@ -781,60 +781,30 @@ export class NativeExecutor implements ActPort {
     const params = command.params as Params;
     const selected = frame.nodes.filter((node: UINode) => node.nodeId === params.selector?.nodeId);
     if (selected.length !== 1 || selected[0].editable !== true) { return this.completion('rejected', 'native_editable_target_unverified'); }
-    // Harmony's component inventory returns no App widgets once the software
-    // keyboard owns focus, by either public selector. The focused editor still
-    // exists in the unfiltered editor window; bind that retained identity and
-    // dispatch text through its point instead of re-entering the empty inventory.
     const captured = this.capturedTarget(params.selector, command);
-    await this.editorBinding(captured, command, task);
-    const identity = captured.identity;
+    const component = await this.find(params.selector, command, task);
     const bounds = selected[0].bounds;
     if (bounds[2] <= bounds[0] || bounds[3] <= bounds[1]) { return this.completion('rejected', 'text_target_unavailable'); }
     const point: NativePoint = { x: Math.floor((bounds[0] + bounds[2]) / 2), y: Math.floor((bounds[1] + bounds[3]) / 2) };
     const text = params.text!;
     const original = selected[0].text;
-    if (params.replace) {
-      // Component.clearText deletes once per old UTF-8 byte, so a long value
-      // exhausts the step deadline and poisons the session. The SDK's constant
-      // key sequence selects all and deletes in two actions, but those key
-      // completions alone do not prove that this editor became empty.
-      const clearToken = original.length === 0 ? undefined : await this.driver.changeToken();
-      await this.dispatchCurrent(command, task, frame, async () => {
-        await this.driver.click(point.x, point.y);
-        await this.driver.triggerCombineKeys(keyCode.KeyCode.KEYCODE_CTRL_LEFT, keyCode.KeyCode.KEYCODE_A);
-        await this.driver.triggerKey(keyCode.KeyCode.KEYCODE_DEL);
-      }, undefined, { api: 'Driver.triggerKey', coordinateSpace: 'display_px', points: [[point.x, point.y]] });
-      await this.waitForChange(clearToken, () => this.session.check(task), task);
-      let cleared: string;
-      try { cleared = await this.editorText(captured, command, task); }
-      catch (error) {
-        const code = nativeSDKCode(error as Object);
-        return this.completion('failed', 'text_input_clear_readback_failed' + (code === undefined ? '' : ' sdkCode=' + String(code)));
-      }
-      if (cleared !== '') { return this.completion('failed', 'text_input_clear_readback_mismatch'); }
-    }
+    // Typed input, never paste: the clipboard candidate bar on this platform
+    // does not commit into an application editor, so a paste completion is not
+    // evidence the editor received the value. Component.inputText types each
+    // character into the bound component. addition selects append versus
+    // overwrite; an empty overwrite is clearText, the only empty-input form.
     if (text.length > 0) {
       const insertToken = await this.driver.changeToken();
       await this.dispatchCurrent(command, task, frame, async () => {
-        await this.driver.inputText(point, text, { addition: true, paste: true });
-      }, undefined, { api: 'Driver.inputText', coordinateSpace: 'display_px', points: [[point.x, point.y]] });
+        await component.inputText(text, { addition: !params.replace, paste: false });
+      }, undefined, { api: 'Component.inputText', coordinateSpace: 'sdk_component_text_target', points: [[point.x, point.y]] });
       await this.waitForChange(insertToken, () => this.session.check(task), task);
-      let pasted: string;
-      try { pasted = await this.editorText(captured, command, task); }
-      catch (error) {
-        const code = nativeSDKCode(error as Object);
-        return this.completion('failed', 'text_input_completed_readback_failed' + (code === undefined ? '' : ' sdkCode=' + String(code)));
-      }
-      // UiTest literal paste can prepend one separating space. Confirm that
-      // exact shape before removing the character; never strip an App value.
-      if (pasted === ' ' + text) {
-        const trimToken = await this.driver.changeToken();
-        await this.dispatchCurrent(command, task, frame, async () => {
-          await this.driver.triggerCombineKeys(keyCode.KeyCode.KEYCODE_CTRL_LEFT, keyCode.KeyCode.KEYCODE_MOVE_HOME);
-          await this.driver.triggerKey(keyCode.KeyCode.KEYCODE_FORWARD_DEL);
-        }, undefined, { api: 'Driver.triggerKey', coordinateSpace: 'display_px', points: [[point.x, point.y]] });
-        await this.waitForChange(trimToken, () => this.session.check(task), task);
-      }
+    } else if (params.replace) {
+      const clearToken = original.length === 0 ? undefined : await this.driver.changeToken();
+      await this.dispatchCurrent(command, task, frame, async () => {
+        await component.clearText();
+      }, undefined, { api: 'Component.clearText', coordinateSpace: 'sdk_component_text_target', points: [[point.x, point.y]] });
+      await this.waitForChange(clearToken, () => this.session.check(task), task);
     }
     const expected = params.replace ? text : original + text;
     const basis = 'text_input_completed_readback_failed';
