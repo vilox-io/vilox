@@ -21,17 +21,12 @@ import (
 type capturePlane struct {
 	mu              sync.Mutex
 	proxyMu         sync.Mutex
-	workspaceID     string
-	workspaceRoot   string
-	hosts           []string
+	workspaces      map[string]*captureWorkspace
 	devices         map[string]*captureDevice
 	endpoints       map[string]*captureEndpoint
 	deviceMocks     map[string][]Rule
 	mockAttempts    map[string]string
 	mockStates      map[string]*mockSequenceState
-	sceneRules      []Rule
-	sceneWorkspace  string
-	environment     *networkEnvironment
 	macProxyStarted bool
 }
 
@@ -45,10 +40,28 @@ type captureDevice struct {
 	Address   string
 	Key       string
 	Port      int
+	Workspace string
+	OwnerKind captureOwnerKind
+	OwnerID   string
 	Reverse   bool
 	SystemSet bool
 	Active    bool
 }
+
+type captureWorkspace struct {
+	root        string
+	hosts       []string
+	environment *networkEnvironment
+	sceneRules  []Rule
+	sceneLoaded bool
+}
+
+type captureOwnerKind string
+
+const (
+	captureOwnerManual captureOwnerKind = "manual"
+	captureOwnerRun    captureOwnerKind = "run"
+)
 
 type DeviceProxyMode string
 
@@ -107,6 +120,7 @@ func (ep *captureEndpoint) close() error {
 
 func newCapturePlane() *capturePlane {
 	return &capturePlane{
+		workspaces:   map[string]*captureWorkspace{},
 		devices:      map[string]*captureDevice{},
 		endpoints:    map[string]*captureEndpoint{},
 		deviceMocks:  map[string][]Rule{},
@@ -115,47 +129,107 @@ func newCapturePlane() *capturePlane {
 	}
 }
 
-// SetWorkspace records the workspace whose mocks and capture hosts are active.
-func (n *Netplane) SetWorkspace(ctx context.Context, workspace string) error {
+// captureWorkspaceState loads or refreshes one workspace's capture hosts,
+// upstream environment and file root. Capture state is scoped to the caller's
+// workspace; it is never a process-wide active selection.
+func (n *Netplane) captureWorkspaceState(ctx context.Context, workspace string) (*captureWorkspace, error) {
 	if n == nil || n.capture == nil || workspace == "" {
-		return nil
+		return nil, errors.New("CAPTURE_WORKSPACE_REQUIRED")
 	}
 	var w contracts.Workspace
 	if _, err := n.DB.GetInWorkspace(ctx, "workspace", workspace, workspace, &w); err != nil {
-		return err
+		return nil, err
 	}
 	var environment *networkEnvironment
 	if w.NetworkEnvironment != nil {
 		compiled, err := compileNetworkEnvironment(*w.NetworkEnvironment)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		environment = compiled
 	}
 	n.capture.mu.Lock()
-	n.capture.workspaceID = workspace
-	n.capture.workspaceRoot = w.Root
-	n.capture.hosts = append([]string(nil), w.CaptureHosts...)
-	n.capture.environment = environment
+	state := n.capture.workspaces[workspace]
+	if state == nil {
+		state = &captureWorkspace{}
+		n.capture.workspaces[workspace] = state
+	}
+	state.root = w.Root
+	state.hosts = append([]string(nil), w.CaptureHosts...)
+	state.environment = environment
+	n.capture.mu.Unlock()
+	return state, nil
+}
+
+// RefreshWorkspace reloads durable network configuration into the scoped
+// capture cache after an env mutation. Capture startup calls the same loader,
+// so callers no longer select one global active workspace.
+func (n *Netplane) RefreshWorkspace(ctx context.Context, workspace string) error {
+	if n == nil || n.capture == nil || workspace == "" {
+		return nil
+	}
+	_, err := n.captureWorkspaceState(ctx, workspace)
+	return err
+}
+
+func (n *Netplane) workspaceSceneState(ctx context.Context, workspace string) (*captureWorkspace, error) {
+	state, err := n.captureWorkspaceState(ctx, workspace)
+	if err != nil {
+		return nil, err
+	}
+	n.capture.mu.Lock()
+	loaded := state.sceneLoaded
+	root := state.root
+	n.capture.mu.Unlock()
+	if !loaded {
+		if err := n.reloadWorkspaceScene(workspace, root); err != nil {
+			return nil, err
+		}
+	}
+	return state, nil
+}
+
+func (n *Netplane) reloadWorkspaceScene(workspace, root string) error {
+	rules, err := CompileScene(root)
+	if err != nil {
+		return err
+	}
+	n.capture.mu.Lock()
+	state := n.capture.workspaces[workspace]
+	if state != nil && state.root == root {
+		state.sceneRules = rules
+		state.sceneLoaded = true
+	}
 	n.capture.mu.Unlock()
 	return nil
 }
 
-// EnsureDevice opens the device's fixed proxy port and routes the device to it.
-// Android uses a global setting, HarmonyOS simulator a reverse route, iOS
-// simulator the Mac system proxy; physical devices use the LAN address.
-func (n *Netplane) EnsureDevice(ctx context.Context, device contracts.Device) (string, error) {
+// EnsureManualDevice starts or joins a manual capture endpoint in the caller's
+// workspace. Runs may reuse this endpoint, but only manual capture.stop owns
+// its lifecycle.
+func (n *Netplane) EnsureManualDevice(ctx context.Context, device contracts.Device, workspace string) (string, error) {
+	return n.ensureDevice(ctx, device, workspace, captureOwnerManual, "")
+}
+
+// EnsureRunDevice is the run-owned form of capture setup. The device session
+// remembers which run acquired it, so batch cleanup releases only that run's
+// resources and never stops a user's manual capture session.
+func (n *Netplane) EnsureRunDevice(ctx context.Context, device contracts.Device, workspace, runID string) (string, error) {
+	return n.ensureDevice(ctx, device, workspace, captureOwnerRun, runID)
+}
+
+func (n *Netplane) ensureDevice(ctx context.Context, device contracts.Device, workspace string, ownerKind captureOwnerKind, ownerID string) (string, error) {
 	if n == nil || n.capture == nil {
 		return "", errors.New("NETPLANE_UNAVAILABLE")
 	}
-	if err := n.ensureCaptureWorkspace(ctx); err != nil {
+	if workspace == "" {
+		return "", errors.New("CAPTURE_WORKSPACE_REQUIRED")
+	}
+	if _, err := n.workspaceSceneState(ctx, workspace); err != nil {
 		return "", err
 	}
 	ca, err := HostCA(n.DB)
 	if err != nil {
-		return "", err
-	}
-	if err := n.ensureSceneLoaded(); err != nil {
 		return "", err
 	}
 	identity := device.PlatformIdentityRef
@@ -185,6 +259,32 @@ func (n *Netplane) EnsureDevice(ctx context.Context, device contracts.Device) (s
 	key := strconv.Itoa(port)
 
 	n.capture.mu.Lock()
+	if current := n.capture.devices[device.DeviceID]; current != nil && current.Active {
+		if current.Workspace != workspace {
+			n.capture.mu.Unlock()
+			return "", fmt.Errorf("CAPTURE_WORKSPACE_CONFLICT: device %s already captures in another workspace", device.DeviceID)
+		}
+		if current.Key != key {
+			n.capture.mu.Unlock()
+			return "", fmt.Errorf("CAPTURE_DEVICE_CONFLICT: device %s already uses a different capture port", device.DeviceID)
+		}
+		reusable := false
+		switch ownerKind {
+		case captureOwnerManual:
+			reusable = current.OwnerKind == captureOwnerManual
+		case captureOwnerRun:
+			reusable = current.OwnerKind == captureOwnerManual || current.OwnerKind == captureOwnerRun && current.OwnerID == ownerID
+		}
+		if !reusable {
+			n.capture.mu.Unlock()
+			return "", fmt.Errorf("CAPTURE_OWNER_CONFLICT: device %s already has an active capture owner", device.DeviceID)
+		}
+		n.capture.mu.Unlock()
+		if err := n.ensureMockWatcher(ctx, workspace); err != nil {
+			return "", err
+		}
+		return proxy, nil
+	}
 	ep := n.capture.endpoints[key]
 	if ep == nil {
 		listener, listenErr := net.Listen("tcp", net.JoinHostPort(listenHost, strconv.Itoa(port)))
@@ -194,7 +294,7 @@ func (n *Netplane) EnsureDevice(ctx context.Context, device contracts.Device) (s
 		}
 		ep = &captureEndpoint{
 			proxy: proxy, port: port, ca: ca, listener: listener,
-			workspace: n.capture.workspaceID,
+			workspace: workspace,
 			conns:     map[net.Conn]struct{}{},
 			devices:   map[string]bool{}, byID: map[string]*Flow{},
 		}
@@ -212,25 +312,34 @@ func (n *Netplane) EnsureDevice(ctx context.Context, device contracts.Device) (s
 				go n.serveCaptureConn(ep, conn)
 			}
 		}()
+	} else {
+		if ep.workspace != workspace {
+			n.capture.mu.Unlock()
+			return "", fmt.Errorf("CAPTURE_WORKSPACE_CONFLICT: capture port %d is active in another workspace", port)
+		}
 	}
-	ep.workspace = n.capture.workspaceID
 	ep.devices[device.DeviceID] = true
-	n.capture.devices[device.DeviceID] = &captureDevice{Device: device, Address: proxy, Key: key, Port: port, Active: true}
-	workspace := n.capture.workspaceID
+	n.capture.devices[device.DeviceID] = &captureDevice{Device: device, Address: proxy, Key: key, Port: port, Workspace: workspace, OwnerKind: ownerKind, OwnerID: ownerID, Active: true}
 	n.capture.mu.Unlock()
+	fail := func(err error) (string, error) {
+		if stopErr := n.stopDevice(context.WithoutCancel(ctx), device.DeviceID, workspace, ownerKind, ownerID); stopErr != nil {
+			return "", errors.Join(err, stopErr)
+		}
+		return "", err
+	}
 
 	if err := n.ensureMockWatcher(ctx, workspace); err != nil {
-		return "", err
+		return fail(err)
 	}
 
 	if iosSimulator {
 		if err := n.enableMacSystemProxy(ctx, device.DeviceID, port); err != nil {
-			return "", err
+			return fail(err)
 		}
 	}
 	if device.Platform == "android" {
 		if err := n.setDeviceProxy(ctx, device, proxy); err != nil {
-			return "", err
+			return fail(err)
 		}
 		n.capture.mu.Lock()
 		n.capture.devices[device.DeviceID].SystemSet = true
@@ -238,14 +347,14 @@ func (n *Netplane) EnsureDevice(ctx context.Context, device contracts.Device) (s
 	}
 	if device.Platform == "harmony" && device.Kind == "simulator" {
 		if err := n.setDeviceProxy(ctx, device, proxy); err != nil {
-			return "", err
+			return fail(err)
 		}
 		n.capture.mu.Lock()
 		n.capture.devices[device.DeviceID].Reverse = true
 		n.capture.mu.Unlock()
 	} else if device.Kind == "simulator" && device.Platform == "android" {
 		if err := addDeviceReverse(ctx, device, port); err != nil {
-			return "", err
+			return fail(err)
 		}
 		n.capture.mu.Lock()
 		n.capture.devices[device.DeviceID].Reverse = true
@@ -323,40 +432,21 @@ func (n *Netplane) setDeviceProxy(ctx context.Context, device contracts.Device, 
 	return nil
 }
 
-func (n *Netplane) ensureSceneLoaded() error {
-	n.capture.mu.Lock()
-	loaded := n.capture.workspaceID != "" && n.capture.sceneWorkspace == n.capture.workspaceID
-	n.capture.mu.Unlock()
-	if loaded {
-		return nil
-	}
-	return n.reloadScene()
+// StopManualDevice releases a user-owned capture session in the given
+// workspace. It refuses to stop a run-owned session because capture.stop does
+// not own resources created by a run.
+func (n *Netplane) StopManualDevice(ctx context.Context, deviceID, workspace string) error {
+	return n.stopDevice(ctx, deviceID, workspace, captureOwnerManual, "")
 }
 
-func (n *Netplane) ensureCaptureWorkspace(ctx context.Context) error {
-	n.capture.mu.Lock()
-	workspace := n.capture.workspaceID
-	n.capture.mu.Unlock()
-	if workspace != "" {
-		return nil
-	}
-	rows, err := n.DB.List(ctx, "workspace", "")
-	if err != nil {
-		return err
-	}
-	if len(rows) != 1 {
-		return errors.New("CAPTURE_WORKSPACE_UNAVAILABLE")
-	}
-	var w contracts.Workspace
-	if err := contracts.DecodeJSON(rows[0], &w); err != nil {
-		return err
-	}
-	return n.SetWorkspace(ctx, w.WorkspaceID)
+// StopRunDevice releases a run-owned capture session. When the device session
+// is user-owned the run was only a consumer, so cleanup intentionally leaves
+// the manual capture active.
+func (n *Netplane) StopRunDevice(ctx context.Context, deviceID, workspace, runID string) error {
+	return n.stopDevice(ctx, deviceID, workspace, captureOwnerRun, runID)
 }
 
-// StopDevice releases the active proxy settings for one device and closes the
-// listener when no device still uses it.
-func (n *Netplane) StopDevice(ctx context.Context, deviceID string) error {
+func (n *Netplane) stopDevice(ctx context.Context, deviceID, workspace string, ownerKind captureOwnerKind, ownerID string) error {
 	if n == nil || n.capture == nil {
 		return nil
 	}
@@ -368,24 +458,41 @@ func (n *Netplane) StopDevice(ctx context.Context, deviceID string) error {
 		n.capture.mu.Unlock()
 		return nil
 	}
+	if !device.Active {
+		n.capture.mu.Unlock()
+		return nil
+	}
+	if device.Workspace != workspace {
+		n.capture.mu.Unlock()
+		return fmt.Errorf("CAPTURE_WORKSPACE_CONFLICT: device %s captures in another workspace", deviceID)
+	}
+	owned := device.OwnerKind == ownerKind && (ownerKind != captureOwnerRun || device.OwnerID == ownerID)
+	if !owned && ownerKind == captureOwnerManual {
+		n.capture.mu.Unlock()
+		return fmt.Errorf("CAPTURE_OWNER_CONFLICT: device %s capture is owned by a run", deviceID)
+	}
+	if !owned {
+		n.capture.mu.Unlock()
+		return nil
+	}
+	ep := n.capture.endpoints[device.Key]
 	device.Active = false
 	systemSet := device.SystemSet
 	reverse := device.Reverse
 	device.SystemSet = false
 	device.Reverse = false
 	remaining := false
-	var ep *captureEndpoint
 	for _, current := range n.capture.devices {
 		if current.Active && current.Key == device.Key {
 			remaining = true
 			break
 		}
 	}
-	ep = n.capture.endpoints[device.Key]
 	if ep != nil {
 		delete(ep.devices, deviceID)
 	}
-	if !remaining {
+	closeEndpoint := ep != nil && !remaining
+	if closeEndpoint {
 		delete(n.capture.endpoints, device.Key)
 	}
 	iosRemaining := false
@@ -401,7 +508,7 @@ func (n *Netplane) StopDevice(ctx context.Context, deviceID string) error {
 	}
 	n.capture.mu.Unlock()
 	var result error
-	if ep != nil && !remaining {
+	if ep != nil && closeEndpoint {
 		result = errors.Join(result, ep.close())
 	}
 	if n.proxyProvider(device.Device.Platform) != nil {
@@ -542,39 +649,21 @@ func (n *Netplane) ClearDeviceMocks(deviceID string) {
 	n.capture.mu.Unlock()
 }
 
-// ReloadScene recompiles the selected mock scene and applies it to every port.
-func (n *Netplane) ReloadScene() error {
+// ReloadScene recompiles one workspace's selected mock scene. The compiled
+// rules are stored on that workspace's capture state, so concurrent endpoints
+// keep independent scene behavior.
+func (n *Netplane) ReloadScene(workspace string) error {
 	if n == nil || n.capture == nil {
 		return nil
 	}
-	n.capture.mu.Lock()
-	hasPorts := len(n.capture.endpoints) != 0
-	if !hasPorts {
-		n.capture.sceneWorkspace = ""
-	}
-	n.capture.mu.Unlock()
-	if !hasPorts {
-		return nil
-	}
-	return n.reloadScene()
-}
-
-func (n *Netplane) reloadScene() error {
-	if err := n.ensureCaptureWorkspace(context.Background()); err != nil {
+	state, err := n.captureWorkspaceState(context.Background(), workspace)
+	if err != nil {
 		return err
 	}
 	n.capture.mu.Lock()
-	workspace := n.capture.workspaceID
-	root := n.capture.workspaceRoot
+	root := state.root
 	n.capture.mu.Unlock()
-	rules, err := CompileScene(root)
-	if err == nil {
-		n.capture.mu.Lock()
-		n.capture.sceneRules = rules
-		n.capture.sceneWorkspace = workspace
-		n.capture.mu.Unlock()
-	}
-	return err
+	return n.reloadWorkspaceScene(workspace, root)
 }
 
 func (n *Netplane) CaptureCA(ctx context.Context, deviceID string) (map[string]any, error) {
@@ -648,10 +737,13 @@ func (n *Netplane) advanceMockSequence(deviceID string, rule Rule) (*Rule, strin
 	return &rule, state.Exhaustion
 }
 
-func (n *Netplane) matchCaptureRule(ctx context.Context, deviceID string, r *http.Request, requestBody []byte, truncated bool, requestBodySHA256 string) (*Rule, error) {
+func (n *Netplane) matchCaptureRule(ctx context.Context, workspace, deviceID string, r *http.Request, requestBody []byte, truncated bool, requestBodySHA256 string) (*Rule, error) {
 	n.capture.mu.Lock()
 	deviceRules := append([]Rule{}, n.capture.deviceMocks[deviceID]...)
-	sceneRules := append([]Rule{}, n.capture.sceneRules...)
+	var sceneRules []Rule
+	if state := n.capture.workspaces[workspace]; state != nil {
+		sceneRules = append([]Rule{}, state.sceneRules...)
+	}
 	n.capture.mu.Unlock()
 	if rule, err := selectCaptureRule(ctx, deviceRules, r, requestBody, truncated, requestBodySHA256); err != nil || rule != nil {
 		return rule, err

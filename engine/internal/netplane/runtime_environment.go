@@ -31,12 +31,12 @@ func (n *Netplane) SetCaptureHosts(ctx context.Context, workspace string, hosts 
 	if n == nil || n.capture == nil {
 		return nil
 	}
-	if err := n.SetWorkspace(ctx, workspace); err != nil {
+	if err := n.RefreshWorkspace(ctx, workspace); err != nil {
 		return err
 	}
 	n.capture.mu.Lock()
-	if n.capture.workspaceID == workspace {
-		n.capture.hosts = append([]string{}, hosts...)
+	if state := n.capture.workspaces[workspace]; state != nil {
+		state.hosts = append([]string{}, hosts...)
 	}
 	n.capture.mu.Unlock()
 	return nil
@@ -46,10 +46,10 @@ func (n *Netplane) ApplyEnvironment(ctx context.Context, workspace string) ([]st
 	if n == nil || n.capture == nil {
 		return []string{}, nil
 	}
-	if err := n.SetWorkspace(ctx, workspace); err != nil {
+	if err := n.RefreshWorkspace(ctx, workspace); err != nil {
 		return nil, err
 	}
-	if err := n.ReloadScene(); err != nil {
+	if err := n.ReloadScene(workspace); err != nil {
 		return nil, err
 	}
 	return []string{workspace}, nil

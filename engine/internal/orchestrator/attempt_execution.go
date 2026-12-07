@@ -148,10 +148,6 @@ func (o *Orchestrator) ExecuteCell(ctx context.Context, job CellJob) error {
 		return nil
 	}
 	if o.Net != nil {
-		if err := o.Net.SetWorkspace(ctx, c.workspaceID); err != nil {
-			reason = operationFailure(err)
-			return nil
-		}
 		if captureInUse(c.workspace, c.test, rules) {
 			if caReason := caNotInstalled(ctx, o.Net, c.device); caReason != "" {
 				reason = caReason
@@ -159,7 +155,7 @@ func (o *Orchestrator) ExecuteCell(ctx context.Context, job CellJob) error {
 			}
 			c.caChecked = true
 		}
-		if _, err := o.Net.EnsureDevice(ctx, c.device); err != nil {
+		if _, err := o.Net.EnsureRunDevice(ctx, c.device, c.workspaceID, c.runID); err != nil {
 			reason = errs.CodeOf(err)
 			if reason == "" {
 				reason = "CAPTURE_UNAVAILABLE"

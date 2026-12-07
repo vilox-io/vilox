@@ -56,25 +56,29 @@ func (n *Netplane) FlowsSince(deviceID string, seq int64) []FlowSummary {
 	if n == nil || n.capture == nil {
 		return []FlowSummary{}
 	}
-	return n.captureFlows(deviceID, "", seq)
+	return n.captureFlows("", deviceID, "", seq)
 }
 
-func (n *Netplane) CaptureFlows(deviceID, query string, seq int64) []FlowSummary {
+func (n *Netplane) CaptureFlows(workspace, deviceID, query string, seq int64) []FlowSummary {
 	if n == nil || n.capture == nil {
 		return []FlowSummary{}
 	}
-	return n.captureFlows(deviceID, query, seq)
+	return n.captureFlows(workspace, deviceID, query, seq)
 }
 
-func (n *Netplane) captureFlows(deviceID, query string, seq int64) []FlowSummary {
+func (n *Netplane) captureFlows(workspace, deviceID, query string, seq int64) []FlowSummary {
 	n.capture.mu.Lock()
 	addresses := map[string]bool{}
 	if deviceID == "" {
-		for address := range n.capture.endpoints {
-			addresses[address] = true
+		for address, ep := range n.capture.endpoints {
+			if workspace == "" || ep.workspace == workspace {
+				addresses[address] = true
+			}
 		}
 	} else if device := n.capture.devices[deviceID]; device != nil {
-		addresses[device.Key] = true
+		if workspace == "" || device.Workspace == workspace {
+			addresses[device.Key] = true
+		}
 	}
 	endpoints := make([]*captureEndpoint, 0, len(addresses))
 	for address := range addresses {
@@ -104,7 +108,7 @@ func (n *Netplane) captureFlows(deviceID, query string, seq int64) []FlowSummary
 	return result
 }
 
-func (n *Netplane) Flow(id string) (Flow, error) {
+func (n *Netplane) Flow(workspace, id string) (Flow, error) {
 	if n == nil || n.capture == nil {
 		return Flow{}, errors.New("NOT_FOUND")
 	}
@@ -115,6 +119,9 @@ func (n *Netplane) Flow(id string) (Flow, error) {
 	}
 	n.capture.mu.Unlock()
 	for _, ep := range endpoints {
+		if ep.workspace != workspace {
+			continue
+		}
 		ep.mu.RLock()
 		flow := ep.byID[id]
 		if flow != nil {
