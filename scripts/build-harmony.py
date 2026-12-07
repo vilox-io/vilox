@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build an unsigned local HAP with the installed official DevEco SDK; no device commands."""
+"""Build a signed local HAP with the installed official DevEco SDK; no device commands."""
 from pathlib import Path
 import argparse,hashlib,json,os,subprocess,tempfile,time,zipfile
 ROOT=Path(__file__).resolve().parent.parent
@@ -62,7 +62,7 @@ if result.returncode:
  # Keep the actual failure in the caller's immutable verification log too.
  print(log.read_text(errors='replace'),end='')
 if result.returncode == 0 and args.project == 'device/harmony':
- artifact=project/('entry/build/default/outputs/'+args.target+'/entry-'+args.target+'-unsigned.hap')
+ artifact=project/('entry/build/default/outputs/'+args.target+'/entry-'+args.target+'-signed.hap')
  with zipfile.ZipFile(artifact) as archive:
   code=archive.read('ets/modules.abc')
   if not code: raise SystemExit('Built Harmony bytecode is empty')
@@ -73,7 +73,7 @@ if result.returncode == 0 and args.project == 'device/harmony':
    expected=(project/('entry/src/main/resources/rawfile/'+name)).read_bytes()
    if packaged!=expected or source.encode()+b'\0' not in packaged: raise SystemExit('Built Harmony HAP contains a stale UiTest bridge: '+architecture)
 if result.returncode == 0 and args.project == 'lab/app/harmony':
- artifact=project/('entry/build/default/outputs/'+args.target+'/entry-'+args.target+'-unsigned.hap')
+ artifact=project/('entry/build/default/outputs/'+args.target+'/entry-'+args.target+'-signed.hap')
  with zipfile.ZipFile(artifact) as archive:
   if json.loads(archive.read('module.json'))['app']['versionCode'] != args.version_code: raise SystemExit('Built Lab HAP has a different build number')
 print(str(log));raise SystemExit(result.returncode)
