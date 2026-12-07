@@ -1,5 +1,6 @@
 import {asset} from "./author.js";
 import { randomUUID } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
 import { ownOperation, sendOperation, op, OpError } from "./operation.js";
 import { runtime } from "./runtime.js";
 import { duration } from "./duration.js";
@@ -14,6 +15,8 @@ export type NetworkRequestMatcher = Pick<NetworkRequestMatch, "query" | "headers
 export interface NetworkRequestAssertion {
   toHaveBeenCalled(options?: NetworkAssertionOptions): Promise<CheckResult>;
   toHaveBeenCalledWith(matcher: NetworkRequestMatcher, options?: NetworkAssertionOptions): Promise<CheckResult>;
+  toHaveNotBeenCalledWithin(options: { withinMs: number; signal?: AbortSignal }): Promise<CheckResult>;
+  toHaveNotBeenCalledWithinWith(matcher: NetworkRequestMatcher, options: { withinMs: number; signal?: AbortSignal }): Promise<CheckResult>;
 }
 export interface NetworkMockHandle extends NetworkMockRegistration { stop(): Promise<NetworkMockMutation> }
 export interface NetworkRecordingHandle extends NetworkRecording { stop(options?: {signal?: AbortSignal}): Promise<NetworkRecording> }
@@ -33,15 +36,35 @@ export class NetworkRequestExpectation {
       ...(obligationId === undefined ? {} : {obligationId})};
     return ownOperation(() => sendOperation<NetworkRequestResult>("net.request", params, readSignal(options.signal)));
   }
+  private readAbsent(match: NetworkRequestMatch, withinMs: number, obligationId: string, signal?: AbortSignal): Promise<NetworkRequestResult> {
+    if (!Number.isSafeInteger(withinMs) || withinMs < 1) throw new OpError("NETWORK_NEGATIVE_WINDOW_INVALID", { withinMs });
+    return ownOperation(async () => {
+      const combined = readSignal(signal);
+      const recording = await sendOperation<NetworkRecording>("net.record.start", { match }, combined);
+      await delay(withinMs, undefined, { signal: combined });
+      await sendOperation<NetworkRecording>("net.record.stop", { recordingId: recording.recordingId }, combined);
+      return sendOperation<NetworkRequestResult>("net.request", { match, recordingId: recording.recordingId, times: 0, obligationId }, combined);
+    });
+  }
   assertion(obligationId = this.obligationId): NetworkRequestAssertion {
     const check = (match: NetworkRequestMatch, options: NetworkAssertionOptions = {}) => ownOperation(async () => {
       const result = await this.read(match, options, obligationId);
       if (!result.check) throw new OpError("NETWORK_ASSERTION_RESULT_INVALID", result);
       return result.check;
     });
+    const checkAbsent = (match: NetworkRequestMatch, options: { withinMs: number; signal?: AbortSignal }) => ownOperation(async () => {
+      const result = await this.readAbsent(match, options.withinMs, obligationId, options.signal);
+      if (!result.check) throw new OpError("NETWORK_ASSERTION_RESULT_INVALID", result);
+      return result.check;
+    });
     return {
       toHaveBeenCalled: options => check(this.match, options),
       toHaveBeenCalledWith: (matcher, options) => check({ ...this.match, ...matcher,
+        ...(matcher.query ? { query: { ...this.match.query, ...matcher.query } } : {}),
+        ...(matcher.headers ? { headers: { ...this.match.headers, ...matcher.headers } } : {}),
+      }, options),
+      toHaveNotBeenCalledWithin: options => checkAbsent(this.match, options),
+      toHaveNotBeenCalledWithinWith: (matcher, options) => checkAbsent({ ...this.match, ...matcher,
         ...(matcher.query ? { query: { ...this.match.query, ...matcher.query } } : {}),
         ...(matcher.headers ? { headers: { ...this.match.headers, ...matcher.headers } } : {}),
       }, options),

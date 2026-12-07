@@ -335,6 +335,10 @@ func (o *Orchestrator) networkRequestRecording(c *cellRun, params map[string]any
 	}
 	assertion := &rundir.Assertion{ID: obligationID, Kind: "network", Expected: fmt.Sprintf("exactly %d matching request(s) in recording", times), Actual: fmt.Sprintf("%d matching request(s)", len(matched))}
 	result["check"] = map[string]any{"status": "pass", "obligationId": obligationID}
+	if !capturedFlowsComplete(matched) {
+		result["check"] = map[string]any{"status": "unverified", "obligationId": obligationID}
+		return stepOutcome{Assertion: assertion, Value: result, Err: errors.New("ASSERTION_UNVERIFIED: recording window captured incomplete matching request(s)")}
+	}
 	if len(matched) != times {
 		result["check"] = map[string]any{"status": "fail", "obligationId": obligationID}
 		return stepOutcome{Assertion: assertion, Value: result, Err: fmt.Errorf("ASSERTION_FAILED: expected exactly %d matching request(s), got %d", times, len(matched))}
