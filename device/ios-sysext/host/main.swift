@@ -22,7 +22,8 @@ final class ActivationDelegate: NSObject, OSSystemExtensionRequestDelegate {
     }
 
     func request(_ request: OSSystemExtensionRequest, didFailWithError error: Error) {
-        FileHandle.standardOutput.write("FAILED \(error.localizedDescription)\n".data(using: .utf8)!)
+        let nsError = error as NSError
+        FileHandle.standardOutput.write("FAILED \(error.localizedDescription) domain=\(nsError.domain) code=\(nsError.code) userInfo=\(nsError.userInfo)\n".data(using: .utf8)!)
         finish(1)
     }
 
