@@ -19,13 +19,13 @@ func (s *Server) catalogOperation(ctx context.Context, r contracts.APIRequest) (
 	case "catalog.sources":
 		return s.catalogSources(ctx, r)
 	case "catalog.get":
-		return s.catalogGetWithAgentPackages(ctx, r)
+		return s.catalogGet(ctx, r)
 	case "catalog.check":
 		return s.catalogCheck(ctx, r)
 	case "catalog.plan":
-		return s.catalogPlanWithAgentPackages(ctx, r)
+		return s.catalogPlan(ctx, r)
 	case "catalog.apply":
-		return s.catalogApplyWithAgentPackages(ctx, r)
+		return s.catalogApply(ctx, r)
 	default:
 		return nil, errors.New("UNKNOWN_METHOD")
 	}

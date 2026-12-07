@@ -10,16 +10,15 @@ import {
   ShieldAlert,
 } from "lucide-react";
 import type { CatalogEntryRef, CatalogPlan } from "../../generated/protocol";
-import { Badge, Button, Drawer, EmptyState, Input, PageHeader, Skeleton, toast } from "../../ui";
+import { Badge, Button, Drawer, EmptyState, Input, Skeleton, toast } from "../../ui";
 import {
   applyMarketPlan,
-  entryDetail,
   listMarketEntries,
-  MARKET_MODE,
   planInstall,
   sourceLabel,
   type MarketEntryDetail,
 } from "./market-data";
+import "./market.css";
 
 function dependencyLabel(entry: CatalogEntryRef) {
   return entry.displayName ?? entry.entryId;
@@ -42,7 +41,7 @@ function CaseDetailDrawer({
   const [planning, setPlanning] = useState(false);
   const [installing, setInstalling] = useState(false);
   const [error, setError] = useState("");
-  const canPlan = MARKET_MODE === "mock" || online;
+  const canPlan = online;
 
   useEffect(() => {
     setPlan(undefined);
@@ -249,10 +248,6 @@ export function CaseCenter({
 
   return (
     <section className="market-section">
-      <PageHeader
-        title="用例中心"
-        description="浏览团队发布的 Vilox 用例，确认文件、依赖与适用环境后安装到当前工作区。"
-      />
       <div className="market-toolbar">
         <Input
           icon={<Search size={15} strokeWidth={1.75} />}
@@ -260,7 +255,7 @@ export function CaseCenter({
           value={query}
           onChange={event => setQuery(event.target.value)}
         />
-        <span>{entries.length} 个用例</span>
+        <span className="market-toolbar-count">{entries.length} 个用例</span>
       </div>
       {loading && <Skeleton lines={8} />}
       {error && <p className="market-error-text" role="alert">{error}</p>}
@@ -271,31 +266,28 @@ export function CaseCenter({
           description="换一个关键词，或检查市场源配置。"
         />
       )}
-      <div className="market-card-grid">
+      <div className="market-list">
         {entries.map(detail => (
-          <article className="market-entry-card" key={detail.entry.sourceId + detail.entry.entryId}>
-            <button type="button" className="market-entry-open" onClick={() => setSelected(detail)}>
-              <span className="market-entry-icon" aria-hidden="true">
-                <FileCode2 size={18} strokeWidth={1.7} />
+          <article className="market-row" key={detail.entry.sourceId + detail.entry.entryId}>
+            <button type="button" className="market-row-head" onClick={() => setSelected(detail)}>
+              <span className="market-row-icon" aria-hidden="true">
+                <FileCode2 size={17} strokeWidth={1.75} />
               </span>
-              <span className="market-entry-copy">
-                <span className="market-entry-title">
+              <span className="market-row-copy">
+                <span className="market-row-title">
                   <strong>{detail.entry.displayName ?? detail.entry.entryId}</strong>
                   <Badge tone="muted">{detail.entry.version ?? "未声明版本"}</Badge>
                 </span>
-                <span className="market-entry-description">{detail.description}</span>
+                <span className="market-row-description">{detail.description}</span>
               </span>
-              <ChevronRight size={16} strokeWidth={1.75} />
+              <ChevronRight className="market-row-chevron" size={15} strokeWidth={1.75} aria-hidden="true" />
             </button>
-            <div className="market-entry-meta">
+            <div className="market-row-meta">
               {detail.author && <span>{detail.author}</span>}
               <span>{detail.apps.join(" · ") || "适用 App 未声明"}</span>
               <span>{detail.platforms.join(" · ") || "平台未声明"}</span>
-            </div>
-            <footer className="market-entry-foot">
               <span>{detail.dependencies.length} 个依赖 · {detail.files.length} 个文件</span>
-              <Button size="sm" variant="secondary" onClick={() => setSelected(detail)}>详情与安装</Button>
-            </footer>
+            </div>
           </article>
         ))}
       </div>
