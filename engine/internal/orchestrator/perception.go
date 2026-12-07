@@ -98,9 +98,9 @@ func (c *cellRun) observeTree(ctx context.Context) (contracts.Observation, error
 
 func (c *cellRun) observeCondition(ctx context.Context, condition string, selector contracts.Selector) (contracts.Observation, error) {
 	if observer, ok := c.provider.(interface {
-		ObserveCandidate(context.Context, contracts.Device, contracts.Selector, string) (providers.RawObservation, error)
+		ObserveCandidate(context.Context, contracts.Device, contracts.Selector) (providers.RawObservation, error)
 	}); ok && condition == "visible" {
-		raw, err := observer.ObserveCandidate(ctx, c.device, selector, condition)
+		raw, err := observer.ObserveCandidate(ctx, c.device, selector)
 		if err != nil {
 			return contracts.Observation{}, err
 		}
