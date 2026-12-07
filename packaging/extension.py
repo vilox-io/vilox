@@ -12,7 +12,7 @@ def pack(source: Path, output: Path):
     output = output.resolve()
     if output.is_relative_to(source):
         raise ValueError("Write the archive outside its source directory")
-    manifest = json.loads((source / "vilox-plugin.json").read_text())
+    manifest = json.loads((source / "plugin.json").read_text())
     if manifest.get("schemaVersion") not in (1, 2) or manifest.get("kind") != "cli":
         raise ValueError("Expected one Vilox CLI extension")
     # Installation is the authoritative manifest/path/runtime validation.

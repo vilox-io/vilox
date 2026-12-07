@@ -14,20 +14,29 @@ import (
 	"syscall"
 
 	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/store"
 )
 
 type Manager struct {
-	Root string
-	Kind string
-	Env  func(ctx context.Context) (map[string]string, error)
+	Root            string
+	Kind            string
+	WorkspaceStore  *store.Store
+	Env             func(ctx context.Context) (map[string]string, error)
+	CompileProgress func(entryID, phase, detail string)
 }
 type registration struct {
-	Version         string    `json:"version"`
-	Enabled         bool      `json:"enabled"`
-	Kind            string    `json:"kind"`
-	Command         string    `json:"command,omitempty"`
-	Upstream        *Upstream `json:"upstream,omitempty"`
-	PreviousVersion string    `json:"previousVersion,omitempty"`
+	Version         string                         `json:"version"`
+	Enabled         bool                           `json:"enabled"`
+	Kind            string                         `json:"kind"`
+	Command         string                         `json:"command,omitempty"`
+	Upstream        *Upstream                      `json:"upstream,omitempty"`
+	PreviousVersion string                         `json:"previousVersion,omitempty"`
+	Versions        map[string]versionRegistration `json:"versions,omitempty"`
+}
+type versionRegistration struct {
+	Kind     string    `json:"kind"`
+	Command  string    `json:"command,omitempty"`
+	Upstream *Upstream `json:"upstream,omitempty"`
 }
 
 func (m Manager) directory() string { return filepath.Join(m.Root, "plugins") }
@@ -59,6 +68,19 @@ func (m Manager) registry() (map[string]registration, error) {
 	if err = json.Unmarshal(b, &values); err != nil {
 		return nil, err
 	}
+	for id, value := range values {
+		if value.Versions == nil {
+			value.Versions = map[string]versionRegistration{}
+		}
+		if _, ok := value.Versions[value.Version]; !ok {
+			value.Versions[value.Version] = versionRegistration{
+				Kind:     value.Kind,
+				Command:  value.Command,
+				Upstream: cloneUpstream(value.Upstream),
+			}
+		}
+		values[id] = value
+	}
 	return values, nil
 }
 func (m Manager) save(values map[string]registration) error {
@@ -82,18 +104,25 @@ func (m Manager) save(values map[string]registration) error {
 }
 
 func (m Manager) installed(id string, r registration) (Installed, error) {
-	if !identifier.MatchString(id) || !version.MatchString(r.Version) || r.Kind != "cli" {
+	return m.installedVersion(id, r, r.Version)
+}
+
+func (m Manager) installedVersion(id string, r registration, selected string) (Installed, error) {
+	v, ok := r.Versions[selected]
+	if !identifier.MatchString(id) || !version.MatchString(selected) || !ok || v.Kind != "cli" {
 		return Installed{}, errors.New("PLUGIN_REGISTRY_INVALID")
 	}
-	dir := filepath.Join(m.directory(), "packages", id, r.Version)
+	dir := filepath.Join(m.directory(), "packages", id, selected)
 	manifest, err := ReadManifest(dir)
 	if err != nil {
 		return Installed{}, err
 	}
-	if manifest.ID != id || manifest.Version != r.Version || manifest.Kind != r.Kind || manifest.Command != r.Command {
+	if manifest.ID != id || manifest.Version != selected || manifest.Kind != v.Kind || manifest.Command != v.Command {
 		return Installed{}, errors.New("PLUGIN_REGISTRY_INVALID")
 	}
-	return Installed{Manifest: manifest, Enabled: r.Enabled, Directory: dir}, nil
+	installed := Installed{Manifest: manifest, Enabled: r.Version == selected && r.Enabled, Directory: dir}
+	installed.Upstream = cloneUpstream(v.Upstream)
+	return installed, nil
 }
 
 func (m Manager) List() ([]Installed, error) {
@@ -183,12 +212,17 @@ func (m Manager) Install(ctx context.Context, source string, reserved []string) 
 	}
 	contributions := []Installed{{Manifest: p}}
 	for id, r := range values {
-		if id != p.ID && p.Kind == "cli" && r.Command == p.Command {
-			installed, err := m.installed(id, r)
+		for installedVersion := range r.Versions {
+			installed, err := m.installedVersion(id, r, installedVersion)
 			if err != nil {
-				return Installed{}, fmt.Errorf("PLUGIN_PACKAGE_UNAVAILABLE: %s: %w", id, err)
+				if id == p.ID && installedVersion == p.Version {
+					continue
+				}
+				return Installed{}, fmt.Errorf("PLUGIN_PACKAGE_UNAVAILABLE: %s@%s: %w", id, installedVersion, err)
 			}
-			contributions = append(contributions, installed)
+			if id != p.ID && p.Kind == "cli" && installed.Command == p.Command {
+				contributions = append(contributions, installed)
+			}
 		}
 	}
 	if p.Kind == "cli" {
@@ -211,7 +245,17 @@ func (m Manager) Install(ctx context.Context, source string, reserved []string) 
 	if err = writePackageHash(destination); err != nil {
 		return Installed{}, errors.Join(err, os.RemoveAll(destination))
 	}
-	values[p.ID] = registration{Version: p.Version, Enabled: true, Kind: p.Kind, Command: p.Command, Upstream: cloneUpstream(p.Upstream)}
+	current := values[p.ID]
+	if current.Versions == nil {
+		current.Versions = map[string]versionRegistration{}
+	}
+	current.Version = p.Version
+	current.Enabled = true
+	current.Kind = p.Kind
+	current.Command = p.Command
+	current.Upstream = cloneUpstream(p.Upstream)
+	current.Versions[p.Version] = versionRegistration{Kind: p.Kind, Command: p.Command, Upstream: cloneUpstream(p.Upstream)}
+	values[p.ID] = current
 	if err = m.save(values); err != nil {
 		return Installed{}, errors.Join(err, os.RemoveAll(destination))
 	}
@@ -256,9 +300,39 @@ func (m Manager) Enable(id string, enabled bool) (Installed, error) {
 	return p, nil
 }
 
+func (m Manager) Versions(id string) ([]Installed, error) {
+	lock, err := m.lock()
+	if err != nil {
+		return nil, err
+	}
+	defer unlock(lock)
+	values, err := m.registry()
+	if err != nil {
+		return nil, err
+	}
+	r, ok := values[id]
+	if !ok {
+		return nil, errors.New("PLUGIN_NOT_INSTALLED")
+	}
+	result := make([]Installed, 0, len(r.Versions))
+	for selected := range r.Versions {
+		installed, err := m.installedVersion(id, r, selected)
+		if err != nil {
+			return nil, fmt.Errorf("PLUGIN_PACKAGE_UNAVAILABLE: %s@%s: %w", id, selected, err)
+		}
+		result = append(result, installed)
+	}
+	sort.Slice(result, func(i, j int) bool { return result[i].Version < result[j].Version })
+	return result, nil
+}
+
 // Acquire selects the active version and leases it under the registry lock.
 // Removal cannot unlink the selected package between lookup and lease creation.
 func (m Manager) Acquire(id string) (Installed, func(), error) {
+	return m.acquireVersion(id, "", true)
+}
+
+func (m Manager) acquireVersion(id, selected string, activeOnly bool) (Installed, func(), error) {
 	lock, err := m.lock()
 	if err != nil {
 		return Installed{}, nil, err
@@ -275,10 +349,13 @@ func (m Manager) Acquire(id string) (Installed, func(), error) {
 	if m.Kind != "" && r.Kind != m.Kind {
 		return Installed{}, nil, errors.New("PLUGIN_KIND_NOT_ALLOWED")
 	}
-	if !r.Enabled {
+	if selected == "" {
+		selected = r.Version
+	}
+	if activeOnly && (!r.Enabled || selected != r.Version) {
 		return Installed{}, nil, errors.New("PLUGIN_DISABLED")
 	}
-	p, err := m.installed(id, r)
+	p, err := m.installedVersion(id, r, selected)
 	if err != nil {
 		return Installed{}, nil, errors.New("PLUGIN_PACKAGE_UNAVAILABLE")
 	}

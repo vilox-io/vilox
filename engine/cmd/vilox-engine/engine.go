@@ -29,6 +29,7 @@ import (
 	"dev.vilox/engine/internal/providers/android"
 	"dev.vilox/engine/internal/providers/harmony"
 	"dev.vilox/engine/internal/providers/ios"
+	"dev.vilox/engine/internal/resources"
 	"dev.vilox/engine/internal/runtimecontrol"
 	"dev.vilox/engine/internal/store"
 	"dev.vilox/engine/internal/webview"
@@ -197,6 +198,16 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 	if err != nil {
 		return err
 	}
+	resourceCatalog, err := api.NewPresetResourceCatalog(c.root)
+	if err != nil {
+		return err
+	}
+	resourceManager := resources.New(c.root, resourceCatalog, resources.PluginBuildResolver{
+		Plugins:     plugins,
+		PluginID:    "vilox-bilibili-buildsource",
+		OperationID: "resolve.app",
+	})
+	protocolSources.Resources = resourceManager
 	protocolSources.Store = &envvars.Service{Store: db}
 	n.Descriptors = protocolSources
 	defer func() { result = errors.Join(result, n.Close()) }()
@@ -255,7 +266,7 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 		return e
 	}
 	defer logs.Close()
-	server := &api.Server{Media: media, Logs: logs, Store: db, Evidence: ev, Authority: a, Orchestrator: orch, Net: n, Model: gateway, Protocol: protocolSources, Socket: c.socket, OperatorSocket: client.OperatorSocket(c.socket)}
+	server := &api.Server{Media: media, Logs: logs, Store: db, Evidence: ev, Authority: a, Orchestrator: orch, Net: n, Model: gateway, Protocol: protocolSources, Resources: resourceManager, Socket: c.socket, OperatorSocket: client.OperatorSocket(c.socket)}
 	var inheritedStudio *net.TCPListener
 	if taken != nil {
 		server.Inherited = &api.InheritedListeners{Restricted: taken.Restricted, Operator: taken.Operator}

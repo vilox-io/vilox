@@ -2,7 +2,7 @@
 
 This optional CLI plugin owns Bilibili protocol decoding, source lookup,
 environment planning, Mock migration and GoblinX tool calls. Engine calls only
-the sources, decoders and actions declared in `vilox-plugin.json`; it does not
+the sources, decoders and actions declared in `plugin.json`; it does not
 import Bilibili protocol code. The package is independent of Skills and test
 fixtures. A local process is not an OS sandbox.
 
@@ -17,7 +17,7 @@ vilox plugin list
 vilox plugin settings get --json '{"pluginId":"vilox-bilibili"}'
 ```
 
-The archive contains the current platform binary, `vilox-plugin.json`,
+The archive contains the current platform binary, `plugin.json`,
 `package.json`, `business.ts`, `flow.ts`, the decoder output and context
 schemas, examples and this README. The protocol `.proto` sources are embedded in
 the binary at build time, not shipped as a separate archive directory. Go
@@ -45,7 +45,7 @@ Frequently called subset of the manifest actions. Settings are declared by the
 manifest and read or written through `plugin.settings.get` and
 `plugin.settings.set`; every declared action is callable through
 `plugin.call`. The complete list with input schemas is the `actions` array in
-`vilox-plugin.json`.
+`plugin.json`.
 
 | Action | Input | Behavior |
 | --- | --- | --- |

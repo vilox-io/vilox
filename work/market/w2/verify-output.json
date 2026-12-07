@@ -1,0 +1,25 @@
+{
+  "targetSource": {
+    "sourceId": "vilox-market-w2",
+    "kind": "vilox-native",
+    "repository": "https://git.bilibili.co/xiqiang/vilox-market.git",
+    "branch": "main",
+    "manifestPath": "plugins/w2-publish-preview",
+    "enabled": true
+  },
+  "files": [
+    {
+      "change": "add",
+      "path": "plugins/w2-publish-preview/README.md"
+    }
+  ],
+  "branchRules": [
+    "protected: true",
+    "direct-push: allowed"
+  ],
+  "writer": {
+    "email": "xiqiang@bilibili.com",
+    "id": "1676",
+    "name": "席强"
+  }
+}
