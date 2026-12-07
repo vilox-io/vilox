@@ -40,8 +40,6 @@
 
 .shell-main:has(.s4-runs-page) > .shell-alerts:not(:empty){
   flex: 0 0 auto;
-  margin: 0;
-  padding: var(--s2) var(--s3);
 }
 
 /* 工作台外壳：顶栏 + 统计带 + 三栏全部住在同一个圆角容器里，
@@ -62,7 +60,7 @@
   gap: var(--s3);
   flex: 0 0 52px;
   height: 52px;
-  padding: 0 var(--s3) 0 var(--s4);
+  padding: 0 var(--s5) 0 var(--s4);
   border-bottom: var(--border-width) solid var(--border);
   background: var(--surface);
 }

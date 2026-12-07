@@ -33,8 +33,6 @@
 
 .shell-main:has(.devices-page) > .shell-alerts:not(:empty){
   flex: 0 0 auto;
-  margin-bottom: 0;
-  padding: var(--s2) var(--s3);
 }
 
 .devices-page code {
@@ -91,7 +89,7 @@
   gap: var(--s3);
   flex: 0 0 52px;
   height: 52px;
-  padding: 0 var(--s3) 0 var(--s4);
+  padding: 0 var(--s5) 0 var(--s4);
   border-bottom: 1px solid var(--border);
   background: var(--surface);
 }

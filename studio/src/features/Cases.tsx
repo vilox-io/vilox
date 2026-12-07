@@ -132,6 +132,11 @@ export default function CasesPage() {
     max: 420,
     side: "right",
   });
+  const engineOffline = Boolean(workspace && !online);
+  const caseListCollapsed = leftPanel.collapsed && !engineOffline;
+  const caseListWidth = engineOffline && leftPanel.collapsed
+    ? 320
+    : leftPanel.width;
 
   const loadCaseList = useCallback(async (quiet = false) => {
     if (!workspace || !online) {
@@ -462,9 +467,9 @@ export default function CasesPage() {
 
       <div className="case-layout">
         <aside
-          className={"case-tree-pane" + (leftPanel.collapsed ? " is-icon-collapsed" : "")}
+          className={"case-tree-pane" + (caseListCollapsed ? " is-icon-collapsed" : "")}
           aria-label="用例列表"
-          style={{ width: leftPanel.width, flex: "0 0 auto" }}
+          style={{ width: caseListWidth, flex: "0 0 auto" }}
         >
           <div className="case-search">
             <Search size={16} strokeWidth={1.75} />
@@ -540,7 +545,9 @@ export default function CasesPage() {
             </button>
           </footer>
         </aside>
-        <ResizeHandle handleProps={leftPanel.handleProps} dragging={leftPanel.dragging} />
+        {!engineOffline && (
+          <ResizeHandle handleProps={leftPanel.handleProps} dragging={leftPanel.dragging} />
+        )}
 
         <section className="case-main" aria-label="用例详情">
           {detailLoading && <Skeleton lines={12} />}

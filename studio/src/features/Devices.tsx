@@ -197,10 +197,10 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
     collapsedWidth: 60,
   });
   const rightPanel = usePanelResize({
-    storageKey: "vilox:panel:devices:right",
-    defaultWidth: 340,
+    storageKey: "vilox:panel:devices:right:v2",
+    defaultWidth: Math.round(Math.min(680, Math.max(520, window.innerWidth * 0.48))),
     min: 280,
-    max: 500,
+    max: Math.round(Math.min(800, Math.max(620, window.innerWidth * 0.6))),
     side: "right",
   });
   const visibleDevices = online ? devices : [];
@@ -880,15 +880,18 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
   return (
     <div className="devices-page" data-testid="devices-page">
       {!online ? (
-        <div className="devices-unavailable">
-          <span className="devices-unavailable-copy">
-            <Smartphone size={16} strokeWidth={1.75} />
-            暂时读不到设备（与 Engine 断开）
-          </span>
-          <Button size="sm" disabled={connection === "connecting"} onClick={reconnect}>
-            重新连接
-          </Button>
-        </div>
+        <>
+          <PageHeader title="设备" />
+          <div className="devices-unavailable">
+            <span className="devices-unavailable-copy">
+              <Smartphone size={16} strokeWidth={1.75} />
+              暂时读不到设备（与 Engine 断开）
+            </span>
+            <Button size="sm" disabled={connection === "connecting"} onClick={reconnect}>
+              重新连接
+            </Button>
+          </div>
+        </>
       ) : !visibleDevices.length ? (
         <EmptyState
           icon={<Smartphone size={32} strokeWidth={1.75} />}
