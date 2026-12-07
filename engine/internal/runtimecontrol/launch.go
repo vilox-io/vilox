@@ -30,6 +30,7 @@ type Launch struct {
 	Worker          string
 	Scrcpy          string
 	IOSWebInspector string
+	IOSSysExtHost   string
 	WebAssets       string
 	WebListen       string
 }
@@ -68,6 +69,7 @@ func (l *Launch) ResolvePayload(manifestPath string) error {
 	l.Worker = filepath.Join(base, "worker/dist/runner.js")
 	l.Scrcpy = filepath.Join(base, "native/scrcpy-server")
 	l.IOSWebInspector = filepath.Join(base, "bin/vilox-ios-webinspector")
+	l.IOSSysExtHost = filepath.Join(base, "ios-sysext", "ViloxIOSSimCaptureHost.app")
 	if l.WebAssets == "" {
 		l.WebAssets = filepath.Join(base, "web")
 	}
