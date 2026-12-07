@@ -70,7 +70,6 @@ Source: `contracts/schema.json`. MCP names identify canonical tools. Empty entri
 | `model.get` | `vilox model get` | `vilox_model` | view | required | `view` |
 | `model.set` | `vilox model set` | `vilox_model` | view | required | `view` |
 | `plugin.call` | `vilox plugin call` | `vilox_plugin` | view | optional | `view` |
-| `plugin.check` | `vilox plugin check` | `vilox_plugin` | view | optional | `view` |
 | `plugin.enable` | `vilox plugin enable` | `vilox_plugin` | view | optional | `view` |
 | `plugin.install` | `vilox plugin install` | `vilox_plugin` | view | optional | `view` |
 | `plugin.invoke` | `vilox plugin invoke` | `vilox_plugin` | view | optional | `view` |
@@ -78,9 +77,6 @@ Source: `contracts/schema.json`. MCP names identify canonical tools. Empty entri
 | `plugin.remove` | `vilox plugin remove` | `vilox_plugin` | view | optional | `view` |
 | `plugin.settings.get` | `vilox plugin settings get` | `vilox_plugin` | view | optional | `view` |
 | `plugin.settings.set` | `vilox plugin settings set` | `vilox_plugin` | view | optional | `view` |
-| `plugin.store.list` | `vilox plugin store list` | `vilox_plugin` | view | optional | `view` |
-| `plugin.store.sources` | `vilox plugin store sources` | `vilox_plugin` | view | optional | `view` |
-| `plugin.update` | `vilox plugin update` | `vilox_plugin` | view | optional | `view` |
 | `run.cancel` | `vilox run cancel` | `vilox_run` | run | required | `run` |
 | `run.export` | `vilox run export` | `vilox_run` | view | required | `view` |
 | `run.get` | `vilox run get` | `vilox_run` | view | required | `view` |

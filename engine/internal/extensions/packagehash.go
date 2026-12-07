@@ -3,7 +3,6 @@ package extensions
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
 	"io"
 	"io/fs"
 	"os"
@@ -15,8 +14,7 @@ import (
 // packageHash is the sha256 of every regular file in a plugin package: its
 // slash-separated relative path, one NUL, its bytes, one NUL. The lease file
 // is engine bookkeeping, not package content, and is left aside. A package
-// the user edits hashes differently, which is what refuses an automatic
-// update.
+// the user edits hashes differently.
 func packageHash(dir string) (string, error) {
 	names := []string{}
 	err := filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
@@ -71,50 +69,10 @@ func packageHash(dir string) (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
-// readPackageHash returns the hash recorded at install time, or "" when the
-// package predates hash recording. An unreadable marker is a modification:
-// it refuses the update rather than silently treating the package as clean.
-func readPackageHash(dir string) (string, error) {
-	b, err := os.ReadFile(filepath.Join(dir, ".vilox-package-hash"))
-	if errors.Is(err, os.ErrNotExist) {
-		return "", nil
-	}
-	if err != nil {
-		return "", err
-	}
-	hash := strings.TrimSpace(string(b))
-	if len(hash) != sha256.Size*2 {
-		return "", nil
-	}
-	if _, err := hex.DecodeString(hash); err != nil {
-		return "", nil
-	}
-	return hash, nil
-}
-
 func writePackageHash(dir string) error {
 	hash, err := packageHash(dir)
 	if err != nil {
 		return err
 	}
 	return os.WriteFile(filepath.Join(dir, ".vilox-package-hash"), []byte(hash+"\n"), 0600)
-}
-
-// locallyModified is whether the package at dir differs from what was
-// installed: the recorded hash and the current content disagree. A missing
-// record means the package predates hash recording or is a plain local
-// install, which update refuses on its own upstream check instead.
-func locallyModified(dir string) (bool, error) {
-	recorded, err := readPackageHash(dir)
-	if err != nil {
-		return true, nil
-	}
-	if recorded == "" {
-		return false, nil
-	}
-	current, err := packageHash(dir)
-	if err != nil {
-		return false, err
-	}
-	return current != recorded, nil
 }

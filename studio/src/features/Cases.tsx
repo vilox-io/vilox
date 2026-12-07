@@ -35,6 +35,7 @@ import { caseApi, type CaseCheck, type CaseDetail, type CasePlatform, type CaseS
 import { platformLabel } from "../device-display";
 import { runStatus } from "../studio-state";
 import { AiTaskDrawer } from "./cases/AiTaskDrawer";
+import { CaseCenter } from "./cases/CaseCenter";
 import { BaselineDialog } from "./cases/BaselineDialog";
 import { CodeView } from "./cases/CodeView";
 import { RecordingDrawer } from "./cases/RecordingDrawer";
@@ -79,6 +80,11 @@ export default function CasesPage() {
   const studio = useStudio();
   const { workspace, online, openRun, refreshRuns } = studio;
   const devices = studio.devices as unknown as DeviceLite[];
+  const casesTab = studio.route.casesTab ?? "mine";
+
+  function selectTab(next: "mine" | "discover") {
+    studio.navigate("cases", { casesTab: next });
+  }
 
   const [cases, setCases] = useState<CaseSummary[]>([]);
   const [listLoading, setListLoading] = useState(false);
@@ -432,7 +438,7 @@ export default function CasesPage() {
       <PageHeader
         title="用例"
         actions={
-          <>
+          casesTab === "mine" && <>
             <Button
               variant="primary"
               size="sm"
@@ -465,7 +471,26 @@ export default function CasesPage() {
         }
       />
 
-      <div className="case-layout">
+      <div className="case-tabbar">
+        <SegmentedControl
+          items={[
+            { id: "mine", label: "我的用例" },
+            { id: "discover", label: "发现" },
+          ]}
+          value={casesTab}
+          onChange={value => selectTab(value as "mine" | "discover")}
+        />
+      </div>
+
+      {casesTab === "discover" && (
+        <CaseCenter
+          workspace={workspace}
+          online={online}
+          onInstalled={() => selectTab("mine")}
+        />
+      )}
+
+      {casesTab === "mine" && <div className="case-layout">
         <aside
           className={"case-tree-pane" + (caseListCollapsed ? " is-icon-collapsed" : "")}
           aria-label="用例列表"
@@ -701,7 +726,7 @@ export default function CasesPage() {
             <p className="case-muted-line">选择用例后显示属性。</p>
           )}
         </aside>
-      </div>
+      </div>}
 
       {detail && (
         <>
