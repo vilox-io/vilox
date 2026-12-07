@@ -17,42 +17,32 @@ import (
 	"dev.vilox/engine/internal/workersup"
 )
 
-// fileRun coordinates one run across all device queues. remaining counts cells
-// that have not yet produced their final result row.
+// fileRun coordinates one run across all device queues. A batch settles its
+// cells together after returning the device and releasing its capture.
 type fileRun struct {
 	o          *Orchestrator
 	run        *rundir.Run
 	ctx        context.Context
 	cancel     context.CancelCauseFunc
 	workspace  string
-	devices    []string
 	definition workersup.Definition
 	remaining  atomic.Int32
-	once       sync.Once
 	cancelled  atomic.Bool
 }
 
-func (r *fileRun) cellDone() {
-	if r.remaining.Add(-1) <= 0 {
-		r.finalize()
+func (r *fileRun) cellsDone(count int) {
+	if r.remaining.Add(-int32(count)) != 0 {
+		return
 	}
-}
-
-func (r *fileRun) finalize() {
-	r.once.Do(func() {
-		status := ""
-		if r.ctx.Err() != nil || r.cancelled.Load() {
-			status = rundir.StatusCancelled
-		}
-		_ = r.run.Finish(status)
-		r.o.dropRunStep(r.run.ID())
-		for _, device := range r.devices {
-			r.o.appCommits.Delete(device)
-		}
-		r.o.Workers.ReleaseDefinition(r.definition)
-		r.o.fileRuns.Delete(r.run.ID())
-		r.cancel(nil)
-	})
+	r.o.dropRunStep(r.run.ID())
+	r.o.Workers.ReleaseDefinition(r.definition)
+	status := ""
+	if r.ctx.Err() != nil || r.cancelled.Load() {
+		status = rundir.StatusCancelled
+	}
+	_ = r.run.Finish(status)
+	r.o.fileRuns.Delete(r.run.ID())
+	r.cancel(nil)
 }
 
 type queuedCell struct {
@@ -162,12 +152,12 @@ func (o *Orchestrator) runDeviceQueue(deviceID string, queue *deviceQueue) {
 }
 
 func (o *Orchestrator) executeDeviceBatch(deviceID string, batch []*queuedCell) {
-	ctx := batch[0].state.ctx
+	state := batch[0].state
+	defer state.cellsDone(len(batch))
+	ctx := state.ctx
 	if err := ctx.Err(); err != nil {
 		for _, item := range batch {
-			if o.markQueuedCancelled(item) {
-				item.state.cellDone()
-			}
+			o.markQueuedCancelled(item)
 		}
 		return
 	}
@@ -178,12 +168,10 @@ func (o *Orchestrator) executeDeviceBatch(deviceID string, batch []*queuedCell) 
 			cell := item.state.run.Cell(item.caseItem.CaseID, item.deviceID)
 			cell.Begin()
 			_ = cell.Finish(rundir.StatusFailed, "RUN_CASE_NOT_COLLECTED", 0)
-			item.state.cellDone()
 		case !item.applicable:
 			cell := item.state.run.Cell(item.caseItem.CaseID, item.deviceID)
 			cell.Begin()
 			_ = cell.Finish(rundir.StatusSkipped, "PLATFORM_NOT_APPLICABLE", 0)
-			item.state.cellDone()
 		default:
 			runnable = append(runnable, item)
 		}
@@ -209,14 +197,10 @@ func (o *Orchestrator) executeDeviceBatch(deviceID string, batch []*queuedCell) 
 		}
 		for _, item := range batch {
 			if ctx.Err() != nil {
-				if o.markQueuedCancelled(item) {
-					item.state.cellDone()
-				}
+				o.markQueuedCancelled(item)
 				continue
 			}
-			if o.markQueuedFailed(item, code) {
-				item.state.cellDone()
-			}
+			o.markQueuedFailed(item, code)
 		}
 		return
 	}
@@ -224,14 +208,10 @@ func (o *Orchestrator) executeDeviceBatch(deviceID string, batch []*queuedCell) 
 	if err != nil {
 		for _, item := range batch {
 			if ctx.Err() != nil || errors.Is(err, ErrStopping) {
-				if o.markQueuedCancelled(item) {
-					item.state.cellDone()
-				}
+				o.markQueuedCancelled(item)
 				continue
 			}
-			if o.markQueuedFailed(item, err.Error()) {
-				item.state.cellDone()
-			}
+			o.markQueuedFailed(item, err.Error())
 		}
 		return
 	}
@@ -249,16 +229,13 @@ func (o *Orchestrator) executeDeviceBatch(deviceID string, batch []*queuedCell) 
 	o.appCommits.Store(deviceID, commit)
 	if err = batch[0].state.run.Begin(); err != nil {
 		for _, item := range batch {
-			if o.markQueuedFailed(item, err.Error()) {
-				item.state.cellDone()
-			}
+			o.markQueuedFailed(item, err.Error())
 		}
 		return
 	}
 	defer o.finishDeviceBatch(context.WithoutCancel(ctx), deviceID, batch[0].state.workspace, batch[0].state.run.ID(), batch)
 	for _, item := range batch {
 		o.executeQueuedCell(ctx, item)
-		item.state.cellDone()
 	}
 }
 
@@ -399,31 +376,29 @@ func (o *Orchestrator) executeQueuedCell(ctx context.Context, item *queuedCell) 
 func (o *Orchestrator) cancelFileState(state *fileRun) {
 	state.cancelled.Store(true)
 	state.cancel(context.Canceled)
-	for _, item := range o.removeQueuedRun(state.run.ID()) {
-		if o.markQueuedCancelled(item) {
-			item.state.cellDone()
-		}
+	removed := o.removeQueuedRun(state.run.ID())
+	for _, item := range removed {
+		o.markQueuedCancelled(item)
+	}
+	if len(removed) != 0 {
+		state.cellsDone(len(removed))
 	}
 }
 
-func (o *Orchestrator) markQueuedCancelled(item *queuedCell) bool {
-	cell := item.state.run.Cell(item.caseItem.CaseID, item.deviceID)
-	if lastCellResult(item.state.run, item.caseItem.CaseID, item.deviceID).Status == "" {
-		cell.Begin()
-		_ = cell.Finish(rundir.StatusCancelled, "CANCELLED", 0)
-		return true
-	}
-	return false
+func (o *Orchestrator) markQueuedCancelled(item *queuedCell) {
+	o.finishQueuedCell(item, rundir.StatusCancelled, "CANCELLED")
 }
 
-func (o *Orchestrator) markQueuedFailed(item *queuedCell, reason string) bool {
+func (o *Orchestrator) markQueuedFailed(item *queuedCell, reason string) {
+	o.finishQueuedCell(item, rundir.StatusFailed, reason)
+}
+
+func (o *Orchestrator) finishQueuedCell(item *queuedCell, status, reason string) {
 	cell := item.state.run.Cell(item.caseItem.CaseID, item.deviceID)
 	if lastCellResult(item.state.run, item.caseItem.CaseID, item.deviceID).Status == "" {
 		cell.Begin()
-		_ = cell.Finish(rundir.StatusFailed, reason, 0)
-		return true
+		_ = cell.Finish(status, reason, 0)
 	}
-	return false
 }
 
 func (o *Orchestrator) closeDeviceQueues() {

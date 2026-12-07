@@ -630,47 +630,35 @@ type bufferedConn struct {
 func (c *bufferedConn) Read(body []byte) (int, error) { return c.reader.Read(body) }
 
 type oneListener struct {
-	conn net.Conn
-	done chan struct{}
+	conn *notifyConn
 	once sync.Once
 }
 
 func (l *oneListener) Accept() (net.Conn, error) {
-	var conn net.Conn
+	var conn *notifyConn
 	l.once.Do(func() { conn = l.conn })
 	if conn != nil {
-		return &notifyConn{Conn: conn, done: l.done}, nil
+		return conn, nil
 	}
-	<-l.done
+	<-l.conn.done
 	return nil, net.ErrClosed
 }
 
-func (l *oneListener) Close() error {
-	err := l.conn.Close()
-	select {
-	case <-l.done:
-	default:
-		close(l.done)
-	}
-	return err
-}
+func (l *oneListener) Close() error { return l.conn.Close() }
 
 func (l *oneListener) Addr() net.Addr { return l.conn.LocalAddr() }
 
 type notifyConn struct {
 	net.Conn
-	done chan struct{}
-	once sync.Once
+	done     chan struct{}
+	once     sync.Once
+	closeErr error
 }
 
 func (c *notifyConn) Close() error {
-	err := c.Conn.Close()
 	c.once.Do(func() {
-		select {
-		case <-c.done:
-		default:
-			close(c.done)
-		}
+		c.closeErr = c.Conn.Close()
+		close(c.done)
 	})
-	return err
+	return c.closeErr
 }

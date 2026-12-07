@@ -215,7 +215,7 @@ func (o *Orchestrator) StartFiles(ctx context.Context, workspace string, request
 		tests[test.TestID] = test
 	}
 	runCtx, cancel := context.WithCancelCause(context.Background())
-	state := &fileRun{o: o, run: run, ctx: runCtx, cancel: cancel, devices: append([]string{}, request.Devices...), workspace: workspace, definition: definition}
+	state := &fileRun{o: o, run: run, ctx: runCtx, cancel: cancel, workspace: workspace, definition: definition}
 	batches := map[string][]*queuedCell{}
 	count := 0
 	for _, device := range devices {

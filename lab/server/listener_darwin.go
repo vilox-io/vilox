@@ -1,28 +1,9 @@
 package main
 
 import (
-	"context"
 	"errors"
-	"os/exec"
-	"strings"
 	"syscall"
 )
-
-func primaryLANInterface(ctx context.Context) (string, error) {
-	command := exec.CommandContext(ctx, "/usr/sbin/scutil")
-	command.Stdin = strings.NewReader("show State:/Network/Global/IPv4\n")
-	output, err := command.Output()
-	if err != nil {
-		return "", err
-	}
-	for _, line := range strings.Split(string(output), "\n") {
-		fields := strings.Fields(line)
-		if len(fields) == 3 && fields[0] == "PrimaryInterface" && fields[1] == ":" {
-			return fields[2], nil
-		}
-	}
-	return "", errors.New("LAB_PRIMARY_LAN_INTERFACE_UNAVAILABLE")
-}
 
 func bindListenerInterface(network string, socket syscall.RawConn, index int) error {
 	if index == 0 {

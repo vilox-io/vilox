@@ -78,7 +78,7 @@ type captureEndpoint struct {
 	listener  net.Listener
 	workspace string
 	mu        sync.RWMutex
-	conns     map[net.Conn]struct{}
+	conns     map[*captureConn]struct{}
 	closed    bool
 	devices   map[string]bool
 	flows     []*Flow
@@ -86,30 +86,43 @@ type captureEndpoint struct {
 	seq       int64
 }
 
-func (ep *captureEndpoint) trackConn(conn net.Conn) bool {
-	ep.mu.Lock()
-	defer ep.mu.Unlock()
-	if ep.closed {
-		return false
-	}
-	ep.conns[conn] = struct{}{}
-	return true
+type captureConn struct {
+	net.Conn
+	endpoint *captureEndpoint
+	once     sync.Once
+	closeErr error
 }
 
-func (ep *captureEndpoint) forgetConn(conn net.Conn) {
+func (ep *captureEndpoint) ownConn(conn net.Conn) *captureConn {
 	ep.mu.Lock()
-	delete(ep.conns, conn)
+	if ep.closed {
+		ep.mu.Unlock()
+		_ = conn.Close()
+		return nil
+	}
+	owned := &captureConn{Conn: conn, endpoint: ep}
+	ep.conns[owned] = struct{}{}
 	ep.mu.Unlock()
+	return owned
+}
+
+func (c *captureConn) Close() error {
+	c.once.Do(func() {
+		c.closeErr = c.Conn.Close()
+		c.endpoint.mu.Lock()
+		delete(c.endpoint.conns, c)
+		c.endpoint.mu.Unlock()
+	})
+	return c.closeErr
 }
 
 func (ep *captureEndpoint) close() error {
 	ep.mu.Lock()
 	ep.closed = true
-	conns := make([]net.Conn, 0, len(ep.conns))
+	conns := make([]*captureConn, 0, len(ep.conns))
 	for conn := range ep.conns {
 		conns = append(conns, conn)
 	}
-	ep.conns = map[net.Conn]struct{}{}
 	ep.mu.Unlock()
 	result := ep.listener.Close()
 	for _, conn := range conns {
@@ -295,7 +308,7 @@ func (n *Netplane) ensureDevice(ctx context.Context, device contracts.Device, wo
 		ep = &captureEndpoint{
 			proxy: proxy, port: port, ca: ca, listener: listener,
 			workspace: workspace,
-			conns:     map[net.Conn]struct{}{},
+			conns:     map[*captureConn]struct{}{},
 			devices:   map[string]bool{}, byID: map[string]*Flow{},
 		}
 		n.capture.endpoints[key] = ep
@@ -305,11 +318,9 @@ func (n *Netplane) ensureDevice(ctx context.Context, device contracts.Device, wo
 				if acceptErr != nil {
 					return
 				}
-				if !ep.trackConn(conn) {
-					_ = conn.Close()
-					continue
+				if owned := ep.ownConn(conn); owned != nil {
+					go n.serveCaptureConn(ep, owned)
 				}
-				go n.serveCaptureConn(ep, conn)
 			}
 		}()
 	} else {

@@ -1,11 +1,6 @@
 import { expect, test } from '@vilox/test';
 import { randomUUID } from 'node:crypto';
-import { DEVICE_ORIGIN, HOST_ORIGIN, backendState, id, launchArguments, open } from '../lab';
-
-interface Preparation {
-  instance: string;
-  untrustedTlsOrigins: string[];
-}
+import { backendState, id, labPreparation, launchArguments, open } from '../lab';
 
 test.afterEach(async context => { await context.app.terminate(); });
 
@@ -14,8 +9,8 @@ test('TLS 资格：不受信任上游在应用数据前被拒绝，后续请求�
   requires: { tlsError: 'ui', tlsBackendZero: 'value', httpResult: 'ui',
     httpBackendOnce: 'value', recording: 'value', httpOnce: 'network' },
 }, async context => {
-  const prepared = await context.backend.get<Preparation>('/qa/preparation', { origin: HOST_ORIGIN });
-  const tlsOrigin = prepared.untrustedTlsOrigins?.[0];
+  const prepared = await labPreparation(context);
+  const tlsOrigin = prepared.untrustedTlsOrigin;
   if (!tlsOrigin || new URL(tlsOrigin).protocol !== 'https:') {
     throw new Error('TLS_PREAPPLICATION_FIXTURE_REQUIRED');
   }
@@ -42,7 +37,7 @@ test('TLS 资格：不受信任上游在应用数据前被拒绝，后续请求�
 
   // Start a fresh recording after the TLS attempt has ended. The captured
   // request must be attributed only to this normal run and this recording.
-  const host = new URL(DEVICE_ORIGIN).hostname;
+  const host = new URL(prepared.deviceOrigin).hostname;
   const recording = await context.net.record({ match: { host } });
   const httpRun = await open(context, 'network', { renderDelay: 'off' });
   await id(context, 'lab-net-rest').click();
