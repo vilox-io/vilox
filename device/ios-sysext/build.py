@@ -89,10 +89,16 @@ def provider_entitlements(path, team_id):
 
 
 def host_entitlements(path, team_id):
+    # The host is the process that writes the transparent-proxy configuration
+    # through NETunnelProviderManager.saveToPreferences. macOS authorises that
+    # write against the host's own networkextension entitlement, not just the
+    # embedded provider's: without it the save fails with a bare
+    # "permission denied" even though the extension itself activates fine.
     return write_entitlements(path, {
         'com.apple.application-identifier': team_id + '.' + HOST_ID,
         'com.apple.developer.team-identifier': team_id,
         'com.apple.developer.system-extension.install': True,
+        'com.apple.developer.networking.networkextension': ['app-proxy-provider'],
     })
 
 
@@ -128,7 +134,7 @@ def stamp_team(plist_path, team_id):
         plistlib.dump(document, handle)
 
 
-def find_profile(bundle_id, team_id, require_groups=False):
+def find_profile(bundle_id, team_id, require_groups=False, require_networkextension=False):
     directory = pathlib.Path.home() / 'Library/Developer/Xcode/UserData/Provisioning Profiles'
     for path in sorted(directory.glob('*.provisionprofile')):
         try:
@@ -140,6 +146,8 @@ def find_profile(bundle_id, team_id, require_groups=False):
         appid = entitlements.get('com.apple.application-identifier', '')
         if appid == team_id + '.' + bundle_id:
             if require_groups and not entitlements.get('com.apple.security.application-groups'):
+                continue
+            if require_networkextension and not entitlements.get('com.apple.developer.networking.networkextension'):
                 continue
             return path
     return None
@@ -211,7 +219,7 @@ def main():
         version = str(int(time.time()))
         host_entitlements_file = host_entitlements(workdir / 'host.entitlements', team_id)
         provider_entitlements_file = provider_entitlements(workdir / 'provider.entitlements', team_id)
-        host_profile = args.host_profile or find_profile(HOST_ID, team_id) or xcode_provision(HOST_ID, team_id, host_entitlements_file, workdir / 'hp')
+        host_profile = args.host_profile or find_profile(HOST_ID, team_id, require_networkextension=True) or xcode_provision(HOST_ID, team_id, host_entitlements_file, workdir / 'hp')
         provider_profile = args.provider_profile or find_profile(PROVIDER_ID, team_id, require_groups=True) or xcode_provision(PROVIDER_ID, team_id, provider_entitlements_file, workdir / 'pp', require_groups=True)
 
         extension = args.output / (PROVIDER_ID + '.systemextension')
