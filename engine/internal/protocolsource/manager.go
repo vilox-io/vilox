@@ -15,10 +15,12 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strings"
 	"sync"
 
 	"dev.vilox/engine/internal/extensions"
 	"dev.vilox/engine/internal/protodescriptor"
+	"dev.vilox/engine/internal/resources"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/descriptorpb"
 )
@@ -46,13 +48,16 @@ func resolveCommit(commit string, fallback bool) (string, bool) {
 }
 
 type SourceInfo struct {
-	ID         string
-	Kind       string
-	Plugin     string
-	Name       string
-	Repository string
-	Commit     string
-	Fallback   bool
+	ID            string
+	Kind          string
+	Plugin        string
+	Name          string
+	Repository    string
+	Directory     string
+	Commit        string
+	Fallback      bool
+	VersionPolicy string
+	Mounted       bool
 }
 
 type SearchResult struct {
@@ -78,9 +83,10 @@ type PublishInput struct {
 }
 
 type Manager struct {
-	Root    string
-	Plugins extensions.Manager
-	Store   envVarStore
+	Root      string
+	Plugins   extensions.Manager
+	Store     envVarStore
+	Resources *resources.Manager
 
 	mu        sync.Mutex
 	lastRaw   []byte
@@ -160,6 +166,24 @@ func (m *Manager) Resolve(ctx context.Context, app App) (Resolution, error) {
 			m.mu.Unlock()
 		}
 	}
+	if m.Resources != nil && app.Workspace != "" {
+		resolved, err := m.Resources.ResolveBuild(ctx, app.Workspace, resources.BuildInput{
+			Platform: app.Platform, Source: app.Source, Build: app.Build,
+			Commit: app.Commit, Workspace: app.Workspace,
+		})
+		if err != nil {
+			return result, err
+		}
+		for id, commit := range resolved {
+			result.Commits[id] = commit
+			result.Fallback[id] = false
+			key := sourceKey("resource", id)
+			m.mu.Lock()
+			m.commits[key] = commit
+			m.fallbacks[key] = false
+			m.mu.Unlock()
+		}
+	}
 	return result, nil
 }
 
@@ -178,6 +202,15 @@ func (m *Manager) Descriptor(ctx context.Context, workspace, appCommit string) (
 		resolved, err = m.Resolve(ctx, App{Commit: appCommit, Workspace: workspace})
 		if err != nil {
 			return "", err
+		}
+	} else if m.Resources != nil && workspace != "" {
+		values, err := m.Resources.ResolveBuild(ctx, workspace, resources.BuildInput{Workspace: workspace})
+		if err != nil {
+			return "", err
+		}
+		for id, commit := range values {
+			resolved.Commits[id] = commit
+			resolved.Fallback[id] = false
 		}
 	}
 	paths := make([]string, 0, len(bindings))
@@ -227,6 +260,42 @@ func (m *Manager) Sources() ([]SourceInfo, error) {
 	return result, nil
 }
 
+func (m *Manager) SourcesForWorkspace(workspace string) ([]SourceInfo, error) {
+	result, err := m.Sources()
+	if err != nil {
+		return nil, err
+	}
+	if m.Resources == nil || workspace == "" {
+		return result, nil
+	}
+	mounted, err := m.Resources.Sources(workspace)
+	if err != nil {
+		return nil, err
+	}
+	byID := map[string]SourceInfo{}
+	for _, source := range result {
+		byID[source.ID] = source
+	}
+	for _, source := range mounted {
+		byID[source.ID] = SourceInfo{
+			ID:            source.ID,
+			Kind:          source.Kind,
+			Name:          source.Name,
+			Repository:    source.Repository,
+			Directory:     source.Directory,
+			Commit:        source.Revision,
+			VersionPolicy: source.VersionPolicy,
+			Mounted:       source.Mounted,
+		}
+	}
+	result = make([]SourceInfo, 0, len(byID))
+	for _, source := range byID {
+		result = append(result, source)
+	}
+	sort.Slice(result, func(i, j int) bool { return result[i].ID < result[j].ID })
+	return result, nil
+}
+
 func (m *Manager) Search(ctx context.Context, workspace, query string, kinds []string, commit string) ([]SearchResult, error) {
 	plugins, err := m.contextPlugins()
 	if err != nil {
@@ -266,6 +335,28 @@ func (m *Manager) Search(ctx context.Context, workspace, query string, kinds []s
 }
 
 func (m *Manager) Read(ctx context.Context, workspace, ref, commit string) (Document, error) {
+	if m.Resources != nil && workspace != "" {
+		sourceID, name, ok := splitSourceRef(ref)
+		if ok {
+			sources, err := m.Resources.Sources(workspace)
+			if err != nil {
+				return Document{}, err
+			}
+			for _, source := range sources {
+				if source.ID != sourceID {
+					continue
+				}
+				if commit == "master" && source.Revision != "" {
+					commit = source.Revision
+				}
+				content, err := m.Resources.ReadSource(ctx, workspace, sourceID, commit, name)
+				if err != nil {
+					return Document{}, err
+				}
+				return Document{Ref: ref, Body: content.Body, Commit: content.Revision}, nil
+			}
+		}
+	}
 	plugins, err := m.contextPlugins()
 	if err != nil {
 		return Document{}, err
@@ -531,6 +622,14 @@ func hasKind(sources []extensions.Source, kind string) bool {
 		}
 	}
 	return false
+}
+
+func splitSourceRef(ref string) (string, string, bool) {
+	index := strings.Index(ref, ":")
+	if index <= 0 || index == len(ref)-1 {
+		return "", "", false
+	}
+	return ref[:index], ref[index+1:], true
 }
 
 var commitPattern = regexp.MustCompile(`^(?:[0-9a-f]{4,64}|master)$`)

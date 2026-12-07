@@ -14,7 +14,7 @@ import (
 )
 
 func (s *Server) pluginOperation(ctx context.Context, r contracts.APIRequest) (any, error) {
-	m := extensions.Manager{Root: s.Store.Root}
+	m := extensions.Manager{Root: s.Store.Root, WorkspaceStore: s.Store}
 	if r.WorkspaceID != "" {
 		service := &envvars.Service{Store: s.Store}
 		workspace := r.WorkspaceID
@@ -319,7 +319,7 @@ func installFromStoreArchive(ctx context.Context, m extensions.Manager, store *e
 // commit the package was installed at: the index pin when it is a full SHA,
 // otherwise the newest commit on the tracked ref at install time.
 func pinStoreUpstream(ctx context.Context, staging string, store *extensions.Store, entry extensions.StoreEntry) error {
-	manifestPath := filepath.Join(staging, "vilox-plugin.json")
+	manifestPath := filepath.Join(staging, "plugin.json")
 	raw, err := os.ReadFile(manifestPath)
 	if err != nil {
 		return err

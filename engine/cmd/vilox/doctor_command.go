@@ -63,6 +63,7 @@ var doctorToolFixes = map[string]string{
 	"simctl": "运行 vilox status --fix 触发 Xcode Command Line Tools 安装",
 	"adb":    "运行 vilox status --fix 自动安装 Android Platform-Tools，或设置 ANDROID_HOME",
 	"hdc":    "运行 vilox status --fix 安装受管 OpenHarmony toolchains；若已设置 OHOS_BASE_SDK_HOME，它必须指向含 toolchains/hdc 的 OpenHarmony SDK 根目录",
+	"go":     "运行 vilox status --fix 自动安装受管 Go 工具链，或自行安装 Go 1.21+",
 }
 
 func statusCommand(root, socket string, args []string) int {
@@ -70,7 +71,7 @@ func statusCommand(root, socket string, args []string) int {
 	for _, arg := range args {
 		switch arg {
 		case "--help", "-h":
-			fmt.Fprintln(os.Stdout, "vilox status [--fix]\n  Check local tools, Engine, devices and the Mac system proxy; --fix installs missing adb, hdc and Xcode Command Line Tools. Prints JSON.")
+			fmt.Fprintln(os.Stdout, "vilox status [--fix]\n  Check local tools, Engine, devices and the Mac system proxy; --fix installs missing adb, hdc, Go and Xcode Command Line Tools. Prints JSON.")
 			return 0
 		case "--fix":
 			fix = true
@@ -101,8 +102,8 @@ func statusCommand(root, socket string, args []string) int {
 }
 
 func doctorToolChecks(ctx context.Context) []doctorCheck {
-	checks := make([]doctorCheck, 0, 4)
-	for _, name := range []string{"xcrun", "simctl", "adb", "hdc"} {
+	checks := make([]doctorCheck, 0, 5)
+	for _, name := range []string{"xcrun", "simctl", "adb", "hdc", "go"} {
 		checks = append(checks, doctorToolCheck(ctx, name))
 	}
 	return checks
@@ -123,6 +124,11 @@ func doctorApplyToolFixes(ctx context.Context, checks []doctorCheck) []doctorChe
 		fmt.Fprintln(os.Stderr, "补齐 OpenHarmony toolchains")
 		path, err := toolchain.EnsureHDC(ctx, os.Stderr)
 		fixes = append(fixes, doctorFixResult("fix.hdc", path, err))
+	}
+	if unavailable["tool.go"] {
+		fmt.Fprintln(os.Stderr, "补齐 Go 工具链")
+		path, err := toolchain.EnsureGo(ctx, os.Stderr)
+		fixes = append(fixes, doctorFixResult("fix.go", path, err))
 	}
 	if unavailable["tool.xcrun"] || unavailable["tool.simctl"] {
 		fmt.Fprintln(os.Stderr, "等待 Xcode Command Line Tools 安装")
@@ -186,6 +192,9 @@ func doctorToolCheck(ctx context.Context, name string) doctorCheck {
 }
 
 func doctorProbeTool(ctx context.Context, name string) (string, string, error) {
+	if name == "go" {
+		return doctorProbeGo(ctx)
+	}
 	var path string
 	var args []string
 	switch name {
@@ -222,6 +231,51 @@ func doctorProbeTool(ctx context.Context, name string) (string, string, error) {
 		return path, "", fmt.Errorf("%s 执行失败", path)
 	}
 	return path, doctorVersion(name, string(output)), nil
+}
+
+func doctorProbeGo(ctx context.Context) (string, string, error) {
+	candidates := make([]string, 0, 2)
+	if path, err := exec.LookPath("go"); err == nil {
+		candidates = append(candidates, path)
+	}
+	if path, err := toolchain.ManagedGoPath(); err == nil && (len(candidates) == 0 || candidates[0] != path) {
+		candidates = append(candidates, path)
+	}
+	if len(candidates) == 0 {
+		return "", "", fmt.Errorf("未安装 Go 1.21+")
+	}
+	var lastErr error
+	for _, path := range candidates {
+		commandCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		output, err := exec.CommandContext(commandCtx, path, "version").CombinedOutput()
+		cancel()
+		if err != nil {
+			lastErr = fmt.Errorf("%s 执行失败", path)
+			continue
+		}
+		if !doctorSupportedGoVersion(string(output)) {
+			lastErr = fmt.Errorf("%s 版本低于 Go 1.21", path)
+			continue
+		}
+		return path, doctorVersion("go", string(output)), nil
+	}
+	return "", "", lastErr
+}
+
+func doctorSupportedGoVersion(output string) bool {
+	for _, field := range strings.Fields(output) {
+		if !strings.HasPrefix(field, "go") {
+			continue
+		}
+		parts := strings.SplitN(strings.TrimPrefix(field, "go"), ".", 3)
+		if len(parts) < 2 {
+			continue
+		}
+		major, majorErr := strconv.Atoi(parts[0])
+		minor, minorErr := strconv.Atoi(parts[1])
+		return majorErr == nil && minorErr == nil && (major > 1 || major == 1 && minor >= 21)
+	}
+	return false
 }
 
 func doctorExecutable(name string) (string, error) {
@@ -262,6 +316,12 @@ func doctorVersion(name, output string) string {
 	case "adb":
 		if version := pick("Version "); version != "" {
 			return version
+		}
+	case "go":
+		for _, field := range strings.Fields(output) {
+			if strings.HasPrefix(field, "go1.") || strings.HasPrefix(field, "go2.") {
+				return field
+			}
 		}
 	}
 	for _, line := range lines {
