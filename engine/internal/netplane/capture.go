@@ -337,7 +337,7 @@ func (n *Netplane) ensureDevice(ctx context.Context, device contracts.Device, wo
 			return fail(err)
 		}
 	}
-	if device.Platform == "android" {
+	if device.Platform == "android" && device.Kind == "simulator" {
 		if err := n.setDeviceProxy(ctx, device, proxy); err != nil {
 			return fail(err)
 		}
@@ -596,7 +596,7 @@ func deviceProxyMode(device contracts.Device) DeviceProxyMode {
 	if device.Platform == "ios" && device.Kind == "simulator" {
 		return DeviceProxyMacSystem
 	}
-	if device.Platform == "android" {
+	if device.Platform == "android" && device.Kind == "simulator" {
 		return DeviceProxyAutomatic
 	}
 	return DeviceProxyManual
@@ -610,6 +610,8 @@ func deviceProxyHint(device contracts.Device, address string) string {
 		return "在 Wi-Fi 代理里填 " + address + "；装 CA：填好代理后浏览器打开 vilox.ca，安装后到 设置-通用-关于本机-证书信任设置 开启完全信任"
 	case device.Platform == "ios":
 		return "Engine 运行期间临时把 Mac 系统代理指向自己，结束恢复原值"
+	case device.Platform == "android" && device.Kind == "physical":
+		return "在 Wi-Fi 代理里填 " + address + "；装 CA：填好代理后浏览器打开 vilox.ca"
 	case device.Platform == "android":
 		return "抓包命令自动设置 Android 系统代理"
 	default:
