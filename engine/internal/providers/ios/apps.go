@@ -166,8 +166,8 @@ func simulatorTerminateReceiptComplete(err error) bool {
 	if len(bytes.TrimSpace(failure.Stdout)) != 0 {
 		return false
 	}
-	lines := strings.Split(strings.TrimRight(string(failure.Stderr), "\r\n"), "\n")
-	return strings.TrimSuffix(lines[len(lines)-1], "\r") == "found nothing to terminate"
+	lines := strings.Split(strings.TrimSpace(string(failure.Stderr)), "\n")
+	return strings.TrimSpace(lines[len(lines)-1]) == "found nothing to terminate"
 }
 
 var _ providers.AppManager = (*Provider)(nil)
