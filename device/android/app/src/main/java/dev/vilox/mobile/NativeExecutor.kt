@@ -199,6 +199,9 @@ internal class NativeExecutor(private val ui: UiAutomation, private val session:
             // checks. Press and scrollUntil DOWN boundaries validate the live
             // target; closing UP does not reselect an open contact's receiver.
             fun wait(duration: Long) = waitInputUntil(SystemClock.uptimeMillis() + duration, checkpoint)
+            var appendNode: AccessibilityNodeInfo? = null
+            var appendBaseline: String? = null
+            var appendTextLength = 0
             val body: (InputSequence) -> Boolean = when (action.kind) {
                 "tap", "longPress", "doubleTap", "setChecked" -> {
                     val point = requireNotNull(target?.point)
@@ -237,11 +240,22 @@ internal class NativeExecutor(private val ui: UiAutomation, private val session:
                             node.viewIdResourceName == editorId && node.className?.toString() == editorClass && node.isPassword == protectedInput &&
                             node.isEditable && node.isEnabled && node.isFocused == focused && (focused || node.isVisibleToUser) &&
                             (!unchangedValue || protectedInput || TextEdit.exposedValue(node.text?.toString(), true, semantics.isShowingHintText) == original)
-                    val text = if (action.mode == "keys") null else try {
-                        TextEdit.value(action.mode == "replace", original, action.text!!, protectedInput)
-                    } catch (_: Exception) { throw NativeActAbort("TEXT_ACTION_UNSUPPORTED") }
+                    val text = if (action.mode == "keys") null else when (action.mode) {
+                        "replace" -> try {
+                            TextEdit.value(true, original, action.text!!, protectedInput)
+                        } catch (_: Exception) { throw NativeActAbort("TEXT_ACTION_UNSUPPORTED") }
+                        else -> {
+                            if (protectedInput) throw NativeActAbort("TEXT_ACTION_UNSUPPORTED")
+                            action.text!!
+                        }
+                    }
                     if (action.mode != "keys" && !TextInput.supported(node, action.mode == "replace"))
                         throw NativeActAbort("TEXT_ACTION_UNSUPPORTED")
+                    if (action.mode == "append" && action.text!!.isNotEmpty()) {
+                        appendNode = node
+                        appendBaseline = original
+                        appendTextLength = action.text!!.length
+                    }
                     val keys = if (action.mode == "keys") android.view.KeyCharacterMap.load(android.view.KeyCharacterMap.VIRTUAL_KEYBOARD)
                         .getEvents(action.text!!.toCharArray()) ?: throw NativeActAbort("TEXT_ACTION_UNSUPPORTED") else null
                     { sequence ->
@@ -271,7 +285,7 @@ internal class NativeExecutor(private val ui: UiAutomation, private val session:
                                 // mutation boundary so completion cannot be
                                 // proven by those earlier events.
                                 sequence.resetInputGeneration()
-                                TextInput.perform(context, node, text!!, action.text!!, action.mode == "replace")
+                                TextInput.perform(context, node, text!!, action.mode == "replace", original.length)
                             }
                     }
                 }
@@ -383,8 +397,47 @@ internal class NativeExecutor(private val ui: UiAutomation, private val session:
                 }
                 else -> throw NativeActAbort("INVALID_REQUEST")
             }
+            fun settleAppend(completion: InputCompletion): InputCompletion {
+                if (appendNode == null) return completion
+                var appendAfter: String? = null
+                var appendRefresh = false
+                var appendReadbackError: String? = null
+                val node = appendNode!!
+                appendRefresh = try { node.refresh() } catch (error: Exception) {
+                    appendReadbackError = nativeDiagnosticExceptionType(error)
+                    false
+                }
+                if (appendRefresh) {
+                    appendAfter = try {
+                        TextEdit.exposedValue(node.text?.toString(), node.isEditable,
+                            AccessibilityNodeInfoCompat.wrap(node).isShowingHintText)
+                    } catch (error: Exception) {
+                        appendReadbackError = nativeDiagnosticExceptionType(error)
+                        null
+                    }
+                }
+                android.util.Log.i("ViloxTiming", JSONObject()
+                    .put("event", "act_text_input")
+                    .put("actionId", activeAct?.actionId ?: JSONObject.NULL)
+                    .put("sessionId", activeAct?.sessionId ?: JSONObject.NULL)
+                    .put("sequence", activeAct?.sequence ?: JSONObject.NULL)
+                    .put("transport", "paste")
+                    .put("beforeLength", appendBaseline?.length ?: JSONObject.NULL)
+                    .put("afterLength", appendAfter?.length ?: JSONObject.NULL)
+                    .put("actionTextLength", appendTextLength)
+                    .put("refresh", appendRefresh)
+                    .put("readbackErrorType", appendReadbackError ?: JSONObject.NULL)
+                    .toString())
+                val mutationUnconfirmed = completion.status == "completed" &&
+                    (appendAfter == null || appendAfter == appendBaseline)
+                return if (mutationUnconfirmed) completion.copy(
+                    effect = "unknown",
+                    code = "TEXT_MUTATION_UNCONFIRMED",
+                    diagnostics = completion.diagnostics?.copy(
+                        effect = "unknown", code = "TEXT_MUTATION_UNCONFIRMED")) else completion
+            }
             val expected = target?.takeIf { it.point != null }?.let(::geometryOf)
-            if (expected == null) return InputSequence(sink, current, capture::generation).run(body)
+            if (expected == null) return settleAppend(InputSequence(sink, current, capture::generation).run(body))
             val request = activeAct
             val evidence = JSONObject().put("actionId", request?.actionId ?: JSONObject.NULL).put("sessionId", session.id)
                 .put("sequence", request?.sequence ?: JSONObject.NULL).put("kind", action.kind)
@@ -397,10 +450,10 @@ internal class NativeExecutor(private val ui: UiAutomation, private val session:
             // target/window/hit before DOWN; MOVE/UP retain owner/deadline and
             // per-event display guards without another AX-root roundtrip.
             val contactCurrent = if (contactAdmission) checkpoint else current
-            return runPointerInput(expected, evidence, contactCurrent, {
+            return settleAppend(runPointerInput(expected, evidence, contactCurrent, {
                 check(target, contactCurrent)
                 destination?.let { check(it, contactCurrent) }
-            }, body, checkFirstContact = contactAdmission, checkLaterContacts = action.kind != "doubleTap")
+            }, body, checkFirstContact = contactAdmission, checkLaterContacts = action.kind != "doubleTap"))
         }
     }
 
@@ -663,6 +716,8 @@ internal class NativeExecutor(private val ui: UiAutomation, private val session:
         val body: (InputSequence) -> Boolean
         var pointerGeometry: InputDisplayGeometry? = null
         var pointerEvidence: JSONObject? = null
+        var appendNode: AccessibilityNodeInfo? = null
+        var appendBaseline: String? = null
         try {
             NativePreflight.stage(NativePreflight.Code.GEOMETRY) {
                 capture.validate(command) { session.checkCurrent(admitted) }
@@ -690,7 +745,17 @@ internal class NativeExecutor(private val ui: UiAutomation, private val session:
                     val semantics = AccessibilityNodeInfoCompat.wrap(target)
                     val replace = params.optBoolean("replace", false)
                     val original = TextEdit.exposedValue(target.text?.toString(), target.isEditable, semantics.isShowingHintText)
-                    val text = NativePreflight.stage(NativePreflight.Code.TEXT_VALUE) { TextEdit.value(replace, original, params.getString("text"), target.isPassword) }
+                    val text = NativePreflight.stage(NativePreflight.Code.TEXT_VALUE) {
+                        if (replace) TextEdit.value(true, original, params.getString("text"), target.isPassword)
+                        else {
+                            require(!target.isPassword) { "protected field append unsupported; use replace" }
+                            params.getString("text")
+                        }
+                    }
+                    if (!replace && params.getString("text").isNotEmpty()) {
+                        appendNode = target
+                        appendBaseline = original
+                    }
                     val execute: (InputSequence) -> Boolean = { sequence ->
                         sequence.verify {
                             // AccessibilityNodeInfo remains bound to the original native node;
@@ -704,11 +769,11 @@ internal class NativeExecutor(private val ui: UiAutomation, private val session:
                             // Focus the same native handle so a following Enter addresses this editor.
                             target.refresh() && target.isFocused
                         } && sequence.perform {
-                            TextInput.perform(context, target, text, params.getString("text"), replace)
-                        } && sequence.verify {
+                            TextInput.perform(context, target, text, replace, original.length)
+                        } && (replace && sequence.verify {
                             // Password values remain on the wire.
                             target.isPassword || target.refresh() && TextEdit.exposedValue(target.text?.toString(), target.isEditable, semantics.isShowingHintText) == text
-                        }
+                        } || !replace)
                     }
                     execute
                 }
@@ -817,8 +882,42 @@ internal class NativeExecutor(private val ui: UiAutomation, private val session:
             checkFirstContact = operation in setOf("tap", "longPress", "doubleTap"),
             checkLaterContacts = operation != "doubleTap") }
             ?: InputSequence(sink, current, capture::generation).run(body)
+        var appendAfter: String? = null
+        var appendRefresh = false
+        var appendReadbackError: String? = null
+        if (appendNode != null) {
+            val node = appendNode!!
+            appendRefresh = try { node.refresh() } catch (error: Exception) {
+                appendReadbackError = nativeDiagnosticExceptionType(error)
+                false
+            }
+            if (appendRefresh) {
+                appendAfter = try {
+                    TextEdit.exposedValue(node.text?.toString(), node.isEditable,
+                        AccessibilityNodeInfoCompat.wrap(node).isShowingHintText)
+                } catch (error: Exception) {
+                    appendReadbackError = nativeDiagnosticExceptionType(error)
+                    null
+                }
+            }
+            android.util.Log.i("ViloxTiming", JSONObject()
+                .put("event", "act_text_input")
+                .put("requestId", command.getString("requestId"))
+                .put("sessionId", session.id)
+                .put("sequence", command.getString("sequence"))
+                .put("transport", "paste")
+                .put("beforeLength", appendBaseline?.length ?: JSONObject.NULL)
+                .put("afterLength", appendAfter?.length ?: JSONObject.NULL)
+                .put("actionTextLength", params.getString("text").length)
+                .put("refresh", appendRefresh)
+                .put("readbackErrorType", appendReadbackError ?: JSONObject.NULL)
+                .toString())
+        }
+        val mutationUnconfirmed = appendNode != null && completion.status == "completed" &&
+            (appendAfter == null || appendAfter == appendBaseline)
+        val code = if (mutationUnconfirmed) "TEXT_MUTATION_UNCONFIRMED" else completion.code
         return session.finish(admitted, if (completion.status == "interrupted") "failed" else completion.status,
-            completion.code, completion.partial)
+            code, completion.partial)
     }
 
     private fun awaitForeground(task: ExecutionSession.Task, accepts: (String) -> Boolean): String? {

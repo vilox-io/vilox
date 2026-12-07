@@ -20,8 +20,6 @@
 
 .shell-main:has(.case-page) > .shell-alerts:not(:empty){
   flex: 0 0 auto;
-  margin: 0;
-  padding: var(--s2) var(--s3);
 }
 
 .case-page {
