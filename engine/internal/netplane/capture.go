@@ -498,9 +498,9 @@ func deviceProxyMode(device contracts.Device) DeviceProxyMode {
 func deviceProxyHint(device contracts.Device, address string) string {
 	switch {
 	case device.Platform == "harmony":
-		return "在 WLAN 代理里填 " + address
+		return "在 WLAN 代理里填 " + address + "；装 CA：填好代理后浏览器打开 vilox.ca"
 	case device.Platform == "ios" && device.Kind == "physical":
-		return "在 Wi-Fi 代理里填 " + address
+		return "在 Wi-Fi 代理里填 " + address + "；装 CA：填好代理后浏览器打开 vilox.ca，安装后到 设置-通用-关于本机-证书信任设置 开启完全信任"
 	case device.Platform == "ios":
 		return "Engine 运行期间临时把 Mac 系统代理指向自己，结束恢复原值"
 	case device.Platform == "android":

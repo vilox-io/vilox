@@ -29,6 +29,10 @@ func (n *Netplane) serveCapture(ep *captureEndpoint, w http.ResponseWriter, r *h
 	if err != nil {
 		host = r.Host
 	}
+	if isCAMagicHost(host) {
+		serveCaptureCA(ep, w, r)
+		return
+	}
 	if r.Method != http.MethodConnect {
 		if r.URL.Scheme == "" {
 			r.URL.Scheme = "http"
@@ -44,6 +48,25 @@ func (n *Netplane) serveCapture(ep *captureEndpoint, w http.ResponseWriter, r *h
 		return
 	}
 	n.connectCapture(ep, w, r, host)
+}
+
+const caMagicHost = "vilox.ca"
+
+func isCAMagicHost(host string) bool {
+	return strings.EqualFold(strings.TrimSuffix(host, "."), caMagicHost)
+}
+
+func serveCaptureCA(ep *captureEndpoint, w http.ResponseWriter, r *http.Request) {
+	ca := ep.ca
+	if ca == nil || ca.Cert == nil || len(ca.Cert.Raw) == 0 {
+		http.Error(w, "CA unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	w.Header().Set("Content-Type", "application/x-x509-ca-cert")
+	w.Header().Set("Content-Disposition", `attachment; filename="vilox-ca.crt"`)
+	w.Header().Set("Content-Length", strconv.Itoa(len(ca.Cert.Raw)))
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(ca.Cert.Raw)
 }
 
 func (n *Netplane) connectCapture(ep *captureEndpoint, w http.ResponseWriter, r *http.Request, host string) {
