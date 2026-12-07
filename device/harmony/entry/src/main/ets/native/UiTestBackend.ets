@@ -15,6 +15,8 @@ export interface NativeComponentBindingFacts { value: string; resource?: NativeR
 export interface NativeComponentHandle {
   getBindingFacts(): Promise<NativeComponentBindingFacts>;
   click(): Promise<void>;
+  inputText(text: string, mode: NativeInputMode): Promise<void>;
+  clearText(): Promise<void>;
 }
 export interface NativePointers { inject(speed: number): Promise<boolean>; }
 
