@@ -555,8 +555,8 @@ export default function CasesPage() {
           {!detailLoading && !detailError && !detail && (
             <EmptyState
               icon={<FileText size={32} strokeWidth={1.75} />}
-              title="选择一个用例"
-              description="左侧列表里选择用例查看步骤和源码。"
+              title={online ? "选择一个用例" : "连接后查看用例"}
+              description={online ? "左侧列表里选择用例查看步骤和源码。" : "连接后可浏览工作区里的用例、步骤和源码。"}
             />
           )}
           {!detailLoading && detail && (

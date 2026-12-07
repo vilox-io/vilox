@@ -117,7 +117,9 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       setWorkspaces([]);
       setDeviceFailures([]);
       setRuns([]);
-      setError(messageOf(reason));
+      // 连接失败已经由统一的 Engine 离线条表达。只有 Engine 返回的结构化错误
+      // 才值得在页面里重复展示；代理断开时的非 JSON 文本属于传输实现细节。
+      setError(reason instanceof StudioError ? reason.message : "");
     }
   }, []);
 

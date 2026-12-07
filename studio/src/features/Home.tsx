@@ -87,6 +87,7 @@ export function Home({ controller }: { controller: HomeSessionsController }) {
 
   const device = devices.find(item => item.deviceId === deviceId);
   const preferredApp = device ? workspaceInfo?.apps?.[device.platform] ?? "" : "";
+  const sessionReady = online && adapter.available;
   const canSend = adapter.available && online && Boolean(workspace) && Boolean(text.trim()) && !sending;
 
   useEffect(() => {
@@ -159,7 +160,7 @@ export function Home({ controller }: { controller: HomeSessionsController }) {
       return;
     }
     if (attachedRef.current === sessionId) return;
-    if (!adapter.available || !workspace) return;
+    if (!online || !adapter.available || !workspace) return;
     let cancelled = false;
     setOpeningId(sessionId);
     setError("");
@@ -179,7 +180,7 @@ export function Home({ controller }: { controller: HomeSessionsController }) {
       });
     return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sessionId, adapter, workspace]);
+  }, [sessionId, adapter, workspace, online]);
 
   function fillExample(value: string) {
     setText(value);
@@ -188,7 +189,7 @@ export function Home({ controller }: { controller: HomeSessionsController }) {
 
   async function send() {
     const value = text.trim();
-    if (!adapter.available || !value || !workspace || sending) return;
+    if (!online || !adapter.available || !value || !workspace || sending) return;
     setSending(true);
     setError("");
     try {
@@ -223,7 +224,7 @@ export function Home({ controller }: { controller: HomeSessionsController }) {
   }
 
   async function choose(entryId: string, optionId: string) {
-    if (!adapter.available || !sessionId || confirming) return;
+    if (!online || !adapter.available || !sessionId || confirming) return;
     setConfirming(entryId);
     setError("");
     try {
@@ -342,8 +343,8 @@ export function Home({ controller }: { controller: HomeSessionsController }) {
           title="首页"
           actions={
             <div className="home-header-actions">
-              <Badge tone={adapter.available ? "ok" : "warn"}>
-                {adapter.available ? "会话已接入" : "会话待接入"}
+              <Badge tone={sessionReady ? "ok" : "warn"}>
+                {sessionReady ? "会话已接入" : online ? "会话待接入" : "引擎未连接"}
               </Badge>
             </div>
           }
@@ -410,8 +411,8 @@ export function Home({ controller }: { controller: HomeSessionsController }) {
         title="首页"
         actions={
           <div className="home-header-actions">
-            <Badge tone={adapter.available ? "ok" : "warn"}>
-              {adapter.available ? "会话已接入" : "会话待接入"}
+            <Badge tone={sessionReady ? "ok" : "warn"}>
+              {sessionReady ? "会话已接入" : online ? "会话待接入" : "引擎未连接"}
             </Badge>
           </div>
         }

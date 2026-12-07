@@ -20,6 +20,7 @@ export function Button({
   className = "",
   children,
   "aria-describedby": describedBy,
+  title,
   ...rest
 }: ButtonProps) {
   const reasonId = useId();
@@ -37,6 +38,7 @@ export function Button({
         ].filter(Boolean).join(" ")}
         disabled={disabled || Boolean(disabledReason)}
         aria-describedby={IDs}
+        title={title ?? disabledReason}
       >
         {icon && <span className="ui-button-icon" aria-hidden="true">{icon}</span>}
         {children}
