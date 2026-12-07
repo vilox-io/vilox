@@ -19,6 +19,8 @@ import (
 	"dev.vilox/engine/internal/digest"
 	"dev.vilox/engine/internal/extensions"
 	"dev.vilox/engine/internal/providers"
+	"dev.vilox/engine/internal/resourceinjection"
+	"dev.vilox/engine/internal/rundir"
 	uiselect "dev.vilox/engine/internal/selector"
 	"dev.vilox/engine/internal/store"
 )
@@ -190,10 +192,22 @@ func (o *Orchestrator) requireOperationApp(c *cellRun, app string) error {
 func (o *Orchestrator) pluginCall(ctx context.Context, c *cellRun, params map[string]any) stepOutcome {
 	pluginID, actionID := getString(params, "pluginId"), getString(params, "action")
 	target := pluginID + "/" + actionID
-	manager := extensions.Manager{Root: o.Store.Root}
+	bindings, err := rundir.ReadBindings(c.workspace.Root, c.runID)
+	if err != nil {
+		return stepOutcome{Target: target, Err: err}
+	}
+	manager := extensions.Manager{Root: o.Store.Root, WorkspaceStore: o.Store, Kind: "cli"}
 	values := c.definition.Env
 	manager.Env = func(ctx context.Context) (map[string]string, error) {
 		return values, nil
+	}
+	selection, err := manager.WorkspaceSelection(ctx, c.workspaceID)
+	if err != nil {
+		return stepOutcome{Target: target, Err: err}
+	}
+	bound, found := boundPluginRef(bindings, selection, pluginID)
+	if !found {
+		return stepOutcome{Target: target, Err: errors.New("PLUGIN_NOT_BOUND")}
 	}
 	plugins, err := manager.List()
 	if err != nil {
@@ -211,13 +225,27 @@ func (o *Orchestrator) pluginCall(ctx context.Context, c *cellRun, params map[st
 		}
 		// The operations plane is the schema-validated contract; it wins on a
 		// colliding name because its input/output validation is authoritative.
-		// Operation input is the caller's input verbatim — device routing for
-		// operations is declared in the operation input itself, not injected.
 		for _, operation := range plugin.Operations {
 			if operation.ID != actionID {
 				continue
 			}
 			input := object(params, "input")
+			for _, resourceInput := range operation.ResourceInputs {
+				binding, boundResource := boundResourceInput(bindings, plugin.ID, operation.ID, resourceInput.Name)
+				if resourceInput.Required && !boundResource {
+					return stepOutcome{Target: target, Err: fmt.Errorf("PLUGIN_RESOURCE_INPUT_UNBOUND: %s", resourceInput.Name)}
+				}
+				if boundResource {
+					if o.Protocol == nil || o.Protocol.Resources == nil {
+						return stepOutcome{Target: target, Err: errors.New("RESOURCE_MANAGER_UNAVAILABLE")}
+					}
+					injector := resourceinjection.Manager{Resources: o.Protocol.Resources, Plugins: manager}
+					input, err = injector.Inject(ctx, c.workspaceID, plugin, bound.Version, operation, resourceInput, binding, input)
+					if err != nil {
+						return stepOutcome{Target: target, Err: err}
+					}
+				}
+			}
 			if len(operation.Input) != 0 {
 				var document map[string]any
 				if err := json.Unmarshal(operation.Input, &document); err != nil {
@@ -231,7 +259,7 @@ func (o *Orchestrator) pluginCall(ctx context.Context, c *cellRun, params map[st
 			if err != nil {
 				return stepOutcome{Target: target, Err: err}
 			}
-			_, output, err := manager.RunCommand(ctx, plugin.ID, plugin.Version, operation.Command, payload)
+			_, output, err := manager.RunCommand(ctx, plugin.ID, bound.Version, operation.Command, payload)
 			if err != nil {
 				return stepOutcome{Target: target, Value: output, Err: err}
 			}
@@ -271,7 +299,7 @@ func (o *Orchestrator) pluginCall(ctx context.Context, c *cellRun, params map[st
 			if err != nil {
 				return stepOutcome{Target: target, Err: err}
 			}
-			_, output, err := manager.RunCommand(ctx, plugin.ID, plugin.Version, action.Command, payload)
+			_, output, err := manager.RunCommand(ctx, plugin.ID, bound.Version, action.Command, payload)
 			return stepOutcome{Target: target, Value: output, Err: err}
 		}
 	}

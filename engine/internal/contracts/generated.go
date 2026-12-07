@@ -4,7 +4,7 @@ package contracts
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "3093c6b1133f83305e88f740c036569d66cd744fcb72e8af497d0e725f0c9031"
+const SchemaHash = "4be0cf99126bf1c3f28212e7904733822bbcb820d4cbb9a11199e467b6481c4b"
 const NativeSchemaHash = "9c9253fac2372845df9fdb836112371fd0451df68e67aaa35024055f9fdb1e9c"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
@@ -845,11 +845,13 @@ type CaseDraftBase struct {
 	Revision int64  `json:"revision"`
 }
 type CaseEntry struct {
-	Path      string   `json:"path"`
-	Title     string   `json:"title"`
-	Platforms []string `json:"platforms"`
-	Verified  bool     `json:"verified"`
-	LastRunID string   `json:"lastRunId,omitempty,omitzero"`
+	Path        string   `json:"path"`
+	Title       string   `json:"title"`
+	Platforms   []string `json:"platforms"`
+	Verified    bool     `json:"verified"`
+	LastRunID   string   `json:"lastRunId,omitempty,omitzero"`
+	PackageID   string   `json:"packageId,omitempty,omitzero"`
+	Publishable bool     `json:"publishable,omitempty,omitzero"`
 }
 type CaseError struct {
 	Line    int64  `json:"line"`
@@ -880,6 +882,60 @@ type CaseStep struct {
 	Target    string         `json:"target"`
 	Params    map[string]any `json:"params"`
 	Source    string         `json:"source,omitempty,omitzero"`
+}
+type CatalogEntryDetail struct {
+	SourceID     string           `json:"sourceId"`
+	Kind         string           `json:"kind"`
+	EntryID      string           `json:"entryId"`
+	Revision     string           `json:"revision"`
+	DisplayName  string           `json:"displayName"`
+	Version      string           `json:"version"`
+	Description  string           `json:"description"`
+	Author       string           `json:"author"`
+	Variants     []map[string]any `json:"variants"`
+	Components   []map[string]any `json:"components"`
+	Dependencies []map[string]any `json:"dependencies"`
+	Requires     []map[string]any `json:"requires"`
+	Metadata     map[string]any   `json:"metadata,omitempty,omitzero"`
+}
+type CatalogEntryRef struct {
+	SourceID    string `json:"sourceId"`
+	Kind        string `json:"kind"`
+	EntryID     string `json:"entryId"`
+	Revision    string `json:"revision"`
+	DisplayName string `json:"displayName,omitempty,omitzero"`
+	Version     string `json:"version,omitempty,omitzero"`
+}
+type CatalogPlan struct {
+	Items          []CatalogPlanItem `json:"items"`
+	Bindings       []ResourceBinding `json:"bindings"`
+	PublishPreview PublishPreview    `json:"publishPreview,omitempty,omitzero"`
+}
+type CatalogPlanItem struct {
+	Entry              CatalogEntryRef  `json:"entry"`
+	FromRevision       string           `json:"fromRevision,omitempty,omitzero"`
+	ToRevision         string           `json:"toRevision,omitempty,omitzero"`
+	Action             string           `json:"action"`
+	Conflicts          []map[string]any `json:"conflicts"`
+	MissingPermissions []string         `json:"missingPermissions"`
+}
+type CatalogSource struct {
+	SourceID     string `json:"sourceId"`
+	Kind         string `json:"kind"`
+	Repository   string `json:"repository"`
+	Branch       string `json:"branch"`
+	ManifestPath string `json:"manifestPath"`
+	Enabled      bool   `json:"enabled"`
+}
+type CatalogSourceInfo struct {
+	SourceID   string   `json:"sourceId"`
+	Kind       string   `json:"kind"`
+	Name       string   `json:"name"`
+	Repository string   `json:"repository"`
+	Ref        string   `json:"ref"`
+	Revision   string   `json:"revision,omitempty,omitzero"`
+	Error      string   `json:"error,omitempty,omitzero"`
+	Publishes  []string `json:"publishes,omitempty,omitzero"`
 }
 type CheckResult struct {
 	ObligationID      string                  `json:"obligationId"`
@@ -2094,15 +2150,16 @@ type PluginMigration struct {
 	Input   map[string]any `json:"input"`
 }
 type PluginOperation struct {
-	ID          string         `json:"id"`
-	Name        string         `json:"name"`
-	Description string         `json:"description,omitempty,omitzero"`
-	Effect      string         `json:"effect"`
-	Guard       string         `json:"guard,omitempty,omitzero"`
-	Command     string         `json:"command"`
-	Input       map[string]any `json:"input,omitempty,omitzero"`
-	Output      map[string]any `json:"output,omitempty,omitzero"`
-	Cli         map[string]any `json:"cli,omitempty,omitzero"`
+	ID             string          `json:"id"`
+	Name           string          `json:"name"`
+	Description    string          `json:"description,omitempty,omitzero"`
+	Effect         string          `json:"effect"`
+	Guard          string          `json:"guard,omitempty,omitzero"`
+	Command        string          `json:"command"`
+	Input          map[string]any  `json:"input,omitempty,omitzero"`
+	Output         map[string]any  `json:"output,omitempty,omitzero"`
+	ResourceInputs []ResourceInput `json:"resourceInputs,omitempty,omitzero"`
+	Cli            map[string]any  `json:"cli,omitempty,omitzero"`
 }
 type PluginRequirementEnv struct {
 	Key         string `json:"key"`
@@ -2198,6 +2255,18 @@ type ProtoPatch struct {
 	Op    string          `json:"op"`
 	Value json.RawMessage `json:"value,omitempty,omitzero"`
 }
+type PublishPreview struct {
+	TargetSource        CatalogSource    `json:"targetSource"`
+	Files               []map[string]any `json:"files"`
+	BranchRules         []string         `json:"branchRules"`
+	AuthorConfirmations []map[string]any `json:"authorConfirmations,omitempty,omitzero"`
+	Writer              map[string]any   `json:"writer"`
+}
+type PublishResult struct {
+	Commit       string `json:"commit,omitempty,omitzero"`
+	MergeRequest string `json:"mergeRequest,omitempty,omitzero"`
+	Status       string `json:"status"`
+}
 type Readiness struct {
 	Status      string `json:"status"`
 	Basis       string `json:"basis"`
@@ -2237,9 +2306,21 @@ type RequestBodyMatch struct {
 	Fields      json.RawMessage         `json:"fields,omitempty,omitzero"`
 	Arrays      []RequestBodyArrayMatch `json:"arrays,omitempty,omitzero"`
 }
+type ResourceBinding struct {
+	Input            string          `json:"input"`
+	EntryRef         CatalogEntryRef `json:"entryRef"`
+	VersionPolicy    string          `json:"versionPolicy"`
+	ResolvedRevision string          `json:"resolvedRevision,omitempty,omitzero"`
+}
 type ResourceClosure struct {
 	ResourceID string `json:"resourceId"`
 	Kind       string `json:"kind"`
+}
+type ResourceInput struct {
+	Name        string `json:"name"`
+	Accepts     string `json:"accepts"`
+	Required    bool   `json:"required,omitempty,omitzero"`
+	Description string `json:"description,omitempty,omitzero"`
 }
 type Run struct {
 	Kind        string               `json:"kind"`
@@ -2272,6 +2353,11 @@ type RunAttachment struct {
 	ContentType string `json:"contentType"`
 	Size        int64  `json:"size"`
 	Step        int64  `json:"step"`
+}
+type RunBindings struct {
+	Plugins   []CatalogEntryRef `json:"plugins"`
+	Resources []ResourceBinding `json:"resources"`
+	Cases     []CatalogEntryRef `json:"cases"`
 }
 type RunCase struct {
 	CaseID string `json:"caseId"`
@@ -2635,6 +2721,12 @@ var Methods = map[string]MethodInfo{
 	"context.search":       {"view", false, false, "required", "context search", "vilox_context", "view", "Search declared sources.", "rpc", false},
 	"context.read":         {"view", false, false, "required", "context read", "vilox_context", "view", "Read a source reference.", "rpc", false},
 	"context.publish":      {"view", true, false, "required", "context publish", "vilox_context", "view", "Publish a knowledge entry.", "rpc", false},
+	"catalog.list":         {"view", false, false, "optional", "catalog list", "vilox_catalog", "view", "List catalog entries filtered by source, kind or search text.", "rpc", false},
+	"catalog.sources":      {"view", false, false, "optional", "catalog sources", "vilox_catalog", "view", "List configured catalog sources with reachability, revision, and publish capability.", "rpc", false},
+	"catalog.get":          {"view", false, false, "optional", "catalog get", "vilox_catalog", "view", "Read complete details for one exact catalog entry.", "rpc", false},
+	"catalog.plan":         {"view", false, false, "required", "catalog plan", "vilox_catalog", "view", "Plan keep, reuse, install, mount, upgrade, remove and publish actions with exact revisions, conflicts and missing permissions.", "rpc", false},
+	"catalog.apply":        {"view", true, false, "required", "catalog apply", "vilox_catalog", "view", "Apply an explicit catalog plan in the current workspace.", "rpc", false},
+	"catalog.check":        {"view", false, false, "required", "catalog check", "vilox_catalog", "view", "Check installed catalog entries against their sources and report current, update, unreadable or removed with a reason.", "rpc", false},
 	"plugin.list":          {"view", false, false, "optional", "plugin list", "vilox_plugin", "view", "List installed plugins and declared capabilities.", "rpc", false},
 	"plugin.install":       {"view", true, false, "optional", "plugin install", "vilox_plugin", "view", "Install a plugin from a local package path or from a configured plugin source.", "rpc", false},
 	"plugin.remove":        {"view", true, false, "optional", "plugin remove", "vilox_plugin", "view", "Remove a plugin.", "rpc", false},
