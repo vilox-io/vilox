@@ -198,8 +198,11 @@ def identity_certificate_der(sign_identity):
 
 def runner_profile_candidate(path, team, identity_der):
     """A profile is usable for the Runner when it is an unexpired development
-    profile of the signing certificate's team, names the exact Runner App ID or
-    that team's wildcard, and authorizes the exact signing certificate."""
+    profile of the signing certificate's team, names the exact Runner App ID,
+    and authorizes the exact signing certificate. A wildcard profile is never
+    acceptable: physical devices re-challenge trust for wildcard-signed apps in
+    ways exact App-ID profiles do not, and a wildcard is Xcode's own automatic
+    management material rather than a deliberate Runner authorization."""
     value = read_profile(path)
     if not isinstance(value, dict):
         return None
@@ -208,7 +211,7 @@ def runner_profile_candidate(path, team, identity_der):
     app_id = entitlements.get('application-identifier', '')
     if len(teams) != 1 or teams[0] != team:
         return None
-    if app_id not in (team + '.dev.vilox.automation.xctrunner', team + '.*'):
+    if app_id != team + '.dev.vilox.automation.xctrunner':
         return None
     if not entitlements.get('get-task-allow'):
         return None
