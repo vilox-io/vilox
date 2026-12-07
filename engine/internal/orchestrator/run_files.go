@@ -14,12 +14,12 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"sort"
 	"strings"
 	"time"
 
+	"dev.vilox/engine/internal/casepkg"
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/protocolsource"
 	"dev.vilox/engine/internal/providers"
@@ -141,10 +141,35 @@ func (o *Orchestrator) StartFiles(ctx context.Context, workspace string, request
 	}
 	commits := request.Commits
 	if request.RerunOf == "" {
-		commits, err = o.resolveRunCommits(ctx, workspace, request.App)
+		commits, err = o.resolveRunCommits(ctx, workspace, RunApp{
+			Platform: app.Platform, Source: app.Source, Build: app.Build,
+			Commit: app.Commit, Path: app.Path,
+		})
 		if err != nil {
 			return "", err
 		}
+	}
+	var bindings contracts.RunBindings
+	if request.RerunOf != "" {
+		replay, err := o.ResolveReplayBindings(ctx, workspace, request.RerunOf)
+		if err != nil {
+			return "", err
+		}
+		if len(replay.Missing) != 0 {
+			return "", errors.New("RUN_REPLAY_BINDINGS_MISSING: " + missingBindingText(replay.Missing))
+		}
+		bindings = replay.Bindings
+	} else {
+		bindings, err = o.resolveRunBindings(ctx, workspace, entries, RunApp{
+			Platform: app.Platform, Source: app.Source, Build: app.Build,
+			Commit: app.Commit, Path: app.Path,
+		}, false)
+		if err != nil {
+			return "", err
+		}
+	}
+	if err = validateRunBindings(bindings); err != nil {
+		return "", err
 	}
 	environment := map[string]any{}
 	for key, value := range request.Environment {
@@ -175,6 +200,10 @@ func (o *Orchestrator) StartFiles(ctx context.Context, workspace string, request
 	}
 	run, err := rundir.Create(w.Root, plan)
 	if err != nil {
+		return "", err
+	}
+	if err = rundir.WriteBindings(run, bindings); err != nil {
+		_ = run.Finish(rundir.StatusFailed)
 		return "", err
 	}
 	seed := int64(0)
@@ -815,8 +844,6 @@ func readSteps(file string) ([]rundir.Step, error) {
 	return steps, nil
 }
 
-var localImport = regexp.MustCompile(`(?:from\s+|import\s*)["']([^"']+)["']`)
-
 // ExportFileRun writes <workspace>/.vilox/exports/<runId>.vilox.zip.
 func (o *Orchestrator) ExportFileRun(ctx context.Context, workspace, runID string, cells []RunCellRef) (string, error) {
 	w, err := o.Workspace(ctx, workspace)
@@ -828,6 +855,17 @@ func (o *Orchestrator) ExportFileRun(ctx context.Context, workspace, runID strin
 		return "", err
 	}
 	files := map[string][]byte{}
+	bindingsRaw, err := os.ReadFile(filepath.Join(run.Dir(), rundir.BindingsFile))
+	if errors.Is(err, os.ErrNotExist) {
+		return "", errors.New("RUN_BINDINGS_NOT_FOUND")
+	}
+	if err != nil {
+		return "", err
+	}
+	if _, err = rundir.DecodeBindings(bindingsRaw); err != nil {
+		return "", err
+	}
+	files[rundir.BindingsFile] = bindingsRaw
 	plan := run.Plan()
 	results, err := filteredResults(run, cells)
 	if err != nil {
@@ -861,10 +899,11 @@ func (o *Orchestrator) ExportFileRun(ctx context.Context, workspace, runID strin
 	for _, item := range exportedPlan.Cases {
 		casePaths = append(casePaths, item.Path)
 	}
-	for name, data := range collectCaseSources(w.Root, casePaths) {
-		files[name] = data
+	sources, err := collectRunSources(w.Root, casePaths)
+	if err != nil {
+		return "", err
 	}
-	for name, data := range collectMockSources(w.Root, casePaths) {
+	for name, data := range sources {
 		files[name] = data
 	}
 	result := fileResult{RunID: run.ID(), Status: run.Record().Status, Cells: results}
@@ -992,82 +1031,32 @@ func exportSelection(plan rundir.Plan, results []rundir.CellResult, cells []RunC
 	return cases, devices, selected, nil
 }
 
-func collectCaseSources(root string, entries []string) map[string][]byte {
+func collectRunSources(root string, entries []string) (map[string][]byte, error) {
+	collection, err := casepkg.Collect(casepkg.CollectRequest{
+		Root:    root,
+		Entries: entries,
+		ID:      "run-export",
+		App: casepkg.App{
+			ID:        "run-export",
+			Platforms: []string{"android", "ios", "harmony"},
+		},
+	})
+	if err != nil {
+		return nil, err
+	}
 	files := map[string][]byte{}
-	queue := append([]string{}, entries...)
-	for len(queue) > 0 {
-		name := filepath.ToSlash(filepath.Clean(queue[0]))
-		queue = queue[1:]
-		if _, ok := files[name]; ok {
-			continue
-		}
-		data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(name)))
+	for _, item := range collection.Files {
+		name, err := workspacePath(root, item.Source)
 		if err != nil {
-			continue
+			return nil, err
+		}
+		data, err := os.ReadFile(item.Source)
+		if err != nil {
+			return nil, err
 		}
 		files[name] = data
-		for _, match := range localImport.FindAllStringSubmatch(string(data), -1) {
-			if !strings.HasPrefix(match[1], ".") {
-				continue
-			}
-			resolved := resolveLocalImport(filepath.Join(root, filepath.Dir(filepath.FromSlash(name))), match[1])
-			relative, err := workspacePath(root, resolved)
-			if err == nil {
-				queue = append(queue, relative)
-			}
-		}
 	}
-	return files
-}
-
-func resolveLocalImport(base, spec string) string {
-	target := filepath.Join(base, filepath.FromSlash(spec))
-	candidates := []string{target, target + ".ts", target + ".tsx", target + ".js", filepath.Join(target, "index.ts")}
-	for _, candidate := range candidates {
-		if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
-			return candidate
-		}
-	}
-	return target
-}
-
-var mockReference = regexp.MustCompile(`(?:context\.net\.mock|mock)\(\s*["']([^"']+)["']`)
-
-func collectMockSources(root string, cases []string) map[string][]byte {
-	names := map[string]bool{}
-	for _, item := range cases {
-		data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(item)))
-		if err != nil {
-			continue
-		}
-		for _, match := range mockReference.FindAllStringSubmatch(string(data), -1) {
-			names[match[1]] = true
-		}
-	}
-	files := map[string][]byte{}
-	scenes := filepath.Join(root, "mocks", "scenes.json")
-	if data, err := os.ReadFile(scenes); err == nil {
-		files["mocks/scenes.json"] = data
-	}
-	_ = filepath.WalkDir(filepath.Join(root, "mocks"), func(file string, entry os.DirEntry, err error) error {
-		if err != nil || entry.IsDir() || !strings.HasSuffix(entry.Name(), ".mock.json") {
-			return nil
-		}
-		stem := strings.TrimSuffix(entry.Name(), ".mock.json")
-		if len(names) > 0 && !names[stem] {
-			return nil
-		}
-		relative, err := filepath.Rel(root, file)
-		if err != nil {
-			return nil
-		}
-		data, err := os.ReadFile(file)
-		if err == nil {
-			files[filepath.ToSlash(relative)] = data
-		}
-		return nil
-	})
-	return files
+	return files, nil
 }
 
 func writeZip(target string, files map[string][]byte) error {
@@ -1180,6 +1169,16 @@ func (o *Orchestrator) ImportFileRun(ctx context.Context, workspace, archive str
 	}
 	sort.Strings(cases)
 	sort.Strings(mocks)
+	bindingsRaw, err := os.ReadFile(filepath.Join(destination, rundir.BindingsFile))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, errors.New("RUN_BINDINGS_NOT_FOUND")
+	}
+	if err != nil {
+		return nil, err
+	}
+	if _, err = rundir.DecodeBindings(bindingsRaw); err != nil {
+		return nil, err
+	}
 	return map[string]any{"cases": cases, "mocks": mocks, "runId": runID, "caseIds": cases, "sceneId": ""}, nil
 }
 

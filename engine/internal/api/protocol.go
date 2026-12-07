@@ -15,7 +15,7 @@ func (s *Server) contextOperation(ctx context.Context, r contracts.APIRequest) (
 	x := r.Params
 	switch r.Method {
 	case "context.sources":
-		values, err := s.Protocol.Sources()
+		values, err := s.Protocol.SourcesForWorkspace(r.WorkspaceID)
 		if err != nil {
 			return nil, err
 		}

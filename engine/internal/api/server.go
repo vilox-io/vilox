@@ -14,11 +14,13 @@ import (
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/devicestream"
 	"dev.vilox/engine/internal/evidence"
+	"dev.vilox/engine/internal/extensions"
 	"dev.vilox/engine/internal/localipc"
 	"dev.vilox/engine/internal/model"
 	"dev.vilox/engine/internal/netplane"
 	"dev.vilox/engine/internal/orchestrator"
 	"dev.vilox/engine/internal/protocolsource"
+	"dev.vilox/engine/internal/resources"
 	"dev.vilox/engine/internal/runtimecontrol"
 	"dev.vilox/engine/internal/store"
 )
@@ -33,6 +35,7 @@ type Server struct {
 	Net            *netplane.Netplane
 	Model          *model.Gateway
 	Protocol       *protocolsource.Manager
+	Resources      *resources.Manager
 	Socket         string
 	OperatorSocket string
 	Runtime        *runtimecontrol.Lifecycle
@@ -49,6 +52,10 @@ type Server struct {
 	Inherited    *InheritedListeners
 	notAccepting atomic.Bool
 	handoverMu   sync.Mutex
+	catalogMu    sync.Mutex
+	catalogCache extensions.Catalog
+	catalogErr   error
+	catalogBuilt bool
 	handoverOpen bool
 	listenersMu  sync.Mutex
 	listeners    []net.Listener

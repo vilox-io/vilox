@@ -17,6 +17,8 @@ func (s *Server) dispatch(ctx context.Context, p authz.Principal, r contracts.AP
 	switch domain {
 	case "plugin":
 		return s.pluginOperation(ctx, r)
+	case "catalog":
+		return s.catalogOperation(ctx, r)
 	case "context":
 		return s.contextOperation(ctx, r)
 	case "env":
