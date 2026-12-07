@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path"
 	"path/filepath"
@@ -434,6 +435,13 @@ func (o *Orchestrator) ExecuteRecordingPrefix(ctx context.Context, workspace, or
 	defer o.appCommits.Delete(deviceID)
 	if err := run.Begin(); err != nil {
 		return err
+	}
+	if o.Net != nil {
+		defer func() {
+			if err := o.Net.StopRunDevice(context.WithoutCancel(ctx), deviceID, workspace, run.ID()); err != nil {
+				slog.Error("release recording prefix proxy", "runId", run.ID(), "deviceId", deviceID, "error", err)
+			}
+		}()
 	}
 	cell := run.Cell(name, deviceID)
 	if err := o.ExecuteCell(ctx, CellJob{

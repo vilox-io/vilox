@@ -26,7 +26,7 @@ func (o *Orchestrator) checkNetwork(ctx context.Context, c *cellRun, params map[
 				assertion.Actual = flow.FlowID
 				return stepOutcome{Assertion: assertion, Target: rule, Value: map[string]any{"status": "pass", "obligationId": id}}
 			}
-			detail, err := o.Net.Flow(flow.FlowID)
+			detail, err := o.Net.Flow(c.workspaceID, flow.FlowID)
 			if err != nil {
 				continue
 			}

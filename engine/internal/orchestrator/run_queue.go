@@ -254,7 +254,7 @@ func (o *Orchestrator) executeDeviceBatch(deviceID string, batch []*queuedCell) 
 		}
 		return
 	}
-	defer o.finishDeviceBatch(context.WithoutCancel(ctx), deviceID, batch)
+	defer o.finishDeviceBatch(context.WithoutCancel(ctx), deviceID, batch[0].state.workspace, batch[0].state.run.ID(), batch)
 	for _, item := range batch {
 		o.executeQueuedCell(ctx, item)
 		item.state.cellDone()
@@ -263,7 +263,7 @@ func (o *Orchestrator) executeDeviceBatch(deviceID string, batch []*queuedCell) 
 
 // finishDeviceBatch returns the device to the user once every queued cell for
 // this run has finished. The surrounding lease is still held here.
-func (o *Orchestrator) finishDeviceBatch(ctx context.Context, deviceID string, batch []*queuedCell) {
+func (o *Orchestrator) finishDeviceBatch(ctx context.Context, deviceID, workspace, runID string, batch []*queuedCell) {
 	device, err := o.Authority.LiveDevice(ctx, deviceID)
 	if err != nil {
 		slog.Error("read device for batch cleanup", "deviceId", deviceID, "error", err)
@@ -279,7 +279,7 @@ func (o *Orchestrator) finishDeviceBatch(ctx context.Context, deviceID string, b
 		}
 	}
 	if o.Net != nil {
-		if err := o.Net.StopDevice(ctx, deviceID); err != nil {
+		if err := o.Net.StopRunDevice(ctx, deviceID, workspace, runID); err != nil {
 			slog.Error("release device proxy", "deviceId", deviceID, "error", err)
 		}
 	}

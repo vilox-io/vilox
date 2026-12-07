@@ -264,7 +264,7 @@ func (n *Netplane) MockFromFlow(ctx context.Context, workspace, flowID string, p
 	if flowID == "" {
 		return contracts.MockRuleResult{}, errors.New("MOCK_FLOW_REQUIRED")
 	}
-	flow, err := n.Flow(flowID)
+	flow, err := n.Flow(workspace, flowID)
 	if err != nil {
 		return contracts.MockRuleResult{}, err
 	}
@@ -334,7 +334,7 @@ func (n *Netplane) MockFromFlow(ctx context.Context, workspace, flowID string, p
 		return contracts.MockRuleResult{}, err
 	}
 	n.resetMockHits(workspace, state.Library)
-	if err := n.ReloadScene(); err != nil {
+	if err := n.ReloadScene(workspace); err != nil {
 		return result, err
 	}
 	return result, nil
@@ -415,7 +415,7 @@ func (n *Netplane) SaveMockRule(ctx context.Context, workspace, expectedHash str
 	rule.Hash = hash
 	n.resetMockHits(workspace, state.Library)
 	result := contracts.MockSaveResult{Rule: rule, Hash: hash}
-	if err := n.ReloadScene(); err != nil {
+	if err := n.ReloadScene(workspace); err != nil {
 		return result, err
 	}
 	return result, nil
@@ -461,7 +461,7 @@ func (n *Netplane) DeleteMockRule(ctx context.Context, workspace, ruleID string)
 	}
 	mockWriteMu.Unlock()
 	n.resetMockHits(workspace, state.Library)
-	if err := n.ReloadScene(); err != nil {
+	if err := n.ReloadScene(workspace); err != nil {
 		return contracts.MockAck{}, err
 	}
 	return contracts.MockAck{Ok: true}, nil
@@ -507,7 +507,7 @@ func (n *Netplane) SelectMockResponse(ctx context.Context, workspace, ruleID str
 		return contracts.MockScene{}, err
 	}
 	n.resetMockHits(workspace, state.Library)
-	if err := n.ReloadScene(); err != nil {
+	if err := n.ReloadScene(workspace); err != nil {
 		return result, err
 	}
 	return result, nil
@@ -556,7 +556,7 @@ func (n *Netplane) SaveMockScene(ctx context.Context, workspace, name string) (c
 	}
 	result := *scene
 	mockWriteMu.Unlock()
-	if err := n.ReloadScene(); err != nil {
+	if err := n.ReloadScene(workspace); err != nil {
 		return result, err
 	}
 	return result, nil
@@ -596,7 +596,7 @@ func (n *Netplane) ActivateMockScene(ctx context.Context, workspace, name string
 	result := *scene
 	mockWriteMu.Unlock()
 	n.resetMockHits(workspace, state.Library)
-	if err := n.ReloadScene(); err != nil {
+	if err := n.ReloadScene(workspace); err != nil {
 		return result, err
 	}
 	return result, nil
@@ -648,7 +648,7 @@ func (n *Netplane) DeleteMockScene(ctx context.Context, workspace, name string) 
 	result := *scene
 	mockWriteMu.Unlock()
 	n.resetMockHits(workspace, state.Library)
-	if err := n.ReloadScene(); err != nil {
+	if err := n.ReloadScene(workspace); err != nil {
 		return result, err
 	}
 	return result, nil

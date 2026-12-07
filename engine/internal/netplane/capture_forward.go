@@ -41,7 +41,7 @@ func (n *Netplane) serveCapture(ep *captureEndpoint, w http.ResponseWriter, r *h
 			r.URL.Host = r.Host
 		}
 		if !n.captureHost(ep, host) {
-			n.forwardUncaptured(w, r, "http")
+			n.forwardUncaptured(w, r, "http", ep)
 			return
 		}
 		n.forwardCapture(w, r, "http", ep)
@@ -146,9 +146,10 @@ func (n *Netplane) tunnelCapture(ep *captureEndpoint, conn *bufferedConn, target
 	serveOneConn(tunnel, handler)
 }
 
-func (n *Netplane) forwardUncaptured(w http.ResponseWriter, r *http.Request, scheme string) {
+func (n *Netplane) forwardUncaptured(w http.ResponseWriter, r *http.Request, scheme string, ep *captureEndpoint) {
+	workspace := ep.workspace
 	if webSocketUpgrade(r) {
-		n.tunnelWebSocket(w, r, scheme, nil, nil, time.Now(), nil, n.captureEnvironment())
+		n.tunnelWebSocket(w, r, scheme, nil, nil, time.Now(), nil, n.captureEnvironment(workspace))
 		return
 	}
 	outgoing := r.Clone(r.Context())
@@ -161,7 +162,7 @@ func (n *Netplane) forwardUncaptured(w http.ResponseWriter, r *http.Request, sch
 	}
 	outgoing.Host = outgoing.URL.Host
 	removeRequestHop(outgoing.Header, r.Header)
-	tlsConfig, err := upstreamTLSClientConfig(n.captureEnvironment())
+	tlsConfig, err := upstreamTLSClientConfig(n.captureEnvironment(workspace))
 	if err != nil {
 		http.Error(w, "upstream TLS trust unavailable", http.StatusBadGateway)
 		return
@@ -193,18 +194,20 @@ func serveOneConn(conn net.Conn, handler http.Handler) {
 
 func (n *Netplane) captureHost(ep *captureEndpoint, host string) bool {
 	var deviceIDs []string
+	n.capture.mu.Lock()
 	if ep != nil {
-		ep.mu.RLock()
 		deviceIDs = make([]string, 0, len(ep.devices))
 		for deviceID := range ep.devices {
 			deviceIDs = append(deviceIDs, deviceID)
 		}
-		ep.mu.RUnlock()
 	}
-	n.capture.mu.Lock()
-	hosts := append([]string(nil), n.capture.hosts...)
-	environment := n.capture.environment
-	mockHosts := mockHostsForDevices(n.capture, deviceIDs)
+	var hosts []string
+	var environment *networkEnvironment
+	if state := n.capture.workspaces[ep.workspace]; state != nil {
+		hosts = append([]string(nil), state.hosts...)
+		environment = state.environment
+	}
+	mockHosts := mockHostsForDevices(n.capture, ep.workspace, deviceIDs)
 	n.capture.mu.Unlock()
 	if ep.port == MacProxyPort {
 		patterns := hosts
@@ -227,9 +230,9 @@ func (n *Netplane) captureHost(ep *captureEndpoint, host string) bool {
 // the given devices, plus the workspace scene rules. A registered mock is an
 // explicit statement that its host must be intercepted, so the capture plane
 // admits those hosts even when captureHosts does not list them. Callers must
-// hold capture.mu; ep.devices is read separately beforehand so the two locks
-// are never held together.
-func mockHostsForDevices(capture *capturePlane, deviceIDs []string) []string {
+// hold capture.mu; endpoint device membership is owned by the capture plane
+// lock, while ep.mu protects connections and flows.
+func mockHostsForDevices(capture *capturePlane, workspace string, deviceIDs []string) []string {
 	seen := map[string]bool{}
 	hosts := []string{}
 	collect := func(rules []Rule) {
@@ -245,7 +248,9 @@ func mockHostsForDevices(capture *capturePlane, deviceIDs []string) []string {
 	for _, deviceID := range deviceIDs {
 		collect(capture.deviceMocks[deviceID])
 	}
-	collect(capture.sceneRules)
+	if state := capture.workspaces[workspace]; state != nil {
+		collect(state.sceneRules)
+	}
 	return hosts
 }
 
@@ -278,10 +283,13 @@ func captureHostMatches(host string, patterns []string) bool {
 	return false
 }
 
-func (n *Netplane) captureEnvironment() *networkEnvironment {
+func (n *Netplane) captureEnvironment(workspace string) *networkEnvironment {
 	n.capture.mu.Lock()
 	defer n.capture.mu.Unlock()
-	return n.capture.environment
+	if state := n.capture.workspaces[workspace]; state != nil {
+		return state.environment
+	}
+	return nil
 }
 
 func (n *Netplane) forwardCapture(w http.ResponseWriter, r *http.Request, scheme string, ep *captureEndpoint) {
@@ -305,12 +313,14 @@ func (n *Netplane) forwardCapture(w http.ResponseWriter, r *http.Request, scheme
 	ep.mu.Lock()
 	ep.seq++
 	flow.Seq = ep.seq
+	ep.mu.Unlock()
+	n.capture.mu.Lock()
 	if len(ep.devices) == 1 {
 		for deviceID := range ep.devices {
 			flow.DeviceID = deviceID
 		}
 	}
-	ep.mu.Unlock()
+	n.capture.mu.Unlock()
 	n.publishFlowEvent(ep, flow, "open")
 	flow.RequestHeaders = headerMap(r.Header)
 	requestBody, replay, truncated, err := captureRequestBody(r)
@@ -328,7 +338,7 @@ func (n *Netplane) forwardCapture(w http.ResponseWriter, r *http.Request, scheme
 	flow.RequestBody, flow.RequestBodyBase64 = bodyText(decodedRequest)
 
 	matchContext, cancelMatch := context.WithTimeout(r.Context(), 30*time.Second)
-	rule, matchErr := n.matchCaptureRule(matchContext, flow.DeviceID, r, requestBody, truncated, flow.RequestBodySHA256)
+	rule, matchErr := n.matchCaptureRule(matchContext, ep.workspace, flow.DeviceID, r, requestBody, truncated, flow.RequestBodySHA256)
 	cancelMatch()
 	if matchErr != nil {
 		flow.Error = "request_match_unavailable"
@@ -441,7 +451,7 @@ func (n *Netplane) forwardCapture(w http.ResponseWriter, r *http.Request, scheme
 	}
 	outgoing.Host = outgoing.URL.Host
 	removeRequestHop(outgoing.Header, r.Header)
-	environment := n.captureEnvironment()
+	environment := n.captureEnvironment(ep.workspace)
 	if environment != nil {
 		environment.applyHeaders(outgoing.Header)
 	}

@@ -107,7 +107,7 @@ func (o *Orchestrator) recordingFlows(c *cellRun, after, through int64, match ma
 			continue
 		}
 		if needsFlowDetail(match) {
-			detail, err := o.Net.Flow(flow.FlowID)
+			detail, err := o.Net.Flow(c.workspaceID, flow.FlowID)
 			if err != nil || !flowDetailMatches(context.Background(), detail, match) {
 				continue
 			}
@@ -167,7 +167,7 @@ func (o *Orchestrator) networkFields(ctx context.Context, c *cellRun, params map
 		return stepOutcome{Err: errors.New("CAPTURE_UNAVAILABLE")}
 	}
 	flowID := getString(params, "flowId")
-	flow, err := o.Net.Flow(flowID)
+	flow, err := o.Net.Flow(c.workspaceID, flowID)
 	if err != nil {
 		return stepOutcome{Err: err}
 	}
@@ -248,7 +248,7 @@ func (o *Orchestrator) networkRequest(ctx context.Context, c *cellRun, params ma
 				continue
 			}
 			if needsFlowDetail(match) {
-				detail, err := o.Net.Flow(flow.FlowID)
+				detail, err := o.Net.Flow(c.workspaceID, flow.FlowID)
 				if err != nil || !flowDetailMatches(ctx, detail, match) {
 					continue
 				}
@@ -399,7 +399,7 @@ func (o *Orchestrator) readNetworkObservation(ctx context.Context, c *cellRun, a
 		}
 		if flowMatches(flow, match) {
 			if needsFlowDetail(match) {
-				detail, err := o.Net.Flow(flow.FlowID)
+				detail, err := o.Net.Flow(c.workspaceID, flow.FlowID)
 				if err != nil || !flowDetailMatches(ctx, detail, match) {
 					continue
 				}
@@ -409,7 +409,7 @@ func (o *Orchestrator) readNetworkObservation(ctx context.Context, c *cellRun, a
 	}
 	requests := []contracts.NetworkCapturedRequest{}
 	for _, flow := range matched {
-		detail, err := o.Net.Flow(flow.FlowID)
+		detail, err := o.Net.Flow(c.workspaceID, flow.FlowID)
 		if err != nil {
 			return contracts.NetworkRequestObservation{}, err
 		}
@@ -611,7 +611,7 @@ func (o *Orchestrator) networkCapture(ctx context.Context, c *cellRun, params ma
 			if !flowMatches(flow, match) {
 				continue
 			}
-			detail, err := o.Net.Flow(flow.FlowID)
+			detail, err := o.Net.Flow(c.workspaceID, flow.FlowID)
 			if err != nil {
 				return stepOutcome{Err: err}
 			}
@@ -639,7 +639,7 @@ func (o *Orchestrator) networkProxy(ctx context.Context, c *cellRun) stepOutcome
 	if o.Net == nil {
 		return stepOutcome{Err: errors.New("CAPTURE_UNAVAILABLE")}
 	}
-	proxy, err := o.Net.EnsureDevice(ctx, c.device)
+	proxy, err := o.Net.EnsureRunDevice(ctx, c.device, c.workspaceID, c.runID)
 	if err != nil {
 		return stepOutcome{Err: err}
 	}
@@ -660,7 +660,7 @@ func (o *Orchestrator) networkDecode(ctx context.Context, c *cellRun, params map
 	if err := decodeOperationParams(params, &query); err != nil {
 		return stepOutcome{Err: err}
 	}
-	flow, err := o.Net.Flow(query.FlowID)
+	flow, err := o.Net.Flow(c.workspaceID, query.FlowID)
 	if err != nil {
 		return stepOutcome{Err: err}
 	}
@@ -806,7 +806,7 @@ func flowFact(flow netplane.FlowSummary) contracts.NetworkFlowFact {
 func (o *Orchestrator) capturedRequests(c *cellRun, flows []netplane.FlowSummary) ([]contracts.NetworkCapturedRequest, error) {
 	requests := make([]contracts.NetworkCapturedRequest, 0, len(flows))
 	for _, flow := range flows {
-		detail, err := o.Net.Flow(flow.FlowID)
+		detail, err := o.Net.Flow(c.workspaceID, flow.FlowID)
 		if err != nil {
 			return nil, err
 		}

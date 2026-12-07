@@ -11,7 +11,7 @@ func (s *Server) captureOperation(ctx context.Context, r contracts.APIRequest) (
 	if s.Net == nil {
 		return nil, errors.New("NETPLANE_UNAVAILABLE")
 	}
-	if err := s.Net.SetWorkspace(ctx, r.WorkspaceID); err != nil {
+	if err := s.Net.RefreshWorkspace(ctx, r.WorkspaceID); err != nil {
 		return nil, err
 	}
 	switch r.Method {
@@ -22,7 +22,7 @@ func (s *Server) captureOperation(ctx context.Context, r contracts.APIRequest) (
 		}
 		if r.Method == "capture.stop" {
 			proxy := s.Net.DeviceProxy(deviceID)
-			if err := s.Net.StopDevice(ctx, deviceID); err != nil {
+			if err := s.Net.StopManualDevice(ctx, deviceID, r.WorkspaceID); err != nil {
 				return nil, err
 			}
 			return map[string]any{"proxy": proxy}, nil
@@ -31,7 +31,7 @@ func (s *Server) captureOperation(ctx context.Context, r contracts.APIRequest) (
 		if err != nil {
 			return nil, err
 		}
-		proxy, err := s.Net.EnsureDevice(ctx, device)
+		proxy, err := s.Net.EnsureManualDevice(ctx, device, r.WorkspaceID)
 		if err != nil {
 			return nil, err
 		}
@@ -41,9 +41,9 @@ func (s *Server) captureOperation(ctx context.Context, r contracts.APIRequest) (
 		if err != nil {
 			return nil, err
 		}
-		return s.Net.CaptureFlows(str(r.Params, "deviceId"), str(r.Params, "query"), since), nil
+		return s.Net.CaptureFlows(r.WorkspaceID, str(r.Params, "deviceId"), str(r.Params, "query"), since), nil
 	case "capture.flow":
-		return s.Net.Flow(str(r.Params, "flowId"))
+		return s.Net.Flow(r.WorkspaceID, str(r.Params, "flowId"))
 	case "capture.ca":
 		deviceID := str(r.Params, "deviceId")
 		if deviceID == "" {
