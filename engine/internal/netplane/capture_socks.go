@@ -49,14 +49,15 @@ func (n *Netplane) serveCaptureConn(ep *captureEndpoint, conn net.Conn) {
 	if err != nil {
 		return
 	}
-	host, _, splitErr := net.SplitHostPort(target)
+	host, port, splitErr := net.SplitHostPort(target)
 	if splitErr != nil {
 		host = target
+		port = "443"
 	}
 	// The HTTP CONNECT path passes its request context here; SOCKS has no
 	// request object, and the tunnel is fully synchronous on this connection,
 	// so a background context has exactly the same lifetime.
-	n.tunnelCapture(ep, &bufferedConn{Conn: conn, reader: reader}, target, host, context.Background())
+	n.tunnelCapture(ep, &bufferedConn{Conn: conn, reader: reader}, target, host, port, context.Background())
 }
 
 // socksHandshake completes the RFC 1928 greeting and a CONNECT request. Only
