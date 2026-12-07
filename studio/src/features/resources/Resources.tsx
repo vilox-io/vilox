@@ -44,8 +44,9 @@ function kindLabel(kind: ResourceKind) {
   if (kind === "code") return "代码";
   if (kind === "protocol") return "协议";
   if (kind === "knowledge") return "知识";
-  if (kind === "mock") return "Mock";
-  return "数据";
+  if (kind === "protobuf-descriptor-set") return "协议描述符";
+  if (kind === "mock-rules") return "Mock 规则";
+  return kind;
 }
 
 function policyLabel(policy: ResourceVersionPolicy) {
