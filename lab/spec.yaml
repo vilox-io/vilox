@@ -23,7 +23,7 @@ app:
     labServer:
       description: Base URL of lab/server.
       required: true
-      source: "Frozen labPreparation.devices[deviceId].deviceOrigin, paired with workspace backendOrigins."
+      source: "deviceOrigin returned by the host GET /qa/preparation endpoint."
     labServerInstance:
       description: "Opaque instance from host GET /qa/preparation; sent on every native request."
       required: true

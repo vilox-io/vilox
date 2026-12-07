@@ -21,37 +21,20 @@ iOS and Harmony projects live under `lab/app/ios` and `lab/app/harmony`; build
 them with the platform SDK used by the corresponding device. Deployment target
 expectations are Android 8/API 26, iOS 16 and Harmony API 20.
 
-## Start the backend
-
-```sh
-go -C lab/server build -o /absolute/new-output/lab-server .
-/absolute/new-output/lab-server \
-  --fixture-tls-directory /absolute/new-output/fresh-tls-material
-```
-
-Fixture mode creates its own CA and writes `ca.pem`. Ports, explicit address
-selection and the public preparation endpoint are documented in
-[server/README.md](server/README.md). The generated CA is only the Vilox-side
-upstream trust input for decrypting/reconnecting to lab-server; the Lab App
-does not receive it and contains no private certificate trust logic.
-
 ## Run cases
 
 Use an existing workspace rooted at `lab/` and exact device IDs. Case paths are
 relative to that workspace root, so every Lab case starts with `tests/`.
-`--upstream-ca` records the backend CA in workspace environment configuration
-before starting the run. The runner also declares the real loopback backend's
-exact host and port (`127.0.0.1:9443`/`localhost:9443`) as this workspace's
-capture hosts. That exact declaration is required for the iOS simulator
-because it shares the Mac-wide proxy entry, where Vilox decrypts only
-explicitly declared endpoints and passes unrelated Mac traffic through
-unchanged. Declaring the port matters: loopback also carries the Mac's model
-and control services, which are not device traffic:
+The runner builds and starts the backend, configures capture for
+`lab.vilox.test` in that workspace, then stops the backend when the run ends.
+It keeps the backend CA in `~/.vilox/lab` across runs. The stable hostname
+follows the devices' regular system proxy path. Vilox maps that hostname to
+the backend on the Mac's loopback interface. See [server/README.md](server/README.md)
+for the listener and certificate details.
 
 ```sh
 python3 lab/run.py --workspace WORKSPACE_ID \
-  --upstream-ca /absolute/new-output/fresh-tls-material/ca.pem \
-  --device ANDROID_ID --device HARMONY_ID --device IOS_SIM_ID --device IOS_PHYSICAL_ID \
+  --device ANDROID_ID --device HARMONY_ID --device IOS_SIM_ID \
   --output /absolute/new-output/new-run.json \
   --case tests/forms.vilox.ts --case tests/ui.vilox.ts --case tests/readiness.vilox.ts \
   --case tests/network.vilox.ts --case tests/hybrid.vilox.ts \
@@ -59,10 +42,8 @@ python3 lab/run.py --workspace WORKSPACE_ID \
   --case tests/components.vilox.ts
 ```
 
-The runner invokes `vilox run start --cases ... --device-ids ... --wait`,
-prints its JSON and writes it to `--output`. It exits zero only when the CLI
-exits zero; building, installing, device execution, network capture and
-business conclusions remain separate evidence layers.
+The runner invokes `vilox run start --wait`, prints its JSON and writes it to
+`--output`. It exits zero when the run passes.
 
 ## Checks
 
@@ -85,14 +66,14 @@ through launch arguments.
 Capture also follows each platform's ordinary system-proxy path. The Lab Apps
 receive no proxy launch argument and do not set a per-app proxy:
 
-- Android emulator and physical device: Engine sets the Android global
-  `http_proxy` automatically for the capture session.
+- Android emulator: Engine sets the Android global `http_proxy` and reverse
+  forwarding for the capture session.
 - iOS simulator: Engine sets the Mac system proxy while capture is active and
   restores it afterwards.
 - HarmonyOS emulator: Engine maps a fixed HDC reverse port. Enter
   `127.0.0.1:<port>` once in the emulator WLAN proxy settings.
-- HarmonyOS and iPhone physical devices: enter `<Mac LAN IP>:<port>` in the
-  device WLAN/Wi-Fi proxy settings. No HDC reverse route is used.
+- Android, HarmonyOS and iPhone physical devices: enter `<Mac LAN IP>:<port>`
+  in the device's network proxy settings. Use the address in `vilox device list`.
 
 The HarmonyOS emulator reverse mapping exists only while capture is active;
 Engine removes it when capture stops or closes. The saved WLAN proxy entry then

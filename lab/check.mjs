@@ -159,7 +159,8 @@ async function preparationChecks(directory) {
         assert.deepEqual(options, { origin: 'http://127.0.0.1:8787' }, 'Lab must query preparation from the host origin');
         if (path.startsWith('/qa/state?run=')) return { counts: {}, requests: [], logins: 0, orders: [], wsMessages: 0, sseStreams: 0, grpcCalls: 0 };
         assert.equal(path, '/qa/preparation');
-        return { instance: 'lab-instance' };
+        return { instance: 'lab-instance', deviceOrigin: 'https://lab.vilox.test:9443',
+          untrustedTlsOrigin: 'https://lab.vilox.test:9444' };
       } },
       app: {
         terminate: async () => { events.push({ type: 'terminate' }); },
@@ -169,7 +170,7 @@ async function preparationChecks(directory) {
   }
   const checks = [];
   const androidArguments = {
-    labServer: 'https://127.0.0.1:9443', labServerInstance: 'lab-instance', labRenderDelay: 'off',
+    labServer: 'https://lab.vilox.test:9443', labServerInstance: 'lab-instance', labRenderDelay: 'off',
     labRun: 'local-run', labStartup: 'off',
   };
   for (const platform of ['android', 'ios', 'harmony']) {

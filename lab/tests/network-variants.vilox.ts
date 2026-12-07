@@ -6,7 +6,7 @@ test('Mock REST：同一入口先请求真实列表，再显示 Mock 列表', {
   requires: { live: 'ui', mocked: 'ui', window: 'value', calls: 'network', backend: 'value' },
 }, async context => {
   const run = await open(context, 'network', { renderDelay: 'off' });
-  const match = { host: new URL(deviceBackendURL(context, '/')).hostname, method: 'GET' as const,
+  const match = { host: new URL(await deviceBackendURL(context, '/')).hostname, method: 'GET' as const,
     path: '/api/items', headers: { 'X-Lab-Run': run } };
   const trigger = id(context, 'lab-net-rest');
   const result = id(context, 'lab-net-rest-result');
@@ -33,7 +33,7 @@ test('Mock 登录：401、429、成功按有限顺序推进，首页与资料来
   requires: { rejected: 'ui', throttled: 'ui', cleared: 'value', name: 'ui', badge: 'ui', window: 'value', calls: 'network', backend: 'value' },
 }, async context => {
   const { run, first } = await context.use(accountJourney);
-  const host = new URL(deviceBackendURL(context, '/')).hostname;
+  const host = new URL(await deviceBackendURL(context, '/')).hostname;
   const requestHeaders = { 'X-Lab-Run': run };
   const headers = { 'Content-Type': ['application/json'] };
   const mock = await context.net.mock([
@@ -76,7 +76,7 @@ test('Mock 资料：手机显示变体，真实资料接口零请求且账号没
   requires: { badge: 'ui', calls: 'network', window: 'value', backend: 'value' },
 }, async context => {
   const { run, first } = await context.use(accountJourney);
-  const match = { host: new URL(deviceBackendURL(context, '/')).hostname, headers: { 'X-Lab-Run': run } };
+  const match = { host: new URL(await deviceBackendURL(context, '/')).hostname, headers: { 'X-Lab-Run': run } };
   const mock = await context.net.mock([{ id: 'lab-profile-premium', action: 'mock', method: 'GET',
     host: match.host, path: '/api/profile', requestHeaders: match.headers,
     status: 200, headers: { 'Content-Type': ['application/json'] },
@@ -102,7 +102,7 @@ test('Mock 搜索：有限序列的错误、Unicode、空结果、完整长值�
   requires: { firstError: 'ui', unicode: 'ui', secondError: 'ui', cleared: 'value', empty: 'ui', noOld: 'value', long: 'ui', tail: 'ui', noExtra: 'value', window: 'value', calls: 'network', backend: 'value' },
 }, async context => {
   const { run, first } = await context.use(accountJourney);
-  const host = new URL(deviceBackendURL(context, '/')).hostname;
+  const host = new URL(await deviceBackendURL(context, '/')).hostname;
   const longValue = '长结果-' + '0123456789Ω🙂汉字'.repeat(70) + '-尾部必须完整-END-4829';
   const unicode = '中文 Ω🙂 &?=+%/# \'"';
   const response = (status: number, items: string[]) => ({ count: 1,
@@ -148,7 +148,7 @@ test('Mock 尝试隔离：相同状态标识在独立尝试重新从首个响应
 }, async context => {
   const { run, first } = await context.use(accountJourney);
   const mock = await context.net.mock([{ id: 'lab-search-cycle', action: 'mock', method: 'GET',
-    host: new URL(deviceBackendURL(context, '/')).hostname, path: '/api/search', requestHeaders: { 'X-Lab-Run': run },
+    host: new URL(await deviceBackendURL(context, '/')).hostname, path: '/api/search', requestHeaders: { 'X-Lab-Run': run },
     state: { stateId: 'lab-search-cycle', exhaustion: 'failClosed', sequence: [
       { count: 1, response: { status: 503, body: '{}' } },
       { count: 1, response: { status: 200, headers: { 'Content-Type': ['application/json'] }, body: '{"query":"fresh","items":["fresh attempt"]}' } },

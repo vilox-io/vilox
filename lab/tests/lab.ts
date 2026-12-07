@@ -4,18 +4,26 @@ import { type TestContext } from '@vilox/test';
 // Shared Lab helpers. No sleeps anywhere: every wait is on UI or backend state.
 
 export const HOST_ORIGIN = 'http://127.0.0.1:8787';
-export const DEVICE_ORIGIN = 'https://127.0.0.1:9443';
+
+interface LabPreparation {
+  instance: string;
+  deviceOrigin: string;
+  untrustedTlsOrigin: string;
+}
+
+export const labPreparation = (context: TestContext) =>
+  context.backend.get<LabPreparation>('/qa/preparation', { origin: HOST_ORIGIN });
 
 export const id = (context: TestContext, value: string) => context.ui.locator({ id: value });
 
-export const deviceBackendURL = (context: TestContext, path: string) =>
-  new URL(path, DEVICE_ORIGIN).href;
+export const deviceBackendURL = async (context: TestContext, path: string) =>
+  new URL(path, (await labPreparation(context)).deviceOrigin).href;
 
 export const backendOrigin = (context: TestContext) => HOST_ORIGIN;
 
 export async function launchArguments(context: TestContext, run: string, renderDelay = 'off') {
-  const prep = await context.backend.get<{ instance: string }>('/qa/preparation', { origin: HOST_ORIGIN });
-  return { labServer: DEVICE_ORIGIN, labServerInstance: prep.instance,
+  const prep = await labPreparation(context);
+  return { labServer: prep.deviceOrigin, labServerInstance: prep.instance,
     labRenderDelay: renderDelay, labRun: run, labStartup: 'off' };
 }
 

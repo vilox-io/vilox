@@ -9,7 +9,7 @@ for (const tier of ['basic', 'premium'] as const) test(`账号 ${tier}：真实�
   const journey = await context.use(accountJourney);
   const { run } = journey;
   const account = tier === 'basic' ? journey.first : journey.second;
-  const match = { host: new URL(deviceBackendURL(context, '/')).hostname, headers: { 'X-Lab-Run': run } };
+  const match = { host: new URL(await deviceBackendURL(context, '/')).hostname, headers: { 'X-Lab-Run': run } };
   const recording = await context.net.record({ match });
   await login(context, account);
   await enterAccount(context);

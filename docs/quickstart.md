@@ -59,21 +59,7 @@ vilox app install --device DEVICE_ID --path app/android/app/build/outputs/apk/we
 
 `--path` 是工作区相对路径（这里工作区根是 `lab/`）。
 
-同时把 Lab 后端跑起来（用例里的网络断言依赖它）：
-
-```sh
-go -C lab/server build -o /tmp/lab-server ./lab/server
-/tmp/lab-server --fixture-tls-directory /tmp/lab-tls
-```
-
-Lab App 直接访问后端的真实 HTTPS 地址 `https://127.0.0.1:9443`，不使用虚构域名，也不靠 hostsOverrides。后端 CA 要登记给 Engine 做上游信任，Lab 的本机后端也要登记进抓包白名单；iOS 模拟器和 Mac 共用一个系统代理入口，Vilox 只有对白名单主机才解密，避免把 Mac 自己的无关流量卷进来。模拟器经设备侧代理映射到 `127.0.0.1`，真机改填 Mac 的局域网 IP：
-
-```sh
-vilox workspace update --environment '{"upstreamCAs":["/tmp/lab-tls/ca.pem"]}'
-vilox env hosts --hosts '["127.0.0.1:9443","localhost:9443"]'
-```
-
-真机场景把启动参数里的 `127.0.0.1` 换成 Mac 的局域网 IP。只补上游 CA 时也可以用 `vilox env set --upstream-cas '[...]'`，它保留现有环境只换 CA。
+Lab App 通过设备的系统代理访问 `https://lab.vilox.test:9443`。Lab 运行脚本为该工作区登记域名映射、抓包范围和上游 CA。真机在网络代理里填 `vilox device list` 给出的 Mac 局域网地址和端口。
 
 再装 Vilox 抓包 CA：Lab App 通过 HTTPS 访问后端，流量经 Vilox 代理解密，设备信任库里没有 Vilox CA 时 TLS 握手就会失败；声明了网络行为的用例还会被直接拒绝（`CA_NOT_INSTALLED`）。模拟器上一条命令完成：
 
@@ -86,12 +72,12 @@ vilox capture ca --device DEVICE_ID
 ## 4. 跑通第一条用例
 
 ```sh
-vilox run start --cases '["tests/forms.vilox.ts"]' --device-ids '["DEVICE_ID"]' --wait
+python3 lab/run.py --device DEVICE_ID --case tests/forms.vilox.ts --output /tmp/lab-first-run.json
 ```
 
-不需要提前手动开抓包：用例声明了网络行为时，Engine 会在该格自动建立抓包并在结束时不留残余。
+脚本使用 `VILOX_WORKSPACE`，启动 Lab 后端，在本轮运行结束后关停。Engine 为用例建立和撤销抓包。
 
-`--wait` 让 CLI 等到运行结束并输出最终结果。状态只有 `queued`、`running`、`passed`、`failed`、`skipped`、`cancelled` 六种。
+脚本等待运行结束并输出最终结果。状态包括 `queued`、`running`、`passed`、`failed`、`skipped`、`cancelled`。
 
 每次运行在工作区的 `runs/<runId>/` 下留下证据：`run.json`、`result.json`、每一步的 `steps.jsonl`、截图、界面树、设备日志和流量摘要。查看：
 
