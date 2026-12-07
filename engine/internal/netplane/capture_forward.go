@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -168,9 +169,19 @@ func serveOneConn(conn net.Conn, handler http.Handler) {
 }
 
 func (n *Netplane) captureHost(ep *captureEndpoint, host string) bool {
+	var deviceIDs []string
+	if ep != nil {
+		ep.mu.RLock()
+		deviceIDs = make([]string, 0, len(ep.devices))
+		for deviceID := range ep.devices {
+			deviceIDs = append(deviceIDs, deviceID)
+		}
+		ep.mu.RUnlock()
+	}
 	n.capture.mu.Lock()
 	hosts := append([]string(nil), n.capture.hosts...)
 	environment := n.capture.environment
+	mockHosts := mockHostsForDevices(n.capture, deviceIDs)
 	n.capture.mu.Unlock()
 	if ep.port == MacProxyPort {
 		patterns := hosts
@@ -179,12 +190,55 @@ func (n *Netplane) captureHost(ep *captureEndpoint, host string) bool {
 				patterns = append(patterns, name)
 			}
 		}
+		patterns = append(patterns, mockHosts...)
 		return captureHostMatches(host, patterns)
 	}
-	if len(hosts) == 0 {
+	if len(hosts) == 0 && len(mockHosts) == 0 {
 		return true
 	}
+	hosts = append(hosts, mockHosts...)
 	return captureHostMatches(host, hosts)
+}
+
+// mockHostsForDevices collects the hosts declared by the mock rules active on
+// the given devices, plus the workspace scene rules. A registered mock is an
+// explicit statement that its host must be intercepted, so the capture plane
+// admits those hosts even when captureHosts does not list them. Callers must
+// hold capture.mu; ep.devices is read separately beforehand so the two locks
+// are never held together.
+func mockHostsForDevices(capture *capturePlane, deviceIDs []string) []string {
+	seen := map[string]bool{}
+	hosts := []string{}
+	collect := func(rules []Rule) {
+		for _, rule := range rules {
+			host := ruleHost(rule)
+			if host == "" || seen[host] {
+				continue
+			}
+			seen[host] = true
+			hosts = append(hosts, host)
+		}
+	}
+	for _, deviceID := range deviceIDs {
+		collect(capture.deviceMocks[deviceID])
+	}
+	collect(capture.sceneRules)
+	return hosts
+}
+
+// ruleHost extracts the host a mock rule intercepts. An exact host wins;
+// otherwise the host of an exact absolute URL is used. Rules that match only
+// by path or method admit no additional host.
+func ruleHost(rule Rule) string {
+	if rule.Host != "" {
+		return rule.Host
+	}
+	if rule.URL != "" {
+		if parsed, err := url.Parse(rule.URL); err == nil {
+			return parsed.Hostname()
+		}
+	}
+	return ""
 }
 
 func captureHostMatches(host string, patterns []string) bool {

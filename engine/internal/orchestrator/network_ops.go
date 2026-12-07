@@ -1026,29 +1026,15 @@ func requestBodyMatches(ctx context.Context, flow netplane.Flow, shape map[strin
 		return false, err
 	}
 	if spec.MessageType == "" {
-		document, err := networkFieldDocument(ctx, flow, "request", flow.RequestBody, flow.Grpc && flow.RequestDecoded, match)
-		if err != nil || document == nil {
+		wire, err := capturedBodyBytes(flow.RequestBody, flow.RequestBodyBase64)
+		if err != nil {
 			return false, err
 		}
-		fields, ok := shape["fields"].(map[string]any)
-		if !ok {
-			return false, errors.New("REQUEST_FIELDS_REQUIRED")
+		payload, err := netplane.DecodeRequestPayload(wire, flow.RequestHeaders["Content-Encoding"], flow.RequestHeaders["Content-Type"], flow.RequestHeaders["Grpc-Encoding"])
+		if err != nil {
+			return false, err
 		}
-		for path, want := range fields {
-			actual := lookupJSONPathValue(document, path)
-			if actual == nil {
-				return false, nil
-			}
-			actualJSON, err := json.Marshal(actual)
-			if err != nil {
-				return false, err
-			}
-			wantJSON, err := json.Marshal(want)
-			if err != nil || string(actualJSON) != string(wantJSON) {
-				return false, nil
-			}
-		}
-		return true, nil
+		return netplane.MatchBodyShape(ctx, &spec, nil, nil, "", payload)
 	}
 	if flow.Grpc && flow.RequestDecoded {
 		return decodedRequestBodyMatches(ctx, flow.RequestBody, &spec, match)
@@ -1129,7 +1115,44 @@ func stringList(raw any) []string {
 // array (grpcDecoded), those bytes are not wire data and must be queried
 // directly; decoding them again as a gRPC frame fails wire-format parsing.
 func networkFieldDocument(ctx context.Context, flow netplane.Flow, part, body string, grpcDecoded bool, params map[string]any) (any, error) {
-	if getString(params, "messageType") == "" || part == "requestHeaders" || part == "responseHeaders" || part == "query" {
+	if part == "requestHeaders" || part == "responseHeaders" {
+		header := getString(params, "header")
+		if header == "" {
+			return fieldDocument(body, grpcDecoded), nil
+		}
+		headers := flow.RequestHeaders
+		if part == "responseHeaders" {
+			headers = flow.ResponseHeaders
+		}
+		value := ""
+		for name, candidate := range headers {
+			if strings.EqualFold(name, header) {
+				value = candidate
+				break
+			}
+		}
+		if value == "" {
+			return nil, nil
+		}
+		values := strings.Split(value, ", ")
+		index := 0
+		if raw, ok := contracts.JSONInteger(params["headerIndex"]); ok {
+			index = int(raw)
+		}
+		if index < 0 || index >= len(values) {
+			return nil, nil
+		}
+		selected := strings.TrimSpace(values[index])
+		if getString(params, "messageType") == "" {
+			return selected, nil
+		}
+		decoded, err := decodeHeaderProtoValue(ctx, selected, params)
+		if err != nil {
+			return nil, err
+		}
+		return fieldDocument(string(decoded), false), nil
+	}
+	if getString(params, "messageType") == "" || part == "query" {
 		return fieldDocument(body, grpcDecoded), nil
 	}
 	if part != "request" && part != "response" && part != "deliveredResponse" {
@@ -1163,6 +1186,26 @@ func networkFieldDocument(ctx context.Context, flow netplane.Flow, part, body st
 		return nil, err
 	}
 	return fieldDocument(string(decoded), false), nil
+}
+
+// decodeHeaderProtoValue decodes one base64 protobuf header value against the
+// caller's schema. Binary metadata headers such as x-bili-metadata-bin carry
+// padded or unpadded base64 proto bytes, never wire-format gRPC frames, so the
+// payload is decoded directly without unary frame reduction.
+func decodeHeaderProtoValue(ctx context.Context, value string, params map[string]any) ([]byte, error) {
+	encoding := base64.RawStdEncoding
+	if strings.Contains(value, "=") {
+		encoding = base64.StdEncoding
+	}
+	data, err := encoding.DecodeString(value)
+	if err != nil {
+		return nil, errors.New("NETWORK_HEADER_VALUE_INVALID: header value is not valid base64")
+	}
+	schemas, err := netplane.LoadProto(ctx, stringMap(params["schemaSources"]), stringList(params["schemaRoots"]), getString(params, "schemaDescriptorBase64"))
+	if err != nil {
+		return nil, err
+	}
+	return schemas.ToJSON(getString(params, "messageType"), data)
 }
 
 func flowMatchesHost(raw, host string) bool {

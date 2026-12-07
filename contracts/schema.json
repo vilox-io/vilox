@@ -358,7 +358,7 @@
           "type": "string",
           "enum": [
             "automatic",
-            "mac_system",
+            "transparent",
             "manual"
           ]
         }
