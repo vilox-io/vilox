@@ -90,7 +90,6 @@ func fixtureCertificates(directory string, ips []string, httpPort, tlsPort, untr
 		Subject:               pkix.Name{CommonName: "Vilox Lab", Organization: []string{"Vilox"}},
 		NotBefore:             now.Add(-time.Minute),
 		NotAfter:              now.Add(365 * 24 * time.Hour),
-		DNSNames:              []string{"lab.vilox.test"},
 		IPAddresses:           addresses,
 		BasicConstraintsValid: true,
 		KeyUsage:              x509.KeyUsageDigitalSignature,
