@@ -1,12 +1,12 @@
 import {
   FileText,
   House,
+  Layers3,
   Play,
   Plug,
   RadioTower,
   Settings as SettingsIcon,
   Smartphone,
-  Store,
   type LucideIcon,
 } from "lucide-react";
 
@@ -14,7 +14,8 @@ export const NAV_GROUP_LABELS = {
   home: "",
   test: "测试",
   debug: "调试",
-  footer: "设置与插件",
+  capability: "能力",
+  footer: "设置",
 } as const;
 
 export type PageGroup = keyof typeof NAV_GROUP_LABELS;
@@ -24,9 +25,9 @@ export const PAGES = [
   { id: "devices", label: "设备", icon: Smartphone, group: "test" },
   { id: "cases", label: "用例", icon: FileText, group: "test" },
   { id: "runs", label: "运行", icon: Play, group: "test" },
-  { id: "market", label: "市场", icon: Store, group: "test" },
   { id: "network", label: "抓包", icon: RadioTower, group: "debug" },
-  { id: "plugins", label: "插件", icon: Plug, group: "footer" },
+  { id: "plugins", label: "插件", icon: Plug, group: "capability" },
+  { id: "resources", label: "资源", icon: Layers3, group: "capability" },
   { id: "settings", label: "设置", icon: SettingsIcon, group: "footer" },
 ] as const satisfies ReadonlyArray<{
   id: string;
@@ -50,14 +51,11 @@ export const SETTINGS_TABS = {
 } as const;
 export type SettingsTab = keyof typeof SETTINGS_TABS;
 
-export const MARKET_TABS = {
-  plugins: "插件",
-  resources: "资源库",
-  cases: "用例中心",
-  publishes: "我的发布",
-  updates: "可更新",
+export const CASES_TABS = {
+  mine: "我的用例",
+  discover: "发现",
 } as const;
-export type MarketTab = keyof typeof MARKET_TABS;
+export type CasesTab = keyof typeof CASES_TABS;
 
 export interface RouteTarget {
   page: Page;
@@ -65,7 +63,7 @@ export interface RouteTarget {
   deviceId: string;
   runId: string;
   settingsTab?: SettingsTab;
-  marketTab?: MarketTab;
+  casesTab?: CasesTab;
 }
 
 function isPage(value: string): value is Page {
@@ -85,9 +83,9 @@ export function routeTarget(hash: string): RouteTarget {
     settingsTab: page === "settings" && tab && Object.hasOwn(SETTINGS_TABS, tab)
       ? tab as SettingsTab
       : undefined,
-    marketTab: page === "market" && tab && Object.hasOwn(MARKET_TABS, tab)
-      ? tab as MarketTab
-      : page === "market" ? "plugins" : undefined,
+    casesTab: page === "cases" && tab && Object.hasOwn(CASES_TABS, tab)
+      ? tab as CasesTab
+      : undefined,
   };
 }
 
@@ -95,7 +93,7 @@ export interface NavigateParams {
   deviceId?: string;
   runId?: string;
   settingsTab?: SettingsTab;
-  marketTab?: MarketTab;
+  casesTab?: CasesTab;
 }
 
 export function createNavigation(browser: Pick<Window, "location" | "history" | "addEventListener" | "removeEventListener">) {
@@ -112,7 +110,7 @@ export function createNavigation(browser: Pick<Window, "location" | "history" | 
       if (params.deviceId) query.set("deviceId", params.deviceId);
       if (params.runId) query.set("runId", params.runId);
       if (params.settingsTab) query.set("tab", params.settingsTab);
-      if (params.marketTab) query.set("tab", params.marketTab);
+      if (params.casesTab) query.set("tab", params.casesTab);
       const hash = "#/" + page + (query.size ? "?" + query : "");
       if (browser.location.hash !== hash) browser.location.hash = hash;
       else changed();

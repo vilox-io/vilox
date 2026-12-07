@@ -8,7 +8,6 @@ import {
   listCatalogSources,
   listMarketEntries,
   listWorkspaceCasePackages,
-  MARKET_MODE,
   planPublish,
   publishPreview,
   publishSourcesForKind,
@@ -155,7 +154,7 @@ export function PublishWizard({
     && !preview.files.some(file => file.path === `${entryId}/vendor/modules.txt`),
   );
   const blockers = conflictCount(plan) + missingPermissions(plan).length;
-  const apiAvailable = MARKET_MODE === "mock" || online;
+  const apiAvailable = online;
   const canPreview = Boolean(selectedEntry && selectedSource && workspace && apiAvailable);
 
   useEffect(() => {
@@ -167,7 +166,7 @@ export function PublishWizard({
     setEntryId("");
     setPlan(undefined);
     setPreview(undefined);
-    const loadEntries = kind === "case" && MARKET_MODE === "real"
+    const loadEntries = kind === "case"
       ? listWorkspaceCasePackages(workspace).then(setWorkspaceCases)
       : listMarketEntries(kind as MarketKind).then(setEntries);
     void Promise.all([
@@ -382,7 +381,7 @@ export function PublishWizard({
               <h3>选择{typeLabel[kind]}</h3>
               {entriesLoading && <Skeleton lines={4} />}
               {entriesError && <p className="market-error-text" role="alert">{entriesError}</p>}
-              {!entriesLoading && !entriesError && kind === "case" && MARKET_MODE === "real" && (
+              {!entriesLoading && !entriesError && kind === "case" && (
                 <>
                   {!workspace && (
                     <p className="market-muted">选择工作区后才能读取其中的用例。</p>
@@ -408,7 +407,7 @@ export function PublishWizard({
                   </div>
                 </>
               )}
-              {!entriesLoading && !entriesError && (kind === "resource" || kind === "plugin" || MARKET_MODE === "mock") && (
+              {!entriesLoading && !entriesError && (kind === "resource" || kind === "plugin") && (
                 <>
                   {!entries.length && (
                     <p className="market-muted">当前目录没有可发布的{typeLabel[kind]}。</p>
