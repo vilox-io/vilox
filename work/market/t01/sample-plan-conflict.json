@@ -1,0 +1,101 @@
+{
+  "items": [
+    {
+      "entry": {
+        "sourceId": "team-cases",
+        "kind": "case",
+        "entryId": "feed-ad-v2",
+        "revision": "6b870c0d4ff04c6d2c0d6ef859e747191609d7f2",
+        "displayName": "Feed 广告曝光 V2",
+        "version": "2.0.0"
+      },
+      "toRevision": "6b870c0d4ff04c6d2c0d6ef859e747191609d7f2",
+      "action": "install",
+      "conflicts": [
+        {
+          "code": "incompatible-plugin-version",
+          "message": "Feed 广告曝光 V2 要求 bilibili-ad 2.5.0。",
+          "entries": [
+            {
+              "sourceId": "team-cases",
+              "kind": "case",
+              "entryId": "feed-ad-v2",
+              "revision": "6b870c0d4ff04c6d2c0d6ef859e747191609d7f2",
+              "displayName": "Feed 广告曝光 V2",
+              "version": "2.0.0"
+            }
+          ]
+        }
+      ],
+      "missingPermissions": []
+    },
+    {
+      "entry": {
+        "sourceId": "team-cases",
+        "kind": "case",
+        "entryId": "feed-ad-baseline",
+        "revision": "b4a9f3fe8a222f5efc5f29180b441f7e8cb4e098",
+        "displayName": "Feed 广告曝光基线",
+        "version": "1.4.0"
+      },
+      "toRevision": "b4a9f3fe8a222f5efc5f29180b441f7e8cb4e098",
+      "action": "install",
+      "conflicts": [
+        {
+          "code": "incompatible-plugin-version",
+          "message": "Feed 广告曝光基线固定要求 bilibili-ad 2.4.1。",
+          "entries": [
+            {
+              "sourceId": "team-cases",
+              "kind": "case",
+              "entryId": "feed-ad-baseline",
+              "revision": "b4a9f3fe8a222f5efc5f29180b441f7e8cb4e098",
+              "displayName": "Feed 广告曝光基线",
+              "version": "1.4.0"
+            }
+          ]
+        }
+      ],
+      "missingPermissions": []
+    },
+    {
+      "entry": {
+        "sourceId": "team-plugins",
+        "kind": "plugin",
+        "entryId": "bilibili-ad",
+        "revision": "16f04f80a6d4a7cf36f11d5f7c5f587206c6ea69",
+        "displayName": "B 站广告插件",
+        "version": "2.5.0"
+      },
+      "fromRevision": "7d49bb199cf6b71c94989da4f5a935b13794ba22",
+      "toRevision": "16f04f80a6d4a7cf36f11d5f7c5f587206c6ea69",
+      "action": "upgrade",
+      "conflicts": [
+        {
+          "code": "incompatible-plugin-version",
+          "message": "bilibili-ad 2.5.0 与基线 Case 固定的 2.4.1 不兼容。",
+          "entries": [
+            {
+              "sourceId": "team-cases",
+              "kind": "case",
+              "entryId": "feed-ad-v2",
+              "revision": "6b870c0d4ff04c6d2c0d6ef859e747191609d7f2",
+              "displayName": "Feed 广告曝光 V2",
+              "version": "2.0.0"
+            },
+            {
+              "sourceId": "team-cases",
+              "kind": "case",
+              "entryId": "feed-ad-baseline",
+              "revision": "b4a9f3fe8a222f5efc5f29180b441f7e8cb4e098",
+              "displayName": "Feed 广告曝光基线",
+              "version": "1.4.0"
+            }
+          ]
+        }
+      ],
+      "missingPermissions": []
+    }
+  ],
+  "bindings": []
+}

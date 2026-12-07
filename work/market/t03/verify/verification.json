@@ -1,0 +1,235 @@
+{
+  "personalEntries": 86,
+  "businessEntries": 40,
+  "sources": [
+    {
+      "id": "business-ad-skills",
+      "kind": "plugin",
+      "name": "Business Ad Skills",
+      "repository": "https://git.bilibili.co/business-marketplace/business-ad.git",
+      "ref": "main",
+      "revision": "66af1893e84a7d2704f30ddb5d5754ee696afdfb"
+    },
+    {
+      "id": "personal-skills",
+      "kind": "plugin",
+      "name": "Personal Skills",
+      "repository": "https://git.bilibili.co/ai-marketplace/personal.git",
+      "ref": "main",
+      "revision": "d45fe76696cd36ea8b772e72f760abb70964a300"
+    }
+  ],
+  "packageSearch": [
+    {
+      "sourceId": "personal-skills",
+      "kind": "plugin",
+      "entryId": "infographic",
+      "revision": "7c827a9c5095b012320253611375f7cdf797a169690de67c7b55138baeb08cc5",
+      "name": "infographic",
+      "description": "信息图技能",
+      "category": "visualization",
+      "variants": [
+        {
+          "host": "claude-code",
+          "manifest": ".claude-plugin/marketplace.json",
+          "directory": "plugins/infographic",
+          "digest": "79de87e025c94a74f8adabe40bcfb3cc1226c1dfb1c8e6c39159cddbe9ac61a1"
+        }
+      ],
+      "components": [
+        {
+          "kind": "command",
+          "name": "create-infographic",
+          "path": "commands/create-infographic.md"
+        },
+        {
+          "kind": "skill",
+          "name": "infographic-creation",
+          "path": "skills/infographic-creation/SKILL.md"
+        }
+      ]
+    }
+  ],
+  "skillSearch": [
+    {
+      "sourceId": "personal-skills",
+      "kind": "plugin",
+      "entryId": "infographic",
+      "revision": "7c827a9c5095b012320253611375f7cdf797a169690de67c7b55138baeb08cc5",
+      "name": "infographic",
+      "description": "信息图技能",
+      "category": "visualization",
+      "variants": [
+        {
+          "host": "claude-code",
+          "manifest": ".claude-plugin/marketplace.json",
+          "directory": "plugins/infographic",
+          "digest": "79de87e025c94a74f8adabe40bcfb3cc1226c1dfb1c8e6c39159cddbe9ac61a1"
+        }
+      ],
+      "components": [
+        {
+          "kind": "command",
+          "name": "create-infographic",
+          "path": "commands/create-infographic.md"
+        },
+        {
+          "kind": "skill",
+          "name": "infographic-creation",
+          "path": "skills/infographic-creation/SKILL.md"
+        }
+      ]
+    }
+  ],
+  "commandSearch": [
+    {
+      "sourceId": "personal-skills",
+      "kind": "plugin",
+      "entryId": "infographic",
+      "revision": "7c827a9c5095b012320253611375f7cdf797a169690de67c7b55138baeb08cc5",
+      "name": "infographic",
+      "description": "信息图技能",
+      "category": "visualization",
+      "variants": [
+        {
+          "host": "claude-code",
+          "manifest": ".claude-plugin/marketplace.json",
+          "directory": "plugins/infographic",
+          "digest": "79de87e025c94a74f8adabe40bcfb3cc1226c1dfb1c8e6c39159cddbe9ac61a1"
+        }
+      ],
+      "components": [
+        {
+          "kind": "command",
+          "name": "create-infographic",
+          "path": "commands/create-infographic.md"
+        },
+        {
+          "kind": "skill",
+          "name": "infographic-creation",
+          "path": "skills/infographic-creation/SKILL.md"
+        }
+      ]
+    }
+  ],
+  "mergedViloxDev": {
+    "sourceId": "personal-skills",
+    "kind": "plugin",
+    "entryId": "vilox-dev",
+    "revision": "164b7b15b114796269e58046755011bd36c9975f3f6673415c789ccf402ae126",
+    "name": "vilox-dev",
+    "description": "面向广告研发的代码查询、需求开发、问题修复、测试、审查、交付与知识维护。",
+    "category": "development",
+    "variants": [
+      {
+        "host": "agents",
+        "manifest": ".agents/plugins/marketplace.json",
+        "directory": "plugins/vilox-dev",
+        "digest": "5742464ab300441e71a9ed65a601bf42915a01146603aa66e56b672a880bd430"
+      },
+      {
+        "host": "claude-code",
+        "manifest": ".claude-plugin/marketplace.json",
+        "directory": "plugins/vilox-dev",
+        "digest": "5742464ab300441e71a9ed65a601bf42915a01146603aa66e56b672a880bd430"
+      }
+    ],
+    "components": [
+      {
+        "kind": "skill",
+        "name": "vilox-dev",
+        "path": "skills/vilox-dev/SKILL.md"
+      },
+      {
+        "kind": "skill",
+        "name": "vilox-dev-deliver",
+        "path": "skills/vilox-dev-deliver/SKILL.md"
+      },
+      {
+        "kind": "skill",
+        "name": "vilox-dev-develop",
+        "path": "skills/vilox-dev-develop/SKILL.md"
+      },
+      {
+        "kind": "skill",
+        "name": "vilox-dev-fixbug",
+        "path": "skills/vilox-dev-fixbug/SKILL.md"
+      },
+      {
+        "kind": "skill",
+        "name": "vilox-dev-knowledge",
+        "path": "skills/vilox-dev-knowledge/SKILL.md"
+      },
+      {
+        "kind": "skill",
+        "name": "vilox-dev-query",
+        "path": "skills/vilox-dev-query/SKILL.md"
+      },
+      {
+        "kind": "skill",
+        "name": "vilox-dev-review",
+        "path": "skills/vilox-dev-review/SKILL.md"
+      }
+    ]
+  },
+  "checks": [
+    {
+      "name": "content-current",
+      "result": {
+        "sourceId": "personal-skills",
+        "kind": "plugin",
+        "entryId": "vilox-dev",
+        "status": "current",
+        "reason": "entry package content digest matches the installed baseline",
+        "baselineRevision": "164b7b15b114796269e58046755011bd36c9975f3f6673415c789ccf402ae126",
+        "currentRevision": "164b7b15b114796269e58046755011bd36c9975f3f6673415c789ccf402ae126"
+      }
+    },
+    {
+      "name": "content-update",
+      "result": {
+        "sourceId": "personal-skills",
+        "kind": "plugin",
+        "entryId": "vilox-dev",
+        "status": "update",
+        "reason": "entry package content digest changed",
+        "baselineRevision": "0000000000000000000000000000000000000000000000000000000000000000",
+        "currentRevision": "164b7b15b114796269e58046755011bd36c9975f3f6673415c789ccf402ae126"
+      }
+    },
+    {
+      "name": "entry-removed",
+      "result": {
+        "sourceId": "personal-skills",
+        "kind": "plugin",
+        "entryId": "not-declared-by-source",
+        "status": "removed",
+        "reason": "entry is no longer declared by the source catalog",
+        "baselineRevision": "164b7b15b114796269e58046755011bd36c9975f3f6673415c789ccf402ae126"
+      }
+    },
+    {
+      "name": "unrelated-commit",
+      "result": {
+        "sourceId": "personal-skills",
+        "kind": "plugin",
+        "entryId": "vilox-dev",
+        "status": "current",
+        "reason": "entry package content digest matches the installed baseline",
+        "baselineRevision": "164b7b15b114796269e58046755011bd36c9975f3f6673415c789ccf402ae126",
+        "currentRevision": "164b7b15b114796269e58046755011bd36c9975f3f6673415c789ccf402ae126"
+      }
+    },
+    {
+      "name": "source-unreadable",
+      "result": {
+        "sourceId": "personal-skills",
+        "kind": "plugin",
+        "entryId": "vilox-dev",
+        "status": "unreadable",
+        "reason": "source catalog is unreadable: manifest unavailable",
+        "baselineRevision": "164b7b15b114796269e58046755011bd36c9975f3f6673415c789ccf402ae126"
+      }
+    }
+  ]
+}

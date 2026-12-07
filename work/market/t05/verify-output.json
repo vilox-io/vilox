@@ -1,0 +1,84 @@
+{
+  "firstPreview": {
+    "targetSource": {
+      "sourceId": "vilox-cases-test",
+      "kind": "gitlab-cases",
+      "repository": "https://git.bilibili.co/xiqiang/vilox-cases.git",
+      "branch": "main",
+      "manifestPath": "cases/test/case.json",
+      "enabled": true
+    },
+    "files": [
+      {
+        "change": "add",
+        "path": "cases/test/case.json"
+      },
+      {
+        "change": "add",
+        "path": "cases/test/hello/README.md"
+      },
+      {
+        "change": "add",
+        "path": "cases/test/hello/hello.vilox.ts"
+      }
+    ],
+    "branchRules": [
+      "protected: true",
+      "direct-push: allowed"
+    ],
+    "writer": {
+      "email": "xiqiang@bilibili.com",
+      "id": "1676",
+      "name": "席强"
+    }
+  },
+  "firstResult": {
+    "commit": "5543b6c5422e5754e27b06ae19c66ad636aacb48",
+    "status": "merged"
+  },
+  "firstStatus": {
+    "commit": "5543b6c5422e5754e27b06ae19c66ad636aacb48",
+    "status": "merged"
+  },
+  "updatePreview": {
+    "targetSource": {
+      "sourceId": "vilox-cases-test",
+      "kind": "gitlab-cases",
+      "repository": "https://git.bilibili.co/xiqiang/vilox-cases.git",
+      "branch": "main",
+      "manifestPath": "cases/test/case.json",
+      "enabled": true
+    },
+    "files": [
+      {
+        "change": "modify",
+        "path": "cases/test/case.json"
+      },
+      {
+        "change": "modify",
+        "path": "cases/test/hello/README.md"
+      },
+      {
+        "change": "modify",
+        "path": "cases/test/hello/hello.vilox.ts"
+      }
+    ],
+    "branchRules": [
+      "protected: true",
+      "direct-push: allowed"
+    ],
+    "writer": {
+      "email": "xiqiang@bilibili.com",
+      "id": "1676",
+      "name": "席强"
+    }
+  },
+  "updateResult": {
+    "commit": "1536792a67c77cd4374fe2efbbaf4df8419cfc5f",
+    "status": "merged"
+  },
+  "updateStatus": {
+    "commit": "1536792a67c77cd4374fe2efbbaf4df8419cfc5f",
+    "status": "merged"
+  }
+}

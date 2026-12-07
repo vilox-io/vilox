@@ -34,7 +34,14 @@ func (m Manager) RunDeclared(ctx context.Context, id, version, command string, a
 	if len(input) > contracts.RPCRequestBytes {
 		return Installed{}, nil, errors.New("PLUGIN_COMMAND_INPUT_TOO_LARGE")
 	}
-	p, release, err := m.Acquire(id)
+	var p Installed
+	var release func()
+	var err error
+	if version != "" {
+		p, release, err = m.acquireVersion(id, version, false)
+	} else {
+		p, release, err = m.Acquire(id)
+	}
 	if err != nil {
 		return Installed{}, nil, err
 	}

@@ -1,0 +1,50 @@
+[
+  {
+    "entry": {
+      "sourceId": "team-plugins",
+      "kind": "plugin",
+      "entryId": "bilibili-protocol",
+      "revision": "6cf7d3818a5c92e4f0d07b31f18c6a49d2b874e5",
+      "displayName": "B 站协议解码",
+      "version": "0.1.0"
+    },
+    "status": "current",
+    "reason": "上游目录内容与已安装修订一致。"
+  },
+  {
+    "entry": {
+      "sourceId": "team-cases",
+      "kind": "case",
+      "entryId": "ad-feed-exposure",
+      "revision": "2f4bca86d1e795ac13be96a7622f8726e93b0634",
+      "displayName": "Feed 广告曝光回归",
+      "version": "1.2.0"
+    },
+    "status": "update",
+    "reason": "上游 entry 修订已前进到 32728ac0e6d6b52a269760e488b1458a8d011b67。"
+  },
+  {
+    "entry": {
+      "sourceId": "team-resources",
+      "kind": "resource",
+      "entryId": "bapis",
+      "revision": "9dbe45c1b21e0e46cd47deec7890849b1ac61920",
+      "displayName": "bapis 协议",
+      "version": "build-pinned"
+    },
+    "status": "unreadable",
+    "reason": "当前 GitLab 身份无法读取资源源清单，未获得可比较的上游内容。"
+  },
+  {
+    "entry": {
+      "sourceId": "team-cases",
+      "kind": "case",
+      "entryId": "feed-wise-audit",
+      "revision": "7f6d4b8db0f7e93c8ca6abff601d71919e9a1e7c",
+      "displayName": "Wise 字段审计",
+      "version": "0.9.0"
+    },
+    "status": "removed",
+    "reason": "来源清单已不再发布 entryId feed-wise-audit。"
+  }
+]

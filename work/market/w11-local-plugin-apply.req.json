@@ -1,0 +1,60 @@
+{
+  "method": "catalog.apply",
+  "workspaceId": "workspace_caef93dfd4a3dc076aa58a93aff869d7",
+  "params": {
+    "plan": {
+      "items": [
+        {
+          "entry": {
+            "sourceId": "",
+            "kind": "plugin",
+            "entryId": "local-test-plugin",
+            "revision": ""
+          },
+          "action": "publish",
+          "conflicts": [],
+          "missingPermissions": []
+        }
+      ],
+      "bindings": [],
+      "publishPreview": {
+        "targetSource": {
+          "sourceId": "vilox-plugins",
+          "kind": "vilox-native",
+          "repository": "https://git.bilibili.co/cm-mobile/vilox-plugins.git",
+          "branch": "main",
+          "manifestPath": "local-test-plugin",
+          "enabled": true
+        },
+        "files": [
+          {
+            "change": "add",
+            "path": "local-test-plugin/go.mod"
+          },
+          {
+            "change": "add",
+            "path": "local-test-plugin/main.go"
+          },
+          {
+            "change": "add",
+            "path": "local-test-plugin/plugin.json"
+          },
+          {
+            "change": "add",
+            "path": "local-test-plugin/vendor/modules.txt"
+          }
+        ],
+        "branchRules": [
+          "protected: true",
+          "direct-push: allowed"
+        ],
+        "writer": {
+          "email": "xiqiang@bilibili.com",
+          "id": "1676",
+          "name": "席强"
+        }
+      }
+    },
+    "publishLocalPath": "/tmp/local-plugin-test"
+  }
+}

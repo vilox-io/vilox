@@ -1,0 +1,115 @@
+{
+  "conflict": {
+    "error": "CASE_INSTALL_CONFLICT: cases/verify-case/helpers/feed.ts",
+    "result": {
+      "caseId": "verify-case",
+      "installed": [],
+      "reused": [
+        "cases/verify-case/case.json",
+        "cases/verify-case/data/feed.json",
+        "cases/verify-case/feed.vilox.ts",
+        "mocks/feed-state.mock.json",
+        "mocks/scenes.json"
+      ],
+      "conflicts": [
+        {
+          "path": "helpers/feed.ts",
+          "target": "cases/verify-case/helpers/feed.ts"
+        }
+      ]
+    }
+  },
+  "diff": {
+    "local": [
+      {
+        "path": "helpers/feed.ts",
+        "baselineDigest": "sha256:8a28fb98f09b015a9578f60193a0b12628571ccda0781b3d69ef1afa025db177",
+        "localDigest": "sha256:c39d874ef54ecbbdbda3d4d51151fa36cb1bb8810eb5591c658bc192dfd14257",
+        "upstreamDigest": "sha256:8a28fb98f09b015a9578f60193a0b12628571ccda0781b3d69ef1afa025db177",
+        "localChange": "modified"
+      }
+    ],
+    "upstream": [
+      {
+        "path": "data/feed.json",
+        "baselineDigest": "sha256:2dadfc597c3c7fd497b8bb358962821f286071866d430ee45111577456d93497",
+        "localDigest": "sha256:2dadfc597c3c7fd497b8bb358962821f286071866d430ee45111577456d93497",
+        "upstreamDigest": "sha256:9070aa317baf5ffe7ee90d88575018515217f54105d9557818faf6eaf0168ea5",
+        "upstreamChange": "modified"
+      }
+    ],
+    "conflicts": [
+      {
+        "path": "feed.vilox.ts",
+        "baselineDigest": "sha256:45f75dd359ca35425df15dc4dfe6ba8ee24a170cd228907d02957b98d7c84405",
+        "localDigest": "sha256:1ce69599a5a753caf157ce130aadeb3c99388b00e714a754cdb22ed6974fb844",
+        "upstreamDigest": "sha256:00068c31e6212318b392803672f6e10b8f5dd17dcc6568780f7206095cf34f8d",
+        "localChange": "modified",
+        "upstreamChange": "modified"
+      }
+    ]
+  },
+  "exampleDigest": "sha256:2a45a251a3bd768e617905cc481890274fd77b62cf6d09e938f091c9d8b366f1",
+  "exampleInstall": {
+    "caseId": "market-example",
+    "installed": [
+      "cases/market-example/case.json",
+      "cases/market-example/data/feed.json",
+      "cases/market-example/feed.vilox.ts",
+      "cases/market-example/helpers/feed.ts",
+      "mocks/market-feed.mock.json"
+    ],
+    "reused": [],
+    "conflicts": []
+  },
+  "firstInstall": {
+    "caseId": "verify-case",
+    "installed": [
+      "cases/verify-case/case.json",
+      "cases/verify-case/data/feed.json",
+      "cases/verify-case/feed.vilox.ts",
+      "cases/verify-case/helpers/feed.ts",
+      "mocks/feed-state.mock.json",
+      "mocks/scenes.json"
+    ],
+    "reused": [],
+    "conflicts": []
+  },
+  "firstRemove": {
+    "caseId": "verify-case",
+    "removed": [
+      "cases/verify-case/case.json",
+      "cases/verify-case/data/feed.json",
+      "cases/verify-case/feed.vilox.ts",
+      "cases/verify-case/helpers/feed.ts"
+    ],
+    "kept": [
+      "mocks/feed-state.mock.json",
+      "mocks/scenes.json"
+    ]
+  },
+  "secondInstall": {
+    "caseId": "share-consumer",
+    "installed": [
+      "cases/share-consumer/case.json",
+      "cases/share-consumer/consumer.vilox.ts"
+    ],
+    "reused": [
+      "mocks/feed-state.mock.json",
+      "mocks/scenes.json"
+    ],
+    "conflicts": []
+  },
+  "secondRemove": {
+    "caseId": "share-consumer",
+    "removed": [
+      "cases/share-consumer/case.json",
+      "cases/share-consumer/consumer.vilox.ts",
+      "mocks/feed-state.mock.json",
+      "mocks/scenes.json"
+    ],
+    "kept": []
+  },
+  "sharedMockRemainedUntilFinalRemoval": true,
+  "sharedMockRemovedByFinalOwner": true
+}

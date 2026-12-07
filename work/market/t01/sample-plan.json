@@ -1,0 +1,60 @@
+{
+  "items": [
+    {
+      "entry": {
+        "sourceId": "team-cases",
+        "kind": "case",
+        "entryId": "ad-feed-exposure",
+        "revision": "2f4bca86d1e795ac13be96a7622f8726e93b0634",
+        "displayName": "Feed 广告曝光回归",
+        "version": "1.2.0"
+      },
+      "toRevision": "2f4bca86d1e795ac13be96a7622f8726e93b0634",
+      "action": "install",
+      "conflicts": [],
+      "missingPermissions": []
+    },
+    {
+      "entry": {
+        "sourceId": "team-plugins",
+        "kind": "plugin",
+        "entryId": "bilibili-protocol",
+        "revision": "6cf7d3818a5c92e4f0d07b31f18c6a49d2b874e5",
+        "displayName": "B 站协议解码",
+        "version": "0.1.0"
+      },
+      "toRevision": "6cf7d3818a5c92e4f0d07b31f18c6a49d2b874e5",
+      "action": "reuse",
+      "conflicts": [],
+      "missingPermissions": []
+    },
+    {
+      "entry": {
+        "sourceId": "team-resources",
+        "kind": "resource",
+        "entryId": "bapis",
+        "revision": "9dbe45c1b21e0e46cd47deec7890849b1ac61920",
+        "displayName": "bapis 协议",
+        "version": "build-pinned"
+      },
+      "toRevision": "9dbe45c1b21e0e46cd47deec7890849b1ac61920",
+      "action": "mount",
+      "conflicts": [],
+      "missingPermissions": []
+    }
+  ],
+  "bindings": [
+    {
+      "input": "bilibili-protocol:grpc.decode/schema",
+      "entryRef": {
+        "sourceId": "team-resources",
+        "kind": "resource",
+        "entryId": "bapis",
+        "revision": "9dbe45c1b21e0e46cd47deec7890849b1ac61920",
+        "displayName": "bapis 协议",
+        "version": "build-pinned"
+      },
+      "versionPolicy": "follow-build"
+    }
+  ]
+}
