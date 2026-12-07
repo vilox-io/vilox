@@ -11,8 +11,10 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"sort"
 	"strings"
+	"syscall"
 
 	"dev.vilox/engine/extensions/bilibili/internal/bilibili"
 	"dev.vilox/engine/extensions/bilibili/internal/netplane"
@@ -108,7 +110,9 @@ func run(args []string, input io.Reader, output, diagnostics io.Writer) int {
 		fmt.Fprintln(diagnostics, "BILIBILI_INPUT_TOO_LARGE_OR_UNREADABLE")
 		return 65
 	}
-	result, err := execute(context.Background(), command, data, *descriptor)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	result, err := execute(ctx, command, data, *descriptor)
 	if err != nil {
 		if errors.Is(err, netplane.ErrGRPCCompression) {
 			err = fmt.Errorf("UNSUPPORTED_ENCODING: %w", err)

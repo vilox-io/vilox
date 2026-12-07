@@ -1,4 +1,4 @@
-# Bilibili extension 1.4.1
+# Bilibili extension 1.4.2
 
 This optional CLI plugin owns Bilibili protocol decoding, source lookup,
 environment planning, Mock migration and GoblinX tool calls. Engine calls only

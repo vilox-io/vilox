@@ -2,7 +2,7 @@
   "schemaVersion": 2,
   "id": "vilox-bilibili",
   "name": "Bilibili Protocol Tools",
-  "version": "1.4.1",
+  "version": "1.4.2",
   "kind": "cli",
   "family": {
     "id": "bilibili",
