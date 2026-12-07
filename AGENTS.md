@@ -24,8 +24,9 @@
 
 ## 抓包
 
-- Android 由 Engine 自动设置代理并做反向转发。鸿蒙模拟器在 WLAN 代理里填 `127.0.0.1:9102`。真机填 Mac 局域网 IP 加端口。这些用系统代理加 Vilox CA，没有设备端 VPN，也不依赖被测 App 内置的调试工具。
-- iOS 模拟器：macOS 透明代理系统扩展（`NETransparentProxyProvider`）在内核层按进程接管被测模拟器 App 的 TCP，转发进 Engine 复用现有 TLS MITM。每台模拟器一个端口，不用 Mac 系统代理。首次激活需在系统设置批准一次。不遵守系统代理的网络库也会被接管，这是它相对系统代理的结构性优势。
+- 只用系统代理加 Vilox CA。没有设备端 VPN，没有 Mac 系统扩展，也不依赖被测 App 内置的调试工具。
+- Android 由 Engine 自动设置代理并做反向转发。鸿蒙模拟器在 WLAN 代理里填 `127.0.0.1:9102`。真机填 Mac 局域网 IP 加端口。
+- iOS 模拟器：运行期间 Engine 临时把 Mac 系统代理指向自己，只解密 captureHosts 和 hostsOverrides 里的域名，其他流量转给原来的代理（例如 Clash），结束后恢复原值。运行中系统代理被别的程序改走，报 `MAC_PROXY_TAKEN_OVER`，不抢回。
 - Vilox 不操作 Clash 等其他代理软件，也不要求 Mac 信任 Vilox CA。
 
 ## 禁止

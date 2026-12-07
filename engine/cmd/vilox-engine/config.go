@@ -18,7 +18,6 @@ type config struct {
 	socket          string
 	scrcpy          string
 	iosWebInspector string
-	iosSysExtHost   string
 	worker          string
 	payloadManifest string
 	webAddress      string
@@ -56,7 +55,6 @@ func parseConfig(args []string) (config, error) {
 	flags.StringVar(&c.socket, "socket", "", "restricted local control socket")
 	flags.StringVar(&c.scrcpy, "scrcpy", "", "pinned scrcpy preview artifact")
 	flags.StringVar(&c.iosWebInspector, "ios-webinspector", "", "matching payload iOS WebInspector")
-	flags.StringVar(&c.iosSysExtHost, "ios-sysext-host", "", "matching payload iOS simulator capture host app")
 	flags.StringVar(&c.worker, "worker", "", "matching worker bootstrap")
 	flags.StringVar(&c.payloadManifest, "payload-manifest", "", "exact packaged runtime manifest")
 	flags.StringVar(&c.webAddress, "web-listen", "", "loopback Studio endpoint (for example 127.0.0.1:5123)")
@@ -113,7 +111,6 @@ func parseConfig(args []string) (config, error) {
 			c.worker = launch.Worker
 			c.scrcpy = launch.Scrcpy
 			c.iosWebInspector = launch.IOSWebInspector
-			c.iosSysExtHost = launch.IOSSysExtHost
 			if c.webAssets == "" {
 				c.webAssets = launch.WebAssets
 			}
