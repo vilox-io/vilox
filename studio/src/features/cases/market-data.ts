@@ -12,9 +12,9 @@ import type {
   PublishResult,
   RunBindings,
 } from "../../generated/protocol";
-import sampleCheck from "../../../../work/market/t01/sample-check.json";
-import samplePlan from "../../../../work/market/t01/sample-plan.json";
-import samplePlanConflict from "../../../../work/market/t01/sample-plan-conflict.json";
+import sampleCheck from "./sample-data/sample-check.json";
+import samplePlan from "./sample-data/sample-plan.json";
+import samplePlanConflict from "./sample-data/sample-plan-conflict.json";
 
 export type MarketKind = CatalogEntryRef["kind"];
 export type MarketMode = "mock" | "real";
