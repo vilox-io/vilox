@@ -57,6 +57,7 @@ func (p *Provider) PlanPreparation(ctx context.Context, r contracts.PreparationR
 	}
 	r.Bindings["androidUserId"] = user
 	providers.AddStep(&r, "configure")
+	providers.AddStep(&r, "wake_screen")
 	providers.AddStep(&r, "hide_error_dialogs")
 	providers.AddStep(&r, "install")
 	providers.AddStep(&r, "app_command")
@@ -97,6 +98,11 @@ func (p *Provider) executeNativePreparation(ctx context.Context, r contracts.Pre
 		return providers.PreparationResult{Binding: map[string]any{"artifactSnapshot": snapshot}}, nil
 	case "hide_error_dialogs":
 		if e = p.hideAndroidErrorDialogs(ctx, transport); e != nil {
+			return providers.PreparationResult{}, e
+		}
+		return providers.PreparationResult{}, nil
+	case "wake_screen":
+		if e = p.wakeAndroidScreen(ctx, transport); e != nil {
 			return providers.PreparationResult{}, e
 		}
 		return providers.PreparationResult{}, nil
@@ -143,6 +149,19 @@ func (p *Provider) executeNativePreparation(ctx context.Context, r contracts.Pre
 
 func (p *Provider) hideAndroidErrorDialogs(ctx context.Context, transport *lifecycleTransport) error {
 	if _, err := transport.shell(ctx, []string{"settings", "put", "global", "hide_error_dialogs", "1"}); err != nil {
+		return err
+	}
+	return nil
+}
+
+func (p *Provider) wakeAndroidScreen(ctx context.Context, transport *lifecycleTransport) error {
+	if _, err := transport.shell(ctx, []string{"settings", "put", "global", "stay_on_while_plugged_in", "7"}); err != nil {
+		return err
+	}
+	if _, err := transport.shell(ctx, []string{"input", "keyevent", "KEYCODE_WAKEUP"}); err != nil {
+		return err
+	}
+	if _, err := transport.shell(ctx, []string{"wm", "dismiss-keyguard"}); err != nil {
 		return err
 	}
 	return nil
