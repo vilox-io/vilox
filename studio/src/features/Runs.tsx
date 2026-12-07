@@ -4,6 +4,7 @@ import {
   ChevronRight,
   Download,
   GitCompare,
+  Link2,
   MoreHorizontal,
   Plus,
   RotateCcw,
@@ -64,6 +65,7 @@ import {
 import { LiveRun, RunStats, RunStatusBadge, countCells } from "./LiveRun";
 import { AssertionSummary, RunTrace, useEngineFile } from "./RunTrace";
 import { CodeView } from "./cases/CodeView";
+import { RunBindingsDrawer } from "./cases/RunBindingsDrawer";
 import { RunAttachments } from "./RunAttachments";
 import { ReportAppReceipts } from "./ReportAppReceipts";
 import { ReportDeviceSnapshots } from "./ReportDeviceSnapshots";
@@ -754,8 +756,10 @@ function RunDetail({
   open?: boolean;
 }) {
   const [tab, setTab] = useState<DetailTab>("steps");
+  const [bindingsOpen, setBindingsOpen] = useState(false);
   const selectedStep = steps.find(step => step.index === selectedStepIndex);
-  const failedAssertion = steps.find(step => step.index === cell.failedStep)?.assertion;
+  const failedStep = steps.find(step => step.index === cell.failedStep);
+  const failedAssertion = failedStep?.assertion;
   const attachmentsByStep = useMemo(() => {
     const map = new Map<number, RunAttachment[]>();
     for (const attachment of attachments) {
@@ -767,12 +771,14 @@ function RunDetail({
   }, [attachments]);
   useEffect(() => {
     setTab("steps");
-  }, [cell.caseId, cell.deviceId]);
+    setBindingsOpen(false);
+  }, [cell.caseId, cell.deviceId, run.runId]);
   return (
-    <aside
-      className={"s4-runs-detail s4-runs-pane" + (open ? " is-open" : "")}
-      aria-label="结果详情"
-    >
+    <>
+      <aside
+        className={"s4-runs-detail s4-runs-pane" + (open ? " is-open" : "")}
+        aria-label="结果详情"
+      >
       <div className="s4-pane-head">
         <span className="s4-pane-title">详情</span>
         <RunStatusBadge status={cell.status} />
@@ -806,7 +812,19 @@ function RunDetail({
             {(cell.failedStep ?? 0) > 0 ? ` · 失败在步骤 ${cell.failedStep}` : ""}
           </p>
           {cell.reason && <p className="s4-detail-reason">{cell.reason}</p>}
-          {(cell.failedStep ?? 0) > 0 && failedAssertion && <AssertionSummary assertion={failedAssertion} />}
+          {(cell.failedStep ?? 0) > 0 && (
+            <div className="s4-detail-failure-actions">
+              {failedAssertion && <AssertionSummary assertion={failedAssertion} />}
+              <Button
+                size="sm"
+                variant="secondary"
+                icon={<Link2 size={15} strokeWidth={1.75} />}
+                onClick={() => setBindingsOpen(true)}
+              >
+                查看当时绑定
+              </Button>
+            </div>
+          )}
         </div>
 
         <details className="s4-run-facts-block">
@@ -890,7 +908,14 @@ function RunDetail({
           attachments={attachments}
         />
       </div>
-    </aside>
+      </aside>
+      <RunBindingsDrawer
+        open={bindingsOpen}
+        runId={run.runId}
+        workspace={workspace}
+        onClose={() => setBindingsOpen(false)}
+      />
+    </>
   );
 }
 
