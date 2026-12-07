@@ -134,7 +134,8 @@ bool Allowed(const std::string &api, const std::string &caller) {
     if (api == "UiWindow.getBundleName") return Reference(caller, "UiWindow");
     if (api == "UIEventObserver.once") return Reference(caller, "UIEventObserver");
     const std::string component[] = {"Component.getAccessibilityId", "Component.getText",
-        "Component.getId", "Component.getType", "Component.getBounds", "Component.click"};
+        "Component.getId", "Component.getType", "Component.getBounds", "Component.click", "Component.inputText",
+        "Component.clearText"};
     for (const auto &name : component) if (api == name) return Reference(caller, "Component");
     const std::string driver[] = {"Driver.createUIEventObserver", "Driver.findWindow", "Driver.findComponents", "Driver.getDisplaySize",
         "Driver.getDisplayRotation", "Driver.click", "Driver.longClickAt", "Driver.doubleClickAt", "Driver.pressBack", "Driver.pressHome",

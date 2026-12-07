@@ -191,6 +191,12 @@ class DirectComponent implements NativeComponentHandle {
     return { value: String(value) };
   }
   async click(): Promise<void> { await this.owner.invoke('UiComponent.click', () => this.component.click()); }
+  async inputText(text: string, mode: NativeInputMode): Promise<void> {
+    throw new Error('legacy accessibility component text input unavailable');
+  }
+  async clearText(): Promise<void> {
+    throw new Error('legacy accessibility component text clear unavailable');
+  }
 }
 
 class DirectResourceComponent implements NativeComponentHandle {
@@ -211,6 +217,12 @@ class DirectResourceComponent implements NativeComponentHandle {
     return facts;
   }
   async click(): Promise<void> { await this.owner.invoke('Component.click', () => this.component.click()); }
+  async inputText(text: string, mode: NativeInputMode): Promise<void> {
+    await this.owner.invoke('Component.inputText', () => this.component.inputText(text, mode));
+  }
+  async clearText(): Promise<void> {
+    await this.owner.invoke('Component.clearText', () => this.component.clearText());
+  }
 }
 
 class DirectPointers implements NativePointers {

@@ -251,6 +251,14 @@ export class NativeComponent implements NativeComponentHandle {
     return { value: this.kind === ComponentSelectorKind.ResourceId ? value : type, resource: { id: value, type: type, text: text, bounds: bounds } };
   }
   async click(): Promise<void> { await this.bridge.call<Object>('Component.click', this.ref, []); }
+  async inputText(text: string, mode: NativeInputMode): Promise<void> {
+    if (this.kind === ComponentSelectorKind.AccessibilityId) { throw new Error('legacy accessibility component text input unavailable'); }
+    await this.bridge.call<Object>('Component.inputText', this.ref, [text, mode]);
+  }
+  async clearText(): Promise<void> {
+    if (this.kind === ComponentSelectorKind.AccessibilityId) { throw new Error('legacy accessibility component text clear unavailable'); }
+    await this.bridge.call<Object>('Component.clearText', this.ref, []);
+  }
 }
 
 class BridgePointers implements NativePointers {
