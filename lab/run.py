@@ -23,21 +23,31 @@ def command(args):
     return argv
 
 
-def configure_upstream_cas(args):
-    if not args.upstream_ca:
-        return True
+def configure_network(args):
     executable = args.vilox or os.environ.get("VILOX_CLI") or "vilox"
-    argv = [executable]
-    if args.workspace:
-        argv += ["--workspace", args.workspace]
-    paths = [str(Path(path).resolve()) for path in args.upstream_ca]
-    argv += ["env", "set", "--upstream-cas", json.dumps(paths, separators=(",", ":"))]
-    completed = subprocess.run(argv, text=True, capture_output=True)
-    if completed.stderr:
-        sys.stderr.write(completed.stderr)
-    if completed.returncode != 0:
-        if completed.stdout:
-            sys.stderr.write(completed.stdout)
+
+    def run(extra):
+        argv = [executable]
+        if args.workspace:
+            argv += ["--workspace", args.workspace]
+        argv += extra
+        completed = subprocess.run(argv, text=True, capture_output=True)
+        if completed.stderr:
+            sys.stderr.write(completed.stderr)
+        if completed.returncode != 0:
+            if completed.stdout:
+                sys.stderr.write(completed.stdout)
+            return False
+        return True
+
+    if args.upstream_ca:
+        paths = [str(Path(path).resolve()) for path in args.upstream_ca]
+        if not run(["env", "set", "--upstream-cas", json.dumps(paths, separators=(",", ":"))]):
+            return False
+    # The iOS simulator shares the Mac-wide proxy entry. Declare only the Lab
+    # backend's exact host:port: loopback also carries this Mac's model and
+    # control services, and those must never be captured as device traffic.
+    if not run(["env", "hosts", "--hosts", json.dumps(["127.0.0.1:9443", "localhost:9443"], separators=(",", ":"))]):
         return False
     return True
 
@@ -73,7 +83,7 @@ def main():
     output = args.output.resolve()
     if output.exists():
         parser.error("--output must not exist")
-    if not configure_upstream_cas(args):
+    if not configure_network(args):
         return 1
     try:
         completed = subprocess.run(

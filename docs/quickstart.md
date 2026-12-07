@@ -66,10 +66,11 @@ go -C lab/server build -o /tmp/lab-server ./lab/server
 /tmp/lab-server --fixture-tls-directory /tmp/lab-tls
 ```
 
-Lab App 直接访问后端的真实 HTTPS 地址 `https://127.0.0.1:9443`，不使用虚构域名，也不靠 hostsOverrides。后端 CA 要登记给 Engine 做上游信任；模拟器经设备侧代理映射到 `127.0.0.1`，真机改填 Mac 的局域网 IP：
+Lab App 直接访问后端的真实 HTTPS 地址 `https://127.0.0.1:9443`，不使用虚构域名，也不靠 hostsOverrides。后端 CA 要登记给 Engine 做上游信任，Lab 的本机后端也要登记进抓包白名单；iOS 模拟器和 Mac 共用一个系统代理入口，Vilox 只有对白名单主机才解密，避免把 Mac 自己的无关流量卷进来。模拟器经设备侧代理映射到 `127.0.0.1`，真机改填 Mac 的局域网 IP：
 
 ```sh
 vilox workspace update --environment '{"upstreamCAs":["/tmp/lab-tls/ca.pem"]}'
+vilox env hosts --hosts '["127.0.0.1:9443","localhost:9443"]'
 ```
 
 真机场景把启动参数里的 `127.0.0.1` 换成 Mac 的局域网 IP。只补上游 CA 时也可以用 `vilox env set --upstream-cas '[...]'`，它保留现有环境只换 CA。

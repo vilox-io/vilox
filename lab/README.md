@@ -40,7 +40,13 @@ does not receive it and contains no private certificate trust logic.
 Use an existing workspace rooted at `lab/` and exact device IDs. Case paths are
 relative to that workspace root, so every Lab case starts with `tests/`.
 `--upstream-ca` records the backend CA in workspace environment configuration
-before starting the run:
+before starting the run. The runner also declares the real loopback backend's
+exact host and port (`127.0.0.1:9443`/`localhost:9443`) as this workspace's
+capture hosts. That exact declaration is required for the iOS simulator
+because it shares the Mac-wide proxy entry, where Vilox decrypts only
+explicitly declared endpoints and passes unrelated Mac traffic through
+unchanged. Declaring the port matters: loopback also carries the Mac's model
+and control services, which are not device traffic:
 
 ```sh
 python3 lab/run.py --workspace WORKSPACE_ID \

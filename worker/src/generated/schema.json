@@ -16445,7 +16445,7 @@
             "maxLength": 253
           },
           "maxItems": 256,
-          "description": "Hosts whose TLS traffic is decrypted and recorded. Wildcards use the form *.example.com. Empty captures every host; other hosts pass through as raw TCP."
+          "description": "Hosts whose TLS traffic is decrypted and recorded. Wildcards use the form *.example.com; host:port narrows one entry to that exact destination port. Empty captures every host; other hosts pass through as raw TCP."
         }
       },
       "required": [

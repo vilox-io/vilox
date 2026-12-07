@@ -5,7 +5,7 @@ Vilox 的抓包只用系统代理加一张 Vilox CA。没有设备端 VPN，没�
 ## 原理
 
 - Engine 在本机为每台设备开一个固定代理端口（Mac 系统代理用 9100，其余设备从 9101 起按设备分配）。端口就是流量来源。
-- iOS 模拟器（走 Mac 系统代理）只解密 `captureHosts` 和 hostsOverrides 里的域名，其余流量原样转发给原来的代理（例如 Clash）；其他设备的固定端口按 `captureHosts` 过滤，白名单为空时全量解密。
+- iOS 模拟器（走 Mac 系统代理）只解密 `captureHosts` 和 hostsOverrides 里的域名，其余流量原样转发给原来的代理（例如 Clash）；其他设备的固定端口按 `captureHosts` 过滤，白名单为空时全量解密。`captureHosts` 可以写 `host:port` 精确匹配一个本机或远端服务；只写主机时匹配该主机的所有端口。
 - Vilox 不操作 Clash 等其他代理软件，也不要求 Mac 信任 Vilox CA。
 - 端口映射、系统代理等在抓包结束或批次结束时由建立它的那一层撤销；Engine 退出后不留东西。CA 例外：装一次永久有效，Vilox 永远不删设备上的 CA。
 
@@ -95,6 +95,7 @@ vilox mock delete --json '{"ruleId":"R"}'
 ```sh
 vilox env hosts                                  # 读当前白名单
 vilox env hosts --hosts '["api.example.com","*.example.com"]'
+vilox env hosts --hosts '["127.0.0.1:9443"]'        # 只抓本机这一个服务，不误抓 Mac 自己的其他 loopback 服务
 ```
 
 `env set` 还可以登记上游 CA（`--upstream-cas`，TLS 拦截后回连真实服务时信任）。选择插件声明的环境用 `vilox env set --environment <名字>`，Engine 会调用插件的环境命令生成 NetworkEnvironment 并应用——其中可含 hostsOverrides（精确主机名到 IP 的映射：只改拨号 IP，端口、URL authority、Host 和 TLS 校验名保持不变）和请求头覆盖。当前环境读取用 `vilox env get`。

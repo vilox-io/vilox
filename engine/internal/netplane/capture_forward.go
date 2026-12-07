@@ -25,13 +25,20 @@ import (
 const captureBodyLimit = 1 << 20
 
 func (n *Netplane) serveCapture(ep *captureEndpoint, w http.ResponseWriter, r *http.Request) {
-	host, _, err := net.SplitHostPort(r.Host)
+	host, port, err := net.SplitHostPort(r.Host)
 	if err != nil {
 		host = r.Host
+		port = ""
 	}
 	if isCAMagicHost(host) {
 		serveCaptureCA(ep, w, r)
 		return
+	}
+	if port == "" {
+		port = "80"
+		if r.Method == http.MethodConnect {
+			port = "443"
+		}
 	}
 	if r.Method != http.MethodConnect {
 		if r.URL.Scheme == "" {
@@ -40,14 +47,14 @@ func (n *Netplane) serveCapture(ep *captureEndpoint, w http.ResponseWriter, r *h
 		if r.URL.Host == "" {
 			r.URL.Host = r.Host
 		}
-		if !n.captureHost(ep, host) {
+		if !n.captureHost(ep, host, port) {
 			n.forwardUncaptured(w, r, "http", ep)
 			return
 		}
 		n.forwardCapture(w, r, "http", ep)
 		return
 	}
-	n.connectCapture(ep, w, r, host)
+	n.connectCapture(ep, w, r, host, port)
 }
 
 const caMagicHost = "vilox.ca"
@@ -69,7 +76,7 @@ func serveCaptureCA(ep *captureEndpoint, w http.ResponseWriter, r *http.Request)
 	_, _ = w.Write(ca.Cert.Raw)
 }
 
-func (n *Netplane) connectCapture(ep *captureEndpoint, w http.ResponseWriter, r *http.Request, host string) {
+func (n *Netplane) connectCapture(ep *captureEndpoint, w http.ResponseWriter, r *http.Request, host, port string) {
 	hijacker, ok := w.(http.Hijacker)
 	if !ok {
 		http.Error(w, "CONNECT unavailable", http.StatusInternalServerError)
@@ -92,7 +99,7 @@ func (n *Netplane) connectCapture(ep *captureEndpoint, w http.ResponseWriter, r 
 	// connection. net/http cancels the request context when the handler returns,
 	// so carrying that context into the tunnel aborts the TLS handshake and then
 	// resets clients before capture even starts.
-	n.tunnelCapture(ep, &bufferedConn{Conn: raw, reader: rw.Reader}, r.Host, host, context.Background())
+	n.tunnelCapture(ep, &bufferedConn{Conn: raw, reader: rw.Reader}, r.Host, host, port, context.Background())
 }
 
 // tunnelCapture carries one negotiated CONNECT tunnel through capture or
@@ -100,8 +107,8 @@ func (n *Netplane) connectCapture(ep *captureEndpoint, w http.ResponseWriter, r 
 // HTTP CONNECT request and a SOCKS5 CONNECT handshake. Uncaptured hosts relay
 // raw; captured hosts serve plain HTTP when the client does not open TLS, and
 // are MITM'd when the first byte is a TLS handshake.
-func (n *Netplane) tunnelCapture(ep *captureEndpoint, conn *bufferedConn, target, host string, ctx context.Context) {
-	if !n.captureHost(ep, host) {
+func (n *Netplane) tunnelCapture(ep *captureEndpoint, conn *bufferedConn, target, host, port string, ctx context.Context) {
+	if !n.captureHost(ep, host, port) {
 		_ = passthrough(ctx, conn, target)
 		return
 	}
@@ -192,7 +199,7 @@ func serveOneConn(conn net.Conn, handler http.Handler) {
 	_ = server.Serve(listener)
 }
 
-func (n *Netplane) captureHost(ep *captureEndpoint, host string) bool {
+func (n *Netplane) captureHost(ep *captureEndpoint, host, port string) bool {
 	var deviceIDs []string
 	n.capture.mu.Lock()
 	if ep != nil {
@@ -217,13 +224,13 @@ func (n *Netplane) captureHost(ep *captureEndpoint, host string) bool {
 			}
 		}
 		patterns = append(patterns, mockHosts...)
-		return captureHostMatches(host, patterns)
+		return captureHostMatches(host, port, patterns)
 	}
 	if len(hosts) == 0 && len(mockHosts) == 0 {
 		return true
 	}
 	hosts = append(hosts, mockHosts...)
-	return captureHostMatches(host, hosts)
+	return captureHostMatches(host, port, hosts)
 }
 
 // mockHostsForDevices collects the hosts declared by the mock rules active on
@@ -269,10 +276,16 @@ func ruleHost(rule Rule) string {
 	return ""
 }
 
-func captureHostMatches(host string, patterns []string) bool {
+func captureHostMatches(host, port string, patterns []string) bool {
 	host = strings.ToLower(strings.TrimSuffix(host, "."))
 	for _, allowed := range patterns {
 		allowed = strings.ToLower(strings.TrimSuffix(allowed, "."))
+		if allowedHost, allowedPort, err := net.SplitHostPort(allowed); err == nil {
+			if port != allowedPort {
+				continue
+			}
+			allowed = allowedHost
+		}
 		if allowed == host {
 			return true
 		}
