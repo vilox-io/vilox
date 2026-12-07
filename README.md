@@ -192,7 +192,7 @@ MCP 按资源提供 14 个工具：`vilox_workspace`、`vilox_device`、`vilox_a
 
 ## Engine 业务插件
 
-开源底座不包含特定业务逻辑。插件在 `vilox-plugin.json` 中声明协议、代码、知识来源、环境、迁移和动作；Engine 只按声明调用插件命令，不知道具体业务的实现。
+开源底座不包含特定业务逻辑。插件在 `plugin.json` 中声明协议、代码、知识来源、环境、迁移和动作；Engine 只按声明调用插件命令，不知道具体业务的实现。
 
 ```sh
 vilox plugin install --source /absolute/path/package.vilox-plugin

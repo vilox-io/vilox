@@ -52,12 +52,14 @@ func (o *Orchestrator) resolveRunBindings(ctx context.Context, workspace string,
 	pluginEntries := map[string]extensions.WorkspaceEntry{}
 	resourceBindings := map[string]contracts.ResourceBinding{}
 	caseEntriesByID := map[string]contracts.CatalogEntryRef{}
+	hasLocalCase := false
 	for _, entry := range caseEntries {
 		manifest, found, err := caseManifestForEntry(w.Root, entry)
 		if err != nil {
 			return contracts.RunBindings{}, err
 		}
 		if !found {
+			hasLocalCase = true
 			continue
 		}
 		caseEntry, err := enabledWorkspaceCase(selection, manifest.ID)
@@ -100,7 +102,27 @@ func (o *Orchestrator) resolveRunBindings(ctx context.Context, workspace string,
 			}
 		}
 	}
-	plugins, err := resolveBindingPlugins(manager, pluginEntries)
+	var localPluginIDs []string
+	if hasLocalCase {
+		selectedPluginIDs := map[string]bool{}
+		for _, entry := range selection.Entries {
+			if entry.Entry.Kind == "plugin" {
+				selectedPluginIDs[entry.PluginID] = true
+				if entry.Enabled {
+					pluginEntries[workspaceEntryKey(entry.Entry)] = entry
+				}
+			}
+		}
+		for _, pluginID := range w.Plugins {
+			if !selectedPluginIDs[pluginID] {
+				localPluginIDs = append(localPluginIDs, pluginID)
+			}
+		}
+		for _, binding := range selection.Bindings {
+			resourceBindings[bindingKey(binding)] = binding
+		}
+	}
+	plugins, err := resolveBindingPlugins(manager, pluginEntries, localPluginIDs)
 	if err != nil {
 		return contracts.RunBindings{}, err
 	}
@@ -248,8 +270,8 @@ func dependencyResourceBindings(selection extensions.WorkspaceSelection, depende
 	return matched, nil
 }
 
-func resolveBindingPlugins(manager extensions.Manager, entries map[string]extensions.WorkspaceEntry) ([]contracts.CatalogEntryRef, error) {
-	if len(entries) == 0 {
+func resolveBindingPlugins(manager extensions.Manager, entries map[string]extensions.WorkspaceEntry, localPluginIDs []string) ([]contracts.CatalogEntryRef, error) {
+	if len(entries) == 0 && len(localPluginIDs) == 0 {
 		return []contracts.CatalogEntryRef{}, nil
 	}
 	active, err := manager.List()
@@ -259,6 +281,17 @@ func resolveBindingPlugins(manager extensions.Manager, entries map[string]extens
 	activeByID := map[string]extensions.Installed{}
 	for _, plugin := range active {
 		activeByID[plugin.ID] = plugin
+	}
+	for _, pluginID := range localPluginIDs {
+		current, found := activeByID[pluginID]
+		if !found {
+			return nil, fmt.Errorf("PLUGIN_BINDING_NOT_ACTIVE: %s", pluginID)
+		}
+		ref := contracts.CatalogEntryRef{
+			SourceID: "local", EntryID: pluginID, Kind: "plugin",
+			Version: current.Version, Revision: current.Version, DisplayName: current.Name,
+		}
+		entries[workspaceEntryKey(ref)] = extensions.WorkspaceEntry{Entry: ref, PluginID: pluginID}
 	}
 	pluginIDs := map[string]bool{}
 	result := make([]contracts.CatalogEntryRef, 0, len(entries))

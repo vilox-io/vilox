@@ -223,6 +223,9 @@ func (o *Orchestrator) pluginCall(ctx context.Context, c *cellRun, params map[st
 		if !plugin.Enabled {
 			return stepOutcome{Target: target, Err: errors.New("PLUGIN_DISABLED")}
 		}
+		if plugin.Version != bound.Version {
+			return stepOutcome{Target: target, Err: fmt.Errorf("PLUGIN_BINDING_VERSION_NOT_ACTIVE: %s requires %s, active %s", pluginID, bound.Version, plugin.Version)}
+		}
 		// The operations plane is the schema-validated contract; it wins on a
 		// colliding name because its input/output validation is authoritative.
 		for _, operation := range plugin.Operations {
