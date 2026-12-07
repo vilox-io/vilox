@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/providers"
@@ -38,9 +39,10 @@ type editorCaptureService struct {
 	target string
 }
 type editorCaptureRequest struct {
-	PreparationID string `json:"preparationId"`
-	DeviceID      string `json:"deviceId"`
-	RemainingMs   int64  `json:"remainingMs"`
+	PreparationID string  `json:"preparationId"`
+	DeviceID      string  `json:"deviceId"`
+	RemainingMs   int64   `json:"remainingMs"`
+	Text          *string `json:"text,omitempty"`
 }
 type editorCaptureDiagnostic struct {
 	Stage    string `json:"stage"`
@@ -241,15 +243,22 @@ func (p *Provider) Close(ctx context.Context) error {
 }
 
 func (p *Provider) serveEditorCapture(service *editorCaptureService, r contracts.PreparationRecord, w http.ResponseWriter, request *http.Request) {
-	if request.Method != http.MethodPost || request.URL.Path != "/"+r.PreparationID+"/editor-layout" || request.URL.RawQuery != "" {
+	editorRoute := "/" + r.PreparationID + "/editor-"
+	input := request.URL.Path == editorRoute+"text"
+	if request.Method != http.MethodPost || (!input && request.URL.Path != editorRoute+"layout") || request.URL.RawQuery != "" {
 		http.NotFound(w, request)
 		return
 	}
 	var in editorCaptureRequest
-	decoder := json.NewDecoder(http.MaxBytesReader(w, request.Body, 4096))
+	readLimit := int64(4096)
+	if input {
+		readLimit += 6 * 16384
+	}
+	decoder := json.NewDecoder(http.MaxBytesReader(w, request.Body, readLimit))
 	decoder.DisallowUnknownFields()
 	if decoder.Decode(&in) != nil || decoder.Decode(new(any)) != io.EOF || in.PreparationID != r.PreparationID || in.DeviceID != r.DeviceID ||
-		in.RemainingMs < 1 || in.RemainingMs > 2147483647 {
+		in.RemainingMs < 1 || in.RemainingMs > 2147483647 || (in.Text != nil) != input ||
+		(input && (*in.Text == "" || strings.ContainsRune(*in.Text, 0) || utf8.RuneCountInString(*in.Text) > 16384)) {
 		http.Error(w, "invalid editor request", http.StatusBadRequest)
 		return
 	}
@@ -264,10 +273,30 @@ func (p *Provider) serveEditorCapture(service *editorCaptureService, r contracts
 	defer cancel()
 	deadline, _ := ctx.Deadline()
 	_ = http.NewResponseController(w).SetWriteDeadline(deadline)
-	result := p.captureEditorLayout(ctx, r)
+	var result editorCaptureReply
+	if input {
+		result = p.typeEditorText(ctx, r, *in.Text)
+	} else {
+		result = p.captureEditorLayout(ctx, r)
+	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	_ = json.NewEncoder(w).Encode(result)
+}
+
+func (p *Provider) typeEditorText(ctx context.Context, r contracts.PreparationRecord, text string) editorCaptureReply {
+	reply := editorCaptureReply{PreparationID: r.PreparationID, DeviceID: r.DeviceID}
+	output, err := p.runShellScript(ctx, r.BaseDevice, "/system/bin/uitest uiInput text "+word(text))
+	switch {
+	case err != nil:
+		reply.Failure = &editorCaptureDiagnostic{Stage: "input"}
+	case strings.TrimSpace(string(output)) != "No Error":
+		reply.Settled = true
+		reply.Failure = &editorCaptureDiagnostic{Stage: "input"}
+	default:
+		reply.Settled = true
+	}
+	return reply
 }
 func (p *Provider) captureEditorLayout(ctx context.Context, r contracts.PreparationRecord) (reply editorCaptureReply) {
 	reply = editorCaptureReply{PreparationID: r.PreparationID, DeviceID: r.DeviceID}

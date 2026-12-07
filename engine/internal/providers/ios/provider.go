@@ -23,6 +23,10 @@ type Provider struct {
 	plistTool, processTool, xcodeTool string
 }
 
+func (p *Provider) ObserveCandidate(ctx context.Context, d contracts.Device, selector contracts.Selector, field string) (providers.RawObservation, error) {
+	return p.Registry.ObserveCandidate(ctx, d, selector, field)
+}
+
 func New(tool string, r *providers.AgentRegistry) *Provider {
 	p := &Provider{PlatformProvider: &providers.PlatformProvider{Name: "ios", Tool: tool, Registry: r}, plistTool: "plutil", processTool: "/bin/ps", xcodeTool: "xcodebuild"}
 	p.RuntimeBoot = p.runtimeBoot
