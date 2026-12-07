@@ -16,11 +16,14 @@ import (
 const CatalogHostVilox = "vilox"
 
 type viloxPluginCatalogManifest struct {
-	ID          string `json:"id"`
-	Name        string `json:"name"`
-	Version     string `json:"version"`
-	Kind        string `json:"kind"`
-	Description string `json:"description"`
+	ID          string      `json:"id"`
+	Name        string      `json:"name"`
+	Version     string      `json:"version"`
+	Kind        string      `json:"kind"`
+	Description string      `json:"description"`
+	Commands    []Command   `json:"commands,omitempty"`
+	Actions     []Action    `json:"actions,omitempty"`
+	Operations  []Operation `json:"operations,omitempty"`
 }
 
 type viloxAssetCatalogManifest struct {
@@ -81,9 +84,9 @@ func readViloxPluginCatalog(root, sourceID string) ([]CatalogEntry, error) {
 		if !version.MatchString(manifest.Version) {
 			return nil, fmt.Errorf("VILOX_PLUGIN_VERSION_INVALID: %s: %s", entryID, manifest.Version)
 		}
-		digest, components, err := readCatalogPackage(packageRoot, relativeDirectory)
+		digest, err := catalogDirectoryDigest(packageRoot)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("VILOX_PLUGIN_DIGEST_FAILED: %s: %w", entryID, err)
 		}
 		entry := CatalogEntry{
 			CatalogEntryRef: CatalogEntryRef{
@@ -101,7 +104,7 @@ func readViloxPluginCatalog(root, sourceID string) ([]CatalogEntry, error) {
 				Directory: relativeDirectory,
 				Digest:    digest,
 			}},
-			Components: components,
+			Components: catalogManifestComponents(manifest),
 		}
 		finalizeCatalogEntry(&entry)
 		seen[entryID] = true
@@ -128,6 +131,38 @@ func readViloxPluginCatalogManifest(packageRoot string) (viloxPluginCatalogManif
 		return viloxPluginCatalogManifest{}, errors.New("incomplete manifest")
 	}
 	return manifest, nil
+}
+
+func catalogManifestComponents(manifest viloxPluginCatalogManifest) []CatalogComponent {
+	components := []CatalogComponent{}
+	if len(manifest.Operations) > 0 {
+		for _, operation := range manifest.Operations {
+			components = append(components, CatalogComponent{
+				Kind: "operation",
+				Name: operation.Name,
+				Path: operation.ID,
+			})
+		}
+		return components
+	}
+	if len(manifest.Actions) > 0 {
+		for _, action := range manifest.Actions {
+			components = append(components, CatalogComponent{
+				Kind: "command",
+				Name: action.Name,
+				Path: action.ID,
+			})
+		}
+		return components
+	}
+	for _, command := range manifest.Commands {
+		components = append(components, CatalogComponent{
+			Kind: "command",
+			Name: command.Name,
+			Path: command.Name,
+		})
+	}
+	return components
 }
 
 func readViloxAssetCatalog(root, sourceID string) ([]CatalogEntry, error) {

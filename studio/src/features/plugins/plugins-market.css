@@ -47,14 +47,6 @@
   gap: var(--s1);
 }
 
-.market-source-nav {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--s1);
-  min-width: 0;
-}
-
 .plugin-section {
   display: grid;
   gap: var(--s3);
@@ -210,63 +202,6 @@
   gap: var(--s1);
 }
 
-.market-source-tip {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  align-items: center;
-  gap: var(--s2);
-  padding: 9px 11px;
-  border: var(--border-width) solid var(--border);
-  border-radius: var(--radius-control);
-  background: var(--surface-2);
-}
-
-.market-source-tip-mark {
-  display: grid;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  border-radius: 7px;
-  background: var(--surface);
-  color: var(--text-muted);
-}
-
-.market-source-tip-copy {
-  display: grid;
-  gap: 2px;
-  min-width: 0;
-}
-
-.market-source-tip-copy strong {
-  color: var(--text);
-  font-size: var(--fs-sm);
-  font-weight: 600;
-}
-
-.market-source-tip-copy span {
-  overflow: hidden;
-  color: var(--text-muted);
-  font-size: var(--fs-xs);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.market-source-tip-actions {
-  display: flex;
-  align-items: center;
-  gap: var(--s1);
-}
-
-.market-source-tip-actions a {
-  color: var(--accent);
-  font-size: var(--fs-xs);
-  text-decoration: none;
-}
-
-.market-source-tip-actions a:hover {
-  text-decoration: underline;
-}
-
 .market-detail {
   display: grid;
   gap: var(--s4);
@@ -365,34 +300,6 @@
   font-size: var(--fs-xs);
 }
 
-.market-dependency-list {
-  display: grid;
-  gap: 6px;
-}
-
-.market-dependency {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 3px var(--s2);
-  padding: 8px 10px;
-  border: var(--border-width) solid var(--border);
-  border-radius: var(--radius-control);
-}
-
-.market-dependency strong {
-  color: var(--text);
-  font-size: var(--fs-sm);
-  font-weight: 600;
-}
-
-.market-dependency p {
-  grid-column: 1 / -1;
-  margin: 0;
-  color: var(--text-muted);
-  font-size: var(--fs-xs);
-  line-height: 17px;
-}
-
 .market-detail-list {
   display: grid;
   gap: 5px;
@@ -443,12 +350,4 @@
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .market-source-tip {
-    grid-template-columns: auto minmax(0, 1fr);
-  }
-
-  .market-source-tip-actions {
-    grid-column: 1 / -1;
-    justify-content: flex-end;
-  }
 }

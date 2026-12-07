@@ -26,7 +26,6 @@ import {
 } from "../../ui";
 import { PublishWizard } from "../publish/PublishWizard";
 import {
-  RESOURCE_DATA_MODE,
   bindingFor,
   loadResources,
   mountResource,
@@ -193,12 +192,7 @@ function MountDialog({
       const binding = bindingFor(resource, policy, fixedRevision.trim());
       const mounted = await mountResource(workspace, resource, binding);
       onMounted(mounted);
-      toast(
-        RESOURCE_DATA_MODE === "mock"
-          ? "挂载流程已验证，当前为 mock 资源目录"
-          : "资源已挂载",
-        "ok",
-      );
+      toast("资源已挂载", "ok");
       onClose();
     } catch (reason) {
       setError(messageOf(reason));
@@ -504,7 +498,7 @@ export function Resources() {
   return (
     <div className="resource-center">
       <PageHeader
-        title="资源库"
+        title="资源"
         description="浏览代码、协议、知识、Mock 与数据资源，并固定工作区使用的修订。"
         actions={
           <Button
@@ -529,12 +523,6 @@ export function Resources() {
           {error && (
             <p className="resource-notice is-error" role="alert">
               {error}
-            </p>
-          )}
-          {RESOURCE_DATA_MODE === "mock" && (
-            <p className="resource-notice" role="status">
-              当前资源与引用 Case 使用集中 mock 数据；挂载入口会调用同一套
-              catalog plan/apply 适配层。
             </p>
           )}
           <div className="resource-toolbar">

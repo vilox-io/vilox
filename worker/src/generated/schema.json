@@ -8017,9 +8017,6 @@
             "$ref": "#/$defs/PluginOperation"
           }
         },
-        "upstream": {
-          "$ref": "#/$defs/PluginUpstream"
-        },
         "requires": {
           "$ref": "#/$defs/PluginRequirements"
         },
@@ -14254,46 +14251,6 @@
       ],
       "additionalProperties": false
     },
-    "PluginCheckResult": {
-      "type": "object",
-      "description": "Update check outcome for one upstream-tracked plugin.",
-      "properties": {
-        "pluginId": {
-          "type": "string"
-        },
-        "status": {
-          "type": "string",
-          "description": "current means the installed commit matches upstream, update means upstream moved ahead, gone means the plugin path no longer exists upstream, unknown means the check could not be completed.",
-          "enum": [
-            "current",
-            "update",
-            "gone",
-            "unknown"
-          ]
-        },
-        "commit": {
-          "type": "string",
-          "description": "Latest upstream commit touching the plugin path."
-        },
-        "date": {
-          "type": "string",
-          "description": "Commit date of the latest upstream commit."
-        },
-        "message": {
-          "type": "string",
-          "description": "Subject of the latest upstream commit."
-        },
-        "error": {
-          "type": "string",
-          "description": "Why the check is unknown."
-        }
-      },
-      "required": [
-        "pluginId",
-        "status"
-      ],
-      "additionalProperties": false
-    },
     "PluginCommand": {
       "type": "object",
       "properties": {
@@ -14660,166 +14617,6 @@
       "required": [
         "id",
         "kind"
-      ],
-      "additionalProperties": false
-    },
-    "PluginSourceStatus": {
-      "type": "object",
-      "description": "One plugin published in any configured source, joined with local install state.",
-      "properties": {
-        "id": {
-          "type": "string"
-        },
-        "name": {
-          "type": "string"
-        },
-        "version": {
-          "type": "string"
-        },
-        "description": {
-          "type": "string"
-        },
-        "source": {
-          "type": "string",
-          "enum": [
-            "store",
-            "local"
-          ],
-          "description": "Which configured source publishes this plugin."
-        },
-        "commit": {
-          "type": "string"
-        },
-        "scanStatus": {
-          "type": "string",
-          "enum": [
-            "passed",
-            "warnings",
-            "failed"
-          ]
-        },
-        "state": {
-          "type": "string",
-          "enum": [
-            "available",
-            "installed",
-            "updateAvailable"
-          ]
-        },
-        "installedVersion": {
-          "type": "string",
-          "description": "Locally installed version when state is installed or updateAvailable."
-        },
-        "missingEnv": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "description": "Required environment variables that are declared but not set; values are never echoed."
-        }
-      },
-      "required": [
-        "id",
-        "name",
-        "version",
-        "source",
-        "state"
-      ],
-      "additionalProperties": false
-    },
-    "PluginSourcesStatus": {
-      "type": "object",
-      "description": "Aggregate answer of plugin.store.sources: per-plugin states plus per-source reachability.",
-      "properties": {
-        "plugins": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/PluginSourceStatus"
-          }
-        },
-        "storeUnreachable": {
-          "type": "string",
-          "description": "Set to \"store\" when the GitLab store index cannot be read; plugins from other sources are still listed."
-        },
-        "localUnreachable": {
-          "type": "string",
-          "description": "Set to \"local\" when the local source index cannot be read."
-        }
-      },
-      "required": [
-        "plugins"
-      ],
-      "additionalProperties": false
-    },
-    "PluginStoreEntry": {
-      "type": "object",
-      "description": "Plugin available from the store index.",
-      "properties": {
-        "id": {
-          "type": "string"
-        },
-        "name": {
-          "type": "string"
-        },
-        "version": {
-          "type": "string"
-        },
-        "platform": {
-          "type": "string"
-        },
-        "description": {
-          "type": "string"
-        },
-        "commit": {
-          "type": "string",
-          "description": "Commit the store entry is published at."
-        },
-        "scanStatus": {
-          "type": "string",
-          "description": "Static scan verdict of the published package.",
-          "enum": [
-            "passed",
-            "warnings",
-            "failed"
-          ]
-        },
-        "installed": {
-          "type": "boolean"
-        }
-      },
-      "required": [
-        "id",
-        "name",
-        "version",
-        "description"
-      ],
-      "additionalProperties": false
-    },
-    "PluginUpstream": {
-      "type": "object",
-      "description": "Upstream publishing source of a store-installed plugin.",
-      "properties": {
-        "repo": {
-          "type": "string",
-          "description": "Git repository publishing this plugin."
-        },
-        "path": {
-          "type": "string",
-          "description": "Plugin directory inside the repository."
-        },
-        "ref": {
-          "type": "string",
-          "description": "Tracked branch or tag."
-        },
-        "commit": {
-          "type": "string",
-          "description": "Commit pinned at install or update time; update detection compares it with the latest commit touching path."
-        }
-      },
-      "required": [
-        "repo",
-        "path",
-        "ref"
       ],
       "additionalProperties": false
     },
@@ -19410,23 +19207,17 @@
           "source": {
             "type": "string",
             "description": "Plugin package directory or archive path."
-          },
-          "storeId": {
-            "type": "string",
-            "description": "Plugin ID published in a configured plugin source. Mutually exclusive with source; resolves through the store or local source index into the same validated install path."
-          },
-          "confirm": {
-            "type": "boolean",
-            "description": "Required true when installing from a plugin source: the operator acknowledges the published scan verdict."
           }
         },
-        "required": [],
+        "required": [
+          "source"
+        ],
         "additionalProperties": true
       },
       "workspace": "optional",
       "cli": "plugin install",
       "mcp": "vilox_plugin",
-      "description": "Install a plugin from a local package path or from a configured plugin source.",
+      "description": "Install a plugin from a local package path.",
       "mcpPolicy": "view",
       "result": {
         "$ref": "#/$defs/InstalledPlugin"
@@ -19568,100 +19359,6 @@
       "result": {
         "type": "object",
         "additionalProperties": true
-      }
-    },
-    "plugin.store.list": {
-      "scope": "view",
-      "mutates": false,
-      "human": false,
-      "params": {
-        "type": "object",
-        "properties": {},
-        "required": [],
-        "additionalProperties": true
-      },
-      "workspace": "optional",
-      "cli": "plugin store list",
-      "mcp": "vilox_plugin",
-      "description": "List plugins published in the store index.",
-      "mcpPolicy": "view",
-      "result": {
-        "type": "array",
-        "items": {
-          "$ref": "#/$defs/PluginStoreEntry"
-        }
-      }
-    },
-    "plugin.store.sources": {
-      "scope": "view",
-      "mutates": false,
-      "human": false,
-      "params": {
-        "type": "object",
-        "properties": {},
-        "required": [],
-        "additionalProperties": true
-      },
-      "workspace": "optional",
-      "cli": "plugin store sources",
-      "mcp": "vilox_plugin",
-      "description": "Read the combined status of all configured plugin sources: store entries, local source entries, install state, update availability and missing required environment per plugin.",
-      "mcpPolicy": "view",
-      "result": {
-        "$ref": "#/$defs/PluginSourcesStatus"
-      }
-    },
-    "plugin.check": {
-      "scope": "view",
-      "mutates": false,
-      "human": false,
-      "params": {
-        "type": "object",
-        "properties": {
-          "pluginId": {
-            "type": "string",
-            "description": "Restrict the check to one plugin; omitted checks all upstream-tracked plugins."
-          }
-        },
-        "required": [],
-        "additionalProperties": true
-      },
-      "workspace": "optional",
-      "cli": "plugin check",
-      "mcp": "vilox_plugin",
-      "description": "Check upstream-tracked plugins for updates; reports current, update, gone or unknown per plugin.",
-      "mcpPolicy": "view",
-      "result": {
-        "type": "array",
-        "items": {
-          "$ref": "#/$defs/PluginCheckResult"
-        }
-      }
-    },
-    "plugin.update": {
-      "scope": "view",
-      "mutates": true,
-      "human": false,
-      "params": {
-        "type": "object",
-        "properties": {
-          "pluginId": {
-            "type": "string",
-            "description": "Plugin ID."
-          }
-        },
-        "required": [
-          "pluginId"
-        ],
-        "additionalProperties": true
-      },
-      "workspace": "optional",
-      "cli": "plugin update",
-      "mcp": "vilox_plugin",
-      "description": "Update an upstream-tracked plugin to the latest upstream commit; refuses when the installed package has local modifications.",
-      "mcpPolicy": "view",
-      "result": {
-        "$ref": "#/$defs/InstalledPlugin"
       }
     },
     "plugin.settings.get": {

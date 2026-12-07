@@ -12,10 +12,11 @@ import (
 	"dev.vilox/engine/internal/resources"
 )
 
-// catalogSourceSpec is one configured catalog source. Presets ship the two
-// upstream skill marketplaces plus the team case and resource repositories;
-// deployments may override with VILOX_CATALOG_SOURCES as a comma-separated
-// list of id=host/path:ref triples.
+// catalogSourceSpec is one configured catalog source. Presets ship the three
+// team-owned repositories: cases, plugins, and assets. Upstream skill
+// marketplaces are owned and served by magpie, not by vilox. Deployments may
+// override with VILOX_CATALOG_SOURCES as a comma-separated list of
+// id=host/path:ref triples.
 type catalogSourceSpec struct {
 	ID         string
 	Name       string
@@ -49,8 +50,6 @@ func presetCatalogSources() []catalogSourceSpec {
 		return specs
 	}
 	return []catalogSourceSpec{
-		{ID: "personal-skills", Name: "Personal Skills", Kind: "plugin", Repository: "https://git.bilibili.co/ai-marketplace/personal.git", Ref: "main"},
-		{ID: "business-ad-skills", Name: "Business Ad Skills", Kind: "plugin", Repository: "https://git.bilibili.co/business-marketplace/business-ad.git", Ref: "main"},
 		{ID: "vilox-cases", Name: "Vilox Cases", Kind: "case", Repository: "https://git.bilibili.co/cm-mobile/vilox-cases.git", Ref: "main", Publishes: []string{"case"}},
 		{ID: "vilox-plugins", Name: "Vilox Plugins", Kind: "plugin", Repository: "https://git.bilibili.co/cm-mobile/vilox-plugins.git", Ref: "main", Publishes: []string{"plugin"}},
 		{ID: "vilox-assets", Name: "Vilox Assets", Kind: "resource", Repository: "https://git.bilibili.co/cm-mobile/vilox-assets.git", Ref: "main", Publishes: []string{"resource"}},
@@ -242,9 +241,17 @@ func (s *Server) catalogGet(ctx context.Context, r contracts.APIRequest) (any, e
 }
 
 // catalogCheck answers catalog.check: compare installed baselines in the
-// workspace selection against current catalog content. Always refreshes the
-// catalog so a check reflects the latest upstream state.
+// workspace selection against freshly loaded catalog content.
 func (s *Server) catalogCheck(ctx context.Context, r contracts.APIRequest) (any, error) {
+	m := extensions.Manager{Root: s.Store.Root, WorkspaceStore: s.Store}
+	selection, err := m.WorkspaceSelection(ctx, r.WorkspaceID)
+	if err != nil {
+		return nil, err
+	}
+	out := []map[string]any{}
+	if len(selection.Entries) == 0 {
+		return out, nil
+	}
 	s.refreshCatalog()
 	catalog, err := s.catalog(ctx)
 	if err != nil {
@@ -255,53 +262,29 @@ func (s *Server) catalogCheck(ctx context.Context, r contracts.APIRequest) (any,
 	kind := str(x, "kind")
 	entryID := str(x, "entryId")
 
-	var baselines []extensions.CatalogBaseline
-	installedVersions := map[string]string{}
-	if r.WorkspaceID != "" {
-		m := extensions.Manager{Root: s.Store.Root, WorkspaceStore: s.Store}
-		selection, selErr := m.WorkspaceSelection(ctx, r.WorkspaceID)
-		if selErr == nil {
-			for _, entry := range selection.Entries {
-				baselines = append(baselines, extensions.CatalogBaseline{
-					SourceID: entry.Entry.SourceID,
-					Kind:     entry.Entry.Kind,
-					EntryID:  entry.Entry.EntryID,
-					Revision: entry.InstallBaseline,
-				})
-				installedVersions[entry.Entry.SourceID+"/"+entry.Entry.Kind+"/"+entry.Entry.EntryID] = entry.Entry.Version
-			}
-		}
-	}
-	if len(baselines) == 0 {
-		for _, entry := range catalog.Entries {
-			baselines = append(baselines, extensions.CatalogBaseline{
-				SourceID: entry.SourceID,
-				Kind:     entry.Kind,
-				EntryID:  entry.EntryID,
-				Revision: entry.Revision,
-			})
-			installedVersions[entry.SourceID+"/"+entry.Kind+"/"+entry.EntryID] = entry.Version
-		}
-	}
-
-	out := []map[string]any{}
-	for _, baseline := range baselines {
-		if sourceID != "" && baseline.SourceID != sourceID {
+	for _, item := range selection.Entries {
+		entry := item.Entry
+		if sourceID != "" && entry.SourceID != sourceID {
 			continue
 		}
-		if kind != "" && baseline.Kind != kind {
+		if kind != "" && entry.Kind != kind {
 			continue
 		}
-		if entryID != "" && baseline.EntryID != entryID {
+		if entryID != "" && entry.EntryID != entryID {
 			continue
 		}
-		result := catalog.CheckVersioned(baseline, installedVersions[baseline.SourceID+"/"+baseline.Kind+"/"+baseline.EntryID])
+		result := catalog.CheckVersioned(extensions.CatalogBaseline{
+			SourceID: entry.SourceID,
+			Kind:     entry.Kind,
+			EntryID:  entry.EntryID,
+			Revision: item.InstallBaseline,
+		}, entry.Version)
 		out = append(out, map[string]any{
 			"entry": contracts.CatalogEntryRef{
 				SourceID: result.SourceID,
 				Kind:     result.Kind,
 				EntryID:  result.EntryID,
-				Revision: baseline.Revision,
+				Revision: item.InstallBaseline,
 			},
 			"status": result.Status,
 			"reason": result.Reason,
