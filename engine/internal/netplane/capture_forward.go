@@ -86,8 +86,6 @@ func (n *Netplane) connectCapture(ep *captureEndpoint, w http.ResponseWriter, r 
 	if err != nil {
 		return
 	}
-	ep.trackConn(raw)
-	defer ep.forgetConn(raw)
 	defer raw.Close()
 	if _, err := rw.WriteString("HTTP/1.1 200 Connection Established\r\n\r\n"); err != nil {
 		return
@@ -156,7 +154,7 @@ func (n *Netplane) tunnelCapture(ep *captureEndpoint, conn *bufferedConn, target
 func (n *Netplane) forwardUncaptured(w http.ResponseWriter, r *http.Request, scheme string, ep *captureEndpoint) {
 	workspace := ep.workspace
 	if webSocketUpgrade(r) {
-		n.tunnelWebSocket(w, r, scheme, nil, nil, time.Now(), nil, n.captureEnvironment(workspace))
+		n.tunnelWebSocket(w, r, scheme, ep, nil, time.Now(), nil, n.captureEnvironment(workspace))
 		return
 	}
 	outgoing := r.Clone(r.Context())
@@ -193,8 +191,7 @@ func (n *Netplane) forwardUncaptured(w http.ResponseWriter, r *http.Request, sch
 }
 
 func serveOneConn(conn net.Conn, handler http.Handler) {
-	done := make(chan struct{})
-	listener := &oneListener{conn: conn, done: done}
+	listener := &oneListener{conn: &notifyConn{Conn: conn, done: make(chan struct{})}}
 	server := &http.Server{Handler: handler}
 	_ = server.Serve(listener)
 }

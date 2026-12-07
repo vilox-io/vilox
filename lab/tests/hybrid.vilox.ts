@@ -118,7 +118,7 @@ test('混合页：网页表单、跨域 iframe、网页跳回原生', {
   await page.locator('#lab-web-submit').click();
   await expect(page.locator('#lab-web-result'), 'hello').toHaveText('Hello, 小明🙂');
   // Cross-origin iframe served by lab/server; the URL binds the frame identity.
-  const frame = await page.frame('#lab-web-frame', deviceBackendURL(context, '/web/frame'));
+  const frame = await page.frame('#lab-web-frame', await deviceBackendURL(context, '/web/frame'));
   await frame.locator('#lab-frame-button').click();
   await expect(frame.locator('#lab-frame-result'), 'frame').toHaveText('Frame clicks: 1');
   await page.locator('#lab-web-to-native').click();
@@ -151,7 +151,7 @@ test('混合上下文：打开网页后 frame 与 shadow 隔离，返回后保�
   await page.locator('#lab-web-name').fill('native ↔ web Ω🙂');
   await page.locator('#lab-web-submit').click();
   await expect(page.locator('#lab-web-result'), 'form').toHaveText('Hello, native ↔ web Ω🙂');
-  const frame = await page.frame('#lab-web-frame', deviceBackendURL(context, '/web/frame'));
+  const frame = await page.frame('#lab-web-frame', await deviceBackendURL(context, '/web/frame'));
   const shadow = await page.shadow('#lab-web-shadow');
   await frame.locator('#lab-frame-button').click();
   await expect(frame.locator('#lab-frame-result'), 'frame').toHaveText('Frame clicks: 1');

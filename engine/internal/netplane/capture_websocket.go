@@ -77,7 +77,12 @@ func (n *Netplane) tunnelWebSocket(w http.ResponseWriter, r *http.Request, schem
 		}
 		panic(http.ErrAbortHandler)
 	}
-	defer upstream.Close()
+	owned := ep.ownConn(upstream)
+	if owned == nil {
+		panic(http.ErrAbortHandler)
+	}
+	upstream = owned
+	defer owned.Close()
 	if scheme == "https" {
 		roots, err := upstreamTLSClientConfig(environment)
 		if err != nil {
@@ -165,12 +170,6 @@ func (n *Netplane) tunnelWebSocket(w http.ResponseWriter, r *http.Request, schem
 			n.finishFlow(ep, flow, started, "")
 		}
 		return
-	}
-	if ep != nil {
-		ep.trackConn(client)
-		defer ep.forgetConn(client)
-		ep.trackConn(upstream)
-		defer ep.forgetConn(upstream)
 	}
 	defer client.Close()
 	if err := writeWebSocketResponse(buffered, response); err != nil {

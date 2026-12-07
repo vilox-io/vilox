@@ -1,7 +1,6 @@
 // Command lab-server is the deterministic backend for Vilox Lab.
 //
-// Each listener serves HTTP/1.1 and HTTP/2. Fixture TLS uses a process-local
-// CA and leaf with no Engine dependency.
+// Each listener serves HTTP/1.1 and HTTP/2.
 package main
 
 import (
@@ -22,26 +21,16 @@ import (
 )
 
 func main() {
-	var addresses, fixtureAddresses []string
-	flag.Func("addr", "listen address; repeat for loopback/LAN (default :8787)", func(value string) error {
+	var addresses []string
+	flag.Func("addr", "standalone listen address; repeat to bind multiple addresses (default 127.0.0.1:8787)", func(value string) error {
 		addresses = append(addresses, value)
 		return nil
 	})
 	cert := flag.String("tls-cert", "", "PEM certificate trusted by each prepared client")
 	key := flag.String("tls-key", "", "matching PEM private key")
-	flag.Func("fixture-tls-addr", "explicit additional TLS IP:port; repeat for loopback/LAN", func(value string) error {
-		fixtureAddresses = append(fixtureAddresses, value)
-		return nil
-	})
-	fixtureDirectory := flag.String("fixture-tls-directory", "", "new private material directory; existing paths are never overwritten")
-	lanInterface := flag.String("lan-interface", "", "automatic fixture LAN interface (default current primary interface)")
-	httpPort := flag.String("http-port", "8787", "HTTP port for automatic fixture listeners")
-	tlsPort := flag.String("https-port", "9443", "TLS port for automatic fixture listeners")
-	var fixtureIPs []string
-	flag.Func("fixture-tls-ip", "explicit certificate IP and advertised origin; repeat for loopback/LAN", func(value string) error {
-		fixtureIPs = append(fixtureIPs, value)
-		return nil
-	})
+	fixtureDirectory := flag.String("fixture-tls-directory", "", "private directory for the loopback fixture's persistent CA")
+	httpPort := flag.String("http-port", "8787", "loopback fixture control port")
+	tlsPort := flag.String("https-port", "9443", "loopback fixture HTTPS port")
 	flag.Parse()
 	if (*cert == "") != (*key == "") {
 		log.Fatal("tls-cert and tls-key must be supplied together")
@@ -50,24 +39,15 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	var err error
-	if *fixtureDirectory != "" && len(addresses) == 0 && len(fixtureAddresses) == 0 && len(fixtureIPs) == 0 && *cert == "" && *key == "" {
-		lab.followPrimary = *lanInterface == ""
-		lab.lanInterface, addresses, fixtureAddresses, fixtureIPs, err = automaticFixtureAddresses(ctx, *lanInterface, *httpPort, *tlsPort)
-		if err != nil {
-			log.Fatal(err)
+	if *fixtureDirectory != "" {
+		if len(addresses) != 0 || *cert != "" {
+			log.Fatal("fixture TLS cannot be combined with standalone addr or tls-cert/key")
 		}
-	} else if *lanInterface != "" {
-		log.Fatal("lan-interface selects automatic fixture listeners; do not mix explicit addresses or certificate IPs")
-	}
-	if len(addresses) == 0 {
-		addresses = []string{":8787"}
-	}
-	if len(fixtureAddresses) > 0 || *fixtureDirectory != "" || len(fixtureIPs) > 0 {
-		if len(fixtureAddresses) == 0 || *fixtureDirectory == "" || len(fixtureIPs) == 0 || *cert != "" || *key != "" {
-			log.Fatal("fixture TLS requires addr, new directory and IPs; do not mix external tls-cert/key")
-		}
-		err = serveFixture(ctx, lab, addresses, fixtureAddresses, *fixtureDirectory, fixtureIPs)
+		err = serveFixture(ctx, lab, *fixtureDirectory, *httpPort, *tlsPort)
 	} else {
+		if len(addresses) == 0 {
+			addresses = []string{"127.0.0.1:8787"}
+		}
 		err = serveOrdinary(ctx, lab, addresses, *cert, *key)
 	}
 	if err != nil {
