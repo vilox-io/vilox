@@ -8,8 +8,12 @@ import (
 	"errors"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"time"
 )
+
+const warmSecurityValidationTimeout = 10 * time.Second
 
 type Installed struct {
 	Manifest       string `json:"manifest"`
@@ -179,7 +183,27 @@ func (p Paths) install(ctx context.Context, source string, requireStopped bool) 
 		return zero, err
 	}
 	installed := Installed{Manifest: filepath.Join(destination, "manifest.json"), Version: manifest.Version, BuildID: manifest.BuildID, InstallationID: manifest.InstallationID}
+	warmSecurityValidation(destination)
 	return p.publishInstalled(installed)
+}
+
+// macOS verifies an adhoc-signed binary synchronously on its first execution:
+// dyld blocks on a security daemon round-trip that normally costs ~300ms but
+// can hang indefinitely when the daemon is degraded, which surfaces far later
+// as a frozen worker. Every install produces fresh inodes, so the first-run
+// penalty is unavoidable — but it can be paid here, at install time, instead
+// of inside the first run.start. Execution failure is irrelevant: the binary
+// only has to be opened once for the validation to complete, so the result is
+// deliberately discarded. A bounded context keeps a degraded daemon from
+// blocking the install itself.
+func warmSecurityValidation(destination string) {
+	esbuild := filepath.Join(destination, "worker", "node_modules", "@esbuild", "darwin-arm64", "bin", "esbuild")
+	if _, err := os.Stat(esbuild); err != nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), warmSecurityValidationTimeout)
+	defer cancel()
+	_ = exec.CommandContext(ctx, esbuild, "--version").Run()
 }
 
 func copyRuntimeFile(source *os.Root, relative, destination string, size int64) error {
