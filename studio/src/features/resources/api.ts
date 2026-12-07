@@ -6,7 +6,7 @@ import type {
 } from "../../generated/protocol";
 
 export type ResourceDataMode = "mock" | "engine";
-export type ResourceKind = "code" | "protocol" | "knowledge" | "mock" | "data";
+export type ResourceKind = "code" | "protocol" | "knowledge" | "protobuf-descriptor-set" | "mock-rules";
 export type ResourceVersionPolicy = ResourceBinding["versionPolicy"];
 
 export interface ResourceSource {
@@ -94,10 +94,16 @@ export function resourceEntry(resource: ResourceView): CatalogEntryRef {
 }
 
 function resourceKind(value?: string): ResourceKind {
-  if (value === "code" || value === "protocol" || value === "knowledge" || value === "mock" || value === "data") {
+  if (
+    value === "code" ||
+    value === "protocol" ||
+    value === "knowledge" ||
+    value === "protobuf-descriptor-set" ||
+    value === "mock-rules"
+  ) {
     return value;
   }
-  return "data";
+  return "code";
 }
 
 function resourcePolicy(value?: string): ResourceVersionPolicy {

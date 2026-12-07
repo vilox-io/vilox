@@ -15,6 +15,18 @@ import (
 
 const CatalogHostVilox = "vilox"
 
+// catalogResourceKinds is the closed set of asset kinds a vilox-assets entry
+// may declare. It mirrors the resource group of the contract component-type
+// enum so a typo fails at scan time instead of producing a component the
+// frontend cannot render.
+var catalogResourceKinds = map[string]bool{
+	"protocol":                true,
+	"code":                    true,
+	"knowledge":               true,
+	"protobuf-descriptor-set": true,
+	"mock-rules":              true,
+}
+
 type viloxPluginCatalogManifest struct {
 	ID          string      `json:"id"`
 	Name        string      `json:"name"`
@@ -198,6 +210,9 @@ func readViloxAssetCatalog(root, sourceID string) ([]CatalogEntry, error) {
 		}
 		if strings.TrimSpace(manifest.Name) == "" || manifest.Kind == "" || len(manifest.Content) == 0 || bytes.Equal(manifest.Content, []byte("null")) {
 			return nil, fmt.Errorf("VILOX_ASSET_INCOMPLETE: %s", relativePath)
+		}
+		if !catalogResourceKinds[manifest.Kind] {
+			return nil, fmt.Errorf("VILOX_ASSET_KIND_INVALID: %s: %s", relativePath, manifest.Kind)
 		}
 		if !version.MatchString(manifest.Version) {
 			return nil, fmt.Errorf("VILOX_ASSET_VERSION_INVALID: %s: %s", relativePath, manifest.Version)

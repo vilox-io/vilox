@@ -478,14 +478,20 @@
        "type": {
         "type": "string",
         "enum": [
-         "skill",
+         "operation",
          "command",
-         "agent",
-         "hook",
-         "mcp",
-         "cli",
-         "operation"
-        ]
+         "case",
+         "helper",
+         "data",
+         "baseline",
+         "mock",
+         "protocol",
+         "code",
+         "knowledge",
+         "protobuf-descriptor-set",
+         "mock-rules"
+        ],
+        "description": "Component classification owned by the source. Plugins emit operation or command; cases emit file roles case/helper/data/baseline/mock; resources emit the asset kind protocol/code/knowledge/protobuf-descriptor-set/mock-rules. Closed enum so scan output and frontend rendering stay consistent."
        },
        "name": {
         "type": "string",
@@ -494,12 +500,6 @@
        "path": {
         "type": "string",
         "minLength": 1
-       },
-       "hosts": {
-        "type": "array",
-        "items": {
-         "type": "string"
-        }
        }
       },
       "required": [
@@ -597,7 +597,6 @@
      "type": "string",
      "enum": [
       "vilox-native",
-      "gitlab-skill",
       "gitlab-cases",
       "gitlab-resources"
      ]

@@ -13,8 +13,7 @@ import (
 )
 
 // catalogSourceSpec is one configured catalog source. Presets ship the three
-// team-owned repositories: cases, plugins, and assets. Upstream skill
-// marketplaces are owned and served by magpie, not by vilox. Deployments may
+// team-owned repositories: cases, plugins, and assets. Deployments may
 // override with VILOX_CATALOG_SOURCES as a comma-separated list of
 // id=host/path:ref triples.
 type catalogSourceSpec struct {
