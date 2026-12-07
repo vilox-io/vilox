@@ -3,7 +3,9 @@ package netplane
 import (
 	"context"
 	"errors"
+	"net"
 	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -16,7 +18,14 @@ func ValidateCaptureHosts(hosts []string) error {
 	seen := map[string]bool{}
 	for _, host := range hosts {
 		normalized := strings.TrimSuffix(host, ".")
-		if normalized == "" || host != normalized || host != strings.TrimSpace(host) || len(host) > 253 || !captureHostPattern.MatchString(strings.ToLower(host)) || seen[strings.ToLower(host)] {
+		valid := captureHostPattern.MatchString(strings.ToLower(normalized))
+		if !valid {
+			if name, port, err := net.SplitHostPort(normalized); err == nil {
+				number, portErr := strconv.Atoi(port)
+				valid = portErr == nil && number >= 1 && number <= 65535 && captureHostPattern.MatchString(strings.ToLower(name))
+			}
+		}
+		if normalized == "" || host != normalized || host != strings.TrimSpace(host) || len(host) > 253 || !valid || seen[strings.ToLower(host)] {
 			return errors.New("NETWORK_CAPTURE_HOST_INVALID")
 		}
 		seen[strings.ToLower(host)] = true
