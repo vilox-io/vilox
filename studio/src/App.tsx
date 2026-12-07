@@ -11,7 +11,7 @@ import { Runs } from "./features/Runs";
 import { Network } from "./features/Network";
 import { PluginCenter } from "./features/Plugins";
 import { Settings } from "./features/Settings";
-import { Market } from "./features/cases/Market";
+import { Resources } from "./features/resources/Resources";
 import {
   Button,
   Dialog,
@@ -112,7 +112,7 @@ function StudioShell() {
       case "devices": return <Devices initialDeviceId={studio.route.deviceId} />;
       case "cases": return <Cases />;
       case "runs": return <Runs />;
-      case "market": return <Market tab={studio.route.marketTab ?? "plugins"} />;
+      case "resources": return <Resources />;
       case "network": return <Network />;
       case "plugins": return <PluginCenter />;
       case "settings": return <Settings tab={studio.route.settingsTab} />;

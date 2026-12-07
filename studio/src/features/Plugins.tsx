@@ -7,13 +7,10 @@ import {
   Plug,
   RefreshCw,
   Search,
-  TerminalSquare,
 } from "lucide-react";
 import { useStudio } from "../StudioContext";
 import type {
   InstalledPlugin,
-  PluginCheckResult,
-  PluginStoreEntry,
 } from "../generated/protocol";
 import {
   Badge,
@@ -22,26 +19,24 @@ import {
   EmptyState,
   Input,
   PageHeader,
-  SegmentedControl,
   Skeleton,
   Tabs,
   toast,
 } from "../ui";
-import { installMarketPackage, loadMarket } from "./plugins/api";
 import {
-  MARKET_DATA_MODE,
-  dependencyLabel,
-  dependencyTone,
+  installMarketPackage,
+  loadMarket,
+  type MarketCheckResult,
+} from "./plugins/api";
+import {
   entryForPackage,
   groupComponents,
   installedPackageView,
   marketPackageKey,
-  packageHosts,
   packageMatches,
   type MarketData,
   type MarketPackageView,
   type MarketSource,
-  type MarketSourceFilter,
 } from "./plugins/market";
 import "./plugins/plugins-market.css";
 
@@ -53,19 +48,6 @@ function messageOf(reason: unknown) {
 
 function shortRevision(value: string) {
   return value ? value.slice(0, 8) : "";
-}
-
-function sourceOptions(
-  data: MarketData,
-): Array<{ id: MarketSourceFilter; label: string; count?: number }> {
-  return [
-    { id: "all", label: "全部", count: data.packages.length },
-    ...data.sources.map((source) => ({
-      id: source.id,
-      label: source.name,
-      count: data.packages.filter((pkg) => pkg.sourceId === source.id).length,
-    })),
-  ];
 }
 
 function InstalledCard({
@@ -102,21 +84,12 @@ function InstalledCard({
       <div className="market-card-meta">
         <Badge tone="ok">已安装</Badge>
         <Badge tone="muted">{source?.name ?? pkg.sourceId}</Badge>
-        {packageHosts(pkg).map((host) => (
-          <Badge key={host} tone="info">
-            {host}
-          </Badge>
-        ))}
         <code>{shortRevision(pkg.revision)}</code>
       </div>
       <div className="market-card-components">
         <span>{pkg.components.length} 个组件</span>
         <span>·</span>
-        <span>{pkg.clis.length} 项外部依赖</span>
-        <span>·</span>
-        <span>
-          {pkg.installedPlugin?.enabled === false ? "已停用" : "已启用"}
-        </span>
+        <span>{pkg.installedPlugin?.enabled === false ? "已停用" : "已启用"}</span>
       </div>
       <footer className="market-card-footer">
         <span className="market-card-state">
@@ -145,9 +118,6 @@ function MarketCard({
   onDetail: () => void;
   onInstall: () => void;
 }) {
-  const pendingCLIs = pkg.clis.filter(
-    (cli) => cli.state === "pending-install" || cli.state === "missing",
-  );
   return (
     <article className="market-card">
       <button type="button" className="market-card-head" onClick={onDetail}>
@@ -172,23 +142,10 @@ function MarketCard({
       </button>
       <div className="market-card-meta">
         <Badge tone="muted">{source?.name ?? pkg.sourceId}</Badge>
-        {packageHosts(pkg).map((host) => (
-          <Badge key={host} tone="info">
-            {host}
-          </Badge>
-        ))}
         <code>{shortRevision(pkg.revision)}</code>
       </div>
       <div className="market-card-components">
         <span>{pkg.components.length} 个组件</span>
-        {pendingCLIs.length > 0 && (
-          <Badge tone="warn">
-            {pendingCLIs.map((cli) => cli.name).join(" · ")} 待安装
-          </Badge>
-        )}
-        {pkg.account.state === "pending-config" && (
-          <Badge tone="warn">账号待配置</Badge>
-        )}
       </div>
       <footer className="market-card-footer">
         <span className="market-card-state">
@@ -209,81 +166,6 @@ function MarketCard({
         </div>
       </footer>
     </article>
-  );
-}
-
-function SourceTip({
-  source,
-  onDetect,
-  onCollapse,
-}: {
-  source: MarketSource;
-  onDetect: () => void;
-  onCollapse: () => void;
-}) {
-  if (!source.cli) return null;
-  return (
-    <section
-      className="market-source-tip"
-      aria-label={source.name + "配套工具"}
-    >
-      <span className="market-source-tip-mark" aria-hidden="true">
-        <TerminalSquare size={15} strokeWidth={1.75} />
-      </span>
-      <span className="market-source-tip-copy">
-        <strong>配套工具 · {source.cli.name}</strong>
-        <span>
-          {source.id === "personal-skills"
-            ? "部分插件用它读取企微或 INFO 文档。"
-            : "部分插件用它访问业务平台。"}{" "}
-          <Badge tone={dependencyTone(source.cli.state)}>
-            {dependencyLabel(source.cli.state)}
-          </Badge>
-        </span>
-      </span>
-      <span className="market-source-tip-actions">
-        {source.cli.installUrl && (
-          <a href={source.cli.installUrl} target="_blank" rel="noreferrer">
-            查看安装方式
-          </a>
-        )}
-        <Button variant="ghost" size="sm" onClick={onDetect}>
-          重新检测
-        </Button>
-        <Button variant="ghost" size="sm" onClick={onCollapse}>
-          收起
-        </Button>
-      </span>
-    </section>
-  );
-}
-
-function DependencySection({ pkg }: { pkg: MarketPackageView }) {
-  return (
-    <section className="market-detail-section">
-      <h3>外部依赖</h3>
-      <div className="market-dependency-list">
-        {pkg.clis.map((cli, index) => (
-          <div
-            className="market-dependency"
-            key={cli.kind + ":" + cli.name + ":" + index}
-          >
-            <strong>{cli.name}</strong>
-            <Badge tone={dependencyTone(cli.state)}>
-              {dependencyLabel(cli.state)}
-            </Badge>
-            <p>{cli.detail}</p>
-          </div>
-        ))}
-        <div className="market-dependency">
-          <strong>账号与平台访问</strong>
-          <Badge tone={dependencyTone(pkg.account.state)}>
-            {dependencyLabel(pkg.account.state)}
-          </Badge>
-          <p>{pkg.account.detail}</p>
-        </div>
-      </div>
-    </section>
   );
 }
 
@@ -339,8 +221,6 @@ function DetailDrawer({
           <dd>
             <code>{pkg.revision}</code>
           </dd>
-          <dt>可用宿主</dt>
-          <dd>{packageHosts(pkg).join(" · ") || "发布方未声明宿主"}</dd>
           <dt>包目录</dt>
           <dd>
             <code>{pkg.directory}</code>
@@ -366,8 +246,6 @@ function DetailDrawer({
             ))}
           </div>
         </section>
-
-        <DependencySection pkg={pkg} />
 
         {source && (
           <section className="market-detail-section">
@@ -401,27 +279,22 @@ export function PluginCenter() {
     packages: [],
   });
   const [plugins, setPlugins] = useState<InstalledPlugin[]>([]);
-  const [store, setStore] = useState<PluginStoreEntry[]>([]);
-  const [checks, setChecks] = useState<PluginCheckResult[]>([]);
+  const [checks, setChecks] = useState<MarketCheckResult[]>([]);
   const [section, setSection] = useState<Section>("installed");
-  const [sourceFilter, setSourceFilter] = useState<MarketSourceFilter>("all");
   const [query, setQuery] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [detailKey, setDetailKey] = useState("");
   const [busyKey, setBusyKey] = useState("");
-  const [hiddenTips, setHiddenTips] = useState<Set<string>>(() => new Set());
 
   async function load() {
     setLoading(true);
     setError("");
     try {
-      const result = await loadMarket();
+      const result = await loadMarket(workspace);
       setData(result.data);
       setPlugins(result.plugins);
-      setStore(result.store);
       setChecks(result.checks);
-      setError(result.engineError ?? "");
     } catch (reason) {
       setError(messageOf(reason));
     } finally {
@@ -438,7 +311,6 @@ export function PluginCenter() {
         packages: [],
       });
       setPlugins([]);
-      setStore([]);
       setChecks([]);
       return;
     }
@@ -446,23 +318,16 @@ export function PluginCenter() {
   }, [online, workspace]);
 
   const packages = useMemo(
-    () => data.packages.map((pkg) => installedPackageView(pkg, plugins, store)),
-    [data.packages, plugins, store],
+    () => data.packages.map((pkg) => installedPackageView(pkg, plugins)),
+    [data.packages, plugins],
   );
   const installed = packages.filter((pkg) => pkg.installed);
   const market = packages.filter((pkg) => !pkg.installed);
   const visibleInstalled = installed.filter((pkg) =>
     packageMatches(pkg, query, data.sources),
   );
-  const sourceScoped =
-    sourceFilter === "all"
-      ? market
-      : market.filter((pkg) => pkg.sourceId === sourceFilter);
-  const visibleMarket = sourceScoped.filter((pkg) =>
+  const visibleMarket = market.filter((pkg) =>
     packageMatches(pkg, query, data.sources),
-  );
-  const selectedSource = data.sources.find(
-    (source) => source.id === sourceFilter,
   );
   const detail = packages.find(
     (pkg) => marketPackageKey(pkg.sourceId, pkg.id) === detailKey,
@@ -481,28 +346,19 @@ export function PluginCenter() {
           id: pkg.id,
           name: pkg.name,
           version: pkg.version,
-          kind: pkg.sourceId === "vilox-native" ? "testing" : "cli",
+          kind: "testing",
           description: pkg.description,
           enabled: true,
           directory: pkg.directory,
         },
         ...current,
       ]);
-      toast(
-        MARKET_DATA_MODE === "mock"
-          ? "安装流程已验证，当前为 mock 目录"
-          : "插件已安装",
-        "ok",
-      );
+      toast("插件已安装", "ok");
     } catch (reason) {
       setError(messageOf(reason));
     } finally {
       setBusyKey("");
     }
-  }
-
-  function collapseTip(sourceId: string) {
-    setHiddenTips((current) => new Set(current).add(sourceId));
   }
 
   const sectionTabs = [
@@ -514,7 +370,7 @@ export function PluginCenter() {
     <div className="market-center">
       <PageHeader
         title="插件与技能"
-        description="管理已安装能力，浏览上游技能包与 Vilox 原生插件。"
+        description="管理已安装插件，浏览团队插件仓。"
       />
 
       {!online ? (
@@ -531,13 +387,6 @@ export function PluginCenter() {
               {error}
             </p>
           )}
-          {MARKET_DATA_MODE === "mock" && (
-            <p className="plugin-notice" role="status">
-              当前使用 T03 目录快照：personal 86 个包、business-ad 40
-              个包、Vilox 原生 3 个包。 安装动作在 mock
-              模式只更新本页状态，Engine 目录接入点已保留。
-            </p>
-          )}
 
           <Tabs
             items={sectionTabs}
@@ -550,7 +399,7 @@ export function PluginCenter() {
               className="plugin-toolbar-search"
               value={query}
               icon={<Search size={15} strokeWidth={1.75} />}
-              placeholder="搜索包名、Skill、命令、宿主或依赖"
+              placeholder="搜索插件名、操作、命令或 CLI"
               onChange={(event) => setQuery(event.target.value)}
             />
             <div className="plugin-toolbar-actions">
@@ -569,34 +418,6 @@ export function PluginCenter() {
             </div>
           </div>
 
-          {section === "market" && (
-            <div className="market-source-nav">
-              <SegmentedControl
-                items={sourceOptions(data)}
-                value={sourceFilter}
-                onChange={(value) =>
-                  setSourceFilter(value as MarketSourceFilter)
-                }
-                ariaLabel="插件来源"
-              />
-            </div>
-          )}
-
-          {section === "market" &&
-            selectedSource?.cli &&
-            !hiddenTips.has(selectedSource.id) && (
-              <SourceTip
-                source={selectedSource}
-                onDetect={() => {
-                  toast(
-                    `${selectedSource.cli?.name} 检测入口已触发，等待 Engine 检测方法接入`,
-                    "info",
-                  );
-                }}
-                onCollapse={() => collapseTip(selectedSource.id)}
-              />
-            )}
-
           {loading && !packages.length ? (
             <Skeleton lines={7} />
           ) : section === "installed" ? (
@@ -604,7 +425,7 @@ export function PluginCenter() {
               <header className="plugin-section-head">
                 <div>
                   <h2>已安装</h2>
-                  <p>同包多宿主归为一张卡；组件与依赖在详情中分别展示。</p>
+                  <p>组件在详情中按操作、命令和 CLI 分组展示。</p>
                 </div>
               </header>
               {visibleInstalled.length ? (
@@ -629,7 +450,7 @@ export function PluginCenter() {
                   description={
                     query
                       ? "清空搜索或换一个组件名。"
-                      : "到插件市场选择来源和包，安装后会出现在这里。"
+                      : "到插件市场选择包，安装后会出现在这里。"
                   }
                 />
               )}
@@ -638,14 +459,8 @@ export function PluginCenter() {
             <section className="plugin-section">
               <header className="plugin-section-head">
                 <div>
-                  <h2>
-                    {sourceFilter === "all" ? "全部来源" : selectedSource?.name}
-                  </h2>
-                  <p>
-                    {sourceFilter === "all"
-                      ? "跨 personal、business-ad 与 Vilox 原生目录搜索。"
-                      : selectedSource?.repository || "Vilox 内置目录"}
-                  </p>
+                  <h2>团队插件仓</h2>
+                  <p>vilox-plugins 仓中的可安装插件。</p>
                 </div>
               </header>
               {visibleMarket.length ? (
@@ -669,7 +484,7 @@ export function PluginCenter() {
                 <EmptyState
                   icon={<Boxes size={32} strokeWidth={1.75} />}
                   title="没有匹配的插件"
-                  description="搜索会命中包名、简介、Skill、命令、CLI 和宿主名。"
+                  description="搜索会命中包名、简介、操作、命令和 CLI。"
                 />
               )}
             </section>

@@ -1,7 +1,6 @@
 package extensions
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"crypto/sha256"
@@ -21,11 +20,6 @@ import (
 	"dev.vilox/engine/internal/casepkg"
 )
 
-const (
-	CatalogHostAgents     = "agents"
-	CatalogHostClaudeCode = "claude-code"
-)
-
 type GitLabSource struct {
 	ID        string
 	Name      string
@@ -40,36 +34,6 @@ type GitLabSnapshot struct {
 	SourceID string
 	Root     string
 	Revision string
-}
-
-type gitLabMarketplaceManifest struct {
-	Name        string                    `json:"name"`
-	Version     string                    `json:"version"`
-	Description string                    `json:"description"`
-	Plugins     []gitLabMarketplacePlugin `json:"plugins"`
-}
-
-type gitLabMarketplacePlugin struct {
-	Name        string          `json:"name"`
-	Source      json.RawMessage `json:"source"`
-	Description string          `json:"description"`
-	Category    string          `json:"category"`
-	Version     string          `json:"version"`
-}
-
-type gitLabMarketplaceSource struct {
-	Source string `json:"source"`
-	Path   string `json:"path"`
-}
-
-type gitLabManifestLocation struct {
-	Host string
-	Path string
-}
-
-var gitLabManifestLocations = []gitLabManifestLocation{
-	{Host: CatalogHostClaudeCode, Path: ".claude-plugin/marketplace.json"},
-	{Host: CatalogHostAgents, Path: ".agents/plugins/marketplace.json"},
 }
 
 var errCatalogPackageOutsideRoot = errors.New("CATALOG_PACKAGE_OUTSIDE_SOURCE")
@@ -225,7 +189,7 @@ func readGitLabCatalog(root, sourceID, kind string) ([]CatalogEntry, error) {
 	}
 	switch kind {
 	case "plugin":
-		return readGitLabPluginCatalog(root, sourceID)
+		return nil, errors.New("GITLAB_SOURCE_MANIFEST_NOT_FOUND")
 	case "case":
 		return readGitLabCaseCatalog(root, sourceID)
 	case "resource":
@@ -233,95 +197,6 @@ func readGitLabCatalog(root, sourceID, kind string) ([]CatalogEntry, error) {
 	default:
 		return nil, fmt.Errorf("GITLAB_SOURCE_KIND_INVALID: %s", kind)
 	}
-}
-
-func readGitLabPluginCatalog(root, sourceID string) ([]CatalogEntry, error) {
-	entriesByName := map[string]*CatalogEntry{}
-	manifestCount := 0
-	for _, location := range gitLabManifestLocations {
-		manifestPath := filepath.Join(root, filepath.FromSlash(location.Path))
-		body, err := os.ReadFile(manifestPath)
-		if errors.Is(err, os.ErrNotExist) {
-			continue
-		}
-		if err != nil {
-			return nil, fmt.Errorf("GITLAB_SOURCE_MANIFEST_UNREADABLE: %w", err)
-		}
-		var manifest gitLabMarketplaceManifest
-		if err := json.Unmarshal(body, &manifest); err != nil {
-			return nil, fmt.Errorf("GITLAB_SOURCE_MANIFEST_INVALID: %s: %w", location.Path, err)
-		}
-		manifestCount++
-		for _, plugin := range manifest.Plugins {
-			entryID := strings.TrimSpace(plugin.Name)
-			if !validCatalogEntryID(entryID) {
-				return nil, fmt.Errorf("GITLAB_SOURCE_ENTRY_INVALID: %s: %q", location.Path, plugin.Name)
-			}
-			relativePath, err := marketplacePackagePath(plugin.Source)
-			if err != nil {
-				return nil, fmt.Errorf("GITLAB_SOURCE_ENTRY_PATH_INVALID: %s: %w", entryID, err)
-			}
-			entry, ok := entriesByName[entryID]
-			if !ok {
-				entry = &CatalogEntry{
-					CatalogEntryRef: CatalogEntryRef{
-						SourceID: sourceID,
-						Kind:     "plugin",
-						EntryID:  entryID,
-					},
-					Name: entryID,
-				}
-				entriesByName[entryID] = entry
-			}
-			for _, variant := range entry.Variants {
-				if variant.Host == location.Host {
-					return nil, fmt.Errorf("GITLAB_SOURCE_ENTRY_DUPLICATE: %s/%s", location.Path, entryID)
-				}
-			}
-			if entry.Description == "" {
-				entry.Description = plugin.Description
-			}
-			if entry.Category == "" {
-				entry.Category = plugin.Category
-			}
-			if entry.Version == "" {
-				entry.Version = plugin.Version
-			}
-			packageRoot, packageErr := resolveCatalogPackage(root, relativePath)
-			variant := CatalogVariant{
-				Host:      location.Host,
-				Manifest:  location.Path,
-				Directory: relativePath,
-			}
-			if packageErr != nil {
-				if errors.Is(packageErr, errCatalogPackageOutsideRoot) {
-					return nil, packageErr
-				}
-				variant.Unreadable = packageErr.Error()
-				entry.Variants = append(entry.Variants, variant)
-				continue
-			}
-			digest, components, scanErr := readCatalogPackage(packageRoot, relativePath)
-			if scanErr != nil {
-				variant.Unreadable = scanErr.Error()
-				entry.Variants = append(entry.Variants, variant)
-				continue
-			}
-			variant.Digest = digest
-			entry.Variants = append(entry.Variants, variant)
-			entry.Components = append(entry.Components, components...)
-		}
-	}
-	if manifestCount == 0 {
-		return nil, errors.New("GITLAB_SOURCE_MANIFEST_NOT_FOUND")
-	}
-	entries := make([]CatalogEntry, 0, len(entriesByName))
-	for _, entry := range entriesByName {
-		finalizeCatalogEntry(entry)
-		entries = append(entries, *entry)
-	}
-	sortCatalogEntries(entries)
-	return entries, nil
 }
 
 func readGitLabCaseCatalog(root, sourceID string) ([]CatalogEntry, error) {
@@ -460,30 +335,6 @@ func readGitLabResourceCatalog(root, sourceID string) ([]CatalogEntry, error) {
 	return entries, nil
 }
 
-func marketplacePackagePath(raw json.RawMessage) (string, error) {
-	var direct string
-	if err := json.Unmarshal(raw, &direct); err == nil {
-		return normalizeMarketplacePath(direct)
-	}
-	var source gitLabMarketplaceSource
-	if err := json.Unmarshal(raw, &source); err != nil {
-		return "", errors.New("marketplace source must be a path string or local source object")
-	}
-	if source.Source != "local" {
-		return "", fmt.Errorf("marketplace source kind %q is not supported", source.Source)
-	}
-	return normalizeMarketplacePath(source.Path)
-}
-
-func normalizeMarketplacePath(value string) (string, error) {
-	value = strings.TrimSpace(value)
-	value = strings.TrimPrefix(value, "./")
-	if !RelativePath(value) || strings.Contains(value, string(filepath.Separator)+"."+string(filepath.Separator)) {
-		return "", errors.New("marketplace package path is invalid")
-	}
-	return value, nil
-}
-
 func validCatalogEntryID(value string) bool {
 	return value != "" &&
 		value == strings.TrimSpace(value) &&
@@ -514,18 +365,6 @@ func resolveCatalogPackage(root, relativePath string) (string, error) {
 		return "", fmt.Errorf("GITLAB_SOURCE_PACKAGE_UNREADABLE: %s is not a directory", relativePath)
 	}
 	return evaluatedTarget, nil
-}
-
-func readCatalogPackage(root, relativeDirectory string) (string, []CatalogComponent, error) {
-	digest, err := catalogDirectoryDigest(root)
-	if err != nil {
-		return "", nil, fmt.Errorf("GITLAB_SOURCE_PACKAGE_DIGEST_FAILED: %s: %w", relativeDirectory, err)
-	}
-	components, err := catalogComponents(root)
-	if err != nil {
-		return "", nil, fmt.Errorf("GITLAB_SOURCE_PACKAGE_COMPONENTS_FAILED: %s: %w", relativeDirectory, err)
-	}
-	return digest, components, nil
 }
 
 func catalogDirectoryDigest(root string) (string, error) {
@@ -578,108 +417,6 @@ func catalogDirectoryDigest(root string) (string, error) {
 		}
 	}
 	return hex.EncodeToString(hash.Sum(nil)), nil
-}
-
-func catalogComponents(root string) ([]CatalogComponent, error) {
-	components := []CatalogComponent{}
-	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if !entry.IsDir() {
-			return nil
-		}
-		switch entry.Name() {
-		case ".git", "node_modules":
-			return filepath.SkipDir
-		case "skills":
-			children, err := os.ReadDir(path)
-			if err != nil {
-				return err
-			}
-			for _, child := range children {
-				if child.IsDir() {
-					skillPath := filepath.Join(path, child.Name(), "SKILL.md")
-					info, statErr := os.Stat(skillPath)
-					if errors.Is(statErr, os.ErrNotExist) {
-						continue
-					}
-					if statErr != nil {
-						return statErr
-					}
-					if !info.Mode().IsRegular() {
-						continue
-					}
-					name := child.Name()
-					if declared, err := skillDeclaredName(skillPath); err != nil {
-						return err
-					} else if declared != "" {
-						name = declared
-					}
-					components = append(components, CatalogComponent{
-						Kind: "skill",
-						Name: name,
-						Path: catalogRelativePath(root, skillPath),
-					})
-				}
-			}
-		case "commands":
-			children, err := os.ReadDir(path)
-			if err != nil {
-				return err
-			}
-			for _, child := range children {
-				if child.IsDir() || filepath.Ext(child.Name()) != ".md" {
-					continue
-				}
-				components = append(components, CatalogComponent{
-					Kind: "command",
-					Name: strings.TrimSuffix(child.Name(), filepath.Ext(child.Name())),
-					Path: catalogRelativePath(root, filepath.Join(path, child.Name())),
-				})
-			}
-		}
-		return nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	return components, nil
-}
-
-func skillDeclaredName(path string) (string, error) {
-	file, err := os.Open(path)
-	if err != nil {
-		return "", err
-	}
-	defer file.Close()
-	scanner := bufio.NewScanner(io.LimitReader(file, 64<<10))
-	inFrontmatter := false
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		if !inFrontmatter {
-			inFrontmatter = line == "---"
-			continue
-		}
-		if line == "---" {
-			break
-		}
-		if strings.HasPrefix(line, "name:") {
-			return strings.Trim(strings.TrimSpace(strings.TrimPrefix(line, "name:")), "\"'"), nil
-		}
-	}
-	if err := scanner.Err(); err != nil {
-		return "", err
-	}
-	return "", nil
-}
-
-func catalogRelativePath(root, path string) string {
-	relativePath, err := filepath.Rel(root, path)
-	if err != nil {
-		return filepath.ToSlash(path)
-	}
-	return filepath.ToSlash(relativePath)
 }
 
 func deduplicateCatalogComponents(components []CatalogComponent) []CatalogComponent {
