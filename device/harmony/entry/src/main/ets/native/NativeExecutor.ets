@@ -792,25 +792,60 @@ export class NativeExecutor implements ActPort {
     if (bounds[2] <= bounds[0] || bounds[3] <= bounds[1]) { return this.completion('rejected', 'text_target_unavailable'); }
     const point: NativePoint = { x: Math.floor((bounds[0] + bounds[2]) / 2), y: Math.floor((bounds[1] + bounds[3]) / 2) };
     const text = params.text!;
-    await this.dispatchCurrent(command, task, frame, async () => {
-      if (params.replace) {
-        // Component.clearText deletes once per old UTF-8 byte, so a long
-        // value exhausts the step deadline and poisons the session. The SDK's
-        // constant key sequence selects all and deletes in two actions.
+    const original = selected[0].text;
+    if (params.replace) {
+      // Component.clearText deletes once per old UTF-8 byte, so a long value
+      // exhausts the step deadline and poisons the session. The SDK's constant
+      // key sequence selects all and deletes in two actions, but those key
+      // completions alone do not prove that this editor became empty.
+      const clearToken = original.length === 0 ? undefined : await this.driver.changeToken();
+      await this.dispatchCurrent(command, task, frame, async () => {
         await this.driver.click(point.x, point.y);
         await this.driver.triggerCombineKeys(keyCode.KeyCode.KEYCODE_CTRL_LEFT, keyCode.KeyCode.KEYCODE_A);
         await this.driver.triggerKey(keyCode.KeyCode.KEYCODE_DEL);
+      }, undefined, { api: 'Driver.triggerKey', coordinateSpace: 'display_px', points: [[point.x, point.y]] });
+      await this.waitForChange(clearToken, () => this.session.check(task), task);
+      let cleared: string;
+      try { cleared = await this.editorText(captured, command, task); }
+      catch (error) {
+        const code = nativeSDKCode(error as Object);
+        return this.completion('failed', 'text_input_clear_readback_failed' + (code === undefined ? '' : ' sdkCode=' + String(code)));
       }
-      await this.driver.inputText(point, text, { addition: true, paste: true });
+      if (cleared !== '') { return this.completion('failed', 'text_input_clear_readback_mismatch'); }
+    }
+    if (text.length > 0) {
+      const insertToken = await this.driver.changeToken();
+      await this.dispatchCurrent(command, task, frame, async () => {
+        await this.driver.inputText(point, text, { addition: true, paste: true });
+      }, undefined, { api: 'Driver.inputText', coordinateSpace: 'display_px', points: [[point.x, point.y]] });
+      await this.waitForChange(insertToken, () => this.session.check(task), task);
+      let pasted: string;
+      try { pasted = await this.editorText(captured, command, task); }
+      catch (error) {
+        const code = nativeSDKCode(error as Object);
+        return this.completion('failed', 'text_input_completed_readback_failed' + (code === undefined ? '' : ' sdkCode=' + String(code)));
+      }
       // UiTest literal paste can prepend one separating space. Confirm that
       // exact shape before removing the character; never strip an App value.
-      const pasted = await this.editorText(captured, command, task);
       if (pasted === ' ' + text) {
-        await this.driver.triggerCombineKeys(keyCode.KeyCode.KEYCODE_CTRL_LEFT, keyCode.KeyCode.KEYCODE_MOVE_HOME);
-        await this.driver.triggerKey(keyCode.KeyCode.KEYCODE_FORWARD_DEL);
+        const trimToken = await this.driver.changeToken();
+        await this.dispatchCurrent(command, task, frame, async () => {
+          await this.driver.triggerCombineKeys(keyCode.KeyCode.KEYCODE_CTRL_LEFT, keyCode.KeyCode.KEYCODE_MOVE_HOME);
+          await this.driver.triggerKey(keyCode.KeyCode.KEYCODE_FORWARD_DEL);
+        }, undefined, { api: 'Driver.triggerKey', coordinateSpace: 'display_px', points: [[point.x, point.y]] });
+        await this.waitForChange(trimToken, () => this.session.check(task), task);
       }
-    }, undefined, { api: 'Driver.inputText', coordinateSpace: 'display_px', points: [[point.x, point.y]] });
-    return this.completion('completed', 'text_input_completed');
+    }
+    const expected = params.replace ? text : original + text;
+    const basis = 'text_input_completed_readback_failed';
+    let actual: string;
+    try { actual = await this.editorText(captured, command, task); }
+    catch (error) {
+      const code = nativeSDKCode(error as Object);
+      return this.completion('failed', basis + (code === undefined ? '' : ' sdkCode=' + String(code)));
+    }
+    if (actual !== expected) { return this.completion('failed', 'text_input_completed_readback_mismatch'); }
+    return this.completion('completed', 'text_input_completed_target_verified');
   }
   private async editorBinding(captured: CapturedTarget, command: NativeCommand, task: ExecutionTask): Promise<void> {
     const layout = await this.layout(captured.frame.app, captured.frame.sequence, captured.frame.width,
@@ -836,8 +871,16 @@ export class NativeExecutor implements ActPort {
     this.session.check(task);
     const matches = layout.nodes.filter((_: UINode, index: number): boolean =>
       sameLayoutIdentity(captured.identity, layout.identities[index]));
-    if (matches.length !== 1 || typeof matches[0].text !== 'string') { throw new NativeTargetChanged('text editor value changed'); }
-    return matches[0].text;
+    this.diagnostic('VILOX_EDITOR_READ session=' + command.sessionId + ' sequence=' + command.sequence +
+      ' sourceCaptureSeq=' + captured.frame.sequence + ' phase=text_readback purpose=' + LayoutReadPurpose.Editor +
+      ' basis=' + layout.basis + ' identity=' + JSON.stringify(captured.identity) + ' matchCount=' + String(matches.length));
+    if (matches.length !== 1) { throw new NativeTargetChanged('text editor identity changed'); }
+    const actual = matches[0];
+    // Readback admits no next input: a completed edit may blur, disable or
+    // move this editor. It must still be the same native editor representation.
+    if (actual.id !== captured.node.id || actual.class !== captured.node.class || actual.editable !== true ||
+        typeof actual.text !== 'string') { throw new NativeTargetChanged('text editor facts changed'); }
+    return actual.text;
   }
   private speed(distance: number, durationMs?: number, defaultDurationMs?: number): number {
     if (durationMs === undefined) {

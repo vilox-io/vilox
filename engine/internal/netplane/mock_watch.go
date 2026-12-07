@@ -127,7 +127,7 @@ func (w *mockWatcher) applyChanges(n *Netplane, workspace string) {
 			state, err := n.loadMockLibrary(context.Background(), workspace)
 			if err == nil {
 				n.resetMockHits(workspace, state.Library)
-				err = n.ReloadScene()
+				err = n.ReloadScene(workspace)
 			}
 			if err != nil {
 				slog.Warn("Mock library reload failed", "workspace", workspace, "root", w.root, "error", err)
