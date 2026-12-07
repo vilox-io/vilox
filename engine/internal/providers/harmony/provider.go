@@ -221,10 +221,11 @@ func (p *Provider) ExecutePreparation(ctx context.Context, r contracts.Preparati
 		return p.installUiTestBridge(ctx, r, index)
 	case "uitest_forward":
 		port := providers.BindingInt(r, "harmonyUiTestForwardPort")
-		if err := p.PlatformProvider.ForwardHarmony(ctx, r.DeviceID, target, port, providers.HarmonyUiTestDevicePort); err != nil {
+		actual, err := p.PlatformProvider.ForwardHarmony(ctx, r.DeviceID, target, port, providers.HarmonyUiTestDevicePort)
+		if err != nil {
 			return providers.PreparationResult{}, err
 		}
-		return providers.PreparationResult{Resources: providers.FinishedResources(r, index)}, nil
+		return providers.PreparationResult{Binding: map[string]any{"harmonyUiTestForwardPort": actual}, Resources: providers.FinishedResources(r, index)}, nil
 	case "uitest_start":
 		return p.startUiTestBridge(ctx, r, index)
 	case "configure":
@@ -250,10 +251,11 @@ func (p *Provider) ExecutePreparation(ctx context.Context, r contracts.Preparati
 		return providers.PreparationResult{Binding: binding, Resources: providers.FinishedResources(r, index)}, nil
 	case "forward":
 		port := providers.BindingInt(r, "forwardPort")
-		if e := p.PlatformProvider.ForwardHarmony(ctx, r.DeviceID, target, port, providers.HarmonyNativeDevicePort); e != nil {
+		actual, e := p.PlatformProvider.ForwardHarmony(ctx, r.DeviceID, target, port, providers.HarmonyNativeDevicePort)
+		if e != nil {
 			return providers.PreparationResult{}, e
 		}
-		return providers.PreparationResult{Resources: providers.FinishedResources(r, index)}, nil
+		return providers.PreparationResult{Binding: map[string]any{"forwardPort": actual, "endpoint": "http://127.0.0.1:" + strconv.Itoa(actual)}, Resources: providers.FinishedResources(r, index)}, nil
 	case "launch":
 		if e := p.terminateApp(ctx, r.BaseDevice, "dev.vilox.mobile", providers.Run); e != nil {
 			return providers.PreparationResult{}, e

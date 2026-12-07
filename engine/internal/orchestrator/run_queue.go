@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/errs"
 	"dev.vilox/engine/internal/occupy"
 	"dev.vilox/engine/internal/providers"
@@ -300,8 +301,9 @@ func (batchCommands) RunFile(ctx context.Context, command providers.Command, pat
 	return providers.Run(ctx, command)
 }
 
-// ensureRunDevicePrepared only verifies that this device carries a live
-// prepared session. Preparation binds to the device, not to one workspace:
+// ensureRunDevicePrepared verifies that this device carries a live prepared
+// session and, on Harmony, that its transport forward is still the bound one.
+// Preparation binds to the device, not to one workspace:
 // the executor installed on the device serves every workspace, while each
 // run's own workspace scope is enforced per operation. Preparation is never
 // a run's side effect: installing executors and changing device settings is
@@ -323,6 +325,22 @@ func (o *Orchestrator) ensureRunDevicePrepared(ctx context.Context, deviceID str
 	}
 	if live.SessionID == "" {
 		return errors.New("DEVICE_NOT_PREPARED: prepare this device on the devices page first")
+	}
+	provider := o.Providers[live.Platform]
+	if live.Platform == "harmony" {
+		platform, ok := provider.(interface {
+			VerifyHarmonyForward(context.Context, contracts.Device, int) error
+			ProbeControl(context.Context, contracts.Device) error
+		})
+		if !ok {
+			return errors.New("DEVICE_TRANSPORT_FORWARD_UNCHECKABLE")
+		}
+		if err := platform.VerifyHarmonyForward(ctx, live, providers.HarmonyNativeDevicePort); err != nil {
+			return err
+		}
+		if err := platform.ProbeControl(ctx, live); err != nil {
+			return err
+		}
 	}
 	return nil
 }
