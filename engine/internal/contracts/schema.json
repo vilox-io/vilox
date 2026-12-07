@@ -5095,6 +5095,14 @@
         },
         "lastRunId": {
           "type": "string"
+        },
+        "packageId": {
+          "type": "string",
+          "description": "Top-level case package directory under cases/ when this file belongs to a publishable package."
+        },
+        "publishable": {
+          "type": "boolean",
+          "description": "True when the owning package directory has a valid cases/<id>/case.json manifest."
         }
       },
       "required": [
@@ -5227,6 +5235,405 @@
         "operation",
         "target",
         "params"
+      ],
+      "additionalProperties": false
+    },
+    "CatalogEntryDetail": {
+      "type": "object",
+      "description": "Complete catalog entry for listing and detail views.",
+      "properties": {
+        "sourceId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "plugin",
+            "resource",
+            "case"
+          ]
+        },
+        "entryId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "revision": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Exact commit or immutable artifact digest."
+        },
+        "displayName": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "author": {
+          "type": "string"
+        },
+        "variants": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "host": {
+                "type": "string",
+                "minLength": 1
+              },
+              "path": {
+                "type": "string",
+                "minLength": 1
+              },
+              "version": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "host",
+              "path"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "components": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "skill",
+                  "command",
+                  "agent",
+                  "hook",
+                  "mcp",
+                  "cli",
+                  "operation"
+                ]
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1
+              },
+              "path": {
+                "type": "string",
+                "minLength": 1
+              },
+              "hosts": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "type",
+              "name",
+              "path"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "dependencies": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "cli",
+                  "account",
+                  "runtime"
+                ]
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1
+              },
+              "hint": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "name"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "requires": {
+          "type": "array",
+          "description": "Plugin, resource or Case requirements used to resolve compatible catalog plans.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "entry": {
+                "$ref": "#/$defs/CatalogEntryRef"
+              },
+              "versionConstraint": {
+                "type": "string"
+              },
+              "permissions": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "optional": {
+                "type": "boolean",
+                "default": false
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "metadata": {
+          "type": "object",
+          "description": "Kind-specific metadata. Case entries may carry applicable apps and platforms, file-list summaries, and plugin or resource references.",
+          "additionalProperties": true
+        }
+      },
+      "required": [
+        "sourceId",
+        "kind",
+        "entryId",
+        "revision",
+        "displayName",
+        "version",
+        "description",
+        "author",
+        "variants",
+        "components",
+        "dependencies",
+        "requires"
+      ],
+      "additionalProperties": false
+    },
+    "CatalogEntryRef": {
+      "type": "object",
+      "description": "Stable identity of one catalog entry. sourceId, kind, entryId and revision identify it; displayName and version are presentation fields. For publish actions on workspace-local content, sourceId and revision may be empty: the entry does not exist upstream yet.",
+      "properties": {
+        "sourceId": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "plugin",
+            "resource",
+            "case"
+          ]
+        },
+        "entryId": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Stable entry ID assigned by the publisher."
+        },
+        "revision": {
+          "type": "string",
+          "description": "Exact commit or immutable artifact digest."
+        },
+        "displayName": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string",
+          "description": "Publisher display version; it does not participate in identity."
+        }
+      },
+      "required": [
+        "sourceId",
+        "kind",
+        "entryId",
+        "revision"
+      ],
+      "additionalProperties": false
+    },
+    "CatalogPlan": {
+      "type": "object",
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CatalogPlanItem"
+          }
+        },
+        "bindings": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ResourceBinding"
+          }
+        },
+        "publishPreview": {
+          "$ref": "#/$defs/PublishPreview"
+        }
+      },
+      "required": [
+        "items",
+        "bindings"
+      ],
+      "additionalProperties": false
+    },
+    "CatalogPlanItem": {
+      "type": "object",
+      "properties": {
+        "entry": {
+          "$ref": "#/$defs/CatalogEntryRef"
+        },
+        "fromRevision": {
+          "type": "string",
+          "minLength": 1
+        },
+        "toRevision": {
+          "type": "string",
+          "minLength": 1
+        },
+        "action": {
+          "type": "string",
+          "enum": [
+            "install",
+            "mount",
+            "upgrade",
+            "remove",
+            "publish",
+            "keep",
+            "reuse"
+          ]
+        },
+        "conflicts": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              },
+              "entries": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/CatalogEntryRef"
+                }
+              }
+            },
+            "required": [
+              "code",
+              "message",
+              "entries"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "missingPermissions": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "entry",
+        "action",
+        "conflicts",
+        "missingPermissions"
+      ],
+      "additionalProperties": false
+    },
+    "CatalogSource": {
+      "type": "object",
+      "properties": {
+        "sourceId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "vilox-native",
+            "gitlab-skill",
+            "gitlab-cases",
+            "gitlab-resources"
+          ]
+        },
+        "repository": {
+          "type": "string",
+          "minLength": 1
+        },
+        "branch": {
+          "type": "string",
+          "minLength": 1
+        },
+        "manifestPath": {
+          "type": "string",
+          "minLength": 1
+        },
+        "enabled": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "sourceId",
+        "kind",
+        "repository",
+        "branch",
+        "manifestPath",
+        "enabled"
+      ],
+      "additionalProperties": false
+    },
+    "CatalogSourceInfo": {
+      "type": "object",
+      "properties": {
+        "sourceId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "kind": {
+          "type": "string",
+          "minLength": 1
+        },
+        "name": {
+          "type": "string"
+        },
+        "repository": {
+          "type": "string"
+        },
+        "ref": {
+          "type": "string"
+        },
+        "revision": {
+          "type": "string"
+        },
+        "error": {
+          "type": "string"
+        },
+        "publishes": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "plugin",
+              "resource",
+              "case"
+            ]
+          },
+          "description": "Entry kinds this source accepts as publish targets. Empty means read-only."
+        }
+      },
+      "required": [
+        "sourceId",
+        "kind",
+        "name",
+        "repository",
+        "ref"
       ],
       "additionalProperties": false
     },
@@ -14079,6 +14486,13 @@
           "description": "JSON schema of the operation output object.",
           "additionalProperties": true
         },
+        "resourceInputs": {
+          "type": "array",
+          "description": "Optional named resources resolved by the Engine for this operation.",
+          "items": {
+            "$ref": "#/$defs/ResourceInput"
+          }
+        },
         "cli": {
           "type": "object",
           "properties": {
@@ -14539,6 +14953,137 @@
       ],
       "additionalProperties": false
     },
+    "PublishPreview": {
+      "type": "object",
+      "properties": {
+        "targetSource": {
+          "$ref": "#/$defs/CatalogSource"
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "string",
+                "minLength": 1
+              },
+              "change": {
+                "type": "string",
+                "enum": [
+                  "add",
+                  "modify",
+                  "delete"
+                ]
+              }
+            },
+            "required": [
+              "path",
+              "change"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "branchRules": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "authorConfirmations": {
+          "type": "array",
+          "description": "Case features that require explicit author confirmation before publication.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "file": {
+                "type": "string",
+                "minLength": 1
+              },
+              "line": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "reason": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "file",
+              "line",
+              "reason"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "writer": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "name": {
+              "type": "string",
+              "minLength": 1
+            },
+            "email": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "name"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "targetSource",
+        "files",
+        "branchRules",
+        "writer"
+      ],
+      "additionalProperties": false
+    },
+    "PublishResult": {
+      "type": "object",
+      "properties": {
+        "commit": {
+          "type": "string",
+          "minLength": 1
+        },
+        "mergeRequest": {
+          "type": "string",
+          "minLength": 1
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "draft",
+            "merged",
+            "closed"
+          ]
+        }
+      },
+      "required": [
+        "status"
+      ],
+      "additionalProperties": false,
+      "anyOf": [
+        {
+          "required": [
+            "commit"
+          ]
+        },
+        {
+          "required": [
+            "mergeRequest"
+          ]
+        }
+      ]
+    },
     "Readiness": {
       "type": "object",
       "properties": {
@@ -14758,6 +15303,39 @@
       ],
       "additionalProperties": false
     },
+    "ResourceBinding": {
+      "type": "object",
+      "description": "Workspace or Case selection for one declared resource input.",
+      "properties": {
+        "input": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Fully qualified pluginId.operation/input reference, for example bilibili-protocol:grpc.decode/schema."
+        },
+        "entryRef": {
+          "$ref": "#/$defs/CatalogEntryRef"
+        },
+        "versionPolicy": {
+          "type": "string",
+          "enum": [
+            "fixed",
+            "track-branch",
+            "follow-build"
+          ]
+        },
+        "resolvedRevision": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Revision resolved for this run or build. A follow-build binding may be unresolved while it is persisted in the workspace."
+        }
+      },
+      "required": [
+        "input",
+        "entryRef",
+        "versionPolicy"
+      ],
+      "additionalProperties": false
+    },
     "ResourceClosure": {
       "type": "object",
       "properties": {
@@ -14771,6 +15349,33 @@
       "required": [
         "resourceId",
         "kind"
+      ],
+      "additionalProperties": false
+    },
+    "ResourceInput": {
+      "type": "object",
+      "description": "Named resource input declared by one plugin operation.",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "accepts": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Format identifier accepted by this input."
+        },
+        "required": {
+          "type": "boolean",
+          "default": false
+        },
+        "description": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "accepts"
       ],
       "additionalProperties": false
     },
@@ -14917,6 +15522,36 @@
       ],
       "additionalProperties": false,
       "description": "One artifact a test attached inside its cell."
+    },
+    "RunBindings": {
+      "type": "object",
+      "description": "Exact plugin, resource and Case snapshots used by one run.",
+      "properties": {
+        "plugins": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CatalogEntryRef"
+          }
+        },
+        "resources": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ResourceBinding"
+          }
+        },
+        "cases": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CatalogEntryRef"
+          }
+        }
+      },
+      "required": [
+        "plugins",
+        "resources",
+        "cases"
+      ],
+      "additionalProperties": false
     },
     "RunCase": {
       "type": "object",
@@ -18470,6 +19105,277 @@
           "url"
         ],
         "additionalProperties": true
+      }
+    },
+    "catalog.list": {
+      "scope": "view",
+      "mutates": false,
+      "human": false,
+      "params": {
+        "type": "object",
+        "properties": {
+          "sourceId": {
+            "type": "string",
+            "description": "Restrict results to one configured catalog source."
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "plugin",
+              "resource",
+              "case"
+            ]
+          },
+          "search": {
+            "type": "string",
+            "description": "Display-name, entry-ID and description search text."
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "workspace": "optional",
+      "cli": "catalog list",
+      "mcp": "vilox_catalog",
+      "description": "List catalog entries filtered by source, kind or search text.",
+      "mcpPolicy": "view",
+      "result": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/CatalogEntryDetail"
+        }
+      }
+    },
+    "catalog.sources": {
+      "scope": "view",
+      "mutates": false,
+      "human": false,
+      "params": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      },
+      "workspace": "optional",
+      "cli": "catalog sources",
+      "mcp": "vilox_catalog",
+      "description": "List configured catalog sources with reachability, revision, and publish capability.",
+      "mcpPolicy": "view",
+      "result": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/CatalogSourceInfo"
+        }
+      }
+    },
+    "catalog.get": {
+      "scope": "view",
+      "mutates": false,
+      "human": false,
+      "params": {
+        "type": "object",
+        "properties": {
+          "sourceId": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "plugin",
+              "resource",
+              "case"
+            ]
+          },
+          "entryId": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "string",
+            "description": "Exact commit or immutable artifact digest."
+          }
+        },
+        "required": [
+          "sourceId",
+          "kind",
+          "entryId",
+          "revision"
+        ],
+        "additionalProperties": false
+      },
+      "workspace": "optional",
+      "cli": "catalog get",
+      "mcp": "vilox_catalog",
+      "description": "Read complete details for one exact catalog entry.",
+      "mcpPolicy": "view",
+      "result": {
+        "$ref": "#/$defs/CatalogEntryDetail"
+      }
+    },
+    "catalog.plan": {
+      "scope": "view",
+      "mutates": false,
+      "human": false,
+      "params": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "entry": {
+                  "$ref": "#/$defs/CatalogEntryRef"
+                },
+                "action": {
+                  "type": "string",
+                  "enum": [
+                    "install",
+                    "mount",
+                    "upgrade",
+                    "remove",
+                    "publish",
+                    "keep",
+                    "reuse"
+                  ]
+                }
+              },
+              "required": [
+                "entry",
+                "action"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "bindings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/ResourceBinding"
+            }
+          },
+          "publishPreview": {
+            "$ref": "#/$defs/PublishPreview"
+          },
+          "publishLocalPath": {
+            "type": "string",
+            "description": "Absolute path of a local plugin source directory to publish. When set with a publish action whose entry has no upstream sourceId, the publish reads this directory instead of a catalog package."
+          }
+        },
+        "required": [
+          "items",
+          "bindings"
+        ],
+        "additionalProperties": false
+      },
+      "workspace": "required",
+      "cli": "catalog plan",
+      "mcp": "vilox_catalog",
+      "description": "Plan keep, reuse, install, mount, upgrade, remove and publish actions with exact revisions, conflicts and missing permissions.",
+      "mcpPolicy": "view",
+      "result": {
+        "$ref": "#/$defs/CatalogPlan"
+      }
+    },
+    "catalog.apply": {
+      "scope": "view",
+      "mutates": true,
+      "human": false,
+      "params": {
+        "type": "object",
+        "properties": {
+          "plan": {
+            "$ref": "#/$defs/CatalogPlan"
+          },
+          "publishLocalPath": {
+            "type": "string",
+            "description": "Absolute path of a local plugin source directory to publish. Mirrors catalog.plan's publishLocalPath for the apply step."
+          }
+        },
+        "required": [
+          "plan"
+        ],
+        "additionalProperties": false
+      },
+      "workspace": "required",
+      "cli": "catalog apply",
+      "mcp": "vilox_catalog",
+      "description": "Apply an explicit catalog plan in the current workspace.",
+      "mcpPolicy": "view",
+      "result": {
+        "type": "object",
+        "properties": {
+          "plan": {
+            "$ref": "#/$defs/CatalogPlan"
+          },
+          "publishResult": {
+            "$ref": "#/$defs/PublishResult"
+          }
+        },
+        "required": [
+          "plan"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "catalog.check": {
+      "scope": "view",
+      "mutates": false,
+      "human": false,
+      "params": {
+        "type": "object",
+        "properties": {
+          "sourceId": {
+            "type": "string",
+            "description": "Restrict the check to one configured catalog source."
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "plugin",
+              "resource",
+              "case"
+            ]
+          },
+          "entryId": {
+            "type": "string",
+            "description": "Restrict the check to one entry ID."
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "workspace": "required",
+      "cli": "catalog check",
+      "mcp": "vilox_catalog",
+      "description": "Check installed catalog entries against their sources and report current, update, unreadable or removed with a reason.",
+      "mcpPolicy": "view",
+      "result": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "entry": {
+              "$ref": "#/$defs/CatalogEntryRef"
+            },
+            "status": {
+              "type": "string",
+              "enum": [
+                "current",
+                "update",
+                "unreadable",
+                "removed"
+              ]
+            },
+            "reason": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "entry",
+            "status",
+            "reason"
+          ],
+          "additionalProperties": false
+        }
       }
     },
     "plugin.list": {
