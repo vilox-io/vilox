@@ -598,12 +598,12 @@ func (r *AgentRegistry) Observe(ctx context.Context, d contracts.Device, project
 	return result, err
 }
 
-func (r *AgentRegistry) ObserveCandidate(ctx context.Context, d contracts.Device, selector contracts.Selector, field string) (RawObservation, error) {
+func (r *AgentRegistry) ObserveCandidate(ctx context.Context, d contracts.Device, selector contracts.Selector, fields []string) (RawObservation, error) {
 	agent, err := r.Get(d)
 	if err != nil {
 		return RawObservation{}, err
 	}
-	request := contracts.NativeCandidateRequest{SessionID: d.SessionID, Fields: []string{field}, Selectors: []contracts.Selector{selector}}
+	request := contracts.NativeCandidateRequest{SessionID: d.SessionID, Fields: fields, Selectors: []contracts.Selector{selector}}
 	var result contracts.NativeCandidate
 	if err = agent.Call(ctx, "candidate", request, &result); err != nil {
 		return RawObservation{}, err

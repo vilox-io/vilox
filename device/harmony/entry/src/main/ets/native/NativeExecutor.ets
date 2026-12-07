@@ -785,10 +785,15 @@ export class NativeExecutor implements ActPort {
     const text = params.text!;
     if (text.includes('\u0000')) { return this.completion('rejected', 'text_input_unrepresentable'); }
     let current = await this.editorState(captured, command, task);
-    if (!current.focused && (text.length > 0 || params.replace && current.text.length > 0)) {
+    const screen = this.actFrame?.screenFrame;
+    const visible = screen?.nodes.some((node: UINode, index: number): boolean =>
+      node.visible === true && sameLayoutIdentity(captured.identity, screen.identities[index]));
+    if ((!current.focused || visible === true) && (text.length > 0 || params.replace && current.text.length > 0)) {
       const component = await this.find(params.selector, command, task);
+      const focusToken = await this.driver.changeToken();
       await this.dispatchCurrent(command, task, frame, () => component.click(), undefined,
         { api: 'Component.click', coordinateSpace: 'sdk_component_hit_point' });
+      await this.waitForChange(focusToken, () => this.session.check(task), task);
       current = await this.editorState(captured, command, task);
     }
     if (params.replace && current.text.length > 0) {
