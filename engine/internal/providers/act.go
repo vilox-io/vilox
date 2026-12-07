@@ -58,7 +58,11 @@ func ActExecutionReply(actionID, sessionID string, result contracts.NativeActRes
 	reply := contracts.NativeExecutionReply{RequestID: actionID, SessionID: sessionID, Act: &result, Code: result.Failure}
 	switch result.Effect {
 	case "unknown":
-		reply.Status, reply.Partial = "interrupted", true
+		if result.Failure == "" && result.Diagnostics.LastInput.Code == "TEXT_MUTATION_UNCONFIRMED" {
+			reply.Status, reply.Partial = "completed", true
+		} else {
+			reply.Status, reply.Partial = "interrupted", true
+		}
 	case "applied":
 		reply.Status = "completed"
 		if result.Failure != "" {

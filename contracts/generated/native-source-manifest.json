@@ -1,6 +1,6 @@
 {
   "android": {
-    "sourceHash": "a2e08e869ac4e0320a055026f5f3302bf3e4e693c0101ece60dd7565da42e45f",
+    "sourceHash": "46d762639ba75243333fa02231e7b4d1eca0ccd6c61bcd5464804f0eb4158367",
     "files": [
       {
         "path": "device/android/app/build.gradle.kts",
@@ -100,7 +100,7 @@
       },
       {
         "path": "device/android/app/src/main/java/dev/vilox/mobile/TextInput.kt",
-        "sha256": "468a03b48e2c73b7f39c96a5ccc81480b538176549525852ee3cf2840c4efab0"
+        "sha256": "8b795b6c706719ea39fb568be0a0a55654225d525a421115cc0e59adf61c9cb2"
       },
       {
         "path": "device/android/app/src/main/java/dev/vilox/mobile/TouchGeometry.kt",
