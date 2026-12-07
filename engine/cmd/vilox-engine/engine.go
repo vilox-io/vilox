@@ -128,8 +128,8 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 	if c.payloadManifest != "" {
 		nativeDir := filepath.Join(filepath.Dir(c.payloadManifest), "native")
 		androidExecutor = filepath.Join(nativeDir, "vilox-device.apk")
-		harmonyProvider.ExecutorArtifact = filepath.Join(nativeDir, "harmony", "entry-default-unsigned.hap")
-		harmonyProvider.ExecutorTestArtifact = filepath.Join(nativeDir, "harmony", "entry-ohosTest-unsigned.hap")
+		harmonyProvider.ExecutorArtifact = filepath.Join(nativeDir, "harmony", "entry-default-signed.hap")
+		harmonyProvider.ExecutorTestArtifact = filepath.Join(nativeDir, "harmony", "entry-ohosTest-signed.hap")
 		iosProvider.ExecutorArtifactSimulator = filepath.Join(nativeDir, "ios-simulator", "vilox-simulator.xctestrun")
 		// The physical iOS executor is only in the payload when the packager
 		// signed it with a development profile; a payload built
