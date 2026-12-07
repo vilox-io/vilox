@@ -412,7 +412,7 @@ export class NativeExecutor implements ActPort {
     }
   }
   private async find(capturedSelector: Selector | undefined, command: NativeCommand,
-    task: ExecutionTask): Promise<NativeComponentHandle> {
+    task: ExecutionTask, currentEditor?: UINode): Promise<NativeComponentHandle> {
     const started = actNow(); const timing = new ActStageTimer(); timing.start('capturedTarget');
     let outcome = 'failed'; let failedStage: string | undefined; let failure: string | undefined;
     let sdkCode: number | undefined; let lookupShape: ComponentLookupShape | undefined; let targetCount: number | undefined;
@@ -423,7 +423,7 @@ export class NativeExecutor implements ActPort {
     let guardSelectorCount: number | undefined; let guardIdentityCount: number | undefined; let guardFailure: string | undefined;
     try {
       const captured = this.capturedTarget(capturedSelector, command);
-      const source = captured.frame; const expected = captured.node; const identity = captured.identity;
+      const source = captured.frame; const expected = currentEditor ?? captured.node; const identity = captured.identity;
       bindingIdentity = identity;
       timing.start('beforeLayout');
       const guardPurpose = command.operation === 'type' ? LayoutReadPurpose.Editor : LayoutReadPurpose.Screen;
@@ -782,60 +782,39 @@ export class NativeExecutor implements ActPort {
     const selected = frame.nodes.filter((node: UINode) => node.nodeId === params.selector?.nodeId);
     if (selected.length !== 1 || selected[0].editable !== true) { return this.completion('rejected', 'native_editable_target_unverified'); }
     const captured = this.capturedTarget(params.selector, command);
-    const component = await this.find(params.selector, command, task);
-    const bounds = selected[0].bounds;
-    if (bounds[2] <= bounds[0] || bounds[3] <= bounds[1]) { return this.completion('rejected', 'text_target_unavailable'); }
-    const point: NativePoint = { x: Math.floor((bounds[0] + bounds[2]) / 2), y: Math.floor((bounds[1] + bounds[3]) / 2) };
+    let component = await this.find(params.selector, command, task);
     const text = params.text!;
-    const original = selected[0].text;
-    // Typed input, never paste: the clipboard candidate bar on this platform
-    // does not commit into an application editor, so a paste completion is not
-    // evidence the editor received the value. Component.inputText types each
-    // character into the bound component. addition selects append versus
-    // overwrite; an empty overwrite is clearText, the only empty-input form.
+    if (params.replace && (await this.editorState(captured, command, task)).text.length > 0) {
+      await this.dispatchCurrent(command, task, frame, () => component.click(), undefined,
+        { api: 'Component.click', coordinateSpace: 'sdk_component_hit_point' });
+      const clearToken = await this.driver.changeToken();
+      const focused = await this.editorState(captured, command, task);
+      if (!focused.focused || !focused.enabled) {
+        return this.completion('failed', 'text_input_editor_not_focused');
+      }
+      await this.dispatchCurrent(command, task, frame, async () => {
+        await this.driver.triggerCombineKeys(keyCode.KeyCode.KEYCODE_CTRL_LEFT, keyCode.KeyCode.KEYCODE_A);
+        await this.driver.triggerKey(keyCode.KeyCode.KEYCODE_DEL);
+      }, undefined, { api: 'Driver.triggerKey', coordinateSpace: 'focused_editor' });
+      await this.waitForChange(clearToken, () => this.session.check(task), task);
+      const cleared = await this.editorState(captured, command, task);
+      if (cleared.text.length > 0) {
+        return this.completion('failed', 'text_input_editor_not_cleared');
+      }
+      if (text.length > 0) { component = await this.find(params.selector, command, task, cleared); }
+    }
     if (text.length > 0) {
       const insertToken = await this.driver.changeToken();
-      await this.dispatchCurrent(command, task, frame, async () => {
-        await component.inputText(text, { addition: !params.replace, paste: false });
-      }, undefined, { api: 'Component.inputText', coordinateSpace: 'sdk_component_text_target', points: [[point.x, point.y]] });
+      await this.dispatchCurrent(command, task, frame, () => component.inputText(text, { addition: true, paste: false }),
+        undefined, { api: 'Component.inputText', coordinateSpace: 'sdk_component_text_target' });
       await this.waitForChange(insertToken, () => this.session.check(task), task);
-    } else if (params.replace) {
-      const clearToken = original.length === 0 ? undefined : await this.driver.changeToken();
-      await this.dispatchCurrent(command, task, frame, async () => {
-        await component.clearText();
-      }, undefined, { api: 'Component.clearText', coordinateSpace: 'sdk_component_text_target', points: [[point.x, point.y]] });
-      await this.waitForChange(clearToken, () => this.session.check(task), task);
+      if (params.replace && (await this.editorState(captured, command, task)).text.length === 0) {
+        return this.completion('failed', 'text_input_editor_remained_empty');
+      }
     }
-    const expected = params.replace ? text : original + text;
-    const basis = 'text_input_completed_readback_failed';
-    let actual: string;
-    try { actual = await this.editorText(captured, command, task); }
-    catch (error) {
-      const code = nativeSDKCode(error as Object);
-      return this.completion('failed', basis + (code === undefined ? '' : ' sdkCode=' + String(code)));
-    }
-    if (actual !== expected) { return this.completion('failed', 'text_input_completed_readback_mismatch'); }
-    return this.completion('completed', 'text_input_completed_target_verified');
+    return this.completion('completed', 'text_input_completed');
   }
-  private async editorBinding(captured: CapturedTarget, command: NativeCommand, task: ExecutionTask): Promise<void> {
-    const layout = await this.layout(captured.frame.app, captured.frame.sequence, captured.frame.width,
-      captured.frame.height, LayoutReadPurpose.Editor, undefined, undefined, 'layout', task.deadline);
-    this.session.check(task);
-    const matches = layout.nodes.filter((_: UINode, index: number): boolean =>
-      sameLayoutIdentity(captured.identity, layout.identities[index]));
-    this.diagnostic('VILOX_EDITOR_READ session=' + command.sessionId + ' sequence=' + command.sequence +
-      ' sourceCaptureSeq=' + captured.frame.sequence + ' phase=type_admission purpose=' + LayoutReadPurpose.Editor +
-      ' basis=' + layout.basis + ' identity=' + JSON.stringify(captured.identity) + ' matchCount=' + String(matches.length));
-    if (matches.length !== 1) { throw new NativeTargetChanged('text editor identity changed'); }
-    const actual = matches[0];
-    // Focus is an effect of the click that precedes replace, not an admission
-    // fact: a fill may legitimately target an editor that is not yet focused.
-    if (actual.id !== captured.node.id || actual.class !== captured.node.class || actual.editable !== true ||
-        typeof actual.text !== 'string' || !actual.enabled) {
-      throw new NativeTargetChanged('text editor facts changed');
-    }
-  }
-  private async editorText(captured: CapturedTarget, command: NativeCommand, task: ExecutionTask): Promise<string> {
+  private async editorState(captured: CapturedTarget, command: NativeCommand, task: ExecutionTask): Promise<UINode> {
     const layout = await this.layout(captured.frame.app, captured.frame.sequence, captured.frame.width,
       captured.frame.height, LayoutReadPurpose.Editor, undefined, undefined, 'layout', task.deadline);
     this.session.check(task);
@@ -844,13 +823,11 @@ export class NativeExecutor implements ActPort {
     this.diagnostic('VILOX_EDITOR_READ session=' + command.sessionId + ' sequence=' + command.sequence +
       ' sourceCaptureSeq=' + captured.frame.sequence + ' phase=text_readback purpose=' + LayoutReadPurpose.Editor +
       ' basis=' + layout.basis + ' identity=' + JSON.stringify(captured.identity) + ' matchCount=' + String(matches.length));
-    if (matches.length !== 1) { throw new NativeTargetChanged('text editor identity changed'); }
+    if (matches.length !== 1) { throw new ActFailure('TARGET_FACT_UNAVAILABLE'); }
     const actual = matches[0];
-    // Readback admits no next input: a completed edit may blur, disable or
-    // move this editor. It must still be the same native editor representation.
     if (actual.id !== captured.node.id || actual.class !== captured.node.class || actual.editable !== true ||
-        typeof actual.text !== 'string') { throw new NativeTargetChanged('text editor facts changed'); }
-    return actual.text;
+        typeof actual.text !== 'string') { throw new ActFailure('TARGET_FACT_UNAVAILABLE'); }
+    return actual;
   }
   private speed(distance: number, durationMs?: number, defaultDurationMs?: number): number {
     if (durationMs === undefined) {

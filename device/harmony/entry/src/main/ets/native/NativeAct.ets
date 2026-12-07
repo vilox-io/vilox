@@ -294,9 +294,10 @@ export class NativeAct {
     const verify = request.verify; const checked = request.action.kind === 'setChecked';
     if (!checked && (verify === undefined || verify.kind === 'none')) { return; }
     const current = (): void => this.session.check(task);
+    const purpose = verify?.kind === 'valueEquals' ? LayoutReadPurpose.Editor : LayoutReadPurpose.Screen;
     for (;;) {
       current(); const token = await this.port.changeToken(current);
-      const frame = await this.port.readActFrame(request.app, current, task, LayoutReadPurpose.Screen); current();
+      const frame = await this.port.readActFrame(request.app, current, task, purpose); current();
       const node = target === undefined ? undefined : this.sameNode(frame, original, target);
       let matched = true;
       if (checked) {
@@ -603,10 +604,12 @@ export class NativeAct {
         }
         finishStage(); stage = 'act';
         timing?.start('inputTotal'); inputsStarted++;
+        const effectsBeforeInput = task.completedEffects;
         let reply: NativeExecutionReply;
         try { reply = await this.port.performAct(operation, params, frame, task, admit); }
         catch (error) {
           if (error instanceof NativeTargetChanged && !task.inFlight) {
+            if (task.completedEffects !== effectsBeforeInput) { throw new ActFailure('VERIFY_FAILED'); }
             previousScrollObservation = undefined; noNewFactRounds = 0;
             finishStage(); stage = 'wait'; continue;
           }
