@@ -656,11 +656,10 @@ internal class NativeCapture(private val ui: UiAutomation, private val session: 
         synchronized(frames) { frames[given.getString("captureSeq")] } ?: error("capture expired")
     }
 
-    fun validate(command: JSONObject, allowed: List<String>, current: () -> Unit) {
+    fun validate(command: JSONObject, current: () -> Unit) {
         current()
         val params = command.getJSONObject("params")
         val app = params.getString("app")
-        NativePreflight.require(app in allowed, NativePreflight.Code.APP_OUT_OF_SCOPE)
         val operation = command.getString("operation")
         if (operation in listOf("launch", "terminate")) return
         if (operation == "key") {

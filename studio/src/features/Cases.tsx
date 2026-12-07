@@ -43,6 +43,7 @@ import { SelectorPicker } from "./cases/SelectorPicker";
 import { apiSteps, draftSteps, parseSelector, stepTarget, stepsIssue, type StepDraft } from "./cases/steps";
 import { StepsView } from "./cases/StepsView";
 import { VersionDrawer } from "./cases/VersionDrawer";
+import { ResizeHandle, usePanelResize } from "../resizable";
 import "./cases/cases.css";
 
 type Modal = "run" | "qualify" | "debug" | "ai" | "version" | "baseline" | "check";
@@ -113,6 +114,24 @@ export default function CasesPage() {
   const savePromise = useRef<Promise<boolean> | null>(null);
   const stepTimer = useRef(0);
   const importFile = useRef<HTMLInputElement>(null);
+
+  // 三栏工作台:用例列表 / 编辑器 / 属性,左右栏宽都可拖拽记忆,左栏拖到
+  // 阈值以下吸附成纯图标列。和设备页同一套手势,同一个 resizable。
+  const leftPanel = usePanelResize({
+    storageKey: "vilox:panel:cases:left",
+    defaultWidth: 320,
+    min: 220,
+    max: 460,
+    snapBelow: 170,
+    collapsedWidth: 64,
+  });
+  const rightPanel = usePanelResize({
+    storageKey: "vilox:panel:cases:right",
+    defaultWidth: 272,
+    min: 220,
+    max: 420,
+    side: "right",
+  });
 
   const loadCaseList = useCallback(async (quiet = false) => {
     if (!workspace || !online) {
@@ -442,7 +461,11 @@ export default function CasesPage() {
       />
 
       <div className="case-layout">
-        <aside className="case-tree-pane" aria-label="用例列表">
+        <aside
+          className={"case-tree-pane" + (leftPanel.collapsed ? " is-icon-collapsed" : "")}
+          aria-label="用例列表"
+          style={{ width: leftPanel.width, flex: "0 0 auto" }}
+        >
           <div className="case-search">
             <Search size={16} strokeWidth={1.75} />
             <input
@@ -517,6 +540,7 @@ export default function CasesPage() {
             </button>
           </footer>
         </aside>
+        <ResizeHandle handleProps={leftPanel.handleProps} dragging={leftPanel.dragging} />
 
         <section className="case-main" aria-label="用例详情">
           {detailLoading && <Skeleton lines={12} />}
@@ -602,7 +626,12 @@ export default function CasesPage() {
           )}
         </section>
 
-        <aside className="case-properties" aria-label="用例属性">
+        <ResizeHandle handleProps={rightPanel.handleProps} dragging={rightPanel.dragging} />
+        <aside
+          className="case-properties"
+          aria-label="用例属性"
+          style={{ width: rightPanel.width, flex: "0 0 auto" }}
+        >
           {detail ? (
             <>
               <section className="case-property-section">

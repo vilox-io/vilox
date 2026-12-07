@@ -20,7 +20,7 @@ internal class NativeRuntime(
 ) {
     private val lifecycle = Any()
     private val createExecutor = { session: ExecutionSession ->
-        NativeExecutor(ui, session, config.allowedApps, context, userId, config.commandScript)
+        NativeExecutor(ui, session, config.systemApps, context, userId, config.commandScript)
     }
     @Volatile private var session = ExecutionSession(config.deviceId)
     private var executor = createExecutor(session)

@@ -246,3 +246,297 @@
     --purple-border: rgba(181, 154, 255, 0.22);
   }
 }
+
+/* ===== 手动主题覆盖 =====
+   外观设置(跟随系统/浅色/深色)通过 <html data-theme> 落到这里。
+   data-theme 里的声明和两套系统默认完全同值,只是优先级更高、
+   不再依赖 prefers-color-scheme。 */
+:root[data-theme="light"] {
+  color-scheme: light;
+
+  color-scheme: light;
+
+  --window-bg: #eceef1;
+  --bg: #ffffff;
+  --surface: #ffffff;
+  --surface-2: #f4f5f7;
+  --surface-3: #eaecef;
+  --control: #ffffff;
+  --border: rgba(0, 0, 0, 0.07);
+  --line-2: rgba(0, 0, 0, 0.05);
+  --border-width: 0.5px;
+  --text: #1d1d1f;
+  --text-muted: #6e6e73;
+  --text-weak: #aeaeb2;
+  --accent: #0a84ff;
+  --accent-contrast: #ffffff;
+  --ok: #34c188;
+  --warn: #f5a524;
+  --err: #e5484d;
+  --sidebar-bg: var(--window-bg);
+
+  --radius: 10px;
+  --radius-panel: 12px;
+  --radius-popover: 10px;
+  --s1: 4px;
+  --s2: 8px;
+  --s3: 12px;
+  --s4: 16px;
+  --s5: 24px;
+  --s6: 32px;
+
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif;
+  --font-mono: "SF Mono", ui-monospace, Menlo, monospace;
+  --fs-base: 13px;
+  --fs-sm: 12px;
+  --fs-xs: 11px;
+  --fs-h3: 13px;
+  --fs-h2: 16px;
+  --fs-h1: 22px;
+
+  --surface-hover: var(--surface-3);
+  --border-strong: rgba(0, 0, 0, 0.14);
+  --accent-soft: rgba(10, 132, 255, 0.10);
+  --accent-soft-hover: rgba(10, 132, 255, 0.18);
+  --accent-border: rgba(10, 132, 255, 0.32);
+  --ok-soft: rgba(52, 193, 136, 0.12);
+  --ok-border: rgba(52, 193, 136, 0.28);
+  --warn-soft: rgba(245, 165, 36, 0.12);
+  --warn-border: rgba(245, 165, 36, 0.28);
+  --err-soft: rgba(229, 72, 77, 0.12);
+  --err-border: rgba(229, 72, 77, 0.28);
+  --focus-ring: 0 0 0 2px var(--accent);
+  --panel-border: var(--border);
+  --panel-shadow: none;
+  --shadow-card: none;
+  --shadow-popover: 0 8px 24px rgba(0, 0, 0, 0.12);
+  --control-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.72);
+  --shadow-control: var(--control-highlight), 0 1px 0 rgba(0, 0, 0, 0.04);
+  --shadow-1: var(--shadow-card);
+  --shadow-2: var(--shadow-popover);
+  --overlay: rgba(0, 0, 0, 0.36);
+  --selection-bg: rgba(10, 132, 255, 0.22);
+  --scrollbar-size: 8px;
+  --scrollbar-thumb: rgba(0, 0, 0, 0.22);
+  --scrollbar-thumb-hover: rgba(0, 0, 0, 0.34);
+  --banner-height: 36px;
+  --skeleton-highlight: rgba(255, 255, 255, 0.58);
+
+  --accent-from: color-mix(in srgb, var(--accent) 100%, #ffffff 6%);
+  --accent-to: color-mix(in srgb, var(--accent) 88%, #000000);
+  --button-primary-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.18);
+  --button-primary-shadow:
+    var(--button-primary-highlight),
+    0 1px 2px rgba(10, 124, 255, 0.25);
+
+  --device-frame-bg: #14171d;
+  --device-frame-border: #2c313a;
+  --device-frame-muted: #8f99a9;
+  --device-frame-faint: #667282;
+  --device-overlay: rgba(14, 16, 20, 0.84);
+  --inspect-line: rgba(57, 184, 250, 0.4);
+  --inspect-fill: rgba(57, 184, 250, 0.16);
+  --inspect-active: #39b8fa;
+  --inspect-selected: rgba(255, 179, 71, 0.16);
+  --inspect-selected-line: #ffb347;
+  --device-inner-border: rgba(255, 255, 255, 0.06);
+  --device-drop-shadow: 0 12px 30px -22px rgba(0, 0, 0, 0.8);
+  --text-on-dark: #f4f6fa;
+
+  --shadow-subtle: var(--shadow-card);
+  --transition-fast: 120ms ease;
+  --transition: 200ms ease-out;
+
+  /* Shared aliases keep existing screens on the same foundation. */
+  --fg: var(--text);
+  --muted: var(--text-muted);
+  --text-primary: var(--text);
+  --text-secondary: var(--text-muted);
+  --text-tertiary: var(--text-weak);
+  --surface-elevated: var(--surface);
+  --surface-sunken: var(--surface-2);
+  --surface2: var(--surface-2);
+  --border-hairline: var(--border);
+  --control-bg: var(--control);
+  --control-bg-hover: var(--surface-2);
+  --control-bg-active: var(--surface-hover);
+  --control-shadow: var(--shadow-control);
+  --accent-hover: color-mix(in srgb, var(--accent) 88%, #000000);
+  --accent-pressed: color-mix(in srgb, var(--accent) 78%, #000000);
+  --accentfg: var(--accent-contrast);
+  --success: var(--ok);
+  --success-soft: var(--ok-soft);
+  --success-border: var(--ok-border);
+  --warning: var(--warn);
+  --warning-soft: var(--warn-soft);
+  --warning-border: var(--warn-border);
+  --danger: var(--err);
+  --danger-soft: var(--err-soft);
+  --danger-border: var(--err-border);
+  --gray: var(--text-muted);
+  --graybg: var(--surface-2);
+  --green: var(--ok);
+  --greenbg: var(--ok-soft);
+  --amber: var(--warn);
+  --amberbg: var(--warn-soft);
+  --red: var(--err);
+  --redbg: var(--err-soft);
+  --blue: var(--accent);
+  --info: var(--accent);
+  --info-soft: var(--accent-soft);
+  --purple: #6c4bc9;
+  --purple-soft: #f1edfd;
+  --purple-border: rgba(108, 75, 201, 0.2);
+  --purplebg: var(--purple-soft);
+
+  --radius-sm: 6px;
+  --radius-control: 6px;
+  --radius-md: var(--radius);
+  --radius-lg: var(--radius);
+  --radius-device: 24px;
+  --radius-pill: 999px;
+
+  --space-1: var(--s1);
+  --space-2: var(--s2);
+  --space-3: var(--s3);
+  --space-4: var(--s4);
+  --space-5: var(--s5);
+  --space-6: var(--s6);
+
+  --control-height-sm: 24px;
+  --control-height: 28px;
+  --control-height-lg: 32px;
+  --sidebar-width: 220px;
+  --table-row-height: 32px;
+
+  --text-2xs: var(--fs-xs);
+  --text-xs: 12px;
+  --text-sm: var(--fs-sm);
+  --text-body: var(--fs-base);
+  --text-md: var(--fs-base);
+  --text-section: var(--fs-h3);
+  --text-lg: var(--fs-h3);
+  --text-xl: var(--fs-h2);
+  --text-page-title: var(--fs-h1);
+  --text-metric: var(--fs-h2);
+  --text-2xl: var(--fs-h1);
+  --text-display: 24px;
+  --text-glyph: 32px;
+  --text-device-glyph: 32px;
+
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+
+  color-scheme: dark;
+
+  --window-bg: #131518;
+  --bg: #1b1e23;
+  --surface: #21252b;
+  --surface-2: #272b32;
+  --surface-3: #2f343d;
+  --control: #23272e;
+  --border: rgba(255, 255, 255, 0.08);
+  --line-2: rgba(255, 255, 255, 0.05);
+  --text: #f5f6f8;
+  --text-muted: #a7adb7;
+  --text-weak: #6e7480;
+  --accent: #3b82f6;
+  --accent-contrast: #ffffff;
+  --ok: #34c188;
+  --warn: #f5a524;
+  --err: #e5484d;
+  --sidebar-bg: var(--window-bg);
+
+  --surface-hover: var(--surface-3);
+  --border-strong: rgba(255, 255, 255, 0.14);
+  --accent-soft: rgba(59, 130, 246, 0.13);
+  --accent-soft-hover: rgba(59, 130, 246, 0.19);
+  --accent-border: rgba(59, 130, 246, 0.30);
+  --ok-soft: rgba(52, 193, 136, 0.12);
+  --ok-border: rgba(52, 193, 136, 0.28);
+  --warn-soft: rgba(245, 165, 36, 0.12);
+  --warn-border: rgba(245, 165, 36, 0.28);
+  --err-soft: rgba(229, 72, 77, 0.12);
+  --err-border: rgba(229, 72, 77, 0.28);
+  --focus-ring: 0 0 0 2px color-mix(in srgb, var(--accent) 65%, transparent);
+  --panel-border: var(--border);
+  --panel-shadow: none;
+  --shadow-card: none;
+  --shadow-popover: 0 8px 24px rgba(0, 0, 0, 0.5), 0 0 0 0.5px rgba(255, 255, 255, 0.08);
+  --control-highlight: none;
+  --shadow-control: none;
+  --shadow-1: none;
+  --shadow-2: none;
+  --overlay: rgba(0, 0, 0, 0.62);
+  --selection-bg: rgba(59, 130, 246, 0.30);
+  --scrollbar-thumb: rgba(255, 255, 255, 0.22);
+  --scrollbar-thumb-hover: rgba(255, 255, 255, 0.34);
+  --skeleton-highlight: rgba(255, 255, 255, 0.06);
+
+  --accent-from: color-mix(in srgb, var(--accent) 100%, #ffffff 8%);
+  --accent-to: color-mix(in srgb, var(--accent) 90%, #000000);
+  --button-primary-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.18);
+  --button-primary-shadow:
+  var(--button-primary-highlight),
+  0 4px 14px -4px rgba(10, 132, 255, 0.45);
+
+  --device-frame-bg: #090b0e;
+  --device-frame-border: #303640;
+  --device-frame-muted: #a0a9b6;
+  --device-frame-faint: #727c8a;
+  --device-overlay: rgba(10, 12, 16, 0.9);
+  --inspect-line: rgba(91, 198, 255, 0.42);
+  --inspect-fill: rgba(72, 185, 245, 0.18);
+  --inspect-active: #63c9ff;
+  --inspect-selected: rgba(255, 186, 91, 0.18);
+  --inspect-selected-line: #ffc06a;
+  --device-inner-border: rgba(255, 255, 255, 0.08);
+  --device-drop-shadow: 0 14px 36px -22px rgba(0, 0, 0, 0.95);
+  --text-on-dark: #f7f8fa;
+
+  --accent-hover: color-mix(in srgb, var(--accent) 88%, #ffffff);
+  --accent-pressed: color-mix(in srgb, var(--accent) 78%, #ffffff);
+  --purple: #b59aff;
+  --purple-soft: rgba(148, 112, 235, 0.16);
+  --purple-border: rgba(181, 154, 255, 0.22);
+}
+
+/* ===== 主题色覆盖 =====
+   只改 accent 一组变量,衍生色(accent-soft/border/from/to)都引用
+   var(--accent) 或用 color-mix 现算,所以一处覆盖全站生效。 */
+:root[data-accent="violet"] {
+  --accent: #8b5cf6;
+  --accent-soft: rgba(139, 92, 246, 0.13);
+  --accent-soft-hover: rgba(139, 92, 246, 0.19);
+  --accent-border: rgba(139, 92, 246, 0.32);
+}
+
+:root[data-accent="green"] {
+  --accent: #22a06b;
+  --accent-soft: rgba(34, 160, 107, 0.13);
+  --accent-soft-hover: rgba(34, 160, 107, 0.19);
+  --accent-border: rgba(34, 160, 107, 0.32);
+}
+
+:root[data-accent="orange"] {
+  --accent: #e0822f;
+  --accent-soft: rgba(224, 130, 47, 0.13);
+  --accent-soft-hover: rgba(224, 130, 47, 0.19);
+  --accent-border: rgba(224, 130, 47, 0.34);
+}
+
+:root[data-accent="red"] {
+  --accent: #e5484d;
+  --accent-soft: rgba(229, 72, 77, 0.12);
+  --accent-soft-hover: rgba(229, 72, 77, 0.18);
+  --accent-border: rgba(229, 72, 77, 0.32);
+}
+
+:root[data-accent="graphite"] {
+  --accent: #8a919e;
+  --accent-soft: rgba(138, 145, 158, 0.14);
+  --accent-soft-hover: rgba(138, 145, 158, 0.2);
+  --accent-border: rgba(138, 145, 158, 0.36);
+}

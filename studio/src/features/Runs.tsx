@@ -9,6 +9,7 @@ import {
   RotateCcw,
   Search,
   SquareCode,
+  X,
 } from "lucide-react";
 import { useStudio } from "../StudioContext";
 import { uploadEngineFile } from "../engine-upload";
@@ -62,6 +63,7 @@ import {
 } from "../ui";
 import { LiveRun, RunStats, RunStatusBadge, countCells } from "./LiveRun";
 import { AssertionSummary, RunTrace, useEngineFile } from "./RunTrace";
+import { CodeView } from "./cases/CodeView";
 import { RunAttachments } from "./RunAttachments";
 import { ReportAppReceipts } from "./ReportAppReceipts";
 import { ReportDeviceSnapshots } from "./ReportDeviceSnapshots";
@@ -725,6 +727,8 @@ function RunDetail({
   mockBusy,
   onExportCell,
   exportBusy,
+  onClose,
+  open = true,
 }: {
   workspace: string;
   run: RunPlan;
@@ -746,6 +750,8 @@ function RunDetail({
   mockBusy: boolean;
   onExportCell: () => void;
   exportBusy: boolean;
+  onClose?: () => void;
+  open?: boolean;
 }) {
   const [tab, setTab] = useState<DetailTab>("steps");
   const selectedStep = steps.find(step => step.index === selectedStepIndex);
@@ -763,10 +769,21 @@ function RunDetail({
     setTab("steps");
   }, [cell.caseId, cell.deviceId]);
   return (
-    <aside className="s4-runs-detail s4-runs-pane" aria-label="结果详情">
+    <aside
+      className={"s4-runs-detail s4-runs-pane" + (open ? " is-open" : "")}
+      aria-label="结果详情"
+    >
       <div className="s4-pane-head">
         <span className="s4-pane-title">详情</span>
         <RunStatusBadge status={cell.status} />
+        <button
+          type="button"
+          className="s4-detail-close"
+          aria-label="关闭详情"
+          onClick={onClose}
+        >
+          <X size={16} strokeWidth={1.75} />
+        </button>
       </div>
       <div className="s4-detail-scroll">
         <div className="s4-detail-head">
@@ -883,6 +900,7 @@ export default function RunsPage() {
   const [caseIndex, setCaseIndex] = useState<Map<string, CaseSummary>>(new Map());
   const [selectedRunId, setSelectedRunId] = useState("");
   const [selectedCellKey, setSelectedCellKey] = useState("");
+  const [detailHidden, setDetailHidden] = useState(false);
   const [loaded, setLoaded] = useState<RunGet | null>(null);
   const [listLoading, setListLoading] = useState(false);
   const [listError, setListError] = useState("");
@@ -920,6 +938,7 @@ export default function RunsPage() {
     setRuns([]);
     setSelectedRunId("");
     setSelectedCellKey("");
+    setDetailHidden(false);
     setLoaded(null);
     setListError("");
     setDetailError("");
@@ -1030,7 +1049,6 @@ export default function RunsPage() {
 
   const selectedRun = loaded?.run.runId === selectedRunId ? loaded.run : undefined;
   const selectedResult = selectedRun ? loaded?.result ?? null : null;
-  const sourceLines = useMemo(() => sourceText.replace(/\r\n/g, "\n").split("\n"), [sourceText]);
   const matrix = useMemo(
     () => buildMatrix(selectedRun, selectedResult, caseIndex),
     [selectedRun, selectedResult, caseIndex],
@@ -1430,7 +1448,10 @@ export default function RunsPage() {
                     deviceIds={matrix.deviceIds}
                     devices={deviceList}
                     selectedKey={selectedCellKey}
-                    onSelect={cell => setSelectedCellKey(cellKey(cell.caseId, cell.deviceId))}
+                    onSelect={cell => {
+                      setSelectedCellKey(cellKey(cell.caseId, cell.deviceId));
+                      setDetailHidden(false);
+                    }}
                     onShowSource={setSourcePath}
                   />
                 </div>
@@ -1466,6 +1487,8 @@ export default function RunsPage() {
             mockBusy={mockBusy}
             onExportCell={() => void handleExport(selectedCellWithTitle)}
             exportBusy={exportBusy}
+            onClose={() => setDetailHidden(true)}
+            open={!detailHidden}
           />
         ) : (
           <aside className="s4-runs-detail s4-runs-pane" aria-label="结果详情">
@@ -1520,13 +1543,8 @@ export default function RunsPage() {
         ) : sourceError ? (
           <p className="s4-inline-error" role="alert">{sourceError}</p>
         ) : sourceText ? (
-          <div className="s4-code-block s4-source-code" aria-label={`${sourcePath} 源码`}>
-            {sourceLines.map((line, index) => (
-              <div className="s4-source-line" key={index}>
-                <span className="s4-source-number">{index + 1}</span>
-                <code>{line || " "}</code>
-              </div>
-            ))}
+          <div className="s4-source-editor" aria-label={`${sourcePath} 源码`}>
+            <CodeView key={sourcePath} value={sourceText} readOnly ariaLabel={`${sourcePath} 源码`} />
           </div>
         ) : (
           <EmptyState title="没有源码" description="这个用例文件没有可显示的源码。" />

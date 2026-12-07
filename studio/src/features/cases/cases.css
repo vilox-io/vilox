@@ -42,8 +42,7 @@
 }
 
 .case-layout {
-  display: grid;
-  grid-template-columns: 320px minmax(0, 1fr) 272px;
+  display: flex;
   flex: 1 1 auto;
   min-height: 0;
 }
@@ -183,9 +182,52 @@
   font-size: 11px;
 }
 
+/* 左栏图标吸附:拖到阈值以下,列表收成纯图标列。分组名、搜索框、
+   标题副文、底部计数都隐去,只留文件图标和已验证小标——和设备列表
+   同一套 macOS 侧边栏手势。 */
+.case-tree-pane.is-icon-collapsed .case-search input,
+.case-tree-pane.is-icon-collapsed .case-tree-group h2,
+.case-tree-pane.is-icon-collapsed .case-tree-copy,
+.case-tree-pane.is-icon-collapsed .case-tree-footer span {
+  display: none;
+}
+
+.case-tree-pane.is-icon-collapsed .case-search {
+  justify-content: center;
+  margin-inline: 8px;
+  padding: 0;
+}
+
+.case-tree-pane.is-icon-collapsed .case-tree-scroll {
+  padding-inline: 6px;
+}
+
+.case-tree-pane.is-icon-collapsed .case-tree-row {
+  justify-content: center;
+  min-height: 36px;
+  padding-inline: 0;
+  position: relative;
+}
+
+.case-tree-pane.is-icon-collapsed .case-tree-row.is-selected {
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+.case-tree-pane.is-icon-collapsed .case-verified {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+}
+
+.case-tree-pane.is-icon-collapsed .case-tree-footer {
+  justify-content: center;
+  padding: 0;
+}
+
 .case-main {
   display: flex;
   flex-direction: column;
+  flex: 1 1 auto;
   min-width: 0;
   padding: 16px 20px 0;
 }
@@ -270,37 +312,6 @@
   min-height: 0;
   padding: 12px 0 16px;
   overflow: auto;
-}
-
-.case-code-editor {
-  height: 100%;
-  min-height: 320px;
-  overflow: hidden;
-  border: var(--border-width) solid var(--border);
-  border-radius: 8px;
-  background: var(--surface);
-}
-
-.case-code-editor .cm-ts-keyword {
-  color: var(--accent);
-}
-
-.case-code-editor .cm-ts-string {
-  color: var(--ok);
-}
-
-.case-code-editor .cm-ts-number {
-  color: var(--warn);
-}
-
-.case-code-editor .cm-ts-comment {
-  color: var(--text-weak);
-  font-style: italic;
-}
-
-.case-code-editor .cm-ts-type {
-  color: var(--text-muted);
-  font-weight: 600;
 }
 
 .case-code-editor .cm-ts-property {
@@ -1148,11 +1159,13 @@
 }
 
 @media (max-width: 1180px) {
-  .case-layout {
-    grid-template-columns: 280px minmax(0, 1fr);
+  /* 窄屏收掉属性栏,编辑器 + 列表两栏够用;右栏拖柄随栏一起隐去。 */
+  .case-properties {
+    display: none;
   }
 
-  .case-properties {
+  /* 右栏拖柄在 properties 之前,用前向兄弟关系选中它。 */
+  .case-layout > .resize-handle:has(+ .case-properties) {
     display: none;
   }
 }
@@ -1163,10 +1176,17 @@
   }
 
   .case-layout {
-    grid-template-columns: 1fr;
+    flex-direction: column;
+  }
+
+  /* 纵向堆叠时栏宽交给内容,拖柄没有意义。 */
+  .case-layout .resize-handle {
+    display: none;
   }
 
   .case-tree-pane {
+    width: auto !important;
+    flex: 0 0 auto;
     max-height: 260px;
     border-right: 0;
     border-bottom: 1px solid var(--border);

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Braces, Check, Copy, X } from "lucide-react";
+import { Braces, Check, Copy, FileWarning, X } from "lucide-react";
 import { toast } from "../../ui";
 import type { MockRule } from "../../generated/protocol";
 import {
@@ -180,7 +180,16 @@ export function FlowInspector({
             <span />
           </div>
         )}
-        {error && <p className="mock-inline-error">{error}</p>}
+        {error && (
+          <div className="mock-detail-error" role="alert">
+            <FileWarning size={24} strokeWidth={1.5} aria-hidden="true" />
+            <strong>这条请求的详情已不可用</strong>
+            <p>{error}</p>
+            <p className="mock-detail-error-hint">
+              引擎已释放这条流量的正文，重新触发请求后即可查看完整详情。
+            </p>
+          </div>
+        )}
         {flow?.error && <p className="mock-inline-error">{flow.error}</p>}
         {flow && !loading && tab === "request" && (
           <div className="mock-request-pane">

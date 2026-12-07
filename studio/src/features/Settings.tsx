@@ -1,13 +1,19 @@
-import { FolderKanban, Info, KeyRound } from "lucide-react";
+import { Cpu, FolderKanban, Info, KeyRound, Palette, SlidersHorizontal } from "lucide-react";
 import { useStudio } from "../StudioContext";
 import { SETTINGS_TABS, type SettingsTab } from "../navigation";
 import { PageHeader } from "../ui";
 import { WorkspaceManagement } from "./WorkspaceManagement";
 import { About } from "./settings/About";
+import { Appearance } from "./settings/Appearance";
 import { EnvironmentVariables } from "./settings/EnvironmentVariables";
+import { General } from "./settings/General";
+import { ModelSettings } from "./ModelSettings";
 import "../styles/settings.css";
 
 const TABS = [
+  { id: "general", icon: SlidersHorizontal },
+  { id: "appearance", icon: Palette },
+  { id: "model", icon: Cpu },
   { id: "env", icon: KeyRound },
   { id: "workspace", icon: FolderKanban },
   { id: "about", icon: Info },
@@ -15,7 +21,7 @@ const TABS = [
 
 export function Settings({ tab }: { tab?: SettingsTab }) {
   const { workspace, navigate } = useStudio();
-  const selected: SettingsTab = tab ?? (workspace ? "env" : "about");
+  const selected: SettingsTab = tab ?? (workspace ? "general" : "about");
 
   return (
     <div className="settings-page">
@@ -39,6 +45,9 @@ export function Settings({ tab }: { tab?: SettingsTab }) {
           <header className="settings-pane-head">
             <h2>{SETTINGS_TABS[selected]}</h2>
           </header>
+          {selected === "general" && <General />}
+          {selected === "appearance" && <Appearance />}
+          {selected === "model" && <ModelSettings />}
           {selected === "env" && <EnvironmentVariables />}
           {selected === "workspace" && <WorkspaceManagement />}
           {selected === "about" && <About />}

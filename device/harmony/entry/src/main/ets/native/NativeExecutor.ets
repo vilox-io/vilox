@@ -36,13 +36,12 @@ export class NativeExecutor implements ActPort {
   private frames: Array<NodeFrame> = [];
   private frameBytes: number = 0;
   private session: ExecutionSession;
-  private allowed: Array<string>;
   private pendingCapture?: PendingCapture;
   private actFrame?: ActFrame;
   private output: (message: string) => void;
-  constructor(session: ExecutionSession, allowed: Array<string>, driver: UiTestBackend,
+  constructor(session: ExecutionSession, driver: UiTestBackend,
     output: (message: string) => void) {
-    this.session = session; this.allowed = allowed; this.driver = driver;
+    this.session = session; this.driver = driver;
     this.output = output;
   }
   diagnostic(message: string): void { this.output(message); }
@@ -63,7 +62,7 @@ export class NativeExecutor implements ActPort {
       readAPI = 'UiWindow.getBundleName';
       const app = await window.getBundleName();
       outcome = 'completed';
-      return this.allowed.includes(app) ? app : 'unknown';
+      return app === '' ? 'unknown' : app;
     } catch (error) {
       outcome = error instanceof NativeReadAbandoned ? 'abandoned' : error instanceof NativeAPIFailure ? 'sdk_exception' : 'failed';
       sdkCode = nativeSDKCode(error as Object);
@@ -102,7 +101,7 @@ export class NativeExecutor implements ActPort {
     return result;
   }
   async act(request: NativeActRequest, task: ExecutionTask): Promise<NativeActResult> {
-    const action = new NativeAct(this.session, this.allowed, this);
+    const action = new NativeAct(this.session, this);
     return action.execute(request, task);
   }
   async changeToken(current: () => void): Promise<string | undefined> {
@@ -899,7 +898,7 @@ export class NativeExecutor implements ActPort {
   private async executeOwned(command: NativeCommand, task: ExecutionTask, coordinateNodes?: Array<UINode>): Promise<OperationCompletion> {
     const p = command.params as Params;
     if (command.sessionId !== this.session.id || this.session.status().state !== 'running') { return this.completion( 'rejected', 'sessionId changed before execution'); }
-    if (this.allowed.indexOf(p.app) < 0) { return this.completion( 'rejected', 'App outside explicit bootstrap scope'); }
+    if (p.app === undefined || p.app === '') { return this.completion( 'rejected', 'invalid_App_identity'); }
     if (command.operation === 'terminate') {
       if (!/^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+$/.test(p.app)) { return this.completion( 'rejected', 'invalid_App_identity'); }
       let result: abilityDelegatorRegistry.ShellCmdResult | undefined;

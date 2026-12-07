@@ -40,7 +40,7 @@ internal fun nativeActSupport(sdk: Int): JSONObject = JSONObject()
     .put("captureKinds", org.json.JSONArray(listOf("none", "afterScreenshot", "afterTreeDiff")))
 
 /** Operation selection is separate from capture and from the owned event sequence. */
-internal class NativeExecutor(private val ui: UiAutomation, private val session: ExecutionSession, private val allowed: List<String>, private val context: Context, private val userId: Int, commandScript: String) {
+internal class NativeExecutor(private val ui: UiAutomation, private val session: ExecutionSession, private val systemApps: List<String>, private val context: Context, private val userId: Int, commandScript: String) {
     private data class InputGeometryFact(val phase: String, val time: Long, val index: Int,
         val event: NativeEvent?, val geometry: InputDisplayGeometry?, val errorType: String?,
         val guardActive: Boolean, val contactOpen: Boolean, val accepted: Boolean?,
@@ -59,11 +59,13 @@ internal class NativeExecutor(private val ui: UiAutomation, private val session:
     private var pointerTiming: MutableList<PointerTiming>? = null
     private var pressCadence: MutableList<PressCadenceFact>? = null
     private var activeAct: NativeActRequest? = null
+    @Volatile private var selectedApp: String? = null
+    private val observationScope: (String) -> Boolean = { app -> app in systemApps || app == selectedApp }
     @Suppress("DEPRECATION")
     private val capture = NativeCapture(ui, session,
         displayRotation = { inputDisplay.rotation },
         displaySize = { android.graphics.Point().also { inputDisplay.getRealSize(it) } },
-        inScope = allowed::contains)
+        inScope = observationScope)
     private val appCommand = AppCommand(ui, commandScript, userId)
     @Suppress("DEPRECATION")
     private val appFocus = AppFocus(ui, userId,
@@ -71,7 +73,7 @@ internal class NativeExecutor(private val ui: UiAutomation, private val session:
         Build.VERSION.SDK_INT)
 
     init {
-        require(allowed.isNotEmpty()) { "explicit native App scope required" }
+        require(systemApps.isNotEmpty()) { "system native Apps required" }
         require(userId >= 0) { "explicit Android user required" }
     }
     fun observe(projection: String, current: () -> Unit): JSONObject = capture.observe(projection, current)
@@ -80,7 +82,7 @@ internal class NativeExecutor(private val ui: UiAutomation, private val session:
     fun appContext(expectedSessionId: String, current: () -> Unit = {}): JSONObject {
         current()
         require(expectedSessionId == session.id) { "execution session changed" }
-        val app = appFocus.current(current)?.takeIf { it in allowed } ?: "unknown"
+        val app = appFocus.current(current) ?: "unknown"
         current()
         return JSONObject().put("deviceId", session.deviceId).put("sessionId", session.id).put("appContext", app)
     }
@@ -90,13 +92,14 @@ internal class NativeExecutor(private val ui: UiAutomation, private val session:
 
     fun act(request: NativeActRequest, task: ExecutionSession.Task, callerCurrent: () -> Unit): NativeActResult {
         val check = { session.checkCurrent(task); callerCurrent() }
-        if (request.app !in allowed) return NativeActResult(request.actionId, request.sessionId, "not_applied", "APP_OUT_OF_SCOPE",
+        if (request.app.isBlank()) return NativeActResult(request.actionId, request.sessionId, "not_applied", "INVALID_REQUEST",
             timing = dev.vilox.mobile.protocol.NativeActTiming(0, 0, 0, 0))
+        selectedApp = request.app
         val scoped = object : ActDriver by actDriver {
             override fun input(action: NativeActAction, target: ActTarget?, destination: ActTarget?, current: () -> Unit): InputCompletion {
                 val scopedCurrent = {
                     current()
-                    ui.withObservationRoot(allowed::contains) { root ->
+                    ui.withObservationRoot(observationScope) { root ->
                         if (root?.packageName?.toString() != request.app) throw NativeActAbort("APP_NOT_FOREGROUND")
                     }
                 }
@@ -624,7 +627,7 @@ internal class NativeExecutor(private val ui: UiAutomation, private val session:
         val app=params.getString("app")
         val args:List<String>
         try {
-            require(app in allowed) { "App outside explicit scope" }
+            require(app.isNotBlank()) { "App identity required" }
             args=if(operation=="terminate")appCommand.terminationArguments(app) else {
                 val intent=requireNotNull(context.packageManager.getLaunchIntentForPackage(app)) { "App launcher unavailable" }
                 require(intent.component?.packageName==app) { "App launcher identity changed" }
@@ -648,6 +651,7 @@ internal class NativeExecutor(private val ui: UiAutomation, private val session:
             if (operation == "launch") result.logLaunchFailure(command.getString("requestId"), session.id, sequence, failure)
             return session.finish(admitted, "failed", failure, true)
         }
+        if (operation == "launch") selectedApp = app
         return session.finish(admitted,"completed",if (operation == "launch") "ActivityManager_launch_accepted" else "ActivityManager_"+operation+"_completed")
     }
 
@@ -661,7 +665,7 @@ internal class NativeExecutor(private val ui: UiAutomation, private val session:
         var pointerEvidence: JSONObject? = null
         try {
             NativePreflight.stage(NativePreflight.Code.GEOMETRY) {
-                capture.validate(command, allowed) { session.checkCurrent(admitted) }
+                capture.validate(command) { session.checkCurrent(admitted) }
             }
             if (operation in listOf("tap", "longPress", "doubleTap", "swipe", "gesture", "drag", "pinch")) {
                 pointerGeometry = capture.pointerGeometry(command)
@@ -809,7 +813,7 @@ internal class NativeExecutor(private val ui: UiAutomation, private val session:
         } catch (error: Exception) { return session.finish(admitted, "rejected", NativePreflight.terminalBasis(error)) }
         val current = { session.checkCurrent(admitted) }
         val completion = pointerGeometry?.let { runPointerInput(it, requireNotNull(pointerEvidence), current,
-            { capture.validate(command, allowed, current) }, body,
+            { capture.validate(command, current) }, body,
             checkFirstContact = operation in setOf("tap", "longPress", "doubleTap"),
             checkLaterContacts = operation != "doubleTap") }
             ?: InputSequence(sink, current, capture::generation).run(body)

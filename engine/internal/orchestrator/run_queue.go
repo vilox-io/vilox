@@ -191,15 +191,16 @@ func (o *Orchestrator) executeDeviceBatch(deviceID string, batch []*queuedCell) 
 		return
 	}
 	batch = runnable
-	// A run never asks the user about preparation: the executor carried by
-	// this runtime is installed once per device when the first batch needs it.
+	// A run never asks the user about preparation: the executor is installed
+	// once per device by the operator on the devices page, and a batch whose
+	// device carries no live session fails at this boundary instead.
 	// Preparation failure is terminal for every cell of this batch on this
 	// device; it is never retried inside the same run because all of this
 	// run's cells for one device share this single batch.
 	// Concurrent runs of the same device serialize here: the second one sees
 	// the prepared session the first one established instead of preparing
 	// again or failing on a transient DEVICE_BUSY.
-	prepErr := o.ensureRunDevicePrepared(ctx, deviceID, batch[0].state.workspace)
+	prepErr := o.ensureRunDevicePrepared(ctx, deviceID)
 	if prepErr != nil {
 		code := errs.CodeOf(prepErr)
 		if code == "" {
@@ -300,14 +301,16 @@ func (batchCommands) RunFile(ctx context.Context, command providers.Command, pat
 }
 
 // ensureRunDevicePrepared only verifies that this device carries a live
-// session prepared for this workspace. Preparation is never a run's side
-// effect: installing executors and changing device settings is the operator's
-// explicit act on the device page, and a run that would need it fails at the
-// batch boundary instead. Runs of the same device serialize on the per-device
-// mutex, which remains the fence between a device-page preparation (held by
-// the studio owner) and this verification — without it a run could read the
-// prepared map mid-install.
-func (o *Orchestrator) ensureRunDevicePrepared(ctx context.Context, deviceID, workspace string) error {
+// prepared session. Preparation binds to the device, not to one workspace:
+// the executor installed on the device serves every workspace, while each
+// run's own workspace scope is enforced per operation. Preparation is never
+// a run's side effect: installing executors and changing device settings is
+// the operator's explicit act on the device page, and a run that would need
+// it fails at the batch boundary instead. Runs of the same device serialize
+// on the per-device mutex, which remains the fence between a device-page
+// preparation (held by the studio owner) and this verification — without it
+// a run could read the prepared map mid-install.
+func (o *Orchestrator) ensureRunDevicePrepared(ctx context.Context, deviceID string) error {
 	// The authority's lock is the same one PrepareDevice holds across the
 	// whole install: the check either runs before a preparation begins or
 	// after its session is complete, never against a half-written one.
@@ -318,8 +321,8 @@ func (o *Orchestrator) ensureRunDevicePrepared(ctx context.Context, deviceID, wo
 	if err != nil {
 		return err
 	}
-	if live.SessionID == "" || o.Authority.PreparedWorkspace(deviceID) != workspace {
-		return errors.New("DEVICE_NOT_PREPARED: prepare this device for the current workspace on the devices page first")
+	if live.SessionID == "" {
+		return errors.New("DEVICE_NOT_PREPARED: prepare this device on the devices page first")
 	}
 	return nil
 }

@@ -1,12 +1,15 @@
 /* 统一页头规范：所有页面同一个页头——52px 高、15px 标题、左右 20/16px 边距、
    底部一条 hairline。工作台页（设备/运行/抓包）的内嵌顶栏用同一组数值，
    文档页（首页/用例/插件/设置）用这一个组件，两边不再各长各的样。 */
+/* 页头不再靠负 margin 突破 shell-main 的居中留白:文档页自己在 1280px
+   栏宽内正常留白,工作台页(设备/用例/运行/抓包/首页)的 shell-main 已经
+   padding 归零,页头直接以 var(--s4)/var(--s5) 的内边距贴内容区两边。
+   负 margin 在 padding 归零的容器里会把页头推出窗口边缘。 */
 .ui-page-header {
   display: flex;
   align-items: center;
   min-height: 52px;
-  margin: 0 calc(var(--s5) * -1);
-  padding: 0 var(--s5);
+  padding: 0 var(--s5) 0 var(--s4);
   border-bottom: var(--border-width) solid var(--border);
 }
 
@@ -828,6 +831,7 @@ button.ui-list-row:disabled {
   display: flex;
   align-items: center;
   width: 100%;
+  height: auto;
   min-height: var(--control-height);
   padding: 0 var(--s2);
   border: 0;
@@ -1109,7 +1113,7 @@ button.ui-list-row:disabled {
 .ui-stat {
   min-width: 0;
   padding: 0 20px;
-  border-left: var(--border-width) solid var(--border);
+  border-left: 0;
 }
 
 .ui-stat:first-child {
@@ -1240,4 +1244,3 @@ button.ui-list-row:disabled {
     padding-inline: var(--s4);
   }
 }
-

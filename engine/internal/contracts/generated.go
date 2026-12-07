@@ -4,7 +4,7 @@ package contracts
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "18f4bec1602abb15b33b0de2b0a57fbe019e65e24465b97142d27b9a8d8b8eb3"
+const SchemaHash = "763a8bfc2702be976ef06388c4cd911c5423c1814c6344094c674ac1299c74ea"
 const NativeSchemaHash = "9c9253fac2372845df9fdb836112371fd0451df68e67aaa35024055f9fdb1e9c"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
@@ -975,20 +975,19 @@ type DeviceProxy struct {
 	Mode    string `json:"mode"`
 }
 type DeviceSummary struct {
-	DeviceID          string      `json:"deviceId"`
-	Name              string      `json:"name"`
-	Platform          string      `json:"platform"`
-	Kind              string      `json:"kind"`
-	Connection        string      `json:"connection"`
-	OSVersion         string      `json:"osVersion,omitempty,omitzero"`
-	State             string      `json:"state"`
-	OccupiedBy        string      `json:"occupiedBy,omitempty,omitzero"`
-	OccupiedRun       string      `json:"occupiedRun,omitempty,omitzero"`
-	OccupiedCase      string      `json:"occupiedCase,omitempty,omitzero"`
-	PreparedWorkspace string      `json:"preparedWorkspace,omitempty,omitzero"`
-	Ready             bool        `json:"ready,omitempty,omitzero"`
-	Proxy             DeviceProxy `json:"proxy,omitempty,omitzero"`
-	Ca                Readiness   `json:"ca,omitempty,omitzero"`
+	DeviceID     string      `json:"deviceId"`
+	Name         string      `json:"name"`
+	Platform     string      `json:"platform"`
+	Kind         string      `json:"kind"`
+	Connection   string      `json:"connection"`
+	OSVersion    string      `json:"osVersion,omitempty,omitzero"`
+	State        string      `json:"state"`
+	OccupiedBy   string      `json:"occupiedBy,omitempty,omitzero"`
+	OccupiedRun  string      `json:"occupiedRun,omitempty,omitzero"`
+	OccupiedCase string      `json:"occupiedCase,omitempty,omitzero"`
+	Ready        bool        `json:"ready,omitempty,omitzero"`
+	Proxy        DeviceProxy `json:"proxy,omitempty,omitzero"`
+	Ca           Readiness   `json:"ca,omitempty,omitzero"`
 }
 type DiscoveryFailure struct {
 	Platform    string `json:"platform"`
@@ -2672,4 +2671,4 @@ var Methods = map[string]MethodInfo{
 	"attempt.op":           {"attempt", false, false, "required", "", "", "", "attempt.op through the authoritative Vilox Engine.", "caller", false},
 }
 
-var NativeSourceHashes = map[string]string{"android": "12f566130f664e883287a622a3b3f9271ce75445317aa83770fe18c7d7837024", "ios": "d9493f70de7f982981105e1fdde378c5783f4711b4ea2cb18598bbc880ba4a56", "harmony": "42e0ebe62061925193a26b3c0f524b0f036384c94fce30340dd6917046830cde"}
+var NativeSourceHashes = map[string]string{"android": "f7ffe07072164a6c6ef20fef4fe47f834642d8985d456cc001905521d00afdb7", "ios": "db5b146f74f6cb1e687a2ac121daaf7b3d9136da703a39d31710aa12f383a48e", "harmony": "64c3e7cd6a16e7d0b12524e02258b42ab52d3d6858c50fe4bd03d18757d20007"}
