@@ -388,7 +388,7 @@ summary:hover{
   z-index: 2;
   height: 100vh;
   overflow: visible;
-  padding: 0 var(--s3) var(--s3);
+  padding: var(--s2) var(--s3) var(--s3);
   background: transparent;
   border-right: 0;
   display: flex;
@@ -397,8 +397,8 @@ summary:hover{
 .sidebar-brand{
   display: flex;
   align-items: center;
-  gap: var(--s2);
-  min-height: 40px;
+  gap: var(--s3);
+  min-height: 44px;
   padding: 0 var(--s1);
   margin-bottom: var(--s3);
 }
@@ -1129,7 +1129,8 @@ summary:hover{
 .shell-alerts{
   display: grid;
   gap: var(--s2);
-  margin: var(--s3) 0;
+  margin: 0;
+  padding: var(--s2) var(--s5) var(--s2) var(--s4);
 }
 .shell-alerts:empty{
   display: none;
