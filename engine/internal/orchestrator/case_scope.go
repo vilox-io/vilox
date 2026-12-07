@@ -20,11 +20,13 @@ import (
 )
 
 type CaseSummary struct {
-	Path      string   `json:"path"`
-	Title     string   `json:"title"`
-	Platforms []string `json:"platforms"`
-	Verified  bool     `json:"verified"`
-	LastRunID string   `json:"lastRunId,omitempty"`
+	Path        string   `json:"path"`
+	Title       string   `json:"title"`
+	Platforms   []string `json:"platforms"`
+	Verified    bool     `json:"verified"`
+	LastRunID   string   `json:"lastRunId,omitempty"`
+	PackageID   string   `json:"packageId,omitempty"`
+	Publishable bool     `json:"publishable,omitempty"`
 }
 
 type CaseView struct {
@@ -167,11 +169,12 @@ func (o *Orchestrator) qualificationMarks(ctx context.Context, workspace string)
 }
 
 func (o *Orchestrator) ListCases(ctx context.Context, workspace string) ([]CaseSummary, error) {
-	_, root, err := o.caseRoot(ctx, workspace)
+	w, root, err := o.caseRoot(ctx, workspace)
 	if err != nil {
 		return nil, err
 	}
 	defer root.Close()
+	workspaceRoot := w.Root
 	marks, err := o.qualificationMarks(ctx, workspace)
 	if err != nil {
 		return nil, err
@@ -206,6 +209,11 @@ func (o *Orchestrator) ListCases(ctx context.Context, workspace string) ([]CaseS
 		item := CaseSummary{Path: relative, Title: title, Platforms: platforms}
 		if mark, exists := marks[relative]; exists {
 			item.Verified, item.LastRunID = mark.verified, mark.lastRunID
+		}
+		manifest, found, manifestErr := caseManifestForEntry(workspaceRoot, relative)
+		if manifestErr == nil && found && strings.HasPrefix(relative, "cases/"+manifest.ID+"/") {
+			item.PackageID = manifest.ID
+			item.Publishable = true
 		}
 		items = append(items, item)
 		return nil

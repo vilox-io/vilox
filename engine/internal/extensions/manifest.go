@@ -75,15 +75,23 @@ type Action struct {
 // requires, the plugin command that executes it, and JSON schemas the Engine
 // validates input and output against.
 type Operation struct {
-	ID          string          `json:"id"`
-	Name        string          `json:"name"`
-	Description string          `json:"description,omitempty"`
-	Effect      string          `json:"effect"`
-	Guard       string          `json:"guard,omitempty"`
-	Command     string          `json:"command"`
-	Input       json.RawMessage `json:"input,omitempty"`
-	Output      json.RawMessage `json:"output,omitempty"`
-	CLI         *OperationCLI   `json:"cli,omitempty"`
+	ID             string          `json:"id"`
+	Name           string          `json:"name"`
+	Description    string          `json:"description,omitempty"`
+	Effect         string          `json:"effect"`
+	Guard          string          `json:"guard,omitempty"`
+	Command        string          `json:"command"`
+	Input          json.RawMessage `json:"input,omitempty"`
+	Output         json.RawMessage `json:"output,omitempty"`
+	ResourceInputs []ResourceInput `json:"resourceInputs,omitempty"`
+	CLI            *OperationCLI   `json:"cli,omitempty"`
+}
+
+type ResourceInput struct {
+	Name        string `json:"name"`
+	Accepts     string `json:"accepts"`
+	Required    bool   `json:"required"`
+	Description string `json:"description,omitempty"`
 }
 
 // OperationCLI projects an operation into the host CLI namespace, such as
@@ -198,7 +206,7 @@ func homePath(path string) bool {
 
 func ReadManifest(directory string) (Manifest, error) {
 	var m Manifest
-	f, err := os.Open(filepath.Join(directory, "vilox-plugin.json"))
+	f, err := os.Open(filepath.Join(directory, "plugin.json"))
 	if err != nil {
 		return m, err
 	}
@@ -385,6 +393,13 @@ func validateV2(m Manifest) error {
 			if json.Unmarshal(schema, &document) != nil || document == nil {
 				return errors.New("PLUGIN_OPERATION_SCHEMA_INVALID")
 			}
+		}
+		seenInputs := map[string]bool{}
+		for _, resourceInput := range operation.ResourceInputs {
+			if !identifier.MatchString(resourceInput.Name) || seenInputs[resourceInput.Name] || resourceInput.Accepts == "" || resourceInput.Accepts != strings.TrimSpace(resourceInput.Accepts) || strings.ContainsAny(resourceInput.Accepts, " \t\r\n") {
+				return errors.New("PLUGIN_OPERATION_RESOURCE_INPUT_INVALID")
+			}
+			seenInputs[resourceInput.Name] = true
 		}
 		if operation.CLI != nil {
 			namespace := strings.Join(strings.Fields(operation.CLI.Namespace), " ")
