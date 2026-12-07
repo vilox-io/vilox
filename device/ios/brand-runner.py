@@ -2,6 +2,7 @@
 """Brand the XCTest execution component and verify its actual wrapper signature."""
 from pathlib import Path
 import argparse
+import json
 import datetime
 import os
 import plistlib
@@ -176,7 +177,18 @@ with tempfile.TemporaryDirectory(prefix='.vilox-runner-brand-', dir=products) as
     info['CFBundleDisplayName'] = DISPLAY_NAME
     info['CFBundleName'] = DISPLAY_NAME
     info['CFBundleShortVersionString'] = source['CFBundleShortVersionString']
-    info['CFBundleVersion'] = str(int(time.time()) - 1_700_000_000)
+    # The Runner version is derived from the iOS executor content identity,
+    # not the clock: an unchanged executor reinstalls as the exact same build,
+    # so physical devices never re-challenge a signature they already trust.
+    # Locate the manifest relative to this script so the layout holds both in
+    # the repository (device/ios/brand-runner.py) and in a packaged payload
+    # (templates/ios/brand-runner.py): contracts/generated sits three levels up.
+    script_dir = Path(__file__).resolve().parent
+    identity_manifest = script_dir.parent.parent / 'contracts/generated/native-source-manifest.json'
+    if not identity_manifest.is_file():
+        raise SystemExit('iOS native source identity manifest missing: ' + str(identity_manifest))
+    ios_source_hash = json.loads(identity_manifest.read_text())['ios']['sourceHash']
+    info['CFBundleVersion'] = str((int(ios_source_hash[:8], 16) & 0x3FFFFFFF) + 500_000_000)
     for key in ['CFBundleIcons', 'CFBundleIcons~ipad']:
         if key in source:
             info[key] = source[key]
