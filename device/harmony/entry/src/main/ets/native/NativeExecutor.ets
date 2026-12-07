@@ -785,10 +785,7 @@ export class NativeExecutor implements ActPort {
     const text = params.text!;
     if (text.includes('\u0000')) { return this.completion('rejected', 'text_input_unrepresentable'); }
     let current = await this.editorState(captured, command, task);
-    const screen = this.actFrame?.screenFrame;
-    const visible = screen?.nodes.some((node: UINode, index: number): boolean =>
-      node.visible === true && sameLayoutIdentity(captured.identity, screen.identities[index]));
-    if ((!current.focused || visible === true) && (text.length > 0 || params.replace && current.text.length > 0)) {
+    if (!current.focused && (text.length > 0 || params.replace && current.text.length > 0)) {
       const component = await this.find(params.selector, command, task);
       const focusToken = await this.driver.changeToken();
       await this.dispatchCurrent(command, task, frame, () => component.click(), undefined,
@@ -818,26 +815,8 @@ export class NativeExecutor implements ActPort {
           undefined, { api: 'Driver.triggerCombineKeys', coordinateSpace: 'focused_editor' });
         await this.requireFocusedEditor(captured, command, task);
       }
-      const hardwareKeys = /^[A-Za-z0-9 -]{1,200}$/.test(text);
-      await this.dispatchCurrent(command, task, frame, async () => {
-        if (!hardwareKeys) {
-          await this.driver.inputFocusedText(text, task.deadline);
-          return;
-        }
-        const keys = keyCode.KeyCode;
-        for (let index = 0; index < text.length; index++) {
-          this.session.check(task);
-          const character = text.charCodeAt(index);
-          if (character >= 65 && character <= 90) {
-            await this.driver.triggerCombineKeys(keys.KEYCODE_SHIFT_LEFT, keys.KEYCODE_A + character - 65);
-          } else {
-            const code = character >= 97 ? keys.KEYCODE_A + character - 97 :
-              character >= 48 ? keys.KEYCODE_0 + character - 48 :
-              character === 45 ? keys.KEYCODE_MINUS : keys.KEYCODE_SPACE;
-            await this.driver.triggerKey(code);
-          }
-        }
-      }, undefined, { api: hardwareKeys ? 'Driver.triggerKey' : 'uitest.uiInput.text', coordinateSpace: 'focused_editor' });
+      await this.dispatchCurrent(command, task, frame, () => this.driver.inputFocusedText(text, task.deadline),
+        undefined, { api: 'uitest.uiInput.text', coordinateSpace: 'focused_editor' });
       await this.waitForChange(insertToken, () => this.session.check(task), task);
       if (params.replace && (await this.editorState(captured, command, task)).text.length === 0) {
         return this.completion('failed', 'text_input_editor_remained_empty');

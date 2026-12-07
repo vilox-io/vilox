@@ -833,6 +833,12 @@ func (c *cellRun) executeCommand(ctx context.Context, command contracts.NativeCo
 			code = "NATIVE_ACTION_REJECTED"
 		}
 		return stepOutcome{Target: target, Err: errors.New(code)}
+	case "failed":
+		code := reply.Code
+		if code == "" {
+			code = "NATIVE_ACTION_FAILED"
+		}
+		return stepOutcome{Target: target, Err: errors.New(code)}
 	case "interrupted":
 		code := reply.Code
 		if code == "" {
