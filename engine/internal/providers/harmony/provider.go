@@ -61,6 +61,16 @@ func (p *Provider) shell(ctx context.Context, d contracts.Device, args []string)
 	return providers.Run(ctx, providers.Command{Tool: p.Tool, Args: []string{"-t", d.DebugTarget, "shell", strings.Join(words, " ")}, Timeout: time.Minute})
 }
 
+func (p *Provider) wakeHarmonyScreen(ctx context.Context, d contracts.Device) error {
+	if _, err := p.shell(ctx, d, []string{"power-shell", "wakeup"}); err != nil {
+		return err
+	}
+	if _, err := p.shell(ctx, d, []string{"power-shell", "timeout", "-o", "3600000"}); err != nil {
+		return err
+	}
+	return nil
+}
+
 func (p *Provider) runShellScript(ctx context.Context, d contracts.Device, body string) ([]byte, error) {
 	marker := "__VILOX_SHELL_EXIT__"
 	script := "/bin/sh -c " + word(body) + "; result=$?; printf '\n" + marker + "%s\n' \"$result\""
@@ -171,6 +181,7 @@ func (p *Provider) PlanPreparation(ctx context.Context, r contracts.PreparationR
 		r.Bindings["harmonyUiTestArchitecture"] = architecture
 	}
 	r.Bindings["harmonyUiTestBackend"] = backend
+	providers.AddStep(&r, "wake_screen")
 	providers.AddStep(&r, "install")
 	providers.AddStep(&r, "install_test")
 	providers.AddStep(&r, "configure")
@@ -189,6 +200,11 @@ func (p *Provider) PlanPreparation(ctx context.Context, r contracts.PreparationR
 func (p *Provider) ExecutePreparation(ctx context.Context, r contracts.PreparationRecord, index int) (providers.PreparationResult, error) {
 	target := r.BaseDevice.DebugTarget
 	switch r.Steps[index].Kind {
+	case "wake_screen":
+		if err := p.wakeHarmonyScreen(ctx, r.BaseDevice); err != nil {
+			return providers.PreparationResult{}, err
+		}
+		return providers.PreparationResult{}, nil
 	case "install", "install_test":
 		return p.executeHAPInstallation(ctx, r, index, r.Steps[index].Kind == "install_test")
 	case "editor_service":
