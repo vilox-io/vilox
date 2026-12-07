@@ -14,6 +14,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 ROOT = pathlib.Path(__file__).resolve().parent
 PROVIDER_ID = 'dev.vilox.simulatorcapture.provider'
@@ -65,12 +66,69 @@ def sign(bundle, entitlements, identity):
     ], check=True)
 
 
+def write_entitlements(path, entries):
+    document = {}
+    for key, value in entries.items():
+        document[key] = value
+    with open(path, 'wb') as handle:
+        plistlib.dump(document, handle)
+    return pathlib.Path(path)
+
+
+def provider_entitlements(path, team_id):
+    # The transparent proxy provider talks to the system over a mach service in
+    # its application group: activation validation fails opaquely
+    # (OSSystemExtensionErrorValidationFailed) when the group is absent, so all
+    # four keys are required here, not just the network extension value.
+    return write_entitlements(path, {
+        'com.apple.application-identifier': team_id + '.' + PROVIDER_ID,
+        'com.apple.developer.team-identifier': team_id,
+        'com.apple.developer.networking.networkextension': ['app-proxy-provider'],
+        'com.apple.security.application-groups': [team_id + '.dev.vilox.simulatorcapture'],
+    })
+
+
+def host_entitlements(path, team_id):
+    return write_entitlements(path, {
+        'com.apple.application-identifier': team_id + '.' + HOST_ID,
+        'com.apple.developer.team-identifier': team_id,
+        'com.apple.developer.system-extension.install': True,
+    })
+
+
 def embed_profile(bundle, profile):
     target = bundle / 'Contents' / 'embedded.provisionprofile'
     shutil.copyfile(profile, target)
 
 
-def find_profile(bundle_id, team_id):
+def stamp_version(plist_path, version):
+    """macOS treats a same-bundleID activation as a downgrade when the system
+    extension store already carries a higher CFBundleVersion, even for a
+    terminated extension awaiting uninstall, and rejects it opaquely. The
+    version therefore tracks the build clock, which outranks every historical
+    build and stays monotonic across upgrades."""
+    with plist_path.open('rb') as handle:
+        document = plistlib.load(handle)
+    document['CFBundleVersion'] = version
+    document['CFBundleShortVersionString'] = version
+    with plist_path.open('wb') as handle:
+        plistlib.dump(document, handle)
+
+
+def stamp_team(plist_path, team_id):
+    # NEMachServiceName embeds the team identifier because the mach service
+    # lives inside the team-scoped application group; a hardcoded team would
+    # sign successfully but fail activation validation for any other signer.
+    with plist_path.open('rb') as handle:
+        document = plistlib.load(handle)
+    extension = document.get('NetworkExtension')
+    if isinstance(extension, dict) and 'NEMachServiceName' in extension:
+        extension['NEMachServiceName'] = team_id + '.dev.vilox.simulatorcapture.service'
+    with plist_path.open('wb') as handle:
+        plistlib.dump(document, handle)
+
+
+def find_profile(bundle_id, team_id, require_groups=False):
     directory = pathlib.Path.home() / 'Library/Developer/Xcode/UserData/Provisioning Profiles'
     for path in sorted(directory.glob('*.provisionprofile')):
         try:
@@ -81,11 +139,13 @@ def find_profile(bundle_id, team_id):
         entitlements = value.get('Entitlements', {})
         appid = entitlements.get('com.apple.application-identifier', '')
         if appid == team_id + '.' + bundle_id:
+            if require_groups and not entitlements.get('com.apple.security.application-groups'):
+                continue
             return path
     return None
 
 
-def xcode_provision(bundle_id, team_id, entitlements_file, workdir):
+def xcode_provision(bundle_id, team_id, entitlements_file, workdir, require_groups=False):
     """Drive a throwaway xcodebuild so Xcode automatic signing creates the
     macOS development profile for bundle_id online. Returns the profile path."""
     probe = workdir / 'provision_probe'
@@ -119,8 +179,16 @@ def xcode_provision(bundle_id, team_id, entitlements_file, workdir):
         '-scheme', 'ProvisionProbe', '-configuration', 'Debug', 'build',
         '-allowProvisioningUpdates',
     ], cwd=probe, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    profile = find_profile(bundle_id, team_id)
+    profile = find_profile(bundle_id, team_id, require_groups=require_groups)
     if profile is None:
+        if require_groups:
+            raise SystemExit(
+                f'automatic signing produced no macOS profile with application-groups for {bundle_id}. '
+                'The transparent proxy provider needs its mach-service application group, which Xcode '
+                'automatic signing only embeds once the App Groups capability is enabled on the '
+                'application identifier. Open the project in Xcode, select the target, enable '
+                'App Groups under Signing & Capabilities with group dev.vilox.simulatorcapture, build '
+                'once, then rerun this script.')
         raise SystemExit(f'automatic signing did not produce a macOS profile for {bundle_id}')
     return profile
 
@@ -140,24 +208,30 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         workdir = pathlib.Path(tmp)
         team_id = identity_team(args.identity)
-        host_profile = args.host_profile or xcode_provision(HOST_ID, team_id, ROOT / 'host' / 'host.entitlements', workdir / 'hp')
-        provider_profile = args.provider_profile or xcode_provision(PROVIDER_ID, team_id, ROOT / 'provider' / 'provider.entitlements', workdir / 'pp')
+        version = str(int(time.time()))
+        host_entitlements_file = host_entitlements(workdir / 'host.entitlements', team_id)
+        provider_entitlements_file = provider_entitlements(workdir / 'provider.entitlements', team_id)
+        host_profile = args.host_profile or find_profile(HOST_ID, team_id) or xcode_provision(HOST_ID, team_id, host_entitlements_file, workdir / 'hp')
+        provider_profile = args.provider_profile or find_profile(PROVIDER_ID, team_id, require_groups=True) or xcode_provision(PROVIDER_ID, team_id, provider_entitlements_file, workdir / 'pp', require_groups=True)
 
         extension = args.output / (PROVIDER_ID + '.systemextension')
         (extension / 'Contents' / 'MacOS').mkdir(parents=True)
         shutil.copyfile(ROOT / 'provider' / 'Info.plist', extension / 'Contents' / 'Info.plist')
+        stamp_version(extension / 'Contents' / 'Info.plist', version)
+        stamp_team(extension / 'Contents' / 'Info.plist', team_id)
         compile_provider(extension / 'Contents' / 'MacOS' / 'ViloxSimulatorCaptureProvider')
         embed_profile(extension, provider_profile)
-        sign(extension, ROOT / 'provider' / 'provider.entitlements', args.identity)
+        sign(extension, provider_entitlements_file, args.identity)
 
         host = args.output / 'ViloxIOSSimCaptureHost.app'
         (host / 'Contents' / 'MacOS').mkdir(parents=True)
         (host / 'Contents' / 'Library' / 'SystemExtensions').mkdir(parents=True)
         shutil.copyfile(ROOT / 'host' / 'Info.plist', host / 'Contents' / 'Info.plist')
+        stamp_version(host / 'Contents' / 'Info.plist', version)
         compile_host(host / 'Contents' / 'MacOS' / 'vilox-ios-sysext-host')
         shutil.copytree(extension, host / 'Contents' / 'Library' / 'SystemExtensions' / extension.name)
         embed_profile(host, host_profile)
-        sign(host, ROOT / 'host' / 'host.entitlements', args.identity)
+        sign(host, host_entitlements_file, args.identity)
 
     print(f'built {host}')
     print(f'built {extension}')
