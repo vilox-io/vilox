@@ -81,6 +81,8 @@ await locator.scrollIntoViewIfNeeded({ container, direction: 'up', maxSwipes: 10
 
 `ctx.ui` 直接操作：`tap`/`tapPoint`/`type`/`swipe`/`drag`/`pinch`/`key('Enter')`。坐标类操作必须带 `observationId`，先 `ctx.ui.observe()` 再操作，避免点到一个已经不在那里的位置。
 
+鸿蒙输入框的 `fill()` 和 `type()` 报告输入动作的结果。需要验证公开文本的精确内容时，可以用 `fill(text, { verify: { kind: 'valueEquals', value: text } })` 或读 `inputValue()` 后断言。密码框用登录成功或拒绝等实际结果做断言。
+
 App 级操作：`ctx.app.launch({ arguments })`、`ctx.app.terminate()`、`ctx.app.background(durationMs)`。`ctx.app.id` 是配置解析出的当前 App ID。
 
 ## 读取与等待
