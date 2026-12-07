@@ -59,7 +59,7 @@ export function Sidebar({
   return (
     <aside className={"sidebar" + (collapsed ? " is-collapsed" : "")}>
       <div className="sidebar-brand">
-        <span className="brand-mark" aria-hidden="true">V</span>
+        <span className="brand-mark" aria-hidden="true" />
         {!collapsed && (
           <span className="sidebar-brand-copy">
             <span className="sidebar-brand-name">Vilox Studio</span>

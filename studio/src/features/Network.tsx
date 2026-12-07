@@ -13,7 +13,7 @@ import {
 import type { CaptureFlowEvent, MockRule } from "../generated/protocol";
 import type { DeviceView } from "../studio-state";
 import { useStudio } from "../StudioContext";
-import { Button, Dialog, EmptyState, Menu, StatusDot, Tabs, toast } from "../ui";
+import { Button, Dialog, EmptyState, Menu, PageHeader, Skeleton, StatusDot, Tabs, toast } from "../ui";
 import { ResizeHandle, usePanelResize } from "../resizable";
 import { durationText, flowLocation, flowMockLabel, methodClass } from "../network-inspection";
 import { fileName } from "../report-download";
@@ -102,12 +102,14 @@ export default function CapturePage({
   devices,
   deviceId,
   online,
+  reconnect,
   subscribeEngineEvents,
 }: {
   workspace: string;
   devices: DeviceView[];
   deviceId?: string;
   online: boolean;
+  reconnect: () => void;
   subscribeEngineEvents: ReturnType<typeof useStudio>["subscribeEngineEvents"];
 }) {
   const [mainTab, setMainTab] = useState<MainTab>("traffic");
@@ -492,6 +494,7 @@ export default function CapturePage({
 
   return (
     <>
+      <PageHeader title="抓包" />
       <div className="network-page mock-capture-page">
         {!workspace ? (
           <EmptyState
@@ -508,6 +511,13 @@ export default function CapturePage({
                 新建工作区
               </Button>
             }
+          />
+        ) : !online ? (
+          <EmptyState
+            icon={<RadioTower size={32} strokeWidth={1.75} />}
+            title="引擎未连接"
+            description="连接后才能读取和管理设备上的实时流量与 Mock 规则。"
+            action={<Button size="sm" onClick={reconnect}>重新连接</Button>}
           />
         ) : (
           <div className="mock-capture-layout">
@@ -732,9 +742,7 @@ export default function CapturePage({
                     )}
                     {flowsLoading && !visibleFlows.length && (
                       <div className="mock-detail-skeleton">
-                        <span />
-                        <span />
-                        <span />
+                        <Skeleton lines={3} />
                       </div>
                     )}
                   </div>
@@ -898,13 +906,14 @@ export default function CapturePage({
 }
 
 export function Network() {
-  const { workspace, devices, online, route, subscribeEngineEvents } = useStudio();
+  const { workspace, devices, online, route, subscribeEngineEvents, reconnect } = useStudio();
   return (
     <CapturePage
       workspace={workspace}
       devices={devices}
       deviceId={route.deviceId}
       online={online}
+      reconnect={reconnect}
       subscribeEngineEvents={subscribeEngineEvents}
     />
   );

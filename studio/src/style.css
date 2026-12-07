@@ -399,7 +399,7 @@ summary:hover{
   align-items: center;
   gap: var(--s3);
   min-height: 44px;
-  padding: 0 var(--s1);
+  padding: var(--s2) var(--s1) 0;
   margin-bottom: var(--s3);
 }
 .sidebar-brand-copy{
@@ -424,18 +424,16 @@ summary:hover{
   font-variant-numeric: tabular-nums;
 }
 .brand-mark{
-  display: inline-grid;
-  place-items: center;
+  position: relative;
+  display: inline-block;
   width: 28px;
   height: 28px;
   flex: 0 0 28px;
-  border-radius: 8px;
-  background: var(--accent);
-  color: var(--accent-contrast);
-  font-size: 13px;
-  font-weight: 700;
-  line-height: 1;
-  letter-spacing: -0.02em;
+  overflow: hidden;
+  border-radius: 9px;
+  background: transparent url("/brand/vilox-logo-accents.png") no-repeat;
+  background-position: var(--brand-logo-position) 0;
+  background-size: 600% 100%;
 }
 .sidebar-workspace{
   width: 100%;
@@ -1089,15 +1087,16 @@ summary:hover{
 .shell{
   flex: 1;
   min-width: 0;
-  height: 100vh;
-  margin: 0;
+  min-height: 0;
+  height: auto;
+  margin: var(--s2);
   overflow: hidden;
   display: flex;
   flex-direction: column;
   background: var(--bg);
-  border: 0;
-  border-left: var(--border-width) solid var(--panel-border);
-  border-radius: 0;
+  border: var(--border-width) solid var(--panel-border);
+  border-radius: var(--radius-panel);
+  box-shadow: var(--panel-shadow);
 }
 .shell-main{
   display: flex;
@@ -1112,6 +1111,45 @@ summary:hover{
   flex: 1;
   min-height: 0;
   padding-top: var(--s5);
+}
+
+/* 文档型页面（设置、插件）和沉浸式工作台共用同一页头与内容起始线。 */
+.shell-main:has(.document-page){
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: none;
+  height: 100%;
+  min-height: 0;
+  margin-inline: 0;
+  padding: 0;
+}
+.shell-main:has(.document-page) > .shell-page{
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  padding-top: 0;
+}
+.shell-main:has(.document-page) > .shell-alerts:not(:empty){
+  flex: 0 0 auto;
+}
+.document-page{
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  width: 100%;
+  min-width: 0;
+  min-height: 0;
+}
+.document-page > .ui-page-header{
+  flex: 0 0 var(--page-header-height);
+}
+.document-page-body{
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--s4) var(--page-header-pad-end) var(--s5) var(--page-header-pad-start);
 }
 
 /* 首页是门面,突破工作页的居中栏宽与留白约束:极光与内容铺满整个

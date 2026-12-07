@@ -895,7 +895,7 @@ function RunDetail({
 }
 
 export default function RunsPage() {
-  const { workspace, workspaceInfo, devices, online, route, subscribeEngineEvents, setPage } = useStudio();
+  const { workspace, workspaceInfo, devices, online, route, reconnect, subscribeEngineEvents, setPage } = useStudio();
   const [runs, setRuns] = useState<RunSummary[]>([]);
   const [caseIndex, setCaseIndex] = useState<Map<string, CaseSummary>>(new Map());
   const [selectedRunId, setSelectedRunId] = useState("");
@@ -1363,7 +1363,16 @@ export default function RunsPage() {
         )}
       </div>
 
-      <div className="s4-runs-body">
+      <div className={"s4-runs-body" + (online ? "" : " is-offline")}>
+        {!online ? (
+          <EmptyState
+            className="s4-runs-offline"
+            title="引擎未连接"
+            description="连接后可以查看运行历史、结果格和完整证据。"
+            action={<Button size="sm" onClick={reconnect}>重新连接</Button>}
+          />
+        ) : (
+          <>
         <RunHistory
           groups={groups}
           selectedRunId={selectedRunId}
@@ -1392,9 +1401,7 @@ export default function RunsPage() {
             )}
           </div>
           <div className="s4-runs-scroll">
-            {!online ? (
-              <p className="s4-pane-note">引擎未连接，运行记录暂不可用。</p>
-            ) : detailLoading && !selectedRun ? (
+            {detailLoading && !selectedRun ? (
               <div className="s4-pane-pad"><Skeleton lines={8} /></div>
             ) : detailError ? (
               <p className="s4-inline-error s4-pane-pad" role="alert">{detailError}</p>
@@ -1460,12 +1467,7 @@ export default function RunsPage() {
           </div>
         </main>
 
-        {!online ? (
-          <aside className="s4-runs-detail s4-runs-pane" aria-label="结果详情">
-            <div className="s4-pane-head"><span className="s4-pane-title">详情</span></div>
-            <p className="s4-pane-note">引擎未连接，证据暂不可用。</p>
-          </aside>
-        ) : selectedRun && selectedCellWithTitle ? (
+        {selectedRun && selectedCellWithTitle ? (
           <RunDetail
             workspace={workspace}
             run={selectedRun}
@@ -1498,6 +1500,8 @@ export default function RunsPage() {
               description="查看步骤、截图、界面树、日志和流量。"
             />
           </aside>
+        )}
+          </>
         )}
       </div>
       </div>

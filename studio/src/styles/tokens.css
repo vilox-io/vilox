@@ -15,6 +15,7 @@
   --text-weak: #aeaeb2;
   --accent: #0a84ff;
   --accent-contrast: #ffffff;
+  --brand-logo-position: 0%;
   --ok: #34c188;
   --warn: #f5a524;
   --err: #e5484d;
@@ -29,6 +30,12 @@
   --s4: 16px;
   --s5: 24px;
   --s6: 32px;
+  --page-header-height: 52px;
+  --page-header-pad-start: var(--s4);
+  --page-header-pad-end: var(--s5);
+  --page-title-size: 15px;
+  --page-title-line: 20px;
+  --page-title-weight: 600;
 
   --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif;
   --font-mono: "SF Mono", ui-monospace, Menlo, monospace;
@@ -508,6 +515,7 @@
    var(--accent) 或用 color-mix 现算,所以一处覆盖全站生效。 */
 :root[data-accent="violet"] {
   --accent: #8b5cf6;
+  --brand-logo-position: 20%;
   --accent-soft: rgba(139, 92, 246, 0.13);
   --accent-soft-hover: rgba(139, 92, 246, 0.19);
   --accent-border: rgba(139, 92, 246, 0.32);
@@ -515,6 +523,7 @@
 
 :root[data-accent="green"] {
   --accent: #22a06b;
+  --brand-logo-position: 40%;
   --accent-soft: rgba(34, 160, 107, 0.13);
   --accent-soft-hover: rgba(34, 160, 107, 0.19);
   --accent-border: rgba(34, 160, 107, 0.32);
@@ -522,6 +531,7 @@
 
 :root[data-accent="orange"] {
   --accent: #e0822f;
+  --brand-logo-position: 60%;
   --accent-soft: rgba(224, 130, 47, 0.13);
   --accent-soft-hover: rgba(224, 130, 47, 0.19);
   --accent-border: rgba(224, 130, 47, 0.34);
@@ -529,6 +539,7 @@
 
 :root[data-accent="red"] {
   --accent: #e5484d;
+  --brand-logo-position: 80%;
   --accent-soft: rgba(229, 72, 77, 0.12);
   --accent-soft-hover: rgba(229, 72, 77, 0.18);
   --accent-border: rgba(229, 72, 77, 0.32);
@@ -536,6 +547,7 @@
 
 :root[data-accent="graphite"] {
   --accent: #8a919e;
+  --brand-logo-position: 100%;
   --accent-soft: rgba(138, 145, 158, 0.14);
   --accent-soft-hover: rgba(138, 145, 158, 0.2);
   --accent-border: rgba(138, 145, 158, 0.36);
