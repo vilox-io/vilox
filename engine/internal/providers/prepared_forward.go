@@ -1,17 +1,22 @@
 package providers
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"net/url"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
+	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/proxyroute"
 )
 
-// A prepared Harmony session publishes two fixed device listeners through one
-// host forward each. Both belong to the preparation that created them.
+// A prepared Harmony session uses two fixed device listeners through one host
+// forward each. A forward already carrying that device port is shared rather
+// than replaced, because replacement would strand the session using it.
 const (
 	HarmonyNativeDevicePort = 37191
 	HarmonyUiTestDevicePort = 37192
@@ -30,8 +35,9 @@ type forwardOwner struct {
 	forwards map[string][]preparedForward
 }
 
-// HDCInventory reads this device's forward table. HDC's host forward namespace
-// is shared, so callers always match the full tuple before removing anything.
+// HDCInventory reads the host forward table through this device. HDC's host
+// forward namespace is shared, so callers always match the full tuple before
+// removing anything.
 func (p *PlatformProvider) HDCInventory(ctx context.Context, target string) ([]proxyroute.Mapping, error) {
 	raw, err := Run(ctx, Command{Tool: p.Tool, Args: []string{"-t", target, "fport", "ls"}, Timeout: 5 * time.Second})
 	if err != nil {
@@ -43,30 +49,79 @@ func (p *PlatformProvider) HDCInventory(ctx context.Context, target string) ([]p
 	return proxyroute.HDCInventory(raw, target)
 }
 
-// ForwardHarmony replaces the session's forward to one fixed device port. A
-// preparation that replaces an earlier session owns the earlier route's
-// removal, so routes to the same device port are dropped before publishing.
-func (p *PlatformProvider) ForwardHarmony(ctx context.Context, deviceID, target string, host, device int) error {
+// ForwardHarmony publishes the session's forward to one fixed device port.
+// HDC forwards live in the host-wide namespace, so an existing tuple for the
+// same target and device port is already the carrier callers need and is kept.
+// Replacing it before the next executor is bound would strand the live Agent.
+func (p *PlatformProvider) ForwardHarmony(ctx context.Context, deviceID, target string, host, device int) (int, error) {
+	if p.Name != "harmony" {
+		return 0, errors.New("FORWARD_PLATFORM_UNSUPPORTED")
+	}
+	deviceNode := "tcp:" + strconv.Itoa(device)
+	hostNode := "tcp:" + strconv.Itoa(host)
+	rows, err := p.HDCInventory(ctx, target)
+	if err != nil {
+		return 0, err
+	}
+	for _, row := range rows {
+		if row.Direction != "forward" {
+			continue
+		}
+		if row.Target == target && row.Second == deviceNode {
+			port, ok := forwardPort(row.First)
+			if !ok {
+				return 0, errors.New("HARMONY_FORWARD_HOST_PORT_INVALID")
+			}
+			return port, nil
+		}
+		if row.First == hostNode {
+			return 0, errors.New("HARMONY_FORWARD_HOST_PORT_IN_USE")
+		}
+	}
+	raw, err := Run(ctx, Command{Tool: p.Tool, Args: []string{"-t", target, "fport", hostNode, deviceNode}})
+	if err != nil {
+		return 0, err
+	}
+	if bytes.Contains(raw, []byte("[Fail]")) {
+		return 0, errors.New("HARMONY_FORWARD_PUBLISH_REFUSED")
+	}
+	p.rememberForward(deviceID, preparedForward{target: target, host: host, device: device})
+	return host, nil
+}
+
+func forwardPort(node string) (int, bool) {
+	value, ok := strings.CutPrefix(node, "tcp:")
+	port, err := strconv.Atoi(value)
+	return port, ok && err == nil && port > 0 && port <= 65535
+}
+
+// VerifyHarmonyForward reports whether the prepared Agent's exact host forward
+// still reaches the fixed executor device port. Runs use it to distinguish a
+// missing carrier from a native-protocol failure before admitting a batch.
+func (p *PlatformProvider) VerifyHarmonyForward(ctx context.Context, d contracts.Device, device int) error {
 	if p.Name != "harmony" {
 		return errors.New("FORWARD_PLATFORM_UNSUPPORTED")
 	}
-	rows, err := p.HDCInventory(ctx, target)
+	agent, err := p.Registry.Get(d)
 	if err != nil {
 		return err
 	}
-	deviceNode := "tcp:" + strconv.Itoa(device)
-	for _, row := range rows {
-		if row.Target == target && row.Direction == "forward" && row.Second == deviceNode {
-			if _, err := Run(ctx, Command{Tool: p.Tool, Args: []string{"-t", target, "fport", "rm", row.First, row.Second}, Timeout: 10 * time.Second}); err != nil {
-				return err
-			}
-		}
+	endpoint, err := url.Parse(agent.BaseURL)
+	if err != nil || endpoint.Port() == "" {
+		return errors.New("HARMONY_FORWARD_ENDPOINT_INVALID")
 	}
-	if _, err := Run(ctx, Command{Tool: p.Tool, Args: []string{"-t", target, "fport", "tcp:" + strconv.Itoa(host), deviceNode}}); err != nil {
+	hostNode := "tcp:" + endpoint.Port()
+	deviceNode := "tcp:" + strconv.Itoa(device)
+	rows, err := p.HDCInventory(ctx, d.DebugTarget)
+	if err != nil {
 		return err
 	}
-	p.rememberForward(deviceID, preparedForward{target: target, host: host, device: device})
-	return nil
+	for _, row := range rows {
+		if row.Target == d.DebugTarget && row.Direction == "forward" && row.First == hostNode && row.Second == deviceNode {
+			return nil
+		}
+	}
+	return errors.New("DEVICE_TRANSPORT_FORWARD_MISSING")
 }
 
 // ReleaseHarmonyForwards ends every prepared route this process published. It
@@ -98,8 +153,9 @@ func (p *PlatformProvider) rememberForward(deviceID string, binding preparedForw
 	if owner.forwards == nil {
 		owner.forwards = map[string][]preparedForward{}
 	}
-	// ForwardHarmony removed every earlier route to this device port before
-	// publishing the replacement, so the earlier binding no longer owns one.
+	// A newly published tuple replaces this process's ownership record for the
+	// same target and device port. Any earlier tuple is already absent from
+	// the live inventory, or ForwardHarmony would have reused it.
 	kept := owner.forwards[deviceID][:0]
 	for _, existing := range owner.forwards[deviceID] {
 		if existing.target == binding.target && existing.device == binding.device {
