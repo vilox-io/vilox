@@ -58,7 +58,7 @@ func (o *Orchestrator) resolveRunBindings(ctx context.Context, workspace string,
 			return contracts.RunBindings{}, err
 		}
 		if !found {
-			return contracts.RunBindings{}, fmt.Errorf("CASE_BINDING_MANIFEST_REQUIRED: %s", entry)
+			continue
 		}
 		caseEntry, err := enabledWorkspaceCase(selection, manifest.ID)
 		if err != nil {
