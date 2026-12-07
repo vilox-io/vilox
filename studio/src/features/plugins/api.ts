@@ -3,25 +3,23 @@ import type {
   CatalogEntryDetail,
   CatalogEntryRef,
   InstalledPlugin,
-  PluginCheckResult,
-  PluginStoreEntry,
 } from "../../generated/protocol";
 import { toast } from "../../ui";
 import {
-  MARKET_DATA_MODE,
-  mockMarket,
   type MarketData,
   type MarketComponentKind,
-  type MarketHost,
   type MarketSourceID,
 } from "./market";
 
 export interface MarketLoadResult {
   data: MarketData;
   plugins: InstalledPlugin[];
-  store: PluginStoreEntry[];
-  checks: PluginCheckResult[];
-  engineError?: string;
+  checks: MarketCheckResult[];
+}
+
+export interface MarketCheckResult {
+  pluginId: string;
+  status: string;
 }
 
 export interface CatalogInstallProgress {
@@ -51,33 +49,21 @@ function catalogInstallProgress(
   return data as CatalogInstallProgress;
 }
 
-export async function loadMarket(): Promise<MarketLoadResult> {
-  if (MARKET_DATA_MODE === "mock") {
-    return {
-      data: mockMarket,
-      plugins: [],
-      store: [],
-      checks: [],
-    };
-  }
-  const [entries, plugins, checks] = await Promise.all([
+export async function loadMarket(workspace: string): Promise<MarketLoadResult> {
+  const [entries, plugins] = await Promise.all([
     call("catalog.list", "", { kind: "plugin" }),
     call("plugin.list", "", {}),
-    call("plugin.check", "", {}),
   ]);
-  let store: PluginStoreEntry[] = [];
-  let engineError: string | undefined;
-  try {
-    store = await call("plugin.store.list", "", {});
-  } catch (cause) {
-    engineError = cause instanceof Error ? cause.message : String(cause);
-  }
+  const catalogChecks = workspace
+    ? await call("catalog.check", workspace, { kind: "plugin" })
+    : [];
   return {
     data: catalogEntriesToMarketData(entries),
     plugins,
-    store,
-    checks,
-    engineError,
+    checks: catalogChecks.map(item => ({
+      pluginId: item.entry.entryId,
+      status: item.status,
+    })),
   };
 }
 
@@ -93,27 +79,12 @@ function catalogEntriesToMarketData(entries: CatalogEntryDetail[]): MarketData {
         name: entry.sourceId,
         repository: typeof entry.metadata?.repository === "string" ? entry.metadata.repository : "",
         revision: entry.revision,
-        cli: null,
       });
     }
-    const hosts = [...new Set(
-      entry.variants
-        .map(variant => marketHost(variant.host))
-        .filter((host): host is MarketHost => Boolean(host)),
-    )];
     const components = entry.components.flatMap(component => {
       const kind = marketComponentKind(component.type);
       return kind ? [{ kind, name: component.name, path: component.path }] : [];
     });
-    const clis = entry.dependencies
-      .filter(dependency => dependency.kind === "cli")
-      .map(dependency => ({
-        name: dependency.name,
-        kind: "external" as const,
-        state: "pending-install" as const,
-        detail: dependency.hint ?? "目录声明了外部 CLI 依赖",
-      }));
-    const accountDependency = entry.dependencies.find(dependency => dependency.kind === "account");
     return {
       id: entry.entryId,
       sourceId,
@@ -122,14 +93,9 @@ function catalogEntriesToMarketData(entries: CatalogEntryDetail[]): MarketData {
       category: typeof entry.metadata?.category === "string" ? entry.metadata.category : "",
       version: entry.version ?? "",
       directory: entry.variants[0]?.path ?? "",
-      hosts,
       manifests: entry.variants.map(variant => variant.path),
       revision: entry.revision,
       components,
-      clis,
-      account: accountDependency
-        ? { state: "pending-config", detail: accountDependency.hint ?? "目录声明了账号配置要求" }
-        : { state: "unknown", detail: "目录未返回账号声明" },
       sourceUrl: typeof entry.metadata?.sourceUrl === "string" ? entry.metadata.sourceUrl : "",
     };
   });
@@ -141,15 +107,8 @@ function catalogEntriesToMarketData(entries: CatalogEntryDetail[]): MarketData {
   };
 }
 
-function marketHost(value: string): MarketHost | undefined {
-  if (value === "claude-code" || value === "agents" || value === "codex" || value === "vilox-native") {
-    return value;
-  }
-  return undefined;
-}
-
 function marketComponentKind(value: string): MarketComponentKind | undefined {
-  if (value === "skill" || value === "command" || value === "cli" || value === "hook" || value === "mcp") {
+  if (value === "operation" || value === "command" || value === "cli") {
     return value;
   }
   return undefined;
@@ -159,9 +118,6 @@ export async function installMarketPackage(
   entry: CatalogEntryRef,
   workspace: string,
 ) {
-  if (MARKET_DATA_MODE === "mock") {
-    return { mocked: true };
-  }
   const plan = await call("catalog.plan", workspace, {
     items: [{ entry, action: "install" }],
     bindings: [],

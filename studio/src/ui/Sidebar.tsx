@@ -23,7 +23,7 @@ export interface SidebarProps {
   onToggle: () => void;
 }
 
-const PRIMARY_GROUPS: PageGroup[] = ["home", "test", "debug"];
+const PRIMARY_GROUPS: PageGroup[] = ["home", "test", "debug", "capability"];
 
 export function Sidebar({
   items,
@@ -91,7 +91,7 @@ export function Sidebar({
       </nav>
       {sessions}
       <div className="sidebar-footer">
-        <nav className="sidebar-nav sidebar-nav--footer" aria-label="设置与插件">
+        <nav className="sidebar-nav sidebar-nav--footer" aria-label="设置">
           {footerItems.map(item => nav(item))}
         </nav>
         <div className="sidebar-engine">

@@ -12,10 +12,11 @@ import (
 	"dev.vilox/engine/internal/resources"
 )
 
-// catalogSourceSpec is one configured catalog source. Presets ship the two
-// upstream skill marketplaces plus the team case and resource repositories;
-// deployments may override with VILOX_CATALOG_SOURCES as a comma-separated
-// list of id=host/path:ref triples.
+// catalogSourceSpec is one configured catalog source. Presets ship the three
+// team-owned repositories: cases, plugins, and assets. Upstream skill
+// marketplaces are owned and served by magpie, not by vilox. Deployments may
+// override with VILOX_CATALOG_SOURCES as a comma-separated list of
+// id=host/path:ref triples.
 type catalogSourceSpec struct {
 	ID         string
 	Name       string
@@ -49,8 +50,6 @@ func presetCatalogSources() []catalogSourceSpec {
 		return specs
 	}
 	return []catalogSourceSpec{
-		{ID: "personal-skills", Name: "Personal Skills", Kind: "plugin", Repository: "https://git.bilibili.co/ai-marketplace/personal.git", Ref: "main"},
-		{ID: "business-ad-skills", Name: "Business Ad Skills", Kind: "plugin", Repository: "https://git.bilibili.co/business-marketplace/business-ad.git", Ref: "main"},
 		{ID: "vilox-cases", Name: "Vilox Cases", Kind: "case", Repository: "https://git.bilibili.co/cm-mobile/vilox-cases.git", Ref: "main", Publishes: []string{"case"}},
 		{ID: "vilox-plugins", Name: "Vilox Plugins", Kind: "plugin", Repository: "https://git.bilibili.co/cm-mobile/vilox-plugins.git", Ref: "main", Publishes: []string{"plugin"}},
 		{ID: "vilox-assets", Name: "Vilox Assets", Kind: "resource", Repository: "https://git.bilibili.co/cm-mobile/vilox-assets.git", Ref: "main", Publishes: []string{"resource"}},

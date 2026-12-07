@@ -101,16 +101,6 @@ type OperationCLI struct {
 	Action    string `json:"action"`
 }
 
-// Upstream is the publishing source a store-installed plugin tracks:
-// which repository, which directory inside it, which ref, and the commit
-// pinned at install or update time.
-type Upstream struct {
-	Repo   string `json:"repo"`
-	Path   string `json:"path"`
-	Ref    string `json:"ref"`
-	Commit string `json:"commit,omitempty"`
-}
-
 // RequirementEnv declares one environment variable or settings key a plugin
 // expects. Secrets are never echoed; a missing required entry disables the
 // operations that depend on it.
@@ -177,7 +167,6 @@ type Manifest struct {
 	Settings      []Setting          `json:"settings,omitempty"`
 	SettingsPath  string             `json:"settingsPath,omitempty"`
 	Operations    []Operation        `json:"operations,omitempty"`
-	Upstream      *Upstream          `json:"upstream,omitempty"`
 	Requires      *Requirements      `json:"requires,omitempty"`
 	MinProtocol   string             `json:"minProtocol,omitempty"`
 }
@@ -353,11 +342,11 @@ var envKey = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
 // validateV2 enforces the schemaVersion 2 contract: operations carry a valid
 // effect and guard, reference declared commands, and parse as JSON schemas;
-// upstream and requires fields are well-formed. schemaVersion 1 plugins must
+// requires fields are well-formed. schemaVersion 1 plugins must
 // not declare v2 fields.
 func validateV2(m Manifest) error {
 	if m.SchemaVersion < 2 {
-		if len(m.Operations) != 0 || m.Upstream != nil || m.Requires != nil || m.MinProtocol != "" {
+		if len(m.Operations) != 0 || m.Requires != nil || m.MinProtocol != "" {
 			return errors.New("PLUGIN_V2_FIELDS_REQUIRE_SCHEMA_VERSION_2")
 		}
 		return nil
@@ -411,18 +400,6 @@ func validateV2(m Manifest) error {
 					return errors.New("PLUGIN_OPERATION_CLI_INVALID")
 				}
 			}
-		}
-	}
-	if m.Upstream != nil {
-		upstream := m.Upstream
-		if upstream.Repo != strings.TrimSpace(upstream.Repo) || upstream.Repo == "" || upstream.Ref != strings.TrimSpace(upstream.Ref) || upstream.Ref == "" || strings.ContainsAny(upstream.Ref, " \t\r\n") {
-			return errors.New("PLUGIN_UPSTREAM_INVALID")
-		}
-		if !RelativePath(upstream.Path) {
-			return errors.New("PLUGIN_UPSTREAM_INVALID")
-		}
-		if upstream.Commit != "" && !commitSHA.MatchString(upstream.Commit) {
-			return errors.New("PLUGIN_UPSTREAM_INVALID")
 		}
 	}
 	if m.Requires != nil {
@@ -490,7 +467,6 @@ func semverCore(v string) ([3]int, bool) {
 	return out, true
 }
 
-var commitSHA = regexp.MustCompile(`^[0-9a-f]{40}$`)
 
 func regularFile(root, path string) error {
 	info, err := os.Lstat(filepath.Join(root, path))
