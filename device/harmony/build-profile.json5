@@ -1,13 +1,28 @@
 {
   "app": {
-    "signingConfigs": [],
+    "signingConfigs": [
+      {
+        "name": "default",
+        "type": "OpenHarmony",
+        "material": {
+          "certpath": "/Users/aeatho/.ohos/config/default_ViloxMobile_qebhaBrgxY9tCUQZiQA408kBrFT6GwZ5AF8MPFcDKHM=.cer",
+          "keyAlias": "debugKey",
+          "keyPassword": "0000001A25D2BD73AA57AE4C3F36DC1DB9545FC503FB791423002D606AA9A8602E30A6286F393AB69C37",
+          "profile": "/Users/aeatho/.ohos/config/default_ViloxMobile_qebhaBrgxY9tCUQZiQA408kBrFT6GwZ5AF8MPFcDKHM=.p7b",
+          "signAlg": "SHA256withECDSA",
+          "storeFile": "/Users/aeatho/.ohos/config/default_ViloxMobile_qebhaBrgxY9tCUQZiQA408kBrFT6GwZ5AF8MPFcDKHM=.p12",
+          "storePassword": "0000001A897441AE82EC1EE017114BA9B2B6D0F08E1D981DE97871DA8CF99A07CB6C3F9E53E11FD6900A"
+        }
+      }
+    ],
     "products": [
       {
         "name": "default",
         "compatibleSdkVersion": 22,
         "compileSdkVersion": "26.0.0",
         "runtimeOS": "OpenHarmony",
-        "targetSdkVersion": 23
+        "targetSdkVersion": 23,
+        "signingConfig": "default"
       }
     ],
     "buildModeSet": [

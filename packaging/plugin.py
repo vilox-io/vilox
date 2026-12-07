@@ -38,7 +38,7 @@ REQUIRED = ('bin/vilox-engine', 'bin/vilox', 'node/bin/node', 'worker/dist/runne
             'web/index.html', 'native/scrcpy-server', 'compliance/NOTICE.txt', 'compliance/sbom.json')
 if sys.platform == 'darwin':
     REQUIRED += ('bin/vilox-ios-webinspector', 'native/ios-simulator/vilox-simulator.xctestrun',
-                 'native/harmony/entry-default-unsigned.hap', 'native/harmony/entry-ohosTest-unsigned.hap')
+                 'native/harmony/entry-default-signed.hap', 'native/harmony/entry-ohosTest-signed.hap')
 
 
 def digest(path):
@@ -403,8 +403,8 @@ def _build_plugin(output, work, build_id, selection, sign_identity, runner_profi
                                '--version-code', str(harmony_version_code), '--sdk', harmony_sdk]
             with (output / ('harmony-' + target + '-build.log')).open('wb') as log:
                 run(harmony_command, cwd=work, stdout=log, stderr=subprocess.STDOUT)
-            artifact = work / ('device/harmony/entry/build/default/outputs/' + target + '/entry-' + target + '-unsigned.hap')
-            shutil.copy2(artifact, harmony_native / ('entry-' + target + '-unsigned.hap'))
+            artifact = work / ('device/harmony/entry/build/default/outputs/' + target + '/entry-' + target + '-signed.hap')
+            shutil.copy2(artifact, harmony_native / ('entry-' + target + '-signed.hap'))
     # iOS executors: simulator and physical products are separate builds. The
     # simulator product uses the explicit local ad-hoc identity; the physical
     # product is unsigned by xcodebuild and re-signed by brand-runner.py with
