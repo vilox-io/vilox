@@ -38,7 +38,9 @@ REQUIRED = ('bin/vilox-engine', 'bin/vilox', 'node/bin/node', 'worker/dist/runne
             'web/index.html', 'native/scrcpy-server', 'compliance/NOTICE.txt', 'compliance/sbom.json')
 if sys.platform == 'darwin':
     REQUIRED += ('bin/vilox-ios-webinspector', 'native/ios-simulator/vilox-simulator.xctestrun',
-                 'native/harmony/entry-default-unsigned.hap', 'native/harmony/entry-ohosTest-unsigned.hap')
+                 'native/harmony/entry-default-unsigned.hap', 'native/harmony/entry-ohosTest-unsigned.hap',
+                 'ios-sysext/ViloxIOSSimCaptureHost.app/Contents/MacOS/vilox-ios-sysext-host',
+                 'ios-sysext/ViloxIOSSimCaptureHost.app/Contents/Library/SystemExtensions/dev.vilox.simulatorcapture.provider.systemextension/Contents/MacOS/ViloxSimulatorCaptureProvider')
 
 
 def digest(path):
@@ -433,6 +435,20 @@ def _build_plugin(output, work, build_id, selection, sign_identity, runner_profi
             with (output / 'ios-physical-build.log').open('wb') as log:
                 run(physical_command, env=physical_environment, stdout=log, stderr=subprocess.STDOUT)
             copy_ios_products(ios_phys_derived, native / 'ios-physical', 'vilox-physical.xctestrun')
+    # iOS simulator capture is a macOS system extension, independent of the
+    # physical iOS Runner: it is built whenever this host can sign macOS code.
+    # The activator host app is self-contained (the signed extension is nested
+    # inside its Library/SystemExtensions), so only the .app joins the payload,
+    # at the ios-sysext/ path the launcher pins. ios-sysext/build.py refuses an
+    # existing output, so it builds into a fresh temporary directory first.
+    if sys.platform == 'darwin':
+        sysext_output = work / 'ios-sysext-build'
+        sysext_command = ['python3', ROOT / 'device/ios-sysext/build.py', '--output', sysext_output]
+        if sign_identity:
+            sysext_command += ['--identity', sign_identity]
+        with (output / 'ios-sysext-build.log').open('wb') as log:
+            run(sysext_command, stdout=log, stderr=subprocess.STDOUT)
+        shutil.copytree(sysext_output / 'ViloxIOSSimCaptureHost.app', runtime / 'ios-sysext' / 'ViloxIOSSimCaptureHost.app', symlinks=True)
     preview = ROOT / 'third_party/scrcpy/build/scrcpy-server'
     provenance = json.loads((ROOT / 'third_party/scrcpy/artifact.json').read_text())
     if digest(preview) != provenance['artifactSha256']:

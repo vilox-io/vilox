@@ -9,6 +9,7 @@ console step. No installation or activation happens here.
 import argparse
 import pathlib
 import plistlib
+import re
 import shutil
 import subprocess
 import sys
@@ -17,12 +18,26 @@ import tempfile
 ROOT = pathlib.Path(__file__).resolve().parent
 PROVIDER_ID = 'dev.vilox.simulatorcapture.provider'
 HOST_ID = 'dev.vilox.iossysext.host'
-TEAM_ID = '3J5HG8H4G8'
 SIGN_IDENTITY = 'Apple Development: yang weng (4ATYX43L6N)'
 
 
 def run(*args, **kwargs):
     return subprocess.run(args, check=True, **kwargs)
+
+
+def identity_team(identity):
+    """Read the team identifier embedded in the signing certificate, exactly
+    the way packaging/plugin.py does: the profile Xcode automatic signing
+    creates is keyed to that team, so the probe project must use the same one
+    rather than any hardcoded team."""
+    pem = subprocess.check_output(['security', 'find-certificate', '-c', identity, '-p'],
+                                  stderr=subprocess.DEVNULL)
+    subject = subprocess.check_output(['openssl', 'x509', '-noout', '-subject', '-nameopt', 'RFC2253'],
+                                      input=pem).decode()
+    match = re.search(r'OU=([A-Z0-9]{10})', subject)
+    if not match:
+        raise SystemExit('Signing identity carries no Apple team identifier: ' + identity)
+    return match.group(1)
 
 
 def compile_provider(output):
@@ -55,7 +70,7 @@ def embed_profile(bundle, profile):
     shutil.copyfile(profile, target)
 
 
-def find_profile(bundle_id):
+def find_profile(bundle_id, team_id):
     directory = pathlib.Path.home() / 'Library/Developer/Xcode/UserData/Provisioning Profiles'
     for path in sorted(directory.glob('*.provisionprofile')):
         try:
@@ -65,12 +80,12 @@ def find_profile(bundle_id):
             continue
         entitlements = value.get('Entitlements', {})
         appid = entitlements.get('com.apple.application-identifier', '')
-        if appid == TEAM_ID + '.' + bundle_id:
+        if appid == team_id + '.' + bundle_id:
             return path
     return None
 
 
-def xcode_provision(bundle_id, entitlements_file, workdir):
+def xcode_provision(bundle_id, team_id, entitlements_file, workdir):
     """Drive a throwaway xcodebuild so Xcode automatic signing creates the
     macOS development profile for bundle_id online. Returns the profile path."""
     probe = workdir / 'provision_probe'
@@ -93,7 +108,7 @@ def xcode_provision(bundle_id, entitlements_file, workdir):
         '      base:\n'
         f'        PRODUCT_BUNDLE_IDENTIFIER: {bundle_id}\n'
         '        CODE_SIGN_STYLE: Automatic\n'
-        f'        DEVELOPMENT_TEAM: {TEAM_ID}\n'
+        f'        DEVELOPMENT_TEAM: {team_id}\n'
         '        CODE_SIGN_ENTITLEMENTS: probe.entitlements\n'
         '        GENERATE_INFOPLIST_FILE: YES\n'
     )
@@ -104,7 +119,7 @@ def xcode_provision(bundle_id, entitlements_file, workdir):
         '-scheme', 'ProvisionProbe', '-configuration', 'Debug', 'build',
         '-allowProvisioningUpdates',
     ], cwd=probe, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    profile = find_profile(bundle_id)
+    profile = find_profile(bundle_id, team_id)
     if profile is None:
         raise SystemExit(f'automatic signing did not produce a macOS profile for {bundle_id}')
     return profile
@@ -124,8 +139,9 @@ def main():
 
     with tempfile.TemporaryDirectory() as tmp:
         workdir = pathlib.Path(tmp)
-        host_profile = args.host_profile or xcode_provision(HOST_ID, ROOT / 'host' / 'host.entitlements', workdir / 'hp')
-        provider_profile = args.provider_profile or xcode_provision(PROVIDER_ID, ROOT / 'provider' / 'provider.entitlements', workdir / 'pp')
+        team_id = identity_team(args.identity)
+        host_profile = args.host_profile or xcode_provision(HOST_ID, team_id, ROOT / 'host' / 'host.entitlements', workdir / 'hp')
+        provider_profile = args.provider_profile or xcode_provision(PROVIDER_ID, team_id, ROOT / 'provider' / 'provider.entitlements', workdir / 'pp')
 
         extension = args.output / (PROVIDER_ID + '.systemextension')
         (extension / 'Contents' / 'MacOS').mkdir(parents=True)
