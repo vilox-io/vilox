@@ -1,21 +1,18 @@
 .plugin-center {
+  min-width: 0;
+}
+
+.plugin-center-body {
   display: grid;
   gap: var(--s4);
   align-content: start;
-  min-width: 0;
-  padding-top: var(--s2);
-}
-
-.plugin-center > .ui-page-header {
-  margin-bottom: 0;
 }
 
 .plugin-offline {
   margin: 0;
-  padding: var(--s3) 0;
-  color: var(--text-weak);
-  font-size: var(--fs-sm);
-  line-height: 20px;
+  align-content: center;
+  min-height: min(520px, calc(100vh - 220px));
+  padding: var(--s6) var(--s5);
 }
 
 .plugin-notice,

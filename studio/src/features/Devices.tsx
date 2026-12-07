@@ -187,7 +187,6 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
     navigate,
   } = useStudio();
   const compactLayout = useMediaQuery("(max-width: 1180px)");
-  const drawerLayout = useMediaQuery("(max-width: 1023px)");
   const leftPanel = usePanelResize({
     storageKey: "vilox:panel:devices:left",
     defaultWidth: 240,
@@ -197,10 +196,10 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
     collapsedWidth: 60,
   });
   const rightPanel = usePanelResize({
-    storageKey: "vilox:panel:devices:right:v2",
-    defaultWidth: Math.round(Math.min(680, Math.max(520, window.innerWidth * 0.48))),
-    min: 280,
-    max: Math.round(Math.min(800, Math.max(620, window.innerWidth * 0.6))),
+    storageKey: "vilox:panel:devices:right:v3",
+    defaultWidth: 420,
+    min: 320,
+    max: 520,
     side: "right",
   });
   const visibleDevices = online ? devices : [];
@@ -883,22 +882,28 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
         <>
           <PageHeader title="设备" />
           <div className="devices-unavailable">
-            <span className="devices-unavailable-copy">
-              <Smartphone size={16} strokeWidth={1.75} />
-              暂时读不到设备（与 Engine 断开）
-            </span>
-            <Button size="sm" disabled={connection === "connecting"} onClick={reconnect}>
-              重新连接
-            </Button>
+            <EmptyState
+              icon={<Smartphone size={32} strokeWidth={1.75} />}
+              title="引擎未连接"
+              description="连接后会自动读取本机、USB 和网络上的设备。"
+              action={
+                <Button size="sm" disabled={connection === "connecting"} onClick={reconnect}>
+                  {connection === "connecting" ? "连接中…" : "重新连接"}
+                </Button>
+              }
+            />
           </div>
         </>
       ) : !visibleDevices.length ? (
-        <EmptyState
-          icon={<Smartphone size={32} strokeWidth={1.75} />}
-          title="还没有设备"
-          description="用 USB 连上手机或启动模拟器,会自动出现在这里。"
-          action={<Button onClick={() => { setAddTab("wireless"); setAddOpen(true); }}>无线连接</Button>}
-        />
+        <>
+          <PageHeader title="设备" />
+          <EmptyState
+            icon={<Smartphone size={32} strokeWidth={1.75} />}
+            title="还没有设备"
+            description="用 USB 连上手机或启动模拟器,会自动出现在这里。"
+            action={<Button onClick={() => { setAddTab("wireless"); setAddOpen(true); }}>无线连接</Button>}
+          />
+        </>
       ) : (
         <div className="device-studio">
           <header className="device-studio-head">
@@ -1202,7 +1207,7 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
             </footer>
           </section>
 
-          {sidePanelOpen && !drawerLayout && (
+          {sidePanelOpen && !compactLayout && (
             <>
             <ResizeHandle handleProps={rightPanel.handleProps} dragging={rightPanel.dragging} />
             <aside className="device-side-panel" style={{ width: rightPanel.width, flex: "0 0 auto" }}>
@@ -1216,7 +1221,7 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
 
       {addDrawer}
       {detailDrawer}
-      {drawerLayout && (
+      {compactLayout && (
         <Drawer
           open={sidePanelOpen}
           onClose={() => setSidePanelOpen(false)}

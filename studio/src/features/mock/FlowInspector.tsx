@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Braces, Check, Copy, FileWarning, X } from "lucide-react";
-import { toast } from "../../ui";
+import { Skeleton, toast } from "../../ui";
 import type { MockRule } from "../../generated/protocol";
 import {
   bodyByteLength,
@@ -168,16 +168,12 @@ export function FlowInspector({
       <div className="mock-inspector-body">
         {loading && (
           <div className="mock-detail-skeleton">
-            <span />
-            <span />
-            <span />
+            <Skeleton lines={3} />
           </div>
         )}
         {summary.lifecycle === "open" && !loading && (
           <div className="mock-detail-skeleton" aria-label="请求进行中">
-            <span />
-            <span />
-            <span />
+            <Skeleton lines={3} />
           </div>
         )}
         {error && (

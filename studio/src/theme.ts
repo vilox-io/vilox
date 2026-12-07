@@ -14,6 +14,15 @@ export const ACCENTS: Array<{ id: string; label: string; color: string }> = [
   { id: "graphite", label: "石墨", color: "#8a919e" },
 ];
 
+const ACCENT_FAVICONS: Record<string, string> = {
+  "": "/brand/favicon-blue.png",
+  violet: "/brand/favicon-violet.png",
+  green: "/brand/favicon-green.png",
+  orange: "/brand/favicon-orange.png",
+  red: "/brand/favicon-red.png",
+  graphite: "/brand/favicon-graphite.png",
+};
+
 export function readThemeMode(): ThemeMode {
   const value = localStorage.getItem(THEME_KEY);
   return value === "light" || value === "dark" ? value : "system";
@@ -38,6 +47,17 @@ export function applyAccent(id: string) {
   const root = document.documentElement;
   if (!id) root.removeAttribute("data-accent");
   else root.setAttribute("data-accent", id);
+
+  const accent = ACCENTS.find(item => item.id === id) ?? ACCENTS[0];
+  document.querySelector<HTMLLinkElement>('link[rel="icon"]')?.setAttribute(
+    "href",
+    ACCENT_FAVICONS[accent.id],
+  );
+  document.querySelector<HTMLMetaElement>('meta[name="theme-color"]')?.setAttribute(
+    "content",
+    accent.color,
+  );
+
   localStorage.setItem(ACCENT_KEY, id);
 }
 

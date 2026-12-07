@@ -200,6 +200,12 @@
   min-height: 0;
 }
 
+.network-page > .ui-empty-state{
+  flex: 1;
+  align-content: center;
+  width: 100%;
+}
+
 .mock-capture-layout{
   position: relative;
   display: flex;
@@ -227,9 +233,9 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  flex: 0 0 52px;
-  height: 52px;
-  padding: 0 var(--s5) 0 var(--s4);
+  flex: 0 0 var(--page-header-height);
+  height: var(--page-header-height);
+  padding: 0 var(--page-header-pad-end) 0 var(--page-header-pad-start);
   border-bottom: 1px solid var(--border);
 }
 
@@ -241,8 +247,8 @@
 
 .mock-rail-head h1{
   margin: 0;
-  font-size: 15px;
-  font-weight: 600;
+  font-size: var(--page-title-size);
+  font-weight: var(--page-title-weight);
   letter-spacing: -0.01em;
 }
 
@@ -822,26 +828,11 @@
 }
 
 .mock-detail-skeleton{
-  display: grid;
-  gap: 8px;
   padding: 20px;
 }
 
-.mock-detail-skeleton span{
-  display: block;
-  height: 12px;
-  border-radius: 4px;
-  background: linear-gradient(90deg, var(--surface-2), var(--surface-3), var(--surface-2));
-  background-size: 200% 100%;
-  animation: mock-shimmer 1.4s infinite linear;
-}
-
-.mock-detail-skeleton span:nth-child(2){ width: 72%; }
-.mock-detail-skeleton span:nth-child(3){ width: 88%; }
-
-@keyframes mock-shimmer {
-  from { background-position: 200% 0; }
-  to { background-position: -200% 0; }
+.mock-detail-skeleton > .ui-skeleton{
+  width: 100%;
 }
 
 .mock-method{

@@ -275,7 +275,7 @@ function CatalogCard({
 }
 
 export function PluginCenter() {
-  const { online, workspace, navigate } = useStudio();
+  const { online, workspace, navigate, reconnect } = useStudio();
   const [plugins, setPlugins] = useState<InstalledPlugin[]>([]);
   const [store, setStore] = useState<PluginStoreEntry[]>([]);
   const [checks, setChecks] = useState<PluginCheckResult[]>([]);
@@ -493,13 +493,19 @@ export function PluginCenter() {
   ];
 
   return (
-    <div className="plugin-center">
+    <div className="document-page plugin-center">
       <PageHeader title="插件" />
-
-      {!online ? (
-        <p className="plugin-offline">连接引擎后可以查看和管理插件。</p>
-      ) : (
-        <>
+      <div className="document-page-body plugin-center-body">
+        {!online ? (
+          <EmptyState
+            className="plugin-offline"
+            icon={<Plug size={32} strokeWidth={1.75} />}
+            title="引擎未连接"
+            description="连接后可以查看已安装插件、检查更新和管理凭据。"
+            action={<Button size="sm" onClick={reconnect}>重新连接</Button>}
+          />
+        ) : (
+          <>
           {error && <p className="plugin-notice plugin-notice--error" role="alert">{error}</p>}
 
           <section className={"plugin-source-block" + (storeError ? " is-error" : "")} aria-label="插件源状态">
@@ -605,8 +611,9 @@ export function PluginCenter() {
               ))}
             </div>
           )}
-        </>
-      )}
+          </>
+        )}
+      </div>
 
       <Drawer
         open={importing}

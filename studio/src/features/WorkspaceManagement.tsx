@@ -58,6 +58,7 @@ export function WorkspaceManagement() {
     <section className="settings-section" aria-label="工作区">
       <div className="settings-section-head">
         <div>
+          <h3>工作区</h3>
           <p className="settings-note">用例、Mock 和运行记录保存在工作区目录。</p>
         </div>
       </div>
