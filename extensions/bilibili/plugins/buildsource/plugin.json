@@ -1,0 +1,341 @@
+{
+  "schemaVersion": 2,
+  "id": "vilox-bilibili-buildsource",
+  "name": "Bilibili Build Source",
+  "version": "1.0.0",
+  "kind": "cli",
+  "family": {
+    "id": "bilibili",
+    "name": "哔哩哔哩"
+  },
+  "description": "从被测构建定位 KNTR 与 bapis 修订，并读取 Fawkes、TAPD、知了和 Neuron 业务数据。",
+  "requires": {
+    "env": [
+      {
+        "key": "TAPD_ACCESS_TOKEN",
+        "secret": true,
+        "description": "TAPD OpenAPI access token; used when the private config has no TAPD connection"
+      }
+    ]
+  },
+  "settingsPath": "~/.vilox/bilibili/config.json",
+  "settings": [
+    {
+      "key": "fawkesToken",
+      "label": "Fawkes token",
+      "hint": "Fawkes MCP 访问 token",
+      "secret": true
+    },
+    {
+      "key": "fawkesUser",
+      "label": "Fawkes 用户",
+      "hint": "Fawkes MCP 用户标识",
+      "secret": true
+    },
+    {
+      "key": "zhiliaoKey",
+      "label": "知了 key",
+      "hint": "知了知识库 API key",
+      "secret": true
+    }
+  ],
+  "command": "bilibili-buildsource",
+  "entrypoint": "vilox-bilibili-buildsource",
+  "sources": [
+    {
+      "id": "bapis",
+      "kind": "protocol",
+      "name": "bapis",
+      "repository": "git@git.bilibili.co:bapis/bapis.git",
+      "directory": "bilibili",
+      "description": "B 站 protobuf 协议来源"
+    },
+    {
+      "id": "kntr",
+      "kind": "code",
+      "name": "kntr",
+      "repository": "git@git.bilibili.co:app/kntr.git",
+      "description": "KNTR 被测包代码与 .knowledge 路由"
+    },
+    {
+      "id": "zhiliao",
+      "kind": "knowledge",
+      "name": "知了",
+      "description": "知了知识库当前内容"
+    }
+  ],
+  "resolveApp": {
+    "command": "resolve-app"
+  },
+  "descriptor": {
+    "command": "prepare-descriptor"
+  },
+  "context": {
+    "search": "search",
+    "read": "read",
+    "publish": "publish"
+  },
+  "commands": [
+    {
+      "name": "resolve-app",
+      "description": "从 Fawkes 构建或明确 commit 解析 kntr 与 bapis commit。"
+    },
+    {
+      "name": "search",
+      "description": "在 KNTR、bapis 与知了来源中检索。"
+    },
+    {
+      "name": "read",
+      "description": "按 ref 读取 KNTR、bapis 文件或知了文档。"
+    },
+    {
+      "name": "publish",
+      "description": "把带来源标注的知识条目发布到知了。"
+    },
+    {
+      "name": "neuron query",
+      "description": "按 eventId 和 extendedFields 筛选完整 Neuron 批次。"
+    },
+    {
+      "name": "tapd read",
+      "description": "读取 TAPD bug、story 或 tcase 原文。"
+    },
+    {
+      "name": "fawkes download",
+      "description": "读取 Fawkes 构建详情并下载唯一构建产物。"
+    },
+    {
+      "name": "prepare-descriptor",
+      "description": "编译并缓存被测构建所对应 bapis 来源的完整描述符闭包。"
+    }
+  ],
+  "operations": [
+    {
+      "id": "resolve.app",
+      "name": "定位构建来源修订",
+      "effect": "read",
+      "command": "resolve-app",
+      "description": "从 Fawkes 构建或明确 commit 解析 KNTR 与 bapis 修订。",
+      "input": {
+        "type": "object",
+        "properties": {
+          "platform": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          },
+          "build": {
+            "type": "string"
+          },
+          "commit": {
+            "type": "string"
+          },
+          "workspace": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "id": "fawkes.download",
+      "name": "下载 Fawkes 构建",
+      "effect": "execute",
+      "command": "fawkes download",
+      "description": "读取 Fawkes 构建详情并下载唯一构建产物。",
+      "input": {
+        "type": "object",
+        "properties": {
+          "app": {
+            "type": "string"
+          },
+          "build": {
+            "type": "string"
+          },
+          "platform": {
+            "type": "string"
+          },
+          "out": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "build",
+          "out"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "id": "tapd.read",
+      "name": "读取 TAPD 条目",
+      "effect": "read",
+      "command": "tapd read",
+      "description": "按项目和 ID 读取 bug、story 或 tcase 原文。",
+      "input": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "enum": [
+              "bug",
+              "story",
+              "tcase"
+            ]
+          },
+          "project": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "project",
+          "id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "id": "context.search",
+      "name": "检索代码与知识",
+      "effect": "read",
+      "command": "search",
+      "description": "在 KNTR 代码、.knowledge、bapis 协议与知了知识库中搜索。",
+      "input": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string"
+          },
+          "kinds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "paths": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "commit": {
+            "type": "string"
+          },
+          "appCommit": {
+            "type": "string"
+          },
+          "protocolCommit": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "id": "context.read",
+      "name": "读取来源条目",
+      "effect": "read",
+      "command": "read",
+      "description": "按 ref 读取 KNTR、bapis 文件或知了文档。",
+      "input": {
+        "type": "object",
+        "properties": {
+          "ref": {
+            "type": "string"
+          },
+          "commit": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "ref"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "id": "context.publish",
+      "name": "发布知识到知了",
+      "effect": "write",
+      "guard": "confirm",
+      "command": "publish",
+      "description": "把带来源标注的知识条目发布到知了。",
+      "input": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string"
+          },
+          "body": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          },
+          "ref": {
+            "type": "string"
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "title",
+          "body",
+          "source",
+          "ref",
+          "tags"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "id": "neuron.query",
+      "name": "筛选 Neuron 埋点",
+      "effect": "read",
+      "command": "neuron query",
+      "description": "按 eventId 和 extendedFields 筛选完整 Neuron 批次。",
+      "input": {
+        "type": "object",
+        "properties": {
+          "bodyBase64": {
+            "type": "string"
+          },
+          "query": {
+            "type": "object",
+            "properties": {
+              "eventId": {
+                "type": "string"
+              },
+              "extendedFields": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "eventId"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "bodyBase64",
+          "query"
+        ],
+        "additionalProperties": false
+      }
+    }
+  ]
+}
