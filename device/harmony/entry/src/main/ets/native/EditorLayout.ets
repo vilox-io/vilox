@@ -24,9 +24,8 @@ export class EditorLayoutFailure extends Error {
   }
 }
 
-// Both SDK backends share this read-only channel. Engine owns the shell UID's
-// CLI and file; its settled reply is the only inventory admitted into the App.
-// An unknown remote exit fences cleanup and therefore the execution session.
+// Both SDK backends share the Engine's shell-owned editor channel. Only an
+// unsettled text insertion leaves the effect of an input unknown.
 export class EditorLayoutReader {
   private config: Bootstrap;
   private uncertain: boolean = false;
@@ -53,7 +52,7 @@ export class EditorLayoutReader {
     let stage = 'transport';
     const request = http.createHttp();
     try {
-      this.uncertain = true;
+      if (text !== undefined) { this.uncertain = true; }
       const body: EditorRequest = { preparationId: this.config.preparationId, deviceId: this.config.deviceId,
         remainingMs: remaining, text: text };
       const response = await request.request('http://127.0.0.1:' + String(this.config.editorPort) +
@@ -69,7 +68,7 @@ export class EditorLayoutReader {
       if (result.preparationId !== this.config.preparationId || result.deviceId !== this.config.deviceId) {
         throw new EditorLayoutFailure('identity');
       }
-      this.uncertain = !result.settled;
+      if (text !== undefined) { this.uncertain = !result.settled; }
       if (result.editorFailure !== undefined) {
         const failure = result.editorFailure;
         throw new EditorLayoutFailure(failure.stage, failure, failure.exitCode, failure.bytes);
