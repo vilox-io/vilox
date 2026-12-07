@@ -4,13 +4,11 @@ import (
 	"bufio"
 	"context"
 	"encoding/binary"
-	"encoding/json"
 	"errors"
 	"io"
 	"net"
 	"net/http"
 	"strconv"
-	"strings"
 )
 
 // The capture listener speaks plain HTTP and SOCKS5 on the same port: macOS
@@ -18,12 +16,6 @@ import (
 // clients that do not speak HTTP CONNECT. The first byte decides: 0x05 is a
 // SOCKS5 greeting, anything else is an HTTP request line.
 const socksVersion5 = 0x05
-
-// The iOS simulator capture system extension prepends one \n-terminated JSON
-// line to every flow it relays, declaring which simulator and upstream target
-// the bytes belong to. A first byte of '{' distinguishes that header from both
-// a SOCKS5 greeting (0x05) and an HTTP request line (uppercase method).
-const sysextHeaderByte = '{'
 
 const (
 	socksAuthNone       = 0x00
@@ -46,10 +38,6 @@ func (n *Netplane) serveCaptureConn(ep *captureEndpoint, conn net.Conn) {
 	if err != nil {
 		return
 	}
-	if first[0] == sysextHeaderByte {
-		n.serveSysextFlow(ep, &bufferedConn{Conn: conn, reader: reader})
-		return
-	}
 	if first[0] != socksVersion5 {
 		handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			n.serveCapture(ep, w, r)
@@ -69,39 +57,6 @@ func (n *Netplane) serveCaptureConn(ep *captureEndpoint, conn net.Conn) {
 	// request object, and the tunnel is fully synchronous on this connection,
 	// so a background context has exactly the same lifetime.
 	n.tunnelCapture(ep, &bufferedConn{Conn: conn, reader: reader}, target, host, context.Background())
-}
-
-// sysextFlowHeader is the JSON line the simulator capture system extension
-// writes ahead of each relayed connection. udid/deviceID identify the source
-// simulator for validation; target is the upstream host:port the flow bytes
-// are destined for, in the same form a SOCKS CONNECT would carry.
-type sysextFlowHeader struct {
-	UDID   string `json:"udid"`
-	Device string `json:"device"`
-	Target string `json:"target"`
-}
-
-// serveSysextFlow consumes the one-line JSON header the system extension
-// prepends, then joins the same tunnel pipeline an HTTP CONNECT or SOCKS5
-// handshake would have built. The simulator's flows already carry their true
-// upstream target, so no client negotiation is needed beyond the header.
-func (n *Netplane) serveSysextFlow(ep *captureEndpoint, conn *bufferedConn) {
-	line, err := conn.reader.ReadString('\n')
-	if err != nil {
-		return
-	}
-	var header sysextFlowHeader
-	if err := json.Unmarshal([]byte(strings.TrimSpace(line)), &header); err != nil {
-		return
-	}
-	if header.Target == "" {
-		return
-	}
-	host, _, splitErr := net.SplitHostPort(header.Target)
-	if splitErr != nil {
-		host = header.Target
-	}
-	n.tunnelCapture(ep, conn, header.Target, host, context.Background())
 }
 
 // socksHandshake completes the RFC 1928 greeting and a CONNECT request. Only
