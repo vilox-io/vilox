@@ -1,0 +1,559 @@
+{
+  "schemaVersion": 2,
+  "id": "vilox-bilibili-protocol",
+  "name": "Bilibili Protocol Decoder",
+  "version": "1.0.0",
+  "kind": "cli",
+  "family": {
+    "id": "bilibili",
+    "name": "哔哩哔哩"
+  },
+  "description": "B 站 gRPC、Moss、x-bili headers、flow、RecordIO 与描述符协议解码。",
+  "requires": {
+    "env": [
+      {
+        "key": "HASSAN_TOKEN",
+        "secret": true,
+        "description": "BSR Authorization header value for descriptor reads"
+      }
+    ]
+  },
+  "command": "bilibili-protocol",
+  "entrypoint": "vilox-bilibili-protocol",
+  "decoders": [
+    {
+      "id": "flow-details",
+      "command": "flow decode",
+      "schemaPath": "flow.schema.json",
+      "contextSchema": "context.schema.json",
+      "streamCommand": "flow stream"
+    }
+  ],
+  "commands": [
+    {
+      "name": "descriptor",
+      "description": "按 commit 编译或复用 bapis 描述符。"
+    },
+    {
+      "name": "bsr fetch",
+      "description": "读取 BSR 描述符。"
+    },
+    {
+      "name": "bsr references",
+      "description": "列出 BSR 模块引用。"
+    },
+    {
+      "name": "flow decode",
+      "description": "解析调用方提供的完整 flow 证据。"
+    },
+    {
+      "name": "flow stream",
+      "description": "按连续 flow chunk 证据输出 Moss 与 WebSocket 解码事实。"
+    },
+    {
+      "name": "schema compile",
+      "description": "把 proto 源码闭包编译为描述符。"
+    },
+    {
+      "name": "method resolve",
+      "description": "按请求路径和方向解析消息类型。"
+    },
+    {
+      "name": "grpc decode",
+      "description": "解码 gRPC 帧或裸 protobuf。"
+    },
+    {
+      "name": "grpc encode",
+      "description": "把 JSON 消息编码为 gRPC 帧或裸 protobuf。"
+    },
+    {
+      "name": "headers decode",
+      "description": "解码 x-bili 元数据与 gRPC 状态明细。"
+    },
+    {
+      "name": "neuron decode",
+      "description": "解码完整 RecordIO / infoc.AppEvent 批次。"
+    },
+    {
+      "name": "moss decode",
+      "description": "解包完整 BroadcastFrame。"
+    },
+    {
+      "name": "moss rewrite",
+      "description": "替换 Moss Any 业务消息并重新打包。"
+    },
+    {
+      "name": "moss stream",
+      "description": "从完整 gRPC 消息流实时输出 Moss 业务详情。"
+    },
+    {
+      "name": "export curl",
+      "description": "导出 curl 命令与原始请求附件。"
+    },
+    {
+      "name": "export grpcurl",
+      "description": "导出 grpcurl 命令、描述符与 JSON 请求。"
+    },
+    {
+      "name": "image preview",
+      "description": "生成浏览器 AVIF 解码的独立预览。"
+    }
+  ],
+  "operations": [
+    {
+      "id": "bsr.fetch",
+      "name": "读取 BSR 描述符",
+      "effect": "read",
+      "command": "bsr fetch",
+      "description": "按 owner 与引用读取 BSR 描述符。",
+      "input": {
+        "type": "object",
+        "properties": {
+          "baseUrl": {
+            "type": "string"
+          },
+          "authorizationEnv": {
+            "type": "string"
+          },
+          "owners": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "string"
+            }
+          },
+          "reference": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "owners",
+          "reference"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "id": "bsr.references",
+      "name": "列出 BSR 引用",
+      "effect": "read",
+      "command": "bsr references",
+      "description": "只读列出 BSR 模块引用。",
+      "input": {
+        "type": "object",
+        "properties": {
+          "baseUrl": {
+            "type": "string"
+          },
+          "authorizationEnv": {
+            "type": "string"
+          },
+          "module": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "module"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "id": "flow.decode",
+      "name": "解析 Flow 业务详情",
+      "effect": "read",
+      "command": "flow decode",
+      "description": "解析调用方提供的完整 flow payload。",
+      "input": {
+        "type": "object",
+        "properties": {
+          "flow": {
+            "type": "object"
+          },
+          "payloads": {
+            "type": "object"
+          },
+          "descriptorBase64": {
+            "type": "string"
+          },
+          "requestMessageType": {
+            "type": "string"
+          },
+          "responseMessageType": {
+            "type": "string"
+          },
+          "neuronQuery": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "flow",
+          "payloads"
+        ],
+        "additionalProperties": false
+      },
+      "resourceInputs": [
+        {
+          "name": "schema",
+          "accepts": "protobuf-descriptor-set",
+          "required": false
+        }
+      ]
+    },
+    {
+      "id": "grpc.decode",
+      "name": "解码 gRPC 消息",
+      "effect": "read",
+      "command": "grpc decode",
+      "description": "解码 gRPC 帧或裸 protobuf。",
+      "input": {
+        "type": "object",
+        "properties": {
+          "descriptorBase64": {
+            "type": "string"
+          },
+          "bodyBase64": {
+            "type": "string"
+          },
+          "messageType": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "direction": {
+            "type": "string"
+          },
+          "framed": {
+            "type": "boolean"
+          },
+          "encoding": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "bodyBase64",
+          "framed"
+        ],
+        "additionalProperties": false
+      },
+      "resourceInputs": [
+        {
+          "name": "schema",
+          "accepts": "protobuf-descriptor-set",
+          "required": false
+        }
+      ]
+    },
+    {
+      "id": "grpc.encode",
+      "name": "编码 gRPC 消息",
+      "effect": "read",
+      "command": "grpc encode",
+      "description": "把 JSON 消息编码为 gRPC 帧或裸 protobuf。",
+      "input": {
+        "type": "object",
+        "properties": {
+          "descriptorBase64": {
+            "type": "string"
+          },
+          "messageType": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "direction": {
+            "type": "string"
+          },
+          "framed": {
+            "type": "boolean"
+          },
+          "encoding": {
+            "type": "string"
+          },
+          "message": {},
+          "messages": {
+            "type": "array"
+          }
+        },
+        "required": [
+          "framed"
+        ],
+        "additionalProperties": false
+      },
+      "resourceInputs": [
+        {
+          "name": "schema",
+          "accepts": "protobuf-descriptor-set",
+          "required": false
+        }
+      ]
+    },
+    {
+      "id": "headers.decode",
+      "name": "解码 x-bili 元数据",
+      "effect": "read",
+      "command": "headers decode",
+      "description": "解码 x-bili 元数据与 gRPC 状态明细。",
+      "input": {
+        "type": "object",
+        "properties": {
+          "descriptorBase64": {
+            "type": "string"
+          },
+          "headers": {
+            "type": "object"
+          },
+          "trailers": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "headers",
+          "trailers"
+        ],
+        "additionalProperties": false
+      },
+      "resourceInputs": [
+        {
+          "name": "schema",
+          "accepts": "protobuf-descriptor-set",
+          "required": false
+        }
+      ]
+    },
+    {
+      "id": "method.resolve",
+      "name": "解析 gRPC 方法消息",
+      "effect": "read",
+      "command": "method resolve",
+      "description": "按请求路径和方向解析消息类型。",
+      "input": {
+        "type": "object",
+        "properties": {
+          "descriptorBase64": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "direction": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "direction"
+        ],
+        "additionalProperties": false
+      },
+      "resourceInputs": [
+        {
+          "name": "schema",
+          "accepts": "protobuf-descriptor-set",
+          "required": false
+        }
+      ]
+    },
+    {
+      "id": "moss.decode",
+      "name": "解包 Moss 帧",
+      "effect": "read",
+      "command": "moss decode",
+      "description": "解包完整 BroadcastFrame。",
+      "input": {
+        "type": "object",
+        "properties": {
+          "descriptorBase64": {
+            "type": "string"
+          },
+          "bodyBase64": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "bodyBase64"
+        ],
+        "additionalProperties": false
+      },
+      "resourceInputs": [
+        {
+          "name": "schema",
+          "accepts": "protobuf-descriptor-set",
+          "required": false
+        }
+      ]
+    },
+    {
+      "id": "moss.rewrite",
+      "name": "重写 Moss Any 消息",
+      "effect": "read",
+      "command": "moss rewrite",
+      "description": "替换 Moss Any 业务消息并重新打包。",
+      "input": {
+        "type": "object",
+        "properties": {
+          "descriptorBase64": {
+            "type": "string"
+          },
+          "bodyBase64": {
+            "type": "string"
+          },
+          "replacement": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "bodyBase64",
+          "replacement"
+        ],
+        "additionalProperties": false
+      },
+      "resourceInputs": [
+        {
+          "name": "schema",
+          "accepts": "protobuf-descriptor-set",
+          "required": false
+        }
+      ]
+    },
+    {
+      "id": "neuron.decode",
+      "name": "解码 Neuron 埋点批次",
+      "effect": "read",
+      "command": "neuron decode",
+      "description": "解码完整 RecordIO / infoc.AppEvent 批次。",
+      "input": {
+        "type": "object",
+        "properties": {
+          "descriptorBase64": {
+            "type": "string"
+          },
+          "bodyBase64": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "bodyBase64"
+        ],
+        "additionalProperties": false
+      },
+      "resourceInputs": [
+        {
+          "name": "schema",
+          "accepts": "protobuf-descriptor-set",
+          "required": false
+        }
+      ]
+    },
+    {
+      "id": "schema.compile",
+      "name": "编译 proto 闭包",
+      "effect": "read",
+      "command": "schema compile",
+      "description": "把 proto 源码闭包编译为描述符。",
+      "input": {
+        "type": "object",
+        "properties": {
+          "sources": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "roots": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "sources",
+          "roots"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "id": "export.curl",
+      "name": "导出 curl 命令",
+      "effect": "read",
+      "command": "export curl",
+      "description": "导出 curl 命令与原始请求附件。",
+      "input": {
+        "type": "object",
+        "properties": {
+          "flow": {
+            "type": "object"
+          },
+          "bodyBase64": {
+            "type": "string"
+          },
+          "descriptorBase64": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "flow",
+          "bodyBase64"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "id": "export.grpcurl",
+      "name": "导出 grpcurl 命令",
+      "effect": "read",
+      "command": "export grpcurl",
+      "description": "导出 grpcurl 命令、描述符与 JSON 请求。",
+      "input": {
+        "type": "object",
+        "properties": {
+          "flow": {
+            "type": "object"
+          },
+          "bodyBase64": {
+            "type": "string"
+          },
+          "descriptorBase64": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "flow",
+          "bodyBase64",
+          "descriptorBase64"
+        ],
+        "additionalProperties": false
+      },
+      "resourceInputs": [
+        {
+          "name": "schema",
+          "accepts": "protobuf-descriptor-set",
+          "required": true
+        }
+      ]
+    },
+    {
+      "id": "image.preview",
+      "name": "生成 AVIF 预览",
+      "effect": "read",
+      "command": "image preview",
+      "description": "生成浏览器 AVIF 解码的独立预览。",
+      "input": {
+        "type": "object",
+        "properties": {
+          "bodyBase64": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "bodyBase64"
+        ],
+        "additionalProperties": false
+      }
+    }
+  ]
+}

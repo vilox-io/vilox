@@ -1,4 +1,4 @@
-import manifest from './vilox-plugin.json' with { type: 'json' }
+import manifest from './plugin.json' with { type: 'json' }
 
 export interface BusinessDetails { flowId: string; status: string; sections: { kind: string; status: string; data?: Record<string, unknown> }[] }
 
