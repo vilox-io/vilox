@@ -281,6 +281,13 @@ func (p *Provider) executeHAPInstallation(ctx context.Context, r contracts.Prepa
 	if err != nil {
 		return providers.PreparationResult{}, err
 	}
+	// Executor versions are content-derived at build time: an installed bundle
+	// already carrying the payload's exact version IS the payload's executor,
+	// so there is nothing to install. bm dump fails when the bundle is absent,
+	// which is ordinary first-preparation state, not an error.
+	if installed, modules, err := p.installedHAPState(ctx, r); err == nil && installed == expected && modules[module] {
+		return providers.PreparationResult{Resources: providers.FinishedResources(r, index)}, nil
+	}
 	raw, err := p.installHAP(ctx, r.BaseDevice.DebugTarget, artifact)
 	if err != nil {
 		return providers.PreparationResult{}, err

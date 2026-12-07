@@ -394,13 +394,12 @@ def _build_plugin(output, work, build_id, selection, sign_identity, runner_profi
         shutil.copytree(ROOT / 'device/ios', ios_source, ignore=IGNORED)
         shutil.copytree(ROOT / 'scripts', work / 'scripts', ignore=IGNORED)
         shutil.copytree(ROOT / 'contracts', work / 'contracts', ignore=IGNORED)
-        harmony_version_code = int(time.time()) - 1_700_000_000
         harmony_sdk = ROOT / '.toolchains/ohos-sdk-26'
         if not (harmony_sdk / '26.0.0').is_dir():
             raise SystemExit('Pinned OpenHarmony SDK 26 is required to build current Harmony sources')
         for target in ['default', 'ohosTest']:
             harmony_command = ['python3', work / 'scripts/build-harmony.py', '--target', target,
-                               '--version-code', str(harmony_version_code), '--sdk', harmony_sdk]
+                               '--sdk', harmony_sdk]
             with (output / ('harmony-' + target + '-build.log')).open('wb') as log:
                 run(harmony_command, cwd=work, stdout=log, stderr=subprocess.STDOUT)
             artifact = work / ('device/harmony/entry/build/default/outputs/' + target + '/entry-' + target + '-signed.hap')
