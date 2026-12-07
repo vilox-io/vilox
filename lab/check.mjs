@@ -169,7 +169,7 @@ async function preparationChecks(directory) {
   }
   const checks = [];
   const androidArguments = {
-    labServer: 'https://lab.vilox.test:9443', labServerInstance: 'lab-instance', labRenderDelay: 'off',
+    labServer: 'https://127.0.0.1:9443', labServerInstance: 'lab-instance', labRenderDelay: 'off',
     labRun: 'local-run', labStartup: 'off',
   };
   for (const platform of ['android', 'ios', 'harmony']) {
