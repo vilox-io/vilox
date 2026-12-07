@@ -28,6 +28,7 @@ type Netplane struct {
 	AppCommit       func(deviceID string) string
 	Descriptor      func(ctx context.Context, workspace, appCommit string) (string, error)
 	ProxyPlatforms  map[string]providers.Provider
+	IOSSysExtHost   string
 	descriptorMu    sync.Mutex
 	descriptorCache map[string]string
 	ruleMemory      *captureMemory

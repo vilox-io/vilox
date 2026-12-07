@@ -19,19 +19,18 @@ import (
 )
 
 type capturePlane struct {
-	mu              sync.Mutex
-	workspaceID     string
-	workspaceRoot   string
-	hosts           []string
-	devices         map[string]*captureDevice
-	endpoints       map[string]*captureEndpoint
-	deviceMocks     map[string][]Rule
-	mockAttempts    map[string]string
-	mockStates      map[string]*mockSequenceState
-	sceneRules      []Rule
-	sceneWorkspace  string
-	environment     *networkEnvironment
-	macProxyStarted bool
+	mu             sync.Mutex
+	workspaceID    string
+	workspaceRoot  string
+	hosts          []string
+	devices        map[string]*captureDevice
+	endpoints      map[string]*captureEndpoint
+	deviceMocks    map[string][]Rule
+	mockAttempts   map[string]string
+	mockStates     map[string]*mockSequenceState
+	sceneRules     []Rule
+	sceneWorkspace string
+	environment    *networkEnvironment
 }
 
 type mockSequenceState struct {
@@ -52,9 +51,9 @@ type captureDevice struct {
 type DeviceProxyMode string
 
 const (
-	DeviceProxyAutomatic DeviceProxyMode = "automatic"
-	DeviceProxyMacSystem DeviceProxyMode = "mac_system"
-	DeviceProxyManual    DeviceProxyMode = "manual"
+	DeviceProxyAutomatic   DeviceProxyMode = "automatic"
+	DeviceProxyTransparent DeviceProxyMode = "transparent"
+	DeviceProxyManual      DeviceProxyMode = "manual"
 )
 
 type captureEndpoint struct {
@@ -162,12 +161,9 @@ func (n *Netplane) EnsureDevice(ctx context.Context, device contracts.Device) (s
 		identity = device.DeviceID
 	}
 	iosSimulator := device.Platform == "ios" && device.Kind == "simulator"
-	port := MacProxyPort
-	if !iosSimulator {
-		port, err = DevicePort(n.DB.Root, identity)
-		if err != nil {
-			return "", err
-		}
+	port, err := DevicePort(n.DB.Root, identity)
+	if err != nil {
+		return "", err
 	}
 	listenHost := "127.0.0.1"
 	if device.Kind != "simulator" {
@@ -223,17 +219,9 @@ func (n *Netplane) EnsureDevice(ctx context.Context, device contracts.Device) (s
 	}
 
 	if iosSimulator {
-		n.capture.mu.Lock()
-		if !n.capture.macProxyStarted {
-			n.capture.mu.Unlock()
-			if err := EnableMacSystemProxy(ctx, n.DB.Root, port); err != nil {
-				return "", err
-			}
-			n.capture.mu.Lock()
-			n.capture.macProxyStarted = true
+		if err := n.updateIOSSimulatorCapture(ctx); err != nil {
+			return "", err
 		}
-		n.capture.devices[device.DeviceID].SystemSet = true
-		n.capture.mu.Unlock()
 	}
 	if device.Platform == "android" {
 		if err := n.setDeviceProxy(ctx, device, proxy); err != nil {
@@ -261,27 +249,31 @@ func (n *Netplane) EnsureDevice(ctx context.Context, device contracts.Device) (s
 	return proxy, nil
 }
 
-// CheckIOSSimulatorProxy fails when another program has replaced the Mac system
-// proxy while an iOS simulator cell depends on it. It deliberately does not
-// reapply Vilox's proxy: the cell must fail instead of running without capture.
-func (n *Netplane) CheckIOSSimulatorProxy(ctx context.Context, device contracts.Device) error {
-	if n == nil || n.capture == nil || device.Platform != "ios" || device.Kind != "simulator" {
-		return nil
-	}
+// updateIOSSimulatorCapture rewrites the transparent proxy's simulator table
+// from the set of iOS simulator devices currently captured, then enables or
+// disables the configuration accordingly. The table is authoritative state on
+// the extension side, so each capture change rewrites it in full rather than
+// patching one entry.
+func (n *Netplane) updateIOSSimulatorCapture(ctx context.Context) error {
 	n.capture.mu.Lock()
-	started := n.capture.macProxyStarted
+	simulators := map[string]sysextTarget{}
+	for _, device := range n.capture.devices {
+		if !device.Active || device.Device.Platform != "ios" || device.Device.Kind != "simulator" {
+			continue
+		}
+		udid := device.Device.DebugTarget
+		if udid == "" {
+			continue
+		}
+		simulators[udid] = sysextTarget{DeviceID: device.Device.DeviceID, Port: device.Port}
+	}
 	n.capture.mu.Unlock()
-	if !started {
-		return nil
+	if len(simulators) > 0 {
+		if err := ActivateIOSSimulatorCapture(ctx, n.IOSSysExtHost); err != nil {
+			return err
+		}
 	}
-	owned, err := macProxyPointsAtVilox(ctx, MacProxyPort)
-	if err != nil {
-		return err
-	}
-	if !owned {
-		return errors.New("MAC_PROXY_TAKEN_OVER")
-	}
-	return nil
+	return configureIOSSimulatorCapture(ctx, n.IOSSysExtHost, simulators)
 }
 
 func (n *Netplane) setDeviceProxy(ctx context.Context, device contracts.Device, proxy string) error {
@@ -371,21 +363,14 @@ func (n *Netplane) StopDevice(ctx context.Context, deviceID string) error {
 	if !remaining {
 		delete(n.capture.endpoints, device.Key)
 	}
-	iosRemaining := false
-	for _, current := range n.capture.devices {
-		if current.Active && current.Device.Platform == "ios" && current.Device.Kind == "simulator" {
-			iosRemaining = true
-			break
-		}
-	}
-	restoreMac := !iosRemaining && n.capture.macProxyStarted
-	if restoreMac {
-		n.capture.macProxyStarted = false
-	}
+	iosStopped := device.Device.Platform == "ios" && device.Device.Kind == "simulator"
 	n.capture.mu.Unlock()
 	var result error
 	if ep != nil && !remaining {
 		result = errors.Join(result, ep.close())
+	}
+	if iosStopped {
+		result = errors.Join(result, n.updateIOSSimulatorCapture(ctx))
 	}
 	if n.proxyProvider(device.Device.Platform) != nil {
 		if systemSet && device.Device.Platform == "android" {
@@ -405,9 +390,6 @@ func (n *Netplane) StopDevice(ctx context.Context, deviceID string) error {
 		if reverse {
 			result = errors.Join(result, removeDeviceReverse(ctx, device.Device, device.Port))
 		}
-	}
-	if restoreMac {
-		result = errors.Join(result, RestoreMacSystemProxy(ctx, n.DB.Root))
 	}
 	return result
 }
@@ -440,18 +422,13 @@ func (n *Netplane) DeviceProxyPlan(device contracts.Device) (contracts.DevicePro
 	if n == nil || n.capture == nil {
 		return contracts.DeviceProxy{}, errors.New("NETPLANE_UNAVAILABLE")
 	}
-	iosSimulator := device.Platform == "ios" && device.Kind == "simulator"
-	port := MacProxyPort
-	if !iosSimulator {
-		identity := device.PlatformIdentityRef
-		if identity == "" {
-			identity = device.DeviceID
-		}
-		var err error
-		port, err = DevicePort(n.DB.Root, identity)
-		if err != nil {
-			return contracts.DeviceProxy{}, err
-		}
+	identity := device.PlatformIdentityRef
+	if identity == "" {
+		identity = device.DeviceID
+	}
+	port, err := DevicePort(n.DB.Root, identity)
+	if err != nil {
+		return contracts.DeviceProxy{}, err
 	}
 	address := net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
 	if device.Kind != "simulator" {
@@ -470,7 +447,7 @@ func (n *Netplane) DeviceProxyPlan(device contracts.Device) (contracts.DevicePro
 
 func deviceProxyMode(device contracts.Device) DeviceProxyMode {
 	if device.Platform == "ios" && device.Kind == "simulator" {
-		return DeviceProxyMacSystem
+		return DeviceProxyTransparent
 	}
 	if device.Platform == "android" {
 		return DeviceProxyAutomatic
@@ -485,7 +462,7 @@ func deviceProxyHint(device contracts.Device, address string) string {
 	case device.Platform == "ios" && device.Kind == "physical":
 		return "在 Wi-Fi 代理里填 " + address
 	case device.Platform == "ios":
-		return "抓包期间使用 Mac 系统代理，结束后恢复"
+		return "系统扩展透明抓包，无需设置代理"
 	case device.Platform == "android":
 		return "抓包命令自动设置 Android 系统代理"
 	default:
@@ -794,10 +771,8 @@ func (n *Netplane) closeCapture() error {
 	for _, device := range n.capture.devices {
 		devices = append(devices, device)
 	}
-	restore := n.capture.macProxyStarted
 	n.capture.endpoints = map[string]*captureEndpoint{}
 	n.capture.devices = map[string]*captureDevice{}
-	n.capture.macProxyStarted = false
 	n.capture.mu.Unlock()
 	var result error
 	for _, ep := range endpoints {
@@ -825,8 +800,6 @@ func (n *Netplane) closeCapture() error {
 			}
 		}
 	}
-	if restore {
-		result = errors.Join(result, RestoreMacSystemProxy(ctx, n.DB.Root))
-	}
+	result = errors.Join(result, configureIOSSimulatorCapture(ctx, n.IOSSysExtHost, map[string]sysextTarget{}))
 	return result
 }
