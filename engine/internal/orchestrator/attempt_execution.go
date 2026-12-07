@@ -66,6 +66,18 @@ type cellRun struct {
 	caChecked    bool
 }
 
+func (c *cellRun) workspaceSnapshot() WorkspaceSnapshot {
+	raw, err := json.Marshal(c.definition.Config["workspaceSnapshot"])
+	if err != nil {
+		return WorkspaceSnapshot{}
+	}
+	var snapshot WorkspaceSnapshot
+	if json.Unmarshal(raw, &snapshot) != nil {
+		return WorkspaceSnapshot{}
+	}
+	return snapshot
+}
+
 type mockRegistration struct {
 	id    string
 	rules []netplane.Rule

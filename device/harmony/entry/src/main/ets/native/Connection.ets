@@ -3,6 +3,6 @@ export interface Bootstrap {
   preparationId: string;
   port: number;
   listenHost: string;
-  allowedApps: Array<string>;
+  systemApps: Array<string>;
   editorPort: number;
 }

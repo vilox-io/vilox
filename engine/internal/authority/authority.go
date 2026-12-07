@@ -14,18 +14,17 @@ import (
 // from the platform on each call; only the current process's prepared
 // execution connection and occupancy are remembered.
 type Authority struct {
-	mu                sync.Mutex
-	providers         map[string]providers.Provider
-	occupancy         *occupy.Table
-	runObservations   func(deviceID string) (RunObservation, bool)
-	aliases           map[string]string
-	prepared          map[string]contracts.Device
-	preparedWorkspace map[string]string
-	prepareLocks      map[string]*sync.Mutex
-	proxyPlanner      func(contracts.Device) (contracts.DeviceProxy, bool)
-	caReadiness       func(context.Context, contracts.Device) contracts.Readiness
-	SaveAlias         func(ctx context.Context, deviceID, name string) error
-	Emit              func(event map[string]any)
+	mu              sync.Mutex
+	providers       map[string]providers.Provider
+	occupancy       *occupy.Table
+	runObservations func(deviceID string) (RunObservation, bool)
+	aliases         map[string]string
+	prepared        map[string]contracts.Device
+	prepareLocks    map[string]*sync.Mutex
+	proxyPlanner    func(contracts.Device) (contracts.DeviceProxy, bool)
+	caReadiness     func(context.Context, contracts.Device) contracts.Readiness
+	SaveAlias       func(ctx context.Context, deviceID, name string) error
+	Emit            func(event map[string]any)
 }
 
 func New(ps []providers.Provider) *Authority {
@@ -34,12 +33,11 @@ func New(ps []providers.Provider) *Authority {
 		byPlatform[provider.Platform()] = provider
 	}
 	return &Authority{
-		providers:         byPlatform,
-		occupancy:         occupy.New(),
-		aliases:           map[string]string{},
-		prepared:          map[string]contracts.Device{},
-		preparedWorkspace: map[string]string{},
-		prepareLocks:      map[string]*sync.Mutex{},
+		providers:    byPlatform,
+		occupancy:    occupy.New(),
+		aliases:      map[string]string{},
+		prepared:     map[string]contracts.Device{},
+		prepareLocks: map[string]*sync.Mutex{},
 	}
 }
 

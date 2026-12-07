@@ -4,7 +4,6 @@ import { call } from "../../bridge";
 import { useStudio } from "../../StudioContext";
 import type { EnvVarValues } from "../../generated/protocol";
 import { Badge, Button, EmptyState, Field, Input, Switch, toast } from "../../ui";
-import { ModelSettings } from "../ModelSettings";
 
 const KEY_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const RESERVED = new Set(["http_proxy", "https_proxy", "all_proxy", "no_proxy", "node_options", "node_path", "node_icu_data", "node_extra_ca_certs", "node_compile_cache", "ld_preload", "ld_library_path", "ld_audit", "openssl_conf", "openssl_modules", "openssl_engines"]);
@@ -195,7 +194,6 @@ export function EnvironmentVariables() {
           </>
         )}
       </section>
-      <ModelSettings />
     </>
   );
 }

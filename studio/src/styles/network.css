@@ -203,8 +203,8 @@
 }
 
 .mock-capture-layout{
-  display: grid;
-  grid-template-columns: 216px minmax(0, 1fr) minmax(340px, 380px);
+  position: relative;
+  display: flex;
   width: 100%;
   height: 100%;
   min-height: 0;
@@ -212,9 +212,7 @@
   background: var(--window-bg);
 }
 
-.mock-rail,
-  .mock-center,
-  .mock-right{
+.mock-center{
   min-width: 0;
   min-height: 0;
 }
@@ -352,7 +350,9 @@
 
 .mock-center{
   display: flex;
+  flex: 1;
   flex-direction: column;
+  min-width: 0;
   background: var(--window-bg);
 }
 
@@ -379,6 +379,87 @@
 .mock-toolbar-spacer{
   flex: 1;
 }
+.mock-capture-state{
+  display: flex;
+  align-items: center;
+  flex: 0 0 auto;
+}
+
+.mock-topbar .ui-menu-trigger{
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 9px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text-muted);
+  font-size: 11.5px;
+}
+
+.mock-topbar .ui-menu-trigger:hover{
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.mock-device-filter{
+  position: relative;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 5px;
+  flex: 0 0 auto;
+  height: 28px;
+  margin-bottom: 0;
+  padding: 0 7px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface-2);
+}
+
+.mock-device-filter:focus-within{
+  border-color: var(--accent-border);
+}
+
+.mock-device-filter-label{
+  color: var(--text-weak);
+  font-size: 11px;
+}
+
+.mock-device-filter select{
+  height: auto;
+  max-width: 168px;
+  padding: 0 14px 0 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font-size: 11.5px;
+  appearance: none;
+}
+
+.mock-device-filter-caret{
+  position: absolute;
+  right: 7px;
+  color: var(--text-weak);
+  pointer-events: none;
+}
+
+.mock-proxy-chip{
+  height: 22px;
+  max-width: 180px;
+  padding: 0 8px;
+  overflow: hidden;
+  border: 0;
+  border-radius: 5px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font: 10.5px/1 var(--font-mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: copy;
+}
+
 
 .mock-flow-toolbar{
   display: flex;
@@ -541,6 +622,7 @@
   flex: 1;
   min-height: 0;
   overflow: auto;
+  background: var(--surface);
 }
 
 .mock-flow-table{
@@ -557,7 +639,7 @@
   height: 28px;
   padding: 0 8px;
   border-bottom: 1px solid var(--border);
-  background: var(--window-bg);
+  background: var(--surface);
   color: var(--text-weak);
   font-size: 10.5px;
   font-weight: 600;
@@ -806,6 +888,37 @@
   margin: 8px 10px;
   color: #e5484d;
   font-size: 11px;
+}
+
+.mock-detail-error{
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  max-width: 360px;
+  margin: 0 auto;
+  padding: 56px 24px;
+  color: var(--text-muted);
+  text-align: center;
+}
+
+.mock-detail-error svg{
+  color: var(--text-weak);
+}
+
+.mock-detail-error strong{
+  color: var(--text);
+  font-size: var(--fs-base);
+  font-weight: 600;
+}
+
+.mock-detail-error p{
+  margin: 0;
+  font-size: var(--fs-sm);
+  line-height: 1.55;
+}
+
+.mock-detail-error-hint{
+  color: var(--text-weak);
 }
 
 .mock-hint{
@@ -1194,11 +1307,63 @@
 /* Inspector */
 
 .mock-right{
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 30;
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  max-width: min(720px, 72%);
   border-left: 1px solid var(--border);
   background: var(--surface);
+  box-shadow: -18px 0 44px rgba(0, 0, 0, 0.34);
+  transform: translateX(100%);
+  visibility: hidden;
+  transition: transform 180ms ease, visibility 180ms;
+}
+
+.mock-right.is-open{
+  transform: translateX(0);
+  visibility: visible;
+}
+
+.mock-right .resize-handle{
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  z-index: 2;
+}
+
+.mock-detail-scrim{
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  background: rgba(0, 0, 0, 0.18);
+}
+
+.mock-detail-close{
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 3;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.mock-detail-close:hover{
+  background: var(--surface-2);
+  color: var(--text);
 }
 
 .mock-flow-inspector,
@@ -1211,7 +1376,7 @@
 
 .mock-inspector-head{
   flex: 0 0 auto;
-  padding: 10px 12px 8px;
+  padding: 10px 40px 8px 12px;
   border-bottom: 1px solid var(--border);
 }
 
@@ -2030,78 +2195,9 @@
   background: rgba(245, 165, 36, 0.3);
 }
 
-/* 全产品三栏工作区（抓包/设备/运行）用同一套响应式规则，与运行页对齐：
-   - 紧凑（≤1280）：三栏仍停靠，只压缩列宽、隐藏次要列，不破坏高度顶满。
-   - 重排（≤1024）：详情面板下移整行，各区域给固定可视高度，整页交给 main 滚动。
-   - 单列（≤760）：来源/列表也下移，逐栏纵向排列。
-   任何一档都不允许出现"高度塌陷成一条缝"或"悬空盒子"。 */
-@media (max-width: 1280px) {
-  .mock-capture-layout{
-    grid-template-columns: 196px minmax(0, 1fr) minmax(320px, 352px);
-  }
-  .mock-rule-row{
-    grid-template-columns: 22px minmax(0, 1fr) 30px auto 24px;
-  }
-  .mock-hits{
-    display: none;
-  }
-  .mock-response-select{
-    max-width: 150px;
-  }
-}
-
-@media (max-width: 1180px) {
-  /* 重排：详情面板下移成整行，整页交还给 main 滚动。 */
-  .shell-main:has(.network-page){
-    height: auto;
-  }
-
-  .mock-capture-page{
-    flex: none;
-  }
-
-  .mock-capture-layout{
-    grid-template-columns: 196px minmax(0, 1fr);
-    height: auto;
-    overflow: visible;
-  }
-
-  .mock-rail,
-  .mock-center{
-    height: 68vh;
-    min-height: 460px;
-  }
-
+/* 抓包页响应式:单栏 + 覆盖详情,只需要保证窄窗口下详情面板不超宽。 */
+@media (max-width: 900px) {
   .mock-right{
-    grid-column: 1 / -1;
-    height: 64vh;
-    min-height: 440px;
-    border-top: 1px solid var(--border);
-    border-left: 0;
-  }
-}
-
-@media (max-width: 768px) {
-  /* 单列：来源栏也下移，逐栏纵向排列。 */
-  .mock-capture-layout{
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .mock-rail{
-    height: auto;
-    min-height: 0;
-    max-height: 300px;
-    border-right: 0;
-    border-bottom: 1px solid var(--border);
-  }
-
-  .mock-center{
-    height: 64vh;
-    min-height: 420px;
-  }
-
-  .mock-right{
-    height: auto;
-    min-height: 400px;
+    max-width: 92%;
   }
 }

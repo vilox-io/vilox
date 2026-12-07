@@ -466,7 +466,10 @@ summary:hover{
 .workspace-menu .ui-menu-popover{
   right: auto;
   left: 0;
-  min-width: 180px;
+  width: max-content;
+  min-width: 240px;
+  max-width: min(320px, calc(100vw - 32px));
+  padding: var(--s1);
 }
 .workspace-trigger-mark{
   display: none;
@@ -503,10 +506,11 @@ summary:hover{
 }
 .workspace-menu-option{
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: var(--s2);
   min-width: 0;
   width: 100%;
+  text-align: left;
 }
 .workspace-menu-check{
   display: inline-flex;
@@ -515,17 +519,25 @@ summary:hover{
   width: 16px;
   height: 16px;
   flex: 0 0 auto;
+  margin-top: 1px;
   color: var(--accent);
 }
 .workspace-menu-copy{
   display: grid;
+  flex: 1;
   min-width: 0;
+  gap: 1px;
+  text-align: left;
 }
 .workspace-menu-copy > span{
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  color: var(--text);
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  line-height: 18px;
 }
 .workspace-menu-copy small{
   min-width: 0;
@@ -535,6 +547,33 @@ summary:hover{
   line-height: 14px;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.workspace-menu .ui-menu-item{
+  align-items: flex-start;
+  min-height: 42px;
+  padding: 6px var(--s2);
+  text-align: left;
+}
+.workspace-menu .ui-menu-item:hover:not(:disabled),
+.workspace-menu .ui-menu-item.is-active:not(:disabled){
+  background: var(--surface-hover);
+}
+.workspace-menu .ui-menu-item:last-of-type{
+  position: relative;
+  min-height: var(--control-height);
+  align-items: center;
+  margin-top: var(--s1);
+  color: var(--accent);
+  font-weight: 500;
+}
+.workspace-menu .ui-menu-item:last-of-type::before{
+  content: "";
+  position: absolute;
+  top: calc(var(--s1) * -1 - 1px);
+  right: calc(var(--s2) * -1);
+  left: calc(var(--s2) * -1);
+  height: 1px;
+  background: var(--border);
 }
 
 .sidebar-nav{
@@ -709,6 +748,8 @@ summary:hover{
   display: grid;
   gap: 2px;
   width: 100%;
+  height: auto;
+  min-height: 0;
   padding: 6px var(--s2);
   border: 0;
   border-radius: var(--radius-control);
@@ -817,9 +858,9 @@ summary:hover{
   align-items: center;
   justify-content: space-between;
   gap: var(--s2);
-  min-height: var(--control-height);
-  margin-top: var(--s2);
-  padding: 0 var(--s2);
+  min-height: 34px;
+  margin-top: 0;
+  padding: 0 4px 0 8px;
 }
 .sidebar-collapse{
   display: inline-grid;
@@ -908,6 +949,8 @@ summary:hover{
   gap: var(--s1);
   justify-content: center;
   padding-inline: 0;
+  border-color: transparent;
+  background: transparent;
 }
 .sidebar.is-collapsed .sidebar-engine .ui-status-label{
   display: none;
@@ -1033,7 +1076,9 @@ summary:hover{
   .shell{
     flex: 1;
     height: auto;
-    margin: 0 var(--s2) var(--s2);
+    margin: 0;
+    border-left: 0;
+    border-top: var(--border-width) solid var(--panel-border);
   }
 
   .shell-main{
@@ -1044,15 +1089,15 @@ summary:hover{
 .shell{
   flex: 1;
   min-width: 0;
-  height: calc(100vh - 16px);
-  margin: 8px 8px 8px 0;
+  height: 100vh;
+  margin: 0;
   overflow: hidden;
   display: flex;
   flex-direction: column;
   background: var(--bg);
-  border: var(--border-width) solid var(--panel-border);
-  border-radius: var(--radius-panel);
-  box-shadow: var(--panel-shadow);
+  border: 0;
+  border-left: var(--border-width) solid var(--panel-border);
+  border-radius: 0;
 }
 .shell-main{
   display: flex;
@@ -1067,6 +1112,19 @@ summary:hover{
   flex: 1;
   min-height: 0;
   padding-top: var(--s5);
+}
+
+/* 首页是门面,突破工作页的居中栏宽与留白约束:极光与内容铺满整个
+   内容区,不被 1280px 栏宽和 24px 内边距框在中央。工作页(设备/用例/
+   运行)保持原样的居中栏目,首页独有一份全 bleed。 */
+.shell-main:has(.home){
+  max-width: none;
+  padding: 0;
+}
+.shell-main:has(.home) .shell-page{
+  padding-top: 0;
+  display: flex;
+  flex-direction: column;
 }
 .shell-alerts{
   display: grid;
@@ -1259,4 +1317,183 @@ a:hover{
   background: var(--accent-soft-hover);
 }
 
+/* ===== 三栏拖拽柄:6px 热区贴在栏边界上,悬停/拖拽时透出 accent。
+   不画常显的粗线——分隔本来就有 border,拖柄只是放大热区、给拖拽反馈。 */
+.resize-handle{
+  position: relative;
+  flex: 0 0 0;
+  width: 0;
+  z-index: 5;
+  cursor: col-resize;
+  touch-action: none;
+}
+.resize-handle::before{
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -3px;
+  width: 6px;
+}
+.resize-handle::after{
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -0.5px;
+  width: 1px;
+  background: transparent;
+  transition: background-color var(--transition-fast);
+}
+.resize-handle:hover::after,
+.resize-handle.is-dragging::after{
+  background: var(--accent);
+}
+.resize-handle.is-dragging::before{
+  /* 拖拽中放大热区,防止快速移动时滑脱。 */
+  left: -6px;
+  width: 12px;
+}
+
+/* 代码编辑器(CodeMirror)全局主题:用例编辑器和运行页只读源码共用,
+   所以放在全局而不是 cases.css。 */
+.case-code-editor {
+  height: 100%;
+  min-height: 320px;
+  overflow: hidden;
+  border: var(--border-width) solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+/* CodeMirror 主题:basicSetup 只带浅色默认主题,不写死就是一块白底灰白
+   行号槽,深浅模式下都刺眼。这里把编辑器本体、行号槽、光标、选区、活动行
+   全部接进 vilox 的 token 体系——背景透容器 surface,gutter 用 surface-2,
+   行号是弱化文字色,选区和活动行用 accent 的极淡层次。 */
+.case-code-editor .cm-editor {
+  height: 100%;
+  background: var(--surface);
+  color: var(--text);
+}
+
+.case-code-editor .cm-scroller {
+  overflow: auto;
+  font-family: var(--font-mono);
+  line-height: 1.6;
+}
+
+.case-code-editor .cm-content {
+  padding: 10px 0;
+  caret-color: var(--accent);
+}
+
+.case-code-editor .cm-line {
+  padding: 0 12px 0 6px;
+}
+
+/* 行号槽:不用白底,贴合编辑器的 surface,行号是安静的三级文字。 */
+.case-code-editor .cm-gutters {
+  background: var(--surface);
+  color: var(--text-weak);
+  border: 0;
+  border-right: var(--border-width) solid var(--line-2);
+}
+
+.case-code-editor .cm-lineNumbers .cm-gutterElement {
+  min-width: 34px;
+  padding: 0 8px 0 4px;
+  font-size: 11px;
+  text-align: right;
+}
+
+.case-code-editor .cm-activeLine {
+  background: color-mix(in srgb, var(--accent) 7%, transparent);
+}
+
+.case-code-editor .cm-activeLineGutter {
+  background: transparent;
+  color: var(--text);
+}
+
+.case-code-editor .cm-cursor {
+  border-left: 1.5px solid var(--accent);
+}
+
+.case-code-editor .cm-selectionBackground,
+.case-code-editor .cm-editor ::selection {
+  background: color-mix(in srgb, var(--accent) 22%, transparent) !important;
+}
+
+.case-code-editor .cm-editor.cm-focused .cm-selectionBackground {
+  background: color-mix(in srgb, var(--accent) 26%, transparent) !important;
+}
+
+.case-code-editor .cm-editor.cm-focused {
+  outline: none;
+}
+
+.case-code-editor .cm-selectionMatch {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+
+.case-code-editor .cm-matchingBracket {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  outline: none;
+}
+
+.case-code-editor .cm-foldGutter span {
+  color: var(--text-weak);
+  cursor: pointer;
+}
+
+.case-code-editor .cm-foldGutter span:hover {
+  color: var(--text);
+}
+
+.case-code-editor .cm-tooltip {
+  border: var(--border-width) solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--panel-shadow);
+}
+
+.case-code-editor .cm-panels {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.case-code-editor .cm-searchMatch {
+  background: color-mix(in srgb, var(--warn) 30%, transparent);
+}
+
+.case-code-editor .cm-ts-keyword {
+  color: var(--accent);
+}
+
+.case-code-editor .cm-ts-string {
+  color: var(--ok);
+}
+
+.case-code-editor .cm-ts-number {
+  color: var(--warn);
+}
+
+.case-code-editor .cm-ts-comment {
+  color: var(--text-weak);
+  font-style: italic;
+}
+
+.case-code-editor .cm-ts-type {
+  color: var(--text-muted);
+  font-weight: 600;
+}
+
+.case-code-editor .cm-ts-property {
+  color: var(--text);
+}
+
+.case-code-editor .cm-ts-function {
+  color: var(--info);
+}
 

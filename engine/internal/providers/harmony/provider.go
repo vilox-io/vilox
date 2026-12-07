@@ -86,6 +86,7 @@ func (p *Provider) runShellScript(ctx context.Context, d contracts.Device, body 
 type hapManifest struct {
 	App struct {
 		BundleName     string `json:"bundleName"`
+		VersionCode    int    `json:"versionCode"`
 		MinAPIVersion  int    `json:"minAPIVersion"`
 		CompileSDKType string `json:"compileSdkType"`
 	} `json:"app"`
@@ -211,7 +212,7 @@ func (p *Provider) ExecutePreparation(ctx context.Context, r contracts.Preparati
 	case "uitest_start":
 		return p.startUiTestBridge(ctx, r, index)
 	case "configure":
-		bootstrap := providers.NewBootstrap(r.DeviceID, r.PreparationID, "127.0.0.1", 37191, providers.AllowedApps(r))
+		bootstrap := providers.NewBootstrap(r.DeviceID, r.PreparationID, "127.0.0.1", 37191, providers.SystemApps(r))
 		editorBinding, e := p.configureEditor(ctx, r, bootstrap)
 		if e != nil {
 			return providers.PreparationResult{}, e
@@ -276,8 +277,78 @@ func (p *Provider) executeHAPInstallation(ctx context.Context, r contracts.Prepa
 		key = "testArtifact"
 	}
 	artifact := providers.Parameter(r, key)
-	if _, err := providers.Run(ctx, providers.Command{Tool: p.Tool, Args: harmonyInstallArgsFor(r.BaseDevice.DebugTarget, artifact, false), Timeout: 5 * time.Minute}); err != nil {
+	expected, module, err := hapInstallationIdentity(artifact)
+	if err != nil {
 		return providers.PreparationResult{}, err
 	}
+	raw, err := p.installHAP(ctx, r.BaseDevice.DebugTarget, artifact)
+	if err != nil {
+		return providers.PreparationResult{}, err
+	}
+	installed, modules, inspectionErr := p.installedHAPState(ctx, r)
+	if !hapInstallFailure(raw) && inspectionErr == nil && installed == expected && modules[module] {
+		return providers.PreparationResult{Resources: providers.FinishedResources(r, index)}, nil
+	}
+	if err := p.replaceHAPs(ctx, r, test); err != nil {
+		return providers.PreparationResult{}, err
+	}
+	installed, modules, err = p.installedHAPState(ctx, r)
+	if err != nil {
+		return providers.PreparationResult{}, err
+	}
+	if installed != expected {
+		return providers.PreparationResult{}, fmt.Errorf("HARMONY_HAP_INSTALL_VERSION_MISMATCH installed version %d, expected version %d", installed, expected)
+	}
+	if !modules[module] {
+		return providers.PreparationResult{}, fmt.Errorf("HARMONY_HAP_INSTALL_MODULE_MISSING module %s", module)
+	}
 	return providers.PreparationResult{Resources: providers.FinishedResources(r, index)}, nil
+}
+
+func (p *Provider) installHAP(ctx context.Context, target, artifact string) ([]byte, error) {
+	return providers.Run(ctx, providers.Command{Tool: p.Tool, Args: harmonyInstallArgsFor(target, artifact, false), Timeout: 5 * time.Minute})
+}
+
+func (p *Provider) installedHAPState(ctx context.Context, r contracts.PreparationRecord) (int, map[string]bool, error) {
+	raw, err := p.shell(ctx, r.BaseDevice, []string{"bm", "dump", "-n", "dev.vilox.mobile"})
+	if err != nil {
+		return 0, nil, err
+	}
+	return appInspectionInstalled(raw, "dev.vilox.mobile")
+}
+
+// hdc reports bm's rejection on stdout while exiting 0.
+func hapInstallFailure(raw []byte) bool {
+	text := strings.ToLower(string(raw))
+	return strings.Contains(text, "error:") || strings.Contains(text, "failed to install") || strings.Contains(text, "code:9568")
+}
+
+// A rejected update leaves the installed bundle untouched, so repairing an
+// install means removing the bundle: its entry HAP must be restored before the
+// test HAP can be installed again.
+func (p *Provider) replaceHAPs(ctx context.Context, r contracts.PreparationRecord, test bool) error {
+	target := r.BaseDevice.DebugTarget
+	if _, err := providers.Run(ctx, providers.Command{Tool: p.Tool, Args: []string{"-t", target, "uninstall", "dev.vilox.mobile"}, Timeout: time.Minute}); err != nil {
+		return err
+	}
+	if test {
+		if _, err := p.installHAP(ctx, target, providers.Parameter(r, "artifact")); err != nil {
+			return err
+		}
+		_, err := p.installHAP(ctx, target, providers.Parameter(r, "testArtifact"))
+		return err
+	}
+	_, err := p.installHAP(ctx, target, providers.Parameter(r, "artifact"))
+	return err
+}
+
+func hapInstallationIdentity(path string) (int, string, error) {
+	manifest, err := hapMetadata(path)
+	if err != nil {
+		return 0, "", err
+	}
+	if manifest.App.VersionCode < 1 {
+		return 0, "", errors.New("HAP_VERSION_CODE_INVALID")
+	}
+	return manifest.App.VersionCode, manifest.Module.Name, nil
 }

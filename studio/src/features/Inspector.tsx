@@ -162,6 +162,12 @@ export type InspectionSnapshot = {
   /** observe 返回的截图 data URL,检查模式下的静态底图。 */
   image?: string;
   capturedAt: string;
+  source?: "live" | "run-evidence";
+  stale?: boolean;
+  observationId?: string;
+  runId?: string;
+  casePath?: string;
+  caseId?: string;
 };
 
 export function inspectorNodes(nodes: UINode[]): UINode[] {

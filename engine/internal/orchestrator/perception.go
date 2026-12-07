@@ -162,6 +162,11 @@ func (o *Orchestrator) waitOperation(ctx context.Context, c *cellRun, params map
 		}
 	}
 	app := getString(params, "app")
+	if app != "" {
+		if err := o.requireOperationApp(c, app); err != nil {
+			return stepOutcome{Target: operationTarget("wait", params), Err: err}
+		}
+	}
 	selector := params["selector"]
 	expected := params["expected"]
 	timeout := durationParam(params, 10000)
@@ -209,6 +214,11 @@ func (o *Orchestrator) checkUI(ctx context.Context, c *cellRun, params map[strin
 	expected := params["expected"]
 	target := operationTarget("check.ui", params)
 	assertion := rundirAssertion(id, "ui", expected, "")
+	if app := getString(params, "app"); app != "" {
+		if err := o.requireOperationApp(c, app); err != nil {
+			return stepOutcome{Target: target, Assertion: assertion, Err: err}
+		}
+	}
 	if observationID := getString(params, "observationId"); observationID != "" {
 		observation, err := c.storedObservation(observationID)
 		if err != nil {

@@ -1,8 +1,10 @@
 import { useEffect, useState } from "react";
 import { RefreshCw, Square } from "lucide-react";
+import pkg from "../../../package.json";
 import { call } from "../../bridge";
 import { useStudio } from "../../StudioContext";
 import type { EngineStatusView } from "../../studio-state";
+import type { UpdateStatus } from "../../generated/protocol";
 import { Button, Dialog, StatusDot, toast } from "../../ui";
 
 function phaseLabel(phase?: string) {
@@ -15,6 +17,7 @@ function phaseLabel(phase?: string) {
 export function About() {
   const { online, setError } = useStudio();
   const [status, setStatus] = useState<EngineStatusView>();
+  const [update, setUpdate] = useState<UpdateStatus>();
   const [loading, setLoading] = useState(false);
   const [stopping, setStopping] = useState(false);
   const [confirmStop, setConfirmStop] = useState(false);
@@ -25,6 +28,11 @@ export function About() {
     setError("");
     try {
       setStatus(await call("engine.status", "", {}));
+      try {
+        setUpdate(await call("engine.updateStatus", "", {}) as UpdateStatus);
+      } catch {
+        setUpdate(undefined);
+      }
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason));
     } finally {
@@ -56,8 +64,8 @@ export function About() {
     <section className="settings-section" aria-label="关于">
       <div className="settings-section-head">
         <div>
-          <h3>关于 Vilox</h3>
-          <p className="settings-note">本机 Engine 状态、协议版本和诊断位置。</p>
+          <h3>关于与更新</h3>
+          <p className="settings-note">Vilox Studio v{pkg.version} · 本机 Engine 状态、协议版本和诊断位置。</p>
         </div>
         <div className="settings-actions">
           <Button variant="ghost" size="sm" icon={<RefreshCw size={16} strokeWidth={1.75} />} disabled={!online || loading} onClick={() => void read()}>
@@ -69,6 +77,27 @@ export function About() {
         <p className="settings-offline-note">连接引擎后显示版本和状态。</p>
       ) : (
         <>
+          <div className="settings-group" style={{ marginBottom: "var(--s4)" }}>
+            <div className="settings-card">
+              <div className="settings-row">
+                <div className="settings-row-copy">
+                  <span className="settings-row-title">Vilox Studio</span>
+                  <span className="settings-row-note">v{pkg.version}</span>
+                </div>
+                {update && update.state !== "idle" ? (
+                  <span className="settings-row-note">
+                    {update.state === "ready" ? "新版本待生效 " + (update.version ?? "")
+                      : update.state === "checking" ? "正在检查更新"
+                      : update.state === "downloading" ? "正在下载更新"
+                      : update.state === "blocked" ? "有会话在跑,更新待生效"
+                      : ""}
+                  </span>
+                ) : (
+                  <span className="settings-row-note">已是最新</span>
+                )}
+              </div>
+            </div>
+          </div>
           <div className="settings-engine-summary">
             <div>
               <span>状态</span>

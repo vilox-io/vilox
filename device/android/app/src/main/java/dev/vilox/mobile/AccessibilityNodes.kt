@@ -6,9 +6,11 @@ import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 
 /**
- * Root of the top in-scope window. Application windows and system-owned
- * popups are both considered; packages outside the prepared scope never
- * become an observation or input target.
+ * Root of the top in-scope window. The scope is the device-level system Apps
+ * plus the currently selected business App; the top application window is
+ * always a candidate, and system-owned popups may cover it. The executor
+ * keeps no workspace authorization: the engine authorizes business Apps per
+ * operation before dispatch.
  */
 internal inline fun <T> UiAutomation.withObservationRoot(noinline inScope: (String) -> Boolean,
                                                          read: (AccessibilityNodeInfo?) -> T): T {

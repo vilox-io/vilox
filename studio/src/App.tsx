@@ -43,20 +43,25 @@ function WorkspaceMenu({ onCreate }: { onCreate: () => void }) {
           </>
         }
         items={[
-          ...workspaces.map(item => ({
-            label: (
-              <span className="workspace-menu-option">
-                <span className="workspace-menu-check">
-                  {workspace === item.workspaceId && <Check size={16} strokeWidth={1.75} />}
+          ...workspaces.map(item => {
+            const pathLabel = lastPathSegment(item.root);
+            return {
+              label: (
+                <span className="workspace-menu-option">
+                  <span className="workspace-menu-check">
+                    {workspace === item.workspaceId && <Check size={16} strokeWidth={1.75} />}
+                  </span>
+                  <span className="workspace-menu-copy">
+                    <span>{item.name}</span>
+                    {pathLabel && pathLabel.toLowerCase() !== item.name.toLowerCase() && (
+                      <small>{pathLabel}</small>
+                    )}
+                  </span>
                 </span>
-                <span className="workspace-menu-copy">
-                  <span>{item.name}</span>
-                  <small>{lastPathSegment(item.root)}</small>
-                </span>
-              </span>
-            ),
-            onSelect: () => chooseWorkspace(item.workspaceId),
-          })),
+              ),
+              onSelect: () => chooseWorkspace(item.workspaceId),
+            };
+          }),
           {
             label: "新建工作区",
             onSelect: onCreate,

@@ -99,7 +99,7 @@ final class NativeExecutor {
     }
     private let session: ExecutionSession
     private let deviceId: String
-    private let allowed: [String]
+    private let systemApps: [String]
     private let springboardBundle = "com.apple.springboard"
     private var current: String {
         didSet { selectedApp = current }
@@ -109,7 +109,7 @@ final class NativeExecutor {
     fileprivate func selectApp(_ app: String) {
         if app != springboardBundle { current = app }
     }
-    // The initial allowlist default is not an explicit App selection. Keep only
+    // The initial system-App default is not an explicit App selection. Keep only
     // this semantic identity across a same-process session replacement.
     private var selectedApp: String?
     private var sequence: UInt64 = 0
@@ -118,13 +118,13 @@ final class NativeExecutor {
     init(session: ExecutionSession, config: [String: Any], restoringSelectedApp: String? = nil) throws {
         self.session = session
         deviceId = try required(config, "deviceId")
-        allowed = config["allowedApps"] as? [String] ?? []
-        guard let first = allowed.first else { throw ViloxError.invalid("explicit allowed Apps required") }
-        if let restoringSelectedApp, allowed.contains(restoringSelectedApp) {
+        systemApps = config["systemApps"] as? [String] ?? []
+        guard !systemApps.isEmpty else { throw ViloxError.invalid("system native Apps required") }
+        if let restoringSelectedApp {
             current = restoringSelectedApp
             selectedApp = restoringSelectedApp
         } else {
-            current = first
+            current = systemApps.contains(springboardBundle) ? springboardBundle : systemApps[0]
             selectedApp = nil
         }
     }
@@ -996,7 +996,7 @@ final class NativeExecutor {
         catch { terminal("rejected", "NATIVE_SESSION_STOPPING"); return }
         guard let deadline = task.deadline,
               let operation = command["operation"] as? String, let params = command["params"] as? [String: Any],
-              let target = params["app"] as? String, allowed.contains(target) else {
+              let target = params["app"] as? String, !target.isEmpty else {
             terminal("rejected", "NATIVE_APP_OUTSIDE_SCOPE"); return
         }
         let app = XCUIApplication(bundleIdentifier: target)
@@ -2791,7 +2791,7 @@ extension NativeExecutor {
             }
             do {
                 try check()
-                guard executor.allowed.contains(request.app) else { throw NativeActFailureError.code("APP_OUT_OF_SCOPE") }
+                guard !request.app.isEmpty else { throw NativeActFailureError.code("INVALID_REQUEST") }
                 for selector in try selectors() { try NativeSelector.validate(selector) }
                 guard !["gone", "valueEquals"].contains(request.verify?.kind ?? "") || request.target?.selector != nil else { throw NativeActFailureError.code("INVALID_REQUEST") }
                 if !["key", "scrollUntil"].contains(request.action.kind) && request.target == nil { throw NativeActFailureError.code("TARGET_REQUIRED") }

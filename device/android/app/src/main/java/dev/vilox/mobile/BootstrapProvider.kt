@@ -61,7 +61,7 @@ class BootstrapProvider : ContentProvider() {
             }
         }
         if (uri.path == "/configuration") {
-            val fields = arrayOf("deviceId", "preparationId", "allowedApps", "listenHost", "port", "commandScript")
+            val fields = arrayOf("deviceId", "preparationId", "systemApps", "listenHost", "port", "commandScript")
             val file = File(ctx.filesDir, "bootstrap.json")
             return MatrixCursor(fields).apply {
                 if (file.isFile) {

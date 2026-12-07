@@ -170,6 +170,23 @@ func (o *Orchestrator) executeOperation(ctx context.Context, c *cellRun, operati
 	}
 }
 
+func (o *Orchestrator) requireWorkspaceApp(c *cellRun, app string) error {
+	if workspaceAppAuthorized(c.workspaceSnapshot(), c.device.Platform, c.device.Kind, app) {
+		return nil
+	}
+	return errors.New("APP_NOT_AUTHORIZED")
+}
+
+func (o *Orchestrator) requireOperationApp(c *cellRun, app string) error {
+	if err := o.requireWorkspaceApp(c, app); err == nil {
+		return nil
+	}
+	if systemDialogPackage(c.device.Platform, app) && systemDialogsAccepted(c.workspace) {
+		return nil
+	}
+	return errors.New("APP_NOT_AUTHORIZED")
+}
+
 func (o *Orchestrator) pluginCall(ctx context.Context, c *cellRun, params map[string]any) stepOutcome {
 	pluginID, actionID := getString(params, "pluginId"), getString(params, "action")
 	target := pluginID + "/" + actionID
@@ -498,9 +515,12 @@ func (o *Orchestrator) nativeActionOperation(ctx context.Context, c *cellRun, pa
 	if app == "" {
 		app = c.appID
 	} else if app != c.appID {
-		if !systemDialogPackage(c.device.Platform, app) || !systemDialogsAccepted(c.workspace) ||
+		if workspaceAppAuthorized(c.workspaceSnapshot(), c.device.Platform, c.device.Kind, app) {
+			// Authorized business Apps addressable by this workspace need no
+			// dialog constraint: the executor applies the act against that App.
+		} else if !systemDialogPackage(c.device.Platform, app) || !systemDialogsAccepted(c.workspace) ||
 			action != "tap" || !selectorUsesDialogPackage(selector, app) {
-			return stepOutcome{Err: errors.New("ATTEMPT_APP_MISMATCH")}
+			return stepOutcome{Err: errors.New("APP_NOT_AUTHORIZED")}
 		}
 	}
 	timeout := durationParam(params, 30*time.Second)
@@ -544,6 +564,12 @@ func (o *Orchestrator) nativeScrollOperation(ctx context.Context, c *cellRun, pa
 	if operationID == "" || !hasSelector || selector == nil {
 		return stepOutcome{Err: errors.New("NATIVE_SCROLL_REQUEST_INVALID")}
 	}
+	app := getString(params, "app")
+	if app == "" {
+		app = c.appID
+	} else if err := o.requireWorkspaceApp(c, app); err != nil {
+		return stepOutcome{Err: err}
+	}
 	timeout := durationParam(params, 30*time.Second)
 	stepCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -564,7 +590,7 @@ func (o *Orchestrator) nativeScrollOperation(ctx context.Context, c *cellRun, pa
 		"actionId":        operationID,
 		"sessionId":       c.device.SessionID,
 		"sequence":        sequence,
-		"app":             c.appID,
+		"app":             app,
 		"action":          wire,
 		"timeoutMs":       remainingTimeout(stepCtx, timeout).Milliseconds(),
 		"capture":         "none",

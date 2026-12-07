@@ -27,13 +27,13 @@ type NativeBootstrap struct {
 	PreparationID string   `json:"preparationId"`
 	Port          int      `json:"port"`
 	ListenHost    string   `json:"listenHost"`
-	AllowedApps   []string `json:"allowedApps"`
+	SystemApps    []string `json:"systemApps"`
 	CommandScript string   `json:"commandScript,omitempty"`
 }
 
 // NewBootstrap configures one native executor over its platform debug carrier.
 func NewBootstrap(device, preparation, listen string, port int, apps []string) NativeBootstrap {
-	return NativeBootstrap{DeviceID: device, PreparationID: preparation, Port: port, ListenHost: listen, AllowedApps: apps}
+	return NativeBootstrap{DeviceID: device, PreparationID: preparation, Port: port, ListenHost: listen, SystemApps: apps}
 }
 
 type managedChild struct {

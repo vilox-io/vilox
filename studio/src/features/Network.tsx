@@ -1,18 +1,20 @@
 import { useEffect, useState } from "react";
 import {
+  ChevronDown,
+  CircleCheck,
   Copy,
+  Eraser,
   FileJson,
-  Play,
   RadioTower,
   RefreshCw,
   Search,
-  Square,
   X,
 } from "lucide-react";
 import type { CaptureFlowEvent, MockRule } from "../generated/protocol";
 import type { DeviceView } from "../studio-state";
 import { useStudio } from "../StudioContext";
-import { Button, Dialog, EmptyState, StatusDot, Tabs, toast } from "../ui";
+import { Button, Dialog, EmptyState, Menu, StatusDot, Tabs, toast } from "../ui";
+import { ResizeHandle, usePanelResize } from "../resizable";
 import { durationText, flowLocation, flowMockLabel, methodClass } from "../network-inspection";
 import { fileName } from "../report-download";
 import { EnvironmentTag } from "./mock/EnvironmentTag";
@@ -128,10 +130,17 @@ export default function CapturePage({
   const [dialog, setDialog] = useState<DialogState | null>(null);
   const [dialogBusy, setDialogBusy] = useState(false);
   const [captureSession, setCaptureSession] = useState<Record<string, string>>({});
-  const [captureBusy, setCaptureBusy] = useState("");
   const [ca, setCA] = useState<CaptureCA | null>(null);
   const [caBusy, setCABusy] = useState(false);
   const [caError, setCAError] = useState("");
+  const [clearedAt, setClearedAt] = useState(0);
+  const detailPanel = usePanelResize({
+    storageKey: "vilox:panel:network:right",
+    defaultWidth: 440,
+    min: 340,
+    max: 640,
+    side: "right",
+  });
 
   const rows: CaptureRow[] = devices.map((device) => ({
     key: device.deviceId,
@@ -145,11 +154,41 @@ export default function CapturePage({
   const scene = library ? activeScene(library) : null;
   const selectedRule = library?.rules.find((rule) => rule.ruleId === selectedRuleId) ?? null;
   const summary = flows.find((flow) => flow.flowId === selectedFlowId) ?? null;
+  // 清空:引擎暂时没有 capture.clear,前端以清空时刻的 flowId/at 为界隐藏之前的行。
+  // 新到的流(merge 进来 at 更新)不受清空影响。
+  const visibleFlows = clearedAt
+    ? flows.filter((flow) => Date.parse(flow.at) >= clearedAt)
+    : flows;
   const selectedRow = rows.find((row) => row.key === deviceFilter) ?? null;
   const activeCount = Object.keys(captureSession).length;
   const caFile = ca?.file ?? "";
+  const detailOpen = Boolean(selectedRule || summary);
   const caDeviceId =
     deviceFilter && deviceFilter !== "__local__" ? deviceFilter : Object.keys(captureSession)[0] ?? "";
+
+  // 进入抓包页就默认对全部在线设备开抓:用户视角"抓包"就是这个页面的常态,
+  // 逐设备手动开始是多余的一步。筛选用下拉,不再占用一条边栏。
+  useEffect(() => {
+    if (!workspace || !online) return;
+    const pending = rows.filter(
+      (row) => row.online && row.deviceId && !captureSession[row.deviceId],
+    );
+    if (!pending.length) return;
+    let cancelled = false;
+    for (const row of pending) {
+      void captureStart(workspace, row.deviceId)
+        .then((value) => {
+          if (cancelled) return;
+          setCaptureSession((current) =>
+            current[row.deviceId] ? current : { ...current, [row.deviceId]: value.proxy },
+          );
+        })
+        .catch(() => undefined);
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [workspace, online, devices]);
 
   useEffect(() => {
     const liveIds = new Set(rows.map((row) => row.deviceId));
@@ -252,41 +291,6 @@ export default function CapturePage({
       unsubscribe();
     };
   }, [workspace, online, deviceFilter, subscribeEngineEvents]);
-
-  async function startCapture(row: CaptureRow) {
-    if (!online || !row.deviceId || captureBusy) return;
-    setCaptureBusy(row.key);
-    try {
-      const value = await captureStart(workspace, row.deviceId);
-      setCaptureSession((current) => ({ ...current, [row.deviceId]: value.proxy }));
-      setDeviceFilter(row.key);
-      setMainTab("traffic");
-      toast(`已开始抓包 · ${value.proxy}`, "ok");
-      void loadCA(row.deviceId);
-    } catch (reason) {
-      toast(reason instanceof Error ? reason.message : "开始抓包失败", "err");
-    } finally {
-      setCaptureBusy("");
-    }
-  }
-
-  async function stopCapture(row: CaptureRow) {
-    if (!row.deviceId || captureBusy) return;
-    setCaptureBusy(row.key);
-    try {
-      await captureStop(workspace, row.deviceId);
-      setCaptureSession((current) => {
-        const next = { ...current };
-        delete next[row.deviceId];
-        return next;
-      });
-      toast("已停止抓包", "ok");
-    } catch (reason) {
-      toast(reason instanceof Error ? reason.message : "停止抓包失败", "err");
-    } finally {
-      setCaptureBusy("");
-    }
-  }
 
   async function loadCA(targetDeviceId?: string) {
     if (!workspace || !online || caBusy) return;
@@ -446,7 +450,7 @@ export default function CapturePage({
       const result = await mockFromFlow(workspace, flow.flowId);
       await refreshLibrary();
       setSelectedRuleId(result.rule.ruleId);
-      setSelectedFlowId("");
+      setSelectedFlowId(flow.flowId);
       setMainTab("rules");
       toast("已创建 Mock 响应,可直接修改", "ok");
     } catch (reason) {
@@ -507,145 +511,6 @@ export default function CapturePage({
           />
         ) : (
           <div className="mock-capture-layout">
-            <aside className="mock-rail" aria-label="抓包来源和证书">
-              <header className="mock-rail-head">
-                <div>
-                  <RadioTower size={15} strokeWidth={1.75} />
-                  <h1>抓包</h1>
-                </div>
-              </header>
-              <div className="mock-rail-scroll">
-                <div className="mock-rail-label">
-                  来源 <span>{rows.length}</span>
-                </div>
-                {rows.map((row) => {
-                  const proxy = captureSession[row.deviceId];
-                  const active = Boolean(proxy);
-                  return (
-                    <div
-                      className={
-                        "mock-device-card" +
-                        (active ? " is-active" : "") +
-                        (deviceFilter === row.key ? " is-selected" : "")
-                      }
-                      key={row.key}
-                      role="button"
-                      tabIndex={0}
-                      onClick={() => setDeviceFilter(deviceFilter === row.key ? "" : row.key)}
-                      onKeyDown={(event) => {
-                        if (event.key === "Enter" || event.key === " ") {
-                          event.preventDefault();
-                          setDeviceFilter(deviceFilter === row.key ? "" : row.key);
-                        }
-                      }}
-                    >
-                      <div className="mock-device-top">
-                        <div>
-                          <strong title={row.name}>{row.name}</strong>
-                          <StatusDot
-                            tone={active ? "info" : row.online ? "muted" : "warn"}
-                            label={active ? "抓包中" : row.online ? "未抓包" : "离线"}
-                          />
-                        </div>
-                        <Button
-                          size="sm"
-                          variant={active ? "ghost" : "secondary"}
-                          disabled={!online || !row.online || captureBusy === row.key}
-                          icon={
-                            active ? (
-                              <Square size={14} strokeWidth={1.75} />
-                            ) : (
-                              <Play size={14} strokeWidth={1.75} />
-                            )
-                          }
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            if (active) void stopCapture(row);
-                            else void startCapture(row);
-                          }}
-                        >
-                          {captureBusy === row.key ? "处理中..." : active ? "停止" : "开始"}
-                        </Button>
-                      </div>
-                      {proxy ? (
-                        <button
-                          type="button"
-                          className="mock-device-address"
-                          title="复制代理地址"
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            copyText(proxy, "已复制代理地址");
-                          }}
-                        >
-                          {proxy}
-                        </button>
-                      ) : row.proxy?.address && row.proxy.hint ? (
-                        <button
-                          type="button"
-                          className="mock-device-address"
-                          title={row.proxy.hint ? `${row.proxy.address} · ${row.proxy.hint}` : "复制代理地址"}
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            copyText(row.proxy!.address, "已复制代理地址");
-                          }}
-                        >
-                          {row.proxy.address}
-                        </button>
-                      ) : (
-                        <span className="mock-device-address is-idle">
-                          {row.online ? "未抓包" : "设备离线"}
-                        </span>
-                      )}
-                    </div>
-                  );
-                })}
-                {!rows.length && <p className="mock-rail-empty">暂无在线设备</p>}
-
-                <div className="mock-device-card" style={{ cursor: "default" }}>
-                  <div className="mock-device-top">
-                    <div>
-                      <strong>Mac 本机</strong>
-                      <StatusDot tone="muted" label="随 iOS 模拟器" />
-                    </div>
-                  </div>
-                  <span className="mock-device-address">连接 iOS 模拟器后共用抓包端口</span>
-                </div>
-
-                <div className="mock-rail-label">场景</div>
-                <p className="mock-rail-empty">{scene?.name ?? "读取中..."}</p>
-
-                <div className="mock-rail-label">证书</div>
-                <div className="mock-rail-tools">
-                  <button
-                    type="button"
-                    className="mock-text-button"
-                    disabled={!online || caBusy}
-                    onClick={() => void loadCA()}
-                  >
-                    <FileJson size={14} strokeWidth={1.75} />
-                    {caBusy ? "读取中..." : "查看 CA"}
-                  </button>
-                  {caFile && (
-                    <button
-                      type="button"
-                      className="mock-icon-button"
-                      title="复制证书路径"
-                      aria-label="复制证书路径"
-                      onClick={() => copyText(caFile, "已复制证书路径")}
-                    >
-                      <Copy size={14} strokeWidth={1.75} />
-                    </button>
-                  )}
-                </div>
-                {caFile && (
-                  <p className="mock-rail-empty" title={caFile}>
-                    {fileName(caFile)} · {ca?.installed ? "已安装" : "未检测到安装"}
-                  </p>
-                )}
-                {caError && <p className="mock-rail-empty">{caError}</p>}
-                <p className="mock-rail-empty">真机安装证书后,需要在系统设置中手动信任。</p>
-              </div>
-            </aside>
 
             <section className="mock-center" aria-label="流量与 Mock 规则">
               <div className="mock-topbar">
@@ -663,8 +528,37 @@ export default function CapturePage({
                   }}
                 />
                 <span className="mock-toolbar-spacer" />
+                <span className="mock-capture-state">
+                  <StatusDot
+                    tone={activeCount ? "info" : "muted"}
+                    label={activeCount ? `${activeCount} 台抓包中` : "等待设备"}
+                  />
+                </span>
                 {libraryError && <span className="mock-inline-error">{libraryError}</span>}
                 <EnvironmentTag workspace={workspace} online={online} />
+                <Menu
+                  ariaLabel="抓包辅助"
+                  trigger={
+                    <>
+                      <FileJson size={14} strokeWidth={1.75} />
+                      证书与场景
+                      <ChevronDown size={13} strokeWidth={1.75} />
+                    </>
+                  }
+                  items={[
+                    {
+                      label: caBusy ? "证书读取中..." : caFile ? `${fileName(caFile)} · ${ca?.installed ? "已安装" : "未安装"}` : "查看 CA 证书",
+                      onSelect: () => void loadCA(),
+                    },
+                    ...(caFile
+                      ? [{ label: "复制证书路径", onSelect: () => copyText(caFile, "已复制证书路径") }]
+                      : []),
+                    {
+                      label: `当前场景:${scene?.name ?? "读取中..."}`,
+                      onSelect: () => setMainTab("rules"),
+                    },
+                  ]}
+                />
               </div>
 
               {mainTab === "traffic" ? (
@@ -685,20 +579,47 @@ export default function CapturePage({
                         </button>
                       )}
                     </label>
-                    <span className="mock-flow-status">
-                      <StatusDot
-                        tone={activeCount ? "info" : "muted"}
-                        label={activeCount ? `${activeCount} 台抓包中` : "等待开始"}
-                      />
-                      {selectedRow && captureSession[selectedRow.deviceId] ? (
-                        <button
-                          type="button"
-                          onClick={() => copyText(captureSession[selectedRow.deviceId], "已复制代理地址")}
-                        >
-                          {captureSession[selectedRow.deviceId]}
-                        </button>
-                      ) : null}
-                    </span>
+                    <label className="mock-device-filter">
+                      <span className="mock-device-filter-label">设备</span>
+                      <select
+                        value={deviceFilter}
+                        aria-label="按设备筛选流量"
+                        onChange={(event) => setDeviceFilter(event.target.value)}
+                      >
+                        <option value="">全部设备</option>
+                        {rows.map((row) => (
+                          <option key={row.key} value={row.key}>
+                            {row.name}{row.online ? "" : "(离线)"}
+                          </option>
+                        ))}
+                      </select>
+                      <ChevronDown size={13} strokeWidth={1.75} className="mock-device-filter-caret" />
+                    </label>
+                    {selectedRow && captureSession[selectedRow.deviceId] ? (
+                      <button
+                        type="button"
+                        className="mock-proxy-chip"
+                        title="复制代理地址"
+                        onClick={() => copyText(captureSession[selectedRow.deviceId], "已复制代理地址")}
+                      >
+                        {captureSession[selectedRow.deviceId]}
+                      </button>
+                    ) : null}
+                    <span className="mock-toolbar-spacer" />
+                    <button
+                      type="button"
+                      className="mock-text-button"
+                      title="清空当前流量列表"
+                      aria-label="清空流量"
+                      disabled={!visibleFlows.length && !flows.length}
+                      onClick={() => {
+                        setClearedAt(Date.now());
+                        setSelectedFlowId("");
+                      }}
+                    >
+                      <Eraser size={14} strokeWidth={1.75} />
+                      <span>清空</span>
+                    </button>
                     <button
                       type="button"
                       className="mock-icon-button"
@@ -724,7 +645,7 @@ export default function CapturePage({
                         </tr>
                       </thead>
                       <tbody>
-                        {flows.map((flow) => {
+                        {visibleFlows.map((flow) => {
                           const location = flowLocation(flow.url);
                           const mockLabel = flowMockLabel(flow);
                           const rule = library ? ruleForFlow(library, flow) : null;
@@ -788,7 +709,7 @@ export default function CapturePage({
                         })}
                       </tbody>
                     </table>
-                    {!flows.length && !flowsLoading && (
+                    {!visibleFlows.length && !flowsLoading && (
                       <div className="mock-flow-empty">
                         <div className="mock-empty-badge">
                           <FileJson size={20} strokeWidth={1.5} />
@@ -798,18 +719,18 @@ export default function CapturePage({
                             ? "没有匹配的流量"
                             : activeCount
                               ? "等待请求"
-                              : "开始抓包后,请求会出现在这里"}
+                              : "等待设备接入"}
                         </strong>
                         <span>
                           {activeQuery
                             ? "搜索会同时匹配 URL 和请求、响应正文。"
                             : activeCount
-                              ? "设备上的请求会自动刷新,不需要手动刷新。"
-                              : "在左侧选择设备,点“开始”。"}
+                              ? "设备上的请求会自动出现在这里,不需要手动刷新。"
+                              : "设备接入后自动开始抓包,不需要手动操作。"}
                         </span>
                       </div>
                     )}
-                    {flowsLoading && !flows.length && (
+                    {flowsLoading && !visibleFlows.length && (
                       <div className="mock-detail-skeleton">
                         <span />
                         <span />
@@ -818,7 +739,7 @@ export default function CapturePage({
                     )}
                   </div>
                   <footer className="mock-flow-foot">
-                    <span>{flows.length ? `${flows.length} 条请求` : "0 条请求"}</span>
+                    <span>{visibleFlows.length ? `${visibleFlows.length} 条请求` : "0 条请求"}</span>
                     <span>悬停请求行,点“Mock 这个”创建规则</span>
                   </footer>
                 </>
@@ -871,7 +792,34 @@ export default function CapturePage({
               )}
             </section>
 
-            <aside className="mock-right" aria-label="详情与规则编辑">
+            {detailOpen && (
+              <div className="mock-detail-scrim" onClick={() => {
+                setSelectedFlowId("");
+                setSelectedRuleId("");
+              }} />
+            )}
+            <aside
+              className={"mock-right" + (detailOpen ? " is-open" : "")}
+              style={{ width: detailOpen ? detailPanel.width : 0 }}
+              aria-label="详情与规则编辑"
+              aria-hidden={!detailOpen}
+            >
+              {detailOpen && (
+                <ResizeHandle handleProps={detailPanel.handleProps} dragging={detailPanel.dragging} />
+              )}
+              {detailOpen && (
+                <button
+                  type="button"
+                  className="mock-detail-close"
+                  aria-label="关闭详情"
+                  onClick={() => {
+                    setSelectedFlowId("");
+                    setSelectedRuleId("");
+                  }}
+                >
+                  <X size={15} strokeWidth={1.75} />
+                </button>
+              )}
               {selectedRule && library ? (
                 <MockRuleEditor
                   key={`${selectedRule.ruleId}:${editorEpoch}`}
@@ -895,37 +843,7 @@ export default function CapturePage({
                   onMock={() => void mockFlow(summary)}
                   onPatchField={patchField}
                 />
-              ) : (
-                <div className="mock-right-empty">
-                  <div className="mock-empty-badge">
-                    <FileJson size={20} strokeWidth={1.5} />
-                  </div>
-                  <strong>选择一条请求或规则</strong>
-                  <span>请求详情、原始/Mock 响应对照和规则编辑会显示在这里。</span>
-                  <div className="mock-empty-actions">
-                    <button
-                      type="button"
-                      className="mock-text-button"
-                      onClick={() => {
-                        setMainTab("traffic");
-                        setSelectedRuleId("");
-                      }}
-                    >
-                      看流量
-                    </button>
-                    <button
-                      type="button"
-                      className="mock-text-button"
-                      onClick={() => {
-                        setMainTab("rules");
-                        setSelectedFlowId("");
-                      }}
-                    >
-                      看 Mock 规则
-                    </button>
-                  </div>
-                </div>
-              )}
+              ) : null}
             </aside>
           </div>
         )}
