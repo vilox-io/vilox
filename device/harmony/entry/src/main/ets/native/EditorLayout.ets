@@ -9,6 +9,9 @@ interface EditorLayoutReply {
   preparationId: string; deviceId: string; settled: boolean;
   editorLayout?: Array<Object>; editorFailure?: EditorLayoutDiagnostic;
 }
+interface EditorRequest {
+  preparationId: string; deviceId: string; remainingMs: number; text?: string;
+}
 export class EditorLayoutFailure extends Error {
   readonly stage: string;
   readonly code?: number;
@@ -32,6 +35,16 @@ export class EditorLayoutReader {
     if (this.uncertain) { throw new Error('editor capture settlement unconfirmed'); }
   }
   async read(deadline: number | undefined, current?: () => void): Promise<NativeLayoutRead> {
+    const result = await this.request('editor-layout', deadline, current);
+    if (!Array.isArray(result.editorLayout)) { throw new EditorLayoutFailure('parse'); }
+    const text = JSON.stringify({ children: result.editorLayout });
+    if (text.length > 8 * 1024 * 1024) { throw new EditorLayoutFailure('parse'); }
+    return { text: text, basis: LayoutBasis.WindowLocal };
+  }
+  async type(text: string, deadline: number | undefined): Promise<void> {
+    await this.request('editor-text', deadline, undefined, text);
+  }
+  private async request(route: string, deadline: number | undefined, current?: () => void, text?: string): Promise<EditorLayoutReply> {
     this.confirmSettled();
     if (deadline === undefined) { throw new Error('editor layout requires the owning operation deadline'); }
     if (current) { current(); }
@@ -41,17 +54,21 @@ export class EditorLayoutReader {
     const request = http.createHttp();
     try {
       this.uncertain = true;
+      const body: EditorRequest = { preparationId: this.config.preparationId, deviceId: this.config.deviceId,
+        remainingMs: remaining, text: text };
       const response = await request.request('http://127.0.0.1:' + String(this.config.editorPort) +
-        '/' + this.config.preparationId + '/editor-layout', {
+        '/' + this.config.preparationId + '/' + route, {
         method: http.RequestMethod.POST,
         header: { 'Content-Type': 'application/json' },
-        extraData: JSON.stringify({ preparationId: this.config.preparationId, deviceId: this.config.deviceId,
-          remainingMs: remaining }),
+        extraData: JSON.stringify(body),
         expectDataType: http.HttpDataType.STRING, usingCache: false, usingProxy: false,
         connectTimeout: remaining, readTimeout: remaining, maxLimit: 9 * 1024 * 1024
       });
       if (response.responseCode !== 200 || typeof response.result !== 'string') { throw new Error('editor capture response unavailable'); }
       const result = JSON.parse(response.result) as EditorLayoutReply;
+      if (result.preparationId !== this.config.preparationId || result.deviceId !== this.config.deviceId) {
+        throw new EditorLayoutFailure('identity');
+      }
       this.uncertain = !result.settled;
       if (result.editorFailure !== undefined) {
         const failure = result.editorFailure;
@@ -61,11 +78,7 @@ export class EditorLayoutReader {
       if (current) { current(); }
       stage = 'deadline';
       if (systemDateTime.getUptime(systemDateTime.TimeType.STARTUP, false) >= deadline) { throw new Error('editor layout deadline elapsed'); }
-      stage = 'parse';
-      if (!Array.isArray(result.editorLayout)) { throw new Error('unfiltered editor window inventory invalid'); }
-      const text = JSON.stringify({ children: result.editorLayout });
-      if (text.length > 8 * 1024 * 1024) { throw new Error('unfiltered editor layout budget exceeded'); }
-      return { text: text, basis: LayoutBasis.WindowLocal };
+      return result;
     } catch (error) {
       if (error instanceof EditorLayoutFailure) { throw error; }
       throw new EditorLayoutFailure(stage, error as Object);

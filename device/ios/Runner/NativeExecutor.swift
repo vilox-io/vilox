@@ -325,22 +325,22 @@ final class NativeExecutor {
         let checkCurrent = { try self.checkReadable(); try readCurrent() }
         try checkCurrent()
         let sessionId = session.id
+        let app = ViloxNativeEvents.springboardAlertPresent() ? springboardBundle : self.current
         let includeVisibility = fields.contains("visible") || fields.contains("keyboardVisible")
         var dependencies = Set<String>()
         let plans = selectors.map(NativeSelector.readPlan)
         for plan in plans { dependencies.formUnion(plan.nativeFields) }
-        // Selection which itself needs visibility, text values, keyboard
-        // inventory, clickable facts or the Host interpreter chooses the
-        // complete acquisition plan before any native request.
+        // The targeted plan resolves potential matches before reading their
+        // visibility, including selectors with an explicit visibility filter.
         let targeted = !selectors.isEmpty && includeVisibility &&
             !plans.contains(where: { $0.requiresHostEvaluation }) &&
             Set(fields).isDisjoint(with: ["text", "keyboardVisible", "clickable"]) &&
-            dependencies.isDisjoint(with: ["visible", "clickable"])
+            !dependencies.contains("clickable")
         var callbackFailure: Error?
         let value: [AnyHashable: Any]
         do {
             if targeted {
-                value = try ViloxNativeEvents.candidate(for: XCUIApplication(bundleIdentifier: self.current), fields: Set(fields), matchingIndices: { input, error in
+                value = try ViloxNativeEvents.candidate(for: XCUIApplication(bundleIdentifier: app), fields: Set(fields), matchingIndices: { input, error in
                     do {
                         try checkCurrent()
                         guard let nodes = input["nodes"] as? [[String: Any]],
@@ -350,7 +350,7 @@ final class NativeExecutor {
                               logicalWidth > 0, logicalHeight > 0, width > 0, height > 0 else {
                             throw NativeObservationFailure.captureShapeInvalid
                         }
-                        let projected = try NativeCaptureTree.project(nodes, sequence: "plan", app: self.current,
+                        let projected = try NativeCaptureTree.project(nodes, sequence: "plan", app: app,
                             width: width, height: height, scaleX: Double(width) / logicalWidth, scaleY: Double(height) / logicalHeight)
                         let indices = Dictionary(uniqueKeysWithValues: projected.nodes.enumerated().map { ($0.element["nodeId"] as! String, $0.offset) })
                         return try selectors.map { selector in
@@ -380,7 +380,7 @@ final class NativeExecutor {
                     }
                 })
             } else {
-                value = try ViloxNativeEvents.candidate(for: XCUIApplication(bundleIdentifier: self.current), fields: Set(fields))
+                value = try ViloxNativeEvents.candidate(for: XCUIApplication(bundleIdentifier: app), fields: Set(fields))
             }
         }
         catch {
@@ -405,12 +405,12 @@ final class NativeExecutor {
         let scaleX = Double(width) / logicalWidth, scaleY = Double(height) / logicalHeight
         guard abs(scaleX - scaleY) < 0.01 else { throw NativeObservationFailure.geometryInvalid }
         sequence += 1
-        let projected = try NativeCaptureTree.project(nodes, sequence: String(sequence), app: current,
+        let projected = try NativeCaptureTree.project(nodes, sequence: String(sequence), app: app,
             width: width, height: height, scaleX: scaleX, scaleY: scaleY)
         try checkCurrent()
         var result: [String: Any] = ["sessionId": sessionId,
             "captureSeq": String(sequence),
-            "appContext": foreground ? current : "unknown", "treeStructure": "hierarchical", "treeComplete": foreground,
+            "appContext": foreground ? app : "unknown", "treeStructure": "hierarchical", "treeComplete": foreground,
             "tree": projected.tree, "viewport": ["physicalSize": [width, height],
                 "logicalSize": [Int(logicalWidth), Int(logicalHeight)],
                 "orientation": width > height ? "landscape" : "portrait", "transform": [scaleX, 0, 0, scaleY, 0, 0]]]

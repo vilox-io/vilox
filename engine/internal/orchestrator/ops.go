@@ -576,6 +576,12 @@ func (o *Orchestrator) nativeActionOperation(ctx context.Context, c *cellRun, pa
 		"timeoutMs":       remainingTimeout(stepCtx, timeout).Milliseconds(),
 		"capture":         "none",
 	}
+	if verify, ok := params["verify"]; ok {
+		request["verify"] = verify
+	}
+	if capture, ok := params["capture"]; ok {
+		request["capture"] = capture
+	}
 	command := contracts.NativeCommand{
 		ProtocolVersion: contracts.NativeProtocolVersion,
 		RequestID:       operationID,

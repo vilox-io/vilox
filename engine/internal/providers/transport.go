@@ -121,7 +121,7 @@ func (a *Agent) Call(ctx context.Context, method string, in, out any) error {
 	if request, ok := in.(contracts.NativeHelloRequest); method == "hello" && ok {
 		qualification = request.VerifySDK
 	}
-	read := method == "observe" || method == "app-context"
+	read := method == "observe" || method == "candidate" || method == "app-context"
 	fail := func(code observationFailureCode, err error) error {
 		if read {
 			// Log the retained cause before authority reconnect/drain handling can
@@ -240,6 +240,7 @@ func (a *Agent) Call(ctx context.Context, method string, in, out any) error {
 	shape := map[string]string{
 		"execute":     "NativeExecutionReply",
 		"act":         "NativeActResult",
+		"candidate":   "NativeCandidate",
 		"app-context": "NativeAppContext",
 	}[method]
 	defer executiontrace.Stage(ctx, "native.validate_decode")()
@@ -595,6 +596,23 @@ func (r *AgentRegistry) Observe(ctx context.Context, d contracts.Device, project
 		err = observationFailure(observationResponseInvalid, errors.New("NATIVE_OBSERVATION_PROJECTION_MISMATCH"))
 	}
 	return result, err
+}
+
+func (r *AgentRegistry) ObserveCandidate(ctx context.Context, d contracts.Device, selector contracts.Selector, field string) (RawObservation, error) {
+	agent, err := r.Get(d)
+	if err != nil {
+		return RawObservation{}, err
+	}
+	request := contracts.NativeCandidateRequest{SessionID: d.SessionID, Fields: []string{field}, Selectors: []contracts.Selector{selector}}
+	var result contracts.NativeCandidate
+	if err = agent.Call(ctx, "candidate", request, &result); err != nil {
+		return RawObservation{}, err
+	}
+	return RawObservation{
+		Projection: contracts.ObserveTree, CaptureSeq: result.CaptureSeq, SessionID: result.SessionID,
+		AppContext: result.AppContext, Viewport: result.Viewport, Tree: result.Tree, TreeStructure: result.TreeStructure,
+		TreeComplete: &result.TreeComplete, KeyboardVisible: result.KeyboardVisible,
+	}, nil
 }
 func (a *Agent) Close(ctx context.Context) error {
 	a.mu.Lock()

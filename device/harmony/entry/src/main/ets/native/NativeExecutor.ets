@@ -363,7 +363,7 @@ export class NativeExecutor implements ActPort {
     const local = source.nodes.filter((node: UINode) => node.nodeId === selector.nodeId);
     if (local.length !== 1) { throw new Error('selector must match one local native node'); }
     let identity = source.identities[source.nodes.indexOf(local[0])];
-    // Typing targets the editor at its captured bounds (Driver.inputText).
+    // Typing targets the focused editor.
     // A software keyboard can temporarily omit that editor from a simultaneous
     // merged screen inventory; pointer visibility is not an input precondition.
     const directText = command.operation === 'type';
@@ -412,7 +412,7 @@ export class NativeExecutor implements ActPort {
     }
   }
   private async find(capturedSelector: Selector | undefined, command: NativeCommand,
-    task: ExecutionTask, currentEditor?: UINode): Promise<NativeComponentHandle> {
+    task: ExecutionTask): Promise<NativeComponentHandle> {
     const started = actNow(); const timing = new ActStageTimer(); timing.start('capturedTarget');
     let outcome = 'failed'; let failedStage: string | undefined; let failure: string | undefined;
     let sdkCode: number | undefined; let lookupShape: ComponentLookupShape | undefined; let targetCount: number | undefined;
@@ -423,7 +423,7 @@ export class NativeExecutor implements ActPort {
     let guardSelectorCount: number | undefined; let guardIdentityCount: number | undefined; let guardFailure: string | undefined;
     try {
       const captured = this.capturedTarget(capturedSelector, command);
-      const source = captured.frame; const expected = currentEditor ?? captured.node; const identity = captured.identity;
+      const source = captured.frame; const expected = captured.node; const identity = captured.identity;
       bindingIdentity = identity;
       timing.start('beforeLayout');
       const guardPurpose = command.operation === 'type' ? LayoutReadPurpose.Editor : LayoutReadPurpose.Screen;
@@ -782,16 +782,18 @@ export class NativeExecutor implements ActPort {
     const selected = frame.nodes.filter((node: UINode) => node.nodeId === params.selector?.nodeId);
     if (selected.length !== 1 || selected[0].editable !== true) { return this.completion('rejected', 'native_editable_target_unverified'); }
     const captured = this.capturedTarget(params.selector, command);
-    let component = await this.find(params.selector, command, task);
     const text = params.text!;
-    if (params.replace && (await this.editorState(captured, command, task)).text.length > 0) {
+    if (text.includes('\u0000')) { return this.completion('rejected', 'text_input_unrepresentable'); }
+    let current = await this.editorState(captured, command, task);
+    if (!current.focused && (text.length > 0 || params.replace && current.text.length > 0)) {
+      const component = await this.find(params.selector, command, task);
       await this.dispatchCurrent(command, task, frame, () => component.click(), undefined,
         { api: 'Component.click', coordinateSpace: 'sdk_component_hit_point' });
+      current = await this.editorState(captured, command, task);
+    }
+    if (params.replace && current.text.length > 0) {
       const clearToken = await this.driver.changeToken();
-      const focused = await this.editorState(captured, command, task);
-      if (!focused.focused || !focused.enabled) {
-        return this.completion('failed', 'text_input_editor_not_focused');
-      }
+      await this.requireFocusedEditor(captured, command, task);
       await this.dispatchCurrent(command, task, frame, async () => {
         await this.driver.triggerCombineKeys(keyCode.KeyCode.KEYCODE_CTRL_LEFT, keyCode.KeyCode.KEYCODE_A);
         await this.driver.triggerKey(keyCode.KeyCode.KEYCODE_DEL);
@@ -801,18 +803,46 @@ export class NativeExecutor implements ActPort {
       if (cleared.text.length > 0) {
         return this.completion('failed', 'text_input_editor_not_cleared');
       }
-      if (text.length > 0) { component = await this.find(params.selector, command, task, cleared); }
     }
     if (text.length > 0) {
       const insertToken = await this.driver.changeToken();
-      await this.dispatchCurrent(command, task, frame, () => component.inputText(text, { addition: true, paste: false }),
-        undefined, { api: 'Component.inputText', coordinateSpace: 'sdk_component_text_target' });
+      await this.requireFocusedEditor(captured, command, task);
+      if (!params.replace) {
+        await this.dispatchCurrent(command, task, frame,
+          () => this.driver.triggerCombineKeys(keyCode.KeyCode.KEYCODE_CTRL_LEFT, keyCode.KeyCode.KEYCODE_MOVE_END),
+          undefined, { api: 'Driver.triggerCombineKeys', coordinateSpace: 'focused_editor' });
+        await this.requireFocusedEditor(captured, command, task);
+      }
+      const hardwareKeys = /^[A-Za-z0-9 -]{1,200}$/.test(text);
+      await this.dispatchCurrent(command, task, frame, async () => {
+        if (!hardwareKeys) {
+          await this.driver.inputFocusedText(text, task.deadline);
+          return;
+        }
+        const keys = keyCode.KeyCode;
+        for (let index = 0; index < text.length; index++) {
+          this.session.check(task);
+          const character = text.charCodeAt(index);
+          if (character >= 65 && character <= 90) {
+            await this.driver.triggerCombineKeys(keys.KEYCODE_SHIFT_LEFT, keys.KEYCODE_A + character - 65);
+          } else {
+            const code = character >= 97 ? keys.KEYCODE_A + character - 97 :
+              character >= 48 ? keys.KEYCODE_0 + character - 48 :
+              character === 45 ? keys.KEYCODE_MINUS : keys.KEYCODE_SPACE;
+            await this.driver.triggerKey(code);
+          }
+        }
+      }, undefined, { api: hardwareKeys ? 'Driver.triggerKey' : 'uitest.uiInput.text', coordinateSpace: 'focused_editor' });
       await this.waitForChange(insertToken, () => this.session.check(task), task);
       if (params.replace && (await this.editorState(captured, command, task)).text.length === 0) {
         return this.completion('failed', 'text_input_editor_remained_empty');
       }
     }
     return this.completion('completed', 'text_input_completed');
+  }
+  private async requireFocusedEditor(captured: CapturedTarget, command: NativeCommand, task: ExecutionTask): Promise<void> {
+    const editor = await this.editorState(captured, command, task);
+    if (!editor.focused || !editor.enabled) { throw new ActFailure('TARGET_FACT_UNAVAILABLE'); }
   }
   private async editorState(captured: CapturedTarget, command: NativeCommand, task: ExecutionTask): Promise<UINode> {
     const layout = await this.layout(captured.frame.app, captured.frame.sequence, captured.frame.width,
