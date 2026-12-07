@@ -14,7 +14,7 @@ Codex、Pi 等外部 agent 在各自的宿主中处理项目代码。需要验�
 
 ## Engine 业务插件
 
-开源底座不包含特定业务逻辑。插件在 `vilox-plugin.json` 中声明命令、协议解码器、知识/代码来源、环境、迁移和动作；schemaVersion 2 还声明 `operations` 和 `requires`。Engine 只按声明调用插件命令，不知道具体业务的实现。本文字段以 `engine/internal/extensions/manifest.go` 为准。
+开源底座不包含特定业务逻辑。插件在 `plugin.json` 中声明命令、协议解码器、知识/代码来源、环境、迁移和动作；schemaVersion 2 还声明 `operations` 和 `requires`。Engine 只按声明调用插件命令，不知道具体业务的实现。本文字段以 `engine/internal/extensions/manifest.go` 为准。
 
 ## 安装与管理
 
@@ -28,7 +28,9 @@ vilox plugin settings set --plugin-id PLUGIN_ID --values '{"key":"value"}'
 vilox plugin remove --plugin-id PLUGIN_ID
 ```
 
-插件包是一个目录或归档，根上有 `vilox-plugin.json`。业务插件不属于开源底座运行所必需的部分，可以独立构建、安装到自己的工作区。
+插件包是一个目录或归档，根上有 `plugin.json`。业务插件不属于开源底座运行所必需的部分，可以独立构建、安装到自己的工作区。
+
+本地 TS 用例可以调用工作区已启用的插件。用 `plugin install --source` 安装的本地插件，通过 `vilox workspace update --workspace-id WORKSPACE_ID --plugins '["PLUGIN_ID"]'` 指定给工作区。`--plugins` 设置完整列表。运行开始时会把插件版本和所选资源记录到运行目录。发布到市场的用例包在 `case.json` 中声明依赖。
 
 ## manifest 字段
 
@@ -128,12 +130,12 @@ schemaVersion 2 的依赖声明，格式为 `{env, settings}`；每项是 `{key,
 
 ```
 my-plugin/
-  vilox-plugin.json
+  plugin.json
   my-plugin          # 可执行入口
   flow.schema.json   # 解码器输出 schema
 ```
 
-`vilox-plugin.json`：
+`plugin.json`：
 
 ```json
 {
