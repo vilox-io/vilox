@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -11,6 +13,9 @@ import (
 	"dev.vilox/engine/internal/providers"
 )
 
+// Executor versions are content-derived at build time, so an installed
+// executor carrying the payload's exact version already is the payload's
+// executor; reinstalling it would only churn the device package manager.
 func (p *Provider) preparationInstall(ctx context.Context, r contracts.PreparationRecord, _ int, transport *lifecycleTransport) (providers.PreparationResult, error) {
 	snapshot := providers.BindingString(r, "artifactSnapshot")
 	info, err := os.Stat(snapshot)
@@ -19,6 +24,17 @@ func (p *Provider) preparationInstall(ctx context.Context, r contracts.Preparati
 	}
 	if info.Size() > 128<<20 {
 		return providers.PreparationResult{}, errors.New("ANDROID_EXECUTOR_APK_SIZE_LIMIT")
+	}
+	artifactVersion, err := androidAPKVersionCode(snapshot)
+	if err != nil {
+		return providers.PreparationResult{}, err
+	}
+	installed, err := androidInstalledVersionCode(ctx, transport, "dev.vilox.mobile")
+	if err != nil {
+		return providers.PreparationResult{}, err
+	}
+	if installed == artifactVersion {
+		return providers.PreparationResult{}, nil
 	}
 	user := providers.BindingString(r, "androidUserId")
 	out, err := transport.run(ctx, []string{"install", "-r", "--user", user, snapshot}, 2*time.Minute)
@@ -29,4 +45,109 @@ func (p *Provider) preparationInstall(ctx context.Context, r contracts.Preparati
 		return providers.PreparationResult{}, errors.New(strings.TrimSpace(string(out)))
 	}
 	return providers.PreparationResult{}, nil
+}
+
+func androidAPKVersionCode(artifact string) (int64, error) {
+	tool, err := androidAAPT()
+	if err != nil {
+		return 0, err
+	}
+	out, err := providers.Run(context.Background(), providers.Command{Tool: tool, Args: []string{"dump", "badging", artifact}, Timeout: 30 * time.Second})
+	if err != nil {
+		return 0, err
+	}
+	for line := range strings.Lines(string(out)) {
+		if !strings.HasPrefix(line, "package: ") {
+			continue
+		}
+		for _, field := range strings.Fields(line) {
+			if value, ok := strings.CutPrefix(field, "versionCode='"); ok {
+				code, err := strconv.ParseInt(strings.TrimSuffix(value, "'"), 10, 32)
+				if err != nil {
+					return 0, errors.New("ANDROID_APK_VERSION_INVALID")
+				}
+				return code, nil
+			}
+		}
+	}
+	return 0, errors.New("ANDROID_APK_VERSION_MISSING")
+}
+
+func androidAAPT() (string, error) {
+	home := os.Getenv("ANDROID_HOME")
+	if home == "" {
+		if userHome, err := os.UserHomeDir(); err == nil {
+			home = filepath.Join(userHome, "Android", "sdk")
+		}
+	}
+	if home == "" {
+		return "", errors.New("ANDROID_HOME_REQUIRED")
+	}
+	entries, err := os.ReadDir(filepath.Join(home, "build-tools"))
+	if err != nil {
+		return "", err
+	}
+	best := ""
+	bestVersion := []int{}
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		version := []int{}
+		valid := true
+		for _, part := range strings.Split(entry.Name(), ".") {
+			number, err := strconv.Atoi(part)
+			if err != nil {
+				valid = false
+				break
+			}
+			version = append(version, number)
+		}
+		if !valid {
+			continue
+		}
+		candidate := filepath.Join(home, "build-tools", entry.Name(), "aapt")
+		if info, err := os.Stat(candidate); err != nil || info.IsDir() {
+			continue
+		}
+		if len(bestVersion) == 0 || compareVersions(version, bestVersion) > 0 {
+			best = candidate
+			bestVersion = version
+		}
+	}
+	if best == "" {
+		return "", errors.New("ANDROID_AAPT_MISSING")
+	}
+	return best, nil
+}
+
+func compareVersions(left, right []int) int {
+	for index := 0; index < len(left) && index < len(right); index++ {
+		if left[index] != right[index] {
+			return left[index] - right[index]
+		}
+	}
+	return len(left) - len(right)
+}
+
+func androidInstalledVersionCode(ctx context.Context, transport *lifecycleTransport, packageID string) (int64, error) {
+	out, err := transport.shell(ctx, []string{"dumpsys", "package", packageID})
+	if err != nil {
+		// The package being absent is ordinary state, not a failure: the first
+		// preparation on any device takes this path.
+		if strings.Contains(string(out), "Unable to find package") {
+			return 0, nil
+		}
+		return 0, err
+	}
+	for line := range strings.Lines(string(out)) {
+		if value, ok := strings.CutPrefix(strings.TrimSpace(line), "versionCode="); ok {
+			fields := strings.Fields(value)
+			if len(fields) == 0 {
+				break
+			}
+			return strconv.ParseInt(fields[0], 10, 32)
+		}
+	}
+	return 0, nil
 }

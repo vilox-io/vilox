@@ -4,7 +4,7 @@ from pathlib import Path
 import argparse,hashlib,json,os,subprocess,tempfile,time,zipfile
 ROOT=Path(__file__).resolve().parent.parent
 parser=argparse.ArgumentParser();parser.add_argument('--project',default='device/harmony',choices=['device/harmony','lab/app/harmony']);parser.add_argument('--target',default='default',choices=['default','ohosTest']);parser.add_argument('--deveco',default='/Applications/DevEco-Studio.app/Contents')
-parser.add_argument('--version-code',type=int,default=int(time.time())-1_700_000_000,help='build number; pass the same value when building the main and ohosTest HAPs of one executor');parser.add_argument('--sdk',help='SDK root for the selected project: OpenHarmony for the executor, HarmonyOS for Lab')
+parser.add_argument('--version-code',type=int,help='build number; pass the same value when building the main and ohosTest HAPs of one executor');parser.add_argument('--sdk',help='SDK root for the selected project: OpenHarmony for the executor, HarmonyOS for Lab')
 parser.add_argument('--bridge-only',action='store_true',help='compile or check both official UiTest bridge ABIs without building a HAP');parser.add_argument('--check-bridge',action='store_true',help='require byte-identical existing bridge ABIs without changing source');args=parser.parse_args()
 if args.project!='device/harmony' and (args.bridge_only or args.check_bridge):parser.error('UiTest bridge options require device/harmony')
 devecoRoot=Path(args.deveco);project=ROOT/args.project
@@ -18,6 +18,14 @@ if args.sdk:
   environment['OHOS_BASE_SDK_HOME'] = str(sdk)
   environment.pop('DEVECO_SDK_HOME', None)
 (ROOT/'.checks').mkdir(exist_ok=True);log=ROOT/'.checks'/('harmony-'+args.project.replace('/','-')+'-'+args.target+'.log')
+if args.version_code is None:
+ if args.project == 'device/harmony':
+  # The executor version is derived from its content identity, not the clock:
+  # unchanged source reinstalls as the exact same version.
+  hash_manifest=json.loads((ROOT/'contracts/generated/native-source-manifest.json').read_text())
+  args.version_code=(int(hash_manifest['harmony']['sourceHash'][:8],16) & 0x3FFFFFFF)+500_000_000
+ else:
+  args.version_code=int(time.time())-1_700_000_000
 if args.project == 'device/harmony':
  # Compile against the current source identity, not a previous generation's
  # manifest. Frozen package verification must only check these inputs.
