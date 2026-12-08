@@ -162,5 +162,5 @@ include the Vilox version, device platform, and steps to reproduce it. See the
 
 ## License
 
-Vilox is licensed under [Apache License 2.0](LICENSE). See [NOTICE](NOTICE) for
+Vilox is licensed under the [MIT License](LICENSE). See [NOTICE](NOTICE) for
 third-party components and additional license information.

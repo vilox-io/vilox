@@ -3,7 +3,7 @@
   "version": "0.0.1",
   "type": "module",
   "description": "Vilox built-in test author API and attempt runtime",
-  "license": "Apache-2.0",
+  "license": "MIT",
   "engines": {
     "node": ">=24"
   },
