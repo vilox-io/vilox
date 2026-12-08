@@ -8,7 +8,7 @@ Vilox 是本地优先的移动 App 验证工作台：把设备操作、用例、
 
 ## 目录
 
-- [quickstart.md](quickstart.md)：10 分钟上手。从源码构建，打开一台模拟器，装示例 App，跑通第一条用例，在 Studio 里看结果。
+- [快速入门](quickstart.md)介绍如何从源码构建 Vilox，用自己的测试 App 跑第一条用例，并在 Studio 查看结果。
 - [writing-cases.md](writing-cases.md)：`@vilox/test` 作者 API、录制、编辑、断言、`agent.check`。
 - [capture-and-mock.md](capture-and-mock.md)：三端模拟器和真机的代理与 CA 设置、Mock 规则和场景、流量查看。
 - [devices.md](devices.md)：三端模拟器和真机的连接方式、无线调试、执行器就绪与 CA 状态。

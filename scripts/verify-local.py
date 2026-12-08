@@ -58,7 +58,15 @@ if all(x['exitCode']==0 for x in results):
  if results[-1]['exitCode']==0 and args.sign_identity:
   results.append(run('runtime-signing',['python3','packaging/local_signing.py','--identity',args.sign_identity,'--binaries',str(ROOT/'dist')]))
 if args.native_builds:
- native=[('android-lab',[str(ROOT/'.toolchains/gradle-8.13/bin/gradle'),'-p','lab/app/android',':app:assembleDebug','--no-daemon'],ROOT,None),('android',[str(ROOT/'.toolchains/gradle-8.13/bin/gradle'),'-p','device/android',':app:assembleDebug','--no-daemon'],ROOT,None),('ios',['xcodebuild','-project','device/ios/Vilox.xcodeproj','-scheme','ViloxAutomation','-sdk','iphonesimulator','-destination','generic/platform=iOS Simulator','-derivedDataPath','.checks/ios-derived','CODE_SIGNING_ALLOWED=YES','CODE_SIGNING_REQUIRED=YES','CODE_SIGN_STYLE=Manual','CODE_SIGN_IDENTITY=-','DEVELOPMENT_TEAM=','build-for-testing'],ROOT,None),('ios-lab',['xcodebuild','-project','lab/app/ios/ViloxLab.xcodeproj','-scheme','ViloxLab','-sdk','iphonesimulator','-destination','generic/platform=iOS Simulator','-derivedDataPath','.checks/ios-lab-derived','CODE_SIGNING_ALLOWED=YES','CODE_SIGNING_REQUIRED=YES','CODE_SIGN_STYLE=Manual','CODE_SIGN_IDENTITY=-','DEVELOPMENT_TEAM=','build'],ROOT,None),('harmony-status',['python3','scripts/build-harmony.py','--target','default','--check-bridge'],ROOT,None),('harmony-runner',['python3','scripts/build-harmony.py','--target','ohosTest','--check-bridge'],ROOT,None),('harmony-lab',['python3','scripts/build-harmony.py','--project','lab/app/harmony','--target','default'],ROOT,None)]
+ native=[
+  ('android',[str(ROOT/'.toolchains/gradle-8.13/bin/gradle'),'-p','device/android',':app:assembleDebug','--no-daemon'],ROOT,None),
+  ('ios',['xcodebuild','-project','device/ios/Vilox.xcodeproj','-scheme','ViloxAutomation','-sdk','iphonesimulator',
+          '-destination','generic/platform=iOS Simulator','-derivedDataPath','.checks/ios-derived',
+          'CODE_SIGNING_ALLOWED=YES','CODE_SIGNING_REQUIRED=YES','CODE_SIGN_STYLE=Manual','CODE_SIGN_IDENTITY=-',
+          'DEVELOPMENT_TEAM=','build-for-testing'],ROOT,None),
+  ('harmony-status',['python3','scripts/build-harmony.py','--target','default','--check-bridge'],ROOT,None),
+  ('harmony-runner',['python3','scripts/build-harmony.py','--target','ohosTest','--check-bridge'],ROOT,None),
+ ]
  # Do not overlap SDK builds against the same project outputs.
  for job in native:results.append(run(*job))
 raise SystemExit(finish())

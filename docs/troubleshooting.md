@@ -36,7 +36,7 @@
 
 来源：`engine/internal/orchestrator/run_files.go`。
 
-`run start --cases` 里的路径在工作区根下不存在。注意路径是工作区相对路径（Lab 用例要带上 `tests/` 前缀），message 会给出工作区根用于核对。
+`run start --cases` 里的路径在工作区根下不存在。传入工作区相对路径，例如 `cases/example.vilox.ts`。错误消息会给出工作区根供核对。
 
 ### `RECORDING_ALREADY_ACTIVE` / `RECORDING_FROM_STEP_INVALID`
 
