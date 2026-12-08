@@ -62,7 +62,7 @@ export function Sidebar({
         <span className="brand-mark" aria-hidden="true" />
         {!collapsed && (
           <span className="sidebar-brand-copy">
-            <span className="sidebar-brand-name">Vilox Studio</span>
+            <span className="sidebar-brand-name">vilox</span>
             <span className="sidebar-brand-version">v{pkg.version}</span>
           </span>
         )}
