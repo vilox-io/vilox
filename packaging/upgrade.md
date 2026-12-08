@@ -61,6 +61,29 @@ The Go installer owns the registry. It validates the manifest, copies the candid
 `versions/<version>-<installationId>/`, and publishes `active.json` atomically. Missing
 components, conflicting entry points, and protocol mismatches fail the install.
 
+## Migrate a development runtime
+
+An existing runtime that was signed with a development certificate cannot be replaced by
+an unsigned or differently signed release. The installer deliberately refuses that swap so
+macOS privacy permissions cannot silently move to another code identity. The public
+installer reports `RUNTIME_SIGNING_IDENTITY_CHANGED` and leaves the existing runtime
+untouched.
+
+For a machine that only needs a development build replaced, back it up and move it aside,
+then run the release installer again:
+
+```sh
+runtime="$HOME/Library/Application Support/dev.vilox.runtime"
+mv "$runtime" "$runtime.backup-$(date +%Y%m%d-%H%M%S)"
+curl -fsSL https://raw.githubusercontent.com/vilox-io/vilox/main/scripts/install.sh | sh
+```
+
+Do not move `$HOME/Library/Application Support/dev.vilox.studio`; it contains workspace
+registrations, session state, and model settings. Workspace roots are separate directories
+chosen by the user and contain their own `runs/`, cases, mocks, and evidence. macOS privacy
+grants are stored by the system and are not restored by copying runtime files; approve the
+Vilox prompts again after the migration.
+
 ## Publish a GitHub release
 
 The updater reads `update.json` from
@@ -110,9 +133,22 @@ to the same GitHub release. It publishes pre-release versions as GitHub pre-rele
 Before changing the runtime for a running Engine, inspect it with `vilox engine status`.
 Use `vilox engine stop --drain --wait` when you need to wait for its work to finish.
 
-## Uninstall entry points
+## Remove an installation
 
-Remove the plugin or installed CLI to remove its entry point. Managed runtime versions,
-workspaces, `runs/`, mocks, and the capture CA belong to their local data directories.
-Check for active instances and other entry points before removing shared directories.
-Treat workspace data, the capture CA, and run evidence as local sensitive data.
+There is no automatic data deletion command. Stop Vilox first and check for another
+installed CLI or plugin entry point before removing anything. The default local locations
+are:
+
+| Location | Contents | Safe action |
+| --- | --- | --- |
+| `$HOME/.local/bin/vilox` or `$VILOX_BIN/vilox` | Standalone CLI installed by the bootstrap script | Remove the CLI entry point |
+| `$HOME/Library/Application Support/dev.vilox.runtime` | Managed runtime versions, `active.json`, runtime locks, and the capture CA material | Remove only after confirming no installed CLI or Engine uses it |
+| `$HOME/Library/Application Support/dev.vilox.studio` | Workspace registry, sessions, model configuration, and Engine state | Preserve unless you intentionally want to remove local user state |
+| User-selected workspace roots | Cases, `runs/`, mocks, exported evidence, and workspace-specific files | Preserve or archive; deleting these removes user data |
+| `$HOME/Library/LaunchAgents/dev.vilox.serve.plist` | Optional login service registration | Remove with `vilox service uninstall` when registered |
+
+macOS Privacy & Security permissions are not files under these directories. Remove or
+re-grant them in System Settings when changing a runtime's signing identity.
+
+Treat workspace data, run evidence, and the capture CA as local sensitive data. Do not
+remove a shared directory until every workspace and active Engine process has been checked.

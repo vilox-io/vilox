@@ -10,6 +10,20 @@ import (
 	"github.com/vilox-io/vilox/engine/internal/errs"
 )
 
+func cliErrorMessage(err error) string {
+	code := errs.CodeOf(err)
+	switch code {
+	case "RUNTIME_SIGNING_IDENTITY_CHANGED":
+		return "RUNTIME_SIGNING_IDENTITY_CHANGED: the existing Vilox runtime is signed by a different macOS identity and was not replaced. If this is an older development build, back up and move the runtime directory aside, then rerun the installer. macOS privacy permissions are tied to the code identity and must be approved again."
+	case "RUNTIME_DIRECTORY_UNSAFE":
+		if detail := errs.Detail(err); detail != "" {
+			return "RUNTIME_DIRECTORY_UNSAFE: " + detail + ". Fix the owner and run chmod 700 on the directory, then retry."
+		}
+		return "RUNTIME_DIRECTORY_UNSAFE: the runtime directory must be a real directory owned by the current user with mode 0700. Fix its owner and permissions with chmod 700, then retry."
+	}
+	return err.Error()
+}
+
 type callErrorView struct {
 	*client.CallError
 	Message string              `json:"message"`
@@ -53,7 +67,7 @@ func writeCLIError(output io.Writer, err error) {
 	if code == "" {
 		code = "OPERATION_FAILED"
 	}
-	_ = json.NewEncoder(output).Encode(map[string]any{"error": map[string]any{"code": code, "message": err.Error()}})
+	_ = json.NewEncoder(output).Encode(map[string]any{"error": map[string]any{"code": code, "message": cliErrorMessage(err)}})
 }
 
 // Codes identify command usage, authoring, permission and cancellation errors.

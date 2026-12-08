@@ -78,7 +78,22 @@ cli="$payload/bin/vilox"
 [ -x "$cli" ] || die "The release archive is missing bin/vilox"
 
 log "Installing the Vilox runtime"
-"$cli" engine install --runtime "$payload" >/dev/null || die "Vilox runtime installation failed"
+install_log="$stage/install.log"
+if ! "$cli" engine install --runtime "$payload" >"$install_log" 2>&1; then
+  cat "$install_log" >&2
+  if grep -q 'RUNTIME_SIGNING_IDENTITY_CHANGED' "$install_log"; then
+    runtime_root="${VILOX_RUNTIME_ROOT:-$HOME/Library/Application Support/dev.vilox.runtime}"
+    backup="${runtime_root}.backup-$(date +%Y%m%d-%H%M%S)"
+    printf '%s\n' \
+      "The existing Vilox runtime was not replaced because its macOS code-signing identity differs." \
+      "If it is an older development build, stop Vilox, then back it up and move it aside:" \
+      "  mv \"$runtime_root\" \"$backup\"" \
+      "Then rerun this installer. Do not remove ~/Library/Application Support/dev.vilox.studio;" \
+      "it contains workspace, session, and model data. macOS privacy permissions are tied to the" \
+      "code identity and must be approved again after the migration." >&2
+  fi
+  die "Vilox runtime installation failed"
+fi
 mkdir -p "$BIN_DIR"
 install -m 0755 "$cli" "$BIN_DIR/vilox"
 

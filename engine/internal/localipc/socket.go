@@ -4,6 +4,7 @@ package localipc
 
 import (
 	"errors"
+	"fmt"
 	"net"
 	"os"
 	"path/filepath"
@@ -21,7 +22,7 @@ func SecureDir(path string) error {
 	}
 	stat, ok := info.Sys().(*syscall.Stat_t)
 	if !ok || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || stat.Uid != uint32(os.Getuid()) || info.Mode().Perm() != 0700 {
-		return errors.New("RUNTIME_DIRECTORY_UNSAFE")
+		return fmt.Errorf("RUNTIME_DIRECTORY_UNSAFE: %s must be a real directory owned by uid %d with mode 0700", path, os.Getuid())
 	}
 	return nil
 }
