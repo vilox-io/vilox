@@ -23,9 +23,10 @@ func (o *Orchestrator) agentCheck(ctx context.Context, c *cellRun, params map[st
 	assertion := rundirAssertionWithModel(id, expectation)
 	var refs []model.ReviewReference
 	var goal string
+	var observed contracts.Observation
 	if _, bound := params["observations"]; bound || getString(params, "observationId") != "" {
 		var err error
-		refs, goal, err = c.boundReviewReferences(params, expectation)
+		refs, goal, observed, err = c.boundReviewReferences(params, expectation)
 		if err != nil {
 			assertion.Actual = err.Error()
 			return stepOutcome{Assertion: assertion, Target: id, Err: err}
@@ -39,13 +40,9 @@ func (o *Orchestrator) agentCheck(ctx context.Context, c *cellRun, params map[st
 		if observation.ScreenshotRef != "" {
 			refs = append(refs, model.ReviewReference{Role: "current", EvidenceID: observation.ScreenshotRef})
 		}
-		if len(observation.Tree) != 0 {
-			tree, _ := json.Marshal(observation.Tree)
-			item, err := c.putEvidence("tree", tree)
-			if err != nil {
-				return stepOutcome{Assertion: assertion, Target: id, Err: err}
-			}
-			refs = append(refs, model.ReviewReference{Role: "current", EvidenceID: item.EvidenceID})
+		observed = observation
+		if observation.TreeRef != "" {
+			refs = append(refs, model.ReviewReference{Role: "current", EvidenceID: observation.TreeRef})
 		}
 		if len(refs) == 0 {
 			assertion.Actual = "no observation evidence"
@@ -53,19 +50,23 @@ func (o *Orchestrator) agentCheck(ctx context.Context, c *cellRun, params map[st
 		}
 		goal = "Evaluate this fixed author expectation against the supplied CURRENT observation: " + expectation
 	}
+	outcome := stepOutcome{Assertion: assertion, Target: id, Observation: &observed}
 	if o.Model == nil {
 		assertion.Actual = "model unavailable"
-		return stepOutcome{Assertion: assertion, Target: id, Err: errors.New("MODEL_GATEWAY_UNAVAILABLE")}
+		outcome.Err = errors.New("MODEL_GATEWAY_UNAVAILABLE")
+		return outcome
 	}
 	config, err := o.Model.Start(ctx, c.workspaceID, model.VisionCapability)
 	if err != nil {
 		assertion.Actual = "model unavailable: " + err.Error()
-		return stepOutcome{Assertion: assertion, Target: id, Err: err}
+		outcome.Err = err
+		return outcome
 	}
 	decision, err := o.Model.Review(ctx, c.workspaceID, c.attemptID, config, refs, goal)
 	if err != nil {
 		assertion.Actual = "model review failed: " + err.Error()
-		return stepOutcome{Assertion: assertion, Target: id, Err: err}
+		outcome.Err = err
+		return outcome
 	}
 	status, _ := decision["status"].(string)
 	explanation, _ := decision["publicExplanation"].(string)
@@ -75,39 +76,40 @@ func (o *Orchestrator) agentCheck(ctx context.Context, c *cellRun, params map[st
 	}
 	switch status {
 	case "pass":
-		return stepOutcome{Assertion: assertion, Target: id, Value: map[string]any{"status": "pass", "obligationId": id}}
+		outcome.Value = map[string]any{"status": "pass", "obligationId": id}
 	case "fail":
-		return stepOutcome{Assertion: assertion, Target: id, Err: errors.New("ASSERTION_FAILED: " + explanation)}
+		outcome.Err = errors.New("ASSERTION_FAILED: " + explanation)
 	default:
-		return stepOutcome{Assertion: assertion, Target: id, Err: errors.New("ASSERTION_UNVERIFIED: " + explanation)}
+		outcome.Err = errors.New("ASSERTION_UNVERIFIED: " + explanation)
 	}
+	return outcome
 }
 
 // boundReviewReferences resolves author-selected observation ids into the
 // screenshot evidence captured earlier in this attempt. A missing id is an
 // author error; it never falls back to a fresh frame.
-func (c *cellRun) boundReviewReferences(params map[string]any, expectation string) ([]model.ReviewReference, string, error) {
+func (c *cellRun) boundReviewReferences(params map[string]any, expectation string) ([]model.ReviewReference, string, contracts.Observation, error) {
 	var input contracts.AttemptAgentCheckParams
 	if err := decodeOperationParams(params, &input); err != nil {
-		return nil, "", err
+		return nil, "", contracts.Observation{}, err
 	}
 	if input.ObservationID != "" {
 		current, err := c.agentObservation(input.ObservationID)
 		if err != nil {
-			return nil, "", err
+			return nil, "", contracts.Observation{}, err
 		}
 		goal := "Evaluate this fixed author expectation against the supplied CURRENT observation. " +
 			"For pass or fail cite the CURRENT screenshot ref; unavailable or ambiguous evidence remains unverified. " +
 			"Expectation: " + expectation
-		return []model.ReviewReference{{Role: "current", EvidenceID: current.ScreenshotRef}}, goal, nil
+		return []model.ReviewReference{{Role: "current", EvidenceID: current.ScreenshotRef}}, goal, current, nil
 	}
 	current, err := c.agentObservation(input.Observations.Current.ObservationID)
 	if err != nil {
-		return nil, "", err
+		return nil, "", contracts.Observation{}, err
 	}
 	reference, err := c.agentObservation(input.Observations.Reference.ObservationID)
 	if err != nil {
-		return nil, "", err
+		return nil, "", contracts.Observation{}, err
 	}
 	roles := contracts.ExecutedAgentObservationEvidenceRoles{
 		Current:   agentObservationEvidence(current),
@@ -121,7 +123,7 @@ func (c *cellRun) boundReviewReferences(params map[string]any, expectation strin
 	return []model.ReviewReference{
 		{Role: "current", EvidenceID: current.ScreenshotRef},
 		{Role: "reference", EvidenceID: reference.ScreenshotRef},
-	}, goal, nil
+	}, goal, current, nil
 }
 
 func (c *cellRun) agentObservation(id string) (contracts.Observation, error) {
