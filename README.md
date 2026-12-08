@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="studio/public/brand/favicon-blue.png" width="72" height="72" alt="">
+<img src="docs/brand/vilox-icon.png" width="72" height="72" alt="">
 
 # Vilox
 
