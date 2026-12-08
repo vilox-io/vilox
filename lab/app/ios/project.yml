@@ -1,0 +1,41 @@
+# xcodegen spec for the Vilox Lab iOS app. Generate with: xcodegen generate
+name: ViloxLab
+options:
+  bundleIdPrefix: dev.vilox
+  deploymentTarget:
+    iOS: "16.0"
+packages:
+  LabNetworking:
+    path: Networking
+targets:
+  ViloxLab:
+    type: application
+    platform: iOS
+    dependencies:
+      - package: LabNetworking
+        product: LabNetworking
+    sources:
+      - path: ViloxLab
+      - path: ../web/hybrid.html
+        buildPhase: resources
+      - path: ../web/lab-poster.png
+        buildPhase: resources
+      - path: ../web/lab-clip.mp4
+        buildPhase: resources
+    postBuildScripts:
+      - name: Stamp Lab build number
+        script: |
+          build_number=$(( $(date +%s) - 1700000000 ))
+          /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${build_number}" "${TARGET_BUILD_DIR}/${INFOPLIST_PATH}"
+        basedOnDependencyAnalysis: false
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.vilox.lab
+        PRODUCT_NAME: ViloxLab
+        MARKETING_VERSION: "1.1.1"
+        CURRENT_PROJECT_VERSION: "4"
+        SWIFT_VERSION: "5.0"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        GENERATE_INFOPLIST_FILE: "NO"
+        INFOPLIST_FILE: ViloxLab/Info.plist
+        CODE_SIGN_STYLE: Manual

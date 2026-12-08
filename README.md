@@ -216,6 +216,7 @@ vilox plugin call --json '{"pluginId":"PLUGIN_ID","action":"ACTION_ID","input":{
 | `extensions/` | 可独立安装的业务插件源码 |
 | `skills/vilox/` | `$vilox` 入口与按任务查阅的操作说明 |
 | `fixtures/` | 协议和网络测试输入 |
+| `lab/` | 三端样例 App、测试后端和通用验收用例 |
 | `packaging/` | 本地运行时、CLI、插件与 Studio 前端打包工具 |
 
 ## 开发
@@ -227,3 +228,5 @@ make check
 ```
 
 `make check` 运行 Go、Worker 和 Studio 的静态检查；通过编译或静态检查不等于设备行为、抓包、安装或业务验收已经通过。提交修改前请先核对调用链和实际运行证据。
+
+设备、抓包和 Mock 的改动可用 [Lab](lab/README.md) 在本机验证。验收基准和提交要求见[贡献指南](CONTRIBUTING.md)。
