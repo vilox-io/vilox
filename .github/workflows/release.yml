@@ -31,9 +31,6 @@ jobs:
         with:
           go-version-file: engine/go.mod
           cache-dependency-path: engine/go.sum
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.13'
       - name: Verify tag and release runner
         run: |
           packaged="$(python3 -c 'import json; print(json.load(open(".codex-plugin/plugin.json"))["version"])')"
@@ -49,6 +46,7 @@ jobs:
           java -version
           gh --version
           go version
+          python3 --version
       - name: Gate
         run: |
           python3 scripts/check-layout.py
