@@ -45,6 +45,7 @@ type cellRun struct {
 	device       contracts.Device
 	provider     providers.Provider
 	workspace    contracts.Workspace
+	inputsRoot   string
 	appID        string
 	appPath      string
 	attemptID    string
@@ -92,12 +93,23 @@ func (o *Orchestrator) ExecuteCell(ctx context.Context, job CellJob) error {
 		return err
 	}
 	attemptID := store.ID("attempt")
+	// Runs that archived their inputs resolve case data against the frozen
+	// copy instead of the live workspace. The worker's runtime root and the
+	// Engine-side mock, baseline and replay lookups all consume inputsRoot;
+	// workspace.Root keeps pointing at the live workspace for everything
+	// that is not case input, above all the application binary, which is a
+	// device artifact pinned through plan.App rather than archived input.
+	inputsRoot := workspace.Root
+	if rundir.InputsSnapshotExists(job.Run.Dir()) {
+		inputsRoot = rundir.InputsWorkspaceRoot(job.Run.Dir())
+	}
 	c := &cellRun{
 		o: o, runID: job.Run.ID(), casePath: job.CasePath, workspaceID: workspace.WorkspaceID,
 		cell: job.Cell, definition: job.Definition, test: job.Test, device: job.Device,
 		provider: job.Provider, workspace: workspace, appID: frozenApp(job.Definition, job.Device.Platform, job.Device.Kind),
-		appPath:   job.Run.Plan().App.Path,
-		attemptID: attemptID, observations: map[string]contracts.Observation{},
+		inputsRoot: inputsRoot,
+		appPath:    job.Run.Plan().App.Path,
+		attemptID:  attemptID, observations: map[string]contracts.Observation{},
 		recordings: map[string]*networkRecordingState{},
 	}
 	job.Cell.Begin()
@@ -162,7 +174,7 @@ func (o *Orchestrator) ExecuteCell(ctx context.Context, job CellJob) error {
 	timeout := cellTimeout(c.test)
 	execution, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	result, executeErr := o.Workers.ExecuteAttempt(execution, c.definition, c.workspaceID, c.workspace.Root, c.test.TestID, attemptID,
+	result, executeErr := o.Workers.ExecuteAttempt(execution, c.definition, c.workspaceID, c.inputsRoot, c.test.TestID, attemptID,
 		c.device.DeviceID, c.device.Platform, c.device.Kind, timeout)
 	failures, failureErr := authorFailures(result)
 	if len(failures) > 0 {

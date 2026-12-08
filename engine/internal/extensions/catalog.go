@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+
+	"dev.vilox/engine/contracts"
 )
 
 const (
@@ -39,15 +41,16 @@ type CatalogComponent struct {
 
 type CatalogEntry struct {
 	CatalogEntryRef
-	Revision    string             `json:"revision"`
-	Name        string             `json:"name"`
-	Description string             `json:"description,omitempty"`
-	Category    string             `json:"category,omitempty"`
-	Version     string             `json:"version,omitempty"`
-	Variants    []CatalogVariant   `json:"variants"`
-	Components  []CatalogComponent `json:"components"`
-	PackageRoot string             `json:"-"`
-	Asset       []byte             `json:"-"`
+	Revision     string                      `json:"revision"`
+	Name         string                      `json:"name"`
+	Description  string                      `json:"description,omitempty"`
+	Category     string                      `json:"category,omitempty"`
+	Version      string                      `json:"version,omitempty"`
+	Variants     []CatalogVariant            `json:"variants"`
+	Components   []CatalogComponent          `json:"components"`
+	Requirements []contracts.CatalogEntryRef `json:"requirements,omitempty"`
+	PackageRoot  string                      `json:"-"`
+	Asset        []byte                      `json:"-"`
 }
 
 type CatalogSource struct {

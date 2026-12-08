@@ -1077,7 +1077,26 @@ func (m Manager) CatalogApply(ctx context.Context, workspaceID string, requested
 	updated := WorkspaceSelection{
 		WorkspaceID: workspaceID,
 		Entries:     append([]WorkspaceEntry(nil), selection.Entries...),
-		Bindings:    append([]contracts.ResourceBinding(nil), plan.Bindings...),
+		Bindings:    append([]contracts.ResourceBinding(nil), selection.Bindings...),
+	}
+	// Plan bindings merge into the existing selection instead of replacing
+	// it: install/remove plans carry no bindings at all, so replacement
+	// would silently drop every mounted resource on an unrelated plugin
+	// install. There is no unbind entry point today; when one appears it
+	// needs an explicit removal signal rather than absence from the list.
+	for _, binding := range plan.Bindings {
+		key := binding.Input + "\x00" + workspaceEntryKey(binding.EntryRef)
+		replaced := false
+		for index := range updated.Bindings {
+			if updated.Bindings[index].Input+"\x00"+workspaceEntryKey(updated.Bindings[index].EntryRef) == key {
+				updated.Bindings[index] = binding
+				replaced = true
+				break
+			}
+		}
+		if !replaced {
+			updated.Bindings = append(updated.Bindings, binding)
+		}
 	}
 	for _, item := range plan.Items {
 		key := workspaceEntryKey(item.Entry)

@@ -129,7 +129,7 @@ func ContentDigest(packageDir string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	files := append([]File(nil), manifest.Files...)
+	files := append([]File{{Path: ManifestName}}, manifest.Files...)
 	slices.SortFunc(files, func(a, b File) int {
 		return strings.Compare(a.Path, b.Path)
 	})
