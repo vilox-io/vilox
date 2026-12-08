@@ -2,16 +2,9 @@
 
 本例在 Android 模拟器上安装你自己的测试 APK，验证首屏文本，并在 Studio 查看运行结果。[设备指南](devices.md)介绍 iOS 和 HarmonyOS 的连接方式。
 
-## 1. 构建并安装 CLI
+## 1. 安装 Vilox
 
-在 macOS 上按 README [准备打包工具链](../README.md#构建并安装)，安装 Xcode，再从 Vilox 仓库根目录运行以下命令。
-
-```sh
-python3 packaging/plugin.py build --output .checks/plugin-candidate --unsigned --without-ios-physical
-python3 packaging/plugin.py install-cli --plugin .checks/plugin-candidate/plugin --destination ~/bin/vilox
-export PATH="$HOME/bin:$PATH"
-vilox version
-```
+按[源码安装](../README.zh-CN.md#源码安装)构建并安装本地 Runtime，确认 `vilox version` 能显示版本，`vilox web open` 能打开浏览器中的 Studio。
 
 ## 2. 注册工作区并安装测试 App
 
@@ -55,10 +48,15 @@ test('启动并看到首屏文本', { timeoutMs: 60000 }, async ctx => {
 });
 ```
 
-检查用例后运行。`--wait` 等待结果，输出包含 `runId`。
+检查用例。
 
 ```sh
 vilox case check --path cases/example.vilox.ts
+```
+
+确认检查返回 `"ok": true` 后，运行用例。`--wait` 等待运行结束，输出包含 `runId`。
+
+```sh
 vilox run start --cases '["cases/example.vilox.ts"]' --device-ids '["DEVICE_ID"]' --wait
 ```
 
@@ -77,3 +75,4 @@ vilox web open
 - [抓包和 Mock](capture-and-mock.md)
 - [连接真机](devices.md)
 - [接入 AI 宿主](cli-and-mcp.md)
+- [运行 Vilox Lab 的样例 App 和用例](../lab/README.md)

@@ -4,7 +4,7 @@ import type {
 } from "../../generated/protocol";
 
 export type MarketSourceID = string;
-export type MarketComponentKind = "operation" | "command" | "cli";
+export type MarketComponentKind = "action" | "command" | "cli";
 
 export interface MarketSource {
   id: MarketSourceID;
@@ -54,7 +54,7 @@ export function sourceLabel(sourceId: MarketSourceID, sources: MarketSource[]) {
 }
 
 export function componentLabel(kind: MarketComponentKind) {
-  if (kind === "operation") return "操作";
+  if (kind === "action") return "动作";
   if (kind === "command") return "命令";
   return "CLI";
 }
@@ -82,7 +82,7 @@ export function packageMatches(
 }
 
 export function groupComponents(pkg: MarketPackage) {
-  const order: MarketComponentKind[] = ["operation", "command", "cli"];
+  const order: MarketComponentKind[] = ["action", "command", "cli"];
   return order
     .map((kind) => ({
       kind,
@@ -106,6 +106,45 @@ export function installedPackageView(
     ...pkg,
     installed: Boolean(plugin),
     installedPlugin: plugin,
+  };
+}
+
+export function installedPluginPackage(
+  plugin: InstalledPlugin,
+): MarketPackageView {
+  const components: MarketComponent[] = [
+    ...(plugin.actions ?? []).map((action) => ({
+      kind: "action" as const,
+      name: action.name,
+      path: action.id,
+    })),
+    ...(plugin.commands ?? []).map((command) => ({
+      kind: "command" as const,
+      name: command.name,
+      path: command.name,
+    })),
+    ...(plugin.kind === "cli" && plugin.command
+      ? [{
+          kind: "cli" as const,
+          name: plugin.command,
+          path: plugin.entrypoint || plugin.command,
+        }]
+      : []),
+  ];
+  return {
+    id: plugin.id,
+    sourceId: "local",
+    name: plugin.name || plugin.id,
+    description: plugin.description,
+    category: plugin.family?.name ?? "",
+    version: plugin.version,
+    directory: plugin.directory,
+    manifests: [],
+    revision: "",
+    components,
+    sourceUrl: "",
+    installedPlugin: plugin,
+    installed: true,
   };
 }
 

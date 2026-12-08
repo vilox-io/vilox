@@ -18,4 +18,4 @@ Vilox 是本地优先的移动研发验证工作台，不是通用 coding agent�
 
 ## 外部 agent
 
-Codex、Pi 等宿主负责理解需求、阅读或修改项目代码；需要移动验证时，通过 `vilox` MCP 或 CLI 调用同一套 Vilox 能力。`$vilox` 是唯一对外 skill 入口，不再区分 `vilox-test` / `vilox-dev`。
+Codex、Pi 等宿主负责理解需求、阅读或修改项目代码；需要移动验证时，通过 `vilox` MCP 或 CLI 调用同一套 Vilox 能力。`$vilox` 是唯一对外 skill 入口。

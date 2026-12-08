@@ -8,13 +8,13 @@ Codex、Pi 等外部 agent 在各自的宿主中处理项目代码。需要验�
 
 ## 插件市场与凭据边界
 
-插件市场由 catalog RPC 提供。`catalog.list` 浏览 vilox-plugins 仓中的插件、用例和资源，`catalog.plan` / `catalog.apply` 安装或升级，`catalog.check` 根据工作区安装基线检查可用更新。`plugin.install --source` 用于安装本地插件目录或包，已安装插件的运行时能力继续由 `plugin.list`、`plugin.invoke`、`plugin.enable`、`plugin.remove` 和 `plugin.settings.*` 提供。
+插件市场由 catalog RPC 提供，目录来自配置的 Git 目录源（见[目录源](catalog-sources.md)）。开源版默认没有配置任何源，市场为空不是故障；用 `catalog source add` 或设置页把团队仓配进来即可。`catalog.list` 浏览源中的插件、用例和资源，`catalog.plan` / `catalog.apply` 安装或升级，`catalog.check` 根据工作区安装基线检查可用更新。`plugin.install --source` 用于安装本地插件目录或包，已安装插件的运行时能力继续由 `plugin.list`、`plugin.invoke`、`plugin.enable`、`plugin.remove` 和 `plugin.settings.*` 提供。
 
 插件运行凭据来自 manifest 的 `requires.env` 声明。用户在设置页写入工作区环境变量后，Engine 只在调用插件子进程时注入，读取接口不返回值。
 
 ## Engine 业务插件
 
-开源底座不包含特定业务逻辑。插件在 `plugin.json` 中声明命令、协议解码器、知识/代码来源、环境、迁移和动作；schemaVersion 2 还声明 `operations` 和 `requires`。Engine 只按声明调用插件命令，不知道具体业务的实现。本文字段以 `engine/internal/extensions/manifest.go` 为准。
+开源底座不包含特定业务逻辑。插件在 `plugin.json` 中声明命令、协议解码器、知识/代码来源、环境、迁移和动作，并可声明 `actions` 和 `requires`。Engine 只按声明调用插件命令，不知道具体业务的实现。本文字段以 `engine/internal/extensions/manifest.go` 为准。
 
 ## 安装与管理
 
@@ -22,7 +22,7 @@ Codex、Pi 等外部 agent 在各自的宿主中处理项目代码。需要验�
 vilox plugin install --source /absolute/path/package.vilox-plugin
 vilox plugin list
 vilox plugin enable --plugin-id PLUGIN_ID --enabled false
-vilox plugin call --json '{"pluginId":"PLUGIN_ID","action":"ACTION_ID","input":{}}'
+vilox plugin invoke --json '{"pluginId":"PLUGIN_ID","action":"ACTION_ID","input":{}}'
 vilox plugin settings get --plugin-id PLUGIN_ID
 vilox plugin settings set --plugin-id PLUGIN_ID --values '{"key":"value"}'
 vilox plugin remove --plugin-id PLUGIN_ID
@@ -34,11 +34,11 @@ vilox plugin remove --plugin-id PLUGIN_ID
 
 ## manifest 字段
 
-顶层必填：`schemaVersion`（`1` 或 `2`）、`id`、`name`、`version`、`kind`、`description`。
+顶层必填：`schemaVersion`（`2`）、`id`、`name`、`version`、`kind`、`description`。
 
 | 字段 | 类型 | 含义与约束 |
 | --- | --- | --- |
-| `schemaVersion` | number | `1` 或 `2`。`2` 增加 `operations`、`requires`。 |
+| `schemaVersion` | number | manifest 格式版本。 |
 | `id` | string | 插件 ID，小写标识符（`^[a-z][a-z0-9]*(?:[.-][a-z0-9]+)*$`）。 |
 | `name` | string | 显示名，非空。 |
 | `version` | string | `x.y.z` 语义版本，可带预发布后缀。 |
@@ -54,10 +54,9 @@ vilox plugin remove --plugin-id PLUGIN_ID
 | `resolveApp` | object | `{command}`：把被测包事实映射到各源码 commit。stdin 收 `{platform, source, build, commit, workspace}`，stdout 出 `{commits, fallback}`。 |
 | `descriptor` | object | `{command}`：按 commit 解析协议描述符，Engine 以 `<command> --commit <sha>` 调用并读取 stdout 返回的文件。有 protocol 类 source 时必填。 |
 | `context` | object | `{search, read, publish}`：知识搜索/读取/发布命令。search 收 `{query, kinds}` 出 `{results}`；read 收 `{ref}` 出 `{ref, body, commit?}`；publish 收 `{title, body, source, ref, tags}` 出 `{url}`。 |
-| `actions` | array | 用户可调用动作，见下。 |
 | `migrations` | array | 迁移，见下。 |
-| `operations` | array | schemaVersion 2 的机器可读操作契约：`id`、`name`、`effect`（read/write/execute/admin）、`guard`（none/confirm/review/token-scope）、`command`、输入/输出 JSON Schema 和可选 CLI 投影。 |
-| `requires` | object | schemaVersion 2 的依赖声明：`{env, settings}`；缺失必需项时，依赖它的操作不可用。 |
+| `actions` | array | 机器可读动作契约：`id`、`name`、`effect`（read/write/execute/admin）、`guard`（none/confirm/review/token-scope）、`command`、输入/输出 JSON Schema 和可选 CLI 投影。 |
+| `requires` | object | 依赖声明：`{env, settings}`；缺失必需项时，依赖它的动作不可用。 |
 | `environment` | object | 环境声明，见下。 |
 | `settings` | array | 设置项，见下。 |
 | `settingsPath` | string | 设置存放路径，`~/` 开头的 home 相对路径。 |
@@ -89,18 +88,6 @@ vilox plugin remove --plugin-id PLUGIN_ID
 
 有任一 `protocol` 类来源时，`descriptor` 必填。
 
-### `actions[]`
-
-用户经 `vilox plugin call` 或用例里 `ctx.plugin.call()` 触发的动作。
-
-| 字段 | 含义 |
-| --- | --- |
-| `id` | 动作 ID，包内唯一。 |
-| `name` | 显示名，非空。 |
-| `description` | 可选描述。 |
-| `command` | 执行的命令，必须在 `commands` 里声明。 |
-| `input` | 可选 JSON Schema object，声明输入参数。 |
-
 ### `migrations[]`
 
 `{id, name, command, input}`：迁移命令与固定输入。`id` 唯一、`name` 非空、`command` 必须声明、`input` 必须是 JSON object。
@@ -115,7 +102,7 @@ vilox plugin remove --plugin-id PLUGIN_ID
 
 ### `requires`
 
-schemaVersion 2 的依赖声明，格式为 `{env, settings}`；每项是 `{key, secret?, required?, description?}`。`env` 声明插件需要的环境变量，`settings` 声明插件需要的设置键。缺失 `required: true` 的项时，依赖它的操作不可用；secret 值只用于注入，不回显。
+依赖声明的格式为 `{env, settings}`；每项是 `{key, secret?, required?, description?}`。`env` 声明插件需要的环境变量，`settings` 声明插件需要的设置键。缺失 `required: true` 的项时，依赖它的动作不可用；secret 值只用于注入，不回显。
 
 | 字段 | 含义 |
 | --- | --- |
@@ -139,7 +126,7 @@ my-plugin/
 
 ```json
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "id": "my-plugin",
   "name": "My Plugin",
   "version": "0.1.0",
@@ -160,8 +147,9 @@ my-plugin/
   ],
   "actions": [
     {
-      "id": "hello",
+      "id": "hello.greet",
       "name": "打个招呼",
+      "effect": "read",
       "command": "hello",
       "input": {
         "type": "object",

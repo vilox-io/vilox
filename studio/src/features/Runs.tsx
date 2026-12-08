@@ -38,14 +38,12 @@ import {
   isRunActive,
   listCases,
   listRuns,
-  rpc,
   rerunRun,
   runCaseIds,
   runDeviceIds,
   runDuration,
   runFilePath,
   runStartedAt,
-  saveFlowAsMock,
 } from "../run-submission";
 import { deviceSummaryLine, platformLabel } from "../device-display";
 import { downloadEngineFile, fileName, readEngineText } from "../report-download";
@@ -71,6 +69,8 @@ import { ReportAppReceipts } from "./ReportAppReceipts";
 import { ReportDeviceSnapshots } from "./ReportDeviceSnapshots";
 import { RunComparison } from "./RunComparison";
 import { RunLauncher } from "./RunLauncher";
+import { FlowInspector } from "./mock/FlowInspector";
+import type { CaptureFlowSummary } from "./mock/rpc";
 import "../styles/runs.css";
 
 type DetailTab = "steps" | "screenshot" | "tree" | "logs" | "flows";
@@ -85,7 +85,6 @@ type MatrixRow = {
   path?: string;
   title: string;
   cells: Record<string, RunCell | undefined>;
-  failed: number;
 };
 
 type MatrixGroup = {
@@ -193,6 +192,11 @@ function runTitles(run: RunPlan | RunSummary, caseIndex: Map<string, CaseSummary
     : item.title || caseTitle(item.path, caseIndex));
 }
 
+function cellDurationLabel(cell: Pick<RunCell, "status" | "durationMs">) {
+  if (cell.status === "queued" || cell.status === "running") return "—";
+  return formatDuration(cell.durationMs);
+}
+
 function buildMatrix(
   run: RunPlan | undefined,
   result: RunResult | null | undefined,
@@ -206,10 +210,21 @@ function buildMatrix(
     : null;
   const latestResults = new Map<string, RunCell>();
   for (const cell of resultCells) latestResults.set(cellKey(cell.caseId, cell.deviceId), cell);
+  const planOrder = new Map<string, number>();
+  runCaseIds(run).forEach((caseId, index) => {
+    if (!planOrder.has(caseId)) planOrder.set(caseId, index);
+  });
   const caseIds = [...new Set([
     ...(plannedCells.length ? plannedCells.map(cell => cell.caseId) : runCaseIds(run)),
     ...resultCells.map(cell => cell.caseId),
-  ])];
+  ])].sort((left, right) => {
+    const leftIndex = planOrder.get(left);
+    const rightIndex = planOrder.get(right);
+    if (leftIndex !== undefined && rightIndex !== undefined) return leftIndex - rightIndex;
+    if (leftIndex !== undefined) return -1;
+    if (rightIndex !== undefined) return 1;
+    return 0;
+  });
   const deviceIds = [...new Set([
     ...(plannedCells.length ? plannedCells.map(cell => cell.deviceId) : runDeviceIds(run)),
     ...resultCells.map(cell => cell.deviceId),
@@ -222,14 +237,13 @@ function buildMatrix(
       if (plannedKeys && !plannedKeys.has(key) && !latestResults.has(key)) continue;
       cells[deviceId] = latestResults.get(key) ?? { caseId, deviceId, status: missingStatus, durationMs: 0, failedStep: 0 };
     }
-    const failed = Object.values(cells).filter(cell => cell?.status === "failed").length;
     const result = resultCells.find(cell => cell.caseId === caseId);
     const planned = plannedCase(run, caseId);
     const title = result?.title || runCaseTitle(run, caseId, caseIndex);
     const casePath = result?.casePath
       || (planned && typeof planned !== "string" ? planned.path : caseId.split("#")[0]);
-    return { caseId, path: casePath, title, cells, failed };
-  }).sort((a, b) => b.failed - a.failed || a.title.localeCompare(b.title, "zh-CN"));
+    return { caseId, path: casePath, title, cells };
+  });
   return {
     rows,
     deviceIds,
@@ -253,6 +267,22 @@ function parseJsonLines<T>(text: string) {
 
 function flowId(flow: RunFlow) {
   return flow.id ?? flow.flowId ?? "";
+}
+
+function runFlowSummary(flow: RunFlow): CaptureFlowSummary {
+  return {
+    ...flow,
+    flowId: flowId(flow),
+    method: flow.method ?? flow.methodPreview ?? "REQ",
+    url: flow.url ?? flow.urlPreview ?? [flow.host, flow.path].filter(Boolean).join(""),
+    status: flow.status === undefined || !Number.isFinite(Number(flow.status)) ? undefined : Number(flow.status),
+    at: flow.at ?? "",
+    sourceLevel: flow.sourceLevel ?? "",
+    sizeBytes: flow.sizeBytes ?? flow.size,
+    urlTruncated: flow.urlTruncated ?? false,
+    methodTruncated: flow.methodTruncated ?? false,
+    ruleIdTruncated: flow.ruleIdTruncated ?? false,
+  };
 }
 
 function flowHost(flow: RunFlow) {
@@ -533,9 +563,7 @@ function ResultMatrix({
                         onClick={() => onSelect(cell)}
                       >
                         <RunStatusBadge status={cell.status} dot />
-                        <span>
-                          {cell.durationMs !== undefined ? formatDuration(cell.durationMs) : cell.reason ?? "—"}
-                        </span>
+                        <span>{cellDurationLabel(cell)}</span>
                         {(cell.failedStep ?? 0) > 0 && <small>步骤 {cell.failedStep}</small>}
                       </button>
                     </div>
@@ -612,50 +640,18 @@ function LogsView({ workspace, runId, cell }: { workspace: string; runId: string
 }
 
 function FlowsView({
-  workspace,
   flows,
   loading,
   error,
   selectedFlowId,
   onSelectFlow,
-  onSaveMock,
-  saveBusy,
 }: {
-  workspace: string;
   flows: RunFlow[];
   loading: boolean;
   error: string;
   selectedFlowId: string;
   onSelectFlow: (flowId: string) => void;
-  onSaveMock: (flowId: string) => void;
-  saveBusy: boolean;
 }) {
-  const [detail, setDetail] = useState<unknown>(null);
-  const [detailLoading, setDetailLoading] = useState(false);
-  const [detailError, setDetailError] = useState("");
-  useEffect(() => {
-    if (!selectedFlowId) {
-      setDetail(null);
-      setDetailError("");
-      return;
-    }
-    let active = true;
-    setDetailLoading(true);
-    setDetailError("");
-    void (async () => {
-      try {
-        const value = await rpc<unknown>("capture.flow", workspace, { flowId: selectedFlowId });
-        if (active) setDetail(value);
-      } catch (reason) {
-        if (active) setDetailError(reason instanceof Error ? reason.message : "流量读取失败");
-      } finally {
-        if (active) setDetailLoading(false);
-      }
-    })();
-    return () => {
-      active = false;
-    };
-  }, [workspace, selectedFlowId]);
   if (loading && !flows.length) return <Skeleton lines={7} />;
   if (error) return <p className="s4-inline-error" role="alert">{error}</p>;
   if (!flows.length) return <EmptyState title="没有流量" description="这一格期间的网络请求会显示在这里。" />;
@@ -682,28 +678,7 @@ function FlowsView({
           );
         })}
       </div>
-      {selectedFlowId ? (
-        <div className="s4-flow-detail">
-          <div className="s4-flow-detail-head">
-            <strong>请求详情</strong>
-            <Button
-              size="sm"
-              variant="secondary"
-              disabled={saveBusy}
-              onClick={() => onSaveMock(selectedFlowId)}
-            >
-              {saveBusy ? "保存中…" : "存成 Mock"}
-            </Button>
-          </div>
-          {detailLoading ? <Skeleton lines={5} /> : detailError ? (
-            <p className="s4-inline-error" role="alert">{detailError}</p>
-          ) : (
-            <pre className="s4-code-block">{JSON.stringify(detail, null, 2)}</pre>
-          )}
-        </div>
-      ) : (
-        <p className="s4-pane-note">选择一条流量查看请求和响应。</p>
-      )}
+      <p className="s4-pane-note">点击一条流量，在右侧查看本次运行的只读详情。</p>
     </div>
   );
 }
@@ -725,8 +700,6 @@ function RunDetail({
   flowsError,
   selectedFlowId,
   onSelectFlow,
-  onSaveMock,
-  mockBusy,
   onExportCell,
   exportBusy,
   onClose,
@@ -748,8 +721,6 @@ function RunDetail({
   flowsError: string;
   selectedFlowId: string;
   onSelectFlow: (id: string) => void;
-  onSaveMock: (id: string) => void;
-  mockBusy: boolean;
   onExportCell: () => void;
   exportBusy: boolean;
   onClose?: () => void;
@@ -808,7 +779,7 @@ function RunDetail({
           <p>
             {deviceName(cell.deviceId, devices)}
             {" · "}
-            {formatDuration(cell.durationMs)}
+            {cellDurationLabel(cell)}
             {(cell.failedStep ?? 0) > 0 ? ` · 失败在步骤 ${cell.failedStep}` : ""}
           </p>
           {cell.reason && <p className="s4-detail-reason">{cell.reason}</p>}
@@ -889,14 +860,11 @@ function RunDetail({
           {tab === "logs" && <LogsView workspace={workspace} runId={run.runId} cell={cell} />}
           {tab === "flows" && (
             <FlowsView
-              workspace={workspace}
               flows={flows}
               loading={flowsLoading}
               error={flowsError}
               selectedFlowId={selectedFlowId}
               onSelectFlow={onSelectFlow}
-              onSaveMock={onSaveMock}
-              saveBusy={mockBusy}
             />
           )}
         </div>
@@ -941,12 +909,11 @@ export default function RunsPage() {
   const [exportBusy, setExportBusy] = useState(false);
   const [importBusy, setImportBusy] = useState(false);
   const bundleInput = useRef<HTMLInputElement>(null);
-  const [mockBusy, setMockBusy] = useState(false);
   const [steps, setSteps] = useState<RunStep[]>([]);
   const [stepsLoading, setStepsLoading] = useState(false);
   const [stepsError, setStepsError] = useState("");
   const [selectedStepIndex, setSelectedStepIndex] = useState(-1);
-  const [flows, setFlows] = useState<RunFlow[]>([]);
+  const [flowArchive, setFlowArchive] = useState<{ key: string; flows: RunFlow[] } | null>(null);
   const [flowsLoading, setFlowsLoading] = useState(false);
   const [flowsError, setFlowsError] = useState("");
   const [selectedFlowId, setSelectedFlowId] = useState("");
@@ -996,12 +963,22 @@ export default function RunsPage() {
 
   useEffect(() => {
     if (!workspace || !online) return;
-    const unsubscribe = subscribeEngineEvents(() => {
-      window.clearTimeout(eventTimer.current);
-      eventTimer.current = window.setTimeout(() => setRefreshKey(value => value + 1), 300);
+    const unsubscribe = subscribeEngineEvents(event => {
+      // Only run events invalidate the runs cache: a dense capture.flow stream
+      // must not keep resetting this timer, and unrelated events carry no run
+      // change. The disk record stays the source of truth; the event is only
+      // the invalidation notice.
+      if (event.kind !== "run.updated") return;
+      if (eventTimer.current === undefined) {
+        eventTimer.current = window.setTimeout(() => {
+          eventTimer.current = undefined;
+          setRefreshKey(value => value + 1);
+        }, 300);
+      }
     });
     return () => {
       window.clearTimeout(eventTimer.current);
+      eventTimer.current = undefined;
       unsubscribe();
     };
   }, [workspace, online, subscribeEngineEvents]);
@@ -1088,6 +1065,9 @@ export default function RunsPage() {
     }
     return undefined;
   }, [matrix, selectedCellKey]);
+  const flowDirectory = selectedRunId && selectedCell ? cellDirectory(selectedRunId, selectedCell) : "";
+  const flowKey = workspace + "\n" + flowDirectory;
+  const flows = flowArchive?.key === flowKey ? flowArchive.flows : [];
 
   useEffect(() => {
     if (!matrix.cells.length) {
@@ -1142,30 +1122,29 @@ export default function RunsPage() {
   }, [workspace, selectedRunId, selectedCell, refreshKey]);
 
   useEffect(() => {
-    if (!workspace || !selectedRunId || !selectedCell) {
-      setFlows([]);
+    if (!workspace || !flowDirectory) {
+      setFlowArchive(null);
       setFlowsError("");
       setFlowsLoading(false);
       return;
     }
-    const directory = cellDirectory(selectedRunId, selectedCell);
     let active = true;
     setFlowsLoading(true);
     setFlowsError("");
-    void readEngineText(workspace, directory + "/flows.jsonl")
+    void readEngineText(workspace, flowDirectory + "/flows.jsonl")
       .then(text => {
-        if (active) setFlows(parseJsonLines<RunFlow>(text));
+        if (active) setFlowArchive({ key: flowKey, flows: parseJsonLines<RunFlow>(text) });
       })
       .catch(reason => {
         if (!active) return;
-        if (reason instanceof Error && reason.message === "文件不存在") setFlows([]);
+        if (reason instanceof Error && reason.message === "文件不存在") setFlowArchive(null);
         else setFlowsError(reason instanceof Error ? reason.message : "流量读取失败");
       })
       .finally(() => active && setFlowsLoading(false));
     return () => {
       active = false;
     };
-  }, [workspace, selectedRunId, selectedCell, refreshKey]);
+  }, [workspace, flowDirectory, flowKey, refreshKey]);
 
   const groups = useMemo(() => {
     const needle = query.trim().toLowerCase();
@@ -1179,6 +1158,14 @@ export default function RunsPage() {
   const selectedSummary = runs.find(run => run.runId === selectedRunId);
   const selectedCellWithTitle = selectedCell
     ? { ...selectedCell, title: selectedCell.title || runCaseTitle(selectedRun, selectedCell.caseId, caseIndex) }
+    : undefined;
+  const selectedFlow = flows.find(flow => flowId(flow) === selectedFlowId);
+  const selectedFlowRunCell = selectedRun && selectedCellWithTitle
+    ? {
+        runId: selectedRun.runId,
+        caseId: selectedCellWithTitle.caseId,
+        deviceId: selectedCellWithTitle.deviceId,
+      }
     : undefined;
   const active = isRunActive(selectedRun?.status);
   const counts = countCells(matrix.cells);
@@ -1269,19 +1256,6 @@ export default function RunsPage() {
     }
   }
 
-  async function handleSaveMock(id: string) {
-    if (!workspace || mockBusy) return;
-    setMockBusy(true);
-    try {
-      await saveFlowAsMock(workspace, id);
-      toast("已存成 Mock", "ok");
-    } catch (reason) {
-      toast(reason instanceof Error ? reason.message : "保存 Mock 失败", "err");
-    } finally {
-      setMockBusy(false);
-    }
-  }
-
   const rerunReason = !online
     ? "引擎未连接"
     : !selectedRunId
@@ -1319,11 +1293,6 @@ export default function RunsPage() {
                   label: importBusy ? "导入中…" : "导入复现包…",
                   onSelect: () => bundleInput.current?.click(),
                   disabledReason: !workspace ? "先选择工作区" : !online ? "引擎未连接" : importBusy ? "正在导入" : undefined,
-                },
-                {
-                  label: "把选中的流量存成 Mock",
-                  onSelect: () => selectedFlowId && void handleSaveMock(selectedFlowId),
-                  disabledReason: !selectedFlowId ? "先在右侧选择一条流量" : undefined,
                 },
               ]}
             />
@@ -1510,8 +1479,6 @@ export default function RunsPage() {
             flowsError={flowsError}
             selectedFlowId={selectedFlowId}
             onSelectFlow={setSelectedFlowId}
-            onSaveMock={id => void handleSaveMock(id)}
-            mockBusy={mockBusy}
             onExportCell={() => void handleExport(selectedCellWithTitle)}
             exportBusy={exportBusy}
             onClose={() => setDetailHidden(true)}
@@ -1547,6 +1514,24 @@ export default function RunsPage() {
         currentRunId={selectedRunId}
         devices={deviceList}
       />
+      <Drawer
+        open={Boolean(selectedFlow && selectedFlowRunCell)}
+        onClose={() => setSelectedFlowId("")}
+        title="流量详情"
+        width={720}
+        className="s4-flow-drawer"
+      >
+        {selectedFlow && selectedFlowRunCell && (
+          <FlowInspector
+            key={selectedFlowId}
+            readOnly
+            workspace={workspace}
+            online={online}
+            runCell={selectedFlowRunCell}
+            summary={runFlowSummary(selectedFlow)}
+          />
+        )}
+      </Drawer>
       <Drawer
         open={Boolean(sourcePath)}
         onClose={() => setSourcePath("")}

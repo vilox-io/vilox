@@ -46,13 +46,8 @@ export interface PublishRecord extends PublishResult {
   createdAt: string;
 }
 
-const sourceLabels: Record<string, string> = {
-  "vilox-cases": "团队用例库",
-  "vilox-plugins": "团队插件源",
-  "vilox-assets": "协议资源库",
-};
-
 const catalogDetails = new Map<string, MarketEntryDetail>();
+const catalogSourceNames = new Map<string, string>();
 
 export function entryKey(entry: Pick<CatalogEntryRef, "sourceId" | "kind" | "entryId">) {
   return `${entry.sourceId}\u0000${entry.kind}\u0000${entry.entryId}`;
@@ -140,11 +135,11 @@ async function planningDetail(entry: CatalogEntryRef) {
 }
 
 export function sourceLabel(sourceId: string) {
-  return sourceLabels[sourceId] ?? sourceId;
+  return catalogSourceNames.get(sourceId) ?? sourceId;
 }
 
-export async function listMarketEntries(kind: MarketKind, search = "") {
-  const entries = await call("catalog.list", "", { kind, search });
+export async function listMarketEntries(kind: MarketKind, search = "", workspace = "") {
+  const entries = await call("catalog.list", workspace, { kind, search });
   return entries.map(entryFromCatalog);
 }
 
@@ -211,8 +206,12 @@ export async function listWorkspaceCasePackages(workspace: string): Promise<Work
   return [...groups.values()].sort((a, b) => a.packageId.localeCompare(b.packageId));
 }
 
-export async function listCatalogSources(): Promise<CatalogSourceInfo[]> {
-  return await call("catalog.sources", "", {}) as CatalogSourceInfo[];
+export async function listCatalogSources(workspace: string): Promise<CatalogSourceInfo[]> {
+  const sources = await call("catalog.sources", workspace, {}) as CatalogSourceInfo[];
+  for (const source of sources) {
+    if (source.name) catalogSourceNames.set(source.sourceId, source.name);
+  }
+  return sources;
 }
 
 export function publishSourcesForKind(sources: CatalogSourceInfo[], kind: MarketKind): CatalogSourceInfo[] {

@@ -1,17 +1,16 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   Boxes,
-  ChevronRight,
+  CircleX,
   ExternalLink,
   PackageCheck,
   Plug,
   RefreshCw,
   Search,
+  TriangleAlert,
 } from "lucide-react";
 import { useStudio } from "../StudioContext";
-import type {
-  InstalledPlugin,
-} from "../generated/protocol";
+import type { InstalledPlugin } from "../generated/protocol";
 import {
   Badge,
   Button,
@@ -27,17 +26,20 @@ import {
   installMarketPackage,
   loadMarket,
   type MarketCheckResult,
+  type MarketSourceProblem,
 } from "./plugins/api";
 import {
   entryForPackage,
   groupComponents,
   installedPackageView,
+  installedPluginPackage,
   marketPackageKey,
   packageMatches,
   type MarketData,
   type MarketPackageView,
   type MarketSource,
 } from "./plugins/market";
+import "../styles/catalog.css";
 import "./plugins/plugins-market.css";
 
 type Section = "installed" | "market";
@@ -50,121 +52,149 @@ function shortRevision(value: string) {
   return value ? value.slice(0, 8) : "";
 }
 
-function InstalledCard({
-  pkg,
-  source,
-  onDetail,
-}: {
-  pkg: MarketPackageView;
-  source?: MarketSource;
-  onDetail: () => void;
-}) {
-  return (
-    <article className="market-card is-installed">
-      <button type="button" className="market-card-head" onClick={onDetail}>
-        <span className="market-card-icon" aria-hidden="true">
-          <PackageCheck size={17} strokeWidth={1.75} />
-        </span>
-        <span className="market-card-copy">
-          <span className="market-card-title">
-            <strong>{pkg.name}</strong>
-            {pkg.version && <Badge tone="muted">{pkg.version}</Badge>}
-          </span>
-          <span className="market-card-description">
-            {pkg.description || "发布方未提供说明"}
-          </span>
-        </span>
-        <ChevronRight
-          className="market-card-chevron"
-          size={15}
-          strokeWidth={1.75}
-          aria-hidden="true"
-        />
-      </button>
-      <div className="market-card-meta">
-        <Badge tone="ok">已安装</Badge>
-        <Badge tone="muted">{source?.name ?? pkg.sourceId}</Badge>
-        <code>{shortRevision(pkg.revision)}</code>
-      </div>
-      <div className="market-card-components">
-        <span>{pkg.components.length} 个组件</span>
-        <span>·</span>
-        <span>{pkg.installedPlugin?.enabled === false ? "已停用" : "已启用"}</span>
-      </div>
-      <footer className="market-card-footer">
-        <span className="market-card-state">
-          {source?.repository || "本机插件"}
-        </span>
-        <div className="market-card-actions">
-          <Button variant="ghost" size="sm" onClick={onDetail}>
-            详情
-          </Button>
-        </div>
-      </footer>
-    </article>
+function packageSourceLabel(pkg: MarketPackageView, source?: MarketSource) {
+  if (pkg.sourceId === "local") return "本机安装";
+  return source?.name ?? pkg.sourceId;
+}
+
+function sourceLabel(pkg: MarketPackageView, sources: MarketSource[]) {
+  return packageSourceLabel(
+    pkg,
+    sources.find((source) => source.id === pkg.sourceId),
   );
 }
 
-function MarketCard({
+function checkFor(
+  plugin: InstalledPlugin | undefined,
+  checks: MarketCheckResult[],
+) {
+  if (!plugin) return undefined;
+  return checks.find((check) => check.pluginId === plugin.id);
+}
+
+function CheckBadge({ check }: { check?: MarketCheckResult }) {
+  if (!check) return null;
+  if (check.status === "update") return <Badge tone="warn">有更新</Badge>;
+  if (check.status === "removed") return <Badge tone="err">来源已移除</Badge>;
+  if (check.status === "unreadable") return <Badge tone="err">来源不可读</Badge>;
+  return null;
+}
+
+function capabilitySummary(pkg: MarketPackageView) {
+  const groups = groupComponents(pkg);
+  if (!groups.length) {
+    return pkg.installedPlugin?.kind === "cli" ? "CLI" : "未声明能力";
+  }
+  return groups
+    .map((group) =>
+      group.kind === "cli"
+        ? "CLI"
+        : `${group.components.length} 个${group.label}`,
+    )
+    .join(" · ");
+}
+
+function pluginMatches(plugin: InstalledPlugin | undefined, query: string) {
+  if (!plugin) return false;
+  const needle = query.trim().toLowerCase();
+  if (!needle) return true;
+  return [
+    plugin.id,
+    plugin.name,
+    plugin.description,
+    plugin.command,
+    plugin.family?.name,
+    ...(plugin.actions ?? []).flatMap((action) => [
+      action.id,
+      action.name,
+      action.description,
+    ]),
+    ...(plugin.commands ?? []).flatMap((command) => [
+      command.name,
+      command.description,
+    ]),
+  ].some((value) => typeof value === "string" && value.toLowerCase().includes(needle));
+}
+
+function PluginRow({
   pkg,
-  source,
+  sources,
+  check,
   busy,
+  workspace,
   onDetail,
   onInstall,
 }: {
   pkg: MarketPackageView;
-  source?: MarketSource;
+  sources: MarketSource[];
+  check?: MarketCheckResult;
   busy: boolean;
+  workspace: string;
   onDetail: () => void;
   onInstall: () => void;
 }) {
+  const plugin = pkg.installedPlugin;
+  const problem = plugin?.problem?.trim();
   return (
-    <article className="market-card">
-      <button type="button" className="market-card-head" onClick={onDetail}>
-        <span className="market-card-icon" aria-hidden="true">
-          <Boxes size={17} strokeWidth={1.75} />
-        </span>
-        <span className="market-card-copy">
-          <span className="market-card-title">
-            <strong>{pkg.name}</strong>
-            {pkg.version && <Badge tone="muted">{pkg.version}</Badge>}
+    <article
+      className={[
+        "catalog-row",
+        pkg.installed ? "is-installed" : "",
+        problem ? "is-problem" : "",
+      ].filter(Boolean).join(" ")}
+    >
+      <span className="catalog-row-icon" aria-hidden="true">
+        {pkg.installed
+          ? <PackageCheck size={17} strokeWidth={1.75} />
+          : <Boxes size={17} strokeWidth={1.75} />}
+      </span>
+      <div className="catalog-row-main">
+        <div className="catalog-row-title">
+          <strong>{pkg.name}</strong>
+          {pkg.version && <Badge tone="muted">{pkg.version}</Badge>}
+          {pkg.installed && <Badge tone="ok">已安装</Badge>}
+          {plugin?.enabled === false && <Badge tone="muted">已停用</Badge>}
+          {problem && <Badge tone="err">异常</Badge>}
+          <CheckBadge check={check} />
+        </div>
+        <p className="catalog-row-description">
+          {pkg.description || "发布方未提供说明"}
+        </p>
+        {problem && (
+          <p className="catalog-row-problem" role="alert" title={problem}>
+            {problem}
+          </p>
+        )}
+        <div className="catalog-row-meta">
+          <span className="catalog-row-source">
+            {sourceLabel(pkg, sources)}
           </span>
-          <span className="market-card-description">
-            {pkg.description || "发布方未提供说明"}
-          </span>
-        </span>
-        <ChevronRight
-          className="market-card-chevron"
-          size={15}
-          strokeWidth={1.75}
-          aria-hidden="true"
-        />
-      </button>
-      <div className="market-card-meta">
-        <Badge tone="muted">{source?.name ?? pkg.sourceId}</Badge>
-        <code>{shortRevision(pkg.revision)}</code>
+          {pkg.revision && (
+            <>
+              <span className="catalog-dot" aria-hidden="true" />
+              <code>{shortRevision(pkg.revision)}</code>
+            </>
+          )}
+          <span className="catalog-dot" aria-hidden="true" />
+          <span>{capabilitySummary(pkg)}</span>
+        </div>
       </div>
-      <div className="market-card-components">
-        <span>{pkg.components.length} 个组件</span>
-      </div>
-      <footer className="market-card-footer">
-        <span className="market-card-state">
-          {pkg.installed ? "已安装到当前环境" : "安装包与组件由发布方清单确定"}
-        </span>
-        <div className="market-card-actions">
-          <Button variant="ghost" size="sm" onClick={onDetail}>
-            详情
-          </Button>
+      <div className="catalog-row-side">
+        <Button variant="ghost" size="sm" onClick={onDetail}>
+          详情
+        </Button>
+        {!pkg.installed && (
           <Button
             variant="primary"
             size="sm"
-            disabled={busy || pkg.installed}
+            disabled={busy || !workspace}
+            disabledReason={!workspace ? "先选择工作区" : undefined}
             onClick={onInstall}
           >
-            {pkg.installed ? "已安装" : busy ? "安装中…" : "安装"}
+            {busy ? "安装中…" : "安装"}
           </Button>
-        </div>
-      </footer>
+        )}
+      </div>
     </article>
   );
 }
@@ -172,6 +202,7 @@ function MarketCard({
 function DetailDrawer({
   pkg,
   source,
+  check,
   busy,
   workspace,
   onClose,
@@ -179,6 +210,7 @@ function DetailDrawer({
 }: {
   pkg?: MarketPackageView;
   source?: MarketSource;
+  check?: MarketCheckResult;
   busy: boolean;
   workspace: string;
   onClose: () => void;
@@ -186,6 +218,8 @@ function DetailDrawer({
 }) {
   if (!pkg) return null;
   const groups = groupComponents(pkg);
+  const plugin = pkg.installedPlugin;
+  const problem = plugin?.problem?.trim();
   return (
     <Drawer
       open
@@ -197,71 +231,101 @@ function DetailDrawer({
           <Button variant="secondary" onClick={onClose}>
             关闭
           </Button>
-          <Button
-            variant="primary"
-            disabled={busy || pkg.installed || !workspace}
-            disabledReason={!workspace ? "先选择工作区" : undefined}
-            onClick={onInstall}
-          >
-            {pkg.installed ? "已安装" : busy ? "安装中…" : "安装到工作区"}
-          </Button>
+          {!pkg.installed && (
+            <Button
+              variant="primary"
+              disabled={busy || !workspace}
+              disabledReason={!workspace ? "先选择工作区" : undefined}
+              onClick={onInstall}
+            >
+              {busy ? "安装中…" : "安装到工作区"}
+            </Button>
+          )}
         </>
       }
     >
-      <div className="market-detail">
-        <p className="market-detail-description">
+      <div className="catalog-detail">
+        {problem && (
+          <div className="catalog-problem" role="alert">
+            <TriangleAlert size={15} strokeWidth={1.75} aria-hidden="true" />
+            <span>{problem}</span>
+          </div>
+        )}
+        <p className="catalog-detail-description">
           {pkg.description || "发布方未提供说明"}
         </p>
-        <dl className="market-detail-meta">
+        <dl className="catalog-meta">
           <dt>来源</dt>
-          <dd>{source?.name ?? pkg.sourceId}</dd>
+          <dd>{packageSourceLabel(pkg, source)}</dd>
           <dt>版本</dt>
           <dd>{pkg.version || "发布方未声明版本"}</dd>
-          <dt>目录修订</dt>
+          {pkg.revision && (
+            <>
+              <dt>目录修订</dt>
+              <dd><code>{pkg.revision}</code></dd>
+            </>
+          )}
+          {pkg.directory && (
+            <>
+              <dt>{plugin ? "安装目录" : "包目录"}</dt>
+              <dd><code>{pkg.directory}</code></dd>
+            </>
+          )}
+          <dt>状态</dt>
           <dd>
-            <code>{pkg.revision}</code>
-          </dd>
-          <dt>包目录</dt>
-          <dd>
-            <code>{pkg.directory}</code>
+            {pkg.installed ? <Badge tone="ok">已安装</Badge> : <Badge tone="muted">未安装</Badge>}
+            {plugin?.enabled === false && <Badge tone="muted">已停用</Badge>}
+            <CheckBadge check={check} />
           </dd>
         </dl>
 
-        <section className="market-detail-section">
-          <h3>包内组件</h3>
-          <div className="market-component-groups">
-            {groups.map((group) => (
-              <div className="market-component-group" key={group.kind}>
-                <strong>{group.label}</strong>
-                <div className="market-component-list">
-                  {group.components.map((component, index) => (
-                    <code
-                      key={component.kind + ":" + component.path + ":" + index}
-                    >
-                      {component.name}
-                    </code>
-                  ))}
+        <section className="catalog-detail-section">
+          <h3>插件能力</h3>
+          {groups.length ? (
+            <div className="catalog-capability-grid">
+              {groups.map((group) => (
+                <div className="catalog-capability-group" key={group.kind}>
+                  <div className="catalog-capability-head">
+                    <span>{group.label}</span>
+                    <Badge tone="muted">{group.components.length}</Badge>
+                  </div>
+                  <ul className="catalog-capability-list">
+                    {group.components.map((component, index) => (
+                      <li key={component.kind + ":" + component.path + ":" + index}>
+                        <span>{component.name}</span>
+                        {component.path && component.path !== component.name && (
+                          <code>{component.path}</code>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
                 </div>
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          ) : (
+            <p className="catalog-muted">发布方未声明动作、命令或 CLI。</p>
+          )}
         </section>
 
-        {source && (
-          <section className="market-detail-section">
+        {(source?.repository || pkg.sourceUrl || plugin?.directory) && (
+          <section className="catalog-detail-section">
             <h3>来源信息</h3>
-            <p>{source.repository || "Vilox 内置包"}</p>
+            <p className="catalog-detail-path">
+              <code>{source?.repository || plugin?.directory || "本机安装"}</code>
+            </p>
             {pkg.sourceUrl && (
-              <Button
-                variant="ghost"
-                size="sm"
-                icon={<ExternalLink size={14} strokeWidth={1.75} />}
-                onClick={() =>
-                  window.open(pkg.sourceUrl, "_blank", "noopener,noreferrer")
-                }
-              >
-                打开来源
-              </Button>
+              <div className="catalog-detail-actions">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  icon={<ExternalLink size={14} strokeWidth={1.75} />}
+                  onClick={() =>
+                    window.open(pkg.sourceUrl, "_blank", "noopener,noreferrer")
+                  }
+                >
+                  打开来源
+                </Button>
+              </div>
             )}
           </section>
         )}
@@ -271,7 +335,7 @@ function DetailDrawer({
 }
 
 export function PluginCenter() {
-  const { online, workspace, reconnect } = useStudio();
+  const { online, workspace, reconnect, navigate } = useStudio();
   const [data, setData] = useState<MarketData>({
     generatedFrom: "",
     sourceRevision: {},
@@ -280,6 +344,7 @@ export function PluginCenter() {
   });
   const [plugins, setPlugins] = useState<InstalledPlugin[]>([]);
   const [checks, setChecks] = useState<MarketCheckResult[]>([]);
+  const [sourceProblems, setSourceProblems] = useState<MarketSourceProblem[]>([]);
   const [section, setSection] = useState<Section>("installed");
   const [query, setQuery] = useState("");
   const [loading, setLoading] = useState(false);
@@ -290,11 +355,13 @@ export function PluginCenter() {
   async function load() {
     setLoading(true);
     setError("");
+    setSourceProblems([]);
     try {
       const result = await loadMarket(workspace);
       setData(result.data);
       setPlugins(result.plugins);
       setChecks(result.checks);
+      setSourceProblems(result.problems);
     } catch (reason) {
       setError(messageOf(reason));
     } finally {
@@ -312,6 +379,7 @@ export function PluginCenter() {
       });
       setPlugins([]);
       setChecks([]);
+      setSourceProblems([]);
       return;
     }
     void load();
@@ -321,15 +389,32 @@ export function PluginCenter() {
     () => data.packages.map((pkg) => installedPackageView(pkg, plugins)),
     [data.packages, plugins],
   );
-  const installed = packages.filter((pkg) => pkg.installed);
+  const localInstalled = useMemo(() => {
+    const covered = new Set<string>();
+    for (const pkg of packages) {
+      if (!pkg.installedPlugin) continue;
+      covered.add(pkg.installedPlugin.id);
+      covered.add(pkg.installedPlugin.name);
+    }
+    return plugins
+      .filter((plugin) => !covered.has(plugin.id) && !covered.has(plugin.name))
+      .map(installedPluginPackage);
+  }, [packages, plugins]);
+  const installed = useMemo(
+    () => [...packages.filter((pkg) => pkg.installed), ...localInstalled],
+    [packages, localInstalled],
+  );
   const market = packages.filter((pkg) => !pkg.installed);
-  const visibleInstalled = installed.filter((pkg) =>
-    packageMatches(pkg, query, data.sources),
+  const visibleInstalled = installed.filter(
+    (pkg) =>
+      packageMatches(pkg, query, data.sources)
+      || pluginMatches(pkg.installedPlugin, query),
   );
   const visibleMarket = market.filter((pkg) =>
     packageMatches(pkg, query, data.sources),
   );
-  const detail = packages.find(
+  const detailViews = [...packages, ...localInstalled];
+  const detail = detailViews.find(
     (pkg) => marketPackageKey(pkg.sourceId, pkg.id) === detailKey,
   );
   const checkCount = checks.filter((check) => check.status === "update").length;
@@ -342,16 +427,16 @@ export function PluginCenter() {
       await installMarketPackage(entryForPackage(pkg), workspace);
       setPlugins((current) => [
         {
-          schemaVersion: 1,
+          schemaVersion: 2,
           id: pkg.id,
           name: pkg.name,
           version: pkg.version,
-          kind: "testing",
+          kind: "cli",
           description: pkg.description,
           enabled: true,
           directory: pkg.directory,
         },
-        ...current,
+        ...current.filter((plugin) => plugin.id !== pkg.id),
       ]);
       toast("插件已安装", "ok");
     } catch (reason) {
@@ -367,130 +452,215 @@ export function PluginCenter() {
   ];
 
   return (
-    <div className="market-center">
+    <div className="document-page plugin-page">
       <PageHeader
-        title="插件与技能"
-        description="管理已安装插件，浏览团队插件仓。"
+        title="插件"
+        actions={
+          <Button
+            variant="ghost"
+            size="sm"
+            icon={<RefreshCw size={15} strokeWidth={1.75} />}
+            disabled={!online || loading}
+            onClick={() => void load()}
+          >
+            {loading ? "刷新中…" : "刷新目录"}
+          </Button>
+        }
       />
-
-      {!online ? (
-        <EmptyState
-          icon={<Plug size={32} strokeWidth={1.75} />}
-          title="连接 Engine 后查看插件"
-          description="目录浏览使用 Engine 的工作区权限；当前页面不会启动 Engine。"
-          action={<Button size="sm" onClick={reconnect}>重新连接</Button>}
-        />
-      ) : (
-        <>
-          {error && (
-            <p className="plugin-notice is-error" role="alert">
-              {error}
-            </p>
-          )}
-
-          <Tabs
-            items={sectionTabs}
-            value={section}
-            onChange={(value) => setSection(value as Section)}
-          />
-
-          <div className="plugin-toolbar">
-            <Input
-              className="plugin-toolbar-search"
-              value={query}
-              icon={<Search size={15} strokeWidth={1.75} />}
-              placeholder="搜索插件名、操作、命令或 CLI"
-              onChange={(event) => setQuery(event.target.value)}
+      <div className="document-page-body catalog-page-body">
+        {!online ? (
+          <div className="catalog-empty">
+            <EmptyState
+              icon={<Plug size={32} strokeWidth={1.75} />}
+              title="引擎未连接"
+              description="连接后查看已安装插件和插件市场。"
+              action={
+                <Button size="sm" onClick={reconnect}>
+                  重新连接
+                </Button>
+              }
             />
-            <div className="plugin-toolbar-actions">
-              <Button
-                variant="ghost"
-                size="sm"
-                icon={<RefreshCw size={15} strokeWidth={1.75} />}
-                disabled={loading}
-                onClick={() => void load()}
-              >
-                {loading ? "刷新中…" : "刷新目录"}
-              </Button>
-              {section === "installed" && checkCount > 0 && (
-                <Badge tone="warn">{checkCount} 个更新可用</Badge>
-              )}
-            </div>
           </div>
+        ) : (
+          <>
+            <div className="catalog-toolbar">
+              <Tabs
+                items={sectionTabs}
+                value={section}
+                onChange={(value) => setSection(value as Section)}
+              />
+              <div className="catalog-toolbar-end">
+                {section === "installed" && checkCount > 0 && (
+                  <Badge tone="warn">{checkCount} 个有更新</Badge>
+                )}
+                <div className="catalog-search">
+                  <Input
+                    value={query}
+                    icon={<Search size={15} strokeWidth={1.75} />}
+                    placeholder="搜索插件、动作或命令"
+                    aria-label="搜索插件"
+                    onChange={(event) => setQuery(event.target.value)}
+                  />
+                </div>
+              </div>
+            </div>
 
-          {loading && !packages.length ? (
-            <Skeleton lines={7} />
-          ) : section === "installed" ? (
-            <section className="plugin-section">
-              <header className="plugin-section-head">
-                <div>
-                  <h2>已安装</h2>
-                  <p>组件在详情中按操作、命令和 CLI 分组展示。</p>
-                </div>
-              </header>
-              {visibleInstalled.length ? (
-                <div className="plugin-card-grid">
-                  {visibleInstalled.map((pkg) => (
-                    <InstalledCard
-                      key={marketPackageKey(pkg.sourceId, pkg.id)}
-                      pkg={pkg}
-                      source={data.sources.find(
-                        (source) => source.id === pkg.sourceId,
-                      )}
-                      onDetail={() =>
-                        setDetailKey(marketPackageKey(pkg.sourceId, pkg.id))
-                      }
-                    />
-                  ))}
-                </div>
-              ) : (
-                <EmptyState
-                  icon={<PackageCheck size={32} strokeWidth={1.75} />}
-                  title={query ? "没有匹配的已安装插件" : "还没有安装插件"}
-                  description={
-                    query
-                      ? "清空搜索或换一个组件名。"
-                      : "到插件市场选择包，安装后会出现在这里。"
-                  }
-                />
-              )}
-            </section>
-          ) : (
-            <section className="plugin-section">
-              <header className="plugin-section-head">
-                <div>
-                  <h2>团队插件仓</h2>
-                  <p>vilox-plugins 仓中的可安装插件。</p>
-                </div>
-              </header>
-              {visibleMarket.length ? (
-                <div className="plugin-card-grid">
-                  {visibleMarket.map((pkg) => (
-                    <MarketCard
-                      key={marketPackageKey(pkg.sourceId, pkg.id)}
-                      pkg={pkg}
-                      source={data.sources.find(
-                        (source) => source.id === pkg.sourceId,
-                      )}
-                      busy={busyKey === marketPackageKey(pkg.sourceId, pkg.id)}
-                      onDetail={() =>
-                        setDetailKey(marketPackageKey(pkg.sourceId, pkg.id))
-                      }
-                      onInstall={() => void install(pkg)}
-                    />
-                  ))}
-                </div>
-              ) : (
-                <EmptyState
-                  icon={<Boxes size={32} strokeWidth={1.75} />}
-                  title="没有匹配的插件"
-                  description="搜索会命中包名、简介、操作、命令和 CLI。"
-                />
-              )}
-            </section>
-          )}
-        </>
-      )}
+            {error && (
+              <div className="catalog-notice" role="alert">
+                <CircleX size={15} strokeWidth={1.75} aria-hidden="true" />
+                <span>{error}</span>
+              </div>
+            )}
+            {sourceProblems.length > 0 && (
+              <div className="catalog-notice" role="alert">
+                <CircleX size={15} strokeWidth={1.75} aria-hidden="true" />
+                <span>
+                  {sourceProblems.length} 个插件条目无法读取：
+                  {sourceProblems
+                    .slice(0, 3)
+                    .map(problem =>
+                      `${problem.sourceId}/${problem.path ?? ""} ${problem.problem}`,
+                    )
+                    .join("；")}
+                  {sourceProblems.length > 3 ? "；更多见设置 → 目录源" : ""}
+                </span>
+              </div>
+            )}
+
+            <div className="catalog-scroll">
+              <div className="catalog-stack">
+                {loading && !packages.length && !plugins.length ? (
+                  <Skeleton lines={6} />
+                ) : section === "installed" ? (
+                  <div className="catalog-group">
+                    <div className="catalog-group-label">
+                      已安装
+                      <span>{installed.length}</span>
+                    </div>
+                    {visibleInstalled.length ? (
+                      <div className="catalog-list">
+                        {visibleInstalled.map((pkg) => {
+                          const key = marketPackageKey(pkg.sourceId, pkg.id);
+                          return (
+                            <PluginRow
+                              key={key}
+                              pkg={pkg}
+                              sources={data.sources}
+                              check={checkFor(pkg.installedPlugin, checks)}
+                              busy={busyKey === key}
+                              workspace={workspace}
+                              onDetail={() => setDetailKey(key)}
+                              onInstall={() => void install(pkg)}
+                            />
+                          );
+                        })}
+                      </div>
+                    ) : (
+                      <div className="catalog-empty">
+                        <EmptyState
+                          icon={<PackageCheck size={32} strokeWidth={1.75} />}
+                          title={query ? "没有匹配的已安装插件" : "还没有安装插件"}
+                          description={
+                            query
+                              ? "换个关键词，或清空搜索。"
+                              : "从插件市场安装后，插件会出现在这里。"
+                          }
+                          action={
+                            query ? (
+                              <Button size="sm" onClick={() => setQuery("")}>
+                                清空搜索
+                              </Button>
+                            ) : (
+                              <Button size="sm" onClick={() => setSection("market")}>
+                                浏览插件市场
+                              </Button>
+                            )
+                          }
+                        />
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <div className="catalog-group">
+                    <div className="catalog-group-label">
+                      可安装
+                      <span>{market.length}</span>
+                    </div>
+                    {visibleMarket.length ? (
+                      <div className="catalog-list">
+                        {visibleMarket.map((pkg) => {
+                          const key = marketPackageKey(pkg.sourceId, pkg.id);
+                          return (
+                            <PluginRow
+                              key={key}
+                              pkg={pkg}
+                              sources={data.sources}
+                              busy={busyKey === key}
+                              workspace={workspace}
+                              onDetail={() => setDetailKey(key)}
+                              onInstall={() => void install(pkg)}
+                            />
+                          );
+                        })}
+                      </div>
+                    ) : (
+                      <div className="catalog-empty">
+                        <EmptyState
+                          icon={<Boxes size={32} strokeWidth={1.75} />}
+                          title={
+                            query
+                              ? "没有匹配的插件"
+                              : packages.length
+                                ? "全部插件都已安装"
+                                : "插件市场为空"
+                          }
+                          description={
+                            query
+                              ? "搜索会命中包名、简介、动作、命令和 CLI。"
+                              : packages.length
+                                ? "已安装的插件在「已安装」里查看。"
+                                : "先在设置 → 目录源配置插件仓，再刷新目录。"
+                          }
+                          action={
+                            query ? (
+                              <Button size="sm" onClick={() => setQuery("")}>
+                                清空搜索
+                              </Button>
+                            ) : packages.length ? (
+                              <Button size="sm" onClick={() => setSection("installed")}>
+                                查看已安装
+                              </Button>
+                            ) : (
+                              <div className="catalog-empty-actions">
+                                <Button
+                                  size="sm"
+                                  onClick={() =>
+                                    navigate("settings", { settingsTab: "catalog" })
+                                  }
+                                >
+                                  配置目录源
+                                </Button>
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  disabled={loading}
+                                  onClick={() => void load()}
+                                >
+                                  {loading ? "刷新中…" : "刷新目录"}
+                                </Button>
+                              </div>
+                            )
+                          }
+                        />
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            </div>
+          </>
+        )}
+      </div>
 
       <DetailDrawer
         pkg={detail}
@@ -499,6 +669,7 @@ export function PluginCenter() {
             ? data.sources.find((source) => source.id === detail.sourceId)
             : undefined
         }
+        check={checkFor(detail?.installedPlugin, checks)}
         busy={Boolean(
           detail && busyKey === marketPackageKey(detail.sourceId, detail.id),
         )}

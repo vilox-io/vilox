@@ -11,15 +11,12 @@ import {
   Search,
   ShieldCheck,
   Sparkles,
-  SquareCode,
-  StepForward,
   Upload,
 } from "lucide-react";
 import {
   Badge,
   Button,
   Dialog,
-  Drawer,
   EmptyState,
   Field,
   Input,
@@ -30,7 +27,6 @@ import {
   toast,
 } from "../ui";
 import { useStudio } from "../StudioContext";
-import { Debug } from "./Debug";
 import { caseApi, type CaseCheck, type CaseDetail, type CasePlatform, type CaseSummary, type DeviceLite } from "./cases/api";
 import { platformLabel } from "../device-display";
 import { runStatus } from "../studio-state";
@@ -40,14 +36,11 @@ import { BaselineDialog } from "./cases/BaselineDialog";
 import { CodeView } from "./cases/CodeView";
 import { RecordingDrawer } from "./cases/RecordingDrawer";
 import { RunDrawer } from "./cases/RunDrawer";
-import { SelectorPicker } from "./cases/SelectorPicker";
-import { apiSteps, draftSteps, parseSelector, stepTarget, stepsIssue, type StepDraft } from "./cases/steps";
-import { StepsView } from "./cases/StepsView";
 import { VersionDrawer } from "./cases/VersionDrawer";
 import { ResizeHandle, usePanelResize } from "../resizable";
 import "./cases/cases.css";
 
-type Modal = "run" | "qualify" | "debug" | "ai" | "version" | "baseline" | "check";
+type Modal = "run" | "qualify" | "record" | "ai" | "version" | "baseline" | "check";
 
 function directoryOf(path: string) {
   const parts = path.split("/").filter(Boolean);
@@ -93,16 +86,12 @@ export default function CasesPage() {
   const [selectedPath, setSelectedPath] = useState("");
   const [detail, setDetail] = useState<CaseDetail>();
   const [source, setSource] = useState("");
-  const [steps, setSteps] = useState<StepDraft[]>([]);
-  const [view, setView] = useState<"steps" | "code">("steps");
-  const [dirty, setDirty] = useState<"source" | "steps" | null>(null);
+  const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState("");
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState("");
   const [modal, setModal] = useState<Modal | null>(null);
-  const [selectorStep, setSelectorStep] = useState<number | null>(null);
-  const [recordStep, setRecordStep] = useState<number | null>(null);
   const [check, setCheck] = useState<CaseCheck>();
   const [baselineFile, setBaselineFile] = useState("");
   const [activeRunId, setActiveRunId] = useState("");
@@ -115,10 +104,8 @@ export default function CasesPage() {
   const [importBusy, setImportBusy] = useState(false);
 
   const detailVisit = useRef(0);
-  const loadedPath = useRef("");
   const saveRef = useRef<() => Promise<boolean>>(async () => true);
   const savePromise = useRef<Promise<boolean> | null>(null);
-  const stepTimer = useRef(0);
   const importFile = useRef<HTMLInputElement>(null);
 
   // 三栏工作台:用例列表 / 编辑器 / 属性,左右栏宽都可拖拽记忆,左栏拖到
@@ -173,7 +160,6 @@ export default function CasesPage() {
         setSelectedPath("");
         setDetail(undefined);
         setSource("");
-        setSteps([]);
       }
       return;
     }
@@ -193,16 +179,10 @@ export default function CasesPage() {
     try {
       const value = await caseApi.read(workspace, path);
       if (visit !== detailVisit.current) return;
-      const firstLoad = loadedPath.current === "";
-      loadedPath.current = path;
       setDetail(value);
       setSource(value.source);
-      setSteps(draftSteps(value.steps));
-      setDirty(null);
+      setDirty(false);
       setBaselineFile("");
-      if (firstLoad) {
-        setView(value.steps ? "steps" : "code");
-      }
     } catch (cause) {
       if (visit !== detailVisit.current) return;
       setDetailError(cause instanceof Error ? cause.message : "读取用例失败");
@@ -234,23 +214,13 @@ export default function CasesPage() {
     if (!workspace || !selectedPath || !detail || !dirty) return true;
     if (savePromise.current) return savePromise.current;
     const operation = (async () => {
-      if (dirty === "steps") {
-        const issue = stepsIssue(steps);
-        if (issue) {
-          setSaveError(issue);
-          return false;
-        }
-      }
       setSaving(true);
       setSaveError("");
       try {
-        const result = dirty === "source"
-          ? await caseApi.saveSource(workspace, selectedPath, source)
-          : await caseApi.saveSteps(workspace, selectedPath, apiSteps(steps));
+        const result = await caseApi.saveSource(workspace, selectedPath, source);
         setSource(result.source);
-        setDetail(current => current ? { ...current, ...result, steps: result.steps } : current);
-        if (dirty === "source") setSteps(draftSteps(result.steps));
-        setDirty(null);
+        setDetail(current => current ? result : current);
+        setDirty(false);
         void loadCaseList(true);
         return true;
       } catch (cause) {
@@ -275,15 +245,6 @@ export default function CasesPage() {
   }
 
   useEffect(() => {
-    window.clearTimeout(stepTimer.current);
-    if (dirty !== "steps" || !detail || stepsIssue(steps)) return;
-    stepTimer.current = window.setTimeout(() => {
-      void saveRef.current();
-    }, 800);
-    return () => window.clearTimeout(stepTimer.current);
-  }, [dirty, steps, detail]);
-
-  useEffect(() => {
     const keydown = (event: KeyboardEvent) => {
       if (!event.metaKey || event.key.toLowerCase() !== "s") return;
       event.preventDefault();
@@ -299,12 +260,6 @@ export default function CasesPage() {
     setSelectedPath(path);
   }
 
-  async function switchView(next: "steps" | "code") {
-    if (next === view) return;
-    if (dirty && !(await saveCurrent())) return;
-    setView(next);
-  }
-
   async function checkCase() {
     if (!workspace || !selectedPath || !online) return;
     if (dirty && !(await saveCurrent())) return;
@@ -318,33 +273,10 @@ export default function CasesPage() {
     }
   }
 
-  function pickSelector(index: number) {
-    setSelectorStep(index);
-  }
-
-  async function recordFrom(index: number) {
-    if (dirty && !(await saveCurrent())) return;
-    setRecordStep(steps[index]?.index ?? index);
-  }
-
-  function applySelector(target: string) {
-    if (selectorStep === null) return;
-    const selector = parseSelector(target);
-    if (!selector) return;
-    const next = steps.map((step, index) => index === selectorStep
-      ? { ...step, target: stepTarget({ target: "", params: { ...step.params, selector } }), params: { ...step.params, selector } }
-      : step);
-    setSteps(next);
-    setDirty("steps");
-    setSelectorStep(null);
-  }
-
   async function recordingFinished(path: string) {
-    setRecordStep(null);
     setSelectedPath(path);
     await loadCaseList(true);
     await loadDetail(path);
-    setView("steps");
     toast("录制已写入用例", "ok");
   }
 
@@ -430,6 +362,7 @@ export default function CasesPage() {
 
   const platforms = (summary?.platforms ?? []) as CasePlatform[];
   const canRun = Boolean(selectedPath && online && detail);
+  const recordingSteps = detail?.path === selectedPath && detail.editable ? detail.steps : undefined;
   const runStatusValue = runSummary ? runStatus(runSummary.status) : { tone: "muted" as const, label: "未运行" };
   const lastRunTime = runSummary ? runSummary.finishedAt ?? runSummary.startedAt ?? runSummary.createdAt ?? "" : "";
 
@@ -459,10 +392,14 @@ export default function CasesPage() {
               ariaLabel="更多用例操作"
               trigger={<span className="case-more-trigger"><Ellipsis size={16} strokeWidth={1.75} />更多</span>}
               items={[
-                { label: "单步调试", onSelect: () => void openModal("debug"), disabledReason: !online ? "引擎未连接" : !selectedPath ? "先选择一个用例" : undefined },
                 { label: "版本对比", onSelect: () => void openModal("version"), disabledReason: !online ? "引擎未连接" : !selectedPath ? "先选择一个用例" : undefined },
                 { label: "AI 修改", onSelect: () => void openModal("ai"), disabledReason: !online ? "引擎未连接" : !selectedPath ? "先选择一个用例" : undefined },
                 { label: "检查用例", onSelect: () => void checkCase(), disabledReason: !online ? "引擎未连接" : !selectedPath ? "先选择一个用例" : undefined },
+                {
+                  label: "补录操作",
+                  onSelect: () => void openModal("record"),
+                  disabledReason: !online ? "引擎未连接" : !detail ? "先选择一个用例" : !recordingSteps?.length ? "用例没有可补录的线性操作" : undefined,
+                },
                 { label: "导入用例…", onSelect: openImport, disabledReason: !online ? "引擎未连接" : undefined },
                 { label: "导出当前用例", onSelect: exportCurrent, disabledReason: !detail ? "先选择一个用例" : undefined },
               ]}
@@ -581,7 +518,7 @@ export default function CasesPage() {
             <EmptyState
               icon={<FileText size={32} strokeWidth={1.75} />}
               title={online ? "选择一个用例" : "连接后查看用例"}
-              description={online ? "左侧列表里选择用例查看步骤和源码。" : "连接后可浏览工作区里的用例、步骤和源码。"}
+              description={online ? "从左侧列表选择用例查看源码。" : "连接后可浏览工作区里的用例。"}
             />
           )}
           {!detailLoading && detail && (
@@ -601,58 +538,24 @@ export default function CasesPage() {
                     <Badge tone={runStatusValue.tone}>{runStatusValue.label}</Badge>
                   </div>
                 </div>
-                <div className="case-detail-actions">
-                  <span className={"case-save-state" + (saveError ? " is-error" : dirty ? " is-dirty" : "")} role="status">
-                    {saveError ? "保存失败" : saving ? "保存中…" : dirty ? "未保存" : "已保存"}
-                  </span>
-                  <SegmentedControl
-                    ariaLabel="视图"
-                    value={view}
-                    onChange={value => void switchView(value as "steps" | "code")}
-                    items={[
-                      { id: "steps", label: "步骤" },
-                      { id: "code", label: "代码" },
-                    ]}
-                  />
-                </div>
+                <span className={"case-save-state" + (saveError ? " is-error" : dirty ? " is-dirty" : "")} role="status">
+                  {saveError ? "保存失败" : saving ? "保存中…" : dirty ? "未保存" : "已保存"}
+                </span>
               </header>
               {saveError && <p className="case-error-text" role="alert">{saveError}</p>}
               {actionError && <p className="case-error-text" role="alert">{actionError}</p>}
-              {!detail.editable && view === "steps" && (
-                <p className="case-readonly-note">这个用例包含循环、条件或公共函数，步骤视图只读。请切换到代码视图修改。</p>
-              )}
               <div className="case-detail-body">
-                {view === "code" ? (
-                  <CodeView
-                    key={detail.path}
-                    value={source}
-                    ariaLabel={`${detail.path} 源码`}
-                    onChange={value => {
-                      setSource(value);
-                      setDirty("source");
-                    }}
-                    onBlur={() => { void saveRef.current(); }}
-                    onSave={() => { void saveRef.current(); }}
-                  />
-                ) : detail.steps ? (
-                  <StepsView
-                    steps={steps}
-                    editable={detail.editable}
-                    onChange={value => {
-                      setSteps(value);
-                      setDirty("steps");
-                    }}
-                    onPickSelector={pickSelector}
-                    onRecordFrom={index => void recordFrom(index)}
-                  />
-                ) : (
-                  <EmptyState
-                    icon={<SquareCode size={32} strokeWidth={1.75} />}
-                    title="步骤视图不可用"
-                    description="这个用例不是顶层线性调用，请切换到代码视图。"
-                    action={<Button size="sm" variant="secondary" onClick={() => void switchView("code")}>打开代码视图</Button>}
-                  />
-                )}
+                <CodeView
+                  key={detail.path}
+                  value={source}
+                  ariaLabel={`${detail.path} 源码`}
+                  onChange={value => {
+                    setSource(value);
+                    setDirty(true);
+                  }}
+                  onBlur={() => { void saveRef.current(); }}
+                  onSave={() => { void saveRef.current(); }}
+                />
               </div>
             </>
           )}
@@ -671,7 +574,6 @@ export default function CasesPage() {
                 <dl className="case-property-list">
                   <div><dt>平台</dt><dd>{platforms.length ? platformList(platforms) : "通用"}</dd></div>
                   <div><dt>状态</dt><dd>{summary?.verified ? "已验证" : "未验证"}</dd></div>
-                  <div><dt>步骤</dt><dd>{detail.steps ? `${detail.steps.length} 步` : "代码用例"}</dd></div>
                 </dl>
               </section>
               <section className="case-property-section">
@@ -708,7 +610,6 @@ export default function CasesPage() {
               <section className="case-property-section">
                 <h3>操作</h3>
                 <div className="case-property-actions">
-                  <Button size="sm" variant="secondary" icon={<StepForward size={16} strokeWidth={1.75} />} disabled={!online} disabledReason={!online ? "引擎未连接" : undefined} onClick={() => void openModal("debug")}>单步调试</Button>
                   <Button size="sm" variant="secondary" icon={<FileClock size={16} strokeWidth={1.75} />} disabled={!online} disabledReason={!online ? "引擎未连接" : undefined} onClick={() => void openModal("version")}>版本对比</Button>
                   <Button size="sm" variant="secondary" icon={<Sparkles size={16} strokeWidth={1.75} />} disabled={!online} disabledReason={!online ? "引擎未连接" : undefined} onClick={() => void openModal("ai")}>AI 修改</Button>
                   <Button size="sm" variant="ghost" disabled={!online} disabledReason={!online ? "引擎未连接" : undefined} onClick={() => void checkCase()}>检查用例</Button>
@@ -746,9 +647,6 @@ export default function CasesPage() {
               void refreshRuns();
             }}
           />
-          <Drawer open={modal === "debug"} onClose={() => setModal(null)} title="单步调试" width={520}>
-            <Debug path={detail.path} platforms={platforms} />
-          </Drawer>
           <AiTaskDrawer
             open={modal === "ai"}
             onClose={() => setModal(null)}
@@ -782,23 +680,14 @@ export default function CasesPage() {
               toast("已设为基线", "ok");
             }}
           />
-          <SelectorPicker
-            open={selectorStep !== null}
-            onClose={() => setSelectorStep(null)}
-            workspace={workspace}
-            online={online}
-            devices={devices}
-            stepLabel={selectorStep === null ? "" : `第 ${selectorStep + 1} 步`}
-            onSelect={applySelector}
-          />
           <RecordingDrawer
-            open={recordStep !== null}
-            onClose={() => setRecordStep(null)}
+            open={modal === "record"}
+            onClose={() => setModal(null)}
             workspace={workspace}
             online={online}
             devices={devices}
             path={detail.path}
-            fromStep={recordStep ?? undefined}
+            steps={recordingSteps ?? []}
             onFinished={(path) => void recordingFinished(path)}
             subscribeEngineEvents={studio.subscribeEngineEvents}
           />

@@ -50,8 +50,7 @@ Mock 场景)、`project`、`app`。返回 `{runId}`;CLI 加 `--wait` 会等到�
 
 运行控制与复现:
 
-- `run.cancel --run-id` 取消;`run.step --run-id --action pause|continue|next`
-  暂停、继续或单步。
+- `run.cancel --run-id` 取消。
 - `run.rerun --run-id` 重跑失败格,或用 `cells`(`[{caseId, deviceId}]`)指定格,
   返回新 `{runId}`。
 - `run.triage --run-id --cell-id` 汇总失败格的证据(截图、界面树、日志、流量)

@@ -1,8 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   Boxes,
-  ChevronRight,
-  Eye,
+  CircleX,
   ExternalLink,
   FileCode2,
   Link2,
@@ -34,6 +33,7 @@ import {
   type ResourceVersionPolicy,
   type ResourceView,
 } from "./api";
+import "../../styles/catalog.css";
 import "./resources.css";
 
 function messageOf(reason: unknown) {
@@ -90,7 +90,11 @@ function matches(resource: ResourceView, query: string) {
   ].some((value) => value.toLowerCase().includes(needle));
 }
 
-function ResourceCard({
+function shortRevision(value: string) {
+  return value ? value.slice(0, 8) : "";
+}
+
+function ResourceRow({
   resource,
   onDetail,
   onMount,
@@ -101,55 +105,47 @@ function ResourceCard({
 }) {
   const Icon = resourceIcon(resource.kind);
   const mounted = Boolean(resource.binding);
+  const policy = resource.binding?.versionPolicy ?? resource.defaultVersionPolicy;
+  const revision = resource.binding?.resolvedRevision || resource.resolvedRevision;
   return (
-    <article className={"resource-card" + (mounted ? " is-mounted" : "")}>
-      <button type="button" className="resource-card-head" onClick={onDetail}>
-        <span className="resource-card-icon" aria-hidden="true">
-          <Icon size={17} strokeWidth={1.75} />
-        </span>
-        <span className="resource-card-copy">
+    <article className={"catalog-row" + (mounted ? " is-mounted" : "")}>
+      <span className="catalog-row-icon" aria-hidden="true">
+        <Icon size={17} strokeWidth={1.75} />
+      </span>
+      <div className="catalog-row-main">
+        <div className="catalog-row-title">
           <strong>{resource.name}</strong>
-          <span>{resource.description}</span>
-        </span>
-        <ChevronRight
-          className="resource-card-chevron"
-          size={15}
-          strokeWidth={1.75}
-          aria-hidden="true"
-        />
-      </button>
-      <div className="resource-card-meta">
-        <Badge tone="muted">{kindLabel(resource.kind)}</Badge>
-        <Badge tone="info">
-          {policyLabel(
-            resource.binding?.versionPolicy ?? resource.defaultVersionPolicy,
-          )}
-        </Badge>
-        <Badge tone={mounted ? "ok" : "muted"}>
-          {mounted ? "已挂载" : "未挂载"}
-        </Badge>
-      </div>
-      <div className="resource-card-source">
-        {resource.source.repository}
-        {resource.source.directory ? "/" + resource.source.directory : ""}
-      </div>
-      <footer className="resource-card-footer">
-        <code className="resource-card-source">
-          {(
-            resource.binding?.resolvedRevision ||
-            resource.resolvedRevision ||
-            "待构建解析"
-          ).slice(0, 12)}
-        </code>
-        <div className="resource-actions">
-          <Button variant="ghost" size="sm" onClick={onDetail}>
-            详情
-          </Button>
-          <Button variant="secondary" size="sm" onClick={onMount}>
-            {mounted ? "调整版本" : "挂载"}
-          </Button>
+          <Badge tone="muted">{kindLabel(resource.kind)}</Badge>
+          <Badge tone="info">{policyLabel(policy)}</Badge>
+          <Badge tone={mounted ? "ok" : "muted"}>
+            {mounted ? "已挂载" : "未挂载"}
+          </Badge>
         </div>
-      </footer>
+        <p className="catalog-row-description">
+          {resource.description || "来源未提供说明"}
+        </p>
+        <div className="catalog-row-meta">
+          <span className="catalog-row-source">
+            {resource.source.repository || "未声明来源"}
+          </span>
+          <span className="catalog-dot" aria-hidden="true" />
+          <code>{shortRevision(revision) || "待解析"}</code>
+          {resource.references.length > 0 && (
+            <>
+              <span className="catalog-dot" aria-hidden="true" />
+              <span>{resource.references.length} 个文件</span>
+            </>
+          )}
+        </div>
+      </div>
+      <div className="catalog-row-side">
+        <Button variant="ghost" size="sm" onClick={onDetail}>
+          详情
+        </Button>
+        <Button variant="secondary" size="sm" onClick={onMount}>
+          {mounted ? "调整版本" : "挂载"}
+        </Button>
+      </div>
     </article>
   );
 }
@@ -166,9 +162,9 @@ function MountDialog({
   onMounted: (binding: ResourceBinding) => void;
 }) {
   const [policy, setPolicy] = useState<ResourceVersionPolicy>(
-    resource?.binding?.versionPolicy ??
-      resource?.defaultVersionPolicy ??
-      "fixed",
+    resource?.binding?.versionPolicy
+      ?? resource?.defaultVersionPolicy
+      ?? "fixed",
   );
   const [fixedRevision, setFixedRevision] = useState(
     resource?.binding?.resolvedRevision || resource?.resolvedRevision || "",
@@ -215,9 +211,9 @@ function MountDialog({
           <Button
             variant="primary"
             disabled={
-              busy ||
-              !workspace ||
-              (policy === "fixed" && !isFullCommit(fixedRevision.trim()))
+              busy
+              || !workspace
+              || (policy === "fixed" && !isFullCommit(fixedRevision.trim()))
             }
             disabledReason={
               !workspace
@@ -234,15 +230,15 @@ function MountDialog({
       }
     >
       {resource && (
-        <div className="resource-detail">
-          <p>
-            {workspace || "尚未选择工作区"} · {resource.source.repository}
+        <div className="catalog-detail resource-mount">
+          <p className="catalog-detail-description">
+            {workspace || "尚未选择工作区"} · {resource.source.repository || "未声明来源"}
           </p>
           <div className="resource-policy-options">
             <label
               className={
-                "resource-policy-option" +
-                (policy === "fixed" ? " is-selected" : "")
+                "resource-policy-option"
+                + (policy === "fixed" ? " is-selected" : "")
               }
             >
               <input
@@ -259,8 +255,8 @@ function MountDialog({
             </label>
             <label
               className={
-                "resource-policy-option" +
-                (policy === "track-branch" ? " is-selected" : "")
+                "resource-policy-option"
+                + (policy === "track-branch" ? " is-selected" : "")
               }
             >
               <input
@@ -272,15 +268,13 @@ function MountDialog({
               />
               <span>
                 <strong>跟踪分支</strong>
-                <span>
-                  使用来源声明的默认分支，并在每次检查时提示目录修订变化。
-                </span>
+                <span>使用来源声明的默认分支，并在每次检查时提示目录修订变化。</span>
               </span>
             </label>
             <label
               className={
-                "resource-policy-option" +
-                (policy === "follow-build" ? " is-selected" : "")
+                "resource-policy-option"
+                + (policy === "follow-build" ? " is-selected" : "")
               }
             >
               <input
@@ -292,9 +286,7 @@ function MountDialog({
               />
               <span>
                 <strong>跟随构建</strong>
-                <span>
-                  从当前被测构建解析资源提交，适合代码与协议随构建联动。
-                </span>
+                <span>从当前被测构建解析资源提交，适合代码与协议随构建联动。</span>
               </span>
             </label>
           </div>
@@ -313,7 +305,7 @@ function MountDialog({
             </div>
           )}
           {error && (
-            <p className="resource-notice is-error" role="alert">
+            <p className="resource-form-error" role="alert">
               {error}
             </p>
           )}
@@ -332,115 +324,97 @@ function ResourceDetail({
   onClose: () => void;
   onMount: () => void;
 }) {
-  const [referencesOpen, setReferencesOpen] = useState(true);
   if (!resource) return null;
+  const mounted = Boolean(resource.binding);
+  const policy = resource.binding?.versionPolicy ?? resource.defaultVersionPolicy;
+  const revision = resource.binding?.resolvedRevision || resource.resolvedRevision;
+  const repository = resource.source.repository;
   return (
     <Drawer
       open
       onClose={onClose}
       title={resource.name}
-      width={580}
+      width={600}
       footer={
         <>
           <Button variant="secondary" onClick={onClose}>
             关闭
           </Button>
           <Button variant="primary" onClick={onMount}>
-            {resource.binding ? "调整版本策略" : "挂载到工作区"}
+            {mounted ? "调整版本策略" : "挂载到工作区"}
           </Button>
         </>
       }
     >
-      <div className="resource-detail">
-        <p>{resource.description}</p>
-        <dl className="resource-meta">
+      <div className="catalog-detail">
+        <p className="catalog-detail-description">
+          {resource.description || "来源未提供说明"}
+        </p>
+        <dl className="catalog-meta">
           <dt>类型</dt>
-          <dd>{kindLabel(resource.kind)}</dd>
+          <dd><Badge tone="muted">{kindLabel(resource.kind)}</Badge></dd>
           <dt>来源仓</dt>
-          <dd>
-            <code>{resource.source.repository}</code>
-          </dd>
+          <dd><code>{repository || "未声明"}</code></dd>
           <dt>目录</dt>
-          <dd>
-            <code>{resource.source.directory || "仓库根目录"}</code>
-          </dd>
+          <dd><code>{resource.source.directory || "仓库根目录"}</code></dd>
           <dt>分支</dt>
-          <dd>{resource.source.branch}</dd>
-          <dt>当前解析修订</dt>
-          <dd>
-            <code>
-              {resource.binding?.resolvedRevision ||
-                resource.resolvedRevision ||
-                "等待构建解析"}
-            </code>
-          </dd>
+          <dd>{resource.source.branch || "未声明"}</dd>
+          <dt>当前修订</dt>
+          <dd><code>{revision || "等待构建解析"}</code></dd>
           <dt>版本策略</dt>
-          <dd>
-            {policyLabel(
-              resource.binding?.versionPolicy ?? resource.defaultVersionPolicy,
-            )}
-          </dd>
+          <dd><Badge tone="info">{policyLabel(policy)}</Badge></dd>
           <dt>挂载状态</dt>
           <dd>
-            <Badge tone={resource.binding ? "ok" : "muted"}>
-              {resource.binding ? "已挂载" : "未挂载"}
+            <Badge tone={mounted ? "ok" : "muted"}>
+              {mounted ? "已挂载" : "未挂载"}
             </Badge>
           </dd>
         </dl>
-        <div className="resource-actions">
-          <Button variant="secondary" onClick={onMount}>
-            {resource.binding ? "调整版本策略" : "挂载到工作区"}
-          </Button>
-          <Button
-            variant="ghost"
-            icon={<Eye size={14} strokeWidth={1.75} />}
-            onClick={() => setReferencesOpen((value) => !value)}
-          >
-            {referencesOpen
-              ? "收起引用"
-              : `查看引用 (${resource.references.length})`}
-          </Button>
-          <Button
-            variant="ghost"
-            icon={<ExternalLink size={14} strokeWidth={1.75} />}
-            onClick={() =>
-              window.open(
-                sourceURL(resource.source.repository),
-                "_blank",
-                "noopener,noreferrer",
-              )
-            }
-          >
-            打开来源
-          </Button>
-        </div>
-        {referencesOpen && (
-          <section className="resource-section">
-            <h3>引用它的 Case</h3>
-            {resource.references.length ? (
-              <ul className="resource-reference-list">
-                {resource.references.map((reference) => (
-                  <li key={reference.path}>
-                    <strong>{reference.title}</strong>
-                    <code>{reference.path}</code>
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <p className="resource-notice">目前没有 Case 引用这个资源。</p>
-            )}
-          </section>
+
+        {repository && (
+          <div className="catalog-detail-actions">
+            <Button
+              variant="ghost"
+              icon={<ExternalLink size={14} strokeWidth={1.75} />}
+              onClick={() =>
+                window.open(
+                  sourceURL(repository),
+                  "_blank",
+                  "noopener,noreferrer",
+                )
+              }
+            >
+              打开来源
+            </Button>
+          </div>
         )}
+
+        <section className="catalog-detail-section">
+          <h3>资源文件</h3>
+          {resource.references.length ? (
+            <ul className="catalog-file-list">
+              {resource.references.map((reference) => (
+                <li key={reference.path}>
+                  <strong>{reference.title}</strong>
+                  <code>{reference.path}</code>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="catalog-muted">目录未提供文件清单。</p>
+          )}
+        </section>
       </div>
     </Drawer>
   );
 }
 
 export function Resources() {
-  const { online, workspace } = useStudio();
+  const { online, workspace, navigate } = useStudio();
   const [snapshot, setSnapshot] = useState<ResourceSnapshot>({
     generatedFrom: "",
     resources: [],
+    problems: [],
   });
   const [query, setQuery] = useState("");
   const [loading, setLoading] = useState(false);
@@ -452,6 +426,7 @@ export function Resources() {
   async function load() {
     setLoading(true);
     setError("");
+    setSnapshot(current => ({ ...current, problems: [] }));
     try {
       setSnapshot(await loadResources());
     } catch (reason) {
@@ -463,7 +438,7 @@ export function Resources() {
 
   useEffect(() => {
     if (!online) {
-      setSnapshot({ generatedFrom: "", resources: [] });
+      setSnapshot({ generatedFrom: "", resources: [], problems: [] });
       return;
     }
     void load();
@@ -497,76 +472,148 @@ export function Resources() {
   }
 
   return (
-    <div className="resource-center">
+    <div className="document-page resource-page">
       <PageHeader
         title="资源"
-        description="浏览代码、协议、知识、Mock 与数据资源，并固定工作区使用的修订。"
         actions={
-          <Button
-            variant="primary"
-            size="sm"
-            icon={<Plus size={15} strokeWidth={1.75} />}
-            onClick={() => setPublishOpen(true)}
-          >
-            发布资源
-          </Button>
-        }
-      />
-
-      {!online ? (
-        <EmptyState
-          icon={<Boxes size={32} strokeWidth={1.75} />}
-          title="连接 Engine 后查看资源"
-          description="资源挂载和工作区修订解析依赖 Engine。"
-        />
-      ) : (
-        <>
-          {error && (
-            <p className="resource-notice is-error" role="alert">
-              {error}
-            </p>
-          )}
-          <div className="resource-toolbar">
-            <Input
-              className="resource-toolbar-search"
-              value={query}
-              icon={<Search size={15} strokeWidth={1.75} />}
-              placeholder="搜索资源、来源或引用 Case"
-              onChange={(event) => setQuery(event.target.value)}
-            />
+          <>
             <Button
               variant="ghost"
               size="sm"
               icon={<RefreshCw size={15} strokeWidth={1.75} />}
-              disabled={loading}
+              disabled={!online || loading}
               onClick={() => void load()}
             >
               {loading ? "刷新中…" : "刷新"}
             </Button>
-          </div>
-
-          {loading && !snapshot.resources.length ? (
-            <Skeleton lines={7} />
-          ) : visible.length ? (
-            <div className="resource-grid">
-              {visible.map((resource) => (
-                <ResourceCard
-                  key={resource.id}
-                  resource={resource}
-                  onDetail={() => setDetailId(resource.id)}
-                  onMount={() => setMountId(resource.id)}
-                />
-              ))}
-            </div>
-          ) : (
+            <Button
+              variant="primary"
+              size="sm"
+              icon={<Plus size={15} strokeWidth={1.75} />}
+              onClick={() => setPublishOpen(true)}
+            >
+              发布资源
+            </Button>
+          </>
+        }
+      />
+      <div className="document-page-body catalog-page-body">
+        {!online ? (
+          <div className="catalog-empty">
             <EmptyState
               icon={<Boxes size={32} strokeWidth={1.75} />}
-              title="没有匹配的资源"
-              description="搜索资源名称、来源仓或引用它的 Case。"
+              title="引擎未连接"
+              description="连接后浏览代码、协议、知识、Mock 与数据资源。"
             />
-          )}
-        </>
-      )}
+          </div>
+        ) : (
+          <>
+            <div className="catalog-toolbar">
+              <span className="catalog-toolbar-label">
+                资源目录
+                <span>{snapshot.resources.length}</span>
+              </span>
+              <div className="catalog-toolbar-end">
+                <div className="catalog-search">
+                  <Input
+                    value={query}
+                    icon={<Search size={15} strokeWidth={1.75} />}
+                    placeholder="搜索资源、类型或来源"
+                    aria-label="搜索资源"
+                    onChange={(event) => setQuery(event.target.value)}
+                  />
+                </div>
+              </div>
+            </div>
+
+            {error && (
+              <div className="catalog-notice" role="alert">
+                <CircleX size={15} strokeWidth={1.75} aria-hidden="true" />
+                <span>{error}</span>
+              </div>
+            )}
+            {snapshot.problems.length > 0 && (
+              <div className="catalog-notice" role="alert">
+                <CircleX size={15} strokeWidth={1.75} aria-hidden="true" />
+                <span>
+                  {snapshot.problems.length} 个资源条目无法读取：
+                  {snapshot.problems
+                    .slice(0, 3)
+                    .map(problem =>
+                      `${problem.sourceId}/${problem.path ?? ""} ${problem.problem}`,
+                    )
+                    .join("；")}
+                  {snapshot.problems.length > 3 ? "；更多见设置 → 目录源" : ""}
+                </span>
+              </div>
+            )}
+
+            <div className="catalog-scroll">
+              <div className="catalog-stack">
+                {loading && !snapshot.resources.length ? (
+                  <Skeleton lines={6} />
+                ) : visible.length ? (
+                  <div className="catalog-group">
+                    <div className="catalog-group-label">
+                      全部资源
+                      <span>{visible.length}</span>
+                    </div>
+                    <div className="catalog-list">
+                      {visible.map((resource) => (
+                        <ResourceRow
+                          key={resource.id}
+                          resource={resource}
+                          onDetail={() => setDetailId(resource.id)}
+                          onMount={() => setMountId(resource.id)}
+                        />
+                      ))}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="catalog-empty">
+                    <EmptyState
+                      icon={<Boxes size={32} strokeWidth={1.75} />}
+                      title={query ? "没有匹配的资源" : "还没有资源"}
+                      description={
+                        query
+                          ? "换个关键词，或清空搜索。"
+                          : "在设置 → 目录源配置资源仓，或发布一个新资源。"
+                      }
+                      action={
+                        query ? (
+                          <Button size="sm" onClick={() => setQuery("")}>
+                            清空搜索
+                          </Button>
+                        ) : (
+                          <div className="catalog-empty-actions">
+                            <Button
+                              size="sm"
+                              variant="primary"
+                              icon={<Plus size={15} strokeWidth={1.75} />}
+                              onClick={() => setPublishOpen(true)}
+                            >
+                              发布资源
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              onClick={() =>
+                                navigate("settings", { settingsTab: "catalog" })
+                              }
+                            >
+                              配置目录源
+                            </Button>
+                          </div>
+                        )
+                      }
+                    />
+                  </div>
+                )}
+              </div>
+            </div>
+          </>
+        )}
+      </div>
 
       <ResourceDetail
         key={detail?.id ?? "empty-resource-detail"}

@@ -11,6 +11,7 @@ import type {
   RunResult as GeneratedRunResult,
   RunSummary as GeneratedRunSummary,
   DeviceSummary,
+  NetworkFlowSummary,
 } from "./generated/protocol";
 import { deviceName as deviceDisplayName } from "./device-display";
 
@@ -44,20 +45,13 @@ export interface RunStep {
   assertion?: RunAssertion;
 }
 
-export interface RunFlow {
+export type RunFlow = Partial<Omit<NetworkFlowSummary, "status">> & {
   id?: string;
-  flowId?: string;
-  method?: string;
-  url?: string;
   status?: number | string;
-  durationMs?: number;
   size?: number;
-  sizeBytes?: number;
   host?: string;
   path?: string;
-  mock?: boolean;
-  patched?: boolean;
-}
+};
 
 export interface CaseSummary {
   path: string;
@@ -203,10 +197,6 @@ export async function exportRun(
 
 export async function importRun(workspace: string, file: string) {
   return rpc<RunImport>("run.import", workspace, { file });
-}
-
-export async function saveFlowAsMock(workspace: string, flowId: string) {
-  return rpc<{ rule?: unknown }>("mock.fromFlow", workspace, { flowId });
 }
 
 export function useRunStarter(workspace: string, onStarted?: (runId: string) => void) {

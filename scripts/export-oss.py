@@ -33,6 +33,7 @@ MARKER = Path(".git") / "info" / "oss-export"
 
 DEFAULT_EXCLUDES = (
     "AGENTS.local.md",
+    "extensions/bilibili",
     "lab/runs",
     "checks",
     "studio/output",
