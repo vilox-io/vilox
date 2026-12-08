@@ -3,9 +3,7 @@
     {
       "sceneId": "default",
       "name": "默认",
-      "selections": {
-        "mock_rule_4ceda0656809b6f7d19e2330056bbf9b": "mock_response_3eee07f6fc1c32db8c538fcc09df9448"
-      }
+      "selections": {}
     }
   ],
   "activeSceneId": "default"

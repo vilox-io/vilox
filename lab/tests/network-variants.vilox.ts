@@ -12,10 +12,7 @@ test('Mock REST：同一入口先请求真实列表，再显示 Mock 列表', {
   const result = id(context, 'lab-net-rest-result');
   await trigger.click();
   await expect(result, 'live').toHaveText('REST: Item 0, Item 1, Item 2');
-  const mock = await context.net.mock([{ id: 'lab-rest-list-mock', action: 'mock', method: match.method,
-    host: match.host, path: match.path, requestHeaders: match.headers,
-    status: 200, headers: { 'Content-Type': ['application/json'] },
-    body: JSON.stringify({ items: [{ id: 42, title: 'Mock item' }], page: 0, size: 3, total: 1 }) }]);
+  const mock = await context.net.mock('items', 'items-2');
   try {
     const recording = await context.net.record({ match });
     await trigger.click();

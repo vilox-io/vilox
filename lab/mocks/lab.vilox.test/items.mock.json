@@ -32,12 +32,9 @@
       "headers": {
         "Content-Type": [
           "application/json; charset=utf-8"
-        ],
-        "Date": [
-          "Tue, 08 Dec 2026 09:32:27 GMT"
         ]
       },
-      "body": "{\"items\":[{\"id\":0,\"title\":\"Item 0\"},{\"id\":1,\"title\":\"Item 1\"},{\"id\":2,\"title\":\"Item 2\"}],\"page\":0,\"size\":3,\"total\":1000}\n",
+      "body": "{\"items\": [{\"id\": 42, \"title\": \"Mock item\"}], \"page\": 0, \"size\": 3, \"total\": 1}\n",
       "bodyKind": "json"
     }
   ]
