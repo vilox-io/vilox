@@ -13,11 +13,13 @@ concurrency:
 
 jobs:
   release:
-    # The payload contains the Android APK, both Harmony HAPs and the iOS
-    # simulator xctestrun. Provision this runner with the toolchains described
-    # in packaging/upgrade.md; the tag job builds the same payload developers
-    # install locally.
+    # The hosted CI job can run the source checks. The complete payload also
+    # needs DevEco's bundled native compilers and Hvigor, OpenHarmony SDK 26,
+    # and the Harmony signing files referenced by the runner's build profile.
     runs-on: [self-hosted, macOS, ARM64, vilox-release]
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v4
         with:
@@ -32,11 +34,10 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
-      - name: Verify tag, runner and release tools
+      - name: Verify tag and release runner
         run: |
-          version="${GITHUB_REF_NAME#v}"
           packaged="$(python3 -c 'import json; print(json.load(open(".codex-plugin/plugin.json"))["version"])')"
-          if [ "$version" != "$packaged" ]; then
+          if [ "$GITHUB_REF_NAME" != "v$packaged" ]; then
             echo "tag $GITHUB_REF_NAME does not match packaged version $packaged" >&2
             exit 1
           fi
@@ -45,23 +46,14 @@ jobs:
           test -x "/Applications/DevEco-Studio.app/Contents/tools/hvigor/bin/hvigorw"
           test -d ".toolchains/ohos-sdk-26/26.0.0"
           xcodebuild -version
+          java -version
           gh --version
           go version
-      - name: Materialize signing material
-        env:
-          RELEASE_SIGNING_KEY: ${{ secrets.VILOX_RELEASE_SIGNING_KEY }}
-          HARMONY_SIGNING_PROFILE: ${{ secrets.VILOX_HARMONY_SIGNING_PROFILE }}
+      - name: Gate
         run: |
-          umask 077
-          test -n "$RELEASE_SIGNING_KEY"
-          test -n "$HARMONY_SIGNING_PROFILE"
-          printf '%s\n' "$RELEASE_SIGNING_KEY" > "$RUNNER_TEMP/vilox-release-signing-key.pem"
-          printf '%s\n' "$HARMONY_SIGNING_PROFILE" > "$RUNNER_TEMP/harmony-signing.json"
-          echo "VILOX_RELEASE_SIGNING_KEY=$RUNNER_TEMP/vilox-release-signing-key.pem" >> "$GITHUB_ENV"
-          echo "VILOX_HARMONY_SIGNING_PROFILE=$RUNNER_TEMP/harmony-signing.json" >> "$GITHUB_ENV"
-          embedded="$(sed -n 's/^var signingKey = "\(.*\)"$/\1/p' engine/internal/selfupdate/signed.go)"
-          actual="$(python3 packaging/release.py public-key --key "$RUNNER_TEMP/vilox-release-signing-key.pem" | python3 -c 'import json,sys; print(json.load(sys.stdin)["publicKey"])')"
-          test "$embedded" = "$actual"
+          python3 scripts/check-layout.py
+          python3 contracts/generate.py --check
+          (cd engine && go build ./... && go vet ./...)
       - name: Prepare pinned toolchains
         run: |
           export ANDROID_HOME="${ANDROID_HOME:-$HOME/Library/Android/sdk}"
@@ -69,41 +61,61 @@ jobs:
           python3 scripts/prepare-node.py
           python3 scripts/prepare-gradle.py
           python3 third_party/scrcpy/build.py \
-            --gradle .toolchains/gradle-8.13/bin/gradle \
+            --gradle third_party/scrcpy/source/gradlew \
             --android-sdk "$ANDROID_HOME"
-      - name: Gate
-        run: |
-          python3 scripts/check-layout.py
-          python3 contracts/generate.py --check
-          (cd engine && go build ./... && go vet ./...)
       - name: Build payload
+        env:
+          HARMONY_SIGNING_PROFILE: ${{ secrets.VILOX_HARMONY_SIGNING_PROFILE }}
         run: |
+          test -n "$HARMONY_SIGNING_PROFILE"
+          export VILOX_HARMONY_SIGNING_PROFILE="$RUNNER_TEMP/harmony-signing.json"
+          (umask 077; printf '%s\n' "$HARMONY_SIGNING_PROFILE" > "$VILOX_HARMONY_SIGNING_PROFILE")
+          unset HARMONY_SIGNING_PROFILE
           python3 packaging/plugin.py build \
             --output "$RUNNER_TEMP/vilox-release/candidate" \
             --unsigned --without-ios-physical
           python3 packaging/plugin.py verify \
             --plugin "$RUNNER_TEMP/vilox-release/candidate/plugin"
       - name: Sign release descriptor
+        env:
+          RELEASE_SIGNING_KEY: ${{ secrets.VILOX_RELEASE_SIGNING_KEY }}
         run: |
+          test -n "$RELEASE_SIGNING_KEY"
+          signing_key="$RUNNER_TEMP/vilox-release-signing-key.pem"
+          (umask 077; printf '%s\n' "$RELEASE_SIGNING_KEY" > "$signing_key")
+          unset RELEASE_SIGNING_KEY
+          update_key="$(sed -n 's/^var signingKey = "\(.*\)"$/\1/p' engine/internal/selfupdate/signed.go)"
+          installer_key="$(sed -n "s/^RELEASE_PUBLIC_KEY='\(.*\)'$/\1/p" scripts/install.sh)"
+          actual_key="$(python3 packaging/release.py public-key --key "$signing_key" | python3 -c 'import json,sys; print(json.load(sys.stdin)["publicKey"])')"
+          if [ "$actual_key" != "$update_key" ] || [ "$actual_key" != "$installer_key" ]; then
+            echo "The signing key does not match both the updater and installer trust anchors" >&2
+            exit 1
+          fi
           version="${GITHUB_REF_NAME#v}"
           if [ -e dist/release ]; then find dist/release -depth -delete; fi
           python3 packaging/release.py sign \
             --runtime "$RUNNER_TEMP/vilox-release/candidate/plugin/runtime" \
             --version "$version" \
             --tag "$GITHUB_REF_NAME" \
+            --repository "$GITHUB_REPOSITORY" \
             --output dist/release \
-            --signing-key "$VILOX_RELEASE_SIGNING_KEY" \
+            --signing-key "$signing_key" \
             --notes "Vilox $version"
       - name: Publish GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" dist/release/* \
-            --repo "${{ github.repository }}" \
-            --title "Vilox ${GITHUB_REF_NAME#v}" \
-            --generate-notes
+          version="${GITHUB_REF_NAME#v}"
+          case "${version%%+*}" in
+            *-*) set -- --prerelease ;;
+            *) set -- ;;
+          esac
+          gh release create "$GITHUB_REF_NAME" dist/release/* "$@" \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "Vilox $version" \
+            --generate-notes --verify-tag
       - name: Remove signing material
         if: always()
         run: |
           rm -f "$RUNNER_TEMP/vilox-release-signing-key.pem" "$RUNNER_TEMP/harmony-signing.json"
-          find "$RUNNER_TEMP/vilox-release" -mindepth 1 -delete 2>/dev/null || true
+          if [ -d "$RUNNER_TEMP/vilox-release" ]; then find "$RUNNER_TEMP/vilox-release" -depth -delete; fi
