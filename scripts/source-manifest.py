@@ -9,7 +9,7 @@ import sys
 ROOT = Path(__file__).resolve().parent.parent
 SOURCE_ROOTS = (
     '.codex-plugin', '.github', 'contracts', 'studio', 'device', 'docs',
-    'fixtures', 'engine', 'extensions', 'lab', 'packaging', 'scripts', 'skills', 'third_party', 'worker',
+    'fixtures', 'engine', 'extensions', 'packaging', 'scripts', 'skills', 'third_party', 'worker',
 )
 ROOT_FILES = (
     '.gitignore', '.mcp.json', 'CHANGELOG.md', 'CONTRIBUTING.md', 'LICENSE',

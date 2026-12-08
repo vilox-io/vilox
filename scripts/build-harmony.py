@@ -1,62 +1,52 @@
 #!/usr/bin/env python3
 """Build a signed local HAP with the installed official DevEco SDK; no device commands."""
 from pathlib import Path
-import argparse,hashlib,json,os,subprocess,tempfile,time,zipfile
+import argparse,hashlib,json,os,subprocess,tempfile,zipfile
 ROOT=Path(__file__).resolve().parent.parent
-parser=argparse.ArgumentParser();parser.add_argument('--project',default='device/harmony',choices=['device/harmony','lab/app/harmony']);parser.add_argument('--target',default='default',choices=['default','ohosTest']);parser.add_argument('--deveco',default='/Applications/DevEco-Studio.app/Contents')
-parser.add_argument('--version-code',type=int,help='build number; pass the same value when building the main and ohosTest HAPs of one executor');parser.add_argument('--sdk',help='SDK root for the selected project: OpenHarmony for the executor, HarmonyOS for Lab')
+parser=argparse.ArgumentParser();parser.add_argument('--target',default='default',choices=['default','ohosTest']);parser.add_argument('--deveco',default='/Applications/DevEco-Studio.app/Contents')
+parser.add_argument('--version-code',type=int,help='build number; pass the same value when building the main and ohosTest HAPs of one executor');parser.add_argument('--sdk',help='OpenHarmony SDK root for the executor')
 parser.add_argument('--bridge-only',action='store_true',help='compile or check both official UiTest bridge ABIs without building a HAP');parser.add_argument('--check-bridge',action='store_true',help='require byte-identical existing bridge ABIs without changing source');args=parser.parse_args()
-if args.project!='device/harmony' and (args.bridge_only or args.check_bridge):parser.error('UiTest bridge options require device/harmony')
-devecoRoot=Path(args.deveco);project=ROOT/args.project
+devecoRoot=Path(args.deveco);project=ROOT/'device/harmony'
 node=devecoRoot/'tools/node';environment={**os.environ,'NODE_HOME':str(node),'PATH':str(node/'bin')+os.pathsep+os.environ.get('PATH','')}
 environment.setdefault('DEVECO_SDK_HOME', str(devecoRoot/'sdk'))
 if args.sdk:
  sdk=Path(args.sdk).expanduser().resolve()
- if args.project == 'lab/app/harmony':
-  environment['DEVECO_SDK_HOME'] = str(sdk)
- else:
-  environment['OHOS_BASE_SDK_HOME'] = str(sdk)
-  environment.pop('DEVECO_SDK_HOME', None)
-(ROOT/'.checks').mkdir(exist_ok=True);log=ROOT/'.checks'/('harmony-'+args.project.replace('/','-')+'-'+args.target+'.log')
+ environment['OHOS_BASE_SDK_HOME'] = str(sdk)
+ environment.pop('DEVECO_SDK_HOME', None)
+(ROOT/'.checks').mkdir(exist_ok=True);log=ROOT/'.checks'/('harmony-device-harmony-'+args.target+'.log')
 if args.version_code is None:
- if args.project == 'device/harmony':
-  # The executor version is derived from its content identity, not the clock:
-  # unchanged source reinstalls as the exact same version.
-  hash_manifest=json.loads((ROOT/'contracts/generated/native-source-manifest.json').read_text())
-  args.version_code=(int(hash_manifest['harmony']['sourceHash'][:8],16) & 0x3FFFFFFF)+500_000_000
- else:
-  args.version_code=int(time.time())-1_700_000_000
-if args.project == 'device/harmony':
- # Compile against the current source identity, not a previous generation's
- # manifest. Frozen package verification must only check these inputs.
- subprocess.run(['python3',str(ROOT/'contracts/generate.py')]+(['--check'] if args.check_bridge else []),check=True)
- manifest=json.loads((ROOT/'contracts/generated/native-source-manifest.json').read_text())
- source=manifest['harmony']['sourceHash']
- if len(source)!=64 or any(c not in '0123456789abcdef' for c in source): raise SystemExit('Invalid native source identity')
- native=devecoRoot/'sdk/default/openharmony/native'
- for architecture,compiler in [('arm64','aarch64'),('x86_64','x86_64')]:
-  destination=project/('entry/src/main/resources/rawfile/vilox-uitest-bridge-'+architecture+'.so')
-  destination.parent.mkdir(parents=True,exist_ok=True)
-  descriptor,temporary=tempfile.mkstemp(prefix='vilox-uitest-',suffix='.so',dir=ROOT/'.checks');os.close(descriptor)
-  try:
-   subprocess.run([str(native/('llvm/bin/'+compiler+'-unknown-linux-ohos-clang++')),'--sysroot='+str(native/'sysroot'),'-std=c++17','-shared','-fPIC','-static-libstdc++','-O2','-Wall','-Wextra','-Werror','-DVILOX_NATIVE_SOURCE_SHA256="'+source+'"',str(project/'uitest/uitest_bridge.cpp'),'-lhilog_ndk.z','-o',temporary],check=True)
-   candidate=Path(temporary)
-   # The C++ toolchain is not bit-reproducible: identical source compiles to
-   # bytes that differ by build-path and timestamp padding. Byte equality is
-   # therefore noise, not evidence of source drift. The meaningful identity is
-   # the source hash embedded in the object at compile time, which the runner
-   # reports back end-to-end. Check that, then keep whichever bytes carry it.
-   embedded=source.encode() in candidate.read_bytes()
-   matches=embedded and destination.is_file() and not destination.is_symlink() and source.encode() in destination.read_bytes()
-   if args.check_bridge:
-    if not matches:raise SystemExit('Frozen Harmony UiTest bridge differs: '+architecture)
-   elif not matches:os.replace(candidate,destination)
-  finally:
-   Path(temporary).unlink(missing_ok=True)
+ # The executor version is derived from its content identity, not the clock:
+ # unchanged source reinstalls as the exact same version.
+ hash_manifest=json.loads((ROOT/'contracts/generated/native-source-manifest.json').read_text())
+ args.version_code=(int(hash_manifest['harmony']['sourceHash'][:8],16) & 0x3FFFFFFF)+500_000_000
+# Compile against the current source identity, not a previous generation's
+# manifest. Frozen package verification must only check these inputs.
+subprocess.run(['python3',str(ROOT/'contracts/generate.py')]+(['--check'] if args.check_bridge else []),check=True)
+manifest=json.loads((ROOT/'contracts/generated/native-source-manifest.json').read_text())
+source=manifest['harmony']['sourceHash']
+if len(source)!=64 or any(c not in '0123456789abcdef' for c in source): raise SystemExit('Invalid native source identity')
+native=devecoRoot/'sdk/default/openharmony/native'
+for architecture,compiler in [('arm64','aarch64'),('x86_64','x86_64')]:
+ destination=project/('entry/src/main/resources/rawfile/vilox-uitest-bridge-'+architecture+'.so')
+ destination.parent.mkdir(parents=True,exist_ok=True)
+ descriptor,temporary=tempfile.mkstemp(prefix='vilox-uitest-',suffix='.so',dir=ROOT/'.checks');os.close(descriptor)
+ try:
+  subprocess.run([str(native/('llvm/bin/'+compiler+'-unknown-linux-ohos-clang++')),'--sysroot='+str(native/'sysroot'),'-std=c++17','-shared','-fPIC','-static-libstdc++','-O2','-Wall','-Wextra','-Werror','-DVILOX_NATIVE_SOURCE_SHA256="'+source+'"',str(project/'uitest/uitest_bridge.cpp'),'-lhilog_ndk.z','-o',temporary],check=True)
+  candidate=Path(temporary)
+  # The C++ toolchain is not bit-reproducible: identical source compiles to
+  # bytes that differ by build-path and timestamp padding. Byte equality is
+  # therefore noise, not evidence of source drift. The meaningful identity is
+  # the source hash embedded in the object at compile time, which the runner
+  # reports back end-to-end. Check that, then keep whichever bytes carry it.
+  embedded=source.encode() in candidate.read_bytes()
+  matches=embedded and destination.is_file() and not destination.is_symlink() and source.encode() in destination.read_bytes()
+  if args.check_bridge:
+   if not matches:raise SystemExit('Frozen Harmony UiTest bridge differs: '+architecture)
+  elif not matches:os.replace(candidate,destination)
+ finally:
+  Path(temporary).unlink(missing_ok=True)
 if args.bridge_only:print('Harmony UiTest bridge material '+('verified' if args.check_bridge else 'generated'));raise SystemExit(0)
 app_manifest=project/'AppScope/app.json5'
-if args.project == 'lab/app/harmony':
- environment['VILOX_LAB_VERSION_CODE']=str(args.version_code)
 original_manifest=app_manifest.read_bytes()
 try:
  document=json.loads(original_manifest)
@@ -69,7 +59,7 @@ finally:
 if result.returncode:
  # Keep the actual failure in the caller's immutable verification log too.
  print(log.read_text(errors='replace'),end='')
-if result.returncode == 0 and args.project == 'device/harmony':
+if result.returncode == 0:
  artifact=project/('entry/build/default/outputs/'+args.target+'/entry-'+args.target+'-signed.hap')
  with zipfile.ZipFile(artifact) as archive:
   code=archive.read('ets/modules.abc')
@@ -80,8 +70,4 @@ if result.returncode == 0 and args.project == 'device/harmony':
    packaged=archive.read('resources/rawfile/'+name)
    expected=(project/('entry/src/main/resources/rawfile/'+name)).read_bytes()
    if packaged!=expected or source.encode()+b'\0' not in packaged: raise SystemExit('Built Harmony HAP contains a stale UiTest bridge: '+architecture)
-if result.returncode == 0 and args.project == 'lab/app/harmony':
- artifact=project/('entry/build/default/outputs/'+args.target+'/entry-'+args.target+'-signed.hap')
- with zipfile.ZipFile(artifact) as archive:
-  if json.loads(archive.read('module.json'))['app']['versionCode'] != args.version_code: raise SystemExit('Built Lab HAP has a different build number')
 print(str(log));raise SystemExit(result.returncode)
