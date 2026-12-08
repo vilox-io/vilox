@@ -30,7 +30,10 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: engine/go.mod
-          cache-dependency-path: engine/go.sum
+          # The release runner is persistent. Uploading its machine-wide Go
+          # build cache as an Actions cache can archive tens of gigabytes and
+          # trap the job in the post step after the release itself succeeded.
+          cache: false
       - name: Verify tag and release runner
         run: |
           packaged="$(python3 -c 'import json; print(json.load(open(".codex-plugin/plugin.json"))["version"])')"

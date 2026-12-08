@@ -13,9 +13,10 @@ import (
 	"github.com/vilox-io/vilox/engine/internal/providers"
 )
 
-// Executor versions are content-derived at build time, so an installed
-// executor carrying the payload's exact version already is the payload's
-// executor; reinstalling it would only churn the device package manager.
+// Android executor package versions are monotonic at build time because the
+// platform refuses lower versionCodes as downgrades. Equality means this exact
+// payload is already installed; finer executor identity is verified from the
+// native source hash after the runner starts.
 func (p *Provider) preparationInstall(ctx context.Context, r contracts.PreparationRecord, _ int, transport *lifecycleTransport) (providers.PreparationResult, error) {
 	snapshot := providers.BindingString(r, "artifactSnapshot")
 	info, err := os.Stat(snapshot)

@@ -1,15 +1,13 @@
 plugins { id("com.android.application"); id("org.jetbrains.kotlin.android"); id("org.jetbrains.kotlin.plugin.compose"); id("org.jetbrains.kotlin.plugin.serialization") }
-// The executor version is derived from its content hash: identical source
-// produces an identical version, and only real executor changes advance it.
-val viloxExecutorSourceHash = Regex("""sourceHash\s*=\s*"([0-9a-f]{64})"""")
-    .find(file("src/main/java/dev/vilox/mobile/NativeIdentity.kt").readText())
-    ?.groupValues?.get(1) ?: throw GradleException("NativeIdentity sourceHash missing")
-val viloxExecutorVersionCode = (viloxExecutorSourceHash.substring(0, 8).toLong(16) and 0x3FFFFFFF) + 500_000_000
+// Android package installs reject lower versionCodes as downgrades. Keep the
+// package version monotonic across builds; the exact executor identity is
+// verified from NativeIdentity.sourceHash after the runner starts.
+val viloxExecutorVersionCode = System.currentTimeMillis() / 1000
 android {
     namespace = "dev.vilox.mobile"
     compileSdk = 36
     buildToolsVersion = "36.0.0"
-    defaultConfig { applicationId = "dev.vilox.mobile"; minSdk = 24; targetSdk = 35; versionCode = viloxExecutorVersionCode.toInt(); versionName = "0.0.3"; testInstrumentationRunner = "dev.vilox.mobile.ViloxInstrumentation" }
+    defaultConfig { applicationId = "dev.vilox.mobile"; minSdk = 24; targetSdk = 35; versionCode = viloxExecutorVersionCode.toInt(); versionName = "0.0.4"; testInstrumentationRunner = "dev.vilox.mobile.ViloxInstrumentation" }
     buildFeatures { compose = true }
     compileOptions { isCoreLibraryDesugaringEnabled = true; sourceCompatibility = JavaVersion.VERSION_11; targetCompatibility = JavaVersion.VERSION_11 }
     kotlinOptions { jvmTarget = "11" }
