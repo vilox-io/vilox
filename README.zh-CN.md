@@ -35,6 +35,7 @@ CLI、MCP 客户端和 Studio 共用同一个 Engine 和工作区文件。
 以及带 iOS 模拟器 SDK 的 Xcode。Android SDK 需包含 Platform 36、Build Tools 36.0.0 和 Platform Tools。
 构建鸿蒙执行器需要 DevEco Studio、本地开发签名，以及位于 `.toolchains/ohos-sdk-26/26.0.0` 的 OpenHarmony SDK 26。
 签名设置见 [Runtime 打包指南](packaging/upgrade.md)。
+安装公开发布版，或从旧开发版迁移时，按[发布安装与迁移指南](packaging/upgrade.md#install-from-github-releases)操作。
 
 在仓库根目录把 `ANDROID_HOME` 设为 Android SDK 路径，然后运行以下命令。
 
@@ -136,6 +137,7 @@ vilox mcp
 | [目录源](docs/catalog-sources.md) | 插件、用例、资源市场的 Git 源配置；开源默认无源，市场为空不是故障 |
 | [Vilox Lab](lab/README.md) | 样例应用和设备验收用例 |
 | [接口参考](contracts/generated/operations.md) | Engine 方法、CLI 命令和 MCP 工具 |
+| [仓库结构](docs/repository-layout.md) | 包清单、MCP 配置、skill、AI 协作规则和构建目录的用途 |
 
 ## 参与贡献
 
@@ -144,4 +146,4 @@ vilox mcp
 
 ## 许可证
 
-Vilox 使用 [Apache License 2.0](LICENSE)。第三方组件和其他许可信息见 [NOTICE](NOTICE)。
+Vilox 使用 [MIT License](LICENSE)。第三方组件和其他许可信息见 [NOTICE](NOTICE)。

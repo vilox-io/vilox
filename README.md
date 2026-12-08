@@ -41,6 +41,8 @@ Android SDK with Platform 36, Build Tools 36.0.0, and Platform Tools. The
 HarmonyOS executor build uses DevEco Studio, OpenHarmony SDK 26 at
 `.toolchains/ohos-sdk-26/26.0.0`, and local development signing.
 See the [Runtime packaging guide](packaging/upgrade.md) for platform signing.
+To install a published release, or to migrate an older development runtime, follow
+the [release installation and migration guide](packaging/upgrade.md#install-from-github-releases).
 
 From the repository root, set `ANDROID_HOME` to your Android SDK and run:
 
@@ -153,6 +155,7 @@ separate `PATH`. See the [CLI and MCP guide](docs/cli-and-mcp.md) for examples.
 | [Catalog sources](docs/catalog-sources.md) | Git sources behind the plugin, case, and resource markets; none ship by default, so an empty market is not a fault |
 | [Vilox Lab](lab/README.md) | Sample apps and device acceptance cases |
 | [API reference](contracts/generated/operations.md) | Engine methods, CLI commands, and MCP tools |
+| [Repository layout](docs/repository-layout.md) | Purpose of the package manifest, MCP config, skills, agent instructions, and build directories |
 
 ## Contributing
 

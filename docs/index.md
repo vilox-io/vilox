@@ -17,6 +17,8 @@
 - [插件](plugins.md)介绍声明、安装和调用，并给出一个最小示例。
 - [目录源](catalog-sources.md)介绍插件、用例、资源市场背后的 Git 仓库配置，以及工作区用例中心绑定。
 - [产品边界](product-boundaries.md)说明 Studio 任务会话、插件与外部 AI 宿主的职责。
+- [仓库结构](repository-layout.md)说明包清单、MCP 配置、skill、AI 协作规则和各构建目录的用途。
+- [Agent loop 与目录契约](design-agent-loop-and-catalog.md)记录当前 agent loop 与 catalog 的设计决策。
 - [排查问题](troubleshooting.md)列出常见错误码的原因和处理办法。
 
 ## 命令参考

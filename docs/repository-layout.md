@@ -1,0 +1,25 @@
+# Repository layout
+
+Vilox is developed and released from this one repository. The directories below
+are intentionally present; generated release payloads are built elsewhere.
+
+| Path | Purpose |
+| --- | --- |
+| `.codex-plugin/plugin.json` | Package manifest and canonical version. Packaging, layout checks, installation, and the release workflow read it. Despite the name, it is not a private marketplace file. |
+| `.mcp.json` | Default MCP server entry for a source tree. The packaging step rewrites it to the installed runtime path. |
+| `skills/vilox/` | The `$vilox` skill and its references. The package manifest points here. |
+| `AGENTS.md` | Repository rules for contributors using an AI coding host. It is not loaded by the Vilox runtime. |
+| `CLAUDE.md` | Claude Code entry that points at `AGENTS.md`; no product code depends on it. |
+| `engine/` | Go Engine, CLI, MCP server, and shared contracts. |
+| `worker/` | `@vilox/test` TypeScript case runtime. |
+| `studio/` | Browser-based Studio frontend. |
+| `device/` | Android, iOS, and HarmonyOS executors. |
+| `packaging/` | Runtime build, signing, installation, and release tooling. |
+| `contracts/` | Source schema and checked-in generated protocol/API files. Edit the source schema, then run `python3 contracts/generate.py`. |
+| `lab/` | Sample apps, local test backend, and acceptance cases. It is a consumer of the public product, not part of the Engine. |
+| `scripts/` | Maintainer and build scripts invoked by the Makefile, CI, or packaging. |
+| `third_party/` | Pinned third-party source references and license material. |
+| `docs/` | User guides, screenshots, and design records. |
+
+`dist/`, `build/`, `.checks/`, `.toolchains/`, `work/`, and `node_modules/`
+are local outputs or caches and are intentionally ignored.
