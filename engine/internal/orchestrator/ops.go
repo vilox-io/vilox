@@ -157,6 +157,8 @@ func (o *Orchestrator) executeOperation(ctx context.Context, c *cellRun, operati
 		return o.networkDecode(ctx, c, params)
 	case "plugin.call":
 		return o.pluginCall(ctx, c, params)
+	case "resource.read":
+		return o.resourceRead(ctx, c, params)
 	case "native.read":
 		return o.nativeReadOperation(ctx, c, params)
 	case "artifact.screenshot":
@@ -293,6 +295,52 @@ func (o *Orchestrator) pluginCall(ctx context.Context, c *cellRun, params map[st
 		}
 	}
 	return stepOutcome{Target: target, Err: errors.New("PLUGIN_ACTION_NOT_FOUND")}
+}
+
+// resourceRead serves one versioned data resource file to the case runtime.
+// The revision is the one the run bindings froze at run start, so a replayed
+// run reads the same bytes it originally executed against regardless of the
+// workspace's current mount. The body crosses the RPC boundary base64-encoded
+// because resource content is arbitrary bytes, not text.
+func (o *Orchestrator) resourceRead(ctx context.Context, c *cellRun, params map[string]any) stepOutcome {
+	input := getString(params, "input")
+	path := getString(params, "path")
+	target := input + "/" + path
+	if input == "" || path == "" {
+		return stepOutcome{Target: target, Err: errors.New("RESOURCE_READ_INPUT_REQUIRED")}
+	}
+	if o.Protocol == nil || o.Protocol.Resources == nil {
+		return stepOutcome{Target: target, Err: errors.New("RESOURCE_MANAGER_UNAVAILABLE")}
+	}
+	bindings, err := rundir.ReadBindings(c.workspace.Root, c.runID)
+	if err != nil {
+		return stepOutcome{Target: target, Err: err}
+	}
+	var revision string
+	bound := false
+	for _, binding := range bindings.Resources {
+		if binding.Input == input {
+			revision = binding.ResolvedRevision
+			bound = true
+			break
+		}
+	}
+	if !bound {
+		return stepOutcome{Target: target, Err: fmt.Errorf("RESOURCE_READ_NOT_BOUND: %s", input)}
+	}
+	if revision == "" {
+		return stepOutcome{Target: target, Err: fmt.Errorf("RESOURCE_READ_REVISION_UNRESOLVED: %s", input)}
+	}
+	content, err := o.Protocol.Resources.Read(ctx, c.workspaceID, input, revision, path)
+	if err != nil {
+		return stepOutcome{Target: target, Err: err}
+	}
+	return stepOutcome{Target: target, Value: map[string]any{
+		"source":     content.Source,
+		"revision":   content.Revision,
+		"path":       content.Path,
+		"bodyBase64": base64.StdEncoding.EncodeToString([]byte(content.Body)),
+	}}
 }
 
 func (o *Orchestrator) inputOperation(ctx context.Context, c *cellRun, operation string, params map[string]any) stepOutcome {

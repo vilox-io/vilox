@@ -428,7 +428,7 @@ export function Resources() {
     setError("");
     setSnapshot(current => ({ ...current, problems: [] }));
     try {
-      setSnapshot(await loadResources());
+      setSnapshot(await loadResources(workspace));
     } catch (reason) {
       setError(messageOf(reason));
     } finally {

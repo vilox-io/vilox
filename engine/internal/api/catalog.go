@@ -395,6 +395,10 @@ func sourceProblemsToContract(problems []extensions.CatalogSourceProblem) []cont
 }
 
 func entryToDetail(entry extensions.CatalogEntry) contracts.CatalogEntryDetail {
+	requires := make([]map[string]any, 0, len(entry.Requirements))
+	for _, requirement := range entry.Requirements {
+		requires = append(requires, map[string]any{"entry": requirement})
+	}
 	return contracts.CatalogEntryDetail{
 		SourceID:     entry.SourceID,
 		Kind:         entry.Kind,
@@ -406,7 +410,7 @@ func entryToDetail(entry extensions.CatalogEntry) contracts.CatalogEntryDetail {
 		Variants:     variantsToContract(entry.Variants),
 		Components:   componentsToContract(entry.Components),
 		Dependencies: []map[string]any{},
-		Requires:     []map[string]any{},
+		Requires:     requires,
 	}
 }
 

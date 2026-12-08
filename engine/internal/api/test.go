@@ -128,7 +128,7 @@ func (s *Server) testOperation(ctx context.Context, p authz.Principal, r contrac
 			}
 			cells = decoded
 		}
-		runID, err := s.Orchestrator.RerunFileRun(ctx, ws, str(x, "runId"), cells)
+		runID, err := s.Orchestrator.RerunFileRun(ctx, ws, str(x, "runId"), cells, str(x, "mode"))
 		if err != nil {
 			return nil, err
 		}

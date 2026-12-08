@@ -394,14 +394,14 @@ function RunHistory({
                     {" · "}
                     {formatDuration(runDuration(group.root))}
                     {runDeviceIds(group.root).length ? ` · ${runDeviceIds(group.root).length} 台设备` : ""}
-                    {children.length ? ` · ${children.length} 次重跑` : ""}
+                    {children.length ? ` · ${children.length} 次复现` : ""}
                   </span>
                 </button>
                 {!!children.length && (
                   <button
                     type="button"
                     className="s4-history-toggle"
-                    aria-label={open ? "收起重跑记录" : "展开重跑记录"}
+                    aria-label={open ? "收起复现记录" : "展开复现记录"}
                     aria-expanded={open}
                     onClick={() => setExpanded(current => {
                       const next = new Set(current);
@@ -425,7 +425,7 @@ function RunHistory({
                     <RunStatusBadge status={child.status} dot />
                     <span className="s4-history-time">{relativeWhen(runStartedAt(child))}</span>
                   </div>
-                  <strong>重跑 {child.runId.slice(0, 8)}</strong>
+                  <strong>复现 {child.runId.slice(0, 8)}</strong>
                   <span className="s4-history-meta">{formatDuration(runDuration(child))}</span>
                 </button>
               ))}
@@ -1193,9 +1193,9 @@ export default function RunsPage() {
       const result = await rerunRun(workspace, { runId: selectedRunId });
       setSelectedRunId(result.runId);
       bump();
-      toast("已开始重跑失败的格", "ok");
+      toast("已开始按当时输入复现失败的格", "ok");
     } catch (reason) {
-      toast(reason instanceof Error ? reason.message : "重跑失败", "err");
+      toast(reason instanceof Error ? reason.message : "复现失败", "err");
     } finally {
       setRerunBusy(false);
     }
@@ -1241,7 +1241,7 @@ export default function RunsPage() {
     if (!workspace || importBusy) return;
     setImportBusy(true);
     try {
-      const path = await uploadEngineFile(file);
+      const path = await uploadEngineFile(workspace, file);
       const result = await importRun(workspace, path);
       bump();
       toast(
@@ -1261,7 +1261,7 @@ export default function RunsPage() {
     : !selectedRunId
       ? "先选择一次运行"
       : active
-        ? "运行结束后可重跑"
+        ? "运行结束后可复现"
         : !failedCells.length
           ? "这次运行没有失败格"
           : "";
@@ -1325,7 +1325,7 @@ export default function RunsPage() {
                 disabledReason={rerunReason || undefined}
                 onClick={() => void handleRerun()}
               >
-                {rerunBusy ? "提交中…" : "重跑失败的"}
+                {rerunBusy ? "提交中…" : "按原输入复现"}
               </Button>
             )}
             <Button
@@ -1418,7 +1418,7 @@ export default function RunsPage() {
                       {selectedRun.order === "random" && selectedRun.seed !== undefined && (
                         <Badge tone="muted">seed {selectedRun.seed}</Badge>
                       )}
-                      {selectedRun.rerunOf && <Badge tone="muted">重跑 {selectedRun.rerunOf.slice(0, 8)}</Badge>}
+                      {selectedRun.rerunOf && <Badge tone="muted">复现自 {selectedRun.rerunOf.slice(0, 8)}</Badge>}
                     </div>
                     <p>
                       {summaryTitle(runTitles(selectedRun, caseIndex))}

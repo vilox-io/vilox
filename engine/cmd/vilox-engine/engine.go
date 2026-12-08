@@ -252,6 +252,7 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 	gateway := model.New(db, ev)
 	defer gateway.Close()
 	orch.SetModel(gateway)
+	go serveRetention(ctx, db)
 	media, e := authority.NewMedia(a, c.scrcpy)
 	if e != nil {
 		return e

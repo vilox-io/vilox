@@ -22,6 +22,7 @@ import (
 
 	"dev.vilox/engine/contracts"
 	"dev.vilox/engine/internal/casepkg"
+	"dev.vilox/engine/internal/envvars"
 	"dev.vilox/engine/internal/protocolsource"
 	"dev.vilox/engine/internal/providers"
 	"dev.vilox/engine/internal/rundir"
@@ -42,6 +43,7 @@ type RunRequest struct {
 	Scene       map[string]any
 	RerunOf     string
 	Environment map[string]any
+	Mode        string
 }
 
 type RunApp struct {
@@ -111,11 +113,50 @@ func (o *Orchestrator) StartFiles(ctx context.Context, workspace string, request
 	if err != nil {
 		return "", err
 	}
-	selections, entries, err := resolveRunCases(w.Root, request.Cases)
+	mode := request.Mode
+	if mode == "" {
+		mode = "reproduce"
+	}
+	if request.RerunOf == "" && mode != "reproduce" {
+		return "", errors.New("RUN_MODE_REQUIRES_RERUN")
+	}
+	if mode != "reproduce" && mode != "current" {
+		return "", errors.New("RUN_MODE_INVALID")
+	}
+	reproduce := request.RerunOf != "" && mode == "reproduce"
+	collectRoot := w.Root
+	var archivedSnapshot string
+	if reproduce {
+		// A reproduce run executes the frozen input of the run it reproduces,
+		// never the live workspace: the archived snapshot is the exact bundle
+		// the original run executed, and the archived files are what asset,
+		// data, mock and replay lookups resolve. Rebuilding either one from
+		// current workspace state would pair today's code with yesterday's
+		// bindings, which is the defect this mechanism exists to remove.
+		replayRun, err := rundir.Open(w.Root, request.RerunOf)
+		if err != nil {
+			return "", err
+		}
+		if !rundir.InputsSnapshotExists(replayRun.Dir()) {
+			return "", errors.New("RUN_REPRODUCE_INPUTS_UNAVAILABLE: RUN_INPUTS_NOT_ARCHIVED")
+		}
+		collectRoot = rundir.InputsWorkspaceRoot(replayRun.Dir())
+		archivedSnapshot = rundir.InputsSnapshotPath(replayRun.Dir())
+	}
+	selections, entries, err := resolveRunCases(collectRoot, request.Cases)
 	if err != nil {
 		return "", err
 	}
-	definition, err := o.Collect(ctx, workspace, entries, nil, request.Project)
+	var definition workersup.Definition
+	if archivedSnapshot != "" {
+		values, envErr := (&envvars.Service{Store: o.Store}).Resolve(ctx, workspace)
+		if envErr != nil {
+			return "", envErr
+		}
+		definition, err = o.Workers.AdoptSnapshot(archivedSnapshot, values)
+	} else {
+		definition, err = o.Collect(ctx, workspace, entries, nil, request.Project)
+	}
 	if err != nil {
 		return "", err
 	}
@@ -125,7 +166,7 @@ func (o *Orchestrator) StartFiles(ctx context.Context, workspace string, request
 			o.Workers.ReleaseDefinition(definition)
 		}
 	}()
-	cases, err := runCasesForManifest(w.Root, definition.Manifest, selections)
+	cases, err := runCasesForManifest(collectRoot, definition.Manifest, selections)
 	if err != nil {
 		return "", err
 	}
@@ -156,7 +197,7 @@ func (o *Orchestrator) StartFiles(ctx context.Context, workspace string, request
 		}
 	}
 	commits := request.Commits
-	if request.RerunOf == "" {
+	if !reproduce {
 		commits, err = o.resolveRunCommits(ctx, workspace, RunApp{
 			Platform: app.Platform, Source: app.Source, Build: app.Build,
 			Commit: app.Commit, Path: app.Path,
@@ -166,7 +207,7 @@ func (o *Orchestrator) StartFiles(ctx context.Context, workspace string, request
 		}
 	}
 	var bindings contracts.RunBindings
-	if request.RerunOf != "" {
+	if reproduce {
 		replay, err := o.ResolveReplayBindings(ctx, workspace, request.RerunOf)
 		if err != nil {
 			return "", err
@@ -219,6 +260,11 @@ func (o *Orchestrator) StartFiles(ctx context.Context, workspace string, request
 		return "", err
 	}
 	if err = rundir.WriteBindings(run, bindings); err != nil {
+		_ = run.Finish(rundir.StatusFailed)
+		o.publishRunUpdated(workspace, run.ID(), rundir.StatusFailed)
+		return "", err
+	}
+	if err = archiveRunInputs(collectRoot, run, entries, definition); err != nil {
 		_ = run.Finish(rundir.StatusFailed)
 		o.publishRunUpdated(workspace, run.ID(), rundir.StatusFailed)
 		return "", err
@@ -692,10 +738,13 @@ func (o *Orchestrator) CancelFileRun(ctx context.Context, workspace, runID strin
 	return nil
 }
 
-func (o *Orchestrator) RerunFileRun(ctx context.Context, workspace, runID string, cells []RunCellRef) (string, error) {
+func (o *Orchestrator) RerunFileRun(ctx context.Context, workspace, runID string, cells []RunCellRef, mode string) (string, error) {
 	w, err := o.Workspace(ctx, workspace)
 	if err != nil {
 		return "", err
+	}
+	if mode == "" {
+		mode = "reproduce"
 	}
 	run, err := rundir.Open(w.Root, runID)
 	if err != nil {
@@ -708,6 +757,20 @@ func (o *Orchestrator) RerunFileRun(ctx context.Context, workspace, runID string
 	}
 	if len(paths) == 0 || len(devices) == 0 {
 		return "", errors.New("RUN_RERUN_EMPTY")
+	}
+	if mode == "current" {
+		return o.StartFiles(ctx, workspace, RunRequest{
+			Cases: paths, Devices: devices, Cells: selected, Kind: plan.Kind, Repeat: plan.Repeat,
+			Order: plan.Order, Seed: plan.Seed,
+			App: RunApp{
+				Platform: plan.App.Platform, Source: plan.App.Source,
+				Build: plan.App.Build, Commit: plan.App.Commit, Path: plan.App.Path,
+			},
+			Scene: plan.Scene, Environment: plan.Environment, RerunOf: runID, Mode: mode,
+		})
+	}
+	if err = rundir.StageInputsWorkspace(run.Dir()); err != nil {
+		return "", errors.New("RUN_REPRODUCE_INPUTS_UNAVAILABLE: " + err.Error())
 	}
 	return o.StartFiles(ctx, workspace, RunRequest{
 		Cases: paths, Devices: devices, Cells: selected, Kind: plan.Kind, Repeat: plan.Repeat,
@@ -785,6 +848,59 @@ func runCaseSelector(item rundir.Case) string {
 		return item.Path + "#" + item.TestID
 	}
 	return item.Path
+}
+
+// archiveRunInputs freezes the execution input of one run into its inputs/
+// subtree: the collected worker snapshot (the exact bundled bytecode being
+// executed) plus one original copy of every file casepkg resolves for the
+// run's entries, keyed by workspace-relative path. After this point the run
+// record answers "what did we execute" on its own; nothing later reads the
+// live workspace to reconstruct the input.
+func archiveRunInputs(root string, run *rundir.Run, entries []string, definition workersup.Definition) error {
+	if definition.SnapshotPath == "" {
+		return errors.New("RUN_INPUTS_SNAPSHOT_MISSING")
+	}
+	if err := rundir.WriteInputsSnapshot(run.Dir(), definition.SnapshotPath); err != nil {
+		return err
+	}
+	collection, err := casepkg.Collect(casepkg.CollectRequest{
+		Root:    root,
+		Entries: entries,
+		ID:      "run-inputs",
+		App: casepkg.App{
+			ID:        "run-inputs",
+			Platforms: []string{"android", "ios", "harmony"},
+		},
+	})
+	if err != nil {
+		return err
+	}
+	files := make([]rundir.InputsFile, 0, len(collection.Files))
+	for _, item := range collection.Files {
+		name, err := workspacePath(root, item.Source)
+		if err != nil {
+			return err
+		}
+		data, err := os.ReadFile(item.Source)
+		if err != nil {
+			return err
+		}
+		if err := rundir.WriteInputsFile(run.Dir(), name, data); err != nil {
+			return err
+		}
+		files = append(files, rundir.InputsFile{
+			Path: name, Source: item.Source, Kind: item.Kind,
+			Size: int64(len(data)), SHA256: rundir.HashBytes(data),
+		})
+	}
+	if err := rundir.WriteInputsManifest(run.Dir(), files); err != nil {
+		return err
+	}
+	// The run executes against the staged copy so that workspace edits after
+	// the run starts cannot change what mid-run cells observe; reproduce
+	// restages from the same immutable inputs and therefore sees identical
+	// bytes.
+	return rundir.StageInputsWorkspace(run.Dir())
 }
 
 // TriageFileRun reads one cell's steps.jsonl and failure evidence.
@@ -918,16 +1034,27 @@ func (o *Orchestrator) ExportFileRun(ctx context.Context, workspace, runID strin
 		return "", err
 	}
 	files["bundle.json"] = append(raw, '\n')
-	casePaths := []string{}
-	for _, item := range exportedPlan.Cases {
-		casePaths = append(casePaths, item.Path)
-	}
-	sources, err := collectRunSources(w.Root, casePaths)
+	sources, err := frozenRunInputs(run)
 	if err != nil {
 		return "", err
 	}
 	for name, data := range sources {
 		files[name] = data
+	}
+	// The frozen snapshot travels with the export so the reproduction can be
+	// inspected and re-executed on another machine without recollecting the
+	// author's current workspace. inputs/manifest.json records what was
+	// frozen; inputs/files/** is the same content already written under its
+	// workspace-relative names above, so it is not duplicated in the zip.
+	if rundir.InputsSnapshotExists(run.Dir()) {
+		snapshotRaw, err := os.ReadFile(rundir.InputsSnapshotPath(run.Dir()))
+		if err != nil {
+			return "", err
+		}
+		files[path.Join(rundir.InputsDir, "snapshot.json")] = snapshotRaw
+		if manifestRaw, err := os.ReadFile(filepath.Join(run.Dir(), rundir.InputsDir, "manifest.json")); err == nil {
+			files[path.Join(rundir.InputsDir, "manifest.json")] = manifestRaw
+		}
 	}
 	result := fileResult{RunID: run.ID(), Status: run.Record().Status, Cells: results}
 	resultRaw, err := json.MarshalIndent(result, "", "  ")
@@ -1054,30 +1181,26 @@ func exportSelection(plan rundir.Plan, results []rundir.CellResult, cells []RunC
 	return cases, devices, selected, nil
 }
 
-func collectRunSources(root string, entries []string) (map[string][]byte, error) {
-	collection, err := casepkg.Collect(casepkg.CollectRequest{
-		Root:    root,
-		Entries: entries,
-		ID:      "run-export",
-		App: casepkg.App{
-			ID:        "run-export",
-			Platforms: []string{"android", "ios", "harmony"},
-		},
-	})
+// frozenRunInputs reads the input files the run archived at creation, keyed
+// by workspace-relative path. Runs created before input archiving have no
+// manifest and fail explicitly: reading the live workspace here would export
+// today's code under yesterday's runId, which is the defect this mechanism
+// exists to remove.
+func frozenRunInputs(run *rundir.Run) (map[string][]byte, error) {
+	manifest, err := rundir.ReadInputsManifest(run.Dir())
 	if err != nil {
 		return nil, err
 	}
+	if len(manifest.Files) == 0 {
+		return nil, errors.New("RUN_INPUTS_NOT_ARCHIVED")
+	}
 	files := map[string][]byte{}
-	for _, item := range collection.Files {
-		name, err := workspacePath(root, item.Source)
+	for _, item := range manifest.Files {
+		data, err := os.ReadFile(rundir.InputsFilePath(run.Dir(), item.Path))
 		if err != nil {
 			return nil, err
 		}
-		data, err := os.ReadFile(item.Source)
-		if err != nil {
-			return nil, err
-		}
-		files[name] = data
+		files[item.Path] = data
 	}
 	return files, nil
 }

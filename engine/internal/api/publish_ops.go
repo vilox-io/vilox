@@ -65,12 +65,24 @@ func (s *Server) publishInput(ctx context.Context, workspace string, ref contrac
 		return publish.Input{}, errors.New("PUBLISH_TARGET_SOURCE_NOT_FOUND")
 	}
 	if localPath != "" {
-		if ref.Kind != "plugin" || ref.SourceID != "" {
-			return publish.Input{}, errors.New("PUBLISH_LOCAL_PLUGIN_REQUIRED")
+		if ref.SourceID != "" {
+			return publish.Input{}, errors.New("PUBLISH_LOCAL_SOURCE_ID_REQUIRED")
 		}
-		input, err := publish.LocalPluginDirectoryInput(ctx, localPath)
-		if err != nil {
-			return publish.Input{}, err
+		var input publish.Input
+		var err error
+		switch ref.Kind {
+		case "plugin":
+			input, err = publish.LocalPluginDirectoryInput(ctx, localPath)
+			if err != nil {
+				return publish.Input{}, err
+			}
+		case "resource":
+			input, err = publish.LocalResourceInput(localPath)
+			if err != nil {
+				return publish.Input{}, err
+			}
+		default:
+			return publish.Input{}, errors.New("PUBLISH_LOCAL_KIND_UNSUPPORTED")
 		}
 		if ref.EntryID != "" && ref.EntryID != input.EntryID {
 			return publish.Input{}, errors.New("PUBLISH_ENTRY_ID_MISMATCH")

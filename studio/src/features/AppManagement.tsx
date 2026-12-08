@@ -85,7 +85,7 @@ export function AppManagement({
     setBusy(true);
     setError("");
     try {
-      const path = await uploadEngineFile(file);
+      const path = await uploadEngineFile(workspace, file);
       await installApp(workspace, device.deviceId, path);
       setApps(await listApps(workspace, device.deviceId));
       setFile(null);

@@ -231,6 +231,7 @@ func (s *Server) Serve(ctx context.Context, ready func() error) (result error) {
 	mux.HandleFunc("GET /v1/events", s.events)
 	mux.HandleFunc("GET /v1/files", s.file)
 	mux.HandleFunc("GET /v1/logs", s.deviceLogs)
+	mux.HandleFunc("POST /v1/uploads", s.upload)
 	s.server = &http.Server{Handler: s.closesWhenHandedOff(mux), ReadHeaderTimeout: 5 * time.Second, MaxHeaderBytes: 1 << 16, BaseContext: func(net.Listener) context.Context {
 		return serveCtx
 	}, ConnContext: func(ctx context.Context, connection net.Conn) context.Context {

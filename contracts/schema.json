@@ -489,9 +489,10 @@
          "code",
          "knowledge",
          "protobuf-descriptor-set",
-         "mock-rules"
+         "mock-rules",
+         "dataset"
         ],
-        "description": "Component classification owned by the source. Plugins emit action or command; cases emit file roles case/helper/data/baseline/mock; resources emit the asset kind protocol/code/knowledge/protobuf-descriptor-set/mock-rules. Closed enum so scan output and frontend rendering stay consistent."
+        "description": "Component classification owned by the source. Plugins emit action or command; cases emit file roles case/helper/data/baseline/mock; resources emit the asset kind protocol/code/knowledge/protobuf-descriptor-set/mock-rules/dataset. Closed enum so scan output and frontend rendering stay consistent."
        },
        "name": {
         "type": "string",
@@ -3587,6 +3588,9 @@
     },
     {
      "$ref": "#/$defs/AttemptPluginCall"
+    },
+    {
+     "$ref": "#/$defs/AttemptResourceRead"
     }
    ]
   },
@@ -11629,6 +11633,105 @@
    "additionalProperties": false,
    "description": "The immutable plan part of run.json, as written by engine/internal/rundir."
   },
+  "StorageSettings": {
+   "type": "object",
+   "description": "Engine-local retention policy for finished run artifacts under every workspace. Age and capacity are independent limits; either one can trigger cleanup.",
+   "properties": {
+    "retentionDays": {
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 3650,
+     "description": "Finished runs older than this many days are deleted. Runs without a terminal finishedAt timestamp are never deleted by age."
+    },
+    "maxBytes": {
+     "type": "integer",
+     "minimum": 1048576,
+     "description": "Maximum total bytes retained in workspace runs/ directories. When exceeded, oldest finished runs are deleted first until usage is at or below this value."
+    },
+    "updatedAt": {
+     "type": "string",
+     "description": "RFC3339 time the settings were last written; empty when defaults have never been saved."
+    }
+   },
+   "required": [
+    "retentionDays",
+    "maxBytes"
+   ],
+   "additionalProperties": false
+  },
+  "StorageUsageWorkspace": {
+   "type": "object",
+   "properties": {
+    "workspaceId": {
+     "type": "string"
+    },
+    "name": {
+     "type": "string"
+    },
+    "root": {
+     "type": "string"
+    },
+    "bytes": {
+     "type": "integer",
+     "description": "Total bytes currently used by this workspace's runs/ directory."
+    },
+    "runs": {
+     "type": "integer",
+     "description": "Run directories currently present for this workspace."
+    }
+   },
+   "required": [
+    "workspaceId",
+    "name",
+    "root",
+    "bytes",
+    "runs"
+   ],
+   "additionalProperties": false
+  },
+  "StorageStatus": {
+   "type": "object",
+   "properties": {
+    "settings": {
+     "$ref": "#/$defs/StorageSettings"
+    },
+    "totalBytes": {
+     "type": "integer",
+     "description": "Total bytes currently used by all workspace runs/ directories."
+    },
+    "runCount": {
+     "type": "integer",
+     "description": "Total run directories currently present across workspaces."
+    },
+    "workspaces": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/StorageUsageWorkspace"
+     }
+    },
+    "lastCleanupAt": {
+     "type": "string",
+     "description": "RFC3339 time the last automatic or manual cleanup evaluation completed; empty when none has completed."
+    },
+    "lastCleanupRemovedRuns": {
+     "type": "integer",
+     "description": "Run directories removed by the most recent cleanup evaluation."
+    },
+    "lastCleanupFreedBytes": {
+     "type": "integer",
+     "description": "Bytes freed by the most recent cleanup evaluation."
+    }
+   },
+   "required": [
+    "settings",
+    "totalBytes",
+    "runCount",
+    "workspaces",
+    "lastCleanupRemovedRuns",
+    "lastCleanupFreedBytes"
+   ],
+   "additionalProperties": false
+  },
   "EngineStatus": {
    "type": "object",
    "properties": {
@@ -13965,6 +14068,79 @@
     "params"
    ],
    "additionalProperties": false
+  },
+  "ResourceContent": {
+   "type": "object",
+   "description": "Content of one file inside a catalog resource at the exact revision locked by the run binding.",
+   "properties": {
+    "source": {
+     "type": "string",
+     "minLength": 1,
+     "description": "Resource entry ID that supplied the content."
+    },
+    "revision": {
+     "type": "string",
+     "minLength": 1,
+     "description": "Exact immutable revision read for the run binding."
+    },
+    "path": {
+     "type": "string",
+     "minLength": 1,
+     "description": "Slash-separated path inside the resource."
+    },
+    "body": {
+     "type": "string",
+     "description": "Canonical standard base64 of the exact file bytes. Consumers decode before parsing text, JSON or CSV."
+    }
+   },
+   "required": [
+    "source",
+    "revision",
+    "path",
+    "body"
+   ],
+   "additionalProperties": false
+  },
+  "AttemptResourceReadParams": {
+   "type": "object",
+   "properties": {
+    "input": {
+     "type": "string",
+     "minLength": 1,
+     "description": "Resource binding input name declared for this run, not a filesystem path."
+    },
+    "path": {
+     "type": "string",
+     "minLength": 1,
+     "description": "Slash-separated relative path inside the bound resource."
+    }
+   },
+   "required": [
+    "input",
+    "path"
+   ],
+   "additionalProperties": false
+  },
+  "AttemptResourceRead": {
+   "type": "object",
+   "properties": {
+    "attemptId": {
+     "type": "string",
+     "minLength": 1
+    },
+    "operation": {
+     "const": "resource.read"
+    },
+    "params": {
+     "$ref": "#/$defs/AttemptResourceReadParams"
+    }
+   },
+   "required": [
+    "attemptId",
+    "operation",
+    "params"
+   ],
+   "additionalProperties": false
   }
  },
  "x-methods": {
@@ -15097,9 +15273,18 @@
       "type": "string",
       "description": "Original run ID."
      },
+     "mode": {
+      "type": "string",
+      "enum": [
+       "reproduce",
+       "current"
+      ],
+      "default": "reproduce",
+      "description": "Execution input selection. reproduce reruns the exact input archived with the original run: frozen worker snapshot, case sources, data files, baselines, mocks and the run-bound resource revisions. current ignores archived execution inputs, collects the current workspace source again and resolves bindings from the current workspace; only the case/device selection, repeat count and ordering choice carry over. Omit for reproduce."
+     },
      "cells": {
       "type": "array",
-      "description": "Test-level cells to rerun as {caseId, deviceId}, where caseId is the run case path#testId shown in result.json; omitted reruns the failed cells.",
+      "description": "Test-level cells to rerun as object entries {caseId, deviceId}, where caseId is the run case path#testId shown in result.json; omitted reruns the failed cells.",
       "items": {
        "type": "object",
        "properties": {
@@ -15126,7 +15311,7 @@
    "workspace": "required",
    "cli": "run rerun",
    "mcp": "vilox_run",
-   "description": "Rerun failed cells or the selected cells.",
+   "description": "Rerun failed or selected cells. By default the rerun reproduces the original run's archived inputs; mode=current recollects the live workspace instead.",
    "mcpPolicy": "run",
    "result": {
     "type": "object",
@@ -16308,7 +16493,7 @@
      },
      "publishLocalPath": {
       "type": "string",
-      "description": "Absolute path of a local plugin source directory to publish. When set with a publish action whose entry has no upstream sourceId, the publish reads this directory instead of a catalog package."
+      "description": "Absolute local source path to publish. For kind=plugin with entry.sourceId empty this is a plugin source directory. For kind=resource with entry.sourceId empty this is either a directory containing asset.json or the asset.json file itself. When set, the publish reads this local input instead of a catalog package."
      }
     },
     "required": [
@@ -16338,7 +16523,7 @@
      },
      "publishLocalPath": {
       "type": "string",
-      "description": "Absolute path of a local plugin source directory to publish. Mirrors catalog.plan's publishLocalPath for the apply step."
+      "description": "Absolute local source path to publish. For kind=plugin with entry.sourceId empty this is a plugin source directory. For kind=resource with entry.sourceId empty this is either a directory containing asset.json or the asset.json file itself. Mirrors catalog.plan's publishLocalPath for the apply step."
      }
     },
     "required": [
@@ -17053,6 +17238,76 @@
    "mcpPolicy": "view",
    "result": {
     "$ref": "#/$defs/ModelSettings"
+   }
+  },
+  "engine.storageStatus": {
+   "scope": "view",
+   "mutates": false,
+   "human": false,
+   "params": {
+    "type": "object",
+    "properties": {},
+    "required": [],
+    "additionalProperties": true
+   },
+   "workspace": "optional",
+   "cli": "engine storage-status",
+   "mcp": "vilox_engine",
+   "description": "Read the Engine-local run artifact retention settings, current disk usage, and latest cleanup result.",
+   "mcpPolicy": "view",
+   "result": {
+    "$ref": "#/$defs/StorageStatus"
+   }
+  },
+  "engine.storageSet": {
+   "scope": "view",
+   "mutates": true,
+   "human": false,
+   "params": {
+    "type": "object",
+    "properties": {
+     "retentionDays": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 3650,
+      "description": "Finished runs older than this many days are deleted. Defaults to 7."
+     },
+     "maxBytes": {
+      "type": "integer",
+      "minimum": 1048576,
+      "description": "Maximum total bytes retained in workspace runs/ directories. Defaults to 10737418240 (10 GiB)."
+     }
+    },
+    "required": [],
+    "additionalProperties": false
+   },
+   "workspace": "optional",
+   "cli": "engine storage-set",
+   "mcp": "vilox_engine",
+   "description": "Update the Engine-local run artifact retention policy. Omitted fields keep their current values; defaults are 7 days and 10 GiB.",
+   "mcpPolicy": "view",
+   "result": {
+    "$ref": "#/$defs/StorageStatus"
+   }
+  },
+  "engine.storageCleanup": {
+   "scope": "view",
+   "mutates": true,
+   "human": false,
+   "destructive": true,
+   "params": {
+    "type": "object",
+    "properties": {},
+    "required": [],
+    "additionalProperties": true
+   },
+   "workspace": "optional",
+   "cli": "engine storage-cleanup",
+   "mcp": "vilox_engine",
+   "description": "Run retention cleanup now: delete finished run directories exceeding the age or capacity policy and return the refreshed storage state.",
+   "mcpPolicy": "view",
+   "result": {
+    "$ref": "#/$defs/StorageStatus"
    }
   },
   "engine.status": {

@@ -452,7 +452,7 @@ func (o *Orchestrator) networkMock(ctx context.Context, c *cellRun, params map[s
 		if err := json.Unmarshal(encoded, &selections); err != nil {
 			return stepOutcome{Err: errors.New("MOCK_SELECTIONS_INVALID")}
 		}
-		named, err := netplane.CompileNamed(c.workspace.Root, selections)
+		named, err := netplane.CompileNamed(c.inputsRoot, selections)
 		if err != nil {
 			return stepOutcome{Err: err}
 		}
@@ -520,11 +520,11 @@ func (o *Orchestrator) networkReplay(ctx context.Context, c *cellRun, params map
 		return stepOutcome{Err: errors.New("CAPTURE_UNAVAILABLE")}
 	}
 	assetPath := getString(params, "assetPath")
-	relative, err := workspacePath(c.workspace.Root, assetPath)
+	relative, err := workspacePath(c.inputsRoot, assetPath)
 	if err != nil {
 		return stepOutcome{Err: errors.New("NETWORK_REPLAY_ASSET_REQUIRED")}
 	}
-	body, err := os.ReadFile(filepath.Join(c.workspace.Root, filepath.FromSlash(relative)))
+	body, err := os.ReadFile(filepath.Join(c.inputsRoot, filepath.FromSlash(relative)))
 	if err != nil {
 		return stepOutcome{Err: err}
 	}

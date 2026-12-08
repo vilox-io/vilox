@@ -185,6 +185,12 @@ func Handler(c *client.Client, origin, prefix string, assets fs.FS, screen http.
 		}
 		operatorProxy.ServeHTTP(w, r)
 	})
+	mux.HandleFunc("POST /v1/uploads", func(w http.ResponseWriter, r *http.Request) {
+		if !authorize(w, r) {
+			return
+		}
+		operatorProxy.ServeHTTP(w, r)
+	})
 	mux.HandleFunc("GET /v1/video", func(w http.ResponseWriter, r *http.Request) {
 		if !authorize(w, r) {
 			return
