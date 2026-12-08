@@ -321,7 +321,10 @@ def _build_plugin(output, work, build_id, selection, sign_identity, runner_profi
     shutil.copytree(ROOT / 'engine', host, ignore=IGNORED)
     (runtime / 'bin').mkdir(parents=True)
     for name in ['vilox-engine', 'vilox'] + (['vilox-ios-webinspector'] if sys.platform == 'darwin' else []):
-        run(['go', 'build', '-trimpath', '-o', runtime / 'bin' / name, './cmd/' + name], cwd=host)
+        command = ['go', 'build', '-trimpath']
+        if name == 'vilox':
+            command += ['-ldflags', '-X main.buildVersion=' + version]
+        run(command + ['-o', runtime / 'bin' / name, './cmd/' + name], cwd=host)
     if sign_identity:
         write_json(output / 'development-signing.json', sign_binaries(runtime / 'bin', sign_identity))
     signing = verify_binaries(runtime / 'bin', selection)

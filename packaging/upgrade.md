@@ -31,6 +31,43 @@ Go 是唯一安装 writer：读取 runtime manifest，校验必需组件和实�
 复制到 `versions/<version>-<installationId>/` 后发布 `active.json`。安装不会
 覆盖既有版本；组件缺失、入口冲突或协议不匹配时明确失败。
 
+## GitHub Releases 发布链
+
+发布源是 GitHub 最新正式 Release 的 `update.json`：
+`https://github.com/vilox-io/vilox/releases/latest/download/update.json`。
+这个文件保持现有的单发布清单格式，`asset` 指向同一 Release 的完整
+`vilox-<version>-darwin-arm64.tar.gz`；`signed.sums` 是该归档的 SHA256SUMS，
+`signed.sig` 是发布密钥对 `vilox release <version>\n<sums>` 的 ed25519
+签名。Engine 只信任签名，不信任 GitHub 页面或清单里的哈希。
+
+发布密钥的私钥只存在发布机和 GitHub Actions secret
+`VILOX_RELEASE_SIGNING_KEY`，仓库只保存公钥。轮换密钥需要先发布一个内置新
+公钥的 Engine 版本；旧版本没有新公钥，不会接受新密钥的签名，不要直接替换
+私钥。
+
+本地生成 release 资产（需要构建好的 runtime payload 和私钥，私钥权限必须是 600）：
+
+```sh
+go run packaging/release_sign.go keygen --output ~/vilox-release-signing-key.pem
+python3 packaging/release.py public-key --key ~/vilox-release-signing-key.pem
+python3 packaging/release.py sign \
+  --runtime .checks/plugin-candidate/plugin/runtime \
+  --version 0.1.0 --tag v0.1.0 \
+  --output dist/release \
+  --signing-key ~/vilox-release-signing-key.pem
+```
+
+`.github/workflows/release.yml` 在 `v*` tag 上运行。它使用带
+`vilox-release` 标签的 arm64 macOS 自托管 runner，因为完整 payload 需要
+DevEco/OpenHarmony SDK、Android SDK、Xcode 和本地 Harmony 签名配置；GitHub
+托管的通用 macOS runner 不包含这些工具。Runner 需要预先准备
+`packaging/upgrade.md` 所列工具链，并在仓库 secret 中提供
+`VILOX_HARMONY_SIGNING_PROFILE`（DevEco `build-profile.json5` 内容）。
+工作流用 `--unsigned --without-ios-physical` 构建 macOS 模拟器、
+Android 和 HarmonyOS 载荷；iOS 真机 Runner 需要 Apple 签名证书，未纳入
+开源自动发布。构建并验证 payload 后，工作流签名并调用 `gh release create`
+上传归档、`SHA256SUMS`、`SHA256SUMS.sig` 和 `update.json`。
+
 升级或切换承载 Engine 的载荷前，用 `vilox engine status` 核对当前实例；需要
 正常结束其工作时使用 `vilox engine stop --drain --wait`。安装器不把宿主进程
 消失等同于设备操作已经结束。
