@@ -620,7 +620,7 @@ func prepareWorkspacePackages(ctx context.Context, m Manager, values []Workspace
 		entry := value
 		var manifest Manifest
 		if value.Source != "" && value.Entry.Kind == "plugin" {
-			inspection, digest, err := inspectWorkspaceCatalogPackage(ctx, value)
+			inspection, digest, err := inspectWorkspaceCatalogPackage(ctx, value, true)
 			if err != nil {
 				return nil, err
 			}
@@ -683,7 +683,7 @@ func prepareWorkspacePackages(ctx context.Context, m Manager, values []Workspace
 	return packages, nil
 }
 
-func inspectWorkspaceCatalogPackage(ctx context.Context, value WorkspaceCatalogPackage) (Manifest, string, error) {
+func inspectWorkspaceCatalogPackage(ctx context.Context, value WorkspaceCatalogPackage, verifyDigest bool) (Manifest, string, error) {
 	if err := ctx.Err(); err != nil {
 		return Manifest{}, "", err
 	}
@@ -694,12 +694,15 @@ func inspectWorkspaceCatalogPackage(ctx context.Context, value WorkspaceCatalogP
 	if err != nil {
 		return Manifest{}, "", fmt.Errorf("CATALOG_PACKAGE_INVALID: %s: %w", value.Entry.EntryID, err)
 	}
-	digest, err := packageHash(value.Source)
-	if err != nil {
-		return Manifest{}, "", err
-	}
-	if value.Digest != "" && digest != value.Digest {
-		return Manifest{}, "", errors.New("CATALOG_PACKAGE_DIGEST_MISMATCH")
+	var digest string
+	if verifyDigest {
+		digest, err = catalogTrackedDirectoryDigest(ctx, value.Source)
+		if err != nil {
+			return Manifest{}, "", err
+		}
+		if value.Digest != "" && digest != value.Digest {
+			return Manifest{}, "", errors.New("CATALOG_PACKAGE_DIGEST_MISMATCH")
+		}
 	}
 	return manifest, digest, nil
 }
@@ -1017,7 +1020,7 @@ func (m Manager) CatalogApply(ctx context.Context, workspaceID string, requested
 			continue
 		}
 		if value.Digest != "" {
-			sourceDigest, err := packageHash(value.Source)
+			sourceDigest, err := catalogTrackedDirectoryDigest(ctx, value.Source)
 			if err != nil {
 				return contracts.CatalogPlan{}, err
 			}
@@ -1043,7 +1046,7 @@ func (m Manager) CatalogApply(ctx context.Context, workspaceID string, requested
 		toInstall[index].Source = built
 	}
 	for _, value := range toInstall {
-		manifest, _, err := inspectWorkspaceCatalogPackage(ctx, value)
+		manifest, _, err := inspectWorkspaceCatalogPackage(ctx, value, false)
 		if err != nil {
 			return contracts.CatalogPlan{}, err
 		}

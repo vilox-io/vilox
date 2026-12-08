@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"net/url"
 	"os"
 	"os/exec"
@@ -178,7 +177,7 @@ func runGit(ctx context.Context, args ...string) ([]byte, error) {
 	return stdout.Bytes(), nil
 }
 
-func (source GitSource) readCatalog(snapshotRoot string) (catalogScan, error) {
+func (source GitSource) readCatalog(ctx context.Context, snapshotRoot string) (catalogScan, error) {
 	root, err := resolveCatalogPackage(snapshotRoot, source.Directory)
 	if errors.Is(err, os.ErrNotExist) {
 		return catalogScan{}, fmt.Errorf("CATALOG_SOURCE_DIRECTORY_NOT_FOUND: %s", source.Directory)
@@ -189,7 +188,7 @@ func (source GitSource) readCatalog(snapshotRoot string) (catalogScan, error) {
 	var scan catalogScan
 	switch source.Kind {
 	case "plugin":
-		scan, err = readViloxPluginCatalog(root, source.ID)
+		scan, err = readViloxPluginCatalog(ctx, root, source.ID)
 	case "case":
 		var entries []CatalogEntry
 		entries, err = readCaseCatalog(root, source.ID)
@@ -256,31 +255,32 @@ func resolveCatalogPackage(root, relativePath string) (string, error) {
 	return evaluatedTarget, nil
 }
 
-func catalogDirectoryDigest(root string) (string, error) {
-	names := []string{}
-	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if entry.IsDir() {
-			return nil
-		}
-		info, err := entry.Info()
-		if err != nil {
-			return err
-		}
-		if !info.Mode().IsRegular() {
-			return nil
-		}
-		relativePath, err := filepath.Rel(root, path)
-		if err != nil {
-			return err
-		}
-		names = append(names, filepath.ToSlash(relativePath))
-		return nil
-	})
+// catalogTrackedDirectoryDigest hashes the contents of tracked files only.
+// Catalog checkouts keep ignored local build outputs in the worktree, so
+// walking the directory directly makes the same upstream source produce
+// different revisions on different machines.
+func catalogTrackedDirectoryDigest(ctx context.Context, root string) (string, error) {
+	tracked, err := runGit(ctx, "-C", root, "ls-files", "--cached", "-z", "--", ".")
 	if err != nil {
 		return "", err
+	}
+	names := []string{}
+	for _, name := range strings.Split(string(tracked), "\x00") {
+		if name == "" {
+			continue
+		}
+		relativePath := filepath.FromSlash(name)
+		if !filepath.IsLocal(relativePath) {
+			return "", fmt.Errorf("CATALOG_TRACKED_PATH_INVALID: %s", name)
+		}
+		info, err := os.Lstat(filepath.Join(root, relativePath))
+		if err != nil {
+			return "", err
+		}
+		if !info.Mode().IsRegular() {
+			continue
+		}
+		names = append(names, name)
 	}
 	sort.Strings(names)
 	hash := sha256.New()

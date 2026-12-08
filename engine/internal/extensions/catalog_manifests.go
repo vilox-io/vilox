@@ -1,6 +1,7 @@
 package extensions
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -52,7 +53,7 @@ func CatalogManifestPath(kind, directory, id string) string {
 	}
 }
 
-func readViloxPluginCatalog(root, sourceID string) (catalogScan, error) {
+func readViloxPluginCatalog(ctx context.Context, root, sourceID string) (catalogScan, error) {
 	items, err := os.ReadDir(root)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -93,7 +94,7 @@ func readViloxPluginCatalog(root, sourceID string) (catalogScan, error) {
 			scan.reject(entryID, path.Join(relativeDirectory, "plugin.json"), fmt.Errorf("VILOX_PLUGIN_VERSION_INVALID: %s: %s", entryID, manifest.Version))
 			continue
 		}
-		digest, err := catalogDirectoryDigest(packageRoot)
+		digest, err := catalogTrackedDirectoryDigest(ctx, packageRoot)
 		if err != nil {
 			scan.reject(entryID, relativeDirectory, fmt.Errorf("VILOX_PLUGIN_DIGEST_FAILED: %s: %w", entryID, err))
 			continue

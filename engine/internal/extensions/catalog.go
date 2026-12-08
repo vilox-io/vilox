@@ -121,7 +121,7 @@ func BuildCatalog(ctx context.Context, sources []GitSource) (Catalog, error) {
 		var scan catalogScan
 		err := snapshot.Error
 		if err == nil {
-			scan, err = source.readCatalog(snapshot.Root)
+			scan, err = source.readCatalog(ctx, snapshot.Root)
 		}
 		if err != nil {
 			state.Error = err.Error()
