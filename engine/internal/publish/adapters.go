@@ -10,9 +10,9 @@ import (
 	"path/filepath"
 	"unicode/utf8"
 
-	"dev.vilox/engine/contracts"
-	"dev.vilox/engine/internal/casepkg"
-	"dev.vilox/engine/internal/extensions"
+	"github.com/vilox-io/vilox/engine/contracts"
+	"github.com/vilox-io/vilox/engine/internal/casepkg"
+	"github.com/vilox-io/vilox/engine/internal/extensions"
 )
 
 func (input Input) WithTarget(source extensions.GitSource) (Input, error) {

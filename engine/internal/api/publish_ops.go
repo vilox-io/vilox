@@ -8,10 +8,10 @@ import (
 	"path/filepath"
 	"strings"
 
-	"dev.vilox/engine/contracts"
-	"dev.vilox/engine/internal/casepkg"
-	"dev.vilox/engine/internal/extensions"
-	"dev.vilox/engine/internal/publish"
+	"github.com/vilox-io/vilox/engine/contracts"
+	"github.com/vilox-io/vilox/engine/internal/casepkg"
+	"github.com/vilox-io/vilox/engine/internal/extensions"
+	"github.com/vilox-io/vilox/engine/internal/publish"
 )
 
 func hasPublishAction(items []contracts.CatalogPlanItem) bool {

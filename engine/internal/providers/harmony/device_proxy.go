@@ -9,9 +9,9 @@ import (
 	"strings"
 	"time"
 
-	"dev.vilox/engine/contracts"
-	"dev.vilox/engine/internal/providers"
-	"dev.vilox/engine/internal/proxyroute"
+	"github.com/vilox-io/vilox/engine/contracts"
+	"github.com/vilox-io/vilox/engine/internal/providers"
+	"github.com/vilox-io/vilox/engine/internal/proxyroute"
 )
 
 // HarmonyOS has no command that sets the WLAN proxy. A simulator reaches the

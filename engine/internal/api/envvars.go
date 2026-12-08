@@ -4,8 +4,8 @@ import (
 	"context"
 	"errors"
 
-	"dev.vilox/engine/contracts"
-	"dev.vilox/engine/internal/envvars"
+	"github.com/vilox-io/vilox/engine/contracts"
+	"github.com/vilox-io/vilox/engine/internal/envvars"
 )
 
 func (s *Server) envVarsService() *envvars.Service {

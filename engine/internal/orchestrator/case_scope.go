@@ -14,10 +14,10 @@ import (
 	"strconv"
 	"strings"
 
-	"dev.vilox/engine/contracts"
-	"dev.vilox/engine/internal/recording"
-	"dev.vilox/engine/internal/rundir"
-	"dev.vilox/engine/internal/workersup"
+	"github.com/vilox-io/vilox/engine/contracts"
+	"github.com/vilox-io/vilox/engine/internal/recording"
+	"github.com/vilox-io/vilox/engine/internal/rundir"
+	"github.com/vilox-io/vilox/engine/internal/workersup"
 )
 
 type CaseSummary struct {

@@ -6,8 +6,8 @@ import (
 	"errors"
 	"strings"
 
-	"dev.vilox/engine/contracts"
-	"dev.vilox/engine/internal/store"
+	"github.com/vilox-io/vilox/engine/contracts"
+	"github.com/vilox-io/vilox/engine/internal/store"
 )
 
 const sessionKind = "agent_session"

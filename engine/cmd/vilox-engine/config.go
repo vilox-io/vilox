@@ -7,9 +7,9 @@ import (
 	"os"
 	"path/filepath"
 
-	"dev.vilox/engine/internal/client"
-	"dev.vilox/engine/internal/payload"
-	"dev.vilox/engine/internal/runtimecontrol"
+	"github.com/vilox-io/vilox/engine/internal/client"
+	"github.com/vilox-io/vilox/engine/internal/payload"
+	"github.com/vilox-io/vilox/engine/internal/runtimecontrol"
 )
 
 type config struct {

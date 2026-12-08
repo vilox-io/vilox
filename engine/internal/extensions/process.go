@@ -12,9 +12,9 @@ import (
 	"syscall"
 	"time"
 
-	"dev.vilox/engine/contracts"
-	"dev.vilox/engine/internal/envvars"
-	"dev.vilox/engine/internal/processgroup"
+	"github.com/vilox-io/vilox/engine/contracts"
+	"github.com/vilox-io/vilox/engine/internal/envvars"
+	"github.com/vilox-io/vilox/engine/internal/processgroup"
 )
 
 // processCodes names the failures a declared plugin contribution can report.

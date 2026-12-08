@@ -19,7 +19,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"dev.vilox/engine/internal/store"
+	"github.com/vilox-io/vilox/engine/internal/store"
 	"golang.org/x/net/http2"
 )
 

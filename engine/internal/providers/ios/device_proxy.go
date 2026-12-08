@@ -3,7 +3,7 @@ package ios
 import (
 	"context"
 
-	"dev.vilox/engine/contracts"
+	"github.com/vilox-io/vilox/engine/contracts"
 )
 
 // iOS capture never sets a device proxy programmatically: simulators use the

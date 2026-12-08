@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 
-	"dev.vilox/engine/internal/client"
+	"github.com/vilox-io/vilox/engine/internal/client"
 )
 
 // ErrEngineClosing marks a live instance whose admission is closing.

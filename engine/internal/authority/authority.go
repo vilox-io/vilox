@@ -4,10 +4,10 @@ import (
 	"context"
 	"sync"
 
-	"dev.vilox/engine/contracts"
-	"dev.vilox/engine/internal/digest"
-	"dev.vilox/engine/internal/occupy"
-	"dev.vilox/engine/internal/providers"
+	"github.com/vilox-io/vilox/engine/contracts"
+	"github.com/vilox-io/vilox/engine/internal/digest"
+	"github.com/vilox-io/vilox/engine/internal/occupy"
+	"github.com/vilox-io/vilox/engine/internal/providers"
 )
 
 // Authority is the Engine's device and App control surface. Devices are read

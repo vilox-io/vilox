@@ -5,8 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 
-	"dev.vilox/engine/contracts"
-	corestore "dev.vilox/engine/internal/store"
+	"github.com/vilox-io/vilox/engine/contracts"
+	corestore "github.com/vilox-io/vilox/engine/internal/store"
 )
 
 type WorkspaceStore interface {

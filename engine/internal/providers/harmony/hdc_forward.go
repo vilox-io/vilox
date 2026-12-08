@@ -5,8 +5,8 @@ import (
 	"errors"
 	"time"
 
-	"dev.vilox/engine/internal/providers"
-	"dev.vilox/engine/internal/proxyroute"
+	"github.com/vilox-io/vilox/engine/internal/providers"
+	"github.com/vilox-io/vilox/engine/internal/proxyroute"
 )
 
 func (p *Provider) proxyInventory(ctx context.Context, target string) ([]proxyroute.Mapping, error) {

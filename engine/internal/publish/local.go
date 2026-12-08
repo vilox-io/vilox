@@ -14,9 +14,9 @@ import (
 	"strconv"
 	"strings"
 
-	"dev.vilox/engine/internal/envvars"
-	"dev.vilox/engine/internal/resources"
-	"dev.vilox/engine/internal/toolchain"
+	"github.com/vilox-io/vilox/engine/internal/envvars"
+	"github.com/vilox-io/vilox/engine/internal/resources"
+	"github.com/vilox-io/vilox/engine/internal/toolchain"
 )
 
 var localPluginIdentifier = regexp.MustCompile(`^[a-z][a-z0-9]*(?:[.-][a-z0-9]+)*$`)

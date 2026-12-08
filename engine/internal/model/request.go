@@ -11,7 +11,7 @@ import (
 	"os"
 	"strings"
 
-	"dev.vilox/engine/internal/executiontrace"
+	"github.com/vilox-io/vilox/engine/internal/executiontrace"
 )
 
 // All provider protocols share one owned transport. A request is submitted

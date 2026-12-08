@@ -2,10 +2,10 @@ package ios
 
 import (
 	"context"
-	"dev.vilox/engine/contracts"
-	"dev.vilox/engine/internal/executiontrace"
-	"dev.vilox/engine/internal/providers"
-	"dev.vilox/engine/internal/webview"
+	"github.com/vilox-io/vilox/engine/contracts"
+	"github.com/vilox-io/vilox/engine/internal/executiontrace"
+	"github.com/vilox-io/vilox/engine/internal/providers"
+	"github.com/vilox-io/vilox/engine/internal/webview"
 	"errors"
 	"io"
 	"net"

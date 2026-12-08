@@ -5,8 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 
-	"dev.vilox/engine/contracts"
-	uiselect "dev.vilox/engine/internal/selector"
+	"github.com/vilox-io/vilox/engine/contracts"
+	uiselect "github.com/vilox-io/vilox/engine/internal/selector"
 )
 
 // Read consumers need a complete answer. Unknown native facts must not become

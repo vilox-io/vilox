@@ -9,11 +9,11 @@ import (
 	"sort"
 	"strings"
 
-	"dev.vilox/engine/contracts"
-	"dev.vilox/engine/internal/casepkg"
-	"dev.vilox/engine/internal/extensions"
-	"dev.vilox/engine/internal/resources"
-	"dev.vilox/engine/internal/rundir"
+	"github.com/vilox-io/vilox/engine/contracts"
+	"github.com/vilox-io/vilox/engine/internal/casepkg"
+	"github.com/vilox-io/vilox/engine/internal/extensions"
+	"github.com/vilox-io/vilox/engine/internal/resources"
+	"github.com/vilox-io/vilox/engine/internal/rundir"
 )
 
 type RunReplayBinding struct {

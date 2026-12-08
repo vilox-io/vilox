@@ -14,7 +14,7 @@ import (
 	"sync"
 	"time"
 
-	"dev.vilox/engine/internal/executiontrace"
+	"github.com/vilox-io/vilox/engine/internal/executiontrace"
 
 	"github.com/gorilla/websocket"
 )

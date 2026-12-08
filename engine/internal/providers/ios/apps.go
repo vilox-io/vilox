@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
-	"dev.vilox/engine/contracts"
-	"dev.vilox/engine/internal/providers"
+	"github.com/vilox-io/vilox/engine/contracts"
+	"github.com/vilox-io/vilox/engine/internal/providers"
 )
 
 func (p *Provider) Apps(ctx context.Context, d contracts.Device) (contracts.AppInventory, error) {

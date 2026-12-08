@@ -3,7 +3,7 @@ package android
 import (
 	"context"
 
-	"dev.vilox/engine/contracts"
+	"github.com/vilox-io/vilox/engine/contracts"
 )
 
 // Reattachment and preparation continuation resolve a current carrier for the

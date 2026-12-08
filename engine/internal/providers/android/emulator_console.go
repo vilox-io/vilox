@@ -8,7 +8,7 @@ import (
 	"sync"
 	"time"
 
-	"dev.vilox/engine/internal/providers"
+	"github.com/vilox-io/vilox/engine/internal/providers"
 )
 
 var emulatorCarrier = regexp.MustCompile(`^emulator-[1-9][0-9]*$`)

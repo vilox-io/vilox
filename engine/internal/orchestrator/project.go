@@ -5,8 +5,8 @@ import (
 	"errors"
 	"slices"
 
-	"dev.vilox/engine/contracts"
-	"dev.vilox/engine/internal/workersup"
+	"github.com/vilox-io/vilox/engine/contracts"
+	"github.com/vilox-io/vilox/engine/internal/workersup"
 )
 
 func definitionProject(def workersup.Definition) (*contracts.AuthorProject, error) {

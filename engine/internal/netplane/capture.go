@@ -14,7 +14,7 @@ import (
 	"strings"
 	"sync"
 
-	"dev.vilox/engine/contracts"
+	"github.com/vilox-io/vilox/engine/contracts"
 	"google.golang.org/protobuf/proto"
 )
 

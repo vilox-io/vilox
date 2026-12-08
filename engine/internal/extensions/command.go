@@ -8,7 +8,7 @@ import (
 	"io"
 	"strings"
 
-	"dev.vilox/engine/contracts"
+	"github.com/vilox-io/vilox/engine/contracts"
 )
 
 // RunCommand executes one command declared by a CLI plugin and returns its JSON

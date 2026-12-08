@@ -9,7 +9,7 @@ import (
 	"sort"
 	"strings"
 
-	"dev.vilox/engine/contracts"
+	"github.com/vilox-io/vilox/engine/contracts"
 )
 
 var entryIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]*$`)

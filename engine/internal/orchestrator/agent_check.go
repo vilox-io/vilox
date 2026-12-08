@@ -5,9 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 
-	"dev.vilox/engine/contracts"
-	"dev.vilox/engine/internal/model"
-	"dev.vilox/engine/internal/rundir"
+	"github.com/vilox-io/vilox/engine/contracts"
+	"github.com/vilox-io/vilox/engine/internal/model"
+	"github.com/vilox-io/vilox/engine/internal/rundir"
 )
 
 // agentCheck is the only model judgment in execution. It reviews the current

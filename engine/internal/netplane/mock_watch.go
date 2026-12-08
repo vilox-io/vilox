@@ -11,7 +11,7 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"dev.vilox/engine/contracts"
+	"github.com/vilox-io/vilox/engine/contracts"
 	"github.com/fsnotify/fsnotify"
 )
 

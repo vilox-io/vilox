@@ -2,9 +2,9 @@ package workersup
 
 import (
 	"context"
-	"dev.vilox/engine/contracts"
-	"dev.vilox/engine/internal/processgroup"
-	"dev.vilox/engine/internal/store"
+	"github.com/vilox-io/vilox/engine/contracts"
+	"github.com/vilox-io/vilox/engine/internal/processgroup"
+	"github.com/vilox-io/vilox/engine/internal/store"
 	"encoding/json"
 	"errors"
 	"fmt"

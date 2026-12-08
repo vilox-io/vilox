@@ -5,10 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 
-	"dev.vilox/engine/contracts"
-	"dev.vilox/engine/internal/envvars"
-	"dev.vilox/engine/internal/extensions"
-	"dev.vilox/engine/internal/netplane"
+	"github.com/vilox-io/vilox/engine/contracts"
+	"github.com/vilox-io/vilox/engine/internal/envvars"
+	"github.com/vilox-io/vilox/engine/internal/extensions"
+	"github.com/vilox-io/vilox/engine/internal/netplane"
 )
 
 func (s *Server) environmentOperation(ctx context.Context, r contracts.APIRequest) (any, error) {

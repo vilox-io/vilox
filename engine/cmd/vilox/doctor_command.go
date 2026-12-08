@@ -15,11 +15,11 @@ import (
 	"syscall"
 	"time"
 
-	"dev.vilox/engine/internal/client"
-	"dev.vilox/engine/internal/netplane"
-	"dev.vilox/engine/internal/providers"
-	"dev.vilox/engine/internal/runtimecontrol"
-	"dev.vilox/engine/internal/toolchain"
+	"github.com/vilox-io/vilox/engine/internal/client"
+	"github.com/vilox-io/vilox/engine/internal/netplane"
+	"github.com/vilox-io/vilox/engine/internal/providers"
+	"github.com/vilox-io/vilox/engine/internal/runtimecontrol"
+	"github.com/vilox-io/vilox/engine/internal/toolchain"
 )
 
 type doctorCheck struct {

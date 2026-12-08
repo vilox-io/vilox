@@ -12,8 +12,8 @@ import (
 	"syscall"
 	"time"
 
-	"dev.vilox/engine/internal/client"
-	"dev.vilox/engine/internal/runtimecontrol"
+	"github.com/vilox-io/vilox/engine/internal/client"
+	"github.com/vilox-io/vilox/engine/internal/runtimecontrol"
 )
 
 func connectEngineContext(ctx context.Context, root, socket string, start bool) (*client.Client, error) {

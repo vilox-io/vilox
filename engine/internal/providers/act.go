@@ -5,7 +5,7 @@ import (
 	"errors"
 	"time"
 
-	"dev.vilox/engine/contracts"
+	"github.com/vilox-io/vilox/engine/contracts"
 )
 
 // Act has the same durable Engine input identity as other native commands, but

@@ -13,8 +13,8 @@ import (
 	"sort"
 	"syscall"
 
-	"dev.vilox/engine/contracts"
-	"dev.vilox/engine/internal/store"
+	"github.com/vilox-io/vilox/engine/contracts"
+	"github.com/vilox-io/vilox/engine/internal/store"
 )
 
 type Manager struct {

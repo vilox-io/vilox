@@ -15,9 +15,9 @@ import (
 	"strings"
 	"time"
 
-	"dev.vilox/engine/contracts"
-	"dev.vilox/engine/internal/errs"
-	"dev.vilox/engine/internal/providers"
+	"github.com/vilox-io/vilox/engine/contracts"
+	"github.com/vilox-io/vilox/engine/internal/errs"
+	"github.com/vilox-io/vilox/engine/internal/providers"
 )
 
 var uiTestPreparationID = regexp.MustCompile(`^prepare_[0-9a-f]{32}$`)

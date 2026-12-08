@@ -10,7 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"dev.vilox/engine/contracts"
+	"github.com/vilox-io/vilox/engine/contracts"
 )
 
 type FlowCell struct {

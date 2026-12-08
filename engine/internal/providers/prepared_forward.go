@@ -10,8 +10,8 @@ import (
 	"sync"
 	"time"
 
-	"dev.vilox/engine/contracts"
-	"dev.vilox/engine/internal/proxyroute"
+	"github.com/vilox-io/vilox/engine/contracts"
+	"github.com/vilox-io/vilox/engine/internal/proxyroute"
 )
 
 // A prepared Harmony session uses two fixed device listeners through one host

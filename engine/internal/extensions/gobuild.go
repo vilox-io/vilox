@@ -18,9 +18,9 @@ import (
 	"strconv"
 	"strings"
 
-	"dev.vilox/engine/internal/envvars"
-	"dev.vilox/engine/internal/localipc"
-	"dev.vilox/engine/internal/toolchain"
+	"github.com/vilox-io/vilox/engine/internal/envvars"
+	"github.com/vilox-io/vilox/engine/internal/localipc"
+	"github.com/vilox-io/vilox/engine/internal/toolchain"
 )
 
 var goVersionPattern = regexp.MustCompile(`^go([0-9]+)\.([0-9]+)(?:\.[0-9]+)?$`)
