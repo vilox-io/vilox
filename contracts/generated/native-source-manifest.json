@@ -1,10 +1,10 @@
 {
   "android": {
-    "sourceHash": "92d07c8b116b5a3ffa9bb4dbe3f9210cc5dd367ad99fad11fa8950edd29ffebb",
+    "sourceHash": "195b492ade123a888d06cd30d5ff51a06736313e227cda0944016911b89c3b17",
     "files": [
       {
         "path": "device/android/app/build.gradle.kts",
-        "sha256": "ad2d44b48eaf0c20e0cf616fb09d54ad90459c2f8e264d2254cc2c06711f0e33"
+        "sha256": "11cb5f3ce1fbea8ea21f512f6090022ec65d0d0c365de9e4383ecaf4a2c470d0"
       },
       {
         "path": "device/android/app/src/main/AndroidManifest.xml",
@@ -145,7 +145,7 @@
     ]
   },
   "ios": {
-    "sourceHash": "35fdff88d3b547621cb8e5fe1be3d0f4e19b6845a4220cf20d5140089536db3d",
+    "sourceHash": "2b877baa6e20a96b6a33fff1c2ece717d5173f871fa108343bcf2c2e88b85052",
     "files": [
       {
         "path": "device/ios/Assets.xcassets/AppIcon.appiconset/Contents.json",
@@ -213,7 +213,7 @@
       },
       {
         "path": "device/ios/Vilox.xcodeproj/project.pbxproj",
-        "sha256": "de2c8084bc94cf46054ba73107dbf83d81527bb1ea6329950b31b5020e7af9b7"
+        "sha256": "3095f7222e2bf91758a94f659f499fdf72a3f34d4a4c142dc0b0a4db246e47b3"
       },
       {
         "path": "device/ios/brand-runner.py",
@@ -221,16 +221,16 @@
       },
       {
         "path": "device/ios/generate-project.py",
-        "sha256": "634c1a3fcadde8053e629db04f9d25644737682d4d54213234aa77b42db441a0"
+        "sha256": "e03477ad0287a8303616d50fe4f962659b157d8b78018dab4002bd563fa594ae"
       }
     ]
   },
   "harmony": {
-    "sourceHash": "1e89a8e420fff8079c7fd597e153fd8ac7e167b6ec4ea03249031f3030fb7037",
+    "sourceHash": "51532df6c1d45edd0755f844bbd0941e5275bfd10d4d3b965320953d2bf0d31c",
     "files": [
       {
         "path": "device/harmony/AppScope/app.json5",
-        "sha256": "7fcbb36d26492f8c57f8fa170cbffa78142790191bd3a40a6d4e2d73fb4d0839"
+        "sha256": "77a11a1d97c43333547c47bdb7202cdbaa57dbe5d3414cd3019026970528dffd"
       },
       {
         "path": "device/harmony/AppScope/resources/base/element/string.json",
@@ -246,7 +246,7 @@
       },
       {
         "path": "device/harmony/entry/oh-package.json5",
-        "sha256": "21e12897cf323400ab1a6fa68e44f4d0609382a07b61975d1b6e34a8d9d1ecfb"
+        "sha256": "aa98ff6a9379667005e705b3a165d7933c627b9cdc8c19215a9965c4905710a6"
       },
       {
         "path": "device/harmony/entry/src/main/ets/entryability/EntryAbility.ets",
@@ -398,7 +398,7 @@
       },
       {
         "path": "device/harmony/oh-package.json5",
-        "sha256": "21c8bfdc493ff549cb83084fe04b2a83e708f4f5cdd93fbbfed3e1f44f678869"
+        "sha256": "b6e1ef6b19140d471c275db17adb716608b23be84b694396ba92e1854f8d37b4"
       },
       {
         "path": "device/harmony/uitest/extension_c_api.h",

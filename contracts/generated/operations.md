@@ -18,6 +18,7 @@ Source: `contracts/schema.json`. MCP names identify canonical tools. Empty entri
 | `app.uninstall` | `vilox app uninstall` | `vilox_app` | device | required | `device.manage` |
 | `attempt.op` | — | — | — | required | `attempt` |
 | `capture.ca` | `vilox capture ca` | `vilox_capture` | network | required | `network.manual` |
+| `capture.clear` | `vilox capture clear` | `vilox_capture` | network | required | `network.manual` |
 | `capture.flow` | `vilox capture flow` | `vilox_capture` | network | required | `network.manual` |
 | `capture.flows` | `vilox capture flows` | `vilox_capture` | network | required | `network.manual` |
 | `capture.start` | `vilox capture start` | `vilox_capture` | network | required | `network.manual` |
@@ -33,10 +34,14 @@ Source: `contracts/schema.json`. MCP names identify canonical tools. Empty entri
 | `case.record.stop` | `vilox case record stop` | `vilox_case` | run | required | `run` |
 | `case.save` | `vilox case save` | `vilox_case` | run | required | `run` |
 | `catalog.apply` | `vilox catalog apply` | `vilox_catalog` | view | required | `view` |
+| `catalog.caseSource.get` | `vilox catalog case-source get` | `vilox_catalog` | view | required | `view` |
+| `catalog.caseSource.set` | `vilox catalog case-source set` | `vilox_catalog` | view | required | `view` |
 | `catalog.check` | `vilox catalog check` | `vilox_catalog` | view | required | `view` |
 | `catalog.get` | `vilox catalog get` | `vilox_catalog` | view | optional | `view` |
 | `catalog.list` | `vilox catalog list` | `vilox_catalog` | view | optional | `view` |
 | `catalog.plan` | `vilox catalog plan` | `vilox_catalog` | view | required | `view` |
+| `catalog.source.add` | `vilox catalog source add` | `vilox_catalog` | view | optional | `view` |
+| `catalog.source.remove` | `vilox catalog source remove` | `vilox_catalog` | view | optional | `view` |
 | `catalog.sources` | `vilox catalog sources` | `vilox_catalog` | view | optional | `view` |
 | `context.publish` | `vilox context publish` | `vilox_context` | view | required | `view` |
 | `context.read` | `vilox context read` | `vilox_context` | view | required | `view` |
@@ -69,7 +74,6 @@ Source: `contracts/schema.json`. MCP names identify canonical tools. Empty entri
 | `mock.select` | `vilox mock select` | `vilox_mock` | network | required | `network.manual` |
 | `model.get` | `vilox model get` | `vilox_model` | view | required | `view` |
 | `model.set` | `vilox model set` | `vilox_model` | view | required | `view` |
-| `plugin.call` | `vilox plugin call` | `vilox_plugin` | view | optional | `view` |
 | `plugin.enable` | `vilox plugin enable` | `vilox_plugin` | view | optional | `view` |
 | `plugin.install` | `vilox plugin install` | `vilox_plugin` | view | optional | `view` |
 | `plugin.invoke` | `vilox plugin invoke` | `vilox_plugin` | view | optional | `view` |
@@ -84,7 +88,6 @@ Source: `contracts/schema.json`. MCP names identify canonical tools. Empty entri
 | `run.list` | `vilox run list` | `vilox_run` | view | required | `view` |
 | `run.rerun` | `vilox run rerun` | `vilox_run` | run | required | `run` |
 | `run.start` | `vilox run start` | `vilox_run` | run | required | `run` |
-| `run.step` | `vilox run step` | `vilox_run` | run | required | `run` |
 | `run.triage` | `vilox run triage` | `vilox_run` | view | required | `view` |
 | `service.install` | `vilox service install` | — | — | optional | `view` |
 | `service.status` | `vilox service status` | — | — | optional | `view` |

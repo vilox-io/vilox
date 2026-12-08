@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Build a signed local HAP with the installed official DevEco SDK; no device commands."""
+"""Build a local HAP with the DevEco SDK; sign only with a local profile."""
 from pathlib import Path
 import argparse,hashlib,json,os,subprocess,tempfile,zipfile
 ROOT=Path(__file__).resolve().parent.parent
 parser=argparse.ArgumentParser();parser.add_argument('--target',default='default',choices=['default','ohosTest']);parser.add_argument('--deveco',default='/Applications/DevEco-Studio.app/Contents')
 parser.add_argument('--version-code',type=int,help='build number; pass the same value when building the main and ohosTest HAPs of one executor');parser.add_argument('--sdk',help='OpenHarmony SDK root for the executor')
+parser.add_argument('--signing-profile',type=Path,help='local DevEco build profile containing the signing settings for the default product')
 parser.add_argument('--bridge-only',action='store_true',help='compile or check both official UiTest bridge ABIs without building a HAP');parser.add_argument('--check-bridge',action='store_true',help='require byte-identical existing bridge ABIs without changing source');args=parser.parse_args()
 devecoRoot=Path(args.deveco);project=ROOT/'device/harmony'
 node=devecoRoot/'tools/node';environment={**os.environ,'NODE_HOME':str(node),'PATH':str(node/'bin')+os.pathsep+os.environ.get('PATH','')}
@@ -14,24 +15,21 @@ if args.sdk:
  environment['OHOS_BASE_SDK_HOME'] = str(sdk)
  environment.pop('DEVECO_SDK_HOME', None)
 (ROOT/'.checks').mkdir(exist_ok=True);log=ROOT/'.checks'/('harmony-device-harmony-'+args.target+'.log')
-if args.version_code is None:
- # The executor version is derived from its content identity, not the clock:
- # unchanged source reinstalls as the exact same version.
- hash_manifest=json.loads((ROOT/'contracts/generated/native-source-manifest.json').read_text())
- args.version_code=(int(hash_manifest['harmony']['sourceHash'][:8],16) & 0x3FFFFFFF)+500_000_000
 # Compile against the current source identity, not a previous generation's
 # manifest. Frozen package verification must only check these inputs.
 subprocess.run(['python3',str(ROOT/'contracts/generate.py')]+(['--check'] if args.check_bridge else []),check=True)
 manifest=json.loads((ROOT/'contracts/generated/native-source-manifest.json').read_text())
 source=manifest['harmony']['sourceHash']
 if len(source)!=64 or any(c not in '0123456789abcdef' for c in source): raise SystemExit('Invalid native source identity')
+if args.version_code is None:
+ args.version_code=(int(source[:8],16) & 0x3FFFFFFF)+500_000_000
 native=devecoRoot/'sdk/default/openharmony/native'
 for architecture,compiler in [('arm64','aarch64'),('x86_64','x86_64')]:
  destination=project/('entry/src/main/resources/rawfile/vilox-uitest-bridge-'+architecture+'.so')
  destination.parent.mkdir(parents=True,exist_ok=True)
  descriptor,temporary=tempfile.mkstemp(prefix='vilox-uitest-',suffix='.so',dir=ROOT/'.checks');os.close(descriptor)
  try:
-  subprocess.run([str(native/('llvm/bin/'+compiler+'-unknown-linux-ohos-clang++')),'--sysroot='+str(native/'sysroot'),'-std=c++17','-shared','-fPIC','-static-libstdc++','-O2','-Wall','-Wextra','-Werror','-DVILOX_NATIVE_SOURCE_SHA256="'+source+'"',str(project/'uitest/uitest_bridge.cpp'),'-lhilog_ndk.z','-o',temporary],check=True)
+  subprocess.run([str(native/('llvm/bin/'+compiler+'-unknown-linux-ohos-clang++')),'--sysroot='+str(native/'sysroot'),'-std=c++17','-shared','-fPIC','-static-libstdc++','-Wl,--strip-debug','-O2','-Wall','-Wextra','-Werror','-DVILOX_NATIVE_SOURCE_SHA256="'+source+'"',str(project/'uitest/uitest_bridge.cpp'),'-lhilog_ndk.z','-o',temporary],check=True)
   candidate=Path(temporary)
   # The C++ toolchain is not bit-reproducible: identical source compiles to
   # bytes that differ by build-path and timestamp padding. Byte equality is
@@ -48,19 +46,40 @@ for architecture,compiler in [('arm64','aarch64'),('x86_64','x86_64')]:
 if args.bridge_only:print('Harmony UiTest bridge material '+('verified' if args.check_bridge else 'generated'));raise SystemExit(0)
 app_manifest=project/'AppScope/app.json5'
 original_manifest=app_manifest.read_bytes()
+build_profile = project / 'build-profile.json5'
+unsigned_profile = build_profile.read_bytes()
+signed_profile = None
+artifact_kind = 'unsigned'
+if args.signing_profile is not None:
+ signing_app = json.loads(args.signing_profile.expanduser().read_bytes())['app']
+ configs = signing_app['signingConfigs']
+ signing_product = next((product for product in signing_app['products'] if product['name'] == 'default'), {})
+ signing_config = signing_product.get('signingConfig')
+ if not signing_config or not any(config['name'] == signing_config for config in configs):
+  raise SystemExit('The default product must select a local Harmony signing configuration')
+ profile = json.loads(unsigned_profile)
+ profile['app']['signingConfigs'] = configs
+ default_product = next(product for product in profile['app']['products'] if product['name'] == 'default')
+ default_product['signingConfig'] = signing_config
+ signed_profile = json.dumps(profile, indent=2) + '\n'
+ artifact_kind = 'signed'
 try:
+ if signed_profile is not None:
+  build_profile.write_text(signed_profile)
  document=json.loads(original_manifest)
  document['app']['versionCode']=args.version_code
  app_manifest.write_text(json.dumps(document,ensure_ascii=False,indent=2)+'\n')
  with log.open('wb') as out:
   result=subprocess.run([str(devecoRoot/'tools/hvigor/bin/hvigorw'),'--mode','module','-p','product=default','-p','module=entry@'+args.target,'assembleHap','--no-incremental','--no-daemon'],cwd=project,env=environment,stdout=out,stderr=subprocess.STDOUT)
 finally:
+ if signed_profile is not None:
+  build_profile.write_bytes(unsigned_profile)
  app_manifest.write_bytes(original_manifest)
 if result.returncode:
  # Keep the actual failure in the caller's immutable verification log too.
  print(log.read_text(errors='replace'),end='')
 if result.returncode == 0:
- artifact=project/('entry/build/default/outputs/'+args.target+'/entry-'+args.target+'-signed.hap')
+ artifact=project/('entry/build/default/outputs/'+args.target+'/entry-'+args.target+'-'+artifact_kind+'.hap')
  with zipfile.ZipFile(artifact) as archive:
   code=archive.read('ets/modules.abc')
   if not code: raise SystemExit('Built Harmony bytecode is empty')

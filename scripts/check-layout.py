@@ -99,7 +99,7 @@ sources = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(sources)
 for path in sources.sources():
     relative = path.relative_to(ROOT)
-    if relative.parts[0] not in {'contracts', 'studio', 'device', 'fixtures', 'engine', 'packaging', 'worker'}:
+    if relative.parts[0] not in {'contracts', 'studio', 'device', 'engine', 'packaging', 'worker'}:
         continue
     if path.suffix in {'.png', '.ico', '.icns'} or path.name.endswith('.lock'):
         continue

@@ -11,11 +11,11 @@ import (
 	"os/signal"
 	"syscall"
 
+	"dev.vilox/engine/contracts"
 	"dev.vilox/engine/internal/client"
-	"dev.vilox/engine/internal/contracts"
 )
 
-var buildVersion = "1.1.1"
+var buildVersion = "0.0.1"
 
 func main() { os.Exit(run()) }
 
@@ -172,7 +172,7 @@ func run() int {
 		return 64
 	}
 	if method == "" {
-		// Catalog miss: enabled platform plugins project their operations
+		// Catalog miss: enabled platform plugins project their actions
 		// onto vilox <namespace> <action>. Resolution needs one plugin.list
 		// round trip; the projection itself stays a thin plugin.invoke call.
 		if *socket == "" {
