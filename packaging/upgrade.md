@@ -1,82 +1,118 @@
-# Runtime 更新与入口卸载
+# Runtime installation and updates
 
-构建只生成本地候选包，不启动 Engine、不接管端口、不调用账号或公证服务。
-CLI、MCP 和浏览器 UI 共用当前 OS 用户的本地 Runtime 登记。
+The CLI, MCP server, and browser UI share the runtime registry for the current OS user.
 
-## 构建与验证
+## Install from GitHub Releases
 
-在仓库根目录准备好锁定的工具链、平台 SDK 和 scrcpy-server 后，运行以下命令。`--output` 只指定构建产物目录，同一路径再次构建时会替换原候选包。
+The release installer targets Apple silicon Macs and requires OpenSSL 3 or newer on `PATH`.
 
-macOS Runtime 包需要两份本地签名的鸿蒙执行器 HAP。用 DevEco Studio 为执行器生成开发签名，将该项目的 DevEco `build-profile.json5` 放在 `~/.vilox/build/harmony-signing.json`，或用 `VILOX_HARMONY_SIGNING_PROFILE` 指向仓库外的配置。默认产品 `default` 需选中本地签名。打包过程在临时构建目录注入此配置。
+```sh
+brew install openssl@3
+export PATH="$(brew --prefix openssl@3)/bin:$PATH"
+curl -fsSL https://raw.githubusercontent.com/vilox-io/vilox/main/scripts/install.sh | sh
+```
+
+Use `VILOX_VERSION` to select a specific release or `VILOX_BIN` to set the CLI destination
+directory. The defaults are the latest stable release and `$HOME/.local/bin`.
+The installer verifies `SHA256SUMS.sig` using the public key pinned in the script and checks
+the archive against the signed SHA-256 digest before extracting or running it. Use a trusted
+copy of the installer because it supplies the public key for the first install.
+
+Run `vilox web open` to open Studio. `vilox update` verifies and selects a newer managed
+runtime. The installer places a standalone CLI on `PATH`. Rerun it when you need to replace
+that CLI with a build matching a newer runtime's contract.
+
+## Build and verify a local candidate
+
+Building produces a local candidate. Starting the Engine is a separate operator action.
+Prepare the toolchains, platform SDKs, and scrcpy server listed in the repository README.
+The macOS runtime includes two signed HarmonyOS executor HAPs. Generate a development
+signing configuration in DevEco Studio and save its `build-profile.json5` as
+`~/.vilox/build/harmony-signing.json`, or set `VILOX_HARMONY_SIGNING_PROFILE` to an external
+file. The `default` product must select the signing configuration. Packaging injects the
+profile into its temporary build directory.
 
 ```sh
 python3 packaging/plugin.py build --output .checks/plugin-candidate --unsigned --without-ios-physical
 python3 packaging/plugin.py verify --plugin .checks/plugin-candidate/plugin
 ```
 
-候选插件的 `runtime/bin/` 提供 CLI 和 Engine，`runtime/web/` 保存 Vite 构建的浏览器资源，
-同一载荷还包含 Node、Worker、设备执行器和组件清单。上述命令构建含 iOS 模拟器执行器的 macOS 开发包。
-需要 iOS 真机执行器时，构建参数改用 `--sign-identity` 指定开发证书，可用 `--runner-profile` 指定描述文件。
-`verify` 检查载荷文件、签名选择和 CLI 版本，再通过 stdio 核对 MCP 工具目录。
+`--output` selects the candidate directory. A new build replaces the previous candidate
+at that path. The candidate includes the CLI and Engine in `runtime/bin/`, browser files
+in `runtime/web/`, Node, the Worker, device executors, and the file inventory.
+The example builds an iOS Simulator executor. For a physical iOS executor, build with
+`--sign-identity` and, if needed, `--runner-profile` in place of `--unsigned --without-ios-physical`.
+`verify` checks the payload files, signing selection, CLI version, and MCP discovery over stdio.
 
-## 安装与更新
+## Install and update a local candidate
 
-- 首次安装时，运行候选载荷中的 `bin/vilox engine install --runtime DIR`，其中 `DIR` 是包含 `manifest.json` 的 Runtime 目录。安装后 Engine 按需启动。
-- 更新到本地候选载荷时，运行 `vilox update --runtime DIR`。CLI 发布载荷后通知正在运行的 Engine 重新读取 `active.json`。Engine 已停止时，下次启动会使用新载荷。
-- 通过发布源更新时，运行 `vilox update`。CLI 检查版本并下载、验证和暂存新版，再执行相同的发布流程。
-- `packaging/plugin.py install` 先调用 Go 安装器发布受管 Runtime，再把插件入口的 MCP 命令指向该受管副本。
-- `packaging/plugin.py install-cli` 安装受管 Runtime，并生成一个调用其 `bin/vilox` 的 wrapper。
+- For a first install, run `bin/vilox engine install --runtime DIR` from the candidate
+  payload. `DIR` is the runtime directory containing `manifest.json`. The Engine starts on demand.
+- Run `vilox update --runtime DIR` with a locally built or independently verified payload.
+  The local install path validates the manifest and file inventory. The CLI then publishes
+  the runtime and tells a running Engine to reread `active.json`. A stopped Engine picks up
+  the runtime at its next start.
+- `packaging/plugin.py install` calls the Go installer and configures the plugin's MCP
+  command to use the managed copy.
+- `packaging/plugin.py install-cli` installs a managed runtime and generates a wrapper for
+  its `bin/vilox`.
 
-Go 是唯一安装 writer：读取 runtime manifest，校验必需组件和实际文件清单，
-复制到 `versions/<version>-<installationId>/` 后发布 `active.json`。安装不会
-覆盖既有版本；组件缺失、入口冲突或协议不匹配时明确失败。
+The Go installer owns the registry. It validates the manifest, copies the candidate into
+`versions/<version>-<installationId>/`, and publishes `active.json` atomically. Missing
+components, conflicting entry points, and protocol mismatches fail the install.
 
-## GitHub Releases 发布链
+## Publish a GitHub release
 
-发布源是 GitHub 最新正式 Release 的 `update.json`：
-`https://github.com/vilox-io/vilox/releases/latest/download/update.json`。
-这个文件保持现有的单发布清单格式，`asset` 指向同一 Release 的完整
-`vilox-<version>-darwin-arm64.tar.gz`；`signed.sums` 是该归档的 SHA256SUMS，
-`signed.sig` 是发布密钥对 `vilox release <version>\n<sums>` 的 ed25519
-签名。Engine 只信任签名，不信任 GitHub 页面或清单里的哈希。
+The updater reads `update.json` from
+`https://github.com/vilox-io/vilox/releases/latest/download/update.json`. Its `asset`
+points to `vilox-<version>-darwin-arm64.tar.gz` in the same release. The updater and first
+install use the same Ed25519 signature over `vilox release <version>\n` followed by the exact
+`SHA256SUMS` bytes. `update.json` carries the checksum text in `signed.sums` and the base64
+encoding of `SHA256SUMS.sig` in `signed.sig`.
 
-发布密钥的私钥只存在发布机和 GitHub Actions secret
-`VILOX_RELEASE_SIGNING_KEY`，仓库只保存公钥。轮换密钥需要先发布一个内置新
-公钥的 Engine 版本；旧版本没有新公钥，不会接受新密钥的签名，不要直接替换
-私钥。
+Supply the private key through the `VILOX_RELEASE_SIGNING_KEY` repository secret. The
+workflow checks its public key against both `scripts/install.sh` and
+`engine/internal/selfupdate/signed.go`. Plan a trust transition for existing installations
+before rotating the key, since their CLI binaries have the previous key pinned.
 
-本地生成 release 资产（需要构建好的 runtime payload 和私钥，私钥权限必须是 600）：
+To generate release assets locally, use a built runtime payload and a private key with
+mode `0600` stored outside the repository.
 
 ```sh
 go run packaging/release_sign.go keygen --output ~/vilox-release-signing-key.pem
 python3 packaging/release.py public-key --key ~/vilox-release-signing-key.pem
 python3 packaging/release.py sign \
   --runtime .checks/plugin-candidate/plugin/runtime \
-  --version 0.1.0 --tag v0.1.0 \
+  --version 0.0.1 --tag v0.0.1 \
   --output dist/release \
   --signing-key ~/vilox-release-signing-key.pem
 ```
 
-`.github/workflows/release.yml` 在 `v*` tag 上运行。它使用带
-`vilox-release` 标签的 arm64 macOS 自托管 runner，因为完整 payload 需要
-DevEco/OpenHarmony SDK、Android SDK、Xcode 和本地 Harmony 签名配置；GitHub
-托管的通用 macOS runner 不包含这些工具。Runner 需要预先准备
-`packaging/upgrade.md` 所列工具链，并在仓库 secret 中提供
-`VILOX_HARMONY_SIGNING_PROFILE`（DevEco `build-profile.json5` 内容）。
-工作流用 `--unsigned --without-ios-physical` 构建 macOS 模拟器、
-Android 和 HarmonyOS 载荷；iOS 真机 Runner 需要 Apple 签名证书，未纳入
-开源自动发布。构建并验证 payload 后，工作流签名并调用 `gh release create`
-上传归档、`SHA256SUMS`、`SHA256SUMS.sig` 和 `update.json`。
+The workflow runs on `v*` tags that match the version in `.codex-plugin/plugin.json`.
+Python, Go, Node, and the source checks can run on the GitHub-hosted `macos-15` image, as
+they do in CI. The complete payload uses a self-hosted Apple silicon Mac labeled
+`vilox-release`. Provision it with:
 
-升级或切换承载 Engine 的载荷前，用 `vilox engine status` 核对当前实例；需要
-正常结束其工作时使用 `vilox engine stop --drain --wait`。安装器不把宿主进程
-消失等同于设备操作已经结束。
+- Xcode with the iOS Simulator SDK, Android Platform 36 and Build Tools 36.0.0, Android
+  Platform Tools, JDK 17, and `gh` on `PATH`.
+- DevEco Studio at `/Applications/DevEco-Studio.app`, including its bundled Node, Hvigor,
+  and OpenHarmony native compilers, plus OpenHarmony SDK 26 under `.toolchains/ohos-sdk-26`.
+- The `VILOX_HARMONY_SIGNING_PROFILE` secret containing the DevEco profile as JSON, with
+  its referenced certificate, provisioning profile, and keystore available on the runner.
 
-## 卸载边界
+The workflow downloads the Vilox Gradle and Node versions recorded in `packaging/`.
+The scrcpy build uses the separate Gradle wrapper pinned by the upstream scrcpy source.
+The candidate includes Android, both signed HarmonyOS HAPs, and the iOS Simulator
+executor. Physical iOS execution requires a separately built Apple-signed candidate.
+The workflow uploads the archive, `SHA256SUMS`, `SHA256SUMS.sig`, and `update.json`
+to the same GitHub release. It publishes pre-release versions as GitHub pre-releases.
 
-移除插件或 CLI wrapper 只移除对应入口；受管 Runtime、工作区、
-`runs/`、Mock、CA 和其他用户资产仍在磁盘上。当前没有自动回收 Runtime 版本
-或全量删除用户数据的命令；删除共享目录前先确认没有活动实例或其他入口引用。
+Before changing the runtime for a running Engine, inspect it with `vilox engine status`.
+Use `vilox engine stop --drain --wait` when you need to wait for its work to finish.
 
-抓包 CA、工作区与运行证据属于本机敏感数据。设备系统调试信任和证书安装由平台
-管理；不要手工迁移旧版本的数据库或设备记录。
+## Uninstall entry points
+
+Remove the plugin or installed CLI to remove its entry point. Managed runtime versions,
+workspaces, `runs/`, mocks, and the capture CA belong to their local data directories.
+Check for active instances and other entry points before removing shared directories.
+Treat workspace data, the capture CA, and run evidence as local sensitive data.

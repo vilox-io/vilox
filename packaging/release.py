@@ -133,9 +133,10 @@ def sign_release(args):
     write_archive(runtime, archive)
     archive_digest = digest(archive)
     sums = archive_digest + "  " + archive.name + "\n"
-    (output / "SHA256SUMS").write_text(sums)
+    sums_bytes = sums.encode("ascii")
+    (output / "SHA256SUMS").write_bytes(sums_bytes)
     signature_path = output / "SHA256SUMS.sig"
-    message = ("vilox release " + args.version + "\n" + sums).encode()
+    message = ("vilox release " + args.version + "\n").encode("ascii") + sums_bytes
     sign(key, message, signature_path)
     signature = base64.b64encode(signature_path.read_bytes()).decode()
     url = ("https://github.com/" + args.repository + "/releases/download/" +

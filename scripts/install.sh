@@ -1,78 +1,91 @@
 #!/bin/sh
-# vilox 一键安装 — https://github.com/vilox-io/vilox
+# Install a signed Vilox release on Apple silicon.
 #
 #   curl -fsSL https://raw.githubusercontent.com/vilox-io/vilox/main/scripts/install.sh | sh
 #
-# 本脚本只做首次 bootstrap:
-#   1. 下载已签名的 release 归档并用 SHA256SUMS 校验
-#   2. 调 `vilox update --runtime` 把 payload 发布进 vilox 自己的 runtime registry
-#      (vilox 负责 manifest 校验、active.json 原子翻转、签名一致性,非本脚本)
-#   3. 把自包含的 bin/vilox 放到 PATH——它内部读 registry active.json 定位当前 runtime
-# 之后的版本升级由 `vilox update` 全权接管,本脚本不维护任何版本切换逻辑。
+# The bootstrap script is the trust anchor for the first install. Its public
+# key must match the key embedded in engine/internal/selfupdate/signed.go.
 set -eu
 
 REPO="vilox-io/vilox"
 BIN_DIR="${VILOX_BIN:-$HOME/.local/bin}"
+RELEASE_PUBLIC_KEY='+2bGwBmJeSPWDor2SuIfO+Rc4fcGHVG+ShNNXBWc6Rc='
 
-log()  { printf '%s\n' "==> $*"; }
-warn() { printf '%s\n' "vilox: $*" >&2; }
-die()  { printf '%s\n' "vilox: $*" >&2; exit 1; }
-need() { command -v "$1" >/dev/null 2>&1 || die "缺少依赖: $1"; }
-need curl; need tar; need shasum
+log() { printf '%s\n' "==> $*"; }
+die() { printf '%s\n' "vilox: $*" >&2; exit 1; }
+need() { command -v "$1" >/dev/null 2>&1 || die "Missing required command: $1"; }
+fetch() { curl -fsSL --proto '=https' --proto-redir '=https' "$@"; }
 
-# --- 平台探测(当前发布 darwin-arm64) ---
-OS="$(uname -s)"; ARCH="$(uname -m)"
-[ "$OS" = "Darwin" ] || die "当前仅支持 macOS(检测到: $OS)。其它平台请从源码构建: https://github.com/$REPO#install-from-source"
-case "$ARCH" in
-  arm64) PLATFORM="darwin-arm64" ;;
-  *) die "当前仅发布 Apple silicon (arm64)。Intel Mac 请从源码构建: https://github.com/$REPO#install-from-source" ;;
+os="$(uname -s)"
+arch="$(uname -m)"
+case "$os/$arch" in
+  Darwin/arm64) platform=darwin-arm64 ;;
+  *) die "No Vilox release for $os/$arch. See https://github.com/$REPO#install-from-source" ;;
 esac
 
-# --- 解析版本 ---
+need curl
+need tar
+need shasum
+need openssl
+openssl pkeyutl -help 2>&1 | grep -q -- '-rawin' ||
+  die "Ed25519 verification requires OpenSSL 3 or newer on PATH. See https://github.com/$REPO/blob/main/packaging/upgrade.md"
+
 if [ -n "${VILOX_VERSION:-}" ]; then
-  VERSION="$VILOX_VERSION"; TAG="v$VERSION"
+  version="$VILOX_VERSION"
 else
-  log "查询最新版本…"
-  TAG="$(curl -fsSL -o /dev/null -w '%{url_effective}' "https://github.com/$REPO/releases/latest" | sed 's/.*\///')" \
-    || die "无法获取最新版本,检查网络"
-  VERSION="${TAG#v}"
+  log "Finding the latest release"
+  release_url="$(fetch -o /dev/null -w '%{url_effective}' "https://github.com/$REPO/releases/latest")" ||
+    die "Could not resolve the latest Vilox release"
+  case "$release_url" in
+    "https://github.com/$REPO/releases/tag/v"*)
+      version="${release_url#"https://github.com/$REPO/releases/tag/v"}" ;;
+    *) die "Unexpected release URL: $release_url" ;;
+  esac
 fi
-[ -n "$VERSION" ] || die "版本解析失败"
-log "安装 vilox $VERSION ($PLATFORM)"
 
-ARCHIVE="vilox-$VERSION-$PLATFORM.tar.gz"
-BASE="https://github.com/$REPO/releases/download/$TAG"
-TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
+printf '%s\n' "$version" | LC_ALL=C grep -Eq '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$' ||
+  die "Invalid release version: $version"
 
-# --- 下载 + SHA256 校验(用官方 SHA256SUMS 标准校验) ---
-log "下载 $ARCHIVE"
-curl -fsSL "$BASE/$ARCHIVE" -o "$TMP/$ARCHIVE" || die "下载失败(该版本可能无 $PLATFORM 产物): $BASE/$ARCHIVE"
-curl -fsSL "$BASE/SHA256SUMS" -o "$TMP/SHA256SUMS" || die "下载 SHA256SUMS 失败,无法校验,中止"
-grep -F "$ARCHIVE" "$TMP/SHA256SUMS" > "$TMP/check.sum" || die "SHA256SUMS 中未找到 $ARCHIVE"
-( cd "$TMP" && shasum -a 256 -c check.sum >/dev/null 2>&1 ) || die "SHA256 校验失败,归档可能被篡改,不要安装"
-log "SHA256 校验通过"
+archive="vilox-$version-$platform.tar.gz"
+base="https://github.com/$REPO/releases/download/v$version"
+stage="$(mktemp -d "${TMPDIR:-/tmp}/vilox-install.XXXXXXXX")"
+trap 'find "$stage" -depth -delete' EXIT
+trap 'exit 1' HUP INT TERM
 
-# --- 解压 ---
-mkdir -p "$TMP/payload"
-tar -xzf "$TMP/$ARCHIVE" -C "$TMP/payload"
-VILOX_BIN="$TMP/payload/bin/vilox"
-[ -x "$VILOX_BIN" ] || die "归档结构异常:缺少 bin/vilox"
+log "Verifying the release signature for Vilox $version"
+fetch "$base/SHA256SUMS" -o "$stage/SHA256SUMS"
+fetch "$base/SHA256SUMS.sig" -o "$stage/SHA256SUMS.sig"
 
-# --- 交给 vilox 自己发布进 runtime registry ---
-log "安装进 runtime registry"
-"$VILOX_BIN" update --runtime "$TMP/payload" >/dev/null \
-  || die "vilox update --runtime 安装失败"
+# The fixed base64 prefix encodes the Ed25519 SubjectPublicKeyInfo header.
+printf '%s\n' '-----BEGIN PUBLIC KEY-----' \
+  "MCowBQYDK2VwAyEA$RELEASE_PUBLIC_KEY" '-----END PUBLIC KEY-----' > "$stage/release.pem"
+{ printf 'vilox release %s\n' "$version"; cat "$stage/SHA256SUMS"; } > "$stage/message"
+openssl pkeyutl -verify -pubin -inkey "$stage/release.pem" -rawin -in "$stage/message" \
+  -sigfile "$stage/SHA256SUMS.sig" >/dev/null ||
+  die "Release signature verification failed"
 
-# --- 放置自包含 CLI 到 PATH(它内部读 registry active.json,不依赖本临时目录) ---
+expected="$(awk -v name="$archive" 'NF == 2 && $2 == name { print tolower($1) }' "$stage/SHA256SUMS")"
+[ -n "$expected" ] || die "The signed SHA256SUMS does not list $archive"
+log "Downloading $archive"
+fetch "$base/$archive" -o "$stage/$archive"
+actual="$(shasum -a 256 "$stage/$archive")"
+[ "${actual%% *}" = "$expected" ] || die "Archive SHA-256 verification failed"
+
+payload="$stage/payload"
+mkdir "$payload"
+tar -xzf "$stage/$archive" -C "$payload"
+cli="$payload/bin/vilox"
+[ -x "$cli" ] || die "The release archive is missing bin/vilox"
+
+log "Installing the Vilox runtime"
+"$cli" engine install --runtime "$payload" >/dev/null || die "Vilox runtime installation failed"
 mkdir -p "$BIN_DIR"
-cp "$VILOX_BIN" "$BIN_DIR/vilox"
-chmod +x "$BIN_DIR/vilox"
+install -m 0755 "$cli" "$BIN_DIR/vilox"
 
 printf '\n'
-log "vilox $VERSION 安装完成"
+log "Vilox $version installed at $BIN_DIR/vilox"
 case ":$PATH:" in
   *":$BIN_DIR:"*) ;;
-  *) warn "请将 $BIN_DIR 加入 PATH:  export PATH=\"$BIN_DIR:\$PATH\"" ;;
+  *) printf 'Add the CLI to your PATH: export PATH="%s:$PATH"\n' "$BIN_DIR" ;;
 esac
-log "下一步: vilox web open 启动 Studio;vilox update 升级"
-log "HarmonyOS/iOS 真机需本地签名,见 https://github.com/$REPO/blob/main/packaging/upgrade.md"
+log "Run 'vilox web open' to open Studio or 'vilox update' to update the runtime."
