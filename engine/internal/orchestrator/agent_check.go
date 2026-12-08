@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 
-	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/contracts"
 	"dev.vilox/engine/internal/model"
 	"dev.vilox/engine/internal/rundir"
 )

@@ -52,7 +52,7 @@ type deviceHolds struct {
 }
 
 // WriteOwner is the structured identity of the write hold exposed in device
-// inventory. Owner remains the legacy internal token; Run, CasePath and
+// inventory. Owner remains the internal hold token; Run, CasePath and
 // CaseID are facts when the holder is a run cell, empty otherwise.
 type WriteOwner struct {
 	Owner    string

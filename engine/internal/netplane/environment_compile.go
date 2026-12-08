@@ -9,7 +9,8 @@ import (
 	"slices"
 	"strings"
 
-	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/contracts"
+	public "dev.vilox/engine/netplane"
 	"golang.org/x/net/http/httpguts"
 )
 
@@ -17,16 +18,6 @@ type networkEnvironment struct {
 	hosts       map[string]netip.Addr
 	headers     http.Header
 	upstreamCAs []string
-}
-
-var blockedRequestHeaders = map[string]bool{"host": true, "connection": true, "keep-alive": true, "te": true, "trailer": true, "transfer-encoding": true, "upgrade": true, "content-length": true}
-
-func validEnvironmentHost(host string) bool {
-	name := strings.TrimSuffix(host, ".")
-	if len(name) == 0 || len(name) > 253 || strings.Contains(name, "*") {
-		return false
-	}
-	return captureHostPattern.MatchString(strings.ToLower(name))
 }
 
 func compileNetworkEnvironment(value contracts.NetworkEnvironment) (*networkEnvironment, error) {
@@ -43,7 +34,7 @@ func compileNetworkEnvironment(value contracts.NetworkEnvironment) (*networkEnvi
 		plan.upstreamCAs = append(plan.upstreamCAs, path)
 	}
 	for host, target := range value.HostsOverrides {
-		if !validEnvironmentHost(host) {
+		if !public.ValidEnvironmentHost(host) {
 			return nil, errors.New("NETWORK_HOST_OVERRIDE_INVALID")
 		}
 		name := strings.ToLower(host)
@@ -58,7 +49,7 @@ func compileNetworkEnvironment(value contracts.NetworkEnvironment) (*networkEnvi
 	}
 	for name, values := range value.RequestHeaderOverrides {
 		lower := strings.ToLower(name)
-		if !httpguts.ValidHeaderFieldName(name) || blockedRequestHeaders[lower] || strings.HasPrefix(lower, "proxy-") {
+		if !httpguts.ValidHeaderFieldName(name) || BlockedRequestHeaders[lower] || strings.HasPrefix(lower, "proxy-") {
 			return nil, errors.New("NETWORK_REQUEST_HEADER_OVERRIDE_INVALID")
 		}
 		canonical := http.CanonicalHeaderKey(name)
@@ -73,11 +64,6 @@ func compileNetworkEnvironment(value contracts.NetworkEnvironment) (*networkEnvi
 		plan.headers[canonical] = slices.Clone(values)
 	}
 	return plan, nil
-}
-
-func ValidateNetworkEnvironment(value contracts.NetworkEnvironment) error {
-	_, err := compileNetworkEnvironment(value)
-	return err
 }
 
 func (environment *networkEnvironment) applyHeaders(header http.Header) {

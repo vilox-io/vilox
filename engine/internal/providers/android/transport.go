@@ -2,7 +2,7 @@ package android
 
 import (
 	"context"
-	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/contracts"
 	"dev.vilox/engine/internal/providers"
 	"errors"
 	"strconv"

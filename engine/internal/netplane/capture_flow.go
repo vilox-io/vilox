@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/contracts"
 	"dev.vilox/engine/internal/flowdecode"
 )
 
@@ -50,106 +50,135 @@ type Flow struct {
 	Grpc                 bool              `json:"grpc,omitempty"`
 	Error                string            `json:"error,omitempty"`
 	DecodeError          string            `json:"decodeError,omitempty"`
+	appCommit            string
+	attemptID            string
 }
 
 func (n *Netplane) FlowsSince(deviceID string, seq int64) []FlowSummary {
 	if n == nil || n.capture == nil {
 		return []FlowSummary{}
 	}
-	return n.captureFlows("", deviceID, "", seq)
+	n.capture.mu.Lock()
+	device := n.capture.devices[deviceID]
+	attempt := n.capture.deviceAttempts[deviceID]
+	n.capture.mu.Unlock()
+	if device == nil || attempt == nil {
+		return []FlowSummary{}
+	}
+	return n.captureFlows(device.Workspace, deviceID, attempt.id, "", seq)
 }
 
 func (n *Netplane) CaptureFlows(workspace, deviceID, query string, seq int64) []FlowSummary {
 	if n == nil || n.capture == nil {
 		return []FlowSummary{}
 	}
-	return n.captureFlows(workspace, deviceID, query, seq)
+	return n.captureFlows(workspace, deviceID, "", query, seq)
 }
 
-func (n *Netplane) captureFlows(workspace, deviceID, query string, seq int64) []FlowSummary {
+// ClearCapture drops the workspace live in-memory flow buffer. Flow ordering
+// remains monotonic: clearing never rewinds flowSeq, so a later flow cannot be
+// mistaken for one that existed before the clear. Run archives are owned by
+// rundir evidence and are intentionally outside this buffer. Active runs read
+// this buffer for network assertions, so their traffic is not user-clearable.
+func (n *Netplane) ClearCapture(workspace string) error {
+	if n == nil || n.capture == nil {
+		return nil
+	}
 	n.capture.mu.Lock()
-	addresses := map[string]bool{}
-	if deviceID == "" {
-		for address, ep := range n.capture.endpoints {
-			if workspace == "" || ep.workspace == workspace {
-				addresses[address] = true
-			}
-		}
-	} else if device := n.capture.devices[deviceID]; device != nil {
-		if workspace == "" || device.Workspace == workspace {
-			addresses[device.Key] = true
+	defer n.capture.mu.Unlock()
+	for deviceID, device := range n.capture.devices {
+		if device.Active && device.Workspace == workspace && device.RunID != "" {
+			return errors.New("CAPTURE_OWNER_CONFLICT: device " + deviceID + " " + captureOwnerFact(device))
 		}
 	}
-	endpoints := make([]*captureEndpoint, 0, len(addresses))
-	for address := range addresses {
-		if ep := n.capture.endpoints[address]; ep != nil {
-			endpoints = append(endpoints, ep)
+	state := n.capture.workspaces[workspace]
+	if state != nil {
+		state.flows = map[string][]*Flow{}
+		state.flowsByID = map[string]*Flow{}
+		state.openFlows = map[string]FlowSummary{}
+	}
+	return nil
+}
+
+func (n *Netplane) captureFlows(workspace, deviceID, attemptID, query string, seq int64) []FlowSummary {
+	n.capture.mu.Lock()
+	state := n.capture.workspaces[workspace]
+	var flows []*Flow
+	result := []FlowSummary{}
+	needle := strings.ToLower(query)
+	if state != nil {
+		if deviceID == "" {
+			for _, deviceFlows := range state.flows {
+				flows = append(flows, deviceFlows...)
+			}
+		} else {
+			flows = append(flows, state.flows[deviceID]...)
+		}
+		if attemptID == "" && seq == 0 {
+			for _, flow := range state.openFlows {
+				if (deviceID == "" || flow.DeviceID == deviceID) && strings.Contains(strings.ToLower(flow.URL), needle) {
+					result = append(result, flow)
+				}
+			}
 		}
 	}
 	n.capture.mu.Unlock()
-	result := []FlowSummary{}
-	needle := strings.ToLower(query)
-	for _, ep := range endpoints {
-		ep.mu.RLock()
-		for _, flow := range ep.flows {
-			if flow.Seq <= seq {
-				continue
-			}
-			if needle != "" && !strings.Contains(strings.ToLower(flow.URL), needle) &&
-				!strings.Contains(strings.ToLower(flow.RequestBody), needle) &&
-				!strings.Contains(strings.ToLower(flow.ResponseBody), needle) {
-				continue
-			}
-			result = append(result, summarizeFlow(flow))
+	for _, flow := range flows {
+		if flow.Seq <= seq || attemptID != "" && flow.attemptID != attemptID {
+			continue
 		}
-		ep.mu.RUnlock()
+		if needle != "" && !strings.Contains(strings.ToLower(flow.URL), needle) &&
+			!strings.Contains(strings.ToLower(flow.RequestBody), needle) &&
+			!strings.Contains(strings.ToLower(flow.ResponseBody), needle) {
+			continue
+		}
+		result = append(result, flow.Summary())
 	}
-	sort.Slice(result, func(i, j int) bool { return result[i].Seq < result[j].Seq })
+	sort.Slice(result, func(i, j int) bool {
+		if result[i].Seq == result[j].Seq {
+			return result[i].At < result[j].At
+		}
+		return result[i].Seq < result[j].Seq
+	})
 	return result
 }
 
 func (n *Netplane) Flow(workspace, id string) (Flow, error) {
+	flow, err := n.RawFlow(workspace, id)
+	if err != nil {
+		return Flow{}, err
+	}
+	return n.PresentFlow(workspace, flow), nil
+}
+
+func (n *Netplane) RawFlow(workspace, id string) (Flow, error) {
 	if n == nil || n.capture == nil {
 		return Flow{}, errors.New("NOT_FOUND")
 	}
 	n.capture.mu.Lock()
-	endpoints := make([]*captureEndpoint, 0, len(n.capture.endpoints))
-	for _, ep := range n.capture.endpoints {
-		endpoints = append(endpoints, ep)
+	state := n.capture.workspaces[workspace]
+	var flow *Flow
+	if state != nil {
+		flow = state.flowsByID[id]
 	}
 	n.capture.mu.Unlock()
-	for _, ep := range endpoints {
-		if ep.workspace != workspace {
-			continue
-		}
-		ep.mu.RLock()
-		flow := ep.byID[id]
-		if flow != nil {
-			copy := *flow
-			ep.mu.RUnlock()
-			n.decodeCapturedFlow(&copy, ep.workspace)
-			return copy, nil
-		}
-		ep.mu.RUnlock()
+	if flow == nil {
+		return Flow{}, errors.New("NOT_FOUND")
 	}
-	return Flow{}, errors.New("NOT_FOUND")
+	return *flow, nil
 }
 
-func (n *Netplane) decodeCapturedFlow(flow *Flow, workspace string) {
-	if n.Descriptor == nil || flow == nil || !grpcMediaType(flow.ResponseHeaders["Content-Type"]) && !grpcMediaType(flow.RequestHeaders["Content-Type"]) {
-		return
+func (n *Netplane) PresentFlow(workspace string, flow Flow) Flow {
+	if n.Descriptor == nil || !grpcMediaType(flow.ResponseHeaders["Content-Type"]) && !grpcMediaType(flow.RequestHeaders["Content-Type"]) {
+		return flow
 	}
-	appCommit := ""
-	if n.AppCommit != nil {
-		appCommit = n.AppCommit(flow.DeviceID)
-	}
-	descriptor, err := n.captureDescriptor(context.Background(), workspace, appCommit)
+	descriptor, err := n.captureDescriptor(context.Background(), workspace, flow.appCommit)
 	if err != nil {
 		flow.DecodeError = err.Error()
-		return
+		return flow
 	}
 	if descriptor == "" {
-		return
+		return flow
 	}
 	path := flow.URL
 	if parsed, parseErr := url.Parse(flow.URL); parseErr == nil {
@@ -165,6 +194,23 @@ func (n *Netplane) decodeCapturedFlow(flow *Flow, workspace string) {
 			flow.ResponseBody, flow.ResponseBodyBase64, flow.ResponseDecoded = encodeMessages(messages), false, true
 		}
 	}
+	return flow
+}
+
+type flowArtifact struct {
+	Flow
+	AppCommit string `json:"appCommit,omitempty"`
+}
+
+func (flow Flow) MarshalArtifact() ([]byte, error) {
+	return json.Marshal(flowArtifact{Flow: flow, AppCommit: flow.appCommit})
+}
+
+func UnmarshalFlowArtifact(raw []byte) (Flow, error) {
+	var artifact flowArtifact
+	err := json.Unmarshal(raw, &artifact)
+	artifact.Flow.appCommit = artifact.AppCommit
+	return artifact.Flow, err
 }
 
 func (n *Netplane) captureDescriptor(ctx context.Context, workspace, appCommit string) (string, error) {
@@ -205,24 +251,54 @@ func encodeMessages(messages []json.RawMessage) string {
 	return string(raw)
 }
 
+func (n *Netplane) openFlow(ep *captureEndpoint, flow *Flow) {
+	n.capture.mu.Lock()
+	if len(ep.devices) == 1 {
+		for deviceID := range ep.devices {
+			flow.DeviceID = deviceID
+		}
+	}
+	if attempt := n.capture.deviceAttempts[flow.DeviceID]; attempt != nil {
+		flow.attemptID = attempt.id
+	}
+	n.capture.workspaces[ep.workspace].openFlows[flow.FlowID] = captureFlowEventSummary(flow, "open")
+	n.capture.mu.Unlock()
+	if n.AppCommit != nil {
+		flow.appCommit = n.AppCommit(flow.DeviceID)
+	}
+	n.publishFlowEvent(ep, flow, "open")
+}
+
 func (n *Netplane) finishFlow(ep *captureEndpoint, flow *Flow, started time.Time, failure string) {
 	flow.DurationMs = time.Since(started).Milliseconds()
 	if failure != "" {
 		flow.Error = failure
 	}
-	ep.mu.Lock()
-	ep.flows = append(ep.flows, flow)
-	ep.byID[flow.FlowID] = flow
-	for len(ep.flows) > captureFlowLimit {
-		delete(ep.byID, ep.flows[0].FlowID)
-		ep.flows = ep.flows[1:]
+	n.capture.mu.Lock()
+	state := n.capture.workspaces[ep.workspace]
+	delete(state.openFlows, flow.FlowID)
+	state.flowSeq++
+	flow.Seq = state.flowSeq
+	flows := append(state.flows[flow.DeviceID], flow)
+	state.flowsByID[flow.FlowID] = flow
+	if len(flows) > captureFlowLimit {
+		delete(state.flowsByID, flows[0].FlowID)
+		flows[0] = nil
+		flows = flows[1:]
 	}
-	ep.mu.Unlock()
-	lifecycle := "closed"
-	if flow.Incomplete {
-		lifecycle = "interrupted"
+	state.flows[flow.DeviceID] = flows
+	attempt := n.capture.deviceAttempts[flow.DeviceID]
+	if attempt != nil && attempt.id == flow.attemptID {
+		attempt.writes.Add(1)
+	} else {
+		attempt = nil
 	}
-	n.publishFlowEvent(ep, flow, lifecycle)
+	n.capture.mu.Unlock()
+	if attempt != nil {
+		attempt.writeFlow(*flow)
+		attempt.writes.Done()
+	}
+	n.publishFlowEvent(ep, flow, flowLifecycle(flow))
 }
 
 func previewText(value string, limit int) (string, bool) {
@@ -257,16 +333,13 @@ func captureFlowEventSummary(flow *Flow, lifecycle string) contracts.NetworkFlow
 	}
 }
 
-func summarizeFlow(flow *Flow) FlowSummary {
-	urlPreview, urlTruncated := previewText(flow.URL, 2048)
-	methodPreview, methodTruncated := previewText(flow.Method, 128)
-	ruleIDPreview, ruleIDTruncated := previewText(flow.RuleID, 200)
-	return FlowSummary{FlowID: flow.FlowID, Seq: flow.Seq, DeviceID: flow.DeviceID, Method: flow.Method,
-		URL: flow.URL, Status: flow.Status, At: flow.At, DurationMs: flow.DurationMs,
-		SourceLevel: flow.SourceLevel, Truncated: flow.Truncated, Incomplete: flow.Incomplete,
-		SizeBytes:  int64(len(flow.RequestBody) + len(flow.ResponseBody)),
-		URLPreview: urlPreview, URLTruncated: urlTruncated,
-		MethodPreview: methodPreview, MethodTruncated: methodTruncated,
-		RuleIDPreview: ruleIDPreview, RuleIDTruncated: ruleIDTruncated,
-		Mock: flow.Mock, Patched: flow.Patched, Error: flow.Error}
+func (flow *Flow) Summary() FlowSummary {
+	return captureFlowEventSummary(flow, flowLifecycle(flow))
+}
+
+func flowLifecycle(flow *Flow) string {
+	if flow.Incomplete {
+		return "interrupted"
+	}
+	return "closed"
 }

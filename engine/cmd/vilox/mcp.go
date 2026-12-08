@@ -11,8 +11,8 @@ import (
 	"sync"
 	"syscall"
 
+	"dev.vilox/engine/contracts"
 	"dev.vilox/engine/internal/client"
-	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/mcpserver"
 )
 

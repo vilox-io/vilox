@@ -6,11 +6,38 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"unicode/utf8"
 
+	"dev.vilox/engine/contracts"
 	"dev.vilox/engine/internal/casepkg"
+	"dev.vilox/engine/internal/extensions"
 )
+
+func (input Input) WithTarget(source extensions.GitSource) (Input, error) {
+	if source.Kind != string(input.Kind) || source.Publish == "" {
+		return Input{}, errors.New("PUBLISH_TARGET_KIND_INVALID")
+	}
+	if !entryIDPattern.MatchString(input.EntryID) {
+		return Input{}, errors.New("PUBLISH_ENTRY_ID_INVALID")
+	}
+	manifestPath := extensions.CatalogManifestPath(source.Kind, source.Directory, input.EntryID)
+	input.TargetSource = contracts.CatalogSource{
+		SourceID: source.ID, Kind: string(input.Kind), Repository: source.Repository,
+		Branch: source.Ref, ManifestPath: manifestPath, Enabled: true,
+	}
+	input.ForceMergeRequest = source.Publish == "gitlab-mr"
+	input.Files = append([]File(nil), input.Files...)
+	for index := range input.Files {
+		filePath, err := cleanPath(input.Files[index].Path)
+		if err != nil {
+			return Input{}, err
+		}
+		input.Files[index].Path = path.Join(path.Dir(manifestPath), filePath)
+	}
+	return input, nil
+}
 
 func CasePackageInput(result casepkg.PackageResult) (Input, error) {
 	if result.Manifest.ID == "" || result.Dir == "" {
@@ -21,19 +48,18 @@ func CasePackageInput(result casepkg.PackageResult) (Input, error) {
 	if err != nil {
 		return Input{}, err
 	}
-	files = append(files, contentFile("cases/"+result.Manifest.ID+"/"+casepkg.ManifestName, manifestRaw))
+	files = append(files, contentFile(casepkg.ManifestName, manifestRaw))
 	for _, item := range result.Manifest.Files {
 		raw, err := os.ReadFile(filepath.Join(result.Dir, filepath.FromSlash(item.Path)))
 		if err != nil {
 			return Input{}, err
 		}
-		files = append(files, contentFile("cases/"+result.Manifest.ID+"/"+item.Path, raw))
+		files = append(files, contentFile(item.Path, raw))
 	}
 	return Input{
-		Kind:         KindCase,
-		EntryID:      result.Manifest.ID,
-		Files:        files,
-		ManifestPath: "cases/" + result.Manifest.ID + "/" + casepkg.ManifestName,
+		Kind:    KindCase,
+		EntryID: result.Manifest.ID,
+		Files:   files,
 	}, nil
 }
 
@@ -42,10 +68,7 @@ func PluginDirectoryInput(entryID, root string) (Input, error) {
 	if err != nil {
 		return Input{}, err
 	}
-	for index := range files {
-		files[index].Path = "plugins/" + entryID + "/" + files[index].Path
-	}
-	return Input{Kind: KindPlugin, EntryID: entryID, Files: files, ManifestPath: "plugins/" + entryID}, nil
+	return Input{Kind: KindPlugin, EntryID: entryID, Files: files}, nil
 }
 
 func ResourceInput(entryID string, content []byte) (Input, error) {
@@ -53,10 +76,9 @@ func ResourceInput(entryID string, content []byte) (Input, error) {
 		return Input{}, errors.New("PUBLISH_RESOURCE_INVALID")
 	}
 	return Input{
-		Kind:         KindResource,
-		EntryID:      entryID,
-		Files:        []File{contentFile("resources/"+entryID+".json", content)},
-		ManifestPath: "resources/" + entryID + ".json",
+		Kind:    KindResource,
+		EntryID: entryID,
+		Files:   []File{contentFile("asset.json", content)},
 	}, nil
 }
 
@@ -65,6 +87,12 @@ func directoryFiles(root string) ([]File, error) {
 	err := filepath.WalkDir(root, func(filePath string, entry os.DirEntry, err error) error {
 		if err != nil {
 			return err
+		}
+		if filePath != root && entry.Name() == ".git" {
+			if entry.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
 		}
 		if entry.IsDir() {
 			return nil

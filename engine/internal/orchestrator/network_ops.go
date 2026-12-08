@@ -15,7 +15,7 @@ import (
 	"strings"
 	"time"
 
-	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/contracts"
 	"dev.vilox/engine/internal/extensions"
 	"dev.vilox/engine/internal/netplane"
 	"dev.vilox/engine/internal/rundir"

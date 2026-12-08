@@ -5,7 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
-	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/contracts"
 	"encoding/hex"
 	"encoding/json"
 	"io"

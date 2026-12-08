@@ -11,7 +11,7 @@ import (
 	"strconv"
 	"strings"
 
-	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/contracts"
 )
 
 var camelBoundary = regexp.MustCompile(`([a-z0-9])([A-Z])`)
@@ -247,7 +247,7 @@ func catalogHelp(output io.Writer, args []string) error {
 	if len(names) == 0 && !local && len(pluginLines) == 0 {
 		return errors.New("INVALID_REQUEST: Unknown command; use vilox help")
 	}
-	// Plugin operations appear only when an Engine already answers plugin.list;
+	// Plugin actions appear only when an Engine already answers plugin.list;
 	// help never starts one just to decorate itself.
 	for _, line := range pluginLines {
 		fmt.Fprint(output, line)

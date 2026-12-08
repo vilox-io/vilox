@@ -5,7 +5,7 @@ import (
 	"errors"
 	"image/png"
 
-	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/contracts"
 )
 
 // ValidateObservation checks that a native read contains the requested

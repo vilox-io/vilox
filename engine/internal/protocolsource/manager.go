@@ -19,8 +19,8 @@ import (
 	"sync"
 
 	"dev.vilox/engine/internal/extensions"
-	"dev.vilox/engine/internal/protodescriptor"
 	"dev.vilox/engine/internal/resources"
+	"dev.vilox/engine/protodescriptor"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/descriptorpb"
 )
@@ -33,10 +33,7 @@ type App struct {
 	Workspace string `json:"workspace,omitempty"`
 }
 
-type Resolution struct {
-	Commits  map[string]string `json:"commits"`
-	Fallback map[string]bool   `json:"fallback,omitempty"`
-}
+type Resolution = resources.BuildResolution
 
 // resolveCommit returns one source's commit. A source the plugin did not
 // resolve uses master, and the boolean reports that fallback to the reader.
@@ -89,7 +86,7 @@ type Manager struct {
 	Resources *resources.Manager
 
 	mu        sync.Mutex
-	lastRaw   []byte
+	lastRaw   map[string][]byte
 	commits   map[string]string
 	fallbacks map[string]bool
 }
@@ -104,7 +101,7 @@ type binding struct {
 }
 
 func New(root string, plugins extensions.Manager) *Manager {
-	return &Manager{Root: root, Plugins: plugins, commits: map[string]string{}, fallbacks: map[string]bool{}}
+	return &Manager{Root: root, Plugins: plugins, commits: map[string]string{}, fallbacks: map[string]bool{}, lastRaw: map[string][]byte{}}
 }
 
 func (m *Manager) pluginsForWorkspace(workspace string) extensions.Manager {
@@ -128,19 +125,35 @@ func NewForUser(plugins extensions.Manager) (*Manager, error) {
 }
 
 func (m *Manager) Resolve(ctx context.Context, app App) (Resolution, error) {
-	result := Resolution{Commits: map[string]string{}, Fallback: map[string]bool{}}
-	plugins, err := m.contextPlugins()
+	result, err := m.ResolveBuildSources(ctx, resources.BuildInput(app))
+	if err != nil || m.Resources == nil || app.Workspace == "" {
+		return result, err
+	}
+	resolved, err := m.Resources.ResolveBuild(ctx, app.Workspace, resources.BuildInput(app), &result)
 	if err != nil {
 		return result, err
 	}
+	for id, commit := range resolved {
+		result.Commits[id] = commit
+		result.Fallback[id] = false
+	}
+	return result, nil
+}
+
+func (m *Manager) ResolveBuildSources(ctx context.Context, app resources.BuildInput) (Resolution, error) {
+	result := Resolution{Commits: map[string]string{}, Fallback: map[string]bool{}}
+	plugins, err := m.Plugins.WorkspacePlugins(ctx, app.Workspace)
+	if err != nil {
+		return result, err
+	}
+	input, err := json.Marshal(app)
+	if err != nil {
+		return result, err
+	}
+	execPlugins := m.pluginsForWorkspace(app.Workspace)
 	for _, plugin := range plugins {
 		if plugin.ResolveApp == nil {
 			continue
-		}
-		execPlugins := m.pluginsForWorkspace(app.Workspace)
-		input, err := json.Marshal(app)
-		if err != nil {
-			return result, err
 		}
 		_, output, err := execPlugins.RunCommand(ctx, plugin.ID, plugin.Version, plugin.ResolveApp.Command, input)
 		if err != nil {
@@ -158,29 +171,15 @@ func (m *Manager) Resolve(ctx context.Context, app App) (Resolution, error) {
 			if !validCommit(commit) {
 				return result, errors.New("PLUGIN_RESOLVE_APP_COMMIT_INVALID")
 			}
-			key := sourceKey(plugin.ID, id)
+			if previous, exists := result.Commits[id]; exists && (previous != commit || result.Fallback[id] != resolved.Fallback[id]) {
+				return result, fmt.Errorf("PLUGIN_RESOLVE_APP_SOURCE_CONFLICT: %s", id)
+			}
 			result.Commits[id] = commit
+			result.Fallback[id] = resolved.Fallback[id]
+			key := sourceKey(app.Workspace, plugin.ID, id)
 			m.mu.Lock()
 			m.commits[key] = commit
 			m.fallbacks[key] = resolved.Fallback[id]
-			m.mu.Unlock()
-		}
-	}
-	if m.Resources != nil && app.Workspace != "" {
-		resolved, err := m.Resources.ResolveBuild(ctx, app.Workspace, resources.BuildInput{
-			Platform: app.Platform, Source: app.Source, Build: app.Build,
-			Commit: app.Commit, Workspace: app.Workspace,
-		})
-		if err != nil {
-			return result, err
-		}
-		for id, commit := range resolved {
-			result.Commits[id] = commit
-			result.Fallback[id] = false
-			key := sourceKey("resource", id)
-			m.mu.Lock()
-			m.commits[key] = commit
-			m.fallbacks[key] = false
 			m.mu.Unlock()
 		}
 	}
@@ -190,12 +189,9 @@ func (m *Manager) Resolve(ctx context.Context, app App) (Resolution, error) {
 // Descriptor returns the plugin-owned descriptor file for the app commit. A
 // protocol source with no resolved commit falls back to master.
 func (m *Manager) Descriptor(ctx context.Context, workspace, appCommit string) (string, error) {
-	bindings, err := m.protocolBindings()
+	bindings, err := m.bindings(ctx, workspace)
 	if err != nil {
 		return "", err
-	}
-	if len(bindings) == 0 {
-		return "", errors.New("PROTOCOL_SOURCE_NOT_FOUND")
 	}
 	resolved := Resolution{Commits: map[string]string{}, Fallback: map[string]bool{}}
 	if appCommit != "" {
@@ -204,7 +200,7 @@ func (m *Manager) Descriptor(ctx context.Context, workspace, appCommit string) (
 			return "", err
 		}
 	} else if m.Resources != nil && workspace != "" {
-		values, err := m.Resources.ResolveBuild(ctx, workspace, resources.BuildInput{Workspace: workspace})
+		values, err := m.Resources.ResolveBuild(ctx, workspace, resources.BuildInput{Workspace: workspace}, nil)
 		if err != nil {
 			return "", err
 		}
@@ -215,11 +211,14 @@ func (m *Manager) Descriptor(ctx context.Context, workspace, appCommit string) (
 	}
 	paths := make([]string, 0, len(bindings))
 	for _, item := range bindings {
+		if item.source.Kind != "protocol" {
+			continue
+		}
 		commit, fallback := resolveCommit(resolved.Commits[item.source.ID], resolved.Fallback[item.source.ID])
 		if !validCommit(commit) {
 			return "", errors.New("PROTOCOL_SOURCE_COMMIT_INVALID")
 		}
-		key := sourceKey(item.plugin.ID, item.source.ID)
+		key := sourceKey(workspace, item.plugin.ID, item.source.ID)
 		m.mu.Lock()
 		m.commits[key] = commit
 		m.fallbacks[key] = fallback
@@ -230,24 +229,27 @@ func (m *Manager) Descriptor(ctx context.Context, workspace, appCommit string) (
 		}
 		paths = append(paths, path)
 	}
+	if len(paths) == 0 {
+		return "", errors.New("PROTOCOL_SOURCE_NOT_FOUND")
+	}
 	path, raw, err := m.mergedDescriptor(paths)
 	if err != nil {
 		return "", err
 	}
 	m.mu.Lock()
-	m.lastRaw = raw
+	m.lastRaw[workspace] = raw
 	m.mu.Unlock()
 	return path, nil
 }
 
-func (m *Manager) Sources() ([]SourceInfo, error) {
-	bindings, err := m.bindings()
+func (m *Manager) SourcesForWorkspace(ctx context.Context, workspace string) ([]SourceInfo, error) {
+	bindings, err := m.bindings(ctx, workspace)
 	if err != nil {
 		return nil, err
 	}
 	result := make([]SourceInfo, 0, len(bindings))
 	for _, item := range bindings {
-		key := sourceKey(item.plugin.ID, item.source.ID)
+		key := sourceKey(workspace, item.plugin.ID, item.source.ID)
 		m.mu.Lock()
 		commit, fallback := resolveCommit(m.commits[key], m.fallbacks[key])
 		m.mu.Unlock()
@@ -256,14 +258,6 @@ func (m *Manager) Sources() ([]SourceInfo, error) {
 			name = item.source.ID
 		}
 		result = append(result, SourceInfo{ID: item.source.ID, Kind: item.source.Kind, Plugin: item.plugin.ID, Name: name, Repository: item.source.Repository, Commit: commit, Fallback: fallback})
-	}
-	return result, nil
-}
-
-func (m *Manager) SourcesForWorkspace(workspace string) ([]SourceInfo, error) {
-	result, err := m.Sources()
-	if err != nil {
-		return nil, err
 	}
 	if m.Resources == nil || workspace == "" {
 		return result, nil
@@ -297,7 +291,7 @@ func (m *Manager) SourcesForWorkspace(workspace string) ([]SourceInfo, error) {
 }
 
 func (m *Manager) Search(ctx context.Context, workspace, query string, kinds []string, commit string) ([]SearchResult, error) {
-	plugins, err := m.contextPlugins()
+	plugins, err := m.Plugins.WorkspacePlugins(ctx, workspace)
 	if err != nil {
 		return nil, err
 	}
@@ -357,7 +351,7 @@ func (m *Manager) Read(ctx context.Context, workspace, ref, commit string) (Docu
 			}
 		}
 	}
-	plugins, err := m.contextPlugins()
+	plugins, err := m.Plugins.WorkspacePlugins(ctx, workspace)
 	if err != nil {
 		return Document{}, err
 	}
@@ -393,7 +387,7 @@ func (m *Manager) Read(ctx context.Context, workspace, ref, commit string) (Docu
 }
 
 func (m *Manager) Publish(ctx context.Context, workspace string, input PublishInput) (string, error) {
-	plugins, err := m.contextPlugins()
+	plugins, err := m.Plugins.WorkspacePlugins(ctx, workspace)
 	if err != nil {
 		return "", err
 	}
@@ -418,24 +412,12 @@ func (m *Manager) Publish(ctx context.Context, workspace string, input PublishIn
 	return "", errors.New("PLUGIN_CONTEXT_PUBLISH_UNAVAILABLE")
 }
 
-// CurrentDescriptor returns the most recent merged descriptor for the capture decoder.
-func (m *Manager) CurrentDescriptor(context.Context) (string, error) {
+func (m *Manager) DescriptorForMessage(ctx context.Context, workspace, message string) (string, error) {
 	m.mu.Lock()
-	defer m.mu.Unlock()
-	if len(m.lastRaw) == 0 {
+	raw := m.lastRaw[workspace]
+	m.mu.Unlock()
+	if len(raw) == 0 || message == "" {
 		return "", nil
-	}
-	return base64.StdEncoding.EncodeToString(m.lastRaw), nil
-}
-
-func (m *Manager) DescriptorForMessage(ctx context.Context, message string) (string, error) {
-	current, err := m.CurrentDescriptor(ctx)
-	if err != nil || current == "" || message == "" {
-		return "", err
-	}
-	raw, err := base64.StdEncoding.DecodeString(current)
-	if err != nil {
-		return "", err
 	}
 	var set descriptorpb.FileDescriptorSet
 	if err := proto.Unmarshal(raw, &set); err != nil {
@@ -540,16 +522,13 @@ func (m *Manager) mergedDescriptor(paths []string) (string, []byte, error) {
 	return path, raw, nil
 }
 
-func (m *Manager) bindings() ([]binding, error) {
-	plugins, err := m.Plugins.List()
+func (m *Manager) bindings(ctx context.Context, workspace string) ([]binding, error) {
+	plugins, err := m.Plugins.WorkspacePlugins(ctx, workspace)
 	if err != nil {
 		return nil, err
 	}
 	result := []binding{}
 	for _, plugin := range plugins {
-		if !plugin.Enabled || plugin.Problem != "" {
-			continue
-		}
 		for _, source := range plugin.Sources {
 			result = append(result, binding{plugin: plugin, source: source})
 		}
@@ -557,34 +536,6 @@ func (m *Manager) bindings() ([]binding, error) {
 	sort.Slice(result, func(i, j int) bool {
 		return result[i].source.ID < result[j].source.ID || result[i].source.ID == result[j].source.ID && result[i].plugin.ID < result[j].plugin.ID
 	})
-	return result, nil
-}
-
-func (m *Manager) protocolBindings() ([]binding, error) {
-	values, err := m.bindings()
-	if err != nil {
-		return nil, err
-	}
-	result := []binding{}
-	for _, item := range values {
-		if item.source.Kind == "protocol" {
-			result = append(result, item)
-		}
-	}
-	return result, nil
-}
-
-func (m *Manager) contextPlugins() ([]extensions.Installed, error) {
-	plugins, err := m.Plugins.List()
-	if err != nil {
-		return nil, err
-	}
-	result := []extensions.Installed{}
-	for _, plugin := range plugins {
-		if plugin.Enabled && plugin.Problem == "" && (plugin.Context != nil || plugin.ResolveApp != nil) {
-			result = append(result, plugin)
-		}
-	}
 	return result, nil
 }
 
@@ -611,8 +562,8 @@ func writeAtomic(name string, data []byte) error {
 	return os.Rename(temp, name)
 }
 
-func sourceKey(pluginID, sourceID string) string {
-	return pluginID + "/" + sourceID
+func sourceKey(workspace, pluginID, sourceID string) string {
+	return workspace + "/" + pluginID + "/" + sourceID
 }
 
 func hasKind(sources []extensions.Source, kind string) bool {

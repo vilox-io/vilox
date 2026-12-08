@@ -8,8 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 
+	"dev.vilox/engine/contracts"
 	"dev.vilox/engine/internal/casepkg"
-	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/extensions"
 	"dev.vilox/engine/internal/publish"
 )
@@ -23,7 +23,7 @@ func hasPublishAction(items []contracts.CatalogPlanItem) bool {
 	return false
 }
 
-func (s *Server) catalogPublishInput(ctx context.Context, plan contracts.CatalogPlan, params ...map[string]any) (publish.Input, bool, error) {
+func (s *Server) catalogPublishInput(ctx context.Context, workspace string, plan contracts.CatalogPlan, params map[string]any) (publish.Input, bool, error) {
 	var entry contracts.CatalogEntryRef
 	count := 0
 	for _, item := range plan.Items {
@@ -39,225 +39,77 @@ func (s *Server) catalogPublishInput(ctx context.Context, plan contracts.Catalog
 	if count > 1 {
 		return publish.Input{}, false, errors.New("PUBLISH_MULTIPLE_ACTIONS_UNSUPPORTED")
 	}
-	var localPath string
-	if len(params) != 0 {
-		localPath = str(params[0], "publishLocalPath")
-	}
-	input, err := s.publishInput(ctx, entry, plan.PublishPreview.TargetSource, localPath)
+	input, err := s.publishInput(ctx, workspace, entry, plan.PublishPreview.TargetSource.SourceID, str(params, "publishLocalPath"))
 	if err != nil {
 		return publish.Input{}, false, err
 	}
 	return input, true, nil
 }
 
-func (s *Server) publishInput(ctx context.Context, ref contracts.CatalogEntryRef, target contracts.CatalogSource, localPath string) (publish.Input, error) {
-	if localPath != "" && ref.SourceID == "" {
-		return s.localPluginPublishInput(ctx, ref, target, localPath)
+func (s *Server) publishInput(ctx context.Context, workspace string, ref contracts.CatalogEntryRef, targetID, localPath string) (publish.Input, error) {
+	if ref.Kind == "case" {
+		bound := s.CatalogSources.caseSource(workspace)
+		if bound == "" {
+			return publish.Input{}, errors.New("CATALOG_WORKSPACE_CASE_SOURCE_REQUIRED")
+		}
+		if targetID != "" && targetID != bound {
+			return publish.Input{}, errors.New("CATALOG_WORKSPACE_CASE_SOURCE_MISMATCH")
+		}
+		targetID = bound
+	}
+	if targetID == "" {
+		targetID = ref.SourceID
+	}
+	target, exists := s.CatalogSources.source(targetID)
+	if !exists || target.Kind != ref.Kind || target.Publish == "" {
+		return publish.Input{}, errors.New("PUBLISH_TARGET_SOURCE_NOT_FOUND")
+	}
+	if localPath != "" {
+		if ref.Kind != "plugin" || ref.SourceID != "" {
+			return publish.Input{}, errors.New("PUBLISH_LOCAL_PLUGIN_REQUIRED")
+		}
+		input, err := publish.LocalPluginDirectoryInput(ctx, localPath)
+		if err != nil {
+			return publish.Input{}, err
+		}
+		if ref.EntryID != "" && ref.EntryID != input.EntryID {
+			return publish.Input{}, errors.New("PUBLISH_ENTRY_ID_MISMATCH")
+		}
+		return input.WithTarget(target)
+	}
+	if ref.Kind == "case" {
+		input := publish.Input{Kind: publish.KindCase, EntryID: ref.EntryID}
+		return input.WithTarget(target)
 	}
 	catalog, err := s.catalog(ctx)
 	if err != nil {
 		return publish.Input{}, err
 	}
-	sourceByID := map[string]*extensions.CatalogSource{}
-	for sourceIndex := range catalog.Sources {
-		sourceByID[catalog.Sources[sourceIndex].ID] = &catalog.Sources[sourceIndex]
-	}
-	if ref.Kind == "case" {
-		resolved, err := resolvePublishTarget(ref.Kind, ref.EntryID, target, sourceByID)
-		if err != nil {
-			return publish.Input{}, err
-		}
-		if !extensions.RelativePath(ref.EntryID) || filepath.Base(ref.EntryID) != ref.EntryID {
-			return publish.Input{}, errors.New("PUBLISH_ENTRY_ID_INVALID")
-		}
-		return publish.Input{Kind: publish.KindCase, EntryID: ref.EntryID, TargetSource: resolved}, nil
-	}
-	var entry *extensions.CatalogEntry
-	var source *extensions.CatalogSource
-	for i := range catalog.Entries {
-		value := &catalog.Entries[i]
-		if value.SourceID == ref.SourceID && value.Kind == ref.Kind && value.EntryID == ref.EntryID {
-			entry = value
-			source = sourceByID[value.SourceID]
-			break
-		}
-	}
-	if entry == nil {
-		return publish.Input{}, errors.New("PUBLISH_SOURCE_NOT_FOUND")
-	}
-	if target.SourceID == "" {
-		if source == nil {
-			return publish.Input{}, errors.New("PUBLISH_TARGET_SOURCE_NOT_FOUND")
-		}
-		target = catalogTargetSource(*entry, *source)
-	}
-	sourceRoot := filepath.Join(s.catalogCacheRoot(), entry.SourceID)
-	var input publish.Input
-	switch entry.Kind {
-	case "case":
-		if !extensions.RelativePath(entry.EntryID) || filepath.Base(entry.EntryID) != entry.EntryID {
-			return publish.Input{}, errors.New("PUBLISH_ENTRY_ID_INVALID")
-		}
-		root := filepath.Join(sourceRoot, "cases", entry.EntryID)
-		manifest, err := casepkg.LoadManifest(root)
-		if err != nil {
-			return publish.Input{}, err
-		}
-		if manifest.ID != entry.EntryID {
-			return publish.Input{}, errors.New("PUBLISH_ENTRY_ID_MISMATCH")
-		}
-		digest, err := casepkg.ContentDigest(root)
-		if err != nil {
-			return publish.Input{}, err
-		}
-		input, err = publish.CasePackageInput(casepkg.PackageResult{
-			Dir:      root,
-			Digest:   digest,
-			Manifest: manifest,
-		})
-		if err != nil {
-			return publish.Input{}, err
-		}
-	case "plugin":
-		root, err := catalogPackageRoot(sourceRoot, *entry)
-		if err != nil {
-			return publish.Input{}, err
-		}
-		input, err = publish.PluginDirectoryInput(entry.EntryID, root)
-		if err != nil {
-			return publish.Input{}, err
-		}
-	case "resource":
-		if !extensions.RelativePath(entry.EntryID) || filepath.Base(entry.EntryID) != entry.EntryID {
-			return publish.Input{}, errors.New("PUBLISH_ENTRY_ID_INVALID")
-		}
-		contentPath := filepath.Join(sourceRoot, "resources", entry.EntryID+".json")
-		info, err := os.Lstat(contentPath)
-		if err != nil {
-			return publish.Input{}, fmt.Errorf("PUBLISH_RESOURCE_SOURCE_NOT_FOUND: %w", err)
-		}
-		if !info.Mode().IsRegular() {
-			return publish.Input{}, errors.New("PUBLISH_SOURCE_PATH_INVALID")
-		}
-		content, err := os.ReadFile(contentPath)
-		if err != nil {
-			return publish.Input{}, err
-		}
-		input, err = publish.ResourceInput(entry.EntryID, content)
-		if err != nil {
-			return publish.Input{}, err
-		}
-	default:
-		return publish.Input{}, errors.New("PUBLISH_KIND_INVALID")
-	}
-	input.TargetSource = target
-	return input, nil
-}
-
-func (s *Server) localPluginPublishInput(ctx context.Context, ref contracts.CatalogEntryRef, target contracts.CatalogSource, localPath string) (publish.Input, error) {
-	if ref.Kind != "plugin" {
-		return publish.Input{}, errors.New("PUBLISH_LOCAL_PLUGIN_REQUIRED")
-	}
-	input, err := publish.LocalPluginDirectoryInput(ctx, localPath)
-	if err != nil {
-		return publish.Input{}, err
-	}
-	if ref.EntryID != "" && ref.EntryID != input.EntryID {
-		return publish.Input{}, errors.New("PUBLISH_ENTRY_ID_MISMATCH")
-	}
-	if target.SourceID == "" {
-		target, err = resolvePublishTarget(ref.Kind, input.EntryID, target, presetPublishSourcesByID())
-		if err != nil {
-			return publish.Input{}, err
-		}
-	}
-	input.TargetSource = target
-	return input, nil
-}
-
-func presetPublishSourcesByID() map[string]*extensions.CatalogSource {
-	out := map[string]*extensions.CatalogSource{}
-	for _, spec := range presetCatalogSources() {
-		branch := spec.Ref
-		if branch == "" {
-			branch = "main"
-		}
-		out[spec.ID] = &extensions.CatalogSource{
-			ID:         spec.ID,
-			Name:       spec.Name,
-			Kind:       spec.Kind,
-			Repository: spec.Repository,
-			Ref:        branch,
-		}
-	}
-	return out
-}
-
-func catalogTargetSource(entry extensions.CatalogEntry, source extensions.CatalogSource) contracts.CatalogSource {
-	target := contracts.CatalogSource{
-		SourceID:   source.ID,
-		Repository: source.Repository,
-		Branch:     source.Ref,
-		Enabled:    true,
-	}
-	switch entry.Kind {
-	case "case":
-		target.Kind = "gitlab-cases"
-		target.ManifestPath = "cases/" + entry.EntryID + "/case.json"
-	case "resource":
-		target.Kind = "gitlab-resources"
-		target.ManifestPath = "resources/" + entry.EntryID + ".json"
-	case "plugin":
-		target.Kind = "vilox-native"
-		target.ManifestPath = "plugins/" + entry.EntryID
-	}
-	return target
-}
-
-func resolvePublishTarget(kind, entryID string, target contracts.CatalogSource, sourceByID map[string]*extensions.CatalogSource) (contracts.CatalogSource, error) {
-	if target.SourceID != "" {
-		return target, nil
-	}
-	for _, spec := range presetCatalogSources() {
-		if spec.Kind != kind {
+	for _, entry := range catalog.Entries {
+		if entry.SourceID != ref.SourceID || entry.Kind != ref.Kind || entry.EntryID != ref.EntryID {
 			continue
 		}
-		accepts := false
-		for _, published := range spec.Publishes {
-			if published == kind {
-				accepts = true
-			}
+		if ref.Revision != "" && ref.Revision != entry.Revision {
+			return publish.Input{}, errors.New("PUBLISH_SOURCE_REVISION_MISMATCH")
 		}
-		if !accepts {
-			continue
+		var input publish.Input
+		switch entry.Kind {
+		case "plugin":
+			input, err = publish.PluginDirectoryInput(entry.EntryID, entry.PackageRoot)
+		case "resource":
+			input, err = publish.ResourceInput(entry.EntryID, entry.Asset)
+		default:
+			return publish.Input{}, errors.New("PUBLISH_KIND_INVALID")
 		}
-		source, exists := sourceByID[spec.ID]
-		if !exists {
-			continue
+		if err != nil {
+			return publish.Input{}, err
 		}
-		entry := extensions.CatalogEntry{}
-		entry.Kind = kind
-		entry.EntryID = entryID
-		return catalogTargetSource(entry, *source), nil
+		return input.WithTarget(target)
 	}
-	return contracts.CatalogSource{}, errors.New("PUBLISH_TARGET_SOURCE_NOT_FOUND")
+	return publish.Input{}, errors.New("PUBLISH_SOURCE_NOT_FOUND")
 }
 
-func catalogPackageRoot(sourceRoot string, entry extensions.CatalogEntry) (string, error) {
-	if len(entry.Variants) != 1 {
-		return "", errors.New("PUBLISH_SOURCE_AMBIGUOUS")
-	}
-	variant := entry.Variants[0]
-	if variant.Unreadable != "" || variant.Directory == "" {
-		return "", errors.New("PUBLISH_SOURCE_NOT_FOUND")
-	}
-	if !extensions.RelativePath(variant.Directory) {
-		return "", errors.New("PUBLISH_SOURCE_PATH_INVALID")
-	}
-	return filepath.Join(sourceRoot, filepath.FromSlash(variant.Directory)), nil
-}
-
-func (s *Server) workspaceCasePublishInput(ctx context.Context, workspaceID, entryID string, target contracts.CatalogSource) (publish.Input, []map[string]any, error) {
+func (s *Server) workspaceCasePublishInput(ctx context.Context, workspaceID, entryID string, target extensions.GitSource) (publish.Input, []map[string]any, error) {
 	var workspace contracts.Workspace
 	if _, err := s.Store.GetInWorkspace(ctx, "workspace", workspaceID, workspaceID, &workspace); err != nil {
 		return publish.Input{}, nil, err
@@ -331,15 +183,16 @@ func (s *Server) workspaceCasePublishInput(ctx context.Context, workspaceID, ent
 	if err != nil {
 		return publish.Input{}, nil, err
 	}
-	input.TargetSource = target
-	return input, confirmations, nil
+	input, err = input.WithTarget(target)
+	return input, confirmations, err
 }
 
 func (s *Server) workspacePublishInput(ctx context.Context, workspaceID string, input publish.Input) (publish.Input, []map[string]any, error) {
 	if input.Kind != publish.KindCase {
 		return input, []map[string]any{}, nil
 	}
-	return s.workspaceCasePublishInput(ctx, workspaceID, input.EntryID, input.TargetSource)
+	target, _ := s.CatalogSources.source(input.TargetSource.SourceID)
+	return s.workspaceCasePublishInput(ctx, workspaceID, input.EntryID, target)
 }
 
 func PreviewPublishInput(ctx context.Context, s *Server, workspaceID string, input publish.Input) (contracts.PublishPreview, error) {
@@ -348,7 +201,8 @@ func PreviewPublishInput(ctx context.Context, s *Server, workspaceID string, inp
 		return contracts.PublishPreview{}, err
 	}
 	config := publish.Config{
-		Workspace:   s.Store,
+		Repository:  input.TargetSource.Repository,
+		Branch:      input.TargetSource.Branch,
 		WorkspaceID: workspaceID,
 		Environment: publish.NewWorkspaceEnvironment(s.Store),
 	}
@@ -373,7 +227,8 @@ func ApplyPublishInput(ctx context.Context, s *Server, workspaceID string, input
 		return nil, fmt.Errorf("PUBLISH_AUTHOR_CONFIRMATION_REQUIRED: %s", strings.Join(values, " | "))
 	}
 	config := publish.Config{
-		Workspace:   s.Store,
+		Repository:  input.TargetSource.Repository,
+		Branch:      input.TargetSource.Branch,
 		WorkspaceID: workspaceID,
 		Environment: publish.NewWorkspaceEnvironment(s.Store),
 	}

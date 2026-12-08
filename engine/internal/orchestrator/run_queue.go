@@ -9,7 +9,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/contracts"
 	"dev.vilox/engine/internal/errs"
 	"dev.vilox/engine/internal/occupy"
 	"dev.vilox/engine/internal/providers"
@@ -34,7 +34,6 @@ func (r *fileRun) cellsDone(count int) {
 	if r.remaining.Add(-int32(count)) != 0 {
 		return
 	}
-	r.o.dropRunStep(r.run.ID())
 	r.o.Workers.ReleaseDefinition(r.definition)
 	status := ""
 	if r.ctx.Err() != nil || r.cancelled.Load() {
@@ -43,6 +42,7 @@ func (r *fileRun) cellsDone(count int) {
 	_ = r.run.Finish(status)
 	r.o.fileRuns.Delete(r.run.ID())
 	r.cancel(nil)
+	r.o.publishRunUpdated(r.workspace, r.run.ID(), r.run.Record().Status)
 }
 
 type queuedCell struct {
@@ -168,10 +168,12 @@ func (o *Orchestrator) executeDeviceBatch(deviceID string, batch []*queuedCell) 
 			cell := item.state.run.Cell(item.caseItem.CaseID, item.deviceID)
 			cell.Begin()
 			_ = cell.Finish(rundir.StatusFailed, "RUN_CASE_NOT_COLLECTED", 0)
+			o.publishRunUpdated(item.state.workspace, item.state.run.ID(), item.state.run.Record().Status)
 		case !item.applicable:
 			cell := item.state.run.Cell(item.caseItem.CaseID, item.deviceID)
 			cell.Begin()
 			_ = cell.Finish(rundir.StatusSkipped, "PLATFORM_NOT_APPLICABLE", 0)
+			o.publishRunUpdated(item.state.workspace, item.state.run.ID(), item.state.run.Record().Status)
 		default:
 			runnable = append(runnable, item)
 		}
@@ -217,6 +219,34 @@ func (o *Orchestrator) executeDeviceBatch(deviceID string, batch []*queuedCell) 
 	}
 	o.Authority.DescribeDeviceRun(deviceID, batch[0].state.run.ID(), "", "")
 	defer release()
+	// Capture is batch-scoped, never cell-scoped: the device proxy, reverse
+	// forward and Mac system proxy are established once here and torn down by
+	// finishDeviceBatch after the last cell of this device batch. Cells only
+	// attach their attempts to this session. A capture conflict is terminal
+	// for the whole batch instead of 348ms into every single cell.
+	if o.Net != nil {
+		device, liveErr := o.Authority.LiveDevice(ctx, deviceID)
+		if liveErr != nil {
+			for _, item := range batch {
+				o.markQueuedFailed(item, operationFailure(liveErr))
+			}
+			return
+		}
+		if _, err := o.Net.EnsureRunDevice(ctx, device, batch[0].state.workspace, batch[0].state.run.ID()); err != nil {
+			code := errs.CodeOf(err)
+			if code == "" {
+				code = "CAPTURE_UNAVAILABLE"
+			}
+			for _, item := range batch {
+				if ctx.Err() != nil {
+					o.markQueuedCancelled(item)
+					continue
+				}
+				o.markQueuedFailed(item, code)
+			}
+			return
+		}
+	}
 	// Evidence belongs to the run that produced it. Clear it while the write
 	// hold still fences other runs, so the next run never sees this frame as
 	// its own execution evidence.
@@ -233,6 +263,7 @@ func (o *Orchestrator) executeDeviceBatch(deviceID string, batch []*queuedCell) 
 		}
 		return
 	}
+	o.publishRunUpdated(batch[0].state.workspace, batch[0].state.run.ID(), rundir.StatusRunning)
 	defer o.finishDeviceBatch(context.WithoutCancel(ctx), deviceID, batch[0].state.workspace, batch[0].state.run.ID(), batch)
 	for _, item := range batch {
 		o.executeQueuedCell(ctx, item)
@@ -363,6 +394,7 @@ func (o *Orchestrator) executeQueuedCell(ctx context.Context, item *queuedCell) 
 			} else {
 				cell.Begin()
 				_ = cell.Finish(rundir.StatusFailed, operationFailure(err), 0)
+				o.publishRunUpdated(item.state.workspace, run.ID(), run.Record().Status)
 			}
 			return
 		}
@@ -398,6 +430,7 @@ func (o *Orchestrator) finishQueuedCell(item *queuedCell, status, reason string)
 	if lastCellResult(item.state.run, item.caseItem.CaseID, item.deviceID).Status == "" {
 		cell.Begin()
 		_ = cell.Finish(status, reason, 0)
+		o.publishRunUpdated(item.state.workspace, item.state.run.ID(), item.state.run.Record().Status)
 	}
 }
 

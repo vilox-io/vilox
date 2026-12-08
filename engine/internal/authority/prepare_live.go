@@ -4,7 +4,7 @@ import (
 	"context"
 	"time"
 
-	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/contracts"
 	"dev.vilox/engine/internal/providers"
 	"dev.vilox/engine/internal/store"
 )

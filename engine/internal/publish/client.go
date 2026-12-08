@@ -9,12 +9,9 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"regexp"
 	"strings"
 	"time"
 )
-
-var repositoryPattern = regexp.MustCompile(`^(?:https?://|ssh://)?(?:[^@/]+@)?([^/:]+)(?::[0-9]+)?/([^?#]+?)(?:\.git)?/?$`)
 
 type gitLabClient struct {
 	api         string
@@ -28,11 +25,12 @@ func newClient(config Config) (*gitLabClient, error) {
 	if repository == "" {
 		return nil, errors.New("PUBLISH_TARGET_REQUIRED")
 	}
-	match := repositoryPattern.FindStringSubmatch(repository)
-	if match == nil {
+	target, err := url.Parse(repository)
+	if err != nil || target.Scheme != "https" || target.Hostname() == "" ||
+		target.User != nil || target.RawQuery != "" || target.Fragment != "" {
 		return nil, errors.New("PUBLISH_TARGET_INVALID")
 	}
-	project := strings.Trim(strings.TrimSuffix(match[2], ".git"), "/")
+	project := strings.TrimSuffix(strings.Trim(target.Path, "/"), ".git")
 	if len(strings.Split(project, "/")) < 2 {
 		return nil, errors.New("PUBLISH_TARGET_INVALID")
 	}
@@ -46,7 +44,7 @@ func newClient(config Config) (*gitLabClient, error) {
 		}
 	}
 	return &gitLabClient{
-		api:         "https://" + match[1] + "/api/v4",
+		api:         "https://" + target.Host + "/api/v4",
 		projectPath: url.PathEscape(project),
 		token:       strings.TrimSpace(config.Token),
 		httpClient:  httpClient,

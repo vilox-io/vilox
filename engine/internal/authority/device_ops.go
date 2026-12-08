@@ -8,7 +8,7 @@ import (
 	"image/png"
 	"time"
 
-	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/contracts"
 	"dev.vilox/engine/internal/occupy"
 	"dev.vilox/engine/internal/providers"
 )

@@ -3,7 +3,7 @@ package android
 import (
 	"bytes"
 	"context"
-	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/contracts"
 	"dev.vilox/engine/internal/executiontrace"
 	"dev.vilox/engine/internal/providers"
 	"dev.vilox/engine/internal/webview"

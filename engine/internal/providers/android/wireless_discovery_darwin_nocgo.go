@@ -4,7 +4,7 @@ package android
 
 import (
 	"context"
-	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/contracts"
 	"errors"
 )
 

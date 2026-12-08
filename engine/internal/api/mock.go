@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 
-	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/contracts"
 )
 
 func (s *Server) mockOperation(ctx context.Context, workspace string, method string, params map[string]any) (any, error) {
@@ -20,7 +20,11 @@ func (s *Server) mockOperation(ctx context.Context, workspace string, method str
 			}
 			patch = &value
 		}
-		return s.Net.MockFromFlow(ctx, workspace, str(params, "flowId"), patch)
+		flow, err := s.captureFlowSource(ctx, workspace, params)
+		if err != nil {
+			return nil, err
+		}
+		return s.Net.MockFromFlow(ctx, workspace, flow, patch)
 	case "mock.save":
 		rule, err := decodeParams[contracts.MockRule](params["rule"])
 		if err != nil {

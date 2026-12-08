@@ -541,7 +541,7 @@ func newRunID() (string, error) {
 
 func deriveOrderSeed(runID string) int64 {
 	sum := sha256.Sum256([]byte("vilox-run-order\x00" + runID))
-	return int64(binary.BigEndian.Uint64(sum[:8]) & (1<<63 - 1))
+	return int64(binary.BigEndian.Uint64(sum[:8]) & (1<<53 - 1))
 }
 
 func nowString() string { return time.Now().UTC().Format(time.RFC3339Nano) }

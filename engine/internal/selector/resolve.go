@@ -6,7 +6,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/contracts"
 )
 
 var ErrHierarchyUnavailable = errors.New("UI_HIERARCHY_UNAVAILABLE")

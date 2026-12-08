@@ -3,7 +3,7 @@ package main
 import (
 	"strings"
 
-	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/contracts"
 )
 
 func commandParameterSchema(method string) map[string]any {

@@ -19,7 +19,8 @@ describes source layout and does not certify device or business acceptance.
 | `internal/recording` | Case recording into ordinary `.vilox.ts` files. |
 | `internal/task` | Natural-language task plans and their handoff to case generation and runs. |
 | `internal/netplane` | Device proxy ports, capture CA, HTTP/TLS/gRPC decoding, flows and Mock application. |
-| `internal/flowdecode`, `internal/protodescriptor`, `internal/payload` | Flow decoding, protocol descriptors and bounded body handling. |
+| `netplane`, `protodescriptor`, `contracts`, `decoderstream`, `toolchain` | Public packages plugins may import: the capture codec surface, frozen descriptor parsing, contract DTOs and limits, the decoder stream protocol, and platform tool validation. |
+| `internal/flowdecode`, `internal/payload` | Flow decoding and bounded body handling. |
 | `internal/extensions`, `internal/protocolsource` | Plugin manifests, declared commands and protocol descriptor resolution. |
 | `internal/model` | Model configuration used only for task/case authoring and visual assertions. |
 | `internal/mcpserver` | Resource-grouped MCP tool definitions. |
