@@ -27,6 +27,12 @@ export type CaptureFlowSummary = Omit<NetworkFlowSummary, "urlPreview" | "method
 
 export type CaptureFlow = Flow;
 
+export interface RunFlowCell {
+  runId: string;
+  caseId: string;
+  deviceId: string;
+}
+
 export interface MockList {
   rules: MockRule[];
   scenes: MockScene[];
@@ -51,23 +57,29 @@ type RpcCall = <T>(method: MethodName, workspace: string, params?: Record<string
 
 const rpcCall = call as unknown as RpcCall;
 
-export function captureStart(workspace: string, deviceId: string) {
-  return rpcCall<CaptureStart>("capture.start", workspace, { deviceId });
+export function captureStart(workspace: string, deviceId: string, studioSessionId: string) {
+  return rpcCall<CaptureStart>("capture.start", workspace, { deviceId, studioSessionId });
 }
 
-export function captureStop(workspace: string, deviceId: string) {
-  return rpcCall<CaptureStart>("capture.stop", workspace, { deviceId });
+export function captureStop(workspace: string, deviceId: string, studioSessionId: string) {
+  return rpcCall<CaptureStart>("capture.stop", workspace, { deviceId, studioSessionId });
 }
 
-export function captureFlows(workspace: string, deviceId: string, query: string) {
-  return rpcCall<CaptureFlowSummary[]>("capture.flows", workspace, {
-    ...(deviceId ? { deviceId } : {}),
-    ...(query ? { query } : {}),
-  });
+export function captureClear(workspace: string) {
+  return rpcCall<{ cleared: boolean }>("capture.clear", workspace);
 }
 
-export function captureFlow(workspace: string, flowId: string) {
-  return rpcCall<CaptureFlow>("capture.flow", workspace, { flowId });
+export async function captureFlows(workspace: string, query: string, includeHistory = false): Promise<CaptureFlowSummary[]> {
+  const flows = await call("capture.flows", workspace, { ...(query ? { query } : {}), includeHistory });
+  return flows.map(flow => ({
+    ...flow,
+    method: flow.method ?? flow.methodPreview,
+    url: flow.url ?? flow.urlPreview,
+  }));
+}
+
+export function captureFlow(workspace: string, flowId: string, runCell?: RunFlowCell) {
+  return rpcCall<CaptureFlow>("capture.flow", workspace, { flowId, runCell });
 }
 
 export function captureCA(workspace: string, deviceId?: string) {
@@ -101,10 +113,10 @@ export function mockScene(
   return rpcCall<unknown>("mock.scene", workspace, { action, name });
 }
 
-export function mockFromFlow(workspace: string, flowId: string, patch?: MockFlowPatch) {
+export function mockFromFlow(workspace: string, flowId: string, options?: { patch?: MockFlowPatch; runCell?: RunFlowCell }) {
   return rpcCall<MockRuleResult>("mock.fromFlow", workspace, {
     flowId,
-    ...(patch ? { patch } : {}),
+    ...options,
   });
 }
 

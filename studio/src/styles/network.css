@@ -475,6 +475,64 @@
   border-bottom: 1px solid var(--border);
 }
 
+.capture-device-strip{
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 0 0 auto;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border);
+}
+
+.capture-device-strip:empty{
+  display: none;
+}
+
+.capture-device-row{
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 26px;
+}
+
+.capture-device-row .ui-status-label{
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.capture-device-error{
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--danger, #c43c2c);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.capture-device-action{
+  margin-left: auto;
+  height: 22px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.capture-device-action:hover:not(:disabled){
+  background: var(--surface-hover);
+}
+
+.capture-device-action:disabled{
+  cursor: default;
+  opacity: 0.5;
+}
+
 .mock-search{
   display: flex;
   flex-direction: row;

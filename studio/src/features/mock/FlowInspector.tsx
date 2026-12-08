@@ -1,49 +1,58 @@
 import { useEffect, useMemo, useState } from "react";
 import { Braces, Check, Copy, FileWarning, X } from "lucide-react";
 import { Skeleton, toast } from "../../ui";
+import { StudioError } from "../../bridge";
 import type { MockRule } from "../../generated/protocol";
 import {
   bodyByteLength,
   byteText,
   flowLocation,
   flowMockLabel,
+  isMockableFlow,
   methodClass,
   originalResponseBody,
   requestBody,
   responseBody,
 } from "../../network-inspection";
 import { BodyPane, HeaderTable } from "../NetworkInspection";
-import { captureFlow, type CaptureFlow, type CaptureFlowSummary, type MockList } from "./rpc";
+import { captureFlow, type CaptureFlow, type CaptureFlowSummary, type MockList, type RunFlowCell } from "./rpc";
 import { ruleForFlow } from "./model";
 
 export function FlowInspector({
   summary,
   workspace,
+  runCell,
   online,
   library,
   mocking,
   onMock,
   onPatchField,
+  readOnly = false,
 }: {
   summary: CaptureFlowSummary;
   workspace: string;
+  runCell?: RunFlowCell;
   online: boolean;
-  library: MockList | null;
-  mocking: boolean;
-  onMock: () => void;
-  onPatchField: (pointer: string, value: unknown) => Promise<void>;
+  library?: MockList | null;
+  mocking?: boolean;
+  onMock?: () => void;
+  onPatchField?: (pointer: string, value: unknown) => Promise<void>;
+  readOnly?: boolean;
 }) {
   const [flow, setFlow] = useState<CaptureFlow | null>(null);
   const [error, setError] = useState("");
+  const [summaryOnly, setSummaryOnly] = useState(false);
   const [loading, setLoading] = useState(false);
   const [tab, setTab] = useState<"request" | "response">("response");
   const [editField, setEditField] = useState<{ pointer: string; text: string } | null>(null);
   const [fieldError, setFieldError] = useState("");
   const [busy, setBusy] = useState(false);
+  const { runId, caseId, deviceId } = runCell ?? {};
 
   useEffect(() => {
     setFlow(null);
     setError("");
+    setSummaryOnly(false);
     setEditField(null);
     if (!online || !workspace) return;
     if (summary.lifecycle === "open") {
@@ -52,12 +61,17 @@ export function FlowInspector({
     }
     let active = true;
     setLoading(true);
-    void captureFlow(workspace, summary.flowId)
+    void captureFlow(workspace, summary.flowId, runId && caseId && deviceId ? { runId, caseId, deviceId } : undefined)
       .then((value) => {
         if (active) setFlow(value);
       })
       .catch((reason) => {
-        if (active) setError(reason instanceof Error ? reason.message : "请求详情读取失败");
+        if (!active) return;
+        if (reason instanceof StudioError && (reason.code === "RUN_FLOW_DETAIL_UNAVAILABLE" || reason.code === "NOT_FOUND")) {
+          setSummaryOnly(true);
+          return;
+        }
+        setError(reason instanceof Error ? reason.message : "请求详情读取失败");
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -65,7 +79,7 @@ export function FlowInspector({
     return () => {
       active = false;
     };
-  }, [summary.flowId, summary.lifecycle, workspace, online]);
+  }, [summary.flowId, summary.lifecycle, workspace, online, runId, caseId, deviceId]);
 
   const rule: MockRule | null = useMemo(() => {
     if (!library) return null;
@@ -78,18 +92,25 @@ export function FlowInspector({
   const modified = Boolean(flow?.patched && original && original !== delivered);
   const mockLabel = flow ? flowMockLabel(flow) : "";
   const location = flowLocation(flow?.url ?? summary.url);
+  const protocol = flow?.protocol ?? summary.protocol;
+  const canMock = !readOnly && Boolean(flow && isMockableFlow(flow));
+  const allowPatch = canMock && onPatchField;
 
-  function editPointer(pointer: string, value: unknown) {
-    setFieldError("");
-    setEditField({ pointer, text: JSON.stringify(value, null, 2) });
+  function copyPointer(pointer: string) {
     void navigator.clipboard.writeText(pointer).then(
       () => toast("已复制字段路径", "ok"),
       () => undefined,
     );
   }
 
+  function editPointer(pointer: string, value: unknown) {
+    setFieldError("");
+    setEditField({ pointer, text: JSON.stringify(value, null, 2) });
+    copyPointer(pointer);
+  }
+
   async function saveField() {
-    if (!editField || busy) return;
+    if (!editField || busy || !onPatchField) return;
     let value: unknown;
     try {
       value = editField.text.trim() ? JSON.parse(editField.text) : "";
@@ -118,8 +139,9 @@ export function FlowInspector({
             <span className={"mock-status " + ((summary.status ?? 0) >= 400 ? "is-error" : "")}>
               {summary.status ?? "—"}
             </span>
-            <span className="mock-protocol">{flow?.protocol ?? summary.protocol ?? "HTTP"}</span>
+            {protocol && <span className="mock-protocol">{protocol}</span>}
             {summary.lifecycle === "open" && <span className="mock-badge">请求进行中</span>}
+            {readOnly && <span className="mock-badge">只读</span>}
             {mockLabel && (
               <span className="mock-badge">
                 <Braces size={12} strokeWidth={1.75} />
@@ -128,14 +150,16 @@ export function FlowInspector({
               </span>
             )}
             <span className="mock-toolbar-spacer" />
-            <button
-              type="button"
-              className="mock-mock-this"
-              disabled={!online || mocking || summary.lifecycle === "open"}
-              onClick={onMock}
-            >
-              {mocking ? "创建中..." : "Mock 这个"}
-            </button>
+            {!readOnly && onMock && (
+              <button
+                type="button"
+                className="mock-mock-this"
+                disabled={!online || mocking || !canMock}
+                onClick={onMock}
+              >
+                {mocking ? "创建中..." : "Mock 这个"}
+              </button>
+            )}
           </div>
           <div className="mock-request-line">
             <span className={"mock-method " + methodClass(flow?.method ?? summary.method)}>
@@ -176,17 +200,23 @@ export function FlowInspector({
             <Skeleton lines={3} />
           </div>
         )}
+        {summaryOnly && (
+          <div className="mock-detail-error">
+            <FileWarning size={24} strokeWidth={1.5} aria-hidden="true" />
+            <strong>{runCell ? "此运行仅保存了流量摘要" : "仅有流量摘要"}</strong>
+            <p>耗时 {summary.durationMs === undefined ? "—" : `${summary.durationMs} ms`} · 记录大小 {byteText(summary.sizeBytes)}</p>
+            {summary.error && <p>{summary.error}</p>}
+          </div>
+        )}
         {error && (
           <div className="mock-detail-error" role="alert">
             <FileWarning size={24} strokeWidth={1.5} aria-hidden="true" />
-            <strong>这条请求的详情已不可用</strong>
+            <strong>流量详情读取失败</strong>
             <p>{error}</p>
-            <p className="mock-detail-error-hint">
-              引擎已释放这条流量的正文，重新触发请求后即可查看完整详情。
-            </p>
           </div>
         )}
         {flow?.error && <p className="mock-inline-error">{flow.error}</p>}
+        {flow?.decodeError && <p className="mock-inline-error">{flow.decodeError}</p>}
         {flow && !loading && tab === "request" && (
           <div className="mock-request-pane">
             <dl className="mock-facts">
@@ -200,7 +230,13 @@ export function FlowInspector({
               <dd>{flow.durationMs === undefined ? "—" : `${Math.round(flow.durationMs)} ms`}</dd>
             </dl>
             <HeaderTable title="请求头" headers={flow.requestHeaders} open />
-            <BodyPane title="请求正文" body={request || "(无请求正文)"} readOnly />
+            <BodyPane
+              title="请求正文"
+              body={request || "(无请求正文)"}
+              readOnly
+              hint={readOnly ? "点击字段复制路径" : undefined}
+              onPointer={readOnly ? copyPointer : undefined}
+            />
           </div>
         )}
         {flow && !loading && tab === "response" && (
@@ -219,14 +255,22 @@ export function FlowInspector({
                 <small>耗时</small>
               </span>
             </div>
-            {modified ? (
+            {readOnly ? (
+              <BodyPane
+                title="响应正文"
+                body={delivered || "(无响应正文)"}
+                readOnly
+                hint="点击字段复制路径"
+                onPointer={copyPointer}
+              />
+            ) : modified ? (
               <>
                 <BodyPane
                   title="原始响应"
                   body={original || "(无响应正文)"}
                   readOnly
-                  hint="点击字段改值"
-                  onPointer={(pointer, value) => editPointer(pointer, value)}
+                  hint={allowPatch ? "点击字段改值" : undefined}
+                  onPointer={allowPatch ? editPointer : undefined}
                 />
                 <BodyPane title="修改后响应" body={delivered || "(无响应正文)"} readOnly />
               </>
@@ -235,13 +279,13 @@ export function FlowInspector({
                 title={flow.mock ? "Mock 响应" : "响应正文"}
                 body={delivered || "(无响应正文)"}
                 readOnly
-                hint={flow.mock ? "来自当前 Mock 场景" : "点击字段改值"}
-                onPointer={(pointer, value) => editPointer(pointer, value)}
+                hint={flow.mock ? "来自当前 Mock 场景" : allowPatch ? "点击字段改值" : undefined}
+                onPointer={allowPatch ? editPointer : undefined}
               />
             )}
-            {modified && <p className="mock-hint">原始响应用于生成“改字段”响应,修改后响应是本次实际返回内容。</p>}
+            {!readOnly && modified && <p className="mock-hint">原始响应用于生成“改字段”响应,修改后响应是本次实际返回内容。</p>}
             {flow.truncated && <p className="mock-hint">正文超过 1 MB,只显示已保存的部分。</p>}
-            {editField && (
+            {!readOnly && editField && (
               <div className="mock-field-editor" role="dialog" aria-label="修改字段">
                 <header>
                   <strong>修改字段</strong>

@@ -40,8 +40,6 @@ export const caseApi = {
   history,
   saveSource: (workspace: string, path: string, source: string) =>
     invoke("case.save", workspace, { path, source }) as Promise<CaseDetail>,
-  saveSteps: (workspace: string, path: string, steps: CaseStep[]) =>
-    invoke("case.save", workspace, { path, steps }) as Promise<CaseDetail>,
   check: (workspace: string, path: string) =>
     invoke("case.check", workspace, { path }) as Promise<CaseCheck>,
   qualify: (workspace: string, path: string, deviceIds: string[]) =>
@@ -50,8 +48,6 @@ export const caseApi = {
     invoke("case.baseline", workspace, { path, runId, cellId, step }) as Promise<{ file: string }>,
   runStart: (workspace: string, path: string, deviceIds: string[]) =>
     invoke("run.start", workspace, { cases: [path], deviceIds }) as Promise<{ runId: string }>,
-  runStep: (workspace: string, runId: string, action: "pause" | "continue" | "next") =>
-    invoke("run.step", workspace, { runId, action }) as Promise<unknown>,
   taskPlan: (workspace: string, text: string) =>
     invoke("task.plan", workspace, { text }) as Promise<Record<string, unknown>>,
   taskStart: (workspace: string, taskId: string, confirm: boolean) =>

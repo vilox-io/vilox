@@ -18,7 +18,7 @@
 
 没有可用的 OpenHarmony `hdc`，或找到的 `hdc` 不是官方工具链（缺少 `oh-uni-package.json`，或混入 HMS Core 的 external bridge）。把 `OHOS_BASE_SDK_HOME` 指向 OpenHarmony SDK 根目录（例如包含 `26.0.0/toolchains/hdc`）；没有本地 SDK 时，运行 `vilox status --fix` 安装受管 toolchains。
 
-按需启动的 Engine 从启动它的进程继承 SDK 路径。macOS 登录服务则在执行 `vilox service install` 时把该路径写入 plist。修改路径后，等当前工作结束，再从已导出新值的终端重新安装登录服务。旧配置的 `HDC_HOME` 仍可读取，但只作为兼容输入，新环境统一用 `OHOS_BASE_SDK_HOME`。
+按需启动的 Engine 从启动它的进程继承 SDK 路径。macOS 登录服务则在执行 `vilox service install` 时把该路径写入 plist。修改路径后，等当前工作结束，再从已导出新值的终端重新安装登录服务。`HDC_HOME` 仍可作为指向 `hdc` 所在目录的输入，新环境统一用 `OHOS_BASE_SDK_HOME`。
 
 ### `DEVICE_BUSY`
 

@@ -2,7 +2,7 @@
   "schemaVersion": 2,
   "id": "vilox-bilibili-buildsource",
   "name": "Bilibili Build Source",
-  "version": "1.0.0",
+  "version": "0.0.1",
   "kind": "cli",
   "family": {
     "id": "bilibili",
@@ -109,7 +109,7 @@
       "description": "编译并缓存被测构建所对应 bapis 来源的完整描述符闭包。"
     }
   ],
-  "operations": [
+  "actions": [
     {
       "id": "resolve.app",
       "name": "定位构建来源修订",

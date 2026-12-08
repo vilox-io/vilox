@@ -1052,22 +1052,17 @@
   font-variant-numeric: tabular-nums;
 }
 
-.s4-flow-detail{
-  display: grid;
-  gap: var(--s2);
-  padding-top: var(--s2);
+.ui-drawer.s4-flow-drawer .ui-drawer-content{
+  padding: 0;
+  overflow: hidden;
 }
 
-.s4-flow-detail-head{
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--s2);
-  padding: 0 var(--s4);
+.s4-flow-drawer .mock-flow-inspector{
+  height: 100%;
 }
 
-.s4-flow-detail .s4-code-block{
-  max-height: 320px;
+.s4-flow-drawer .mock-inspector-head{
+  padding-right: 12px;
 }
 
 .s4-facts{

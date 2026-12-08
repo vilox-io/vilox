@@ -80,6 +80,12 @@ export function flowMockLabel(flow: Pick<CaptureFlowSummary, "mock" | "patched">
   return "";
 }
 
+export function isMockableFlow(
+  flow: Pick<CaptureFlowSummary, "status" | "lifecycle" | "incomplete" | "truncated" | "error">,
+) {
+  return (flow.status ?? 0) >= 200 && flow.lifecycle !== "open" && !flow.incomplete && !flow.truncated && !flow.error;
+}
+
 export function methodClass(method: string) {
   switch (method.toUpperCase()) {
     case "POST":

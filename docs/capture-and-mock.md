@@ -5,16 +5,23 @@ Vilox 的抓包只用系统代理加一张 Vilox CA。没有设备端 VPN，没�
 ## 原理
 
 - Engine 在本机为每台设备开一个固定代理端口（Mac 系统代理用 9100，其余设备从 9101 起按设备分配）。端口就是流量来源。
-- iOS 模拟器（走 Mac 系统代理）只解密 `captureHosts` 和 hostsOverrides 里的域名，其余流量原样转发给原来的代理（例如 Clash）；其他设备的固定端口按 `captureHosts` 过滤，白名单为空时全量解密。`captureHosts` 可以写 `host:port` 精确匹配一个本机或远端服务；只写主机时匹配该主机的所有端口。
+- 工作区按 URL 配置抓包范围，启用的 Mock 规则也会捕获其匹配的请求。其他域名的 HTTPS 连接原样转发给原来的代理（例如 Clash）。同一 HTTPS 域名下的不同路径必须先解密才能区分，未选中的路径不会被记录，但同域连接仍会收到 Vilox CA 签发的证书。
+- 抓包边界是 host:port：CONNECT 隧道层只能看到主机和端口，解密之后的请求层再按 URL 的 scheme、路径和查询参数筛选。裸主机名匹配全部端口，`host:port` 只匹配该端口，URL 条目按 scheme 的默认端口（https 443、http 80）或显式端口收敛。
 - Vilox 不操作 Clash 等其他代理软件，也不要求 Mac 信任 Vilox CA。
 - 端口映射、系统代理等在抓包结束或批次结束时由建立它的那一层撤销；Engine 退出后不留东西。CA 例外：装一次永久有效，Vilox 永远不删设备上的 CA。
+
+## 边界与代价
+
+- iOS 模拟器抓包把 Mac 系统代理指向 Vilox，**Mac 本机的流量也会经过 Vilox**。域名在抓包范围内的 Mac 进程（浏览器、curl、其他工具的 SDK）会被 Vilox CA 解密；客户端不信任 Vilox CA 时这些连接直接失败，与 Charles、Proxyman 的系统代理模式一致。域名不在范围内的流量原样转发。
+- 明文 `http://` 与 `https://` 是两条边界。配置了 `https://api.example.com` 的 URL 后，同主机走 `http://` 的明文流量不会被记录；要记录明文流量需要单独的 `http://` 条目，或使用不带 scheme 的裸主机名/`host:port` 条目（匹配所有 scheme）。
+- 工作区的抓包范围留空时**默认什么都不抓**，只有启用的 Mock 规则匹配的主机才会被拦截。这是 2026-12-04 之后的行为；更早的版本留空时 Mac 系统代理入口会解密全部域名。
 
 ## 各端代理怎么设置
 
 | 设备 | 谁设置代理 | 设备上填什么 |
 | --- | --- | --- |
 | Android 模拟器 | Engine 自动写入系统代理（`settings put global http_proxy`），并做 `adb reverse` 让设备回连 Mac | 无需手工填 |
-| Android 真机 | Engine 自动写入系统代理，代理地址是 Mac 局域网 IP | 无需手工填 |
+| Android 真机 | 手工，或使用设备上的代理设置工具 | Wi-Fi 代理填 Mac 局域网 IP + 设备端口 |
 | iOS 模拟器 | Engine 运行期间临时把 Mac 系统代理指向自己，结束恢复原值 | 无需手工填 |
 | iOS 真机 | 手工 | Wi-Fi 代理填 Mac 局域网 IP + 设备端口 |
 | HarmonyOS 模拟器 | Engine 建立固定端口反向映射（`hdc rport`），结束撤销 | WLAN 代理填 `127.0.0.1:<端口>` |
@@ -45,6 +52,8 @@ vilox capture start --device DEVICE_ID
 ```
 
 返回设备应使用的代理地址。之后正常操作 App，流量就进了 Engine。
+
+Studio 抓包页会为除 iOS 模拟器以外的可用设备启动抓包；iOS 模拟器需要点击「开始 iOS 模拟器抓包」。离开页面或关闭浏览器时，页面启动的抓包会结束；如果用例正在使用该代理，则由用例运行结束后释放。
 
 ## 查看流量
 
@@ -88,14 +97,15 @@ vilox mock delete --json '{"ruleId":"R"}'
 
 `ctx.net.mock()` 声明的规则优先于当前场景，该格结束即撤销（见 [writing-cases.md](writing-cases.md)）。内联规则的 action 除了 `mock`（返回声明的响应）还有 `pass`（放行）、`error`、`patch`/`jsonPatch`（改真实响应）、`disconnect`、`requestHeaders`（改写请求头），并可声明 `state` 序列让同一接口按次数推进不同响应。
 
-## 环境：`captureHosts` 与 hostsOverrides
+## 配置抓包范围
 
-默认只解密抓包主机白名单里的域名。读写：
+在 Studio 的「设置 → 工作区 → 抓包范围」里填写 URL，每行一个。路径默认精确匹配，末尾的 `*` 表示路径前缀；不写查询参数时匹配所有查询参数。留空时只抓启用的 Mock 规则。
 
 ```sh
-vilox env hosts                                  # 读当前白名单
-vilox env hosts --hosts '["api.example.com","*.example.com"]'
-vilox env hosts --hosts '["127.0.0.1:9443"]'        # 只抓本机这一个服务，不误抓 Mac 自己的其他 loopback 服务
+vilox env hosts
+vilox env hosts --hosts '["https://api.example.com/search","https://api.example.com/items/*"]'
 ```
 
-`env set` 还可以登记上游 CA（`--upstream-cas`，TLS 拦截后回连真实服务时信任）。选择插件声明的环境用 `vilox env set --environment <名字>`，Engine 会调用插件的环境命令生成 NetworkEnvironment 并应用——其中可含 hostsOverrides（精确主机名到 IP 的映射：只改拨号 IP，端口、URL authority、Host 和 TLS 校验名保持不变）和请求头覆盖。当前环境读取用 `vilox env get`。
+原有的域名或 `host:port` 条目会匹配该目标的全部路径，应改成具体 URL 以缩小范围。切换插件环境不会自动扩展抓包范围。
+
+`env set` 还可以登记上游 CA（`--upstream-cas`，TLS 拦截后回连真实服务时信任）。选择插件声明的环境用 `vilox env set --environment <名字>`，Engine 会调用插件的环境命令生成 NetworkEnvironment 并应用——其中可含 hostsOverrides（精确主机名到 IP 的映射：只改拨号 IP，端口、URL authority、Host 和 TLS 校验名保持不变）和请求头覆盖。当前环境读取用 `vilox env get`。环境设置作用于捕获的请求。

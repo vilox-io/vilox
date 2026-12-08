@@ -1,4 +1,4 @@
-# Bilibili extension 1.4.2
+# Bilibili extension
 
 This optional CLI plugin owns Bilibili protocol decoding, source lookup,
 environment planning, Mock migration and GoblinX tool calls. Engine calls only
@@ -24,15 +24,15 @@ the binary at build time, not shipped as a separate archive directory. Go
 cross-builds use the existing module. No CA, private credential, internal
 endpoint default or generated binary is committed.
 
-As a schemaVersion 2 plugin, the manifest also declares `operations`: the
+The manifest declares machine-readable `actions`: the
 machine-readable capability surface behind `vilox bilibili <action>`, the
 `vilox_plugin` `invoke` MCP tool and the home agent loop. `vilox bilibili
-<action> --json '{...}'` projects a declared operation onto the host CLI, for
+<action> --json '{...}'` projects a declared action onto the host CLI, for
 example `vilox bilibili tapd-read --json '{"type":"story","project":"...","id":"..."}'`.
-Operations whose CLI projection is not declared (such as `bsr.fetch`) remain
+Actions whose CLI projection is not declared (such as `bsr.fetch`) remain
 callable through `plugin.invoke` and cases; streaming commands are Engine-internal.
 
-`vilox plugin call` accepts only actions declared in the manifest. The plugin's
+`vilox plugin invoke` accepts only actions declared in the manifest. The plugin's
 other commands are selected by Engine through the corresponding manifest
 declarations: source/context commands for source lookup, `flow decode` for the
 installed decoder, `flow stream` for the declared streaming decoder, and the
@@ -44,22 +44,22 @@ separate root CLI namespace.
 Frequently called subset of the manifest actions. Settings are declared by the
 manifest and read or written through `plugin.settings.get` and
 `plugin.settings.set`; every declared action is callable through
-`plugin.call`. The complete list with input schemas is the `actions` array in
+`plugin.invoke`. The complete list with input schemas is the `actions` array in
 `plugin.json`.
 
 | Action | Input | Behavior |
 | --- | --- | --- |
-| `fawkes-download` | `{app?,build,out}` | Read one Fawkes build and download its unique artifact |
-| `tapd-read` | `{type:"bug"\|"story"\|"tcase",project,id}` | Read the TAPD item text |
-| `environment-plan` | `{environment,hostsText?,overrides?,color?}` | Build a `networkEnvironment`; does not apply it |
-| `goblin` | `{device:{deviceId,platform,kind,debugTarget,appId},tool,args}` | Call one tool in the App's GoblinX SDK |
+| `fawkes.download` | `{app?,build,out}` | Read one Fawkes build and download its unique artifact |
+| `tapd.read` | `{type:"bug"\|"story"\|"tcase",project,id}` | Read the TAPD item text |
+| `environment.plan` | `{environment,hostsText?,overrides?,color?}` | Build a `networkEnvironment`; does not apply it |
+| `goblin.invoke` | `{device:{deviceId,platform,kind,debugTarget,appId},tool,args}` | Call one tool in the App's GoblinX SDK |
 
 Example environment plan through the generic plugin API:
 
 ```sh
-vilox plugin call --json '{
+vilox plugin invoke --json '{
   "pluginId":"vilox-bilibili",
-  "action":"environment-plan",
+  "action":"environment.plan",
   "input":{
     "environment":"uat",
     "hostsText":"192.0.2.10 dataflow.biliapi.com"
@@ -258,8 +258,8 @@ optional `{code,message}` error. Known kinds are `metadata`, `grpc`, `neuron`,
 
 ## Goblin action
 
-Manifest action `goblin` runs `vilox-bilibili goblin` for one call. Engine
-`plugin.call` supplies:
+Manifest action `goblin.invoke` runs `vilox-bilibili goblin` for one call. The
+case runtime injects the current device route and the caller supplies the tool:
 
 ```json
 {"device":{"deviceId":"...","platform":"android|ios|harmony","kind":"...","debugTarget":"...","appId":"..."},"input":{"tool":"group.name","args":{}}}

@@ -15,6 +15,13 @@ export interface MarketLoadResult {
   data: MarketData;
   plugins: InstalledPlugin[];
   checks: MarketCheckResult[];
+  problems: MarketSourceProblem[];
+}
+
+export interface MarketSourceProblem {
+  sourceId: string;
+  path?: string;
+  problem: string;
 }
 
 export interface MarketCheckResult {
@@ -50,9 +57,10 @@ function catalogInstallProgress(
 }
 
 export async function loadMarket(workspace: string): Promise<MarketLoadResult> {
-  const [entries, plugins] = await Promise.all([
+  const [entries, plugins, sources] = await Promise.all([
     call("catalog.list", "", { kind: "plugin" }),
     call("plugin.list", "", {}),
+    call("catalog.sources", "", {}),
   ]);
   const catalogChecks = workspace
     ? await call("catalog.check", workspace, { kind: "plugin" })
@@ -64,6 +72,18 @@ export async function loadMarket(workspace: string): Promise<MarketLoadResult> {
       pluginId: item.entry.entryId,
       status: item.status,
     })),
+    problems: sources
+      .filter(source => source.kind === "plugin")
+      .flatMap(source => [
+        ...(source.error
+          ? [{ sourceId: source.sourceId, problem: source.error }]
+          : []),
+        ...(source.problems ?? []).map(problem => ({
+          sourceId: source.sourceId,
+          path: problem.path,
+          problem: problem.problem,
+        })),
+      ]),
   };
 }
 
@@ -108,7 +128,7 @@ function catalogEntriesToMarketData(entries: CatalogEntryDetail[]): MarketData {
 }
 
 function marketComponentKind(value: string): MarketComponentKind | undefined {
-  if (value === "operation" || value === "command" || value === "cli") {
+  if (value === "action" || value === "command" || value === "cli") {
     return value;
   }
   return undefined;

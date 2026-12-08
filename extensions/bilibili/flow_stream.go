@@ -11,15 +11,15 @@ import (
 	"strconv"
 	"strings"
 
+	"dev.vilox/engine/contracts"
+	"dev.vilox/engine/decoderstream"
 	"dev.vilox/engine/extensions/bilibili/internal/bilibili"
-	"dev.vilox/engine/internal/contracts"
-	"dev.vilox/engine/internal/extensions"
 )
 
 type flowStream struct {
 	flow       bilibili.Flow
 	protocol   *bilibili.Protocol
-	cursor     *extensions.DecoderStreamCursor
+	cursor     *decoderstream.DecoderStreamCursor
 	directions map[string]*mossDirection
 	websocket  map[string]*mossWebsocket
 	partial    bool
@@ -33,13 +33,13 @@ func flowStreamOutput(details bilibili.FlowDetails) map[string]any {
 	_ = decoder.Decode(&output)
 	return output
 }
-func streamResponse(kind, flowID, sequence string) extensions.DecoderStreamResponse {
-	return extensions.DecoderStreamResponse{Type: kind, FlowID: flowID, Sequence: sequence, SourceEvidenceIDs: []string{}, Output: flowStreamOutput(bilibili.FlowDetails{SchemaVersion: 1, FlowID: flowID, Status: "decoded", Sections: []bilibili.FlowSection{}})}
+func streamResponse(kind, flowID, sequence string) decoderstream.DecoderStreamResponse {
+	return decoderstream.DecoderStreamResponse{Type: kind, FlowID: flowID, Sequence: sequence, SourceEvidenceIDs: []string{}, Output: flowStreamOutput(bilibili.FlowDetails{SchemaVersion: 1, FlowID: flowID, Status: "decoded", Sections: []bilibili.FlowSection{}})}
 }
 func streamSectionError(id, code, message string, refs []string) bilibili.FlowSection {
 	return bilibili.FlowSection{ID: id, Kind: "moss", Title: "Moss stream diagnostic", Status: "error", EvidenceIDs: refs, Error: &bilibili.DetailError{Code: code, Message: message}}
 }
-func streamSections(response *extensions.DecoderStreamResponse, sections []bilibili.FlowSection) {
+func streamSections(response *decoderstream.DecoderStreamResponse, sections []bilibili.FlowSection) {
 	status := "decoded"
 	for _, section := range sections {
 		if section.Status != "decoded" {
@@ -111,7 +111,7 @@ func serveFlowStream(ctx context.Context, input io.Reader, output io.Writer, des
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		var request extensions.DecoderStreamRequest
+		var request decoderstream.DecoderStreamRequest
 		if len(scanner.Bytes())+1 > contracts.RPCRequestBytes {
 			return errors.New("BILIBILI_STREAM_INPUT_TOO_LARGE")
 		}
@@ -155,7 +155,7 @@ func serveFlowStream(ctx context.Context, input io.Reader, output io.Writer, des
 			if _, err := url.ParseRequestURI(flow.URL); err != nil {
 				return errors.New("BILIBILI_STREAM_FLOW_URL_INVALID")
 			}
-			session = &flowStream{flow: flow, protocol: protocol, cursor: extensions.NewDecoderStreamCursor(request.FlowID), directions: map[string]*mossDirection{}, websocket: map[string]*mossWebsocket{}}
+			session = &flowStream{flow: flow, protocol: protocol, cursor: decoderstream.NewDecoderStreamCursor(request.FlowID), directions: map[string]*mossDirection{}, websocket: map[string]*mossWebsocket{}}
 			if bundle != nil {
 				section := bilibili.FlowSection{ID: "descriptor.context", Kind: "metadata", Title: "Declared immutable descriptor context"}
 				finishSection(&section, map[string]any{"descriptorSource": bundle.Source, "complete": bundle.Complete}, nil)
@@ -264,7 +264,7 @@ func (s *flowStream) pendingReferences() []string {
 	}
 	return refs
 }
-func (s *flowStream) body(ctx context.Context, chunk extensions.DecoderStreamChunk) ([]bilibili.FlowSection, error) {
+func (s *flowStream) body(ctx context.Context, chunk decoderstream.DecoderStreamChunk) ([]bilibili.FlowSection, error) {
 	d := s.directions[chunk.Direction]
 	if d == nil {
 		u, err := url.Parse(s.flow.URL)

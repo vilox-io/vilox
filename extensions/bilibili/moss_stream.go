@@ -7,7 +7,7 @@ import (
 	"io"
 
 	"dev.vilox/engine/extensions/bilibili/internal/bilibili"
-	"dev.vilox/engine/extensions/bilibili/internal/netplane"
+	"dev.vilox/engine/netplane"
 )
 
 // streamMoss emits each complete message without waiting for transport EOF.

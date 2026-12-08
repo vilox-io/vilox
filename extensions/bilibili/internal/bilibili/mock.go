@@ -6,7 +6,7 @@ import (
 	"errors"
 	"strconv"
 
-	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/contracts"
 )
 
 // ErrorMock produces the public generic Mock response shape without applying a

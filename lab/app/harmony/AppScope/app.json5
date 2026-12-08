@@ -3,7 +3,7 @@
     "bundleName": "dev.vilox.lab",
     "vendor": "Vilox",
     "versionCode": 4,
-    "versionName": "1.1.1",
+    "versionName": "0.0.1",
     "icon": "$media:app_icon",
     "label": "$string:app_name"
   }

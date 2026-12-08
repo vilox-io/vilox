@@ -10,12 +10,12 @@ import {
   Search,
   X,
 } from "lucide-react";
-import type { CaptureFlowEvent, MockRule } from "../generated/protocol";
+import type { MockRule } from "../generated/protocol";
 import type { DeviceView } from "../studio-state";
 import { useStudio } from "../StudioContext";
 import { Button, Dialog, EmptyState, Menu, PageHeader, Skeleton, StatusDot, Tabs, toast } from "../ui";
 import { ResizeHandle, usePanelResize } from "../resizable";
-import { durationText, flowLocation, flowMockLabel, methodClass } from "../network-inspection";
+import { durationText, flowLocation, flowMockLabel, isMockableFlow, methodClass } from "../network-inspection";
 import { fileName } from "../report-download";
 import { EnvironmentTag } from "./mock/EnvironmentTag";
 import { FlowInspector } from "./mock/FlowInspector";
@@ -24,6 +24,7 @@ import { MockRuleList, MockSceneBar, type RuleAction } from "./mock/MockRuleList
 import { activeScene, ruleForFlow, selectedResponseId } from "./mock/model";
 import {
   captureCA,
+  captureClear,
   captureFlows,
   captureStart,
   captureStop,
@@ -41,15 +42,7 @@ import "../styles/network.css";
 
 type MainTab = "traffic" | "rules";
 
-interface CaptureRow {
-  key: string;
-  deviceId: string;
-  name: string;
-  online: boolean;
-  platform: DeviceView["platform"];
-  kind: string;
-  proxy?: DeviceView["proxy"];
-}
+let pendingCapture = Promise.resolve();
 
 type DialogState =
   | { kind: "scene-new"; value: string }
@@ -73,28 +66,8 @@ function copyText(value: string, message = "已复制") {
 }
 
 function flowOrder(left: CaptureFlowSummary, right: CaptureFlowSummary) {
-  if (left.seq !== undefined && right.seq !== undefined) return right.seq - left.seq;
-  return right.at.localeCompare(left.at);
-}
-
-function captureSummary(value: CaptureFlowEvent): CaptureFlowSummary {
-  return {
-    ...value,
-    method: value.method ?? value.methodPreview,
-    url: value.url ?? value.urlPreview,
-    ...(value.ruleId ?? (value.ruleIdTruncated ? undefined : value.ruleIdPreview)
-      ? { ruleId: value.ruleId ?? value.ruleIdPreview }
-      : {}),
-  };
-}
-
-function mergeFlows(current: CaptureFlowSummary[], next: CaptureFlowSummary[]) {
-  const merged = new Map<string, CaptureFlowSummary>();
-  for (const flow of current) merged.set(flow.flowId, flow);
-  for (const flow of next) {
-    merged.set(flow.flowId, { ...merged.get(flow.flowId), ...flow });
-  }
-  return [...merged.values()].sort(flowOrder);
+  const openOrder = Number(right.lifecycle === "open") - Number(left.lifecycle === "open");
+  return openOrder || right.at.localeCompare(left.at) || (right.seq ?? 0) - (left.seq ?? 0);
 }
 
 export default function CapturePage({
@@ -103,6 +76,7 @@ export default function CapturePage({
   deviceId,
   online,
   reconnect,
+  openRun,
   subscribeEngineEvents,
 }: {
   workspace: string;
@@ -110,6 +84,7 @@ export default function CapturePage({
   deviceId?: string;
   online: boolean;
   reconnect: () => void;
+  openRun: (runId: string) => void;
   subscribeEngineEvents: ReturnType<typeof useStudio>["subscribeEngineEvents"];
 }) {
   const [mainTab, setMainTab] = useState<MainTab>("traffic");
@@ -132,10 +107,14 @@ export default function CapturePage({
   const [dialog, setDialog] = useState<DialogState | null>(null);
   const [dialogBusy, setDialogBusy] = useState(false);
   const [captureSession, setCaptureSession] = useState<Record<string, string>>({});
+  const [captureErrors, setCaptureErrors] = useState<Record<string, string>>({});
+  const [captureLease, setCaptureLease] = useState("");
+  const [captureBusy, setCaptureBusy] = useState("");
   const [ca, setCA] = useState<CaptureCA | null>(null);
   const [caBusy, setCABusy] = useState(false);
   const [caError, setCAError] = useState("");
-  const [clearedAt, setClearedAt] = useState(0);
+  const [clearingFlows, setClearingFlows] = useState(false);
+  const [includeArchive, setIncludeArchive] = useState(false);
   const detailPanel = usePanelResize({
     storageKey: "vilox:panel:network:right",
     defaultWidth: 440,
@@ -144,61 +123,43 @@ export default function CapturePage({
     side: "right",
   });
 
-  const rows: CaptureRow[] = devices.map((device) => ({
+  const rows = devices.map((device) => ({
     key: device.deviceId,
-    deviceId: device.deviceId,
     name: device.name || device.deviceId,
     online: device.connection !== "offline",
-    platform: device.platform,
-    kind: device.kind,
-    proxy: device.proxy,
+    iosSimulator: device.platform === "ios" && device.kind === "simulator",
   }));
+  const filter = rows.some(row => row.key === deviceFilter) ? deviceFilter : "";
   const scene = library ? activeScene(library) : null;
   const selectedRule = library?.rules.find((rule) => rule.ruleId === selectedRuleId) ?? null;
-  const summary = flows.find((flow) => flow.flowId === selectedFlowId) ?? null;
-  // 清空:引擎暂时没有 capture.clear,前端以清空时刻的 flowId/at 为界隐藏之前的行。
-  // 新到的流(merge 进来 at 更新)不受清空影响。
-  const visibleFlows = clearedAt
-    ? flows.filter((flow) => Date.parse(flow.at) >= clearedAt)
-    : flows;
-  const selectedRow = rows.find((row) => row.key === deviceFilter) ?? null;
-  const activeCount = Object.keys(captureSession).length;
+  const visibleFlows = flows.filter(flow => !filter || flow.deviceId === filter);
+  const summary = visibleFlows.find(flow => flow.flowId === selectedFlowId) ?? null;
+  const activeCount = rows.filter(row => row.online && captureSession[row.key]).length;
+  const onlineRows = rows.filter(row => row.online);
+  const stripRows = rows.filter(row => row.online || captureSession[row.key]);
   const caFile = ca?.file ?? "";
   const detailOpen = Boolean(selectedRule || summary);
-  const caDeviceId =
-    deviceFilter && deviceFilter !== "__local__" ? deviceFilter : Object.keys(captureSession)[0] ?? "";
 
-  // 进入抓包页就默认对全部在线设备开抓:用户视角"抓包"就是这个页面的常态,
-  // 逐设备手动开始是多余的一步。筛选用下拉,不再占用一条边栏。
   useEffect(() => {
     if (!workspace || !online) return;
-    const pending = rows.filter(
-      (row) => row.online && row.deviceId && !captureSession[row.deviceId],
+    const sessionID = crypto.randomUUID();
+    const stream = new EventSource(
+      "/__vilox/events?workspace=" + encodeURIComponent(workspace) + "&captureSession=" + encodeURIComponent(sessionID),
     );
-    if (!pending.length) return;
-    let cancelled = false;
-    for (const row of pending) {
-      void captureStart(workspace, row.deviceId)
-        .then((value) => {
-          if (cancelled) return;
-          setCaptureSession((current) =>
-            current[row.deviceId] ? current : { ...current, [row.deviceId]: value.proxy },
-          );
-        })
-        .catch(() => undefined);
-    }
-    return () => {
-      cancelled = true;
+    stream.onopen = () => setCaptureLease(sessionID);
+    stream.onerror = () => {
+      stream.close();
+      setCaptureLease("");
+      setCaptureSession({});
+      toast("抓包连接已断开，请重新进入抓包页", "err");
     };
-  }, [workspace, online, devices]);
-
-  useEffect(() => {
-    const liveIds = new Set(rows.map((row) => row.deviceId));
-    setCaptureSession((current) => {
-      const entries = Object.entries(current).filter(([deviceId]) => liveIds.has(deviceId));
-      return entries.length === Object.keys(current).length ? current : Object.fromEntries(entries);
-    });
-  }, [devices]);
+    return () => {
+      stream.close();
+      setCaptureLease("");
+      setCaptureSession({});
+      setCaptureErrors({});
+    };
+  }, [workspace, online]);
 
   function loadLibrary() {
     return mockList(workspace).then((value) => {
@@ -206,6 +167,86 @@ export default function CapturePage({
       setLibraryError("");
       return value;
     });
+  }
+
+  async function startDevices(deviceIDs: string[]) {
+    if (!workspace || !online || !captureLease || !deviceIDs.length) return;
+    const sessionID = captureLease;
+    setCaptureBusy(deviceIDs.slice().sort().join("\n"));
+    try {
+      await (pendingCapture = pendingCapture.then(async () => {
+        setCaptureErrors(current => {
+          const next = { ...current };
+          for (const id of deviceIDs) delete next[id];
+          return next;
+        });
+        const results = await Promise.allSettled(deviceIDs.map(id => captureStart(workspace, id, sessionID)));
+        const sessions: Record<string, string> = {};
+        const errors: Record<string, string> = {};
+        results.forEach((value, index) => {
+          if (value.status === "fulfilled") {
+            sessions[deviceIDs[index]] = value.value.proxy;
+          } else {
+            errors[deviceIDs[index]] = value.reason instanceof Error ? value.reason.message : "抓包启动失败";
+          }
+        });
+        setCaptureSession(current => ({ ...current, ...sessions }));
+        setCaptureErrors(current => {
+          const next = { ...current, ...errors };
+          for (const id of Object.keys(sessions)) delete next[id];
+          return next;
+        });
+      }));
+    } finally {
+      setCaptureBusy("");
+    }
+  }
+
+  async function clearFlows() {
+    if (!workspace || !online || clearingFlows) return;
+    setClearingFlows(true);
+    try {
+      await captureClear(workspace);
+      setFlows(current => current.filter(flow => flow.runCell));
+      setSelectedFlowId("");
+      toast("已清空实时流量", "ok");
+    } catch (reason) {
+      toast(reason instanceof Error ? reason.message : "清空流量失败", "err");
+    } finally {
+      setClearingFlows(false);
+    }
+  }
+
+  async function stopDevices(deviceIDs: string[]) {
+    if (!workspace || !online || !captureLease || !deviceIDs.length) return;
+    const sessionID = captureLease;
+    setCaptureBusy(deviceIDs.slice().sort().join("\n"));
+    const failures: string[] = [];
+    try {
+      await (pendingCapture = pendingCapture.then(async () => {
+        await Promise.all(deviceIDs.map(async id => {
+          try {
+            await captureStop(workspace, id, sessionID);
+            setCaptureSession(current => {
+              const next = { ...current };
+              delete next[id];
+              return next;
+            });
+          } catch (reason) {
+            const message = reason instanceof Error ? reason.message : "停止抓包失败";
+            failures.push(`${id}: ${message}`);
+            setCaptureErrors(current => ({ ...current, [id]: message }));
+          }
+        }));
+      }));
+    } finally {
+      setCaptureBusy("");
+    }
+    if (failures.length) {
+      toast(`停止抓包失败:${failures.join("；")}`, "err");
+    } else {
+      toast("已停止抓包", "ok");
+    }
   }
 
   async function refreshLibrary() {
@@ -254,52 +295,57 @@ export default function CapturePage({
     if (!workspace || !online) {
       setFlows([]);
       setFlowsError("");
+      setFlowsLoading(false);
       return;
     }
     let cancelled = false;
-    const device = deviceFilter === "__local__" ? "" : deviceFilter;
-    setFlowsLoading(true);
+    let querying = false;
+    let changed = false;
+    let timer = 0;
+    function schedule() {
+      changed = true;
+      if (querying || timer) return;
+      timer = window.setTimeout(() => {
+        timer = 0;
+        changed = false;
+        void load();
+      }, 100);
+    }
     async function load() {
+      querying = true;
       try {
-        const next = await captureFlows(workspace, device, activeQuery);
+        const next = await captureFlows(workspace, activeQuery, includeArchive);
         if (cancelled) return;
-        setFlows(next);
+        setFlows(next.sort(flowOrder));
         setFlowsError("");
       } catch (reason) {
         if (!cancelled) setFlowsError(reason instanceof Error ? reason.message : "流量读取失败");
       } finally {
-        if (!cancelled) setFlowsLoading(false);
+        querying = false;
+        if (!cancelled) {
+          setFlowsLoading(false);
+          if (changed) schedule();
+        }
       }
     }
+    const unsubscribe = subscribeEngineEvents(event => {
+      if (event.workspaceId === workspace && event.kind === "capture.flow") schedule();
+    });
+    setFlowsLoading(true);
     void load();
     return () => {
       cancelled = true;
-    };
-  }, [workspace, online, deviceFilter, activeQuery, flowRevision]);
-
-  useEffect(() => {
-    if (!workspace || !online) return;
-    const device = deviceFilter === "__local__" ? "" : deviceFilter;
-    const unsubscribe = subscribeEngineEvents(event => {
-      if (event.kind !== "capture.flow") return;
-      const data = event.data as CaptureFlowEvent | undefined;
-      if (!data?.flowId) return;
-      const summary = captureSummary(data);
-      if (device && summary.deviceId !== device) return;
-      setFlows(current => mergeFlows(current, [summary]));
-      setFlowsError("");
-    });
-    return () => {
+      window.clearTimeout(timer);
       unsubscribe();
     };
-  }, [workspace, online, deviceFilter, subscribeEngineEvents]);
+  }, [workspace, online, activeQuery, includeArchive, flowRevision, subscribeEngineEvents]);
 
-  async function loadCA(targetDeviceId?: string) {
+  async function loadCA() {
     if (!workspace || !online || caBusy) return;
     setCABusy(true);
     setCAError("");
     try {
-      setCA(await captureCA(workspace, targetDeviceId || caDeviceId || undefined));
+      setCA(await captureCA(workspace));
     } catch (reason) {
       setCAError(reason instanceof Error ? reason.message : "证书读取失败");
     } finally {
@@ -446,10 +492,10 @@ export default function CapturePage({
   }
 
   async function mockFlow(flow: CaptureFlowSummary) {
-    if (!workspace || mockingFlow || flow.lifecycle === "open") return;
+    if (!workspace || mockingFlow || !isMockableFlow(flow)) return;
     setMockingFlow(flow.flowId);
     try {
-      const result = await mockFromFlow(workspace, flow.flowId);
+      const result = await mockFromFlow(workspace, flow.flowId, { runCell: flow.runCell });
       await refreshLibrary();
       setSelectedRuleId(result.rule.ruleId);
       setSelectedFlowId(flow.flowId);
@@ -464,7 +510,7 @@ export default function CapturePage({
 
   async function patchField(pointer: string, value: unknown) {
     if (!selectedFlowId) throw new Error("请先选择一条请求");
-    const result = await mockFromFlow(workspace, selectedFlowId, { fieldPath: pointer, value });
+    const result = await mockFromFlow(workspace, selectedFlowId, { patch: { fieldPath: pointer, value }, runCell: summary?.runCell });
     await refreshLibrary();
     toast(`已生成改字段响应 · ${result.rule.name || result.rule.match.path}`, "ok");
   }
@@ -526,7 +572,7 @@ export default function CapturePage({
               <div className="mock-topbar">
                 <Tabs
                   items={[
-                    { id: "traffic", label: "流量", count: flows.length },
+                    { id: "traffic", label: "流量", count: visibleFlows.length },
                     { id: "rules", label: "Mock 规则", count: library?.rules.length ?? 0 },
                   ]}
                   value={mainTab}
@@ -541,9 +587,29 @@ export default function CapturePage({
                 <span className="mock-capture-state">
                   <StatusDot
                     tone={activeCount ? "info" : "muted"}
-                    label={activeCount ? `${activeCount} 台抓包中` : "等待设备"}
+                    label={activeCount ? `${activeCount} 台抓包中` : "未抓包"}
                   />
                 </span>
+                {activeCount < onlineRows.length && (
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    disabled={!onlineRows.length || Boolean(captureBusy) || !captureLease}
+                    onClick={() => void startDevices(onlineRows.filter(row => !captureSession[row.key]).map(row => row.key))}
+                  >
+                    全部开始抓包
+                  </Button>
+                )}
+                {activeCount > 0 && (
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    disabled={Boolean(captureBusy) || !captureLease}
+                    onClick={() => void stopDevices(onlineRows.filter(row => captureSession[row.key]).map(row => row.key))}
+                  >
+                    全部停止
+                  </Button>
+                )}
                 {libraryError && <span className="mock-inline-error">{libraryError}</span>}
                 <EnvironmentTag workspace={workspace} online={online} />
                 <Menu
@@ -557,7 +623,7 @@ export default function CapturePage({
                   }
                   items={[
                     {
-                      label: caBusy ? "证书读取中..." : caFile ? `${fileName(caFile)} · ${ca?.installed ? "已安装" : "未安装"}` : "查看 CA 证书",
+                      label: caBusy ? "证书读取中..." : caFile ? fileName(caFile) : "查看 CA 证书",
                       onSelect: () => void loadCA(),
                     },
                     ...(caFile
@@ -592,7 +658,7 @@ export default function CapturePage({
                     <label className="mock-device-filter">
                       <span className="mock-device-filter-label">设备</span>
                       <select
-                        value={deviceFilter}
+                        value={filter}
                         aria-label="按设备筛选流量"
                         onChange={(event) => setDeviceFilter(event.target.value)}
                       >
@@ -605,41 +671,97 @@ export default function CapturePage({
                       </select>
                       <ChevronDown size={13} strokeWidth={1.75} className="mock-device-filter-caret" />
                     </label>
-                    {selectedRow && captureSession[selectedRow.deviceId] ? (
+                    {filter && captureSession[filter] ? (
                       <button
                         type="button"
                         className="mock-proxy-chip"
                         title="复制代理地址"
-                        onClick={() => copyText(captureSession[selectedRow.deviceId], "已复制代理地址")}
+                        onClick={() => copyText(captureSession[filter], "已复制代理地址")}
                       >
-                        {captureSession[selectedRow.deviceId]}
+                        {captureSession[filter]}
                       </button>
                     ) : null}
                     <span className="mock-toolbar-spacer" />
                     <button
                       type="button"
+                      role="switch"
+                      aria-checked={includeArchive}
+                      className="mock-check-toggle"
+                      title="显示最近运行归档流量"
+                      onClick={() => setIncludeArchive(value => !value)}
+                    >
+                      <span className={"mock-switch" + (includeArchive ? " is-on" : "")} aria-hidden="true">
+                        <span />
+                      </span>
+                      运行归档
+                    </button>
+                    <button
+                      type="button"
                       className="mock-text-button"
-                      title="清空当前流量列表"
+                      title="清空当前实时流量"
                       aria-label="清空流量"
-                      disabled={!visibleFlows.length && !flows.length}
-                      onClick={() => {
-                        setClearedAt(Date.now());
-                        setSelectedFlowId("");
-                      }}
+                      disabled={clearingFlows || !visibleFlows.some(flow => !flow.runCell)}
+                      onClick={() => void clearFlows()}
                     >
                       <Eraser size={14} strokeWidth={1.75} />
-                      <span>清空</span>
+                      <span>{clearingFlows ? "清空中..." : "清空"}</span>
                     </button>
                     <button
                       type="button"
                       className="mock-icon-button"
-                      title="刷新流量"
-                      aria-label="刷新流量"
+                      title="刷新流量与设备状态"
+                      aria-label="刷新流量与设备状态"
                       disabled={flowsLoading}
                       onClick={() => setFlowRevision((value) => value + 1)}
                     >
                       <RefreshCw size={14} strokeWidth={1.75} />
                     </button>
+                  </div>
+                  <div className="capture-device-strip" role="group" aria-label="设备抓包接管">
+                    {stripRows.map(row => {
+                      const proxy = captureSession[row.key];
+                      const error = captureErrors[row.key];
+                      const busy = captureBusy.split("\n").includes(row.key);
+                      return (
+                        <div key={row.key} className="capture-device-row">
+                          <StatusDot
+                            tone={proxy ? "info" : error ? "warn" : "muted"}
+                            label={row.online ? row.name : `${row.name}(离线)`}
+                            title={proxy ? `抓包中 ${proxy}` : error || "未抓包"}
+                          />
+                          {proxy ? (
+                            <button
+                              type="button"
+                              className="mock-proxy-chip"
+                              title="复制代理地址"
+                              onClick={() => copyText(proxy, "已复制代理地址")}
+                            >
+                              {proxy}
+                            </button>
+                          ) : null}
+                          {error ? <span className="capture-device-error" role="alert">{error}</span> : null}
+                          {proxy ? (
+                            <button
+                              type="button"
+                              className="capture-device-action"
+                              disabled={busy || !captureLease}
+                              onClick={() => void stopDevices([row.key])}
+                            >
+                              {busy ? "停止中..." : "停止"}
+                            </button>
+                          ) : row.online ? (
+                            <button
+                              type="button"
+                              className="capture-device-action"
+                              disabled={busy || !captureLease}
+                              onClick={() => void startDevices([row.key])}
+                            >
+                              {busy ? "开始中..." : "开始"}
+                            </button>
+                          ) : null}
+                        </div>
+                      );
+                    })}
                   </div>
                   <div className="mock-flow-table-wrap">
                     {flowsError && <p className="mock-inline-error">{flowsError}</p>}
@@ -691,8 +813,10 @@ export default function CapturePage({
                               </td>
                               <td className="mock-cell-path" title={flow.error || location.path}>
                                 <span>{location.path}</span>
-                                {mockLabel && (
+                                {(mockLabel || flow.runCell) && (
                                   <small>
+                                    {flow.runCell ? "运行归档" : ""}
+                                    {flow.runCell && mockLabel ? " · " : ""}
                                     {mockLabel}
                                     {rule ? ` · ${rule.name || rule.match.path}` : ""}
                                   </small>
@@ -705,7 +829,7 @@ export default function CapturePage({
                                 <button
                                   type="button"
                                   className="mock-mock-this"
-                                  disabled={!online || mockingFlow === flow.flowId || flow.lifecycle === "open"}
+                                  disabled={!online || mockingFlow === flow.flowId || !isMockableFlow(flow)}
                                   onClick={(event) => {
                                     event.stopPropagation();
                                     void mockFlow(flow);
@@ -729,14 +853,14 @@ export default function CapturePage({
                             ? "没有匹配的流量"
                             : activeCount
                               ? "等待请求"
-                              : "等待设备接入"}
+                              : "尚未开始抓包"}
                         </strong>
                         <span>
                           {activeQuery
                             ? "搜索会同时匹配 URL 和请求、响应正文。"
                             : activeCount
                               ? "设备上的请求会自动出现在这里,不需要手动刷新。"
-                              : "设备接入后自动开始抓包,不需要手动操作。"}
+                              : "在上方点「开始」接管单台设备,或点「全部开始抓包」。"}
                         </span>
                       </div>
                     )}
@@ -841,16 +965,24 @@ export default function CapturePage({
                   onClose={() => setSelectedRuleId("")}
                 />
               ) : summary ? (
+                <>
+                {summary.runCell && (
+                  <button type="button" className="mock-text-button" onClick={() => openRun(summary.runCell!.runId)}>
+                    查看来源运行
+                  </button>
+                )}
                 <FlowInspector
                   key={`${summary.flowId}:${summary.lifecycle ?? "closed"}`}
                   summary={summary}
                   workspace={workspace}
                   online={online}
+                  runCell={summary.runCell}
                   library={library}
                   mocking={mockingFlow === summary.flowId}
                   onMock={() => void mockFlow(summary)}
                   onPatchField={patchField}
                 />
+                </>
               ) : null}
             </aside>
           </div>
@@ -906,14 +1038,16 @@ export default function CapturePage({
 }
 
 export function Network() {
-  const { workspace, devices, online, route, subscribeEngineEvents, reconnect } = useStudio();
+  const { workspace, devices, online, route, subscribeEngineEvents, reconnect, openRun } = useStudio();
   return (
     <CapturePage
+      key={workspace}
       workspace={workspace}
       devices={devices}
       deviceId={route.deviceId}
       online={online}
       reconnect={reconnect}
+      openRun={openRun}
       subscribeEngineEvents={subscribeEngineEvents}
     />
   );

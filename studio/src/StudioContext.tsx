@@ -156,13 +156,23 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     let dispose: (() => void) | undefined;
     let disposed = false;
     let timer = 0;
+    const pending = { device: false, run: false };
     const refresh = (event: EngineEvent) => {
       for (const listener of eventListeners.current) listener(event);
       const kind = (event.kind ?? "").toLowerCase();
-      window.clearTimeout(timer);
+      // Accumulate what needs refreshing across events instead of restarting
+      // the timer per event: a dense stream (capture.flow) must not starve the
+      // flush, and a later event must not erase an earlier event's scope.
+      if (!kind || kind.includes("device") || kind.includes("app")) pending.device = true;
+      if (!kind || kind.includes("run")) pending.run = true;
+      if (timer) return;
       timer = window.setTimeout(() => {
+        timer = 0;
         if (disposed) return;
-        if (!kind || kind.includes("device") || kind.includes("app")) {
+        const scope = { device: pending.device, run: pending.run };
+        pending.device = false;
+        pending.run = false;
+        if (scope.device) {
           void call("device.list", workspace, {})
             .then(value => {
               if (!disposed) {
@@ -172,7 +182,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
             })
             .catch(() => {});
         }
-        if (!kind || kind.includes("run")) {
+        if (scope.run) {
           void call("run.list", workspace, {})
             .then(value => { if (!disposed) setRuns(value as unknown as RunSummary[]); })
             .catch(() => {});

@@ -12,8 +12,7 @@ import (
 	"sort"
 	"strings"
 
-	"dev.vilox/engine/extensions/bilibili/internal/netplane"
-	"dev.vilox/engine/internal/digest"
+	"dev.vilox/engine/netplane"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protodesc"
 	"google.golang.org/protobuf/reflect/protoreflect"
@@ -669,7 +668,7 @@ func flowBodyCLI(flow Flow, direction string, payloads map[string][]byte) ([]byt
 	if ref == "" || !exists {
 		return nil, ref, errors.New("PAYLOAD_REQUIRED")
 	}
-	if hash != "" && digest.Hash(body) != hash || size != "" && fmt.Sprint(len(body)) != size {
+	if hash != "" && SHA256Hex(body) != hash || size != "" && fmt.Sprint(len(body)) != size {
 		return nil, ref, errors.New("PAYLOAD_IDENTITY_MISMATCH")
 	}
 	if decodedRef != "" {

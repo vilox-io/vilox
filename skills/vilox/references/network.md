@@ -2,7 +2,7 @@
 
 - `capture.start/stop/flows/flow/ca` 管理抓包。
 - `mock.list/save/delete/select/scene/fromFlow` 管理 `mocks/` 文件规则。
-- `env.get/set/hosts` 管理环境和抓包域名白名单。
+- `env.get/set/hosts` 管理环境和工作区抓包目标。
 
 `capture.start --device DEVICE_ID` 返回 `{proxy}`,即该设备抓包端口的代理地址。
 `capture.flows` 列出流量摘要(可用 `deviceId`、`query` 过滤,`sinceSeq` 增量轮询);
@@ -20,9 +20,9 @@ iOS 真机需用户在设备上自行安装。`capture.start` 和运行用例不
 路径按平台:
 
 - Android(模拟器和真机):Engine 自动设置系统代理。
-- iOS 模拟器:抓包期间临时切 Mac 系统代理,结束或关闭时恢复。Mac 入口只解密
-  `captureHosts` 和当前环境 `hostsOverrides` 中的域名;两者都为空时不解密 HTTPS,
-  其他流量经原系统代理直通,原代理为空时直连。
+- iOS 模拟器:抓包期间临时切 Mac 系统代理,结束或关闭时恢复。只解密抓包 URL
+  和启用 Mock 的目标域名。HTTPS 先按域名解密再按 URL 筛选，同域其他路径不记录，
+  但仍会收到 Vilox CA 签发的证书。其他域名经原系统代理直通,原代理为空时直连。
 - HarmonyOS 模拟器:Engine 在抓包期间用 `hdc rport` 建立固定端口反向映射,
   结束或关闭时撤销;在 WLAN 代理中填 `127.0.0.1:<端口>`。
 - HarmonyOS 真机和 iPhone 真机:在 WLAN/Wi-Fi 代理中手动填 Mac 局域网
@@ -58,4 +58,6 @@ null 停用该规则);`mock.scene --action save|activate|delete` 管理场景。
 运行中的用例用 `context.net.mock(规则名, 响应名)` 声明的规则只在本格优先,
 结束即撤销。
 
-`env.hosts` 不带参数读当前抓包域名白名单,带 `hosts` 整体替换。
+`env.hosts` 不带参数读取抓包目标，带 `hosts` 整体替换。可以填写完整 HTTP(S)
+URL，路径精确匹配，末尾 `*` 匹配路径前缀；没有查询参数时匹配所有查询参数。
+留空只抓启用的 Mock。插件环境的建议域名不会自动加入目标。

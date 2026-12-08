@@ -22,7 +22,7 @@
 
 - 插件、用例与资源统一由 `catalog.list` 浏览，由 `catalog.plan` / `catalog.apply` 安装或升级，由 `catalog.check` 检查工作区基线对应的更新。
 - `plugin.install` 只接受本地目录或包路径 `source`，继续进入 `Manager.Install` 的验证与不可变版本目录管线。
-- 已安装插件的运行时能力由 `plugin.list`、`plugin.invoke`、`plugin.enable`、`plugin.remove`、`plugin.call` 和 `plugin.settings.*` 提供。
+- 已安装插件的运行时能力由 `plugin.list`、`plugin.invoke`、`plugin.enable`、`plugin.remove` 和 `plugin.settings.*` 提供。
 - 老 GitLab 插件商店的 RPC、下载/更新检查实现、专属契约类型，以及仅服务于它的 `InstalledPlugin.upstream` 来源追踪字段已一并删除。更新检查统一由 `catalog.check` 基于工作区安装基线完成。
 
 ### 已删除的违规面

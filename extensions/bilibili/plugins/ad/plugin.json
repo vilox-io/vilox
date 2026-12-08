@@ -2,7 +2,7 @@
   "schemaVersion": 2,
   "id": "vilox-bilibili-ad",
   "name": "Bilibili Ad Reporting",
-  "version": "1.0.0",
+  "version": "0.0.1",
   "kind": "cli",
   "family": {
     "id": "bilibili",
@@ -25,7 +25,7 @@
       "description": "对一份封闭抓包窗口逐字段精确审计 Wise 上报字节。"
     }
   ],
-  "operations": [
+  "actions": [
     {
       "id": "ad.correlate",
       "name": "注入广告关联 ID",

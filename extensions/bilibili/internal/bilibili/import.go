@@ -16,9 +16,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"dev.vilox/engine/extensions/bilibili/internal/netplane"
-	"dev.vilox/engine/internal/contracts"
-	"dev.vilox/engine/internal/digest"
+	"dev.vilox/engine/contracts"
+	"dev.vilox/engine/netplane"
 )
 
 const (
@@ -87,7 +86,7 @@ func (b *mockLibraryBuilder) rule(method, host, route, name string) *mockRuleBui
 	unique := b.ruleName(host, name)
 	build := &mockRuleBuild{
 		rule: contracts.MockRule{
-			RuleID:    "hassan-" + digest.Hash([]byte(key))[:16],
+			RuleID:    "hassan-" + SHA256Hex([]byte(key))[:16],
 			Name:      unique,
 			Match:     contracts.MockMatch{Method: strings.ToUpper(method), Host: host, Path: route},
 			Responses: []contracts.MockResponse{},
@@ -197,7 +196,7 @@ func mockSceneID(name string) string {
 	if name == mockLegacySceneName {
 		return mockLegacySceneID
 	}
-	return "hassan-scene-" + digest.Hash([]byte(name))[:16]
+	return "hassan-scene-" + SHA256Hex([]byte(name))[:16]
 }
 
 // HassanLibrary converts Hassan's read-only rule records into one Mock library.
@@ -278,7 +277,7 @@ func (p *Protocol) HassanLibrary(records []json.RawMessage) (MockLibraryDocument
 				builder.skip(name, "Mock 规则最多保存 128 份响应")
 				continue
 			}
-			response.ResponseID = "hassan-response-" + digest.Hash([]byte(host + "\n" + item.Path + "\n" + name))[:16]
+			response.ResponseID = "hassan-response-" + SHA256Hex([]byte(host + "\n" + item.Path + "\n" + name))[:16]
 			responseID := builder.addResponse(build, response)
 			key := strings.ToUpper(item.Request.Method) + "\n" + strings.ToLower(host) + "\n" + item.Path
 			builder.choose(key, item.Scene, responseID, enabled)
@@ -454,7 +453,7 @@ func (p *Protocol) LegacyLibrary(ctx context.Context, directory string) (MockLib
 			builder.skip(name, "响应状态码不在 Mock 支持范围")
 			return nil
 		}
-		response := contracts.MockResponse{Kind: "replace", ResponseID: "legacy-response-" + digest.Hash([]byte(name))[:16], Name: path.Base(route), Status: rule.Status, Headers: rule.Headers}
+		response := contracts.MockResponse{Kind: "replace", ResponseID: "legacy-response-" + SHA256Hex([]byte(name))[:16], Name: path.Base(route), Status: rule.Status, Headers: rule.Headers}
 		switch {
 		case rule.BodyBase64 != "":
 			response.Body, response.BodyKind = rule.BodyBase64, "binaryBase64"
@@ -488,7 +487,7 @@ func mockRecordID(raw json.RawMessage) string {
 	value := strings.TrimSpace(string(raw))
 	value = strings.Trim(value, `"`)
 	if value == "" || value == "null" {
-		return digest.Hash(raw)[:16]
+		return SHA256Hex(raw)[:16]
 	}
 	return value
 }
@@ -501,7 +500,7 @@ func mockRuleName(route string) string {
 		return "root"
 	}
 	if len(name) > 120 {
-		return name[:100] + "_" + digest.Hash([]byte(route))[:8]
+		return name[:100] + "_" + SHA256Hex([]byte(route))[:8]
 	}
 	return name
 }

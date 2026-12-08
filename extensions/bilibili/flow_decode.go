@@ -9,8 +9,7 @@ import (
 	"strings"
 
 	"dev.vilox/engine/extensions/bilibili/internal/bilibili"
-	"dev.vilox/engine/extensions/bilibili/internal/netplane"
-	"dev.vilox/engine/internal/digest"
+	"dev.vilox/engine/netplane"
 )
 
 func flowDecode(ctx context.Context, data []byte, descriptor string) (bilibili.FlowDetails, error) {
@@ -255,7 +254,7 @@ func flowBody(flow bilibili.Flow, direction string, payloads map[string][]byte) 
 	if ref == "" || !exists {
 		return nil, ref, errors.New("PAYLOAD_REQUIRED")
 	}
-	if hash != "" && digest.Hash(body) != hash || size != "" && fmt.Sprint(len(body)) != size {
+	if hash != "" && bilibili.SHA256Hex(body) != hash || size != "" && fmt.Sprint(len(body)) != size {
 		return nil, ref, errors.New("PAYLOAD_IDENTITY_MISMATCH")
 	}
 	if decodedRef != "" {

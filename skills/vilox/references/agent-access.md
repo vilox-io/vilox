@@ -4,7 +4,7 @@ Codex、Pi 等宿主负责理解需求、阅读或修改项目代码。需要验
 
 Vilox 自己的首页会话是移动验证任务 loop，不是通用 coding agent；它和外部宿主共用同一套 method contract。会话中的高风险动作（安装/卸载 App、安装证书、准备设备、覆盖用例、安装或更新插件）必须先由用户确认。
 
-业务平台能力通过插件提供。先用 `plugin.list` 查看已安装插件，用 `plugin.invoke`（或 CLI 的 `vilox <namespace> <action>`）调用声明过的 operation；插件凭据由 manifest 的 `requires.env` 声明并从工作区环境变量注入，不要在每次调用时要求用户重复输入。
+业务平台能力通过插件提供。先用 `plugin.list` 查看已安装插件，用 `plugin.invoke`（或 CLI 的 `vilox <namespace> <action>`）调用声明过的 action；插件凭据由 manifest 的 `requires.env` 声明并从工作区环境变量注入，不要在每次调用时要求用户重复输入。
 
 ## 调用方法
 

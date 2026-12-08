@@ -4,7 +4,7 @@ import (
 	"context"
 	"io"
 
-	"dev.vilox/engine/extensions/bilibili/internal/netplane"
+	"dev.vilox/engine/netplane"
 )
 
 type mossReadEvent struct {

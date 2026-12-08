@@ -1067,3 +1067,17 @@
 .appearance-accent-check {
   color: #fff;
 }
+
+/* 目录源列表:标题行内徽章与错误详情。 */
+.catalog-source-row .settings-row-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.catalog-source-error {
+  color: var(--err);
+  word-break: break-all;
+  white-space: normal;
+}

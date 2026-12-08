@@ -7,8 +7,8 @@ import (
 	"net"
 	"strings"
 
-	"dev.vilox/engine/extensions/bilibili/internal/netplane"
-	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/contracts"
+	"dev.vilox/engine/netplane"
 	"golang.org/x/net/http/httpguts"
 )
 

@@ -14,15 +14,15 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"dev.vilox/engine/extensions/bilibili/internal/netplane"
-	"dev.vilox/engine/internal/contracts"
-	"dev.vilox/engine/internal/extensions"
+	"dev.vilox/engine/contracts"
+	"dev.vilox/engine/decoderstream"
+	"dev.vilox/engine/netplane"
 )
 
 type splitFlowStream struct {
 	flow       Flow
 	protocol   *Protocol
-	cursor     *extensions.DecoderStreamCursor
+	cursor     *decoderstream.DecoderStreamCursor
 	directions map[string]*splitMossDirection
 	websocket  map[string]*splitMossWebsocket
 	partial    bool
@@ -105,7 +105,7 @@ func ServeFlowStreamCLI(ctx context.Context, input io.Reader, output io.Writer, 
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		var request extensions.DecoderStreamRequest
+		var request decoderstream.DecoderStreamRequest
 		if len(scanner.Bytes())+1 > contracts.RPCRequestBytes {
 			return errors.New("BILIBILI_STREAM_INPUT_TOO_LARGE")
 		}
@@ -152,7 +152,7 @@ func ServeFlowStreamCLI(ctx context.Context, input io.Reader, output io.Writer, 
 			session = &splitFlowStream{
 				flow:       flow,
 				protocol:   protocol,
-				cursor:     extensions.NewDecoderStreamCursor(request.FlowID),
+				cursor:     decoderstream.NewDecoderStreamCursor(request.FlowID),
 				directions: map[string]*splitMossDirection{},
 				websocket:  map[string]*splitMossWebsocket{},
 			}
@@ -283,8 +283,8 @@ func StreamMossCLI(ctx context.Context, input io.Reader, output io.Writer, descr
 	}
 }
 
-func splitStreamResponse(kind, flowID, sequence string) extensions.DecoderStreamResponse {
-	return extensions.DecoderStreamResponse{
+func splitStreamResponse(kind, flowID, sequence string) decoderstream.DecoderStreamResponse {
+	return decoderstream.DecoderStreamResponse{
 		Type:              kind,
 		FlowID:            flowID,
 		Sequence:          sequence,
@@ -306,7 +306,7 @@ func splitStreamSectionError(id, code, message string, refs []string) FlowSectio
 	return FlowSection{ID: id, Kind: "moss", Title: "Moss stream diagnostic", Status: "error", EvidenceIDs: refs, Error: &DetailError{Code: code, Message: message}}
 }
 
-func splitStreamSections(response *extensions.DecoderStreamResponse, sections []FlowSection) {
+func splitStreamSections(response *decoderstream.DecoderStreamResponse, sections []FlowSection) {
 	status := "decoded"
 	for _, section := range sections {
 		if section.Status != "decoded" {
@@ -412,7 +412,7 @@ func (s *splitFlowStream) pendingReferencesFor(direction, current string) []stri
 	return refs
 }
 
-func (s *splitFlowStream) body(ctx context.Context, chunk extensions.DecoderStreamChunk) ([]FlowSection, error) {
+func (s *splitFlowStream) body(ctx context.Context, chunk decoderstream.DecoderStreamChunk) ([]FlowSection, error) {
 	direction := s.directions[chunk.Direction]
 	if direction == nil {
 		u, err := url.Parse(s.flow.URL)
@@ -467,7 +467,7 @@ func (s *splitFlowStream) body(ctx context.Context, chunk extensions.DecoderStre
 	}
 }
 
-func (s *splitFlowStream) frames(chunk extensions.DecoderStreamChunk) ([]FlowSection, error) {
+func (s *splitFlowStream) frames(chunk decoderstream.DecoderStreamChunk) ([]FlowSection, error) {
 	var batch struct {
 		Version   int                       `json:"version"`
 		Frames    []splitMossWebsocketFrame `json:"frames"`

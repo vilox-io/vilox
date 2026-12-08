@@ -17,7 +17,7 @@ import (
 	"syscall"
 
 	"dev.vilox/engine/extensions/bilibili/internal/bilibili"
-	"dev.vilox/engine/extensions/bilibili/internal/netplane"
+	"dev.vilox/engine/netplane"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protodesc"
 	"google.golang.org/protobuf/reflect/protoreflect"
@@ -36,7 +36,7 @@ func run(args []string, input io.Reader, output, diagnostics io.Writer) int {
 	descriptor := flags.String("descriptor", "", "optional local FileDescriptorSet (.desc)")
 	descriptorCommit := flags.String("commit", "", "protocol source commit for descriptor")
 	flags.Usage = func() {
-		fmt.Fprintln(diagnostics, "vilox bilibili <command> <operation> [options]")
+		fmt.Fprintln(diagnostics, "vilox bilibili <command> <action> [options]")
 		fmt.Fprintln(diagnostics, "Commands: flow decode/stream, environment plan, hassan fetch/rules/import, legacy import, ad correlate/query, wise audit, export curl/grpcurl, image preview, bsr fetch/references, descriptor, goblin, schema compile, method resolve, grpc decode/encode, headers decode, mock error, neuron decode/query, moss decode/rewrite/stream, resolve-app, search, read, publish, tapd read, fawkes download")
 		fmt.Fprintln(diagnostics, "JSON commands read one object; flow stream uses JSONL; moss stream reads framed bytes.")
 		flags.PrintDefaults()
@@ -209,8 +209,8 @@ func execute(ctx context.Context, command string, data []byte, descriptor string
 		return bilibili.ResolveApp(ctx, input)
 	}
 	if command == "goblin" {
-		input, err := parseGoblinInput(data)
-		if err != nil {
+		var input goblinInput
+		if err := parse(data, &input); err != nil {
 			return nil, err
 		}
 		return callGoblin(ctx, input)
