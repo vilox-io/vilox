@@ -257,10 +257,10 @@ export function RunLauncher({
                 onChange={event => setRepeat(event.target.value)}
               />
             </Field>
-            <Field label="执行顺序" hint="随机只打乱每台设备队列内的用例先后。">
+            <Field label="用例顺序" hint="每台设备按自己的队列执行，设备之间并发；随机只打乱设备内先后。">
               <Select value={order} onChange={event => setOrder(event.target.value as "sequential" | "random")}>
-                <option value="sequential">顺序</option>
-                <option value="random">随机</option>
+                <option value="sequential">设备内顺序</option>
+                <option value="random">设备内随机</option>
               </Select>
             </Field>
             {order === "random" && (

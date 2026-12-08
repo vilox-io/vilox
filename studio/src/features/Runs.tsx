@@ -132,7 +132,7 @@ function runKindLabel(kind?: string) {
 
 function runOrderLabel(order?: string) {
   if (order && order !== "random" && order !== "sequential") return order;
-  return order === "random" ? "随机" : "顺序";
+  return order === "random" ? "设备内随机" : "设备内顺序";
 }
 
 function summaryTitle(titles: string[]) {

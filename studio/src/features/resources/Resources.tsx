@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import {
   Boxes,
   CircleX,
+  Database,
   ExternalLink,
   FileCode2,
   Link2,
@@ -46,6 +47,7 @@ function kindLabel(kind: ResourceKind) {
   if (kind === "knowledge") return "知识";
   if (kind === "protobuf-descriptor-set") return "协议描述符";
   if (kind === "mock-rules") return "Mock 规则";
+  if (kind === "dataset") return "数据集";
   return kind;
 }
 
@@ -69,6 +71,7 @@ function sourceURL(repository: string) {
 function resourceIcon(kind: ResourceKind) {
   if (kind === "protocol") return Link2;
   if (kind === "code") return FileCode2;
+  if (kind === "dataset") return Database;
   return Boxes;
 }
 
