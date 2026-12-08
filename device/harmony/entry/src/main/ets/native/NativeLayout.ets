@@ -1,10 +1,10 @@
 import { UINode } from '../protocol/Generated';
 import { nativeEditable } from './NativeSemantics';
-import { LayoutBasis, NativeLayoutRead } from './UiTestBackend';
+import { LayoutBasis, NativeLayoutRead, NativePoint } from './UiTestBackend';
 
 interface LayoutNode { attributes: Record<string, string>; children: Array<LayoutNode>; }
 export interface LayoutIdentity { accessibilityId: string; windowId: string; hashcode: string; }
-export interface LayoutCapture { tree: Array<UINode>; nodes: Array<UINode>; identities: Array<LayoutIdentity>; accessibilityCounts: Record<string, number>; }
+export interface LayoutCapture { tree: Array<UINode>; nodes: Array<UINode>; identities: Array<LayoutIdentity>; accessibilityCounts: Record<string, number>; clipboardPoint?: NativePoint; }
 export interface LayoutSnapshot extends LayoutCapture { basis: LayoutBasis; }
 
 function stringAttribute(attributes: Record<string, string>, name: string): string {
@@ -36,10 +36,10 @@ export function sameLayoutIdentity(first: LayoutIdentity, second: LayoutIdentity
 }
 
 export function parseNativeLayoutRead(read: NativeLayoutRead, app: string, sequence: string, width: number, height: number,
-  globalAccessibility: boolean, fields?: Array<string>): LayoutSnapshot {
-  const capture = parseNativeLayout(read.text, app, sequence, width, height, globalAccessibility, fields);
+  globalAccessibility: boolean, fields?: Array<string>, clipboardText?: string): LayoutSnapshot {
+  const capture = parseNativeLayout(read.text, app, sequence, width, height, globalAccessibility, fields, clipboardText);
   return { tree: capture.tree, nodes: capture.nodes, identities: capture.identities,
-    accessibilityCounts: capture.accessibilityCounts, basis: read.basis };
+    accessibilityCounts: capture.accessibilityCounts, basis: read.basis, clipboardPoint: capture.clipboardPoint };
 }
 
 // Keep the inventory's actual hierarchy/order. Only merged visibility can
@@ -68,7 +68,7 @@ export function editorSelectorTree(editor: LayoutCapture, screen: LayoutCapture)
 // Only those explicit window bundle names select the application. Parent/child
 // edges and native identities come directly from UiTest, never rectangles or ids.
 export function parseNativeLayout(text: string, app: string, sequence: string, width: number, height: number, globalAccessibility: boolean = false,
-  fields?: Array<string>): LayoutCapture {
+  fields?: Array<string>, clipboardText?: string): LayoutCapture {
   const root = JSON.parse(text) as LayoutNode;
   if (!root || !Array.isArray(root.children) || root.children.length > 1000) { throw new Error('native layout window roots invalid'); }
   const result: LayoutCapture = { tree: [], nodes: [], identities: [], accessibilityCounts: {} };
@@ -79,8 +79,48 @@ export function parseNativeLayout(text: string, app: string, sequence: string, w
     if (window.attributes.bundleName !== app) { continue; }
     result.tree.push(materialize(window, app, sequence, width, height, 0, result, fields));
   }
+  if (clipboardText !== undefined) {
+    const keyboardWindows = root.children.filter((window: LayoutNode): boolean =>
+      window.attributes.bundleName === 'com.huawei.hmos.inputmethod');
+    if (keyboardWindows.length === 1) {
+      result.clipboardPoint = findClipboardPoint(keyboardWindows[0], clipboardText, width, height);
+    }
+  }
   if (result.tree.length === 0) { throw new Error('focused application missing from native layout'); }
   return result;
+}
+
+function findClipboardPoint(window: LayoutNode, text: string, width: number, height: number): NativePoint | undefined {
+  const points: Array<NativePoint> = [];
+  const visit = (node: LayoutNode, viewport?: Array<number>): void => {
+    const attributes = node.attributes;
+    const isClipboardRow = attributes.type === 'Row' &&
+      node.children.some((child: LayoutNode): boolean => child.attributes.id === 'clipboardSimpleLeftIcon' && child.attributes.visible === 'true') &&
+      node.children.some((child: LayoutNode): boolean => child.attributes.id === 'clipboardSimpleCloseIcon' && child.attributes.visible === 'true');
+    if (viewport !== undefined || isClipboardRow) {
+      const bounds = layoutBounds(attributes);
+      const clip = viewport ?? [0, 0, width, height];
+      const left = Math.max(bounds[0], clip[0]); const top = Math.max(bounds[1], clip[1]);
+      const right = Math.min(bounds[2], clip[2]); const bottom = Math.min(bounds[3], clip[3]);
+      if (right <= left || bottom <= top) { return; }
+      viewport = [left, top, right, bottom];
+      if (attributes.type === 'Text' && attributes.text === text &&
+          attributes.visible === 'true' && attributes.enabled === 'true' && attributes.clickable === 'true') {
+        points.push({ x: Math.floor((left + right) / 2), y: Math.floor((top + bottom) / 2) });
+      }
+    }
+    node.children.forEach((child: LayoutNode): void => visit(child, viewport));
+  };
+  visit(window);
+  return points.length === 1 ? points[0] : undefined;
+}
+
+function layoutBounds(attributes: Record<string, string>): Array<number> {
+  const rawBounds = stringAttribute(attributes, 'bounds').match(/^\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]$/);
+  if (!rawBounds) { throw new Error('native layout bounds invalid'); }
+  const bounds = [Number(rawBounds[1]), Number(rawBounds[2]), Number(rawBounds[3]), Number(rawBounds[4])];
+  if (!bounds.every((value: number) => Number.isSafeInteger(value)) || bounds[2] < bounds[0] || bounds[3] < bounds[1]) { throw new Error('native layout bounds invalid'); }
+  return bounds;
 }
 
 function materialize(source: LayoutNode, app: string, sequence: string, width: number, height: number, depth: number, result: LayoutCapture,
@@ -94,10 +134,7 @@ function materialize(source: LayoutNode, app: string, sequence: string, width: n
   // Retain their exact decimal form; selector representability belongs to the
   // eventual UiTest lookup, not to the completeness of a read-only capture.
   if (!/^(0|[1-9][0-9]{0,19})$/.test(rawId) || rawId.length === 20 && rawId > '18446744073709551615' || !/^[0-9]+$/.test(windowId) || hashcode.length === 0) { throw new Error('native layout identity invalid'); }
-  const rawBounds = stringAttribute(attributes, 'bounds').match(/^\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]$/);
-  if (!rawBounds) { throw new Error('native layout bounds invalid'); }
-  const bounds = [Number(rawBounds[1]), Number(rawBounds[2]), Number(rawBounds[3]), Number(rawBounds[4])];
-  if (!bounds.every((value: number) => Number.isSafeInteger(value)) || bounds[2] < bounds[0] || bounds[3] < bounds[1]) { throw new Error('native layout bounds invalid'); }
+  const bounds = layoutBounds(attributes);
   const requested = (field: string): boolean => fields === undefined || fields.includes(field);
   const type = requested('class') || requested('role') || requested('editable') || requested('inputProtection') ? stringAttribute(attributes, 'type') : undefined;
   const editable = type === undefined ? undefined : nativeEditable(type);

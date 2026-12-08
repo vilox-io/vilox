@@ -49,6 +49,7 @@ export interface UiTestBackend {
   longClick(x: number, y: number, durationMs: number): Promise<void>;
   doubleClick(x: number, y: number): Promise<void>;
   inputFocusedText(text: string, deadline: number | undefined): Promise<void>;
+  pasteFocusedText(text: string, point: NativePoint): Promise<void>;
   pressBack(): Promise<void>;
   pressHome(): Promise<void>;
   triggerKey(code: number): Promise<void>;

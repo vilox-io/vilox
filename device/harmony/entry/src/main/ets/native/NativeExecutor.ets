@@ -16,7 +16,7 @@ import { CaptureStage, NativeObservationFailure, ObservationFailureCode, NativeA
   NativeComponentLookupFailure, ComponentLookupShape } from './NativeReadError';
 import { freshConditionIntervalMs } from './ComponentChanges';
 interface Selector { nodeId: string; }
-interface Params { app: string; abilityName?: string; arguments?: Record<string, string>; selector?: Selector; text?: string; replace?: boolean; key?: string; x?: number; y?: number; from?: Array<number>; to?: Array<number>; center?: Array<number>; scale?: number; durationMs?: number; }
+interface Params { app: string; abilityName?: string; arguments?: Record<string, string>; selector?: Selector; text?: string; replace?: boolean; verifyValue?: string; key?: string; x?: number; y?: number; from?: Array<number>; to?: Array<number>; center?: Array<number>; scale?: number; durationMs?: number; }
 interface Viewport { physicalSize: Array<number>; logicalSize: Array<number>; orientation: string; transform: Array<number>; }
 interface NodeFrame { sequence: string; app: string; sessionId: string; rotation: number; width: number; height: number; nodes: Array<UINode>; identities: Array<LayoutIdentity>; png: ArrayBuffer; layoutPurpose: LayoutReadPurpose; layoutBasis: LayoutBasis | undefined; }
 export interface Capture { projection: string; treeStructure?: string; treeComplete?: boolean; tree?: Array<UINode>; screenshot?: string; appContext: string; viewport: Viewport; captureSeq: string; sessionId: string; capture: NativeCaptureEvidence; }
@@ -29,6 +29,7 @@ interface DispatchInput {
   durationMs?: number; speedPxPerSecond?: number;
 }
 interface OperationCompletion { status: string; code: string; }
+interface EditorState { node: UINode; clipboardPoint?: NativePoint; }
 export class NativeExecutor implements ActPort {
   private driver: UiTestBackend;
   private seq: number = 0;
@@ -307,12 +308,13 @@ export class NativeExecutor implements ActPort {
   }
   discardRead(): void { this.pendingCapture = undefined; }
   private async layout(app: string, sequence: string, width: number, height: number, purpose: LayoutReadPurpose,
-    driver?: UiTestBackend, timing?: ActStageTimer, prefix: string = 'layout', deadline?: number): Promise<LayoutSnapshot> {
+    driver?: UiTestBackend, timing?: ActStageTimer, prefix: string = 'layout', deadline?: number, clipboardText?: string): Promise<LayoutSnapshot> {
     timing?.start(prefix + 'Read');
     const read = await (driver === undefined ? this.driver : driver).layout(purpose, deadline);
     timing?.start(prefix + 'Parse');
     if (purpose === LayoutReadPurpose.Screen && read.basis !== LayoutBasis.Merged) { throw new Error('screen layout basis unavailable'); }
-    return parseNativeLayoutRead(read, app, sequence, width, height, this.driver.accessibilityScope() === AccessibilityScope.AllWindows);
+    return parseNativeLayoutRead(read, app, sequence, width, height, this.driver.accessibilityScope() === AccessibilityScope.AllWindows,
+      undefined, clipboardText);
   }
   private async screenshot(driver?: UiTestBackend): Promise<ArrayBuffer> { return (driver === undefined ? this.driver : driver).screenshot(); }
   private async readFocusedWindowApp(driver: UiTestBackend, current: (() => void) | undefined, missing: string): Promise<string> {
@@ -784,53 +786,85 @@ export class NativeExecutor implements ActPort {
     const captured = this.capturedTarget(params.selector, command);
     const text = params.text!;
     if (text.includes('\u0000')) { return this.completion('rejected', 'text_input_unrepresentable'); }
-    let current = await this.editorState(captured, command, task);
+    let current = (await this.editorState(captured, command, task)).node;
     if (!current.focused && (text.length > 0 || params.replace && current.text.length > 0)) {
       const component = await this.find(params.selector, command, task);
       const focusToken = await this.driver.changeToken();
       await this.dispatchCurrent(command, task, frame, () => component.click(), undefined,
         { api: 'Component.click', coordinateSpace: 'sdk_component_hit_point' });
       await this.waitForChange(focusToken, () => this.session.check(task), task);
-      current = await this.editorState(captured, command, task);
+      current = (await this.editorState(captured, command, task)).node;
     }
-    if (params.replace && current.text.length > 0) {
-      const clearToken = await this.driver.changeToken();
-      await this.requireFocusedEditor(captured, command, task);
-      await this.dispatchCurrent(command, task, frame, async () => {
-        await this.driver.triggerCombineKeys(keyCode.KeyCode.KEYCODE_CTRL_LEFT, keyCode.KeyCode.KEYCODE_A);
-        await this.driver.triggerKey(keyCode.KeyCode.KEYCODE_DEL);
-      }, undefined, { api: 'Driver.triggerKey', coordinateSpace: 'focused_editor' });
-      await this.waitForChange(clearToken, () => this.session.check(task), task);
-      const cleared = await this.editorState(captured, command, task);
-      if (cleared.text.length > 0) {
-        return this.completion('failed', 'text_input_editor_not_cleared');
-      }
+    const prefix = params.replace ? '' : current.text;
+    const exactValue = prefix + text;
+    const verifyInput = params.verifyValue === exactValue;
+    if (params.replace && current.text.length > 0 && !await this.clearFocusedEditor(captured, command, task)) {
+      return this.completion('failed', 'text_input_editor_not_cleared');
     }
     if (text.length > 0) {
       const insertToken = await this.driver.changeToken();
-      await this.requireFocusedEditor(captured, command, task);
+      const editor = await this.requireFocusedEditor(captured, command, task);
+      const usePaste = verifyInput && params.replace === true;
       if (!params.replace) {
         await this.dispatchCurrent(command, task, frame,
           () => this.driver.triggerCombineKeys(keyCode.KeyCode.KEYCODE_CTRL_LEFT, keyCode.KeyCode.KEYCODE_MOVE_END),
           undefined, { api: 'Driver.triggerCombineKeys', coordinateSpace: 'focused_editor' });
         await this.requireFocusedEditor(captured, command, task);
       }
-      await this.dispatchCurrent(command, task, frame, () => this.driver.inputFocusedText(text, task.deadline),
-        undefined, { api: 'uitest.uiInput.text', coordinateSpace: 'focused_editor' });
+      if (usePaste) {
+        const bounds = editor.bounds;
+        if (bounds[0] >= bounds[2] || bounds[1] >= bounds[3]) { throw new ActFailure('TARGET_FACT_UNAVAILABLE'); }
+        const point: NativePoint = { x: Math.floor((bounds[0] + bounds[2]) / 2), y: Math.floor((bounds[1] + bounds[3]) / 2) };
+        await this.dispatchCurrent(command, task, frame, () => this.driver.pasteFocusedText(text, point),
+          undefined, { api: 'Driver.inputText', coordinateSpace: 'focused_editor', points: [[point.x, point.y]] });
+      } else {
+        await this.dispatchCurrent(command, task, frame, () => this.driver.inputFocusedText(text, task.deadline),
+          undefined, { api: 'uitest.uiInput.text', coordinateSpace: 'focused_editor' });
+      }
       await this.waitForChange(insertToken, () => this.session.check(task), task);
-      if (params.replace && (await this.editorState(captured, command, task)).text.length === 0) {
+      if (verifyInput) {
+        await this.commitClipboardCandidate(captured, command, task, prefix, text, exactValue);
+      } else if (params.replace && (await this.editorState(captured, command, task)).node.text.length === 0) {
         return this.completion('failed', 'text_input_editor_remained_empty');
       }
     }
     return this.completion('completed', 'text_input_completed');
   }
-  private async requireFocusedEditor(captured: CapturedTarget, command: NativeCommand, task: ExecutionTask): Promise<void> {
-    const editor = await this.editorState(captured, command, task);
+  private async requireFocusedEditor(captured: CapturedTarget, command: NativeCommand, task: ExecutionTask): Promise<UINode> {
+    const editor = (await this.editorState(captured, command, task)).node;
     if (!editor.focused || !editor.enabled) { throw new ActFailure('TARGET_FACT_UNAVAILABLE'); }
+    return editor;
   }
-  private async editorState(captured: CapturedTarget, command: NativeCommand, task: ExecutionTask): Promise<UINode> {
+  private async clearFocusedEditor(captured: CapturedTarget, command: NativeCommand, task: ExecutionTask): Promise<boolean> {
+    const token = await this.driver.changeToken();
+    await this.requireFocusedEditor(captured, command, task);
+    await this.dispatchCurrent(command, task, captured.frame, async () => {
+      await this.driver.triggerCombineKeys(keyCode.KeyCode.KEYCODE_CTRL_LEFT, keyCode.KeyCode.KEYCODE_A);
+      await this.driver.triggerKey(keyCode.KeyCode.KEYCODE_DEL);
+    }, undefined, { api: 'Driver.triggerKey', coordinateSpace: 'focused_editor' });
+    await this.waitForChange(token, () => this.session.check(task), task);
+    return (await this.editorState(captured, command, task)).node.text.length === 0;
+  }
+  private async commitClipboardCandidate(captured: CapturedTarget, command: NativeCommand, task: ExecutionTask,
+    prefix: string, inserted: string, expected: string): Promise<void> {
+    const replaces = (command.params as Params).replace === true;
+    let state = await this.editorState(captured, command, task, inserted);
+    if (state.node.text === expected || state.clipboardPoint === undefined || !state.node.focused || !state.node.enabled) { return; }
+    if (replaces && state.node.text.length > 0) {
+      if (!await this.clearFocusedEditor(captured, command, task)) { throw new ActFailure('VERIFY_FAILED'); }
+      state = await this.editorState(captured, command, task, inserted);
+    }
+    const point = state.clipboardPoint;
+    if (point === undefined || !state.node.focused || !state.node.enabled || state.node.text !== prefix) { return; }
+    const token = await this.driver.changeToken();
+    await this.dispatchCurrent(command, task, captured.frame, () => this.driver.click(point.x, point.y),
+      undefined, { api: 'Driver.click', coordinateSpace: 'clipboard_candidate', points: [[point.x, point.y]] });
+    await this.waitForChange(token, () => this.session.check(task), task);
+  }
+  private async editorState(captured: CapturedTarget, command: NativeCommand, task: ExecutionTask,
+    clipboardText?: string): Promise<EditorState> {
     const layout = await this.layout(captured.frame.app, captured.frame.sequence, captured.frame.width,
-      captured.frame.height, LayoutReadPurpose.Editor, undefined, undefined, 'layout', task.deadline);
+      captured.frame.height, LayoutReadPurpose.Editor, undefined, undefined, 'layout', task.deadline, clipboardText);
     this.session.check(task);
     const matches = layout.nodes.filter((_: UINode, index: number): boolean =>
       sameLayoutIdentity(captured.identity, layout.identities[index]));
@@ -841,7 +875,7 @@ export class NativeExecutor implements ActPort {
     const actual = matches[0];
     if (actual.id !== captured.node.id || actual.class !== captured.node.class || actual.editable !== true ||
         typeof actual.text !== 'string') { throw new ActFailure('TARGET_FACT_UNAVAILABLE'); }
-    return actual;
+    return { node: actual, clipboardPoint: layout.clipboardPoint };
   }
   private speed(distance: number, durationMs?: number, defaultDurationMs?: number): number {
     if (durationMs === undefined) {
