@@ -1,0 +1,8 @@
+ViloxLab.xcodeproj/*
+!ViloxLab.xcodeproj/project.xcworkspace/
+ViloxLab.xcodeproj/project.xcworkspace/*
+!ViloxLab.xcodeproj/project.xcworkspace/xcshareddata/
+ViloxLab.xcodeproj/project.xcworkspace/xcshareddata/*
+!ViloxLab.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/
+ViloxLab.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/*
+!ViloxLab.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved

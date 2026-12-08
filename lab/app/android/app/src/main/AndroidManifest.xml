@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <application
+        android:label="Vilox Lab"
+        android:networkSecurityConfig="@xml/network_security"
+        android:theme="@android:style/Theme.Material.Light.NoActionBar">
+        <!-- Edge-to-edge + adjustResize: the window never resizes; screens opt in to
+             IME insets. The Keyboard screen deliberately does not, so the keyboard
+             covers lab-kb-input (keyboard trap). -->
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="viloxlab" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>
