@@ -2,8 +2,8 @@ package runtimecontrol
 
 import (
 	"context"
-	"dev.vilox/engine/internal/errs"
-	"dev.vilox/engine/internal/payload"
+	"github.com/vilox-io/vilox/engine/internal/errs"
+	"github.com/vilox-io/vilox/engine/internal/payload"
 	"encoding/json"
 	"errors"
 	"io"

@@ -5,7 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"database/sql"
-	"dev.vilox/engine/contracts"
+	"github.com/vilox-io/vilox/engine/contracts"
 	"encoding/hex"
 	"encoding/json"
 	"errors"

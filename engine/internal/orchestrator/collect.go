@@ -9,10 +9,10 @@ import (
 	"os/exec"
 	"path/filepath"
 
-	"dev.vilox/engine/contracts"
-	"dev.vilox/engine/internal/envvars"
-	"dev.vilox/engine/internal/recording"
-	"dev.vilox/engine/internal/workersup"
+	"github.com/vilox-io/vilox/engine/contracts"
+	"github.com/vilox-io/vilox/engine/internal/envvars"
+	"github.com/vilox-io/vilox/engine/internal/recording"
+	"github.com/vilox-io/vilox/engine/internal/workersup"
 )
 
 type WorkspaceSnapshot struct {

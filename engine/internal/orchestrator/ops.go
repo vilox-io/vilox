@@ -14,15 +14,15 @@ import (
 	"strings"
 	"time"
 
-	"dev.vilox/engine/contracts"
-	"dev.vilox/engine/internal/authz"
-	"dev.vilox/engine/internal/digest"
-	"dev.vilox/engine/internal/extensions"
-	"dev.vilox/engine/internal/providers"
-	"dev.vilox/engine/internal/resourceinjection"
-	"dev.vilox/engine/internal/rundir"
-	uiselect "dev.vilox/engine/internal/selector"
-	"dev.vilox/engine/internal/store"
+	"github.com/vilox-io/vilox/engine/contracts"
+	"github.com/vilox-io/vilox/engine/internal/authz"
+	"github.com/vilox-io/vilox/engine/internal/digest"
+	"github.com/vilox-io/vilox/engine/internal/extensions"
+	"github.com/vilox-io/vilox/engine/internal/providers"
+	"github.com/vilox-io/vilox/engine/internal/resourceinjection"
+	"github.com/vilox-io/vilox/engine/internal/rundir"
+	uiselect "github.com/vilox-io/vilox/engine/internal/selector"
+	"github.com/vilox-io/vilox/engine/internal/store"
 )
 
 func decodeOperationParams(params map[string]any, target any) error {

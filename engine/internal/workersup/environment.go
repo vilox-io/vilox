@@ -7,7 +7,7 @@ import (
 	"sort"
 	"strings"
 
-	"dev.vilox/engine/internal/envvars"
+	"github.com/vilox-io/vilox/engine/internal/envvars"
 )
 
 func copyEnvironment(values map[string]string) map[string]string {

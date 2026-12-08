@@ -7,9 +7,9 @@ import (
 	"strings"
 	"time"
 
-	"dev.vilox/engine/contracts"
-	"dev.vilox/engine/internal/store"
-	"dev.vilox/engine/internal/webview"
+	"github.com/vilox-io/vilox/engine/contracts"
+	"github.com/vilox-io/vilox/engine/internal/store"
+	"github.com/vilox-io/vilox/engine/internal/webview"
 )
 
 // SetWebViews wires the DOM reader shared by check.web operations.

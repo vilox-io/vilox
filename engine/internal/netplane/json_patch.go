@@ -2,7 +2,7 @@ package netplane
 
 import (
 	"bytes"
-	"dev.vilox/engine/contracts"
+	"github.com/vilox-io/vilox/engine/contracts"
 	"encoding/json"
 	"errors"
 	jsonpatch "github.com/evanphx/json-patch/v5"

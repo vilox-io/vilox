@@ -22,9 +22,9 @@ import (
 	"strings"
 	"time"
 
-	"dev.vilox/engine/internal/localipc"
-	"dev.vilox/engine/internal/runtimecontrol"
-	public "dev.vilox/engine/toolchain"
+	"github.com/vilox-io/vilox/engine/internal/localipc"
+	"github.com/vilox-io/vilox/engine/internal/runtimecontrol"
+	public "github.com/vilox-io/vilox/engine/toolchain"
 )
 
 const (

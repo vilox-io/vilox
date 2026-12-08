@@ -10,7 +10,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
-	"dev.vilox/engine/internal/store"
+	"github.com/vilox-io/vilox/engine/internal/store"
 	"encoding/binary"
 	"encoding/pem"
 	"errors"
@@ -24,7 +24,7 @@ import (
 	"sync"
 	"time"
 
-	"dev.vilox/engine/contracts"
+	"github.com/vilox-io/vilox/engine/contracts"
 )
 
 type CA struct {

@@ -20,13 +20,13 @@ import (
 	"strings"
 	"time"
 
-	"dev.vilox/engine/contracts"
-	"dev.vilox/engine/internal/casepkg"
-	"dev.vilox/engine/internal/envvars"
-	"dev.vilox/engine/internal/protocolsource"
-	"dev.vilox/engine/internal/providers"
-	"dev.vilox/engine/internal/rundir"
-	"dev.vilox/engine/internal/workersup"
+	"github.com/vilox-io/vilox/engine/contracts"
+	"github.com/vilox-io/vilox/engine/internal/casepkg"
+	"github.com/vilox-io/vilox/engine/internal/envvars"
+	"github.com/vilox-io/vilox/engine/internal/protocolsource"
+	"github.com/vilox-io/vilox/engine/internal/providers"
+	"github.com/vilox-io/vilox/engine/internal/rundir"
+	"github.com/vilox-io/vilox/engine/internal/workersup"
 )
 
 type RunRequest struct {

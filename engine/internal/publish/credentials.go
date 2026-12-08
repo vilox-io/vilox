@@ -6,8 +6,8 @@ import (
 	"os"
 	"strings"
 
-	"dev.vilox/engine/internal/envvars"
-	corestore "dev.vilox/engine/internal/store"
+	"github.com/vilox-io/vilox/engine/internal/envvars"
+	corestore "github.com/vilox-io/vilox/engine/internal/store"
 )
 
 var ErrCredentialMissing = errors.New("PUBLISH_CREDENTIAL_MISSING")

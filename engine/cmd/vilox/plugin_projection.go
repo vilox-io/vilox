@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
-	"dev.vilox/engine/internal/client"
-	"dev.vilox/engine/internal/runtimecontrol"
+	"github.com/vilox-io/vilox/engine/internal/client"
+	"github.com/vilox-io/vilox/engine/internal/runtimecontrol"
 )
 
 type projectedAction struct {

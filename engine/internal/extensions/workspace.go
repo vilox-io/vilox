@@ -8,9 +8,9 @@ import (
 	"sort"
 	"strings"
 
-	"dev.vilox/engine/contracts"
-	"dev.vilox/engine/internal/casepkg"
-	corestore "dev.vilox/engine/internal/store"
+	"github.com/vilox-io/vilox/engine/contracts"
+	"github.com/vilox-io/vilox/engine/internal/casepkg"
+	corestore "github.com/vilox-io/vilox/engine/internal/store"
 )
 
 const workspaceSelectionPolicyKey = "extensionSelection"

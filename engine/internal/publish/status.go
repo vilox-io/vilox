@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"strings"
 
-	"dev.vilox/engine/contracts"
+	"github.com/vilox-io/vilox/engine/contracts"
 )
 
 func Status(ctx context.Context, config Config, reference StatusReference) (Result, error) {

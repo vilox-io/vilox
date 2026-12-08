@@ -7,7 +7,7 @@ import (
 	"regexp"
 	"strings"
 
-	"dev.vilox/engine/internal/orchestrator"
+	"github.com/vilox-io/vilox/engine/internal/orchestrator"
 )
 
 type caseHistoryVersion struct {

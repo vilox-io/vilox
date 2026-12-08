@@ -7,7 +7,7 @@ import (
 	"os/signal"
 	"syscall"
 
-	"dev.vilox/engine/internal/runtimecontrol"
+	"github.com/vilox-io/vilox/engine/internal/runtimecontrol"
 )
 
 // The service commands act on this machine's launchd registration. They never

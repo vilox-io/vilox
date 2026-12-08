@@ -8,8 +8,8 @@ import (
 	"strings"
 	"time"
 
-	"dev.vilox/engine/contracts"
-	"dev.vilox/engine/internal/providers"
+	"github.com/vilox-io/vilox/engine/contracts"
+	"github.com/vilox-io/vilox/engine/internal/providers"
 )
 
 var nativeDiagnostic = regexp.MustCompile(`^Row: 0 phase=([a-z_]+), preparationId=([A-Za-z0-9_-]+), errorClass=([A-Za-z0-9_]*), pid=([1-9][0-9]*), listenPort=([0-9]+)$`)

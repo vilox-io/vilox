@@ -9,7 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"dev.vilox/engine/internal/rundir"
+	"github.com/vilox-io/vilox/engine/internal/rundir"
 )
 
 func (o *Orchestrator) SaveCaseBaseline(ctx context.Context, workspace, original, runID, cellID string, stepIndex int) (string, error) {

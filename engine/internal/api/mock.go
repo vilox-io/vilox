@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 
-	"dev.vilox/engine/contracts"
+	"github.com/vilox-io/vilox/engine/contracts"
 )
 
 func (s *Server) mockOperation(ctx context.Context, workspace string, method string, params map[string]any) (any, error) {

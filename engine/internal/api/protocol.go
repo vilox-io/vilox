@@ -4,8 +4,8 @@ import (
 	"context"
 	"errors"
 
-	"dev.vilox/engine/contracts"
-	"dev.vilox/engine/internal/protocolsource"
+	"github.com/vilox-io/vilox/engine/contracts"
+	"github.com/vilox-io/vilox/engine/internal/protocolsource"
 )
 
 func (s *Server) contextOperation(ctx context.Context, r contracts.APIRequest) (any, error) {

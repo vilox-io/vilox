@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/json"
 
-	"dev.vilox/engine/contracts"
+	"github.com/vilox-io/vilox/engine/contracts"
 )
 
 // RawObservation is decoded strictly from the native observe reply, so every

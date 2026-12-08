@@ -11,8 +11,8 @@ import (
 	"syscall"
 	"time"
 
-	"dev.vilox/engine/contracts"
-	"dev.vilox/engine/internal/providers"
+	"github.com/vilox-io/vilox/engine/contracts"
+	"github.com/vilox-io/vilox/engine/internal/providers"
 )
 
 // The native runner can live for hours. Keep its last diagnostic bytes, not an

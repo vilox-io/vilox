@@ -8,7 +8,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"dev.vilox/engine/contracts"
+	"github.com/vilox-io/vilox/engine/contracts"
 )
 
 const BindingsFile = "bindings.json"

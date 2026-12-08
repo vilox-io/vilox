@@ -6,9 +6,9 @@ import (
 	"path/filepath"
 	"strings"
 
-	"dev.vilox/engine/contracts"
-	"dev.vilox/engine/internal/authz"
-	"dev.vilox/engine/internal/recording"
+	"github.com/vilox-io/vilox/engine/contracts"
+	"github.com/vilox-io/vilox/engine/internal/authz"
+	"github.com/vilox-io/vilox/engine/internal/recording"
 )
 
 func (s *Server) appOperation(ctx context.Context, _ authz.Principal, r contracts.APIRequest) (any, error) {

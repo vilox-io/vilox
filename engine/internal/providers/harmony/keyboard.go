@@ -2,9 +2,9 @@ package harmony
 
 import (
 	"context"
-	"dev.vilox/engine/contracts"
-	"dev.vilox/engine/internal/executiontrace"
-	"dev.vilox/engine/internal/providers"
+	"github.com/vilox-io/vilox/engine/contracts"
+	"github.com/vilox-io/vilox/engine/internal/executiontrace"
+	"github.com/vilox-io/vilox/engine/internal/providers"
 	"errors"
 	"log/slog"
 	"regexp"

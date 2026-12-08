@@ -7,7 +7,7 @@ import (
 	"regexp"
 	"strings"
 
-	"dev.vilox/engine/contracts"
+	"github.com/vilox-io/vilox/engine/contracts"
 )
 
 // AppManager uses official platform management tools. It does not need a

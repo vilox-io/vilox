@@ -14,7 +14,7 @@ import (
 	"sync"
 	"syscall"
 
-	"dev.vilox/engine/contracts"
+	"github.com/vilox-io/vilox/engine/contracts"
 )
 
 type Manager struct {

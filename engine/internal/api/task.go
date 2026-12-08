@@ -4,9 +4,9 @@ import (
 	"context"
 	"errors"
 
-	"dev.vilox/engine/contracts"
-	"dev.vilox/engine/internal/authz"
-	"dev.vilox/engine/internal/task"
+	"github.com/vilox-io/vilox/engine/contracts"
+	"github.com/vilox-io/vilox/engine/internal/authz"
+	"github.com/vilox-io/vilox/engine/internal/task"
 )
 
 func (s *Server) taskOperation(ctx context.Context, p authz.Principal, r contracts.APIRequest) (any, error) {

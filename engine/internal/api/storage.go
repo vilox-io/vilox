@@ -5,9 +5,9 @@ import (
 	"errors"
 	"time"
 
-	"dev.vilox/engine/contracts"
-	"dev.vilox/engine/internal/rundir"
-	"dev.vilox/engine/internal/store"
+	"github.com/vilox-io/vilox/engine/contracts"
+	"github.com/vilox-io/vilox/engine/internal/rundir"
+	"github.com/vilox-io/vilox/engine/internal/store"
 )
 
 const (

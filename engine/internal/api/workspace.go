@@ -6,10 +6,10 @@ import (
 	"os"
 	"path/filepath"
 
-	"dev.vilox/engine/contracts"
-	"dev.vilox/engine/internal/authz"
-	"dev.vilox/engine/internal/netplane"
-	"dev.vilox/engine/internal/store"
+	"github.com/vilox-io/vilox/engine/contracts"
+	"github.com/vilox-io/vilox/engine/internal/authz"
+	"github.com/vilox-io/vilox/engine/internal/netplane"
+	"github.com/vilox-io/vilox/engine/internal/store"
 )
 
 const defaultWorkspaceName = "本机"

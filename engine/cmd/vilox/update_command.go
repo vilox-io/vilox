@@ -11,9 +11,9 @@ import (
 	"syscall"
 	"time"
 
-	"dev.vilox/engine/internal/client"
-	"dev.vilox/engine/internal/runtimecontrol"
-	"dev.vilox/engine/internal/selfupdate"
+	"github.com/vilox-io/vilox/engine/internal/client"
+	"github.com/vilox-io/vilox/engine/internal/runtimecontrol"
+	"github.com/vilox-io/vilox/engine/internal/selfupdate"
 )
 
 // vilox update runs the update chain in the local CLI process: check the feed,

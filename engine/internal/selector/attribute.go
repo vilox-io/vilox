@@ -1,6 +1,6 @@
 package selector
 
-import "dev.vilox/engine/contracts"
+import "github.com/vilox-io/vilox/engine/contracts"
 
 // Attribute reads one captured fact. Unavailable facts are distinct from
 // known empty strings and false values, for both matching and property reads.

@@ -2,8 +2,8 @@ package api
 
 import (
 	"context"
-	"dev.vilox/engine/contracts"
-	"dev.vilox/engine/internal/authz"
+	"github.com/vilox-io/vilox/engine/contracts"
+	"github.com/vilox-io/vilox/engine/internal/authz"
 	"errors"
 	"net/http"
 )

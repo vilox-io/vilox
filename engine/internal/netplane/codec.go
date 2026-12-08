@@ -8,8 +8,8 @@ package netplane
 import (
 	"context"
 
-	"dev.vilox/engine/contracts"
-	public "dev.vilox/engine/netplane"
+	"github.com/vilox-io/vilox/engine/contracts"
+	public "github.com/vilox-io/vilox/engine/netplane"
 )
 
 type GRPCMessage = public.GRPCMessage

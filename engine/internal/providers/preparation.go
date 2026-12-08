@@ -2,7 +2,7 @@ package providers
 
 import (
 	"context"
-	"dev.vilox/engine/contracts"
+	"github.com/vilox-io/vilox/engine/contracts"
 )
 
 // PreparationAdapter never owns host persistence. Plans have stable resource identities;

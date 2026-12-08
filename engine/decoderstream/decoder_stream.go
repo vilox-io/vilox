@@ -5,7 +5,7 @@ import (
 	"errors"
 	"strconv"
 
-	"dev.vilox/engine/contracts"
+	"github.com/vilox-io/vilox/engine/contracts"
 )
 
 // DecoderStreamChunk carries bytes already read and authorized by the caller.

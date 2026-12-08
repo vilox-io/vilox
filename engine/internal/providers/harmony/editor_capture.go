@@ -17,9 +17,9 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"dev.vilox/engine/contracts"
-	"dev.vilox/engine/internal/providers"
-	"dev.vilox/engine/internal/proxyroute"
+	"github.com/vilox-io/vilox/engine/contracts"
+	"github.com/vilox-io/vilox/engine/internal/providers"
+	"github.com/vilox-io/vilox/engine/internal/proxyroute"
 )
 
 const editorLayoutLimit = 8 << 20

@@ -2,8 +2,8 @@ package netplane
 
 import (
 	"context"
-	"dev.vilox/engine/contracts"
-	"dev.vilox/engine/protodescriptor"
+	"github.com/vilox-io/vilox/engine/contracts"
+	"github.com/vilox-io/vilox/engine/protodescriptor"
 	"encoding/base64"
 	"encoding/json"
 	"errors"

@@ -8,7 +8,7 @@ import (
 	"io"
 	"strings"
 
-	"dev.vilox/engine/contracts"
+	"github.com/vilox-io/vilox/engine/contracts"
 )
 
 // Decode executes one explicitly declared contribution. Registry version,
