@@ -3,7 +3,7 @@ package providers
 import (
 	"errors"
 
-	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/contracts"
 )
 
 // Hardware identity comes from the platform carrier. Hello binds that carrier

@@ -10,11 +10,10 @@ import (
 	"sync/atomic"
 	"time"
 
+	"dev.vilox/engine/contracts"
 	"dev.vilox/engine/internal/authority"
-	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/devicestream"
 	"dev.vilox/engine/internal/evidence"
-	"dev.vilox/engine/internal/extensions"
 	"dev.vilox/engine/internal/localipc"
 	"dev.vilox/engine/internal/model"
 	"dev.vilox/engine/internal/netplane"
@@ -36,6 +35,7 @@ type Server struct {
 	Model          *model.Gateway
 	Protocol       *protocolsource.Manager
 	Resources      *resources.Manager
+	CatalogSources *CatalogSources
 	Socket         string
 	OperatorSocket string
 	Runtime        *runtimecontrol.Lifecycle
@@ -49,16 +49,14 @@ type Server struct {
 	// Inherited carries the listeners handed over by the daemon this one
 	// replaces: Serve uses them instead of binding the socket paths, so the
 	// paths never close between the two processes. Nil on a cold start.
-	Inherited    *InheritedListeners
-	notAccepting atomic.Bool
-	handoverMu   sync.Mutex
-	catalogMu    sync.Mutex
-	catalogCache extensions.Catalog
-	catalogErr   error
-	catalogBuilt bool
-	handoverOpen bool
-	listenersMu  sync.Mutex
-	listeners    []net.Listener
+	Inherited         *InheritedListeners
+	notAccepting      atomic.Bool
+	handoverMu        sync.Mutex
+	handoverOpen      bool
+	captureSessionsMu sync.Mutex
+	captureSessions   map[string]string
+	listenersMu       sync.Mutex
+	listeners         []net.Listener
 }
 
 // EngineUpdater is the daemon update loop's surface to the API layer.

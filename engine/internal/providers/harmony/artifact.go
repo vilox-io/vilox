@@ -3,7 +3,7 @@ package harmony
 import (
 	"archive/zip"
 	"context"
-	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/contracts"
 	"errors"
 	"strconv"
 	"strings"

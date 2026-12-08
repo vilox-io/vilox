@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"math/rand/v2"
 	"os"
 	"path"
@@ -19,8 +20,8 @@ import (
 	"strings"
 	"time"
 
+	"dev.vilox/engine/contracts"
 	"dev.vilox/engine/internal/casepkg"
-	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/protocolsource"
 	"dev.vilox/engine/internal/providers"
 	"dev.vilox/engine/internal/rundir"
@@ -49,6 +50,21 @@ type RunApp struct {
 	Build    string `json:"build,omitempty"`
 	Commit   string `json:"commit,omitempty"`
 	Path     string `json:"path,omitempty"`
+}
+
+// publishRunUpdated notifies event subscribers that a run's on-disk record
+// changed. The run's files stay the source of truth; the event only tells
+// readers to drop their cache. It uses its own context so a terminal event
+// is not lost when the run's context is cancelled.
+func (o *Orchestrator) publishRunUpdated(workspace, runID, status string) {
+	if o.Store == nil {
+		return
+	}
+	if err := o.Store.Append(context.Background(), workspace, "run.updated", runID, map[string]any{
+		"runId": runID, "status": status,
+	}); err != nil {
+		slog.Warn("run event append failed", "workspace", workspace, "runId", runID, "error", err)
+	}
 }
 
 // SetProviders wires the platform executors used by device queues.
@@ -204,6 +220,7 @@ func (o *Orchestrator) StartFiles(ctx context.Context, workspace string, request
 	}
 	if err = rundir.WriteBindings(run, bindings); err != nil {
 		_ = run.Finish(rundir.StatusFailed)
+		o.publishRunUpdated(workspace, run.ID(), rundir.StatusFailed)
 		return "", err
 	}
 	seed := int64(0)
@@ -241,6 +258,7 @@ func (o *Orchestrator) StartFiles(ctx context.Context, workspace string, request
 	if count == 0 {
 		cancel(nil)
 		_ = run.Finish(rundir.StatusSkipped)
+		o.publishRunUpdated(workspace, run.ID(), rundir.StatusSkipped)
 		return "", errors.New("RUN_SELECTION_EMPTY")
 	}
 	state.remaining.Store(int32(count))
@@ -249,12 +267,14 @@ func (o *Orchestrator) StartFiles(ctx context.Context, workspace string, request
 		o.runMu.Unlock()
 		cancel(ErrStopping)
 		_ = run.Finish(rundir.StatusCancelled)
+		o.publishRunUpdated(workspace, run.ID(), rundir.StatusCancelled)
 		return "", ErrStopping
 	}
 	o.fileRuns.Store(run.ID(), state)
 	o.enqueueCells(batches)
 	o.runMu.Unlock()
 	definitionOwned = false
+	o.publishRunUpdated(workspace, run.ID(), rundir.StatusQueued)
 	return run.ID(), nil
 }
 
@@ -316,7 +336,7 @@ func (o *Orchestrator) resolveRunCommits(ctx context.Context, workspace string, 
 		}
 		resolution = resolved
 	}
-	sources, err := o.Protocol.Sources()
+	sources, err := o.Protocol.SourcesForWorkspace(ctx, workspace)
 	if err != nil {
 		return nil, err
 	}
@@ -664,9 +684,12 @@ func (o *Orchestrator) CancelFileRun(ctx context.Context, workspace, runID strin
 	if rundir.Terminal(run.Record().Status) {
 		return nil
 	}
-	o.dropRunStep(runID)
 	o.finishUnstartedCells(run, "CANCELLED")
-	return run.Finish(rundir.StatusCancelled)
+	if err := run.Finish(rundir.StatusCancelled); err != nil {
+		return err
+	}
+	o.publishRunUpdated(workspace, run.ID(), rundir.StatusCancelled)
+	return nil
 }
 
 func (o *Orchestrator) RerunFileRun(ctx context.Context, workspace, runID string, cells []RunCellRef) (string, error) {

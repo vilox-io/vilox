@@ -14,7 +14,7 @@ import (
 	"sync"
 	"syscall"
 
-	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/contracts"
 )
 
 type Manager struct {
@@ -48,15 +48,15 @@ func (manager *Manager) Mount(ctx context.Context, workspace string, binding con
 	if manager.Catalog == nil {
 		return Mount{}, errors.New("RESOURCE_CATALOG_NOT_CONFIGURED")
 	}
-	catalog, err := manager.Catalog.Read(ctx)
-	if err != nil {
-		return Mount{}, err
-	}
 	if binding.Input == "" {
 		return Mount{}, errors.New("RESOURCE_INPUT_REQUIRED")
 	}
 	if binding.EntryRef.Kind != "resource" {
 		return Mount{}, errors.New("RESOURCE_ENTRY_KIND_INVALID")
+	}
+	catalog, err := manager.Catalog.Read(ctx, binding.EntryRef.SourceID)
+	if err != nil {
+		return Mount{}, err
 	}
 	if binding.EntryRef.SourceID != catalog.SourceID {
 		return Mount{}, errors.New("RESOURCE_CATALOG_SOURCE_MISMATCH")
@@ -170,7 +170,7 @@ func (manager *Manager) Sources(workspace string) ([]Source, error) {
 	return sources, nil
 }
 
-func (manager *Manager) ResolveBuild(ctx context.Context, workspace string, input BuildInput) (map[string]string, error) {
+func (manager *Manager) ResolveBuild(ctx context.Context, workspace string, input BuildInput, resolved *BuildResolution) (map[string]string, error) {
 	if err := manager.validate(workspace); err != nil {
 		return nil, err
 	}
@@ -197,20 +197,21 @@ func (manager *Manager) ResolveBuild(ctx context.Context, workspace string, inpu
 		if !hasBuildInput(input) {
 			return nil, errors.New("BUILD_INPUT_REQUIRED")
 		}
-		if manager.Builds == nil {
-			return nil, errors.New("BUILD_RESOLVER_NOT_CONFIGURED")
-		}
-		resolved, err := manager.Builds.Resolve(ctx, input)
-		if err != nil {
-			return nil, err
-		}
-		for id, fallback := range resolved.Fallback {
-			if fallback {
-				return nil, fmt.Errorf("BUILD_REVISION_FALLBACK: %s", id)
+		if resolved == nil {
+			if manager.Builds == nil {
+				return nil, errors.New("BUILD_RESOLVER_NOT_CONFIGURED")
 			}
+			value, err := manager.Builds.ResolveBuildSources(ctx, input)
+			if err != nil {
+				return nil, err
+			}
+			resolved = &value
 		}
 		for _, index := range follow {
 			id := mounts[index].Binding.EntryRef.EntryID
+			if resolved.Fallback[id] {
+				return nil, fmt.Errorf("BUILD_REVISION_FALLBACK: %s", id)
+			}
 			revision := resolved.Commits[id]
 			if revision == "" {
 				return nil, fmt.Errorf("BUILD_REVISION_NOT_FOUND: %s", id)

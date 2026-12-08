@@ -1,5 +1,5 @@
 // Package extensions manages optional CLI commands and testing assets.
-// Company-specific operations belong to extension executables. The Engine may
+// Company-specific actions belong to extension executables. The Engine may
 // execute explicit decoder and device bridge contributions, never arbitrary CLI commands.
 package extensions
 
@@ -62,19 +62,11 @@ type ContextCommands struct {
 	Publish string `json:"publish"`
 }
 
+// Action is one machine-readable contract entry of a plugin: a stable ID,
+// effect level, guard required for a write-level action, the plugin command
+// that executes it, and JSON schemas the Engine validates input and output
+// against.
 type Action struct {
-	ID          string          `json:"id"`
-	Name        string          `json:"name"`
-	Description string          `json:"description,omitempty"`
-	Command     string          `json:"command"`
-	Input       json.RawMessage `json:"input,omitempty"`
-}
-
-// Operation is one machine-readable contract entry of a schemaVersion 2
-// plugin: a stable ID, its effect level, the guard a write-level operation
-// requires, the plugin command that executes it, and JSON schemas the Engine
-// validates input and output against.
-type Operation struct {
 	ID             string          `json:"id"`
 	Name           string          `json:"name"`
 	Description    string          `json:"description,omitempty"`
@@ -84,7 +76,7 @@ type Operation struct {
 	Input          json.RawMessage `json:"input,omitempty"`
 	Output         json.RawMessage `json:"output,omitempty"`
 	ResourceInputs []ResourceInput `json:"resourceInputs,omitempty"`
-	CLI            *OperationCLI   `json:"cli,omitempty"`
+	CLI            *ActionCLI      `json:"cli,omitempty"`
 }
 
 type ResourceInput struct {
@@ -94,16 +86,16 @@ type ResourceInput struct {
 	Description string `json:"description,omitempty"`
 }
 
-// OperationCLI projects an operation into the host CLI namespace, such as
-// "fawkes build" with action "list".
-type OperationCLI struct {
+// ActionCLI projects an action into the host CLI namespace, such as
+// "mobile-ci build" with action "list".
+type ActionCLI struct {
 	Namespace string `json:"namespace"`
 	Action    string `json:"action"`
 }
 
 // RequirementEnv declares one environment variable or settings key a plugin
 // expects. Secrets are never echoed; a missing required entry disables the
-// operations that depend on it.
+// actions that depend on it.
 type RequirementEnv struct {
 	Key         string `json:"key"`
 	Secret      bool   `json:"secret,omitempty"`
@@ -161,12 +153,11 @@ type Manifest struct {
 	ResolveApp    *ResolveApp        `json:"resolveApp,omitempty"`
 	Descriptor    *DescriptorCommand `json:"descriptor,omitempty"`
 	Context       *ContextCommands   `json:"context,omitempty"`
-	Actions       []Action           `json:"actions,omitempty"`
 	Migrations    []Migration        `json:"migrations,omitempty"`
 	Environment   *Environment       `json:"environment,omitempty"`
 	Settings      []Setting          `json:"settings,omitempty"`
 	SettingsPath  string             `json:"settingsPath,omitempty"`
-	Operations    []Operation        `json:"operations,omitempty"`
+	Actions       []Action           `json:"actions,omitempty"`
 	Requires      *Requirements      `json:"requires,omitempty"`
 	MinProtocol   string             `json:"minProtocol,omitempty"`
 }
@@ -194,6 +185,17 @@ func homePath(path string) bool {
 }
 
 func ReadManifest(directory string) (Manifest, error) {
+	return readManifest(directory, true)
+}
+
+// ReadSourceManifest validates a plugin source package before it has been
+// compiled. It applies the same manifest rules as ReadManifest but does not
+// require the generated entrypoint or repository files to exist yet.
+func ReadSourceManifest(directory string) (Manifest, error) {
+	return readManifest(directory, false)
+}
+
+func readManifest(directory string, verifyFiles bool) (Manifest, error) {
 	var m Manifest
 	f, err := os.Open(filepath.Join(directory, "plugin.json"))
 	if err != nil {
@@ -208,7 +210,10 @@ func ReadManifest(directory string) (Manifest, error) {
 	if d.Decode(new(any)) != io.EOF {
 		return m, errors.New("PLUGIN_MANIFEST_INVALID")
 	}
-	if m.SchemaVersion != 1 && m.SchemaVersion != 2 || !identifier.MatchString(m.ID) || !version.MatchString(m.Version) || strings.TrimSpace(m.Name) == "" {
+	if m.SchemaVersion != 2 {
+		return m, fmt.Errorf("PLUGIN_SCHEMA_VERSION_UNSUPPORTED: %d (expected 2)", m.SchemaVersion)
+	}
+	if !identifier.MatchString(m.ID) || !version.MatchString(m.Version) || strings.TrimSpace(m.Name) == "" {
 		return m, errors.New("PLUGIN_MANIFEST_INVALID")
 	}
 	if m.Family != nil && (!identifier.MatchString(m.Family.ID) || strings.TrimSpace(m.Family.Name) == "") {
@@ -222,8 +227,10 @@ func ReadManifest(directory string) (Manifest, error) {
 		if err = validateCommandNamespaces(m.Commands); err != nil {
 			return m, err
 		}
-		if err = regularFile(directory, m.Entrypoint); err != nil {
-			return m, err
+		if verifyFiles {
+			if err = regularFile(directory, m.Entrypoint); err != nil {
+				return m, err
+			}
 		}
 		seen := map[string]bool{}
 		for _, decoder := range m.Decoders {
@@ -236,15 +243,19 @@ func ReadManifest(directory string) (Manifest, error) {
 					return m, errors.New("PLUGIN_DECODER_STREAM_COMMAND_INVALID")
 				}
 			}
-			if err = regularFile(directory, decoder.SchemaPath); err != nil {
-				return m, err
+			if verifyFiles {
+				if err = regularFile(directory, decoder.SchemaPath); err != nil {
+					return m, err
+				}
 			}
 			if decoder.ContextSchemaPath != "" {
 				if !RelativePath(decoder.ContextSchemaPath) {
 					return m, errors.New("PLUGIN_DECODER_CONTEXT_SCHEMA_INVALID")
 				}
-				if err = regularFile(directory, decoder.ContextSchemaPath); err != nil {
-					return m, err
+				if verifyFiles {
+					if err = regularFile(directory, decoder.ContextSchemaPath); err != nil {
+						return m, err
+					}
 				}
 			}
 		}
@@ -281,19 +292,6 @@ func ReadManifest(directory string) (Manifest, error) {
 			}
 		}
 		seen = map[string]bool{}
-		for _, action := range m.Actions {
-			if !identifier.MatchString(action.ID) || seen[action.ID] || strings.TrimSpace(action.Name) == "" || !declaredCommand(m.Commands, action.Command) {
-				return m, errors.New("PLUGIN_ACTION_INVALID")
-			}
-			if len(action.Input) != 0 {
-				var input map[string]any
-				if json.Unmarshal(action.Input, &input) != nil || input == nil {
-					return m, errors.New("PLUGIN_ACTION_INVALID")
-				}
-			}
-			seen[action.ID] = true
-		}
-		seen = map[string]bool{}
 		for _, migration := range m.Migrations {
 			var input map[string]any
 			if !identifier.MatchString(migration.ID) || seen[migration.ID] || strings.TrimSpace(migration.Name) == "" || !declaredCommand(m.Commands, migration.Command) || json.Unmarshal(migration.Input, &input) != nil || input == nil {
@@ -328,7 +326,7 @@ func ReadManifest(directory string) (Manifest, error) {
 		if m.SettingsPath != "" && !homePath(m.SettingsPath) {
 			return m, errors.New("PLUGIN_SETTINGS_PATH_INVALID")
 		}
-		if err = validateV2(m); err != nil {
+		if err = validateActionsContract(m); err != nil {
 			return m, err
 		}
 	default:
@@ -337,67 +335,60 @@ func ReadManifest(directory string) (Manifest, error) {
 	return m, nil
 }
 
-var operationID = regexp.MustCompile(`^[a-z][a-z0-9]*(?:\.[a-z][a-z0-9]*)+$`)
+var actionID = regexp.MustCompile(`^[a-z][a-z0-9]*(?:\.[a-z][a-z0-9]*)+$`)
 var envKey = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
-// validateV2 enforces the schemaVersion 2 contract: operations carry a valid
+// validateActionsContract enforces the action contract: actions carry a valid
 // effect and guard, reference declared commands, and parse as JSON schemas;
-// requires fields are well-formed. schemaVersion 1 plugins must
-// not declare v2 fields.
-func validateV2(m Manifest) error {
-	if m.SchemaVersion < 2 {
-		if len(m.Operations) != 0 || m.Requires != nil || m.MinProtocol != "" {
-			return errors.New("PLUGIN_V2_FIELDS_REQUIRE_SCHEMA_VERSION_2")
-		}
-		return nil
-	}
+// requires fields are well-formed.
+func validateActionsContract(m Manifest) error {
 	seen := map[string]bool{}
-	for _, operation := range m.Operations {
-		if !operationID.MatchString(operation.ID) || seen[operation.ID] || strings.TrimSpace(operation.Name) == "" {
-			return errors.New("PLUGIN_OPERATION_INVALID")
+	for _, action := range m.Actions {
+		if !actionID.MatchString(action.ID) || seen[action.ID] || strings.TrimSpace(action.Name) == "" {
+			return errors.New("PLUGIN_ACTION_INVALID")
 		}
-		seen[operation.ID] = true
-		switch operation.Effect {
+		seen[action.ID] = true
+		switch action.Effect {
 		case "read", "write", "execute", "admin":
 		default:
-			return errors.New("PLUGIN_OPERATION_EFFECT_INVALID")
+			return errors.New("PLUGIN_ACTION_EFFECT_INVALID")
 		}
-		switch operation.Guard {
+		switch action.Guard {
 		case "", "none":
 		case "confirm", "review", "token-scope":
-			if operation.Effect == "read" {
-				return errors.New("PLUGIN_OPERATION_GUARD_INVALID")
+			if action.Effect == "read" {
+				return errors.New("PLUGIN_ACTION_GUARD_INVALID")
 			}
 		default:
-			return errors.New("PLUGIN_OPERATION_GUARD_INVALID")
+			return errors.New("PLUGIN_ACTION_GUARD_INVALID")
 		}
-		if !declaredCommand(m.Commands, operation.Command) {
-			return errors.New("PLUGIN_OPERATION_COMMAND_INVALID")
+		if !declaredCommand(m.Commands, action.Command) {
+			return errors.New("PLUGIN_ACTION_COMMAND_INVALID")
 		}
-		for _, schema := range []json.RawMessage{operation.Input, operation.Output} {
+		for _, schema := range []json.RawMessage{action.Input, action.Output} {
 			if len(schema) == 0 {
 				continue
 			}
 			var document map[string]any
 			if json.Unmarshal(schema, &document) != nil || document == nil {
-				return errors.New("PLUGIN_OPERATION_SCHEMA_INVALID")
+				return errors.New("PLUGIN_ACTION_SCHEMA_INVALID")
 			}
 		}
 		seenInputs := map[string]bool{}
-		for _, resourceInput := range operation.ResourceInputs {
+		for _, resourceInput := range action.ResourceInputs {
 			if !identifier.MatchString(resourceInput.Name) || seenInputs[resourceInput.Name] || resourceInput.Accepts == "" || resourceInput.Accepts != strings.TrimSpace(resourceInput.Accepts) || strings.ContainsAny(resourceInput.Accepts, " \t\r\n") {
-				return errors.New("PLUGIN_OPERATION_RESOURCE_INPUT_INVALID")
+				return errors.New("PLUGIN_ACTION_RESOURCE_INPUT_INVALID")
 			}
 			seenInputs[resourceInput.Name] = true
 		}
-		if operation.CLI != nil {
-			namespace := strings.Join(strings.Fields(operation.CLI.Namespace), " ")
-			if namespace == "" || namespace != operation.CLI.Namespace || strings.ContainsAny(operation.CLI.Action, " \t\r\n") || operation.CLI.Action == "" {
-				return errors.New("PLUGIN_OPERATION_CLI_INVALID")
+		if action.CLI != nil {
+			namespace := strings.Join(strings.Fields(action.CLI.Namespace), " ")
+			if namespace == "" || namespace != action.CLI.Namespace || strings.ContainsAny(action.CLI.Action, " \t\r\n") || action.CLI.Action == "" {
+				return errors.New("PLUGIN_ACTION_CLI_INVALID")
 			}
 			for _, part := range strings.Fields(namespace) {
 				if !identifier.MatchString(part) {
-					return errors.New("PLUGIN_OPERATION_CLI_INVALID")
+					return errors.New("PLUGIN_ACTION_CLI_INVALID")
 				}
 			}
 		}
@@ -466,7 +457,6 @@ func semverCore(v string) ([3]int, bool) {
 	}
 	return out, true
 }
-
 
 func regularFile(root, path string) error {
 	info, err := os.Lstat(filepath.Join(root, path))

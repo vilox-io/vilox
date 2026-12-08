@@ -8,8 +8,8 @@ import (
 	"sort"
 	"strings"
 
+	"dev.vilox/engine/contracts"
 	"dev.vilox/engine/internal/casepkg"
-	"dev.vilox/engine/internal/contracts"
 	corestore "dev.vilox/engine/internal/store"
 )
 
@@ -212,6 +212,48 @@ func (m Manager) WorkspaceSelection(ctx context.Context, workspaceID string) (Wo
 	return selection, err
 }
 
+func (m Manager) WorkspacePlugins(ctx context.Context, workspaceID string) ([]Installed, error) {
+	workspace, _, selection, err := m.loadWorkspace(ctx, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	selected := map[string]bool{}
+	plugins := []Installed{}
+	for _, entry := range selection.Entries {
+		if entry.Entry.Kind != "plugin" {
+			continue
+		}
+		pluginID := entry.PluginID
+		if pluginID == "" {
+			pluginID = entry.Entry.EntryID
+		}
+		selected[pluginID] = true
+		if !entry.Enabled {
+			continue
+		}
+		plugin, release, err := m.AcquireWorkspace(ctx, workspaceID, entry.Entry.EntryID)
+		if err != nil {
+			return nil, err
+		}
+		plugins = append(plugins, plugin)
+		release()
+	}
+	for _, pluginID := range workspace.Plugins {
+		if selected[pluginID] {
+			continue
+		}
+		plugin, release, err := m.Acquire(pluginID)
+		if err != nil {
+			return nil, err
+		}
+		plugins = append(plugins, plugin)
+		release()
+		selected[pluginID] = true
+	}
+	sort.Slice(plugins, func(i, j int) bool { return plugins[i].ID < plugins[j].ID })
+	return plugins, nil
+}
+
 func (m Manager) ResolveWorkspace(ctx context.Context, workspaceID, entryID string) (WorkspaceEntry, error) {
 	if err := ctx.Err(); err != nil {
 		return WorkspaceEntry{}, err
@@ -336,7 +378,7 @@ func (m Manager) CatalogPlan(ctx context.Context, workspaceID string, requested 
 	return m.catalogPlan(ctx, selection, workspace.Plugins, requested, input)
 }
 
-func (m Manager) catalogPlan(ctx context.Context, selection WorkspaceSelection, legacyPluginIDs []string, requested contracts.CatalogPlan, input WorkspaceCatalogInput) (contracts.CatalogPlan, error) {
+func (m Manager) catalogPlan(ctx context.Context, selection WorkspaceSelection, workspacePluginIDs []string, requested contracts.CatalogPlan, input WorkspaceCatalogInput) (contracts.CatalogPlan, error) {
 	packages, err := prepareWorkspacePackages(ctx, m, input.Packages)
 	if err != nil {
 		return contracts.CatalogPlan{}, err
@@ -348,12 +390,12 @@ func (m Manager) catalogPlan(ctx context.Context, selection WorkspaceSelection, 
 	if result.Bindings == nil {
 		result.Bindings = []contracts.ResourceBinding{}
 	}
-	legacy := map[string]bool{}
-	for _, pluginID := range legacyPluginIDs {
+	workspacePlugins := map[string]bool{}
+	for _, pluginID := range workspacePluginIDs {
 		if pluginID == "" || pluginID != strings.TrimSpace(pluginID) {
-			return contracts.CatalogPlan{}, errors.New("LEGACY_PLUGIN_ID_INVALID")
+			return contracts.CatalogPlan{}, errors.New("WORKSPACE_PLUGIN_ID_INVALID")
 		}
-		legacy[pluginID] = true
+		workspacePlugins[pluginID] = true
 	}
 	pluginTargets := map[string]map[string]bool{}
 	pluginEntries := map[string]map[string]bool{}
@@ -445,7 +487,7 @@ func (m Manager) catalogPlan(ctx context.Context, selection WorkspaceSelection, 
 				} else {
 					item.Action = "upgrade"
 				}
-			} else if legacy[pluginID] {
+			} else if workspacePlugins[pluginID] {
 				active, activeFound, activeErr := m.activeCatalogPackage(pluginID)
 				if activeErr != nil {
 					return contracts.CatalogPlan{}, activeErr

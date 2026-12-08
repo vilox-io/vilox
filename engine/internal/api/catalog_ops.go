@@ -3,9 +3,8 @@ package api
 import (
 	"context"
 	"errors"
-	"path/filepath"
 
-	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/contracts"
 	"dev.vilox/engine/internal/extensions"
 )
 
@@ -13,11 +12,21 @@ import (
 // catalog.go from the unified source catalog; plan/apply mutate workspace
 // selection through the extensions manager.
 func (s *Server) catalogOperation(ctx context.Context, r contracts.APIRequest) (any, error) {
+	s.CatalogSources.operations.Lock()
+	defer s.CatalogSources.operations.Unlock()
 	switch r.Method {
 	case "catalog.list":
 		return s.catalogList(ctx, r)
 	case "catalog.sources":
 		return s.catalogSources(ctx, r)
+	case "catalog.source.add":
+		return s.catalogSourceAdd(ctx, r)
+	case "catalog.source.remove":
+		return s.catalogSourceRemove(ctx, r)
+	case "catalog.caseSource.get":
+		return s.catalogCaseSourceGet(ctx, r)
+	case "catalog.caseSource.set":
+		return s.catalogCaseSourceSet(ctx, r)
 	case "catalog.get":
 		return s.catalogGet(ctx, r)
 	case "catalog.check":
@@ -36,13 +45,19 @@ func (s *Server) catalogOperation(ctx context.Context, r contracts.APIRequest) (
 // entry, the plugin ID it installs as, and the target version. Entries that
 // cannot be resolved surface as missing-permission or conflict entries in the
 // resulting plan rather than failing the whole plan.
-func (s *Server) workspaceCatalogInput(ctx context.Context, requested contracts.CatalogPlan) (extensions.WorkspaceCatalogInput, error) {
+func (s *Server) workspaceCatalogInput(ctx context.Context, workspace string, requested contracts.CatalogPlan) (extensions.WorkspaceCatalogInput, error) {
 	catalog, err := s.catalog(ctx)
 	if err != nil {
 		return extensions.WorkspaceCatalogInput{}, err
 	}
 	input := extensions.WorkspaceCatalogInput{}
 	for _, item := range requested.Items {
+		if item.Action == "publish" || item.Action == "remove" {
+			continue
+		}
+		if !s.CatalogSources.visible(workspace, item.Entry.Kind, item.Entry.SourceID) {
+			return extensions.WorkspaceCatalogInput{}, errors.New("CATALOG_WORKSPACE_CASE_SOURCE_MISMATCH")
+		}
 		for _, entry := range catalog.Entries {
 			if entry.SourceID == item.Entry.SourceID && entry.Kind == item.Entry.Kind && entry.EntryID == item.Entry.EntryID {
 				value := extensions.WorkspaceCatalogPackage{
@@ -57,11 +72,8 @@ func (s *Server) workspaceCatalogInput(ctx context.Context, requested contracts.
 						break
 					}
 				}
-				if entry.Kind == "case" {
-					value.Source = filepath.Join(s.catalogCacheRoot(), entry.SourceID, entry.EntryID)
-				}
-				if entry.Kind == "plugin" && entry.SourceID == "vilox-plugins" {
-					value.Source = filepath.Join(s.catalogCacheRoot(), entry.SourceID, entry.EntryID)
+				if entry.Kind == "case" || entry.Kind == "plugin" {
+					value.Source = entry.PackageRoot
 				}
 				input.Packages = append(input.Packages, value)
 				break
@@ -88,7 +100,7 @@ func (s *Server) catalogPlan(ctx context.Context, r contracts.APIRequest) (any, 
 			return nil, derr
 		}
 	}
-	input, err := s.workspaceCatalogInput(ctx, requested)
+	input, err := s.workspaceCatalogInput(ctx, r.WorkspaceID, requested)
 	if err != nil {
 		return nil, err
 	}
@@ -98,7 +110,7 @@ func (s *Server) catalogPlan(ctx context.Context, r contracts.APIRequest) (any, 
 		return nil, err
 	}
 	if hasPublishAction(requested.Items) {
-		publishInput, found, err := s.catalogPublishInput(ctx, requested, r.Params)
+		publishInput, found, err := s.catalogPublishInput(ctx, r.WorkspaceID, requested, r.Params)
 		if err != nil {
 			return nil, err
 		}
@@ -129,11 +141,11 @@ func (s *Server) catalogApply(ctx context.Context, r contracts.APIRequest) (any,
 			return nil, derr
 		}
 	}
-	input, err := s.workspaceCatalogInput(ctx, requested)
+	input, err := s.workspaceCatalogInput(ctx, r.WorkspaceID, requested)
 	if err != nil {
 		return nil, err
 	}
-	publishInput, publish, err := s.catalogPublishInput(ctx, requested, r.Params)
+	publishInput, publish, err := s.catalogPublishInput(ctx, r.WorkspaceID, requested, r.Params)
 	if err != nil {
 		return nil, err
 	}

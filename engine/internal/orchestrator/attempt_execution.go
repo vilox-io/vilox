@@ -1,7 +1,6 @@
 package orchestrator
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -11,7 +10,7 @@ import (
 	"sync"
 	"time"
 
-	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/contracts"
 	"dev.vilox/engine/internal/errs"
 	"dev.vilox/engine/internal/netplane"
 	"dev.vilox/engine/internal/providers"
@@ -53,11 +52,7 @@ type cellRun struct {
 	nextStep     int
 	failedStep   int
 	flowStartSeq int64
-	flowSeq      int64
-	flows        []netplane.FlowSummary
-	flowOnce     sync.Once
-	flowCancel   context.CancelFunc
-	flowsDone    chan struct{}
+	flowMu       sync.Mutex
 	observations map[string]contracts.Observation
 	rules        []netplane.Rule
 	mocks        []mockRegistration
@@ -102,7 +97,7 @@ func (o *Orchestrator) ExecuteCell(ctx context.Context, job CellJob) error {
 		cell: job.Cell, definition: job.Definition, test: job.Test, device: job.Device,
 		provider: job.Provider, workspace: workspace, appID: frozenApp(job.Definition, job.Device.Platform, job.Device.Kind),
 		appPath:   job.Run.Plan().App.Path,
-		attemptID: attemptID, flowsDone: make(chan struct{}), observations: map[string]contracts.Observation{},
+		attemptID: attemptID, observations: map[string]contracts.Observation{},
 		recordings: map[string]*networkRecordingState{},
 	}
 	job.Cell.Begin()
@@ -126,7 +121,7 @@ func (o *Orchestrator) ExecuteCell(ctx context.Context, job CellJob) error {
 
 	status, reason := rundir.StatusFailed, ""
 	defer func() {
-		c.closeFlows(context.WithoutCancel(ctx))
+		c.closeFlows()
 		if o.WebViews != nil {
 			if err := o.WebViews.CloseAttempt(context.WithoutCancel(ctx), c.workspaceID, c.attemptID); err != nil {
 				slog.Warn("close attempt webviews", "runId", c.runID, "caseId", job.Cell.CaseID(), "deviceId", c.device.DeviceID, "error", err)
@@ -135,6 +130,8 @@ func (o *Orchestrator) ExecuteCell(ctx context.Context, job CellJob) error {
 		c.dropEvidence()
 		if err := job.Cell.Finish(status, reason, c.failedStep); err != nil {
 			slog.Error("finish run cell", "runId", c.runID, "caseId", job.Cell.CaseID(), "deviceId", c.device.DeviceID, "error", err)
+		} else {
+			o.publishRunUpdated(c.workspaceID, c.runID, job.Run.Record().Status)
 		}
 	}()
 
@@ -155,21 +152,8 @@ func (o *Orchestrator) ExecuteCell(ctx context.Context, job CellJob) error {
 			}
 			c.caChecked = true
 		}
-		if _, err := o.Net.EnsureRunDevice(ctx, c.device, c.workspaceID, c.runID); err != nil {
-			reason = errs.CodeOf(err)
-			if reason == "" {
-				reason = "CAPTURE_UNAVAILABLE"
-			}
-			return nil
-		}
-		c.flowStartSeq = lastFlowSeq(o.Net.FlowsSince(c.device.DeviceID, 0))
-		o.Net.SetAttemptMocks(c.device.DeviceID, c.attemptID, rules)
 		c.rules = rules
-		defer o.Net.ClearDeviceMocks(c.device.DeviceID)
-		c.flowSeq = c.flowStartSeq
-		flowCtx, cancelFlows := context.WithCancel(ctx)
-		c.flowCancel = cancelFlows
-		go c.pollFlows(flowCtx)
+		c.flowStartSeq = o.Net.BeginCaptureAttempt(c.workspaceID, c.device.DeviceID, c.attemptID, rules, c.archiveFlow)
 	}
 	if err := c.prepare(ctx); err != nil {
 		reason = operationFailure(err)
@@ -233,75 +217,27 @@ func (c *cellRun) prepare(ctx context.Context) error {
 	return err
 }
 
-func (c *cellRun) pollFlows(ctx context.Context) {
-	defer close(c.flowsDone)
-	ticker := time.NewTicker(250 * time.Millisecond)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			if c.o.Net == nil {
-				return
-			}
-			c.mu.Lock()
-			after := c.flowSeq
-			c.mu.Unlock()
-			flows := c.o.Net.FlowsSince(c.device.DeviceID, after)
-			c.mu.Lock()
-			for _, flow := range flows {
-				c.flows = append(c.flows, flow)
-				if flow.Seq > c.flowSeq {
-					c.flowSeq = flow.Seq
-				}
-			}
-			c.mu.Unlock()
-		}
+func (c *cellRun) archiveFlow(flow netplane.Flow) {
+	c.flowMu.Lock()
+	defer c.flowMu.Unlock()
+	summary, err := json.Marshal(flow.Summary())
+	if err != nil {
+		slog.Error("encode run flow summary", "runId", c.runID, "flowId", flow.FlowID, "error", err)
+		return
+	}
+	detail, detailErr := flow.MarshalArtifact()
+	if detailErr != nil {
+		slog.Error("encode run flow detail", "runId", c.runID, "flowId", flow.FlowID, "error", detailErr)
+	}
+	if err := c.cell.WriteFlow(flow.FlowID, summary, detail); err != nil {
+		slog.Error("write run flow", "runId", c.runID, "flowId", flow.FlowID, "error", err)
 	}
 }
 
-// closeFlows waits for the poller and writes the cell's flow summary. It is
-// safe to call once; ExecuteCell always calls it after the worker returns.
-func (c *cellRun) closeFlows(ctx context.Context) {
-	c.flowOnce.Do(func() {
-		if c.flowCancel != nil {
-			c.flowCancel()
-		}
-		if c.o.Net != nil && c.flowCancel != nil {
-			select {
-			case <-c.flowsDone:
-			case <-ctx.Done():
-			}
-			c.mu.Lock()
-			after := c.flowSeq
-			c.mu.Unlock()
-			flows := c.o.Net.FlowsSince(c.device.DeviceID, after)
-			c.mu.Lock()
-			for _, flow := range flows {
-				c.flows = append(c.flows, flow)
-				if flow.Seq > c.flowSeq {
-					c.flowSeq = flow.Seq
-				}
-			}
-			c.mu.Unlock()
-		}
-		c.mu.Lock()
-		flows := append([]netplane.FlowSummary{}, c.flows...)
-		c.mu.Unlock()
-		var body bytes.Buffer
-		for _, flow := range flows {
-			raw, err := json.Marshal(flow)
-			if err != nil {
-				continue
-			}
-			body.Write(raw)
-			body.WriteByte('\n')
-		}
-		if _, err := c.cell.File("flows.jsonl", body.Bytes()); err != nil {
-			slog.Error("write run flows", "runId", c.runID, "caseId", c.cell.CaseID(), "deviceId", c.device.DeviceID, "error", err)
-		}
-	})
+func (c *cellRun) closeFlows() {
+	if c.o.Net != nil {
+		c.o.Net.EndCaptureAttempt(c.device.DeviceID, c.attemptID)
+	}
 }
 
 func (c *cellRun) flowStart() int64 {

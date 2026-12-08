@@ -8,7 +8,7 @@ import (
 	"io"
 	"net/http"
 
-	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/contracts"
 )
 
 type webRequestKey struct{}

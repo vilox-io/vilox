@@ -5,7 +5,7 @@ import (
 	"sort"
 	"strings"
 
-	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/contracts"
 )
 
 var descriptions = map[string]string{
@@ -13,7 +13,7 @@ var descriptions = map[string]string{
 	"vilox_device":    "Discover, prepare, connect and rename devices; inspect the screen and tree; perform native actions; read the live screen and logs.",
 	"vilox_app":       "List, install, uninstall, launch and stop Apps on a device.",
 	"vilox_case":      "List, read, save, delete and check cases; qualify them; save baselines; record device actions.",
-	"vilox_run":       "Start, inspect, cancel and rerun runs; step through a run; triage failures; export and import reproduction bundles.",
+	"vilox_run":       "Start, inspect, cancel and rerun runs. Triage failures and export or import reproduction bundles.",
 	"vilox_capture":   "Start and stop capture; read flows and certificates.",
 	"vilox_mock":      "List, save and delete Mock rules; select responses and scenes; create rules from captured flows.",
 	"vilox_env":       "Read and set the current environment and capture host allowlist.",
@@ -76,7 +76,7 @@ func Tools() []any {
 			destructive = destructive || info.Destructive
 		}
 		tools = append(tools, map[string]any{"name": name, "description": descriptions[name], "inputSchema": map[string]any{"type": "object", "properties": map[string]any{
-			"action":      map[string]any{"type": "string", "enum": actions, "description": "Operation to run, named after the resource method."},
+			"action":      map[string]any{"type": "string", "enum": actions, "description": "Action to run, named after the resource method."},
 			"workspaceId": map[string]any{"type": "string", "minLength": 1, "description": "Workspace ID; reused by later calls until changed."},
 			"params":      map[string]any{"type": "object", "description": "Action-specific parameters; see the matching action variant."},
 		}, "required": []string{"action"}, "additionalProperties": false, "oneOf": variants, "$defs": definitions}, "annotations": map[string]any{"readOnlyHint": readOnly, "destructiveHint": destructive}})

@@ -2,116 +2,361 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
-	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/contracts"
 	"dev.vilox/engine/internal/extensions"
 	"dev.vilox/engine/internal/resources"
 )
 
-// catalogSourceSpec is one configured catalog source. Presets ship the three
-// team-owned repositories: cases, plugins, and assets. Deployments may
-// override with VILOX_CATALOG_SOURCES as a comma-separated list of
-// id=host/path:ref triples.
+type catalogSourceConfig struct {
+	Sources              []extensions.GitSource `json:"sources"`
+	WorkspaceCaseSources map[string]string      `json:"workspaceCaseSources,omitempty"`
+}
+
+type CatalogSources struct {
+	stateRoot    string
+	operations   sync.Mutex
+	mu           sync.RWMutex
+	config       catalogSourceConfig
+	catalog      extensions.Catalog
+	catalogErr   error
+	catalogBuilt bool
+}
+
+func catalogCacheRoot(stateRoot string) string {
+	return filepath.Join(stateRoot, "catalog-cache")
+}
+
+// configureSources validates every configured source and rejects duplicate
+// ids. It mutates the copies it is given so each source carries its cache
+// root; callers pass a fresh slice rather than shared state.
+func configureSources(stateRoot string, list []extensions.GitSource) error {
+	seen := map[string]bool{}
+	for index := range list {
+		source := &list[index]
+		if err := source.Configure(catalogCacheRoot(stateRoot)); err != nil {
+			return fmt.Errorf("CATALOG_CONFIG_INVALID: source %q: %w", source.ID, err)
+		}
+		if seen[source.ID] {
+			return fmt.Errorf("CATALOG_SOURCE_DUPLICATE: %s", source.ID)
+		}
+		seen[source.ID] = true
+	}
+	return nil
+}
+
+func NewCatalogSources(stateRoot string) (*CatalogSources, error) {
+	sources := &CatalogSources{stateRoot: stateRoot}
+	file, err := os.Open(filepath.Join(stateRoot, "catalog-sources.json"))
+	if errors.Is(err, os.ErrNotExist) {
+		return sources, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("CATALOG_CONFIG_UNREADABLE: %w", err)
+	}
+	defer file.Close()
+	decoder := json.NewDecoder(file)
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&sources.config); err != nil {
+		return nil, fmt.Errorf("CATALOG_CONFIG_INVALID: %w", err)
+	}
+	if decoder.Decode(new(any)) != io.EOF {
+		return nil, errors.New("CATALOG_CONFIG_TRAILING_DATA")
+	}
+	if err := configureSources(stateRoot, sources.config.Sources); err != nil {
+		return nil, err
+	}
+	for workspace, sourceID := range sources.config.WorkspaceCaseSources {
+		source, exists := sources.source(sourceID)
+		if workspace == "" || workspace != strings.TrimSpace(workspace) || !exists || source.Kind != "case" {
+			return nil, fmt.Errorf("CATALOG_WORKSPACE_CASE_SOURCE_INVALID: %s", workspace)
+		}
+	}
+	return sources, nil
+}
+
+func (sources *CatalogSources) source(id string) (extensions.GitSource, bool) {
+	sources.mu.RLock()
+	defer sources.mu.RUnlock()
+	for _, source := range sources.config.Sources {
+		if source.ID == id {
+			return source, true
+		}
+	}
+	return extensions.GitSource{}, false
+}
+
+func (sources *CatalogSources) caseSource(workspace string) string {
+	sources.mu.RLock()
+	defer sources.mu.RUnlock()
+	return sources.config.WorkspaceCaseSources[workspace]
+}
+
+func (sources *CatalogSources) visible(workspace, kind, sourceID string) bool {
+	return workspace == "" || kind != "case" || sources.caseSource(workspace) == sourceID
+}
+
+func (sources *CatalogSources) read(ctx context.Context) (extensions.Catalog, error) {
+	sources.mu.Lock()
+	defer sources.mu.Unlock()
+	if !sources.catalogBuilt {
+		sources.catalog, sources.catalogErr = extensions.BuildCatalog(ctx, sources.config.Sources)
+		sources.catalogBuilt = true
+	}
+	return sources.catalog, sources.catalogErr
+}
+
+func (sources *CatalogSources) refresh() {
+	sources.mu.Lock()
+	defer sources.mu.Unlock()
+	sources.catalogBuilt = false
+	sources.catalog = extensions.Catalog{}
+	sources.catalogErr = nil
+}
+
+// writeConfig atomically persists the catalog source configuration. The file
+// is written to a temporary sibling and renamed so a crash never leaves a
+// truncated configuration behind.
+func writeCatalogSourceConfig(stateRoot string, config catalogSourceConfig) error {
+	raw, err := json.MarshalIndent(config, "", "  ")
+	if err != nil {
+		return fmt.Errorf("CATALOG_CONFIG_INVALID: %w", err)
+	}
+	raw = append(raw, '\n')
+	if err := os.MkdirAll(stateRoot, 0700); err != nil {
+		return fmt.Errorf("CATALOG_CONFIG_UNWRITABLE: %w", err)
+	}
+	temp, err := os.CreateTemp(stateRoot, ".catalog-sources-*.json")
+	if err != nil {
+		return fmt.Errorf("CATALOG_CONFIG_UNWRITABLE: %w", err)
+	}
+	tempName := temp.Name()
+	defer os.Remove(tempName)
+	if _, err := temp.Write(raw); err != nil {
+		temp.Close()
+		return fmt.Errorf("CATALOG_CONFIG_UNWRITABLE: %w", err)
+	}
+	if err := temp.Sync(); err != nil {
+		temp.Close()
+		return fmt.Errorf("CATALOG_CONFIG_UNWRITABLE: %w", err)
+	}
+	if err := temp.Close(); err != nil {
+		return fmt.Errorf("CATALOG_CONFIG_UNWRITABLE: %w", err)
+	}
+	if err := os.Chmod(tempName, 0600); err != nil {
+		return fmt.Errorf("CATALOG_CONFIG_UNWRITABLE: %w", err)
+	}
+	if err := os.Rename(tempName, filepath.Join(stateRoot, "catalog-sources.json")); err != nil {
+		return fmt.Errorf("CATALOG_CONFIG_UNWRITABLE: %w", err)
+	}
+	return nil
+}
+
+// catalogSourceSpec is the operator-facing shape of one Git catalog source as
+// accepted by catalog.source.add. It mirrors extensions.GitSource's persisted
+// fields so the configuration round-trips losslessly.
 type catalogSourceSpec struct {
-	ID         string
-	Name       string
-	Kind       string
-	Repository string
-	Ref        string
-	Publishes  []string
+	ID         string `json:"sourceId"`
+	Name       string `json:"name,omitempty"`
+	Kind       string `json:"kind"`
+	Repository string `json:"repository"`
+	Ref        string `json:"ref"`
+	Directory  string `json:"directory,omitempty"`
+	Publish    string `json:"publish,omitempty"`
 }
 
-func presetCatalogSources() []catalogSourceSpec {
-	if raw := strings.TrimSpace(os.Getenv("VILOX_CATALOG_SOURCES")); raw != "" {
-		var specs []catalogSourceSpec
-		for _, part := range strings.Split(raw, ",") {
-			part = strings.TrimSpace(part)
-			if part == "" {
-				continue
-			}
-			id, rest, ok := strings.Cut(part, "=")
-			if !ok {
-				continue
-			}
-			repo, ref, _ := strings.Cut(rest, ":")
-			specs = append(specs, catalogSourceSpec{
-				ID:         strings.TrimSpace(id),
-				Name:       strings.TrimSpace(id),
-				Kind:       "plugin",
-				Repository: "https://" + strings.TrimSpace(repo),
-				Ref:        strings.TrimSpace(ref),
-			})
+// Add validates, upserts and persists one catalog source, then refreshes the
+// built catalog so the change is visible without an Engine restart. The
+// workspace case-source bindings of a replaced or removed case source are
+// dropped rather than left pointing at a missing source.
+func (sources *CatalogSources) Add(spec catalogSourceSpec) error {
+	next := extensions.GitSource{
+		ID:         spec.ID,
+		Name:       spec.Name,
+		Kind:       spec.Kind,
+		Repository: spec.Repository,
+		Ref:        spec.Ref,
+		Directory:  spec.Directory,
+		Publish:    spec.Publish,
+	}
+	sources.mu.Lock()
+	defer sources.mu.Unlock()
+	list := append([]extensions.GitSource(nil), sources.config.Sources...)
+	replaced := false
+	for index := range list {
+		if list[index].ID == next.ID {
+			list[index] = next
+			replaced = true
+			break
 		}
-		return specs
 	}
-	return []catalogSourceSpec{
-		{ID: "vilox-cases", Name: "Vilox Cases", Kind: "case", Repository: "https://git.bilibili.co/cm-mobile/vilox-cases.git", Ref: "main", Publishes: []string{"case"}},
-		{ID: "vilox-plugins", Name: "Vilox Plugins", Kind: "plugin", Repository: "https://git.bilibili.co/cm-mobile/vilox-plugins.git", Ref: "main", Publishes: []string{"plugin"}},
-		{ID: "vilox-assets", Name: "Vilox Assets", Kind: "resource", Repository: "https://git.bilibili.co/cm-mobile/vilox-assets.git", Ref: "main", Publishes: []string{"resource"}},
+	if !replaced {
+		list = append(list, next)
 	}
+	if err := configureSources(sources.stateRoot, list); err != nil {
+		return err
+	}
+	config := catalogSourceConfig{Sources: list}
+	if len(sources.config.WorkspaceCaseSources) > 0 {
+		config.WorkspaceCaseSources = map[string]string{}
+		for workspace, sourceID := range sources.config.WorkspaceCaseSources {
+			if validCaseSourceBinding(list, sourceID) {
+				config.WorkspaceCaseSources[workspace] = sourceID
+			}
+		}
+	}
+	if err := writeCatalogSourceConfig(sources.stateRoot, config); err != nil {
+		return err
+	}
+	sources.config = config
+	sources.catalogBuilt = false
+	sources.catalog = extensions.Catalog{}
+	sources.catalogErr = nil
+	return nil
 }
 
-func NewPresetResourceCatalog(stateRoot string) (*resources.RemoteCatalog, error) {
-	for _, spec := range presetCatalogSources() {
-		if spec.Kind != "resource" {
+func validCaseSourceBinding(list []extensions.GitSource, sourceID string) bool {
+	for _, source := range list {
+		if source.ID == sourceID {
+			return source.Kind == "case"
+		}
+	}
+	return false
+}
+
+// Remove deletes one configured source and persists the result. It reports
+// whether the source existed.
+func (sources *CatalogSources) Remove(id string) (bool, error) {
+	sources.mu.Lock()
+	defer sources.mu.Unlock()
+	list := []extensions.GitSource{}
+	found := false
+	for _, source := range sources.config.Sources {
+		if source.ID == id {
+			found = true
 			continue
 		}
-		ref := spec.Ref
-		if ref == "" {
-			ref = "main"
-		}
-		return resources.NewRemoteCatalog(spec.ID, spec.Repository, ref, filepath.Join(stateRoot, "resource-cache"))
+		list = append(list, source)
 	}
-	return nil, nil
-}
-
-func (s *Server) catalogCacheRoot() string {
-	return filepath.Join(s.Store.Root, "catalog-cache")
-}
-
-func (s *Server) buildCatalog(ctx context.Context) (extensions.Catalog, error) {
-	var sources []*extensions.GitLabSource
-	for _, spec := range presetCatalogSources() {
-		ref := spec.Ref
-		if ref == "" {
-			ref = "main"
+	if !found {
+		return false, nil
+	}
+	config := catalogSourceConfig{Sources: list}
+	if len(sources.config.WorkspaceCaseSources) > 0 {
+		config.WorkspaceCaseSources = map[string]string{}
+		for workspace, sourceID := range sources.config.WorkspaceCaseSources {
+			if sourceID != id && validCaseSourceBinding(list, sourceID) {
+				config.WorkspaceCaseSources[workspace] = sourceID
+			}
 		}
-		source, err := extensions.NewGitLabSource(spec.ID, spec.Name, spec.Kind, spec.Repository, ref, s.catalogCacheRoot())
-		if err != nil {
+	}
+	if err := writeCatalogSourceConfig(sources.stateRoot, config); err != nil {
+		return false, err
+	}
+	sources.config = config
+	sources.catalogBuilt = false
+	sources.catalog = extensions.Catalog{}
+	sources.catalogErr = nil
+	return true, nil
+}
+
+// CaseSource reports which case source a workspace's case center is bound to,
+// or the empty string when unbound.
+func (sources *CatalogSources) CaseSource(workspace string) string {
+	return sources.caseSource(workspace)
+}
+
+// SetCaseSource binds a workspace's case center to one configured kind=case
+// source, or unbinds it when sourceID is empty. Binding to a source of the
+// wrong kind or one that does not exist is rejected so a workspace never
+// points at a catalog that cannot serve cases.
+func (sources *CatalogSources) SetCaseSource(workspace, sourceID string) error {
+	if workspace == "" || workspace != strings.TrimSpace(workspace) {
+		return errors.New("CATALOG_WORKSPACE_CASE_SOURCE_INVALID")
+	}
+	sources.mu.Lock()
+	defer sources.mu.Unlock()
+	if sourceID != "" {
+		found := false
+		for _, source := range sources.config.Sources {
+			if source.ID == sourceID {
+				if source.Kind != "case" {
+					return errors.New("CATALOG_CASE_SOURCE_KIND_INVALID")
+				}
+				found = true
+				break
+			}
+		}
+		if !found {
+			return errors.New("CATALOG_CASE_SOURCE_NOT_FOUND")
+		}
+	}
+	config := catalogSourceConfig{Sources: append([]extensions.GitSource(nil), sources.config.Sources...)}
+	config.WorkspaceCaseSources = map[string]string{}
+	for ws, id := range sources.config.WorkspaceCaseSources {
+		config.WorkspaceCaseSources[ws] = id
+	}
+	if sourceID == "" {
+		delete(config.WorkspaceCaseSources, workspace)
+	} else {
+		config.WorkspaceCaseSources[workspace] = sourceID
+	}
+	if len(config.WorkspaceCaseSources) == 0 {
+		config.WorkspaceCaseSources = nil
+	}
+	if err := writeCatalogSourceConfig(sources.stateRoot, config); err != nil {
+		return err
+	}
+	sources.config = config
+	sources.catalogBuilt = false
+	sources.catalog = extensions.Catalog{}
+	sources.catalogErr = nil
+	return nil
+}
+
+func (sources *CatalogSources) Read(ctx context.Context, sourceID string) (resources.Catalog, error) {
+	catalog, err := sources.read(ctx)
+	if err != nil {
+		return resources.Catalog{}, err
+	}
+	for _, source := range catalog.Sources {
+		if source.ID != sourceID || source.Kind != "resource" {
 			continue
 		}
-		sources = append(sources, source)
+		if source.Error != "" {
+			return resources.Catalog{}, fmt.Errorf("RESOURCE_CATALOG_UNREADABLE: %s", source.Error)
+		}
+		result := resources.Catalog{SourceID: sourceID, Revision: source.Revision, Entries: []resources.Reference{}}
+		for _, entry := range catalog.Entries {
+			if entry.SourceID != sourceID {
+				continue
+			}
+			reference, err := resources.DecodeReference(entry.Asset)
+			if err != nil {
+				return resources.Catalog{}, fmt.Errorf("RESOURCE_CATALOG_ENTRY_INVALID: %s: %w", entry.EntryID, err)
+			}
+			reference.Revision = entry.Revision
+			result.Entries = append(result.Entries, reference)
+		}
+		return result, nil
 	}
-	return extensions.BuildCatalog(ctx, sources)
+	return resources.Catalog{}, errors.New("RESOURCE_CATALOG_SOURCE_MISMATCH")
 }
 
-// catalog loads the unified catalog, building it on first use. The build
-// result (success or error) is cached for the process so one unreachable
-// source does not retry on every call; catalog.check forces a refresh.
 func (s *Server) catalog(ctx context.Context) (extensions.Catalog, error) {
-	s.catalogMu.Lock()
-	defer s.catalogMu.Unlock()
-	if s.catalogBuilt {
-		return s.catalogCache, s.catalogErr
-	}
-	catalog, err := s.buildCatalog(ctx)
-	s.catalogCache = catalog
-	s.catalogErr = err
-	s.catalogBuilt = true
-	return catalog, err
+	return s.CatalogSources.read(ctx)
 }
 
-// refreshCatalog discards the cached catalog so the next read rebuilds it.
 func (s *Server) refreshCatalog() {
-	s.catalogMu.Lock()
-	defer s.catalogMu.Unlock()
-	s.catalogBuilt = false
-	s.catalogCache = extensions.Catalog{}
-	s.catalogErr = nil
+	s.CatalogSources.refresh()
 }
 
 func variantsToContract(variants []extensions.CatalogVariant) []map[string]any {
@@ -133,6 +378,18 @@ func componentsToContract(components []extensions.CatalogComponent) []map[string
 	out := []map[string]any{}
 	for _, c := range components {
 		out = append(out, map[string]any{"type": c.Kind, "name": c.Name, "path": c.Path})
+	}
+	return out
+}
+
+func sourceProblemsToContract(problems []extensions.CatalogSourceProblem) []contracts.CatalogSourceProblem {
+	out := make([]contracts.CatalogSourceProblem, 0, len(problems))
+	for _, problem := range problems {
+		out = append(out, contracts.CatalogSourceProblem{
+			EntryID: problem.EntryID,
+			Path:    problem.Path,
+			Problem: problem.Problem,
+		})
 	}
 	return out
 }
@@ -166,6 +423,9 @@ func (s *Server) catalogList(ctx context.Context, r contracts.APIRequest) (any, 
 	search := strings.ToLower(str(x, "search"))
 	out := []contracts.CatalogEntryDetail{}
 	for _, entry := range catalog.Entries {
+		if !s.CatalogSources.visible(r.WorkspaceID, entry.Kind, entry.SourceID) {
+			continue
+		}
 		if sourceID != "" && entry.SourceID != sourceID {
 			continue
 		}
@@ -192,33 +452,109 @@ func (s *Server) catalogList(ctx context.Context, r contracts.APIRequest) (any, 
 	return out, nil
 }
 
-// catalogSources answers catalog.sources: every configured source with its
-// reachability state and the entry kinds it accepts as publish targets. The
-// publish capability comes from the static preset (upstream marketplaces are
-// read-only; vilox-owned repositories accept writes).
 func (s *Server) catalogSources(ctx context.Context, r contracts.APIRequest) (any, error) {
 	catalog, err := s.catalog(ctx)
 	if err != nil {
 		return nil, err
 	}
-	publishes := map[string][]string{}
-	for _, spec := range presetCatalogSources() {
-		publishes[spec.ID] = spec.Publishes
-	}
 	out := []contracts.CatalogSourceInfo{}
 	for _, source := range catalog.Sources {
+		if !s.CatalogSources.visible(r.WorkspaceID, source.Kind, source.ID) {
+			continue
+		}
+		var publishes []string
+		spec, _ := s.CatalogSources.source(source.ID)
+		if spec.Publish != "" {
+			publishes = []string{source.Kind}
+		}
 		out = append(out, contracts.CatalogSourceInfo{
 			SourceID:   source.ID,
 			Kind:       source.Kind,
 			Name:       source.Name,
 			Repository: source.Repository,
 			Ref:        source.Ref,
+			Directory:  spec.Directory,
+			Publish:    spec.Publish,
 			Revision:   source.Revision,
 			Error:      source.Error,
-			Publishes:  publishes[source.ID],
+			Problems:   sourceProblemsToContract(source.Problems),
+			Publishes:  publishes,
 		})
 	}
 	return out, nil
+}
+
+// catalogSourceAdd answers catalog.source.add: validate, upsert, persist and
+// refresh one Git catalog source. The response is the source as catalog
+// sources now reports it, including reachability after the refresh.
+func (s *Server) catalogSourceAdd(ctx context.Context, r contracts.APIRequest) (any, error) {
+	spec, err := decodeParams[catalogSourceSpec](r.Params)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.CatalogSources.Add(spec); err != nil {
+		return nil, err
+	}
+	return s.catalogSourceInfoByID(ctx, spec.ID)
+}
+
+// catalogSourceRemove answers catalog.source.remove: delete one configured
+// source and report whether it existed.
+func (s *Server) catalogSourceRemove(ctx context.Context, r contracts.APIRequest) (any, error) {
+	removed, err := s.CatalogSources.Remove(str(r.Params, "sourceId"))
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"removed": removed}, nil
+}
+
+// catalogCaseSourceGet answers catalog.caseSource.get with the workspace's
+// bound case source, or an empty sourceId when unbound.
+func (s *Server) catalogCaseSourceGet(ctx context.Context, r contracts.APIRequest) (any, error) {
+	return map[string]any{"sourceId": s.CatalogSources.CaseSource(r.WorkspaceID)}, nil
+}
+
+// catalogCaseSourceSet answers catalog.caseSource.set: bind or unbind the
+// workspace case center's case source.
+func (s *Server) catalogCaseSourceSet(ctx context.Context, r contracts.APIRequest) (any, error) {
+	sourceID := str(r.Params, "sourceId")
+	if err := s.CatalogSources.SetCaseSource(r.WorkspaceID, sourceID); err != nil {
+		return nil, err
+	}
+	return map[string]any{"sourceId": s.CatalogSources.CaseSource(r.WorkspaceID)}, nil
+}
+
+// catalogSourceInfoByID reads the freshly rebuilt catalog entry for one
+// source. An unreachable source is still reported, with its error field set.
+func (s *Server) catalogSourceInfoByID(ctx context.Context, id string) (contracts.CatalogSourceInfo, error) {
+	catalog, err := s.catalog(ctx)
+	if err != nil {
+		return contracts.CatalogSourceInfo{}, err
+	}
+	for _, source := range catalog.Sources {
+		if source.ID != id {
+			continue
+		}
+		var publishes []string
+		spec, _ := s.CatalogSources.source(source.ID)
+		if spec.Publish != "" {
+			publishes = []string{source.Kind}
+		}
+		return contracts.CatalogSourceInfo{
+			SourceID:   source.ID,
+			Kind:       source.Kind,
+			Name:       source.Name,
+			Repository: source.Repository,
+			Ref:        source.Ref,
+			Directory:  spec.Directory,
+			Publish:    spec.Publish,
+			Revision:   source.Revision,
+			Error:      source.Error,
+			Problems:   sourceProblemsToContract(source.Problems),
+			Publishes:  publishes,
+		}, nil
+	}
+	return contracts.CatalogSourceInfo{}, errors.New("CATALOG_SOURCE_NOT_FOUND")
 }
 
 // catalogGet answers catalog.get: one exact entry by identity.
@@ -231,9 +567,20 @@ func (s *Server) catalogGet(ctx context.Context, r contracts.APIRequest) (any, e
 	sourceID := str(x, "sourceId")
 	kind := str(x, "kind")
 	entryID := str(x, "entryId")
+	if !s.CatalogSources.visible(r.WorkspaceID, kind, sourceID) {
+		return nil, errors.New("CATALOG_ENTRY_NOT_FOUND")
+	}
 	for _, entry := range catalog.Entries {
 		if entry.SourceID == sourceID && entry.Kind == kind && entry.EntryID == entryID {
 			return entryToDetail(entry), nil
+		}
+	}
+	for _, source := range catalog.Sources {
+		if source.ID != sourceID || source.Kind != kind {
+			continue
+		}
+		if problem := source.EntryProblem(entryID); problem != "" {
+			return nil, errors.New("CATALOG_ENTRY_UNREADABLE: " + problem)
 		}
 	}
 	return nil, errors.New("CATALOG_ENTRY_NOT_FOUND")
@@ -248,10 +595,10 @@ func (s *Server) catalogCheck(ctx context.Context, r contracts.APIRequest) (any,
 		return nil, err
 	}
 	out := []map[string]any{}
+	s.refreshCatalog()
 	if len(selection.Entries) == 0 {
 		return out, nil
 	}
-	s.refreshCatalog()
 	catalog, err := s.catalog(ctx)
 	if err != nil {
 		return nil, err

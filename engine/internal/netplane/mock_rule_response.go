@@ -1,6 +1,6 @@
 package netplane
 
-import "dev.vilox/engine/internal/contracts"
+import "dev.vilox/engine/contracts"
 
 func responseRule(parent Rule, response contracts.NetworkMockResponse) Rule {
 	return Rule{ID: parent.ID, Method: parent.Method, Action: "mock", DelayMs: parent.DelayMs,

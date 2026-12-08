@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 
-	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/contracts"
 	"dev.vilox/engine/internal/protocolsource"
 )
 
@@ -15,7 +15,7 @@ func (s *Server) contextOperation(ctx context.Context, r contracts.APIRequest) (
 	x := r.Params
 	switch r.Method {
 	case "context.sources":
-		values, err := s.Protocol.SourcesForWorkspace(r.WorkspaceID)
+		values, err := s.Protocol.SourcesForWorkspace(ctx, r.WorkspaceID)
 		if err != nil {
 			return nil, err
 		}

@@ -9,7 +9,7 @@ import (
 	"os"
 	"strings"
 
-	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/contracts"
 	"dev.vilox/engine/internal/store"
 )
 
@@ -173,8 +173,7 @@ func (g *Gateway) Set(ctx context.Context, workspace string, params map[string]a
 		return Settings{}, err
 	}
 
-	// Connection-management operations take precedence over the legacy flat
-	// edit form. They all funnel into the same atomic Configure write, so a
+	// Connection-management operations take precedence over the flat edit form. They all funnel into the same atomic Configure write, so a
 	// caller never observes a half-updated connection set.
 	if boolParam(params, "removeConnection") {
 		return g.removeConnection(ctx, workspace, current, strings.TrimSpace(stringParam(params, "connectionId")))

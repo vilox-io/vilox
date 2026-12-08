@@ -19,7 +19,7 @@ import (
 	"sync"
 	"unicode/utf8"
 
-	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/contracts"
 	"dev.vilox/engine/internal/digest"
 	"dev.vilox/engine/internal/store"
 )
@@ -260,13 +260,12 @@ func (n *Netplane) MockList(ctx context.Context, workspace string) (contracts.Mo
 	return contracts.MockListResult{Rules: state.Library.Rules, Scenes: state.Library.Scenes, CurrentScene: scene.Name}, nil
 }
 
-func (n *Netplane) MockFromFlow(ctx context.Context, workspace, flowID string, patch *contracts.MockFlowPatch) (contracts.MockRuleResult, error) {
-	if flowID == "" {
+func (n *Netplane) MockFromFlow(ctx context.Context, workspace string, flow Flow, patch *contracts.MockFlowPatch) (contracts.MockRuleResult, error) {
+	if flow.FlowID == "" {
 		return contracts.MockRuleResult{}, errors.New("MOCK_FLOW_REQUIRED")
 	}
-	flow, err := n.Flow(workspace, flowID)
-	if err != nil {
-		return contracts.MockRuleResult{}, err
+	if flow.Incomplete || flow.Truncated || flow.Error != "" || flow.Status < 200 {
+		return contracts.MockRuleResult{}, errors.New("MOCK_FLOW_BODY_MISMATCH")
 	}
 	match := mockFlowMatch(flow)
 	if match.Host == "" || match.Path == "" {
@@ -935,7 +934,7 @@ func validateMockResponse(ctx context.Context, response contracts.MockResponse) 
 				return fmt.Errorf("MOCK_RESPONSE_ENCODE_FAILED: %w", err)
 			}
 			for index, patch := range response.Patches {
-				if _, err = schemas.patchMessage(response.MessageType, nil, response.Patches[:index+1]); err != nil {
+				if _, err = schemas.PatchMessage(response.MessageType, nil, response.Patches[:index+1]); err != nil {
 					return fmt.Errorf("MOCK_RESPONSE_ENCODE_FAILED: %s: %w", strings.Join(patch.Path, "."), err)
 				}
 			}
@@ -1245,9 +1244,6 @@ func mockPatchResponse(flow Flow, rule *contracts.MockRule, patch *contracts.Moc
 }
 
 func mockFlowBody(flow Flow) ([]byte, error) {
-	if flow.Truncated {
-		return nil, errors.New("MOCK_FLOW_BODY_MISMATCH")
-	}
 	if flow.ResponseBodyBase64 {
 		return base64.StdEncoding.DecodeString(flow.ResponseBody)
 	}

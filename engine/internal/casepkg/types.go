@@ -6,7 +6,7 @@ import (
 	"sort"
 	"strings"
 
-	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/contracts"
 )
 
 const ManifestName = "case.json"

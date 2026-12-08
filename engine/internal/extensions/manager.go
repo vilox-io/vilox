@@ -13,7 +13,7 @@ import (
 	"sort"
 	"syscall"
 
-	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/contracts"
 	"dev.vilox/engine/internal/store"
 )
 
@@ -253,7 +253,6 @@ func (m Manager) Install(ctx context.Context, source string, reserved []string) 
 	}
 	return Installed{Manifest: p, Enabled: true, Directory: destination}, nil
 }
-
 
 func (m Manager) Enable(id string, enabled bool) (Installed, error) {
 	lock, err := m.lock()

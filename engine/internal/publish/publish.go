@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"strings"
 
-	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/contracts"
 )
 
 func Publish(ctx context.Context, config Config, preview Preview, input Input) (Result, error) {

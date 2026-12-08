@@ -5,7 +5,7 @@ import (
 	"sort"
 	"strings"
 
-	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/contracts"
 )
 
 const systemPrompt = `You are Vilox's mobile test and device-operation agent loop.
