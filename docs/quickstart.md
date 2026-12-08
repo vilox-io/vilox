@@ -1,115 +1,79 @@
-# 10 分钟上手
+# 使用自己的测试 App 上手
 
-目标：从源码构建 Vilox，打开一台模拟器，装上仓库自带的 Lab 示例 App，跑通第一条用例，并在 Studio 里看到结果。
-
-前提：macOS、Go 1.26、Node 24；跑哪一端就装哪一端的 SDK（Android SDK / Xcode / DevEco Studio）。以下命令都在仓库根目录执行。
-
-鸿蒙运行时依赖 `hdc`。Vilox 以 `OHOS_BASE_SDK_HOME`（指向 OpenHarmony SDK 根目录）发现它；没有本地 SDK 时，运行 `vilox status --fix` 由 Vilox 安装固定版本的 OpenHarmony toolchains。旧配置的 `HDC_HOME` 仍可读取，但新环境统一用 `OHOS_BASE_SDK_HOME`。
+本例在 Android 模拟器上安装你自己的测试 APK，验证首屏文本，并在 Studio 查看运行结果。[设备指南](devices.md)介绍 iOS 和 HarmonyOS 的连接方式。
 
 ## 1. 构建并安装 CLI
 
+在 macOS 上按 README [准备打包工具链](../README.md#构建并安装)，安装 Xcode，再从 Vilox 仓库根目录运行以下命令。
+
 ```sh
-python3 packaging/plugin.py build --output .checks/plugin-candidate --unsigned
+python3 packaging/plugin.py build --output .checks/plugin-candidate --unsigned --without-ios-physical
 python3 packaging/plugin.py install-cli --plugin .checks/plugin-candidate/plugin --destination ~/bin/vilox
-```
-
-`install-cli` 安装受管 Runtime 并生成 `vilox` wrapper。把 `~/bin` 放进 PATH 后验证：
-
-```sh
+export PATH="$HOME/bin:$PATH"
 vilox version
 ```
 
-首次运行需要 Engine 的命令时，CLI 会按需启动已安装的 Runtime。
+## 2. 注册工作区并安装测试 App
 
-## 2. 打开一台模拟器
-
-用各平台自带工具打开一台模拟器，然后确认 Vilox 能看到它：
+在 Android Studio 启动一台模拟器。`vilox device list` 会按需启动 Engine，并返回目标设备的 `deviceId`。
 
 ```sh
 vilox device list
 ```
 
-输出里找到目标设备的 `deviceId`。第一次使用前先做执行器准备（安装并启动设备端执行器）：
+选一个新目录作为工作区，把 APK 复制进去并注册工作区。
 
 ```sh
-vilox device prepare --device DEVICE_ID
+vilox_demo_root="$HOME/vilox-demo"
+mkdir -p "$vilox_demo_root/cases"
+cp /absolute/path/to/app-debug.apk "$vilox_demo_root/app-debug.apk"
+vilox workspace create --root "$vilox_demo_root" --name demo
 ```
 
-准备进度会出现在 `vilox engine events` 的事件流里。
-
-## 3. 装 Lab 示例 App
-
-仓库 `lab/` 是受控演示靶场：三个平台的 demo App、一个确定性后端和一批 `.vilox.ts` 用例。以 Android 为例构建 APK：
+将 `WORKSPACE_ID`、`DEVICE_ID` 和 `com.example.app` 分别替换成返回的工作区 ID、设备 ID 和测试 APK 的包名。`app install --path` 接收工作区相对路径。
 
 ```sh
-.toolchains/gradle-8.13/bin/gradle -p lab/app/android :app:assembleWebviewAcceptance --no-daemon
+export VILOX_WORKSPACE=WORKSPACE_ID
+vilox workspace update --apps '{"android":"com.example.app"}'
+vilox device prepare --device-id DEVICE_ID
+vilox app install --device-id DEVICE_ID --path app-debug.apk
 ```
 
-产物在 `lab/app/android/app/build/outputs/apk/webviewAcceptance/app-webviewAcceptance.apk`。
+要验证 HTTPS 请求时，按[抓包指南](capture-and-mock.md)配置代理、抓包域名和设备 CA。
 
-用 `webviewAcceptance` 而不是 `release`：网络用例要走 Vilox 代理做 TLS 解密，Vilox CA 装在设备的用户证书库，而 Android 只有 debuggable 的 App 才信任用户证书（`debug-overrides`）。`webviewAcceptance` 与 release 同一份签名和代码，只是开了 `debuggable`，所以能被 Vilox 抓包；`release` 不可调试，TLS 握手会在代理处失败。
+## 3. 编写并运行首屏用例
 
-用 `lab/` 作为工作区根创建工作区，再把包装到设备上：
+在工作区创建 `cases/example.vilox.ts`，把 `首页` 换成测试 App 首屏实际显示的文本。
+
+```ts
+import { expect, test } from '@vilox/test';
+
+test('启动并看到首屏文本', { timeoutMs: 60000 }, async ctx => {
+  await ctx.app.launch();
+  await ctx.ui.observe();
+  await expect(ctx.ui.getByText('首页'), '首屏文本').toBeVisible();
+});
+```
+
+检查用例后运行。`--wait` 等待结果，输出包含 `runId`。
 
 ```sh
-vilox workspace create --root "$PWD/lab" --name lab
-export VILOX_WORKSPACE=<上一步返回的 workspaceId>
-vilox app install --device DEVICE_ID --path app/android/app/build/outputs/apk/webviewAcceptance/app-webviewAcceptance.apk
+vilox case check --path cases/example.vilox.ts
+vilox run start --cases '["cases/example.vilox.ts"]' --device-ids '["DEVICE_ID"]' --wait
 ```
 
-`--path` 是工作区相对路径（这里工作区根是 `lab/`）。
-
-Lab App 通过设备的系统代理访问 `https://lab.vilox.test:9443`。Lab 运行脚本为该工作区登记域名映射、抓包范围和上游 CA。真机在网络代理里填 `vilox device list` 给出的 Mac 局域网地址和端口。
-
-再装 Vilox 抓包 CA：Lab App 通过 HTTPS 访问后端，流量经 Vilox 代理解密，设备信任库里没有 Vilox CA 时 TLS 握手就会失败；声明了网络行为的用例还会被直接拒绝（`CA_NOT_INSTALLED`）。模拟器上一条命令完成：
-
-```sh
-vilox capture ca --device DEVICE_ID
-```
-
-真机只交付证书文件，需要在设备系统设置里手动安装并信任（详见 [capture-and-mock.md](capture-and-mock.md)）。
-
-## 4. 跑通第一条用例
-
-```sh
-python3 lab/run.py --device DEVICE_ID --case tests/forms.vilox.ts --output /tmp/lab-first-run.json
-```
-
-脚本使用 `VILOX_WORKSPACE`，启动 Lab 后端，在本轮运行结束后关停。Engine 为用例建立和撤销抓包。
-
-脚本等待运行结束并输出最终结果。状态包括 `queued`、`running`、`passed`、`failed`、`skipped`、`cancelled`。
-
-每次运行在工作区的 `runs/<runId>/` 下留下证据：`run.json`、`result.json`、每一步的 `steps.jsonl`、截图、界面树、设备日志和流量摘要。查看：
+## 4. 查看结果
 
 ```sh
 vilox run get --run-id RUN_ID
-vilox run triage --run-id RUN_ID --cell-id CELL_ID   # 失败时看摘要
-```
-
-## 5. 在 Studio 里看结果
-
-在浏览器里打开 Studio：
-
-```sh
 vilox web open
 ```
 
-里面能看设备画面、用例列表、每次运行的步骤、截图、断言和抓包流量。
-
-## 6. 录制你自己的第一条用例
-
-```sh
-vilox case record start --device DEVICE_ID
-# 在设备上真实操作一遍
-vilox case record stop --recording-id RECORDING_ID
-vilox case list
-```
-
-录制产物是 `cases/` 下的普通 TypeScript 文件，之后按 [writing-cases.md](writing-cases.md) 编辑维护。
+在浏览器中的 Studio 选择 demo 工作区，在运行列表中查看对应运行的步骤、截图和断言。失败时可用 `vilox run triage --run-id RUN_ID --cell-id CELL_ID` 查看该格的失败摘要。
 
 ## 下一步
 
-- 写用例：[writing-cases.md](writing-cases.md)
-- 抓包和 Mock：[capture-and-mock.md](capture-and-mock.md)
-- 接真机：[devices.md](devices.md)
-- 接入 AI 宿主：[cli-and-mcp.md](cli-and-mcp.md)
+- [编写和录制用例](writing-cases.md)
+- [抓包和 Mock](capture-and-mock.md)
+- [连接真机](devices.md)
+- [接入 AI 宿主](cli-and-mcp.md)

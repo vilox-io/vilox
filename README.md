@@ -16,6 +16,8 @@ Codex 插件名为 `vilox`，统一入口是 `$vilox`。开发自测时，Codex�
 
 ## 快速开始
 
+用自己的测试 App 跑第一条用例，见[快速入门](docs/quickstart.md)。
+
 ### 构建并安装
 
 只构建 Engine、CLI 和 Worker 时，需要 Go 1.26 和 Node 24：
@@ -32,7 +34,7 @@ Node 运行时、Gradle、Android SDK 与 DevEco Studio：
 - `python3 scripts/prepare-node.py` 安装锁定的 Node 运行时。
 - `python3 scripts/prepare-gradle.py` 安装锁定的 Gradle 8.13。
 - Android SDK，包含 platform 36 和 build-tools 36.0.0；通过 `ANDROID_HOME` 指定。
-- DevEco Studio 与 OpenHarmony SDK 26；打包会校验两个 ABI 的 UiTest bridge。
+- DevEco Studio 与 OpenHarmony SDK 26（`.toolchains/ohos-sdk-26/26.0.0`）。打包会校验两个 ABI 的 UiTest bridge。
 - 鸿蒙运行时以 `OHOS_BASE_SDK_HOME`（OpenHarmony SDK 根目录）发现 `hdc`；没有本地 SDK 时 `vilox status --fix` 会安装固定版本的 toolchains。旧配置的 `HDC_HOME` 仍兼容，但新环境统一用 `OHOS_BASE_SDK_HOME`。
 - scrcpy-server 不入库，需要从锁定的上游源码构建（下载的源码归档会校验 SHA-256）：
 
@@ -46,10 +48,10 @@ python3 third_party/scrcpy/build.py \
 构建或校验 HarmonyOS 执行器时需要。完整本地载荷因为包含 Android 执行器和 HarmonyOS
 bridge 校验，仍需要上面列出的 Android SDK 与 DevEco Studio。
 
-签名身份通过参数显式传入；不做签名时传 `--unsigned`。选择一种方式构建：
+请根据是否需要 iOS 真机支持选择构建方式。无签名构建适用于本地模拟器，有签名构建可包含 iOS 真机执行器。
 
 ```sh
-python3 packaging/plugin.py build --output .checks/plugin-candidate --unsigned
+python3 packaging/plugin.py build --output .checks/plugin-candidate --unsigned --without-ios-physical
 # 或
 python3 packaging/plugin.py build --output .checks/plugin-candidate \
   --sign-identity 'Apple Development: Example (TEAMID)'
@@ -213,7 +215,6 @@ vilox plugin call --json '{"pluginId":"PLUGIN_ID","action":"ACTION_ID","input":{
 | `device/` | Android、iOS、HarmonyOS 平台执行器 |
 | `extensions/` | 可独立安装的业务插件源码 |
 | `skills/vilox/` | `$vilox` 入口与按任务查阅的操作说明 |
-| `lab/` | 内部受控测试靶场和 demo 输入；不是产品入口 |
 | `fixtures/` | 协议和网络测试输入 |
 | `packaging/` | 本地运行时、CLI、插件与 Studio 前端打包工具 |
 

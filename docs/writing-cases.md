@@ -14,7 +14,7 @@ test('启动并看到首屏文本', { timeoutMs: 60000 }, async ctx => {
 });
 ```
 
-`vilox init` 生成的就是这个骨架。运行：
+`vilox init` 生成同类骨架。把 `登录` 换成被测 App 首屏上实际显示的文本，并按[快速入门](quickstart.md)设置 `VILOX_WORKSPACE` 后运行。
 
 ```sh
 vilox run start --cases '["cases/example.vilox.ts"]' --device-ids '["DEVICE_ID"]' --wait
@@ -55,10 +55,10 @@ export default defineConfig({
 ```ts
 ctx.ui.getByRole('button', { name: '登录' })
 ctx.ui.getByLabel('用户名')
-ctx.ui.getByTestId('lab-login-submit')
+ctx.ui.getByTestId('login-submit')
 ctx.ui.getByPlaceholder('输入用户名')
 ctx.ui.getByText('欢迎', { exact: true })   // 字符串默认精确，也可传 RegExp
-ctx.ui.locator({ id: 'lab-login-submit' })
+ctx.ui.locator({ id: 'login-submit' })
 ```
 
 Locator 是惰性的，可以继续收窄：`locator.getByText(...)`、`locator.locator({...})`、`filter({ hasText, hasNotText, has, hasNot })`、`and/or`、`nth/first/last`。
@@ -135,12 +135,12 @@ const inline = await ctx.net.mock([{ id: 'my-rule', action: 'mock', method: 'GET
 await handle.stop();
 
 // 等待并断言真实请求。match 字段：host/hosts、path、pathRegex、method、query、headers、body
-const request = ctx.net.request({ host: 'lab.vilox.test', method: 'POST', path: '/api/login' });
+const request = ctx.net.request({ host: 'api.example.com', method: 'POST', path: '/api/login' });
 await expect(request, 'login-once').toHaveBeenCalled();
 await expect(request, 'login-query').toHaveBeenCalledWith({ query: { q: '中文' } });
 
 // 抓一条完整请求/响应
-const captured = await ctx.net.capture({ host: 'lab.vilox.test', path: '/api/items' });
+const captured = await ctx.net.capture({ host: 'api.example.com', path: '/api/items' });
 
 // 录制一段固定窗口流量，之后可断言精确次数
 const recording = await ctx.net.record();
@@ -149,7 +149,7 @@ await recording.stop();
 await expect(request, 'twice').toHaveBeenCalled({ recordingId: recording.recordingId, times: 2 });
 
 // 查看流量与字段（flows 参数：host/path/method/limit）
-await ctx.net.flows({ host: 'lab.vilox.test', limit: 50 });
+await ctx.net.flows({ host: 'api.example.com', limit: 50 });
 await ctx.net.replay('mocks/saved-flow.json');   // 用工作区内录好的流量做 Mock
 ```
 
@@ -184,9 +184,9 @@ await ctx.agent.check('页面顶部显示用户昵称，且没有错位', 'layou
 当后端可达时直接断言服务端事实，不绕 UI：
 
 ```ts
-const state = await ctx.backend.get('/qa/state', { origin: 'http://127.0.0.1:8787' });
-await ctx.backend.post('/qa/reset', {});
-await ctx.backend.delete('/qa/cache');
+const state = await ctx.backend.get('/test/accounts/42', { origin: 'https://api.example.com' });
+await ctx.backend.post('/test/accounts', { name: '示例用户' });
+await ctx.backend.delete('/test/accounts/42');
 ```
 
 ## Fixture 与资源
