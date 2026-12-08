@@ -15,6 +15,7 @@ interface BridgeReply {
 }
 interface ComponentEventInfo { componentEventType?: number; }
 interface ComponentOptions { timeout: number; }
+interface PasteTextMode { paste: boolean; addition: boolean; }
 interface ComponentCallback { api: string; this: string; args: Array<ComponentEventInfo | string | boolean>; }
 interface ApiReply { result?: Object; exception?: Object; }
 interface Point { x: number; y: number; }
@@ -209,6 +210,10 @@ export class NativeUiTest implements UiTestBackend {
   async doubleClick(x: number, y: number): Promise<void> { const point: Point = { x: x, y: y }; await this.call<Object>('Driver.doubleClickAt', await this.driverRef(), [point]); }
   async inputFocusedText(text: string, deadline: number | undefined): Promise<void> {
     await this.editor.type(text, deadline);
+  }
+  async pasteFocusedText(text: string, point: Point): Promise<void> {
+    const mode: PasteTextMode = { paste: true, addition: true };
+    await this.call<Object>('Driver.inputText', await this.driverRef(), [point, text, mode]);
   }
   async pressBack(): Promise<void> { await this.call<Object>('Driver.pressBack', await this.driverRef(), []); }
   async pressHome(): Promise<void> { await this.call<Object>('Driver.pressHome', await this.driverRef(), []); }
