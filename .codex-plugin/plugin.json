@@ -1,15 +1,15 @@
 {
   "name": "vilox",
-  "version": "0.0.1",
-  "description": "通过 MCP 或 CLI 调用 Vilox，在 Android、iOS 和 HarmonyOS 设备上验证移动 App。",
+  "version": "0.0.2",
+  "description": "Use Vilox through MCP or CLI to verify mobile apps on Android, iOS, and HarmonyOS devices.",
   "author": {
     "name": "Vilox"
   },
   "skills": "./skills/",
   "interface": {
     "displayName": "Vilox",
-    "shortDescription": "移动研发与设备测试协作",
-    "longDescription": "使用 $vilox 在所选设备上检查界面、运行用例、配置 Mock 并读取截图、日志和运行报告。开发自测时，Codex、Pi 等外部 agent 通过 MCP 或 CLI 调用同一套验证能力。",
+    "shortDescription": "Mobile development and device testing collaboration",
+    "longDescription": "Use $vilox to inspect interfaces, run cases, configure mocks, and read screenshots, logs, and run reports on selected devices. External agents such as Codex and Pi can invoke the same verification capability through MCP or CLI.",
     "developerName": "Vilox",
     "category": "Developer Tools",
     "capabilities": [
@@ -17,7 +17,7 @@
       "Read",
       "Write"
     ],
-    "defaultPrompt": "使用 $vilox 在所选设备上运行已有回归用例，给出 runId、结果和证据路径。",
+    "defaultPrompt": "Use $vilox to run existing regression cases on selected devices, then report the runId, result, and evidence paths.",
     "brandColor": "#16BED8",
     "composerIcon": "./skills/vilox/assets/vilox-icon.png",
     "logo": "./skills/vilox/assets/vilox-icon.png",
