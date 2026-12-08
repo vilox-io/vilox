@@ -22,10 +22,11 @@ import (
 // stepOutcome is what one authored operation contributes to steps.jsonl.
 // Value is returned to the worker unchanged; the rest is reporting metadata.
 type stepOutcome struct {
-	Value     any
-	Assertion *rundir.Assertion
-	Target    string
-	Err       error
+	Value       any
+	Assertion   *rundir.Assertion
+	Target      string
+	Err         error
+	Observation *contracts.Observation
 }
 
 // beginStep reserves the next step index. Steps are recorded even when the
@@ -54,11 +55,21 @@ func (c *cellRun) recordStep(ctx context.Context, index int, operation string, s
 		Error:      message,
 		Assertion:  outcome.Assertion,
 	}
-	// Evidence reads happen after the authored operation's own duration is
-	// fixed; a slow screenshot must not change the step latency.
 	if status == rundir.StatusFailed || outcome.Assertion != nil {
 		var screenshot, tree string
-		screenshot, tree, evidenceErr := c.captureStepEvidence(ctx, index)
+		var evidenceErr error
+		if observation := outcome.Observation; observation != nil {
+			var pixels []byte
+			if observation.ScreenshotRef != "" {
+				pixels, _, evidenceErr = c.o.Evidence.ReadOwned(ctx, observation.ScreenshotRef, c.workspaceID)
+			}
+			if evidenceErr == nil {
+				screenshot, tree, evidenceErr = c.writeStepEvidence(index, observation.Projection, observation.AppContext,
+					observation.Viewport, observation.Tree, pixels)
+			}
+		} else {
+			screenshot, tree, evidenceErr = c.captureStepEvidence(ctx, index)
+		}
 		// A screenshot and tree are attached material, not assertion inputs.
 		// An unreadable capture changes neither the operation's verdict nor the
 		// caller's result; the authored assertion already has its own actual.
@@ -119,9 +130,14 @@ func (c *cellRun) captureStepEvidence(ctx context.Context, index int) (string, s
 			CaseID:        c.cell.CaseID(),
 		})
 	}
+	return c.writeStepEvidence(index, observation.Projection, observation.AppContext, observation.Viewport, observation.Tree, observation.Screenshot)
+}
+
+func (c *cellRun) writeStepEvidence(index int, projection contracts.ObservationProjection, app string, viewport map[string]any,
+	nodes []contracts.UINode, pixels []byte) (string, string, error) {
 	screenshot, tree := "", ""
-	if len(observation.Screenshot) != 0 {
-		encoded, err := screenshotJPEG(observation.Screenshot)
+	if len(pixels) != 0 {
+		encoded, err := screenshotJPEG(pixels)
 		if err != nil {
 			return "", "", fmt.Errorf("step screenshot invalid: %v", err)
 		}
@@ -131,12 +147,12 @@ func (c *cellRun) captureStepEvidence(ctx context.Context, index int) (string, s
 		}
 		screenshot = path
 	}
-	if len(observation.Tree) != 0 {
+	if len(nodes) != 0 {
 		raw, err := json.MarshalIndent(map[string]any{
-			"projection": observation.Projection,
-			"appContext": observation.AppContext,
-			"viewport":   observation.Viewport,
-			"tree":       observation.Tree,
+			"projection": projection,
+			"appContext": app,
+			"viewport":   viewport,
+			"tree":       nodes,
 		}, "", "  ")
 		if err != nil {
 			return screenshot, "", err
