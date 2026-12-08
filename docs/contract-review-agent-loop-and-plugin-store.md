@@ -1,8 +1,8 @@
-# Agent loop 与插件商店契约审阅
+# Agent loop 与插件目录契约决策
 
-审阅日期：2026-12-05。本文最初是契约设计前的建议稿；**2026-12-05 主线程已按下列拍板落地，本文档已更新为决策记录**。
+本文记录 2026-12-05 的 agent loop 与插件目录契约设计决策。下列决策已在当前实现中落地。
 
-## 已拍板并落地的决策
+## 已落地的决策
 
 ### Agent loop：采用 `agent.*` 命名，已完整实现
 
@@ -31,5 +31,5 @@
 
 ## 遗留待办（未拍板/未实现）
 
-1. 首页 UI adapter：`HomeSessionAdapter` 对接 `agent.*`（进行中，见 `studio/src/features/home/`）。
+1. 首页 UI adapter：`HomeSessionAdapter` 已对接 `agent.*`（见 `studio/src/features/home/agentAdapter.ts`）；真实多宿主场景仍需验收。
 2. evidence 目前为进程内 transient 存储，Engine 重启后 agent 会话中的证据引用可能失效；持久化方案待设计。

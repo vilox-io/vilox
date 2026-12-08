@@ -1,5 +1,8 @@
 # Contributing to Vilox
 
+By participating in this project, you agree to follow the
+[Code of Conduct](CODE_OF_CONDUCT.md).
+
 Report a bug with the Vilox version, device platform, expected behavior, and
 minimal steps to reproduce it. For a proposed feature, describe the mobile
 workflow it would support. See the [security policy](SECURITY.md) for vulnerability reporting.

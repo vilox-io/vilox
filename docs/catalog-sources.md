@@ -25,9 +25,9 @@ CLI(输出 JSON):
 ```sh
 # 添加一个用例源
 vilox catalog source add \
-  --source-id vilox-cases \
+  --source-id example-cases \
   --kind case \
-  --repository https://git.example.com/team/vilox-cases.git \
+  --repository https://git.example.com/team/example-cases.git \
   --ref main \
   --name 团队用例库 \
   --publish gitlab-mr
@@ -37,7 +37,7 @@ vilox catalog sources
 
 # 编辑就是再用同一个 source-id add 一次
 # 删除
-vilox catalog source remove --source-id vilox-cases
+vilox catalog source remove --source-id example-cases
 ```
 
 Studio:**设置 → 目录源**。可以增删改查每个源,并看到它是否同步成功。
@@ -51,7 +51,7 @@ MCP 宿主用 `vilox_catalog` 工具的 `source.add` / `source.remove` / `source
 
 ```sh
 # 绑定(需要 --workspace 或 VILOX_WORKSPACE)
-vilox catalog case-source set --source-id vilox-cases
+vilox catalog case-source set --source-id example-cases
 
 # 查看当前绑定
 vilox catalog case-source get

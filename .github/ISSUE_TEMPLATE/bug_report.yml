@@ -1,0 +1,72 @@
+name: Bug report
+description: Report a reproducible problem in Vilox
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Remove credentials, private traffic, and workspace data from logs and
+        screenshots before posting. Security vulnerabilities belong in the
+        private advisory flow described in SECURITY.md.
+  - type: input
+    id: version
+    attributes:
+      label: Vilox version
+      description: Output of `vilox version`, including the Engine protocol version when connected.
+      placeholder: 0.0.1, protocol 2.0.0
+    validations:
+      required: true
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Area
+      options:
+        - Android
+        - iOS
+        - HarmonyOS
+        - Engine, CLI, or MCP
+        - Studio
+        - Packaging or installation
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: Device or runtime
+      description: Emulator or simulator model and OS version, or host OS for non-device issues.
+      placeholder: Android emulator API 36, iOS 26 simulator, macOS 15
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Minimal commands or a minimal case file. Use example.com and sanitized values.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+      description: Include the error code and message. Add a run ID and step when available.
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Evidence
+      description: Sanitized logs, screenshots, run ID, or the smallest case that reproduces the problem.
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checklist
+      options:
+        - label: I removed credentials, private traffic, and workspace data from this report.
+          required: true
+        - label: This is not a security vulnerability (see SECURITY.md).
+          required: true

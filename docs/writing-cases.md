@@ -232,4 +232,4 @@ vilox case record stop --recording-id RECORDING_ID
 
 用例里可以调用已安装插件声明的能力：`ctx.plugin.call(pluginId, name, input?)`。
 
-`name` 是插件声明的 action ID（如 `goblin.invoke`），输入 `input` 按该 action 的 input schema 校验后原样传给插件。仅当 action 的 input schema 声明了 `device` 属性时，运行时才把当前用例的设备路由（`deviceId/platform/kind/debugTarget/appId`）注入 `input.device`；输入驱动的动作（如下载、查询）不会收到 `device` 字段。
+`name` 是插件声明的 action ID（如 `myplugin.invoke`），输入 `input` 按该 action 的 input schema 校验后原样传给插件。仅当 action 的 input schema 声明了 `device` 属性时，运行时才把当前用例的设备路由（`deviceId/platform/kind/debugTarget/appId`）注入 `input.device`；输入驱动的动作（如下载、查询）不会收到 `device` 字段。
