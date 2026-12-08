@@ -271,6 +271,9 @@ func (m *Manager) SourcesForWorkspace(ctx context.Context, workspace string) ([]
 		byID[source.ID] = source
 	}
 	for _, source := range mounted {
+		if existing, conflict := byID[source.ID]; conflict {
+			return nil, fmt.Errorf("PROTOCOL_SOURCE_ID_CONFLICT: %s is declared by plugin %s and also mounted as a workspace resource", source.ID, existing.Plugin)
+		}
 		byID[source.ID] = SourceInfo{
 			ID:            source.ID,
 			Kind:          source.Kind,

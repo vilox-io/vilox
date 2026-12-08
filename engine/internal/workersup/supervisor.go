@@ -166,6 +166,36 @@ func (s *Supervisor) collect(ctx context.Context, root string, request map[strin
 	return Definition{SnapshotPath: snapshot, Manifest: snap.Manifest, Config: snap.Config, Env: copyEnvironment(env), EnvHash: HashEnvironment(env)}, nil
 }
 
+// AdoptSnapshot copies an archived snapshot into supervisor ownership and
+// parses it into a definition with the same lifecycle a fresh collection
+// produces. Reproduction executes the exact frozen bytecode rather than
+// rebuilding the bundle from source: rebuilding would re-resolve imports and
+// the project configuration against whatever exists at collect time, which is
+// precisely the drift the archive exists to exclude.
+func (s *Supervisor) AdoptSnapshot(snapshotPath string, env map[string]string) (Definition, error) {
+	raw, err := os.ReadFile(snapshotPath)
+	if err != nil {
+		return Definition{}, err
+	}
+	var snap Snapshot
+	if err := json.Unmarshal(raw, &snap); err != nil {
+		return Definition{}, err
+	}
+	if len(snap.Manifest) == 0 {
+		return Definition{}, errors.New("DEFINITION_MISMATCH")
+	}
+	dir := filepath.Join(s.Store.Root, "jobs", store.ID("collect"))
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return Definition{}, err
+	}
+	snapshot := filepath.Join(dir, "snapshot.json")
+	if err := os.WriteFile(snapshot, raw, 0600); err != nil {
+		_ = os.RemoveAll(dir)
+		return Definition{}, err
+	}
+	return Definition{SnapshotPath: snapshot, Manifest: snap.Manifest, Config: snap.Config, Env: copyEnvironment(env), EnvHash: HashEnvironment(env)}, nil
+}
+
 // ReleaseDefinition removes the collection snapshot behind d. The caller that
 // requested the definition owns that snapshot until the last attempt using it
 // has finished; export and import read run files, not this snapshot.

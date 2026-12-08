@@ -4,7 +4,7 @@ package contracts
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "1b59397d04a74be7ab8095a6ce07cef9c6ced840c1b74bf6b7aa2c9edbe71d77"
+const SchemaHash = "d5e41f8ef71ac6d53dec2671ba7114b1aee065bdc26143e1a9b1fe24d74ab5f8"
 const NativeSchemaHash = "9c9253fac2372845df9fdb836112371fd0451df68e67aaa35024055f9fdb1e9c"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
@@ -496,6 +496,15 @@ type AttemptResolveParams struct {
 type AttemptResolveResult struct {
 	ObservationID string                `json:"observationId"`
 	Results       []SelectorQueryResult `json:"results"`
+}
+type AttemptResourceRead struct {
+	AttemptID string                    `json:"attemptId"`
+	Operation any                       `json:"operation"`
+	Params    AttemptResourceReadParams `json:"params"`
+}
+type AttemptResourceReadParams struct {
+	Input string `json:"input"`
+	Path  string `json:"path"`
 }
 type AttemptSwipe struct {
 	AttemptID string             `json:"attemptId"`
@@ -2275,6 +2284,12 @@ type ResourceClosure struct {
 	ResourceID string `json:"resourceId"`
 	Kind       string `json:"kind"`
 }
+type ResourceContent struct {
+	Source   string `json:"source"`
+	Revision string `json:"revision"`
+	Path     string `json:"path"`
+	Body     string `json:"body"`
+}
 type ResourceInput struct {
 	Name        string `json:"name"`
 	Accepts     string `json:"accepts"`
@@ -2458,6 +2473,27 @@ type ServiceStatus struct {
 	Running   bool   `json:"running"`
 	Label     string `json:"label,omitempty,omitzero"`
 	Pid       int64  `json:"pid,omitempty,omitzero"`
+}
+type StorageSettings struct {
+	RetentionDays int64  `json:"retentionDays"`
+	MaxBytes      int64  `json:"maxBytes"`
+	UpdatedAt     string `json:"updatedAt,omitempty,omitzero"`
+}
+type StorageStatus struct {
+	Settings               StorageSettings         `json:"settings"`
+	TotalBytes             int64                   `json:"totalBytes"`
+	RunCount               int64                   `json:"runCount"`
+	Workspaces             []StorageUsageWorkspace `json:"workspaces"`
+	LastCleanupAt          string                  `json:"lastCleanupAt,omitempty,omitzero"`
+	LastCleanupRemovedRuns int64                   `json:"lastCleanupRemovedRuns"`
+	LastCleanupFreedBytes  int64                   `json:"lastCleanupFreedBytes"`
+}
+type StorageUsageWorkspace struct {
+	WorkspaceID string `json:"workspaceId"`
+	Name        string `json:"name"`
+	Root        string `json:"root"`
+	Bytes       int64  `json:"bytes"`
+	Runs        int64  `json:"runs"`
 }
 type TextContains struct {
 	Mode  any    `json:"mode"`
@@ -2659,7 +2695,7 @@ var Methods = map[string]MethodInfo{
 	"run.list":               {"view", false, false, "required", "run list", "vilox_run", "view", "List runs from the workspace runs directory.", "rpc", false},
 	"run.get":                {"view", false, false, "required", "run get", "vilox_run", "view", "Read run.json and result.json for a run.", "rpc", false},
 	"run.cancel":             {"run", true, false, "required", "run cancel", "vilox_run", "run", "Cancel a run.", "rpc", false},
-	"run.rerun":              {"run", true, false, "required", "run rerun", "vilox_run", "run", "Rerun failed cells or the selected cells.", "rpc", false},
+	"run.rerun":              {"run", true, false, "required", "run rerun", "vilox_run", "run", "Rerun failed or selected cells. By default the rerun reproduces the original run's archived inputs; mode=current recollects the live workspace instead.", "rpc", false},
 	"run.triage":             {"view", false, false, "required", "run triage", "vilox_run", "view", "Summarize a failed run cell and its evidence.", "rpc", false},
 	"run.export":             {"view", false, false, "required", "run export", "vilox_run", "view", "Export a reproduction zip for a run.", "rpc", false},
 	"run.import":             {"run", true, false, "required", "run import", "vilox_run", "run", "Import a reproduction zip into the workspace.", "rpc", false},
@@ -2715,6 +2751,9 @@ var Methods = map[string]MethodInfo{
 	"agent.cancel":           {"run", true, false, "required", "agent cancel", "vilox_agent", "run", "Cancel a non-terminal Vilox task-loop session.", "rpc", false},
 	"model.get":              {"view", false, false, "required", "model get", "vilox_model", "view", "Read model settings.", "rpc", false},
 	"model.set":              {"view", true, false, "required", "model set", "vilox_model", "view", "Update model settings: edit or create connections, switch capability bindings, or remove connections. Without connection-management fields, the flat form edits the generate-bound connection.", "rpc", false},
+	"engine.storageStatus":   {"view", false, false, "optional", "engine storage-status", "vilox_engine", "view", "Read the Engine-local run artifact retention settings, current disk usage, and latest cleanup result.", "rpc", false},
+	"engine.storageSet":      {"view", true, false, "optional", "engine storage-set", "vilox_engine", "view", "Update the Engine-local run artifact retention policy. Omitted fields keep their current values; defaults are 7 days and 10 GiB.", "rpc", false},
+	"engine.storageCleanup":  {"view", true, false, "optional", "engine storage-cleanup", "vilox_engine", "view", "Run retention cleanup now: delete finished run directories exceeding the age or capacity policy and return the refreshed storage state.", "rpc", true},
 	"engine.status":          {"view", false, false, "optional", "engine status", "vilox_engine", "view", "Read Engine status.", "rpc", false},
 	"engine.stop":            {"view", true, false, "optional", "engine stop", "vilox_engine", "view", "Stop the Engine.", "rpc", false},
 	"engine.update":          {"view", true, false, "optional", "engine update", "vilox_engine", "view", "Ask the running Engine to re-evaluate the payload selected by active.json for handover. The vilox update CLI downloads, verifies, stages and publishes releases before sending this request.", "rpc", false},

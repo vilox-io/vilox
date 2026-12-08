@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"dev.vilox/engine/contracts"
 	"dev.vilox/engine/internal/casepkg"
 	"dev.vilox/engine/internal/resources"
 )
@@ -22,6 +23,7 @@ var catalogResourceKinds = map[string]bool{
 	"knowledge":               true,
 	"protobuf-descriptor-set": true,
 	"mock-rules":              true,
+	"dataset":                 true,
 }
 
 type catalogScan struct {
@@ -194,11 +196,12 @@ func readCaseCatalog(root, sourceID string) ([]CatalogEntry, error) {
 				Kind:     "case",
 				EntryID:  manifest.ID,
 			},
-			Revision:    digest,
-			Name:        name,
-			Description: "Vilox case for " + manifest.App.ID,
-			Category:    "case",
-			Components:  components,
+			Revision:     digest,
+			Name:         name,
+			Description:  "Vilox case for " + manifest.App.ID,
+			Category:     "case",
+			Components:   components,
+			Requirements: append([]contracts.CatalogEntryRef(nil), manifest.Dependencies...),
 		})
 	}
 	sortCatalogEntries(entries)

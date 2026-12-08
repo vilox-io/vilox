@@ -27,6 +27,9 @@ func (s *Server) dispatch(ctx context.Context, p authz.Principal, r contracts.AP
 		}
 		return s.environmentOperation(ctx, r)
 	case "engine":
+		if strings.HasPrefix(r.Method, "engine.storage") {
+			return s.storageOperation(ctx, r)
+		}
 		return s.runtimeOperation(ctx, r)
 	case "service":
 		return s.runtimeOperation(ctx, r)

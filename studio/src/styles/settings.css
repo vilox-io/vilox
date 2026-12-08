@@ -939,6 +939,14 @@
   font-size: var(--fs-sm);
 }
 
+.settings-row-control {
+  flex: 0 0 120px;
+}
+
+.settings-row-control .ui-input {
+  width: 100%;
+}
+
 .settings-row-path {
   overflow: hidden;
   color: var(--text-muted);

@@ -58,6 +58,9 @@ Source: `contracts/schema.json`. MCP names identify canonical tools. Empty entri
 | `engine.events` | `vilox engine events` | — | — | optional | `view` |
 | `engine.status` | `vilox engine status` | `vilox_engine` | view | optional | `view` |
 | `engine.stop` | `vilox engine stop` | `vilox_engine` | view | optional | `view` |
+| `engine.storageCleanup` | `vilox engine storage-cleanup` | `vilox_engine` | view | optional | `view` |
+| `engine.storageSet` | `vilox engine storage-set` | `vilox_engine` | view | optional | `view` |
+| `engine.storageStatus` | `vilox engine storage-status` | `vilox_engine` | view | optional | `view` |
 | `engine.update` | `vilox engine update` | `vilox_engine` | view | optional | `view` |
 | `engine.updateStatus` | `vilox engine update-status` | `vilox_engine` | view | optional | `view` |
 | `env.get` | `vilox env get` | `vilox_env` | view | required | `view` |

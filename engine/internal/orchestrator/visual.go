@@ -19,7 +19,7 @@ func (o *Orchestrator) checkVisual(ctx context.Context, c *cellRun, params map[s
 	id, baseline := getString(params, "obligationId"), getString(params, "baseline")
 	target := baseline
 	assertion := rundirAssertion(id, "visual", baseline, "")
-	path, err := baselinePath(c.workspace.Root, baseline)
+	path, err := baselinePath(c.inputsRoot, baseline)
 	if err != nil {
 		return stepOutcome{Target: target, Assertion: assertion, Err: err}
 	}

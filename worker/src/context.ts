@@ -12,6 +12,7 @@ import {autoDismissOperation,handleInterruption,type InterruptionRequest,type In
 import type {NativeInputArgs,NativeInputParams,OperationParams} from "./operation-contract.js";
 import type {AttemptBackendParams,AttemptResolveParams,AttemptResolveResult,NetworkProxyEndpoint,AttemptNetFlowsParams,AttemptNetFieldsParams,NetworkFlowsReadResult,NetworkFieldsReadResult,NativeInput,NativeReadRequest,NativeReadResult,Observation,NetworkRequestMatch,NetworkCapturedRequest,AttemptNetCaptureParams,AttemptNetRecordStartParams} from "./generated/protocol.js";
 import {createNetworkScope,type NetworkMockHandle,type NetworkRecordingHandle,type NetworkRequestExpectation} from "./network.js";
+import {createResourceData,type ResourceData} from "./resource.js";
 export interface Fixture<T> {
   name: string;
   setup: (
@@ -84,6 +85,7 @@ export interface TestContext {
     get: <T = Record<string, unknown>>(path: string, options?: BackendOptions) => Promise<T>;
     delete: (path: string, options?: BackendOptions) => Promise<unknown>;
   };
+  data: ResourceData;
   row?: Record<string, string>;
   testInfo: { attach: (name: string, attachment: { body: string | Uint8Array; contentType: OperationParams<"artifact.attach">["contentType"] }) => Promise<unknown> };
   signal: AbortSignal;
@@ -204,6 +206,7 @@ export async function makeContext(
       get: (path, options = {}) => op("backend", { method: "GET", path, ...options }),
       delete: (path, options = {}) => op("backend", { method: "DELETE", path, ...options }),
     },
+    data: createResourceData(),
     row: reg.row,
     testInfo: {
       attach: (name, attachment) => {
