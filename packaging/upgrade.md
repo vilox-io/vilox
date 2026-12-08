@@ -5,7 +5,9 @@ CLI、MCP 和浏览器 UI 共用当前 OS 用户的本地 Runtime 登记。
 
 ## 构建与验证
 
-在仓库根目录准备好锁定的工具链、平台 SDK 和 scrcpy-server 后，运行以下命令。输出目录须为新目录。
+在仓库根目录准备好锁定的工具链、平台 SDK 和 scrcpy-server 后，运行以下命令。`--output` 只指定构建产物目录，同一路径再次构建时会替换原候选包。
+
+macOS Runtime 包需要两份本地签名的鸿蒙执行器 HAP。用 DevEco Studio 为执行器生成开发签名，将该项目的 DevEco `build-profile.json5` 放在 `~/.vilox/build/harmony-signing.json`，或用 `VILOX_HARMONY_SIGNING_PROFILE` 指向仓库外的配置。默认产品 `default` 需选中本地签名。打包过程在临时构建目录注入此配置。
 
 ```sh
 python3 packaging/plugin.py build --output .checks/plugin-candidate --unsigned --without-ios-physical

@@ -279,6 +279,13 @@ def build(output, sign_identity=None, unsigned=False, runner_profile=None, witho
         raise SystemExit('An unsigned build cannot sign the physical iOS Runner; pass --without-ios-physical explicitly')
     if not sign_identity and not without_ios_physical:
         raise SystemExit('The physical iOS Runner requires the explicit --sign-identity certificate; pass --without-ios-physical explicitly')
+    harmony_profile = None
+    if sys.platform == 'darwin':
+        selected_profile = os.environ.get('VILOX_HARMONY_SIGNING_PROFILE')
+        harmony_profile = (Path(selected_profile).expanduser() if selected_profile else
+                           Path.home() / '.vilox/build/harmony-signing.json').resolve()
+        if not harmony_profile.is_file():
+            raise SystemExit('Set VILOX_HARMONY_SIGNING_PROFILE to a local DevEco build profile for the Harmony executors')
     output = output.resolve()
     if output.exists():
         trash_replace(output)
@@ -293,13 +300,15 @@ def build(output, sign_identity=None, unsigned=False, runner_profile=None, witho
         # Frozen compile inputs and intermediate outputs belong to this build only;
         # final payloads, logs and provenance stay in the caller's candidate root.
         with tempfile.TemporaryDirectory(prefix='vilox-plugin-build-') as temporary:
-            _build_plugin(output, Path(temporary), build_id, selection, sign_identity, runner_profile, without_ios_physical)
+            _build_plugin(output, Path(temporary), build_id, selection, sign_identity, runner_profile,
+                          without_ios_physical, harmony_profile)
     except BaseException as error:
         write_json(output / 'build-error.json', {'errorType': type(error).__name__, 'installable': False})
         raise
 
 
-def _build_plugin(output, work, build_id, selection, sign_identity, runner_profile, without_ios_physical):
+def _build_plugin(output, work, build_id, selection, sign_identity, runner_profile, without_ios_physical,
+                  harmony_profile):
     plugin = output / 'plugin'
     runtime = plugin / 'runtime'
     plugin.mkdir()
@@ -402,7 +411,7 @@ def _build_plugin(output, work, build_id, selection, sign_identity, runner_profi
             raise SystemExit('Pinned OpenHarmony SDK 26 is required to build current Harmony sources')
         for target in ['default', 'ohosTest']:
             harmony_command = ['python3', work / 'scripts/build-harmony.py', '--target', target,
-                               '--sdk', harmony_sdk]
+                               '--sdk', harmony_sdk, '--signing-profile', harmony_profile]
             with (output / ('harmony-' + target + '-build.log')).open('wb') as log:
                 run(harmony_command, cwd=work, stdout=log, stderr=subprocess.STDOUT)
             artifact = work / ('device/harmony/entry/build/default/outputs/' + target + '/entry-' + target + '-signed.hap')
@@ -640,7 +649,7 @@ def install(plugin, destination):
     previous_identity = destination.stat() if destination.exists() else None
     if previous_identity is not None:
         old = read_json(destination / '.codex-plugin/plugin.json')
-        if old.get('name') not in {'vilox-test', 'vilox'}:
+        if old.get('name') != 'vilox':
             raise SystemExit('Destination is not the Vilox plugin')
         previous_runtime = Path(read_json(destination / '.codex-plugin/installation.json')['runtime'])
         require_signature_update(runtime_signing(plugin / 'runtime'),

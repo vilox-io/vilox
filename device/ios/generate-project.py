@@ -46,7 +46,7 @@ for target, typ, bundle, sources, minimum in target_specs:
     phases, dependencies = [source_phase, framework_phase, resource_phase], []
     configurations = []
     for name in ['Debug', 'Release']:
-        settings = {'PRODUCT_NAME': target, 'MARKETING_VERSION': '1.1.1', 'CURRENT_PROJECT_VERSION': '4',
+        settings = {'PRODUCT_NAME': target, 'MARKETING_VERSION': '0.0.1', 'CURRENT_PROJECT_VERSION': '4',
                     'PRODUCT_BUNDLE_IDENTIFIER': bundle, 'SWIFT_VERSION': '5.0', 'IPHONEOS_DEPLOYMENT_TARGET': minimum,
                     'SDKROOT': 'iphoneos', 'TARGETED_DEVICE_FAMILY': '1,2', 'CODE_SIGN_STYLE': 'Manual',
                     'ENABLE_USER_SCRIPT_SANDBOXING': 'YES', 'ENABLE_DEBUG_DYLIB': 'NO',
