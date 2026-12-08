@@ -47,9 +47,9 @@ DEFAULT_EXCLUDES = (
     "third_party/scrcpy/source.tar.gz",
 )
 
-AGENTS_ANCHOR = "- Vilox 是通用移动端测试底座"
+AGENTS_ANCHOR = "- Vilox 是通用移动端测试平台"
 AGENTS_REPLACEMENT = (
-    "- Vilox 是通用移动端测试底座。换任何 App 都要能跑，要求快、准、稳、可信。"
+    "- Vilox 是通用移动端测试平台。换任何 App 都要能跑，要求快、准、稳、可信。"
     "平台专属能力只以外部插件接入，底座代码不得包含任何单一被测方的业务逻辑。"
 )
 
