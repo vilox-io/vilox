@@ -5,7 +5,7 @@
 
 ## 产品是什么
 
-- Vilox 是通用移动端测试平台，将来开源。换任何 App 都要能跑，要求快、准、稳、可信。B 站能力只在 `extensions/bilibili` 私有插件里，平台代码不得出现 B 站逻辑。
+- Vilox 是通用移动端测试平台，将来开源。换任何 App 都要能跑，要求快、准、稳、可信。平台专属能力只以外部插件接入，底座代码不得包含任何单一被测方的业务逻辑。
 - 组成：Engine（Go，单机单进程）、三端设备执行器（`device/`）、Worker（`@vilox/test` 用例运行时）、Studio（浏览器网页 UI）、CLI 与 MCP、插件。
 - CLI 和 MCP 与 Engine 方法一一对应，输出 JSON，不做交互式确认。AI 通过它们使用 Vilox，所以接口名、字段、错误码要能直接读懂，不能留已删机制的字段。
 - Vilox 只有一套产品、插件和 skill 身份：不再区分 Vilox Test / Vilox Dev；开发和测试都通过同一套 Vilox 能力完成。
