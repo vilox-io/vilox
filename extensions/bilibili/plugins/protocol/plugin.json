@@ -2,7 +2,7 @@
   "schemaVersion": 2,
   "id": "vilox-bilibili-protocol",
   "name": "Bilibili Protocol Decoder",
-  "version": "1.0.0",
+  "version": "0.0.1",
   "kind": "cli",
   "family": {
     "id": "bilibili",
@@ -99,7 +99,7 @@
       "description": "生成浏览器 AVIF 解码的独立预览。"
     }
   ],
-  "operations": [
+  "actions": [
     {
       "id": "bsr.fetch",
       "name": "读取 BSR 描述符",

@@ -284,14 +284,8 @@
   padding-top: 2px;
 }
 
-.case-detail-actions {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  flex: 0 0 auto;
-}
-
 .case-save-state {
+  flex: 0 0 auto;
   color: var(--text-weak);
   font-size: 11px;
   white-space: nowrap;
@@ -320,170 +314,6 @@
   color: var(--text);
 }
 
-.case-steps {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.case-steps-head,
-.case-step {
-  display: grid;
-  grid-template-columns: 20px 26px 140px minmax(0, 1fr) 150px;
-  align-items: center;
-  gap: 8px;
-}
-
-.case-steps-head {
-  height: 24px;
-  padding: 0 8px;
-  color: var(--text-weak);
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-}
-
-.case-step-list {
-  display: grid;
-  gap: 2px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.case-step {
-  min-height: 36px;
-  padding: 4px 8px;
-  border-radius: 6px;
-}
-
-.case-step:hover {
-  background: var(--surface-hover);
-}
-
-.case-step.is-dragging {
-  opacity: 0.55;
-}
-
-.case-step.is-over {
-  box-shadow: inset 0 2px 0 var(--accent);
-}
-
-.case-step-grip {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 20px;
-  height: 24px;
-  color: var(--text-weak);
-  cursor: grab;
-}
-
-.case-step-index {
-  color: var(--text-weak);
-  font: 11px var(--font-mono);
-  text-align: right;
-}
-
-.case-step input {
-  height: 28px;
-  padding: 0 6px;
-  border-color: transparent;
-  background: transparent;
-  box-shadow: none;
-}
-
-.case-step input:hover {
-  border-color: var(--border);
-  background: var(--control);
-}
-
-.case-step input:focus {
-  border-color: var(--accent);
-  background: var(--control);
-  box-shadow: var(--focus-ring);
-}
-
-.case-step-action-input {
-  font-family: var(--font-mono);
-  font-size: 12px;
-}
-
-.case-step-target-input {
-  width: 100%;
-  font-family: var(--font-mono);
-  font-size: 12px;
-}
-
-.case-step-action-text,
-.case-step-target-text {
-  overflow: hidden;
-  font: 12px var(--font-mono);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.case-step-action-text {
-  color: var(--accent);
-}
-
-.case-step-target-text {
-  color: var(--text-muted);
-}
-
-.case-step-tools {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 0;
-  opacity: 0;
-  transition: opacity var(--transition-fast);
-}
-
-.case-step:hover .case-step-tools,
-.case-step:focus-within .case-step-tools {
-  opacity: 1;
-}
-
-.case-step-detail {
-  grid-column: 4 / -1;
-  max-height: 44px;
-  margin: 2px 0 2px;
-  padding: 0;
-  border: 0 !important;
-  overflow: hidden;
-  border-radius: 0;
-  background: transparent !important;
-  color: var(--text-weak);
-  font: 11px/16px var(--font-mono);
-  white-space: pre-wrap;
-}
-
-.case-step-params-editor {
-  display: grid;
-  grid-column: 4 / -1;
-  gap: 6px;
-  padding: 4px 0 8px;
-}
-
-.case-step-params-editor textarea {
-  width: 100%;
-  min-height: 96px;
-  padding: 6px 8px;
-  resize: vertical;
-  font: 12px/18px var(--font-mono);
-}
-
-.case-step-params-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 6px;
-}
-
-.case-step-add {
-  padding: 4px 0 0 28px;
-}
-
 .case-icon-button {
   display: inline-flex;
   align-items: center;
@@ -501,17 +331,6 @@
   border: 0;
   background: var(--surface-hover);
   color: var(--text);
-}
-
-.case-icon-button.is-danger:hover:not(:disabled) {
-  color: var(--err);
-  background: var(--err-soft);
-}
-
-.case-readonly-note {
-  margin: 10px 0 0;
-  color: var(--text-muted);
-  font-size: 12px;
 }
 
 .case-properties {
@@ -691,13 +510,6 @@
   white-space: nowrap;
 }
 
-.case-inline-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
 .case-field {
   display: grid;
   gap: 6px;
@@ -789,12 +601,6 @@
   color: var(--warn);
 }
 
-.case-device-shot {
-  display: grid;
-  justify-items: center;
-  gap: 6px;
-}
-
 .case-device-frame {
   position: relative;
   flex: 0 0 auto;
@@ -807,88 +613,6 @@
 
 .case-device-frame.is-tappable {
   cursor: crosshair;
-}
-
-.case-device-frame img {
-  display: block;
-  width: 100%;
-  height: 100%;
-  object-fit: fill;
-  user-select: none;
-}
-
-.case-node-box {
-  position: absolute;
-  padding: 0;
-  border: 1px solid var(--inspect-line);
-  background: var(--inspect-fill);
-  box-shadow: none;
-  border-radius: 0;
-}
-
-.case-node-box:hover,
-.case-node-box.is-selected {
-  border-color: var(--inspect-selected-line);
-  background: var(--inspect-selected);
-}
-
-.case-device-caption {
-  display: flex;
-  justify-content: space-between;
-  width: 100%;
-  color: var(--text-weak);
-  font-size: 11px;
-}
-
-.case-picker-placeholder {
-  display: grid;
-  justify-items: center;
-  gap: 6px;
-  padding: 40px 20px;
-  border: 1px dashed var(--border);
-  border-radius: 8px;
-  color: var(--text-weak);
-  text-align: center;
-}
-
-.case-picker-placeholder strong {
-  color: var(--text);
-  font-size: 13px;
-}
-
-.case-picker-placeholder p {
-  max-width: 40ch;
-  margin: 0;
-  font-size: 12px;
-}
-
-.case-selector-preview {
-  display: grid;
-  gap: 4px;
-  padding: 8px 10px;
-  border-radius: 6px;
-  background: var(--surface-2);
-}
-
-.case-selector-preview span {
-  color: var(--text-weak);
-  font-size: 11px;
-}
-
-.case-selector-preview code {
-  overflow-wrap: anywhere;
-  font: 12px var(--font-mono);
-}
-
-.case-record-note {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  padding: 8px 10px;
-  border-radius: 6px;
-  background: var(--surface-2);
-  color: var(--text-muted);
-  font-size: 12px;
 }
 
 .case-record-controls,
@@ -1102,32 +826,6 @@
   border-radius: 6px;
   background: var(--surface-2);
   font: 11px/16px var(--font-mono);
-}
-
-.case-debug {
-  display: grid;
-  gap: 12px;
-}
-
-.case-debug-run {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  padding: 8px 10px;
-  border-radius: 6px;
-  background: var(--surface-2);
-  font-size: 12px;
-}
-
-.case-debug-run code {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  color: var(--text-muted);
-  font: 11px var(--font-mono);
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .case-check-errors {

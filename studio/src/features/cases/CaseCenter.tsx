@@ -238,13 +238,28 @@ export function CaseCenter({
   const [selected, setSelected] = useState<MarketEntryDetail>();
 
   useEffect(() => {
+    setSelected(undefined);
+    setEntries([]);
+    if (!workspace || !online) {
+      setLoading(false);
+      setError("");
+      return;
+    }
+    let active = true;
     setLoading(true);
     setError("");
-    void listMarketEntries("case", query)
-      .then(setEntries)
-      .catch(cause => setError(cause instanceof Error ? cause.message : "读取用例中心失败"))
-      .finally(() => setLoading(false));
-  }, [query]);
+    void listMarketEntries("case", query, workspace)
+      .then(result => {
+        if (active) setEntries(result);
+      })
+      .catch(cause => {
+        if (active) setError(cause instanceof Error ? cause.message : "读取用例中心失败");
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => { active = false; };
+  }, [online, query, workspace]);
 
   return (
     <section className="market-section">
@@ -263,7 +278,7 @@ export function CaseCenter({
         <EmptyState
           icon={<FileCode2 size={32} strokeWidth={1.75} />}
           title="没有匹配的用例"
-          description="换一个关键词，或检查市场源配置。"
+          description="检查工作区绑定的用例目录源，或换一个关键词。"
         />
       )}
       <div className="market-list">

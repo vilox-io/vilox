@@ -87,9 +87,10 @@ export interface DrawerProps {
   width?: number | string;
   footer?: ReactNode;
   children: ReactNode;
+  className?: string;
 }
 
-export function Drawer({ open, onClose, title, width = 480, footer, children }: DrawerProps) {
+export function Drawer({ open, onClose, title, width = 480, footer, children, className }: DrawerProps) {
   const titleId = useId();
   const ref = useRef<HTMLElement>(null);
   useModalBehavior(open, onClose, ref);
@@ -102,7 +103,7 @@ export function Drawer({ open, onClose, title, width = 480, footer, children }: 
       if (event.target === event.currentTarget) onClose();
     }}>
       <aside
-        className="ui-drawer"
+        className={"ui-drawer" + (className ? " " + className : "")}
         style={style}
         role="dialog"
         aria-modal="true"

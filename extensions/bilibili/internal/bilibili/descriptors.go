@@ -10,7 +10,7 @@ import (
 	"sort"
 	"strings"
 
-	"dev.vilox/engine/extensions/bilibili/internal/netplane"
+	"dev.vilox/engine/netplane"
 	"github.com/bufbuild/protocompile/ast"
 	"github.com/bufbuild/protocompile/parser"
 	"github.com/bufbuild/protocompile/reporter"

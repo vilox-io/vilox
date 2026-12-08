@@ -11,7 +11,7 @@ import (
 	"strings"
 
 	"dev.vilox/engine/extensions/bilibili/internal/bilibili"
-	"dev.vilox/engine/extensions/bilibili/internal/netplane"
+	"dev.vilox/engine/netplane"
 )
 
 const maxInput = 64 << 20

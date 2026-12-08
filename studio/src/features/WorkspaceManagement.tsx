@@ -3,6 +3,7 @@ import { call } from "../bridge";
 import { useStudio } from "../StudioContext";
 import type { WorkspaceView } from "../studio-state";
 import { Button, Field, Input, toast } from "../ui";
+import { CaptureHosts } from "./settings/CaptureHosts";
 
 const PLATFORMS = [
   { id: "android", label: "Android 包名" },
@@ -55,6 +56,7 @@ export function WorkspaceManagement() {
   }
 
   return (
+    <>
     <section className="settings-section" aria-label="工作区">
       <div className="settings-section-head">
         <div>
@@ -90,5 +92,7 @@ export function WorkspaceManagement() {
         </div>
       </div>
     </section>
+    <CaptureHosts />
+    </>
   );
 }

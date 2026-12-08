@@ -17,7 +17,7 @@ import (
 	"time"
 
 	"dev.vilox/engine/extensions/bilibili/internal/bilibili/appsdk"
-	"dev.vilox/engine/internal/toolchain"
+	"dev.vilox/engine/toolchain"
 )
 
 // goblinDeviceInput is the device route one in-app GoblinX call targets.
@@ -29,30 +29,10 @@ type goblinDeviceInput struct {
 	AppID       string `json:"appId"`
 }
 
-// goblinInput is the v2 flat shape: the device route beside the invocation.
 type goblinInput struct {
 	Device goblinDeviceInput `json:"device"`
 	Tool   string            `json:"tool"`
 	Args   map[string]any    `json:"args"`
-}
-
-func parseGoblinInput(data []byte) (goblinInput, error) {
-	trimmed := bytes.TrimSpace(data)
-	if len(trimmed) != 0 && trimmed[0] == '{' {
-		var probe struct {
-			Input json.RawMessage `json:"input"`
-		}
-		decoder := json.NewDecoder(bytes.NewReader(data))
-		decoder.UseNumber()
-		if decoder.Decode(&probe) == nil && len(probe.Input) != 0 && string(probe.Input) != "null" {
-			return goblinInput{}, errors.New("GOBLIN_INPUT_MIGRATION_REQUIRED: pass device plus flat tool/args; the nested input object was removed in plugin 1.4.0")
-		}
-	}
-	var input goblinInput
-	if err := parse(data, &input); err != nil {
-		return goblinInput{}, err
-	}
-	return input, nil
 }
 
 type goblinRoute struct {
@@ -197,8 +177,8 @@ func goblinTool(name string) string {
 }
 
 // resolveHDC mirrors the Engine's official hdc discovery: an explicit
-// OHOS_BASE_SDK_HOME is authoritative and fails closed; HDC_HOME remains a
-// legacy input pointing directly at the directory containing hdc; automatic
+// OHOS_BASE_SDK_HOME is authoritative and fails closed; HDC_HOME remains an
+// accepted input pointing directly at the directory containing hdc; automatic
 // discovery considers the known SDK roots plus the managed toolchain and
 // selects the newest valid API version.
 func resolveHDC() (string, error) {

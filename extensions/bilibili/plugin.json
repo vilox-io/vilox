@@ -2,7 +2,7 @@
   "schemaVersion": 2,
   "id": "vilox-bilibili",
   "name": "Bilibili Protocol Tools",
-  "version": "1.4.2",
+  "version": "0.0.1",
   "kind": "cli",
   "family": {
     "id": "bilibili",
@@ -90,220 +90,6 @@
     "publish": "publish"
   },
   "actions": [
-    {
-      "id": "fawkes-download",
-      "name": "下载 Fawkes 构建",
-      "description": "读取 Fawkes 构建详情并下载唯一构建产物。",
-      "command": "fawkes download",
-      "input": {
-        "type": "object",
-        "properties": {
-          "app": {
-            "type": "string"
-          },
-          "build": {
-            "type": "string"
-          },
-          "out": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "build",
-          "out"
-        ],
-        "additionalProperties": false
-      }
-    },
-    {
-      "id": "tapd-read",
-      "name": "读取 TAPD 条目",
-      "description": "按项目和 ID 读取 bug、story 或 tcase 原文。",
-      "command": "tapd read",
-      "input": {
-        "type": "object",
-        "properties": {
-          "type": {
-            "enum": [
-              "bug",
-              "story",
-              "tcase"
-            ]
-          },
-          "project": {
-            "type": "string"
-          },
-          "id": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "type",
-          "project",
-          "id"
-        ],
-        "additionalProperties": false
-      }
-    },
-    {
-      "id": "environment-plan",
-      "name": "生成环境计划",
-      "description": "从 hosts、覆盖与染色值生成网络环境计划；不应用配置。",
-      "command": "environment plan"
-    },
-    {
-      "id": "hassan-fetch",
-      "name": "获取 Hassan 环境 hosts",
-      "description": "只读获取明确环境的 hosts，输出可校验缓存、覆盖与染色计划。",
-      "command": "hassan fetch"
-    },
-    {
-      "id": "hassan-rules",
-      "name": "获取 Hassan 规则",
-      "description": "只读分页获取 Hassan 环境规则，不写入或同步远端。",
-      "command": "hassan rules"
-    },
-    {
-      "id": "hassan-import",
-      "name": "导入 Hassan 规则",
-      "description": "把 Hassan 规则转成 Vilox MockLibrary 文档。",
-      "command": "hassan import"
-    },
-    {
-      "id": "ad-correlate",
-      "name": "注入广告关联 ID",
-      "description": "在明确 JSON 指针位置注入本次关联 ID，保留其余大整数。",
-      "command": "ad correlate"
-    },
-    {
-      "id": "wise-audit",
-      "name": "审计 wise 上报字段",
-      "description": "对一份封闭抓包窗口逐字段精确审计 wise 上报字节，保留大整数精度。",
-      "command": "wise audit"
-    },
-    {
-      "id": "image-preview",
-      "name": "生成 AVIF 预览",
-      "description": "生成使用浏览器 AVIF 解码的独立预览文档。",
-      "command": "image preview"
-    },
-    {
-      "id": "mock-error",
-      "name": "输出 Mock 业务错误",
-      "description": "输出通用 NetworkMockResponse 业务错误响应，不应用规则。",
-      "command": "mock error"
-    },
-    {
-      "id": "headers-decode",
-      "name": "解码 x-bili 元数据",
-      "description": "解码 x-bili 二进制元数据及 gRPC 状态明细。",
-      "command": "headers decode"
-    },
-    {
-      "id": "grpc-encode",
-      "name": "编码 gRPC 消息",
-      "description": "把 JSON 消息编码为显式 gRPC 帧或裸 protobuf。",
-      "command": "grpc encode"
-    },
-    {
-      "id": "grpc-decode",
-      "name": "解码 gRPC 消息",
-      "description": "解码显式 gRPC 帧或裸 protobuf，支持多消息。",
-      "command": "grpc decode"
-    },
-    {
-      "id": "schema-compile",
-      "name": "编译 proto 闭包",
-      "description": "把显式 proto 源码闭包导出为描述符。",
-      "command": "schema compile"
-    },
-    {
-      "id": "method-resolve",
-      "name": "解析 gRPC 方法消息",
-      "description": "按请求路径及方向解析消息类型，保留两条业务映射。",
-      "command": "method resolve"
-    },
-    {
-      "id": "export-grpcurl",
-      "name": "导出 grpcurl 命令",
-      "description": "导出 grpcurl 命令、完整描述符与 JSON 请求，不执行命令。",
-      "command": "export grpcurl"
-    },
-    {
-      "id": "moss-rewrite",
-      "name": "重写 Moss Any 消息",
-      "description": "替换 BroadcastFrame 的已知 Any 消息并重新打包。",
-      "command": "moss rewrite"
-    },
-    {
-      "id": "moss-decode",
-      "name": "解包 Moss 帧",
-      "description": "解包一个完整 BroadcastFrame，保留未知 Any 原始数据。",
-      "command": "moss decode"
-    },
-    {
-      "id": "neuron-query",
-      "name": "筛选 Neuron 埋点",
-      "description": "按 eventId 和 extendedFields 筛选完整批次中的埋点。",
-      "command": "neuron query"
-    },
-    {
-      "id": "flow-decode",
-      "name": "解析 flow 业务详情",
-      "description": "解析调用方已授权提供的完整 flow payload，返回声明的业务详情 sections。",
-      "command": "flow decode"
-    },
-    {
-      "id": "goblin",
-      "name": "调用 App 内 Goblin",
-      "description": "按设备转发连接被测 App 的 GoblinX SDK，执行一次工具调用并返回结果。",
-      "command": "goblin",
-      "input": {
-        "type": "object",
-        "properties": {
-          "device": {
-            "type": "object",
-            "properties": {
-              "deviceId": {
-                "type": "string"
-              },
-              "platform": {
-                "type": "string"
-              },
-              "kind": {
-                "type": "string"
-              },
-              "debugTarget": {
-                "type": "string"
-              },
-              "appId": {
-                "type": "string"
-              }
-            },
-            "required": [
-              "deviceId",
-              "platform",
-              "kind",
-              "debugTarget",
-              "appId"
-            ]
-          },
-          "tool": {
-            "type": "string"
-          },
-          "args": {
-            "type": "object"
-          }
-        },
-        "required": [
-          "device",
-          "tool"
-        ],
-        "additionalProperties": false
-      }
-    }
-  ],
-  "operations": [
     {
       "id": "fawkes.download",
       "name": "下载 Fawkes 构建",
@@ -938,6 +724,37 @@
       "cli": {
         "namespace": "bilibili",
         "action": "export-curl"
+      }
+    },
+    {
+      "id": "export.grpcurl",
+      "name": "导出 grpcurl 命令",
+      "effect": "read",
+      "command": "export grpcurl",
+      "description": "导出 grpcurl 命令、完整描述符与 JSON 请求，不执行命令。",
+      "input": {
+        "type": "object",
+        "properties": {
+          "flow": {
+            "type": "object"
+          },
+          "bodyBase64": {
+            "type": "string"
+          },
+          "descriptorBase64": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "flow",
+          "bodyBase64",
+          "descriptorBase64"
+        ],
+        "additionalProperties": false
+      },
+      "cli": {
+        "namespace": "bilibili",
+        "action": "export-grpcurl"
       }
     },
     {

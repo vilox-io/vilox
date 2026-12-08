@@ -9,7 +9,7 @@ import {
 } from "../../recording-client";
 import { actOnDevice } from "../device/contracts";
 import { deviceName } from "../../device-display";
-import type { DeviceLite } from "./api";
+import type { CaseStep, DeviceLite } from "./api";
 import { Preview } from "../../Preview";
 import { canvasPoint } from "../../geometry";
 
@@ -20,7 +20,7 @@ export function RecordingDrawer({
   online,
   devices,
   path,
-  fromStep,
+  steps,
   onFinished,
   subscribeEngineEvents,
 }: {
@@ -30,17 +30,26 @@ export function RecordingDrawer({
   online: boolean;
   devices: DeviceLite[];
   path: string;
-  fromStep?: number;
+  steps: CaseStep[];
   onFinished: (path: string) => void;
   subscribeEngineEvents: (listener: (event: { kind?: string; data?: unknown }) => void) => () => void;
 }) {
   const [deviceId, setDeviceId] = useState(devices[0]?.deviceId ?? "");
+  const [selectedStep, setSelectedStep] = useState<number>();
   const [recordingId, setRecordingId] = useState("");
   const [state, setState] = useState<CaseRecordingState>("recording");
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [screenSize, setScreenSize] = useState<[number, number]>([0, 0]);
+  const fromStep = selectedStep ?? steps.at(-1)?.index;
+  const startDisabledReason = !online
+    ? "引擎未连接"
+    : !deviceId
+      ? "先选择设备"
+      : fromStep === undefined
+        ? "用例没有可补录的线性操作"
+        : undefined;
   const stage = useRef<HTMLDivElement>(null);
   const gesture = useRef<{
     pointerId: number;
@@ -57,15 +66,20 @@ export function RecordingDrawer({
 
   useEffect(() => {
     if (!open) return;
+    setSelectedStep(undefined);
     setRecordingId("");
     setState("recording");
     setText("");
     setError("");
     setScreenSize([0, 0]);
+  }, [open]);
+
+  useEffect(() => {
+    if (!open || recordingId || busy) return;
     setDeviceId(current => devices.some(device => device.deviceId === current)
       ? current
       : devices[0]?.deviceId ?? "");
-  }, [open, devices]);
+  }, [open, devices, recordingId, busy]);
 
   useEffect(() => {
     if (!open || !recordingId) return;
@@ -82,14 +96,14 @@ export function RecordingDrawer({
   }, [open, recordingId, subscribeEngineEvents]);
 
   async function start() {
-    if (!deviceId || busy || !online) return;
+    if (!deviceId || busy || !online || fromStep === undefined) return;
     setBusy(true);
     setError("");
     try {
       const result = await startCaseRecording(workspace, {
         deviceId,
         path,
-        ...(fromStep === undefined ? {} : { fromStep }),
+        fromStep,
       });
       setRecordingId(result.recordingId);
       setState(result.state);
@@ -187,7 +201,7 @@ export function RecordingDrawer({
     <Drawer
       open={open}
       onClose={close}
-      title={fromStep === undefined ? "录制用例" : "从这一步后补录"}
+      title="补录操作"
       width={620}
       footer={
         <>
@@ -195,28 +209,31 @@ export function RecordingDrawer({
           <Button variant="secondary" onClick={close} disabled={busy}>关闭</Button>
           {recordingId
             ? <Button variant="primary" icon={<Square size={16} strokeWidth={1.75} />} disabled={busy || state === "preparing"} disabledReason={state === "preparing" ? "前缀步骤执行中" : undefined} onClick={() => void stop()}>{busy ? "保存中…" : state === "preparing" ? "准备中…" : "结束并保存"}</Button>
-            : <Button variant="primary" icon={<CircleDot size={16} strokeWidth={1.75} />} disabled={!online || !deviceId || busy} disabledReason={!online ? "引擎未连接" : !deviceId ? "先选择设备" : undefined} onClick={() => void start()}>{busy ? "开始中…" : "开始录制"}</Button>}
+            : <Button variant="primary" icon={<CircleDot size={16} strokeWidth={1.75} />} disabled={busy} disabledReason={startDisabledReason} onClick={() => void start()}>{busy ? "开始中…" : "开始录制"}</Button>}
         </>
       }
     >
       <div className="case-drawer-stack">
         {devices.length ? (
           <Field label="设备">
-            <select value={deviceId} disabled={Boolean(recordingId)} onChange={event => setDeviceId(event.target.value)}>
+            <select value={deviceId} disabled={Boolean(recordingId) || busy} onChange={event => setDeviceId(event.target.value)}>
               {devices.map(device => <option key={device.deviceId} value={device.deviceId}>{deviceName(device)}</option>)}
             </select>
           </Field>
         ) : <p className="case-muted-line">没有可用设备。请先在设备页连接或准备设备。</p>}
-        {!recordingId && (
-          <div className="case-record-note">
-            <CircleDot size={16} strokeWidth={1.75} />
-            <span>
-              {fromStep === undefined
-                ? "开始后在这台设备上操作，结束时写入当前用例。"
-                : "先执行到所选步骤，再开始记录新的操作。"}
-            </span>
-          </div>
-        )}
+        {!recordingId && (steps.length > 0 ? (
+          <Field label="在所选操作之后补录" hint="设备先回放到所选操作，然后开始录制。">
+            <select value={fromStep} disabled={busy} onChange={event => setSelectedStep(Number(event.target.value))}>
+              {steps.map(step => (
+                <option key={step.index} value={step.index}>
+                  {step.index + 1}. {step.operation}{step.target ? ` ${step.target}` : ""}
+                </option>
+              ))}
+            </select>
+          </Field>
+        ) : (
+          <p className="case-muted-line">用例没有可补录的线性操作。</p>
+        ))}
         {error && <p className="case-error-text" role="alert">{error}</p>}
         {recordingId && state === "preparing" && (
           <p className="case-muted-line">正在执行前缀步骤，完成后自动开始录制。</p>

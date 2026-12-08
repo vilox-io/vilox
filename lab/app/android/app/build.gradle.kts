@@ -3,7 +3,7 @@ android {
     namespace = "dev.vilox.lab"
     compileSdk = 36
     buildToolsVersion = "36.0.0"
-    defaultConfig { applicationId = "dev.vilox.lab"; minSdk = 26; targetSdk = 35; versionCode = 4; versionName = "1.1.1" }
+    defaultConfig { applicationId = "dev.vilox.lab"; minSdk = 26; targetSdk = 35; versionCode = 4; versionName = "0.0.1" }
     buildFeatures { compose = true }
     // Keep the Release settings for Lab and give internal DOM acceptance
     // its own debuggable APK with the same local signing certificate.

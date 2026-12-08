@@ -46,6 +46,7 @@ export const SETTINGS_TABS = {
   appearance: "外观",
   model: "AI 模型",
   env: "环境变量",
+  catalog: "目录源",
   workspace: "工作区",
   about: "关于与更新",
 } as const;

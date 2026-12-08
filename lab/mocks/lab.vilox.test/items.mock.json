@@ -1,0 +1,44 @@
+{
+  "ruleId": "mock_rule_4ceda0656809b6f7d19e2330056bbf9b",
+  "name": "items",
+  "match": {
+    "method": "GET",
+    "host": "lab.vilox.test",
+    "path": "/api/items"
+  },
+  "responses": [
+    {
+      "kind": "patch",
+      "responseId": "mock_response_a7ceff5d9d4e257124eb8335f3bac32d",
+      "name": "items",
+      "jsonPatches": [
+        {
+          "op": "replace",
+          "path": "/items",
+          "value": [
+            {
+              "id": 42,
+              "title": "Mock item2"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "replace",
+      "responseId": "mock_response_3eee07f6fc1c32db8c538fcc09df9448",
+      "name": "items-2",
+      "status": 200,
+      "headers": {
+        "Content-Type": [
+          "application/json; charset=utf-8"
+        ],
+        "Date": [
+          "Tue, 08 Dec 2026 09:32:27 GMT"
+        ]
+      },
+      "body": "{\"items\":[{\"id\":0,\"title\":\"Item 0\"},{\"id\":1,\"title\":\"Item 1\"},{\"id\":2,\"title\":\"Item 2\"}],\"page\":0,\"size\":3,\"total\":1000}\n",
+      "bodyKind": "json"
+    }
+  ]
+}

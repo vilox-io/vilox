@@ -5,6 +5,7 @@ import { Badge, Button, Dialog, Field, Skeleton, toast } from "../../ui";
 import {
   appendPublishRecord,
   applyMarketPlan,
+  entryKey,
   listCatalogSources,
   listMarketEntries,
   listWorkspaceCasePackages,
@@ -109,7 +110,7 @@ export function PublishWizard({
 }) {
   const [step, setStep] = useState(1);
   const [kind, setKind] = useState<PublishType>("case");
-  const [entryId, setEntryId] = useState("");
+  const [selection, setSelection] = useState("");
   const [sourceId, setSourceId] = useState("");
   const [entries, setEntries] = useState<MarketEntryDetail[]>([]);
   const [workspaceCases, setWorkspaceCases] = useState<WorkspaceCasePackage[]>([]);
@@ -121,8 +122,8 @@ export function PublishWizard({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
-  const catalogEntry = entries.find(item => item.entry.entryId === entryId)?.entry;
-  const workspaceCase = workspaceCases.find(item => item.packageId === entryId);
+  const catalogEntry = entries.find(item => entryKey(item.entry) === selection)?.entry;
+  const workspaceCase = workspaceCases.find(item => item.packageId === selection);
   const selectedEntry: CatalogEntryRef | undefined = kind === "case"
     ? workspaceCase && {
         sourceId: "",
@@ -136,22 +137,22 @@ export function PublishWizard({
   const selectedInfo = publishSources.find(source => source.sourceId === sourceId)
     ?? publishSources.find(source => source.sourceId === catalogEntry?.sourceId)
     ?? publishSources[0];
-  const selectedSource: CatalogSource | undefined = selectedInfo && {
+  const manifestFileName = kind === "case" ? "case.json" : kind === "plugin" ? "plugin.json" : "asset.json";
+  const manifestPath = [selectedInfo?.directory, selectedEntry?.entryId, manifestFileName]
+    .filter((segment): segment is string => Boolean(segment) && segment !== ".")
+    .join("/");
+  const selectedSource: CatalogSource | undefined = selectedInfo && selectedEntry && {
     sourceId: selectedInfo.sourceId,
-    kind: kind === "case" ? "gitlab-cases" : kind === "plugin" ? "vilox-native" : "gitlab-resources",
+    kind,
     repository: selectedInfo.repository,
-    branch: selectedInfo.ref || "main",
-    manifestPath: kind === "case"
-      ? `${entryId}/case.json`
-      : kind === "plugin"
-        ? entryId
-        : `${entryId}/asset.json`,
+    branch: selectedInfo.ref,
+    manifestPath,
     enabled: true,
   };
   const missingPluginVendor = Boolean(
     kind === "plugin"
     && preview
-    && !preview.files.some(file => file.path === `${entryId}/vendor/modules.txt`),
+    && !preview.files.some(file => file.path === preview.targetSource.manifestPath.replace(/plugin\.json$/, "vendor/modules.txt")),
   );
   const blockers = conflictCount(plan) + missingPermissions(plan).length;
   const apiAvailable = online;
@@ -163,7 +164,8 @@ export function PublishWizard({
     setEntriesError("");
     setEntries([]);
     setWorkspaceCases([]);
-    setEntryId("");
+    setSelection("");
+    setSourceId("");
     setPlan(undefined);
     setPreview(undefined);
     const loadEntries = kind === "case"
@@ -171,7 +173,7 @@ export function PublishWizard({
       : listMarketEntries(kind as MarketKind).then(setEntries);
     void Promise.all([
       loadEntries,
-      listCatalogSources().then(setSources).catch(() => setSources([])),
+      listCatalogSources(workspace).then(setSources),
     ])
       .catch(cause => setEntriesError(cause instanceof Error ? cause.message : "读取发布内容失败"))
       .finally(() => setEntriesLoading(false));
@@ -180,7 +182,7 @@ export function PublishWizard({
   function reset() {
     setStep(1);
     setKind("case");
-    setEntryId("");
+    setSelection("");
     setSourceId("");
     setPlan(undefined);
     setPreview(undefined);
@@ -190,7 +192,7 @@ export function PublishWizard({
 
   function chooseKind(next: PublishType) {
     setKind(next);
-    setEntryId("");
+    setSelection("");
     setSourceId("");
     setPlan(undefined);
     setPreview(undefined);
@@ -204,7 +206,7 @@ export function PublishWizard({
 
   function next() {
     if (step === 1) {
-      if (!entryId) {
+      if (!selectedEntry) {
         setError("先选择要发布的内容。");
         return;
       }
@@ -235,7 +237,8 @@ export function PublishWizard({
     try {
       const requestPreview = publishPreview(selectedEntry, selectedSource);
       const nextPlan = await planPublish(workspace, selectedEntry, requestPreview);
-      setPreview(nextPlan.publishPreview ?? requestPreview);
+      if (!nextPlan.publishPreview) throw new Error("Engine 未返回发布预览");
+      setPreview(nextPlan.publishPreview);
       setPlan(nextPlan);
       setStep(3);
     } catch (cause) {
@@ -394,8 +397,8 @@ export function PublishWizard({
                       <button
                         type="button"
                         key={item.packageId}
-                        className={"market-publish-entry" + (entryId === item.packageId ? " is-selected" : "")}
-                        onClick={() => setEntryId(item.packageId)}
+                        className={"market-publish-entry" + (selection === item.packageId ? " is-selected" : "")}
+                        onClick={() => setSelection(item.packageId)}
                       >
                         <span>
                           <strong>{item.title}</strong>
@@ -416,10 +419,10 @@ export function PublishWizard({
                     {entries.map(item => (
                       <button
                         type="button"
-                        key={item.entry.entryId}
-                        className={"market-publish-entry" + (entryId === item.entry.entryId ? " is-selected" : "")}
+                        key={entryKey(item.entry)}
+                        className={"market-publish-entry" + (selection === entryKey(item.entry) ? " is-selected" : "")}
                         onClick={() => {
-                          setEntryId(item.entry.entryId);
+                          setSelection(entryKey(item.entry));
                           setSourceId(item.entry.sourceId);
                         }}
                       >
@@ -447,7 +450,7 @@ export function PublishWizard({
             <Field label="目标源">
               <select
                 className="market-select"
-                value={sourceId || (publishSources[0]?.sourceId ?? "")}
+                value={selectedInfo?.sourceId ?? ""}
                 onChange={event => setSourceId(event.target.value)}
               >
                 {publishSources.map(source => (
@@ -459,21 +462,20 @@ export function PublishWizard({
             </Field>
             {!publishSources.length && !entriesLoading && (
               <p className="market-error-text" role="alert">
-                没有接受{typeLabel[kind]}发布的目录源。检查 catalog.sources 中的 publishes 配置。
+                没有接受{typeLabel[kind]}发布的目录源。请检查目录源配置。
               </p>
             )}
             {selectedSource && (
               <div className="market-source-note">
                 <GitBranch size={16} strokeWidth={1.75} />
                 <span>
-                  将基于 <strong>{selectedSource.branch}</strong> 创建发布分支，并写入
-                  <code>{selectedSource.manifestPath}</code>。
+                  目标分支为 <strong>{selectedSource.branch}</strong>。
                 </span>
               </div>
             )}
             {kind === "plugin" && (
               <p className="market-muted">
-                插件目标源必须是 catalog.sources 中 Publishes 含 plugin 的源。生成预览后还会检查实际待发布文件是否包含 vendor/modules.txt。
+                待发布的插件源码需包含 vendor/modules.txt。
               </p>
             )}
           </div>

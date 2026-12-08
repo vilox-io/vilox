@@ -2,9 +2,7 @@ package bilibili
 
 import (
 	"bytes"
-	"crypto/sha256"
 	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,7 +12,7 @@ import (
 	"sort"
 	"strings"
 
-	"dev.vilox/engine/extensions/bilibili/internal/netplane"
+	"dev.vilox/engine/netplane"
 )
 
 // WiseKind describes one original Popular case family. Events is empty for the
@@ -139,11 +137,6 @@ type WiseAuditResult struct {
 	Notes                                   []string             `json:"notes"`
 }
 
-func sha256Hex(raw []byte) string {
-	sum := sha256.Sum256(raw)
-	return hex.EncodeToString(sum[:])
-}
-
 // AuditWise reproduces oracle.py's byte-level field audit. Numbers decode
 // through json.Decoder.UseNumber and canonicalize with full precision, so a
 // 64-bit advertising identifier survives instead of collapsing through a
@@ -172,7 +165,7 @@ func AuditWise(input WiseAuditInput) (WiseAuditResult, error) {
 	if err != nil {
 		return WiseAuditResult{}, err
 	}
-	if input.CaptureSHA256 != "" && !strings.EqualFold(input.CaptureSHA256, sha256Hex(captured.RawCapture)) {
+	if input.CaptureSHA256 != "" && !strings.EqualFold(input.CaptureSHA256, SHA256Hex(captured.RawCapture)) {
 		return WiseAuditResult{}, errors.New("WISE_AUDIT_CAPTURE_BYTES_CHANGED")
 	}
 	if err := pinCaptureWindows(captured.Window, input.CaptureWindows); err != nil {
@@ -325,7 +318,7 @@ func compareUpload(request wiseCapturedRequest, upload map[string]json.RawMessag
 	}
 	report := WiseMatchingReport{
 		FlowID: request.Flow.FlowID, UploadIndex: index, Event: event,
-		RawBodySHA256: sha256Hex(raw), DecodedBodySHA256: sha256Hex(body),
+		RawBodySHA256: SHA256Hex(raw), DecodedBodySHA256: SHA256Hex(body),
 		ContentEncoding: encoding, EvidenceRefs: request.EvidenceRefs,
 		FieldComparisons: []WiseFieldComparison{}, OriginalFieldSubsetPasses: true,
 	}
@@ -420,7 +413,7 @@ func assembleResult(input WiseAuditInput, captured wiseCapturedWindow, kind Wise
 		RuntimeBusinessAccepted:                 false,
 		GoRuntime:                               runtime.Version(),
 		Capture: map[string]any{
-			"sha256": sha256Hex(captured.RawCapture), "window": captured.Window, "complete": true,
+			"sha256": SHA256Hex(captured.RawCapture), "window": captured.Window, "complete": true,
 		},
 		Notes: []string{
 			"Uses lossless UseNumber scalar normalization and string equality to reproduce the original helper comparison; it never imports or executes old pytest/helper code.",

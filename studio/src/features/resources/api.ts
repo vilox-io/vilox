@@ -38,10 +38,20 @@ export interface ResourceView {
 export interface ResourceSnapshot {
   generatedFrom: string;
   resources: ResourceView[];
+  problems: ResourceSourceProblem[];
+}
+
+export interface ResourceSourceProblem {
+  sourceId: string;
+  path?: string;
+  problem: string;
 }
 
 export async function loadResources(): Promise<ResourceSnapshot> {
-  const entries = await call("catalog.list", "", { kind: "resource" });
+  const [entries, sources] = await Promise.all([
+    call("catalog.list", "", { kind: "resource" }),
+    call("catalog.sources", "", {}),
+  ]);
   return {
     generatedFrom: "catalog.list",
     resources: entries.map((entry) => {
@@ -82,6 +92,18 @@ export async function loadResources(): Promise<ResourceSnapshot> {
         },
       };
     }),
+    problems: sources
+      .filter(source => source.kind === "resource")
+      .flatMap(source => [
+        ...(source.error
+          ? [{ sourceId: source.sourceId, problem: source.error }]
+          : []),
+        ...(source.problems ?? []).map(problem => ({
+          sourceId: source.sourceId,
+          path: problem.path,
+          problem: problem.problem,
+        })),
+      ]),
   };
 }
 

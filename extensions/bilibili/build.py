@@ -26,7 +26,7 @@ def build(output: Path):
         shutil.copytree(source / "examples", package / "examples")
         subprocess.run(
             ["go", "build", "-trimpath", "-o", str(package / "vilox-bilibili"),
-             "./cmd/vilox-bilibili"],
+             "."],
             cwd=source, check=True,
             env={**os.environ, "CGO_ENABLED": "0"},
         )

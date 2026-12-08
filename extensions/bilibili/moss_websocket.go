@@ -11,9 +11,9 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"dev.vilox/engine/contracts"
+	"dev.vilox/engine/decoderstream"
 	"dev.vilox/engine/extensions/bilibili/internal/bilibili"
-	"dev.vilox/engine/internal/contracts"
-	"dev.vilox/engine/internal/extensions"
 )
 
 type mossWebsocketFrame struct {
@@ -136,7 +136,7 @@ func (d *mossWebsocket) inflate(body []byte) ([]byte, error) {
 	}
 	return decoded, nil
 }
-func (s *flowStream) frames(chunk extensions.DecoderStreamChunk) ([]bilibili.FlowSection, error) {
+func (s *flowStream) frames(chunk decoderstream.DecoderStreamChunk) ([]bilibili.FlowSection, error) {
 	var batch struct {
 		Version   int                  `json:"version"`
 		Frames    []mossWebsocketFrame `json:"frames"`
