@@ -478,7 +478,7 @@
        "type": {
         "type": "string",
         "enum": [
-         "operation",
+         "action",
          "command",
          "case",
          "helper",
@@ -491,7 +491,7 @@
          "protobuf-descriptor-set",
          "mock-rules"
         ],
-        "description": "Component classification owned by the source. Plugins emit operation or command; cases emit file roles case/helper/data/baseline/mock; resources emit the asset kind protocol/code/knowledge/protobuf-descriptor-set/mock-rules. Closed enum so scan output and frontend rendering stay consistent."
+        "description": "Component classification owned by the source. Plugins emit action or command; cases emit file roles case/helper/data/baseline/mock; resources emit the asset kind protocol/code/knowledge/protobuf-descriptor-set/mock-rules. Closed enum so scan output and frontend rendering stay consistent."
        },
        "name": {
         "type": "string",
@@ -596,9 +596,9 @@
     "kind": {
      "type": "string",
      "enum": [
-      "vilox-native",
-      "gitlab-cases",
-      "gitlab-resources"
+      "plugin",
+      "case",
+      "resource"
      ]
     },
     "repository": {
@@ -636,7 +636,11 @@
     },
     "kind": {
      "type": "string",
-     "minLength": 1
+     "enum": [
+      "plugin",
+      "case",
+      "resource"
+     ]
     },
     "name": {
      "type": "string"
@@ -647,11 +651,30 @@
     "ref": {
      "type": "string"
     },
+    "directory": {
+     "type": "string",
+     "description": "Directory inside the repository that holds the catalog entries. Entry manifests live at <directory>/<entryId>/<manifest>."
+    },
+    "publish": {
+     "type": "string",
+     "enum": [
+      "gitlab",
+      "gitlab-mr"
+     ],
+     "description": "Publish mode configured on this source. gitlab pushes directly when allowed; gitlab-mr always opens a merge request. Absent means read-only."
+    },
     "revision": {
      "type": "string"
     },
     "error": {
      "type": "string"
+    },
+    "problems": {
+     "type": "array",
+     "description": "Entries rejected by the source scanner while the source itself remained readable.",
+     "items": {
+      "$ref": "#/$defs/CatalogSourceProblem"
+     }
     },
     "publishes": {
      "type": "array",
@@ -675,9 +698,33 @@
    ],
    "additionalProperties": false
   },
+  "CatalogSourceProblem": {
+   "type": "object",
+   "properties": {
+    "entryId": {
+     "type": "string",
+     "description": "Entry directory name associated with the problem."
+    },
+    "path": {
+     "type": "string",
+     "minLength": 1,
+     "description": "Source-relative path of the rejected entry or manifest."
+    },
+    "problem": {
+     "type": "string",
+     "minLength": 1,
+     "description": "Scanner error explaining why the entry was rejected."
+    }
+   },
+   "required": [
+    "path",
+    "problem"
+   ],
+   "additionalProperties": false
+  },
   "ResourceInput": {
    "type": "object",
-   "description": "Named resource input declared by one plugin operation.",
+   "description": "Named resource input declared by one plugin action.",
    "properties": {
     "name": {
      "type": "string",
@@ -709,7 +756,7 @@
     "input": {
      "type": "string",
      "minLength": 1,
-     "description": "Fully qualified pluginId.operation/input reference, for example bilibili-protocol:grpc.decode/schema."
+     "description": "Fully qualified pluginId:action/input reference, for example acme-protocol:grpc.decode/schema."
     },
     "entryRef": {
      "$ref": "#/$defs/CatalogEntryRef"
@@ -1074,10 +1121,10 @@
      "items": {
       "type": "string",
       "minLength": 1,
-      "maxLength": 253
+      "maxLength": 2048
      },
      "maxItems": 256,
-     "description": "Hosts whose TLS traffic is decrypted and recorded. Wildcards use the form *.example.com; host:port narrows one entry to that exact destination port. Empty captures every host; other hosts pass through as raw TCP."
+     "description": "Capture targets: absolute HTTP(S) URLs match their exact path and optional query; a trailing * matches a path prefix. Host and host:port entries match the entire host. HTTPS connections are decrypted by host before URL paths can be selected. Empty does not enable capture by itself."
     }
    },
    "required": [
@@ -4744,49 +4791,6 @@
    ],
    "additionalProperties": false
   },
-  "AttemptPluginCallParams": {
-   "type": "object",
-   "properties": {
-    "pluginId": {
-     "type": "string",
-     "minLength": 1
-    },
-    "action": {
-     "type": "string",
-     "minLength": 1
-    },
-    "input": {
-     "type": "object",
-     "additionalProperties": true
-    }
-   },
-   "required": [
-    "pluginId",
-    "action"
-   ],
-   "additionalProperties": false
-  },
-  "AttemptPluginCall": {
-   "type": "object",
-   "properties": {
-    "attemptId": {
-     "type": "string",
-     "minLength": 1
-    },
-    "operation": {
-     "const": "plugin.call"
-    },
-    "params": {
-     "$ref": "#/$defs/AttemptPluginCallParams"
-    }
-   },
-   "required": [
-    "attemptId",
-    "operation",
-    "params"
-   ],
-   "additionalProperties": false
-  },
   "AttemptArtifactScreenshotParams": {
    "type": "object",
    "properties": {
@@ -6068,6 +6072,11 @@
    "properties": {
     "flowId": {
      "type": "string"
+    },
+    "runCell": {
+     "$ref": "#/$defs/RunFlowCell",
+     "x-preserve-presence": true,
+     "description": "Run cell containing the archived flow, when available."
     },
     "seq": {
      "type": "integer",
@@ -11915,12 +11924,6 @@
     "context": {
      "$ref": "#/$defs/PluginContext"
     },
-    "actions": {
-     "type": "array",
-     "items": {
-      "$ref": "#/$defs/PluginAction"
-     }
-    },
     "migrations": {
      "type": "array",
      "items": {
@@ -11939,11 +11942,11 @@
     "settingsPath": {
      "type": "string"
     },
-    "operations": {
+    "actions": {
      "type": "array",
-     "description": "Machine-readable operation contract declared by a schemaVersion 2 platform plugin.",
+     "description": "Machine-readable action contract declared by a platform plugin.",
      "items": {
-      "$ref": "#/$defs/PluginOperation"
+      "$ref": "#/$defs/PluginAction"
      }
     },
     "requires": {
@@ -11971,16 +11974,16 @@
    ],
    "additionalProperties": false
   },
-  "PluginOperation": {
+  "PluginAction": {
    "type": "object",
    "properties": {
     "id": {
      "type": "string",
-     "description": "Stable operation ID, such as build.list."
+     "description": "Stable action ID, such as build.list."
     },
     "name": {
      "type": "string",
-     "description": "Human-readable operation name."
+     "description": "Human-readable action name."
     },
     "description": {
      "type": "string"
@@ -11996,7 +11999,7 @@
     },
     "guard": {
      "type": "string",
-     "description": "Invocation guard required before running a write-level operation.",
+     "description": "Invocation guard required before running a write-level action.",
      "enum": [
       "none",
       "confirm",
@@ -12006,21 +12009,21 @@
     },
     "command": {
      "type": "string",
-     "description": "Command inside the plugin process that executes this operation."
+     "description": "Command inside the plugin process that executes this action."
     },
     "input": {
      "type": "object",
-     "description": "JSON schema of the operation input object.",
+     "description": "JSON schema of the action input object.",
      "additionalProperties": true
     },
     "output": {
      "type": "object",
-     "description": "JSON schema of the operation output object.",
+     "description": "JSON schema of the action output object.",
      "additionalProperties": true
     },
     "resourceInputs": {
      "type": "array",
-     "description": "Optional named resources resolved by the Engine for this operation.",
+     "description": "Optional named resources resolved by the Engine for this action.",
      "items": {
       "$ref": "#/$defs/ResourceInput"
      }
@@ -12030,7 +12033,7 @@
      "properties": {
       "namespace": {
        "type": "string",
-       "description": "CLI namespace this operation projects to, such as fawkes build."
+       "description": "CLI namespace this action projects to, such as mobile-ci build."
       },
       "action": {
        "type": "string",
@@ -12064,7 +12067,7 @@
     },
     "required": {
      "type": "boolean",
-     "description": "Whether the operation is disabled when the variable is missing."
+     "description": "Whether the action is disabled when the variable is missing."
     },
     "description": {
      "type": "string"
@@ -12395,33 +12398,6 @@
     "search",
     "read",
     "publish"
-   ],
-   "additionalProperties": false
-  },
-  "PluginAction": {
-   "type": "object",
-   "properties": {
-    "id": {
-     "type": "string"
-    },
-    "name": {
-     "type": "string"
-    },
-    "description": {
-     "type": "string"
-    },
-    "command": {
-     "type": "string"
-    },
-    "input": {
-     "type": "object",
-     "additionalProperties": true
-    }
-   },
-   "required": [
-    "id",
-    "name",
-    "command"
    ],
    "additionalProperties": false
   },
@@ -13717,6 +13693,30 @@
    ],
    "additionalProperties": false
   },
+  "RunFlowCell": {
+   "type": "object",
+   "description": "Run and cell that own archived capture evidence.",
+   "properties": {
+    "runId": {
+     "type": "string",
+     "minLength": 1
+    },
+    "caseId": {
+     "type": "string",
+     "minLength": 1
+    },
+    "deviceId": {
+     "type": "string",
+     "minLength": 1
+    }
+   },
+   "required": [
+    "runId",
+    "caseId",
+    "deviceId"
+   ],
+   "additionalProperties": false
+  },
   "RunApp": {
    "type": "object",
    "properties": {
@@ -13921,6 +13921,50 @@
    ],
    "additionalProperties": false,
    "description": "One artifact a test attached inside its cell."
+  },
+  "AttemptPluginCallParams": {
+   "type": "object",
+   "properties": {
+    "pluginId": {
+     "type": "string",
+     "minLength": 1
+    },
+    "action": {
+     "type": "string",
+     "minLength": 1,
+     "description": "Action ID declared by the plugin; the case runtime matches it against the actions contract."
+    },
+    "input": {
+     "type": "object",
+     "additionalProperties": true
+    }
+   },
+   "required": [
+    "pluginId",
+    "action"
+   ],
+   "additionalProperties": false
+  },
+  "AttemptPluginCall": {
+   "type": "object",
+   "properties": {
+    "attemptId": {
+     "type": "string",
+     "minLength": 1
+    },
+    "operation": {
+     "const": "plugin.call"
+    },
+    "params": {
+     "$ref": "#/$defs/AttemptPluginCallParams"
+    }
+   },
+   "required": [
+    "attemptId",
+    "operation",
+    "params"
+   ],
+   "additionalProperties": false
   }
  },
  "x-methods": {
@@ -15097,38 +15141,6 @@
     "additionalProperties": false
    }
   },
-  "run.step": {
-   "scope": "run",
-   "mutates": true,
-   "human": false,
-   "params": {
-    "type": "object",
-    "properties": {
-     "runId": {
-      "type": "string",
-      "description": "Run being stepped through."
-     },
-     "action": {
-      "type": "string",
-      "description": "pause, continue or next."
-     }
-    },
-    "required": [
-     "runId",
-     "action"
-    ],
-    "additionalProperties": true
-   },
-   "workspace": "required",
-   "cli": "run step",
-   "mcp": "vilox_run",
-   "description": "Pause, continue or advance a run one step.",
-   "mcpPolicy": "run",
-   "result": {
-    "type": "object",
-    "additionalProperties": true
-   }
-  },
   "run.triage": {
    "scope": "view",
    "mutates": false,
@@ -15173,7 +15185,7 @@
      },
      "cells": {
       "type": "array",
-      "description": "Test-level cells to export as {caseId, deviceId}, where caseId is the run case path#testId shown in result.json; a legacy caseId/deviceId string is also accepted. Omitted exports all evidence.",
+      "description": "Test-level cells to export as {caseId, deviceId}, where caseId is the run case path#testId shown in result.json. Omitted exports all evidence.",
       "items": {
        "oneOf": [
         {
@@ -15249,6 +15261,11 @@
      "deviceId": {
       "type": "string",
       "description": "Device to start proxying and capturing."
+     },
+     "studioSessionId": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Connected Studio session that owns this capture until the page disconnects."
      }
     },
     "required": [
@@ -15285,6 +15302,11 @@
      "deviceId": {
       "type": "string",
       "description": "Device to stop capturing."
+     },
+     "studioSessionId": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Release only capture owned by this Studio session."
      }
     },
     "required": [
@@ -15329,6 +15351,10 @@
      "sinceSeq": {
       "type": "integer",
       "description": "Only return flows with a sequence number above this value, for incremental polling."
+     },
+     "includeHistory": {
+      "type": "boolean",
+      "description": "Include recent run archives when sinceSeq is omitted."
      }
     },
     "required": [],
@@ -15346,6 +15372,34 @@
     }
    }
   },
+  "capture.clear": {
+   "scope": "network.manual",
+   "mutates": true,
+   "human": false,
+   "params": {
+    "type": "object",
+    "properties": {},
+    "required": [],
+    "additionalProperties": true
+   },
+   "workspace": "required",
+   "cli": "capture clear",
+   "mcp": "vilox_capture",
+   "description": "Clear the workspace live capture buffer. Run archives are immutable evidence and are not removed.",
+   "mcpPolicy": "network",
+   "result": {
+    "type": "object",
+    "properties": {
+     "cleared": {
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "cleared"
+    ],
+    "additionalProperties": false
+   }
+  },
   "capture.flow": {
    "scope": "network.manual",
    "mutates": false,
@@ -15355,7 +15409,10 @@
     "properties": {
      "flowId": {
       "type": "string",
-      "description": "Flow ID from capture.flows."
+      "description": "Flow ID from capture.flows or the selected run cell."
+     },
+     "runCell": {
+      "$ref": "#/$defs/RunFlowCell"
      }
     },
     "required": [
@@ -15366,7 +15423,7 @@
    "workspace": "required",
    "cli": "capture flow",
    "mcp": "vilox_capture",
-   "description": "Read one captured flow with decoded bodies.",
+   "description": "Read one captured flow with decoded bodies from current capture or a run cell.",
    "mcpPolicy": "network",
    "result": {
     "$ref": "#/$defs/Flow"
@@ -15548,6 +15605,9 @@
       "type": "string",
       "description": "Captured flow ID to derive the rule from."
      },
+     "runCell": {
+      "$ref": "#/$defs/RunFlowCell"
+     },
      "patch": {
       "description": "Optional single field override {fieldPath, value}; produces a patch response instead of a replace response.",
       "$ref": "#/$defs/MockFlowPatch"
@@ -15646,7 +15706,7 @@
     "properties": {
      "hosts": {
       "type": "array",
-      "description": "New capture host allowlist; omitted reads the current list.",
+      "description": "New capture target list, including HTTP(S) URLs; omitted reads the current list.",
       "items": {
        "type": "string"
       }
@@ -15658,7 +15718,7 @@
    "workspace": "required",
    "cli": "env hosts",
    "mcp": "vilox_env",
-   "description": "Read or replace capture host allowlist.",
+   "description": "Read or replace capture targets.",
    "mcpPolicy": "network",
    "result": {
     "type": "array",
@@ -15996,6 +16056,169 @@
     }
    }
   },
+  "catalog.source.add": {
+   "scope": "view",
+   "mutates": true,
+   "human": false,
+   "params": {
+    "type": "object",
+    "properties": {
+     "sourceId": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Stable identifier for this source. Reusing an existing id replaces that source's configuration."
+     },
+     "kind": {
+      "type": "string",
+      "enum": [
+       "plugin",
+       "case",
+       "resource"
+      ],
+      "description": "Entry kind this source catalogs."
+     },
+     "repository": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Git repository URL or local path to clone the catalog from."
+     },
+     "ref": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Branch or ref to track."
+     },
+     "name": {
+      "type": "string",
+      "description": "Display name. Defaults to sourceId."
+     },
+     "directory": {
+      "type": "string",
+      "description": "Directory inside the repository that holds entries. Defaults to plugins/cases/assets by kind."
+     },
+     "publish": {
+      "type": "string",
+      "enum": [
+       "gitlab",
+       "gitlab-mr"
+      ],
+      "description": "Publish mode. gitlab pushes directly when allowed; gitlab-mr always opens a merge request. Omit for a read-only source."
+     }
+    },
+    "required": [
+     "sourceId",
+     "kind",
+     "repository",
+     "ref"
+    ],
+    "additionalProperties": false
+   },
+   "workspace": "optional",
+   "cli": "catalog source add",
+   "mcp": "vilox_catalog",
+   "description": "Add a Git catalog source, or replace the configuration of an existing source with the same id. The catalog refreshes immediately.",
+   "mcpPolicy": "view",
+   "result": {
+    "$ref": "#/$defs/CatalogSourceInfo"
+   }
+  },
+  "catalog.source.remove": {
+   "scope": "view",
+   "mutates": true,
+   "human": false,
+   "params": {
+    "type": "object",
+    "properties": {
+     "sourceId": {
+      "type": "string",
+      "minLength": 1
+     }
+    },
+    "required": [
+     "sourceId"
+    ],
+    "additionalProperties": false
+   },
+   "workspace": "optional",
+   "cli": "catalog source remove",
+   "mcp": "vilox_catalog",
+   "description": "Remove a configured catalog source. Entries already installed into workspaces are not affected.",
+   "mcpPolicy": "view",
+   "result": {
+    "type": "object",
+    "properties": {
+     "removed": {
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "removed"
+    ],
+    "additionalProperties": false
+   }
+  },
+  "catalog.caseSource.get": {
+   "scope": "view",
+   "mutates": false,
+   "human": false,
+   "params": {
+    "type": "object",
+    "properties": {},
+    "required": [],
+    "additionalProperties": false
+   },
+   "workspace": "required",
+   "cli": "catalog case-source get",
+   "mcp": "vilox_catalog",
+   "description": "Read which case source the workspace case center is bound to. Empty sourceId means unbound.",
+   "mcpPolicy": "view",
+   "result": {
+    "type": "object",
+    "properties": {
+     "sourceId": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "sourceId"
+    ],
+    "additionalProperties": false
+   }
+  },
+  "catalog.caseSource.set": {
+   "scope": "view",
+   "mutates": true,
+   "human": false,
+   "params": {
+    "type": "object",
+    "properties": {
+     "sourceId": {
+      "type": "string",
+      "description": "Configured kind=case source to bind the workspace case center to. Empty unbinds."
+     }
+    },
+    "required": [
+     "sourceId"
+    ],
+    "additionalProperties": false
+   },
+   "workspace": "required",
+   "cli": "catalog case-source set",
+   "mcp": "vilox_catalog",
+   "description": "Bind the workspace case center to a configured case source so its cases can be browsed, installed and published. Empty sourceId unbinds.",
+   "mcpPolicy": "view",
+   "result": {
+    "type": "object",
+    "properties": {
+     "sourceId": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "sourceId"
+    ],
+    "additionalProperties": false
+   }
+  },
   "catalog.get": {
    "scope": "view",
    "mutates": false,
@@ -16318,7 +16541,7 @@
     "$ref": "#/$defs/InstalledPlugin"
    }
   },
-  "plugin.call": {
+  "plugin.invoke": {
    "scope": "view",
    "mutates": true,
    "human": false,
@@ -16331,11 +16554,11 @@
      },
      "action": {
       "type": "string",
-      "description": "Action name declared by the plugin."
+      "description": "Action ID declared in the plugin manifest actions contract, such as build.list."
      },
      "input": {
       "type": "object",
-      "description": "Action input object.",
+      "description": "Action input object validated against the declared input schema.",
       "additionalProperties": true
      }
     },
@@ -16346,46 +16569,9 @@
     "additionalProperties": true
    },
    "workspace": "optional",
-   "cli": "plugin call",
-   "mcp": "vilox_plugin",
-   "description": "Call a plugin-declared action.",
-   "mcpPolicy": "view",
-   "result": {
-    "type": "object",
-    "additionalProperties": true
-   }
-  },
-  "plugin.invoke": {
-   "scope": "view",
-   "mutates": true,
-   "human": false,
-   "params": {
-    "type": "object",
-    "properties": {
-     "pluginId": {
-      "type": "string",
-      "description": "Plugin ID."
-     },
-     "operation": {
-      "type": "string",
-      "description": "Operation ID declared in the plugin manifest operations contract, such as build.list."
-     },
-     "input": {
-      "type": "object",
-      "description": "Operation input object validated against the declared input schema.",
-      "additionalProperties": true
-     }
-    },
-    "required": [
-     "pluginId",
-     "operation"
-    ],
-    "additionalProperties": true
-   },
-   "workspace": "optional",
    "cli": "plugin invoke",
    "mcp": "vilox_plugin",
-   "description": "Invoke a plugin operation declared in the operations contract; backs the vilox <platform> CLI projection.",
+   "description": "Invoke a plugin action declared in the actions contract; backs the vilox <platform> CLI projection.",
    "mcpPolicy": "view",
    "result": {
     "type": "object",
@@ -16863,7 +17049,7 @@
    "workspace": "required",
    "cli": "model set",
    "mcp": "vilox_model",
-   "description": "Update model settings: edit or create connections, switch capability bindings, or remove connections. The flat form edits the generate-bound connection for backward compatibility.",
+   "description": "Update model settings: edit or create connections, switch capability bindings, or remove connections. Without connection-management fields, the flat form edits the generate-bound connection.",
    "mcpPolicy": "view",
    "result": {
     "$ref": "#/$defs/ModelSettings"

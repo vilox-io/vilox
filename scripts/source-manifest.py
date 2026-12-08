@@ -9,11 +9,11 @@ import sys
 ROOT = Path(__file__).resolve().parent.parent
 SOURCE_ROOTS = (
     '.codex-plugin', '.github', 'contracts', 'studio', 'device', 'docs',
-    'fixtures', 'engine', 'extensions', 'packaging', 'scripts', 'skills', 'third_party', 'worker',
+    'engine', 'extensions', 'packaging', 'scripts', 'skills', 'third_party', 'worker',
 )
 ROOT_FILES = (
     '.gitignore', '.mcp.json', 'CHANGELOG.md', 'CONTRIBUTING.md', 'LICENSE',
-    'Makefile', 'NOTICE', 'README.md', 'SECURITY.md',
+    'Makefile', 'NOTICE', 'README.md', 'README.zh-CN.md', 'SECURITY.md',
 )
 IGNORED = {
     'node_modules', '.toolchains', '.checks', 'dist', 'target', 'build',

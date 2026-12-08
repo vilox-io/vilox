@@ -1,6 +1,6 @@
 {
   "name": "vilox",
-  "version": "1.1.1",
+  "version": "0.0.1",
   "description": "通过 MCP 或 CLI 调用 Vilox，在 Android、iOS 和 HarmonyOS 设备上验证移动 App。",
   "author": {
     "name": "Vilox"

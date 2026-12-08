@@ -167,8 +167,8 @@ g += ['type MethodInfo struct { Scope string; Mutates bool; Human bool; Workspac
 for k,v in methodmeta.items():g.append(f'{json.dumps(k)}: {{{json.dumps(v["scope"])}, {str(v["mutates"]).lower()}, {str(v["human"]).lower()}, '+', '.join(json.dumps(v[x]) for x in ['workspace','cli','mcp','mcpPolicy','description','lifetime'])+', '+str(v['destructive']).lower()+'},')
 g.append('}')
 gofmt=subprocess.run(['gofmt'],input='\n'.join(g).encode(),stdout=subprocess.PIPE,check=True).stdout
-out['engine/internal/contracts/generated.go']=gofmt
-out['engine/internal/contracts/schema.json']=raw
+out['engine/contracts/generated.go']=gofmt
+out['engine/contracts/schema.json']=raw
 out['contracts/generated/protocol.ts']=('\n'.join(ts)+'\n'+f'export const METHODS = {json.dumps(methodmeta,separators=(",",":"))} as const;\n').encode()
 out['contracts/generated/schema.json']=raw
 out['contracts/generated/native-schema.json']=native_raw
@@ -220,7 +220,7 @@ for platform,patterns in native_patterns.items():
  out[identity_paths[platform]]=content.encode()
 out['contracts/generated/native-source-manifest.json']=(json.dumps(native_manifest,indent=2)+'\n').encode()
 native_go='\nvar NativeSourceHashes=map[string]string{'+','.join(json.dumps(k)+':'+json.dumps(v) for k,v in native_hashes.items())+'}\n'
-out['engine/internal/contracts/generated.go']=subprocess.run(['gofmt'],input=out['engine/internal/contracts/generated.go']+native_go.encode(),stdout=subprocess.PIPE,check=True).stdout
+out['engine/contracts/generated.go']=subprocess.run(['gofmt'],input=out['engine/contracts/generated.go']+native_go.encode(),stdout=subprocess.PIPE,check=True).stdout
 manifest={p:hashlib.sha256(b).hexdigest() for p,b in out.items()}
 out['contracts/generated/manifest.json']=(json.dumps({'schemaHash':digest,'protocolVersion':schema['protocolVersion'],'nativeSchemaHash':native_digest,'nativeProtocolVersion':native_schema['protocolVersion'],'files':manifest},indent=2)+'\n').encode()
 bad=[]
