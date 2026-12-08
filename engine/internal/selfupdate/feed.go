@@ -23,9 +23,9 @@ import (
 )
 
 // FeedURL is where the newest release is described. VILOX_UPDATE_FEED points
-// it elsewhere, for testing an update against a local server. A release
-// served by such a server is not required to carry a signature, because that
-// server cannot sign with the release key; one it does give is still checked.
+// it elsewhere, for testing an update against a local server. The override
+// changes only the courier: a release binary still requires the embedded
+// release signature.
 func FeedURL() string {
 	if feed := os.Getenv("VILOX_UPDATE_FEED"); feed != "" {
 		return feed
@@ -33,9 +33,11 @@ func FeedURL() string {
 	return defaultFeed
 }
 
-// defaultFeed is empty until the internal publishing endpoint exists. An
-// empty feed is a quiet "no updates published", distinct from a feed error.
-const defaultFeed = ""
+// defaultFeed is the stable name of the descriptor attached to the latest
+// published GitHub release. Keeping the descriptor as a release asset preserves
+// the existing single-object feed shape and avoids the API's unauthenticated
+// rate limit; /releases/latest ignores drafts and pre-releases.
+const defaultFeed = "https://github.com/vilox-io/vilox/releases/latest/download/update.json"
 
 // Release is one published runtime version. The single asset is the complete
 // payload archive (vilox and vilox-ios-webinspector ship in it together).

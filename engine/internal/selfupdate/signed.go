@@ -20,10 +20,10 @@ import (
 // signed list gives, and a feed hash that differs is refused.
 
 // signingKey is the public half (base64, raw 32 bytes) of the release
-// signing key. Empty until the first signed vilox release exists: an unsigned
-// feed entry is refused outright then, and the key lands with the release
-// pipeline, never in this repository as a private half.
-var signingKey = ""
+// signing key. The private half exists only in the release pipeline and on
+// the release operator's machine; a feed entry without a valid signature is
+// refused.
+var signingKey = "+2bGwBmJeSPWDor2SuIfO+Rc4fcGHVG+ShNNXBWc6Rc="
 
 // Signed is a release's SHA256SUMS as published and its ed25519 signature
 // (base64).
@@ -33,10 +33,9 @@ type Signed struct {
 }
 
 // signedRequired reports whether a release must carry a valid signature.
-// VILOX_UPDATE_FEED points updates at a server of one's own for testing,
-// which cannot sign with the release key; a signature it does give is still
-// checked. Without that override and without a published key there is no
-// trust root at all, so the signature is mandatory.
+// Released binaries embed the key, so a feed override changes only where the
+// descriptor is read; an unsigned or wrongly signed release is still refused.
+// An empty key with an explicit override remains for source-checkout testing.
 func signedRequired() bool {
 	return os.Getenv("VILOX_UPDATE_FEED") == "" || signingKey != ""
 }
