@@ -65,8 +65,8 @@ export function captureStop(workspace: string, deviceId: string, studioSessionId
   return rpcCall<CaptureStart>("capture.stop", workspace, { deviceId, studioSessionId });
 }
 
-export function captureClear(workspace: string) {
-  return rpcCall<{ cleared: boolean }>("capture.clear", workspace);
+export function captureClear(workspace: string, deviceId?: string) {
+  return rpcCall<{ cleared: boolean }>("capture.clear", workspace, deviceId ? { deviceId } : {});
 }
 
 export async function captureFlows(workspace: string, query: string, includeHistory = false): Promise<CaptureFlowSummary[]> {

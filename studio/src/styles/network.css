@@ -407,46 +407,255 @@
   color: var(--text);
 }
 
-.mock-device-filter{
+.capture-scope{
   position: relative;
-  display: flex;
-  flex-direction: row;
-  align-items: center;
-  gap: 5px;
   flex: 0 0 auto;
+  min-width: 0;
+}
+
+.capture-scope-trigger{
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: auto;
+  max-width: 320px;
   height: 28px;
-  margin-bottom: 0;
-  padding: 0 7px;
+  padding: 0 8px;
   border: 1px solid var(--border);
   border-radius: 6px;
   background: var(--surface-2);
+  color: var(--text-muted);
+  font: inherit;
+  cursor: pointer;
 }
 
-.mock-device-filter:focus-within{
+.capture-scope-trigger:hover{
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+
+.capture-scope-trigger.is-selected,
+.capture-scope-trigger:focus-visible{
   border-color: var(--accent-border);
+  outline: 0;
+  box-shadow: var(--focus-ring);
 }
 
-.mock-device-filter-label{
-  color: var(--text-weak);
-  font-size: 11px;
+.capture-scope-trigger-copy{
+  display: grid;
+  min-width: 0;
+  gap: 1px;
+  text-align: left;
 }
 
-.mock-device-filter select{
-  height: auto;
-  max-width: 168px;
-  padding: 0 14px 0 0;
-  border: 0;
-  background: transparent;
+.capture-scope-trigger-copy strong,
+.capture-scope-trigger-copy small{
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.capture-scope-trigger-copy strong{
   color: var(--text);
   font-size: 11.5px;
-  appearance: none;
+  font-weight: 500;
 }
 
-.mock-device-filter-caret{
-  position: absolute;
-  right: 7px;
+.capture-scope-trigger-copy small{
   color: var(--text-weak);
-  pointer-events: none;
+  font-size: 9.5px;
+}
+
+.capture-scope-trigger .ui-status{
+  flex: 0 0 auto;
+}
+
+.capture-scope-popover{
+  position: absolute;
+  top: 34px;
+  left: 0;
+  z-index: 30;
+  width: min(390px, calc(100vw - 64px));
+  max-height: min(560px, calc(100vh - 180px));
+  overflow: auto;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--surface);
+  box-shadow: var(--shadow-popover);
+}
+
+.capture-scope-popover header{
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 2px 2px 9px;
+  border-bottom: 1px solid var(--border);
+}
+
+.capture-scope-popover header > div{
+  display: grid;
+  gap: 3px;
+}
+
+.capture-scope-popover header strong{
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.capture-scope-popover header span{
+  color: var(--text-weak);
+  font-size: 10.5px;
+  line-height: 1.5;
+}
+
+.capture-scope-all{
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  margin-top: 7px;
+  padding: 8px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.capture-scope-all:hover,
+.capture-scope-all.is-selected{
+  border-color: var(--border);
+  background: var(--surface-2);
+}
+
+.capture-scope-all > span:first-child{
+  display: grid;
+  gap: 2px;
+}
+
+.capture-scope-all strong{
+  font-size: 11.5px;
+  font-weight: 500;
+}
+
+.capture-scope-all small{
+  color: var(--text-weak);
+  font-size: 10px;
+}
+
+.capture-scope-count{
+  min-width: 22px;
+  color: var(--text-weak);
+  font: 10px/1 var(--font-mono);
+  text-align: right;
+}
+
+.capture-scope-group{
+  display: grid;
+  gap: 2px;
+  margin-top: 9px;
+}
+
+.capture-scope-group h3{
+  margin: 0;
+  padding: 0 8px 3px;
+  color: var(--text-weak);
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.capture-scope-device{
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 6px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+}
+
+.capture-scope-device:hover,
+.capture-scope-device.is-selected{
+  border-color: var(--border);
+  background: var(--surface-2);
+}
+
+.capture-scope-select{
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.capture-scope-select > .ui-status{
+  flex: 0 0 auto;
+}
+
+.capture-scope-device-copy{
+  display: grid;
+  min-width: 0;
+  gap: 1px;
+}
+
+.capture-scope-device-copy strong,
+.capture-scope-device-copy small{
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.capture-scope-device-copy strong{
+  color: var(--text);
+  font-size: 11.5px;
+  font-weight: 500;
+}
+
+.capture-scope-device-copy small{
+  color: var(--text-weak);
+  font-size: 9.5px;
+}
+
+.capture-scope-actions{
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.capture-scope-actions .mock-proxy-chip{
+  max-width: 118px;
+}
+
+.capture-scope-error{
+  grid-column: 1 / -1;
+  margin: 0 0 1px 22px;
+  overflow: hidden;
+  color: var(--danger, #c43c2c);
+  font-size: 9.5px;
+  line-height: 1.4;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.capture-scope-empty{
+  margin: 18px 8px 10px;
+  color: var(--text-weak);
+  font-size: 11px;
 }
 
 .mock-proxy-chip{
@@ -475,45 +684,7 @@
   border-bottom: 1px solid var(--border);
 }
 
-.capture-device-strip{
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  flex: 0 0 auto;
-  padding: 6px 10px;
-  border-bottom: 1px solid var(--border);
-}
-
-.capture-device-strip:empty{
-  display: none;
-}
-
-.capture-device-row{
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 26px;
-}
-
-.capture-device-row .ui-status-label{
-  max-width: 180px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.capture-device-error{
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  color: var(--danger, #c43c2c);
-  font-size: 11px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .capture-device-action{
-  margin-left: auto;
   height: 22px;
   padding: 0 10px;
   border: 1px solid var(--border);
@@ -689,7 +860,7 @@
 
 .mock-flow-table{
   width: 100%;
-  min-width: 500px;
+  min-width: 650px;
   border-collapse: collapse;
   table-layout: fixed;
 }
@@ -710,9 +881,10 @@
 
 .mock-flow-table th:nth-child(1){ width: 56px; }
 .mock-flow-table th:nth-child(2){ width: 48px; }
-.mock-flow-table th:nth-child(3){ width: 150px; }
-.mock-flow-table th:nth-child(5){ width: 60px; }
-.mock-flow-table th:nth-child(6){ width: 80px; }
+.mock-flow-table th:nth-child(3){ width: 128px; }
+.mock-flow-table th:nth-child(4){ width: 150px; }
+.mock-flow-table th:nth-child(6){ width: 60px; }
+.mock-flow-table th:nth-child(7){ width: 80px; }
 
 .mock-flow-table td{
   height: 42px;
@@ -738,9 +910,14 @@
 }
 
 .mock-cell-host,
-  .mock-cell-path{
+  .mock-cell-path,
+  .mock-cell-device{
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.mock-cell-device{
+  color: var(--text-muted);
 }
 
 .mock-cell-host{

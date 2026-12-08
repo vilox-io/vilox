@@ -18531,14 +18531,19 @@
       "human": false,
       "params": {
         "type": "object",
-        "properties": {},
+        "properties": {
+          "deviceId": {
+            "type": "string",
+            "description": "Clear only this device's live flows; omitted clears every device in the workspace."
+          }
+        },
         "required": [],
         "additionalProperties": true
       },
       "workspace": "required",
       "cli": "capture clear",
       "mcp": "vilox_capture",
-      "description": "Clear the workspace live capture buffer. Run archives are immutable evidence and are not removed.",
+      "description": "Clear live capture flows for one device or the workspace. Requests that were in flight before the clear are discarded when they finish. Run archives are immutable evidence and are not removed. Clearing a device whose traffic is in use by an active run fails.",
       "mcpPolicy": "network",
       "result": {
         "type": "object",

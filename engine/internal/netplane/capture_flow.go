@@ -52,6 +52,8 @@ type Flow struct {
 	DecodeError          string            `json:"decodeError,omitempty"`
 	appCommit            string
 	attemptID            string
+	flowEpoch            int64
+	deviceEpoch          int64
 }
 
 func (n *Netplane) FlowsSince(deviceID string, seq int64) []FlowSummary {
@@ -75,27 +77,48 @@ func (n *Netplane) CaptureFlows(workspace, deviceID, query string, seq int64) []
 	return n.captureFlows(workspace, deviceID, "", query, seq)
 }
 
-// ClearCapture drops the workspace live in-memory flow buffer. Flow ordering
-// remains monotonic: clearing never rewinds flowSeq, so a later flow cannot be
-// mistaken for one that existed before the clear. Run archives are owned by
-// rundir evidence and are intentionally outside this buffer. Active runs read
-// this buffer for network assertions, so their traffic is not user-clearable.
-func (n *Netplane) ClearCapture(workspace string) error {
+// ClearCapture drops live flows for one device, or the whole workspace when
+// deviceID is empty. Flow ordering remains monotonic. Epochs discard requests
+// that were already in flight when the user cleared, so they cannot reappear
+// when they finish. Run archives are outside this buffer; traffic used by an
+// active run is not user-clearable.
+func (n *Netplane) ClearCapture(workspace, deviceID string) error {
 	if n == nil || n.capture == nil {
 		return nil
 	}
 	n.capture.mu.Lock()
 	defer n.capture.mu.Unlock()
-	for deviceID, device := range n.capture.devices {
-		if device.Active && device.Workspace == workspace && device.RunID != "" {
-			return errors.New("CAPTURE_OWNER_CONFLICT: device " + deviceID + " " + captureOwnerFact(device))
+	for currentID, device := range n.capture.devices {
+		if device.Active && device.Workspace == workspace && device.RunID != "" &&
+			(deviceID == "" || currentID == deviceID) {
+			return errors.New("CAPTURE_OWNER_CONFLICT: device " + currentID + " " + captureOwnerFact(device))
 		}
 	}
 	state := n.capture.workspaces[workspace]
-	if state != nil {
+	if state == nil {
+		return nil
+	}
+	if deviceID == "" {
+		state.flowEpoch++
 		state.flows = map[string][]*Flow{}
 		state.flowsByID = map[string]*Flow{}
 		state.openFlows = map[string]FlowSummary{}
+		return nil
+	}
+	if state.deviceEpoch == nil {
+		state.deviceEpoch = map[string]int64{}
+	}
+	state.deviceEpoch[deviceID]++
+	delete(state.flows, deviceID)
+	for flowID, flow := range state.flowsByID {
+		if flow.DeviceID == deviceID {
+			delete(state.flowsByID, flowID)
+		}
+	}
+	for flowID, flow := range state.openFlows {
+		if flow.DeviceID == deviceID {
+			delete(state.openFlows, flowID)
+		}
 	}
 	return nil
 }
@@ -253,6 +276,7 @@ func encodeMessages(messages []json.RawMessage) string {
 
 func (n *Netplane) openFlow(ep *captureEndpoint, flow *Flow) {
 	n.capture.mu.Lock()
+	state := n.capture.workspaces[ep.workspace]
 	if len(ep.devices) == 1 {
 		for deviceID := range ep.devices {
 			flow.DeviceID = deviceID
@@ -261,7 +285,9 @@ func (n *Netplane) openFlow(ep *captureEndpoint, flow *Flow) {
 	if attempt := n.capture.deviceAttempts[flow.DeviceID]; attempt != nil {
 		flow.attemptID = attempt.id
 	}
-	n.capture.workspaces[ep.workspace].openFlows[flow.FlowID] = captureFlowEventSummary(flow, "open")
+	flow.flowEpoch = state.flowEpoch
+	flow.deviceEpoch = state.deviceEpoch[flow.DeviceID]
+	state.openFlows[flow.FlowID] = captureFlowEventSummary(flow, "open")
 	n.capture.mu.Unlock()
 	if n.AppCommit != nil {
 		flow.appCommit = n.AppCommit(flow.DeviceID)
@@ -277,6 +303,10 @@ func (n *Netplane) finishFlow(ep *captureEndpoint, flow *Flow, started time.Time
 	n.capture.mu.Lock()
 	state := n.capture.workspaces[ep.workspace]
 	delete(state.openFlows, flow.FlowID)
+	if flow.flowEpoch != state.flowEpoch || flow.deviceEpoch != state.deviceEpoch[flow.DeviceID] {
+		n.capture.mu.Unlock()
+		return
+	}
 	state.flowSeq++
 	flow.Seq = state.flowSeq
 	flows := append(state.flows[flow.DeviceID], flow)

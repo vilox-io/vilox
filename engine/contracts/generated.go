@@ -4,7 +4,7 @@ package contracts
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "d5e41f8ef71ac6d53dec2671ba7114b1aee065bdc26143e1a9b1fe24d74ab5f8"
+const SchemaHash = "67c56fe91712ad83411184751bd6dbb90e50f994929bd1127ca620e84ff68b10"
 const NativeSchemaHash = "9c9253fac2372845df9fdb836112371fd0451df68e67aaa35024055f9fdb1e9c"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
@@ -2702,7 +2702,7 @@ var Methods = map[string]MethodInfo{
 	"capture.start":          {"network.manual", true, false, "required", "capture start", "vilox_capture", "network", "Start capture on a device and return its proxy address.", "rpc", false},
 	"capture.stop":           {"network.manual", true, false, "required", "capture stop", "vilox_capture", "network", "Stop capture on a device.", "rpc", false},
 	"capture.flows":          {"network.manual", false, false, "required", "capture flows", "vilox_capture", "network", "List captured flows.", "rpc", false},
-	"capture.clear":          {"network.manual", true, false, "required", "capture clear", "vilox_capture", "network", "Clear the workspace live capture buffer. Run archives are immutable evidence and are not removed.", "rpc", false},
+	"capture.clear":          {"network.manual", true, false, "required", "capture clear", "vilox_capture", "network", "Clear live capture flows for one device or the workspace. Requests that were in flight before the clear are discarded when they finish. Run archives are immutable evidence and are not removed. Clearing a device whose traffic is in use by an active run fails.", "rpc", false},
 	"capture.flow":           {"network.manual", false, false, "required", "capture flow", "vilox_capture", "network", "Read one captured flow with decoded bodies from current capture or a run cell.", "rpc", false},
 	"capture.ca":             {"network.manual", false, false, "required", "capture ca", "vilox_capture", "network", "Read or install the capture CA certificate.", "rpc", false},
 	"mock.list":              {"network.manual", false, false, "required", "mock list", "vilox_mock", "network", "List mock rules, scenes and the current scene.", "rpc", false},

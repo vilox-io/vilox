@@ -113,7 +113,7 @@ func (s *Server) captureOperation(ctx context.Context, r contracts.APIRequest) (
 		}
 		return flows, nil
 	case "capture.clear":
-		if err := s.Net.ClearCapture(r.WorkspaceID); err != nil {
+		if err := s.Net.ClearCapture(r.WorkspaceID, str(r.Params, "deviceId")); err != nil {
 			return nil, err
 		}
 		return map[string]any{"cleared": true}, nil

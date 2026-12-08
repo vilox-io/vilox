@@ -65,6 +65,8 @@ type captureWorkspace struct {
 	flowsByID   map[string]*Flow
 	openFlows   map[string]FlowSummary
 	flowSeq     int64
+	flowEpoch   int64
+	deviceEpoch map[string]int64
 }
 
 type captureOwnerKind string
@@ -182,7 +184,12 @@ func (n *Netplane) captureWorkspaceState(ctx context.Context, workspace string) 
 	n.capture.mu.Lock()
 	state := n.capture.workspaces[workspace]
 	if state == nil {
-		state = &captureWorkspace{flows: map[string][]*Flow{}, flowsByID: map[string]*Flow{}, openFlows: map[string]FlowSummary{}}
+		state = &captureWorkspace{
+			flows:       map[string][]*Flow{},
+			flowsByID:   map[string]*Flow{},
+			openFlows:   map[string]FlowSummary{},
+			deviceEpoch: map[string]int64{},
+		}
 		n.capture.workspaces[workspace] = state
 	}
 	state.root = w.Root
