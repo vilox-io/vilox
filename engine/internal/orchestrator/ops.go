@@ -555,8 +555,6 @@ func (o *Orchestrator) nativeActionOperation(ctx context.Context, c *cellRun, pa
 		}
 	}
 	timeout := durationParam(params, 30*time.Second)
-	stepCtx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
 	wire, err := nativeActAction(action, selector, params)
 	if err != nil {
 		return stepOutcome{Err: err}
@@ -573,7 +571,7 @@ func (o *Orchestrator) nativeActionOperation(ctx context.Context, c *cellRun, pa
 		"app":             app,
 		"target":          map[string]any{"selector": selector},
 		"action":          wire,
-		"timeoutMs":       remainingTimeout(stepCtx, timeout).Milliseconds(),
+		"timeoutMs":       timeout.Milliseconds(),
 		"capture":         "none",
 	}
 	if verify, ok := params["verify"]; ok {
@@ -589,9 +587,9 @@ func (o *Orchestrator) nativeActionOperation(ctx context.Context, c *cellRun, pa
 		Sequence:        sequence,
 		Operation:       "act",
 		Params:          request,
-		TimeoutMs:       remainingTimeout(stepCtx, timeout).Milliseconds(),
+		TimeoutMs:       timeout.Milliseconds(),
 	}
-	return c.executeActCommand(stepCtx, command, operationID)
+	return c.executeActCommand(ctx, command, operationID)
 }
 
 // nativeScrollOperation scrolls the case until the target selector appears.
@@ -608,8 +606,6 @@ func (o *Orchestrator) nativeScrollOperation(ctx context.Context, c *cellRun, pa
 		return stepOutcome{Err: err}
 	}
 	timeout := durationParam(params, 30*time.Second)
-	stepCtx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
 	direction := getString(params, "direction")
 	if direction == "" {
 		direction = "up"
@@ -629,7 +625,7 @@ func (o *Orchestrator) nativeScrollOperation(ctx context.Context, c *cellRun, pa
 		"sequence":        sequence,
 		"app":             app,
 		"action":          wire,
-		"timeoutMs":       remainingTimeout(stepCtx, timeout).Milliseconds(),
+		"timeoutMs":       timeout.Milliseconds(),
 		"capture":         "none",
 	}
 	if container, ok := params["container"]; ok && container != nil {
@@ -642,9 +638,9 @@ func (o *Orchestrator) nativeScrollOperation(ctx context.Context, c *cellRun, pa
 		Sequence:        sequence,
 		Operation:       "act",
 		Params:          request,
-		TimeoutMs:       remainingTimeout(stepCtx, timeout).Milliseconds(),
+		TimeoutMs:       timeout.Milliseconds(),
 	}
-	return c.executeActCommand(stepCtx, command, operationID)
+	return c.executeActCommand(ctx, command, operationID)
 }
 
 func nativeActAction(action string, selector any, params map[string]any) (map[string]any, error) {
@@ -719,39 +715,9 @@ type actOutcomeError struct {
 func (e actOutcomeError) Error() string    { return e.code }
 func (e actOutcomeError) OutcomeData() any { return e.outcome }
 
-// actTimeoutOutcome is the worker-facing outcome when the deadline expires
-// before any input was sent. It is a result, not a transport failure: the
-// worker reads the failure code and the not_applied effect from one shape.
-func actTimeoutOutcome(operationID, sessionID string) map[string]any {
-	return map[string]any{
-		"operationId":     operationID,
-		"status":          "failed",
-		"code":            "TIMEOUT",
-		"observationRefs": []string{},
-		"inputRefs":       []string{},
-		"evidenceRefs":    []string{},
-		"act": contracts.NativeActResult{
-			ActionID:  operationID,
-			SessionID: sessionID,
-			Effect:    "not_applied",
-			Failure:   "TIMEOUT",
-			Timing:    contracts.NativeActTiming{},
-		},
-	}
-}
-
 func (c *cellRun) executeActCommand(ctx context.Context, command contracts.NativeCommand, operationID string) stepOutcome {
 	reply, err := c.provider.Execute(ctx, c.device, command)
 	if err != nil {
-		// A transport/execution error surfacing exactly at the action deadline,
-		// before any input was dispatched, is the same not_applied timeout as a
-		// waiter expiring — never a transport failure. Inside the deadline the
-		// executor abandons a slow read as CANCELLED/Stopped; once the deadline
-		// has passed that outcome is the action's TIMEOUT, not a broken pipe.
-		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			outcome := actTimeoutOutcome(operationID, c.device.SessionID)
-			return stepOutcome{Value: outcome, Err: actOutcomeError{code: "TIMEOUT", outcome: outcome}}
-		}
 		return stepOutcome{Err: err}
 	}
 	result := map[string]any{
