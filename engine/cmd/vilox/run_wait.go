@@ -7,8 +7,8 @@ import (
 	"io"
 	"time"
 
-	"dev.vilox/engine/internal/client"
-	"dev.vilox/engine/internal/errs"
+	"github.com/vilox-io/vilox/engine/internal/client"
+	"github.com/vilox-io/vilox/engine/internal/errs"
 )
 
 var errRunResponseInvalid = errors.New("RUN_RESPONSE_INVALID")

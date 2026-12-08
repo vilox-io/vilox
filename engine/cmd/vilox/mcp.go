@@ -11,9 +11,9 @@ import (
 	"sync"
 	"syscall"
 
-	"dev.vilox/engine/contracts"
-	"dev.vilox/engine/internal/client"
-	"dev.vilox/engine/internal/mcpserver"
+	"github.com/vilox-io/vilox/engine/contracts"
+	"github.com/vilox-io/vilox/engine/internal/client"
+	"github.com/vilox-io/vilox/engine/internal/mcpserver"
 )
 
 func mcpCommand(input io.Reader, output io.Writer, root, socket, workspace string, args []string) int {

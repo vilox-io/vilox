@@ -10,9 +10,9 @@ import (
 	"sync/atomic"
 	"time"
 
-	"dev.vilox/engine/internal/client"
-	"dev.vilox/engine/internal/orchestrator"
-	"dev.vilox/engine/internal/webui"
+	"github.com/vilox-io/vilox/engine/internal/client"
+	"github.com/vilox-io/vilox/engine/internal/orchestrator"
+	"github.com/vilox-io/vilox/engine/internal/webui"
 )
 
 // studio owns only the loopback transport and assets. Domain operations still

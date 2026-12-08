@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
-	"dev.vilox/engine/contracts"
-	"dev.vilox/engine/internal/providers"
+	"github.com/vilox-io/vilox/engine/contracts"
+	"github.com/vilox-io/vilox/engine/internal/providers"
 )
 
 // Executor versions are content-derived at build time, so an installed

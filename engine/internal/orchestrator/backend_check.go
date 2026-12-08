@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"dev.vilox/engine/contracts"
+	"github.com/vilox-io/vilox/engine/contracts"
 )
 
 func (o *Orchestrator) backendOperation(ctx context.Context, c *cellRun, params map[string]any) stepOutcome {

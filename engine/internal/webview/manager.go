@@ -2,10 +2,10 @@ package webview
 
 import (
 	"context"
-	"dev.vilox/engine/contracts"
-	"dev.vilox/engine/internal/digest"
-	"dev.vilox/engine/internal/evidence"
-	"dev.vilox/engine/internal/store"
+	"github.com/vilox-io/vilox/engine/contracts"
+	"github.com/vilox-io/vilox/engine/internal/digest"
+	"github.com/vilox-io/vilox/engine/internal/evidence"
+	"github.com/vilox-io/vilox/engine/internal/store"
 	"encoding/json"
 	"errors"
 	"fmt"

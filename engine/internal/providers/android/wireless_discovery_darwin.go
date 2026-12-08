@@ -9,8 +9,8 @@ import "C"
 
 import (
 	"context"
-	"dev.vilox/engine/contracts"
-	"dev.vilox/engine/internal/providers"
+	"github.com/vilox-io/vilox/engine/contracts"
+	"github.com/vilox-io/vilox/engine/internal/providers"
 	"errors"
 	"fmt"
 	"golang.org/x/sys/unix"

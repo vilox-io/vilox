@@ -1,4 +1,4 @@
-module dev.vilox/engine
+module github.com/vilox-io/vilox/engine
 
 go 1.26.0
 

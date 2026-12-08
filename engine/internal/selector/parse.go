@@ -7,7 +7,7 @@ import (
 	"sort"
 	"unicode/utf8"
 
-	"dev.vilox/engine/contracts"
+	"github.com/vilox-io/vilox/engine/contracts"
 )
 
 type textMatcher struct {

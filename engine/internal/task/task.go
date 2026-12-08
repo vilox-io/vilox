@@ -11,8 +11,8 @@ import (
 	"sort"
 	"strings"
 
-	"dev.vilox/engine/internal/rundir"
-	"dev.vilox/engine/internal/store"
+	"github.com/vilox-io/vilox/engine/internal/rundir"
+	"github.com/vilox-io/vilox/engine/internal/store"
 )
 
 const (

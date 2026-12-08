@@ -11,7 +11,7 @@ import (
 	"strconv"
 	"strings"
 
-	"dev.vilox/engine/contracts"
+	"github.com/vilox-io/vilox/engine/contracts"
 )
 
 var camelBoundary = regexp.MustCompile(`([a-z0-9])([A-Z])`)

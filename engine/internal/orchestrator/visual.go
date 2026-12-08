@@ -9,7 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"dev.vilox/engine/internal/providers"
+	"github.com/vilox-io/vilox/engine/internal/providers"
 )
 
 // checkVisual compares the current frame with a baseline file stored under

@@ -9,7 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"dev.vilox/engine/internal/store"
+	"github.com/vilox-io/vilox/engine/internal/store"
 )
 
 // uploadBytes caps one staged upload. IPA/APK artifacts and exported run

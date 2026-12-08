@@ -14,7 +14,7 @@ import (
 	"io"
 	"strings"
 
-	"dev.vilox/engine/protodescriptor"
+	"github.com/vilox-io/vilox/engine/protodescriptor"
 	"github.com/klauspost/compress/zstd"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"

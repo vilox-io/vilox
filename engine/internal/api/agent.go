@@ -4,9 +4,9 @@ import (
 	"context"
 	"errors"
 
-	"dev.vilox/engine/contracts"
-	"dev.vilox/engine/internal/agentloop"
-	"dev.vilox/engine/internal/authz"
+	"github.com/vilox-io/vilox/engine/contracts"
+	"github.com/vilox-io/vilox/engine/internal/agentloop"
+	"github.com/vilox-io/vilox/engine/internal/authz"
 )
 
 func (s *Server) agentOperation(ctx context.Context, p authz.Principal, r contracts.APIRequest) (any, error) {

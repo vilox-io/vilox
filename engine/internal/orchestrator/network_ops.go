@@ -15,11 +15,11 @@ import (
 	"strings"
 	"time"
 
-	"dev.vilox/engine/contracts"
-	"dev.vilox/engine/internal/extensions"
-	"dev.vilox/engine/internal/netplane"
-	"dev.vilox/engine/internal/rundir"
-	"dev.vilox/engine/internal/store"
+	"github.com/vilox-io/vilox/engine/contracts"
+	"github.com/vilox-io/vilox/engine/internal/extensions"
+	"github.com/vilox-io/vilox/engine/internal/netplane"
+	"github.com/vilox-io/vilox/engine/internal/rundir"
+	"github.com/vilox-io/vilox/engine/internal/store"
 )
 
 type networkRecordingState struct {

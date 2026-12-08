@@ -1,7 +1,7 @@
 package providers
 
 import (
-	"dev.vilox/engine/contracts"
+	"github.com/vilox-io/vilox/engine/contracts"
 	"encoding/json"
 	"errors"
 	"io"

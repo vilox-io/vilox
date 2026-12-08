@@ -5,9 +5,9 @@ import (
 	"errors"
 	"strings"
 
-	"dev.vilox/engine/contracts"
-	"dev.vilox/engine/internal/netplane"
-	"dev.vilox/engine/internal/rundir"
+	"github.com/vilox-io/vilox/engine/contracts"
+	"github.com/vilox-io/vilox/engine/internal/netplane"
+	"github.com/vilox-io/vilox/engine/internal/rundir"
 )
 
 func (s *Server) captureOperation(ctx context.Context, r contracts.APIRequest) (any, error) {

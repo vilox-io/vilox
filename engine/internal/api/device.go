@@ -8,11 +8,11 @@ import (
 	"strconv"
 	"strings"
 
-	"dev.vilox/engine/contracts"
-	"dev.vilox/engine/internal/authority"
-	"dev.vilox/engine/internal/authz"
-	"dev.vilox/engine/internal/providers"
-	"dev.vilox/engine/internal/recording"
+	"github.com/vilox-io/vilox/engine/contracts"
+	"github.com/vilox-io/vilox/engine/internal/authority"
+	"github.com/vilox-io/vilox/engine/internal/authz"
+	"github.com/vilox-io/vilox/engine/internal/providers"
+	"github.com/vilox-io/vilox/engine/internal/recording"
 )
 
 func (s *Server) deviceOperation(ctx context.Context, _ authz.Principal, r contracts.APIRequest) (any, error) {

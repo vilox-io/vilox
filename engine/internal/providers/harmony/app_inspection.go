@@ -6,7 +6,7 @@ import (
 	"sort"
 	"strings"
 
-	"dev.vilox/engine/contracts"
+	"github.com/vilox-io/vilox/engine/contracts"
 )
 
 // BMS serializes BundleInfo, HapModuleInfo and AbilityInfo in bm dump -n.

@@ -19,7 +19,7 @@ import (
 	"sync"
 	"time"
 
-	"dev.vilox/engine/contracts"
+	"github.com/vilox-io/vilox/engine/contracts"
 )
 
 type LogTools struct {

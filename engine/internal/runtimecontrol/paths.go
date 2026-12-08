@@ -17,7 +17,7 @@ import (
 	"syscall"
 	"time"
 
-	"dev.vilox/engine/internal/localipc"
+	"github.com/vilox-io/vilox/engine/internal/localipc"
 )
 
 type Paths struct{ Root string }

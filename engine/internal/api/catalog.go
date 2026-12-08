@@ -11,9 +11,9 @@ import (
 	"strings"
 	"sync"
 
-	"dev.vilox/engine/contracts"
-	"dev.vilox/engine/internal/extensions"
-	"dev.vilox/engine/internal/resources"
+	"github.com/vilox-io/vilox/engine/contracts"
+	"github.com/vilox-io/vilox/engine/internal/extensions"
+	"github.com/vilox-io/vilox/engine/internal/resources"
 )
 
 type catalogSourceConfig struct {

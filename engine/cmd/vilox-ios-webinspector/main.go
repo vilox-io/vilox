@@ -2,7 +2,7 @@ package main
 
 import (
 	"context"
-	"dev.vilox/engine/internal/providers/ios/webinspector"
+	"github.com/vilox-io/vilox/engine/internal/providers/ios/webinspector"
 	"fmt"
 	"os"
 	"os/signal"

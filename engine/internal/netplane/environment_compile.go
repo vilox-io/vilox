@@ -9,8 +9,8 @@ import (
 	"slices"
 	"strings"
 
-	"dev.vilox/engine/contracts"
-	public "dev.vilox/engine/netplane"
+	"github.com/vilox-io/vilox/engine/contracts"
+	public "github.com/vilox-io/vilox/engine/netplane"
 	"golang.org/x/net/http/httpguts"
 )
 

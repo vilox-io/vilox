@@ -11,7 +11,7 @@ import (
 	"syscall"
 	"time"
 
-	"dev.vilox/engine/internal/processgroup"
+	"github.com/vilox-io/vilox/engine/internal/processgroup"
 )
 
 var ErrWorkerSupervisorClosed = errors.New("WORKER_SUPERVISOR_CLOSED")

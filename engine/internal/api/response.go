@@ -2,14 +2,14 @@ package api
 
 import (
 	"context"
-	"dev.vilox/engine/internal/errs"
+	"github.com/vilox-io/vilox/engine/internal/errs"
 	"encoding/json"
 	"errors"
 	"net/http"
 
-	"dev.vilox/engine/contracts"
-	"dev.vilox/engine/internal/store"
-	"dev.vilox/engine/internal/workersup"
+	"github.com/vilox-io/vilox/engine/contracts"
+	"github.com/vilox-io/vilox/engine/internal/store"
+	"github.com/vilox-io/vilox/engine/internal/workersup"
 )
 
 // Evidence memory stays reserved until the HTTP writer has consumed the

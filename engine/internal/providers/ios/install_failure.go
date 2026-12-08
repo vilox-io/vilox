@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"strings"
 
-	"dev.vilox/engine/internal/providers"
+	"github.com/vilox-io/vilox/engine/internal/providers"
 )
 
 // platformInstallError keeps the actual installer diagnostic while preserving

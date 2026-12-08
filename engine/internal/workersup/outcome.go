@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 
-	"dev.vilox/engine/contracts"
+	"github.com/vilox-io/vilox/engine/contracts"
 )
 
 var ErrWorkerTimedOut = errors.New("WORKER_TIMED_OUT")

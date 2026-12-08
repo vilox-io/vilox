@@ -3,8 +3,8 @@ package android
 import (
 	"context"
 
-	"dev.vilox/engine/contracts"
-	"dev.vilox/engine/internal/executiontrace"
+	"github.com/vilox-io/vilox/engine/contracts"
+	"github.com/vilox-io/vilox/engine/internal/executiontrace"
 )
 
 // A browser belongs to a live App process. Bind its reads to the selected

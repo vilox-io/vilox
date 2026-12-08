@@ -5,7 +5,7 @@ import (
 	"sort"
 	"strings"
 
-	"dev.vilox/engine/contracts"
+	"github.com/vilox-io/vilox/engine/contracts"
 )
 
 var descriptions = map[string]string{

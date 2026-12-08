@@ -2,7 +2,7 @@ package ios
 
 import (
 	"context"
-	"dev.vilox/engine/internal/providers"
+	"github.com/vilox-io/vilox/engine/internal/providers"
 	"encoding/binary"
 	"errors"
 	"howett.net/plist"

@@ -11,7 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"dev.vilox/engine/internal/payload"
+	"github.com/vilox-io/vilox/engine/internal/payload"
 )
 
 // Stage downloads a verified release and unpacks it into a checked payload

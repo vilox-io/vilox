@@ -7,9 +7,9 @@ import (
 	"path"
 	"strings"
 
-	"dev.vilox/engine/contracts"
-	"dev.vilox/engine/internal/orchestrator"
-	"dev.vilox/engine/internal/recording"
+	"github.com/vilox-io/vilox/engine/contracts"
+	"github.com/vilox-io/vilox/engine/internal/orchestrator"
+	"github.com/vilox-io/vilox/engine/internal/recording"
 )
 
 func (s *Server) caseRecordStart(ctx context.Context, r contracts.APIRequest) (any, error) {

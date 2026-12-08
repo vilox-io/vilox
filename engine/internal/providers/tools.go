@@ -9,7 +9,7 @@ import (
 	"strconv"
 	"strings"
 
-	"dev.vilox/engine/internal/toolchain"
+	"github.com/vilox-io/vilox/engine/internal/toolchain"
 )
 
 // Discover the same official tool in documented local SDK locations; never substitute another control stack.

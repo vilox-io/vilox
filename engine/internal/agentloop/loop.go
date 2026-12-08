@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"strings"
 
-	"dev.vilox/engine/internal/store"
+	"github.com/vilox-io/vilox/engine/internal/store"
 )
 
 func (s *Service) Create(ctx context.Context, workspace string, params map[string]any) (Session, error) {

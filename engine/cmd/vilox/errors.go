@@ -6,8 +6,8 @@ import (
 	"errors"
 	"io"
 
-	"dev.vilox/engine/internal/client"
-	"dev.vilox/engine/internal/errs"
+	"github.com/vilox-io/vilox/engine/internal/client"
+	"github.com/vilox-io/vilox/engine/internal/errs"
 )
 
 type callErrorView struct {

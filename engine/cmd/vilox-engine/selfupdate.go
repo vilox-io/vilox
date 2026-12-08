@@ -13,11 +13,11 @@ import (
 	"syscall"
 	"time"
 
-	"dev.vilox/engine/contracts"
-	"dev.vilox/engine/internal/api"
-	"dev.vilox/engine/internal/handoff"
-	"dev.vilox/engine/internal/payload"
-	"dev.vilox/engine/internal/runtimecontrol"
+	"github.com/vilox-io/vilox/engine/contracts"
+	"github.com/vilox-io/vilox/engine/internal/api"
+	"github.com/vilox-io/vilox/engine/internal/handoff"
+	"github.com/vilox-io/vilox/engine/internal/payload"
+	"github.com/vilox-io/vilox/engine/internal/runtimecontrol"
 )
 
 // The daemon's own update loop. vilox cannot reexec in place the way a

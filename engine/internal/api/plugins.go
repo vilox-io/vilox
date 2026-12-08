@@ -5,9 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 
-	"dev.vilox/engine/contracts"
-	"dev.vilox/engine/internal/envvars"
-	"dev.vilox/engine/internal/extensions"
+	"github.com/vilox-io/vilox/engine/contracts"
+	"github.com/vilox-io/vilox/engine/internal/envvars"
+	"github.com/vilox-io/vilox/engine/internal/extensions"
 )
 
 func (s *Server) pluginRPC(ctx context.Context, r contracts.APIRequest) (any, error) {

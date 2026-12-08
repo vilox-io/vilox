@@ -2,7 +2,7 @@ package main
 
 import (
 	"context"
-	"dev.vilox/engine/internal/runtimecontrol"
+	"github.com/vilox-io/vilox/engine/internal/runtimecontrol"
 	"encoding/json"
 	"errors"
 	"net"

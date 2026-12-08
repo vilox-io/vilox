@@ -18,9 +18,9 @@ import (
 	"strings"
 	"sync"
 
-	"dev.vilox/engine/internal/extensions"
-	"dev.vilox/engine/internal/resources"
-	"dev.vilox/engine/protodescriptor"
+	"github.com/vilox-io/vilox/engine/internal/extensions"
+	"github.com/vilox-io/vilox/engine/internal/resources"
+	"github.com/vilox-io/vilox/engine/protodescriptor"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/descriptorpb"
 )

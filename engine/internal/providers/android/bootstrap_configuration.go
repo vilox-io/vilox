@@ -2,7 +2,7 @@ package android
 
 import (
 	"context"
-	"dev.vilox/engine/internal/providers"
+	"github.com/vilox-io/vilox/engine/internal/providers"
 	"encoding/json"
 	"errors"
 	"fmt"
