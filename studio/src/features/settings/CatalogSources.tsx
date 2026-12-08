@@ -263,7 +263,7 @@ export function CatalogSources() {
               <span className="settings-group-label">{editingId ? "编辑源" : "添加源"}</span>
               <div className="settings-form envvar-editor">
                 <Field label="源 ID" hint="稳定标识符,小写字母数字;重复使用同一个 ID 会覆盖该源的配置。">
-                  <Input value={form.sourceId} disabled={saving} placeholder="vilox-cases" autoComplete="off" onChange={event => update({ sourceId: event.target.value })} />
+                  <Input value={form.sourceId} disabled={saving} placeholder="example-cases" autoComplete="off" onChange={event => update({ sourceId: event.target.value })} />
                 </Field>
                 <Field label="类型" hint="这个仓目录里装的是哪一类条目。">
                   <Select value={form.kind} disabled={saving} onChange={event => update({ kind: event.target.value as SourceForm["kind"] })} aria-label="源类型">
@@ -273,7 +273,7 @@ export function CatalogSources() {
                   </Select>
                 </Field>
                 <Field label="仓库" hint="Git 仓库 URL(https/ssh)或本地路径。">
-                  <Input value={form.repository} disabled={saving} placeholder="https://git.example.com/team/vilox-cases.git" autoComplete="off" onChange={event => update({ repository: event.target.value })} />
+                  <Input value={form.repository} disabled={saving} placeholder="https://git.example.com/team/example-cases.git" autoComplete="off" onChange={event => update({ repository: event.target.value })} />
                 </Field>
                 <Field label="分支" hint="跟踪的分支或 ref。">
                   <Input value={form.ref} disabled={saving} placeholder="main" autoComplete="off" onChange={event => update({ ref: event.target.value })} />

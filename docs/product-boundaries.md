@@ -11,8 +11,8 @@ Vilox 是本地优先的移动研发验证工作台，不是通用 coding agent�
 
 ## 插件与插件市场
 
-- 业务平台能力（TAPD、知了、Fawkes、GitLab 等）通过插件提供；底座和 `$vilox` skill 只负责发现、路由和调用，不内嵌业务实现。
-- 插件市场由 catalog RPC 提供：`catalog.list` 浏览 vilox-plugins 仓，`catalog.plan` / `catalog.apply` 安装或升级，`catalog.check` 检查工作区基线对应的更新。
+- 业务平台能力（需求管理、知识库、CI、代码托管等）通过插件提供；底座和 `$vilox` skill 只负责发现、路由和调用，不内嵌业务实现。
+- 插件市场由 catalog RPC 提供：`catalog.list` 浏览已配置的插件目录源，`catalog.plan` / `catalog.apply` 安装或升级，`catalog.check` 检查工作区基线对应的更新。
 - 本地插件目录或包通过 `plugin.install --source` 安装。已安装插件的运行时能力由 `plugin.list`、`plugin.invoke`、`plugin.enable`、`plugin.remove` 和 `plugin.settings.*` 提供。
 - 插件运行凭据由 manifest 的 `requires.env` 声明，用户在设置页写入工作区环境变量；Engine 只在调用插件子进程时注入，读取接口不返回值。
 
