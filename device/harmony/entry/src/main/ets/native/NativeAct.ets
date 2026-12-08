@@ -576,7 +576,11 @@ export class NativeAct {
           case 'type':
             if (target?.node?.editable === undefined || target.node.unavailableFields?.includes('editable')) { throw new ActFailure('TARGET_FACT_UNAVAILABLE'); }
             if (target?.node?.editable !== true) { throw new ActFailure('TARGET_NOT_EDITABLE'); }
-            params['selector'] = localSelector(target.node); params['text'] = action.text!; params['replace'] = action.mode === 'replace'; break;
+            params['selector'] = localSelector(target.node); params['text'] = action.text!; params['replace'] = action.mode === 'replace';
+            if (request.verify?.kind === 'valueEquals' && request.verify.value !== undefined) {
+              params['verifyValue'] = request.verify.value;
+            }
+            break;
           case 'key':
             if (!['Enter', 'Backspace', 'Escape', 'Back', 'Home', 'Tab'].includes(action.key!)) { throw new ActFailure('INVALID_REQUEST'); }
             if (target !== undefined && target.node?.focused !== true) { throw new ActFailure('TARGET_FACT_UNAVAILABLE'); }

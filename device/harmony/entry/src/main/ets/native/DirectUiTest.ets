@@ -160,6 +160,9 @@ export class DirectUiTest implements UiTestBackend {
   async inputFocusedText(text: string, deadline: number | undefined): Promise<void> {
     await this.editor.type(text, deadline);
   }
+  async pasteFocusedText(text: string, point: NativePoint): Promise<void> {
+    await this.invoke('Driver.inputText', () => this.session.driver.inputText(point, text, { paste: true, addition: true }));
+  }
   async pressBack(): Promise<void> { await this.invoke('Driver.pressBack', () => this.session.driver.pressBack()); }
   async pressHome(): Promise<void> { await this.invoke('Driver.pressHome', () => this.session.driver.pressHome()); }
   async triggerKey(code: number): Promise<void> { await this.invoke('Driver.triggerKey', () => this.session.driver.triggerKey(code)); }
