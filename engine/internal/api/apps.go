@@ -6,8 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 
+	"dev.vilox/engine/contracts"
 	"dev.vilox/engine/internal/authz"
-	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/recording"
 )
 

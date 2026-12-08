@@ -2,7 +2,7 @@ package orchestrator
 
 import (
 	"context"
-	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/contracts"
 	"dev.vilox/engine/internal/netplane"
 	"dev.vilox/engine/internal/workersup"
 	"encoding/json"

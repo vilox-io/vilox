@@ -8,9 +8,9 @@ import (
 	"strconv"
 	"strings"
 
+	"dev.vilox/engine/contracts"
 	"dev.vilox/engine/internal/authority"
 	"dev.vilox/engine/internal/authz"
-	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/providers"
 	"dev.vilox/engine/internal/recording"
 )

@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 
-	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/contracts"
 )
 
 // Foreground ownership needs a current native App fact, not an observation.

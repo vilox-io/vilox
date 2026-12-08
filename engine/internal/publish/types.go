@@ -6,7 +6,7 @@ import (
 	"errors"
 	"net/http"
 
-	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/contracts"
 )
 
 type Kind string
@@ -56,12 +56,12 @@ type HTTPClient interface {
 }
 
 type Input struct {
-	Kind          Kind
-	EntryID       string
-	Files         []File
-	CommitMessage string
-	ManifestPath  string
-	TargetSource  contracts.CatalogSource
+	Kind              Kind
+	EntryID           string
+	Files             []File
+	CommitMessage     string
+	TargetSource      contracts.CatalogSource
+	ForceMergeRequest bool
 }
 
 type File struct {

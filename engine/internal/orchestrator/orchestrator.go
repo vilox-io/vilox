@@ -4,8 +4,8 @@ import (
 	"context"
 	"sync"
 
+	"dev.vilox/engine/contracts"
 	"dev.vilox/engine/internal/authority"
-	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/evidence"
 	"dev.vilox/engine/internal/model"
 	"dev.vilox/engine/internal/netplane"
@@ -30,7 +30,6 @@ type Orchestrator struct {
 	runMu        sync.Mutex
 	closing      bool
 	stepTraces   sync.Map
-	runSteps     sync.Map
 	appCommits   sync.Map
 	fileRuns     sync.Map
 	queueMu      sync.Mutex

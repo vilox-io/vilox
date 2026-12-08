@@ -24,6 +24,7 @@ import (
 
 	"dev.vilox/engine/internal/localipc"
 	"dev.vilox/engine/internal/runtimecontrol"
+	public "dev.vilox/engine/toolchain"
 )
 
 const (
@@ -39,30 +40,31 @@ const (
 	hdcNestedZip = "sdk/packages/ohos-sdk/darwin/toolchains-darwin-x64-5.1.0.107-Release.zip"
 )
 
+// The vendor validation and managed path contracts live in the public
+// dev.vilox/engine/toolchain package so plugins build on the same
+// implementation without importing Engine internals. These delegations keep
+// the installer and discovery references intact; they are not a second
+// contract.
+
 // ManagedADBPath is the pinned managed adb path under the runtime root.
-func ManagedADBPath() (string, error) {
-	root, err := toolsRoot()
-	if err != nil {
-		return "", err
-	}
-	return adbExecutable(filepath.Join(root, "adb", adbArchiveID)), nil
-}
+var ManagedADBPath = public.ManagedADBPath
 
 // ManagedHDCPath is the pinned managed hdc path under the runtime root.
-func ManagedHDCPath() (string, error) {
-	root, err := toolsRoot()
-	if err != nil {
-		return "", err
-	}
-	return hdcExecutable(filepath.Join(root, "hdc", hdcArchiveID)), nil
-}
+var ManagedHDCPath = public.ManagedHDCPath
+
+// ValidateOpenHarmonyHDC proves a candidate belongs to the OpenHarmony
+// toolchain rather than HMS Core's external bridge.
+var ValidateOpenHarmonyHDC = public.ValidateOpenHarmonyHDC
+
+// ValidateADB admits only a regular executable named adb.
+var ValidateADB = public.ValidateADB
 
 func toolsRoot() (string, error) {
 	runtime, err := runtimecontrol.DefaultPaths()
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(runtime.Root, "tools"), nil
+	return public.ToolsRoot(runtime.Root), nil
 }
 
 func adbExecutable(root string) string {
@@ -178,35 +180,6 @@ func ensureTool(ctx context.Context, progress io.Writer, item install) (string, 
 		return "", err
 	}
 	return item.executable(destination), nil
-}
-
-// ValidateADB admits only a regular executable named adb.
-func ValidateADB(command string) error {
-	return validateExecutable(command, "adb", "Android adb tool unavailable")
-}
-
-// ValidateOpenHarmonyHDC proves a candidate belongs to the OpenHarmony
-// toolchain rather than HMS Core's external bridge. Version strings and
-// target-list output are identical between the two, so admission uses stable
-// package artifacts next to the executable.
-func ValidateOpenHarmonyHDC(command string) error {
-	if filepath.Base(command) != "hdc" {
-		return errors.New("OpenHarmony hdc tool unavailable")
-	}
-	info, err := os.Stat(command)
-	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0111 == 0 {
-		return errors.New("OpenHarmony hdc tool unavailable")
-	}
-	dir := filepath.Dir(command)
-	if _, err = os.Stat(filepath.Join(dir, "oh-uni-package.json")); err != nil {
-		return errors.New("OpenHarmony hdc tool unavailable")
-	}
-	for _, external := range []string{"HdcExternal", "libexternal_hdc.dylib"} {
-		if _, err = os.Stat(filepath.Join(dir, external)); err == nil {
-			return errors.New("OpenHarmony hdc tool unavailable")
-		}
-	}
-	return nil
 }
 
 func validateExecutable(command, name, unavailable string) error {

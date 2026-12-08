@@ -4,9 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"strings"
 
-	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/contracts"
 	"dev.vilox/engine/internal/envvars"
 	"dev.vilox/engine/internal/extensions"
 	"dev.vilox/engine/internal/netplane"
@@ -160,11 +159,6 @@ func (s *Server) environmentSet(ctx context.Context, r contracts.APIRequest) (co
 	defer s.mutation.Unlock()
 	w.NetworkEnvironment = &value
 	w.NetworkEnvironmentSelection = selection
-	hosts := mergeCaptureHosts(w.CaptureHosts, selected.Environment.CaptureHosts)
-	if err := netplane.ValidateCaptureHosts(hosts); err != nil {
-		return contracts.NetworkEnvironmentStatus{}, err
-	}
-	w.CaptureHosts = hosts
 	if err := validateWorkspace(w); err != nil {
 		return contracts.NetworkEnvironmentStatus{}, err
 	}
@@ -182,26 +176,6 @@ func (s *Server) environmentSet(ctx context.Context, r contracts.APIRequest) (co
 		return contracts.NetworkEnvironmentStatus{}, err
 	}
 	return environmentStatus(w, plugins), nil
-}
-
-// mergeCaptureHosts merges plugin-declared capture hosts into the workspace
-// allowlist, keeping the user's existing entries and de-duplicating by
-// case-insensitive host.
-func mergeCaptureHosts(existing, plugin []string) []string {
-	seen := map[string]bool{}
-	out := append([]string{}, existing...)
-	for _, host := range existing {
-		seen[strings.ToLower(host)] = true
-	}
-	for _, host := range plugin {
-		key := strings.ToLower(host)
-		if seen[key] {
-			continue
-		}
-		seen[key] = true
-		out = append(out, host)
-	}
-	return out
 }
 
 func (s *Server) environmentHosts(ctx context.Context, r contracts.APIRequest) ([]string, error) {

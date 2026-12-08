@@ -9,7 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 
-	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/contracts"
 	"dev.vilox/engine/internal/envvars"
 	"dev.vilox/engine/internal/recording"
 	"dev.vilox/engine/internal/workersup"

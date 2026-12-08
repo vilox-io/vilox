@@ -3,7 +3,7 @@
 package payload
 
 import (
-	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/contracts"
 	"encoding/json"
 	"errors"
 	"io"

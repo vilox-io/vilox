@@ -9,8 +9,8 @@ import (
 	"sort"
 	"strings"
 
+	"dev.vilox/engine/contracts"
 	"dev.vilox/engine/internal/casepkg"
-	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/extensions"
 	"dev.vilox/engine/internal/resources"
 	"dev.vilox/engine/internal/rundir"
@@ -362,7 +362,7 @@ func (o *Orchestrator) resolveBindingResources(ctx context.Context, workspace st
 			}
 			_, err := manager.ResolveBuild(ctx, workspace, resources.BuildInput{
 				Platform: app.Platform, Source: app.Source, Build: app.Build, Commit: app.Commit,
-			})
+			}, nil)
 			if err != nil {
 				return nil, err
 			}
@@ -508,8 +508,8 @@ func boundPluginRef(bindings contracts.RunBindings, selection extensions.Workspa
 	return contracts.CatalogEntryRef{}, false
 }
 
-func boundResourceInput(bindings contracts.RunBindings, pluginID, operationID, inputName string) (contracts.ResourceBinding, bool) {
-	reference := pluginID + ":" + operationID + "/" + inputName
+func boundResourceInput(bindings contracts.RunBindings, pluginID, actionID, inputName string) (contracts.ResourceBinding, bool) {
+	reference := pluginID + ":" + actionID + "/" + inputName
 	for _, binding := range bindings.Resources {
 		if binding.Input == reference {
 			return binding, true

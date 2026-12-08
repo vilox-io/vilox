@@ -5,8 +5,8 @@ import (
 	"errors"
 	"strings"
 
+	"dev.vilox/engine/contracts"
 	"dev.vilox/engine/internal/authz"
-	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/executiontrace"
 )
 
@@ -16,7 +16,7 @@ func (s *Server) dispatch(ctx context.Context, p authz.Principal, r contracts.AP
 	domain, _, _ := strings.Cut(r.Method, ".")
 	switch domain {
 	case "plugin":
-		return s.pluginOperation(ctx, r)
+		return s.pluginRPC(ctx, r)
 	case "catalog":
 		return s.catalogOperation(ctx, r)
 	case "context":

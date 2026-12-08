@@ -1,8 +1,10 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"time"
@@ -21,6 +23,57 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 	if !permitted() {
 		http.Error(w, "forbidden", 403)
 		return
+	}
+
+	if sessionID := r.URL.Query().Get("captureSession"); sessionID != "" {
+		if workspace == "" || len(sessionID) > 128 || s.Net == nil {
+			http.Error(w, "invalid capture session", http.StatusBadRequest)
+			return
+		}
+		s.captureSessionsMu.Lock()
+		if s.captureSessions == nil {
+			s.captureSessions = make(map[string]string)
+		}
+		if _, exists := s.captureSessions[sessionID]; exists {
+			s.captureSessionsMu.Unlock()
+			http.Error(w, "capture session already connected", http.StatusConflict)
+			return
+		}
+		s.captureSessions[sessionID] = workspace
+		s.captureSessionsMu.Unlock()
+		defer func() {
+			s.captureSessionsMu.Lock()
+			delete(s.captureSessions, sessionID)
+			err := s.Net.StopStudioSession(context.Background(), workspace, sessionID)
+			s.captureSessionsMu.Unlock()
+			if err != nil {
+				slog.Error("Studio capture session cleanup failed", "workspace", workspace, "error", err)
+			}
+		}()
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.Header().Set("Cache-Control", "no-store")
+		flusher, ok := w.(http.Flusher)
+		if !ok {
+			return
+		}
+		fmt.Fprint(w, ": connected\n\n")
+		flusher.Flush()
+		ticker := time.NewTicker(10 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-r.Context().Done():
+				return
+			case <-ticker.C:
+				if !permitted() {
+					return
+				}
+				if _, err := fmt.Fprint(w, ": keepalive\n\n"); err != nil {
+					return
+				}
+				flusher.Flush()
+			}
+		}
 	}
 
 	after, e := strconv.ParseInt(r.Header.Get("Last-Event-ID"), 10, 64)

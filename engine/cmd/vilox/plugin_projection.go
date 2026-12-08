@@ -13,15 +13,15 @@ import (
 	"dev.vilox/engine/internal/runtimecontrol"
 )
 
-type projectedOperation struct {
+type projectedAction struct {
 	pluginID  string
-	operation string
+	actionID  string
 	namespace string
 	action    string
 	input     map[string]any
 }
 
-type pluginOperationEntry struct {
+type pluginActionEntry struct {
 	ID     string `json:"id"`
 	Effect string `json:"effect"`
 	CLI    *struct {
@@ -32,17 +32,17 @@ type pluginOperationEntry struct {
 }
 
 type pluginListEntry struct {
-	ID         string                 `json:"id"`
-	Enabled    bool                   `json:"enabled"`
-	Problem    string                 `json:"problem"`
-	Operations []pluginOperationEntry `json:"operations"`
+	ID      string              `json:"id"`
+	Enabled bool                `json:"enabled"`
+	Problem string              `json:"problem"`
+	Actions []pluginActionEntry `json:"actions"`
 }
 
-// pluginProjection resolves argv against the operations contract of enabled
+// pluginProjection resolves argv against the actions contract of enabled
 // plugins. The first namespace word must not collide with a built-in command;
 // install-time validation already refuses those, so a collision here means the
 // plugin is simply not projected and the command reads as unknown.
-func pluginProjection(args []string, plugins []pluginListEntry) *projectedOperation {
+func pluginProjection(args []string, plugins []pluginListEntry) *projectedAction {
 	if len(args) == 0 {
 		return nil
 	}
@@ -50,11 +50,11 @@ func pluginProjection(args []string, plugins []pluginListEntry) *projectedOperat
 		if !plugin.Enabled || plugin.Problem != "" {
 			continue
 		}
-		for _, operation := range plugin.Operations {
-			if operation.CLI == nil || operation.CLI.Namespace == "" || operation.CLI.Action == "" {
+		for _, action := range plugin.Actions {
+			if action.CLI == nil || action.CLI.Namespace == "" || action.CLI.Action == "" {
 				continue
 			}
-			words := append(strings.Fields(operation.CLI.Namespace), operation.CLI.Action)
+			words := append(strings.Fields(action.CLI.Namespace), action.CLI.Action)
 			if len(args) < len(words) {
 				continue
 			}
@@ -66,12 +66,12 @@ func pluginProjection(args []string, plugins []pluginListEntry) *projectedOperat
 				}
 			}
 			if match {
-				return &projectedOperation{
+				return &projectedAction{
 					pluginID:  plugin.ID,
-					operation: operation.ID,
-					namespace: operation.CLI.Namespace,
-					action:    operation.CLI.Action,
-					input:     operation.Input,
+					actionID:  action.ID,
+					namespace: action.CLI.Namespace,
+					action:    action.CLI.Action,
+					input:     action.Input,
 				}
 			}
 		}
@@ -79,11 +79,11 @@ func pluginProjection(args []string, plugins []pluginListEntry) *projectedOperat
 	return nil
 }
 
-// pluginProjectionInput parses trailing flags into the operation input object.
+// pluginProjectionInput parses trailing flags into the action input object.
 // Only --json carries input in this v0: per-key projection requires schemas
 // richer than the catalog's flat properties, and inventing a second syntax
 // here would fork the flag grammar.
-func pluginProjectionInput(projection *projectedOperation, args []string, consumed int) (map[string]any, error) {
+func pluginProjectionInput(projection *projectedAction, args []string, consumed int) (map[string]any, error) {
 	rest := args[consumed:]
 	if len(rest) == 0 {
 		return map[string]any{}, nil
@@ -120,9 +120,9 @@ func pluginProjectionCommand(ctx context.Context, c *client.Client, workspace st
 		return 64
 	}
 	result, err := c.Call(ctx, "plugin.invoke", workspace, map[string]any{
-		"pluginId":  projection.pluginID,
-		"operation": projection.operation,
-		"input":     input,
+		"pluginId": projection.pluginID,
+		"action":   projection.actionID,
+		"input":    input,
 	})
 	if err != nil {
 		writeCLIError(os.Stderr, err)
@@ -132,7 +132,7 @@ func pluginProjectionCommand(ctx context.Context, c *client.Client, workspace st
 	return 0
 }
 
-// pluginProjectionHelp renders the dynamic operations discovered from
+// pluginProjectionHelp renders the dynamic actions discovered from
 // plugin.list so vilox help can advertise them alongside built-in commands.
 func pluginProjectionHelpLines(query string) []string {
 	lines := []string{}
@@ -144,15 +144,15 @@ func pluginProjectionHelpLines(query string) []string {
 		if !plugin.Enabled || plugin.Problem != "" {
 			continue
 		}
-		for _, operation := range plugin.Operations {
-			if operation.CLI == nil || operation.CLI.Namespace == "" || operation.CLI.Action == "" {
+		for _, action := range plugin.Actions {
+			if action.CLI == nil || action.CLI.Namespace == "" || action.CLI.Action == "" {
 				continue
 			}
-			command := operation.CLI.Namespace + " " + operation.CLI.Action
+			command := action.CLI.Namespace + " " + action.CLI.Action
 			if query != "" && !strings.HasPrefix(command, query) {
 				continue
 			}
-			lines = append(lines, fmt.Sprintf("vilox %s\n  %s (%s operation, plugin %s).\n", command, operation.ID, operation.Effect, plugin.ID))
+			lines = append(lines, fmt.Sprintf("vilox %s\n  %s (%s action, plugin %s).\n", command, action.ID, action.Effect, plugin.ID))
 		}
 	}
 	return lines

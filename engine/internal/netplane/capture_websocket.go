@@ -79,6 +79,10 @@ func (n *Netplane) tunnelWebSocket(w http.ResponseWriter, r *http.Request, schem
 	}
 	owned := ep.ownConn(upstream)
 	if owned == nil {
+		if flow != nil {
+			flow.Incomplete = true
+			n.finishFlow(ep, flow, started, "capture_endpoint_closed")
+		}
 		panic(http.ErrAbortHandler)
 	}
 	upstream = owned
@@ -148,10 +152,18 @@ func (n *Netplane) tunnelWebSocket(w http.ResponseWriter, r *http.Request, schem
 			}
 		}
 		w.WriteHeader(response.StatusCode)
-		_, _ = io.Copy(w, response.Body)
-		if flow != nil {
-			n.finishFlow(ep, flow, started, "")
+		if flow == nil {
+			_, _ = io.Copy(w, response.Body)
+			return
 		}
+		raw, truncated, err := copyCaptureBody(w, response.Body)
+		flow.Truncated = flow.Truncated || truncated
+		if err != nil {
+			flow.Incomplete = true
+			flow.Error = "response_incomplete"
+		}
+		captureResponseBody(flow, raw, response.Header.Get("Content-Encoding"))
+		n.finishFlow(ep, flow, started, "")
 		return
 	}
 	hijacker, ok := w.(http.Hijacker)

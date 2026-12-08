@@ -14,7 +14,7 @@ import (
 	"strings"
 	"sync"
 
-	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/contracts"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -24,8 +24,7 @@ type capturePlane struct {
 	workspaces      map[string]*captureWorkspace
 	devices         map[string]*captureDevice
 	endpoints       map[string]*captureEndpoint
-	deviceMocks     map[string][]Rule
-	mockAttempts    map[string]string
+	deviceAttempts  map[string]*captureAttempt
 	mockStates      map[string]*mockSequenceState
 	macProxyStarted bool
 }
@@ -33,6 +32,13 @@ type capturePlane struct {
 type mockSequenceState struct {
 	step      int
 	remaining int64
+}
+
+type captureAttempt struct {
+	id        string
+	rules     []Rule
+	writeFlow func(Flow)
+	writes    sync.WaitGroup
 }
 
 type captureDevice struct {
@@ -43,6 +49,7 @@ type captureDevice struct {
 	Workspace string
 	OwnerKind captureOwnerKind
 	OwnerID   string
+	RunID     string
 	Reverse   bool
 	SystemSet bool
 	Active    bool
@@ -54,6 +61,10 @@ type captureWorkspace struct {
 	environment *networkEnvironment
 	sceneRules  []Rule
 	sceneLoaded bool
+	flows       map[string][]*Flow
+	flowsByID   map[string]*Flow
+	openFlows   map[string]FlowSummary
+	flowSeq     int64
 }
 
 type captureOwnerKind string
@@ -61,7 +72,18 @@ type captureOwnerKind string
 const (
 	captureOwnerManual captureOwnerKind = "manual"
 	captureOwnerRun    captureOwnerKind = "run"
+	captureOwnerStudio captureOwnerKind = "studio"
 )
+
+// captureOwnerFact renders the occupying owner inside conflict errors, e.g.
+// `CAPTURE_WORKSPACE_CONFLICT: device X captured by workspace Y (studio)`.
+func captureOwnerFact(device *captureDevice) string {
+	kind := device.OwnerKind
+	if device.RunID != "" {
+		kind = captureOwnerRun
+	}
+	return fmt.Sprintf("captured by workspace %s (%s)", device.Workspace, kind)
+}
 
 type DeviceProxyMode string
 
@@ -81,9 +103,6 @@ type captureEndpoint struct {
 	conns     map[*captureConn]struct{}
 	closed    bool
 	devices   map[string]bool
-	flows     []*Flow
-	byID      map[string]*Flow
-	seq       int64
 }
 
 type captureConn struct {
@@ -133,12 +152,11 @@ func (ep *captureEndpoint) close() error {
 
 func newCapturePlane() *capturePlane {
 	return &capturePlane{
-		workspaces:   map[string]*captureWorkspace{},
-		devices:      map[string]*captureDevice{},
-		endpoints:    map[string]*captureEndpoint{},
-		deviceMocks:  map[string][]Rule{},
-		mockAttempts: map[string]string{},
-		mockStates:   map[string]*mockSequenceState{},
+		workspaces:     map[string]*captureWorkspace{},
+		devices:        map[string]*captureDevice{},
+		endpoints:      map[string]*captureEndpoint{},
+		deviceAttempts: map[string]*captureAttempt{},
+		mockStates:     map[string]*mockSequenceState{},
 	}
 }
 
@@ -164,7 +182,7 @@ func (n *Netplane) captureWorkspaceState(ctx context.Context, workspace string) 
 	n.capture.mu.Lock()
 	state := n.capture.workspaces[workspace]
 	if state == nil {
-		state = &captureWorkspace{}
+		state = &captureWorkspace{flows: map[string][]*Flow{}, flowsByID: map[string]*Flow{}, openFlows: map[string]FlowSummary{}}
 		n.capture.workspaces[workspace] = state
 	}
 	state.root = w.Root
@@ -224,6 +242,10 @@ func (n *Netplane) EnsureManualDevice(ctx context.Context, device contracts.Devi
 	return n.ensureDevice(ctx, device, workspace, captureOwnerManual, "")
 }
 
+func (n *Netplane) EnsureStudioDevice(ctx context.Context, device contracts.Device, workspace, sessionID string) (string, error) {
+	return n.ensureDevice(ctx, device, workspace, captureOwnerStudio, sessionID)
+}
+
 // EnsureRunDevice is the run-owned form of capture setup. The device session
 // remembers which run acquired it, so batch cleanup releases only that run's
 // resources and never stops a user's manual capture session.
@@ -271,32 +293,56 @@ func (n *Netplane) ensureDevice(ctx context.Context, device contracts.Device, wo
 	}
 	key := strconv.Itoa(port)
 
+	n.capture.proxyMu.Lock()
+	defer n.capture.proxyMu.Unlock()
 	n.capture.mu.Lock()
 	if current := n.capture.devices[device.DeviceID]; current != nil && current.Active {
 		if current.Workspace != workspace {
+			// A run borrows the device across workspaces: capture scope (hosts,
+			// scene rules) and the flow ledger belong to the endpoint owner's
+			// workspace, but the device's traffic is physical and the run's own
+			// attempt rules still apply to it. Manual/studio owners keep their
+			// session; batch cleanup releases only the run's borrow.
+			if ownerKind == captureOwnerRun && current.OwnerKind != captureOwnerRun {
+				if current.RunID != "" && current.RunID != ownerID {
+					n.capture.mu.Unlock()
+					return "", fmt.Errorf("CAPTURE_OWNER_CONFLICT: device %s %s", device.DeviceID, captureOwnerFact(current))
+				}
+				n.capture.mu.Unlock()
+				if err := n.ensureMockWatcher(ctx, workspace); err != nil {
+					return "", err
+				}
+				n.capture.mu.Lock()
+				current.RunID = ownerID
+				n.capture.mu.Unlock()
+				return current.Address, nil
+			}
 			n.capture.mu.Unlock()
-			return "", fmt.Errorf("CAPTURE_WORKSPACE_CONFLICT: device %s already captures in another workspace", device.DeviceID)
+			return "", fmt.Errorf("CAPTURE_WORKSPACE_CONFLICT: device %s %s", device.DeviceID, captureOwnerFact(current))
 		}
 		if current.Key != key {
 			n.capture.mu.Unlock()
 			return "", fmt.Errorf("CAPTURE_DEVICE_CONFLICT: device %s already uses a different capture port", device.DeviceID)
 		}
-		reusable := false
-		switch ownerKind {
-		case captureOwnerManual:
-			reusable = current.OwnerKind == captureOwnerManual
-		case captureOwnerRun:
-			reusable = current.OwnerKind == captureOwnerManual || current.OwnerKind == captureOwnerRun && current.OwnerID == ownerID
-		}
-		if !reusable {
+		if ownerKind == captureOwnerRun && current.RunID != "" && current.RunID != ownerID ||
+			ownerKind != captureOwnerRun && current.OwnerKind == captureOwnerRun ||
+			ownerKind == captureOwnerStudio && current.OwnerKind == captureOwnerStudio && current.OwnerID != ownerID {
 			n.capture.mu.Unlock()
-			return "", fmt.Errorf("CAPTURE_OWNER_CONFLICT: device %s already has an active capture owner", device.DeviceID)
+			return "", fmt.Errorf("CAPTURE_OWNER_CONFLICT: device %s %s", device.DeviceID, captureOwnerFact(current))
 		}
 		n.capture.mu.Unlock()
 		if err := n.ensureMockWatcher(ctx, workspace); err != nil {
 			return "", err
 		}
-		return proxy, nil
+		n.capture.mu.Lock()
+		switch ownerKind {
+		case captureOwnerManual:
+			current.OwnerKind, current.OwnerID = captureOwnerManual, ""
+		case captureOwnerRun:
+			current.RunID = ownerID
+		}
+		n.capture.mu.Unlock()
+		return current.Address, nil
 	}
 	ep := n.capture.endpoints[key]
 	if ep == nil {
@@ -309,7 +355,7 @@ func (n *Netplane) ensureDevice(ctx context.Context, device contracts.Device, wo
 			proxy: proxy, port: port, ca: ca, listener: listener,
 			workspace: workspace,
 			conns:     map[*captureConn]struct{}{},
-			devices:   map[string]bool{}, byID: map[string]*Flow{},
+			devices:   map[string]bool{},
 		}
 		n.capture.endpoints[key] = ep
 		go func() {
@@ -325,15 +371,25 @@ func (n *Netplane) ensureDevice(ctx context.Context, device contracts.Device, wo
 		}()
 	} else {
 		if ep.workspace != workspace {
+			occupants := []string{}
+			for deviceID := range ep.devices {
+				if occupant := n.capture.devices[deviceID]; occupant != nil {
+					occupants = append(occupants, fmt.Sprintf("device %s %s", deviceID, captureOwnerFact(occupant)))
+				}
+			}
 			n.capture.mu.Unlock()
-			return "", fmt.Errorf("CAPTURE_WORKSPACE_CONFLICT: capture port %d is active in another workspace", port)
+			return "", fmt.Errorf("CAPTURE_WORKSPACE_CONFLICT: capture port %d %s", port, strings.Join(occupants, "; "))
 		}
 	}
 	ep.devices[device.DeviceID] = true
-	n.capture.devices[device.DeviceID] = &captureDevice{Device: device, Address: proxy, Key: key, Port: port, Workspace: workspace, OwnerKind: ownerKind, OwnerID: ownerID, Active: true}
+	current := &captureDevice{Device: device, Address: proxy, Key: key, Port: port, Workspace: workspace, OwnerKind: ownerKind, OwnerID: ownerID, Active: true}
+	if ownerKind == captureOwnerRun {
+		current.RunID = ownerID
+	}
+	n.capture.devices[device.DeviceID] = current
 	n.capture.mu.Unlock()
 	fail := func(err error) (string, error) {
-		if stopErr := n.stopDevice(context.WithoutCancel(ctx), device.DeviceID, workspace, ownerKind, ownerID); stopErr != nil {
+		if stopErr := n.stopDeviceLocked(context.WithoutCancel(ctx), device.DeviceID, workspace, ownerKind, ownerID, false); stopErr != nil {
 			return "", errors.Join(err, stopErr)
 		}
 		return "", err
@@ -374,13 +430,7 @@ func (n *Netplane) ensureDevice(ctx context.Context, device contracts.Device, wo
 	return proxy, nil
 }
 
-// enableMacSystemProxy owns the Mac-wide proxy as one capture resource. The
-// proxy lock serializes independent capture starts, and capture.mu makes the
-// ownership decision atomic with the active-device set, so a second simulator
-// never rewrites the snapshot the first owner took.
 func (n *Netplane) enableMacSystemProxy(ctx context.Context, deviceID string, port int) error {
-	n.capture.proxyMu.Lock()
-	defer n.capture.proxyMu.Unlock()
 	n.capture.mu.Lock()
 	started := n.capture.macProxyStarted
 	n.capture.mu.Unlock()
@@ -450,6 +500,31 @@ func (n *Netplane) StopManualDevice(ctx context.Context, deviceID, workspace str
 	return n.stopDevice(ctx, deviceID, workspace, captureOwnerManual, "")
 }
 
+func (n *Netplane) StopStudioDevice(ctx context.Context, deviceID, workspace, sessionID string) error {
+	return n.stopDevice(ctx, deviceID, workspace, captureOwnerStudio, sessionID)
+}
+
+func (n *Netplane) StopStudioSession(ctx context.Context, workspace, sessionID string) error {
+	if n == nil || n.capture == nil {
+		return nil
+	}
+	n.capture.proxyMu.Lock()
+	defer n.capture.proxyMu.Unlock()
+	n.capture.mu.Lock()
+	var deviceIDs []string
+	for deviceID, device := range n.capture.devices {
+		if device.Active && device.Workspace == workspace && device.OwnerKind == captureOwnerStudio && device.OwnerID == sessionID {
+			deviceIDs = append(deviceIDs, deviceID)
+		}
+	}
+	n.capture.mu.Unlock()
+	var result error
+	for _, deviceID := range deviceIDs {
+		result = errors.Join(result, n.stopDeviceLocked(ctx, deviceID, workspace, captureOwnerStudio, sessionID, false))
+	}
+	return result
+}
+
 // StopRunDevice releases a run-owned capture session. When the device session
 // is user-owned the run was only a consumer, so cleanup intentionally leaves
 // the manual capture active.
@@ -463,6 +538,10 @@ func (n *Netplane) stopDevice(ctx context.Context, deviceID, workspace string, o
 	}
 	n.capture.proxyMu.Lock()
 	defer n.capture.proxyMu.Unlock()
+	return n.stopDeviceLocked(ctx, deviceID, workspace, ownerKind, ownerID, true)
+}
+
+func (n *Netplane) stopDeviceLocked(ctx context.Context, deviceID, workspace string, ownerKind captureOwnerKind, ownerID string, explicit bool) error {
 	n.capture.mu.Lock()
 	device := n.capture.devices[deviceID]
 	if device == nil {
@@ -473,18 +552,51 @@ func (n *Netplane) stopDevice(ctx context.Context, deviceID, workspace string, o
 		n.capture.mu.Unlock()
 		return nil
 	}
-	if device.Workspace != workspace {
-		n.capture.mu.Unlock()
-		return fmt.Errorf("CAPTURE_WORKSPACE_CONFLICT: device %s captures in another workspace", deviceID)
-	}
-	owned := device.OwnerKind == ownerKind && (ownerKind != captureOwnerRun || device.OwnerID == ownerID)
-	if !owned && ownerKind == captureOwnerManual {
-		n.capture.mu.Unlock()
-		return fmt.Errorf("CAPTURE_OWNER_CONFLICT: device %s capture is owned by a run", deviceID)
-	}
-	if !owned {
-		n.capture.mu.Unlock()
-		return nil
+	switch ownerKind {
+	case captureOwnerRun:
+		if device.RunID != ownerID {
+			n.capture.mu.Unlock()
+			return nil
+		}
+		device.RunID = ""
+		if device.OwnerKind != captureOwnerRun {
+			n.capture.mu.Unlock()
+			return nil
+		}
+		if device.Workspace != workspace {
+			n.capture.mu.Unlock()
+			return nil
+		}
+	case captureOwnerManual:
+		if device.OwnerKind != captureOwnerManual || device.RunID != "" {
+			n.capture.mu.Unlock()
+			return fmt.Errorf("CAPTURE_OWNER_CONFLICT: device %s %s", deviceID, captureOwnerFact(device))
+		}
+		if device.Workspace != workspace {
+			n.capture.mu.Unlock()
+			return fmt.Errorf("CAPTURE_WORKSPACE_CONFLICT: device %s %s", deviceID, captureOwnerFact(device))
+		}
+	case captureOwnerStudio:
+		if device.OwnerKind != captureOwnerStudio || device.OwnerID != ownerID {
+			n.capture.mu.Unlock()
+			return nil
+		}
+		if device.Workspace != workspace {
+			n.capture.mu.Unlock()
+			return fmt.Errorf("CAPTURE_WORKSPACE_CONFLICT: device %s %s", deviceID, captureOwnerFact(device))
+		}
+		if device.RunID != "" {
+			if explicit {
+				n.capture.mu.Unlock()
+				return fmt.Errorf("CAPTURE_OWNER_CONFLICT: device %s %s", deviceID, captureOwnerFact(device))
+			}
+			// SSE teardown never hands ownership to the run: StopStudioSession is
+			// not the studio ending its session, only the transport dropping. The
+			// device stays studio-owned until capture.stop releases it explicitly;
+			// the run keeps its borrow and batch cleanup releases only RunID.
+			n.capture.mu.Unlock()
+			return nil
+		}
 	}
 	ep := n.capture.endpoints[device.Key]
 	device.Active = false
@@ -630,36 +742,41 @@ func deviceProxyHint(device contracts.Device, address string) string {
 	}
 }
 
-func (n *Netplane) SetAttemptMocks(deviceID, attemptID string, rules []Rule) {
-	if n == nil || n.capture == nil {
-		return
-	}
+func (n *Netplane) BeginCaptureAttempt(workspace, deviceID, attemptID string, rules []Rule, writeFlow func(Flow)) int64 {
 	n.capture.mu.Lock()
-	if n.capture.mockAttempts[deviceID] != attemptID {
-		for key := range n.capture.mockStates {
-			if strings.HasPrefix(key, deviceID+"\x00") {
-				delete(n.capture.mockStates, key)
-			}
-		}
-		n.capture.mockAttempts[deviceID] = attemptID
-	}
-	n.capture.deviceMocks[deviceID] = append([]Rule(nil), rules...)
-	n.capture.mu.Unlock()
+	defer n.capture.mu.Unlock()
+	n.capture.clearMockStates(deviceID)
+	n.capture.deviceAttempts[deviceID] = &captureAttempt{id: attemptID, rules: rules, writeFlow: writeFlow}
+	return n.capture.workspaces[workspace].flowSeq
 }
 
-func (n *Netplane) ClearDeviceMocks(deviceID string) {
-	if n == nil || n.capture == nil {
+func (n *Netplane) SetAttemptMocks(deviceID, attemptID string, rules []Rule) {
+	n.capture.mu.Lock()
+	defer n.capture.mu.Unlock()
+	if attempt := n.capture.deviceAttempts[deviceID]; attempt != nil && attempt.id == attemptID {
+		attempt.rules = rules
+	}
+}
+
+func (n *Netplane) EndCaptureAttempt(deviceID, attemptID string) {
+	n.capture.mu.Lock()
+	attempt := n.capture.deviceAttempts[deviceID]
+	if attempt == nil || attempt.id != attemptID {
+		n.capture.mu.Unlock()
 		return
 	}
-	n.capture.mu.Lock()
-	delete(n.capture.deviceMocks, deviceID)
-	delete(n.capture.mockAttempts, deviceID)
-	for key := range n.capture.mockStates {
+	delete(n.capture.deviceAttempts, deviceID)
+	n.capture.clearMockStates(deviceID)
+	n.capture.mu.Unlock()
+	attempt.writes.Wait()
+}
+
+func (capture *capturePlane) clearMockStates(deviceID string) {
+	for key := range capture.mockStates {
 		if strings.HasPrefix(key, deviceID+"\x00") {
-			delete(n.capture.mockStates, key)
+			delete(capture.mockStates, key)
 		}
 	}
-	n.capture.mu.Unlock()
 }
 
 // ReloadScene recompiles one workspace's selected mock scene. The compiled
@@ -750,9 +867,12 @@ func (n *Netplane) advanceMockSequence(deviceID string, rule Rule) (*Rule, strin
 	return &rule, state.Exhaustion
 }
 
-func (n *Netplane) matchCaptureRule(ctx context.Context, workspace, deviceID string, r *http.Request, requestBody []byte, truncated bool, requestBodySHA256 string) (*Rule, error) {
+func (n *Netplane) matchCaptureRule(ctx context.Context, workspace string, flow *Flow, r *http.Request, requestBody []byte, truncated bool, requestBodySHA256 string) (*Rule, error) {
 	n.capture.mu.Lock()
-	deviceRules := append([]Rule{}, n.capture.deviceMocks[deviceID]...)
+	var deviceRules []Rule
+	if attempt := n.capture.deviceAttempts[flow.DeviceID]; attempt != nil && attempt.id == flow.attemptID {
+		deviceRules = append([]Rule{}, attempt.rules...)
+	}
 	var sceneRules []Rule
 	if state := n.capture.workspaces[workspace]; state != nil {
 		sceneRules = append([]Rule{}, state.sceneRules...)
@@ -785,7 +905,7 @@ func selectCaptureRule(ctx context.Context, rules []Rule, r *http.Request, reque
 	return selectRule(ctx, rules, &requestMatch{request: r, patterns: patterns, sha256: requestBodySHA256, body: requestBodyMatcher{request: r, wire: requestBody}, bodyUnavailable: truncated})
 }
 
-func (n *Netplane) mockRuleBody(ctx context.Context, rule Rule) ([]byte, error) {
+func (n *Netplane) mockRuleBody(ctx context.Context, workspace string, rule Rule) ([]byte, error) {
 	if rule.BodyBase64 != "" {
 		body, err := base64.StdEncoding.DecodeString(rule.BodyBase64)
 		if err != nil {
@@ -797,7 +917,7 @@ func (n *Netplane) mockRuleBody(ctx context.Context, rule Rule) ([]byte, error) 
 	if rule.MessageType != "" {
 		descriptor := rule.SchemaDescriptorBase64
 		if descriptor == "" && n.Descriptors != nil {
-			descriptor, _ = n.Descriptors.DescriptorForMessage(ctx, rule.MessageType)
+			descriptor, _ = n.Descriptors.DescriptorForMessage(ctx, workspace, rule.MessageType)
 		}
 		if descriptor == "" && len(rule.SchemaSources) == 0 && len(rule.SchemaRoots) == 0 {
 			return nil, errors.New("COMPILED_SCHEMA_REQUIRED")
@@ -834,7 +954,7 @@ func (n *Netplane) applyCapturePatch(workspace string, rule *Rule, body []byte, 
 	}
 	descriptor := rule.SchemaDescriptorBase64
 	if descriptor == "" && n.Descriptors != nil {
-		descriptor, _ = n.Descriptors.DescriptorForMessage(context.Background(), rule.MessageType)
+		descriptor, _ = n.Descriptors.DescriptorForMessage(context.Background(), workspace, rule.MessageType)
 	}
 	if rule.MessageType == "" || descriptor == "" && len(rule.SchemaSources) == 0 && len(rule.SchemaRoots) == 0 {
 		return nil, errors.New("COMPILED_SCHEMA_REQUIRED")
@@ -849,7 +969,7 @@ func (n *Netplane) applyCapturePatch(workspace string, rule *Rule, body []byte, 
 	if err != nil {
 		return nil, err
 	}
-	message, err := schemas.patchMessage(rule.MessageType, body, rule.Patches)
+	message, err := schemas.PatchMessage(rule.MessageType, body, rule.Patches)
 	if err != nil {
 		return nil, err
 	}

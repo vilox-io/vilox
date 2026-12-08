@@ -7,7 +7,7 @@ import (
 	"io"
 	"os"
 
-	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/contracts"
 )
 
 func validateDecoderContext(plugin Installed, decoder Decoder, configuration []byte) error {

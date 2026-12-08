@@ -46,16 +46,25 @@ type CatalogEntry struct {
 	Version     string             `json:"version,omitempty"`
 	Variants    []CatalogVariant   `json:"variants"`
 	Components  []CatalogComponent `json:"components"`
+	PackageRoot string             `json:"-"`
+	Asset       []byte             `json:"-"`
 }
 
 type CatalogSource struct {
-	ID         string `json:"id"`
-	Kind       string `json:"kind"`
-	Name       string `json:"name"`
-	Repository string `json:"repository"`
-	Ref        string `json:"ref"`
-	Revision   string `json:"revision,omitempty"`
-	Error      string `json:"error,omitempty"`
+	ID         string                 `json:"id"`
+	Kind       string                 `json:"kind"`
+	Name       string                 `json:"name"`
+	Repository string                 `json:"repository"`
+	Ref        string                 `json:"ref"`
+	Revision   string                 `json:"revision,omitempty"`
+	Error      string                 `json:"error,omitempty"`
+	Problems   []CatalogSourceProblem `json:"problems,omitempty"`
+}
+
+type CatalogSourceProblem struct {
+	EntryID string `json:"entryId,omitempty"`
+	Path    string `json:"path"`
+	Problem string `json:"problem"`
 }
 
 type Catalog struct {
@@ -87,33 +96,35 @@ func (entry CatalogEntry) Ref() CatalogEntryRef {
 	return entry.CatalogEntryRef
 }
 
-func BuildCatalog(ctx context.Context, sources []*GitLabSource) (Catalog, error) {
+func BuildCatalog(ctx context.Context, sources []GitSource) (Catalog, error) {
 	batches := make([]CatalogBatch, 0, len(sources))
-	seen := map[string]bool{}
+	snapshots := map[string]gitSnapshot{}
 	for _, source := range sources {
-		if source == nil {
-			return Catalog{}, errors.New("CATALOG_SOURCE_REQUIRED")
+		root := source.cachePath()
+		snapshot, exists := snapshots[root]
+		if !exists {
+			revision, err := source.syncCheckout(ctx, root)
+			snapshot = gitSnapshot{Root: root, Revision: revision, Error: err}
+			snapshots[root] = snapshot
 		}
-		if err := source.validate(); err != nil {
-			return Catalog{}, err
-		}
-		if seen[source.ID] {
-			return Catalog{}, fmt.Errorf("CATALOG_SOURCE_DUPLICATE: %s", source.ID)
-		}
-		seen[source.ID] = true
-		snapshot, entries, err := source.Read(ctx)
 		state := CatalogSource{
-			ID:         snapshot.SourceID,
+			ID:         source.ID,
 			Kind:       source.Kind,
 			Name:       source.Name,
-			Repository: source.URL,
+			Repository: source.Repository,
 			Ref:        source.Ref,
 			Revision:   snapshot.Revision,
+		}
+		var scan catalogScan
+		err := snapshot.Error
+		if err == nil {
+			scan, err = source.readCatalog(snapshot.Root)
 		}
 		if err != nil {
 			state.Error = err.Error()
 		}
-		batches = append(batches, CatalogBatch{Source: state, Entries: entries})
+		state.Problems = scan.Problems
+		batches = append(batches, CatalogBatch{Source: state, Entries: scan.Entries})
 	}
 	return MergeCatalogBatches(batches)
 }
@@ -202,6 +213,11 @@ func (catalog Catalog) Check(baseline CatalogBaseline) CatalogCheckResult {
 		result.Reason = "source catalog is unreadable: " + source.Error
 		return result
 	}
+	if problem := source.EntryProblem(baseline.EntryID); problem != "" {
+		result.Status = CatalogCheckUnreadable
+		result.Reason = "entry is unreadable: " + problem
+		return result
+	}
 	var current *CatalogEntry
 	for i := range catalog.Entries {
 		if catalog.Entries[i].Ref() == result.CatalogEntryRef {
@@ -233,6 +249,62 @@ func (catalog Catalog) Check(baseline CatalogBaseline) CatalogCheckResult {
 	}
 	result.Status = CatalogCheckCurrent
 	result.Reason = "entry package content digest matches the installed baseline"
+	return result
+}
+
+func (source CatalogSource) EntryProblem(entryID string) string {
+	for _, problem := range source.Problems {
+		if problem.EntryID != entryID {
+			continue
+		}
+		if problem.Path == "" {
+			return problem.Problem
+		}
+		return problem.Path + ": " + problem.Problem
+	}
+	return ""
+}
+
+func (catalog Catalog) CheckVersioned(baseline CatalogBaseline, installedVersion string) CatalogCheckResult {
+	if baseline.Kind != "resource" {
+		return catalog.Check(baseline)
+	}
+	var current *CatalogEntry
+	for i := range catalog.Entries {
+		if catalog.Entries[i].SourceID == baseline.SourceID &&
+			catalog.Entries[i].Kind == baseline.Kind &&
+			catalog.Entries[i].EntryID == baseline.EntryID {
+			current = &catalog.Entries[i]
+			break
+		}
+	}
+	if current == nil {
+		return catalog.Check(baseline)
+	}
+	checkBaseline := baseline
+	checkBaseline.Revision = current.Revision
+	result := catalog.Check(checkBaseline)
+	if result.Status != CatalogCheckCurrent {
+		return result
+	}
+	result.Baseline = baseline.Revision
+	if installedVersion == "" {
+		result.Status = CatalogCheckUnreadable
+		result.Reason = "installed resource baseline is missing version"
+		return result
+	}
+	if current.Version == "" {
+		result.Status = CatalogCheckUnreadable
+		result.Reason = "resource catalog entry is missing version"
+		return result
+	}
+	if current.Version != installedVersion {
+		result.Status = CatalogCheckUpdate
+		result.Reason = fmt.Sprintf("resource version changed from %s to %s", installedVersion, current.Version)
+		return result
+	}
+	result.Status = CatalogCheckCurrent
+	result.Reason = "resource version matches the installed baseline"
 	return result
 }
 

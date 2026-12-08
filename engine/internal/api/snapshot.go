@@ -3,8 +3,8 @@ package api
 import (
 	"context"
 
+	"dev.vilox/engine/contracts"
 	"dev.vilox/engine/internal/authz"
-	"dev.vilox/engine/internal/contracts"
 )
 
 // workspaceViewAllowed applies the same per-workspace view rule as RPC

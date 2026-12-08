@@ -14,7 +14,7 @@ import (
 	"strconv"
 	"strings"
 
-	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/contracts"
 	"dev.vilox/engine/internal/recording"
 	"dev.vilox/engine/internal/rundir"
 	"dev.vilox/engine/internal/workersup"
@@ -445,6 +445,12 @@ func (o *Orchestrator) ExecuteRecordingPrefix(ctx context.Context, workspace, or
 		return err
 	}
 	if o.Net != nil {
+		// Recording owns its capture session like a run batch does: establish
+		// before the cell, release after it. Cells never create capture sessions
+		// themselves anymore.
+		if _, err := o.Net.EnsureRunDevice(ctx, device, workspace, run.ID()); err != nil {
+			return err
+		}
 		defer func() {
 			if err := o.Net.StopRunDevice(context.WithoutCancel(ctx), deviceID, workspace, run.ID()); err != nil {
 				slog.Error("release recording prefix proxy", "runId", run.ID(), "deviceId", deviceID, "error", err)

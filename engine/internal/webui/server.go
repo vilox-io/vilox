@@ -3,8 +3,8 @@
 package webui
 
 import (
+	"dev.vilox/engine/contracts"
 	"dev.vilox/engine/internal/client"
-	"dev.vilox/engine/internal/contracts"
 	"encoding/json"
 	"errors"
 	"io"

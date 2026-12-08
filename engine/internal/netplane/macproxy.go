@@ -244,7 +244,24 @@ func EnableMacSystemProxy(ctx context.Context, stateDir string, port int) error 
 		Exceptions: parseSystemProxyExceptions(scutilOutput),
 	}
 	if macProxySettingIsVilox(snapshot.Web, port) || macProxySettingIsVilox(snapshot.Secure, port) || macProxySettingIsVilox(snapshot.Socks, port) {
-		return errors.New("MAC_PROXY_SNAPSHOT_IS_VILOX")
+		if err := RestoreMacSystemProxy(ctx, stateDir); err != nil {
+			return err
+		}
+		web, err = runMacCommand(ctx, "/usr/sbin/networksetup", "-getwebproxy", service)
+		if err != nil {
+			return err
+		}
+		secure, err = runMacCommand(ctx, "/usr/sbin/networksetup", "-getsecurewebproxy", service)
+		if err != nil {
+			return err
+		}
+		socks, err = runMacCommand(ctx, "/usr/sbin/networksetup", "-getsocksfirewallproxy", service)
+		if err != nil {
+			return err
+		}
+		snapshot.Web = parseMacProxySetting(web)
+		snapshot.Secure = parseMacProxySetting(secure)
+		snapshot.Socks = parseMacProxySetting(socks)
 	}
 	raw, err := json.Marshal(snapshot)
 	if err != nil {
@@ -257,13 +274,12 @@ func EnableMacSystemProxy(ctx context.Context, stateDir string, port int) error 
 	macProxyOwned.snapshot = &snapshot
 	macProxyOwned.Unlock()
 	own := macProxySetting{Enabled: true, Server: "127.0.0.1", Port: port}
-	if err = applyMacProxySetting(ctx, service, "webproxy", own); err != nil {
-		return err
+	for _, kind := range []string{"webproxy", "securewebproxy", "socksfirewallproxy"} {
+		if err = applyMacProxySetting(ctx, service, kind, own); err != nil {
+			return errors.Join(err, RestoreMacSystemProxy(context.WithoutCancel(ctx), stateDir))
+		}
 	}
-	if err = applyMacProxySetting(ctx, service, "securewebproxy", own); err != nil {
-		return err
-	}
-	return applyMacProxySetting(ctx, service, "socksfirewallproxy", own)
+	return nil
 }
 
 // A disabled setting is not in effect, so its leftover endpoint (networksetup

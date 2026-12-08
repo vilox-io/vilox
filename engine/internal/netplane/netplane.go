@@ -12,7 +12,7 @@ import (
 	"strings"
 	"sync"
 
-	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/contracts"
 	"dev.vilox/engine/internal/evidence"
 	"dev.vilox/engine/internal/providers"
 	"dev.vilox/engine/internal/store"
@@ -35,7 +35,7 @@ type Netplane struct {
 }
 
 type DescriptorProvider interface {
-	DescriptorForMessage(context.Context, string) (string, error)
+	DescriptorForMessage(context.Context, string, string) (string, error)
 }
 
 func New(s *store.Store, e *evidence.Store) *Netplane {
@@ -117,7 +117,7 @@ func validateRuleShapes(ctx context.Context, rules []Rule) error {
 			names := map[string]bool{}
 			for key, values := range rule.RequestHeaderOverrides {
 				lower := strings.ToLower(key)
-				if !httpguts.ValidHeaderFieldName(key) || blockedRequestHeaders[lower] || strings.HasPrefix(lower, "proxy-") {
+				if !httpguts.ValidHeaderFieldName(key) || BlockedRequestHeaders[lower] || strings.HasPrefix(lower, "proxy-") {
 					return errors.New("invalid request header override name")
 				}
 				if names[lower] {
@@ -167,7 +167,7 @@ func validateRuleShapes(ctx context.Context, rules []Rule) error {
 				return err
 			}
 			for patchIndex := range rule.Patches {
-				if _, err := schemas.patchMessage(rule.MessageType, nil, rule.Patches[:patchIndex+1]); err != nil {
+				if _, err := schemas.PatchMessage(rule.MessageType, nil, rule.Patches[:patchIndex+1]); err != nil {
 					return fmt.Errorf("rules[%d].patches[%d]: %w", index, patchIndex, err)
 				}
 			}

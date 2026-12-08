@@ -14,8 +14,8 @@ import (
 	"strings"
 	"time"
 
+	"dev.vilox/engine/contracts"
 	"dev.vilox/engine/internal/authz"
-	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/digest"
 	"dev.vilox/engine/internal/extensions"
 	"dev.vilox/engine/internal/providers"
@@ -33,9 +33,10 @@ func decodeOperationParams(params map[string]any, target any) error {
 	return contracts.DecodeJSON(raw, target)
 }
 
-// actionDeclaresDevice reports whether a v1 action input schema declares a
+// actionDeclaresDevice reports whether an action input schema declares a
 // top-level device property. The schema is the plugin's own declaration, so
-// the case runtime injects the device route exactly where the action reads it.
+// the case runtime injects the device route exactly where the action reads
+// it.
 func actionDeclaresDevice(schema json.RawMessage) bool {
 	if len(schema) == 0 {
 		return false
@@ -69,9 +70,6 @@ func (o *Orchestrator) Op(ctx context.Context, principal authz.Principal, worksp
 		return nil, err
 	}
 	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	if err := o.waitRunStep(ctx, c.runID); err != nil {
 		return nil, err
 	}
 	index := c.beginStep()
@@ -226,83 +224,71 @@ func (o *Orchestrator) pluginCall(ctx context.Context, c *cellRun, params map[st
 		if plugin.Version != bound.Version {
 			return stepOutcome{Target: target, Err: fmt.Errorf("PLUGIN_BINDING_VERSION_NOT_ACTIVE: %s requires %s, active %s", pluginID, bound.Version, plugin.Version)}
 		}
-		// The operations plane is the schema-validated contract; it wins on a
-		// colliding name because its input/output validation is authoritative.
-		for _, operation := range plugin.Operations {
-			if operation.ID != actionID {
+		for _, action := range plugin.Actions {
+			if action.ID != actionID {
 				continue
 			}
 			input := object(params, "input")
-			for _, resourceInput := range operation.ResourceInputs {
-				binding, boundResource := boundResourceInput(bindings, plugin.ID, operation.ID, resourceInput.Name)
+			for _, resourceInput := range action.ResourceInputs {
+				binding, boundResource := boundResourceInput(bindings, plugin.ID, action.ID, resourceInput.Name)
 				if resourceInput.Required && !boundResource {
-					return stepOutcome{Target: target, Err: fmt.Errorf("PLUGIN_RESOURCE_INPUT_UNBOUND: %s", resourceInput.Name)}
+					return stepOutcome{Target: target, Err: fmt.Errorf("PLUGIN_ACTION_RESOURCE_INPUT_UNBOUND: %s", resourceInput.Name)}
 				}
 				if boundResource {
 					if o.Protocol == nil || o.Protocol.Resources == nil {
 						return stepOutcome{Target: target, Err: errors.New("RESOURCE_MANAGER_UNAVAILABLE")}
 					}
 					injector := resourceinjection.Manager{Resources: o.Protocol.Resources, Plugins: manager}
-					input, err = injector.Inject(ctx, c.workspaceID, plugin, bound.Version, operation, resourceInput, binding, input)
+					input, err = injector.Inject(ctx, c.workspaceID, plugin, bound.Version, action, resourceInput, binding, input)
 					if err != nil {
 						return stepOutcome{Target: target, Err: err}
 					}
 				}
 			}
-			if len(operation.Input) != 0 {
-				var document map[string]any
-				if err := json.Unmarshal(operation.Input, &document); err != nil {
-					return stepOutcome{Target: target, Err: errors.New("PLUGIN_OPERATION_SCHEMA_INVALID")}
-				}
-				if err := contracts.ValidateJSONSchema(document, input); err != nil {
-					return stepOutcome{Target: target, Err: errors.New("PLUGIN_OPERATION_INPUT_INVALID")}
-				}
-			}
-			payload, err := json.Marshal(input)
-			if err != nil {
-				return stepOutcome{Target: target, Err: err}
-			}
-			_, output, err := manager.RunCommand(ctx, plugin.ID, bound.Version, operation.Command, payload)
-			if err != nil {
-				return stepOutcome{Target: target, Value: output, Err: err}
-			}
-			if len(operation.Output) != 0 {
-				var document map[string]any
-				if err := json.Unmarshal(operation.Output, &document); err != nil {
-					return stepOutcome{Target: target, Err: errors.New("PLUGIN_OPERATION_SCHEMA_INVALID")}
-				}
-				if err := contracts.ValidateJSONSchema(document, output); err != nil {
-					return stepOutcome{Target: target, Err: errors.New("PLUGIN_OPERATION_OUTPUT_INVALID")}
-				}
-			}
-			return stepOutcome{Target: target, Value: output, Err: err}
-		}
-		for _, action := range plugin.Actions {
-			if action.ID != actionID {
-				continue
-			}
-			// v1 action payloads spread the caller input at top level. The
-			// case device route is added only when the action's input schema
-			// declares a device property: plugins decode stdin strictly, so an
-			// undeclared device key would fail every input-driven action.
-			wire := map[string]any{}
-			for key, value := range object(params, "input") {
-				wire[key] = value
-			}
+			// The device route is runtime context, not caller input: an
+			// action that declares the device property receives the case's
+			// current device inside the input object before validation. Input
+			// schemas are strict, so undeclared actions never see the key.
 			if actionDeclaresDevice(action.Input) {
-				wire["device"] = map[string]any{
+				wired := make(map[string]any, len(input)+1)
+				for key, value := range input {
+					wired[key] = value
+				}
+				wired["device"] = map[string]any{
 					"deviceId":    c.device.DeviceID,
 					"platform":    c.device.Platform,
 					"kind":        c.device.Kind,
 					"debugTarget": c.device.DebugTarget,
 					"appId":       c.appID,
 				}
+				input = wired
 			}
-			payload, err := json.Marshal(wire)
+			if len(action.Input) != 0 {
+				var document map[string]any
+				if err := json.Unmarshal(action.Input, &document); err != nil {
+					return stepOutcome{Target: target, Err: errors.New("PLUGIN_ACTION_SCHEMA_INVALID")}
+				}
+				if err := contracts.ValidateJSONSchema(document, input); err != nil {
+					return stepOutcome{Target: target, Err: errors.New("PLUGIN_ACTION_INPUT_INVALID")}
+				}
+			}
+			payload, err := json.Marshal(input)
 			if err != nil {
 				return stepOutcome{Target: target, Err: err}
 			}
 			_, output, err := manager.RunCommand(ctx, plugin.ID, bound.Version, action.Command, payload)
+			if err != nil {
+				return stepOutcome{Target: target, Value: output, Err: err}
+			}
+			if len(action.Output) != 0 {
+				var document map[string]any
+				if err := json.Unmarshal(action.Output, &document); err != nil {
+					return stepOutcome{Target: target, Err: errors.New("PLUGIN_ACTION_SCHEMA_INVALID")}
+				}
+				if err := contracts.ValidateJSONSchema(document, output); err != nil {
+					return stepOutcome{Target: target, Err: errors.New("PLUGIN_ACTION_OUTPUT_INVALID")}
+				}
+			}
 			return stepOutcome{Target: target, Value: output, Err: err}
 		}
 	}

@@ -117,6 +117,8 @@ type authoredCase struct {
 	Source string `json:"source"`
 }
 
+var errTaskCaseCheckFailed = errors.New("TASK_CASE_CHECK_FAILED")
+
 func (s *Service) Plan(ctx context.Context, workspace string, params map[string]any) (Task, error) {
 	input := Input{Text: stringParam(params, "text"), Issue: stringParam(params, "issue"), MR: stringParam(params, "mr")}
 	if strings.TrimSpace(input.Text) == "" && strings.TrimSpace(input.Issue) == "" && strings.TrimSpace(input.MR) == "" {
@@ -362,8 +364,8 @@ func (s *Service) Start(ctx context.Context, workspace string, params map[string
 	if len(executable) == 0 {
 		return nil, errors.New("TASK_NO_EXECUTABLE_POINTS")
 	}
-	pendingCases := map[string][]Point{}
-	qualifyCases := map[string][]Point{}
+	pendingCases := map[string]bool{}
+	newCases := map[string][]Point{}
 	existing := map[string]bool{}
 	for _, point := range executable {
 		for _, path := range point.Cases {
@@ -371,9 +373,9 @@ func (s *Service) Start(ctx context.Context, workspace string, params map[string
 			if statErr == nil && !point.New {
 				existing[path] = true
 			} else if point.New {
-				qualifyCases[path] = append(qualifyCases[path], point)
+				newCases[path] = append(newCases[path], point)
 				if statErr != nil {
-					pendingCases[path] = append(pendingCases[path], point)
+					pendingCases[path] = true
 				}
 			} else {
 				return nil, fmt.Errorf("TASK_CASE_MISSING: %s", path)
@@ -415,29 +417,25 @@ func (s *Service) Start(ctx context.Context, workspace string, params map[string
 			return nil, err
 		}
 	}
-	paths := make([]string, 0, len(qualifyCases))
-	for path := range qualifyCases {
-		paths = append(paths, path)
+	newPaths := make([]string, 0, len(newCases))
+	for path := range newCases {
+		newPaths = append(newPaths, path)
 	}
-	sort.Strings(paths)
-	pendingPaths := make([]string, 0, len(pendingCases))
-	for path := range pendingCases {
-		pendingPaths = append(pendingPaths, path)
-	}
-	sort.Strings(pendingPaths)
-	for _, path := range pendingPaths {
-		if err := s.authorCase(ctx, workspace, root, task, path, pendingCases[path], mocks); err != nil {
+	sort.Strings(newPaths)
+	for _, path := range newPaths {
+		if pendingCases[path] {
+			if err := s.authorCase(ctx, workspace, root, task, path, newCases[path], mocks); err != nil {
+				return nil, err
+			}
+		} else if _, err := s.checkAuthoredCase(ctx, workspace, path); err != nil {
 			return nil, err
 		}
 	}
-	existingPaths := make([]string, 0, len(existing))
+	allPaths := make([]string, 0, len(existing)+len(newPaths))
 	for path := range existing {
-		existingPaths = append(existingPaths, path)
+		allPaths = append(allPaths, path)
 	}
-	sort.Strings(existingPaths)
-	authoredPaths := make([]string, 0, len(paths))
-	authoredPaths = append(authoredPaths, paths...)
-	allPaths := append(append([]string{}, existingPaths...), authoredPaths...)
+	allPaths = append(allPaths, newPaths...)
 	sort.Strings(allPaths)
 	type runStep struct {
 		method string
@@ -481,7 +479,8 @@ func (s *Service) Start(ctx context.Context, workspace string, params map[string
 
 func (s *Service) authorCase(ctx context.Context, workspace, root string, task Task, path string, points []Point, mocks []PlannedMock) error {
 	if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(path))); err == nil {
-		return nil
+		_, err := s.checkAuthoredCase(ctx, workspace, path)
+		return err
 	}
 	existing, _ := s.cases(ctx, workspace)
 	examples := []map[string]any{}
@@ -522,20 +521,23 @@ func (s *Service) authorCase(ctx context.Context, workspace, root string, task T
 		if _, err := s.Call(ctx, workspace, "case.save", map[string]any{"path": path, "source": authored.Source}); err != nil {
 			return err
 		}
-		checked, err := s.Call(ctx, workspace, "case.check", map[string]any{"path": path})
-		if err != nil {
-			return err
-		}
-		if checkOK(checked) {
-			return nil
-		}
-		if attempt == 0 {
-			prompt = caseCheckFeedbackPrompt(task, path, authored.Source, checkErrors(checked))
+		diagnostics, err := s.checkAuthoredCase(ctx, workspace, path)
+		if attempt == 0 && errors.Is(err, errTaskCaseCheckFailed) {
+			prompt = caseCheckFeedbackPrompt(task, path, authored.Source, diagnostics)
 			continue
 		}
-		return fmt.Errorf("TASK_CASE_CHECK_FAILED: %s", checkErrors(checked))
+		return err
 	}
 	return nil
+}
+
+func (s *Service) checkAuthoredCase(ctx context.Context, workspace, path string) (string, error) {
+	checked, err := s.Call(ctx, workspace, "case.check", map[string]any{"path": path})
+	if err != nil || checkOK(checked) {
+		return "", err
+	}
+	diagnostics := checkErrors(checked)
+	return diagnostics, fmt.Errorf("%w: %s: %s", errTaskCaseCheckFailed, path, diagnostics)
 }
 
 func (s *Service) Get(ctx context.Context, workspace string, params map[string]any) (Task, error) {

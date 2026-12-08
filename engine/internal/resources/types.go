@@ -8,7 +8,7 @@ import (
 	"regexp"
 	"strings"
 
-	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/contracts"
 )
 
 const (
@@ -77,7 +77,7 @@ type Catalog struct {
 }
 
 type CatalogReader interface {
-	Read(ctx context.Context) (Catalog, error)
+	Read(ctx context.Context, sourceID string) (Catalog, error)
 }
 
 type BuildInput struct {
@@ -94,7 +94,7 @@ type BuildResolution struct {
 }
 
 type BuildResolver interface {
-	Resolve(ctx context.Context, input BuildInput) (BuildResolution, error)
+	ResolveBuildSources(ctx context.Context, input BuildInput) (BuildResolution, error)
 }
 
 type Mount struct {

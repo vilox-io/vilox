@@ -61,8 +61,8 @@ func EnvRequirements(p Installed, values map[string]string) []EnvRequirement {
 }
 
 // MissingRequiredEnv lists the required keys the workspace has not set. A
-// write-level operation refuses to run while this list is non-empty; read
-// operations degrade to a warning to the caller.
+// write-level action refuses to run while this list is non-empty; read
+// actions degrade to a warning to the caller.
 func MissingRequiredEnv(p Installed, values map[string]string) []string {
 	missing := []string{}
 	for _, requirement := range EnvRequirements(p, values) {
@@ -73,10 +73,10 @@ func MissingRequiredEnv(p Installed, values map[string]string) []string {
 	return missing
 }
 
-// OperationWriteLevel reports whether an operation's effect can change
-// state outside the Engine. Write-level operations fail closed when their
-// required credentials are missing; read operations degrade to a warning.
-func OperationWriteLevel(effect string) bool {
+// ActionWriteLevel reports whether an action's effect can change
+// state outside the Engine. Write-level actions fail closed when their
+// required credentials are missing; read actions degrade to a warning.
+func ActionWriteLevel(effect string) bool {
 	switch effect {
 	case "write", "execute", "admin":
 		return true

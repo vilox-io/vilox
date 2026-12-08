@@ -70,7 +70,7 @@ func installedADB() (string, error) {
 }
 
 // installedHDC treats OHOS_BASE_SDK_HOME as the official explicit choice; it
-// points at an OpenHarmony SDK root. HDC_HOME remains a legacy input that
+// points at an OpenHarmony SDK root. HDC_HOME remains an accepted input that
 // points directly at the directory containing hdc. Automatic discovery
 // considers every other known SDK root and selects the newest API version
 // instead of the first directory that happens to contain an hdc.

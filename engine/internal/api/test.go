@@ -4,10 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"strings"
 
+	"dev.vilox/engine/contracts"
 	"dev.vilox/engine/internal/authz"
-	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/orchestrator"
 	"dev.vilox/engine/internal/recording"
 )
@@ -136,8 +135,6 @@ func (s *Server) testOperation(ctx context.Context, p authz.Principal, r contrac
 		return map[string]any{"runId": runID}, nil
 	case "run.cancel":
 		return nil, s.Orchestrator.CancelFileRun(ctx, ws, str(x, "runId"))
-	case "run.step":
-		return s.Orchestrator.RunStep(ctx, ws, str(x, "runId"), str(x, "action"))
 	case "attempt.op":
 		return s.Orchestrator.Op(ctx, p, ws, str(x, "attemptId"), str(x, "operation"), object(x, "params"))
 	case "model.get":
@@ -161,19 +158,8 @@ func sceneParam(value any) map[string]any {
 
 func decodeRunCells(value any) ([]orchestrator.RunCellRef, error) {
 	var cells []orchestrator.RunCellRef
-	if err := json.Unmarshal(mustJSON(value), &cells); err == nil && len(cells) > 0 {
-		return cells, nil
-	}
-	var ids []string
-	if err := json.Unmarshal(mustJSON(value), &ids); err != nil {
+	if err := json.Unmarshal(mustJSON(value), &cells); err != nil {
 		return nil, errors.New("RUN_CELLS_INVALID")
-	}
-	for _, id := range ids {
-		index := strings.LastIndex(strings.TrimSuffix(id, "/"), "/")
-		if index <= 0 || index == len(id)-1 {
-			return nil, errors.New("RUN_CELL_ID_INVALID")
-		}
-		cells = append(cells, orchestrator.RunCellRef{CaseID: id[:index], DeviceID: id[index+1:]})
 	}
 	return cells, nil
 }

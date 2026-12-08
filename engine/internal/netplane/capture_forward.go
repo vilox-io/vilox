@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -154,7 +155,7 @@ func (n *Netplane) tunnelCapture(ep *captureEndpoint, conn *bufferedConn, target
 func (n *Netplane) forwardUncaptured(w http.ResponseWriter, r *http.Request, scheme string, ep *captureEndpoint) {
 	workspace := ep.workspace
 	if webSocketUpgrade(r) {
-		n.tunnelWebSocket(w, r, scheme, ep, nil, time.Now(), nil, n.captureEnvironment(workspace))
+		n.tunnelWebSocket(w, r, scheme, ep, nil, time.Now(), nil, nil)
 		return
 	}
 	outgoing := r.Clone(r.Context())
@@ -186,8 +187,18 @@ func (n *Netplane) forwardUncaptured(w http.ResponseWriter, r *http.Request, sch
 			w.Header().Add(name, value)
 		}
 	}
+	for name := range response.Trailer {
+		w.Header().Add("Trailer", name)
+	}
 	w.WriteHeader(response.StatusCode)
-	_, _ = io.Copy(w, response.Body)
+	writer := io.Writer(w)
+	if flusher, ok := w.(http.Flusher); ok && (response.ContentLength < 0 || grpcMediaType(response.Header.Get("Content-Type")) || strings.HasPrefix(strings.ToLower(response.Header.Get("Content-Type")), "text/event-stream")) {
+		writer = flushWriter{writer: w, flusher: flusher}
+	}
+	_, _ = io.Copy(writer, response.Body)
+	for name, values := range response.Trailer {
+		w.Header()[http.TrailerPrefix+name] = append([]string{}, values...)
+	}
 }
 
 func serveOneConn(conn net.Conn, handler http.Handler) {
@@ -197,35 +208,17 @@ func serveOneConn(conn net.Conn, handler http.Handler) {
 }
 
 func (n *Netplane) captureHost(ep *captureEndpoint, host, port string) bool {
-	var deviceIDs []string
+	deviceIDs := make([]string, 0, len(ep.devices))
 	n.capture.mu.Lock()
-	if ep != nil {
-		deviceIDs = make([]string, 0, len(ep.devices))
-		for deviceID := range ep.devices {
-			deviceIDs = append(deviceIDs, deviceID)
-		}
+	for deviceID := range ep.devices {
+		deviceIDs = append(deviceIDs, deviceID)
 	}
 	var hosts []string
-	var environment *networkEnvironment
 	if state := n.capture.workspaces[ep.workspace]; state != nil {
 		hosts = append([]string(nil), state.hosts...)
-		environment = state.environment
 	}
 	mockHosts := mockHostsForDevices(n.capture, ep.workspace, deviceIDs)
 	n.capture.mu.Unlock()
-	if ep.port == MacProxyPort {
-		patterns := hosts
-		if environment != nil {
-			for name := range environment.hosts {
-				patterns = append(patterns, name)
-			}
-		}
-		patterns = append(patterns, mockHosts...)
-		return captureHostMatches(host, port, patterns)
-	}
-	if len(hosts) == 0 && len(mockHosts) == 0 {
-		return true
-	}
 	hosts = append(hosts, mockHosts...)
 	return captureHostMatches(host, port, hosts)
 }
@@ -234,23 +227,28 @@ func (n *Netplane) captureHost(ep *captureEndpoint, host, port string) bool {
 // the given devices, plus the workspace scene rules. A registered mock is an
 // explicit statement that its host must be intercepted, so the capture plane
 // admits those hosts even when captureHosts does not list them. Callers must
-// hold capture.mu; endpoint device membership is owned by the capture plane
-// lock, while ep.mu protects connections and flows.
+// hold capture.mu.
 func mockHostsForDevices(capture *capturePlane, workspace string, deviceIDs []string) []string {
 	seen := map[string]bool{}
 	hosts := []string{}
 	collect := func(rules []Rule) {
 		for _, rule := range rules {
-			host := ruleHost(rule)
-			if host == "" || seen[host] {
+			_, port, pattern := ruleHost(rule)
+			if pattern == "" || seen[pattern] {
 				continue
 			}
-			seen[host] = true
-			hosts = append(hosts, host)
+			seen[pattern] = true
+			if port != "" {
+				hosts = append(hosts, net.JoinHostPort(pattern, port))
+				continue
+			}
+			hosts = append(hosts, pattern)
 		}
 	}
 	for _, deviceID := range deviceIDs {
-		collect(capture.deviceMocks[deviceID])
+		if attempt := capture.deviceAttempts[deviceID]; attempt != nil {
+			collect(attempt.rules)
+		}
 	}
 	if state := capture.workspaces[workspace]; state != nil {
 		collect(state.sceneRules)
@@ -258,24 +256,52 @@ func mockHostsForDevices(capture *capturePlane, workspace string, deviceIDs []st
 	return hosts
 }
 
-// ruleHost extracts the host a mock rule intercepts. An exact host wins;
-// otherwise the host of an exact absolute URL is used. Rules that match only
-// by path or method admit no additional host.
-func ruleHost(rule Rule) string {
-	if rule.Host != "" {
-		return rule.Host
-	}
+// ruleHost derives the interception boundary one mock rule declares. URL rules
+// take the URL's hostname; bare rule hosts are host-only because mock matching
+// (ruleMatch) compares hostnames without ports, so ports are never derived and
+// the rule matches the host on every port. Rules matching only by path or
+// method declare no host.
+func ruleHost(rule Rule) (scheme, port, host string) {
 	if rule.URL != "" {
 		if parsed, err := url.Parse(rule.URL); err == nil {
-			return parsed.Hostname()
+			return parsed.Scheme, parsed.Port(), parsed.Hostname()
 		}
 	}
-	return ""
+	return "", "", rule.Host
 }
 
+// captureHostMatches reports whether host:port is inside the interception
+// boundary the patterns declare. Patterns are bare hosts (any port),
+// host:port, wildcard hosts, or URLs; CONNECT-time callers pass no scheme, so
+// URL entries match by their host:port alone. captureRequestMatches is the
+// request-time form and additionally compares each URL entry's scheme.
 func captureHostMatches(host, port string, patterns []string) bool {
+	return captureRequestMatches(host, port, "", patterns)
+}
+
+func captureRequestMatches(host, port, scheme string, patterns []string) bool {
 	host = strings.ToLower(strings.TrimSuffix(host, "."))
 	for _, allowed := range patterns {
+		if strings.Contains(allowed, "://") {
+			target, err := url.Parse(allowed)
+			if err != nil {
+				continue
+			}
+			if scheme != "" && !strings.EqualFold(target.Scheme, scheme) {
+				continue
+			}
+			targetPort := target.Port()
+			if targetPort == "" {
+				targetPort = "80"
+				if target.Scheme == "https" {
+					targetPort = "443"
+				}
+			}
+			if port != targetPort {
+				continue
+			}
+			allowed = target.Hostname()
+		}
 		allowed = strings.ToLower(strings.TrimSuffix(allowed, "."))
 		if allowedHost, allowedPort, err := net.SplitHostPort(allowed); err == nil {
 			if port != allowedPort {
@@ -287,6 +313,89 @@ func captureHostMatches(host, port string, patterns []string) bool {
 			return true
 		}
 		if strings.HasPrefix(allowed, "*.") && strings.HasSuffix(host, allowed[1:]) {
+			return true
+		}
+	}
+	return false
+}
+
+func (n *Netplane) captureRequest(ep *captureEndpoint, request *http.Request) bool {
+	n.capture.mu.Lock()
+	var targets []string
+	var rules []Rule
+	if state := n.capture.workspaces[ep.workspace]; state != nil {
+		targets = append(targets, state.hosts...)
+		rules = append(rules, state.sceneRules...)
+	}
+	for deviceID := range ep.devices {
+		if attempt := n.capture.deviceAttempts[deviceID]; attempt != nil {
+			rules = append(rules, attempt.rules...)
+		}
+	}
+	n.capture.mu.Unlock()
+
+	host := request.URL.Hostname()
+	port := request.URL.Port()
+	if port == "" {
+		port = "80"
+		if request.URL.Scheme == "https" {
+			port = "443"
+		}
+	}
+	for _, target := range targets {
+		if !strings.Contains(target, "://") {
+			if captureHostMatches(host, port, []string{target}) {
+				return true
+			}
+			continue
+		}
+		pattern, err := url.Parse(target)
+		if err != nil || !captureRequestMatches(host, port, request.URL.Scheme, []string{target}) {
+			continue
+		}
+		path := pattern.Path
+		if path == "" {
+			path = "/"
+		}
+		if strings.HasSuffix(path, "*") {
+			if !strings.HasPrefix(request.URL.Path, strings.TrimSuffix(path, "*")) {
+				continue
+			}
+		} else if request.URL.Path != path {
+			continue
+		}
+		query, err := url.ParseQuery(pattern.RawQuery)
+		if err != nil {
+			continue
+		}
+		actual := request.URL.Query()
+		matched := true
+		for key, values := range query {
+			if len(actual[key]) != len(values) {
+				matched = false
+				break
+			}
+			for index, value := range values {
+				if actual[key][index] != value {
+					matched = false
+					break
+				}
+			}
+		}
+		if matched {
+			return true
+		}
+	}
+	for _, rule := range rules {
+		patterns := map[string]*regexp.Regexp{}
+		if rule.PathRegex != "" {
+			pattern, err := regexp.Compile(rule.PathRegex)
+			if err != nil {
+				continue
+			}
+			patterns[rule.PathRegex] = pattern
+		}
+		if matched, _ := ruleMatch(rule, &requestMatch{request: request, patterns: patterns}); matched {
 			return true
 		}
 	}
@@ -307,6 +416,10 @@ func (n *Netplane) forwardCapture(w http.ResponseWriter, r *http.Request, scheme
 		http.Error(w, "capture endpoint unavailable", http.StatusBadGateway)
 		return
 	}
+	if !n.captureRequest(ep, r) {
+		n.forwardUncaptured(w, r, scheme, ep)
+		return
+	}
 	started := time.Now()
 	flow := &Flow{
 		FlowID:      store.ID("flow"),
@@ -320,18 +433,7 @@ func (n *Netplane) forwardCapture(w http.ResponseWriter, r *http.Request, scheme
 		flow.SourceLevel = "L2"
 	}
 	flow.Grpc = grpcMediaType(r.Header.Get("Content-Type"))
-	ep.mu.Lock()
-	ep.seq++
-	flow.Seq = ep.seq
-	ep.mu.Unlock()
-	n.capture.mu.Lock()
-	if len(ep.devices) == 1 {
-		for deviceID := range ep.devices {
-			flow.DeviceID = deviceID
-		}
-	}
-	n.capture.mu.Unlock()
-	n.publishFlowEvent(ep, flow, "open")
+	n.openFlow(ep, flow)
 	flow.RequestHeaders = headerMap(r.Header)
 	requestBody, replay, truncated, err := captureRequestBody(r)
 	if err != nil {
@@ -348,7 +450,7 @@ func (n *Netplane) forwardCapture(w http.ResponseWriter, r *http.Request, scheme
 	flow.RequestBody, flow.RequestBodyBase64 = bodyText(decodedRequest)
 
 	matchContext, cancelMatch := context.WithTimeout(r.Context(), 30*time.Second)
-	rule, matchErr := n.matchCaptureRule(matchContext, ep.workspace, flow.DeviceID, r, requestBody, truncated, flow.RequestBodySHA256)
+	rule, matchErr := n.matchCaptureRule(matchContext, ep.workspace, flow, r, requestBody, truncated, flow.RequestBodySHA256)
 	cancelMatch()
 	if matchErr != nil {
 		flow.Error = "request_match_unavailable"
@@ -406,7 +508,7 @@ func (n *Netplane) forwardCapture(w http.ResponseWriter, r *http.Request, scheme
 					w.Header().Add(name, value)
 				}
 			}
-			body, err := n.mockRuleBody(r.Context(), *rule)
+			body, err := n.mockRuleBody(r.Context(), ep.workspace, *rule)
 			if err != nil {
 				flow.Error = "mock_body_unavailable"
 				http.Error(w, "mock body unavailable", http.StatusBadGateway)
@@ -549,13 +651,12 @@ func (n *Netplane) forwardCapture(w http.ResponseWriter, r *http.Request, scheme
 			w.WriteHeader(response.StatusCode)
 			_, _ = w.Write(raw)
 			_, _ = io.Copy(w, response.Body)
-			flow.ResponseBody, flow.ResponseBodyBase64 = bodyText(decodeCapturedBody(raw[:captureBodyLimit], response.Header.Get("Content-Encoding")))
+			captureResponseBody(flow, raw[:captureBodyLimit], response.Header.Get("Content-Encoding"))
 			flow.ResponseTrailers = headerMap(response.Trailer)
 			n.finishFlow(ep, flow, started, "")
 			return
 		}
-		decoded := decodeCapturedBody(raw, response.Header.Get("Content-Encoding"))
-		flow.ResponseBody, flow.ResponseBodyBase64 = bodyText(decoded)
+		decoded := captureResponseBody(flow, raw, response.Header.Get("Content-Encoding"))
 		var patched []byte
 		var patchErr error
 		if rule.Action == "jsonPatch" && !jsonMediaType(response.Header.Get("Content-Type")) {
@@ -596,11 +697,10 @@ func (n *Netplane) forwardCapture(w http.ResponseWriter, r *http.Request, scheme
 		flow.Incomplete = true
 		flow.Error = "response_incomplete"
 	}
-	decoded := decodeCapturedBody(raw, response.Header.Get("Content-Encoding"))
 	if truncated {
 		flow.Truncated = true
 	}
-	flow.ResponseBody, flow.ResponseBodyBase64 = bodyText(decoded)
+	captureResponseBody(flow, raw, response.Header.Get("Content-Encoding"))
 	for name, values := range response.Trailer {
 		w.Header()[http.TrailerPrefix+name] = append([]string{}, values...)
 	}
@@ -683,6 +783,24 @@ func decodeCapturedBody(raw []byte, encoding string) []byte {
 		return decoded[:captureBodyLimit]
 	}
 	return decoded
+}
+
+func captureResponseBody(flow *Flow, raw []byte, encoding string) []byte {
+	if len(raw) != 0 {
+		decoded, err := DecodeHTTPContent(raw, encoding)
+		if err != nil {
+			flow.Incomplete = true
+			flow.DecodeError = err.Error()
+		} else {
+			raw = decoded
+		}
+	}
+	if len(raw) > captureBodyLimit {
+		flow.Truncated = true
+		raw = raw[:captureBodyLimit]
+	}
+	flow.ResponseBody, flow.ResponseBodyBase64 = bodyText(raw)
+	return raw
 }
 
 func bodyText(body []byte) (string, bool) {

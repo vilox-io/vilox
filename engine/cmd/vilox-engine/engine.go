@@ -12,10 +12,10 @@ import (
 	"syscall"
 	"time"
 
+	"dev.vilox/engine/contracts"
 	"dev.vilox/engine/internal/api"
 	"dev.vilox/engine/internal/authority"
 	"dev.vilox/engine/internal/client"
-	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/devicestream"
 	"dev.vilox/engine/internal/envvars"
 	"dev.vilox/engine/internal/evidence"
@@ -193,20 +193,16 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 		result = errors.Join(result, registry.Processes.StopAll(cleanup), harmonyProvider.Close(cleanup))
 	}()
 	n := netplane.New(db, ev)
-	plugins := extensions.Manager{Root: db.Root, Kind: "cli"}
+	plugins := extensions.Manager{Root: db.Root, Kind: "cli", WorkspaceStore: db}
 	protocolSources, err := protocolsource.NewForUser(plugins)
 	if err != nil {
 		return err
 	}
-	resourceCatalog, err := api.NewPresetResourceCatalog(c.root)
+	catalogSources, err := api.NewCatalogSources(c.root)
 	if err != nil {
 		return err
 	}
-	resourceManager := resources.New(c.root, resourceCatalog, resources.PluginBuildResolver{
-		Plugins:     plugins,
-		PluginID:    "vilox-bilibili-buildsource",
-		OperationID: "resolve.app",
-	})
+	resourceManager := resources.New(c.root, catalogSources, protocolSources)
 	protocolSources.Resources = resourceManager
 	protocolSources.Store = &envvars.Service{Store: db}
 	n.Descriptors = protocolSources
@@ -266,7 +262,7 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 		return e
 	}
 	defer logs.Close()
-	server := &api.Server{Media: media, Logs: logs, Store: db, Evidence: ev, Authority: a, Orchestrator: orch, Net: n, Model: gateway, Protocol: protocolSources, Resources: resourceManager, Socket: c.socket, OperatorSocket: client.OperatorSocket(c.socket)}
+	server := &api.Server{Media: media, Logs: logs, Store: db, Evidence: ev, Authority: a, Orchestrator: orch, Net: n, Model: gateway, Protocol: protocolSources, Resources: resourceManager, CatalogSources: catalogSources, Socket: c.socket, OperatorSocket: client.OperatorSocket(c.socket)}
 	var inheritedStudio *net.TCPListener
 	if taken != nil {
 		server.Inherited = &api.InheritedListeners{Restricted: taken.Restricted, Operator: taken.Operator}

@@ -54,14 +54,10 @@ func LocalPluginDirectoryInput(ctx context.Context, root string) (Input, error) 
 	if err != nil {
 		return Input{}, err
 	}
-	for index := range files {
-		files[index].Path = manifest.ID + "/" + files[index].Path
-	}
 	return Input{
-		Kind:         KindPlugin,
-		EntryID:      manifest.ID,
-		Files:        files,
-		ManifestPath: manifest.ID,
+		Kind:    KindPlugin,
+		EntryID: manifest.ID,
+		Files:   files,
 	}, nil
 }
 
@@ -79,7 +75,7 @@ func readLocalPluginManifest(root string) (localPluginManifest, error) {
 	if decoder.Decode(new(any)) != io.EOF {
 		return localPluginManifest{}, errors.New("PUBLISH_MANIFEST_INVALID")
 	}
-	if manifest.SchemaVersion != 1 && manifest.SchemaVersion != 2 ||
+	if manifest.SchemaVersion != 2 ||
 		!localPluginIdentifier.MatchString(manifest.ID) ||
 		manifest.Kind != "cli" ||
 		!localRelativePath(manifest.Entrypoint) {

@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 
-	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/contracts"
 )
 
 // AuthorError is emitted only by the authored compilation/registration boundary

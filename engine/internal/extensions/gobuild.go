@@ -92,6 +92,9 @@ func BuildGoPlugin(ctx context.Context, m Manager, sourceDir string, progress fu
 	if err = copyBuildFile(binary, filepath.Join(packageDir, entrypoint)); err != nil {
 		return "", err
 	}
+	if err = copyDecoderSchemas(sourceDir, packageDir, manifest); err != nil {
+		return "", err
+	}
 	if _, err = ReadManifest(packageDir); err != nil {
 		return "", err
 	}
@@ -219,9 +222,47 @@ func copyBuildFile(source, destination string) error {
 	if err != nil {
 		return err
 	}
+	return copyBuildArtifact(file, destination)
+}
+
+func copyDecoderSchemas(sourceDir, packageDir string, manifest Manifest) error {
+	if len(manifest.Decoders) == 0 {
+		return nil
+	}
+	source, err := os.OpenRoot(sourceDir)
+	if err != nil {
+		return err
+	}
+	defer source.Close()
+	copied := map[string]bool{"plugin.json": true, manifest.Entrypoint: true}
+	for _, decoder := range manifest.Decoders {
+		for _, schemaPath := range []string{decoder.SchemaPath, decoder.ContextSchemaPath} {
+			if schemaPath == "" || copied[schemaPath] {
+				continue
+			}
+			if !RelativePath(schemaPath) {
+				return errors.New("PLUGIN_DECODER_MANIFEST_INVALID")
+			}
+			file, err := source.Open(schemaPath)
+			if err != nil {
+				return err
+			}
+			if err = copyBuildArtifact(file, filepath.Join(packageDir, schemaPath)); err != nil {
+				return err
+			}
+			copied[schemaPath] = true
+		}
+	}
+	return nil
+}
+
+func copyBuildArtifact(file *os.File, destination string) error {
 	info, err := file.Stat()
 	if err != nil {
 		return errors.Join(err, file.Close())
+	}
+	if !info.Mode().IsRegular() {
+		return errors.Join(errors.New("PLUGIN_REGULAR_FILE_REQUIRED"), file.Close())
 	}
 	err = copyFile(destination, file, info.Mode())
 	return errors.Join(err, file.Close())
