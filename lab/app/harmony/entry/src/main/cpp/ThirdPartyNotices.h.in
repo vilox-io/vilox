@@ -1,0 +1,4 @@
+// Retain the redistribution notices in each packaged native library.
+namespace {
+__attribute__((used, retain)) const char grpcThirdPartyNotices[] = R"VILOX_LICENSE(@GRPC_NOTICES@)VILOX_LICENSE";
+}
