@@ -4,13 +4,14 @@
 
 ## 开始使用
 
-- [源码安装](../README.zh-CN.md#源码安装)说明如何构建本地 Runtime 并在浏览器中打开 Studio。
+- [安装](../README.zh-CN.md#安装)说明如何安装发布版或从源码构建本地 Runtime，并在浏览器中打开 Studio。
 - [快速入门](quickstart.md)用自己的 Android APK 跑第一条用例，并在 Studio 中查看结果。
 - [Vilox Lab](../lab/README.md)提供样例 App、本地测试后端和可运行的验收用例。
 
 ## 功能指南
 
 - [设备接入](devices.md)介绍连接方式、执行器准备和 CA 状态。
+- [真机签名向导](device-signing-setup.md)手把手准备 iOS 和鸿蒙真机的签名材料（英文）。
 - [编写用例](writing-cases.md)介绍 `@vilox/test` API、录制、编辑和断言。
 - [抓包与 Mock](capture-and-mock.md)介绍系统代理、证书、流量查看以及 Mock 规则和场景。
 - [CLI 和 MCP](cli-and-mcp.md)介绍脚本调用和 AI 宿主配置。

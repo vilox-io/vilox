@@ -39,6 +39,66 @@ if sys.platform == 'darwin':
                  'native/harmony/entry-default-unsigned.hap', 'native/harmony/entry-ohosTest-unsigned.hap')
 
 
+
+
+def numeric_version_parts(name):
+    parts = name.split('.')
+    if not parts or any(not part.isdigit() or str(int(part)) != part for part in parts):
+        return None
+    return tuple(int(part) for part in parts)
+
+
+def harmony_sdk_candidates(root):
+    root = Path(root).expanduser()
+    candidates = []
+    if not root.is_dir():
+        return candidates
+    if valid_harmony_sdk_root(root):
+        candidates.append(root)
+    children = []
+    try:
+        children = sorted((child for child in root.iterdir() if child.is_dir()),
+                          key=lambda child: numeric_version_parts(child.name) or (), reverse=True)
+    except OSError:
+        children = []
+    for child in children:
+        if numeric_version_parts(child.name) is not None:
+            candidates.append(child)
+    candidates.append(root / 'default' / 'openharmony')
+    candidates.append(root)
+    return candidates
+
+
+def valid_harmony_sdk_root(root):
+    root = Path(root).expanduser()
+    return ((root / 'toolchains' / 'hdc').is_file()
+            and (root / 'native' / 'llvm').is_dir()
+            and (root / 'ets').is_dir()
+            and (root / 'js').is_dir())
+
+
+def resolve_harmony_sdk():
+    explicit = os.environ.get('OHOS_BASE_SDK_HOME')
+    if explicit:
+        for candidate in harmony_sdk_candidates(explicit):
+            if valid_harmony_sdk_root(candidate):
+                return candidate, 'OHOS_BASE_SDK_HOME'
+        raise SystemExit('OHOS_BASE_SDK_HOME must point at an OpenHarmony SDK root, a numeric API version directory, or a tree containing default/openharmony')
+    deveco = os.environ.get('DEVECO_SDK_HOME')
+    if not deveco and sys.platform == 'darwin':
+        deveco = '/Applications/DevEco-Studio.app/Contents/sdk'
+    for root in [deveco, Path.home() / 'Library/Huawei/Sdk/openharmony']:
+        if not root:
+            continue
+        for candidate in harmony_sdk_candidates(root):
+            if valid_harmony_sdk_root(candidate):
+                return candidate, 'local discovery'
+    pinned = ROOT / '.toolchains/ohos-sdk-26'
+    if valid_harmony_sdk_root(pinned / '26.0.0'):
+        return pinned / '26.0.0', 'pinned .toolchains fallback'
+    raise SystemExit('OpenHarmony SDK is required to build current Harmony sources; set OHOS_BASE_SDK_HOME or prepare .toolchains/ohos-sdk-26')
+
+
 def digest(path):
     with path.open('rb') as stream:
         return hashlib.file_digest(stream, 'sha256').hexdigest()
@@ -303,9 +363,8 @@ def _build_plugin(output, work, build_id, selection, sign_identity, without_ios_
         shutil.copytree(ROOT / 'device/ios', ios_source, ignore=IGNORED)
         shutil.copytree(ROOT / 'scripts', work / 'scripts', ignore=IGNORED)
         shutil.copytree(ROOT / 'contracts', work / 'contracts', ignore=IGNORED)
-        harmony_sdk = ROOT / '.toolchains/ohos-sdk-26'
-        if not (harmony_sdk / '26.0.0').is_dir():
-            raise SystemExit('Pinned OpenHarmony SDK 26 is required to build current Harmony sources')
+        harmony_sdk, harmony_sdk_source = resolve_harmony_sdk()
+        print('Using HarmonyOS SDK from ' + harmony_sdk_source + ': ' + str(harmony_sdk))
         harmony_version_code = int(time.time())
         for target in ['default', 'ohosTest']:
             harmony_command = ['python3', work / 'scripts/build-harmony.py', '--target', target,

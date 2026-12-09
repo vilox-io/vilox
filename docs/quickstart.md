@@ -4,7 +4,7 @@
 
 ## 1. 安装 Vilox
 
-按[源码安装](../README.zh-CN.md#源码安装)构建并安装本地 Runtime，确认 `vilox version` 能显示版本，`vilox web open` 能打开浏览器中的 Studio。
+优先按[安装发布版](../README.zh-CN.md#安装发布版)安装；只有需要开发或验证本地改动时才按[源码构建](../README.zh-CN.md#源码构建)自行构建。确认 `vilox version` 能显示版本，`vilox web open` 能打开浏览器中的 Studio。
 
 ## 2. 注册工作区并安装测试 App
 

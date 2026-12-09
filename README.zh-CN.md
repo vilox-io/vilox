@@ -8,7 +8,7 @@
 
 在设备或模拟器上跑一遍 App 流程，用可控的网络响应复现问题，再用同一次运行的截图、日志和流量定位失败步骤。
 
-[English](README.md) · [源码安装](#源码安装) · [快速开始](#快速开始) · [文档](#文档) · [参与贡献](CONTRIBUTING.md)
+[English](README.md) · [安装](#安装) · [快速开始](#快速开始) · [文档](#文档) · [参与贡献](CONTRIBUTING.md)
 
 </div>
 
@@ -29,13 +29,40 @@ CLI、MCP 客户端和 Studio 共用同一个 Engine 和工作区文件。
 
 ![Vilox Studio 的 Lab 三端运行矩阵与所选用例的断言结果](docs/images/studio-lab-run-matrix.webp)
 
-## 源码安装
+## 安装
 
-下面的完整开发包构建流程面向 Apple 芯片的 macOS。准备 Go 1.26、Python 3.12 或更新版本、JDK 17，
+### 安装发布版
+
+在 Apple 芯片的 macOS 上准备 OpenSSL 3 或更新版本：
+
+```sh
+brew install openssl@3
+export PATH="$(brew --prefix openssl@3)/bin:$PATH"
+curl -fsSL https://raw.githubusercontent.com/vilox-io/vilox/main/scripts/install.sh | sh
+```
+
+用 `VILOX_VERSION` 指定版本，或用 `VILOX_BIN` 指定 CLI 安装目录。安装完成后运行：
+
+```sh
+vilox version
+vilox web open
+```
+
+迁移和更新细节见[发布安装与迁移指南](packaging/upgrade.md#install-from-github-releases)。
+
+### 源码构建
+
+开发包构建流程面向 Apple 芯片的 macOS。准备 Go 1.26、Python 3.12 或更新版本、JDK 17，
 以及带 iOS 模拟器 SDK 的 Xcode。Android SDK 需包含 Platform 36、Build Tools 36.0.0 和 Platform Tools。
-构建鸿蒙执行器需要 DevEco Studio、本地开发签名，以及位于 `.toolchains/ohos-sdk-26/26.0.0` 的 OpenHarmony SDK 26。
-签名设置见 [Runtime 打包指南](packaging/upgrade.md)。
-安装公开发布版，或从旧开发版迁移时，按[发布安装与迁移指南](packaging/upgrade.md#install-from-github-releases)操作。
+
+构建鸿蒙执行器需要安装 DevEco Studio，并让构建能找到一份 OpenHarmony SDK。
+Vilox 优先使用 `OHOS_BASE_SDK_HOME`，其次尝试本机已安装的 DevEco/OpenHarmony SDK，
+最后才回退到仓库内的固定 SDK `.toolchains/ohos-sdk-26`。
+`OHOS_BASE_SDK_HOME` 既可以指向 SDK 根目录，也可以直接指向某个 API 版本目录，例如 `/path/to/sdk/26.0.0`。
+
+Vilox 发布的真机执行器都是未签名产物。构建本身不需要配置签名材料；
+只有在你准备真机时，Vilox 才会在你的本机为 iOS 和鸿蒙执行器加签。
+见[设备接入](docs/devices.md)和[真机签名向导](docs/device-signing-setup.md)。
 
 在仓库根目录把 `ANDROID_HOME` 设为 Android SDK 路径，然后运行以下命令。
 
@@ -47,7 +74,7 @@ python3 third_party/scrcpy/build.py \
   --gradle third_party/scrcpy/source/gradlew \
   --android-sdk "$ANDROID_HOME"
 python3 packaging/plugin.py build \
-  --output .checks/plugin-candidate --unsigned --without-ios-physical
+  --output .checks/plugin-candidate --unsigned
 python3 packaging/plugin.py install-cli \
   --plugin .checks/plugin-candidate/plugin --destination "$HOME/bin/vilox"
 export PATH="$HOME/bin:$PATH"
@@ -132,6 +159,7 @@ vilox mcp
 | --- | --- |
 | [文档索引](docs/index.md) | 入门、功能指南和排障 |
 | [设备接入](docs/devices.md) | 模拟器和真机的连接与准备 |
+| [真机签名向导](docs/device-signing-setup.md) | iOS 和鸿蒙真机签名材料的手把手准备（英文） |
 | [编写用例](docs/writing-cases.md) | 用例 API、录制和断言 |
 | [抓包与 Mock](docs/capture-and-mock.md) | 代理、证书、流量查看及 Mock 规则 |
 | [目录源](docs/catalog-sources.md) | 插件、用例、资源市场的 Git 源配置；开源默认无源，市场为空不是故障 |

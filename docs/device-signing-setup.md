@@ -1,0 +1,193 @@
+# Device signing setup
+
+Running Vilox on a **physical** iOS or HarmonyOS device requires signing
+material that only you can produce, because Apple and Huawei both tie a signed
+app to the devices registered inside its signing profile. This page explains
+what is required and how to produce it.
+
+It is the hands-on companion to the reference in
+[Device setup](devices.md); that page has the exact `device-signing.json`
+format and the full error-code list. Read this first.
+
+## What each platform requires
+
+| Platform | Works with no setup? | What you must provide |
+|---|---|---|
+| Android (physical + emulator) | **Yes** | Nothing. Vilox signs the APK with its own key. |
+| iOS Simulator | **Yes** | Nothing. The simulator executor is ad-hoc signed. |
+| iOS physical | No | A development certificate and an exact-App-ID provisioning profile covering the device |
+| HarmonyOS physical | No | DevEco-generated signing material covering the device |
+| HarmonyOS emulator | **Yes** | Nothing. Huawei does not require signing for the emulator, so Vilox installs the unsigned executor directly. |
+
+> **A note on the HarmonyOS emulator.** Huawei's own tooling does not require
+> signing for the emulator or previewer — only for real devices. Vilox
+> follows that platform rule: the emulator installs the unsigned executor HAPs
+> as-is, with no signing material and no `device-signing.json` entry. Only a
+> HarmonyOS **physical** device goes through the local re-signing preparation
+> described below. If you want a zero-setup first run, use Android, the iOS
+> Simulator, or the HarmonyOS emulator.
+
+Nothing on this page is a Vilox invention. Apple and Huawei impose these
+requirements on every automation tool — Appium, XCTest, and the rest face the
+same account, UDID-registration, and certificate-trust steps. Vilox automates
+the *signing itself* during `vilox device prepare`; it cannot create an Apple
+or Huawei account for you, register your device in their backend, or accept
+the on-device trust prompt. Those three are always manual, for everyone.
+
+---
+
+## Part 1 — iOS physical device
+
+You need two things in place before `prepare` can sign the Runner:
+
+1. an **Apple Development certificate** in your Keychain, and
+2. a **development provisioning profile** whose App ID is exactly
+   `dev.vilox.automation.xctrunner` and whose device list includes your iPhone.
+
+### Apple account
+
+A free Apple ID is enough; the paid Apple Developer Program is not required.
+This matches the Appium XCUITest model, where free and paid accounts can both
+sign a helper app onto their own device. The difference that matters in
+practice: paid teams can generate wildcard provisioning profiles
+automatically, while free accounts register a specific App ID and device —
+which is what Vilox needs anyway, so the manual path below is the reliable one
+for everyone.
+
+### Certificate
+
+Install Xcode, open **Xcode → Settings… → Accounts**, sign in with your Apple
+ID, select the account, open **Manage Certificates…**, and ensure an
+**Apple Development** certificate exists (create it with **+** if not). Xcode
+stores it in your Keychain. Its name — `Apple Development: Your Name
+(XXXXXXXXXX)` — is the value for the `identity` field.
+
+### Device UDID
+
+Find the iPhone's UDID with `vilox device list` once it is plugged in and
+paired, or in Xcode under **Window → Devices and Simulators** → select the
+device → **Identifier**. Also enable **Settings → Privacy & Security →
+Developer Mode** on the phone.
+
+### Provisioning profile
+
+The profile's `application-identifier` must end in
+`.dev.vilox.automation.xctrunner` exactly, and its device list must include
+your iPhone's UDID. Xcode's "Automatically manage signing" usually produces
+wildcard/team App IDs rather than this exact one, so the reliable path is the
+Apple developer site:
+
+1. <https://developer.apple.com/account/resources> → **Identifiers** → **+** →
+   **App IDs** → register the bundle ID `dev.vilox.automation.xctrunner`.
+2. **Devices** → **+** → register the iPhone's UDID.
+3. **Profiles** → **+** → **iOS App Development** → select that App ID, your
+   certificate, and your iPhone → download the `.mobileprovision`.
+
+### On-device trust
+
+The first time an app signed with your certificate is installed, iOS refuses
+to launch it until you approve it on the device: **Settings → General → VPN &
+Device Management →** your developer name → **Trust**. This prompt only
+appears after the app is installed, and it is a mandatory manual step that no
+tool can perform for you.
+
+### Point Vilox at the material
+
+`~/.vilox/device-signing.json` (create with permission `0600` if missing):
+
+```json
+{
+  "ios": {
+    "identity": "Apple Development: Your Name (TEAMID)",
+    "profile": "/absolute/path/to/the.mobileprovision"
+  }
+}
+```
+
+Then `vilox device prepare --device DEVICE_ID`. Vilox verifies the profile
+covers the device, re-signs a frozen copy of the Runner, and installs it. The
+`IOS_SIGNING_*` failure codes are listed in [Device setup](devices.md).
+
+---
+
+## Part 2 — HarmonyOS physical device
+
+HarmonyOS signing material (`.p12` keystore, `.cer` certificate, `.p7b`
+profile) is produced only by **DevEco Studio** together with **AppGallery
+Connect** — there is no command-line alternative. This is a Huawei platform
+constraint, so installing DevEco Studio is unavoidable for this platform.
+
+Following Huawei's own documentation, the manual-signing path is:
+
+1. **Generate a key and CSR** in DevEco Studio (**Build → Generate Key and
+   CSR**, or **File → Project Structure → Signing Configs**). This produces the
+   `.p12` keystore and a `.csr` request file under `~/.ohos/config/`.
+2. **Apply for a debug certificate** in AppGallery Connect: sign in, choose
+   **Users and permissions → Certificate management → New certificate**, type
+   **Debug certificate**, upload the CSR, and download the resulting `.cer`.
+3. **Register the device** in AppGallery Connect so its UDID is recorded.
+4. **Apply for a debug profile** (`.p7b`) for your app's bundle name, selecting
+   the certificate and the registered device, and download it.
+
+Huawei also offers **automatic signing** inside DevEco Studio, which handles a
+single connected device in one step. That is convenient for debugging your own
+app in DevEco, but Vilox needs the explicit `.p12`/`.cer`/`.p7b` files to sign
+the executor itself, so the manual path above is the one that produces them.
+
+### Passwords
+
+DevEco stores the keystore passwords in its `build-profile.json5` in encrypted
+form. Vilox accepts either the plaintext passwords or the encrypted hex values
+copied from that file. The encrypted form is recommended because it matches
+how DevEco itself stores them — you do not create a new plaintext copy. When
+using the encrypted form, also set `materialDir` to `~/.ohos/config/material`.
+
+### Point Vilox at the material
+
+```json
+{
+  "harmony": {
+    "storeFile": "~/.ohos/config/your-app.p12",
+    "storePassword": "<plaintext or DevEco-encrypted hex>",
+    "keyAlias": "debugKey",
+    "keyPassword": "<plaintext or DevEco-encrypted hex>",
+    "certPath": "~/.ohos/config/your-app.cer",
+    "profile": "~/.ohos/config/your-app.p7b",
+    "signAlg": "SHA256withECDSA",
+    "materialDir": "~/.ohos/config/material"
+  }
+}
+```
+
+Then `vilox device prepare --device DEVICE_ID`. Vilox checks the profile is a
+debug profile for exactly `dev.vilox.mobile`, that it covers the device UDID
+and is unexpired, then signs both executor HAPs and installs them as a pair.
+The `HARMONY_SIGNING_*` failure codes are listed in
+[Device setup](devices.md).
+
+---
+
+## Verify it worked
+
+`vilox device prepare --device DEVICE_ID` should print `{"ok": true}`. The
+common failures:
+
+| Error | Meaning | What to do |
+|---|---|---|
+| `IOS_SIGNING_CONFIG_REQUIRED` / `HARMONY_SIGNING_CONFIG_REQUIRED` | `device-signing.json` missing or incomplete | fill in that platform's section |
+| `IOS_SIGNING_PROFILE_DEVICE_NOT_COVERED` / `HARMONY_SIGNING_PROFILE_DEVICE_NOT_COVERED` | device UDID not in the profile | register the UDID and regenerate the profile |
+| `HARMONY_SIGNING_PROFILE_BUNDLE_MISMATCH` | profile is not for exactly `dev.vilox.mobile` | regenerate the `.p7b` for the executor bundle |
+| `HARMONY_SIGNING_PROFILE_EXPIRED` | profile out of date | regenerate it |
+| `HARMONY_SIGNING_KEYSTORE_PASSWORD_INVALID` / `HARMONY_SIGNING_KEY_PASSWORD_INVALID` | wrong password | re-check plaintext vs encrypted form and `materialDir` |
+| `HARMONY_HAP_INSTALL_REJECTED` | a bundle signed under a different identity is already installed | uninstall it explicitly, then re-prepare |
+
+## What Vilox does and does not do for you
+
+Vilox **does** the signing itself during `prepare` — you never run a signing
+command, and your private keys never leave your machine or enter the
+repository, the payload, or any upload.
+
+Vilox **does not** — and cannot — create an Apple or Huawei developer account,
+register your device in their backend, generate the provisioning material, or
+accept the on-device trust prompt. Those steps belong to you and to the
+platform vendors, exactly as they do for every other mobile automation tool.

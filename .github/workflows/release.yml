@@ -46,7 +46,19 @@ jobs:
           test "$(uname -m)" = arm64
           test -d "${ANDROID_HOME:-$HOME/Library/Android/sdk}/platform-tools"
           test -x "/Applications/DevEco-Studio.app/Contents/tools/hvigor/bin/hvigorw"
-          test -d ".toolchains/ohos-sdk-26/26.0.0"
+          python3 - <<'PY'
+          import os, sys
+          from pathlib import Path
+          sys.path.insert(0, str(Path('packaging').resolve()))
+          import plugin
+          try:
+              sdk, source = plugin.resolve_harmony_sdk()
+          except SystemExit as error:
+              print(error, file=sys.stderr)
+              raise SystemExit(1)
+          print('HarmonyOS SDK source:', source)
+          print('HarmonyOS SDK path:', sdk)
+          PY
           xcodebuild -version
           java -version
           gh --version

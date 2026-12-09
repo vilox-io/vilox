@@ -33,16 +33,47 @@ cell opens its steps with expected and observed values.
 
 ![Vilox Studio with a three-platform Lab run matrix and the selected case's assertion results](docs/images/studio-lab-run-matrix.webp)
 
-## Install from source
+## Install
 
-The full development build below targets an Apple silicon Mac. Prepare Go 1.26,
+### Install a release
+
+On an Apple silicon Mac with OpenSSL 3 or newer on `PATH`:
+
+```sh
+brew install openssl@3
+export PATH="$(brew --prefix openssl@3)/bin:$PATH"
+curl -fsSL https://raw.githubusercontent.com/vilox-io/vilox/main/scripts/install.sh | sh
+```
+
+Use `VILOX_VERSION` to select a specific release or `VILOX_BIN` to choose the
+CLI destination directory. After installation, run:
+
+```sh
+vilox version
+vilox web open
+```
+
+For migration and update details, see the
+[release installation and migration guide](packaging/upgrade.md#install-from-github-releases).
+
+### Build from source
+
+The development build targets an Apple silicon Mac. Prepare Go 1.26,
 Python 3.12 or newer, JDK 17, and Xcode with the iOS Simulator SDK. Install the
-Android SDK with Platform 36, Build Tools 36.0.0, and Platform Tools. The
-HarmonyOS executor build uses DevEco Studio, OpenHarmony SDK 26 at
-`.toolchains/ohos-sdk-26/26.0.0`, and local development signing.
-See the [Runtime packaging guide](packaging/upgrade.md) for platform signing.
-To install a published release, or to migrate an older development runtime, follow
-the [release installation and migration guide](packaging/upgrade.md#install-from-github-releases).
+Android SDK with Platform 36, Build Tools 36.0.0, and Platform Tools.
+
+For the HarmonyOS executor, install DevEco Studio and make one OpenHarmony SDK
+available to the build. Vilox first honors `OHOS_BASE_SDK_HOME`, then tries a
+locally installed DevEco/OpenHarmony SDK, and only then falls back to the
+repository-local pinned SDK under `.toolchains/ohos-sdk-26`. Point
+`OHOS_BASE_SDK_HOME` either at the SDK root or at a specific API directory
+such as `/path/to/sdk/26.0.0`.
+
+Vilox ships unsigned physical-device executors. You do not configure signing
+material for the build itself; device preparation signs the iOS and HarmonyOS
+executors locally on your own machine when you prepare a physical device. See
+[Device setup](docs/devices.md) and
+[Device signing setup](docs/device-signing-setup.md).
 
 From the repository root, set `ANDROID_HOME` to your Android SDK and run:
 
@@ -54,7 +85,7 @@ python3 third_party/scrcpy/build.py \
   --gradle third_party/scrcpy/source/gradlew \
   --android-sdk "$ANDROID_HOME"
 python3 packaging/plugin.py build \
-  --output .checks/plugin-candidate --unsigned --without-ios-physical
+  --output .checks/plugin-candidate --unsigned
 python3 packaging/plugin.py install-cli \
   --plugin .checks/plugin-candidate/plugin --destination "$HOME/bin/vilox"
 export PATH="$HOME/bin:$PATH"
@@ -150,6 +181,7 @@ separate `PATH`. See the [CLI and MCP guide](docs/cli-and-mcp.md) for examples.
 | --- | --- |
 | [Documentation index](docs/index.md) (简体中文) | Onboarding, guides, and troubleshooting |
 | [Device setup](docs/devices.md) | Emulator, simulator, and physical device setup |
+| [Device signing setup](docs/device-signing-setup.md) | Step-by-step iOS and HarmonyOS physical-device signing material |
 | [Writing cases](docs/writing-cases.md) | The test API, recording, and assertions |
 | [Capture and Mock](docs/capture-and-mock.md) | Proxies, certificates, traffic, and Mock rules |
 | [Catalog sources](docs/catalog-sources.md) | Git sources behind the plugin, case, and resource markets; none ship by default, so an empty market is not a fault |

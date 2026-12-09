@@ -130,7 +130,7 @@ go run packaging/release_sign.go keygen --output ~/vilox-release-signing-key.pem
 python3 packaging/release.py public-key --key ~/vilox-release-signing-key.pem
 python3 packaging/release.py sign \
   --runtime .checks/plugin-candidate/plugin/runtime \
-  --version 0.0.1 --tag v0.0.1 \
+  --version <version> --tag v<version> \
   --output dist/release \
   --signing-key ~/vilox-release-signing-key.pem
 ```
@@ -143,7 +143,9 @@ they do in CI. The complete payload uses a self-hosted Apple silicon Mac labeled
 - Xcode with the iOS Simulator SDK, Android Platform 36 and Build Tools 36.0.0, Android
   Platform Tools, JDK 17, and `gh` on `PATH`.
 - DevEco Studio at `/Applications/DevEco-Studio.app`, including its bundled Node, Hvigor,
-  and OpenHarmony native compilers, plus OpenHarmony SDK 26 under `.toolchains/ohos-sdk-26`.
+  and OpenHarmony native compilers. Provide one OpenHarmony SDK through `OHOS_BASE_SDK_HOME`
+  or a locally installed SDK; the repository-local `.toolchains/ohos-sdk-26` is only the
+  fallback used when no usable SDK is already present.
 
 The workflow downloads the Vilox Gradle and Node versions recorded in `packaging/`.
 The scrcpy build uses the separate Gradle wrapper pinned by the upstream scrcpy source.
