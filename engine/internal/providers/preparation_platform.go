@@ -243,9 +243,54 @@ func SystemDialogApps(platform string) []string {
 	case "ios":
 		return []string{"com.apple.springboard"}
 	case "harmony":
-		return []string{"com.ohos.permissionmanager", "com.huawei.hmos.permissionmanager"}
+		return []string{"com.ohos.permissionmanager", "com.huawei.hmos.permissionmanager", "com.ohos.sceneboard"}
 	default:
 		return nil
+	}
+}
+
+// SystemDialog describes one OS-owned popup Vilox may satisfy on the user's
+// behalf. Every entry names a decision, never a blind dismissal: the button
+// Vilox presses is the one that keeps the App under test running and the
+// user's own setup choice in force. Declining would end the test session or
+// undo configuration Vilox itself just committed, so it is never automatic.
+type SystemDialog struct {
+	// Platform scopes the entry to one provider family.
+	Platform string
+	// ButtonID is the accessibility id of the button that continues the
+	// interrupted flow. Id is preferred over text because button captions
+	// are localized while ids are part of the OS build contract.
+	ButtonID string
+	// ButtonText is the English caption matching ButtonID, kept as the
+	// fallback for builds whose dialog omits accessibility ids. A caption
+	// match never qualifies on its own without the dialog's own TextMarker.
+	ButtonText string
+	// TextMarker is a substring of the dialog body copy. It anchors the
+	// button match to one specific dialog: the same package renders both
+	// the plain home screen and many unrelated dialogs, so the presence of
+	// the button alone never proves the dialog is the one Vilox may answer.
+	TextMarker string
+}
+
+// SystemDialogs declares the OS popups each platform may answer
+// automatically. Harmony's WLAN offline warning belongs here because the
+// proxy capture Vilox commits is exactly what the dialog asks about: "Yes"
+// keeps the user's chosen network — and the capture — alive, while the
+// alternative would tear down the very state capture.start just wrote. The
+// declaration stays narrow: any dialog outside this table still interrupts
+// the step as OBSERVATION_SYSTEM_DIALOG for the operator or the case itself
+// to answer.
+func SystemDialogs(platform string) []SystemDialog {
+	if platform != "harmony" {
+		return nil
+	}
+	return []SystemDialog{
+		{
+			Platform:   "harmony",
+			ButtonID:   "advanced_dialog_button_1",
+			ButtonText: "Yes",
+			TextMarker: "has no Internet access",
+		},
 	}
 }
 

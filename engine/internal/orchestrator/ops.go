@@ -939,6 +939,12 @@ func (c *cellRun) resolveStableTarget(ctx context.Context, selector any, timeout
 			}
 			return "", observation, err
 		}
+		if c.settleSystemDialog(ctx, observation) {
+			// A declared popup was just answered on this frame: the screen is
+			// no longer what the observation shows, so resolution restarts on
+			// a fresh read instead of computing against invalidated geometry.
+			continue
+		}
 		if pkg := systemDialogApp(c.device.Platform, observation); pkg != "" && !selectorUsesDialogPackage(selector, pkg) {
 			return "", observation, errors.New("OBSERVATION_SYSTEM_DIALOG")
 		}

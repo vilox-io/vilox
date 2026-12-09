@@ -166,6 +166,12 @@ func (o *Orchestrator) observeOperation(ctx context.Context, c *cellRun, params 
 			}
 			return stepOutcome{Err: err}
 		}
+		if projection != contracts.ObservePixels && c.settleSystemDialog(ctx, observation) {
+			// Answering a declared popup invalidated this frame, so the
+			// observation handed to the case is the settled screen that
+			// follows the dismissal, never the popup itself.
+			continue
+		}
 		return stepOutcome{Value: observation, Target: string(projection)}
 	}
 }
@@ -204,6 +210,9 @@ func (o *Orchestrator) waitOperation(ctx context.Context, c *cellRun, params map
 		}
 		if known && matched {
 			return stepOutcome{Value: observation, Target: operationTarget("wait", params)}
+		}
+		if c.settleSystemDialog(ctx, observation) {
+			continue
 		}
 		if pkg := systemDialogApp(c.device.Platform, observation); pkg != "" && !selectorUsesDialogPackage(selector, pkg) {
 			return stepOutcome{Target: operationTarget("wait", params), Err: errors.New("OBSERVATION_SYSTEM_DIALOG")}
@@ -265,6 +274,9 @@ func (o *Orchestrator) checkUI(ctx context.Context, c *cellRun, params map[strin
 			assertion.Actual = actual
 			return stepOutcome{Target: target, Assertion: assertion, Value: map[string]any{"status": "pass", "obligationId": id}}
 		}
+		if c.settleSystemDialog(ctx, observation) {
+			continue
+		}
 		if pkg := systemDialogApp(c.device.Platform, observation); pkg != "" && !selectorUsesDialogPackage(selector, pkg) {
 			return stepOutcome{Target: target, Assertion: assertion, Err: errors.New("OBSERVATION_SYSTEM_DIALOG")}
 		}
@@ -309,6 +321,9 @@ func (o *Orchestrator) nativeReadOperation(ctx context.Context, c *cellRun, para
 		observation, err := c.observeTree(ctx)
 		if err != nil {
 			return stepOutcome{Err: err}
+		}
+		if c.settleSystemDialog(ctx, observation) {
+			continue
 		}
 		if pkg := systemDialogApp(c.device.Platform, observation); pkg != "" && !selectorUsesDialogPackage(request.Selector, pkg) {
 			return stepOutcome{Err: errors.New("OBSERVATION_SYSTEM_DIALOG")}

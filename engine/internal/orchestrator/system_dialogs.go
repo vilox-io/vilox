@@ -1,10 +1,12 @@
 package orchestrator
 
 import (
+	"context"
 	"slices"
 
 	"github.com/vilox-io/vilox/engine/contracts"
 	"github.com/vilox-io/vilox/engine/internal/providers"
+	"github.com/vilox-io/vilox/engine/internal/store"
 )
 
 func systemDialogPackage(platform, pkg string) bool {
@@ -62,4 +64,142 @@ func selectorUsesDialogPackage(selector any, pkg string) bool {
 		}
 	}
 	return false
+}
+
+func nodeVisible(node contracts.UINode) bool {
+	return node.Visible == nil || *node.Visible
+}
+
+func nodeHasID(node contracts.UINode, id string) bool {
+	return node.ID == id || node.NodeID == id
+}
+
+// dialogButtonBounds locates the continuing button of one declared system
+// dialog inside an observation. Both anchors must hold: the body copy carries
+// the dialog's TextMarker and a visible, clickable button matches the entry's
+// accessibility id — with the caption as fallback for builds that drop ids.
+// Requiring the marker is what separates the WLAN warning from every other
+// surface the same OS package renders, including the plain home screen.
+func dialogButtonBounds(observation contracts.Observation, dialog providers.SystemDialog) []int64 {
+	markerFound := false
+	var button *contracts.UINode
+	var visit func(nodes []contracts.UINode)
+	visit = func(nodes []contracts.UINode) {
+		for i := range nodes {
+			node := &nodes[i]
+			if containsFold(node.Text, dialog.TextMarker) {
+				markerFound = true
+			}
+			if node.Clickable && nodeVisible(*node) {
+				if nodeHasID(*node, dialog.ButtonID) ||
+					(dialog.ButtonText != "" && node.Text == dialog.ButtonText) {
+					button = node
+				}
+			}
+			visit(node.Children)
+		}
+	}
+	visit(observation.Tree)
+	if !markerFound || button == nil || len(button.Bounds) != 4 {
+		return nil
+	}
+	return button.Bounds
+}
+
+func containsFold(haystack, needle string) bool {
+	if needle == "" {
+		return false
+	}
+	return len(haystack) >= len(needle) && indexFold(haystack, needle) >= 0
+}
+
+// indexFold reports the byte offset of needle inside haystack, matching
+// ASCII case-insensitively. The dialog copy Vilox anchors on is OS-rendered
+// English on the builds HarmonyOS ships; a case-insensitive scan keeps the
+// match stable across capitalization tweaks without pulling unicode tables
+// into the hot path.
+func indexFold(haystack, needle string) int {
+	if len(needle) > len(haystack) {
+		return -1
+	}
+	for start := 0; start+len(needle) <= len(haystack); start++ {
+		matched := true
+		for i := 0; i < len(needle); i++ {
+			if lowerASCII(haystack[start+i]) != lowerASCII(needle[i]) {
+				matched = false
+				break
+			}
+		}
+		if matched {
+			return start
+		}
+	}
+	return -1
+}
+
+func lowerASCII(b byte) byte {
+	if b >= 'A' && b <= 'Z' {
+		return b + ('a' - 'A')
+	}
+	return b
+}
+
+// dismissSystemDialogs answers the OS popups the platform contract declares
+// answerable, in place, before the caller re-reads the screen. The tap goes
+// through the same provider the step uses, so the executor applies its own
+// coordinate admission: a button that moved or vanished underneath us is the
+// executor's failure to report, never a blind press. The observation is one
+// the caller already paid for; only a dialog actually present costs a tap.
+func (c *cellRun) dismissSystemDialogs(ctx context.Context, observation contracts.Observation) bool {
+	if !systemDialogsAccepted(c.workspace) {
+		return false
+	}
+	dismissed := false
+	for _, dialog := range providers.SystemDialogs(c.device.Platform) {
+		bounds := dialogButtonBounds(observation, dialog)
+		if bounds == nil {
+			continue
+		}
+		x := (bounds[0] + bounds[2]) / 2
+		y := (bounds[1] + bounds[3]) / 2
+		sequence, err := c.nextSequence()
+		if err != nil {
+			return dismissed
+		}
+		command := contracts.NativeCommand{
+			ProtocolVersion: contracts.NativeProtocolVersion,
+			RequestID:       store.ID("dialog"),
+			SessionID:       c.device.SessionID,
+			Sequence:        sequence,
+			Operation:       "act",
+			Params: map[string]any{
+				"protocolVersion": contracts.NativeProtocolVersion,
+				"sessionId":       c.device.SessionID,
+				"sequence":        sequence,
+				"app":             observation.AppContext,
+				"target":          map[string]any{"x": x, "y": y},
+				"action":          map[string]any{"kind": "tap"},
+				"capture":         "none",
+			},
+		}
+		// A dismissal failure is deliberately silent toward the step outcome:
+		// the caller's next observation still sees the dialog and reports
+		// OBSERVATION_SYSTEM_DIALOG exactly as it would without this pass,
+		// so nothing is masked.
+		if reply, err := c.provider.Execute(ctx, c.device, command); err == nil && reply.Status == "completed" {
+			dismissed = true
+		}
+	}
+	return dismissed
+}
+
+// settleSystemDialog gates one observation before a step's loop consumes it:
+// it answers declared OS popups once and reports whether the screen must be
+// re-read. The re-read is what every consumer keys on — the dialog is gone,
+// the button moved, or the answer failed — so no caller ever resolves or
+// waits on a frame the dismissal just invalidated. A re-read that still
+// shows the dialog falls through to the step's own policy, which for a
+// business selector means the standing OBSERVATION_SYSTEM_DIALOG outcome.
+func (c *cellRun) settleSystemDialog(ctx context.Context, observation contracts.Observation) bool {
+	return c.dismissSystemDialogs(ctx, observation)
 }

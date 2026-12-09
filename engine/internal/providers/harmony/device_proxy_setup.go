@@ -12,6 +12,7 @@ import (
 	"log/slog"
 
 	"github.com/vilox-io/vilox/engine/contracts"
+	"github.com/vilox-io/vilox/engine/internal/providers"
 )
 
 // HarmonyOS exposes no shell or param command that writes the WLAN proxy of a
@@ -252,6 +253,19 @@ func (p *Provider) uiInputKeyBack(ctx context.Context, d contracts.Device) error
 	return err
 }
 
+// leaveSettings returns the device to its home screen once the proxy flow has
+// committed. The Settings application is the OS-owned configuration surface
+// this flow drives, never the operator's destination: leaving it in the
+// foreground would hide whatever the user (or a run about to launch its App)
+// expects to interact with. Home is the neutral rest state — a run launches
+// its own App forward from there, and a manual capture leaves the device on a
+// screen the user recognises rather than a foreign settings page.
+func (p *Provider) leaveSettings(ctx context.Context, d contracts.Device) {
+	if _, err := p.shell(ctx, d, []string{"uitest", "uiInput", "keyEvent", "Home"}); err != nil {
+		slog.WarnContext(ctx, "harmony settings home exit failed", "error", err)
+	}
+}
+
 func sleepCtx(ctx context.Context, ms int) error {
 	timer := time.NewTimer(time.Duration(ms) * time.Millisecond)
 	defer timer.Stop()
@@ -401,16 +415,28 @@ func (p *Provider) openConnectedNetworkDetail(ctx context.Context, d contracts.D
 	return errors.New("HARMONY_WLAN_DETAIL_NOT_REACHED")
 }
 
-// dismissOfflineWarning confirms the "no Internet access" dialog when it is
-// showing. The dialog appears precisely because the freshly written capture
-// proxy makes the system's connectivity probe fail, which is the expected
-// state while capturing — so the correct action is "Yes" (keep using this
-// network), never "No" (which would drop the proxied network the capture
-// depends on). Returns true when a dialog was dismissed.
+// dismissOfflineWarning confirms the WLAN offline dialog when it is showing.
+// Detection and button identity come from the platform dialog contract in
+// providers.SystemDialogs — the same declaration the run-time dismissal
+// consumes — so the proxy flow never drifts into its own private copy of what
+// this dialog looks like. The dialog appears precisely because the freshly
+// written capture proxy makes the system's connectivity probe fail, which is
+// the steady state of capturing: "Yes" keeps the proxied network, never "No"
+// (which would drop the network capture depends on). Returns true when a
+// dialog was dismissed.
 func (p *Provider) dismissOfflineWarning(ctx context.Context, d contracts.Device, nodes []wlanNode) (bool, error) {
+	var dialog *providers.SystemDialog
+	for i := range providers.SystemDialogs("harmony") {
+		candidate := providers.SystemDialogs("harmony")[i]
+		dialog = &candidate
+		break
+	}
+	if dialog == nil {
+		return false, nil
+	}
 	offline := false
 	for _, n := range nodes {
-		if strings.HasPrefix(n.text, "Your current WLAN network has no Internet") {
+		if strings.Contains(n.text, dialog.TextMarker) {
 			offline = true
 			break
 		}
@@ -419,7 +445,9 @@ func (p *Provider) dismissOfflineWarning(ctx context.Context, d contracts.Device
 		return false, nil
 	}
 	for _, n := range nodes {
-		if n.class == "Button" && n.text == "Yes" && n.clickable {
+		matchedID := strings.HasSuffix(n.id, dialog.ButtonID) || n.id == dialog.ButtonID
+		matchedText := dialog.ButtonText != "" && n.text == dialog.ButtonText
+		if n.class == "Button" && n.clickable && (matchedID || matchedText) {
 			if err := p.settingsTapNode(ctx, d, n); err != nil {
 				return false, err
 			}
@@ -617,6 +645,7 @@ func (p *Provider) ApplyWLANProxy(ctx context.Context, d contracts.Device, host 
 		slog.WarnContext(ctx, "harmony proxy fill failed", "error", err2)
 	} else {
 		slog.InfoContext(ctx, "harmony proxy fill saved")
+		p.leaveSettings(ctx, d)
 	}
 	return err2
 }
@@ -632,5 +661,9 @@ func (p *Provider) ClearWLANProxy(ctx context.Context, d contracts.Device) error
 	if err := p.selectProxyMode(ctx, d, noneText); err != nil {
 		return err
 	}
-	return p.saveProxyPage(ctx, d)
+	if err := p.saveProxyPage(ctx, d); err != nil {
+		return err
+	}
+	p.leaveSettings(ctx, d)
+	return nil
 }
