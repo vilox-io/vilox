@@ -23,6 +23,7 @@ import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.net.InetSocketAddress
+import java.net.Proxy
 import java.net.Socket
 import java.security.MessageDigest
 import java.util.UUID
@@ -34,9 +35,24 @@ object Net {
     private val JSON = "application/json; charset=utf-8".toMediaType()
     private val GRPC = "application/grpc".toMediaType()
 
+    // Android physical devices: the system-wide http_proxy setting does not reach
+    // ordinary apps (they read the Wi-Fi access point ProxyInfo instead), so the Lab
+    // client must apply the Vilox capture proxy explicitly. The address arrives as the
+    // labProxy launch argument, resolved per device by vilox capture (LAN on physical
+    // devices, loopback through adb reverse on emulators). Empty means direct.
+    private fun captureProxy(): Proxy? {
+        val address = LabConfig.proxy.trim()
+        if (address.isEmpty()) return null
+        val host = address.substringBeforeLast(':')
+        val port = address.substringAfterLast(':', "").toIntOrNull()
+            ?: throw IOException("LAB_PROXY_MALFORMED: $address")
+        return Proxy(Proxy.Type.HTTP, InetSocketAddress(host, port))
+    }
+
     // No transparent retries: backend request counts must match what the UI did.
     private val base: OkHttpClient by lazy {
         OkHttpClient.Builder()
+            .proxy(captureProxy())
             .retryOnConnectionFailure(false)
             .addInterceptor { chain ->
                 chain.proceed(

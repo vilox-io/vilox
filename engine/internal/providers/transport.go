@@ -135,6 +135,17 @@ func (a *Agent) Call(ctx context.Context, method string, in, out any) error {
 			slog.WarnContext(ctx, "Native read failed", attributes...)
 			return observationFailure(code, err)
 		}
+		if method == "act" || method == "execute" {
+			// Input submission failures lose their cause entirely without this;
+			// reads already retain the same evidence above. Raw diagnostics stay
+			// in the protected Engine log.
+			attributes := []any{"deviceId", a.DeviceID, "method", method, "causes", FailureCauses(err)}
+			var transport *TransportError
+			if errors.As(err, &transport) {
+				attributes = append(attributes, "transportWritten", transport.Written)
+			}
+			slog.WarnContext(ctx, "Native input failed", attributes...)
+		}
 		return err
 	}
 	if err := ctx.Err(); err != nil {
