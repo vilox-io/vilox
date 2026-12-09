@@ -2,7 +2,6 @@ package providers
 
 import (
 	"context"
-	"github.com/vilox-io/vilox/engine/contracts"
 	"encoding/json"
 	"errors"
 	"net"
@@ -11,6 +10,8 @@ import (
 	"path/filepath"
 	"slices"
 	"time"
+
+	"github.com/vilox-io/vilox/engine/contracts"
 )
 
 func PreparationDir(r *AgentRegistry, record contracts.PreparationRecord) string {
@@ -225,6 +226,9 @@ func (p *PlatformProvider) ConnectPrepared(ctx context.Context, r contracts.Prep
 func SystemConfigurationApps(platform string) []string {
 	if platform == "ios" {
 		return []string{"com.apple.Preferences"}
+	}
+	if platform == "harmony" {
+		return []string{"com.huawei.hmos.settings", "com.ohos.certmanager"}
 	}
 	return nil
 }

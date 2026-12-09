@@ -1,0 +1,613 @@
+package harmony
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+
+	"log/slog"
+
+	"github.com/vilox-io/vilox/engine/contracts"
+)
+
+// HarmonyOS exposes no shell or param command that writes the WLAN proxy of a
+// saved network. The only write path is the Settings UI, and the Vilox
+// executor already holds the UiTest capability that can drive it. This file
+// automates that path so capture works on an unmodified third-party App: the
+// proxy is filled in the system WLAN settings, transparent to the App under
+// test.
+//
+// Navigation is semantic, not coordinate-fixed: every step reads the live UI
+// tree and locates nodes by their stable accessibility id or text, so a
+// different resolution or language does not break the flow. Coordinates are
+// only ever derived from a located node's own bounds, never hard-coded.
+//
+// The proxy configuration page is a deterministic state machine: selecting
+// "Manual" reveals the host/port inputs, selecting "None" removes them. Text
+// entry replaces whatever a field holds: the primitive sequence clicks to
+// focus, CTRL+A selects the current value, and the focused `text` primitive
+// overwrites the selection. The entered values are read back off the tree
+// before saving, so a corrupt entry is never committed as the device proxy.
+
+const (
+	settingsAppID       = "com.huawei.hmos.settings"
+	proxyRowIDSuffix    = "wifi_setup_proxy_entry"
+	hostnameInputID     = "wifi_proxy_hostname"
+	portInputID         = "wifi_proxy_port"
+	saveButtonID        = "key_save_button"
+	connectedText       = "Connected"
+	proxyText           = "Proxy"
+	manualText          = "Manual"
+	noneText            = "None"
+	settingsScanTimeout = 30 * time.Second
+)
+
+// wlanNode is the subset of UI node facts the proxy flow navigates on.
+type wlanNode struct {
+	id        string
+	text      string
+	class     string
+	bounds    []int64
+	clickable bool
+	checked   bool
+	editable  bool
+}
+
+func (n wlanNode) center() (int64, int64) {
+	if len(n.bounds) != 4 {
+		return 0, 0
+	}
+	return (n.bounds[0] + n.bounds[2]) / 2, (n.bounds[1] + n.bounds[3]) / 2
+}
+
+func findByText(nodes []wlanNode, text string) []wlanNode {
+	var out []wlanNode
+	for _, n := range nodes {
+		if n.text == text {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+func findClickableIDSuffix(nodes []wlanNode, suffix string) *wlanNode {
+	for i := range nodes {
+		if nodes[i].clickable && strings.HasSuffix(nodes[i].id, suffix) {
+			return &nodes[i]
+		}
+	}
+	return nil
+}
+
+func findInput(nodes []wlanNode, idFragment string) *wlanNode {
+	for i := range nodes {
+		// HarmonyOS accessibility does not expose the editable flag on text
+		// inputs, so the inputs are located by control type and stable id.
+		if nodes[i].class == "TextInput" && strings.Contains(nodes[i].id, idFragment) {
+			return &nodes[i]
+		}
+	}
+	return nil
+}
+
+// hdcLayoutNode mirrors one node of the `uitest dumpLayout` JSON document. All
+// attribute values are strings; bounds uses the "[x0,y0][x1,y1]" spelling.
+type hdcLayoutNode struct {
+	Attributes map[string]string `json:"attributes"`
+	Children   []hdcLayoutNode   `json:"children"`
+}
+
+func hdcBounds(raw string) []int64 {
+	var vals []int64
+	spaced := strings.NewReplacer("[", " ", "]", " ", ",", " ").Replace(raw)
+	for _, part := range strings.Fields(spaced) {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		number, err := strconv.ParseInt(part, 10, 64)
+		if err != nil {
+			return nil
+		}
+		vals = append(vals, number)
+	}
+	if len(vals) != 4 {
+		return nil
+	}
+	return vals
+}
+
+func flattenHdcTree(root hdcLayoutNode) []wlanNode {
+	out := []wlanNode{}
+	var visit func(node hdcLayoutNode)
+	visit = func(node hdcLayoutNode) {
+		attrs := node.Attributes
+		out = append(out, wlanNode{
+			id:        attrs["id"],
+			text:      attrs["text"],
+			class:     attrs["type"],
+			bounds:    hdcBounds(attrs["bounds"]),
+			clickable: attrs["clickable"] == "true",
+			checked:   attrs["checked"] == "true",
+		})
+		for _, child := range node.Children {
+			visit(child)
+		}
+	}
+	visit(root)
+	return out
+}
+
+// settingsTree reads the live settings UI tree through the shell `uitest
+// dumpLayout` primitive. The Vilox executor cannot read the tree of a system
+// application (its observe carries pixels only in that context), while the
+// shell channel returns the complete nested tree for the foreground window.
+// System configuration drives the OS-owned Settings app rather than the app
+// under test, so the deterministic system channel is the correct layer here.
+func (p *Provider) settingsTree(ctx context.Context, d contracts.Device) ([]wlanNode, error) {
+	remote := "/data/local/tmp/vilox-settings-tree.json"
+	if _, err := p.shell(ctx, d, []string{"uitest", "dumpLayout", "-p", remote}); err != nil {
+		return nil, err
+	}
+	raw, err := p.shell(ctx, d, []string{"cat", remote})
+	if err != nil {
+		return nil, err
+	}
+	var root hdcLayoutNode
+	if err := json.Unmarshal(raw, &root); err != nil {
+		return nil, fmt.Errorf("HARMONY_SETTINGS_TREE_INVALID: %w", err)
+	}
+	return flattenHdcTree(root), nil
+}
+
+func (p *Provider) settingsTap(ctx context.Context, d contracts.Device, x, y int64) error {
+	// Coordinate taps operate on the foreground window through the shell
+	// uiInput primitive; the executor's act path is unreliable in the system
+	// application context where this flow navigates.
+	_, err := p.shell(ctx, d, []string{"uitest", "uiInput", "click",
+		strconv.FormatInt(x, 10), strconv.FormatInt(y, 10)})
+	return err
+}
+
+func (p *Provider) settingsTapNode(ctx context.Context, d contracts.Device, n wlanNode) error {
+	x, y := n.center()
+	return p.settingsTap(ctx, d, x, y)
+}
+
+// uiInput drives the shell `uitest uiInput` primitives. Swipe and inputText
+// are deterministic coordinate gestures the executor's higher-level act does
+// not reliably express on this backend; they operate on the foreground window
+// regardless of bundle identity.
+func (p *Provider) uiInputSwipe(ctx context.Context, d contracts.Device, fx, fy, tx, ty int64) error {
+	_, err := p.shell(ctx, d, []string{"uitest", "uiInput", "swipe",
+		strconv.FormatInt(fx, 10), strconv.FormatInt(fy, 10),
+		strconv.FormatInt(tx, 10), strconv.FormatInt(ty, 10), "600"})
+	return err
+}
+
+// fillField enters text into the input whose bounds contain (x,y), replacing
+// any existing content. The shell inputText primitive only appends, so a bare
+// inputText call corrupts a field that already holds a value. Clicking first
+// focuses the field, CTRL+A selects whatever it holds, and the focused `text`
+// primitive then overwrites the selection — reliable on empty and filled
+// fields alike.
+func (p *Provider) fillField(ctx context.Context, d contracts.Device, x, y int64, text string) error {
+	if strings.ContainsAny(text, "\x00\n\r") {
+		return errors.New("HARMONY_PROXY_VALUE_INVALID")
+	}
+	if _, err := p.shell(ctx, d, []string{"uitest", "uiInput", "click",
+		strconv.FormatInt(x, 10), strconv.FormatInt(y, 10)}); err != nil {
+		return err
+	}
+	if err := sleepCtx(ctx, 400); err != nil {
+		return err
+	}
+	if _, err := p.shell(ctx, d, []string{"uitest", "uiInput", "keyEvent", "2072", "2017"}); err != nil {
+		return err
+	}
+	if err := sleepCtx(ctx, 300); err != nil {
+		return err
+	}
+	_, err := p.shell(ctx, d, []string{"uitest", "uiInput", "text", text})
+	return err
+}
+
+func (p *Provider) uiInputKeyBack(ctx context.Context, d contracts.Device) error {
+	_, err := p.shell(ctx, d, []string{"uitest", "uiInput", "keyEvent", "Back"})
+	return err
+}
+
+func sleepCtx(ctx context.Context, ms int) error {
+	timer := time.NewTimer(time.Duration(ms) * time.Millisecond)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
+}
+
+// launchSettings brings the Settings application to the foreground. The shell
+// `aa start` reaches it once the fully-qualified ability and module names are
+// used: the bare implicit form and the unqualified ability name are both
+// rejected, but the explicit system component starts cleanly.
+func (p *Provider) launchSettings(ctx context.Context, d contracts.Device) error {
+	raw, err := p.shell(ctx, d, []string{"aa", "start", "-b", settingsAppID,
+		"-a", settingsAppID + ".MainAbility", "-m", "phone_settings"})
+	if err != nil {
+		return err
+	}
+	if !strings.Contains(string(raw), "start ability successfully") {
+		return errors.New("HARMONY_SETTINGS_LAUNCH_FAILED")
+	}
+	return nil
+}
+
+// awaitSettings polls the tree until the predicate matches or the scan budget
+// elapses. This is convergence on an observed terminal fact (the target page
+// appearing), not a retry of an unknown-effect operation.
+func (p *Provider) awaitSettings(ctx context.Context, d contracts.Device, match func([]wlanNode) bool) ([]wlanNode, error) {
+	deadline := time.Now().Add(settingsScanTimeout)
+	for {
+		nodes, err := p.settingsTree(ctx, d)
+		if err == nil && match(nodes) {
+			return nodes, nil
+		}
+		if time.Now().After(deadline) {
+			if err != nil {
+				return nil, err
+			}
+			return nil, errors.New("HARMONY_SETTINGS_NAVIGATION_FAILED")
+		}
+		if err := sleepCtx(ctx, 700); err != nil {
+			return nil, err
+		}
+	}
+}
+
+// settingsPage classifies where Settings currently is, so navigation resumes
+// from the actual state instead of assuming a cold start on the home page.
+// Settings reopens into whatever page it was last left on.
+func settingsPage(nodes []wlanNode) string {
+	if len(findByText(nodes, "Disconnect")) != 0 {
+		return "detail"
+	}
+	if findClickableIDSuffix(nodes, proxyRowIDSuffix) != nil {
+		return "detail"
+	}
+	// The proxy configuration page exposes both mode labels.
+	if len(findByText(nodes, manualText)) != 0 && len(findByText(nodes, noneText)) != 0 && len(findByText(nodes, proxyText)) != 0 {
+		return "proxy"
+	}
+	if len(findByText(nodes, connectedText)) != 0 || findClickableIDSuffix(nodes, "AvailableWlan") != nil {
+		return "wlan_list"
+	}
+	return "home"
+}
+
+// openConnectedNetworkDetail reaches the connected network's detail page from
+// wherever Settings currently is. The WLAN list shows the connected network as
+// a row carrying a "Connected" status; that row is the entry point.
+func (p *Provider) openConnectedNetworkDetail(ctx context.Context, d contracts.Device) error {
+	slog.InfoContext(ctx, "harmony proxy open detail: launching settings", "session", d.SessionID)
+	if err := p.launchSettings(ctx, d); err != nil {
+		slog.WarnContext(ctx, "harmony proxy launchSettings failed", "error", err)
+		return err
+	}
+	slog.InfoContext(ctx, "harmony proxy settings launched")
+	if err := sleepCtx(ctx, 1500); err != nil {
+		return err
+	}
+	nodes, err := p.settingsTree(ctx, d)
+	if err != nil {
+		return err
+	}
+	for step := 0; step < 6; step++ {
+		if dismissed, derr := p.dismissOfflineWarning(ctx, d, nodes); derr != nil {
+			return derr
+		} else if dismissed {
+			nodes, err = p.settingsTree(ctx, d)
+			if err != nil {
+				return err
+			}
+		}
+		switch settingsPage(nodes) {
+		case "detail":
+			return nil
+		case "proxy":
+			// Left on the proxy page from a previous run; back out to the detail.
+			if err := p.uiInputKeyBack(ctx, d); err != nil {
+				return err
+			}
+			if err := sleepCtx(ctx, 1000); err != nil {
+				return err
+			}
+		case "wlan_list":
+			row := findClickableIDSuffix(nodes, "AvailableWlan")
+			if row == nil {
+				for _, n := range nodes {
+					if n.clickable && strings.Contains(n.text, connectedText) {
+						row = &n
+						break
+					}
+				}
+			}
+			if row == nil {
+				return errors.New("HARMONY_WLAN_CONNECTED_ROW_NOT_FOUND")
+			}
+			if err := p.settingsTapNode(ctx, d, *row); err != nil {
+				return err
+			}
+			if err := sleepCtx(ctx, 1200); err != nil {
+				return err
+			}
+		default:
+			// Home or an unrelated page: open the WLAN list through its entry.
+			row := findClickableIDSuffix(nodes, "wifi_entry.title")
+			if row == nil {
+				if labels := findByText(nodes, "WLAN"); len(labels) != 0 {
+					row = &labels[len(labels)-1]
+				}
+			}
+			if row == nil {
+				return errors.New("HARMONY_WLAN_ENTRY_NOT_FOUND")
+			}
+			if err := p.settingsTapNode(ctx, d, *row); err != nil {
+				return err
+			}
+			if err := sleepCtx(ctx, 1200); err != nil {
+				return err
+			}
+		}
+		nodes, err = p.settingsTree(ctx, d)
+		if err != nil {
+			return err
+		}
+		if settingsPage(nodes) == "detail" {
+			return nil
+		}
+	}
+	if settingsPage(nodes) == "detail" {
+		return nil
+	}
+	return errors.New("HARMONY_WLAN_DETAIL_NOT_REACHED")
+}
+
+// dismissOfflineWarning confirms the "no Internet access" dialog when it is
+// showing. The dialog appears precisely because the freshly written capture
+// proxy makes the system's connectivity probe fail, which is the expected
+// state while capturing — so the correct action is "Yes" (keep using this
+// network), never "No" (which would drop the proxied network the capture
+// depends on). Returns true when a dialog was dismissed.
+func (p *Provider) dismissOfflineWarning(ctx context.Context, d contracts.Device, nodes []wlanNode) (bool, error) {
+	offline := false
+	for _, n := range nodes {
+		if strings.HasPrefix(n.text, "Your current WLAN network has no Internet") {
+			offline = true
+			break
+		}
+	}
+	if !offline {
+		return false, nil
+	}
+	for _, n := range nodes {
+		if n.class == "Button" && n.text == "Yes" && n.clickable {
+			if err := p.settingsTapNode(ctx, d, n); err != nil {
+				return false, err
+			}
+			slog.InfoContext(ctx, "harmony proxy offline warning confirmed: keeping proxied network")
+			return true, sleepCtx(ctx, 1200)
+		}
+	}
+	return false, errors.New("HARMONY_OFFLINE_WARNING_NO_CONFIRM")
+}
+
+// revealProxyRow scrolls the network detail list until the clickable Proxy row
+// is fully on screen. The detail list is short; the Proxy row sits below the
+// fold and is revealed by upward swipes. Swipe geometry derives from the
+// display size read off the tree root, never fixed device pixels.
+func (p *Provider) revealProxyRow(ctx context.Context, d contracts.Device) (*wlanNode, error) {
+	for attempt := 0; attempt < 5; attempt++ {
+		nodes, err := p.settingsTree(ctx, d)
+		if err != nil {
+			return nil, err
+		}
+		width, height := displayGeometry(nodes)
+		if row := findClickableIDSuffix(nodes, proxyRowIDSuffix); row != nil && len(row.bounds) == 4 &&
+			row.bounds[3] < height-120 && row.bounds[1] > 400 {
+			return row, nil
+		}
+		cx := width / 2
+		if err := p.uiInputSwipe(ctx, d, cx, height*7/10, cx, height*9/20); err != nil {
+			return nil, err
+		}
+		if err := sleepCtx(ctx, 800); err != nil {
+			return nil, err
+		}
+	}
+	nodes, err := p.settingsTree(ctx, d)
+	if err != nil {
+		return nil, err
+	}
+	if row := findClickableIDSuffix(nodes, proxyRowIDSuffix); row != nil {
+		return row, nil
+	}
+	return nil, errors.New("HARMONY_PROXY_ROW_NOT_FOUND")
+}
+
+// displayGeometry reads the full-screen extent from the root node of the
+// settings tree, falling back to the largest observed bounds. The proxy flow
+// only ever uses it to scale swipe gestures to the current display.
+func displayGeometry(nodes []wlanNode) (int64, int64) {
+	var width, height int64
+	for _, n := range nodes {
+		if len(n.bounds) != 4 {
+			continue
+		}
+		if n.class == "root" {
+			return n.bounds[2] - n.bounds[0], n.bounds[3] - n.bounds[1]
+		}
+		if n.bounds[2] > width {
+			width = n.bounds[2]
+		}
+		if n.bounds[3] > height {
+			height = n.bounds[3]
+		}
+	}
+	if width == 0 || height == 0 {
+		return 1256, 2760
+	}
+	return width, height
+}
+
+func (p *Provider) openProxyPage(ctx context.Context, d contracts.Device) error {
+	row, err := p.revealProxyRow(ctx, d)
+	if err != nil {
+		return err
+	}
+	if err := p.settingsTapNode(ctx, d, *row); err != nil {
+		return err
+	}
+	_, err = p.awaitSettings(ctx, d, func(ns []wlanNode) bool {
+		return len(findByText(ns, manualText)) != 0 && len(findByText(ns, noneText)) != 0
+	})
+	return err
+}
+
+// selectProxyMode taps the None or Manual column. Both columns are clickable
+// containers whose text matches their mode; tapping the column center selects
+// the radio without the ambiguity of the duplicated label/summary texts.
+func (p *Provider) selectProxyMode(ctx context.Context, d contracts.Device, mode string) error {
+	nodes, err := p.settingsTree(ctx, d)
+	if err != nil {
+		return err
+	}
+	for _, n := range nodes {
+		if n.class == "Column" && n.clickable && n.text == mode {
+			if err := p.settingsTapNode(ctx, d, n); err != nil {
+				return err
+			}
+			return sleepCtx(ctx, 1200)
+		}
+	}
+	return errors.New("HARMONY_PROXY_MODE_NOT_FOUND")
+}
+
+func (p *Provider) saveProxyPage(ctx context.Context, d contracts.Device) error {
+	nodes, err := p.settingsTree(ctx, d)
+	if err != nil {
+		return err
+	}
+	button := findClickableIDSuffix(nodes, saveButtonID)
+	if button == nil {
+		for _, n := range findByText(nodes, "Save") {
+			if n.clickable {
+				button = &n
+				break
+			}
+		}
+	}
+	if button == nil {
+		return errors.New("HARMONY_PROXY_SAVE_NOT_FOUND")
+	}
+	if err := p.settingsTapNode(ctx, d, *button); err != nil {
+		return err
+	}
+	return sleepCtx(ctx, 1500)
+}
+
+// fillProxyInputs enters host and port into the Manual inputs and saves. Each
+// value is read back off the tree before committing so a field that did not
+// take the overwrite can never be saved as a corrupt proxy.
+func (p *Provider) fillProxyInputs(ctx context.Context, d contracts.Device, host string, port int) error {
+	nodes, err := p.settingsTree(ctx, d)
+	if err != nil {
+		return err
+	}
+	hostField := findInput(nodes, hostnameInputID)
+	portField := findInput(nodes, portInputID)
+	if hostField == nil || portField == nil {
+		return errors.New("HARMONY_PROXY_INPUTS_NOT_FOUND")
+	}
+	x, y := hostField.center()
+	if err := p.fillField(ctx, d, x, y, host); err != nil {
+		return err
+	}
+	if err := sleepCtx(ctx, 800); err != nil {
+		return err
+	}
+	x, y = portField.center()
+	if err := p.fillField(ctx, d, x, y, strconv.Itoa(port)); err != nil {
+		return err
+	}
+	if err := sleepCtx(ctx, 800); err != nil {
+		return err
+	}
+	// Read back before committing: appending into a non-empty field must never
+	// be saved as a corrupt proxy value.
+	nodes, err = p.settingsTree(ctx, d)
+	if err != nil {
+		return err
+	}
+	hostField = findInput(nodes, hostnameInputID)
+	portField = findInput(nodes, portInputID)
+	if hostField == nil || portField == nil {
+		return errors.New("HARMONY_PROXY_INPUTS_LOST")
+	}
+	if hostField.text != host || portField.text != strconv.Itoa(port) {
+		return fmt.Errorf("HARMONY_PROXY_VALUE_MISMATCH host %q port %q", hostField.text, portField.text)
+	}
+	return p.saveProxyPage(ctx, d)
+}
+
+// ApplyWLANProxy writes the capture proxy into the connected network's WLAN
+// settings and saves the Manual configuration.
+func (p *Provider) ApplyWLANProxy(ctx context.Context, d contracts.Device, host string, port int) error {
+	if _, bounded := ctx.Deadline(); !bounded {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, 3*time.Minute)
+		defer cancel()
+	}
+	slog.InfoContext(ctx, "harmony proxy apply start", "host", host, "port", port)
+	if err := p.openConnectedNetworkDetail(ctx, d); err != nil {
+		slog.WarnContext(ctx, "harmony proxy detail failed", "error", err)
+		return err
+	}
+	slog.InfoContext(ctx, "harmony proxy detail reached")
+	if err := p.openProxyPage(ctx, d); err != nil {
+		slog.WarnContext(ctx, "harmony proxy open page failed", "error", err)
+		return err
+	}
+	slog.InfoContext(ctx, "harmony proxy page reached")
+	if err := p.selectProxyMode(ctx, d, manualText); err != nil {
+		slog.WarnContext(ctx, "harmony proxy select manual failed", "error", err)
+		return err
+	}
+	slog.InfoContext(ctx, "harmony proxy manual selected")
+	err2 := p.fillProxyInputs(ctx, d, host, port)
+	if err2 != nil {
+		slog.WarnContext(ctx, "harmony proxy fill failed", "error", err2)
+	} else {
+		slog.InfoContext(ctx, "harmony proxy fill saved")
+	}
+	return err2
+}
+
+// ClearWLANProxy selects None on the connected network's proxy page and saves.
+func (p *Provider) ClearWLANProxy(ctx context.Context, d contracts.Device) error {
+	if err := p.openConnectedNetworkDetail(ctx, d); err != nil {
+		return err
+	}
+	if err := p.openProxyPage(ctx, d); err != nil {
+		return err
+	}
+	if err := p.selectProxyMode(ctx, d, noneText); err != nil {
+		return err
+	}
+	return p.saveProxyPage(ctx, d)
+}

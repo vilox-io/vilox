@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"net"
 	"net/http"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -50,9 +49,12 @@ type captureDevice struct {
 	OwnerKind captureOwnerKind
 	OwnerID   string
 	RunID     string
-	Reverse   bool
-	SystemSet bool
-	Active    bool
+	// DeviceSet records that capture.start wrote proxy state onto the device
+	// through its platform provider (Android system setting, Harmony WLAN
+	// proxy plus reverse route). Cleanup hands the device back to the same
+	// provider's ClearDeviceProxy, which owns how that state is undone.
+	DeviceSet bool
+	Active bool
 }
 
 type captureWorkspace struct {
@@ -411,30 +413,27 @@ func (n *Netplane) ensureDevice(ctx context.Context, device contracts.Device, wo
 			return fail(err)
 		}
 	}
-	if device.Platform == "android" && device.Kind == "simulator" {
+	if devicePlatformProxyAutomatic(device) {
 		if err := n.setDeviceProxy(ctx, device, proxy); err != nil {
 			return fail(err)
 		}
 		n.capture.mu.Lock()
-		n.capture.devices[device.DeviceID].SystemSet = true
-		n.capture.mu.Unlock()
-	}
-	if device.Platform == "harmony" && device.Kind == "simulator" {
-		if err := n.setDeviceProxy(ctx, device, proxy); err != nil {
-			return fail(err)
-		}
-		n.capture.mu.Lock()
-		n.capture.devices[device.DeviceID].Reverse = true
-		n.capture.mu.Unlock()
-	} else if device.Kind == "simulator" && device.Platform == "android" {
-		if err := addDeviceReverse(ctx, device, port); err != nil {
-			return fail(err)
-		}
-		n.capture.mu.Lock()
-		n.capture.devices[device.DeviceID].Reverse = true
+		n.capture.devices[device.DeviceID].DeviceSet = true
 		n.capture.mu.Unlock()
 	}
 	return proxy, nil
+}
+
+// devicePlatformProxyAutomatic reports whether capture.start drives the
+// device's proxy configuration itself rather than pointing the user at a
+// manual entry. Android devices take the global system proxy setting, which
+// adb writes on simulator and physical targets alike. Harmony devices —
+// simulator and physical alike — are driven through the system WLAN settings
+// UI by the provider, because HarmonyOS exposes no shell or param write path
+// for the proxy of a saved network. iOS simulators share the Mac system proxy
+// instead; a physical iPhone has no programmatic proxy path and stays manual.
+func devicePlatformProxyAutomatic(device contracts.Device) bool {
+	return device.Platform == "android" || device.Platform == "harmony"
 }
 
 func (n *Netplane) enableMacSystemProxy(ctx context.Context, deviceID string, port int) error {
@@ -449,9 +448,6 @@ func (n *Netplane) enableMacSystemProxy(ctx context.Context, deviceID string, po
 		n.capture.macProxyStarted = true
 		n.capture.mu.Unlock()
 	}
-	n.capture.mu.Lock()
-	n.capture.devices[deviceID].SystemSet = true
-	n.capture.mu.Unlock()
 	return nil
 }
 
@@ -482,24 +478,10 @@ func (n *Netplane) setDeviceProxy(ctx context.Context, device contracts.Device, 
 	if provider := n.proxyProvider(device.Platform); provider != nil {
 		return provider.SetDeviceProxy(ctx, device, proxy)
 	}
-	if device.Platform == "android" {
-		return setAndroidProxy(ctx, device, proxy)
-	}
-	if device.Platform == "harmony" {
-		_, port, err := net.SplitHostPort(proxy)
-		if err != nil {
-			return err
-		}
-		number, err := strconv.Atoi(port)
-		if err != nil {
-			return err
-		}
-		if device.Kind != "simulator" {
-			return nil
-		}
-		return addDeviceReverse(ctx, device, number)
-	}
-	return nil
+	// Every shipping platform registers a provider; without one there is no
+	// correct layer that could still configure the device, so the capture
+	// fails loudly instead of silently running unproxied.
+	return errors.New("CAPTURE_PROXY_PROVIDER_UNAVAILABLE")
 }
 
 // StopManualDevice releases a user-owned capture session in the given
@@ -609,10 +591,8 @@ func (n *Netplane) stopDeviceLocked(ctx context.Context, deviceID, workspace str
 	}
 	ep := n.capture.endpoints[device.Key]
 	device.Active = false
-	systemSet := device.SystemSet
-	reverse := device.Reverse
-	device.SystemSet = false
-	device.Reverse = false
+	deviceSet := device.DeviceSet
+	device.DeviceSet = false
 	remaining := false
 	for _, current := range n.capture.devices {
 		if current.Active && current.Key == device.Key {
@@ -643,24 +623,11 @@ func (n *Netplane) stopDeviceLocked(ctx context.Context, deviceID, workspace str
 	if ep != nil && closeEndpoint {
 		result = errors.Join(result, ep.close())
 	}
-	if n.proxyProvider(device.Device.Platform) != nil {
-		if systemSet && device.Device.Platform == "android" {
-			result = errors.Join(result, n.clearDeviceProxy(ctx, device.Device))
-		}
-		if reverse {
-			if device.Device.Platform == "harmony" {
-				result = errors.Join(result, n.clearDeviceProxy(ctx, device.Device))
-			} else {
-				result = errors.Join(result, removeDeviceReverse(ctx, device.Device, device.Port))
-			}
-		}
-	} else {
-		if systemSet && device.Device.Platform == "android" {
-			result = errors.Join(result, clearAndroidProxy(ctx, device.Device))
-		}
-		if reverse {
-			result = errors.Join(result, removeDeviceReverse(ctx, device.Device, device.Port))
-		}
+	if deviceSet {
+		// The provider that wrote the device's proxy state owns its teardown:
+		// Android clears the system setting, Harmony reverts the WLAN proxy and
+		// removes the reverse route it established.
+		result = errors.Join(result, n.clearDeviceProxy(ctx, device.Device))
 	}
 	if restoreMac {
 		result = errors.Join(result, RestoreMacSystemProxy(ctx, n.DB.Root))
@@ -728,7 +695,7 @@ func deviceProxyMode(device contracts.Device) DeviceProxyMode {
 	if device.Platform == "ios" && device.Kind == "simulator" {
 		return DeviceProxyMacSystem
 	}
-	if device.Platform == "android" && device.Kind == "simulator" {
+	if devicePlatformProxyAutomatic(device) {
 		return DeviceProxyAutomatic
 	}
 	return DeviceProxyManual
@@ -737,15 +704,13 @@ func deviceProxyMode(device contracts.Device) DeviceProxyMode {
 func deviceProxyHint(device contracts.Device, address string) string {
 	switch {
 	case device.Platform == "harmony":
-		return "在 WLAN 代理里填 " + address + "；装 CA：填好代理后浏览器打开 vilox.ca"
+		return "抓包自动在系统 WLAN 设置写入代理；装 CA：抓包后浏览器打开 vilox.ca"
 	case device.Platform == "ios" && device.Kind == "physical":
 		return "在 Wi-Fi 代理里填 " + address + "；装 CA：填好代理后浏览器打开 vilox.ca，安装后到 设置-通用-关于本机-证书信任设置 开启完全信任"
 	case device.Platform == "ios":
 		return "Engine 运行期间临时把 Mac 系统代理指向自己，结束恢复原值"
-	case device.Platform == "android" && device.Kind == "physical":
-		return "在 Wi-Fi 代理里填 " + address + "；装 CA：填好代理后浏览器打开 vilox.ca"
 	case device.Platform == "android":
-		return "抓包命令自动设置 Android 系统代理"
+		return "抓包自动设置 Android 系统代理；装 CA：抓包后浏览器打开 vilox.ca"
 	default:
 		return ""
 	}
@@ -989,52 +954,6 @@ func (n *Netplane) applyCapturePatch(workspace string, rule *Rule, body []byte, 
 	return EncodeGRPC([]GRPCMessage{{Compressed: encoding != "" && encoding != "identity", Body: body}}, encoding)
 }
 
-func setAndroidProxy(ctx context.Context, device contracts.Device, proxy string) error {
-	if device.DebugTarget == "" {
-		return errors.New("ANDROID_DEBUG_TARGET_REQUIRED")
-	}
-	command := exec.CommandContext(ctx, "adb", "-s", device.DebugTarget, "shell", "settings", "put", "global", "http_proxy", proxy)
-	if output, err := command.CombinedOutput(); err != nil {
-		return fmt.Errorf("ADB_PROXY_FAILED: %s: %w", strings.TrimSpace(string(output)), err)
-	}
-	return nil
-}
-
-func clearAndroidProxy(ctx context.Context, device contracts.Device) error {
-	if device.DebugTarget == "" {
-		return nil
-	}
-	command := exec.CommandContext(ctx, "adb", "-s", device.DebugTarget, "shell", "settings", "put", "global", "http_proxy", ":0")
-	_, err := command.CombinedOutput()
-	return err
-}
-
-func addDeviceReverse(ctx context.Context, device contracts.Device, port int) error {
-	node := "tcp:" + strconv.Itoa(port)
-	var command *exec.Cmd
-	if device.Platform == "harmony" {
-		command = exec.CommandContext(ctx, "hdc", "-t", device.DebugTarget, "rport", node, node)
-	} else {
-		command = exec.CommandContext(ctx, "adb", "-s", device.DebugTarget, "reverse", node, node)
-	}
-	if output, err := command.CombinedOutput(); err != nil {
-		return fmt.Errorf("DEVICE_REVERSE_FAILED: %s: %w", strings.TrimSpace(string(output)), err)
-	}
-	return nil
-}
-
-func removeDeviceReverse(ctx context.Context, device contracts.Device, port int) error {
-	node := "tcp:" + strconv.Itoa(port)
-	var command *exec.Cmd
-	if device.Platform == "harmony" {
-		command = exec.CommandContext(ctx, "hdc", "-t", device.DebugTarget, "fport", "rm", node, node)
-	} else {
-		command = exec.CommandContext(ctx, "adb", "-s", device.DebugTarget, "reverse", "--remove", node)
-	}
-	_, err := command.CombinedOutput()
-	return err
-}
-
 func (n *Netplane) closeCapture() error {
 	n.capture.proxyMu.Lock()
 	defer n.capture.proxyMu.Unlock()
@@ -1058,24 +977,8 @@ func (n *Netplane) closeCapture() error {
 	}
 	ctx := context.Background()
 	for _, device := range devices {
-		if n.proxyProvider(device.Device.Platform) != nil {
-			if device.SystemSet && device.Device.Platform == "android" {
-				result = errors.Join(result, n.clearDeviceProxy(ctx, device.Device))
-			}
-			if device.Reverse {
-				if device.Device.Platform == "harmony" {
-					result = errors.Join(result, n.clearDeviceProxy(ctx, device.Device))
-				} else {
-					result = errors.Join(result, removeDeviceReverse(ctx, device.Device, device.Port))
-				}
-			}
-		} else {
-			if device.SystemSet && device.Device.Platform == "android" {
-				result = errors.Join(result, clearAndroidProxy(ctx, device.Device))
-			}
-			if device.Reverse {
-				result = errors.Join(result, removeDeviceReverse(ctx, device.Device, device.Port))
-			}
+		if device.DeviceSet {
+			result = errors.Join(result, n.clearDeviceProxy(ctx, device.Device))
 		}
 	}
 	if restore {

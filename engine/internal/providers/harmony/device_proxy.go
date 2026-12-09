@@ -14,16 +14,21 @@ import (
 	"github.com/vilox-io/vilox/engine/internal/proxyroute"
 )
 
-// HarmonyOS has no command that sets the WLAN proxy. A simulator reaches the
-// host proxy through a fixed-port HDC reverse route; physical devices use the
-// Mac LAN address directly. The user fills the proxy once in WLAN settings.
+// HarmonyOS has no command that sets the WLAN proxy, so the system WLAN
+// settings are driven through the executor's UiTest capability. A simulator
+// reaches the host proxy through a fixed-port HDC reverse route and fills
+// 127.0.0.1:port in WLAN settings; physical devices share the host LAN and use
+// the Mac LAN address directly. The route is established before the UI fill so
+// the very first proxied request already resolves.
 func (p *Provider) SetDeviceProxy(ctx context.Context, d contracts.Device, address string) error {
-	if d.Kind != "simulator" {
-		return nil
-	}
-	port, err := proxyPort(address)
+	host, port, err := proxyAddress(address)
 	if err != nil {
 		return err
+	}
+	if d.Kind != "simulator" {
+		// No reverse route exists for a physical device; the WLAN proxy is the
+		// Mac LAN address and the capture port directly.
+		return p.ApplyWLANProxy(ctx, d, host, port)
 	}
 	route, err := p.reverseRoute(ctx, d, port)
 	if err != nil {
@@ -36,10 +41,43 @@ func (p *Provider) SetDeviceProxy(ctx context.Context, d contracts.Device, addre
 		return err
 	}
 	p.setProxyPort(d.DeviceID, port)
+	// The device end of the reverse route is the loopback port, not the host
+	// LAN address: proxied traffic enters the route at 127.0.0.1:port and
+	// emerges at the host capture listener.
+	if err := p.ApplyWLANProxy(ctx, d, "127.0.0.1", port); err != nil {
+		// The reverse route was established above; undo it before returning the
+		// failure so capture.start does not leave a half-configured device.
+		clearCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		_ = p.clearReverse(clearCtx, d, port)
+		cancel()
+		p.forgetProxyPort(d.DeviceID)
+		return err
+	}
 	return nil
 }
 
+// proxyAddress parses the capture address the netplane computed for this
+// device. Simulators receive the loopback reverse endpoint, physical devices
+// the Mac LAN address; both must be a host:port with a valid numeric port.
+func proxyAddress(address string) (string, int, error) {
+	host, portText, err := net.SplitHostPort(address)
+	if err != nil || host == "" || portText == "" {
+		return "", 0, errors.New("HARMONY_PROXY_ADDRESS_INVALID")
+	}
+	if _, ipErr := netip.ParseAddr(host); ipErr != nil {
+		return "", 0, errors.New("HARMONY_PROXY_ADDRESS_INVALID")
+	}
+	port, err := strconv.Atoi(portText)
+	if err != nil || port < 1 || port > 65535 || strconv.Itoa(port) != portText {
+		return "", 0, errors.New("HARMONY_PROXY_ADDRESS_INVALID")
+	}
+	return host, port, nil
+}
+
 func (p *Provider) ClearDeviceProxy(ctx context.Context, d contracts.Device) error {
+	if err := p.ClearWLANProxy(ctx, d); err != nil {
+		return err
+	}
 	if d.Kind != "simulator" {
 		return nil
 	}
@@ -57,22 +95,6 @@ func (p *Provider) ClearDeviceProxy(ctx context.Context, d contracts.Device) err
 type harmonyReverseRoute struct {
 	deviceNode string
 	hostNode   string
-}
-
-func proxyPort(address string) (int, error) {
-	host, port, err := net.SplitHostPort(address)
-	if err != nil || host == "" || port == "" {
-		return 0, errors.New("HARMONY_PROXY_ADDRESS_INVALID")
-	}
-	ip, ipErr := netip.ParseAddr(host)
-	if ipErr != nil || !ip.IsLoopback() {
-		return 0, errors.New("HARMONY_PROXY_ADDRESS_INVALID")
-	}
-	number, err := strconv.Atoi(port)
-	if err != nil || number < 1 || number > 65535 || strconv.Itoa(number) != port {
-		return 0, errors.New("HARMONY_PROXY_ADDRESS_INVALID")
-	}
-	return number, nil
 }
 
 func (p *Provider) clearReverse(ctx context.Context, d contracts.Device, port int) error {
