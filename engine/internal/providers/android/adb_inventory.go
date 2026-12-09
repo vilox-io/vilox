@@ -2,6 +2,7 @@ package android
 
 import (
 	"errors"
+	"fmt"
 	"strconv"
 	"strings"
 )
@@ -51,15 +52,28 @@ func adbInventory(raw []byte) ([]adbTransport, error) {
 	return rows, nil
 }
 
-func lifecycleTransportID(inventory, target string) (string, error) {
+// currentTransportID resolves the target's present transport handle in one
+// inventory snapshot. ADB transport ids are server-session handles: a USB
+// reconnect or a wireless renegotiation replaces them while the target
+// itself stays stable, so a previously observed id is never evidence. The
+// target remains the only anchor; state is reported precisely because a
+// lost, offline and unauthorized carrier are different operator actions.
+func currentTransportID(inventory, target string) (string, error) {
 	rows, err := adbInventory([]byte(inventory))
 	if err != nil {
-		return "", err
+		return "", errors.New("ANDROID_ADB_INVENTORY_INVALID")
 	}
+	state := ""
 	for _, row := range rows {
-		if row.target == target && row.state == "device" {
-			return row.id, nil
+		if row.target == target {
+			state = row.state
+			if state == "device" {
+				return row.id, nil
+			}
 		}
 	}
-	return "", errors.New("adb device target not found")
+	if state == "" {
+		return "", errors.New("ANDROID_ADB_TRANSPORT_TARGET_LOST")
+	}
+	return "", fmt.Errorf("ANDROID_ADB_TRANSPORT_TARGET_UNAVAILABLE: %s", state)
 }

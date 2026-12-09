@@ -14,5 +14,9 @@ func (p *Provider) startNativeProducer(ctx context.Context, r contracts.Preparat
 		return errors.New("ANDROID_PREPARATION_USER_BINDING_REQUIRED")
 	}
 	command := "exec am instrument --user " + shellWord(user) + " -e androidUserId " + shellWord(user) + " -w -r dev.vilox.mobile/.ViloxInstrumentation"
-	return p.Registry.Processes.Start(providers.ProcessKey(r), p.Tool, []string{"-t", transport.id, "shell", command})
+	id, err := transport.currentID(ctx)
+	if err != nil {
+		return err
+	}
+	return p.Registry.Processes.Start(providers.ProcessKey(r), p.Tool, []string{"-t", id, "shell", command})
 }

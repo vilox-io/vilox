@@ -13,9 +13,13 @@ import (
 // A network address can be reassigned to another phone between adb calls.
 // Lifecycle commands select one observed ADB transport and never fall back to
 // the address. Native RPC ownership is carried by the execution session.
+//
+// The transport id is an ADB server session handle, not device identity: a
+// USB reconnect or wireless renegotiation replaces it while the target stays
+// stable. The transport therefore never carries an id forward; every use
+// resolves the target's current handle against the live inventory first.
 type lifecycleTransport struct {
 	provider *Provider
-	id       string
 	target   string
 	identity string
 }
@@ -51,19 +55,30 @@ func (p *Provider) selectHardwareTransport(ctx context.Context, d contracts.Devi
 	if err != nil || d.Platform != "android" || d.Kind != kind || d.DebugTarget == "" || strings.ContainsAny(d.DebugTarget, " \t\r\n") {
 		return nil, errors.New("ANDROID_LIFECYCLE_HARDWARE_BINDING_REQUIRED")
 	}
-	raw, err := providers.Run(ctx, providers.Command{Tool: p.Tool, Args: []string{"devices", "-l"}, Timeout: 5 * time.Second})
-	if err != nil {
+	transport := &lifecycleTransport{provider: p, target: d.DebugTarget, identity: d.PlatformIdentityRef}
+	if _, err := transport.currentID(ctx); err != nil {
 		return nil, err
 	}
-	id, err := lifecycleTransportID(string(raw), d.DebugTarget)
+	return transport, nil
+}
+
+// currentID resolves the pinned target against the live inventory. Selection
+// stays exact-match on the target observed at attachment; a lost, offline or
+// unauthorized carrier is a distinct error, never a silent reselection.
+func (t *lifecycleTransport) currentID(ctx context.Context) (string, error) {
+	raw, err := providers.Run(ctx, providers.Command{Tool: t.provider.Tool, Args: []string{"devices", "-l"}, Timeout: 5 * time.Second})
 	if err != nil {
-		return nil, err
+		return "", err
 	}
-	return &lifecycleTransport{provider: p, id: id, target: d.DebugTarget, identity: d.PlatformIdentityRef}, nil
+	return currentTransportID(string(raw), t.target)
 }
 
 func (t *lifecycleTransport) run(ctx context.Context, args []string, timeout time.Duration) ([]byte, error) {
-	pinned := append([]string{"-t", t.id}, args...)
+	id, err := t.currentID(ctx)
+	if err != nil {
+		return nil, err
+	}
+	pinned := append([]string{"-t", id}, args...)
 	return providers.Run(ctx, providers.Command{Tool: t.provider.Tool, Args: pinned, Timeout: timeout})
 }
 func (t *lifecycleTransport) shell(ctx context.Context, args []string) ([]byte, error) {

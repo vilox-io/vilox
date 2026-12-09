@@ -19,9 +19,13 @@ func (p *Provider) installApp(ctx context.Context, d contracts.Device, r provide
 	if err != nil || !info.Mode().IsRegular() || info.Size() < 1 || info.Size() > 2<<30 {
 		return providers.RejectApp(errors.New("APP_ARTIFACT_TYPE_OR_BUDGET"))
 	}
+	id, err := t.currentID(ctx)
+	if err != nil {
+		return err
+	}
 	out, err := commands.Run(ctx, providers.Command{
 		Tool:    p.Tool,
-		Args:    append([]string{"-t", t.id}, androidAppInstallArgs(user, r.Artifact)...),
+		Args:    append([]string{"-t", id}, androidAppInstallArgs(user, r.Artifact)...),
 		Timeout: 2 * time.Minute,
 	})
 	if err != nil {

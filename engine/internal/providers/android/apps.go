@@ -109,7 +109,11 @@ func (p *Provider) ExecuteApp(ctx context.Context, d contracts.Device, r provide
 		args = []string{"am", "start", "-W", "--user", user, "-a", "android.intent.action.MAIN",
 			"-c", "android.intent.category.LAUNCHER", "-f", "0x10200000", "-n", component}
 	}
-	command := appShellCommand(t, args, 30*time.Second)
+	id, err := t.currentID(ctx)
+	if err != nil {
+		return err
+	}
+	command := appShellCommand(t, id, args, 30*time.Second)
 	raw, err := commands.Run(ctx, command)
 	if err != nil {
 		var platformErr *providers.CommandError
@@ -131,12 +135,12 @@ func openURLArgs(user string, r providers.AppRequest) []string {
 	return []string{"am", "start", "-W", "--user", user, "-a", "android.intent.action.VIEW", "-d", r.URL, "-p", r.AppID}
 }
 
-func appShellCommand(t *lifecycleTransport, args []string, timeout time.Duration) providers.Command {
+func appShellCommand(t *lifecycleTransport, id string, args []string, timeout time.Duration) providers.Command {
 	words := make([]string, len(args))
 	for n, arg := range args {
 		words[n] = shellWord(arg)
 	}
-	return providers.Command{Tool: t.provider.Tool, Args: []string{"-t", t.id, "shell", strings.Join(words, " ")}, Timeout: timeout}
+	return providers.Command{Tool: t.provider.Tool, Args: []string{"-t", id, "shell", strings.Join(words, " ")}, Timeout: timeout}
 }
 
 var openURLIntent = regexp.MustCompile(`^Intent \{ act=android\.intent\.action\.VIEW dat=([^[:space:]{}]+) pkg=([a-zA-Z0-9_.-]+) \}$`)

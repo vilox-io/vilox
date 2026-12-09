@@ -57,13 +57,21 @@ func (p *Provider) nativeProviderOnTransport(transport *lifecycleTransport) *pro
 }
 
 // The source observer has already qualified this exact carrier and boot.
+// The dialer outlives the preparation that pinned the transport: keep-alive
+// replacement and authority reconnects dial again long after a USB reconnect
+// may have replaced the server-side transport handle, so every connection
+// resolves the target's current id against the live inventory first.
 func openNativeAgentOnTransport(endpoint string, u *url.URL, transport *lifecycleTransport) (*providers.Agent, error) {
 	network, server, err := adbServerAddress()
 	if err != nil {
 		return nil, err
 	}
 	return providers.NewAgentWithDialer(endpoint, func(ctx context.Context, _, _ string) (net.Conn, error) {
-		return openADBStream(ctx, network, server, transport.id, "tcp:"+u.Port())
+		id, err := transport.currentID(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return openADBStream(ctx, network, server, id, "tcp:"+u.Port())
 	})
 }
 

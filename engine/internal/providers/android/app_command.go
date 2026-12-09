@@ -27,7 +27,11 @@ func (p *Provider) prepareAppCommand(ctx context.Context, record contracts.Prepa
 		return err
 	}
 	script := "set -eu; umask 077; cat > " + shellWord(path+".tmp") + "; chmod 700 " + shellWord(path+".tmp") + "; mv " + shellWord(path+".tmp") + " " + shellWord(path) + "; printf 'app-command-ready\\n'"
-	out, err := providers.Run(ctx, providers.Command{Tool: p.Tool, Args: []string{"-t", transport.id, "shell", script}, Stdin: appCommandScript})
+	id, err := transport.currentID(ctx)
+	if err != nil {
+		return err
+	}
+	out, err := providers.Run(ctx, providers.Command{Tool: p.Tool, Args: []string{"-t", id, "shell", script}, Stdin: appCommandScript})
 	if err != nil {
 		return err
 	}

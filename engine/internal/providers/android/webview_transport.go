@@ -30,5 +30,9 @@ func (p *Provider) pinWebViewTransport(ctx context.Context, d contracts.Device) 
 }
 
 func (t *webViewTransport) read(ctx context.Context, script string) ([]byte, error) {
-	return readADBShell(ctx, t.network, t.server, t.id, script)
+	id, err := t.currentID(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return readADBShell(ctx, t.network, t.server, id, script)
 }

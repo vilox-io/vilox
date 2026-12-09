@@ -82,7 +82,11 @@ func (p *Provider) Video(ctx context.Context, d contracts.Device, artifact strin
 		return nil, errors.New("invalid preview forward port")
 	}
 	port = allocated
-	args := []string{"-t", transport.id, "shell", "CLASSPATH=" + remote, "app_process", "/", "com.genymobile.scrcpy.Server", "5.0.1", "scid=" + scid, "tunnel_forward=true", "video=true", "video_codec=h264", "audio=false", "control=false", "power_on=false", "show_touches=false", "stay_awake=false", "clipboard_autosync=false", "cleanup=false", "max_size=1280", "max_fps=30", "send_device_meta=true", "send_stream_meta=true", "send_frame_meta=true", "send_dummy_byte=true"}
+	id, err := transport.currentID(ctx)
+	if err != nil {
+		return nil, err
+	}
+	args := []string{"-t", id, "shell", "CLASSPATH=" + remote, "app_process", "/", "com.genymobile.scrcpy.Server", "5.0.1", "scid=" + scid, "tunnel_forward=true", "video=true", "video_codec=h264", "audio=false", "control=false", "power_on=false", "show_touches=false", "stay_awake=false", "clipboard_autosync=false", "cleanup=false", "max_size=1280", "max_fps=30", "send_device_meta=true", "send_stream_meta=true", "send_frame_meta=true", "send_dummy_byte=true"}
 	if err = p.Registry.Processes.Start(processKey, p.Tool, args); err != nil {
 		return nil, err
 	}

@@ -116,7 +116,11 @@ func (p *Provider) executeNativePreparation(ctx context.Context, r contracts.Pre
 			return providers.PreparationResult{}, err
 		}
 		user := providers.BindingString(r, "androidUserId")
-		if _, err = providers.Run(ctx, providers.Command{Tool: p.Tool, Args: []string{"-t", transport.id, "shell", "content", "write", "--user", user, "--uri", "content://dev.vilox.mobile.bootstrap/config"}, Stdin: raw}); err != nil {
+		id, err := transport.currentID(ctx)
+		if err != nil {
+			return providers.PreparationResult{}, err
+		}
+		if _, err = providers.Run(ctx, providers.Command{Tool: p.Tool, Args: []string{"-t", id, "shell", "content", "write", "--user", user, "--uri", "content://dev.vilox.mobile.bootstrap/config"}, Stdin: raw}); err != nil {
 			return providers.PreparationResult{}, err
 		}
 		if err = p.verifyConfiguration(ctx, transport, user, config); err != nil {

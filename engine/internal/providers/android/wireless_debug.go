@@ -81,7 +81,7 @@ func (p *Provider) ConnectWirelessDebug(ctx context.Context, address string) (pr
 	if err != nil {
 		return providers.WirelessDebugConnection{}, err
 	}
-	id, err := lifecycleTransportID(string(inventory), address)
+	id, err := currentTransportID(string(inventory), address)
 	if err != nil {
 		return providers.WirelessDebugConnection{}, err
 	}

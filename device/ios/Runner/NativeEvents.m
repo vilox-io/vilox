@@ -757,29 +757,28 @@ static NSArray<NSDictionary *> *ViloxCaptureFacts(id<XCUIElementSnapshot> root, 
 }
 
 // requestSnapshot sanitizes its transport attributes itself, then marks the
-// returned cache using the original logical attributes. Preserve Value here:
+// returned cache using the original logical attributes. Preserve logical Value:
 // passing only the pre-sanitized TruncatedValue causes nil/empty caches to fault
-// again. Truncated values still use XCTest's complete-value getter unchanged.
+// again. The request projection itself stays limited to the key paths Vilox
+// materializes; the SDK may still add hierarchy metadata required to construct
+// snapshots. Truncated values use XCTest's complete-value getter unchanged.
 static NSArray<NSString *> *ViloxHierarchyAttributeNames(Class snapshotClass, NSString *visibilityName, NSError **error) {
     @try {
-        for (NSString *name in @[@"sanitizedElementSnapshotHierarchyAttributesForAttributes:isMacOS:",
-                                  @"axAttributesForElementSnapshotKeyPaths:isMacOS:"]) {
-            SEL selector = NSSelectorFromString(name);
-            NSMethodSignature *signature = [snapshotClass methodSignatureForSelector:selector];
-            if (![snapshotClass respondsToSelector:selector] || !signature || signature.numberOfArguments != 4 ||
-                strcmp(signature.methodReturnType, @encode(id)) != 0 ||
-                strcmp([signature getArgumentTypeAtIndex:2], @encode(id)) != 0 ||
-                strcmp([signature getArgumentTypeAtIndex:3], @encode(BOOL)) != 0) {
-                ViloxCaptureReject(error, @"XCTest hierarchy attribute primitive ABI unavailable"); return nil;
-            }
+        SEL selector = NSSelectorFromString(@"axAttributesForElementSnapshotKeyPaths:isMacOS:");
+        NSMethodSignature *signature = [snapshotClass methodSignatureForSelector:selector];
+        if (![snapshotClass respondsToSelector:selector] || !signature || signature.numberOfArguments != 4 ||
+            strcmp(signature.methodReturnType, @encode(id)) != 0 ||
+            strcmp([signature getArgumentTypeAtIndex:2], @encode(id)) != 0 ||
+            strcmp([signature getArgumentTypeAtIndex:3], @encode(BOOL)) != 0) {
+            ViloxCaptureReject(error, @"XCTest hierarchy attribute primitive ABI unavailable"); return nil;
         }
-        NSArray *standard = [snapshotClass sanitizedElementSnapshotHierarchyAttributesForAttributes:nil isMacOS:NO];
-        if (![standard isKindOfClass:NSArray.class] || standard.count == 0 ||
-            ![visibilityName isKindOfClass:NSString.class] || visibilityName.length == 0) {
-            ViloxCaptureReject(error, @"XCTest hierarchy standard attributes invalid"); return nil;
+        if (![visibilityName isKindOfClass:NSString.class] || visibilityName.length == 0) {
+            ViloxCaptureReject(error, @"XCTest hierarchy visibility attribute invalid"); return nil;
         }
-        NSMutableSet *names = [NSMutableSet setWithArray:standard];
-        for (NSString *keyPath in @[@"value", @"placeholderValue"]) {
+        NSMutableArray<NSString *> *keyPaths = [@[@"elementType", @"identifier", @"frame", @"enabled", @"label", @"selected", @"hasKeyboardFocus",
+            @"value", @"placeholderValue"] mutableCopy];
+        NSMutableSet *names = [NSMutableSet new];
+        for (NSString *keyPath in keyPaths) {
             NSSet *mapped = [snapshotClass axAttributesForElementSnapshotKeyPaths:@[keyPath] isMacOS:NO];
             if (![mapped isKindOfClass:NSSet.class] || mapped.count == 0) {
                 ViloxCaptureReject(error, @"XCTest hierarchy logical attributes unavailable"); return nil;
@@ -798,8 +797,9 @@ static NSArray<NSString *> *ViloxHierarchyAttributeNames(Class snapshotClass, NS
     }
 }
 
-static NSDictionary *ViloxVisibilityAttributes(NSError **error) {
-    static NSDictionary *attributes;
+static NSString *ViloxVisibilityAttributeName(NSNumber **key, NSError **error) {
+    static NSString *name;
+    static NSNumber *convertedKey;
     static NSString *failure;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
@@ -811,22 +811,28 @@ static NSDictionary *ViloxVisibilityAttributes(NSError **error) {
         if (!binary) { failure = @"XCTest visibility XCTest binary unavailable"; return; }
         void *symbol = binary ? dlsym(binary, "XC_kAXXCAttributeIsVisible") : NULL;
         NSArray<NSNumber *> *(*convert)(id) = binary ? dlsym(binary, "XCAXAccessibilityAttributesForStringAttributes") : NULL;
-        Class snapshotClass = NSClassFromString(@"XCElementSnapshot");
         if (!symbol) { failure = @"XCTest visibility attribute symbol unavailable"; return; }
         if (!convert) { failure = @"XCTest visibility key conversion unavailable"; return; }
-        NSString *name = *(__unsafe_unretained NSString **)symbol;
+        NSString *resolved = *(__unsafe_unretained NSString **)symbol;
         stage = @"XCTest visibility attribute-key conversion exception";
-        NSArray *keys = name ? convert(@[name]) : nil;
-        stage = @"XCTest visibility standard-attributes resolution exception";
+        NSArray *keys = resolved ? convert(@[resolved]) : nil;
         if (keys.count != 1 || ![keys[0] isKindOfClass:NSNumber.class]) { failure = @"XCTest visibility converted attribute key invalid"; return; }
-        NSError *attributeError;
-        NSArray *names = ViloxHierarchyAttributeNames(snapshotClass, name, &attributeError);
-        if (!names) { failure = attributeError.localizedDescription; return; }
-        attributes = @{@"key": keys[0], @"name": name, @"names": names};
+        name = resolved;
+        convertedKey = keys[0];
         } @catch (NSException *exception) { failure = stage; }
     });
-    if (!attributes && error) *error = ViloxEventError(failure ?: @"XCTest visibility attributes unresolved");
-    return attributes;
+    if (!name && error) *error = ViloxEventError(failure ?: @"XCTest visibility attributes unresolved");
+    if (key) *key = convertedKey;
+    return name;
+}
+
+static NSDictionary *ViloxVisibilityAttributes(NSError **error) {
+    NSNumber *key = nil;
+    NSString *name = ViloxVisibilityAttributeName(&key, error);
+    if (!name || !key) return nil;
+    Class snapshotClass = NSClassFromString(@"XCElementSnapshot");
+    NSArray *names = ViloxHierarchyAttributeNames(snapshotClass, name, error);
+    return names ? @{@"key": key, @"name": name, @"names": names} : nil;
 }
 
 static NSDictionary *ViloxCandidateVisibilityAttributes(NSSet<NSString *> *fields, NSDictionary *visibility, NSError **error) {
