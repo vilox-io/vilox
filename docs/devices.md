@@ -53,6 +53,16 @@ vilox device prepare --device DEVICE_ID
 
 准备过程安装并启动设备端执行器、建立执行通道；进度和逐步成败通过 `vilox engine events` 的事件流发布。`state` 为 `needsPrepare` 的设备跑用例前必须先 prepare。
 
+HarmonyOS 执行器由 `entry` 和 `ohosTest` 两个 HAP 组成，同一次打包使用同一个单调递增的 `versionCode`。prepare 发现设备上的版本和本次载荷相同就跳过安装；版本不同则用 `hdc install -r` 原位覆盖安装，并以 `bm dump` 读到的版本和模块验收。安装被系统拒绝（例如签名身份不一致）时 prepare 直接失败，不会自动卸载重装；卸载会丢弃用户已授予的信任和权限，只能由用户显式决定。
+
+iOS 真机执行器（Runner）在打包时就已用构建机的 Apple 开发证书和精确匹配 Runner App ID 的开发描述文件签名。prepare 先用 `security find-certificate` 自动发现本机 keychain 里的 Apple Development 证书（无需任何配置；有多张时逐一比较），与载荷的实际签名证书比对：一致则说明是本机构建的载荷，prepare 直接跳过签名，全程不需要任何签名配置——这是本机正常路径。只有当载荷里的签名身份与本机证书不一致时（例如载荷来自 CI、换了 Mac 或 Apple 账号、或未签名的编译产物），prepare 才会在本机用操作者自己的材料重签一份冻结副本，原始载荷不被修改；只有这条重签路径才需要在 `~/.vilox/device-signing.json` 配置材料：
+
+```json
+{"ios": {"identity": "Apple Development: Your Name (TEAMID)", "profile": "/absolute/path/to/Vilox_Automation.mobileprovision"}}
+```
+
+`identity` 是 keychain 里的开发证书名，`profile` 是覆盖目标设备的开发描述文件（其 `application-identifier` 必须精确是 `<team>.dev.vilox.automation.xctrunner`，且 `ProvisionedDevices` 含目标设备 UDID）。描述文件过期、不含该设备、App ID 不匹配或证书未被授权时，prepare 报具体错误码（如 `IOS_SIGNING_PROFILE_DEVICE_NOT_COVERED`），不笼统失败。Apple 开发私钥始终留在本机 keychain，不进入仓库、CI 或任何上传产物。
+
 改了 Engine 或设备端源码后必须重新打包安装，然后对设备重新 prepare，再上设备跑用例。
 
 ## 手工查看和操作

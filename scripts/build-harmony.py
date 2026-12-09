@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Build a local HAP with the DevEco SDK; sign only with a local profile."""
 from pathlib import Path
-import argparse,hashlib,json,os,subprocess,tempfile,zipfile
+import argparse,hashlib,json,os,subprocess,tempfile,time,zipfile
 ROOT=Path(__file__).resolve().parent.parent
 parser=argparse.ArgumentParser();parser.add_argument('--target',default='default',choices=['default','ohosTest']);parser.add_argument('--deveco',default='/Applications/DevEco-Studio.app/Contents')
 parser.add_argument('--version-code',type=int,help='build number; pass the same value when building the main and ohosTest HAPs of one executor');parser.add_argument('--sdk',help='OpenHarmony SDK root for the executor')
@@ -22,7 +22,10 @@ manifest=json.loads((ROOT/'contracts/generated/native-source-manifest.json').rea
 source=manifest['harmony']['sourceHash']
 if len(source)!=64 or any(c not in '0123456789abcdef' for c in source): raise SystemExit('Invalid native source identity')
 if args.version_code is None:
- args.version_code=(int(source[:8],16) & 0x3FFFFFFF)+500_000_000
+ # OpenHarmony rejects lower versionCodes as incompatible. Keep the package
+ # version monotonic across builds; the exact executor identity is verified
+ # from the native source hash after the runner starts.
+ args.version_code=int(time.time())
 native=devecoRoot/'sdk/default/openharmony/native'
 for architecture,compiler in [('arm64','aarch64'),('x86_64','x86_64')]:
  destination=project/('entry/src/main/resources/rawfile/vilox-uitest-bridge-'+architecture+'.so')

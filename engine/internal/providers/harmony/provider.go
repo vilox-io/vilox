@@ -4,12 +4,12 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
-	"github.com/vilox-io/vilox/engine/contracts"
-	"github.com/vilox-io/vilox/engine/internal/providers"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/vilox-io/vilox/engine/contracts"
+	"github.com/vilox-io/vilox/engine/internal/providers"
 	"io"
 	"path/filepath"
 	"strconv"
@@ -299,10 +299,11 @@ func (p *Provider) executeHAPInstallation(ctx context.Context, r contracts.Prepa
 	if err != nil {
 		return providers.PreparationResult{}, err
 	}
-	// Executor versions are content-derived at build time: an installed bundle
-	// already carrying the payload's exact version IS the payload's executor,
-	// so there is nothing to install. bm dump fails when the bundle is absent,
-	// which is ordinary first-preparation state, not an error.
+	// Executor package versions are monotonic at build time because OpenHarmony
+	// rejects lower versionCodes as incompatible. A matching version means this
+	// payload's package is already installed; finer executor identity is verified
+	// from the native source hash after the runner starts. bm dump fails when the
+	// bundle is absent, which is ordinary first-preparation state, not an error.
 	if installed, modules, err := p.installedHAPState(ctx, r); err == nil && installed == expected && modules[module] {
 		return providers.PreparationResult{Resources: providers.FinishedResources(r, index)}, nil
 	}
@@ -310,14 +311,10 @@ func (p *Provider) executeHAPInstallation(ctx context.Context, r contracts.Prepa
 	if err != nil {
 		return providers.PreparationResult{}, err
 	}
-	installed, modules, inspectionErr := p.installedHAPState(ctx, r)
-	if !hapInstallFailure(raw) && inspectionErr == nil && installed == expected && modules[module] {
-		return providers.PreparationResult{Resources: providers.FinishedResources(r, index)}, nil
+	if hapInstallFailure(raw) {
+		return providers.PreparationResult{}, errors.New("HARMONY_HAP_INSTALL_REJECTED " + strings.TrimSpace(string(raw)))
 	}
-	if err := p.replaceHAPs(ctx, r, test); err != nil {
-		return providers.PreparationResult{}, err
-	}
-	installed, modules, err = p.installedHAPState(ctx, r)
+	installed, modules, err := p.installedHAPState(ctx, r)
 	if err != nil {
 		return providers.PreparationResult{}, err
 	}
@@ -346,25 +343,6 @@ func (p *Provider) installedHAPState(ctx context.Context, r contracts.Preparatio
 func hapInstallFailure(raw []byte) bool {
 	text := strings.ToLower(string(raw))
 	return strings.Contains(text, "error:") || strings.Contains(text, "failed to install") || strings.Contains(text, "code:9568")
-}
-
-// A rejected update leaves the installed bundle untouched, so repairing an
-// install means removing the bundle: its entry HAP must be restored before the
-// test HAP can be installed again.
-func (p *Provider) replaceHAPs(ctx context.Context, r contracts.PreparationRecord, test bool) error {
-	target := r.BaseDevice.DebugTarget
-	if _, err := providers.Run(ctx, providers.Command{Tool: p.Tool, Args: []string{"-t", target, "uninstall", "dev.vilox.mobile"}, Timeout: time.Minute}); err != nil {
-		return err
-	}
-	if test {
-		if _, err := p.installHAP(ctx, target, providers.Parameter(r, "artifact")); err != nil {
-			return err
-		}
-		_, err := p.installHAP(ctx, target, providers.Parameter(r, "testArtifact"))
-		return err
-	}
-	_, err := p.installHAP(ctx, target, providers.Parameter(r, "artifact"))
-	return err
 }
 
 func hapInstallationIdentity(path string) (int, string, error) {

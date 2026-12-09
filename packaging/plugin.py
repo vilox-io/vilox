@@ -412,8 +412,10 @@ def _build_plugin(output, work, build_id, selection, sign_identity, runner_profi
         harmony_sdk = ROOT / '.toolchains/ohos-sdk-26'
         if not (harmony_sdk / '26.0.0').is_dir():
             raise SystemExit('Pinned OpenHarmony SDK 26 is required to build current Harmony sources')
+        harmony_version_code = int(time.time())
         for target in ['default', 'ohosTest']:
             harmony_command = ['python3', work / 'scripts/build-harmony.py', '--target', target,
+                               '--version-code', str(harmony_version_code),
                                '--sdk', harmony_sdk, '--signing-profile', harmony_profile]
             with (output / ('harmony-' + target + '-build.log')).open('wb') as log:
                 run(harmony_command, cwd=work, stdout=log, stderr=subprocess.STDOUT)
