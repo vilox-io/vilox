@@ -382,6 +382,15 @@ func (p *Provider) prepareSigning(ctx context.Context, r contracts.PreparationRe
 	fail := func(err error) error {
 		return &providers.PrepareError{Code: err.Error(), BeforeEffect: true}
 	}
+	// HarmonyOS simulators install unsigned HAPs directly: Huawei documents
+	// that signing is only required for physical-device debugging, and a
+	// simulator accepts an unsigned package as-is. Requiring signing material
+	// for a simulator would raise the bar above the platform itself, so the
+	// whole signing step is physical-device only. Frozen copies are still
+	// produced by the caller because installation consumes them either way.
+	if r.BaseDevice.Kind == "simulator" {
+		return nil
+	}
 	udid := strings.TrimPrefix(r.BaseDevice.PlatformIdentityRef, "harmony:")
 	if !hardwareUDID.MatchString(udid) {
 		return fail(errors.New("HARMONY_HARDWARE_IDENTITY_REQUIRED"))
