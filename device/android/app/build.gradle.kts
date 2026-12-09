@@ -7,7 +7,7 @@ android {
     namespace = "dev.vilox.mobile"
     compileSdk = 36
     buildToolsVersion = "36.0.0"
-    defaultConfig { applicationId = "dev.vilox.mobile"; minSdk = 24; targetSdk = 35; versionCode = viloxExecutorVersionCode.toInt(); versionName = "0.0.4"; testInstrumentationRunner = "dev.vilox.mobile.ViloxInstrumentation" }
+    defaultConfig { applicationId = "dev.vilox.mobile"; minSdk = 24; targetSdk = 35; versionCode = viloxExecutorVersionCode.toInt(); versionName = "0.0.5"; testInstrumentationRunner = "dev.vilox.mobile.ViloxInstrumentation" }
     buildFeatures { compose = true }
     compileOptions { isCoreLibraryDesugaringEnabled = true; sourceCompatibility = JavaVersion.VERSION_11; targetCompatibility = JavaVersion.VERSION_11 }
     kotlinOptions { jvmTarget = "11" }

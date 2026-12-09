@@ -5,7 +5,7 @@
   "nativeProtocolVersion": "2.0.0",
   "files": {
     "contracts/generated/operations.md": "9ff8f8e67e51f43146d745a54ea963d1dbba0ad0f231692917740b9a2a54b6c5",
-    "engine/contracts/generated.go": "60f89ec6d58c359fccf567fa190f240f7f078bfff9af2a0d2a5474a581efcd00",
+    "engine/contracts/generated.go": "0e8be012b00371fda34b7c9071457fbdbf60da430dff7692fa1744bde6edf2a6",
     "engine/contracts/schema.json": "67c56fe91712ad83411184751bd6dbb90e50f994929bd1127ca620e84ff68b10",
     "contracts/generated/protocol.ts": "899d37eec45da4f1385c7067229ad93db70e06f63a820500aadf122a07c6209f",
     "contracts/generated/schema.json": "67c56fe91712ad83411184751bd6dbb90e50f994929bd1127ca620e84ff68b10",
@@ -19,9 +19,9 @@
     "device/ios/Shared/schema.json": "9c9253fac2372845df9fdb836112371fd0451df68e67aaa35024055f9fdb1e9c",
     "device/harmony/entry/src/main/ets/protocol/Generated.ets": "78ba35823b0a98479b535fff98f2cff13bff06116ac588114c09e70b0df2568b",
     "device/harmony/entry/src/main/resources/rawfile/schema.json": "9c9253fac2372845df9fdb836112371fd0451df68e67aaa35024055f9fdb1e9c",
-    "device/android/app/src/main/java/dev/vilox/mobile/NativeIdentity.kt": "139543ae3bca837572217a2a69a078d602c15be471f79aeb5b6d8585130d5d10",
-    "device/ios/Shared/NativeIdentity.swift": "f0081068142bbab0562d7586b97f871111325eda9b4579d013665f169cc6c4dd",
-    "device/harmony/entry/src/main/ets/native/NativeIdentity.ets": "221f81a56b00affcdcab3714e2b4f43daf0625bd2ca167d821defb9d9e4528e1",
-    "contracts/generated/native-source-manifest.json": "7bd7813d0dfe9ea1ed93dd47e18f109457613da3d4fad073017e4e0d8e926642"
+    "device/android/app/src/main/java/dev/vilox/mobile/NativeIdentity.kt": "e2fc195aa3f5f77843170549ac39c5e8858a641c1a2697a867f6feca5752999b",
+    "device/ios/Shared/NativeIdentity.swift": "9dcb5b2d90b25a2a593c0145fcdf01349860848246fe4dc8756981a35303042b",
+    "device/harmony/entry/src/main/ets/native/NativeIdentity.ets": "ed05c348bd460c84819912238bd9cec68a1d43553163d0722403b2ab39359634",
+    "contracts/generated/native-source-manifest.json": "160eb577c69d7dc1741357022f2978c5d7a22e665ba40786531fa0f366bf8015"
   }
 }

@@ -2,8 +2,8 @@
   "app": {
     "bundleName": "dev.vilox.mobile",
     "vendor": "Vilox",
-    "versionCode": 5,
-    "versionName": "0.0.4",
+    "versionCode": 6,
+    "versionName": "0.0.5",
     "icon": "$media:app_icon",
     "label": "$string:app_name"
   }
