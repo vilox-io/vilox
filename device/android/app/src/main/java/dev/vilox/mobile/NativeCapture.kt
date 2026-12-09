@@ -71,16 +71,27 @@ internal class NativeCapture(private val ui: UiAutomation, private val session: 
     internal inner class ActFrame internal constructor(
         val app: String, val width: Int, val height: Int, val windowId: Int,
         val windows: List<CaptureWindow>, val nodes: JSONArray,
-        val targets: Map<String, AccessibilityNodeInfo>, val presentation: Long?, val generation: Long,
+        val targets: Map<String, AccessibilityNodeInfo>, presentationProbe: (() -> Long?)?, val generation: Long,
         val captureSeq: String, val invalidatedReads: Long, val rotation: Int?,
     ) : java.io.Closeable {
         // Frame windows and viewport are frozen; path points share this captured union.
         private val touchGeometry by lazy(LazyThreadSafetyMode.NONE) { TouchGeometry(windowId, windows, width, height) }
+        // Frame statistics answer the coordinate-path question "has the window
+        // presented anything new between these two samples". Selector targets
+        // are admitted by identity and facts instead, so the query stays
+        // on-demand: most samples never need it.
+        val presentation: Long? by lazy(LazyThreadSafetyMode.NONE) { presentationProbe?.invoke() }
         override fun close() = releaseTargets(targets)
         fun geometry() = touchGeometry
     }
 
-    /** A completed native presentation timestamp is independent of AX cache equality. */
+    /** A completed native presentation timestamp is independent of AX cache equality.
+     *  The query is deferred until a consumer actually compares presentations:
+     *  evaluating it during sampling would add a frame-stats round trip to
+     *  every pointer sample even though selector targets never consume it.
+     *  Missing statistics or a window with no completed frame stay null: a
+     *  coordinate point has no identity, so its admission never treats absent
+     *  presentation evidence as proof that nothing redrew. */
     private fun presented(windowId: Int): Long? {
         val stats = ui.getWindowContentFrameStats(windowId) ?: return null
         var latestCompleted = 0L
@@ -131,12 +142,12 @@ internal class NativeCapture(private val ui: UiAutomation, private val session: 
             }
             var retained = false
             try {
-                val presentation = if (pointer) presented(source.fingerprint.activeWindowId) else null
+                val presentationProbe = if (pointer) ({ presented(source.fingerprint.activeWindowId) }) else null
                 current()
                 if (size != displaySize() || rotation != displayRotation?.invoke()) { invalidated("display-changed"); continue }
                 clipTree(source.nodes, size.x, size.y)
                 return ActFrame(source.fingerprint.app, size.x, size.y, source.fingerprint.activeWindowId,
-                    source.fingerprint.windows, source.nodes, source.targets, presentation,
+                    source.fingerprint.windows, source.nodes, source.targets, presentationProbe,
                     source.fingerprint.eventGeneration, capture, invalidatedReads, rotation).also { retained = true; completed = true }
             } finally { if (!retained) releaseTargets(source.targets) }
         } } finally {

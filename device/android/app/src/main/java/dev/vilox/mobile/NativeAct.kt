@@ -405,11 +405,18 @@ internal class NativeAct(private val driver: ActDriver, private val now: () -> L
                   onUnready: () -> Unit = {}): Ready {
             var frame = initial
             var stableSince: Long? = null
+            // The admission comparison below pairs adjacent samples. When the
+            // quiet interval elapses between two comparisons, the evidence is
+            // still one pair short: resampling immediately at the window's end
+            // observes the same unchanged target the next checkpoint would,
+            // without lending the target up to another full checkpoint period
+            // to start moving again.
+            var confirmAtMs: Long? = null
             // scrollUntil's container is only the swipe carrier, never the
             // click target: it needs reachability, not the quiet interval.
             // Stability is reserved for the final click admission.
             val requiredStabilityMs = if (stabilize && pointer && spec.selector != null) targetStabilityWindowMs else 0L
-            fun resetStability() { readinessBaseline = null; stableSince = null }
+            fun resetStability() { readinessBaseline = null; stableSince = null; confirmAtMs = null }
             try { while (true) {
                 check()
                 if (request.action.kind == "scrollUntil") {
@@ -431,6 +438,7 @@ internal class NativeAct(private val driver: ActDriver, private val now: () -> L
                             // ends; recycled AX handles cannot prove identity.
                             readinessBaseline = Ready(frame, first, oldDestination)
                             stableSince = now()
+                            confirmAtMs = null
                         }
                     }
                     // Both samples synchronize the input surface, clear AX
@@ -478,6 +486,10 @@ internal class NativeAct(private val driver: ActDriver, private val now: () -> L
                     lastReadiness?.put("stabilityWindowMs", requiredStabilityMs)?.put("stableForMs", stableForMs)
                     if (admitted && locallyStable)
                         return Ready(nextFrame, next, newDestination)
+                    if (admitted && !locallyStable && stableSince != null && requiredStabilityMs > 0)
+                        confirmAtMs = stableSince!! + requiredStabilityMs
+                    else if (!admitted)
+                        confirmAtMs = null
                     onUnready()
                     if (!admitted) resetStability()
                     frame = nextFrame
@@ -490,6 +502,22 @@ internal class NativeAct(private val driver: ActDriver, private val now: () -> L
                     resetStability()
                     if (request.action.kind == "scrollUntil") { scrollBaseline = null; noNewObservationRounds = 0 }
                     readiness("target_unavailable", frame)
+                }
+                val confirm = confirmAtMs
+                if (confirm != null && now() >= confirm) {
+                    // The quiet interval has already elapsed between comparison
+                    // pairs; the confirming sample is owed now, not after one
+                    // more checkpoint.
+                    frame = sample(pointer, waitForForeground)
+                    continue
+                }
+                if (confirm != null) {
+                    val remaining = confirm - now()
+                    if (remaining <= 50) {
+                        SystemClock.sleep(remaining)
+                        frame = sample(pointer, waitForForeground)
+                        continue
+                    }
                 }
                 driver.awaitChange(frame.generation, deadline, ::check)
                 frame = sample(pointer, waitForForeground)
