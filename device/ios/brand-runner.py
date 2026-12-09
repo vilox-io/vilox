@@ -144,6 +144,23 @@ def replace_runner(products, candidate):
         backup.rename(target)
         raise
 
+def writable_copy(source, destination):
+    """Copy the Runner into a mutable staging candidate.
+
+    Payload files are installed read-only as evidence they are immutable.
+    The re-signing candidate is a mutable working copy, never the payload
+    itself: bytes are identical, but file modes become owner-writable so the
+    signature replacement and provisioning-profile embedding can write.
+    """
+    shutil.copytree(source, destination, symlinks=True)
+    for root, directories, files in os.walk(destination):
+        for name in directories:
+            os.chmod(os.path.join(root, name), 0o700)
+        for name in files:
+            path = os.path.join(root, name)
+            if not os.path.islink(path):
+                os.chmod(path, 0o600)
+
 def checked(bundle):
     info = read(bundle)
     code_type(bundle, 'EXECUTE')
@@ -202,7 +219,7 @@ if args.resign_only:
     with tempfile.TemporaryDirectory(prefix='.vilox-runner-resign-', dir=products) as directory:
         staging = Path(directory)
         candidate = staging / runner.name
-        shutil.copytree(runner, candidate, symlinks=True)
+        writable_copy(runner, candidate)
         resign_candidate(candidate, args.signing_identity, args.runner_profile, args.device_udid)
         checked(candidate)
         replace_runner(products, candidate)
@@ -228,7 +245,7 @@ if not unsigned and not simulator_adhoc and (not args.signing_identity or not ar
 with tempfile.TemporaryDirectory(prefix='.vilox-runner-brand-', dir=products) as directory:
     staging = Path(directory)
     candidate = staging / runner.name
-    shutil.copytree(runner, candidate, symlinks=True)
+    writable_copy(runner, candidate)
     info = read(candidate)
     info['CFBundleDisplayName'] = DISPLAY_NAME
     info['CFBundleName'] = DISPLAY_NAME

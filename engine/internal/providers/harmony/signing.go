@@ -1,0 +1,506 @@
+package harmony
+
+import (
+	"bytes"
+	"context"
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/pbkdf2"
+	"crypto/sha256"
+	"encoding/binary"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/vilox-io/vilox/engine/contracts"
+	"github.com/vilox-io/vilox/engine/internal/providers"
+)
+
+// DevEco stores signing passwords encrypted inside its build profile, keyed
+// by material under the ohos config directory. Vilox accepts either plaintext
+// passwords or the DevEco-encrypted hex form; the encrypted form is decoded
+// in memory the same way hvigor's decipher utility does, never persisted.
+var harmonyDecipherComponent = []byte{49, 243, 9, 115, 214, 175, 91, 184, 211, 190, 177, 88, 101, 131, 192, 119}
+
+func xorBytes(left, right []byte) ([]byte, error) {
+	if len(left) != len(right) {
+		return nil, errors.New("HARMONY_SIGNING_MATERIAL_INVALID")
+	}
+	out := make([]byte, len(left))
+	for index := range left {
+		out[index] = left[index] ^ right[index]
+	}
+	return out, nil
+}
+
+func readSingleMaterialFile(dir string) ([]byte, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, errors.New("HARMONY_SIGNING_MATERIAL_INVALID")
+	}
+	names := []string{}
+	for _, entry := range entries {
+		if entry.Name() != ".DS_Store" {
+			names = append(names, entry.Name())
+		}
+	}
+	if len(names) != 1 {
+		return nil, errors.New("HARMONY_SIGNING_MATERIAL_INVALID")
+	}
+	return os.ReadFile(filepath.Join(dir, names[0]))
+}
+
+func decipherGCM(key, data []byte) ([]byte, error) {
+	// Layout: [ciphertext+tag length:4][iv][ciphertext][tag:16]. The declared
+	// length covers ciphertext and tag together; iv occupies what remains.
+	if len(data) < 4+12+16+1 {
+		return nil, errors.New("HARMONY_SIGNING_PASSWORD_INVALID")
+	}
+	declared := int(binary.BigEndian.Uint32(data[:4]))
+	ivLength := len(data) - 4 - declared
+	if declared < 16+1 || ivLength < 12 || 4+ivLength+declared != len(data) {
+		return nil, errors.New("HARMONY_SIGNING_PASSWORD_INVALID")
+	}
+	iv := data[4 : 4+ivLength]
+	sealed := data[4+ivLength:]
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		return nil, errors.New("HARMONY_SIGNING_PASSWORD_INVALID")
+	}
+	gcm, err := cipher.NewGCMWithNonceSize(block, len(iv))
+	if err != nil {
+		return nil, errors.New("HARMONY_SIGNING_PASSWORD_INVALID")
+	}
+	plain, err := gcm.Open(nil, iv, sealed, nil)
+	if err != nil {
+		return nil, errors.New("HARMONY_SIGNING_PASSWORD_INVALID")
+	}
+	return plain, nil
+}
+
+// harmonyDecryptDevEcoPassword decodes one DevEco-encrypted password. The
+// derivation follows hvigor exactly: xor-fold the three fd components with
+// the fixed component, PBKDF2 against the ac salt for the root key, decrypt
+// the ce work key, then decrypt the password ciphertext. Any structural
+// deviation is the invalid answer, never a partial decode.
+func harmonyDecryptDevEcoPassword(materialDir, encryptedHex string) (string, error) {
+	if len(encryptedHex) < 32 || len(encryptedHex)%2 != 0 {
+		return "", errors.New("HARMONY_SIGNING_PASSWORD_INVALID")
+	}
+	fdDir := filepath.Join(materialDir, "fd")
+	fdEntries, err := os.ReadDir(fdDir)
+	if err != nil {
+		return "", errors.New("HARMONY_SIGNING_MATERIAL_INVALID")
+	}
+	subs := []string{}
+	for _, entry := range fdEntries {
+		if entry.IsDir() && entry.Name() != ".DS_Store" {
+			subs = append(subs, entry.Name())
+		}
+	}
+	if len(subs) != 3 {
+		return "", errors.New("HARMONY_SIGNING_MATERIAL_INVALID")
+	}
+	parts := [][]byte{}
+	for _, sub := range subs {
+		part, err := readSingleMaterialFile(filepath.Join(fdDir, sub))
+		if err != nil {
+			return "", err
+		}
+		if len(part) != 16 {
+			return "", errors.New("HARMONY_SIGNING_MATERIAL_INVALID")
+		}
+		parts = append(parts, part)
+	}
+	parts = append(parts, append([]byte(nil), harmonyDecipherComponent...))
+	folded, err := xorBytes(parts[0], parts[1])
+	if err != nil {
+		return "", err
+	}
+	for _, part := range parts[2:] {
+		folded, err = xorBytes(folded, part)
+		if err != nil {
+			return "", err
+		}
+	}
+	salt, err := readSingleMaterialFile(filepath.Join(materialDir, "ac"))
+	if err != nil {
+		return "", err
+	}
+	work, err := readSingleMaterialFile(filepath.Join(materialDir, "ce"))
+	if err != nil {
+		return "", err
+	}
+	// hvigor derives the root key from the xor-folded bytes after passing them
+	// through a lossy UTF-8 encode/decode round trip (its Buffer.toString()
+	// password input). Decoding must reproduce exactly that byte sequence:
+	// invalid UTF-8 positions become the replacement character encoding.
+	rootKey, err := pbkdf2.Key(sha256.New, lossyUTF8RoundTrip(folded), salt, 10000, 16)
+	if err != nil {
+		return "", errors.New("HARMONY_SIGNING_MATERIAL_INVALID")
+	}
+	workKey, err := decipherGCM(rootKey, work)
+	if err != nil {
+		return "", err
+	}
+	ciphertext, err := hex.DecodeString(encryptedHex)
+	if err != nil {
+		return "", errors.New("HARMONY_SIGNING_PASSWORD_INVALID")
+	}
+	plain, err := decipherGCM(workKey, ciphertext)
+	if err != nil {
+		return "", err
+	}
+	return string(plain), nil
+}
+
+// harmonySigningPassword resolves one configured password value: plaintext is
+// used as-is; the DevEco-encrypted hex form is decoded against the material
+// directory the config names. Short plaintext like "123456" is unambiguous
+// because encrypted values are always long hex.
+func harmonySigningPassword(value, materialDir string) (string, error) {
+	if len(value) < 32 || !isHexString(value) {
+		return value, nil
+	}
+	if materialDir == "" {
+		return "", errors.New("HARMONY_SIGNING_MATERIAL_INVALID")
+	}
+	return harmonyDecryptDevEcoPassword(materialDir, value)
+}
+
+func isHexString(value string) bool {
+	for _, r := range value {
+		if !(r >= '0' && r <= '9' || r >= 'a' && r <= 'f' || r >= 'A' && r <= 'F') {
+			return false
+		}
+	}
+	return len(value) > 0
+}
+
+// lossyUTF8RoundTrip reproduces the byte sequence JavaScript's
+// Buffer.toString() produces for arbitrary bytes: valid UTF-8 sequences pass
+// through unchanged, and every invalid byte becomes the UTF-8 replacement
+// character EF BF BD. DevEco's password derivation includes this exact lossy
+// step because hvigor feeds the xor-folded bytes into PBKDF2 as a string.
+func lossyUTF8RoundTrip(data []byte) string {
+	var out []byte
+	for index := 0; index < len(data); {
+		size := utf8SequenceLength(data[index])
+		if size > 0 && index+size <= len(data) && utf8ValidSequence(data[index:index+size]) {
+			out = append(out, data[index:index+size]...)
+			index += size
+			continue
+		}
+		out = append(out, 0xEF, 0xBF, 0xBD)
+		index++
+	}
+	return string(out)
+}
+
+func utf8SequenceLength(first byte) int {
+	switch {
+	case first < 0x80:
+		return 1
+	case first >= 0xC2 && first <= 0xDF:
+		return 2
+	case first >= 0xE0 && first <= 0xEF:
+		return 3
+	case first >= 0xF0 && first <= 0xF4:
+		return 4
+	}
+	return 0
+}
+
+func utf8ValidSequence(sequence []byte) bool {
+	for _, b := range sequence[1:] {
+		if b < 0x80 || b > 0xBF {
+			return false
+		}
+	}
+	switch sequence[0] {
+	case 0xE0:
+		return sequence[1] >= 0xA0
+	case 0xED:
+		return sequence[1] <= 0x9F
+	case 0xF0:
+		return sequence[1] >= 0x90
+	case 0xF4:
+		return sequence[1] <= 0x8F
+	}
+	return true
+}
+
+// hapIsSigned reports whether one HAP carries the signature block
+// hap-sign-tool writes during sign-app: the tagged block named
+// "<hap sign block>" prepended to the zip central directory. Unsigned builds
+// never contain it.
+func hapIsSigned(path string) bool {
+	raw, err := os.ReadFile(path)
+	if err != nil || len(raw) < 22 {
+		return false
+	}
+	return bytes.Contains(raw, []byte("<hap sign block>"))
+}
+
+// harmonyProfileDocument is the verification output shape of hap-sign-tool
+// verify-profile. Only the fields preparation validates are decoded.
+type harmonyProfileDocument struct {
+	VerifiedPassed bool   `json:"verifiedPassed"`
+	Message        string `json:"message"`
+	Content        struct {
+		Type     string `json:"type"`
+		Validity struct {
+			NotBefore int64 `json:"not-before"`
+			NotAfter  int64 `json:"not-after"`
+		} `json:"validity"`
+		BundleInfo struct {
+			BundleName string `json:"bundle-name"`
+		} `json:"bundle-info"`
+		DebugInfo struct {
+			DeviceIDs []string `json:"device-ids"`
+		} `json:"debug-info"`
+	} `json:"content"`
+}
+
+// verifyProfileJSON runs verify-profile and decodes exactly one JSON object
+// from the tool output. The tool prints INFO log lines around the document;
+// the object itself is self-delimiting for a strict decoder.
+func verifyProfileJSON(output []byte) (harmonyProfileDocument, error) {
+	var document harmonyProfileDocument
+	start := bytes.IndexByte(output, '{')
+	if start < 0 {
+		return document, errors.New("HARMONY_SIGNING_PROFILE_VERIFY_FAILED")
+	}
+	decoder := json.NewDecoder(bytes.NewReader(output[start:]))
+	if err := decoder.Decode(&document); err != nil {
+		return document, errors.New("HARMONY_SIGNING_PROFILE_VERIFY_FAILED")
+	}
+	return document, nil
+}
+
+// validateHarmonySigningProfile checks the operator's debug profile against
+// this executor and this device before any signing runs: the profile must
+// verify as a signed HarmonyOS debug profile, must authorize exactly the
+// executor bundle, must cover the target device UDID, and must be unexpired.
+func validateHarmonySigningProfile(document harmonyProfileDocument, bundle, udid string) error {
+	if !document.VerifiedPassed {
+		return errors.New("HARMONY_SIGNING_PROFILE_INVALID")
+	}
+	if document.Content.Type != "debug" {
+		return errors.New("HARMONY_SIGNING_PROFILE_TYPE_INVALID")
+	}
+	if document.Content.BundleInfo.BundleName != bundle {
+		return errors.New("HARMONY_SIGNING_PROFILE_BUNDLE_MISMATCH")
+	}
+	if len(document.Content.DebugInfo.DeviceIDs) == 0 {
+		return errors.New("HARMONY_SIGNING_PROFILE_DEVICE_NOT_COVERED")
+	}
+	covered := false
+	for _, id := range document.Content.DebugInfo.DeviceIDs {
+		if strings.EqualFold(id, udid) {
+			covered = true
+			break
+		}
+	}
+	if !covered {
+		return errors.New("HARMONY_SIGNING_PROFILE_DEVICE_NOT_COVERED")
+	}
+	now := time.Now().Unix()
+	if document.Content.Validity.NotAfter <= now || document.Content.Validity.NotBefore > now {
+		return errors.New("HARMONY_SIGNING_PROFILE_EXPIRED")
+	}
+	return nil
+}
+
+// hapSignTool locates the OpenHarmony signing jar beside the discovered hdc:
+// every OpenHarmony SDK ships both in the same toolchains directory, so the
+// hdc resolution the engine already performs is the single source of truth.
+// A configured hdc without its sibling sign tool means the SDK copy is
+// incomplete, which is the explicit unavailable answer rather than a second
+// discovery mechanism.
+func (p *Provider) hapSignTool() (string, error) {
+	if p.Tool == "" || filepath.Base(p.Tool) != "hdc" {
+		return "", errors.New("HARMONY_SIGNING_TOOL_UNAVAILABLE")
+	}
+	candidate := filepath.Join(filepath.Dir(p.Tool), "lib", "hap-sign-tool.jar")
+	info, err := os.Stat(candidate)
+	if err != nil || !info.Mode().IsRegular() {
+		return "", errors.New("HARMONY_SIGNING_TOOL_UNAVAILABLE")
+	}
+	return candidate, nil
+}
+
+func javaTool() (string, error) {
+	if info, err := os.Stat("/usr/bin/java"); err == nil && info.Mode().IsRegular() {
+		return "/usr/bin/java", nil
+	}
+	if path, err := exec.LookPath("java"); err == nil {
+		return path, nil
+	}
+	return "", errors.New("HARMONY_SIGNING_JAVA_UNAVAILABLE")
+}
+
+// signingFailureMessage scans the signing tool's diagnostics for its exact
+// refusal. Public preparation errors carry only the mapped code, never the
+// raw output: the tool echoes configured paths and key aliases.
+func signingFailureMessage(output []byte) string {
+	for _, line := range strings.Split(string(output), "\n") {
+		line = strings.TrimSpace(line)
+		switch {
+		case strings.Contains(line, "keystore password was incorrect"),
+			strings.Contains(line, "Init keystore failed"),
+			strings.Contains(line, "keystore password"):
+			return "HARMONY_SIGNING_KEYSTORE_PASSWORD_INVALID"
+		case strings.Contains(line, "key password was incorrect"),
+			strings.Contains(line, "cannot recover key"),
+			strings.Contains(line, "Get key failed"):
+			return "HARMONY_SIGNING_KEY_PASSWORD_INVALID"
+		case strings.Contains(line, "profile") && strings.Contains(strings.ToLower(line), "verify"):
+			return "HARMONY_SIGNING_PROFILE_INVALID"
+		}
+	}
+	return "HARMONY_SIGNING_FAILED"
+}
+
+// prepareSigning signs one unsigned frozen HAP copy in place with the
+// operator's local DevEco debug material. The signing invocation is the exact
+// localSign command hvigor itself builds: hap-sign-tool accepts passwords
+// only as command-line parameters or through an interactive terminal, and a
+// terminal is never available to a background engine, so the documented
+// non-interactive mode is the only correct invocation. The configuration
+// file is mode 0600 user-local material, matching the DevEco build profile
+// it replaces; the passwords never enter the repository, the payload, or any
+// upload. The brief process-list exposure is the tool's documented boundary.
+func (p *Provider) prepareSigning(ctx context.Context, r contracts.PreparationRecord, haps ...string) error {
+	fail := func(err error) error {
+		return &providers.PrepareError{Code: err.Error(), BeforeEffect: true}
+	}
+	udid := strings.TrimPrefix(r.BaseDevice.PlatformIdentityRef, "harmony:")
+	if !hardwareUDID.MatchString(udid) {
+		return fail(errors.New("HARMONY_HARDWARE_IDENTITY_REQUIRED"))
+	}
+	unsigned := make([]string, 0, len(haps))
+	for _, path := range haps {
+		if !hapIsSigned(path) {
+			unsigned = append(unsigned, path)
+		}
+	}
+	if len(unsigned) == 0 {
+		return nil
+	}
+	config, err := providers.LoadHarmonySigningConfig()
+	if err != nil {
+		return fail(err)
+	}
+	tool, err := p.hapSignTool()
+	if err != nil {
+		return fail(err)
+	}
+	java, err := javaTool()
+	if err != nil {
+		return fail(err)
+	}
+	bundle, err := hapIdentity(unsigned[0])
+	if err != nil {
+		return fail(errors.New("HARMONY_SIGNING_HAP_INVALID"))
+	}
+	verify, err := providers.Run(ctx, providers.Command{Tool: java, Args: []string{
+		"-jar", tool, "verify-profile", "-inFile", config.Profile}, Timeout: time.Minute})
+	if err != nil {
+		// A deadline or cancellation is the operator's environment answer, not
+		// a profile defect; propagating it as PROFILE_INVALID would send the
+		// operator debugging valid material. Only a genuine non-zero exit with
+		// no context cause means the tool itself refused the profile.
+		var command *providers.CommandError
+		if errors.As(err, &command) && command.ContextErr != nil {
+			return &providers.PrepareError{Code: command.Error(), BeforeEffect: true}
+		}
+		return fail(errors.New("HARMONY_SIGNING_PROFILE_INVALID"))
+	}
+	document, err := verifyProfileJSON(verify)
+	if err != nil {
+		return fail(err)
+	}
+	if err = validateHarmonySigningProfile(document, bundle, udid); err != nil {
+		return fail(err)
+	}
+	storePassword, err := harmonySigningPassword(config.StorePassword, config.MaterialDir)
+	if err != nil {
+		return fail(err)
+	}
+	keyPassword, err := harmonySigningPassword(config.KeyPassword, config.MaterialDir)
+	if err != nil {
+		return fail(err)
+	}
+	compatible := strconv.Itoa(compatibleAPIVersion(unsigned[0]))
+	for _, input := range unsigned {
+		manifest, err := hapMetadata(input)
+		if err != nil || manifest.App.BundleName != bundle {
+			return fail(errors.New("HARMONY_SIGNING_HAP_INVALID"))
+		}
+		output := input + ".signed"
+		os.Remove(output)
+		args := []string{"-jar", tool, "sign-app",
+			"-mode", "localSign",
+			"-keyAlias", config.KeyAlias,
+			"-keyPwd", keyPassword,
+			"-appCertFile", config.CertPath,
+			"-profileFile", config.Profile,
+			"-inFile", input,
+			"-signAlg", config.SignAlg,
+			"-keystoreFile", config.StoreFile,
+			"-keystorePwd", storePassword,
+			"-outFile", output,
+			"-compatibleVersion", compatible,
+		}
+		_, signErr := providers.Run(ctx, providers.Command{Tool: java, Args: args, Timeout: 2 * time.Minute})
+		if signErr != nil {
+			var command *providers.CommandError
+			diagnostics := []byte(nil)
+			if errors.As(signErr, &command) {
+				if command.ContextErr != nil {
+					os.Remove(output)
+					return &providers.PrepareError{Code: command.Error(), BeforeEffect: true}
+				}
+				diagnostics = append(command.Stdout, command.Stderr...)
+			}
+			os.Remove(output)
+			return fail(errors.New(signingFailureMessage(diagnostics)))
+		}
+		info, statErr := os.Stat(output)
+		if statErr != nil || !info.Mode().IsRegular() || info.Size() == 0 {
+			os.Remove(output)
+			return fail(errors.New("HARMONY_SIGNING_FAILED"))
+		}
+		if err = os.Rename(output, input); err != nil {
+			os.Remove(output)
+			return fail(fmt.Errorf("HARMONY_SIGNING_FAILED"))
+		}
+		if !hapIsSigned(input) {
+			return fail(errors.New("HARMONY_SIGNING_FAILED"))
+		}
+	}
+	return nil
+}
+
+// compatibleAPIVersion reads the HAP's minimum API requirement for the
+// signing tool's mandatory compatibleVersion parameter. The executor targets
+// the pinned OpenHarmony 26 SDK; its module.json records the requirement.
+func compatibleAPIVersion(path string) int {
+	manifest, err := hapMetadata(path)
+	if err != nil || manifest.App.MinAPIVersion < 1 {
+		return 12
+	}
+	minimum := manifest.App.MinAPIVersion
+	if minimum >= 1000000 {
+		minimum %= 1000
+	}
+	return minimum
+}

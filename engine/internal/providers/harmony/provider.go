@@ -182,6 +182,7 @@ func (p *Provider) PlanPreparation(ctx context.Context, r contracts.PreparationR
 	}
 	r.Bindings["harmonyUiTestBackend"] = backend
 	providers.AddStep(&r, "wake_screen")
+	providers.AddStep(&r, "sign")
 	providers.AddStep(&r, "install")
 	providers.AddStep(&r, "install_test")
 	providers.AddStep(&r, "configure")
@@ -207,6 +208,25 @@ func (p *Provider) ExecutePreparation(ctx context.Context, r contracts.Preparati
 		return providers.PreparationResult{}, nil
 	case "install", "install_test":
 		return p.executeHAPInstallation(ctx, r, index, r.Steps[index].Kind == "install_test")
+	case "sign":
+		// The payload ships unsigned HAPs: the operator's own debug material
+		// signs frozen preparation copies on this machine, never the payload
+		// itself. Signing both HAPs here, before either installation step,
+		// means a signing-material failure cannot leave a half-installed pair.
+		// Already-signed inputs (explicit operator artifacts) pass through
+		// exactly as supplied.
+		mainFrozen, err := providers.FreezeNamedFile(p.Registry, r, "artifact", "artifact")
+		if err != nil {
+			return providers.PreparationResult{}, err
+		}
+		testFrozen, err := providers.FreezeNamedFile(p.Registry, r, "testArtifact", "testArtifact")
+		if err != nil {
+			return providers.PreparationResult{}, err
+		}
+		if err = p.prepareSigning(ctx, r, mainFrozen, testFrozen); err != nil {
+			return providers.PreparationResult{}, err
+		}
+		return providers.PreparationResult{Resources: providers.FinishedResources(r, index)}, nil
 	case "editor_service":
 		if err := p.startEditorService(r); err != nil {
 			return providers.PreparationResult{}, err
@@ -307,7 +327,10 @@ func (p *Provider) executeHAPInstallation(ctx context.Context, r contracts.Prepa
 	if installed, modules, err := p.installedHAPState(ctx, r); err == nil && installed == expected && modules[module] {
 		return providers.PreparationResult{Resources: providers.FinishedResources(r, index)}, nil
 	}
-	raw, err := p.installHAP(ctx, r.BaseDevice.DebugTarget, artifact)
+	// The sign step already froze and signed both HAPs into this preparation's
+	// directory; installation consumes exactly those immutable copies.
+	frozen := filepath.Join(providers.PreparationDir(p.Registry, r), key+filepath.Ext(artifact))
+	raw, err := p.installHAP(ctx, r.BaseDevice.DebugTarget, frozen)
 	if err != nil {
 		return providers.PreparationResult{}, err
 	}

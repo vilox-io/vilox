@@ -6,12 +6,10 @@ No command starts/stops an Engine, edits old Vilox state or rewrites Codex cache
 from pathlib import Path
 import argparse
 import asyncio
-import datetime
 import hashlib
 import importlib.util
 import json
 import os
-import plistlib
 import re
 import shlex
 import shutil
@@ -38,7 +36,7 @@ REQUIRED = ('bin/vilox-engine', 'bin/vilox', 'node/bin/node', 'worker/dist/runne
             'web/index.html', 'native/scrcpy-server', 'compliance/NOTICE.txt', 'compliance/sbom.json')
 if sys.platform == 'darwin':
     REQUIRED += ('bin/vilox-ios-webinspector', 'native/ios-simulator/vilox-simulator.xctestrun',
-                 'native/harmony/entry-default-signed.hap', 'native/harmony/entry-ohosTest-signed.hap')
+                 'native/harmony/entry-default-unsigned.hap', 'native/harmony/entry-ohosTest-unsigned.hap')
 
 
 def digest(path):
@@ -163,98 +161,6 @@ def copy_ios_products(derived, destination, descriptor_name):
             shutil.copytree(entry, target, symlinks=True)
 
 
-def identity_team(sign_identity):
-    """Read the team identifier embedded in the selected signing certificate."""
-    try:
-        pem = subprocess.check_output(['security', 'find-certificate', '-c', sign_identity, '-p'],
-                                      stderr=subprocess.DEVNULL)
-    except subprocess.CalledProcessError:
-        raise SystemExit('Signing identity is not in the keychain: ' + sign_identity)
-    subject = subprocess.check_output(['openssl', 'x509', '-noout', '-subject', '-nameopt', 'RFC2253'],
-                                      input=pem).decode()
-    match = re.search(r'OU=([A-Z0-9]{10})', subject)
-    if not match:
-        raise SystemExit('Signing identity carries no Apple team identifier: ' + sign_identity)
-    return match.group(1)
-
-
-def read_profile(path):
-    result = subprocess.run(['security', 'cms', '-D', '-i', str(path)], capture_output=True)
-    if result.returncode:
-        return None
-    try:
-        return plistlib.loads(result.stdout)
-    except Exception:
-        return None
-
-
-def identity_certificate_der(sign_identity):
-    """The leaf certificate of the signing identity, matched against profile authorizations."""
-    pem = subprocess.check_output(['security', 'find-certificate', '-c', sign_identity, '-p'],
-                                  stderr=subprocess.DEVNULL)
-    der = subprocess.check_output(['openssl', 'x509', '-outform', 'DER'], input=pem)
-    return der
-
-
-def runner_profile_candidate(path, team, identity_der):
-    """A profile is usable for the Runner when it is an unexpired development
-    profile of the signing certificate's team, names the exact Runner App ID,
-    and authorizes the exact signing certificate. A wildcard profile is never
-    acceptable: physical devices re-challenge trust for wildcard-signed apps in
-    ways exact App-ID profiles do not, and a wildcard is Xcode's own automatic
-    management material rather than a deliberate Runner authorization."""
-    value = read_profile(path)
-    if not isinstance(value, dict):
-        return None
-    entitlements = value.get('Entitlements', {})
-    teams = value.get('TeamIdentifier', [])
-    app_id = entitlements.get('application-identifier', '')
-    if len(teams) != 1 or teams[0] != team:
-        return None
-    if app_id != team + '.dev.vilox.automation.xctrunner':
-        return None
-    if not entitlements.get('get-task-allow'):
-        return None
-    expiry = value.get('ExpirationDate')
-    if not isinstance(expiry, datetime.datetime):
-        return None
-    if expiry.replace(tzinfo=datetime.timezone.utc) <= datetime.datetime.now(datetime.timezone.utc):
-        return None
-    if identity_der not in value.get('DeveloperCertificates', []):
-        return None
-    return value
-
-
-def select_runner_profile(sign_identity, explicit):
-    """Resolve the Runner provisioning profile for a physical iOS payload.
-
-    The explicit --runner-profile always wins. Without it, the selection rule
-    is deterministic: scan the single standard Xcode profile directory for
-    exactly one profile that satisfies runner_profile_candidate. Zero matches
-    or ambiguity both fail explicitly; vilox never creates accounts, App IDs or
-    profiles.
-    """
-    team = identity_team(sign_identity)
-    identity_der = identity_certificate_der(sign_identity)
-    if explicit:
-        value = runner_profile_candidate(explicit, team, identity_der)
-        if value is None:
-            raise SystemExit('--runner-profile is not an unexpired development profile of this certificate covering the Runner App ID')
-        return Path(explicit), team, value
-    directory = Path.home() / 'Library/Developer/Xcode/UserData/Provisioning Profiles'
-    matches = []
-    if directory.is_dir():
-        for path in sorted(directory.glob('*.mobileprovision')):
-            value = runner_profile_candidate(path, team, identity_der)
-            if value is not None:
-                matches.append((path, value))
-    if len(matches) != 1:
-        raise SystemExit('iOS physical Runner requires exactly one usable development profile in '
-                         + str(directory) + ' (found ' + str(len(matches))
-                         + '); pass --runner-profile explicitly or --without-ios-physical')
-    return matches[0][0], team, matches[0][1]
-
-
 def trash_replace(path):
     """Replace a stale build output directory by moving it to the Trash.
 
@@ -273,19 +179,8 @@ def trash_replace(path):
 
 def build(output, sign_identity=None, unsigned=False, runner_profile=None, without_ios_physical=False):
     selection = signing_selection(sign_identity, unsigned)
-    if without_ios_physical and runner_profile:
-        raise SystemExit('Choose an explicit --runner-profile or --without-ios-physical, not both')
-    if unsigned and not without_ios_physical:
-        raise SystemExit('An unsigned build cannot sign the physical iOS Runner; pass --without-ios-physical explicitly')
-    if not sign_identity and not without_ios_physical:
-        raise SystemExit('The physical iOS Runner requires the explicit --sign-identity certificate; pass --without-ios-physical explicitly')
-    harmony_profile = None
-    if sys.platform == 'darwin':
-        selected_profile = os.environ.get('VILOX_HARMONY_SIGNING_PROFILE')
-        harmony_profile = (Path(selected_profile).expanduser() if selected_profile else
-                           Path.home() / '.vilox/build/harmony-signing.json').resolve()
-        if not harmony_profile.is_file():
-            raise SystemExit('Set VILOX_HARMONY_SIGNING_PROFILE to a local DevEco build profile for the Harmony executors')
+    if runner_profile:
+        raise SystemExit('The physical executors ship unsigned for local re-signing at preparation; --runner-profile is no longer a build input')
     output = output.resolve()
     if output.exists():
         trash_replace(output)
@@ -300,15 +195,13 @@ def build(output, sign_identity=None, unsigned=False, runner_profile=None, witho
         # Frozen compile inputs and intermediate outputs belong to this build only;
         # final payloads, logs and provenance stay in the caller's candidate root.
         with tempfile.TemporaryDirectory(prefix='vilox-plugin-build-') as temporary:
-            _build_plugin(output, Path(temporary), build_id, selection, sign_identity, runner_profile,
-                          without_ios_physical, harmony_profile)
+            _build_plugin(output, Path(temporary), build_id, selection, sign_identity, without_ios_physical)
     except BaseException as error:
         write_json(output / 'build-error.json', {'errorType': type(error).__name__, 'installable': False})
         raise
 
 
-def _build_plugin(output, work, build_id, selection, sign_identity, runner_profile, without_ios_physical,
-                  harmony_profile):
+def _build_plugin(output, work, build_id, selection, sign_identity, without_ios_physical):
     plugin = output / 'plugin'
     runtime = plugin / 'runtime'
     plugin.mkdir()
@@ -396,11 +289,12 @@ def _build_plugin(output, work, build_id, selection, sign_identity, runner_profi
         actual_package = re.match(r"package: name='([^']+)' versionCode='([0-9]+)' versionName='([^']*)'", badging)
         if not actual_package or actual_package[1] != package:
             raise SystemExit('Actual APK package identity differs: ' + name)
-    # Harmony executor: both HAPs of one executor share a version code. The
-    # build runs inside this frozen copy so its inputs are exactly what this
-    # payload carries; build-harmony.py re-checks the compiled contract and
-    # the UiTest bridge material itself. DevEco is a macOS toolchain, so the
-    # HAP build joins the payload on the same platform condition as iOS.
+    # Harmony executor: both HAPs of one executor share a version code, built
+    # unsigned. Device preparation signs frozen copies with the operator's own
+    # DevEco debug material on the machine that runs the engine; no publisher
+    # key or build-machine identity ever enters the payload. DevEco is a macOS
+    # toolchain, so the HAP build joins the payload on the same platform
+    # condition as iOS.
     if sys.platform == 'darwin':
         harmony_native = native / 'harmony'
         harmony_native.mkdir()
@@ -416,16 +310,15 @@ def _build_plugin(output, work, build_id, selection, sign_identity, runner_profi
         for target in ['default', 'ohosTest']:
             harmony_command = ['python3', work / 'scripts/build-harmony.py', '--target', target,
                                '--version-code', str(harmony_version_code),
-                               '--sdk', harmony_sdk, '--signing-profile', harmony_profile]
+                               '--sdk', harmony_sdk]
             with (output / ('harmony-' + target + '-build.log')).open('wb') as log:
                 run(harmony_command, cwd=work, stdout=log, stderr=subprocess.STDOUT)
-            artifact = work / ('device/harmony/entry/build/default/outputs/' + target + '/entry-' + target + '-signed.hap')
-            shutil.copy2(artifact, harmony_native / ('entry-' + target + '-signed.hap'))
+            artifact = work / ('device/harmony/entry/build/default/outputs/' + target + '/entry-' + target + '-unsigned.hap')
+            shutil.copy2(artifact, harmony_native / ('entry-' + target + '-unsigned.hap'))
     # iOS executors: simulator and physical products are separate builds. The
     # simulator product uses the explicit local ad-hoc identity; the physical
-    # product is unsigned by xcodebuild and re-signed by brand-runner.py with
-    # the packager's own certificate and an explicit or uniquely selected
-    # development provisioning profile.
+    # product ships unsigned by xcodebuild and is re-signed by brand-runner.py
+    # at preparation time with the device owner's own certificate and profile.
     if sys.platform == 'darwin':
         ios_sim_derived = work / 'ios-simulator-derived'
         simulator_command = ['xcodebuild', '-project', ios_source / 'Vilox.xcodeproj', '-scheme', 'ViloxAutomation',
@@ -437,17 +330,13 @@ def _build_plugin(output, work, build_id, selection, sign_identity, runner_profi
             run(simulator_command, stdout=log, stderr=subprocess.STDOUT)
         copy_ios_products(ios_sim_derived, native / 'ios-simulator', 'vilox-simulator.xctestrun')
         if not without_ios_physical:
-            profile_path, team, _profile = select_runner_profile(sign_identity, runner_profile)
             ios_phys_derived = work / 'ios-physical-derived'
-            physical_environment = dict(os.environ)
-            physical_environment['VILOX_RUNNER_SIGNING_IDENTITY'] = sign_identity
-            physical_environment['VILOX_RUNNER_PROFILE'] = str(profile_path)
             physical_command = ['xcodebuild', '-project', ios_source / 'Vilox.xcodeproj', '-scheme', 'ViloxAutomation',
                                 '-sdk', 'iphoneos', '-destination', 'generic/platform=iOS',
                                 '-derivedDataPath', ios_phys_derived,
                                 'CODE_SIGNING_ALLOWED=NO', 'build-for-testing']
             with (output / 'ios-physical-build.log').open('wb') as log:
-                run(physical_command, env=physical_environment, stdout=log, stderr=subprocess.STDOUT)
+                run(physical_command, stdout=log, stderr=subprocess.STDOUT)
             copy_ios_products(ios_phys_derived, native / 'ios-physical', 'vilox-physical.xctestrun')
     preview = ROOT / 'third_party/scrcpy/build/scrcpy-server'
     provenance = json.loads((ROOT / 'third_party/scrcpy/artifact.json').read_text())
@@ -730,7 +619,7 @@ def main():
     signing = item.add_mutually_exclusive_group(required=True)
     signing.add_argument('--sign-identity', help='explicit local Apple signing identity; no account changes or notarization')
     signing.add_argument('--unsigned', action='store_true', help='explicit unsigned development candidate; cannot replace an existing certificate-backed identity')
-    item.add_argument('--runner-profile', help='explicit development provisioning profile covering the iOS Runner App ID; without it exactly one usable profile must exist in the standard Xcode directory')
+    item.add_argument('--runner-profile', help='rejected legacy build-time signing input; physical executors ship unsigned and are re-signed at device preparation')
     item.add_argument('--without-ios-physical', action='store_true', help='explicitly build without the physical iOS executor; simulators remain supported')
     for name in ['verify', 'install', 'install-cli']:
         item = sub.add_parser(name); item.add_argument('--plugin', type=Path, required=True)

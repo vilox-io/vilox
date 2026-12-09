@@ -26,44 +26,47 @@ that CLI with a build matching a newer runtime's contract.
 
 Building produces a local candidate. Starting the Engine is a separate operator action.
 Prepare the toolchains, platform SDKs, and scrcpy server listed in the repository README.
-The macOS runtime includes two signed HarmonyOS executor HAPs. Generate a development
-signing configuration in DevEco Studio and save its `build-profile.json5` as
-`~/.vilox/build/harmony-signing.json`, or set `VILOX_HARMONY_SIGNING_PROFILE` to an external
-file. The `default` product must select the signing configuration. Packaging injects the
-profile into its temporary build directory.
+The macOS runtime includes both unsigned HarmonyOS executor HAPs and the unsigned
+physical iOS Runner. No signing material of any kind is a build input: device
+preparation signs executors locally on the machine that runs the engine, with the
+device owner's own development material (see `docs/devices.md`).
 
 ```sh
-python3 packaging/plugin.py build --output .checks/plugin-candidate --unsigned --without-ios-physical
+python3 packaging/plugin.py build --output .checks/plugin-candidate --unsigned
 python3 packaging/plugin.py verify --plugin .checks/plugin-candidate/plugin
 ```
 
 `--output` selects the candidate directory. A new build replaces the previous candidate
 at that path. The candidate includes the CLI and Engine in `runtime/bin/`, browser files
 in `runtime/web/`, Node, the Worker, device executors, and the file inventory.
-The example builds an iOS Simulator executor. For a physical iOS executor, build with
-`--sign-identity` and, if needed, `--runner-profile` in place of `--unsigned --without-ios-physical`.
+The candidate includes the iOS Simulator executor, the unsigned physical iOS Runner,
+and both unsigned HarmonyOS HAPs. `--without-ios-physical` omits the physical Runner
+explicitly when only simulators are needed.
 `verify` checks the payload files, signing selection, CLI version, and MCP discovery over stdio.
 
 ## Physical device executor signing
 
-Both physical executors are signed at build time on the machine that runs packaging, and
-Apple/HarmonyOS private keys never leave that machine or enter the payload, the repository,
-or any upload.
+Both physical executors ship unsigned. Device preparation signs them locally on the
+machine that runs the engine, with the device owner's own development material —
+Apple/HarmonyOS private keys never leave that machine or enter the payload, the
+repository, or any upload.
 
-- **HarmonyOS**: the two executor HAPs are signed by the DevEco signing configuration above.
-  Because the same operator certificate signs every build, covering-install over an existing
-  same-identity bundle succeeds. A bundle installed under a *different* signing identity is
-  rejected by the system; `device prepare` then fails with `HARMONY_HAP_INSTALL_REJECTED`
-  rather than silently uninstalling, since uninstalling discards user-granted trust and
-  permissions. Removal is always an explicit user decision.
-- **iOS**: the physical Runner is signed at build time with `--sign-identity` and the
-  development provisioning profile. On the operator's own machine that signature already
-  uses the operator's certificate, so preparation leaves it untouched. Preparation re-signs
-  one frozen copy locally only when the payload's signer certificate does not match the
-  configured identity — a payload shared from CI, a different Mac, or a different Apple
-  account. The original payload artifact is never modified. Local re-signing material lives
-  in `~/.vilox/device-signing.json`; see `docs/devices.md` for the exact format and the
-  specific `IOS_SIGNING_*` failure codes.
+- **HarmonyOS**: the two executor HAPs are signed per preparation through
+  `hap-sign-tool sign-app` with the operator's DevEco debug material from
+  `~/.vilox/device-signing.json` (plaintext or DevEco-encrypted passwords, both
+  documented in `docs/devices.md`). The signing invocation uses the tool's documented
+  non-interactive command-line mode; its process-list exposure boundary is documented
+  there as well. Covering-install over a bundle signed with the same identity
+  succeeds; a bundle installed under a *different* signing identity is rejected by
+  the system, and `device prepare` then fails with `HARMONY_HAP_INSTALL_REJECTED`
+  rather than silently uninstalling, since uninstalling discards user-granted trust
+  and permissions. Removal is always an explicit user decision.
+- **iOS**: the physical Runner is unsigned in the payload. Preparation re-signs one
+  frozen copy with the operator's Apple development identity and exact-App-ID
+  development profile through the packaged `brand-runner.py`; the original payload
+  artifact is never modified. Signing material lives in `~/.vilox/device-signing.json`;
+  see `docs/devices.md` for the exact format and the specific `IOS_SIGNING_*` failure
+  codes.
 
 ## Install and update a local candidate
 
@@ -141,13 +144,13 @@ they do in CI. The complete payload uses a self-hosted Apple silicon Mac labeled
   Platform Tools, JDK 17, and `gh` on `PATH`.
 - DevEco Studio at `/Applications/DevEco-Studio.app`, including its bundled Node, Hvigor,
   and OpenHarmony native compilers, plus OpenHarmony SDK 26 under `.toolchains/ohos-sdk-26`.
-- The `VILOX_HARMONY_SIGNING_PROFILE` secret containing the DevEco profile as JSON, with
-  its referenced certificate, provisioning profile, and keystore available on the runner.
 
 The workflow downloads the Vilox Gradle and Node versions recorded in `packaging/`.
 The scrcpy build uses the separate Gradle wrapper pinned by the upstream scrcpy source.
-The candidate includes Android, both signed HarmonyOS HAPs, and the iOS Simulator
-executor. Physical iOS execution requires a separately built Apple-signed candidate.
+The candidate includes Android, both unsigned HarmonyOS HAPs, the iOS Simulator
+executor, and the unsigned physical iOS Runner. Every physical executor is signed
+locally at device preparation, so no signing secret of any platform is a release
+input — the release runner needs no Apple or HarmonyOS signing material at all.
 The workflow uploads the archive, `SHA256SUMS`, `SHA256SUMS.sig`, and `update.json`
 to the same GitHub release. It publishes pre-release versions as GitHub pre-releases.
 

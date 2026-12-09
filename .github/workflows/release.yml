@@ -14,8 +14,10 @@ concurrency:
 jobs:
   release:
     # The hosted CI job can run the source checks. The complete payload also
-    # needs DevEco's bundled native compilers and Hvigor, OpenHarmony SDK 26,
-    # and the Harmony signing files referenced by the runner's build profile.
+    # needs DevEco's bundled native compilers and Hvigor plus OpenHarmony SDK
+    # 26. Every physical executor ships unsigned — device preparation signs
+    # them locally on the user's machine — so the release runner needs no
+    # Apple or HarmonyOS signing material at all.
     runs-on: [self-hosted, macOS, ARM64, vilox-release]
     defaults:
       run:
@@ -65,16 +67,10 @@ jobs:
             --gradle third_party/scrcpy/source/gradlew \
             --android-sdk "$ANDROID_HOME"
       - name: Build payload
-        env:
-          HARMONY_SIGNING_PROFILE: ${{ secrets.VILOX_HARMONY_SIGNING_PROFILE }}
         run: |
-          test -n "$HARMONY_SIGNING_PROFILE"
-          export VILOX_HARMONY_SIGNING_PROFILE="$RUNNER_TEMP/harmony-signing.json"
-          (umask 077; printf '%s\n' "$HARMONY_SIGNING_PROFILE" > "$VILOX_HARMONY_SIGNING_PROFILE")
-          unset HARMONY_SIGNING_PROFILE
           python3 packaging/plugin.py build \
             --output "$RUNNER_TEMP/vilox-release/candidate" \
-            --unsigned --without-ios-physical
+            --unsigned
           python3 packaging/plugin.py verify \
             --plugin "$RUNNER_TEMP/vilox-release/candidate/plugin"
       - name: Sign release descriptor
@@ -118,5 +114,5 @@ jobs:
       - name: Remove signing material
         if: always()
         run: |
-          rm -f "$RUNNER_TEMP/vilox-release-signing-key.pem" "$RUNNER_TEMP/harmony-signing.json"
+          rm -f "$RUNNER_TEMP/vilox-release-signing-key.pem"
           if [ -d "$RUNNER_TEMP/vilox-release" ]; then find "$RUNNER_TEMP/vilox-release" -depth -delete; fi

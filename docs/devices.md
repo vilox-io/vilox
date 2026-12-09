@@ -53,15 +53,42 @@ vilox device prepare --device DEVICE_ID
 
 准备过程安装并启动设备端执行器、建立执行通道；进度和逐步成败通过 `vilox engine events` 的事件流发布。`state` 为 `needsPrepare` 的设备跑用例前必须先 prepare。
 
-HarmonyOS 执行器由 `entry` 和 `ohosTest` 两个 HAP 组成，同一次打包使用同一个单调递增的 `versionCode`。prepare 发现设备上的版本和本次载荷相同就跳过安装；版本不同则用 `hdc install -r` 原位覆盖安装，并以 `bm dump` 读到的版本和模块验收。安装被系统拒绝（例如签名身份不一致）时 prepare 直接失败，不会自动卸载重装；卸载会丢弃用户已授予的信任和权限，只能由用户显式决定。
+## 执行器签名：本机加签模型
 
-iOS 真机执行器（Runner）在打包时就已用构建机的 Apple 开发证书和精确匹配 Runner App ID 的开发描述文件签名。prepare 先用 `security find-certificate` 自动发现本机 keychain 里的 Apple Development 证书（无需任何配置；有多张时逐一比较），与载荷的实际签名证书比对：一致则说明是本机构建的载荷，prepare 直接跳过签名，全程不需要任何签名配置——这是本机正常路径。只有当载荷里的签名身份与本机证书不一致时（例如载荷来自 CI、换了 Mac 或 Apple 账号、或未签名的编译产物），prepare 才会在本机用操作者自己的材料重签一份冻结副本，原始载荷不被修改；只有这条重签路径才需要在 `~/.vilox/device-signing.json` 配置材料：
+Vilox 发布的鸿蒙和 iOS 真机执行器**都是未签名产物**。这不是省略，而是模型本身：签名身份必须属于设备的使用者，不可能属于 vilox 的发布者。任何拿到 vilox 的开发者，用自己在 DevEco/Xcode 里已有的开发材料，在本机给执行器加签后装入自己的设备。Apple 和华为的私钥永远不离开使用者的机器，不进入仓库、CI、载荷或任何上传产物。
+
+首次使用真机前，在 `~/.vilox/device-signing.json`（权限 0600）配置两个平台各自的材料；vilox 在 prepare 时自动完成加签，不需要手动敲任何签名命令：
 
 ```json
-{"ios": {"identity": "Apple Development: Your Name (TEAMID)", "profile": "/absolute/path/to/Vilox_Automation.mobileprovision"}}
+{
+  "ios": {
+    "identity": "Apple Development: Your Name (TEAMID)",
+    "profile": "/absolute/path/to/Vilox_Automation.mobileprovision"
+  },
+  "harmony": {
+    "storeFile": "~/.ohos/config/your-app.p12",
+    "storePassword": "密钥库密码或 DevEco 加密值",
+    "keyAlias": "debugKey",
+    "keyPassword": "密钥密码或 DevEco 加密值",
+    "certPath": "~/.ohos/config/your-app.cer",
+    "profile": "~/.ohos/config/your-app.p7b",
+    "signAlg": "SHA256withECDSA",
+    "materialDir": "~/.ohos/config/material"
+  }
+}
 ```
 
-`identity` 是 keychain 里的开发证书名，`profile` 是覆盖目标设备的开发描述文件（其 `application-identifier` 必须精确是 `<team>.dev.vilox.automation.xctrunner`，且 `ProvisionedDevices` 含目标设备 UDID）。描述文件过期、不含该设备、App ID 不匹配或证书未被授权时，prepare 报具体错误码（如 `IOS_SIGNING_PROFILE_DEVICE_NOT_COVERED`），不笼统失败。Apple 开发私钥始终留在本机 keychain，不进入仓库、CI 或任何上传产物。
+**HarmonyOS**：执行器由 `entry` 和 `ohosTest` 两个未签名 HAP 组成。材料用 DevEco Studio 生成：File → Project Structure → Signing Configs，勾选自动生成后，`.p12`/`.cer`/`.p7b` 落在 `~/.ohos/config/`，描述文件覆盖的设备 UDID 由你在 AppGallery Connect 或 DevEco 设备管理里登记。`storePassword`/`keyPassword` 支持两种写法：明文，或直接从 DevEco 的 build-profile.json5 里拷贝的加密 hex 值（此时必须同时给出 `materialDir`，vilox 按 hvigor 相同的派生方式在本机内存里解密，不落盘）。推荐直接拷加密值——它和 DevEco 自己保管密码的方式一致，避免一份新的明文密码。
+
+prepare 时 vilox 先做三个校验再签名：描述文件必须验证为 debug 类型、`bundle-name` 精确等于执行器包名 `dev.vilox.mobile`、目标设备 UDID 在 `device-ids` 里、且在有效期内。然后对两个 HAP 的冻结副本调 `hap-sign-tool sign-app` 本机加签成对安装，载荷原件永不修改。校验或签名失败报具体错误码：`HARMONY_SIGNING_CONFIG_REQUIRED`（未配置）、`HARMONY_SIGNING_PROFILE_DEVICE_NOT_COVERED`（描述文件不含该设备）、`HARMONY_SIGNING_PROFILE_EXPIRED`、`HARMONY_SIGNING_PROFILE_BUNDLE_MISMATCH`、`HARMONY_SIGNING_KEYSTORE_PASSWORD_INVALID`/`HARMONY_SIGNING_KEY_PASSWORD_INVALID`（密码错误）。
+
+密码传递的边界如实说明：hap-sign-tool 只接受两种密码输入——命令行参数，或交互式终端。后台 Engine 没有终端，所以 vilox 用文档化的非交互命令行模式；签名进程存活的约一秒内，密码对同机其他用户的进程列表可见。配置文件保持 0600 权限就是这个原因。这是华为工具的固有限制，与 DevEco 构建时完全相同。
+
+**iOS**：真机执行器（Runner）未签名发布。`identity` 是 keychain 里的 Apple Development 证书名（用 Xcode 登录开发者账号后即存在），`profile` 是覆盖目标设备的开发描述文件：其 `application-identifier` 必须精确是 `<team>.dev.vilox.automation.xctrunner`，`ProvisionedDevices` 含目标设备 UDID，且证书被描述文件授权。用 Xcode 的 automatically manage signing 在一台已登记设备上跑一次任意 App 即可让 Xcode 生成这些材料，或手动在 developer.apple.com 创建精确 App ID 的描述文件。prepare 把冻结副本重签并验证，载荷原件永不修改；描述文件过期、不含该设备、App ID 不匹配或证书未被授权时报 `IOS_SIGNING_PROFILE_DEVICE_NOT_COVERED` 等具体错误码。
+
+**模拟器**：iOS 模拟器执行器用 ad-hoc 签名（不需要任何材料）；Android 不需要签名材料；鸿蒙模拟器与真机共用同一套加签路径——本地模拟器也需要配置上述鸿蒙材料才能 prepare。
+
+prepare 的其余行为不变：鸿蒙两 HAP 同版本单调递增，已在设备上的同版本跳过安装；签名身份变化导致系统拒绝时报 `HARMONY_HAP_INSTALL_REJECTED`，不会自动卸载（卸载丢弃用户信任，只能显式决定）。
 
 改了 Engine 或设备端源码后必须重新打包安装，然后对设备重新 prepare，再上设备跑用例。
 

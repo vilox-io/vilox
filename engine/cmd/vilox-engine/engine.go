@@ -130,8 +130,11 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 		nativeDir := filepath.Join(filepath.Dir(c.payloadManifest), "native")
 		payloadDir := filepath.Dir(c.payloadManifest)
 		androidExecutor = filepath.Join(nativeDir, "vilox-device.apk")
-		harmonyProvider.ExecutorArtifact = filepath.Join(nativeDir, "harmony", "entry-default-signed.hap")
-		harmonyProvider.ExecutorTestArtifact = filepath.Join(nativeDir, "harmony", "entry-ohosTest-signed.hap")
+		// The Harmony executor ships unsigned; device preparation signs frozen
+		// copies with the operator's local DevEco debug material, exactly like
+		// the physical iOS Runner's local re-signing path.
+		harmonyProvider.ExecutorArtifact = filepath.Join(nativeDir, "harmony", "entry-default-unsigned.hap")
+		harmonyProvider.ExecutorTestArtifact = filepath.Join(nativeDir, "harmony", "entry-ohosTest-unsigned.hap")
 		iosProvider.ExecutorArtifactSimulator = filepath.Join(nativeDir, "ios-simulator", "vilox-simulator.xctestrun")
 		// The physical iOS executor ships unsigned; preparation re-signs one
 		// frozen copy with the operator's local material through the packaged

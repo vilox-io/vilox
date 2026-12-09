@@ -172,15 +172,15 @@ func validatePhysicalSigningConfig(device contracts.Device) error {
 
 // preparePhysicalSigning first compares the frozen Runner copy's actual
 // signature against this workstation's autodiscovered Apple development
-// certificates. A match means the payload was signed on this machine at build
-// time — the normal path — and preparation skips signing entirely, without
-// any operator configuration. Only a mismatch (foreign CI artifact, account
-// change, unsigned product) requires re-signing, and only then is the
-// operator's device-signing.json selection loaded: identity and profile are
-// inputs of the re-signing itself. brand-runner.py validates the profile
-// (exact Runner App ID, expiry, device coverage, certificate authorization)
-// and verifies the resulting signature; its IOS_SIGNING_* message becomes the
-// preparation failure code.
+// certificates. The payload ships unsigned, so the normal path is exactly one
+// re-signing per preparation with the operator's configured material. A match
+// — a preparation that already re-signed this frozen copy — skips the work
+// idempotently, which keeps a retried or continued preparation cheap. Only
+// the re-signing path consumes the operator's device-signing.json selection:
+// identity and profile are inputs of the re-signing itself. brand-runner.py
+// validates the profile (exact Runner App ID, expiry, device coverage,
+// certificate authorization) and verifies the resulting signature; its
+// IOS_SIGNING_* message becomes the preparation failure code.
 func (p *Provider) preparePhysicalSigning(ctx context.Context, r contracts.PreparationRecord, products string) error {
 	fail := func(err error) error {
 		return &providers.PrepareError{Code: err.Error(), BeforeEffect: true}

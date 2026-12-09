@@ -24,6 +24,106 @@ func userHome() (string, error) {
 	return home, nil
 }
 
+func deviceSigningDocument(out any) error {
+	home, err := userHome()
+	if err != nil {
+		return err
+	}
+	return readJSONFile(filepath.Join(home, ".vilox", "device-signing.json"), 1<<20, out)
+}
+
+// HarmonySigningConfig selects the operator's local HarmonyOS debug signing
+// material: the DevEco-generated certificate chain and keystore passwords.
+// The keystore itself and its passwords never enter the repository, the
+// payload, or any upload; this file is mode 0600 user-local material exactly
+// like the DevEco build profile it replaces at runtime.
+type HarmonySigningConfig struct {
+	StoreFile     string `json:"storeFile"`
+	StorePassword string `json:"storePassword"`
+	KeyAlias      string `json:"keyAlias"`
+	KeyPassword   string `json:"keyPassword"`
+	CertPath      string `json:"certPath"`
+	Profile       string `json:"profile"`
+	SignAlg       string `json:"signAlg"`
+	MaterialDir   string `json:"materialDir"`
+}
+
+// LoadHarmonySigningConfig reads the user-level HarmonyOS signing selection:
+// ~/.vilox/device-signing.json {"harmony":{"storeFile":...,"storePassword":...,
+// "keyAlias":...,"keyPassword":...,"certPath":...,"profile":...,"signAlg":...}}.
+func LoadHarmonySigningConfig() (HarmonySigningConfig, error) {
+	var document struct {
+		Harmony *HarmonySigningConfig `json:"harmony"`
+	}
+	if err := deviceSigningDocument(&document); errors.Is(err, os.ErrNotExist) {
+		return HarmonySigningConfig{}, errors.New("HARMONY_SIGNING_CONFIG_REQUIRED")
+	} else if err != nil {
+		return HarmonySigningConfig{}, err
+	}
+	config := document.Harmony
+	if config == nil || config.StoreFile == "" || config.StorePassword == "" || config.KeyAlias == "" ||
+		config.KeyPassword == "" || config.CertPath == "" || config.Profile == "" {
+		return HarmonySigningConfig{}, errors.New("HARMONY_SIGNING_CONFIG_REQUIRED")
+	}
+	for _, field := range []string{config.StoreFile, config.StorePassword, config.KeyAlias, config.KeyPassword, config.CertPath, config.Profile} {
+		if strings.ContainsAny(field, "\x00\r\n") {
+			return HarmonySigningConfig{}, errors.New("HARMONY_SIGNING_CONFIG_INVALID")
+		}
+	}
+	var err error
+	if config.StoreFile, err = CleanLocalSigningPath(config.StoreFile); err != nil {
+		return HarmonySigningConfig{}, fmt.Errorf("HARMONY_SIGNING_KEYSTORE_INVALID: %w", err)
+	}
+	if config.CertPath, err = CleanLocalSigningPath(config.CertPath); err != nil {
+		return HarmonySigningConfig{}, fmt.Errorf("HARMONY_SIGNING_CERT_INVALID: %w", err)
+	}
+	if config.Profile, err = CleanLocalSigningPath(config.Profile); err != nil {
+		return HarmonySigningConfig{}, fmt.Errorf("HARMONY_SIGNING_PROFILE_INVALID: %w", err)
+	}
+	if config.SignAlg == "" {
+		config.SignAlg = "SHA256withECDSA"
+	}
+	switch config.SignAlg {
+	case "SHA256withECDSA", "SHA384withECDSA", "SHA256withRSA", "SHA384withRSA":
+	default:
+		return HarmonySigningConfig{}, errors.New("HARMONY_SIGNING_ALGORITHM_INVALID")
+	}
+	if config.MaterialDir != "" {
+		var err error
+		if config.MaterialDir, err = CleanLocalSigningDir(config.MaterialDir); err != nil {
+			return HarmonySigningConfig{}, errors.New("HARMONY_SIGNING_MATERIAL_INVALID")
+		}
+	}
+	return *config, nil
+}
+
+// CleanLocalSigningDir accepts an existing local directory. DevEco's signing
+// material lives in a directory of small key fragments rather than one file.
+func CleanLocalSigningDir(value string) (string, error) {
+	if strings.TrimSpace(value) != value || value == "" || strings.ContainsRune(value, 0) {
+		return "", errors.New("DEVICE_SIGNING_PATH_INVALID")
+	}
+	if strings.HasPrefix(value, "~/") {
+		home, err := userHome()
+		if err != nil {
+			return "", err
+		}
+		value = filepath.Join(home, strings.TrimPrefix(value, "~/"))
+	}
+	if !filepath.IsAbs(value) {
+		return "", errors.New("DEVICE_SIGNING_PATH_ABSOLUTE_REQUIRED")
+	}
+	clean := filepath.Clean(value)
+	info, err := os.Stat(clean)
+	if err != nil {
+		return "", err
+	}
+	if !info.IsDir() {
+		return "", errors.New("DEVICE_SIGNING_PATH_NOT_DIRECTORY")
+	}
+	return clean, nil
+}
+
 // CleanLocalSigningPath accepts an existing regular local file. Signing
 // material is operator-selected host input, never workspace-controlled data.
 func CleanLocalSigningPath(value string) (string, error) {
@@ -74,15 +174,10 @@ func readJSONFile(path string, budget int64, out any) error {
 // LoadIOSSigningConfig reads the only user-level iOS signing selection:
 // ~/.vilox/device-signing.json {"ios":{"identity":...,"profile":...}}.
 func LoadIOSSigningConfig() (IOSSigningConfig, error) {
-	home, err := userHome()
-	if err != nil {
-		return IOSSigningConfig{}, err
-	}
-	path := filepath.Join(home, ".vilox", "device-signing.json")
 	var document struct {
 		IOS *IOSSigningConfig `json:"ios"`
 	}
-	if err = readJSONFile(path, 1<<20, &document); errors.Is(err, os.ErrNotExist) {
+	if err := deviceSigningDocument(&document); errors.Is(err, os.ErrNotExist) {
 		return IOSSigningConfig{}, errors.New("IOS_SIGNING_CONFIG_REQUIRED")
 	} else if err != nil {
 		return IOSSigningConfig{}, err
