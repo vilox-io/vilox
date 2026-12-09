@@ -117,6 +117,12 @@ profile) is produced only by **DevEco Studio** together with **AppGallery
 Connect** — there is no command-line alternative. This is a Huawei platform
 constraint, so installing DevEco Studio is unavoidable for this platform.
 
+The signing tool itself is a Java program. You need a Java runtime
+(`java` on `PATH`) available when Vilox re-signs the executor. Without it,
+`vilox device prepare` fails with `HARMONY_SIGNING_JAVA_UNAVAILABLE`. Install
+any modern JDK; for example `brew install openjdk` puts a working `java` on
+most macOS systems.
+
 Following Huawei's own documentation, the manual-signing path is:
 
 1. **Generate a key and CSR** in DevEco Studio (**Build → Generate Key and

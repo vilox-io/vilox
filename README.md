@@ -53,6 +53,12 @@ vilox version
 vilox web open
 ```
 
+To move to a newer Vilox release later, run `vilox update`. The CLI downloads
+the signed release for the current machine, verifies the publisher signature,
+and replaces the installed runtime in place. See the
+[release installation and migration guide](packaging/upgrade.md) for the full
+update model.
+
 For migration and update details, see the
 [release installation and migration guide](packaging/upgrade.md#install-from-github-releases).
 
@@ -63,11 +69,12 @@ Python 3.12 or newer, JDK 17, and Xcode with the iOS Simulator SDK. Install the
 Android SDK with Platform 36, Build Tools 36.0.0, and Platform Tools.
 
 For the HarmonyOS executor, install DevEco Studio and make one OpenHarmony SDK
-available to the build. Vilox first honors `OHOS_BASE_SDK_HOME`, then tries a
-locally installed DevEco/OpenHarmony SDK, and only then falls back to the
-repository-local pinned SDK under `.toolchains/ohos-sdk-26`. Point
-`OHOS_BASE_SDK_HOME` either at the SDK root or at a specific API directory
-such as `/path/to/sdk/26.0.0`.
+available to the build. The build resolves the SDK in this order: the
+`OHOS_BASE_SDK_HOME` environment variable, a locally installed DevEco or
+OpenHarmony SDK, and finally the repository-pinned copy under
+`.toolchains/ohos-sdk-26`. Point `OHOS_BASE_SDK_HOME` either at the SDK root
+(`/path/to/sdk`) or at a specific API directory (`/path/to/sdk/26.0.0`); both
+spellings are accepted and normalized for the build.
 
 Vilox ships unsigned physical-device executors. You do not configure signing
 material for the build itself; device preparation signs the iOS and HarmonyOS

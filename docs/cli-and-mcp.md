@@ -39,6 +39,8 @@ vilox help run start      # 单个方法的参数、必填性与说明
 
 `vilox version` 查看 CLI 和已安装 Runtime 的版本；Engine 可连接时也会列出它的协议版本和 schema 哈希。`vilox status` 检查本机工具、Engine、设备与 Mac 系统代理。用 `vilox web open` 在浏览器打开 Studio。
 
+升级 Vilox 用 `vilox update`。CLI 会下载当前平台的签名发布包、校验发布者签名后原地替换已安装的 Runtime；`vilox update --runtime DIR` 把本地构建的 payload 发布为已安装 Runtime。完整升级模型见 [packaging/upgrade.md](../packaging/upgrade.md)。
+
 macOS 的登录服务使用 `vilox service install`、`vilox service status` 和 `vilox service uninstall` 管理。`service status` 查看 launchd 注册和运行状态，`vilox engine status` 查看 Engine 实例状态。
 
 已选择工作区时，Studio 的「设置 → 环境变量」可增删工作区变量。CLI 使用 `vilox env vars get` 查看变量名和设置状态，使用 `vilox env vars set` 写入。Engine 使用的本机 SDK 路径由启动环境提供，详见[设备文档](devices.md)。

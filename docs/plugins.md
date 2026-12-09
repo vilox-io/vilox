@@ -4,7 +4,7 @@
 
 Codex 插件 `vilox` 提供一个 skill 入口 `$vilox`。可以从这里开始设备测试或开发自测，再按需查阅设备、用例和抓包说明。入口见 [SKILL.md](../skills/vilox/SKILL.md)。
 
-Codex、Pi 等外部 agent 在各自的宿主中处理项目代码。需要验证时，可以连接名为 `vilox` 的 stdio MCP 服务，或直接调用 `vilox` CLI。源码配置使用 `./dist/vilox mcp`，打包安装后使用随包运行时的 `bin/vilox mcp`。接入参数见 [CLI 与 MCP](cli-and-mcp.md)。
+Codex、Pi 等外部 agent 在各自的宿主中处理项目代码。需要验证时，可以连接名为 `vilox` 的 stdio MCP 服务，或直接调用 `vilox` CLI。开发本仓时，`vilox` 命令是 `python3 packaging/plugin.py install-cli` 安装到 `$HOME/bin/vilox` 的；安装发布版后，`vilox` 已在 `PATH` 上。接入参数见 [CLI 与 MCP](cli-and-mcp.md)。
 
 ## 插件市场与凭据边界
 
