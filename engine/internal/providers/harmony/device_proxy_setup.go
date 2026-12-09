@@ -164,6 +164,37 @@ func (p *Provider) settingsTree(ctx context.Context, d contracts.Device) ([]wlan
 	return flattenHdcTree(root), nil
 }
 
+// settingsTreeClean reads the settings tree with the "no Internet access"
+// offline warning already dismissed. The system raises that modal the moment
+// the freshly written capture proxy makes its connectivity probe fail — which
+// is the steady state of capturing, not an error — and the modal is a
+// full-screen dialog that hides every control the flow navigates on. It can
+// appear at any point: after the fill that first enables the proxy, after a
+// clear-then-set cycle re-enables it, or on entry into an already-proxied
+// detail page. Every reader therefore goes through this wrapper so the dialog
+// is confirmed ("Yes" keeps the proxied network, exactly what capture wants)
+// before the page is interpreted, no matter when it surfaces.
+func (p *Provider) settingsTreeClean(ctx context.Context, d contracts.Device) ([]wlanNode, error) {
+	nodes, err := p.settingsTree(ctx, d)
+	if err != nil {
+		return nil, err
+	}
+	for attempts := 0; attempts < 4; attempts++ {
+		dismissed, derr := p.dismissOfflineWarning(ctx, d, nodes)
+		if derr != nil {
+			return nil, derr
+		}
+		if !dismissed {
+			return nodes, nil
+		}
+		nodes, err = p.settingsTree(ctx, d)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return nil, errors.New("HARMONY_OFFLINE_WARNING_PERSISTENT")
+}
+
 func (p *Provider) settingsTap(ctx context.Context, d contracts.Device, x, y int64) error {
 	// Coordinate taps operate on the foreground window through the shell
 	// uiInput primitive; the executor's act path is unreliable in the system
@@ -254,7 +285,7 @@ func (p *Provider) launchSettings(ctx context.Context, d contracts.Device) error
 func (p *Provider) awaitSettings(ctx context.Context, d contracts.Device, match func([]wlanNode) bool) ([]wlanNode, error) {
 	deadline := time.Now().Add(settingsScanTimeout)
 	for {
-		nodes, err := p.settingsTree(ctx, d)
+		nodes, err := p.settingsTreeClean(ctx, d)
 		if err == nil && match(nodes) {
 			return nodes, nil
 		}
@@ -303,19 +334,11 @@ func (p *Provider) openConnectedNetworkDetail(ctx context.Context, d contracts.D
 	if err := sleepCtx(ctx, 1500); err != nil {
 		return err
 	}
-	nodes, err := p.settingsTree(ctx, d)
+	nodes, err := p.settingsTreeClean(ctx, d)
 	if err != nil {
 		return err
 	}
 	for step := 0; step < 6; step++ {
-		if dismissed, derr := p.dismissOfflineWarning(ctx, d, nodes); derr != nil {
-			return derr
-		} else if dismissed {
-			nodes, err = p.settingsTree(ctx, d)
-			if err != nil {
-				return err
-			}
-		}
 		switch settingsPage(nodes) {
 		case "detail":
 			return nil
@@ -364,7 +387,7 @@ func (p *Provider) openConnectedNetworkDetail(ctx context.Context, d contracts.D
 				return err
 			}
 		}
-		nodes, err = p.settingsTree(ctx, d)
+		nodes, err = p.settingsTreeClean(ctx, d)
 		if err != nil {
 			return err
 		}
@@ -413,7 +436,7 @@ func (p *Provider) dismissOfflineWarning(ctx context.Context, d contracts.Device
 // display size read off the tree root, never fixed device pixels.
 func (p *Provider) revealProxyRow(ctx context.Context, d contracts.Device) (*wlanNode, error) {
 	for attempt := 0; attempt < 5; attempt++ {
-		nodes, err := p.settingsTree(ctx, d)
+		nodes, err := p.settingsTreeClean(ctx, d)
 		if err != nil {
 			return nil, err
 		}
@@ -430,7 +453,7 @@ func (p *Provider) revealProxyRow(ctx context.Context, d contracts.Device) (*wla
 			return nil, err
 		}
 	}
-	nodes, err := p.settingsTree(ctx, d)
+	nodes, err := p.settingsTreeClean(ctx, d)
 	if err != nil {
 		return nil, err
 	}
@@ -483,7 +506,7 @@ func (p *Provider) openProxyPage(ctx context.Context, d contracts.Device) error 
 // containers whose text matches their mode; tapping the column center selects
 // the radio without the ambiguity of the duplicated label/summary texts.
 func (p *Provider) selectProxyMode(ctx context.Context, d contracts.Device, mode string) error {
-	nodes, err := p.settingsTree(ctx, d)
+	nodes, err := p.settingsTreeClean(ctx, d)
 	if err != nil {
 		return err
 	}
@@ -499,7 +522,7 @@ func (p *Provider) selectProxyMode(ctx context.Context, d contracts.Device, mode
 }
 
 func (p *Provider) saveProxyPage(ctx context.Context, d contracts.Device) error {
-	nodes, err := p.settingsTree(ctx, d)
+	nodes, err := p.settingsTreeClean(ctx, d)
 	if err != nil {
 		return err
 	}
@@ -525,7 +548,7 @@ func (p *Provider) saveProxyPage(ctx context.Context, d contracts.Device) error 
 // value is read back off the tree before committing so a field that did not
 // take the overwrite can never be saved as a corrupt proxy.
 func (p *Provider) fillProxyInputs(ctx context.Context, d contracts.Device, host string, port int) error {
-	nodes, err := p.settingsTree(ctx, d)
+	nodes, err := p.settingsTreeClean(ctx, d)
 	if err != nil {
 		return err
 	}
@@ -550,7 +573,7 @@ func (p *Provider) fillProxyInputs(ctx context.Context, d contracts.Device, host
 	}
 	// Read back before committing: appending into a non-empty field must never
 	// be saved as a corrupt proxy value.
-	nodes, err = p.settingsTree(ctx, d)
+	nodes, err = p.settingsTreeClean(ctx, d)
 	if err != nil {
 		return err
 	}
