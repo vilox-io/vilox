@@ -128,14 +128,17 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 	androidExecutor := ""
 	if c.payloadManifest != "" {
 		nativeDir := filepath.Join(filepath.Dir(c.payloadManifest), "native")
+		payloadDir := filepath.Dir(c.payloadManifest)
 		androidExecutor = filepath.Join(nativeDir, "vilox-device.apk")
 		harmonyProvider.ExecutorArtifact = filepath.Join(nativeDir, "harmony", "entry-default-signed.hap")
 		harmonyProvider.ExecutorTestArtifact = filepath.Join(nativeDir, "harmony", "entry-ohosTest-signed.hap")
 		iosProvider.ExecutorArtifactSimulator = filepath.Join(nativeDir, "ios-simulator", "vilox-simulator.xctestrun")
-		// The physical iOS executor is only in the payload when the packager
-		// signed it with a development profile; a payload built
-		// --without-ios-physical leaves physical preparation to an explicit
-		// artifact, exactly like a bare engine without a payload.
+		// The physical iOS executor ships unsigned; preparation re-signs one
+		// frozen copy with the operator's local material through the packaged
+		// brand-runner.py. A payload built --without-ios-physical leaves
+		// physical preparation to an explicit artifact, exactly like a bare
+		// engine without a payload.
+		iosProvider.RunnerBrandScript = filepath.Join(payloadDir, "templates", "ios", "brand-runner.py")
 		physical := filepath.Join(nativeDir, "ios-physical", "vilox-physical.xctestrun")
 		if info, statErr := os.Stat(physical); statErr == nil && info.Mode().IsRegular() {
 			iosProvider.ExecutorArtifactPhysical = physical

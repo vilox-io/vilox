@@ -44,6 +44,27 @@ The example builds an iOS Simulator executor. For a physical iOS executor, build
 `--sign-identity` and, if needed, `--runner-profile` in place of `--unsigned --without-ios-physical`.
 `verify` checks the payload files, signing selection, CLI version, and MCP discovery over stdio.
 
+## Physical device executor signing
+
+Both physical executors are signed at build time on the machine that runs packaging, and
+Apple/HarmonyOS private keys never leave that machine or enter the payload, the repository,
+or any upload.
+
+- **HarmonyOS**: the two executor HAPs are signed by the DevEco signing configuration above.
+  Because the same operator certificate signs every build, covering-install over an existing
+  same-identity bundle succeeds. A bundle installed under a *different* signing identity is
+  rejected by the system; `device prepare` then fails with `HARMONY_HAP_INSTALL_REJECTED`
+  rather than silently uninstalling, since uninstalling discards user-granted trust and
+  permissions. Removal is always an explicit user decision.
+- **iOS**: the physical Runner is signed at build time with `--sign-identity` and the
+  development provisioning profile. On the operator's own machine that signature already
+  uses the operator's certificate, so preparation leaves it untouched. Preparation re-signs
+  one frozen copy locally only when the payload's signer certificate does not match the
+  configured identity — a payload shared from CI, a different Mac, or a different Apple
+  account. The original payload artifact is never modified. Local re-signing material lives
+  in `~/.vilox/device-signing.json`; see `docs/devices.md` for the exact format and the
+  specific `IOS_SIGNING_*` failure codes.
+
 ## Install and update a local candidate
 
 - For a first install, run `bin/vilox engine install --runtime DIR` from the candidate

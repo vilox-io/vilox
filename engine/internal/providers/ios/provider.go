@@ -20,6 +20,7 @@ type Provider struct {
 	WebInspector                      string
 	ExecutorArtifactSimulator         string
 	ExecutorArtifactPhysical          string
+	RunnerBrandScript                 string
 	plistTool, processTool, xcodeTool string
 }
 
@@ -136,6 +137,9 @@ func (p *Provider) PlanPreparation(ctx context.Context, r contracts.PreparationR
 	r.Parameters["runnerBundleId"] = runnerBundleID
 	r.Parameters["runnerExecutableName"] = executable
 	if !simulator {
+		if err := validatePhysicalSigningConfig(r.BaseDevice); err != nil {
+			return r, &providers.PrepareError{Code: err.Error(), BeforeEffect: true}
+		}
 		if err := p.stopPhysicalRunner(ctx, r); err != nil {
 			return r, err
 		}
@@ -260,6 +264,11 @@ func (p *Provider) ExecutePreparation(ctx context.Context, r contracts.Preparati
 		snapshot, products, e := providers.FreezeTestProducts(p.Registry, r)
 		if e != nil {
 			return providers.PreparationResult{}, e
+		}
+		if !simulator {
+			if e = p.preparePhysicalSigning(ctx, r, products); e != nil {
+				return providers.PreparationResult{}, e
+			}
 		}
 		endpointText := providers.Parameter(r, "endpoint")
 		if simulator {
