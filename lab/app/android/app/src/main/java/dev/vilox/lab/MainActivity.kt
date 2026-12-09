@@ -30,7 +30,6 @@ object LabConfig {
     var renderDelay = "random"
     var run = ""
     var serverInstance = ""
-    var proxy = ""
 
     fun delayMs(): Long = when (renderDelay) {
         "off" -> 0L
@@ -147,7 +146,6 @@ class MainActivity : ComponentActivity() {
         i?.getStringExtra("labServerInstance")?.let { LabConfig.serverInstance = it }
         i?.getStringExtra("labRenderDelay")?.let { LabConfig.renderDelay = it }
         i?.getStringExtra("labRun")?.let { LabConfig.run = it }
-        i?.getStringExtra("labProxy")?.let { LabConfig.proxy = it }
     }
 
     private fun applyLaunchNavigation(i: Intent?) {

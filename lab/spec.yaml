@@ -39,15 +39,6 @@ app:
     labStartup:
       description: "Explicit on enters the in-app startup splash from a cold launch; off leaves startup as an interactive preview screen. This is not the OS launch window."
       default: "off"
-    labProxy:
-      description: >
-        Vilox capture proxy address (host:port) the app applies to its own HTTP
-        client, resolved per device by vilox capture: the LAN address on physical
-        devices, loopback through adb reverse on emulators. Required because the
-        system-wide Android proxy setting does not reach ordinary apps on physical
-        devices. Empty means connect directly. Android only; iOS and Harmony
-        physical devices use the OS proxy the user sets on the Wi-Fi access point.
-      default: ""
   requestHeaders:
     X-Lab-Server-Instance: "value of labServerInstance"
     X-Lab-Client: "android | ios | harmony"

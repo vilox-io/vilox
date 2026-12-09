@@ -23,9 +23,8 @@ export const backendOrigin = (context: TestContext) => HOST_ORIGIN;
 
 export async function launchArguments(context: TestContext, run: string, renderDelay = 'off') {
   const prep = await labPreparation(context);
-  const proxy = await context.net.proxy();
   return { labServer: prep.deviceOrigin, labServerInstance: prep.instance,
-    labRenderDelay: renderDelay, labRun: run, labStartup: 'off', labProxy: proxy.proxyAddress };
+    labRenderDelay: renderDelay, labRun: run, labStartup: 'off' };
 }
 
 export async function open(context: TestContext, screen: string, options: { renderDelay?: string } = {}): Promise<string> {
