@@ -617,15 +617,6 @@ static NSDictionary *ViloxSnapshotFacts(id<XCUIElementSnapshot> snapshot, NSDict
                 if (actionability) [facts addEntriesFromDictionary:actionability];
                 else NSLog(@"Vilox native diagnostic: XCTest captured hit-point unavailable");
             }
-        } else if (ViloxWantsField(fields, @"visible")) {
-            // A batch capture without the visibility attribute still owes its
-            // geometric consumers a layout answer. This is frame-vs-viewport
-            // intersection only: it says the element occupies screen space,
-            // never that it is unoccluded. Occlusion truth is paid per target
-            // through the input hit-point channel, not per batch occurrence.
-            CGSize screen = UIScreen.mainScreen.bounds.size;
-            CGRect viewport = CGRectMake(0, 0, screen.width, screen.height);
-            facts[@"visible"] = @(frame.size.width > 0 && frame.size.height > 0 && CGRectIntersectsRect(frame, viewport));
         }
         return [facts copy];
     } @catch (NSException *exception) {
@@ -713,20 +704,12 @@ static BOOL ViloxMaterializeHierarchy(id<XCUIElementSnapshot> snapshot, NSDictio
                                       NSHashTable *ancestors, NSSet<NSString *> *fields, NSError **error) {
     if (depth >= 100 || facts.count >= 10000) return ViloxCaptureReject(error, @"XCTest snapshot hierarchy exceeds budget");
     if ([ancestors containsObject:snapshot]) return ViloxCaptureReject(error, @"XCTest snapshot hierarchy contains a cycle");
-    NSMutableDictionary *profile = NSThread.currentThread.threadDictionary[@"ViloxMaterializeProfile"];
-    uint64_t nodeStarted = mach_absolute_time();
     NSDictionary *node = ViloxSnapshotFacts(snapshot, visibility, projection != ViloxHierarchyReadiness, fields, error);
     if (!node) return NO;
-    if (profile) profile[@"factsMs"] = @([profile[@"factsMs"] doubleValue] + ViloxCaptureMilliseconds(nodeStarted, mach_absolute_time()));
     [ancestors addObject:snapshot];
     // Read children once, while this channel is being materialized. No lazy
     // children getter is allowed after a later snapshot or the screenshot.
-    uint64_t childrenStarted = mach_absolute_time();
     NSArray *nativeChildren = [snapshot.children copy] ?: @[];
-    if (profile) {
-        profile[@"childrenMs"] = @([profile[@"childrenMs"] doubleValue] + ViloxCaptureMilliseconds(childrenStarted, mach_absolute_time()));
-        profile[@"nodes"] = @([profile[@"nodes"] unsignedIntegerValue] + 1);
-    }
     if (![nativeChildren isKindOfClass:NSArray.class] || nativeChildren.count >= 10000)
         return ViloxCaptureReject(error, @"XCTest snapshot children unavailable or exceed budget");
     NSUInteger index = facts.count;
@@ -756,13 +739,7 @@ static NSArray<NSDictionary *> *ViloxCaptureFacts(id<XCUIElementSnapshot> root, 
     @try {
         NSMutableArray *facts = [NSMutableArray new];
         NSHashTable *ancestors = [NSHashTable hashTableWithOptions:NSPointerFunctionsStrongMemory | NSPointerFunctionsObjectPointerPersonality];
-        NSMutableDictionary *profile = [NSMutableDictionary dictionaryWithDictionary:@{@"factsMs": @0, @"childrenMs": @0, @"nodes": @0}];
-        NSThread.currentThread.threadDictionary[@"ViloxMaterializeProfile"] = profile;
-        BOOL materialized = ViloxMaterializeHierarchy(root, visibility, 0, projection, facts, snapshots, children, ancestors, fields, error);
-        [NSThread.currentThread.threadDictionary removeObjectForKey:@"ViloxMaterializeProfile"];
-        NSLog(@"Vilox native diagnostic: event=materialize_profile nodes=%@ facts_ms=%@ children_ms=%@",
-              profile[@"nodes"], profile[@"factsMs"], profile[@"childrenMs"]);
-        if (!materialized) return nil;
+        if (!ViloxMaterializeHierarchy(root, visibility, 0, projection, facts, snapshots, children, ancestors, fields, error)) return nil;
         NSDictionary *counts = ViloxIdentityCounts(facts);
         for (NSDictionary *node in facts) {
             if (!ViloxEditableType([node[@"type"] unsignedIntegerValue]) || !ViloxWantsField(fields, @"text")) continue;
@@ -858,15 +835,7 @@ static NSDictionary *ViloxVisibilityAttributes(NSError **error) {
     return names ? @{@"key": key, @"name": name, @"names": names} : nil;
 }
 
-// The batch projection never carries the AX visibility attribute: it costs
-// one occlusion/hit-test fault per occurrence and dominates every snapshot
-// (~85% of request time), while no batch consumer needs occlusion truth.
-// Geometric consumers read layout visibility, input admission proves
-// unoccluded reach per target through its hit-point channel, and an
-// occlusion-sensitive assertion resolves its target through the targeted
-// re-read below. Only a single-occurrence targeted read pays the attribute,
-// because there the cost is negligible and the truth is the point.
-static NSDictionary *ViloxCandidateVisibilityAttributesForTarget(NSSet<NSString *> *fields, NSDictionary *visibility, NSError **error) {
+static NSDictionary *ViloxCandidateVisibilityAttributes(NSSet<NSString *> *fields, NSDictionary *visibility, NSError **error) {
     @try {
         // These getters are consumed for every occurrence, even in a narrow
         // projection. The SDK mapping retains traits and frame hosting context.
@@ -905,50 +874,6 @@ static NSDictionary *ViloxCandidateVisibilityAttributesForTarget(NSSet<NSString 
     } @catch (NSException *exception) {
         ViloxCaptureReject(error, @"XCTest candidate attribute projection exception"); return nil;
     }
-}
-
-// The batch projection: same scalar attributes as the targeted read, with the
-// visibility attribute only when the caller serves an occlusion verdict over
-// this batch tree. Attribute NS_NO is the common case — geometric consumers
-// read layout visibility instead — and NS_YES is reserved for host-evaluated
-// visible assertions, whose matches can never route through the targeted
-// re-read. Materialization derives geometric layout visibility whenever the
-// attribute was not paid.
-static NSDictionary *ViloxCandidateVisibilityAttributesWithVisibility(NSSet<NSString *> *fields, NSDictionary *visibility, BOOL attribute, NSError **error) {
-    @try {
-        NSMutableArray<NSString *> *keyPaths = [@[@"elementType", @"identifier", @"frame", @"enabled"] mutableCopy];
-        BOOL text = [fields containsObject:@"text"];
-        if (text || [fields containsObject:@"label"]) [keyPaths addObject:@"label"];
-        if (text || [fields containsObject:@"selected"]) [keyPaths addObject:@"selected"];
-        if (text || [fields containsObject:@"focused"]) [keyPaths addObject:@"hasKeyboardFocus"];
-        if (text || [fields containsObject:@"checked"] || [fields containsObject:@"placeholder"]) {
-            [keyPaths addObjectsFromArray:@[@"value", @"placeholderValue"]];
-        }
-        Class snapshotClass = NSClassFromString(@"XCElementSnapshot");
-        NSMutableSet<NSString *> *names = [NSMutableSet new];
-        for (NSString *keyPath in keyPaths) {
-            NSSet *mapped = [snapshotClass axAttributesForElementSnapshotKeyPaths:@[keyPath] isMacOS:NO];
-            if (![mapped isKindOfClass:NSSet.class] || mapped.count == 0) {
-                ViloxCaptureReject(error, @"XCTest candidate logical attributes unavailable"); return nil;
-            }
-            [names unionSet:mapped];
-        }
-        if (attribute) [names addObject:visibility[@"name"]];
-        for (id name in names) {
-            if (![name isKindOfClass:NSString.class] || [name length] == 0) {
-                ViloxCaptureReject(error, @"XCTest candidate attribute name invalid"); return nil;
-            }
-        }
-        NSMutableDictionary *projected = [visibility mutableCopy];
-        projected[@"names"] = [[names allObjects] sortedArrayUsingSelector:@selector(compare:)];
-        return [projected copy];
-    } @catch (NSException *exception) {
-        ViloxCaptureReject(error, @"XCTest candidate attribute projection exception"); return nil;
-    }
-}
-
-static NSDictionary *ViloxCandidateVisibilityAttributes(NSSet<NSString *> *fields, NSDictionary *visibility, NSError **error) {
-    return ViloxCandidateVisibilityAttributesWithVisibility(fields, visibility, NO, error);
 }
 
 // XCUIApplication already exposes its native process root. The SDK's private
@@ -1229,14 +1154,7 @@ static NSString *ViloxCompoundSwitchValue(id<XCUIElementSnapshot> snapshot, NSEr
     }
 }
 
-// attachNow controls when the live attribute source is bound. Hit-point and
-// actionability reads need it for native transform context, but once bound,
-// every scalar getter validates freshness against the live source and faults
-// through the AX bridge per node (~0.8ms each). Batch materialization reads
-// only cached scalars, so callers that materialize before any hit-point read
-// pass attachNow=NO and bind afterwards — turning a per-node bridge cost back
-// into the cache reads the request already paid for.
-static id<XCUIElementSnapshot> ViloxVisibleSnapshotWithAttachment(id rootElement, NSDictionary *attributes, id source, id app, NSUInteger maxDepth, BOOL attachNow, NSError **error) {
+static id<XCUIElementSnapshot> ViloxVisibleSnapshot(id rootElement, NSDictionary *attributes, id source, id app, NSUInteger maxDepth, NSError **error) {
     NSString *stage = @"XCTest visibility snapshot client resolution exception";
     @try {
     id client = [(id)XCUIDevice.sharedDevice accessibilityInterface];
@@ -1259,15 +1177,11 @@ static id<XCUIElementSnapshot> ViloxVisibleSnapshotWithAttachment(id rootElement
         @catch (NSException *exception) { ViloxCaptureReject(error, @"XCTest visibility snapshot wrapper root exception"); return nil; }
         if (!result) { ViloxCaptureReject(error, @"XCTest visibility snapshot wrapper root unavailable"); return nil; }
     }
-    return !attachNow || ViloxAttachSnapshotAttributeDataSource(result, rootElement, source, app, error) ? result : nil;
+    return ViloxAttachSnapshotAttributeDataSource(result, rootElement, source, app, error) ? result : nil;
     } @catch (NSException *exception) {
         ViloxCaptureReject(error, stage);
         return nil;
     }
-}
-
-static id<XCUIElementSnapshot> ViloxVisibleSnapshot(id rootElement, NSDictionary *attributes, id source, id app, NSUInteger maxDepth, NSError **error) {
-    return ViloxVisibleSnapshotWithAttachment(rootElement, attributes, source, app, maxDepth, YES, error);
 }
 
 // A differing hit is not automatically an occluder: it may be an AX ancestor
@@ -2081,12 +1995,7 @@ static NSDictionary *ViloxScrollVisibility(XCUIApplication *app, XCUIElementQuer
         NSUInteger index = [read[@"index"] unsignedIntegerValue], depth = [read[@"depth"] unsignedIntegerValue];
         id<XCUIElementSnapshot> root = ViloxVisibleSnapshot(elements[index], visibility, source, app, depth, error);
         NSMutableArray *parts = [NSMutableArray new], *partChildren = [NSMutableArray new];
-        // The batch projection never cached the visibility attribute on these
-        // scoped re-reads either, so materialization derives the same
-        // geometric layout visibility the standard channel already published.
-        // Handing the visibility object a snapshot that never cached the
-        // attribute rejects every node on a missing additionalAttributes key.
-        NSArray *facts = root ? ViloxCaptureFacts(root, nil, ViloxHierarchyReadiness, parts, partChildren,
+        NSArray *facts = root ? ViloxCaptureFacts(root, visibility, ViloxHierarchyReadiness, parts, partChildren,
             fields, error) : nil;
         if (!facts) return nil;
         if (![facts[0][@"identity"] isEqual:before[index][@"identity"]]) {
@@ -2375,16 +2284,6 @@ static id<XCUIElementSnapshot> ViloxVisibleScrollTarget(XCUIElement *element, XC
         NSDictionary *scopedVisibility = nil;
         if (foreground) {
             NSMutableArray *snapshots = [NSMutableArray new], *children = [NSMutableArray new];
-            // Decided during targeted planning below and consumed by the batch
-            // request and its materialize walk: YES only when this batch read
-            // pays precise visibility for occlusion verdicts no targeted
-            // refinement can serve.
-            BOOL batchOcclusion = NO;
-            // The batch visibility channel's live attribute source and its
-            // process root, retained so the post-materialize attach can bind
-            // them after the cached-scalar walk.
-            id batchSource = nil;
-            id batchRootElement = nil;
             NSArray *plannedFacts = nil;
             NSArray<NSDictionary<NSString *, NSIndexSet *> *> *queries = nil;
             NSMutableIndexSet *selected = [NSMutableIndexSet new];
@@ -2427,12 +2326,6 @@ static id<XCUIElementSnapshot> ViloxVisibleScrollTarget(XCUIElement *element, XC
                     NSLog(@"Vilox native diagnostic: event=candidate_read_plan requestId=%@ scope=%@ query_count=%lu selected_count=%lu",
                         NSThread.currentThread.threadDictionary[@"ViloxExecutionTrace"] ?: @"", targeted ? @"targets" : @"app",
                         (unsigned long)queries.count, (unsigned long)selected.count);
-                    // The targeted re-read refines a portable selector's
-                    // matches even when the read plan escapes to app scope.
-                    // Precise batch visibility is only owed when no targeted
-                    // refinement exists at all: host-evaluated selectors the
-                    // executor never planned, or non-selector visible reads.
-                    batchOcclusion = !targeted && [fields containsObject:@"visible"] && matchingIndices == nil;
                 }
             }
             if (visibilityPlan && includeVisibility && bindingIndices && ![fields containsObject:@"clickable"]) {
@@ -2452,9 +2345,6 @@ static id<XCUIElementSnapshot> ViloxVisibleScrollTarget(XCUIElement *element, XC
             }
             NSDictionary *visibility = nil;
             id<XCUIElementSnapshot> root = standard;
-            // Decided by the batch request below and consumed by the
-            // materialize walk after it: YES only when this batch read pays
-            // precise visibility for host-evaluated occlusion verdicts.
             if (includeVisibility && !targeted && !scopedVisibility) {
                 if (!visibilityPlan || !bindingIndices || [fields containsObject:@"clickable"])
                     ViloxRecordScrollReadPlan(@"full", @"complete_projection", NSNotFound, NSNotFound, 1);
@@ -2472,27 +2362,11 @@ static id<XCUIElementSnapshot> ViloxVisibleScrollTarget(XCUIElement *element, XC
                 }
                 id source = rootElement ? ViloxSnapshotAttributeDataSource(query, rootElement, error) : nil;
                 visibility = source ? ViloxVisibilityAttributes(error) : nil;
-                // Always narrow the batch sample to the batch projection. It
-                // carries exactly the scalar attributes the requested fields
-                // consume, and it pays the visibility attribute only when this
-                // read serves occlusion verdicts over the batch tree: a
-                // host-evaluated visible selector can never route its matches
-                // through the targeted re-read, so its occurrences must carry
-                // precise visibility. Geometric consumers and input admission
-                // never use this attribute — input proves unoccluded reach
-                // per target through the hit-point channel instead.
-                if (visibility)
-                    visibility = ViloxCandidateVisibilityAttributesWithVisibility(fields, visibility, batchOcclusion, error);
+                if (visibility && ((!bindTargets && !wantsText) || (bindingIndices && ![fields containsObject:@"clickable"])))
+                    visibility = ViloxCandidateVisibilityAttributes(fields, visibility, error);
                 ViloxCapturePhase(&timing, "candidate-visibility");
                 if (current && !current(error)) return nil;
-                // Defer the live-source binding until after the batch
-                // materialize walk: bound scalar getters fault through the AX
-                // bridge per node, and this walk reads cached scalars only.
-                // A complete clickability projection needs live transform
-                // context for hit points, so only it binds up front.
-                BOOL attachNow = bindTargets && [fields containsObject:@"clickable"];
-                root = visibility ? ViloxVisibleSnapshotWithAttachment(rootElement, visibility, source, app, 64, attachNow, error) : nil;
-                if (!attachNow) { batchSource = source; batchRootElement = rootElement; }
+                root = visibility ? ViloxVisibleSnapshot(rootElement, visibility, source, app, 64, error) : nil;
                 // Bind the sample geometry to the same root as its published
                 // facts. The requested identity additionally proves the
                 // visibility projection still starts at the App process root.
@@ -2507,40 +2381,15 @@ static id<XCUIElementSnapshot> ViloxVisibleScrollTarget(XCUIElement *element, XC
             ViloxCapturePhase(&timing, "candidate-materialize");
             ViloxHierarchyProjection projection = bindTargets && [fields containsObject:@"clickable"]
                 ? ViloxHierarchyComplete : ViloxHierarchyReadiness;
-            // The batch projection never caches the visibility attribute, so
-            // batch materialization always derives geometric layout
-            // visibility. Handing the visibility object a snapshot that never
-            // cached the attribute rejects every node on a missing
-            // additionalAttributes key, which is why the two channels must
-            // stay in lockstep here.
-            // Precise visibility materializes through the visibility object
-            // only when the batch request actually cached the attribute.
-            // Handing the object a snapshot that never cached it rejects
-            // every node on a missing additionalAttributes key, and handing
-            // nil a snapshot that did cache it discards the occlusion truth
-            // the read paid for. batchOcclusion decides both sides in
-            // lockstep with the request above.
-            NSDictionary *materializeVisibility = batchOcclusion ? visibility : nil;
-            NSArray *facts = scopedVisibility ? scopedVisibility[@"facts"] : targeted ? plannedFacts : root ? ViloxCaptureFacts(root, materializeVisibility, projection,
+            NSArray *facts = scopedVisibility ? scopedVisibility[@"facts"] : targeted ? plannedFacts : root ? ViloxCaptureFacts(root, visibility, projection,
                 snapshots, children, fields, error) : nil;
             if (!facts) return nil;
-            // The batch walk read only cached scalars. Bind the live attribute
-            // source now so post-materialize consumers — editable completion,
-            // binding resolution and any hit-point read — keep their native
-            // transform context without paying a per-node bridge fault inside
-            // the walk itself.
-            if (!scopedVisibility && !targeted && root && batchSource &&
-                !ViloxAttachSnapshotAttributeDataSource(root, batchRootElement, batchSource, app, error)) return nil;
             if (targeted && selected.count) {
                 id rootElement = [(id)standard accessibilityElement];
                 __attribute__((objc_precise_lifetime)) id source = ViloxSnapshotAttributeDataSource(query, rootElement, error);
                 NSSet *visibleFields = [NSSet setWithArray:@[@"id", @"class", @"bounds", @"enabled", @"visible"]];
                 visibility = source ? ViloxVisibilityAttributes(error) : nil;
-                // This is the single-occurrence targeted re-read that pays the
-                // AX visibility attribute: an occlusion-sensitive assertion
-                // resolves through this channel, so it must use the target
-                // projection rather than the batch one.
-                visibility = visibility ? ViloxCandidateVisibilityAttributesForTarget(visibleFields, visibility, error) : nil;
+                visibility = visibility ? ViloxCandidateVisibilityAttributes(visibleFields, visibility, error) : nil;
                 if (!visibility) return nil;
                 NSMutableArray *refined = [facts mutableCopy];
                 NSUInteger occurrence = 0;
@@ -2749,31 +2598,6 @@ static id<XCUIElementSnapshot> ViloxVisibleScrollTarget(XCUIElement *element, XC
         NSMutableArray<NSArray<NSNumber *> *> *children = [NSMutableArray new];
         NSError *visibilityError = nil;
         NSDictionary *visibility = foreground && wantsTree ? ViloxVisibilityAttributes(&visibilityError) : nil;
-        // The batch hierarchy never pays the visibility attribute: it costs
-        // one occlusion/hit-test fault per occurrence (~85% of request time)
-        // and no batch consumer needs AX occlusion truth. Geometric consumers
-        // (keyboard geometry, scroll clipping, hit-test region pruning) use
-        // the layout visibility ViloxSnapshotFacts derives from frame versus
-        // viewport; input admission proves unoccluded reachability per target
-        // through the hit-point channel a complete projection already pays.
-        // Every other scalar stays cached in the request, because the
-        // materialize walk reads them lazily and an uncached getter faults
-        // per node into exactly the per-occurrence bridge cost this removes.
-        // The structural facts a complete capture consumes, independent of
-        // the caller's observation fields: the editable completion pass reads
-        // every editable's value, the shared scalar contract reads labels,
-        // selection and focus, and geometric layout visibility answers the
-        // batch consumers (keyboard geometry, scroll clipping).
-        NSSet<NSString *> *structuralFields = [NSSet setWithArray:
-            @[@"text", @"label", @"selected", @"focused", @"checked", @"placeholder", @"visible"]];
-        NSDictionary *batchVisibility = nil;
-        if (visibility) {
-            // The visibility attribute is never part of this batch request:
-            // occlusion truth is only ever consumed per selected target,
-            // through the single-target reads in targetStateForElement and
-            // the targeted candidate re-read.
-            batchVisibility = ViloxCandidateVisibilityAttributes(structuralFields, visibility, &visibilityError);
-        }
         NSMutableDictionary<NSNumber *, XCUIElement *> *elements = [NSMutableDictionary new];
         NSArray<NSDictionary *> *captureFacts = @[];
         if (foreground && wantsTree) {
@@ -2785,42 +2609,20 @@ static id<XCUIElementSnapshot> ViloxVisibleScrollTarget(XCUIElement *element, XC
             ViloxCapturePhase(&timing, "visible-context");
             __attribute__((objc_precise_lifetime)) id attributeSource = rootElement ? ViloxSnapshotAttributeDataSource(rootQuery, rootElement, &visibilityError) : nil;
             ViloxCapturePhase(&timing, "visible-request");
-            // Batch materialization reads only cached scalars, so binding the
-            // live attribute source up front turns every getter into an AX
-            // bridge fault per node (~0.8ms each, measured 143ms/178 nodes).
-            // Readiness pays no hit points during materialization; attach
-            // after the walk. A complete projection binds immediately because
-            // hitPoint/activationPoint need live transform context.
-            BOOL attachNow = hierarchyProjection == ViloxHierarchyComplete;
-            id<XCUIElementSnapshot> root = attributeSource && batchVisibility ? ViloxVisibleSnapshotWithAttachment(rootElement, batchVisibility, attributeSource, app, 100, attachNow, &visibilityError) : nil;
+            id<XCUIElementSnapshot> root = attributeSource && visibility ? ViloxVisibleSnapshot(rootElement, visibility, attributeSource, app, 100, &visibilityError) : nil;
             ViloxCapturePhase(&timing, "facts");
             // The hierarchy request already contains every structural/scalar
             // fact. hitPoint/suggestedHitpoints would fault AX and transform
             // coordinates separately for every occurrence, including nodes no
             // input selects. Only an explicit clickability query pays this
             // cost; input otherwise establishes its own bound target anchor.
-            // The batch request never cached the visibility attribute, so
-            // materialization reads geometric layout visibility. Handing the
-            // visibility object a snapshot that never cached the attribute
-            // rejects every node on a missing additionalAttributes key.
-            // The fields must match the batch projection exactly: a nil field
-            // set makes ViloxWantsField claim every scalar, and the getters
-            // whose attributes the projection never cached then fault through
-            // the AX bridge once per node — the residual facts cost.
-            uint64_t captureFactsStarted = mach_absolute_time();
-            captureFacts = root ? ViloxCaptureFacts(root, nil, hierarchyProjection, snapshots, children,
-                structuralFields, &visibilityError) : nil;
-            NSLog(@"Vilox native diagnostic: event=capture_phase requestId=%@ phase=capturefacts-inner duration_ms=%.3f nodes=%lu",
-                  NSThread.currentThread.threadDictionary[@"ViloxExecutionTrace"] ?: @"",
-                  ViloxCaptureMilliseconds(captureFactsStarted, mach_absolute_time()), (unsigned long)snapshots.count);
+            captureFacts = root ? ViloxCaptureFacts(root, visibility, hierarchyProjection, snapshots, children,
+                nil, &visibilityError) : nil;
             geometry = captureFacts ? ViloxSampleRootGeometry(root, treeOrientation, error) : nil;
-            if (captureFacts && !attachNow &&
-                !ViloxAttachSnapshotAttributeDataSource(root, rootElement, attributeSource, app, &visibilityError)) return nil;
             if (!captureFacts || !geometry) {
                 if (error && !*error) *error = visibilityError ?: ViloxEventError(@"XCTest native visibility tree unavailable");
                 return nil;
             }
-            ViloxCapturePhase(&timing, "binding");
             ViloxRecordScrollReadPlan(@"full", @"tree_projection", captureFacts.count, NSNotFound, 1);
             NSDictionary *identityCounts = ViloxIdentityCounts(captureFacts);
             // The SDK identity-binding primitive filters its receiver's current
@@ -3573,444 +3375,6 @@ static id<XCUIElementSnapshot> ViloxVisibleScrollTarget(XCUIElement *element, XC
         // its known completion into an unknown input or dispatch again.
         NSLog(@"Vilox native diagnostic: background_confirmation exception=%@", exception.name);
         return NO;
-    }
-}
-
-// Diagnostic-only snapshot cost benchmark. Activated by the hidden test method
-// testBenchmarkSnapshotCost in ViloxAutomationTests. Never used in production
-// reads; isolates which request dimension dominates visible-request latency.
-+ (NSDictionary *)benchmarkSnapshotCostForApplication:(XCUIApplication *)app iterations:(NSUInteger)iterations error:(NSError **)error {
-    @try {
-        if (!ViloxHasTypedGetter(app, @selector(accessibilityElement), @encode(id))) {
-            if (error) *error = ViloxEventError(@"benchmark root unavailable");
-            return nil;
-        }
-        id rootElement = [(id)app accessibilityElement];
-        id client = [(id)XCUIDevice.sharedDevice accessibilityInterface];
-        if (!ViloxRequires(client, @[@"defaultParameters", @"requestSnapshotForElement:attributes:parameters:error:"])) {
-            if (error) *error = ViloxEventError(@"benchmark client unavailable");
-            return nil;
-        }
-        NSError *visibilityError = nil;
-        NSDictionary *visibility = ViloxVisibilityAttributes(&visibilityError);
-        if (!visibility) {
-            if (error) *error = visibilityError;
-            return nil;
-        }
-        NSDictionary *defaults = [client defaultParameters];
-        NSArray *names = visibility[@"names"];
-
-        // Counts serialized nodes of a snapshot tree for cost normalization.
-        NSUInteger (^countNodes)(id) = ^NSUInteger(id snapshot) {
-            __block NSUInteger total = 0;
-            NSMutableArray *stack = [NSMutableArray arrayWithObject:snapshot];
-            while (stack.count) {
-                id node = stack.lastObject;
-                [stack removeLastObject];
-                if (!node) continue;
-                total += 1;
-                id children = nil;
-                @try { children = [node children]; } @catch (NSException *e) { children = nil; }
-                if ([children isKindOfClass:NSArray.class]) {
-                    for (id child in children) if (child) [stack addObject:child];
-                }
-            }
-            return total;
-        };
-
-        NSMutableArray *rows = [NSMutableArray new];
-        void (^measure)(NSString *, NSDictionary *, NSArray *, NSUInteger) = ^(NSString *label, NSDictionary *overrides, NSArray *attrs, NSUInteger count) {
-            NSMutableArray *times = [NSMutableArray new];
-            NSUInteger nodes = 0;
-            for (NSUInteger index = 0; index < count; index++) {
-                NSMutableDictionary *parameters = [defaults mutableCopy];
-                [parameters addEntriesFromDictionary:overrides];
-                uint64_t started = mach_absolute_time();
-                NSError *nativeError = nil;
-                id result = [client requestSnapshotForElement:rootElement attributes:attrs parameters:parameters error:&nativeError];
-                double elapsed = ViloxCaptureMilliseconds(started, mach_absolute_time());
-                if (result) {
-                    if (!ViloxRequires(result, @[@"children"])) {
-                        @try { result = [result valueForKey:@"_rootElementSnapshot"]; } @catch (NSException *e) {}
-                    }
-                    if (index == 0) nodes = countNodes(result);
-                    [times addObject:@(elapsed)];
-                } else {
-                    [times addObject:@(-elapsed)];
-                }
-            }
-            double sum = 0, maximum = 0;
-            NSUInteger failures = 0;
-            for (NSNumber *time in times) {
-                double value = time.doubleValue;
-                if (value < 0) { failures++; value = -value; }
-                sum += value;
-                if (value > maximum) maximum = value;
-            }
-            double average = times.count ? sum / times.count : 0;
-            [rows addObject:@{@"label": label, @"avg_ms": @(average), @"max_ms": @(maximum),
-                              @"nodes": @(nodes), @"failures": @(failures), @"iterations": @(times.count)}];
-            NSLog(@"Vilox benchmark label=%@ avg_ms=%.3f max_ms=%.3f nodes=%lu failures=%lu",
-                  label, average, maximum, (unsigned long)nodes, (unsigned long)failures);
-        };
-
-        NSUInteger reps = iterations ? iterations : 6;
-        // Baseline: exactly what vilox production does today (depth 64, unbounded children).
-        measure(@"vilox_default_depth64", @{@"maxDepth": @64, @"maxChildren": @10000, @"maxArrayCount": @10000}, names, reps);
-        // iphone-use dimensions: depth 40, 512-node budget, parents-to-children traversal.
-        measure(@"ipu_depth40_nodes512_ptoc", @{@"maxDepth": @40, @"maxChildren": @512, @"maxArrayCount": @512, @"traverseFromParentsToChildren": @YES}, names, reps);
-        // Isolate each iphone-use dimension against the vilox baseline.
-        measure(@"only_ptoc", @{@"maxDepth": @64, @"maxChildren": @10000, @"maxArrayCount": @10000, @"traverseFromParentsToChildren": @YES}, names, reps);
-        measure(@"only_nodes512", @{@"maxDepth": @64, @"maxChildren": @512, @"maxArrayCount": @512}, names, reps);
-        measure(@"only_depth40", @{@"maxDepth": @40, @"maxChildren": @10000, @"maxArrayCount": @10000}, names, reps);
-        // Depth far below the tree's real depth tests rejection or truncation behavior.
-        measure(@"shallow_depth8", @{@"maxDepth": @8, @"maxChildren": @10000, @"maxArrayCount": @10000}, names, reps);
-
-        // Depth ladder: linear scaling test across intermediate traversal volumes.
-        measure(@"depth16", @{@"maxDepth": @16, @"maxChildren": @10000, @"maxArrayCount": @10000}, names, reps);
-        measure(@"depth24", @{@"maxDepth": @24, @"maxChildren": @10000, @"maxArrayCount": @10000}, names, reps);
-        measure(@"depth32", @{@"maxDepth": @32, @"maxChildren": @10000, @"maxArrayCount": @10000}, names, reps);
-
-        // Attribute-count isolation: same full traversal, but only the frame key
-        // versus the complete vilox projection. Tests per-attribute fault cost.
-        Class snapshotClass = NSClassFromString(@"XCElementSnapshot");
-        NSSet *frameOnly = [snapshotClass axAttributesForElementSnapshotKeyPaths:@[@"frame"] isMacOS:NO];
-        if ([frameOnly isKindOfClass:NSSet.class] && frameOnly.count) {
-            NSArray *frameNames = [frameOnly.allObjects sortedArrayUsingSelector:@selector(compare:)];
-            measure(@"frame_only_depth64", @{@"maxDepth": @64, @"maxChildren": @10000, @"maxArrayCount": @10000}, frameNames, reps);
-        }
-
-        // Production candidate projection versus the complete projection on
-        // the same tree. This is the exact A/B the capture change ships: same
-        // traversal volume, only the attribute set differs.
-        NSError *candidateError = nil;
-        NSDictionary *projected = ViloxCandidateVisibilityAttributes([NSSet set], visibility, &candidateError);
-        if (projected) {
-            measure(@"candidate_empty_depth64", @{@"maxDepth": @64, @"maxChildren": @10000, @"maxArrayCount": @10000}, projected[@"names"], reps);
-        }
-        NSDictionary *projectedFull = ViloxCandidateVisibilityAttributes(
-            [NSSet setWithArray:@[@"text", @"label", @"selected", @"focused", @"checked", @"placeholder"]], visibility, &candidateError);
-        if (projectedFull) {
-            measure(@"candidate_allfields_depth64", @{@"maxDepth": @64, @"maxChildren": @10000, @"maxArrayCount": @10000}, projectedFull[@"names"], reps);
-        }
-
-        // Per-attribute cost isolation. Each row requests one logical key path
-        // plus the visibility attribute over the full tree, so the marginal
-        // fault cost of each attribute is visible. The visibility-only row
-        // isolates the structural traversal plus visibility floor.
-        NSArray<NSString *> *isolateKeyPaths = @[@"elementType", @"identifier", @"frame", @"enabled",
-            @"label", @"selected", @"hasKeyboardFocus", @"value", @"placeholderValue"];
-        {
-            NSMutableArray<NSString *> *visibilityOnlyNames = [NSMutableArray new];
-            NSSet *frameMapped = [snapshotClass axAttributesForElementSnapshotKeyPaths:@[@"frame"] isMacOS:NO];
-            if ([frameMapped isKindOfClass:NSSet.class]) [visibilityOnlyNames addObjectsFromArray:frameMapped.allObjects];
-            [visibilityOnlyNames addObject:visibility[@"name"]];
-            NSArray *sorted = [visibilityOnlyNames sortedArrayUsingSelector:@selector(compare:)];
-            measure(@"visattr_frameonly_depth64", @{@"maxDepth": @64, @"maxChildren": @10000, @"maxArrayCount": @10000}, sorted, reps);
-        }
-        for (NSString *keyPath in isolateKeyPaths) {
-            NSSet *mapped = [snapshotClass axAttributesForElementSnapshotKeyPaths:@[keyPath] isMacOS:NO];
-            if (![mapped isKindOfClass:NSSet.class] || !mapped.count) continue;
-            NSMutableArray<NSString *> *names = [NSMutableArray new];
-            [names addObjectsFromArray:mapped.allObjects];
-            [names addObject:visibility[@"name"]];
-            NSArray *sorted = [names sortedArrayUsingSelector:@selector(compare:)];
-            NSString *label = [NSString stringWithFormat:@"isolate_%@", keyPath];
-            measure(label, @{@"maxDepth": @64, @"maxChildren": @10000, @"maxArrayCount": @10000}, sorted, reps);
-        }
-
-        // The decisive measurement: vilox's complete production attribute set
-        // minus the visibility attribute. This is exactly what the layered
-        // design ships in the batch path. Compare against vilox_default to
-        // isolate the visibility attribute's marginal cost.
-        {
-            NSMutableArray<NSString *> *noVisibility = [NSMutableArray arrayWithArray:names];
-            [noVisibility removeObject:visibility[@"name"]];
-            measure(@"full_no_visibility_depth64", @{@"maxDepth": @64, @"maxChildren": @10000, @"maxArrayCount": @10000}, noVisibility, reps);
-
-            // Production captureForApplication uses depth 100, not 64. Measure
-            // the no-visibility set at production depth, plus the exact
-            // 4-key-path candidate projection the batch path now requests.
-            measure(@"novis_depth100", @{@"maxDepth": @100, @"maxChildren": @10000, @"maxArrayCount": @10000}, noVisibility, reps);
-            NSDictionary *batchProjection = ViloxCandidateVisibilityAttributes([NSSet set], visibility, nil);
-            if (batchProjection) {
-                measure(@"batch_candidate_depth100", @{@"maxDepth": @100, @"maxChildren": @10000, @"maxArrayCount": @10000}, batchProjection[@"names"], reps);
-                NSLog(@"Vilox benchmark batch_candidate names=%@", batchProjection[@"names"]);
-            }
-            // The production capture projection: structural fields. Print its
-            // exact attribute set and the diff against the full default names
-            // so uncached reads become visible instead of inferred.
-            NSDictionary *productionProjection = ViloxCandidateVisibilityAttributes(
-                [NSSet setWithArray:@[@"text", @"label", @"selected", @"focused", @"checked", @"placeholder", @"visible"]], visibility, nil);
-            if (productionProjection) {
-                NSMutableArray *missing = [NSMutableArray new];
-                NSSet *productionNames = [NSSet setWithArray:productionProjection[@"names"]];
-                for (NSString *name in names) {
-                    if (![productionNames containsObject:name] && ![name isEqualToString:visibility[@"name"]]) [missing addObject:name];
-                }
-                NSLog(@"Vilox benchmark production_projection names=%@", productionProjection[@"names"]);
-                NSLog(@"Vilox benchmark full_minus_production=%@", missing);
-                measure(@"production_structural_depth100", @{@"maxDepth": @100, @"maxChildren": @10000, @"maxArrayCount": @10000}, productionProjection[@"names"], reps);
-            }
-
-            // Does a snapshot requested without the visibility attribute still
-            // expose additionalAttributes/selected/label lazily without fault?
-            // The layered design depends on the batch walk never touching the
-            // AX bridge per node. Probe the cached getters on one acquisition.
-            NSError *probeError = nil;
-            NSMutableDictionary *probeParams = [defaults mutableCopy];
-            probeParams[@"maxDepth"] = @64; probeParams[@"maxChildren"] = @10000; probeParams[@"maxArrayCount"] = @10000;
-            id probeRoot = [client requestSnapshotForElement:rootElement attributes:noVisibility parameters:probeParams error:&probeError];
-            if (!ViloxRequires(probeRoot, @[@"children"])) {
-                @try { probeRoot = [probeRoot valueForKey:@"_rootElementSnapshot"]; } @catch (NSException *e) {}
-            }
-            if (probeRoot) {
-                uint64_t probeStarted = mach_absolute_time();
-                NSUInteger probed = 0, additionalNil = 0;
-                NSMutableArray *probeStack = [NSMutableArray arrayWithObject:probeRoot];
-                while (probeStack.count) {
-                    id<XCUIElementSnapshot> node = probeStack.lastObject;
-                    [probeStack removeLastObject];
-                    if (!node) continue;
-                    @try {
-                        id additional = [(id)node additionalAttributes];
-                        if (!additional) additionalNil += 1;
-                        (void)node.label; (void)node.selected; (void)[(id)node hasKeyboardFocus];
-                        (void)node.value; (void)node.placeholderValue;
-                        probed += 1;
-                        id kids = [node children];
-                        if ([kids isKindOfClass:NSArray.class]) for (id child in kids) if (child) [probeStack addObject:child];
-                    } @catch (NSException *e) {}
-                }
-                double probeMs = ViloxCaptureMilliseconds(probeStarted, mach_absolute_time());
-                NSLog(@"Vilox benchmark novis_lazy_probe ms=%.3f nodes=%lu additional_nil=%lu",
-                      probeMs, (unsigned long)probed, (unsigned long)additionalNil);
-                [rows addObject:@{@"label": @"novis_lazy_probe", @"avg_ms": @(probeMs), @"nodes": @(probed)}];
-
-                // Isolate the accessibilityElement resolution the production
-                // materialize pass performs per node for ViloxSnapshotIdentity.
-                // The lazy probe above never touches it; if it faults per node
-                // on a visibility-less snapshot, that is the batch capture's
-                // residual facts cost.
-                uint64_t axStarted = mach_absolute_time();
-                NSUInteger axCount = 0, axNil = 0;
-                NSMutableArray *axStack = [NSMutableArray arrayWithObject:probeRoot];
-                while (axStack.count) {
-                    id<XCUIElementSnapshot> node = axStack.lastObject;
-                    [axStack removeLastObject];
-                    if (!node) continue;
-                    @try {
-                        id element = [(id)node accessibilityElement];
-                        if (!element) axNil += 1;
-                        axCount += 1;
-                        id kids = [node children];
-                        if ([kids isKindOfClass:NSArray.class]) for (id child in kids) if (child) [axStack addObject:child];
-                    } @catch (NSException *e) {}
-                }
-                double axMs = ViloxCaptureMilliseconds(axStarted, mach_absolute_time());
-                NSLog(@"Vilox benchmark novis_axelement_probe ms=%.3f nodes=%lu nil=%lu",
-                      axMs, (unsigned long)axCount, (unsigned long)axNil);
-                [rows addObject:@{@"label": @"novis_axelement_probe", @"avg_ms": @(axMs), @"nodes": @(axCount)}];
-
-                // The full identity encoding production computes per node:
-                // processIdentifier + originPlatform + elementOrHash + elementID
-                // + token (NSData base64). These AXElement attributes are the
-                // remaining uncached reads in the materialize walk.
-                uint64_t idStarted = mach_absolute_time();
-                NSUInteger idCount = 0, idNil = 0;
-                NSMutableArray *idStack = [NSMutableArray arrayWithObject:probeRoot];
-                while (idStack.count) {
-                    id<XCUIElementSnapshot> node = idStack.lastObject;
-                    [idStack removeLastObject];
-                    if (!node) continue;
-                    @try {
-                        NSString *identity = ViloxSnapshotIdentity(node);
-                        if (!identity) idNil += 1;
-                        idCount += 1;
-                        id kids = [node children];
-                        if ([kids isKindOfClass:NSArray.class]) for (id child in kids) if (child) [idStack addObject:child];
-                    } @catch (NSException *e) {}
-                }
-                double idMs = ViloxCaptureMilliseconds(idStarted, mach_absolute_time());
-                NSLog(@"Vilox benchmark novis_identity_probe ms=%.3f nodes=%lu nil=%lu",
-                      idMs, (unsigned long)idCount, (unsigned long)idNil);
-                [rows addObject:@{@"label": @"novis_identity_probe", @"avg_ms": @(idMs), @"nodes": @(idCount)}];
-
-                // The geometric visibility fallback reads UIScreen.mainScreen
-                // once per node in production. Measure that repeated read here.
-                uint64_t uiStarted = mach_absolute_time();
-                NSUInteger uiCount = 0;
-                NSMutableArray *uiStack = [NSMutableArray arrayWithObject:probeRoot];
-                while (uiStack.count) {
-                    id<XCUIElementSnapshot> node = uiStack.lastObject;
-                    [uiStack removeLastObject];
-                    if (!node) continue;
-                    @try {
-                        CGSize screen = UIScreen.mainScreen.bounds.size;
-                        CGRect viewport = CGRectMake(0, 0, screen.width, screen.height);
-                        CGRect frame = node.frame;
-                        (void)(frame.size.width > 0 && frame.size.height > 0 && CGRectIntersectsRect(frame, viewport));
-                        uiCount += 1;
-                        id kids = [node children];
-                        if ([kids isKindOfClass:NSArray.class]) for (id child in kids) if (child) [uiStack addObject:child];
-                    } @catch (NSException *e) {}
-                }
-                double uiMs = ViloxCaptureMilliseconds(uiStarted, mach_absolute_time());
-                NSLog(@"Vilox benchmark novis_uiscreen_probe ms=%.3f nodes=%lu",
-                      uiMs, (unsigned long)uiCount);
-                [rows addObject:@{@"label": @"novis_uiscreen_probe", @"avg_ms": @(uiMs), @"nodes": @(uiCount)}];
-
-                // Production capture requests maxDepth=100 while these probes
-                // acquire at maxDepth=64. If requestSnapshot serializes deep
-                // children lazily, the facts-phase walk pays deferred faults
-                // that these shallow probes never see. Acquire a depth-100
-                // snapshot exactly like production and time the same full walk.
-                NSError *deepError = nil;
-                NSMutableDictionary *deepParams = [defaults mutableCopy];
-                deepParams[@"maxDepth"] = @100; deepParams[@"maxChildren"] = @10000; deepParams[@"maxArrayCount"] = @10000;
-                uint64_t deepReqStarted = mach_absolute_time();
-                id deepRoot = [client requestSnapshotForElement:rootElement attributes:noVisibility parameters:deepParams error:&deepError];
-                double deepReqMs = ViloxCaptureMilliseconds(deepReqStarted, mach_absolute_time());
-                if (!ViloxRequires(deepRoot, @[@"children"])) {
-                    @try { deepRoot = [deepRoot valueForKey:@"_rootElementSnapshot"]; } @catch (NSException *e) {}
-                }
-                if (deepRoot) {
-                    NSUInteger (^walkNodes)(id) = ^NSUInteger(id walkRoot) {
-                        NSUInteger count = 0;
-                        NSMutableArray *stack = [NSMutableArray arrayWithObject:walkRoot];
-                        while (stack.count) {
-                            id<XCUIElementSnapshot> node = stack.lastObject;
-                            [stack removeLastObject];
-                            if (!node) continue;
-                            @try {
-                                (void)node.elementType; (void)node.identifier; (void)node.frame; (void)node.enabled;
-                                (void)node.label; (void)node.selected; (void)[(id)node additionalAttributes];
-                                (void)node.value; (void)node.placeholderValue;
-                                (void)[(id)node hasKeyboardFocus]; (void)[(id)node isTruncatedValue];
-                                (void)ViloxSnapshotIdentity(node);
-                                count += 1;
-                                id kids = [node children];
-                                if ([kids isKindOfClass:NSArray.class]) for (id child in kids) if (child) [stack addObject:child];
-                            } @catch (NSException *e) {}
-                        }
-                        return count;
-                    };
-                    uint64_t deepStarted = mach_absolute_time();
-                    NSUInteger deepCount = walkNodes(deepRoot);
-                    double deepMs = ViloxCaptureMilliseconds(deepStarted, mach_absolute_time());
-                    NSLog(@"Vilox benchmark novis_depth100_walk request_ms=%.3f walk_ms=%.3f nodes=%lu",
-                          deepReqMs, deepMs, (unsigned long)deepCount);
-                    [rows addObject:@{@"label": @"novis_depth100_walk", @"avg_ms": @(deepMs), @"nodes": @(deepCount)}];
-
-                    // The production capture attaches a live attribute source
-                    // and the application to the snapshot before materializing.
-                    // Measure whether that attachment turns the same reads into
-                    // per-node bridge faults — the residual facts cost only
-                    // appears on attached snapshots.
-                    NSError *attachError = nil;
-                    id deepElement = [(id)deepRoot accessibilityElement];
-                    XCUIElementQuery *probeQuery = [app query];
-                    id probeSource = deepElement ? ViloxSnapshotAttributeDataSource(probeQuery, deepElement, &attachError) : nil;
-                    BOOL attached = probeSource && ViloxAttachSnapshotAttributeDataSource(deepRoot, deepElement, probeSource, app, &attachError);
-                    if (attached) {
-                        uint64_t attachedStarted = mach_absolute_time();
-                        NSUInteger attachedCount = walkNodes(deepRoot);
-                        double attachedMs = ViloxCaptureMilliseconds(attachedStarted, mach_absolute_time());
-                        NSLog(@"Vilox benchmark novis_attached_walk walk_ms=%.3f nodes=%lu",
-                              attachedMs, (unsigned long)attachedCount);
-                        [rows addObject:@{@"label": @"novis_attached_walk", @"avg_ms": @(attachedMs), @"nodes": @(attachedCount)}];
-                    } else {
-                        NSLog(@"Vilox benchmark novis_attached_walk attach_failed");
-                    }
-                }
-            }
-        }
-
-        // End-to-end decomposition: snapshot request, then vilox's materialize
-        // pass, then the per-node _elementMatching binding pass, each timed
-        // separately over one identical acquired snapshot. Binding targets use
-        // the same root/descendants receivers as production capture.
-        @try {
-            NSMutableDictionary *parameters = [defaults mutableCopy];
-            parameters[@"maxDepth"] = @64; parameters[@"maxChildren"] = @10000; parameters[@"maxArrayCount"] = @10000;
-            uint64_t reqStarted = mach_absolute_time();
-            NSError *nativeError = nil;
-            id acquired = [client requestSnapshotForElement:rootElement attributes:names parameters:parameters error:&nativeError];
-            double requestMs = ViloxCaptureMilliseconds(reqStarted, mach_absolute_time());
-            if (!ViloxRequires(acquired, @[@"children"])) {
-                @try { acquired = [acquired valueForKey:@"_rootElementSnapshot"]; } @catch (NSException *e) {}
-            }
-            NSUInteger totalNodes = acquired ? countNodes(acquired) : 0;
-
-            // Materialize pass: walk every node reading the same scalar getters
-            // ViloxSnapshotFacts consumes. Reads hit the acquired cache only.
-            uint64_t matStarted = mach_absolute_time();
-            NSMutableArray *walkStack = [NSMutableArray arrayWithObject:acquired];
-            NSUInteger matCount = 0;
-            while (walkStack.count) {
-                id<XCUIElementSnapshot> node = walkStack.lastObject;
-                [walkStack removeLastObject];
-                if (!node) continue;
-                @try {
-                    (void)node.elementType;
-                    (void)node.identifier;
-                    (void)node.frame;
-                    (void)node.enabled;
-                    (void)node.label;
-                    (void)node.selected;
-                    (void)[(id)node additionalAttributes];
-                    matCount += 1;
-                    id children = [node children];
-                    if ([children isKindOfClass:NSArray.class]) for (id child in children) if (child) [walkStack addObject:child];
-                } @catch (NSException *e) {}
-            }
-            double materializeMs = ViloxCaptureMilliseconds(matStarted, mach_absolute_time());
-
-            // Binding pass: _elementMatchingAccessibilityElementOfSnapshot once
-            // per node, the same primitive production uses per unique identity.
-            XCUIElementQuery *rootQuery = [app query];
-            XCUIElementQuery *descendants = [app descendantsMatchingType:XCUIElementTypeAny];
-            BOOL canBind = ViloxRequires(rootQuery, @[@"_elementMatchingAccessibilityElementOfSnapshot:"]) &&
-                ViloxRequires(descendants, @[@"_elementMatchingAccessibilityElementOfSnapshot:"]);
-            double bindMs = -1;
-            NSUInteger bound = 0;
-            if (canBind) {
-                NSMutableArray *flat = [NSMutableArray new];
-                NSMutableArray *collect = [NSMutableArray arrayWithObject:acquired];
-                while (collect.count) {
-                    id node = collect.lastObject;
-                    [collect removeLastObject];
-                    if (!node) continue;
-                    [flat addObject:node];
-                    id children = nil;
-                    @try { children = [node children]; } @catch (NSException *e) { children = nil; }
-                    if ([children isKindOfClass:NSArray.class]) for (id child in children) if (child) [collect addObject:child];
-                }
-                uint64_t bindStarted = mach_absolute_time();
-                NSUInteger index = 0;
-                for (id node in flat) {
-                    @try {
-                        XCUIElementQuery *scope = index == 0 ? rootQuery : descendants;
-                        id target = [scope _elementMatchingAccessibilityElementOfSnapshot:node];
-                        if (target) bound += 1;
-                    } @catch (NSException *e) {}
-                    index += 1;
-                }
-                bindMs = ViloxCaptureMilliseconds(bindStarted, mach_absolute_time());
-            }
-            [rows addObject:@{@"label": @"e2e_request", @"avg_ms": @(requestMs), @"nodes": @(totalNodes)}];
-            [rows addObject:@{@"label": @"e2e_materialize", @"avg_ms": @(materializeMs), @"nodes": @(matCount)}];
-            [rows addObject:@{@"label": @"e2e_binding", @"avg_ms": @(bindMs), @"nodes": @(bound)}];
-            NSLog(@"Vilox benchmark e2e request_ms=%.3f materialize_ms=%.3f binding_ms=%.3f nodes=%lu materialized=%lu bound=%lu",
-                  requestMs, materializeMs, bindMs, (unsigned long)totalNodes, (unsigned long)matCount, (unsigned long)bound);
-        } @catch (NSException *exception) {
-            NSLog(@"Vilox benchmark e2e exception");
-        }
-
-        return @{@"rows": rows};
-    } @catch (NSException *exception) {
-        if (error) *error = ViloxEventError(@"benchmark exception");
-        return nil;
     }
 }
 @end

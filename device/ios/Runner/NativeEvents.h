@@ -82,11 +82,6 @@ typedef NS_ENUM(NSInteger, ViloxNativeErrorCode) {
 // remains foreground. This is a read fact used to select the observation
 // source, not an input authority.
 + (BOOL)springboardAlertPresent;
-
-// Diagnostic-only AX snapshot cost decomposition. Drives no input and records
-// no facts beyond timings; used by the hidden benchmark test to isolate which
-// snapshot request dimension dominates visible-request latency.
-+ (nullable NSDictionary *)benchmarkSnapshotCostForApplication:(XCUIApplication *)app iterations:(NSUInteger)iterations error:(NSError **)error;
 @end
 
 NS_ASSUME_NONNULL_END
