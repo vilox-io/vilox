@@ -176,6 +176,13 @@ func (o *Orchestrator) ExecuteCell(ctx context.Context, job CellJob) error {
 	defer cancel()
 	result, executeErr := o.Workers.ExecuteAttempt(execution, c.definition, c.workspaceID, c.inputsRoot, c.test.TestID, attemptID,
 		c.device.DeviceID, c.device.Platform, c.device.Kind, timeout)
+	if errors.Is(executeErr, workersup.ErrWorkerTimedOut) {
+		// The worker abandoned its transport wait, but the runner's SDK work
+		// still owns the single execution slot. Recover the device at the same
+		// boundary that abandoned it: stop that session, open its replacement,
+		// and relink the new execution identity before the next cell arrives.
+		o.recoverNativeExecution(c)
+	}
 	failures, failureErr := authorFailures(result)
 	if len(failures) > 0 {
 		if raw, err := json.MarshalIndent(failures, "", "  "); err == nil {
@@ -300,6 +307,51 @@ func cellTimeout(test workersup.ManifestTest) time.Duration {
 		return time.Duration(test.Options.TimeoutMs) * time.Millisecond
 	}
 	return 3 * time.Minute
+}
+
+// recoverNativeExecution replaces the runner session abandoned by a timed out
+// attempt. session/stop is terminal, so it is never used alone: the same
+// recovery must reopen the session and atomically write its new identity and
+// reset sequence back into the prepared device state. Recovery failure is
+// logged but never masks this cell's own timeout outcome; the next cell will
+// surface the device's real state instead of being silently retried here.
+func (o *Orchestrator) recoverNativeExecution(c *cellRun) {
+	platform, ok := o.Providers[c.device.Platform].(interface {
+		StopSession(context.Context, contracts.Device) (string, error)
+		OpenSession(context.Context, contracts.Device) (contracts.NativeHello, error)
+		DrainSession(context.Context, contracts.Device) error
+	})
+	if !ok {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(context.Background()), 30*time.Second)
+	defer cancel()
+	device := c.device
+	if live, err := o.Authority.LiveDevice(ctx, c.device.DeviceID); err == nil && live.SessionID != "" {
+		device = live
+	}
+	if device.SessionID == "" {
+		return
+	}
+	state, err := platform.StopSession(ctx, device)
+	if err != nil {
+		slog.Warn("stop native session after attempt timeout", "runId", c.runID, "caseId", c.casePath, "deviceId", c.device.DeviceID, "error", err)
+		return
+	}
+	if state != "stopped" {
+		if err := platform.DrainSession(ctx, device); err != nil {
+			slog.Warn("drain native session after attempt timeout", "runId", c.runID, "caseId", c.casePath, "deviceId", c.device.DeviceID, "error", err)
+			return
+		}
+	}
+	hello, err := platform.OpenSession(ctx, device)
+	if err != nil {
+		slog.Warn("open native session after attempt timeout", "runId", c.runID, "caseId", c.casePath, "deviceId", c.device.DeviceID, "error", err)
+		return
+	}
+	if _, err := o.Authority.ReplacePreparedSession(device, hello); err != nil {
+		slog.Warn("relink native session after attempt timeout", "runId", c.runID, "caseId", c.casePath, "deviceId", c.device.DeviceID, "error", err)
+	}
 }
 
 func authorFailures(result map[string]any) ([]contracts.AuthorFailure, error) {

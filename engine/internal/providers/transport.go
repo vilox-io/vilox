@@ -3,12 +3,12 @@ package providers
 import (
 	"bytes"
 	"context"
-	"github.com/vilox-io/vilox/engine/contracts"
-	"github.com/vilox-io/vilox/engine/internal/executiontrace"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/vilox-io/vilox/engine/contracts"
+	"github.com/vilox-io/vilox/engine/internal/executiontrace"
 	"io"
 	"log/slog"
 	"net"
@@ -595,6 +595,75 @@ func (r *AgentRegistry) Execute(ctx context.Context, d contracts.Device, command
 	}
 	return result, nil
 }
+
+// StopSession asks the runner to cooperatively stop its in-flight SDK work.
+// The peer holds the single execution slot until that work drains; this is
+// the only Engine-side signal that starts that drain after the caller has
+// abandoned its transport wait. Returns the resulting session state.
+func (r *AgentRegistry) StopSession(ctx context.Context, d contracts.Device) (string, error) {
+	agent, err := r.Get(d)
+	if err != nil {
+		return "", err
+	}
+	var result contracts.NativeSessionStopResult
+	if err := agent.Call(ctx, "session/stop", contracts.NativeSessionRequest{SessionID: d.SessionID}, &result); err != nil {
+		return "", err
+	}
+	return result.State, nil
+}
+
+// OpenSession replaces a stopped execution session and returns the runner's
+// new hello. The returned session identity must be written back into the
+// prepared device state before any later input is dispatched.
+func (r *AgentRegistry) OpenSession(ctx context.Context, d contracts.Device) (contracts.NativeHello, error) {
+	agent, err := r.Get(d)
+	if err != nil {
+		return contracts.NativeHello{}, err
+	}
+	var hello contracts.NativeHello
+	if err := agent.Call(ctx, "session/open", contracts.NativeSessionRequest{SessionID: d.SessionID}, &hello); err != nil {
+		return contracts.NativeHello{}, err
+	}
+	if err := ValidateHello(hello, d); err != nil {
+		return contracts.NativeHello{}, err
+	}
+	if hello.Session.State != "idle" {
+		return contracts.NativeHello{}, errors.New("NATIVE_SESSION_NOT_IDLE")
+	}
+	return hello, nil
+}
+
+// DrainSession waits for the runner's execution slot to empty after a stop.
+// It polls the session status with short control reads until the peer reports
+// the terminal stopped state, the ctx deadline expires, or the peer
+// disappears. Polling a terminal fact the runner itself reports is not a
+// retry loop: an in-flight SDK call has no alternative completion channel once
+// its caller is gone.
+func (r *AgentRegistry) DrainSession(ctx context.Context, d contracts.Device) error {
+	agent, err := r.Get(d)
+	if err != nil {
+		return err
+	}
+	ticker := time.NewTicker(200 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		var status struct {
+			State string `json:"state"`
+		}
+		if err := agent.Call(ctx, "session/status", contracts.NativeSessionRequest{SessionID: d.SessionID}, &status); err != nil {
+			return err
+		}
+		if status.State == "stopped" {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-ticker.C:
+		}
+	}
+}
+
 func (r *AgentRegistry) Observe(ctx context.Context, d contracts.Device, projection contracts.ObservationProjection, options CaptureOptions) (RawObservation, error) {
 	agent, err := r.Get(d)
 	if err != nil {

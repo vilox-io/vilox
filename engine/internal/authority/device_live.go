@@ -200,6 +200,30 @@ func (a *Authority) rememberPrepared(device contracts.Device) {
 	a.mu.Unlock()
 }
 
+// ReplacePreparedSession relinks a recovered execution session into the
+// prepared device state. Recovery replaces only the native execution session:
+// the hardware carrier, preparation identity, boot identity and debug target
+// must still match the prepared device. The native sequence counter resets
+// with the new session because runners only require increasing sequences
+// within one session.
+func (a *Authority) ReplacePreparedSession(device contracts.Device, hello contracts.NativeHello) (contracts.Device, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	prepared, ok := a.prepared[device.DeviceID]
+	if !ok || prepared.SessionID == "" {
+		return contracts.Device{}, errors.New("DEVICE_NOT_PREPARED")
+	}
+	if prepared.PreparationID != device.PreparationID || prepared.PlatformIdentityRef != device.PlatformIdentityRef ||
+		prepared.Platform != hello.Platform || hello.Session.SessionID == "" || hello.Session.State != "idle" {
+		return contracts.Device{}, errors.New("NATIVE_SESSION_RECOVERY_INVALID")
+	}
+	prepared.SessionID = hello.Session.SessionID
+	prepared.Capabilities = providers.RuntimeCapabilities(hello.Platform, hello.Capabilities)
+	prepared.NativeSequence = 0
+	a.prepared[device.DeviceID] = prepared
+	return prepared, nil
+}
+
 // NextNativeSequence allocates the next dispatch sequence for the prepared
 // native session. The executor rejects sequences that do not increase within
 // a session, so the counter belongs to the device connection rather than to

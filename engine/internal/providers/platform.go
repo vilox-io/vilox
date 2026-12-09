@@ -2,9 +2,9 @@ package providers
 
 import (
 	"context"
+	"errors"
 	"github.com/vilox-io/vilox/engine/contracts"
 	"github.com/vilox-io/vilox/engine/internal/store"
-	"errors"
 	"log/slog"
 	"net"
 	"strings"
@@ -212,6 +212,26 @@ func (p *PlatformProvider) CurrentHello(ctx context.Context, d contracts.Device)
 }
 func (p *PlatformProvider) Execute(ctx context.Context, d contracts.Device, command contracts.NativeCommand) (contracts.NativeExecutionReply, error) {
 	return p.Registry.Execute(ctx, d, command)
+}
+
+// StopSession starts the runner-owned drain of abandoned SDK work. It is
+// terminal for this session, so callers must pair it with OpenSession and a
+// prepared-state relink before any later input is dispatched.
+func (p *PlatformProvider) StopSession(ctx context.Context, d contracts.Device) (string, error) {
+	return p.Registry.StopSession(ctx, d)
+}
+
+// OpenSession replaces a stopped runner session. The returned hello carries
+// the new execution identity and current capabilities.
+func (p *PlatformProvider) OpenSession(ctx context.Context, d contracts.Device) (contracts.NativeHello, error) {
+	return p.Registry.OpenSession(ctx, d)
+}
+
+// DrainSession exposes the runner's session state channel so the
+// orchestrator can wait out the execution slot after an attempt abandons its
+// transport wait. It is a narrow pass-through: the registry owns the wire.
+func (p *PlatformProvider) DrainSession(ctx context.Context, d contracts.Device) error {
+	return p.Registry.DrainSession(ctx, d)
 }
 
 // Qualification is distinct from control liveness: cached UI facts cannot
