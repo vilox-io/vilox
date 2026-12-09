@@ -447,7 +447,9 @@ func (n *Netplane) enableMacSystemProxy(ctx context.Context, deviceID string, po
 		}
 		n.capture.mu.Lock()
 		n.capture.macProxyStarted = true
+		n.capture.mu.Unlock()
 	}
+	n.capture.mu.Lock()
 	n.capture.devices[deviceID].SystemSet = true
 	n.capture.mu.Unlock()
 	return nil
