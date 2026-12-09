@@ -622,6 +622,7 @@ func (n *Netplane) forwardCapture(w http.ResponseWriter, r *http.Request, scheme
 	response, err := transport.RoundTrip(outgoing)
 	if err != nil {
 		flow.Error = "upstream_error"
+		slog.Warn("Capture upstream round trip failed", "host", outgoing.URL.Hostname(), "url", absoluteURL(outgoing, scheme), "error", err)
 		n.finishFlow(ep, flow, started, "")
 		panic(http.ErrAbortHandler)
 	}
