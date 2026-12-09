@@ -11,7 +11,7 @@ import { NativeAct, ActFrame, ActPort, ActFailure, ActStageTimer, NativeTargetCh
 import { ExecutionSession, ExecutionTask, ExecutionAdmissionFailure, ExecutionStopped } from './ExecutionSession';
 import { abilityLaunchCommand, implicitHomeLaunchCommand, abilityCommandCompletion } from './AbilityLaunch';
 import { AbilityIdentity, AbilityLifecycle, AbilityLifecycleDiagnostic } from './AbilityLifecycle';
-import { LayoutCapture, LayoutSnapshot, LayoutIdentity, parseNativeLayoutRead, sameLayoutIdentity, editorSelectorTree } from './NativeLayout';
+import { LayoutCapture, LayoutSnapshot, LayoutIdentity, analyzeOcclusion, parseNativeLayoutRead, sameLayoutIdentity, editorSelectorTree } from './NativeLayout';
 import { CaptureStage, NativeObservationFailure, ObservationFailureCode, NativeAPIFailure, nativeSDKCode,
   NativeComponentLookupFailure, ComponentLookupShape } from './NativeReadError';
 import { freshConditionIntervalMs } from './ComponentChanges';
@@ -173,12 +173,13 @@ export class NativeExecutor implements ActPort {
       const screenFrame: ActFrame | undefined = screen === undefined ? undefined : {
         app: app, sequence: sequence + ':screen', sessionId: this.session.id, width: size.x, height: size.y,
         rotation: rotation, tree: screen.tree, nodes: screen.nodes, identities: screen.identities, png: png,
-        layoutPurpose: LayoutReadPurpose.Screen, layoutBasis: screen.basis, selectorTree: screen.tree
+        layoutPurpose: LayoutReadPurpose.Screen, layoutBasis: screen.basis, selectorTree: screen.tree,
+        occlusion: screen.occlusion
       };
       const frame: ActFrame = { app: app, sequence: sequence, sessionId: this.session.id, width: size.x, height: size.y,
         rotation: rotation, tree: layout.tree, nodes: layout.nodes, identities: layout.identities, png: png,
         layoutPurpose: purpose, layoutBasis: layout.basis, screenFrame: screenFrame,
-        selectorTree: screen === undefined ? layout.tree : editorSelectorTree(layout, screen) };
+        selectorTree: screen === undefined ? layout.tree : editorSelectorTree(layout, screen), occlusion: layout.occlusion };
       outcome = 'completed'; return frame;
     } catch (error) {
       failedStage = timing.current(); timing.start('failureDiagnostic');
@@ -273,7 +274,8 @@ export class NativeExecutor implements ActPort {
     if (!Number.isInteger(size.x) || !Number.isInteger(size.y) || size.x < 1 || size.y < 1) { throw new Error('display geometry unavailable'); }
     const sequence = String(this.seq + 1);
     stage = CaptureStage.Layout;
-    const layout: LayoutCapture = projection === 'pixels' ? { tree: [], nodes: [], identities: [], accessibilityCounts: {} } : await this.layout(app, sequence, size.x, size.y, LayoutReadPurpose.Screen, driver);
+    const layout: LayoutCapture = projection === 'pixels' ? { tree: [], nodes: [], identities: [], accessibilityCounts: {},
+      occlusion: { windows: [] } } : await this.layout(app, sequence, size.x, size.y, LayoutReadPurpose.Screen, driver);
     if (current) { current(); }
     stage = CaptureStage.Screenshot;
     const png = projection === 'tree' ? new ArrayBuffer(0) : await this.screenshot(driver);
@@ -398,7 +400,19 @@ export class NativeExecutor implements ActPort {
       const layout = await this.layout(source.app, source.sequence, source.width, source.height, LayoutReadPurpose.Screen, undefined, timing);
       layoutCompleted = true; layoutMs = Math.max(0, actNow() - started);
       timing.start('targetGuard');
-      for (const target of targets) { this.currentTarget(layout, target.identity, target.node, command.targetGuard); }
+      for (const target of targets) {
+        this.currentTarget(layout, target.identity, target.node, command.targetGuard);
+        if ((command.params as Params).x !== undefined && (command.params as Params).y !== undefined) {
+          const point = [Math.floor((command.params as Params).x!), Math.floor((command.params as Params).y!)];
+          const occlusion = analyzeOcclusion(layout, target.identity, point);
+          this.diagnostic('VILOX_TAP_GUARD_GEOMETRY ' + JSON.stringify({ requestId: command.requestId,
+            sessionId: command.sessionId, sequence: command.sequence, captureSeq: source.sequence,
+            operation: command.operation, decision: occlusion.kind === 'clear' ? 'clear' : occlusion.kind,
+            occlusionBasis: occlusion.basis, blockerWindowId: occlusion.blockerWindowId,
+            blockerOwner: occlusion.blockerOwner, blockerType: occlusion.blockerType }));
+          if (occlusion.kind !== 'clear') { throw new NativeTargetChanged('coordinate hit geometry changed'); }
+        }
+      }
       admitted = true;
     } finally {
       const lastStage = timing.current(); timing.stop();

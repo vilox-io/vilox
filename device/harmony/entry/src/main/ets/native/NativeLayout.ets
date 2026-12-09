@@ -4,13 +4,60 @@ import { LayoutBasis, NativeLayoutRead, NativePoint } from './UiTestBackend';
 
 interface LayoutNode { attributes: Record<string, string>; children: Array<LayoutNode>; }
 export interface LayoutIdentity { accessibilityId: string; windowId: string; hashcode: string; }
-export interface LayoutCapture { tree: Array<UINode>; nodes: Array<UINode>; identities: Array<LayoutIdentity>; accessibilityCounts: Record<string, number>; clipboardPoint?: NativePoint; }
+export interface LayoutCapture { tree: Array<UINode>; nodes: Array<UINode>; identities: Array<LayoutIdentity>; accessibilityCounts: Record<string, number>; clipboardPoint?: NativePoint; occlusion: OcclusionCapture; }
 export interface LayoutSnapshot extends LayoutCapture { basis: LayoutBasis; }
+
+export interface OcclusionNode {
+  bounds: Array<number>;
+  windowId: string;
+  accessibilityId: string;
+  hashcode: string;
+  hierarchy: string;
+  hitTest?: string;
+  zIndex?: number;
+  visible?: boolean;
+}
+
+export interface OcclusionWindow {
+  owner: string;
+  windowId: string;
+  root: OcclusionNode;
+  nodes: Array<OcclusionNode>;
+}
+
+export interface OcclusionCapture {
+  windows: Array<OcclusionWindow>;
+}
+
+// Internal hit geometry for one tap point. The pipeline mirrors UiTest's own
+// isReachable facts as closely as the public dump permits: ancestors of a
+// covering node never occlude their own subtree; siblings drawn after the
+// target's chain at the same nesting level do. The public dump does not
+// expose the window manager's layer order, so overlapping foreign content is
+// not classified as either clear or occluded. Missing window order or
+// incomplete hit evidence stays a conservative unknown verdict: the caller
+// falls back to the SDK component binding.
+export interface OcclusionAnalysis {
+  kind: 'clear' | 'occluded' | 'unknown';
+  basis: string;
+  blockerWindowId?: string;
+  blockerOwner?: string;
+  blockerType?: string;
+}
+
+const emptyOcclusion: OcclusionCapture = { windows: [] };
 
 function stringAttribute(attributes: Record<string, string>, name: string): string {
   const value = attributes[name];
   if (typeof value !== 'string') { throw new Error('native layout string attribute unavailable'); }
   return value;
+}
+function optionalStringAttribute(attributes: Record<string, string>, name: string): string {
+  // Foreign overlay windows may omit attributes the application inventory
+  // requires. Occlusion evidence degrades to a conservative verdict instead
+  // of invalidating the owning read.
+  const value = attributes[name];
+  return typeof value === 'string' ? value : '';
 }
 function booleanAttribute(attributes: Record<string, string>, name: string): boolean {
   const value = stringAttribute(attributes, name);
@@ -39,7 +86,8 @@ export function parseNativeLayoutRead(read: NativeLayoutRead, app: string, seque
   globalAccessibility: boolean, fields?: Array<string>, clipboardText?: string): LayoutSnapshot {
   const capture = parseNativeLayout(read.text, app, sequence, width, height, globalAccessibility, fields, clipboardText);
   return { tree: capture.tree, nodes: capture.nodes, identities: capture.identities,
-    accessibilityCounts: capture.accessibilityCounts, basis: read.basis, clipboardPoint: capture.clipboardPoint };
+    accessibilityCounts: capture.accessibilityCounts, basis: read.basis, clipboardPoint: capture.clipboardPoint,
+    occlusion: capture.occlusion };
 }
 
 // Keep the inventory's actual hierarchy/order. Only merged visibility can
@@ -71,14 +119,17 @@ export function parseNativeLayout(text: string, app: string, sequence: string, w
   fields?: Array<string>, clipboardText?: string): LayoutCapture {
   const root = JSON.parse(text) as LayoutNode;
   if (!root || !Array.isArray(root.children) || root.children.length > 1000) { throw new Error('native layout window roots invalid'); }
-  const result: LayoutCapture = { tree: [], nodes: [], identities: [], accessibilityCounts: {} };
+  const result: LayoutCapture = { tree: [], nodes: [], identities: [], accessibilityCounts: {}, occlusion: emptyOcclusion };
   const allNodes: Array<LayoutNode> = [];
+  const windows: Array<OcclusionWindow> = [];
   for (const window of root.children) {
     if (globalAccessibility) { countAccessibilityIds(window, result.accessibilityCounts, allNodes, 0); }
     if (!window || !window.attributes || typeof window.attributes.bundleName !== 'string') { throw new Error('native layout window identity unavailable'); }
+    windows.push(occlusionWindow(window));
     if (window.attributes.bundleName !== app) { continue; }
     result.tree.push(materialize(window, app, sequence, width, height, 0, result, fields));
   }
+  result.occlusion = { windows: windows };
   if (clipboardText !== undefined) {
     const keyboardWindows = root.children.filter((window: LayoutNode): boolean =>
       window.attributes.bundleName === 'com.huawei.hmos.inputmethod');
@@ -88,6 +139,157 @@ export function parseNativeLayout(text: string, app: string, sequence: string, w
   }
   if (result.tree.length === 0) { throw new Error('focused application missing from native layout'); }
   return result;
+}
+
+function occlusionWindow(window: LayoutNode): OcclusionWindow {
+  const nodes: Array<OcclusionNode> = [];
+  const rootAttributes = window.attributes;
+  const owner = stringAttribute(rootAttributes, 'bundleName');
+  const windowId = optionalStringAttribute(rootAttributes, 'hostWindowId');
+  const root = occlusionNode(window);
+  const visit = (node: LayoutNode, depth: number): void => {
+    if (!node || !node.attributes || !Array.isArray(node.children) || depth >= 100 || nodes.length >= 10000) {
+      throw new Error('native layout occlusion hierarchy invalid');
+    }
+    nodes.push(occlusionNode(node));
+    node.children.forEach((child: LayoutNode): void => visit(child, depth + 1));
+  };
+  visit(window, 0);
+  return { owner: owner, windowId: windowId, root: root, nodes: nodes };
+}
+
+function occlusionNode(node: LayoutNode): OcclusionNode {
+  const attributes = node.attributes;
+  const zIndexText = optionalStringAttribute(attributes, 'zIndex');
+  const zIndex = zIndexText === '' ? 0 : Number(zIndexText);
+  const visible = optionalStringAttribute(attributes, 'visible');
+  const hitTest = optionalStringAttribute(attributes, 'hitTestBehavior');
+  const result: OcclusionNode = {
+    bounds: layoutBounds(attributes),
+    windowId: optionalStringAttribute(attributes, 'hostWindowId'),
+    accessibilityId: optionalStringAttribute(attributes, 'accessibilityId'),
+    hashcode: optionalStringAttribute(attributes, 'hashcode'),
+    hierarchy: optionalStringAttribute(attributes, 'hierarchy')
+  };
+  if (hitTest !== '') { result.hitTest = hitTest; }
+  if (visible === 'true') { result.visible = true; }
+  if (visible === 'false') { result.visible = false; }
+  if (zIndexText !== '' && Number.isSafeInteger(zIndex)) { result.zIndex = zIndex; }
+  return result;
+}
+
+function pointInside(bounds: Array<number>, point: Array<number>): boolean {
+  return point[0] >= bounds[0] && point[0] <= bounds[2] && point[1] >= bounds[1] && point[1] <= bounds[3];
+}
+
+function hitPassthrough(hitTest: string): boolean {
+  return hitTest === 'HitTestMode.Transparent' || hitTest === 'HitTestMode.None' || hitTest === 'HitTestMode.BLOCK_DESCENDANTS';
+}
+
+function hierarchyIsAncestor(ancestor: string, descendant: string): boolean {
+  return ancestor.length < descendant.length && descendant.startsWith(ancestor) && descendant.charAt(ancestor.length) === ',';
+}
+
+function kinRelation(other: OcclusionNode, target: OcclusionNode): 'none' | 'other_ancestor' | 'target_ancestor' | 'unknown' {
+  if (other.hierarchy === '' || target.hierarchy === '') { return 'unknown'; }
+  if (hierarchyIsAncestor(other.hierarchy, target.hierarchy)) { return 'other_ancestor'; }
+  if (hierarchyIsAncestor(target.hierarchy, other.hierarchy)) { return 'target_ancestor'; }
+  return 'none';
+}
+
+function kinOccludes(other: OcclusionNode, target: OcclusionNode, point: Array<number>): boolean {
+  if (!pointInside(other.bounds, point) || other.hitTest === undefined) { return false; }
+  const relation = kinRelation(other, target);
+  if (relation !== 'other_ancestor' && relation !== 'target_ancestor') { return false; }
+  if (other.hitTest === 'HitTestMode.Block') { return true; }
+  if (other.hitTest === 'HitTestMode.BLOCK_HIERARCHY') { return relation === 'target_ancestor'; }
+  if (other.hitTest === 'HitTestMode.BLOCK_DESCENDANTS') { return relation === 'other_ancestor'; }
+  return false;
+}
+
+function sameWindowOccludes(other: OcclusionNode, target: OcclusionNode, targetOrder: number, otherOrder: number, point: Array<number>): boolean {
+  if (!pointInside(other.bounds, point) || other.hitTest === undefined || hitPassthrough(other.hitTest)) { return false; }
+  if (other.zIndex === undefined || target.zIndex === undefined) { return false; }
+  if (other.zIndex < target.zIndex) { return false; }
+  if (other.zIndex === target.zIndex && otherOrder < targetOrder) { return false; }
+  return true;
+}
+
+// The public dump has hierarchy, hit-test behavior, zIndex, bounds, visibility,
+// owner and hostWindowId. It does not expose the window manager's numeric
+// layer. The serialized dump order is not documented as hit-test z-order.
+// Any overlapping foreign hit-enabled content therefore makes the point
+// unknown; only a complete absence of foreign cover is clear evidence.
+export function analyzeOcclusion(capture: LayoutCapture, identity: LayoutIdentity, point: Array<number>): OcclusionAnalysis {
+  const windows = capture.occlusion.windows;
+  if (windows.length === 0) {
+    return { kind: 'unknown', basis: 'window_inventory_unavailable' };
+  }
+  let targetWindowIndex = -1;
+  let targetIndex = -1;
+  let targetNode: OcclusionNode | undefined;
+  for (let windowIndex = 0; windowIndex < windows.length; windowIndex++) {
+    const nodes = windows[windowIndex].nodes;
+    for (let index = 0; index < nodes.length; index++) {
+      const node = nodes[index];
+      if (node.windowId === identity.windowId && node.accessibilityId === identity.accessibilityId && node.hashcode === identity.hashcode) {
+        targetWindowIndex = windowIndex;
+        targetIndex = index;
+        targetNode = node;
+        break;
+      }
+    }
+    if (targetNode !== undefined) { break; }
+  }
+  if (targetNode === undefined || targetWindowIndex < 0 || targetIndex < 0) {
+    return { kind: 'unknown', basis: 'target_hit_geometry_unavailable' };
+  }
+  const targetWindow = windows[targetWindowIndex];
+  if (targetNode.visible !== true || targetNode.hitTest === undefined) {
+    return { kind: 'unknown', basis: 'target_hit_geometry_incomplete', blockerWindowId: targetNode.windowId, blockerOwner: targetWindow.owner, blockerType: 'target' };
+  }
+  if (targetNode.hitTest === 'HitTestMode.None' || targetNode.hitTest === 'HitTestMode.BLOCK_DESCENDANTS' ||
+      targetNode.bounds[2] <= targetNode.bounds[0] || targetNode.bounds[3] <= targetNode.bounds[1]) {
+    return { kind: 'occluded', basis: 'target_not_hit_testable', blockerWindowId: targetNode.windowId, blockerOwner: targetWindow.owner, blockerType: 'target' };
+  }
+  for (let index = 0; index < targetWindow.nodes.length; index++) {
+    if (index === targetIndex) { continue; }
+    const other = targetWindow.nodes[index];
+    if (!pointInside(other.bounds, point)) { continue; }
+    if (other.visible === false) { continue; }
+    if (other.visible === undefined || other.hitTest === undefined) {
+      return { kind: 'unknown', basis: 'same_window_hit_geometry_incomplete', blockerWindowId: other.windowId, blockerOwner: targetWindow.owner, blockerType: 'node' };
+    }
+    const relation = kinRelation(other, targetNode);
+    if (relation === 'unknown') {
+      return { kind: 'unknown', basis: 'same_window_hit_geometry_incomplete', blockerWindowId: other.windowId, blockerOwner: targetWindow.owner, blockerType: 'node' };
+    }
+    if (kinOccludes(other, targetNode, point)) {
+      return { kind: 'occluded', basis: 'same_window_node', blockerWindowId: other.windowId, blockerOwner: targetWindow.owner, blockerType: 'node' };
+    }
+    if (relation === 'none' && !hitPassthrough(other.hitTest) && (other.zIndex === undefined || targetNode.zIndex === undefined)) {
+      return { kind: 'unknown', basis: 'same_window_hit_geometry_incomplete', blockerWindowId: other.windowId, blockerOwner: targetWindow.owner, blockerType: 'node' };
+    }
+    if (relation === 'none' && sameWindowOccludes(other, targetNode, targetIndex, index, point)) {
+      return { kind: 'occluded', basis: 'same_window_node', blockerWindowId: other.windowId, blockerOwner: targetWindow.owner, blockerType: 'node' };
+    }
+  }
+  for (let windowIndex = 0; windowIndex < windows.length; windowIndex++) {
+    if (windowIndex === targetWindowIndex) { continue; }
+    const candidate = windows[windowIndex];
+    let covers = false;
+    let incomplete = false;
+    for (const other of candidate.nodes) {
+      if (!pointInside(other.bounds, point)) { continue; }
+      if (other.visible === false) { continue; }
+      if (other.visible === undefined || other.hitTest === undefined) { incomplete = true; continue; }
+      if (!hitPassthrough(other.hitTest)) { covers = true; break; }
+    }
+    if (!covers && !incomplete) { continue; }
+    return { kind: 'unknown', basis: covers ? 'foreign_window_order_unproven' : 'foreign_window_hit_geometry_incomplete',
+      blockerWindowId: candidate.windowId, blockerOwner: candidate.owner, blockerType: 'window' };
+  }
+  return { kind: 'clear', basis: 'hit_geometry_clear' };
 }
 
 function findClipboardPoint(window: LayoutNode, text: string, width: number, height: number): NativePoint | undefined {

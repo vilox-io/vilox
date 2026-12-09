@@ -3,7 +3,7 @@ import systemDateTime from '@ohos.systemDateTime';
 import { NativeActRequest, NativeActResult, NativeActTarget, NativeActTargetInfo, NativeActCandidate,
   NativeActDiffEntry, NativeExecutionReply, Selector, SelectorDescendant, SelectorIdentity, UINode } from '../protocol/Generated';
 import { ExecutionSession, ExecutionTask } from './ExecutionSession';
-import { LayoutIdentity, sameLayoutIdentity } from './NativeLayout';
+import { LayoutIdentity, OcclusionAnalysis, OcclusionCapture, analyzeOcclusion, sameLayoutIdentity } from './NativeLayout';
 import { resolveNativeSelector, NativeSelectorUnavailable } from './NativeSelector';
 import { NativeAPIFailure } from './NativeReadError';
 import { LayoutReadPurpose, LayoutBasis } from './UiTestBackend';
@@ -12,6 +12,7 @@ export interface ActFrame {
   sequence: string; app: string; sessionId: string; rotation: number; width: number; height: number;
   tree: Array<UINode>; nodes: Array<UINode>; identities: Array<LayoutIdentity>; png: ArrayBuffer;
   layoutPurpose: LayoutReadPurpose; layoutBasis: LayoutBasis; selectorTree: Array<UINode>; screenFrame?: ActFrame;
+  occlusion: OcclusionCapture;
 }
 export interface ActPort {
   diagnostic(message: string): void;
@@ -569,8 +570,27 @@ export class NativeAct {
             if (action.kind === 'setChecked') {
               operation = 'tap';
             }
-            if (target?.node !== undefined && operation === 'tap') { params['selector'] = localSelector(target.node); }
-            else { params['x'] = target!.point[0]; params['y'] = target!.point[1]; target!.info.point = target!.point; }
+            if (target?.node !== undefined && operation === 'tap') {
+              const targetIndex = frame.nodes.indexOf(target.node);
+              const identity = targetIndex >= 0 ? frame.identities[targetIndex] : undefined;
+              let occlusion: OcclusionAnalysis;
+              if (identity === undefined) {
+                occlusion = { kind: 'unknown', basis: 'target_identity_unavailable' };
+              } else {
+                occlusion = analyzeOcclusion({ tree: frame.tree, nodes: frame.nodes, identities: frame.identities,
+                  accessibilityCounts: {}, occlusion: frame.occlusion }, identity, target.point);
+              }
+              this.port.diagnostic('VILOX_TAP_GEOMETRY ' + JSON.stringify({ actionId: request.actionId,
+                sessionId: request.sessionId, sequence: request.sequence, captureSeq: frame.sequence,
+                decision: occlusion.kind === 'clear' ? 'coordinate' : occlusion.kind === 'occluded' ? 'component_occluded' : 'component_unknown',
+                occlusion: occlusion.kind, occlusionBasis: occlusion.basis, blockerWindowId: occlusion.blockerWindowId,
+                blockerOwner: occlusion.blockerOwner, blockerType: occlusion.blockerType }));
+              if (occlusion.kind === 'clear') {
+                params['x'] = target.point[0]; params['y'] = target.point[1]; target.info.point = target.point;
+              } else {
+                params['selector'] = localSelector(target.node);
+              }
+            } else { params['x'] = target!.point[0]; params['y'] = target!.point[1]; target!.info.point = target!.point; }
             if (action.kind === 'longPress') { params['durationMs'] = action.durationMs === undefined ? 1500 : action.durationMs; }
             break;
           case 'type':
