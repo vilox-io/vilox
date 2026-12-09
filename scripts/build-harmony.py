@@ -4,7 +4,8 @@ from pathlib import Path
 import argparse,hashlib,json,os,subprocess,tempfile,time,zipfile
 ROOT=Path(__file__).resolve().parent.parent
 parser=argparse.ArgumentParser();parser.add_argument('--target',default='default',choices=['default','ohosTest']);parser.add_argument('--deveco',default='/Applications/DevEco-Studio.app/Contents')
-parser.add_argument('--version-code',type=int,help='build number; pass the same value when building the main and ohosTest HAPs of one executor');parser.add_argument('--sdk',help='OpenHarmony SDK root for the executor')
+parser.add_argument('--version-code',type=int,help='build number; pass the same value when building the main and ohosTest HAPs of one executor');parser.add_argument('--sdk',help='OpenHarmony SDK base root passed to hvigor (parent of the per-API directories)')
+parser.add_argument('--api-dir',help='OpenHarmony API directory containing ets/js/native/previewer/toolchains; native compiler and sysroot are read from here. Defaults to <sdk>/<newest API version> when omitted.')
 parser.add_argument('--signing-profile',type=Path,help='local DevEco build profile containing the signing settings for the default product')
 parser.add_argument('--bridge-only',action='store_true',help='compile or check both official UiTest bridge ABIs without building a HAP');parser.add_argument('--check-bridge',action='store_true',help='require byte-identical existing bridge ABIs without changing source');args=parser.parse_args()
 devecoRoot=Path(args.deveco);project=ROOT/'device/harmony'
@@ -14,6 +15,30 @@ if args.sdk:
  sdk=Path(args.sdk).expanduser().resolve()
  environment['OHOS_BASE_SDK_HOME'] = str(sdk)
  environment.pop('DEVECO_SDK_HOME', None)
+# Resolve api_dir: explicit --api-dir wins; otherwise derive from --sdk.
+# Normalize: hvigor expects --sdk to be the parent root that holds per-API
+# directories, but operators often point at the API directory itself. Detect
+# an API-shaped input and lift sdk to its parent while pinning api_dir to it.
+if args.api_dir:
+ api_dir=Path(args.api_dir).expanduser().resolve()
+elif args.sdk:
+ if (sdk/'toolchains'/'hdc').is_file() and (sdk/'ets').is_dir() and (sdk/'native'/'llvm').is_dir():
+  # Input is itself an API directory. Lift sdk to the parent for hvigor and
+  # use the input as api_dir.
+  api_dir=sdk
+  sdk=sdk.parent
+  environment['OHOS_BASE_SDK_HOME'] = str(sdk)
+ else:
+  # Input is a parent root; pick the newest numeric API directory under it.
+  versions=[]
+  try:
+   versions=sorted((c for c in sdk.iterdir() if c.is_dir() and c.name.replace('.','').isdigit()),key=lambda c:[int(p) for p in c.name.split('.')],reverse=True)
+  except OSError:
+   versions=[]
+  if not versions: raise SystemExit('No numeric API version directory under SDK root: '+str(sdk))
+  api_dir=versions[0]
+else:
+ api_dir=devecoRoot/'sdk/default/openharmony'
 (ROOT/'.checks').mkdir(exist_ok=True);log=ROOT/'.checks'/('harmony-device-harmony-'+args.target+'.log')
 # Compile against the current source identity, not a previous generation's
 # manifest. Frozen package verification must only check these inputs.
@@ -26,7 +51,7 @@ if args.version_code is None:
  # version monotonic across builds; the exact executor identity is verified
  # from the native source hash after the runner starts.
  args.version_code=int(time.time())
-native=devecoRoot/'sdk/default/openharmony/native'
+native=api_dir/'native'
 for architecture,compiler in [('arm64','aarch64'),('x86_64','x86_64')]:
  destination=project/('entry/src/main/resources/rawfile/vilox-uitest-bridge-'+architecture+'.so')
  destination.parent.mkdir(parents=True,exist_ok=True)

@@ -48,27 +48,6 @@ def numeric_version_parts(name):
     return tuple(int(part) for part in parts)
 
 
-def harmony_sdk_candidates(root):
-    root = Path(root).expanduser()
-    candidates = []
-    if not root.is_dir():
-        return candidates
-    if valid_harmony_sdk_root(root):
-        candidates.append(root)
-    children = []
-    try:
-        children = sorted((child for child in root.iterdir() if child.is_dir()),
-                          key=lambda child: numeric_version_parts(child.name) or (), reverse=True)
-    except OSError:
-        children = []
-    for child in children:
-        if numeric_version_parts(child.name) is not None:
-            candidates.append(child)
-    candidates.append(root / 'default' / 'openharmony')
-    candidates.append(root)
-    return candidates
-
-
 def valid_harmony_sdk_root(root):
     root = Path(root).expanduser()
     return ((root / 'toolchains' / 'hdc').is_file()
@@ -77,25 +56,65 @@ def valid_harmony_sdk_root(root):
             and (root / 'js').is_dir())
 
 
+def normalize_harmony_sdk(candidate):
+    # hvigor expects OHOS_BASE_SDK_HOME to be the parent directory that holds
+    # per-API-version subdirectories such as "26.0.0". Operators commonly
+    # point it at the API directory itself; normalize that form by walking up
+    # one level so both spellings work. Returns (sdk_root, api_dir) or None.
+    candidate = Path(candidate).expanduser().resolve()
+    if not candidate.is_dir():
+        return None
+    if valid_harmony_sdk_root(candidate):
+        # candidate itself is an API directory; lift to the parent SDK root.
+        parent = candidate.parent
+        if numeric_version_parts(candidate.name) is not None or candidate.name == 'openharmony':
+            return parent, candidate
+        # The directory has the API layout but its name is not a version; treat
+        # it as a single-version SDK root containing only itself.
+        return candidate, candidate
+    # candidate may be a parent SDK root; pick the newest usable API directory.
+    children = []
+    try:
+        children = sorted((child for child in candidate.iterdir() if child.is_dir()),
+                          key=lambda child: numeric_version_parts(child.name) or (), reverse=True)
+    except OSError:
+        children = []
+    for child in children:
+        if numeric_version_parts(child.name) is not None and valid_harmony_sdk_root(child):
+            return candidate, child
+    default = candidate / 'default' / 'openharmony'
+    if valid_harmony_sdk_root(default):
+        return candidate, default
+    return None
+
+
 def resolve_harmony_sdk():
+    # Resolve to a (sdk_root, api_dir, source) triple. sdk_root is what hvigor
+    # consumes via OHOS_BASE_SDK_HOME; api_dir is where the native compiler and
+    # sysroot live. Explicit operator overrides always beat discovery and the
+    # repository-pinned copy.
     explicit = os.environ.get('OHOS_BASE_SDK_HOME')
     if explicit:
-        for candidate in harmony_sdk_candidates(explicit):
-            if valid_harmony_sdk_root(candidate):
-                return candidate, 'OHOS_BASE_SDK_HOME'
-        raise SystemExit('OHOS_BASE_SDK_HOME must point at an OpenHarmony SDK root, a numeric API version directory, or a tree containing default/openharmony')
+        resolved = normalize_harmony_sdk(explicit)
+        if resolved:
+            sdk_root, api_dir = resolved
+            return sdk_root, api_dir, 'OHOS_BASE_SDK_HOME'
+        raise SystemExit('OHOS_BASE_SDK_HOME does not contain a usable OpenHarmony SDK: ' + str(explicit))
     deveco = os.environ.get('DEVECO_SDK_HOME')
     if not deveco and sys.platform == 'darwin':
         deveco = '/Applications/DevEco-Studio.app/Contents/sdk'
     for root in [deveco, Path.home() / 'Library/Huawei/Sdk/openharmony']:
         if not root:
             continue
-        for candidate in harmony_sdk_candidates(root):
-            if valid_harmony_sdk_root(candidate):
-                return candidate, 'local discovery'
-    pinned = ROOT / '.toolchains/ohos-sdk-26'
-    if valid_harmony_sdk_root(pinned / '26.0.0'):
-        return pinned / '26.0.0', 'pinned .toolchains fallback'
+        resolved = normalize_harmony_sdk(root)
+        if resolved:
+            sdk_root, api_dir = resolved
+            return sdk_root, api_dir, 'local discovery'
+    pinned_root = ROOT / '.toolchains/ohos-sdk-26'
+    resolved = normalize_harmony_sdk(pinned_root)
+    if resolved:
+        sdk_root, api_dir = resolved
+        return sdk_root, api_dir, 'pinned .toolchains SDK'
     raise SystemExit('OpenHarmony SDK is required to build current Harmony sources; set OHOS_BASE_SDK_HOME or prepare .toolchains/ohos-sdk-26')
 
 
@@ -363,13 +382,13 @@ def _build_plugin(output, work, build_id, selection, sign_identity, without_ios_
         shutil.copytree(ROOT / 'device/ios', ios_source, ignore=IGNORED)
         shutil.copytree(ROOT / 'scripts', work / 'scripts', ignore=IGNORED)
         shutil.copytree(ROOT / 'contracts', work / 'contracts', ignore=IGNORED)
-        harmony_sdk, harmony_sdk_source = resolve_harmony_sdk()
-        print('Using HarmonyOS SDK from ' + harmony_sdk_source + ': ' + str(harmony_sdk))
+        harmony_sdk_root, harmony_api_dir, harmony_sdk_source = resolve_harmony_sdk()
+        print('Using HarmonyOS SDK from ' + harmony_sdk_source + ': root=' + str(harmony_sdk_root) + ' api=' + str(harmony_api_dir))
         harmony_version_code = int(time.time())
         for target in ['default', 'ohosTest']:
             harmony_command = ['python3', work / 'scripts/build-harmony.py', '--target', target,
                                '--version-code', str(harmony_version_code),
-                               '--sdk', harmony_sdk]
+                               '--sdk', harmony_sdk_root, '--api-dir', harmony_api_dir]
             with (output / ('harmony-' + target + '-build.log')).open('wb') as log:
                 run(harmony_command, cwd=work, stdout=log, stderr=subprocess.STDOUT)
             artifact = work / ('device/harmony/entry/build/default/outputs/' + target + '/entry-' + target + '-unsigned.hap')

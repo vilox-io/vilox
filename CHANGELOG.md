@@ -2,9 +2,10 @@
 
 ## 0.0.6
 
+- Install unsigned HarmonyOS HAPs on the emulator without requiring operator signing material.
+- Resolve the HarmonyOS build SDK from `OHOS_BASE_SDK_HOME`, a locally installed SDK, or the repository-pinned copy; both SDK-root and per-API-directory spellings are accepted.
 - Clarify release-first installation and source-build setup in the README and quickstart docs.
 - Add the step-by-step physical-device signing guide for iOS and HarmonyOS.
-- Resolve the HarmonyOS build SDK from `OHOS_BASE_SDK_HOME` or a locally installed SDK before falling back to the repository-local pinned copy.
 - Move npm lockfiles back to the public npm registry.
 
 ## 0.0.5
