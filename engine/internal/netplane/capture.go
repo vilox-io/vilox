@@ -54,7 +54,7 @@ type captureDevice struct {
 	// proxy plus reverse route). Cleanup hands the device back to the same
 	// provider's ClearDeviceProxy, which owns how that state is undone.
 	DeviceSet bool
-	Active bool
+	Active    bool
 }
 
 type captureWorkspace struct {
@@ -784,8 +784,7 @@ func (n *Netplane) CaptureCA(ctx context.Context, deviceID string) (map[string]a
 }
 
 func (n *Netplane) CaptureCAForDevice(ctx context.Context, device *contracts.Device) (map[string]any, error) {
-	ca, err := HostCA(n.DB)
-	if err != nil {
+	if _, err := HostCA(n.DB); err != nil {
 		return nil, err
 	}
 	path := filepath.Join(n.DB.Root, hostCAPath)
@@ -793,13 +792,11 @@ func (n *Netplane) CaptureCAForDevice(ctx context.Context, device *contracts.Dev
 	if device == nil {
 		return result, nil
 	}
-	installed, err := installDeviceCA(ctx, *device, path, ca.PEM, ca.Cert)
+	installed, err := n.installDeviceCA(ctx, *device, path)
 	if err != nil {
 		return nil, err
 	}
-	if device.Platform != "harmony" {
-		result["installed"] = installed
-	}
+	result["installed"] = installed
 	return result, nil
 }
 

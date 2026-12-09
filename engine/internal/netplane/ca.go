@@ -10,11 +10,11 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
-	"github.com/vilox-io/vilox/engine/internal/store"
 	"encoding/binary"
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"github.com/vilox-io/vilox/engine/internal/store"
 	"math/big"
 	"net"
 	"os"
@@ -164,73 +164,18 @@ func (c *CA) Leaf(host string) (*tls.Certificate, error) {
 	return leaf, nil
 }
 
-// installDeviceCA installs the host CA where the platform permits it and
-// reports whether the trust store now contains it. Physical Android and iOS
-// devices require a user-confirmed install, so the file is only delivered.
-func installDeviceCA(ctx context.Context, device contracts.Device, caPath string, caPEM []byte, cert *x509.Certificate) (bool, error) {
-	switch device.Platform {
-	case "android":
-		if device.DebugTarget == "" {
-			return false, errors.New("ANDROID_DEBUG_TARGET_REQUIRED")
-		}
-		if device.Kind != "simulator" {
-			return false, adbRun(ctx, device.DebugTarget, "push", caPath, "/sdcard/Download/vilox-ca.crt")
-		}
-		if err := adbRun(ctx, device.DebugTarget, "root"); err != nil {
-			return false, err
-		}
-		if err := adbRun(ctx, device.DebugTarget, "wait-for-device"); err != nil {
-			return false, err
-		}
-		target := "/data/misc/user/0/cacerts-added/" + androidCAName(cert)
-		remote, err := adbOutput(ctx, device.DebugTarget, "shell", "cat", target)
-		if err == nil && bytes.Equal(remote, caPEM) {
-			return true, nil
-		}
-		if err := adbRun(ctx, device.DebugTarget, "push", caPath, "/data/local/tmp/vilox-ca.pem"); err != nil {
-			return false, err
-		}
-		if err := adbRun(ctx, device.DebugTarget, "shell", "mkdir", "-p", "/data/misc/user/0/cacerts-added"); err != nil {
-			return false, err
-		}
-		for _, args := range [][]string{
-			{"shell", "cp", "/data/local/tmp/vilox-ca.pem", target},
-			{"shell", "chmod", "644", target},
-			{"shell", "chown", "system:system", target},
-		} {
-			if err := adbRun(ctx, device.DebugTarget, args...); err != nil {
-				return false, err
-			}
-		}
-		return true, nil
-	case "ios":
-		if device.DebugTarget == "" {
-			return false, errors.New("IOS_SIMULATOR_REQUIRED")
-		}
-		if device.Kind != "simulator" {
-			return false, nil
-		}
-		return true, runTool(ctx, "xcrun", "simctl", "keychain", device.DebugTarget, "add-root-cert", caPath)
-	case "harmony":
-		if device.DebugTarget == "" {
-			return false, errors.New("HARMONY_DEBUG_TARGET_REQUIRED")
-		}
-		remote := "/storage/media/100/local/files/Docs/Download/vilox-ca.pem"
-		if err := runTool(ctx, "hdc", "-t", device.DebugTarget, "file", "send", caPath, remote); err != nil {
-			return false, err
-		}
-		return false, runTool(ctx, "hdc", "-t", device.DebugTarget, "shell", "aa", "start", "-a", "MainAbility", "-b", "com.ohos.certmanager")
+// installDeviceCA delegates the certificate import to the platform provider,
+// which owns how its devices trust a CA: Android simulators are rooted into
+// the system store, iOS simulators go through simctl, and HarmonyOS drives the
+// Certificate Manager UI. Platforms that keep the trust store behind a
+// user-confirmed install report installed=false so the caller surfaces the
+// manual step rather than pretending the CA is trusted.
+func (n *Netplane) installDeviceCA(ctx context.Context, device contracts.Device, caPath string) (bool, error) {
+	provider := n.proxyProvider(device.Platform)
+	if provider == nil {
+		return false, errors.New("CAPTURE_PROVIDER_UNAVAILABLE: " + device.Platform)
 	}
-	return false, nil
-}
-
-func adbRun(ctx context.Context, target string, args ...string) error {
-	return runTool(ctx, "adb", append([]string{"-s", target}, args...)...)
-}
-
-func adbOutput(ctx context.Context, target string, args ...string) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, "adb", append([]string{"-s", target}, args...)...)
-	return cmd.Output()
+	return provider.InstallDeviceCA(ctx, device, caPath)
 }
 
 func runTool(ctx context.Context, name string, args ...string) error {
@@ -239,6 +184,13 @@ func runTool(ctx context.Context, name string, args ...string) error {
 		return fmt.Errorf("%s %s: %s: %w", name, strings.Join(args, " "), strings.TrimSpace(string(output)), err)
 	}
 	return nil
+}
+
+// adbOutput reads a command's stdout for the CA readiness probe, which inspects
+// the trust store directly on rooted Android devices.
+func adbOutput(ctx context.Context, target string, args ...string) ([]byte, error) {
+	cmd := exec.CommandContext(ctx, "adb", append([]string{"-s", target}, args...)...)
+	return cmd.Output()
 }
 
 func androidCAName(cert *x509.Certificate) string {

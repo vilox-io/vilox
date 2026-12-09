@@ -56,4 +56,9 @@ type Provider interface {
 	Reset(context.Context, contracts.Device, ResetRequest) error
 	SetDeviceProxy(context.Context, contracts.Device, string) error
 	ClearDeviceProxy(context.Context, contracts.Device) error
+	// InstallDeviceCA drives the platform's certificate trust path for the
+	// capture host CA. Platforms that cannot write the system trust store
+	// programmatically (physical Android/iOS, and HarmonyOS whose store is
+	// system-only) report installed=false; the caller surfaces the manual step.
+	InstallDeviceCA(context.Context, contracts.Device, string) (bool, error)
 }

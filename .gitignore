@@ -42,3 +42,4 @@ AGENTS.local.md
 # verification evidence and diagnostics are host-local, never committed
 /work/
 .claude/settings.local.json
+/engine/vilox-engine
