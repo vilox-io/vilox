@@ -52,12 +52,13 @@ jobs:
           sys.path.insert(0, str(Path('packaging').resolve()))
           import plugin
           try:
-              sdk, source = plugin.resolve_harmony_sdk()
+              sdk_root, api_dir, source = plugin.resolve_harmony_sdk()
           except SystemExit as error:
               print(error, file=sys.stderr)
               raise SystemExit(1)
           print('HarmonyOS SDK source:', source)
-          print('HarmonyOS SDK path:', sdk)
+          print('HarmonyOS SDK root:', sdk_root)
+          print('HarmonyOS SDK api:', api_dir)
           PY
           xcodebuild -version
           java -version
@@ -80,6 +81,7 @@ jobs:
             --android-sdk "$ANDROID_HOME"
       - name: Build payload
         run: |
+          export OHOS_BASE_SDK_HOME="$PWD/.toolchains/ohos-sdk-26"
           python3 packaging/plugin.py build \
             --output "$RUNNER_TEMP/vilox-release/candidate" \
             --unsigned
