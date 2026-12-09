@@ -1,11 +1,10 @@
 {
   "mcpServers": {
     "vilox": {
-      "command": "./dist/vilox",
+      "command": "vilox",
       "args": [
         "mcp"
-      ],
-      "cwd": "."
+      ]
     }
   }
 }

@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.0.6
+
+- Clarify release-first installation and source-build setup in the README and quickstart docs.
+- Add the step-by-step physical-device signing guide for iOS and HarmonyOS.
+- Resolve the HarmonyOS build SDK from `OHOS_BASE_SDK_HOME` or a locally installed SDK before falling back to the repository-local pinned copy.
+- Move npm lockfiles back to the public npm registry.
+
+## 0.0.5
+
+- Ship unsigned physical-device executors and sign them locally during device preparation.
+- Re-sign the iOS physical runner on demand with locally discovered Apple development certificates.
+- Keep Android and HarmonyOS executor upgrades monotonic and stop auto-uninstalling rejected packages.
+
+## 0.0.4
+
+- Harden release installation, migration, and update guidance for development runtimes.
+- Improve catalog digest behavior for plugin source checkouts.
+
+## 0.0.3
+
+- Publish the first working signed GitHub release line after the initial release pipeline fixes.
+
+## 0.0.2
+
+- Intermediate release attempt superseded by 0.0.3; do not use.
+
 ## 0.0.1
 
 首次公开发布。

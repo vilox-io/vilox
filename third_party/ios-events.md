@@ -64,12 +64,12 @@ Command-A in one record and then the Delete key's string through `typeText` in
 another, with a text-state read between them; clearing `Vilox` left `Vilo`.
 The subsequent Keyboard Clear device event (page `0x07`, usage `0x9c`, from the
 pinned upstream's `FBXCDeviceEvent`/`XCUIDevice+FBHelpers`/`XCUIElement+FBTyping`)
-also failed on Bili: input
+also failed on a mainstream video app: input
 `native_child_920e286f1c1a9da408b483b08b31852d7d25a4d5ea95bb1452b7b3ce770dae4d`
 acknowledged its only submitted record, but the editor remained `手机` and its
 empty-value guard returned `VERIFY_FAILED`; the replacement text was not sent.
 The subsequent single-record Command-A/modifier-release/Delete sequence also
-failed on the focused Bili editor: input
+failed on the focused editor in a mainstream video app: input
 `native_child_4481fd3f0eec82ceb8d82059a9c02aac0a47b7491d68d4b831420ac9fc8fb905`
 completed its clear record, but the value remained `手机`. Separately, input
 `native_child_1976c1e83ba21eda9a59e2a84526d5591e5bafa310d904a64c39e924ce793b03`
@@ -77,7 +77,7 @@ failed its focus-tap readback before clear was ever submitted; a later tree
 showed focus. Neither failure is a successful replacement or an append result.
 
 The current string-deletion and condition-completion changes still need
-runtime qualification: focus transition, real Bili replacement, ordinary,
+runtime qualification: focus transition, real replacement in a mainstream video app, ordinary,
 secure, long, placeholder-equal, empty replacement and append cases require
 actual editor readback. The original forms login's nonempty password
 replacement (`123` to `vilox123`) and wrong-password path remain required.
