@@ -1,6 +1,6 @@
 {
   "name": "vilox",
-  "version": "0.0.6",
+  "version": "0.0.7",
   "description": "Use Vilox through MCP or CLI to verify mobile apps on Android, iOS, and HarmonyOS devices.",
   "author": {
     "name": "Vilox"
