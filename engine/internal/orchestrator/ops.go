@@ -519,6 +519,26 @@ func (o *Orchestrator) appOperation(ctx context.Context, c *cellRun, operation s
 	}
 	stepCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
+	if operation == "launch" && len(providers.SystemDialogs(c.device.Platform)) != 0 {
+		// A declared system modal — capture's WLAN offline warning above all —
+		// owns the focused window while it is up. A launch dispatched beneath it
+		// leaves the target window created but unfocused, and on the emulator
+		// build the executor's focus confirmation then outlives the execute
+		// transport deadline: the client closes the connection and the operation
+		// surfaces as NATIVE_TRANSPORT_FAILED. Answer declared popups before
+		// dispatch so the launch lands on a screen the target can focus on. The
+		// launcher home screen itself is never answered: detection keys on the
+		// dialog's own copy, not its package.
+		for answer := 0; answer < 4; answer++ {
+			screen, err := c.observeTree(stepCtx)
+			if err != nil {
+				return stepOutcome{Err: err}
+			}
+			if !c.settleSystemDialog(stepCtx, screen) {
+				break
+			}
+		}
+	}
 	wire := map[string]any{"app": c.appID}
 	if operation != "terminate" {
 		if args, ok := params["arguments"].(map[string]any); ok && len(args) > 0 {

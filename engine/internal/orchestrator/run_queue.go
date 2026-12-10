@@ -224,6 +224,19 @@ func (o *Orchestrator) executeDeviceBatch(deviceID string, batch []*queuedCell) 
 	// finishDeviceBatch after the last cell of this device batch. Cells only
 	// attach their attempts to this session. A capture conflict is terminal
 	// for the whole batch instead of 348ms into every single cell.
+	//
+	// The gate release and capture teardown below are registered in reverse
+	// order on purpose: deferred calls run last-in-first-out, so the capture
+	// stops first and the gate hands the Mac system proxy to the next iOS
+	// simulator batch only after this batch's endpoint is fully closed. Any
+	// earlier release would overlap both batches on the shared endpoint and
+	// misattribute the previous batch's draining connections to the next one.
+	var releaseGate func()
+	defer func() {
+		if releaseGate != nil {
+			releaseGate()
+		}
+	}()
 	if o.Net != nil {
 		device, liveErr := o.Authority.LiveDevice(ctx, deviceID)
 		if liveErr != nil {
@@ -233,11 +246,15 @@ func (o *Orchestrator) executeDeviceBatch(deviceID string, batch []*queuedCell) 
 			return
 		}
 		// iOS simulators share the Mac system proxy, so only one of them can
-		// hold capture at a time. Queue this batch behind any in-flight iOS
-		// simulator capture instead of failing it, then release the gate when
-		// this batch's capture is torn down. Other platforms never wait here.
+		// capture at a time. The gate covers the entire capture lifecycle —
+		// acquisition through teardown — not just acquisition: handing it to
+		// the next batch before teardown would let the previous batch's
+		// draining connections open against the next batch's device and race
+		// the old endpoint's close with the new listener. The gate releases
+		// only after this batch's capture is fully torn down and its open
+		// connections drained. Other platforms never wait here.
 		if device.Platform == "ios" && device.Kind == "simulator" {
-			releaseGate, gateErr := o.iosSimulatorGate.acquire(ctx)
+			acquired, gateErr := o.iosSimulatorGate.acquire(ctx)
 			if gateErr != nil {
 				for _, item := range batch {
 					if ctx.Err() != nil {
@@ -248,7 +265,7 @@ func (o *Orchestrator) executeDeviceBatch(deviceID string, batch []*queuedCell) 
 				}
 				return
 			}
-			defer releaseGate()
+			releaseGate = acquired
 		}
 		if _, err := o.Net.EnsureRunDevice(ctx, device, batch[0].state.workspace, batch[0].state.run.ID()); err != nil {
 			code := errs.CodeOf(err)
