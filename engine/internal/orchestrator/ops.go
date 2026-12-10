@@ -90,10 +90,10 @@ func (o *Orchestrator) executeOperation(ctx context.Context, c *cellRun, operati
 			return stepOutcome{Err: err}
 		}
 		if !c.caChecked {
-			c.caChecked = true
 			if reason := caNotInstalled(ctx, o.Net, c.device); reason != "" {
 				return stepOutcome{Err: errors.New(reason)}
 			}
+			c.caChecked = true
 		}
 	}
 	switch operation {
@@ -140,7 +140,7 @@ func (o *Orchestrator) executeOperation(ctx context.Context, c *cellRun, operati
 	case "net.request":
 		return o.networkRequest(ctx, c, params)
 	case "net.record.start":
-		return o.networkRecordStart(c, params)
+		return o.networkRecordStart(ctx, c, params)
 	case "net.record.stop":
 		return o.networkRecordStop(c, params)
 	case "net.mock":

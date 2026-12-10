@@ -47,14 +47,103 @@ func (r *fileRun) cellsDone(count int) {
 }
 
 type queuedCell struct {
-	state      *fileRun
-	caseItem   rundir.Case
-	test       workersup.ManifestTest
-	definition workersup.Definition
-	provider   providers.Provider
-	deviceID   string
-	collected  bool
-	applicable bool
+	state         *fileRun
+	caseItem      rundir.Case
+	test          workersup.ManifestTest
+	definition    workersup.Definition
+	provider      providers.Provider
+	deviceID      string
+	collected     bool
+	applicable    bool
+	ensureCapture func(context.Context) (string, error)
+}
+
+// batchCapture owns the capture lifecycle of one device batch. Its zero value
+// is open: batches may lazily create capture through ensure until close runs.
+// One mutex serializes the whole acquisition — the iOS simulator gate acquire
+// plus EnsureRunDevice — against the whole teardown — StopRunDevice plus the
+// gate release. Once close has run, a late capture operation fails instead of
+// recreating a session nobody would release.
+type batchCapture struct {
+	orchestrator *Orchestrator
+	deviceID     string
+	workspace    string
+	runID        string
+
+	mu       sync.Mutex
+	proxy    string
+	macGate  func()
+	closed   bool
+	closeErr error
+}
+
+func newBatchCapture(o *Orchestrator, deviceID, workspace, runID string) *batchCapture {
+	return &batchCapture{orchestrator: o, deviceID: deviceID, workspace: workspace, runID: runID}
+}
+
+// ensure establishes this batch's capture once and returns its proxy address.
+// The critical section covers the full acquisition: a close cannot start
+// StopRunDevice while EnsureRunDevice is still registering the session, and
+// an ensure that enters after close sees closed and never recreates capture.
+func (c *batchCapture) ensure(ctx context.Context) (string, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed {
+		return "", errors.New("RUN_BATCH_CAPTURE_CLOSED")
+	}
+	if c.proxy != "" {
+		return c.proxy, nil
+	}
+	o := c.orchestrator
+	if o == nil || o.Net == nil {
+		return "", errors.New("CAPTURE_UNAVAILABLE")
+	}
+	device, err := o.Authority.LiveDevice(ctx, c.deviceID)
+	if err != nil {
+		return "", err
+	}
+	var release func()
+	if macSystemCaptureDevice(device) {
+		release, err = o.iosSimulatorGate.acquire(ctx)
+		if err != nil {
+			return "", err
+		}
+	}
+	proxy, err := o.Net.EnsureRunDevice(ctx, device, c.workspace, c.runID)
+	if err != nil {
+		if release != nil {
+			release()
+		}
+		return "", err
+	}
+	c.proxy = proxy
+	c.macGate = release
+	return proxy, nil
+}
+
+// close tears the batch capture down inside the same critical section:
+// StopRunDevice completes before the iOS simulator gate is released, so the
+// next simulator batch cannot inherit draining connections on the shared Mac
+// proxy endpoint. The gate handoff only wakes the next waiter; that waiter
+// still serializes its own acquisition through its own batch capture.
+func (c *batchCapture) close(ctx context.Context) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed {
+		return c.closeErr
+	}
+	c.closed = true
+	release := c.macGate
+	c.macGate = nil
+	var result error
+	if c.orchestrator != nil && c.orchestrator.Net != nil {
+		result = c.orchestrator.Net.StopRunDevice(ctx, c.deviceID, c.workspace, c.runID)
+	}
+	c.closeErr = result
+	if release != nil {
+		release()
+	}
+	return result
 }
 
 type deviceQueue struct {
@@ -221,6 +310,21 @@ func (o *Orchestrator) executeDeviceBatch(deviceID string, batch []*queuedCell) 
 	}
 	o.Authority.DescribeDeviceRun(deviceID, batch[0].state.run.ID(), "", "")
 	defer release()
+	capture := newBatchCapture(o, deviceID, batch[0].state.workspace, batch[0].state.run.ID())
+	for _, item := range batch {
+		item.ensureCapture = capture.ensure
+	}
+	// Capture owns device proxy state, so it must close while the batch still
+	// owns the device lease. Registering this defer after defer release() makes
+	// LIFO cleanup run StopRunDevice first and release the device only after
+	// the endpoint is closed. finishDeviceBatch is deferred later still, so its
+	// app terminate runs before capture teardown.
+	defer func() {
+		cleanupCtx := context.WithoutCancel(ctx)
+		if err := capture.close(cleanupCtx); err != nil {
+			slog.Error("release device proxy", "deviceId", deviceID, "error", err)
+		}
+	}()
 	// The batch owns the device under the run's lease, so this is the only
 	// point where the installed copy of the tested App can be aligned with the
 	// exact artifact the run resolved without racing another run. Doing it
@@ -247,42 +351,39 @@ func (o *Orchestrator) executeDeviceBatch(deviceID string, batch []*queuedCell) 
 		return
 	}
 	// Capture is batch-scoped, never cell-scoped: the device proxy, reverse
-	// forward and Mac system proxy are established once here and torn down by
-	// finishDeviceBatch after the last cell of this device batch. Cells only
-	// attach their attempts to this session. A capture conflict is terminal
-	// for the whole batch instead of 348ms into every single cell.
-	//
-	// The gate release and capture teardown below are registered in reverse
-	// order on purpose: deferred calls run last-in-first-out, so the capture
-	// stops first and the gate hands the Mac system proxy to the next iOS
-	// simulator batch only after this batch's endpoint is fully closed. Any
-	// earlier release would overlap both batches on the shared endpoint and
-	// misattribute the previous batch's draining connections to the next one.
-	var releaseGate func()
-	defer func() {
-		if releaseGate != nil {
-			releaseGate()
-		}
-	}()
+	// forward and Mac system proxy are established through this batch's capture
+	// object and torn down by its close after the last cell. Cells only attach
+	// their attempts to this session. A capture conflict is terminal for the
+	// whole batch instead of 348ms into every single cell.
 	if o.Net != nil {
-		device, liveErr := o.Authority.LiveDevice(ctx, deviceID)
-		if liveErr != nil {
+		// Capture is on-demand, never unconditional: a batch whose every cell
+		// uses only the UI must not take over the device proxy or the Mac
+		// system proxy. Switching the Mac proxy for a batch that never decrypts
+		// TLS is what routed the operator's own browser traffic through Vilox
+		// and broke their networking. The workspace state is still refreshed so
+		// attempts can register their flow cursor; refreshing compiles only the
+		// configuration cache and does not open the proxy.
+		needCapture, captureErr := batchCaptureInUse(ctx, o.Net, deviceID, batch)
+		if captureErr != nil {
 			for _, item := range batch {
-				o.markQueuedFailed(item, operationFailure(liveErr))
+				o.markQueuedFailed(item, operationFailure(captureErr))
 			}
 			return
 		}
-		// iOS simulators share the Mac system proxy, so only one of them can
-		// capture at a time. The gate covers the entire capture lifecycle —
-		// acquisition through teardown — not just acquisition: handing it to
-		// the next batch before teardown would let the previous batch's
-		// draining connections open against the next batch's device and race
-		// the old endpoint's close with the new listener. The gate releases
-		// only after this batch's capture is fully torn down and its open
-		// connections drained. Other platforms never wait here.
-		if device.Platform == "ios" && device.Kind == "simulator" {
-			acquired, gateErr := o.iosSimulatorGate.acquire(ctx)
-			if gateErr != nil {
+		if !needCapture {
+			if err := o.Net.RefreshWorkspace(ctx, batch[0].state.workspace); err != nil {
+				for _, item := range batch {
+					o.markQueuedFailed(item, operationFailure(err))
+				}
+				return
+			}
+		}
+		// iOS simulators share the Mac system proxy. capture.ensure owns that
+		// gate for the whole lifecycle and capture.close releases it only after
+		// StopRunDevice has closed this batch's endpoint and drained its open
+		// connections. Other platforms never wait on the shared Mac proxy gate.
+		if needCapture {
+			if _, gateErr := capture.ensure(ctx); gateErr != nil {
 				for _, item := range batch {
 					if ctx.Err() != nil {
 						o.markQueuedCancelled(item)
@@ -292,22 +393,6 @@ func (o *Orchestrator) executeDeviceBatch(deviceID string, batch []*queuedCell) 
 				}
 				return
 			}
-			releaseGate = acquired
-		}
-		if _, err := o.Net.EnsureRunDevice(ctx, device, batch[0].state.workspace, batch[0].state.run.ID()); err != nil {
-			code := errs.CodeOf(err)
-			if code == "" {
-				code = "CAPTURE_UNAVAILABLE"
-			}
-			slog.Error("batch capture unavailable", "deviceId", deviceID, "code", code, "error", err)
-			for _, item := range batch {
-				if ctx.Err() != nil {
-					o.markQueuedCancelled(item)
-					continue
-				}
-				o.markQueuedFailed(item, code)
-			}
-			return
 		}
 	}
 	// Evidence belongs to the run that produced it. Clear it while the write
@@ -327,15 +412,19 @@ func (o *Orchestrator) executeDeviceBatch(deviceID string, batch []*queuedCell) 
 		return
 	}
 	o.publishRunUpdated(batch[0].state.workspace, batch[0].state.run.ID(), rundir.StatusRunning)
-	defer o.finishDeviceBatch(context.WithoutCancel(ctx), deviceID, batch[0].state.workspace, batch[0].state.run.ID(), batch)
+	defer o.finishDeviceBatch(context.WithoutCancel(ctx), deviceID, batch)
 	for _, item := range batch {
 		o.executeQueuedCell(ctx, item)
 	}
 }
 
+func macSystemCaptureDevice(device contracts.Device) bool {
+	return device.Platform == "ios" && device.Kind == "simulator"
+}
+
 // finishDeviceBatch returns the device to the user once every queued cell for
 // this run has finished. The surrounding lease is still held here.
-func (o *Orchestrator) finishDeviceBatch(ctx context.Context, deviceID, workspace, runID string, batch []*queuedCell) {
+func (o *Orchestrator) finishDeviceBatch(ctx context.Context, deviceID string, batch []*queuedCell) {
 	device, err := o.Authority.LiveDevice(ctx, deviceID)
 	if err != nil {
 		slog.Error("read device for batch cleanup", "deviceId", deviceID, "error", err)
@@ -348,11 +437,6 @@ func (o *Orchestrator) finishDeviceBatch(ctx context.Context, deviceID, workspac
 			slog.Warn("skip batch app terminate", "deviceId", deviceID, "appId", appID, "reason", "APP_MANAGEMENT_UNSUPPORTED")
 		} else if err := manager.ExecuteApp(ctx, device, providers.AppRequest{Action: "terminate", AppID: appID}, batchCommands{}); err != nil {
 			slog.Warn("terminate batch app", "deviceId", deviceID, "appId", appID, "error", err)
-		}
-	}
-	if o.Net != nil {
-		if err := o.Net.StopRunDevice(ctx, deviceID, workspace, runID); err != nil {
-			slog.Error("release device proxy", "deviceId", deviceID, "error", err)
 		}
 	}
 }
@@ -535,6 +619,7 @@ func (o *Orchestrator) executeQueuedCell(ctx context.Context, item *queuedCell) 
 		_ = o.ExecuteCell(ctx, CellJob{
 			Run: run, Cell: cell, Definition: item.definition, Test: item.test,
 			CasePath: item.caseItem.Path, WorkspaceID: item.state.workspace, Device: current, Provider: item.provider,
+			EnsureCapture: item.ensureCapture,
 		})
 	}
 }

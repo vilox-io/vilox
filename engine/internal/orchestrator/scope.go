@@ -4,11 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"path/filepath"
+	"strings"
+
 	"github.com/vilox-io/vilox/engine/contracts"
 	"github.com/vilox-io/vilox/engine/internal/netplane"
 	"github.com/vilox-io/vilox/engine/internal/workersup"
-	"path/filepath"
-	"strings"
 )
 
 func declaredMockScopes(config map[string]any) (map[string]any, error) {
@@ -69,14 +70,21 @@ func networkRules(ctx context.Context, d workersup.Definition, t workersup.Manif
 }
 
 // captureInUse reports whether one cell's declared behavior needs the proxy to
-// decrypt TLS: mock rules, capture hosts, environment overrides and tests that
-// assert network facts all imply capture. A cell with none of those only uses
+// decrypt TLS: declared mock scopes, network facts, capture hosts and network
+// environment overrides all imply capture. A cell with none of those only uses
 // the UI and must run without the capture CA.
 func captureInUse(w contracts.Workspace, t workersup.ManifestTest, rules []netplane.Rule) bool {
-	if len(rules) > 0 || t.Options.Network.Scope != "" || t.Options.Network.Environment != nil {
+	if len(rules) > 0 || testCaptureDeclared(t) {
 		return true
 	}
-	if len(w.CaptureHosts) > 0 || w.NetworkEnvironment != nil {
+	if len(w.CaptureHosts) > 0 || networkEnvironmentEffective(w.NetworkEnvironment) {
+		return true
+	}
+	return false
+}
+
+func testCaptureDeclared(t workersup.ManifestTest) bool {
+	if t.Options.Network.Scope != "" || networkEnvironmentEffective(t.Options.Network.Environment) {
 		return true
 	}
 	for _, requirement := range t.Options.Requires {
@@ -92,6 +100,45 @@ func captureInUse(w contracts.Workspace, t workersup.ManifestTest, rules []netpl
 		}
 	}
 	return false
+}
+
+func networkEnvironmentEffective(environment *contracts.NetworkEnvironment) bool {
+	return environment != nil &&
+		(len(environment.HostsOverrides) != 0 || len(environment.RequestHeaderOverrides) != 0 || len(environment.UpstreamCAs) != 0)
+}
+
+// batchCaptureInUse reports whether any runnable cell of this device batch
+// needs the capture plane. Capture is batch-scoped — one device proxy, reverse
+// forward and Mac system proxy per batch — so a single network-dependent cell
+// is enough to require the session for the whole batch. Only a batch whose
+// every cell uses nothing but the UI may run without taking over the proxy.
+//
+// The decision intentionally does not compile every cell's scoped mock rules:
+// Network.Scope is itself the declaration that this cell consumes those rules,
+// and collection has already rejected a missing scope. Manifest signals decide
+// only the per-cell part; workspace capture hosts, enabled scene rules and
+// effective environment overrides come from netplane's durable configuration
+// loader so the batch uses the same facts capture startup would use.
+func batchCaptureInUse(ctx context.Context, n *netplane.Netplane, deviceID string, batch []*queuedCell) (bool, error) {
+	if n == nil {
+		return false, nil
+	}
+	if n.DeviceProxy(deviceID) != "" {
+		return true, nil
+	}
+	configured, err := n.RunCaptureConfigured(ctx, batch[0].state.workspace)
+	if err != nil {
+		return false, err
+	}
+	if configured {
+		return true, nil
+	}
+	for _, item := range batch {
+		if testCaptureDeclared(item.test) {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 func substitute(v any, vars map[string]any) (any, error) {

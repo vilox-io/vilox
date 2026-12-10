@@ -33,9 +33,29 @@ type networkRecordingState struct {
 	count      int64
 }
 
-func (o *Orchestrator) networkRecordStart(c *cellRun, params map[string]any) stepOutcome {
+// ensureNetworkCapture enters the batch-owned capture path for an operation
+// whose network semantics require interception. The recording-prefix entry has
+// no batch closure because it already owns an explicit capture session; there
+// the existing device proxy is enough and this helper preserves that legacy
+// entry point. Traffic before the first lazy operation cannot be reconstructed
+// and is not backfilled into the attempt window.
+func (c *cellRun) ensureNetworkCapture(ctx context.Context) (string, error) {
+	if c.ensureCapture == nil {
+		proxy := c.o.Net.DeviceProxy(c.device.DeviceID)
+		if proxy == "" {
+			return "", errors.New("CAPTURE_UNAVAILABLE")
+		}
+		return proxy, nil
+	}
+	return c.ensureCapture(ctx)
+}
+
+func (o *Orchestrator) networkRecordStart(ctx context.Context, c *cellRun, params map[string]any) stepOutcome {
 	if o.Net == nil {
 		return stepOutcome{Err: errors.New("CAPTURE_UNAVAILABLE")}
+	}
+	if _, err := c.ensureNetworkCapture(ctx); err != nil {
+		return stepOutcome{Err: err}
 	}
 	recording := &networkRecordingState{
 		id:        store.ID("recording"),
@@ -464,6 +484,9 @@ func (o *Orchestrator) networkMock(ctx context.Context, c *cellRun, params map[s
 	if err := netplane.ValidateRules(ctx, rules); err != nil {
 		return stepOutcome{Err: err}
 	}
+	if _, err := c.ensureNetworkCapture(ctx); err != nil {
+		return stepOutcome{Err: err}
+	}
 	registration := mockRegistration{id: store.ID("mock"), rules: rules}
 	c.mocks = append(c.mocks, registration)
 	total := c.applyMocks()
@@ -542,6 +565,9 @@ func (o *Orchestrator) networkReplay(ctx context.Context, c *cellRun, params map
 	if err := netplane.ValidateRules(ctx, rules); err != nil {
 		return stepOutcome{Err: err}
 	}
+	if _, err := c.ensureNetworkCapture(ctx); err != nil {
+		return stepOutcome{Err: err}
+	}
 	registration := mockRegistration{id: store.ID("mock"), rules: rules}
 	c.mocks = append(c.mocks, registration)
 	total := c.applyMocks()
@@ -608,6 +634,9 @@ func (o *Orchestrator) networkCapture(ctx context.Context, c *cellRun, params ma
 	if err := contracts.Validate("NetworkRequestMatch", match); err != nil {
 		return stepOutcome{Err: err}
 	}
+	if _, err := c.ensureNetworkCapture(ctx); err != nil {
+		return stepOutcome{Err: err}
+	}
 	timeout := durationParam(params, 10*time.Second)
 	deadline := time.Now().Add(timeout)
 	for {
@@ -643,9 +672,12 @@ func (o *Orchestrator) networkProxy(ctx context.Context, c *cellRun) stepOutcome
 	if o.Net == nil {
 		return stepOutcome{Err: errors.New("CAPTURE_UNAVAILABLE")}
 	}
-	proxy, err := o.Net.EnsureRunDevice(ctx, c.device, c.workspaceID, c.runID)
+	proxy, err := c.ensureNetworkCapture(ctx)
 	if err != nil {
 		return stepOutcome{Err: err}
+	}
+	if proxy == "" {
+		return stepOutcome{Err: errors.New("CAPTURE_UNAVAILABLE")}
 	}
 	return stepOutcome{Value: contracts.NetworkProxyEndpoint{
 		RouteID:        "route:" + c.device.DeviceID,

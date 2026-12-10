@@ -22,44 +22,46 @@ import (
 // CellJob is one case × device unit handed to the step executor. The run
 // scheduler owns device queues and passes a device that is ready for input.
 type CellJob struct {
-	Run         *rundir.Run
-	Cell        *rundir.Cell
-	Definition  workersup.Definition
-	Test        workersup.ManifestTest
-	CasePath    string
-	WorkspaceID string
-	Device      contracts.Device
-	Provider    providers.Provider
+	Run           *rundir.Run
+	Cell          *rundir.Cell
+	Definition    workersup.Definition
+	Test          workersup.ManifestTest
+	CasePath      string
+	WorkspaceID   string
+	Device        contracts.Device
+	Provider      providers.Provider
+	EnsureCapture func(context.Context) (string, error)
 }
 
 // cellRun is the in-memory attempt behind one attemptId. It is the only state
 // attempt.op needs; steps and results live in the run directory.
 type cellRun struct {
-	o            *Orchestrator
-	runID        string
-	casePath     string
-	workspaceID  string
-	cell         *rundir.Cell
-	definition   workersup.Definition
-	test         workersup.ManifestTest
-	device       contracts.Device
-	provider     providers.Provider
-	workspace    contracts.Workspace
-	inputsRoot   string
-	appID        string
-	appPath      string
-	attemptID    string
-	mu           sync.Mutex
-	nextStep     int
-	failedStep   int
-	flowStartSeq int64
-	flowMu       sync.Mutex
-	observations map[string]contracts.Observation
-	rules        []netplane.Rule
-	mocks        []mockRegistration
-	recordings   map[string]*networkRecordingState
-	evidence     []string
-	caChecked    bool
+	o             *Orchestrator
+	runID         string
+	casePath      string
+	workspaceID   string
+	cell          *rundir.Cell
+	definition    workersup.Definition
+	test          workersup.ManifestTest
+	device        contracts.Device
+	provider      providers.Provider
+	workspace     contracts.Workspace
+	inputsRoot    string
+	appID         string
+	appPath       string
+	ensureCapture func(context.Context) (string, error)
+	attemptID     string
+	mu            sync.Mutex
+	nextStep      int
+	failedStep    int
+	flowStartSeq  int64
+	flowMu        sync.Mutex
+	observations  map[string]contracts.Observation
+	rules         []netplane.Rule
+	mocks         []mockRegistration
+	recordings    map[string]*networkRecordingState
+	evidence      []string
+	caChecked     bool
 }
 
 func (c *cellRun) workspaceSnapshot() WorkspaceSnapshot {
@@ -107,9 +109,10 @@ func (o *Orchestrator) ExecuteCell(ctx context.Context, job CellJob) error {
 		o: o, runID: job.Run.ID(), casePath: job.CasePath, workspaceID: workspace.WorkspaceID,
 		cell: job.Cell, definition: job.Definition, test: job.Test, device: job.Device,
 		provider: job.Provider, workspace: workspace, appID: frozenApp(job.Definition, job.Device.Platform, job.Device.Kind),
-		inputsRoot: inputsRoot,
-		appPath:    job.Run.Plan().App.Path,
-		attemptID:  attemptID, observations: map[string]contracts.Observation{},
+		inputsRoot:    inputsRoot,
+		appPath:       job.Run.Plan().App.Path,
+		ensureCapture: job.EnsureCapture,
+		attemptID:     attemptID, observations: map[string]contracts.Observation{},
 		recordings: map[string]*networkRecordingState{},
 	}
 	job.Cell.Begin()
