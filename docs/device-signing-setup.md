@@ -46,13 +46,16 @@ You need two things in place before `prepare` can sign the Runner:
 
 ### Apple account
 
-A free Apple ID is enough; the paid Apple Developer Program is not required.
-This matches the Appium XCUITest model, where free and paid accounts can both
-sign a helper app onto their own device. The difference that matters in
-practice: paid teams can generate wildcard provisioning profiles
-automatically, while free accounts register a specific App ID and device —
-which is what Vilox needs anyway, so the manual path below is the reliable one
-for everyone.
+A free Apple ID can sign apps onto your own device through Xcode's automatic
+signing flow, but it does not expose the developer-portal path for creating an
+explicit App ID and downloading its provisioning profile. Vilox re-signing
+requires a profile whose `application-identifier` is exactly
+`<team>.dev.vilox.automation.xctrunner`; a wildcard or Xcode-generated
+`XC`/`iOS Team Provisioning` profile is rejected with
+`IOS_SIGNING_PROFILE_APP_ID_MISMATCH`. In practice, the reliable portal path
+below requires a paid Apple Developer Program account. A free account is
+limited to what Xcode automatic signing can produce, which normally does not
+satisfy Vilox's exact-App-ID requirement.
 
 ### Certificate
 
@@ -73,9 +76,12 @@ Developer Mode** on the phone.
 
 The profile's `application-identifier` must end in
 `.dev.vilox.automation.xctrunner` exactly, and its device list must include
-your iPhone's UDID. Xcode's "Automatically manage signing" usually produces
-wildcard/team App IDs rather than this exact one, so the reliable path is the
-Apple developer site:
+your iPhone's UDID. More precisely, Vilox requires it to be exactly
+`<your-team-id>.dev.vilox.automation.xctrunner`; a wildcard profile such as
+`<team>.*` is not accepted for re-signing and fails with
+`IOS_SIGNING_PROFILE_APP_ID_MISMATCH`. Xcode's "Automatically manage signing"
+usually produces wildcard/team App IDs rather than this exact one, so the
+reliable path is the Apple developer site:
 
 1. <https://developer.apple.com/account/resources> → **Identifiers** → **+** →
    **App IDs** → register the bundle ID `dev.vilox.automation.xctrunner`.
@@ -120,8 +126,14 @@ constraint, so installing DevEco Studio is unavoidable for this platform.
 The signing tool itself is a Java program. You need a Java runtime
 (`java` on `PATH`) available when Vilox re-signs the executor. Without it,
 `vilox device prepare` fails with `HARMONY_SIGNING_JAVA_UNAVAILABLE`. Install
-any modern JDK; for example `brew install openjdk` puts a working `java` on
-most macOS systems.
+any modern JDK. Homebrew's `openjdk` formula is keg-only, so after
+`brew install openjdk` either follow its caveat and export the JDK bin
+directory, or install a cask that links `java` into PATH:
+
+```sh
+export PATH="$(brew --prefix openjdk)/bin:$PATH"
+# or: brew install --cask temurin
+```
 
 Following Huawei's own documentation, the manual-signing path is:
 
@@ -175,8 +187,8 @@ The `HARMONY_SIGNING_*` failure codes are listed in
 
 ## Verify it worked
 
-`vilox device prepare --device DEVICE_ID` should print `{"ok": true}`. The
-common failures:
+`vilox device prepare --device DEVICE_ID` should print `{"ok": true}`. Common
+failures:
 
 | Error | Meaning | What to do |
 |---|---|---|
@@ -186,6 +198,9 @@ common failures:
 | `HARMONY_SIGNING_PROFILE_EXPIRED` | profile out of date | regenerate it |
 | `HARMONY_SIGNING_KEYSTORE_PASSWORD_INVALID` / `HARMONY_SIGNING_KEY_PASSWORD_INVALID` | wrong password | re-check plaintext vs encrypted form and `materialDir` |
 | `HARMONY_HAP_INSTALL_REJECTED` | a bundle signed under a different identity is already installed | uninstall it explicitly, then re-prepare |
+
+This table is not exhaustive; see [Device setup](devices.md) and the actual
+error message for less common validation and tool failures.
 
 ## What Vilox does and does not do for you
 

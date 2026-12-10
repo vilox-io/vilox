@@ -52,7 +52,33 @@
 
 `device list` 的 `ca.status` 为 `needs_setup`：设备信任库里没有 Vilox CA，或同名校验值对不上。在用例声明了网络行为（`requires` 含 `network`、用例内 `ctx.net` 规则、或工作区配了 captureHosts）时这会直接拒绝该格运行，message 里带提示 `vilox capture ca --device-id <id>`；手动 `capture start` 不强制检查，但 TLS 解不了密。
 
-处理：`vilox capture ca --device DEVICE_ID`。Android 真机和 iOS 真机只交付文件，需要在设备系统设置里手动完成安装和信任；Harmony 会打开系统证书管理器，需要用户确认。装好后重新看 `device list` 的 `ca` 字段应为 `ready`。
+`unknown` 不是同一类故障：iOS 真机、HarmonyOS、未 root 的 Android 真机没有只读信任库查询路径，`unknown` 属正常；Android 模拟器和 iOS 模拟器可读，能明确返回 `ready` 或 `needs_setup`。
+
+处理：`vilox capture ca --device DEVICE_ID`（所有 capture 命令都需 `--workspace WORKSPACE_ID` 或 `VILOX_WORKSPACE`）。Android 真机只把证书推到 `/sdcard/Download/vilox-ca.crt`，需要在系统设置里手动安装；iOS 真机不推文件到设备，用 AirDrop 或浏览器打开 `vilox.ca` 下载，安装后到 设置 → 通用 → 关于本机 → 证书信任设置 开启完全信任；Harmony 由 Engine 自动驱动系统证书管理器导入。Android 模拟器或 iOS 模拟器装好后重新看 `device list` 的 `ca` 字段应为 `ready`；平台本身读不到信任库的设备仍会是 `unknown`。
+
+### `ANDROID_PROXY_UNREACHABLE` / `ANDROID_PROXY_NOT_APPLIED`
+
+来源：`engine/internal/providers/android/device_proxy.go`。
+
+Android 自动代理写入后，`ANDROID_PROXY_NOT_APPLIED` 表示系统设置没有实际变成目标值；`ANDROID_PROXY_UNREACHABLE` 表示设备侧探测不到 Vilox capture 监听。探测只证明设备能连到 capture 监听，不证明被测 App 会使用系统代理；普通 App 可能忽略全局 `http_proxy`，此时需要在 Wi-Fi 设置里手填 `proxy.address`。
+
+处理：确认真机和 Mac 在同一 Wi-Fi 网段、Mac 局域网 IP 未变化；重新 `vilox capture start --device DEVICE_ID`。真机抓不到流量时检查 App 是否走 Wi-Fi 代理。
+
+### `CAPTURE_IOS_SIMULATOR_EXCLUSIVE`
+
+来源：`engine/internal/netplane/capture.go`。
+
+iOS 模拟器抓包共用唯一的 Mac 系统代理入口，Engine 无法把同一端口上的连接归因到具体模拟器，所以同一时间只允许一台 iOS 模拟器抓包；第二台会失败，而不是静默丢失流量证据。
+
+处理：停止前一台的 `vilox capture stop --device DEVICE_ID`，或等其运行结束后再启动第二台。
+
+### `HARMONY_PROXY_*` / `HARMONY_CERT_*`
+
+来源：`engine/internal/providers/harmony/device_proxy_setup.go`、`engine/internal/providers/harmony/device_ca_setup.go`。
+
+HarmonyOS 代理和 CA 都由 Engine 驱动系统界面自动完成：`HARMONY_PROXY_*` 表示 WLAN 代理导航、输入或保存失败，`HARMONY_CERT_*` 表示证书管理器导航或文件选择失败。
+
+处理：不要假定固定菜单路径；先确认设备已 prepare、屏幕未锁、系统语言在已支持集合内，再重试。若系统 UI 布局不同导致节点缺失，把完整错误码和当时界面树一起反馈。
 
 ### `MAC_PROXY_TAKEN_OVER`
 
@@ -175,6 +201,8 @@ Runtime 目录必须是当前用户拥有、权限为 `0700` 的真实目录，�
 ### `WORKSPACE_REQUIRED`
 
 该方法需要工作区。传 `--workspace WORKSPACE_ID` 或设置 `VILOX_WORKSPACE`。
+
+`vilox capture` 系列命令都属于这类方法；缺工作区时 Engine 侧也可能返回 `CAPTURE_WORKSPACE_REQUIRED`。
 
 ## 无线连接
 

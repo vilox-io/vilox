@@ -10,7 +10,7 @@ Run an app flow on a device or simulator, reproduce it with controlled network
 responses, and see which step failed with the screenshots, logs, and traffic
 from that run.
 
-[简体中文](README.zh-CN.md) · [Install](#install-from-source) · [Quickstart](#quickstart) · [Documentation](#documentation) · [Contributing](CONTRIBUTING.md)
+[简体中文](README.zh-CN.md) · [Install](#install) · [Quickstart](#quickstart) · [Documentation](#documentation) · [Contributing](CONTRIBUTING.md)
 
 </div>
 
@@ -46,7 +46,14 @@ curl -fsSL https://raw.githubusercontent.com/vilox-io/vilox/main/scripts/install
 ```
 
 Use `VILOX_VERSION` to select a specific release or `VILOX_BIN` to choose the
-CLI destination directory. After installation, run:
+CLI destination directory. The default destination is `$HOME/.local/bin`; if
+the installer prints a PATH hint, add it before continuing:
+
+```sh
+export PATH="$HOME/.local/bin:$PATH"
+```
+
+After installation, run:
 
 ```sh
 vilox version
@@ -99,6 +106,12 @@ export PATH="$HOME/bin:$PATH"
 vilox version
 vilox web open
 ```
+
+An unsigned development build has a different macOS code-signing identity from
+a signed release. If installation or update reports
+`RUNTIME_SIGNING_IDENTITY_CHANGED`, follow the
+[development-runtime migration steps](packaging/upgrade.md#migrate-a-development-runtime)
+instead of deleting Studio data.
 
 You can reuse the candidate output path. The build replaces that directory,
 so keep files you want to retain elsewhere.
@@ -159,11 +172,13 @@ and runnable cases.
 
 ## Capture and Mock
 
-In Studio, open **Capture** (抓包) and select a device. Follow the
-[capture guide](docs/capture-and-mock.md) to configure its system proxy and,
-for HTTPS traffic, install and trust the Vilox CA. Use a captured response as
-the starting point for a Mock rule, or declare a rule with `ctx.net.mock()` to
-apply it only during a case run on that device.
+In Studio, open **Capture** (抓包) and select a device. Android and HarmonyOS
+devices write the system proxy automatically; physical iPhones use the
+`proxy.address` shown by `vilox device list` in Wi-Fi proxy settings. For
+HTTPS traffic, install and trust the Vilox CA. Follow the
+[capture guide](docs/capture-and-mock.md) for the exact platform behavior. Use
+a captured response as the starting point for a Mock rule, or declare a rule
+with `ctx.net.mock()` to apply it only during a case run on that device.
 
 In this Lab run, the iOS simulator displays `REST: Mock item` after the case
 replaces the REST response.

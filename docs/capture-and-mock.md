@@ -4,11 +4,11 @@ Vilox 的抓包只用系统代理加一张 Vilox CA。没有设备端 VPN，没�
 
 ## 原理
 
-- Engine 在本机为每台设备开一个固定代理端口（Mac 系统代理用 9100，其余设备从 9101 起按设备分配）。端口就是流量来源。
+- Engine 在本机为每台设备开一个固定代理端口（Mac 系统代理用 9100，其余设备从 9101 起按设备分配）。端口就是流量来源。除 iOS 模拟器共用 9100 外，端口分配按设备身份持久化在 Engine 状态目录的 `ports.json`；物理设备换工作区或重启 Engine 后仍沿用同一端口，Wi-Fi 代理填一次可长期使用。
 - 工作区按 URL 配置抓包范围，启用的 Mock 规则也会捕获其匹配的请求。其他域名的 HTTPS 连接原样转发给原来的代理（例如 Clash）。同一 HTTPS 域名下的不同路径必须先解密才能区分，未选中的路径不会被记录，但同域连接仍会收到 Vilox CA 签发的证书。
 - 抓包边界是 host:port：CONNECT 隧道层只能看到主机和端口，解密之后的请求层再按 URL 的 scheme、路径和查询参数筛选。裸主机名匹配全部端口，`host:port` 只匹配该端口，URL 条目按 scheme 的默认端口（https 443、http 80）或显式端口收敛。
 - Vilox 不操作 Clash 等其他代理软件，也不要求 Mac 信任 Vilox CA。
-- 端口映射、系统代理等在抓包结束或批次结束时由建立它的那一层撤销；Engine 退出后不留东西。CA 例外：装一次永久有效，Vilox 永远不删设备上的 CA。
+- 端口映射、系统代理等在抓包正常结束或批次正常结束时由建立它的那一层撤销。Engine 异常退出时设备代理、反向映射或 Mac 系统代理可能残留；Android 下一次抓包启动会识别 Vilox 自己写入的值并复用保存的原值，HarmonyOS 会在下一次启动时重新驱动 WLAN 代理，iOS 模拟器需在 Mac 系统代理设置里检查残留。CA 例外：装一次永久有效，Vilox 永远不删设备上的 CA。
 
 ## 边界与代价
 
@@ -21,19 +21,19 @@ Vilox 的抓包只用系统代理加一张 Vilox CA。没有设备端 VPN，没�
 | 设备 | 谁设置代理 | 设备上填什么 |
 | --- | --- | --- |
 | Android 模拟器 | Engine 自动写入系统代理（`settings put global http_proxy`），并做 `adb reverse` 让设备回连 Mac | 无需手工填 |
-| Android 真机 | Engine 自动写入系统代理（`settings put global http_proxy`） | 无需手工填 |
+| Android 真机 | Engine 当前自动写入全局系统代理（`settings put global http_proxy`） | 通常无需手工填；但普通 App 可能不读取全局代理（Android 10+ 更常见的是读取 Wi-Fi 接入点级代理），抓不到流量时在 Wi-Fi 设置里手填 `proxy.address` |
 | iOS 模拟器 | Engine 运行期间临时把 Mac 系统代理指向自己，结束恢复原值 | 无需手工填 |
 | iOS 真机 | 手工 | Wi-Fi 代理填 Mac 局域网 IP + 设备端口 |
-| HarmonyOS 模拟器 | Engine 建立固定端口反向映射（`hdc rport`），结束撤销 | WLAN 代理填 `127.0.0.1:<端口>` |
-| HarmonyOS 真机 | 手工 | WLAN 代理填 Mac 局域网 IP + 设备端口 |
+| HarmonyOS 模拟器 | Engine 建立固定端口反向映射（`hdc rport`），并驱动系统 WLAN 设置写入代理，结束撤销 | 无需手工填 |
+| HarmonyOS 真机 | Engine 驱动系统 WLAN 设置写入代理，结束恢复为 None | 无需手工填 |
 
-`vilox device list` 输出里每台设备的 `proxy.address` 和 `proxy.hint` 会给出当前应填的地址和提示。运行中 Mac 系统代理被别的程序改走，Engine 报 `MAC_PROXY_TAKEN_OVER` 并停止抓包，不抢回。
+`vilox device list` 输出里每台设备的 `proxy.address` 和 `proxy.hint` 会给出当前应填的地址和提示。运行中 Mac 系统代理被别的程序改走，Engine 报 `MAC_PROXY_TAKEN_OVER` 并停止抓包，不抢回。iOS 模拟器共用同一个 Mac 系统代理入口，同一时间只能抓一台；第二台会报 `CAPTURE_IOS_SIMULATOR_EXCLUSIVE`，需停止前一台或等其结束。
 
-Android 自动代理在写入前把设备原有 `http_proxy` 保存到 Engine 状态目录的 `device_proxy.json`，停止时恢复原值；原值为空或 `:0` 才写回 `:0`。如果 Engine 异常退出，设备上的代理会残留，下一次抓包启动会识别 Vilox 自己写入的值并复用保存的原值，不会把残留值当成用户代理。写入完成后 Engine 会从设备侧探测一次 capture 监听的 CA 端点；设备与 Mac 不在同一网段或 Mac 局域网 IP 已变化时，启动会报 `ANDROID_PROXY_UNREACHABLE`，而不是静默抓到零流量。设备没有 `nc` 时跳过探测并记录警告。
+Android 自动代理在写入前把设备原有 `http_proxy` 保存到 Engine 状态目录的 `device_proxy.json`，停止时恢复原值；原值为空或 `:0` 才写回 `:0`。如果 Engine 异常退出，设备上的代理会残留，下一次抓包启动会识别 Vilox 自己写入的值并复用保存的原值，不会把残留值当成用户代理。写入完成后 Engine 会从设备侧探测一次 capture 监听的 CA 端点；设备与 Mac 不在同一网段或 Mac 局域网 IP 已变化时，启动会报 `ANDROID_PROXY_UNREACHABLE`，而不是静默抓到零流量。这个探测只证明设备能连到 Vilox 的 capture 监听，不证明被测 App 会使用系统代理。设备没有 `nc` 时跳过探测并记录警告。
 
 ## CA
 
-一张 Vilox CA 在所有设备间共用。跑用例时 Engine 只检测不自动安装，`device list` 的 `ca` 字段给出状态：`ready` 已信任、`needs_setup` 缺失、`unknown` 该平台无特权路径读不到。安装是显式操作：
+一张 Vilox CA 在所有设备间共用。跑用例时 Engine 只检测不自动安装，`device list` 的 `ca` 字段给出状态：`ready` 已信任、`needs_setup` 缺失、`unknown` 该平台无特权路径读不到。Android 模拟器和 iOS 模拟器可以读出 `ready`/`needs_setup`；iOS 真机、HarmonyOS、未 root 的 Android 真机读不到信任库，`unknown` 是正常状态。只有 `needs_setup` 会阻止声明了网络行为的用例；`unknown` 不会替代用户确认，但不会直接拒绝运行。安装是显式操作：
 
 ```sh
 vilox capture ca --device DEVICE_ID
@@ -41,17 +41,19 @@ vilox capture ca --device DEVICE_ID
 
 各端的实际行为（`engine/internal/netplane/ca.go`）：
 
-- Android 模拟器：Engine 直接写入用户 CA  store（需 root 的 adb）。
-- Android 真机：证书推到 `/sdcard/Download/vilox-ca.crt`，用户在系统设置里手动安装。
+- Android 模拟器：Engine 直接写入用户 CA store（通过 `adb root`）。
+- Android 真机：证书推到 `/sdcard/Download/vilox-ca.crt`，`installed=false`，用户在系统设置里手动安装。
 - iOS 模拟器：`simctl keychain add-root-cert` 直接写入信任库。
-- iOS 真机：只交付文件，用户在系统里手动安装并信任。
-- HarmonyOS：证书发送到 Download 目录并打开系统证书管理器，用户确认安装。
+- iOS 真机：vilox 不推文件到设备，`installed=false`；命令返回的 `file` 是 Mac 上的 CA 路径。用 AirDrop 传给设备，或先填好代理再在设备浏览器打开 `vilox.ca` 下载。安装描述文件后，还要到 设置 → 通用 → 关于本机 → 证书信任设置 开启对 Vilox CA 的完全信任。
+- HarmonyOS：证书发送到 Download 目录，并由 Engine 通过 UiTest 自动驱动系统证书管理器导入；设备语言/布局差异或选择器缺失导致流程失败时返回 `HARMONY_CERT_*` 错误。
 
 ## 开始抓包
 
 ```sh
 vilox capture start --device DEVICE_ID
 ```
+
+所有 `vilox capture` 命令都需要工作区：传 `--workspace WORKSPACE_ID` 或设置 `VILOX_WORKSPACE`。
 
 返回设备应使用的代理地址。之后正常操作 App，流量就进了 Engine。
 

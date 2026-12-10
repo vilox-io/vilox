@@ -80,7 +80,7 @@ Vilox 发布的鸿蒙和 iOS 真机执行器**都是未签名产物**。这不�
 
 **HarmonyOS**：执行器由 `entry` 和 `ohosTest` 两个未签名 HAP 组成。材料用 DevEco Studio 生成：File → Project Structure → Signing Configs，勾选自动生成后，`.p12`/`.cer`/`.p7b` 落在 `~/.ohos/config/`，描述文件覆盖的设备 UDID 由你在 AppGallery Connect 或 DevEco 设备管理里登记。`storePassword`/`keyPassword` 支持两种写法：明文，或直接从 DevEco 的 build-profile.json5 里拷贝的加密 hex 值（此时必须同时给出 `materialDir`，vilox 按 hvigor 相同的派生方式在本机内存里解密，不落盘）。推荐直接拷加密值——它和 DevEco 自己保管密码的方式一致，避免一份新的明文密码。
 
-prepare 时 vilox 先做三个校验再签名：描述文件必须验证为 debug 类型、`bundle-name` 精确等于执行器包名 `dev.vilox.mobile`、目标设备 UDID 在 `device-ids` 里、且在有效期内。然后对两个 HAP 的冻结副本调 `hap-sign-tool sign-app` 本机加签成对安装，载荷原件永不修改。校验或签名失败报具体错误码：`HARMONY_SIGNING_CONFIG_REQUIRED`（未配置）、`HARMONY_SIGNING_PROFILE_DEVICE_NOT_COVERED`（描述文件不含该设备）、`HARMONY_SIGNING_PROFILE_EXPIRED`、`HARMONY_SIGNING_PROFILE_BUNDLE_MISMATCH`、`HARMONY_SIGNING_KEYSTORE_PASSWORD_INVALID`/`HARMONY_SIGNING_KEY_PASSWORD_INVALID`（密码错误）。
+prepare 时 vilox 先验证描述文件本身，再做四项检查：类型必须是 debug、`bundle-name` 精确等于执行器包名 `dev.vilox.mobile`、目标设备 UDID 在 `device-ids` 里、且在有效期内。然后对两个 HAP 的冻结副本调 `hap-sign-tool sign-app` 本机加签成对安装，载荷原件永不修改。校验或签名失败报具体错误码：`HARMONY_SIGNING_CONFIG_REQUIRED`（未配置）、`HARMONY_SIGNING_PROFILE_TYPE_INVALID`（不是 debug 描述文件）、`HARMONY_SIGNING_PROFILE_DEVICE_NOT_COVERED`（描述文件不含该设备）、`HARMONY_SIGNING_PROFILE_EXPIRED`、`HARMONY_SIGNING_PROFILE_BUNDLE_MISMATCH`、`HARMONY_SIGNING_KEYSTORE_PASSWORD_INVALID`/`HARMONY_SIGNING_KEY_PASSWORD_INVALID`（密码错误）。
 
 密码传递的边界如实说明：hap-sign-tool 只接受两种密码输入——命令行参数，或交互式终端。后台 Engine 没有终端，所以 vilox 用文档化的非交互命令行模式；签名进程存活的约一秒内，密码对同机其他用户的进程列表可见。配置文件保持 0600 权限就是这个原因。这是华为工具的固有限制，与 DevEco 构建时完全相同。
 

@@ -43,10 +43,18 @@ curl -fsSL https://raw.githubusercontent.com/vilox-io/vilox/main/scripts/install
 
 用 `VILOX_VERSION` 指定版本，或用 `VILOX_BIN` 指定 CLI 安装目录。安装完成后运行：
 
+默认安装目录是 `$HOME/.local/bin`；如果安装器提示补 PATH，先执行：
+
+```sh
+export PATH="$HOME/.local/bin:$PATH"
+```
+
 ```sh
 vilox version
 vilox web open
 ```
+
+之后升级到新版 Vilox 时运行 `vilox update`。CLI 会下载当前机器的签名发布包，校验发布者签名，并原位替换已安装 Runtime。
 
 迁移和更新细节见[发布安装与迁移指南](packaging/upgrade.md#install-from-github-releases)。
 
@@ -81,6 +89,10 @@ export PATH="$HOME/bin:$PATH"
 vilox version
 vilox web open
 ```
+
+`--unsigned` 开发包与已安装的签名发布版属于不同的 macOS 代码签名身份。若安装或更新报
+`RUNTIME_SIGNING_IDENTITY_CHANGED`，按[开发 Runtime 迁移步骤](packaging/upgrade.md#migrate-a-development-runtime)处理，
+不要删除 Studio 数据。
 
 候选包可以复用输出路径。构建会替换该目录，需要保留的文件请放在其他位置。
 `vilox web open` 会按需启动本地 Engine，并在浏览器中打开 Studio。
@@ -135,8 +147,9 @@ vilox web open
 
 ## 抓包与 Mock
 
-在 Studio 中打开「抓包」并选择设备。按[抓包指南](docs/capture-and-mock.md)配置系统代理，
-抓取 HTTPS 时还需安装并信任 Vilox CA。可以把一条真实响应作为 Mock 规则的起点，
+在 Studio 中打开「抓包」并选择设备。Android 和 HarmonyOS 会自动写系统代理；iPhone 真机按
+`vilox device list` 输出的 `proxy.address` 在 Wi-Fi 代理里手填。抓取 HTTPS 时还需安装并信任 Vilox CA。
+具体平台行为见[抓包指南](docs/capture-and-mock.md)。可以把一条真实响应作为 Mock 规则的起点，
 也可以通过 `ctx.net.mock()` 声明规则，让它仅在用例于该设备上运行时生效。
 
 下图中，Lab 用例替换了 REST 响应，iOS 模拟器上的 App 显示 `REST: Mock item`。

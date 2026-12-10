@@ -4,7 +4,7 @@
 
 ## 1. 安装 Vilox
 
-优先按[安装发布版](../README.zh-CN.md#安装发布版)安装；只有需要开发或验证本地改动时才按[源码构建](../README.zh-CN.md#源码构建)自行构建。确认 `vilox version` 能显示版本，`vilox web open` 能打开浏览器中的 Studio。
+优先按[安装发布版](../README.zh-CN.md#安装发布版)安装；只有需要开发或验证本地改动时才按[源码构建](../README.zh-CN.md#源码构建)自行构建。发布版默认把 CLI 放在 `$HOME/.local/bin`，如果安装器提示补 PATH，先运行 `export PATH="$HOME/.local/bin:$PATH"`。确认 `vilox version` 能显示版本，`vilox web open` 能打开浏览器中的 Studio。
 
 ## 2. 注册工作区并安装测试 App
 
@@ -32,7 +32,7 @@ vilox device prepare --device-id DEVICE_ID
 vilox app install --device-id DEVICE_ID --path app-debug.apk
 ```
 
-要验证 HTTPS 请求时，按[抓包指南](capture-and-mock.md)配置代理、抓包域名和设备 CA。
+要验证 HTTPS 请求时，按[抓包指南](capture-and-mock.md)配置抓包域名和设备 CA。Android 和 HarmonyOS 会自动写系统代理；iPhone 真机按 `vilox device list` 输出的 `proxy.address` 在 Wi-Fi 代理里手填；Android 真机若抓不到流量，也可能需要在 Wi-Fi 设置里手填同一地址。
 
 ## 3. 编写并运行首屏用例
 

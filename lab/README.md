@@ -109,19 +109,22 @@ receive no proxy launch argument and do not set a per-app proxy:
   forwarding for the capture session.
 - iOS simulator: Engine sets the Mac system proxy while capture is active and
   restores it afterwards.
-- HarmonyOS emulator: Engine maps a fixed HDC reverse port. Enter
-  `127.0.0.1:<port>` once in the emulator WLAN proxy settings.
-- Android, HarmonyOS and iPhone physical devices: enter `<Mac LAN IP>:<port>`
-  in the device's network proxy settings. Use the address in `vilox device list`.
+- HarmonyOS emulator and physical devices: Engine drives the system WLAN proxy
+  through UiTest. Emulator traffic reaches the Mac through a fixed HDC reverse
+  port, and Engine fills `127.0.0.1:<port>` inside the device; physical devices
+  use the Mac LAN address directly.
+- Android physical devices: Engine writes the Android global `http_proxy`, but
+  ordinary apps may not read it (Android 10+ commonly uses the Wi-Fi network's
+  proxy). If traffic does not appear, enter `<Mac LAN IP>:<port>` manually in
+  the Wi-Fi proxy settings. Use the address in `vilox device list`.
+- iPhone physical devices: enter `<Mac LAN IP>:<port>` manually in the Wi-Fi
+  proxy settings. Use the address in `vilox device list`.
 
 The HarmonyOS emulator reverse mapping exists only while capture is active;
-Engine removes it when capture stops or closes. The saved WLAN proxy entry then
-points at a closed device-side route until the next capture session.
-
-The exact HarmonyOS WLAN proxy menu path is not confirmed in the available
-official material. Open the WLAN settings for the connected network and use the
-proxy entry shown by that system build; do not assume a version-specific menu
-path.
+Engine removes it when capture stops or closes. Engine also drives the WLAN
+proxy back to `None` when capture stops normally. An abnormal Engine exit can
+leave the proxy or reverse route behind; the next capture start re-drives the
+settings.
 
 See [COVERAGE.md](COVERAGE.md) for the scene matrix and the distinction
 between interaction, decoder state, pixel evidence and visual/model review.
