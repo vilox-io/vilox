@@ -2,6 +2,7 @@ package orchestrator
 
 import (
 	"context"
+	"log/slog"
 	"slices"
 
 	"github.com/vilox-io/vilox/engine/contracts"
@@ -162,9 +163,43 @@ func (c *cellRun) dismissSystemDialogs(ctx context.Context, observation contract
 		}
 		x := (bounds[0] + bounds[2]) / 2
 		y := (bounds[1] + bounds[3]) / 2
+
+		// The platform owns how a system overlay is answered. Harmony's
+		// declared popups are sceneboard UIExtension surfaces the executor's
+		// act path cannot settle (no focused window carries the overlay's
+		// bundle), so the provider drives the foreground tap through its shell
+		// channel. Platforms without such a channel fall through to the
+		// executor, whose own admission still governs the press.
+		if answerer, ok := c.provider.(interface {
+			DismissSystemDialog(context.Context, contracts.Device, int64, int64) (bool, error)
+		}); ok {
+			answered, err := answerer.DismissSystemDialog(ctx, c.device, x, y)
+			switch {
+			case err != nil:
+				slog.WarnContext(ctx, "system dialog answer channel failed",
+					"runId", c.runID, "button", dialog.ButtonID, "error", err)
+			case answered:
+				dismissed = true
+				slog.InfoContext(ctx, "system dialog answered",
+					"runId", c.runID, "button", dialog.ButtonID, "x", x, "y", y)
+			}
+			continue
+		}
+
 		sequence, err := c.nextSequence()
 		if err != nil {
 			return dismissed
+		}
+		// The command mirrors the device-act path exactly: the app is the live
+		// foreground owner of this frame, the point target is the executor's
+		// array form, and the timeout keeps a wedged read inside one bounded
+		// operation instead of hanging the step's own deadline.
+		params := map[string]any{
+			"app":       observation.AppContext,
+			"target":    map[string]any{"point": []int64{x, y}},
+			"action":    map[string]any{"kind": "tap"},
+			"capture":   "none",
+			"timeoutMs": int64(15000),
 		}
 		command := contracts.NativeCommand{
 			ProtocolVersion: contracts.NativeProtocolVersion,
@@ -172,22 +207,25 @@ func (c *cellRun) dismissSystemDialogs(ctx context.Context, observation contract
 			SessionID:       c.device.SessionID,
 			Sequence:        sequence,
 			Operation:       "act",
-			Params: map[string]any{
-				"protocolVersion": contracts.NativeProtocolVersion,
-				"sessionId":       c.device.SessionID,
-				"sequence":        sequence,
-				"app":             observation.AppContext,
-				"target":          map[string]any{"x": x, "y": y},
-				"action":          map[string]any{"kind": "tap"},
-				"capture":         "none",
-			},
+			Params:          params,
+			TimeoutMs:       15000,
 		}
 		// A dismissal failure is deliberately silent toward the step outcome:
 		// the caller's next observation still sees the dialog and reports
 		// OBSERVATION_SYSTEM_DIALOG exactly as it would without this pass,
 		// so nothing is masked.
-		if reply, err := c.provider.Execute(ctx, c.device, command); err == nil && reply.Status == "completed" {
+		reply, err := c.provider.Execute(ctx, c.device, command)
+		switch {
+		case err != nil:
+			slog.WarnContext(ctx, "system dialog answer transport failed",
+				"runId", c.runID, "button", dialog.ButtonID, "error", err)
+		case reply.Status != "completed":
+			slog.WarnContext(ctx, "system dialog answer not completed",
+				"runId", c.runID, "button", dialog.ButtonID, "status", reply.Status, "code", reply.Code)
+		default:
 			dismissed = true
+			slog.InfoContext(ctx, "system dialog answered",
+				"runId", c.runID, "button", dialog.ButtonID, "x", x, "y", y)
 		}
 	}
 	return dismissed

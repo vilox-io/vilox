@@ -266,6 +266,24 @@ func (p *Provider) leaveSettings(ctx context.Context, d contracts.Device) {
 	}
 }
 
+// DismissSystemDialog answers a declared OS popup through the shell UiTest
+// channel rather than the executor's act path. The dialogs this platform
+// declares — the WLAN offline warning above all — are sceneboard UIExtension
+// overlays: the executor's act read locates a focused window by bundle name,
+// which the overlay never provides, so the act path cannot settle there. The
+// shell `uitest uiInput click` primitive drives the foreground window
+// regardless of bundle identity, which is exactly what answering a system
+// overlay requires, and is the same channel this provider already relies on
+// to navigate the Settings proxy flow. Detection and button identity stay in
+// the orchestrator; this method only lands the tap it was given.
+func (p *Provider) DismissSystemDialog(ctx context.Context, d contracts.Device, x, y int64) (bool, error) {
+	if _, err := p.shell(ctx, d, []string{"uitest", "uiInput", "click",
+		strconv.FormatInt(x, 10), strconv.FormatInt(y, 10)}); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
 func sleepCtx(ctx context.Context, ms int) error {
 	timer := time.NewTimer(time.Duration(ms) * time.Millisecond)
 	defer timer.Stop()
