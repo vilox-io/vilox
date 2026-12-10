@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -181,6 +182,23 @@ func (p *Provider) physicalRunnerProcess(ctx context.Context, r contracts.Prepar
 // A Runner process left installed and running by a previous Engine process is
 // replaced, not refused.
 func (p *Provider) stopPhysicalRunner(ctx context.Context, r contracts.PreparationRecord) error {
+	udid, simulator, targetErr := iosTarget(r.BaseDevice)
+	if targetErr != nil || simulator || r.BaseDevice.DebugTarget != udid {
+		return errors.New("IOS_PHYSICAL_RUNNER_TARGET_REQUIRED")
+	}
+	// The device process and its Mac-side xcodebuild host are one runner.
+	// Terminating only the device half leaves a live host holding the
+	// testmanagerd channel: the next xcodebuild then loses the launcher's
+	// handshake and exits before the first hello, which is exactly the
+	// first-prepare-fails/second-succeeds shape a leftover host produces.
+	// Simulator preparation already reaps these hosts; physical owns the same.
+	raw, err := providers.Run(ctx, providers.Command{Tool: p.processTool, Args: []string{"-axo", "pid=,command="}, Timeout: 3 * time.Second})
+	if err != nil {
+		return fmt.Errorf("IOS_PHYSICAL_RUNNER_STOP_FAILED: %w", err)
+	}
+	if err := stopLeftoverRunnerHosts(ctx, leftoverRunnerHosts(raw, udid, os.Getpid())); err != nil {
+		return err
+	}
 	_, process, err := p.physicalRunnerProcess(ctx, r)
 	if err != nil {
 		return err
@@ -188,14 +206,44 @@ func (p *Provider) stopPhysicalRunner(ctx context.Context, r contracts.Preparati
 	if process == nil {
 		return nil
 	}
-	udid, simulator, err := iosTarget(r.BaseDevice)
-	if err != nil || simulator || r.BaseDevice.DebugTarget != udid {
-		return errors.New("IOS_PHYSICAL_RUNNER_TARGET_REQUIRED")
-	}
 	if err := p.terminatePhysicalProcess(ctx, udid, process.PID, providers.Run); err != nil {
 		return fmt.Errorf("IOS_PHYSICAL_RUNNER_STOP_FAILED: %w", err)
 	}
-	return nil
+	// devicectl terminate only posts the signal; the receipt does not prove
+	// the process is gone. The replacement runner binds one fixed tunnel
+	// port, so launching before the exit completes loses the bind and the
+	// launcher exits before hello. Confirm the exit against the live process
+	// inventory within this preparation's own deadline.
+	return p.confirmPhysicalProcessExit(ctx, r, process.PID)
+}
+
+// confirmPhysicalProcessExit reads the device process inventory until the
+// exact terminated PID is absent or the caller's deadline ends preparation
+// anyway. devicectl reports the termination of a large or busy process
+// before the kernel finishes tearing it down; the readback is the only
+// authoritative evidence the fixed runner port is free again.
+func (p *Provider) confirmPhysicalProcessExit(ctx context.Context, r contracts.PreparationRecord, pid int64) error {
+	for {
+		inventory, err := p.inspectPhysicalApp(ctx, r.BaseDevice, runnerBundleID)
+		if err != nil {
+			return err
+		}
+		alive := false
+		for _, process := range inventory.processes {
+			if process.PID == pid {
+				alive = true
+				break
+			}
+		}
+		if !alive {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(200 * time.Millisecond):
+		}
+	}
 }
 
 // The caller supplies a PID from its fresh app-scoped inventory. This check

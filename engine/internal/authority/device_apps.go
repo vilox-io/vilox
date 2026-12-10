@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"time"
 
 	"github.com/vilox-io/vilox/engine/contracts"
 	"github.com/vilox-io/vilox/engine/internal/providers"
@@ -50,6 +51,42 @@ func (a *Authority) RunApp(ctx context.Context, id, action, appID, path string) 
 		if err != nil {
 			return AppResult{}, err
 		}
+	}
+	// A prepared device already has a native execution session driving it:
+	// the runner remembers which App it activated last, and observe/act
+	// resolve their context from that memory. Launching through the platform
+	// channel beside the executor leaves that memory pointing at the wrong
+	// App, so every later context read answers for an App the screen is not
+	// showing. On a prepared device launch must travel the execution lane
+	// (activate preserves a running App and starts a stopped one); the
+	// platform manager remains the only lane before preparation exists.
+	// Only iOS exposes the activate lifecycle operation over the executor;
+	// the other platforms keep their platform launch lane here.
+	if request.Action == "launch" && device.Platform == "ios" && device.SessionID != "" {
+		sequence, seqErr := a.NextNativeSequence(device.DeviceID)
+		if seqErr != nil {
+			return AppResult{}, seqErr
+		}
+		reply, execErr := a.providers[device.Platform].Execute(ctx, device, contracts.NativeCommand{
+			ProtocolVersion: contracts.NativeProtocolVersion,
+			RequestID:       "app-launch-" + sequence,
+			SessionID:       device.SessionID,
+			Sequence:        sequence,
+			Operation:       "activate",
+			Params:          map[string]any{"app": request.AppID},
+			TimeoutMs:       int64((15 * time.Second).Milliseconds()),
+		})
+		if execErr != nil {
+			return AppResult{}, execErr
+		}
+		if reply.Status != "completed" {
+			code := reply.Code
+			if code == "" {
+				code = "NATIVE_LIFECYCLE_FAILED"
+			}
+			return AppResult{}, errors.New(code)
+		}
+		return AppResult{DeviceID: device.DeviceID, AppID: request.AppID, Action: request.Action}, nil
 	}
 	if err = manager.ExecuteApp(ctx, device, request, appCommands{}); err != nil {
 		return AppResult{}, err
