@@ -169,6 +169,22 @@ func Collect(request CollectRequest) (Collection, error) {
 		}
 	}
 
+	// Collection can resolve an asset from a computed value during registration.
+	// Freeze the exact paths it read alongside the sources found statically.
+	for _, name := range request.InputRefs {
+		relative, err := cleanRelativePath(name)
+		if err != nil {
+			return Collection{}, err
+		}
+		if sources[relative] {
+			continue
+		}
+		if _, err := readWithinRoot(realRoot, relative); err != nil {
+			return Collection{}, err
+		}
+		sources[relative] = true
+	}
+
 	for name := range mockNames {
 		matches, err := findMockFiles(realRoot, name)
 		if err != nil {

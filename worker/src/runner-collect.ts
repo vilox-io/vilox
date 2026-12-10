@@ -296,10 +296,15 @@ async function collectAuthored(
         `test ${JSON.stringify(test.title)}, scope ${JSON.stringify(scope)}`,
       );
   }
+  // The configuration bundle is not imported during attempt registration, so
+  // only assets read from the authored bundle need to be present there.
+  const inputRefs = [...(r.inputRefs ?? [])].sort();
+  const snapshotInputRefs = inputRefs.length > 0 ? { inputRefs } : {};
   const data: Snapshot = {
     bundle: Buffer.from(bytes).toString("base64"),
     manifest: r.tests.map(manifest),
     config: frozenConfig,
+    ...snapshotInputRefs,
   };
   if (data.manifest.length === 0) throw new Error("No registered tests");
   const value = JSON.parse(JSON.stringify(data, checkedJSONValue));
@@ -307,6 +312,7 @@ async function collectAuthored(
   return {
     snapshotPath: out,
     manifest: value.manifest,
+    ...snapshotInputRefs,
   };
 }
 

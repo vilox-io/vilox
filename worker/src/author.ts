@@ -111,11 +111,18 @@ export function asset(path: string): Buffer {
   const r = runtime();
   if (!path || path.startsWith("/") || path.split(/[\\/]/).includes(".."))
     throw new Error("Asset must be inside workspace");
-  const full = realpathSync(resolve(r.root, path));
-  const rel = relative(realpathSync(r.root), full);
+  const root = realpathSync(r.root);
+  const requested = resolve(root, path);
+  const full = realpathSync(requested);
+  const rel = relative(root, full);
   if (rel === ".." || rel.startsWith(".." + sep))
     throw new Error("Asset escapes workspace");
-  return readFileSync(full);
+  const contents = readFileSync(full);
+  if (r.mode === "collect") {
+    const ref = relative(root, requested).split(sep).join("/");
+    (r.inputRefs ??= new Set<string>()).add(ref);
+  }
+  return contents;
 }
 export const data = {
   csv: (path: string) => csv(asset(path).toString("utf8")),

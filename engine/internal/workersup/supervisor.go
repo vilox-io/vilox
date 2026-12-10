@@ -2,12 +2,12 @@ package workersup
 
 import (
 	"context"
-	"github.com/vilox-io/vilox/engine/contracts"
-	"github.com/vilox-io/vilox/engine/internal/processgroup"
-	"github.com/vilox-io/vilox/engine/internal/store"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/vilox-io/vilox/engine/contracts"
+	"github.com/vilox-io/vilox/engine/internal/processgroup"
+	"github.com/vilox-io/vilox/engine/internal/store"
 	"io"
 	"os"
 	"os/exec"
@@ -36,13 +36,15 @@ type ManifestTest struct {
 	} `json:"options"`
 }
 type Snapshot struct {
-	Manifest []ManifestTest `json:"manifest"`
-	Config   map[string]any `json:"config"`
+	Manifest  []ManifestTest `json:"manifest"`
+	Config    map[string]any `json:"config"`
+	InputRefs []string       `json:"inputRefs,omitempty"`
 }
 type Definition struct {
 	SnapshotPath string
 	Manifest     []ManifestTest
 	Config       map[string]any
+	InputRefs    []string
 	Env          map[string]string
 	EnvHash      string
 }
@@ -163,7 +165,7 @@ func (s *Supervisor) collect(ctx context.Context, root string, request map[strin
 	if e = json.Unmarshal(raw, &snap); e != nil {
 		return Definition{}, e
 	}
-	return Definition{SnapshotPath: snapshot, Manifest: snap.Manifest, Config: snap.Config, Env: copyEnvironment(env), EnvHash: HashEnvironment(env)}, nil
+	return Definition{SnapshotPath: snapshot, Manifest: snap.Manifest, Config: snap.Config, InputRefs: snap.InputRefs, Env: copyEnvironment(env), EnvHash: HashEnvironment(env)}, nil
 }
 
 // AdoptSnapshot copies an archived snapshot into supervisor ownership and
@@ -193,7 +195,7 @@ func (s *Supervisor) AdoptSnapshot(snapshotPath string, env map[string]string) (
 		_ = os.RemoveAll(dir)
 		return Definition{}, err
 	}
-	return Definition{SnapshotPath: snapshot, Manifest: snap.Manifest, Config: snap.Config, Env: copyEnvironment(env), EnvHash: HashEnvironment(env)}, nil
+	return Definition{SnapshotPath: snapshot, Manifest: snap.Manifest, Config: snap.Config, InputRefs: snap.InputRefs, Env: copyEnvironment(env), EnvHash: HashEnvironment(env)}, nil
 }
 
 // ReleaseDefinition removes the collection snapshot behind d. The caller that

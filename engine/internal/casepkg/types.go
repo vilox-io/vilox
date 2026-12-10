@@ -66,6 +66,7 @@ type Collection struct {
 type CollectRequest struct {
 	Root         string
 	Entries      []string
+	InputRefs    []string
 	ID           string
 	App          App
 	Dependencies []contracts.CatalogEntryRef

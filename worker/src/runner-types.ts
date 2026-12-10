@@ -10,4 +10,5 @@ export interface Snapshot {
   bundle: string;
   manifest: ManifestTest[];
   config: Record<string, unknown>;
+  inputRefs?: string[];
 }

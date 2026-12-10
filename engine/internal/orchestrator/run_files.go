@@ -864,9 +864,10 @@ func archiveRunInputs(root string, run *rundir.Run, entries []string, definition
 		return err
 	}
 	collection, err := casepkg.Collect(casepkg.CollectRequest{
-		Root:    root,
-		Entries: entries,
-		ID:      "run-inputs",
+		Root:      root,
+		Entries:   entries,
+		InputRefs: definition.InputRefs,
+		ID:        "run-inputs",
 		App: casepkg.App{
 			ID:        "run-inputs",
 			Platforms: []string{"android", "ios", "harmony"},
