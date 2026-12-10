@@ -332,7 +332,18 @@ func (p *Provider) captureEditorLayout(ctx context.Context, r contracts.Preparat
 	// persisted before replying; losing HDC does not manufacture remote closure.
 	script := "set -eu\numask 077\nmkdir " + word(remote) + "\nset +e\n/system/bin/uitest dumpLayout -i -p " + word(remote+"/layout.json") + " >/dev/null 2>/dev/null\ncode=$?\nprintf '%s\\n' \"$code\" > " + word(remote+"/done") + "\n"
 	stage = "dump"
-	if _, err := p.runShellScript(ctx, r.BaseDevice, script); err != nil {
+	release, err := p.acquireLayoutDump(ctx, r.BaseDevice)
+	if err != nil {
+		// No remote job was dispatched while waiting for the dump slot.
+		reply.Settled = true
+		if err := os.Remove(local); err != nil {
+			stage = "remove"
+		}
+		return
+	}
+	_, err = p.runShellScript(ctx, r.BaseDevice, script)
+	release()
+	if err != nil {
 		return
 	}
 	stage = "exit"

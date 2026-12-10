@@ -32,6 +32,8 @@ type Provider struct {
 	editorServices map[string]*editorCaptureService
 	proxyMu        sync.Mutex
 	proxyPorts     map[string]int
+	dumpMu         sync.Mutex
+	dumpGates      map[string]chan struct{}
 }
 
 func New(tool string, r *providers.AgentRegistry) *Provider {
@@ -43,6 +45,33 @@ func New(tool string, r *providers.AgentRegistry) *Provider {
 }
 
 func word(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\\''") + "'" }
+
+// AAMS rejects overlapping UiTestKit connections on one device. Serialize HDC
+// layout dumps from editor capture and the WLAN dialog watcher independently
+// for each target. An interrupted HDC command may still be exiting on device.
+func (p *Provider) acquireLayoutDump(ctx context.Context, d contracts.Device) (func(), error) {
+	key := d.DebugTarget
+	p.dumpMu.Lock()
+	if p.dumpGates == nil {
+		p.dumpGates = map[string]chan struct{}{}
+	}
+	gate, ok := p.dumpGates[key]
+	if !ok {
+		gate = make(chan struct{}, 1)
+		p.dumpGates[key] = gate
+	}
+	p.dumpMu.Unlock()
+	select {
+	case gate <- struct{}{}:
+		if err := ctx.Err(); err != nil {
+			<-gate
+			return nil, err
+		}
+		return func() { <-gate }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
 
 const extensionRunnerPreparationKey = "vilox_preparation"
 

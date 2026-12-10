@@ -237,9 +237,16 @@ func flattenHdcTree(root hdcLayoutNode) []wlanNode {
 func (p *Provider) settingsTree(ctx context.Context, d contracts.Device) ([]wlanNode, error) {
 	// Proxy navigation and the dialog watcher may read concurrently. Dump and
 	// read a distinct file in one HDC invocation, then remove it on shell exit.
+	// The shell dump shares one device AAMS connection with editor capture, so
+	// serialize just this invocation; the parse below stays outside the gate.
+	release, err := p.acquireLayoutDump(ctx, d)
+	if err != nil {
+		return nil, err
+	}
 	remote := fmt.Sprintf("/data/local/tmp/vilox-settings-tree-%d.json", time.Now().UnixNano())
 	script := "trap 'rm -f " + remote + "' EXIT; uitest dumpLayout -p " + word(remote) + " >/dev/null 2>&1 && cat " + word(remote)
 	raw, err := p.runShellScript(ctx, d, script)
+	release()
 	if err != nil {
 		return nil, err
 	}
