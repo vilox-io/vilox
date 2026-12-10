@@ -340,6 +340,9 @@ func (p *Provider) ExecutePreparation(ctx context.Context, r contracts.Preparati
 		}
 		return providers.PreparationResult{Resources: providers.FinishedResources(r, index)}, nil
 	case "native_connect":
+		if !simulator {
+			return p.connectPreparedPhysical(ctx, r, index, providers.BindingString(r, "endpoint"))
+		}
 		return p.ConnectPrepared(ctx, r, index, providers.BindingString(r, "endpoint"))
 	default:
 		return providers.PreparationResult{}, errors.New("UNKNOWN_PREPARATION_STEP")

@@ -40,12 +40,35 @@ func (p *Provider) preparationInstall(ctx context.Context, r contracts.Preparati
 	user := providers.BindingString(r, "androidUserId")
 	out, err := transport.run(ctx, []string{"install", "-r", "--user", user, snapshot}, 2*time.Minute)
 	if err != nil {
+		if blocked, detectErr := androidInstallAuthorizationBlocked(ctx, transport); detectErr == nil && blocked {
+			return providers.PreparationResult{}, errors.New("ANDROID_INSTALL_AUTHORIZATION_REQUIRED")
+		}
 		return providers.PreparationResult{}, err
 	}
 	if !installSucceeded(out) {
+		if strings.Contains(string(out), "INSTALL_FAILED_ABORTED") || strings.Contains(string(out), "User rejected permissions") {
+			return providers.PreparationResult{}, errors.New("ANDROID_INSTALL_AUTHORIZATION_REQUIRED")
+		}
+		if blocked, detectErr := androidInstallAuthorizationBlocked(ctx, transport); detectErr == nil && blocked {
+			return providers.PreparationResult{}, errors.New("ANDROID_INSTALL_AUTHORIZATION_REQUIRED")
+		}
 		return providers.PreparationResult{}, errors.New(strings.TrimSpace(string(out)))
 	}
 	return providers.PreparationResult{}, nil
+}
+
+// androidInstallAuthorizationBlocked recognizes the platform package
+// installer's own authorization surface. Vendor builds may require a manual
+// account or risk confirmation before adb installation can finish; Vilox must
+// report that ownership boundary instead of misreading it as a dead device.
+func androidInstallAuthorizationBlocked(ctx context.Context, transport *lifecycleTransport) (bool, error) {
+	out, err := transport.shell(ctx, []string{"dumpsys", "window"})
+	if err != nil {
+		return false, err
+	}
+	text := string(out)
+	return strings.Contains(text, "com.android.packageinstaller/com.android.packageinstaller.PackageInterceptActivity") ||
+		strings.Contains(text, "com.bbk.account/com.bbk.account.activity.AccountVerifyActivity"), nil
 }
 
 func androidAPKVersionCode(artifact string) (int64, error) {

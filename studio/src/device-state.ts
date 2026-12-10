@@ -25,6 +25,7 @@ const deviceReasons: Record<string, string> = {
   "HARMONY_UITEST_BRIDGE_ARTIFACT_REQUIRED": "缺少鸿蒙测试桥文件",
   "HARMONY_UITEST_BRIDGE_ELF_ARCHITECTURE_MISMATCH": "鸿蒙测试桥与设备架构不匹配",
   "ANDROID_EXECUTOR_APK_REQUIRED": "请选择 Android 执行器 APK",
+  "ANDROID_INSTALL_AUTHORIZATION_REQUIRED": "设备厂商要求人工确认安装授权；请在设备上完成安装授权（vivo/OriginOS 可能需要验证 vivo 账号）后重试",
   "TARGET_APP_REQUIRED": "请先为这个平台配置目标 App",
   "WORKSPACE_APP_SCOPE_REQUIRED": "请先选择工作区",
   "IOS_DEVICE_TUNNEL_ADDRESS_REQUIRED": "无法建立 iOS 设备连接",
