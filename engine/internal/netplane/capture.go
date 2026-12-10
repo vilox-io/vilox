@@ -353,6 +353,21 @@ func (n *Netplane) ensureDevice(ctx context.Context, device contracts.Device, wo
 		n.capture.mu.Unlock()
 		return current.Address, nil
 	}
+	// iOS simulators share the Mac system proxy, so every one of them funnels
+	// through the same MacProxyPort endpoint. macOS exposes exactly one system
+	// proxy and the simulator network stack offers no per-device proxy path,
+	// which means capture cannot attribute a connection on that shared endpoint
+	// to a specific simulator. Rather than dropping those flows into an
+	// unattributed ledger, capture refuses a second concurrent iOS simulator:
+	// failing loudly here beats silently losing the run's network evidence.
+	if iosSimulator {
+		for otherID, other := range n.capture.devices {
+			if otherID != device.DeviceID && other.Active && other.Device.Platform == "ios" && other.Device.Kind == "simulator" {
+				n.capture.mu.Unlock()
+				return "", fmt.Errorf("CAPTURE_IOS_SIMULATOR_EXCLUSIVE: device %s shares the Mac system proxy with device %s; only one iOS simulator can capture at a time", device.DeviceID, otherID)
+			}
+		}
+	}
 	ep := n.capture.endpoints[key]
 	if ep == nil {
 		listener, listenErr := net.Listen("tcp", net.JoinHostPort(listenHost, strconv.Itoa(port)))

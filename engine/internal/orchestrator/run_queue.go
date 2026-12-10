@@ -232,6 +232,24 @@ func (o *Orchestrator) executeDeviceBatch(deviceID string, batch []*queuedCell) 
 			}
 			return
 		}
+		// iOS simulators share the Mac system proxy, so only one of them can
+		// hold capture at a time. Queue this batch behind any in-flight iOS
+		// simulator capture instead of failing it, then release the gate when
+		// this batch's capture is torn down. Other platforms never wait here.
+		if device.Platform == "ios" && device.Kind == "simulator" {
+			releaseGate, gateErr := o.iosSimulatorGate.acquire(ctx)
+			if gateErr != nil {
+				for _, item := range batch {
+					if ctx.Err() != nil {
+						o.markQueuedCancelled(item)
+						continue
+					}
+					o.markQueuedFailed(item, "CAPTURE_UNAVAILABLE")
+				}
+				return
+			}
+			defer releaseGate()
+		}
 		if _, err := o.Net.EnsureRunDevice(ctx, device, batch[0].state.workspace, batch[0].state.run.ID()); err != nil {
 			code := errs.CodeOf(err)
 			if code == "" {

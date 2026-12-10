@@ -40,6 +40,10 @@ type Orchestrator struct {
 
 	observationMu sync.Mutex
 	observations  map[string]authority.RunObservation
+
+	// iosSimulatorGate serializes capture acquisition across concurrent iOS
+	// simulator batches; see ios_simulator_gate.go for the platform rationale.
+	iosSimulatorGate iosSimulatorGate
 }
 
 // SetModel wires the single Engine model gateway after construction. Keeping
