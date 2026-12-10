@@ -103,18 +103,29 @@ func (w *inspectorWire) send(selector string, args map[string]any) error {
 	}
 	for len(frame) > 0 {
 		n, err := w.conn.Write(frame)
-		if err != nil || n <= 0 {
-			return errors.New("WEBKIT_WRITE_FAILED")
+		if err != nil {
+			return w.writeFailure(selector, "frame", err)
+		}
+		if n <= 0 {
+			return w.writeFailure(selector, "frame", io.ErrShortWrite)
 		}
 		frame = frame[n:]
 	}
 	// The paired device service requires an empty service message to flush a
 	// completed frame. Simulator sockets have no such transport requirement.
 	if flusher, ok := w.conn.(interface{ FlushMessage() error }); ok {
-		return flusher.FlushMessage()
+		if err := flusher.FlushMessage(); err != nil {
+			return w.writeFailure(selector, "flush", err)
+		}
 	}
 	return nil
 }
+
+func (w *inspectorWire) writeFailure(selector, phase string, cause error) error {
+	slog.Warn("WebKit inspector write failed", "wire", w.identifier, "selector", selector, "phase", phase, "error", cause)
+	return &DispatchError{Code: "WEBKIT_WRITE_FAILED", Cause: cause}
+}
+
 func (w *inspectorWire) notify() { close(w.changed); w.changed = make(chan struct{}) }
 func (w *inspectorWire) readLoop() {
 	defer close(w.done)
