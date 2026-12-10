@@ -828,12 +828,12 @@ func (r *AgentRegistry) Observe(ctx context.Context, d contracts.Device, project
 		return result, nil
 	}
 	retryResult := result
-	var retryErr error
 	finalErr := r.retryIdempotent(ctx, d, err, func(device contracts.Device) error {
+		var retryErr error
 		retryResult, retryErr = observe(device)
 		return retryErr
 	})
-	if retryErr == nil {
+	if finalErr == nil {
 		return retryResult, nil
 	}
 	return result, finalErr
@@ -865,12 +865,12 @@ func (r *AgentRegistry) ObserveCandidate(ctx context.Context, d contracts.Device
 		return result, nil
 	}
 	retryResult := result
-	var retryErr error
 	finalErr := r.retryIdempotent(ctx, d, err, func(device contracts.Device) error {
+		var retryErr error
 		retryResult, retryErr = observe(device)
 		return retryErr
 	})
-	if retryErr == nil {
+	if finalErr == nil {
 		return retryResult, nil
 	}
 	return result, finalErr
