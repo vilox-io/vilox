@@ -670,14 +670,14 @@ func (n *Netplane) stopDeviceLocked(ctx context.Context, deviceID, workspace str
 		// Host applications can still dial this endpoint until macOS restores its proxy.
 		result = errors.Join(result, RestoreMacSystemProxy(ctx, n.DB.Root))
 	}
-	if ep != nil && closeEndpoint {
-		result = errors.Join(result, ep.close())
-	}
 	if deviceSet {
 		// The provider that wrote the device's proxy state owns its teardown:
 		// Android clears the system setting, Harmony reverts the WLAN proxy and
 		// removes the reverse route it established.
 		result = errors.Join(result, n.clearDeviceProxy(ctx, device.Device, device.Address))
+	}
+	if ep != nil && closeEndpoint {
+		result = errors.Join(result, ep.close())
 	}
 	return result
 }
@@ -1029,13 +1029,13 @@ func (n *Netplane) closeCapture() error {
 	if restore {
 		result = errors.Join(result, RestoreMacSystemProxy(ctx, n.DB.Root))
 	}
-	for _, ep := range endpoints {
-		result = errors.Join(result, ep.close())
-	}
 	for _, device := range devices {
 		if device.DeviceSet {
 			result = errors.Join(result, n.clearDeviceProxy(ctx, device.Device, device.Address))
 		}
+	}
+	for _, ep := range endpoints {
+		result = errors.Join(result, ep.close())
 	}
 	return result
 }
