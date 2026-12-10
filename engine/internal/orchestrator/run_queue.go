@@ -3,6 +3,7 @@ package orchestrator
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"sync"
@@ -219,6 +220,30 @@ func (o *Orchestrator) executeDeviceBatch(deviceID string, batch []*queuedCell) 
 	}
 	o.Authority.DescribeDeviceRun(deviceID, batch[0].state.run.ID(), "", "")
 	defer release()
+	// The batch owns the device under the run's lease, so this is the only
+	// point where the installed copy of the tested App can be aligned with the
+	// exact artifact the run resolved without racing another run. Doing it
+	// here — once per device batch, before capture and before the first cell —
+	// keeps staleness out of every cell: an operator who rebuilt the App on
+	// the host does not silently execute the previous build that the device
+	// still carries, and a cell without an explicit reset declaration is not
+	// a licence to drift. Skipping when the fingerprints already agree is the
+	// steady-state fast path; mismatch or absence installs exactly this
+	// artifact over whatever the device carries, including a newer build.
+	if freshErr := o.ensureRunDeviceAppFresh(ctx, deviceID, batch[0]); freshErr != nil {
+		code := errs.CodeOf(freshErr)
+		if code == "" {
+			code = "APP_FRESHNESS_CHECK_FAILED"
+		}
+		for _, item := range batch {
+			if ctx.Err() != nil {
+				o.markQueuedCancelled(item)
+				continue
+			}
+			o.markQueuedFailed(item, code)
+		}
+		return
+	}
 	// Capture is batch-scoped, never cell-scoped: the device proxy, reverse
 	// forward and Mac system proxy are established once here and torn down by
 	// finishDeviceBatch after the last cell of this device batch. Cells only
@@ -384,6 +409,69 @@ func (o *Orchestrator) ensureRunDevicePrepared(ctx context.Context, deviceID str
 		if err := platform.ProbeControl(ctx, live); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+// ensureRunDeviceAppFresh aligns the installed copy of the tested App with
+// the exact artifact this run resolved. It is the owning layer for the
+// "device executes the build the workspace just produced" invariant: neither
+// the explicit vilox app install path nor the reinstall reset can carry it,
+// because both require an author or operator to notice staleness first.
+//
+// The owning scope is one device batch, not one cell: cells of the same run
+// on the same device share the artifact, so a per-cell check would either
+// repeat the transfer or depend on ordering between cells. The check runs
+// under the run's device lease, after preparation verification, so it cannot
+// race a device-page preparation or another run.
+//
+// Runs whose plan carries no artifact or whose definition declares no App for
+// the device's platform+kind skip the check without failing: the same inputs
+// already gate every downstream install decision, so freshness cannot invent
+// an artifact the run never named. Providers that do not implement the
+// freshness contract treat the device as observability-limited and fail
+// closed instead of silently drifting.
+func (o *Orchestrator) ensureRunDeviceAppFresh(ctx context.Context, deviceID string, item *queuedCell) error {
+	device, err := o.Authority.LiveDevice(ctx, deviceID)
+	if err != nil {
+		return err
+	}
+	appID := frozenApp(item.definition, device.Platform, device.Kind)
+	if appID == "" {
+		return nil
+	}
+	workspace, err := o.Workspace(ctx, item.state.workspace)
+	if err != nil {
+		return err
+	}
+	artifact := resetArtifact(item.definition, device, workspace.Root, item.state.run.Plan().App.Path)
+	if artifact == "" {
+		// A run whose plan carries no artifact and whose definition declares no
+		// install target cannot be freshened: the Engine has nothing to compare
+		// the installed copy against. This is the same skip the reinstall reset
+		// already makes when its artifact input is missing, so it stays a skip
+		// here — but it is recorded, because a stale-device false failure is
+		// undiagnosable without it.
+		slog.Warn("skip batch app freshness check", "deviceId", deviceID, "appId", appID, "reason", "APP_ARTIFACT_NOT_DECLARED")
+		return nil
+	}
+	platform, ok := o.Providers[device.Platform]
+	if !ok {
+		return errors.New("APP_FRESHNESS_PROVIDER_MISSING")
+	}
+	freshness, ok := platform.(providers.AppFreshness)
+	if !ok {
+		return fmt.Errorf("APP_FRESHNESS_UNSUPPORTED platform %s does not implement the freshness contract", device.Platform)
+	}
+	// The batch context carries no deadline because the batch itself is bounded
+	// by its cells, not by a single operation budget. iOS physical install
+	// requires the admitted operation to own an immutable deadline so devicectl
+	// is never asked to outlive it; five minutes matches the platform install
+	// timeouts the providers already use elsewhere.
+	freshCtx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	defer cancel()
+	if err := freshness.EnsureAppFresh(freshCtx, device, appID, artifact, batchCommands{}); err != nil {
+		return err
 	}
 	return nil
 }

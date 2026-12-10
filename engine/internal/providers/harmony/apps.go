@@ -3,6 +3,7 @@ package harmony
 import (
 	"context"
 	"errors"
+	"fmt"
 	"regexp"
 	"sort"
 	"strings"
@@ -105,6 +106,64 @@ func (p *Provider) ExecuteApp(ctx context.Context, d contracts.Device, r provide
 	}
 	raw, err := commands.Run(ctx, providers.Command{Tool: p.Tool, Args: []string{"-t", d.DebugTarget, "shell", shell}, Timeout: time.Minute})
 	return launchResult(raw, err)
+}
+
+// EnsureAppFresh implements providers.AppFreshness for Harmony. The artifact's
+// versionCode is monotonic at build time on this workspace, so versionCode plus
+// the entry module name is a deterministic identity proof: equality means the
+// bundle already installed on the device is the one this run resolved and the
+// transfer is skipped. Any mismatch — including the device carrying a newer
+// build — installs this exact artifact over it, because the run's contract is
+// the artifact the workspace resolved, not the newest build the device happens
+// to carry. Freshening never uninstalls, so the bundle's data survives; only
+// the reinstall reset owns the data-clearing semantic.
+func (p *Provider) EnsureAppFresh(ctx context.Context, d contracts.Device, appID, artifact string, commands providers.AppCommands) error {
+	if err := p.ValidateInstallArtifact(ctx, d, appID, artifact); err != nil {
+		return providers.RejectApp(err)
+	}
+	expected, module, err := hapInstallationIdentity(artifact)
+	if err != nil {
+		return providers.RejectApp(err)
+	}
+	present, err := p.bundlePresent(ctx, d, appID)
+	if err != nil {
+		return err
+	}
+	if present {
+		installed, installedModules, err := p.installedBundleState(ctx, d, appID)
+		if err != nil {
+			return err
+		}
+		if installed == expected && installedModules[module] {
+			return nil
+		}
+	}
+	// A cover install does not end the bundle's running process on Harmony,
+	// and a stale process keeps the fixed native port, so stop it before
+	// swapping the bits underneath it. Terminate is idempotent for an absent
+	// or stopped App.
+	if err := p.terminateApp(ctx, d, appID, commands.Run); err != nil {
+		return err
+	}
+	// hdc install -r performs a cover install that preserves the bundle's data.
+	// Unlike the executor's monotonic versionCode, a workspace artifact can move
+	// backward when the operator rebuilds an older commit; OpenHarmony accepts a
+	// lower versionCode on cover install only when the signer matches, which is
+	// exactly what ValidateInstallArtifact has already admitted.
+	if _, err := commands.Run(ctx, providers.Command{Tool: p.Tool, Args: harmonyInstallArgs(d.DebugTarget, artifact), Timeout: 5 * time.Minute}); err != nil {
+		return err
+	}
+	after, afterModules, err := p.installedBundleState(ctx, d, appID)
+	if err != nil {
+		return err
+	}
+	if after != expected {
+		return fmt.Errorf("APP_FRESH_VERSION_MISMATCH installed versionCode %d after install, artifact versionCode %d", after, expected)
+	}
+	if !afterModules[module] {
+		return fmt.Errorf("APP_FRESH_MODULE_MISSING module %s", module)
+	}
+	return nil
 }
 
 // terminateApp stops the bundle's running process. A reinstall does not end
