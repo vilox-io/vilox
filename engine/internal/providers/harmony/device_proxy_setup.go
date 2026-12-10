@@ -355,6 +355,38 @@ func (p *Provider) DismissSystemDialog(ctx context.Context, d contracts.Device, 
 	return true, nil
 }
 
+// AnswerDeclaredSystemDialogs reads the foreground through the shell UiTest
+// channel and answers every declared system dialog currently showing. The
+// shell path is independent of the executor lane, so it can run while a
+// native act is in flight without queuing behind the session's active slot —
+// exactly the situation the run-time watcher exists for. Detection and
+// button identity come from the same providers.SystemDialogs contract the
+// orchestrator's own observation-time dismissal consumes, so neither side
+// can drift into a private copy of what these dialogs look like. The flow
+// returns true when at least one dialog was confirmed.
+func (p *Provider) AnswerDeclaredSystemDialogs(ctx context.Context, d contracts.Device) (bool, error) {
+	nodes, err := p.settingsTree(ctx, d)
+	if err != nil {
+		return false, err
+	}
+	answered := false
+	for attempts := 0; attempts < 4; attempts++ {
+		dismissed, derr := p.dismissOfflineWarning(ctx, d, nodes)
+		if derr != nil {
+			return answered, derr
+		}
+		if !dismissed {
+			return answered, nil
+		}
+		answered = true
+		nodes, err = p.settingsTree(ctx, d)
+		if err != nil {
+			return answered, err
+		}
+	}
+	return answered, nil
+}
+
 func sleepCtx(ctx context.Context, ms int) error {
 	timer := time.NewTimer(time.Duration(ms) * time.Millisecond)
 	defer timer.Stop()

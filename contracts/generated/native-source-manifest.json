@@ -145,7 +145,7 @@
     ]
   },
   "ios": {
-    "sourceHash": "5a6eb4a6a948cd3a1fb74df86e55bdc1c8c2f8611e374cf7b0cbc1d5507e7318",
+    "sourceHash": "dc2300e994c45024f38f1b6e8824dfee8af55ee27551d073ad340f8ee3b72246",
     "files": [
       {
         "path": "device/ios/Assets.xcassets/AppIcon.appiconset/Contents.json",
@@ -177,7 +177,7 @@
       },
       {
         "path": "device/ios/Runner/NativeExecutor.swift",
-        "sha256": "b5772d236ac38135c21f9252fac83c912e44df441985f1e880a222afe98b0d19"
+        "sha256": "323a29ea89d7a045fd3c37e8639bd134b37de489d4a753d6f76a0e1f9a70ee22"
       },
       {
         "path": "device/ios/Runner/NativeReadError.swift",
@@ -226,7 +226,7 @@
     ]
   },
   "harmony": {
-    "sourceHash": "ce628c99875db62af76276370b70c76f7ba4481c6c7fad97c249b694f3f0b692",
+    "sourceHash": "53c65d46ead0576c7add7dff5be851f136da92c528db79c92fcf7ee454476ce4",
     "files": [
       {
         "path": "device/harmony/AppScope/app.json5",
@@ -294,7 +294,7 @@
       },
       {
         "path": "device/harmony/entry/src/main/ets/native/NativeAct.ets",
-        "sha256": "5a6d7defeb1b0c4dd0cd9819e8bd3e0bbf9d3d86ec006f8da2115517237d3ae5"
+        "sha256": "bf996eb5be862d9205dc476ddeff74c23f0d21190cb0c3ca21987164b14469bf"
       },
       {
         "path": "device/harmony/entry/src/main/ets/native/NativeExecutor.ets",

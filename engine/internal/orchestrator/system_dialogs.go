@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"slices"
+	"time"
 
 	"github.com/vilox-io/vilox/engine/contracts"
 	"github.com/vilox-io/vilox/engine/internal/providers"
@@ -251,4 +252,58 @@ func (c *cellRun) dismissSystemDialogs(ctx context.Context, observation contract
 // business selector means the standing OBSERVATION_SYSTEM_DIALOG outcome.
 func (c *cellRun) settleSystemDialog(ctx context.Context, observation contracts.Observation) bool {
 	return c.dismissSystemDialogs(ctx, observation)
+}
+
+// answerSystemDialogsDuring watches the foreground for the lifetime of ctx
+// and answers every declared system dialog that surfaces. A native act whose
+// target lives behind a mid-operation popup otherwise burns its own timeout
+// resampling a screen it can never reach; this watcher is the act's only
+// in-flight defense because the executor cannot drive the OS-owned overlay
+// itself. Detection is keyed on the platform's own dialog contract and the
+// read+dispatch channel stays inside the provider — the executor lane is
+// occupied by the very act this watcher protects, so a watcher that routed
+// through engine observe would queue behind the session's active slot and
+// never reach the screen at all. Platforms whose provider does not expose a
+// shell-driven answer channel therefore skip this watcher entirely: their
+// acts keep the standing behavior, never gain a hidden dismissal the
+// platform cannot actually deliver. Read failures are absorbed quietly: a
+// popup we cannot see is indistinguishable from one that is not there, and
+// the act's own admission still governs the dispatch.
+//
+// The polling cadence trades latency against cost. The WLAN offline warning
+// must be answered before the executor's focused-window retry budget runs
+// out — typically thousands of milliseconds — so a few hundred milliseconds
+// per cycle is comfortably inside budget while keeping the actuator-neutral
+// tree reads from starving the executor's own sampling. Nothing here
+// dispatches input beyond the dismissal the platform contract declares.
+func (c *cellRun) answerSystemDialogsDuring(ctx context.Context) {
+	if !systemDialogsAccepted(c.workspace) {
+		return
+	}
+	shell, shellCapable := c.provider.(interface {
+		AnswerDeclaredSystemDialogs(context.Context, contracts.Device) (bool, error)
+	})
+	if !shellCapable {
+		return
+	}
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		default:
+		}
+		answered, err := shell.AnswerDeclaredSystemDialogs(ctx, c.device)
+		if err != nil {
+			slog.WarnContext(ctx, "system dialog watch read failed",
+				"runId", c.runID, "error", err)
+		} else if answered {
+			slog.InfoContext(ctx, "system dialog watch answered a popup",
+				"runId", c.runID)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(400 * time.Millisecond):
+		}
+	}
 }

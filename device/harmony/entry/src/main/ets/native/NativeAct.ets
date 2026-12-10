@@ -51,6 +51,17 @@ interface ScrollGeometry {
 }
 function localSelector(node: UINode): LocalSelector { return { nodeId: node.nodeId }; }
 export function actNow(): number { return systemDateTime.getUptime(systemDateTime.TimeType.STARTUP, false); }
+// A pointer click commits the moment it lands: there is no in-flight cancel
+// boundary inside the SDK call. Admitting a target whose screen position is
+// still changing therefore clicks the position the target occupied when the
+// snapshot was taken, not the one it occupies when the DOWN event is
+// delivered. The quiet interval below is the same policy Android's readiness
+// admission applies: the target must keep one identity across two adjacent
+// samples and that pairing must persist at least this long before the input
+// is dispatched. 100ms is short enough not to slow an already-steady screen
+// and long enough to absorb the frame pacing of a target that is still
+// moving under the user's finger.
+const targetStabilityWindowMs = 100;
 // Only reached spans appear in these maps. Durations include failed spans;
 // entering a span is not evidence that an SDK call or input completed.
 export class ActStageTimer {
@@ -390,6 +401,26 @@ export class NativeAct {
       if (action.kind === 'type' && action.mode === 'keys') { throw new ActFailure('TEXT_ACTION_UNSUPPORTED'); }
       if (action.kind === 'longPress' && action.durationMs !== undefined && action.durationMs < 1500) { throw new ActFailure('INVALID_REQUEST'); }
       let swipes = 0; let initialFrame: ActFrame | undefined;
+      // Pointer stability admission state. Tracks the most recent pointer
+      // target that was resolved+actionable on a sample, keyed by the native
+      // identity+bounds pair. The first sample that produces a new pair
+      // becomes the baseline; subsequent samples that reproduce the same
+      // pair extend the quiet interval. Any change — identity, bounds,
+      // resolved node, target loss — resets the baseline. Dispatch is
+      // admitted only after the pair has persisted unchanged for at least
+      // targetStabilityWindowMs, so a target still gliding across the screen
+      // never receives a click meant for its rest position.
+      interface StabilityBaseline {
+        identityKey: string;
+        boundsKey: string;
+        sinceMs: number;
+      }
+      let stabilityBaseline: StabilityBaseline | undefined;
+      const resetStability = (): void => { stabilityBaseline = undefined; };
+      const stabilityApplies = (): boolean =>
+        (action.kind === 'tap' || action.kind === 'doubleTap' || action.kind === 'longPress' ||
+          action.kind === 'pinch' || action.kind === 'setChecked' || action.kind === 'swipe' ||
+          action.kind === 'drag') && request.target?.selector !== undefined;
       for (;;) {
         timing?.start('eventToken');
         current(); const token = await this.port.changeToken(current); let frame: ActFrame;
@@ -399,6 +430,7 @@ export class NativeAct {
         catch (error) {
           if (error instanceof NativeTargetChanged) {
             previousScrollObservation = undefined; noNewFactRounds = 0;
+            resetStability();
             finishStage(); stage = 'wait'; timing?.start('conditionWait');
             await this.port.waitForChange(token, current, task); continue;
           }
@@ -522,11 +554,13 @@ export class NativeAct {
         } catch (error) {
           if (error instanceof NativeTargetChanged) {
             previousScrollObservation = undefined; noNewFactRounds = 0;
+            resetStability();
             finishStage(); stage = 'wait'; timing?.start('conditionWait');
             await this.port.waitForChange(token, current, task); continue;
           }
           if (error instanceof ActFailure && ['TARGET_NOT_FOUND', 'TARGET_NOT_VISIBLE', 'TARGET_NOT_ENABLED'].includes(error.code)) {
             previousScrollObservation = undefined; noNewFactRounds = 0;
+            resetStability();
             finishStage(); stage = 'wait'; timing?.start('conditionWait');
             await this.port.waitForChange(token, current, task); continue;
           }
@@ -626,6 +660,58 @@ export class NativeAct {
             params['scale'] = action.scale!; if (action.durationMs !== undefined) { params['durationMs'] = action.durationMs; } break;
           default: throw new ActFailure('INVALID_REQUEST');
         }
+        // Pointer stability admission. Tap/longPress/doubleTap/pinch/swipe/
+        // drag/setChecked on a selector target are the operations whose
+        // effect cannot be undone: once the DOWN event lands, the target hit
+        // at that instant consumes it. If the target is still moving, the
+        // snapshot coordinates are already wrong by the time the SDK
+        // delivers the press. Require the target's native identity and
+        // bounds to reproduce unchanged across adjacent samples for at least
+        // targetStabilityWindowMs before the input is dispatched. Non-pointer
+        // operations (type/key) and scrollUntil — whose container is the
+        // swipe carrier, never the click target — have their own admission
+        // semantics and stay outside this gate; coordinate taps (point-only
+        // targets) carry no native identity and stay outside as well.
+        if (stabilityApplies() && target?.node !== undefined) {
+          const targetIndex = frame.nodes.indexOf(target.node);
+          const targetIdentity = targetIndex >= 0 ? frame.identities[targetIndex] : undefined;
+          if (targetIdentity === undefined) {
+            resetStability();
+            finishStage(); stage = 'wait'; timing?.start('conditionWait');
+            await this.port.waitForChange(token, current, task); continue;
+          }
+          const identityKey = JSON.stringify([targetIdentity.windowId, targetIdentity.hashcode, targetIdentity.accessibilityId]);
+          const boundsKey = JSON.stringify(target.bounds);
+          const nowMs = actNow();
+          if (stabilityBaseline === undefined ||
+              stabilityBaseline.identityKey !== identityKey ||
+              stabilityBaseline.boundsKey !== boundsKey) {
+            stabilityBaseline = { identityKey: identityKey, boundsKey: boundsKey, sinceMs: nowMs };
+            finishStage(); stage = 'wait'; timing?.start('conditionWait');
+            await this.port.waitForChange(token, current, task); continue;
+          }
+          const stableForMs = nowMs - stabilityBaseline.sinceMs;
+          if (stableForMs < targetStabilityWindowMs) {
+            // waitForChange returns as soon as any change is observed, which
+            // is what we want for re-resolution — but the quiet interval is
+            // a wall-clock guarantee, not an event count. Sleep the
+            // remainder so the next sample is taken no earlier than the
+            // window's end. A change in the meantime is exactly what the
+            // next sample re-resolves against.
+            const remainingMs = targetStabilityWindowMs - stableForMs;
+            if (remainingMs > 0) {
+              await new Promise<void>((resolve: () => void): void => {
+                const timer = setTimeout((): void => {
+                  clearTimeout(timer);
+                  resolve();
+                }, remainingMs);
+              });
+              current();
+            }
+            finishStage(); stage = 'wait'; timing?.start('conditionWait');
+            await this.port.waitForChange(token, current, task); continue;
+          }
+        }
         finishStage(); stage = 'act';
         timing?.start('inputTotal'); inputsStarted++;
         const effectsBeforeInput = task.completedEffects;
@@ -635,6 +721,7 @@ export class NativeAct {
           if (error instanceof NativeTargetChanged && !task.inFlight) {
             if (task.completedEffects !== effectsBeforeInput) { throw new ActFailure('VERIFY_FAILED'); }
             previousScrollObservation = undefined; noNewFactRounds = 0;
+            resetStability();
             finishStage(); stage = 'wait'; continue;
           }
           throw error as Error;

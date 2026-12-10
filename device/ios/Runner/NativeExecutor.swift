@@ -719,6 +719,17 @@ final class NativeExecutor {
             width: size[0], height: size[1], scaleX: transform[0], scaleY: transform[3]).nodes[0]
         let before = source.nodes[index]
         var selection = required
+        // Batch captures materialize geometric layout visibility while the
+        // targeted re-read pays the precise occlusion attribute; the two
+        // channels intentionally disagree on a covered target, so visible is
+        // not a stability fact. Input admission proves unoccluded reach
+        // through the hit-point channel independently of the attribute, and
+        // keyboard input never consumes occlusion. Scroll admission's scoped
+        // equality already excludes visible for the same reason. Keep the
+        // capture's own visible value so this frame stays internally
+        // consistent; a real layout departure still fails on bounds.
+        selection.remove("visible")
+        live["visible"] = before["visible"]
         // A structural read did not claim clickability. Establish that fact
         // here, but preserve it when the original selector actually consumed
         // a known value (or this input already established an anchor).
