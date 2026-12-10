@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.0.9
+
+- Ship unsigned Android, physical iOS, and HarmonyOS executors. Device preparation signs local copies with the operator's identity, and Studio can import HarmonyOS project signing inputs from DevEco.
+- Configure the connected iPhone's Wi-Fi proxy through Settings, verify the saved endpoint from the phone, and restore the prior configuration when capture stops.
+- Keep established HTTP CONNECT and SOCKS tunnels outside the capture scope open when iOS Simulator capture restores the Mac proxy. Runs without network configuration or network operations leave the Mac proxy alone.
+- Resume Studio event streams from the last received event and release disconnected Studio capture sessions after their active run finishes.
+
 ## 0.0.6
 
 - Install unsigned HarmonyOS HAPs on the emulator without requiring operator signing material.
