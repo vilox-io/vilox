@@ -2,6 +2,7 @@ package authority
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/vilox-io/vilox/engine/contracts"
@@ -12,6 +13,54 @@ import (
 // PrepareDevice runs the platform's declared preparation steps and keeps the
 // resulting execution connection in this process.
 func (a *Authority) PrepareDevice(ctx context.Context, id string, preparation providers.Preparation) (providers.Prepared, error) {
+	return a.prepareDevice(ctx, id, preparation, false)
+}
+
+// ReprepareHeld rebuilds a dead runner for a device the caller already write-
+// leases — a run whose batch owns the device. Taking the occupancy hold here
+// would self-deadlock against that lease, so this path skips exactly the
+// acquisition and nothing else: the preparation mutex still fences device-
+// page prepares, and every preparation step runs identically. iOS physical
+// runners are the only carriers proven to die mid-hold; other platforms keep
+// their honest failure until evidence says otherwise.
+func (a *Authority) ReprepareHeld(ctx context.Context, device contracts.Device) (contracts.Device, error) {
+	if device.Platform != "ios" || device.Kind != "physical" {
+		return contracts.Device{}, errors.New("RUNNER_RECOVERY_UNSUPPORTED")
+	}
+	workspace, ok := a.preparationWorkspace(device.DeviceID)
+	if !ok {
+		return contracts.Device{}, errors.New("DEVICE_PREPARATION_ORIGIN_UNKNOWN")
+	}
+	prepared, err := a.prepareDevice(ctx, device.DeviceID, providers.Preparation{WorkspaceID: workspace}, true)
+	if err != nil {
+		return contracts.Device{}, err
+	}
+	return prepared.Device, nil
+}
+
+// ReprepareDevice rebuilds a dead runner for an idle device, taking the full
+// preparation occupancy itself. It backs registry-driven recovery outside a
+// run: device-page observation, capture verification, diagnostics.
+func (a *Authority) ReprepareDevice(ctx context.Context, deviceID string) (contracts.Device, error) {
+	device, err := a.LiveDevice(ctx, deviceID)
+	if err != nil {
+		return contracts.Device{}, err
+	}
+	if device.Platform != "ios" || device.Kind != "physical" {
+		return contracts.Device{}, errors.New("RUNNER_RECOVERY_UNSUPPORTED")
+	}
+	workspace, ok := a.preparationWorkspace(deviceID)
+	if !ok {
+		return contracts.Device{}, errors.New("DEVICE_PREPARATION_ORIGIN_UNKNOWN")
+	}
+	prepared, err := a.prepareDevice(ctx, deviceID, providers.Preparation{WorkspaceID: workspace}, false)
+	if err != nil {
+		return contracts.Device{}, err
+	}
+	return prepared.Device, nil
+}
+
+func (a *Authority) prepareDevice(ctx context.Context, id string, preparation providers.Preparation, held bool) (providers.Prepared, error) {
 	// The device lock is taken before the occupancy hold, in the same order
 	// the run-side verification takes them (check under the lock, never the
 	// inverse) — one order everywhere is what keeps the two sides from ever
@@ -19,11 +68,13 @@ func (a *Authority) PrepareDevice(ctx context.Context, id string, preparation pr
 	lock := a.PrepareLock(id)
 	lock.Lock()
 	defer lock.Unlock()
-	release, err := a.holdDeviceExecute(id, "studio")
-	if err != nil {
-		return providers.Prepared{}, err
+	if !held {
+		release, err := a.holdDeviceExecute(id, "studio")
+		if err != nil {
+			return providers.Prepared{}, err
+		}
+		defer release()
 	}
-	defer release()
 	device, err := a.LiveDevice(ctx, id)
 	if err != nil {
 		return providers.Prepared{}, err
@@ -75,6 +126,9 @@ func (a *Authority) PrepareDevice(ctx context.Context, id string, preparation pr
 		directories.CompletePreparation(id, record.PreparationID)
 	}
 	a.rememberPrepared(prepared.Device)
+	// Recovery reuses the original preparation's workspace: rebuilding must
+	// not silently adopt the scope of whoever happens to notice the death.
+	a.rememberPreparationWorkspace(id, preparation.WorkspaceID)
 	return prepared, nil
 }
 

@@ -156,6 +156,11 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 	}
 	providersFinished(nil)
 	a := authority.New(ps)
+	// Runner-death recovery is the authority's preparation engine driven from
+	// the registry's transport evidence. The registry exists before the
+	// authority, so the delegate is injected here rather than imported — the
+	// same construction order that keeps the providers themselves decoupled.
+	registry.SetRepreparer(a.ReprepareDevice)
 	if rows, err := db.List(ctx, "device_alias", ""); err != nil {
 		return err
 	} else {

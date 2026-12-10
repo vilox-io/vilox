@@ -20,6 +20,7 @@ type Authority struct {
 	runObservations func(deviceID string) (RunObservation, bool)
 	aliases         map[string]string
 	prepared        map[string]contracts.Device
+	prepareScopes   map[string]string
 	prepareLocks    map[string]*sync.Mutex
 	proxyPlanner    func(contracts.Device) (contracts.DeviceProxy, bool)
 	caReadiness     func(context.Context, contracts.Device) contracts.Readiness
@@ -33,12 +34,33 @@ func New(ps []providers.Provider) *Authority {
 		byPlatform[provider.Platform()] = provider
 	}
 	return &Authority{
-		providers:    byPlatform,
-		occupancy:    occupy.New(),
-		aliases:      map[string]string{},
-		prepared:     map[string]contracts.Device{},
-		prepareLocks: map[string]*sync.Mutex{},
+		providers:     byPlatform,
+		occupancy:     occupy.New(),
+		aliases:       map[string]string{},
+		prepared:      map[string]contracts.Device{},
+		prepareScopes: map[string]string{},
+		prepareLocks:  map[string]*sync.Mutex{},
 	}
+}
+
+// rememberPreparationWorkspace records which workspace ordered this device's
+// preparation. Runner-death recovery replays that exact scope instead of
+// inventing one: the rebuild's progress events and record belong to the same
+// origin as the preparation they replace.
+func (a *Authority) rememberPreparationWorkspace(deviceID, workspaceID string) {
+	if workspaceID == "" {
+		return
+	}
+	a.mu.Lock()
+	a.prepareScopes[deviceID] = workspaceID
+	a.mu.Unlock()
+}
+
+func (a *Authority) preparationWorkspace(deviceID string) (string, bool) {
+	a.mu.Lock()
+	workspace, ok := a.prepareScopes[deviceID]
+	a.mu.Unlock()
+	return workspace, ok
 }
 
 // PrepareLock serializes preparation and preparation checks for one device.

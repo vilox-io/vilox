@@ -556,9 +556,14 @@ type AgentRegistry struct {
 	Root      string
 	Workspace func(context.Context, string) (contracts.Workspace, error)
 	Processes *ManagedProcesses
-	mu        sync.RWMutex
-	agents    map[string]*Agent
-	forwards  forwardOwner
+	// reprepare rebuilds one dead runner; nil disables recovery for platforms
+	// whose carrier cannot die this way. recovering holds the per-device
+	// singleflight so concurrent callers share one rebuild.
+	reprepare  RunnerDeathRepreparer
+	recovering sync.Map
+	mu         sync.RWMutex
+	agents     map[string]*Agent
+	forwards   forwardOwner
 }
 
 // ExecuteDiagnostic sends a device-scoped diagnostic input outside the test
@@ -800,38 +805,75 @@ func (r *AgentRegistry) DrainSession(ctx context.Context, d contracts.Device) er
 }
 
 func (r *AgentRegistry) Observe(ctx context.Context, d contracts.Device, projection contracts.ObservationProjection, options CaptureOptions) (RawObservation, error) {
-	agent, err := r.Get(d)
-	if err != nil {
-		return RawObservation{}, err
+	// Reads are idempotent, so a runner proven dead justifies exactly one
+	// transparent retry against the rebuilt session. Callers inside a run
+	// still reject the retried frame at session validation — their evidence
+	// must belong to the session the case started with — and pay nothing but
+	// the recovery latency on this once-per-death path.
+	observe := func(device contracts.Device) (RawObservation, error) {
+		agent, err := r.Get(device)
+		if err != nil {
+			return RawObservation{}, err
+		}
+		var result RawObservation
+		request := contracts.NativeObservationRequest{SessionID: device.SessionID, Projection: projection, FollowForeground: options.FollowForeground}
+		err = agent.Call(ctx, "observe", request, &result)
+		if err == nil && result.Projection != projection {
+			err = observationFailure(observationResponseInvalid, errors.New("NATIVE_OBSERVATION_PROJECTION_MISMATCH"))
+		}
+		return result, err
 	}
-	var result RawObservation
-	request := contracts.NativeObservationRequest{SessionID: d.SessionID, Projection: projection, FollowForeground: options.FollowForeground}
-	err = agent.Call(ctx, "observe", request, &result)
-	if err == nil && result.Projection != projection {
-		err = observationFailure(observationResponseInvalid, errors.New("NATIVE_OBSERVATION_PROJECTION_MISMATCH"))
+	result, err := observe(d)
+	if err == nil {
+		return result, nil
 	}
-	return result, err
+	retryResult := result
+	var retryErr error
+	finalErr := r.retryIdempotent(ctx, d, err, func(device contracts.Device) error {
+		retryResult, retryErr = observe(device)
+		return retryErr
+	})
+	if retryErr == nil {
+		return retryResult, nil
+	}
+	return result, finalErr
 }
 
 func (r *AgentRegistry) ObserveCandidate(ctx context.Context, d contracts.Device, selector contracts.Selector, fields []string, options ...CaptureOptions) (RawObservation, error) {
-	agent, err := r.Get(d)
-	if err != nil {
-		return RawObservation{}, err
-	}
 	followForeground := false
 	if len(options) != 0 {
 		followForeground = options[0].FollowForeground
 	}
-	request := contracts.NativeCandidateRequest{SessionID: d.SessionID, Fields: fields, Selectors: []contracts.Selector{selector}, FollowForeground: followForeground}
-	var result contracts.NativeCandidate
-	if err = agent.Call(ctx, "candidate", request, &result); err != nil {
-		return RawObservation{}, err
+	observe := func(device contracts.Device) (RawObservation, error) {
+		agent, err := r.Get(device)
+		if err != nil {
+			return RawObservation{}, err
+		}
+		request := contracts.NativeCandidateRequest{SessionID: device.SessionID, Fields: fields, Selectors: []contracts.Selector{selector}, FollowForeground: followForeground}
+		var result contracts.NativeCandidate
+		if err = agent.Call(ctx, "candidate", request, &result); err != nil {
+			return RawObservation{}, err
+		}
+		return RawObservation{
+			Projection: contracts.ObserveTree, CaptureSeq: result.CaptureSeq, SessionID: result.SessionID,
+			AppContext: result.AppContext, Viewport: result.Viewport, Tree: result.Tree, TreeStructure: result.TreeStructure,
+			TreeComplete: &result.TreeComplete, KeyboardVisible: result.KeyboardVisible,
+		}, nil
 	}
-	return RawObservation{
-		Projection: contracts.ObserveTree, CaptureSeq: result.CaptureSeq, SessionID: result.SessionID,
-		AppContext: result.AppContext, Viewport: result.Viewport, Tree: result.Tree, TreeStructure: result.TreeStructure,
-		TreeComplete: &result.TreeComplete, KeyboardVisible: result.KeyboardVisible,
-	}, nil
+	result, err := observe(d)
+	if err == nil {
+		return result, nil
+	}
+	retryResult := result
+	var retryErr error
+	finalErr := r.retryIdempotent(ctx, d, err, func(device contracts.Device) error {
+		retryResult, retryErr = observe(device)
+		return retryErr
+	})
+	if retryErr == nil {
+		return retryResult, nil
+	}
+	return result, finalErr
 }
 func (a *Agent) Close(ctx context.Context) error {
 	a.mu.Lock()

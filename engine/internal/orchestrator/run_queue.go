@@ -513,7 +513,15 @@ func (o *Orchestrator) executeQueuedCell(ctx context.Context, item *queuedCell) 
 		if ctx.Err() != nil {
 			return
 		}
-		current, err := o.Authority.LiveDevice(ctx, item.deviceID)
+		// A case that started against the now-dead runner has already failed
+		// honestly. Between cells the run can rebuild instead: probing the
+		// control channel before each attempt keeps one dead runner from
+		// failing every remaining cell of the batch. Only iOS physical
+		// runners are proven to die this way; other platforms keep their
+		// existing verification. The rebuild runs under this batch's own
+		// write lease, so ReprepareHeld — not a fresh acquisition — is the
+		// only correct preparation entry.
+		current, err := o.recoverRunDevice(ctx, item.deviceID)
 		if err != nil {
 			if ctx.Err() != nil {
 				o.markQueuedCancelled(item)
@@ -529,6 +537,51 @@ func (o *Orchestrator) executeQueuedCell(ctx context.Context, item *queuedCell) 
 			CasePath: item.caseItem.Path, WorkspaceID: item.state.workspace, Device: current, Provider: item.provider,
 		})
 	}
+}
+
+// recoverRunDevice probes the prepared runner's control channel before an
+// attempt starts and rebuilds it once if the transport proves the runner
+// dead. The probe is the session-less hello: it answers whether the runner
+// process is alive without depending on the very session identity a rebuild
+// will replace. Anything other than a transport fingerprint — a protocol
+// refusal, a live runner in a stopped state — is the runner answering, and
+// the attempt proceeds against it exactly as before; rebuilding there would
+// hide a real defect.
+func (o *Orchestrator) recoverRunDevice(ctx context.Context, deviceID string) (contracts.Device, error) {
+	lock := o.Authority.PrepareLock(deviceID)
+	lock.Lock()
+	live, err := o.Authority.LiveDevice(ctx, deviceID)
+	if err != nil {
+		lock.Unlock()
+		return contracts.Device{}, err
+	}
+	if live.Platform != "ios" || live.Kind != "physical" || live.SessionID == "" {
+		lock.Unlock()
+		return live, nil
+	}
+	provider, ok := o.Providers[live.Platform].(interface {
+		ProbeControl(context.Context, contracts.Device) error
+	})
+	if !ok {
+		lock.Unlock()
+		return live, nil
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	probeErr := provider.ProbeControl(probeCtx, live)
+	cancel()
+	lock.Unlock()
+	if probeErr == nil || !providers.RunnerDeathTransport(probeErr) {
+		return live, nil
+	}
+	slog.WarnContext(ctx, "runner_death_detected", "deviceId", deviceID, "preparationId", live.PreparationID, "stage", "run_boundary", "causes", operationFailure(probeErr))
+	slog.InfoContext(ctx, "reprepare_started", "deviceId", deviceID, "stage", "run_boundary")
+	device, err := o.Authority.ReprepareHeld(ctx, live)
+	if err != nil {
+		slog.WarnContext(ctx, "reprepare_failed", "deviceId", deviceID, "stage", "run_boundary", "causes", operationFailure(err))
+		return contracts.Device{}, err
+	}
+	slog.InfoContext(ctx, "reprepare_succeeded", "deviceId", deviceID, "preparationId", device.PreparationID, "stage", "run_boundary")
+	return device, nil
 }
 
 func (o *Orchestrator) cancelFileState(state *fileRun) {

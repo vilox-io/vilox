@@ -24,8 +24,7 @@ func (r *AgentRegistry) executeAct(ctx context.Context, d contracts.Device, comm
 	if !ok {
 		return contracts.NativeExecutionReply{}, &TransportError{Cause: errors.New("NATIVE_ACT_REQUEST_INVALID")}
 	}
-	agent, err := r.Get(d)
-	if err != nil {
+	if _, err := r.Get(d); err != nil {
 		return contracts.NativeExecutionReply{}, &TransportError{Cause: err}
 	}
 	if err := ctx.Err(); err != nil {
@@ -43,11 +42,40 @@ func (r *AgentRegistry) executeAct(ctx context.Context, d contracts.Device, comm
 		}
 	}
 	params["timeoutMs"] = timeout
-	var result contracts.NativeActResult
-	if err := agent.Call(ctx, "act", params, &result); err != nil {
-		return contracts.NativeExecutionReply{}, err
+	call := func(device contracts.Device) (contracts.NativeActResult, error) {
+		callAgent, err := r.Get(device)
+		if err != nil {
+			return contracts.NativeActResult{}, err
+		}
+		wire := make(map[string]any, len(params))
+		for name, value := range params {
+			wire[name] = value
+		}
+		wire["sessionId"] = device.SessionID
+		var result contracts.NativeActResult
+		if err := callAgent.Call(ctx, "act", wire, &result); err != nil {
+			return contracts.NativeActResult{}, err
+		}
+		return result, nil
 	}
-	return ActExecutionReply(command.RequestID, command.SessionID, result)
+	result, err := call(d)
+	if err == nil {
+		return ActExecutionReply(command.RequestID, command.SessionID, result)
+	}
+	// The written-bytes boundary is the only honest retry rule for input: an
+	// act whose bytes never left this process provably never reached the
+	// runner's dedup journal, so replaying it against the rebuilt session
+	// cannot double-apply. Anything written is the caller's failure to keep.
+	retryResult := result
+	var retryErr error
+	finalErr := r.recoverAct(ctx, d, err, func(device contracts.Device) error {
+		retryResult, retryErr = call(device)
+		return retryErr
+	})
+	if retryErr == nil {
+		return ActExecutionReply(command.RequestID, retryResult.SessionID, retryResult)
+	}
+	return contracts.NativeExecutionReply{}, finalErr
 }
 
 // ActExecutionReply validates and interprets the native result.
