@@ -941,11 +941,33 @@ export class NativeExecutor implements ActPort {
     const p = command.params as Params;
     const lifecycle = await this.abilityLifecycle(command, task).awaitState({ bundleName: p.app, abilityName: p.abilityName,
       state: 'FOREGROUND', expected: expected });
+    if (lifecycle.status === 'confirmed') {
+      // A mission scheduled FOREGROUND is not proof the target window exists or
+      // holds focus: the batch capture setup drives the system settings UI into
+      // the foreground, and the home-action launch that follows can leave the
+      // mission FOREGROUND while the window is never created. The act path —
+      // scrolling, reading trees, key input — settles on the focused window, so
+      // launch must confirm that same layer instead of trusting the scheduler.
+      const focused = await this.awaitFocusedWindow(command, task, p.app);
+      if (!focused) {
+        return this.completion('failed', 'aa_start_completed_target_window_not_focused');
+      }
+    }
     const basis = lifecycle.status === 'confirmed' ? 'aa_start_completed_target_foreground' :
       lifecycle.status === 'stopped' ? 'aa_start_completed_session_stopping' :
       lifecycle.status === 'identity_changed' ? 'aa_start_completed_target_identity_changed' :
       lifecycle.status === 'read_failed' ? 'aa_start_completed_foreground_read_failed' : 'aa_start_completed_target_not_foreground';
     return this.completion(lifecycle.status === 'confirmed' ? 'completed' : 'failed', basis);
+  }
+  private async awaitFocusedWindow(command: NativeCommand, task: ExecutionTask, app: string): Promise<boolean> {
+    while (true) {
+      this.session.check(task);
+      const window = await this.driver.findWindow({ bundleName: app, focused: true });
+      if (window) { return true; }
+      if (task.deadline === undefined || actNow() >= task.deadline) { return false; }
+      const budget = task.deadline - actNow();
+      await new Promise<void>((resolve: () => void): void => { setTimeout(resolve, Math.min(50, Math.max(1, budget))); });
+    }
   }
   private async executeOwned(command: NativeCommand, task: ExecutionTask, coordinateNodes?: Array<UINode>): Promise<OperationCompletion> {
     const p = command.params as Params;
