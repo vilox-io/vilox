@@ -298,10 +298,14 @@ func readWithinRoot(root, relative string) ([]byte, error) {
 
 func resolveImport(root, source, spec string) (string, error) {
 	target := filepath.Join(root, filepath.Dir(filepath.FromSlash(source)), filepath.FromSlash(spec))
-	candidates := []string{
-		target, target + ".ts", target + ".tsx", target + ".js", target + ".mjs", target + ".cjs",
-		filepath.Join(target, "index.ts"), filepath.Join(target, "index.js"),
+	candidates := []string{target}
+	if stem, ok := strings.CutSuffix(target, ".js"); ok {
+		candidates = append(candidates, stem+".ts", stem+".tsx")
 	}
+	candidates = append(candidates,
+		target+".ts", target+".tsx", target+".js", target+".mjs", target+".cjs",
+		filepath.Join(target, "index.ts"), filepath.Join(target, "index.js"),
+	)
 	for _, candidate := range candidates {
 		info, err := os.Stat(candidate)
 		if err != nil || info.IsDir() {
@@ -417,13 +421,24 @@ func pathCandidates(raw []byte) []string {
 		if value == "" {
 			value = string(match[2])
 		}
-		if strings.HasPrefix(value, ".") || strings.HasPrefix(value, "data/") ||
-			strings.HasPrefix(value, "fixtures/") || strings.HasPrefix(value, "assets/") ||
-			strings.Contains(value, "__baselines__/") {
+		if strings.HasPrefix(value, ".") || strings.Contains(value, "__baselines__/") || conventionalAssetPath(value) {
 			values = append(values, value)
 		}
 	}
 	return values
+}
+
+func conventionalAssetPath(value string) bool {
+	if filepath.IsAbs(value) || strings.Contains(value, "://") {
+		return false
+	}
+	parts := strings.Split(value, "/")
+	for _, part := range parts[:len(parts)-1] {
+		if part == "data" || part == "fixtures" || part == "assets" || strings.HasSuffix(part, "-assets") {
+			return true
+		}
+	}
+	return false
 }
 
 func resolvePathLiteral(root, source, candidate string) (string, error) {
