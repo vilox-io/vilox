@@ -21,7 +21,11 @@ func (p *PlatformProvider) AppContext(ctx context.Context, d contracts.Device) (
 }
 
 func readAppContext(ctx context.Context, agent *Agent, d contracts.Device) (string, error) {
-	params := contracts.NativeSessionRequest{SessionID: d.SessionID}
+	return readAppContextScope(ctx, agent, d, false)
+}
+
+func readAppContextScope(ctx context.Context, agent *Agent, d contracts.Device, followForeground bool) (string, error) {
+	params := contracts.NativeSessionRequest{SessionID: d.SessionID, FollowForeground: followForeground}
 	if contracts.Validate("NativeSessionRequest", params) != nil {
 		return "", errors.New("invalid native app-context request")
 	}

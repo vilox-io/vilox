@@ -4,8 +4,8 @@ package contracts
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "731c2911511a2db892dc9883d0a070178414df33c06fd336436f1335adc41ef5"
-const NativeSchemaHash = "b1d423c40996bff70e8b58077042893e7be9ee65fbd342937c071046b50ffadd"
+const SchemaHash = "6f4a960ff5347a5e704a20dcbbc49ace6af95608c14dc78efee84132751f38df"
+const NativeSchemaHash = "cb3f1d2311a4bfcf57366e80e6661033ca3b3861ab6c1cdf404ca95c09dd1f01"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
 const RPCResponseBytes = 67108864
@@ -1537,16 +1537,17 @@ type NativeActInputDiagnostics struct {
 	Effect                 string `json:"effect"`
 }
 type NativeActRequest struct {
-	ProtocolVersion string          `json:"protocolVersion"`
-	ActionID        string          `json:"actionId"`
-	SessionID       string          `json:"sessionId"`
-	Sequence        string          `json:"sequence"`
-	App             string          `json:"app"`
-	Target          NativeActTarget `json:"target,omitempty,omitzero"`
-	Action          NativeActAction `json:"action"`
-	TimeoutMs       int64           `json:"timeoutMs"`
-	Verify          NativeActVerify `json:"verify,omitempty,omitzero"`
-	Capture         string          `json:"capture,omitempty,omitzero"`
+	ProtocolVersion  string          `json:"protocolVersion"`
+	ActionID         string          `json:"actionId"`
+	SessionID        string          `json:"sessionId"`
+	Sequence         string          `json:"sequence"`
+	App              string          `json:"app"`
+	Target           NativeActTarget `json:"target,omitempty,omitzero"`
+	Action           NativeActAction `json:"action"`
+	TimeoutMs        int64           `json:"timeoutMs"`
+	Verify           NativeActVerify `json:"verify,omitempty,omitzero"`
+	Capture          string          `json:"capture,omitempty,omitzero"`
+	FollowForeground bool            `json:"followForeground,omitempty,omitzero"`
 }
 type NativeActResult struct {
 	ActionID    string               `json:"actionId"`
@@ -1624,9 +1625,10 @@ type NativeCandidate struct {
 	SessionID       string         `json:"sessionId"`
 }
 type NativeCandidateRequest struct {
-	Selectors []Selector `json:"selectors"`
-	SessionID string     `json:"sessionId"`
-	Fields    []string   `json:"fields"`
+	Selectors        []Selector `json:"selectors"`
+	SessionID        string     `json:"sessionId"`
+	Fields           []string   `json:"fields"`
+	FollowForeground bool       `json:"followForeground,omitempty,omitzero"`
 }
 type NativeCaptureEvidence struct {
 	Method   string              `json:"method"`
@@ -1725,9 +1727,10 @@ type NativeNetworkProbeResult struct {
 	ContentType string `json:"contentType,omitempty,omitzero"`
 }
 type NativeObservationRequest struct {
-	Fields     []string              `json:"fields,omitempty,omitzero"`
-	SessionID  string                `json:"sessionId"`
-	Projection ObservationProjection `json:"projection"`
+	Fields           []string              `json:"fields,omitempty,omitzero"`
+	SessionID        string                `json:"sessionId"`
+	Projection       ObservationProjection `json:"projection"`
+	FollowForeground bool                  `json:"followForeground,omitempty,omitzero"`
 }
 type NativeOperationOutcome struct {
 	OperationID     string           `json:"operationId"`
@@ -1784,7 +1787,8 @@ type NativeScrollRequest struct {
 	Capture     string          `json:"capture,omitempty,omitzero"`
 }
 type NativeSessionRequest struct {
-	SessionID string `json:"sessionId"`
+	SessionID        string `json:"sessionId"`
+	FollowForeground bool   `json:"followForeground,omitempty,omitzero"`
 }
 type NativeSessionStopResult struct {
 	SessionID string `json:"sessionId"`
@@ -2772,4 +2776,4 @@ var Methods = map[string]MethodInfo{
 	"attempt.op":             {"attempt", false, false, "required", "", "", "", "attempt.op through the authoritative Vilox Engine.", "caller", false},
 }
 
-var NativeSourceHashes = map[string]string{"android": "3aa5e24ada6f66f1b93c114fd2252a26ab70d53dca882b2c552693a7bdb42957", "ios": "0b9204b5e9a4edc4eb2ae3c8140b80fab92a7899564e3512171776ebb6f6d5f7", "harmony": "53c65d46ead0576c7add7dff5be851f136da92c528db79c92fcf7ee454476ce4"}
+var NativeSourceHashes = map[string]string{"android": "a90fa466c5a75e6d37aae895994b66830c360d703484c4f6cb197c227ec036e1", "ios": "1022868d71aa0d7445b443cbc4e0c9e95fd095cebe164d9065df57f2f2a3ae51", "harmony": "944acc5a698653cef11824aac95b55d069d645d7605d34b1202058c0573556c7"}

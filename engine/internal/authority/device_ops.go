@@ -84,7 +84,7 @@ func (a *Authority) ObserveDevice(ctx context.Context, id string, tree bool) (Ob
 	if tree {
 		projection = contracts.ObserveCombined
 	}
-	native, err := a.providers[device.Platform].Observe(ctx, device, projection, providers.CaptureOptions{Keyboard: true})
+	native, err := a.providers[device.Platform].Observe(ctx, device, projection, providers.CaptureOptions{Keyboard: true, FollowForeground: device.Platform == "ios"})
 	if err != nil {
 		return Observation{}, err
 	}
@@ -143,10 +143,20 @@ func (a *Authority) ActDevice(ctx context.Context, id string, request ActRequest
 	}
 	provider := a.providers[device.Platform]
 	app, err := provider.AppContext(ctx, device)
+	if device.Platform == "ios" {
+		if scoped, ok := provider.(interface {
+			FollowForegroundAppContext(context.Context, contracts.Device) (string, error)
+		}); ok {
+			app, err = scoped.FollowForegroundAppContext(ctx, device)
+		}
+	}
 	if err != nil {
 		return err
 	}
 	params := map[string]any{"app": app, "timeoutMs": int64(30000)}
+	if device.Platform == "ios" {
+		params["followForeground"] = true
+	}
 	target := map[string]any{}
 	if request.Selector != nil {
 		target["selector"] = request.Selector

@@ -640,19 +640,20 @@ final class NativeServer {
       let method: NativeReadMethod = request.path == "/v2/app-context" ? .appContext : candidate ? .candidate : .observe
       let response = NativeObservationResponse.capture(method: method) {
         if method == .appContext {
-          let value = try current.executor.appContext()
+          let value = try current.executor.appContext(followForeground: request.params["followForeground"] as? Bool ?? false)
           try self.validator.validate("NativeAppContext", value)
           return value
         }
         if candidate {
           guard let fields = request.params["fields"] as? [String],
                 let selectors = request.params["selectors"] as? [[String: Any]] else { throw ViloxError.invalid("candidate requirements required") }
-          let value = try current.executor.candidate(fields: fields, selectors: selectors, current: read.checkReading)
+          let value = try current.executor.candidate(fields: fields, selectors: selectors, followForeground: request.params["followForeground"] as? Bool ?? false, current: read.checkReading)
           try self.validator.validate("NativeCandidate", value)
           return value
         }
         return try current.executor.observe(projection: required(request.params, "projection"),
-                                            fields: Set(request.params["fields"] as? [String] ?? []))
+                                            fields: Set(request.params["fields"] as? [String] ?? []),
+                                            followForeground: request.params["followForeground"] as? Bool ?? false)
       }
       // The SDK and serialization have returned. Release XCTest before any
       // response bytes can admit the caller's next read on the control queue.

@@ -81,6 +81,7 @@ typealias NativeActFailure = String
   val `timeoutMs`: Long,
   val `verify`: NativeActVerify? = null,
   val `capture`: String? = null,
+  val `followForeground`: Boolean? = null,
 )
 @Serializable data class NativeActResult(
   val `actionId`: String,
@@ -145,6 +146,7 @@ typealias NativeActFailure = String
   val `selectors`: List<Selector>,
   val `sessionId`: String,
   val `fields`: List<String>,
+  val `followForeground`: Boolean? = null,
 )
 @Serializable data class NativeCaptureEvidence(
   val `method`: String,
@@ -218,6 +220,7 @@ typealias NativeActFailure = String
   val `fields`: List<String>? = null,
   val `sessionId`: String,
   val `projection`: ObservationProjection,
+  val `followForeground`: Boolean? = null,
 )
 @Serializable data class NativePreparationDisposeRequest(
   val `deviceId`: String,
@@ -240,6 +243,7 @@ typealias NativeActFailure = String
 )
 @Serializable data class NativeSessionRequest(
   val `sessionId`: String,
+  val `followForeground`: Boolean? = null,
 )
 @Serializable data class NativeSessionStopResult(
   val `sessionId`: String,

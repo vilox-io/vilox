@@ -307,15 +307,51 @@ final class NativeExecutor {
                         keyboardVisible: foreground && projection != "pixels" ? keyboardVisible : nil, png: png), png, peerTree)
     }
 
+    // Manual device control follows the real foreground surface; case reads
+    // omit this scope and remain pinned to current. The probe is deliberately
+    // closed-world: system surfaces declared by preparation plus the selected
+    // App. It never guesses arbitrary third-party bundles.
+    private func foregroundProbeApps() -> [String] {
+        var apps: [String] = []
+        for app in systemApps + [current] where !apps.contains(app) {
+            apps.append(app)
+        }
+        return apps
+    }
+
+    private func actualForegroundApp() throws -> String? {
+        for bundle in foregroundProbeApps() {
+            let foreground = try ViloxNativeEvents.foreground(for: XCUIApplication(bundleIdentifier: bundle))
+            try checkReadable()
+            if foreground.boolValue { return bundle }
+        }
+        return nil
+    }
+
+    private func observedApp(followForeground: Bool) throws -> String {
+        // A system alert is a SpringBoard-owned surface. The tested App can
+        // keep reporting foreground while its own tree does not contain the
+        // alert, so select the actual system source for this observation.
+        if ViloxNativeEvents.springboardAlertPresent() { return springboardBundle }
+        guard followForeground else { return current }
+        return try actualForegroundApp() ?? current
+    }
+
     // This read proves only App context. It neither creates a UI observation
     // nor supplies capture-local targets that could authorize native input.
-    func appContext() throws -> [String: Any] {
+    func appContext(followForeground: Bool = false) throws -> [String: Any] {
         dispatchPrecondition(condition: .onQueue(.main))
         try checkReadable()
-        let foreground = try ViloxNativeEvents.foreground(for: XCUIApplication(bundleIdentifier: current))
-        try checkReadable()
+        let app: String
+        if followForeground {
+            app = try actualForegroundApp() ?? "unknown"
+        } else {
+            let foreground = try ViloxNativeEvents.foreground(for: XCUIApplication(bundleIdentifier: current))
+            try checkReadable()
+            app = foreground.boolValue ? current : "unknown"
+        }
         return ["deviceId": deviceId, "sessionId": session.id,
-                "appContext": foreground.boolValue ? current : "unknown"]
+                "appContext": app]
     }
 
     private func checkReadable() throws {
@@ -330,12 +366,12 @@ final class NativeExecutor {
         return selectedApp
     }
 
-    func candidate(fields: [String], selectors: [[String: Any]], current readCurrent: @escaping () throws -> Void) throws -> [String: Any] {
+    func candidate(fields: [String], selectors: [[String: Any]], followForeground: Bool = false, current readCurrent: @escaping () throws -> Void) throws -> [String: Any] {
         dispatchPrecondition(condition: .onQueue(.main))
         let checkCurrent = { try self.checkReadable(); try readCurrent() }
         try checkCurrent()
         let sessionId = session.id
-        let app = ViloxNativeEvents.springboardAlertPresent() ? springboardBundle : self.current
+        let app = try observedApp(followForeground: followForeground)
         let includeVisibility = fields.contains("visible") || fields.contains("keyboardVisible")
         var dependencies = Set<String>()
         let plans = selectors.map(NativeSelector.readPlan)
@@ -436,13 +472,10 @@ final class NativeExecutor {
         return result
     }
 
-    func observe(projection: String, fields: Set<String> = []) throws -> [String: Any] {
+    func observe(projection: String, fields: Set<String> = [], followForeground: Bool = false) throws -> [String: Any] {
         dispatchPrecondition(condition: .onQueue(.main))
         try checkReadable()
-        // A system alert is a SpringBoard-owned surface. The tested App can
-        // keep reporting foreground while its own tree does not contain the
-        // alert, so select the actual system source for this observation.
-        let observed = ViloxNativeEvents.springboardAlertPresent() ? springboardBundle : current
+        let observed = try observedApp(followForeground: followForeground)
         let (frame, png, peerTree) = try capture(observed, projection: projection, observationFields: fields, readMethod: .observe)
         captures.append(frame)
         while captures.count > 8 || captures.reduce(0, { $0 + $1.png.count }) > 64 * 1024 * 1024 { captures.removeFirst() }
@@ -3100,7 +3133,28 @@ extension NativeExecutor {
     func act(_ request: NativeActRequest, task: ExecutionSession.Task, started: UInt64) {
         dispatchPrecondition(condition: .onQueue(.main))
         Task { @MainActor in
-            let result = await ActRun(self, request, task, started: started).execute()
+            var scoped = request
+            if request.followForeground == true {
+                do {
+                    guard let foreground = try actualForegroundApp() else {
+                        var result = NativeActResult(actionId: request.actionId, sessionId: request.sessionId,
+                            effect: "not_applied", failure: "APP_NOT_FOREGROUND",
+                            timing: NativeActTiming(resolve: 0, wait: 0, act: 0, verify: 0))
+                        result.failure = "APP_NOT_FOREGROUND"
+                        session.finishAct(task, result: result)
+                        return
+                    }
+                    scoped.app = foreground
+                } catch {
+                    var result = NativeActResult(actionId: request.actionId, sessionId: request.sessionId,
+                        effect: "not_applied", failure: "TARGET_FACT_UNAVAILABLE",
+                        timing: NativeActTiming(resolve: 0, wait: 0, act: 0, verify: 0))
+                    result.failure = "TARGET_FACT_UNAVAILABLE"
+                    session.finishAct(task, result: result)
+                    return
+                }
+            }
+            let result = await ActRun(self, scoped, task, started: started).execute()
             session.finishAct(task, result: result)
         }
     }

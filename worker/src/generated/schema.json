@@ -9884,6 +9884,10 @@
             "afterScreenshot",
             "afterTreeDiff"
           ]
+        },
+        "followForeground": {
+          "type": "boolean",
+          "description": "Resolve this manual device action against the application actually foreground at admission time. Omit or false preserves case-scope locking semantics."
         }
       },
       "required": [
@@ -10762,6 +10766,10 @@
               "clickable"
             ]
           }
+        },
+        "followForeground": {
+          "type": "boolean",
+          "description": "Read the application that is actually foreground instead of the executor-pinned application. Omit or false preserves case-scope locking semantics."
         }
       },
       "required": [
@@ -11367,6 +11375,10 @@
         },
         "projection": {
           "$ref": "#/$defs/ObservationProjection"
+        },
+        "followForeground": {
+          "type": "boolean",
+          "description": "Read the application that is actually foreground instead of the executor-pinned application. Omit or false preserves case-scope locking semantics."
         }
       },
       "required": [
@@ -11900,6 +11912,10 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 200
+        },
+        "followForeground": {
+          "type": "boolean",
+          "description": "Read the application that is actually foreground instead of the executor-pinned application. Omit or false preserves case-scope locking semantics."
         }
       },
       "required": [

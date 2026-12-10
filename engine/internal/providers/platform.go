@@ -154,6 +154,20 @@ func (p *PlatformProvider) Observe(c context.Context, d contracts.Device, projec
 	return p.Registry.Observe(c, d, projection, options)
 }
 
+// FollowForegroundAppContext reads the actually foreground App for manual
+// device control. WebView and case ownership continue to call AppContext,
+// which remains pinned to the case-selected application.
+func (p *PlatformProvider) FollowForegroundAppContext(c context.Context, d contracts.Device) (string, error) {
+	if p == nil || p.Registry == nil {
+		return "", errors.New("native control registry unavailable")
+	}
+	agent, err := p.Registry.Get(d)
+	if err != nil {
+		return "", err
+	}
+	return readAppContextScope(c, agent, d, true)
+}
+
 var ErrNativeExecutorRestartRequired = errors.New("NATIVE_EXECUTOR_RESTART_REQUIRED")
 var ErrNativeExecutionStopped = errors.New("NATIVE_EXECUTION_STOPPED")
 

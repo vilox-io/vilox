@@ -35,6 +35,10 @@ type ResetRequest struct{ Mode, App, Artifact string }
 // CaptureOptions carries the consumer's read requirements.
 type CaptureOptions struct {
 	Keyboard bool
+	// FollowForeground asks the executor to read the application currently in
+	// the foreground instead of its case-pinned application. Case execution
+	// leaves this false so ordinary AppContext assertions remain pinned.
+	FollowForeground bool
 }
 
 // A failed endpoint or inventory source cannot erase verified neighbours.

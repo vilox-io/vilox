@@ -805,7 +805,7 @@ func (r *AgentRegistry) Observe(ctx context.Context, d contracts.Device, project
 		return RawObservation{}, err
 	}
 	var result RawObservation
-	request := contracts.NativeObservationRequest{SessionID: d.SessionID, Projection: projection}
+	request := contracts.NativeObservationRequest{SessionID: d.SessionID, Projection: projection, FollowForeground: options.FollowForeground}
 	err = agent.Call(ctx, "observe", request, &result)
 	if err == nil && result.Projection != projection {
 		err = observationFailure(observationResponseInvalid, errors.New("NATIVE_OBSERVATION_PROJECTION_MISMATCH"))
@@ -813,12 +813,16 @@ func (r *AgentRegistry) Observe(ctx context.Context, d contracts.Device, project
 	return result, err
 }
 
-func (r *AgentRegistry) ObserveCandidate(ctx context.Context, d contracts.Device, selector contracts.Selector, fields []string) (RawObservation, error) {
+func (r *AgentRegistry) ObserveCandidate(ctx context.Context, d contracts.Device, selector contracts.Selector, fields []string, options ...CaptureOptions) (RawObservation, error) {
 	agent, err := r.Get(d)
 	if err != nil {
 		return RawObservation{}, err
 	}
-	request := contracts.NativeCandidateRequest{SessionID: d.SessionID, Fields: fields, Selectors: []contracts.Selector{selector}}
+	followForeground := false
+	if len(options) != 0 {
+		followForeground = options[0].FollowForeground
+	}
+	request := contracts.NativeCandidateRequest{SessionID: d.SessionID, Fields: fields, Selectors: []contracts.Selector{selector}, FollowForeground: followForeground}
 	var result contracts.NativeCandidate
 	if err = agent.Call(ctx, "candidate", request, &result); err != nil {
 		return RawObservation{}, err

@@ -79,6 +79,7 @@ struct NativeActRequest: Codable {
   var `timeoutMs`: Int64
   var `verify`: NativeActVerify?
   var `capture`: String?
+  var `followForeground`: Bool?
 }
 struct NativeActResult: Codable {
   var `actionId`: String
@@ -143,6 +144,7 @@ struct NativeCandidateRequest: Codable {
   var `selectors`: [Selector]
   var `sessionId`: String
   var `fields`: [String]
+  var `followForeground`: Bool?
 }
 struct NativeCaptureEvidence: Codable {
   var `method`: String
@@ -216,6 +218,7 @@ struct NativeObservationRequest: Codable {
   var `fields`: [String]?
   var `sessionId`: String
   var `projection`: ObservationProjection
+  var `followForeground`: Bool?
 }
 struct NativePreparationDisposeRequest: Codable {
   var `deviceId`: String
@@ -238,6 +241,7 @@ struct NativeReadError: Codable {
 }
 struct NativeSessionRequest: Codable {
   var `sessionId`: String
+  var `followForeground`: Bool?
 }
 struct NativeSessionStopResult: Codable {
   var `sessionId`: String

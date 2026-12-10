@@ -78,6 +78,7 @@ export interface NativeActRequest {
   timeoutMs: number;
   verify?: NativeActVerify;
   capture?: string;
+  followForeground?: boolean;
 }
 export interface NativeActResult {
   actionId: string;
@@ -142,6 +143,7 @@ export interface NativeCandidateRequest {
   selectors: Array<Selector>;
   sessionId: string;
   fields: Array<string>;
+  followForeground?: boolean;
 }
 export interface NativeCaptureEvidence {
   method: string;
@@ -215,6 +217,7 @@ export interface NativeObservationRequest {
   fields?: Array<string>;
   sessionId: string;
   projection: ObservationProjection;
+  followForeground?: boolean;
 }
 export interface NativePreparationDisposeRequest {
   deviceId: string;
@@ -237,6 +240,7 @@ export interface NativeReadError {
 }
 export interface NativeSessionRequest {
   sessionId: string;
+  followForeground?: boolean;
 }
 export interface NativeSessionStopResult {
   sessionId: string;
