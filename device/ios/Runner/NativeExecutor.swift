@@ -1545,7 +1545,7 @@ extension NativeExecutor {
 
         // Crop one screenshot region at full resolution into grayscale. The
         // rect is in screenshot pixel coordinates, y-down as UIKit frames are.
-        private static func rawGrayscale(_ image: CGImage, rect: CGRect) -> (pixels: [UInt8], width: Int, height: Int)? {
+        private static func rawGrayscale(_ image: CGImage, rect: CGRect) -> (pixels: [UInt8], width: Int, height: Int, originX: Int, originY: Int)? {
             let x = Int(max(0, rect.minX.rounded(.down)))
             let y = Int(max(0, rect.minY.rounded(.down)))
             let w = Int(min(Double(image.width), rect.maxX.rounded(.up))) - x
@@ -1563,7 +1563,7 @@ extension NativeExecutor {
                 return true
             }
             guard drawn else { return nil }
-            return (pixels, w, h)
+            return (pixels, w, h, x, y)
         }
 
         // Box-filter downsample by an integer factor shared by both probe
@@ -1700,22 +1700,37 @@ extension NativeExecutor {
                                                       frame: frame, boundsPhysical: bounds, marginPoints: 0),
                   let searchGeo = Self.cropGeometry(CGSize(width: afterShot.width, height: afterShot.height),
                                                     frame: frame, boundsPhysical: bounds, marginPoints: margin),
-                  let rawTemplate = Self.rawGrayscale(firstShot, rect: templateGeo.rect),
                   let rawSearch = Self.rawGrayscale(afterShot, rect: searchGeo.rect) else { return .unproven }
-            // One shared downscale factor keeps both grids identical. Both raw
-            // crops start at their own rect origin, so their cells align.
+            // One shared downscale factor keeps both grids identical. The
+            // search crop's actual pixel origin defines the sampling phase;
+            // the template crop must snap to that same phase or a stationary
+            // target reads as a false half-cell displacement. Template and
+            // search come from separate screenshots with identical geometry,
+            // so the phase relationship is purely a matter of crop origins.
             let factor = max(1, Int((Double(max(rawSearch.width, rawSearch.height)) / Double(Self.pixelProbeMaxDimension)).rounded(.up)))
-            guard let template = Self.downsample(rawTemplate, factor: factor,
+            let snappedX = Double(rawSearch.originX) + ((templateGeo.rect.minX - Double(rawSearch.originX)) / Double(factor)).rounded() * Double(factor)
+            let snappedY = Double(rawSearch.originY) + ((templateGeo.rect.minY - Double(rawSearch.originY)) / Double(factor)).rounded() * Double(factor)
+            let templateRect = CGRect(x: snappedX, y: snappedY, width: templateGeo.rect.width, height: templateGeo.rect.height)
+            guard let rawTemplate = Self.rawGrayscale(firstShot, rect: templateRect) else { return .unproven }
+            // The snap can shift the template crop by up to half a cell; that
+            // edge fraction of one wide control is not a content change, while
+            // the stationary match position now lands exactly on an integer
+            // cell. Re-prove coverage: a clamped template crop no longer
+            // represents the target core.
+            guard rawTemplate.originX == Int(snappedX), rawTemplate.originY == Int(snappedY),
+                  Double(rawTemplate.width) >= templateGeo.rect.width - 1,
+                  Double(rawTemplate.height) >= templateGeo.rect.height - 1 else { return .unproven }
+            guard let template = Self.downsample((pixels: rawTemplate.pixels, width: rawTemplate.width, height: rawTemplate.height), factor: factor,
                                                  pointsPerPixelX: templateGeo.pointsPerPixelX,
                                                  pointsPerPixelY: templateGeo.pointsPerPixelY),
-                  let search = Self.downsample(rawSearch, factor: factor,
+                  let search = Self.downsample((pixels: rawSearch.pixels, width: rawSearch.width, height: rawSearch.height), factor: factor,
                                                pointsPerPixelX: searchGeo.pointsPerPixelX,
                                                pointsPerPixelY: searchGeo.pointsPerPixelY) else { return .unproven }
             // Stationary position of the template origin inside the search
             // crop, in cells. Derived from the actual (clamped) rects and their
             // own screenshot grids; no assumed margin.
-            let expectedX = (templateGeo.rect.minX - searchGeo.rect.minX) / Double(factor)
-            let expectedY = (templateGeo.rect.minY - searchGeo.rect.minY) / Double(factor)
+            let expectedX = Double(rawTemplate.originX - rawSearch.originX) / Double(factor)
+            let expectedY = Double(rawTemplate.originY - rawSearch.originY) / Double(factor)
             if let displacement = Self.motionDisplacement(template: template, search: search,
                                                           expectedX: expectedX, expectedY: expectedY) {
                 return displacement > 1.0 ? .moving : .stationary
@@ -1723,7 +1738,8 @@ extension NativeExecutor {
             // A textured core that could not be matched is an in-place content
             // change, not a position claim; only a flat core needs this check.
             guard Self.isFlat(template) else { return .unproven }
-            guard let painted = Self.paintedFlatCore(rawTemplate, rect: templateGeo.rect, image: firstShot,
+            guard let painted = Self.paintedFlatCore((pixels: rawTemplate.pixels, width: rawTemplate.width, height: rawTemplate.height),
+                                                     rect: templateRect, image: firstShot,
                                                      pointsPerPixelX: templateGeo.pointsPerPixelX,
                                                      pointsPerPixelY: templateGeo.pointsPerPixelY) else { return .unproven }
             return painted ? .stationary : .unrendered
@@ -2682,7 +2698,11 @@ extension NativeExecutor {
                     ? NativeTargetValidation.keyboardFields(selectorFields)
                     : scrollSurface ? NativeTargetValidation.scrollSurfaceFields(selectorFieldSet)
                     : NativeTargetValidation.requiredFields(selectorFields)
-                if try equivalent(first, frame: resolvedFrame, second, frame: resolvedNext, fields: consumed) {
+                let eqvResult = try equivalent(first, frame: resolvedFrame, second, frame: resolvedNext, fields: consumed)
+                if let f = first, let s = second {
+                    NativeExecutor.inputLog.notice("event=stability_pair requestId=\(self.request.actionId, privacy: .public) eq=\(eqvResult) fpoint=\(String(describing: f.point), privacy: .public) spoint=\(String(describing: s.point), privacy: .public) fb=\(f.bounds) sb=\(s.bounds) fid_eq=\(f.index != nil && s.index != nil && resolvedFrame.nativeIdentities[f.index!] == resolvedNext.nativeIdentities[s.index!])")
+                }
+                if eqvResult {
                     // Model-layer AX frames are blind to an in-flight UIView
                     // animation, whose model frame already reads the endpoint.
                     // Decide from target-local pixel displacement instead of
@@ -2714,6 +2734,22 @@ extension NativeExecutor {
                 // The AX pair itself is unstable; that is a different reason
                 // from a rendered target missing at its AX frame.
                 lastStabilityRejection = nil
+                var mismatches: [String] = []
+                if first?.index == nil || second?.index == nil { mismatches.append("nil_index") }
+                else if let first, let second, let firstIndex = first.index, let secondIndex = second.index {
+                    if resolvedFrame.nativeIdentities[firstIndex] != resolvedNext.nativeIdentities[secondIndex] { mismatches.append("identity") }
+                    if first.bounds != second.bounds { mismatches.append("bounds") }
+                    if first.point != second.point { mismatches.append("point:\(String(describing: first.point))->\(String(describing: second.point))") }
+                    if let before = first.node, let after = second.node {
+                        for key in consumed {
+                            let a = before[key], b = after[key]
+                            if a == nil && b == nil { continue }
+                            guard let a, let b else { mismatches.append("\(key):onesided"); continue }
+                            if !NSDictionary(dictionary: ["v": a]).isEqual(to: ["v": b]) { mismatches.append("\(key):\(a)->\(b)") }
+                        }
+                    } else { mismatches.append("node_missing") }
+                }
+                NativeExecutor.inputLog.notice("event=stability_reject requestId=\(self.request.actionId, privacy: .public) fields=\(mismatches.joined(separator: ";"), privacy: .public)")
                 frame = resolvedNext
             }
         }
@@ -2842,8 +2878,10 @@ extension NativeExecutor {
                     // input facts for one frame, which is the same transient
                     // condition as coverage: both resolve on a static frame.
                     guard ["TARGET_NOT_FOUND", "TARGET_NOT_VISIBLE", "TARGET_NOT_ENABLED", "TARGET_COVERED", "TARGET_NOT_STABLE", "TARGET_FACT_UNAVAILABLE"].contains(error.code) else { throw error }
+                    NativeExecutor.inputLog.notice("event=admit_reject requestId=\(self.request.actionId, privacy: .public) code=\(error.code, privacy: .public)")
                     try check(); await yieldForSampling(); frame = try await admissionSample()
                 } catch NativeTargetValidation.Failure.changed {
+                    NativeExecutor.inputLog.notice("event=admit_reject requestId=\(self.request.actionId, privacy: .public) code=changed")
                     try check(); await yieldForSampling(); frame = try await admissionSample()
                 }
             }
