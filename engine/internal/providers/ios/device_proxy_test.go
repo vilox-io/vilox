@@ -146,7 +146,9 @@ func iosObservation(nodes ...contracts.UINode) providers.RawObservation {
 }
 
 func TestSettingsRootAndWiFiListRecognition(t *testing.T) {
-	root := iosObservation(iosRoleNode("wifi-row", "cell", "无线局域网"))
+	wifiRow := iosRoleNode("wifi-row", "cell", "无线局域网")
+	wifiRow.ID = "com.apple.settings.wifi"
+	root := iosObservation(wifiRow)
 	if !settingsRootVisible(root) {
 		t.Fatal("expected settings root to be visible")
 	}
@@ -164,21 +166,18 @@ func TestConnectedNetworkDetailEntryUsesSelectedCellButton(t *testing.T) {
 	buttonRole := "button"
 	cellRole := "cell"
 	child := iosRoleNode("more-info", "button", "更多信息")
+	child.Bounds = []int64{999, 1090, 1077, 1168}
 	cell := iosRoleNode("selected-network", "cell", "bilibili-office-mobile", child)
 	cell.Selected = &selected
 	child.Role = &buttonRole
 	cell.Role = &cellRole
 	page := iosObservation(cell)
-	selector := connectedNetworkDetailEntry(page)
-	if selector == nil {
-		t.Fatal("expected connected network detail selector")
+	point := connectedNetworkDetailEntry(page)
+	if point == nil {
+		t.Fatal("expected connected network detail point")
 	}
-	encoded, err := json.Marshal(selector)
-	if err != nil {
-		t.Fatalf("marshal selector: %v", err)
-	}
-	if !strings.Contains(string(encoded), "descendant") || !strings.Contains(string(encoded), "更多信息") {
-		t.Fatalf("unexpected detail selector %s", encoded)
+	if len(point) != 2 || point[0] != 1038 || point[1] != 1129 {
+		t.Fatalf("unexpected detail point %v", point)
 	}
 }
 
@@ -206,18 +205,15 @@ func TestConnectedNetworkDetailEntryIgnoresAccessoryVisibilityFact(t *testing.T)
 	cell.Selected = &selected
 	button := iosRoleNode("more-info", "button", "更多信息")
 	button.Visible = &invisible
+	button.Bounds = []int64{999, 1090, 1077, 1168}
 	cell.Children = append(cell.Children, button)
 	page := iosObservation(cell)
-	selector := connectedNetworkDetailEntry(page)
-	if selector == nil {
-		t.Fatal("expected connected network detail selector despite invisible accessory fact")
+	point := connectedNetworkDetailEntry(page)
+	if point == nil {
+		t.Fatal("expected connected network detail point despite invisible accessory fact")
 	}
-	encoded, err := json.Marshal(selector)
-	if err != nil {
-		t.Fatalf("marshal selector: %v", err)
-	}
-	if !strings.Contains(string(encoded), `"selected":true`) || !strings.Contains(string(encoded), "更多信息") {
-		t.Fatalf("unexpected detail selector %s", encoded)
+	if len(point) != 2 || point[0] != 1038 || point[1] != 1129 {
+		t.Fatalf("unexpected detail point %v", point)
 	}
 }
 
@@ -241,17 +237,14 @@ func TestConnectedNetworkDetailEntryUsesLabelFallback(t *testing.T) {
 	button := iosRoleNode("more-info", "button", "")
 	label := "更多信息"
 	button.Label = &label
+	button.Bounds = []int64{999, 1090, 1077, 1168}
 	cell.Children = append(cell.Children, button)
-	selector := connectedNetworkDetailEntry(iosObservation(cell))
-	if selector == nil {
-		t.Fatal("expected connected network detail selector for accessory label")
+	point := connectedNetworkDetailEntry(iosObservation(cell))
+	if point == nil {
+		t.Fatal("expected connected network detail point for accessory label")
 	}
-	encoded, err := json.Marshal(selector)
-	if err != nil {
-		t.Fatalf("marshal selector: %v", err)
-	}
-	if !strings.Contains(string(encoded), `"label":"更多信息"`) {
-		t.Fatalf("detail selector lacks label fallback: %s", encoded)
+	if len(point) != 2 || point[0] != 1038 || point[1] != 1129 {
+		t.Fatalf("unexpected detail point %v", point)
 	}
 }
 
@@ -468,8 +461,10 @@ func TestSettingsActParamsAreValidNativeActRequest(t *testing.T) {
 	selected := true
 	cell := iosRoleNode("selected-network", "cell", "bilibili-office-mobile")
 	cell.Selected = &selected
-	cell.Children = append(cell.Children, iosRoleNode("more-info", "button", "更多信息"))
-	params["target"] = map[string]any{"selector": connectedNetworkDetailEntry(iosObservation(cell))}
+	moreInfo := iosRoleNode("more-info", "button", "更多信息")
+	moreInfo.Bounds = []int64{999, 1090, 1077, 1168}
+	cell.Children = append(cell.Children, moreInfo)
+	params["target"] = map[string]any{"point": connectedNetworkDetailEntry(iosObservation(cell))}
 	params["action"] = map[string]any{"kind": "tap"}
 	if err := contracts.Validate("NativeActRequest", params); err != nil {
 		t.Fatalf("network detail tap request invalid: %v", err)

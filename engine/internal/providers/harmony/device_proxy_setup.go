@@ -40,6 +40,8 @@ const (
 	hostnameInputID     = "wifi_proxy_hostname"
 	portInputID         = "wifi_proxy_port"
 	saveButtonID        = "key_save_button"
+	proxyModeManualID   = "key_proxy_option_manual"
+	proxyModeNoneID     = "key_proxy_option_none"
 	wifiEntryID         = "wifi_entry.title"
 	availableWlanIDPart = "AvailableWlan"
 	wlanRowSSIDIDSuffix = ".title"
@@ -97,6 +99,7 @@ type wlanNode struct {
 	text      string
 	class     string
 	bounds    []int64
+	parentIDs []string
 	clickable bool
 	checked   bool
 	// subtreeChecked reports whether this node or any descendant is checked.
@@ -152,9 +155,18 @@ func findClickableExactID(nodes []wlanNode, id string) *wlanNode {
 func findInput(nodes []wlanNode, idFragment string) *wlanNode {
 	for i := range nodes {
 		// HarmonyOS accessibility does not expose the editable flag on text
-		// inputs, so the inputs are located by control type and stable id.
+		// inputs, so the inputs are located by control type and stable id. Newer
+		// system builds leave the input's own id empty and put the stable key on
+		// the enclosing label row instead.
 		if nodes[i].class == "TextInput" && strings.Contains(nodes[i].id, idFragment) {
 			return &nodes[i]
+		}
+		if nodes[i].class == "TextInput" {
+			for _, parentID := range nodes[i].parentIDs {
+				if strings.Contains(parentID, idFragment) {
+					return &nodes[i]
+				}
+			}
 		}
 	}
 	return nil
@@ -189,8 +201,8 @@ func hdcBounds(raw string) []int64 {
 
 func flattenHdcTree(root hdcLayoutNode) []wlanNode {
 	out := []wlanNode{}
-	var visit func(node hdcLayoutNode) bool
-	visit = func(node hdcLayoutNode) bool {
+	var visit func(node hdcLayoutNode, parentIDs []string) bool
+	visit = func(node hdcLayoutNode, parentIDs []string) bool {
 		attrs := node.Attributes
 		subtree := attrs["checked"] == "true"
 		index := len(out)
@@ -199,18 +211,20 @@ func flattenHdcTree(root hdcLayoutNode) []wlanNode {
 			text:      attrs["text"],
 			class:     attrs["type"],
 			bounds:    hdcBounds(attrs["bounds"]),
+			parentIDs: append([]string(nil), parentIDs...),
 			clickable: attrs["clickable"] == "true",
 			checked:   attrs["checked"] == "true",
 		})
+		childParents := append(append([]string(nil), parentIDs...), attrs["id"])
 		for _, child := range node.Children {
-			if visit(child) {
+			if visit(child, childParents) {
 				subtree = true
 			}
 		}
 		out[index].subtreeChecked = subtree
 		return subtree
 	}
-	visit(root)
+	visit(root, nil)
 	return out
 }
 
@@ -221,13 +235,25 @@ func flattenHdcTree(root hdcLayoutNode) []wlanNode {
 // System configuration drives the OS-owned Settings app rather than the app
 // under test, so the deterministic system channel is the correct layer here.
 func (p *Provider) settingsTree(ctx context.Context, d contracts.Device) ([]wlanNode, error) {
-	remote := "/data/local/tmp/vilox-settings-tree.json"
+	// The foreground watcher and proxy navigation can read the tree at the
+	// same time. A fixed remote path lets one dump truncate the file while the
+	// other reader cats it, which produced intermittent HARMONY_SETTINGS_TREE_INVALID
+	// unexpected-end errors in capture runs; each read therefore uses its own
+	// file and removes only that file.
+	remote := fmt.Sprintf("/data/local/tmp/vilox-settings-tree-%d.json", time.Now().UnixNano())
 	if _, err := p.shell(ctx, d, []string{"uitest", "dumpLayout", "-p", remote}); err != nil {
 		return nil, err
 	}
-	raw, err := p.shell(ctx, d, []string{"cat", remote})
+	raw, err := p.shell(ctx, d, []string{"sh", "-c", "cat " + word(remote) + "; rm -f " + word(remote)})
 	if err != nil {
 		return nil, err
+	}
+	// OHOS 7 writes a human-facing "DumpLayout saved to:" status line before
+	// the JSON document on the same shell stream. That prefix is command
+	// status output, not document content; the document itself still has to be
+	// complete and valid JSON below.
+	if index := strings.Index(string(raw), "{\"attributes\""); index > 0 {
+		raw = raw[index:]
 	}
 	var root hdcLayoutNode
 	if err := json.Unmarshal(raw, &root); err != nil {
@@ -445,16 +471,18 @@ func (p *Provider) awaitSettings(ctx context.Context, d contracts.Device, match 
 // columns and save button, the WLAN list by its available-networks group.
 // Text candidates only confirm a page whose ids a given build omits.
 func settingsPage(nodes []wlanNode) string {
+	// The OHOS 7 proxy editor is a sheet layered over the WLAN list, so the
+	// underlying list's nodes remain present in the same tree. Classify the
+	// foreground proxy sheet before the background list; otherwise navigation
+	// taps a network row underneath instead of backing out of the proxy page.
+	if len(proxyModeColumns(nodes, proxyModeManualTexts, proxyModeManualID)) != 0 && len(proxyModeColumns(nodes, proxyModeNoneTexts, proxyModeNoneID)) != 0 {
+		return "proxy"
+	}
 	if findClickableIDSuffix(nodes, "ap_wifi_disconnect") != nil {
 		return "detail"
 	}
 	if findClickableIDSuffix(nodes, proxyRowIDSuffix) != nil {
 		return "detail"
-	}
-	// The proxy configuration page exposes both mode columns and its save
-	// button; either id pair is language-independent.
-	if len(proxyModeColumns(nodes, proxyModeManualTexts)) != 0 && len(proxyModeColumns(nodes, proxyModeNoneTexts)) != 0 {
-		return "proxy"
 	}
 	if findConnectedWlanRow(nodes) != nil || findWlanListGroup(nodes) != nil {
 		return "wlan_list"
@@ -473,14 +501,23 @@ func findWlanListGroup(nodes []wlanNode) *wlanNode {
 	return nil
 }
 
-// proxyModeColumns returns the clickable mode columns whose caption matches
-// one of the candidate spellings. Both columns are clickable containers whose
-// text is exactly their mode caption, so tapping the column center selects
-// the radio without the ambiguity of duplicated label/summary texts.
-func proxyModeColumns(nodes []wlanNode, candidates []string) []wlanNode {
+// proxyModeColumns returns the clickable mode containers for one caption set.
+// Older builds expose the mode as a clickable Column; OHOS 7 renders the same
+// radio row as a clickable Row whose stable id ends in key_proxy_option_manual
+// / key_proxy_option_none and whose text can gain selected-state punctuation.
+// The id is therefore the primary anchor, with the exact caption retained for
+// older builds that do not expose those row ids.
+func proxyModeColumns(nodes []wlanNode, candidates []string, idFragment string) []wlanNode {
 	var out []wlanNode
 	for _, n := range nodes {
-		if n.class == "Column" && n.clickable && textMatchesAny(n.text, candidates) {
+		if n.class != "Column" && n.class != "Row" || !n.clickable {
+			continue
+		}
+		if idFragment != "" && strings.Contains(n.id, idFragment) {
+			out = append(out, n)
+			continue
+		}
+		if textMatchesAny(n.text, candidates) {
 			out = append(out, n)
 		}
 	}
@@ -738,7 +775,7 @@ func (p *Provider) openProxyPage(ctx context.Context, d contracts.Device) error 
 		return err
 	}
 	_, err = p.awaitSettings(ctx, d, func(ns []wlanNode) bool {
-		return len(proxyModeColumns(ns, proxyModeManualTexts)) != 0 && len(proxyModeColumns(ns, proxyModeNoneTexts)) != 0
+		return len(proxyModeColumns(ns, proxyModeManualTexts, proxyModeManualID)) != 0 && len(proxyModeColumns(ns, proxyModeNoneTexts, proxyModeNoneID)) != 0
 	})
 	return err
 }
@@ -748,28 +785,28 @@ func (p *Provider) openProxyPage(ctx context.Context, d contracts.Device) error 
 // itself carries the checked flag on this build. The result is the matched
 // column's node, or nil when neither mode is selected (the transient before
 // the first selection settles).
-func proxyModeState(nodes []wlanNode, candidates []string) *wlanNode {
-	for i := range nodes {
-		if nodes[i].class == "Column" && nodes[i].clickable &&
-			textMatchesAny(nodes[i].text, candidates) && nodes[i].subtreeChecked {
-			return &nodes[i]
+func proxyModeState(nodes []wlanNode, candidates []string, idFragment string) *wlanNode {
+	for _, n := range proxyModeColumns(nodes, candidates, idFragment) {
+		if n.subtreeChecked {
+			matched := n
+			return &matched
 		}
 	}
 	return nil
 }
 
-// selectProxyMode taps the None or Manual column whose caption matches the
+// selectProxyMode taps the None or Manual mode row whose caption matches the
 // candidate set. Tapping the column center selects the radio without the
 // ambiguity of the duplicated label/summary texts. When the target mode is
 // already selected the tap is a harmless no-op, so callers may select
 // unconditionally; the readback that decides idempotence happens before this
 // is ever reached.
-func (p *Provider) selectProxyMode(ctx context.Context, d contracts.Device, candidates []string) error {
+func (p *Provider) selectProxyMode(ctx context.Context, d contracts.Device, candidates []string, idFragment string) error {
 	nodes, err := p.settingsTreeClean(ctx, d)
 	if err != nil {
 		return err
 	}
-	for _, n := range proxyModeColumns(nodes, candidates) {
+	for _, n := range proxyModeColumns(nodes, candidates, idFragment) {
 		if n.clickable {
 			if err := p.settingsTapNode(ctx, d, n); err != nil {
 				return err
@@ -787,11 +824,20 @@ func (p *Provider) saveProxyPage(ctx context.Context, d contracts.Device) error 
 	}
 	button := findClickableIDSuffix(nodes, saveButtonID)
 	if button == nil {
-		for _, n := range findByAnyText(nodes, proxySaveTexts) {
-			if n.clickable {
-				button = &n
-				break
+		// OHOS 7 exposes the sheet save control as an accessibility-disabled
+		// empty Button with only its nested caption carrying the localized
+		// text, even when the control is visually enabled. The tap still has
+		// to land inside that caption's containing bottom button; using the
+		// caption bounds is semantic because the caption exists only inside
+		// this save control on the proxy sheet.
+		captionIndex := -1
+		for i, n := range nodes {
+			if textMatchesAny(n.text, proxySaveTexts) && len(n.bounds) == 4 {
+				captionIndex = i
 			}
+		}
+		if captionIndex >= 0 {
+			button = &nodes[captionIndex]
 		}
 	}
 	if button == nil {
@@ -881,7 +927,7 @@ func (p *Provider) ApplyWLANProxy(ctx context.Context, d contracts.Device, host 
 		p.leaveSettings(ctx, d)
 		return nil
 	}
-	if err := p.selectProxyMode(ctx, d, proxyModeManualTexts); err != nil {
+	if err := p.selectProxyMode(ctx, d, proxyModeManualTexts, proxyModeManualID); err != nil {
 		slog.WarnContext(ctx, "harmony proxy select manual failed", "error", err)
 		return err
 	}
@@ -908,7 +954,7 @@ func (p *Provider) proxyAlreadyApplied(ctx context.Context, d contracts.Device, 
 	if err != nil {
 		return false
 	}
-	manual := proxyModeState(nodes, proxyModeManualTexts)
+	manual := proxyModeState(nodes, proxyModeManualTexts, proxyModeManualID)
 	hostField := findInput(nodes, hostnameInputID)
 	portField := findInput(nodes, portInputID)
 	applied := manual != nil && hostField != nil && portField != nil &&
@@ -946,7 +992,7 @@ func (p *Provider) ClearWLANProxy(ctx context.Context, d contracts.Device) error
 		p.leaveSettings(ctx, d)
 		return nil
 	}
-	if err := p.selectProxyMode(ctx, d, proxyModeNoneTexts); err != nil {
+	if err := p.selectProxyMode(ctx, d, proxyModeNoneTexts, proxyModeNoneID); err != nil {
 		slog.WarnContext(ctx, "harmony proxy clear select none failed", "error", err)
 		return err
 	}
@@ -967,5 +1013,5 @@ func (p *Provider) proxyAlreadyCleared(ctx context.Context, d contracts.Device) 
 	if err != nil {
 		return false
 	}
-	return proxyModeState(nodes, proxyModeNoneTexts) != nil
+	return proxyModeState(nodes, proxyModeNoneTexts, proxyModeNoneID) != nil
 }

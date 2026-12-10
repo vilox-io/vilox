@@ -138,6 +138,25 @@ func (p *Provider) configureWiFiProxy(ctx context.Context, device contracts.Devi
 	if err != nil {
 		return err
 	}
+	// iOS Settings remembers the user's last location. A previous capture or a
+	// manual visit can leave the device already inside a network detail page
+	// or even the proxy editor. That detail page carries no machine-readable
+	// SSID proof that it belongs to the currently connected network, so it
+	// cannot be trusted as a capture entry. Deterministically navigate back
+	// to the Wi-Fi list first, then re-enter through the selected network's
+	// detail accessory — the only proof chain available.
+	for depth := 0; depth < 4 && !settingsWiFiListVisible(page) && !settingsRootVisible(page); depth++ {
+		if !backButtonVisible(page) {
+			break
+		}
+		if err := p.tapSettings(ctx, device, nextSequence, "settings-back", backButtonSelector(), 6*time.Second); err != nil {
+			return err
+		}
+		page, err = p.observeSettings(ctx, device)
+		if err != nil {
+			return err
+		}
+	}
 	if !settingsWiFiListVisible(page) {
 		if !settingsRootVisible(page) {
 			return errors.New("IOS_SETTINGS_ROOT_UNAVAILABLE")
@@ -157,7 +176,7 @@ func (p *Provider) configureWiFiProxy(ctx context.Context, device contracts.Devi
 	if detail == nil {
 		return errors.New("IOS_WIFI_DETAIL_ENTRY_UNAVAILABLE")
 	}
-	if err := p.tapSettings(ctx, device, nextSequence, "open-network-detail", detail, 10*time.Second); err != nil {
+	if err := p.tapSettingsAtPoint(ctx, device, nextSequence, "open-network-detail", detail, 10*time.Second); err != nil {
 		return err
 	}
 	page, err = p.observeSettings(ctx, device)
@@ -167,22 +186,27 @@ func (p *Provider) configureWiFiProxy(ctx context.Context, device contracts.Devi
 	if !networkDetailVisible(page) {
 		return errors.New("IOS_WIFI_NETWORK_DETAIL_UNAVAILABLE")
 	}
-	configure := configureProxySelector()
 	// The network detail table virtualizes its lower rows and iOS may expose
 	// their static text before the owning cell is actually visible. Target the
-	// cell and let scrollUntil prove the row itself is visible; checking the
-	// text here would mistake the collapsed offscreen row for an actionable one.
-	if err := p.scrollSettingsUntil(ctx, device, nextSequence, "reveal-configure-proxy", configure, 12*time.Second); err != nil {
-		return err
-	}
-	page, err = p.observeSettings(ctx, device)
+	// cell's own bounds instead of scrollUntil: in iOS 26 the row's hit area
+	// stays invisible to XCTest even when fully rendered, so scrollUntil never
+	// observes its completion condition. Swiping a fixed amount and then
+	// re-observing the cell's frame is the only deterministic signal left.
+	configurePoint, err := p.revealConfigureProxy(ctx, device, nextSequence, page)
 	if err != nil {
 		return err
 	}
-	if !selectorVisible(page, configure) {
-		return errors.New("IOS_CONFIGURE_PROXY_UNAVAILABLE")
-	}
-	if err := p.tapSettings(ctx, device, nextSequence, "open-configure-proxy", configure, 10*time.Second); err != nil {
+	// iOS navigation into the proxy editor animates after the tap completes.
+	// The act lane reports input delivery, not page transition, so without a
+	// completion guard the very next observe can still see the detail page.
+	// Wait for the editor's 保存 button — that button exists only inside the
+	// editor and only there replaces the detail page's 编辑.
+	openVerify := map[string]any{"kind": "appears", "selector": map[string]any{"kind": "or", "locators": []any{
+		map[string]any{"role": "button", "text": "保存"},
+		map[string]any{"role": "button", "text": "存储"},
+		map[string]any{"role": "button", "text": "Save"},
+	}}}
+	if err := p.actSettingsAtPoint(ctx, device, nextSequence, "open-configure-proxy", configurePoint, map[string]any{"kind": "tap"}, openVerify, 10*time.Second); err != nil {
 		return err
 	}
 	page, err = p.observeSettings(ctx, device)
@@ -403,16 +427,41 @@ func (p *Provider) tapSettings(ctx context.Context, device contracts.Device, nex
 	return p.actSettings(ctx, device, nextSequence, stage, selector, map[string]any{"kind": "tap"}, nil, timeout)
 }
 
+func (p *Provider) tapSettingsAtPoint(ctx context.Context, device contracts.Device, nextSequence func(string) (string, error), stage string, point []float64, timeout time.Duration) error {
+	return p.actSettingsAtPoint(ctx, device, nextSequence, stage, point, map[string]any{"kind": "tap"}, nil, timeout)
+}
+
 func (p *Provider) typeSettings(ctx context.Context, device contracts.Device, nextSequence func(string) (string, error), stage string, selector any, text string, timeout time.Duration) error {
 	return p.actSettings(ctx, device, nextSequence, stage, selector, map[string]any{"kind": "type", "text": text, "mode": "replace"}, map[string]any{"kind": "valueEquals", "value": text}, timeout)
 }
 
-func (p *Provider) scrollSettingsUntil(ctx context.Context, device contracts.Device, nextSequence func(string) (string, error), stage string, selector any, timeout time.Duration) error {
-	action := map[string]any{"kind": "scrollUntil", "until": selector, "direction": "up", "maxSwipes": int64(6)}
-	return p.actSettings(ctx, device, nextSequence, stage, nil, action, nil, timeout)
+func (p *Provider) swipeSettings(ctx context.Context, device contracts.Device, nextSequence func(string) (string, error), stage, direction string, timeout time.Duration) error {
+	action := map[string]any{"kind": "swipe", "direction": direction}
+	// directional swipe requires a scroll surface as its target; the Settings
+	// table is the only scrollable container on these pages.
+	scrollable := map[string]any{"role": "table", "scrollable": true}
+	return p.actSettings(ctx, device, nextSequence, stage, scrollable, action, nil, timeout)
 }
 
 func (p *Provider) actSettings(ctx context.Context, device contracts.Device, nextSequence func(string) (string, error), stage string, selector any, action map[string]any, verify map[string]any, timeout time.Duration) error {
+	return p.actSettingsWithTarget(ctx, device, nextSequence, stage, selectorTarget(selector), action, verify, timeout)
+}
+
+func (p *Provider) actSettingsAtPoint(ctx context.Context, device contracts.Device, nextSequence func(string) (string, error), stage string, point []float64, action map[string]any, verify map[string]any, timeout time.Duration) error {
+	if len(point) != 2 {
+		return errors.New("IOS_PROXY_TARGET_POINT_INVALID")
+	}
+	return p.actSettingsWithTarget(ctx, device, nextSequence, stage, map[string]any{"point": point}, action, verify, timeout)
+}
+
+func selectorTarget(selector any) map[string]any {
+	if selector == nil {
+		return nil
+	}
+	return map[string]any{"selector": selector}
+}
+
+func (p *Provider) actSettingsWithTarget(ctx context.Context, device contracts.Device, nextSequence func(string) (string, error), stage string, target map[string]any, action map[string]any, verify map[string]any, timeout time.Duration) error {
 	sequence, err := nextSequence(device.DeviceID)
 	if err != nil {
 		return err
@@ -424,8 +473,8 @@ func (p *Provider) actSettings(ctx context.Context, device contracts.Device, nex
 		"capture":          "none",
 		"followForeground": true,
 	}
-	if selector != nil {
-		params["target"] = map[string]any{"selector": selector}
+	if target != nil {
+		params["target"] = target
 	}
 	if verify != nil {
 		params["verify"] = verify
@@ -531,7 +580,27 @@ func offProxySelector() any {
 }
 
 func saveProxySelector() any {
-	return textOrIDSelector("", "button", "存储", "Save")
+	// iOS 26 renders the proxy editor save button as "保存"; older releases
+	// labelled it "存储". Both must be admitted because either can appear
+	// depending on the device OS.
+	//
+	// enabled is intentionally absent: the runner's admission always requires
+	// the target to be enabled regardless of what the selector asks for
+	// (TARGET_NOT_ENABLED), so the gate here does no admission work. But the
+	// same selector is reused as the gone-verify target — Swift implements
+	// "gone" against request.target.selector, not verify.selector — and as
+	// soon as the user taps Save the button flips to enabled=false while the
+	// editor is still animating away. An enabled=true gate would therefore
+	// satisfy "gone" the instant the tap lands, before the editor has popped,
+	// and the post-save readback would race the detail page's materialization.
+	// Matching only role+text keeps the same node eligible across the
+	// enabled/disabled transition, so "gone" only fires when the button is
+	// truly offscreen.
+	return map[string]any{"kind": "or", "locators": []any{
+		map[string]any{"role": "button", "text": "保存"},
+		map[string]any{"role": "button", "text": "存储"},
+		map[string]any{"role": "button", "text": "Save"},
+	}}
 }
 
 func serverFieldSelector() any {
@@ -578,28 +647,32 @@ func (p *Provider) writeProxyUIState(ctx context.Context, device contracts.Devic
 			return err
 		}
 	}
-	if err := p.tapSettings(ctx, device, nextSequence, "save-proxy", saveProxySelector(), 8*time.Second); err != nil {
+	// The runner's completed reply only proves the tap was delivered. iOS
+	// animates the editor away after Save, so admission must wait until the
+	// editor's own 保存 button is actually gone before the detail page can
+	// be trusted as the post-write evidence source.
+	saveVerify := map[string]any{"kind": "gone", "selector": map[string]any{"kind": "or", "locators": []any{
+		map[string]any{"role": "button", "text": "保存"},
+		map[string]any{"role": "button", "text": "存储"},
+		map[string]any{"role": "button", "text": "Save"},
+	}}}
+	if err := p.actSettings(ctx, device, nextSequence, "save-proxy", saveProxySelector(), map[string]any{"kind": "tap"}, saveVerify, 8*time.Second); err != nil {
 		return err
 	}
 	page, err := p.observeSettings(ctx, device)
 	if err != nil {
 		return err
 	}
-	// iOS usually pops back to the network detail page after Save. Verify the
-	// summary row there instead of assuming the editor is still foreground; when
-	// a version keeps the editor open, its complete mode/input state is equally
-	// acceptable evidence.
-	if state, ok := readProxyUIState(page); ok {
-		if desired.Off && state.Off {
-			return nil
-		}
-		if !desired.Off && state.Manual && proxyEndpointMatches(state, desired.Host, desired.Port) {
-			return nil
-		}
-	}
-	if !networkDetailVisible(page) {
-		return errors.New("IOS_PROXY_WRITE_UNVERIFIED")
-	}
+	// iOS pops back to the network detail page after Save. The detail row's
+	// mode caption is the only durable evidence — reading the editor's draft
+	// values here would mistake input delivery for a committed write. The
+	// caption read itself is the detail-page proof: it can only succeed when
+	// the 配置代理 row is present in the tree, which only happens on the
+	// detail page. networkDetailVisible is intentionally not used here —
+	// its visible-gated markers (IP 地址 etc.) may still be invisible during
+	// the pop transition even though the proxy row's virtualized text is
+	// already in the tree, and rejecting that frame would misdiagnose a
+	// successful write as unverified.
 	summary, ok := readProxyDetailSummary(page)
 	if !ok {
 		return errors.New("IOS_PROXY_WRITE_UNVERIFIED")
@@ -677,10 +750,11 @@ func settingsRootVisible(page providers.RawObservation) bool {
 		if !nodeVisible(node) || node.Role == nil {
 			return false
 		}
-		if node.ID == "com.apple.settings.wifi" {
-			return true
-		}
-		return (*node.Role == "cell" || *node.Role == "button") && nodeMatchesText(node, "无线局域网", "Wi-Fi")
+		// The Wi-Fi detail page's BackButton carries the destination title
+		// "无线局域网" — a loose text match here would misidentify that page as
+		// the root and skip the deterministic back navigation. Only the stable
+		// Settings row id is proof of the root list.
+		return node.ID == "com.apple.settings.wifi"
 	})
 }
 
@@ -690,7 +764,29 @@ func settingsWiFiListVisible(page providers.RawObservation) bool {
 	})
 }
 
-func connectedNetworkDetailEntry(page providers.RawObservation) any {
+// backButtonVisible reports whether the navigation bar's back chevron is on
+// screen. Settings exposes it with the stable id BackButton regardless of
+// which page is foreground, and the destination title lives on the button
+// text but plays no role in admission — the loop that uses this re-observes
+// after every tap and stops as soon as the Wi-Fi list or the root appears.
+func backButtonVisible(page providers.RawObservation) bool {
+	return anyNode(page, func(node contracts.UINode) bool {
+		return nodeVisible(node) && node.Role != nil && *node.Role == "button" && node.ID == "BackButton"
+	})
+}
+
+func backButtonSelector() any {
+	return map[string]any{"id": "BackButton", "enabled": true}
+}
+
+// connectedNetworkDetailEntry returns the centre of the connected network's
+// detail accessory in capture pixels. iOS 26 exposes the ⓘ button with
+// enabled=true but visible=false because XCTest marks the transparent hit
+// area invisible; routing the tap through the runner's point lane bypasses
+// that hit-test gate, while a selector tap would never land. The a11y bounds
+// and the runner point transform share the same physical-pixel space, so no
+// scaling is needed here.
+func connectedNetworkDetailEntry(page providers.RawObservation) []float64 {
 	nodes := flattenTree(page.Tree)
 	for _, node := range nodes {
 		if !nodeVisible(node) || node.Role == nil || *node.Role != "cell" || node.Selected == nil || !*node.Selected {
@@ -698,22 +794,228 @@ func connectedNetworkDetailEntry(page providers.RawObservation) any {
 		}
 		for _, child := range flattenTree(node.Children) {
 			if childVisibleText(child, "更多信息", "More Info") {
-				selectedCell := map[string]any{"kind": "and", "locators": []any{
-					map[string]any{"role": "cell"},
-					map[string]any{"selected": true},
-				}}
-				accessoryText := child.Text
-				if accessoryText == "" && child.Label != nil {
-					accessoryText = *child.Label
+				if len(child.Bounds) != 4 {
+					return nil
 				}
-				return map[string]any{"kind": "descendant", "ancestor": selectedCell, "locator": map[string]any{"kind": "or", "locators": []any{
-					map[string]any{"role": "button", "text": accessoryText, "enabled": true},
-					map[string]any{"role": "button", "label": accessoryText, "enabled": true},
-				}}}
+				if child.Bounds[2]-child.Bounds[0] <= 0 || child.Bounds[3]-child.Bounds[1] <= 0 {
+					return nil
+				}
+				x := float64(child.Bounds[0]+child.Bounds[2]) / 2
+				y := float64(child.Bounds[1]+child.Bounds[3]) / 2
+				return []float64{x, y}
 			}
 		}
 	}
 	return nil
+}
+
+// configureProxyCell locates the cell owning the 配置代理 row. It is the
+// single matcher shared by the reveal loop and the post-save detail summary;
+// both must agree on which cell carries the proxy mode. The cell's static
+// text is empty — the label lives on a generic child — and in iOS 26 every
+// descendant exposes visible=false because XCTest hit-test is blocked by the
+// Home indicator, so admission cannot use any visible-gated text lookup.
+func configureProxyCell(page providers.RawObservation) (contracts.UINode, bool) {
+	for _, node := range flattenTree(page.Tree) {
+		if node.Role == nil || *node.Role != "cell" {
+			continue
+		}
+		if !cellSubtreeContainsTextIgnoreVisibility(node, "配置代理", "Configure Proxy") {
+			continue
+		}
+		return node, true
+	}
+	return contracts.UINode{}, false
+}
+
+// configureProxyCellBounds returns the 配置代理 cell frame in capture pixels.
+// Frames below the viewport collapse to zero height at y == screen height,
+// which the caller uses as a "not yet rendered" signal rather than a point.
+func configureProxyCellBounds(page providers.RawObservation) []int64 {
+	node, ok := configureProxyCell(page)
+	if !ok {
+		return nil
+	}
+	if len(node.Bounds) != 4 {
+		return nil
+	}
+	return node.Bounds
+}
+
+// referenceRowHeight reads the height of the tallest fully rendered cell in
+// the same table as the 配置代理 row. Clipped rows pressed against the viewport
+// edge are shorter than their fully rendered siblings, so this height is the
+// admission reference for "the row is complete, not a strip". Zero when no
+// sibling row is yet measurable.
+func referenceRowHeight(page providers.RawObservation) int64 {
+	var tallest int64
+	for _, node := range flattenTree(page.Tree) {
+		if node.Role == nil || *node.Role != "cell" {
+			continue
+		}
+		if len(node.Bounds) != 4 {
+			continue
+		}
+		height := node.Bounds[3] - node.Bounds[1]
+		if height > tallest {
+			tallest = height
+		}
+	}
+	return tallest
+}
+
+// configureProxyLabelFullyVisible reports whether the static text carrying
+// 配置代理/Configure Proxy inside the row is itself a complete frame strictly
+// inside the viewport. The label is independent evidence: when XCTest clips
+// the row at the screen edge, the inner label is also clipped or collapsed,
+// so requiring its frame to be strictly inside the viewport rejects strips
+// that happen to report a full cell frame.
+func configureProxyLabelFullyVisible(page providers.RawObservation, screenWidth, screenHeight int64) bool {
+	cell, ok := configureProxyCell(page)
+	if !ok {
+		return false
+	}
+	for _, child := range flattenTree(cell.Children) {
+		text := child.Text
+		if child.Label != nil && text == "" {
+			text = *child.Label
+		}
+		if text != "配置代理" && text != "Configure Proxy" {
+			continue
+		}
+		if len(child.Bounds) != 4 {
+			return false
+		}
+		left, top, right, bottom := child.Bounds[0], child.Bounds[1], child.Bounds[2], child.Bounds[3]
+		if right-left <= 0 || bottom-top <= 0 {
+			return false
+		}
+		return left >= 0 && right <= screenWidth && top >= 0 && bottom < screenHeight
+	}
+	return false
+}
+
+// cellSubtreeContainsTextIgnoreVisibility reports whether any descendant of
+// node carries one of the given texts, ignoring the visibility fact. The
+// network detail table virtualizes its lower rows: their static text stays
+// in the tree with visible=false even when fully rendered, because XCTest
+// hit-test is blocked by the Home indicator. The frame centre and dimensions
+// are the visibility evidence here — the text is only an identity hint.
+func cellSubtreeContainsTextIgnoreVisibility(node contracts.UINode, values ...string) bool {
+	for _, child := range flattenTree(append([]contracts.UINode{node}, node.Children...)) {
+		text := nodeText(child)
+		for _, value := range values {
+			if strings.Contains(text, value) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// revealConfigureProxy scrolls the network detail table until the 配置代理
+// cell is fully rendered inside the viewport, returning its centre in capture
+// pixels. scrollUntil cannot drive this loop because the row's hit area stays
+// invisible to XCTest even once fully rendered, so the until selector never
+// fires. A fixed swipe cadence with re-observed bounds is the deterministic
+// remainder.
+//
+// XCTest clips partially rendered rows at the viewport edge: real device
+// evidence captured a tap at y=2526.5 against a viewport height of 2532,
+// meaning the row had been clipped to an 11 px strip pressed against the
+// bottom edge — iOS routed that point to the Home indicator instead of the
+// row. A clipped row passes a naive "inside the viewport" check because both
+// its bounds and its centre technically satisfy it. Admission therefore
+// requires three independent geometric facts, all derived from the live
+// evidence rather than device constants:
+//
+//  1. The row's frame must be strictly inside the viewport (bottom <
+//     screenHeight, not <=), so a clipped strip pressed against the edge
+//     is rejected.
+//  2. The row's height must match the height of other fully rendered rows
+//     in the same table. A clipped row is shorter than its siblings and
+//     cannot masquerade as a complete cell.
+//  3. The 配置代理 label inside the row must itself be fully inside the
+//     viewport. The label's frame is independent evidence that the cell
+//     really rendered its contents; a clipped or partially materialized
+//     row may report a complete frame while its inner text is still
+//     zero-area or offscreen.
+//  4. The row's centre must be inside the viewport, which is implied by
+//     (1) plus (2) but kept as a final consistency check.
+//
+// Even a fully rendered row is not enough on its own. After a swipe the
+// table keeps animating: real device evidence captured an admitted frame
+// where the row's centre was y=2153, but by the time the tap landed the row
+// had settled at y=2239 — 86 px lower — and the tap hit empty space above
+// the row. Admission therefore requires the row's frame to be identical
+// across two consecutive observations before its centre is trusted as a
+// tap target. This is not a retry loop: it is the geometric-stability
+// evidence that distinguishes a settled row from a still-animating one,
+// and it terminates with IOS_CONFIGURE_PROXY_SCROLL_NO_PROGRESS the moment
+// a swipe stops moving the row at all.
+func (p *Provider) revealConfigureProxy(ctx context.Context, device contracts.Device, nextSequence func(string) (string, error), page providers.RawObservation) ([]float64, error) {
+	screenHeight := int64(0)
+	screenWidth := int64(0)
+	if len(page.Tree) > 0 && len(page.Tree[0].Bounds) == 4 {
+		screenWidth = page.Tree[0].Bounds[2]
+		screenHeight = page.Tree[0].Bounds[3]
+	}
+	if screenHeight == 0 {
+		return nil, errors.New("IOS_VIEWPORT_HEIGHT_UNAVAILABLE")
+	}
+	current := page
+	var lastBounds []int64
+	var stableBounds []int64
+	for attempt := 0; attempt < 6; attempt++ {
+		bounds := configureProxyCellBounds(current)
+		if bounds != nil {
+			left, top, right, bottom := bounds[0], bounds[1], bounds[2], bounds[3]
+			width, height := right-left, bottom-top
+			fullHeight := referenceRowHeight(current)
+			admitted := width > 0 && height > 0 &&
+				left >= 0 && right <= screenWidth &&
+				top >= 0 && bottom < screenHeight &&
+				fullHeight > 0 && height == fullHeight &&
+				configureProxyLabelFullyVisible(current, screenWidth, screenHeight)
+			if admitted {
+				if stableBounds != nil &&
+					bounds[0] == stableBounds[0] && bounds[1] == stableBounds[1] &&
+					bounds[2] == stableBounds[2] && bounds[3] == stableBounds[3] {
+					x := float64(left+right) / 2
+					y := float64(top+bottom) / 2
+					if x >= 0 && x < float64(screenWidth) && y >= 0 && y < float64(screenHeight) {
+						return []float64{x, y}, nil
+					}
+				}
+				// First admitted frame — record and re-observe once to prove
+				// the row has stopped moving before its centre is trusted.
+				// A single extra observe is not a retry: it is the stability
+				// evidence required before input.
+				stableBounds = append([]int64(nil), bounds...)
+				next, err := p.observeSettings(ctx, device)
+				if err != nil {
+					return nil, err
+				}
+				current = next
+				continue
+			}
+			stableBounds = nil
+			if lastBounds != nil && bounds[0] == lastBounds[0] && bounds[1] == lastBounds[1] &&
+				bounds[2] == lastBounds[2] && bounds[3] == lastBounds[3] {
+				return nil, errors.New("IOS_CONFIGURE_PROXY_SCROLL_NO_PROGRESS")
+			}
+			lastBounds = bounds
+		}
+		if err := p.swipeSettings(ctx, device, nextSequence, "reveal-configure-proxy", "up", 4*time.Second); err != nil {
+			return nil, err
+		}
+		next, err := p.observeSettings(ctx, device)
+		if err != nil {
+			return nil, err
+		}
+		current = next
+	}
+	return nil, errors.New("IOS_CONFIGURE_PROXY_UNAVAILABLE")
 }
 
 func networkDetailVisible(page providers.RawObservation) bool {
@@ -941,26 +1243,29 @@ func editableValueForLabel(nodes []contracts.UINode, labels ...string) string {
 // Save iOS normally returns to that page; this summary is the durable evidence
 // because the edit page no longer exists.
 func readProxyDetailSummary(page providers.RawObservation) (proxyUIState, bool) {
-	for _, node := range flattenTree(page.Tree) {
-		if node.Role == nil || *node.Role != "cell" || !nodeSubtreeMatchesText(node, "配置代理", "Configure Proxy") {
-			continue
+	cell, ok := configureProxyCell(page)
+	if !ok {
+		return proxyUIState{}, false
+	}
+	state := proxyUIState{ModeVisible: true}
+	// The mode caption is the same virtualized static text as the row label:
+	// visible=false in the a11y tree even when fully rendered. Identity comes
+	// from the owning cell (matched above); visibility of the caption itself
+	// plays no role in admission.
+	for _, child := range flattenTree(cell.Children) {
+		text := child.Text
+		if child.Label != nil && text == "" {
+			text = *child.Label
 		}
-		state := proxyUIState{ModeVisible: true}
-		for _, child := range flattenTree(node.Children) {
-			text := child.Text
-			if child.Label != nil && text == "" {
-				text = *child.Label
-			}
-			switch text {
-			case "关闭", "Off":
-				state.Off = true
-			case "手动", "Manual":
-				state.Manual = true
-			}
+		switch text {
+		case "关闭", "Off":
+			state.Off = true
+		case "手动", "Manual":
+			state.Manual = true
 		}
-		if state.Off || state.Manual {
-			return state, true
-		}
+	}
+	if state.Off || state.Manual {
+		return state, true
 	}
 	return proxyUIState{}, false
 }
