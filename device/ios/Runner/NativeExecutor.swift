@@ -47,9 +47,19 @@ private enum NativeTargetValidation {
     static func point(source: [String: Any], live: [String: Any], sourceIdentity: String, liveIdentity: String,
                       sourcePoint: [Double]?, livePoint: [Double]?, viewport: [String: Any], fields: [String]?) throws -> CGPoint {
         guard !sourceIdentity.isEmpty, sourceIdentity == liveIdentity,
-              live["enabled"] as? Bool == true, live["visible"] as? Bool == true,
+              live["enabled"] as? Bool == true,
               live["clickable"] as? Bool == true else { throw Failure.changed }
-        let keys = requiredFields(fields)
+        // Batch captures materialize geometric layout visibility while the
+        // targeted re-read pays the precise occlusion attribute; the two
+        // channels intentionally disagree on a covered target, so visible is
+        // not a stability fact here either. Reachability is already proven
+        // independently and more precisely: clickable is the same live
+        // snapshot's occlusion-gated hit-point read, and the activation
+        // hit-test still routes the final point, surfacing a real obstruction
+        // as TARGET_COVERED. Dropping visible from the equality compares
+        // layout truth against layout truth through bounds instead of failing
+        // a geometric batch value against an occlusion-precise re-read.
+        let keys = requiredFields(fields).subtracting(["visible"])
         let unknown = Set(source["unavailableFields"] as? [String] ?? [])
             .union(live["unavailableFields"] as? [String] ?? [])
         guard unknown.isDisjoint(with: keys) else { throw Failure.changed }
@@ -521,12 +531,22 @@ final class NativeExecutor {
         // scrollSurfaceFields validated these dimensions for this admission.
         let size = source.viewport["physicalSize"] as! [Int]
         let transform = source.viewport["transform"] as! [Double]
-        let live = try NativeCaptureTree.project([raw], sequence: source.sequence, app: source.app,
+        var live = try NativeCaptureTree.project([raw], sequence: source.sequence, app: source.app,
             width: size[0], height: size[1], scaleX: transform[0], scaleY: transform[3]).nodes[0]
         let before = source.nodes[index]
+        // Batch captures materialize geometric layout visibility while this
+        // targeted re-read pays the precise occlusion attribute; the two
+        // channels intentionally disagree on a covered target, so visible is
+        // not a stability fact. A native scroll container can even be
+        // non-visible as an AX element while its cells remain draggable, and
+        // gesture reach is proven separately by the daemon hit-test below.
+        // Keep the capture's own visible value so this frame stays internally
+        // consistent; a real layout departure still fails on bounds.
+        let selection = required.subtracting(["visible"])
+        live["visible"] = before["visible"]
         let unknown = Set(before["unavailableFields"] as? [String] ?? []).union(live["unavailableFields"] as? [String] ?? [])
-        guard unknown.isDisjoint(with: required) else { throw NativeActFailureError.code("TARGET_FACT_UNAVAILABLE") }
-        guard NSDictionary(dictionary: before.filter { required.contains($0.key) }).isEqual(to: live.filter { required.contains($0.key) }) else {
+        guard unknown.isDisjoint(with: selection) else { throw NativeActFailureError.code("TARGET_FACT_UNAVAILABLE") }
+        guard NSDictionary(dictionary: before.filter { selection.contains($0.key) }).isEqual(to: live.filter { selection.contains($0.key) }) else {
             throw NativeTargetValidation.Failure.changed
         }
         guard live["enabled"] as? Bool == true else { throw NativeActFailureError.code("TARGET_NOT_ENABLED") }
