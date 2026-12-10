@@ -11,6 +11,7 @@ import (
 	"github.com/vilox-io/vilox/engine/contracts"
 	"github.com/vilox-io/vilox/engine/internal/occupy"
 	"github.com/vilox-io/vilox/engine/internal/providers"
+	uiselect "github.com/vilox-io/vilox/engine/internal/selector"
 )
 
 type Observation struct {
@@ -131,15 +132,15 @@ func (a *Authority) runEvidence(deviceID string) (Observation, error) {
 	}, nil
 }
 
-func (a *Authority) ActDevice(ctx context.Context, id string, request ActRequest) error {
+func (a *Authority) ActDevice(ctx context.Context, id string, request ActRequest) (any, error) {
 	release, err := a.holdDevice(id, "studio")
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer release()
 	device, err := a.LiveDevice(ctx, id)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	provider := a.providers[device.Platform]
 	app, err := provider.AppContext(ctx, device)
@@ -151,15 +152,21 @@ func (a *Authority) ActDevice(ctx context.Context, id string, request ActRequest
 		}
 	}
 	if err != nil {
-		return err
+		return nil, err
 	}
 	params := map[string]any{"app": app, "timeoutMs": int64(30000)}
 	if device.Platform == "ios" {
 		params["followForeground"] = true
 	}
 	target := map[string]any{}
+	var canonicalSelector any
 	if request.Selector != nil {
-		target["selector"] = request.Selector
+		selector, err := uiselect.Canonicalize(request.Selector)
+		if err != nil {
+			return nil, err
+		}
+		canonicalSelector = selector
+		target["selector"] = selector
 	} else if request.X != nil && request.Y != nil {
 		target["point"] = []float64{*request.X, *request.Y}
 	}
@@ -192,7 +199,7 @@ func (a *Authority) ActDevice(ctx context.Context, id string, request ActRequest
 			action["to"] = map[string]any{"point": []float64{request.To.X, request.To.Y}}
 		}
 	default:
-		return errors.New("DEVICE_ACTION_UNSUPPORTED")
+		return nil, errors.New("DEVICE_ACTION_UNSUPPORTED")
 	}
 	if len(target) != 0 {
 		params["target"] = target
@@ -200,7 +207,7 @@ func (a *Authority) ActDevice(ctx context.Context, id string, request ActRequest
 	params["action"] = action
 	sequence, err := a.NextNativeSequence(device.DeviceID)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	command := contracts.NativeCommand{
 		ProtocolVersion: contracts.NativeProtocolVersion,
@@ -213,15 +220,15 @@ func (a *Authority) ActDevice(ctx context.Context, id string, request ActRequest
 	}
 	reply, err := provider.Execute(ctx, device, command)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if reply.Status != "completed" {
 		if reply.Code != "" {
-			return errors.New(reply.Code)
+			return nil, errors.New(reply.Code)
 		}
-		return errors.New("DEVICE_ACTION_FAILED")
+		return nil, errors.New("DEVICE_ACTION_FAILED")
 	}
-	return nil
+	return canonicalSelector, nil
 }
 
 func wirelessNetworkDevice(connection providers.WirelessDebugConnection, target string) (contracts.Device, bool) {

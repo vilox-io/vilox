@@ -67,7 +67,14 @@ func (a *Authority) RunApp(ctx context.Context, id, action, appID, path string) 
 		if seqErr != nil {
 			return AppResult{}, seqErr
 		}
-		reply, execErr := a.providers[device.Platform].Execute(ctx, device, contracts.NativeCommand{
+		// The execution registry reads its transport deadline from the
+		// context, not from the command's TimeoutMs: the runner's budget
+		// starts on receipt while the Engine's covers the whole round trip.
+		// An API caller's request context carries no deadline, so without
+		// this bound the dispatch fails closed before any byte is written.
+		execCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+		defer cancel()
+		reply, execErr := a.providers[device.Platform].Execute(execCtx, device, contracts.NativeCommand{
 			ProtocolVersion: contracts.NativeProtocolVersion,
 			RequestID:       "app-launch-" + sequence,
 			SessionID:       device.SessionID,

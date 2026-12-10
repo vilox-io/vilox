@@ -65,9 +65,9 @@ func (s *Server) deviceOperation(ctx context.Context, _ authz.Principal, r contr
 		}
 		return result, nil
 	case "device.act":
-		result, err := s.deviceAct(ctx, x)
+		result, recordingParams, err := s.deviceAct(ctx, x)
 		if err == nil {
-			recording.Default.Capture(r.WorkspaceID, str(x, "deviceId"), str(x, "action"), x)
+			recording.Default.Capture(r.WorkspaceID, str(x, "deviceId"), str(x, "action"), recordingParams)
 		}
 		return result, err
 	case "device.screen":
@@ -83,7 +83,7 @@ func (s *Server) deviceOperation(ctx context.Context, _ authz.Principal, r contr
 	}
 }
 
-func (s *Server) deviceAct(ctx context.Context, params map[string]any) (any, error) {
+func (s *Server) deviceAct(ctx context.Context, params map[string]any) (any, map[string]any, error) {
 	request := authority.ActRequest{
 		Action:   str(params, "action"),
 		Selector: params["selector"],
@@ -104,14 +104,23 @@ func (s *Server) deviceAct(ctx context.Context, params map[string]any) (any, err
 	if to := str(params, "to"); to != "" {
 		point, err := parsePoint(to)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		request.To = point
 	}
-	if err := s.Authority.ActDevice(ctx, str(params, "deviceId"), request); err != nil {
-		return nil, err
+	selector, err := s.Authority.ActDevice(ctx, str(params, "deviceId"), request)
+	if err != nil {
+		return nil, nil, err
 	}
-	return map[string]any{"ok": true}, nil
+	recordingParams := params
+	if selector != nil {
+		recordingParams = make(map[string]any, len(params))
+		for key, value := range params {
+			recordingParams[key] = value
+		}
+		recordingParams["selector"] = selector
+	}
+	return map[string]any{"ok": true}, recordingParams, nil
 }
 
 func number(params map[string]any, key string) float64 {
