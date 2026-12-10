@@ -127,6 +127,9 @@ func TestSetDeviceProxySimulatorCreatesReverseRoute(t *testing.T) {
 			t.Fatalf("expected command %q in:\n%s", expected, commands)
 		}
 	}
+	if !strings.Contains(commands, "{ printf 'HEAD http://vilox.ca/ HTTP/1.1\\r\\nHost: vilox.ca\\r\\nConnection: close\\r\\n\\r\\n'; sleep 2; } |") {
+		t.Fatalf("probe must keep nc stdin open long enough to read the response:\n%s", commands)
+	}
 	if got := p.proxyPort(device.DeviceID); got != 9101 {
 		t.Fatalf("expected proxy port 9101, got %d", got)
 	}

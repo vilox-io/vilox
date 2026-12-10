@@ -271,8 +271,11 @@ func (p *Provider) verifyProxyReachable(ctx context.Context, d contracts.Device,
 	if err != nil {
 		return err
 	}
+	// toybox nc exits as soon as its stdin closes, so piping printf straight
+	// into nc makes it give up before the response arrives. Keeping stdin open
+	// for a moment after the request lets nc read the reply.
 	script := fmt.Sprintf(
-		"if command -v nc >/dev/null 2>&1; then printf 'HEAD http://vilox.ca/ HTTP/1.1\\r\\nHost: vilox.ca\\r\\nConnection: close\\r\\n\\r\\n' | { if command -v timeout >/dev/null 2>&1; then timeout 5 nc %s %d; else nc %s %d; fi; } 2>/dev/null; else echo VILOX_PROXY_PROBE_TOOL_MISSING; fi; exit 0",
+		"if command -v nc >/dev/null 2>&1; then { printf 'HEAD http://vilox.ca/ HTTP/1.1\\r\\nHost: vilox.ca\\r\\nConnection: close\\r\\n\\r\\n'; sleep 2; } | { if command -v timeout >/dev/null 2>&1; then timeout 5 nc %s %d; else nc %s %d; fi; } 2>/dev/null; else echo VILOX_PROXY_PROBE_TOOL_MISSING; fi; exit 0",
 		host, port, host, port,
 	)
 	raw, err := providers.Run(ctx, providers.Command{
