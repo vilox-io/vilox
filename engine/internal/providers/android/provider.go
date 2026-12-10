@@ -17,12 +17,15 @@ type Provider struct {
 	*providers.PlatformProvider
 	ExecutorArtifact string
 	consoleLocks     sync.Map
+	proxyMu          sync.Mutex
+	proxyPorts       map[string]int
 }
 
 func New(tool string, r *providers.AgentRegistry, executorArtifact string) *Provider {
 	p := &Provider{
 		PlatformProvider: &providers.PlatformProvider{Name: "android", Tool: tool, Registry: r},
 		ExecutorArtifact: executorArtifact,
+		proxyPorts:       map[string]int{},
 	}
 	p.DialAgent = p.openNativeAgent
 	p.RuntimeBoot = func(ctx context.Context, device contracts.Device, _ contracts.NativeHello) (providers.RuntimeBootIdentity, error) {
