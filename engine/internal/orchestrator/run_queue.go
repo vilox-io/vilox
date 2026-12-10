@@ -198,6 +198,7 @@ func (o *Orchestrator) executeDeviceBatch(deviceID string, batch []*queuedCell) 
 		if code == "" {
 			code = "DEVICE_PREPARE_FAILED"
 		}
+		slog.Error("batch device prepare failed", "deviceId", deviceID, "code", code, "error", prepErr)
 		for _, item := range batch {
 			if ctx.Err() != nil {
 				o.markQueuedCancelled(item)
@@ -235,6 +236,7 @@ func (o *Orchestrator) executeDeviceBatch(deviceID string, batch []*queuedCell) 
 		if code == "" {
 			code = "APP_FRESHNESS_CHECK_FAILED"
 		}
+		slog.Error("batch app freshness failed", "deviceId", deviceID, "code", code, "error", freshErr)
 		for _, item := range batch {
 			if ctx.Err() != nil {
 				o.markQueuedCancelled(item)
@@ -297,6 +299,7 @@ func (o *Orchestrator) executeDeviceBatch(deviceID string, batch []*queuedCell) 
 			if code == "" {
 				code = "CAPTURE_UNAVAILABLE"
 			}
+			slog.Error("batch capture unavailable", "deviceId", deviceID, "code", code, "error", err)
 			for _, item := range batch {
 				if ctx.Err() != nil {
 					o.markQueuedCancelled(item)
