@@ -40,12 +40,56 @@ const (
 	hostnameInputID     = "wifi_proxy_hostname"
 	portInputID         = "wifi_proxy_port"
 	saveButtonID        = "key_save_button"
-	connectedText       = "Connected"
-	proxyText           = "Proxy"
-	manualText          = "Manual"
-	noneText            = "None"
+	wifiEntryID         = "wifi_entry.title"
+	availableWlanIDPart = "AvailableWlan"
+	wlanRowSSIDIDSuffix = ".title"
+	wlanRowDespIDSuffix = ".desp"
 	settingsScanTimeout = 30 * time.Second
 )
+
+// Settings copy is localized with the system language while accessibility ids
+// are part of the OS build contract, so every navigation anchor prefers a
+// stable id. Text is only ever a fallback, and every text anchor is a
+// candidate set across the locales Vilox supports rather than one hard-coded
+// language: the same semantic control reads "Manual" on an en build and
+// "手动" on a zh-Hans build, and neither spelling may assume the other.
+// Adding a locale means extending these sets, never branching the flow.
+var (
+	// proxyModeManualTexts / proxyModeNoneTexts caption the two proxy-mode
+	// columns on the proxy configuration page.
+	proxyModeManualTexts = []string{"Manual", "手动"}
+	proxyModeNoneTexts   = []string{"None", "无"}
+	// connectedDespTexts is the status caption of the connected network row
+	// in the WLAN list ("已连接" / "Connected"). It is the fallback that
+	// distinguishes the connected row when the row id ordering does not.
+	connectedDespTexts = []string{"Connected", "已连接"}
+	// proxySaveTexts captions the proxy page's save button.
+	proxySaveTexts = []string{"Save", "保存"}
+	// wlanEntryTexts captions the WLAN entry row on the Settings home page,
+	// whose Latin-alphabet id and caption both read "WLAN" even on a zh-Hans
+	// build; the set exists so a build that localizes the caption still
+	// resolves, not because the caption is expected to change.
+	wlanEntryTexts = []string{"WLAN"}
+)
+
+func textMatchesAny(text string, candidates []string) bool {
+	for _, candidate := range candidates {
+		if text == candidate {
+			return true
+		}
+	}
+	return false
+}
+
+func findByAnyText(nodes []wlanNode, candidates []string) []wlanNode {
+	var out []wlanNode
+	for _, n := range nodes {
+		if textMatchesAny(n.text, candidates) {
+			out = append(out, n)
+		}
+	}
+	return out
+}
 
 // wlanNode is the subset of UI node facts the proxy flow navigates on.
 type wlanNode struct {
@@ -55,7 +99,15 @@ type wlanNode struct {
 	bounds    []int64
 	clickable bool
 	checked   bool
-	editable  bool
+	// subtreeChecked reports whether this node or any descendant is checked.
+	// HarmonyOS does not pin the selected state of a radio column to one node
+	// kind: on the phone build the mode Column itself carries checked, while
+	// on the emulator build the Column reads false and the checked Checkbox
+	// sits several levels below it. The selected-mode test reads this field
+	// so the column is recognized on either build, while `checked` keeps its
+	// own-node meaning for everything else.
+	subtreeChecked bool
+	editable       bool
 }
 
 func (n wlanNode) center() (int64, int64) {
@@ -78,6 +130,19 @@ func findByText(nodes []wlanNode, text string) []wlanNode {
 func findClickableIDSuffix(nodes []wlanNode, suffix string) *wlanNode {
 	for i := range nodes {
 		if nodes[i].clickable && strings.HasSuffix(nodes[i].id, suffix) {
+			return &nodes[i]
+		}
+	}
+	return nil
+}
+
+// findClickableExactID locates the clickable node whose id matches exactly.
+// The WLAN entry row uses this because its id "wifi_entry" is a strict prefix
+// of its children ("wifi_entry.title", "wifi_entry.icon"), so a suffix search
+// would land on the non-clickable caption instead of the row.
+func findClickableExactID(nodes []wlanNode, id string) *wlanNode {
+	for i := range nodes {
+		if nodes[i].clickable && nodes[i].id == id {
 			return &nodes[i]
 		}
 	}
@@ -124,9 +189,11 @@ func hdcBounds(raw string) []int64 {
 
 func flattenHdcTree(root hdcLayoutNode) []wlanNode {
 	out := []wlanNode{}
-	var visit func(node hdcLayoutNode)
-	visit = func(node hdcLayoutNode) {
+	var visit func(node hdcLayoutNode) bool
+	visit = func(node hdcLayoutNode) bool {
 		attrs := node.Attributes
+		subtree := attrs["checked"] == "true"
+		index := len(out)
 		out = append(out, wlanNode{
 			id:        attrs["id"],
 			text:      attrs["text"],
@@ -136,8 +203,12 @@ func flattenHdcTree(root hdcLayoutNode) []wlanNode {
 			checked:   attrs["checked"] == "true",
 		})
 		for _, child := range node.Children {
-			visit(child)
+			if visit(child) {
+				subtree = true
+			}
 		}
+		out[index].subtreeChecked = subtree
+		return subtree
 	}
 	visit(root)
 	return out
@@ -336,21 +407,104 @@ func (p *Provider) awaitSettings(ctx context.Context, d contracts.Device, match 
 // settingsPage classifies where Settings currently is, so navigation resumes
 // from the actual state instead of assuming a cold start on the home page.
 // Settings reopens into whatever page it was last left on.
+//
+// Every page is recognized by its language-independent accessibility ids
+// first: the detail page by its disconnect row, the proxy page by its mode
+// columns and save button, the WLAN list by its available-networks group.
+// Text candidates only confirm a page whose ids a given build omits.
 func settingsPage(nodes []wlanNode) string {
-	if len(findByText(nodes, "Disconnect")) != 0 {
+	if findClickableIDSuffix(nodes, "ap_wifi_disconnect") != nil {
 		return "detail"
 	}
 	if findClickableIDSuffix(nodes, proxyRowIDSuffix) != nil {
 		return "detail"
 	}
-	// The proxy configuration page exposes both mode labels.
-	if len(findByText(nodes, manualText)) != 0 && len(findByText(nodes, noneText)) != 0 && len(findByText(nodes, proxyText)) != 0 {
+	// The proxy configuration page exposes both mode columns and its save
+	// button; either id pair is language-independent.
+	if len(proxyModeColumns(nodes, proxyModeManualTexts)) != 0 && len(proxyModeColumns(nodes, proxyModeNoneTexts)) != 0 {
 		return "proxy"
 	}
-	if len(findByText(nodes, connectedText)) != 0 || findClickableIDSuffix(nodes, "AvailableWlan") != nil {
+	if findConnectedWlanRow(nodes) != nil || findWlanListGroup(nodes) != nil {
 		return "wlan_list"
 	}
 	return "home"
+}
+
+// findWlanListGroup locates the available-networks list container, whose id
+// carries the stable "AvailableWlan" segment on every locale.
+func findWlanListGroup(nodes []wlanNode) *wlanNode {
+	for i := range nodes {
+		if strings.Contains(nodes[i].id, availableWlanIDPart) {
+			return &nodes[i]
+		}
+	}
+	return nil
+}
+
+// proxyModeColumns returns the clickable mode columns whose caption matches
+// one of the candidate spellings. Both columns are clickable containers whose
+// text is exactly their mode caption, so tapping the column center selects
+// the radio without the ambiguity of duplicated label/summary texts.
+func proxyModeColumns(nodes []wlanNode, candidates []string) []wlanNode {
+	var out []wlanNode
+	for _, n := range nodes {
+		if n.class == "Column" && n.clickable && textMatchesAny(n.text, candidates) {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+// wlanRowStatus reads the connected-status caption of one WLAN list row. Each
+// row's id is the network key; its title and status children share that id
+// with a ".title" / ".desp" suffix. The status child is what distinguishes
+// the connected network ("Connected"/"已连接") from a merely saved or open
+// one ("加密"/"开放"), independent of the system language.
+func wlanRowStatus(nodes []wlanNode, rowID string) (string, string) {
+	var title, desp string
+	for _, n := range nodes {
+		if strings.HasSuffix(n.id, wlanRowSSIDIDSuffix) && strings.HasPrefix(n.id, rowID) {
+			title = n.text
+		}
+		if strings.HasSuffix(n.id, wlanRowDespIDSuffix) && strings.HasPrefix(n.id, rowID) {
+			desp = n.text
+		}
+	}
+	return title, desp
+}
+
+// findConnectedWlanRow locates the connected network's clickable row in the
+// WLAN list. The anchor is the row id's "AvailableWlan" segment, never the
+// caption; the connected row is then the one whose ".desp" child reads the
+// connected status in any supported locale. This avoids matching a network
+// that is merely in range.
+func findConnectedWlanRow(nodes []wlanNode) *wlanNode {
+	for i := range nodes {
+		if !nodes[i].clickable || !strings.Contains(nodes[i].id, availableWlanIDPart) {
+			continue
+		}
+		if nodes[i].class != "Row" {
+			continue
+		}
+		_, desp := wlanRowStatus(nodes, nodes[i].id)
+		if textMatchesAny(desp, connectedDespTexts) {
+			return &nodes[i]
+		}
+	}
+	// Fallback for builds that collapse the child ids: the row's own combined
+	// caption embeds the connected status (e.g. "bilibili-office-mobile,
+	// 已连接"), which no saved-but-disconnected row ever carries.
+	for i := range nodes {
+		if !nodes[i].clickable || !strings.Contains(nodes[i].id, availableWlanIDPart) {
+			continue
+		}
+		for _, candidate := range connectedDespTexts {
+			if strings.Contains(nodes[i].text, candidate) {
+				return &nodes[i]
+			}
+		}
+	}
+	return nil
 }
 
 // openConnectedNetworkDetail reaches the connected network's detail page from
@@ -383,15 +537,7 @@ func (p *Provider) openConnectedNetworkDetail(ctx context.Context, d contracts.D
 				return err
 			}
 		case "wlan_list":
-			row := findClickableIDSuffix(nodes, "AvailableWlan")
-			if row == nil {
-				for _, n := range nodes {
-					if n.clickable && strings.Contains(n.text, connectedText) {
-						row = &n
-						break
-					}
-				}
-			}
+			row := findConnectedWlanRow(nodes)
 			if row == nil {
 				return errors.New("HARMONY_WLAN_CONNECTED_ROW_NOT_FOUND")
 			}
@@ -403,10 +549,16 @@ func (p *Provider) openConnectedNetworkDetail(ctx context.Context, d contracts.D
 			}
 		default:
 			// Home or an unrelated page: open the WLAN list through its entry.
-			row := findClickableIDSuffix(nodes, "wifi_entry.title")
+			// The clickable target is the "wifi_entry" row itself; its title
+			// child ("wifi_entry.title") carries the caption but is not the
+			// tap target.
+			row := findClickableExactID(nodes, "wifi_entry")
 			if row == nil {
-				if labels := findByText(nodes, "WLAN"); len(labels) != 0 {
-					row = &labels[len(labels)-1]
+				if title := findClickableIDSuffix(nodes, wifiEntryID); title != nil {
+					row = title
+				} else if labels := findByAnyText(nodes, wlanEntryTexts); len(labels) != 0 {
+					label := labels[len(labels)-1]
+					row = &label
 				}
 			}
 			if row == nil {
@@ -454,8 +606,13 @@ func (p *Provider) dismissOfflineWarning(ctx context.Context, d contracts.Device
 	}
 	offline := false
 	for _, n := range nodes {
-		if strings.Contains(n.text, dialog.TextMarker) {
-			offline = true
+		for _, marker := range dialog.Markers() {
+			if strings.Contains(n.text, marker) {
+				offline = true
+				break
+			}
+		}
+		if offline {
 			break
 		}
 	}
@@ -464,7 +621,13 @@ func (p *Provider) dismissOfflineWarning(ctx context.Context, d contracts.Device
 	}
 	for _, n := range nodes {
 		matchedID := strings.HasSuffix(n.id, dialog.ButtonID) || n.id == dialog.ButtonID
-		matchedText := dialog.ButtonText != "" && n.text == dialog.ButtonText
+		matchedText := false
+		for _, caption := range dialog.ButtonCaptions() {
+			if n.text == caption {
+				matchedText = true
+				break
+			}
+		}
 		if n.class == "Button" && n.clickable && (matchedID || matchedText) {
 			if err := p.settingsTapNode(ctx, d, n); err != nil {
 				return false, err
@@ -543,21 +706,39 @@ func (p *Provider) openProxyPage(ctx context.Context, d contracts.Device) error 
 		return err
 	}
 	_, err = p.awaitSettings(ctx, d, func(ns []wlanNode) bool {
-		return len(findByText(ns, manualText)) != 0 && len(findByText(ns, noneText)) != 0
+		return len(proxyModeColumns(ns, proxyModeManualTexts)) != 0 && len(proxyModeColumns(ns, proxyModeNoneTexts)) != 0
 	})
 	return err
 }
 
-// selectProxyMode taps the None or Manual column. Both columns are clickable
-// containers whose text matches their mode; tapping the column center selects
-// the radio without the ambiguity of the duplicated label/summary texts.
-func (p *Provider) selectProxyMode(ctx context.Context, d contracts.Device, mode string) error {
+// proxyModeState reads which mode column is currently selected. The selected
+// column is the one whose checkbox/checkable state is on; the column node
+// itself carries the checked flag on this build. The result is the matched
+// column's node, or nil when neither mode is selected (the transient before
+// the first selection settles).
+func proxyModeState(nodes []wlanNode, candidates []string) *wlanNode {
+	for i := range nodes {
+		if nodes[i].class == "Column" && nodes[i].clickable &&
+			textMatchesAny(nodes[i].text, candidates) && nodes[i].subtreeChecked {
+			return &nodes[i]
+		}
+	}
+	return nil
+}
+
+// selectProxyMode taps the None or Manual column whose caption matches the
+// candidate set. Tapping the column center selects the radio without the
+// ambiguity of the duplicated label/summary texts. When the target mode is
+// already selected the tap is a harmless no-op, so callers may select
+// unconditionally; the readback that decides idempotence happens before this
+// is ever reached.
+func (p *Provider) selectProxyMode(ctx context.Context, d contracts.Device, candidates []string) error {
 	nodes, err := p.settingsTreeClean(ctx, d)
 	if err != nil {
 		return err
 	}
-	for _, n := range nodes {
-		if n.class == "Column" && n.clickable && n.text == mode {
+	for _, n := range proxyModeColumns(nodes, candidates) {
+		if n.clickable {
 			if err := p.settingsTapNode(ctx, d, n); err != nil {
 				return err
 			}
@@ -574,7 +755,7 @@ func (p *Provider) saveProxyPage(ctx context.Context, d contracts.Device) error 
 	}
 	button := findClickableIDSuffix(nodes, saveButtonID)
 	if button == nil {
-		for _, n := range findByText(nodes, "Save") {
+		for _, n := range findByAnyText(nodes, proxySaveTexts) {
 			if n.clickable {
 				button = &n
 				break
@@ -636,6 +817,16 @@ func (p *Provider) fillProxyInputs(ctx context.Context, d contracts.Device, host
 
 // ApplyWLANProxy writes the capture proxy into the connected network's WLAN
 // settings and saves the Manual configuration.
+//
+// The flow is idempotent on purpose: capture.start runs on every run, and the
+// proxy it writes rarely changes across consecutive runs on one device.
+// Because HarmonyOS exposes no shell read of the committed WLAN proxy, the
+// current value can only be inspected inside the proxy page itself — so the
+// navigation always happens, but once the page shows Manual already selected
+// with exactly the target host and port, the flow leaves without re-filling
+// or re-saving. That keeps a repeat capture from re-typing into focused
+// fields and from committing an identical save that briefly drops the very
+// connectivity the running capture depends on.
 func (p *Provider) ApplyWLANProxy(ctx context.Context, d contracts.Device, host string, port int) error {
 	if _, bounded := ctx.Deadline(); !bounded {
 		var cancel context.CancelFunc
@@ -653,7 +844,12 @@ func (p *Provider) ApplyWLANProxy(ctx context.Context, d contracts.Device, host 
 		return err
 	}
 	slog.InfoContext(ctx, "harmony proxy page reached")
-	if err := p.selectProxyMode(ctx, d, manualText); err != nil {
+	if p.proxyAlreadyApplied(ctx, d, host, port) {
+		slog.InfoContext(ctx, "harmony proxy already applied; leaving without re-save", "host", host, "port", port)
+		p.leaveSettings(ctx, d)
+		return nil
+	}
+	if err := p.selectProxyMode(ctx, d, proxyModeManualTexts); err != nil {
 		slog.WarnContext(ctx, "harmony proxy select manual failed", "error", err)
 		return err
 	}
@@ -668,20 +864,76 @@ func (p *Provider) ApplyWLANProxy(ctx context.Context, d contracts.Device, host 
 	return err2
 }
 
+// proxyAlreadyApplied reports whether the proxy page currently shows Manual
+// selected with exactly the target host and port. The inputs only render in
+// Manual mode, so their presence with the right values plus the selected
+// Manual column is conclusive; any deviation (None selected, a stale host, a
+// truncated port) returns false and the fill proceeds. A read error also
+// returns false — the fill path re-reads and surfaces its own error rather
+// than letting a probe failure skip a needed write.
+func (p *Provider) proxyAlreadyApplied(ctx context.Context, d contracts.Device, host string, port int) bool {
+	nodes, err := p.settingsTreeClean(ctx, d)
+	if err != nil {
+		return false
+	}
+	manual := proxyModeState(nodes, proxyModeManualTexts)
+	hostField := findInput(nodes, hostnameInputID)
+	portField := findInput(nodes, portInputID)
+	applied := manual != nil && hostField != nil && portField != nil &&
+		hostField.text == host && portField.text == strconv.Itoa(port)
+	var hostText, portText string
+	manualChecked := manual != nil
+	if hostField != nil {
+		hostText = hostField.text
+	}
+	if portField != nil {
+		portText = portField.text
+	}
+	slog.InfoContext(ctx, "harmony proxy idempotence probe",
+		"manualSelected", manualChecked, "host", hostText, "port", portText,
+		"wantHost", host, "wantPort", port, "applied", applied)
+	return applied
+}
+
 // ClearWLANProxy selects None on the connected network's proxy page and saves.
+// It is idempotent in the same sense as ApplyWLANProxy: when the page already
+// shows None selected there is nothing to undo, so the flow leaves without a
+// redundant save.
 func (p *Provider) ClearWLANProxy(ctx context.Context, d contracts.Device) error {
+	slog.InfoContext(ctx, "harmony proxy clear start")
 	if err := p.openConnectedNetworkDetail(ctx, d); err != nil {
+		slog.WarnContext(ctx, "harmony proxy clear detail failed", "error", err)
 		return err
 	}
 	if err := p.openProxyPage(ctx, d); err != nil {
+		slog.WarnContext(ctx, "harmony proxy clear open page failed", "error", err)
 		return err
 	}
-	if err := p.selectProxyMode(ctx, d, noneText); err != nil {
+	if p.proxyAlreadyCleared(ctx, d) {
+		slog.InfoContext(ctx, "harmony proxy already cleared; leaving without re-save")
+		p.leaveSettings(ctx, d)
+		return nil
+	}
+	if err := p.selectProxyMode(ctx, d, proxyModeNoneTexts); err != nil {
+		slog.WarnContext(ctx, "harmony proxy clear select none failed", "error", err)
 		return err
 	}
 	if err := p.saveProxyPage(ctx, d); err != nil {
+		slog.WarnContext(ctx, "harmony proxy clear save failed", "error", err)
 		return err
 	}
+	slog.InfoContext(ctx, "harmony proxy cleared")
 	p.leaveSettings(ctx, d)
 	return nil
+}
+
+// proxyAlreadyCleared reports whether the proxy page currently shows None
+// selected. In None mode the host/port inputs are not rendered, so the
+// selected None column alone is the terminal fact.
+func (p *Provider) proxyAlreadyCleared(ctx context.Context, d contracts.Device) bool {
+	nodes, err := p.settingsTreeClean(ctx, d)
+	if err != nil {
+		return false
+	}
+	return proxyModeState(nodes, proxyModeNoneTexts) != nil
 }

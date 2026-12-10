@@ -84,16 +84,27 @@ func nodeHasID(node contracts.UINode, id string) bool {
 func dialogButtonBounds(observation contracts.Observation, dialog providers.SystemDialog) []int64 {
 	markerFound := false
 	var button *contracts.UINode
+	markers := dialog.Markers()
+	captions := dialog.ButtonCaptions()
 	var visit func(nodes []contracts.UINode)
 	visit = func(nodes []contracts.UINode) {
 		for i := range nodes {
 			node := &nodes[i]
-			if containsFold(node.Text, dialog.TextMarker) {
-				markerFound = true
+			for _, marker := range markers {
+				if containsFold(node.Text, marker) {
+					markerFound = true
+					break
+				}
 			}
 			if node.Clickable && nodeVisible(*node) {
-				if nodeHasID(*node, dialog.ButtonID) ||
-					(dialog.ButtonText != "" && node.Text == dialog.ButtonText) {
+				captionHit := false
+				for _, caption := range captions {
+					if node.Text == caption {
+						captionHit = true
+						break
+					}
+				}
+				if nodeHasID(*node, dialog.ButtonID) || captionHit {
 					button = node
 				}
 			}

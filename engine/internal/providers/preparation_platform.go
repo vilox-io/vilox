@@ -261,15 +261,52 @@ type SystemDialog struct {
 	// interrupted flow. Id is preferred over text because button captions
 	// are localized while ids are part of the OS build contract.
 	ButtonID string
-	// ButtonText is the English caption matching ButtonID, kept as the
-	// fallback for builds whose dialog omits accessibility ids. A caption
-	// match never qualifies on its own without the dialog's own TextMarker.
+	// ButtonText is the English caption matching ButtonID. It is the first
+	// entry of ButtonTexts and stays for readers that only ever knew the
+	// single-locale contract; matching iterates ButtonTexts.
 	ButtonText string
-	// TextMarker is a substring of the dialog body copy. It anchors the
-	// button match to one specific dialog: the same package renders both
-	// the plain home screen and many unrelated dialogs, so the presence of
-	// the button alone never proves the dialog is the one Vilox may answer.
+	// ButtonTexts carries every localized caption of the continuing button
+	// Vilox accepts as a fallback for builds whose dialog omits
+	// accessibility ids. A caption match never qualifies on its own without
+	// the dialog's own TextMarker. Button captions are localized with the
+	// system language, so a single English string cannot anchor the match
+	// on a non-English device; the candidate set keeps the fallback exact
+	// (never a substring) across every locale Vilox supports.
+	ButtonTexts []string
+	// TextMarker is a substring of the dialog body copy in the contract's
+	// reference locale. It is the first entry of TextMarkers; matching
+	// iterates TextMarkers.
 	TextMarker string
+	// TextMarkers carries the localized body-copy anchors, one per supported
+	// locale. Any single hit anchors the button match to this one dialog:
+	// the same package renders both the plain home screen and many unrelated
+	// dialogs, so the presence of the button alone never proves the dialog
+	// is the one Vilox may answer.
+	TextMarkers []string
+}
+
+// textMarkers returns the full localized anchor set of one dialog, with the
+// reference-locale marker first and no duplicates.
+func (d SystemDialog) Markers() []string {
+	out := []string{}
+	for _, marker := range append([]string{d.TextMarker}, d.TextMarkers...) {
+		if marker != "" && !slices.Contains(out, marker) {
+			out = append(out, marker)
+		}
+	}
+	return out
+}
+
+// ButtonCaptions returns the full localized caption set of the continuing
+// button, reference locale first and no duplicates.
+func (d SystemDialog) ButtonCaptions() []string {
+	out := []string{}
+	for _, caption := range append([]string{d.ButtonText}, d.ButtonTexts...) {
+		if caption != "" && !slices.Contains(out, caption) {
+			out = append(out, caption)
+		}
+	}
+	return out
 }
 
 // SystemDialogs declares the OS popups each platform may answer
@@ -286,10 +323,14 @@ func SystemDialogs(platform string) []SystemDialog {
 	}
 	return []SystemDialog{
 		{
-			Platform:   "harmony",
-			ButtonID:   "advanced_dialog_button_1",
-			ButtonText: "Yes",
-			TextMarker: "has no Internet access",
+			Platform:    "harmony",
+			ButtonID:    "advanced_dialog_button_1",
+			ButtonText:  "Yes",
+			ButtonTexts: []string{"是"},
+			TextMarker:  "has no Internet access",
+			// The zh-Hans build renders the same warning as "当前网络不可上网，
+			// 是否继续使用？"; either half anchors the match on its own.
+			TextMarkers: []string{"无法上网", "不可上网", "是否继续使用"},
 		},
 	}
 }
