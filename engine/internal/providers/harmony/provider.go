@@ -182,9 +182,7 @@ func (p *Provider) PlanPreparation(ctx context.Context, r contracts.PreparationR
 	}
 	r.Bindings["harmonyUiTestBackend"] = backend
 	providers.AddStep(&r, "wake_screen")
-	providers.AddStep(&r, "sign")
 	providers.AddStep(&r, "install")
-	providers.AddStep(&r, "install_test")
 	providers.AddStep(&r, "configure")
 	providers.AddStep(&r, "editor_service", "harmony_editor_jobs", "harmony_editor_service")
 	providers.AddStep(&r, "editor_forward", "harmony_editor_forward")
@@ -206,27 +204,8 @@ func (p *Provider) ExecutePreparation(ctx context.Context, r contracts.Preparati
 			return providers.PreparationResult{}, err
 		}
 		return providers.PreparationResult{}, nil
-	case "install", "install_test":
-		return p.executeHAPInstallation(ctx, r, index, r.Steps[index].Kind == "install_test")
-	case "sign":
-		// The payload ships unsigned HAPs: the operator's own debug material
-		// signs frozen preparation copies on this machine, never the payload
-		// itself. Signing both HAPs here, before either installation step,
-		// means a signing-material failure cannot leave a half-installed pair.
-		// Already-signed inputs (explicit operator artifacts) pass through
-		// exactly as supplied.
-		mainFrozen, err := providers.FreezeNamedFile(p.Registry, r, "artifact", "artifact")
-		if err != nil {
-			return providers.PreparationResult{}, err
-		}
-		testFrozen, err := providers.FreezeNamedFile(p.Registry, r, "testArtifact", "testArtifact")
-		if err != nil {
-			return providers.PreparationResult{}, err
-		}
-		if err = p.prepareSigning(ctx, r, mainFrozen, testFrozen); err != nil {
-			return providers.PreparationResult{}, err
-		}
-		return providers.PreparationResult{Resources: providers.FinishedResources(r, index)}, nil
+	case "install":
+		return p.executeHAPInstallation(ctx, r, index)
 	case "editor_service":
 		if err := p.startEditorService(r); err != nil {
 			return providers.PreparationResult{}, err
@@ -309,57 +288,60 @@ func (p *Provider) ExecutePreparation(ctx context.Context, r contracts.Preparati
 	}
 }
 
-func (p *Provider) executeHAPInstallation(ctx context.Context, r contracts.PreparationRecord, index int, test bool) (providers.PreparationResult, error) {
-	key := "artifact"
-	if test {
-		key = "testArtifact"
-	}
-	artifact := providers.Parameter(r, key)
-	expected, module, err := hapInstallationIdentity(artifact)
+func (p *Provider) executeHAPInstallation(ctx context.Context, r contracts.PreparationRecord, index int) (providers.PreparationResult, error) {
+	mainHAP, err := providers.FreezeNamedFile(p.Registry, r, "artifact", "hap-pair/entry")
 	if err != nil {
 		return providers.PreparationResult{}, err
 	}
-	// Executor package versions are monotonic at build time because OpenHarmony
-	// rejects lower versionCodes as incompatible. A matching version means this
-	// payload's package is already installed; finer executor identity is verified
-	// from the native source hash after the runner starts. bm dump fails when the
-	// bundle is absent, which is ordinary first-preparation state, not an error.
-	if installed, modules, err := p.installedHAPState(ctx, r); err == nil && installed == expected && modules[module] {
-		return providers.PreparationResult{Resources: providers.FinishedResources(r, index)}, nil
+	testHAP, err := providers.FreezeNamedFile(p.Registry, r, "testArtifact", "hap-pair/entry_test")
+	if err != nil {
+		return providers.PreparationResult{}, err
 	}
-	// The sign step already froze and signed both HAPs into this preparation's
-	// directory; installation consumes exactly those immutable copies.
-	frozen := filepath.Join(providers.PreparationDir(p.Registry, r), key+filepath.Ext(artifact))
-	raw, err := p.installHAP(ctx, r.BaseDevice.DebugTarget, frozen)
+	main, mainErr := hapMetadata(mainHAP)
+	test, testErr := hapMetadata(testHAP)
+	const bundle = "dev.vilox.mobile"
+	if mainErr != nil || testErr != nil || main.App.BundleName != bundle || test.App.BundleName != bundle ||
+		main.Module.Name != "entry" || test.Module.Name != "entry_test" ||
+		main.App.VersionCode < 1 || main.App.VersionCode != test.App.VersionCode {
+		return providers.PreparationResult{}, &providers.PrepareError{Code: "HARMONY_EXECUTOR_HAP_PAIR_INVALID", BeforeEffect: true}
+	}
+	expected := main.App.VersionCode
+	present, err := p.bundlePresent(ctx, r.BaseDevice, bundle)
+	if err != nil {
+		return providers.PreparationResult{}, err
+	}
+	if present {
+		installed, modules, err := p.installedBundleState(ctx, r.BaseDevice, bundle)
+		if err != nil {
+			return providers.PreparationResult{}, err
+		}
+		if installed == expected && modules["entry"] == expected && modules["entry_test"] == expected {
+			return providers.PreparationResult{Resources: providers.FinishedResources(r, index)}, nil
+		}
+	}
+	if err := p.prepareSigning(ctx, r, mainHAP, testHAP); err != nil {
+		return providers.PreparationResult{}, err
+	}
+	raw, err := p.installHAP(ctx, r.BaseDevice.DebugTarget, filepath.Dir(mainHAP))
 	if err != nil {
 		return providers.PreparationResult{}, err
 	}
 	if hapInstallFailure(raw) {
 		return providers.PreparationResult{}, errors.New("HARMONY_HAP_INSTALL_REJECTED " + strings.TrimSpace(string(raw)))
 	}
-	installed, modules, err := p.installedHAPState(ctx, r)
+	installed, modules, err := p.installedBundleState(ctx, r.BaseDevice, bundle)
 	if err != nil {
 		return providers.PreparationResult{}, err
 	}
-	if installed != expected {
-		return providers.PreparationResult{}, fmt.Errorf("HARMONY_HAP_INSTALL_VERSION_MISMATCH installed version %d, expected version %d", installed, expected)
+	if installed == expected && modules["entry"] == expected && modules["entry_test"] == expected {
+		return providers.PreparationResult{Resources: providers.FinishedResources(r, index)}, nil
 	}
-	if !modules[module] {
-		return providers.PreparationResult{}, fmt.Errorf("HARMONY_HAP_INSTALL_MODULE_MISSING module %s", module)
-	}
-	return providers.PreparationResult{Resources: providers.FinishedResources(r, index)}, nil
+	return providers.PreparationResult{}, fmt.Errorf("HARMONY_HAP_INSTALL_VERSION_MISMATCH bundle %d, entry %d, entry_test %d, expected %d",
+		installed, modules["entry"], modules["entry_test"], expected)
 }
 
 func (p *Provider) installHAP(ctx context.Context, target, artifact string) ([]byte, error) {
 	return providers.Run(ctx, providers.Command{Tool: p.Tool, Args: harmonyInstallArgsFor(target, artifact, false), Timeout: 5 * time.Minute})
-}
-
-func (p *Provider) installedHAPState(ctx context.Context, r contracts.PreparationRecord) (int, map[string]bool, error) {
-	raw, err := p.shell(ctx, r.BaseDevice, []string{"bm", "dump", "-n", "dev.vilox.mobile"})
-	if err != nil {
-		return 0, nil, err
-	}
-	return appInspectionInstalled(raw, "dev.vilox.mobile")
 }
 
 // hdc reports bm's rejection on stdout while exiting 0.

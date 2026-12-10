@@ -3,10 +3,12 @@
 package webui
 
 import (
-	"github.com/vilox-io/vilox/engine/contracts"
-	"github.com/vilox-io/vilox/engine/internal/client"
+	"context"
 	"encoding/json"
 	"errors"
+	"github.com/vilox-io/vilox/engine/contracts"
+	"github.com/vilox-io/vilox/engine/internal/client"
+	"github.com/vilox-io/vilox/engine/internal/providers"
 	"io"
 	"io/fs"
 	"net"
@@ -17,7 +19,8 @@ import (
 	"strings"
 )
 
-func Handler(c *client.Client, origin, prefix string, assets fs.FS, screen http.Handler) (http.Handler, error) {
+func Handler(c *client.Client, origin, prefix string, assets fs.FS, screen http.Handler,
+	importHarmonySigning func(context.Context, string, providers.HarmonySigningConfig) error) (http.Handler, error) {
 	parsedOrigin, err := ParseOrigin(origin)
 	if err != nil {
 		return nil, err
@@ -30,6 +33,30 @@ func Handler(c *client.Client, origin, prefix string, assets fs.FS, screen http.
 		}
 		return true
 	}
+	mux.HandleFunc("POST "+prefix+"/harmony-signing", func(w http.ResponseWriter, r *http.Request) {
+		if !authorize(w, r) {
+			return
+		}
+		var input struct {
+			DeviceID string                         `json:"deviceId"`
+			Signing  providers.HarmonySigningConfig `json:"signing"`
+		}
+		body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 64<<10))
+		if err != nil || contracts.DecodeJSON(body, &input) != nil || input.DeviceID == "" {
+			http.Error(w, "HARMONY_SIGNING_CONFIG_INVALID", http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		if err := importHarmonySigning(r.Context(), input.DeviceID, input.Signing); err != nil {
+			code, _, _ := strings.Cut(err.Error(), ":")
+			if !strings.HasPrefix(code, "HARMONY_") {
+				code = "HARMONY_SIGNING_IMPORT_FAILED"
+			}
+			http.Error(w, code, http.StatusUnprocessableEntity)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
 	mux.HandleFunc("GET "+prefix+"/report-download", func(w http.ResponseWriter, r *http.Request) {
 		if !authorize(w, r) {
 			return

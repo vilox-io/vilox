@@ -48,6 +48,7 @@ import {
   type InspectionSnapshot,
 } from "./Inspector";
 import { LogPanel } from "./device/LogPanel";
+import { HarmonySigning } from "./device/HarmonySigning";
 import { captureCALabel, connectionLabel, deviceKindLabel, deviceStatus, platformLabel } from "../device-display";
 import { captureCA } from "./mock/rpc";
 import { WirelessConnection } from "./WirelessConnection";
@@ -245,6 +246,7 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
   const [renameError, setRenameError] = useState("");
   const [preparingId, setPreparingId] = useState("");
   const [prepareError, setPrepareError] = useState("");
+  const [harmonySigningOpen, setHarmonySigningOpen] = useState(false);
   const [caBusy, setCaBusy] = useState(false);
   const [caError, setCAError] = useState("");
   const [recordingBusy, setRecordingBusy] = useState(false);
@@ -448,8 +450,13 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
       const outcome = result && typeof result === "object"
         ? result as { ok?: boolean; reason?: string }
         : undefined;
-      if (outcome?.ok !== true)
+      if (outcome?.ok !== true) {
+        if (selected.platform === "harmony" && selected.kind === "physical" &&
+          /^HARMONY_SIGNING_(CONFIG_REQUIRED|PROFILE_(?:BUNDLE_MISMATCH|DEVICE_NOT_COVERED|EXPIRED)|CERT_PROFILE_MISMATCH)$/.test(outcome?.reason ?? "")) {
+          setHarmonySigningOpen(true);
+        }
         throw new Error(localizeDeviceReason(outcome?.reason) || "准备失败。");
+      }
       await refreshDevices();
       toast("设备已准备", "ok");
       if (inspecting) void inspectTree();
@@ -1066,6 +1073,11 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
                       onSelect: () => setDetailOpen(true),
                       disabledReason: selected ? undefined : "先选择设备",
                     },
+                    ...(selected?.platform === "harmony" && selected.kind === "physical" ? [{
+                      label: "导入鸿蒙调试签名",
+                      onSelect: () => setHarmonySigningOpen(true),
+                      disabledReason: !online ? "等待 Engine 连接" : preparingId ? "设备正在准备" : undefined,
+                    }] : []),
                     {
                       label: "改名...",
                       onSelect: () => {
@@ -1221,6 +1233,15 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
 
       {addDrawer}
       {detailDrawer}
+      {harmonySigningOpen && selected?.platform === "harmony" && selected.kind === "physical" && (
+        <HarmonySigning key={selected.deviceId} deviceId={selected.deviceId}
+          onClose={() => setHarmonySigningOpen(false)}
+          onImported={() => {
+            setHarmonySigningOpen(false);
+            toast("鸿蒙调试签名已导入", "ok");
+            void performPrepare();
+          }} />
+      )}
       {compactLayout && (
         <Drawer
           open={sidePanelOpen}

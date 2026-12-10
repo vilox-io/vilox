@@ -283,7 +283,14 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 	}
 	orch.RecordLogs = logs.Record
 	studioFinished := startup.begin("studio.open")
-	studio, e := openStudio(c, inheritedStudio, media.ServeVideo)
+	studio, e := openStudio(c, inheritedStudio, media.ServeVideo,
+		func(ctx context.Context, deviceID string, signing providers.HarmonySigningConfig) error {
+			device, err := a.LiveDevice(ctx, deviceID)
+			if err != nil {
+				return err
+			}
+			return harmonyProvider.ImportExecutorSigning(ctx, device, signing)
+		})
 	studioFinished(e)
 	if e != nil {
 		return e

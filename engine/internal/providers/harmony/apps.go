@@ -143,7 +143,7 @@ func (p *Provider) EnsureAppFresh(ctx context.Context, d contracts.Device, appID
 		if err != nil {
 			return err
 		}
-		if installed == expected && installedModules[module] {
+		if _, ok := installedModules[module]; installed == expected && ok {
 			return nil
 		}
 	}
@@ -183,7 +183,7 @@ func (p *Provider) EnsureAppFresh(ctx context.Context, d contracts.Device, appID
 	if after != expected {
 		return fmt.Errorf("APP_FRESH_VERSION_MISMATCH installed versionCode %d after install, artifact versionCode %d", after, expected)
 	}
-	if !afterModules[module] {
+	if _, ok := afterModules[module]; !ok {
 		return fmt.Errorf("APP_FRESH_MODULE_MISSING module %s", module)
 	}
 	return nil

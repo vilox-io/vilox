@@ -108,7 +108,7 @@ func appInspectionMetadata(raw []byte, appID string) ([]contracts.AppLaunchTarge
 	return targets, nil
 }
 
-func appInspectionInstalled(raw []byte, appID string) (int, map[string]bool, error) {
+func appInspectionInstalled(raw []byte, appID string) (int, map[string]int, error) {
 	invalid := errors.New("HARMONY_APP_INSPECTION_VERSION_INVALID")
 	text := strings.TrimSpace(string(raw))
 	start := strings.IndexByte(text, '{')
@@ -133,18 +133,22 @@ func appInspectionInstalled(raw []byte, appID string) (int, map[string]bool, err
 	if contracts.DecodeJSON([]byte(text[start:]), &bundle) != nil || bundle.Name != appID || bundle.VersionCode < 1 {
 		return 0, nil, invalid
 	}
-	modules := map[string]bool{}
+	modules := map[string]int{}
 	for _, rawModule := range bundle.Modules {
 		if _, err := webViewUniqueObject(rawModule); err != nil {
 			return 0, nil, invalid
 		}
 		var module struct {
-			ModuleName string `json:"moduleName"`
+			ModuleName  string `json:"moduleName"`
+			VersionCode int    `json:"versionCode"`
 		}
-		if contracts.DecodeJSON(rawModule, &module) != nil || module.ModuleName == "" || modules[module.ModuleName] {
+		if contracts.DecodeJSON(rawModule, &module) != nil || module.ModuleName == "" {
 			return 0, nil, invalid
 		}
-		modules[module.ModuleName] = true
+		if _, exists := modules[module.ModuleName]; exists {
+			return 0, nil, invalid
+		}
+		modules[module.ModuleName] = module.VersionCode
 	}
 	if len(modules) == 0 {
 		return 0, nil, invalid

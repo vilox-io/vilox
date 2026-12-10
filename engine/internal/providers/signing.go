@@ -91,6 +91,68 @@ func LoadHarmonySigningConfig() (HarmonySigningConfig, error) {
 		return HarmonySigningConfig{}, err
 	}
 	config := document.Harmony
+	return validateHarmonySigningConfig(config)
+}
+
+func LoadHarmonyExecutorSigningConfig() (HarmonySigningConfig, error) {
+	path, err := harmonyExecutorSigningPath()
+	if err != nil {
+		return HarmonySigningConfig{}, err
+	}
+	var config HarmonySigningConfig
+	if err := readJSONFile(path, 1<<20, &config); errors.Is(err, os.ErrNotExist) {
+		return LoadHarmonySigningConfig()
+	} else if err != nil {
+		return HarmonySigningConfig{}, err
+	}
+	return validateHarmonySigningConfig(&config)
+}
+
+func ValidateHarmonyExecutorSigningConfig(config HarmonySigningConfig) (HarmonySigningConfig, error) {
+	config.Profiles = nil
+	if config.MaterialDir == "" && config.StoreFile != "" {
+		if store, err := CleanLocalSigningPath(config.StoreFile); err == nil {
+			if material, err := CleanLocalSigningDir(filepath.Join(filepath.Dir(store), "material")); err == nil {
+				config.MaterialDir = material
+			}
+		}
+	}
+	return validateHarmonySigningConfig(&config)
+}
+
+func SaveHarmonyExecutorSigningConfig(config HarmonySigningConfig) error {
+	path, err := harmonyExecutorSigningPath()
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		return err
+	}
+	data, err := json.MarshalIndent(config, "", "  ")
+	if err != nil {
+		return err
+	}
+	file, err := os.CreateTemp(filepath.Dir(path), ".harmony-runner-signing-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(file.Name())
+	_, writeErr := file.Write(data)
+	if err := errors.Join(writeErr, file.Close()); err != nil {
+		return err
+	}
+	return os.Rename(file.Name(), path)
+}
+
+func harmonyExecutorSigningPath() (string, error) {
+	home, err := userHome()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(home, ".vilox", "harmony-runner-signing.json"), nil
+}
+
+func validateHarmonySigningConfig(config *HarmonySigningConfig) (HarmonySigningConfig, error) {
 	if config == nil || config.StoreFile == "" || config.StorePassword == "" || config.KeyAlias == "" ||
 		config.KeyPassword == "" || config.CertPath == "" {
 		return HarmonySigningConfig{}, errors.New("HARMONY_SIGNING_CONFIG_REQUIRED")

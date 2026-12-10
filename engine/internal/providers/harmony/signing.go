@@ -449,6 +449,10 @@ func (p *Provider) hapSignTool() (string, error) {
 }
 
 func javaTool() (string, error) {
+	devEcoJava := "/Applications/DevEco-Studio.app/Contents/jbr/Contents/Home/bin/java"
+	if info, err := os.Stat(devEcoJava); err == nil && info.Mode().IsRegular() && info.Mode().Perm()&0111 != 0 {
+		return devEcoJava, nil
+	}
 	if info, err := os.Stat("/usr/bin/java"); err == nil && info.Mode().IsRegular() {
 		return "/usr/bin/java", nil
 	}
@@ -480,7 +484,7 @@ func signingFailureMessage(output []byte) string {
 	return "HARMONY_SIGNING_FAILED"
 }
 
-// prepareSigning signs one unsigned frozen HAP copy in place with the
+// prepareSigning signs unsigned frozen HAP copies in place with the
 // operator's local DevEco debug material. The signing invocation is the exact
 // localSign command hvigor itself builds: hap-sign-tool accepts passwords
 // only as command-line parameters or through an interactive terminal, and a
@@ -518,7 +522,7 @@ func (p *Provider) prepareSigning(ctx context.Context, r contracts.PreparationRe
 	if len(unsigned) == 0 {
 		return nil
 	}
-	config, err := providers.LoadHarmonySigningConfig()
+	config, err := providers.LoadHarmonyExecutorSigningConfig()
 	if err != nil {
 		return fail(err)
 	}
@@ -528,6 +532,47 @@ func (p *Provider) prepareSigning(ctx context.Context, r contracts.PreparationRe
 	}
 	if err := p.signHAPsWithConfig(ctx, config, bundle, udid, unsigned); err != nil {
 		return fail(err)
+	}
+	return nil
+}
+
+func (p *Provider) ImportExecutorSigning(ctx context.Context, device contracts.Device, config providers.HarmonySigningConfig) error {
+	if device.Platform != "harmony" || device.Kind != "physical" {
+		return errors.New("HARMONY_SIGNING_PHYSICAL_DEVICE_REQUIRED")
+	}
+	udid := strings.TrimPrefix(device.PlatformIdentityRef, "harmony:")
+	if !hardwareUDID.MatchString(udid) {
+		return errors.New("HARMONY_HARDWARE_IDENTITY_REQUIRED")
+	}
+	config, err := providers.ValidateHarmonyExecutorSigningConfig(config)
+	if err != nil {
+		return err
+	}
+	bundle, err := hapIdentity(p.ExecutorArtifact)
+	if err != nil {
+		return errors.New("HARMONY_SIGNING_HAP_INVALID")
+	}
+	raw, err := os.ReadFile(p.ExecutorArtifact)
+	if err != nil {
+		return errors.New("HARMONY_SIGNING_HAP_INVALID")
+	}
+	dir, err := os.MkdirTemp("", "vilox-harmony-runner-sign-")
+	if err != nil {
+		return errors.New("HARMONY_SIGNING_FAILED")
+	}
+	defer os.RemoveAll(dir)
+	copyPath := filepath.Join(dir, "runner.hap")
+	if err := os.WriteFile(copyPath, raw, 0600); err != nil {
+		return errors.New("HARMONY_SIGNING_FAILED")
+	}
+	if err := p.signHAPsWithConfig(ctx, config, bundle, udid, []string{copyPath}); err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := providers.SaveHarmonyExecutorSigningConfig(config); err != nil {
+		return errors.New("HARMONY_SIGNING_CONFIG_WRITE_FAILED")
 	}
 	return nil
 }

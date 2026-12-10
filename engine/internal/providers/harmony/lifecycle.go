@@ -71,13 +71,13 @@ func (p *Provider) Reset(ctx context.Context, d contracts.Device, r providers.Re
 	if installed != expected {
 		return fmt.Errorf("HARMONY_HAP_INSTALL_VERSION_MISMATCH installed version %d, expected version %d", installed, expected)
 	}
-	if !installedModules[module] {
+	if _, ok := installedModules[module]; !ok {
 		return fmt.Errorf("HARMONY_HAP_INSTALL_MODULE_MISSING module %s", module)
 	}
 	return nil
 }
 
-func (p *Provider) installedBundleState(ctx context.Context, d contracts.Device, app string) (int, map[string]bool, error) {
+func (p *Provider) installedBundleState(ctx context.Context, d contracts.Device, app string) (int, map[string]int, error) {
 	raw, err := p.shell(ctx, d, []string{"bm", "dump", "-n", app})
 	if err != nil {
 		return 0, nil, err

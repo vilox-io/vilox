@@ -68,7 +68,7 @@ Vilox 优先使用 `OHOS_BASE_SDK_HOME`，其次尝试本机已安装的 DevEco/
 最后才回退到仓库内的固定 SDK `.toolchains/ohos-sdk-26`。
 `OHOS_BASE_SDK_HOME` 既可以指向 SDK 根目录，也可以直接指向某个 API 版本目录，例如 `/path/to/sdk/26.0.0`。
 
-Vilox 发布的真机执行器都是未签名产物。构建本身不需要配置签名材料；
+Vilox 发布的 iOS 和鸿蒙真机执行器是未签名产物。构建这两端执行器时无需配置签名材料；
 只有在你准备真机时，Vilox 才会在你的本机为 iOS 和鸿蒙执行器加签。
 见[设备接入](docs/devices.md)和[真机签名向导](docs/device-signing-setup.md)。
 

@@ -12,6 +12,7 @@ import (
 
 	"github.com/vilox-io/vilox/engine/internal/client"
 	"github.com/vilox-io/vilox/engine/internal/orchestrator"
+	"github.com/vilox-io/vilox/engine/internal/providers"
 	"github.com/vilox-io/vilox/engine/internal/webui"
 )
 
@@ -27,7 +28,8 @@ type studio struct {
 	err       error
 }
 
-func openStudio(c config, inherited *net.TCPListener, screen http.HandlerFunc) (_ *studio, result error) {
+func openStudio(c config, inherited *net.TCPListener, screen http.HandlerFunc,
+	importHarmonySigning func(context.Context, string, providers.HarmonySigningConfig) error) (_ *studio, result error) {
 	if c.webAddress == "" {
 		return nil, nil
 	}
@@ -58,7 +60,7 @@ func openStudio(c config, inherited *net.TCPListener, screen http.HandlerFunc) (
 		s.listener = inherited
 	}
 	s.URL = "http://" + s.listener.Addr().String()
-	handler, err := webui.Handler(client.New(client.OperatorSocket(c.socket), "web"), s.URL, "/__vilox", assets.FS(), screen)
+	handler, err := webui.Handler(client.New(client.OperatorSocket(c.socket), "web"), s.URL, "/__vilox", assets.FS(), screen, importHarmonySigning)
 	if err != nil {
 		return nil, err
 	}

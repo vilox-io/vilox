@@ -83,7 +83,7 @@ OpenHarmony SDK, and finally the repository-pinned copy under
 (`/path/to/sdk`) or at a specific API directory (`/path/to/sdk/26.0.0`); both
 spellings are accepted and normalized for the build.
 
-Vilox ships unsigned physical-device executors. You do not configure signing
+Vilox ships unsigned iOS and HarmonyOS physical-device executors. You do not configure signing
 material for the build itself; device preparation signs the iOS and HarmonyOS
 executors locally on your own machine when you prepare a physical device. See
 [Device setup](docs/devices.md) and
