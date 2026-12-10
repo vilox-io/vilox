@@ -72,6 +72,9 @@ func (p *Provider) wakeHarmonyScreen(ctx context.Context, d contracts.Device) er
 }
 
 func (p *Provider) runShellScript(ctx context.Context, d contracts.Device, body string) ([]byte, error) {
+	if d.Platform != "harmony" || d.DebugTarget == "" || strings.ContainsAny(d.DebugTarget, " \t\r\n") {
+		return nil, errors.New("HARMONY_EXPLICIT_DEBUG_TARGET_REQUIRED")
+	}
 	marker := "__VILOX_SHELL_EXIT__"
 	script := "/bin/sh -c " + word(body) + "; result=$?; printf '\n" + marker + "%s\n' \"$result\""
 	raw, err := providers.Run(ctx, providers.Command{Tool: p.Tool, Args: []string{"-t", d.DebugTarget, "shell", word("/bin/sh") + " " + word("-c") + " " + word(script)}, Timeout: time.Minute, OutputLimit: 4 << 20})

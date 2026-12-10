@@ -269,13 +269,6 @@ func (c *cellRun) settleSystemDialog(ctx context.Context, observation contracts.
 // platform cannot actually deliver. Read failures are absorbed quietly: a
 // popup we cannot see is indistinguishable from one that is not there, and
 // the act's own admission still governs the dispatch.
-//
-// The polling cadence trades latency against cost. The WLAN offline warning
-// must be answered before the executor's focused-window retry budget runs
-// out — typically thousands of milliseconds — so a few hundred milliseconds
-// per cycle is comfortably inside budget while keeping the actuator-neutral
-// tree reads from starving the executor's own sampling. Nothing here
-// dispatches input beyond the dismissal the platform contract declares.
 func (c *cellRun) answerSystemDialogsDuring(ctx context.Context) {
 	if !systemDialogsAccepted(c.workspace) {
 		return
@@ -293,10 +286,13 @@ func (c *cellRun) answerSystemDialogsDuring(ctx context.Context) {
 		default:
 		}
 		answered, err := shell.AnswerDeclaredSystemDialogs(ctx, c.device)
-		if err != nil {
+		switch {
+		case err != nil && ctx.Err() != nil:
+			return
+		case err != nil:
 			slog.WarnContext(ctx, "system dialog watch read failed",
 				"runId", c.runID, "error", err)
-		} else if answered {
+		case answered:
 			slog.InfoContext(ctx, "system dialog watch answered a popup",
 				"runId", c.runID)
 		}

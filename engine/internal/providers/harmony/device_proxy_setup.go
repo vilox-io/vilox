@@ -235,16 +235,11 @@ func flattenHdcTree(root hdcLayoutNode) []wlanNode {
 // System configuration drives the OS-owned Settings app rather than the app
 // under test, so the deterministic system channel is the correct layer here.
 func (p *Provider) settingsTree(ctx context.Context, d contracts.Device) ([]wlanNode, error) {
-	// The foreground watcher and proxy navigation can read the tree at the
-	// same time. A fixed remote path lets one dump truncate the file while the
-	// other reader cats it, which produced intermittent HARMONY_SETTINGS_TREE_INVALID
-	// unexpected-end errors in capture runs; each read therefore uses its own
-	// file and removes only that file.
+	// Proxy navigation and the dialog watcher may read concurrently. Dump and
+	// read a distinct file in one HDC invocation, then remove it on shell exit.
 	remote := fmt.Sprintf("/data/local/tmp/vilox-settings-tree-%d.json", time.Now().UnixNano())
-	if _, err := p.shell(ctx, d, []string{"uitest", "dumpLayout", "-p", remote}); err != nil {
-		return nil, err
-	}
-	raw, err := p.shell(ctx, d, []string{"sh", "-c", "cat " + word(remote) + "; rm -f " + word(remote)})
+	script := "trap 'rm -f " + remote + "' EXIT; uitest dumpLayout -p " + word(remote) + " >/dev/null 2>&1 && cat " + word(remote)
+	raw, err := p.runShellScript(ctx, d, script)
 	if err != nil {
 		return nil, err
 	}
@@ -262,16 +257,9 @@ func (p *Provider) settingsTree(ctx context.Context, d contracts.Device) ([]wlan
 	return flattenHdcTree(root), nil
 }
 
-// settingsTreeClean reads the settings tree with the "no Internet access"
-// offline warning already dismissed. The system raises that modal the moment
-// the freshly written capture proxy makes its connectivity probe fail — which
-// is the steady state of capturing, not an error — and the modal is a
-// full-screen dialog that hides every control the flow navigates on. It can
-// appear at any point: after the fill that first enables the proxy, after a
-// clear-then-set cycle re-enables it, or on entry into an already-proxied
-// detail page. Every reader therefore goes through this wrapper so the dialog
-// is confirmed ("Yes" keeps the proxied network, exactly what capture wants)
-// before the page is interpreted, no matter when it surfaces.
+// settingsTreeClean dismisses the WLAN offline warning before interpreting the
+// Settings page it covers. The warning can appear after a proxy change or on
+// entry into an already-proxied network.
 func (p *Provider) settingsTreeClean(ctx context.Context, d contracts.Device) ([]wlanNode, error) {
 	nodes, err := p.settingsTree(ctx, d)
 	if err != nil {
@@ -284,6 +272,10 @@ func (p *Provider) settingsTreeClean(ctx context.Context, d contracts.Device) ([
 		}
 		if !dismissed {
 			return nodes, nil
+		}
+		// Give the Settings page time to appear before reading it again.
+		if err := sleepCtx(ctx, 1200); err != nil {
+			return nil, err
 		}
 		nodes, err = p.settingsTree(ctx, d)
 		if err != nil {
@@ -381,36 +373,14 @@ func (p *Provider) DismissSystemDialog(ctx context.Context, d contracts.Device, 
 	return true, nil
 }
 
-// AnswerDeclaredSystemDialogs reads the foreground through the shell UiTest
-// channel and answers every declared system dialog currently showing. The
-// shell path is independent of the executor lane, so it can run while a
-// native act is in flight without queuing behind the session's active slot —
-// exactly the situation the run-time watcher exists for. Detection and
-// button identity come from the same providers.SystemDialogs contract the
-// orchestrator's own observation-time dismissal consumes, so neither side
-// can drift into a private copy of what these dialogs look like. The flow
-// returns true when at least one dialog was confirmed.
+// AnswerDeclaredSystemDialogs reads one foreground frame and answers a matching
+// dialog while the native lane is busy. Its caller owns the next observation.
 func (p *Provider) AnswerDeclaredSystemDialogs(ctx context.Context, d contracts.Device) (bool, error) {
 	nodes, err := p.settingsTree(ctx, d)
 	if err != nil {
 		return false, err
 	}
-	answered := false
-	for attempts := 0; attempts < 4; attempts++ {
-		dismissed, derr := p.dismissOfflineWarning(ctx, d, nodes)
-		if derr != nil {
-			return answered, derr
-		}
-		if !dismissed {
-			return answered, nil
-		}
-		answered = true
-		nodes, err = p.settingsTree(ctx, d)
-		if err != nil {
-			return answered, err
-		}
-	}
-	return answered, nil
+	return p.dismissOfflineWarning(ctx, d, nodes)
 }
 
 func sleepCtx(ctx context.Context, ms int) error {
@@ -702,7 +672,7 @@ func (p *Provider) dismissOfflineWarning(ctx context.Context, d contracts.Device
 				return false, err
 			}
 			slog.InfoContext(ctx, "harmony proxy offline warning confirmed: keeping proxied network")
-			return true, sleepCtx(ctx, 1200)
+			return true, nil
 		}
 	}
 	return false, errors.New("HARMONY_OFFLINE_WARNING_NO_CONFIRM")
