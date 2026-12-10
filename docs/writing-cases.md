@@ -36,6 +36,23 @@ export default defineConfig({
 });
 ```
 
+`app.<平台>.artifact` 声明被测 App 的构建产物路径（工作区相对或绝对路径）。声明后，vilox 会在每个设备批次开始时校验设备上的 App 与该产物是否一致，不一致就覆盖安装，保证无人值守时设备跑的始终是这次构建；`reset: 'reinstall'` 也复用同一路径。字符串对所有设备形态生效；用对象可按形态区分（iOS 模拟器用 `.app`、真机用 `.ipa`）：
+
+```ts
+app: {
+  android: { id: 'com.example.app', artifact: 'app/build/outputs/apk/debug/app-debug.apk' },
+  ios: {
+    id: 'com.example.app',
+    artifact: {
+      simulator: '.checks/ios/Build/Products/Debug-iphonesimulator/Example.app',
+      physical: 'app/ios/build/Example.ipa',
+    },
+  },
+},
+```
+
+不声明 `artifact` 时 vilox 不做自动保新鲜，需用 `vilox app install --path` 手动安装；按形态的对象缺当前形态时也不猜、不装。
+
 可选的 `run.timeouts` 控制预算：`run: { timeouts: { test: '3m', assertion: '10s' } }`（默认值即如此）。系统弹窗策略在工作区层（`policy.systemDialogs`）：默认 `accept`，运行期间识别到的系统权限弹窗、ANR 提示和 iOS SpringBoard 警告会自动处理并记入报告；只有确定要人工处理系统弹窗时才设为 `manual`（此时未处理的系统中断走 `INTERRUPTION_REQUIRES_MANUAL`）。App 自己的弹窗始终属于用例逻辑，见 `ctx.ui.handleInterruption`。
 
 ## `test` 与钩子

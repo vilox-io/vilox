@@ -2,11 +2,11 @@ package orchestrator
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"github.com/vilox-io/vilox/engine/contracts"
 	"github.com/vilox-io/vilox/engine/internal/netplane"
 	"github.com/vilox-io/vilox/engine/internal/workersup"
-	"encoding/json"
-	"errors"
 	"path/filepath"
 	"strings"
 )
@@ -148,38 +148,37 @@ func frozenApp(d workersup.Definition, platform, kind string) string {
 	app, _ := apps[platform].(string)
 	return app
 }
-func resetArtifact(definition workersup.Definition, device contracts.Device, workspaceRoot, appPath string) string {
-	if appPath != "" {
-		if filepath.IsAbs(appPath) {
-			return appPath
-		}
-		return filepath.Join(workspaceRoot, appPath)
+
+// declaredArtifact reads the artifact the project configuration declares for
+// this device from vilox.config.ts's app block. The declaration sits next to
+// the App id because both describe the same tested application: the id is
+// what the device resolves, the artifact is the build the workspace produces.
+// A string applies to every runtime kind; an object distinguishes simulator
+// and physical builds because iOS produces a different artifact for each.
+// Ambiguity — an object without an entry for the device's kind — resolves to
+// no artifact rather than guessing, because a wrong artifact cover-installs
+// over whatever the device carries.
+func declaredArtifact(definition workersup.Definition, device contracts.Device) string {
+	apps, _ := definition.Config["app"].(map[string]any)
+	platformApp, _ := apps[device.Platform].(map[string]any)
+	declaration, exists := platformApp["artifact"]
+	if !exists {
+		return ""
 	}
-	run, _ := definition.Config["run"].(map[string]any)
-	install, _ := run["install"].(map[string]any)
-	targets, _ := install["targets"].([]any)
+	if path, _ := declaration.(string); path != "" {
+		return path
+	}
+	kinds, _ := declaration.(map[string]any)
+	path, _ := kinds[device.Kind].(string)
+	return path
+}
+
+func resetArtifact(definition workersup.Definition, device contracts.Device, workspaceRoot, appPath string) string {
 	selected := ""
-	for _, value := range targets {
-		target, _ := value.(map[string]any)
-		platform, _ := target["platform"].(string)
-		if platform != device.Platform {
-			continue
-		}
-		kinds, _ := target["runtimeKinds"].([]any)
-		matches := false
-		for _, kind := range kinds {
-			if kind == device.Kind {
-				matches = true
-			}
-		}
-		if !matches {
-			continue
-		}
-		path, _ := target["path"].(string)
-		if path == "" || selected != "" {
-			return ""
-		}
-		selected = path
+	if appPath != "" {
+		selected = appPath
+	} else {
+		selected = declaredArtifact(definition, device)
 	}
 	if selected == "" {
 		return ""

@@ -18,6 +18,34 @@ export function validAuthorOptions(value: unknown): boolean {
   return validateOptions({...rest, requires: {}}) as boolean;
 }
 function invalid(): never { throw new CollectionValidationError("INVALID_PROJECT_CONFIG"); }
+
+// The app block declares the tested application per platform: id is the
+// package the device resolves, artifact is the workspace-relative or absolute
+// path of the build the workspace produces. artifact accepts one string for
+// every runtime kind or a per-kind object, because iOS produces a different
+// artifact for simulator (.app) and physical (.ipa) devices. A malformed
+// declaration fails collection instead of silently dropping freshness: the
+// Engine cannot compare a build it cannot name.
+function validateAppDeclaration(config: Record<string,unknown>): void {
+  if (!Object.hasOwn(config,"app")) return;
+  const apps = config.app;
+  if (!object(apps)) invalid();
+  for (const [platform, entry] of Object.entries(apps)) {
+    if (!["android","ios","harmony"].includes(platform) || !object(entry)) invalid();
+    if (!text(entry.id)) invalid();
+    for (const key of Object.keys(entry)) {
+      if (!["id","artifact","abilityName","launchType","webviewPort"].includes(key)) invalid();
+    }
+    const artifact = entry.artifact;
+    if (artifact === undefined) continue;
+    if (text(artifact)) continue;
+    if (!object(artifact)) invalid();
+    for (const [kind, path] of Object.entries(artifact)) {
+      if (!["simulator","physical"].includes(kind) || !text(path)) invalid();
+    }
+  }
+}
+
 function declaredProjects(config: Record<string,unknown>): AuthorProject[] | undefined {
   if (!Object.hasOwn(config,"projects")) return;
   if (!Array.isArray(config.projects) || config.projects.length === 0) invalid();
@@ -40,6 +68,7 @@ function declaredProjects(config: Record<string,unknown>): AuthorProject[] | und
 // resulting object is part of the snapshot, never a live workspace override.
 export function selectProject(config: Record<string,unknown>): void {
   if (Object.hasOwn(config,"selectedProject")) throw new CollectionValidationError("RESERVED_DEFINITION_CONFIG_KEY");
+  validateAppDeclaration(config);
   const projects = declaredProjects(config);
   const selection = config.projectSelection;
   const requested = Object.hasOwn(config,"projectSelection");
