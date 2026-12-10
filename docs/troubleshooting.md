@@ -24,7 +24,13 @@
 
 来源：`engine/internal/providers/android/preparation_install.go`。
 
-设备上已装的 `dev.vilox.mobile` 与当前 payload 的签名密钥不同，Android 包管理器拒绝覆盖。旧版本用 Android debug key 签名，新版本改用 vilox 固定 release key，首次迁移会命中这个错误。vilox 不会自动卸载；确认工作区的执行器状态可以丢弃后，显式执行 `adb uninstall dev.vilox.mobile` 或 `vilox app uninstall --device DEVICE_ID --app dev.vilox.mobile`，再重新 `vilox device prepare`。
+设备上已装的 `dev.vilox.mobile` 与当前本地签名密钥不同，Android 包管理器拒绝覆盖。用已安装版本的签名密钥可以原位升级。若从使用另一把密钥的旧版本迁移到本机签名，确认执行器状态可以丢弃后，显式执行 `adb uninstall dev.vilox.mobile` 或 `vilox app uninstall --device DEVICE_ID --app dev.vilox.mobile`，再重新 `vilox device prepare`。
+
+### `IOS_RUNNER_AUTOMATION_MODE_TIMEOUT`
+
+来源：`engine/internal/providers/ios/connect_diagnostics.go`。
+
+Apple XCTest 在执行器启动前等待系统进入 UI 自动化模式超时。解锁 iPhone，在「设置 → 开发者」检查「启用 UI 自动化」，在手机上确认系统提示，然后重新 `vilox device prepare`。
 
 ### `DEVICE_BUSY`
 

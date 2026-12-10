@@ -180,18 +180,11 @@ func signingIdentityCommonName() string {
 	return config.Identity
 }
 
-// connectPreparedPhysical wraps the shared connect step for a physical device.
-// When the launcher exits before the Runner's first hello, the generic
-// NATIVE_LAUNCHER_EXITED_BEFORE_HELLO answer hides the one cause the operator
-// can actually fix: an untrusted development certificate. The runner receipt
-// carries the platform's own words for that case, so this wrapper reads them
-// back and returns the precise, actionable code instead. Every other failure
-// shape passes through unchanged.
+// connectPreparedPhysical translates early launcher exits when XCTest reports
+// an actionable device setup issue in the terminal receipt.
 func (p *Provider) connectPreparedPhysical(ctx context.Context, r contracts.PreparationRecord, index int, endpoint string) (providers.PreparationResult, error) {
 	// ConnectPrepared reaches the Provider's OpenPreparedAgent hook, which
-	// binds physical sessions to the tunnel-resolving dialer. This wrapper
-	// adds no second connection path; it only reclassifies the one failure
-	// the operator can act on.
+	// binds physical sessions to the tunnel-resolving dialer.
 	result, err := p.ConnectPrepared(ctx, r, index, endpoint)
 	if err == nil {
 		return result, nil
@@ -199,9 +192,17 @@ func (p *Provider) connectPreparedPhysical(ctx context.Context, r contracts.Prep
 	if !strings.Contains(err.Error(), "NATIVE_LAUNCHER_EXITED_BEFORE_HELLO") {
 		return result, err
 	}
-	_, stderr, ok := runnerTerminalEvidence(p, r)
+	stdout, stderr, ok := runnerTerminalEvidence(p, r)
 	if !ok {
 		return result, err
+	}
+	const automationTimeout = "Timed out while enabling automation mode."
+	if strings.Contains(stderr, automationTimeout) || strings.Contains(stdout, automationTimeout) {
+		return providers.PreparationResult{}, &providers.PrepareError{
+			Code:         "IOS_RUNNER_AUTOMATION_MODE_TIMEOUT",
+			BeforeEffect: true,
+			Cause:        errors.New("XCTest timed out while enabling automation mode. On the iPhone, check Settings → Developer → Enable UI Automation and confirm any system prompt before preparing again."),
+		}
 	}
 	trusted := false
 	for _, marker := range runnerTrustMarkers {
