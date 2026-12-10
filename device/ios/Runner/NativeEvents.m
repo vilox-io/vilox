@@ -1,6 +1,7 @@
 #import "NativeEvents.h"
 #import <dlfcn.h>
 #import <mach/mach_time.h>
+#import <objc/message.h>
 #import <string.h>
 
 // Event declarations were checked against the pinned WDA private headers.
@@ -49,6 +50,7 @@
 - (id)applicationImpl;
 - (id)currentProcess;
 - (void)waitForQuiescenceIncludingAnimationsIdle:(BOOL)animations isPreEvent:(BOOL)preEvent;
+- (void)_performWithInteractionOptions:(unsigned int)options block:(void (^)(void))block;
 - (BOOL)eventLoopHasIdled;
 - (BOOL)animationsHaveFinished;
 - (BOOL)isQuiescent;
@@ -141,6 +143,25 @@ static BOOL ViloxRequires(id object, NSArray<NSString *> *selectors) {
     if (!object) return NO;
     for (NSString *name in selectors) if (![object respondsToSelector:NSSelectorFromString(name)]) return NO;
     return YES;
+}
+
+typedef void (*ViloxPerformWithInteractionOptions)(id, SEL, unsigned int, void (^)(void));
+
+// Lifecycle is a management transition, not proof that the destination App's
+// event loop became idle. XCTest's interaction options are scoped to this
+// block; bit 0 skips its pre-event wait and bit 1 skips its post-event wait.
+// Input admission still uses the explicit quiescence read outside this scope.
+static void ViloxPerformLifecyclePrimitive(XCUIApplication *app, void (NS_NOESCAPE ^primitive)(void), NSError **error) {
+    SEL selector = NSSelectorFromString(@"_performWithInteractionOptions:block:");
+    NSMethodSignature *signature = [app methodSignatureForSelector:selector];
+    if (![app respondsToSelector:selector] || signature.numberOfArguments != 4 ||
+        strcmp([signature getArgumentTypeAtIndex:2], @encode(unsigned int)) != 0 ||
+        [signature getArgumentTypeAtIndex:3][0] != '@') {
+        if (error) *error = ViloxEventError(@"XCTest lifecycle interaction control unavailable");
+        return;
+    }
+    unsigned int options = 1u | 2u;
+    ((ViloxPerformWithInteractionOptions)objc_msgSend)(app, selector, options, primitive);
 }
 
 // Only this module's fixed literal stages are marked. SDK errors and their
@@ -3337,15 +3358,23 @@ static id<XCUIElementSnapshot> ViloxVisibleScrollTarget(XCUIElement *element, XC
     ViloxLifecycleSpan primitive = {0}, initialState = {0}, transitionWait = {0}, finalStateRead = {0};
     BOOL exceptionCaught = NO;
     uint64_t exceptionAt = 0;
+    BOOL primitiveUnavailable = NO;
     NSString *issue = nil;
     @try {
         XCUIApplicationState finalState;
         XCUIApplicationState expectedState;
+        NSError *interactionError = nil;
         if ([operation isEqualToString:@"launch"]) {
             invoking = YES;
             if (started) primitive.started = mach_absolute_time();
-            [app launch];
+            ViloxPerformLifecyclePrimitive(app, ^{ [app launch]; }, &interactionError);
             if (started) primitive.finished = mach_absolute_time();
+            if (interactionError) {
+                invoking = NO;
+                primitiveUnavailable = YES;
+                if (error) *error = interactionError;
+                return nil;
+            }
             issue = ViloxCurrentCommandIssue();
             if (issue) return @{@"dispatched": @YES, @"confirmed": @NO, @"issue": issue};
             expectedState = XCUIApplicationStateRunningForeground;
@@ -3355,16 +3384,28 @@ static id<XCUIElementSnapshot> ViloxVisibleScrollTarget(XCUIElement *element, XC
             // Management activation preserves an existing process. XCTest
             // starts a stopped App itself; this is not the background-resume
             // primitive, which requires that the original App stayed alive.
-            [app activate];
+            ViloxPerformLifecyclePrimitive(app, ^{ [app activate]; }, &interactionError);
             if (started) primitive.finished = mach_absolute_time();
+            if (interactionError) {
+                invoking = NO;
+                primitiveUnavailable = YES;
+                if (error) *error = interactionError;
+                return nil;
+            }
             issue = ViloxCurrentCommandIssue();
             if (issue) return @{@"dispatched": @YES, @"confirmed": @NO, @"issue": issue};
             expectedState = XCUIApplicationStateRunningForeground;
         } else if ([operation isEqualToString:@"terminate"]) {
             invoking = YES;
             if (started) primitive.started = mach_absolute_time();
-            [app terminate];
+            ViloxPerformLifecyclePrimitive(app, ^{ [app terminate]; }, &interactionError);
             if (started) primitive.finished = mach_absolute_time();
+            if (interactionError) {
+                invoking = NO;
+                primitiveUnavailable = YES;
+                if (error) *error = interactionError;
+                return nil;
+            }
             issue = ViloxCurrentCommandIssue();
             if (issue) return @{@"dispatched": @YES, @"confirmed": @NO, @"issue": issue};
             expectedState = XCUIApplicationStateNotRunning;
@@ -3373,7 +3414,14 @@ static id<XCUIElementSnapshot> ViloxVisibleScrollTarget(XCUIElement *element, XC
             // Backgrounding is a destination change, not a physical button
             // event. Current XCTest may return from Home with the App still
             // foreground; activate the system desktop through its lifecycle API.
-            [[[XCUIApplication alloc] initWithBundleIdentifier:@"com.apple.springboard"] activate];
+            XCUIApplication *springboard = [[XCUIApplication alloc] initWithBundleIdentifier:@"com.apple.springboard"];
+            ViloxPerformLifecyclePrimitive(springboard, ^{ [springboard activate]; }, &interactionError);
+            if (interactionError) {
+                invoking = NO;
+                primitiveUnavailable = YES;
+                if (error) *error = interactionError;
+                return nil;
+            }
             completed = YES;
             issue = ViloxCurrentCommandIssue();
             if (issue) return @{@"dispatched": @YES, @"confirmed": @NO, @"issue": issue};
@@ -3387,7 +3435,13 @@ static id<XCUIElementSnapshot> ViloxVisibleScrollTarget(XCUIElement *element, XC
                 return @{@"dispatched": @NO, @"confirmed": @NO};
             }
             invoking = YES;
-            [app activate];
+            ViloxPerformLifecyclePrimitive(app, ^{ [app activate]; }, &interactionError);
+            if (interactionError) {
+                invoking = NO;
+                primitiveUnavailable = YES;
+                if (error) *error = interactionError;
+                return nil;
+            }
             issue = ViloxCurrentCommandIssue();
             if (issue) return @{@"dispatched": @YES, @"confirmed": @NO, @"issue": issue};
             expectedState = XCUIApplicationStateRunningForeground;
@@ -3424,7 +3478,7 @@ static id<XCUIElementSnapshot> ViloxVisibleScrollTarget(XCUIElement *element, XC
         // The synchronous native primitive already returned. A failed state
         // readback must not erase its completion and strand the input lane.
         if (completed) return @{@"dispatched": @YES, @"confirmed": @NO};
-        if (!invoking) return @{@"dispatched": @NO, @"confirmed": @NO};
+        if (!invoking && !primitiveUnavailable) return @{@"dispatched": @NO, @"confirmed": @NO};
         if (error) *error = ViloxEventError(@"XCTest lifecycle exception after dispatch");
         return nil;
     } @finally {
