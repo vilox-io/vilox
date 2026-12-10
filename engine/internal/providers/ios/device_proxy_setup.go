@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -828,53 +829,9 @@ func configureProxyCell(page providers.RawObservation) (contracts.UINode, bool) 
 	return contracts.UINode{}, false
 }
 
-// configureProxyCellBounds returns the 配置代理 cell frame in capture pixels.
-// Frames below the viewport collapse to zero height at y == screen height,
-// which the caller uses as a "not yet rendered" signal rather than a point.
-func configureProxyCellBounds(page providers.RawObservation) []int64 {
-	node, ok := configureProxyCell(page)
-	if !ok {
-		return nil
-	}
-	if len(node.Bounds) != 4 {
-		return nil
-	}
-	return node.Bounds
-}
-
-// referenceRowHeight reads the height of the tallest fully rendered cell in
-// the same table as the 配置代理 row. Clipped rows pressed against the viewport
-// edge are shorter than their fully rendered siblings, so this height is the
-// admission reference for "the row is complete, not a strip". Zero when no
-// sibling row is yet measurable.
-func referenceRowHeight(page providers.RawObservation) int64 {
-	var tallest int64
-	for _, node := range flattenTree(page.Tree) {
-		if node.Role == nil || *node.Role != "cell" {
-			continue
-		}
-		if len(node.Bounds) != 4 {
-			continue
-		}
-		height := node.Bounds[3] - node.Bounds[1]
-		if height > tallest {
-			tallest = height
-		}
-	}
-	return tallest
-}
-
-// configureProxyLabelFullyVisible reports whether the static text carrying
-// 配置代理/Configure Proxy inside the row is itself a complete frame strictly
-// inside the viewport. The label is independent evidence: when XCTest clips
-// the row at the screen edge, the inner label is also clipped or collapsed,
-// so requiring its frame to be strictly inside the viewport rejects strips
-// that happen to report a full cell frame.
-func configureProxyLabelFullyVisible(page providers.RawObservation, screenWidth, screenHeight int64) bool {
-	cell, ok := configureProxyCell(page)
-	if !ok {
-		return false
-	}
+// Require the label inside its own row. Other cells can be taller warning
+// banners and tell us nothing about whether this row has finished rendering.
+func configureProxyLabelInside(cell contracts.UINode) bool {
 	for _, child := range flattenTree(cell.Children) {
 		text := child.Text
 		if child.Label != nil && text == "" {
@@ -884,13 +841,14 @@ func configureProxyLabelFullyVisible(page providers.RawObservation, screenWidth,
 			continue
 		}
 		if len(child.Bounds) != 4 {
-			return false
+			continue
 		}
 		left, top, right, bottom := child.Bounds[0], child.Bounds[1], child.Bounds[2], child.Bounds[3]
-		if right-left <= 0 || bottom-top <= 0 {
-			return false
+		if right > left && bottom > top &&
+			left >= cell.Bounds[0] && right <= cell.Bounds[2] &&
+			top > cell.Bounds[1] && bottom < cell.Bounds[3] {
+			return true
 		}
-		return left >= 0 && right <= screenWidth && top >= 0 && bottom < screenHeight
 	}
 	return false
 }
@@ -913,85 +871,34 @@ func cellSubtreeContainsTextIgnoreVisibility(node contracts.UINode, values ...st
 	return false
 }
 
-// revealConfigureProxy scrolls the network detail table until the 配置代理
-// cell is fully rendered inside the viewport, returning its centre in capture
-// pixels. scrollUntil cannot drive this loop because the row's hit area stays
-// invisible to XCTest even once fully rendered, so the until selector never
-// fires. A fixed swipe cadence with re-observed bounds is the deterministic
-// remainder.
-//
-// XCTest clips partially rendered rows at the viewport edge: real device
-// evidence captured a tap at y=2526.5 against a viewport height of 2532,
-// meaning the row had been clipped to an 11 px strip pressed against the
-// bottom edge — iOS routed that point to the Home indicator instead of the
-// row. A clipped row passes a naive "inside the viewport" check because both
-// its bounds and its centre technically satisfy it. Admission therefore
-// requires three independent geometric facts, all derived from the live
-// evidence rather than device constants:
-//
-//  1. The row's frame must be strictly inside the viewport (bottom <
-//     screenHeight, not <=), so a clipped strip pressed against the edge
-//     is rejected.
-//  2. The row's height must match the height of other fully rendered rows
-//     in the same table. A clipped row is shorter than its siblings and
-//     cannot masquerade as a complete cell.
-//  3. The 配置代理 label inside the row must itself be fully inside the
-//     viewport. The label's frame is independent evidence that the cell
-//     really rendered its contents; a clipped or partially materialized
-//     row may report a complete frame while its inner text is still
-//     zero-area or offscreen.
-//  4. The row's centre must be inside the viewport, which is implied by
-//     (1) plus (2) but kept as a final consistency check.
-//
-// Even a fully rendered row is not enough on its own. After a swipe the
-// table keeps animating: real device evidence captured an admitted frame
-// where the row's centre was y=2153, but by the time the tap landed the row
-// had settled at y=2239 — 86 px lower — and the tap hit empty space above
-// the row. Admission therefore requires the row's frame to be identical
-// across two consecutive observations before its centre is trusted as a
-// tap target. This is not a retry loop: it is the geometric-stability
-// evidence that distinguishes a settled row from a still-animating one,
-// and it terminates with IOS_CONFIGURE_PROXY_SCROLL_NO_PROGRESS the moment
-// a swipe stops moving the row at all.
+// XCTest can mark the rendered proxy row invisible and clip it against the
+// Home indicator. Use the row and label's live geometry, then wait for the
+// row's position to settle before returning its center in capture pixels.
 func (p *Provider) revealConfigureProxy(ctx context.Context, device contracts.Device, nextSequence func(string) (string, error), page providers.RawObservation) ([]float64, error) {
-	screenHeight := int64(0)
-	screenWidth := int64(0)
-	if len(page.Tree) > 0 && len(page.Tree[0].Bounds) == 4 {
-		screenWidth = page.Tree[0].Bounds[2]
-		screenHeight = page.Tree[0].Bounds[3]
+	if len(page.Tree) == 0 || len(page.Tree[0].Bounds) != 4 {
+		return nil, errors.New("IOS_VIEWPORT_HEIGHT_UNAVAILABLE")
 	}
-	if screenHeight == 0 {
+	viewport := page.Tree[0].Bounds
+	if viewport[3] <= viewport[1] {
 		return nil, errors.New("IOS_VIEWPORT_HEIGHT_UNAVAILABLE")
 	}
 	current := page
 	var lastBounds []int64
 	var stableBounds []int64
 	for attempt := 0; attempt < 6; attempt++ {
-		bounds := configureProxyCellBounds(current)
-		if bounds != nil {
+		cell, found := configureProxyCell(current)
+		bounds := cell.Bounds
+		if found && len(bounds) == 4 {
 			left, top, right, bottom := bounds[0], bounds[1], bounds[2], bounds[3]
-			width, height := right-left, bottom-top
-			fullHeight := referenceRowHeight(current)
-			admitted := width > 0 && height > 0 &&
-				left >= 0 && right <= screenWidth &&
-				top >= 0 && bottom < screenHeight &&
-				fullHeight > 0 && height == fullHeight &&
-				configureProxyLabelFullyVisible(current, screenWidth, screenHeight)
+			admitted := right > left && bottom > top &&
+				left >= viewport[0] && right <= viewport[2] &&
+				top >= viewport[1] && bottom < viewport[3] &&
+				configureProxyLabelInside(cell)
 			if admitted {
-				if stableBounds != nil &&
-					bounds[0] == stableBounds[0] && bounds[1] == stableBounds[1] &&
-					bounds[2] == stableBounds[2] && bounds[3] == stableBounds[3] {
-					x := float64(left+right) / 2
-					y := float64(top+bottom) / 2
-					if x >= 0 && x < float64(screenWidth) && y >= 0 && y < float64(screenHeight) {
-						return []float64{x, y}, nil
-					}
+				if slices.Equal(bounds, stableBounds) {
+					return []float64{float64(left+right) / 2, float64(top+bottom) / 2}, nil
 				}
-				// First admitted frame — record and re-observe once to prove
-				// the row has stopped moving before its centre is trusted.
-				// A single extra observe is not a retry: it is the stability
-				// evidence required before input.
-				stableBounds = append([]int64(nil), bounds...)
+				stableBounds = bounds
 				next, err := p.observeSettings(ctx, device)
 				if err != nil {
 					return nil, err
@@ -999,13 +906,12 @@ func (p *Provider) revealConfigureProxy(ctx context.Context, device contracts.De
 				current = next
 				continue
 			}
-			stableBounds = nil
-			if lastBounds != nil && bounds[0] == lastBounds[0] && bounds[1] == lastBounds[1] &&
-				bounds[2] == lastBounds[2] && bounds[3] == lastBounds[3] {
+			if slices.Equal(bounds, lastBounds) {
 				return nil, errors.New("IOS_CONFIGURE_PROXY_SCROLL_NO_PROGRESS")
 			}
 			lastBounds = bounds
 		}
+		stableBounds = nil
 		if err := p.swipeSettings(ctx, device, nextSequence, "reveal-configure-proxy", "up", 4*time.Second); err != nil {
 			return nil, err
 		}

@@ -24,7 +24,7 @@ Vilox 的抓包只用系统代理加一张 Vilox CA。没有设备端 VPN，没�
 | Android 模拟器 | Engine 自动写入系统代理（`settings put global http_proxy`），并做 `adb reverse` 让设备回连 Mac | 无需手工填 |
 | Android 真机 | Engine 当前自动写入全局系统代理（`settings put global http_proxy`） | 通常无需手工填；但普通 App 可能不读取全局代理（Android 10+ 更常见的是读取 Wi-Fi 接入点级代理），抓不到流量时在 Wi-Fi 设置里手填 `proxy.address` |
 | iOS 模拟器 | Engine 运行期间临时把 Mac 系统代理指向自己，结束恢复原值 | 无需手工填 |
-| iOS 真机 | Engine 通过已准备的 runner 驱动 设置 → 无线局域网 → 当前网络 → 配置代理 自动写入；写入前把所有权和原状态记录到 Engine 状态目录，停止时只恢复 Vilox 自己写入的代理 | 无需手工填 |
+| iOS 真机 | Engine 通过已准备的 runner 驱动 设置 → 无线局域网 → 当前网络 → 配置代理，自动填写并保存。验证写入后记录代理地址和原状态，停止时按记录恢复 | 无需手工填 |
 | HarmonyOS 模拟器 | Engine 建立固定端口反向映射（`hdc rport`），并驱动系统 WLAN 设置写入代理，结束撤销 | 无需手工填 |
 | HarmonyOS 真机 | Engine 驱动系统 WLAN 设置写入代理，结束恢复为 None | 无需手工填 |
 
