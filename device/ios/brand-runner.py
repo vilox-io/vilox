@@ -14,17 +14,22 @@ import time
 
 DISPLAY_NAME = 'Vilox Automation'
 RUNNER_ID = 'dev.vilox.automation.xctrunner'
+APP_ID_PATTERN = re.compile(r'^[A-Za-z][A-Za-z0-9_-]*(\.[A-Za-z0-9_-]+)+$')
 p = argparse.ArgumentParser()
-p.add_argument('--products', required=True)
+p.add_argument('--products')
 p.add_argument('--check-only', action='store_true')
 p.add_argument('--resign-only', action='store_true')
 p.add_argument('--device-udid', default=os.environ.get('VILOX_DEVICE_UDID'))
 p.add_argument('--signing-identity', default=os.environ.get('VILOX_RUNNER_SIGNING_IDENTITY'))
 p.add_argument('--runner-profile', default=os.environ.get('VILOX_RUNNER_PROFILE'))
+p.add_argument('--print-runner-bundle-id', action='store_true')
+p.add_argument('--expected-runner-bundle-id', default=os.environ.get('VILOX_RUNNER_BUNDLE_ID'))
 args = p.parse_args()
-products = Path(args.products).resolve()
-runner = products / 'ViloxAutomation-Runner.app'
-assets = runner / 'PlugIns' / 'ViloxAutomation.xctest'
+if not args.print_runner_bundle_id and not args.products:
+    raise SystemExit('IOS_SIGNING_RUNNER_PRODUCT_MISSING')
+products = Path(args.products).resolve() if args.products else None
+runner = products / 'ViloxAutomation-Runner.app' if products else None
+assets = runner / 'PlugIns' / 'ViloxAutomation.xctest' if runner else None
 # Explicit runner signing material means this build is signed even when the
 # xcodebuild preflight was bypassed with CODE_SIGNING_ALLOWED=NO: iphoneos
 # targets otherwise demand a locally registered profile before compiling,
@@ -79,12 +84,12 @@ def profile(path, device_udid=None):
     entitlements = value.get('Entitlements', {})
     app_id = entitlements.get('application-identifier', '')
     teams = value.get('TeamIdentifier', [])
-    # Runtime and packaged physical signing both require the exact Runner App
+    # Runtime and packaged physical signing both require an exact Runner App
     # ID. A wildcard depends on a broader online trust path and is not a
     # deliberate authorization of this execution component.
     if len(teams) != 1:
         raise SystemExit('IOS_SIGNING_PROFILE_TEAM_INVALID')
-    if app_id != teams[0] + '.' + RUNNER_ID:
+    if not app_id.startswith(teams[0] + '.') or app_id == teams[0] + '.' or '*' in app_id:
         raise SystemExit('IOS_SIGNING_PROFILE_APP_ID_MISMATCH')
     if value['ExpirationDate'].replace(tzinfo=datetime.timezone.utc) <= datetime.datetime.now(datetime.timezone.utc):
         raise SystemExit('IOS_SIGNING_PROFILE_EXPIRED')
@@ -93,17 +98,33 @@ def profile(path, device_udid=None):
     return value
 
 def profile_app_id(authorized):
-    """The exact App ID the Runner process must claim for this profile.
-
-    A wildcard profile embeds <team>.* while the signed process entitlement
-    still names the exact Runner App ID, matching how Xcode automatic signing
-    combines the two. An exact profile names it directly.
-    """
+    """The exact App ID the Runner process must claim for this profile."""
     app_id = authorized['Entitlements']['application-identifier']
-    team = authorized['TeamIdentifier'][0]
-    if app_id == team + '.*':
-        return team + '.' + RUNNER_ID
     return app_id
+
+
+def runner_app_id(authorized):
+    """The exact bundle identity this profile authorizes for the Runner."""
+    app_id = profile_app_id(authorized)
+    team = authorized['TeamIdentifier'][0]
+    if not app_id.startswith(team + '.') or '*' in app_id:
+        raise SystemExit('IOS_SIGNING_PROFILE_APP_ID_MISMATCH')
+    bundle_id = app_id[len(team) + 1:]
+    if len(bundle_id) > 255 or not APP_ID_PATTERN.fullmatch(bundle_id):
+        raise SystemExit('IOS_SIGNING_PROFILE_APP_ID_MISMATCH')
+    return bundle_id
+
+
+def print_runner_bundle_id(runner_profile, device_udid=None):
+    authorized = profile(Path(runner_profile).resolve(), device_udid)
+    print(runner_app_id(authorized))
+
+
+def set_runner_bundle_id(bundle, bundle_id):
+    info = read(bundle)
+    info['CFBundleIdentifier'] = bundle_id
+    (bundle / 'Info.plist').write_bytes(plistlib.dumps(info, fmt=plistlib.FMT_BINARY))
+
 
 def app_id_matches_profile(entitlement_app_id, authorized):
     profile_app = authorized['Entitlements']['application-identifier']
@@ -115,6 +136,7 @@ def resign_candidate(candidate, identity, runner_profile, device_udid=None):
     """Sign one already branded Runner copy with the operator's material."""
     sign_test_code(candidate, identity)
     authorized = profile(Path(runner_profile).resolve(), device_udid)
+    bundle_id = runner_app_id(authorized)
     try:
         old = actual_entitlements(candidate)
     except subprocess.CalledProcessError:
@@ -126,6 +148,7 @@ def resign_candidate(candidate, identity, runner_profile, device_udid=None):
     old['com.apple.developer.team-identifier'] = authorized['TeamIdentifier'][0]
     if 'get-task-allow' in authorized['Entitlements']:
         old['get-task-allow'] = authorized['Entitlements']['get-task-allow']
+    set_runner_bundle_id(candidate, bundle_id)
     entitlement_path = candidate.parent / 'wrapper.entitlements'
     entitlement_path.write_bytes(plistlib.dumps(old))
     try:
@@ -161,11 +184,11 @@ def writable_copy(source, destination):
             if not os.path.islink(path):
                 os.chmod(path, 0o600)
 
-def checked(bundle):
+def checked(bundle, expected_runner_id=RUNNER_ID):
     info = read(bundle)
     code_type(bundle, 'EXECUTE')
     test = test_code(bundle)
-    if (info.get('CFBundleIdentifier') != RUNNER_ID or info.get('CFBundleDisplayName') != DISPLAY_NAME
+    if (info.get('CFBundleIdentifier') != expected_runner_id or info.get('CFBundleDisplayName') != DISPLAY_NAME
             or info.get('CFBundleName') != DISPLAY_NAME):
         raise SystemExit('Runner product identity/display name does not identify the automation component')
     if not info.get('CFBundleIcons', {}).get('CFBundlePrimaryIcon') or not list(bundle.glob('AppIcon*.png')) or not (bundle / 'Assets.car').is_file():
@@ -209,21 +232,32 @@ def checked(bundle):
         subprocess.run(['codesign', '--verify', '--deep', '--strict', str(bundle)], check=True, capture_output=True)
     return info
 
+if args.print_runner_bundle_id:
+    if not args.runner_profile:
+        raise SystemExit('IOS_SIGNING_CONFIG_REQUIRED')
+    print_runner_bundle_id(args.runner_profile, args.device_udid)
+    raise SystemExit(0)
+
 if args.resign_only:
     if not runner.is_dir() or not assets.is_dir():
         raise SystemExit('IOS_SIGNING_RUNNER_PRODUCT_MISSING')
-    if read(runner).get('CFBundleIdentifier') != RUNNER_ID:
-        raise SystemExit('IOS_SIGNING_RUNNER_PRODUCT_INVALID')
     if not args.signing_identity or not args.runner_profile:
         raise SystemExit('IOS_SIGNING_CONFIG_REQUIRED')
+    original_id = read(runner).get('CFBundleIdentifier')
+    configured_profile = profile(Path(args.runner_profile).resolve(), args.device_udid)
+    runner_id = runner_app_id(configured_profile)
+    if args.expected_runner_bundle_id and args.expected_runner_bundle_id != runner_id:
+        raise SystemExit('IOS_SIGNING_PROFILE_APP_ID_MISMATCH')
+    if original_id not in (RUNNER_ID, runner_id):
+        raise SystemExit('IOS_SIGNING_RUNNER_PRODUCT_INVALID')
     with tempfile.TemporaryDirectory(prefix='.vilox-runner-resign-', dir=products) as directory:
         staging = Path(directory)
         candidate = staging / runner.name
         writable_copy(runner, candidate)
         resign_candidate(candidate, args.signing_identity, args.runner_profile, args.device_udid)
-        checked(candidate)
+        checked(candidate, runner_id)
         replace_runner(products, candidate)
-    checked(runner)
+    checked(runner, runner_id)
     print('Vilox Automation wrapper re-signed and verified')
     raise SystemExit(0)
 
@@ -242,6 +276,7 @@ if not icons or not (assets / 'Assets.car').is_file() or not source.get('CFBundl
 if not unsigned and not simulator_adhoc and (not args.signing_identity or not args.runner_profile):
     raise SystemExit('Signed Runner branding requires explicit --signing-identity and --runner-profile (or VILOX_RUNNER_*); no template/macOS identity is reused')
 
+expected_runner_id = RUNNER_ID
 with tempfile.TemporaryDirectory(prefix='.vilox-runner-brand-', dir=products) as directory:
     staging = Path(directory)
     candidate = staging / runner.name
@@ -284,17 +319,20 @@ with tempfile.TemporaryDirectory(prefix='.vilox-runner-brand-', dir=products) as
                         str(candidate)], check=True, capture_output=True)
     else:
         sign_test_code(candidate, args.signing_identity)
-        authorized = profile(Path(args.runner_profile).resolve())
+        authorized = profile(Path(args.runner_profile).resolve(), args.device_udid)
+        runner_id = runner_app_id(authorized)
         old = actual_entitlements(runner)
         old['application-identifier'] = profile_app_id(authorized)
         old['com.apple.developer.team-identifier'] = authorized['TeamIdentifier'][0]
         if 'get-task-allow' in authorized['Entitlements']:
             old['get-task-allow'] = authorized['Entitlements']['get-task-allow']
+        set_runner_bundle_id(candidate, runner_id)
+        expected_runner_id = runner_id
         entitlement_path = staging / 'wrapper.entitlements'
         entitlement_path.write_bytes(plistlib.dumps(old))
         shutil.copyfile(args.runner_profile, candidate / 'embedded.mobileprovision')
         subprocess.run(['codesign', '--force', '--sign', args.signing_identity, '--entitlements', str(entitlement_path), str(candidate)], check=True, capture_output=True)
-    checked(candidate)
+    checked(candidate, expected_runner_id)
     backup = staging / 'original.app'
     runner.rename(backup)
     try:
@@ -302,5 +340,5 @@ with tempfile.TemporaryDirectory(prefix='.vilox-runner-brand-', dir=products) as
     except BaseException:
         backup.rename(runner)
         raise
-checked(runner)
+checked(runner, expected_runner_id)
 print('Vilox Automation wrapper verified')

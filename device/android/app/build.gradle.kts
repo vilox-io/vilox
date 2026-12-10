@@ -23,18 +23,6 @@ if (viloxExecutorVersionCode !in 2_000_000_000L..2_100_000_000L) {
     throw GradleException("executor versionCode is outside the supported monotonic range")
 }
 
-// Release payloads use the Vilox Android release identity. Builds fail closed
-// when the operator has not supplied it; the flagship model is one publisher
-// key for every Android device, unlike the per-device iOS/Harmony material.
-fun signingValue(property: String, environment: String): String? =
-    providers.gradleProperty(property).orNull?.takeIf { it.isNotBlank() }
-        ?: providers.environmentVariable(environment).orNull?.takeIf { it.isNotBlank() }
-
-val androidKeystorePath = signingValue("viloxAndroidKeystore", "VILOX_ANDROID_KEYSTORE")
-val androidKeystorePassword = signingValue("viloxAndroidKeystorePassword", "VILOX_ANDROID_KEYSTORE_PASSWORD")
-val androidKeyAlias = signingValue("viloxAndroidKeyAlias", "VILOX_ANDROID_KEY_ALIAS") ?: "vilox"
-val androidKeyPassword = signingValue("viloxAndroidKeyPassword", "VILOX_ANDROID_KEY_PASSWORD") ?: androidKeystorePassword
-
 android {
     namespace = "dev.vilox.mobile"
     compileSdk = 36
@@ -43,37 +31,14 @@ android {
     buildFeatures { compose = true }
     compileOptions { isCoreLibraryDesugaringEnabled = true; sourceCompatibility = JavaVersion.VERSION_11; targetCompatibility = JavaVersion.VERSION_11 }
     kotlinOptions { jvmTarget = "11" }
-    signingConfigs {
-        create("release") {
-            if (androidKeystorePath != null && androidKeystorePassword != null) {
-                storeFile = file(androidKeystorePath)
-                storePassword = androidKeystorePassword
-                keyAlias = androidKeyAlias
-                keyPassword = androidKeyPassword
-            }
-        }
-    }
-    buildTypes {
-        release {
-            signingConfig = signingConfigs.getByName("release")
-            isMinifyEnabled = false
-        }
-    }
-}
-
-gradle.taskGraph.whenReady {
-    if (hasTask(":app:assembleRelease")) {
-        val missing = listOfNotNull(
-            "VILOX_ANDROID_KEYSTORE".takeUnless { androidKeystorePath != null && file(androidKeystorePath).isFile },
-            "VILOX_ANDROID_KEYSTORE_PASSWORD".takeUnless { androidKeystorePassword != null },
-        )
-        if (missing.isNotEmpty()) {
-            throw GradleException(
-                "Android executor release signing material is missing (${missing.joinToString()}); " +
-                    "run scripts/prepare-android-signing.py for this checkout",
-            )
-        }
-    }
+    // The release build type carries no signing config deliberately: Android
+    // follows the same local-signing model as the iOS and HarmonyOS physical
+    // executors. Payloads ship unsigned and device preparation signs one
+    // frozen copy on the machine that runs the Engine with that machine's
+    // stable local identity, so no publisher private key ever enters the
+    // repository, the payload, or any upload. Debug builds keep the Android
+    // plugin's default debug signing for direct device development.
+    buildTypes { release { isMinifyEnabled = false } }
 }
 
 dependencies {

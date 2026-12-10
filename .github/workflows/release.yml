@@ -15,10 +15,8 @@ jobs:
   release:
     # The hosted CI job can run the source checks. The complete payload also
     # needs DevEco's bundled native compilers and Hvigor plus OpenHarmony SDK
-    # 26. iOS and HarmonyOS physical executors ship unsigned and are signed
-    # locally on the user's machine, so the release runner needs no Apple or
-    # HarmonyOS signing material. Android executors ship signed with the Vilox
-    # release key injected below from repository secrets.
+    # 26. Physical device executors ship unsigned. Device preparation uses
+    # signing material on the operator's machine.
     runs-on: [self-hosted, macOS, ARM64, vilox-release]
     defaults:
       run:
@@ -81,20 +79,7 @@ jobs:
             --gradle third_party/scrcpy/source/gradlew \
             --android-sdk "$ANDROID_HOME"
       - name: Build payload
-        env:
-          ANDROID_KEYSTORE_SECRET: ${{ secrets.VILOX_ANDROID_KEYSTORE_BASE64 }}
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.VILOX_ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_PASSWORD: ${{ secrets.VILOX_ANDROID_KEY_PASSWORD }}
         run: |
-          test -n "$ANDROID_KEYSTORE_SECRET"
-          test -n "$ANDROID_KEYSTORE_PASSWORD"
-          signing_dir="$RUNNER_TEMP/vilox-android-signing"
-          mkdir -p "$signing_dir"
-          printf '%s' "$ANDROID_KEYSTORE_SECRET" | python3 -c 'import base64,sys; sys.stdout.buffer.write(base64.b64decode(sys.stdin.read()))' > "$signing_dir/vilox-release.jks"
-          export VILOX_ANDROID_KEYSTORE="$signing_dir/vilox-release.jks"
-          export VILOX_ANDROID_KEYSTORE_PASSWORD="$ANDROID_KEYSTORE_PASSWORD"
-          export VILOX_ANDROID_KEY_ALIAS=vilox
-          export VILOX_ANDROID_KEY_PASSWORD="${ANDROID_KEY_PASSWORD:-$ANDROID_KEYSTORE_PASSWORD}"
           export OHOS_BASE_SDK_HOME="$PWD/.toolchains/ohos-sdk-26"
           python3 packaging/plugin.py build \
             --output "$RUNNER_TEMP/vilox-release/candidate" \
@@ -143,5 +128,4 @@ jobs:
         if: always()
         run: |
           rm -f "$RUNNER_TEMP/vilox-release-signing-key.pem"
-          rm -rf "$RUNNER_TEMP/vilox-android-signing"
           if [ -d "$RUNNER_TEMP/vilox-release" ]; then find "$RUNNER_TEMP/vilox-release" -depth -delete; fi

@@ -55,7 +55,7 @@ vilox device prepare --device DEVICE_ID
 
 ## 执行器签名：本机加签模型
 
-Vilox 发布的鸿蒙和 iOS 真机执行器**都是未签名产物**。这不是省略，而是模型本身：签名身份必须属于设备的使用者，不可能属于 vilox 的发布者。任何拿到 vilox 的开发者，用自己在 DevEco/Xcode 里已有的开发材料，在本机给执行器加签后装入自己的设备。Apple 和华为的私钥永远不离开使用者的机器，不进入仓库、CI、载荷或任何上传产物。
+Vilox 发布未签名的 Android APK、鸿蒙 HAP 和 iOS 真机执行器。Android 准备设备时生成本机签名身份，鸿蒙和 iOS 真机使用设备所有者在 DevEco 或 Xcode 准备的开发材料。密钥保留在运行 Engine 的 Mac 上。
 
 鸿蒙真机首次使用时，可以在 Studio 选择设备，点击「准备设备」，导入 DevEco 项目的 `build-profile.json5`。Vilox 在本机验证并保存执行器签名配置，再签装发布包里的两个 HAP。iOS 及手动配置鸿蒙签名的步骤见[真机签名向导](device-signing-setup.md)。
 
@@ -90,11 +90,11 @@ prepare 时 vilox 先验证描述文件本身，再做五项检查：类型必�
 
 密码传递的边界如实说明：hap-sign-tool 只接受两种密码输入——命令行参数，或交互式终端。后台 Engine 没有终端，所以 vilox 用文档化的非交互命令行模式；签名进程存活的约一秒内，密码对同机其他用户的进程列表可见。配置文件保持 0600 权限就是这个原因。这是华为工具的固有限制，与 DevEco 构建时完全相同。
 
-**iOS**：真机执行器（Runner）未签名发布。`identity` 是 keychain 里的 Apple Development 证书名（用 Xcode 登录开发者账号后即存在），`profile` 是覆盖目标设备的开发描述文件：其 `application-identifier` 必须精确是 `<team>.dev.vilox.automation.xctrunner`，`ProvisionedDevices` 含目标设备 UDID，且证书被描述文件授权。用 Xcode 的 automatically manage signing 在一台已登记设备上跑一次任意 App 即可让 Xcode 生成这些材料，或手动在 developer.apple.com 创建精确 App ID 的描述文件。prepare 把冻结副本重签并验证，载荷原件永不修改；描述文件过期、不含该设备、App ID 不匹配或证书未被授权时报 `IOS_SIGNING_PROFILE_DEVICE_NOT_COVERED` 等具体错误码。
+**iOS** 真机执行器（Runner）使用 Keychain 里的 Apple Development 证书和团队自己的开发描述文件。描述文件须授权一个明确的 Runner Bundle ID、所选证书及目标设备 UDID。准备设备时，Vilox 从描述文件读取 Bundle ID，再对 Runner 副本加签。续签和覆盖升级时复用同一团队和 Bundle ID。申请步骤与失败码见[设备签名向导](device-signing-setup.md#part-1--ios-physical-device)。
 
-**Android**：执行器由 vilox 固定 release key 统一签名，设备端不需要任何签名材料。versionCode 与执行器源码身份绑定：同一源码重复构建保持同号，prepare 直接跳过安装；执行器真的变化时才单调 +1。旧 debug key 安装不能跨签名覆盖，prepare 报 `ANDROID_EXECUTOR_SIGNATURE_MISMATCH`，需显式卸载 `dev.vilox.mobile` 后重新 prepare，vilox 不会自动卸载。
+**Android**：prepare 用本机 JDK 和 Android SDK Build Tools 生成并复用签名身份。执行器源码变化时 `versionCode` 单调递增，同版本复用已安装的执行器。若以前用 v0.0.8 发布者密钥或 Android debug key 安装过，签名冲突会报 `ANDROID_EXECUTOR_SIGNATURE_MISMATCH`。遇到该报错时，显式卸载 `dev.vilox.mobile` 后重新 prepare。
 
-**模拟器**：iOS 模拟器执行器用 ad-hoc 签名（不需要任何材料）；Android 不需要签名材料；鸿蒙模拟器遵循华为平台规则，直接安装未签名执行器 HAP，也不需要任何签名材料。只有鸿蒙**真机**才需要配置上述材料并走本机加签。
+**模拟器**：iOS 模拟器执行器使用 ad-hoc 签名，Android 模拟器复用本机 Android 签名身份，鸿蒙模拟器直接安装未签名执行器 HAP。
 
 鸿蒙执行器准备时会核对设备上 `entry` 和 `entry_test` 各自的版本。两者相同且与发布包一致时，直接启动执行器；需要升级时，用同一签名身份将两个 HAP 交给包管理器成组覆盖安装，并读回确认两个模块的版本。安装被系统拒绝时，设备页会展示拒绝原因。
 

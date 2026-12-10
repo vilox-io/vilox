@@ -3,16 +3,16 @@ package ios
 import (
 	"archive/zip"
 	"context"
+	"errors"
 	"github.com/vilox-io/vilox/engine/contracts"
 	"github.com/vilox-io/vilox/engine/internal/providers"
-	"errors"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
 )
 
-const runnerBundleID = "dev.vilox.automation.xctrunner"
+const builtRunnerBundleID = "dev.vilox.automation.xctrunner"
 const runnerAppName = "ViloxAutomation-Runner.app"
 
 type bundleInfo struct {
@@ -152,7 +152,7 @@ func (p *Provider) testProducts(ctx context.Context, descriptor string) ([]provi
 	if err != nil {
 		return nil, "", err
 	}
-	if err = configureTestRun(document, descriptor, ""); err != nil {
+	if err = configureTestRun(document, descriptor, "", ""); err != nil {
 		return nil, "", err
 	}
 	entries, err := providers.TestProductPlan(descriptor, document)
@@ -187,8 +187,20 @@ func (p *Provider) runnerProductExecutable(ctx context.Context, descriptor strin
 	}
 	bundle := filepath.Join(filepath.Dir(descriptor), relative)
 	info, err := p.bundleInfo(ctx, bundle)
-	if err != nil || info.ID != runnerBundleID {
+	if err != nil {
 		return "", errors.New("invalid iOS Runner product")
 	}
 	return info.Executable, nil
+}
+
+func (p *Provider) frozenRunnerIdentity(ctx context.Context, products string) (string, error) {
+	productsDir, err := runnerProductsDir(products)
+	if err != nil {
+		return "", err
+	}
+	info, err := p.bundleInfo(ctx, filepath.Join(productsDir, runnerAppName))
+	if err != nil || info.ID == "" || strings.ContainsAny(info.ID, " \t\r\n") {
+		return "", errors.New("IOS_SIGNING_RUNNER_PRODUCT_INVALID")
+	}
+	return info.ID, nil
 }

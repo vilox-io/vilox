@@ -156,12 +156,17 @@ func (p *Provider) PlanPreparation(ctx context.Context, r contracts.PreparationR
 	}
 	r.Parameters["productEntries"] = entries
 	r.Parameters["testDescriptor"] = filepath.Base(artifact)
-	r.Parameters["runnerBundleId"] = runnerBundleID
+	r.Parameters["runnerBundleId"] = builtRunnerBundleID
 	r.Parameters["runnerExecutableName"] = executable
 	if !simulator {
 		if err := validatePhysicalSigningConfig(r.BaseDevice); err != nil {
 			return r, &providers.PrepareError{Code: err.Error(), BeforeEffect: true}
 		}
+		bundleID, err := configuredRunnerBundleID(ctx, p, r.BaseDevice)
+		if err != nil {
+			return r, &providers.PrepareError{Code: err.Error(), BeforeEffect: true}
+		}
+		r.Parameters["runnerBundleId"] = bundleID
 		if err := p.stopPhysicalRunner(ctx, r); err != nil {
 			return r, err
 		}
@@ -190,7 +195,7 @@ func (p *Provider) readTestRun(ctx context.Context, artifact string) (map[string
 	e = json.Unmarshal(document, &value)
 	return value, e
 }
-func configureTestRun(testRun map[string]any, artifact, encoded string) error {
+func configureTestRun(testRun map[string]any, artifact, encoded, runnerBundleID string) error {
 	var rebase func(map[string]any)
 	rebase = func(object map[string]any) {
 		for key, value := range object {
@@ -213,16 +218,31 @@ func configureTestRun(testRun map[string]any, artifact, encoded string) error {
 	}
 	rebase(testRun)
 	targets := 0
+	hostMismatch := false
+	testProductMismatch := false
 	// xcodebuild supports both its original target dictionary and FormatVersion2 TestConfigurations.
 	var configure func(map[string]any)
 	configure = func(target map[string]any) {
 		if path, ok := target["TestBundlePath"].(string); ok && filepath.Base(path) == "ViloxAutomation.xctest" {
+			hostPath, hostOK := target["TestHostPath"].(string)
+			if !hostOK || filepath.Base(hostPath) != runnerAppName || path != "__TESTHOST__/PlugIns/ViloxAutomation.xctest" ||
+				target["IsXCTRunnerHostedTestBundle"] != true || target["IsUITestBundle"] != true {
+				testProductMismatch = true
+			}
 			env, _ := target["EnvironmentVariables"].(map[string]any)
 			if env == nil {
 				env = map[string]any{}
 			}
 			env["VILOX_CONNECTION_BASE64"] = encoded
 			target["EnvironmentVariables"] = env
+			if runnerBundleID != "" {
+				host, ok := target["TestHostBundleIdentifier"].(string)
+				if !ok || (host != builtRunnerBundleID && host != runnerBundleID) {
+					hostMismatch = true
+				} else {
+					target["TestHostBundleIdentifier"] = runnerBundleID
+				}
+			}
 			targets++
 		}
 		for _, value := range target {
@@ -239,6 +259,12 @@ func configureTestRun(testRun map[string]any, artifact, encoded string) error {
 		}
 	}
 	configure(testRun)
+	if testProductMismatch {
+		return errors.New("IOS_RUNNER_TEST_PRODUCT_INVALID")
+	}
+	if hostMismatch {
+		return errors.New("IOS_SIGNING_TEST_DESCRIPTOR_INVALID")
+	}
 	if targets != 1 {
 		return errors.New("IOS_EXACT_VILOXRUNNER_TARGET_REQUIRED")
 	}
@@ -291,6 +317,14 @@ func (p *Provider) ExecutePreparation(ctx context.Context, r contracts.Preparati
 			if e = p.preparePhysicalSigning(ctx, r, products); e != nil {
 				return providers.PreparationResult{}, e
 			}
+			bundleID, bundleErr := p.frozenRunnerIdentity(ctx, products)
+			if bundleErr != nil {
+				return providers.PreparationResult{}, &providers.PrepareError{Code: "IOS_SIGNING_RUNNER_PRODUCT_INVALID", BeforeEffect: true, Cause: bundleErr}
+			}
+			if bundleID != providers.Parameter(r, "runnerBundleId") {
+				return providers.PreparationResult{}, &providers.PrepareError{Code: "IOS_SIGNING_RUNNER_PRODUCT_INVALID", BeforeEffect: true}
+			}
+			r.Parameters["runnerBundleId"] = bundleID
 		}
 		endpointText := providers.Parameter(r, "endpoint")
 		if simulator {
@@ -343,7 +377,11 @@ func (p *Provider) ExecutePreparation(ctx context.Context, r contracts.Preparati
 		if e != nil {
 			return providers.PreparationResult{}, e
 		}
-		if e = configureTestRun(testRun, snapshot, base64.StdEncoding.EncodeToString(payload)); e != nil {
+		testHostBundleID := ""
+		if !simulator {
+			testHostBundleID = providers.Parameter(r, "runnerBundleId")
+		}
+		if e = configureTestRun(testRun, snapshot, base64.StdEncoding.EncodeToString(payload), testHostBundleID); e != nil {
 			return providers.PreparationResult{}, e
 		}
 		originalRoot := filepath.Dir(providers.Parameter(r, "artifact"))

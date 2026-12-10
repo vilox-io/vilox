@@ -68,8 +68,8 @@ Vilox 优先使用 `OHOS_BASE_SDK_HOME`，其次尝试本机已安装的 DevEco/
 最后才回退到仓库内的固定 SDK `.toolchains/ohos-sdk-26`。
 `OHOS_BASE_SDK_HOME` 既可以指向 SDK 根目录，也可以直接指向某个 API 版本目录，例如 `/path/to/sdk/26.0.0`。
 
-Vilox 发布的 iOS 和鸿蒙真机执行器是未签名产物。构建这两端执行器时无需配置签名材料；
-只有在你准备真机时，Vilox 才会在你的本机为 iOS 和鸿蒙执行器加签。
+Vilox 发布未签名的 Android APK、鸿蒙 HAP 和 iOS 真机执行器。准备 Android 设备时，Vilox 使用本机
+JDK 和 Android SDK Build Tools 加签。准备 iOS 或鸿蒙真机时，Vilox 使用设备所有者的开发签名材料。
 见[设备接入](docs/devices.md)和[真机签名向导](docs/device-signing-setup.md)。
 
 在仓库根目录把 `ANDROID_HOME` 设为 Android SDK 路径，然后运行以下命令。
@@ -172,7 +172,7 @@ vilox mcp
 | --- | --- |
 | [文档索引](docs/index.md) | 入门、功能指南和排障 |
 | [设备接入](docs/devices.md) | 模拟器和真机的连接与准备 |
-| [真机签名向导](docs/device-signing-setup.md) | iOS 和鸿蒙真机签名材料的手把手准备（英文） |
+| [设备签名向导](docs/device-signing-setup.md) | Android 本机签名与 iOS、鸿蒙真机签名材料（英文） |
 | [编写用例](docs/writing-cases.md) | 用例 API、录制和断言 |
 | [抓包与 Mock](docs/capture-and-mock.md) | 代理、证书、流量查看及 Mock 规则 |
 | [目录源](docs/catalog-sources.md) | 插件、用例、资源市场的 Git 源配置；开源默认无源，市场为空不是故障 |

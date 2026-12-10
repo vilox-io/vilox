@@ -80,9 +80,9 @@ The runner needs, before it can release:
   prepares on the first run. The checkout step uses `clean: false` so they
   persist across jobs; deleting `.toolchains/` forces a re-download.
 
-The physical iOS and HarmonyOS executors ship unsigned. Users sign them
-locally during device preparation. The release runner signs the Android APK
-with the Vilox Android release identity.
+The Android APK, physical iOS Runner, and both HarmonyOS HAPs ship unsigned.
+Vilox signs them on the operator's Mac when preparing devices that require
+signing. The release workflow signs the checksums for the download archive.
 
 ### Operating the runner
 

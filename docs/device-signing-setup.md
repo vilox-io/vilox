@@ -13,7 +13,7 @@ format and the full error-code list. Read this first.
 
 | Platform | Works with no setup? | What you must provide |
 |---|---|---|
-| Android (physical + emulator) | **Yes** | Nothing. Vilox signs the APK with its own key. |
+| Android (physical + emulator) | **Yes** | Android SDK Build Tools and JDK 17. Vilox creates the local signing identity the first time you prepare a device. |
 | iOS Simulator | **Yes** | Nothing. The simulator executor is ad-hoc signed. |
 | iOS physical | No | A development certificate and an exact-App-ID provisioning profile covering the device |
 | HarmonyOS physical | No | DevEco-generated signing material covering the device |
@@ -36,45 +36,23 @@ from the Vilox device page.
 
 ## Android executor signing
 
-Android executors are **release-signed by Vilox**, not by the device owner.
-Every payload carries one APK signed with the Vilox Android release key, so
-there is no per-device signing configuration and no Android section in
-`device-signing.json`. The keystore is still publisher material: it never
-enters the repository or a public payload, and losing it prevents existing
-installs from accepting future executor updates.
+GitHub releases include an unsigned Android executor APK. On first prepare,
+Vilox uses `keytool` from the local JDK and `apksigner` from Android SDK Build
+Tools to create a local signing identity and sign a copy of the APK. The
+same identity signs subsequent versions for in-place upgrades on that device.
+Keep `~/.vilox/android/identity` when migrating the Engine to another Mac.
+Vilox also accepts an explicitly selected Android keystore in
+`~/.vilox/device-signing.json`.
 
-For a development machine, create the ignored local identity once:
-
-```sh
-python3 scripts/prepare-android-signing.py
-```
-
-This writes `.toolchains/android/vilox-release.jks` and its `0600`
-`signing.properties`. Both are gitignored. The release workflow instead reads
-GitHub Actions secrets:
-
-| Secret | Value |
-|---|---|
-| `VILOX_ANDROID_KEYSTORE_BASE64` | base64-encoded release keystore |
-| `VILOX_ANDROID_KEYSTORE_PASSWORD` | keystore password |
-| `VILOX_ANDROID_KEY_PASSWORD` | key password (may equal the keystore password) |
-
-The local script prints the certificate SHA-256 fingerprint. `packaging/plugin.py`
-verifies the built APK against that key and records the fingerprint in
-`build-receipt.json`; a build signed by any other key is rejected.
-
-An executor previously installed with the Android debug key cannot be
-updated in place by the release-signed payload. Android reports
-`ANDROID_EXECUTOR_SIGNATURE_MISMATCH` and preparation stops. Uninstall
-`dev.vilox.mobile` explicitly, then prepare again:
+An existing `dev.vilox.mobile` installation signed with the Vilox v0.0.8
+publisher key or an Android debug key can conflict with the local identity.
+If prepare reports `ANDROID_EXECUTOR_SIGNATURE_MISMATCH`, explicitly
+uninstall that executor package, then prepare the device again.
 
 ```sh
 adb uninstall dev.vilox.mobile
 # or: vilox app uninstall --device DEVICE_ID --app dev.vilox.mobile
 ```
-
-Vilox never uninstalls the executor automatically: that discards the package
-trust decision on the user's device and must remain an explicit choice.
 
 ---
 
@@ -83,21 +61,15 @@ trust decision on the user's device and must remain an explicit choice.
 You need two things in place before `prepare` can sign the Runner:
 
 1. an **Apple Development certificate** in your Keychain, and
-2. a **development provisioning profile** whose App ID is exactly
-   `dev.vilox.automation.xctrunner` and whose device list includes your iPhone.
+2. a **development provisioning profile** for an explicit Runner Bundle ID
+   registered to your team, with your iPhone in the device list.
 
 ### Apple account
 
-A free Apple ID can sign apps onto your own device through Xcode's automatic
-signing flow, but it does not expose the developer-portal path for creating an
-explicit App ID and downloading its provisioning profile. Vilox re-signing
-requires a profile whose `application-identifier` is exactly
-`<team>.dev.vilox.automation.xctrunner`; a wildcard or Xcode-generated
-`XC`/`iOS Team Provisioning` profile is rejected with
-`IOS_SIGNING_PROFILE_APP_ID_MISMATCH`. In practice, the reliable portal path
-below requires a paid Apple Developer Program account. A free account is
-limited to what Xcode automatic signing can produce, which normally does not
-satisfy Vilox's exact-App-ID requirement.
+The developer portal workflow below requires an Apple Developer Program
+account. If you use a profile produced by Xcode, check that it authorizes
+the exact App ID. Vilox rejects wildcard App IDs with
+`IOS_SIGNING_PROFILE_APP_ID_MISMATCH`.
 
 ### Certificate
 
@@ -116,28 +88,23 @@ Developer Mode** on the phone.
 
 ### Provisioning profile
 
-The profile's `application-identifier` must end in
-`.dev.vilox.automation.xctrunner` exactly, and its device list must include
-your iPhone's UDID. More precisely, Vilox requires it to be exactly
-`<your-team-id>.dev.vilox.automation.xctrunner`; a wildcard profile such as
-`<team>.*` is not accepted for re-signing and fails with
-`IOS_SIGNING_PROFILE_APP_ID_MISMATCH`. Xcode's "Automatically manage signing"
-usually produces wildcard/team App IDs rather than this exact one, so the
-reliable path is the Apple developer site:
+Register an explicit Bundle ID such as `com.example.vilox.automation.xctrunner`,
+using your own organization prefix. The profile's `application-identifier`
+contains your team prefix followed by that Bundle ID. Vilox reads the Bundle
+ID from the profile and uses it for the Runner. Keep the same Bundle ID and
+team when renewing the profile or upgrading the Runner.
 
 1. <https://developer.apple.com/account/resources> → **Identifiers** → **+** →
-   **App IDs** → register the bundle ID `dev.vilox.automation.xctrunner`.
+   **App IDs** → register your Runner Bundle ID.
 2. **Devices** → **+** → register the iPhone's UDID.
 3. **Profiles** → **+** → **iOS App Development** → select that App ID, your
    certificate, and your iPhone → download the `.mobileprovision`.
 
 ### On-device trust
 
-The first time an app signed with your certificate is installed, iOS refuses
-to launch it until you approve it on the device: **Settings → General → VPN &
-Device Management →** your developer name → **Trust**. This prompt only
-appears after the app is installed, and it is a mandatory manual step that no
-tool can perform for you.
+If iOS reports an untrusted developer after installation, open **Settings →
+General → VPN & Device Management**, select your developer name, and tap
+**Trust** on the device.
 
 ### Point Vilox at the material
 

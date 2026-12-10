@@ -26,10 +26,9 @@ that CLI with a build matching a newer runtime's contract.
 
 Building produces a local candidate. Starting the Engine is a separate operator action.
 Prepare the toolchains, platform SDKs, and scrcpy server listed in the repository README.
-The macOS runtime includes both unsigned HarmonyOS executor HAPs and the unsigned
-physical iOS Runner. Device preparation signs those executors locally with
-the device owner's development material. The Android APK is signed at build
-time with the configured Vilox Android release identity.
+The macOS runtime includes the unsigned Android APK, both unsigned HarmonyOS
+executor HAPs, and the unsigned physical iOS Runner. Device preparation
+signs the executors locally for devices that require signing.
 
 ```sh
 python3 packaging/plugin.py build --output .checks/plugin-candidate --unsigned
@@ -46,11 +45,11 @@ explicitly when only simulators are needed.
 
 ## Physical device executor signing
 
-Both physical executors ship unsigned. Device preparation signs them locally on the
-machine that runs the engine, with the device owner's own development material —
-Apple/HarmonyOS private keys never leave that machine or enter the payload, the
-repository, or any upload.
+The physical executors ship unsigned. Device preparation uses signing
+material on the Mac that runs the Engine.
 
+- **Android**. Preparation uses the local JDK and Android SDK Build Tools to
+  create and reuse a local signing identity for the Android executor.
 - **HarmonyOS**. Import the DevEco debug configuration through the Studio
   device page. Vilox reuses the installed HAPs when both module versions
   match. For first installation and upgrades, it signs local copies and
@@ -144,9 +143,9 @@ they do in CI. The complete payload uses a self-hosted Apple silicon Mac labeled
 
 The workflow downloads the Vilox Gradle and Node versions recorded in `packaging/`.
 The scrcpy build uses the separate Gradle wrapper pinned by the upstream scrcpy source.
-The candidate includes a release-signed Android APK, both unsigned HarmonyOS
-HAPs, the iOS Simulator executor, and the unsigned physical iOS Runner.
-Apple and HarmonyOS development signing happens on the user's machine.
+The candidate includes the unsigned Android APK, both unsigned HarmonyOS HAPs,
+the iOS Simulator executor, and the unsigned physical iOS Runner. Device
+preparation handles device signing on the user's machine.
 The workflow uploads the archive, `SHA256SUMS`, `SHA256SUMS.sig`, and `update.json`
 to the same GitHub release. It publishes pre-release versions as GitHub pre-releases.
 

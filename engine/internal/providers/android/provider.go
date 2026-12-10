@@ -44,6 +44,10 @@ func New(tool string, r *providers.AgentRegistry, executorArtifact string) *Prov
 }
 
 func (p *Provider) PlanPreparation(ctx context.Context, r contracts.PreparationRecord, prep providers.Preparation) (contracts.PreparationRecord, error) {
+	// Capture the explicit selection before defaulting: the payload default
+	// and an operator-supplied artifact follow different signing contracts,
+	// and only the caller's own input may carry the explicit marker.
+	explicitArtifact := prep.Artifact != ""
 	if prep.Artifact == "" {
 		prep.Artifact = p.ExecutorArtifact
 	}
@@ -61,6 +65,9 @@ func (p *Provider) PlanPreparation(ctx context.Context, r contracts.PreparationR
 	}
 	if e = p.SetupParameters(ctx, &r, prep, artifact); e != nil {
 		return r, e
+	}
+	if explicitArtifact {
+		r.Bindings["explicitArtifact"] = artifact
 	}
 	user, e := p.currentUser(ctx, transport)
 	if e != nil {
@@ -92,6 +99,9 @@ func (p *Provider) executeNativePreparation(ctx context.Context, r contracts.Pre
 	case "configure":
 		snapshot, e := providers.FreezeFile(p.Registry, r)
 		if e != nil {
+			return providers.PreparationResult{}, e
+		}
+		if e = p.prepareSigning(ctx, r, snapshot); e != nil {
 			return providers.PreparationResult{}, e
 		}
 		dir := providers.PreparationDir(p.Registry, r)

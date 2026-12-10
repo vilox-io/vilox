@@ -35,6 +35,9 @@ func (p *Provider) preparationInstall(ctx context.Context, r contracts.Preparati
 		return providers.PreparationResult{}, err
 	}
 	if installed == artifactVersion {
+		if err := p.verifyInstalledSignature(ctx, transport, r); err != nil {
+			return providers.PreparationResult{}, err
+		}
 		return providers.PreparationResult{}, nil
 	}
 	user := providers.BindingString(r, "androidUserId")

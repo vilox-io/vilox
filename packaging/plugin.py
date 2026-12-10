@@ -19,7 +19,6 @@ import tempfile
 import time
 import zipfile
 import uuid
-from android_signing import resolve_android_signing, signing_environment, verify_android_apk
 from plugin_licenses import supplement_license
 from local_signing import (cli_signing_subject, require_idle, require_local_update, require_signature_update,
                            runtime_signing, sign_binaries, signing_selection, verify_binaries)
@@ -348,16 +347,14 @@ def _build_plugin(output, work, build_id, selection, sign_identity, without_ios_
     gradle = ROOT / '.toolchains/gradle-8.13/bin/gradle'
     if not gradle.is_file():
         raise SystemExit('Pinned Gradle 8.13 is required to build current Android sources')
-    android_signing = resolve_android_signing()
     android_environment = dict(environment)
     android_environment.setdefault('ANDROID_HOME', str(Path.home() / 'Android/sdk'))
-    android_environment.update(signing_environment(android_signing))
     android_command = [gradle, '-p', android, ':app:assembleRelease', '--no-daemon']
     with (output / 'android-build.log').open('wb') as log:
         run(android_command, env=android_environment, stdout=log, stderr=subprocess.STDOUT)
-    release_apk = android / 'app/build/outputs/apk/release/app-release.apk'
+    release_apk = android / 'app/build/outputs/apk/release/app-release-unsigned.apk'
     if not release_apk.is_file():
-        raise SystemExit('Android release build did not produce app-release.apk')
+        raise SystemExit('Android release build did not produce app-release-unsigned.apk')
     shutil.copy2(release_apk, native / 'vilox-device.apk')
     expected_schema = digest(ROOT / 'contracts/generated/native-schema.json')
     with zipfile.ZipFile(native / 'vilox-device.apk') as archive:
@@ -381,7 +378,13 @@ def _build_plugin(output, work, build_id, selection, sign_identity, without_ios_
             raise SystemExit('Actual APK package identity differs: ' + name)
         if actual_package[2] != executor_version.get('versionCode'):
             raise SystemExit('Actual APK versionCode differs from the generated executor version: ' + name)
-    android_signer = verify_android_apk(android_signing, native / 'vilox-device.apk')
+    signature = subprocess.run(
+        [build_tools[-1].with_name('apksigner'), 'verify', native / 'vilox-device.apk'],
+        capture_output=True, text=True,
+    )
+    if signature.returncode != 1 or 'Missing META-INF/MANIFEST.MF' not in signature.stderr:
+        raise SystemExit('The Android release payload must contain an unsigned APK: '
+                         + (signature.stdout + signature.stderr).strip())
     # Harmony executor: both HAPs of one executor share a version code, built
     # unsigned. Device preparation signs frozen copies with the operator's own
     # DevEco debug material on the machine that runs the engine; no publisher
@@ -446,7 +449,7 @@ def _build_plugin(output, work, build_id, selection, sign_identity, without_ios_
                'nativeQualificationAccepted': False, 'productionSigned': False,
                'developmentSigningPerformed': bool(sign_identity), 'localSigning': signing,
                'androidExecutorVersionCode': int(executor_version['versionCode']),
-               'androidExecutorSignerSha256': android_signer}
+               'androidExecutorSigned': False}
     verify(plugin)
     write_json(output / 'build-receipt.json', receipt)
     print(json.dumps(receipt))

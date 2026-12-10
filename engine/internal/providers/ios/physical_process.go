@@ -2,10 +2,10 @@ package ios
 
 import (
 	"context"
-	"github.com/vilox-io/vilox/engine/contracts"
-	"github.com/vilox-io/vilox/engine/internal/providers"
 	"errors"
 	"fmt"
+	"github.com/vilox-io/vilox/engine/contracts"
+	"github.com/vilox-io/vilox/engine/internal/providers"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -145,11 +145,11 @@ func (p *Provider) inspectPhysicalApp(ctx context.Context, d contracts.Device, a
 // Current inventory is scoped by the planned bundle and artifact executable.
 // No hello, saved PID, session result or process-birth record grants ownership.
 func (p *Provider) physicalRunnerProcess(ctx context.Context, r contracts.PreparationRecord) (physicalAppInventory, *physicalProcess, error) {
-	name, err := plannedRunner(r)
+	name, bundleID, err := plannedRunner(r)
 	if err != nil {
 		return physicalAppInventory{}, nil, err
 	}
-	inventory, err := p.inspectPhysicalApp(ctx, r.BaseDevice, runnerBundleID)
+	inventory, err := p.inspectPhysicalApp(ctx, r.BaseDevice, bundleID)
 	if err != nil {
 		return inventory, nil, err
 	}
@@ -224,7 +224,11 @@ func (p *Provider) stopPhysicalRunner(ctx context.Context, r contracts.Preparati
 // authoritative evidence the fixed runner port is free again.
 func (p *Provider) confirmPhysicalProcessExit(ctx context.Context, r contracts.PreparationRecord, pid int64) error {
 	for {
-		inventory, err := p.inspectPhysicalApp(ctx, r.BaseDevice, runnerBundleID)
+		_, bundleID, planErr := plannedRunner(r)
+		if planErr != nil {
+			return planErr
+		}
+		inventory, err := p.inspectPhysicalApp(ctx, r.BaseDevice, bundleID)
 		if err != nil {
 			return err
 		}

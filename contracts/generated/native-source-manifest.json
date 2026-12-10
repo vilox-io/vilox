@@ -1,10 +1,10 @@
 {
   "android": {
-    "sourceHash": "d7b72a360ca6065f990781b04c5a4b1f8a3ec9c35b0887fe10cbf38e5ebe92b9",
+    "sourceHash": "a0300cb2be347d9c0c4b63d41b51bee9ea74aa25eb2790fbc44bce331608063d",
     "files": [
       {
         "path": "device/android/app/build.gradle.kts",
-        "sha256": "a5d4db892fbb9328ff2cc703ca59fcf6c74414474ab6cc6b1017aa3d03140c5f"
+        "sha256": "2e91f217b6a9edd9ddacb1a41171eac82072ff2ecf9a2e6f5d3b3bc6ae2271d9"
       },
       {
         "path": "device/android/app/src/main/AndroidManifest.xml",
@@ -145,7 +145,7 @@
     ]
   },
   "ios": {
-    "sourceHash": "002c1e273c23aab74f867620a25fee0b0784fc3e356c5f85de0287791fa6ed86",
+    "sourceHash": "95be39aa866bb1d8a535c77e7ac5a86d2051950cd29dd187dc1c8a7c9bd3a10e",
     "files": [
       {
         "path": "device/ios/Assets.xcassets/AppIcon.appiconset/Contents.json",
@@ -217,7 +217,7 @@
       },
       {
         "path": "device/ios/brand-runner.py",
-        "sha256": "c7271f7e2a876a8986213f6f23292e189c4fe2ecfd2b533593bb7c1b81cc4177"
+        "sha256": "003cfc977f77c18a41076bcbbbe927fc323f98a5ba2566e622fb2b51fb6eaf2a"
       },
       {
         "path": "device/ios/generate-project.py",

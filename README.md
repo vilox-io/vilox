@@ -83,9 +83,10 @@ OpenHarmony SDK, and finally the repository-pinned copy under
 (`/path/to/sdk`) or at a specific API directory (`/path/to/sdk/26.0.0`); both
 spellings are accepted and normalized for the build.
 
-Vilox ships unsigned iOS and HarmonyOS physical-device executors. You do not configure signing
-material for the build itself; device preparation signs the iOS and HarmonyOS
-executors locally on your own machine when you prepare a physical device. See
+Vilox ships an unsigned Android APK, unsigned HarmonyOS HAPs, and an unsigned
+iOS physical-device Runner. Device preparation handles signing on your Mac.
+Use the Android SDK Build Tools and JDK to prepare Android. Use the device
+owner's development signing material to prepare a physical iOS or HarmonyOS device. See
 [Device setup](docs/devices.md) and
 [Device signing setup](docs/device-signing-setup.md).
 
@@ -203,7 +204,7 @@ separate `PATH`. See the [CLI and MCP guide](docs/cli-and-mcp.md) for examples.
 | --- | --- |
 | [Documentation index](docs/index.md) (简体中文) | Onboarding, guides, and troubleshooting |
 | [Device setup](docs/devices.md) | Emulator, simulator, and physical device setup |
-| [Device signing setup](docs/device-signing-setup.md) | Step-by-step iOS and HarmonyOS physical-device signing material |
+| [Device signing setup](docs/device-signing-setup.md) | Android local signing and physical iOS and HarmonyOS device setup |
 | [Writing cases](docs/writing-cases.md) | The test API, recording, and assertions |
 | [Capture and Mock](docs/capture-and-mock.md) | Proxies, certificates, traffic, and Mock rules |
 | [Catalog sources](docs/catalog-sources.md) | Git sources behind the plugin, case, and resource markets; none ship by default, so an empty market is not a fault |

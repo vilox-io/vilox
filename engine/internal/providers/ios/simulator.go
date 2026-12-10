@@ -2,10 +2,10 @@ package ios
 
 import (
 	"context"
-	"github.com/vilox-io/vilox/engine/contracts"
-	"github.com/vilox-io/vilox/engine/internal/providers"
 	"errors"
 	"fmt"
+	"github.com/vilox-io/vilox/engine/contracts"
+	"github.com/vilox-io/vilox/engine/internal/providers"
 	"os"
 	"strconv"
 	"strings"
@@ -70,7 +70,7 @@ func parseRunnerInventory(raw []byte) (string, bool, error) {
 			}
 		}
 		label := fields[2]
-		if label != "UIKitApplication:"+runnerBundleID && !strings.HasPrefix(label, "UIKitApplication:"+runnerBundleID+"[") {
+		if label != "UIKitApplication:"+builtRunnerBundleID && !strings.HasPrefix(label, "UIKitApplication:"+builtRunnerBundleID+"[") {
 			continue
 		}
 		if scheduled {
@@ -148,7 +148,7 @@ func (p *Provider) stopScheduledSimulatorRunner(ctx context.Context, d contracts
 	if pid == "" {
 		return nil
 	}
-	if _, err := p.simulator(ctx, d, "terminate", runnerBundleID); err != nil {
+	if _, err := p.simulator(ctx, d, "terminate", builtRunnerBundleID); err != nil {
 		return fmt.Errorf("IOS_SIMULATOR_RUNNER_STOP_FAILED: %w", err)
 	}
 	return nil
