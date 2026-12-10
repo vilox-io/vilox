@@ -14,10 +14,15 @@ import (
 
 // PlatformProvider uses official platform tools. Unverified input stays unavailable.
 type PlatformProvider struct {
-	Name, Tool  string
-	Registry    *AgentRegistry
-	DialAgent   func(context.Context, contracts.Device, string) (*Agent, error)
-	RuntimeBoot func(context.Context, contracts.Device, contracts.NativeHello) (RuntimeBootIdentity, error)
+	Name, Tool string
+	Registry   *AgentRegistry
+	DialAgent  func(context.Context, contracts.Device, string) (*Agent, error)
+	// OpenPreparedAgent replaces how ConnectPrepared opens the executor for
+	// one preparation. iOS physical devices use it to bind the CoreDevice
+	// tunnel with per-connection address resolution instead of trusting the
+	// address frozen at plan time; nil keeps the endpoint-fixed dial.
+	OpenPreparedAgent func(context.Context, contracts.PreparationRecord, string) (*Agent, error)
+	RuntimeBoot       func(context.Context, contracts.Device, contracts.NativeHello) (RuntimeBootIdentity, error)
 }
 
 // A runtime boot is separate from the execution session and the host's Agent.

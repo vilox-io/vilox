@@ -73,6 +73,7 @@ type Agent struct {
 	Control     *http.Client
 	Read        *http.Client
 	InputClient *http.Client
+	closeClient func()
 	DeviceID    string
 	// Frozen preparation fact, assigned before registry publication. Session
 	// replacement within that preparation does not change its Android user.
@@ -87,6 +88,86 @@ func NewAgent(endpoint string) (*Agent, error) {
 	return NewAgentWithDialer(endpoint, nil)
 }
 
+// EndpointResolver re-reads the platform-owned carrier address for one
+// prepared executor. Carriers whose address the platform reassigns underneath
+// a live session — the iOS CoreDevice tunnel is reassigned when usbmuxd
+// rebuilds the tunnel — must resolve at dial time rather than trusting the
+// address observed when the preparation was planned. An empty result means
+// the carrier currently has no usable address and the dial fails closed.
+type EndpointResolver func(ctx context.Context) (string, error)
+
+// ResolvingDialer returns a DialContext that asks resolver for the executor's
+// current address on every new connection and dials that address instead of
+// the one frozen into the Agent endpoint. The prepared endpoint remains the
+// logical identity of the session; only the dialed host is re-read.
+func ResolvingDialer(endpoint string, resolver EndpointResolver) (func(context.Context, string, string) (net.Conn, error), error) {
+	u, err := url.Parse(endpoint)
+	if err != nil || u.Scheme != "http" || u.Port() == "" {
+		return nil, errors.New("NATIVE_DEBUG_CARRIER_ENDPOINT_REQUIRED")
+	}
+	port := u.Port()
+	return func(ctx context.Context, network, address string) (net.Conn, error) {
+		host, err := resolver(ctx)
+		if err != nil {
+			return nil, &EndpointResolutionError{Cause: err}
+		}
+		ip := net.ParseIP(host)
+		if ip == nil || !(ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast()) {
+			return nil, &EndpointResolutionError{Cause: errors.New("IOS_DEVICE_TUNNEL_ADDRESS_INVALID")}
+		}
+		dialer := &net.Dialer{}
+		conn, err := dialer.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
+		if err != nil {
+			return nil, &CarrierDialError{Host: ip.String(), Cause: err}
+		}
+		return conn, nil
+	}, nil
+}
+
+// EndpointResolutionError marks a dial that never reached the network because
+// the platform no longer reports a usable carrier address. The carrier — the
+// CoreDevice tunnel or the device pairing — is gone; reconnecting inside this
+// preparation cannot succeed.
+type EndpointResolutionError struct {
+	Cause error
+}
+
+func (e *EndpointResolutionError) Error() string { return "ENDPOINT_RESOLUTION_FAILED" }
+func (e *EndpointResolutionError) Unwrap() error { return e.Cause }
+
+// CarrierDialError marks a dial that reached the network but failed against
+// the freshly resolved address. The runner process or its listener is gone —
+// the tunnel survived, the executor did not.
+type CarrierDialError struct {
+	Host  string
+	Cause error
+}
+
+func (e *CarrierDialError) Error() string { return "CARRIER_DIAL_FAILED" }
+func (e *CarrierDialError) Unwrap() error { return e.Cause }
+
+// SessionBrokenError marks a connection the platform opened and the peer then
+// closed before or during the response. The carrier dial succeeded; the lost
+// half is the runner's session — the executor process died, its listener
+// stopped, or the XCTest host restarted it underneath this Engine.
+type SessionBrokenError struct {
+	Cause error
+}
+
+func (e *SessionBrokenError) Error() string { return "NATIVE_SESSION_CONNECTION_BROKEN" }
+func (e *SessionBrokenError) Unwrap() error { return e.Cause }
+
+// NewAgentWithResolver binds a prepared executor whose carrier address can
+// drift. Every new connection re-resolves through the platform authority;
+// connections already open keep their original peer until they close.
+func NewAgentWithResolver(endpoint string, resolver EndpointResolver) (*Agent, error) {
+	dial, err := ResolvingDialer(endpoint, resolver)
+	if err != nil {
+		return nil, err
+	}
+	return NewAgentWithDialer(endpoint, dial)
+}
+
 // NewAgentWithDialer uses the platform's service stream. The logical HTTP
 // address is not a host listener when ADB supplies the underlying connection.
 func NewAgentWithDialer(endpoint string, dial func(context.Context, string, string) (net.Conn, error)) (*Agent, error) {
@@ -98,22 +179,33 @@ func NewAgentWithDialer(endpoint string, dial func(context.Context, string, stri
 	if ip == nil || !(ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast()) {
 		return nil, errors.New("NATIVE_DEBUG_CARRIER_ENDPOINT_REQUIRED")
 	}
-	client := func(limit int, keepAlive bool) *http.Client {
+	// Control, read and input traffic share one connection pool. Native
+	// readiness is proven against the exact carrier the run will use; three
+	// pools let prepare pass on a hello connection while the act connection
+	// was already broken underneath, and a dead pooled control connection
+	// would never be noticed by act traffic. One pool cannot diverge.
+	shared := &http.Transport{
+		Proxy:               nil,
+		DisableKeepAlives:   false,
+		MaxConnsPerHost:     4,
+		MaxIdleConns:        4,
+		MaxIdleConnsPerHost: 4,
+		IdleConnTimeout:     20 * time.Second,
+	}
+	shared.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
 		dialer := dial
 		if dialer == nil {
 			dialer = (&net.Dialer{}).DialContext
 		}
-		trackedDial := func(ctx context.Context, network, address string) (net.Conn, error) {
-			conn, err := dialer(ctx, network, address)
-			if err != nil {
-				return nil, err
-			}
-			return &trackedNativeConn{Conn: conn}, nil
+		conn, err := dialer(ctx, network, address)
+		if err != nil {
+			return nil, err
 		}
-		return &http.Client{Transport: &http.Transport{Proxy: nil, DialContext: trackedDial, DisableKeepAlives: !keepAlive, MaxConnsPerHost: limit, MaxIdleConns: limit, MaxIdleConnsPerHost: limit, IdleConnTimeout: 20 * time.Second}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+		return &trackedNativeConn{Conn: conn}, nil
 	}
+	client := &http.Client{Transport: shared, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	root, cancel := context.WithCancel(context.Background())
-	return &Agent{root: root, cancel: cancel, BaseURL: endpoint, Control: client(2, true), Read: client(2, true), InputClient: client(1, true)}, nil
+	return &Agent{root: root, cancel: cancel, BaseURL: endpoint, Control: client, Read: client, InputClient: client, closeClient: shared.CloseIdleConnections}, nil
 }
 
 func (a *Agent) Call(ctx context.Context, method string, in, out any) error {
@@ -213,7 +305,26 @@ func (a *Agent) Call(ctx context.Context, method string, in, out any) error {
 	}
 	resp, e := client.Do(r)
 	if e != nil {
-		return fail(observationTransportFailed, &TransportError{Written: write.bytes.Load() > 0, Cause: e})
+		// Classify the failure stage in the cause chain so the Engine log
+		// separates a tunnel that no longer resolves, a dial the freshly
+		// resolved address refused, and a session the runner itself dropped.
+		// Without this distinction every shape surfaces as one opaque
+		// NATIVE_TRANSPORT_FAILED and diagnosis starts from zero each time.
+		cause := error(e)
+		var resolution *EndpointResolutionError
+		var dialFailure *CarrierDialError
+		switch {
+		case errors.As(e, &resolution), errors.As(e, &dialFailure):
+			// Already stage-classified by the resolving dialer.
+		default:
+			var netOp *net.OpError
+			if errors.As(e, &netOp) && netOp.Op == "dial" {
+				cause = &CarrierDialError{Host: r.URL.Hostname(), Cause: e}
+			} else {
+				cause = &SessionBrokenError{Cause: e}
+			}
+		}
+		return fail(observationTransportFailed, &TransportError{Written: write.bytes.Load() > 0, Cause: cause})
 	}
 	defer resp.Body.Close()
 	limit := int64(8 << 20)
@@ -224,7 +335,9 @@ func (a *Agent) Call(ctx context.Context, method string, in, out any) error {
 	body, e := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	readBody()
 	if e != nil {
-		return fail(observationTransportFailed, &TransportError{Written: true, Cause: e})
+		// The request reached the peer; losing the response stream is the
+		// runner's side of the session breaking, never a dial problem.
+		return fail(observationTransportFailed, &TransportError{Written: true, Cause: &SessionBrokenError{Cause: e}})
 	}
 	if int64(len(body)) > limit {
 		return fail(observationResponseInvalid, &ProtocolError{Code: "NATIVE_RESPONSE_TOO_LARGE"})
@@ -712,9 +825,13 @@ func (a *Agent) Close(ctx context.Context) error {
 	a.mu.Lock()
 	a.closed = true
 	a.cancel()
-	a.Control.CloseIdleConnections()
-	a.Read.CloseIdleConnections()
-	a.InputClient.CloseIdleConnections()
+	if a.closeClient != nil {
+		a.closeClient()
+	} else {
+		a.Control.CloseIdleConnections()
+		a.Read.CloseIdleConnections()
+		a.InputClient.CloseIdleConnections()
+	}
 	a.mu.Unlock()
 	done := make(chan struct{})
 	go func() { a.calls.Wait(); close(done) }()

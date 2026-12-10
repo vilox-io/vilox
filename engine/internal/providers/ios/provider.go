@@ -58,6 +58,21 @@ func (p *Provider) ObserveCandidate(ctx context.Context, d contracts.Device, sel
 func New(tool string, r *providers.AgentRegistry) *Provider {
 	p := &Provider{PlatformProvider: &providers.PlatformProvider{Name: "ios", Tool: tool, Registry: r}, plistTool: "plutil", processTool: "/bin/ps", xcodeTool: "xcodebuild"}
 	p.RuntimeBoot = p.runtimeBoot
+	p.OpenPreparedAgent = func(ctx context.Context, rec contracts.PreparationRecord, endpoint string) (*providers.Agent, error) {
+		_, simulator, err := iosTarget(rec.BaseDevice)
+		if err != nil {
+			return nil, err
+		}
+		if simulator {
+			// Simulators share the Mac kernel; loopback never drifts, so the
+			// prepared endpoint is already the exact carrier.
+			if err := providers.VerifyIOSSimulator(ctx, tool, rec.BaseDevice); err != nil {
+				return nil, err
+			}
+			return providers.NewAgent(endpoint)
+		}
+		return p.dialPreparedPhysical(ctx, rec, endpoint)
+	}
 	return p
 }
 

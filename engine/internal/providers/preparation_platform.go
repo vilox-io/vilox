@@ -122,7 +122,13 @@ func (p *PlatformProvider) ConnectPrepared(ctx context.Context, r contracts.Prep
 		}
 		return failed, failure
 	}
-	agent, err := p.openAgent(ctx, device, endpoint)
+	var agent *Agent
+	var err error
+	if p.OpenPreparedAgent != nil {
+		agent, err = p.OpenPreparedAgent(ctx, r, endpoint)
+	} else {
+		agent, err = p.openAgent(ctx, device, endpoint)
+	}
 	if err != nil {
 		return startupFailure("NATIVE_TRANSPORT_OPEN_FAILED", err, true)
 	}
@@ -185,6 +191,22 @@ func (p *PlatformProvider) ConnectPrepared(ctx context.Context, r contracts.Prep
 	}
 	if hello, err = p.qualifySDK(ctx, agent, next, hello); err != nil {
 		return PreparationResult{}, err
+	}
+	// Hello alone never proved the execution session: it is a control-channel
+	// handshake that does not touch the runner's XCTest session state, so a
+	// preparation could report ok while the first real observe/act failed
+	// underneath. Reading the tree forces the runner to bind this exact
+	// session identity to its live accessibility/execution machinery — the
+	// same machinery every later input uses — without mutating any device
+	// state. A preparation whose proof read fails is not ready, whatever
+	// hello said.
+	var proof RawObservation
+	proofErr := agent.Call(ctx, "observe", contracts.NativeObservationRequest{SessionID: hello.Session.SessionID, Projection: contracts.ObserveTree}, &proof)
+	if proofErr != nil {
+		return PreparationResult{}, &PrepareError{Code: "NATIVE_INPUT_CHANNEL_UNPROVEN", BeforeEffect: true, Cause: proofErr}
+	}
+	if proof.SessionID != hello.Session.SessionID {
+		return PreparationResult{}, errors.New("NATIVE_INPUT_CHANNEL_UNPROVEN")
 	}
 	next.SessionID = hello.Session.SessionID
 	next.PreparationID = r.PreparationID
