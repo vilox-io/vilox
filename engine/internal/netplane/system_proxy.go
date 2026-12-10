@@ -15,10 +15,11 @@ import (
 const systemProxyRefreshInterval = 5 * time.Second
 
 type systemProxyPolicy struct {
-	http       *url.URL
-	https      *url.URL
-	socks      *url.URL
-	exceptions []string
+	http               *url.URL
+	https              *url.URL
+	socks              *url.URL
+	ownedSocksSnapshot bool
+	exceptions         []string
 }
 
 var systemProxyCache struct {
@@ -34,12 +35,18 @@ func (p systemProxyPolicy) forRequest(request *http.Request) (*url.URL, error) {
 	}
 	switch request.URL.Scheme {
 	case "http":
-		return p.http, nil
+		if p.http != nil {
+			return p.http, nil
+		}
+		return p.socks, nil
 	case "https":
 		if p.https != nil {
 			return p.https, nil
 		}
-		return p.http, nil
+		if p.http != nil {
+			return p.http, nil
+		}
+		return p.socks, nil
 	default:
 		return nil, nil
 	}
@@ -109,6 +116,11 @@ func currentSystemProxy(ctx context.Context) systemProxyPolicy {
 		return systemProxyPolicy{}
 	}
 	policy := parseSystemProxy(output)
+	// Outside Vilox's ownership the SOCKS slot belongs to software Vilox does
+	// not control. It is never consumed as an upstream; it remains in the
+	// parsed policy only for the takeover check and live diagnostics, which
+	// read scutil directly instead of this cache.
+	policy.socks = nil
 	systemProxyCache.loaded = true
 	systemProxyCache.loadedAt = now
 	systemProxyCache.policy = policy
@@ -229,9 +241,13 @@ func parseSystemProxyEndpoint(values map[string]string, prefix string) *url.URL 
 }
 
 // SOCKS endpoints come from scutil's SOCKSProxy/SOCKSPort keys. The upstream
-// forwarding path intentionally never uses them: a SOCKS client reaches Vilox
-// directly, and forwarding back through a third party's SOCKS slot would pass
-// the user's unrelated traffic into software Vilox does not control.
+// forwarding path only uses the SOCKS endpoint saved in Vilox's own mac
+// proxy snapshot: macOS presents an enabled SOCKS proxy as the cascade
+// fallback after HTTP(S), so dropping it changes which route Mac traffic
+// would have taken while Vilox temporarily owns the manual slots. A live
+// SOCKS value outside Vilox's ownership is still never consumed, because
+// forwarding back through a third party's slot would pass the user's
+// unrelated traffic into software Vilox does not control.
 func parseSystemProxySOCKS(values map[string]string) *url.URL {
 	if values["SOCKSEnable"] != "1" {
 		return nil

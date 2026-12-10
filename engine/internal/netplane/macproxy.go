@@ -13,9 +13,17 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 )
 
 const macProxyFile = "mac-system-proxy.json"
+
+// networksetup writes reach the per-service preference before the global
+// proxy state scutil exposes; callers racing capture teardown otherwise see
+// the dead Vilox endpoint briefly after the restore commands have returned.
+// The wait is bounded and read-only, and a takeover during it still wins.
+const macProxyPropagationTimeout = 2 * time.Second
+const macProxyPropagationPoll = 20 * time.Millisecond
 
 type macProxySetting struct {
 	Enabled bool   `json:"enabled"`
@@ -77,13 +85,10 @@ func primaryNetworkService(ctx context.Context) (string, error) {
 	return "", errors.New("MAC_NETWORK_SERVICE_UNAVAILABLE")
 }
 
-// macLANAddress returns the IPv4 address of the first active hardware
-// interface in the macOS network service order that has a routable IPv4
-// address. The default route is never consulted: a TUN VPN owns it while
-// physical devices must reach the Mac over Wi-Fi or Ethernet. Tunnel,
-// loopback, bridge and wireless-sidecar interfaces are skipped, as are
-// link-local and benchmarking ranges. When no service qualifies the error
-// is explicit; no fallback address is ever invented.
+// macLANAddress prefers active Wi-Fi for physical devices using a WLAN proxy.
+// A wired service earlier in the Mac's service order can be on a different
+// subnet. Use the other hardware services in order when Wi-Fi has no usable
+// IPv4 address. A VPN can own the default route, so it cannot select the LAN.
 func macLANAddress(ctx context.Context) (netip.Addr, error) {
 	order, err := runMacCommand(ctx, "/usr/sbin/networksetup", "-listnetworkserviceorder")
 	if err != nil {
@@ -123,10 +128,10 @@ func macLANAddress(ctx context.Context) (netip.Addr, error) {
 	return netip.Addr{}, errors.New("CAPTURE_LAN_ADDRESS_UNAVAILABLE")
 }
 
-// networkServiceDevices lists the interface devices in network service
-// order, skipping disabled services.
+// networkServiceDevices puts enabled Wi-Fi interfaces before other hardware
+// services, which keep their macOS service order.
 func networkServiceDevices(order string) []string {
-	devices := []string{}
+	var wifi, devices []string
 	disabled := false
 	for _, line := range strings.Split(order, "\n") {
 		line = strings.TrimSpace(line)
@@ -145,11 +150,16 @@ func networkServiceDevices(order string) []string {
 		if !strings.HasPrefix(line, "(Hardware Port: ") {
 			continue
 		}
-		if _, device, ok := strings.Cut(line, "Device: "); ok {
-			devices = append(devices, strings.TrimSuffix(device, ")"))
+		if hardware, device, ok := strings.Cut(line, ", Device: "); ok {
+			device = strings.TrimSuffix(device, ")")
+			if hardware == "(Hardware Port: Wi-Fi" {
+				wifi = append(wifi, device)
+			} else {
+				devices = append(devices, device)
+			}
 		}
 	}
-	return devices
+	return append(wifi, devices...)
 }
 
 func lanInterfaceExcluded(device string) bool {
@@ -333,10 +343,65 @@ func RestoreMacSystemProxy(ctx context.Context, stateDir string) error {
 			return err
 		}
 	}
+	if err = waitMacProxyPropagated(ctx, snapshot.Port); err != nil {
+		return err
+	}
 	macProxyOwned.Lock()
 	macProxyOwned.snapshot = nil
 	macProxyOwned.Unlock()
 	return os.Remove(path)
+}
+
+// waitMacProxyPropagated blocks until scutil no longer reports Vilox's
+// endpoint in any of the three slots, or the bounded timeout expires.
+// networksetup applies to the service preference synchronously while the
+// system proxy state propagates asynchronously, so the restore is only safe
+// to hand back once no slot can still dial the capture listener that is
+// about to close. A third party rewriting a slot mid-wait is never undone:
+// the poll only reads, and a value pointing away from Vilox ends the wait.
+func waitMacProxyPropagated(ctx context.Context, port int) error {
+	deadline := time.Now().Add(macProxyPropagationTimeout)
+	for {
+		output, err := runMacCommand(ctx, "/usr/sbin/scutil", "--proxy")
+		if err != nil {
+			return err
+		}
+		if !systemProxyPointsAtVilox(output, port) {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return errors.New("MAC_PROXY_RESTORE_NOT_PROPAGATED")
+		}
+		timer := time.NewTimer(macProxyPropagationPoll)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return ctx.Err()
+		case <-timer.C:
+		}
+	}
+}
+
+// systemProxyPointsAtVilox reports whether any live scutil proxy slot still
+// points at Vilox's capture endpoint.
+func systemProxyPointsAtVilox(scutilOutput []byte, port int) bool {
+	values := parseSystemProxyValues(scutilOutput)
+	checks := [][3]string{
+		{"HTTPEnable", "HTTPProxy", "HTTPPort"},
+		{"HTTPSEnable", "HTTPSProxy", "HTTPSPort"},
+		{"SOCKSEnable", "SOCKSProxy", "SOCKSPort"},
+	}
+	wantPort := strconv.Itoa(port)
+	for _, check := range checks {
+		if values[check[0]] != "1" {
+			continue
+		}
+		server := values[check[1]]
+		if (server == "127.0.0.1" || server == "localhost") && values[check[2]] == wantPort {
+			return true
+		}
+	}
+	return false
 }
 
 // ownedUpstream returns the original Mac proxy while Vilox owns the system
@@ -347,15 +412,18 @@ func ownedUpstream() (systemProxyPolicy, bool) {
 	if macProxyOwned.snapshot == nil {
 		return systemProxyPolicy{}, false
 	}
-	endpoint := func(s macProxySetting) *url.URL {
+	endpoint := func(s macProxySetting, scheme string) *url.URL {
 		if !s.Enabled || s.Server == "" || s.Port <= 0 {
 			return nil
 		}
-		return &url.URL{Scheme: "http", Host: net.JoinHostPort(s.Server, strconv.Itoa(s.Port))}
+		return &url.URL{Scheme: scheme, Host: net.JoinHostPort(s.Server, strconv.Itoa(s.Port))}
 	}
+	socks := endpoint(macProxyOwned.snapshot.Socks, "socks5")
 	return systemProxyPolicy{
-		http:       endpoint(macProxyOwned.snapshot.Web),
-		https:      endpoint(macProxyOwned.snapshot.Secure),
-		exceptions: macProxyOwned.snapshot.Exceptions,
+		http:               endpoint(macProxyOwned.snapshot.Web, "http"),
+		https:              endpoint(macProxyOwned.snapshot.Secure, "http"),
+		socks:              socks,
+		ownedSocksSnapshot: socks != nil,
+		exceptions:         macProxyOwned.snapshot.Exceptions,
 	}, true
 }

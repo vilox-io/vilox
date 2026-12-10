@@ -9,7 +9,10 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"time"
+
+	xproxy "golang.org/x/net/proxy"
 )
 
 // upstreamTransport dials through the Mac's current system proxy unless the
@@ -35,15 +38,41 @@ func dialTunnel(ctx context.Context, address string) (net.Conn, error) {
 	if err != nil {
 		return nil, err
 	}
-	dialer := &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
 	policy := currentSystemProxy(ctx)
+	if systemProxyBypassed(host, policy.exceptions) {
+		return dialDirect(ctx, address)
+	}
 	upstream := policy.https
 	if upstream == nil {
 		upstream = policy.http
 	}
-	if upstream == nil || systemProxyBypassed(host, policy.exceptions) {
-		return dialer.DialContext(ctx, "tcp", address)
+	if upstream != nil {
+		return dialHTTPTunnel(ctx, upstream, address)
 	}
+	// SOCKS is a legal upstream only while Vilox owns the takeover snapshot
+	// and it is the original configuration's sole proxy route: macOS presents
+	// an enabled SOCKS slot as the cascade fallback after HTTP(S), so a
+	// SOCKS-only original would otherwise be silently rerouted direct.
+	// Loopback, private and link-local destinations never take this path:
+	// they stay direct above, because a workspace host override resolving
+	// to a private target must never leave the Mac through an external
+	// proxy regardless of which slot owned the route.
+	if policy.socks != nil && policy.ownedSocksSnapshot {
+		return dialSocksTunnel(ctx, policy.socks, address)
+	}
+	return dialDirect(ctx, address)
+}
+
+// dialDirect reaches the destination without any upstream.
+func dialDirect(ctx context.Context, address string) (net.Conn, error) {
+	dialer := &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
+	return dialer.DialContext(ctx, "tcp", address)
+}
+
+// dialHTTPTunnel opens a raw TCP path to address through an upstream HTTP
+// proxy with CONNECT, without terminating TLS.
+func dialHTTPTunnel(ctx context.Context, upstream *url.URL, address string) (net.Conn, error) {
+	dialer := &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
 	conn, err := dialer.DialContext(ctx, "tcp", upstream.Host)
 	if err != nil {
 		return nil, err
@@ -64,6 +93,38 @@ func dialTunnel(ctx context.Context, address string) (net.Conn, error) {
 		return nil, errors.New("UPSTREAM_PROXY_CONNECT_REJECTED: " + response.Status)
 	}
 	return &bufferedConn{Conn: conn, reader: reader}, nil
+}
+
+// dialSocksTunnel opens a raw TCP path to address through an upstream SOCKS5
+// proxy, without terminating TLS. It exists because macOS presents an enabled
+// SOCKS slot as the cascade fallback after any enabled manual HTTP(S) proxy;
+// when the original configuration had only SOCKS, dropping the slot would
+// silently change the user's Mac traffic from proxied to direct while Vilox
+// owns the manual slots.
+func dialSocksTunnel(ctx context.Context, upstream *url.URL, address string) (net.Conn, error) {
+	host, portText, err := net.SplitHostPort(upstream.Host)
+	if err != nil {
+		return nil, err
+	}
+	port, err := strconv.Atoi(portText)
+	if err != nil {
+		return nil, err
+	}
+	base := &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
+	dialer, err := xproxy.SOCKS5("tcp", net.JoinHostPort(host, strconv.Itoa(port)), nil, base)
+	if err != nil {
+		return nil, err
+	}
+	type contextDialer interface {
+		DialContext(ctx context.Context, network, address string) (net.Conn, error)
+	}
+	if contextual, ok := dialer.(contextDialer); ok {
+		return contextual.DialContext(ctx, "tcp", address)
+	}
+	// The SOCKS5 dialer x/net/proxy returns implements ContextDialer; Dial is
+	// the documented fallback for custom registrations, with the base dialer's
+	// timeout still bounding the blocking connect.
+	return xproxy.Dial(ctx, "tcp", address)
 }
 
 // passthrough relays an undecrypted tunnel until either side closes.

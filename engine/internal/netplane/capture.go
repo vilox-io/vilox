@@ -564,9 +564,8 @@ func (n *Netplane) StopStudioSession(ctx context.Context, workspace, sessionID s
 	return result
 }
 
-// StopRunDevice releases a run-owned capture session. When the device session
-// is user-owned the run was only a consumer, so cleanup intentionally leaves
-// the manual capture active.
+// StopRunDevice releases a run's capture and any borrowed capture whose
+// Studio session ended while the run was using it.
 func (n *Netplane) StopRunDevice(ctx context.Context, deviceID, workspace, runID string) error {
 	return n.stopDevice(ctx, deviceID, workspace, captureOwnerRun, runID)
 }
@@ -598,11 +597,10 @@ func (n *Netplane) stopDeviceLocked(ctx context.Context, deviceID, workspace str
 			return nil
 		}
 		device.RunID = ""
-		if device.OwnerKind != captureOwnerRun {
-			n.capture.mu.Unlock()
-			return nil
-		}
-		if device.Workspace != workspace {
+		// A borrower can run in a different workspace. Its run ID provides the
+		// release authority when the Studio owner has already disconnected.
+		studioEnded := device.OwnerKind == captureOwnerStudio && device.OwnerID == ""
+		if !studioEnded && (device.OwnerKind != captureOwnerRun || device.Workspace != workspace) {
 			n.capture.mu.Unlock()
 			return nil
 		}
@@ -629,10 +627,10 @@ func (n *Netplane) stopDeviceLocked(ctx context.Context, deviceID, workspace str
 				n.capture.mu.Unlock()
 				return fmt.Errorf("CAPTURE_OWNER_CONFLICT: device %s %s", deviceID, captureOwnerFact(device))
 			}
-			// SSE teardown never hands ownership to the run: StopStudioSession is
-			// not the studio ending its session, only the transport dropping. The
-			// device stays studio-owned until capture.stop releases it explicitly;
-			// the run keeps its borrow and batch cleanup releases only RunID.
+			// The run still needs this endpoint. Clear the disconnected Studio
+			// owner and let the final borrower release it without interrupting
+			// the device's current run.
+			device.OwnerID = ""
 			n.capture.mu.Unlock()
 			return nil
 		}
@@ -668,6 +666,10 @@ func (n *Netplane) stopDeviceLocked(ctx context.Context, deviceID, workspace str
 	}
 	n.capture.mu.Unlock()
 	var result error
+	if restoreMac {
+		// Host applications can still dial this endpoint until macOS restores its proxy.
+		result = errors.Join(result, RestoreMacSystemProxy(ctx, n.DB.Root))
+	}
 	if ep != nil && closeEndpoint {
 		result = errors.Join(result, ep.close())
 	}
@@ -676,9 +678,6 @@ func (n *Netplane) stopDeviceLocked(ctx context.Context, deviceID, workspace str
 		// Android clears the system setting, Harmony reverts the WLAN proxy and
 		// removes the reverse route it established.
 		result = errors.Join(result, n.clearDeviceProxy(ctx, device.Device, device.Address))
-	}
-	if restoreMac {
-		result = errors.Join(result, RestoreMacSystemProxy(ctx, n.DB.Root))
 	}
 	return result
 }
@@ -1025,18 +1024,18 @@ func (n *Netplane) closeCapture() error {
 	n.capture.devices = map[string]*captureDevice{}
 	n.capture.macProxyStarted = false
 	n.capture.mu.Unlock()
+	ctx := context.Background()
 	var result error
+	if restore {
+		result = errors.Join(result, RestoreMacSystemProxy(ctx, n.DB.Root))
+	}
 	for _, ep := range endpoints {
 		result = errors.Join(result, ep.close())
 	}
-	ctx := context.Background()
 	for _, device := range devices {
 		if device.DeviceSet {
 			result = errors.Join(result, n.clearDeviceProxy(ctx, device.Device, device.Address))
 		}
-	}
-	if restore {
-		result = errors.Join(result, RestoreMacSystemProxy(ctx, n.DB.Root))
 	}
 	return result
 }
