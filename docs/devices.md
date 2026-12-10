@@ -82,6 +82,8 @@ Vilox 发布的鸿蒙和 iOS 真机执行器**都是未签名产物**。这不�
 
 prepare 时 vilox 先验证描述文件本身，再做四项检查：类型必须是 debug、`bundle-name` 精确等于执行器包名 `dev.vilox.mobile`、目标设备 UDID 在 `device-ids` 里、且在有效期内。然后对两个 HAP 的冻结副本调 `hap-sign-tool sign-app` 本机加签成对安装，载荷原件永不修改。校验或签名失败报具体错误码：`HARMONY_SIGNING_CONFIG_REQUIRED`（未配置）、`HARMONY_SIGNING_PROFILE_TYPE_INVALID`（不是 debug 描述文件）、`HARMONY_SIGNING_PROFILE_DEVICE_NOT_COVERED`（描述文件不含该设备）、`HARMONY_SIGNING_PROFILE_EXPIRED`、`HARMONY_SIGNING_PROFILE_BUNDLE_MISMATCH`、`HARMONY_SIGNING_KEYSTORE_PASSWORD_INVALID`/`HARMONY_SIGNING_KEY_PASSWORD_INVALID`（密码错误）。
 
+**被测应用加签**：鸿蒙 debug 描述文件只授权一个包名，所以执行器的 `dev.vilox.mobile` 描述文件签不了被测应用。运行在真机上安装或刷新被测应用时，vilox 用该应用**自己包名**登记的描述文件加签：在 `device-signing.json` 的 `harmony.profiles` 里按包名各配一个 `.p7b`，密钥库、证书、密码全部复用同一份——你只需在 AppGallery Connect 为每个包名多申请一个描述文件，不用重新生成密钥。单 `profile` 字段继续签执行器，老配置无需改动；`profiles` 里的条目对它的包名优先。被测应用没有配对应描述文件时，真机安装报 `HARMONY_SIGNING_PROFILE_NOT_CONFIGURED`；模拟器直接装未签名包、不需要此配置；已签名的应用（如 release 内网包）按原样安装、跳过加签。签名是纯本机操作，在停止或卸载设备上的旧副本之前完成，签名材料失败不会留下装了一半的应用。
+
 密码传递的边界如实说明：hap-sign-tool 只接受两种密码输入——命令行参数，或交互式终端。后台 Engine 没有终端，所以 vilox 用文档化的非交互命令行模式；签名进程存活的约一秒内，密码对同机其他用户的进程列表可见。配置文件保持 0600 权限就是这个原因。这是华为工具的固有限制，与 DevEco 构建时完全相同。
 
 **iOS**：真机执行器（Runner）未签名发布。`identity` 是 keychain 里的 Apple Development 证书名（用 Xcode 登录开发者账号后即存在），`profile` 是覆盖目标设备的开发描述文件：其 `application-identifier` 必须精确是 `<team>.dev.vilox.automation.xctrunner`，`ProvisionedDevices` 含目标设备 UDID，且证书被描述文件授权。用 Xcode 的 automatically manage signing 在一台已登记设备上跑一次任意 App 即可让 Xcode 生成这些材料，或手动在 developer.apple.com 创建精确 App ID 的描述文件。prepare 把冻结副本重签并验证，载荷原件永不修改；描述文件过期、不含该设备、App ID 不匹配或证书未被授权时报 `IOS_SIGNING_PROFILE_DEVICE_NOT_COVERED` 等具体错误码。

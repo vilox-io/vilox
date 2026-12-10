@@ -225,6 +225,43 @@ and is unexpired, then signs both executor HAPs and installs them as a pair.
 The `HARMONY_SIGNING_*` failure codes are listed in
 [Device setup](devices.md).
 
+### Signing an application under test
+
+A HarmonyOS debug profile authorizes exactly one bundle, so the executor
+profile that signs `dev.vilox.mobile` cannot sign the application you want to
+test. When a run installs or freshens an application on a physical device,
+Vilox signs that application with a profile registered for **its own** bundle.
+Add one `.p7b` per bundle under `harmony.profiles`, reusing the same keystore,
+certificate, and passwords — you only apply for additional profiles in
+AppGallery Connect, never a new key:
+
+```json
+{
+  "harmony": {
+    "storeFile": "~/.ohos/config/your-app.p12",
+    "storePassword": "<plaintext or DevEco-encrypted hex>",
+    "keyAlias": "debugKey",
+    "keyPassword": "<plaintext or DevEco-encrypted hex>",
+    "certPath": "~/.ohos/config/your-app.cer",
+    "profile": "~/.ohos/config/dev-vilox-mobile.p7b",
+    "signAlg": "SHA256withECDSA",
+    "materialDir": "~/.ohos/config/material",
+    "profiles": {
+      "dev.vilox.mobile": "~/.ohos/config/dev-vilox-mobile.p7b",
+      "com.example.myapp": "~/.ohos/config/com-example-myapp.p7b"
+    }
+  }
+}
+```
+
+The legacy single `profile` field keeps signing the executor bundle, so an
+existing configuration needs no change. An entry in `profiles` wins for its
+bundle; without one, installing that application on a physical device fails
+with `HARMONY_SIGNING_PROFILE_NOT_CONFIGURED`. Simulators install unsigned
+HAPs and never need this. Applications that already carry a signature (for
+example a release-signed internal build) are installed as supplied and skip
+this step entirely.
+
 ---
 
 ## Verify it worked
@@ -237,6 +274,7 @@ failures:
 | `IOS_SIGNING_CONFIG_REQUIRED` / `HARMONY_SIGNING_CONFIG_REQUIRED` | `device-signing.json` missing or incomplete | fill in that platform's section |
 | `IOS_SIGNING_PROFILE_DEVICE_NOT_COVERED` / `HARMONY_SIGNING_PROFILE_DEVICE_NOT_COVERED` | device UDID not in the profile | register the UDID and regenerate the profile |
 | `HARMONY_SIGNING_PROFILE_BUNDLE_MISMATCH` | profile is not for exactly `dev.vilox.mobile` | regenerate the `.p7b` for the executor bundle |
+| `HARMONY_SIGNING_PROFILE_NOT_CONFIGURED` | the application under test has no per-bundle `.p7b` in `harmony.profiles` | apply for a debug profile for that application's bundle in AppGallery Connect and name it under `harmony.profiles` |
 | `HARMONY_SIGNING_PROFILE_EXPIRED` | profile out of date | regenerate it |
 | `HARMONY_SIGNING_KEYSTORE_PASSWORD_INVALID` / `HARMONY_SIGNING_KEY_PASSWORD_INVALID` | wrong password | re-check plaintext vs encrypted form and `materialDir` |
 | `HARMONY_HAP_INSTALL_REJECTED` | a bundle signed under a different identity is already installed | uninstall it explicitly, then re-prepare |

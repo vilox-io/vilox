@@ -28,6 +28,15 @@ func (p *Provider) Reset(ctx context.Context, d contracts.Device, r providers.Re
 	if err != nil {
 		return err
 	}
+	// Signing is a host-local operation that never touches the device, so it
+	// completes before anything is uninstalled: a signing-material failure
+	// leaves the existing bundle installed rather than stranding the device
+	// with the old copy removed and nothing signed to take its place.
+	installArtifact, cleanup, err := p.signArtifactForInstall(ctx, d, r.Artifact)
+	if err != nil {
+		return err
+	}
+	defer cleanup()
 	// A reinstall does not end the bundle's running process on Harmony, and a
 	// stale process keeps the fixed native port, so stop it before swapping the
 	// bits underneath it. Terminate is idempotent for an absent or stopped App.
@@ -48,7 +57,7 @@ func (p *Provider) Reset(ctx context.Context, d contracts.Device, r providers.Re
 	if present {
 		return errors.New("HARMONY_HAP_UNINSTALL_INCOMPLETE")
 	}
-	raw, err := p.installHAP(ctx, d.DebugTarget, r.Artifact)
+	raw, err := p.installHAP(ctx, d.DebugTarget, installArtifact)
 	if err != nil {
 		return err
 	}

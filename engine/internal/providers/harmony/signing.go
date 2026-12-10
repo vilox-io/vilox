@@ -11,7 +11,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -408,20 +407,43 @@ func (p *Provider) prepareSigning(ctx context.Context, r contracts.PreparationRe
 	if err != nil {
 		return fail(err)
 	}
-	tool, err := p.hapSignTool()
-	if err != nil {
-		return fail(err)
-	}
-	java, err := javaTool()
-	if err != nil {
-		return fail(err)
-	}
 	bundle, err := hapIdentity(unsigned[0])
 	if err != nil {
 		return fail(errors.New("HARMONY_SIGNING_HAP_INVALID"))
 	}
+	if err := p.signHAPsWithConfig(ctx, config, bundle, udid, unsigned); err != nil {
+		return fail(err)
+	}
+	return nil
+}
+
+// signHAPsWithConfig signs each unsigned HAP in place using the profile the
+// configuration resolves for the HAP's own bundle. This is the shared signing
+// engine for both executor preparation and application-under-test installs:
+// the executor bundle resolves the operator's profile through the same
+// per-bundle selection as any application, so nothing here hard-codes which
+// bundle is being signed. The caller resolves the bundle once and every input
+// must carry that same bundle, because a single profile cannot authorize two.
+func (p *Provider) signHAPsWithConfig(ctx context.Context, config providers.HarmonySigningConfig, bundle, udid string, unsigned []string) error {
+	profile := config.ResolveProfile(bundle)
+	if profile == "" {
+		// The application under test has no configured profile. This is the
+		// explicit operator-actionable answer: a HarmonyOS debug profile is
+		// per-bundle, so signing this application requires registering its
+		// bundle in AppGallery Connect and naming the resulting .p7b under
+		// harmony.profiles in ~/.vilox/device-signing.json.
+		return errors.New("HARMONY_SIGNING_PROFILE_NOT_CONFIGURED")
+	}
+	tool, err := p.hapSignTool()
+	if err != nil {
+		return err
+	}
+	java, err := javaTool()
+	if err != nil {
+		return err
+	}
 	verify, err := providers.Run(ctx, providers.Command{Tool: java, Args: []string{
-		"-jar", tool, "verify-profile", "-inFile", config.Profile}, Timeout: time.Minute})
+		"-jar", tool, "verify-profile", "-inFile", profile}, Timeout: time.Minute})
 	if err != nil {
 		// A deadline or cancellation is the operator's environment answer, not
 		// a profile defect; propagating it as PROFILE_INVALID would send the
@@ -429,30 +451,30 @@ func (p *Provider) prepareSigning(ctx context.Context, r contracts.PreparationRe
 		// no context cause means the tool itself refused the profile.
 		var command *providers.CommandError
 		if errors.As(err, &command) && command.ContextErr != nil {
-			return &providers.PrepareError{Code: command.Error(), BeforeEffect: true}
+			return command
 		}
-		return fail(errors.New("HARMONY_SIGNING_PROFILE_INVALID"))
+		return errors.New("HARMONY_SIGNING_PROFILE_INVALID")
 	}
 	document, err := verifyProfileJSON(verify)
 	if err != nil {
-		return fail(err)
+		return err
 	}
 	if err = validateHarmonySigningProfile(document, bundle, udid); err != nil {
-		return fail(err)
+		return err
 	}
 	storePassword, err := harmonySigningPassword(config.StorePassword, config.MaterialDir)
 	if err != nil {
-		return fail(err)
+		return err
 	}
 	keyPassword, err := harmonySigningPassword(config.KeyPassword, config.MaterialDir)
 	if err != nil {
-		return fail(err)
+		return err
 	}
 	compatible := strconv.Itoa(compatibleAPIVersion(unsigned[0]))
 	for _, input := range unsigned {
 		manifest, err := hapMetadata(input)
 		if err != nil || manifest.App.BundleName != bundle {
-			return fail(errors.New("HARMONY_SIGNING_HAP_INVALID"))
+			return errors.New("HARMONY_SIGNING_HAP_INVALID")
 		}
 		output := input + ".signed"
 		os.Remove(output)
@@ -461,7 +483,7 @@ func (p *Provider) prepareSigning(ctx context.Context, r contracts.PreparationRe
 			"-keyAlias", config.KeyAlias,
 			"-keyPwd", keyPassword,
 			"-appCertFile", config.CertPath,
-			"-profileFile", config.Profile,
+			"-profileFile", profile,
 			"-inFile", input,
 			"-signAlg", config.SignAlg,
 			"-keystoreFile", config.StoreFile,
@@ -476,24 +498,24 @@ func (p *Provider) prepareSigning(ctx context.Context, r contracts.PreparationRe
 			if errors.As(signErr, &command) {
 				if command.ContextErr != nil {
 					os.Remove(output)
-					return &providers.PrepareError{Code: command.Error(), BeforeEffect: true}
+					return command
 				}
 				diagnostics = append(command.Stdout, command.Stderr...)
 			}
 			os.Remove(output)
-			return fail(errors.New(signingFailureMessage(diagnostics)))
+			return errors.New(signingFailureMessage(diagnostics))
 		}
 		info, statErr := os.Stat(output)
 		if statErr != nil || !info.Mode().IsRegular() || info.Size() == 0 {
 			os.Remove(output)
-			return fail(errors.New("HARMONY_SIGNING_FAILED"))
+			return errors.New("HARMONY_SIGNING_FAILED")
 		}
 		if err = os.Rename(output, input); err != nil {
 			os.Remove(output)
-			return fail(fmt.Errorf("HARMONY_SIGNING_FAILED"))
+			return errors.New("HARMONY_SIGNING_FAILED")
 		}
 		if !hapIsSigned(input) {
-			return fail(errors.New("HARMONY_SIGNING_FAILED"))
+			return errors.New("HARMONY_SIGNING_FAILED")
 		}
 	}
 	return nil
@@ -512,4 +534,54 @@ func compatibleAPIVersion(path string) int {
 		minimum %= 1000
 	}
 	return minimum
+}
+
+// signArtifactForInstall prepares one application-under-test artifact for
+// installation on its target device, returning the artifact path to install
+// and a cleanup for any temporary copy it created. Simulators and already
+// signed artifacts pass through unchanged. A physical device rejects an
+// unsigned HAP outright, so an unsigned artifact is copied aside, signed with
+// the profile the operator configured for that application's own bundle, and
+// the signed copy is what gets installed. The original artifact is never
+// mutated: it is workspace input, and the same unsigned artifact may need to
+// be signed differently for another device or bundle selection later.
+func (p *Provider) signArtifactForInstall(ctx context.Context, d contracts.Device, artifact string) (string, func(), error) {
+	noop := func() {}
+	if d.Kind == "simulator" {
+		return artifact, noop, nil
+	}
+	if hapIsSigned(artifact) {
+		return artifact, noop, nil
+	}
+	udid := strings.TrimPrefix(d.PlatformIdentityRef, "harmony:")
+	if !hardwareUDID.MatchString(udid) {
+		return "", noop, errors.New("HARMONY_HARDWARE_IDENTITY_REQUIRED")
+	}
+	bundle, err := hapIdentity(artifact)
+	if err != nil {
+		return "", noop, errors.New("HARMONY_SIGNING_HAP_INVALID")
+	}
+	config, err := providers.LoadHarmonySigningConfig()
+	if err != nil {
+		return "", noop, err
+	}
+	raw, err := os.ReadFile(artifact)
+	if err != nil {
+		return "", noop, errors.New("HARMONY_SIGNING_HAP_INVALID")
+	}
+	dir, err := os.MkdirTemp("", "vilox-harmony-app-sign-")
+	if err != nil {
+		return "", noop, errors.New("HARMONY_SIGNING_FAILED")
+	}
+	cleanup := func() { os.RemoveAll(dir) }
+	copyPath := filepath.Join(dir, "artifact.hap")
+	if err := os.WriteFile(copyPath, raw, 0600); err != nil {
+		cleanup()
+		return "", noop, errors.New("HARMONY_SIGNING_FAILED")
+	}
+	if err := p.signHAPsWithConfig(ctx, config, bundle, udid, []string{copyPath}); err != nil {
+		cleanup()
+		return "", noop, err
+	}
+	return copyPath, cleanup, nil
 }

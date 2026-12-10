@@ -67,7 +67,12 @@ func (p *Provider) ExecuteApp(ctx context.Context, d contracts.Device, r provide
 		if err := p.ValidateInstallArtifact(ctx, d, r.AppID, r.Artifact); err != nil {
 			return providers.RejectApp(err)
 		}
-		if _, err := commands.Run(ctx, providers.Command{Tool: p.Tool, Args: harmonyInstallArgs(d.DebugTarget, r.Artifact), Timeout: 5 * time.Minute}); err != nil {
+		installArtifact, cleanup, err := p.signArtifactForInstall(ctx, d, r.Artifact)
+		if err != nil {
+			return err
+		}
+		defer cleanup()
+		if _, err := commands.Run(ctx, providers.Command{Tool: p.Tool, Args: harmonyInstallArgs(d.DebugTarget, installArtifact), Timeout: 5 * time.Minute}); err != nil {
 			return err
 		}
 		return nil
@@ -138,6 +143,16 @@ func (p *Provider) EnsureAppFresh(ctx context.Context, d contracts.Device, appID
 			return nil
 		}
 	}
+	// Signing is a host-local operation that never touches the device, so it
+	// runs before the bundle process is stopped: a signing-material failure
+	// leaves the previously installed copy running instead of a half-swapped
+	// bundle. This mirrors the executor preparation, where both HAPs are
+	// signed before either installation so signing cannot strand the pair.
+	installArtifact, cleanup, err := p.signArtifactForInstall(ctx, d, artifact)
+	if err != nil {
+		return err
+	}
+	defer cleanup()
 	// A cover install does not end the bundle's running process on Harmony,
 	// and a stale process keeps the fixed native port, so stop it before
 	// swapping the bits underneath it. Terminate is idempotent for an absent
@@ -150,7 +165,7 @@ func (p *Provider) EnsureAppFresh(ctx context.Context, d contracts.Device, appID
 	// backward when the operator rebuilds an older commit; OpenHarmony accepts a
 	// lower versionCode on cover install only when the signer matches, which is
 	// exactly what ValidateInstallArtifact has already admitted.
-	if _, err := commands.Run(ctx, providers.Command{Tool: p.Tool, Args: harmonyInstallArgs(d.DebugTarget, artifact), Timeout: 5 * time.Minute}); err != nil {
+	if _, err := commands.Run(ctx, providers.Command{Tool: p.Tool, Args: harmonyInstallArgs(d.DebugTarget, installArtifact), Timeout: 5 * time.Minute}); err != nil {
 		return err
 	}
 	after, afterModules, err := p.installedBundleState(ctx, d, appID)
