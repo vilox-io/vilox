@@ -397,9 +397,37 @@ func validateHarmonySigningCertificateMatch(config providers.HarmonySigningConfi
 		return err
 	}
 	if !bytes.Equal(leaf.Raw, profileCertificates[0].Raw) {
-		return errors.New("HARMONY_SIGNING_CERT_PROFILE_MISMATCH: certPath leaf certificate differs from the development-certificate embedded in the selected .p7b; do not generate a new key and CSR in DevEco. In AppGallery Connect, apply for a new debug profile for this bundle using the same debug certificate, then point harmony.profiles (or the legacy profile for dev.vilox.mobile) at that .p7b")
+		return errors.New("HARMONY_SIGNING_CERT_PROFILE_MISMATCH")
 	}
 	return nil
+}
+
+// harmonySigningGuidance is the operator-actionable remediation for each
+// signing failure. It is operator-authored configuration guidance, never
+// tool output or secret material, so it is safe to surface as the public
+// error detail while the stable code alone stays in the typed Code field.
+func harmonySigningGuidance(err error) error {
+	if err == nil {
+		return nil
+	}
+	var guidance string
+	switch err.Error() {
+	case "HARMONY_SIGNING_CERT_PROFILE_MISMATCH":
+		guidance = "the certificate in certPath signs the HAP, but the selected .p7b authorizes a different development certificate. In AppGallery Connect, apply for this bundle's debug profile using the same debug certificate as certPath; do not generate a new key and CSR in DevEco. Then point harmony.profiles at the new .p7b in ~/.vilox/device-signing.json"
+	case "HARMONY_SIGNING_PROFILE_NOT_CONFIGURED":
+		guidance = "no debug profile is configured for this bundle. A HarmonyOS debug profile is per-bundle: register the bundle in AppGallery Connect, download its .p7b, and name it under harmony.profiles in ~/.vilox/device-signing.json"
+	case "HARMONY_SIGNING_KEYSTORE_PASSWORD_INVALID":
+		guidance = "the keystore password in ~/.vilox/device-signing.json does not match the .p12; correct storePassword"
+	case "HARMONY_SIGNING_KEY_PASSWORD_INVALID":
+		guidance = "the key password in ~/.vilox/device-signing.json does not match the key alias; correct keyPassword"
+	case "HARMONY_SIGNING_PROFILE_INVALID":
+		guidance = "the selected .p7b is invalid, expired, or does not cover this device UDID; reissue or update it in AppGallery Connect"
+	case "HARMONY_SIGNING_CERT_INVALID":
+		guidance = "the certificate at certPath is missing or unreadable; point certPath at the DevEco debug .cer in ~/.vilox/device-signing.json"
+	default:
+		return err
+	}
+	return &providers.CodedCause{Code: err.Error(), Cause: errors.New(guidance)}
 }
 
 // hapSignTool locates the OpenHarmony signing jar beside the discovered hdc:
@@ -463,7 +491,10 @@ func signingFailureMessage(output []byte) string {
 // upload. The brief process-list exposure is the tool's documented boundary.
 func (p *Provider) prepareSigning(ctx context.Context, r contracts.PreparationRecord, haps ...string) error {
 	fail := func(err error) error {
-		return &providers.PrepareError{Code: err.Error(), BeforeEffect: true}
+		if coded := harmonySigningGuidance(err); coded != err {
+			return &providers.PrepareError{Code: err.Error(), BeforeEffect: true, Cause: coded.(*providers.CodedCause).Cause}
+		}
+		return &providers.PrepareError{Code: err.Error(), BeforeEffect: true, Cause: err}
 	}
 	// HarmonyOS simulators install unsigned HAPs directly: Huawei documents
 	// that signing is only required for physical-device debugging, and a

@@ -57,6 +57,17 @@ func (s *Server) response(result any, e error) contracts.APIResponse {
 	message := publicMessage(code)
 	if message == code {
 		if message = errs.Detail(e); message == "" {
+			// A coded error that carries its detail only in the wrapped cause
+			// (never command output or secrets) still gives the operator the
+			// actionable remediation instead of a bare code.
+			var coded interface{ Unwrap() error }
+			if errors.As(e, &coded) {
+				if cause := coded.Unwrap(); cause != nil && errs.CodeOf(cause) == "" {
+					message = cause.Error()
+				}
+			}
+		}
+		if message == "" {
 			message = code
 		}
 	}
