@@ -41,6 +41,15 @@ func (n *Netplane) serveCapture(ep *captureEndpoint, w http.ResponseWriter, r *h
 			port = "443"
 		}
 	}
+	if captureTargetIsSelf(ep, host, port) {
+		// A client that points the proxy at its own listener — observed on a
+		// Harmony diagnostics browser opening the capture address as an HTTP
+		// origin — would otherwise be relayed back into this endpoint, which
+		// accepts the connection as a new proxy request and recurses without
+		// bound. Refuse before any forwarding, flow or retry can start.
+		http.Error(w, "CAPTURE_PROXY_LOOP: request target is this capture listener", http.StatusBadGateway)
+		return
+	}
 	if r.Method != http.MethodConnect {
 		if r.URL.Scheme == "" {
 			r.URL.Scheme = "http"
@@ -49,13 +58,58 @@ func (n *Netplane) serveCapture(ep *captureEndpoint, w http.ResponseWriter, r *h
 			r.URL.Host = r.Host
 		}
 		if !n.captureHost(ep, host, port) {
-			n.forwardUncaptured(w, r, "http", ep)
+			// A plain-HTTP request for a host outside the capture boundary is
+			// foreign traffic the device only happened to send through this
+			// proxy: it keeps the plain system-proxy route and never sees the
+			// workspace environment.
+			n.forwardUncaptured(w, r, "http", ep, nil)
 			return
 		}
 		n.forwardCapture(w, r, "http", ep)
 		return
 	}
 	n.connectCapture(ep, w, r, host, port)
+}
+
+// captureTargetIsSelf reports whether host:port is the very listener this
+// endpoint accepts on: the advertised proxy address, or the exact loopback
+// address the listener is bound to. Other hosts and ports never match.
+func captureTargetIsSelf(ep *captureEndpoint, host, port string) bool {
+	if ep == nil {
+		return false
+	}
+	if port != strconv.Itoa(ep.port) {
+		return false
+	}
+	trimmed := strings.TrimSuffix(host, ".")
+	if proxyHost, _, err := net.SplitHostPort(ep.proxy); err == nil && strings.EqualFold(trimmed, strings.TrimSuffix(proxyHost, ".")) {
+		return true
+	}
+	// The listener binds 127.0.0.1 for simulators or 0.0.0.0 for physical
+	// devices. Both accept loopback, but only the exact bound address is
+	// certainly this endpoint: 127.0.0.2 on a 127.0.0.1-bound port belongs
+	// to a different service and must never be blocked. Wildcard covers
+	// every loopback spelling. No DNS lookup happens here; localhost and
+	// literal addresses are the only spellings compared.
+	listenHost, _, err := net.SplitHostPort(ep.listener.Addr().String())
+	if err != nil {
+		return false
+	}
+	listenIP := net.ParseIP(listenHost)
+	if listenIP == nil || !listenIP.IsLoopback() && !listenIP.IsUnspecified() {
+		return false
+	}
+	if strings.EqualFold(trimmed, "localhost") {
+		return true
+	}
+	target := net.ParseIP(trimmed)
+	if target == nil || !target.IsLoopback() {
+		return false
+	}
+	if listenIP.IsUnspecified() {
+		return true
+	}
+	return target.Equal(listenIP)
 }
 
 const caMagicHost = "vilox.ca"
@@ -107,6 +161,13 @@ func (n *Netplane) connectCapture(ep *captureEndpoint, w http.ResponseWriter, r 
 // raw; captured hosts serve plain HTTP when the client does not open TLS, and
 // are MITM'd when the first byte is a TLS handshake.
 func (n *Netplane) tunnelCapture(ep *captureEndpoint, conn *bufferedConn, target, host, port string, ctx context.Context) {
+	if captureTargetIsSelf(ep, host, port) {
+		// SOCKS CONNECT requests reach this path without serveCapture's
+		// guard. A tunnel back into this same listener would recurse without
+		// bound, so it closes here before any passthrough dial starts. There
+		// is no HTTP layer to carry an error body; the refusal is the close.
+		return
+	}
 	if !n.captureHost(ep, host, port) {
 		_ = passthrough(ctx, conn, target)
 		return
@@ -152,10 +213,15 @@ func (n *Netplane) tunnelCapture(ep *captureEndpoint, conn *bufferedConn, target
 	serveOneConn(tunnel, handler)
 }
 
-func (n *Netplane) forwardUncaptured(w http.ResponseWriter, r *http.Request, scheme string, ep *captureEndpoint) {
-	workspace := ep.workspace
+// forwardUncaptured relays a request that interception never claims. The
+// caller decides which environment applies: same-host traffic outside the
+// URL boundary passes the workspace environment so the route override still
+// reaches the pinned target, while foreign hosts pass nil and keep the plain
+// system-proxy route. Either way no flow is written and no mock or workspace
+// header mutation applies.
+func (n *Netplane) forwardUncaptured(w http.ResponseWriter, r *http.Request, scheme string, ep *captureEndpoint, environment *networkEnvironment) {
 	if webSocketUpgrade(r) {
-		n.tunnelWebSocket(w, r, scheme, ep, nil, time.Now(), nil, nil)
+		n.tunnelWebSocket(w, r, scheme, ep, nil, time.Now(), nil, environment)
 		return
 	}
 	outgoing := r.Clone(r.Context())
@@ -168,13 +234,16 @@ func (n *Netplane) forwardUncaptured(w http.ResponseWriter, r *http.Request, sch
 	}
 	outgoing.Host = outgoing.URL.Host
 	removeRequestHop(outgoing.Header, r.Header)
-	tlsConfig, err := upstreamTLSClientConfig(n.captureEnvironment(workspace))
+	tlsConfig, err := upstreamTLSClientConfig(environment)
 	if err != nil {
 		http.Error(w, "upstream TLS trust unavailable", http.StatusBadGateway)
 		return
 	}
 	transport := upstreamTransport(tlsConfig)
 	defer transport.CloseIdleConnections()
+	if environment != nil {
+		applyRouteOverride(outgoing, scheme, environment, transport)
+	}
 	response, err := transport.RoundTrip(outgoing)
 	if err != nil {
 		panic(http.ErrAbortHandler)
@@ -198,6 +267,20 @@ func (n *Netplane) forwardUncaptured(w http.ResponseWriter, r *http.Request, sch
 	_, _ = io.Copy(writer, response.Body)
 	for name, values := range response.Trailer {
 		w.Header()[http.TrailerPrefix+name] = append([]string{}, values...)
+	}
+}
+
+// applyRouteOverride rewrites the dial target of an outgoing request to the
+// IP the workspace pinned, while the original authority stays in Host and
+// the original hostname stays the TLS validation name. Captured and
+// uncaptured forwards share this one fragment so the two paths cannot
+// drift apart.
+func applyRouteOverride(outgoing *http.Request, scheme string, environment *networkEnvironment, transport *http.Transport) {
+	address, serverName, authority, overridden := overriddenUpstream(outgoing.URL, scheme, environment)
+	if overridden {
+		outgoing.URL.Host = address
+		outgoing.Host = authority
+		transport.TLSClientConfig.ServerName = serverName
 	}
 }
 
@@ -417,7 +500,11 @@ func (n *Netplane) forwardCapture(w http.ResponseWriter, r *http.Request, scheme
 		return
 	}
 	if !n.captureRequest(ep, r) {
-		n.forwardUncaptured(w, r, scheme, ep)
+		// The host was admitted into the decryption tunnel, so this request
+		// is same-host traffic outside the URL boundary: it borrows the
+		// workspace environment's route override exactly like a captured
+		// request would, without flows, mocks or header mutations.
+		n.forwardUncaptured(w, r, scheme, ep, n.captureEnvironment(ep.workspace))
 		return
 	}
 	started := time.Now()
@@ -612,12 +699,7 @@ func (n *Netplane) forwardCapture(w http.ResponseWriter, r *http.Request, scheme
 	transport := upstreamTransport(tlsConfig)
 	defer transport.CloseIdleConnections()
 	if environment != nil {
-		address, serverName, authority, overridden := overriddenUpstream(outgoing.URL, scheme, environment)
-		if overridden {
-			outgoing.URL.Host = address
-			outgoing.Host = authority
-			transport.TLSClientConfig.ServerName = serverName
-		}
+		applyRouteOverride(outgoing, scheme, environment, transport)
 	}
 	response, err := transport.RoundTrip(outgoing)
 	if err != nil {

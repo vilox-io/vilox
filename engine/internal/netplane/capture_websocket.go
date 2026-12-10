@@ -110,7 +110,10 @@ func (n *Netplane) tunnelWebSocket(w http.ResponseWriter, r *http.Request, schem
 		upstream = secure
 	}
 	headers := r.Header.Clone()
-	if environment != nil {
+	if environment != nil && flow != nil {
+		// Workspace header overrides belong to intercepted traffic. An
+		// uncaptured upgrade only borrows the environment's route override,
+		// never its request mutation.
 		environment.applyHeaders(headers)
 	}
 	if rule != nil && (rule.Action == "requestHeaders" || len(rule.RequestHeaderOverrides) != 0) {
