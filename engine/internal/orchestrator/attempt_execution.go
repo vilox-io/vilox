@@ -187,6 +187,10 @@ func (o *Orchestrator) ExecuteCell(ctx context.Context, job CellJob) error {
 		o.recoverNativeExecution(c)
 	}
 	failures, failureErr := authorFailures(result)
+	var authorErr *workersup.AuthorError
+	if len(failures) == 0 && errors.As(executeErr, &authorErr) {
+		failures = authorErr.Failures
+	}
 	if len(failures) > 0 {
 		if raw, err := json.MarshalIndent(failures, "", "  "); err == nil {
 			if _, writeErr := job.Cell.File("failures.json", raw); writeErr != nil {

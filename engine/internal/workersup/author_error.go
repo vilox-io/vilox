@@ -39,8 +39,14 @@ func authorEnvelope(result map[string]any, phase string) (*AuthorError, error) {
 		return nil, errors.New("WORKER_INVALID_RESULT")
 	}
 	diagnostic := contracts.AuthorFailure{Stage: "body", Index: 0, Code: value.Code, Message: value.Message, Stack: value.Stack, CauseCode: value.CauseCode, DiagnosticsTruncated: value.DiagnosticsTruncated}
+	if value.Phase == "registration" {
+		diagnostic.Stage = "setup"
+	}
 	if contracts.Validate("AuthorFailure", diagnostic) != nil {
 		return nil, errors.New("WORKER_INVALID_RESULT")
+	}
+	if value.Phase == "registration" {
+		value.Failures = []contracts.AuthorFailure{diagnostic}
 	}
 	return &value, nil
 }
