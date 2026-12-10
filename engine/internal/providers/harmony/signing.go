@@ -7,9 +7,11 @@ import (
 	"crypto/cipher"
 	"crypto/pbkdf2"
 	"crypto/sha256"
+	"crypto/x509"
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"os"
 	"os/exec"
@@ -260,7 +262,8 @@ type harmonyProfileDocument struct {
 			NotAfter  int64 `json:"not-after"`
 		} `json:"validity"`
 		BundleInfo struct {
-			BundleName string `json:"bundle-name"`
+			BundleName             string `json:"bundle-name"`
+			DevelopmentCertificate string `json:"development-certificate"`
 		} `json:"bundle-info"`
 		DebugInfo struct {
 			DeviceIDs []string `json:"device-ids"`
@@ -314,6 +317,87 @@ func validateHarmonySigningProfile(document harmonyProfileDocument, bundle, udid
 	now := time.Now().Unix()
 	if document.Content.Validity.NotAfter <= now || document.Content.Validity.NotBefore > now {
 		return errors.New("HARMONY_SIGNING_PROFILE_EXPIRED")
+	}
+	return nil
+}
+
+// harmonySigningCertificates decodes one DevEco certificate file. DevEco
+// writes the Huawei chain as concatenated PEM blocks; every block must decode
+// as a certificate because trailing or foreign material would make the leaf
+// selection ambiguous.
+func harmonySigningCertificates(raw []byte) ([]*x509.Certificate, error) {
+	certificates := []*x509.Certificate{}
+	rest := bytes.TrimSpace(raw)
+	for len(rest) > 0 {
+		block, remaining := pem.Decode(rest)
+		if block == nil || block.Type != "CERTIFICATE" {
+			return nil, errors.New("HARMONY_SIGNING_CERT_INVALID")
+		}
+		certificate, err := x509.ParseCertificate(block.Bytes)
+		if err != nil {
+			return nil, errors.New("HARMONY_SIGNING_CERT_INVALID")
+		}
+		certificates = append(certificates, certificate)
+		rest = bytes.TrimSpace(remaining)
+	}
+	if len(certificates) == 0 {
+		return nil, errors.New("HARMONY_SIGNING_CERT_INVALID")
+	}
+	return certificates, nil
+}
+
+// harmonyLeafCertificate selects the end-entity certificate from DevEco's
+// chain. The file is ordered root, intermediate, leaf on current DevEco
+// versions, but order is not the contract: the leaf is the one certificate no
+// other certificate in the chain issues.
+func harmonyLeafCertificate(certificates []*x509.Certificate) (*x509.Certificate, error) {
+	leaves := []*x509.Certificate{}
+	for index, certificate := range certificates {
+		issuer := false
+		for otherIndex, other := range certificates {
+			if otherIndex != index && bytes.Equal(other.RawIssuer, certificate.RawSubject) {
+				issuer = true
+				break
+			}
+		}
+		if !issuer {
+			leaves = append(leaves, certificate)
+		}
+	}
+	if len(leaves) != 1 {
+		return nil, errors.New("HARMONY_SIGNING_CERT_INVALID")
+	}
+	return leaves[0], nil
+}
+
+// validateHarmonySigningCertificateMatch rejects the exact misconfiguration
+// that produces an install-time untrusted-app rejection: the .cer selected in
+// certPath signs the HAP, while the .p7b authorizes the different development
+// certificate it embeds. hap-sign-tool does not enforce that pairing, so Vilox
+// compares the cryptographic identities before signing. PEM formatting is not
+// the identity; the parsed leaf certificate bytes are.
+func validateHarmonySigningCertificateMatch(config providers.HarmonySigningConfig, document harmonyProfileDocument) error {
+	if document.Content.BundleInfo.DevelopmentCertificate == "" {
+		return errors.New("HARMONY_SIGNING_PROFILE_INVALID")
+	}
+	profileCertificates, err := harmonySigningCertificates([]byte(document.Content.BundleInfo.DevelopmentCertificate))
+	if err != nil || len(profileCertificates) != 1 {
+		return errors.New("HARMONY_SIGNING_PROFILE_INVALID")
+	}
+	raw, readErr := os.ReadFile(config.CertPath)
+	if readErr != nil {
+		return errors.New("HARMONY_SIGNING_CERT_INVALID")
+	}
+	certificates, err := harmonySigningCertificates(raw)
+	if err != nil {
+		return err
+	}
+	leaf, err := harmonyLeafCertificate(certificates)
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(leaf.Raw, profileCertificates[0].Raw) {
+		return errors.New("HARMONY_SIGNING_CERT_PROFILE_MISMATCH: certPath leaf certificate differs from the development-certificate embedded in the selected .p7b; do not generate a new key and CSR in DevEco. In AppGallery Connect, apply for a new debug profile for this bundle using the same debug certificate, then point harmony.profiles (or the legacy profile for dev.vilox.mobile) at that .p7b")
 	}
 	return nil
 }
@@ -460,6 +544,9 @@ func (p *Provider) signHAPsWithConfig(ctx context.Context, config providers.Harm
 		return err
 	}
 	if err = validateHarmonySigningProfile(document, bundle, udid); err != nil {
+		return err
+	}
+	if err = validateHarmonySigningCertificateMatch(config, document); err != nil {
 		return err
 	}
 	storePassword, err := harmonySigningPassword(config.StorePassword, config.MaterialDir)

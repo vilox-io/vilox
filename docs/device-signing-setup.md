@@ -221,9 +221,20 @@ using the encrypted form, also set `materialDir` to `~/.ohos/config/material`.
 
 Then `vilox device prepare --device DEVICE_ID`. Vilox checks the profile is a
 debug profile for exactly `dev.vilox.mobile`, that it covers the device UDID
-and is unexpired, then signs both executor HAPs and installs them as a pair.
-The `HARMONY_SIGNING_*` failure codes are listed in
+and is unexpired, and that the `certPath` leaf certificate is exactly the
+`development-certificate` embedded in the selected `.p7b`. It then signs both
+executor HAPs and installs them as a pair. The `HARMONY_SIGNING_*` failure
+codes are listed in
 [Device setup](devices.md).
+
+The certificate/profile pairing matters because `hap-sign-tool sign-app` does not
+enforce it: the tool can report success while producing a HAP the device
+rejects as an untrusted app source. If you regenerated a key and CSR in DevEco
+after applying for a profile, the new `.cer` no longer matches the old `.p7b`.
+Do **not** repair this by generating yet another key and CSR. In AppGallery
+Connect, apply for a new debug profile for the same bundle while selecting
+the same debug certificate named by `certPath`, download that `.p7b`, and use
+it in `device-signing.json`.
 
 ### Signing an application under test
 
@@ -274,6 +285,7 @@ failures:
 | `IOS_SIGNING_CONFIG_REQUIRED` / `HARMONY_SIGNING_CONFIG_REQUIRED` | `device-signing.json` missing or incomplete | fill in that platform's section |
 | `IOS_SIGNING_PROFILE_DEVICE_NOT_COVERED` / `HARMONY_SIGNING_PROFILE_DEVICE_NOT_COVERED` | device UDID not in the profile | register the UDID and regenerate the profile |
 | `HARMONY_SIGNING_PROFILE_BUNDLE_MISMATCH` | profile is not for exactly `dev.vilox.mobile` | regenerate the `.p7b` for the executor bundle |
+| `HARMONY_SIGNING_CERT_PROFILE_MISMATCH` | `certPath` leaf certificate differs from the profile's embedded `development-certificate` | in AppGallery Connect, apply for a new debug profile for that bundle using the same debug certificate; do not generate a new key and CSR in DevEco |
 | `HARMONY_SIGNING_PROFILE_NOT_CONFIGURED` | the application under test has no per-bundle `.p7b` in `harmony.profiles` | apply for a debug profile for that application's bundle in AppGallery Connect and name it under `harmony.profiles` |
 | `HARMONY_SIGNING_PROFILE_EXPIRED` | profile out of date | regenerate it |
 | `HARMONY_SIGNING_KEYSTORE_PASSWORD_INVALID` / `HARMONY_SIGNING_KEY_PASSWORD_INVALID` | wrong password | re-check plaintext vs encrypted form and `materialDir` |

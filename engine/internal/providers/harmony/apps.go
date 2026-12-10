@@ -72,8 +72,12 @@ func (p *Provider) ExecuteApp(ctx context.Context, d contracts.Device, r provide
 			return err
 		}
 		defer cleanup()
-		if _, err := commands.Run(ctx, providers.Command{Tool: p.Tool, Args: harmonyInstallArgs(d.DebugTarget, installArtifact), Timeout: 5 * time.Minute}); err != nil {
+		raw, err := commands.Run(ctx, providers.Command{Tool: p.Tool, Args: harmonyInstallArgs(d.DebugTarget, installArtifact), Timeout: 5 * time.Minute})
+		if err != nil {
 			return err
+		}
+		if hapInstallFailure(raw) {
+			return errors.New("HARMONY_HAP_INSTALL_REJECTED " + strings.TrimSpace(string(raw)))
 		}
 		return nil
 	}
@@ -165,8 +169,12 @@ func (p *Provider) EnsureAppFresh(ctx context.Context, d contracts.Device, appID
 	// backward when the operator rebuilds an older commit; OpenHarmony accepts a
 	// lower versionCode on cover install only when the signer matches, which is
 	// exactly what ValidateInstallArtifact has already admitted.
-	if _, err := commands.Run(ctx, providers.Command{Tool: p.Tool, Args: harmonyInstallArgs(d.DebugTarget, installArtifact), Timeout: 5 * time.Minute}); err != nil {
+	raw, err := commands.Run(ctx, providers.Command{Tool: p.Tool, Args: harmonyInstallArgs(d.DebugTarget, installArtifact), Timeout: 5 * time.Minute})
+	if err != nil {
 		return err
+	}
+	if hapInstallFailure(raw) {
+		return errors.New("HARMONY_HAP_INSTALL_REJECTED " + strings.TrimSpace(string(raw)))
 	}
 	after, afterModules, err := p.installedBundleState(ctx, d, appID)
 	if err != nil {
