@@ -30,9 +30,11 @@ format and the full error-code list. Read this first.
 Nothing on this page is a Vilox invention. Apple and Huawei impose these
 requirements on every automation tool — Appium, XCTest, and the rest face the
 same account, UDID-registration, and certificate-trust steps. Vilox automates
-the *signing itself* during `vilox device prepare`; it cannot create an Apple
-or Huawei account for you, register your device in their backend, or accept
-the on-device trust prompt. Those three are always manual, for everyone.
+the *signing itself* during `vilox device prepare`, and on HarmonyOS it can
+also acquire the material for you (`vilox device sign-setup`, below). What it
+cannot do is create an Apple or Huawei account for you or accept the
+on-device trust prompt — those belong to you and the platform vendors, for
+every tool.
 
 ## Android executor signing
 
@@ -160,10 +162,65 @@ covers the device, re-signs a frozen copy of the Runner, and installs it. The
 
 ## Part 2 — HarmonyOS physical device
 
-HarmonyOS signing material (`.p12` keystore, `.cer` certificate, `.p7b`
-profile) is produced only by **DevEco Studio** together with **AppGallery
-Connect** — there is no command-line alternative. This is a Huawei platform
-constraint, so installing DevEco Studio is unavoidable for this platform.
+### Automatic setup: `vilox device sign-setup`
+
+Vilox can acquire the complete HarmonyOS signing chain for you. Run:
+
+```sh
+vilox device sign-setup --platform harmony
+```
+
+One browser window opens on your own machine, showing Huawei's developer
+login page. Sign in with your **own real-name Huawei developer account** —
+the same account you would use inside DevEco Studio. After that single
+interactive step, everything else is unattended: Vilox mints the debug
+keystore, applies for the debug certificate, registers every connected
+device's UDID (idempotently — re-running adds new devices without disturbing
+old ones), issues a debug profile covering them, downloads the `.p12`/`.cer`/
+`.p7b` into `~/.vilox/harmony-signing/`, and writes
+`~/.vilox/device-signing.json` so `vilox device prepare` consumes it without
+further interaction.
+
+What this means in practice:
+
+- **You log in once.** The session is cached under `~/.vilox/harmony-signing/`
+  with `0600` permissions and silently re-exchanged while Huawei accepts it.
+  You only see the browser again if Huawei invalidates the session.
+- **A new device is one command.** Connect it over USB (or pass
+  `--udid HEX64` for a device not currently connected) and re-run
+  `vilox device sign-setup --platform harmony`. The debug profile is
+  re-issued to cover it; the certificate and keystore are reused.
+- **Multiple machines are independent.** Each machine mints its own keystore
+  locally; the account-level debug certificate is shared per team, exactly as
+  when several developers share one Huawei account through DevEco.
+
+Important caveats, stated plainly:
+
+- **This uses Huawei's non-public, reverse-engineered AppGallery Connect
+  endpoints** — the same ones DevEco Studio itself drives when you click
+  "automatic signing". Huawei does not document them and can change them at
+  any time. When they change, `vilox device sign-setup` fails with an
+  explicit `HARMONY_AUTOSIGN_*` error; the manual DevEco path below always
+  remains available as the fallback.
+- **The account must be yours.** Huawei caps every account at 100 registered
+  devices and a small number of debug certificates, and every registered
+  device is bound to a real-name identity. Vilox cannot and does not sign for
+  you centrally — no legitimate automation tool can. This is a Huawei
+  platform constraint, identical to what Appium and every other tool faces.
+- Only the **Test profile (APL=normal)** chain is automated, which is what
+  the Vilox executor needs. Restricted-permission apps still need the manual
+  path.
+- The command needs `keytool` (any JDK) to mint the keystore — the same Java
+  dependency the re-signing step itself already requires, described below.
+
+If you prefer DevEco's own flow, or the automatic chain ever breaks, the
+manual path below produces exactly the same files.
+
+The manual HarmonyOS signing path produces material (`.p12` keystore, `.cer`
+certificate, `.p7b` profile) through **DevEco Studio** together with
+**AppGallery Connect**. Prefer `vilox device sign-setup` above when it works
+for you; this section is the fallback and the reference for what the material
+means.
 
 The signing tool itself is a Java program. You need a Java runtime
 (`java` on `PATH`) available when Vilox re-signs the executor. Without it,
@@ -301,7 +358,8 @@ Vilox **does** the signing itself during `prepare` — you never run a signing
 command, and your private keys never leave your machine or enter the
 repository, the payload, or any upload.
 
-Vilox **does not** — and cannot — create an Apple or Huawei developer account,
-register your device in their backend, generate the provisioning material, or
-accept the on-device trust prompt. Those steps belong to you and to the
-platform vendors, exactly as they do for every other mobile automation tool.
+Vilox **does not** — and cannot — create an Apple or Huawei developer account
+or accept the on-device trust prompt. On HarmonyOS it does register devices
+and generate the provisioning material for you once you have logged into your
+own account (`vilox device sign-setup`); on iOS those steps remain yours,
+exactly as they are for every other mobile automation tool.

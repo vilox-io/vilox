@@ -99,6 +99,22 @@ func run() int {
 	if args[0] == "status" || args[0] == "doctor" {
 		return statusCommand(*root, *socket, args[1:])
 	}
+	// device sign-setup is a local desktop-interactive command: it drives a
+	// browser OAuth round and writes ~/.vilox/device-signing.json. Routing it
+	// through the Engine RPC would make a remote Engine open a browser on the
+	// wrong machine.
+	if args[0] == "device" && len(args) > 1 && args[1] == "sign-setup" {
+		helpRequested := false
+		for _, arg := range args[2:] {
+			if arg == "--help" || arg == "-h" {
+				helpRequested = true
+				break
+			}
+		}
+		if !helpRequested {
+			return signSetupCommand(*root, args[2:])
+		}
+	}
 	if args[0] == "init" {
 		return initCommand(*root, *socket, args[1:])
 	}
