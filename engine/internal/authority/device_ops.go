@@ -195,6 +195,9 @@ func (a *Authority) ActDevice(ctx context.Context, id string, request ActRequest
 		action["direction"] = "up"
 		if request.To != nil {
 			action["kind"] = "drag"
+			// A drag is directed by its endpoints, not a cardinal direction, and
+			// the native contract rejects direction on drags outright.
+			delete(action, "direction")
 			action["durationMs"] = int64(800)
 			action["to"] = map[string]any{"point": []float64{request.To.X, request.To.Y}}
 		}
