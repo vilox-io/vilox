@@ -143,7 +143,8 @@ def main():
     parser.add_argument("--no-build", action="store_true",
                         help="Skip building the fixture Apps; use only when the declared artifacts are current")
     parser.add_argument("--harmony-sdk", type=Path,
-                        help="HarmonyOS SDK root for the Harmony fixture build (default: DevEco Studio's SDK)")
+                        help="HarmonyOS SDK root for the Harmony fixture build "
+                             "(default: build.py's environment and local SDK discovery)")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     if not args.workspace:
