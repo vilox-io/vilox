@@ -20,6 +20,7 @@
 - [产品边界](product-boundaries.md)说明 Studio 任务会话、插件与外部 AI 宿主的职责。
 - [仓库结构](repository-layout.md)说明包清单、MCP 配置、skill、AI 协作规则和各构建目录的用途。
 - [Agent loop 与目录契约](design-agent-loop-and-catalog.md)记录当前 agent loop 与 catalog 的设计决策。
+- [发布 Vilox](releasing.md)说明 tag 驱动的发布流程、`engine/vX.Y.Z` 模块 tag 与发布 runner 的运维前提（英文）。
 - [排查问题](troubleshooting.md)列出常见错误码的原因和处理办法。
 
 ## 命令参考

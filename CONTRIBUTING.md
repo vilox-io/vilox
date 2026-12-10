@@ -38,3 +38,10 @@ Lab maintainer to review them.
 
 Keep third-party source references, licenses, and adaptation notes with the
 affected code. Use sanitized reproductions when sharing logs or run evidence.
+
+## Releasing
+
+Releases are tag driven: pushing a `vX.Y.Z` tag builds, signs, and publishes a
+GitHub release from CI, with no manual upload. Maintainers should follow
+[Releasing Vilox](docs/releasing.md) for the version bump, the matching
+`engine/vX.Y.Z` module tag, and the release runner prerequisites.
