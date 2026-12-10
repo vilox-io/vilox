@@ -80,6 +80,11 @@ type Agent struct {
 	AndroidUserID string
 	// The native bootstrap owner survives control-session and carrier replacement.
 	ConfigurationPreparationID string
+	// AccessToken authenticates every request to a wildcard-listening executor.
+	// It is generated per preparation, injected into the runner through the
+	// xctestrun environment, and never logged; empty means the listener does
+	// not authenticate (loopback-only carriers such as the iOS simulator).
+	AccessToken string
 }
 
 // The endpoint is derived by the platform adapter from an owned debug forward
@@ -279,6 +284,9 @@ func (a *Agent) Call(ctx context.Context, method string, in, out any) error {
 	}
 	r.GetBody = nil
 	r.Header.Set("Content-Type", "application/json")
+	if a.AccessToken != "" {
+		r.Header.Set("X-Vilox-Runner-Token", a.AccessToken)
+	}
 	if id := executiontrace.TraceID(ctx); id != "" {
 		r.Header.Set("X-Vilox-Trace-ID", id)
 	}

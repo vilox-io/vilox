@@ -43,6 +43,9 @@ func (a *Agent) Stream(ctx context.Context, method string, in any) (io.ReadClose
 		return nil, &TransportError{Cause: err}
 	}
 	request.Header.Set("Content-Type", "application/json")
+	if a.AccessToken != "" {
+		request.Header.Set("X-Vilox-Runner-Token", a.AccessToken)
+	}
 	if id := executiontrace.TraceID(ctx); id != "" {
 		request.Header.Set("X-Vilox-Trace-ID", id)
 	}

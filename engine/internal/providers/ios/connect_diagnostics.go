@@ -2,63 +2,84 @@ package ios
 
 import (
 	"context"
+	crand "crypto/rand"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"log/slog"
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/vilox-io/vilox/engine/contracts"
 	"github.com/vilox-io/vilox/engine/internal/providers"
 )
 
-// The physical executor speaks through the paired CoreDevice tunnel, whose
-// IPv6 address Apple reassigns every time usbmuxd rebuilds the tunnel. The
-// preparation plan records the address valid at plan time; the runner binds
-// it once and keeps listening on it for its lifetime, so that recorded
-// endpoint stays the session's correct destination. What must never happen
-// is the inverse assumption baked into the old transport: that the frozen
-// address is still right after the tunnel drifted. Every new connection
-// re-reads CoreDevice and dials the tunnel address the device reports now.
-// An already-open connection is never migrated — it either still reaches the
-// live runner or it is broken and its replacement dials the fresh address.
+// newRunnerAccessToken mints the per-preparation credential a wildcard
+// runner demands. 32 hex characters carry 128 bits, so a LAN passer-by cannot
+// brute-force it within the lifetime of one preparation.
+func newRunnerAccessToken() (string, error) {
+	buf := make([]byte, 16)
+	if _, err := crand.Read(buf); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(buf), nil
+}
 
-// tunnelAddress re-reads this device's current CoreDevice tunnel address and
-// confirms it still serves the port this preparation's runner bound. It is
-// the same authoritative observation prepare uses, repeated at dial time;
-// there is no cache because the tunnel owner does not notify.
-func (p *Provider) tunnelAddress(ctx context.Context, r contracts.PreparationRecord, wantPort string) (string, error) {
+// The physical executor listens on a fixed device port. How a connection
+// reaches it follows the model every working iOS automation stack uses:
+// usbmuxd's Connect while the phone is attached over USB, the CoreDevice
+// tunnel only when it is not. The tunnel half re-reads the address on every
+// connection because Apple reassigns it when the tunnel rebuilds; the USB
+// half is indifferent to tunnel state entirely. Neither carrier's facts are
+// ever frozen into the session.
+
+// tunnelAddress re-reads this device's current CoreDevice tunnel address at
+// dial time. There is no cache because the tunnel owner does not notify, and
+// its absence only means the tunnel branch cannot serve — a USB-attached
+// phone is unaffected because usbmuxd reaches the runner directly.
+func (p *Provider) tunnelAddress(ctx context.Context, r contracts.PreparationRecord) (string, error) {
 	udid, simulator, err := iosTarget(r.BaseDevice)
 	if err != nil || simulator {
 		return "", errors.New("IOS_PHYSICAL_RUNNER_TARGET_REQUIRED")
 	}
-	endpoint, _, err := providers.IOSControlRoute(ctx, p.Tool, udid)
+	return providers.IOSTunnelAddress(ctx, p.Tool, udid)
+}
+
+// usbAttached reports whether usbmuxd currently lists this phone on USB.
+// A usbmuxd read failure is absence evidence, not a hard error: the tunnel
+// carrier is still tried, and the dial's own error chain records both.
+func (p *Provider) usbAttached(ctx context.Context, r contracts.PreparationRecord) bool {
+	udid, simulator, err := iosTarget(r.BaseDevice)
+	if err != nil || simulator {
+		return false
+	}
+	mux, raw, stop, err := providers.OpenIOSMux(ctx)
 	if err != nil {
-		return "", err
+		return false
 	}
-	parsed, err := url.Parse(endpoint)
-	if err != nil || parsed.Hostname() == "" {
-		return "", errors.New("IOS_DEVICE_TUNNEL_ADDRESS_INVALID")
+	defer stop()
+	defer raw.Close()
+	devices, err := providers.ReadIOSMuxDevices(mux)
+	if err != nil {
+		return false
 	}
-	if parsed.Port() != wantPort {
-		// The tunnel is up but no longer terminates at the executor's fixed
-		// listener. Connecting anyway would speak HTTP to an arbitrary service
-		// or to nothing at all; the preparation must be rebuilt.
-		return "", &providers.CodedCause{Code: "IOS_DEVICE_TUNNEL_PORT_MISMATCH", Cause: fmt.Errorf("tunnel port %s, runner port %s", parsed.Port(), wantPort)}
+	for _, device := range devices {
+		if device.Properties.ConnectionType == "USB" && device.Properties.SerialNumber == udid {
+			return true
+		}
 	}
-	return parsed.Hostname(), nil
+	return false
 }
 
 // dialPreparedPhysical opens the executor connection for one physical-device
-// preparation. The dialer pins the runner's fixed listener port and resolves
-// the tunnel host on every new connection, so a tunnel rebuild during a run
-// fails exactly the connections in flight at that moment and transparently
-// reaches the same runner — still listening on the device's fixed port —
-// through the rebuilt tunnel on the next connection.
+// preparation. The dialer picks the carrier per connection: usbmuxd while
+// the cable is attached (the drift-proof carrier), the re-resolved tunnel
+// otherwise. Connections in flight when a carrier dies fail honestly; their
+// replacements use whatever the phone offers at that moment.
 func (p *Provider) dialPreparedPhysical(ctx context.Context, r contracts.PreparationRecord, endpoint string) (*providers.Agent, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -67,16 +88,36 @@ func (p *Provider) dialPreparedPhysical(ctx context.Context, r contracts.Prepara
 	if err != nil || parsed.Port() == "" {
 		return nil, errors.New("NATIVE_DEBUG_CARRIER_ENDPOINT_REQUIRED")
 	}
-	port := parsed.Port()
-	resolver := func(dialCtx context.Context) (string, error) {
-		host, err := p.tunnelAddress(dialCtx, r, port)
-		if err != nil {
-			slog.WarnContext(dialCtx, "iOS tunnel address resolution failed",
-				"deviceId", r.DeviceID, "preparationId", r.PreparationID, "causes", providers.FailureCauses(err))
-		}
-		return host, err
+	port, err := strconv.Atoi(parsed.Port())
+	if err != nil {
+		return nil, errors.New("NATIVE_DEBUG_CARRIER_ENDPOINT_REQUIRED")
 	}
-	return providers.NewAgentWithResolver(endpoint, resolver)
+	udid, simulator, err := iosTarget(r.BaseDevice)
+	if err != nil || simulator {
+		return nil, errors.New("IOS_PHYSICAL_RUNNER_TARGET_REQUIRED")
+	}
+	dial := providers.IOSPhysicalDialer(udid, port,
+		func(dialCtx context.Context) bool { return p.usbAttached(dialCtx, r) },
+		func(dialCtx context.Context) (string, error) {
+			host, err := p.tunnelAddress(dialCtx, r)
+			if err != nil {
+				slog.WarnContext(dialCtx, "iOS tunnel address resolution failed",
+					"deviceId", r.DeviceID, "preparationId", r.PreparationID, "causes", providers.FailureCauses(err))
+			}
+			return host, err
+		})
+	agent, err := providers.NewAgentWithDialer(endpoint, dial)
+	if err != nil {
+		return nil, err
+	}
+	// The wildcard runner refuses any request without this preparation's
+	// token. It comes from the binding configure wrote, never from the
+	// network, and the transport attaches it to every call including MJPEG.
+	agent.AccessToken = providers.BindingString(r, "accessToken")
+	if agent.AccessToken == "" {
+		return nil, errors.New("IOS_RUNNER_ACCESS_TOKEN_REQUIRED")
+	}
+	return agent, nil
 }
 
 // runnerTrustMarkers are the XCTest/devicectl stderr fragments that only ever

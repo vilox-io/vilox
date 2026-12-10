@@ -7,7 +7,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"net"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -128,7 +127,7 @@ func (p *Provider) PlanPreparation(ctx context.Context, r contracts.PreparationR
 			r.Parameters["transport"] = prep.Transport
 		}
 		endpoint, e := url.Parse(actualEndpoint)
-		if e != nil || endpoint.Scheme != "http" || endpoint.User != nil || net.ParseIP(endpoint.Hostname()) == nil {
+		if e != nil || endpoint.Scheme != "http" || endpoint.User != nil {
 			return r, errors.New("IOS_DEVICE_TUNNEL_ADDRESS_REQUIRED")
 		}
 		port, e := strconv.Atoi(endpoint.Port())
@@ -298,7 +297,24 @@ func (p *Provider) ExecutePreparation(ctx context.Context, r contracts.Preparati
 		if e := os.MkdirAll(dir, 0700); e != nil {
 			return providers.PreparationResult{}, e
 		}
-		bootstrap := providers.NewBootstrap(r.DeviceID, r.PreparationID, endpoint.Hostname(), port, providers.SystemApps(r))
+		// A physical runner listens on every interface: usbmuxd and the
+		// CoreDevice tunnel both terminate inside the device network stack,
+		// and neither carrier's addressing outlives a tunnel rebuild. The
+		// simulator shares the Mac kernel, so loopback stays exact there.
+		listenHost := endpoint.Hostname()
+		accessToken := ""
+		if !simulator {
+			listenHost = "*"
+			// A wildcard listener is reachable from the whole LAN, so this
+			// preparation mints one token the runner demands on every request.
+			// It travels only inside the xctestrun environment and this
+			// Engine's own binding — never through any log or network state.
+			accessToken, e = newRunnerAccessToken()
+			if e != nil {
+				return providers.PreparationResult{}, e
+			}
+		}
+		bootstrap := providers.NewBootstrap(r.DeviceID, r.PreparationID, listenHost, port, providers.SystemApps(r))
 		snapshot = filepath.Join(products, providers.Parameter(r, "testDescriptor"))
 		testRun, e := p.readTestRun(ctx, snapshot)
 		if e != nil {
@@ -311,6 +327,9 @@ func (p *Provider) ExecutePreparation(ctx context.Context, r contracts.Preparati
 		}
 		if e = json.Unmarshal(base, &bootstrapJSON); e != nil {
 			return providers.PreparationResult{}, e
+		}
+		if accessToken != "" {
+			bootstrapJSON["accessToken"] = accessToken
 		}
 		payload, e := json.Marshal(bootstrapJSON)
 		if e != nil {
@@ -337,6 +356,9 @@ func (p *Provider) ExecutePreparation(ctx context.Context, r contracts.Preparati
 		}
 		// The Runner bootstrap owns this UI carrier.
 		binding := map[string]any{"endpoint": endpointText, "configurationPreparationId": r.PreparationID}
+		if accessToken != "" {
+			binding["accessToken"] = accessToken
+		}
 		return providers.PreparationResult{Binding: binding, Resources: providers.FinishedResources(r, index)}, nil
 	case "launch":
 		if simulator {

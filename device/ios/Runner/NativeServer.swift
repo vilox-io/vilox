@@ -3,6 +3,52 @@ import Network
 import XCTest
 import UIKit
 
+// A physical-device listener is reachable over any interface of the phone —
+// including the Wi-Fi LAN it shares with other machines — because usbmuxd and
+// the CoreDevice tunnel both terminate inside the device network stack and
+// neither carrier's addressing survives a tunnel rebuild. Anything on the LAN
+// can therefore open a connection; only a request carrying this preparation's
+// token is admitted. The Engine generates the token per preparation and
+// injects it through the xctestrun environment, so it never appears in any
+// inventory, log or LAN-reachable state. Wire format:
+//
+//   X-Vilox-Runner-Token: <hex token>
+//
+// The comparison is constant-time so the response timing carries no
+// information about how much of a guessed token was right. A wildcard runner
+// started without a token refuses every request: an unconfigured executor
+// must not be an open door, not even for the inventory hello leaks.
+final class NativeAccess {
+  private let expected: [UInt8]?
+
+  init(config: [String: Any]) {
+    if let token = config["accessToken"] as? String,
+       (32...128).contains(token.utf8.count),
+       token.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) || (65...70).contains($0) }) {
+      expected = Array(token.lowercased().utf8)
+    } else {
+      expected = nil
+    }
+  }
+
+  var configured: Bool { expected != nil }
+
+  private static func constantTimeEqual(_ a: [UInt8], _ b: [UInt8]) -> Bool {
+    guard a.count == b.count else { return false }
+    var difference: UInt8 = 0
+    for (x, y) in zip(a, b) { difference |= x ^ y }
+    return difference == 0
+  }
+
+  // Wildcard listeners authenticate; a loopback simulator listener cannot be
+  // reached off the Mac kernel and needs none.
+  func admits(_ presented: String?) -> Bool {
+    guard let expected else { return false }
+    guard let presented else { return false }
+    return NativeAccess.constantTimeEqual(Array(presented.lowercased().utf8), expected)
+  }
+}
+
 final class NativeServer {
   private struct Request {
     let path: String
@@ -11,6 +57,7 @@ final class NativeServer {
     let keepAlive: Bool
     let remaining: Data
     let traceId: String
+    let accessToken: String?
   }
 
   // Only reads follow the response connection's lifetime. Admitted inputs
@@ -114,6 +161,8 @@ final class NativeServer {
   private let config: [String: Any]
   private let validator: SchemaValidator
   private let listener: NWListener
+  private let access: NativeAccess
+  private let requiresAccessToken: Bool
   private let controls = DispatchQueue(label: "dev.vilox.mobile.control", attributes: .concurrent)
   private let mjpeg = MJPEGStreamer()
   private let runtimeLock = NSLock()
@@ -138,17 +187,32 @@ final class NativeServer {
     validator = try SchemaValidator(url: schema)
     let params = NWParameters(tls: nil, tcp: NWProtocolTCP.Options())
     let listenHost = try required(config, "listenHost")
-    // The Go adapter supplies either simulator loopback or the actual paired
-    // CoreDevice tunnel address. Never bind a guessed host or every interface.
-    guard listenHost != "0.0.0.0", listenHost != "::",
-          IPv4Address(listenHost) != nil || IPv6Address(listenHost) != nil else {
-      throw ViloxError.invalid("explicit debug carrier address required")
-    }
+    access = NativeAccess(config: config)
+    requiresAccessToken = listenHost == "*"
     guard let rawPort = config["port"] as? Int, rawPort >= 0, rawPort <= 65535,
       let port = NWEndpoint.Port(rawValue: UInt16(rawPort))
     else { throw ViloxError.invalid("port") }
-    params.requiredLocalEndpoint = .hostPort(host: NWEndpoint.Host(listenHost), port: port)
-    listener = try NWListener(using: params)
+    if listenHost == "*" {
+      // Physical devices listen on every interface by design. The executor is
+      // reached through usbmuxd while the cable is attached and through the
+      // CoreDevice tunnel otherwise; both carriers terminate inside the
+      // device network stack, and both die or migrate without warning. A
+      // listener pinned to one tunnel address — the previous design — is
+      // unreachable the moment usbmuxd rebuilds the tunnel under a new
+      // address, which is exactly the failure WebDriverAgent avoids by
+      // accepting on any interface. No interface is ever bound ahead of the
+      // platform facts: usbmuxd only forwards the exact device port, and the
+      // Wi-Fi LAN path is already how the device owner reaches capture.
+      listener = try NWListener(using: params, on: port)
+    } else {
+      // The simulator shares the Mac kernel and binds loopback only; a
+      // physical preparation never supplies a host address any more.
+      guard IPv4Address(listenHost) != nil || IPv6Address(listenHost) != nil else {
+        throw ViloxError.invalid("explicit debug carrier address required")
+      }
+      params.requiredLocalEndpoint = .hostPort(host: NWEndpoint.Host(listenHost), port: port)
+      listener = try NWListener(using: params)
+    }
     listener.newConnectionHandler = { [weak self] in self?.accept($0) }
   }
 
@@ -311,10 +375,15 @@ final class NativeServer {
     guard traceHeaders.count <= 1 else { throw ViloxError.invalid("trace header") }
     let traceId = traceHeaders.first.map { String($0.dropFirst("x-vilox-trace-id:".count)).trimmingCharacters(in: .whitespaces) } ?? ""
     guard traceId.utf8.count <= 240 else { throw ViloxError.invalid("trace header") }
+    let tokenHeaders = lines.dropFirst().filter { $0.lowercased().hasPrefix("x-vilox-runner-token:") }
+    guard tokenHeaders.count <= 1 else { throw ViloxError.invalid("access token header") }
+    let accessToken = tokenHeaders.first.map {
+      String($0.dropFirst("x-vilox-runner-token:".count)).trimmingCharacters(in: .whitespaces)
+    }
     return Request(
       path: path, params: try jsonObject(bytes),
       connectionBoundRead: connectionBoundRead, keepAlive: !close && !pureRead,
-      remaining: Data(body.dropFirst(size)), traceId: traceId)
+      remaining: Data(body.dropFirst(size)), traceId: traceId, accessToken: accessToken)
   }
 
   private func object<T: Encodable>(_ value: T) throws -> [String: Any] {
@@ -345,6 +414,18 @@ final class NativeServer {
   }
 
   private func route(_ connection: Session, request: Request, requestStreamComplete: Bool) throws {
+    // A wildcard listener is reachable from the whole LAN, so every request —
+    // hello included — carries this preparation's token. Without the check a
+    // passer-by could read the device inventory and drive the UI. A wildcard
+    // runner whose preparation supplied no token refuses everything: it must
+    // never be an open door. Loopback simulator listeners are unreachable off
+    // the Mac kernel and skip the check entirely.
+    if requiresAccessToken {
+      guard access.configured, access.admits(request.accessToken) else {
+        respond(connection, value: ["code": "NATIVE_ACCESS_DENIED"], status: 401)
+        return
+      }
+    }
     do {
       switch request.path {
       case "/v2/hello":
@@ -607,7 +688,7 @@ final class NativeServer {
       finish()
       return
     }
-    let reason = status == 200 ? "OK" : status == 400 ? "Bad Request" : status == 404 ? "Not Found" : status == 409 ? "Conflict" : "Service Unavailable"
+    let reason = status == 200 ? "OK" : status == 400 ? "Bad Request" : status == 401 ? "Unauthorized" : status == 404 ? "Not Found" : status == 409 ? "Conflict" : "Service Unavailable"
     var out = Data(
       "HTTP/1.1 \(status) \(reason)\r\nContent-Type: application/json\r\nContent-Length: \(body.count)\r\nConnection: \(session.keepAlive ? "keep-alive" : "close")\r\n\r\n"
         .utf8)

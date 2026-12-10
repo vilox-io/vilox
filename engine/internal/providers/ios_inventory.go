@@ -305,9 +305,36 @@ func IOSControlRoute(ctx context.Context, tool, udid string) (string, contracts.
 		return "", contracts.DeviceCarrier{}, errors.New("invalid iOS device route")
 	}
 	d := response.Result.Properties
-	ip := net.ParseIP(d.Connection.TunnelIPAddressString)
-	if d.Hardware.Platform != "iOS" || d.Hardware.Reality != "physical" || d.Hardware.UDID != udid || d.Connection.State != "connected" || d.Connection.PairingState != "paired" || ip == nil || ip.IsUnspecified() || ip.IsLoopback() {
+	if d.Hardware.Platform != "iOS" || d.Hardware.Reality != "physical" || d.Hardware.UDID != udid || d.Connection.State != "connected" || d.Connection.PairingState != "paired" {
 		return "", contracts.DeviceCarrier{}, errors.New("invalid iOS device route")
 	}
-	return "http://" + net.JoinHostPort(ip.String(), "37191"), contracts.DeviceCarrier{DebugTarget: udid, Kind: iosCarrierKind(d.Connection.TransportType), State: "available"}, nil
+	// The endpoint carries only the executor's fixed device port. Its host is
+	// a placeholder: the physical dialer picks the carrier per connection
+	// (usbmuxd while attached, the tunnel otherwise), so no address read at
+	// inventory time is ever frozen into a session.
+	return "http://127.0.0.1:37191", contracts.DeviceCarrier{DebugTarget: udid, Kind: iosCarrierKind(d.Connection.TransportType), State: "available"}, nil
+}
+
+// IOSTunnelAddress re-reads the device's current CoreDevice tunnel IPv6
+// address. Unlike the control route, this observation requires the tunnel to
+// be up right now — it is the dial-time fact the tunnel carrier needs, and
+// its absence only means the tunnel branch cannot serve, never that the
+// device is unprepared (a USB-attached phone keeps working regardless).
+func IOSTunnelAddress(ctx context.Context, tool, udid string) (string, error) {
+	raw, err := Run(ctx, Command{Tool: tool, Args: []string{"devicectl", "device", "info", "details", "--device", udid, "--json-output", "/dev/stdout", "--omit-deprecated-fields-in-json"}, Timeout: 5 * time.Second})
+	if err != nil {
+		return "", err
+	}
+	var response struct {
+		Result coreDevice `json:"result"`
+	}
+	if json.Unmarshal(raw, &response) != nil {
+		return "", errors.New("invalid iOS device route")
+	}
+	d := response.Result.Properties
+	ip := net.ParseIP(d.Connection.TunnelIPAddressString)
+	if d.Hardware.Platform != "iOS" || d.Hardware.Reality != "physical" || d.Hardware.UDID != udid || d.Connection.State != "connected" || d.Connection.PairingState != "paired" || ip == nil || ip.IsUnspecified() || ip.IsLoopback() {
+		return "", errors.New("IOS_DEVICE_TUNNEL_ADDRESS_INVALID")
+	}
+	return ip.String(), nil
 }
