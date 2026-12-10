@@ -2,7 +2,6 @@ package netplane
 
 import (
 	"bufio"
-	"context"
 	"encoding/binary"
 	"errors"
 	"io"
@@ -30,7 +29,7 @@ const (
 // takes the exact pre-SOCKS path: one connection served by the capture HTTP
 // handler. SOCKS5 traffic completes its handshake and joins the same tunnel
 // pipeline an HTTP CONNECT would have built.
-func (n *Netplane) serveCaptureConn(ep *captureEndpoint, conn net.Conn) {
+func (n *Netplane) serveCaptureConn(ep *captureEndpoint, conn *captureConn) {
 	defer conn.Close()
 	reader := bufio.NewReader(conn)
 	first, err := reader.Peek(1)
@@ -39,7 +38,7 @@ func (n *Netplane) serveCaptureConn(ep *captureEndpoint, conn net.Conn) {
 	}
 	if first[0] != socksVersion5 {
 		handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			n.serveCapture(ep, w, r)
+			n.serveCapture(ep, conn, w, r)
 		})
 		serveOneConn(&bufferedConn{Conn: conn, reader: reader}, handler)
 		return
@@ -53,10 +52,7 @@ func (n *Netplane) serveCaptureConn(ep *captureEndpoint, conn net.Conn) {
 		host = target
 		port = "443"
 	}
-	// The HTTP CONNECT path passes its request context here; SOCKS has no
-	// request object, and the tunnel is fully synchronous on this connection,
-	// so a background context has exactly the same lifetime.
-	n.tunnelCapture(ep, &bufferedConn{Conn: conn, reader: reader}, target, host, port, context.Background())
+	n.tunnelCapture(ep, conn, &bufferedConn{Conn: conn, reader: reader}, target, host, port)
 }
 
 // socksHandshake completes the RFC 1928 greeting and a CONNECT request. Only

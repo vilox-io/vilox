@@ -25,7 +25,7 @@ import (
 
 const captureBodyLimit = 1 << 20
 
-func (n *Netplane) serveCapture(ep *captureEndpoint, w http.ResponseWriter, r *http.Request) {
+func (n *Netplane) serveCapture(ep *captureEndpoint, accepted *captureConn, w http.ResponseWriter, r *http.Request) {
 	host, port, err := net.SplitHostPort(r.Host)
 	if err != nil {
 		host = r.Host
@@ -68,7 +68,7 @@ func (n *Netplane) serveCapture(ep *captureEndpoint, w http.ResponseWriter, r *h
 		n.forwardCapture(w, r, "http", ep)
 		return
 	}
-	n.connectCapture(ep, w, r, host, port)
+	n.connectCapture(ep, accepted, w, r, host, port)
 }
 
 // captureTargetIsSelf reports whether host:port is the very listener this
@@ -131,7 +131,7 @@ func serveCaptureCA(ep *captureEndpoint, w http.ResponseWriter, r *http.Request)
 	_, _ = w.Write(ca.Cert.Raw)
 }
 
-func (n *Netplane) connectCapture(ep *captureEndpoint, w http.ResponseWriter, r *http.Request, host, port string) {
+func (n *Netplane) connectCapture(ep *captureEndpoint, accepted *captureConn, w http.ResponseWriter, r *http.Request, host, port string) {
 	hijacker, ok := w.(http.Hijacker)
 	if !ok {
 		http.Error(w, "CONNECT unavailable", http.StatusInternalServerError)
@@ -152,7 +152,7 @@ func (n *Netplane) connectCapture(ep *captureEndpoint, w http.ResponseWriter, r 
 	// connection. net/http cancels the request context when the handler returns,
 	// so carrying that context into the tunnel aborts the TLS handshake and then
 	// resets clients before capture even starts.
-	n.tunnelCapture(ep, &bufferedConn{Conn: raw, reader: rw.Reader}, r.Host, host, port, context.Background())
+	n.tunnelCapture(ep, accepted, &bufferedConn{Conn: raw, reader: rw.Reader}, r.Host, host, port)
 }
 
 // tunnelCapture carries one negotiated CONNECT tunnel through capture or
@@ -160,7 +160,7 @@ func (n *Netplane) connectCapture(ep *captureEndpoint, w http.ResponseWriter, r 
 // HTTP CONNECT request and a SOCKS5 CONNECT handshake. Uncaptured hosts relay
 // raw; captured hosts serve plain HTTP when the client does not open TLS, and
 // are MITM'd when the first byte is a TLS handshake.
-func (n *Netplane) tunnelCapture(ep *captureEndpoint, conn *bufferedConn, target, host, port string, ctx context.Context) {
+func (n *Netplane) tunnelCapture(ep *captureEndpoint, accepted *captureConn, conn *bufferedConn, target, host, port string) {
 	if captureTargetIsSelf(ep, host, port) {
 		// SOCKS CONNECT requests reach this path without serveCapture's
 		// guard. A tunnel back into this same listener would recurse without
@@ -168,8 +168,20 @@ func (n *Netplane) tunnelCapture(ep *captureEndpoint, conn *bufferedConn, target
 		// is no HTTP layer to carry an error body; the refusal is the close.
 		return
 	}
+	ctx := context.Background()
 	if !n.captureHost(ep, host, port) {
-		_ = passthrough(ctx, conn, target)
+		upstream, err := dialTunnel(ctx, target)
+		if err != nil {
+			return
+		}
+		defer upstream.Close()
+		// The shared Mac proxy can carry host applications' long-lived
+		// connections. After the system proxy is restored, an established
+		// tunnel outside capture still belongs to its peers and the Engine.
+		if ep.port == MacProxyPort && ep.releaseConn(accepted) {
+			ctx = n.capture.macTunnelContext
+		}
+		relayTunnel(ctx, conn, upstream)
 		return
 	}
 	first, err := conn.reader.Peek(1)

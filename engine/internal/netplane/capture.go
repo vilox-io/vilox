@@ -18,14 +18,16 @@ import (
 )
 
 type capturePlane struct {
-	mu              sync.Mutex
-	proxyMu         sync.Mutex
-	workspaces      map[string]*captureWorkspace
-	devices         map[string]*captureDevice
-	endpoints       map[string]*captureEndpoint
-	deviceAttempts  map[string]*captureAttempt
-	mockStates      map[string]*mockSequenceState
-	macProxyStarted bool
+	mu               sync.Mutex
+	proxyMu          sync.Mutex
+	workspaces       map[string]*captureWorkspace
+	devices          map[string]*captureDevice
+	endpoints        map[string]*captureEndpoint
+	deviceAttempts   map[string]*captureAttempt
+	mockStates       map[string]*mockSequenceState
+	macProxyStarted  bool
+	macTunnelContext context.Context
+	stopMacTunnels   context.CancelFunc
 }
 
 type mockSequenceState struct {
@@ -129,6 +131,16 @@ func (ep *captureEndpoint) ownConn(conn net.Conn) *captureConn {
 	return owned
 }
 
+func (ep *captureEndpoint) releaseConn(conn *captureConn) bool {
+	ep.mu.Lock()
+	defer ep.mu.Unlock()
+	if ep.closed {
+		return false
+	}
+	delete(ep.conns, conn)
+	return true
+}
+
 func (c *captureConn) Close() error {
 	c.once.Do(func() {
 		c.closeErr = c.Conn.Close()
@@ -155,12 +167,15 @@ func (ep *captureEndpoint) close() error {
 }
 
 func newCapturePlane() *capturePlane {
+	macTunnelContext, stopMacTunnels := context.WithCancel(context.Background())
 	return &capturePlane{
-		workspaces:     map[string]*captureWorkspace{},
-		devices:        map[string]*captureDevice{},
-		endpoints:      map[string]*captureEndpoint{},
-		deviceAttempts: map[string]*captureAttempt{},
-		mockStates:     map[string]*mockSequenceState{},
+		workspaces:       map[string]*captureWorkspace{},
+		devices:          map[string]*captureDevice{},
+		endpoints:        map[string]*captureEndpoint{},
+		deviceAttempts:   map[string]*captureAttempt{},
+		mockStates:       map[string]*mockSequenceState{},
+		macTunnelContext: macTunnelContext,
+		stopMacTunnels:   stopMacTunnels,
 	}
 }
 
@@ -1037,5 +1052,6 @@ func (n *Netplane) closeCapture() error {
 	for _, ep := range endpoints {
 		result = errors.Join(result, ep.close())
 	}
+	n.capture.stopMacTunnels()
 	return result
 }

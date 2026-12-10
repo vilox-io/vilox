@@ -126,14 +126,3 @@ func dialSocksTunnel(ctx context.Context, upstream *url.URL, address string) (ne
 	// timeout still bounding the blocking connect.
 	return xproxy.Dial(ctx, "tcp", address)
 }
-
-// passthrough relays an undecrypted tunnel until either side closes.
-func passthrough(ctx context.Context, source net.Conn, address string) error {
-	upstream, err := dialTunnel(ctx, address)
-	if err != nil {
-		return err
-	}
-	defer upstream.Close()
-	relayTunnel(ctx, source, upstream)
-	return nil
-}

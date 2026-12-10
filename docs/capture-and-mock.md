@@ -13,6 +13,7 @@ Vilox 的抓包只用系统代理加一张 Vilox CA。没有设备端 VPN，没�
 ## 边界与代价
 
 - iOS 模拟器抓包把 Mac 系统代理指向 Vilox，**Mac 本机的流量也会经过 Vilox**。域名在抓包范围内的 Mac 进程（浏览器、curl、其他工具的 SDK）会被 Vilox CA 解密；客户端不信任 Vilox CA 时这些连接直接失败，与 Charles、Proxyman 的系统代理模式一致。域名不在范围内的流量原样转发。
+- 结束 iOS 模拟器抓包时，Vilox 先恢复 Mac 代理，再停止接受新连接。已建立且位于抓包范围外的 HTTP CONNECT 和 SOCKS 隧道继续转发，直至通信方断开或 Engine 退出。
 - 明文 `http://` 与 `https://` 是两条边界。配置了 `https://api.example.com` 的 URL 后，同主机走 `http://` 的明文流量不会被记录；要记录明文流量需要单独的 `http://` 条目，或使用不带 scheme 的裸主机名/`host:port` 条目（匹配所有 scheme）。
 - 工作区的抓包范围留空时**默认什么都不抓**，只有启用的 Mock 规则匹配的主机才会被拦截。这是 2026-12-04 之后的行为；更早的版本留空时 Mac 系统代理入口会解密全部域名。
 
