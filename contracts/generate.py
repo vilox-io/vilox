@@ -218,6 +218,33 @@ for platform,patterns in native_patterns.items():
  elif platform=='ios':content=header+'enum NativeIdentity { static let schemaHash="'+native_digest+'"; static let sourceHash="'+source_hash+'" }\n'
  else:content=header+'export class NativeIdentity { static readonly schemaHash: string="'+native_digest+'"; static readonly sourceHash: string="'+source_hash+'"; }\n'
  out[identity_paths[platform]]=content.encode()
+# Android package installs reject lower versionCodes as downgrades, while the
+# engine skips preparation only when the installed code equals the artifact's.
+# Bind one monotonic sequence to the executor source identity: rebuilding
+# identical source keeps the same code, and every real executor change advances
+# it by exactly one. The floor sits above the epoch-second codes emitted by
+# older builds so devices can upgrade without uninstalling first.
+android_version_path='device/android/app/executor-version.properties'
+android_version_floor=2_000_000_000
+android_version_ceiling=2_100_000_000
+previous_version={}
+if (ROOT/android_version_path).is_file():
+ for number,line in enumerate((ROOT/android_version_path).read_text().splitlines(),1):
+  key,separator,value=line.strip().partition('=')
+  if not separator:sys.exit(f'Invalid executor version line {number}: {android_version_path}')
+  previous_version[key.strip()]=value.strip()
+try:
+ previous_code=int(previous_version.get('versionCode',android_version_floor))
+except ValueError:sys.exit('Invalid executor versionCode: '+android_version_path)
+if not android_version_floor<=previous_code<=android_version_ceiling:
+ sys.exit('Executor versionCode is outside the supported monotonic range: '+android_version_path)
+if (ROOT/android_version_path).is_file() and previous_version.get('sourceHash')!=native_hashes['android']:
+ android_version_code=previous_code+1
+else:
+ android_version_code=previous_code
+if android_version_code>android_version_ceiling:
+ sys.exit('Executor versionCode range exhausted; rotate the package identity deliberately')
+out[android_version_path]=('versionCode='+str(android_version_code)+'\nsourceHash='+native_hashes['android']+'\n').encode()
 out['contracts/generated/native-source-manifest.json']=(json.dumps(native_manifest,indent=2)+'\n').encode()
 native_go='\nvar NativeSourceHashes=map[string]string{'+','.join(json.dumps(k)+':'+json.dumps(v) for k,v in native_hashes.items())+'}\n'
 out['engine/contracts/generated.go']=subprocess.run(['gofmt'],input=out['engine/contracts/generated.go']+native_go.encode(),stdout=subprocess.PIPE,check=True).stdout

@@ -1,10 +1,10 @@
 {
   "android": {
-    "sourceHash": "7be81383af7b93157a84f674cd9a0bcd794424afdf3d3138dca6765a4edf978c",
+    "sourceHash": "3aa5e24ada6f66f1b93c114fd2252a26ab70d53dca882b2c552693a7bdb42957",
     "files": [
       {
         "path": "device/android/app/build.gradle.kts",
-        "sha256": "72535f0e760c8298039d35ab0e6651fd4de8e80db33004a25800789dbdeed547"
+        "sha256": "a89a76f031b23c24b7826db976522066caf63b4bc2b63bd8908ca8147bcff4bf"
       },
       {
         "path": "device/android/app/src/main/AndroidManifest.xml",
@@ -145,7 +145,7 @@
     ]
   },
   "ios": {
-    "sourceHash": "d1e7bd043e4577f1c061790ebcf554994a5255be6afb98ab20344467749ac129",
+    "sourceHash": "5a6eb4a6a948cd3a1fb74df86e55bdc1c8c2f8611e374cf7b0cbc1d5507e7318",
     "files": [
       {
         "path": "device/ios/Assets.xcassets/AppIcon.appiconset/Contents.json",
@@ -177,7 +177,7 @@
       },
       {
         "path": "device/ios/Runner/NativeExecutor.swift",
-        "sha256": "3bc8470651a0e41eaa31ddf39e06246ed0497865e36e76e0b878b01cda4d909b"
+        "sha256": "b5772d236ac38135c21f9252fac83c912e44df441985f1e880a222afe98b0d19"
       },
       {
         "path": "device/ios/Runner/NativeReadError.swift",
@@ -189,7 +189,7 @@
       },
       {
         "path": "device/ios/Runner/NativeServer.swift",
-        "sha256": "15f754ae2b0c2fc379616687e2c392a354aba4d70e945e28a8907face6d67d91"
+        "sha256": "954faf33d7811dbee1993872757e184a1cf41066cfe240b750f72c8975b23d51"
       },
       {
         "path": "device/ios/Runner/ViloxAutomationTests.swift",

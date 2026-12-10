@@ -19,6 +19,7 @@ import tempfile
 import time
 import zipfile
 import uuid
+from android_signing import resolve_android_signing, signing_environment, verify_android_apk
 from plugin_licenses import supplement_license
 from local_signing import (cli_signing_subject, require_idle, require_local_update, require_signature_update,
                            runtime_signing, sign_binaries, signing_selection, verify_binaries)
@@ -347,12 +348,17 @@ def _build_plugin(output, work, build_id, selection, sign_identity, without_ios_
     gradle = ROOT / '.toolchains/gradle-8.13/bin/gradle'
     if not gradle.is_file():
         raise SystemExit('Pinned Gradle 8.13 is required to build current Android sources')
+    android_signing = resolve_android_signing()
     android_environment = dict(environment)
     android_environment.setdefault('ANDROID_HOME', str(Path.home() / 'Android/sdk'))
-    android_command = [gradle, '-p', android, ':app:assembleDebug', '--no-daemon']
+    android_environment.update(signing_environment(android_signing))
+    android_command = [gradle, '-p', android, ':app:assembleRelease', '--no-daemon']
     with (output / 'android-build.log').open('wb') as log:
         run(android_command, env=android_environment, stdout=log, stderr=subprocess.STDOUT)
-    shutil.copy2(android / 'app/build/outputs/apk/debug/app-debug.apk', native / 'vilox-device.apk')
+    release_apk = android / 'app/build/outputs/apk/release/app-release.apk'
+    if not release_apk.is_file():
+        raise SystemExit('Android release build did not produce app-release.apk')
+    shutil.copy2(release_apk, native / 'vilox-device.apk')
     expected_schema = digest(ROOT / 'contracts/generated/native-schema.json')
     with zipfile.ZipFile(native / 'vilox-device.apk') as archive:
         if hashlib.sha256(archive.read('assets/schema.json')).hexdigest() != expected_schema:
@@ -363,11 +369,19 @@ def _build_plugin(output, work, build_id, selection, sign_identity, without_ios_
                          key=lambda path: tuple(int(part) for part in path.parent.name.split('.')))
     if not build_tools:
         raise SystemExit('Android aapt required to verify actual APK package identities')
+    executor_version = {}
+    for line in (android / 'app/executor-version.properties').read_text().splitlines():
+        key, separator, value = line.partition('=')
+        if separator:
+            executor_version[key.strip()] = value.strip()
     for name, package in [('vilox-device.apk', 'dev.vilox.mobile')]:
         badging = subprocess.check_output([str(build_tools[-1]), 'dump', 'badging', str(native / name)], text=True)
         actual_package = re.match(r"package: name='([^']+)' versionCode='([0-9]+)' versionName='([^']*)'", badging)
         if not actual_package or actual_package[1] != package:
             raise SystemExit('Actual APK package identity differs: ' + name)
+        if actual_package[2] != executor_version.get('versionCode'):
+            raise SystemExit('Actual APK versionCode differs from the generated executor version: ' + name)
+    android_signer = verify_android_apk(android_signing, native / 'vilox-device.apk')
     # Harmony executor: both HAPs of one executor share a version code, built
     # unsigned. Device preparation signs frozen copies with the operator's own
     # DevEco debug material on the machine that runs the engine; no publisher
@@ -430,7 +444,9 @@ def _build_plugin(output, work, build_id, selection, sign_identity, without_ios_
     configure_entry(plugin, runtime)
     receipt = {'status': 'built', 'plugin': str(plugin), 'version': version, 'buildId': build_id,
                'nativeQualificationAccepted': False, 'productionSigned': False,
-               'developmentSigningPerformed': bool(sign_identity), 'localSigning': signing}
+               'developmentSigningPerformed': bool(sign_identity), 'localSigning': signing,
+               'androidExecutorVersionCode': int(executor_version['versionCode']),
+               'androidExecutorSignerSha256': android_signer}
     verify(plugin)
     write_json(output / 'build-receipt.json', receipt)
     print(json.dumps(receipt))

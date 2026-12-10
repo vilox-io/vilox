@@ -34,6 +34,48 @@ the *signing itself* during `vilox device prepare`; it cannot create an Apple
 or Huawei account for you, register your device in their backend, or accept
 the on-device trust prompt. Those three are always manual, for everyone.
 
+## Android executor signing
+
+Android executors are **release-signed by Vilox**, not by the device owner.
+Every payload carries one APK signed with the Vilox Android release key, so
+there is no per-device signing configuration and no Android section in
+`device-signing.json`. The keystore is still publisher material: it never
+enters the repository or a public payload, and losing it prevents existing
+installs from accepting future executor updates.
+
+For a development machine, create the ignored local identity once:
+
+```sh
+python3 scripts/prepare-android-signing.py
+```
+
+This writes `.toolchains/android/vilox-release.jks` and its `0600`
+`signing.properties`. Both are gitignored. The release workflow instead reads
+GitHub Actions secrets:
+
+| Secret | Value |
+|---|---|
+| `VILOX_ANDROID_KEYSTORE_BASE64` | base64-encoded release keystore |
+| `VILOX_ANDROID_KEYSTORE_PASSWORD` | keystore password |
+| `VILOX_ANDROID_KEY_PASSWORD` | key password (may equal the keystore password) |
+
+The local script prints the certificate SHA-256 fingerprint. `packaging/plugin.py`
+verifies the built APK against that key and records the fingerprint in
+`build-receipt.json`; a build signed by any other key is rejected.
+
+An executor previously installed with the Android debug key cannot be
+updated in place by the release-signed payload. Android reports
+`ANDROID_EXECUTOR_SIGNATURE_MISMATCH` and preparation stops. Uninstall
+`dev.vilox.mobile` explicitly, then prepare again:
+
+```sh
+adb uninstall dev.vilox.mobile
+# or: vilox app uninstall --device DEVICE_ID --app dev.vilox.mobile
+```
+
+Vilox never uninstalls the executor automatically: that discards the package
+trust decision on the user's device and must remain an explicit choice.
+
 ---
 
 ## Part 1 — iOS physical device
@@ -198,6 +240,7 @@ failures:
 | `HARMONY_SIGNING_PROFILE_EXPIRED` | profile out of date | regenerate it |
 | `HARMONY_SIGNING_KEYSTORE_PASSWORD_INVALID` / `HARMONY_SIGNING_KEY_PASSWORD_INVALID` | wrong password | re-check plaintext vs encrypted form and `materialDir` |
 | `HARMONY_HAP_INSTALL_REJECTED` | a bundle signed under a different identity is already installed | uninstall it explicitly, then re-prepare |
+| `ANDROID_EXECUTOR_SIGNATURE_MISMATCH` | the installed `dev.vilox.mobile` was signed with a different key | uninstall `dev.vilox.mobile` explicitly, then prepare again |
 
 This table is not exhaustive; see [Device setup](devices.md) and the actual
 error message for less common validation and tool failures.

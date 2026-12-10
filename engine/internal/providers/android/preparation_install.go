@@ -40,12 +40,18 @@ func (p *Provider) preparationInstall(ctx context.Context, r contracts.Preparati
 	user := providers.BindingString(r, "androidUserId")
 	out, err := transport.run(ctx, []string{"install", "-r", "--user", user, snapshot}, 2*time.Minute)
 	if err != nil {
+		if androidSignatureConflict(installFailureText(err)) {
+			return providers.PreparationResult{}, errors.New(androidExecutorSignatureMismatch)
+		}
 		if blocked, detectErr := androidInstallAuthorizationBlocked(ctx, transport); detectErr == nil && blocked {
 			return providers.PreparationResult{}, errors.New("ANDROID_INSTALL_AUTHORIZATION_REQUIRED")
 		}
 		return providers.PreparationResult{}, err
 	}
 	if !installSucceeded(out) {
+		if androidSignatureConflict(string(out)) {
+			return providers.PreparationResult{}, errors.New(androidExecutorSignatureMismatch)
+		}
 		if strings.Contains(string(out), "INSTALL_FAILED_ABORTED") || strings.Contains(string(out), "User rejected permissions") {
 			return providers.PreparationResult{}, errors.New("ANDROID_INSTALL_AUTHORIZATION_REQUIRED")
 		}
@@ -55,6 +61,26 @@ func (p *Provider) preparationInstall(ctx context.Context, r contracts.Preparati
 		return providers.PreparationResult{}, errors.New(strings.TrimSpace(string(out)))
 	}
 	return providers.PreparationResult{}, nil
+}
+
+const androidExecutorSignatureMismatch = "ANDROID_EXECUTOR_SIGNATURE_MISMATCH the installed dev.vilox.mobile package uses a different signing key; uninstall it explicitly with `adb uninstall dev.vilox.mobile` or `vilox app uninstall --device DEVICE_ID --app dev.vilox.mobile`, then prepare the device again"
+
+// A cross-key executor update is a package-manager refusal, not a device
+// failure. Report the ownership decision explicitly and never uninstall on the
+// user's behalf: uninstalling the executor discards the trust decision they
+// already made for that package.
+func androidSignatureConflict(output string) bool {
+	return strings.Contains(output, "INSTALL_FAILED_UPDATE_INCOMPATIBLE") ||
+		strings.Contains(output, "INSTALL_PARSE_FAILED_INCONSISTENT_CERTIFICATES") ||
+		strings.Contains(output, "signatures do not match previously installed version")
+}
+
+func installFailureText(err error) string {
+	var failure *providers.CommandError
+	if errors.As(err, &failure) {
+		return string(failure.Stdout) + string(failure.Stderr)
+	}
+	return ""
 }
 
 // androidInstallAuthorizationBlocked recognizes the platform package

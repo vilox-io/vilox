@@ -5,7 +5,7 @@
   "nativeProtocolVersion": "2.0.0",
   "files": {
     "contracts/generated/operations.md": "9ff8f8e67e51f43146d745a54ea963d1dbba0ad0f231692917740b9a2a54b6c5",
-    "engine/contracts/generated.go": "8a610cc3b1b6f279820c82cb7fc27aad887b878c30749a51570dc73ff733b715",
+    "engine/contracts/generated.go": "2296590f87faa3260cd2cfe879ccdab5d4b38f1446f6b50159ec119a8840760c",
     "engine/contracts/schema.json": "731c2911511a2db892dc9883d0a070178414df33c06fd336436f1335adc41ef5",
     "contracts/generated/protocol.ts": "6f40fa802ee1e621b91fe3fda51ec1992b68a28d8955ef206e547560e6d14b6a",
     "contracts/generated/schema.json": "731c2911511a2db892dc9883d0a070178414df33c06fd336436f1335adc41ef5",
@@ -19,9 +19,10 @@
     "device/ios/Shared/schema.json": "b1d423c40996bff70e8b58077042893e7be9ee65fbd342937c071046b50ffadd",
     "device/harmony/entry/src/main/ets/protocol/Generated.ets": "7a6eda845b069243b0ca7df10a688ca035680cb85126ebad68c302b4d8d75f7a",
     "device/harmony/entry/src/main/resources/rawfile/schema.json": "b1d423c40996bff70e8b58077042893e7be9ee65fbd342937c071046b50ffadd",
-    "device/android/app/src/main/java/dev/vilox/mobile/NativeIdentity.kt": "50b2a95ccc5001d3968b4c20767121167a9e6ba28ca14e2433c81a42fbb9370a",
-    "device/ios/Shared/NativeIdentity.swift": "65ac4d7ee6969d0801142bd3075f5bae969c0d37b091a8a00b49a5c94c2151ee",
+    "device/android/app/src/main/java/dev/vilox/mobile/NativeIdentity.kt": "7b64ecf3f2333abd9fa4f29ee1179541097ceb2d605bc018f236d5b07cc79961",
+    "device/ios/Shared/NativeIdentity.swift": "4ed97fbce256d02ca052b4c0e2437066588cc3cf79baf3680c1db77c0bd88b67",
     "device/harmony/entry/src/main/ets/native/NativeIdentity.ets": "86992b02d765dbdfa3a6a25b898478d35c30077fc90b2f72853e6a6c2443f4da",
-    "contracts/generated/native-source-manifest.json": "63c261723a717c1bac3272f4d6b3da4e03e9f88a072bf51f29af0855f178d613"
+    "device/android/app/executor-version.properties": "44a74bce7bb1e64d4781647128530232177edf2dbed473581aade55401847bd8",
+    "contracts/generated/native-source-manifest.json": "750097cdd98962f93813f27da73c9946fd0a5b9433508baa685fd59cab157989"
   }
 }

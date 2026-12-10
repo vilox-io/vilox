@@ -21,10 +21,13 @@ target/
 .cxx/
 build/
 local.properties
+/device/android/signing.properties
 .hvigor/
 oh_modules/
 *.hap
 *.apk
+*.jks
+*.keystore
 *.dmg
 *.app/
 *.xcresult/

@@ -86,6 +86,8 @@ prepare 时 vilox 先验证描述文件本身，再做四项检查：类型必�
 
 **iOS**：真机执行器（Runner）未签名发布。`identity` 是 keychain 里的 Apple Development 证书名（用 Xcode 登录开发者账号后即存在），`profile` 是覆盖目标设备的开发描述文件：其 `application-identifier` 必须精确是 `<team>.dev.vilox.automation.xctrunner`，`ProvisionedDevices` 含目标设备 UDID，且证书被描述文件授权。用 Xcode 的 automatically manage signing 在一台已登记设备上跑一次任意 App 即可让 Xcode 生成这些材料，或手动在 developer.apple.com 创建精确 App ID 的描述文件。prepare 把冻结副本重签并验证，载荷原件永不修改；描述文件过期、不含该设备、App ID 不匹配或证书未被授权时报 `IOS_SIGNING_PROFILE_DEVICE_NOT_COVERED` 等具体错误码。
 
+**Android**：执行器由 vilox 固定 release key 统一签名，设备端不需要任何签名材料。versionCode 与执行器源码身份绑定：同一源码重复构建保持同号，prepare 直接跳过安装；执行器真的变化时才单调 +1。旧 debug key 安装不能跨签名覆盖，prepare 报 `ANDROID_EXECUTOR_SIGNATURE_MISMATCH`，需显式卸载 `dev.vilox.mobile` 后重新 prepare，vilox 不会自动卸载。
+
 **模拟器**：iOS 模拟器执行器用 ad-hoc 签名（不需要任何材料）；Android 不需要签名材料；鸿蒙模拟器遵循华为平台规则，直接安装未签名执行器 HAP，也不需要任何签名材料。只有鸿蒙**真机**才需要配置上述材料并走本机加签。
 
 prepare 的其余行为不变：鸿蒙两 HAP 同版本单调递增，已在设备上的同版本跳过安装；签名身份变化导致系统拒绝时报 `HARMONY_HAP_INSTALL_REJECTED`，不会自动卸载（卸载丢弃用户信任，只能显式决定）。

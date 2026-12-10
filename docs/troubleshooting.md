@@ -20,6 +20,12 @@
 
 按需启动的 Engine 从启动它的进程继承 SDK 路径。macOS 登录服务则在执行 `vilox service install` 时把该路径写入 plist。修改路径后，等当前工作结束，再从已导出新值的终端重新安装登录服务。`HDC_HOME` 仍可作为指向 `hdc` 所在目录的输入，新环境统一用 `OHOS_BASE_SDK_HOME`。
 
+### `ANDROID_EXECUTOR_SIGNATURE_MISMATCH`
+
+来源：`engine/internal/providers/android/preparation_install.go`。
+
+设备上已装的 `dev.vilox.mobile` 与当前 payload 的签名密钥不同，Android 包管理器拒绝覆盖。旧版本用 Android debug key 签名，新版本改用 vilox 固定 release key，首次迁移会命中这个错误。vilox 不会自动卸载；确认工作区的执行器状态可以丢弃后，显式执行 `adb uninstall dev.vilox.mobile` 或 `vilox app uninstall --device DEVICE_ID --app dev.vilox.mobile`，再重新 `vilox device prepare`。
+
 ### `DEVICE_BUSY`
 
 来源：`engine/internal/occupy/occupy.go`。
