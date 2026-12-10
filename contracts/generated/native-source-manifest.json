@@ -226,7 +226,7 @@
     ]
   },
   "harmony": {
-    "sourceHash": "bfdb8fb78c4df2e300ca24bd93b6f20d38e9f965b8fb2185eb7f8a2528ae5954",
+    "sourceHash": "6898e3d0b3f7ca85ab49c98e0c6c06cc1a97b8a181fff0cbf657817707081493",
     "files": [
       {
         "path": "device/harmony/AppScope/app.json5",
@@ -262,7 +262,7 @@
       },
       {
         "path": "device/harmony/entry/src/main/ets/native/ComponentChanges.ets",
-        "sha256": "3bb3a52fd96da718a771454fd57dff2ceb54697952274b1e1e3decac3d9d7a73"
+        "sha256": "98a1954c04a1821342e9e346f70c16b057b0d3da8f618618b921c1a775c49ba6"
       },
       {
         "path": "device/harmony/entry/src/main/ets/native/Connection.ets",
@@ -270,7 +270,7 @@
       },
       {
         "path": "device/harmony/entry/src/main/ets/native/DirectUiTest.ets",
-        "sha256": "b1db9d9a702c3f7bc31fbd109bc8885df520e0a236609d042e398475711661b2"
+        "sha256": "ec9a3f6988ba6ff7137343c1e8dbc7d095864e085ce3d758142948b2a9636f54"
       },
       {
         "path": "device/harmony/entry/src/main/ets/native/EditorLayout.ets",

@@ -69,13 +69,16 @@ export class DirectUiTest implements UiTestBackend {
     }
     await this.session.changes.arm(async (kind: number): Promise<void> => {
       await this.invoke('UIEventObserver.once', async (): Promise<void> => {
-        this.session.observer!.once('componentEventOccur', kind as ComponentEventType,
-          { timeout: componentSubscriptionTimeout }, (event: UIElementInfo): void => {
-            if (event.componentEventType === kind) { this.session.changes.receive(kind); }
-          });
+        this.subscribe(kind);
       });
-    });
+    }, (kind: number): void => { this.subscribe(kind); });
     return this.session.changes.token();
+  }
+  private subscribe(kind: number): void {
+    this.session.observer!.once('componentEventOccur', kind as ComponentEventType,
+      { timeout: componentSubscriptionTimeout }, (event: UIElementInfo): void => {
+        if (event.componentEventType === kind) { this.session.changes.receive(kind); }
+      });
   }
   async waitForChange(token: string, maximumMs: number): Promise<void> {
     await this.session.changes.wait(token, maximumMs);

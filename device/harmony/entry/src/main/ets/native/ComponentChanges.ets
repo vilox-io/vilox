@@ -4,11 +4,16 @@
 // advances it and never completes an Act condition.
 export class ComponentChanges {
   private pending: Array<boolean> = [false, false, false, false, false];
+  private replacing: Array<boolean> = [false, false, false, false, false];
   private tokenValue: number = 0;
   private wake?: () => void;
-  async arm(install: (kind: number) => Promise<void>): Promise<void> {
+  private install?: (kind: number) => Promise<void>;
+  private rearm?: (kind: number) => void;
+  async arm(install: (kind: number) => Promise<void>, rearm?: (kind: number) => void): Promise<void> {
+    this.install = install;
+    this.rearm = rearm;
     for (let kind = 1; kind <= this.pending.length; kind++) {
-      if (this.pending[kind - 1]) { continue; }
+      if (this.pending[kind - 1] || this.replacing[kind - 1]) { continue; }
       this.pending[kind - 1] = true;
       try { await install(kind); }
       catch (error) { this.pending[kind - 1] = false; throw error as Error; }
@@ -16,9 +21,25 @@ export class ComponentChanges {
   }
   receive(kind: number): void {
     if (!Number.isInteger(kind) || kind < 1 || kind > this.pending.length || !this.pending[kind - 1]) { return; }
+    if (this.replacing[kind - 1]) {
+      this.tokenValue++;
+      if (this.wake !== undefined) { this.wake(); }
+      return;
+    }
     this.pending[kind - 1] = false;
+    this.resume(kind);
     this.tokenValue++;
     if (this.wake !== undefined) { this.wake(); }
+  }
+  private resume(kind: number): void {
+    if (this.install === undefined) { this.replacing[kind - 1] = false; return; }
+    this.pending[kind - 1] = true;
+    this.replacing[kind - 1] = true;
+    try {
+      if (this.rearm !== undefined) { this.rearm(kind); this.replacing[kind - 1] = false; return; }
+      this.install(kind).then((): void => { this.replacing[kind - 1] = false; })
+        .catch((): void => { this.pending[kind - 1] = false; this.replacing[kind - 1] = false; });
+    } catch (error) { this.pending[kind - 1] = false; this.replacing[kind - 1] = false; }
   }
   token(): string { return String(this.tokenValue); }
   async wait(token: string, maximumMs: number): Promise<void> {
