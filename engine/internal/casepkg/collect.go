@@ -450,7 +450,7 @@ func conventionalAssetPath(value string) bool {
 	}
 	parts := strings.Split(value, "/")
 	for _, part := range parts[:len(parts)-1] {
-		if part == "data" || part == "fixtures" || part == "assets" || strings.HasSuffix(part, "-assets") {
+		if part == "data" || part == "fixtures" || part == "inputs" || part == "assets" || strings.HasSuffix(part, "-assets") {
 			return true
 		}
 	}
