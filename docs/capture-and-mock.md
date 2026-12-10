@@ -21,13 +21,15 @@ Vilox 的抓包只用系统代理加一张 Vilox CA。没有设备端 VPN，没�
 | 设备 | 谁设置代理 | 设备上填什么 |
 | --- | --- | --- |
 | Android 模拟器 | Engine 自动写入系统代理（`settings put global http_proxy`），并做 `adb reverse` 让设备回连 Mac | 无需手工填 |
-| Android 真机 | 手工，或使用设备上的代理设置工具 | Wi-Fi 代理填 Mac 局域网 IP + 设备端口 |
+| Android 真机 | Engine 自动写入系统代理（`settings put global http_proxy`） | 无需手工填 |
 | iOS 模拟器 | Engine 运行期间临时把 Mac 系统代理指向自己，结束恢复原值 | 无需手工填 |
 | iOS 真机 | 手工 | Wi-Fi 代理填 Mac 局域网 IP + 设备端口 |
 | HarmonyOS 模拟器 | Engine 建立固定端口反向映射（`hdc rport`），结束撤销 | WLAN 代理填 `127.0.0.1:<端口>` |
 | HarmonyOS 真机 | 手工 | WLAN 代理填 Mac 局域网 IP + 设备端口 |
 
 `vilox device list` 输出里每台设备的 `proxy.address` 和 `proxy.hint` 会给出当前应填的地址和提示。运行中 Mac 系统代理被别的程序改走，Engine 报 `MAC_PROXY_TAKEN_OVER` 并停止抓包，不抢回。
+
+Android 自动代理在写入前把设备原有 `http_proxy` 保存到 Engine 状态目录的 `device_proxy.json`，停止时恢复原值；原值为空或 `:0` 才写回 `:0`。如果 Engine 异常退出，设备上的代理会残留，下一次抓包启动会识别 Vilox 自己写入的值并复用保存的原值，不会把残留值当成用户代理。写入完成后 Engine 会从设备侧探测一次 capture 监听的 CA 端点；设备与 Mac 不在同一网段或 Mac 局域网 IP 已变化时，启动会报 `ANDROID_PROXY_UNREACHABLE`，而不是静默抓到零流量。设备没有 `nc` 时跳过探测并记录警告。
 
 ## CA
 

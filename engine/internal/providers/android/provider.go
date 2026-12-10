@@ -16,9 +16,12 @@ import (
 type Provider struct {
 	*providers.PlatformProvider
 	ExecutorArtifact string
-	consoleLocks     sync.Map
-	proxyMu          sync.Mutex
-	proxyPorts       map[string]int
+	// StateRoot is the Engine state directory. Device proxy state is stored
+	// next to netplane's ports.json so it survives an Engine restart.
+	StateRoot    string
+	consoleLocks sync.Map
+	proxyMu      sync.Mutex
+	proxyPorts   map[string]int
 }
 
 func New(tool string, r *providers.AgentRegistry, executorArtifact string) *Provider {
@@ -26,6 +29,11 @@ func New(tool string, r *providers.AgentRegistry, executorArtifact string) *Prov
 		PlatformProvider: &providers.PlatformProvider{Name: "android", Tool: tool, Registry: r},
 		ExecutorArtifact: executorArtifact,
 		proxyPorts:       map[string]int{},
+	}
+	if r != nil && r.Root != "" {
+		// Registry.Root is <engine root>/preparation; proxy state belongs to
+		// the Engine state root alongside netplane's ports.json.
+		p.StateRoot = filepath.Dir(r.Root)
 	}
 	p.DialAgent = p.openNativeAgent
 	p.RuntimeBoot = func(ctx context.Context, device contracts.Device, _ contracts.NativeHello) (providers.RuntimeBootIdentity, error) {
