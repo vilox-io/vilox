@@ -1725,6 +1725,11 @@
           "$ref": "#/$defs/NativeActResult",
           "description": "Complete device-local Act outcome. Its effect is independent of verification or capture failure; session/action IDs must match this reply.",
           "x-preserve-presence": true
+        },
+        "networkProbe": {
+          "$ref": "#/$defs/NativeNetworkProbeResult",
+          "description": "Structured outcome for the device-scoped probeNetwork diagnostic operation.",
+          "x-preserve-presence": true
         }
       },
       "required": [
@@ -1918,6 +1923,34 @@
           }
         }
       ]
+    },
+    "NativeNetworkProbeResult": {
+      "type": "object",
+      "properties": {
+        "statusCode": {
+          "type": "integer",
+          "minimum": 100,
+          "maximum": 599
+        },
+        "bodyBytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "error": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300,
+          "description": "Stable device-local failure classification such as NSURLErrorDomain -1003, or a compact local diagnostic."
+        },
+        "contentType": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+        }
+      },
+      "required": [],
+      "additionalProperties": false,
+      "description": "Structured result for a device-originated network probe. Transport and HTTP outcomes are facts, not UI effects."
     },
     "NativeObservationRequest": {
       "type": "object",
@@ -3346,6 +3379,24 @@
       "gesture": {
         "durationMs": 300
       }
+    }
+  },
+  "x-device-operations": {
+    "probeNetwork": {
+      "type": "object",
+      "properties": {
+        "url": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2048,
+          "pattern": "^https?://"
+        }
+      },
+      "required": [
+        "url"
+      ],
+      "additionalProperties": false,
+      "description": "One device-scoped network diagnostic request issued by the executor itself. It is not a UI input, requires no app scope, and exists so platforms can verify externally supplied network configuration."
     }
   }
 }

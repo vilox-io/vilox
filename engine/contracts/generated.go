@@ -4,8 +4,8 @@ package contracts
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "67c56fe91712ad83411184751bd6dbb90e50f994929bd1127ca620e84ff68b10"
-const NativeSchemaHash = "9c9253fac2372845df9fdb836112371fd0451df68e67aaa35024055f9fdb1e9c"
+const SchemaHash = "731c2911511a2db892dc9883d0a070178414df33c06fd336436f1335adc41ef5"
+const NativeSchemaHash = "b1d423c40996bff70e8b58077042893e7be9ee65fbd342937c071046b50ffadd"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
 const RPCResponseBytes = 67108864
@@ -1654,12 +1654,13 @@ type NativeCommand struct {
 	TimeoutMs       int64             `json:"timeoutMs"`
 }
 type NativeExecutionReply struct {
-	RequestID string           `json:"requestId"`
-	SessionID string           `json:"sessionId"`
-	Status    string           `json:"status"`
-	Code      string           `json:"code,omitempty,omitzero"`
-	Partial   bool             `json:"partial,omitempty,omitzero"`
-	Act       *NativeActResult `json:"act,omitempty,omitzero"`
+	RequestID    string                    `json:"requestId"`
+	SessionID    string                    `json:"sessionId"`
+	Status       string                    `json:"status"`
+	Code         string                    `json:"code,omitempty,omitzero"`
+	Partial      bool                      `json:"partial,omitempty,omitzero"`
+	Act          *NativeActResult          `json:"act,omitempty,omitzero"`
+	NetworkProbe *NativeNetworkProbeResult `json:"networkProbe,omitempty,omitzero"`
 }
 type NativeExecutionStatus struct {
 	SessionID       string `json:"sessionId"`
@@ -1716,6 +1717,12 @@ type NativeNetworkInterfaces struct {
 	Status     string                   `json:"status"`
 	Interfaces []NativeNetworkInterface `json:"interfaces"`
 	ErrorCode  string                   `json:"errorCode,omitempty,omitzero"`
+}
+type NativeNetworkProbeResult struct {
+	StatusCode  int64  `json:"statusCode,omitempty,omitzero"`
+	BodyBytes   int64  `json:"bodyBytes,omitempty,omitzero"`
+	Error       string `json:"error,omitempty,omitzero"`
+	ContentType string `json:"contentType,omitempty,omitzero"`
 }
 type NativeObservationRequest struct {
 	Fields     []string              `json:"fields,omitempty,omitzero"`
@@ -2765,4 +2772,4 @@ var Methods = map[string]MethodInfo{
 	"attempt.op":             {"attempt", false, false, "required", "", "", "", "attempt.op through the authoritative Vilox Engine.", "caller", false},
 }
 
-var NativeSourceHashes = map[string]string{"android": "d7dd6dd3c86d386531bbcdc24de845cd1347eddf684f233e8604c4820f23273c", "ios": "509590aa73c0c3a303b28ea8b1ebd4042188f657ee70a1b7a983304debeb124d", "harmony": "352797057cb4e2909d775ba7636b752c9cba0a242b3c8f24507071a357206352"}
+var NativeSourceHashes = map[string]string{"android": "7be81383af7b93157a84f674cd9a0bcd794424afdf3d3138dca6765a4edf978c", "ios": "e9d2bd2338ea0d7a721c45cf226dfb1a5cc56a69a43fe62e85989304e343b834", "harmony": "ce628c99875db62af76276370b70c76f7ba4481c6c7fad97c249b694f3f0b692"}

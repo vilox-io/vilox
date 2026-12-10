@@ -440,6 +440,20 @@ type AgentRegistry struct {
 	forwards  forwardOwner
 }
 
+// ExecuteDiagnostic sends a device-scoped diagnostic input outside the test
+// evidence stream. The caller must allocate command.Sequence from the same
+// prepared-device authority used for user inputs; the executor treats every
+// execute request as the single mutation lane for its current session.
+func (r *AgentRegistry) ExecuteDiagnostic(ctx context.Context, d contracts.Device, command contracts.NativeCommand) (contracts.NativeExecutionReply, error) {
+	if command.Sequence == "" {
+		return contracts.NativeExecutionReply{}, &TransportError{Cause: errors.New("NATIVE_EXECUTION_SEQUENCE_REQUIRED")}
+	}
+	if command.RequestID == "" {
+		command.RequestID = "diagnostic-" + d.DeviceID + "-" + command.Sequence
+	}
+	return r.Execute(ctx, d, command)
+}
+
 var ErrNativeBindingUnavailable = errors.New("NATIVE_TRANSPORT_NOT_PREPARED")
 
 func NewRegistry() *AgentRegistry {

@@ -27,6 +27,7 @@ type Netplane struct {
 	Descriptors     DescriptorProvider
 	AppCommit       func(deviceID string) string
 	Descriptor      func(ctx context.Context, workspace, appCommit string) (string, error)
+	NativeSequence  func(deviceID string) (string, error)
 	ProxyPlatforms  map[string]providers.Provider
 	descriptorMu    sync.Mutex
 	descriptorCache map[string]string
@@ -51,6 +52,13 @@ func New(s *store.Store, e *evidence.Store) *Netplane {
 
 func (n *Netplane) proxyProvider(platform string) providers.Provider {
 	return n.ProxyPlatforms[platform]
+}
+
+func (n *Netplane) nextNativeSequence(deviceID string) (string, error) {
+	if n.NativeSequence == nil {
+		return "", errors.New("NATIVE_SEQUENCE_ALLOCATOR_UNAVAILABLE")
+	}
+	return n.NativeSequence(deviceID)
 }
 
 func ValidateRules(ctx context.Context, rules []Rule) error {

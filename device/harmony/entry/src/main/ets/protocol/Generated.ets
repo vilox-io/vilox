@@ -175,6 +175,7 @@ export interface NativeExecutionReply {
   code?: string;
   partial?: boolean;
   act?: NativeActResult;
+  networkProbe?: NativeNetworkProbeResult;
 }
 export interface NativeExecutionStatus {
   sessionId: string;
@@ -203,6 +204,12 @@ export interface NativeNetworkInterfaces {
   status: string;
   interfaces: Array<NativeNetworkInterface>;
   errorCode?: string;
+}
+export interface NativeNetworkProbeResult {
+  statusCode?: number;
+  bodyBytes?: number;
+  error?: string;
+  contentType?: string;
 }
 export interface NativeObservationRequest {
   fields?: Array<string>;

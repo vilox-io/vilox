@@ -984,6 +984,70 @@ final class NativeExecutor {
         return Double(deadline - now) / 1_000_000_000
     }
 
+    private func probeNetwork(_ params: [String: Any], task: ExecutionSession.Task, deadline: UInt64,
+                              completion: @escaping (NativeExecutionReply) -> Void) {
+        func finish(status: String, code: String? = nil, probe: NativeNetworkProbeResult? = nil) {
+            guard var reply = session.finish(task, status: status, code: code) else { return }
+            reply.networkProbe = probe
+            completion(reply)
+        }
+        guard let rawURL = params["url"] as? String,
+              let url = URL(string: rawURL),
+              let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
+              url.host != nil else {
+            finish(status: "rejected", code: "NATIVE_NETWORK_PROBE_REQUEST_INVALID")
+            return
+        }
+        let timeout = min(5, (try? remainingCommandTimeout(deadline)) ?? 0)
+        guard timeout > 0 else {
+            finish(status: "rejected", code: "TIMEOUT")
+            return
+        }
+        do { try checkCommand(task) }
+        catch let error as NativeActFailureError {
+            finish(status: "rejected", code: error.code)
+            return
+        } catch {
+            finish(status: "rejected", code: "NATIVE_SESSION_STOPPING")
+            return
+        }
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.requestCachePolicy = .reloadIgnoringLocalAndRemoteCacheData
+        configuration.urlCache = nil
+        configuration.httpCookieStorage = nil
+        configuration.httpShouldUsePipelining = false
+        configuration.timeoutIntervalForRequest = timeout
+        configuration.timeoutIntervalForResource = timeout
+        let probeSession = URLSession(configuration: configuration)
+        var finished = false
+        let finishProbe: (NativeNetworkProbeResult, String, String?) -> Void = { result, status, code in
+            DispatchQueue.main.async {
+                guard !finished else { return }
+                finished = true
+                probeSession.invalidateAndCancel()
+                finish(status: status, code: code, probe: result)
+            }
+        }
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: timeout)
+        request.httpMethod = "GET"
+        request.setValue("close", forHTTPHeaderField: "Connection")
+        probeSession.dataTask(with: request) { data, response, error in
+            if let error = error as NSError? {
+                finishProbe(NativeNetworkProbeResult(statusCode: nil, bodyBytes: nil,
+                    error: "\(error.domain) \(error.code)", contentType: nil), "failed", "NATIVE_NETWORK_PROBE_FAILED")
+                return
+            }
+            guard let response = response as? HTTPURLResponse else {
+                finishProbe(NativeNetworkProbeResult(statusCode: nil, bodyBytes: nil,
+                    error: "response unavailable", contentType: nil), "failed", "NATIVE_NETWORK_PROBE_FAILED")
+                return
+            }
+            finishProbe(NativeNetworkProbeResult(statusCode: Int64(response.statusCode),
+                bodyBytes: Int64(data?.count ?? 0), error: nil,
+                contentType: response.value(forHTTPHeaderField: "Content-Type")), "completed", nil)
+        }.resume()
+    }
+
     func execute(_ command: [String: Any], task: ExecutionSession.Task,
                  completion: @escaping (NativeExecutionReply) -> Void) {
         dispatchPrecondition(condition: .onQueue(.main))
@@ -995,8 +1059,14 @@ final class NativeExecutor {
         catch let error as NativeActFailureError { terminal("rejected", error.code); return }
         catch { terminal("rejected", "NATIVE_SESSION_STOPPING"); return }
         guard let deadline = task.deadline,
-              let operation = command["operation"] as? String, let params = command["params"] as? [String: Any],
-              let target = params["app"] as? String, !target.isEmpty else {
+              let operation = command["operation"] as? String, let params = command["params"] as? [String: Any] else {
+            terminal("rejected", "NATIVE_APP_OUTSIDE_SCOPE"); return
+        }
+        if operation == "probeNetwork" {
+            probeNetwork(params, task: task, deadline: deadline, completion: completion)
+            return
+        }
+        guard let target = params["app"] as? String, !target.isEmpty else {
             terminal("rejected", "NATIVE_APP_OUTSIDE_SCOPE"); return
         }
         let app = XCUIApplication(bundleIdentifier: target)

@@ -461,7 +461,9 @@ final class NativeServer {
     let command: NativeCommand
     do {
       try validator.validate("NativeCommand", request.params)
-      try validator.validate("input:" + required(request.params, "operation"), request.params["params"] ?? NSNull())
+      let operation = try required(request.params, "operation")
+      guard let prefix = validator.operationPrefix(operation) else { throw ViloxError.invalid("operation") }
+      try validator.validate(prefix + operation, request.params["params"] ?? NSNull())
       command = try JSONDecoder().decode(NativeCommand.self, from: jsonBytes(request.params))
     } catch {
       let params = request.params

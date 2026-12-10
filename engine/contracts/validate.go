@@ -90,6 +90,13 @@ func Validate(def string, value any) error {
 				return fmt.Errorf("unknown input operation")
 			}
 			doc["$ref"] = "#/x-input-operations/" + operation
+		} else if strings.HasPrefix(def, "device:") {
+			operation := strings.TrimPrefix(def, "device:")
+			operations, _ := doc["x-device-operations"].(map[string]any)
+			if operations[operation] == nil {
+				return fmt.Errorf("unknown device operation")
+			}
+			doc["$ref"] = "#/x-device-operations/" + operation
 		} else {
 			doc["$ref"] = "#/$defs/" + def
 		}

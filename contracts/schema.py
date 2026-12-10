@@ -62,8 +62,14 @@ def compile_contracts(directory: Path):
     engine_inputs = engine.get("x-input-operations", {})
     if set(native_inputs) & set(engine_inputs):
         raise ValueError("Duplicate native and Engine input operations")
+    device_operations = native.get("x-device-operations", {})
+    if set(native_inputs) & set(device_operations):
+        raise ValueError("Duplicate native input and device operations")
     engine["x-input-operations"] = {**copy.deepcopy(native_inputs), **engine_inputs}
     engine["x-platform-input-defaults"] = copy.deepcopy(native["x-platform-input-defaults"])
+    # Device-scoped diagnostics are executable by the native runtime but are
+    # deliberately absent from the public input-operation union.
+    engine["x-device-operations"] = copy.deepcopy(device_operations)
     return engine, native
 
 

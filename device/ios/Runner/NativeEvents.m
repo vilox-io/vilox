@@ -617,6 +617,18 @@ static NSDictionary *ViloxSnapshotFacts(id<XCUIElementSnapshot> snapshot, NSDict
                 if (actionability) [facts addEntriesFromDictionary:actionability];
                 else NSLog(@"Vilox native diagnostic: XCTest captured hit-point unavailable");
             }
+        } else if (ViloxWantsField(fields, @"visible")) {
+            // A batch capture that never paid the AX visibility attribute still
+            // owes its geometric consumers a layout answer. Frame-versus-viewport
+            // intersection says the element occupies screen space, never that it
+            // is unoccluded: occlusion truth belongs to the targeted re-read and
+            // the input hit-point channel, both of which still pay the attribute
+            // per target. Consumers needing unoccluded truth over the batch tree
+            // are served by capture requests that keep the attribute (the scroll
+            // visibility scope and the visible host-evaluation paths).
+            CGSize screen = UIScreen.mainScreen.bounds.size;
+            CGRect viewport = CGRectMake(0, 0, screen.width, screen.height);
+            facts[@"visible"] = @(frame.size.width > 0 && frame.size.height > 0 && CGRectIntersectsRect(frame, viewport));
         }
         return [facts copy];
     } @catch (NSException *exception) {
@@ -873,6 +885,41 @@ static NSDictionary *ViloxCandidateVisibilityAttributes(NSSet<NSString *> *field
         return [projected copy];
     } @catch (NSException *exception) {
         ViloxCaptureReject(error, @"XCTest candidate attribute projection exception"); return nil;
+    }
+}
+
+// A batch hierarchy never pays the AX visibility attribute: it costs one
+// occlusion hit-test fault per occurrence (~85% of request time on large
+// trees), while batch consumers — keyboard geometry, scroll clipping,
+// interruption visibility, readiness — read geometric layout truth. Occlusion
+// verdicts are consumed per selected target through the targeted re-read and
+// the input hit-point channel, which keep paying the attribute. Every other
+// scalar stays cached in the request, because the materialize walk reads
+// them lazily and an uncached getter would fault per node through the AX
+// bridge — the exact per-occurrence cost this projection removes.
+static NSDictionary *ViloxBatchHierarchyAttributes(NSSet<NSString *> *fields, NSDictionary *visibility, NSError **error) {
+    @try {
+        NSMutableArray<NSString *> *keyPaths = [@[@"elementType", @"identifier", @"frame", @"enabled", @"label", @"selected", @"hasKeyboardFocus",
+            @"value", @"placeholderValue"] mutableCopy];
+        Class snapshotClass = NSClassFromString(@"XCElementSnapshot");
+        NSMutableSet<NSString *> *names = [NSMutableSet new];
+        for (NSString *keyPath in keyPaths) {
+            NSSet *mapped = [snapshotClass axAttributesForElementSnapshotKeyPaths:@[keyPath] isMacOS:NO];
+            if (![mapped isKindOfClass:NSSet.class] || mapped.count == 0) {
+                ViloxCaptureReject(error, @"XCTest batch hierarchy logical attributes unavailable"); return nil;
+            }
+            [names unionSet:mapped];
+        }
+        for (id name in names) {
+            if (![name isKindOfClass:NSString.class] || [name length] == 0) {
+                ViloxCaptureReject(error, @"XCTest batch hierarchy attribute name invalid"); return nil;
+            }
+        }
+        NSMutableDictionary *projected = [visibility mutableCopy];
+        projected[@"names"] = [[names allObjects] sortedArrayUsingSelector:@selector(compare:)];
+        return [projected copy];
+    } @catch (NSException *exception) {
+        ViloxCaptureReject(error, @"XCTest batch hierarchy attribute projection exception"); return nil;
     }
 }
 
@@ -2345,6 +2392,18 @@ static id<XCUIElementSnapshot> ViloxVisibleScrollTarget(XCUIElement *element, XC
             }
             NSDictionary *visibility = nil;
             id<XCUIElementSnapshot> root = standard;
+            // A readiness batch read pays no hit points, so the per-node
+            // occlusion attribute is pure cost: the materialize walk derives
+            // geometric layout visibility instead. A complete projection
+            // still needs the precise visibility boolean gating its hit-point
+            // reads, so it keeps the attribute. Input admission's occlusion
+            // truth comes through the hit-point channel itself — visibility
+            // here is only a pre-gate — while readiness consumers (keyboard
+            // geometry, scroll clipping, interruption visibility, stability
+            // equality) read geometric layout truth. Decided by fields and
+            // binding alone, so it is visible to both the request projection
+            // and the materialize walk below.
+            BOOL batchReadiness = !(bindTargets && [fields containsObject:@"clickable"]);
             if (includeVisibility && !targeted && !scopedVisibility) {
                 if (!visibilityPlan || !bindingIndices || [fields containsObject:@"clickable"])
                     ViloxRecordScrollReadPlan(@"full", @"complete_projection", NSNotFound, NSNotFound, 1);
@@ -2364,6 +2423,8 @@ static id<XCUIElementSnapshot> ViloxVisibleScrollTarget(XCUIElement *element, XC
                 visibility = source ? ViloxVisibilityAttributes(error) : nil;
                 if (visibility && ((!bindTargets && !wantsText) || (bindingIndices && ![fields containsObject:@"clickable"])))
                     visibility = ViloxCandidateVisibilityAttributes(fields, visibility, error);
+                if (visibility && batchReadiness)
+                    visibility = ViloxBatchHierarchyAttributes(fields, visibility, error);
                 ViloxCapturePhase(&timing, "candidate-visibility");
                 if (current && !current(error)) return nil;
                 root = visibility ? ViloxVisibleSnapshot(rootElement, visibility, source, app, 64, error) : nil;
@@ -2381,7 +2442,15 @@ static id<XCUIElementSnapshot> ViloxVisibleScrollTarget(XCUIElement *element, XC
             ViloxCapturePhase(&timing, "candidate-materialize");
             ViloxHierarchyProjection projection = bindTargets && [fields containsObject:@"clickable"]
                 ? ViloxHierarchyComplete : ViloxHierarchyReadiness;
-            NSArray *facts = scopedVisibility ? scopedVisibility[@"facts"] : targeted ? plannedFacts : root ? ViloxCaptureFacts(root, visibility, projection,
+            // The visibility plan handed to the walk must match the attribute
+            // the request actually cached: a batch readiness request never
+            // cached it, so the walk derives geometric layout visibility and
+            // must not reject nodes on a missing additionalAttributes key.
+            // A complete projection did cache it, and its hit-point capture
+            // requires the precise boolean the attribute carries. Targeted
+            // refinement re-reads precise visibility per selected target below.
+            NSDictionary *materializeVisibility = batchReadiness ? nil : visibility;
+            NSArray *facts = scopedVisibility ? scopedVisibility[@"facts"] : targeted ? plannedFacts : root ? ViloxCaptureFacts(root, materializeVisibility, projection,
                 snapshots, children, fields, error) : nil;
             if (!facts) return nil;
             if (targeted && selected.count) {
@@ -2598,6 +2667,14 @@ static id<XCUIElementSnapshot> ViloxVisibleScrollTarget(XCUIElement *element, XC
         NSMutableArray<NSArray<NSNumber *> *> *children = [NSMutableArray new];
         NSError *visibilityError = nil;
         NSDictionary *visibility = foreground && wantsTree ? ViloxVisibilityAttributes(&visibilityError) : nil;
+        // A readiness capture pays no hit points, so the per-node occlusion
+        // attribute is pure cost: the materialize walk derives geometric
+        // layout visibility instead. A complete projection still needs the
+        // precise visibility boolean gating its hit-point reads, so it keeps
+        // the proven full-attribute request unchanged.
+        BOOL batchReadiness = hierarchyProjection == ViloxHierarchyReadiness;
+        NSDictionary *batchVisibility = (visibility && batchReadiness)
+            ? ViloxBatchHierarchyAttributes(nil, visibility, &visibilityError) : visibility;
         NSMutableDictionary<NSNumber *, XCUIElement *> *elements = [NSMutableDictionary new];
         NSArray<NSDictionary *> *captureFacts = @[];
         if (foreground && wantsTree) {
@@ -2609,14 +2686,20 @@ static id<XCUIElementSnapshot> ViloxVisibleScrollTarget(XCUIElement *element, XC
             ViloxCapturePhase(&timing, "visible-context");
             __attribute__((objc_precise_lifetime)) id attributeSource = rootElement ? ViloxSnapshotAttributeDataSource(rootQuery, rootElement, &visibilityError) : nil;
             ViloxCapturePhase(&timing, "visible-request");
-            id<XCUIElementSnapshot> root = attributeSource && visibility ? ViloxVisibleSnapshot(rootElement, visibility, attributeSource, app, 100, &visibilityError) : nil;
+            id<XCUIElementSnapshot> root = attributeSource && batchVisibility ? ViloxVisibleSnapshot(rootElement, batchVisibility, attributeSource, app, 100, &visibilityError) : nil;
             ViloxCapturePhase(&timing, "facts");
             // The hierarchy request already contains every structural/scalar
             // fact. hitPoint/suggestedHitpoints would fault AX and transform
             // coordinates separately for every occurrence, including nodes no
             // input selects. Only an explicit clickability query pays this
             // cost; input otherwise establishes its own bound target anchor.
-            captureFacts = root ? ViloxCaptureFacts(root, visibility, hierarchyProjection, snapshots, children,
+            // The visibility plan handed to the walk must match the attribute
+            // the request actually cached: a batch readiness request never
+            // cached it, so the walk derives geometric layout visibility and
+            // must not reject nodes on a missing additionalAttributes key.
+            // A complete projection did cache it, and its hit-point capture
+            // requires the precise boolean the attribute carries.
+            captureFacts = root ? ViloxCaptureFacts(root, batchReadiness ? nil : batchVisibility, hierarchyProjection, snapshots, children,
                 nil, &visibilityError) : nil;
             geometry = captureFacts ? ViloxSampleRootGeometry(root, treeOrientation, error) : nil;
             if (!captureFacts || !geometry) {

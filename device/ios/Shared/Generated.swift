@@ -176,6 +176,7 @@ struct NativeExecutionReply: Codable {
   var `code`: String?
   var `partial`: Bool?
   var `act`: NativeActResult?
+  var `networkProbe`: NativeNetworkProbeResult?
 }
 struct NativeExecutionStatus: Codable {
   var `sessionId`: String
@@ -204,6 +205,12 @@ struct NativeNetworkInterfaces: Codable {
   var `status`: String
   var `interfaces`: [NativeNetworkInterface]
   var `errorCode`: String?
+}
+struct NativeNetworkProbeResult: Codable {
+  var `statusCode`: Int64?
+  var `bodyBytes`: Int64?
+  var `error`: String?
+  var `contentType`: String?
 }
 struct NativeObservationRequest: Codable {
   var `fields`: [String]?

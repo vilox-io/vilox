@@ -11,15 +11,30 @@ func jsonObject(_ data:Data)throws->[String:Any]{guard let v=try JSONSerializati
 final class SchemaValidator {
     private let defs: [String: Any]
     private let operations: [String: Any]
+    private let deviceOperations: [String: Any]
     init(url: URL) throws {
         let schema = try jsonObject(Data(contentsOf: url))
         guard let defs = schema["$defs"] as? [String: Any], let operations = schema["x-input-operations"] as? [String: Any] else { throw ViloxError.invalid("schema") }
-        self.defs = defs; self.operations = operations
+        self.defs = defs
+        self.operations = operations
+        self.deviceOperations = schema["x-device-operations"] as? [String: Any] ?? [:]
     }
     func validate(_ name: String, _ value: Any) throws {
-        let schema = name.hasPrefix("input:") ? operations[String(name.dropFirst(6))] : defs[name]
+        let schema: Any?
+        if name.hasPrefix("input:") {
+            schema = operations[String(name.dropFirst(6))]
+        } else if name.hasPrefix("device:") {
+            schema = deviceOperations[String(name.dropFirst(7))]
+        } else {
+            schema = defs[name]
+        }
         guard let schema = schema as? [String: Any] else { throw ViloxError.invalid("schema type") }
         try node(schema,value)
+    }
+    func operationPrefix(_ operation: String) -> String? {
+        if operations[operation] != nil { return "input:" }
+        if deviceOperations[operation] != nil { return "device:" }
+        return nil
     }
     private enum Outcome { case valid, invalid(String) }
     private enum Choice { case one, any }

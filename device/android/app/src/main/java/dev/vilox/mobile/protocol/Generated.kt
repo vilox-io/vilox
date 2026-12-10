@@ -178,6 +178,7 @@ typealias NativeActFailure = String
   val `code`: String? = null,
   val `partial`: Boolean? = null,
   val `act`: NativeActResult? = null,
+  val `networkProbe`: NativeNetworkProbeResult? = null,
 )
 @Serializable data class NativeExecutionStatus(
   val `sessionId`: String,
@@ -206,6 +207,12 @@ typealias NativeActFailure = String
   val `status`: String,
   val `interfaces`: List<NativeNetworkInterface>,
   val `errorCode`: String? = null,
+)
+@Serializable data class NativeNetworkProbeResult(
+  val `statusCode`: Long? = null,
+  val `bodyBytes`: Long? = null,
+  val `error`: String? = null,
+  val `contentType`: String? = null,
 )
 @Serializable data class NativeObservationRequest(
   val `fields`: List<String>? = null,

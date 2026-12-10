@@ -436,7 +436,27 @@ func (n *Netplane) ensureDevice(ctx context.Context, device contracts.Device, wo
 		n.capture.devices[device.DeviceID].DeviceSet = true
 		n.capture.mu.Unlock()
 	}
+	if device.Platform == "ios" && device.Kind == "physical" {
+		if err := n.verifyIOSCaptureProxy(ctx, device, proxy); err != nil {
+			return fail(err)
+		}
+	}
 	return proxy, nil
+}
+
+func (n *Netplane) verifyIOSCaptureProxy(ctx context.Context, device contracts.Device, proxy string) error {
+	provider := n.proxyProvider(device.Platform)
+	verifier, ok := provider.(interface {
+		VerifyCaptureProxy(context.Context, contracts.Device, string, string) error
+	})
+	if !ok {
+		return errors.New("CAPTURE_PROXY_VERIFIER_UNAVAILABLE")
+	}
+	sequence, err := n.nextNativeSequence(device.DeviceID)
+	if err != nil {
+		return err
+	}
+	return verifier.VerifyCaptureProxy(ctx, device, proxy, sequence)
 }
 
 // devicePlatformProxyAutomatic reports whether capture.start drives the
