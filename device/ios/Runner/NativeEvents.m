@@ -628,7 +628,12 @@ static NSDictionary *ViloxSnapshotFacts(id<XCUIElementSnapshot> snapshot, NSDict
             // visibility scope and the visible host-evaluation paths).
             CGSize screen = UIScreen.mainScreen.bounds.size;
             CGRect viewport = CGRectMake(0, 0, screen.width, screen.height);
-            facts[@"visible"] = @(frame.size.width > 0 && frame.size.height > 0 && CGRectIntersectsRect(frame, viewport));
+            // The && chain types as int in C, and an int-typed NSNumber
+            // serializes as a JSON number, not the boolean the observation
+            // contract requires; casting through BOOL keeps the boxed value
+            // in the boolean representation NSJSONSerialization emits as
+            // true/false.
+            facts[@"visible"] = @((BOOL)(frame.size.width > 0 && frame.size.height > 0 && CGRectIntersectsRect(frame, viewport)));
         }
         return [facts copy];
     } @catch (NSException *exception) {
@@ -2228,7 +2233,7 @@ static id<XCUIElementSnapshot> ViloxVisibleScrollTarget(XCUIElement *element, XC
             if (error) *error = ViloxEventError(@"XCTest application state unavailable");
             return nil;
         }
-        return @(state == XCUIApplicationStateRunningForeground);
+        return @((BOOL)(state == XCUIApplicationStateRunningForeground));
     } @catch (NSException *exception) {
         if (error) *error = ViloxEventError(@"XCTest application state unavailable");
         return nil;
