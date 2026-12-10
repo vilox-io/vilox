@@ -71,7 +71,9 @@ func resetOnTransport(ctx context.Context, transport *lifecycleTransport, user s
 		if strings.TrimSpace(string(output)) != "Success" {
 			return errors.New("pm uninstall did not return Success")
 		}
-		out, err := transport.run(ctx, androidAppReinstallArgs(user, request.Artifact), 2*time.Minute)
+		out, err := runInstallWithAutoAccept(ctx, transport, func() ([]byte, error) {
+			return transport.run(ctx, androidAppReinstallArgs(user, request.Artifact), 2*time.Minute)
+		})
 		if err != nil {
 			return err
 		}

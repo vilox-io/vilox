@@ -38,7 +38,9 @@ func (p *Provider) preparationInstall(ctx context.Context, r contracts.Preparati
 		return providers.PreparationResult{}, nil
 	}
 	user := providers.BindingString(r, "androidUserId")
-	out, err := transport.run(ctx, []string{"install", "-r", "--user", user, snapshot}, 2*time.Minute)
+	out, err := runInstallWithAutoAccept(ctx, transport, func() ([]byte, error) {
+		return transport.run(ctx, []string{"install", "-r", "--user", user, snapshot}, 2*time.Minute)
+	})
 	if err != nil {
 		if androidSignatureConflict(installFailureText(err)) {
 			return providers.PreparationResult{}, errors.New(androidExecutorSignatureMismatch)

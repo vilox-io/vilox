@@ -24,10 +24,12 @@ func (p *Provider) installApp(ctx context.Context, d contracts.Device, r provide
 	if err != nil {
 		return err
 	}
-	out, err := commands.Run(ctx, providers.Command{
-		Tool:    p.Tool,
-		Args:    append([]string{"-t", id}, androidAppInstallArgs(user, r.Artifact)...),
-		Timeout: 2 * time.Minute,
+	out, err := runInstallWithAutoAccept(ctx, t, func() ([]byte, error) {
+		return commands.Run(ctx, providers.Command{
+			Tool:    p.Tool,
+			Args:    append([]string{"-t", id}, androidAppInstallArgs(user, r.Artifact)...),
+			Timeout: 2 * time.Minute,
+		})
 	})
 	if err != nil {
 		return err
@@ -86,10 +88,12 @@ func (p *Provider) EnsureAppFresh(ctx context.Context, d contracts.Device, appID
 	if err != nil {
 		return err
 	}
-	out, err := commands.Run(ctx, providers.Command{
-		Tool:    p.Tool,
-		Args:    append([]string{"-t", id}, androidAppInstallArgs(user, artifact)...),
-		Timeout: 2 * time.Minute,
+	out, err := runInstallWithAutoAccept(ctx, t, func() ([]byte, error) {
+		return commands.Run(ctx, providers.Command{
+			Tool:    p.Tool,
+			Args:    append([]string{"-t", id}, androidAppInstallArgs(user, artifact)...),
+			Timeout: 2 * time.Minute,
+		})
 	})
 	if err != nil {
 		return err
