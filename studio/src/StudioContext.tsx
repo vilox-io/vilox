@@ -87,6 +87,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   workspaceRef.current = workspace;
   const mount = useRef(0);
   const eventListeners = useRef(new Set<(event: EngineEvent) => void>());
+  const eventCursor = useRef<{ workspace: string; cursor: string }>({ workspace: "", cursor: "0" });
   const online = connection === "online";
 
   const refreshWorkspaces = useCallback(async () => {
@@ -189,7 +190,15 @@ export function StudioProvider({ children }: { children: ReactNode }) {
         }
       }, 200);
     };
-    void subscribe(workspace, refresh, () => {
+    // Resume from the last seq this workspace delivered rather than "0": the
+    // store's seq survives an Engine restart, so a dropped stream that
+    // re-subscribes at zero replays the workspace's entire event history and
+    // turns every replayed frame into a redundant full device/run refetch. The
+    // cursor is keyed by workspace so switching workspaces can never carry one
+    // workspace's position into another's stream.
+    const cursor = eventCursor.current.workspace === workspace ? eventCursor.current.cursor : "0";
+    void subscribe(workspace, refresh, lastEventId => {
+      eventCursor.current = { workspace, cursor: lastEventId };
       if (!disposed) {
         // The event stream ending proves only that the notification channel
         // stopped, not that Engine is unreachable. Re-check the RPC fact once.
@@ -197,7 +206,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
         // reconnect cannot emit vilox:offline and loop back here.
         void connect();
       }
-    }, "0").then(value => {
+    }, cursor).then(value => {
       if (disposed) value();
       else dispose = value;
     }).catch(() => {
