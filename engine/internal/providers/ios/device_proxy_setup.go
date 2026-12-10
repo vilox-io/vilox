@@ -42,7 +42,7 @@ func (p *Provider) setDeviceProxyWithSequence(ctx context.Context, device contra
 	if err != nil {
 		return err
 	}
-	return p.configureWiFiProxy(ctx, device, nextSequence, proxyUIState{Configured: true, Host: host, Port: port})
+	return p.configureWiFiProxy(ctx, device, nextSequence, proxyUIState{Configured: true, Manual: true, Host: host, Port: port}, false)
 }
 
 // firstSequenceThenAllocate consumes the sequence already allocated by the
@@ -77,7 +77,7 @@ func (p *Provider) clearDeviceProxyWithSequence(ctx context.Context, device cont
 	if err != nil {
 		return err
 	}
-	return p.configureWiFiProxy(ctx, device, nextSequence, proxyUIState{Off: true, Host: host, Port: port})
+	return p.configureWiFiProxy(ctx, device, nextSequence, proxyUIState{Configured: true, Manual: true, Host: host, Port: port}, true)
 }
 
 func splitIOSProxyAddress(address string) (string, string, error) {
@@ -92,9 +92,13 @@ func splitIOSProxyAddress(address string) (string, string, error) {
 	return host, port, nil
 }
 
-func (p *Provider) configureWiFiProxy(ctx context.Context, device contracts.Device, nextSequence func(string) (string, error), desired proxyUIState) (result error) {
+func (p *Provider) configureWiFiProxy(ctx context.Context, device contracts.Device, nextSequence func(string) (string, error), desired proxyUIState, clear bool) (result error) {
 	if device.SessionID == "" {
 		return errors.New("IOS_PROXY_DEVICE_NOT_PREPARED")
+	}
+	identity, err := p.proxyIdentity(device)
+	if err != nil {
+		return err
 	}
 	// The execute registry derives each native command's remaining budget from
 	// the context. API/manual capture callers often have no deadline at all,
@@ -192,25 +196,141 @@ func (p *Provider) configureWiFiProxy(ctx context.Context, device contracts.Devi
 	if current.Auto {
 		return errors.New("IOS_PROXY_USER_CONFIGURATION_PRESENT")
 	}
-	if !current.ModeVisible {
+	if !current.Off && !current.Manual {
 		return errors.New("IOS_PROXY_MODE_STATE_UNAVAILABLE")
 	}
-	if desired.Off {
-		if current.Off {
+	if !current.ModeVisible {
+		if clear {
+			return errors.New("IOS_PROXY_MODE_STATE_UNAVAILABLE")
+		}
+		// Manual rows do not always expose a machine-readable checkmark. When
+		// fields are present, Manual is the only mode that can own them; treat
+		// those fields as stronger evidence than a missing selected fact.
+		if current.Host != "" || current.Port != "" {
+			current.Manual = true
+		} else {
+			return errors.New("IOS_PROXY_MODE_STATE_UNAVAILABLE")
+		}
+	}
+	if clear {
+		return p.clearOwnedProxyUIState(ctx, device, nextSequence, identity, current, desired)
+	}
+	return p.setOwnedProxyUIState(ctx, device, nextSequence, identity, current, desired)
+}
+
+func proxyEndpointMatches(state proxyUIState, host, port string) bool {
+	return state.Host == host && state.Port == port
+}
+
+func proxyStateMatchesCurrent(state deviceProxyState, current proxyUIState) bool {
+	return current.Manual && proxyEndpointMatches(current, state.WrittenHost, state.WrittenPort)
+}
+
+func (p *Provider) setOwnedProxyUIState(ctx context.Context, device contracts.Device, nextSequence func(string) (string, error), identity string, current, desired proxyUIState) error {
+	return p.setOwnedProxyUIStateWithWriter(ctx, device, nextSequence, identity, current, desired, p.writeProxyUIState)
+}
+
+func (p *Provider) setOwnedProxyUIStateWithWriter(ctx context.Context, device contracts.Device, nextSequence func(string) (string, error), identity string, current, desired proxyUIState, write func(context.Context, contracts.Device, func(string) (string, error), proxyUIState) error) error {
+	state, hadState := p.loadProxyState(identity)
+	if hadState && proxyStateMatchesCurrent(state, current) {
+		if proxyEndpointMatches(current, desired.Host, desired.Port) {
 			return nil
 		}
-		if !current.Manual || !current.ModeVisible || current.Host != desired.Host || current.Port != desired.Port {
-			return errors.New("IOS_PROXY_USER_CONFIGURATION_PRESENT")
-		}
-		return p.writeProxyUIState(ctx, device, nextSequence, desired)
+		return errors.New("IOS_PROXY_USER_CONFIGURATION_PRESENT")
 	}
-	if current.Manual && current.ModeVisible && current.Host == desired.Host && current.Port == desired.Port {
+	exact := current.Manual && proxyEndpointMatches(current, desired.Host, desired.Port)
+	if exact && !hadState {
+		// A matching endpoint without ownership proof is user-owned. Capture may
+		// consume it, but teardown must not turn it off.
 		return nil
+	}
+	if exact {
+		if err := p.deleteProxyState(identity); err != nil {
+			return err
+		}
+		return nil
+	}
+	if hadState {
+		if err := p.deleteProxyState(identity); err != nil {
+			return err
+		}
 	}
 	if !manualProxyWriteAllowed(current, desired) {
 		return errors.New("IOS_PROXY_USER_CONFIGURATION_PRESENT")
 	}
-	return p.writeProxyUIState(ctx, device, nextSequence, desired)
+	original := deviceProxyState{
+		OriginalMode: "manual",
+		OriginalHost: current.Host,
+		OriginalPort: current.Port,
+		WrittenHost:  desired.Host,
+		WrittenPort:  desired.Port,
+	}
+	if current.Off {
+		original.OriginalMode = "off"
+	}
+	writeErr := write(ctx, device, nextSequence, desired)
+	if writeErr != nil {
+		rollback := proxyUIState{Configured: true, Manual: true, Host: current.Host, Port: current.Port}
+		if current.Off {
+			rollback = proxyUIState{Off: true}
+		}
+		if rollback.Off || rollback.Host != "" && rollback.Port != "" {
+			rollbackCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+			rollbackErr := write(rollbackCtx, device, nextSequence, rollback)
+			cancel()
+			if rollbackErr != nil {
+				return errors.Join(writeErr, fmt.Errorf("IOS_PROXY_ROLLBACK_FAILED: %w", rollbackErr))
+			}
+		}
+		// Ownership is recorded only after the device write is proven. A crash
+		// between writing and recording can leave an unclaimed endpoint, which
+		// is deliberately preserved as potentially user-owned rather than
+		// erased by a later teardown.
+		return writeErr
+	}
+	return p.saveProxyState(identity, original)
+}
+
+func (p *Provider) clearOwnedProxyUIState(ctx context.Context, device contracts.Device, nextSequence func(string) (string, error), identity string, current, desired proxyUIState) error {
+	return p.clearOwnedProxyUIStateWithWriter(ctx, device, nextSequence, identity, current, desired, p.writeProxyUIState)
+}
+
+func (p *Provider) clearOwnedProxyUIStateWithWriter(ctx context.Context, device contracts.Device, nextSequence func(string) (string, error), identity string, current, desired proxyUIState, write func(context.Context, contracts.Device, func(string) (string, error), proxyUIState) error) error {
+	state, hadState := p.loadProxyState(identity)
+	if !hadState {
+		// An exact Manual endpoint without the ownership record is ambiguous in
+		// iOS Settings. Failing closed preserves a pre-existing user endpoint;
+		// unlike Android, an orphan cannot be reduced to one global settings
+		// string and a port allocation.
+		return nil
+	}
+	if !proxyEndpointMatches(desired, state.WrittenHost, state.WrittenPort) {
+		// This stop belongs to another capture allocation. Never use it to
+		// erase or restore state owned by a different listener.
+		return nil
+	}
+	if !current.Manual || !proxyStateMatchesCurrent(state, current) {
+		// Either capture was already turned off or the user changed the fields
+		// during capture. Both are newer device facts; consume only the stale
+		// ownership record.
+		return p.deleteProxyState(identity)
+	}
+	restore := proxyUIState{Configured: true, Manual: true, Host: state.OriginalHost, Port: state.OriginalPort}
+	if state.OriginalMode == "off" {
+		restore = proxyUIState{Off: true}
+	} else if state.OriginalHost == "" || state.OriginalPort == "" {
+		// iOS does not reliably distinguish "Manual with empty fields" from
+		// Off in the edit page once the proxy is later rewritten. Do not invent
+		// a user value: keep the ownership record and fail closed so the next
+		// lifecycle can surface this instead of silently choosing Off/Manual.
+		return errors.New("IOS_PROXY_ORIGINAL_STATE_UNSUPPORTED")
+	}
+	if err := write(ctx, device, nextSequence, restore); err != nil {
+		// Keep the ownership record when the restore could not be proven; the
+		// next capture lifecycle can still recognise and retry it.
+		return err
+	}
+	return p.deleteProxyState(identity)
 }
 
 // manualProxyWriteAllowed protects a pre-existing manual endpoint. Any nonempty
@@ -443,8 +563,13 @@ func (p *Provider) writeProxyUIState(ctx context.Context, device contracts.Devic
 			return err
 		}
 	} else {
-		if err := p.tapSettings(ctx, device, nextSequence, "select-proxy-manual", manualProxySelector(), 8*time.Second); err != nil {
-			return err
+		// Initial setup is already on Manual when the user owns an endpoint;
+		// tapping the row again is harmless but unnecessary. Restore is the
+		// reverse direction (often from Off) and must make the mode explicit.
+		if desired.Manual {
+			if err := p.tapSettings(ctx, device, nextSequence, "select-proxy-manual", manualProxySelector(), 8*time.Second); err != nil {
+				return err
+			}
 		}
 		if err := p.typeSettings(ctx, device, nextSequence, "type-proxy-host", serverFieldSelector(), desired.Host, 8*time.Second); err != nil {
 			return err
@@ -468,7 +593,7 @@ func (p *Provider) writeProxyUIState(ctx context.Context, device contracts.Devic
 		if desired.Off && state.Off {
 			return nil
 		}
-		if !desired.Off && state.Manual && state.Host == desired.Host && state.Port == desired.Port {
+		if !desired.Off && state.Manual && proxyEndpointMatches(state, desired.Host, desired.Port) {
 			return nil
 		}
 	}
@@ -682,19 +807,18 @@ func simpleSelectorMatches(node contracts.UINode, selector map[string]any) bool 
 func readProxyUIState(page providers.RawObservation) (proxyUIState, bool) {
 	nodes := flattenTree(page.Tree)
 	state := proxyUIState{}
-	foundMode := false
+	modeRows := 0
 	host := ""
 	port := ""
 	for _, node := range nodes {
-		if !nodeVisible(node) {
+		if !nodeVisible(node) || node.Role == nil || *node.Role != "cell" {
 			continue
 		}
-		text := node.Text
-		if node.Label != nil && text == "" {
-			text = *node.Label
-		}
-		if text == "关闭" || text == "Off" || text == "自动" || text == "Auto" || text == "手动" || text == "Manual" {
-			foundMode = true
+		if (subtreeHasExactText(node, "关闭", "Off") || subtreeHasExactText(node, "自动", "Auto") || subtreeHasExactText(node, "手动", "Manual")) && !hasCellDescendant(node) {
+			// The editor owns one terminal row per mode. Counting a container
+			// cell as well would let the network detail's Configure Proxy row
+			// masquerade as a second mode row.
+			modeRows++
 		}
 	}
 	state.Off = modeRowSelected(nodes, "关闭", "Off")
@@ -717,7 +841,7 @@ func readProxyUIState(page providers.RawObservation) (proxyUIState, bool) {
 			}
 		}
 	}
-	if !foundMode {
+	if modeRows < 2 {
 		return proxyUIState{}, false
 	}
 	state.Host = host
@@ -737,6 +861,15 @@ func subtreeHasExactText(node contracts.UINode, values ...string) bool {
 			if text == value {
 				return true
 			}
+		}
+	}
+	return false
+}
+
+func hasCellDescendant(node contracts.UINode) bool {
+	for _, child := range flattenTree(node.Children) {
+		if child.Role != nil && *child.Role == "cell" {
+			return true
 		}
 	}
 	return false

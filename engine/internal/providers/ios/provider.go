@@ -2,11 +2,11 @@ package ios
 
 import (
 	"context"
-	"github.com/vilox-io/vilox/engine/contracts"
-	"github.com/vilox-io/vilox/engine/internal/providers"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"github.com/vilox-io/vilox/engine/contracts"
+	"github.com/vilox-io/vilox/engine/internal/providers"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -16,10 +16,13 @@ import (
 
 type Provider struct {
 	*providers.PlatformProvider
-	WebInspector                      string
-	ExecutorArtifactSimulator         string
-	ExecutorArtifactPhysical          string
-	RunnerBrandScript                 string
+	WebInspector              string
+	ExecutorArtifactSimulator string
+	ExecutorArtifactPhysical  string
+	RunnerBrandScript         string
+	// StateRoot is the Engine state directory. Wi-Fi proxy ownership is
+	// recorded next to netplane's ports.json so teardown survives a restart.
+	StateRoot                         string
 	plistTool, processTool, xcodeTool string
 }
 
@@ -56,6 +59,11 @@ func (p *Provider) ObserveCandidate(ctx context.Context, d contracts.Device, sel
 
 func New(tool string, r *providers.AgentRegistry) *Provider {
 	p := &Provider{PlatformProvider: &providers.PlatformProvider{Name: "ios", Tool: tool, Registry: r}, plistTool: "plutil", processTool: "/bin/ps", xcodeTool: "xcodebuild"}
+	if r != nil && r.Root != "" {
+		// Registry.Root is <engine root>/preparation; proxy ownership belongs
+		// to the Engine state root alongside netplane's ports.json.
+		p.StateRoot = filepath.Dir(r.Root)
+	}
 	p.RuntimeBoot = p.runtimeBoot
 	p.OpenPreparedAgent = func(ctx context.Context, rec contracts.PreparationRecord, endpoint string) (*providers.Agent, error) {
 		_, simulator, err := iosTarget(rec.BaseDevice)
