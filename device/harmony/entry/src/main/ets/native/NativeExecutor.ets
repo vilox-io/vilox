@@ -11,7 +11,7 @@ import { NativeAct, ActFrame, ActPort, ActFailure, ActStageTimer, NativeTargetCh
 import { ExecutionSession, ExecutionTask, ExecutionAdmissionFailure, ExecutionStopped } from './ExecutionSession';
 import { abilityLaunchCommand, implicitHomeLaunchCommand, abilityCommandCompletion } from './AbilityLaunch';
 import { AbilityIdentity, AbilityLifecycle, AbilityLifecycleDiagnostic } from './AbilityLifecycle';
-import { LayoutCapture, LayoutSnapshot, LayoutIdentity, analyzeOcclusion, parseNativeLayoutRead, sameLayoutIdentity, editorSelectorTree } from './NativeLayout';
+import { LayoutCapture, LayoutSnapshot, LayoutIdentity, analyzeOcclusion, parseNativeLayoutRead, sameLayoutIdentity, editorSelectorTree, layoutReadIsTransient } from './NativeLayout';
 import { CaptureStage, NativeObservationFailure, ObservationFailureCode, NativeAPIFailure, nativeSDKCode,
   NativeComponentLookupFailure, ComponentLookupShape } from './NativeReadError';
 import { freshConditionIntervalMs } from './ComponentChanges';
@@ -165,7 +165,17 @@ export class NativeExecutor implements ActPort {
           screen = await this.layout(app, sequence + ':screen', size.x, size.y, LayoutReadPurpose.Screen, undefined, timing, 'screenLayout');
         }
       }
-      catch (error) { readFailure = error as Object; current(); throw new ActFailure('CAPTURE_FAILED'); }
+      catch (error) {
+        readFailure = error as Object; current();
+        // A dump can serialize while the target window is still entering or
+        // leaving it. That torn frame is the same screen transition the
+        // act loop already digests as NativeTargetChanged — it discards the
+        // sample and waits for the next change. Genuinely malformed layout
+        // (bad JSON, missing window identity, invalid attributes) is not a
+        // transition and stays a final capture failure.
+        if (layoutReadIsTransient(error as Object)) { throw new NativeTargetChanged('focused window absent from transitional layout'); }
+        throw new ActFailure('CAPTURE_FAILED');
+      }
       current();
       if (pixels) { phase = 'screenshot'; readAPI = 'UiTestBackend.screenshot'; timing.start('screenshot'); }
       const png = pixels ? await this.screenshot() : new ArrayBuffer(0); current();
@@ -265,7 +275,7 @@ export class NativeExecutor implements ActPort {
     let pending: PendingCapture;
     try {
     const sessionId = this.session.id;
-    const app = await this.readFocusedWindowApp(driver, current, 'focused native window unavailable');
+    const app = await this.readFocusedWindowApp(driver, current);
     stage = CaptureStage.Geometry;
     const size = await driver.getDisplaySize();
     if (current) { current(); }
@@ -291,7 +301,12 @@ export class NativeExecutor implements ActPort {
     if (projection !== 'pixels') { pending.capture.treeStructure = 'hierarchical'; pending.capture.treeComplete = true; pending.capture.tree = layout.tree; }
     } catch (error) {
       if (error instanceof NativeReadAbandoned) { throw error; }
-      failure = error instanceof NativeObservationFailure ? error : new NativeObservationFailure(ObservationFailureCode.CaptureFailed, stage, error);
+      // A layout whose target window left the dump mid-read is the same
+      // transition evidence as a missing focused window: the frame is torn,
+      // not corrupt. Everything else stays a final capture failure.
+      failure = error instanceof NativeObservationFailure ? error :
+        layoutReadIsTransient(error as Object) ? new NativeObservationFailure(ObservationFailureCode.CaptureChanged, stage, error) :
+        new NativeObservationFailure(ObservationFailureCode.CaptureFailed, stage, error);
       if (failure.diagnostics.length === 0) { failure.recordStage(stage); }
       throw failure;
     }
@@ -319,10 +334,17 @@ export class NativeExecutor implements ActPort {
       undefined, clipboardText);
   }
   private async screenshot(driver?: UiTestBackend): Promise<ArrayBuffer> { return (driver === undefined ? this.driver : driver).screenshot(); }
-  private async readFocusedWindowApp(driver: UiTestBackend, current: (() => void) | undefined, missing: string): Promise<string> {
+  private async readFocusedWindowApp(driver: UiTestBackend, current: (() => void) | undefined): Promise<string> {
     const window: NativeWindowHandle | null = await driver.findWindow({ focused: true });
     if (current) { current(); }
-    if (window === null) { throw new Error(missing); }
+    // No focused window anywhere means the screen itself is mid-transition —
+    // after a force-stop before the launcher regains focus, or while a cold
+    // start splash hands focus over. That is direct evidence of change, the
+    // same transient the empty-owner branch below already classifies, so it
+    // discards as a resampleable capture change rather than a failed read.
+    if (window === null) {
+      throw new NativeObservationFailure(ObservationFailureCode.CaptureChanged, CaptureStage.Window);
+    }
     try {
       const app = await window.getBundleName();
       if (current) { current(); }
@@ -397,7 +419,17 @@ export class NativeExecutor implements ActPort {
     const started = actNow(); let layoutCompleted = false; let layoutMs: number | undefined; let admitted = false;
     const timing = new ActStageTimer();
     try {
-      const layout = await this.layout(source.app, source.sequence, source.width, source.height, LayoutReadPurpose.Screen, undefined, timing);
+      let layout: LayoutSnapshot;
+      try {
+        layout = await this.layout(source.app, source.sequence, source.width, source.height, LayoutReadPurpose.Screen, undefined, timing);
+      } catch (error) {
+        // The target window leaving the dump before input dispatch is the
+        // same pre-input transition the binding guards already report as
+        // NativeTargetChanged; the act loop resamples instead of misreading
+        // an injection failure.
+        if (layoutReadIsTransient(error as Object)) { throw new NativeTargetChanged('focused window absent from transitional layout before dispatch'); }
+        throw error as Error;
+      }
       layoutCompleted = true; layoutMs = Math.max(0, actNow() - started);
       timing.start('targetGuard');
       for (const target of targets) {
@@ -443,8 +475,17 @@ export class NativeExecutor implements ActPort {
       bindingIdentity = identity;
       timing.start('beforeLayout');
       const guardPurpose = command.operation === 'type' ? LayoutReadPurpose.Editor : LayoutReadPurpose.Screen;
-      const before = await this.layout(source.app, source.sequence, source.width, source.height, guardPurpose,
-        undefined, undefined, 'layout', task.deadline);
+      let before: LayoutSnapshot;
+      try {
+        before = await this.layout(source.app, source.sequence, source.width, source.height, guardPurpose,
+          undefined, undefined, 'layout', task.deadline);
+      } catch (error) {
+        // Same pre-binding transition as the focused-window guard below: the
+        // window left the dump before the component lookup, so the act loop
+        // resamples rather than reporting a binding or injection failure.
+        if (layoutReadIsTransient(error as Object)) { throw new NativeTargetChanged('focused window absent from transitional layout before binding'); }
+        throw error as Error;
+      }
       timing.start('selectorExpression');
       // Choose once from the fresh guard snapshot, before any SDK lookup.
       // An int32 AX value may alias a different window's node; its numeric
@@ -530,8 +571,14 @@ export class NativeExecutor implements ActPort {
       // Both captures keep the complete original window/hash/AX tuple and all
       // targetGuard facts. SDK handle getters cannot replace that identity.
       timing.start('afterLayout');
-      const after = await this.layout(source.app, source.sequence, source.width, source.height, guardPurpose,
-        undefined, undefined, 'layout', task.deadline);
+      let after: LayoutSnapshot;
+      try {
+        after = await this.layout(source.app, source.sequence, source.width, source.height, guardPurpose,
+          undefined, undefined, 'layout', task.deadline);
+      } catch (error) {
+        if (layoutReadIsTransient(error as Object)) { throw new NativeTargetChanged('focused window absent from transitional layout before binding'); }
+        throw error as Error;
+      }
       timing.start('afterTargetGuard');
       guardLayout = after; guardPhase = 'after';
       this.currentBindingTarget(after, identity, expected, command.targetGuard, selector);
@@ -664,7 +711,13 @@ export class NativeExecutor implements ActPort {
     const expected = selected[0];
     const identity = frame.identities[frame.nodes.indexOf(expected)];
     const purpose = readback ? LayoutReadPurpose.Editor : frame.layoutPurpose;
-    const layout = await this.layout(frame.app, frame.sequence, frame.width, frame.height, purpose, undefined, undefined, 'layout', task.deadline);
+    let layout: LayoutSnapshot;
+    try {
+      layout = await this.layout(frame.app, frame.sequence, frame.width, frame.height, purpose, undefined, undefined, 'layout', task.deadline);
+    } catch (error) {
+      if (layoutReadIsTransient(error as Object)) { throw new NativeTargetChanged('focused window absent from transitional layout during key guard'); }
+      throw error as Error;
+    }
     this.session.check(task);
     const nodes = layout.nodes.filter((_: UINode, index: number): boolean => sameLayoutIdentity(identity, layout.identities[index]));
     this.diagnostic('VILOX_EDITOR_READ session=' + command.sessionId + ' sequence=' + command.sequence +

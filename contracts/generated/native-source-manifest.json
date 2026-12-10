@@ -226,7 +226,7 @@
     ]
   },
   "harmony": {
-    "sourceHash": "d06fe66e2671fb97088249add666a6d0b50a6d2381523c25d696baa73795c234",
+    "sourceHash": "352797057cb4e2909d775ba7636b752c9cba0a242b3c8f24507071a357206352",
     "files": [
       {
         "path": "device/harmony/AppScope/app.json5",
@@ -298,11 +298,11 @@
       },
       {
         "path": "device/harmony/entry/src/main/ets/native/NativeExecutor.ets",
-        "sha256": "c061a6fa3f6c6ea6d2d069fcef1a71d31d8907216ac5023327fe4764de7bdaa9"
+        "sha256": "114a798bf0a60609c1cde98fe641ce755f36b1d759f56ff81bc1cc3ad66a4d32"
       },
       {
         "path": "device/harmony/entry/src/main/ets/native/NativeLayout.ets",
-        "sha256": "27d64eac32f72b7697148edbcb4ad29807b38867cd3d770fe116f9fc2aacdfac"
+        "sha256": "c5e86191175dd1ab06204b33c504d8dba4c6ea42e70b517bbc7e647ce45e29f0"
       },
       {
         "path": "device/harmony/entry/src/main/ets/native/NativeReadError.ets",

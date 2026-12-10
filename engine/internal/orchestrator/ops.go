@@ -529,14 +529,27 @@ func (o *Orchestrator) appOperation(ctx context.Context, c *cellRun, operation s
 		// dispatch so the launch lands on a screen the target can focus on. The
 		// launcher home screen itself is never answered: detection keys on the
 		// dialog's own copy, not its package.
-		for answer := 0; answer < 4; answer++ {
+		//
+		// This pre-dispatch read is not a stable-frame requirement: a launch
+		// does not consume the frame, it only needs to know whether a declared
+		// modal currently owns the screen. Terminate→launch back-to-back often
+		// lands inside the window transition where no focused window exists at
+		// all, so a torn frame is digested through the same settle window the
+		// other polling loops use instead of failing the launch outright.
+		deadline := time.Now().Add(observeSettleWindow)
+		answers := 0
+		for {
 			screen, err := c.observeTree(stepCtx)
 			if err != nil {
+				if err = settleObservationConflict(stepCtx, deadline, err); err == nil {
+					continue
+				}
 				return stepOutcome{Err: err}
 			}
-			if !c.settleSystemDialog(stepCtx, screen) {
+			if answers >= 4 || !c.settleSystemDialog(stepCtx, screen) {
 				break
 			}
+			answers++
 		}
 	}
 	wire := map[string]any{"app": c.appID}

@@ -90,6 +90,14 @@ export function parseNativeLayoutRead(read: NativeLayoutRead, app: string, seque
     occlusion: capture.occlusion };
 }
 
+// A display dump can serialize while the target application window is still
+// entering or leaving it. That torn frame is evidence of a screen transition,
+// never of a corrupted read. Layout corruption is malformed JSON, a missing
+// window identity, or invalid attribute values — those stay final failures.
+export function layoutReadIsTransient(error: Object): boolean {
+  return error instanceof Error && error.message === 'focused application missing from native layout';
+}
+
 // Keep the inventory's actual hierarchy/order. Only merged visibility can
 // answer a portable visible predicate; a missing screen identity stays unknown.
 export function editorSelectorTree(editor: LayoutCapture, screen: LayoutCapture): Array<UINode> {
