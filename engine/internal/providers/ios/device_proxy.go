@@ -23,10 +23,10 @@ func captureProbeFailure(proxy string, result *contracts.NativeNetworkProbeResul
 	} else {
 		detail = "capture response unavailable"
 	}
-	return fmt.Errorf("IOS_PROXY_UNREACHABLE: Vilox capture is listening at %s, but the iPhone did not reach it through the system HTTP proxy (%s). On the iPhone open 设置 → 无线局域网 → 当前网络 → 配置代理 → 手动, enter that exact server and port, then start capture again", proxy, detail)
+	return fmt.Errorf("IOS_PROXY_UNREACHABLE: Vilox capture is listening at %s, but the iPhone did not reach it through the system HTTP proxy (%s). Vilox attempted to configure 设置 → 无线局域网 → 当前网络 → 配置代理 → 手动 automatically; inspect the device network, Wi-Fi proxy state and capture listener before starting capture again", proxy, detail)
 }
 
-// VerifyCaptureProxy proves that a physical iPhone's user-configured Wi-Fi
+// VerifyCaptureProxy proves that a physical iPhone's Wi-Fi proxy actually
 // proxy actually routes device traffic into Vilox capture. The probe is issued
 // by the executor itself: URLSession honors the system HTTP proxy, and only
 // Vilox capture truthfully answers http://vilox.ca/ with its CA.
@@ -35,7 +35,7 @@ func (p *Provider) VerifyCaptureProxy(ctx context.Context, d contracts.Device, p
 		return nil
 	}
 	if proxy == "" || d.SessionID == "" {
-		return fmt.Errorf("IOS_PROXY_UNREACHABLE: prepare this iPhone on the devices page first; Vilox needs the prepared executor to verify that the manual Wi-Fi proxy %s really reaches capture", proxy)
+		return fmt.Errorf("IOS_PROXY_UNREACHABLE: prepare this iPhone on the devices page first; Vilox needs the prepared executor to verify that the Wi-Fi proxy %s really reaches capture", proxy)
 	}
 	if sequence == "" {
 		return captureProbeFailure(proxy, nil, errors.New("native execution sequence unavailable"))
@@ -72,13 +72,40 @@ func (p *Provider) VerifyCaptureProxy(ctx context.Context, d contracts.Device, p
 	return captureProbeFailure(proxy, result, nil)
 }
 
-// iOS capture never sets a device proxy programmatically: simulators use the
-// Mac system proxy set by Netplane, and physical devices use the user's manual
-// Wi-Fi proxy. Nothing is set here, so nothing needs clearing.
-func (p *Provider) SetDeviceProxy(context.Context, contracts.Device, string) error {
-	return nil
+// iOS simulators share the Mac system proxy managed by Netplane. A physical
+// iPhone has no shell proxy write path, so the provider drives the system
+// Wi-Fi settings through the prepared runner in the same owning layer as the
+// Harmony WLAN flow.
+func (p *Provider) SetDeviceProxy(ctx context.Context, d contracts.Device, address string) error {
+	if d.Platform != "ios" || d.Kind != "physical" {
+		return nil
+	}
+	return errors.New("IOS_PROXY_SEQUENCE_ALLOCATOR_UNAVAILABLE")
 }
 
-func (p *Provider) ClearDeviceProxy(context.Context, contracts.Device) error {
-	return nil
+func (p *Provider) SetDeviceProxyWithSequence(ctx context.Context, d contracts.Device, address, initialSequence string, allocate func(deviceID string) (string, error)) error {
+	if d.Platform != "ios" || d.Kind != "physical" {
+		return nil
+	}
+	if initialSequence == "" {
+		return errors.New("NATIVE_EXECUTION_SEQUENCE_REQUIRED")
+	}
+	return p.setDeviceProxyWithSequence(ctx, d, address, firstSequenceThenAllocate(initialSequence, allocate))
+}
+
+func (p *Provider) ClearDeviceProxy(ctx context.Context, d contracts.Device) error {
+	if d.Platform != "ios" || d.Kind != "physical" {
+		return nil
+	}
+	return errors.New("IOS_PROXY_SEQUENCE_ALLOCATOR_UNAVAILABLE")
+}
+
+func (p *Provider) ClearDeviceProxyWithSequence(ctx context.Context, d contracts.Device, address, initialSequence string, allocate func(deviceID string) (string, error)) error {
+	if d.Platform != "ios" || d.Kind != "physical" {
+		return nil
+	}
+	if initialSequence == "" {
+		return errors.New("NATIVE_EXECUTION_SEQUENCE_REQUIRED")
+	}
+	return p.clearDeviceProxyWithSequence(ctx, d, address, firstSequenceThenAllocate(initialSequence, allocate))
 }

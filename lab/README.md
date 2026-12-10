@@ -117,8 +117,9 @@ receive no proxy launch argument and do not set a per-app proxy:
   ordinary apps may not read it (Android 10+ commonly uses the Wi-Fi network's
   proxy). If traffic does not appear, enter `<Mac LAN IP>:<port>` manually in
   the Wi-Fi proxy settings. Use the address in `vilox device list`.
-- iPhone physical devices: enter `<Mac LAN IP>:<port>` manually in the Wi-Fi
-  proxy settings. Use the address in `vilox device list`.
+- iPhone physical devices: Engine drives Settings → Wi-Fi → current network →
+  Configure Proxy through the prepared runner and writes the device-specific
+  capture address shown in `vilox device list`.
 
 The HarmonyOS emulator reverse mapping exists only while capture is active;
 Engine removes it when capture stops or closes. Engine also drives the WLAN

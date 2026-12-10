@@ -8,7 +8,7 @@ Vilox 的抓包只用系统代理加一张 Vilox CA。没有设备端 VPN，没�
 - 工作区按 URL 配置抓包范围，启用的 Mock 规则也会捕获其匹配的请求。其他域名的 HTTPS 连接原样转发给原来的代理（例如 Clash）。同一 HTTPS 域名下的不同路径必须先解密才能区分，未选中的路径不会被记录，但同域连接仍会收到 Vilox CA 签发的证书。
 - 抓包边界是 host:port：CONNECT 隧道层只能看到主机和端口，解密之后的请求层再按 URL 的 scheme、路径和查询参数筛选。裸主机名匹配全部端口，`host:port` 只匹配该端口，URL 条目按 scheme 的默认端口（https 443、http 80）或显式端口收敛。
 - Vilox 不操作 Clash 等其他代理软件，也不要求 Mac 信任 Vilox CA。
-- 端口映射、系统代理等在抓包正常结束或批次正常结束时由建立它的那一层撤销。Engine 异常退出时设备代理、反向映射或 Mac 系统代理可能残留；Android 下一次抓包启动会识别 Vilox 自己写入的值并复用保存的原值，HarmonyOS 会在下一次启动时重新驱动 WLAN 代理，iOS 模拟器需在 Mac 系统代理设置里检查残留。CA 例外：装一次永久有效，Vilox 永远不删设备上的 CA。
+- 端口映射、系统代理等在抓包正常结束或批次正常结束时由建立它的那一层撤销。Engine 异常退出时设备代理、反向映射或 Mac 系统代理可能残留；Android 下一次抓包启动会识别 Vilox 自己写入的值并复用保存的原值，HarmonyOS 和 iPhone 真机会在下一次启动时重新驱动 WLAN/Wi-Fi 代理，iOS 模拟器需在 Mac 系统代理设置里检查残留。CA 例外：装一次永久有效，Vilox 永远不删设备上的 CA。
 
 ## 边界与代价
 
@@ -23,7 +23,7 @@ Vilox 的抓包只用系统代理加一张 Vilox CA。没有设备端 VPN，没�
 | Android 模拟器 | Engine 自动写入系统代理（`settings put global http_proxy`），并做 `adb reverse` 让设备回连 Mac | 无需手工填 |
 | Android 真机 | Engine 当前自动写入全局系统代理（`settings put global http_proxy`） | 通常无需手工填；但普通 App 可能不读取全局代理（Android 10+ 更常见的是读取 Wi-Fi 接入点级代理），抓不到流量时在 Wi-Fi 设置里手填 `proxy.address` |
 | iOS 模拟器 | Engine 运行期间临时把 Mac 系统代理指向自己，结束恢复原值 | 无需手工填 |
-| iOS 真机 | 手工 | Wi-Fi 代理填 Mac 局域网 IP + 设备端口 |
+| iOS 真机 | Engine 通过已准备的 runner 驱动 设置 → 无线局域网 → 当前网络 → 配置代理 自动写入，停止时只清除与本次 capture 地址完全一致的 Vilox 代理 | 无需手工填 |
 | HarmonyOS 模拟器 | Engine 建立固定端口反向映射（`hdc rport`），并驱动系统 WLAN 设置写入代理，结束撤销 | 无需手工填 |
 | HarmonyOS 真机 | Engine 驱动系统 WLAN 设置写入代理，结束恢复为 None | 无需手工填 |
 
@@ -44,7 +44,7 @@ vilox capture ca --device DEVICE_ID
 - Android 模拟器：Engine 直接写入用户 CA store（通过 `adb root`）。
 - Android 真机：证书推到 `/sdcard/Download/vilox-ca.crt`，`installed=false`，用户在系统设置里手动安装。
 - iOS 模拟器：`simctl keychain add-root-cert` 直接写入信任库。
-- iOS 真机：vilox 不推文件到设备，`installed=false`；命令返回的 `file` 是 Mac 上的 CA 路径。用 AirDrop 传给设备，或先填好代理再在设备浏览器打开 `vilox.ca` 下载。安装描述文件后，还要到 设置 → 通用 → 关于本机 → 证书信任设置 开启对 Vilox CA 的完全信任。
+- iOS 真机：vilox 不推文件到设备，`installed=false`；命令返回的 `file` 是 Mac 上的 CA 路径。用 AirDrop 传给设备，或在抓包自动写好代理后用设备浏览器打开 `vilox.ca` 下载。安装描述文件后，还要到 设置 → 通用 → 关于本机 → 证书信任设置 开启对 Vilox CA 的完全信任。
 - HarmonyOS：证书发送到 Download 目录，并由 Engine 通过 UiTest 自动驱动系统证书管理器导入；设备语言/布局差异或选择器缺失导致流程失败时返回 `HARMONY_CERT_*` 错误。
 
 ## 开始抓包

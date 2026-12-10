@@ -465,9 +465,13 @@ func (n *Netplane) verifyIOSCaptureProxy(ctx context.Context, device contracts.D
 // adb writes on simulator and physical targets alike. Harmony devices —
 // simulator and physical alike — are driven through the system WLAN settings
 // UI by the provider, because HarmonyOS exposes no shell or param write path
-// for the proxy of a saved network. iOS simulators share the Mac system proxy
-// instead; a physical iPhone has no programmatic proxy path and stays manual.
+// for the proxy of a saved network. A physical iPhone likewise has no shell
+// write path, so its provider drives 设置 → 无线局域网 through the prepared
+// runner. iOS simulators share the Mac system proxy instead.
 func devicePlatformProxyAutomatic(device contracts.Device) bool {
+	if device.Platform == "ios" {
+		return device.Kind == "physical"
+	}
 	return device.Platform == "android" || device.Platform == "harmony"
 }
 
@@ -511,6 +515,15 @@ func (n *Netplane) CheckIOSSimulatorProxy(ctx context.Context, device contracts.
 
 func (n *Netplane) setDeviceProxy(ctx context.Context, device contracts.Device, proxy string) error {
 	if provider := n.proxyProvider(device.Platform); provider != nil {
+		if sequenced, ok := provider.(interface {
+			SetDeviceProxyWithSequence(context.Context, contracts.Device, string, string, func(deviceID string) (string, error)) error
+		}); ok {
+			sequence, err := n.nextNativeSequence(device.DeviceID)
+			if err != nil {
+				return err
+			}
+			return sequenced.SetDeviceProxyWithSequence(ctx, device, proxy, sequence, n.nextNativeSequence)
+		}
 		return provider.SetDeviceProxy(ctx, device, proxy)
 	}
 	// Every shipping platform registers a provider; without one there is no
@@ -662,7 +675,7 @@ func (n *Netplane) stopDeviceLocked(ctx context.Context, deviceID, workspace str
 		// The provider that wrote the device's proxy state owns its teardown:
 		// Android clears the system setting, Harmony reverts the WLAN proxy and
 		// removes the reverse route it established.
-		result = errors.Join(result, n.clearDeviceProxy(ctx, device.Device))
+		result = errors.Join(result, n.clearDeviceProxy(ctx, device.Device, device.Address))
 	}
 	if restoreMac {
 		result = errors.Join(result, RestoreMacSystemProxy(ctx, n.DB.Root))
@@ -670,8 +683,17 @@ func (n *Netplane) stopDeviceLocked(ctx context.Context, deviceID, workspace str
 	return result
 }
 
-func (n *Netplane) clearDeviceProxy(ctx context.Context, device contracts.Device) error {
+func (n *Netplane) clearDeviceProxy(ctx context.Context, device contracts.Device, address string) error {
 	if provider := n.proxyProvider(device.Platform); provider != nil {
+		if sequenced, ok := provider.(interface {
+			ClearDeviceProxyWithSequence(context.Context, contracts.Device, string, string, func(deviceID string) (string, error)) error
+		}); ok {
+			sequence, err := n.nextNativeSequence(device.DeviceID)
+			if err != nil {
+				return err
+			}
+			return sequenced.ClearDeviceProxyWithSequence(ctx, device, address, sequence, n.nextNativeSequence)
+		}
 		return provider.ClearDeviceProxy(ctx, device)
 	}
 	return nil
@@ -741,7 +763,7 @@ func deviceProxyHint(device contracts.Device, address string) string {
 	case device.Platform == "harmony":
 		return "抓包自动在系统 WLAN 设置写入代理；装 CA：抓包后浏览器打开 vilox.ca"
 	case device.Platform == "ios" && device.Kind == "physical":
-		return "在 Wi-Fi 代理里填 " + address + "；装 CA：填好代理后浏览器打开 vilox.ca，安装后到 设置-通用-关于本机-证书信任设置 开启完全信任"
+		return "抓包自动在 Wi-Fi 代理写入 " + address + "；装 CA：抓包后浏览器打开 vilox.ca，安装后到 设置-通用-关于本机-证书信任设置 开启完全信任"
 	case device.Platform == "ios":
 		return "Engine 运行期间临时把 Mac 系统代理指向自己，结束恢复原值"
 	case device.Platform == "android":
@@ -1010,7 +1032,7 @@ func (n *Netplane) closeCapture() error {
 	ctx := context.Background()
 	for _, device := range devices {
 		if device.DeviceSet {
-			result = errors.Join(result, n.clearDeviceProxy(ctx, device.Device))
+			result = errors.Join(result, n.clearDeviceProxy(ctx, device.Device, device.Address))
 		}
 	}
 	if restore {

@@ -32,7 +32,7 @@ vilox device prepare --device-id DEVICE_ID
 vilox app install --device-id DEVICE_ID --path app-debug.apk
 ```
 
-要验证 HTTPS 请求时，按[抓包指南](capture-and-mock.md)配置抓包域名和设备 CA。Android 和 HarmonyOS 会自动写系统代理；iPhone 真机按 `vilox device list` 输出的 `proxy.address` 在 Wi-Fi 代理里手填；Android 真机若抓不到流量，也可能需要在 Wi-Fi 设置里手填同一地址。
+要验证 HTTPS 请求时，按[抓包指南](capture-and-mock.md)配置抓包域名和设备 CA。Android、HarmonyOS 和 iPhone 真机都会由 Engine 自动写系统/Wi-Fi 代理；Android 真机若普通 App 不读取全局代理而抓不到流量，可能仍需要在 Wi-Fi 设置里手填 `vilox device list` 输出的 `proxy.address`。
 
 ## 3. 编写并运行首屏用例
 
