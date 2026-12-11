@@ -21,14 +21,14 @@ const (
 	socksAuthNoAccepted = 0xff
 	socksCmdConnect     = 0x01
 	socksReplySuccess   = 0x00
+	socksReplyFailure   = 0x01
 	socksReplyCmd       = 0x07
 	socksReplyAddress   = 0x08
 )
 
 // serveCaptureConn handles one accepted capture connection. Non-SOCKS traffic
 // takes the exact pre-SOCKS path: one connection served by the capture HTTP
-// handler. SOCKS5 traffic completes its handshake and joins the same tunnel
-// pipeline an HTTP CONNECT would have built.
+// handler. SOCKS5 CONNECT joins the same tunnel pipeline as HTTP CONNECT.
 func (n *Netplane) serveCaptureConn(ep *captureEndpoint, conn *captureConn) {
 	defer conn.Close()
 	reader := bufio.NewReader(conn)
@@ -52,10 +52,12 @@ func (n *Netplane) serveCaptureConn(ep *captureEndpoint, conn *captureConn) {
 		host = target
 		port = "443"
 	}
-	n.tunnelCapture(ep, conn, &bufferedConn{Conn: conn, reader: reader}, target, host, port)
+	confirm := func() error { return socksReply(conn, socksReplySuccess) }
+	refuse := func() error { return socksReply(conn, socksReplyFailure) }
+	n.tunnelCapture(ep, conn, &bufferedConn{Conn: conn, reader: reader}, target, host, port, confirm, refuse)
 }
 
-// socksHandshake completes the RFC 1928 greeting and a CONNECT request. Only
+// socksHandshake negotiates the greeting and reads the CONNECT target. Only
 // the no-auth method is offered; UDP ASSOCIATE and unknown commands are
 // refused with command-not-supported, and unknown address types with
 // address-type-not-supported, as the specification requires.
@@ -132,9 +134,6 @@ func socksHandshake(reader *bufio.Reader, conn net.Conn) (string, error) {
 		return "", err
 	}
 	target := net.JoinHostPort(host, strconv.Itoa(int(binary.BigEndian.Uint16(portRaw))))
-	if err := socksReply(conn, socksReplySuccess); err != nil {
-		return "", err
-	}
 	return target, nil
 }
 

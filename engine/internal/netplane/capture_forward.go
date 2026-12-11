@@ -142,17 +142,24 @@ func (n *Netplane) connectCapture(ep *captureEndpoint, accepted *captureConn, w 
 		return
 	}
 	defer raw.Close()
-	if _, err := rw.WriteString("HTTP/1.1 200 Connection Established\r\n\r\n"); err != nil {
-		return
+	confirm := func() error {
+		if _, err := rw.WriteString("HTTP/1.1 200 Connection Established\r\n\r\n"); err != nil {
+			return err
+		}
+		return rw.Flush()
 	}
-	if err := rw.Flush(); err != nil {
-		return
+	refuse := func() error {
+		_, writeErr := rw.WriteString("HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\nContent-Length: 0\r\n\r\n")
+		if writeErr != nil {
+			return writeErr
+		}
+		return rw.Flush()
 	}
 	// Hijacking ends the CONNECT request while the tunnel remains owned by this
 	// connection. net/http cancels the request context when the handler returns,
 	// so carrying that context into the tunnel aborts the TLS handshake and then
 	// resets clients before capture even starts.
-	n.tunnelCapture(ep, accepted, &bufferedConn{Conn: raw, reader: rw.Reader}, r.Host, host, port)
+	n.tunnelCapture(ep, accepted, &bufferedConn{Conn: raw, reader: rw.Reader}, r.Host, host, port, confirm, refuse)
 }
 
 // tunnelCapture carries one negotiated CONNECT tunnel through capture or
@@ -160,21 +167,27 @@ func (n *Netplane) connectCapture(ep *captureEndpoint, accepted *captureConn, w 
 // HTTP CONNECT request and a SOCKS5 CONNECT handshake. Uncaptured hosts relay
 // raw; captured hosts serve plain HTTP when the client does not open TLS, and
 // are MITM'd when the first byte is a TLS handshake.
-func (n *Netplane) tunnelCapture(ep *captureEndpoint, accepted *captureConn, conn *bufferedConn, target, host, port string) {
+//
+// Captured targets confirm before reading tunneled bytes, since TLS terminates
+// here. Passthrough targets confirm once the upstream connection is open.
+func (n *Netplane) tunnelCapture(ep *captureEndpoint, accepted *captureConn, conn *bufferedConn, target, host, port string, confirm, refuse func() error) {
 	if captureTargetIsSelf(ep, host, port) {
-		// SOCKS CONNECT requests reach this path without serveCapture's
-		// guard. A tunnel back into this same listener would recurse without
-		// bound, so it closes here before any passthrough dial starts. There
-		// is no HTTP layer to carry an error body; the refusal is the close.
+		// SOCKS CONNECT reaches this path without serveCapture's self guard.
+		// Reject the recursive target before dialing it.
+		_ = refuse()
 		return
 	}
 	ctx := context.Background()
 	if !n.captureHost(ep, host, port) {
 		upstream, err := dialTunnel(ctx, target)
 		if err != nil {
+			_ = refuse()
 			return
 		}
 		defer upstream.Close()
+		if err := confirm(); err != nil {
+			return
+		}
 		// The shared Mac proxy can carry host applications' long-lived
 		// connections. After the system proxy is restored, an established
 		// tunnel outside capture still belongs to its peers and the Engine.
@@ -182,6 +195,9 @@ func (n *Netplane) tunnelCapture(ep *captureEndpoint, accepted *captureConn, con
 			ctx = n.capture.macTunnelContext
 		}
 		relayTunnel(ctx, conn, upstream)
+		return
+	}
+	if err := confirm(); err != nil {
 		return
 	}
 	first, err := conn.reader.Peek(1)
