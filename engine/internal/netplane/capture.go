@@ -682,8 +682,9 @@ func (n *Netplane) stopDeviceLocked(ctx context.Context, deviceID, workspace str
 	n.capture.mu.Unlock()
 	var result error
 	if restoreMac {
-		// Host applications can still dial this endpoint until macOS restores its proxy.
-		result = errors.Join(result, RestoreMacSystemProxy(ctx, n.DB.Root))
+		// A disconnected stop request must still restore routing before this
+		// listener closes. Host applications are using the system proxy.
+		result = errors.Join(result, RestoreMacSystemProxy(context.WithoutCancel(ctx), n.DB.Root))
 	}
 	if deviceSet {
 		// The provider that wrote the device's proxy state owns its teardown:
