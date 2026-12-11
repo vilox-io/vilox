@@ -37,8 +37,11 @@ type CA struct {
 
 const (
 	captureLeafLifetime = 365 * 24 * time.Hour
-	hostCAPath          = "vilox-ca.pem"
-	hostCAKeyPath       = "vilox-ca-key.pem"
+	// A HarmonyOS simulator lagged the Mac by about an hour after host sleep.
+	// Allow bounded clock skew when issuing local certificates.
+	localCertClockSkewAllowance = 2 * time.Hour
+	hostCAPath                  = "vilox-ca.pem"
+	hostCAKeyPath               = "vilox-ca-key.pem"
 )
 
 var hostCAMu sync.Mutex
@@ -70,7 +73,8 @@ func HostCA(db *store.Store) (*CA, error) {
 	if err != nil {
 		return nil, err
 	}
-	tmpl := &x509.Certificate{SerialNumber: serial, Subject: pkix.Name{CommonName: "Vilox CA"}, NotBefore: time.Now().Add(-time.Minute), NotAfter: time.Now().AddDate(2, 0, 0), IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign | x509.KeyUsageCRLSign}
+	now := time.Now()
+	tmpl := &x509.Certificate{SerialNumber: serial, Subject: pkix.Name{CommonName: "Vilox CA"}, NotBefore: now.Add(-localCertClockSkewAllowance), NotAfter: now.AddDate(2, 0, 0), IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign | x509.KeyUsageCRLSign}
 	cert, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
 	if err != nil {
 		return nil, err
@@ -146,7 +150,11 @@ func (c *CA) Leaf(host string) (*tls.Certificate, error) {
 	if expires.After(c.Cert.NotAfter) {
 		expires = c.Cert.NotAfter
 	}
-	tmpl := &x509.Certificate{SerialNumber: serial, Subject: pkix.Name{CommonName: host}, NotBefore: now.Add(-time.Minute), NotAfter: expires, KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}
+	notBefore := now.Add(-localCertClockSkewAllowance)
+	if notBefore.Before(c.Cert.NotBefore) {
+		notBefore = c.Cert.NotBefore
+	}
+	tmpl := &x509.Certificate{SerialNumber: serial, Subject: pkix.Name{CommonName: host}, NotBefore: notBefore, NotAfter: expires, KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}
 	if ip := net.ParseIP(host); ip != nil {
 		tmpl.IPAddresses = []net.IP{ip}
 	} else {
