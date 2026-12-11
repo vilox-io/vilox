@@ -460,7 +460,8 @@ func (batchCommands) RunFile(ctx context.Context, command providers.Command, pat
 }
 
 // ensureRunDevicePrepared verifies that this device carries a live prepared
-// session and, on Harmony, that its transport forward is still the bound one.
+// session, that Harmony's transport forward is still the bound one, and that
+// an iOS simulator's prepared Runner still answers its control endpoint.
 // Preparation binds to the device, not to one workspace:
 // the executor installed on the device serves every workspace, while each
 // run's own workspace scope is enforced per operation. Preparation is never
@@ -485,6 +486,23 @@ func (o *Orchestrator) ensureRunDevicePrepared(ctx context.Context, deviceID str
 		return errors.New("DEVICE_NOT_PREPARED: prepare this device on the devices page first")
 	}
 	provider := o.Providers[live.Platform]
+	if live.Platform == "ios" && live.Kind == "simulator" {
+		platform, ok := provider.(interface {
+			ProbeControl(context.Context, contracts.Device) error
+		})
+		if !ok {
+			return errors.New("DEVICE_CONTROL_PROBE_UNAVAILABLE")
+		}
+		probeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		probeErr := platform.ProbeControl(probeCtx, live)
+		cancel()
+		if probeErr != nil {
+			if providers.RunnerDeathTransport(probeErr) {
+				return fmt.Errorf("DEVICE_NOT_PREPARED: prepare this device explicitly on the devices page before starting the run: %w", probeErr)
+			}
+			return probeErr
+		}
+	}
 	if live.Platform == "harmony" {
 		platform, ok := provider.(interface {
 			VerifyHarmonyForward(context.Context, contracts.Device, int) error
