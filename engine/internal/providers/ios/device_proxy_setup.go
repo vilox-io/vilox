@@ -164,7 +164,7 @@ func (p *Provider) configureWiFiProxy(ctx context.Context, device contracts.Devi
 		}
 		// Settings preserves the root list's scroll position. The Wi-Fi row is
 		// near the top and disappears from the tree when it goes offscreen.
-		for reveal := 0; !settingsWiFiRowVisible(page); reveal++ {
+		for reveal := 0; !settingsWiFiRowInViewport(page); reveal++ {
 			if reveal == 6 {
 				return errors.New("IOS_WIFI_ROW_UNAVAILABLE")
 			}
@@ -798,10 +798,22 @@ func settingsRootVisible(page providers.RawObservation) bool {
 	})
 }
 
-func settingsWiFiRowVisible(page providers.RawObservation) bool {
+func settingsWiFiRowInViewport(page providers.RawObservation) bool {
+	if len(page.Tree) == 0 || len(page.Tree[0].Bounds) != 4 {
+		return false
+	}
+	viewport := page.Tree[0].Bounds
+	// XCTest can mark a clipped row visible. Keep it away from the top
+	// edge, where the status bar can receive the tap instead.
+	contentTop := viewport[1] + (viewport[3]-viewport[1])/10
 	return anyNode(page, func(node contracts.UINode) bool {
-		return nodeVisible(node) && node.Role != nil && (*node.Role == "button" || *node.Role == "cell") &&
-			node.ID == "com.apple.settings.wifi"
+		if !nodeVisible(node) || node.Role == nil || (*node.Role != "button" && *node.Role != "cell") ||
+			node.ID != "com.apple.settings.wifi" || len(node.Bounds) != 4 {
+			return false
+		}
+		left, top, right, bottom := node.Bounds[0], node.Bounds[1], node.Bounds[2], node.Bounds[3]
+		return right > left && bottom > top &&
+			left >= viewport[0] && right <= viewport[2] && top >= contentTop && bottom < viewport[3]
 	})
 }
 
