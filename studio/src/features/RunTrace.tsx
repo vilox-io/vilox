@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
-import { CircleCheck, CircleDashed, CircleSlash, CircleX } from "lucide-react";
+import { CircleAlert, CircleCheck, CircleDashed, CircleSlash, CircleX } from "lucide-react";
 import type { RunAssertion, RunAttachment, RunStep } from "../run-submission";
 import { formatDuration } from "../run-submission";
-import { Badge, Banner, EmptyState, Skeleton } from "../ui";
+import { Badge, EmptyState, Skeleton } from "../ui";
 import { readEngineBlob, readEngineText } from "../report-download";
 
 type FileState = {
@@ -66,10 +66,64 @@ function stepTone(status: string) {
   return "muted" as const;
 }
 
-function StepIcon({ status }: { status: string }) {
-  const tone = stepTone(status);
+type StepDisplayTone = ReturnType<typeof stepTone> | "notice" | "expected";
+
+function stepKey(attempt: number, index: number) {
+  return `${attempt}:${index}`;
+}
+
+function confirmedRejections(steps: RunStep[]) {
+  const failedSteps = new Set(
+    steps.flatMap(step => (
+      typeof step.attempt === "number"
+        && Number.isInteger(step.attempt)
+        && stepTone(step.status) === "err"
+        ? [stepKey(step.attempt, step.index)]
+        : []
+    )),
+  );
+  const confirmed = new Set<string>();
+  for (const step of steps) {
+    const attempt = step.attempt;
+    const rejectedStep = step.assertion?.rejectedStep;
+    if (
+      typeof attempt !== "number"
+      || !Number.isInteger(attempt)
+      || stepTone(step.status) !== "ok"
+      || step.assertion?.kind !== "rejection"
+      || typeof rejectedStep !== "number"
+      || !Number.isInteger(rejectedStep)
+    ) continue;
+    const key = stepKey(attempt, rejectedStep);
+    if (failedSteps.has(key)) confirmed.add(key);
+  }
+  return confirmed;
+}
+
+function stepDisplayTone(step: RunStep, cellPassed: boolean, confirmed: Set<string>) {
+  const tone = stepTone(step.status);
+  if (tone !== "err") return tone;
+  if (
+    typeof step.attempt === "number"
+    && Number.isInteger(step.attempt)
+    && confirmed.has(stepKey(step.attempt, step.index))
+  ) {
+    return "expected" as const;
+  }
+  if (cellPassed) return "notice" as const;
+  return "err" as const;
+}
+
+function errorCode(error: string) {
+  const value = error.trim();
+  return value.match(/^([A-Z][A-Z0-9_]+)(?=\s*:|\s+|$)/)?.[1] ?? value;
+}
+
+function StepIcon({ tone }: { tone: StepDisplayTone }) {
   if (tone === "ok") return <CircleCheck size={16} strokeWidth={1.75} />;
+  if (tone === "expected") return <CircleCheck size={16} strokeWidth={1.75} />;
   if (tone === "err") return <CircleX size={16} strokeWidth={1.75} />;
+  if (tone === "notice") return <CircleAlert size={16} strokeWidth={1.75} />;
   if (tone === "muted") return <CircleSlash size={16} strokeWidth={1.75} />;
   return <CircleDashed size={16} strokeWidth={1.75} />;
 }
@@ -120,45 +174,75 @@ export function RunTrace({
       />
     );
   }
-  const failedStepCount = steps.filter(step => stepTone(step.status) === "err").length;
+  const rejectedSteps = confirmedRejections(steps);
+  const stepRows = steps.map((step, rowIndex) => ({
+    step,
+    rowKey: `${step.attempt ?? "legacy"}:${step.index}:${rowIndex}`,
+    tone: stepDisplayTone(step, cellPassed, rejectedSteps),
+  }));
+  const returnedErrorCount = stepRows.filter(row => row.tone === "notice").length;
   return (
     <>
-      {cellPassed && failedStepCount > 0 && (
-        <div className="s4-pane-pad">
-          <Banner tone="warn">{failedStepCount} 个步骤返回错误</Banner>
-        </div>
+      {returnedErrorCount > 0 && (
+        <p className="s4-step-notice-summary" role="status">
+          {returnedErrorCount} 个操作返回错误
+        </p>
       )}
       <ol className="s4-steps">
-        {steps.map(step => (
-          <li key={step.index}>
-            <button
-              type="button"
-              className={"s4-step" + (step.index === selectedIndex ? " is-selected" : "")}
-              onClick={() => onSelect(step.index)}
-            >
-              <span className={"s4-step-icon is-" + stepTone(step.status)} aria-hidden="true">
-                <StepIcon status={step.status} />
-              </span>
-              <span className="s4-step-copy">
-                <span className="s4-step-title">
-                  <span className="s4-step-index">{step.index}</span>
-                  <strong>{step.action}</strong>
-                  {step.target && <span className="s4-step-target">{step.target}</span>}
+        {stepRows.map(({ step, rowKey, tone }) => {
+          const rawError = step.error?.trim() ?? "";
+          const returnedError = tone === "notice" || tone === "expected"
+            ? errorCode(rawError || step.status.toUpperCase())
+            : "";
+          const returnedErrorDetail = (tone === "notice" || tone === "expected")
+            && rawError
+            && rawError !== returnedError
+            ? rawError
+            : "";
+          return (
+            <li key={rowKey}>
+              <button
+                type="button"
+                className={"s4-step" + (step.index === selectedIndex ? " is-selected" : "")}
+                onClick={() => onSelect(step.index)}
+              >
+                <span className={"s4-step-icon is-" + tone} aria-hidden="true">
+                  <StepIcon tone={tone} />
                 </span>
-                {step.error && <span className="s4-step-error">{step.error}</span>}
-                {step.assertion && <AssertionSummary assertion={step.assertion} />}
-                {(attachmentsByStep?.get(step.index)?.length ?? 0) > 0 && (
-                  <span className="s4-step-attachments">
-                    {attachmentsByStep!.get(step.index)!.map(attachment => (
-                      <span key={attachment.name} className="s4-step-attachment">{attachment.name}</span>
-                    ))}
+                <span className="s4-step-copy">
+                  <span className="s4-step-title">
+                    <span className="s4-step-index">{step.index}</span>
+                    <strong>{step.action}</strong>
+                    {step.target && <span className="s4-step-target">{step.target}</span>}
                   </span>
-                )}
-              </span>
-              <span className="s4-step-time">{formatDuration(step.durationMs)}</span>
-            </button>
-          </li>
-        ))}
+                  {tone === "notice" && (
+                    <span className="s4-step-notice">返回错误 · {returnedError}</span>
+                  )}
+                  {tone === "expected" && (
+                    <span className="s4-step-expected">
+                      符合预期 · <code>{returnedError}</code>
+                    </span>
+                  )}
+                  {(tone === "notice" || tone === "expected") && returnedErrorDetail && (
+                    <span className={"s4-step-error is-" + tone}>{returnedErrorDetail}</span>
+                  )}
+                  {tone !== "notice" && tone !== "expected" && step.error && (
+                    <span className="s4-step-error">{step.error}</span>
+                  )}
+                  {step.assertion && <AssertionSummary assertion={step.assertion} />}
+                  {(attachmentsByStep?.get(step.index)?.length ?? 0) > 0 && (
+                    <span className="s4-step-attachments">
+                      {attachmentsByStep!.get(step.index)!.map(attachment => (
+                        <span key={attachment.name} className="s4-step-attachment">{attachment.name}</span>
+                      ))}
+                    </span>
+                  )}
+                </span>
+                <span className="s4-step-time">{formatDuration(step.durationMs)}</span>
+              </button>
+            </li>
+          );
+        })}
       </ol>
     </>
   );

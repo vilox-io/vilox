@@ -139,7 +139,21 @@ await expect(page.locator('#submit'), 'id').toBeEnabled();
 await expect(request, 'id').toHaveBeenCalled();
 ```
 
-第二个参数是 obligationId：这条断言在运行证据里的身份。断言在断言预算内自动重试，超时才失败。另有三个具名入口：`expect.ui(id, selector)`、`expect.uiState(id, { property: 'keyboardVisible' })`、`expect.visual(id, baseline)`、`expect.backend(id, path, { origin })`。
+第二个参数是 obligationId：这条断言在运行证据里的身份。断言在断言预算内自动重试，超时才失败。另有具名入口：`expect.ui(id, selector)`、`expect.uiState(id, { property: 'keyboardVisible' })`、`expect.visual(id, baseline)`、`expect.backend(id, path, { origin })`、`expect.rejection(caught, obligationId?)`。
+
+需要确认某个 Engine 操作按预期拒绝时，把 catch 到的原值交给 `expect.rejection`：
+
+```ts
+let caught: unknown;
+try {
+  await locator.waitFor({ state: 'visible', timeoutMs: 500 });
+} catch (error) {
+  caught = error;
+}
+await expect.rejection(caught, 'missing-banner-timeout').toHaveCode('TIMEOUT');
+```
+
+只有真实 Engine `OpError` 的 code 匹配，且该错误已关联到记录中的操作步骤时，断言才显示符合预期；证据仍保留原错误码。没有发生拒绝或错误码不同都会使断言失败。异种异常、未关联步骤的 `OpError` 会按原值重新抛出。
 
 ## 网络：`ctx.net`
 

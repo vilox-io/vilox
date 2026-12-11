@@ -480,15 +480,34 @@ func rundirAssertion(id, kind string, expected any, actual string) *rundir.Asser
 	return &rundir.Assertion{ID: id, Kind: kind, Expected: string(encoded), Actual: actual}
 }
 
-func checkValue(params map[string]any) stepOutcome {
+func (c *cellRun) checkValue(params map[string]any) stepOutcome {
 	id := getString(params, "obligationId")
 	expected, _ := json.Marshal(params["expected"])
 	actual, _ := json.Marshal(params["actual"])
 	assertion := &rundir.Assertion{ID: id, Kind: "value", Expected: string(expected), Actual: string(actual)}
-	if string(expected) == string(actual) {
-		return stepOutcome{Assertion: assertion, Value: map[string]any{"status": "pass", "obligationId": id}}
+	if string(expected) != string(actual) {
+		return stepOutcome{Assertion: assertion, Err: fmt.Errorf("ASSERTION_FAILED: expected %s, got %s", expected, actual)}
 	}
-	return stepOutcome{Assertion: assertion, Err: fmt.Errorf("ASSERTION_FAILED: expected %s, got %s", expected, actual)}
+	if rejectedValue, exists := params["rejectedStep"]; exists {
+		rejectedStep, ok := contracts.JSONInteger(rejectedValue)
+		if !ok || rejectedStep < 1 {
+			return stepOutcome{Assertion: assertion, Err: errors.New("REJECTED_STEP_INVALID")}
+		}
+		failure, found := c.failure(int(rejectedStep))
+		if !found {
+			return stepOutcome{Assertion: assertion, Err: errors.New("REJECTED_STEP_NOT_FAILED")}
+		}
+		var expectedCode string
+		if err := json.Unmarshal(expected, &expectedCode); err != nil || !errs.IsCode(expectedCode) {
+			return stepOutcome{Assertion: assertion, Err: errors.New("REJECTED_STEP_CODE_REQUIRED")}
+		}
+		if failure.code != expectedCode {
+			return stepOutcome{Assertion: assertion, Err: errors.New("REJECTED_STEP_CODE_MISMATCH")}
+		}
+		assertion.Kind = "rejection"
+		assertion.RejectedStep = int(rejectedStep)
+	}
+	return stepOutcome{Assertion: assertion, Value: map[string]any{"status": "pass", "obligationId": id}}
 }
 
 func durationParam(params map[string]any, fallback time.Duration) time.Duration {

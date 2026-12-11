@@ -2,9 +2,9 @@ package api
 
 import (
 	"context"
-	"github.com/vilox-io/vilox/engine/internal/errs"
 	"encoding/json"
 	"errors"
+	"github.com/vilox-io/vilox/engine/internal/errs"
 	"net/http"
 
 	"github.com/vilox-io/vilox/engine/contracts"
@@ -37,6 +37,11 @@ func (s *Server) response(result any, e error) contracts.APIResponse {
 	var carrier interface{ OutcomeData() any }
 	if errors.As(e, &carrier) {
 		data = carrier.OutcomeData()
+	}
+	stepIndex := int64(0)
+	var indexed interface{ StepIndex() int }
+	if errors.As(e, &indexed) {
+		stepIndex = int64(indexed.StepIndex())
 	}
 	var author *workersup.AuthorError
 	if errors.As(e, &author) {
@@ -71,7 +76,7 @@ func (s *Server) response(result any, e error) contracts.APIResponse {
 			message = code
 		}
 	}
-	return contracts.APIResponse{Error: contracts.APIError{Code: code, Message: message, Data: data}, AsOf: seq}
+	return contracts.APIResponse{Error: contracts.APIError{Code: code, Message: message, Data: data, StepIndex: stepIndex}, AsOf: seq}
 }
 func publicMessage(code string) string {
 	messages := map[string]string{"NATIVE_EXECUTION_INTERRUPTED": "本次执行已中断；恢复连接后可从用例开头重新运行。", "NOT_FOUND": "对象不存在。", "FORBIDDEN": "没有此操作的权限。"}

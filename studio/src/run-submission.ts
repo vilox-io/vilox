@@ -27,12 +27,14 @@ export type RunPlan = GeneratedRun;
 export interface RunAssertion {
   id?: string;
   kind?: string;
+  rejectedStep?: number;
   expected?: unknown;
   actual?: unknown;
   modelJudged?: boolean;
 }
 
 export interface RunStep {
+  attempt?: number;
   index: number;
   action: string;
   target?: string;

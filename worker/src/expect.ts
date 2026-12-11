@@ -1,5 +1,5 @@
 import type { AttemptCheckBackendParams } from "./generated/protocol.js";
-import {op} from "./operation.js";
+import {op,OpError,rejectedStepIndex} from "./operation.js";
 import {runtime} from "./runtime.js";
 import {Locator} from "./locator.js";
 import {WebLocator,webAssertion,type WebLocatorAssertion} from "./webview.js";
@@ -7,6 +7,9 @@ import type {Selector} from "./selector.js";
 import {NetworkRequestExpectation,type NetworkRequestAssertion} from "./network.js";
 export interface ValueAssertion {
   toEqual: (expected: unknown, obligationId?: string) => Promise<unknown>;
+}
+export interface RejectionAssertion {
+  toHaveCode: (expectedCode: string) => Promise<unknown>;
 }
 export interface AssertionOptions { timeoutMs?: number; app?: string }
 function assertionTimeout(options: AssertionOptions = {}): number {
@@ -73,4 +76,22 @@ expect.visual = (id: string, baseline: string) => ({
 expect.backend = (id: string, path: string, options: Pick<AttemptCheckBackendParams, "origin"> = {}) => ({
   toEqual: (expected: unknown) =>
     op("check.backend", { obligationId: id, path, expected, ...options }),
+});
+expect.rejection = (caught: unknown, obligationId?: string): RejectionAssertion => ({
+  toHaveCode: (expectedCode: string) => {
+    const id = obligationId ?? "author-rejection";
+    if (caught === null || caught === undefined) {
+      return op("check.value", { obligationId: id, actual: null, expected: expectedCode });
+    }
+    if (!(caught instanceof OpError)) return Promise.reject(caught);
+    const stepIndex = rejectedStepIndex(caught);
+    if (stepIndex === undefined) return Promise.reject(caught);
+    const params = {
+      obligationId: id,
+      actual: caught.code,
+      expected: expectedCode,
+      rejectedStep: stepIndex,
+    };
+    return op("check.value", params);
+  },
 });

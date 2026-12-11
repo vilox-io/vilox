@@ -34,7 +34,7 @@ test('持续阻挡：等待超时保留失败且不点击目标', {
 }, async context => {
   await openOverlay(context);
   await expect(id(context, 'lab-overlay-mask'), 'blocker').toBeVisible();
-  let code: unknown;
+  let caughtError: unknown;
   try {
     await context.ui.handleInterruption({
       id: 'persistent-blocker', source: { kind: 'app', app: 'dev.vilox.lab' },
@@ -45,12 +45,12 @@ test('持续阻挡：等待超时保留失败且不点击目标', {
     // Only a confirmed visibility-condition timeout is an observed blocker
     // failure. Transport/read errors retain their original undetermined result.
     if (!(error instanceof Error) || !('code' in error) || error.code !== 'OBSERVATION_WAIT_TIMEOUT') throw error;
-    code = error.code;
+    caughtError = error;
     await context.testInfo.attach('persistent-blocker-timeout', {
       contentType: 'application/json', body: JSON.stringify({ code: error.code, message: error.message }),
     });
   }
-  await expect(code, 'timedOut').toEqual('OBSERVATION_WAIT_TIMEOUT');
+  await expect.rejection(caughtError, 'timedOut').toHaveCode('OBSERVATION_WAIT_TIMEOUT');
   await expect(id(context, 'lab-overlay-masked-count'), 'untouched').toHaveText('Masked taps: 0');
   await expect(id(context, 'lab-overlay-mask'), 'retained').toBeVisible();
 });

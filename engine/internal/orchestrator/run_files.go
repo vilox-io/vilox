@@ -971,8 +971,19 @@ func (o *Orchestrator) TriageFileRun(ctx context.Context, workspace, runID, cell
 	}
 	failedStep := -1
 	summary := "no failed step"
+	type stepReference struct {
+		attempt int
+		index   int
+	}
+	explained := map[stepReference]bool{}
 	for _, step := range steps {
-		if step.Status == "failed" || step.Error != "" {
+		if step.Status == rundir.StatusPassed && step.Attempt > 0 && step.Assertion != nil &&
+			step.Assertion.Kind == "rejection" && step.Assertion.RejectedStep != 0 {
+			explained[stepReference{attempt: step.Attempt, index: step.Assertion.RejectedStep}] = true
+		}
+	}
+	for _, step := range steps {
+		if (step.Status == "failed" || step.Error != "") && !explained[stepReference{attempt: step.Attempt, index: step.Index}] {
 			failedStep = step.Index
 			summary = step.Action + " " + step.Target
 			if step.Error != "" {

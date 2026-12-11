@@ -17,16 +17,18 @@ test('期限：显式短动作超时不续期、不输入，后续正常动作�
   timeoutMs: 90000, requires: { timeout: 'value', effect: 'value', counted: 'ui' },
 }, async context => {
   await open(context, 'anim');
-  let code: unknown, effect: unknown;
+  let caughtError: unknown, code: unknown, effect: unknown;
   try {
     await id(context, 'lab-deadline-never-present').click({ timeoutMs: 800 });
   } catch (error) {
     if (!(error instanceof OpError) || error.code !== 'TIMEOUT') throw error;
+    caughtError = error;
     const outcome = error.details as { code?: unknown; act?: { effect?: unknown } };
     code = outcome.code;
     effect = outcome.act?.effect;
   }
   await expect(code, 'timeout').toEqual('TIMEOUT');
+  await expect.rejection(caughtError, 'timeoutRejection').toHaveCode('TIMEOUT');
   await expect(effect, 'effect').toEqual('not_applied');
   await id(context, 'lab-anim-enter').click();
   await expect(id(context, 'lab-anim-count'), 'counted').toHaveText('Taps: 1');
@@ -38,16 +40,18 @@ test('期限：长动作等待超过旧的三十秒上限，到期不输入', {
 }, async context => {
   await open(context, 'anim');
   const started = Date.now();
-  let code: unknown, effect: unknown;
+  let caughtError: unknown, code: unknown, effect: unknown;
   try {
     await id(context, 'lab-deadline-never-present').click({ timeoutMs: 40000 });
   } catch (error) {
     if (!(error instanceof OpError) || error.code !== 'TIMEOUT') throw error;
+    caughtError = error;
     const outcome = error.details as { code?: unknown; act?: { effect?: unknown } };
     code = outcome.code;
     effect = outcome.act?.effect;
   }
   await expect(code, 'timeout').toEqual('TIMEOUT');
+  await expect.rejection(caughtError, 'timeoutRejection').toHaveCode('TIMEOUT');
   await expect(effect, 'effect').toEqual('not_applied');
   await expect(Date.now() - started > 30000, 'waited').toEqual(true);
   await expect(id(context, 'lab-anim-count'), 'untouched').toHaveText('Taps: 0');

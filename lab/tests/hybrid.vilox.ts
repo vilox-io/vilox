@@ -46,12 +46,15 @@ test('Web URL 绑定：同文档 URL 变化拒绝旧绑定，重新绑定仍保�
   await expect(page.locator('#lab-web-result'), 'original').toHaveText('Hello, same document Ω🙂');
   await page.locator('#lab-web-change-url').click();
   let rejected = false;
+  let caughtError: unknown;
   try { await page.locator('#lab-web-result').textContent(); }
   catch (error) {
     if (!(error instanceof Error) || error.message !== 'WEBVIEW_DOCUMENT_UNAVAILABLE') throw error;
+    caughtError = error;
     rejected = true;
   }
   await expect(rejected, 'stale').toEqual(true);
+  await expect.rejection(caughtError, 'staleRejection').toHaveCode('WEBVIEW_DOCUMENT_UNAVAILABLE');
   const current = await context.web.page({ url: page.binding.url + '#changed', targetId: page.binding.targetId });
   await expect(current.locator('#lab-web-result'), 'retained').toHaveText('Hello, same document Ω🙂');
 });

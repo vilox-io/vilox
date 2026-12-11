@@ -2135,7 +2135,12 @@
     "message": {
      "type": "string"
     },
-    "data": {}
+    "data": {},
+    "stepIndex": {
+     "type": "integer",
+     "minimum": 1,
+     "description": "One-based step index recorded in steps.jsonl for this operation failure. Present only after the failure row was recorded successfully; absent for authorization, transport and trace-write failures."
+    }
    },
    "required": [
     "code",
@@ -4260,7 +4265,12 @@
      "type": "string"
     },
     "actual": {},
-    "expected": {}
+    "expected": {},
+    "rejectedStep": {
+     "type": "integer",
+     "minimum": 1,
+     "description": "One-based step index in the same attempt whose already recorded canonical failure this value check explicitly expects."
+    }
    },
    "required": [
     "obligationId",

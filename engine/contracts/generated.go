@@ -4,7 +4,7 @@ package contracts
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "41455e21e697a90dabf876c78f002997734eb22e5d64631fd6b42d4b37151742"
+const SchemaHash = "27bd34777da007c23f684884223d6155f226decad6bdc171d2d189a5f5b00b18"
 const NativeSchemaHash = "cb3f1d2311a4bfcf57366e80e6661033ca3b3861ab6c1cdf404ca95c09dd1f01"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
@@ -38,9 +38,10 @@ const SelectorEvaluationNodes = 1000000
 const SelectorEvaluationTextBytes = 67108864
 
 type APIError struct {
-	Code    string `json:"code"`
-	Message string `json:"message"`
-	Data    any    `json:"data,omitempty,omitzero"`
+	Code      string `json:"code"`
+	Message   string `json:"message"`
+	Data      any    `json:"data,omitempty,omitzero"`
+	StepIndex int64  `json:"stepIndex,omitempty,omitzero"`
 }
 type APIRequest struct {
 	Method      string         `json:"method"`
@@ -208,6 +209,7 @@ type AttemptCheckValueParams struct {
 	ObligationID string `json:"obligationId"`
 	Actual       any    `json:"actual"`
 	Expected     any    `json:"expected"`
+	RejectedStep int64  `json:"rejectedStep,omitempty,omitzero"`
 }
 type AttemptCheckVisual struct {
 	AttemptID string                   `json:"attemptId"`

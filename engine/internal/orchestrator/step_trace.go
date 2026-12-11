@@ -9,11 +9,13 @@ import (
 	"image/jpeg"
 	"image/png"
 	"log/slog"
+	"sort"
 	"strings"
 	"time"
 
 	"github.com/vilox-io/vilox/engine/contracts"
 	"github.com/vilox-io/vilox/engine/internal/authority"
+	"github.com/vilox-io/vilox/engine/internal/errs"
 	"github.com/vilox-io/vilox/engine/internal/providers"
 	"github.com/vilox-io/vilox/engine/internal/rundir"
 	"github.com/vilox-io/vilox/engine/internal/store"
@@ -28,6 +30,25 @@ type stepOutcome struct {
 	Err            error
 	Observation    *contracts.Observation
 	AttachmentType string
+}
+
+type attemptFailure struct {
+	code      string
+	explained bool
+}
+
+// stepIndexedError exposes the durable steps.jsonl index of an operation
+// failure without changing the operation's canonical code, message or outcome
+// data. Errors that never reached the trace must not carry this index.
+type stepIndexedError struct {
+	err       error
+	stepIndex int
+}
+
+func (e stepIndexedError) Error() string { return e.err.Error() }
+func (e stepIndexedError) Unwrap() error { return e.err }
+func (e stepIndexedError) StepIndex() int {
+	return e.stepIndex
 }
 
 // beginStep reserves the next step index. Steps are recorded even when the
@@ -79,21 +100,61 @@ func (c *cellRun) recordStep(ctx context.Context, index int, operation string, s
 	}
 	if err := c.cell.Step(step); err != nil {
 		slog.Error("write run step", "runId", c.runID, "caseId", c.cell.CaseID(), "deviceId", c.device.DeviceID, "error", err)
-		c.recordFailure(index, err)
 		return err
 	}
 	if status == rundir.StatusFailed {
 		c.recordFailure(index, outcome.Err)
+		return stepIndexedError{err: outcome.Err, stepIndex: index}
 	}
+	c.explainRejectedFailure(outcome.Assertion)
 	return nil
 }
 
 func (c *cellRun) recordFailure(index int, err error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.failedStep == 0 {
-		c.failedStep = index
+	code := errs.CodeOf(err)
+	if code == "" {
+		code = "OPERATION_FAILED"
 	}
+	c.failures[index] = attemptFailure{code: code}
+}
+
+func (c *cellRun) failure(index int) (attemptFailure, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	failure, ok := c.failures[index]
+	return failure, ok
+}
+
+func (c *cellRun) explainRejectedFailure(assertion *rundir.Assertion) {
+	if assertion == nil || assertion.Kind != "rejection" || assertion.RejectedStep == 0 {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	failure, ok := c.failures[assertion.RejectedStep]
+	if !ok {
+		return
+	}
+	failure.explained = true
+	c.failures[assertion.RejectedStep] = failure
+}
+
+func (c *cellRun) unexplainedFailedStep() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	indexes := make([]int, 0, len(c.failures))
+	for index := range c.failures {
+		indexes = append(indexes, index)
+	}
+	sort.Ints(indexes)
+	for _, index := range indexes {
+		if !c.failures[index].explained {
+			return index
+		}
+	}
+	return 0
 }
 
 func evidenceError(err error) string {

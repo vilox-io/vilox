@@ -53,7 +53,7 @@ type cellRun struct {
 	attemptID     string
 	mu            sync.Mutex
 	nextStep      int
-	failedStep    int
+	failures      map[int]attemptFailure
 	flowStartSeq  int64
 	flowMu        sync.Mutex
 	observations  map[string]contracts.Observation
@@ -112,7 +112,7 @@ func (o *Orchestrator) ExecuteCell(ctx context.Context, job CellJob) error {
 		inputsRoot:    inputsRoot,
 		appPath:       job.Run.Plan().App.Path,
 		ensureCapture: job.EnsureCapture,
-		attemptID:     attemptID, observations: map[string]contracts.Observation{},
+		attemptID:     attemptID, observations: map[string]contracts.Observation{}, failures: map[int]attemptFailure{},
 		recordings: map[string]*networkRecordingState{},
 	}
 	job.Cell.BeginExecution()
@@ -147,7 +147,7 @@ func (o *Orchestrator) ExecuteCell(ctx context.Context, job CellJob) error {
 		c.dropEvidence()
 		failedStep := 0
 		if status == rundir.StatusFailed {
-			failedStep = c.failedStep
+			failedStep = c.unexplainedFailedStep()
 		}
 		if err := job.Cell.Finish(status, reason, failedStep); err != nil {
 			slog.Error("finish run cell", "runId", c.runID, "caseId", job.Cell.CaseID(), "deviceId", c.device.DeviceID, "error", err)
@@ -220,9 +220,6 @@ func (o *Orchestrator) ExecuteCell(ctx context.Context, job CellJob) error {
 	}
 	if status == rundir.StatusFailed && reason == "" {
 		reason = "STEP_FAILED"
-	}
-	if status != rundir.StatusFailed {
-		c.failedStep = 0
 	}
 	return nil
 }

@@ -10,7 +10,7 @@ export {OpError,op} from "./operation.js";
 export {Locator} from "./locator.js";
 export type {TextLocatorOptions,RoleLocatorOptions,LocatorFilter,NativeActionOptions,NativeReadOptions,NativeWaitOptions} from "./locator.js";
 export {expect} from "./expect.js";
-export type {ValueAssertion,AssertionOptions,LocatorAssertion,UiStateQuery,UiStateAssertionOptions,UiStateAssertion} from "./expect.js";
+export type {ValueAssertion,RejectionAssertion,AssertionOptions,LocatorAssertion,UiStateQuery,UiStateAssertionOptions,UiStateAssertion} from "./expect.js";
 export {fixture,makeContext} from "./context.js";
 export type {Fixture,TestContext,BackendOptions,SettledNativeInput} from "./context.js";
 export type {ResourceData,ResourceContent} from "./resource.js";

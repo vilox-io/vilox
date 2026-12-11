@@ -835,6 +835,14 @@
   color: var(--ok);
 }
 
+.s4-step-icon.is-expected{
+  color: var(--ok);
+}
+
+.s4-step-icon.is-notice{
+  color: var(--text-muted);
+}
+
 .s4-step-icon.is-err{
   color: var(--err);
 }
@@ -886,12 +894,54 @@
   font-variant-numeric: tabular-nums;
 }
 
+.s4-step-notice-summary{
+  margin: 0;
+  padding: var(--s2) var(--s4);
+  border-bottom: var(--border-width) solid var(--border);
+  background: var(--surface-2);
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+  line-height: 18px;
+}
+
+.s4-step-notice{
+  color: var(--text-muted);
+  font-size: 11px;
+  line-height: 16px;
+}
+
+.s4-step-expected{
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  color: var(--ok);
+  font-size: 11px;
+  line-height: 16px;
+}
+
+.s4-step-expected code{
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  font-family: var(--font-mono);
+  font-size: inherit;
+}
+
 .s4-step-error{
   color: var(--err);
   font-size: 11px;
   line-height: 16px;
   overflow-wrap: anywhere;
   white-space: normal;
+}
+
+.s4-step-error.is-notice{
+  color: var(--text-muted);
+}
+
+.s4-step-error.is-expected{
+  color: var(--text-muted);
 }
 
 .s4-assertion{
@@ -1378,6 +1428,8 @@
 
 .s4-detail-scroll:has(> .s4-attachments) > .s4-detail-body{
   flex: 0 0 auto;
+  height: max-content;
+  overflow: visible;
 }
 
 .s4-attachments{

@@ -123,6 +123,7 @@ type Summary struct {
 // Step is one line of steps.jsonl.
 type Step struct {
 	Index          int        `json:"index"`
+	Attempt        int        `json:"attempt,omitempty"`
 	Action         string     `json:"action"`
 	Target         string     `json:"target"`
 	StartedAt      string     `json:"startedAt"`
@@ -137,11 +138,12 @@ type Step struct {
 }
 
 type Assertion struct {
-	ID          string `json:"id"`
-	Kind        string `json:"kind"`
-	Expected    string `json:"expected"`
-	Actual      string `json:"actual"`
-	ModelJudged bool   `json:"modelJudged"`
+	ID           string `json:"id"`
+	Kind         string `json:"kind"`
+	RejectedStep int    `json:"rejectedStep,omitempty"`
+	Expected     string `json:"expected"`
+	Actual       string `json:"actual"`
+	ModelJudged  bool   `json:"modelJudged"`
 }
 
 type Run struct {
@@ -441,6 +443,7 @@ func (c *Cell) Step(step Step) error {
 		c.started = time.Now()
 		c.attempt++
 	}
+	step.Attempt = c.attempt
 	raw, err := json.Marshal(step)
 	if err != nil {
 		return err

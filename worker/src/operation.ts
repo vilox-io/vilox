@@ -21,6 +21,12 @@ export class OpError extends Error {
     this.name = "OpError";
   }
 }
+const rejectedStepIndexes = new WeakMap<OpError, number>();
+
+export function rejectedStepIndex(error: OpError) {
+  return rejectedStepIndexes.get(error);
+}
+
 const failureCodes = new Set([
   "DEFINITION_MISMATCH", "OBSERVATION_CONNECTION_INTERRUPTED", "NATIVE_TRANSPORT_FAILED", "OPERATION_FAILED", "NATIVE_EXECUTION_INTERRUPTED",
   "CANCELLED", "FIXTURE_CLEANUP_UNRESOLVED", "UNSAFE_JSON_INTEGER", "ATTEMPT_LIFECYCLE_CLOSED",
@@ -219,7 +225,10 @@ export async function sendOperation<T>(
               if (error instanceof UnsafeJSONInteger) throw error;
               throw responseFailure("ENGINE_RESPONSE_INVALID", "invalid_json");
             }
-            const result = envelope as { error?: { code: string; data: unknown; message?: string }; result?: unknown };
+            const result = envelope as {
+              error?: { code: string; data: unknown; message?: string; stepIndex?: unknown };
+              result?: unknown;
+            };
             if (!response.complete) throw responseFailure("ENGINE_RESPONSE_INVALID", "incomplete_at_end");
             if (!result || typeof result !== "object" || Array.isArray(result))
               throw responseFailure("ENGINE_RESPONSE_INVALID", "envelope_not_object");
@@ -233,7 +242,12 @@ export async function sendOperation<T>(
               // lifecycle conflicts) use non-200 HTTP statuses with the same
               // canonical error envelope. Preserve that actual Engine error.
               complete = true;
-              rej(new OpError(result.error.code, result.error.data, result.error.message));
+              const error = new OpError(result.error.code, result.error.data, result.error.message);
+              const stepIndex = result.error.stepIndex;
+              if (typeof stepIndex === "number" && Number.isSafeInteger(stepIndex) && stepIndex >= 0) {
+                rejectedStepIndexes.set(error, stepIndex);
+              }
+              rej(error);
             } else {
               if (response.statusCode !== 200) throw responseFailure("ENGINE_RESPONSE_INVALID", "http_status");
               // Only known Engine native results contribute input receipts.
