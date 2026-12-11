@@ -6,7 +6,10 @@
 - Configure the connected iPhone's Wi-Fi proxy through Settings, verify the saved endpoint from the phone, and restore the prior configuration when capture stops.
 - Acquire the Mac proxy when an iOS Simulator run needs network capture. Restore it at the end of capture, even if the client that requested the stop has disconnected. Established HTTP CONNECT and SOCKS tunnels outside the capture scope stay open.
 - Read native element properties from a valid UI snapshot during window transitions.
+- Finish native session cleanup after a timed-out case and report the original transport error when an input reply is lost.
 - Resume Studio event streams from the last received event and release disconnected Studio capture sessions after their active run finishes.
+- Keep newer Mock edits when a previous save finishes, and save the newer draft after it passes validation.
+- Switch to newly installed runtime builds that share the running build's version. A new Engine state directory also gets its own default workspace and run retention.
 
 ## 0.0.6
 

@@ -787,14 +787,19 @@ func (r *AgentRegistry) DrainSession(ctx context.Context, d contracts.Device) er
 	ticker := time.NewTicker(200 * time.Millisecond)
 	defer ticker.Stop()
 	for {
-		var status struct {
-			State string `json:"state"`
-		}
+		var status contracts.NativeExecutionStatus
 		if err := agent.Call(ctx, "session/status", contracts.NativeSessionRequest{SessionID: d.SessionID}, &status); err != nil {
 			return err
 		}
-		if status.State == "stopped" {
+		if status.SessionID != d.SessionID {
+			return errors.New("NATIVE_SESSION_CHANGED")
+		}
+		switch status.State {
+		case "stopped":
 			return nil
+		case "stopping":
+		default:
+			return errors.New("NATIVE_SESSION_STATUS_INVALID")
 		}
 		select {
 		case <-ctx.Done():

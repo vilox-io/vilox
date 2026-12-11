@@ -67,12 +67,12 @@ func (r *AgentRegistry) executeAct(ctx context.Context, d contracts.Device, comm
 	// runner's dedup journal, so replaying it against the rebuilt session
 	// cannot double-apply. Anything written is the caller's failure to keep.
 	retryResult := result
-	var retryErr error
 	finalErr := r.recoverAct(ctx, d, err, func(device contracts.Device) error {
+		var retryErr error
 		retryResult, retryErr = call(device)
 		return retryErr
 	})
-	if retryErr == nil {
+	if finalErr == nil {
 		return ActExecutionReply(command.RequestID, retryResult.SessionID, retryResult)
 	}
 	return contracts.NativeExecutionReply{}, finalErr
