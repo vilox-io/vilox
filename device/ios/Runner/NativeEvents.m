@@ -177,6 +177,24 @@ static BOOL ViloxCaptureReject(NSError **error, NSString *stage) {
     return NO;
 }
 
+// XCTest keeps the application query across a cold-launch splash transition.
+// When its retained AX element becomes invalid, automation-support code 8
+// proves this capture no longer names a live element. Keep that concrete SDK
+// result distinct from a capture failure so existing wait/read callers can
+// resample under their original deadline.
+static BOOL ViloxCaptureRejectSnapshot(NSError **error, NSString *stage, NSError *nativeError) {
+    ViloxNativeErrorCode code = [nativeError.domain isEqualToString:@"com.apple.dt.xctest.automation-support.error"] &&
+        nativeError.code == 8 ? ViloxNativeErrorCodeCaptureChanged : ViloxNativeErrorCodeFailure;
+    if (error) {
+        NSError *failure = ViloxNativeError(stage, code);
+        NSMutableDictionary *info = [failure.userInfo mutableCopy];
+        info[ViloxCaptureStageKey] = stage;
+        if (nativeError) info[NSUnderlyingErrorKey] = nativeError;
+        *error = [NSError errorWithDomain:failure.domain code:failure.code userInfo:info];
+    }
+    return NO;
+}
+
 static BOOL ViloxEditableType(XCUIElementType type) {
     return type == XCUIElementTypeTextField || type == XCUIElementTypeTextView ||
         type == XCUIElementTypeSearchField || type == XCUIElementTypeSecureTextField;
@@ -1000,13 +1018,7 @@ static id<XCUIElementSnapshot> ViloxStandardApplicationSnapshot(XCUIApplication 
         id<XCUIElementSnapshot> snapshot = [query snapshotForElement:rootElement attributes:attributes.allObjects
             parameters:nil timeoutControls:timeoutControls error:&nativeError];
         if (!snapshot) {
-            ViloxCaptureReject(error, @"XCTest standard application snapshot unavailable");
-            if (error && nativeError) {
-                NSError *failure = *error;
-                NSMutableDictionary *info = [failure.userInfo mutableCopy];
-                info[NSUnderlyingErrorKey] = nativeError;
-                *error = [NSError errorWithDomain:failure.domain code:failure.code userInfo:info];
-            }
+            ViloxCaptureRejectSnapshot(error, @"XCTest standard application snapshot unavailable", nativeError);
         }
         return snapshot;
     } @catch (NSException *exception) {
