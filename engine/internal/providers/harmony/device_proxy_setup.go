@@ -589,6 +589,42 @@ func wlanDetailName(nodes []wlanNode) string {
 	return name
 }
 
+// wlanEntryRow locates the clickable WLAN entry on the Settings home page.
+// The clickable target is the "wifi_entry" row itself; its title child
+// ("wifi_entry.title") carries the caption but is not the tap target.
+func wlanEntryRow(nodes []wlanNode) *wlanNode {
+	row := findClickableExactID(nodes, "wifi_entry")
+	if row == nil {
+		if title := findClickableIDSuffix(nodes, wifiEntryID); title != nil {
+			row = title
+		} else if labels := findByAnyText(nodes, wlanEntryTexts); len(labels) != 0 {
+			label := labels[len(labels)-1]
+			row = &label
+		}
+	}
+	return row
+}
+
+// A tree captured during the transition after Save can lack every WLAN
+// landmark. Wait for an actionable page before navigating or verifying Save.
+func (p *Provider) settingsTreeForNavigation(ctx context.Context, d contracts.Device) ([]wlanNode, error) {
+	nodes, err := p.settingsTreeClean(ctx, d)
+	if err != nil {
+		return nil, err
+	}
+	ready := func(current []wlanNode) bool {
+		return settingsPage(current) != "home" || wlanEntryRow(current) != nil
+	}
+	if ready(nodes) {
+		return nodes, nil
+	}
+	settled, waitErr := p.awaitSettings(ctx, d, ready)
+	if waitErr != nil {
+		return nil, fmt.Errorf("HARMONY_WLAN_ENTRY_NOT_FOUND: %w", waitErr)
+	}
+	return settled, nil
+}
+
 // openConnectedNetworkDetail reaches the connected network's detail page from
 // wherever Settings currently is. The row and detail title must agree before
 // the proxy sheet can be attributed to that currently connected network.
@@ -602,7 +638,7 @@ func (p *Provider) openConnectedNetworkDetail(ctx context.Context, d contracts.D
 	if err := sleepCtx(ctx, 1500); err != nil {
 		return wlanNetwork{}, err
 	}
-	nodes, err := p.settingsTreeClean(ctx, d)
+	nodes, err := p.settingsTreeForNavigation(ctx, d)
 	if err != nil {
 		return wlanNetwork{}, err
 	}
@@ -644,30 +680,15 @@ func (p *Provider) openConnectedNetworkDetail(ctx context.Context, d contracts.D
 				return wlanNetwork{}, err
 			}
 		default:
-			// Home or an unrelated page: open the WLAN list through its entry.
-			// The clickable target is the "wifi_entry" row itself; its title
-			// child ("wifi_entry.title") carries the caption but is not the
-			// tap target.
-			row := findClickableExactID(nodes, "wifi_entry")
-			if row == nil {
-				if title := findClickableIDSuffix(nodes, wifiEntryID); title != nil {
-					row = title
-				} else if labels := findByAnyText(nodes, wlanEntryTexts); len(labels) != 0 {
-					label := labels[len(labels)-1]
-					row = &label
-				}
-			}
-			if row == nil {
-				return wlanNetwork{}, errors.New("HARMONY_WLAN_ENTRY_NOT_FOUND")
-			}
-			if err := p.settingsTapNode(ctx, d, *row); err != nil {
+			// The home tree is admitted only when the WLAN entry is present.
+			if err := p.settingsTapNode(ctx, d, *wlanEntryRow(nodes)); err != nil {
 				return wlanNetwork{}, err
 			}
 			if err := sleepCtx(ctx, 1200); err != nil {
 				return wlanNetwork{}, err
 			}
 		}
-		nodes, err = p.settingsTreeClean(ctx, d)
+		nodes, err = p.settingsTreeForNavigation(ctx, d)
 		if err != nil {
 			return wlanNetwork{}, err
 		}
