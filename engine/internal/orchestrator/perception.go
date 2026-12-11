@@ -309,17 +309,24 @@ func (o *Orchestrator) nativeReadOperation(ctx context.Context, c *cellRun, para
 	waiting := request.Wait && request.Property != "count" && request.Property != "keyboardVisible"
 	timeout := 10 * time.Second
 	if request.TimeoutMs != nil {
-		if *request.TimeoutMs <= 0 {
-			waiting = false
-		} else {
-			timeout = time.Duration(*request.TimeoutMs) * time.Millisecond
-		}
+		timeout = time.Duration(*request.TimeoutMs) * time.Millisecond
+		waiting = waiting && timeout > 0
+	}
+	// Non-waiting reads still need a valid frame. Use the observe window to
+	// discard an incomplete capture, then read the property from the first valid tree.
+	if !waiting {
+		timeout = min(timeout, observeSettleWindow)
 	}
 	deadline := time.Now().Add(timeout)
 	result := contracts.NativeReadResult{ReadID: store.ID("read"), Property: request.Property, EvidenceRefs: []string{}}
 	for {
 		observation, err := c.observeTree(ctx)
 		if err != nil {
+			if timeout > 0 {
+				if err = settleObservationConflict(ctx, deadline, err); err == nil {
+					continue
+				}
+			}
 			return stepOutcome{Err: err}
 		}
 		if c.settleSystemDialog(ctx, observation) {
