@@ -162,6 +162,23 @@ func (p *Provider) configureWiFiProxy(ctx context.Context, device contracts.Devi
 		if !settingsRootVisible(page) {
 			return errors.New("IOS_SETTINGS_ROOT_UNAVAILABLE")
 		}
+		// Settings preserves the root list's scroll position. The Wi-Fi row is
+		// near the top and disappears from the tree when it goes offscreen.
+		for reveal := 0; !settingsWiFiRowVisible(page); reveal++ {
+			if reveal == 6 {
+				return errors.New("IOS_WIFI_ROW_UNAVAILABLE")
+			}
+			if err := p.swipeSettings(ctx, device, nextSequence, "reveal-wifi-row", "down", 4*time.Second); err != nil {
+				return err
+			}
+			page, err = p.observeSettings(ctx, device)
+			if err != nil {
+				return err
+			}
+			if !settingsRootVisible(page) {
+				return errors.New("IOS_SETTINGS_ROOT_UNAVAILABLE")
+			}
+		}
 		if err := p.tapSettings(ctx, device, nextSequence, "open-wifi", wifiRowSelector(), 10*time.Second); err != nil {
 			return err
 		}
@@ -747,15 +764,22 @@ func anyNode(page providers.RawObservation, match func(contracts.UINode) bool) b
 }
 
 func settingsRootVisible(page providers.RawObservation) bool {
+	if backButtonVisible(page) {
+		return false
+	}
 	return anyNode(page, func(node contracts.UINode) bool {
-		if !nodeVisible(node) || node.Role == nil {
+		if !nodeVisible(node) || node.Role == nil || (*node.Role != "button" && *node.Role != "cell") {
 			return false
 		}
-		// The Wi-Fi detail page's BackButton carries the destination title
-		// "无线局域网" — a loose text match here would misidentify that page as
-		// the root and skip the deterministic back navigation. Only the stable
-		// Settings row id is proof of the root list.
-		return node.ID == "com.apple.settings.wifi"
+		// The root entries share an ID prefix even when Wi-Fi is offscreen.
+		return strings.HasPrefix(node.ID, "com.apple.settings.")
+	})
+}
+
+func settingsWiFiRowVisible(page providers.RawObservation) bool {
+	return anyNode(page, func(node contracts.UINode) bool {
+		return nodeVisible(node) && node.Role != nil && (*node.Role == "button" || *node.Role == "cell") &&
+			node.ID == "com.apple.settings.wifi"
 	})
 }
 
