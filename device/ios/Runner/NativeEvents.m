@@ -572,7 +572,8 @@ static BOOL ViloxWantsField(NSSet<NSString *> *fields, NSString *name) {
     return fields == nil || [fields containsObject:name];
 }
 
-static NSDictionary *ViloxSnapshotFacts(id<XCUIElementSnapshot> snapshot, NSDictionary *visibility, BOOL captureHitPoints, NSSet<NSString *> *fields, NSError **error) {
+static NSDictionary *ViloxSnapshotFacts(id<XCUIElementSnapshot> snapshot, NSDictionary *visibility, CGRect layoutViewport,
+                                        BOOL captureHitPoints, NSSet<NSString *> *fields, NSError **error) {
     NSString *stage = @"XCTest snapshot facts exception";
     @try {
         if (!snapshot) { ViloxCaptureReject(error, @"XCTest snapshot unavailable"); return nil; }
@@ -638,7 +639,7 @@ static NSDictionary *ViloxSnapshotFacts(id<XCUIElementSnapshot> snapshot, NSDict
                 if (actionability) [facts addEntriesFromDictionary:actionability];
                 else NSLog(@"Vilox native diagnostic: XCTest captured hit-point unavailable");
             }
-        } else if (ViloxWantsField(fields, @"visible")) {
+        } else if (!CGRectIsNull(layoutViewport) && ViloxWantsField(fields, @"visible")) {
             // A batch capture that never paid the AX visibility attribute still
             // owes its geometric consumers a layout answer. Frame-versus-viewport
             // intersection says the element occupies screen space, never that it
@@ -647,14 +648,14 @@ static NSDictionary *ViloxSnapshotFacts(id<XCUIElementSnapshot> snapshot, NSDict
             // per target. Consumers needing unoccluded truth over the batch tree
             // are served by capture requests that keep the attribute (the scroll
             // visibility scope and the visible host-evaluation paths).
-            CGSize screen = UIScreen.mainScreen.bounds.size;
-            CGRect viewport = CGRectMake(0, 0, screen.width, screen.height);
+            // The Runner can have a smaller compatibility window than the App.
+            // Both the element frame and this viewport come from the App tree.
             // The && chain types as int in C, and an int-typed NSNumber
             // serializes as a JSON number, not the boolean the observation
             // contract requires; casting through BOOL keeps the boxed value
             // in the boolean representation NSJSONSerialization emits as
             // true/false.
-            facts[@"visible"] = @((BOOL)(frame.size.width > 0 && frame.size.height > 0 && CGRectIntersectsRect(frame, viewport)));
+            facts[@"visible"] = @((BOOL)(frame.size.width > 0 && frame.size.height > 0 && CGRectIntersectsRect(frame, layoutViewport)));
         }
         return [facts copy];
     } @catch (NSException *exception) {
@@ -709,7 +710,7 @@ static NSDictionary *ViloxCompleteEditableFacts(XCUIElement *target, NSDictionar
     }
     NSError *nativeError = nil;
     id<XCUIElementSnapshot> snapshot = [query uniqueMatchingSnapshotWithError:&nativeError];
-    NSDictionary *facts = !snapshot ? nil : positionBound ? ViloxSnapshotFacts(snapshot, nil, YES, nil, error) :
+    NSDictionary *facts = !snapshot ? nil : positionBound ? ViloxSnapshotFacts(snapshot, nil, CGRectNull, YES, nil, error) :
         ViloxEditableValueFacts(snapshot, error);
     BOOL sameTarget = positionBound ? ViloxSameCapturedElement(facts, expected) : ViloxSameEditableValueTarget(facts, expected);
     if (!facts || !sameTarget || [facts[@"truncated"] boolValue]) {
@@ -736,13 +737,13 @@ typedef NS_ENUM(NSUInteger, ViloxHierarchyProjection) {
     ViloxHierarchyReadiness,
 };
 
-static BOOL ViloxMaterializeHierarchy(id<XCUIElementSnapshot> snapshot, NSDictionary *visibility, NSUInteger depth,
+static BOOL ViloxMaterializeHierarchy(id<XCUIElementSnapshot> snapshot, NSDictionary *visibility, CGRect layoutViewport, NSUInteger depth,
                                       ViloxHierarchyProjection projection,
                                       NSMutableArray *facts, NSMutableArray *snapshots, NSMutableArray *children,
                                       NSHashTable *ancestors, NSSet<NSString *> *fields, NSError **error) {
     if (depth >= 100 || facts.count >= 10000) return ViloxCaptureReject(error, @"XCTest snapshot hierarchy exceeds budget");
     if ([ancestors containsObject:snapshot]) return ViloxCaptureReject(error, @"XCTest snapshot hierarchy contains a cycle");
-    NSDictionary *node = ViloxSnapshotFacts(snapshot, visibility, projection != ViloxHierarchyReadiness, fields, error);
+    NSDictionary *node = ViloxSnapshotFacts(snapshot, visibility, layoutViewport, projection != ViloxHierarchyReadiness, fields, error);
     if (!node) return NO;
     [ancestors addObject:snapshot];
     // Read children once, while this channel is being materialized. No lazy
@@ -758,7 +759,7 @@ static BOOL ViloxMaterializeHierarchy(id<XCUIElementSnapshot> snapshot, NSDictio
     for (id<XCUIElementSnapshot> child in nativeChildren) {
         NSUInteger childIndex = facts.count;
         [childIndices addObject:@(childIndex)];
-        if (!ViloxMaterializeHierarchy(child, visibility, depth + 1, projection, facts, snapshots, children, ancestors, fields, error)) return NO;
+        if (!ViloxMaterializeHierarchy(child, visibility, layoutViewport, depth + 1, projection, facts, snapshots, children, ancestors, fields, error)) return NO;
         [childIdentities addObject:facts[childIndex][@"identity"]];
     }
     NSMutableDictionary *complete = [node mutableCopy];
@@ -777,7 +778,8 @@ static NSArray<NSDictionary *> *ViloxCaptureFacts(id<XCUIElementSnapshot> root, 
     @try {
         NSMutableArray *facts = [NSMutableArray new];
         NSHashTable *ancestors = [NSHashTable hashTableWithOptions:NSPointerFunctionsStrongMemory | NSPointerFunctionsObjectPointerPersonality];
-        if (!ViloxMaterializeHierarchy(root, visibility, 0, projection, facts, snapshots, children, ancestors, fields, error)) return nil;
+        CGRect layoutViewport = visibility ? CGRectNull : root.frame;
+        if (!ViloxMaterializeHierarchy(root, visibility, layoutViewport, 0, projection, facts, snapshots, children, ancestors, fields, error)) return nil;
         NSDictionary *counts = ViloxIdentityCounts(facts);
         for (NSDictionary *node in facts) {
             if (!ViloxEditableType([node[@"type"] unsignedIntegerValue]) || !ViloxWantsField(fields, @"text")) continue;
@@ -1501,7 +1503,7 @@ static BOOL ViloxAlertActionOwnsHit(id<XCUIElementSnapshot> target, id<XCUIEleme
     id<XCUIElementSnapshot> alert = alertPath.firstObject;
     id<XCUIElementSnapshot> currentAlert = ViloxVisibleSnapshot([(id)alert accessibilityElement], visibility, source, app, 0, error);
     NSSet *fields = [NSSet setWithObject:@"visible"];
-    NSDictionary *alertFacts = currentAlert ? ViloxSnapshotFacts(currentAlert, visibility, NO, fields, error) : nil;
+    NSDictionary *alertFacts = currentAlert ? ViloxSnapshotFacts(currentAlert, visibility, CGRectNull, NO, fields, error) : nil;
     if (!alertFacts) return NO;
     NSLog(@"Vilox native diagnostic: event=activation_owner_facts requestId=%@ reason=alert_action_shape stage=container type=%lu enabled=%d visible=%d sameIdentity=%d",
         NSThread.currentThread.threadDictionary[@"ViloxExecutionTrace"] ?: @"", (unsigned long)[alertFacts[@"type"] unsignedIntegerValue],
@@ -1594,7 +1596,7 @@ static BOOL ViloxAlertActionOwnsHit(id<XCUIElementSnapshot> target, id<XCUIEleme
             }
         }
     }
-    NSDictionary *original = ViloxSnapshotFacts(target, nil, NO, fields, error);
+    NSDictionary *original = ViloxSnapshotFacts(target, nil, CGRectNull, NO, fields, error);
     if (!original) return NO;
     for (NSString *key in @[@"identity", @"type", @"id", @"enabled"])
         if (![original[key] isEqual:nodes[targetIdentity][key]])
@@ -2586,7 +2588,7 @@ static id<XCUIElementSnapshot> ViloxVisibleScrollTarget(XCUIElement *element, XC
                     if (current && !current(error)) return nil;
                     id selectedElement = selectedElements[occurrence++];
                     id<XCUIElementSnapshot> visible = ViloxVisibleSnapshot(selectedElement, visibility, source, app, 0, error);
-                    NSDictionary *node = visible ? ViloxSnapshotFacts(visible, visibility, NO, visibleFields, error) : nil;
+                    NSDictionary *node = visible ? ViloxSnapshotFacts(visible, visibility, CGRectNull, NO, visibleFields, error) : nil;
                     if (!node) return nil;
                     NSDictionary *planned = facts[index];
                     NSArray *firstFrame = planned[@"frame"], *lastFrame = node[@"frame"];
@@ -2942,7 +2944,8 @@ static id<XCUIElementSnapshot> ViloxVisibleScrollTarget(XCUIElement *element, XC
         id<XCUIElementSnapshot> snapshot = visibility ? (depth > 4 ? ViloxVisibleSnapshotDeep(nativeElement, visibility, source, app, depth, error) : ViloxVisibleSnapshot(nativeElement, visibility, source, app, depth, error)) : nil;
         // The selector guard owns its consumed fields. An ID-only tap on an
         // editor must not resolve or complete the editor's unrelated value.
-        NSDictionary *facts = snapshot ? ViloxSnapshotFacts(snapshot, visibility, ViloxWantsField(fields, @"clickable"), fields, error) : nil;
+        NSDictionary *facts = snapshot ? ViloxSnapshotFacts(snapshot, visibility, CGRectNull,
+            ViloxWantsField(fields, @"clickable"), fields, error) : nil;
         if (!facts || ![identity isEqual:facts[@"identity"]] || app.state != XCUIApplicationStateRunningForeground) {
             if (error && !*error) *error = ViloxEventError(@"Captured native target identity changed");
             return nil;
@@ -3121,7 +3124,7 @@ static id<XCUIElementSnapshot> ViloxVisibleScrollTarget(XCUIElement *element, XC
         __attribute__((objc_precise_lifetime)) id source = nil;
         id<XCUIElementSnapshot> target = ViloxVisibleScrollTarget(element, app, expectedIdentity, @"before", &source, error);
         NSDictionary *visibility = target ? ViloxVisibilityAttributes(error) : nil;
-        NSDictionary *facts = visibility ? ViloxSnapshotFacts(target, visibility,
+        NSDictionary *facts = visibility ? ViloxSnapshotFacts(target, visibility, CGRectNull,
             ViloxWantsField(fields, @"clickable"), fields, error) : nil;
         if (!facts || ![expectedIdentity isEqual:facts[@"identity"]] || app.state != XCUIApplicationStateRunningForeground) {
             if (error && !*error) *error = ViloxEventError(@"Captured native target identity changed");

@@ -145,7 +145,7 @@
     ]
   },
   "ios": {
-    "sourceHash": "7ac8671795d93bf3710c7ddd2f5ed217863b80f04f7a1e832a610ed7b91235a2",
+    "sourceHash": "84bd7f37a24082d9b85b03709df6a6be388d77466b65dc58e1b73ff608a09d37",
     "files": [
       {
         "path": "device/ios/Assets.xcassets/AppIcon.appiconset/Contents.json",
@@ -173,7 +173,7 @@
       },
       {
         "path": "device/ios/Runner/NativeEvents.m",
-        "sha256": "57fa183b52d9a8275969f77ada08a56284fb74ed9c0a1b939cb06f201fc9387d"
+        "sha256": "43420a28c78723472aaae5f0b8b1f9533efc4fa21b6979656a527e350dd2ff5d"
       },
       {
         "path": "device/ios/Runner/NativeExecutor.swift",
