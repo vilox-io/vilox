@@ -55,6 +55,14 @@ func RunnerDeathTransport(err error) bool {
 	return runnerDeathFingerprint(err)
 }
 
+// SupportsRunnerRecovery is the shared boundary for runner-death recovery.
+// iOS physical runners are the only carriers proven to die mid-preparation in
+// a way the authority can rebuild; other platforms must keep their original
+// transport failure rather than an unsupported recovery error.
+func SupportsRunnerRecovery(d contracts.Device) bool {
+	return d.Platform == "ios" && d.Kind == "physical"
+}
+
 // recoverRunner rebuilds the runner once per device when the transport proves
 // it dead. The singleflight per device keeps concurrent callers — an in-flight
 // case, a Studio observer, a capture probe — from each starting their own
@@ -62,6 +70,9 @@ func RunnerDeathTransport(err error) bool {
 // a caller whose retry still fails receives the real error rather than another
 // rebuild, so a genuinely unrecoverable device surfaces instead of looping.
 func (r *AgentRegistry) recoverRunner(ctx context.Context, d contracts.Device, cause error) (contracts.Device, error) {
+	if !SupportsRunnerRecovery(d) {
+		return contracts.Device{}, cause
+	}
 	reprepare := r.repreparer()
 	if reprepare == nil {
 		return contracts.Device{}, cause

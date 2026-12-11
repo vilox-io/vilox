@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"image"
 	"image/jpeg"
@@ -24,12 +25,17 @@ import (
 // stepOutcome is what one authored operation contributes to steps.jsonl.
 // Value is returned to the worker unchanged; the rest is reporting metadata.
 type stepOutcome struct {
-	Value          any
-	Assertion      *rundir.Assertion
-	Target         string
-	Err            error
-	Observation    *contracts.Observation
-	AttachmentType string
+	Value       any
+	Assertion   *rundir.Assertion
+	Target      string
+	Err         error
+	Observation *contracts.Observation
+	// CheckedUIObservation is the validated observation that satisfied a
+	// check.ui assertion. Unlike Observation, it does not replace the normal
+	// post-operation evidence capture; it only identifies the assertion input
+	// when that capture cannot write a tree.
+	CheckedUIObservation *contracts.Observation
+	AttachmentType       string
 }
 
 type attemptFailure struct {
@@ -92,6 +98,14 @@ func (c *cellRun) recordStep(ctx context.Context, index int, operation string, s
 			}
 		} else {
 			screenshot, tree, evidenceErr = c.captureStepEvidence(ctx, index)
+		}
+		if evidenceErr != nil && screenshot == "" && tree == "" && outcome.CheckedUIObservation != nil && len(outcome.CheckedUIObservation.Tree) != 0 {
+			var writeErr error
+			_, tree, writeErr = c.writeStepEvidence(index, outcome.CheckedUIObservation.Projection, outcome.CheckedUIObservation.AppContext,
+				outcome.CheckedUIObservation.Viewport, outcome.CheckedUIObservation.Tree, nil)
+			if writeErr != nil {
+				evidenceErr = errors.Join(evidenceErr, writeErr)
+			}
 		}
 		// A screenshot and tree are attached material, not assertion inputs.
 		// An unreadable capture changes neither the operation's verdict nor the

@@ -24,7 +24,7 @@ func (a *Authority) PrepareDevice(ctx context.Context, id string, preparation pr
 // runners are the only carriers proven to die mid-hold; other platforms keep
 // their honest failure until evidence says otherwise.
 func (a *Authority) ReprepareHeld(ctx context.Context, device contracts.Device) (contracts.Device, error) {
-	if device.Platform != "ios" || device.Kind != "physical" {
+	if !providers.SupportsRunnerRecovery(device) {
 		return contracts.Device{}, errors.New("RUNNER_RECOVERY_UNSUPPORTED")
 	}
 	workspace, ok := a.preparationWorkspace(device.DeviceID)
@@ -46,7 +46,7 @@ func (a *Authority) ReprepareDevice(ctx context.Context, deviceID string) (contr
 	if err != nil {
 		return contracts.Device{}, err
 	}
-	if device.Platform != "ios" || device.Kind != "physical" {
+	if !providers.SupportsRunnerRecovery(device) {
 		return contracts.Device{}, errors.New("RUNNER_RECOVERY_UNSUPPORTED")
 	}
 	workspace, ok := a.preparationWorkspace(deviceID)

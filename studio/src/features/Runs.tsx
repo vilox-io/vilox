@@ -636,7 +636,11 @@ function ScreenshotView({
   const path = runFilePath(runId, cell, step?.screenshot);
   const file = useEngineFile(workspace, path, "blob");
   if (!step) return <EmptyState title="先选择一个步骤" description="步骤列表里会标出失败和断言步骤。" />;
-  if (!step.screenshot) return <EmptyState title="这一步没有截图" description="失败步骤和断言步骤会保存截图。" />;
+  const missing = !step.screenshot || file.error === "文件不存在";
+  if (missing && step.evidenceError) {
+    return <EmptyState title="截图采集失败" description={step.evidenceError} />;
+  }
+  if (missing) return <EmptyState title="这一步没有截图" description="失败步骤和断言步骤会保存截图。" />;
   if (file.loading) return <Skeleton lines={6} />;
   if (file.error) return <p className="s4-inline-error" role="alert">{file.error}</p>;
   if (!file.url) return <Skeleton lines={6} />;
@@ -662,7 +666,11 @@ function TreeView({
   const path = runFilePath(runId, cell, step?.tree);
   const file = useEngineFile(workspace, path, "text");
   if (!step) return <EmptyState title="先选择一个步骤" description="界面树来自失败步骤和断言步骤。" />;
-  if (!step.tree) return <EmptyState title="这一步没有界面树" description="失败步骤和断言步骤会保存界面树。" />;
+  const missing = !step.tree || file.error === "文件不存在";
+  if (missing && step.evidenceError) {
+    return <EmptyState title="界面树未取得" description={step.evidenceError} />;
+  }
+  if (missing) return <EmptyState title="这一步没有界面树" description="失败步骤和断言步骤会保存界面树。" />;
   if (file.loading) return <Skeleton lines={8} />;
   if (file.error) return <p className="s4-inline-error" role="alert">{file.error}</p>;
   let content = file.text;

@@ -42,6 +42,7 @@ export interface RunStep {
   durationMs?: number;
   status: string;
   error?: string;
+  evidenceError?: string;
   screenshot?: string;
   tree?: string;
   assertion?: RunAssertion;

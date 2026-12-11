@@ -252,7 +252,11 @@ func (o *Orchestrator) checkUI(ctx context.Context, c *cellRun, params map[strin
 			return stepOutcome{Target: target, Assertion: assertion, Err: err}
 		}
 		matched, known, actual, err := uiCondition(observation, matcher, expected, selector, getString(params, "app"))
-		return uiAssertionOutcome(assertion, target, matched, known, actual, err)
+		outcome := uiAssertionOutcome(assertion, target, matched, known, actual, err)
+		if err == nil && known && matched {
+			outcome.CheckedUIObservation = &observation
+		}
+		return outcome
 	}
 	timeout := durationParam(params, 10000)
 	deadline := time.Now().Add(timeout)
@@ -272,7 +276,7 @@ func (o *Orchestrator) checkUI(ctx context.Context, c *cellRun, params map[strin
 		lastActual = actual
 		if known && matched {
 			assertion.Actual = actual
-			return stepOutcome{Target: target, Assertion: assertion, Value: map[string]any{"status": "pass", "obligationId": id}}
+			return stepOutcome{Target: target, Assertion: assertion, Value: map[string]any{"status": "pass", "obligationId": id}, CheckedUIObservation: &observation}
 		}
 		if c.settleSystemDialog(ctx, observation) {
 			continue
