@@ -8,8 +8,8 @@ export class ComponentChanges {
   private tokenValue: number = 0;
   private wake?: () => void;
   private install?: (kind: number) => Promise<void>;
-  private rearm?: (kind: number) => void;
-  async arm(install: (kind: number) => Promise<void>, rearm?: (kind: number) => void): Promise<void> {
+  private rearm?: (kind: number) => undefined | Promise<void>;
+  async arm(install: (kind: number) => Promise<void>, rearm?: (kind: number) => undefined | Promise<void>): Promise<void> {
     this.install = install;
     this.rearm = rearm;
     for (let kind = 1; kind <= this.pending.length; kind++) {
@@ -36,10 +36,18 @@ export class ComponentChanges {
     this.pending[kind - 1] = true;
     this.replacing[kind - 1] = true;
     try {
-      if (this.rearm !== undefined) { this.rearm(kind); this.replacing[kind - 1] = false; return; }
-      this.install(kind).then((): void => { this.replacing[kind - 1] = false; })
-        .catch((): void => { this.pending[kind - 1] = false; this.replacing[kind - 1] = false; });
+      if (this.rearm !== undefined) {
+        const replacement = this.rearm(kind);
+        if (replacement === undefined) { this.replacing[kind - 1] = false; return; }
+        this.settleReplacement(kind, replacement);
+        return;
+      }
+      this.settleReplacement(kind, this.install(kind));
     } catch (error) { this.pending[kind - 1] = false; this.replacing[kind - 1] = false; }
+  }
+  private settleReplacement(kind: number, replacement: Promise<void>): void {
+    replacement.then((): void => { this.replacing[kind - 1] = false; })
+      .catch((): void => { this.pending[kind - 1] = false; this.replacing[kind - 1] = false; });
   }
   token(): string { return String(this.tokenValue); }
   async wait(token: string, maximumMs: number): Promise<void> {

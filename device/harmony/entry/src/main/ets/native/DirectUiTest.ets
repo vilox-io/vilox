@@ -17,6 +17,7 @@ class DirectSession {
   active: number = 0;
   files: Array<string> = [];
   observer?: UIEventObserver;
+  deferredRearms: Map<number, (error?: Object) => void> = new Map();
   readonly changes: ComponentChanges = new ComponentChanges();
 }
 
@@ -52,6 +53,27 @@ export class DirectUiTest implements UiTestBackend {
       if (error instanceof NativeReadAbandoned) { throw error; }
       throw new NativeAPIFailure(error);
     } finally {
+      // A component event can fire while this Driver call is still in flight.
+      // Replacement subscription is a synchronous UiTest registration call, so
+      // execute it here after the awaited SDK settlement while active still
+      // marks this lane busy, so a nested event cannot synchronously reenter
+      // registration. Its own ComponentChanges promise carries any failure.
+      while (this.session.deferredRearms.size !== 0) {
+        const entry = this.session.deferredRearms.entries().next().value as [number, (error?: Object) => void];
+        const kind = entry[0];
+        const settled = entry[1];
+        this.session.deferredRearms.delete(kind);
+        let failure: Object | undefined;
+        const rearmed = executionStage(this.preparationId, 'sdk.UIEventObserver.deferredRearm');
+        try {
+          this.subscribe(kind);
+        } catch (error) {
+          failure = error as Object;
+        } finally {
+          rearmed();
+        }
+        settled(failure);
+      }
       this.session.active--;
       finished();
     }
@@ -71,8 +93,28 @@ export class DirectUiTest implements UiTestBackend {
       await this.invoke('UIEventObserver.once', async (): Promise<void> => {
         this.subscribe(kind);
       });
-    }, (kind: number): void => { this.subscribe(kind); });
+    }, (kind: number): undefined | Promise<void> => this.rearm(kind));
     return this.session.changes.token();
+  }
+  private rearm(kind: number): undefined | Promise<void> {
+    if (this.session.active === 0) {
+      const finished = executionStage(this.preparationId, 'sdk.UIEventObserver.rearm');
+      try {
+        this.subscribe(kind);
+      } finally {
+        finished();
+      }
+      return;
+    }
+    let settled: (error?: Object) => void = (): void => {};
+    const completion = new Promise<void>((resolve: () => void, reject: (error: Error) => void): void => {
+      settled = (error?: Object): void => {
+        if (error === undefined) { resolve(); return; }
+        reject(error instanceof Error ? error : new Error(String(error)));
+      };
+    });
+    this.session.deferredRearms.set(kind, settled);
+    return completion;
   }
   private subscribe(kind: number): void {
     this.session.observer!.once('componentEventOccur', kind as ComponentEventType,
