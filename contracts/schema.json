@@ -11541,7 +11541,7 @@
       "cells"
      ],
      "additionalProperties": false,
-     "description": "run.get result content: result.json plus scanned attachments."
+     "description": "run.get result content: archived result.json rows plus rows still executing in this Engine, and scanned attachments. The archived result.json remains terminal rows only."
     },
     "matrix": {
      "type": "array",
@@ -11560,7 +11560,7 @@
     "asOf"
    ],
    "additionalProperties": false,
-   "description": "run.get response: run.json plus result.json and the same cell rows as matrix."
+   "description": "run.get response: run.json plus archived result rows and rows still executing in this Engine; matrix contains the same cell rows."
   },
   "RunPlan": {
    "type": "object",
@@ -13907,6 +13907,9 @@
      "items": {
       "type": "string"
      }
+    },
+    "rerunResolution": {
+     "$ref": "#/$defs/RunRerunResolution"
     }
    },
    "required": [
@@ -13919,6 +13922,26 @@
    ],
    "additionalProperties": false,
    "description": "One row returned by run.list."
+  },
+  "RunRerunResolution": {
+   "type": "object",
+   "properties": {
+    "originalFailures": {
+     "type": "integer",
+     "minimum": 1
+    },
+    "recoveredFailures": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "status": {
+     "type": "string",
+     "enum": ["passed", "failed"]
+    }
+   },
+   "required": ["originalFailures", "recoveredFailures", "status"],
+   "additionalProperties": false,
+   "description": "Outcome for the original matrix after overlaying completed, matching rerun results. It leaves the original run status and evidence intact."
   },
   "RunCell": {
    "type": "object",
@@ -13968,7 +13991,7 @@
     "failedStep"
    ],
    "additionalProperties": false,
-   "description": "One case x device result row from result.json."
+   "description": "One case x device result row. In result.json it is an archived terminal row; in run.get it may also describe a row still executing in this Engine."
   },
   "RunResult": {
    "type": "object",

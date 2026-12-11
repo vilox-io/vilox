@@ -258,12 +258,12 @@ func (o *Orchestrator) executeDeviceBatch(deviceID string, batch []*queuedCell) 
 			cell := item.state.run.Cell(item.caseItem.CaseID, item.deviceID)
 			cell.Begin()
 			_ = cell.Finish(rundir.StatusFailed, "RUN_CASE_NOT_COLLECTED", 0)
-			o.publishRunUpdated(item.state.workspace, item.state.run.ID(), item.state.run.Record().Status)
+			o.publishQueuedCellUpdated(item)
 		case !item.applicable:
 			cell := item.state.run.Cell(item.caseItem.CaseID, item.deviceID)
 			cell.Begin()
 			_ = cell.Finish(rundir.StatusSkipped, "PLATFORM_NOT_APPLICABLE", 0)
-			o.publishRunUpdated(item.state.workspace, item.state.run.ID(), item.state.run.Record().Status)
+			o.publishQueuedCellUpdated(item)
 		default:
 			runnable = append(runnable, item)
 		}
@@ -615,7 +615,7 @@ func (o *Orchestrator) executeQueuedCell(ctx context.Context, item *queuedCell) 
 			} else {
 				cell.Begin()
 				_ = cell.Finish(rundir.StatusFailed, operationFailure(err), 0)
-				o.publishRunUpdated(item.state.workspace, run.ID(), run.Record().Status)
+				o.publishQueuedCellUpdated(item)
 			}
 			return
 		}
@@ -697,8 +697,13 @@ func (o *Orchestrator) finishQueuedCell(item *queuedCell, status, reason string)
 	if lastCellResult(item.state.run, item.caseItem.CaseID, item.deviceID).Status == "" {
 		cell.Begin()
 		_ = cell.Finish(status, reason, 0)
-		o.publishRunUpdated(item.state.workspace, item.state.run.ID(), item.state.run.Record().Status)
+		o.publishQueuedCellUpdated(item)
 	}
+}
+
+func (o *Orchestrator) publishQueuedCellUpdated(item *queuedCell) {
+	o.publishRunUpdated(item.state.workspace, item.state.run.ID(), item.state.run.Record().Status,
+		rundir.CellRef{CaseID: item.caseItem.CaseID, DeviceID: item.deviceID})
 }
 
 func (o *Orchestrator) closeDeviceQueues() {

@@ -1376,7 +1376,12 @@
   }
 }
 
+.s4-detail-scroll:has(> .s4-attachments) > .s4-detail-body{
+  flex: 0 0 auto;
+}
+
 .s4-attachments{
+  flex: 0 0 auto;
   border-top: var(--border-width) solid var(--border);
 }
 
@@ -1465,6 +1470,30 @@
 .s4-attachment-text{
   margin: 0;
   max-height: 280px;
+}
+
+.s4-attachment-download{
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+  justify-self: start;
+  padding: var(--s1) var(--s2);
+  border: var(--border-width) solid var(--border);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text);
+  cursor: pointer;
+  font-family: inherit;
+  font-size: var(--fs-sm);
+}
+
+.s4-attachment-download:not(:disabled):hover{
+  background: var(--surface-hover);
+}
+
+.s4-attachment-download:disabled{
+  cursor: wait;
+  opacity: .62;
 }
 
 .s4-json-attachment{

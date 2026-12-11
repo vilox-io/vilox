@@ -124,6 +124,35 @@ function activityTime(run: RunSummary) {
   return Date.parse(run.finishedAt ?? run.startedAt ?? run.createdAt ?? "") || 0;
 }
 
+function rerunResolution(run: RunSummary) {
+  return run.rerunResolution;
+}
+
+function recoveredRerunLabel(run: RunSummary) {
+  const resolution = rerunResolution(run);
+  if (!resolution || run.status !== "failed"
+    || resolution.recoveredFailures === 0
+    || resolution.recoveredFailures === resolution.originalFailures) return "";
+  return `补过 ${resolution.recoveredFailures}/${resolution.originalFailures}`;
+}
+
+function originalFailureLabel(run: RunSummary) {
+  const resolution = rerunResolution(run);
+  if (!resolution || run.status !== "failed") return "";
+  return `首跑失败 ${resolution.originalFailures}`;
+}
+
+function resolutionSummaryLabel(resolution?: RunSummary["rerunResolution"]) {
+  if (!resolution) return "";
+  if (resolution.status === "passed") {
+    return `复跑通过 ${resolution.recoveredFailures}/${resolution.originalFailures}`;
+  }
+  if (resolution.recoveredFailures === 0) {
+    return `复跑未恢复 0/${resolution.originalFailures}`;
+  }
+  return `复跑补过 ${resolution.recoveredFailures}/${resolution.originalFailures}`;
+}
+
 function runKindLabel(kind?: string) {
   if (kind === "qualify" || kind === "qualification") return "资格验证";
   if (kind === "regression") return "回归运行";
@@ -376,6 +405,10 @@ function RunHistory({
           const open = expanded.has(group.root.runId);
           const titles = runTitles(group.root, caseIndex);
           const children = group.children;
+          const resolution = rerunResolution(group.root);
+          const recovered = group.root.status === "failed" && resolution?.status === "passed";
+          const recoveredLabel = recoveredRerunLabel(group.root);
+          const originalLabel = originalFailureLabel(group.root);
           return (
             <div className="s4-history-group" key={group.root.runId}>
               <div className="s4-history-row-wrap">
@@ -385,7 +418,15 @@ function RunHistory({
                   onClick={() => onSelect(group.root.runId)}
                 >
                   <div className="s4-history-row-top">
-                    <RunStatusBadge status={group.root.status} dot />
+                    <span style={{ display: "inline-flex", alignItems: "center", gap: "var(--s1)", minWidth: 0 }}>
+                      <RunStatusBadge
+                        status={recovered ? "passed" : group.root.status}
+                        label={recovered ? "复跑通过" : undefined}
+                        dot
+                      />
+                      {originalLabel && <Badge tone="err">{originalLabel}</Badge>}
+                      {recoveredLabel && <Badge tone="warn">{recoveredLabel}</Badge>}
+                    </span>
                     <span className="s4-history-time">{relativeWhen(runStartedAt(group.root))}</span>
                   </div>
                   <strong title={summaryTitle(titles)}>{summaryTitle(titles)}</strong>
@@ -564,7 +605,9 @@ function ResultMatrix({
                       >
                         <RunStatusBadge status={cell.status} dot />
                         <span>{cellDurationLabel(cell)}</span>
-                        {(cell.failedStep ?? 0) > 0 && <small>步骤 {cell.failedStep}</small>}
+                        {cell.status === "failed" && (cell.failedStep ?? 0) > 0 && (
+                          <small>步骤 {cell.failedStep}</small>
+                        )}
                       </button>
                     </div>
                   );
@@ -780,10 +823,12 @@ function RunDetail({
             {deviceName(cell.deviceId, devices)}
             {" · "}
             {cellDurationLabel(cell)}
-            {(cell.failedStep ?? 0) > 0 ? ` · 失败在步骤 ${cell.failedStep}` : ""}
+            {cell.status === "failed" && (cell.failedStep ?? 0) > 0
+              ? ` · 失败在步骤 ${cell.failedStep}`
+              : ""}
           </p>
           {cell.reason && <p className="s4-detail-reason">{cell.reason}</p>}
-          {(cell.failedStep ?? 0) > 0 && (
+          {cell.status === "failed" && (cell.failedStep ?? 0) > 0 && (
             <div className="s4-detail-failure-actions">
               {failedAssertion && <AssertionSummary assertion={failedAssertion} />}
               <Button
@@ -845,6 +890,7 @@ function RunDetail({
                 steps={steps}
                 loading={stepsLoading}
                 error=""
+                cellPassed={cell.status === "passed"}
                 selectedIndex={selectedStepIndex}
                 onSelect={onSelectStep}
                 attachmentsByStep={attachmentsByStep}
@@ -900,6 +946,8 @@ export default function RunsPage() {
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState("");
   const [refreshKey, setRefreshKey] = useState(0);
+  const [detailRefreshKey, setDetailRefreshKey] = useState(0);
+  const [cellRefreshKey, setCellRefreshKey] = useState(0);
   const [query, setQuery] = useState("");
   const [launcherOpen, setLauncherOpen] = useState(false);
   const [compareOpen, setCompareOpen] = useState(false);
@@ -922,9 +970,14 @@ export default function RunsPage() {
   const [sourceLoading, setSourceLoading] = useState(false);
   const [sourceError, setSourceError] = useState("");
   const appliedRouteRun = useRef("");
-  const eventTimer = useRef<number | undefined>(undefined);
+  const historyEventTimer = useRef<number | undefined>(undefined);
+  const detailEventTimer = useRef<number | undefined>(undefined);
+  const cellEventTimer = useRef<number | undefined>(undefined);
+  const selectedRunIdRef = useRef("");
+  const selectedCellRef = useRef("");
 
   const deviceList = devices as unknown as DeviceLike[];
+  selectedRunIdRef.current = selectedRunId;
 
   useEffect(() => {
     setRuns([]);
@@ -969,16 +1022,42 @@ export default function RunsPage() {
       // change. The disk record stays the source of truth; the event is only
       // the invalidation notice.
       if (event.kind !== "run.updated") return;
-      if (eventTimer.current === undefined) {
-        eventTimer.current = window.setTimeout(() => {
-          eventTimer.current = undefined;
+      const data = event.data && typeof event.data === "object"
+        ? event.data as { runId?: unknown; cell?: { caseId?: unknown; deviceId?: unknown } }
+        : undefined;
+      const cell = data?.cell;
+      if (typeof cell?.caseId === "string" && typeof cell.deviceId === "string") {
+        const eventRunId = typeof data?.runId === "string" ? data.runId : event.subjectId;
+        if (eventRunId !== selectedRunIdRef.current) return;
+        if (detailEventTimer.current === undefined) {
+          detailEventTimer.current = window.setTimeout(() => {
+            detailEventTimer.current = undefined;
+            setDetailRefreshKey(value => value + 1);
+          }, 200);
+        }
+        if (cellKey(cell.caseId, cell.deviceId) === selectedCellRef.current
+          && cellEventTimer.current === undefined) {
+          cellEventTimer.current = window.setTimeout(() => {
+            cellEventTimer.current = undefined;
+            setCellRefreshKey(value => value + 1);
+          }, 200);
+        }
+        return;
+      }
+      if (historyEventTimer.current === undefined) {
+        historyEventTimer.current = window.setTimeout(() => {
+          historyEventTimer.current = undefined;
           setRefreshKey(value => value + 1);
         }, 300);
       }
     });
     return () => {
-      window.clearTimeout(eventTimer.current);
-      eventTimer.current = undefined;
+      window.clearTimeout(historyEventTimer.current);
+      window.clearTimeout(detailEventTimer.current);
+      window.clearTimeout(cellEventTimer.current);
+      historyEventTimer.current = undefined;
+      detailEventTimer.current = undefined;
+      cellEventTimer.current = undefined;
       unsubscribe();
     };
   }, [workspace, online, subscribeEngineEvents]);
@@ -1047,7 +1126,7 @@ export default function RunsPage() {
     return () => {
       active = false;
     };
-  }, [workspace, online, selectedRunId, refreshKey]);
+  }, [workspace, online, selectedRunId, refreshKey, detailRefreshKey]);
 
   const selectedRun = loaded?.run.runId === selectedRunId ? loaded.run : undefined;
   const selectedResult = selectedRun ? loaded?.result ?? null : null;
@@ -1065,6 +1144,7 @@ export default function RunsPage() {
     }
     return undefined;
   }, [matrix, selectedCellKey]);
+  selectedCellRef.current = selectedCell ? cellKey(selectedCell.caseId, selectedCell.deviceId) : "";
   const flowDirectory = selectedRunId && selectedCell ? cellDirectory(selectedRunId, selectedCell) : "";
   const flowKey = workspace + "\n" + flowDirectory;
   const flows = flowArchive?.key === flowKey ? flowArchive.flows : [];
@@ -1092,21 +1172,32 @@ export default function RunsPage() {
       return;
     }
     const directory = cellDirectory(selectedRunId, selectedCell);
+    const poll = selectedCell.status === "running" && isRunActive(selectedRun?.status);
+    const controller = new AbortController();
     let active = true;
-    setStepsLoading(true);
-    setStepsError("");
-    void readEngineText(workspace, directory + "/steps.jsonl")
-      .then(text => {
+    let first = true;
+    let pending = false;
+    let interval: number | undefined;
+    const load = async () => {
+      if (!active || pending) return;
+      pending = true;
+      if (first) {
+        setSteps([]);
+        setStepsLoading(true);
+        setStepsError("");
+      }
+      try {
+        const text = await readEngineText(workspace, directory + "/steps.jsonl", controller.signal);
         if (!active) return;
         const value = parseJsonLines<RunStep>(text);
         setSteps(value);
+        setStepsError("");
         setSelectedStepIndex(current => {
           if (value.some(step => step.index === current)) return current;
           const failed = value.find(step => ["failed", "fail", "error"].includes(step.status.toLowerCase()));
           return failed?.index ?? value.at(-1)?.index ?? -1;
         });
-      })
-      .catch(reason => {
+      } catch (reason) {
         if (!active) return;
         if (reason instanceof Error && reason.message === "文件不存在") {
           setSteps([]);
@@ -1114,12 +1205,29 @@ export default function RunsPage() {
         } else {
           setStepsError(reason instanceof Error ? reason.message : "步骤读取失败");
         }
-      })
-      .finally(() => active && setStepsLoading(false));
+      } finally {
+        pending = false;
+        if (active && first) setStepsLoading(false);
+        first = false;
+      }
+    };
+    void load();
+    if (poll) interval = window.setInterval(() => void load(), 1_000);
     return () => {
       active = false;
+      controller.abort();
+      if (interval !== undefined) window.clearInterval(interval);
     };
-  }, [workspace, selectedRunId, selectedCell, refreshKey]);
+  }, [
+    workspace,
+    selectedRunId,
+    selectedCell?.caseId,
+    selectedCell?.deviceId,
+    selectedCell?.status,
+    selectedRun?.status,
+    refreshKey,
+    cellRefreshKey,
+  ]);
 
   useEffect(() => {
     if (!workspace || !flowDirectory) {
@@ -1148,14 +1256,18 @@ export default function RunsPage() {
 
   const groups = useMemo(() => {
     const needle = query.trim().toLowerCase();
-    const filtered = !needle ? runs : runs.filter(run => {
-      const titles = runTitles(run, caseIndex).join(" ");
-      return (titles + " " + run.runId + " " + runKindLabel(run.kind)).toLowerCase().includes(needle);
+    const allGroups = groupsOf(runs);
+    if (!needle) return allGroups;
+    return allGroups.filter(group => {
+      return [group.root, ...group.children].some(run => {
+        const titles = runTitles(run, caseIndex).join(" ");
+        return (titles + " " + run.runId + " " + runKindLabel(run.kind)).toLowerCase().includes(needle);
+      });
     });
-    return groupsOf(filtered);
   }, [runs, query, caseIndex]);
 
   const selectedSummary = runs.find(run => run.runId === selectedRunId);
+  const selectedResolution = selectedSummary ? rerunResolution(selectedSummary) : undefined;
   const selectedCellWithTitle = selectedCell
     ? { ...selectedCell, title: selectedCell.title || runCaseTitle(selectedRun, selectedCell.caseId, caseIndex) }
     : undefined;
@@ -1413,7 +1525,15 @@ export default function RunsPage() {
                   <div className="s4-run-head-main">
                     <div className="s4-run-head-title">
                       <h2>{runKindLabel(selectedRun.kind)}</h2>
-                      <RunStatusBadge status={selectedRun.status} />
+                      <RunStatusBadge
+                        status={selectedRun.status}
+                        label={selectedResolution ? "首跑失败" : undefined}
+                      />
+                      {selectedResolution && (
+                        <Badge tone={selectedResolution.status === "passed" ? "ok" : "warn"}>
+                          {resolutionSummaryLabel(selectedResolution)}
+                        </Badge>
+                      )}
                       <Badge tone="muted">{runOrderLabel(selectedRun.order)}</Badge>
                       {selectedRun.order === "random" && selectedRun.seed !== undefined && (
                         <Badge tone="muted">seed {selectedRun.seed}</Badge>
@@ -1425,7 +1545,7 @@ export default function RunsPage() {
                       {" · "}
                       {formatWhen(runStartedAt(selectedRun))}
                       {" · "}
-                      {formatDuration(runDuration(selectedRun, selectedResult, matrix.cells))}
+                      {formatDuration(runDuration(selectedRun, selectedResult))}
                     </p>
                   </div>
                   <code className="s4-run-id">{selectedRun.runId.slice(0, 12)}</code>
@@ -1441,7 +1561,8 @@ export default function RunsPage() {
                   <span>{counts.passed} 通过</span>
                   <span>{counts.failed} 失败</span>
                   <span>{counts.skipped} 跳过</span>
-                  <span>{counts.running + counts.queued} 未结束</span>
+                  <span>{counts.running} 运行中</span>
+                  <span>{counts.queued} 排队中</span>
                 </div>
                 <div className="s4-matrix-wrap">
                   <ResultMatrix

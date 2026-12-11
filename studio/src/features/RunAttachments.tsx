@@ -1,8 +1,9 @@
 import { useMemo, useState } from "react";
-import { ChevronDown, ChevronRight, Search } from "lucide-react";
+import { ChevronDown, ChevronRight, Download, Search } from "lucide-react";
 import type { RunAttachment, RunCell } from "../run-submission";
 import { cellDirectory } from "../run-submission";
 import { Dialog, Input, Skeleton } from "../ui";
+import { downloadEngineFile } from "../report-download";
 import { useEngineFile } from "./RunTrace";
 
 function formatSize(bytes?: number) {
@@ -16,32 +17,55 @@ function attachmentPath(runId: string, cell: RunCell, name: string) {
   return cellDirectory(runId, cell).replace(/\/+$/, "") + "/attachments/" + name;
 }
 
-function isImage(attachment: RunAttachment) {
-  return (attachment.contentType ?? "").startsWith("image/");
+const RASTER_TYPES = new Set([
+  "image/png",
+  "image/jpeg",
+  "image/gif",
+  "image/webp",
+]);
+
+function mediaType(attachment: RunAttachment) {
+  return (attachment.contentType ?? "").split(";", 1)[0].trim().toLowerCase();
+}
+
+function rasterType(attachment: RunAttachment) {
+  const type = mediaType(attachment);
+  return RASTER_TYPES.has(type) ? type : "";
 }
 
 function isJson(attachment: RunAttachment) {
-  const type = attachment.contentType ?? "";
-  return type.includes("json") || attachment.name.endsWith(".json");
+  const type = mediaType(attachment);
+  return type === "application/json" || type.endsWith("+json");
+}
+
+function isText(attachment: RunAttachment) {
+  return mediaType(attachment) === "text/plain";
 }
 
 function ImageAttachment({
   workspace,
   path,
   name,
+  mimeType,
 }: {
   workspace: string;
   path: string;
   name: string;
+  mimeType: string;
 }) {
-  const file = useEngineFile(workspace, path, "blob");
+  const file = useEngineFile(workspace, path, "blob", mimeType);
   const [open, setOpen] = useState(false);
   if (file.loading) return <Skeleton lines={3} />;
   if (file.error) return <p className="s4-inline-error" role="alert">{file.error}</p>;
   if (!file.url) return <Skeleton lines={3} />;
   return (
     <>
-      <button type="button" className="s4-attachment-thumb" onClick={() => setOpen(true)}>
+      <button
+        type="button"
+        className="s4-attachment-thumb"
+        aria-label={`查看原图：${name}`}
+        onClick={() => setOpen(true)}
+      >
         <img src={file.url} alt={name} />
       </button>
       <Dialog open={open} onClose={() => setOpen(false)} title={name}>
@@ -96,6 +120,7 @@ function JsonTreeNode({ label, value, query, depth }: JsonTreeNodeProps) {
       <button
         type="button"
         className="s4-json-toggle"
+        aria-expanded={open}
         style={{ paddingLeft: depth * 14 }}
         onClick={() => setOpen(current => !current)}
       >
@@ -161,6 +186,46 @@ function TextAttachment({
   return <pre className="s4-code-block s4-attachment-text">{file.text}</pre>;
 }
 
+function DownloadAttachment({
+  workspace,
+  path,
+  name,
+}: {
+  workspace: string;
+  path: string;
+  name: string;
+}) {
+  const [downloading, setDownloading] = useState(false);
+  const [error, setError] = useState("");
+  async function handleDownload() {
+    setDownloading(true);
+    setError("");
+    try {
+      await downloadEngineFile(workspace, path, name);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "下载失败");
+    } finally {
+      setDownloading(false);
+    }
+  }
+  return (
+    <>
+      <button
+        type="button"
+        className="s4-attachment-download"
+        aria-label={`下载附件：${name}`}
+        aria-busy={downloading || undefined}
+        disabled={downloading}
+        onClick={() => void handleDownload()}
+      >
+        <Download size={14} strokeWidth={1.75} />
+        {downloading ? "正在下载" : "下载附件"}
+      </button>
+      {error && <p className="s4-inline-error" role="alert">{error}</p>}
+    </>
+  );
+}
+
 function AttachmentBody({
   workspace,
   runId,
@@ -173,9 +238,20 @@ function AttachmentBody({
   attachment: RunAttachment;
 }) {
   const path = attachmentPath(runId, cell, attachment.name);
-  if (isImage(attachment)) return <ImageAttachment workspace={workspace} path={path} name={attachment.name} />;
+  const type = rasterType(attachment);
+  if (type) {
+    return (
+      <ImageAttachment
+        workspace={workspace}
+        path={path}
+        name={attachment.name}
+        mimeType={type}
+      />
+    );
+  }
+  if (isText(attachment)) return <TextAttachment workspace={workspace} path={path} />;
   if (isJson(attachment)) return <JsonAttachment workspace={workspace} path={path} />;
-  return <TextAttachment workspace={workspace} path={path} />;
+  return <DownloadAttachment workspace={workspace} path={path} name={attachment.name} />;
 }
 
 export function RunAttachments({
@@ -193,7 +269,12 @@ export function RunAttachments({
   if (!attachments.length) return null;
   return (
     <div className="s4-attachments">
-      <button type="button" className="s4-attachments-head" onClick={() => setOpen(current => !current)}>
+      <button
+        type="button"
+        className="s4-attachments-head"
+        aria-expanded={open}
+        onClick={() => setOpen(current => !current)}
+      >
         {open ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
         <strong>附件</strong>
         <span className="s4-attachments-count">{attachments.length}</span>

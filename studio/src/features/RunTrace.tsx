@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { CircleCheck, CircleDashed, CircleSlash, CircleX } from "lucide-react";
 import type { RunAssertion, RunAttachment, RunStep } from "../run-submission";
 import { formatDuration } from "../run-submission";
-import { Badge, EmptyState, Skeleton } from "../ui";
+import { Badge, Banner, EmptyState, Skeleton } from "../ui";
 import { readEngineBlob, readEngineText } from "../report-download";
 
 type FileState = {
@@ -12,7 +12,12 @@ type FileState = {
   error: string;
 };
 
-export function useEngineFile(workspace: string, path: string, kind: "blob" | "text") {
+export function useEngineFile(
+  workspace: string,
+  path: string,
+  kind: "blob" | "text",
+  blobType = "",
+) {
   const [state, setState] = useState<FileState>({ url: "", text: "", loading: false, error: "" });
   useEffect(() => {
     if (!workspace || !path) {
@@ -27,7 +32,7 @@ export function useEngineFile(workspace: string, path: string, kind: "blob" | "t
         if (kind === "blob") {
           const blob = await readEngineBlob(workspace, path);
           if (!active) return;
-          objectUrl = URL.createObjectURL(blob);
+          objectUrl = URL.createObjectURL(blobType ? blob.slice(0, blob.size, blobType) : blob);
           setState({ url: objectUrl, text: "", loading: false, error: "" });
         } else {
           const text = await readEngineText(workspace, path);
@@ -48,7 +53,7 @@ export function useEngineFile(workspace: string, path: string, kind: "blob" | "t
       active = false;
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [workspace, path, kind]);
+  }, [workspace, path, kind, blobType]);
   return state;
 }
 
@@ -90,6 +95,7 @@ export function RunTrace({
   steps,
   loading,
   error,
+  cellPassed,
   selectedIndex,
   onSelect,
   attachmentsByStep,
@@ -97,6 +103,7 @@ export function RunTrace({
   steps: RunStep[];
   loading: boolean;
   error: string;
+  cellPassed: boolean;
   selectedIndex: number;
   onSelect: (index: number) => void;
   attachmentsByStep?: Map<number, RunAttachment[]>;
@@ -113,38 +120,46 @@ export function RunTrace({
       />
     );
   }
+  const failedStepCount = steps.filter(step => stepTone(step.status) === "err").length;
   return (
-    <ol className="s4-steps">
-      {steps.map(step => (
-        <li key={step.index}>
-          <button
-            type="button"
-            className={"s4-step" + (step.index === selectedIndex ? " is-selected" : "")}
-            onClick={() => onSelect(step.index)}
-          >
-            <span className={"s4-step-icon is-" + stepTone(step.status)} aria-hidden="true">
-              <StepIcon status={step.status} />
-            </span>
-            <span className="s4-step-copy">
-              <span className="s4-step-title">
-                <span className="s4-step-index">{step.index}</span>
-                <strong>{step.action}</strong>
-                {step.target && <span className="s4-step-target">{step.target}</span>}
+    <>
+      {cellPassed && failedStepCount > 0 && (
+        <div className="s4-pane-pad">
+          <Banner tone="warn">{failedStepCount} 个步骤返回错误</Banner>
+        </div>
+      )}
+      <ol className="s4-steps">
+        {steps.map(step => (
+          <li key={step.index}>
+            <button
+              type="button"
+              className={"s4-step" + (step.index === selectedIndex ? " is-selected" : "")}
+              onClick={() => onSelect(step.index)}
+            >
+              <span className={"s4-step-icon is-" + stepTone(step.status)} aria-hidden="true">
+                <StepIcon status={step.status} />
               </span>
-              {step.error && <span className="s4-step-error">{step.error}</span>}
-              {step.assertion && <AssertionSummary assertion={step.assertion} />}
-              {(attachmentsByStep?.get(step.index)?.length ?? 0) > 0 && (
-                <span className="s4-step-attachments">
-                  {attachmentsByStep!.get(step.index)!.map(attachment => (
-                    <span key={attachment.name} className="s4-step-attachment">{attachment.name}</span>
-                  ))}
+              <span className="s4-step-copy">
+                <span className="s4-step-title">
+                  <span className="s4-step-index">{step.index}</span>
+                  <strong>{step.action}</strong>
+                  {step.target && <span className="s4-step-target">{step.target}</span>}
                 </span>
-              )}
-            </span>
-            <span className="s4-step-time">{formatDuration(step.durationMs)}</span>
-          </button>
-        </li>
-      ))}
-    </ol>
+                {step.error && <span className="s4-step-error">{step.error}</span>}
+                {step.assertion && <AssertionSummary assertion={step.assertion} />}
+                {(attachmentsByStep?.get(step.index)?.length ?? 0) > 0 && (
+                  <span className="s4-step-attachments">
+                    {attachmentsByStep!.get(step.index)!.map(attachment => (
+                      <span key={attachment.name} className="s4-step-attachment">{attachment.name}</span>
+                    ))}
+                  </span>
+                )}
+              </span>
+              <span className="s4-step-time">{formatDuration(step.durationMs)}</span>
+            </button>
+          </li>
+        ))}
+      </ol>
+    </>
   );
 }

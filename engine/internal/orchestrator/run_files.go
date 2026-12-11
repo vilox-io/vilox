@@ -12,6 +12,7 @@ import (
 	"io"
 	"log/slog"
 	"math/rand/v2"
+	"net/http"
 	"os"
 	"path"
 	"path/filepath"
@@ -58,13 +59,15 @@ type RunApp struct {
 // changed. The run's files stay the source of truth; the event only tells
 // readers to drop their cache. It uses its own context so a terminal event
 // is not lost when the run's context is cancelled.
-func (o *Orchestrator) publishRunUpdated(workspace, runID, status string) {
+func (o *Orchestrator) publishRunUpdated(workspace, runID, status string, cell ...rundir.CellRef) {
 	if o.Store == nil {
 		return
 	}
-	if err := o.Store.Append(context.Background(), workspace, "run.updated", runID, map[string]any{
-		"runId": runID, "status": status,
-	}); err != nil {
+	data := map[string]any{"runId": runID, "status": status}
+	if len(cell) != 0 {
+		data["cell"] = cell[0]
+	}
+	if err := o.Store.Append(context.Background(), workspace, "run.updated", runID, data); err != nil {
 		slog.Warn("run event append failed", "workspace", workspace, "runId", runID, "error", err)
 	}
 }
@@ -599,25 +602,34 @@ func runCasesForManifest(root string, manifest []workersup.ManifestTest, selecti
 	return cases, nil
 }
 
-// FileRun returns the run.json and result.json for one run.
+// FileRun returns the archived results and attempts this Engine is executing.
 func (o *Orchestrator) FileRun(ctx context.Context, workspace, runID string) (map[string]any, error) {
 	w, err := o.Workspace(ctx, workspace)
 	if err != nil {
 		return nil, err
 	}
-	run, err := rundir.Open(w.Root, runID)
-	if err != nil {
-		return nil, err
+	var run *rundir.Run
+	if value, ok := o.fileRuns.Load(runID); ok {
+		active := value.(*fileRun)
+		if active.workspace == w.WorkspaceID && active.run.Root() == w.Root {
+			run = active.run
+		}
 	}
-	record := run.Record()
+	if run == nil {
+		run, err = rundir.Open(w.Root, runID)
+		if err != nil {
+			return nil, err
+		}
+	}
+	record, cells := run.Snapshot()
 	attachments, err := scanRunAttachments(run)
 	if err != nil {
 		return nil, err
 	}
-	return map[string]any{"run": run.Record(), "result": map[string]any{
+	return map[string]any{"run": record, "result": map[string]any{
 		"runId": runID, "status": record.Status, "startedAt": record.StartedAt,
-		"finishedAt": record.FinishedAt, "cells": run.Results(), "attachments": attachments,
-	}, "matrix": run.Results(), "asOf": record.FinishedAt}, nil
+		"finishedAt": record.FinishedAt, "cells": cells, "attachments": attachments,
+	}, "matrix": cells, "asOf": record.FinishedAt}, nil
 }
 
 // RunAttachment describes one artifact a test attached inside its cell.
@@ -666,10 +678,10 @@ func scanRunAttachments(run *rundir.Run) (map[string][]RunAttachment, error) {
 		if err != nil {
 			return nil, err
 		}
-		stepByName := map[string]int{}
+		stepByName := map[string]rundir.Step{}
 		for _, step := range steps {
 			if step.Action == "artifact.attach" && step.Target != "" {
-				stepByName[step.Target] = step.Index
+				stepByName[step.Target] = step
 			}
 		}
 		key := cell.caseID + "/" + cell.deviceID
@@ -681,11 +693,19 @@ func scanRunAttachments(run *rundir.Run) (map[string][]RunAttachment, error) {
 			if err != nil {
 				return nil, err
 			}
+			if !info.Mode().IsRegular() {
+				continue
+			}
+			step := stepByName[entry.Name()]
+			contentType, err := attachmentContentType(filepath.Join(dir, entry.Name()), step.AttachmentType)
+			if err != nil {
+				return nil, err
+			}
 			out[key] = append(out[key], RunAttachment{
 				Name:        entry.Name(),
-				ContentType: attachmentContentType(entry.Name()),
+				ContentType: contentType,
 				Size:        info.Size(),
-				Step:        stepByName[entry.Name()],
+				Step:        step.Index,
 			})
 		}
 		sort.Slice(out[key], func(i, j int) bool { return out[key][i].Step < out[key][j].Step })
@@ -693,16 +713,37 @@ func scanRunAttachments(run *rundir.Run) (map[string][]RunAttachment, error) {
 	return out, nil
 }
 
-func attachmentContentType(name string) string {
-	switch strings.ToLower(filepath.Ext(name)) {
-	case ".png":
-		return "image/png"
-	case ".jpg", ".jpeg":
-		return "image/jpeg"
-	case ".json":
-		return "application/json"
+func attachmentContentType(path, recorded string) (string, error) {
+	// The operation contract accepts only text/plain and application/json as
+	// inline bodies. Those are safe to keep from the step record; executable
+	// markup is never a valid recorded attachment type. Raster previews and
+	// pre-recorded runs need the first bytes instead because the original
+	// attachment API wrote PNG screenshots without requiring an extension.
+	file, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer file.Close()
+	var header [512]byte
+	n, err := io.ReadFull(file, header[:])
+	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
+		return "", err
+	}
+	detected, _, _ := strings.Cut(http.DetectContentType(header[:n]), ";")
+	switch detected {
+	case "image/png", "image/jpeg", "image/gif", "image/webp":
+		return detected, nil
 	default:
-		return "text/plain"
+		if recorded == "text/plain" || recorded == "application/json" {
+			return recorded, nil
+		}
+		if strings.HasPrefix(detected, "text/") {
+			if strings.EqualFold(filepath.Ext(path), ".json") {
+				return "application/json", nil
+			}
+			return "text/plain", nil
+		}
+		return "application/octet-stream", nil
 	}
 }
 
@@ -711,7 +752,12 @@ func (o *Orchestrator) FileRuns(ctx context.Context, workspace string) ([]rundir
 	if err != nil {
 		return nil, err
 	}
-	return rundir.List(w.Root)
+	runs, err := rundir.List(w.Root)
+	if err != nil {
+		return nil, err
+	}
+	rundir.ApplyRerunResolutions(w.Root, runs)
+	return runs, nil
 }
 
 func (o *Orchestrator) CancelFileRun(ctx context.Context, workspace, runID string) error {

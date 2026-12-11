@@ -6,10 +6,19 @@ import { Badge, Button, StatStrip, StatusDot } from "../ui";
 
 /* 高密度重复场景（历史列表、结果矩阵）用色点+文字降噪；
    详情头部等单一焦点处用徽章强调。同一状态两种重量，避免满屏色块。 */
-export function RunStatusBadge({ status, dot = false }: { status?: string; dot?: boolean }) {
+export function RunStatusBadge({
+  status,
+  dot = false,
+  label,
+}: {
+  status?: string;
+  dot?: boolean;
+  label?: string;
+}) {
   const value = runStatus(status ?? "");
-  if (dot) return <StatusDot tone={value.tone} label={value.label} />;
-  return <Badge tone={value.tone}>{value.label}</Badge>;
+  const displayLabel = label ?? value.label;
+  if (dot) return <StatusDot tone={value.tone} label={displayLabel} />;
+  return <Badge tone={value.tone}>{displayLabel}</Badge>;
 }
 
 export function countCells(cells: RunCell[]) {
@@ -33,7 +42,7 @@ export function RunStats({ run, result, cells }: { run: RunPlan; result?: RunRes
         { label: "通过", value: counts.passed, tone: "ok" },
         { label: "失败", value: counts.failed, tone: counts.failed ? "err" : "muted" },
         { label: "跳过", value: counts.skipped, tone: "muted" },
-        { label: "耗时", value: formatDuration(runDuration(run, result, cells)) },
+        { label: "耗时", value: formatDuration(runDuration(run, result)) },
       ]}
     />
   );
@@ -53,6 +62,7 @@ export function LiveRun({
   cancelBusy: boolean;
 }) {
   const total = cells.length;
+  const counts = countCells(cells);
   const completed = cells.filter(cell => !isRunActive(cell.status)).length;
   const progress = total ? Math.round((completed / total) * 100) : 0;
   const active = isRunActive(run.status);
@@ -66,7 +76,10 @@ export function LiveRun({
           title={active ? "运行事件到达时自动刷新" : undefined}
         />
         {active && <span className="s4-live-pulse"><Radio size={13} strokeWidth={1.75} />实时</span>}
-        <span className="s4-live-progress-copy">{completed} / {total || "—"} 格 · {progress}%</span>
+        <span className="s4-live-progress-copy">
+          {completed} / {total || "—"} 格 · {progress}%
+          {active ? ` · ${counts.running} 运行中 · ${counts.queued} 排队中` : ""}
+        </span>
         {active && (
           <Button
             size="sm"

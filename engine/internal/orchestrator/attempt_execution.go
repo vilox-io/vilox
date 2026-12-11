@@ -115,8 +115,10 @@ func (o *Orchestrator) ExecuteCell(ctx context.Context, job CellJob) error {
 		attemptID:     attemptID, observations: map[string]contracts.Observation{},
 		recordings: map[string]*networkRecordingState{},
 	}
-	job.Cell.Begin()
+	job.Cell.BeginExecution()
 	o.Authority.DescribeDeviceRun(c.device.DeviceID, c.runID, c.casePath, job.Cell.CaseID())
+	cellRef := rundir.CellRef{CaseID: job.Cell.CaseID(), DeviceID: c.device.DeviceID}
+	o.publishRunUpdated(c.workspaceID, c.runID, rundir.StatusRunning, cellRef)
 	defer func() {
 		// Between cells the run still owns the device, so the last evidence
 		// frame stays inspectable; only the case annotation is cleared here.
@@ -143,10 +145,14 @@ func (o *Orchestrator) ExecuteCell(ctx context.Context, job CellJob) error {
 			}
 		}
 		c.dropEvidence()
-		if err := job.Cell.Finish(status, reason, c.failedStep); err != nil {
+		failedStep := 0
+		if status == rundir.StatusFailed {
+			failedStep = c.failedStep
+		}
+		if err := job.Cell.Finish(status, reason, failedStep); err != nil {
 			slog.Error("finish run cell", "runId", c.runID, "caseId", job.Cell.CaseID(), "deviceId", c.device.DeviceID, "error", err)
 		} else {
-			o.publishRunUpdated(c.workspaceID, c.runID, job.Run.Record().Status)
+			o.publishRunUpdated(c.workspaceID, c.runID, job.Run.Record().Status, cellRef)
 		}
 	}()
 

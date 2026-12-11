@@ -107,31 +107,33 @@ type CellResult struct {
 
 // Summary is returned by List.
 type Summary struct {
-	RunID      string   `json:"runId"`
-	Kind       string   `json:"kind"`
-	Status     string   `json:"status"`
-	RerunOf    string   `json:"rerunOf,omitempty"`
-	CreatedAt  string   `json:"createdAt"`
-	StartedAt  string   `json:"startedAt,omitempty"`
-	FinishedAt string   `json:"finishedAt,omitempty"`
-	Devices    []string `json:"devices"`
-	Cases      []string `json:"cases"`
-	CaseTitles []string `json:"caseTitles,omitempty"`
+	RunID           string           `json:"runId"`
+	Kind            string           `json:"kind"`
+	Status          string           `json:"status"`
+	RerunOf         string           `json:"rerunOf,omitempty"`
+	CreatedAt       string           `json:"createdAt"`
+	StartedAt       string           `json:"startedAt,omitempty"`
+	FinishedAt      string           `json:"finishedAt,omitempty"`
+	Devices         []string         `json:"devices"`
+	Cases           []string         `json:"cases"`
+	CaseTitles      []string         `json:"caseTitles,omitempty"`
+	RerunResolution *RerunResolution `json:"rerunResolution,omitempty"`
 }
 
 // Step is one line of steps.jsonl.
 type Step struct {
-	Index         int        `json:"index"`
-	Action        string     `json:"action"`
-	Target        string     `json:"target"`
-	StartedAt     string     `json:"startedAt"`
-	DurationMs    int64      `json:"durationMs"`
-	Status        string     `json:"status"`
-	Error         string     `json:"error,omitempty"`
-	Screenshot    string     `json:"screenshot,omitempty"`
-	Tree          string     `json:"tree,omitempty"`
-	EvidenceError string     `json:"evidenceError,omitempty"`
-	Assertion     *Assertion `json:"assertion,omitempty"`
+	Index          int        `json:"index"`
+	Action         string     `json:"action"`
+	Target         string     `json:"target"`
+	StartedAt      string     `json:"startedAt"`
+	DurationMs     int64      `json:"durationMs"`
+	Status         string     `json:"status"`
+	Error          string     `json:"error,omitempty"`
+	Screenshot     string     `json:"screenshot,omitempty"`
+	Tree           string     `json:"tree,omitempty"`
+	EvidenceError  string     `json:"evidenceError,omitempty"`
+	AttachmentType string     `json:"attachmentType,omitempty"`
+	Assertion      *Assertion `json:"assertion,omitempty"`
 }
 
 type Assertion struct {
@@ -284,6 +286,34 @@ func (r *Run) Results() []CellResult {
 	return append([]CellResult{}, r.cells...)
 }
 
+// Snapshot includes attempts that this Engine is still executing. Only
+// completed attempts are written to the result archive.
+func (r *Run) Snapshot() (Record, []CellResult) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	rows := append([]CellResult{}, r.cells...)
+	if r.record.Status != StatusRunning {
+		return r.record, rows
+	}
+	var active []CellResult
+	now := time.Now()
+	for _, cell := range r.byCell {
+		if cell.started.IsZero() || !cell.executing {
+			continue
+		}
+		row := cell.result(StatusRunning, cell.started)
+		row.DurationMs = now.Sub(cell.started).Milliseconds()
+		active = append(active, row)
+	}
+	sort.Slice(active, func(i, j int) bool {
+		if active[i].DeviceID == active[j].DeviceID {
+			return active[i].CaseID < active[j].CaseID
+		}
+		return active[i].DeviceID < active[j].DeviceID
+	})
+	return r.record, append(rows, active...)
+}
+
 // Begin marks the run running.
 func (r *Run) Begin() error {
 	r.mu.Lock()
@@ -364,16 +394,17 @@ func (r *Run) writeResult() error {
 }
 
 type Cell struct {
-	run      *Run
-	caseID   string
-	casePath string
-	testID   string
-	title    string
-	deviceID string
-	dir      string
-	err      error
-	started  time.Time
-	attempt  int
+	run       *Run
+	caseID    string
+	casePath  string
+	testID    string
+	title     string
+	deviceID  string
+	dir       string
+	err       error
+	started   time.Time
+	executing bool
+	attempt   int
 }
 
 func (c *Cell) CaseID() string   { return c.caseID }
@@ -386,6 +417,17 @@ func (c *Cell) Begin() {
 	defer c.run.mu.Unlock()
 	c.started = time.Now()
 	c.attempt++
+}
+
+// BeginExecution starts one attempt whose worker operations belong to this
+// run's live matrix. Queue-time terminal rows use Begin because they never
+// enter execution and must not appear as a running cell before their finish.
+func (c *Cell) BeginExecution() {
+	c.run.mu.Lock()
+	defer c.run.mu.Unlock()
+	c.started = time.Now()
+	c.attempt++
+	c.executing = true
 }
 
 // Step appends one line to steps.jsonl.
@@ -438,6 +480,14 @@ func (c *Cell) File(name string, data []byte) (string, error) {
 	return filepath.ToSlash(relative), nil
 }
 
+func (c *Cell) result(status string, started time.Time) CellResult {
+	return CellResult{
+		CaseID: c.caseID, CasePath: c.casePath, TestID: c.testID, Title: c.title,
+		DeviceID: c.deviceID, Attempt: c.attempt, Status: status,
+		StartedAt: started.UTC().Format(time.RFC3339Nano),
+	}
+}
+
 // Finish appends one result row for this attempt.
 func (c *Cell) Finish(status, reason string, failedStep int) error {
 	if c.err != nil {
@@ -454,14 +504,14 @@ func (c *Cell) Finish(status, reason string, failedStep int) error {
 		c.attempt++
 	}
 	finished := time.Now()
-	c.run.cells = append(c.run.cells, CellResult{
-		CaseID: c.caseID, CasePath: c.casePath, TestID: c.testID, Title: c.title,
-		DeviceID: c.deviceID, Attempt: c.attempt,
-		Status: status, DurationMs: finished.Sub(started).Milliseconds(),
-		FailedStep: failedStep, Reason: reason,
-		StartedAt: started.UTC().Format(time.RFC3339Nano), FinishedAt: finished.UTC().Format(time.RFC3339Nano),
-	})
+	row := c.result(status, started)
+	row.DurationMs = finished.Sub(started).Milliseconds()
+	row.FailedStep = failedStep
+	row.Reason = reason
+	row.FinishedAt = finished.UTC().Format(time.RFC3339Nano)
+	c.run.cells = append(c.run.cells, row)
 	c.started = time.Time{}
+	c.executing = false
 	return c.run.writeResult()
 }
 

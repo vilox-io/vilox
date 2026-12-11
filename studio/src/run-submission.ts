@@ -120,12 +120,18 @@ export function deviceName(deviceId: string, devices: readonly DeviceLike[]) {
 
 export function formatDuration(ms?: number) {
   if (ms === undefined || !Number.isFinite(ms) || ms < 0) return "—";
-  const seconds = Math.round(ms / 1000);
-  if (seconds < 60) return `${seconds} 秒`;
-  const minutes = Math.floor(seconds / 60);
-  if (minutes < 60) return `${minutes} 分 ${seconds % 60} 秒`;
-  const hours = Math.floor(minutes / 60);
-  return `${hours} 时 ${minutes % 60} 分`;
+  const totalMilliseconds = Math.round(ms);
+  if (totalMilliseconds < 1000) return `${totalMilliseconds} 毫秒`;
+  const totalSeconds = Math.floor(totalMilliseconds / 1000);
+  const milliseconds = totalMilliseconds % 1000;
+  const seconds = totalSeconds % 60;
+  const totalMinutes = Math.floor(totalSeconds / 60);
+  const minutes = totalMinutes % 60;
+  const hours = Math.floor(totalMinutes / 60);
+  const secondsLabel = `${seconds}.${String(milliseconds).padStart(3, "0")} 秒`;
+  if (hours) return `${hours} 时 ${minutes} 分 ${secondsLabel}`;
+  if (minutes) return `${minutes} 分 ${secondsLabel}`;
+  return secondsLabel;
 }
 
 export function runStartedAt(run: RunPlan | RunSummary) {
@@ -136,13 +142,29 @@ function runFinishedAt(run: RunPlan | RunSummary) {
   return run.finishedAt ?? "";
 }
 
-export function runDuration(run: RunPlan | RunSummary, result?: RunResult | null, cells?: RunCell[]) {
-  const start = Date.parse(runStartedAt(run));
-  const end = isRunActive(run.status)
-    ? Date.now()
-    : Date.parse(runFinishedAt(run) || result?.finishedAt || "");
-  if (Number.isFinite(start) && Number.isFinite(end) && end >= start) return end - start;
-  if (cells?.length) return cells.reduce((total, cell) => total + (cell.durationMs ?? 0), 0);
+function parseRFC3339(value?: string) {
+  const match = value?.match(
+    /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d+))?(Z|[+-]\d{2}:\d{2})$/,
+  );
+  if (!match) return undefined;
+  const milliseconds = Date.parse(match[1] + match[3]);
+  if (!Number.isFinite(milliseconds)) return undefined;
+  const nanoseconds = Number((match[2] ?? "").slice(0, 9).padEnd(9, "0"));
+  return { milliseconds, nanoseconds };
+}
+
+export function runDuration(run: RunPlan | RunSummary, result?: RunResult | null) {
+  if (isRunActive(run.status)) {
+    const start = Date.parse(runStartedAt(run));
+    const end = Date.now();
+    return Number.isFinite(start) && end >= start ? end - start : undefined;
+  }
+  const start = parseRFC3339(run.startedAt) ?? parseRFC3339(result?.startedAt);
+  const end = parseRFC3339(runFinishedAt(run)) ?? parseRFC3339(result?.finishedAt);
+  if (!start || !end) return undefined;
+  const duration = end.milliseconds - start.milliseconds
+    + (end.nanoseconds - start.nanoseconds) / 1_000_000;
+  if (duration >= 0) return duration;
   return undefined;
 }
 

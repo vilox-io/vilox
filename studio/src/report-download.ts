@@ -2,8 +2,8 @@ export function engineFileUrl(workspace: string, path: string) {
   return "/v1/files?" + new URLSearchParams({ workspaceId: workspace, path });
 }
 
-export async function fetchEngineFile(workspace: string, path: string) {
-  const response = await fetch(engineFileUrl(workspace, path));
+export async function fetchEngineFile(workspace: string, path: string, signal?: AbortSignal) {
+  const response = await fetch(engineFileUrl(workspace, path), { signal });
   if (!response.ok) {
     if (response.status === 404) throw new Error("文件不存在");
     throw new Error(`读取文件失败（${response.status}）`);
@@ -15,8 +15,8 @@ export async function readEngineBlob(workspace: string, path: string): Promise<B
   return (await fetchEngineFile(workspace, path)).blob();
 }
 
-export async function readEngineText(workspace: string, path: string) {
-  return (await fetchEngineFile(workspace, path)).text();
+export async function readEngineText(workspace: string, path: string, signal?: AbortSignal) {
+  return (await fetchEngineFile(workspace, path, signal)).text();
 }
 
 export function fileName(path: string) {

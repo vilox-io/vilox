@@ -4,7 +4,7 @@ package contracts
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "6f4a960ff5347a5e704a20dcbbc49ace6af95608c14dc78efee84132751f38df"
+const SchemaHash = "41455e21e697a90dabf876c78f002997734eb22e5d64631fd6b42d4b37151742"
 const NativeSchemaHash = "cb3f1d2311a4bfcf57366e80e6661033ca3b3861ab6c1cdf404ca95c09dd1f01"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
@@ -2397,6 +2397,11 @@ type RunPlan struct {
 	Scene       map[string]any       `json:"scene,omitempty,omitzero"`
 	Commits     map[string]RunCommit `json:"commits,omitempty,omitzero"`
 }
+type RunRerunResolution struct {
+	OriginalFailures  int64  `json:"originalFailures"`
+	RecoveredFailures int64  `json:"recoveredFailures"`
+	Status            string `json:"status"`
+}
 type RunResult struct {
 	RunID      string    `json:"runId"`
 	Status     string    `json:"status"`
@@ -2405,16 +2410,17 @@ type RunResult struct {
 	Cells      []RunCell `json:"cells"`
 }
 type RunSummary struct {
-	RunID      string   `json:"runId"`
-	Kind       string   `json:"kind"`
-	Status     string   `json:"status"`
-	RerunOf    string   `json:"rerunOf,omitempty,omitzero"`
-	CreatedAt  string   `json:"createdAt"`
-	StartedAt  string   `json:"startedAt,omitempty,omitzero"`
-	FinishedAt string   `json:"finishedAt,omitempty,omitzero"`
-	Devices    []string `json:"devices"`
-	Cases      []string `json:"cases"`
-	CaseTitles []string `json:"caseTitles,omitempty,omitzero"`
+	RunID           string             `json:"runId"`
+	Kind            string             `json:"kind"`
+	Status          string             `json:"status"`
+	RerunOf         string             `json:"rerunOf,omitempty,omitzero"`
+	CreatedAt       string             `json:"createdAt"`
+	StartedAt       string             `json:"startedAt,omitempty,omitzero"`
+	FinishedAt      string             `json:"finishedAt,omitempty,omitzero"`
+	Devices         []string           `json:"devices"`
+	Cases           []string           `json:"cases"`
+	CaseTitles      []string           `json:"caseTitles,omitempty,omitzero"`
+	RerunResolution RunRerunResolution `json:"rerunResolution,omitempty,omitzero"`
 }
 type ScreenTicket struct {
 	URL       string `json:"url"`

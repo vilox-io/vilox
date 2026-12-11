@@ -22,11 +22,12 @@ import (
 // stepOutcome is what one authored operation contributes to steps.jsonl.
 // Value is returned to the worker unchanged; the rest is reporting metadata.
 type stepOutcome struct {
-	Value       any
-	Assertion   *rundir.Assertion
-	Target      string
-	Err         error
-	Observation *contracts.Observation
+	Value          any
+	Assertion      *rundir.Assertion
+	Target         string
+	Err            error
+	Observation    *contracts.Observation
+	AttachmentType string
 }
 
 // beginStep reserves the next step index. Steps are recorded even when the
@@ -46,14 +47,15 @@ func (c *cellRun) recordStep(ctx context.Context, index int, operation string, s
 		message = outcome.Err.Error()
 	}
 	step := rundir.Step{
-		Index:      index,
-		Action:     operation,
-		Target:     outcome.Target,
-		StartedAt:  started.UTC().Format(time.RFC3339Nano),
-		DurationMs: time.Since(started).Milliseconds(),
-		Status:     status,
-		Error:      message,
-		Assertion:  outcome.Assertion,
+		Index:          index,
+		Action:         operation,
+		Target:         outcome.Target,
+		StartedAt:      started.UTC().Format(time.RFC3339Nano),
+		DurationMs:     time.Since(started).Milliseconds(),
+		Status:         status,
+		Error:          message,
+		Assertion:      outcome.Assertion,
+		AttachmentType: outcome.AttachmentType,
 	}
 	if status == rundir.StatusFailed || outcome.Assertion != nil {
 		var screenshot, tree string

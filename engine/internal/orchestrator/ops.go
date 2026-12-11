@@ -1132,5 +1132,8 @@ func (o *Orchestrator) artifactAttach(c *cellRun, params map[string]any) stepOut
 	if err != nil {
 		return stepOutcome{Err: err}
 	}
-	return stepOutcome{Target: name, Value: map[string]any{"name": name, "evidenceId": ref, "file": path}}
+	return stepOutcome{
+		Target: name, AttachmentType: contentType,
+		Value: map[string]any{"name": name, "evidenceId": ref, "file": path},
+	}
 }
