@@ -780,7 +780,7 @@ func deviceProxyHint(device contracts.Device, address string) string {
 	case device.Platform == "ios" && device.Kind == "physical":
 		return "抓包自动在 Wi-Fi 代理写入 " + address + "；装 CA：抓包后浏览器打开 vilox.ca，安装后到 设置-通用-关于本机-证书信任设置 开启完全信任"
 	case device.Platform == "ios":
-		return "Engine 运行期间临时把 Mac 系统代理指向自己，结束恢复原值"
+		return "抓包期间，Mac 系统代理临时指向 Vilox，抓包结束后恢复原值"
 	case device.Platform == "android":
 		return "抓包自动设置 Android 系统代理；装 CA：抓包后浏览器打开 vilox.ca"
 	default:

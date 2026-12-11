@@ -275,6 +275,25 @@
   white-space: nowrap;
 }
 
+.s4-history-title{
+  display: flex;
+  align-items: center;
+  gap: var(--s1);
+  min-width: 0;
+}
+
+.s4-history-title strong{
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.s4-history-cleanup-warning{
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  color: var(--warn);
+}
+
 .s4-history-time{
   color: var(--text-weak);
   font-size: 11px;
@@ -392,6 +411,75 @@
   flex: 0 0 auto;
   color: var(--text-weak);
   font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+.s4-run-cleanup-warning{
+  align-items: flex-start;
+  height: auto;
+  min-height: 0;
+  margin: var(--s3) var(--s4) 0;
+  padding-block: var(--s2);
+  line-height: 18px;
+  white-space: normal;
+}
+
+.s4-run-cleanup-warning .ui-banner-message{
+  overflow: visible;
+  text-overflow: clip;
+  white-space: normal;
+}
+
+.s4-run-cleanup-copy{
+  display: grid;
+  gap: var(--s1);
+  min-width: 0;
+}
+
+.s4-run-cleanup-copy > strong{
+  font-size: var(--fs-sm);
+  font-weight: 600;
+}
+
+.s4-run-cleanup-list{
+  display: grid;
+  gap: var(--s2);
+  min-width: 0;
+}
+
+.s4-run-cleanup-item{
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.s4-run-cleanup-device{
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px var(--s2);
+  min-width: 0;
+}
+
+.s4-run-cleanup-device strong{
+  overflow-wrap: anywhere;
+}
+
+.s4-run-cleanup-device code{
+  min-width: 0;
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--surface-3);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  line-height: 16px;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.s4-run-cleanup-item small{
+  color: var(--text-muted);
   font-size: 11px;
 }
 

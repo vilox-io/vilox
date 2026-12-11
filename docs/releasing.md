@@ -1,8 +1,8 @@
 # Releasing Vilox
 
-A release is driven by a version tag. Pushing `v<version>` starts the
-`Release` workflow, which builds the payload, signs the release descriptor, and
-publishes the GitHub release. Nothing is uploaded by hand.
+The `Release` workflow can build a signed candidate from `main` and publish the
+same files after device verification. Pushing a version tag directly starts a
+new build and publishes it automatically.
 
 This page is the operator's checklist. The trust chain, signing keys, asset
 layout, and migration behavior are documented in
@@ -22,16 +22,14 @@ layout, and migration behavior are documented in
    integer build numbers. Re-running it for the same target is idempotent. Check
    the result with `scripts/bump-version.py --check-only X.Y.Z`.
 2. Commit the bump and push it to `main` so the tag points at reviewed source.
-3. Tag and push:
-
-   ```sh
-   git tag vX.Y.Z
-   git push origin vX.Y.Z
-   ```
-4. The workflow verifies that the tag equals the packaged version, runs the
-   source gates, then on the release runner: prepares the pinned Node and Gradle
-   toolchains, builds the scrcpy server, builds the full three-platform payload
-   unsigned, signs the release descriptor, and creates the GitHub release.
+3. Run `gh workflow run release.yml --ref main` with empty inputs. The release
+   runner builds the payload, signs the descriptor, and uploads the candidate
+   as an Actions artifact. Record the run ID and source commit.
+4. Follow [Publish a GitHub release](../packaging/upgrade.md#publish-a-github-release)
+   to verify the downloaded archive and run device acceptance. Supply the same
+   run ID and verified SHA-256 to the second workflow dispatch. It creates the
+   version tag and publishes those files while `main` still points to the
+   verified commit.
 
 The version check makes a mismatched tag fail early instead of publishing a
 release whose name disagrees with the binary. Pre-release versions (a `-` in the
@@ -44,7 +42,7 @@ different consumers and only the first triggers a build.
 
 | Tag | Triggers release | Consumed by |
 | --- | --- | --- |
-| `vX.Y.Z` | Yes | End users, the installer, and `vilox update` |
+| `vX.Y.Z` | Direct push starts a build. Promotion creates this tag during publication. | End users, the installer, and `vilox update` |
 | `engine/vX.Y.Z` | No | Go module consumers of `github.com/vilox-io/vilox/engine` |
 
 Go plugins such as the `vilox-bilibili` suite pin the engine module by version
@@ -52,7 +50,7 @@ Go plugins such as the `vilox-bilibili` suite pin the engine module by version
 `vX.Y.Z` release, tag the same commit for the module resolver:
 
 ```sh
-git tag engine/vX.Y.Z
+git tag engine/vX.Y.Z 'vX.Y.Z^{commit}'
 git push origin engine/vX.Y.Z
 ```
 

@@ -11,6 +11,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"sort"
@@ -72,20 +73,22 @@ type Commit struct {
 // Record is the on-disk run.json.
 type Record struct {
 	Plan
-	RunID      string `json:"runId"`
-	Status     string `json:"status"`
-	CreatedAt  string `json:"createdAt"`
-	StartedAt  string `json:"startedAt,omitempty"`
-	FinishedAt string `json:"finishedAt,omitempty"`
+	RunID                string            `json:"runId"`
+	Status               string            `json:"status"`
+	CreatedAt            string            `json:"createdAt"`
+	StartedAt            string            `json:"startedAt,omitempty"`
+	FinishedAt           string            `json:"finishedAt,omitempty"`
+	CaptureCleanupErrors map[string]string `json:"captureCleanupErrors,omitempty"`
 }
 
 // Result is the on-disk result.json.
 type Result struct {
-	RunID      string       `json:"runId"`
-	Status     string       `json:"status"`
-	StartedAt  string       `json:"startedAt,omitempty"`
-	FinishedAt string       `json:"finishedAt,omitempty"`
-	Cells      []CellResult `json:"cells"`
+	RunID                string            `json:"runId"`
+	Status               string            `json:"status"`
+	StartedAt            string            `json:"startedAt,omitempty"`
+	FinishedAt           string            `json:"finishedAt,omitempty"`
+	CaptureCleanupErrors map[string]string `json:"captureCleanupErrors,omitempty"`
+	Cells                []CellResult      `json:"cells"`
 }
 
 // CellResult is one row of the case × device matrix. A repeated run of the
@@ -107,17 +110,18 @@ type CellResult struct {
 
 // Summary is returned by List.
 type Summary struct {
-	RunID           string           `json:"runId"`
-	Kind            string           `json:"kind"`
-	Status          string           `json:"status"`
-	RerunOf         string           `json:"rerunOf,omitempty"`
-	CreatedAt       string           `json:"createdAt"`
-	StartedAt       string           `json:"startedAt,omitempty"`
-	FinishedAt      string           `json:"finishedAt,omitempty"`
-	Devices         []string         `json:"devices"`
-	Cases           []string         `json:"cases"`
-	CaseTitles      []string         `json:"caseTitles,omitempty"`
-	RerunResolution *RerunResolution `json:"rerunResolution,omitempty"`
+	RunID                string            `json:"runId"`
+	Kind                 string            `json:"kind"`
+	Status               string            `json:"status"`
+	RerunOf              string            `json:"rerunOf,omitempty"`
+	CreatedAt            string            `json:"createdAt"`
+	StartedAt            string            `json:"startedAt,omitempty"`
+	FinishedAt           string            `json:"finishedAt,omitempty"`
+	CaptureCleanupErrors map[string]string `json:"captureCleanupErrors,omitempty"`
+	Devices              []string          `json:"devices"`
+	Cases                []string          `json:"cases"`
+	CaseTitles           []string          `json:"caseTitles,omitempty"`
+	RerunResolution      *RerunResolution  `json:"rerunResolution,omitempty"`
 }
 
 // Step is one line of steps.jsonl.
@@ -256,7 +260,8 @@ func List(workspaceRoot string) ([]Summary, error) {
 			RunID: record.RunID, Kind: record.Kind, Status: record.Status,
 			RerunOf: record.RerunOf, CreatedAt: record.CreatedAt,
 			StartedAt: record.StartedAt, FinishedAt: record.FinishedAt,
-			Devices: append([]string{}, record.Devices...), Cases: cases, CaseTitles: titles,
+			CaptureCleanupErrors: record.CaptureCleanupErrors,
+			Devices:              append([]string{}, record.Devices...), Cases: cases, CaseTitles: titles,
 		})
 	}
 	sort.Slice(out, func(i, j int) bool {
@@ -314,6 +319,24 @@ func (r *Run) Snapshot() (Record, []CellResult) {
 		return active[i].DeviceID < active[j].DeviceID
 	})
 	return r.record, append(rows, active...)
+}
+
+// RecordCaptureCleanupError adds a device-specific cleanup failure to the
+// run's durable record. The error map is replaced under the run mutex so a
+// Record or Snapshot returned to a reader never observes a concurrent write.
+func (r *Run) RecordCaptureCleanupError(deviceID, code string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	cleanupErrors := maps.Clone(r.record.CaptureCleanupErrors)
+	if cleanupErrors == nil {
+		cleanupErrors = map[string]string{}
+	}
+	cleanupErrors[deviceID] = code
+	r.record.CaptureCleanupErrors = cleanupErrors
+	if err := r.writeResult(); err != nil {
+		return err
+	}
+	return r.writeRecord()
 }
 
 // Begin marks the run running.
@@ -387,7 +410,11 @@ func (r *Run) writeRecord() error {
 }
 
 func (r *Run) writeResult() error {
-	result := Result{RunID: r.id, Status: r.record.Status, StartedAt: r.record.StartedAt, FinishedAt: r.record.FinishedAt, Cells: append([]CellResult{}, r.cells...)}
+	result := Result{
+		RunID: r.id, Status: r.record.Status, StartedAt: r.record.StartedAt, FinishedAt: r.record.FinishedAt,
+		CaptureCleanupErrors: r.record.CaptureCleanupErrors,
+		Cells:                append([]CellResult{}, r.cells...),
+	}
 	raw, err := json.MarshalIndent(result, "", "  ")
 	if err != nil {
 		return err

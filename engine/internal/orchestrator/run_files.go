@@ -626,10 +626,14 @@ func (o *Orchestrator) FileRun(ctx context.Context, workspace, runID string) (ma
 	if err != nil {
 		return nil, err
 	}
-	return map[string]any{"run": record, "result": map[string]any{
+	result := map[string]any{
 		"runId": runID, "status": record.Status, "startedAt": record.StartedAt,
 		"finishedAt": record.FinishedAt, "cells": cells, "attachments": attachments,
-	}, "matrix": cells, "asOf": record.FinishedAt}, nil
+	}
+	if len(record.CaptureCleanupErrors) != 0 {
+		result["captureCleanupErrors"] = record.CaptureCleanupErrors
+	}
+	return map[string]any{"run": record, "result": result, "matrix": cells, "asOf": record.FinishedAt}, nil
 }
 
 // RunAttachment describes one artifact a test attached inside its cell.
@@ -1114,7 +1118,12 @@ func (o *Orchestrator) ExportFileRun(ctx context.Context, workspace, runID strin
 			files[path.Join(rundir.InputsDir, "manifest.json")] = manifestRaw
 		}
 	}
-	result := fileResult{RunID: run.ID(), Status: run.Record().Status, Cells: results}
+	record := run.Record()
+	result := fileResult{
+		RunID: run.ID(), Status: record.Status,
+		CaptureCleanupErrors: filterCaptureCleanupErrors(record.CaptureCleanupErrors, selectedDevices),
+		Cells:                results,
+	}
 	resultRaw, err := json.MarshalIndent(result, "", "  ")
 	if err != nil {
 		return "", err
@@ -1163,9 +1172,20 @@ func (o *Orchestrator) ExportFileRun(ctx context.Context, workspace, runID strin
 }
 
 type fileResult struct {
-	RunID  string              `json:"runId"`
-	Status string              `json:"status"`
-	Cells  []rundir.CellResult `json:"cells"`
+	RunID                string              `json:"runId"`
+	Status               string              `json:"status"`
+	CaptureCleanupErrors map[string]string   `json:"captureCleanupErrors,omitempty"`
+	Cells                []rundir.CellResult `json:"cells"`
+}
+
+func filterCaptureCleanupErrors(values map[string]string, devices []string) map[string]string {
+	filtered := make(map[string]string, len(values))
+	for _, deviceID := range devices {
+		if code := values[deviceID]; code != "" {
+			filtered[deviceID] = code
+		}
+	}
+	return filtered
 }
 
 func filteredResults(run *rundir.Run, cells []RunCellRef) ([]rundir.CellResult, error) {

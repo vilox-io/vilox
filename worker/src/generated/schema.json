@@ -15415,6 +15415,13 @@
         },
         "finishedAt": {
           "type": "string"
+        },
+        "captureCleanupErrors": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Capture cleanup error codes keyed by device ID. Omitted when every device cleans up successfully. Contains only devices whose capture cleanup failed and is independent of case results."
         }
       },
       "required": [
@@ -15630,6 +15637,13 @@
             "finishedAt": {
               "type": "string"
             },
+            "captureCleanupErrors": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              },
+              "description": "Capture cleanup error codes keyed by device ID. Omitted when every device cleans up successfully. Contains only devices whose capture cleanup failed and is independent of case results."
+            },
             "cells": {
               "type": "array",
               "items": {
@@ -15811,6 +15825,13 @@
         "finishedAt": {
           "type": "string"
         },
+        "captureCleanupErrors": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Capture cleanup error codes keyed by device ID. Omitted when every device cleans up successfully. Contains only devices whose capture cleanup failed and is independent of case results."
+        },
         "cells": {
           "type": "array",
           "items": {
@@ -15857,6 +15878,13 @@
         },
         "finishedAt": {
           "type": "string"
+        },
+        "captureCleanupErrors": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Capture cleanup error codes keyed by device ID. Omitted when every device cleans up successfully. Contains only devices whose capture cleanup failed and is independent of case results."
         },
         "devices": {
           "type": "array",

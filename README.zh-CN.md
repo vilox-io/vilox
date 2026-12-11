@@ -147,8 +147,9 @@ vilox web open
 
 ## 抓包与 Mock
 
-在 Studio 中打开「抓包」并选择设备。Android 和 HarmonyOS 会自动写系统代理；iPhone 真机按
-`vilox device list` 输出的 `proxy.address` 在 Wi-Fi 代理里手填。抓取 HTTPS 时还需安装并信任 Vilox CA。
+在 Studio 中打开「抓包」，选择已准备好的设备，点击「开始」。Vilox 会自动设置 Android 系统代理，
+并在 HarmonyOS 设备和 iPhone 真机的 Wi-Fi 设置中填写代理地址和端口。
+iOS 模拟器抓包期间，Mac 的系统代理会临时指向 Vilox。抓取 HTTPS 时需自行安装并信任 Vilox CA。
 具体平台行为见[抓包指南](docs/capture-and-mock.md)。可以把一条真实响应作为 Mock 规则的起点，
 也可以通过 `ctx.net.mock()` 声明规则，让它仅在用例于该设备上运行时生效。
 

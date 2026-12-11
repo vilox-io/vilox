@@ -173,10 +173,11 @@ and runnable cases.
 
 ## Capture and Mock
 
-In Studio, open **Capture** (抓包) and select a device. Android and HarmonyOS
-devices write the system proxy automatically; physical iPhones use the
-`proxy.address` shown by `vilox device list` in Wi-Fi proxy settings. For
-HTTPS traffic, install and trust the Vilox CA. Follow the
+In Studio, open **Capture** (抓包), select a prepared device, and click **Start** (开始).
+Vilox sets the Android system proxy and fills in the Wi-Fi proxy address and
+port on HarmonyOS devices and physical iPhones. During iOS Simulator capture,
+Vilox temporarily routes Mac system proxy traffic through the Engine.
+To inspect HTTPS traffic, install and trust the Vilox CA. See the
 [capture guide](docs/capture-and-mock.md) for the exact platform behavior. Use
 a captured response as the starting point for a Mock rule, or declare a rule
 with `ctx.net.mock()` to apply it only during a case run on that device.

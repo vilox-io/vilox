@@ -4,7 +4,7 @@ package contracts
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "27bd34777da007c23f684884223d6155f226decad6bdc171d2d189a5f5b00b18"
+const SchemaHash = "6bc9810cff2253fcef5894bdc9dedee20e253f291efd2548469266f268692983"
 const NativeSchemaHash = "cb3f1d2311a4bfcf57366e80e6661033ca3b3861ab6c1cdf404ca95c09dd1f01"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
@@ -2310,23 +2310,24 @@ type ResourceInput struct {
 	Description string `json:"description,omitempty,omitzero"`
 }
 type Run struct {
-	Kind        string               `json:"kind"`
-	Order       string               `json:"order,omitempty,omitzero"`
-	Seed        *int64               `json:"seed,omitempty,omitzero"`
-	Repeat      int64                `json:"repeat,omitempty,omitzero"`
-	RerunOf     string               `json:"rerunOf,omitempty,omitzero"`
-	Cases       []RunCase            `json:"cases"`
-	Devices     []string             `json:"devices"`
-	Cells       []RunCellRef         `json:"cells,omitempty,omitzero"`
-	App         RunApp               `json:"app,omitempty,omitzero"`
-	Environment map[string]any       `json:"environment,omitempty,omitzero"`
-	Scene       map[string]any       `json:"scene,omitempty,omitzero"`
-	Commits     map[string]RunCommit `json:"commits,omitempty,omitzero"`
-	RunID       string               `json:"runId"`
-	Status      string               `json:"status"`
-	CreatedAt   string               `json:"createdAt"`
-	StartedAt   string               `json:"startedAt,omitempty,omitzero"`
-	FinishedAt  string               `json:"finishedAt,omitempty,omitzero"`
+	Kind                 string               `json:"kind"`
+	Order                string               `json:"order,omitempty,omitzero"`
+	Seed                 *int64               `json:"seed,omitempty,omitzero"`
+	Repeat               int64                `json:"repeat,omitempty,omitzero"`
+	RerunOf              string               `json:"rerunOf,omitempty,omitzero"`
+	Cases                []RunCase            `json:"cases"`
+	Devices              []string             `json:"devices"`
+	Cells                []RunCellRef         `json:"cells,omitempty,omitzero"`
+	App                  RunApp               `json:"app,omitempty,omitzero"`
+	Environment          map[string]any       `json:"environment,omitempty,omitzero"`
+	Scene                map[string]any       `json:"scene,omitempty,omitzero"`
+	Commits              map[string]RunCommit `json:"commits,omitempty,omitzero"`
+	RunID                string               `json:"runId"`
+	Status               string               `json:"status"`
+	CreatedAt            string               `json:"createdAt"`
+	StartedAt            string               `json:"startedAt,omitempty,omitzero"`
+	FinishedAt           string               `json:"finishedAt,omitempty,omitzero"`
+	CaptureCleanupErrors map[string]string    `json:"captureCleanupErrors,omitempty,omitzero"`
 }
 type RunApp struct {
 	Platform string `json:"platform,omitempty,omitzero"`
@@ -2405,24 +2406,26 @@ type RunRerunResolution struct {
 	Status            string `json:"status"`
 }
 type RunResult struct {
-	RunID      string    `json:"runId"`
-	Status     string    `json:"status"`
-	StartedAt  string    `json:"startedAt,omitempty,omitzero"`
-	FinishedAt string    `json:"finishedAt,omitempty,omitzero"`
-	Cells      []RunCell `json:"cells"`
+	RunID                string            `json:"runId"`
+	Status               string            `json:"status"`
+	StartedAt            string            `json:"startedAt,omitempty,omitzero"`
+	FinishedAt           string            `json:"finishedAt,omitempty,omitzero"`
+	CaptureCleanupErrors map[string]string `json:"captureCleanupErrors,omitempty,omitzero"`
+	Cells                []RunCell         `json:"cells"`
 }
 type RunSummary struct {
-	RunID           string             `json:"runId"`
-	Kind            string             `json:"kind"`
-	Status          string             `json:"status"`
-	RerunOf         string             `json:"rerunOf,omitempty,omitzero"`
-	CreatedAt       string             `json:"createdAt"`
-	StartedAt       string             `json:"startedAt,omitempty,omitzero"`
-	FinishedAt      string             `json:"finishedAt,omitempty,omitzero"`
-	Devices         []string           `json:"devices"`
-	Cases           []string           `json:"cases"`
-	CaseTitles      []string           `json:"caseTitles,omitempty,omitzero"`
-	RerunResolution RunRerunResolution `json:"rerunResolution,omitempty,omitzero"`
+	RunID                string             `json:"runId"`
+	Kind                 string             `json:"kind"`
+	Status               string             `json:"status"`
+	RerunOf              string             `json:"rerunOf,omitempty,omitzero"`
+	CreatedAt            string             `json:"createdAt"`
+	StartedAt            string             `json:"startedAt,omitempty,omitzero"`
+	FinishedAt           string             `json:"finishedAt,omitempty,omitzero"`
+	CaptureCleanupErrors map[string]string  `json:"captureCleanupErrors,omitempty,omitzero"`
+	Devices              []string           `json:"devices"`
+	Cases                []string           `json:"cases"`
+	CaseTitles           []string           `json:"caseTitles,omitempty,omitzero"`
+	RerunResolution      RunRerunResolution `json:"rerunResolution,omitempty,omitzero"`
 }
 type ScreenTicket struct {
 	URL       string `json:"url"`

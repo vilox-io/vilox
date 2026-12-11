@@ -327,8 +327,15 @@ func (o *Orchestrator) executeDeviceBatch(deviceID string, batch []*queuedCell) 
 	// app terminate runs before capture teardown.
 	defer func() {
 		cleanupCtx := context.WithoutCancel(ctx)
-		if err := capture.close(cleanupCtx); err != nil {
-			slog.Error("release device proxy", "deviceId", deviceID, "error", err)
+		if closeErr := capture.close(cleanupCtx); closeErr != nil {
+			code := errs.CodeOf(closeErr)
+			if code == "" {
+				code = "CAPTURE_CLEANUP_FAILED"
+			}
+			slog.Error("release device proxy", "runId", state.run.ID(), "deviceId", deviceID, "code", code, "error", closeErr)
+			if recordErr := state.run.RecordCaptureCleanupError(deviceID, code); recordErr != nil {
+				slog.Error("record capture cleanup error", "runId", state.run.ID(), "deviceId", deviceID, "error", recordErr)
+			}
 		}
 	}()
 	// The batch owns the device under the run's lease, so this is the only

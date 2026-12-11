@@ -10,6 +10,7 @@ import {
   RotateCcw,
   Search,
   SquareCode,
+  TriangleAlert,
   X,
 } from "lucide-react";
 import { runUpdatedCell } from "../bridge";
@@ -50,6 +51,7 @@ import { deviceSummaryLine, platformLabel } from "../device-display";
 import { downloadEngineFile, fileName, readEngineText } from "../report-download";
 import {
   Badge,
+  Banner,
   Button,
   Dialog,
   Drawer,
@@ -163,6 +165,20 @@ function runKindLabel(kind?: string) {
 function runOrderLabel(order?: string) {
   if (order && order !== "random" && order !== "sequential") return order;
   return order === "random" ? "设备内随机" : "设备内顺序";
+}
+
+function CaptureCleanupMarker({ errors }: { errors?: RunSummary["captureCleanupErrors"] }) {
+  if (!errors || !Object.keys(errors).length) return null;
+  return (
+    <span
+      className="s4-history-cleanup-warning"
+      role="img"
+      aria-label="抓包清理异常"
+      title="抓包清理异常"
+    >
+      <TriangleAlert size={13} strokeWidth={1.75} />
+    </span>
+  );
 }
 
 function summaryTitle(titles: string[]) {
@@ -430,7 +446,10 @@ function RunHistory({
                     </span>
                     <span className="s4-history-time">{relativeWhen(runStartedAt(group.root))}</span>
                   </div>
-                  <strong title={summaryTitle(titles)}>{summaryTitle(titles)}</strong>
+                  <span className="s4-history-title">
+                    <strong title={summaryTitle(titles)}>{summaryTitle(titles)}</strong>
+                    <CaptureCleanupMarker errors={group.root.captureCleanupErrors} />
+                  </span>
                   <span className="s4-history-meta" title={`${runKindLabel(group.root.kind)} · ${formatDuration(runDuration(group.root))}`}>
                     {runKindLabel(group.root.kind)}
                     {" · "}
@@ -467,7 +486,10 @@ function RunHistory({
                     <RunStatusBadge status={child.status} dot />
                     <span className="s4-history-time">{relativeWhen(runStartedAt(child))}</span>
                   </div>
-                  <strong>复现 {child.runId.slice(0, 8)}</strong>
+                  <span className="s4-history-title">
+                    <strong>复现 {child.runId.slice(0, 8)}</strong>
+                    <CaptureCleanupMarker errors={child.captureCleanupErrors} />
+                  </span>
                   <span className="s4-history-meta">{formatDuration(runDuration(child))}</span>
                 </button>
               ))}
@@ -1287,6 +1309,7 @@ export default function RunsPage() {
   const active = isRunActive(selectedRun?.status);
   const counts = countCells(matrix.cells);
   const failedCells = matrix.cells.filter(cell => cell.status === "failed");
+  const captureCleanupEntries = Object.entries(selectedRun?.captureCleanupErrors ?? {});
   const statsRun: RunPlan = selectedRun ?? {
     runId: selectedRunId,
     kind: selectedSummary?.kind ?? "run",
@@ -1555,6 +1578,28 @@ export default function RunsPage() {
                   </div>
                   <code className="s4-run-id">{selectedRun.runId.slice(0, 12)}</code>
                 </div>
+                {captureCleanupEntries.length > 0 && (
+                  <Banner tone="warn" className="s4-run-cleanup-warning">
+                    <span className="s4-run-cleanup-copy">
+                      <strong>抓包清理异常</strong>
+                      <span className="s4-run-cleanup-list">
+                        {captureCleanupEntries.map(([deviceId, error]) => {
+                          const device = deviceList.find(item => item.deviceId === deviceId);
+                          const iosSimulator = device?.platform === "ios" && device.kind === "simulator";
+                          return (
+                            <span className="s4-run-cleanup-item" key={deviceId}>
+                              <span className="s4-run-cleanup-device">
+                                <strong>{deviceName(deviceId, deviceList)}</strong>
+                                <code>{error}</code>
+                              </span>
+                              <small>{iosSimulator ? "iOS 模拟器，请检查 Mac 系统代理。" : "请检查该设备的代理设置。"}</small>
+                            </span>
+                          );
+                        })}
+                      </span>
+                    </span>
+                  </Banner>
+                )}
                 <LiveRun
                   run={selectedRun}
                   result={selectedResult}
