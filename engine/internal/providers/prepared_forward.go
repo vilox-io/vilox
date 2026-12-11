@@ -15,8 +15,7 @@ import (
 )
 
 // A prepared Harmony session uses two fixed device listeners through one host
-// forward each. A forward already carrying that device port is shared rather
-// than replaced, because replacement would strand the session using it.
+// forward each. Only an exact tuple registered by this process may be reused.
 const (
 	HarmonyNativeDevicePort = 37191
 	HarmonyUiTestDevicePort = 37192
@@ -50,33 +49,33 @@ func (p *PlatformProvider) HDCInventory(ctx context.Context, target string) ([]p
 }
 
 // ForwardHarmony publishes the session's forward to one fixed device port.
-// HDC forwards live in the host-wide namespace, so an existing tuple for the
-// same target and device port is already the carrier callers need and is kept.
-// Replacing it before the next executor is bound would strand the live Agent.
+// HDC forwards are host-wide. During an Engine handover, the preceding Engine
+// can still own a host forward to the same device port.
 func (p *PlatformProvider) ForwardHarmony(ctx context.Context, deviceID, target string, host, device int) (int, error) {
 	if p.Name != "harmony" {
 		return 0, errors.New("FORWARD_PLATFORM_UNSUPPORTED")
 	}
 	deviceNode := "tcp:" + strconv.Itoa(device)
 	hostNode := "tcp:" + strconv.Itoa(host)
+	binding := preparedForward{target: target, host: host, device: device}
 	rows, err := p.HDCInventory(ctx, target)
 	if err != nil {
 		return 0, err
 	}
+	hostOccupied := false
 	for _, row := range rows {
 		if row.Direction != "forward" {
 			continue
 		}
-		if row.Target == target && row.Second == deviceNode {
-			port, ok := forwardPort(row.First)
-			if !ok {
-				return 0, errors.New("HARMONY_FORWARD_HOST_PORT_INVALID")
-			}
+		hostOccupied = hostOccupied || row.First == hostNode
+		port, isTCP := forwardPort(row.First)
+		if isTCP && row.Target == target && row.Second == deviceNode &&
+			p.ownsForward(deviceID, preparedForward{target: target, host: port, device: device}) {
 			return port, nil
 		}
-		if row.First == hostNode {
-			return 0, errors.New("HARMONY_FORWARD_HOST_PORT_IN_USE")
-		}
+	}
+	if hostOccupied {
+		return 0, errors.New("HARMONY_FORWARD_HOST_PORT_IN_USE")
 	}
 	raw, err := Run(ctx, Command{Tool: p.Tool, Args: []string{"-t", target, "fport", hostNode, deviceNode}})
 	if err != nil {
@@ -85,7 +84,7 @@ func (p *PlatformProvider) ForwardHarmony(ctx context.Context, deviceID, target 
 	if bytes.Contains(raw, []byte("[Fail]")) {
 		return 0, errors.New("HARMONY_FORWARD_PUBLISH_REFUSED")
 	}
-	p.rememberForward(deviceID, preparedForward{target: target, host: host, device: device})
+	p.rememberForward(deviceID, binding)
 	return host, nil
 }
 
@@ -165,4 +164,16 @@ func (p *PlatformProvider) rememberForward(deviceID string, binding preparedForw
 	}
 	owner.forwards[deviceID] = append(kept, binding)
 	owner.mu.Unlock()
+}
+
+func (p *PlatformProvider) ownsForward(deviceID string, binding preparedForward) bool {
+	owner := &p.Registry.forwards
+	owner.mu.Lock()
+	defer owner.mu.Unlock()
+	for _, existing := range owner.forwards[deviceID] {
+		if existing == binding {
+			return true
+		}
+	}
+	return false
 }
