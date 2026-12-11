@@ -32,6 +32,10 @@
 
 Apple XCTest 在执行器启动前等待系统进入 UI 自动化模式超时。解锁 iPhone，在「设置 → 开发者」检查「启用 UI 自动化」，在手机上确认系统提示，然后重新 `vilox device prepare`。
 
+### `IOS_RUNNER_CERTIFICATE_NOT_TRUSTED`
+
+Apple 拒绝启动已安装的执行器。在 iPhone 上打开「设置 → 通用 → VPN 与设备管理」，选择给执行器签名的开发者并点「信任」，然后重新 `vilox device prepare`。抓包 CA 的信任设置位于「设置 → 通用 → 关于本机 → 证书信任设置」。见 [iOS 本机签名](device-signing-setup.md#on-device-trust)。
+
 ### `DEVICE_BUSY`
 
 来源：`engine/internal/occupy/occupy.go`。
@@ -99,6 +103,10 @@ HarmonyOS 代理和 CA 都由 Engine 驱动系统界面自动完成：`HARMONY_P
 iOS 模拟器抓包期间，Mac 系统代理被别的程序（如代理软件）改走，不再指向 Vilox。Vilox 不抢回。
 
 处理：抓包期间不要操作其他代理软件；恢复后 `vilox capture stop` 再 `capture start`。如果你的日常工作流依赖某个 Mac 代理，注意 iOS 模拟器抓包会临时接管系统代理，结束才恢复。
+
+### iOS 模拟器抓包期间 Mac 网络中断
+
+用 `scutil --proxy` 检查 Mac 是否仍指向 Vilox 的 `127.0.0.1:9100`，用 `pmset -g log` 检查同一时间是否进入合盖休眠。Mac 唤醒并恢复联网后，可重跑受影响的用例。共用代理的范围见 [抓包边界](capture-and-mock.md#边界与代价)。
 
 ### `CAPTURE_UNAVAILABLE`
 
