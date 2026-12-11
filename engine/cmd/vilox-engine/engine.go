@@ -39,6 +39,7 @@ import (
 func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result error) {
 	startup := newStartupMetrics(slog.Default(), time.Now)
 	defer func() { startup.finish(result) }()
+	version, buildID := c.payloadIdentity()
 	if err := c.paths.Prepare(c.root); err != nil {
 		return err
 	}
@@ -70,7 +71,7 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 		if e = os.Unsetenv(engineLockInheritEnv); e != nil {
 			return e
 		}
-		taken, e = handoff.Take(c.paths.Root, handoff.Hello{PID: os.Getpid(), Version: c.version()}, c.webAddress != "", 10*time.Second)
+		taken, e = handoff.Take(c.paths.Root, handoff.Hello{PID: os.Getpid(), Version: version}, c.webAddress != "", 10*time.Second)
 		if e != nil {
 			return e
 		}
@@ -303,8 +304,7 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 	instance := runtimecontrol.Instance{RuntimeID: runtimecontrol.ID("runtime"), StoreID: storeIdentity.ID, StateRoot: c.root, Socket: c.socket, OperatorSocket: server.OperatorSocket, PID: os.Getpid(), StartedAt: store.Now(), Phase: "ready", ProtocolVersion: contracts.ProtocolVersion, SchemaHash: contracts.SchemaHash, WebURL: browserURL}
 	// The update loop watches the published pointer, never its own binary:
 	// vilox versions live in immutable trees, so "a newer build exists" is
-	// active.json naming another version, not a file's mtime changing. A
-	// source checkout has no payload version and the loop never acts.
+	// active.json naming another build. The loop runs for managed payloads.
 	loop := newUpdater()
 	server.Updater = loop
 	var browserDone <-chan error
@@ -335,7 +335,7 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 				return err
 			}
 		}
-		if c.version() != "" {
+		if buildID != "" {
 			rt := &updateRuntime{
 				paths:     c.paths,
 				config:    c,
@@ -344,7 +344,8 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 				idle:      func() bool { return !a.AnySessionHeld() },
 				lock:      lock,
 				studio:    studio,
-				version:   c.version(),
+				version:   version,
+				buildID:   buildID,
 			}
 			go loop.serve(ctx, rt)
 		}

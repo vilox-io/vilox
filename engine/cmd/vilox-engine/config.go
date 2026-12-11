@@ -26,18 +26,16 @@ type config struct {
 	readySocket     string
 }
 
-// version is this daemon's own payload version, the fact the update loop
-// compares the active pointer against. Empty for a source checkout: such an
-// engine never updates itself, exactly the released-builds-only guard.
-func (c config) version() string {
+// payloadIdentity is empty for an Engine started without a managed payload.
+func (c config) payloadIdentity() (version, buildID string) {
 	if c.payloadManifest == "" {
-		return ""
+		return "", ""
 	}
 	manifest, err := payload.Load(c.payloadManifest)
 	if err != nil {
-		return ""
+		return "", ""
 	}
-	return manifest.Version
+	return manifest.Version, manifest.BuildID
 }
 
 // Parsing validates configuration before the Engine opens state or assembles

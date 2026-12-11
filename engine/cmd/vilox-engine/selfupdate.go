@@ -126,6 +126,7 @@ type updateRuntime struct {
 	lock      *runtimecontrol.Lock
 	studio    *studio
 	version   string
+	buildID   string
 }
 
 // deviceIdle is the update's fact about device work: nothing held at all —
@@ -168,8 +169,7 @@ func (u *updater) consider(ctx context.Context, rt *updateRuntime) {
 		u.mark("idle", "", err)
 		return
 	}
-	running := rt.version
-	if running == "" || installed.Version == running {
+	if installed.BuildID == rt.buildID && installed.Version == rt.version {
 		if u.status().State != "ready" && u.status().State != "blocked" {
 			u.transition("idle", "")
 		}
