@@ -125,6 +125,7 @@ export function MockRuleEditor({
   const baseHash = useRef(rule.hash ?? "");
   const composition = useRef(false);
   const savingRef = useRef(false);
+  const saveAfterCurrent = useRef(false);
   const dirtyRef = useRef(false);
   const draftRef = useRef(draft);
   const responsesRef = useRef(responses);
@@ -201,8 +202,12 @@ export function MockRuleEditor({
   }
 
   async function save(manual = false) {
-    if (!online || savingRef.current || composition.current) return;
+    if (!online || composition.current) return;
     if (!dirtyRef.current && !manual) return;
+    if (savingRef.current) {
+      if (dirtyRef.current) saveAfterCurrent.current = true;
+      return;
+    }
     if (!draftRef.current.match.method || !draftRef.current.match.host || !draftRef.current.match.path) {
       setValidation("方法、Host 和 Path 不能为空");
       return;
@@ -221,20 +226,25 @@ export function MockRuleEditor({
       setValidation(reason instanceof Error ? reason.message : "规则内容无效");
       return;
     }
+    const submittedChanges = dirtyRef.current;
+    dirtyRef.current = false;
+    setDirty(false);
     savingRef.current = true;
     setSaving(true);
+    let written = false;
     try {
       const result = await mockSave(workspace, next, baseHash.current);
-      const saved = result.rule;
+      written = true;
       baseHash.current = result.hash;
-      setDraft(cloneRule(saved));
-      setResponses(responseDrafts(saved));
-      setQueryRows(ruleQueryRows(saved));
-      setDirty(false);
-      dirtyRef.current = false;
+      if (!dirtyRef.current) {
+        setDraft(cloneRule(result.rule));
+        setResponses(responseDrafts(result.rule));
+        setQueryRows(ruleQueryRows(result.rule));
+      }
       await onSaved(result);
       toast("规则已保存,已热生效", "ok");
     } catch (reason) {
+      if (!written && submittedChanges) markDirty();
       if (reason instanceof StudioError && reason.code === "MOCK_FILE_CHANGED") {
         onFileChanged();
         toast("文件已在外部修改，请重新加载", "err");
@@ -244,6 +254,9 @@ export function MockRuleEditor({
     } finally {
       savingRef.current = false;
       setSaving(false);
+      const pending = saveAfterCurrent.current;
+      saveAfterCurrent.current = false;
+      if (written && pending) void save();
     }
   }
 
