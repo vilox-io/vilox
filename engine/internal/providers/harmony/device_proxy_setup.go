@@ -46,7 +46,9 @@ const (
 	availableWlanIDPart = "AvailableWlan"
 	wlanRowSSIDIDSuffix = ".title"
 	wlanRowDespIDSuffix = ".desp"
+	wlanDetailTitleID   = "wifi_config_menu.title_id"
 	settingsScanTimeout = 30 * time.Second
+	wlanProxyTimeout    = 3 * time.Minute
 )
 
 // Settings copy is localized with the system language while accessibility ids
@@ -349,15 +351,15 @@ func (p *Provider) uiInputKeyBack(ctx context.Context, d contracts.Device) error
 	return err
 }
 
-// leaveSettings returns the device to its home screen once the proxy flow has
-// committed. The Settings application is the OS-owned configuration surface
+// leaveSettings returns the device to its home screen after the proxy flow,
+// including when a draft fails before Save. Settings is the OS configuration surface
 // this flow drives, never the operator's destination: leaving it in the
 // foreground would hide whatever the user (or a run about to launch its App)
 // expects to interact with. Home is the neutral rest state — a run launches
 // its own App forward from there, and a manual capture leaves the device on a
 // screen the user recognises rather than a foreign settings page.
 func (p *Provider) leaveSettings(ctx context.Context, d contracts.Device) {
-	if _, err := p.shell(ctx, d, []string{"uitest", "uiInput", "keyEvent", "Home"}); err != nil {
+	if _, err := p.shell(context.WithoutCancel(ctx), d, []string{"uitest", "uiInput", "keyEvent", "Home"}); err != nil {
 		slog.WarnContext(ctx, "harmony settings home exit failed", "error", err)
 	}
 }
@@ -509,10 +511,10 @@ func proxyModeColumns(nodes []wlanNode, candidates []string, idFragment string) 
 func wlanRowStatus(nodes []wlanNode, rowID string) (string, string) {
 	var title, desp string
 	for _, n := range nodes {
-		if strings.HasSuffix(n.id, wlanRowSSIDIDSuffix) && strings.HasPrefix(n.id, rowID) {
+		switch n.id {
+		case rowID + wlanRowSSIDIDSuffix:
 			title = n.text
-		}
-		if strings.HasSuffix(n.id, wlanRowDespIDSuffix) && strings.HasPrefix(n.id, rowID) {
+		case rowID + wlanRowDespIDSuffix:
 			desp = n.text
 		}
 	}
@@ -553,45 +555,66 @@ func findConnectedWlanRow(nodes []wlanNode) *wlanNode {
 	return nil
 }
 
+type wlanNetwork struct {
+	rowID string
+	name  string
+}
+
+func wlanDetailName(nodes []wlanNode) string {
+	var name string
+	for _, node := range nodes {
+		if node.class != "Text" || !strings.HasSuffix(node.id, wlanDetailTitleID) || node.text == "" {
+			continue
+		}
+		if name != "" {
+			return ""
+		}
+		name = node.text
+	}
+	return name
+}
+
 // openConnectedNetworkDetail reaches the connected network's detail page from
-// wherever Settings currently is. The WLAN list shows the connected network as
-// a row carrying a "Connected" status; that row is the entry point.
-func (p *Provider) openConnectedNetworkDetail(ctx context.Context, d contracts.Device) error {
+// wherever Settings currently is. The row and detail title must agree before
+// the proxy sheet can be attributed to that currently connected network.
+func (p *Provider) openConnectedNetworkDetail(ctx context.Context, d contracts.Device) (wlanNetwork, error) {
 	slog.InfoContext(ctx, "harmony proxy open detail: launching settings", "session", d.SessionID)
 	if err := p.launchSettings(ctx, d); err != nil {
 		slog.WarnContext(ctx, "harmony proxy launchSettings failed", "error", err)
-		return err
+		return wlanNetwork{}, err
 	}
 	slog.InfoContext(ctx, "harmony proxy settings launched")
 	if err := sleepCtx(ctx, 1500); err != nil {
-		return err
+		return wlanNetwork{}, err
 	}
 	nodes, err := p.settingsTreeClean(ctx, d)
 	if err != nil {
-		return err
+		return wlanNetwork{}, err
 	}
+	var network wlanNetwork
 	for step := 0; step < 6; step++ {
 		switch settingsPage(nodes) {
-		case "detail":
-			return nil
-		case "proxy":
-			// Left on the proxy page from a previous run; back out to the detail.
+		case "detail", "proxy":
+			// Settings can reopen a detail for a network that is no longer
+			// connected. Go back to the list and select the live connected row.
 			if err := p.uiInputKeyBack(ctx, d); err != nil {
-				return err
+				return wlanNetwork{}, err
 			}
 			if err := sleepCtx(ctx, 1000); err != nil {
-				return err
+				return wlanNetwork{}, err
 			}
 		case "wlan_list":
 			row := findConnectedWlanRow(nodes)
 			if row == nil {
-				return errors.New("HARMONY_WLAN_CONNECTED_ROW_NOT_FOUND")
+				return wlanNetwork{}, errors.New("HARMONY_WLAN_CONNECTED_ROW_NOT_FOUND")
 			}
+			name, _ := wlanRowStatus(nodes, row.id)
+			network = wlanNetwork{rowID: row.id, name: name}
 			if err := p.settingsTapNode(ctx, d, *row); err != nil {
-				return err
+				return wlanNetwork{}, err
 			}
 			if err := sleepCtx(ctx, 1200); err != nil {
-				return err
+				return wlanNetwork{}, err
 			}
 		default:
 			// Home or an unrelated page: open the WLAN list through its entry.
@@ -608,27 +631,29 @@ func (p *Provider) openConnectedNetworkDetail(ctx context.Context, d contracts.D
 				}
 			}
 			if row == nil {
-				return errors.New("HARMONY_WLAN_ENTRY_NOT_FOUND")
+				return wlanNetwork{}, errors.New("HARMONY_WLAN_ENTRY_NOT_FOUND")
 			}
 			if err := p.settingsTapNode(ctx, d, *row); err != nil {
-				return err
+				return wlanNetwork{}, err
 			}
 			if err := sleepCtx(ctx, 1200); err != nil {
-				return err
+				return wlanNetwork{}, err
 			}
 		}
 		nodes, err = p.settingsTreeClean(ctx, d)
 		if err != nil {
-			return err
+			return wlanNetwork{}, err
 		}
-		if settingsPage(nodes) == "detail" {
-			return nil
+		if network.rowID != "" && settingsPage(nodes) == "detail" {
+			name := wlanDetailName(nodes)
+			if name == "" || network.name != "" && name != network.name {
+				return wlanNetwork{}, errors.New("HARMONY_WLAN_NETWORK_IDENTITY_UNVERIFIED")
+			}
+			network.name = name
+			return network, nil
 		}
 	}
-	if settingsPage(nodes) == "detail" {
-		return nil
-	}
-	return errors.New("HARMONY_WLAN_DETAIL_NOT_REACHED")
+	return wlanNetwork{}, errors.New("HARMONY_WLAN_DETAIL_NOT_REACHED")
 }
 
 // dismissOfflineWarning confirms the WLAN offline dialog when it is showing.
@@ -794,10 +819,10 @@ func (p *Provider) selectProxyMode(ctx context.Context, d contracts.Device, cand
 	return errors.New("HARMONY_PROXY_MODE_NOT_FOUND")
 }
 
-func (p *Provider) saveProxyPage(ctx context.Context, d contracts.Device) error {
+func (p *Provider) saveProxyPage(ctx context.Context, d contracts.Device) (bool, error) {
 	nodes, err := p.settingsTreeClean(ctx, d)
 	if err != nil {
-		return err
+		return false, err
 	}
 	button := findClickableIDSuffix(nodes, saveButtonID)
 	if button == nil {
@@ -818,18 +843,29 @@ func (p *Provider) saveProxyPage(ctx context.Context, d contracts.Device) error 
 		}
 	}
 	if button == nil {
-		return errors.New("HARMONY_PROXY_SAVE_NOT_FOUND")
+		return false, errors.New("HARMONY_PROXY_SAVE_NOT_FOUND")
 	}
 	if err := p.settingsTapNode(ctx, d, *button); err != nil {
-		return err
+		// A launched HDC command can lose its result after reaching the phone.
+		// A local start failure cannot have dispatched Save.
+		var commandErr *providers.CommandError
+		if errors.As(err, &commandErr) && (commandErr.ExitCode >= 0 || commandErr.Signal != nil) {
+			return true, fmt.Errorf("HARMONY_PROXY_SAVE_UNCONFIRMED: %w", err)
+		}
+		return false, fmt.Errorf("HARMONY_PROXY_SAVE_NOT_DISPATCHED: %w", err)
 	}
-	return sleepCtx(ctx, 1500)
+	if _, err := p.awaitSettings(ctx, d, func(nodes []wlanNode) bool {
+		page := settingsPage(nodes)
+		return page == "detail" || page == "wlan_list"
+	}); err != nil {
+		return true, fmt.Errorf("HARMONY_PROXY_SAVE_UNCONFIRMED: %w", err)
+	}
+	return true, nil
 }
 
-// fillProxyInputs enters host and port into the Manual inputs and saves. Each
-// value is read back off the tree before committing so a field that did not
-// take the overwrite can never be saved as a corrupt proxy.
-func (p *Provider) fillProxyInputs(ctx context.Context, d contracts.Device, host string, port int) error {
+// fillProxyInputs leaves other Manual settings alone and only edits fields
+// whose values differ from the requested endpoint.
+func (p *Provider) fillProxyInputs(ctx context.Context, d contracts.Device, next wlanProxyState) error {
 	nodes, err := p.settingsTreeClean(ctx, d)
 	if err != nil {
 		return err
@@ -839,156 +875,201 @@ func (p *Provider) fillProxyInputs(ctx context.Context, d contracts.Device, host
 	if hostField == nil || portField == nil {
 		return errors.New("HARMONY_PROXY_INPUTS_NOT_FOUND")
 	}
-	x, y := hostField.center()
-	if err := p.fillField(ctx, d, x, y, host); err != nil {
-		return err
+	if hostField.text != next.host {
+		x, y := hostField.center()
+		if err := p.fillField(ctx, d, x, y, next.host); err != nil {
+			return err
+		}
+		if err := sleepCtx(ctx, 800); err != nil {
+			return err
+		}
 	}
-	if err := sleepCtx(ctx, 800); err != nil {
-		return err
+	if portField.text != next.port {
+		x, y := portField.center()
+		if err := p.fillField(ctx, d, x, y, next.port); err != nil {
+			return err
+		}
+		if err := sleepCtx(ctx, 800); err != nil {
+			return err
+		}
 	}
-	x, y = portField.center()
-	if err := p.fillField(ctx, d, x, y, strconv.Itoa(port)); err != nil {
-		return err
-	}
-	if err := sleepCtx(ctx, 800); err != nil {
-		return err
-	}
-	// Read back before committing: appending into a non-empty field must never
-	// be saved as a corrupt proxy value.
-	nodes, err = p.settingsTreeClean(ctx, d)
-	if err != nil {
-		return err
-	}
-	hostField = findInput(nodes, hostnameInputID)
-	portField = findInput(nodes, portInputID)
-	if hostField == nil || portField == nil {
-		return errors.New("HARMONY_PROXY_INPUTS_LOST")
-	}
-	if hostField.text != host || portField.text != strconv.Itoa(port) {
-		return fmt.Errorf("HARMONY_PROXY_VALUE_MISMATCH host %q port %q", hostField.text, portField.text)
-	}
-	return p.saveProxyPage(ctx, d)
-}
-
-// ApplyWLANProxy writes the capture proxy into the connected network's WLAN
-// settings and saves the Manual configuration.
-//
-// The flow is idempotent on purpose: capture.start runs on every run, and the
-// proxy it writes rarely changes across consecutive runs on one device.
-// Because HarmonyOS exposes no shell read of the committed WLAN proxy, the
-// current value can only be inspected inside the proxy page itself — so the
-// navigation always happens, but once the page shows Manual already selected
-// with exactly the target host and port, the flow leaves without re-filling
-// or re-saving. That keeps a repeat capture from re-typing into focused
-// fields and from committing an identical save that briefly drops the very
-// connectivity the running capture depends on.
-func (p *Provider) ApplyWLANProxy(ctx context.Context, d contracts.Device, host string, port int) error {
-	if _, bounded := ctx.Deadline(); !bounded {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, 3*time.Minute)
-		defer cancel()
-	}
-	slog.InfoContext(ctx, "harmony proxy apply start", "host", host, "port", port)
-	if err := p.openConnectedNetworkDetail(ctx, d); err != nil {
-		slog.WarnContext(ctx, "harmony proxy detail failed", "error", err)
-		return err
-	}
-	slog.InfoContext(ctx, "harmony proxy detail reached")
-	if err := p.openProxyPage(ctx, d); err != nil {
-		slog.WarnContext(ctx, "harmony proxy open page failed", "error", err)
-		return err
-	}
-	slog.InfoContext(ctx, "harmony proxy page reached")
-	if p.proxyAlreadyApplied(ctx, d, host, port) {
-		slog.InfoContext(ctx, "harmony proxy already applied; leaving without re-save", "host", host, "port", port)
-		p.leaveSettings(ctx, d)
-		return nil
-	}
-	if err := p.selectProxyMode(ctx, d, proxyModeManualTexts, proxyModeManualID); err != nil {
-		slog.WarnContext(ctx, "harmony proxy select manual failed", "error", err)
-		return err
-	}
-	slog.InfoContext(ctx, "harmony proxy manual selected")
-	err2 := p.fillProxyInputs(ctx, d, host, port)
-	if err2 != nil {
-		slog.WarnContext(ctx, "harmony proxy fill failed", "error", err2)
-	} else {
-		slog.InfoContext(ctx, "harmony proxy fill saved")
-		p.leaveSettings(ctx, d)
-	}
-	return err2
-}
-
-// proxyAlreadyApplied reports whether the proxy page currently shows Manual
-// selected with exactly the target host and port. The inputs only render in
-// Manual mode, so their presence with the right values plus the selected
-// Manual column is conclusive; any deviation (None selected, a stale host, a
-// truncated port) returns false and the fill proceeds. A read error also
-// returns false — the fill path re-reads and surfaces its own error rather
-// than letting a probe failure skip a needed write.
-func (p *Provider) proxyAlreadyApplied(ctx context.Context, d contracts.Device, host string, port int) bool {
-	nodes, err := p.settingsTreeClean(ctx, d)
-	if err != nil {
-		return false
-	}
-	manual := proxyModeState(nodes, proxyModeManualTexts, proxyModeManualID)
-	hostField := findInput(nodes, hostnameInputID)
-	portField := findInput(nodes, portInputID)
-	applied := manual != nil && hostField != nil && portField != nil &&
-		hostField.text == host && portField.text == strconv.Itoa(port)
-	var hostText, portText string
-	manualChecked := manual != nil
-	if hostField != nil {
-		hostText = hostField.text
-	}
-	if portField != nil {
-		portText = portField.text
-	}
-	slog.InfoContext(ctx, "harmony proxy idempotence probe",
-		"manualSelected", manualChecked, "host", hostText, "port", portText,
-		"wantHost", host, "wantPort", port, "applied", applied)
-	return applied
-}
-
-// ClearWLANProxy selects None on the connected network's proxy page and saves.
-// It is idempotent in the same sense as ApplyWLANProxy: when the page already
-// shows None selected there is nothing to undo, so the flow leaves without a
-// redundant save.
-func (p *Provider) ClearWLANProxy(ctx context.Context, d contracts.Device) error {
-	slog.InfoContext(ctx, "harmony proxy clear start")
-	if err := p.openConnectedNetworkDetail(ctx, d); err != nil {
-		slog.WarnContext(ctx, "harmony proxy clear detail failed", "error", err)
-		return err
-	}
-	if err := p.openProxyPage(ctx, d); err != nil {
-		slog.WarnContext(ctx, "harmony proxy clear open page failed", "error", err)
-		return err
-	}
-	if p.proxyAlreadyCleared(ctx, d) {
-		slog.InfoContext(ctx, "harmony proxy already cleared; leaving without re-save")
-		p.leaveSettings(ctx, d)
-		return nil
-	}
-	if err := p.selectProxyMode(ctx, d, proxyModeNoneTexts, proxyModeNoneID); err != nil {
-		slog.WarnContext(ctx, "harmony proxy clear select none failed", "error", err)
-		return err
-	}
-	if err := p.saveProxyPage(ctx, d); err != nil {
-		slog.WarnContext(ctx, "harmony proxy clear save failed", "error", err)
-		return err
-	}
-	slog.InfoContext(ctx, "harmony proxy cleared")
-	p.leaveSettings(ctx, d)
 	return nil
 }
 
-// proxyAlreadyCleared reports whether the proxy page currently shows None
-// selected. In None mode the host/port inputs are not rendered, so the
-// selected None column alone is the terminal fact.
-func (p *Provider) proxyAlreadyCleared(ctx context.Context, d contracts.Device) bool {
+type wlanProxyState struct {
+	manual bool
+	host   string
+	port   string
+}
+
+type wlanProxyChange struct {
+	network  wlanNetwork
+	original wlanProxyState
+	written  wlanProxyState
+}
+
+var (
+	errWLANProxyRestoreNetworkChanged = errors.New("HARMONY_PROXY_RESTORE_NETWORK_CHANGED: the original WLAN is no longer connected, so its proxy could not be read back")
+	errWLANProxyRestoreValueChanged   = errors.New("HARMONY_PROXY_RESTORE_VALUE_CHANGED")
+)
+
+func readWLANProxyState(nodes []wlanNode) (wlanProxyState, error) {
+	manual := proxyModeState(nodes, proxyModeManualTexts, proxyModeManualID) != nil
+	none := proxyModeState(nodes, proxyModeNoneTexts, proxyModeNoneID) != nil
+	if manual == none {
+		return wlanProxyState{}, errors.New("HARMONY_PROXY_MODE_UNVERIFIED")
+	}
+	if none {
+		return wlanProxyState{}, nil
+	}
+	host := findInput(nodes, hostnameInputID)
+	port := findInput(nodes, portInputID)
+	if host == nil || port == nil || host.text == "" || port.text == "" {
+		return wlanProxyState{}, errors.New("HARMONY_PROXY_INPUTS_NOT_FOUND")
+	}
+	return wlanProxyState{manual: true, host: host.text, port: port.text}, nil
+}
+
+func (p *Provider) openWLANProxy(ctx context.Context, d contracts.Device) (wlanProxyState, error) {
+	if err := p.openProxyPage(ctx, d); err != nil {
+		return wlanProxyState{}, err
+	}
 	nodes, err := p.settingsTreeClean(ctx, d)
 	if err != nil {
-		return false
+		return wlanProxyState{}, err
 	}
-	return proxyModeState(nodes, proxyModeNoneTexts, proxyModeNoneID) != nil
+	return readWLANProxyState(nodes)
+}
+
+func (p *Provider) readProxyOnWLAN(ctx context.Context, d contracts.Device, expected wlanNetwork) (wlanProxyState, error) {
+	network, err := p.openConnectedNetworkDetail(ctx, d)
+	if err != nil {
+		return wlanProxyState{}, fmt.Errorf("HARMONY_PROXY_NETWORK_UNVERIFIED: %w", err)
+	}
+	if network != expected {
+		return wlanProxyState{}, errWLANProxyRestoreNetworkChanged
+	}
+	state, err := p.openWLANProxy(ctx, d)
+	if err != nil {
+		return wlanProxyState{}, fmt.Errorf("HARMONY_PROXY_VALUE_UNVERIFIED: %w", err)
+	}
+	return state, nil
+}
+
+// writeWLANProxy saves once and reopens the sheet to prove the committed state.
+// It flags errors for which Save could have reached Settings without a readback.
+func (p *Provider) writeWLANProxy(ctx context.Context, d contracts.Device, network wlanNetwork, current, next wlanProxyState) (bool, error) {
+	if current.manual != next.manual {
+		texts, id := proxyModeNoneTexts, proxyModeNoneID
+		if next.manual {
+			texts, id = proxyModeManualTexts, proxyModeManualID
+		}
+		if err := p.selectProxyMode(ctx, d, texts, id); err != nil {
+			return false, err
+		}
+	}
+	if next.manual {
+		if err := p.fillProxyInputs(ctx, d, next); err != nil {
+			return false, err
+		}
+	}
+	nodes, err := p.settingsTreeClean(ctx, d)
+	if err != nil {
+		return false, err
+	}
+	draft, err := readWLANProxyState(nodes)
+	if err != nil {
+		return false, err
+	}
+	if draft != next {
+		return false, errors.New("HARMONY_PROXY_VALUE_MISMATCH")
+	}
+	if dispatched, err := p.saveProxyPage(ctx, d); err != nil {
+		return dispatched, err
+	}
+	saved, err := p.readProxyOnWLAN(ctx, d, network)
+	if err != nil {
+		if errors.Is(err, errWLANProxyRestoreNetworkChanged) {
+			return false, err
+		}
+		return true, fmt.Errorf("HARMONY_PROXY_SAVE_UNCONFIRMED: %w", err)
+	}
+	if saved != next {
+		return false, errors.New("HARMONY_PROXY_SAVED_VALUE_MISMATCH")
+	}
+	return false, nil
+}
+
+func (p *Provider) applyWLANProxy(ctx context.Context, d contracts.Device, host string, port int) error {
+	if _, bounded := ctx.Deadline(); !bounded {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, wlanProxyTimeout)
+		defer cancel()
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	defer p.leaveSettings(ctx, d)
+	slog.InfoContext(ctx, "harmony proxy apply start", "deviceId", d.DeviceID, "host", host, "port", port)
+	network, err := p.openConnectedNetworkDetail(ctx, d)
+	if err != nil {
+		return err
+	}
+	current, err := p.openWLANProxy(ctx, d)
+	if err != nil {
+		return err
+	}
+	next := wlanProxyState{manual: true, host: host, port: strconv.Itoa(port)}
+	if current == next {
+		slog.InfoContext(ctx, "harmony proxy already matches", "deviceId", d.DeviceID)
+		return nil
+	}
+	change := wlanProxyChange{network: network, original: current, written: next}
+	if unconfirmed, err := p.writeWLANProxy(ctx, d, network, current, next); err != nil {
+		if !unconfirmed {
+			return err
+		}
+		// Capture has not recorded DeviceSet yet. Settle the possible write
+		// here while the listener is still available, including on cancellation.
+		restoreCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), wlanProxyTimeout)
+		defer cancel()
+		return errors.Join(err, p.restoreWLANProxy(restoreCtx, d, change))
+	}
+	p.proxyMu.Lock()
+	p.wlanProxies[d.DeviceID] = change
+	p.proxyMu.Unlock()
+	slog.InfoContext(ctx, "harmony proxy saved and read back", "deviceId", d.DeviceID, "host", host, "port", port)
+	return nil
+}
+
+func (p *Provider) restoreWLANProxy(ctx context.Context, d contracts.Device, change wlanProxyChange) error {
+	current, err := p.readProxyOnWLAN(ctx, d, change.network)
+	if err != nil {
+		return err
+	}
+	if current != change.written {
+		slog.InfoContext(ctx, "harmony proxy changed since capture start", "deviceId", d.DeviceID)
+		return errWLANProxyRestoreValueChanged
+	}
+	if unconfirmed, err := p.writeWLANProxy(ctx, d, change.network, current, change.original); err != nil {
+		if !unconfirmed {
+			return fmt.Errorf("HARMONY_PROXY_RESTORE_FAILED: %w", err)
+		}
+		// An interrupted restore may already have committed. Verify the
+		// original value once after cancellation without sending another Save.
+		readCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), settingsScanTimeout)
+		defer cancel()
+		saved, readErr := p.readProxyOnWLAN(readCtx, d, change.network)
+		if readErr != nil {
+			return errors.Join(err, readErr)
+		}
+		if saved == change.written {
+			return fmt.Errorf("HARMONY_PROXY_RESTORE_NOT_APPLIED: %w", err)
+		}
+		if saved != change.original {
+			return errWLANProxyRestoreValueChanged
+		}
+	}
+	slog.InfoContext(ctx, "harmony proxy restored and read back", "deviceId", d.DeviceID, "manual", change.original.manual)
+	return nil
 }

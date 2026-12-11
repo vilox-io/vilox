@@ -32,12 +32,13 @@ type Provider struct {
 	editorServices map[string]*editorCaptureService
 	proxyMu        sync.Mutex
 	proxyPorts     map[string]int
+	wlanProxies    map[string]wlanProxyChange
 	dumpMu         sync.Mutex
 	dumpGates      map[string]chan struct{}
 }
 
 func New(tool string, r *providers.AgentRegistry) *Provider {
-	p := &Provider{PlatformProvider: &providers.PlatformProvider{Name: "harmony", Tool: tool, Registry: r}, emulatorTool: "/Applications/DevEco-Studio.app/Contents/tools/emulator/Emulator", processTool: "/bin/ps", socketTool: "/usr/sbin/lsof", proxyPorts: map[string]int{}}
+	p := &Provider{PlatformProvider: &providers.PlatformProvider{Name: "harmony", Tool: tool, Registry: r}, emulatorTool: "/Applications/DevEco-Studio.app/Contents/tools/emulator/Emulator", processTool: "/bin/ps", socketTool: "/usr/sbin/lsof", proxyPorts: map[string]int{}, wlanProxies: map[string]wlanProxyChange{}}
 	p.RuntimeBoot = func(_ context.Context, _ contracts.Device, hello contracts.NativeHello) (providers.RuntimeBootIdentity, error) {
 		return bootIdentityFromHello(hello)
 	}

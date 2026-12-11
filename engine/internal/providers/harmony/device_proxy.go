@@ -28,7 +28,7 @@ func (p *Provider) SetDeviceProxy(ctx context.Context, d contracts.Device, addre
 	if d.Kind != "simulator" {
 		// No reverse route exists for a physical device; the WLAN proxy is the
 		// Mac LAN address and the capture port directly.
-		return p.ApplyWLANProxy(ctx, d, host, port)
+		return p.applyWLANProxy(ctx, d, host, port)
 	}
 	route, err := p.reverseRoute(ctx, d, port)
 	if err != nil {
@@ -44,7 +44,7 @@ func (p *Provider) SetDeviceProxy(ctx context.Context, d contracts.Device, addre
 	// The device end of the reverse route is the loopback port, not the host
 	// LAN address: proxied traffic enters the route at 127.0.0.1:port and
 	// emerges at the host capture listener.
-	if err := p.ApplyWLANProxy(ctx, d, "127.0.0.1", port); err != nil {
+	if err := p.applyWLANProxy(ctx, d, "127.0.0.1", port); err != nil {
 		// The reverse route was established above; undo it before returning the
 		// failure so capture.start does not leave a half-configured device.
 		clearCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
@@ -75,21 +75,33 @@ func proxyAddress(address string) (string, int, error) {
 }
 
 func (p *Provider) ClearDeviceProxy(ctx context.Context, d contracts.Device) error {
-	if err := p.ClearWLANProxy(ctx, d); err != nil {
-		return err
+	p.proxyMu.Lock()
+	change, written := p.wlanProxies[d.DeviceID]
+	delete(p.wlanProxies, d.DeviceID)
+	p.proxyMu.Unlock()
+
+	var restoreErr error
+	if written {
+		restoreCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), wlanProxyTimeout)
+		defer cancel()
+		defer p.leaveSettings(restoreCtx, d)
+		restoreErr = p.restoreWLANProxy(restoreCtx, d, change)
+		if errors.Is(restoreErr, errWLANProxyRestoreValueChanged) {
+			restoreErr = nil
+		}
 	}
 	if d.Kind != "simulator" {
-		return nil
+		return restoreErr
 	}
 	port := p.proxyPort(d.DeviceID)
 	if port == 0 {
-		return nil
+		return restoreErr
 	}
-	if err := p.clearReverse(ctx, d, port); err != nil {
-		return err
+	if err := p.clearReverse(context.WithoutCancel(ctx), d, port); err != nil {
+		return errors.Join(restoreErr, err)
 	}
 	p.forgetProxyPort(d.DeviceID)
-	return nil
+	return restoreErr
 }
 
 type harmonyReverseRoute struct {
