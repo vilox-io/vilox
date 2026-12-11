@@ -168,7 +168,7 @@ func (p *Provider) configureWiFiProxy(ctx context.Context, device contracts.Devi
 			if reveal == 6 {
 				return errors.New("IOS_WIFI_ROW_UNAVAILABLE")
 			}
-			if err := p.swipeSettings(ctx, device, nextSequence, "reveal-wifi-row", "down", 4*time.Second); err != nil {
+			if err := p.dragSettingsRootTowardTop(ctx, device, nextSequence, page); err != nil {
 				return err
 			}
 			page, err = p.observeSettings(ctx, device)
@@ -459,6 +459,28 @@ func (p *Provider) swipeSettings(ctx context.Context, device contracts.Device, n
 	// table is the only scrollable container on these pages.
 	scrollable := map[string]any{"role": "table", "scrollable": true}
 	return p.actSettings(ctx, device, nextSequence, stage, scrollable, action, nil, timeout)
+}
+
+func (p *Provider) dragSettingsRootTowardTop(ctx context.Context, device contracts.Device, nextSequence func(string) (string, error), page providers.RawObservation) error {
+	if len(page.Tree) == 0 || len(page.Tree[0].Bounds) != 4 {
+		return errors.New("IOS_SETTINGS_VIEWPORT_UNAVAILABLE")
+	}
+	bounds := page.Tree[0].Bounds
+	if bounds[2] <= bounds[0] || bounds[3] <= bounds[1] {
+		return errors.New("IOS_SETTINGS_VIEWPORT_UNAVAILABLE")
+	}
+	// The Settings root can scroll even when XCTest exposes no usable table
+	// target for a directional swipe. Drag inside the observed viewport.
+	x := float64(bounds[0]+bounds[2]) / 2
+	top, height := float64(bounds[1]), float64(bounds[3]-bounds[1])
+	from := []float64{x, top + height*0.35}
+	to := []float64{x, top + height*0.70}
+	action := map[string]any{
+		"kind":       "drag",
+		"durationMs": 800,
+		"to":         map[string]any{"point": to},
+	}
+	return p.actSettingsAtPoint(ctx, device, nextSequence, "reveal-wifi-row", from, action, nil, 4*time.Second)
 }
 
 func (p *Provider) actSettings(ctx context.Context, device contracts.Device, nextSequence func(string) (string, error), stage string, selector any, action map[string]any, verify map[string]any, timeout time.Duration) error {
