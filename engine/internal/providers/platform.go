@@ -172,13 +172,30 @@ var ErrNativeExecutorRestartRequired = errors.New("NATIVE_EXECUTOR_RESTART_REQUI
 var ErrNativeExecutionStopped = errors.New("NATIVE_EXECUTION_STOPPED")
 
 func (p *PlatformProvider) ProbeControl(ctx context.Context, d contracts.Device) error {
-	_, err := p.CurrentHello(ctx, d)
-	return err
+	verifySDK := p.Name == "android"
+	hello, err := p.hello(ctx, d, verifySDK)
+	if err != nil {
+		return err
+	}
+	if !verifySDK {
+		return nil
+	}
+	if err := ValidateHello(hello, d); err != nil {
+		return err
+	}
+	if hello.Session.SessionID != d.SessionID {
+		return errors.New("NATIVE_SESSION_CHANGED")
+	}
+	return nil
 }
 
 // CurrentHello reads the retained prepared source. It never reconnects or opens
 // an execution session to obtain device facts.
 func (p *PlatformProvider) CurrentHello(ctx context.Context, d contracts.Device) (hello contracts.NativeHello, resultErr error) {
+	return p.hello(ctx, d, false)
+}
+
+func (p *PlatformProvider) hello(ctx context.Context, d contracts.Device, verifySDK bool) (hello contracts.NativeHello, resultErr error) {
 	defer func() {
 		if resultErr == nil {
 			return
@@ -215,7 +232,7 @@ func (p *PlatformProvider) CurrentHello(ctx context.Context, d contracts.Device)
 	if err != nil {
 		return hello, err
 	}
-	if err = agent.Call(ctx, "hello", map[string]any{"deviceId": d.DeviceID}, &hello); err != nil {
+	if err = agent.Call(ctx, "hello", contracts.NativeHelloRequest{DeviceID: d.DeviceID, VerifySDK: verifySDK}, &hello); err != nil {
 		return hello, err
 	}
 	switch hello.Session.State {

@@ -288,13 +288,7 @@ func (o *Orchestrator) executeDeviceBatch(deviceID string, batch []*queuedCell) 
 			code = "DEVICE_PREPARE_FAILED"
 		}
 		slog.Error("batch device prepare failed", "deviceId", deviceID, "code", code, "error", prepErr)
-		for _, item := range batch {
-			if ctx.Err() != nil {
-				o.markQueuedCancelled(item)
-				continue
-			}
-			o.markQueuedFailed(item, code)
-		}
+		o.failUnpreparedBatch(ctx, batch, code)
 		return
 	}
 	release, err := o.acquireQueuedDevice(ctx, deviceID, batch[0].state.run.ID())
@@ -310,6 +304,18 @@ func (o *Orchestrator) executeDeviceBatch(deviceID string, batch []*queuedCell) 
 	}
 	o.Authority.DescribeDeviceRun(deviceID, batch[0].state.run.ID(), "", "")
 	defer release()
+	if batch[0].provider.Platform() == "android" {
+		probeErr := o.probeAndroidRunDevice(ctx, batch[0].provider, deviceID)
+		if probeErr != nil {
+			code := errs.CodeOf(probeErr)
+			if code == "" {
+				code = "DEVICE_PREPARE_FAILED"
+			}
+			slog.Error("batch android control probe failed", "deviceId", deviceID, "code", code, "error", probeErr)
+			o.failUnpreparedBatch(ctx, batch, code)
+			return
+		}
+	}
 	capture := newBatchCapture(o, deviceID, batch[0].state.workspace, batch[0].state.run.ID())
 	for _, item := range batch {
 		item.ensureCapture = capture.ensure
@@ -519,6 +525,50 @@ func (o *Orchestrator) ensureRunDevicePrepared(ctx context.Context, deviceID str
 		}
 	}
 	return nil
+}
+
+// probeAndroidRunDevice qualifies the Android SDK channel only after the run
+// owns the Execute lease. verifySDK consumes the runner's single native UI
+// slot, so probing before the lease can race a Studio observation read and
+// condemn an otherwise healthy batch.
+func (o *Orchestrator) probeAndroidRunDevice(ctx context.Context, provider providers.Provider, deviceID string) error {
+	platform, ok := provider.(interface {
+		ProbeControl(context.Context, contracts.Device) error
+	})
+	if !ok {
+		return errors.New("DEVICE_CONTROL_PROBE_UNAVAILABLE")
+	}
+	live, err := o.Authority.LiveDevice(ctx, deviceID)
+	if err != nil {
+		return err
+	}
+	if live.SessionID == "" {
+		return errors.New("DEVICE_NOT_PREPARED: prepare this device on the devices page first")
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	probeErr := platform.ProbeControl(probeCtx, live)
+	cancel()
+	if probeErr == nil {
+		return nil
+	}
+	var protocol *providers.ProtocolError
+	if errors.As(probeErr, &protocol) && protocol.Code == "NATIVE_SDK_CHANNEL_UNAVAILABLE" {
+		return fmt.Errorf("DEVICE_NOT_PREPARED: prepare this device explicitly on the devices page before starting the run: %w", probeErr)
+	}
+	if providers.RunnerDeathTransport(probeErr) {
+		return fmt.Errorf("DEVICE_NOT_PREPARED: prepare this device explicitly on the devices page before starting the run: %w", probeErr)
+	}
+	return probeErr
+}
+
+func (o *Orchestrator) failUnpreparedBatch(ctx context.Context, batch []*queuedCell, code string) {
+	for _, item := range batch {
+		if ctx.Err() != nil {
+			o.markQueuedCancelled(item)
+			continue
+		}
+		o.markQueuedFailed(item, code)
+	}
 }
 
 // ensureRunDeviceAppFresh aligns the installed copy of the tested App with
