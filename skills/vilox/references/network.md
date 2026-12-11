@@ -1,6 +1,6 @@
 # Mock 与抓包
 
-- `capture.start/stop/flows/flow/ca` 管理抓包。
+- `capture.start/stop/clear/flows/flow/ca` 管理抓包。
 - `mock.list/save/delete/select/scene/fromFlow` 管理 `mocks/` 文件规则。
 - `env.get/set/hosts` 管理环境和工作区抓包目标。
 
@@ -13,20 +13,21 @@ Android/iOS 另含 `installed`。抓包中的流量由 Engine 推送 `capture.fl
 
 抓包使用系统代理和 Vilox CA。CA 只有一张,装一次永久有效,Engine 不会删除设备
 上的 CA;证书和私钥以 `vilox-ca.pem`、`vilox-ca-key.pem` 保存在 Engine 状态
-目录。安装是一次性的显式操作:`capture.ca --device-id` 在 Android/iOS 模拟器上
-直接安装(Android 先比对设备上同位置的证书,一致就不再推送),在 Android 真机上
-把证书推到 `/sdcard/Download` 供手动信任,在鸿蒙上传到 Download 并打开证书管理;
-iOS 真机需用户在设备上自行安装。`capture.start` 和运行用例不会安装证书。代理
-路径按平台:
+目录。安装是一次性的显式操作。`capture.ca --device` 在 Android 和 iOS 模拟器上
+直接安装，Android 会先比对设备上已有的证书。Android 真机的证书放在
+`/sdcard/Download`，由用户手动信任。HarmonyOS 会打开设备的证书管理器。
+iPhone 真机由用户安装证书，并在「设置 → 通用 → 关于本机 → 证书信任设置」
+开启 `Vilox CA` 的完全信任。`capture.start` 和运行用例期间沿用已有证书信任状态。
 
-- Android(模拟器和真机):Engine 自动设置系统代理。
-- iOS 模拟器:抓包期间临时切 Mac 系统代理,结束或关闭时恢复。只解密抓包 URL
-  和启用 Mock 的目标域名。HTTPS 先按域名解密再按 URL 筛选，同域其他路径不记录，
-  但仍会收到 Vilox CA 签发的证书。其他域名经原系统代理直通,原代理为空时直连。
-- HarmonyOS 模拟器:Engine 在抓包期间用 `hdc rport` 建立固定端口反向映射,
-  结束或关闭时撤销;在 WLAN 代理中填 `127.0.0.1:<端口>`。
-- HarmonyOS 真机和 iPhone 真机:在 WLAN/Wi-Fi 代理中手动填 Mac 局域网
-  IP 加端口。
+- **Android 模拟器和真机**。Engine 自动设置系统代理。
+- **iOS 模拟器**。抓包期间共用 Mac 系统代理。结束时 Engine 恢复原代理设置。
+  HTTPS 先按目标域名解密，再按 URL 筛选。只有匹配的 URL 会记录流量，同域的
+  其他路径也会收到 Vilox CA 签发的证书。其他域名沿用原代理，原先直连时继续直连。
+- **HarmonyOS 模拟器**。Engine 建立 `hdc rport` 反向映射，并自动在 WLAN 设置中
+  填写 `127.0.0.1:<端口>`。抓包结束时撤销这次建立的代理和映射。
+- **HarmonyOS 和 iPhone 真机**。Engine 通过已准备好的执行器打开当前 WLAN 或
+  Wi-Fi 的代理设置，自动填写并保存 Mac 当前局域网地址和端口。抓包结束时，
+  HarmonyOS 会关闭 WLAN 代理，iPhone 会恢复原有的代理设置。
 
 `device.list` 的 `ca` 就是这台设备的证书状态:`status=ready` 已安装、
 `needs_setup` 未安装、`unknown` 无法检测,`basis` 给出检测依据。检测只读、不

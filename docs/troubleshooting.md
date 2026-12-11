@@ -208,6 +208,10 @@ CLI 和正在运行的 Engine 契约版本不一致——通常发生在升级�
 
 已有 Runtime 使用开发证书签名，而候选发布的签名身份不同；安装器会保留旧 Runtime，不会用另一套代码身份覆盖 macOS 隐私授权。若是开发版迁移到公开版，先停止 Vilox，把 `$HOME/Library/Application Support/dev.vilox.runtime` 备份并移开，再重新安装。不要移动 `dev.vilox.studio`（工作区、会话和模型数据）或用户工作区；迁移后 macOS 权限需要重新授权。完整步骤见[安装与更新](../packaging/upgrade.md#migrate-a-development-runtime)。
 
+### 更新后 macOS 再次请求访问「文稿」
+
+macOS 用 Engine 的代码签名识别文件权限。使用 ad-hoc 签名的构建以二进制哈希作为签名要求，换包后可能在首次访问「文稿」等受保护目录时重新请求授权。本机构建可以通过 `packaging/plugin.py build --sign-identity` 使用同一个 macOS 代码签名身份。手机执行器的签名由各平台的设备准备流程管理。
+
 ### `RUNTIME_DIRECTORY_UNSAFE`
 
 Runtime 目录必须是当前用户拥有、权限为 `0700` 的真实目录，不能是符号链接。修正目录 owner 后运行 `chmod 700 <runtime-directory>`，再重试。不要用递归删除来“修复”权限。
