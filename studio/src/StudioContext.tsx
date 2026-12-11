@@ -8,7 +8,7 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from "react";
-import { call, StudioError, subscribe, type EngineEvent } from "./bridge";
+import { call, runUpdatedCell, StudioError, subscribe, type EngineEvent } from "./bridge";
 import { createNavigation, routeTarget, type NavigateParams, type Page, type RouteTarget } from "./navigation";
 import type {
   ConnectionState,
@@ -161,11 +161,13 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     const refresh = (event: EngineEvent) => {
       for (const listener of eventListeners.current) listener(event);
       const kind = (event.kind ?? "").toLowerCase();
+      const runCell = runUpdatedCell(event);
       // Accumulate what needs refreshing across events instead of restarting
       // the timer per event: a dense stream (capture.flow) must not starve the
       // flush, and a later event must not erase an earlier event's scope.
       if (!kind || kind.includes("device") || kind.includes("app")) pending.device = true;
-      if (!kind || kind.includes("run")) pending.run = true;
+      if (!kind || (kind.includes("run") && !runCell)) pending.run = true;
+      if (!pending.device && !pending.run) return;
       if (timer) return;
       timer = window.setTimeout(() => {
         timer = 0;

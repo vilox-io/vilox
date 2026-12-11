@@ -12,6 +12,7 @@ import {
   SquareCode,
   X,
 } from "lucide-react";
+import { runUpdatedCell } from "../bridge";
 import { useStudio } from "../StudioContext";
 import { uploadEngineFile } from "../engine-upload";
 import { caseApi } from "./cases/api";
@@ -1022,13 +1023,9 @@ export default function RunsPage() {
       // change. The disk record stays the source of truth; the event is only
       // the invalidation notice.
       if (event.kind !== "run.updated") return;
-      const data = event.data && typeof event.data === "object"
-        ? event.data as { runId?: unknown; cell?: { caseId?: unknown; deviceId?: unknown } }
-        : undefined;
-      const cell = data?.cell;
-      if (typeof cell?.caseId === "string" && typeof cell.deviceId === "string") {
-        const eventRunId = typeof data?.runId === "string" ? data.runId : event.subjectId;
-        if (eventRunId !== selectedRunIdRef.current) return;
+      const cell = runUpdatedCell(event);
+      if (cell) {
+        if (cell.runId !== selectedRunIdRef.current) return;
         if (detailEventTimer.current === undefined) {
           detailEventTimer.current = window.setTimeout(() => {
             detailEventTimer.current = undefined;

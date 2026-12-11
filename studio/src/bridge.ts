@@ -9,6 +9,25 @@ export interface EngineEvent {
   at?: string;
 }
 
+export interface RunUpdatedCell {
+  runId: string;
+  caseId: string;
+  deviceId: string;
+}
+
+export function runUpdatedCell(event: EngineEvent): RunUpdatedCell | undefined {
+  if (event.kind !== "run.updated") return undefined;
+  const data = event.data && typeof event.data === "object"
+    ? event.data as { runId?: unknown; cell?: { caseId?: unknown; deviceId?: unknown } }
+    : undefined;
+  const cell = data?.cell;
+  const runId = typeof data?.runId === "string" ? data.runId : event.subjectId;
+  if (!runId
+    || typeof cell?.caseId !== "string" || !cell.caseId
+    || typeof cell.deviceId !== "string" || !cell.deviceId) return undefined;
+  return { runId, caseId: cell.caseId, deviceId: cell.deviceId };
+}
+
 export class StudioError extends Error {
   constructor(
     public code: string,
