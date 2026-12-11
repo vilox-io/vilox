@@ -384,6 +384,9 @@ func (o *Orchestrator) executeDeviceBatch(deviceID string, batch []*queuedCell) 
 		// connections. Other platforms never wait on the shared Mac proxy gate.
 		if needCapture {
 			if _, gateErr := capture.ensure(ctx); gateErr != nil {
+				if ctx.Err() == nil {
+					slog.Warn("start device capture", "runId", batch[0].state.run.ID(), "deviceId", deviceID, "error", gateErr)
+				}
 				for _, item := range batch {
 					if ctx.Err() != nil {
 						o.markQueuedCancelled(item)
