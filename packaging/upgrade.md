@@ -108,6 +108,94 @@ Vilox prompts again after the migration.
 
 ## Publish a GitHub release
 
+Release publishing has two operator-controlled stages. A manual workflow run
+with empty inputs builds candidate assets on the default branch and uploads
+them as an Actions artifact. It sets no tag. After the exact artifact is
+verified and accepted, a second manual run promotes those same bytes by run ID
+and SHA-256. The promotion job creates the release tag with `GITHUB_TOKEN`.
+
+Start the candidate build and record the run ID from GitHub Actions. When
+selecting a run from the list, match the dispatch time, actor, branch, and
+expected source commit.
+
+```sh
+gh workflow run release.yml --ref main --repo vilox-io/vilox
+gh run list --repo vilox-io/vilox --workflow release.yml --limit 5 \
+  --json databaseId,headBranch,event,createdAt,status,conclusion,headSha
+# Set RUN_ID to the databaseId of the run identified above, then read it back.
+: "${RUN_ID:?set RUN_ID to the numeric id of the candidate run}"
+gh run view "$RUN_ID" --repo vilox-io/vilox \
+  --json databaseId,headSha,headBranch,event,status,conclusion,url
+```
+
+The record must show `event` `workflow_dispatch`, `headBranch` `main`, and the
+intended `headSha`. Read the full source SHA into `SOURCE_SHA` and fail fast
+when it is missing:
+
+```sh
+SOURCE_SHA="$(gh run view "$RUN_ID" --repo vilox-io/vilox --json headSha --jq .headSha)"
+: "${SOURCE_SHA:?missing source SHA}"
+```
+
+Wait for that exact run to finish successfully, then download the artifact
+named for the same full source SHA into a fresh directory:
+
+```sh
+gh run watch "$RUN_ID" --repo vilox-io/vilox --exit-status
+STAGE="$(mktemp -d "${TMPDIR:-/tmp}/vilox-release-candidate.XXXXXXXX")"
+ARTIFACT_DIR="$STAGE/assets"
+mkdir "$ARTIFACT_DIR"
+gh run download "$RUN_ID" --repo vilox-io/vilox \
+  --name "vilox-release-$SOURCE_SHA" --dir "$ARTIFACT_DIR"
+```
+
+Verify the signature, exactly four release files, the update descriptor, and
+the archive checksum before trusting the candidate. Save the verifier output
+and pin its archive digest and release tag for the promotion step, so the
+approved bytes are identified by values recorded at acceptance time rather
+than re-read at publish time:
+
+```sh
+python3 packaging/release.py verify --assets "$ARTIFACT_DIR" \
+  --repository vilox-io/vilox > "$STAGE/verify.json"
+CANDIDATE_SHA256="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["sha256"])' \
+  "$STAGE/verify.json")"
+RELEASE_TAG="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["tag"])' \
+  "$STAGE/verify.json")"
+: "${CANDIDATE_SHA256:?missing verified archive digest}"
+: "${RELEASE_TAG:?missing verified release tag}"
+```
+
+Stop if verification fails. Do not substitute a locally rebuilt archive:
+BuildID and mobile artifact version codes are unique per build, so approval
+belongs to the downloaded bytes. For pre-release checks, install or update
+from the verified archive payload only in isolated runtime and state
+directories, run device acceptance on that installation, and record the
+managed runtime's `active.json` `version`, `buildId`, and `installationId`.
+
+After device acceptance and explicit release approval, promote the same
+candidate bytes while the default branch still points at the accepted source
+commit:
+
+```sh
+gh workflow run release.yml --ref main --repo vilox-io/vilox \
+  -f candidate_run_id="$RUN_ID" -f candidate_sha256="$CANDIDATE_SHA256"
+```
+
+When promotion completes, verify the exact tag recorded at acceptance time
+and its release assets before announcing or upgrading users:
+
+```sh
+git ls-remote github "refs/tags/$RELEASE_TAG"
+gh release view "$RELEASE_TAG" --repo vilox-io/vilox \
+  --json tagName,targetCommitish,isDraft,isPrerelease,assets,publishedAt,url
+```
+
+Exercise the published first install with `scripts/install.sh` and the real
+GitHub-asset upgrade with `vilox update` without `--runtime`. Both commands
+verify the same signed release descriptor and archive digest that the
+candidate verifier checked locally.
+
 The updater reads `update.json` from
 `https://github.com/vilox-io/vilox/releases/latest/download/update.json`. Its `asset`
 points to `vilox-<version>-darwin-arm64.tar.gz` in the same release. The updater and first

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build and sign the update descriptor for one GitHub release."""
+"""Build, sign, and verify the assets for a GitHub release."""
 from pathlib import Path
 import argparse
 import base64
@@ -106,6 +106,28 @@ def sign(key, message, signature):
                 "--signature", str(signature)])
 
 
+def release_asset(version, tag, platform, repository):
+    if not isinstance(version, str) or not re.fullmatch(
+        r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?", version
+    ):
+        raise SystemExit("Release version is not semver")
+    if tag != "v" + version:
+        raise SystemExit("Release tag must be v followed by the runtime version")
+    if not re.fullmatch(r"[A-Za-z0-9._-]+", platform):
+        raise SystemExit("Release platform is not a plain asset suffix")
+    if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repository):
+        raise SystemExit("Release repository must be owner/name")
+    name = f"vilox-{version}-{platform}.tar.gz"
+    url = (f"https://github.com/{repository}/releases/download/"
+           + urllib.parse.quote(tag, safe="+.-_") + "/"
+           + urllib.parse.quote(name, safe="+.-_"))
+    return name, url
+
+
+def signature_message(version, sums):
+    return f"vilox release {version}\n".encode("ascii") + sums
+
+
 def sign_release(args):
     runtime = args.runtime.resolve(strict=True)
     manifest = read_json(runtime / "manifest.json")
@@ -114,14 +136,7 @@ def sign_release(args):
         raise SystemExit("Runtime manifest version differs from the release tag")
     if manifest.get("installationId"):
         raise SystemExit("A release payload must not carry an installation identity")
-    if not re.fullmatch(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?", args.version):
-        raise SystemExit("Release version is not semver")
-    if args.tag != "v" + args.version:
-        raise SystemExit("Release tag must be v followed by the runtime version")
-    if not re.fullmatch(r"[A-Za-z0-9._-]+", args.platform):
-        raise SystemExit("Release platform is not a plain asset suffix")
-    if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", args.repository):
-        raise SystemExit("Release repository must be owner/name")
+    name, url = release_asset(args.version, args.tag, args.platform, args.repository)
     key = release_key(args.signing_key)
     identity = public_key(key)
     output = args.output.resolve()
@@ -129,19 +144,15 @@ def sign_release(args):
         output.mkdir(parents=True, exist_ok=False)
     except FileExistsError as error:
         raise SystemExit("Release output already exists; choose a fresh directory") from error
-    archive = output / ("vilox-" + args.version + "-" + args.platform + ".tar.gz")
+    archive = output / name
     write_archive(runtime, archive)
     archive_digest = digest(archive)
     sums = archive_digest + "  " + archive.name + "\n"
     sums_bytes = sums.encode("ascii")
     (output / "SHA256SUMS").write_bytes(sums_bytes)
     signature_path = output / "SHA256SUMS.sig"
-    message = ("vilox release " + args.version + "\n").encode("ascii") + sums_bytes
-    sign(key, message, signature_path)
+    sign(key, signature_message(args.version, sums_bytes), signature_path)
     signature = base64.b64encode(signature_path.read_bytes()).decode()
-    url = ("https://github.com/" + args.repository + "/releases/download/" +
-           urllib.parse.quote(args.tag, safe="+.-_") + "/" +
-           urllib.parse.quote(archive.name, safe="+.-_"))
     descriptor = {
         "version": args.version,
         "notes": args.notes or "Vilox " + args.version,
@@ -168,6 +179,72 @@ def sign_release(args):
     }))
 
 
+def verify_signature(version, sums, signature):
+    installer = (ROOT / "scripts/install.sh").read_text()
+    updater = (ROOT / "engine/internal/selfupdate/signed.go").read_text()
+    installer_key = re.search(r"^RELEASE_PUBLIC_KEY='([A-Za-z0-9+/=]+)'$", installer, re.M)
+    updater_key = re.search(r'^var signingKey = "([A-Za-z0-9+/=]+)"$', updater, re.M)
+    if not installer_key or not updater_key or installer_key[1] != updater_key[1]:
+        raise SystemExit("Installer and updater release trust anchors differ")
+    public_key = base64.b64decode(installer_key[1], validate=True)
+    if len(public_key) != 32:
+        raise SystemExit("Release trust anchor is not a raw Ed25519 public key")
+    with tempfile.TemporaryDirectory(prefix="vilox-release-verify-") as temporary:
+        directory = Path(temporary)
+        key = directory / "public.der"
+        message = directory / "message"
+        key.write_bytes(bytes.fromhex("302a300506032b6570032100") + public_key)
+        message.write_bytes(signature_message(version, sums))
+        result = subprocess.run(
+            ["openssl", "pkeyutl", "-verify", "-pubin", "-keyform", "DER",
+             "-inkey", key, "-rawin", "-in", message, "-sigfile", signature],
+            capture_output=True,
+        )
+        if result.returncode:
+            raise SystemExit("Release signature verification failed")
+
+
+def verify_release(args):
+    assets = args.assets.resolve(strict=True)
+    files = {file.name: file for file in assets.iterdir()}
+    descriptor_file = "update.json"
+    checksums_file = "SHA256SUMS"
+    signature_file = "SHA256SUMS.sig"
+    if any(file.is_symlink() or not file.is_file() for file in files.values()) or descriptor_file not in files:
+        raise SystemExit("Release assets must be ordinary files with an update descriptor")
+    descriptor = read_json(files[descriptor_file])
+    version = descriptor.get("version") if isinstance(descriptor, dict) else None
+    tag = f"v{version}"
+    name, url = release_asset(version, tag, args.platform, args.repository)
+    if set(files) != {name, checksums_file, signature_file, descriptor_file}:
+        raise SystemExit("Expected exactly the archive, checksum, signature, and update descriptor")
+    archive = files[name]
+    sums = files[checksums_file].read_bytes()
+    line = re.fullmatch(rb"([a-f0-9]{64})  " + re.escape(name.encode("ascii")) + rb"\n", sums)
+    if not line:
+        raise SystemExit("SHA256SUMS must contain the expected archive name and checksum")
+    sha256 = line[1].decode("ascii")
+    signature = files[signature_file]
+    encoded_signature = base64.b64encode(signature.read_bytes()).decode("ascii")
+    if descriptor.get("signed") != {"sums": sums.decode("ascii"), "sig": encoded_signature}:
+        raise SystemExit("Update descriptor differs from the signed checksum files")
+    if descriptor.get("asset") != {"url": url, "sha256": sha256, "size": archive.stat().st_size}:
+        raise SystemExit("Update descriptor does not name the verified release asset")
+    verify_signature(version, sums, signature)
+    if digest(archive) != sha256:
+        raise SystemExit("Release archive SHA-256 verification failed")
+    with tarfile.open(archive, mode="r:gz") as bundle:
+        member = bundle.getmember("manifest.json")
+        if not member.isfile():
+            raise SystemExit("Release archive has no ordinary runtime manifest")
+        with bundle.extractfile(member) as stream:
+            manifest = json.load(stream)
+    if manifest.get("version") != version or not manifest.get("buildId") or manifest.get("installationId"):
+        raise SystemExit("Release archive manifest differs from the verified release")
+    print(json.dumps({"version": version, "tag": tag, "archive": name, "sha256": sha256,
+                      "buildId": manifest["buildId"]}))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="action", required=True)
@@ -182,9 +259,15 @@ def main():
     item.add_argument("--notes", default="")
     item = sub.add_parser("public-key")
     item.add_argument("--key", type=Path, required=True)
+    item = sub.add_parser("verify")
+    item.add_argument("--assets", type=Path, required=True)
+    item.add_argument("--repository", default="vilox-io/vilox")
+    item.add_argument("--platform", default="darwin-arm64")
     args = parser.parse_args()
     if args.action == "sign":
         sign_release(args)
+    elif args.action == "verify":
+        verify_release(args)
     else:
         print(json.dumps(public_key(release_key(args.key))))
 

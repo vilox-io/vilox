@@ -3,16 +3,36 @@ name: Release
 on:
   push:
     tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      candidate_run_id:
+        description: "Run ID of a successful manual build to publish as-is; empty builds and signs without publishing"
+        required: false
+        type: string
+        default: ""
+      candidate_sha256:
+        description: "SHA-256 of the candidate archive being promoted; required together with candidate_run_id, empty for a plain build"
+        required: false
+        type: string
+        default: ""
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-${{ github.workflow }}
   cancel-in-progress: false
 
 jobs:
-  release:
+  build:
+    if: >-
+      ${{
+        github.event_name == 'push' ||
+        (
+          github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
+          inputs.candidate_run_id == ''
+        )
+      }}
     # The hosted CI job can run the source checks. The complete payload also
     # needs DevEco's bundled native compilers and Hvigor plus OpenHarmony SDK
     # 26. Physical device executors ship unsigned. Device preparation uses
@@ -36,9 +56,15 @@ jobs:
           # trap the job in the post step after the release itself succeeded.
           cache: false
       - name: Verify tag and release runner
+        env:
+          CANDIDATE_SHA256_INPUT: ${{ inputs.candidate_sha256 }}
         run: |
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] && [ -n "$CANDIDATE_SHA256_INPUT" ]; then
+            echo "candidate_sha256 requires candidate_run_id" >&2
+            exit 1
+          fi
           packaged="$(python3 -c 'import json; print(json.load(open(".codex-plugin/plugin.json"))["version"])')"
-          if [ "$GITHUB_REF_NAME" != "v$packaged" ]; then
+          if [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF_NAME" != "v$packaged" ]; then
             echo "tag $GITHUB_REF_NAME does not match packaged version $packaged" >&2
             exit 1
           fi
@@ -101,31 +127,166 @@ jobs:
             echo "The signing key does not match both the updater and installer trust anchors" >&2
             exit 1
           fi
-          version="${GITHUB_REF_NAME#v}"
+          version="$(python3 -c 'import json; print(json.load(open(".codex-plugin/plugin.json"))["version"])')"
+          tag="v$version"
           if [ -e dist/release ]; then find dist/release -depth -delete; fi
           python3 packaging/release.py sign \
             --runtime "$RUNNER_TEMP/vilox-release/candidate/plugin/runtime" \
             --version "$version" \
-            --tag "$GITHUB_REF_NAME" \
+            --tag "$tag" \
             --repository "$GITHUB_REPOSITORY" \
             --output dist/release \
             --signing-key "$signing_key" \
             --notes "Vilox $version"
-      - name: Publish GitHub release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          version="${GITHUB_REF_NAME#v}"
-          case "${version%%+*}" in
-            *-*) set -- --prerelease ;;
-            *) set -- ;;
-          esac
-          gh release create "$GITHUB_REF_NAME" dist/release/* "$@" \
-            --repo "$GITHUB_REPOSITORY" \
-            --title "Vilox $version" \
-            --generate-notes --verify-tag
+      - name: Upload release assets
+        uses: actions/upload-artifact@v4
+        with:
+          name: vilox-release-${{ github.sha }}
+          path: |
+            dist/release/vilox-*.tar.gz
+            dist/release/SHA256SUMS
+            dist/release/SHA256SUMS.sig
+            dist/release/update.json
+          if-no-files-found: error
       - name: Remove signing material
         if: always()
         run: |
           rm -f "$RUNNER_TEMP/vilox-release-signing-key.pem"
           if [ -d "$RUNNER_TEMP/vilox-release" ]; then find "$RUNNER_TEMP/vilox-release" -depth -delete; fi
+
+  publish:
+    if: >-
+      ${{
+        !cancelled() && (
+          (github.event_name == 'push' && needs.build.result == 'success') ||
+          (
+            github.event_name == 'workflow_dispatch' &&
+            inputs.candidate_run_id != '' &&
+            github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+          )
+        )
+      }}
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Resolve candidate artifact source
+        id: resolve
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CANDIDATE_INPUT: ${{ inputs.candidate_run_id }}
+          CANDIDATE_SHA256_INPUT: ${{ inputs.candidate_sha256 }}
+          RUN_REPOSITORY: ${{ github.repository }}
+          RUN_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          RUN_SHA: ${{ github.sha }}
+          RUN_ID: ${{ github.run_id }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          set -eu
+          if [ "$EVENT_NAME" = push ]; then
+            echo "candidate_run_id=$RUN_ID" >> "$GITHUB_OUTPUT"
+            echo "candidate_sha=$RUN_SHA" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [[ ! "$CANDIDATE_SHA256_INPUT" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "candidate_sha256 must be 64 lowercase hex characters" >&2
+            exit 1
+          fi
+          if [[ ! "$CANDIDATE_INPUT" =~ ^[1-9][0-9]*$ ]]; then
+            echo "candidate_run_id must be a positive integer" >&2
+            exit 1
+          fi
+          gh api "repos/$RUN_REPOSITORY/actions/runs/$CANDIDATE_INPUT" > "$RUNNER_TEMP/candidate-run.json"
+          gh api "repos/$RUN_REPOSITORY/actions/runs/$RUN_ID" > "$RUNNER_TEMP/this-run.json"
+          python3 - "$RUNNER_TEMP/candidate-run.json" "$RUNNER_TEMP/this-run.json" >> "$GITHUB_OUTPUT" <<'PYEOF'
+          import json, os, sys
+          run = json.load(open(sys.argv[1]))
+          this_run = json.load(open(sys.argv[2]))
+          if run["workflow_id"] != this_run["workflow_id"]:
+              raise SystemExit("candidate run is not the release workflow")
+          if run["repository"]["full_name"] != os.environ["RUN_REPOSITORY"]:
+              raise SystemExit("candidate run belongs to a different repository")
+          if (run.get("head_repository") or {}).get("full_name") != os.environ["RUN_REPOSITORY"]:
+              raise SystemExit("candidate run comes from a fork")
+          if run["event"] != "workflow_dispatch":
+              raise SystemExit("candidate run was not manually dispatched")
+          if run["head_branch"] != os.environ["RUN_DEFAULT_BRANCH"]:
+              raise SystemExit("candidate run was not dispatched on the default branch")
+          if run["conclusion"] != "success":
+              raise SystemExit("candidate run did not succeed")
+          if run["head_sha"] != os.environ["RUN_SHA"]:
+              raise SystemExit("bind the promotion to the current default-branch candidate commit")
+          print("candidate_sha=" + os.environ["RUN_SHA"])
+          PYEOF
+          echo "candidate_run_id=$CANDIDATE_INPUT" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@v4
+        with:
+          name: vilox-release-${{ steps.resolve.outputs.candidate_sha }}
+          path: dist/release
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.resolve.outputs.candidate_run_id }}
+          repository: ${{ github.repository }}
+      - name: Verify candidate assets
+        id: verify
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          CANDIDATE_SHA256_INPUT: ${{ inputs.candidate_sha256 }}
+        run: |
+          set -euo pipefail
+          python3 packaging/release.py verify \
+            --assets dist/release \
+            --repository "$GITHUB_REPOSITORY" > verify.json
+          verified_tag="$(python3 -c 'import json; print(json.load(open("verify.json"))["tag"])')"
+          archive="$(python3 -c 'import json; print(json.load(open("verify.json"))["archive"])')"
+          sha256="$(python3 -c 'import json; print(json.load(open("verify.json"))["sha256"])')"
+          if [ "$EVENT_NAME" = push ] && [ "$verified_tag" != "$REF_NAME" ]; then
+            echo "verified tag $verified_tag does not match pushed ref $REF_NAME" >&2
+            exit 1
+          fi
+          if [ "$EVENT_NAME" != push ] && [ "$sha256" != "$CANDIDATE_SHA256_INPUT" ]; then
+            echo "archive sha256 $sha256 does not match the pinned candidate_sha256" >&2
+            exit 1
+          fi
+          echo "verified_tag=$verified_tag" >> "$GITHUB_OUTPUT"
+          echo "archive=$archive" >> "$GITHUB_OUTPUT"
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          CANDIDATE_SHA: ${{ steps.resolve.outputs.candidate_sha }}
+          VERIFIED_TAG: ${{ steps.verify.outputs.verified_tag }}
+          ARCHIVE: ${{ steps.verify.outputs.archive }}
+        run: |
+          set -euo pipefail
+          version="${VERIFIED_TAG#v}"
+          case "${version%%+*}" in
+            *-*) set -- --prerelease ;;
+            *) set -- ;;
+          esac
+          if [ "$EVENT_NAME" = push ]; then
+            set -- "$@" --verify-tag
+          else
+            ls_rc=0
+            git ls-remote --exit-code --refs origin "refs/tags/$VERIFIED_TAG" >/dev/null 2>&1 || ls_rc=$?
+            case "$ls_rc" in
+              0) echo "tag $VERIFIED_TAG already exists on origin" >&2; exit 1 ;;
+              2) ;;
+              *) echo "could not confirm tag $VERIFIED_TAG is absent on origin (ls-remote rc=$ls_rc)" >&2; exit 1 ;;
+            esac
+            set -- "$@" --target "$CANDIDATE_SHA"
+          fi
+          gh release create "$VERIFIED_TAG" \
+            "dist/release/$ARCHIVE" \
+            "dist/release/SHA256SUMS" \
+            "dist/release/SHA256SUMS.sig" \
+            "dist/release/update.json" \
+            "$@" \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "Vilox $version" \
+            --generate-notes
