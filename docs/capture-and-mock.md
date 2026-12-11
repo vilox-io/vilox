@@ -4,11 +4,11 @@ Vilox 的抓包只用系统代理加一张 Vilox CA。没有设备端 VPN，没�
 
 ## 原理
 
-- Engine 在本机为每台设备开一个固定代理端口（Mac 系统代理用 9100，其余设备从 9101 起按设备分配）。端口就是流量来源。除 iOS 模拟器共用 9100 外，端口分配按设备身份持久化在 Engine 状态目录的 `ports.json`；物理设备换工作区或重启 Engine 后仍沿用同一端口，Wi-Fi 代理填一次可长期使用。
+- Engine 在本机为每台设备开一个固定代理端口（Mac 系统代理用 9100，其余设备从 9101 起按设备分配）。端口就是流量来源。除 iOS 模拟器共用 9100 外，端口分配按设备身份持久化在 Engine 状态目录的 `ports.json`。物理设备换工作区或重启 Engine 后仍沿用同一端口。每次为真机开始抓包时，Engine 都会读取 Mac 当前的局域网地址。
 - 工作区按 URL 配置抓包范围，启用的 Mock 规则也会捕获其匹配的请求。其他域名的 HTTPS 连接原样转发给原来的代理（例如 Clash）。同一 HTTPS 域名下的不同路径必须先解密才能区分，未选中的路径不会被记录，但同域连接仍会收到 Vilox CA 签发的证书。
 - 抓包边界是 host:port：CONNECT 隧道层只能看到主机和端口，解密之后的请求层再按 URL 的 scheme、路径和查询参数筛选。裸主机名匹配全部端口，`host:port` 只匹配该端口，URL 条目按 scheme 的默认端口（https 443、http 80）或显式端口收敛。
 - Vilox 不操作 Clash 等其他代理软件，也不要求 Mac 信任 Vilox CA。
-- 端口映射、系统代理等在抓包正常结束或批次正常结束时由建立它的那一层撤销。Engine 异常退出时设备代理、反向映射或 Mac 系统代理可能残留；Android 下一次抓包启动会识别 Vilox 自己写入的值并复用保存的原值，HarmonyOS 和 iPhone 真机会在下一次启动时重新驱动 WLAN/Wi-Fi 代理，iOS 模拟器需在 Mac 系统代理设置里检查残留。CA 例外：装一次永久有效，Vilox 永远不删设备上的 CA。
+- 端口映射和系统代理由创建它们的抓包会话释放。Engine 异常退出时，设备代理、反向映射或 Mac 系统代理可能残留。Android 和 iPhone 可以通过已保存的记录识别 Vilox 写入的代理。鸿蒙设备可在原 WLAN 设置中核对残留代理，iOS 模拟器可在 Mac 系统代理设置中核对。设备已信任的 Vilox CA 可供后续抓包使用。
 
 ## 边界与代价
 
@@ -25,14 +25,16 @@ Vilox 的抓包只用系统代理加一张 Vilox CA。没有设备端 VPN，没�
 | Android 真机 | Engine 当前自动写入全局系统代理（`settings put global http_proxy`） | 通常无需手工填；但普通 App 可能不读取全局代理（Android 10+ 更常见的是读取 Wi-Fi 接入点级代理），抓不到流量时在 Wi-Fi 设置里手填 `proxy.address` |
 | iOS 模拟器 | Engine 运行期间临时把 Mac 系统代理指向自己，结束恢复原值 | 无需手工填 |
 | iOS 真机 | Engine 通过已准备的 runner 驱动 设置 → 无线局域网 → 当前网络 → 配置代理，自动填写并保存。验证写入后记录代理地址和原状态，停止时按记录恢复 | 无需手工填 |
-| HarmonyOS 模拟器 | Engine 建立固定端口反向映射（`hdc rport`），并驱动系统 WLAN 设置写入代理，结束撤销 | 无需手工填 |
-| HarmonyOS 真机 | Engine 驱动系统 WLAN 设置写入代理，结束恢复为 None | 无需手工填 |
+| HarmonyOS 模拟器 | Engine 建立固定端口反向映射（`hdc rport`），并驱动系统 WLAN 设置写入代理。抓包结束时恢复原代理并撤销映射 | 无需手工填 |
+| HarmonyOS 真机 | Engine 驱动当前 WLAN 的代理设置，写入并读回 Mac 的地址和端口。抓包结束时恢复原代理 | 无需手工填 |
 
 `vilox device list` 输出里每台设备的 `proxy.address` 和 `proxy.hint` 会给出当前应填的地址和提示。运行中 Mac 系统代理被别的程序改走，Engine 报 `MAC_PROXY_TAKEN_OVER` 并停止抓包，不抢回。iOS 模拟器共用同一个 Mac 系统代理入口，同一时间只能抓一台；第二台会报 `CAPTURE_IOS_SIMULATOR_EXCLUSIVE`，需停止前一台或等其结束。
 
 Android 自动代理在写入前把设备原有 `http_proxy` 保存到 Engine 状态目录的 `device_proxy.json`，停止时恢复原值；原值为空或 `:0` 才写回 `:0`。如果 Engine 异常退出，设备上的代理会残留，下一次抓包启动会识别 Vilox 自己写入的值并复用保存的原值，不会把残留值当成用户代理。写入完成后 Engine 会从设备侧探测一次 capture 监听的 CA 端点；设备与 Mac 不在同一网段或 Mac 局域网 IP 已变化时，启动会报 `ANDROID_PROXY_UNREACHABLE`，而不是静默抓到零流量。这个探测只证明设备能连到 Vilox 的 capture 监听，不证明被测 App 会使用系统代理。设备没有 `nc` 时跳过探测并记录警告。
 
 iPhone 真机的 Wi-Fi 代理不是全局字符串，无法像 Android 一样推断一个孤立值是不是 Vilox 写入。Engine 因此在 `ios_device_proxy.json` 里记录写入事实、写入地址和原状态；正常停止时恢复原状态，Engine 重启后也能继续识别。已经存在且与 capture 地址完全相同、但没有这条所有权记录的手动代理会被当作用户配置：capture 可以使用它，停止时不会把它关掉。抓包期间用户改过的代理也不会被 Vilox 覆盖。
+
+鸿蒙的 WLAN 代理归属于当前网络。抓包结束时，Engine 会读回当前 WLAN 和代理地址。确认仍是本轮写入的值后，恢复原手工代理或关闭状态。抓包期间用户设置的新值优先。若切换了 WLAN，Engine 会记录无法复核原网络的代理，并释放本轮监听和反向映射。
 
 ## CA
 

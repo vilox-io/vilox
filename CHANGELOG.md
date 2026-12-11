@@ -4,6 +4,7 @@
 
 - Ship unsigned Android, physical iOS, and HarmonyOS executors. Device preparation signs local copies with the operator's identity, and Studio can import HarmonyOS project signing inputs from DevEco.
 - Configure the connected iPhone's Wi-Fi proxy through Settings, verify the saved endpoint from the phone, and restore the prior configuration when capture stops.
+- Restore the original WLAN proxy on HarmonyOS after capture. Verify the active network after a proxy change before reading back the saved endpoint.
 - Acquire the Mac proxy when an iOS Simulator run needs network capture. Restore it at the end of capture, even if the client that requested the stop has disconnected. Established HTTP CONNECT and SOCKS tunnels outside the capture scope stay open.
 - Read native element properties from a valid UI snapshot during window transitions.
 - Finish native session cleanup after a timed-out case and report the original transport error when an input reply is lost.
