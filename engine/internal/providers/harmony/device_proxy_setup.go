@@ -560,6 +560,21 @@ type wlanNetwork struct {
 	name  string
 }
 
+func settledConnectedWlanRow(nodes []wlanNode, expected wlanNetwork) *wlanNode {
+	row := findConnectedWlanRow(nodes)
+	if row == nil || expected.rowID == "" || row.id == expected.rowID {
+		return row
+	}
+	name, _ := wlanRowStatus(nodes, row.id)
+	if name != "" && name != expected.name {
+		return row
+	}
+	// The simulator exposes a different row ID for the same WLAN while
+	// reassociating after Save. Read the settled profile before treating it
+	// as a different WLAN.
+	return nil
+}
+
 func wlanDetailName(nodes []wlanNode) string {
 	var name string
 	for _, node := range nodes {
@@ -577,7 +592,7 @@ func wlanDetailName(nodes []wlanNode) string {
 // openConnectedNetworkDetail reaches the connected network's detail page from
 // wherever Settings currently is. The row and detail title must agree before
 // the proxy sheet can be attributed to that currently connected network.
-func (p *Provider) openConnectedNetworkDetail(ctx context.Context, d contracts.Device) (wlanNetwork, error) {
+func (p *Provider) openConnectedNetworkDetail(ctx context.Context, d contracts.Device, expected wlanNetwork) (wlanNetwork, error) {
 	slog.InfoContext(ctx, "harmony proxy open detail: launching settings", "session", d.SessionID)
 	if err := p.launchSettings(ctx, d); err != nil {
 		slog.WarnContext(ctx, "harmony proxy launchSettings failed", "error", err)
@@ -604,9 +619,21 @@ func (p *Provider) openConnectedNetworkDetail(ctx context.Context, d contracts.D
 				return wlanNetwork{}, err
 			}
 		case "wlan_list":
-			row := findConnectedWlanRow(nodes)
+			row := settledConnectedWlanRow(nodes, expected)
 			if row == nil {
-				return wlanNetwork{}, errors.New("HARMONY_WLAN_CONNECTED_ROW_NOT_FOUND")
+				// Saving a proxy can briefly drop the connected status while
+				// WLAN reassociates. Wait for a connected row before opening
+				// any detail, so the saved settings are read from live WLAN.
+				nodes, err = p.awaitSettings(ctx, d, func(current []wlanNode) bool {
+					if settingsPage(current) != "wlan_list" {
+						return false
+					}
+					row = settledConnectedWlanRow(current, expected)
+					return row != nil
+				})
+				if err != nil {
+					return wlanNetwork{}, fmt.Errorf("HARMONY_WLAN_CONNECTED_ROW_NOT_FOUND: %w", err)
+				}
 			}
 			name, _ := wlanRowStatus(nodes, row.id)
 			network = wlanNetwork{rowID: row.id, name: name}
@@ -942,7 +969,7 @@ func (p *Provider) openWLANProxy(ctx context.Context, d contracts.Device) (wlanP
 }
 
 func (p *Provider) readProxyOnWLAN(ctx context.Context, d contracts.Device, expected wlanNetwork) (wlanProxyState, error) {
-	network, err := p.openConnectedNetworkDetail(ctx, d)
+	network, err := p.openConnectedNetworkDetail(ctx, d, expected)
 	if err != nil {
 		return wlanProxyState{}, fmt.Errorf("HARMONY_PROXY_NETWORK_UNVERIFIED: %w", err)
 	}
@@ -1011,7 +1038,7 @@ func (p *Provider) applyWLANProxy(ctx context.Context, d contracts.Device, host 
 	}
 	defer p.leaveSettings(ctx, d)
 	slog.InfoContext(ctx, "harmony proxy apply start", "deviceId", d.DeviceID, "host", host, "port", port)
-	network, err := p.openConnectedNetworkDetail(ctx, d)
+	network, err := p.openConnectedNetworkDetail(ctx, d, wlanNetwork{})
 	if err != nil {
 		return err
 	}
