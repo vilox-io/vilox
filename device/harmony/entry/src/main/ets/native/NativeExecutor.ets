@@ -930,9 +930,23 @@ export class NativeExecutor implements ActPort {
   }
   private async editorState(captured: CapturedTarget, command: NativeCommand, task: ExecutionTask,
     clipboardText?: string): Promise<EditorState> {
-    const layout = await this.layout(captured.frame.app, captured.frame.sequence, captured.frame.width,
-      captured.frame.height, LayoutReadPurpose.Editor, undefined, undefined, 'layout', task.deadline, clipboardText);
-    this.session.check(task);
+    const current = (): void => this.session.check(task);
+    let layout: LayoutSnapshot;
+    for (;;) {
+      current();
+      const token = await this.driver.changeToken();
+      try {
+        layout = await this.layout(captured.frame.app, captured.frame.sequence, captured.frame.width,
+          captured.frame.height, LayoutReadPurpose.Editor, undefined, undefined, 'layout', task.deadline, clipboardText);
+        current();
+        break;
+      } catch (error) {
+        // A transiently missing app window invalidates the sample. Await its
+        // return before checking the same editor identity.
+        if (!layoutReadIsTransient(error as Object)) { throw error as Error; }
+        await this.waitForChange(token, current, task);
+      }
+    }
     const matches = layout.nodes.filter((_: UINode, index: number): boolean =>
       sameLayoutIdentity(captured.identity, layout.identities[index]));
     this.diagnostic('VILOX_EDITOR_READ session=' + command.sessionId + ' sequence=' + command.sequence +

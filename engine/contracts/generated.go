@@ -2776,4 +2776,4 @@ var Methods = map[string]MethodInfo{
 	"attempt.op":             {"attempt", false, false, "required", "", "", "", "attempt.op through the authoritative Vilox Engine.", "caller", false},
 }
 
-var NativeSourceHashes = map[string]string{"android": "84e29bffca80fe669459e7974152e204a66be7c00c588f8b707972d1087b78c0", "ios": "7ac8671795d93bf3710c7ddd2f5ed217863b80f04f7a1e832a610ed7b91235a2", "harmony": "fd5ee7c50b5a1a2dd85c816f452ec22cf7f0e07dd44b9704665f4827420bc078"}
+var NativeSourceHashes = map[string]string{"android": "84e29bffca80fe669459e7974152e204a66be7c00c588f8b707972d1087b78c0", "ios": "7ac8671795d93bf3710c7ddd2f5ed217863b80f04f7a1e832a610ed7b91235a2", "harmony": "6a39b95d959078b70623b8b6ec1bbbf8f7a83270fccbb1ed477976e6967d946f"}

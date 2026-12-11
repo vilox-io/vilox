@@ -309,7 +309,16 @@ export class NativeAct {
     const purpose = verify?.kind === 'valueEquals' ? LayoutReadPurpose.Editor : LayoutReadPurpose.Screen;
     for (;;) {
       current(); const token = await this.port.changeToken(current);
-      const frame = await this.port.readActFrame(request.app, current, task, purpose); current();
+      // A system dialog can interrupt the frame after input has settled.
+      // Read the next stable frame within the existing verification deadline.
+      let frame: ActFrame;
+      try {
+        frame = await this.port.readActFrame(request.app, current, task, purpose); current();
+      } catch (error) {
+        if (!(error instanceof NativeTargetChanged)) { throw error as Error; }
+        await this.port.waitForChange(token, current, task);
+        continue;
+      }
       const node = target === undefined ? undefined : this.sameNode(frame, original, target);
       let matched = true;
       if (checked) {
@@ -347,12 +356,26 @@ export class NativeAct {
   private async captureOwned(request: NativeActRequest, task: ExecutionTask, original: ActFrame, result: NativeActResult): Promise<void> {
     if (request.capture === undefined || request.capture === 'none') { return; }
     const current = (): void => this.session.check(task); current();
+    // Await a stable after-frame under the same deadline. The before-frame
+    // stays the baseline for a requested tree diff.
+    const readFrame = async (pixels: boolean = false): Promise<ActFrame> => {
+      for (;;) {
+        current(); const token = await this.port.changeToken(current);
+        try {
+          const frame = await this.port.readActFrame(request.app, current, task, LayoutReadPurpose.Screen, pixels); current();
+          return frame;
+        } catch (error) {
+          if (!(error instanceof NativeTargetChanged)) { throw error as Error; }
+          await this.port.waitForChange(token, current, task);
+        }
+      }
+    };
     if (request.capture === 'afterScreenshot') {
-      const frame = await this.port.readActFrame(request.app, current, task, LayoutReadPurpose.Screen, true); current();
+      const frame = await readFrame(true);
       result.after = { captureSeq: frame.sequence, appContext: frame.app,
         screenshot: new util.Base64Helper().encodeToStringSync(new Uint8Array(frame.png)) }; return;
     }
-    const frame = await this.port.readActFrame(request.app, current, task, LayoutReadPurpose.Screen); current();
+    const frame = await readFrame();
     const baseline = original.layoutBasis === LayoutBasis.Merged ? original : original.screenFrame;
     if (baseline === undefined) { throw new ActFailure('CAPTURE_FAILED'); }
     const before: Map<string, UINode> = new Map(); const after: Map<string, UINode> = new Map();
