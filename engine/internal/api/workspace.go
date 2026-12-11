@@ -8,6 +8,7 @@ import (
 
 	"github.com/vilox-io/vilox/engine/contracts"
 	"github.com/vilox-io/vilox/engine/internal/authz"
+	"github.com/vilox-io/vilox/engine/internal/client"
 	"github.com/vilox-io/vilox/engine/internal/netplane"
 	"github.com/vilox-io/vilox/engine/internal/store"
 )
@@ -109,11 +110,16 @@ func EnsureDefaultWorkspace(ctx context.Context, db *store.Store) error {
 	if len(workspaces) != 0 {
 		return nil
 	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return err
+	// A custom state store owns its default workspace. Otherwise its startup
+	// retention pass could delete run archives in the normal Engine's workspace.
+	root := filepath.Join(db.Root, "local")
+	if db.Root == client.DefaultRoot() {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return err
+		}
+		root = filepath.Join(home, ".vilox", "local")
 	}
-	root := filepath.Join(home, ".vilox", "local")
 	if err := os.MkdirAll(root, 0700); err != nil {
 		return err
 	}

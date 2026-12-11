@@ -79,6 +79,10 @@ The Go installer owns the registry. It validates the manifest, copies the candid
 `versions/<version>-<installationId>/`, and publishes `active.json` atomically. Missing
 components, conflicting entry points, and protocol mismatches fail the install.
 
+An Engine first started with a custom `--state DIR` creates its default workspace
+in `DIR/local`. To use an existing project with that state directory, register
+the project explicitly.
+
 ## Migrate a development runtime
 
 An existing runtime that was signed with a development certificate cannot be replaced by
