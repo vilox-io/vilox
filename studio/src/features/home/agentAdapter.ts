@@ -264,7 +264,7 @@ export interface AgentAdapterDeps {
 // send() — agent.create already ingests that first message, so it must not
 // be re-sent through agent.message — and every later call uses the resolved
 // engine session id.
-export function createAgentAdapter(deps: AgentAdapterDeps = {}): HomeSessionAdapter {
+export function createAgentAdapter(deps: AgentAdapterDeps = {}): HomeSessionAdapter & { disconnect(): void } {
   interface SessionState {
     workspaceId: string;
     deviceId?: string;
@@ -279,6 +279,7 @@ export function createAgentAdapter(deps: AgentAdapterDeps = {}): HomeSessionAdap
   }
 
   const sessions = new Map<string, SessionState>();
+  const subscriptions = new Set<() => void>();
 
   function stateFor(key: string) {
     const state = sessions.get(key);
@@ -346,38 +347,7 @@ function entryFingerprint(entry: HomeConversationEntry): string {
     }
   }
 
-  async function refresh(
-    state: {
-      workspaceId: string;
-      engineId?: string;
-      active: boolean;
-      pushed: Map<string, string>;
-      userMessages: Set<string>;
-      pendingEchoes: string[];
-    },
-    onEntry: (entry: HomeConversationEntry) => void,
-    onError: (message: string) => void,
-  ) {
-    if (!state.active) return;
-    try {
-      const session = await fetchSession(state);
-      if (!session || !state.active) return;
-      publish(state, session, onEntry);
-    } catch (reason) {
-      if (state.active) onError(messageOf(reason));
-    }
-  }
-
-  function ensureEngineSession(
-    state: {
-      workspaceId: string;
-      deviceId?: string;
-      appId?: string;
-      engineId?: string;
-      enginePromise?: Promise<string>;
-    },
-    text: string,
-  ): Promise<string> {
+  function ensureEngineSession(state: SessionState, text: string): Promise<string> {
     if (state.engineId) return Promise.resolve(state.engineId);
     if (!state.enginePromise) {
       const target = state.deviceId || state.appId
@@ -395,13 +365,14 @@ function entryFingerprint(entry: HomeConversationEntry): string {
         .then(value => {
           const created = value as AgentSession;
           if (!created.id) throw new Error("AGENT_SESSION_ID_MISSING");
+          if (!state.active) return created.id;
           state.engineId = created.id;
-          sessions.set(created.id, state as SessionState);
+          sessions.set(created.id, state);
           // The subscription's first pump ran before the engine id existed
           // and found nothing; wake it now that agent.get can succeed. This
           // also covers create()'s synchronous advancement: the loop may
           // already be several steps in or waiting on the user.
-          (state as SessionState).notify?.();
+          state.notify?.();
           return created.id;
         })
         .catch(reason => {
@@ -414,6 +385,12 @@ function entryFingerprint(entry: HomeConversationEntry): string {
 
   return {
     available: true,
+
+    disconnect() {
+      for (const dispose of subscriptions) dispose();
+      for (const state of sessions.values()) state.active = false;
+      sessions.clear();
+    },
 
     async create(context: HomeSessionContext) {
       if (!context.workspaceId) throw new Error("WORKSPACE_REQUIRED");
@@ -433,7 +410,11 @@ function entryFingerprint(entry: HomeConversationEntry): string {
     async attach(sessionId: string, workspaceId: string) {
       if (!sessionId) throw new Error("AGENT_SESSION_ID_MISSING");
       if (!workspaceId) throw new Error("WORKSPACE_REQUIRED");
-      if (sessions.has(sessionId)) return;
+      const cached = sessions.get(sessionId);
+      if (cached) {
+        if (cached.workspaceId !== workspaceId) throw new Error("AGENT_WORKSPACE_SWITCH_DENIED");
+        return;
+      }
       // Adopt the engine session under its real id: subscribe() pumps replay
       // the full conversation via agent.get, and send()/confirm()/cancel()
       // hit the engine directly without the lazy-create path.
@@ -452,7 +433,7 @@ function entryFingerprint(entry: HomeConversationEntry): string {
       const rows = await call("agent.list", workspaceId, {}) as AgentSession[];
       const summaries: HomeSessionSummary[] = [];
       for (const row of Array.isArray(rows) ? rows : []) {
-        if (!row.id) continue;
+        if (!row.id || (row.workspaceId && row.workspaceId !== workspaceId)) continue;
         summaries.push({
           id: row.id,
           title: row.title?.trim() || "未命名会话",
@@ -480,6 +461,7 @@ function entryFingerprint(entry: HomeConversationEntry): string {
         return;
       }
       await state.enginePromise;
+      if (!state.active) return;
       if (!state.engineId) throw new Error("AGENT_SESSION_ID_MISSING");
       await call("agent.message", state.workspaceId, { sessionId: state.engineId, text: value });
     },
@@ -487,6 +469,7 @@ function entryFingerprint(entry: HomeConversationEntry): string {
     async confirm(sessionId: string, entryId: string, optionId: string) {
       const state = stateFor(sessionId);
       await state.enginePromise;
+      if (!state.active) return;
       if (!state.engineId) throw new Error("AGENT_SESSION_ID_MISSING");
       // entryId is the pending approval id rendered on the card; the mapping
       // convention is the first option ("approve") approves, anything else
@@ -521,6 +504,7 @@ function entryFingerprint(entry: HomeConversationEntry): string {
 
       const matches = (event: EngineEvent) => {
         if (!state.engineId) return false;
+        if (event.workspaceId && event.workspaceId !== state.workspaceId) return false;
         const data = event.data as { sessionId?: string } | undefined;
         if (data?.sessionId) return data.sessionId === state.engineId;
         return event.subjectId === state.engineId;
@@ -531,13 +515,18 @@ function entryFingerprint(entry: HomeConversationEntry): string {
       let inflight = false;
       let dirty = false;
       const pump = () => {
-        if (disposed) return;
+        if (disposed || !state.active) return;
         if (inflight) {
           dirty = true;
           return;
         }
         inflight = true;
-        void refresh(state, onEntry, onError).finally(() => {
+        void fetchSession(state).then(session => {
+          if (disposed || !state.active || !session) return;
+          publish(state, session, onEntry);
+        }).catch(reason => {
+          if (!disposed && state.active) onError(messageOf(reason));
+        }).finally(() => {
           inflight = false;
           if (dirty && !disposed) {
             dirty = false;
@@ -557,9 +546,7 @@ function entryFingerprint(entry: HomeConversationEntry): string {
       // The lazy create path resolves the engine id after subscribe() has
       // already run its first pump; notify lets the adapter re-pull as soon
       // as the id exists instead of waiting for the next engine event.
-      state.notify = () => {
-        if (!disposed) schedule();
-      };
+      state.notify = schedule;
 
       // Initial pull covers the just-created session and refresh recovery.
       // A slow poller backstops events dropped while the SSE stream is
@@ -570,13 +557,17 @@ function entryFingerprint(entry: HomeConversationEntry): string {
         if (!disposed && state.engineId) schedule();
       }, 5000);
 
-      return () => {
+      const dispose = () => {
+        if (disposed) return;
         disposed = true;
-        state.notify = undefined;
+        subscriptions.delete(dispose);
+        if (state.notify === schedule) state.notify = undefined;
         window.clearTimeout(timer);
         window.clearInterval(poll);
         unsubscribeEvents();
       };
+      subscriptions.add(dispose);
+      return dispose;
     },
   };
 }
@@ -584,6 +575,6 @@ function entryFingerprint(entry: HomeConversationEntry): string {
 // Factory used by the home page. Kept here rather than in session.ts so the
 // type module stays dependency-free; the deps argument lets Home.tsx inject
 // the engine event bus it owns through useStudio().
-export function homeSessionAdapter(deps: AgentAdapterDeps = {}): HomeSessionAdapter {
+export function homeSessionAdapter(deps: AgentAdapterDeps = {}) {
   return createAgentAdapter(deps);
 }

@@ -203,6 +203,10 @@ func readCaseCatalog(root, sourceID string) ([]CatalogEntry, error) {
 			Category:     "case",
 			Components:   components,
 			Requirements: append([]contracts.CatalogEntryRef(nil), manifest.Dependencies...),
+			Metadata: map[string]any{
+				"apps":      []string{manifest.App.ID},
+				"platforms": manifest.App.Platforms,
+			},
 		})
 	}
 	sortCatalogEntries(entries)

@@ -134,7 +134,7 @@ export function ModelSwitcher() {
         type="button"
         className="home-model-trigger home-model-trigger--empty"
         title="模型读取失败，前往设置检查"
-        onClick={() => navigate("settings", { settingsTab: "env" })}
+        onClick={() => navigate("settings", { settingsTab: "model" })}
       >
         <Cpu size={14} strokeWidth={1.75} aria-hidden="true" />
         <span className="home-model-trigger-name">模型读取失败</span>
@@ -149,7 +149,7 @@ export function ModelSwitcher() {
         type="button"
         className="home-model-trigger home-model-trigger--empty"
         title="前往设置添加模型连接"
-        onClick={() => navigate("settings", { settingsTab: "env" })}
+        onClick={() => navigate("settings", { settingsTab: "model" })}
       >
         <Settings2 size={14} strokeWidth={1.75} aria-hidden="true" />
         <span className="home-model-trigger-name">未配置模型</span>

@@ -1,11 +1,14 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
-import { call } from "../../bridge";
+import { call, StudioError } from "../../bridge";
 import { useStudio } from "../../StudioContext";
 import type { CatalogSourceInfo } from "../../generated/protocol";
 import { Badge, Button, EmptyState, Field, Input, Select, toast } from "../../ui";
 
 function messageOf(reason: unknown) {
+  if (reason instanceof StudioError && !reason.message.includes(reason.code)) {
+    return `${reason.code} · ${reason.message}`;
+  }
   return reason instanceof Error ? reason.message : String(reason);
 }
 
@@ -40,43 +43,198 @@ const EMPTY_FORM: SourceForm = {
   publish: "",
 };
 
+const COMMUNITY_REPOSITORY = "https://github.com/vilox-io/vilox-community.git";
+const COMMUNITY_CASES = "vilox-community-cases";
+const COMMUNITY_SOURCES = [
+  { sourceId: "vilox-community-plugins", kind: "plugin", directory: "plugins", name: "Vilox Community Plugins" },
+  { sourceId: COMMUNITY_CASES, kind: "case", directory: "cases", name: "Vilox Community Cases" },
+  { sourceId: "vilox-community-assets", kind: "resource", directory: "assets", name: "Vilox Community Assets" },
+] as const;
+
+interface CommunityResult {
+  summary: string;
+  problem?: string;
+}
+
+async function readCatalog(workspace: string) {
+  const [sources, binding] = await Promise.all([
+    call("catalog.sources", "", {}),
+    workspace ? call("catalog.caseSource.get", workspace, {}) : { sourceId: "" },
+  ]);
+  return { sources, binding: binding.sourceId };
+}
+
+function communitySources(sources: CatalogSourceInfo[]) {
+  const configured = new Map<string, CatalogSourceInfo>();
+  const conflicts: string[] = [];
+  for (const expected of COMMUNITY_SOURCES) {
+    const source = sources.find(item => item.sourceId === expected.sourceId);
+    if (!source) continue;
+    const publish = source.publish || source.publishes?.join("、");
+    if (source.kind !== expected.kind || source.repository !== COMMUNITY_REPOSITORY ||
+        source.ref !== "main" || (source.directory && source.directory !== expected.directory) ||
+        publish) {
+      conflicts.push([
+        `${source.sourceId} 已指向 ${source.repository}#${source.ref}`,
+        source.kind, source.directory || "默认目录", publish ? `可发布 ${publish}` : "只读",
+      ].join(" · "));
+    } else {
+      configured.set(source.sourceId, source);
+    }
+  }
+  if (conflicts.length) throw new Error(`目录源 ID 冲突，已停止接入。${conflicts.join("。")}`);
+  return configured;
+}
+
+function sourceProblems(source: CatalogSourceInfo) {
+  return [
+    source.error,
+    ...(source.problems ?? []).map(item => `${item.path} · ${item.problem}`),
+  ].filter(Boolean).join("。");
+}
+
+async function connectCommunity(workspace: string, signal: AbortSignal): Promise<CommunityResult | undefined> {
+  const completed: string[] = [];
+  let step = "检查目录源和工作区绑定";
+  try {
+    const initial = await readCatalog(workspace);
+    let configured = communitySources(initial.sources);
+    const unhealthy = [...configured.values()].find(source => source.error || source.problems?.length);
+    if (workspace && unhealthy) {
+      if (signal.aborted) return;
+      step = `检查 ${unhealthy.sourceId}`;
+      await call("catalog.check", workspace, { sourceId: unhealthy.sourceId });
+      configured = communitySources(await call("catalog.sources", "", {}));
+    }
+
+    for (const expected of COMMUNITY_SOURCES) {
+      if (signal.aborted) return;
+      step = expected.sourceId;
+      const label = `${KIND_LABEL[expected.kind]}源`;
+      if (configured.has(expected.sourceId)) {
+        completed.push(`${label}已复用`);
+        continue;
+      }
+      const added = await call("catalog.source.add", "", {
+        ...expected, repository: COMMUNITY_REPOSITORY, ref: "main",
+      });
+      completed.push(`${label}已添加`);
+      const problem = sourceProblems(added);
+      if (problem) throw new Error(problem);
+      if (signal.aborted) return;
+      configured = communitySources(await call("catalog.sources", "", {}));
+    }
+
+    for (const expected of COMMUNITY_SOURCES) {
+      step = expected.sourceId;
+      const source = configured.get(expected.sourceId);
+      if (!source) throw new Error("目录源已发生变化，请检查当前配置。");
+      const problem = sourceProblems(source);
+      if (problem) throw new Error(problem);
+    }
+
+    step = "工作区用例源";
+    if (!workspace) {
+      completed.push("当前未选择工作区");
+    } else {
+      if (signal.aborted) return;
+      const current = await call("catalog.caseSource.get", workspace, {});
+      if (signal.aborted) return;
+      if (current.sourceId) {
+        completed.push(`沿用已绑定的 ${current.sourceId}`);
+      } else if (initial.binding) {
+        completed.push("原用例源绑定已解除，保留当前选择");
+      } else {
+        const bound = await call("catalog.caseSource.set", workspace, { sourceId: COMMUNITY_CASES });
+        if (bound.sourceId !== COMMUNITY_CASES) throw new Error(`实际绑定为 ${bound.sourceId || "未绑定"}`);
+        completed.push("当前工作区已绑定社区用例源");
+      }
+    }
+    return { summary: completed.join(" · ") };
+  } catch (reason) {
+    return {
+      summary: ["社区接入未完成", ...completed].join(" · "),
+      problem: `${step} · ${messageOf(reason)}`,
+    };
+  }
+}
+
 /* 目录源:插件、用例、资源市场背后的 Git 仓库。开源默认没有任何源——市场页
    空不是故障,在这里把团队的 Git 仓配进来即可。用例中心还需要把当前工作区
    绑定到一个 kind=case 的源,才能浏览、安装和发布用例。 */
 export function CatalogSources() {
   const { online, workspace, setError } = useStudio();
   const [sources, setSources] = useState<CatalogSourceInfo[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [saving, setSaving] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [operation, setOperation] = useState<"manual" | "community">();
+  const [communityResult, setCommunityResult] = useState<CommunityResult>();
+  const pending = useRef<AbortController | null>(null);
   const [editing, setEditing] = useState(false);
   const [form, setForm] = useState<SourceForm>(EMPTY_FORM);
   const [editingId, setEditingId] = useState("");
-  const [caseBinding, setCaseBinding] = useState("");
+  const [caseBinding, setCaseBinding] = useState<string>();
 
-  const caseSources = sources.filter(source => source.kind === "case" && !source.error);
+  const saving = operation !== undefined;
+  const busy = loading || saving;
+  const caseSources = sources.filter(source =>
+    source.kind === "case" && (!source.error || source.sourceId === caseBinding)
+  );
 
-  async function read() {
-    if (!online) return;
+  useLayoutEffect(() => {
+    setCaseBinding(undefined);
+    setCommunityResult(undefined);
     setLoading(true);
+    return () => pending.current?.abort();
+  }, [online, workspace]);
+
+  useEffect(() => {
+    if (!online || !loading || saving) return;
+    let active = true;
+    void readCatalog(workspace)
+      .then(value => {
+        if (!active) return;
+        setSources(value.sources);
+        setCaseBinding(value.binding);
+      })
+      .catch(reason => { if (active) setError(messageOf(reason)); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [online, workspace, loading, saving, setError]);
+
+  async function changeCatalog(
+    kind: "manual" | "community",
+    change: (signal: AbortSignal) => Promise<void>,
+  ) {
+    if (!online || loading || pending.current) return;
+    const controller = new AbortController();
+    pending.current = controller;
+    setOperation(kind);
+    setCommunityResult(undefined);
     setError("");
     try {
-      setSources(await call("catalog.sources", "", {}) as CatalogSourceInfo[]);
-      if (workspace) {
-        const binding = await call("catalog.caseSource.get", workspace, {}) as { sourceId: string };
-        setCaseBinding(binding.sourceId);
-      } else {
-        setCaseBinding("");
+      if (!navigator.locks) {
+        await change(controller.signal);
+        return;
       }
+      await navigator.locks.request("vilox:catalog-sources", { ifAvailable: true }, async lock => {
+        if (!lock) throw new Error("另一个 Studio 页面正在更改目录源。");
+        if (!controller.signal.aborted) await change(controller.signal);
+      });
     } catch (reason) {
-      setError(messageOf(reason));
+      if (!controller.signal.aborted) setError(messageOf(reason));
     } finally {
-      setLoading(false);
+      pending.current = null;
+      setOperation(undefined);
+      setLoading(true);
     }
   }
 
-  useEffect(() => {
-    if (online) void read();
-  }, [online, workspace]);
+  function joinCommunity() {
+    return changeCatalog("community", async signal => {
+      const result = await connectCommunity(workspace, signal);
+      if (!signal.aborted) setCommunityResult(result);
+    });
+  }
 
   function update(patch: Partial<SourceForm>) {
     setForm(current => ({ ...current, ...patch }));
@@ -102,10 +260,8 @@ export function CatalogSources() {
     setEditing(true);
   }
 
-  async function save() {
-    setSaving(true);
-    setError("");
-    try {
+  function save() {
+    return changeCatalog("manual", async signal => {
       await call("catalog.source.add", "", {
         sourceId: form.sourceId.trim(),
         kind: form.kind,
@@ -115,45 +271,29 @@ export function CatalogSources() {
         directory: form.directory.trim(),
         ...(form.publish ? { publish: form.publish } : {}),
       });
+      if (signal.aborted) return;
       toast(editingId ? "目录源已更新" : "目录源已添加", "ok");
       setEditing(false);
       setForm(EMPTY_FORM);
       setEditingId("");
-      await read();
-    } catch (reason) {
-      setError(messageOf(reason));
-    } finally {
-      setSaving(false);
-    }
+    });
   }
 
-  async function remove(source: CatalogSourceInfo) {
-    setSaving(true);
-    setError("");
-    try {
+  function remove(source: CatalogSourceInfo) {
+    return changeCatalog("manual", async signal => {
       await call("catalog.source.remove", "", { sourceId: source.sourceId });
-      toast("目录源已删除", "ok");
-      await read();
-    } catch (reason) {
-      setError(messageOf(reason));
-    } finally {
-      setSaving(false);
-    }
+      if (!signal.aborted) toast("目录源已删除", "ok");
+    });
   }
 
-  async function bindCaseSource(sourceId: string) {
+  function bindCaseSource(sourceId: string) {
     if (!workspace) return;
-    setSaving(true);
-    setError("");
-    try {
-      await call("catalog.caseSource.set", workspace, { sourceId });
-      setCaseBinding(sourceId);
-      toast(sourceId ? "用例中心已绑定" : "用例中心已解绑", "ok");
-    } catch (reason) {
-      setError(messageOf(reason));
-    } finally {
-      setSaving(false);
-    }
+    return changeCatalog("manual", async signal => {
+      const binding = await call("catalog.caseSource.set", workspace, { sourceId });
+      if (signal.aborted) return;
+      setCaseBinding(binding.sourceId);
+      toast(binding.sourceId ? "用例中心已绑定" : "用例中心已解绑", "ok");
+    });
   }
 
   const canSave = Boolean(
@@ -165,13 +305,13 @@ export function CatalogSources() {
       <div className="settings-section-head">
         <div>
           <h3>目录源</h3>
-          <p className="settings-note">插件、用例、资源市场背后的 Git 仓库。默认没有任何源,把团队的仓配进来后市场页才有内容。</p>
+          <p className="settings-note">从 Git 仓库浏览插件、用例和资源。</p>
         </div>
         <div className="settings-actions">
-          <Button variant="ghost" size="sm" icon={<RefreshCw size={16} strokeWidth={1.75} />} disabled={!online || loading} onClick={() => void read()}>
+          <Button variant="ghost" size="sm" icon={<RefreshCw size={16} strokeWidth={1.75} />} disabled={!online || busy} onClick={() => { setError(""); setLoading(true); }}>
             刷新
           </Button>
-          <Button variant="secondary" size="sm" icon={<Plus size={16} strokeWidth={1.75} />} disabled={!online} onClick={startAdd}>
+          <Button variant="secondary" size="sm" icon={<Plus size={16} strokeWidth={1.75} />} disabled={!online || busy} onClick={startAdd}>
             添加源
           </Button>
         </div>
@@ -180,6 +320,39 @@ export function CatalogSources() {
         <p className="settings-offline-note">连接引擎后配置目录源。</p>
       ) : (
         <div className="settings-stack">
+          {!navigator.locks && (
+            <p className="settings-note">此浏览器仅能防止本页重复提交，请在同一个页面更改目录源。</p>
+          )}
+          <div className="settings-card">
+            <div className="settings-row">
+              <div className="settings-row-copy">
+                <span className="settings-row-title">vilox-io/vilox-community · main</span>
+                <span className="settings-row-note">
+                  点击接入三个只读目录源。当前工作区尚未绑定用例源时，将绑定社区用例源。插件需在市场单独安装。
+                </span>
+              </div>
+              <Button
+                variant="primary"
+                size="sm"
+                disabled={busy || editing}
+                disabledReason={editing ? "请先保存或取消目录源编辑" : undefined}
+                onClick={() => void joinCommunity()}
+              >
+                {operation === "community" ? "正在接入…" : "接入 Vilox 社区"}
+              </Button>
+            </div>
+            {communityResult && (
+              <div className="settings-row" role={communityResult.problem ? "alert" : "status"}>
+                <div className="settings-row-copy">
+                  <span className="settings-row-title">{communityResult.summary}</span>
+                  {communityResult.problem && (
+                    <span className="settings-row-note catalog-source-error">{communityResult.problem}</span>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+
           {workspace && (
             <div className="settings-group">
               <span className="settings-group-label">用例中心绑定</span>
@@ -190,22 +363,22 @@ export function CatalogSources() {
                     <span className="settings-row-note">用例中心浏览、安装、发布都走绑定的这个 kind=用例 的源。</span>
                   </div>
                   <Select
-                    value={caseBinding}
-                    disabled={saving || !caseSources.length}
+                    value={caseBinding ?? ""}
+                    disabled={busy || caseBinding === undefined || !caseSources.length}
                     onChange={event => void bindCaseSource(event.target.value)}
                     aria-label="用例源绑定"
                   >
-                    <option value="">未绑定</option>
+                    <option value="">{caseBinding === undefined ? (busy ? "正在读取绑定…" : "绑定读取失败") : "未绑定"}</option>
                     {caseSources.map(source => (
-                      <option key={source.sourceId} value={source.sourceId}>
+                      <option key={source.sourceId} value={source.sourceId} disabled={Boolean(source.error)}>
                         {source.name} · {source.repository}
                       </option>
                     ))}
                   </Select>
                 </div>
-                {!caseSources.length && (
+                {!busy && !caseSources.length && (
                   <div className="settings-row settings-row--note">
-                    <span className="settings-row-note">先添加一个 kind 为用例的目录源,才能绑定。</span>
+                    <span className="settings-row-note">请先接入社区或添加可用的用例目录源。</span>
                   </div>
                 )}
               </div>
@@ -240,10 +413,10 @@ export function CatalogSources() {
                       ))}
                     </div>
                     <div className="envvar-actions">
-                      <Button variant="ghost" size="sm" icon={<Pencil size={15} strokeWidth={1.75} />} disabled={saving} onClick={() => startEdit(source)}>
+                      <Button variant="ghost" size="sm" icon={<Pencil size={15} strokeWidth={1.75} />} disabled={busy} onClick={() => startEdit(source)}>
                         编辑
                       </Button>
-                      <Button variant="ghost" size="sm" icon={<Trash2 size={15} strokeWidth={1.75} />} disabled={saving} onClick={() => void remove(source)}>
+                      <Button variant="ghost" size="sm" icon={<Trash2 size={15} strokeWidth={1.75} />} disabled={busy} onClick={() => void remove(source)}>
                         删除
                       </Button>
                     </div>
@@ -251,9 +424,9 @@ export function CatalogSources() {
                 ))}
               </div>
             ) : (
-              <EmptyState
+              !busy && <EmptyState
                 title="还没有目录源"
-                description="开源版默认不带任何市场源。添加一个 Git 仓库(指向包含插件、用例或资源目录的仓),对应的市场页就会有内容;这不是故障。"
+                description="接入 Vilox 社区，或添加团队的 Git 仓库。"
               />
             )}
           </div>
@@ -292,7 +465,7 @@ export function CatalogSources() {
                   </Select>
                 </Field>
                 <div className="settings-actions">
-                  <Button variant="primary" disabled={saving || !canSave} onClick={() => void save()}>
+                  <Button variant="primary" disabled={busy || !canSave} onClick={() => void save()}>
                     {saving ? "..." : "保存"}
                   </Button>
                   <Button variant="secondary" disabled={saving} onClick={() => { setEditing(false); setForm(EMPTY_FORM); setEditingId(""); }}>

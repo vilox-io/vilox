@@ -214,6 +214,18 @@ export async function listCatalogSources(workspace: string): Promise<CatalogSour
   return sources;
 }
 
+export async function getCaseSource(workspace: string) {
+  const [sources, binding] = await Promise.all([
+    listCatalogSources(""),
+    call("catalog.caseSource.get", workspace, {}),
+  ]);
+  const caseSources = sources.filter(source => source.kind === "case");
+  return {
+    hasSources: caseSources.length > 0,
+    bound: caseSources.find(source => source.sourceId === binding.sourceId),
+  };
+}
+
 export function publishSourcesForKind(sources: CatalogSourceInfo[], kind: MarketKind): CatalogSourceInfo[] {
   return sources.filter(source => !source.error && (source.publishes ?? []).includes(kind));
 }

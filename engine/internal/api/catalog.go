@@ -411,6 +411,7 @@ func entryToDetail(entry extensions.CatalogEntry) contracts.CatalogEntryDetail {
 		Components:   componentsToContract(entry.Components),
 		Dependencies: []map[string]any{},
 		Requires:     requires,
+		Metadata:     entry.Metadata,
 	}
 }
 

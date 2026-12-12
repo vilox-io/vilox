@@ -49,6 +49,7 @@ type CatalogEntry struct {
 	Variants     []CatalogVariant            `json:"variants"`
 	Components   []CatalogComponent          `json:"components"`
 	Requirements []contracts.CatalogEntryRef `json:"requirements,omitempty"`
+	Metadata     map[string]any              `json:"metadata,omitempty"`
 	PackageRoot  string                      `json:"-"`
 	Asset        []byte                      `json:"-"`
 }

@@ -103,7 +103,11 @@ export default function CasesPage() {
   const [importError, setImportError] = useState("");
   const [importBusy, setImportBusy] = useState(false);
 
+  const listVisit = useRef(0);
   const detailVisit = useRef(0);
+  const selectedRow = useRef<HTMLButtonElement>(null);
+  const editor = useRef({ workspace, dirty, saving });
+  editor.current = { workspace, dirty, saving };
   const saveRef = useRef<() => Promise<boolean>>(async () => true);
   const savePromise = useRef<Promise<boolean> | null>(null);
   const importFile = useRef<HTMLInputElement>(null);
@@ -131,28 +135,50 @@ export default function CasesPage() {
     ? 320
     : leftPanel.width;
 
-  const loadCaseList = useCallback(async (quiet = false) => {
+  const loadCaseList = useCallback(async (quiet = false, installedPackageId?: string) => {
+    if (workspace !== editor.current.workspace) return;
+    const visit = ++listVisit.current;
     if (!workspace || !online) {
       setCases([]);
       setListError("");
+      setListLoading(false);
       return;
     }
     if (!quiet) setListLoading(true);
     setListError("");
     try {
       const value = await caseApi.list(workspace);
-      setCases(Array.isArray(value) ? value : []);
+      if (visit !== listVisit.current) return;
+      const items = Array.isArray(value) ? value : [];
+      setCases(items);
+      if (installedPackageId && !editor.current.dirty && !editor.current.saving) {
+        const installed = items.find(item => item.packageId === installedPackageId);
+        if (installed) setSelectedPath(installed.path);
+      }
     } catch (cause) {
+      if (visit !== listVisit.current) return;
       setListError(cause instanceof Error ? cause.message : "读取用例失败");
-      if (!quiet) setCases([]);
+      if (!quiet && !installedPackageId) setCases([]);
     } finally {
-      if (!quiet) setListLoading(false);
+      if (visit === listVisit.current) setListLoading(false);
     }
   }, [workspace, online]);
 
   useEffect(() => {
     void loadCaseList();
+    return () => { listVisit.current++; };
   }, [loadCaseList]);
+
+  function showInstalledCase(packageId: string) {
+    if (workspace !== editor.current.workspace) return;
+    setQuery("");
+    void loadCaseList(false, packageId);
+    selectTab("mine");
+  }
+
+  useEffect(() => {
+    selectedRow.current?.scrollIntoView({ block: "nearest" });
+  }, [casesTab, selectedPath]);
 
   useEffect(() => {
     if (!cases.length) {
@@ -238,6 +264,14 @@ export default function CasesPage() {
     }
   }
   saveRef.current = saveCurrent;
+
+  async function configureCaseSource() {
+    if (dirty && !(await saveCurrent())) {
+      selectTab("mine");
+      return;
+    }
+    studio.navigate("settings", { settingsTab: "catalog" });
+  }
 
   async function openModal(next: Modal) {
     if (dirty && !(await saveCurrent())) return;
@@ -361,6 +395,7 @@ export default function CasesPage() {
   }, [filtered]);
 
   const platforms = (summary?.platforms ?? []) as CasePlatform[];
+  const emptyWorkspace = workspace && online && !listLoading && !listError && !cases.length;
   const canRun = Boolean(selectedPath && online && detail);
   const recordingSteps = detail?.path === selectedPath && detail.editable ? detail.steps : undefined;
   const runStatusValue = runSummary ? runStatus(runSummary.status) : { tone: "muted" as const, label: "未运行" };
@@ -421,9 +456,11 @@ export default function CasesPage() {
 
       {casesTab === "discover" && (
         <CaseCenter
+          key={workspace}
           workspace={workspace}
           online={online}
-          onInstalled={() => selectTab("mine")}
+          onConfigure={() => void configureCaseSource()}
+          onInstalled={showInstalledCase}
         />
       )}
 
@@ -479,6 +516,7 @@ export default function CasesPage() {
                   <button
                     type="button"
                     key={item.path}
+                    ref={item.path === selectedPath ? selectedRow : undefined}
                     className={"case-tree-row" + (item.path === selectedPath ? " is-selected" : "")}
                     onClick={() => void choosePath(item.path)}
                   >
@@ -514,7 +552,15 @@ export default function CasesPage() {
         <section className="case-main" aria-label="用例详情">
           {detailLoading && <Skeleton lines={12} />}
           {detailError && <p className="case-error-text" role="alert">{detailError}</p>}
-          {!detailLoading && !detailError && !detail && (
+          {emptyWorkspace && (
+            <EmptyState
+              icon={<FileText size={32} strokeWidth={1.75} />}
+              title="从目录源安装用例"
+              description="在「发现」中浏览当前工作区可用的用例。"
+              action={<Button variant="primary" onClick={() => selectTab("discover")}>发现用例</Button>}
+            />
+          )}
+          {!emptyWorkspace && !listLoading && !detailLoading && !detailError && !detail && (
             <EmptyState
               icon={<FileText size={32} strokeWidth={1.75} />}
               title={online ? "选择一个用例" : "连接后查看用例"}

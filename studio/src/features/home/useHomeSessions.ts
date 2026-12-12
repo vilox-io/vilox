@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { useStudio } from "../../StudioContext";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useStudio, type StudioController } from "../../StudioContext";
 import { homeSessionAdapter } from "./agentAdapter";
 import type { HomeSessionAdapter, HomeSessionSummary } from "./session";
 
@@ -31,85 +31,82 @@ export function relativeTime(iso: string) {
   return `${date.getMonth() + 1}月${date.getDate()}日`;
 }
 
-export interface HomeSessionsController {
-  adapter: HomeSessionAdapter;
+interface SessionView {
   sessions: HomeSessionSummary[];
   listState: "idle" | "loading" | "ready" | "error";
   sessionId: string;
+  openingId: string;
+}
+
+export interface HomeSessionsController extends SessionView {
+  adapter: HomeSessionAdapter;
   setSessionId: (id: string) => void;
   refreshList: () => void;
   startNew: () => void;
-  openingId: string;
   setOpeningId: (id: string) => void;
 }
 
-/* 会话状态提升到 App 层：侧边栏的会话列表和首页的对话流共用一份。
-   adapter 在这里只创建一次（依赖 subscribeEngineEvents），避免 Sidebar
-   和 Home 各自实例化导致的重复订阅和状态分叉。sessionId 提升后，从
-   侧边栏点历史会话、在首页发起新会话，两边看到的是同一个当前会话。 */
+function workspaceSessions({ workspace, subscribeEngineEvents }: StudioController) {
+  const view: SessionView = { sessions: [], listState: "idle", sessionId: "", openingId: "" };
+  return { workspace, adapter: homeSessionAdapter({ subscribeEngineEvents }), ...view };
+}
+
 export function useHomeSessions(): HomeSessionsController {
   const studio = useStudio();
-  const [adapter] = useState(() => homeSessionAdapter({
-    subscribeEngineEvents: studio.subscribeEngineEvents,
-  }));
-  const [sessions, setSessions] = useState<HomeSessionSummary[]>([]);
-  const [listState, setListState] = useState<"idle" | "loading" | "ready" | "error">("idle");
-  const [listEpoch, setListEpoch] = useState(0);
-  const [sessionId, setSessionId] = useState("");
-  const [openingId, setOpeningId] = useState("");
   const { online, workspace } = studio;
+  const [state, setState] = useState(() => workspaceSessions(studio));
+  const current = state.workspace === workspace ? state : workspaceSessions(studio);
+  if (current !== state) setState(current);
+  const { adapter, sessions, listState, sessionId, openingId } = current;
+  const [listEpoch, setListEpoch] = useState(0);
+  const refresh = useRef<{ adapter: HomeSessionAdapter; timer?: number } | null>(null);
+
+  const update = useCallback((patch: Partial<SessionView>) => {
+    setState(previous => previous.adapter === adapter ? { ...previous, ...patch } : previous);
+  }, [adapter]);
+
+  useLayoutEffect(() => {
+    refresh.current = { adapter };
+    return () => {
+      window.clearTimeout(refresh.current?.timer);
+      refresh.current = null;
+      adapter.disconnect();
+    };
+  }, [adapter]);
 
   useEffect(() => {
     if (!adapter.available || !online || !workspace) {
-      setSessions([]);
-      setListState("idle");
+      update({ sessions: [], listState: "idle" });
       return;
     }
     let active = true;
-    setListState("loading");
+    update({ listState: "loading" });
     void adapter.list(workspace).then(values => {
-      if (!active) return;
-      setSessions(values);
-      setListState("ready");
+      if (active) update({ sessions: values, listState: "ready" });
     }).catch(() => {
-      if (!active) return;
-      setSessions([]);
-      setListState("error");
+      if (active) update({ sessions: [], listState: "error" });
     });
     return () => { active = false; };
-  }, [adapter, online, workspace, listEpoch]);
+  }, [adapter, online, workspace, listEpoch, update]);
 
-  // Sessions are workspace-scoped: switching workspaces drops the current
-  // conversation, which is not part of the new workspace's session set.
-  const workspaceRef = useRef(workspace);
-  useEffect(() => {
-    if (workspaceRef.current === workspace) return;
-    workspaceRef.current = workspace;
-    setSessionId("");
-  }, [workspace]);
-
-  const refreshTimer = useRef(0);
-  useEffect(() => () => window.clearTimeout(refreshTimer.current), []);
   const refreshList = useCallback(() => {
-    window.clearTimeout(refreshTimer.current);
-    refreshTimer.current = window.setTimeout(() => {
+    const pending = refresh.current;
+    if (pending?.adapter !== adapter) return;
+    window.clearTimeout(pending.timer);
+    pending.timer = window.setTimeout(() => {
       setListEpoch(value => value + 1);
     }, 1200);
-  }, []);
-
-  const startNew = useCallback(() => {
-    setSessionId("");
-  }, []);
+  }, [adapter]);
 
   return {
     adapter,
     sessions,
     listState,
     sessionId,
-    setSessionId,
+    setSessionId: id => update({ sessionId: id }),
     refreshList,
-    startNew,
+    startNew: () => update({ sessionId: "", openingId: "" }),
     openingId,
-    setOpeningId,
+    setOpeningId: id => update({ openingId: id }),
   };
 }
