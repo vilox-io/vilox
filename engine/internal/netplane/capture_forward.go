@@ -32,8 +32,13 @@ func (n *Netplane) serveCapture(ep *captureEndpoint, accepted *captureConn, w ht
 		port = ""
 	}
 	if isCAMagicHost(host) {
-		serveCaptureCA(ep, w, r)
-		return
+		n.capture.mu.Lock()
+		active := len(ep.devices) != 0
+		n.capture.mu.Unlock()
+		if active {
+			serveCaptureCA(ep, w, r)
+			return
+		}
 	}
 	if port == "" {
 		port = "80"
@@ -57,7 +62,7 @@ func (n *Netplane) serveCapture(ep *captureEndpoint, accepted *captureConn, w ht
 		if r.URL.Host == "" {
 			r.URL.Host = r.Host
 		}
-		if !n.captureHost(ep, host, port) {
+		if !n.captureHost(ep, accepted, host, port) {
 			// A plain-HTTP request for a host outside the capture boundary is
 			// foreign traffic the device only happened to send through this
 			// proxy: it keeps the plain system-proxy route and never sees the
@@ -65,6 +70,11 @@ func (n *Netplane) serveCapture(ep *captureEndpoint, accepted *captureConn, w ht
 			n.forwardUncaptured(w, r, "http", ep, nil)
 			return
 		}
+		defer func() {
+			ep.mu.Lock()
+			accepted.intercepted = false
+			ep.mu.Unlock()
+		}()
 		n.forwardCapture(w, r, "http", ep)
 		return
 	}
@@ -178,7 +188,7 @@ func (n *Netplane) tunnelCapture(ep *captureEndpoint, accepted *captureConn, con
 		return
 	}
 	ctx := context.Background()
-	if !n.captureHost(ep, host, port) {
+	if !n.captureHost(ep, accepted, host, port) {
 		upstream, err := dialTunnel(ctx, target)
 		if err != nil {
 			_ = refuse()
@@ -318,9 +328,13 @@ func serveOneConn(conn net.Conn, handler http.Handler) {
 	_ = server.Serve(listener)
 }
 
-func (n *Netplane) captureHost(ep *captureEndpoint, host, port string) bool {
-	deviceIDs := make([]string, 0, len(ep.devices))
+func (n *Netplane) captureHost(ep *captureEndpoint, accepted *captureConn, host, port string) bool {
 	n.capture.mu.Lock()
+	defer n.capture.mu.Unlock()
+	if len(ep.devices) == 0 {
+		return false
+	}
+	deviceIDs := make([]string, 0, len(ep.devices))
 	for deviceID := range ep.devices {
 		deviceIDs = append(deviceIDs, deviceID)
 	}
@@ -329,9 +343,14 @@ func (n *Netplane) captureHost(ep *captureEndpoint, host, port string) bool {
 		hosts = append([]string(nil), state.hosts...)
 	}
 	mockHosts := mockHostsForDevices(n.capture, ep.workspace, deviceIDs)
-	n.capture.mu.Unlock()
 	hosts = append(hosts, mockHosts...)
-	return captureHostMatches(host, port, hosts)
+	if !captureHostMatches(host, port, hosts) {
+		return false
+	}
+	ep.mu.Lock()
+	accepted.intercepted = true
+	ep.mu.Unlock()
+	return true
 }
 
 // mockHostsForDevices collects the hosts declared by the mock rules active on
@@ -432,6 +451,10 @@ func captureRequestMatches(host, port, scheme string, patterns []string) bool {
 
 func (n *Netplane) captureRequest(ep *captureEndpoint, request *http.Request) bool {
 	n.capture.mu.Lock()
+	if len(ep.devices) == 0 {
+		n.capture.mu.Unlock()
+		return false
+	}
 	var targets []string
 	var rules []Rule
 	if state := n.capture.workspaces[ep.workspace]; state != nil {
@@ -513,10 +536,10 @@ func (n *Netplane) captureRequest(ep *captureEndpoint, request *http.Request) bo
 	return false
 }
 
-func (n *Netplane) captureEnvironment(workspace string) *networkEnvironment {
+func (n *Netplane) captureEnvironment(ep *captureEndpoint) *networkEnvironment {
 	n.capture.mu.Lock()
 	defer n.capture.mu.Unlock()
-	if state := n.capture.workspaces[workspace]; state != nil {
+	if state := n.capture.workspaces[ep.workspace]; len(ep.devices) != 0 && state != nil {
 		return state.environment
 	}
 	return nil
@@ -532,7 +555,7 @@ func (n *Netplane) forwardCapture(w http.ResponseWriter, r *http.Request, scheme
 		// is same-host traffic outside the URL boundary: it borrows the
 		// workspace environment's route override exactly like a captured
 		// request would, without flows, mocks or header mutations.
-		n.forwardUncaptured(w, r, scheme, ep, n.captureEnvironment(ep.workspace))
+		n.forwardUncaptured(w, r, scheme, ep, n.captureEnvironment(ep))
 		return
 	}
 	started := time.Now()
@@ -678,7 +701,7 @@ func (n *Netplane) forwardCapture(w http.ResponseWriter, r *http.Request, scheme
 	}
 	outgoing.Host = outgoing.URL.Host
 	removeRequestHop(outgoing.Header, r.Header)
-	environment := n.captureEnvironment(ep.workspace)
+	environment := n.captureEnvironment(ep)
 	if environment != nil {
 		environment.applyHeaders(outgoing.Header)
 	}

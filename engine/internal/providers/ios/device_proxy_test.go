@@ -541,26 +541,95 @@ func proxyStateTestProvider(t *testing.T) (*Provider, contracts.Device) {
 	return provider, device
 }
 
-func noProxyWrites(t *testing.T) func(context.Context, contracts.Device, func(string) (string, error), proxyUIState) error {
-	t.Helper()
-	return func(context.Context, contracts.Device, func(string) (string, error), proxyUIState) error {
-		t.Fatal("proxy UI write must not run")
-		return nil
+func (p *Provider) loadProxyState(identity string) (deviceProxyState, bool) {
+	state, ok, _ := p.readProxyState(identity)
+	return state, ok
+}
+
+func proxyDraftObservation(draft proxyUIState) providers.RawObservation {
+	back := iosRoleNode("back", "button", draft.SSID)
+	back.ID = "BackButton"
+	bar := iosNode("bar", "", back)
+	bar.TypeName, bar.ID = "navigationBar", "Configure Proxy"
+	off := iosRoleNode("off", "cell", "Off")
+	manual := iosRoleNode("manual", "cell", "Manual")
+	off.Selected, manual.Selected = &draft.Off, &draft.Manual
+	nodes := []contracts.UINode{bar, off, manual}
+	if draft.Manual {
+		for _, field := range []struct{ label, text string }{{"Server", draft.Host}, {"Port", draft.Port}} {
+			input := iosNode(field.label, field.text)
+			input.Editable, input.Label = &draft.Manual, &field.label
+			nodes = append(nodes, input)
+		}
+	}
+	return iosObservation(nodes...)
+}
+
+func testProxyEditor(submit func(proxyUIState) (string, error)) proxyEditor {
+	var draft, saved proxyUIState
+	editing := false
+	return proxyEditor{
+		fill: func(_ context.Context, target proxyUIState) error {
+			draft = target
+			editing = true
+			return nil
+		},
+		saveCommand: func() (contracts.NativeCommand, error) {
+			return contracts.NativeCommand{}, nil
+		},
+		submit: func(context.Context, contracts.NativeCommand) (contracts.NativeExecutionReply, error) {
+			effect, err := submit(draft)
+			if effect == "applied" {
+				saved = draft
+				saved.ModeVisible = true
+				editing = false
+			}
+			return contracts.NativeExecutionReply{Act: &contracts.NativeActResult{Effect: effect}}, err
+		},
+		observe: func(context.Context) (providers.RawObservation, error) {
+			if editing {
+				return proxyDraftObservation(draft), nil
+			}
+			title := iosNode("title", saved.SSID)
+			title.TypeName = "staticText"
+			bar := iosNode("bar", "", title)
+			bar.TypeName, bar.ID = "navigationBar", saved.SSID
+			mode := "Manual"
+			if saved.Off {
+				mode = "Off"
+			}
+			row := iosRoleNode("proxy", "cell", "", iosNode("label", "Configure Proxy"), iosNode("mode", mode))
+			return iosObservation(bar, row), nil
+		},
+		open: func(_ context.Context, _ string, edit func(proxyUIState) error) error {
+			return edit(saved)
+		},
 	}
 }
 
-func recordingProxyWriter(writes *[]proxyUIState, err error) func(context.Context, contracts.Device, func(string) (string, error), proxyUIState) error {
-	return func(_ context.Context, _ contracts.Device, _ func(string) (string, error), desired proxyUIState) error {
+func noProxyWrites(t *testing.T) proxyEditor {
+	t.Helper()
+	return testProxyEditor(func(proxyUIState) (string, error) {
+		t.Fatal("proxy UI write must not run")
+		return "", nil
+	})
+}
+
+func recordingProxyWriter(writes *[]proxyUIState, err error) proxyEditor {
+	return testProxyEditor(func(desired proxyUIState) (string, error) {
 		*writes = append(*writes, desired)
-		return err
-	}
+		if err != nil {
+			return "not_applied", err
+		}
+		return "applied", nil
+	})
 }
 
 func TestSetOwnedProxyPreservesExactUserEndpointWithoutState(t *testing.T) {
 	provider, device := proxyStateTestProvider(t)
-	current := proxyUIState{Manual: true, ModeVisible: true, Host: "192.0.2.10", Port: "9107"}
+	current := proxyUIState{SSID: "test-network", Manual: true, ModeVisible: true, Host: "192.0.2.10", Port: "9107"}
 	desired := proxyUIState{Configured: true, Manual: true, Host: "192.0.2.10", Port: "9107"}
-	if err := provider.setOwnedProxyUIStateWithWriter(context.Background(), device, nil, device.PlatformIdentityRef, current, desired, noProxyWrites(t)); err != nil {
+	if err := provider.setOwnedProxyUIState(context.Background(), device.PlatformIdentityRef, current, desired, noProxyWrites(t)); err != nil {
 		t.Fatalf("exact user endpoint should be accepted without a write: %v", err)
 	}
 	if _, ok := provider.loadProxyState(device.PlatformIdentityRef); ok {
@@ -570,9 +639,9 @@ func TestSetOwnedProxyPreservesExactUserEndpointWithoutState(t *testing.T) {
 
 func TestSetOwnedProxyTreatsManualFieldsWithoutCheckmarkAsUserOwned(t *testing.T) {
 	provider, device := proxyStateTestProvider(t)
-	current := proxyUIState{Manual: true, Host: "192.0.2.11", Port: "9108"}
+	current := proxyUIState{SSID: "test-network", Manual: true, Host: "192.0.2.11", Port: "9108"}
 	desired := proxyUIState{Configured: true, Manual: true, Host: "192.0.2.10", Port: "9107"}
-	err := provider.setOwnedProxyUIStateWithWriter(context.Background(), device, nil, device.PlatformIdentityRef, current, desired, noProxyWrites(t))
+	err := provider.setOwnedProxyUIState(context.Background(), device.PlatformIdentityRef, current, desired, noProxyWrites(t))
 	if err == nil || !strings.Contains(err.Error(), "IOS_PROXY_USER_CONFIGURATION_PRESENT") {
 		t.Fatalf("expected user-configuration protection, got %v", err)
 	}
@@ -580,19 +649,19 @@ func TestSetOwnedProxyTreatsManualFieldsWithoutCheckmarkAsUserOwned(t *testing.T
 
 func TestClearOwnedProxyWithoutStateDoesNotEraseExactEndpoint(t *testing.T) {
 	provider, device := proxyStateTestProvider(t)
-	current := proxyUIState{Manual: true, ModeVisible: true, Host: "192.0.2.10", Port: "9107"}
+	current := proxyUIState{SSID: "test-network", Manual: true, ModeVisible: true, Host: "192.0.2.10", Port: "9107"}
 	desired := proxyUIState{Configured: true, Manual: true, Host: "192.0.2.10", Port: "9107"}
-	if err := provider.clearOwnedProxyUIStateWithWriter(context.Background(), device, nil, device.PlatformIdentityRef, current, desired, noProxyWrites(t)); err != nil {
+	if err := provider.clearOwnedProxyUIState(context.Background(), device.PlatformIdentityRef, current, desired, noProxyWrites(t)); err != nil {
 		t.Fatalf("stateless exact endpoint must be preserved: %v", err)
 	}
 }
 
 func TestSetOwnedProxyWritesOffOriginalAndPersistsOwnership(t *testing.T) {
 	provider, device := proxyStateTestProvider(t)
-	current := proxyUIState{Off: true, ModeVisible: true}
+	current := proxyUIState{SSID: "test-network", Off: true, ModeVisible: true}
 	desired := proxyUIState{Configured: true, Manual: true, Host: "192.0.2.10", Port: "9107"}
 	var writes []proxyUIState
-	if err := provider.setOwnedProxyUIStateWithWriter(context.Background(), device, nil, device.PlatformIdentityRef, current, desired, recordingProxyWriter(&writes, nil)); err != nil {
+	if err := provider.setOwnedProxyUIState(context.Background(), device.PlatformIdentityRef, current, desired, recordingProxyWriter(&writes, nil)); err != nil {
 		t.Fatalf("write capture proxy: %v", err)
 	}
 	if len(writes) != 1 || writes[0].Host != desired.Host || writes[0].Port != desired.Port {
@@ -609,11 +678,11 @@ func TestSetOwnedProxyWritesOffOriginalAndPersistsOwnership(t *testing.T) {
 
 func TestSetOwnedProxyDoesNotPersistWhenWriteFails(t *testing.T) {
 	provider, device := proxyStateTestProvider(t)
-	current := proxyUIState{Off: true, ModeVisible: true}
+	current := proxyUIState{SSID: "test-network", Off: true, ModeVisible: true}
 	desired := proxyUIState{Configured: true, Manual: true, Host: "192.0.2.10", Port: "9107"}
 	var writes []proxyUIState
 	writeErr := errors.New("write failed")
-	if err := provider.setOwnedProxyUIStateWithWriter(context.Background(), device, nil, device.PlatformIdentityRef, current, desired, recordingProxyWriter(&writes, writeErr)); !errors.Is(err, writeErr) {
+	if err := provider.setOwnedProxyUIState(context.Background(), device.PlatformIdentityRef, current, desired, recordingProxyWriter(&writes, writeErr)); !errors.Is(err, writeErr) {
 		t.Fatalf("expected write failure, got %v", err)
 	}
 	if _, ok := provider.loadProxyState(device.PlatformIdentityRef); ok {
@@ -623,24 +692,24 @@ func TestSetOwnedProxyDoesNotPersistWhenWriteFails(t *testing.T) {
 
 func TestSetOwnedProxyAttemptsOriginalRollbackWhenWriteFails(t *testing.T) {
 	provider, device := proxyStateTestProvider(t)
-	current := proxyUIState{Off: true, ModeVisible: true}
+	current := proxyUIState{SSID: "test-network", Off: true, ModeVisible: true}
 	desired := proxyUIState{Configured: true, Manual: true, Host: "192.0.2.10", Port: "9107"}
 	writeErr := errors.New("write failed")
 	calls := 0
-	writer := func(_ context.Context, _ contracts.Device, _ func(string) (string, error), value proxyUIState) error {
+	writer := testProxyEditor(func(value proxyUIState) (string, error) {
 		calls++
 		if calls == 1 {
 			if !value.Manual || value.Host != desired.Host || value.Port != desired.Port {
 				t.Fatalf("first write should apply desired manual endpoint, got %+v", value)
 			}
-			return writeErr
+			return "applied", writeErr
 		}
 		if !value.Off {
 			t.Fatalf("rollback should restore original Off state, got %+v", value)
 		}
-		return nil
-	}
-	if err := provider.setOwnedProxyUIStateWithWriter(context.Background(), device, nil, device.PlatformIdentityRef, current, desired, writer); !errors.Is(err, writeErr) {
+		return "applied", nil
+	})
+	if err := provider.setOwnedProxyUIState(context.Background(), device.PlatformIdentityRef, current, desired, writer); !errors.Is(err, writeErr) {
 		t.Fatalf("expected write failure, got %v", err)
 	}
 	if calls != 2 {
@@ -651,12 +720,12 @@ func TestSetOwnedProxyAttemptsOriginalRollbackWhenWriteFails(t *testing.T) {
 func TestSetOwnedProxyReusesViloxEndpointAfterRestart(t *testing.T) {
 	provider, device := proxyStateTestProvider(t)
 	desired := proxyUIState{Configured: true, Manual: true, Host: "192.0.2.10", Port: "9107"}
-	state := deviceProxyState{OriginalMode: "off", WrittenHost: desired.Host, WrittenPort: desired.Port}
+	state := deviceProxyState{SSID: "test-network", OriginalMode: "off", WrittenHost: desired.Host, WrittenPort: desired.Port}
 	if err := provider.saveProxyState(device.PlatformIdentityRef, state); err != nil {
 		t.Fatal(err)
 	}
-	current := proxyUIState{Manual: true, ModeVisible: true, Host: desired.Host, Port: desired.Port}
-	if err := provider.setOwnedProxyUIStateWithWriter(context.Background(), device, nil, device.PlatformIdentityRef, current, desired, noProxyWrites(t)); err != nil {
+	current := proxyUIState{SSID: state.SSID, Manual: true, ModeVisible: true, Host: desired.Host, Port: desired.Port}
+	if err := provider.setOwnedProxyUIState(context.Background(), device.PlatformIdentityRef, current, desired, noProxyWrites(t)); err != nil {
 		t.Fatalf("owned endpoint should be idempotent after restart: %v", err)
 	}
 	if _, ok := provider.loadProxyState(device.PlatformIdentityRef); !ok {
@@ -667,13 +736,13 @@ func TestSetOwnedProxyReusesViloxEndpointAfterRestart(t *testing.T) {
 func TestClearOwnedProxyRestoresOriginalOff(t *testing.T) {
 	provider, device := proxyStateTestProvider(t)
 	desired := proxyUIState{Configured: true, Manual: true, Host: "192.0.2.10", Port: "9107"}
-	state := deviceProxyState{OriginalMode: "off", WrittenHost: desired.Host, WrittenPort: desired.Port}
+	state := deviceProxyState{SSID: "test-network", OriginalMode: "off", WrittenHost: desired.Host, WrittenPort: desired.Port}
 	if err := provider.saveProxyState(device.PlatformIdentityRef, state); err != nil {
 		t.Fatal(err)
 	}
-	current := proxyUIState{Manual: true, ModeVisible: true, Host: desired.Host, Port: desired.Port}
+	current := proxyUIState{SSID: state.SSID, Manual: true, ModeVisible: true, Host: desired.Host, Port: desired.Port}
 	var writes []proxyUIState
-	if err := provider.clearOwnedProxyUIStateWithWriter(context.Background(), device, nil, device.PlatformIdentityRef, current, desired, recordingProxyWriter(&writes, nil)); err != nil {
+	if err := provider.clearOwnedProxyUIState(context.Background(), device.PlatformIdentityRef, current, desired, recordingProxyWriter(&writes, nil)); err != nil {
 		t.Fatalf("clear owned proxy: %v", err)
 	}
 	if len(writes) != 1 || !writes[0].Off {
@@ -687,12 +756,12 @@ func TestClearOwnedProxyRestoresOriginalOff(t *testing.T) {
 func TestClearOwnedProxyKeepsUserChangedEndpointAndConsumesState(t *testing.T) {
 	provider, device := proxyStateTestProvider(t)
 	desired := proxyUIState{Configured: true, Manual: true, Host: "192.0.2.10", Port: "9107"}
-	state := deviceProxyState{OriginalMode: "off", WrittenHost: desired.Host, WrittenPort: desired.Port}
+	state := deviceProxyState{SSID: "test-network", OriginalMode: "off", WrittenHost: desired.Host, WrittenPort: desired.Port}
 	if err := provider.saveProxyState(device.PlatformIdentityRef, state); err != nil {
 		t.Fatal(err)
 	}
-	current := proxyUIState{Manual: true, ModeVisible: true, Host: "192.0.2.10", Port: "9200"}
-	if err := provider.clearOwnedProxyUIStateWithWriter(context.Background(), device, nil, device.PlatformIdentityRef, current, desired, noProxyWrites(t)); err != nil {
+	current := proxyUIState{SSID: state.SSID, Manual: true, ModeVisible: true, Host: "192.0.2.10", Port: "9200"}
+	if err := provider.clearOwnedProxyUIState(context.Background(), device.PlatformIdentityRef, current, desired, noProxyWrites(t)); err != nil {
 		t.Fatalf("user-changed endpoint should stop ownership cleanup without error: %v", err)
 	}
 	if _, ok := provider.loadProxyState(device.PlatformIdentityRef); ok {
@@ -703,14 +772,14 @@ func TestClearOwnedProxyKeepsUserChangedEndpointAndConsumesState(t *testing.T) {
 func TestClearOwnedProxyKeepsStateWhenRestoreWriteFails(t *testing.T) {
 	provider, device := proxyStateTestProvider(t)
 	desired := proxyUIState{Configured: true, Manual: true, Host: "192.0.2.10", Port: "9107"}
-	state := deviceProxyState{OriginalMode: "off", WrittenHost: desired.Host, WrittenPort: desired.Port}
+	state := deviceProxyState{SSID: "test-network", OriginalMode: "off", WrittenHost: desired.Host, WrittenPort: desired.Port}
 	if err := provider.saveProxyState(device.PlatformIdentityRef, state); err != nil {
 		t.Fatal(err)
 	}
-	current := proxyUIState{Manual: true, ModeVisible: true, Host: desired.Host, Port: desired.Port}
+	current := proxyUIState{SSID: state.SSID, Manual: true, ModeVisible: true, Host: desired.Host, Port: desired.Port}
 	writeErr := errors.New("restore failed")
 	var writes []proxyUIState
-	if err := provider.clearOwnedProxyUIStateWithWriter(context.Background(), device, nil, device.PlatformIdentityRef, current, desired, recordingProxyWriter(&writes, writeErr)); !errors.Is(err, writeErr) {
+	if err := provider.clearOwnedProxyUIState(context.Background(), device.PlatformIdentityRef, current, desired, recordingProxyWriter(&writes, writeErr)); !errors.Is(err, writeErr) {
 		t.Fatalf("expected restore failure, got %v", err)
 	}
 	if _, ok := provider.loadProxyState(device.PlatformIdentityRef); !ok {
@@ -721,13 +790,13 @@ func TestClearOwnedProxyKeepsStateWhenRestoreWriteFails(t *testing.T) {
 func TestClearOwnedProxyRestoresOriginalManualEndpoint(t *testing.T) {
 	provider, device := proxyStateTestProvider(t)
 	desired := proxyUIState{Configured: true, Manual: true, Host: "192.0.2.10", Port: "9107"}
-	state := deviceProxyState{OriginalMode: "manual", OriginalHost: "10.0.0.9", OriginalPort: "8080", WrittenHost: desired.Host, WrittenPort: desired.Port}
+	state := deviceProxyState{SSID: "test-network", OriginalMode: "manual", OriginalHost: "10.0.0.9", OriginalPort: "8080", WrittenHost: desired.Host, WrittenPort: desired.Port}
 	if err := provider.saveProxyState(device.PlatformIdentityRef, state); err != nil {
 		t.Fatal(err)
 	}
-	current := proxyUIState{Manual: true, ModeVisible: true, Host: desired.Host, Port: desired.Port}
+	current := proxyUIState{SSID: state.SSID, Manual: true, ModeVisible: true, Host: desired.Host, Port: desired.Port}
 	var writes []proxyUIState
-	if err := provider.clearOwnedProxyUIStateWithWriter(context.Background(), device, nil, device.PlatformIdentityRef, current, desired, recordingProxyWriter(&writes, nil)); err != nil {
+	if err := provider.clearOwnedProxyUIState(context.Background(), device.PlatformIdentityRef, current, desired, recordingProxyWriter(&writes, nil)); err != nil {
 		t.Fatalf("clear owned proxy to original manual endpoint: %v", err)
 	}
 	if len(writes) != 1 || !writes[0].Manual || writes[0].Host != "10.0.0.9" || writes[0].Port != "8080" {

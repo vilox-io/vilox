@@ -1059,41 +1059,62 @@ func (p *Provider) applyWLANProxy(ctx context.Context, d contracts.Device, host 
 	}
 	defer p.leaveSettings(ctx, d)
 	slog.InfoContext(ctx, "harmony proxy apply start", "deviceId", d.DeviceID, "host", host, "port", port)
-	network, err := p.openConnectedNetworkDetail(ctx, d, wlanNetwork{})
+	previous, pending := p.pendingWLANProxy(d.DeviceID)
+	network, err := p.openConnectedNetworkDetail(ctx, d, previous.network)
 	if err != nil {
 		return err
+	}
+	if pending && network != previous.network {
+		return errWLANProxyRestoreNetworkChanged
 	}
 	current, err := p.openWLANProxy(ctx, d)
 	if err != nil {
 		return err
 	}
 	next := wlanProxyState{manual: true, host: host, port: strconv.Itoa(port)}
+	if pending {
+		if current != previous.written {
+			p.forgetWLANProxy(d.DeviceID, previous)
+		} else if current != next {
+			return errors.New("HARMONY_PROXY_RESTORE_PENDING: the previous capture proxy is still configured on this WLAN")
+		}
+	}
 	if current == next {
 		slog.InfoContext(ctx, "harmony proxy already matches", "deviceId", d.DeviceID)
 		return nil
 	}
 	change := wlanProxyChange{network: network, original: current, written: next}
-	if unconfirmed, err := p.writeWLANProxy(ctx, d, network, current, next); err != nil {
-		if !unconfirmed {
-			return err
-		}
+	unconfirmed, err := p.writeWLANProxy(ctx, d, network, current, next)
+	if err == nil || unconfirmed || errors.Is(err, errWLANProxyRestoreNetworkChanged) {
+		p.proxyMu.Lock()
+		p.wlanProxies[d.DeviceID] = change
+		p.proxyMu.Unlock()
+	}
+	if unconfirmed {
 		// Capture has not recorded DeviceSet yet. Settle the possible write
 		// here while the listener is still available, including on cancellation.
 		restoreCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), wlanProxyTimeout)
 		defer cancel()
 		return errors.Join(err, p.restoreWLANProxy(restoreCtx, d, change))
 	}
-	p.proxyMu.Lock()
-	p.wlanProxies[d.DeviceID] = change
-	p.proxyMu.Unlock()
-	slog.InfoContext(ctx, "harmony proxy saved and read back", "deviceId", d.DeviceID, "host", host, "port", port)
-	return nil
+	if err == nil {
+		slog.InfoContext(ctx, "harmony proxy saved and read back", "deviceId", d.DeviceID, "host", host, "port", port)
+	}
+	return err
 }
 
-func (p *Provider) restoreWLANProxy(ctx context.Context, d contracts.Device, change wlanProxyChange) error {
+func (p *Provider) restoreWLANProxy(ctx context.Context, d contracts.Device, change wlanProxyChange) (result error) {
+	defer func() {
+		if result == nil || errors.Is(result, errWLANProxyRestoreValueChanged) {
+			p.forgetWLANProxy(d.DeviceID, change)
+		}
+	}()
 	current, err := p.readProxyOnWLAN(ctx, d, change.network)
 	if err != nil {
 		return err
+	}
+	if current == change.original {
+		return nil
 	}
 	if current != change.written {
 		slog.InfoContext(ctx, "harmony proxy changed since capture start", "deviceId", d.DeviceID)

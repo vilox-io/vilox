@@ -17,7 +17,13 @@ import (
 
 const settingsApp = "com.apple.Preferences"
 
+var (
+	errProxyNetworkChanged    = errors.New("IOS_PROXY_NETWORK_CHANGED")
+	errProxyNetworkUnverified = errors.New("IOS_WIFI_NETWORK_IDENTITY_UNVERIFIED")
+)
+
 type proxyUIState struct {
+	SSID        string
 	Configured  bool
 	Host        string
 	Port        string
@@ -25,6 +31,14 @@ type proxyUIState struct {
 	Auto        bool
 	Manual      bool
 	ModeVisible bool
+}
+
+type proxyEditor struct {
+	fill        func(context.Context, proxyUIState) error
+	saveCommand func() (contracts.NativeCommand, error)
+	submit      func(context.Context, contracts.NativeCommand) (contracts.NativeExecutionReply, error)
+	observe     func(context.Context) (providers.RawObservation, error)
+	open        func(context.Context, string, func(proxyUIState) error) error
 }
 
 // SetDeviceProxyWithSequence configures the current Wi-Fi network through the
@@ -101,6 +115,10 @@ func (p *Provider) configureWiFiProxy(ctx context.Context, device contracts.Devi
 	if err != nil {
 		return err
 	}
+	previous, _, err := p.readProxyState(identity)
+	if err != nil {
+		return err
+	}
 	// The execute registry derives each native command's remaining budget from
 	// the context. API/manual capture callers often have no deadline at all,
 	// so the device-control flow owns one bounded budget for the whole Settings
@@ -135,17 +153,38 @@ func (p *Provider) configureWiFiProxy(ctx context.Context, device contracts.Devi
 	if err := p.activateSettings(ctx, device, nextSequence); err != nil {
 		return err
 	}
+	editor := proxyEditor{
+		fill: func(ctx context.Context, target proxyUIState) error {
+			return p.fillProxyEditor(ctx, device, nextSequence, target)
+		},
+		saveCommand: func() (contracts.NativeCommand, error) {
+			selector := saveProxySelector()
+			verify := map[string]any{"kind": "gone", "selector": selector}
+			return settingsCommand(device, nextSequence, "save-proxy", selectorTarget(selector), map[string]any{"kind": "tap"}, verify, 8*time.Second)
+		},
+		submit: func(ctx context.Context, command contracts.NativeCommand) (contracts.NativeExecutionReply, error) {
+			return p.executeSettingsCommand(ctx, device, command, "save-proxy")
+		},
+		observe: func(ctx context.Context) (providers.RawObservation, error) {
+			return p.observeSettings(ctx, device)
+		},
+		open: func(ctx context.Context, ssid string, edit func(proxyUIState) error) error {
+			return p.withWiFiProxyEditor(ctx, device, nextSequence, ssid, edit)
+		},
+	}
+	return editor.open(ctx, previous.SSID, func(current proxyUIState) error {
+		if clear {
+			return p.clearOwnedProxyUIState(ctx, identity, current, desired, editor)
+		}
+		return p.setOwnedProxyUIState(ctx, identity, current, desired, editor)
+	})
+}
+
+func (p *Provider) withWiFiProxyEditor(ctx context.Context, device contracts.Device, nextSequence func(string) (string, error), expectedSSID string, edit func(proxyUIState) error) error {
 	page, err := p.observeSettings(ctx, device)
 	if err != nil {
 		return err
 	}
-	// iOS Settings remembers the user's last location. A previous capture or a
-	// manual visit can leave the device already inside a network detail page
-	// or even the proxy editor. That detail page carries no machine-readable
-	// SSID proof that it belongs to the currently connected network, so it
-	// cannot be trusted as a capture entry. Deterministically navigate back
-	// to the Wi-Fi list first, then re-enter through the selected network's
-	// detail accessory — the only proof chain available.
 	for depth := 0; depth < 4 && !settingsWiFiListVisible(page) && !settingsRootVisible(page); depth++ {
 		if !backButtonVisible(page) {
 			break
@@ -190,6 +229,13 @@ func (p *Provider) configureWiFiProxy(ctx context.Context, device contracts.Devi
 	if !settingsWiFiListVisible(page) {
 		return errors.New("IOS_WIFI_PAGE_UNAVAILABLE")
 	}
+	ssid := connectedNetworkSSID(page)
+	if ssid == "" {
+		return errProxyNetworkUnverified
+	}
+	if expectedSSID != "" && ssid != expectedSSID {
+		return errProxyNetworkChanged
+	}
 	detail := connectedNetworkDetailEntry(page)
 	if detail == nil {
 		return errors.New("IOS_WIFI_DETAIL_ENTRY_UNAVAILABLE")
@@ -203,6 +249,9 @@ func (p *Provider) configureWiFiProxy(ctx context.Context, device contracts.Devi
 	}
 	if !networkDetailVisible(page) {
 		return errors.New("IOS_WIFI_NETWORK_DETAIL_UNAVAILABLE")
+	}
+	if err := verifyProxyNetwork(page, ssid, false); err != nil {
+		return err
 	}
 	// The network detail table virtualizes its lower rows and iOS may expose
 	// their static text before the owning cell is actually visible. Target the
@@ -231,6 +280,9 @@ func (p *Provider) configureWiFiProxy(ctx context.Context, device contracts.Devi
 	if err != nil {
 		return err
 	}
+	if err := verifyProxyNetwork(page, ssid, true); err != nil {
+		return err
+	}
 	current, ok := readProxyUIState(page)
 	if !ok {
 		return errors.New("IOS_PROXY_PAGE_UNAVAILABLE")
@@ -238,69 +290,64 @@ func (p *Provider) configureWiFiProxy(ctx context.Context, device contracts.Devi
 	if current.Auto {
 		return errors.New("IOS_PROXY_USER_CONFIGURATION_PRESENT")
 	}
-	if !current.Off && !current.Manual {
+	if current.Off == current.Manual {
 		return errors.New("IOS_PROXY_MODE_STATE_UNAVAILABLE")
 	}
-	if !current.ModeVisible {
-		if clear {
-			return errors.New("IOS_PROXY_MODE_STATE_UNAVAILABLE")
-		}
-		// Manual rows do not always expose a machine-readable checkmark. When
-		// fields are present, Manual is the only mode that can own them; treat
-		// those fields as stronger evidence than a missing selected fact.
-		if current.Host != "" || current.Port != "" {
-			current.Manual = true
-		} else {
-			return errors.New("IOS_PROXY_MODE_STATE_UNAVAILABLE")
-		}
-	}
-	if clear {
-		return p.clearOwnedProxyUIState(ctx, device, nextSequence, identity, current, desired)
-	}
-	return p.setOwnedProxyUIState(ctx, device, nextSequence, identity, current, desired)
+	current.SSID = ssid
+	return edit(current)
 }
 
 func proxyEndpointMatches(state proxyUIState, host, port string) bool {
 	return state.Host == host && state.Port == port
 }
 
+func checkProxySnapshot(state deviceProxyState, current proxyUIState) error {
+	if current.SSID == "" {
+		return errProxyNetworkUnverified
+	}
+	if state.SSID != current.SSID {
+		return errProxyNetworkChanged
+	}
+	if !current.ModeVisible || current.Auto || current.Off == current.Manual {
+		return errors.New("IOS_PROXY_MODE_STATE_UNAVAILABLE")
+	}
+	if current.Manual && (current.Host == "" || current.Port == "") {
+		return errors.New("IOS_PROXY_VALUE_UNVERIFIED")
+	}
+	return nil
+}
+
 func proxyStateMatchesCurrent(state deviceProxyState, current proxyUIState) bool {
 	return current.Manual && proxyEndpointMatches(current, state.WrittenHost, state.WrittenPort)
 }
 
-func (p *Provider) setOwnedProxyUIState(ctx context.Context, device contracts.Device, nextSequence func(string) (string, error), identity string, current, desired proxyUIState) error {
-	return p.setOwnedProxyUIStateWithWriter(ctx, device, nextSequence, identity, current, desired, p.writeProxyUIState)
-}
-
-func (p *Provider) setOwnedProxyUIStateWithWriter(ctx context.Context, device contracts.Device, nextSequence func(string) (string, error), identity string, current, desired proxyUIState, write func(context.Context, contracts.Device, func(string) (string, error), proxyUIState) error) error {
-	state, hadState := p.loadProxyState(identity)
-	if hadState && proxyStateMatchesCurrent(state, current) {
-		if proxyEndpointMatches(current, desired.Host, desired.Port) {
-			return nil
-		}
-		return errors.New("IOS_PROXY_USER_CONFIGURATION_PRESENT")
-	}
-	exact := current.Manual && proxyEndpointMatches(current, desired.Host, desired.Port)
-	if exact && !hadState {
-		// A matching endpoint without ownership proof is user-owned. Capture may
-		// consume it, but teardown must not turn it off.
-		return nil
-	}
-	if exact {
-		if err := p.deleteProxyState(identity); err != nil {
-			return err
-		}
-		return nil
+func (p *Provider) setOwnedProxyUIState(ctx context.Context, identity string, current, desired proxyUIState, editor proxyEditor) error {
+	state, hadState, err := p.readProxyState(identity)
+	if err != nil {
+		return err
 	}
 	if hadState {
+		if err := checkProxySnapshot(state, current); err != nil {
+			return err
+		}
+		if proxyStateMatchesCurrent(state, current) {
+			if proxyEndpointMatches(current, desired.Host, desired.Port) {
+				return nil
+			}
+			return errors.New("IOS_PROXY_USER_CONFIGURATION_PRESENT")
+		}
 		if err := p.deleteProxyState(identity); err != nil {
 			return err
 		}
+	}
+	if current.Manual && proxyEndpointMatches(current, desired.Host, desired.Port) {
+		return nil
 	}
 	if !manualProxyWriteAllowed(current, desired) {
 		return errors.New("IOS_PROXY_USER_CONFIGURATION_PRESENT")
 	}
 	original := deviceProxyState{
+		SSID:         current.SSID,
 		OriginalMode: "manual",
 		OriginalHost: current.Host,
 		OriginalPort: current.Port,
@@ -310,35 +357,46 @@ func (p *Provider) setOwnedProxyUIStateWithWriter(ctx context.Context, device co
 	if current.Off {
 		original.OriginalMode = "off"
 	}
-	writeErr := write(ctx, device, nextSequence, desired)
-	if writeErr != nil {
-		rollback := proxyUIState{Configured: true, Manual: true, Host: current.Host, Port: current.Port}
-		if current.Off {
-			rollback = proxyUIState{Off: true}
-		}
-		if rollback.Off || rollback.Host != "" && rollback.Port != "" {
-			rollbackCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
-			rollbackErr := write(rollbackCtx, device, nextSequence, rollback)
-			cancel()
-			if rollbackErr != nil {
-				return errors.Join(writeErr, fmt.Errorf("IOS_PROXY_ROLLBACK_FAILED: %w", rollbackErr))
-			}
-		}
-		// Ownership is recorded only after the device write is proven. A crash
-		// between writing and recording can leave an unclaimed endpoint, which
-		// is deliberately preserved as potentially user-owned rather than
-		// erased by a later teardown.
-		return writeErr
+	desired.SSID = current.SSID
+	save, err := editor.prepare(ctx, desired)
+	if err != nil {
+		return err
 	}
-	return p.saveProxyState(identity, original)
+	if err := p.saveProxyState(identity, original); err != nil {
+		return err
+	}
+	effect, saveErr := editor.save(ctx, save, desired)
+	if effect == "not_applied" {
+		return errors.Join(saveErr, p.deleteProxyState(identity))
+	}
+	if saveErr == nil || effect != "applied" || errors.Is(saveErr, errProxyNetworkChanged) || errors.Is(saveErr, errProxyNetworkUnverified) {
+		return saveErr
+	}
+	rollbackCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
+	err = editor.open(rollbackCtx, original.SSID, func(saved proxyUIState) error {
+		if err := checkProxySnapshot(original, saved); err != nil {
+			return err
+		}
+		if saved.Off && original.OriginalMode == "off" {
+			return p.deleteProxyState(identity)
+		}
+		if !proxyStateMatchesCurrent(original, saved) {
+			return errors.New("IOS_PROXY_USER_CONFIGURATION_PRESENT")
+		}
+		return p.restoreProxy(rollbackCtx, identity, original, editor)
+	})
+	if err != nil {
+		return errors.Join(saveErr, fmt.Errorf("IOS_PROXY_ROLLBACK_FAILED: %w", err))
+	}
+	return saveErr
 }
 
-func (p *Provider) clearOwnedProxyUIState(ctx context.Context, device contracts.Device, nextSequence func(string) (string, error), identity string, current, desired proxyUIState) error {
-	return p.clearOwnedProxyUIStateWithWriter(ctx, device, nextSequence, identity, current, desired, p.writeProxyUIState)
-}
-
-func (p *Provider) clearOwnedProxyUIStateWithWriter(ctx context.Context, device contracts.Device, nextSequence func(string) (string, error), identity string, current, desired proxyUIState, write func(context.Context, contracts.Device, func(string) (string, error), proxyUIState) error) error {
-	state, hadState := p.loadProxyState(identity)
+func (p *Provider) clearOwnedProxyUIState(ctx context.Context, identity string, current, desired proxyUIState, editor proxyEditor) error {
+	state, hadState, err := p.readProxyState(identity)
+	if err != nil {
+		return err
+	}
 	if !hadState {
 		// An exact Manual endpoint without the ownership record is ambiguous in
 		// iOS Settings. Failing closed preserves a pre-existing user endpoint;
@@ -346,30 +404,33 @@ func (p *Provider) clearOwnedProxyUIStateWithWriter(ctx context.Context, device 
 		// string and a port allocation.
 		return nil
 	}
+	if err := checkProxySnapshot(state, current); err != nil {
+		return err
+	}
 	if !proxyEndpointMatches(desired, state.WrittenHost, state.WrittenPort) {
 		// This stop belongs to another capture allocation. Never use it to
 		// erase or restore state owned by a different listener.
 		return nil
 	}
-	if !current.Manual || !proxyStateMatchesCurrent(state, current) {
+	if !proxyStateMatchesCurrent(state, current) {
 		// Either capture was already turned off or the user changed the fields
 		// during capture. Both are newer device facts; consume only the stale
 		// ownership record.
 		return p.deleteProxyState(identity)
 	}
-	restore := proxyUIState{Configured: true, Manual: true, Host: state.OriginalHost, Port: state.OriginalPort}
-	if state.OriginalMode == "off" {
-		restore = proxyUIState{Off: true}
-	} else if state.OriginalHost == "" || state.OriginalPort == "" {
-		// iOS does not reliably distinguish "Manual with empty fields" from
-		// Off in the edit page once the proxy is later rewritten. Do not invent
-		// a user value: keep the ownership record and fail closed so the next
-		// lifecycle can surface this instead of silently choosing Off/Manual.
-		return errors.New("IOS_PROXY_ORIGINAL_STATE_UNSUPPORTED")
+	return p.restoreProxy(ctx, identity, state, editor)
+}
+
+func (p *Provider) restoreProxy(ctx context.Context, identity string, state deviceProxyState, editor proxyEditor) error {
+	restore, err := state.originalProxy()
+	if err != nil {
+		return err
 	}
-	if err := write(ctx, device, nextSequence, restore); err != nil {
-		// Keep the ownership record when the restore could not be proven; the
-		// next capture lifecycle can still recognise and retry it.
+	save, err := editor.prepare(ctx, restore)
+	if err != nil {
+		return err
+	}
+	if _, err := editor.save(ctx, save, restore); err != nil {
 		return err
 	}
 	return p.deleteProxyState(identity)
@@ -502,9 +563,18 @@ func selectorTarget(selector any) map[string]any {
 }
 
 func (p *Provider) actSettingsWithTarget(ctx context.Context, device contracts.Device, nextSequence func(string) (string, error), stage string, target map[string]any, action map[string]any, verify map[string]any, timeout time.Duration) error {
-	sequence, err := nextSequence(device.DeviceID)
+	command, err := settingsCommand(device, nextSequence, stage, target, action, verify, timeout)
 	if err != nil {
 		return err
+	}
+	_, err = p.executeSettingsCommand(ctx, device, command, stage)
+	return err
+}
+
+func settingsCommand(device contracts.Device, nextSequence func(string) (string, error), stage string, target map[string]any, action map[string]any, verify map[string]any, timeout time.Duration) (contracts.NativeCommand, error) {
+	sequence, err := nextSequence(device.DeviceID)
+	if err != nil {
+		return contracts.NativeCommand{}, err
 	}
 	params := map[string]any{
 		"app":              settingsApp,
@@ -519,7 +589,7 @@ func (p *Provider) actSettingsWithTarget(ctx context.Context, device contracts.D
 	if verify != nil {
 		params["verify"] = verify
 	}
-	reply, err := p.Registry.ExecuteDiagnostic(ctx, device, contracts.NativeCommand{
+	return contracts.NativeCommand{
 		ProtocolVersion: contracts.NativeProtocolVersion,
 		RequestID:       "ios-proxy-" + stage + "-" + sequence,
 		SessionID:       device.SessionID,
@@ -527,14 +597,18 @@ func (p *Provider) actSettingsWithTarget(ctx context.Context, device contracts.D
 		Operation:       "act",
 		Params:          params,
 		TimeoutMs:       timeout.Milliseconds(),
-	})
+	}, nil
+}
+
+func (p *Provider) executeSettingsCommand(ctx context.Context, device contracts.Device, command contracts.NativeCommand, stage string) (contracts.NativeExecutionReply, error) {
+	reply, err := p.Registry.ExecuteDiagnostic(ctx, device, command)
 	if err != nil {
-		return err
+		return reply, err
 	}
 	if err := completedReply(reply, "IOS_PROXY_STEP_FAILED"); err != nil {
-		return fmt.Errorf("%w: %s", err, stage)
+		return reply, fmt.Errorf("%w: %s", err, stage)
 	}
-	return nil
+	return reply, nil
 }
 
 func completedReply(reply contracts.NativeExecutionReply, fallback string) error {
@@ -666,41 +740,78 @@ func editableFieldSelector(zh, en string) any {
 	}}
 }
 
-func (p *Provider) writeProxyUIState(ctx context.Context, device contracts.Device, nextSequence func(string) (string, error), desired proxyUIState) error {
+func (p *Provider) fillProxyEditor(ctx context.Context, device contracts.Device, nextSequence func(string) (string, error), desired proxyUIState) error {
 	if desired.Off {
-		if err := p.tapSettings(ctx, device, nextSequence, "select-proxy-off", offProxySelector(), 8*time.Second); err != nil {
-			return err
-		}
-	} else {
-		// Initial setup is already on Manual when the user owns an endpoint;
-		// tapping the row again is harmless but unnecessary. Restore is the
-		// reverse direction (often from Off) and must make the mode explicit.
-		if desired.Manual {
-			if err := p.tapSettings(ctx, device, nextSequence, "select-proxy-manual", manualProxySelector(), 8*time.Second); err != nil {
-				return err
-			}
-		}
-		if err := p.typeSettings(ctx, device, nextSequence, "type-proxy-host", serverFieldSelector(), desired.Host, 8*time.Second); err != nil {
-			return err
-		}
-		if err := p.typeSettings(ctx, device, nextSequence, "type-proxy-port", portFieldSelector(), desired.Port, 8*time.Second); err != nil {
-			return err
-		}
+		return p.tapSettings(ctx, device, nextSequence, "select-proxy-off", offProxySelector(), 8*time.Second)
 	}
-	// The runner's completed reply only proves the tap was delivered. iOS
-	// animates the editor away after Save, so admission must wait until the
-	// editor's own 保存 button is actually gone before the detail page can
-	// be trusted as the post-write evidence source.
-	saveVerify := map[string]any{"kind": "gone", "selector": map[string]any{"kind": "or", "locators": []any{
-		map[string]any{"role": "button", "text": "保存"},
-		map[string]any{"role": "button", "text": "存储"},
-		map[string]any{"role": "button", "text": "Save"},
-	}}}
-	if err := p.actSettings(ctx, device, nextSequence, "save-proxy", saveProxySelector(), map[string]any{"kind": "tap"}, saveVerify, 8*time.Second); err != nil {
+	if err := p.tapSettings(ctx, device, nextSequence, "select-proxy-manual", manualProxySelector(), 8*time.Second); err != nil {
 		return err
 	}
-	page, err := p.observeSettings(ctx, device)
+	if err := p.typeSettings(ctx, device, nextSequence, "type-proxy-host", serverFieldSelector(), desired.Host, 8*time.Second); err != nil {
+		return err
+	}
+	return p.typeSettings(ctx, device, nextSequence, "type-proxy-port", portFieldSelector(), desired.Port, 8*time.Second)
+}
+
+func (editor proxyEditor) prepare(ctx context.Context, desired proxyUIState) (contracts.NativeCommand, error) {
+	if desired.SSID == "" {
+		return contracts.NativeCommand{}, errProxyNetworkUnverified
+	}
+	if err := editor.fill(ctx, desired); err != nil {
+		return contracts.NativeCommand{}, err
+	}
+	page, err := editor.observe(ctx)
 	if err != nil {
+		return contracts.NativeCommand{}, err
+	}
+	if err := verifyProxyNetwork(page, desired.SSID, true); err != nil {
+		return contracts.NativeCommand{}, err
+	}
+	draft, ok := readProxyUIState(page)
+	if !ok || draft.Auto || draft.Manual != desired.Manual || draft.Off != desired.Off || desired.Manual && !proxyEndpointMatches(draft, desired.Host, desired.Port) {
+		return contracts.NativeCommand{}, errors.New("IOS_PROXY_DRAFT_MISMATCH")
+	}
+	return editor.saveCommand()
+}
+
+func proxySaveEffect(reply contracts.NativeExecutionReply, err error) string {
+	if reply.Act != nil {
+		return reply.Act.Effect
+	}
+	var transport *providers.TransportError
+	if err == providers.ErrNativeBindingUnavailable || errors.As(err, &transport) && !transport.Written {
+		return "not_applied"
+	}
+	return "unknown"
+}
+
+func (editor proxyEditor) save(ctx context.Context, command contracts.NativeCommand, desired proxyUIState) (string, error) {
+	reply, err := editor.submit(ctx, command)
+	effect := proxySaveEffect(reply, err)
+	switch effect {
+	case "not_applied":
+		if err == nil {
+			err = errors.New("IOS_PROXY_NOT_APPLIED")
+		}
+	case "applied":
+		if err == nil {
+			err = editor.verifySaved(ctx, desired)
+		}
+	default:
+		if err != nil {
+			return "unknown", fmt.Errorf("IOS_PROXY_SAVE_UNCONFIRMED: %w", err)
+		}
+		return "unknown", errors.New("IOS_PROXY_SAVE_UNCONFIRMED")
+	}
+	return effect, err
+}
+
+func (editor proxyEditor) verifySaved(ctx context.Context, desired proxyUIState) error {
+	page, err := editor.observe(ctx)
+	if err != nil {
+		return err
+	}
+	if err := verifyProxyNetwork(page, desired.SSID, false); err != nil {
 		return err
 	}
 	// iOS pops back to the network detail page after Save. The detail row's
@@ -717,13 +828,10 @@ func (p *Provider) writeProxyUIState(ctx context.Context, device contracts.Devic
 	if !ok {
 		return errors.New("IOS_PROXY_WRITE_UNVERIFIED")
 	}
-	if desired.Off && summary.Off {
-		return nil
+	if summary.Off != desired.Off || summary.Manual != desired.Manual {
+		return errors.New("IOS_PROXY_NOT_APPLIED")
 	}
-	if !desired.Off && summary.Manual {
-		return nil
-	}
-	return errors.New("IOS_PROXY_NOT_APPLIED")
+	return nil
 }
 
 func flattenTree(nodes []contracts.UINode) []contracts.UINode {
@@ -838,6 +946,76 @@ func backButtonSelector() any {
 	return map[string]any{"id": "BackButton", "enabled": true}
 }
 
+func connectedNetworkCell(page providers.RawObservation) *contracts.UINode {
+	var selected *contracts.UINode
+	for _, node := range flattenTree(page.Tree) {
+		if !nodeVisible(node) || node.Role == nil || *node.Role != "cell" || node.Selected == nil || !*node.Selected {
+			continue
+		}
+		if selected != nil {
+			return nil
+		}
+		selected = &node
+	}
+	return selected
+}
+
+func connectedNetworkSSID(page providers.RawObservation) string {
+	cell := connectedNetworkCell(page)
+	if cell == nil {
+		return ""
+	}
+	var ssid string
+	for _, child := range cell.Children {
+		if !nodeVisible(child) || child.TypeName != "staticText" || child.Text == "" {
+			continue
+		}
+		if cell.Text != child.Text && !strings.HasPrefix(cell.Text, child.Text+", ") {
+			continue
+		}
+		if ssid != "" {
+			return ""
+		}
+		ssid = child.Text
+	}
+	return ssid
+}
+
+func verifyProxyNetwork(page providers.RawObservation, ssid string, editor bool) error {
+	var observed string
+	for _, bar := range flattenTree(page.Tree) {
+		if !nodeVisible(bar) || bar.TypeName != "navigationBar" {
+			continue
+		}
+		if editor && bar.ID != "配置代理" && bar.ID != "Configure Proxy" {
+			return errProxyNetworkUnverified
+		}
+		for _, child := range bar.Children {
+			if !nodeVisible(child) {
+				continue
+			}
+			if editor {
+				if child.ID != "BackButton" || child.Role == nil || *child.Role != "button" {
+					continue
+				}
+			} else if child.TypeName != "staticText" || child.Text != bar.ID {
+				continue
+			}
+			if observed != "" || child.Text == "" {
+				return errProxyNetworkUnverified
+			}
+			observed = child.Text
+		}
+	}
+	if observed == "" || ssid == "" {
+		return errProxyNetworkUnverified
+	}
+	if observed != ssid {
+		return errProxyNetworkChanged
+	}
+	return nil
+}
+
 // connectedNetworkDetailEntry returns the centre of the connected network's
 // detail accessory in capture pixels. iOS 26 exposes the ⓘ button with
 // enabled=true but visible=false because XCTest marks the transparent hit
@@ -846,26 +1024,21 @@ func backButtonSelector() any {
 // and the runner point transform share the same physical-pixel space, so no
 // scaling is needed here.
 func connectedNetworkDetailEntry(page providers.RawObservation) []float64 {
-	nodes := flattenTree(page.Tree)
-	for _, node := range nodes {
-		if !nodeVisible(node) || node.Role == nil || *node.Role != "cell" || node.Selected == nil || !*node.Selected {
+	cell := connectedNetworkCell(page)
+	if cell == nil {
+		return nil
+	}
+	var point []float64
+	for _, child := range flattenTree(cell.Children) {
+		if !childVisibleText(child, "更多信息", "More Info") {
 			continue
 		}
-		for _, child := range flattenTree(node.Children) {
-			if childVisibleText(child, "更多信息", "More Info") {
-				if len(child.Bounds) != 4 {
-					return nil
-				}
-				if child.Bounds[2]-child.Bounds[0] <= 0 || child.Bounds[3]-child.Bounds[1] <= 0 {
-					return nil
-				}
-				x := float64(child.Bounds[0]+child.Bounds[2]) / 2
-				y := float64(child.Bounds[1]+child.Bounds[3]) / 2
-				return []float64{x, y}
-			}
+		if point != nil || len(child.Bounds) != 4 || child.Bounds[2] <= child.Bounds[0] || child.Bounds[3] <= child.Bounds[1] {
+			return nil
 		}
+		point = []float64{float64(child.Bounds[0]+child.Bounds[2]) / 2, float64(child.Bounds[1]+child.Bounds[3]) / 2}
 	}
-	return nil
+	return point
 }
 
 // configureProxyCell locates the cell owning the 配置代理 row. It is the

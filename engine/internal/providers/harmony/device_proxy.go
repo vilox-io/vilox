@@ -74,14 +74,24 @@ func proxyAddress(address string) (string, int, error) {
 	return host, port, nil
 }
 
-func (p *Provider) ClearDeviceProxy(ctx context.Context, d contracts.Device) error {
+func (p *Provider) pendingWLANProxy(deviceID string) (wlanProxyChange, bool) {
 	p.proxyMu.Lock()
-	change, written := p.wlanProxies[d.DeviceID]
-	delete(p.wlanProxies, d.DeviceID)
-	p.proxyMu.Unlock()
+	defer p.proxyMu.Unlock()
+	change, ok := p.wlanProxies[deviceID]
+	return change, ok
+}
 
+func (p *Provider) forgetWLANProxy(deviceID string, change wlanProxyChange) {
+	p.proxyMu.Lock()
+	defer p.proxyMu.Unlock()
+	if p.wlanProxies[deviceID] == change {
+		delete(p.wlanProxies, deviceID)
+	}
+}
+
+func (p *Provider) ClearDeviceProxy(ctx context.Context, d contracts.Device) error {
 	var restoreErr error
-	if written {
+	if change, pending := p.pendingWLANProxy(d.DeviceID); pending {
 		restoreCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), wlanProxyTimeout)
 		defer cancel()
 		defer p.leaveSettings(restoreCtx, d)

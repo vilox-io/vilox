@@ -4,12 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"net/netip"
 	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -38,6 +40,7 @@ type macProxySnapshot struct {
 	Secure     macProxySetting `json:"secure"`
 	Socks      macProxySetting `json:"socks"`
 	Exceptions []string        `json:"exceptions,omitempty"`
+	Uncertain  []string        `json:"uncertain,omitempty"`
 }
 
 var runMacCommand = func(ctx context.Context, name string, args ...string) ([]byte, error) {
@@ -184,8 +187,13 @@ func lanAddressRoutable(ip netip.Addr) bool {
 	return true
 }
 
-func parseMacProxySetting(output []byte) macProxySetting {
+func readMacProxySetting(ctx context.Context, service, kind string) (macProxySetting, error) {
+	output, err := runMacCommand(ctx, "/usr/sbin/networksetup", "-get"+kind, service)
+	if err != nil {
+		return macProxySetting{}, err
+	}
 	var setting macProxySetting
+	var hasState, hasServer, hasPort bool
 	for _, line := range strings.Split(string(output), "\n") {
 		key, value, ok := strings.Cut(line, ":")
 		if !ok {
@@ -194,14 +202,44 @@ func parseMacProxySetting(output []byte) macProxySetting {
 		value = strings.TrimSpace(value)
 		switch strings.TrimSpace(key) {
 		case "Enabled":
+			hasState = value == "Yes" || value == "No"
 			setting.Enabled = value == "Yes"
 		case "Server":
+			hasServer = true
 			setting.Server = value
 		case "Port":
-			setting.Port, _ = strconv.Atoi(value)
+			setting.Port, err = strconv.Atoi(value)
+			hasPort = err == nil
 		}
 	}
-	return setting
+	if !hasState || !hasServer || !hasPort {
+		return macProxySetting{}, fmt.Errorf("MAC_PROXY_SETTING_INVALID: %s", kind)
+	}
+	return setting, nil
+}
+
+func (snapshot *macProxySnapshot) readSettings(ctx context.Context) error {
+	var err error
+	if snapshot.Web, err = readMacProxySetting(ctx, snapshot.Service, "webproxy"); err != nil {
+		return err
+	}
+	if snapshot.Secure, err = readMacProxySetting(ctx, snapshot.Service, "securewebproxy"); err != nil {
+		return err
+	}
+	snapshot.Socks, err = readMacProxySetting(ctx, snapshot.Service, "socksfirewallproxy")
+	return err
+}
+
+func writeMacProxySnapshot(path string, snapshot *macProxySnapshot) error {
+	file, err := os.CreateTemp(filepath.Dir(path), ".mac-system-proxy-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(file.Name())
+	if err := errors.Join(json.NewEncoder(file).Encode(snapshot), file.Close()); err != nil {
+		return err
+	}
+	return os.Rename(file.Name(), path)
 }
 
 // applyMacProxySetting writes the saved endpoint before the state, including
@@ -220,64 +258,30 @@ func applyMacProxySetting(ctx context.Context, service, kind string, setting mac
 	return err
 }
 
-// EnableMacSystemProxy points the primary service's HTTP, HTTPS and SOCKS
-// proxy slots at 127.0.0.1:port. The current settings are the original only
-// when they are not Vilox's own endpoint; a leftover Vilox endpoint is
-// reported instead of being recorded as the original.
-func EnableMacSystemProxy(ctx context.Context, stateDir string, port int) error {
+func (n *Netplane) enableMacSystemProxy(ctx context.Context, device *captureDevice) error {
+	stateDir, port := n.DB.Root, device.Port
 	service, err := primaryNetworkService(ctx)
 	if err != nil {
 		return err
 	}
-	web, err := runMacCommand(ctx, "/usr/sbin/networksetup", "-getwebproxy", service)
-	if err != nil {
-		return err
-	}
-	secure, err := runMacCommand(ctx, "/usr/sbin/networksetup", "-getsecurewebproxy", service)
-	if err != nil {
-		return err
-	}
-	socks, err := runMacCommand(ctx, "/usr/sbin/networksetup", "-getsocksfirewallproxy", service)
-	if err != nil {
+	snapshot := macProxySnapshot{Service: service, Port: port}
+	if err := snapshot.readSettings(ctx); err != nil {
 		return err
 	}
 	scutilOutput, err := runMacCommand(ctx, "/usr/sbin/scutil", "--proxy")
 	if err != nil {
 		return err
 	}
-	snapshot := macProxySnapshot{
-		Service:    service,
-		Port:       port,
-		Web:        parseMacProxySetting(web),
-		Secure:     parseMacProxySetting(secure),
-		Socks:      parseMacProxySetting(socks),
-		Exceptions: parseSystemProxyExceptions(scutilOutput),
-	}
+	snapshot.Exceptions = parseSystemProxyExceptions(scutilOutput)
 	if macProxySettingIsVilox(snapshot.Web, port) || macProxySettingIsVilox(snapshot.Secure, port) || macProxySettingIsVilox(snapshot.Socks, port) {
 		if err := RestoreMacSystemProxy(ctx, stateDir); err != nil {
 			return err
 		}
-		web, err = runMacCommand(ctx, "/usr/sbin/networksetup", "-getwebproxy", service)
-		if err != nil {
+		if err := snapshot.readSettings(ctx); err != nil {
 			return err
 		}
-		secure, err = runMacCommand(ctx, "/usr/sbin/networksetup", "-getsecurewebproxy", service)
-		if err != nil {
-			return err
-		}
-		socks, err = runMacCommand(ctx, "/usr/sbin/networksetup", "-getsocksfirewallproxy", service)
-		if err != nil {
-			return err
-		}
-		snapshot.Web = parseMacProxySetting(web)
-		snapshot.Secure = parseMacProxySetting(secure)
-		snapshot.Socks = parseMacProxySetting(socks)
 	}
-	raw, err := json.Marshal(snapshot)
-	if err != nil {
-		return err
-	}
-	if err = os.WriteFile(filepath.Join(stateDir, macProxyFile), raw, 0o600); err != nil {
+	if err := writeMacProxySnapshot(filepath.Join(stateDir, macProxyFile), &snapshot); err != nil {
 		return err
 	}
 	macProxyOwned.Lock()
@@ -286,10 +290,13 @@ func EnableMacSystemProxy(ctx context.Context, stateDir string, port int) error 
 	own := macProxySetting{Enabled: true, Server: "127.0.0.1", Port: port}
 	for _, kind := range []string{"webproxy", "securewebproxy", "socksfirewallproxy"} {
 		if err = applyMacProxySetting(ctx, service, kind, own); err != nil {
-			return errors.Join(err, RestoreMacSystemProxy(context.WithoutCancel(ctx), stateDir))
+			break
 		}
 	}
-	return nil
+	n.capture.mu.Lock()
+	n.capture.macProxyOwner = device
+	n.capture.mu.Unlock()
+	return err
 }
 
 // A disabled setting is not in effect, so its leftover endpoint (networksetup
@@ -301,55 +308,92 @@ func macProxySettingIsVilox(setting macProxySetting, port int) bool {
 // RestoreMacSystemProxy reapplies the saved original settings if the system
 // proxy still points at Vilox.
 func RestoreMacSystemProxy(ctx context.Context, stateDir string) error {
+	_, err := restoreMacSystemProxy(ctx, stateDir)
+	return err
+}
+
+func (snapshot *macProxySnapshot) restoreSlot(ctx context.Context, kind string, original macProxySetting) (uncertain bool, err error) {
+	pending := slices.Contains(snapshot.Uncertain, kind)
+	current, err := readMacProxySetting(ctx, snapshot.Service, kind)
+	if err != nil {
+		return pending, err
+	}
+	if pending && !original.Enabled && current.Enabled && current.Server == original.Server && current.Port == original.Port {
+		return true, nil
+	}
+	if !current.Enabled || current.Server != "127.0.0.1" || current.Port != snapshot.Port {
+		return false, nil
+	}
+	if err := applyMacProxySetting(ctx, snapshot.Service, kind, original); err != nil {
+		actual, readErr := readMacProxySetting(ctx, snapshot.Service, kind)
+		if readErr != nil || actual != original {
+			return true, errors.Join(err, readErr)
+		}
+	}
+	return false, nil
+}
+
+func restoreMacSystemProxy(ctx context.Context, stateDir string) (released bool, err error) {
 	path := filepath.Join(stateDir, macProxyFile)
-	raw, err := os.ReadFile(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	var snapshot macProxySnapshot
-	if err = json.Unmarshal(raw, &snapshot); err != nil {
-		return err
-	}
-	web, err := runMacCommand(ctx, "/usr/sbin/networksetup", "-getwebproxy", snapshot.Service)
-	if err != nil {
-		return err
-	}
-	secure, err := runMacCommand(ctx, "/usr/sbin/networksetup", "-getsecurewebproxy", snapshot.Service)
-	if err != nil {
-		return err
-	}
-	socks, err := runMacCommand(ctx, "/usr/sbin/networksetup", "-getsocksfirewallproxy", snapshot.Service)
-	if err != nil {
-		return err
-	}
-	currentWeb := parseMacProxySetting(web)
-	if currentWeb.Enabled && currentWeb.Server == "127.0.0.1" && currentWeb.Port == snapshot.Port {
-		if err = applyMacProxySetting(ctx, snapshot.Service, "webproxy", snapshot.Web); err != nil {
-			return err
+	macProxyOwned.Lock()
+	snapshot := macProxyOwned.snapshot
+	macProxyOwned.Unlock()
+	if snapshot == nil {
+		raw, err := os.ReadFile(path)
+		if errors.Is(err, os.ErrNotExist) {
+			return true, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		snapshot = &macProxySnapshot{}
+		if err = json.Unmarshal(raw, snapshot); err != nil {
+			return false, err
 		}
 	}
-	currentSecure := parseMacProxySetting(secure)
-	if currentSecure.Enabled && currentSecure.Server == "127.0.0.1" && currentSecure.Port == snapshot.Port {
-		if err = applyMacProxySetting(ctx, snapshot.Service, "securewebproxy", snapshot.Secure); err != nil {
-			return err
+	var uncertain []string
+	var restoreErr error
+	for _, slot := range []struct {
+		kind     string
+		original macProxySetting
+	}{
+		{"webproxy", snapshot.Web},
+		{"securewebproxy", snapshot.Secure},
+		{"socksfirewallproxy", snapshot.Socks},
+	} {
+		pending, slotErr := snapshot.restoreSlot(ctx, slot.kind, slot.original)
+		if pending {
+			uncertain = append(uncertain, slot.kind)
 		}
+		restoreErr = errors.Join(restoreErr, slotErr)
 	}
-	currentSocks := parseMacProxySetting(socks)
-	if currentSocks.Enabled && currentSocks.Server == "127.0.0.1" && currentSocks.Port == snapshot.Port {
-		if err = applyMacProxySetting(ctx, snapshot.Service, "socksfirewallproxy", snapshot.Socks); err != nil {
-			return err
+	if len(uncertain) != 0 {
+		restoreErr = errors.Join(fmt.Errorf("MAC_PROXY_RESTORE_UNCERTAIN: %s", strings.Join(uncertain, ", ")), restoreErr)
+	}
+	if !slices.Equal(uncertain, snapshot.Uncertain) && restoreErr != nil {
+		updated := *snapshot
+		updated.Uncertain = uncertain
+		macProxyOwned.Lock()
+		if macProxyOwned.snapshot == snapshot {
+			macProxyOwned.snapshot = &updated
 		}
+		macProxyOwned.Unlock()
+		restoreErr = errors.Join(restoreErr, writeMacProxySnapshot(path, &updated))
+	}
+	if restoreErr != nil {
+		return false, restoreErr
 	}
 	if err = waitMacProxyPropagated(ctx, snapshot.Port); err != nil {
-		return err
+		return false, err
 	}
 	macProxyOwned.Lock()
 	macProxyOwned.snapshot = nil
 	macProxyOwned.Unlock()
-	return os.Remove(path)
+	err = os.Remove(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return true, nil
+	}
+	return true, err
 }
 
 // waitMacProxyPropagated blocks until scutil no longer reports Vilox's

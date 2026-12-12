@@ -25,7 +25,7 @@ type capturePlane struct {
 	endpoints        map[string]*captureEndpoint
 	deviceAttempts   map[string]*captureAttempt
 	mockStates       map[string]*mockSequenceState
-	macProxyStarted  bool
+	macProxyOwner    *captureDevice
 	macTunnelContext context.Context
 	stopMacTunnels   context.CancelFunc
 }
@@ -81,6 +81,14 @@ const (
 	captureOwnerStudio captureOwnerKind = "studio"
 )
 
+type captureStopReason uint8
+
+const (
+	captureStopRequested captureStopReason = iota
+	captureStudioDisconnected
+	captureStartFailed
+)
+
 // captureOwnerFact renders the occupying owner inside conflict errors, e.g.
 // `CAPTURE_WORKSPACE_CONFLICT: device X captured by workspace Y (studio)`.
 func captureOwnerFact(device *captureDevice) string {
@@ -113,9 +121,10 @@ type captureEndpoint struct {
 
 type captureConn struct {
 	net.Conn
-	endpoint *captureEndpoint
-	once     sync.Once
-	closeErr error
+	endpoint    *captureEndpoint
+	intercepted bool
+	once        sync.Once
+	closeErr    error
 }
 
 func (ep *captureEndpoint) ownConn(conn net.Conn) *captureConn {
@@ -154,12 +163,20 @@ func (c *captureConn) Close() error {
 func (ep *captureEndpoint) close() error {
 	ep.mu.Lock()
 	ep.closed = true
+	ep.mu.Unlock()
+	return errors.Join(ep.listener.Close(), ep.closeCaptureConnections())
+}
+
+func (ep *captureEndpoint) closeCaptureConnections() error {
+	ep.mu.Lock()
 	conns := make([]*captureConn, 0, len(ep.conns))
 	for conn := range ep.conns {
-		conns = append(conns, conn)
+		if ep.closed || conn.intercepted {
+			conns = append(conns, conn)
+		}
 	}
 	ep.mu.Unlock()
-	result := ep.listener.Close()
+	var result error
 	for _, conn := range conns {
 		result = errors.Join(result, conn.Close())
 	}
@@ -320,7 +337,24 @@ func (n *Netplane) ensureDevice(ctx context.Context, device contracts.Device, wo
 	n.capture.proxyMu.Lock()
 	defer n.capture.proxyMu.Unlock()
 	n.capture.mu.Lock()
-	if current := n.capture.devices[device.DeviceID]; current != nil && current.Active {
+	if owner := n.capture.macProxyOwner; iosSimulator && owner != nil && !owner.Active {
+		n.capture.mu.Unlock()
+		return "", fmt.Errorf("MAC_PROXY_RESTORE_PENDING: use capture.stop for device %s in workspace %s", owner.Device.DeviceID, owner.Workspace)
+	}
+	previous := n.capture.devices[device.DeviceID]
+	pending := previous != nil && !previous.Active && previous.DeviceSet
+	if pending {
+		if previous.Workspace != workspace {
+			n.capture.mu.Unlock()
+			return "", fmt.Errorf("CAPTURE_WORKSPACE_CONFLICT: ask the owner in workspace %s to call capture.stop for device %s to finish proxy cleanup", previous.Workspace, device.DeviceID)
+		}
+		if previous.OwnerKind == captureOwnerStudio && previous.OwnerID != "" &&
+			(ownerKind != captureOwnerStudio || previous.OwnerID != ownerID) {
+			n.capture.mu.Unlock()
+			return "", fmt.Errorf("CAPTURE_OWNER_CONFLICT: use the original Studio session in workspace %s to call capture.stop for device %s to finish proxy cleanup", previous.Workspace, device.DeviceID)
+		}
+	}
+	if current := previous; current != nil && current.Active {
 		if current.Workspace != workspace {
 			// A run borrows the device across workspaces: capture scope (hosts,
 			// scene rules) and the flow ledger belong to the endpoint owner's
@@ -425,10 +459,17 @@ func (n *Netplane) ensureDevice(ctx context.Context, device contracts.Device, wo
 	if ownerKind == captureOwnerRun {
 		current.RunID = ownerID
 	}
-	n.capture.devices[device.DeviceID] = current
+	if !pending {
+		n.capture.devices[device.DeviceID] = current
+	}
 	n.capture.mu.Unlock()
 	fail := func(err error) (string, error) {
-		if stopErr := n.stopDeviceLocked(context.WithoutCancel(ctx), device.DeviceID, workspace, ownerKind, ownerID, false); stopErr != nil {
+		n.capture.mu.Lock()
+		current.RunID = ""
+		if pending && previous.Address == proxy {
+			current.DeviceSet = false
+		}
+		if stopErr := n.releaseCaptureDeviceLocked(context.WithoutCancel(ctx), current, captureStartFailed); stopErr != nil {
 			return "", errors.Join(err, stopErr)
 		}
 		return "", err
@@ -439,7 +480,7 @@ func (n *Netplane) ensureDevice(ctx context.Context, device contracts.Device, wo
 	}
 
 	if iosSimulator {
-		if err := n.enableMacSystemProxy(ctx, device.DeviceID, port); err != nil {
+		if err := n.enableMacSystemProxy(ctx, current); err != nil {
 			return fail(err)
 		}
 	}
@@ -448,13 +489,18 @@ func (n *Netplane) ensureDevice(ctx context.Context, device contracts.Device, wo
 			return fail(err)
 		}
 		n.capture.mu.Lock()
-		n.capture.devices[device.DeviceID].DeviceSet = true
+		current.DeviceSet = true
 		n.capture.mu.Unlock()
 	}
 	if device.Platform == "ios" && device.Kind == "physical" {
 		if err := n.verifyIOSCaptureProxy(ctx, device, proxy); err != nil {
 			return fail(err)
 		}
+	}
+	if pending {
+		n.capture.mu.Lock()
+		n.capture.devices[device.DeviceID] = current
+		n.capture.mu.Unlock()
 	}
 	return proxy, nil
 }
@@ -490,21 +536,6 @@ func devicePlatformProxyAutomatic(device contracts.Device) bool {
 	return device.Platform == "android" || device.Platform == "harmony"
 }
 
-func (n *Netplane) enableMacSystemProxy(ctx context.Context, deviceID string, port int) error {
-	n.capture.mu.Lock()
-	started := n.capture.macProxyStarted
-	n.capture.mu.Unlock()
-	if !started {
-		if err := EnableMacSystemProxy(ctx, n.DB.Root, port); err != nil {
-			return err
-		}
-		n.capture.mu.Lock()
-		n.capture.macProxyStarted = true
-		n.capture.mu.Unlock()
-	}
-	return nil
-}
-
 // CheckIOSSimulatorProxy fails when another program has replaced the Mac system
 // proxy while an iOS simulator cell depends on it. It deliberately does not
 // reapply Vilox's proxy: the cell must fail instead of running without capture.
@@ -513,7 +544,7 @@ func (n *Netplane) CheckIOSSimulatorProxy(ctx context.Context, device contracts.
 		return nil
 	}
 	n.capture.mu.Lock()
-	started := n.capture.macProxyStarted
+	started := n.capture.macProxyOwner != nil && n.capture.macProxyOwner.Active
 	n.capture.mu.Unlock()
 	if !started {
 		return nil
@@ -567,14 +598,19 @@ func (n *Netplane) StopStudioSession(ctx context.Context, workspace, sessionID s
 	n.capture.mu.Lock()
 	var deviceIDs []string
 	for deviceID, device := range n.capture.devices {
-		if device.Active && device.Workspace == workspace && device.OwnerKind == captureOwnerStudio && device.OwnerID == sessionID {
+		if device.Workspace != workspace || device.OwnerKind != captureOwnerStudio || device.OwnerID != sessionID {
+			continue
+		}
+		if device.Active {
 			deviceIDs = append(deviceIDs, deviceID)
+		} else if device.DeviceSet {
+			device.OwnerID = ""
 		}
 	}
 	n.capture.mu.Unlock()
 	var result error
 	for _, deviceID := range deviceIDs {
-		result = errors.Join(result, n.stopDeviceLocked(ctx, deviceID, workspace, captureOwnerStudio, sessionID, false))
+		result = errors.Join(result, n.stopDeviceLocked(ctx, deviceID, workspace, captureOwnerStudio, sessionID, captureStudioDisconnected))
 	}
 	return result
 }
@@ -591,10 +627,10 @@ func (n *Netplane) stopDevice(ctx context.Context, deviceID, workspace string, o
 	}
 	n.capture.proxyMu.Lock()
 	defer n.capture.proxyMu.Unlock()
-	return n.stopDeviceLocked(ctx, deviceID, workspace, ownerKind, ownerID, true)
+	return n.stopDeviceLocked(ctx, deviceID, workspace, ownerKind, ownerID, captureStopRequested)
 }
 
-func (n *Netplane) stopDeviceLocked(ctx context.Context, deviceID, workspace string, ownerKind captureOwnerKind, ownerID string, explicit bool) error {
+func (n *Netplane) stopDeviceLocked(ctx context.Context, deviceID, workspace string, ownerKind captureOwnerKind, ownerID string, reason captureStopReason) error {
 	n.capture.mu.Lock()
 	device := n.capture.devices[deviceID]
 	if device == nil {
@@ -602,8 +638,25 @@ func (n *Netplane) stopDeviceLocked(ctx context.Context, deviceID, workspace str
 		return nil
 	}
 	if !device.Active {
+		ep := n.capture.endpoints[device.Key]
+		macPending := n.capture.macProxyOwner == device
 		n.capture.mu.Unlock()
-		return nil
+		if reason != captureStopRequested || ownerKind == captureOwnerRun || (!macPending && !device.DeviceSet) {
+			return nil
+		}
+		if device.Workspace != workspace {
+			return fmt.Errorf("CAPTURE_WORKSPACE_CONFLICT: device %s %s", deviceID, captureOwnerFact(device))
+		}
+		if ownerKind == captureOwnerStudio && (ownerID == "" || device.OwnerKind != captureOwnerStudio || device.OwnerID != ownerID) {
+			return nil
+		}
+		if macPending {
+			return n.stopMacProxy(ctx, device.Key, ep)
+		}
+		if ownerKind == captureOwnerManual && device.OwnerKind == captureOwnerStudio && device.OwnerID != "" {
+			return fmt.Errorf("CAPTURE_OWNER_CONFLICT: device %s %s", deviceID, captureOwnerFact(device))
+		}
+		return n.stopDeviceProxy(ctx, device, reason)
 	}
 	switch ownerKind {
 	case captureOwnerRun:
@@ -638,7 +691,7 @@ func (n *Netplane) stopDeviceLocked(ctx context.Context, deviceID, workspace str
 			return fmt.Errorf("CAPTURE_WORKSPACE_CONFLICT: device %s %s", deviceID, captureOwnerFact(device))
 		}
 		if device.RunID != "" {
-			if explicit {
+			if reason == captureStopRequested {
 				n.capture.mu.Unlock()
 				return fmt.Errorf("CAPTURE_OWNER_CONFLICT: device %s %s", deviceID, captureOwnerFact(device))
 			}
@@ -650,52 +703,59 @@ func (n *Netplane) stopDeviceLocked(ctx context.Context, deviceID, workspace str
 			return nil
 		}
 	}
+	return n.releaseCaptureDeviceLocked(ctx, device, reason)
+}
+
+func (n *Netplane) releaseCaptureDeviceLocked(ctx context.Context, device *captureDevice, reason captureStopReason) error {
 	ep := n.capture.endpoints[device.Key]
 	device.Active = false
-	deviceSet := device.DeviceSet
-	device.DeviceSet = false
-	remaining := false
-	for _, current := range n.capture.devices {
-		if current.Active && current.Key == device.Key {
-			remaining = true
-			break
-		}
-	}
 	if ep != nil {
-		delete(ep.devices, deviceID)
+		delete(ep.devices, device.Device.DeviceID)
 	}
-	closeEndpoint := ep != nil && !remaining
+	closeEndpoint := ep != nil && len(ep.devices) == 0
+	if closeEndpoint && n.capture.macProxyOwner == device {
+		n.capture.mu.Unlock()
+		return n.stopMacProxy(ctx, device.Key, ep)
+	}
 	if closeEndpoint {
 		delete(n.capture.endpoints, device.Key)
 	}
-	iosRemaining := false
-	for _, current := range n.capture.devices {
-		if current.Active && current.Device.Platform == "ios" && current.Device.Kind == "simulator" {
-			iosRemaining = true
-			break
-		}
-	}
-	restoreMac := !iosRemaining && n.capture.macProxyStarted
-	if restoreMac {
-		n.capture.macProxyStarted = false
-	}
 	n.capture.mu.Unlock()
 	var result error
-	if restoreMac {
-		// A disconnected stop request must still restore routing before this
-		// listener closes. Host applications are using the system proxy.
-		result = errors.Join(result, RestoreMacSystemProxy(context.WithoutCancel(ctx), n.DB.Root))
-	}
-	if deviceSet {
+	if device.DeviceSet {
 		// The provider that wrote the device's proxy state owns its teardown:
 		// Android clears the system setting, Harmony reverts the WLAN proxy and
 		// removes the reverse route it established.
-		result = errors.Join(result, n.clearDeviceProxy(ctx, device.Device, device.Address))
+		result = n.stopDeviceProxy(ctx, device, reason)
 	}
-	if ep != nil && closeEndpoint {
+	if closeEndpoint {
 		result = errors.Join(result, ep.close())
 	}
 	return result
+}
+
+func (n *Netplane) stopDeviceProxy(ctx context.Context, device *captureDevice, reason captureStopReason) error {
+	err := n.clearDeviceProxy(ctx, device.Device, device.Address)
+	n.capture.mu.Lock()
+	device.DeviceSet = err != nil && reason != captureStartFailed &&
+		(device.Device.Platform == "harmony" || device.Device.Platform == "ios" && device.Device.Kind == "physical")
+	if device.DeviceSet && reason == captureStudioDisconnected {
+		device.OwnerID = ""
+	}
+	n.capture.mu.Unlock()
+	return err
+}
+
+func (n *Netplane) stopMacProxy(ctx context.Context, key string, ep *captureEndpoint) error {
+	released, err := restoreMacSystemProxy(context.WithoutCancel(ctx), n.DB.Root)
+	if !released {
+		return errors.Join(err, ep.closeCaptureConnections())
+	}
+	n.capture.mu.Lock()
+	n.capture.macProxyOwner = nil
+	delete(n.capture.endpoints, key)
+	n.capture.mu.Unlock()
+	return errors.Join(err, ep.close())
 }
 
 func (n *Netplane) clearDeviceProxy(ctx context.Context, device contracts.Device, address string) error {
@@ -1035,10 +1095,10 @@ func (n *Netplane) closeCapture() error {
 	for _, device := range n.capture.devices {
 		devices = append(devices, device)
 	}
-	restore := n.capture.macProxyStarted
+	restore := n.capture.macProxyOwner != nil
 	n.capture.endpoints = map[string]*captureEndpoint{}
 	n.capture.devices = map[string]*captureDevice{}
-	n.capture.macProxyStarted = false
+	n.capture.macProxyOwner = nil
 	n.capture.mu.Unlock()
 	ctx := context.Background()
 	var result error
@@ -1046,7 +1106,7 @@ func (n *Netplane) closeCapture() error {
 		result = errors.Join(result, RestoreMacSystemProxy(ctx, n.DB.Root))
 	}
 	for _, device := range devices {
-		if device.DeviceSet {
+		if device.Active && device.DeviceSet {
 			result = errors.Join(result, n.clearDeviceProxy(ctx, device.Device, device.Address))
 		}
 	}

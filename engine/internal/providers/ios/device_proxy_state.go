@@ -3,7 +3,6 @@ package ios
 import (
 	"encoding/json"
 	"errors"
-	"log/slog"
 	"os"
 	"path/filepath"
 	"sync"
@@ -11,16 +10,25 @@ import (
 	"github.com/vilox-io/vilox/engine/contracts"
 )
 
-// deviceProxyState records only proxy configuration that Vilox itself wrote.
-// It is the ownership proof used after an Engine restart; an identical Manual
-// endpoint on the phone is not enough, because the user may have owned that
-// configuration before capture started.
 type deviceProxyState struct {
+	SSID         string `json:"ssid,omitempty,omitzero"`
 	OriginalMode string `json:"originalMode"`
 	OriginalHost string `json:"originalHost,omitempty,omitzero"`
 	OriginalPort string `json:"originalPort,omitempty,omitzero"`
 	WrittenHost  string `json:"writtenHost"`
 	WrittenPort  string `json:"writtenPort"`
+}
+
+func (state deviceProxyState) originalProxy() (proxyUIState, error) {
+	switch state.OriginalMode {
+	case "off":
+		return proxyUIState{SSID: state.SSID, Off: true}, nil
+	case "manual":
+		if state.OriginalHost != "" && state.OriginalPort != "" {
+			return proxyUIState{SSID: state.SSID, Configured: true, Manual: true, Host: state.OriginalHost, Port: state.OriginalPort}, nil
+		}
+	}
+	return proxyUIState{}, errors.New("IOS_PROXY_ORIGINAL_STATE_UNSUPPORTED")
 }
 
 const deviceProxyStateFile = "ios_device_proxy.json"
@@ -45,49 +53,48 @@ func (p *Provider) proxyStatePath() string {
 	return filepath.Join(p.StateRoot, deviceProxyStateFile)
 }
 
-func (p *Provider) loadProxyState(identity string) (deviceProxyState, bool) {
-	path := p.proxyStatePath()
+func readProxyStates(path string) (map[string]deviceProxyState, error) {
 	if path == "" {
-		return deviceProxyState{}, false
+		return nil, errors.New("IOS_PROXY_STATE_ROOT_UNAVAILABLE")
 	}
+	raw, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return map[string]deviceProxyState{}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var states map[string]deviceProxyState
+	if err := json.Unmarshal(raw, &states); err != nil || states == nil {
+		return nil, errors.New("IOS_PROXY_STATE_INVALID")
+	}
+	return states, nil
+}
+
+func (p *Provider) readProxyState(identity string) (deviceProxyState, bool, error) {
 	deviceProxyStateMu.Lock()
 	defer deviceProxyStateMu.Unlock()
-	raw, err := os.ReadFile(path)
+	states, err := readProxyStates(p.proxyStatePath())
 	if err != nil {
-		if !errors.Is(err, os.ErrNotExist) {
-			slog.Warn("ios proxy state unreadable", "path", path, "error", err)
-		}
-		return deviceProxyState{}, false
-	}
-	states := map[string]deviceProxyState{}
-	if err := json.Unmarshal(raw, &states); err != nil {
-		slog.Warn("ios proxy state invalid", "path", path, "error", err)
-		return deviceProxyState{}, false
+		return deviceProxyState{}, false, err
 	}
 	state, ok := states[identity]
-	return state, ok
+	if ok && state.SSID == "" {
+		return state, true, errors.New("IOS_PROXY_SAVED_NETWORK_UNKNOWN")
+	}
+	return state, ok, nil
 }
 
 func (p *Provider) saveProxyState(identity string, state deviceProxyState) error {
 	path := p.proxyStatePath()
-	if path == "" {
-		return errors.New("IOS_PROXY_STATE_ROOT_UNAVAILABLE")
-	}
 	deviceProxyStateMu.Lock()
 	defer deviceProxyStateMu.Unlock()
-	states := map[string]deviceProxyState{}
-	raw, err := os.ReadFile(path)
-	switch {
-	case err == nil:
-		if err := json.Unmarshal(raw, &states); err != nil {
-			slog.Warn("ios proxy state invalid; replacing it", "path", path, "error", err)
-			states = map[string]deviceProxyState{}
-		}
-	case !errors.Is(err, os.ErrNotExist):
+	states, err := readProxyStates(path)
+	if err != nil {
 		return err
 	}
 	states[identity] = state
-	raw, err = json.Marshal(states)
+	raw, err := json.Marshal(states)
 	if err != nil {
 		return err
 	}
@@ -99,28 +106,20 @@ func (p *Provider) saveProxyState(identity string, state deviceProxyState) error
 
 func (p *Provider) deleteProxyState(identity string) error {
 	path := p.proxyStatePath()
-	if path == "" {
-		return nil
-	}
 	deviceProxyStateMu.Lock()
 	defer deviceProxyStateMu.Unlock()
-	raw, err := os.ReadFile(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
+	states, err := readProxyStates(path)
 	if err != nil {
 		return err
 	}
-	states := map[string]deviceProxyState{}
-	if err := json.Unmarshal(raw, &states); err != nil {
-		slog.Warn("ios proxy state invalid; dropping it", "path", path, "error", err)
-		return os.Remove(path)
+	if _, ok := states[identity]; !ok {
+		return nil
 	}
 	delete(states, identity)
 	if len(states) == 0 {
 		return os.Remove(path)
 	}
-	raw, err = json.Marshal(states)
+	raw, err := json.Marshal(states)
 	if err != nil {
 		return err
 	}
