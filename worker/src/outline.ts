@@ -362,7 +362,8 @@ function diagnostics(fileName: string): OutlineDiagnostic[] {
     paths: { "@vilox/test": ["./index.d.ts"] },
   };
   const host = ts.createCompilerHost(options);
-  const program = ts.createProgram([fileName], options, host);
+  const nodeTypes = fileURLToPath(import.meta.resolve("@types/node/index.d.ts"));
+  const program = ts.createProgram([fileName, nodeTypes], options, host);
   const sourceFile = program.getSourceFile(fileName);
   const values = sourceFile
     ? [
