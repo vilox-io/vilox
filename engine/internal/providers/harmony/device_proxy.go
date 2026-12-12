@@ -1,6 +1,7 @@
 package harmony
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"net"
@@ -48,9 +49,10 @@ func (p *Provider) SetDeviceProxy(ctx context.Context, d contracts.Device, addre
 		// The reverse route was established above; undo it before returning the
 		// failure so capture.start does not leave a half-configured device.
 		clearCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-		_ = p.clearReverse(clearCtx, d, port)
-		cancel()
-		p.forgetProxyPort(d.DeviceID)
+		defer cancel()
+		if clearErr := p.clearReverse(clearCtx, d, port); clearErr != nil {
+			return errors.Join(err, clearErr)
+		}
 		return err
 	}
 	return nil
@@ -79,6 +81,22 @@ func (p *Provider) pendingWLANProxy(deviceID string) (wlanProxyChange, bool) {
 	defer p.proxyMu.Unlock()
 	change, ok := p.wlanProxies[deviceID]
 	return change, ok
+}
+
+func (p *Provider) DeviceProxyPending(d contracts.Device, address string) (bool, error) {
+	if d.Platform != "harmony" {
+		return false, nil
+	}
+	host, port, err := proxyAddress(address)
+	if err != nil {
+		return false, err
+	}
+	if d.Kind == "simulator" && host == "127.0.0.1" && p.proxyPort(d.DeviceID) == port {
+		return true, nil
+	}
+	change, pending := p.pendingWLANProxy(d.DeviceID)
+	expected := wlanProxyState{manual: true, host: host, port: strconv.Itoa(port)}
+	return pending && change.written == expected, nil
 }
 
 func (p *Provider) forgetWLANProxy(deviceID string, change wlanProxyChange) {
@@ -110,7 +128,6 @@ func (p *Provider) ClearDeviceProxy(ctx context.Context, d contracts.Device) err
 	if err := p.clearReverse(context.WithoutCancel(ctx), d, port); err != nil {
 		return errors.Join(restoreErr, err)
 	}
-	p.forgetProxyPort(d.DeviceID)
 	return restoreErr
 }
 
@@ -129,11 +146,20 @@ func (p *Provider) clearReverse(ctx context.Context, d contracts.Device, port in
 		return err
 	}
 	present, err := proxyroute.ReverseMatch(rows, d.DebugTarget, node, node)
-	if err != nil || !present {
+	if err != nil {
 		return err
 	}
-	_, err = providers.Run(ctx, providers.Command{Tool: p.Tool, Args: []string{"-t", d.DebugTarget, "fport", "rm", node, node}, Timeout: 10 * time.Second})
-	return err
+	if present {
+		raw, err := providers.Run(ctx, providers.Command{Tool: p.Tool, Args: []string{"-t", d.DebugTarget, "fport", "rm", node, node}, Timeout: 10 * time.Second})
+		if err != nil {
+			return err
+		}
+		if bytes.Contains(raw, []byte("[Fail]")) {
+			return errors.New("HARMONY_PROXY_REVERSE_REMOVE_FAILED")
+		}
+	}
+	p.forgetProxyPort(d.DeviceID, port)
+	return nil
 }
 
 func (p *Provider) reverseRoute(ctx context.Context, d contracts.Device, port int) (harmonyReverseRoute, error) {
@@ -161,8 +187,10 @@ func (p *Provider) proxyPort(deviceID string) int {
 	return p.proxyPorts[deviceID]
 }
 
-func (p *Provider) forgetProxyPort(deviceID string) {
+func (p *Provider) forgetProxyPort(deviceID string, port int) {
 	p.proxyMu.Lock()
-	delete(p.proxyPorts, deviceID)
+	if p.proxyPorts[deviceID] == port {
+		delete(p.proxyPorts, deviceID)
+	}
 	p.proxyMu.Unlock()
 }

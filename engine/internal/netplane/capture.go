@@ -51,10 +51,8 @@ type captureDevice struct {
 	OwnerKind captureOwnerKind
 	OwnerID   string
 	RunID     string
-	// DeviceSet records that capture.start wrote proxy state onto the device
-	// through its platform provider (Android system setting, Harmony WLAN
-	// proxy plus reverse route). Cleanup hands the device back to the same
-	// provider's ClearDeviceProxy, which owns how that state is undone.
+	// DeviceSet means the provider still owns a proxy change or reverse route.
+	// A failed start may leave work for an explicit stop on the original WLAN.
 	DeviceSet bool
 	Active    bool
 }
@@ -320,20 +318,6 @@ func (n *Netplane) ensureDevice(ctx context.Context, device contracts.Device, wo
 			return "", err
 		}
 	}
-	listenHost := "127.0.0.1"
-	if device.Kind != "simulator" {
-		listenHost = "0.0.0.0"
-	}
-	proxy := net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
-	if device.Kind != "simulator" {
-		lan, probeErr := macLANAddress(ctx)
-		if probeErr != nil {
-			return "", probeErr
-		}
-		proxy = net.JoinHostPort(lan.String(), strconv.Itoa(port))
-	}
-	key := strconv.Itoa(port)
-
 	n.capture.proxyMu.Lock()
 	defer n.capture.proxyMu.Unlock()
 	n.capture.mu.Lock()
@@ -342,66 +326,65 @@ func (n *Netplane) ensureDevice(ctx context.Context, device contracts.Device, wo
 		return "", fmt.Errorf("MAC_PROXY_RESTORE_PENDING: use capture.stop for device %s in workspace %s", owner.Device.DeviceID, owner.Workspace)
 	}
 	previous := n.capture.devices[device.DeviceID]
+	n.capture.mu.Unlock()
+	active := previous != nil && previous.Active
 	pending := previous != nil && !previous.Active && previous.DeviceSet
 	if pending {
 		if previous.Workspace != workspace {
-			n.capture.mu.Unlock()
 			return "", fmt.Errorf("CAPTURE_WORKSPACE_CONFLICT: ask the owner in workspace %s to call capture.stop for device %s to finish proxy cleanup", previous.Workspace, device.DeviceID)
 		}
 		if previous.OwnerKind == captureOwnerStudio && previous.OwnerID != "" &&
 			(ownerKind != captureOwnerStudio || previous.OwnerID != ownerID) {
-			n.capture.mu.Unlock()
 			return "", fmt.Errorf("CAPTURE_OWNER_CONFLICT: use the original Studio session in workspace %s to call capture.stop for device %s to finish proxy cleanup", previous.Workspace, device.DeviceID)
 		}
 	}
-	if current := previous; current != nil && current.Active {
-		if current.Workspace != workspace {
-			// A run borrows the device across workspaces: capture scope (hosts,
-			// scene rules) and the flow ledger belong to the endpoint owner's
-			// workspace, but the device's traffic is physical and the run's own
-			// attempt rules still apply to it. Manual/studio owners keep their
-			// session; batch cleanup releases only the run's borrow.
-			if ownerKind == captureOwnerRun && current.OwnerKind != captureOwnerRun {
-				if current.RunID != "" && current.RunID != ownerID {
-					n.capture.mu.Unlock()
-					return "", fmt.Errorf("CAPTURE_OWNER_CONFLICT: device %s %s", device.DeviceID, captureOwnerFact(current))
-				}
-				n.capture.mu.Unlock()
-				if err := n.ensureMockWatcher(ctx, workspace); err != nil {
-					return "", err
-				}
-				n.capture.mu.Lock()
-				current.RunID = ownerID
-				n.capture.mu.Unlock()
-				return current.Address, nil
+	if active {
+		// A run can borrow a manual or Studio endpoint across workspaces.
+		// Its RunID grants release of the borrow, not the underlying capture.
+		canBorrow := ownerKind == captureOwnerRun && previous.OwnerKind != captureOwnerRun
+		if previous.Workspace != workspace && !canBorrow {
+			return "", fmt.Errorf("CAPTURE_WORKSPACE_CONFLICT: device %s %s", device.DeviceID, captureOwnerFact(previous))
+		}
+		if ownerKind == captureOwnerRun && previous.RunID != "" && previous.RunID != ownerID ||
+			ownerKind != captureOwnerRun && previous.OwnerKind == captureOwnerRun ||
+			ownerKind == captureOwnerStudio && previous.OwnerKind == captureOwnerStudio && previous.OwnerID != ownerID {
+			return "", fmt.Errorf("CAPTURE_OWNER_CONFLICT: device %s %s", device.DeviceID, captureOwnerFact(previous))
+		}
+	}
+	key := strconv.Itoa(port)
+	listenHost, proxyHost := "127.0.0.1", "127.0.0.1"
+	if device.Kind != "simulator" {
+		lan, err := macLANAddress(ctx)
+		if err != nil {
+			return "", err
+		}
+		listenHost, proxyHost = "0.0.0.0", lan.String()
+	}
+	proxy := net.JoinHostPort(proxyHost, key)
+	if (active || pending) && (previous.Key != key || previous.Address != proxy) {
+		return "", fmt.Errorf("CAPTURE_DEVICE_CONFLICT: capture address changed for device %s, call capture.stop in workspace %s before starting capture again", device.DeviceID, previous.Workspace)
+	}
+	iphone := device.Platform == "ios" && device.Kind == "physical"
+	if active {
+		if iphone && (ownerKind != captureOwnerRun || previous.RunID != ownerID) {
+			if err := n.verifyIOSCaptureProxy(ctx, device, proxy); err != nil {
+				return "", err
 			}
-			n.capture.mu.Unlock()
-			return "", fmt.Errorf("CAPTURE_WORKSPACE_CONFLICT: device %s %s", device.DeviceID, captureOwnerFact(current))
 		}
-		if current.Key != key {
-			n.capture.mu.Unlock()
-			return "", fmt.Errorf("CAPTURE_DEVICE_CONFLICT: device %s already uses a different capture port", device.DeviceID)
-		}
-		if ownerKind == captureOwnerRun && current.RunID != "" && current.RunID != ownerID ||
-			ownerKind != captureOwnerRun && current.OwnerKind == captureOwnerRun ||
-			ownerKind == captureOwnerStudio && current.OwnerKind == captureOwnerStudio && current.OwnerID != ownerID {
-			n.capture.mu.Unlock()
-			return "", fmt.Errorf("CAPTURE_OWNER_CONFLICT: device %s %s", device.DeviceID, captureOwnerFact(current))
-		}
-		n.capture.mu.Unlock()
 		if err := n.ensureMockWatcher(ctx, workspace); err != nil {
 			return "", err
 		}
 		n.capture.mu.Lock()
 		switch ownerKind {
 		case captureOwnerManual:
-			current.OwnerKind, current.OwnerID = captureOwnerManual, ""
+			previous.OwnerKind, previous.OwnerID = captureOwnerManual, ""
 		case captureOwnerRun:
-			current.RunID = ownerID
+			previous.RunID = ownerID
 		}
 		n.capture.mu.Unlock()
-		return current.Address, nil
+		return previous.Address, nil
 	}
+	n.capture.mu.Lock()
 	// iOS simulators share the Mac system proxy, so every one of them funnels
 	// through the same MacProxyPort endpoint. macOS exposes exactly one system
 	// proxy and the simulator network stack offers no per-device proxy path,
@@ -419,9 +402,9 @@ func (n *Netplane) ensureDevice(ctx context.Context, device contracts.Device, wo
 	}
 	ep := n.capture.endpoints[key]
 	if ep == nil {
+		n.capture.mu.Unlock()
 		listener, listenErr := net.Listen("tcp", net.JoinHostPort(listenHost, strconv.Itoa(port)))
 		if listenErr != nil {
-			n.capture.mu.Unlock()
 			return "", listenErr
 		}
 		ep = &captureEndpoint{
@@ -430,6 +413,7 @@ func (n *Netplane) ensureDevice(ctx context.Context, device contracts.Device, wo
 			conns:     map[*captureConn]struct{}{},
 			devices:   map[string]bool{},
 		}
+		n.capture.mu.Lock()
 		n.capture.endpoints[key] = ep
 		go func() {
 			for {
@@ -463,38 +447,41 @@ func (n *Netplane) ensureDevice(ctx context.Context, device contracts.Device, wo
 		n.capture.devices[device.DeviceID] = current
 	}
 	n.capture.mu.Unlock()
-	fail := func(err error) (string, error) {
+	// Only a completed setup can be rolled back here. If a provider lost
+	// the Save result, leave its snapshot for an explicit stop after closing
+	// this listener. Keep the original owner when resuming pending cleanup.
+	fail := func(cause error, retainProxy bool) (string, error) {
 		n.capture.mu.Lock()
 		current.RunID = ""
-		if pending && previous.Address == proxy {
-			current.DeviceSet = false
-		}
-		if stopErr := n.releaseCaptureDeviceLocked(context.WithoutCancel(ctx), current, captureStartFailed); stopErr != nil {
-			return "", errors.Join(err, stopErr)
-		}
-		return "", err
+		stopErr := n.releaseCaptureDeviceLocked(context.WithoutCancel(ctx), current, captureStartFailed)
+		n.capture.mu.Lock()
+		n.capture.devices[device.DeviceID].DeviceSet = retainProxy || current.DeviceSet
+		n.capture.mu.Unlock()
+		return "", errors.Join(cause, stopErr)
 	}
 
 	if err := n.ensureMockWatcher(ctx, workspace); err != nil {
-		return fail(err)
+		return fail(err, pending)
 	}
 
 	if iosSimulator {
 		if err := n.enableMacSystemProxy(ctx, current); err != nil {
-			return fail(err)
+			return fail(err, pending)
 		}
 	}
 	if devicePlatformProxyAutomatic(device) {
-		if err := n.setDeviceProxy(ctx, device, proxy); err != nil {
-			return fail(err)
+		setErr := n.setDeviceProxy(ctx, device, proxy)
+		owned, checkErr := n.deviceProxyPending(device, proxy, setErr == nil)
+		if setErr != nil || checkErr != nil {
+			return fail(errors.Join(setErr, checkErr), owned || checkErr != nil)
 		}
 		n.capture.mu.Lock()
-		current.DeviceSet = true
+		current.DeviceSet = owned
 		n.capture.mu.Unlock()
 	}
-	if device.Platform == "ios" && device.Kind == "physical" {
+	if iphone {
 		if err := n.verifyIOSCaptureProxy(ctx, device, proxy); err != nil {
-			return fail(err)
+			return fail(err, false)
 		}
 	}
 	if pending {
@@ -503,6 +490,15 @@ func (n *Netplane) ensureDevice(ctx context.Context, device contracts.Device, wo
 		n.capture.mu.Unlock()
 	}
 	return proxy, nil
+}
+
+func (n *Netplane) deviceProxyPending(device contracts.Device, address string, assumed bool) (bool, error) {
+	if provider, ok := n.proxyProvider(device.Platform).(interface {
+		DeviceProxyPending(contracts.Device, string) (bool, error)
+	}); ok {
+		return provider.DeviceProxyPending(device, address)
+	}
+	return assumed, nil
 }
 
 func (n *Netplane) verifyIOSCaptureProxy(ctx context.Context, device contracts.Device, proxy string) error {
@@ -736,9 +732,14 @@ func (n *Netplane) releaseCaptureDeviceLocked(ctx context.Context, device *captu
 
 func (n *Netplane) stopDeviceProxy(ctx context.Context, device *captureDevice, reason captureStopReason) error {
 	err := n.clearDeviceProxy(ctx, device.Device, device.Address)
+	pending := false
+	if err != nil {
+		owned, checkErr := n.deviceProxyPending(device.Device, device.Address, device.Device.Platform == "harmony" || device.Device.Platform == "ios")
+		pending = owned || checkErr != nil
+		err = errors.Join(err, checkErr)
+	}
 	n.capture.mu.Lock()
-	device.DeviceSet = err != nil && reason != captureStartFailed &&
-		(device.Device.Platform == "harmony" || device.Device.Platform == "ios" && device.Device.Kind == "physical")
+	device.DeviceSet = pending
 	if device.DeviceSet && reason == captureStudioDisconnected {
 		device.OwnerID = ""
 	}

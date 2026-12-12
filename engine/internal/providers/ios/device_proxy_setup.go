@@ -108,16 +108,19 @@ func splitIOSProxyAddress(address string) (string, string, error) {
 }
 
 func (p *Provider) configureWiFiProxy(ctx context.Context, device contracts.Device, nextSequence func(string) (string, error), desired proxyUIState, clear bool) (result error) {
-	if device.SessionID == "" {
-		return errors.New("IOS_PROXY_DEVICE_NOT_PREPARED")
-	}
 	identity, err := p.proxyIdentity(device)
 	if err != nil {
 		return err
 	}
-	previous, _, err := p.readProxyState(identity)
+	previous, found, err := p.readProxyState(identity)
 	if err != nil {
 		return err
+	}
+	if clear && (!found || !previous.matchesAddress(desired.Host, desired.Port)) {
+		return nil
+	}
+	if device.SessionID == "" {
+		return errors.New("IOS_PROXY_DEVICE_NOT_PREPARED")
 	}
 	// The execute registry derives each native command's remaining budget from
 	// the context. API/manual capture callers often have no deadline at all,
@@ -318,7 +321,7 @@ func checkProxySnapshot(state deviceProxyState, current proxyUIState) error {
 }
 
 func proxyStateMatchesCurrent(state deviceProxyState, current proxyUIState) bool {
-	return current.Manual && proxyEndpointMatches(current, state.WrittenHost, state.WrittenPort)
+	return current.Manual && state.matchesAddress(current.Host, current.Port)
 }
 
 func (p *Provider) setOwnedProxyUIState(ctx context.Context, identity string, current, desired proxyUIState, editor proxyEditor) error {
@@ -397,20 +400,11 @@ func (p *Provider) clearOwnedProxyUIState(ctx context.Context, identity string, 
 	if err != nil {
 		return err
 	}
-	if !hadState {
-		// An exact Manual endpoint without the ownership record is ambiguous in
-		// iOS Settings. Failing closed preserves a pre-existing user endpoint;
-		// unlike Android, an orphan cannot be reduced to one global settings
-		// string and a port allocation.
+	if !hadState || !state.matchesAddress(desired.Host, desired.Port) {
 		return nil
 	}
 	if err := checkProxySnapshot(state, current); err != nil {
 		return err
-	}
-	if !proxyEndpointMatches(desired, state.WrittenHost, state.WrittenPort) {
-		// This stop belongs to another capture allocation. Never use it to
-		// erase or restore state owned by a different listener.
-		return nil
 	}
 	if !proxyStateMatchesCurrent(state, current) {
 		// Either capture was already turned off or the user changed the fields

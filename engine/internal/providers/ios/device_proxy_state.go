@@ -19,6 +19,10 @@ type deviceProxyState struct {
 	WrittenPort  string `json:"writtenPort"`
 }
 
+func (state deviceProxyState) matchesAddress(host, port string) bool {
+	return state.WrittenHost == host && state.WrittenPort == port
+}
+
 func (state deviceProxyState) originalProxy() (proxyUIState, error) {
 	switch state.OriginalMode {
 	case "off":
@@ -44,6 +48,25 @@ func (p *Provider) proxyIdentity(d contracts.Device) (string, error) {
 		return "", errors.New("IOS_PROXY_DEVICE_IDENTITY_REQUIRED")
 	}
 	return identity, nil
+}
+
+func (p *Provider) DeviceProxyPending(d contracts.Device, address string) (bool, error) {
+	if d.Platform != "ios" || d.Kind != "physical" {
+		return false, nil
+	}
+	host, port, err := splitIOSProxyAddress(address)
+	if err != nil {
+		return false, err
+	}
+	identity, err := p.proxyIdentity(d)
+	if err != nil {
+		return false, err
+	}
+	state, found, err := p.readProxyState(identity)
+	if err != nil {
+		return false, err
+	}
+	return found && state.matchesAddress(host, port), nil
 }
 
 func (p *Provider) proxyStatePath() string {
