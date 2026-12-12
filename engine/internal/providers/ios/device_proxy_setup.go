@@ -243,17 +243,8 @@ func (p *Provider) withWiFiProxyEditor(ctx context.Context, device contracts.Dev
 	if expectedSSID != "" && ssid != expectedSSID {
 		return errProxyNetworkChanged
 	}
-	if err := p.openNetworkDetail(ctx, device, nextSequence, page, ssid); err != nil {
-		return err
-	}
-	page, err = p.observeSettings(ctx, device)
+	page, err = p.openNetworkDetail(ctx, device, nextSequence, page, ssid)
 	if err != nil {
-		return err
-	}
-	if !networkDetailVisible(page) {
-		return errors.New("IOS_WIFI_NETWORK_DETAIL_UNAVAILABLE")
-	}
-	if err := verifyProxyNetwork(page, ssid, false); err != nil {
 		return err
 	}
 	// The network detail table virtualizes its lower rows and iOS may expose
@@ -979,38 +970,64 @@ func connectedNetworkSSID(page providers.RawObservation) string {
 // Wi-Fi-list observations agree on the same network and accessory point. The
 // first activation frame can still be sliding in; because a landed tap cannot
 // be replayed safely, geometry must settle before the single dispatch.
-func (p *Provider) openNetworkDetail(ctx context.Context, device contracts.Device, nextSequence func(string) (string, error), page providers.RawObservation, ssid string) error {
+func (p *Provider) openNetworkDetail(ctx context.Context, device contracts.Device, nextSequence func(string) (string, error), page providers.RawObservation, ssid string) (providers.RawObservation, error) {
 	const budget = 10 * time.Second
 	ctx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
 	last := connectedNetworkDetailEntry(page)
 	if last == nil {
-		return errors.New("IOS_WIFI_DETAIL_ENTRY_UNAVAILABLE")
+		return page, errors.New("IOS_WIFI_DETAIL_ENTRY_UNAVAILABLE")
 	}
 	for {
 		next, err := p.observeSettings(ctx, device)
 		if err != nil {
-			return err
+			return next, err
 		}
 		if !settingsWiFiListVisible(next) {
-			return errors.New("IOS_WIFI_PAGE_UNAVAILABLE")
+			return next, errors.New("IOS_WIFI_PAGE_UNAVAILABLE")
 		}
 		currentSSID := connectedNetworkSSID(next)
 		if currentSSID == "" {
-			return errProxyNetworkUnverified
+			return next, errProxyNetworkUnverified
 		}
 		if currentSSID != ssid {
-			return errProxyNetworkChanged
+			return next, errProxyNetworkChanged
 		}
 		detail := connectedNetworkDetailEntry(next)
 		if detail == nil {
-			return errors.New("IOS_WIFI_DETAIL_ENTRY_UNAVAILABLE")
+			return next, errors.New("IOS_WIFI_DETAIL_ENTRY_UNAVAILABLE")
 		}
 		if slices.Equal(last, detail) {
-			return p.tapSettingsAtPoint(ctx, device, nextSequence, "open-network-detail", detail, budget)
+			if err := p.tapSettingsAtPoint(ctx, device, nextSequence, "open-network-detail", detail, budget); err != nil {
+				return next, err
+			}
+			break
 		}
 		last = detail
 	}
+	// The push animation can expose the outgoing list and the incoming
+	// detail together. Only read after the tap, under the same deadline.
+	pending := errors.New("IOS_WIFI_NETWORK_DETAIL_UNAVAILABLE")
+	for ctx.Err() == nil {
+		next, err := p.observeSettings(ctx, device)
+		if err != nil {
+			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+				return next, pending
+			}
+			return next, err
+		}
+		if !networkDetailVisible(next) {
+			continue
+		}
+		pending = verifyProxyNetwork(next, ssid, false)
+		if !errors.Is(pending, errProxyNetworkUnverified) {
+			return next, pending
+		}
+	}
+	if errors.Is(ctx.Err(), context.Canceled) {
+		return page, ctx.Err()
+	}
+	return page, pending
 }
 
 func verifyProxyNetwork(page providers.RawObservation, ssid string, editor bool) error {
