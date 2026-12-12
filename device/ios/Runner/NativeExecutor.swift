@@ -99,6 +99,7 @@ final class NativeExecutor {
         // with current activation evidence; retained observations never change.
         let activationAnchors: Set<Int>
         let keyboardVisible: Bool?
+        let pendingInputSurfaceRect: [Int]?
         let png: Data
     }
     private struct Step {
@@ -176,6 +177,34 @@ final class NativeExecutor {
             result[operation] = capability
         }
         return result
+    }
+
+    // While a focused editor is bringing up a docked keyboard, AX can place
+    // the assistant and keyboard directly below the screen. Measure them before
+    // the public tree clips their bounds. This reservation is for scrolling only.
+    private static func dockedInputTransitionRect(rawNodes: [[String: Any]], keyboardVisible: Bool,
+                                                  logicalWidth: Double, logicalHeight: Double,
+                                                  scaleY: Double, width: Int, height: Int) -> [Int]? {
+        guard !keyboardVisible, rawNodes.contains(where: {
+            $0["editable"] as? Bool == true && $0["focused"] as? Bool == true
+        }) else { return nil }
+
+        func fullWidthBottom(_ node: [String: Any], startingAt top: Double) -> Double? {
+            guard let bounds = node["bounds"] as? [Double], bounds.count == 4,
+                  bounds[0] == 0, bounds[2] == logicalWidth,
+                  bounds[1] == top, bounds[3] > top else { return nil }
+            return bounds[3]
+        }
+
+        let keyboardClass = String(XCUIElement.ElementType.keyboard.rawValue)
+        guard let assistant = rawNodes.first(where: { $0["id"] as? String == "SystemInputAssistantView" }),
+              let seam = fullWidthBottom(assistant, startingAt: logicalHeight),
+              let keyboard = rawNodes.first(where: { $0["class"] as? String == keyboardClass }),
+              let bottom = fullWidthBottom(keyboard, startingAt: seam) else { return nil }
+        let surfaceHeight = bottom - logicalHeight
+        guard surfaceHeight > 0, surfaceHeight < logicalHeight else { return nil }
+        let top = Int(floor((logicalHeight - surfaceHeight) * scaleY))
+        return [0, top, width, height]
     }
 
     private func capture(_ app: String, projection: String, fields: Set<String>? = nil,
@@ -278,6 +307,11 @@ final class NativeExecutor {
         let scaleX = Double(width) / logicalWidth
         let scaleY = Double(height) / logicalHeight
         guard abs(scaleX - scaleY) < 0.01 else { throw NativeObservationFailure.geometryInvalid }
+        let pendingInputSurfaceRect = visibilityPlan != nil && foreground
+            ? Self.dockedInputTransitionRect(rawNodes: rawNodes, keyboardVisible: keyboardVisible,
+                                             logicalWidth: logicalWidth, logicalHeight: logicalHeight,
+                                             scaleY: scaleY, width: width, height: height)
+            : nil
         sequence += 1
         let seq = String(sequence)
         let projected = try NativeCaptureTree.project(rawNodes, sequence: seq, app: app,
@@ -304,7 +338,8 @@ final class NativeExecutor {
                         app: foreground ? app : "unknown",
                         orientation: orientation, viewport: viewport, nodes: nodes, tree: tree, treeComplete: foreground && projection != "pixels", targets: targets,
                         nativeIdentities: nativeIdentities, hitPoints: hitPoints, activationCandidates: activationCandidates, activationAnchors: [],
-                        keyboardVisible: foreground && projection != "pixels" ? keyboardVisible : nil, png: png), png, peerTree)
+                        keyboardVisible: foreground && projection != "pixels" ? keyboardVisible : nil,
+                        pendingInputSurfaceRect: pendingInputSurfaceRect, png: png), png, peerTree)
     }
 
     // Manual device control follows the real foreground surface; case reads
@@ -840,7 +875,7 @@ final class NativeExecutor {
         return Capture(sequence: source.sequence, sessionId: source.sessionId, app: source.app, orientation: source.orientation,
             viewport: source.viewport, nodes: nodes, tree: replacing(source.tree), treeComplete: source.treeComplete,
             targets: source.targets, nativeIdentities: source.nativeIdentities, hitPoints: hitPoints, activationCandidates: activationCandidates, activationAnchors: anchors,
-            keyboardVisible: source.keyboardVisible, png: source.png)
+            keyboardVisible: source.keyboardVisible, pendingInputSurfaceRect: source.pendingInputSurfaceRect, png: source.png)
     }
 
     // Unbound key follows Android's live-focus contract: no captured selector,
@@ -1443,6 +1478,15 @@ extension NativeExecutor {
         private var scrollProjectionCapture = ""
         private static let scrollProgressDiagnostics = ProcessInfo.processInfo.environment["VILOX_EXECUTION_TIMINGS"] == "1"
         private static let scrollContentFields: Set<String> = ["text", "label", "placeholder", "checked", "selected", "focused"]
+        private static func intersects(_ first: [Int], _ second: [Int]) -> Bool {
+            max(first[0], second[0]) < min(first[2], second[2]) &&
+                max(first[1], second[1]) < min(first[3], second[3])
+        }
+        private func upwardInputTransitionRect(_ frame: Capture) -> [Int]? {
+            guard request.action.kind == "scrollUntil", request.action.direction == "up",
+                  request.action.maxSwipes != 0 else { return nil }
+            return frame.pendingInputSurfaceRect
+        }
         private struct Measurement {
             var durationNs: UInt64 = 0
             var count = 0
@@ -2204,6 +2248,10 @@ extension NativeExecutor {
                 guard !occludedByInputSystem(frame, effective) else {
                     summary["decision"] = "continue"; return false
                 }
+                if let pending = upwardInputTransitionRect(frame), Self.intersects(effective, pending) {
+                    summary["inputTransitionRect"] = pending
+                    summary["decision"] = "continue"; return false
+                }
                 summary["decision"] = "satisfied"; return true
             }
             catch let error as NativeActFailureError where error.code == "TARGET_NOT_VISIBLE" {
@@ -2218,26 +2266,13 @@ extension NativeExecutor {
         // keyboard element itself. Keep scroll visibility in the scroll
         // coordinate system and compare against that real input surface.
         private func occludedByInputSystem(_ frame: Capture, _ effective: [Int]) -> Bool {
-            guard frame.keyboardVisible == true else { return false }
             let keyboardClass = String(XCUIElement.ElementType.keyboard.rawValue)
-            let keyboards = frame.nodes.filter { $0["class"] as? String == keyboardClass && $0["visible"] as? Bool == true }
-            var inputRects = keyboards.compactMap { node -> [Int]? in
-                guard let bounds = node["bounds"] as? [Int], bounds.count == 4,
-                      Set(node["unavailableFields"] as? [String] ?? []).isDisjoint(with: ["visible", "bounds"]) else { return nil }
-                return bounds
-            }
-            // SystemInputAssistantView is a sibling container above the keyboard
-            // and is the actual visual obstacle for rows at its top edge.
-            let input = frame.nodes.filter { $0["id"] as? String == "SystemInputAssistantView" && $0["visible"] as? Bool == true }
-            inputRects += input.compactMap { node -> [Int]? in
-                guard let bounds = node["bounds"] as? [Int], bounds.count == 4,
-                      Set(node["unavailableFields"] as? [String] ?? []).isDisjoint(with: ["visible", "bounds"]) else { return nil }
-                return bounds
-            }
-            guard !inputRects.isEmpty else { return false }
-            return inputRects.contains { rect in
-                max(effective[0], rect[0]) < min(effective[2], rect[2]) &&
-                max(effective[1], rect[1]) < min(effective[3], rect[3])
+            return frame.nodes.contains { node in
+                guard node["class"] as? String == keyboardClass || node["id"] as? String == "SystemInputAssistantView",
+                      node["visible"] as? Bool == true,
+                      let bounds = node["bounds"] as? [Int], bounds.count == 4,
+                      Set(node["unavailableFields"] as? [String] ?? []).isDisjoint(with: ["visible", "bounds"]) else { return false }
+                return Self.intersects(effective, bounds)
             }
         }
         private func reference(_ frame: Capture, _ index: Int) -> String {
@@ -2407,6 +2442,13 @@ extension NativeExecutor {
         private func clipped(_ frame: Capture, _ index: Int, requireEnabled: Bool = true, includeKeyboard: Bool = true,
                              point: [Double]? = nil,
                              diagnostic: (([Int]) -> Void)? = nil) throws -> [Int] {
+            func subtract(_ region: [Int], cut: [Int]) -> [[Int]] {
+                let overlap = [max(region[0], cut[0]), max(region[1], cut[1]), min(region[2], cut[2]), min(region[3], cut[3])]
+                if overlap[0] >= overlap[2] || overlap[1] >= overlap[3] { return [region] }
+                return [[region[0], region[1], region[2], overlap[1]], [region[0], overlap[3], region[2], region[3]],
+                        [region[0], overlap[1], overlap[0], overlap[3]], [overlap[2], overlap[1], region[2], overlap[3]]]
+                    .filter { $0[0] < $0[2] && $0[1] < $0[3] }
+            }
             let id = frame.nodes[index]["nodeId"] as? String
             var path: [[String: Any]] = []
             func find(_ nodes: [[String: Any]], _ parents: [[String: Any]]) -> Bool {
@@ -2440,14 +2482,11 @@ extension NativeExecutor {
                           Set(keyboard["unavailableFields"] as? [String] ?? []).isDisjoint(with: ["visible", "bounds"]) else {
                         throw NativeActFailureError.code("TARGET_FACT_UNAVAILABLE")
                     }
-                    regions = regions.flatMap { region -> [[Int]] in
-                        let overlap = [max(region[0], cut[0]), max(region[1], cut[1]), min(region[2], cut[2]), min(region[3], cut[3])]
-                        if overlap[0] >= overlap[2] || overlap[1] >= overlap[3] { return [region] }
-                        return [[region[0], region[1], region[2], overlap[1]], [region[0], overlap[3], region[2], region[3]],
-                                [region[0], overlap[1], overlap[0], overlap[3]], [overlap[2], overlap[1], region[2], overlap[3]]]
-                            .filter { $0[0] < $0[2] && $0[1] < $0[3] }
-                    }
+                    regions = regions.flatMap { subtract($0, cut: cut) }
                 }
+            }
+            if includeKeyboard, let pending = upwardInputTransitionRect(frame) {
+                regions = regions.flatMap { subtract($0, cut: pending) }
             }
             guard !regions.isEmpty else { throw NativeActFailureError.code("TARGET_NOT_VISIBLE") }
             if let point {
