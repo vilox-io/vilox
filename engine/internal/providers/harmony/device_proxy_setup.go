@@ -246,10 +246,27 @@ func (p *Provider) settingsTree(ctx context.Context, d contracts.Device) ([]wlan
 		return nil, err
 	}
 	remote := fmt.Sprintf("/data/local/tmp/vilox-settings-tree-%d.json", time.Now().UnixNano())
-	script := "trap 'rm -f " + remote + "' EXIT; uitest dumpLayout -p " + word(remote) + " >/dev/null 2>&1 && cat " + word(remote)
+	// dumpLayout can return after creating the empty file but before its writer
+	// publishes the JSON in one write. Wait only for that write, never reissue
+	// the dump. Bound the wait on the device even if the host cancels HDC.
+	const notReady = "HARMONY_SETTINGS_TREE_NOT_READY"
+	script := fmt.Sprintf(`file=%s
+trap 'rm -f "$file"' EXIT
+uitest dumpLayout -p "$file" >/dev/null 2>&1 || exit $?
+if [ ! -s "$file" ]; then
+    timeout 1 /bin/sh -c 'while [ ! -s "$1" ]; do sleep 0.01 || exit $?; done' sh "$file" || {
+        status=$?
+        echo %s
+        exit "$status"
+    }
+fi
+cat "$file"`, word(remote), notReady)
 	raw, err := p.runShellScript(ctx, d, script)
 	release()
 	if err != nil {
+		if strings.Contains(string(raw), notReady) {
+			return nil, fmt.Errorf("%s: %w", notReady, err)
+		}
 		return nil, err
 	}
 	// OHOS 7 writes a human-facing "DumpLayout saved to:" status line before
