@@ -46,49 +46,32 @@ func (p *Provider) proxyStatePath() string {
 	return filepath.Join(p.StateRoot, deviceProxyStateFile)
 }
 
-func (p *Provider) loadProxyState(identity string) (deviceProxyState, bool) {
-	path := p.proxyStatePath()
+// readProxyStatesLocked parses the complete state file while the caller holds
+// deviceProxyStateMu. Read-modify-write operations must share this exact
+// parse; substituting an empty map after a read or parse failure would erase
+// proxy snapshots belonging to other devices.
+func readProxyStatesLocked(path string) (map[string]deviceProxyState, error) {
 	if path == "" {
-		return deviceProxyState{}, false
+		return nil, errors.New("ANDROID_PROXY_STATE_ROOT_UNAVAILABLE")
 	}
-	deviceProxyStateMu.Lock()
-	defer deviceProxyStateMu.Unlock()
 	raw, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return map[string]deviceProxyState{}, nil
+	}
 	if err != nil {
-		if !errors.Is(err, os.ErrNotExist) {
-			slog.Warn("android proxy state unreadable", "path", path, "error", err)
-		}
-		return deviceProxyState{}, false
+		slog.Warn("android proxy state unreadable", "path", path, "error", err)
+		return nil, err
 	}
 	states := map[string]deviceProxyState{}
-	if err := json.Unmarshal(raw, &states); err != nil {
+	if err := json.Unmarshal(raw, &states); err != nil || states == nil {
 		slog.Warn("android proxy state invalid", "path", path, "error", err)
-		return deviceProxyState{}, false
+		return nil, errors.New("ANDROID_PROXY_STATE_INVALID")
 	}
-	state, ok := states[identity]
-	return state, ok
+	return states, nil
 }
 
-func (p *Provider) saveProxyState(identity string, state deviceProxyState) error {
-	path := p.proxyStatePath()
-	if path == "" {
-		return errors.New("ANDROID_PROXY_STATE_ROOT_UNAVAILABLE")
-	}
-	deviceProxyStateMu.Lock()
-	defer deviceProxyStateMu.Unlock()
-	states := map[string]deviceProxyState{}
-	raw, err := os.ReadFile(path)
-	switch {
-	case err == nil:
-		if err := json.Unmarshal(raw, &states); err != nil {
-			slog.Warn("android proxy state invalid; replacing it", "path", path, "error", err)
-			states = map[string]deviceProxyState{}
-		}
-	case !errors.Is(err, os.ErrNotExist):
-		return err
-	}
-	states[identity] = state
-	raw, err = json.Marshal(states)
+func writeProxyStatesLocked(path string, states map[string]deviceProxyState) error {
+	raw, err := json.Marshal(states)
 	if err != nil {
 		return err
 	}
@@ -98,6 +81,30 @@ func (p *Provider) saveProxyState(identity string, state deviceProxyState) error
 	return writeStateFile(path, raw)
 }
 
+func (p *Provider) loadProxyState(identity string) (deviceProxyState, bool, error) {
+	path := p.proxyStatePath()
+	deviceProxyStateMu.Lock()
+	defer deviceProxyStateMu.Unlock()
+	states, err := readProxyStatesLocked(path)
+	if err != nil {
+		return deviceProxyState{}, false, err
+	}
+	state, ok := states[identity]
+	return state, ok, nil
+}
+
+func (p *Provider) saveProxyState(identity string, state deviceProxyState) error {
+	path := p.proxyStatePath()
+	deviceProxyStateMu.Lock()
+	defer deviceProxyStateMu.Unlock()
+	states, err := readProxyStatesLocked(path)
+	if err != nil {
+		return err
+	}
+	states[identity] = state
+	return writeProxyStatesLocked(path, states)
+}
+
 func (p *Provider) deleteProxyState(identity string) error {
 	path := p.proxyStatePath()
 	if path == "" {
@@ -105,27 +112,21 @@ func (p *Provider) deleteProxyState(identity string) error {
 	}
 	deviceProxyStateMu.Lock()
 	defer deviceProxyStateMu.Unlock()
-	raw, err := os.ReadFile(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
+	states, err := readProxyStatesLocked(path)
 	if err != nil {
 		return err
 	}
-	states := map[string]deviceProxyState{}
-	if err := json.Unmarshal(raw, &states); err != nil {
-		slog.Warn("android proxy state invalid; dropping it", "path", path, "error", err)
-		return os.Remove(path)
+	if _, ok := states[identity]; !ok {
+		return nil
 	}
 	delete(states, identity)
 	if len(states) == 0 {
-		return os.Remove(path)
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		return nil
 	}
-	raw, err = json.Marshal(states)
-	if err != nil {
-		return err
-	}
-	return writeStateFile(path, raw)
+	return writeProxyStatesLocked(path, states)
 }
 
 // writeStateFile replaces the state file atomically. A crash while recording

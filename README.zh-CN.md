@@ -33,9 +33,9 @@ vilox web open
 
 ## 快速开始
 
-`main` 上的安装器默认下载 GitHub 正式包，当前为 **v0.0.9**。可以[用自己的 Android APK 验证首屏](docs/quickstart.md#使用自己的-app)，或先看[已有的 Lab 运行结果](#studio-运行结果)。
+安装器默认下载 GitHub 最新正式包。**Vilox 0.1.0** 发行包自带 Lab 工作区。启动一台模拟器，即可在 Studio [运行 Lab 示例](#运行-lab-示例)。[从源码构建](#源码构建)时，用 `--example-workspace DIR` 加入示例工作区。
 
-**本次源码版本为 0.1.0**，新增一键接入社区和 Lab 示例首页。下一个发布包计划附带示例工作区。[本地构建](#源码构建)时需通过 `--example-workspace DIR` 附带示例。
+也可以[用自己的 Android APK 验证首屏](docs/quickstart.md#使用自己的-app)，或先看[已有的 Lab 运行结果](#studio-运行结果)。
 
 ### 运行 Lab 示例
 
@@ -71,7 +71,7 @@ Android 模拟器和真机都需要 `adb`、Android SDK Build Tools 和 JDK 17�
 - [弹窗交互](https://github.com/vilox-io/vilox-community/tree/main/cases/lab-overlay-dialog)定位对话框并检查确认结果。
 - [数据集登录](https://github.com/vilox-io/vilox-community/tree/main/cases/lab-dataset-login)从 `sample-users` 资源读取昵称。
 
-使用 **0.1.0 源码构建**时，在 Studio 选择 Lab 工作区，点击 **「设置 → 目录源 → 接入 Vilox 社区」**。
+使用 **0.1.0** 时，在 Studio 选择 Lab 工作区，点击 **「设置 → 目录源 → 接入 Vilox 社区」**。
 Studio 会添加或复用 `main` 分支上的三个只读目录源，分别对应插件（`plugins/`）、用例（`cases/`）和资源（`assets/`）。
 仅当当前工作区尚未绑定用例源时，Studio 才会绑定 `vilox-community-cases`。插件需在市场单独安装。
 

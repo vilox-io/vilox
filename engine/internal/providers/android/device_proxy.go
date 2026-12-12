@@ -48,25 +48,19 @@ func (p *Provider) SetDeviceProxy(ctx context.Context, d contracts.Device, addre
 		p.setProxyPort(d.DeviceID, port)
 	}
 	rollbackReverse := func() error {
-		if d.Kind != "simulator" {
-			return nil
-		}
-		current := p.proxyPort(d.DeviceID)
-		if current == 0 {
-			return nil
-		}
 		clearCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 		defer cancel()
-		err := p.clearReverse(clearCtx, d, current)
-		p.forgetProxyPort(d.DeviceID)
-		return err
+		return p.clearProxyReverse(clearCtx, d)
 	}
 
 	current, err := p.readProxyValue(ctx, d)
 	if err != nil {
 		return errors.Join(err, rollbackReverse())
 	}
-	previous, hadPrevious := p.loadProxyState(identity)
+	previous, hadPrevious, stateReadErr := p.loadProxyState(identity)
+	if stateReadErr != nil {
+		return errors.Join(stateReadErr, rollbackReverse())
+	}
 	allocated := p.allocatedPorts()
 	owned := p.isViloxProxy(current, previous, hadPrevious, allocated)
 	original := current
@@ -86,19 +80,17 @@ func (p *Provider) SetDeviceProxy(ctx context.Context, d contracts.Device, addre
 		}
 	}
 
-	// Any failure before the new state is durable must put the device back in
-	// the state the user had before this call.
+	// ADB can disconnect after applying the write but before returning its
+	// result. Save the original first so an explicit stop can still restore it.
 	fail := func(cause error) error {
-		restoreErr := p.writeProxyValue(ctx, d, original)
-		var stateErr error
-		if hadPrevious {
-			stateErr = p.saveProxyState(identity, previous)
-		} else {
-			stateErr = p.deleteProxyState(identity)
-		}
-		return errors.Join(cause, restoreErr, stateErr, rollbackReverse())
+		clearCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
+		defer cancel()
+		clearErr := p.ClearDeviceProxy(clearCtx, d)
+		return errors.Join(cause, clearErr)
 	}
-
+	if err := p.saveProxyState(identity, deviceProxyState{Original: original, Written: proxy}); err != nil {
+		return errors.Join(err, rollbackReverse())
+	}
 	if current != proxy {
 		if err := p.writeProxyValue(ctx, d, proxy); err != nil {
 			return fail(err)
@@ -111,9 +103,6 @@ func (p *Provider) SetDeviceProxy(ctx context.Context, d contracts.Device, addre
 	if applied != proxy {
 		return fail(errors.New("ANDROID_PROXY_NOT_APPLIED"))
 	}
-	if err := p.saveProxyState(identity, deviceProxyState{Original: original, Written: proxy}); err != nil {
-		return fail(err)
-	}
 	if err := p.verifyProxyReachable(ctx, d, proxy); err != nil {
 		return fail(err)
 	}
@@ -121,57 +110,77 @@ func (p *Provider) SetDeviceProxy(ctx context.Context, d contracts.Device, addre
 }
 
 func (p *Provider) ClearDeviceProxy(ctx context.Context, d contracts.Device) error {
-	identity, identityErr := p.proxyIdentity(d)
-	current, readErr := p.readProxyValue(ctx, d)
-	state, hadState := p.loadProxyState(identity)
-	allocated := p.allocatedPorts()
-	var proxyErr error
-	stateConsumed := false
-	switch {
-	case identityErr != nil:
-		proxyErr = identityErr
-	case readErr != nil:
-		// Without a readable setting the only safe value left is the recorded
-		// original. The write below reports the transport failure as well.
-		if hadState {
-			proxyErr = p.writeProxyValue(ctx, d, state.Original)
-			stateConsumed = proxyErr == nil
-		} else {
-			proxyErr = readErr
+	return errors.Join(p.clearProxySetting(ctx, d), p.clearProxyReverse(ctx, d))
+}
+
+func (p *Provider) clearProxySetting(ctx context.Context, d contracts.Device) error {
+	identity, err := p.proxyIdentity(d)
+	if err != nil {
+		return err
+	}
+	state, saved, err := p.loadProxyState(identity)
+	if err != nil {
+		return err
+	}
+	// The setting may already be restored while reverse removal is pending.
+	if !saved && d.Kind == "simulator" && p.proxyPort(d.DeviceID) != 0 {
+		return nil
+	}
+	current, err := p.readProxyValue(ctx, d)
+	if err != nil {
+		return err
+	}
+	if !saved {
+		if p.isViloxProxy(current, state, false, p.allocatedPorts()) {
+			return p.restoreProxyValue(ctx, d, "")
 		}
-	case hadState:
-		// A value the user changed during the session is newer than our saved
-		// original; leave it alone. Our own value (including an empty setting
-		// another actor cleared) restores the saved original.
-		if current == "" || current == state.Written || p.isViloxProxy(current, state, true, allocated) {
-			proxyErr = p.restoreProxyValue(ctx, d, state.Original)
-			stateConsumed = proxyErr == nil
-		} else {
-			stateConsumed = true
-		}
-	default:
-		// An orphan with no saved original can only be cleared when it is
-		// recognisably a Vilox proxy.
-		if p.isViloxProxy(current, deviceProxyState{}, false, allocated) {
-			proxyErr = p.restoreProxyValue(ctx, d, "")
+		return nil
+	}
+	// A different value, including an explicitly cleared proxy, belongs to
+	// the user. Keep the snapshot on transport or restore failures.
+	if current == state.Written {
+		if err := p.restoreProxyValue(ctx, d, state.Original); err != nil {
+			return err
 		}
 	}
-	var stateErr error
-	// Keep the record when restoring the original failed: the next start can
-	// still recognise the capture value and retry the restore.
-	if identityErr == nil && hadState && stateConsumed {
-		stateErr = p.deleteProxyState(identity)
-	}
+	return p.deleteProxyState(identity)
+}
+
+func (p *Provider) clearProxyReverse(ctx context.Context, d contracts.Device) error {
 	if d.Kind != "simulator" {
-		return errors.Join(proxyErr, stateErr)
+		return nil
 	}
 	port := p.proxyPort(d.DeviceID)
 	if port == 0 {
-		return errors.Join(proxyErr, stateErr)
+		return nil
 	}
-	reverseErr := p.clearReverse(ctx, d, port)
+	if err := p.clearReverse(ctx, d, port); err != nil {
+		return err
+	}
 	p.forgetProxyPort(d.DeviceID)
-	return errors.Join(proxyErr, stateErr, reverseErr)
+	return nil
+}
+
+func (p *Provider) DeviceProxyPending(d contracts.Device, address string) (bool, error) {
+	if d.Platform != "android" {
+		return false, nil
+	}
+	_, port, err := androidProxyAddress(address)
+	if err != nil {
+		return false, err
+	}
+	identity, err := p.proxyIdentity(d)
+	if err != nil {
+		return false, err
+	}
+	state, hadState, err := p.loadProxyState(identity)
+	if err != nil {
+		return false, err
+	}
+	if hadState && state.Written == address {
+		return true, nil
+	}
+	return d.Kind == "simulator" && p.proxyPort(d.DeviceID) == port, nil
 }
 
 func androidProxyAddress(address string) (string, int, error) {

@@ -9,10 +9,11 @@ vilox web open
 
 `vilox version` 显示 `version`（CLI）和 `runtime.version`（已安装的 Runtime）。`vilox web open` 在浏览器中打开 Studio。
 
-- **GitHub 发布版 v0.0.9** 可直接[用自己的 Android APK 验证首屏](#使用自己的-app)，或先看[一次 Lab 实跑的断言和截图](../README.zh-CN.md#studio-运行结果)。
-- **0.1.0 源码构建**支持[一键接入社区](#社区示例与目录源)。附带 Lab 工作区时，还能在首页[运行示例](#运行示例)或预览报告。下一个发布包计划附带示例。[从源码构建](../README.zh-CN.md#源码构建)时，先单独打包示例，再用 `--example-workspace DIR` 将它加入开发包。
+- **0.1.0 发行包**自带 Lab 工作区，可在 Studio [运行示例](#运行示例)、预览报告或[一键接入社区](#社区示例与目录源)。
+- [从源码构建](../README.zh-CN.md#源码构建)时，先单独打包示例，再用 `--example-workspace DIR` 将它加入开发包。
+- 使用 **v0.0.9** 时，可[用自己的 Android APK 验证首屏](#使用自己的-app)、先看[一次 Lab 实跑的断言和截图](../README.zh-CN.md#studio-运行结果)，或按[旧版说明手动添加目录源](#社区示例与目录源)。
 
-`main` 的安装器默认下载当前 GitHub 正式包。已有独立 CLI 时，指定 Runtime 之外的空目录作为 `VILOX_BIN`，[重跑一次安装器](troubleshooting.md#迁移旧版独立-cli)。之后用 `vilox update` 升级。
+安装器默认下载 GitHub 最新正式包。已有 v0.0.8 或 v0.0.9 独立 CLI 时，指定 Runtime 之外的空目录作为 `VILOX_BIN`，[重跑一次安装器](troubleshooting.md#迁移旧版独立-cli)。之后用 `vilox update` 升级。
 
 ## 准备模拟器
 
@@ -129,7 +130,7 @@ vilox run triage --run-id RUN_ID --cell-id 'CASE_ID/DEVICE_ID'
 可先阅读[Unicode 昵称输入](https://github.com/vilox-io/vilox-community/tree/main/cases/lab-login-unicode)和[确认弹窗](https://github.com/vilox-io/vilox-community/tree/main/cases/lab-overlay-dialog)。
 [数据集登录](https://github.com/vilox-io/vilox-community/tree/main/cases/lab-dataset-login)还需要安装并绑定 `sample-users` 资源。
 
-**0.1.0 源码构建**中，选择 Lab 工作区，打开 **「设置 → 目录源」**，点击 **「接入 Vilox 社区」**。Studio 从社区仓的 `main` 分支添加或复用三个只读源。
+使用 **0.1.0** 时，选择 Lab 工作区，打开 **「设置 → 目录源」**，点击 **「接入 Vilox 社区」**。Studio 从社区仓的 `main` 分支添加或复用三个只读源。
 
 | 类型 | 仓库目录 | 目录源 ID |
 | --- | --- | --- |

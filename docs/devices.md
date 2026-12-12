@@ -48,10 +48,20 @@ vilox device connect --platform android \
 设备端只有执行器，第一次使用（或升级 Engine/设备端之后）需要准备：
 
 ```sh
-vilox device prepare --device DEVICE_ID
+vilox --workspace WORKSPACE_ID device prepare --device-id DEVICE_ID
 ```
 
 准备过程安装并启动设备端执行器、建立执行通道；进度和逐步成败通过 `vilox engine events` 的事件流发布。`state` 为 `needsPrepare` 的设备跑用例前必须先 prepare。
+
+### Android 真机切到目标应用后超时
+
+部分手机会冻结后台的 Vilox Agent。如果准备成功，切到目标应用几十秒后操作却开始超时，请在系统的应用电池设置中为 Vilox Agent 选择「允许后台耗电」或「允许后台运行」。打开一次 Vilox Agent，切回目标应用，再执行上面的准备命令。
+
+让目标应用保持在前台。等过此前发生超时的时间点，运行以下命令，确认能读取当前截图和界面树。
+
+```sh
+vilox --workspace WORKSPACE_ID device observe --device-id DEVICE_ID --tree true
+```
 
 ## 执行器签名：本机加签模型
 

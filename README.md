@@ -37,13 +37,13 @@ For development, see [Build from source](#build-from-source).
 
 ## Quickstart
 
-The installer on `main` downloads the latest stable GitHub release, currently
-**v0.0.9**. [Run your own Android APK](#use-your-own-app) or
-[inspect a recorded Lab run](#studio-run-results).
+The installer downloads the latest stable GitHub release by default.
+**Vilox 0.1.0** ships with a Lab workspace. Start a simulator and
+[run the Lab example](#run-the-lab-example) from Studio. For a
+[local build](#build-from-source), include the workspace with `--example-workspace DIR`.
 
-**0.1.0 is the source version.** It adds the community shortcut and the Lab
-home screen. The next release will include the example workspace. For a
-[local build](#build-from-source), include it with `--example-workspace DIR`.
+You can also [run your own Android APK](#use-your-own-app) or
+[inspect a recorded Lab run](#studio-run-results).
 
 ### Run the Lab example
 
@@ -142,7 +142,7 @@ has three cases for the Lab app (`dev.vilox.lab`).
 - [Dialog interaction](https://github.com/vilox-io/vilox-community/tree/main/cases/lab-overlay-dialog) locates a dialog and checks the confirmation result.
 - [Dataset login](https://github.com/vilox-io/vilox-community/tree/main/cases/lab-dataset-login) reads a nickname from the `sample-users` resource.
 
-In a **0.1.0 source build**, select your Lab workspace and open
+In **0.1.0**, select your Lab workspace and open
 **设置 → 目录源 → 接入 Vilox 社区** (Settings → Catalog sources → Connect to Vilox Community).
 Studio adds or reuses three read-only sources on `main` for plugins (`plugins/`),
 cases (`cases/`), and resources (`assets/`). It binds `vilox-community-cases`
