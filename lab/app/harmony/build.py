@@ -112,16 +112,27 @@ def deveco_sdk(sdk, deveco):
 
 
 def discard_stale_native_cache(project, root):
+    root = root.expanduser().resolve()
     cache_root = project / "entry/.cxx"
     for cache in cache_root.glob("**/CMakeCache.txt"):
-        for line in cache.read_text(errors="replace").splitlines():
+        lines = cache.read_text(errors="replace").splitlines()
+        for line in lines:
             if line.startswith("CMAKE_HOME_DIRECTORY:INTERNAL="):
-                source = Path(line.split("=", 1)[1]).expanduser()
+                source = Path(line.split("=", 1)[1]).expanduser().resolve()
                 if source != root and root not in source.parents:
                     print(f"Discarding stale Harmony native cache under {cache_root}", file=sys.stderr)
                     shutil.rmtree(cache_root)
                     return
                 break
+        build = cache.parent
+        if build.parent.name != "dependencies" or build.name not in ("nghttp2", "curl"):
+            continue
+        if any(line.startswith(("CMAKE_TOOLCHAIN_FILE:", "CMAKE_AR:")) and "/vilox-lab-sdk-" in line
+               for line in lines):
+            print(f"Discarding temporary SDK configuration under {build}", file=sys.stderr)
+            if (build / "CMakeFiles").is_dir():
+                shutil.rmtree(build / "CMakeFiles")
+            cache.unlink()
 
 
 def main():

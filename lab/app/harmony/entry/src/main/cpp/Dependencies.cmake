@@ -41,19 +41,19 @@ endforeach()
 
 set(GRPC_DEPS_PREFIX "${CMAKE_CURRENT_BINARY_DIR}/dependencies/install")
 file(MAKE_DIRECTORY "${GRPC_DEPS_PREFIX}/include")
+file(REAL_PATH "${OHOS_SDK_NATIVE}" grpc_sdk_native)
 set(common_cmake
-    "-DCMAKE_TOOLCHAIN_FILE=${OHOS_SDK_NATIVE}/build/cmake/ohos.toolchain.cmake" "-DOHOS_ARCH=${OHOS_ARCH}"
+    "-DCMAKE_TOOLCHAIN_FILE=${grpc_sdk_native}/build/cmake/ohos.toolchain.cmake"
+    "-DOHOS_SDK_NATIVE=${grpc_sdk_native}" "-DOHOS_ARCH=${OHOS_ARCH}"
     -DCMAKE_BUILD_TYPE=Release -DCMAKE_POSITION_INDEPENDENT_CODE=ON
     "-DCMAKE_INSTALL_PREFIX=${GRPC_DEPS_PREFIX}"
     -DCMAKE_INSTALL_LIBDIR=lib -DBUILD_SHARED_LIBS=OFF -DBUILD_STATIC_LIBS=ON
     -DBUILD_TESTING=OFF)
 # Portable C dependencies use the base OHOS toolchain, without the parent
 # Harmony wrapper's extra app headers. Preserve the parent's SDK/API target.
-foreach(variable OHOS_SDK_NATIVE OHOS_COMPATIBLE_SDK_VERSION)
-    if(DEFINED ${variable})
-        list(APPEND common_cmake "-D${variable}=${${variable}}")
-    endif()
-endforeach()
+if(DEFINED OHOS_COMPATIBLE_SDK_VERSION)
+    list(APPEND common_cmake "-DOHOS_COMPATIBLE_SDK_VERSION=${OHOS_COMPATIBLE_SDK_VERSION}")
+endif()
 ExternalProject_Add(grpc_nghttp2
     SOURCE_DIR "${nghttp2_SOURCE}"
     BINARY_DIR "${CMAKE_CURRENT_BINARY_DIR}/dependencies/nghttp2"
@@ -74,15 +74,15 @@ elseif(OHOS_ARCH STREQUAL "x86_64")
 else()
     message(FATAL_ERROR "Unsupported Lab gRPC ABI: ${OHOS_ARCH}")
 endif()
-set(openssl_flags "--target=${openssl_triple} --sysroot=${OHOS_SDK_NATIVE}/sysroot")
+set(openssl_flags "--target=${openssl_triple} --sysroot=${grpc_sdk_native}/sysroot")
 ExternalProject_Add(grpc_openssl
     SOURCE_DIR "${openssl_SOURCE}"
     BINARY_DIR "${CMAKE_CURRENT_BINARY_DIR}/dependencies/openssl"
     DOWNLOAD_COMMAND ""
     CONFIGURE_COMMAND "${CMAKE_COMMAND}" -E env
-        "CC=${OHOS_SDK_NATIVE}/llvm/bin/clang"
-        "AR=${OHOS_SDK_NATIVE}/llvm/bin/llvm-ar"
-        "RANLIB=${OHOS_SDK_NATIVE}/llvm/bin/llvm-ranlib"
+        "CC=${grpc_sdk_native}/llvm/bin/clang"
+        "AR=${grpc_sdk_native}/llvm/bin/llvm-ar"
+        "RANLIB=${grpc_sdk_native}/llvm/bin/llvm-ranlib"
         "CFLAGS=${openssl_flags} -D__MUSL__ -fPIC -O2 -ffunction-sections -fdata-sections"
         "LDFLAGS=${openssl_flags}"
         "${PERL_EXECUTABLE}" <SOURCE_DIR>/Configure "${openssl_target}"
