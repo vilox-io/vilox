@@ -221,7 +221,11 @@ func (p *Provider) withWiFiProxyEditor(ctx context.Context, device contracts.Dev
 				return errors.New("IOS_SETTINGS_ROOT_UNAVAILABLE")
 			}
 		}
-		if err := p.tapSettings(ctx, device, nextSequence, "open-wifi", wifiRowSelector(), 10*time.Second); err != nil {
+		// Both pages can expose selected cells during the push transition.
+		// Wait for the root's Wi-Fi row to leave before reading the network.
+		row := wifiRowSelector()
+		verify := map[string]any{"kind": "gone", "selector": row}
+		if err := p.actSettings(ctx, device, nextSequence, "open-wifi", row, map[string]any{"kind": "tap"}, verify, 10*time.Second); err != nil {
 			return err
 		}
 		page, err = p.observeSettings(ctx, device)
@@ -239,11 +243,7 @@ func (p *Provider) withWiFiProxyEditor(ctx context.Context, device contracts.Dev
 	if expectedSSID != "" && ssid != expectedSSID {
 		return errProxyNetworkChanged
 	}
-	detail := connectedNetworkDetailEntry(page)
-	if detail == nil {
-		return errors.New("IOS_WIFI_DETAIL_ENTRY_UNAVAILABLE")
-	}
-	if err := p.tapSettingsAtPoint(ctx, device, nextSequence, "open-network-detail", detail, 10*time.Second); err != nil {
+	if err := p.openNetworkDetail(ctx, device, nextSequence, page, ssid); err != nil {
 		return err
 	}
 	page, err = p.observeSettings(ctx, device)
@@ -975,6 +975,44 @@ func connectedNetworkSSID(page providers.RawObservation) string {
 	return ssid
 }
 
+// openNetworkDetail sends the point-only detail tap after two independent
+// Wi-Fi-list observations agree on the same network and accessory point. The
+// first activation frame can still be sliding in; because a landed tap cannot
+// be replayed safely, geometry must settle before the single dispatch.
+func (p *Provider) openNetworkDetail(ctx context.Context, device contracts.Device, nextSequence func(string) (string, error), page providers.RawObservation, ssid string) error {
+	const budget = 10 * time.Second
+	ctx, cancel := context.WithTimeout(ctx, budget)
+	defer cancel()
+	last := connectedNetworkDetailEntry(page)
+	if last == nil {
+		return errors.New("IOS_WIFI_DETAIL_ENTRY_UNAVAILABLE")
+	}
+	for {
+		next, err := p.observeSettings(ctx, device)
+		if err != nil {
+			return err
+		}
+		if !settingsWiFiListVisible(next) {
+			return errors.New("IOS_WIFI_PAGE_UNAVAILABLE")
+		}
+		currentSSID := connectedNetworkSSID(next)
+		if currentSSID == "" {
+			return errProxyNetworkUnverified
+		}
+		if currentSSID != ssid {
+			return errProxyNetworkChanged
+		}
+		detail := connectedNetworkDetailEntry(next)
+		if detail == nil {
+			return errors.New("IOS_WIFI_DETAIL_ENTRY_UNAVAILABLE")
+		}
+		if slices.Equal(last, detail) {
+			return p.tapSettingsAtPoint(ctx, device, nextSequence, "open-network-detail", detail, budget)
+		}
+		last = detail
+	}
+}
+
 func verifyProxyNetwork(page providers.RawObservation, ssid string, editor bool) error {
 	var observed string
 	for _, bar := range flattenTree(page.Tree) {
@@ -1150,6 +1188,9 @@ func (p *Provider) revealConfigureProxy(ctx context.Context, device contracts.De
 }
 
 func networkDetailVisible(page providers.RawObservation) bool {
+	if settingsWiFiListVisible(page) {
+		return false
+	}
 	return anyNode(page, func(node contracts.UINode) bool {
 		return nodeVisible(node) && nodeMatchesText(node, "忽略此网络", "Forget This Network", "自动加入", "Auto-Join", "IP 地址", "IP Address")
 	})

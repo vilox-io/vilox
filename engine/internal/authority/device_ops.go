@@ -62,33 +62,60 @@ func (a *Authority) ObserveDevice(ctx context.Context, id string, tree bool) (Ob
 	if a.occupancy.WriteOwner(id).Run != "" {
 		return a.runEvidence(id)
 	}
-	// Not run-occupied: this is a real device read and must serialize with
-	// execution and other UI reads on the executor's single observation slot.
+	native, device, err := a.nativeObserve(ctx, id, tree)
+	if err == nil {
+		return liveObservation(native), nil
+	}
+	// A run may have acquired between the first ownership check and the read
+	// acquisition inside nativeObserve. Its evidence is still the right answer;
+	// any other holder is DEVICE_BUSY.
+	if errors.Is(err, occupy.ErrBusy) && a.occupancy.WriteOwner(id).Run != "" {
+		return a.runEvidence(id)
+	}
+	if !providers.RunnerDeathTransport(err) || !providers.SupportsRunnerRecovery(device) {
+		return Observation{}, err
+	}
+	// The first read has already proven the runner dead and released the
+	// executor observation slot. Recovery is owned here because the registry
+	// cannot take this device's Execute hold while Authority still holds that
+	// slot. The second read repeats the same acquisition path for the rebuilt
+	// session rather than weakening the read/write rule.
+	if _, reprepareErr := a.ReprepareDevice(ctx, id); reprepareErr != nil {
+		return Observation{}, errors.Join(err, reprepareErr)
+	}
+	native, _, retryErr := a.nativeObserve(ctx, id, tree)
+	if retryErr != nil {
+		return Observation{}, errors.Join(err, retryErr)
+	}
+	return liveObservation(native), nil
+}
+
+// nativeObserve performs one live device read while owning the executor's
+// observation slot for the entire sequence. LiveDevice stays inside the hold
+// so a recovery retry cannot use a session snapshot replaced by preparation.
+func (a *Authority) nativeObserve(ctx context.Context, id string, tree bool) (providers.RawObservation, contracts.Device, error) {
 	release, err := a.occupancy.AcquireNativeRead(id, "studio")
 	if err != nil {
-		if !errors.Is(err, occupy.ErrBusy) {
-			return Observation{}, err
-		}
-		// A run may have acquired between the check above and this lock. Its
-		// evidence is still the right answer; any other holder is DEVICE_BUSY.
-		if a.occupancy.WriteOwner(id).Run != "" {
-			return a.runEvidence(id)
-		}
-		return Observation{}, err
+		return providers.RawObservation{}, contracts.Device{}, err
 	}
 	defer release()
 	device, err := a.LiveDevice(ctx, id)
 	if err != nil {
-		return Observation{}, err
+		return providers.RawObservation{}, contracts.Device{}, err
 	}
 	projection := contracts.ObservePixels
 	if tree {
 		projection = contracts.ObserveCombined
 	}
-	native, err := a.providers[device.Platform].Observe(ctx, device, projection, providers.CaptureOptions{Keyboard: true, FollowForeground: device.Platform == "ios"})
+	options := providers.CaptureOptions{Keyboard: true, FollowForeground: device.Platform == "ios", ExternalRecovery: true}
+	native, err := a.providers[device.Platform].Observe(ctx, device, projection, options)
 	if err != nil {
-		return Observation{}, err
+		return providers.RawObservation{}, device, err
 	}
+	return native, device, nil
+}
+
+func liveObservation(native providers.RawObservation) Observation {
 	screenshot := native.Screenshot
 	if len(screenshot) != 0 {
 		if image, decodeErr := png.Decode(bytes.NewReader(screenshot)); decodeErr == nil {
@@ -101,7 +128,7 @@ func (a *Authority) ObserveDevice(ctx context.Context, id string, tree bool) (Ob
 	return Observation{
 		Screenshot: screenshot, Tree: native.Tree, AppID: native.AppContext,
 		Source: "live", Stale: false, CapturedAt: time.Now().UTC().Format(time.RFC3339Nano),
-	}, nil
+	}
 }
 
 // runEvidence returns the latest validated execution frame for a device that a

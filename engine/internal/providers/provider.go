@@ -39,6 +39,11 @@ type CaptureOptions struct {
 	// the foreground instead of its case-pinned application. Case execution
 	// leaves this false so ordinary AppContext assertions remain pinned.
 	FollowForeground bool
+	// ExternalRecovery tells the registry that the caller owns the device-side
+	// observation slot and will recover a proven-dead runner after releasing it.
+	// Run-internal reads leave this false so their existing transparent recovery
+	// remains unchanged.
+	ExternalRecovery bool
 }
 
 // A failed endpoint or inventory source cannot erase verified neighbours.

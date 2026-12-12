@@ -829,8 +829,8 @@ func (r *AgentRegistry) Observe(ctx context.Context, d contracts.Device, project
 		return result, err
 	}
 	result, err := observe(d)
-	if err == nil {
-		return result, nil
+	if err == nil || options.ExternalRecovery {
+		return result, err
 	}
 	retryResult := result
 	finalErr := r.retryIdempotent(ctx, d, err, func(device contracts.Device) error {
