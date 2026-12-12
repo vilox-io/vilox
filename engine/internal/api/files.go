@@ -7,6 +7,7 @@ import (
 	"os"
 	"path"
 	"strings"
+	"time"
 )
 
 func (s *Server) file(w http.ResponseWriter, r *http.Request) {
@@ -51,7 +52,15 @@ func (s *Server) file(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", contentType(name))
-	http.ServeContent(w, r, info.Name(), info.ModTime(), file)
+	modified := info.ModTime()
+	switch path.Ext(name) {
+	case ".jsonl", ".log":
+		// Several appends can share one HTTP Last-Modified second. An old
+		// validator must not turn a newly appended assertion into a 304.
+		w.Header().Set("Cache-Control", "no-store")
+		modified = time.Time{}
+	}
+	http.ServeContent(w, r, info.Name(), modified, file)
 }
 
 // filePathAllowed limits served files to run evidence and exported
