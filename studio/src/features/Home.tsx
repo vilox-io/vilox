@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import {
   AppWindow,
+  ArrowLeft,
   ArrowUp,
   ArrowUpRight,
   LoaderCircle,
@@ -13,8 +14,9 @@ import { call } from "../bridge";
 import { useStudio } from "../StudioContext";
 import type { AppInventory, InstalledApp } from "../generated/protocol";
 import type { RunSummary } from "../studio-state";
-import { Badge, PageHeader, Select } from "../ui";
+import { Badge, Button, PageHeader, Select } from "../ui";
 import { ConversationEntry, ConversationError } from "./home/Conversation";
+import { FirstRun } from "./home/FirstRun";
 import { ModelSwitcher } from "./home/ModelSwitcher";
 import {
   type HomeConversationEntry,
@@ -66,10 +68,16 @@ function messageOf(reason: unknown) {
   return reason instanceof Error ? reason.message : String(reason);
 }
 
-export function Home({ controller }: { controller: HomeSessionsController }) {
+interface HomeProps {
+  controller: HomeSessionsController;
+  onCreateWorkspace: () => void;
+}
+
+export function Home({ controller, onCreateWorkspace }: HomeProps) {
   const studio = useStudio();
-  const { online, workspace, workspaces, workspaceInfo, devices, route, runs } = studio;
-  const { adapter, sessions, sessionId, setSessionId, refreshList, openingId, setOpeningId } = controller;
+  const { online, workspace, workspaceInfo, devices, route, runs } = studio;
+  const { adapter, sessionId, setSessionId, refreshList, setOpeningId } = controller;
+  const [chatOpen, setChatOpen] = useState(false);
   const [deviceId, setDeviceId] = useState(route.deviceId);
   const [appId, setAppId] = useState("");
   const [apps, setApps] = useState<InstalledApp[]>([]);
@@ -89,6 +97,13 @@ export function Home({ controller }: { controller: HomeSessionsController }) {
   const preferredApp = device ? workspaceInfo?.apps?.[device.platform] ?? "" : "";
   const sessionReady = online && adapter.available;
   const canSend = adapter.available && online && Boolean(workspace) && Boolean(text.trim()) && !sending;
+  const empty = entries.length === 0;
+  const exampleCase = empty && !sessionId ? workspaceInfo?.exampleCase : undefined;
+  const firstRun = chatOpen ? undefined : exampleCase;
+
+  useEffect(() => {
+    setChatOpen(false);
+  }, [workspace, sessionId]);
 
   useEffect(() => {
     if (route.deviceId) setDeviceId(route.deviceId);
@@ -99,6 +114,7 @@ export function Home({ controller }: { controller: HomeSessionsController }) {
   }, [devices, deviceId]);
 
   useEffect(() => {
+    if (firstRun) return;
     setApps([]);
     setAppId("");
     setAppError("");
@@ -117,7 +133,7 @@ export function Home({ controller }: { controller: HomeSessionsController }) {
       setAppState("error");
     });
     return () => { active = false; };
-  }, [online, workspace, deviceId, preferredApp, appRefresh]);
+  }, [online, workspace, deviceId, preferredApp, appRefresh, firstRun]);
 
   useEffect(() => {
     const element = scroller.current;
@@ -240,12 +256,21 @@ export function Home({ controller }: { controller: HomeSessionsController }) {
     }
   }
 
+  if (firstRun) {
+    return (
+      <FirstRun
+        key={workspace}
+        exampleCase={firstRun}
+        onOpenChat={() => setChatOpen(true)}
+        onCreateWorkspace={onCreateWorkspace}
+      />
+    );
+  }
+
   const appOptions = apps.slice();
   if (appId && !appOptions.some(app => app.appId === appId)) {
     appOptions.unshift({ appId, name: appId });
   }
-
-  const empty = entries.length === 0;
 
   // 首页的动态就是工作本身:需要介入的(待确认、正在跑)置顶,安静的
   // 历史跟在下面。运行另有运行页,这里只在有正在跑的运行时带一行。
@@ -258,6 +283,7 @@ export function Home({ controller }: { controller: HomeSessionsController }) {
           ref={composer}
           className="home-composer-input"
           rows={2}
+          autoFocus={chatOpen}
           value={text}
           placeholder="描述要在设备上验证的事"
           onChange={event => setText(event.target.value)}
@@ -343,6 +369,16 @@ export function Home({ controller }: { controller: HomeSessionsController }) {
           title="首页"
           actions={
             <div className="home-header-actions">
+              {exampleCase && (
+                <Button
+                  variant="ghost"
+                  icon={<ArrowLeft size={15} />}
+                  disabled={sending}
+                  onClick={() => setChatOpen(false)}
+                >
+                  返回 Lab 示例
+                </Button>
+              )}
               <Badge tone={sessionReady ? "ok" : "warn"}>
                 {sessionReady ? "会话已接入" : online ? "会话待接入" : "引擎未连接"}
               </Badge>

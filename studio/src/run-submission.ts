@@ -84,6 +84,24 @@ export function isRunActive(status?: string) {
   return status === "queued" || status === "running";
 }
 
+export function runPhaseLabel(run: RunPlan | RunSummary | RunResult, result?: RunResult | null) {
+  if (run.status !== "running") return;
+  switch (run.phase ?? result?.phase) {
+    case "preparing": return "准备中";
+    case "running": return "运行中";
+    case "finishing": return "收尾中";
+  }
+}
+
+export function runErrorCode(error: string) {
+  const value = error.trim();
+  return value.match(/^([A-Z][A-Z0-9_]+)(?=\s*:|\s+|$)/)?.[1] ?? value;
+}
+
+export function assertionFailureLabel(error?: string) {
+  if (error && runErrorCode(error) === "ASSERTION_UNVERIFIED") return "无法判定";
+}
+
 export function runCaseIds(run: RunPlan | RunSummary) {
   return (run.cases ?? []).map(value => typeof value === "string" ? value : value.caseId || value.path);
 }

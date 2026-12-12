@@ -10,7 +10,7 @@
 
 设备发现了但平台适配器无法确定它是真机还是模拟器，跑用例被拒。message 里会带上同平台各发现工具（adb/hdc/simctl）报告的失败原因。
 
-处理：检查对应平台工具本身能否看到设备（`adb devices` / `hdc list targets` / `xcrun simctl list`），线材、授权弹窗、开发者模式；恢复后重新 `vilox device list` 再 `vilox device prepare`。
+检查平台工具能否看到目标设备（Android Studio Device Manager、`hdc list targets` 或 `xcrun simctl list`），并核对线材、授权弹窗和开发者模式。恢复后用 `vilox device list` 确认目标，再执行 `vilox device prepare --workspace WORKSPACE_ID --device-id DEVICE_ID`。
 
 ### `HARMONY_HDC_UNAVAILABLE`
 
@@ -24,17 +24,36 @@
 
 来源：`engine/internal/providers/android/preparation_install.go`。
 
-设备上已装的 `dev.vilox.mobile` 与当前本地签名密钥不同，Android 包管理器拒绝覆盖。用已安装版本的签名密钥可以原位升级。若从使用另一把密钥的旧版本迁移到本机签名，确认执行器状态可以丢弃后，显式执行 `adb uninstall dev.vilox.mobile` 或 `vilox app uninstall --device DEVICE_ID --app dev.vilox.mobile`，再重新 `vilox device prepare`。
+设备上 `dev.vilox.mobile` 的签名与本次准备使用的密钥不同。同版校验和跨版覆盖安装都可能发现冲突，例如从 v0.0.8 发布者签名迁到 v0.0.9 本机签名，或换了 Mac。优先使用原密钥原位升级，保留执行器数据和权限。
+
+**只有决定换签名密钥，且接受删除当前 Android 用户的执行器数据和权限时，才手动卸载执行器。** 多台设备在线时，用 `vilox workspace list` 按目录核对 `workspaceId`，用 `vilox device list` 按名称、平台和真机或模拟器类型核对 `deviceId`。切换目标后重新核对两项 ID。
+
+0.1.0 源码构建会在准备失败的 `reason` 中给出带这两个 ID 的命令。也可将下例的 `WORKSPACE_ID`、`DEVICE_ID` 换成目标值。
+
+```sh
+vilox app uninstall --workspace WORKSPACE_ID --device-id DEVICE_ID --app-id dev.vilox.mobile
+```
+
+卸载成功后，在同一台设备、同一 Android 用户下重新准备，确认返回 `"ok": true`。详见[更换 Android 签名密钥](device-signing-setup.md#changing-the-android-signing-key)。
+
+```sh
+vilox device prepare --workspace WORKSPACE_ID --device-id DEVICE_ID
+```
+
+### `IOS_SIGNING_*` / `HARMONY_SIGNING_*`
+
+- iPhone 真机需要 Apple Development 证书和开发描述文件。遇到 `IOS_SIGNING_PROFILE_APP_ID_MISMATCH`，核对团队注册的明确 Runner Bundle ID。遇到 `IOS_SIGNING_PROFILE_DEVICE_NOT_COVERED`，核对目标 iPhone 的 UDID。[iPhone 签名步骤](device-signing-setup.md#part-1--ios-physical-device)
+- 鸿蒙真机首装在 Studio「设备 → 准备设备」导入 DevEco 项目根目录的 `build-profile.json5`。执行器的调试描述文件须覆盖该设备并匹配 `dev.vilox.mobile`。`HARMONY_SIGNING_CERT_PROFILE_MISMATCH` 表示证书和描述文件不配对。被测 App 另用与自身包名匹配的材料。[鸿蒙首装步骤](device-signing-setup.md#first-install-in-studio)
 
 ### `IOS_RUNNER_AUTOMATION_MODE_TIMEOUT`
 
 来源：`engine/internal/providers/ios/connect_diagnostics.go`。
 
-Apple XCTest 在执行器启动前等待系统进入 UI 自动化模式超时。解锁 iPhone，在「设置 → 开发者」检查「启用 UI 自动化」，在手机上确认系统提示，然后重新 `vilox device prepare`。
+Apple XCTest 等待系统进入 UI 自动化模式超时。解锁 iPhone，在「设置 → 开发者」检查「启用 UI 自动化」，在手机上确认系统提示，然后用 `vilox device prepare --workspace WORKSPACE_ID --device-id DEVICE_ID` 准备目标设备。
 
 ### `IOS_RUNNER_CERTIFICATE_NOT_TRUSTED`
 
-Apple 拒绝启动已安装的执行器。在 iPhone 上打开「设置 → 通用 → VPN 与设备管理」，选择给执行器签名的开发者并点「信任」，然后重新 `vilox device prepare`。抓包 CA 的信任设置位于「设置 → 通用 → 关于本机 → 证书信任设置」。见 [iOS 本机签名](device-signing-setup.md#on-device-trust)。
+Apple 拒绝启动已安装的执行器。在 iPhone 的「设置 → 通用 → VPN 与设备管理」核对给 Runner 签名的开发者，确认身份后由设备所有者决定是否信任，再在 Studio 点「准备设备」。抓包 CA 的信任设置位于「设置 → 通用 → 关于本机 → 证书信任设置」。见 [iOS 本机签名](device-signing-setup.md#on-device-trust)。
 
 ### `DEVICE_BUSY`
 
@@ -62,47 +81,87 @@ Apple 拒绝启动已安装的执行器。在 iPhone 上打开「设置 → 通�
 
 ## 抓包与 CA
 
+### 抓包清理异常
+
+运行结束时，释放代理、反向映射或监听端口可能失败。**用例通过时也可能出现清理异常。** 在 Studio「运行」中查看「抓包清理异常」提示，或用原工作区和运行 ID 查询。
+
+```sh
+vilox run get --workspace WORKSPACE_ID --run-id RUN_ID
+```
+
+`result.captureCleanupErrors` 按 `deviceId` 列出错误码。没有更具体的错误码时记录 `CAPTURE_CLEANUP_FAILED`。0.1.0 源码构建显示「收尾中」（`phase: finishing`）时，等运行结束后再核对。手动抓包则看「停止抓包失败」提示或 `capture stop` 返回的错误。
+
+| 出错的设备 | 核对位置和错误含义 |
+| --- | --- |
+| Android | `ANDROID_PROXY_RESTORE_NOT_APPLIED` 表示全局代理读回值与原值不符。把 `SERIAL` 替换为目标设备的 ADB 序列号，用 `adb -s SERIAL shell settings get global http_proxy` 只读检查。模拟器还可用 `adb -s SERIAL reverse --list` 核对映射。 |
+| iPhone | 在抓包时使用的 Wi-Fi 详情里核对「配置代理」。`IOS_PROXY_NETWORK_CHANGED` 表示网络已变，`IOS_WIFI_NETWORK_IDENTITY_UNVERIFIED` 表示无法核实网络身份。 |
+| 鸿蒙 | 在原 WLAN 详情里核对代理。`HARMONY_PROXY_RESTORE_NETWORK_CHANGED` 表示已切换网络，`HARMONY_PROXY_RESTORE_NOT_APPLIED` 表示读回时仍是抓包地址。 |
+| iOS 模拟器 | 用 `scutil --proxy` 核对 Mac 的 HTTP、HTTPS 和 SOCKS 代理。若仍指向 Vilox，按[恢复 Mac 代理](#恢复-mac-代理)处理。 |
+
+核对时保留抓包前的代理信息和用户后来设置的新值。若问题持续，记录 `runId`、`deviceId` 和错误码。
+
+### `CAPTURE_OWNER_CONFLICT` / `CAPTURE_WORKSPACE_CONFLICT`
+
+按错误中标明的工作区和会话来源操作。Studio 发起的抓包在原页面停止，CLI 手动发起的抓包用原工作区和设备 ID 停止。运行正在使用该代理时，等对应设备批次结束。若运行借用了仍在使用的手动抓包会话，结束后由原会话负责停止。
+
+```sh
+vilox capture stop --workspace WORKSPACE_ID --device-id DEVICE_ID
+```
+
 ### `CA_NOT_INSTALLED`
 
 来源：`engine/internal/netplane/ca_status.go`。
 
-`device list` 的 `ca.status` 为 `needs_setup`：设备信任库里没有 Vilox CA，或同名校验值对不上。在用例声明了网络行为（`requires` 含 `network`、用例内 `ctx.net` 规则、或工作区配了 captureHosts）时这会直接拒绝该格运行，message 里带提示 `vilox capture ca --device-id <id>`；手动 `capture start` 不强制检查，但 TLS 解不了密。
+用 `vilox device list` 查看目标设备的 `ca.status`。`needs_setup` 表示信任库缺少 Vilox CA 或证书不匹配，会阻止需要抓包的用例格。检查工作区的抓包 URL、Mock、网络环境和用例声明。手动抓包即使启动成功，解密 HTTPS 仍需客户端信任 Vilox CA。
 
-`unknown` 不是同一类故障：iOS 真机、HarmonyOS、未 root 的 Android 真机没有只读信任库查询路径，`unknown` 属正常；Android 模拟器和 iOS 模拟器可读，能明确返回 `ready` 或 `needs_setup`。
+`unknown` 表示无法只读确认信任状态，常见于 iPhone、鸿蒙和 ADB 没有 root 权限的 Android 设备。可读的信任库通过校验后显示 `ready`。
 
-处理：`vilox capture ca --device DEVICE_ID`（所有 capture 命令都需 `--workspace WORKSPACE_ID` 或 `VILOX_WORKSPACE`）。Android 真机只把证书推到 `/sdcard/Download/vilox-ca.crt`，需要在系统设置里手动安装；iOS 真机不推文件到设备，用 AirDrop 或浏览器打开 `vilox.ca` 下载，安装后到 设置 → 通用 → 关于本机 → 证书信任设置 开启完全信任；Harmony 由 Engine 自动驱动系统证书管理器导入。Android 模拟器或 iOS 模拟器装好后重新看 `device list` 的 `ca` 字段应为 `ready`；平台本身读不到信任库的设备仍会是 `unknown`。
+运行用例只检查 CA。需要安装时，由用户在 Studio 显式操作，或执行 `vilox capture ca --workspace WORKSPACE_ID --device-id DEVICE_ID`。Android 真机由用户手动安装推送到 `Download` 的证书，iPhone 需传入返回的 `file` 所指证书并在系统中确认信任。各平台操作见[抓包 CA 指南](capture-and-mock.md#ca)。
 
 ### `ANDROID_PROXY_UNREACHABLE` / `ANDROID_PROXY_NOT_APPLIED`
 
 来源：`engine/internal/providers/android/device_proxy.go`。
 
-Android 自动代理写入后，`ANDROID_PROXY_NOT_APPLIED` 表示系统设置没有实际变成目标值；`ANDROID_PROXY_UNREACHABLE` 表示设备侧探测不到 Vilox capture 监听。探测只证明设备能连到 capture 监听，不证明被测 App 会使用系统代理；普通 App 可能忽略全局 `http_proxy`，此时需要在 Wi-Fi 设置里手填 `proxy.address`。
+`ANDROID_PROXY_NOT_APPLIED` 表示系统全局代理写入后读回值与目标不同。`ANDROID_PROXY_UNREACHABLE` 表示设备侧探测无法连到 Vilox。模拟器用 `adb -s SERIAL reverse --list` 检查反向映射，真机检查到 Mac 局域网地址的连通性。
 
-处理：确认真机和 Mac 在同一 Wi-Fi 网段、Mac 局域网 IP 未变化；重新 `vilox capture start --device DEVICE_ID`。真机抓不到流量时检查 App 是否走 Wi-Fi 代理。
+切换设备后，在 `vilox device list` 中按新 `deviceId` 核对该设备的 `proxy.address`。设备端口分别分配。探测通过但抓不到流量时，核对工作区 URL 和 App 是否使用系统代理。部分 App 只读取 Wi-Fi 接入点的代理，详见[各端代理设置](capture-and-mock.md#各端代理怎么设置)。
 
 ### `CAPTURE_IOS_SIMULATOR_EXCLUSIVE`
 
 来源：`engine/internal/netplane/capture.go`。
 
-iOS 模拟器抓包共用唯一的 Mac 系统代理入口，Engine 无法把同一端口上的连接归因到具体模拟器，所以同一时间只允许一台 iOS 模拟器抓包；第二台会失败，而不是静默丢失流量证据。
+iOS 模拟器共用 Mac 系统代理入口，一次只能有一台抓包。用例批次会排队使用该入口。若手动抓包发生冲突，在原会话停止前一台的抓包，或等占用入口的运行结束。
 
-处理：停止前一台的 `vilox capture stop --device DEVICE_ID`，或等其运行结束后再启动第二台。
+### `IOS_PROXY_USER_CONFIGURATION_PRESENT`
+
+iPhone 当前 Wi-Fi 已有自动代理，或手动代理地址、端口与本次目标冲突。Vilox 会保留用户配置。核对设备、网络及 `proxy.address`，由设备所有者决定是否使用该网络抓包。
 
 ### `HARMONY_PROXY_*` / `HARMONY_CERT_*`
 
 来源：`engine/internal/providers/harmony/device_proxy_setup.go`、`engine/internal/providers/harmony/device_ca_setup.go`。
 
-HarmonyOS 代理和 CA 都由 Engine 驱动系统界面自动完成：`HARMONY_PROXY_*` 表示 WLAN 代理导航、输入或保存失败，`HARMONY_CERT_*` 表示证书管理器导航或文件选择失败。
+启动抓包时，Engine 通过系统界面设置当前 WLAN 代理。`HARMONY_SETTINGS_NAVIGATION_FAILED` 或 `HARMONY_WLAN_DETAIL_NOT_REACHED` 表示未到达目标设置页。确认已准备设备、屏幕解锁、WLAN 已连接。若系统布局导致导航失败，提供错误码和脱敏后的界面树。
 
-处理：不要假定固定菜单路径；先确认设备已 prepare、屏幕未锁、系统语言在已支持集合内，再重试。若系统 UI 布局不同导致节点缺失，把完整错误码和当时界面树一起反馈。
+`HARMONY_PROXY_RESTORE_PENDING` 表示原 WLAN 仍保留上次的代理，且本次目标地址已变化。按[抓包清理异常](#抓包清理异常)核对原网络。`HARMONY_CERT_*` 则发生在显式安装 CA 时，检查系统证书管理器和文件选择步骤。
 
 ### `MAC_PROXY_TAKEN_OVER`
 
 来源：`engine/internal/netplane/capture.go`。
 
-iOS 模拟器抓包期间，Mac 系统代理被别的程序（如代理软件）改走，不再指向 Vilox。Vilox 不抢回。
+iOS 模拟器抓包期间，其他程序更改了 Mac 系统代理。Vilox 会保留新值。用 `scutil --proxy` 核对当前代理，在原会话结束抓包。停止时 Vilox 只恢复仍指向本轮监听地址的代理项。
 
-处理：抓包期间不要操作其他代理软件；恢复后 `vilox capture stop` 再 `capture start`。如果你的日常工作流依赖某个 Mac 代理，注意 iOS 模拟器抓包会临时接管系统代理，结束才恢复。
+### 恢复 Mac 代理
+
+`MAC_PROXY_RESTORE_UNCERTAIN` 表示 macOS 在写回代理地址或开关时报错，读回结果无法确认恢复。请在系统设置中核对错误列出的代理项，尤其是抓包前已关闭、但仍保存了地址的代理。确认原设置后，在原工作区显式停止抓包。
+
+0.1.0 源码构建在结束 iOS 模拟器抓包时，会等 macOS 的有效代理设置更新后再关闭监听。`MAC_PROXY_RESTORE_NOT_PROPAGATED` 表示检查超时时仍有代理项指向 Vilox。此时抓包已停止，Engine 暂时保留监听，供其他流量转发。
+
+若后续启动报 `MAC_PROXY_RESTORE_PENDING`，使用错误消息中标明的**原工作区和原设备**显式完成上次的停止操作，再核对 Mac 系统代理。
+
+```sh
+vilox capture stop --workspace WORKSPACE_ID --device-id DEVICE_ID
+scutil --proxy
+```
 
 ### iOS 模拟器抓包期间 Mac 网络中断
 
@@ -114,7 +173,7 @@ iOS 模拟器抓包期间，Mac 系统代理被别的程序（如代理软件）
 
 抓包平面不可用：Engine 没有网络能力（`o.Net == nil`），或 WebView 脚本拿不到 capture 快照。跑用例本身不需要提前手动 `capture start`——用例声明了网络行为时 Engine 会自动建立抓包。
 
-处理：确认 Engine 正常在跑（`vilox engine status`）；若是手动抓包场景，先 `vilox capture start --device DEVICE_ID`。
+处理：确认 Engine 正常在跑（`vilox engine status`）。手动抓包时，用 `vilox capture start --workspace WORKSPACE_ID --device-id DEVICE_ID` 指定工作区和设备。
 
 ### `NETWORK_UPSTREAM_CA_INVALID`
 
@@ -190,13 +249,33 @@ iOS 特有：无障碍树给出了目标的位置，但屏幕像素上该位置�
 
 ## Engine 与权限
 
+### 迁移旧版独立 CLI
+
+v0.0.8 和 v0.0.9 的旧安装器复制了独立可执行文件。`vilox update` 切换 Runtime 后，旧 CLI 和 MCP 宿主仍可能使用旧契约。0.1.0 源码构建的独立 CLI 在更新结果中会用 `cliMigration` 提示迁移。
+
+`main` 上的新版安装器提供受管启动器。准备好 OpenSSL 3 或更新版本，选一个 **Runtime 目录之外的空目录**作为 `VILOX_BIN`。以下示例适用于已使用正式包 v0.0.9、希望保留该版本的用户。若示例目录已占用，请换一个新目录。
+
+```sh
+export VILOX_BIN="$HOME/.local/vilox/bin"
+curl -fsSL https://raw.githubusercontent.com/vilox-io/vilox/main/scripts/install.sh | VILOX_VERSION=0.0.9 sh
+export PATH="$VILOX_BIN:$PATH"
+command -v vilox
+vilox version
+```
+
+安装输出应包含 `installed with the managed launcher`，`command -v vilox` 应指向新目录。将该目录放在 shell 启动配置的 `PATH` 最前面。将 MCP 宿主的命令设为启动器的绝对路径，参数为 `mcp`。后续通过 `vilox update` 升级，更新后重启已打开的 MCP 进程。[安装与迁移指南](../packaging/upgrade.md#migrate-a-standalone-cli-once)
+
 ### `ENGINE_HANDSHAKE_FAILED`
 
-来源：`engine/cmd/vilox/main.go`。
+CLI 或 MCP 调用 Engine 时会同时校验 `protocolVersion` 和 `schemaHash`。即使两边协议版本都是 `2.0.0`，契约哈希不同也会导致握手失败。
 
-CLI 和正在运行的 Engine 契约版本不一致——通常发生在升级其一而未重启/重装其二。
+1. 用 `command -v vilox` 核对入口。用 `vilox version` 比较 `version` 和 `runtime.version`。若命中旧独立 CLI，按[一次性迁移步骤](#迁移旧版独立-cli)切换到启动器。
+2. Engine 可连接时，比较顶层 `protocolVersion`、`schemaHash` 与 `daemon` 中的同名字段。刚升级且 Engine 仍有任务时，等请求和设备会话结束，再检查交接结果。缺少 `daemon` 时用 `vilox engine status` 查看实例状态。
+3. 用 `vilox workspace list` 验证 CLI。MCP 宿主重启进程后，调用 `vilox_workspace` 并传入 `{"action":"list"}` 验证连接。`tools/list` 只读取客户端本地目录。
 
-运行 `vilox version`，比较 CLI 与 `daemon` 的 `protocolVersion` 和 `schemaHash`。确认当前使用的 CLI 与目标 Runtime 来自同一构建。已有本地载荷时，可用 `vilox update --runtime DIR` 发布该版本。随后再用 `vilox version` 核对运行实例。
+### `UPDATE_ENGINE_NOTIFY_FAILED` / `UPDATE_SELECTION_CHANGED`
+
+0.1.0 源码构建中，`UPDATE_ENGINE_NOTIFY_FAILED` 表示新版 Runtime 已在本机选中，Engine 交接尚未确认。`UPDATE_SELECTION_CHANGED` 表示另一项安装更改了当前选择。用 `vilox version` 核对 `runtime.version`、`runtime.buildId` 和 `daemon` 的契约。`restarted: false` 表示 CLI 没有直接重启 Engine，正在运行的 Engine 会自行交接。[检查更新结果](../packaging/upgrade.md#check-the-selected-runtime-and-engine)
 
 ### `ENGINE_BUSY` / `ENGINE_CLOSING` / `ENGINE_STOPPED` / `RUNTIME_IN_USE` / `RUNTIME_NOT_INSTALLED`
 
@@ -206,7 +285,7 @@ CLI 和正在运行的 Engine 契约版本不一致——通常发生在升级�
 
 ### `RUNTIME_SIGNING_IDENTITY_CHANGED`
 
-已有 Runtime 使用开发证书签名，而候选发布的签名身份不同；安装器会保留旧 Runtime，不会用另一套代码身份覆盖 macOS 隐私授权。若是开发版迁移到公开版，先停止 Vilox，把 `$HOME/Library/Application Support/dev.vilox.runtime` 备份并移开，再重新安装。不要移动 `dev.vilox.studio`（工作区、会话和模型数据）或用户工作区；迁移后 macOS 权限需要重新授权。完整步骤见[安装与更新](../packaging/upgrade.md#migrate-a-development-runtime)。
+已有 Runtime 使用开发证书签名，候选包的 macOS 代码签名身份不同，安装器会保留原 Runtime。开发构建可继续使用原签名身份。决定从开发版迁到公开版时，先等现有工作结束，停止 Vilox，再按[开发 Runtime 迁移步骤](../packaging/upgrade.md#migrate-a-development-runtime)备份并移开 `dev.vilox.runtime`。保留 `dev.vilox.studio` 和工作区原目录。迁移后可能需要重新授予 macOS 权限。
 
 ### 更新后 macOS 再次请求访问「文稿」
 

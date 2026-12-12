@@ -1,0 +1,134 @@
+.home.first-run {
+  container-type: inline-size;
+}
+
+.home.first-run::before,
+.home.first-run::after {
+  content: none;
+}
+
+.first-run-body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--s6) clamp(var(--s4), 6cqi, 48px) clamp(40px, 17vh, 168px);
+}
+
+.first-run-content {
+  width: min(100%, 520px);
+  min-width: 0;
+  margin: auto;
+  overflow-wrap: anywhere;
+}
+
+.first-run-content h2 {
+  margin: 0;
+  font-size: clamp(var(--fs-h1), 5cqi, 30px);
+  font-weight: 650;
+  line-height: 1.3;
+  letter-spacing: -0.025em;
+}
+
+.first-run-summary {
+  margin: var(--s3) 0 var(--s6);
+  color: var(--text-muted);
+  font-size: 15px;
+  line-height: 1.7;
+}
+
+.first-run-summary code {
+  padding: 2px 6px;
+  border-radius: var(--radius-sm);
+  color: var(--text);
+  background: var(--surface-2);
+  font: 500 0.94em var(--font-mono);
+}
+
+.first-run-label,
+.first-run-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+}
+
+.first-run-label {
+  justify-content: space-between;
+  margin-bottom: var(--s2);
+  font-weight: 550;
+}
+
+.first-run-label .ui-button {
+  color: var(--text-muted);
+}
+
+.first-run-controls {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--s3);
+}
+
+.first-run-controls .ui-select,
+.first-run-controls .ui-button {
+  height: 40px;
+  min-width: 0;
+  border-radius: var(--radius);
+  font-size: 14px;
+}
+
+.first-run-controls .ui-select {
+  padding-left: var(--s3);
+  border-color: var(--border-strong);
+  text-overflow: ellipsis;
+}
+
+.first-run-controls .ui-button {
+  width: 100%;
+  min-width: 124px;
+  font-weight: 600;
+}
+
+.first-run-hint {
+  margin: var(--s3) 0 0;
+  color: var(--text-muted);
+  line-height: 1.6;
+}
+
+.first-run-content .ui-banner {
+  flex-wrap: wrap;
+  height: auto;
+  margin-top: var(--s4);
+  padding-block: var(--s2);
+}
+
+.first-run-content .ui-banner-message {
+  flex-basis: 180px;
+  line-height: 1.6;
+  white-space: normal;
+  user-select: text;
+}
+
+.first-run-actions {
+  margin-top: var(--s5);
+  padding-top: var(--s4);
+  border-top: var(--border-width) solid var(--border);
+}
+
+.first-run-actions .ui-button-icon {
+  color: var(--text-muted);
+}
+
+@container (max-width: 480px) {
+  .first-run-controls {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .first-run-controls .ui-button {
+    min-width: 0;
+  }
+
+  .first-run-actions {
+    gap: var(--s1);
+  }
+}

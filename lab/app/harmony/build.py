@@ -2,12 +2,14 @@
 """Build the Lab app with the installed DevEco Studio toolchain and a usable HarmonyOS SDK."""
 
 import argparse
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 
 
@@ -59,6 +61,56 @@ def resolve_sdk(explicit, deveco):
                      "(or pass --sdk)")
 
 
+def stage_macos_toolchains(source, target):
+    target.mkdir()
+    for tool in source.iterdir():
+        if tool.name != "restool":
+            (target / tool.name).symlink_to(tool)
+    restool = target / "restool"
+    shutil.copy(source / "restool", restool)
+    subprocess.run(["codesign", "--force", "--sign", "-", "--timestamp=none", restool], check=True)
+
+
+@contextmanager
+def deveco_sdk(sdk, deveco):
+    if sdk_api_dir(sdk / "default/openharmony"):
+        yield sdk
+        return
+
+    official = deveco / "sdk/default"
+    descriptor = official / "sdk-pkg.json"
+    if not descriptor.is_file() or not (official / "hms").is_dir():
+        raise SystemExit(f"DevEco SDK requires sdk-pkg.json and hms under {official}")
+    package = json.loads(descriptor.read_text())["data"]
+    version = package["platformVersion"]
+    api = package["apiVersion"]
+    base = sdk / version
+    if not sdk_api_dir(base):
+        raise SystemExit(f"DevEco requires OpenHarmony {version} (API {api}) under {sdk}")
+
+    with tempfile.TemporaryDirectory(prefix="vilox-lab-sdk-") as directory:
+        default = Path(directory) / "default"
+        components = default / "openharmony"
+        components.mkdir(parents=True)
+        (default / "sdk-pkg.json").symlink_to(descriptor)
+        (default / "hms").symlink_to(official / "hms")
+        for name in ("ets", "js", "native", "previewer", "toolchains"):
+            source = base / name if name == "toolchains" else official / "openharmony" / name
+            metadata = source / "oh-uni-package.json"
+            if not metadata.is_file():
+                raise SystemExit(f"Missing OpenHarmony component metadata at {metadata}")
+            component = json.loads(metadata.read_text())
+            if component.get("platformVersion") != version or component.get("apiVersion") != api:
+                raise SystemExit(f"Expected OpenHarmony {version} (API {api}) at {source}, "
+                                 f"found {component.get('platformVersion')} (API {component.get('apiVersion')})")
+            if name == "toolchains" and sys.platform == "darwin":
+                stage_macos_toolchains(source, components / name)
+            else:
+                (components / name).symlink_to(source)
+        print(f"Using DevEco {version} (API {api}) from {official} with {base / 'toolchains'}", file=sys.stderr)
+        yield default.parent
+
+
 def discard_stale_native_cache(project, root):
     cache_root = project / "entry/.cxx"
     for cache in cache_root.glob("**/CMakeCache.txt"):
@@ -88,27 +140,28 @@ def main():
     env = {**os.environ, "NODE_HOME": str(node), "VILOX_LAB_VERSION_CODE": str(args.version_code)}
     env["PATH"] = f"{node / 'bin'}{os.pathsep}{os.environ.get('PATH', '')}"
     sdk, source = resolve_sdk(args.sdk, deveco)
-    env["DEVECO_SDK_HOME"] = str(sdk)
     env["OHOS_BASE_SDK_HOME"] = str(sdk)
     print(f"Using HarmonyOS SDK from {source}: {sdk}", file=sys.stderr)
 
-    subprocess.run([deveco / "tools/ohpm/bin/ohpm", "install", "--all"], cwd=project, env=env, check=True)
-    discard_stale_native_cache(project, root)
+    with deveco_sdk(sdk, deveco) as harmony:
+        env["DEVECO_SDK_HOME"] = str(harmony)
+        subprocess.run([deveco / "tools/ohpm/bin/ohpm", "install", "--all"], cwd=project, env=env, check=True)
+        discard_stale_native_cache(project, root)
 
-    manifest = project / "AppScope/app.json5"
-    original = manifest.read_bytes()
-    contents = json.loads(original)
-    contents["app"]["versionCode"] = args.version_code
-    try:
-        manifest.write_text(json.dumps(contents, ensure_ascii=False, indent=2) + "\n")
-        return subprocess.run(
-            [deveco / "tools/hvigor/bin/hvigorw", "--mode", "module", "-p", "product=default",
-             "-p", "module=entry@default", "assembleHap", "--no-incremental", "--no-daemon"],
-            cwd=project,
-            env=env,
-        ).returncode
-    finally:
-        manifest.write_bytes(original)
+        manifest = project / "AppScope/app.json5"
+        original = manifest.read_bytes()
+        contents = json.loads(original)
+        contents["app"]["versionCode"] = args.version_code
+        try:
+            manifest.write_text(json.dumps(contents, ensure_ascii=False, indent=2) + "\n")
+            return subprocess.run(
+                [deveco / "tools/hvigor/bin/hvigorw", "--mode", "module", "-p", "product=default",
+                 "-p", "module=entry@default", "assembleHap", "--no-incremental", "--no-daemon"],
+                cwd=project,
+                env=env,
+            ).returncode
+        finally:
+            manifest.write_bytes(original)
 
 
 if __name__ == "__main__":

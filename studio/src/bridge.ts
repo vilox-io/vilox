@@ -13,19 +13,26 @@ export interface RunUpdatedCell {
   runId: string;
   caseId: string;
   deviceId: string;
+  trace?: "steps" | "flows";
 }
 
 export function runUpdatedCell(event: EngineEvent): RunUpdatedCell | undefined {
   if (event.kind !== "run.updated") return undefined;
   const data = event.data && typeof event.data === "object"
-    ? event.data as { runId?: unknown; cell?: { caseId?: unknown; deviceId?: unknown } }
+    ? event.data as { runId?: unknown; cell?: { caseId?: unknown; deviceId?: unknown }; trace?: unknown }
     : undefined;
   const cell = data?.cell;
   const runId = typeof data?.runId === "string" ? data.runId : event.subjectId;
   if (!runId
     || typeof cell?.caseId !== "string" || !cell.caseId
     || typeof cell.deviceId !== "string" || !cell.deviceId) return undefined;
-  return { runId, caseId: cell.caseId, deviceId: cell.deviceId };
+  const trace = data?.trace;
+  return {
+    runId,
+    caseId: cell.caseId,
+    deviceId: cell.deviceId,
+    trace: trace === "steps" || trace === "flows" ? trace : undefined,
+  };
 }
 
 export class StudioError extends Error {

@@ -86,6 +86,7 @@ jobs:
           print('HarmonyOS SDK api:', api_dir)
           PY
           xcodebuild -version
+          xcodegen --version
           java -version
           gh --version
           go version
@@ -104,11 +105,17 @@ jobs:
           python3 third_party/scrcpy/build.py \
             --gradle third_party/scrcpy/source/gradlew \
             --android-sdk "$ANDROID_HOME"
+      - name: Build the offline simulator example
+        run: |
+          export PATH="$PWD/.toolchains/gradle-8.13/bin:$PATH"
+          export OHOS_BASE_SDK_HOME="$PWD/.toolchains/ohos-sdk-26"
+          python3 lab/package-example.py --output "$RUNNER_TEMP/vilox-release/example"
       - name: Build payload
         run: |
           export OHOS_BASE_SDK_HOME="$PWD/.toolchains/ohos-sdk-26"
           python3 packaging/plugin.py build \
             --output "$RUNNER_TEMP/vilox-release/candidate" \
+            --example-workspace "$RUNNER_TEMP/vilox-release/example" \
             --unsigned
           python3 packaging/plugin.py verify \
             --plugin "$RUNNER_TEMP/vilox-release/candidate/plugin"
@@ -281,6 +288,21 @@ jobs:
             esac
             set -- "$@" --target "$CANDIDATE_SHA"
           fi
+          python3 - "$version" > "$RUNNER_TEMP/vilox-notes.md" <<'PYEOF'
+          import re
+          import sys
+          from pathlib import Path
+
+          version = sys.argv[1]
+          sections = re.split(r"^## +(.+?)\s*$", Path("CHANGELOG.md").read_text(), flags=re.M)
+          changes = dict(zip(sections[1::2], sections[2::2])).get(version, "").strip()
+          if changes:
+              print(changes, end="\n\n")
+          print("### Get started")
+          print("Install on an Apple silicon Mac with OpenSSL 3 and open Studio with `vilox web open`.")
+          print(f"[Installation](https://github.com/vilox-io/vilox/blob/v{version}/README.md#install) · "
+                f"[升级指南](https://github.com/vilox-io/vilox/blob/v{version}/README.zh-CN.md#升级)")
+          PYEOF
           gh release create "$VERIFIED_TAG" \
             "dist/release/$ARCHIVE" \
             "dist/release/SHA256SUMS" \
@@ -289,4 +311,5 @@ jobs:
             "$@" \
             --repo "$GITHUB_REPOSITORY" \
             --title "Vilox $version" \
+            --notes-file "$RUNNER_TEMP/vilox-notes.md" \
             --generate-notes

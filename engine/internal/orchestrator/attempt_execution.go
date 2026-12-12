@@ -56,6 +56,8 @@ type cellRun struct {
 	failures      map[int]attemptFailure
 	flowStartSeq  int64
 	flowMu        sync.Mutex
+	traceMu       sync.RWMutex
+	traceClosed   bool
 	observations  map[string]contracts.Observation
 	rules         []netplane.Rule
 	mocks         []mockRegistration
@@ -117,7 +119,7 @@ func (o *Orchestrator) ExecuteCell(ctx context.Context, job CellJob) error {
 	}
 	job.Cell.BeginExecution()
 	o.Authority.DescribeDeviceRun(c.device.DeviceID, c.runID, c.casePath, job.Cell.CaseID())
-	cellRef := rundir.CellRef{CaseID: job.Cell.CaseID(), DeviceID: c.device.DeviceID}
+	cellRef := c.cellRef()
 	o.publishRunUpdated(c.workspaceID, c.runID, rundir.StatusRunning, cellRef)
 	defer func() {
 		// Between cells the run still owns the device, so the last evidence
@@ -145,11 +147,11 @@ func (o *Orchestrator) ExecuteCell(ctx context.Context, job CellJob) error {
 			}
 		}
 		c.dropEvidence()
-		failedStep := 0
-		if status == rundir.StatusFailed {
-			failedStep = c.unexplainedFailedStep()
-		}
-		if err := job.Cell.Finish(status, reason, failedStep); err != nil {
+		c.traceMu.Lock()
+		c.traceClosed = true
+		c.traceMu.Unlock()
+		finalStatus, finalReason, failedStep := c.stepVerdict(status, reason)
+		if err := job.Cell.Finish(finalStatus, finalReason, failedStep); err != nil {
 			slog.Error("finish run cell", "runId", c.runID, "caseId", job.Cell.CaseID(), "deviceId", c.device.DeviceID, "error", err)
 		} else {
 			o.publishRunUpdated(c.workspaceID, c.runID, job.Run.Record().Status, cellRef)
@@ -246,11 +248,35 @@ func (c *cellRun) prepare(ctx context.Context) error {
 	return err
 }
 
+func (c *cellRun) cellRef() rundir.CellRef {
+	return rundir.CellRef{CaseID: c.cell.CaseID(), DeviceID: c.cell.DeviceID()}
+}
+
+func (c *cellRun) publishTrace(trace string) {
+	if c.o == nil || c.o.Store == nil || c.cell == nil {
+		return
+	}
+	c.traceMu.RLock()
+	defer c.traceMu.RUnlock()
+	if c.traceClosed {
+		return
+	}
+	data := map[string]any{
+		"runId":  c.runID,
+		"status": rundir.StatusRunning,
+		"cell":   c.cellRef(),
+		"trace":  trace,
+	}
+	if err := c.o.Store.Append(context.Background(), c.workspaceID, "run.updated", c.runID, data); err != nil {
+		slog.Warn("run trace event append failed", "runId", c.runID, "cell", data["cell"], "trace", trace, "error", err)
+	}
+}
+
 func (c *cellRun) archiveFlow(flow netplane.Flow) {
 	c.flowMu.Lock()
-	defer c.flowMu.Unlock()
 	summary, err := json.Marshal(flow.Summary())
 	if err != nil {
+		c.flowMu.Unlock()
 		slog.Error("encode run flow summary", "runId", c.runID, "flowId", flow.FlowID, "error", err)
 		return
 	}
@@ -258,9 +284,13 @@ func (c *cellRun) archiveFlow(flow netplane.Flow) {
 	if detailErr != nil {
 		slog.Error("encode run flow detail", "runId", c.runID, "flowId", flow.FlowID, "error", detailErr)
 	}
-	if err := c.cell.WriteFlow(flow.FlowID, summary, detail); err != nil {
+	err = c.cell.WriteFlow(flow.FlowID, summary, detail)
+	c.flowMu.Unlock()
+	if err != nil {
 		slog.Error("write run flow", "runId", c.runID, "flowId", flow.FlowID, "error", err)
+		return
 	}
+	c.publishTrace("flows")
 }
 
 func (c *cellRun) closeFlows() {

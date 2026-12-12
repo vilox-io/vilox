@@ -1,6 +1,6 @@
 // The public author API is a stable barrel. Runtime state belongs to the fresh
 // attempt isolate; implementation modules never create a second SDK identity.
-export const VERSION = "0.0.9";
+export const VERSION = "0.1.0";
 export {runtime,installRuntime} from "./runtime.js";
 export type {TestOptions,Registration,AuthorHook,AuthorFailure,Runtime} from "./runtime.js";
 export {test,beforeEach,afterEach,defineConfig,asset,data,hash,executeRegistration,finalizeRegistrations} from "./author.js";

@@ -1,0 +1,233 @@
+import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { FileText, FolderPlus, LoaderCircle, MessageSquare, Play, RefreshCw, Smartphone } from "lucide-react";
+import { useStudio } from "../../StudioContext";
+import { deviceName, deviceStatus, platformLabel } from "../../device-display";
+import { localizeDeviceReason } from "../../device-state";
+import type { MethodResult } from "../../generated/protocol";
+import { routeTarget } from "../../navigation";
+import { isRunActive } from "../../run-submission";
+import { runStatus, type DeviceView, type Platform } from "../../studio-state";
+import { Banner, Button, PageHeader, Select } from "../../ui";
+import { caseApi } from "../cases/api";
+import { prepareDevice } from "../device/contracts";
+import { ExampleReport } from "./ExampleReport";
+import "./first-run.css";
+
+interface FirstRunProps {
+  exampleCase: string;
+  onOpenChat: () => void;
+  onCreateWorkspace: () => void;
+}
+
+const platforms: Platform[] = ["android", "ios", "harmony"];
+const setup: Record<Platform, { start: string; tool: string }> = {
+  android: { start: "在 Android Studio 的 Device Manager 启动模拟器", tool: "Android SDK Platform-Tools 中的 adb" },
+  ios: { start: "在 Xcode 中打开 Simulator", tool: "Xcode 的 simctl 和 iOS 模拟器运行时" },
+  harmony: { start: "在 DevEco Studio 的设备管理器启动模拟器", tool: "HarmonyOS SDK 中的 hdc 和模拟器" },
+};
+
+type Selection = { platform: Platform; deviceId?: string; name?: string };
+type Phase = "preparing" | "starting";
+
+const submissions = new Map<string, Phase>();
+const listeners = new Set<() => void>();
+
+function subscribe(listener: () => void) {
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
+}
+
+function setPhase(key: string, phase?: Phase) {
+  if (phase) submissions.set(key, phase);
+  else submissions.delete(key);
+  for (const listener of listeners) listener();
+}
+
+function available(device: DeviceView) {
+  return (device.state === "idle" || device.state === "needsPrepare")
+    && device.connection !== "offline" && !device.occupiedBy && !device.occupiedRun && !device.occupiedCase;
+}
+
+function needsPreparation(device: DeviceView) {
+  return device.state === "needsPrepare" || !device.ready;
+}
+
+export function FirstRun({ exampleCase, onOpenChat, onCreateWorkspace }: FirstRunProps) {
+  const { workspace, online, devices, deviceFailures, refreshDevices, runs, openRun, navigate } = useStudio();
+  const [selection, setSelection] = useState<Selection>();
+  const [preview, setPreview] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState("");
+  const mounted = useRef(false);
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+
+  const simulators = devices.filter(item => item.kind === "simulator");
+  const activeRuns = runs.filter(run => isRunActive(run.status));
+  const lastRun = runs.find(run => run.cases.includes(exampleCase));
+  const candidates = simulators.filter(item => !selection || item.platform === selection.platform);
+  const idle = candidates.filter(item =>
+    available(item) && !activeRuns.some(run => run.devices.includes(item.deviceId)));
+  const selected = selection?.deviceId
+    ? candidates.find(item => item.deviceId === selection.deviceId)
+    : idle.find(item => !needsPreparation(item)) ?? idle.find(item => item.state === "idle") ?? idle[0] ?? candidates[0];
+  const physical = simulators.length ? undefined : devices.find(item =>
+    item.kind === "physical" && (!selection || item.platform === selection.platform));
+  const disconnected = selection?.deviceId && !selected ? selection : undefined;
+  const failures = deviceFailures.filter(item => !item.debugTarget && item.source !== "coredevice" && item.source !== "usbmux");
+  const platform = selected?.platform ?? selection?.platform ?? physical?.platform ?? failures[0]?.platform ?? "android";
+  const failure = failures.find(item => item.platform === platform);
+  const activeRun = selected && activeRuns.find(run => run.devices.includes(selected.deviceId));
+  const canRun = selected && idle.includes(selected);
+  const deviceId = selected?.deviceId ?? selection?.deviceId;
+  const submissionKey = JSON.stringify([workspace, deviceId]);
+  const phase = useSyncExternalStore(subscribe, () => submissions.get(submissionKey));
+  const busy = Boolean(phase) || refreshing;
+
+  function choose(value: string) {
+    const device = simulators.find(item => item.deviceId === value);
+    setSelection(device ?? { platform: value as Platform });
+    setError("");
+  }
+
+  function showDevices() {
+    const target = selected || physical;
+    navigate("devices", target ? { deviceId: target.deviceId } : {});
+  }
+
+  function hint() {
+    if (!online) return "连接引擎后即可选择模拟器。";
+    if (phase === "preparing") return "正在为所选模拟器准备执行器…";
+    if (phase === "starting") return "正在提交示例…";
+    if (disconnected) return "所选模拟器已断开。请启动后刷新设备，或换一台模拟器。";
+    if (activeRun) return "这台模拟器有进行中的任务。可以查看进度或换一台模拟器。";
+    if (selected && !canRun) return deviceStatus(selected).detail;
+    if (selected) return needsPreparation(selected)
+      ? "Vilox 会在所选模拟器上准备执行器并按需安装 Lab App。"
+      : "执行器已就绪。运行时会按需安装 Lab App。";
+    const guide = failure
+      ? `${localizeDeviceReason(failure.message || failure.code)}。请检查 ${setup[platform].tool}。`
+      : `${setup[platform].start}，然后刷新设备。`;
+    return physical ? `仅检测到真机 ${deviceName(physical)}。运行示例需要模拟器。${guide}` : guide;
+  }
+
+  async function start() {
+    if (!online || !selected || !canRun || refreshing || submissions.has(submissionKey)) return;
+    const current = () => mounted.current && routeTarget(window.location.hash).page === "overview";
+    setSelection(selected);
+    setError("");
+    try {
+      if (needsPreparation(selected)) {
+        setPhase(submissionKey, "preparing");
+        const result = await prepareDevice(workspace, selected.deviceId) as MethodResult<"device.prepare">;
+        if (!current()) return;
+        if (result?.ok !== true) throw new Error(result?.reason || "执行器未就绪");
+      }
+      setPhase(submissionKey, "starting");
+      const run = await caseApi.runStart(workspace, exampleCase, [selected.deviceId]);
+      if (!run?.runId) throw new Error("引擎未返回运行编号");
+      if (current()) openRun(run.runId);
+    } catch (reason) {
+      if (!current()) return;
+      const action = submissions.get(submissionKey) === "preparing" ? "准备设备" : "启动示例";
+      const message = reason instanceof Error ? reason.message : String(reason);
+      setError(`${action}失败，${localizeDeviceReason(message)}`);
+    } finally {
+      setPhase(submissionKey);
+    }
+  }
+
+  return (
+    <div className="home first-run">
+      <PageHeader
+        title="首页"
+        actions={
+          <Button variant="ghost" icon={<MessageSquare size={15} />} onClick={onOpenChat}>
+            进入 AI 会话
+          </Button>
+        }
+      />
+      <div className="first-run-body">
+        <section className="first-run-content" aria-labelledby="first-run-title">
+          <h2 id="first-run-title">运行第一个示例</h2>
+          <p className="first-run-summary">在 Lab App 输入昵称 <code>Vilox</code>，核对页面回显。</p>
+
+          <div className="first-run-label">
+            <label htmlFor="first-run-device">模拟器</label>
+            <Button
+              size="sm"
+              variant="ghost"
+              icon={<RefreshCw size={13} className={refreshing ? "home-send-spinner" : undefined} />}
+              disabled={!online || busy}
+              onClick={() => {
+                setRefreshing(true);
+                void refreshDevices().then(() => setError("")).finally(() => setRefreshing(false));
+              }}
+            >
+              刷新设备
+            </Button>
+          </div>
+          <div className="first-run-controls">
+            <Select
+              id="first-run-device"
+              aria-describedby="first-run-hint"
+              value={deviceId ?? platform}
+              disabled={!online || busy}
+              onChange={event => choose(event.target.value)}
+            >
+              {disconnected && <option value={disconnected.deviceId} disabled>{disconnected.name} · 已断开</option>}
+              {simulators.map(item => (
+                <option key={item.deviceId} value={item.deviceId}>
+                  {platformLabel(item.platform)} · {deviceName(item)} · {deviceStatus(item).label}
+                </option>
+              ))}
+              {platforms.filter(value => !simulators.some(item => item.platform === value)).map(value => (
+                <option key={value} value={value}>{platformLabel(value)} · 未发现模拟器</option>
+              ))}
+            </Select>
+            {phase || canRun ? (
+              <Button
+                variant="primary"
+                icon={phase ? <LoaderCircle size={16} className="home-send-spinner" /> : <Play size={16} />}
+                disabled={!online || busy}
+                onClick={() => void start()}
+              >
+                {phase === "preparing" ? "准备设备…" : phase === "starting" ? "启动示例…" : "运行示例"}
+              </Button>
+            ) : activeRun ? (
+              <Button variant="primary" disabled={!online || busy} onClick={() => openRun(activeRun.runId)}>
+                查看运行
+              </Button>
+            ) : (
+              <Button variant="primary" icon={<Smartphone size={16} />} disabled={!online || busy} onClick={showDevices}>
+                {physical && available(physical) && needsPreparation(physical) ? "前往准备真机" : "查看设备"}
+              </Button>
+            )}
+          </div>
+          <p id="first-run-hint" className="first-run-hint" role="status">{hint()}</p>
+          {error && (
+            <Banner tone="err" action={<Button size="sm" onClick={showDevices}>检查设备</Button>}>
+              {error}
+            </Banner>
+          )}
+          <div className="first-run-actions">
+            <Button variant="ghost" icon={<FileText size={15} />} disabled={!!phase} onClick={() => setPreview(true)}>
+              查看示例报告
+            </Button>
+            <Button variant="ghost" icon={<FolderPlus size={15} />} disabled={!online || !!phase} onClick={onCreateWorkspace}>
+              使用自己的 App
+            </Button>
+            {lastRun && lastRun !== activeRun && (
+              <Button variant="ghost" disabled={!online || !!phase} onClick={() => openRun(lastRun.runId)}>
+                查看上次运行 · {runStatus(lastRun.status).label}
+              </Button>
+            )}
+          </div>
+        </section>
+      </div>
+      {preview && <ExampleReport onClose={() => setPreview(false)} />}
+    </div>
+  );
+}

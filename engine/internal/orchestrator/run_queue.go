@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"os"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/vilox-io/vilox/engine/contracts"
@@ -27,23 +26,43 @@ type fileRun struct {
 	cancel     context.CancelCauseFunc
 	workspace  string
 	definition workersup.Definition
-	remaining  atomic.Int32
-	cancelled  atomic.Bool
 }
 
-func (r *fileRun) cellsDone(count int) {
-	if r.remaining.Add(-int32(count)) != 0 {
-		return
+func (o *Orchestrator) registerFileRun(workspace string, run *rundir.Run, definition workersup.Definition) *fileRun {
+	ctx, cancel := context.WithCancelCause(context.Background())
+	state := &fileRun{o: o, run: run, ctx: ctx, cancel: cancel, workspace: workspace, definition: definition}
+	o.fileRuns.Store(run.ID(), state)
+	return state
+}
+
+func (r *fileRun) moveBatch(from, to string, count int) error {
+	done, err := r.run.MoveBatch(from, to, count, func(record rundir.Record) {
+		r.o.publishRunRecord(r.workspace, record)
+	})
+	if err != nil {
+		slog.Error("update run phase", "runId", r.run.ID(), "error", err)
+		return err
 	}
-	r.o.Workers.ReleaseDefinition(r.definition)
-	status := ""
-	if r.ctx.Err() != nil || r.cancelled.Load() {
+	if done {
+		r.o.Workers.ReleaseDefinition(r.definition)
+		return r.finish("")
+	}
+	return nil
+}
+
+func (r *fileRun) finish(status string) error {
+	if r.ctx.Err() != nil {
 		status = rundir.StatusCancelled
 	}
-	_ = r.run.Finish(status)
+	err := r.run.Finish(status)
 	r.o.fileRuns.Delete(r.run.ID())
 	r.cancel(nil)
-	r.o.publishRunUpdated(r.workspace, r.run.ID(), r.run.Record().Status)
+	if err != nil {
+		slog.Error("finish run", "runId", r.run.ID(), "error", err)
+		return err
+	}
+	r.o.publishRunRecord(r.workspace, r.run.Record())
+	return nil
 }
 
 type queuedCell struct {
@@ -243,7 +262,14 @@ func (o *Orchestrator) runDeviceQueue(deviceID string, queue *deviceQueue) {
 
 func (o *Orchestrator) executeDeviceBatch(deviceID string, batch []*queuedCell) {
 	state := batch[0].state
-	defer state.cellsDone(len(batch))
+	count := len(batch)
+	phase := rundir.StatusQueued
+	advance := func(next string) error {
+		previous := phase
+		phase = next
+		return state.moveBatch(previous, next, count)
+	}
+	defer advance("")
 	ctx := state.ctx
 	if err := ctx.Err(); err != nil {
 		for _, item := range batch {
@@ -272,6 +298,10 @@ func (o *Orchestrator) executeDeviceBatch(deviceID string, batch []*queuedCell) 
 		return
 	}
 	batch = runnable
+	if err := advance(rundir.PhasePreparing); err != nil {
+		o.failUnpreparedBatch(ctx, batch, err.Error())
+		return
+	}
 	// A run never asks the user about preparation: the executor is installed
 	// once per device by the operator on the devices page, and a batch whose
 	// device carries no live session fails at this boundary instead.
@@ -304,28 +334,15 @@ func (o *Orchestrator) executeDeviceBatch(deviceID string, batch []*queuedCell) 
 	}
 	o.Authority.DescribeDeviceRun(deviceID, batch[0].state.run.ID(), "", "")
 	defer release()
-	if batch[0].provider.Platform() == "android" {
-		probeErr := o.probeAndroidRunDevice(ctx, batch[0].provider, deviceID)
-		if probeErr != nil {
-			code := errs.CodeOf(probeErr)
-			if code == "" {
-				code = "DEVICE_PREPARE_FAILED"
-			}
-			slog.Error("batch android control probe failed", "deviceId", deviceID, "code", code, "error", probeErr)
-			o.failUnpreparedBatch(ctx, batch, code)
-			return
-		}
-	}
-	capture := newBatchCapture(o, deviceID, batch[0].state.workspace, batch[0].state.run.ID())
-	for _, item := range batch {
-		item.ensureCapture = capture.ensure
-	}
+	var capture *batchCapture
 	// Capture owns device proxy state, so it must close while the batch still
 	// owns the device lease. Registering this defer after defer release() makes
 	// LIFO cleanup run StopRunDevice first and release the device only after
-	// the endpoint is closed. finishDeviceBatch is deferred later still, so its
-	// app terminate runs before capture teardown.
+	// the endpoint is closed.
 	defer func() {
+		if capture == nil {
+			return
+		}
 		cleanupCtx := context.WithoutCancel(ctx)
 		if closeErr := capture.close(cleanupCtx); closeErr != nil {
 			code := errs.CodeOf(closeErr)
@@ -338,6 +355,31 @@ func (o *Orchestrator) executeDeviceBatch(deviceID string, batch []*queuedCell) 
 			}
 		}
 	}()
+	started := false
+	defer func() {
+		_ = advance(rundir.PhaseFinishing)
+		if started {
+			defer o.clearRunObservation(deviceID)
+			defer o.appCommits.Delete(deviceID)
+			o.finishDeviceBatch(context.WithoutCancel(ctx), deviceID, batch)
+		}
+	}()
+	if batch[0].provider.Platform() == "android" {
+		probeErr := o.probeAndroidRunDevice(ctx, batch[0].provider, deviceID)
+		if probeErr != nil {
+			code := errs.CodeOf(probeErr)
+			if code == "" {
+				code = "DEVICE_PREPARE_FAILED"
+			}
+			slog.Error("batch android control probe failed", "deviceId", deviceID, "code", code, "error", probeErr)
+			o.failUnpreparedBatch(ctx, batch, code)
+			return
+		}
+	}
+	capture = newBatchCapture(o, deviceID, state.workspace, state.run.ID())
+	for _, item := range batch {
+		item.ensureCapture = capture.ensure
+	}
 	// The batch owns the device under the run's lease, so this is the only
 	// point where the installed copy of the tested App can be aligned with the
 	// exact artifact the run resolved without racing another run. Doing it
@@ -378,16 +420,12 @@ func (o *Orchestrator) executeDeviceBatch(deviceID string, batch []*queuedCell) 
 		// configuration cache and does not open the proxy.
 		needCapture, captureErr := batchCaptureInUse(ctx, o.Net, deviceID, batch)
 		if captureErr != nil {
-			for _, item := range batch {
-				o.markQueuedFailed(item, operationFailure(captureErr))
-			}
+			o.failUnpreparedBatch(ctx, batch, operationFailure(captureErr))
 			return
 		}
 		if !needCapture {
 			if err := o.Net.RefreshWorkspace(ctx, batch[0].state.workspace); err != nil {
-				for _, item := range batch {
-					o.markQueuedFailed(item, operationFailure(err))
-				}
+				o.failUnpreparedBatch(ctx, batch, operationFailure(err))
 				return
 			}
 		}
@@ -411,24 +449,22 @@ func (o *Orchestrator) executeDeviceBatch(deviceID string, batch []*queuedCell) 
 			}
 		}
 	}
-	// Evidence belongs to the run that produced it. Clear it while the write
-	// hold still fences other runs, so the next run never sees this frame as
-	// its own execution evidence.
-	defer o.clearRunObservation(deviceID)
-	defer o.appCommits.Delete(deviceID)
-	commit := batch[0].state.run.Plan().App.Commit
+	if ctx.Err() != nil {
+		for _, item := range batch {
+			o.markQueuedCancelled(item)
+		}
+		return
+	}
+	if err = advance(rundir.PhaseRunning); err != nil {
+		o.failUnpreparedBatch(ctx, batch, err.Error())
+		return
+	}
+	started = true
+	commit := state.run.Plan().App.Commit
 	if commit == "" {
 		commit = "master"
 	}
 	o.appCommits.Store(deviceID, commit)
-	if err = batch[0].state.run.Begin(); err != nil {
-		for _, item := range batch {
-			o.markQueuedFailed(item, err.Error())
-		}
-		return
-	}
-	o.publishRunUpdated(batch[0].state.workspace, batch[0].state.run.ID(), rundir.StatusRunning)
-	defer o.finishDeviceBatch(context.WithoutCancel(ctx), deviceID, batch)
 	for _, item := range batch {
 		o.executeQueuedCell(ctx, item)
 	}
@@ -667,12 +703,9 @@ func (o *Orchestrator) acquireQueuedDevice(ctx context.Context, deviceID, runID 
 func (o *Orchestrator) executeQueuedCell(ctx context.Context, item *queuedCell) {
 	run := item.state.run
 	cell := run.Cell(item.caseItem.CaseID, item.deviceID)
-	if ctx.Err() != nil {
-		o.markQueuedCancelled(item)
-		return
-	}
 	for attempt := 0; attempt < run.Plan().Repeat; attempt++ {
 		if ctx.Err() != nil {
+			o.markQueuedCancelled(item)
 			return
 		}
 		// A case that started against the now-dead runner has already failed
@@ -684,6 +717,13 @@ func (o *Orchestrator) executeQueuedCell(ctx context.Context, item *queuedCell) 
 		// write lease, so ReprepareHeld — not a fresh acquisition — is the
 		// only correct preparation entry.
 		current, err := o.recoverRunDevice(ctx, item.deviceID)
+		if err == nil {
+			err = o.ExecuteCell(ctx, CellJob{
+				Run: run, Cell: cell, Definition: item.definition, Test: item.test,
+				CasePath: item.caseItem.Path, WorkspaceID: item.state.workspace, Device: current, Provider: item.provider,
+				EnsureCapture: item.ensureCapture,
+			})
+		}
 		if err != nil {
 			if ctx.Err() != nil {
 				o.markQueuedCancelled(item)
@@ -694,11 +734,6 @@ func (o *Orchestrator) executeQueuedCell(ctx context.Context, item *queuedCell) 
 			}
 			return
 		}
-		_ = o.ExecuteCell(ctx, CellJob{
-			Run: run, Cell: cell, Definition: item.definition, Test: item.test,
-			CasePath: item.caseItem.Path, WorkspaceID: item.state.workspace, Device: current, Provider: item.provider,
-			EnsureCapture: item.ensureCapture,
-		})
 	}
 }
 
@@ -747,15 +782,13 @@ func (o *Orchestrator) recoverRunDevice(ctx context.Context, deviceID string) (c
 	return device, nil
 }
 
-func (o *Orchestrator) cancelFileState(state *fileRun) {
-	state.cancelled.Store(true)
-	state.cancel(context.Canceled)
+func (o *Orchestrator) cancelQueuedCells(state *fileRun) {
 	removed := o.removeQueuedRun(state.run.ID())
 	for _, item := range removed {
 		o.markQueuedCancelled(item)
 	}
 	if len(removed) != 0 {
-		state.cellsDone(len(removed))
+		_ = state.moveBatch(rundir.StatusQueued, "", len(removed))
 	}
 }
 
@@ -777,7 +810,7 @@ func (o *Orchestrator) finishQueuedCell(item *queuedCell, status, reason string)
 }
 
 func (o *Orchestrator) publishQueuedCellUpdated(item *queuedCell) {
-	o.publishRunUpdated(item.state.workspace, item.state.run.ID(), item.state.run.Record().Status,
+	o.publishRunRecord(item.state.workspace, item.state.run.Record(),
 		rundir.CellRef{CaseID: item.caseItem.CaseID, DeviceID: item.deviceID})
 }
 

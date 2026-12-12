@@ -1,6 +1,6 @@
 {
   "name": "@vilox/test",
-  "version": "0.0.9",
+  "version": "0.1.0",
   "type": "module",
   "description": "Vilox built-in test author API and attempt runtime",
   "license": "MIT",

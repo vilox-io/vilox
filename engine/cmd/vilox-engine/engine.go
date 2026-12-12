@@ -108,7 +108,11 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 		return e
 	}
 	if e = startup.run(ctx, "workspace.default", func(ctx context.Context) error {
-		return api.EnsureDefaultWorkspace(ctx, db)
+		var payloadDir string
+		if c.payloadManifest != "" {
+			payloadDir = filepath.Dir(c.payloadManifest)
+		}
+		return api.EnsureDefaultWorkspace(ctx, db, payloadDir)
 	}); e != nil {
 		return e
 	}

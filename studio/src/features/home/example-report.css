@@ -1,0 +1,41 @@
+.example-report {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 20px;
+}
+
+.example-report img {
+  display: block;
+  width: min(156px, 37vw);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+
+.example-report section {
+  flex: 1 1 185px;
+}
+
+.example-report h3 {
+  margin: 12px 0 6px;
+  font-size: 16px;
+}
+
+.example-report p,
+.example-report dt {
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--text-muted);
+}
+
+.example-report dl {
+  margin: 16px 0 0;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.example-report dd {
+  margin: 2px 0 8px;
+  font-size: 13px;
+}

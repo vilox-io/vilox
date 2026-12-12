@@ -256,7 +256,8 @@ def trash_replace(path):
     shutil.move(str(path), str(destination))
 
 
-def build(output, sign_identity=None, unsigned=False, runner_profile=None, without_ios_physical=False):
+def build(output, sign_identity=None, unsigned=False, runner_profile=None, without_ios_physical=False,
+          example_workspace=None):
     selection = signing_selection(sign_identity, unsigned)
     if runner_profile:
         raise SystemExit('The physical executors ship unsigned for local re-signing at preparation; --runner-profile is no longer a build input')
@@ -274,13 +275,15 @@ def build(output, sign_identity=None, unsigned=False, runner_profile=None, witho
         # Frozen compile inputs and intermediate outputs belong to this build only;
         # final payloads, logs and provenance stay in the caller's candidate root.
         with tempfile.TemporaryDirectory(prefix='vilox-plugin-build-') as temporary:
-            _build_plugin(output, Path(temporary), build_id, selection, sign_identity, without_ios_physical)
+            _build_plugin(output, Path(temporary), build_id, selection, sign_identity, without_ios_physical,
+                          example_workspace)
     except BaseException as error:
         write_json(output / 'build-error.json', {'errorType': type(error).__name__, 'installable': False})
         raise
 
 
-def _build_plugin(output, work, build_id, selection, sign_identity, without_ios_physical):
+def _build_plugin(output, work, build_id, selection, sign_identity, without_ios_physical,
+                  example_workspace=None):
     plugin = output / 'plugin'
     runtime = plugin / 'runtime'
     plugin.mkdir()
@@ -438,6 +441,8 @@ def _build_plugin(output, work, build_id, selection, sign_identity, without_ios_
     if digest(preview) != provenance['artifactSha256']:
         raise SystemExit('Pinned scrcpy artifact hash differs')
     shutil.copy2(preview, native / 'scrcpy-server')
+    if example_workspace is not None:
+        copy_example_workspace(example_workspace, runtime / 'examples/first-run')
     inventory(runtime, host, frontend)
     files = {p.relative_to(runtime).as_posix(): {'size': p.stat().st_size}
              for p in sorted(runtime.rglob('*')) if p.is_file() and p.name != '.DS_Store'}
@@ -468,6 +473,26 @@ def runtime_identity(manifest):
             or installation_id and not re.fullmatch(identifier, installation_id)):
         raise SystemExit('Invalid runtime installation identity')
     return version, build_id, installation_id
+
+
+def copy_example_workspace(source, destination):
+    """Include only an independently prepared example, never a user's working directory."""
+    source = source.resolve(strict=True)
+    descriptor = read_json(source / 'example.json')
+    case = Path(descriptor['case'])
+    if (case.is_absolute() or '..' in case.parts or case.parts[:1] != ('cases',)
+            or not case.name.endswith('.vilox.ts') or not (source / case).is_file()):
+        raise SystemExit('Expected an example case inside cases/')
+    if not (source / 'apps').is_dir() or not (source / 'vilox.config.ts').is_file():
+        raise SystemExit('Expected apps/ and vilox.config.ts in the example workspace')
+    for entry in source.rglob('*'):
+        if entry.is_symlink() or not (entry.is_file() or entry.is_dir()):
+            raise SystemExit('Unsupported example file: ' + str(entry.relative_to(source)))
+    destination.mkdir(parents=True)
+    for name in ['example.json', 'vilox.config.ts']:
+        shutil.copy2(source / name, destination / name)
+    for name in ['cases', 'apps']:
+        shutil.copytree(source / name, destination / name, ignore=shutil.ignore_patterns('.DS_Store'))
 
 
 def configure_entry(plugin, runtime):
@@ -713,6 +738,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest='action', required=True)
     item = sub.add_parser('build'); item.add_argument('--output', type=Path, required=True)
+    item.add_argument('--example-workspace', type=Path, help='Include a prepared offline example for Studio')
     signing = item.add_mutually_exclusive_group(required=True)
     signing.add_argument('--sign-identity', help='explicit local Apple signing identity; no account changes or notarization')
     signing.add_argument('--unsigned', action='store_true', help='explicit unsigned development candidate; cannot replace an existing certificate-backed identity')
@@ -727,7 +753,8 @@ def main():
     args = parser.parse_args()
     if args.action == 'build':
         build(args.output, args.sign_identity, unsigned=args.unsigned,
-              runner_profile=args.runner_profile, without_ios_physical=args.without_ios_physical)
+              runner_profile=args.runner_profile, without_ios_physical=args.without_ios_physical,
+              example_workspace=args.example_workspace)
     elif args.action == 'verify': verify(args.plugin)
     elif args.action == 'install': install(args.plugin, args.destination)
     elif args.action == 'install-cli': install_cli(args.plugin, args.destination)

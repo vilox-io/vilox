@@ -4,7 +4,7 @@ package contracts
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "6bc9810cff2253fcef5894bdc9dedee20e253f291efd2548469266f268692983"
+const SchemaHash = "fed2aa7a8a90f0c9f2ace5766355c54afe2291f4f712d08cc6e63e4dffc359dc"
 const NativeSchemaHash = "cb3f1d2311a4bfcf57366e80e6661033ca3b3861ab6c1cdf404ca95c09dd1f01"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
@@ -2327,6 +2327,7 @@ type Run struct {
 	CreatedAt            string               `json:"createdAt"`
 	StartedAt            string               `json:"startedAt,omitempty,omitzero"`
 	FinishedAt           string               `json:"finishedAt,omitempty,omitzero"`
+	Phase                string               `json:"phase,omitempty,omitzero"`
 	CaptureCleanupErrors map[string]string    `json:"captureCleanupErrors,omitempty,omitzero"`
 }
 type RunApp struct {
@@ -2363,6 +2364,8 @@ type RunCell struct {
 	Status     string `json:"status"`
 	DurationMs int64  `json:"durationMs"`
 	FailedStep int64  `json:"failedStep"`
+	StepsBytes int64  `json:"stepsBytes,omitempty,omitzero"`
+	FlowsBytes int64  `json:"flowsBytes,omitempty,omitzero"`
 	Reason     string `json:"reason,omitempty,omitzero"`
 	StartedAt  string `json:"startedAt,omitempty,omitzero"`
 	FinishedAt string `json:"finishedAt,omitempty,omitzero"`
@@ -2410,6 +2413,7 @@ type RunResult struct {
 	Status               string            `json:"status"`
 	StartedAt            string            `json:"startedAt,omitempty,omitzero"`
 	FinishedAt           string            `json:"finishedAt,omitempty,omitzero"`
+	Phase                string            `json:"phase,omitempty,omitzero"`
 	CaptureCleanupErrors map[string]string `json:"captureCleanupErrors,omitempty,omitzero"`
 	Cells                []RunCell         `json:"cells"`
 }
@@ -2421,6 +2425,7 @@ type RunSummary struct {
 	CreatedAt            string             `json:"createdAt"`
 	StartedAt            string             `json:"startedAt,omitempty,omitzero"`
 	FinishedAt           string             `json:"finishedAt,omitempty,omitzero"`
+	Phase                string             `json:"phase,omitempty,omitzero"`
 	CaptureCleanupErrors map[string]string  `json:"captureCleanupErrors,omitempty,omitzero"`
 	Devices              []string           `json:"devices"`
 	Cases                []string           `json:"cases"`
@@ -2657,6 +2662,7 @@ type Workspace struct {
 	WorkspaceID                 string                      `json:"workspaceId"`
 	Name                        string                      `json:"name"`
 	Root                        string                      `json:"root"`
+	ExampleCase                 string                      `json:"exampleCase,omitempty,omitzero"`
 	Apps                        map[string]string           `json:"apps"`
 	Plugins                     []string                    `json:"plugins,omitempty,omitzero"`
 	Environment                 map[string]any              `json:"environment,omitempty,omitzero"`
@@ -2787,4 +2793,4 @@ var Methods = map[string]MethodInfo{
 	"attempt.op":             {"attempt", false, false, "required", "", "", "", "attempt.op through the authoritative Vilox Engine.", "caller", false},
 }
 
-var NativeSourceHashes = map[string]string{"android": "84e29bffca80fe669459e7974152e204a66be7c00c588f8b707972d1087b78c0", "ios": "9f9a8571155f04549640f74e821569cf4615f536ae8e99d61481550b4e5af93c", "harmony": "133042132fbeb44d5f9a69d5345b876c681fe0c4e77a6c1278a7007ff0e15168"}
+var NativeSourceHashes = map[string]string{"android": "201a2d5a6f6673babbb16313a989654c8d21f65cd4d63c8fb41b51504f58ae64", "ios": "4f0140a2e6928904ec2466bc3f15d17361611cfb663ad6e7686709f77f5d0773", "harmony": "ab8d5063f9686d8a47f85cdfda7127d1c83a922790fd9b701d78b39a534cc525"}

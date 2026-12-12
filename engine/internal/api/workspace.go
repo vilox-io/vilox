@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"os"
 	"path/filepath"
 
@@ -22,7 +23,7 @@ func (s *Server) workspaceOperation(ctx context.Context, p authz.Principal, r co
 	case "workspace.list":
 		return s.allowedWorkspaces(ctx, p)
 	case "workspace.create":
-		return createWorkspace(ctx, s.Store, x)
+		return createWorkspace(ctx, s.Store, x, "")
 	case "workspace.update":
 		s.mutation.Lock()
 		defer s.mutation.Unlock()
@@ -73,7 +74,7 @@ func (s *Server) workspaceOperation(ctx context.Context, p authz.Principal, r co
 	}
 }
 
-func createWorkspace(ctx context.Context, db *store.Store, x map[string]any) (contracts.Workspace, error) {
+func createWorkspace(ctx context.Context, db *store.Store, x map[string]any, exampleCase string) (contracts.Workspace, error) {
 	root, e := filepath.EvalSymlinks(str(x, "root"))
 	if e != nil {
 		return contracts.Workspace{}, e
@@ -86,7 +87,21 @@ func createWorkspace(ctx context.Context, db *store.Store, x map[string]any) (co
 	if e != nil {
 		return contracts.Workspace{}, e
 	}
-	w := contracts.Workspace{WorkspaceID: store.ID("workspace"), Name: str(x, "name"), Root: root, Apps: apps, AllowedApps: map[string][]string{}, BackendOrigins: stringsParam(x, "backendOrigins"), Policy: map[string]any{"systemDialogs": "accept", "mcp": map[string]any{"view": true, "device": false, "network": false, "run": false}, "program": map[string]any{"view": true, "device": false, "network": false, "run": false}}, CreatedAt: store.Now()}
+	w := contracts.Workspace{
+		WorkspaceID:    store.ID("workspace"),
+		Name:           str(x, "name"),
+		Root:           root,
+		Apps:           apps,
+		ExampleCase:    exampleCase,
+		AllowedApps:    map[string][]string{},
+		BackendOrigins: stringsParam(x, "backendOrigins"),
+		Policy: map[string]any{
+			"systemDialogs": "accept",
+			"mcp":           map[string]any{"view": true, "device": false, "network": false, "run": false},
+			"program":       map[string]any{"view": true, "device": false, "network": false, "run": false},
+		},
+		CreatedAt: store.Now(),
+	}
 	if raw, exists := x["networkEnvironment"]; exists {
 		value, err := decodeParams[contracts.NetworkEnvironment](raw)
 		if err != nil {
@@ -102,10 +117,22 @@ func createWorkspace(ctx context.Context, db *store.Store, x map[string]any) (co
 
 // EnsureDefaultWorkspace gives a new Engine store a usable local workspace
 // without duplicating workspace.create's construction and validation rules.
-func EnsureDefaultWorkspace(ctx context.Context, db *store.Store) error {
+func EnsureDefaultWorkspace(ctx context.Context, db *store.Store, payloadDir string) error {
 	workspaces, err := db.List(ctx, "workspace", "")
 	if err != nil {
 		return err
+	}
+	if payloadDir != "" {
+		available, err := ensureExampleWorkspace(ctx, db, payloadDir, workspaces)
+		if err != nil {
+			if len(workspaces) == 0 {
+				return err
+			}
+			slog.Warn("Could not install example workspace", "error", err)
+		}
+		if available {
+			return nil
+		}
 	}
 	if len(workspaces) != 0 {
 		return nil
@@ -127,7 +154,7 @@ func EnsureDefaultWorkspace(ctx context.Context, db *store.Store) error {
 		"name": defaultWorkspaceName,
 		"root": root,
 		"apps": map[string]any{},
-	})
+	}, "")
 	return err
 }
 

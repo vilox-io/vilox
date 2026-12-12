@@ -13,7 +13,7 @@ import {
   TriangleAlert,
   X,
 } from "lucide-react";
-import { runUpdatedCell } from "../bridge";
+import { runUpdatedCell, type RunUpdatedCell } from "../bridge";
 import { useStudio } from "../StudioContext";
 import { uploadEngineFile } from "../engine-upload";
 import { caseApi } from "./cases/api";
@@ -45,10 +45,11 @@ import {
   runDeviceIds,
   runDuration,
   runFilePath,
+  runPhaseLabel,
   runStartedAt,
 } from "../run-submission";
 import { deviceSummaryLine, platformLabel } from "../device-display";
-import { downloadEngineFile, fileName, readEngineText } from "../report-download";
+import { downloadEngineFile, fetchEngineFile, fileName } from "../report-download";
 import {
   Badge,
   Banner,
@@ -298,17 +299,112 @@ function buildMatrix(
   };
 }
 
-function parseJsonLines<T>(text: string) {
+function parseJsonLines<T>(text: string, running: boolean) {
   const values: T[] = [];
-  for (const line of text.split(/\r?\n/)) {
+  const lines = text.split(/\r?\n/);
+  for (const [index, line] of lines.entries()) {
     if (!line.trim()) continue;
     try {
       values.push(JSON.parse(line) as T);
     } catch {
-      // A live file can end in a partially written line.
+      if (running && index === lines.length - 1) break;
+      throw new Error(`第 ${index + 1} 行记录格式无效`);
     }
   }
   return values;
+}
+
+function useCellTrace<T>(
+  workspace: string,
+  runId: string,
+  cell: RunCell,
+  trace: NonNullable<RunUpdatedCell["trace"]>,
+) {
+  const { subscribeEngineEvents } = useStudio();
+  const { caseId, deviceId, status } = cell;
+  const bytes = trace === "steps" ? cell.stepsBytes : cell.flowsBytes;
+  const [rows, setRows] = useState<T[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+  const loadedBytes = useRef(0);
+  const readSnapshot = useRef<((size?: number) => void) | undefined>(undefined);
+
+  useEffect(() => {
+    setLoading(false);
+    if (status === "queued") return;
+    const running = status === "running";
+    const path = `${cellDirectory(runId, { caseId, deviceId })}/${trace}.jsonl`;
+    const controller = new AbortController();
+    const { signal } = controller;
+    let timer: number | undefined;
+    let reading = false;
+    let changed = false;
+    let snapshotBytes: number | undefined;
+
+    async function load() {
+      if (reading) return;
+      reading = true;
+      const requestedBytes = snapshotBytes;
+      const announced = changed;
+      changed = false;
+      setLoading(true);
+      try {
+        const response = await fetchEngineFile(workspace, path, signal);
+        const data = await response.arrayBuffer();
+        if (signal.aborted) return;
+        const text = new TextDecoder().decode(data);
+        setRows(parseJsonLines<T>(text, running));
+        loadedBytes.current = data.byteLength;
+        setError("");
+      } catch (reason) {
+        if (signal.aborted) return;
+        const optional = requestedBytes === undefined && !announced && !loadedBytes.current;
+        if (optional && reason instanceof Error && reason.message === "文件不存在") {
+          setError("");
+        } else {
+          setError(reason instanceof Error ? reason.message : "读取文件失败");
+        }
+      } finally {
+        reading = false;
+        if (!signal.aborted) {
+          const grew = snapshotBytes !== requestedBytes && (snapshotBytes ?? 0) > loadedBytes.current;
+          if ((changed || grew) && timer === undefined) void load();
+          else setLoading(false);
+        }
+      }
+    }
+
+    readSnapshot.current = size => {
+      snapshotBytes = size;
+      if (size !== undefined && size <= loadedBytes.current) return;
+      if (reading || timer !== undefined) return;
+      void load();
+    };
+    const unsubscribe = running ? subscribeEngineEvents(event => {
+      if (event.workspaceId && event.workspaceId !== workspace) return;
+      const update = runUpdatedCell(event);
+      if (update?.trace !== trace || update.runId !== runId
+        || update.caseId !== caseId || update.deviceId !== deviceId) return;
+      changed = true;
+      if (timer !== undefined) return;
+      timer = window.setTimeout(() => {
+        timer = undefined;
+        void load();
+      }, 200);
+    }) : undefined;
+    return () => {
+      readSnapshot.current = undefined;
+      unsubscribe?.();
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [workspace, runId, caseId, deviceId, status, trace, subscribeEngineEvents]);
+
+  useEffect(() => {
+    readSnapshot.current?.(bytes);
+  }, [bytes, status, subscribeEngineEvents]);
+
+  return { rows, loading, error };
 }
 
 function flowId(flow: RunFlow) {
@@ -438,7 +534,7 @@ function RunHistory({
                     <span style={{ display: "inline-flex", alignItems: "center", gap: "var(--s1)", minWidth: 0 }}>
                       <RunStatusBadge
                         status={recovered ? "passed" : group.root.status}
-                        label={recovered ? "复跑通过" : undefined}
+                        label={recovered ? "复跑通过" : runPhaseLabel(group.root)}
                         dot
                       />
                       {originalLabel && <Badge tone="err">{originalLabel}</Badge>}
@@ -483,7 +579,7 @@ function RunHistory({
                   onClick={() => onSelect(child.runId)}
                 >
                   <div className="s4-history-row-top">
-                    <RunStatusBadge status={child.status} dot />
+                    <RunStatusBadge status={child.status} label={runPhaseLabel(child)} dot />
                     <span className="s4-history-time">{relativeWhen(runStartedAt(child))}</span>
                   </div>
                   <span className="s4-history-title">
@@ -626,7 +722,7 @@ function ResultMatrix({
                         className={"s4-matrix-cell is-" + cell.status + (selectedKey === cellKey(cell.caseId, cell.deviceId) ? " is-selected" : "")}
                         onClick={() => onSelect(cell)}
                       >
-                        <RunStatusBadge status={cell.status} dot />
+                        <RunStatusBadge status={cell.status} reason={cell.reason} dot />
                         <span>{cellDurationLabel(cell)}</span>
                         {cell.status === "failed" && (cell.failedStep ?? 0) > 0 && (
                           <small>步骤 {cell.failedStep}</small>
@@ -763,17 +859,7 @@ function RunDetail({
   cell,
   devices,
   cells,
-  steps,
   attachments,
-  stepsLoading,
-  stepsError,
-  selectedStepIndex,
-  onSelectStep,
-  flows,
-  flowsLoading,
-  flowsError,
-  selectedFlowId,
-  onSelectFlow,
   onExportCell,
   exportBusy,
   onClose,
@@ -784,24 +870,20 @@ function RunDetail({
   cell: RunCell;
   devices: readonly DeviceLike[];
   cells: RunCell[];
-  steps: RunStep[];
   attachments: RunAttachment[];
-  stepsLoading: boolean;
-  stepsError: string;
-  selectedStepIndex: number;
-  onSelectStep: (index: number) => void;
-  flows: RunFlow[];
-  flowsLoading: boolean;
-  flowsError: string;
-  selectedFlowId: string;
-  onSelectFlow: (id: string) => void;
   onExportCell: () => void;
   exportBusy: boolean;
   onClose?: () => void;
   open?: boolean;
 }) {
+  const { online } = useStudio();
   const [tab, setTab] = useState<DetailTab>("steps");
   const [bindingsOpen, setBindingsOpen] = useState(false);
+  const [selectedStepIndex, setSelectedStepIndex] = useState(-1);
+  const [selectedFlowId, setSelectedFlowId] = useState("");
+  const { rows: steps, loading: stepsLoading, error: stepsError } = useCellTrace<RunStep>(workspace, run.runId, cell, "steps");
+  const { rows: flows, loading: flowsLoading, error: flowsError } = useCellTrace<RunFlow>(workspace, run.runId, cell, "flows");
+  const selectedFlow = flows.find(flow => flowId(flow) === selectedFlowId);
   const selectedStep = steps.find(step => step.index === selectedStepIndex);
   const failedStep = steps.find(step => step.index === cell.failedStep);
   const failedAssertion = failedStep?.assertion;
@@ -815,9 +897,12 @@ function RunDetail({
     return map;
   }, [attachments]);
   useEffect(() => {
-    setTab("steps");
-    setBindingsOpen(false);
-  }, [cell.caseId, cell.deviceId, run.runId]);
+    setSelectedStepIndex(current => {
+      if (steps.some(step => step.index === current)) return current;
+      const failed = failedStep ?? steps.find(step => ["failed", "fail", "error"].includes(step.status.toLowerCase()));
+      return failed?.index ?? steps.at(-1)?.index ?? -1;
+    });
+  }, [steps, failedStep]);
   return (
     <>
       <aside
@@ -826,7 +911,7 @@ function RunDetail({
       >
       <div className="s4-pane-head">
         <span className="s4-pane-title">详情</span>
-        <RunStatusBadge status={cell.status} />
+        <RunStatusBadge status={cell.status} reason={cell.reason} />
         <button
           type="button"
           className="s4-detail-close"
@@ -883,11 +968,11 @@ function RunDetail({
         <div className="s4-detail-tabs">
           <Tabs
             items={[
-              { id: "steps", label: "步骤", count: !stepsLoading && !stepsError && steps.length ? steps.length : undefined },
+              { id: "steps", label: "步骤", count: !stepsError && steps.length ? steps.length : undefined },
               { id: "screenshot", label: "截图" },
               { id: "tree", label: "界面树" },
               { id: "logs", label: "日志" },
-              { id: "flows", label: "流量", count: flows.length },
+              { id: "flows", label: "流量", count: flowsError ? undefined : flows.length },
             ]}
             value={tab}
             onChange={id => setTab(id as DetailTab)}
@@ -921,9 +1006,9 @@ function RunDetail({
                 steps={steps}
                 loading={stepsLoading}
                 error=""
-                cellPassed={cell.status === "passed"}
+                cellStatus={cell.status}
                 selectedIndex={selectedStepIndex}
-                onSelect={onSelectStep}
+                onSelect={setSelectedStepIndex}
                 attachmentsByStep={attachmentsByStep}
               />
             )
@@ -941,7 +1026,7 @@ function RunDetail({
               loading={flowsLoading}
               error={flowsError}
               selectedFlowId={selectedFlowId}
-              onSelectFlow={onSelectFlow}
+              onSelectFlow={setSelectedFlowId}
             />
           )}
         </div>
@@ -960,6 +1045,24 @@ function RunDetail({
         workspace={workspace}
         onClose={() => setBindingsOpen(false)}
       />
+      <Drawer
+        open={Boolean(selectedFlow)}
+        onClose={() => setSelectedFlowId("")}
+        title="流量详情"
+        width={720}
+        className="s4-flow-drawer"
+      >
+        {selectedFlow && (
+          <FlowInspector
+            key={selectedFlowId}
+            readOnly
+            workspace={workspace}
+            online={online}
+            runCell={{ runId: run.runId, caseId: cell.caseId, deviceId: cell.deviceId }}
+            summary={runFlowSummary(selectedFlow)}
+          />
+        )}
+      </Drawer>
     </>
   );
 }
@@ -978,7 +1081,6 @@ export default function RunsPage() {
   const [detailError, setDetailError] = useState("");
   const [refreshKey, setRefreshKey] = useState(0);
   const [detailRefreshKey, setDetailRefreshKey] = useState(0);
-  const [cellRefreshKey, setCellRefreshKey] = useState(0);
   const [query, setQuery] = useState("");
   const [launcherOpen, setLauncherOpen] = useState(false);
   const [compareOpen, setCompareOpen] = useState(false);
@@ -988,14 +1090,6 @@ export default function RunsPage() {
   const [exportBusy, setExportBusy] = useState(false);
   const [importBusy, setImportBusy] = useState(false);
   const bundleInput = useRef<HTMLInputElement>(null);
-  const [steps, setSteps] = useState<RunStep[]>([]);
-  const [stepsLoading, setStepsLoading] = useState(false);
-  const [stepsError, setStepsError] = useState("");
-  const [selectedStepIndex, setSelectedStepIndex] = useState(-1);
-  const [flowArchive, setFlowArchive] = useState<{ key: string; flows: RunFlow[] } | null>(null);
-  const [flowsLoading, setFlowsLoading] = useState(false);
-  const [flowsError, setFlowsError] = useState("");
-  const [selectedFlowId, setSelectedFlowId] = useState("");
   const [sourcePath, setSourcePath] = useState("");
   const [sourceText, setSourceText] = useState("");
   const [sourceLoading, setSourceLoading] = useState(false);
@@ -1003,9 +1097,7 @@ export default function RunsPage() {
   const appliedRouteRun = useRef("");
   const historyEventTimer = useRef<number | undefined>(undefined);
   const detailEventTimer = useRef<number | undefined>(undefined);
-  const cellEventTimer = useRef<number | undefined>(undefined);
   const selectedRunIdRef = useRef("");
-  const selectedCellRef = useRef("");
 
   const deviceList = devices as unknown as DeviceLike[];
   selectedRunIdRef.current = selectedRunId;
@@ -1055,18 +1147,11 @@ export default function RunsPage() {
       if (event.kind !== "run.updated") return;
       const cell = runUpdatedCell(event);
       if (cell) {
-        if (cell.runId !== selectedRunIdRef.current) return;
+        if (cell.trace || cell.runId !== selectedRunIdRef.current) return;
         if (detailEventTimer.current === undefined) {
           detailEventTimer.current = window.setTimeout(() => {
             detailEventTimer.current = undefined;
             setDetailRefreshKey(value => value + 1);
-          }, 200);
-        }
-        if (cellKey(cell.caseId, cell.deviceId) === selectedCellRef.current
-          && cellEventTimer.current === undefined) {
-          cellEventTimer.current = window.setTimeout(() => {
-            cellEventTimer.current = undefined;
-            setCellRefreshKey(value => value + 1);
           }, 200);
         }
         return;
@@ -1081,10 +1166,8 @@ export default function RunsPage() {
     return () => {
       window.clearTimeout(historyEventTimer.current);
       window.clearTimeout(detailEventTimer.current);
-      window.clearTimeout(cellEventTimer.current);
       historyEventTimer.current = undefined;
       detailEventTimer.current = undefined;
-      cellEventTimer.current = undefined;
       unsubscribe();
     };
   }, [workspace, online, subscribeEngineEvents]);
@@ -1171,10 +1254,6 @@ export default function RunsPage() {
     }
     return undefined;
   }, [matrix, selectedCellKey]);
-  selectedCellRef.current = selectedCell ? cellKey(selectedCell.caseId, selectedCell.deviceId) : "";
-  const flowDirectory = selectedRunId && selectedCell ? cellDirectory(selectedRunId, selectedCell) : "";
-  const flowKey = workspace + "\n" + flowDirectory;
-  const flows = flowArchive?.key === flowKey ? flowArchive.flows : [];
 
   useEffect(() => {
     if (!matrix.cells.length) {
@@ -1185,101 +1264,6 @@ export default function RunsPage() {
     const first = matrix.cells.find(cell => cell.status === "failed") ?? matrix.cells[0];
     setSelectedCellKey(cellKey(first.caseId, first.deviceId));
   }, [matrix, selectedCellKey]);
-
-  useEffect(() => {
-    setSelectedStepIndex(-1);
-    setSelectedFlowId("");
-  }, [selectedCell?.caseId, selectedCell?.deviceId, selectedRunId]);
-
-  useEffect(() => {
-    if (!workspace || !selectedRunId || !selectedCell) {
-      setSteps([]);
-      setStepsError("");
-      setStepsLoading(false);
-      return;
-    }
-    const directory = cellDirectory(selectedRunId, selectedCell);
-    const poll = selectedCell.status === "running" && isRunActive(selectedRun?.status);
-    const controller = new AbortController();
-    let active = true;
-    let first = true;
-    let pending = false;
-    let interval: number | undefined;
-    const load = async () => {
-      if (!active || pending) return;
-      pending = true;
-      if (first) {
-        setSteps([]);
-        setStepsLoading(true);
-        setStepsError("");
-      }
-      try {
-        const text = await readEngineText(workspace, directory + "/steps.jsonl", controller.signal);
-        if (!active) return;
-        const value = parseJsonLines<RunStep>(text);
-        setSteps(value);
-        setStepsError("");
-        setSelectedStepIndex(current => {
-          if (value.some(step => step.index === current)) return current;
-          const failed = value.find(step => ["failed", "fail", "error"].includes(step.status.toLowerCase()));
-          return failed?.index ?? value.at(-1)?.index ?? -1;
-        });
-      } catch (reason) {
-        if (!active) return;
-        if (reason instanceof Error && reason.message === "文件不存在") {
-          setSteps([]);
-          setStepsError("");
-        } else {
-          setStepsError(reason instanceof Error ? reason.message : "步骤读取失败");
-        }
-      } finally {
-        pending = false;
-        if (active && first) setStepsLoading(false);
-        first = false;
-      }
-    };
-    void load();
-    if (poll) interval = window.setInterval(() => void load(), 1_000);
-    return () => {
-      active = false;
-      controller.abort();
-      if (interval !== undefined) window.clearInterval(interval);
-    };
-  }, [
-    workspace,
-    selectedRunId,
-    selectedCell?.caseId,
-    selectedCell?.deviceId,
-    selectedCell?.status,
-    selectedRun?.status,
-    refreshKey,
-    cellRefreshKey,
-  ]);
-
-  useEffect(() => {
-    if (!workspace || !flowDirectory) {
-      setFlowArchive(null);
-      setFlowsError("");
-      setFlowsLoading(false);
-      return;
-    }
-    let active = true;
-    setFlowsLoading(true);
-    setFlowsError("");
-    void readEngineText(workspace, flowDirectory + "/flows.jsonl")
-      .then(text => {
-        if (active) setFlowArchive({ key: flowKey, flows: parseJsonLines<RunFlow>(text) });
-      })
-      .catch(reason => {
-        if (!active) return;
-        if (reason instanceof Error && reason.message === "文件不存在") setFlowArchive(null);
-        else setFlowsError(reason instanceof Error ? reason.message : "流量读取失败");
-      })
-      .finally(() => active && setFlowsLoading(false));
-    return () => {
-      active = false;
-    };
-  }, [workspace, flowDirectory, flowKey, refreshKey]);
 
   const groups = useMemo(() => {
     const needle = query.trim().toLowerCase();
@@ -1297,14 +1281,6 @@ export default function RunsPage() {
   const selectedResolution = selectedSummary ? rerunResolution(selectedSummary) : undefined;
   const selectedCellWithTitle = selectedCell
     ? { ...selectedCell, title: selectedCell.title || runCaseTitle(selectedRun, selectedCell.caseId, caseIndex) }
-    : undefined;
-  const selectedFlow = flows.find(flow => flowId(flow) === selectedFlowId);
-  const selectedFlowRunCell = selectedRun && selectedCellWithTitle
-    ? {
-        runId: selectedRun.runId,
-        caseId: selectedCellWithTitle.caseId,
-        deviceId: selectedCellWithTitle.deviceId,
-      }
     : undefined;
   const active = isRunActive(selectedRun?.status);
   const counts = countCells(matrix.cells);
@@ -1555,7 +1531,7 @@ export default function RunsPage() {
                       <h2>{runKindLabel(selectedRun.kind)}</h2>
                       <RunStatusBadge
                         status={selectedRun.status}
-                        label={selectedResolution ? "首跑失败" : undefined}
+                        label={selectedResolution ? "首跑失败" : runPhaseLabel(selectedRun, selectedResult)}
                       />
                       {selectedResolution && (
                         <Badge tone={selectedResolution.status === "passed" ? "ok" : "warn"}>
@@ -1621,7 +1597,11 @@ export default function RunsPage() {
                     devices={deviceList}
                     selectedKey={selectedCellKey}
                     onSelect={cell => {
-                      setSelectedCellKey(cellKey(cell.caseId, cell.deviceId));
+                      const key = cellKey(cell.caseId, cell.deviceId);
+                      if (cell.status === "running" && key !== selectedCellKey) {
+                        setDetailRefreshKey(value => value + 1);
+                      }
+                      setSelectedCellKey(key);
                       setDetailHidden(false);
                     }}
                     onShowSource={setSourcePath}
@@ -1634,22 +1614,13 @@ export default function RunsPage() {
 
         {selectedRun && selectedCellWithTitle ? (
           <RunDetail
+            key={workspace + "\n" + cellDirectory(selectedRun.runId, selectedCellWithTitle)}
             workspace={workspace}
             run={selectedRun}
             cell={selectedCellWithTitle}
             devices={deviceList}
             cells={matrix.cells}
-            steps={steps}
             attachments={selectedResult?.attachments?.[selectedCellWithTitle.caseId + "/" + selectedCellWithTitle.deviceId] ?? []}
-            stepsLoading={stepsLoading}
-            stepsError={stepsError}
-            selectedStepIndex={selectedStepIndex}
-            onSelectStep={setSelectedStepIndex}
-            flows={flows}
-            flowsLoading={flowsLoading}
-            flowsError={flowsError}
-            selectedFlowId={selectedFlowId}
-            onSelectFlow={setSelectedFlowId}
             onExportCell={() => void handleExport(selectedCellWithTitle)}
             exportBusy={exportBusy}
             onClose={() => setDetailHidden(true)}
@@ -1685,24 +1656,6 @@ export default function RunsPage() {
         currentRunId={selectedRunId}
         devices={deviceList}
       />
-      <Drawer
-        open={Boolean(selectedFlow && selectedFlowRunCell)}
-        onClose={() => setSelectedFlowId("")}
-        title="流量详情"
-        width={720}
-        className="s4-flow-drawer"
-      >
-        {selectedFlow && selectedFlowRunCell && (
-          <FlowInspector
-            key={selectedFlowId}
-            readOnly
-            workspace={workspace}
-            online={online}
-            runCell={selectedFlowRunCell}
-            summary={runFlowSummary(selectedFlow)}
-          />
-        )}
-      </Drawer>
       <Drawer
         open={Boolean(sourcePath)}
         onClose={() => setSourcePath("")}

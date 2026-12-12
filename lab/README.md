@@ -1,23 +1,137 @@
 # Vilox Lab
 
-Lab is the acceptance fixture for Vilox. It includes three demo apps,
-a deterministic backend and `.vilox.ts` cases for the Engine and device
-executors. Run it against an installed Vilox release or a candidate Runtime
-built from your change. Run the commands below from the `lab/` directory.
+- **Studio example** — The [release workflow](../.github/workflows/release.yml)
+  packages **1 offline case** and three simulator apps for the next release.
+  For a [0.1.0 source build](../README.md#build-from-source), opt in with
+  `--example-workspace DIR`, then
+  [run the example](../README.md#run-the-lab-example) in Studio's **Lab** workspace.
+- **Source Lab** — This repository contains **65 cases** across 13 files
+  (57 main cases and 8 in `tests/acceptance/`). With v0.0.9, start here.
+
+## Run cases
+
+Clone the repository and run the commands below from `lab/`. On an Apple
+silicon Mac, use the `vilox` CLI from your [release](../README.md#install) or
+[candidate](../CONTRIBUTING.md#verify-device-behavior), Python 3.12+ and Go 1.26
+for the local backend. Prepare only the tools for your target.
+
+| Target | Tools for the Lab app and device |
+| --- | --- |
+| Android 8+ (API 26) | JDK 17, `gradle` 8.13 on `PATH`, Android SDK (`ANDROID_HOME`) with Platform 36, Build Tools 36.0.0 and Platform Tools (`adb`). For automatic CA installation, choose an emulator image that supports `adb root`. |
+| iOS 16+ | Xcode with Swift 6.1+, `xcodegen` on `PATH` and an iOS Simulator runtime for simulator runs |
+| HarmonyOS API 20+ | DevEco Studio, HarmonyOS SDK 26 and `hdc`. Set `OHOS_BASE_SDK_HOME` for a custom SDK location. |
+
+### Register this Lab directory
+
+Start one simulator or emulator, or connect a phone. If you ran the packaged
+Android example, create and start a fresh emulator in **Android Studio → Device Manager**.
+Use its `deviceId` throughout. Both APKs use `dev.vilox.lab`, so different CI
+and local debug keys can cause `INSTALL_FAILED_UPDATE_INCOMPATIBLE`.
+
+Register this `lab/` directory once as **Vilox Lab**. `run.py` requires this
+exact root. The bundled **Lab** workspace lives in a separate directory.
+`apps` selects the app IDs, [vilox.config.ts](vilox.config.ts) supplies build
+paths and `backendOrigins` allows the local control endpoint.
+For an iPhone, set `ios:physical` to the bundle ID you sign for Lab.
+
+```sh
+vilox workspace create --json "$(python3 -c '
+import json, os
+print(json.dumps({
+    "root": os.getcwd(), "name": "Vilox Lab",
+    "apps": {
+        "android": "dev.vilox.lab", "harmony": "dev.vilox.lab",
+        "ios:simulator": "dev.vilox.lab", "ios:physical": "dev.vilox.lab"
+    },
+    "backendOrigins": ["http://127.0.0.1:8787"]
+}))
+')"
+vilox device list
+```
+
+Replace `WORKSPACE_ID` and `DEVICE_ID` below with `workspaceId` and `deviceId`
+from these commands. For an existing workspace, use `vilox workspace list` to
+check the exact `root` and `backendOrigins`. To fix `WORKSPACE_APP_NOT_DECLARED`,
+use `vilox --workspace WORKSPACE_ID workspace update --apps 'APP_MAP'`,
+replacing `APP_MAP` with the complete `apps` object above.
+
+### Prepare the device
+
+For a phone, check the [signing steps](#physical-devices) first.
+Prepare each target again after changing the Runtime or losing its session.
+
+```sh
+vilox --workspace WORKSPACE_ID device prepare --device-id DEVICE_ID
+```
+
+Check for `{"ok":true}`. If `ok` is false, read `reason` before continuing.
+For the first HTTPS run, install and trust the Vilox capture CA on the device.
+
+```sh
+vilox --workspace WORKSPACE_ID capture ca --device-id DEVICE_ID
+vilox device list
+```
+
+Check `ca.status` in the device list. `needs_setup` blocks capture. With
+`unknown`, verify [trust on the device](../docs/capture-and-mock.md#ca).
+
+### Run one file on one device
+
+```sh
+lab_output="$(mktemp -d)/run.json"
+python3 run.py --workspace WORKSPACE_ID --device DEVICE_ID \
+  --case tests/network-variants.vilox.ts --output "$lab_output"
+```
+
+Use a new output path in an existing directory for each run. `run.py` builds
+the selected apps, starts the [backend](server/README.md) on `127.0.0.1:8787`,
+configures capture for `lab.vilox.test` and stops the backend when done.
+The Engine installs declared builds when the app is missing or the version
+differs. Repeat `--device` and `--case` in one invocation to share the backend.
+Case paths start at `lab/`.
+
+The runner prints the `vilox run start --wait` JSON, saves it to `$lab_output`
+and exits zero only when `result.status` is `passed`. Use `result.runId` as `RUN_ID`
+to inspect `result.cells` in the same workspace.
+
+```sh
+vilox --workspace WORKSPACE_ID run get --run-id RUN_ID
+vilox version
+```
+
+Report the tested commit, platform, device kind, case file, `result.runId`
+and outcome. Include `runtime.version` and `runtime.buildId` from `vilox version`.
+For a failure include the cell's `reason`. If setup failed before a run
+started, share the failing command and sanitized error.
+
+### Physical devices
+
+Connect the phone to a network that can reach the Mac's capture proxy.
+
+- **Android** uses a local signing key for the Vilox device package and Gradle's
+  debug key for Lab. Install `Download/vilox-ca.crt` in Settings after `capture ca`.
+- **iPhone** needs a [signed Runner](../docs/device-signing-setup.md#part-1--ios-physical-device).
+  Run `xcodegen generate --spec app/ios/project.yml`, open `app/ios/ViloxLab.xcodeproj`
+  in Xcode, then sign and install Lab with your team. `run.py` uses that
+  installed app and skips the iPhone build.
+  Transfer the CA from the returned `file`, install the profile and enable full trust.
+- **HarmonyOS** uses [Studio's first install](../docs/device-signing-setup.md#first-install-in-studio)
+  with DevEco's `../device/harmony/build-profile.json5` for `dev.vilox.mobile`.
+  For the Lab HAP, configure [app signing](../docs/device-signing-setup.md#signing-an-application-under-test)
+  with `harmony.profiles["dev.vilox.lab"]` and its matching certificate and key.
 
 ## Build the demo apps
 
-Android network and WebView fixture, using Gradle 8.13 and Android SDK 36:
+For a manual build, use the command for your target. Pass `--no-build` to
+`run.py` only when the declared artifacts are current.
+
+Android's debuggable Lab APK trusts the user CA store and enables WebView inspection.
 
 ```sh
 gradle -p app/android :app:assembleWebviewAcceptance --no-daemon
 ```
 
-The APK is `app/android/app/build/outputs/apk/webviewAcceptance/app-webviewAcceptance.apk`.
-This debuggable variant trusts the Vilox CA installed in Android's user trust
-store and enables WebView inspection.
-
-iOS simulator fixture, using Xcode and XcodeGen:
+For iOS Simulator, generate the project and build the app.
 
 ```sh
 xcodegen generate --spec app/ios/project.yml
@@ -26,106 +140,35 @@ xcodebuild -project app/ios/ViloxLab.xcodeproj -scheme ViloxLab \
   -derivedDataPath .checks/ios CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= build
 ```
 
-Harmony fixture, using DevEco Studio and the HarmonyOS SDK:
+For HarmonyOS, use `--sdk` to override SDK discovery here or `--harmony-sdk`
+when running `run.py`.
 
 ```sh
 python3 app/harmony/build.py
 ```
 
-The HAP is written to `app/harmony/entry/build/default/outputs/default/`.
-If the HarmonyOS SDK is installed outside DevEco Studio, pass `--sdk` with
-the path to that SDK. The build installs the local gRPC declaration package
-before compiling ArkTS.
-Use your local development signing configuration for installs that require it.
-Minimum targets are Android 8/API 26, iOS 16 and Harmony API 20.
-
-## Run cases
-
-Register the `lab/` directory as a workspace and allow the fixture's local control endpoint.
-Install the appropriate fixture App on each target device. For example, on
-Android:
-
-```sh
-vilox workspace create --json "$(python3 -c '
-import json, sys
-print(json.dumps({"root": sys.argv[1], "name": "Vilox Lab",
-                  "backendOrigins": ["http://127.0.0.1:8787"]}))
-' "$PWD")"
-vilox device list
-vilox --workspace WORKSPACE_ID app install --device DEVICE_ID \
-  --path app/android/app/build/outputs/apk/webviewAcceptance/app-webviewAcceptance.apk
-```
-
-Use that workspace ID and the exact device IDs to run tests. Case paths are
-relative to the workspace root.
-The runner builds and starts the backend, configures capture for
-`lab.vilox.test` in that workspace, then stops the backend when the run ends.
-It keeps the backend CA in `~/.vilox/lab` across runs. The stable hostname
-follows the devices' regular system proxy path. Vilox maps that hostname to
-the backend on the Mac's loopback interface. See [server/README.md](server/README.md)
-for the listener and certificate details.
-
-```sh
-python3 run.py --workspace WORKSPACE_ID \
-  --device ANDROID_ID --device HARMONY_ID --device IOS_SIM_ID \
-  --output /absolute/new-output/new-run.json \
-  --case tests/forms.vilox.ts --case tests/ui.vilox.ts --case tests/readiness.vilox.ts \
-  --case tests/network.vilox.ts --case tests/hybrid.vilox.ts \
-  --case tests/lifecycle.vilox.ts --case tests/shop.vilox.ts \
-  --case tests/components.vilox.ts
-```
-
-The runner invokes `vilox run start --wait`, prints its JSON and writes it to
-`--output`. It exits zero when the run passes. The run is also visible in the
-same workspace in the Vilox web interface.
-
 ## Checks
 
-Protocol and author checks run without device access. Set `VILOX_RUNTIME` to
-the directory containing the installed or candidate Runtime's `manifest.json`,
-`worker/` and `node/`. On macOS, the active installation's manifest path is in
-`~/Library/Application Support/dev.vilox.runtime/active.json`.
+These checks run without a device. Choose the one for your change.
+
+- Backend (Go 1.26) — `go -C server test ./...`
+- iOS gRPC (Python, Swift, Node and OpenSSL) — `python3 app/ios/tests/check-grpc.py`
+- TypeScript cases (npm and the packaged Worker) — set `VILOX_RUNTIME` to the
+  directory containing `manifest.json`, `worker/` and `node/`. Find the active
+  manifest in `~/Library/Application Support/dev.vilox.runtime/active.json`.
 
 ```sh
-go -C server test ./...
-python3 app/ios/tests/check-grpc.py
 npm ci --prefix tests
 "$VILOX_RUNTIME/node/bin/node" check.mjs "$VILOX_RUNTIME"
 ```
 
-The checks use the packaged author API and collector, ephemeral peers and
-fixture inputs. Verify the native launch channel and real traffic by running
-the cases on the device.
+## Capture on devices
 
-Capture requires the device or simulator to trust the Vilox capture CA in the
-platform user trust store. Lab Apps use the same default system/user trust
-model as ordinary Apps; they do not pin certificates or accept backend material
-through launch arguments.
+Lab apps use the system proxy and trust store. Android uses the global proxy
+and `adb reverse` on emulators. If a phone ignores the global proxy, use
+`proxy.address` from `vilox device list` in its Wi-Fi settings. iOS Simulator
+temporarily uses the Mac's system proxy. Vilox drives Wi-Fi settings on iPhone
+and HarmonyOS, with `hdc rport` for HarmonyOS emulators.
 
-Capture also follows each platform's ordinary system-proxy path. The Lab Apps
-receive no proxy launch argument and do not set a per-app proxy:
-
-- Android emulator: Engine sets the Android global `http_proxy` and reverse
-  forwarding for the capture session.
-- iOS simulator: Engine sets the Mac system proxy while capture is active and
-  restores it afterwards.
-- HarmonyOS emulator and physical devices: Engine drives the system WLAN proxy
-  through UiTest. Emulator traffic reaches the Mac through a fixed HDC reverse
-  port, and Engine fills `127.0.0.1:<port>` inside the device; physical devices
-  use the Mac LAN address directly.
-- Android physical devices: Engine writes the Android global `http_proxy`, but
-  ordinary apps may not read it (Android 10+ commonly uses the Wi-Fi network's
-  proxy). If traffic does not appear, enter `<Mac LAN IP>:<port>` manually in
-  the Wi-Fi proxy settings. Use the address in `vilox device list`.
-- iPhone physical devices: Engine drives Settings → Wi-Fi → current network →
-  Configure Proxy through the prepared runner and writes the device-specific
-  capture address shown in `vilox device list`.
-
-The HarmonyOS emulator reverse mapping exists only while capture is active;
-Engine removes it when capture stops or closes. Engine also drives the WLAN
-proxy back to `None` when capture stops normally. An abnormal Engine exit can
-leave the proxy or reverse route behind; the next capture start re-drives the
-settings.
-
-See [COVERAGE.md](COVERAGE.md) for the scene matrix and the distinction
-between interaction, decoder state, pixel evidence and visual/model review.
+See [capture details](../docs/capture-and-mock.md) and the
+[Lab coverage matrix](COVERAGE.md) for the evidence each scenario checks.

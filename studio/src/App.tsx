@@ -116,7 +116,7 @@ function StudioShell() {
       case "network": return <Network />;
       case "plugins": return <PluginCenter />;
       case "settings": return <Settings tab={studio.route.settingsTab} />;
-      default: return <Home controller={homeSessions} />;
+      default: return <Home controller={homeSessions} onCreateWorkspace={openCreate} />;
     }
   }
 

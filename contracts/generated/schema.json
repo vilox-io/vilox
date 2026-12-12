@@ -15416,6 +15416,15 @@
         "finishedAt": {
           "type": "string"
         },
+        "phase": {
+          "type": "string",
+          "enum": [
+            "preparing",
+            "running",
+            "finishing"
+          ],
+          "description": "Current execution phase across device batches. Omitted for terminal runs, runs waiting to start and earlier records."
+        },
         "captureCleanupErrors": {
           "type": "object",
           "additionalProperties": {
@@ -15564,6 +15573,16 @@
         "failedStep": {
           "type": "integer"
         },
+        "stepsBytes": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Current size of this cell's steps.jsonl in run.get, zero before its first step is recorded."
+        },
+        "flowsBytes": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Current size of this cell's flows.jsonl in run.get, zero when no flows have been recorded."
+        },
         "reason": {
           "type": "string"
         },
@@ -15636,6 +15655,15 @@
             },
             "finishedAt": {
               "type": "string"
+            },
+            "phase": {
+              "type": "string",
+              "enum": [
+                "preparing",
+                "running",
+                "finishing"
+              ],
+              "description": "Current execution phase across device batches. Omitted for terminal runs, runs waiting to start and earlier records."
             },
             "captureCleanupErrors": {
               "type": "object",
@@ -15825,6 +15853,15 @@
         "finishedAt": {
           "type": "string"
         },
+        "phase": {
+          "type": "string",
+          "enum": [
+            "preparing",
+            "running",
+            "finishing"
+          ],
+          "description": "Current execution phase across device batches. Omitted for terminal runs, runs waiting to start and earlier records."
+        },
         "captureCleanupErrors": {
           "type": "object",
           "additionalProperties": {
@@ -15878,6 +15915,15 @@
         },
         "finishedAt": {
           "type": "string"
+        },
+        "phase": {
+          "type": "string",
+          "enum": [
+            "preparing",
+            "running",
+            "finishing"
+          ],
+          "description": "Current execution phase across device batches. Omitted for terminal runs, runs waiting to start and earlier records."
         },
         "captureCleanupErrors": {
           "type": "object",
@@ -17135,6 +17181,10 @@
         },
         "root": {
           "type": "string"
+        },
+        "exampleCase": {
+          "type": "string",
+          "description": "Workspace-relative entry of the bundled example. Set by the Engine when provisioning the example workspace."
         },
         "apps": {
           "type": "object",

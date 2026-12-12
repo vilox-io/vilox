@@ -10,13 +10,11 @@ import (
 	"image/jpeg"
 	"image/png"
 	"log/slog"
-	"sort"
 	"strings"
 	"time"
 
 	"github.com/vilox-io/vilox/engine/contracts"
 	"github.com/vilox-io/vilox/engine/internal/authority"
-	"github.com/vilox-io/vilox/engine/internal/errs"
 	"github.com/vilox-io/vilox/engine/internal/providers"
 	"github.com/vilox-io/vilox/engine/internal/rundir"
 	"github.com/vilox-io/vilox/engine/internal/store"
@@ -39,8 +37,9 @@ type stepOutcome struct {
 }
 
 type attemptFailure struct {
-	code      string
-	explained bool
+	code        string
+	isAssertion bool
+	explained   bool
 }
 
 // stepIndexedError exposes the durable steps.jsonl index of an operation
@@ -116,22 +115,22 @@ func (c *cellRun) recordStep(ctx context.Context, index int, operation string, s
 		slog.Error("write run step", "runId", c.runID, "caseId", c.cell.CaseID(), "deviceId", c.device.DeviceID, "error", err)
 		return err
 	}
+	defer c.publishTrace("steps")
 	if status == rundir.StatusFailed {
-		c.recordFailure(index, outcome.Err)
+		c.recordFailure(index, outcome)
 		return stepIndexedError{err: outcome.Err, stepIndex: index}
 	}
 	c.explainRejectedFailure(outcome.Assertion)
 	return nil
 }
 
-func (c *cellRun) recordFailure(index int, err error) {
+func (c *cellRun) recordFailure(index int, outcome stepOutcome) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	code := errs.CodeOf(err)
-	if code == "" {
-		code = "OPERATION_FAILED"
+	c.failures[index] = attemptFailure{
+		code:        operationFailure(outcome.Err),
+		isAssertion: outcome.Assertion != nil,
 	}
-	c.failures[index] = attemptFailure{code: code}
 }
 
 func (c *cellRun) failure(index int) (attemptFailure, bool) {
@@ -155,20 +154,25 @@ func (c *cellRun) explainRejectedFailure(assertion *rundir.Assertion) {
 	c.failures[assertion.RejectedStep] = failure
 }
 
-func (c *cellRun) unexplainedFailedStep() int {
+func (c *cellRun) stepVerdict(status, reason string) (string, string, int) {
+	if status != rundir.StatusPassed && status != rundir.StatusFailed {
+		return status, reason, 0
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	indexes := make([]int, 0, len(c.failures))
-	for index := range c.failures {
-		indexes = append(indexes, index)
-	}
-	sort.Ints(indexes)
-	for _, index := range indexes {
-		if !c.failures[index].explained {
-			return index
+	failedStep := 0
+	for index, failure := range c.failures {
+		if failure.explained || (status == rundir.StatusPassed && !failure.isAssertion) {
+			continue
+		}
+		if failedStep == 0 || index < failedStep {
+			failedStep = index
 		}
 	}
-	return 0
+	if status == rundir.StatusPassed && failedStep != 0 {
+		return rundir.StatusFailed, c.failures[failedStep].code, failedStep
+	}
+	return status, reason, failedStep
 }
 
 func evidenceError(err error) string {

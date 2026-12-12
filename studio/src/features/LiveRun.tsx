@@ -1,6 +1,6 @@
 import { CircleStop, Radio } from "lucide-react";
 import type { RunCell, RunPlan, RunResult } from "../run-submission";
-import { formatDuration, isRunActive, runDuration } from "../run-submission";
+import { assertionFailureLabel, formatDuration, isRunActive, runDuration, runPhaseLabel } from "../run-submission";
 import { runStatus } from "../studio-state";
 import { Badge, Button, StatStrip, StatusDot } from "../ui";
 
@@ -10,13 +10,16 @@ export function RunStatusBadge({
   status,
   dot = false,
   label,
+  reason,
 }: {
   status?: string;
   dot?: boolean;
   label?: string;
+  reason?: string;
 }) {
   const value = runStatus(status ?? "");
-  const displayLabel = label ?? value.label;
+  const failureLabel = status === "failed" ? assertionFailureLabel(reason) : undefined;
+  const displayLabel = label ?? failureLabel ?? value.label;
   if (dot) return <StatusDot tone={value.tone} label={displayLabel} />;
   return <Badge tone={value.tone}>{displayLabel}</Badge>;
 }
@@ -72,7 +75,7 @@ export function LiveRun({
       <div className="s4-live-head">
         <StatusDot
           tone={status.tone}
-          label={status.label}
+          label={runPhaseLabel(run, result) ?? status.label}
           title={active ? "运行事件到达时自动刷新" : undefined}
         />
         {active && <span className="s4-live-pulse"><Radio size={13} strokeWidth={1.75} />实时</span>}
@@ -103,7 +106,7 @@ export function LiveRun({
         <span style={{ width: `${progress}%` }} />
       </div>
       {result?.status && result.status !== run.status && (
-        <p className="s4-muted">结果文件状态：{runStatus(result.status).label}</p>
+        <p className="s4-muted">结果文件状态：{runPhaseLabel(result) ?? runStatus(result.status).label}</p>
       )}
     </section>
   );

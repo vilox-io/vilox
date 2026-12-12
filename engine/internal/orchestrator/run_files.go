@@ -60,15 +60,26 @@ type RunApp struct {
 // readers to drop their cache. It uses its own context so a terminal event
 // is not lost when the run's context is cancelled.
 func (o *Orchestrator) publishRunUpdated(workspace, runID, status string, cell ...rundir.CellRef) {
+	record := rundir.Record{RunID: runID, Status: status}
+	if value, ok := o.fileRuns.Load(runID); ok {
+		record = value.(*fileRun).run.Record()
+	}
+	o.publishRunRecord(workspace, record, cell...)
+}
+
+func (o *Orchestrator) publishRunRecord(workspace string, record rundir.Record, cell ...rundir.CellRef) {
 	if o.Store == nil {
 		return
 	}
-	data := map[string]any{"runId": runID, "status": status}
+	data := map[string]any{"runId": record.RunID, "status": record.Status}
+	if record.Phase != "" {
+		data["phase"] = record.Phase
+	}
 	if len(cell) != 0 {
 		data["cell"] = cell[0]
 	}
-	if err := o.Store.Append(context.Background(), workspace, "run.updated", runID, data); err != nil {
-		slog.Warn("run event append failed", "workspace", workspace, "runId", runID, "error", err)
+	if err := o.Store.Append(context.Background(), workspace, "run.updated", record.RunID, data); err != nil {
+		slog.Warn("run event append failed", "workspace", workspace, "runId", record.RunID, "error", err)
 	}
 }
 
@@ -258,18 +269,19 @@ func (o *Orchestrator) StartFiles(ctx context.Context, workspace string, request
 	if request.Seed != nil {
 		plan.Seed = request.Seed
 	}
+	o.runMu.Lock()
 	run, err := rundir.Create(w.Root, plan)
 	if err != nil {
+		o.runMu.Unlock()
 		return "", err
 	}
-	if err = rundir.WriteBindings(run, bindings); err != nil {
-		_ = run.Finish(rundir.StatusFailed)
-		o.publishRunUpdated(workspace, run.ID(), rundir.StatusFailed)
-		return "", err
+	state := o.registerFileRun(workspace, run, definition)
+	o.runMu.Unlock()
+	if err = rundir.WriteBindings(run, bindings); err == nil {
+		err = archiveRunInputs(collectRoot, run, entries, definition)
 	}
-	if err = archiveRunInputs(collectRoot, run, entries, definition); err != nil {
-		_ = run.Finish(rundir.StatusFailed)
-		o.publishRunUpdated(workspace, run.ID(), rundir.StatusFailed)
+	if err != nil {
+		_ = state.finish(rundir.StatusFailed)
 		return "", err
 	}
 	seed := int64(0)
@@ -280,8 +292,6 @@ func (o *Orchestrator) StartFiles(ctx context.Context, workspace string, request
 	for _, test := range definition.Manifest {
 		tests[test.TestID] = test
 	}
-	runCtx, cancel := context.WithCancelCause(context.Background())
-	state := &fileRun{o: o, run: run, ctx: runCtx, cancel: cancel, workspace: workspace, definition: definition}
 	batches := map[string][]*queuedCell{}
 	count := 0
 	for _, device := range devices {
@@ -305,25 +315,26 @@ func (o *Orchestrator) StartFiles(ctx context.Context, workspace string, request
 		}
 	}
 	if count == 0 {
-		cancel(nil)
-		_ = run.Finish(rundir.StatusSkipped)
-		o.publishRunUpdated(workspace, run.ID(), rundir.StatusSkipped)
+		_ = state.finish(rundir.StatusSkipped)
 		return "", errors.New("RUN_SELECTION_EMPTY")
 	}
-	state.remaining.Store(int32(count))
+	run.QueueCells(count)
+	o.publishRunRecord(workspace, run.Record())
 	o.runMu.Lock()
 	if o.closing {
 		o.runMu.Unlock()
-		cancel(ErrStopping)
-		_ = run.Finish(rundir.StatusCancelled)
-		o.publishRunUpdated(workspace, run.ID(), rundir.StatusCancelled)
+		state.cancel(ErrStopping)
+		_ = state.finish(rundir.StatusCancelled)
 		return "", ErrStopping
 	}
-	o.fileRuns.Store(run.ID(), state)
+	if state.ctx.Err() != nil {
+		o.runMu.Unlock()
+		o.finishUnstartedCells(run, "CANCELLED")
+		return run.ID(), state.finish(rundir.StatusCancelled)
+	}
 	o.enqueueCells(batches)
 	o.runMu.Unlock()
 	definitionOwned = false
-	o.publishRunUpdated(workspace, run.ID(), rundir.StatusQueued)
 	return run.ID(), nil
 }
 
@@ -622,6 +633,17 @@ func (o *Orchestrator) FileRun(ctx context.Context, workspace, runID string) (ma
 		}
 	}
 	record, cells := run.Snapshot()
+	root, err := os.OpenRoot(run.Dir())
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	for i := range cells {
+		cell := &cells[i]
+		dir := filepath.Join(filepath.FromSlash(cell.CaseID), cell.DeviceID)
+		cell.StepsBytes = traceSize(root, filepath.Join(dir, "steps.jsonl"))
+		cell.FlowsBytes = traceSize(root, filepath.Join(dir, "flows.jsonl"))
+	}
 	attachments, err := scanRunAttachments(run)
 	if err != nil {
 		return nil, err
@@ -630,10 +652,27 @@ func (o *Orchestrator) FileRun(ctx context.Context, workspace, runID string) (ma
 		"runId": runID, "status": record.Status, "startedAt": record.StartedAt,
 		"finishedAt": record.FinishedAt, "cells": cells, "attachments": attachments,
 	}
+	if record.Phase != "" {
+		result["phase"] = record.Phase
+	}
 	if len(record.CaptureCleanupErrors) != 0 {
 		result["captureCleanupErrors"] = record.CaptureCleanupErrors
 	}
 	return map[string]any{"run": record, "result": result, "matrix": cells, "asOf": record.FinishedAt}, nil
+}
+
+// Trace files are created on their first append. Omit an unknown size so
+// clients can read the file and surface a permission or filesystem error.
+func traceSize(root *os.Root, name string) *int64 {
+	info, err := root.Stat(name)
+	if errors.Is(err, os.ErrNotExist) {
+		return new(int64)
+	}
+	if err != nil {
+		return nil
+	}
+	size := info.Size()
+	return &size
 }
 
 // RunAttachment describes one artifact a test attached inside its cell.
@@ -769,23 +808,27 @@ func (o *Orchestrator) CancelFileRun(ctx context.Context, workspace, runID strin
 	if err != nil {
 		return err
 	}
-	run, err := rundir.Open(w.Root, runID)
-	if err != nil {
-		return err
-	}
+	o.runMu.Lock()
 	if value, exists := o.fileRuns.Load(runID); exists {
-		o.cancelFileState(value.(*fileRun))
+		state := value.(*fileRun)
+		if state.workspace != w.WorkspaceID || state.run.Root() != w.Root {
+			o.runMu.Unlock()
+			return os.ErrNotExist
+		}
+		state.cancel(context.Canceled)
+		o.runMu.Unlock()
+		o.cancelQueuedCells(state)
 		return nil
 	}
-	if rundir.Terminal(run.Record().Status) {
-		return nil
-	}
-	o.finishUnstartedCells(run, "CANCELLED")
-	if err := run.Finish(rundir.StatusCancelled); err != nil {
+	run, err := rundir.Open(w.Root, runID)
+	if err != nil || rundir.Terminal(run.Record().Status) {
+		o.runMu.Unlock()
 		return err
 	}
-	o.publishRunUpdated(workspace, run.ID(), rundir.StatusCancelled)
-	return nil
+	state := o.registerFileRun(workspace, run, workersup.Definition{})
+	o.runMu.Unlock()
+	o.finishUnstartedCells(run, "CANCELLED")
+	return state.finish(rundir.StatusCancelled)
 }
 
 func (o *Orchestrator) RerunFileRun(ctx context.Context, workspace, runID string, cells []RunCellRef, mode string) (string, error) {
@@ -986,14 +1029,26 @@ func (o *Orchestrator) TriageFileRun(ctx context.Context, workspace, runID, cell
 			explained[stepReference{attempt: step.Attempt, index: step.Assertion.RejectedStep}] = true
 		}
 	}
-	for _, step := range steps {
-		if (step.Status == "failed" || step.Error != "") && !explained[stepReference{attempt: step.Attempt, index: step.Index}] {
-			failedStep = step.Index
-			summary = step.Action + " " + step.Target
-			if step.Error != "" {
-				summary += ": " + step.Error
-			}
+	cell := lastCellResult(run, caseID, deviceID)
+	var failed *rundir.Step
+	for index := range steps {
+		step := &steps[index]
+		if (step.Status != rundir.StatusFailed && step.Error == "") || explained[stepReference{attempt: step.Attempt, index: step.Index}] {
+			continue
+		}
+		if failed == nil {
+			failed = step
+		}
+		if cell.Status == rundir.StatusFailed && cell.FailedStep > 0 && step.Index == cell.FailedStep && step.Attempt == cell.Attempt {
+			failed = step
 			break
+		}
+	}
+	if failed != nil {
+		failedStep = failed.Index
+		summary = failed.Action + " " + failed.Target
+		if failed.Error != "" {
+			summary += ": " + failed.Error
 		}
 	}
 	relative := func(name string) string {
@@ -1045,7 +1100,7 @@ func readSteps(file string) ([]rundir.Step, error) {
 	return steps, nil
 }
 
-// ExportFileRun writes <workspace>/.vilox/exports/<runId>.vilox.zip.
+// ExportFileRun writes a separate reproduction bundle for each export.
 func (o *Orchestrator) ExportFileRun(ctx context.Context, workspace, runID string, cells []RunCellRef) (string, error) {
 	w, err := o.Workspace(ctx, workspace)
 	if err != nil {
@@ -1161,7 +1216,21 @@ func (o *Orchestrator) ExportFileRun(ctx context.Context, workspace, runID strin
 			files[path.Join("result", cell.CaseID, cell.DeviceID, entry.Name())] = data
 		}
 	}
-	target := filepath.Join(w.Root, ".vilox", "exports", runID+".vilox.zip")
+	scope := "all"
+	if len(cells) == 1 {
+		caseName := strings.ReplaceAll(path.Base(cells[0].CaseID), ".vilox.ts#", "-")
+		scope = fmt.Sprintf("cell-%.32s-%.16s", caseName, strings.TrimPrefix(cells[0].DeviceID, "device_"))
+	} else if len(cells) > 1 {
+		scope = fmt.Sprintf("%d-cells", len(cells))
+	}
+	name := fmt.Sprintf("%s-%s-%016x.vilox.zip", runID, scope, rand.Uint64())
+	name = strings.Map(func(char rune) rune {
+		if char < ' ' || strings.ContainsRune(`<>:"/\|?*`, char) {
+			return '-'
+		}
+		return char
+	}, name)
+	target := filepath.Join(w.Root, ".vilox", "exports", name)
 	if err := os.MkdirAll(filepath.Dir(target), 0755); err != nil {
 		return "", err
 	}
@@ -1285,7 +1354,7 @@ func frozenRunInputs(run *rundir.Run) (map[string][]byte, error) {
 
 func writeZip(target string, files map[string][]byte) error {
 	directory := filepath.Dir(target)
-	temp, err := os.CreateTemp(directory, ".tmp-*.zip")
+	temp, err := os.CreateTemp(directory, ".vilox-export-*.tmp")
 	if err != nil {
 		return err
 	}
@@ -1317,15 +1386,16 @@ func writeZip(target string, files map[string][]byte) error {
 	if err = temp.Close(); err != nil {
 		return err
 	}
-	return os.Rename(name, target)
+	return os.Link(name, target)
 }
 
-// ImportFileRun extracts a run package below imported/<runId prefix>/.
-func (o *Orchestrator) ImportFileRun(ctx context.Context, workspace, archive string) (map[string]any, error) {
-	w, err := o.Workspace(ctx, workspace)
+// ImportFileRun publishes each validated run package in its own directory under imported/.
+func (o *Orchestrator) ImportFileRun(ctx context.Context, workspace, archive string) (result map[string]any, err error) {
+	w, root, err := o.caseRoot(ctx, workspace)
 	if err != nil {
 		return nil, err
 	}
+	defer root.Close()
 	if !filepath.IsAbs(archive) {
 		archive = filepath.Join(w.Root, filepath.FromSlash(archive))
 	}
@@ -1334,43 +1404,31 @@ func (o *Orchestrator) ImportFileRun(ctx context.Context, workspace, archive str
 		return nil, err
 	}
 	defer reader.Close()
-	runID := ""
-	for _, file := range reader.File {
-		if file.Name == "bundle.json" {
-			raw, readErr := readZipFile(file)
-			if readErr != nil {
-				return nil, readErr
-			}
-			var bundle struct {
-				RunID string `json:"runId"`
-			}
-			if json.Unmarshal(raw, &bundle) == nil {
-				runID = bundle.RunID
-			}
+	if err := root.MkdirAll("imported", 0755); err != nil {
+		return nil, err
+	}
+	name := fmt.Sprintf("run-%016x", rand.Uint64())
+	staging := path.Join("imported", "."+name)
+	destination := path.Join("imported", name)
+	if err := root.Mkdir(staging, 0755); err != nil {
+		return nil, err
+	}
+	defer func() {
+		if err != nil {
+			err = errors.Join(err, root.RemoveAll(staging))
 		}
+	}()
+	staged, err := root.OpenRoot(staging)
+	if err != nil {
+		return nil, err
 	}
-	if runID == "" {
-		runID = time.Now().UTC().Format("20060102-150405")
-	}
-	// The prefix becomes a path segment below the workspace, so it must stay a
-	// single ordinary name: a crafted bundle runId must not choose the target.
-	prefix := runID
-	if len(prefix) > 8 {
-		prefix = prefix[:8]
-	}
-	if prefix == "." || prefix == ".." || strings.ContainsAny(prefix, `/\`) {
-		prefix = time.Now().UTC().Format("20060102-150405")
-	}
-	destination := filepath.Join(w.Root, "imported", prefix)
+	defer staged.Close()
+	runID := ""
 	cases, mocks := []string{}, []string{}
 	for _, file := range reader.File {
 		clean := path.Clean(file.Name)
-		if clean == "." || strings.HasPrefix(clean, "../") || path.IsAbs(clean) {
+		if clean == "." || !filepath.IsLocal(clean) || strings.Contains(clean, `\`) {
 			return nil, errors.New("RUN_IMPORT_PATH_INVALID")
-		}
-		target := filepath.Join(destination, filepath.FromSlash(clean))
-		if err := os.MkdirAll(filepath.Dir(target), 0755); err != nil {
-			return nil, err
 		}
 		if file.FileInfo().IsDir() {
 			continue
@@ -1379,11 +1437,18 @@ func (o *Orchestrator) ImportFileRun(ctx context.Context, workspace, archive str
 		if err != nil {
 			return nil, err
 		}
-		if err := os.WriteFile(target, data, 0644); err != nil {
+		if err := writeCaseFile(staged, clean, data); err != nil {
 			return nil, err
 		}
-		relative, _ := filepath.Rel(w.Root, target)
-		relative = filepath.ToSlash(relative)
+		if file.Name == "bundle.json" {
+			var bundle struct {
+				RunID string `json:"runId"`
+			}
+			if json.Unmarshal(data, &bundle) == nil {
+				runID = bundle.RunID
+			}
+		}
+		relative := path.Join(destination, clean)
 		if strings.HasSuffix(clean, ".vilox.ts") {
 			cases = append(cases, relative)
 		}
@@ -1391,9 +1456,12 @@ func (o *Orchestrator) ImportFileRun(ctx context.Context, workspace, archive str
 			mocks = append(mocks, relative)
 		}
 	}
+	if runID == "" {
+		runID = time.Now().UTC().Format("20060102-150405")
+	}
 	sort.Strings(cases)
 	sort.Strings(mocks)
-	bindingsRaw, err := os.ReadFile(filepath.Join(destination, rundir.BindingsFile))
+	bindingsRaw, err := staged.ReadFile(rundir.BindingsFile)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, errors.New("RUN_BINDINGS_NOT_FOUND")
 	}
@@ -1401,6 +1469,12 @@ func (o *Orchestrator) ImportFileRun(ctx context.Context, workspace, archive str
 		return nil, err
 	}
 	if _, err = rundir.DecodeBindings(bindingsRaw); err != nil {
+		return nil, err
+	}
+	if err = ctx.Err(); err != nil {
+		return nil, err
+	}
+	if err = root.Rename(staging, destination); err != nil {
 		return nil, err
 	}
 	return map[string]any{"cases": cases, "mocks": mocks, "runId": runID, "caseIds": cases, "sceneId": ""}, nil

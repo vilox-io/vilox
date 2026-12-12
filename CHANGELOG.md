@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.1.0
+
+- Start in the Lab workspace, choose an Android, iOS, or HarmonyOS simulator, and run a bundled form check offline. Preview a real assertion and screenshot before connecting a device.
+- Connect the community plugin, case, and resource catalogs from Studio. See the target app and platforms before installing a case, then open it from the local case list.
+- Show when a run is preparing devices, executing cases, or finishing cleanup. Keep the final result when cancellation and completion overlap.
+- Fail a case when its script catches a failed assertion without verifying the rejection. Show missing screenshots and UI trees alongside the affected steps.
+- Give each export and import its own destination so results from different devices can be compared side by side.
+- Preserve custom retention settings across Engine restarts. The defaults are seven days and 10 GiB.
+- Check the connected Wi-Fi network before restoring a phone's proxy. Keep forwarding unrelated traffic when macOS cannot restore its previous proxy settings.
+- Follow the selected runtime from the same CLI and MCP launcher after updates. Users with a standalone CLI can [migrate once](https://github.com/vilox-io/vilox/blob/v0.1.0/packaging/upgrade.md#migrate-a-standalone-cli-once).
+
 ## 0.0.9
 
 - Ship unsigned Android, physical iOS, and HarmonyOS executors. Device preparation signs local copies with the operator's identity, and Studio can import HarmonyOS project signing inputs from DevEco.

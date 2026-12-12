@@ -27,6 +27,10 @@ const (
 	StatusFailed    = "failed"
 	StatusSkipped   = "skipped"
 	StatusCancelled = "cancelled"
+
+	PhasePreparing = "preparing"
+	PhaseRunning   = "running"
+	PhaseFinishing = "finishing"
 )
 
 // Plan is the immutable part of run.json.
@@ -75,6 +79,7 @@ type Record struct {
 	Plan
 	RunID                string            `json:"runId"`
 	Status               string            `json:"status"`
+	Phase                string            `json:"phase,omitempty"`
 	CreatedAt            string            `json:"createdAt"`
 	StartedAt            string            `json:"startedAt,omitempty"`
 	FinishedAt           string            `json:"finishedAt,omitempty"`
@@ -85,6 +90,7 @@ type Record struct {
 type Result struct {
 	RunID                string            `json:"runId"`
 	Status               string            `json:"status"`
+	Phase                string            `json:"phase,omitempty"`
 	StartedAt            string            `json:"startedAt,omitempty"`
 	FinishedAt           string            `json:"finishedAt,omitempty"`
 	CaptureCleanupErrors map[string]string `json:"captureCleanupErrors,omitempty"`
@@ -106,6 +112,9 @@ type CellResult struct {
 	Reason     string `json:"reason,omitempty"`
 	StartedAt  string `json:"startedAt,omitempty"`
 	FinishedAt string `json:"finishedAt,omitempty"`
+	// FileRun adds these to its snapshot. The archive only stores the verdict.
+	StepsBytes *int64 `json:"stepsBytes,omitempty"`
+	FlowsBytes *int64 `json:"flowsBytes,omitempty"`
 }
 
 // Summary is returned by List.
@@ -113,6 +122,7 @@ type Summary struct {
 	RunID                string            `json:"runId"`
 	Kind                 string            `json:"kind"`
 	Status               string            `json:"status"`
+	Phase                string            `json:"phase,omitempty"`
 	RerunOf              string            `json:"rerunOf,omitempty"`
 	CreatedAt            string            `json:"createdAt"`
 	StartedAt            string            `json:"startedAt,omitempty"`
@@ -151,13 +161,14 @@ type Assertion struct {
 }
 
 type Run struct {
-	mu     sync.Mutex
-	root   string
-	id     string
-	dir    string
-	record Record
-	cells  []CellResult
-	byCell map[string]*Cell
+	mu         sync.Mutex
+	root       string
+	id         string
+	dir        string
+	record     Record
+	cells      []CellResult
+	byCell     map[string]*Cell
+	phaseCells map[string]int
 }
 
 // Create writes runs/<newRunId>/run.json with status queued.
@@ -257,7 +268,7 @@ func List(workspaceRoot string) ([]Summary, error) {
 			titles = append(titles, item.Title)
 		}
 		out = append(out, Summary{
-			RunID: record.RunID, Kind: record.Kind, Status: record.Status,
+			RunID: record.RunID, Kind: record.Kind, Status: record.Status, Phase: record.Phase,
 			RerunOf: record.RerunOf, CreatedAt: record.CreatedAt,
 			StartedAt: record.StartedAt, FinishedAt: record.FinishedAt,
 			CaptureCleanupErrors: record.CaptureCleanupErrors,
@@ -343,8 +354,50 @@ func (r *Run) RecordCaptureCleanupError(deviceID, code string) error {
 func (r *Run) Begin() error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.record.Status == StatusQueued {
-		r.record.Status = StatusRunning
+	if r.record.Status != StatusQueued {
+		return nil
+	}
+	return r.setPhaseLocked(PhaseRunning)
+}
+
+func (r *Run) QueueCells(count int) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.phaseCells = map[string]int{StatusQueued: count}
+}
+
+func (r *Run) MoveBatch(from, to string, count int, publish func(Record)) (done bool, err error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.phaseCells[from] -= count
+	if to != "" {
+		r.phaseCells[to] += count
+	}
+	for _, phase := range [...]string{PhaseRunning, PhasePreparing, PhaseFinishing, StatusQueued} {
+		if r.phaseCells[phase] == 0 {
+			continue
+		}
+		if phase == StatusQueued {
+			phase = ""
+		}
+		if r.record.Phase == phase {
+			return false, nil
+		}
+		if err := r.setPhaseLocked(phase); err != nil {
+			return false, err
+		}
+		publish(r.record)
+		return false, nil
+	}
+	return true, nil
+}
+
+func (r *Run) setPhaseLocked(phase string) error {
+	r.record.Phase = phase
+	r.record.Status = StatusRunning
+	if phase == "" {
+		r.record.Status = StatusQueued
+	} else if r.record.StartedAt == "" {
 		r.record.StartedAt = nowString()
 	}
 	if err := r.writeResult(); err != nil {
@@ -394,6 +447,7 @@ func (r *Run) Finish(status string) error {
 		r.record.StartedAt = nowString()
 	}
 	r.record.Status = status
+	r.record.Phase = ""
 	r.record.FinishedAt = nowString()
 	if err := r.writeResult(); err != nil {
 		return err
@@ -411,7 +465,7 @@ func (r *Run) writeRecord() error {
 
 func (r *Run) writeResult() error {
 	result := Result{
-		RunID: r.id, Status: r.record.Status, StartedAt: r.record.StartedAt, FinishedAt: r.record.FinishedAt,
+		RunID: r.id, Status: r.record.Status, Phase: r.record.Phase, StartedAt: r.record.StartedAt, FinishedAt: r.record.FinishedAt,
 		CaptureCleanupErrors: r.record.CaptureCleanupErrors,
 		Cells:                append([]CellResult{}, r.cells...),
 	}

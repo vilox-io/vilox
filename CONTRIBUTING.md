@@ -9,8 +9,36 @@ workflow it would support. See the [security policy](SECURITY.md) for vulnerabil
 
 ## Local checks
 
-With Go 1.26, Node 24, and Python 3.12 or newer, run these commands from the
-repository root.
+Reproduce a device bug with the [installed release](README.md#install) and
+[one file from the 65-case source Lab](lab/README.md#run-cases). For Mock
+behavior, try `tests/network-variants.vilox.ts` from `lab/`.
+For a documentation change, check the links and examples and run `git diff --check`.
+
+While iterating, run the checks for the component you changed. Paths start at
+the repository root.
+
+| Component | Tools | Run in the indicated directory |
+| --- | --- | --- |
+| Engine, CLI or MCP (`engine/`) | Go 1.26, Command Line Tools on macOS | `gofmt -l ./internal ./cmd` (expect no output), `go build ./...`, `go vet ./...` |
+| Worker (`worker/`) or Studio (`studio/`) | Node 24 and npm | `npm ci` on first use or after lockfile changes, then `npm run -s check` in the changed package |
+| Android (`device/android/`) | JDK 17, Gradle 8.13, Android SDK 36 and Build Tools 36.0.0 | `gradle :app:assembleDebug` in a login shell |
+| iOS (`device/ios/`) | Xcode and iOS Simulator SDK | `xcodebuild -project Vilox.xcodeproj -scheme ViloxAutomation -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= build-for-testing` |
+| HarmonyOS (repository root) | DevEco Studio and OpenHarmony SDK | `python3 scripts/build-harmony.py --target default` and `python3 scripts/build-harmony.py --target ohosTest` |
+
+After editing `contracts/*.schema.json` or device sources, regenerate from
+the root before building (Python 3.12+ and Go for `gofmt`). Run the check
+separately and confirm exit code 0.
+
+```sh
+python3 contracts/generate.py
+python3 contracts/generate.py --check
+```
+
+Check affected producers and consumers together. For HarmonyOS UiTest changes,
+also run `python3 scripts/build-harmony.py --bridge-only` and include both `.so` files.
+
+To build and check Engine, Worker and Studio together, run from the root
+with Go, Node, npm and Python installed.
 
 ```sh
 make engine worker studio
@@ -18,18 +46,38 @@ make check
 git diff --check
 ```
 
-After changing the contract schema or device executor source, run
-`python3 contracts/generate.py`, then `python3 contracts/generate.py --check`.
-Check the affected contract producers and consumers in the same change.
-
 ## Verify device behavior
 
-Build and install the candidate Runtime from the change under review using
-the [packaging instructions](packaging/upgrade.md). Follow the
-[Lab guide](lab/README.md) to run the affected cases on a simulator or emulator.
-For example, run `tests/network-variants.vilox.ts` for changes to Mock behavior.
-Record the Vilox revision, device platform, and resulting run ID. Report
-source checks, package builds, installation, and device runs individually.
+For Engine or device changes, [build the candidate](README.md#build-from-source)
+on an Apple silicon Mac with all three mobile toolchains and the pinned scrcpy
+server. The standard build works with the source Lab.
+
+From the repository root, verify the build with
+`python3 packaging/plugin.py verify --plugin .checks/plugin-candidate/plugin`.
+If the Engine is running, use the current CLI to run `vilox engine stop --drain --wait`.
+Then install and start the candidate.
+
+```sh
+python3 packaging/plugin.py install-cli \
+  --plugin .checks/plugin-candidate/plugin --destination "$HOME/bin/vilox"
+export PATH="$HOME/bin:$PATH"
+vilox engine start
+vilox version
+vilox workspace list
+```
+
+Check that `daemon.phase` is `ready`, `version` matches `runtime.version`
+and `runtime.buildId` matches `buildId` in `.checks/plugin-candidate/build-receipt.json`.
+Select the workspace rooted at this repository's `lab/`,
+[prepare the device again](lab/README.md#prepare-the-device) and rerun the affected files.
+
+## Pull requests
+
+[PR CI](.github/workflows/ci.yml) checks layout, contracts, Go, Worker and Studio.
+Contributors verify packaging, installation and device behavior locally.
+Report each step separately in the [PR template](.github/PULL_REQUEST_TEMPLATE.md)
+and include [device evidence](lab/README.md#run-one-file-on-one-device) for each `runId`.
+List any missing toolchains or devices and the cases a maintainer needs to run.
 
 Use the target branch's reviewed Lab as the baseline. If you add a regression
 case, show that it reproduces the bug on the previous Runtime and passes on the
@@ -41,7 +89,5 @@ affected code. Use sanitized reproductions when sharing logs or run evidence.
 
 ## Releasing
 
-Releases are tag driven: pushing a `vX.Y.Z` tag builds, signs, and publishes a
-GitHub release from CI, with no manual upload. Maintainers should follow
-[Releasing Vilox](docs/releasing.md) for the version bump, the matching
-`engine/vX.Y.Z` module tag, and the release runner prerequisites.
+Maintainers can [promote a verified candidate or publish a new build by tag](docs/releasing.md).
+Tag the same commit as `engine/vX.Y.Z` for Go consumers.

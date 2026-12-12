@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { CircleAlert, CircleCheck, CircleDashed, CircleSlash, CircleX } from "lucide-react";
+import { localizeDeviceReason } from "../device-state";
 import type { RunAssertion, RunAttachment, RunStep } from "../run-submission";
-import { formatDuration } from "../run-submission";
+import { assertionFailureLabel, formatDuration, runErrorCode } from "../run-submission";
 import { Badge, EmptyState, Skeleton } from "../ui";
 import { readEngineBlob, readEngineText } from "../report-download";
 
@@ -100,7 +101,7 @@ function confirmedRejections(steps: RunStep[]) {
   return confirmed;
 }
 
-function stepDisplayTone(step: RunStep, cellPassed: boolean, confirmed: Set<string>) {
+function stepDisplayTone(step: RunStep, cellStatus: string, confirmed: Set<string>) {
   const tone = stepTone(step.status);
   if (tone !== "err") return tone;
   if (
@@ -110,13 +111,29 @@ function stepDisplayTone(step: RunStep, cellPassed: boolean, confirmed: Set<stri
   ) {
     return "expected" as const;
   }
-  if (cellPassed) return "notice" as const;
+  const code = runErrorCode(step.error ?? "");
+  if (step.assertion || code === "ASSERTION_FAILED" || code === "ASSERTION_UNVERIFIED") return "err" as const;
+  if (cellStatus === "running" || cellStatus === "passed") return "notice" as const;
   return "err" as const;
 }
 
-function errorCode(error: string) {
-  const value = error.trim();
-  return value.match(/^([A-Z][A-Z0-9_]+)(?=\s*:|\s+|$)/)?.[1] ?? value;
+const evidenceReasons: Record<string, string> = {
+  NATIVE_OBSERVATION_BUSY: "设备正忙",
+  NATIVE_OBSERVATION_TRANSPORT_FAILED: "设备通信失败",
+  RUNNER_RECOVERY_UNSUPPORTED: "执行器不支持恢复",
+};
+
+function evidenceSummary(step: RunStep) {
+  const error = step.evidenceError?.trim();
+  if (!error) return "";
+  const missing = [];
+  if (!step.screenshot) missing.push("截图");
+  if (!step.tree) missing.push("界面树");
+  const label = missing.length ? `未采集到${missing.join("和")}` : "证据采集异常";
+  const message = error.replace(/^(?:screenshot|step evidence) unavailable:\s*/i, "").split(/\r?\n/, 1)[0];
+  const code = runErrorCode(message);
+  const reason = evidenceReasons[code] ?? localizeDeviceReason(code);
+  return reason ? `${label} · ${reason}` : label;
 }
 
 function StepIcon({ tone }: { tone: StepDisplayTone }) {
@@ -149,7 +166,7 @@ export function RunTrace({
   steps,
   loading,
   error,
-  cellPassed,
+  cellStatus,
   selectedIndex,
   onSelect,
   attachmentsByStep,
@@ -157,7 +174,7 @@ export function RunTrace({
   steps: RunStep[];
   loading: boolean;
   error: string;
-  cellPassed: boolean;
+  cellStatus: string;
   selectedIndex: number;
   onSelect: (index: number) => void;
   attachmentsByStep?: Map<number, RunAttachment[]>;
@@ -167,18 +184,15 @@ export function RunTrace({
   }
   if (error) return <p className="s4-inline-error" role="alert">{error}</p>;
   if (!steps.length) {
-    return (
-      <EmptyState
-        title="还没有步骤"
-        description="运行开始后，每一步会显示在这里。"
-      />
-    );
+    if (cellStatus === "queued") return <EmptyState title="等待这一格开始执行" />;
+    if (cellStatus === "running") return <EmptyState title="正在等待首个步骤完成" />;
+    return <EmptyState title="这一格没有步骤记录" />;
   }
   const rejectedSteps = confirmedRejections(steps);
   const stepRows = steps.map((step, rowIndex) => ({
     step,
     rowKey: `${step.attempt ?? "legacy"}:${step.index}:${rowIndex}`,
-    tone: stepDisplayTone(step, cellPassed, rejectedSteps),
+    tone: stepDisplayTone(step, cellStatus, rejectedSteps),
   }));
   const returnedErrorCount = stepRows.filter(row => row.tone === "notice").length;
   return (
@@ -191,8 +205,10 @@ export function RunTrace({
       <ol className="s4-steps">
         {stepRows.map(({ step, rowKey, tone }) => {
           const rawError = step.error?.trim() ?? "";
+          const failureLabel = tone === "err" ? assertionFailureLabel(rawError) : undefined;
+          const evidence = evidenceSummary(step);
           const returnedError = tone === "notice" || tone === "expected"
-            ? errorCode(rawError || step.status.toUpperCase())
+            ? runErrorCode(rawError || step.status.toUpperCase())
             : "";
           const returnedErrorDetail = (tone === "notice" || tone === "expected")
             && rawError
@@ -227,7 +243,13 @@ export function RunTrace({
                     <span className={"s4-step-error is-" + tone}>{returnedErrorDetail}</span>
                   )}
                   {tone !== "notice" && tone !== "expected" && step.error && (
-                    <span className="s4-step-error">{step.error}</span>
+                    <span className="s4-step-error">
+                      {failureLabel && <strong>{failureLabel} · </strong>}
+                      {step.error}
+                    </span>
+                  )}
+                  {evidence && (
+                    <span className="s4-step-evidence" title={step.evidenceError}>{evidence}</span>
                   )}
                   {step.assertion && <AssertionSummary assertion={step.assertion} />}
                   {(attachmentsByStep?.get(step.index)?.length ?? 0) > 0 && (
