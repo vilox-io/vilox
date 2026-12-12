@@ -44,14 +44,32 @@ Keep `~/.vilox/android/identity` when migrating the Engine to another Mac.
 Vilox also accepts an explicitly selected Android keystore in
 `~/.vilox/device-signing.json`.
 
-An existing `dev.vilox.mobile` installation signed with the Vilox v0.0.8
-publisher key or an Android debug key can conflict with the local identity.
-If prepare reports `ANDROID_EXECUTOR_SIGNATURE_MISMATCH`, explicitly
-uninstall that executor package, then prepare the device again.
+### Changing the Android signing key
+
+When you upgrade from the publisher-signed v0.0.8 APK to a locally signed
+v0.0.9 APK, Android rejects the in-place update. A different debug key or
+a new Mac can also trigger `ANDROID_EXECUTOR_SIGNATURE_MISMATCH`, even at
+the same version. Vilox leaves the installed `dev.vilox.mobile` in place.
+
+If you have the original signing identity, restore it and prepare again to
+keep the app's data and permissions. To switch keys, **manually uninstall
+`dev.vilox.mobile` only if you accept losing its data and permissions for
+the current Android user**. You may need to grant permissions again.
+
+Copy the commands from the `reason` field of the failed prepare response.
+They already target the selected workspace and device. To use the examples
+below, set `VILOX_WORKSPACE` to the `workspaceId` from `vilox workspace list`
+and `DEVICE_ID` to the target's `deviceId` from `vilox device list`.
+Verify both IDs and keep the same Android user selected.
 
 ```sh
-adb uninstall dev.vilox.mobile
-# or: vilox app uninstall --device DEVICE_ID --app dev.vilox.mobile
+vilox app uninstall --workspace "$VILOX_WORKSPACE" --device-id "$DEVICE_ID" --app-id dev.vilox.mobile
+```
+
+After the uninstall succeeds, prepare the same device with the bundled APK.
+
+```sh
+vilox device prepare --workspace "$VILOX_WORKSPACE" --device-id "$DEVICE_ID"
 ```
 
 ---
@@ -268,7 +286,7 @@ this step entirely.
 
 ## Verify it worked
 
-`vilox device prepare --device DEVICE_ID` should print `{"ok": true}`. Common
+`vilox device prepare --workspace WORKSPACE_ID --device-id DEVICE_ID` should print `{"ok": true}`. Common
 failures:
 
 | Error | Meaning | What to do |
@@ -281,7 +299,7 @@ failures:
 | `HARMONY_SIGNING_PROFILE_EXPIRED` | profile out of date | regenerate it |
 | `HARMONY_SIGNING_KEYSTORE_PASSWORD_INVALID` / `HARMONY_SIGNING_KEY_PASSWORD_INVALID` | wrong password | re-check plaintext vs encrypted form and `materialDir` |
 | `HARMONY_HAP_INSTALL_REJECTED` | the device package manager rejected installation | read the device's reason. For a signing identity conflict, use the identity that signed the installed bundle |
-| `ANDROID_EXECUTOR_SIGNATURE_MISMATCH` | the installed `dev.vilox.mobile` was signed with a different key | uninstall `dev.vilox.mobile` explicitly, then prepare again |
+| `ANDROID_EXECUTOR_SIGNATURE_MISMATCH` | the installed `dev.vilox.mobile` was signed with a different key | restore the original key or follow [Changing the Android signing key](#changing-the-android-signing-key) |
 
 This table is not exhaustive; see [Device setup](devices.md) and the actual
 error message for less common validation and tool failures.

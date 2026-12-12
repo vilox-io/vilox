@@ -388,6 +388,26 @@
   margin: 0;
 }
 
+.device-stage-notices:has(.device-prepare-error) {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.device-stage-notices .device-prepare-error {
+  align-items: flex-start;
+  height: auto;
+  padding-block: var(--s2);
+  line-height: 18px;
+}
+
+.device-prepare-error .ui-banner-message {
+  max-height: 40vh;
+  overflow: auto;
+  text-overflow: clip;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
 .device-stage-body {
   display: grid;
   grid-template-rows: minmax(0, 1fr) auto;

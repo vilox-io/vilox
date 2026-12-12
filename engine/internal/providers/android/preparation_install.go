@@ -3,6 +3,7 @@ package android
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -35,10 +36,12 @@ func (p *Provider) preparationInstall(ctx context.Context, r contracts.Preparati
 		return providers.PreparationResult{}, err
 	}
 	if installed == artifactVersion {
-		if err := p.verifyInstalledSignature(ctx, transport, r); err != nil {
-			return providers.PreparationResult{}, err
+		err := p.verifyInstalledSignature(ctx, transport, r)
+		var failure *providers.PrepareError
+		if errors.As(err, &failure) && failure.Code == androidExecutorSignatureMismatch {
+			err = androidSignatureMigrationError(r, err)
 		}
-		return providers.PreparationResult{}, nil
+		return providers.PreparationResult{}, err
 	}
 	user := providers.BindingString(r, "androidUserId")
 	out, err := runInstallWithAutoAccept(ctx, transport, func() ([]byte, error) {
@@ -46,7 +49,7 @@ func (p *Provider) preparationInstall(ctx context.Context, r contracts.Preparati
 	})
 	if err != nil {
 		if androidSignatureConflict(installFailureText(err)) {
-			return providers.PreparationResult{}, errors.New(androidExecutorSignatureMismatch)
+			return providers.PreparationResult{}, androidSignatureMigrationError(r, errors.New(androidExecutorSignatureMismatch))
 		}
 		if blocked, detectErr := androidInstallAuthorizationBlocked(ctx, transport); detectErr == nil && blocked {
 			return providers.PreparationResult{}, errors.New("ANDROID_INSTALL_AUTHORIZATION_REQUIRED")
@@ -55,7 +58,7 @@ func (p *Provider) preparationInstall(ctx context.Context, r contracts.Preparati
 	}
 	if !installSucceeded(out) {
 		if androidSignatureConflict(string(out)) {
-			return providers.PreparationResult{}, errors.New(androidExecutorSignatureMismatch)
+			return providers.PreparationResult{}, androidSignatureMigrationError(r, errors.New(androidExecutorSignatureMismatch))
 		}
 		if strings.Contains(string(out), "INSTALL_FAILED_ABORTED") || strings.Contains(string(out), "User rejected permissions") {
 			return providers.PreparationResult{}, errors.New("ANDROID_INSTALL_AUTHORIZATION_REQUIRED")
@@ -68,7 +71,16 @@ func (p *Provider) preparationInstall(ctx context.Context, r contracts.Preparati
 	return providers.PreparationResult{}, nil
 }
 
-const androidExecutorSignatureMismatch = "ANDROID_EXECUTOR_SIGNATURE_MISMATCH the installed dev.vilox.mobile package uses a different signing key; uninstall it explicitly with `adb uninstall dev.vilox.mobile` or `vilox app uninstall --device DEVICE_ID --app dev.vilox.mobile`, then prepare the device again"
+const androidExecutorSignatureMismatch = "ANDROID_EXECUTOR_SIGNATURE_MISMATCH"
+
+func androidSignatureMigrationError(record contracts.PreparationRecord, cause error) error {
+	target := "--workspace " + shellWord(record.WorkspaceID) + " --device-id " + shellWord(record.DeviceID)
+	return fmt.Errorf("%w dev.vilox.mobile uses a different signing key. Use the original key to upgrade in place. "+
+		"Switching keys requires a manual uninstall. This deletes the app's data and revokes its permissions for the current Android user. "+
+		"Only if you accept this, run\nvilox app uninstall %s --app-id dev.vilox.mobile\n"+
+		"After it succeeds, prepare again. For the bundled APK, run\nvilox device prepare %s",
+		cause, target, target)
+}
 
 // A cross-key executor update is a package-manager refusal, not a device
 // failure. Report the ownership decision explicitly and never uninstall on the

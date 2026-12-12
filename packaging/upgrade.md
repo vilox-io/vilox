@@ -18,9 +18,64 @@ The installer verifies `SHA256SUMS.sig` using the public key pinned in the scrip
 the archive against the signed SHA-256 digest before extracting or running it. Use a trusted
 copy of the installer because it supplies the public key for the first install.
 
-Run `vilox web open` to open Studio. `vilox update` verifies and selects a newer managed
-runtime. The installer places a standalone CLI on `PATH`. Rerun it when you need to replace
-that CLI with a build matching a newer runtime's contract.
+The installer places a small launcher at `$VILOX_BIN/vilox` or `$HOME/.local/bin/vilox`.
+Use that same absolute path as the MCP command with `["mcp"]` as its arguments. Keep
+`VILOX_RUNTIME_ROOT` consistent between the installer, shell and MCP host if you override
+the per-user registry. Run `vilox web open` to open Studio.
+
+Run `vilox update` once to check the release feed, verify the signed download and
+select it. Each subsequent CLI invocation and new MCP process reads the local
+`active.json` and executes the selected runtime's `bin/vilox`. The launcher stays at
+the same path across updates. Restart any MCP process that was open during the update
+so the host loads the new tool catalog.
+
+### Migrate a standalone CLI once
+
+Installers shipped with v0.0.8 and v0.0.9 copied a standalone executable. Its
+`vilox update` can select a new runtime while the old CLI and MCP still use the
+previous schema. This causes `ENGINE_HANDSHAKE_FAILED` even when both report
+protocol `2.0.0`. A new runtime cannot change the behavior of that old executable.
+
+Check `command -v vilox` and `vilox version`. Choose an empty launcher directory
+outside the managed runtime, or move a known legacy Vilox executable aside yourself
+to reuse its path. The installer refuses an occupied path unless it contains the
+identical launcher. This example migrates a machine already on runtime `0.0.9`
+using the current installer and the same release.
+
+```sh
+export VILOX_BIN="$HOME/.local/vilox/bin"
+curl -fsSL https://raw.githubusercontent.com/vilox-io/vilox/main/scripts/install.sh | VILOX_VERSION=0.0.9 sh
+export PATH="$VILOX_BIN:$PATH"
+command -v vilox
+vilox version
+```
+
+Point the MCP host at the new launcher and restart its MCP process. An old host
+configuration pointing directly at a version directory can keep starting that
+version. A newer standalone build reports `cliMigration` when invoked directly
+for an update. It leaves the caller's executable in place.
+
+### Check the selected runtime and Engine
+
+`installed` identifies the selected runtime. `current: true` means the selected
+runtime is at least as new as the latest release. Engine handover is asynchronous. `engineUpdate` is the
+Engine's snapshot when notified, and `restarted: false` means the CLI did not
+restart it. A busy Engine waits for its device sessions and requests to finish.
+A stopped Engine uses the selected runtime on its next start. If the installer
+selected the runtime but could not notify the running Engine, the receipt
+includes `engineNotifyError` alongside `installed`.
+
+When upgrading a running 0.0.9 Engine across a schema change, allow one idle
+update cycle (about a minute) for handover. New CLI and MCP calls can return
+`ENGINE_HANDSHAKE_FAILED` during this interval. To choose the switch time,
+finish active work, run `vilox engine stop --drain --wait`, run `vilox update`,
+then run `vilox engine start`.
+
+Use `vilox version` to compare `version` with `runtime.version`. When the Engine is
+serving, compare `protocolVersion` and `schemaHash` with the corresponding `daemon`
+fields. Once they match, verify `vilox workspace list` and call `vilox_workspace`
+with `{"action":"list"}` from a fresh MCP process. MCP discovery alone reads the
+client's local catalog.
 
 ## Build and verify a local candidate
 
@@ -72,8 +127,10 @@ material on the Mac that runs the Engine.
   the runtime at its next start.
 - `packaging/plugin.py install` calls the Go installer and configures the plugin's MCP
   command to use the managed copy.
-- `packaging/plugin.py install-cli` installs a managed runtime and generates a wrapper for
-  its `bin/vilox`.
+- `packaging/plugin.py install-cli` generates a wrapper for the installed `bin/vilox`.
+  Builds with managed CLI routing follow the active selection when invoked through
+  that path. Keep the wrapper's original executable available. For wrappers pointing
+  to older builds, use the one-time migration above.
 
 The Go installer owns the registry. It validates the manifest, copies the candidate into
 `versions/<version>-<installationId>/`, and publishes `active.json` atomically. Missing
@@ -226,7 +283,7 @@ Python, Go, Node, and the source checks can run on the GitHub-hosted `macos-15` 
 they do in CI. The complete payload uses a self-hosted Apple silicon Mac labeled
 `vilox-release`. Provision it with:
 
-- Xcode with the iOS Simulator SDK, Android Platform 36 and Build Tools 36.0.0, Android
+- Xcode with the iOS Simulator SDK, XcodeGen for the Lab project, Android Platform 36 and Build Tools 36.0.0, Android
   Platform Tools, JDK 17, and `gh` on `PATH`.
 - DevEco Studio at `/Applications/DevEco-Studio.app`, including its bundled Node, Hvigor,
   and OpenHarmony native compilers. Provide one OpenHarmony SDK through `OHOS_BASE_SDK_HOME`
@@ -252,7 +309,7 @@ are:
 
 | Location | Contents | Safe action |
 | --- | --- | --- |
-| `$HOME/.local/bin/vilox` or `$VILOX_BIN/vilox` | Standalone CLI installed by the bootstrap script | Remove the CLI entry point |
+| `$HOME/.local/bin/vilox` or `$VILOX_BIN/vilox` | Managed CLI and MCP launcher | Remove the launcher |
 | `$HOME/Library/Application Support/dev.vilox.runtime` | Managed runtime versions, `active.json`, runtime locks, and the capture CA material | Remove only after confirming no installed CLI or Engine uses it |
 | `$HOME/Library/Application Support/dev.vilox.studio` | Workspace registry, sessions, model configuration, and Engine state | Preserve unless you intentionally want to remove local user state |
 | User-selected workspace roots | Cases, `runs/`, mocks, exported evidence, and workspace-specific files | Preserve or archive; deleting these removes user data |

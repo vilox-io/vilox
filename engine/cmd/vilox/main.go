@@ -15,7 +15,7 @@ import (
 	"github.com/vilox-io/vilox/engine/internal/client"
 )
 
-var buildVersion = "0.0.9"
+var buildVersion = "0.1.0"
 
 func main() { os.Exit(run()) }
 
@@ -54,6 +54,11 @@ func helpCommand(args []string) int {
 }
 
 func run() int {
+	managed, err := followManagedCLI()
+	if err != nil {
+		writeCLIError(os.Stderr, err)
+		return cliErrorExit(err)
+	}
 	f := flag.NewFlagSet("vilox", flag.ContinueOnError)
 	f.SetOutput(io.Discard)
 	root := f.String("state", client.DefaultRoot(), "state root")
@@ -180,7 +185,7 @@ func run() int {
 	// vilox update publishes a verified payload locally and only then nudges
 	// the Engine; the download/verify/stage chain never lives inside the RPC.
 	if args[0] == "update" {
-		return updateCommand(*root, *socket, args[1:])
+		return updateCommand(*root, *socket, args[1:], managed)
 	}
 	method, params, parseErr := catalogInvocation(args)
 	if parseErr != nil {
@@ -260,7 +265,7 @@ func checkEngine(ctx context.Context, c *client.Client, who string) error {
 		Schema   string `json:"schemaHash"`
 	}
 	if json.Unmarshal(body, &status) != nil || status.Protocol != contracts.ProtocolVersion || status.Schema != contracts.SchemaHash {
-		return fmt.Errorf("ENGINE_HANDSHAKE_FAILED: engine and %s contracts do not match", who)
+		return fmt.Errorf("ENGINE_HANDSHAKE_FAILED: engine and %s contracts do not match. Check vilox version and allow the Engine to finish handover. Use the managed launcher from scripts/install.sh and restart the MCP process", who)
 	}
 	return nil
 }

@@ -1099,7 +1099,11 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
             </header>
 
             <div className="device-stage-notices">
-              {prepareError && <Banner tone="err">{prepareError}</Banner>}
+              {prepareError && (
+                <Banner tone="err" className="device-prepare-error">
+                  {prepareError}
+                </Banner>
+              )}
               {frameError && <Banner tone="err">{frameError}</Banner>}
             </div>
 

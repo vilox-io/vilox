@@ -9,6 +9,7 @@ set -eu
 
 REPO="vilox-io/vilox"
 BIN_DIR="${VILOX_BIN:-$HOME/.local/bin}"
+runtime_root="${VILOX_RUNTIME_ROOT:-$HOME/Library/Application Support/dev.vilox.runtime}"
 RELEASE_PUBLIC_KEY='+2bGwBmJeSPWDor2SuIfO+Rc4fcGHVG+ShNNXBWc6Rc='
 
 log() { printf '%s\n' "==> $*"; }
@@ -27,8 +28,78 @@ need curl
 need tar
 need shasum
 need openssl
+need /usr/bin/plutil
 openssl pkeyutl -help 2>&1 | grep -q -- '-rawin' ||
   die "Ed25519 verification requires OpenSSL 3 or newer on PATH. See https://github.com/$REPO/blob/main/packaging/upgrade.md"
+
+case "$BIN_DIR" in /*) ;; *) BIN_DIR="$PWD/$BIN_DIR" ;; esac
+case "$runtime_root" in /*) ;; *) runtime_root="$PWD/$runtime_root" ;; esac
+case "$BIN_DIR/" in
+  "${runtime_root%/}/"*) die "Choose a VILOX_BIN directory outside the managed runtime" ;;
+esac
+if [ -d "$runtime_root" ]; then
+  registry="$(CDPATH='' cd -P -- "$runtime_root" && pwd -P)"
+  ancestor="$BIN_DIR"
+  while [ ! -d "$ancestor" ]; do
+    ancestor="$(dirname "$ancestor")"
+  done
+  destination="$(CDPATH='' cd -P -- "$ancestor" && pwd -P)"
+  case "$destination/" in
+    "$registry/"*) die "Choose a VILOX_BIN directory outside the managed runtime" ;;
+  esac
+fi
+
+entry="$BIN_DIR/vilox"
+stage="$(mktemp -d "${TMPDIR:-/tmp}/vilox-install.XXXXXXXX")"
+pending=""
+cleanup() {
+  if [ -n "$pending" ]; then
+    if [ ! -L "$entry" ] && [ "$entry" -ef "$pending" ]; then
+      unlink "$entry"
+    fi
+    unlink "$pending"
+  fi
+  find "$stage" -depth -delete
+}
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
+
+cat >"$stage/launcher" <<'LAUNCHER'
+#!/bin/sh
+set -eu
+invalid() {
+  printf '%s\n' '{"error":{"code":"RUNTIME_INSTALLED_IDENTITY_INVALID","message":"Check the Vilox runtime directory and active.json, then run the release installer if the selected CLI is missing."}}' >&2
+  exit 69
+}
+root="${VILOX_RUNTIME_ROOT:-$HOME/Library/Application Support/dev.vilox.runtime}"
+root="$(CDPATH='' cd -L -- "$root" 2>/dev/null && pwd -L)" || invalid
+active="$root/active.json"
+[ ! -L "$root" ] && [ -O "$root" ] && [ "$(/usr/bin/stat -f %Lp "$root")" = 700 ] || invalid
+[ ! -L "$active" ] && [ -f "$active" ] && [ -O "$active" ] && [ "$(/usr/bin/stat -f %Lp "$active")" = 600 ] || invalid
+manifest="$(/usr/bin/plutil -extract manifest raw -expect string -o - "$active" 2>/dev/null)" || invalid
+runtime="${manifest%/manifest.json}"
+selection="${runtime##*/}"
+case "$selection" in
+  *[!a-zA-Z0-9.+_-]*|'') invalid ;;
+  *-install_?*) ;;
+  *) invalid ;;
+esac
+[ "$manifest" = "$root/versions/$selection/manifest.json" ] || invalid
+for part in "$root/versions" "$runtime" "$manifest" "$runtime/bin" "$runtime/bin/vilox"; do
+  [ ! -L "$part" ] || invalid
+done
+[ -f "$manifest" ] && [ -f "$runtime/bin/vilox" ] && [ -x "$runtime/bin/vilox" ] || invalid
+export VILOX_RUNTIME_ROOT="$root"
+exec "$runtime/bin/vilox" "$@"
+LAUNCHER
+
+same_launcher() {
+  [ ! -L "$entry" ] && [ -f "$entry" ] && [ -x "$entry" ] && cmp -s "$stage/launcher" "$entry"
+}
+if [ -e "$entry" ] || [ -L "$entry" ]; then
+  same_launcher ||
+    die "$entry is occupied. For a legacy Vilox CLI, move it aside after checking its origin or choose an empty VILOX_BIN directory. See packaging/upgrade.md."
+fi
 
 if [ -n "${VILOX_VERSION:-}" ]; then
   version="$VILOX_VERSION"
@@ -48,9 +119,6 @@ printf '%s\n' "$version" | LC_ALL=C grep -Eq '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\
 
 archive="vilox-$version-$platform.tar.gz"
 base="https://github.com/$REPO/releases/download/v$version"
-stage="$(mktemp -d "${TMPDIR:-/tmp}/vilox-install.XXXXXXXX")"
-trap 'find "$stage" -depth -delete' EXIT
-trap 'exit 1' HUP INT TERM
 
 log "Verifying the release signature for Vilox $version"
 fetch "$base/SHA256SUMS" -o "$stage/SHA256SUMS"
@@ -76,13 +144,23 @@ mkdir "$payload"
 tar -xzf "$stage/$archive" -C "$payload"
 cli="$payload/bin/vilox"
 [ -x "$cli" ] || die "The release archive is missing bin/vilox"
+build_id="$(/usr/bin/plutil -extract buildId raw -expect string -o - "$payload/manifest.json")" ||
+  die "The release archive is missing its build ID"
+
+mkdir -p "$BIN_DIR"
+if [ ! -e "$entry" ] && [ ! -L "$entry" ]; then
+  pending="$(mktemp "$BIN_DIR/.vilox.XXXXXXXX")"
+  cat "$stage/launcher" >"$pending"
+  chmod 0755 "$pending"
+  ln -h "$pending" "$entry" || die "Cannot create $entry without replacing an existing file"
+fi
+same_launcher || die "CLI destination changed during installation"
 
 log "Installing the Vilox runtime"
 install_log="$stage/install.log"
-if ! "$cli" engine install --runtime "$payload" >"$install_log" 2>&1; then
+if ! VILOX_RUNTIME_ROOT="$runtime_root" "$cli" engine install --runtime "$payload" >"$install_log" 2>&1; then
   cat "$install_log" >&2
   if grep -q 'RUNTIME_SIGNING_IDENTITY_CHANGED' "$install_log"; then
-    runtime_root="${VILOX_RUNTIME_ROOT:-$HOME/Library/Application Support/dev.vilox.runtime}"
     backup="${runtime_root}.backup-$(date +%Y%m%d-%H%M%S)"
     printf '%s\n' \
       "The existing Vilox runtime was not replaced because its macOS code-signing identity differs." \
@@ -94,11 +172,18 @@ if ! "$cli" engine install --runtime "$payload" >"$install_log" 2>&1; then
   fi
   die "Vilox runtime installation failed"
 fi
-mkdir -p "$BIN_DIR"
-install -m 0755 "$cli" "$BIN_DIR/vilox"
+same_launcher || die "Runtime published, but the CLI destination changed during installation"
+"$entry" version >"$stage/version.json" || die "Runtime published, but the launcher failed to start the CLI"
+[ "$(/usr/bin/plutil -extract version raw -o - "$stage/version.json")" = "$version" ] &&
+  [ "$(/usr/bin/plutil -extract runtime.buildId raw -o - "$stage/version.json")" = "$build_id" ] ||
+  die "The selected CLI or runtime differs from the verified release"
+if [ -n "$pending" ]; then
+  unlink "$pending"
+  pending=""
+fi
 
 printf '\n'
-log "Vilox $version installed at $BIN_DIR/vilox"
+log "Vilox $version installed with the managed launcher at $entry"
 case ":$PATH:" in
   *":$BIN_DIR:"*) ;;
   *) printf 'Add the CLI to your PATH: export PATH="%s:$PATH"\n' "$BIN_DIR" ;;

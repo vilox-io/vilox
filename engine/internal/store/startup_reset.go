@@ -6,7 +6,7 @@ import "context"
 // configuration keep their documents; everything a run, session, capture or
 // preparation produced is removed before the next process starts serving.
 const startupKeepPredicate = `kind IN (
- 'workspace','store_identity','device_alias','model_settings','process_env','agent_session'
+ 'workspace','store_identity','device_alias','model_settings','process_env','agent_session','storage_settings'
 )`
 
 // ResetRuntimeState removes every document and index row that belongs to a

@@ -3,7 +3,9 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
+	"fmt"
 	"io"
 	"os"
 	"os/signal"
@@ -11,7 +13,9 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/vilox-io/vilox/engine/contracts"
 	"github.com/vilox-io/vilox/engine/internal/client"
+	"github.com/vilox-io/vilox/engine/internal/errs"
 	"github.com/vilox-io/vilox/engine/internal/runtimecontrol"
 	"github.com/vilox-io/vilox/engine/internal/selfupdate"
 )
@@ -20,7 +24,7 @@ import (
 // download, verify, stage and publish through runtimecontrol.Install — then,
 // and only then, nudge the Engine over the operator socket. The Engine never
 // downloads or replaces its own payload bytes.
-func updateCommand(root, socket string, args []string) int {
+func updateCommand(root, socket string, args []string, managed bool) int {
 	flags := flag.NewFlagSet("update", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	runtimeDir := flags.String("runtime", "", "verified payload directory to publish instead of a feed download")
@@ -37,7 +41,6 @@ func updateCommand(root, socket string, args []string) int {
 	budget, cancelInstall := context.WithTimeout(operation, 5*time.Minute)
 	defer cancelInstall()
 	source := *runtimeDir
-	staging := ""
 	if source == "" {
 		release, latestErr := selfupdate.Latest(budget)
 		if latestErr != nil {
@@ -45,13 +48,13 @@ func updateCommand(root, socket string, args []string) int {
 			return cliErrorExit(latestErr)
 		}
 		var active runtimecontrol.Installed
-		if readErr := paths.Read("active", &active); readErr == nil && !selfupdate.Newer(release.Version, active.Version) {
-			_ = json.NewEncoder(os.Stdout).Encode(map[string]any{
-				"installed": active,
-				"current":   true,
-				"restarted": false,
-			})
-			return 0
+		readErr := paths.Read("active", &active)
+		if readErr != nil && !os.IsNotExist(readErr) {
+			writeCLIError(os.Stderr, readErr)
+			return cliErrorExit(readErr)
+		}
+		if readErr == nil && !selfupdate.Newer(release.Version, active.Version) {
+			return reportUpdate(paths, active, managed, true, nil, nil)
 		}
 		staged, stageErr := selfupdate.Stage(budget, release, filepath.Join(paths.Root, "versions"))
 		if stageErr != nil {
@@ -59,8 +62,7 @@ func updateCommand(root, socket string, args []string) int {
 			return cliErrorExit(stageErr)
 		}
 		source = staged
-		staging = filepath.Dir(staged)
-		defer os.RemoveAll(staging)
+		defer os.RemoveAll(filepath.Dir(staged))
 	}
 	// InstallUpdate publishes beside a running Engine: the versions/ tree is
 	// immutable under a live process, and whether the Engine restarts into the
@@ -70,31 +72,66 @@ func updateCommand(root, socket string, args []string) int {
 		writeCLIError(os.Stderr, err)
 		return cliErrorExit(err)
 	}
-	out := map[string]any{
-		"installed": installed,
-		"restarted": false,
-	}
-	// The nudge is best-effort in one direction only: a running Engine is told
-	// to re-read the published payload; a stopped Engine simply starts into
-	// the new version next time. Install already refused a live Engine running
-	// a different build, so reaching here means the publish is final.
+	ctx, cancel := context.WithTimeout(operation, 10*time.Second)
+	defer cancel()
+	update, notifyErr := notifyEngine(ctx, root, socket)
+	return reportUpdate(paths, installed, managed, false, update, notifyErr)
+}
+
+func notifyEngine(ctx context.Context, root, socket string) (*contracts.UpdateStatus, error) {
 	if socket == "" {
 		socket = client.Socket(root)
 	}
-	launch, launchErr := runtimecontrol.NewLaunch(root, socket)
-	if launchErr == nil {
-		ctx, cancel := context.WithTimeout(operation, 10*time.Second)
-		defer cancel()
-		if c, connectErr := runtimecontrol.Connect(ctx, launch, false); connectErr == nil {
-			body, callErr := c.Call(ctx, "engine.update", "", map[string]any{})
-			c.HTTP.CloseIdleConnections()
-			if callErr == nil {
-				var update map[string]any
-				if json.Unmarshal(body, &update) == nil {
-					out["engineUpdate"] = update
-				}
-			}
+	launch, err := runtimecontrol.NewLaunch(root, socket)
+	if err != nil {
+		return nil, err
+	}
+	connection, err := runtimecontrol.Connect(ctx, launch, false)
+	if os.IsNotExist(err) || errs.HasCode(err, "ENGINE_STOPPED") {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer connection.HTTP.CloseIdleConnections()
+	body, err := connection.Call(ctx, "engine.update", "", map[string]any{})
+	if err != nil {
+		return nil, err
+	}
+	var update contracts.UpdateStatus
+	if json.Unmarshal(body, &update) != nil || update.State == "" {
+		return nil, errors.New("UPDATE_RESPONSE_INVALID")
+	}
+	return &update, nil
+}
+
+func reportUpdate(paths runtimecontrol.Paths, installed runtimecontrol.Installed, managed, current bool, update *contracts.UpdateStatus, notifyErr error) int {
+	active, cli, err := activeCLI(paths, "")
+	if err == nil && active != installed {
+		err = errors.New("UPDATE_SELECTION_CHANGED: another installation changed the active runtime")
+	}
+	if err != nil {
+		writeCLIError(os.Stderr, err)
+		return cliErrorExit(err)
+	}
+	out := map[string]any{
+		"installed": installed,
+		"cli":       cli,
+		"restarted": false,
+	}
+	if !managed {
+		out["cliMigration"] = "This standalone executable stays pinned. Use scripts/install.sh once and point your shell and MCP host at its launcher."
+	}
+	if current {
+		out["current"] = true
+	}
+	if notifyErr != nil {
+		out["engineNotifyError"] = contracts.APIError{
+			Code:    "UPDATE_ENGINE_NOTIFY_FAILED",
+			Message: fmt.Sprintf("Runtime %s was published and selected. Engine handover is unconfirmed. Notification failed with %v", installed.Version, notifyErr),
 		}
+	} else if update != nil {
+		out["engineUpdate"] = update
 	}
 	_ = json.NewEncoder(os.Stdout).Encode(out)
 	return 0
