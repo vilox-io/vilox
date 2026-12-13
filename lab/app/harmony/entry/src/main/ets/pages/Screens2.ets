@@ -136,44 +136,53 @@ export struct GestureScreen {
     Scroll() {
       Column({ space: 8 }) {
         Text('Order: ' + this.order.join(',')).id('lab-reorder-order')
-        Column() {
-          ForEach(this.order, (letter: string) => {
-            Text(letter)
-              .width('100%').height(ROW_HEIGHT).padding({ left: 16 })
-              .backgroundColor(this.dragging === letter ? '#C7D2FE' : '#F1F5F9')
-              .translate({ y: this.dragging === letter ? this.dragOffset : 0 })
-              .zIndex(this.dragging === letter ? 1 : 0)
-              .id('lab-reorder-' + letter)
-              .gesture(
-                PanGesture({ direction: PanDirection.Vertical, distance: 4 })
-                  .onActionStart(() => { this.dragging = letter; this.dragOffset = 0; })
-                  .onActionUpdate((e: GestureEvent) => { this.dragOffset = e.offsetY; })
-                  .onActionEnd(() => {
-                    const from = this.order.indexOf(letter);
-                    const to = Math.min(Math.max(from + Math.round(this.dragOffset / ROW_HEIGHT), 0), this.order.length - 1);
-                    if (from !== to) {
-                      const next = this.order.slice();
-                      next.splice(from, 1);
-                      next.splice(to, 0, letter);
-                      this.order = next;
-                    }
-                    this.dragging = '';
-                    this.dragOffset = 0;
-                  })
-                  .onActionCancel(() => { this.dragging = ''; this.dragOffset = 0; })
-              )
-          }, (letter: string) => letter)
-        }.width('100%')
-        Stack() {
-          Column().width(80).height(80).backgroundColor('#F97316').scale({ x: this.gestureScale, y: this.gestureScale })
+        Row({ space: 16 }) {
+          Column() {
+            ForEach(this.order, (letter: string) => {
+              Text(letter)
+                .width('100%').height(ROW_HEIGHT).padding({ left: 16 })
+                .backgroundColor(this.dragging === letter ? '#C7D2FE' : '#F1F5F9')
+                .translate({ y: this.dragging === letter ? this.dragOffset : 0 })
+                .zIndex(this.dragging === letter ? 1 : 0)
+                .id('lab-reorder-' + letter)
+                .gesture(
+                  PanGesture({ direction: PanDirection.Vertical, distance: 4 })
+                    .onActionStart(() => { this.dragging = letter; this.dragOffset = 0; })
+                    .onActionUpdate((e: GestureEvent) => { this.dragOffset = e.offsetY; })
+                    .onActionEnd(() => {
+                      const from = this.order.indexOf(letter);
+                      const to = Math.min(Math.max(from + Math.round(this.dragOffset / ROW_HEIGHT), 0), this.order.length - 1);
+                      if (from !== to) {
+                        const next = this.order.slice();
+                        next.splice(from, 1);
+                        next.splice(to, 0, letter);
+                        this.order = next;
+                      }
+                      this.dragging = '';
+                      this.dragOffset = 0;
+                    })
+                    .onActionCancel(() => { this.dragging = ''; this.dragOffset = 0; })
+                )
+            }, (letter: string) => letter)
+          }
+          .layoutWeight(2).alignItems(HorizontalAlign.Start)
+          Column({ space: 8 }) {
+            Text('Scale: ' + this.gestureScale.toFixed(1)).id('lab-gesture-scale')
+            Stack() {
+              Column().width(80).height(80).backgroundColor('#F97316').scale({ x: this.gestureScale, y: this.gestureScale })
+            }
+            .width('100%').height(200).clip(true).backgroundColor('#FFF7ED').id('lab-gesture-image')
+            .gesture(
+              PinchGesture()
+                .onActionStart(() => { this.baseScale = this.gestureScale; })
+                .onActionUpdate((e: GestureEvent) => {
+                  this.gestureScale = Math.min(Math.max(this.baseScale * e.scale, 0.5), 4);
+                })
+            )
+          }
+          .layoutWeight(3).alignItems(HorizontalAlign.Start)
         }
-        .width('100%').height(200).backgroundColor('#FFF7ED').id('lab-gesture-image')
-        .gesture(
-          PinchGesture()
-            .onActionStart(() => { this.baseScale = this.gestureScale; })
-            .onActionUpdate((e: GestureEvent) => { this.gestureScale = Math.min(Math.max(this.baseScale * e.scale, 0.5), 4); })
-        )
-        Text('Scale: ' + this.gestureScale.toFixed(1)).id('lab-gesture-scale')
+        .width('100%').alignItems(VerticalAlign.Top)
         Text('Long press me').padding(16).backgroundColor('#DBEAFE').borderRadius(8)
           .id('lab-gesture-press')
           .bindContextMenu(this.pressMenu, ResponseType.LongPress)
