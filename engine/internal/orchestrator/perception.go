@@ -261,7 +261,9 @@ func (o *Orchestrator) checkUI(ctx context.Context, c *cellRun, params map[strin
 	deadline := time.Now().Add(timeout)
 	var lastActual string
 	for {
-		observation, err := c.observeCondition(ctx, matcher, selector)
+		// A window can disappear between a tree match and a second capture.
+		// Evaluate the same frame that will become the assertion's evidence.
+		observation, _, err := c.observeCombined(ctx)
 		if err != nil {
 			if err = settleObservationConflict(ctx, deadline, err); err == nil {
 				continue
@@ -275,7 +277,7 @@ func (o *Orchestrator) checkUI(ctx context.Context, c *cellRun, params map[strin
 		lastActual = actual
 		if known && matched {
 			assertion.Actual = actual
-			return stepOutcome{Target: target, Assertion: assertion, Value: map[string]any{"status": "pass", "obligationId": id}, CheckedUIObservation: &observation}
+			return stepOutcome{Target: target, Assertion: assertion, Value: map[string]any{"status": "pass", "obligationId": id}, Observation: &observation}
 		}
 		if c.settleSystemDialog(ctx, observation) {
 			continue
