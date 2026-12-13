@@ -11,22 +11,27 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"maps"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/vilox-io/vilox/engine/contracts"
 )
 
 const (
-	StatusQueued    = "queued"
-	StatusRunning   = "running"
-	StatusPassed    = "passed"
-	StatusFailed    = "failed"
-	StatusSkipped   = "skipped"
-	StatusCancelled = "cancelled"
+	StatusQueued      = "queued"
+	StatusRunning     = "running"
+	StatusPassed      = "passed"
+	StatusFailed      = "failed"
+	StatusSkipped     = "skipped"
+	StatusCancelled   = "cancelled"
+	StatusUnstable    = "unstable"
+	StatusBlocked     = "blocked"
+	StatusInterrupted = "interrupted"
 
 	PhasePreparing = "preparing"
 	PhaseRunning   = "running"
@@ -35,18 +40,19 @@ const (
 
 // Plan is the immutable part of run.json.
 type Plan struct {
-	Kind        string            `json:"kind"`
-	Order       string            `json:"order,omitempty"`
-	Seed        *int64            `json:"seed,omitempty"`
-	Repeat      int               `json:"repeat,omitempty"`
-	RerunOf     string            `json:"rerunOf,omitempty"`
-	Cases       []Case            `json:"cases"`
-	Devices     []string          `json:"devices"`
-	Cells       []CellRef         `json:"cells,omitempty"`
-	App         App               `json:"app,omitempty"`
-	Environment map[string]any    `json:"environment,omitempty"`
-	Scene       map[string]any    `json:"scene,omitempty"`
-	Commits     map[string]Commit `json:"commits,omitempty"`
+	Snapshot    *contracts.RunSnapshot `json:"snapshot,omitempty"`
+	Kind        string                 `json:"kind"`
+	Order       string                 `json:"order,omitempty"`
+	Seed        *int64                 `json:"seed,omitempty"`
+	Repeat      int                    `json:"repeat,omitempty"`
+	RerunOf     string                 `json:"rerunOf,omitempty"`
+	Cases       []Case                 `json:"cases"`
+	Devices     []string               `json:"devices"`
+	Cells       []CellRef              `json:"cells,omitempty"`
+	App         App                    `json:"app,omitempty"`
+	Environment map[string]any         `json:"environment,omitempty"`
+	Scene       map[string]any         `json:"scene,omitempty"`
+	Commits     map[string]Commit      `json:"commits,omitempty"`
 }
 
 type Case struct {
@@ -77,41 +83,47 @@ type Commit struct {
 // Record is the on-disk run.json.
 type Record struct {
 	Plan
-	RunID                string            `json:"runId"`
-	Status               string            `json:"status"`
-	Phase                string            `json:"phase,omitempty"`
-	CreatedAt            string            `json:"createdAt"`
-	StartedAt            string            `json:"startedAt,omitempty"`
-	FinishedAt           string            `json:"finishedAt,omitempty"`
-	CaptureCleanupErrors map[string]string `json:"captureCleanupErrors,omitempty"`
+	RunID              string                      `json:"runId"`
+	Status             string                      `json:"status"`
+	Phase              string                      `json:"phase,omitempty"`
+	CreatedAt          string                      `json:"createdAt"`
+	StartedAt          string                      `json:"startedAt,omitempty"`
+	FinishedAt         string                      `json:"finishedAt,omitempty"`
+	CleanupErrors      []contracts.RunCleanupError `json:"cleanupErrors,omitempty"`
+	EvidenceIncomplete bool                        `json:"evidenceIncomplete,omitempty"`
 }
 
 // Result is the on-disk result.json.
 type Result struct {
-	RunID                string            `json:"runId"`
-	Status               string            `json:"status"`
-	Phase                string            `json:"phase,omitempty"`
-	StartedAt            string            `json:"startedAt,omitempty"`
-	FinishedAt           string            `json:"finishedAt,omitempty"`
-	CaptureCleanupErrors map[string]string `json:"captureCleanupErrors,omitempty"`
-	Cells                []CellResult      `json:"cells"`
+	RunID              string                      `json:"runId"`
+	Status             string                      `json:"status"`
+	Phase              string                      `json:"phase,omitempty"`
+	StartedAt          string                      `json:"startedAt,omitempty"`
+	FinishedAt         string                      `json:"finishedAt,omitempty"`
+	CleanupErrors      []contracts.RunCleanupError `json:"cleanupErrors,omitempty"`
+	EvidenceIncomplete bool                        `json:"evidenceIncomplete,omitempty"`
+	Cells              []CellResult                `json:"cells"`
 }
 
 // CellResult is one row of the case × device matrix. A repeated run of the
 // same cell appends another row and keeps the earlier one.
 type CellResult struct {
-	CaseID     string `json:"caseId"`
-	CasePath   string `json:"casePath,omitempty"`
-	TestID     string `json:"testId,omitempty"`
-	Title      string `json:"title,omitempty"`
-	DeviceID   string `json:"deviceId"`
-	Attempt    int    `json:"attempt,omitempty"`
-	Status     string `json:"status"`
-	DurationMs int64  `json:"durationMs"`
-	FailedStep int    `json:"failedStep"`
-	Reason     string `json:"reason,omitempty"`
-	StartedAt  string `json:"startedAt,omitempty"`
-	FinishedAt string `json:"finishedAt,omitempty"`
+	// Only aggregate matrix rows include attempt counts. Attempt selects the trace.
+	Attempts           int    `json:"attempts,omitempty"`
+	PassedAttempts     int    `json:"passedAttempts,omitempty"`
+	EvidenceIncomplete bool   `json:"evidenceIncomplete,omitempty"`
+	CaseID             string `json:"caseId"`
+	CasePath           string `json:"casePath,omitempty"`
+	TestID             string `json:"testId,omitempty"`
+	Title              string `json:"title,omitempty"`
+	DeviceID           string `json:"deviceId"`
+	Attempt            int    `json:"attempt,omitempty"`
+	Status             string `json:"status"`
+	DurationMs         int64  `json:"durationMs"`
+	FailedStep         int    `json:"failedStep"`
+	Reason             string `json:"reason,omitempty"`
+	StartedAt          string `json:"startedAt,omitempty"`
+	FinishedAt         string `json:"finishedAt,omitempty"`
 	// FileRun adds these to its snapshot. The archive only stores the verdict.
 	StepsBytes *int64 `json:"stepsBytes,omitempty"`
 	FlowsBytes *int64 `json:"flowsBytes,omitempty"`
@@ -119,19 +131,20 @@ type CellResult struct {
 
 // Summary is returned by List.
 type Summary struct {
-	RunID                string            `json:"runId"`
-	Kind                 string            `json:"kind"`
-	Status               string            `json:"status"`
-	Phase                string            `json:"phase,omitempty"`
-	RerunOf              string            `json:"rerunOf,omitempty"`
-	CreatedAt            string            `json:"createdAt"`
-	StartedAt            string            `json:"startedAt,omitempty"`
-	FinishedAt           string            `json:"finishedAt,omitempty"`
-	CaptureCleanupErrors map[string]string `json:"captureCleanupErrors,omitempty"`
-	Devices              []string          `json:"devices"`
-	Cases                []string          `json:"cases"`
-	CaseTitles           []string          `json:"caseTitles,omitempty"`
-	RerunResolution      *RerunResolution  `json:"rerunResolution,omitempty"`
+	RunID              string                      `json:"runId"`
+	Kind               string                      `json:"kind"`
+	Status             string                      `json:"status"`
+	Phase              string                      `json:"phase,omitempty"`
+	RerunOf            string                      `json:"rerunOf,omitempty"`
+	CreatedAt          string                      `json:"createdAt"`
+	StartedAt          string                      `json:"startedAt,omitempty"`
+	FinishedAt         string                      `json:"finishedAt,omitempty"`
+	CleanupErrors      []contracts.RunCleanupError `json:"cleanupErrors,omitempty"`
+	EvidenceIncomplete bool                        `json:"evidenceIncomplete,omitempty"`
+	Devices            []string                    `json:"devices"`
+	Cases              []string                    `json:"cases"`
+	CaseTitles         []string                    `json:"caseTitles,omitempty"`
+	RerunResolution    *RerunResolution            `json:"rerunResolution,omitempty"`
 }
 
 // Step is one line of steps.jsonl.
@@ -161,6 +174,7 @@ type Assertion struct {
 }
 
 type Run struct {
+	lock       *os.File
 	mu         sync.Mutex
 	root       string
 	id         string
@@ -188,20 +202,29 @@ func Create(workspaceRoot string, plan Plan) (*Run, error) {
 		plan.Seed = &seed
 	}
 	dir := filepath.Join(workspaceRoot, "runs", id)
-	if err := os.MkdirAll(dir, 0755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(dir), 0755); err != nil {
+		return nil, err
+	}
+	if err := os.Mkdir(dir, 0700); err != nil {
+		return nil, err
+	}
+	lock, err := lockRunDir(dir)
+	if err != nil {
 		return nil, err
 	}
 	now := nowString()
-	run := &Run{
+	run := &Run{lock: lock,
 		root: workspaceRoot, id: id, dir: dir,
 		record: Record{Plan: plan, RunID: id, Status: StatusQueued, CreatedAt: now},
 		byCell: map[string]*Cell{},
 	}
 	if err := run.writeRecord(); err != nil {
+		lock.Close()
 		_ = os.RemoveAll(dir)
 		return nil, err
 	}
 	if err := run.writeResult(); err != nil {
+		lock.Close()
 		_ = os.RemoveAll(dir)
 		return nil, err
 	}
@@ -222,11 +245,22 @@ func Open(workspaceRoot, runID string) (*Run, error) {
 	if err := json.Unmarshal(raw, &record); err != nil {
 		return nil, err
 	}
+	if record.RunID != runID {
+		return nil, errors.New("RUN_ID_MISMATCH")
+	}
+	if err := validatePlan(record.Plan); err != nil {
+		return nil, err
+	}
 	run := &Run{root: workspaceRoot, id: runID, dir: dir, record: record, byCell: map[string]*Cell{}}
 	if resultRaw, err := os.ReadFile(filepath.Join(dir, "result.json")); err == nil {
 		var result Result
 		if json.Unmarshal(resultRaw, &result) != nil {
 			return nil, errors.New("RUN_RESULT_INVALID")
+		}
+		for _, row := range result.Cells {
+			if !slotSelected(record.Plan, row.CaseID, row.DeviceID) {
+				return nil, errors.New("RUN_CELL_INVALID")
+			}
 		}
 		run.cells = result.Cells
 	} else if !errors.Is(err, os.ErrNotExist) {
@@ -271,8 +305,8 @@ func List(workspaceRoot string) ([]Summary, error) {
 			RunID: record.RunID, Kind: record.Kind, Status: record.Status, Phase: record.Phase,
 			RerunOf: record.RerunOf, CreatedAt: record.CreatedAt,
 			StartedAt: record.StartedAt, FinishedAt: record.FinishedAt,
-			CaptureCleanupErrors: record.CaptureCleanupErrors,
-			Devices:              append([]string{}, record.Devices...), Cases: cases, CaseTitles: titles,
+			CleanupErrors: record.CleanupErrors, EvidenceIncomplete: record.EvidenceIncomplete,
+			Devices: append([]string{}, record.Devices...), Cases: cases, CaseTitles: titles,
 		})
 	}
 	sort.Slice(out, func(i, j int) bool {
@@ -332,18 +366,14 @@ func (r *Run) Snapshot() (Record, []CellResult) {
 	return r.record, append(rows, active...)
 }
 
-// RecordCaptureCleanupError adds a device-specific cleanup failure to the
-// run's durable record. The error map is replaced under the run mutex so a
-// Record or Snapshot returned to a reader never observes a concurrent write.
-func (r *Run) RecordCaptureCleanupError(deviceID, code string) error {
+// Cleanup failures are independent of the business verdict. Keep every
+// resource failure, even when several belong to the same device.
+func (r *Run) RecordCleanupError(deviceID, resource, code string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	cleanupErrors := maps.Clone(r.record.CaptureCleanupErrors)
-	if cleanupErrors == nil {
-		cleanupErrors = map[string]string{}
-	}
-	cleanupErrors[deviceID] = code
-	r.record.CaptureCleanupErrors = cleanupErrors
+	r.record.CleanupErrors = append(r.record.CleanupErrors, contracts.RunCleanupError{
+		DeviceID: deviceID, Resource: resource, Code: code,
+	})
 	if err := r.writeResult(); err != nil {
 		return err
 	}
@@ -426,8 +456,11 @@ func (r *Run) Cell(caseID, deviceID string) *Cell {
 	if err != nil || strings.HasPrefix(path, "..") || filepath.IsAbs(path) {
 		cell.err = errors.New("RUN_CELL_PATH_INVALID")
 	} else {
-		cell.dir = filepath.Join(r.dir, filepath.FromSlash(caseID), deviceID)
-		cell.err = os.MkdirAll(cell.dir, 0755)
+		for _, row := range r.cells {
+			if row.CaseID == caseID && row.DeviceID == deviceID && row.Attempt > cell.attempt {
+				cell.attempt = row.Attempt
+			}
+		}
 	}
 	r.byCell[key] = cell
 	return cell
@@ -442,6 +475,10 @@ func (r *Run) Finish(status string) error {
 	}
 	if !Terminal(status) {
 		return errors.New("RUN_STATUS_INVALID")
+	}
+	if r.lock != nil {
+		defer r.lock.Close()
+		r.lock = nil
 	}
 	if r.record.StartedAt == "" {
 		r.record.StartedAt = nowString()
@@ -466,8 +503,8 @@ func (r *Run) writeRecord() error {
 func (r *Run) writeResult() error {
 	result := Result{
 		RunID: r.id, Status: r.record.Status, Phase: r.record.Phase, StartedAt: r.record.StartedAt, FinishedAt: r.record.FinishedAt,
-		CaptureCleanupErrors: r.record.CaptureCleanupErrors,
-		Cells:                append([]CellResult{}, r.cells...),
+		CleanupErrors: r.record.CleanupErrors, EvidenceIncomplete: r.record.EvidenceIncomplete,
+		Cells: append([]CellResult{}, r.cells...),
 	}
 	raw, err := json.MarshalIndent(result, "", "  ")
 	if err != nil {
@@ -477,52 +514,65 @@ func (r *Run) writeResult() error {
 }
 
 type Cell struct {
-	run       *Run
-	caseID    string
-	casePath  string
-	testID    string
-	title     string
-	deviceID  string
-	dir       string
-	err       error
-	started   time.Time
-	executing bool
-	attempt   int
+	run                *Run
+	caseID             string
+	casePath           string
+	testID             string
+	title              string
+	deviceID           string
+	dir                string
+	err                error
+	started            time.Time
+	executing          bool
+	evidenceIncomplete bool
+	attempt            int
 }
 
 func (c *Cell) CaseID() string   { return c.caseID }
 func (c *Cell) DeviceID() string { return c.deviceID }
 func (c *Cell) Dir() string      { return c.dir }
 
-// Begin starts one attempt for this cell. A requeued cell calls it again.
-func (c *Cell) Begin() {
-	c.run.mu.Lock()
-	defer c.run.mu.Unlock()
-	c.started = time.Now()
-	c.attempt++
+// AttemptPath is relative to the run directory. Its callers validate the cell
+// against the plan before using external identifiers to open any files.
+func AttemptPath(caseID, deviceID string, attempt int) string {
+	return filepath.Join(filepath.FromSlash(caseID), deviceID, "attempts", fmt.Sprintf("%03d", attempt))
 }
 
-// BeginExecution starts one attempt whose worker operations belong to this
-// run's live matrix. Queue-time terminal rows use Begin because they never
-// enter execution and must not appear as a running cell before their finish.
-func (c *Cell) BeginExecution() {
+// The caller records a blocked attempt when its directory cannot be created.
+func (c *Cell) BeginExecution() error {
 	c.run.mu.Lock()
 	defer c.run.mu.Unlock()
+	if c.err != nil {
+		return c.err
+	}
+	dir := filepath.Join(c.run.dir, AttemptPath(c.caseID, c.deviceID, c.attempt+1))
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return fmt.Errorf("RUN_TRACE_CREATE_FAILED: %w", err)
+	}
+	c.dir = dir
 	c.started = time.Now()
 	c.attempt++
 	c.executing = true
+	c.evidenceIncomplete = false
+	return nil
+}
+
+func (c *Cell) MarkEvidenceIncomplete() {
+	c.run.mu.Lock()
+	defer c.run.mu.Unlock()
+	c.evidenceIncomplete = true
+	c.run.record.EvidenceIncomplete = true
 }
 
 // Step appends one line to steps.jsonl.
 func (c *Cell) Step(step Step) error {
-	if c.err != nil {
-		return c.err
+	if step.EvidenceError != "" {
+		c.MarkEvidenceIncomplete()
 	}
 	c.run.mu.Lock()
 	defer c.run.mu.Unlock()
-	if c.started.IsZero() {
-		c.started = time.Now()
-		c.attempt++
+	if !c.executing {
+		return errors.New("RUN_ATTEMPT_NOT_RUNNING")
 	}
 	step.Attempt = c.attempt
 	raw, err := json.Marshal(step)
@@ -543,8 +593,8 @@ func (c *Cell) Step(step Step) error {
 // File writes a screenshot, tree or log for this cell and returns a path
 // relative to the run directory.
 func (c *Cell) File(name string, data []byte) (string, error) {
-	if c.err != nil {
-		return "", c.err
+	if !c.executing {
+		return "", errors.New("RUN_ATTEMPT_NOT_RUNNING")
 	}
 	clean := filepath.Clean(filepath.FromSlash(name))
 	if clean == "." || filepath.IsAbs(clean) || strings.HasPrefix(clean, ".."+string(filepath.Separator)) || clean == ".." {
@@ -567,7 +617,7 @@ func (c *Cell) File(name string, data []byte) (string, error) {
 func (c *Cell) result(status string, started time.Time) CellResult {
 	return CellResult{
 		CaseID: c.caseID, CasePath: c.casePath, TestID: c.testID, Title: c.title,
-		DeviceID: c.deviceID, Attempt: c.attempt, Status: status,
+		DeviceID: c.deviceID, Attempt: c.attempt, Status: status, EvidenceIncomplete: c.evidenceIncomplete,
 		StartedAt: started.UTC().Format(time.RFC3339Nano),
 	}
 }
@@ -584,8 +634,10 @@ func (c *Cell) Finish(status, reason string, failedStep int) error {
 	defer c.run.mu.Unlock()
 	started := c.started
 	if started.IsZero() {
+		// A queue decision records its own outcome without creating trace files.
 		started = time.Now()
 		c.attempt++
+		c.evidenceIncomplete = false
 	}
 	finished := time.Now()
 	row := c.result(status, started)
@@ -636,31 +688,108 @@ func validRunID(id string) error {
 // Terminal reports whether a run or cell status is final.
 func Terminal(status string) bool {
 	switch status {
-	case StatusPassed, StatusFailed, StatusSkipped, StatusCancelled:
+	case StatusPassed, StatusFailed, StatusSkipped, StatusCancelled, StatusUnstable, StatusBlocked, StatusInterrupted:
 		return true
 	}
 	return false
 }
 
-func deriveStatus(cells []CellResult) string {
-	latest := map[string]string{}
-	for _, cell := range cells {
-		latest[cell.CaseID+"\x00"+cell.DeviceID] = cell.Status
+// AggregateCells preserves the timing and paths of the selected attempt. A running attempt is
+// live; after completion the most recent failure is the representative trace.
+func AggregateCells(rows []CellResult) []CellResult {
+	indexes := make(map[CellRef]int)
+	cells := make([]CellResult, 0, len(rows))
+	for _, row := range rows {
+		key := CellRef{CaseID: row.CaseID, DeviceID: row.DeviceID}
+		idx, exists := indexes[key]
+		if !exists {
+			idx = len(cells)
+			indexes[key] = idx
+			cells = append(cells, CellResult{})
+		}
+		prev := cells[idx]
+		next := row
+		if exists && statusRank(prev.Status) > statusRank(row.Status) {
+			next = prev
+		}
+		next.Attempts = prev.Attempts + 1
+		next.PassedAttempts = prev.PassedAttempts
+		if row.Status == StatusPassed {
+			next.PassedAttempts++
+		}
+		next.EvidenceIncomplete = prev.EvidenceIncomplete || row.EvidenceIncomplete
+		cells[idx] = next
 	}
-	status := StatusPassed
-	skipped := 0
-	for _, value := range latest {
-		switch value {
-		case StatusFailed:
-			return StatusFailed
-		case StatusCancelled:
-			status = StatusCancelled
-		case StatusSkipped:
-			skipped++
+	for i, cell := range cells {
+		if cell.Status == StatusFailed && cell.PassedAttempts > 0 {
+			cells[i].Status = StatusUnstable
 		}
 	}
-	if len(latest) > 0 && skipped == len(latest) {
-		return StatusSkipped
+	return cells
+}
+
+// Matrix returns one row per planned cell, even before the first device is ready.
+func Matrix(record Record, rows []CellResult) []CellResult {
+	indexed := make(map[CellRef]CellResult)
+	for _, cell := range AggregateCells(rows) {
+		indexed[CellRef{CaseID: cell.CaseID, DeviceID: cell.DeviceID}] = cell
+	}
+	cells := make([]CellResult, 0, len(indexed))
+	for _, item := range record.Cases {
+		for _, device := range record.Devices {
+			if !slotSelected(record.Plan, item.CaseID, device) {
+				continue
+			}
+			cell, found := indexed[CellRef{CaseID: item.CaseID, DeviceID: device}]
+			if !found {
+				status := StatusQueued
+				if Terminal(record.Status) {
+					status = StatusInterrupted
+				}
+				cell = CellResult{CaseID: item.CaseID, CasePath: item.Path, Title: item.Title, TestID: item.TestID, DeviceID: device, Status: status}
+			}
+			cells = append(cells, cell)
+		}
+	}
+	return cells
+}
+
+func statusRank(status string) int {
+	switch status {
+	case StatusRunning:
+		return 8
+	case StatusFailed:
+		return 7
+	case StatusUnstable:
+		return 6
+	case StatusInterrupted:
+		return 5
+	case StatusBlocked:
+		return 4
+	case StatusCancelled:
+		return 3
+	case StatusPassed:
+		return 2
+	case StatusSkipped:
+		return 1
+	}
+	return 0
+}
+
+func NeedsRerun(status string) bool {
+	switch status {
+	case StatusFailed, StatusUnstable, StatusBlocked, StatusInterrupted:
+		return true
+	}
+	return false
+}
+
+func deriveStatus(rows []CellResult) string {
+	status := StatusSkipped
+	for _, cell := range AggregateCells(rows) {
+		if statusRank(cell.Status) > statusRank(status) {
+			status = cell.Status
+		}
 	}
 	return status
 }

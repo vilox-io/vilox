@@ -1,0 +1,80 @@
+package rundir
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"syscall"
+)
+
+// Workspaces may be shared by independent Engine instances. A run holds its
+// directory from creation to Finish. The OS releases it if the process dies.
+func lockRunDir(dir string) (*os.File, error) {
+	file, err := os.Open(dir)
+	if err != nil {
+		return nil, err
+	}
+	if err := syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		file.Close()
+		return nil, err
+	}
+	return file, nil
+}
+
+// Interrupt abandoned runs on a cold start, including runs that stopped
+// during cleanup after their last result. Never replay a device operation.
+func InterruptAbandoned(root string) error {
+	runs, err := List(root)
+	if err != nil {
+		return err
+	}
+	var issues []error
+	for _, item := range runs {
+		if item.Status != StatusRunning && item.Status != StatusQueued {
+			continue
+		}
+		err := interruptRun(root, item.RunID)
+		if err != nil && !errors.Is(err, syscall.EWOULDBLOCK) {
+			issues = append(issues, err)
+		}
+	}
+	return errors.Join(issues...)
+}
+
+func interruptRun(root, id string) error {
+	if err := validRunID(id); err != nil {
+		return err
+	}
+	lock, err := lockRunDir(filepath.Join(root, "runs", id))
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	run, err := Open(root, id)
+	if err != nil || Terminal(run.record.Status) {
+		return err
+	}
+	plan := run.Plan()
+	completed := map[CellRef]CellResult{}
+	for _, row := range run.cells {
+		completed[CellRef{CaseID: row.CaseID, DeviceID: row.DeviceID}] = row
+		run.record.EvidenceIncomplete = run.record.EvidenceIncomplete || row.EvidenceIncomplete
+	}
+	for _, item := range plan.Cases {
+		for _, device := range plan.Devices {
+			if !slotSelected(plan, item.CaseID, device) {
+				continue
+			}
+			last := completed[CellRef{CaseID: item.CaseID, DeviceID: device}]
+			if last.Attempt >= max(1, plan.Repeat) || last.Status == StatusSkipped || last.Status == StatusBlocked || last.Status == StatusCancelled {
+				continue
+			}
+			// Only the next unfinished attempt can have a partial trace.
+			run.cells = append(run.cells, CellResult{
+				CaseID: item.CaseID, CasePath: item.Path, Title: item.Title, TestID: item.TestID,
+				DeviceID: device, Attempt: last.Attempt + 1, Status: StatusInterrupted, Reason: "ENGINE_INTERRUPTED",
+			})
+		}
+	}
+	return run.Finish(StatusInterrupted)
+}

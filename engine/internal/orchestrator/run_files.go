@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"math/rand/v2"
 	"net/http"
@@ -260,7 +261,8 @@ func (o *Orchestrator) StartFiles(ctx context.Context, workspace string, request
 		environment = nil
 	}
 	plan := rundir.Plan{
-		Kind: kind, Order: order, Repeat: repeat, RerunOf: request.RerunOf,
+		Snapshot: o.runSnapshot(devices, definition),
+		Kind:     kind, Order: order, Repeat: repeat, RerunOf: request.RerunOf,
 		Cases: cases, Devices: append([]string{}, request.Devices...),
 		Cells:       append([]rundir.CellRef{}, request.Cells...),
 		App:         app,
@@ -456,7 +458,6 @@ func (o *Orchestrator) finishUnstartedCells(run *rundir.Run, reason string) {
 				continue
 			}
 			cell := run.Cell(item.CaseID, device)
-			cell.Begin()
 			_ = cell.Finish(rundir.StatusCancelled, reason, 0)
 		}
 	}
@@ -640,11 +641,11 @@ func (o *Orchestrator) FileRun(ctx context.Context, workspace, runID string) (ma
 	defer root.Close()
 	for i := range cells {
 		cell := &cells[i]
-		dir := filepath.Join(filepath.FromSlash(cell.CaseID), cell.DeviceID)
+		dir := rundir.AttemptPath(cell.CaseID, cell.DeviceID, cell.Attempt)
 		cell.StepsBytes = traceSize(root, filepath.Join(dir, "steps.jsonl"))
 		cell.FlowsBytes = traceSize(root, filepath.Join(dir, "flows.jsonl"))
 	}
-	attachments, err := scanRunAttachments(run)
+	attachments, err := scanRunAttachments(run, cells)
 	if err != nil {
 		return nil, err
 	}
@@ -655,10 +656,13 @@ func (o *Orchestrator) FileRun(ctx context.Context, workspace, runID string) (ma
 	if record.Phase != "" {
 		result["phase"] = record.Phase
 	}
-	if len(record.CaptureCleanupErrors) != 0 {
-		result["captureCleanupErrors"] = record.CaptureCleanupErrors
+	if record.EvidenceIncomplete {
+		result["evidenceIncomplete"] = true
 	}
-	return map[string]any{"run": record, "result": result, "matrix": cells, "asOf": record.FinishedAt}, nil
+	if len(record.CleanupErrors) != 0 {
+		result["cleanupErrors"] = record.CleanupErrors
+	}
+	return map[string]any{"run": record, "result": result, "matrix": rundir.Matrix(record, cells), "asOf": record.FinishedAt}, nil
 }
 
 // Trace files are created on their first append. Omit an unknown size so
@@ -686,29 +690,11 @@ type RunAttachment struct {
 // scanRunAttachments lists each cell's attachments directory. The step an
 // attachment belongs to is recovered from steps.jsonl, where the
 // artifact.attach step records the attachment name as its target.
-func scanRunAttachments(run *rundir.Run) (map[string][]RunAttachment, error) {
+func scanRunAttachments(run *rundir.Run, rows []rundir.CellResult) (map[string][]RunAttachment, error) {
 	out := map[string][]RunAttachment{}
-	// Walk planned cells rather than result rows: a running cell has no result
-	// yet but may already hold attachments, and a retried cell appends one row
-	// per attempt into the same directory.
-	type cellRef struct{ caseID, deviceID string }
-	cells := []cellRef{}
-	seen := map[string]bool{}
-	for _, item := range run.Plan().Cases {
-		for _, device := range run.Plan().Devices {
-			if !cellSelected(run, item.CaseID, device) {
-				continue
-			}
-			key := item.CaseID + "\x00" + device
-			if seen[key] {
-				continue
-			}
-			seen[key] = true
-			cells = append(cells, cellRef{item.CaseID, device})
-		}
-	}
-	for _, cell := range cells {
-		cellDir := filepath.Join(run.Dir(), filepath.FromSlash(cell.caseID), cell.deviceID)
+	for _, cell := range rows {
+		key := filepath.ToSlash(rundir.AttemptPath(cell.CaseID, cell.DeviceID, cell.Attempt))
+		cellDir := filepath.Join(run.Dir(), filepath.FromSlash(key))
 		dir := filepath.Join(cellDir, "attachments")
 		entries, err := os.ReadDir(dir)
 		if errors.Is(err, os.ErrNotExist) {
@@ -727,7 +713,6 @@ func scanRunAttachments(run *rundir.Run) (map[string][]RunAttachment, error) {
 				stepByName[step.Target] = step
 			}
 		}
-		key := cell.caseID + "/" + cell.deviceID
 		for _, entry := range entries {
 			if entry.IsDir() {
 				continue
@@ -825,10 +810,9 @@ func (o *Orchestrator) CancelFileRun(ctx context.Context, workspace, runID strin
 		o.runMu.Unlock()
 		return err
 	}
-	state := o.registerFileRun(workspace, run, workersup.Definition{})
 	o.runMu.Unlock()
-	o.finishUnstartedCells(run, "CANCELLED")
-	return state.finish(rundir.StatusCancelled)
+	// A different Engine may own this workspace. Only the registered owner can cancel.
+	return errors.New("RUN_NOT_OWNED")
 }
 
 func (o *Orchestrator) RerunFileRun(ctx context.Context, workspace, runID string, cells []RunCellRef, mode string) (string, error) {
@@ -913,12 +897,12 @@ func rerunSelection(run *rundir.Run, cells []RunCellRef) ([]string, []string, []
 		return paths, devices, selected, nil
 	}
 	last := map[string]string{}
-	for _, result := range run.Results() {
+	for _, result := range rundir.AggregateCells(run.Results()) {
 		last[result.CaseID+"\x00"+result.DeviceID] = result.Status
 	}
 	for _, item := range plan.Cases {
 		for _, device := range plan.Devices {
-			if last[item.CaseID+"\x00"+device] != rundir.StatusFailed {
+			if !rundir.NeedsRerun(last[item.CaseID+"\x00"+device]) {
 				continue
 			}
 			selector := runCaseSelector(item)
@@ -997,8 +981,26 @@ func archiveRunInputs(root string, run *rundir.Run, entries []string, definition
 	return rundir.StageInputsWorkspace(run.Dir())
 }
 
-// TriageFileRun reads one cell's steps.jsonl and failure evidence.
-func (o *Orchestrator) TriageFileRun(ctx context.Context, workspace, runID, cellID string) (map[string]any, error) {
+// A caller can select an exact attempt. The matrix default identifies a
+// failed attempt even when a later repetition passed.
+func selectAttempt(run *rundir.Run, cellID string, attempt int) (rundir.CellResult, error) {
+	caseID, deviceID := splitCellID(cellID)
+	if caseID == "" || deviceID == "" {
+		return rundir.CellResult{}, errors.New("RUN_CELL_ID_REQUIRED")
+	}
+	rows := run.Results()
+	if attempt == 0 {
+		rows = rundir.AggregateCells(rows)
+	}
+	for _, cell := range rows {
+		if cell.CaseID == caseID && cell.DeviceID == deviceID && (attempt == 0 || attempt == cell.Attempt) {
+			return cell, nil
+		}
+	}
+	return rundir.CellResult{}, errors.New("RUN_ATTEMPT_NOT_FOUND")
+}
+
+func (o *Orchestrator) TriageFileRun(ctx context.Context, workspace, runID, cellID string, attempt int) (map[string]any, error) {
 	w, err := o.Workspace(ctx, workspace)
 	if err != nil {
 		return nil, err
@@ -1007,49 +1009,30 @@ func (o *Orchestrator) TriageFileRun(ctx context.Context, workspace, runID, cell
 	if err != nil {
 		return nil, err
 	}
-	caseID, deviceID := splitCellID(cellID)
-	if caseID == "" || deviceID == "" {
-		return nil, errors.New("RUN_CELL_ID_REQUIRED")
+	cell, err := selectAttempt(run, cellID, attempt)
+	if err != nil {
+		return nil, err
 	}
-	cellDir := filepath.Join(run.Dir(), filepath.FromSlash(caseID), deviceID)
+	cellDir := filepath.Join(run.Dir(), rundir.AttemptPath(cell.CaseID, cell.DeviceID, cell.Attempt))
 	steps, err := readSteps(filepath.Join(cellDir, "steps.jsonl"))
 	if err != nil {
 		return nil, err
 	}
 	failedStep := -1
-	summary := "no failed step"
-	type stepReference struct {
-		attempt int
-		index   int
+	summary := cell.Reason
+	if summary == "" {
+		summary = "no failed step"
 	}
-	explained := map[stepReference]bool{}
 	for _, step := range steps {
-		if step.Status == rundir.StatusPassed && step.Attempt > 0 && step.Assertion != nil &&
-			step.Assertion.Kind == "rejection" && step.Assertion.RejectedStep != 0 {
-			explained[stepReference{attempt: step.Attempt, index: step.Assertion.RejectedStep}] = true
-		}
-	}
-	cell := lastCellResult(run, caseID, deviceID)
-	var failed *rundir.Step
-	for index := range steps {
-		step := &steps[index]
-		if (step.Status != rundir.StatusFailed && step.Error == "") || explained[stepReference{attempt: step.Attempt, index: step.Index}] {
+		if step.Index != cell.FailedStep || step.Attempt != cell.Attempt {
 			continue
 		}
-		if failed == nil {
-			failed = step
+		failedStep = step.Index
+		summary = strings.TrimSpace(step.Action + " " + step.Target)
+		if step.Error != "" {
+			summary += ": " + step.Error
 		}
-		if cell.Status == rundir.StatusFailed && cell.FailedStep > 0 && step.Index == cell.FailedStep && step.Attempt == cell.Attempt {
-			failed = step
-			break
-		}
-	}
-	if failed != nil {
-		failedStep = failed.Index
-		summary = failed.Action + " " + failed.Target
-		if failed.Error != "" {
-			summary += ": " + failed.Error
-		}
+		break
 	}
 	relative := func(name string) string {
 		file := filepath.Join(cellDir, name)
@@ -1060,7 +1043,7 @@ func (o *Orchestrator) TriageFileRun(ctx context.Context, workspace, runID, cell
 		return filepath.ToSlash(value)
 	}
 	return map[string]any{
-		"summary": summary, "failedStep": failedStep,
+		"summary": summary, "failedStep": failedStep, "attempt": cell.Attempt,
 		"evidence": map[string]any{
 			"cell": cellID, "screenshot": relative(fmt.Sprintf("step-%03d.jpg", failedStep)),
 			"tree":      relative(fmt.Sprintf("tree-%03d.json", failedStep)),
@@ -1138,7 +1121,7 @@ func (o *Orchestrator) ExportFileRun(ctx context.Context, workspace, runID strin
 	bundle := map[string]any{
 		"runId": runID, "kind": plan.Kind, "repeat": plan.Repeat, "rerunOf": plan.RerunOf,
 		"cases": exportedPlan.Cases, "devices": exportedPlan.Devices, "cells": exportedPlan.Cells, "appRef": plan.App,
-		"environment": plan.Environment, "scene": plan.Scene, "commits": plan.Commits,
+		"environment": plan.Environment, "scene": plan.Scene, "commits": plan.Commits, "snapshot": plan.Snapshot,
 	}
 	if plan.Order != "" {
 		bundle["order"] = plan.Order
@@ -1174,48 +1157,22 @@ func (o *Orchestrator) ExportFileRun(ctx context.Context, workspace, runID strin
 		}
 	}
 	record := run.Record()
-	result := fileResult{
+	result := rundir.Result{
 		RunID: run.ID(), Status: record.Status,
-		CaptureCleanupErrors: filterCaptureCleanupErrors(record.CaptureCleanupErrors, selectedDevices),
-		Cells:                results,
+		CleanupErrors: filterCleanupErrors(record.CleanupErrors, selectedDevices),
+		Cells:         results,
+	}
+	for _, row := range results {
+		if row.EvidenceIncomplete {
+			result.EvidenceIncomplete = true
+			break
+		}
 	}
 	resultRaw, err := json.MarshalIndent(result, "", "  ")
 	if err != nil {
 		return "", err
 	}
 	files["result/result.json"] = append(resultRaw, '\n')
-	for _, cell := range result.Cells {
-		dir := filepath.Join(run.Dir(), filepath.FromSlash(cell.CaseID), cell.DeviceID)
-		// Attachments are exported for every selected cell: a passing test
-		// attaches artifacts too. Other evidence files stay limited to failed
-		// cells, where they carry the reproduction.
-		attachDir := filepath.Join(dir, "attachments")
-		attachEntries, _ := os.ReadDir(attachDir)
-		for _, entry := range attachEntries {
-			if entry.IsDir() {
-				continue
-			}
-			data, err := os.ReadFile(filepath.Join(attachDir, entry.Name()))
-			if err != nil {
-				return "", err
-			}
-			files[path.Join("result", cell.CaseID, cell.DeviceID, "attachments", entry.Name())] = data
-		}
-		if cell.Status != rundir.StatusFailed {
-			continue
-		}
-		entries, _ := os.ReadDir(dir)
-		for _, entry := range entries {
-			if entry.IsDir() {
-				continue
-			}
-			data, err := os.ReadFile(filepath.Join(dir, entry.Name()))
-			if err != nil {
-				return "", err
-			}
-			files[path.Join("result", cell.CaseID, cell.DeviceID, entry.Name())] = data
-		}
-	}
 	scope := "all"
 	if len(cells) == 1 {
 		caseName := strings.ReplaceAll(path.Base(cells[0].CaseID), ".vilox.ts#", "-")
@@ -1234,24 +1191,17 @@ func (o *Orchestrator) ExportFileRun(ctx context.Context, workspace, runID strin
 	if err := os.MkdirAll(filepath.Dir(target), 0755); err != nil {
 		return "", err
 	}
-	if err := writeZip(target, files); err != nil {
+	if err := writeZip(target, files, run.Dir(), results); err != nil {
 		return "", err
 	}
 	return target, nil
 }
 
-type fileResult struct {
-	RunID                string              `json:"runId"`
-	Status               string              `json:"status"`
-	CaptureCleanupErrors map[string]string   `json:"captureCleanupErrors,omitempty"`
-	Cells                []rundir.CellResult `json:"cells"`
-}
-
-func filterCaptureCleanupErrors(values map[string]string, devices []string) map[string]string {
-	filtered := make(map[string]string, len(values))
-	for _, deviceID := range devices {
-		if code := values[deviceID]; code != "" {
-			filtered[deviceID] = code
+func filterCleanupErrors(values []contracts.RunCleanupError, devices []string) []contracts.RunCleanupError {
+	var filtered []contracts.RunCleanupError
+	for _, issue := range values {
+		if slices.Contains(devices, issue.DeviceID) {
+			filtered = append(filtered, issue)
 		}
 	}
 	return filtered
@@ -1352,7 +1302,50 @@ func frozenRunInputs(run *rundir.Run) (map[string][]byte, error) {
 	return files, nil
 }
 
-func writeZip(target string, files map[string][]byte) error {
+// Stream each attempt into the archive without collecting images in memory.
+// Full network bodies stay on the machine that captured them.
+func writeAttemptEvidence(writer *zip.Writer, runDir string, cell rundir.CellResult) error {
+	prefix := rundir.AttemptPath(cell.CaseID, cell.DeviceID, cell.Attempt)
+	dir := filepath.Join(runDir, prefix)
+	root, err := os.OpenRoot(dir)
+	if errors.Is(err, fs.ErrNotExist) && (cell.Status == rundir.StatusBlocked || cell.Status == rundir.StatusCancelled || cell.Status == rundir.StatusSkipped || cell.Status == rundir.StatusInterrupted) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	return fs.WalkDir(root.FS(), ".", func(name string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if entry.IsDir() {
+			if name != "." && name != "attachments" {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		if !entry.Type().IsRegular() {
+			return nil
+		}
+		if (name == "device.log" || name == "flows.jsonl") && cell.Status == rundir.StatusPassed && !cell.EvidenceIncomplete {
+			return nil
+		}
+		file, err := root.Open(name)
+		if err != nil {
+			return err
+		}
+		defer file.Close()
+		dst, err := writer.Create(path.Join("result", filepath.ToSlash(prefix), name))
+		if err != nil {
+			return err
+		}
+		_, err = io.Copy(dst, file)
+		return err
+	})
+}
+
+func writeZip(target string, files map[string][]byte, runDir string, results []rundir.CellResult) error {
 	directory := filepath.Dir(target)
 	temp, err := os.CreateTemp(directory, ".vilox-export-*.tmp")
 	if err != nil {
@@ -1375,6 +1368,12 @@ func writeZip(target string, files map[string][]byte) error {
 		}
 		if _, err = entry.Write(files[key]); err != nil {
 			writer.Close()
+			temp.Close()
+			return err
+		}
+	}
+	for _, cell := range results {
+		if err := writeAttemptEvidence(writer, runDir, cell); err != nil {
 			temp.Close()
 			return err
 		}

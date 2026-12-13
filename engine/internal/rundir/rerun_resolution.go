@@ -14,8 +14,9 @@ const (
 	RerunResolutionFailed = StatusFailed
 )
 
-// RerunResolution is the display-only outcome of one failed original run after
-// applying finished descendant reruns to the original case × device slots.
+// RerunResolution is the display-only outcome of one rerunnable original run
+// after applying finished descendant reruns to the original case × device
+// slots.
 type RerunResolution struct {
 	OriginalFailures  int    `json:"originalFailures"`
 	RecoveredFailures int    `json:"recoveredFailures"`
@@ -31,10 +32,11 @@ type rerunArchive struct {
 }
 
 type rerunSlotState struct {
-	status      string
-	attempt     int
-	finishedAt  time.Time
-	finishedRun string
+	result       CellResult
+	finishedAt   time.Time
+	runFinished  time.Time
+	runCreatedAt time.Time
+	finishedRun  string
 }
 
 type rerunResultScope struct {
@@ -87,7 +89,7 @@ func ApplyRerunResolutions(workspaceRoot string, summaries []Summary) {
 	}
 
 	for i := range summaries {
-		if summaries[i].RerunOf != "" || summaries[i].Status != StatusFailed {
+		if summaries[i].RerunOf != "" || !NeedsRerun(summaries[i].Status) {
 			continue
 		}
 		if len(children[summaries[i].RunID]) == 0 {
@@ -97,7 +99,7 @@ func ApplyRerunResolutions(workspaceRoot string, summaries []Summary) {
 		if !ok {
 			continue
 		}
-		originalFailures := failedOriginalSlots(root)
+		originalFailures := rerunOriginalSlots(root)
 		if len(originalFailures) == 0 {
 			continue
 		}
@@ -108,12 +110,14 @@ func ApplyRerunResolutions(workspaceRoot string, summaries []Summary) {
 			slots  map[CellRef]bool
 		}
 		pending := []pendingRerun{}
-		rootSlots := map[CellRef]bool{}
-		for cell := range originalFailures {
-			rootSlots[cell] = true
-		}
+		// Descendants inherit the full original matrix. Restricting the scope to
+		// original failures would let a descendant regression on a cell that
+		// passed initially disappear behind a successful recovery elsewhere.
+		rootSlots := rerunCellSet(root.cells)
 		for _, child := range children[summaries[i].RunID] {
-			pending = append(pending, pendingRerun{id: child, parent: summaries[i].RunID, slots: rootSlots})
+			pending = append(pending, pendingRerun{
+				id: child, parent: summaries[i].RunID, slots: rootSlots,
+			})
 		}
 		visitedEdges := map[rerunEdge]bool{}
 		relevant := []rerunResultScope{}
@@ -134,19 +138,26 @@ func ApplyRerunResolutions(workspaceRoot string, summaries []Summary) {
 				continue
 			}
 			for _, grandchild := range children[item.id] {
-				pending = append(pending, pendingRerun{id: grandchild, parent: item.id, slots: childSlots})
+				pending = append(pending, pendingRerun{
+					id: grandchild, parent: item.id, slots: childSlots,
+				})
 			}
 			finished, ok := archive(item.id)
 			if !ok {
 				continue
 			}
-			relevant = append(relevant, rerunResultScope{archive: finished, slots: childSlots})
+			relevant = append(relevant, rerunResultScope{
+				archive: finished,
+				slots:   childSlots,
+			})
 		}
 		if len(relevant) == 0 {
 			continue
 		}
 
-		if resolution := resolveOriginalFailures(root, originalFailures, relevant); resolution != nil {
+		if resolution := resolveRerunOutcome(
+			root, originalFailures, relevant,
+		); resolution != nil {
 			summaries[i].RerunResolution = resolution
 		}
 	}
@@ -189,85 +200,149 @@ func readRerunResult(runsRoot string, archive rerunArchive) rerunArchive {
 	if result.RunID != "" && result.RunID != archive.record.RunID {
 		return archive
 	}
-	archive.cells = result.Cells
+	archive.cells = aggregatePlannedCells(archive.record.Plan, result.Cells)
 	archive.resultValid = true
 	return archive
 }
 
-func failedOriginalSlots(root rerunArchive) map[CellRef]CellResult {
-	latest := map[CellRef]CellResult{}
-	for _, result := range root.cells {
-		if !verdictStatus(result.Status) || !slotSelected(root.record.Plan, result.CaseID, result.DeviceID) {
-			continue
-		}
-		cell := CellRef{CaseID: result.CaseID, DeviceID: result.DeviceID}
-		current, exists := latest[cell]
-		if !exists || rerunCellNewer(root, result, current) {
-			latest[cell] = result
+func aggregatePlannedCells(plan Plan, rows []CellResult) []CellResult {
+	planned := make([]CellResult, 0, len(rows))
+	for _, result := range rows {
+		if slotSelected(plan, result.CaseID, result.DeviceID) {
+			planned = append(planned, result)
 		}
 	}
+	return AggregateCells(planned)
+}
+
+func rerunOriginalSlots(root rerunArchive) map[CellRef]CellResult {
 	failed := map[CellRef]CellResult{}
-	for cell, result := range latest {
-		if result.Status == StatusFailed {
-			failed[cell] = result
+	for _, result := range root.cells {
+		if !NeedsRerun(result.Status) {
+			continue
 		}
+		failed[CellRef{
+			CaseID: result.CaseID, DeviceID: result.DeviceID,
+		}] = result
 	}
 	return failed
 }
 
-func resolveOriginalFailures(root rerunArchive, failed map[CellRef]CellResult, reruns []rerunResultScope) *RerunResolution {
-	merged := map[CellRef]rerunSlotState{}
-	qualified := false
-	for cell, result := range failed {
-		merged[cell] = rerunSlotState{
-			status:      StatusFailed,
-			attempt:     result.Attempt,
-			finishedAt:  cellFinishedAt(root, result),
-			finishedRun: root.record.RunID,
-		}
+func resolveRerunOutcome(
+	root rerunArchive,
+	originalFailures map[CellRef]CellResult,
+	reruns []rerunResultScope,
+) *RerunResolution {
+	states := map[CellRef]rerunSlotState{}
+	rootPassed := map[CellRef]bool{}
+	for _, result := range root.cells {
+		cell := CellRef{CaseID: result.CaseID, DeviceID: result.DeviceID}
+		states[cell] = rerunArchiveState(root, result)
+		rootPassed[cell] = result.Status == StatusPassed
 	}
+
+	attempted := false
 	for _, scope := range reruns {
 		for _, result := range scope.archive.cells {
 			cell := CellRef{CaseID: result.CaseID, DeviceID: result.DeviceID}
-			state, originalFailure := merged[cell]
-			if !originalFailure || !verdictStatus(result.Status) || !scope.slots[cell] {
+			current, exists := states[cell]
+			if !exists || !scope.slots[cell] ||
+				(!NeedsRerun(result.Status) && result.Status != StatusPassed) {
 				continue
 			}
-			qualified = true
-			if rerunCellStateNewer(scope.archive, result, state) {
-				merged[cell] = rerunSlotState{
-					status:      result.Status,
-					attempt:     result.Attempt,
-					finishedAt:  cellFinishedAt(scope.archive, result),
-					finishedRun: scope.archive.record.RunID,
-				}
+			attempted = true
+			if result.Status == StatusPassed &&
+				!rerunRecoveryTrusted(scope.archive, result) {
+				continue
+			}
+			candidate := rerunArchiveState(scope.archive, result)
+			if rerunStateNewer(candidate, current) {
+				states[cell] = candidate
 			}
 		}
 	}
-
-	if !qualified {
+	if !attempted {
 		return nil
 	}
+
 	recovered := 0
-	for cell := range failed {
-		state := merged[cell]
-		if state.status == StatusPassed {
+	for cell := range originalFailures {
+		if states[cell].result.Status == StatusPassed {
 			recovered++
 		}
 	}
+	regressed := false
+	for cell, passed := range rootPassed {
+		if passed && states[cell].result.Status != StatusPassed {
+			regressed = true
+			break
+		}
+	}
 	status := RerunResolutionFailed
-	if recovered == len(failed) {
+	if recovered == len(originalFailures) && !regressed {
 		status = RerunResolutionPassed
 	}
 	return &RerunResolution{
-		OriginalFailures:  len(failed),
+		OriginalFailures:  len(originalFailures),
 		RecoveredFailures: recovered,
 		Status:            status,
 	}
 }
 
-func verdictStatus(status string) bool {
-	return status == StatusPassed || status == StatusFailed
+func rerunRecoveryTrusted(archive rerunArchive, result CellResult) bool {
+	if result.EvidenceIncomplete {
+		return false
+	}
+	if archive.record.Status == StatusInterrupted ||
+		archive.record.Status == StatusCancelled {
+		return false
+	}
+	repeat := archive.record.Repeat
+	if repeat < 1 {
+		repeat = 1
+	}
+	if result.PassedAttempts < repeat {
+		return false
+	}
+	for _, cleanup := range archive.record.CleanupErrors {
+		if cleanup.DeviceID == result.DeviceID {
+			return false
+		}
+	}
+	return true
+}
+
+func rerunArchiveState(archive rerunArchive, result CellResult) rerunSlotState {
+	return rerunSlotState{
+		result:       result,
+		finishedAt:   cellFinishedAt(archive, result),
+		runFinished:  parseRerunTime(archive.record.FinishedAt),
+		runCreatedAt: parseRerunTime(archive.record.CreatedAt),
+		finishedRun:  archive.record.RunID,
+	}
+}
+
+func rerunStateNewer(candidate, current rerunSlotState) bool {
+	if !candidate.finishedAt.Equal(current.finishedAt) {
+		return candidate.finishedAt.After(current.finishedAt)
+	}
+	if !candidate.runFinished.Equal(current.runFinished) {
+		return candidate.runFinished.After(current.runFinished)
+	}
+	if !candidate.runCreatedAt.Equal(current.runCreatedAt) {
+		return candidate.runCreatedAt.After(current.runCreatedAt)
+	}
+	return candidate.finishedRun > current.finishedRun
+}
+
+func rerunCellSet(cells []CellResult) map[CellRef]bool {
+	selected := map[CellRef]bool{}
+	for _, result := range cells {
+		selected[CellRef{
+			CaseID: result.CaseID, DeviceID: result.DeviceID,
+		}] = true
+	}
+	return selected
 }
 
 func rerunScopeSlots(slots map[CellRef]bool, plan Plan) map[CellRef]bool {
@@ -303,28 +378,6 @@ func slotSelected(plan Plan, caseID, deviceID string) bool {
 		}
 	}
 	return false
-}
-
-func rerunCellNewer(archive rerunArchive, candidate, current CellResult) bool {
-	candidateFinished, currentFinished := cellFinishedAt(archive, candidate), cellFinishedAt(archive, current)
-	if !candidateFinished.Equal(currentFinished) {
-		return candidateFinished.After(currentFinished)
-	}
-	if candidate.Attempt != current.Attempt {
-		return candidate.Attempt > current.Attempt
-	}
-	return candidate.StartedAt > current.StartedAt
-}
-
-func rerunCellStateNewer(archive rerunArchive, candidate CellResult, current rerunSlotState) bool {
-	candidateFinished := cellFinishedAt(archive, candidate)
-	if !candidateFinished.Equal(current.finishedAt) {
-		return candidateFinished.After(current.finishedAt)
-	}
-	if archive.record.RunID == current.finishedRun && candidate.Attempt != current.attempt {
-		return candidate.Attempt > current.attempt
-	}
-	return archive.record.RunID > current.finishedRun
 }
 
 func cellFinishedAt(archive rerunArchive, result CellResult) time.Time {

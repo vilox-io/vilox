@@ -251,6 +251,7 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 		return e
 	}
 	if taken == nil {
+		interruptAbandonedRuns(ctx, db)
 		if e = startup.run(ctx, "network.mac-proxy", func(ctx context.Context) error {
 			return netplane.RestoreMacSystemProxy(ctx, c.root)
 		}); e != nil {
@@ -258,6 +259,7 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 		}
 	}
 	orch := orchestrator.New(db, a, ev, n, supervisor)
+	orch.RuntimeVersion, orch.RuntimeBuildID = version, buildID
 	orch.SetProviders(ps)
 	orch.SetWebViews(web)
 	orch.Protocol = protocolSources

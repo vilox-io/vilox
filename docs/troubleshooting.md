@@ -89,7 +89,11 @@ Apple 拒绝启动已安装的执行器。在 iPhone 的「设置 → 通用 →
 vilox run get --workspace WORKSPACE_ID --run-id RUN_ID
 ```
 
-`result.captureCleanupErrors` 按 `deviceId` 列出错误码。没有更具体的错误码时记录 `CAPTURE_CLEANUP_FAILED`。0.1.0 源码构建显示「收尾中」（`phase: finishing`）时，等运行结束后再核对。手动抓包则看「停止抓包失败」提示或 `capture stop` 返回的错误。
+`result.cleanupErrors` 是数组，每项为
+`{deviceId, resource, code}`，`resource` 是 `app`、`webview` 或
+`capture`。任一项存在都代表收尾失败，即使用例全部通过也不能验收。
+显示「收尾中」（`phase: finishing`）时，等运行结束后再核对。手动抓包则看
+「停止抓包失败」提示或 `capture stop` 返回的错误。
 
 | 出错的设备 | 核对位置和错误含义 |
 | --- | --- |
@@ -98,7 +102,8 @@ vilox run get --workspace WORKSPACE_ID --run-id RUN_ID
 | 鸿蒙 | 在原 WLAN 详情里核对代理。`HARMONY_PROXY_RESTORE_NETWORK_CHANGED` 表示已切换网络，`HARMONY_PROXY_RESTORE_NOT_APPLIED` 表示读回时仍是抓包地址。 |
 | iOS 模拟器 | 用 `scutil --proxy` 核对 Mac 的 HTTP、HTTPS 和 SOCKS 代理。若仍指向 Vilox，按[恢复 Mac 代理](#恢复-mac-代理)处理。 |
 
-核对时保留抓包前的代理信息和用户后来设置的新值。若问题持续，记录 `runId`、`deviceId` 和错误码。
+核对时保留抓包前的代理信息和用户后来设置的新值。若问题持续，记录
+`runId`、`deviceId`、`resource` 和 `code`。
 
 ### `CAPTURE_OWNER_CONFLICT` / `CAPTURE_WORKSPACE_CONFLICT`
 

@@ -8,6 +8,11 @@
 - [快速入门](quickstart.md)用自己的 Android APK 跑第一条用例，并在 Studio 中查看结果。
 - [Vilox Lab](../lab/README.md)提供样例 App、本地测试后端和可运行的验收用例。
 
+## 产品设计与验收
+
+- [产品路线](product/README.md)与[视觉和交互](design/visual-and-interaction.md)说明各阶段解决的用户问题。
+- [架构决策](architecture/decisions.md)与[验收标准](product/acceptance.md)说明状态语义、证据归属和验证方法。
+
 ## 功能指南
 
 - [设备接入](devices.md)介绍连接方式、执行器准备和 CA 状态。

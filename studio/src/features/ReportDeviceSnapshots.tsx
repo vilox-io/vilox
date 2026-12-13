@@ -1,35 +1,36 @@
-import type { RunCell, RunPlan, DeviceLike } from "../run-submission";
-import { deviceName, runDeviceIds } from "../run-submission";
-import { deviceSummaryLine } from "../device-display";
+import type { RunCell, RunPlan } from "../run-submission";
+import { platformLabel } from "../device-display";
 import { Badge } from "../ui";
+import { countCells } from "./LiveRun";
 
-export function ReportDeviceSnapshots({
-  run,
-  devices,
-  cells,
-}: {
-  run: RunPlan;
-  devices: readonly DeviceLike[];
-  cells: RunCell[];
-}) {
-  const ids = runDeviceIds(run);
-  const allIds = [...ids, ...cells.map(cell => cell.deviceId)]
-    .filter((value, index, all) => !!value && all.indexOf(value) === index);
-  if (!allIds.length) return <p className="s4-muted">这次运行没有记录设备。</p>;
+const connectionLabels: Record<string, string> = { network: "无线", usb: "USB", local: "本机" };
+
+export function ReportDeviceSnapshots({ run, cells }: { run: RunPlan; cells: RunCell[] }) {
+  if (!run.snapshot) return <p className="s4-muted">本次运行没有保存设备快照。</p>;
+  const { runtime, devices } = run.snapshot;
   return (
     <div className="s4-device-facts">
-      {allIds.map(deviceId => {
-        const device = devices.find(item => item.deviceId === deviceId);
-        const deviceCells = cells.filter(cell => cell.deviceId === deviceId);
-        const failed = deviceCells.filter(cell => cell.status === "failed").length;
-        const passed = deviceCells.filter(cell => cell.status === "passed").length;
+      <dl className="s4-runtime-facts">
+        <dt>Engine</dt><dd>{runtime.version} <code>{runtime.buildId}</code></dd>
+        <dt>契约</dt><dd><code>{runtime.schemaHash}</code></dd>
+      </dl>
+      {devices.map(device => {
+        const counts = countCells(cells.filter(cell => cell.deviceId === device.deviceId));
+        const issues = counts.unstable + counts.blocked + counts.interrupted;
+        const facts = [platformLabel(device.platform), device.osVersion,
+          device.kind === "physical" ? "真机" : "模拟器",
+          device.connection && connectionLabels[device.connection]].filter(Boolean);
         return (
-          <div className="s4-device-fact" key={deviceId}>
+          <div className="s4-device-fact" key={device.deviceId}>
             <div className="s4-device-fact-head">
-              <strong>{deviceName(deviceId, devices)}</strong>
-              {failed ? <Badge tone="err">{failed} 失败</Badge> : <Badge tone="ok">{passed} 通过</Badge>}
+              <strong>{device.model || device.deviceId}</strong>
+              {counts.passed > 0 && <Badge tone="ok">{counts.passed} 通过</Badge>}
+              {counts.failed > 0 && <Badge tone="err">{counts.failed} 失败</Badge>}
+              {issues > 0 && <Badge tone="warn">{issues} 需复核</Badge>}
             </div>
-            <p>{deviceSummaryLine(device, true)}</p>
+            <p>{facts.join(" · ")}</p>
+            {device.app?.id && <p>{device.app.id}</p>}
+            {device.app?.declaredArtifact && <p>声明的安装包 · {device.app.declaredArtifact}</p>}
           </div>
         );
       })}

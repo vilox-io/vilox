@@ -6,19 +6,19 @@ import { getRun, type RunCell } from "../../run-submission";
 
 interface CellRow {
   id: string;
+  cellId: string;
+  attempt: number;
   label: string;
   failedStep?: number;
 }
 
 function cellsOf(cells: RunCell[] | undefined, casePath = ""): CellRow[] {
-  return (cells ?? []).flatMap((cell, index) => {
-    const caseId = cell.caseId ?? "";
-    const deviceId = cell.deviceId ?? "";
-    const rowPath = cell.casePath ?? caseId.split("#")[0];
-    if (casePath && caseId && rowPath !== casePath) return [];
-    const id = [caseId, deviceId].filter(Boolean).join("/") || `cell-${index}`;
-    const label = [caseId && caseId.split("/").pop(), deviceId].filter(Boolean).join(" · ") || `格 ${index + 1}`;
-    return [{ id, label, failedStep: cell.failedStep && cell.failedStep > 0 ? cell.failedStep : undefined }];
+  return (cells ?? []).flatMap(cell => {
+    if (!cell.attempt || (cell.casePath ?? cell.caseId.split("#")[0]) !== casePath) return [];
+    if (cell.status !== "passed" && cell.status !== "failed") return [];
+    const cellId = `${cell.caseId}/${cell.deviceId}`;
+    const label = `${cell.title || cell.caseId} · ${cell.deviceId} · 第 ${cell.attempt} 次`;
+    return [{ id: `${cellId}/${cell.attempt}`, cellId, attempt: cell.attempt, label, failedStep: cell.failedStep }];
   });
 }
 
@@ -59,11 +59,10 @@ export function BaselineDialog({
       .then(value => {
         if (!active) return;
         setRun(value);
-        const result = value.result as { cells?: RunCell[] } | null | undefined;
-        const first = cellsOf(result?.cells, path)[0];
+        const first = cellsOf(value.result?.cells, path)[0];
         if (first) {
           setCellId(first.id);
-          setStep(String(first.failedStep ?? 0));
+          setStep(String(first.failedStep || 1));
         }
       })
       .catch(cause => {
@@ -76,21 +75,22 @@ export function BaselineDialog({
   }, [open, runId, workspace, online, path]);
 
   const cells = useMemo(
-    () => cellsOf((run?.result as { cells?: RunCell[] } | null | undefined)?.cells, path),
+    () => cellsOf(run?.result?.cells, path),
     [run, path],
   );
 
   async function save() {
-    if (!runId || !cellId || saving) return;
+    const selected = cells.find(cell => cell.id === cellId);
+    if (!runId || !selected || saving) return;
     const parsed = Number(step);
-    if (!Number.isInteger(parsed) || parsed < 0) {
-      setError("步骤序号必须是非负整数。");
+    if (!Number.isInteger(parsed) || parsed < 1) {
+      setError("步骤序号必须是正整数。");
       return;
     }
     setSaving(true);
     setError("");
     try {
-      const result = await caseApi.baseline(workspace, path, runId, cellId, parsed);
+      const result = await caseApi.baseline(workspace, path, runId, selected.cellId, parsed, selected.attempt);
       onSaved(result.file);
       onClose();
     } catch (cause) {
@@ -131,7 +131,7 @@ export function BaselineDialog({
               <select value={cellId} onChange={event => {
                 setCellId(event.target.value);
                 const cell = cells.find(item => item.id === event.target.value);
-                if (cell?.failedStep !== undefined) setStep(String(cell.failedStep));
+                setStep(String(cell?.failedStep || 1));
               }}>
                 {cells.length
                   ? cells.map(cell => <option key={cell.id} value={cell.id}>{cell.label}</option>)
@@ -139,7 +139,7 @@ export function BaselineDialog({
               </select>
             </Field>
             <Field label="步骤" hint="失败步骤或任意已截图的步骤序号">
-              <input type="number" min={0} value={step} onChange={event => setStep(event.target.value)} />
+              <input type="number" min={1} value={step} onChange={event => setStep(event.target.value)} />
             </Field>
           </>
         )}

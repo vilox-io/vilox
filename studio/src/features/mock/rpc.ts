@@ -7,6 +7,7 @@ import type {
   NetworkCA,
   NetworkEnvironmentStatus,
   NetworkFlowSummary,
+  RunFlowCell,
 } from "../../generated/protocol";
 
 export interface CaptureStart {
@@ -27,11 +28,7 @@ export type CaptureFlowSummary = Omit<NetworkFlowSummary, "urlPreview" | "method
 
 export type CaptureFlow = Flow;
 
-export interface RunFlowCell {
-  runId: string;
-  caseId: string;
-  deviceId: string;
-}
+export type { RunFlowCell };
 
 export interface MockList {
   rules: MockRule[];

@@ -117,7 +117,9 @@ func (o *Orchestrator) ExecuteCell(ctx context.Context, job CellJob) error {
 		attemptID:     attemptID, observations: map[string]contracts.Observation{}, failures: map[int]attemptFailure{},
 		recordings: map[string]*networkRecordingState{},
 	}
-	job.Cell.BeginExecution()
+	if err := job.Cell.BeginExecution(); err != nil {
+		return err
+	}
 	o.Authority.DescribeDeviceRun(c.device.DeviceID, c.runID, c.casePath, job.Cell.CaseID())
 	cellRef := c.cellRef()
 	o.publishRunUpdated(c.workspaceID, c.runID, rundir.StatusRunning, cellRef)
@@ -138,18 +140,21 @@ func (o *Orchestrator) ExecuteCell(ctx context.Context, job CellJob) error {
 	o.stepTraces.Store(attemptID, c)
 	defer o.stepTraces.Delete(attemptID)
 
-	status, reason := rundir.StatusFailed, ""
+	status, reason := rundir.StatusBlocked, ""
 	defer func() {
 		c.closeFlows()
 		if o.WebViews != nil {
 			if err := o.WebViews.CloseAttempt(context.WithoutCancel(ctx), c.workspaceID, c.attemptID); err != nil {
-				slog.Warn("close attempt webviews", "runId", c.runID, "caseId", job.Cell.CaseID(), "deviceId", c.device.DeviceID, "error", err)
+				recordCleanupFailure(job.Run, c.device.DeviceID, "webview", err)
 			}
 		}
 		c.dropEvidence()
 		c.traceMu.Lock()
 		c.traceClosed = true
 		c.traceMu.Unlock()
+		if status == rundir.StatusBlocked && ctx.Err() != nil {
+			status, reason = rundir.StatusCancelled, "CANCELLED"
+		}
 		finalStatus, finalReason, failedStep := c.stepVerdict(status, reason)
 		if err := job.Cell.Finish(finalStatus, finalReason, failedStep); err != nil {
 			slog.Error("finish run cell", "runId", c.runID, "caseId", job.Cell.CaseID(), "deviceId", c.device.DeviceID, "error", err)
@@ -277,16 +282,19 @@ func (c *cellRun) archiveFlow(flow netplane.Flow) {
 	summary, err := json.Marshal(flow.Summary())
 	if err != nil {
 		c.flowMu.Unlock()
+		c.cell.MarkEvidenceIncomplete()
 		slog.Error("encode run flow summary", "runId", c.runID, "flowId", flow.FlowID, "error", err)
 		return
 	}
 	detail, detailErr := flow.MarshalArtifact()
 	if detailErr != nil {
+		c.cell.MarkEvidenceIncomplete()
 		slog.Error("encode run flow detail", "runId", c.runID, "flowId", flow.FlowID, "error", detailErr)
 	}
 	err = c.cell.WriteFlow(flow.FlowID, summary, detail)
 	c.flowMu.Unlock()
 	if err != nil {
+		c.cell.MarkEvidenceIncomplete()
 		slog.Error("write run flow", "runId", c.runID, "flowId", flow.FlowID, "error", err)
 		return
 	}

@@ -121,7 +121,31 @@ def run(args, output):
                 sys.stdout.write(completed.stdout)
             if completed.returncode:
                 return completed.returncode
-            return 0 if json.loads(completed.stdout)["result"]["status"] == "passed" else 1
+            response = json.loads(completed.stdout)
+            run = response.get("run") or {}
+            result = response.get("result") or {}
+            status = result.get("status")
+            matrix = response.get("matrix") or []
+            cleanup_errors = result.get("cleanupErrors") or run.get("cleanupErrors") or []
+            incomplete = result.get("evidenceIncomplete") or run.get("evidenceIncomplete")
+            accepted = (
+                status == "passed"
+                and run.get("status") == status
+                and bool(matrix)
+                and all(
+                    cell["status"] == "passed"
+                    and cell["passedAttempts"] == run["repeat"]
+                    and not cell.get("evidenceIncomplete")
+                    for cell in matrix
+                )
+                and not incomplete
+                and not cleanup_errors
+            )
+            if not accepted:
+                print(json.dumps({"accepted": False, "status": status,
+                                  "evidenceIncomplete": bool(incomplete), "cleanupErrors": cleanup_errors}), file=sys.stderr)
+                return 1
+            return 0
         finally:
             if backend.poll() is None:
                 backend.terminate()

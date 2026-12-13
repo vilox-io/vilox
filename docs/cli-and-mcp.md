@@ -45,6 +45,55 @@ macOS 的登录服务使用 `vilox service install`、`vilox service status` 和
 
 已选择工作区时，Studio 的「设置 → 环境变量」可增删工作区变量。CLI 使用 `vilox env vars get` 查看变量名和设置状态，使用 `vilox env vars set` 写入。Engine 使用的本机 SDK 路径由启动环境提供，详见[设备文档](devices.md)。
 
+## 运行矩阵与历史
+
+`run start` 返回 `runId`。加 `--wait` 时，CLI 轮询 `run.get` 直到运行进入终态，但不会自动复跑失败格。
+
+```sh
+vilox run start --cases '["cases/example.vilox.ts"]' --device-ids '["DEVICE_ID"]' --wait
+vilox run get --run-id RUN_ID
+```
+
+`--repeat 2` 在同一格安排两次执行。两次之间退出被测 App，保留应用数据。用例声明重置策略时执行该策略。`run.get` 返回运行计划、逐次记录和结果矩阵。
+
+- `run` 是运行计划与来源快照，包含用例、设备、App、环境、场景、提交和运行时快照。重新打开历史运行读取归档时，不依赖当前工作区里的同名文件。
+- `result.status` 是整个运行的状态。`result.cells` 是原始 attempt 行，同一格执行多次就有多行，`attempt` 从 1 开始。磁盘上的 `result.json` 只写终态行，`run.get` 还会补入当前 Engine 仍在执行的 attempt。
+- `matrix` 是每个 `caseId` 与 `deviceId` 组合的一行聚合。`attempts` 和 `passedAttempts` 给出尝试总数与通过数，其他字段来自矩阵选中的代表 attempt。同格既有通过又有失败时，聚合状态为 `unstable`。
+- `result.attachments` 按 `<caseId>/<deviceId>/attempts/<三位 attempt>` 分组。`stepsBytes`、`flowsBytes` 和 `evidenceIncomplete` 描述选中 attempt 或整格的实时证据状态。
+
+运行和格共用以下状态。`queued`、`running` 不是终态，其余为终态。
+
+| 状态 | 含义 |
+| --- | --- |
+| `passed` / `failed` | 通过或业务失败。 |
+| `unstable` | 同一格同时有通过和失败 attempt。 |
+| `blocked` | 设备准备、应用安装、抓包或必要上游等前置条件未满足。 |
+| `interrupted` | 执行所有权丢失或运行在收尾前意外结束。 |
+| `skipped` / `cancelled` | 平台不适用，或由用户取消。 |
+
+`cleanupErrors` 按设备记录 App、WebView 和抓包的收尾错误码。即使业务通过，也要核对该数组和证据缺失标记 `evidenceIncomplete`。
+
+### 复跑、查看历史源码与导出
+
+复跑创建新运行，原运行的 `status`、attempt 和证据保持不变。
+
+```sh
+vilox run rerun --run-id RUN_ID
+vilox run rerun --run-id RUN_ID --mode current
+vilox run rerun --run-id RUN_ID --cells '[{"caseId":"cases/example.vilox.ts#TEST_ID","deviceId":"DEVICE_ID"}]'
+```
+
+`--mode reproduce` 是默认值，从原运行归档恢复冻结的 Worker 快照、用例源码、数据文件、baseline、Mock 和绑定的资源修订。`--mode current` 从当前工作区重新收集源码并解析绑定，沿用原运行的格选择、重复次数、顺序、应用、场景和环境参数。省略 `cells` 时，复跑所有聚合为 `failed`、`unstable`、`interrupted` 或 `blocked` 的格。指定的 `caseId` 必须使用运行中显示的 `路径#testId`。
+
+`run export` 返回 `.vilox.zip` 的本地 `path`，其中包含复现所需的运行计划、冻结输入、绑定和结果证据。省略 `cells` 时导出所有结果格。各次执行的步骤、截图、界面树与附件随包导出。设备日志和流量摘要仅随未通过或缺证的执行导出，流量正文保留在本机。
+
+```sh
+vilox run export --run-id RUN_ID
+vilox run import --file path/to/run.vilox.zip
+```
+
+导入把包发布到当前工作区的 `imported/`，返回 `runId`、`caseIds` 和 `mocks`，不会执行安装、运行或代理写入。MCP 使用同一个 `vilox_run` 工具，对应 action 为 `get`、`rerun`、`export` 和 `import`，字段与 CLI 相同。
+
 ## 退出码
 
 错误输出是 JSON（`error.code` + `message`），退出码按错误分类：64 是用法/参数类，77 是权限类（`FORBIDDEN`/`HUMAN_REQUIRED`），130 是取消，69/70/75 是 Engine 与运行状态类。完整错误码见 [troubleshooting.md](troubleshooting.md)。

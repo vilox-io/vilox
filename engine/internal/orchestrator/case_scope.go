@@ -138,32 +138,21 @@ func (o *Orchestrator) qualificationMarks(ctx context.Context, workspace string)
 		if err != nil {
 			return nil, err
 		}
-		results := run.Results()
-		files := map[string][]rundir.Case{}
+		matrix := rundir.Matrix(run.Record(), run.Results())
+		complete := summary.Status == rundir.StatusPassed && !summary.EvidenceIncomplete && len(summary.CleanupErrors) == 0
+		files := make(map[string]bool)
 		for _, item := range run.Plan().Cases {
-			if _, exists := marks[item.Path]; exists {
-				continue
-			}
-			files[item.Path] = append(files[item.Path], item)
+			files[item.Path] = complete
 		}
-		for name, items := range files {
-			cells := 0
-			verified := summary.Status == rundir.StatusPassed
-			for _, item := range items {
-				for _, result := range results {
-					if result.CaseID != item.CaseID {
-						continue
-					}
-					cells++
-					if result.Status != rundir.StatusPassed {
-						verified = false
-					}
-				}
+		for _, cell := range matrix {
+			if cell.Status != rundir.StatusPassed || cell.EvidenceIncomplete || cell.PassedAttempts != run.Plan().Repeat {
+				files[cell.CasePath] = false
 			}
-			if cells == 0 {
-				verified = false
+		}
+		for name, verified := range files {
+			if _, exists := marks[name]; !exists {
+				marks[name] = caseMarks{verified: verified && len(matrix) > 0, lastRunID: summary.RunID}
 			}
-			marks[name] = caseMarks{verified: verified, lastRunID: summary.RunID}
 		}
 	}
 	return marks, nil
@@ -433,6 +422,7 @@ func (o *Orchestrator) ExecuteRecordingPrefix(ctx context.Context, workspace, or
 	if err != nil {
 		return err
 	}
+	defer run.Finish("")
 	release, err := o.Authority.AcquireDevice(deviceID, "recording-prefix")
 	if err != nil {
 		return err

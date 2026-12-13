@@ -9,34 +9,18 @@ import (
 
 	"github.com/vilox-io/vilox/engine/internal/client"
 	"github.com/vilox-io/vilox/engine/internal/errs"
+	"github.com/vilox-io/vilox/engine/internal/rundir"
 )
 
 var errRunResponseInvalid = errors.New("RUN_RESPONSE_INVALID")
 
-func runStatus(value map[string]any) string {
-	if status, _ := value["status"].(string); status != "" {
-		return status
-	}
-	return ""
-}
-
 func runFinished(raw json.RawMessage) bool {
 	var payload struct {
-		Run    map[string]any `json:"run"`
-		Result map[string]any `json:"result"`
+		Run struct {
+			Status string `json:"status"`
+		} `json:"run"`
 	}
-	if json.Unmarshal(raw, &payload) != nil {
-		return false
-	}
-	status := runStatus(payload.Run)
-	if status == "" {
-		status = runStatus(payload.Result)
-	}
-	switch status {
-	case "passed", "failed", "skipped", "cancelled":
-		return true
-	}
-	return false
+	return json.Unmarshal(raw, &payload) == nil && rundir.Terminal(payload.Run.Status)
 }
 
 func waitForRun(ctx context.Context, c *client.Client, workspace string, result json.RawMessage) (json.RawMessage, error) {

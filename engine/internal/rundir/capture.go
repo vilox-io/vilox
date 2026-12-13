@@ -4,26 +4,22 @@ import (
 	"bufio"
 	"bytes"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/vilox-io/vilox/engine/contracts"
 )
 
-type FlowCell struct {
-	RunID    string `json:"runId"`
-	CaseID   string `json:"caseId"`
-	DeviceID string `json:"deviceId"`
-}
-
 var ErrRunFlowDetailUnavailable = errors.New("RUN_FLOW_DETAIL_UNAVAILABLE")
 
 func (c *Cell) WriteFlow(flowID string, summary, detail []byte) error {
-	if c.err != nil {
-		return c.err
+	if !c.executing {
+		return errors.New("RUN_ATTEMPT_NOT_RUNNING")
 	}
 	var detailErr error
 	if len(detail) != 0 {
@@ -42,19 +38,20 @@ func (c *Cell) WriteFlow(flowID string, summary, detail []byte) error {
 	return errors.Join(detailErr, err)
 }
 
-func ReadFlowArtifact(workspaceRoot string, cell FlowCell, flowID string) ([]byte, error) {
+func ReadFlowArtifact(workspaceRoot string, cell contracts.RunFlowCell, flowID string) ([]byte, error) {
 	if err := validRunID(cell.RunID); err != nil {
 		return nil, err
 	}
-	if cell.CaseID == "." || !fs.ValidPath(cell.CaseID) || !flowPathComponent(cell.DeviceID) || !flowPathComponent(flowID) {
+	if cell.CaseID == "." || !fs.ValidPath(cell.CaseID) || !flowPathComponent(cell.DeviceID) || !flowPathComponent(flowID) || cell.Attempt < 1 {
 		return nil, errors.New("RUN_FLOW_REFERENCE_INVALID")
 	}
+	cellPath := AttemptPath(cell.CaseID, cell.DeviceID, int(cell.Attempt))
 	root, err := os.OpenRoot(workspaceRoot)
 	if err != nil {
 		return nil, err
 	}
 	defer root.Close()
-	raw, err := root.ReadFile(filepath.Join("runs", cell.RunID, filepath.FromSlash(cell.CaseID), cell.DeviceID, "flows", flowID+".json"))
+	raw, err := root.ReadFile(filepath.Join("runs", cell.RunID, filepath.FromSlash(cellPath), "flows", flowID+".json"))
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, ErrRunFlowDetailUnavailable
 	}
@@ -92,42 +89,60 @@ func RecentFlows(workspaceRoot string, limit int) ([]contracts.NetworkFlowSummar
 				if !flowPathComponent(deviceID) {
 					return nil, errors.New("RUN_FLOW_REFERENCE_INVALID")
 				}
-				path := filepath.Join("runs", item.RunID, filepath.FromSlash(testCase.CaseID), deviceID, "flows.jsonl")
-				file, err := root.Open(path)
+				dir := filepath.Join("runs", item.RunID, filepath.FromSlash(testCase.CaseID), deviceID, "attempts")
+				entries, err := fs.ReadDir(root.FS(), filepath.ToSlash(dir))
 				if errors.Is(err, fs.ErrNotExist) {
 					continue
 				}
 				if err != nil {
 					return nil, err
 				}
-				reader := bufio.NewReader(file)
-				for {
-					line, readErr := reader.ReadBytes('\n')
-					if readErr == io.EOF {
-						break
+				for _, entry := range entries {
+					attempt, err := strconv.Atoi(entry.Name())
+					if !entry.IsDir() || err != nil || attempt < 1 || fmt.Sprintf("%03d", attempt) != entry.Name() {
+						continue
 					}
-					if readErr != nil {
-						file.Close()
-						return nil, readErr
+					source := &contracts.RunFlowCell{RunID: item.RunID, CaseID: testCase.CaseID, DeviceID: deviceID, Attempt: int64(attempt)}
+					file, err := root.Open(filepath.Join(dir, entry.Name(), "flows.jsonl"))
+					if errors.Is(err, fs.ErrNotExist) {
+						continue
 					}
-					var flow contracts.NetworkFlowSummary
-					if err := contracts.DecodeJSON(bytes.TrimSpace(line), &flow); err != nil {
-						file.Close()
+					if err != nil {
 						return nil, err
 					}
-					if !flowPathComponent(flow.FlowID) || flow.DeviceID != "" && flow.DeviceID != deviceID {
-						file.Close()
-						return nil, errors.New("RUN_FLOW_REFERENCE_INVALID")
+					rows, err := readAttemptFlows(file, source)
+					if err != nil {
+						return nil, err
 					}
-					flow.DeviceID = deviceID
-					flow.RunCell = &contracts.RunFlowCell{RunID: item.RunID, CaseID: testCase.CaseID, DeviceID: deviceID}
-					flows = append(flows, flow)
-				}
-				if err := file.Close(); err != nil {
-					return nil, err
+					flows = append(flows, rows...)
 				}
 			}
 		}
 	}
 	return flows, nil
+}
+
+func readAttemptFlows(file *os.File, source *contracts.RunFlowCell) ([]contracts.NetworkFlowSummary, error) {
+	defer file.Close()
+	var flows []contracts.NetworkFlowSummary
+	reader := bufio.NewReader(file)
+	for {
+		line, err := reader.ReadBytes('\n')
+		if err == io.EOF {
+			return flows, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		var flow contracts.NetworkFlowSummary
+		if err := contracts.DecodeJSON(bytes.TrimSpace(line), &flow); err != nil {
+			return nil, err
+		}
+		if !flowPathComponent(flow.FlowID) || flow.DeviceID != "" && flow.DeviceID != source.DeviceID {
+			return nil, errors.New("RUN_FLOW_REFERENCE_INVALID")
+		}
+		flow.DeviceID = source.DeviceID
+		flow.RunCell = source
+		flows = append(flows, flow)
+	}
 }

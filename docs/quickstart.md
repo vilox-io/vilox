@@ -25,6 +25,8 @@ vilox web open
 | iOS | Xcode → Open Developer Tool → Simulator | Xcode 的 `simctl` 和已安装的 iOS 模拟器运行时。 |
 | HarmonyOS | DevEco Studio → 设备管理器 | HarmonyOS SDK 的 `hdc`。自定义 SDK 位置可用 `OHOS_BASE_SDK_HOME` 指定。 |
 
+首次使用 HarmonyOS 模拟器时，先等系统完成开机，在任意输入框唤起输入法，按个人偏好完成键盘初始化。Celia Keyboard 可选择「Cancel」→「Use Basic mode」，选定键盘布局和外观后点「Done」。若键盘声明遮住输入框，示例会在填写昵称时超时，可从失败步骤的截图确认。
+
 启动后可用 `vilox device list` 检查目标的 `kind` 是否为 `simulator`。若列表为空，查看输出中的 `failures` 和[设备接入指南](devices.md)。
 
 ## 运行示例
@@ -100,7 +102,7 @@ vilox run start --cases '["cases/example.vilox.ts"]' --device-ids '["DEVICE_ID"]
 
 ### 查看结果
 
-`result.status` 为 `passed` 表示用例通过。在 Studio 选择 `demo` 工作区，打开「运行」，用 `result.runId` 找到本次记录。点选结果格查看步骤、截图和断言。
+`result.status` 是整个运行的状态。顶层 `matrix` 按“一个用例 × 一台设备”聚合，用 `attempts`、`passedAttempts` 和 `status` 查看一格的结论。`result.cells` 保存每次执行的原始结果，同一格的执行历史不会被后一次覆盖。在 Studio 选择 `demo` 工作区，打开「运行」，用 `result.runId` 找到本次记录。
 
 也可以把 `RUN_ID` 换成 `result.runId`，在终端查看结果。
 
@@ -108,11 +110,30 @@ vilox run start --cases '["cases/example.vilox.ts"]' --device-ids '["DEVICE_ID"]
 vilox run get --run-id RUN_ID
 ```
 
-如果用例失败，从 `result.cells` 中找到失败格，将它的 `caseId` 和 `deviceId` 用 `/` 拼起来，查看失败摘要。
+运行状态 `passed` 表示业务通过，`failed` 表示业务失败，`unstable` 表示同一格既有成功也有失败的执行记录。`blocked`、`interrupted`、`skipped` 和 `cancelled` 分别表示前置条件阻塞、执行中断、平台不适用和用户取消。另需查看 `run.cleanupErrors` 与 `run.evidenceIncomplete`，它们不会被业务 `passed` 掩盖。
+
+如果用例失败，从 顶层 `matrix` 找到需要处理的格，将 `caseId` 和 `deviceId` 用 `/` 拼起来。默认读取该格的代表记录，也可指定 `result.cells` 中的 `attempt`。
 
 ```sh
 vilox run triage --run-id RUN_ID --cell-id 'CASE_ID/DEVICE_ID'
+vilox run triage --run-id RUN_ID --cell-id 'CASE_ID/DEVICE_ID' --attempt 2
 ```
+
+修复源码后可只复跑失败的格。默认 `reproduce` 使用原运行归档的源码和绑定，`current` 使用当前工作区。
+
+```sh
+vilox run rerun --run-id RUN_ID --cells '[{"caseId":"CASE_ID","deviceId":"DEVICE_ID"}]'
+vilox run rerun --run-id RUN_ID --cells '[{"caseId":"CASE_ID","deviceId":"DEVICE_ID"}]' --mode current
+```
+
+复跑会返回新的 `RUN_ID` 并保留原运行。要带走执行时源码、配置和结果证据，可导出 `.vilox.zip` 复现包，再在另一个工作区导入。
+
+```sh
+vilox run export --run-id RUN_ID
+vilox run import --workspace TARGET_WORKSPACE --file path/to/run.vilox.zip
+```
+
+导入只恢复复现包，不执行用例或设备操作。字段和 MCP 映射见 [CLI 与 MCP](cli-and-mcp.md#运行矩阵与历史)。
 
 ## 使用真机
 

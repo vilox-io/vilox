@@ -62,6 +62,9 @@ const RUN_STATUS: Record<RunStatus, { label: string; tone: BadgeTone }> = {
   running: { label: "运行中", tone: "info" },
   passed: { label: "通过", tone: "ok" },
   failed: { label: "失败", tone: "err" },
+  unstable: { label: "不稳定", tone: "warn" },
+  interrupted: { label: "已中断", tone: "warn" },
+  blocked: { label: "环境阻塞", tone: "warn" },
   skipped: { label: "跳过", tone: "muted" },
   cancelled: { label: "已取消", tone: "muted" },
 };
@@ -107,7 +110,7 @@ export function isToday(value?: string) {
 }
 
 export function runPassRate(runs: RunSummary[]) {
-  const finished = runs.filter(run => run.status === "passed" || run.status === "failed");
+  const finished = runs.filter(run => ["passed", "failed", "unstable"].includes(run.status));
   if (!finished.length) return "—";
   return Math.round(finished.filter(run => run.status === "passed").length / finished.length * 100) + "%";
 }

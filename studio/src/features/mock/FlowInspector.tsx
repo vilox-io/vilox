@@ -47,7 +47,7 @@ export function FlowInspector({
   const [editField, setEditField] = useState<{ pointer: string; text: string } | null>(null);
   const [fieldError, setFieldError] = useState("");
   const [busy, setBusy] = useState(false);
-  const { runId, caseId, deviceId } = runCell ?? {};
+  const { runId, caseId, deviceId, attempt } = runCell ?? {};
 
   useEffect(() => {
     setFlow(null);
@@ -61,7 +61,7 @@ export function FlowInspector({
     }
     let active = true;
     setLoading(true);
-    void captureFlow(workspace, summary.flowId, runId && caseId && deviceId ? { runId, caseId, deviceId } : undefined)
+    void captureFlow(workspace, summary.flowId, runId && caseId && deviceId && attempt ? { runId, caseId, deviceId, attempt } : undefined)
       .then((value) => {
         if (active) setFlow(value);
       })
@@ -79,7 +79,7 @@ export function FlowInspector({
     return () => {
       active = false;
     };
-  }, [summary.flowId, summary.lifecycle, workspace, online, runId, caseId, deviceId]);
+  }, [summary.flowId, summary.lifecycle, workspace, online, runId, caseId, deviceId, attempt]);
 
   const rule: MockRule | null = useMemo(() => {
     if (!library) return null;

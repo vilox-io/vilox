@@ -1698,6 +1698,9 @@
       "running",
       "passed",
       "failed",
+      "unstable",
+      "blocked",
+      "interrupted",
       "skipped",
       "cancelled"
      ]
@@ -1720,12 +1723,18 @@
      ],
      "description": "Current execution phase across device batches. Omitted for terminal runs, runs waiting to start and earlier records."
     },
-    "captureCleanupErrors": {
-     "type": "object",
-     "additionalProperties": {
-      "type": "string"
-     },
-     "description": "Capture cleanup error codes keyed by device ID. Omitted when every device cleans up successfully. Contains only devices whose capture cleanup failed and is independent of case results."
+    "cleanupErrors": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/RunCleanupError"
+     }
+    },
+    "evidenceIncomplete": {
+     "type": "boolean",
+     "description": "At least one assertion or failed step lacks required evidence."
+    },
+    "snapshot": {
+     "$ref": "#/$defs/RunSnapshot"
     }
    },
    "required": [
@@ -11540,7 +11549,18 @@
        "type": "string"
       },
       "status": {
-       "type": "string"
+       "type": "string",
+       "enum": [
+        "queued",
+        "running",
+        "passed",
+        "failed",
+        "unstable",
+        "blocked",
+        "interrupted",
+        "skipped",
+        "cancelled"
+       ]
       },
       "startedAt": {
        "type": "string"
@@ -11557,12 +11577,11 @@
        ],
        "description": "Current execution phase across device batches. Omitted for terminal runs, runs waiting to start and earlier records."
       },
-      "captureCleanupErrors": {
-       "type": "object",
-       "additionalProperties": {
-        "type": "string"
-       },
-       "description": "Capture cleanup error codes keyed by device ID. Omitted when every device cleans up successfully. Contains only devices whose capture cleanup failed and is independent of case results."
+      "cleanupErrors": {
+       "type": "array",
+       "items": {
+        "$ref": "#/$defs/RunCleanupError"
+       }
       },
       "cells": {
        "type": "array",
@@ -11578,7 +11597,11 @@
          "$ref": "#/$defs/RunAttachment"
         }
        },
-       "description": "Attachments keyed by \"<caseId>/<deviceId>\" added by run.get."
+       "description": "Attachments keyed by <caseId>/<deviceId>/attempts/<zero-padded attempt number>."
+      },
+      "evidenceIncomplete": {
+       "type": "boolean",
+       "description": "At least one assertion or failed step lacks required evidence."
       }
      },
      "required": [
@@ -11606,7 +11629,7 @@
     "asOf"
    ],
    "additionalProperties": false,
-   "description": "run.get response: run.json plus archived result rows and rows still executing in this Engine; matrix contains the same cell rows."
+   "description": "Raw attempts in result.cells and one aggregate per case and device in matrix. Mixed pass and failure is unstable."
   },
   "RunPlan": {
    "type": "object",
@@ -11669,6 +11692,9 @@
      "additionalProperties": {
       "$ref": "#/$defs/RunCommit"
      }
+    },
+    "snapshot": {
+     "$ref": "#/$defs/RunSnapshot"
     }
    },
    "required": [
@@ -12705,6 +12731,10 @@
     },
     "evidence": {
      "$ref": "#/$defs/FailureTriageEvidence"
+    },
+    "attempt": {
+     "type": "integer",
+     "minimum": 1
     }
    },
    "required": [
@@ -13857,12 +13887,17 @@
     "deviceId": {
      "type": "string",
      "minLength": 1
+    },
+    "attempt": {
+     "type": "integer",
+     "minimum": 1
     }
    },
    "required": [
     "runId",
     "caseId",
-    "deviceId"
+    "deviceId",
+    "attempt"
    ],
    "additionalProperties": false
   },
@@ -13920,6 +13955,9 @@
       "running",
       "passed",
       "failed",
+      "unstable",
+      "blocked",
+      "interrupted",
       "skipped",
       "cancelled"
      ]
@@ -13945,12 +13983,11 @@
      ],
      "description": "Current execution phase across device batches. Omitted for terminal runs, runs waiting to start and earlier records."
     },
-    "captureCleanupErrors": {
-     "type": "object",
-     "additionalProperties": {
-      "type": "string"
-     },
-     "description": "Capture cleanup error codes keyed by device ID. Omitted when every device cleans up successfully. Contains only devices whose capture cleanup failed and is independent of case results."
+    "cleanupErrors": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/RunCleanupError"
+     }
     },
     "devices": {
      "type": "array",
@@ -13972,6 +14009,10 @@
     },
     "rerunResolution": {
      "$ref": "#/$defs/RunRerunResolution"
+    },
+    "evidenceIncomplete": {
+     "type": "boolean",
+     "description": "At least one assertion or failed step lacks required evidence."
     }
    },
    "required": [
@@ -13998,10 +14039,17 @@
     },
     "status": {
      "type": "string",
-     "enum": ["passed", "failed"]
+     "enum": [
+      "passed",
+      "failed"
+     ]
     }
    },
-   "required": ["originalFailures", "recoveredFailures", "status"],
+   "required": [
+    "originalFailures",
+    "recoveredFailures",
+    "status"
+   ],
    "additionalProperties": false,
    "description": "Outcome for the original matrix after overlaying completed, matching rerun results. It leaves the original run status and evidence intact."
   },
@@ -14024,10 +14072,22 @@
      "type": "string"
     },
     "attempt": {
-     "type": "integer"
+     "type": "integer",
+     "description": "One-based raw attempt. Aggregates retain the representative attempt and its timings. Queued cells have no attempt."
     },
     "status": {
-     "type": "string"
+     "type": "string",
+     "enum": [
+      "queued",
+      "running",
+      "passed",
+      "failed",
+      "unstable",
+      "blocked",
+      "interrupted",
+      "skipped",
+      "cancelled"
+     ]
     },
     "durationMs": {
      "type": "integer"
@@ -14053,6 +14113,20 @@
     },
     "finishedAt": {
      "type": "string"
+    },
+    "attempts": {
+     "type": "integer",
+     "minimum": 1,
+     "description": "Number of attempt records in this matrix cell."
+    },
+    "passedAttempts": {
+     "type": "integer",
+     "minimum": 0,
+     "description": "Number of successful attempts in this matrix cell."
+    },
+    "evidenceIncomplete": {
+     "type": "boolean",
+     "description": "Evidence is missing for this attempt or any attempt in this matrix cell."
     }
    },
    "required": [
@@ -14063,7 +14137,7 @@
     "failedStep"
    ],
    "additionalProperties": false,
-   "description": "One case x device result row. In result.json it is an archived terminal row; in run.get it may also describe a row still executing in this Engine."
+   "description": "One raw attempt in result.cells, or one aggregate for a case and device in matrix."
   },
   "RunResult": {
    "type": "object",
@@ -14072,7 +14146,18 @@
      "type": "string"
     },
     "status": {
-     "type": "string"
+     "type": "string",
+     "enum": [
+      "queued",
+      "running",
+      "passed",
+      "failed",
+      "unstable",
+      "blocked",
+      "interrupted",
+      "skipped",
+      "cancelled"
+     ]
     },
     "startedAt": {
      "type": "string"
@@ -14089,18 +14174,21 @@
      ],
      "description": "Current execution phase across device batches. Omitted for terminal runs, runs waiting to start and earlier records."
     },
-    "captureCleanupErrors": {
-     "type": "object",
-     "additionalProperties": {
-      "type": "string"
-     },
-     "description": "Capture cleanup error codes keyed by device ID. Omitted when every device cleans up successfully. Contains only devices whose capture cleanup failed and is independent of case results."
+    "cleanupErrors": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/RunCleanupError"
+     }
     },
     "cells": {
      "type": "array",
      "items": {
       "$ref": "#/$defs/RunCell"
      }
+    },
+    "evidenceIncomplete": {
+     "type": "boolean",
+     "description": "At least one assertion or failed step lacks required evidence."
     }
    },
    "required": [
@@ -14250,6 +14338,108 @@
     "attemptId",
     "operation",
     "params"
+   ],
+   "additionalProperties": false
+  },
+  "RunSnapshot": {
+   "type": "object",
+   "properties": {
+    "runtime": {
+     "type": "object",
+     "properties": {
+      "version": {
+       "type": "string"
+      },
+      "buildId": {
+       "type": "string"
+      },
+      "schemaHash": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "schemaHash"
+     ],
+     "additionalProperties": false
+    },
+    "devices": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/RunDeviceSnapshot"
+     }
+    }
+   },
+   "required": [
+    "runtime",
+    "devices"
+   ],
+   "additionalProperties": false,
+   "description": "Runtime identity and device facts observed at run admission. Declared App artifacts describe requested inputs, not device readbacks."
+  },
+  "RunDeviceSnapshot": {
+   "type": "object",
+   "properties": {
+    "deviceId": {
+     "type": "string"
+    },
+    "platform": {
+     "type": "string"
+    },
+    "kind": {
+     "type": "string"
+    },
+    "model": {
+     "type": "string"
+    },
+    "osVersion": {
+     "type": "string"
+    },
+    "connection": {
+     "type": "string"
+    },
+    "app": {
+     "type": "object",
+     "properties": {
+      "id": {
+       "type": "string"
+      },
+      "declaredArtifact": {
+       "type": "string"
+      }
+     },
+     "required": [],
+     "additionalProperties": false
+    }
+   },
+   "required": [
+    "deviceId",
+    "platform",
+    "kind"
+   ],
+   "additionalProperties": false
+  },
+  "RunCleanupError": {
+   "type": "object",
+   "properties": {
+    "deviceId": {
+     "type": "string"
+    },
+    "resource": {
+     "type": "string",
+     "enum": [
+      "app",
+      "webview",
+      "capture"
+     ]
+    },
+    "code": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "deviceId",
+    "resource",
+    "code"
    ],
    "additionalProperties": false
   }
@@ -15064,6 +15254,11 @@
      "step": {
       "type": "integer",
       "description": "Step index whose screenshot becomes the baseline."
+     },
+     "attempt": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "One-based attempt. Defaults to the representative attempt in the matrix."
      }
     },
     "required": [
@@ -15341,7 +15536,7 @@
    "workspace": "required",
    "cli": "run get",
    "mcp": "vilox_run",
-   "description": "Read run.json and result.json for a run.",
+   "description": "Read the run, its environment, individual attempts, aggregate matrix and evidence quality.",
    "mcpPolicy": "view",
    "result": {
     "$ref": "#/$defs/RunDetails"
@@ -15422,7 +15617,7 @@
    "workspace": "required",
    "cli": "run rerun",
    "mcp": "vilox_run",
-   "description": "Rerun failed or selected cells. By default the rerun reproduces the original run's archived inputs; mode=current recollects the live workspace instead.",
+   "description": "Reproduce selected cells or all failed, unstable, interrupted and blocked cells.",
    "mcpPolicy": "run",
    "result": {
     "type": "object",
@@ -15451,6 +15646,11 @@
      "cellId": {
       "type": "string",
       "description": "Result cell ID inside the run."
+     },
+     "attempt": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "One-based attempt. Defaults to the representative attempt in the matrix."
      }
     },
     "required": [

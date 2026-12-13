@@ -42,6 +42,19 @@ func retentionWorkspaces(ctx context.Context, db *store.Store) ([]rundir.Workspa
 	return workspaces, nil
 }
 
+func interruptAbandonedRuns(ctx context.Context, db *store.Store) {
+	workspaces, err := retentionWorkspaces(ctx, db)
+	if err != nil {
+		slog.Error("list workspaces for interrupted runs", "error", err)
+		return
+	}
+	for _, workspace := range workspaces {
+		if err := rundir.InterruptAbandoned(workspace.Root); err != nil {
+			slog.Error("close interrupted runs", "workspace", workspace.WorkspaceID, "error", err)
+		}
+	}
+}
+
 func runRetention(ctx context.Context, db *store.Store) error {
 	workspaces, err := retentionWorkspaces(ctx, db)
 	if err != nil {

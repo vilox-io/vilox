@@ -1,24 +1,10 @@
 #!/usr/bin/env python3
-"""Report operation-step duration by platform for one run directory."""
+"""Report operation-step duration by platform across attempt directories."""
+from collections import defaultdict
 import json
 import math
-from collections import defaultdict
 from pathlib import Path
 import sys
-
-
-def device_platforms(run):
-    app_platform = (run.get("app") or {}).get("platform")
-    devices = run.get("devices") or []
-    if isinstance(devices, dict):
-        devices = [{"deviceId": key, **value} for key, value in devices.items() if isinstance(value, dict)]
-    result = {}
-    for device in devices:
-        if isinstance(device, str):
-            result[device] = app_platform
-        elif isinstance(device, dict) and isinstance(device.get("deviceId"), str):
-            result[device["deviceId"]] = device.get("platform", app_platform)
-    return result
 
 
 def is_operation(action):
@@ -32,23 +18,38 @@ def main():
         raise SystemExit("usage: speed.py runs/<runId>")
     run_dir = Path(sys.argv[1]).resolve()
     run = json.loads((run_dir / "run.json").read_text())
-    platforms = device_platforms(run)
+    cells = json.loads((run_dir / "result.json").read_text())["cells"]
+    platforms = {device["deviceId"]: device["platform"] for device in run["snapshot"]["devices"]}
     durations = defaultdict(list)
-    for steps_path in run_dir.glob("*/*/steps.jsonl"):
-        platform = platforms.get(steps_path.parent.name) or "unknown"
+    attempts = 0
+    repeated = defaultdict(int)
+    for cell in cells:
+        attempt = cell["attempt"]
+        attempt_dir = run_dir / cell["caseId"] / cell["deviceId"] / "attempts" / f"{attempt:03d}"
+        steps_path = attempt_dir / "steps.jsonl"
+        if not steps_path.is_file():
+            continue
+        attempts += 1
+        repeated[(cell["caseId"], cell["deviceId"])] += 1
+        platform = platforms[cell["deviceId"]]
         for line in steps_path.read_text().splitlines():
             step = json.loads(line)
             if is_operation(step.get("action", "")):
                 durations[platform].append(step["durationMs"])
-    result = {}
+    report = {}
     for platform, values in sorted(durations.items()):
         ordered = sorted(values)
-        result[platform] = {
+        report[platform] = {
             "steps": len(values),
             "averageDurationMs": round(sum(values) / len(values), 1),
             "p90DurationMs": ordered[math.ceil(len(ordered) * 0.9) - 1],
         }
-    print(json.dumps({"runId": run.get("runId", run_dir.name), "platforms": result}, indent=2))
+    print(json.dumps({
+        "runId": run.get("runId", run_dir.name),
+        "attempts": attempts,
+        "repeatedCells": sum(count > 1 for count in repeated.values()),
+        "platforms": report,
+    }, indent=2))
 
 
 if __name__ == "__main__":

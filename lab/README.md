@@ -90,19 +90,37 @@ The Engine installs declared builds when the app is missing or the version
 differs. Repeat `--device` and `--case` in one invocation to share the backend.
 Case paths start at `lab/`.
 
-The runner prints the `vilox run start --wait` JSON, saves it to `$lab_output`
-and exits zero only when `result.status` is `passed`. Use `result.runId` as `RUN_ID`
-to inspect `result.cells` in the same workspace.
+The runner prints the `vilox run start --wait` response and saves it to
+`$lab_output`. It exits zero only when the result status and aggregate matrix
+are `passed`, evidence is complete, and `cleanupErrors` is empty. Use
+`result.runId` as `RUN_ID`.
 
 ```sh
 vilox --workspace WORKSPACE_ID run get --run-id RUN_ID
 vilox version
 ```
 
+`result.cells` contains one row per attempt. Each attempt lives at
+`runs/RUN_ID/CASE_ID/DEVICE_ID/attempts/NNN/`, with screenshots, interface
+trees, attachments, `steps.jsonl`, `device.log`, and `flows.jsonl`.
+`blocked`, `unstable`, and `interrupted` are terminal failure results.
+`evidenceIncomplete` and any `cleanupErrors` item prevent acceptance even when
+the case verdict passed. Each cleanup item is
+`{deviceId, resource, code}`, where resource is `app`, `webview`, or `capture`.
+Repeated attempts are numbered from `001` without gaps.
+
+Report step timing across all recorded attempts:
+
+```sh
+python3 speed.py runs/RUN_ID
+```
+
 Report the tested commit, platform, device kind, case file, `result.runId`
 and outcome. Include `runtime.version` and `runtime.buildId` from `vilox version`.
-For a failure include the cell's `reason`. If setup failed before a run
-started, share the failing command and sanitized error.
+For a failure include the aggregate verdict, affected attempt, and `reason`.
+Include `cleanupErrors` or incomplete-evidence findings when present.
+If setup failed before a run started, share the failing command and sanitized
+error.
 
 ### Physical devices
 

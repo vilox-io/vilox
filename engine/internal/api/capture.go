@@ -92,7 +92,7 @@ func (s *Server) captureOperation(ctx context.Context, r contracts.APIRequest) (
 				continue
 			}
 			if needle != "" && !strings.Contains(strings.ToLower(flow.URL), needle) && !strings.Contains(strings.ToLower(flow.URLPreview), needle) {
-				cell := rundir.FlowCell{RunID: flow.RunCell.RunID, CaseID: flow.RunCell.CaseID, DeviceID: flow.RunCell.DeviceID}
+				cell := *flow.RunCell
 				raw, err := rundir.ReadFlowArtifact(workspace.Root, cell, flow.FlowID)
 				if err != nil {
 					if errors.Is(err, rundir.ErrRunFlowDetailUnavailable) {
@@ -144,7 +144,7 @@ func (s *Server) captureFlowSource(ctx context.Context, workspace string, params
 	if !present {
 		return s.Net.RawFlow(workspace, flowID)
 	}
-	cell, err := decodeParams[rundir.FlowCell](rawCell)
+	cell, err := decodeParams[contracts.RunFlowCell](rawCell)
 	if err != nil {
 		return netplane.Flow{}, err
 	}

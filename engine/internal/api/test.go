@@ -14,9 +14,17 @@ import (
 func (s *Server) testOperation(ctx context.Context, p authz.Principal, r contracts.APIRequest) (any, error) {
 	x := r.Params
 	ws := r.WorkspaceID
+	attempt := 0
+	if value, ok := x["attempt"]; ok && (r.Method == "run.triage" || r.Method == "case.baseline") {
+		n, err := decodeParams[int](value)
+		if err != nil || n < 1 {
+			return nil, errors.New("RUN_ATTEMPT_INVALID")
+		}
+		attempt = n
+	}
 	switch r.Method {
 	case "run.triage":
-		return s.Orchestrator.TriageFileRun(ctx, ws, str(x, "runId"), str(x, "cellId"))
+		return s.Orchestrator.TriageFileRun(ctx, ws, str(x, "runId"), str(x, "cellId"), attempt)
 	case "case.list":
 		return s.Orchestrator.ListCases(ctx, ws)
 	case "case.read":
@@ -57,7 +65,7 @@ func (s *Server) testOperation(ctx context.Context, p authz.Principal, r contrac
 		if err != nil {
 			return nil, err
 		}
-		file, err := s.Orchestrator.SaveCaseBaseline(ctx, ws, str(x, "path"), str(x, "runId"), str(x, "cellId"), step)
+		file, err := s.Orchestrator.SaveCaseBaseline(ctx, ws, str(x, "path"), str(x, "runId"), str(x, "cellId"), attempt, step)
 		if err != nil {
 			return nil, err
 		}

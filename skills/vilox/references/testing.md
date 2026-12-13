@@ -43,19 +43,22 @@ vilox run get --run-id RUN_ID
 测试;`deviceIds` 每台设备每用例运行一格。可选 `repeat`、`scene`(运行期间激活的
 Mock 场景)、`project`、`app`。返回 `{runId}`;CLI 加 `--wait` 会等到运行结束再输出。
 
-`run.json`、`result.json`、每一步的 `steps.jsonl`、截图、失败或断言步骤的
-界面树、设备日志和流量摘要都在 `runs/<runId>/`。状态只有
-`queued/running/passed/failed/skipped/cancelled`。设备断开、抓包中断或读不到画面
-都是 `failed`,不要伪造通过。
+用 `run.get.matrix` 统计用例与设备组成的结果格。`result.cells` 保存每次执行，
+同一格多次执行有通过也有失败时，矩阵标为 `unstable`。`queued` 和 `running`
+表示尚未结束。终态包括 `passed`、`failed`、`unstable`、`blocked`、`interrupted`、
+`skipped` 和 `cancelled`。验收还要核对 `evidenceIncomplete` 和 `cleanupErrors`。
 
-运行控制与复现:
+`runs/<runId>/` 保存 `run.json`、`result.json` 和 `inputs/files/` 下的执行时源码。
+`<caseId>/<deviceId>/attempts/001/` 起逐次保存 `steps.jsonl`、截图、界面树、附件、
+设备日志与流量。只有同一次执行的 `expect.rejection` 明确核对了失败步骤和错误码，
+该步骤才属于预期拒绝。
 
-- `run.cancel --run-id` 取消。
-- `run.rerun --run-id` 重跑失败格,或用 `cells`(`[{caseId, deviceId}]`)指定格,
-  返回新 `{runId}`。
-- `run.triage --run-id --cell-id` 汇总失败格的证据(截图、界面树、日志、流量)
-  供定位。
-- `run.export --run-id` 导出 `.vilox.zip` 复现包,`run.import --file` 导入。
+- `vilox run cancel --run-id RUN_ID` 取消运行。
+- `vilox run rerun --run-id RUN_ID` 创建新运行，默认复跑失败、不稳定、阻塞和中断格。
+  可以用 `--cells` 指定格。
+- `vilox run triage --run-id RUN_ID --cell-id CASE_ID/DEVICE_ID` 查看代表记录，
+  加 `--attempt 2` 指定第二次执行。
+- `vilox run export --run-id RUN_ID` 导出 `.vilox.zip` 复现包，`vilox run import --file FILE` 导入。
 
 回归只跑已有用例不需要确认。新写用例或新 Mock 先给用户看计划;用户确认后再
 保存和运行。失败时读取失败格步骤、截图、界面树、日志和流量,不要无依据重跑未知输入。

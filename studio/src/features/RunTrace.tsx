@@ -184,6 +184,8 @@ export function RunTrace({
   }
   if (error) return <p className="s4-inline-error" role="alert">{error}</p>;
   if (!steps.length) {
+    if (cellStatus === "blocked") return <EmptyState title="准备阶段受阻" description="此格尚未执行用例步骤。" />;
+    if (cellStatus === "interrupted") return <EmptyState title="运行已中断" description="中断前未记录完整步骤。" />;
     if (cellStatus === "queued") return <EmptyState title="等待这一格开始执行" />;
     if (cellStatus === "running") return <EmptyState title="正在等待首个步骤完成" />;
     return <EmptyState title="这一格没有步骤记录" />;

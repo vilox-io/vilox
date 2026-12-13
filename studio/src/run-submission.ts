@@ -11,6 +11,7 @@ import type {
   RunResult as GeneratedRunResult,
   RunSummary as GeneratedRunSummary,
   DeviceSummary,
+  RunDeviceSnapshot,
   NetworkFlowSummary,
 } from "./generated/protocol";
 import { deviceName as deviceDisplayName } from "./device-display";
@@ -67,6 +68,7 @@ export interface CaseSummary {
 export type DeviceLike = DeviceSummary;
 
 export interface RunGet {
+  matrix: GeneratedRunDetails["matrix"];
   run: GeneratedRunDetails["run"];
   result: GeneratedRunDetails["result"] | null;
 }
@@ -82,6 +84,10 @@ export const rpc = call as unknown as <T>(
 
 export function isRunActive(status?: string) {
   return status === "queued" || status === "running";
+}
+
+export function needsRerun(status: string) {
+  return ["failed", "unstable", "blocked", "interrupted"].includes(status);
 }
 
 export function runPhaseLabel(run: RunPlan | RunSummary | RunResult, result?: RunResult | null) {
@@ -114,13 +120,17 @@ export function cellKey(caseId: string, deviceId: string) {
   return caseId + "\u0000" + deviceId;
 }
 
-export function cellDirectory(runId: string, cell: Pick<RunCell, "caseId" | "deviceId">) {
-  return `runs/${runId}/${cell.caseId}/${cell.deviceId}`;
+export function attemptPath(cell: Pick<RunCell, "caseId" | "deviceId" | "attempt">) {
+  return `${cell.caseId}/${cell.deviceId}/attempts/${String(cell.attempt).padStart(3, "0")}`;
+}
+
+export function cellDirectory(runId: string, cell: Pick<RunCell, "caseId" | "deviceId" | "attempt">) {
+  return `runs/${runId}/${attemptPath(cell)}`;
 }
 
 export function runFilePath(
   runId: string,
-  cell: Pick<RunCell, "caseId" | "deviceId">,
+  cell: Pick<RunCell, "caseId" | "deviceId" | "attempt">,
   file?: string,
 ) {
   if (!file) return "";
@@ -135,7 +145,7 @@ export function caseFileName(path: string) {
   return name.replace(/\.vilox\.ts$/, "").replace(/\.(ts|tsx|js|jsx)$/, "");
 }
 
-export function deviceName(deviceId: string, devices: readonly DeviceLike[]) {
+export function deviceName(deviceId: string, devices: readonly (DeviceLike | RunDeviceSnapshot)[]) {
   return deviceDisplayName(devices.find(item => item.deviceId === deviceId), deviceId);
 }
 
@@ -204,7 +214,7 @@ export async function listCases(workspace: string) {
 export async function getRun(workspace: string, runId: string) {
   const value = await rpc<RunGet>("run.get", workspace, { runId });
   if (!value?.run?.runId) throw new Error("运行详情格式无效");
-  return { run: value.run, result: value.result ?? null };
+  return value;
 }
 
 async function startRun(

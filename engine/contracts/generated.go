@@ -4,7 +4,7 @@ package contracts
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "fed2aa7a8a90f0c9f2ace5766355c54afe2291f4f712d08cc6e63e4dffc359dc"
+const SchemaHash = "b4d22adfc96a88071cd0a9d901b30e7434d41aae45cce9a0004f67137641365b"
 const NativeSchemaHash = "cb3f1d2311a4bfcf57366e80e6661033ca3b3861ab6c1cdf404ca95c09dd1f01"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
@@ -1210,6 +1210,7 @@ type FailureTriage struct {
 	Summary    string                `json:"summary"`
 	FailedStep int64                 `json:"failedStep"`
 	Evidence   FailureTriageEvidence `json:"evidence"`
+	Attempt    int64                 `json:"attempt,omitempty,omitzero"`
 }
 type FailureTriageEvidence struct {
 	Cell       string `json:"cell"`
@@ -2310,25 +2311,27 @@ type ResourceInput struct {
 	Description string `json:"description,omitempty,omitzero"`
 }
 type Run struct {
-	Kind                 string               `json:"kind"`
-	Order                string               `json:"order,omitempty,omitzero"`
-	Seed                 *int64               `json:"seed,omitempty,omitzero"`
-	Repeat               int64                `json:"repeat,omitempty,omitzero"`
-	RerunOf              string               `json:"rerunOf,omitempty,omitzero"`
-	Cases                []RunCase            `json:"cases"`
-	Devices              []string             `json:"devices"`
-	Cells                []RunCellRef         `json:"cells,omitempty,omitzero"`
-	App                  RunApp               `json:"app,omitempty,omitzero"`
-	Environment          map[string]any       `json:"environment,omitempty,omitzero"`
-	Scene                map[string]any       `json:"scene,omitempty,omitzero"`
-	Commits              map[string]RunCommit `json:"commits,omitempty,omitzero"`
-	RunID                string               `json:"runId"`
-	Status               string               `json:"status"`
-	CreatedAt            string               `json:"createdAt"`
-	StartedAt            string               `json:"startedAt,omitempty,omitzero"`
-	FinishedAt           string               `json:"finishedAt,omitempty,omitzero"`
-	Phase                string               `json:"phase,omitempty,omitzero"`
-	CaptureCleanupErrors map[string]string    `json:"captureCleanupErrors,omitempty,omitzero"`
+	Kind               string               `json:"kind"`
+	Order              string               `json:"order,omitempty,omitzero"`
+	Seed               *int64               `json:"seed,omitempty,omitzero"`
+	Repeat             int64                `json:"repeat,omitempty,omitzero"`
+	RerunOf            string               `json:"rerunOf,omitempty,omitzero"`
+	Cases              []RunCase            `json:"cases"`
+	Devices            []string             `json:"devices"`
+	Cells              []RunCellRef         `json:"cells,omitempty,omitzero"`
+	App                RunApp               `json:"app,omitempty,omitzero"`
+	Environment        map[string]any       `json:"environment,omitempty,omitzero"`
+	Scene              map[string]any       `json:"scene,omitempty,omitzero"`
+	Commits            map[string]RunCommit `json:"commits,omitempty,omitzero"`
+	RunID              string               `json:"runId"`
+	Status             string               `json:"status"`
+	CreatedAt          string               `json:"createdAt"`
+	StartedAt          string               `json:"startedAt,omitempty,omitzero"`
+	FinishedAt         string               `json:"finishedAt,omitempty,omitzero"`
+	Phase              string               `json:"phase,omitempty,omitzero"`
+	CleanupErrors      []RunCleanupError    `json:"cleanupErrors,omitempty,omitzero"`
+	EvidenceIncomplete bool                 `json:"evidenceIncomplete,omitempty,omitzero"`
+	Snapshot           RunSnapshot          `json:"snapshot,omitempty,omitzero"`
 }
 type RunApp struct {
 	Platform string `json:"platform,omitempty,omitzero"`
@@ -2355,24 +2358,32 @@ type RunCase struct {
 	TestID string `json:"testId,omitempty,omitzero"`
 }
 type RunCell struct {
-	CaseID     string `json:"caseId"`
-	CasePath   string `json:"casePath,omitempty,omitzero"`
-	TestID     string `json:"testId,omitempty,omitzero"`
-	Title      string `json:"title,omitempty,omitzero"`
-	DeviceID   string `json:"deviceId"`
-	Attempt    int64  `json:"attempt,omitempty,omitzero"`
-	Status     string `json:"status"`
-	DurationMs int64  `json:"durationMs"`
-	FailedStep int64  `json:"failedStep"`
-	StepsBytes int64  `json:"stepsBytes,omitempty,omitzero"`
-	FlowsBytes int64  `json:"flowsBytes,omitempty,omitzero"`
-	Reason     string `json:"reason,omitempty,omitzero"`
-	StartedAt  string `json:"startedAt,omitempty,omitzero"`
-	FinishedAt string `json:"finishedAt,omitempty,omitzero"`
+	CaseID             string `json:"caseId"`
+	CasePath           string `json:"casePath,omitempty,omitzero"`
+	TestID             string `json:"testId,omitempty,omitzero"`
+	Title              string `json:"title,omitempty,omitzero"`
+	DeviceID           string `json:"deviceId"`
+	Attempt            int64  `json:"attempt,omitempty,omitzero"`
+	Status             string `json:"status"`
+	DurationMs         int64  `json:"durationMs"`
+	FailedStep         int64  `json:"failedStep"`
+	StepsBytes         int64  `json:"stepsBytes,omitempty,omitzero"`
+	FlowsBytes         int64  `json:"flowsBytes,omitempty,omitzero"`
+	Reason             string `json:"reason,omitempty,omitzero"`
+	StartedAt          string `json:"startedAt,omitempty,omitzero"`
+	FinishedAt         string `json:"finishedAt,omitempty,omitzero"`
+	Attempts           int64  `json:"attempts,omitempty,omitzero"`
+	PassedAttempts     int64  `json:"passedAttempts,omitempty,omitzero"`
+	EvidenceIncomplete bool   `json:"evidenceIncomplete,omitempty,omitzero"`
 }
 type RunCellRef struct {
 	CaseID   string `json:"caseId"`
 	DeviceID string `json:"deviceId"`
+}
+type RunCleanupError struct {
+	DeviceID string `json:"deviceId"`
+	Resource string `json:"resource"`
+	Code     string `json:"code"`
 }
 type RunCommit struct {
 	Sha      string `json:"sha"`
@@ -2384,10 +2395,20 @@ type RunDetails struct {
 	Matrix []RunCell      `json:"matrix"`
 	AsOf   string         `json:"asOf"`
 }
+type RunDeviceSnapshot struct {
+	DeviceID   string         `json:"deviceId"`
+	Platform   string         `json:"platform"`
+	Kind       string         `json:"kind"`
+	Model      string         `json:"model,omitempty,omitzero"`
+	OSVersion  string         `json:"osVersion,omitempty,omitzero"`
+	Connection string         `json:"connection,omitempty,omitzero"`
+	App        map[string]any `json:"app,omitempty,omitzero"`
+}
 type RunFlowCell struct {
 	RunID    string `json:"runId"`
 	CaseID   string `json:"caseId"`
 	DeviceID string `json:"deviceId"`
+	Attempt  int64  `json:"attempt"`
 }
 type RunPlan struct {
 	Kind        string               `json:"kind"`
@@ -2402,6 +2423,7 @@ type RunPlan struct {
 	Environment map[string]any       `json:"environment,omitempty,omitzero"`
 	Scene       map[string]any       `json:"scene,omitempty,omitzero"`
 	Commits     map[string]RunCommit `json:"commits,omitempty,omitzero"`
+	Snapshot    RunSnapshot          `json:"snapshot,omitempty,omitzero"`
 }
 type RunRerunResolution struct {
 	OriginalFailures  int64  `json:"originalFailures"`
@@ -2409,28 +2431,34 @@ type RunRerunResolution struct {
 	Status            string `json:"status"`
 }
 type RunResult struct {
-	RunID                string            `json:"runId"`
-	Status               string            `json:"status"`
-	StartedAt            string            `json:"startedAt,omitempty,omitzero"`
-	FinishedAt           string            `json:"finishedAt,omitempty,omitzero"`
-	Phase                string            `json:"phase,omitempty,omitzero"`
-	CaptureCleanupErrors map[string]string `json:"captureCleanupErrors,omitempty,omitzero"`
-	Cells                []RunCell         `json:"cells"`
+	RunID              string            `json:"runId"`
+	Status             string            `json:"status"`
+	StartedAt          string            `json:"startedAt,omitempty,omitzero"`
+	FinishedAt         string            `json:"finishedAt,omitempty,omitzero"`
+	Phase              string            `json:"phase,omitempty,omitzero"`
+	CleanupErrors      []RunCleanupError `json:"cleanupErrors,omitempty,omitzero"`
+	Cells              []RunCell         `json:"cells"`
+	EvidenceIncomplete bool              `json:"evidenceIncomplete,omitempty,omitzero"`
+}
+type RunSnapshot struct {
+	Runtime map[string]any      `json:"runtime"`
+	Devices []RunDeviceSnapshot `json:"devices"`
 }
 type RunSummary struct {
-	RunID                string             `json:"runId"`
-	Kind                 string             `json:"kind"`
-	Status               string             `json:"status"`
-	RerunOf              string             `json:"rerunOf,omitempty,omitzero"`
-	CreatedAt            string             `json:"createdAt"`
-	StartedAt            string             `json:"startedAt,omitempty,omitzero"`
-	FinishedAt           string             `json:"finishedAt,omitempty,omitzero"`
-	Phase                string             `json:"phase,omitempty,omitzero"`
-	CaptureCleanupErrors map[string]string  `json:"captureCleanupErrors,omitempty,omitzero"`
-	Devices              []string           `json:"devices"`
-	Cases                []string           `json:"cases"`
-	CaseTitles           []string           `json:"caseTitles,omitempty,omitzero"`
-	RerunResolution      RunRerunResolution `json:"rerunResolution,omitempty,omitzero"`
+	RunID              string             `json:"runId"`
+	Kind               string             `json:"kind"`
+	Status             string             `json:"status"`
+	RerunOf            string             `json:"rerunOf,omitempty,omitzero"`
+	CreatedAt          string             `json:"createdAt"`
+	StartedAt          string             `json:"startedAt,omitempty,omitzero"`
+	FinishedAt         string             `json:"finishedAt,omitempty,omitzero"`
+	Phase              string             `json:"phase,omitempty,omitzero"`
+	CleanupErrors      []RunCleanupError  `json:"cleanupErrors,omitempty,omitzero"`
+	Devices            []string           `json:"devices"`
+	Cases              []string           `json:"cases"`
+	CaseTitles         []string           `json:"caseTitles,omitempty,omitzero"`
+	RerunResolution    RunRerunResolution `json:"rerunResolution,omitempty,omitzero"`
+	EvidenceIncomplete bool               `json:"evidenceIncomplete,omitempty,omitzero"`
 }
 type ScreenTicket struct {
 	URL       string `json:"url"`
@@ -2721,9 +2749,9 @@ var Methods = map[string]MethodInfo{
 	"case.record.stop":       {"run", true, false, "required", "case record stop", "vilox_case", "run", "Stop recording and save the case file.", "rpc", false},
 	"run.start":              {"run", true, false, "required", "run start", "vilox_run", "run", "Start a run of cases on devices.", "rpc", false},
 	"run.list":               {"view", false, false, "required", "run list", "vilox_run", "view", "List runs from the workspace runs directory.", "rpc", false},
-	"run.get":                {"view", false, false, "required", "run get", "vilox_run", "view", "Read run.json and result.json for a run.", "rpc", false},
+	"run.get":                {"view", false, false, "required", "run get", "vilox_run", "view", "Read the run, its environment, individual attempts, aggregate matrix and evidence quality.", "rpc", false},
 	"run.cancel":             {"run", true, false, "required", "run cancel", "vilox_run", "run", "Cancel a run.", "rpc", false},
-	"run.rerun":              {"run", true, false, "required", "run rerun", "vilox_run", "run", "Rerun failed or selected cells. By default the rerun reproduces the original run's archived inputs; mode=current recollects the live workspace instead.", "rpc", false},
+	"run.rerun":              {"run", true, false, "required", "run rerun", "vilox_run", "run", "Reproduce selected cells or all failed, unstable, interrupted and blocked cells.", "rpc", false},
 	"run.triage":             {"view", false, false, "required", "run triage", "vilox_run", "view", "Summarize a failed run cell and its evidence.", "rpc", false},
 	"run.export":             {"view", false, false, "required", "run export", "vilox_run", "view", "Export a reproduction zip for a run.", "rpc", false},
 	"run.import":             {"run", true, false, "required", "run import", "vilox_run", "run", "Import a reproduction zip into the workspace.", "rpc", false},

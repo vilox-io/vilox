@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
 import {
-  type DeviceLike,
   type RunCell,
   type RunGet,
   type RunSummary,
@@ -22,7 +21,56 @@ type ComparisonCell = {
 };
 
 function cellsOf(value: RunGet | null) {
-  return value?.result?.cells ?? [];
+  return value?.matrix ?? [];
+}
+
+function attemptsLabel(cell: RunCell) {
+  if (!cell.attempts || cell.attempts <= 1) return "";
+  return `${cell.passedAttempts ?? 0}/${cell.attempts} 通过`;
+}
+
+function evidenceLabel(cell: RunCell) {
+  return cell.evidenceIncomplete ? "证据不完整" : "";
+}
+
+function changedResult({ left, right }: ComparisonCell) {
+  return left?.status !== right?.status || left?.reason !== right?.reason ||
+    left?.attempts !== right?.attempts || left?.passedAttempts !== right?.passedAttempts ||
+    Boolean(left?.evidenceIncomplete) !== Boolean(right?.evidenceIncomplete);
+}
+
+function ComparisonSummary({ label, value }: { label: string; value: RunGet }) {
+  const counts = countCells(value.matrix);
+  const cleanup = value.run.cleanupErrors?.length ?? 0;
+  const facts = [
+    `${counts.passed} 通过`, `${counts.failed} 失败`,
+    counts.unstable && `${counts.unstable} 不稳定`,
+    counts.blocked && `${counts.blocked} 环境阻塞`,
+    counts.interrupted && `${counts.interrupted} 已中断`,
+    counts.evidenceIncomplete && `${counts.evidenceIncomplete} 格证据不完整`,
+    cleanup && `${cleanup} 项清理异常`,
+    formatDuration(runDuration(value.run, value.result)),
+  ];
+  return (
+    <div>
+      <span>{label}</span>
+      <RunStatusBadge status={value.run.status} />
+      <small>{facts.filter(Boolean).join(" · ")}</small>
+    </div>
+  );
+}
+
+function ComparisonSide({ cell }: { cell?: RunCell }) {
+  if (!cell) return <span>—</span>;
+  const attempts = attemptsLabel(cell);
+  const evidence = evidenceLabel(cell);
+  return (
+    <div className="s4-compare-cell">
+      <RunStatusBadge status={cell.status} reason={cell.reason} />
+      {attempts && <small>{attempts}</small>}
+      {evidence && <Badge tone="warn">{evidence}</Badge>}
+    </div>
+  );
 }
 
 export function RunComparison({
@@ -31,14 +79,12 @@ export function RunComparison({
   workspace,
   runs,
   currentRunId,
-  devices,
 }: {
   open: boolean;
   onClose: () => void;
   workspace: string;
   runs: RunSummary[];
   currentRunId: string;
-  devices: readonly DeviceLike[];
 }) {
   const [leftId, setLeftId] = useState(currentRunId);
   const [rightId, setRightId] = useState("");
@@ -84,16 +130,13 @@ export function RunComparison({
     for (const cell of cellsOf(left)) add(cell, "left");
     for (const cell of cellsOf(right)) add(cell, "right");
     return [...map.values()].sort((a, b) => {
-      const aChanged = a.left?.status !== a.right?.status ? 1 : 0;
-      const bChanged = b.left?.status !== b.right?.status ? 1 : 0;
-      return bChanged - aChanged ||
+      return Number(changedResult(b)) - Number(changedResult(a)) ||
         a.caseId.localeCompare(b.caseId, "zh-CN") ||
         a.deviceId.localeCompare(b.deviceId, "zh-CN");
     });
   }, [left, right]);
 
-  const leftCounts = countCells(cellsOf(left));
-  const rightCounts = countCells(cellsOf(right));
+  const devices = [...(left?.run.snapshot?.devices ?? []), ...(right?.run.snapshot?.devices ?? [])];
 
   return (
     <Dialog
@@ -133,16 +176,8 @@ export function RunComparison({
         ) : (
           <>
             <div className="s4-compare-summary">
-              <div>
-                <span>运行 A</span>
-                <RunStatusBadge status={left.run.status} />
-                <small>{leftCounts.passed} 通过 · {leftCounts.failed} 失败 · {formatDuration(runDuration(left.run, left.result ?? null))}</small>
-              </div>
-              <div>
-                <span>运行 B</span>
-                <RunStatusBadge status={right.run.status} />
-                <small>{rightCounts.passed} 通过 · {rightCounts.failed} 失败 · {formatDuration(runDuration(right.run, right.result ?? null))}</small>
-              </div>
+              <ComparisonSummary label="运行 A" value={left} />
+              <ComparisonSummary label="运行 B" value={right} />
             </div>
             <div className="s4-table-scroll">
               <table className="ui-table s4-compare-table">
@@ -157,13 +192,13 @@ export function RunComparison({
                 </thead>
                 <tbody>
                   {rows.map(row => {
-                    const changed = row.left?.status !== row.right?.status;
+                    const changed = changedResult(row);
                     return (
                       <tr key={cellKey(row.caseId, row.deviceId)}>
                         <td>{row.left?.title || row.right?.title || caseFileName(row.caseId)}</td>
                         <td>{deviceName(row.deviceId, devices)}</td>
-                        <td>{row.left ? <RunStatusBadge status={row.left.status} /> : "—"}</td>
-                        <td>{row.right ? <RunStatusBadge status={row.right.status} /> : "—"}</td>
+                        <td><ComparisonSide cell={row.left} /></td>
+                        <td><ComparisonSide cell={row.right} /></td>
                         <td>{changed ? <Badge tone="warn">变化</Badge> : <span className="s4-muted">相同</span>}</td>
                       </tr>
                     );

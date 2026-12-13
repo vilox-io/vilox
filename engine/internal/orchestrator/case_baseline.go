@@ -12,7 +12,7 @@ import (
 	"github.com/vilox-io/vilox/engine/internal/rundir"
 )
 
-func (o *Orchestrator) SaveCaseBaseline(ctx context.Context, workspace, original, runID, cellID string, stepIndex int) (string, error) {
+func (o *Orchestrator) SaveCaseBaseline(ctx context.Context, workspace, original, runID, cellID string, attempt, stepIndex int) (string, error) {
 	if stepIndex < 0 {
 		return "", errors.New("CASE_BASELINE_STEP_INVALID")
 	}
@@ -32,18 +32,21 @@ func (o *Orchestrator) SaveCaseBaseline(ctx context.Context, workspace, original
 	if err != nil {
 		return "", err
 	}
-	caseID, deviceID := splitCellID(cellID)
-	if caseID == "" || deviceID == "" {
-		return "", errors.New("RUN_CELL_ID_REQUIRED")
+	cell, err := selectAttempt(run, cellID, attempt)
+	if err != nil {
+		return "", err
 	}
-	cellDir := filepath.Join(run.Dir(), filepath.FromSlash(caseID), deviceID)
+	if cell.CasePath != casePath {
+		return "", errors.New("CASE_BASELINE_CASE_MISMATCH")
+	}
+	cellDir := filepath.Join(run.Dir(), rundir.AttemptPath(cell.CaseID, cell.DeviceID, cell.Attempt))
 	steps, err := readSteps(filepath.Join(cellDir, "steps.jsonl"))
 	if err != nil {
 		return "", err
 	}
 	var selected *rundir.Step
 	for index := range steps {
-		if steps[index].Index == stepIndex {
+		if steps[index].Attempt == cell.Attempt && steps[index].Index == stepIndex {
 			selected = &steps[index]
 			break
 		}
@@ -56,7 +59,7 @@ func (o *Orchestrator) SaveCaseBaseline(ctx context.Context, workspace, original
 		return "", errors.New("CASE_BASELINE_SCREENSHOT_INVALID")
 	}
 	clean := filepath.Clean(filepath.FromSlash(screenshot))
-	if filepath.IsAbs(clean) || clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) {
+	if filepath.Join(run.Dir(), clean) != filepath.Join(cellDir, fmt.Sprintf("step-%03d.jpg", stepIndex)) {
 		return "", errors.New("CASE_BASELINE_SCREENSHOT_INVALID")
 	}
 	data, err := os.ReadFile(filepath.Join(run.Dir(), clean))

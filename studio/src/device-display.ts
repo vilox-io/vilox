@@ -36,7 +36,7 @@ export function connectionLabel(connection?: string) {
 }
 
 export function deviceName(
-  device?: Pick<DeviceSummary, "deviceId" | "name"> & { alias?: string; model?: string },
+  device?: { deviceId: string; name?: string; alias?: string; model?: string },
   fallbackId = "",
 ) {
   const name = device?.name?.trim() || device?.alias?.trim() || device?.model?.trim();
@@ -44,7 +44,7 @@ export function deviceName(
 }
 
 export function deviceSummaryLine(
-  device?: Pick<DeviceSummary, "platform" | "kind"> & { osVersion?: string },
+  device?: { platform: string; kind: string; osVersion?: string },
   withVersion = false,
 ) {
   return `${platformLabel(device?.platform)} · ${deviceKindLabel(device?.kind)}`

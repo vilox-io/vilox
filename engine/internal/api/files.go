@@ -67,7 +67,7 @@ func (s *Server) file(w http.ResponseWriter, r *http.Request) {
 // reproduction bundles. Both are artifacts Vilox itself writes; case sources,
 // mock data and other workspace files stay unreachable through this endpoint.
 func filePathAllowed(name string) bool {
-	return strings.HasPrefix(name, "runs/") || strings.HasPrefix(name, ".vilox/exports/")
+	return fs.ValidPath(name) && (strings.HasPrefix(name, "runs/") || strings.HasPrefix(name, ".vilox/exports/"))
 }
 
 func contentType(name string) string {
@@ -78,7 +78,7 @@ func contentType(name string) string {
 		return "image/png"
 	case ".json":
 		return "application/json"
-	case ".jsonl", ".log", ".txt":
+	case ".jsonl", ".log", ".txt", ".ts":
 		return "text/plain; charset=utf-8"
 	default:
 		return "application/octet-stream"

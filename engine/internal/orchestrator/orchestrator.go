@@ -17,26 +17,28 @@ import (
 )
 
 type Orchestrator struct {
-	Store        *store.Store
-	Authority    *authority.Authority
-	Evidence     *evidence.Store
-	Net          *netplane.Netplane
-	Workers      *workersup.Supervisor
-	Model        *model.Gateway
-	Providers    map[string]providers.Provider
-	Protocol     *protocolsource.Manager
-	WebViews     *webview.Manager
-	RecordLogs   func(ctx context.Context, deviceID, path string) (func(), error)
-	runMu        sync.Mutex
-	closing      bool
-	stepTraces   sync.Map
-	appCommits   sync.Map
-	fileRuns     sync.Map
-	queueMu      sync.Mutex
-	deviceQueues map[string]*deviceQueue
-	queueStop    chan struct{}
-	queueOnce    sync.Once
-	queueWG      sync.WaitGroup
+	Store          *store.Store
+	Authority      *authority.Authority
+	Evidence       *evidence.Store
+	Net            *netplane.Netplane
+	Workers        *workersup.Supervisor
+	Model          *model.Gateway
+	Providers      map[string]providers.Provider
+	Protocol       *protocolsource.Manager
+	WebViews       *webview.Manager
+	RuntimeVersion string
+	RuntimeBuildID string
+	RecordLogs     func(ctx context.Context, deviceID, path string) (func(), error)
+	runMu          sync.Mutex
+	closing        bool
+	stepTraces     sync.Map
+	appCommits     sync.Map
+	fileRuns       sync.Map
+	queueMu        sync.Mutex
+	deviceQueues   map[string]*deviceQueue
+	queueStop      chan struct{}
+	queueOnce      sync.Once
+	queueWG        sync.WaitGroup
 
 	observationMu sync.Mutex
 	observations  map[string]authority.RunObservation
