@@ -46,6 +46,13 @@ func (a *Authority) RunApp(ctx context.Context, id, action, appID, path string) 
 	if action == "stop" {
 		request.Action = "terminate"
 	}
+	// A direct iPhone install owns the same end-to-end budget as batch
+	// installation, including unpacking and validating the IPA.
+	if _, bounded := ctx.Deadline(); !bounded && action == "install" && device.Platform == "ios" && device.Kind == "physical" {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, 5*time.Minute)
+		defer cancel()
+	}
 	if action == "install" && request.AppID == "" {
 		request.AppID, err = manager.AppArtifactIdentity(ctx, device, path)
 		if err != nil {

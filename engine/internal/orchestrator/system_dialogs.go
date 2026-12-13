@@ -254,12 +254,14 @@ func (c *cellRun) settleSystemDialog(ctx context.Context, observation contracts.
 	return c.dismissSystemDialogs(ctx, observation)
 }
 
-// Only the WLAN warning caused by a live proxy needs a second reader while
-// the native lane is occupied. A shell dump competes with editor readback
-// for the same accessibility connection on HarmonyOS.
+func (c *cellRun) acceptsDeclaredDialogs() bool {
+	return systemDialogsAccepted(c.workspace) && len(providers.SystemDialogs(c.device.Platform)) > 0
+}
+
+// During input, limit shell observations to capture runs. They share the
+// accessibility connection with editor readback.
 func (c *cellRun) watchCaptureWarning() bool {
-	return systemDialogsAccepted(c.workspace) && len(providers.SystemDialogs(c.device.Platform)) > 0 &&
-		c.o.Net.DeviceProxy(c.device.DeviceID) != ""
+	return c.acceptsDeclaredDialogs() && c.o.Net.DeviceProxy(c.device.DeviceID) != ""
 }
 
 func (c *cellRun) answerSystemDialogsDuring(ctx context.Context) {

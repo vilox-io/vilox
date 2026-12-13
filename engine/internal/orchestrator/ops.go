@@ -561,7 +561,9 @@ func (o *Orchestrator) appOperation(ctx context.Context, c *cellRun, operation s
 		Observation:     observation,
 		TimeoutMs:       remainingTimeout(stepCtx, 15*time.Second).Milliseconds(),
 	}
-	if operation == "launch" && c.watchCaptureWarning() {
+	// A delayed WLAN dialog can hold focus across runs, including a later
+	// offline launch. Apply the workspace's declared policy during launch.
+	if operation == "launch" && c.acceptsDeclaredDialogs() {
 		watchCtx, stopWatch := context.WithCancel(stepCtx)
 		defer stopWatch()
 		go c.answerSystemDialogsDuring(watchCtx)
