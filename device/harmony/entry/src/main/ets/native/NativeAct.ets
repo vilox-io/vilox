@@ -18,7 +18,7 @@ export interface ActPort {
   diagnostic(message: string): void;
   changeToken(current: () => void): Promise<string | undefined>;
   waitForChange(token: string | undefined, current: () => void, task: ExecutionTask): Promise<void>;
-  readActFrame(app: string, current: () => void, task: ExecutionTask, purpose: LayoutReadPurpose, pixels?: boolean, sampleIndex?: number, afterScroll?: boolean): Promise<ActFrame>;
+  readActFrame(app: string, current: () => void, task: ExecutionTask, purpose: LayoutReadPurpose, pixels?: boolean, sampleIndex?: number): Promise<ActFrame>;
   performAct(operation: string, params: Record<string, Object>, frame: ActFrame, task: ExecutionTask,
     admit: Array<UINode>): Promise<NativeExecutionReply>;
 }
@@ -449,7 +449,7 @@ export class NativeAct {
         current(); const token = await this.port.changeToken(current); let frame: ActFrame;
         const purpose = action.kind === 'type' || action.kind === 'key' && request.target !== undefined ? LayoutReadPurpose.Editor : LayoutReadPurpose.Screen;
         timing?.start(samplesStarted === 0 ? 'initialSample' : 'subsequentSample'); samplesStarted++;
-        try { frame = await this.port.readActFrame(request.app, current, task, purpose, false, samplesStarted, swipes > 0); }
+        try { frame = await this.port.readActFrame(request.app, current, task, purpose, false, samplesStarted); }
         catch (error) {
           if (error instanceof NativeTargetChanged) {
             previousScrollObservation = undefined; noNewFactRounds = 0;

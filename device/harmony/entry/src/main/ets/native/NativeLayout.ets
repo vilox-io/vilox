@@ -21,7 +21,6 @@ export interface OcclusionNode {
 export interface OcclusionWindow {
   owner: string;
   windowId: string;
-  focused: boolean;
   root: OcclusionNode;
   nodes: Array<OcclusionNode>;
 }
@@ -164,7 +163,7 @@ function occlusionWindow(window: LayoutNode): OcclusionWindow {
     node.children.forEach((child: LayoutNode): void => visit(child, depth + 1));
   };
   visit(window, 0);
-  return { owner: owner, windowId: windowId, focused: rootAttributes.focused === 'true', root: root, nodes: nodes };
+  return { owner: owner, windowId: windowId, root: root, nodes: nodes };
 }
 
 function occlusionNode(node: LayoutNode): OcclusionNode {

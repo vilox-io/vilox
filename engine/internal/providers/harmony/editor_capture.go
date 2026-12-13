@@ -327,14 +327,12 @@ func (p *Provider) captureEditorLayout(ctx context.Context, r contracts.Preparat
 		return
 	}
 	remote := editorJobRoot(job)
-	// Normal HDC shell use, outside AbilityDelegator's narrower command API.
-	// The exclusive directory is this request's owner. Foreground CLI exit is
-	// persisted before replying; losing HDC does not manufacture remote closure.
-	// Once the CLI exit is captured the shell is strict again: a failed or
-	// truncated done write, or a readback that cannot print the file, exits
-	// nonzero before the status text reaches stdout. The status therefore
-	// arrives in this one shell session instead of a second HDC round trip.
-	script := "set -eu\numask 077\nmkdir " + word(remote) + "\nset +e\n/system/bin/uitest dumpLayout -i -p " + word(remote+"/layout.json") + " >/dev/null 2>/dev/null\ncode=$?\nset -e\nprintf '%s\\n' \"$code\" > " + word(remote+"/done") + "\ncat " + word(remote+"/done") + "\n"
+	// Keep the exit receipt for interrupted jobs and read it in the same HDC
+	// session as the dump. The layout itself uses the bounded file transport.
+	done := word(remote + "/done")
+	script := "set -eu\numask 077\nmkdir " + word(remote) + "\n" +
+		"code=0\n/system/bin/uitest dumpLayout -i -p " + word(remote+"/layout.json") + " >/dev/null 2>&1 || code=$?\n" +
+		"printf '%s\\n' \"$code\" > " + done + "\ncat " + done + "\n"
 	stage = "dump"
 	release, err := p.acquireLayoutDump(ctx, r.BaseDevice)
 	if err != nil {

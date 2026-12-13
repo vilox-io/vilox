@@ -19,6 +19,9 @@
   a matching device through preparation, app installation, and their first run.
 - Reconnect the Android emulator executor after CA installation restarts ADB.
   Clean up iOS runner diagnostics and skip proxy checks for offline actions.
+- Cover more of the Android viewport per vertical scroll search. Reuse the
+  geometry verified by the iOS scroll hit test and reduce redundant editor
+  reads and HDC round trips during HarmonyOS text entry.
 - Bind release promotion to the signed archive, its Lab inventory, and a
   six-device acceptance report.
 
