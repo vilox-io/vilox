@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"sync"
+	"syscall"
 
 	"github.com/vilox-io/vilox/engine/contracts"
 )
@@ -33,18 +34,19 @@ func (r *AgentRegistry) repreparer() RunnerDeathRepreparer {
 	return reprepare
 }
 
-// runnerDeathFingerprint reports whether err proves the native runner process
-// or its carrier is gone, making every later call on the same preparation
-// fail identically. The three stages are distinct operator facts: the tunnel
-// no longer resolves, the freshly resolved address refuses the dial, or the
-// runner dropped an established session. Anything else — a protocol refusal,
-// a deadline, a validation failure — is the runner alive and answering, so it
-// never triggers a rebuild.
+// Rebuild only for a refused listener or a broken established session.
+// Resolving a tunnel and waiting for the network can fail with a live runner.
 func runnerDeathFingerprint(err error) bool {
-	var resolution *EndpointResolutionError
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return false
+	}
 	var dial *CarrierDialError
+	if errors.As(err, &dial) {
+		var refused *USBMuxRefusedError
+		return errors.Is(dial, syscall.ECONNREFUSED) || errors.As(dial, &refused)
+	}
 	var session *SessionBrokenError
-	return errors.As(err, &resolution) || errors.As(err, &dial) || errors.As(err, &session)
+	return errors.As(err, &session)
 }
 
 // RunnerDeathTransport exposes the fingerprint check to the orchestrator's

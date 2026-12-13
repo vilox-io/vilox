@@ -43,6 +43,10 @@ vilox device connect --platform android \
 - HarmonyOS：`--platform harmony --address host:port`，端点是设备上 hdc 的无线调试端口。
 - iOS：`address` 是已配对 CoreDevice 标识；当局域网内恰好只有一台已配对并连接的 iOS 设备时可以省略。iOS 配对本身在系统里完成（Xcode/设备上的开发者模式），不在 Vilox 内。
 
+Android 和 HarmonyOS 真机同时连接 USB 与无线调试时，设备列表只显示一行。首次准备优先使用已连接的无线通道。准备完成后，Vilox 沿用本次准备的通道。拔线或切换网络后，原通道如果已断开，在设备页重新准备即可。
+
+iPhone 的调试通道由 Apple 管理。需要验证无线运行时，拔下数据线后运行 `vilox device list`，确认目标 iPhone 的 `connection` 为 `network`。
+
 ## 执行器就绪：`device prepare`
 
 设备端只有执行器，第一次使用（或升级 Engine/设备端之后）需要准备：

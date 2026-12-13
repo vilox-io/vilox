@@ -1,7 +1,7 @@
-import { abilityDelegatorRegistry } from '@kit.TestKit';
 import systemDateTime from '@ohos.systemDateTime';
 import { nativeSDKCode } from './NativeReadError';
 import { ExecutionAdmissionFailure, ExecutionStopped } from './ExecutionSession';
+import { EditorLayoutFailure, EditorLayoutReader } from './EditorLayout';
 
 export interface LifecycleTime {
   now(): number;
@@ -31,7 +31,7 @@ export interface AbilityLifecycleResult {
 export interface AbilityLifecycleDiagnostic {
   phase: string; direction: string; timeoutMs: number; samples: number; readAPI: string; status: string;
   elapsedMs: number; remainingMs: number; reason?: string; record?: AbilityRecord;
-  exitCode?: number; drained?: boolean; sdkCode?: number;
+  sdkCode?: number;
 }
 
 class LifecycleReadFailure extends Error {
@@ -134,18 +134,18 @@ function selectAbility(records: Array<AbilityRecord>, query: AbilityLifecycleQue
   return { status: 'not_observed', reason: matching.length > 1 ? 'target_ambiguous' : candidates.length === 0 ? 'target_missing' : 'target_state' };
 }
 
-// One reader for both lifecycle directions; no AAMS window inventory fallback.
-// Pure reads await the shell executor's actual pclose without an SDK timeout.
-// Stop and the original operation deadline close admission while this task keeps
-// its SDK lane until the read and cleanup drain; late samples cannot prove success.
+// One reader for both lifecycle directions and editor capture. Pure reads use
+// the preparation-owned reverse channel and never depend on the shell executor.
 export class AbilityLifecycle {
   private deadline: number;
   private current: () => void;
   private diagnostic: (sample: AbilityLifecycleDiagnostic) => void;
+  private reader: EditorLayoutReader;
   private time: LifecycleTime;
   constructor(deadline: number, current: () => void, diagnostic: (sample: AbilityLifecycleDiagnostic) => void,
-    time: LifecycleTime = new SystemLifecycleTime()) {
-    this.deadline = deadline; this.current = current; this.diagnostic = diagnostic; this.time = time;
+    reader: EditorLayoutReader, time: LifecycleTime = new SystemLifecycleTime()) {
+    this.deadline = deadline; this.current = current; this.diagnostic = diagnostic;
+    this.reader = reader; this.time = time;
   }
   async read(query: AbilityLifecycleQuery): Promise<AbilityLifecycleResult> {
     return this.observe(query, false);
@@ -160,14 +160,12 @@ export class AbilityLifecycle {
     const timeoutMs = Math.max(0, deadline - started);
     let samples = 0;
     let readAPI = 'clock';
-    let exitCode: number | undefined;
-    let drained: boolean | undefined;
     let sdkCode: number | undefined;
     let result: AbilityLifecycleResult = { status: 'not_observed', reason: 'budget_exhausted' };
     const report = (phase: string): void => {
       this.diagnostic({ phase: phase, direction: query.state, timeoutMs: timeoutMs, samples: samples, readAPI: readAPI,
         status: result.status, reason: result.reason, record: result.record, elapsedMs: previous - started,
-        remainingMs: Math.max(0, deadline - previous), exitCode: exitCode, drained: drained, sdkCode: sdkCode });
+        remainingMs: Math.max(0, deadline - previous), sdkCode: sdkCode });
     };
     const finish = (): AbilityLifecycleResult => { report('finished'); return result; };
     const remaining = (): number => {
@@ -179,11 +177,11 @@ export class AbilityLifecycle {
       sdkCode = nativeSDKCode(error);
       let failure = error;
       try { remaining(); this.current(); } catch (currentError) { failure = currentError as Object; }
-      result = drained === false ? { status: 'read_failed', reason: 'shell_completion_unconfirmed' } :
-        failure instanceof ExecutionStopped ? { status: 'stopped' } :
+      const failureReason = failure instanceof EditorLayoutFailure ? 'editor_' + failure.stage : reason;
+      result = failure instanceof ExecutionStopped ? { status: 'stopped' } :
         failure instanceof ExecutionAdmissionFailure && failure.code === 'TIMEOUT' ?
           { status: 'not_observed', reason: 'budget_exhausted' } :
-          { status: 'read_failed', reason: failure instanceof LifecycleReadFailure ? failure.message : reason };
+          { status: 'read_failed', reason: failure instanceof LifecycleReadFailure ? failure.message : failureReason };
       return finish();
     };
     if (!Number.isFinite(started) || started < 0 || !Number.isFinite(deadline)) {
@@ -195,24 +193,13 @@ export class AbilityLifecycle {
         this.current();
         const budget = remaining();
         if (budget === 0) { return finish(); }
-        readAPI = 'AbilityDelegator.executeShellCommand(aa dump -l)'; samples++;
-        exitCode = undefined; drained = undefined; sdkCode = undefined;
-        let shell: abilityDelegatorRegistry.ShellCmdResult;
-        const delegator = abilityDelegatorRegistry.getAbilityDelegator();
-        try {
-          shell = await delegator.executeShellCommand('aa dump -l', 0);
-        } catch (error) {
-          drained = false; throw error as Error;
-        }
-        exitCode = shell?.exitCode;
-        drained = shell !== undefined && Number.isInteger(exitCode) && exitCode! >= 0 && exitCode! <= 65535 && (exitCode! & 127) !== 127;
+        readAPI = 'EditorLayoutReader.ability-list'; samples++;
+        sdkCode = undefined;
+        const abilityList = await this.reader.abilityList(deadline, this.current);
         remaining();
         this.current();
-        if (!drained) { result = { status: 'read_failed', reason: 'shell_completion_unconfirmed' }; return finish(); }
-        if (exitCode !== 0) { result = { status: 'read_failed', reason: 'shell_exit_error' }; return finish(); }
         readAPI = 'aa.PAGE.lifecycle';
-        if (typeof shell.stdResult !== 'string') { throw new LifecycleReadFailure('aa_mission_output_invalid'); }
-        const observed = selectAbility(parseAbilityRecords(shell.stdResult), query);
+        const observed = selectAbility(parseAbilityRecords(abilityList), query);
         const budgetAfter = remaining();
         this.current();
         result = budgetAfter === 0 ? { status: 'not_observed', reason: 'budget_exhausted', record: observed.record } : observed;

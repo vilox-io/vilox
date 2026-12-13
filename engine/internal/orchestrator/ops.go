@@ -809,34 +809,43 @@ func remainingTimeout(ctx context.Context, fallback time.Duration) time.Duration
 }
 
 func (c *cellRun) executeCommand(ctx context.Context, command contracts.NativeCommand, target string) stepOutcome {
+	payload, err := json.Marshal(command.Params)
+	if err != nil {
+		return stepOutcome{Target: target, Err: err}
+	}
+	input := contracts.NativeInput{
+		InputID: command.RequestID, OwnerID: c.runID, DeviceID: c.device.DeviceID,
+		AttemptID: c.attemptID, Epoch: c.device.Epoch, PayloadHash: digest.Hash(payload),
+		Operation: command.Operation, Payload: command.Params, StudioState: "dispatching",
+		CreatedAt: store.Now(), Sequence: command.Sequence, SessionID: c.device.SessionID,
+	}
+	// A delegated force-stop can leave Harmony's UiTest SDK call pending
+	// even after the app exits. Use the same HDC receipt as batch cleanup.
+	if command.Operation == "terminate" && c.device.Capabilities["terminate"].CertaintyMode == "verified_tool_receipt" {
+		if err := terminateManagedApp(ctx, c.provider, c.device, c.appID); err != nil {
+			return stepOutcome{Target: target, Err: err}
+		}
+		input.Settlement = "settled_ok"
+		input.FinishedAt = store.Now()
+		input.CertaintyMode = "verified_tool_receipt"
+		input.Receipt = contracts.Receipt{
+			InputID: input.InputID, PayloadHash: input.PayloadHash, Epoch: input.Epoch,
+			SessionID: input.SessionID, Seq: input.Sequence, Source: input.CertaintyMode,
+			Outcome: "native_settled_ok", TerminalBasis: "app_manager_terminate_confirmed", At: input.FinishedAt,
+		}
+		return stepOutcome{Target: target, Value: input}
+	}
 	reply, err := c.provider.Execute(ctx, c.device, command)
 	if err != nil {
 		return stepOutcome{Target: target, Err: err}
 	}
 	switch reply.Status {
 	case "completed":
-		payload, err := json.Marshal(command.Params)
-		if err != nil {
-			return stepOutcome{Target: target, Err: err}
-		}
-		return stepOutcome{Target: target, Value: contracts.NativeInput{
-			InputID:       command.RequestID,
-			OwnerID:       c.runID,
-			DeviceID:      c.device.DeviceID,
-			AttemptID:     c.attemptID,
-			Epoch:         c.device.Epoch,
-			PayloadHash:   digest.Hash(payload),
-			Operation:     command.Operation,
-			Payload:       command.Params,
-			StudioState:   "dispatching",
-			Settlement:    "settled_ok",
-			CreatedAt:     store.Now(),
-			CertaintyMode: "native_rpc",
-			Sequence:      command.Sequence,
-			SessionID:     c.device.SessionID,
-			Execution:     reply,
-			FinishedAt:    store.Now(),
-		}}
+		input.Settlement = "settled_ok"
+		input.FinishedAt = store.Now()
+		input.CertaintyMode = "native_rpc"
+		input.Execution = reply
+		return stepOutcome{Target: target, Value: input}
 	case "rejected":
 		code := reply.Code
 		if code == "" {

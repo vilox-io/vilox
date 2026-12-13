@@ -121,7 +121,7 @@ export default class ViloxTestRunner implements TestRunner {
         driver = new NativeUiTest(config.preparationId, editor);
       }
       const server = new native.NativeServer(config, context.filesDir,
-        util.TextDecoder.create('utf-8', { fatal: true }).decodeWithStream(schema), driver,
+        util.TextDecoder.create('utf-8', { fatal: true }).decodeWithStream(schema), driver, editor,
         (message: string): void => { output.write(message); });
       report('listen');
       await server.start();

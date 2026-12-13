@@ -2,9 +2,9 @@ package providers
 
 import (
 	"context"
-	"github.com/vilox-io/vilox/engine/contracts"
 	"encoding/json"
 	"errors"
+	"github.com/vilox-io/vilox/engine/contracts"
 	"net"
 	"regexp"
 	"runtime"
@@ -321,20 +321,20 @@ func IOSControlRoute(ctx context.Context, tool, udid string) (string, contracts.
 // its absence only means the tunnel branch cannot serve, never that the
 // device is unprepared (a USB-attached phone keeps working regardless).
 func IOSTunnelAddress(ctx context.Context, tool, udid string) (string, error) {
-	raw, err := Run(ctx, Command{Tool: tool, Args: []string{"devicectl", "device", "info", "details", "--device", udid, "--json-output", "/dev/stdout", "--omit-deprecated-fields-in-json"}, Timeout: 5 * time.Second})
+	devices, err := coreIOSInventory(ctx, tool)
 	if err != nil {
 		return "", err
 	}
-	var response struct {
-		Result coreDevice `json:"result"`
+	for _, device := range devices {
+		d := device.Properties
+		if d.Hardware.UDID != udid {
+			continue
+		}
+		ip := net.ParseIP(d.Connection.TunnelIPAddressString)
+		if d.Hardware.Platform != "iOS" || d.Hardware.Reality != "physical" || d.Connection.State != "connected" || d.Connection.PairingState != "paired" || ip == nil || ip.IsUnspecified() || ip.IsLoopback() {
+			return "", errors.New("IOS_DEVICE_TUNNEL_ADDRESS_INVALID")
+		}
+		return ip.String(), nil
 	}
-	if json.Unmarshal(raw, &response) != nil {
-		return "", errors.New("invalid iOS device route")
-	}
-	d := response.Result.Properties
-	ip := net.ParseIP(d.Connection.TunnelIPAddressString)
-	if d.Hardware.Platform != "iOS" || d.Hardware.Reality != "physical" || d.Hardware.UDID != udid || d.Connection.State != "connected" || d.Connection.PairingState != "paired" || ip == nil || ip.IsUnspecified() || ip.IsLoopback() {
-		return "", errors.New("IOS_DEVICE_TUNNEL_ADDRESS_INVALID")
-	}
-	return ip.String(), nil
+	return "", errors.New("IOS_DEVICE_TUNNEL_ADDRESS_INVALID")
 }

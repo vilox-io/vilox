@@ -145,7 +145,7 @@
     ]
   },
   "ios": {
-    "sourceHash": "9c06db4d023984aabd8b1ab14ad441d20ee245b9a1cc51e067a40223b16d5d9b",
+    "sourceHash": "1ea6e8d0a6c02db8d6ce7b38158248f649e007dd2c890b22840126c5ecdf63c3",
     "files": [
       {
         "path": "device/ios/Assets.xcassets/AppIcon.appiconset/Contents.json",
@@ -177,7 +177,7 @@
       },
       {
         "path": "device/ios/Runner/NativeExecutor.swift",
-        "sha256": "25b308f9abf177fc935a8ce01c43f9e9bf7407fd51b1f347f8875e5cf4e71503"
+        "sha256": "9e8132ba1c4d577f107ff5747873e98366d36c740273b3ac5d6093dfad9beedd"
       },
       {
         "path": "device/ios/Runner/NativeReadError.swift",
@@ -226,7 +226,7 @@
     ]
   },
   "harmony": {
-    "sourceHash": "18b5f4ad6e22cd5fc835c6c833abb8e45f470b2b1b65e72aa7527df24c71cc38",
+    "sourceHash": "f3b7a25b011804b2daef10e55695d60e908330dcf68a93e7de68ebce467cd36e",
     "files": [
       {
         "path": "device/harmony/AppScope/app.json5",
@@ -254,11 +254,11 @@
       },
       {
         "path": "device/harmony/entry/src/main/ets/native/AbilityLaunch.ets",
-        "sha256": "de0affcaa83048ccbe636dd40e2872af803360c1989d06e42d0d0d2544f289a1"
+        "sha256": "0135864b5f3368446c5b824a0b557f1ae43b5f663f624889713cb3349e4113eb"
       },
       {
         "path": "device/harmony/entry/src/main/ets/native/AbilityLifecycle.ets",
-        "sha256": "b65f4a03cba8db8d7b76b65977771a20d01e3b4093fa7bbf9047feeb8128a184"
+        "sha256": "39632d956942fd9717db784589284b2224d9d95eaa92bce160c5212410c71115"
       },
       {
         "path": "device/harmony/entry/src/main/ets/native/ComponentChanges.ets",
@@ -274,7 +274,7 @@
       },
       {
         "path": "device/harmony/entry/src/main/ets/native/EditorLayout.ets",
-        "sha256": "812a6895a1d82e9b4fba105ebe24a3ec705752d99eb0cf5387397be1d202f7c5"
+        "sha256": "25eeef60e0f56fbf06a72ef76de599dc108b8f1dd32f5f589d71a5d2a6709a1f"
       },
       {
         "path": "device/harmony/entry/src/main/ets/native/ExecutionSession.ets",
@@ -298,7 +298,7 @@
       },
       {
         "path": "device/harmony/entry/src/main/ets/native/NativeExecutor.ets",
-        "sha256": "878129413077c64c69d338f8d02e1fb50fdaf6b7414aca30857279c5a5f9bfe6"
+        "sha256": "32cf3890e36339a32be8f0f86b4bce9291768688d324a7a629e3f0a4e8a0bd87"
       },
       {
         "path": "device/harmony/entry/src/main/ets/native/NativeLayout.ets",
@@ -310,7 +310,7 @@
       },
       {
         "path": "device/harmony/entry/src/main/ets/native/NativeRuntime.ets",
-        "sha256": "3e93afcb38f0a4de222ef0e27a698cbf60e63d12c6aa22e651d723d845d774ab"
+        "sha256": "bdc994eadd02a6a3b86287d6f727f1a3362734193c75fd3b02098402dcf951f2"
       },
       {
         "path": "device/harmony/entry/src/main/ets/native/NativeSelector.ets",
@@ -322,7 +322,7 @@
       },
       {
         "path": "device/harmony/entry/src/main/ets/native/NativeServer.ets",
-        "sha256": "f3b4366a7c131e73dfd010d75c4838be07b0c60ad7fb59b01a734dcbefea4226"
+        "sha256": "4c11fd617610451038851e89ea053734b4d37b1311385eea4b8f8c9ab32e3b92"
       },
       {
         "path": "device/harmony/entry/src/main/ets/native/NativeUiTest.ets",
@@ -386,7 +386,7 @@
       },
       {
         "path": "device/harmony/entry/src/ohosTest/ets/testrunner/ViloxTestRunner.ets",
-        "sha256": "64eeb59232b86986b3096bf8096e9b46a71d448bedbeaf52fc1e333f329e0de6"
+        "sha256": "1392d2ecde3df0981e855e02df86a32d13c0683b789361c86ff78a3e8e17b6fb"
       },
       {
         "path": "device/harmony/entry/src/ohosTest/module.json5",

@@ -25,6 +25,12 @@
 - Keep the HarmonyOS connection open while the Engine receives large
   screenshots. Closing it immediately after sending could truncate a response
   in transit and leave an assertion without evidence.
+- Show one Android or HarmonyOS phone when both USB and wireless debugging
+  are connected. Prefer wireless for a new session and keep the prepared
+  connection while it is available.
+- Set up and restore capture proxies in parallel across independent devices.
+  On HarmonyOS, verify the connected network and restore the prepared port
+  mappings when saving the proxy interrupts wireless debugging.
 - Bind release promotion to the signed archive, its Lab inventory, and a
   six-device acceptance report.
 

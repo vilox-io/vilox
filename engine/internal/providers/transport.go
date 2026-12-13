@@ -130,10 +130,7 @@ func ResolvingDialer(endpoint string, resolver EndpointResolver) (func(context.C
 	}, nil
 }
 
-// EndpointResolutionError marks a dial that never reached the network because
-// the platform no longer reports a usable carrier address. The carrier — the
-// CoreDevice tunnel or the device pairing — is gone; reconnecting inside this
-// preparation cannot succeed.
+// EndpointResolutionError preserves the platform error before any dial.
 type EndpointResolutionError struct {
 	Cause error
 }
@@ -141,9 +138,7 @@ type EndpointResolutionError struct {
 func (e *EndpointResolutionError) Error() string { return "ENDPOINT_RESOLUTION_FAILED" }
 func (e *EndpointResolutionError) Unwrap() error { return e.Cause }
 
-// CarrierDialError marks a dial that reached the network but failed against
-// the freshly resolved address. The runner process or its listener is gone —
-// the tunnel survived, the executor did not.
+// CarrierDialError keeps the OS result of dialing a resolved address.
 type CarrierDialError struct {
 	Host  string
 	Cause error
@@ -315,16 +310,17 @@ func (a *Agent) Call(ctx context.Context, method string, in, out any) error {
 	resp, e := client.Do(r)
 	if e != nil {
 		// Classify the failure stage in the cause chain so the Engine log
-		// separates a tunnel that no longer resolves, a dial the freshly
-		// resolved address refused, and a session the runner itself dropped.
-		// Without this distinction every shape surfaces as one opaque
-		// NATIVE_TRANSPORT_FAILED and diagnosis starts from zero each time.
+		// separates resolution, dial refusal, cancellation, and a dropped
+		// session instead of collapsing them into one opaque transport failure.
 		cause := error(e)
 		var resolution *EndpointResolutionError
 		var dialFailure *CarrierDialError
 		switch {
 		case errors.As(e, &resolution), errors.As(e, &dialFailure):
 			// Already stage-classified by the resolving dialer.
+		case errors.Is(e, context.Canceled) || errors.Is(e, context.DeadlineExceeded):
+			// The caller stopped waiting. This is not peer evidence, so keep
+			// the original cancellation as the transport cause.
 		default:
 			var netOp *net.OpError
 			if errors.As(e, &netOp) && netOp.Op == "dial" {

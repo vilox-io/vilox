@@ -19,9 +19,11 @@ import (
 
 type capturePlane struct {
 	mu               sync.Mutex
-	proxyMu          sync.Mutex
+	proxyMu          sync.RWMutex
+	macProxyMu       sync.Mutex
 	workspaces       map[string]*captureWorkspace
 	devices          map[string]*captureDevice
+	deviceLocks      map[string]*sync.Mutex
 	endpoints        map[string]*captureEndpoint
 	deviceAttempts   map[string]*captureAttempt
 	mockStates       map[string]*mockSequenceState
@@ -186,6 +188,7 @@ func newCapturePlane() *capturePlane {
 	return &capturePlane{
 		workspaces:       map[string]*captureWorkspace{},
 		devices:          map[string]*captureDevice{},
+		deviceLocks:      map[string]*sync.Mutex{},
 		endpoints:        map[string]*captureEndpoint{},
 		deviceAttempts:   map[string]*captureAttempt{},
 		mockStates:       map[string]*mockSequenceState{},
@@ -318,8 +321,20 @@ func (n *Netplane) ensureDevice(ctx context.Context, device contracts.Device, wo
 			return "", err
 		}
 	}
-	n.capture.proxyMu.Lock()
-	defer n.capture.proxyMu.Unlock()
+	n.capture.proxyMu.RLock()
+	defer n.capture.proxyMu.RUnlock()
+	n.capture.mu.Lock()
+	deviceLock := n.capture.deviceLocks[device.DeviceID]
+	if deviceLock == nil {
+		deviceLock = &sync.Mutex{}
+		if iosSimulator {
+			deviceLock = &n.capture.macProxyMu
+		}
+		n.capture.deviceLocks[device.DeviceID] = deviceLock
+	}
+	n.capture.mu.Unlock()
+	deviceLock.Lock()
+	defer deviceLock.Unlock()
 	n.capture.mu.Lock()
 	if owner := n.capture.macProxyOwner; iosSimulator && owner != nil && !owner.Active {
 		n.capture.mu.Unlock()
@@ -402,9 +417,9 @@ func (n *Netplane) ensureDevice(ctx context.Context, device contracts.Device, wo
 	}
 	ep := n.capture.endpoints[key]
 	if ep == nil {
-		n.capture.mu.Unlock()
 		listener, listenErr := net.Listen("tcp", net.JoinHostPort(listenHost, strconv.Itoa(port)))
 		if listenErr != nil {
+			n.capture.mu.Unlock()
 			return "", listenErr
 		}
 		ep = &captureEndpoint{
@@ -413,7 +428,6 @@ func (n *Netplane) ensureDevice(ctx context.Context, device contracts.Device, wo
 			conns:     map[*captureConn]struct{}{},
 			devices:   map[string]bool{},
 		}
-		n.capture.mu.Lock()
 		n.capture.endpoints[key] = ep
 		go func() {
 			for {
@@ -589,6 +603,9 @@ func (n *Netplane) StopStudioSession(ctx context.Context, workspace, sessionID s
 	if n == nil || n.capture == nil {
 		return nil
 	}
+	// A Studio disconnect is a batch boundary: taking the write lock keeps a
+	// start that is still entering from slipping between the session snapshot
+	// and the per-device teardown.
 	n.capture.proxyMu.Lock()
 	defer n.capture.proxyMu.Unlock()
 	n.capture.mu.Lock()
@@ -621,8 +638,16 @@ func (n *Netplane) stopDevice(ctx context.Context, deviceID, workspace string, o
 	if n == nil || n.capture == nil {
 		return nil
 	}
-	n.capture.proxyMu.Lock()
-	defer n.capture.proxyMu.Unlock()
+	n.capture.proxyMu.RLock()
+	defer n.capture.proxyMu.RUnlock()
+	n.capture.mu.Lock()
+	deviceLock := n.capture.deviceLocks[deviceID]
+	n.capture.mu.Unlock()
+	if deviceLock == nil {
+		return nil
+	}
+	deviceLock.Lock()
+	defer deviceLock.Unlock()
 	return n.stopDeviceLocked(ctx, deviceID, workspace, ownerKind, ownerID, captureStopRequested)
 }
 

@@ -9,6 +9,7 @@ import { UiTestBackend } from './UiTestBackend';
 import { NativeObservationFailure, ObservationFailureCode, CaptureStage, nativeSDKCode } from './NativeReadError';
 import { actNow } from './NativeAct';
 import { runtimeBootIdentity } from './RuntimeBoot';
+import { EditorLayoutReader } from './EditorLayout';
 
 // Owns one execution session and one SDK lane for its entire lifetime. HTTP
 // connections own no mutable UI state and cannot turn EOF into cancellation.
@@ -17,13 +18,15 @@ export class NativeRuntime {
   private executor: NativeExecutor;
   private config: Bootstrap;
   private driver: UiTestBackend;
+  private editor: EditorLayoutReader;
   private opening: boolean = false;
   private output: (message: string) => void;
-  constructor(config: Bootstrap, driver: UiTestBackend, output: (message: string) => void) {
+  constructor(config: Bootstrap, driver: UiTestBackend, editor: EditorLayoutReader, output: (message: string) => void) {
     this.config = config; this.driver = driver;
     this.output = output;
+    this.editor = editor;
     this.session = new ExecutionSession(util.generateRandomUUID(true));
-    this.executor = new NativeExecutor(this.session, driver, output);
+    this.executor = new NativeExecutor(this.session, driver, output, this.editor);
   }
   private async qualifySDK(): Promise<void> {
     // AbilityDelegator's shell executor belongs to the original aa-test
@@ -69,7 +72,7 @@ export class NativeRuntime {
       await this.qualifySDK();
       await this.executor.close();
       this.session = new ExecutionSession(util.generateRandomUUID(true));
-      this.executor = new NativeExecutor(this.session, this.driver, this.output);
+      this.executor = new NativeExecutor(this.session, this.driver, this.output, this.editor);
       return await this.hello(this.config.deviceId);
     } finally { this.opening = false; }
   }

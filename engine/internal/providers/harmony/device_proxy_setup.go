@@ -237,10 +237,9 @@ func flattenHdcTree(root hdcLayoutNode) []wlanNode {
 // System configuration drives the OS-owned Settings app rather than the app
 // under test, so the deterministic system channel is the correct layer here.
 func (p *Provider) settingsTree(ctx context.Context, d contracts.Device) ([]wlanNode, error) {
-	// Proxy navigation and the dialog watcher may read concurrently. Dump and
-	// read a distinct file in one HDC invocation, then remove it on shell exit.
-	// The shell dump shares one device AAMS connection with editor capture, so
-	// serialize just this invocation; the parse below stays outside the gate.
+	// Only the accessibility dump shares the editor's device connection.
+	// Sending a whole UI tree through the HDC shell can strand its writer
+	// when a foreground operation ends and cancels the dialog watcher.
 	release, err := p.acquireLayoutDump(ctx, d)
 	if err != nil {
 		return nil, err
@@ -250,8 +249,8 @@ func (p *Provider) settingsTree(ctx context.Context, d contracts.Device) ([]wlan
 	// publishes the JSON in one write. Wait only for that write, never reissue
 	// the dump. Bound the wait on the device even if the host cancels HDC.
 	const notReady = "HARMONY_SETTINGS_TREE_NOT_READY"
-	script := fmt.Sprintf(`file=%s
-trap 'rm -f "$file"' EXIT
+	script := fmt.Sprintf(`umask 077
+file=%s
 uitest dumpLayout -p "$file" >/dev/null 2>&1 || exit $?
 if [ ! -s "$file" ]; then
     timeout 1 /bin/sh -c 'while [ ! -s "$1" ]; do sleep 0.01 || exit $?; done' sh "$file" || {
@@ -259,22 +258,23 @@ if [ ! -s "$file" ]; then
         echo %s
         exit "$status"
     }
-fi
-cat "$file"`, word(remote), notReady)
+fi`, word(remote), notReady)
 	raw, err := p.runShellScript(ctx, d, script)
 	release()
+	defer func() {
+		if _, err := p.shell(context.WithoutCancel(ctx), d, []string{"rm", "-f", remote}); err != nil {
+			slog.WarnContext(ctx, "harmony settings layout removal failed", "deviceId", d.DeviceID, "error", err)
+		}
+	}()
 	if err != nil {
 		if strings.Contains(string(raw), notReady) {
 			return nil, fmt.Errorf("%s: %w", notReady, err)
 		}
 		return nil, err
 	}
-	// OHOS 7 writes a human-facing "DumpLayout saved to:" status line before
-	// the JSON document on the same shell stream. That prefix is command
-	// status output, not document content; the document itself still has to be
-	// complete and valid JSON below.
-	if index := strings.Index(string(raw), "{\"attributes\""); index > 0 {
-		raw = raw[index:]
+	raw, err = p.readLayoutFile(ctx, d, remote)
+	if err != nil {
+		return nil, err
 	}
 	var root hdcLayoutNode
 	if err := json.Unmarshal(raw, &root); err != nil {
@@ -376,7 +376,12 @@ func (p *Provider) uiInputKeyBack(ctx context.Context, d contracts.Device) error
 // its own App forward from there, and a manual capture leaves the device on a
 // screen the user recognises rather than a foreign settings page.
 func (p *Provider) leaveSettings(ctx context.Context, d contracts.Device) {
-	if _, err := p.shell(context.WithoutCancel(ctx), d, []string{"uitest", "uiInput", "keyEvent", "Home"}); err != nil {
+	ctx = context.WithoutCancel(ctx)
+	if err := p.verifyWLANPhone(ctx, d); err != nil {
+		slog.WarnContext(ctx, "harmony settings exit target unavailable", "error", err)
+		return
+	}
+	if _, err := p.shell(ctx, d, []string{"uitest", "uiInput", "keyEvent", "Home"}); err != nil {
 		slog.WarnContext(ctx, "harmony settings home exit failed", "error", err)
 	}
 }
@@ -525,70 +530,43 @@ func proxyModeColumns(nodes []wlanNode, candidates []string, idFragment string) 
 // with a ".title" / ".desp" suffix. The status child is what distinguishes
 // the connected network ("Connected"/"已连接") from a merely saved or open
 // one ("加密"/"开放"), independent of the system language.
-func wlanRowStatus(nodes []wlanNode, rowID string) (string, string) {
+func wlanRowStatus(nodes []wlanNode, row *wlanNode) (string, string) {
 	var title, desp string
 	for _, n := range nodes {
 		switch n.id {
-		case rowID + wlanRowSSIDIDSuffix:
+		case row.id + wlanRowSSIDIDSuffix:
 			title = n.text
-		case rowID + wlanRowDespIDSuffix:
+		case row.id + wlanRowDespIDSuffix:
 			desp = n.text
+		}
+	}
+	if title == "" && desp == "" {
+		// Some builds expose only a combined “SSID, status” caption.
+		if comma := strings.LastIndex(row.text, ","); comma >= 0 {
+			title, desp = row.text[:comma], strings.TrimSpace(row.text[comma+1:])
 		}
 	}
 	return title, desp
 }
 
-// findConnectedWlanRow locates the connected network's clickable row in the
-// WLAN list. The anchor is the row id's "AvailableWlan" segment, never the
-// caption; the connected row is then the one whose ".desp" child reads the
-// connected status in any supported locale. This avoids matching a network
-// that is merely in range.
+// The status can include a sharing hint, e.g. “已连接 (可碰一碰分享)”.
+// Match the status field independently of the user-controlled network name.
 func findConnectedWlanRow(nodes []wlanNode) *wlanNode {
 	for i := range nodes {
-		if !nodes[i].clickable || !strings.Contains(nodes[i].id, availableWlanIDPart) {
+		row := &nodes[i]
+		if !row.clickable || row.class != "Row" || !strings.Contains(row.id, availableWlanIDPart) {
 			continue
 		}
-		if nodes[i].class != "Row" {
+		name, status := wlanRowStatus(nodes, row)
+		if name == "" {
 			continue
 		}
-		_, desp := wlanRowStatus(nodes, nodes[i].id)
-		if textMatchesAny(desp, connectedDespTexts) {
-			return &nodes[i]
-		}
-	}
-	// Fallback for builds that collapse the child ids: the row's own combined
-	// caption embeds the connected status (e.g. "bilibili-office-mobile,
-	// 已连接"), which no saved-but-disconnected row ever carries.
-	for i := range nodes {
-		if !nodes[i].clickable || !strings.Contains(nodes[i].id, availableWlanIDPart) {
-			continue
-		}
-		for _, candidate := range connectedDespTexts {
-			if strings.Contains(nodes[i].text, candidate) {
-				return &nodes[i]
+		for _, connected := range connectedDespTexts {
+			if status == connected || strings.HasPrefix(status, connected+" (") {
+				return row
 			}
 		}
 	}
-	return nil
-}
-
-type wlanNetwork struct {
-	rowID string
-	name  string
-}
-
-func settledConnectedWlanRow(nodes []wlanNode, expected wlanNetwork) *wlanNode {
-	row := findConnectedWlanRow(nodes)
-	if row == nil || expected.rowID == "" || row.id == expected.rowID {
-		return row
-	}
-	name, _ := wlanRowStatus(nodes, row.id)
-	if name != "" && name != expected.name {
-		return row
-	}
-	// The simulator exposes a different row ID for the same WLAN while
-	// reassociating after Save. Read the settled profile before treating it
-	// as a different WLAN.
 	return nil
 }
 
@@ -645,34 +623,37 @@ func (p *Provider) settingsTreeForNavigation(ctx context.Context, d contracts.De
 // openConnectedNetworkDetail reaches the connected network's detail page from
 // wherever Settings currently is. The row and detail title must agree before
 // the proxy sheet can be attributed to that currently connected network.
-func (p *Provider) openConnectedNetworkDetail(ctx context.Context, d contracts.Device, expected wlanNetwork) (wlanNetwork, error) {
+func (p *Provider) openConnectedNetworkDetail(ctx context.Context, d contracts.Device) (string, error) {
+	if err := p.verifyWLANPhone(ctx, d); err != nil {
+		return "", err
+	}
 	slog.InfoContext(ctx, "harmony proxy open detail: launching settings", "session", d.SessionID)
 	if err := p.launchSettings(ctx, d); err != nil {
 		slog.WarnContext(ctx, "harmony proxy launchSettings failed", "error", err)
-		return wlanNetwork{}, err
+		return "", err
 	}
 	slog.InfoContext(ctx, "harmony proxy settings launched")
 	if err := sleepCtx(ctx, 1500); err != nil {
-		return wlanNetwork{}, err
+		return "", err
 	}
 	nodes, err := p.settingsTreeForNavigation(ctx, d)
 	if err != nil {
-		return wlanNetwork{}, err
+		return "", err
 	}
-	var network wlanNetwork
+	var network string
 	for step := 0; step < 6; step++ {
 		switch settingsPage(nodes) {
 		case "detail", "proxy":
 			// Settings can reopen a detail for a network that is no longer
 			// connected. Go back to the list and select the live connected row.
 			if err := p.uiInputKeyBack(ctx, d); err != nil {
-				return wlanNetwork{}, err
+				return "", err
 			}
 			if err := sleepCtx(ctx, 1000); err != nil {
-				return wlanNetwork{}, err
+				return "", err
 			}
 		case "wlan_list":
-			row := settledConnectedWlanRow(nodes, expected)
+			row := findConnectedWlanRow(nodes)
 			if row == nil {
 				// Saving a proxy can briefly drop the connected status while
 				// WLAN reassociates. Wait for a connected row before opening
@@ -681,44 +662,43 @@ func (p *Provider) openConnectedNetworkDetail(ctx context.Context, d contracts.D
 					if settingsPage(current) != "wlan_list" {
 						return false
 					}
-					row = settledConnectedWlanRow(current, expected)
+					row = findConnectedWlanRow(current)
 					return row != nil
 				})
 				if err != nil {
-					return wlanNetwork{}, fmt.Errorf("HARMONY_WLAN_CONNECTED_ROW_NOT_FOUND: %w", err)
+					return "", fmt.Errorf("HARMONY_WLAN_CONNECTED_ROW_NOT_FOUND: %w", err)
 				}
 			}
-			name, _ := wlanRowStatus(nodes, row.id)
-			network = wlanNetwork{rowID: row.id, name: name}
+			// Both physical devices and emulators can replace the list row ID
+			// after Save. The connected SSID must match the detail title.
+			network, _ = wlanRowStatus(nodes, row)
 			if err := p.settingsTapNode(ctx, d, *row); err != nil {
-				return wlanNetwork{}, err
+				return "", err
 			}
 			if err := sleepCtx(ctx, 1200); err != nil {
-				return wlanNetwork{}, err
+				return "", err
 			}
 		default:
 			// The home tree is admitted only when the WLAN entry is present.
 			if err := p.settingsTapNode(ctx, d, *wlanEntryRow(nodes)); err != nil {
-				return wlanNetwork{}, err
+				return "", err
 			}
 			if err := sleepCtx(ctx, 1200); err != nil {
-				return wlanNetwork{}, err
+				return "", err
 			}
 		}
 		nodes, err = p.settingsTreeForNavigation(ctx, d)
 		if err != nil {
-			return wlanNetwork{}, err
+			return "", err
 		}
-		if network.rowID != "" && settingsPage(nodes) == "detail" {
-			name := wlanDetailName(nodes)
-			if name == "" || network.name != "" && name != network.name {
-				return wlanNetwork{}, errors.New("HARMONY_WLAN_NETWORK_IDENTITY_UNVERIFIED")
+		if network != "" && settingsPage(nodes) == "detail" {
+			if wlanDetailName(nodes) != network {
+				return "", errors.New("HARMONY_WLAN_NETWORK_IDENTITY_UNVERIFIED")
 			}
-			network.name = name
 			return network, nil
 		}
 	}
-	return wlanNetwork{}, errors.New("HARMONY_WLAN_DETAIL_NOT_REACHED")
+	return "", errors.New("HARMONY_WLAN_DETAIL_NOT_REACHED")
 }
 
 // dismissOfflineWarning confirms the WLAN offline dialog when it is showing.
@@ -910,19 +890,25 @@ func (p *Provider) saveProxyPage(ctx context.Context, d contracts.Device) (bool,
 	if button == nil {
 		return false, errors.New("HARMONY_PROXY_SAVE_NOT_FOUND")
 	}
-	if err := p.settingsTapNode(ctx, d, *button); err != nil {
-		// A launched HDC command can lose its result after reaching the phone.
-		// A local start failure cannot have dispatched Save.
+	tapErr := p.settingsTapNode(ctx, d, *button)
+	if tapErr != nil {
 		var commandErr *providers.CommandError
-		if errors.As(err, &commandErr) && (commandErr.ExitCode >= 0 || commandErr.Signal != nil) {
-			return true, fmt.Errorf("HARMONY_PROXY_SAVE_UNCONFIRMED: %w", err)
+		if !errors.As(tapErr, &commandErr) || commandErr.ExitCode < 0 && commandErr.Signal == nil {
+			return false, fmt.Errorf("HARMONY_PROXY_SAVE_NOT_DISPATCHED: %w", tapErr)
 		}
-		return false, fmt.Errorf("HARMONY_PROXY_SAVE_NOT_DISPATCHED: %w", err)
 	}
-	if _, err := p.awaitSettings(ctx, d, func(nodes []wlanNode) bool {
+	savedPage := func(nodes []wlanNode) bool {
 		page := settingsPage(nodes)
 		return page == "detail" || page == "wlan_list"
-	}); err != nil {
+	}
+	if d.Kind == "physical" && providers.WirelessNetworkAddress(d.DebugTarget) {
+		err = p.awaitWirelessSave(ctx, d, tapErr, savedPage)
+	} else if tapErr == nil {
+		_, err = p.awaitSettings(ctx, d, savedPage)
+	} else {
+		err = tapErr
+	}
+	if err != nil {
 		return true, fmt.Errorf("HARMONY_PROXY_SAVE_UNCONFIRMED: %w", err)
 	}
 	return true, nil
@@ -968,7 +954,7 @@ type wlanProxyState struct {
 }
 
 type wlanProxyChange struct {
-	network  wlanNetwork
+	network  string
 	original wlanProxyState
 	written  wlanProxyState
 }
@@ -1006,8 +992,8 @@ func (p *Provider) openWLANProxy(ctx context.Context, d contracts.Device) (wlanP
 	return readWLANProxyState(nodes)
 }
 
-func (p *Provider) readProxyOnWLAN(ctx context.Context, d contracts.Device, expected wlanNetwork) (wlanProxyState, error) {
-	network, err := p.openConnectedNetworkDetail(ctx, d, expected)
+func (p *Provider) readProxyOnWLAN(ctx context.Context, d contracts.Device, expected string) (wlanProxyState, error) {
+	network, err := p.openConnectedNetworkDetail(ctx, d)
 	if err != nil {
 		return wlanProxyState{}, fmt.Errorf("HARMONY_PROXY_NETWORK_UNVERIFIED: %w", err)
 	}
@@ -1023,7 +1009,7 @@ func (p *Provider) readProxyOnWLAN(ctx context.Context, d contracts.Device, expe
 
 // writeWLANProxy saves once and reopens the sheet to prove the committed state.
 // It flags errors for which Save could have reached Settings without a readback.
-func (p *Provider) writeWLANProxy(ctx context.Context, d contracts.Device, network wlanNetwork, current, next wlanProxyState) (bool, error) {
+func (p *Provider) writeWLANProxy(ctx context.Context, d contracts.Device, network string, current, next wlanProxyState) (bool, error) {
 	if current.manual != next.manual {
 		texts, id := proxyModeNoneTexts, proxyModeNoneID
 		if next.manual {
@@ -1077,7 +1063,7 @@ func (p *Provider) applyWLANProxy(ctx context.Context, d contracts.Device, host 
 	defer p.leaveSettings(ctx, d)
 	slog.InfoContext(ctx, "harmony proxy apply start", "deviceId", d.DeviceID, "host", host, "port", port)
 	previous, pending := p.pendingWLANProxy(d.DeviceID)
-	network, err := p.openConnectedNetworkDetail(ctx, d, previous.network)
+	network, err := p.openConnectedNetworkDetail(ctx, d)
 	if err != nil {
 		return err
 	}

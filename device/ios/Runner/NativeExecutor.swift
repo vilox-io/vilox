@@ -1028,6 +1028,23 @@ final class NativeExecutor {
                     try focused()
                     if replace { _ = try textState(expectedValue: "") }
                 }
+                if let originalValue, !secure {
+                    // XCTest can acknowledge typing while AX still exposes a prefix.
+                    // A field may also transform or limit the text. Let the caller
+                    // read the actual value once the prefix stops advancing.
+                    let submitted = (replace ? "" : originalValue) + text
+                    var previous: String?
+                    type.after = (kind: "text_commit", read: {
+                        guard let current = try textState(latestValue: true)["value"] as? String else {
+                            throw NativeActFailureError.code("TARGET_FACT_UNAVAILABLE")
+                        }
+                        if current == submitted || !submitted.hasPrefix(current) || current == previous {
+                            return true
+                        }
+                        previous = current
+                        return false
+                    })
+                }
                 steps.append(type)
             }
             return steps

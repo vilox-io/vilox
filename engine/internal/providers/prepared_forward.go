@@ -123,6 +123,28 @@ func (p *PlatformProvider) VerifyHarmonyForward(ctx context.Context, d contracts
 	return errors.New("DEVICE_TRANSPORT_FORWARD_MISSING")
 }
 
+// PublishHarmonyForwards keeps the prepared endpoints across a WLAN save.
+// HDC discards its host forwards when the device reassociates with the AP.
+func (p *PlatformProvider) PublishHarmonyForwards(ctx context.Context, d contracts.Device) error {
+	owner := &p.Registry.forwards
+	owner.mu.Lock()
+	bindings := append([]preparedForward(nil), owner.forwards[d.DeviceID]...)
+	owner.mu.Unlock()
+	for _, binding := range bindings {
+		if binding.target != d.DebugTarget {
+			continue
+		}
+		port, err := p.ForwardHarmony(ctx, d.DeviceID, binding.target, binding.host, binding.device)
+		if err != nil {
+			return err
+		}
+		if port != binding.host {
+			return errors.New("HARMONY_FORWARD_HOST_PORT_CHANGED")
+		}
+	}
+	return nil
+}
+
 // ReleaseHarmonyForwards ends every prepared route this process published. It
 // runs when the provider closes, which is the end of the sessions that own them.
 func (p *PlatformProvider) ReleaseHarmonyForwards(ctx context.Context) error {

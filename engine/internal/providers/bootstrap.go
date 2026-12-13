@@ -2,9 +2,9 @@ package providers
 
 import (
 	"context"
-	"github.com/vilox-io/vilox/engine/contracts"
 	"errors"
 	"fmt"
+	"github.com/vilox-io/vilox/engine/contracts"
 	"io"
 	"os"
 	"os/exec"
@@ -168,6 +168,9 @@ func RuntimeCapabilities(platform string, native map[string]contracts.Capability
 	toolOps := []string{"install", "reset.reinstall"}
 	if platform == "android" {
 		toolOps = append(toolOps, "reset.app-data")
+	}
+	if platform == "harmony" {
+		toolOps = append(toolOps, "terminate")
 	}
 	for _, op := range toolOps {
 		out[op] = contracts.Capability{Operation: op, Status: "available", Basis: "official platform adapter is prepared; each dispatch must return its own matching completion receipt", CertaintyMode: "verified_tool_receipt", ProtocolVersion: contracts.ProtocolVersion, ProbedAt: time.Now().UTC().Format(time.RFC3339Nano)}

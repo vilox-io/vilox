@@ -4,6 +4,7 @@ import systemDateTime from '@ohos.systemDateTime';
 import { BusinessError } from '@ohos.base';
 import { NativeCommand, NativeActRequest } from '../protocol/Generated';
 import { NativeRuntime } from './NativeRuntime';
+import { EditorLayoutReader } from './EditorLayout';
 import { ExecutionAdmissionFailure, ExecutionStopped } from './ExecutionSession';
 import { LocalRuntime } from './LocalRuntime';
 import { SchemaValidator } from './SchemaValidator';
@@ -42,14 +43,14 @@ export class NativeServer {
   private files: string;
   private output: (message: string) => void;
   private mjpeg: MjpegStream;
-  constructor(config: Bootstrap, files: string, schema: string, driver: UiTestBackend,
+  constructor(config: Bootstrap, files: string, schema: string, driver: UiTestBackend, editor: EditorLayoutReader,
     output: (message: string) => void) {
     this.config = config;
     this.files = files;
     this.output = output;
     this.mjpeg = new MjpegStream(driver);
     this.validator = new SchemaValidator(schema);
-    this.runtime = new NativeRuntime(config, driver, output);
+    this.runtime = new NativeRuntime(config, driver, editor, output);
     LocalRuntime.record(this.files, 'prepared');
   }
   private failureDiagnostic(message: string): void {

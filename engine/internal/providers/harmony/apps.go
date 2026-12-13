@@ -221,15 +221,52 @@ func terminateReceiptComplete(raw []byte) bool {
 var abilityComponent = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_.]{0,255}$`)
 var appAccountHeader = regexp.MustCompile(`^ID: [0-9]+:$`)
 
+var aaWantKey = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_.]*$`)
+var aaLaunchIdentity = regexp.MustCompile(`^[A-Za-z0-9_.]+$`)
+var aaLaunchAbilityName = regexp.MustCompile(`^[A-Za-z0-9_.$]+$`)
+
+// A command with no explicit ability asks the system for this bundle's home
+// entry. Quote every argument separately, including empty string parameters.
+func abilityStartCommand(app, ability string, parameters map[string]string) (string, error) {
+	if !aaLaunchIdentity.MatchString(app) || (ability != "" && !aaLaunchAbilityName.MatchString(ability)) {
+		return "", errors.New("HARMONY_LAUNCH_IDENTITY_INVALID")
+	}
+	args := []string{"aa", "start", "-b", word(app)}
+	if ability == "" {
+		args = append(args, "-A", "ohos.want.action.home")
+	} else {
+		args = append(args, "-a", word(ability))
+	}
+	keys := make([]string, 0, len(parameters))
+	for key := range parameters {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		value := parameters[key]
+		// aa parses parameters through getopt and reserves its control keys.
+		if !aaWantKey.MatchString(key) || key == "perfCmd" || key == "debugApp" || key == "isDelegatorCall" ||
+			strings.HasPrefix(value, "-") || strings.ContainsRune(value, 0) {
+			return "", errors.New("HARMONY_LAUNCH_ARGUMENT_UNREPRESENTABLE")
+		}
+		if value == "" {
+			args = append(args, "--psn", word(key))
+		} else {
+			args = append(args, "--ps", word(key), word(value))
+		}
+	}
+	return strings.Join(args, " "), nil
+}
+
 func launchShell(r providers.AppRequest) (string, error) {
 	if r.Action != "launch" || !abilityComponent.MatchString(r.Ability) || !abilityComponent.MatchString(r.Module) {
 		return "", errors.New("HARMONY_LAUNCH_ABILITY_AND_MODULE_REQUIRED")
 	}
-	args := []string{"aa", "start", "-b", r.AppID, "-a", r.Ability, "-m", r.Module}
-	for i, arg := range args {
-		args[i] = word(arg)
+	command, err := abilityStartCommand(r.AppID, r.Ability, nil)
+	if err != nil {
+		return "", err
 	}
-	return strings.Join(args, " "), nil
+	return command + " -m " + word(r.Module), nil
 }
 
 func launchResult(output []byte, err error) error {

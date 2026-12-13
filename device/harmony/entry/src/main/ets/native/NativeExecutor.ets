@@ -1,15 +1,14 @@
 import { NativeReadAbandoned } from './NativeUiTest';
-import { EditorLayoutFailure } from './EditorLayout';
+import { EditorLayoutFailure, EditorLayoutReader } from './EditorLayout';
 import { UiTestBackend, NativePoint, NativeComponentHandle, NativeWindowHandle, AccessibilityScope,
   LayoutReadPurpose, LayoutBasis, ComponentLookupStage, NativeComponentSelector, ComponentSelectorKind } from './UiTestBackend';
 import keyCode from '@ohos.multimodalInput.keyCode';
-import { abilityDelegatorRegistry } from '@kit.TestKit';
 import util from '@ohos.util';
 import systemDateTime from '@ohos.systemDateTime';
 import { Capability, NativeActRequest, NativeActResult, NativeCaptureEvidence, NativeCaptureRef, NativeCommand, NativeExecutionReply, NativeTargetGuard, UINode } from '../protocol/Generated';
 import { NativeAct, ActFrame, ActPort, ActFailure, ActStageTimer, NativeTargetChanged, actNow } from './NativeAct';
-import { ExecutionSession, ExecutionTask, ExecutionAdmissionFailure, ExecutionStopped } from './ExecutionSession';
-import { abilityLaunchCommand, implicitHomeLaunchCommand, abilityCommandCompletion } from './AbilityLaunch';
+import { ExecutionSession, ExecutionTask, ExecutionAdmissionFailure } from './ExecutionSession';
+import { AbilityLaunch } from './AbilityLaunch';
 import { AbilityIdentity, AbilityLifecycle, AbilityLifecycleDiagnostic } from './AbilityLifecycle';
 import { LayoutCapture, LayoutSnapshot, LayoutIdentity, analyzeOcclusion, parseNativeLayoutRead, sameLayoutIdentity, editorSelectorTree, layoutReadIsTransient } from './NativeLayout';
 import { CaptureStage, NativeObservationFailure, ObservationFailureCode, NativeAPIFailure, nativeSDKCode,
@@ -32,6 +31,7 @@ interface OperationCompletion { status: string; code: string; }
 interface EditorState { node: UINode; clipboardPoint?: NativePoint; }
 export class NativeExecutor implements ActPort {
   private driver: UiTestBackend;
+  private editor: EditorLayoutReader;
   private seq: number = 0;
   private actCaptureSeq: number = 0;
   private frames: Array<NodeFrame> = [];
@@ -40,9 +40,9 @@ export class NativeExecutor implements ActPort {
   private pendingCapture?: PendingCapture;
   private actFrame?: ActFrame;
   private output: (message: string) => void;
-  constructor(session: ExecutionSession, driver: UiTestBackend,
-    output: (message: string) => void) {
-    this.session = session; this.driver = driver;
+  constructor(session: ExecutionSession, driver: UiTestBackend, output: (message: string) => void,
+    editor: EditorLayoutReader) {
+    this.session = session; this.driver = driver; this.editor = editor;
     this.output = output;
   }
   diagnostic(message: string): void { this.output(message); }
@@ -81,7 +81,7 @@ export class NativeExecutor implements ActPort {
   }
   capabilities(): Record<string, Capability> {
     const result: Record<string, Capability> = {};
-    for (const operation of ['observe', 'tap', 'longPress', 'doubleTap', 'type', 'key', 'swipe', 'gesture', 'drag', 'pinch', 'background', 'launch', 'terminate']) {
+    for (const operation of ['observe', 'tap', 'longPress', 'doubleTap', 'type', 'key', 'swipe', 'gesture', 'drag', 'pinch', 'background', 'launch']) {
       const capability: Capability = { operation: operation, status: 'available', protocolVersion: '2.0.0', certaintyMode: 'native_rpc', basis: 'Initialized official UiTest executor; completion is reported by the current SDK call' };
       if (['tap', 'longPress', 'doubleTap', 'swipe', 'gesture', 'drag', 'pinch'].includes(operation)) {
         capability.basis += '; geometry/retained-target guards precede each atomic SDK call; no per-pointer callback, in-flight geometry check or cancellation boundary; completion does not prove business consumption';
@@ -702,7 +702,7 @@ export class NativeExecutor implements ActPort {
       (sample: AbilityLifecycleDiagnostic): void => {
         this.diagnostic('VILOX_ABILITY_LIFECYCLE ' + JSON.stringify({ requestId: command.requestId, sessionId: command.sessionId,
           sequence: command.sequence, operation: command.operation, timeMs: actNow(), sample: sample }));
-      });
+      }, this.editor);
   }
   private async focusedKeyState(command: NativeCommand, task: ExecutionTask, frame: NodeFrame, readback: boolean): Promise<void> {
     const selector = (command.params as Params).selector;
@@ -980,40 +980,25 @@ export class NativeExecutor implements ActPort {
     }
     return speed;
   }
-  private async launchAbility(command: NativeCommand, task: ExecutionTask, shell: string, expected?: AbilityIdentity): Promise<OperationCompletion> {
-    let result: abilityDelegatorRegistry.ShellCmdResult | undefined;
-    let dispatched = false;
-    let returned = false;
-    let admissionFailure: Object | undefined;
+  private async launchAbility(command: NativeCommand, task: ExecutionTask, expected?: AbilityIdentity): Promise<OperationCompletion> {
+    const p = command.params as Params;
+    const launch: AbilityLaunch = { app: p.app, abilityName: expected?.abilityName ?? p.abilityName, arguments: p.arguments };
     try {
-      const delegator = abilityDelegatorRegistry.getAbilityDelegator();
       await this.session.step(task, async () => {
-        dispatched = true;
         this.lifecycleDiagnostic(command, 'aa_start_dispatch');
-        result = await delegator.executeShellCommand(shell, 10);
-        returned = true;
+        await this.editor.launch(launch, task.deadline!, (): void => this.session.check(task));
         this.lifecycleDiagnostic(command, 'aa_start_api_completed');
       });
     } catch (error) {
-      if (error instanceof ExecutionStopped || error instanceof ExecutionAdmissionFailure) {
-        if (!dispatched) { throw error as Error; }
-        if (returned && !task.inFlight) { admissionFailure = error as Object; }
-        else { throw new Error('aa_start_completion_unconfirmed'); }
-      } else { throw new Error('aa_start_completion_unconfirmed'); }
+      if (!task.inFlight) { throw error as Error; }
+      this.diagnostic('VILOX_ABILITY_START_FAILURE ' + JSON.stringify({ requestId: command.requestId,
+        stage: error instanceof EditorLayoutFailure ? error.stage : 'launch', sdkCode: nativeSDKCode(error as Object) }));
+      this.editor.confirmSettled();
+      task.inFlight = false;
+      this.session.check(task);
+      return this.completion('failed', 'aa_start_completed_error');
     }
-    const completion = abilityCommandCompletion(result, 'launch');
-    if (completion !== 'completed') {
-      this.diagnostic('VILOX_ABILITY_COMMAND_FAILURE ' + JSON.stringify({ requestId: command.requestId,
-        operation: 'launch', exitCode: result?.exitCode, stdResult: result?.stdResult }));
-    }
-    if (completion === 'unconfirmed') { task.inFlight = true; throw new Error('aa_start_completion_unconfirmed'); }
-    if (admissionFailure !== undefined) { throw admissionFailure as Error; }
-    // Only a confirmed tool completion permits errors from subsequent pure
-    // reads to report an SDK failure. Unconfirmed shell completion requires
-    // replacement of the owned executor.
-    if (completion === 'failed') { return this.completion( 'failed', 'aa_start_completed_error'); }
-    const p = command.params as Params;
-    const lifecycle = await this.abilityLifecycle(command, task).awaitState({ bundleName: p.app, abilityName: p.abilityName,
+    const lifecycle = await this.abilityLifecycle(command, task).awaitState({ bundleName: p.app, abilityName: launch.abilityName,
       state: 'FOREGROUND', expected: expected });
     if (lifecycle.status === 'confirmed') {
       // A mission scheduled FOREGROUND is not proof the target window exists or
@@ -1024,13 +1009,13 @@ export class NativeExecutor implements ActPort {
       // launch must confirm that same layer instead of trusting the scheduler.
       const focused = await this.awaitFocusedWindow(command, task, p.app);
       if (!focused) {
-        return this.completion('failed', 'aa_start_completed_target_window_not_focused');
+        return this.completion('failed', 'launch_completed_target_window_not_focused');
       }
     }
-    const basis = lifecycle.status === 'confirmed' ? 'aa_start_completed_target_foreground' :
-      lifecycle.status === 'stopped' ? 'aa_start_completed_session_stopping' :
-      lifecycle.status === 'identity_changed' ? 'aa_start_completed_target_identity_changed' :
-      lifecycle.status === 'read_failed' ? 'aa_start_completed_foreground_read_failed' : 'aa_start_completed_target_not_foreground';
+    const basis = lifecycle.status === 'confirmed' ? 'launch_completed_target_foreground' :
+      lifecycle.status === 'stopped' ? 'launch_completed_session_stopping' :
+      lifecycle.status === 'identity_changed' ? 'launch_completed_target_identity_changed' :
+      lifecycle.status === 'read_failed' ? 'launch_completed_foreground_read_failed' : 'launch_completed_target_not_foreground';
     return this.completion(lifecycle.status === 'confirmed' ? 'completed' : 'failed', basis);
   }
   private async awaitFocusedWindow(command: NativeCommand, task: ExecutionTask, app: string): Promise<boolean> {
@@ -1047,35 +1032,9 @@ export class NativeExecutor implements ActPort {
     const p = command.params as Params;
     if (command.sessionId !== this.session.id || this.session.status().state !== 'running') { return this.completion( 'rejected', 'sessionId changed before execution'); }
     if (p.app === undefined || p.app === '') { return this.completion( 'rejected', 'invalid_App_identity'); }
-    if (command.operation === 'terminate') {
-      if (!/^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+$/.test(p.app)) { return this.completion( 'rejected', 'invalid_App_identity'); }
-      let result: abilityDelegatorRegistry.ShellCmdResult | undefined;
-      const delegator = abilityDelegatorRegistry.getAbilityDelegator();
-      let returned = false;
-      let admissionFailure: Object | undefined;
-      try {
-        await this.session.step(task, async () => {
-          result = await delegator.executeShellCommand('aa force-stop ' + p.app, 10);
-          returned = true;
-        });
-      } catch (error) {
-        if (returned && !task.inFlight && (error instanceof ExecutionStopped || error instanceof ExecutionAdmissionFailure)) {
-          admissionFailure = error as Object;
-        } else { throw error as Error; }
-      }
-      const completion = abilityCommandCompletion(result, 'terminate');
-      if (completion !== 'completed') {
-        this.diagnostic('VILOX_ABILITY_COMMAND_FAILURE ' + JSON.stringify({ requestId: command.requestId,
-          operation: 'terminate', exitCode: result?.exitCode, stdResult: result?.stdResult }));
-      }
-      if (completion === 'unconfirmed') { task.inFlight = true; throw new Error('aa_force_stop_completion_unconfirmed'); }
-      if (admissionFailure !== undefined) { throw admissionFailure as Error; }
-      return this.completion( completion === 'completed' ? 'completed' : 'failed', 'aa_force_stop_completed');
-    }
     if (command.operation === 'launch') {
       if (p.abilityName !== undefined && !/^[A-Za-z0-9_.$]+$/.test(p.abilityName)) { return this.completion( 'rejected', 'explicit ability name invalid'); }
-      const shell = p.abilityName === undefined ? implicitHomeLaunchCommand(p.app, p.arguments) : abilityLaunchCommand(p.app, p.abilityName, p.arguments);
-      return this.launchAbility(command, task, shell);
+      return this.launchAbility(command, task);
     }
     if (command.operation === 'key' && p.selector === undefined && this.actFrame === undefined) {
       // Key input without a captured editor targets the live focused receiver,
@@ -1235,7 +1194,7 @@ export class NativeExecutor implements ActPort {
               state: 'BACKGROUND', expected: identity });
             if (resumable.status !== 'confirmed') { return this.completion('failed', 'background_completed_resume_' + resumable.status); }
             this.session.check(task);
-            return this.launchAbility(command, task, abilityLaunchCommand(p.app, identity.abilityName, p.arguments), identity);
+            return this.launchAbility(command, task, identity);
           }
           return this.completion('completed', 'home_completed_target_background');
         }

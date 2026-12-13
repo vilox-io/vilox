@@ -459,7 +459,11 @@ func terminateBatchApp(ctx context.Context, item *queuedCell, device contracts.D
 	if appID == "" {
 		return nil
 	}
-	manager, ok := item.provider.(providers.AppManager)
+	return terminateManagedApp(ctx, item.provider, device, appID)
+}
+
+func terminateManagedApp(ctx context.Context, provider providers.Provider, device contracts.Device, appID string) error {
+	manager, ok := provider.(providers.AppManager)
 	if !ok {
 		return errors.New("APP_MANAGEMENT_UNSUPPORTED")
 	}

@@ -69,7 +69,7 @@ func (a *Authority) Devices(ctx context.Context) (DeviceList, error) {
 		a.mu.Lock()
 		prepared, preparedHere := a.prepared[device.DeviceID]
 		a.mu.Unlock()
-		ready := preparedHere && prepared.PlatformIdentityRef == device.PlatformIdentityRef && prepared.SessionID != ""
+		ready := preparedHere && prepared.matches(device) && prepared.SessionID != ""
 		proxy := device.Proxy
 		if proxy.Address == "" {
 			if planned, ok := a.captureProxyPlan(device); ok {
@@ -117,6 +117,11 @@ func (a *Authority) captureProxyPlan(device contracts.Device) (contracts.DeviceP
 	return plan(device)
 }
 
+// ADB and HDC forwards belong to the particular target used by prepare.
+func (prepared preparedSession) matches(device contracts.Device) bool {
+	return prepared.PlatformIdentityRef == device.PlatformIdentityRef && prepared.DebugTarget == device.DebugTarget
+}
+
 // LiveDevice resolves one device from the current discovery result and merges
 // the execution connection prepared in this Engine process.
 func (a *Authority) LiveDevice(ctx context.Context, id string) (contracts.Device, error) {
@@ -136,7 +141,7 @@ func (a *Authority) LiveDevice(ctx context.Context, id string) (contracts.Device
 		a.mu.Lock()
 		prepared, ok := a.prepared[id]
 		a.mu.Unlock()
-		if ok && prepared.PlatformIdentityRef == device.PlatformIdentityRef {
+		if ok && prepared.matches(device) {
 			device.SessionID = prepared.SessionID
 			device.PreparationID = prepared.PreparationID
 			device.BootIdentity = prepared.BootIdentity
@@ -264,6 +269,7 @@ func (a *Authority) discoverLive(ctx context.Context, onlyPlatform string) ([]co
 	var result []contracts.Device
 	var failures []DiscoveryFailureSummary
 	var resultErr error
+	physical := make(map[string]int)
 	for i, platform := range platforms {
 		report, err := results[i].report, results[i].err
 		if err != nil {
@@ -284,6 +290,16 @@ func (a *Authority) discoverLive(ctx context.Context, onlyPlatform string) ([]co
 			}
 			device.Presence.Status = "present"
 			device.Presence.CheckedAt = time.Now().UTC().Format(time.RFC3339Nano)
+			if device.Kind == "physical" {
+				if index, found := physical[device.DeviceID]; found {
+					a.mu.Lock()
+					pinned := a.prepared[device.DeviceID].DebugTarget
+					a.mu.Unlock()
+					result[index] = mergePhysicalCarriers(result[index], device, pinned)
+					continue
+				}
+				physical[device.DeviceID] = len(result)
+			}
 			result = append(result, device)
 		}
 	}
@@ -291,6 +307,17 @@ func (a *Authority) discoverLive(ctx context.Context, onlyPlatform string) ([]co
 		return nil, failures, resultErr
 	}
 	return result, failures, nil
+}
+
+// Put the active carrier first for both the device list and run snapshots.
+// Keep a live preparation on its target. For a new session prefer the
+// connected wireless target so plugging in a charging cable is harmless.
+func mergePhysicalCarriers(current, other contracts.Device, pinned string) contracts.Device {
+	if other.DebugTarget == pinned || (current.DebugTarget != pinned && deviceConnection(other) == "network" && deviceConnection(current) != "network") {
+		current, other = other, current
+	}
+	current.Presence.Carriers = append(current.Presence.Carriers, other.Presence.Carriers...)
+	return current
 }
 
 func discoveryFailureSummary(platform string, failure providers.DiscoveryFailure) DiscoveryFailureSummary {

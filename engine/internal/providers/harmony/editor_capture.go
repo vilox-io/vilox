@@ -39,10 +39,16 @@ type editorCaptureService struct {
 	target string
 }
 type editorCaptureRequest struct {
-	PreparationID string  `json:"preparationId"`
-	DeviceID      string  `json:"deviceId"`
-	RemainingMs   int64   `json:"remainingMs"`
-	Text          *string `json:"text,omitempty"`
+	PreparationID string              `json:"preparationId"`
+	DeviceID      string              `json:"deviceId"`
+	RemainingMs   int64               `json:"remainingMs"`
+	Text          *string             `json:"text,omitempty"`
+	Launch        *editorLaunchTarget `json:"launch,omitempty"`
+}
+type editorLaunchTarget struct {
+	App         string            `json:"app"`
+	AbilityName string            `json:"abilityName,omitempty"`
+	Arguments   map[string]string `json:"arguments,omitempty"`
 }
 type editorCaptureDiagnostic struct {
 	Stage    string `json:"stage"`
@@ -54,6 +60,7 @@ type editorCaptureReply struct {
 	DeviceID      string                   `json:"deviceId"`
 	Settled       bool                     `json:"settled"`
 	Layout        json.RawMessage          `json:"editorLayout,omitempty"`
+	AbilityList   *string                  `json:"abilityList,omitempty"`
 	Failure       *editorCaptureDiagnostic `json:"editorFailure,omitempty"`
 }
 type editorCaptureJob struct {
@@ -100,16 +107,16 @@ func (p *Provider) editorPorts(ctx context.Context, d contracts.Device) (map[int
 	return proxyroute.TCPPorts(raw)
 }
 
-func (p *Provider) editorForwardPresent(ctx context.Context, r contracts.PreparationRecord, route editorCarrier) (bool, error) {
-	mappings, err := p.proxyInventory(ctx, r.BaseDevice.DebugTarget)
+func (p *Provider) editorForwardPresent(ctx context.Context, target string, route editorCarrier) (bool, error) {
+	mappings, err := p.proxyInventory(ctx, target)
 	if err != nil {
 		return false, err
 	}
-	return proxyroute.ReverseMatch(mappings, r.BaseDevice.DebugTarget, route.deviceNode, route.hostNode)
+	return proxyroute.ReverseMatch(mappings, target, route.deviceNode, route.hostNode)
 }
 
-func (p *Provider) dispatchEditorForward(ctx context.Context, r contracts.PreparationRecord, route editorCarrier) error {
-	_, err := providers.Run(ctx, providers.Command{Tool: p.Tool, Args: []string{"-t", r.BaseDevice.DebugTarget, "rport", route.deviceNode, route.hostNode}, Timeout: 10 * time.Second})
+func (p *Provider) dispatchEditorForward(ctx context.Context, target string, route editorCarrier) error {
+	_, err := providers.Run(ctx, providers.Command{Tool: p.Tool, Args: []string{"-t", target, "rport", route.deviceNode, route.hostNode}, Timeout: 10 * time.Second})
 	return err
 }
 
@@ -121,14 +128,39 @@ func (p *Provider) openEditorForward(ctx context.Context, r contracts.Preparatio
 	if err := p.clearEditorForwards(ctx, r); err != nil {
 		return err
 	}
-	present, err := p.editorForwardPresent(ctx, r, route)
+	present, err := p.editorForwardPresent(ctx, r.BaseDevice.DebugTarget, route)
 	if err != nil {
 		return err
 	}
 	if present {
 		return errors.New("HARMONY_EDITOR_FORWARD_ALREADY_PRESENT")
 	}
-	return p.dispatchEditorForward(ctx, r, route)
+	return p.dispatchEditorForward(ctx, r.BaseDevice.DebugTarget, route)
+}
+
+// The editor listener and its port allocation outlive a WLAN reassociation.
+func (p *Provider) publishEditorRoute(ctx context.Context, d contracts.Device) error {
+	p.editorMu.Lock()
+	service := p.editorServices[d.DeviceID]
+	p.editorMu.Unlock()
+	if service == nil || service.target != d.DebugTarget {
+		return errors.New("HARMONY_EDITOR_BINDING_INVALID")
+	}
+	present, err := p.editorForwardPresent(ctx, service.target, service.route)
+	if err != nil || present {
+		return err
+	}
+	if err := p.dispatchEditorForward(ctx, service.target, service.route); err != nil {
+		return err
+	}
+	present, err = p.editorForwardPresent(ctx, service.target, service.route)
+	if err != nil {
+		return err
+	}
+	if !present {
+		return errors.New("HARMONY_EDITOR_FORWARD_MISSING")
+	}
+	return nil
 }
 
 func (p *Provider) configureEditor(ctx context.Context, r contracts.PreparationRecord, bootstrap providers.NativeBootstrap) (map[string]any, error) {
@@ -245,7 +277,9 @@ func (p *Provider) Close(ctx context.Context) error {
 func (p *Provider) serveEditorCapture(service *editorCaptureService, r contracts.PreparationRecord, w http.ResponseWriter, request *http.Request) {
 	editorRoute := "/" + r.PreparationID + "/editor-"
 	input := request.URL.Path == editorRoute+"text"
-	if request.Method != http.MethodPost || (!input && request.URL.Path != editorRoute+"layout") || request.URL.RawQuery != "" {
+	abilityList := request.URL.Path == "/"+r.PreparationID+"/ability-list"
+	abilityStart := request.URL.Path == "/"+r.PreparationID+"/ability-start"
+	if request.Method != http.MethodPost || (!input && !abilityList && !abilityStart && request.URL.Path != editorRoute+"layout") || request.URL.RawQuery != "" {
 		http.NotFound(w, request)
 		return
 	}
@@ -253,11 +287,14 @@ func (p *Provider) serveEditorCapture(service *editorCaptureService, r contracts
 	readLimit := int64(4096)
 	if input {
 		readLimit += 6 * 16384
+	} else if abilityStart {
+		readLimit = 1 << 20
 	}
 	decoder := json.NewDecoder(http.MaxBytesReader(w, request.Body, readLimit))
 	decoder.DisallowUnknownFields()
 	if decoder.Decode(&in) != nil || decoder.Decode(new(any)) != io.EOF || in.PreparationID != r.PreparationID || in.DeviceID != r.DeviceID ||
 		in.RemainingMs < 1 || in.RemainingMs > 2147483647 || (in.Text != nil) != input ||
+		(in.Launch != nil) != abilityStart || (abilityStart && in.Launch.App == "") ||
 		(input && (*in.Text == "" || strings.ContainsRune(*in.Text, 0) || utf8.RuneCountInString(*in.Text) > 16384)) {
 		http.Error(w, "invalid editor request", http.StatusBadRequest)
 		return
@@ -274,7 +311,11 @@ func (p *Provider) serveEditorCapture(service *editorCaptureService, r contracts
 	deadline, _ := ctx.Deadline()
 	_ = http.NewResponseController(w).SetWriteDeadline(deadline)
 	var result editorCaptureReply
-	if input {
+	if abilityList {
+		result = p.readAbilityList(ctx, r)
+	} else if abilityStart {
+		result = p.startAbility(ctx, r, *in.Launch)
+	} else if input {
 		result = p.typeEditorText(ctx, r, *in.Text)
 	} else {
 		result = p.captureEditorLayout(ctx, r)
@@ -298,6 +339,42 @@ func (p *Provider) typeEditorText(ctx context.Context, r contracts.PreparationRe
 	}
 	return reply
 }
+
+// The delegated shell can stop returning results when a WLAN save interrupts
+// aa test. Read the PAGE records through the current HDC connection.
+func (p *Provider) readAbilityList(ctx context.Context, r contracts.PreparationRecord) editorCaptureReply {
+	reply := editorCaptureReply{PreparationID: r.PreparationID, DeviceID: r.DeviceID}
+	output, err := p.runShellScript(ctx, r.BaseDevice, "aa dump -l")
+	if err != nil {
+		reply.Failure = &editorCaptureDiagnostic{Stage: "dump"}
+		return reply
+	}
+	text := string(output)
+	reply.AbilityList = &text
+	reply.Settled = true
+	return reply
+}
+
+// The runner retains the action until this single HDC command returns.
+// A missing receipt leaves the effect unknown, even after the timeout.
+func (p *Provider) startAbility(ctx context.Context, r contracts.PreparationRecord, target editorLaunchTarget) editorCaptureReply {
+	reply := editorCaptureReply{PreparationID: r.PreparationID, DeviceID: r.DeviceID}
+	shell, err := abilityStartCommand(target.App, target.AbilityName, target.Arguments)
+	if err != nil {
+		reply.Settled = true
+		reply.Failure = &editorCaptureDiagnostic{Stage: "launch"}
+		return reply
+	}
+	output, err := p.runShellScript(ctx, r.BaseDevice, shell)
+	if launchResult(output, err) != nil {
+		reply.Settled = err == nil && strings.HasPrefix(string(output), "error: failed to start ability.\n")
+		reply.Failure = &editorCaptureDiagnostic{Stage: "launch"}
+		return reply
+	}
+	reply.Settled = true
+	return reply
+}
+
 func (p *Provider) captureEditorLayout(ctx context.Context, r contracts.PreparationRecord) (reply editorCaptureReply) {
 	reply = editorCaptureReply{PreparationID: r.PreparationID, DeviceID: r.DeviceID}
 	stage := "request_identity"
@@ -332,7 +409,7 @@ func (p *Provider) captureEditorLayout(ctx context.Context, r contracts.Preparat
 	done := word(remote + "/done")
 	script := "set -eu\numask 077\nmkdir " + word(remote) + "\n" +
 		"code=0\n/system/bin/uitest dumpLayout -i -p " + word(remote+"/layout.json") + " >/dev/null 2>&1 || code=$?\n" +
-		"printf '%s\\n' \"$code\" > " + done + "\ncat " + done + "\n"
+		"printf '%s\\n' \"$code\" > " + done + "\nprintf '%s\\n' \"$code\"\n"
 	stage = "dump"
 	release, err := p.acquireLayoutDump(ctx, r.BaseDevice)
 	if err != nil {
@@ -373,7 +450,7 @@ func (p *Provider) captureEditorLayout(ctx context.Context, r contracts.Preparat
 	// HDC's shell text channel can retain a `cat` child after the remote file
 	// has reached EOF, which blocks every later editor read. Use HDC's bounded
 	// file transport for the completed shell-owned file instead.
-	layout, err := p.readEditorLayoutFile(ctx, r.BaseDevice, remote+"/layout.json")
+	layout, err := p.readLayoutFile(ctx, r.BaseDevice, remote+"/layout.json")
 	if err != nil {
 		return
 	}
@@ -388,18 +465,21 @@ func (p *Provider) captureEditorLayout(ctx context.Context, r contracts.Preparat
 	return
 }
 
-func (p *Provider) readEditorLayoutFile(ctx context.Context, d contracts.Device, remote string) ([]byte, error) {
-	local, err := os.CreateTemp("", "vilox-harmony-editor-layout-*")
+func (p *Provider) readLayoutFile(ctx context.Context, d contracts.Device, remote string) ([]byte, error) {
+	local, err := os.CreateTemp("", "vilox-harmony-layout-*")
 	if err != nil {
 		return nil, err
 	}
 	path := local.Name()
-	deadline, _ := ctx.Deadline()
+	timeout := time.Minute
+	if deadline, ok := ctx.Deadline(); ok {
+		timeout = time.Until(deadline)
+	}
 	if err = local.Close(); err == nil {
 		_, err = providers.Run(ctx, providers.Command{
 			Tool:    p.Tool,
 			Args:    []string{"-t", d.DebugTarget, "file", "recv", remote, path},
-			Timeout: time.Until(deadline),
+			Timeout: timeout,
 		})
 	}
 	defer os.Remove(path)
