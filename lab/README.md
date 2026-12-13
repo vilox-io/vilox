@@ -2,11 +2,13 @@
 
 - **Studio example** — The [release workflow](../.github/workflows/release.yml)
   packages **1 offline case** and three simulator apps for the next release.
-  For a [0.1.0 source build](../README.md#build-from-source), opt in with
+  The offline example does not call a model. For a
+  [0.1.0 source build](../README.md#build-from-source), opt in with
   `--example-workspace DIR`, then
   [run the example](../README.md#run-the-lab-example) in Studio's **Lab** workspace.
 - **Source Lab** — This repository contains **65 cases** across 13 files
-  (57 main cases and 8 in `tests/acceptance/`). With v0.0.9, start here.
+  (57 main cases and 8 in `tests/acceptance/`). One check in
+  `tests/components.vilox.ts` uses a vision model to compare two screenshots.
 
 ## Run cases
 
@@ -55,25 +57,44 @@ check the exact `root` and `backendOrigins`. To fix `WORKSPACE_APP_NOT_DECLARED`
 use `vilox --workspace WORKSPACE_ID workspace update --apps 'APP_MAP'`,
 replacing `APP_MAP` with the complete `apps` object above.
 
-### Prepare the device
+### Configure the vision model
+
+For the full suite, select your **Vilox Lab** workspace in Studio. Under
+**Settings → Model**, add a connection that supports images and choose
+**Set as vision model** from its menu. Check `bindings.vision` with
+`vilox --workspace WORKSPACE_ID model get` if the comparison reports
+`MODEL_CAPABILITY_NOT_CONFIGURED`.
+
+To bind an existing connection from the CLI, use the `connectionId` from
+`model get` with `vilox --workspace WORKSPACE_ID model set --bind-vision CONNECTION_ID`.
+
+### Prepare the device and capture CA
 
 For a phone, check the [signing steps](#physical-devices) first.
 Prepare each target again after changing the Runtime or losing its session.
 
-```sh
-vilox --workspace WORKSPACE_ID device prepare --device-id DEVICE_ID
-```
+On a new HarmonyOS emulator, open **Settings → WLAN**. Select the built-in
+virtual network (for example, `VirtWifi` on HarmonyOS 6.1.1) and wait for
+**Connected**. **Open** describes the network's security. Capture needs an
+active connection and reports `HARMONY_WLAN_CONNECTED_ROW_NOT_FOUND` if it
+cannot find one.
 
-Check for `{"ok":true}`. If `ok` is false, read `reason` before continuing.
-For the first HTTPS run, install and trust the Vilox capture CA on the device.
+On each new simulator, install the Vilox CA once before preparing the device.
+This avoids restarting Android instrumentation when `adb root` restarts
+the emulator's ADB daemon.
 
 ```sh
 vilox --workspace WORKSPACE_ID capture ca --device-id DEVICE_ID
 vilox device list
+vilox --workspace WORKSPACE_ID device prepare --device-id DEVICE_ID
 ```
 
+Check for `{"ok":true}`. If `ok` is false, read `reason` before continuing.
 Check `ca.status` in the device list. `needs_setup` blocks capture. With
 `unknown`, verify [trust on the device](../docs/capture-and-mock.md#ca).
+
+On a physical phone, prepare after signing, run `capture ca`, then trust the
+certificate manually in the platform settings.
 
 ### Run one file on one device
 
@@ -89,6 +110,25 @@ configures capture for `lab.vilox.test` and stops the backend when done.
 The Engine installs declared builds when the app is missing or the version
 differs. Repeat `--device` and `--case` in one invocation to share the backend.
 Case paths start at `lab/`.
+
+### Run all cases on three simulators
+
+From `lab/`, run all 13 files in one invocation to share the backend.
+In Bash or Zsh, this selects 65 cases per simulator for 195 cells in total.
+
+```bash
+lab_output="$(mktemp -d)/run.json"
+cases=()
+for file in tests/acceptance/*.vilox.ts tests/*.vilox.ts
+do
+  cases+=(--case "$file")
+done
+python3 run.py --workspace WORKSPACE_ID \
+  --device ANDROID_SIM_DEVICE_ID \
+  --device HARMONY_SIM_DEVICE_ID \
+  --device IOS_SIM_DEVICE_ID \
+  "${cases[@]}" --output "$lab_output"
+```
 
 The runner prints the `vilox run start --wait` response and saves it to
 `$lab_output`. It exits zero only when the result status and aggregate matrix
