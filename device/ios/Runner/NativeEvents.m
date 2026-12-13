@@ -49,6 +49,7 @@
 - (id)accessibilityInterface;
 - (id)applicationImpl;
 - (id)currentProcess;
+- (BOOL)running;
 - (void)waitForQuiescenceIncludingAnimationsIdle:(BOOL)animations isPreEvent:(BOOL)preEvent;
 - (void)_performWithInteractionOptions:(unsigned int)options block:(void (^)(void))block;
 - (BOOL)eventLoopHasIdled;
@@ -3470,6 +3471,8 @@ static id<XCUIElementSnapshot> ViloxVisibleScrollTarget(XCUIElement *element, XC
     @try {
         XCUIApplicationState finalState;
         XCUIApplicationState expectedState;
+        id terminatingProcess = nil;
+        int terminatingPID = 0;
         NSError *interactionError = nil;
         if ([operation isEqualToString:@"launch"]) {
             invoking = YES;
@@ -3503,6 +3506,19 @@ static id<XCUIElementSnapshot> ViloxVisibleScrollTarget(XCUIElement *element, XC
             if (issue) return @{@"dispatched": @YES, @"confirmed": @NO, @"issue": issue};
             expectedState = XCUIApplicationStateRunningForeground;
         } else if ([operation isEqualToString:@"terminate"]) {
+            // The application object can move on to a new, suspended process
+            // before terminate returns. Hold the process that XCTest is stopping.
+            if (app.state != XCUIApplicationStateNotRunning) {
+                id implementation = ViloxHasTypedGetter(app, @selector(applicationImpl), @encode(id)) ? [app applicationImpl] : nil;
+                if (ViloxHasTypedGetter(implementation, @selector(currentProcess), @encode(id))) {
+                    terminatingProcess = [implementation currentProcess];
+                    if (ViloxHasTypedGetter(terminatingProcess, @selector(processID), @encode(int)) &&
+                        ViloxHasTypedGetter(terminatingProcess, @selector(running), @encode(BOOL)) &&
+                        [terminatingProcess running]) {
+                        terminatingPID = [terminatingProcess processID];
+                    }
+                }
+            }
             invoking = YES;
             if (started) primitive.started = mach_absolute_time();
             ViloxPerformLifecyclePrimitive(app, ^{ [app terminate]; }, &interactionError);
@@ -3560,6 +3576,15 @@ static id<XCUIElementSnapshot> ViloxVisibleScrollTarget(XCUIElement *element, XC
         finalState = app.state;
         if (started) initialState.finished = mach_absolute_time();
         BOOL confirmed = finalState == expectedState;
+        if (terminatingPID > 0 && finalState == XCUIApplicationStateRunningBackgroundSuspended &&
+            ![terminatingProcess running]) {
+            id replacement = [[app applicationImpl] currentProcess];
+            if (replacement != terminatingProcess && ViloxHasTypedGetter(replacement, @selector(processID), @encode(int))) {
+                int pid = [replacement processID];
+                confirmed = pid > 0 && pid != terminatingPID;
+                if (confirmed) NSLog(@"Vilox native diagnostic: event=lifecycle_terminate_replaced original_exited=1 replacement_suspended=1");
+            }
+        }
         if (!confirmed) {
             // The primitive spends the same original command budget as its
             // state confirmation. Await only its remaining time, without

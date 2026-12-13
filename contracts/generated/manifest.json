@@ -5,7 +5,7 @@
   "nativeProtocolVersion": "2.0.0",
   "files": {
     "contracts/generated/operations.md": "9ff8f8e67e51f43146d745a54ea963d1dbba0ad0f231692917740b9a2a54b6c5",
-    "engine/contracts/generated.go": "d7ff0470b2531e49f188c0772200777d829c2d96088155dcd1136413e7318bfc",
+    "engine/contracts/generated.go": "1bf464646db32b209d332967353441d0981fbeacf80df54ed948606fee46c874",
     "engine/contracts/schema.json": "2725221fb216b2f5e0d4d957b8499b63e5b95e2ece0a170653d0534ecea5afd8",
     "contracts/generated/protocol.ts": "b6c6d7970b0e5c6da7f7b78108ed28488d3afa50e1e7d3015db5e0c6affdf03a",
     "contracts/generated/schema.json": "2725221fb216b2f5e0d4d957b8499b63e5b95e2ece0a170653d0534ecea5afd8",
@@ -20,9 +20,9 @@
     "device/harmony/entry/src/main/ets/protocol/Generated.ets": "6538f3bf2ebc1b1b8bd02c436b3af423b8d9252398ff420a2d2f12e26e25ddd6",
     "device/harmony/entry/src/main/resources/rawfile/schema.json": "cb3f1d2311a4bfcf57366e80e6661033ca3b3861ab6c1cdf404ca95c09dd1f01",
     "device/android/app/src/main/java/dev/vilox/mobile/NativeIdentity.kt": "d5d6a2f1d883ea0e7a57922fa011319fa19f3356f5a995e45a78aa518165c8c5",
-    "device/ios/Shared/NativeIdentity.swift": "2803c38a8ab364192227701d56426594fceabef9807dad41d14542afdc063120",
+    "device/ios/Shared/NativeIdentity.swift": "6ee21a80e167026955c5b8e07197d36e21cf8b9b3cf4a1b8b3a60ef050feba86",
     "device/harmony/entry/src/main/ets/native/NativeIdentity.ets": "79985bcc2f84c62df87f1bb1451db5682c43ac6224b668a6e276d2cf7a3cfd3c",
     "device/android/app/executor-version.properties": "124ae0a55329c86329a95d422a04c70b0e9743c6fe661b08c0a80fc94cb7cde0",
-    "contracts/generated/native-source-manifest.json": "8cf39e3089a4f90a2a10bddad3846a81af78087f0004555d72a5eed9616531cf"
+    "contracts/generated/native-source-manifest.json": "b682f4374aaf778d7200c126f38f4529857119ff6ee906fee2fefef7f8836f14"
   }
 }
