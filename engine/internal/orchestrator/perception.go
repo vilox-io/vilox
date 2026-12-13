@@ -180,10 +180,6 @@ func (o *Orchestrator) waitOperation(ctx context.Context, c *cellRun, params map
 	condition := getString(params, "condition")
 	if condition == "" {
 		condition = "visible"
-		if _, exists := params["expected"]; !exists {
-			params = cloneParams(params)
-			params["expected"] = true
-		}
 	}
 	app := getString(params, "app")
 	if app != "" {
@@ -192,7 +188,7 @@ func (o *Orchestrator) waitOperation(ctx context.Context, c *cellRun, params map
 		}
 	}
 	selector := params["selector"]
-	expected := params["expected"]
+	expected := uiExpectation(condition, params["expected"])
 	timeout := durationParam(params, 10000)
 	deadline := time.Now().Add(timeout)
 	var lastActual string
@@ -238,9 +234,12 @@ func (o *Orchestrator) checkUI(ctx context.Context, c *cellRun, params map[strin
 	id := getString(params, "obligationId")
 	matcher := getString(params, "matcher")
 	selector := params["selector"]
-	expected := params["expected"]
+	expected := uiExpectation(matcher, params["expected"])
 	target := operationTarget("check.ui", params)
 	assertion := rundirAssertion(id, "ui", expected, "")
+	if value, ok := expected.(bool); ok {
+		assertion.Expected = fmt.Sprintf("%s=%v", matcher, value)
+	}
 	if app := getString(params, "app"); app != "" {
 		if err := o.requireOperationApp(c, app); err != nil {
 			return stepOutcome{Target: target, Assertion: assertion, Err: err}
@@ -405,6 +404,15 @@ func uiAssertionOutcome(assertion *rundir.Assertion, target string, matched, kno
 	return stepOutcome{Target: target, Assertion: assertion, Value: map[string]any{"status": "pass"}}
 }
 
+// Resolve the implicit toBeVisible() expectation once for evaluation and evidence.
+func uiExpectation(matcher string, expected any) any {
+	if matcher == "visible" {
+		want, specified := expected.(bool)
+		return !specified || want
+	}
+	return expected
+}
+
 // uiCondition evaluates one assertion matcher on one actual tree.
 func uiCondition(observation contracts.Observation, matcher string, expected any, selector any, app string) (matched, known bool, actual string, err error) {
 	if app != "" && observation.AppContext != app {
@@ -431,10 +439,7 @@ func uiCondition(observation contracts.Observation, matcher string, expected any
 		return false, false, strings.Join(resolved.UnavailableReasons, ","), nil
 	}
 	if matcher == "visible" {
-		want := true
-		if value, ok := expected.(bool); ok {
-			want = value
-		}
+		want := expected.(bool)
 		if len(resolved.Nodes) == 0 {
 			return !want, true, "element absent", nil
 		}
@@ -469,14 +474,6 @@ func uiCondition(observation contracts.Observation, matcher string, expected any
 		return false, false, "checked state unavailable", nil
 	}
 	return *node.Checked == want, true, fmt.Sprintf("checked=%v", *node.Checked), nil
-}
-
-func cloneParams(params map[string]any) map[string]any {
-	cloned := make(map[string]any, len(params)+1)
-	for key, value := range params {
-		cloned[key] = value
-	}
-	return cloned
 }
 
 func rundirAssertion(id, kind string, expected any, actual string) *rundir.Assertion {

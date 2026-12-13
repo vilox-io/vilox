@@ -185,6 +185,16 @@
   padding: 0 var(--s2) var(--s3);
 }
 
+/* Keep the summary within the pane as the device columns scroll sideways. */
+.s4-runs-main .s4-runs-scroll > :is(.s4-run-head, .s4-run-summary-line, .s4-live, .s4-run-cleanup-warning){
+  position: sticky;
+  left: 0;
+}
+
+.s4-runs-main .s4-runs-scroll > .s4-run-cleanup-warning{
+  left: var(--s4);
+}
+
 .s4-history-search{
   padding: var(--s2) var(--s3);
   border-bottom: var(--border-width) solid var(--border);
