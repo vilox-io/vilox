@@ -5,9 +5,9 @@ import { deviceName, deviceStatus, platformLabel } from "../../device-display";
 import { localizeDeviceReason } from "../../device-state";
 import type { MethodResult } from "../../generated/protocol";
 import { routeTarget } from "../../navigation";
-import { isRunActive } from "../../run-submission";
-import { runStatus, type DeviceView, type Platform } from "../../studio-state";
-import { Banner, Button, PageHeader, Select } from "../../ui";
+import { isRunActive, runNeedsAttention } from "../../run-submission";
+import { relativeTime, runStatus, type DeviceView, type Platform } from "../../studio-state";
+import { Badge, Banner, Button, PageHeader, Select } from "../../ui";
 import { caseApi } from "../cases/api";
 import { prepareDevice } from "../device/contracts";
 import { ExampleReport } from "./ExampleReport";
@@ -67,6 +67,7 @@ export function FirstRun({ exampleCase, onOpenChat, onCreateWorkspace }: FirstRu
   const simulators = devices.filter(item => item.kind === "simulator");
   const activeRuns = runs.filter(run => isRunActive(run.status));
   const lastRun = runs.find(run => run.cases.includes(exampleCase));
+  const attentionRun = runs.find(run => run.cases.includes(exampleCase) && runNeedsAttention(run));
   const candidates = simulators.filter(item => !selection || item.platform === selection.platform);
   const idle = candidates.filter(item =>
     available(item) && !activeRuns.some(run => run.devices.includes(item.deviceId)));
@@ -139,6 +140,10 @@ export function FirstRun({ exampleCase, onOpenChat, onCreateWorkspace }: FirstRu
     }
   }
 
+  const harmonyTarget = platform === "harmony";
+  const history = [lastRun, attentionRun].filter((run, index) =>
+    run && run !== activeRun && (index === 0 || run !== lastRun));
+
   return (
     <div className="home first-run">
       <PageHeader
@@ -152,7 +157,19 @@ export function FirstRun({ exampleCase, onOpenChat, onCreateWorkspace }: FirstRu
       <div className="first-run-body">
         <section className="first-run-content" aria-labelledby="first-run-title">
           <h2 id="first-run-title">运行第一个示例</h2>
-          <p className="first-run-summary">在 Lab App 输入昵称 <code>Vilox</code>，核对页面回显。</p>
+          <p className="first-run-summary">
+            在 Lab App 输入 <code>Vilox</code>，检查昵称回显。示例可离线运行。
+          </p>
+          <dl className="first-run-target">
+            <div className="first-run-target-row">
+              <dt>运行目标</dt>
+              <dd>登录表单显示输入的昵称</dd>
+            </div>
+            <div className="first-run-target-row">
+              <dt>用例</dt>
+              <dd><code>{exampleCase}</code></dd>
+            </div>
+          </dl>
 
           <div className="first-run-label">
             <label htmlFor="first-run-device">模拟器</label>
@@ -207,11 +224,17 @@ export function FirstRun({ exampleCase, onOpenChat, onCreateWorkspace }: FirstRu
             )}
           </div>
           <p id="first-run-hint" className="first-run-hint" role="status">{hint()}</p>
+          {harmonyTarget && (
+            <p className="first-run-harmony-note">
+              首次使用时，先在模拟器输入框唤起键盘，完成布局选择。Celia Keyboard 可选「Use Basic mode」。
+            </p>
+          )}
           {error && (
             <Banner tone="err" action={<Button size="sm" onClick={showDevices}>检查设备</Button>}>
               {error}
             </Banner>
           )}
+
           <div className="first-run-actions">
             <Button variant="ghost" icon={<FileText size={15} />} disabled={!!phase} onClick={() => setPreview(true)}>
               查看示例报告
@@ -219,12 +242,24 @@ export function FirstRun({ exampleCase, onOpenChat, onCreateWorkspace }: FirstRu
             <Button variant="ghost" icon={<FolderPlus size={15} />} disabled={!online || !!phase} onClick={onCreateWorkspace}>
               使用自己的 App
             </Button>
-            {lastRun && lastRun !== activeRun && (
-              <Button variant="ghost" disabled={!online || !!phase} onClick={() => openRun(lastRun.runId)}>
-                查看上次运行 · {runStatus(lastRun.status).label}
-              </Button>
-            )}
           </div>
+
+          {history.map(run => {
+            if (!run) return null;
+            const status = runStatus(run.status);
+            return (
+              <div className="first-run-evidence" key={run.runId}>
+                <span>{run === lastRun ? "你的上次运行" : "最近异常"}</span>
+                <Badge tone={status.tone}>{status.label}</Badge>
+                {run.evidenceIncomplete && <Badge tone="warn">缺证</Badge>}
+                {!!run.cleanupErrors?.length && <Badge tone="warn">清理异常</Badge>}
+                <span>{relativeTime(run.createdAt)}</span>
+                <Button variant="ghost" size="sm" disabled={!online || !!phase} onClick={() => openRun(run.runId)}>
+                  {run === lastRun ? "查看这次运行" : "查看异常运行"}
+                </Button>
+              </div>
+            );
+          })}
         </section>
       </div>
       {preview && <ExampleReport onClose={() => setPreview(false)} />}

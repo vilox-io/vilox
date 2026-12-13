@@ -43,7 +43,9 @@ export function useModalBehavior(
       focusable.find(element => !element.classList.contains("ui-overlay-close")) ??
       focusable[0] ??
       node;
-    const frame = requestAnimationFrame(() => initial?.focus());
+    const frame = requestAnimationFrame(() => {
+      if (!node?.contains(document.activeElement)) initial?.focus();
+    });
 
     function keydown(event: KeyboardEvent) {
       if (event.key === "Escape") {

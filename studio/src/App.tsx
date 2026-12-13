@@ -189,7 +189,7 @@ function StudioShell() {
               variant="primary"
               type="submit"
               form="workspace-create"
-              disabledReason={!studio.online ? "引擎未连接" : !root.trim() ? "请选择目录" : undefined}
+              disabledReason={!studio.online ? "引擎未连接" : studio.busy ? "正在创建工作区" : !root.trim() ? "请选择目录" : undefined}
             >
               创建工作区
             </Button>
@@ -201,10 +201,12 @@ function StudioShell() {
           className="form-stack"
           onSubmit={event => {
             event.preventDefault();
-            if (!root.trim()) return;
+            if (!root.trim() || studio.busy) return;
             const fallbackName = lastPathSegment(root);
             void studio.createWorkspace(root.trim(), name.trim() || fallbackName).then(value => {
-              if (value) setCreating(false);
+              if (!value) return;
+              setCreating(false);
+              studio.navigate("settings", { settingsTab: "workspace" });
             });
           }}
         >

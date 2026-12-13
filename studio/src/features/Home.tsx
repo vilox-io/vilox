@@ -11,9 +11,10 @@ import {
   SquareCheckBig,
 } from "lucide-react";
 import { call } from "../bridge";
+import { isRunActive, runNeedsAttention } from "../run-submission";
 import { useStudio } from "../StudioContext";
 import type { AppInventory, InstalledApp } from "../generated/protocol";
-import type { RunSummary } from "../studio-state";
+import { runStatus, type RunSummary } from "../studio-state";
 import { Badge, Button, PageHeader, Select } from "../ui";
 import { ConversationEntry, ConversationError } from "./home/Conversation";
 import { FirstRun } from "./home/FirstRun";
@@ -23,6 +24,7 @@ import {
 } from "./home/session";
 import type { HomeSessionsController } from "./home/useHomeSessions";
 import "../styles/home.css";
+import "./home/ai-conversation.css";
 
 type AppLoadState = "idle" | "loading" | "ready" | "error";
 
@@ -94,7 +96,9 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
   const dispose = useRef<() => void>(() => {});
 
   const device = devices.find(item => item.deviceId === deviceId);
-  const preferredApp = device ? workspaceInfo?.apps?.[device.platform] ?? "" : "";
+  const preferredApp = device
+    ? workspaceInfo?.apps?.[`${device.platform}:${device.kind}`] ?? workspaceInfo?.apps?.[device.platform] ?? ""
+    : "";
   const sessionReady = online && adapter.available;
   const canSend = adapter.available && online && Boolean(workspace) && Boolean(text.trim()) && !sending;
   const empty = entries.length === 0;
@@ -272,9 +276,8 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
     appOptions.unshift({ appId, name: appId });
   }
 
-  // 首页的动态就是工作本身:需要介入的(待确认、正在跑)置顶,安静的
-  // 历史跟在下面。运行另有运行页,这里只在有正在跑的运行时带一行。
-  const activeRuns = runs.filter(item => item.status === "running" || item.status === "queued");
+  const activeRuns = runs.filter(run => isRunActive(run.status));
+  const attention = runs.find(runNeedsAttention);
 
   const composerBlock = (
     <div className="home-composer">
@@ -418,11 +421,23 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
                     <LoaderCircle size={14} strokeWidth={1.75} aria-hidden="true" className="home-running-icon" />
                     <span className="home-running-title">{runTitle(run)}</span>
                     <span className="home-running-meta">
-                      运行中 · {run.cases.length} 条用例 · {run.devices.length} 台设备
+                      {runStatus(run.status).label} · {run.cases.length} 条用例 · {run.devices.length} 台设备
                     </span>
                     <ArrowUpRight size={13} strokeWidth={1.75} aria-hidden="true" className="home-running-go" />
                   </button>
                 ))}
+              </div>
+            )}
+            {attention && (
+              <div className="home-running" aria-label="最近异常">
+                <button type="button" className="home-running-row" onClick={() => studio.openRun(attention.runId)}>
+                  <span className="home-running-meta">最近异常</span>
+                  <span className="home-running-title">{runTitle(attention)}</span>
+                  <Badge tone={runStatus(attention.status).tone}>{runStatus(attention.status).label}</Badge>
+                  {attention.evidenceIncomplete && <Badge tone="warn">缺证</Badge>}
+                  {!!attention.cleanupErrors?.length && <Badge tone="warn">清理异常</Badge>}
+                  <ArrowUpRight size={13} strokeWidth={1.75} aria-hidden="true" className="home-running-go" />
+                </button>
               </div>
             )}
             <div className="home-try" aria-label="试试这样问">

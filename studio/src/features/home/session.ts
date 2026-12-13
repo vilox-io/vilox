@@ -17,6 +17,9 @@ export interface HomeToolEntry {
   status: "running" | "ok" | "error";
   durationMs?: number;
   detail?: string;
+  params?: string;
+  result?: string;
+  evidence?: HomeEvidenceRef[];
 }
 
 export type HomeEvidenceKind = "screenshot" | "tree" | "log" | "network" | "run" | "file";
@@ -28,11 +31,11 @@ export interface HomeEvidenceRef {
   runId?: string;
 }
 
-export interface HomeEvidenceEntry {
-  kind: "evidence";
+export interface HomeReportEntry {
+  kind: "report";
   id: string;
-  title: string;
   items: HomeEvidenceRef[];
+  summary?: string;
 }
 
 export type HomeConfirmTone = "primary" | "secondary" | "danger";
@@ -56,7 +59,7 @@ export interface HomeConfirmEntry {
 export type HomeConversationEntry =
   | HomeTextEntry
   | HomeToolEntry
-  | HomeEvidenceEntry
+  | HomeReportEntry
   | HomeConfirmEntry;
 
 export interface HomeSessionContext {

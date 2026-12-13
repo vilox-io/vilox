@@ -1,0 +1,241 @@
+.ui-dialog:has(.rt-panel){
+  width: min(820px, calc(100vw - var(--s5) * 2));
+}
+
+.rt-panel{
+  display: grid;
+  gap: var(--s4);
+  min-width: 0;
+}
+
+.rt-toolbar{
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s3);
+  min-width: 0;
+}
+
+.rt-toolbar small{
+  min-width: 0;
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+  line-height: 16px;
+}
+
+.rt-list{
+  display: grid;
+  gap: var(--s3);
+  min-width: 0;
+}
+
+.rt-row{
+  min-width: 0;
+  overflow: hidden;
+  border: var(--border-width) solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+}
+
+.rt-row.needs-attention{
+  border-color: var(--warn-border);
+}
+
+.rt-row-head{
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s3);
+  width: 100%;
+  min-width: 0;
+  padding: var(--s3);
+  color: var(--text);
+  text-align: left;
+}
+
+.rt-row-title{
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.rt-row-title strong,
+.rt-row-title small{
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rt-row-title strong{
+  font-size: var(--fs-base);
+  line-height: 18px;
+}
+
+.rt-row-title small{
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+  line-height: 15px;
+}
+
+.rt-row-summary{
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 4px var(--s2);
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.rt-row-summary small{
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+}
+
+.rt-segment{
+  display: grid;
+  gap: var(--s2);
+  padding: 0 var(--s3) var(--s3);
+}
+
+.rt-segment + .rt-segment{
+  padding-top: var(--s2);
+  border-top: var(--border-width) solid var(--border);
+}
+
+.rt-segment-head{
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  min-width: 0;
+  color: var(--text-muted);
+  font-size: 11px;
+  line-height: 15px;
+}
+
+.rt-segment-head > span{
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rt-timeline{
+  display: flex;
+  align-items: stretch;
+  gap: 2px;
+  min-width: 0;
+  overflow-x: auto;
+  padding-bottom: 1px;
+}
+
+.rt-timeline-item{
+  position: relative;
+  display: grid;
+  grid-template-rows: auto auto auto;
+  justify-items: center;
+  gap: 3px;
+  flex: 0 0 auto;
+  min-width: 58px;
+  padding: 0 2px 4px;
+}
+
+.rt-timeline-item + .rt-timeline-item::before{
+  content: "";
+  position: absolute;
+  top: 11px;
+  left: -2px;
+  width: 4px;
+  height: 1px;
+  background: var(--border-strong);
+}
+
+.rt-timeline-item > small{
+  max-width: 72px;
+  overflow: hidden;
+  color: var(--text-weak);
+  font-size: 11px;
+  line-height: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rt-marker{
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  min-height: 24px;
+  padding: 0 5px;
+  border: var(--border-width) solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--control);
+  color: var(--text);
+  font: 500 11px/1 var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.rt-marker:hover{
+  border-color: var(--border-strong);
+  background: var(--surface-2);
+}
+
+.rt-marker:focus-visible{
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.rt-marker.is-failed,
+.rt-marker.is-unstable,
+.rt-marker.is-blocked,
+.rt-marker.is-interrupted{
+  border-color: var(--warn-border);
+}
+
+.rt-marker.is-passed{
+  border-color: var(--ok-border);
+}
+
+.rt-marker svg:last-child{
+  color: var(--text-weak);
+}
+
+.rt-segment-toggle{
+  justify-self: start;
+  margin: 0 var(--s3) var(--s2);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font: 500 var(--fs-sm)/1.4 var(--font-sans);
+  cursor: pointer;
+}
+
+.rt-segment-toggle:hover{
+  text-decoration: underline;
+}
+
+@media (max-width: 560px){
+  .rt-toolbar{
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .rt-row-head{
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .rt-row-summary{
+    justify-content: flex-start;
+  }
+
+  .rt-timeline-item{
+    min-width: 52px;
+  }
+}

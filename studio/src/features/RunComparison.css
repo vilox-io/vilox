@@ -1,0 +1,238 @@
+.ui-dialog:has(> .ui-dialog-content > .rc-root) {
+  width: min(940px, calc(100vw - (var(--s6) * 2)));
+  max-height: min(88vh, 860px);
+}
+
+.rc-root,
+.rc-controls,
+.rc-summary,
+.rc-toolbar,
+.rc-table {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.rc-root {
+  display: grid;
+  gap: var(--s3);
+}
+
+.rc-controls,
+.rc-summary {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--s2);
+}
+
+.rc-controls .ui-field,
+.rc-controls .ui-select-wrap {
+  min-width: 0;
+}
+
+.rc-controls .ui-select-wrap {
+  display: flex;
+  width: 100%;
+}
+
+.rc-select {
+  width: 100%;
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+}
+
+.rc-summary > div {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--s1) var(--s2);
+  min-width: 0;
+  padding: var(--s2);
+  border: var(--border-width) solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.rc-cleanup-changes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s1);
+  min-width: 0;
+}
+
+.rc-cleanup-changes .ui-badge {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.rc-cleanup-changes code {
+  margin-inline-start: 3px;
+  font: var(--fs-xs) / 1.3 var(--font-mono);
+}
+
+.rc-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--s2);
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+}
+
+.rc-toolbar > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.rc-toolbar .ui-switch-wrap {
+  flex: 0 0 auto;
+  max-width: 100%;
+}
+
+.rc-table {
+  overflow: hidden;
+}
+
+.rc-table .ui-table-scroll {
+  width: 100%;
+  max-width: 100%;
+  max-height: 460px;
+  overflow: auto;
+}
+
+.rc-table .ui-table {
+  min-width: 840px;
+  table-layout: fixed;
+}
+
+.rc-table th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  height: var(--control-height-lg);
+  white-space: nowrap;
+}
+
+.rc-table td {
+  height: auto;
+  min-height: var(--table-row-height);
+  padding-block: var(--s2);
+  vertical-align: top;
+}
+
+.rc-table strong,
+.rc-table code {
+  display: block;
+  min-width: 0;
+}
+
+.rc-table strong {
+  overflow-wrap: anywhere;
+}
+
+.rc-table code {
+  margin-top: 2px;
+  color: var(--text-muted);
+  font: var(--fs-xs) / 1.4 var(--font-mono);
+  overflow-wrap: anywhere;
+}
+
+.rc-previous-name {
+  display: block;
+  margin-top: 2px;
+  overflow: hidden;
+  color: var(--text-weak);
+  font-size: var(--fs-xs);
+  line-height: 1.35;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rc-cell,
+.rc-changes {
+  display: flex;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: var(--s1);
+  min-width: 0;
+}
+
+.rc-cell {
+  width: 100%;
+  margin: -2px -4px;
+  padding: 2px 4px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.rc-cell:hover {
+  background: var(--surface-2);
+}
+
+.rc-cell:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.rc-cell small {
+  flex-basis: 100%;
+  color: var(--text-muted);
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.rc-muted {
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+}
+
+.rc-empty {
+  min-height: 160px;
+  border: var(--border-width) solid var(--border);
+  border-radius: var(--radius-sm);
+}
+
+.rc-error {
+  margin: 0;
+  padding: var(--s3);
+  border-radius: var(--radius-sm);
+  background: var(--err-soft);
+  color: var(--err);
+}
+
+@media (max-width: 760px) {
+  .ui-dialog:has(> .ui-dialog-content > .rc-root) {
+    width: calc(100vw - (var(--s4) * 2));
+  }
+
+  .rc-controls,
+  .rc-summary {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .rc-toolbar {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .rc-table .ui-table {
+    min-width: 680px;
+  }
+}
+
+@media (max-width: 520px) {
+  .ui-dialog:has(> .ui-dialog-content > .rc-root) {
+    width: 100%;
+    max-height: calc(100vh - (var(--s3) * 2));
+  }
+}

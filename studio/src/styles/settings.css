@@ -679,12 +679,14 @@
 @media (max-width: 900px) {
   .settings-layout{
     grid-template-columns: minmax(0, 1fr);
+    height: auto;
     gap: var(--s3);
   }
 
   .settings-nav{
+    position: static;
     display: flex;
-    min-height: 0;
+    flex-wrap: wrap;
     padding: 0 0 var(--s2);
     overflow-x: auto;
     border-right: 0;

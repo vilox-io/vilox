@@ -27,7 +27,7 @@ export function RunLauncher({
   onClose,
   onStarted,
 }: RunLauncherProps) {
-  const { workspace, devices, online, setPage } = useStudio();
+  const { workspace, devices, online, setPage, navigate } = useStudio();
   const [cases, setCases] = useState<CaseSummary[]>([]);
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState("");
@@ -213,6 +213,20 @@ export function RunLauncher({
                 const platformMismatch = requiredPlatforms.length > 0 && !requiredPlatforms.includes(device.platform ?? "");
                 const reason = state.reason || (platformMismatch ? `所选用例只跑 ${requiredPlatforms.map(platformLabel).join(" / ")}` : "");
                 const disabled = !state.selectable || platformMismatch;
+                if (!platformMismatch && device.state === "needsPrepare" && device.connection !== "offline") {
+                  return (
+                    <div className="s4-pick-row" key={device.deviceId}>
+                      <span className="s4-pick-copy">
+                        <strong>{deviceName(device.deviceId, deviceList)}</strong>
+                        <small>{deviceSummaryLine(device)}</small>
+                      </span>
+                      <Button variant="secondary" size="sm" onClick={() => {
+                        onClose();
+                        navigate("devices", { deviceId: device.deviceId });
+                      }}>前往准备设备</Button>
+                    </div>
+                  );
+                }
                 return (
                   <label
                     className={"s4-pick-row" + (disabled ? " is-disabled" : "")}

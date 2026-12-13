@@ -1,4 +1,5 @@
 import {
+  ArrowUpRight,
   Camera,
   CheckCircle2,
   CircleX,
@@ -16,8 +17,9 @@ import { Badge, Button } from "../../ui";
 import type {
   HomeConfirmEntry,
   HomeConversationEntry,
-  HomeEvidenceEntry,
   HomeEvidenceKind,
+  HomeEvidenceRef,
+  HomeReportEntry,
   HomeTextEntry,
   HomeToolEntry,
 } from "./session";
@@ -67,7 +69,7 @@ function TextEntry({ entry }: { entry: HomeTextEntry }) {
   );
 }
 
-function ToolEntry({ entry }: { entry: HomeToolEntry }) {
+function ToolEntry({ entry, onOpenRun }: { entry: HomeToolEntry; onOpenRun: (runId: string) => void }) {
   const status = TOOL_STATUS[entry.status];
   return (
     <article className={"home-tool home-tool--" + entry.status}>
@@ -84,10 +86,25 @@ function ToolEntry({ entry }: { entry: HomeToolEntry }) {
         </div>
         <span className="home-tool-title">{entry.title}</span>
         {entry.summary && <p className="home-tool-summary">{entry.summary}</p>}
+        {entry.evidence && entry.evidence.length > 0 && (
+          <EvidenceItems items={entry.evidence} onOpenRun={onOpenRun} />
+        )}
         {entry.detail && (
           <details className="home-tool-detail">
-            <summary>查看输出</summary>
+            <summary>错误详情</summary>
             <pre>{entry.detail}</pre>
+          </details>
+        )}
+        {entry.params && (
+          <details className="home-tool-detail">
+            <summary>调用参数</summary>
+            <pre>{entry.params}</pre>
+          </details>
+        )}
+        {entry.result && (
+          <details className="home-tool-detail">
+            <summary>运行结果</summary>
+            <pre>{entry.result}</pre>
           </details>
         )}
       </div>
@@ -95,40 +112,63 @@ function ToolEntry({ entry }: { entry: HomeToolEntry }) {
   );
 }
 
-function EvidenceEntry({ entry, onOpenRun }: { entry: HomeEvidenceEntry; onOpenRun: (runId: string) => void }) {
+function EvidenceItems({ items, onOpenRun }: { items: HomeEvidenceRef[]; onOpenRun: (runId: string) => void }) {
   return (
-    <article className="home-evidence">
-      <header className="home-evidence-head">
-        <span>证据</span>
-        <Badge tone="muted">{entry.items.length} 项</Badge>
-      </header>
-      <div className="home-evidence-items">
-        {entry.items.map((item, index) => {
-          const Icon = EVIDENCE_ICON[item.kind];
-          const body = (
-            <>
-              <span className="home-evidence-icon" aria-hidden="true"><Icon size={14} strokeWidth={1.75} /></span>
-              <span className="home-evidence-copy">
-                <strong>{item.label}</strong>
-                {item.ref && <code title={item.ref}>{item.ref}</code>}
-              </span>
-            </>
-          );
-          return item.runId
-            ? (
+    <div className="home-evidence-items">
+      {items.map((item, index) => {
+        const Icon = EVIDENCE_ICON[item.kind];
+        const body = (
+          <>
+            <span className="home-evidence-icon" aria-hidden="true"><Icon size={14} strokeWidth={1.75} /></span>
+            <span className="home-evidence-copy">
+              <strong>{item.label}</strong>
+              {item.ref && <code title={item.ref}>{item.ref}</code>}
+            </span>
+          </>
+        );
+        return item.runId
+          ? (
+            <button
+              type="button"
+              className="home-evidence-item"
+              key={item.kind + index}
+              onClick={() => onOpenRun(item.runId!)}
+            >
+              {body}
+            </button>
+          )
+          : <span className="home-evidence-item" key={item.kind + index}>{body}</span>;
+      })}
+    </div>
+  );
+}
+
+function ReportEntry({ entry, onOpenRun }: { entry: HomeReportEntry; onOpenRun: (runId: string) => void }) {
+  const runIds = entry.items.flatMap(item => item.runId ? [item.runId] : []);
+  const evidence = entry.items.filter(item => !item.runId);
+  return (
+    <article className="home-ai-report">
+      <header className="home-ai-report-head">
+        <span>验证报告</span>
+        {runIds.length > 0 && (
+          <div className="home-ai-report-actions">
+            {runIds.map(runId => (
               <button
+                key={runId}
                 type="button"
-                className="home-evidence-item"
-                key={item.kind + index}
-                onClick={() => onOpenRun(item.runId!)}
+                className="home-ai-link home-ai-link--primary"
+                onClick={() => onOpenRun(runId)}
+                title={runId}
               >
-                {body}
+                打开运行详情 {runIds.length > 1 && runId.slice(-6)}
+                <ArrowUpRight size={12} strokeWidth={1.75} aria-hidden="true" />
               </button>
-            )
-            : <span className="home-evidence-item" key={item.kind + index}>{body}</span>;
-        })}
-      </div>
-      <p className="home-evidence-note">证据来自 run artifact；这里只列引用，不把截图当成运行结果本身。</p>
+            ))}
+          </div>
+        )}
+      </header>
+      {entry.summary && <div className="home-ai-report-body"><p>{entry.summary}</p></div>}
+      {evidence.length > 0 && <EvidenceItems items={evidence} onOpenRun={onOpenRun} />}
     </article>
   );
 }
@@ -193,8 +233,8 @@ export function ConversationEntry({
   onOpenRun: (runId: string) => void;
 }) {
   if (entry.kind === "text") return <TextEntry entry={entry} />;
-  if (entry.kind === "tool") return <ToolEntry entry={entry} />;
-  if (entry.kind === "evidence") return <EvidenceEntry entry={entry} onOpenRun={onOpenRun} />;
+  if (entry.kind === "tool") return <ToolEntry entry={entry} onOpenRun={onOpenRun} />;
+  if (entry.kind === "report") return <ReportEntry entry={entry} onOpenRun={onOpenRun} />;
   return <ConfirmEntry entry={entry} disabled={confirming} onChoose={onConfirm} />;
 }
 

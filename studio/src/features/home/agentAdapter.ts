@@ -3,9 +3,9 @@ import type {
   HomeConfirmEntry,
   HomeConfirmOption,
   HomeConversationEntry,
-  HomeEvidenceEntry,
   HomeEvidenceKind,
   HomeEvidenceRef,
+  HomeReportEntry,
   HomeSessionAdapter,
   HomeSessionContext,
   HomeSessionSummary,
@@ -20,7 +20,9 @@ interface AgentEvidenceRef {
 interface AgentToolCall {
   id?: string;
   method?: string;
+  params?: unknown;
   status?: string;
+  result?: unknown;
   error?: string;
   evidence?: AgentEvidenceRef[];
   startedAt?: string;
@@ -41,6 +43,7 @@ interface AgentApproval {
   kind?: string;
   reason?: string;
   method?: string;
+  params?: unknown;
   data?: Record<string, unknown>;
   createdAt?: string;
 }
@@ -69,6 +72,16 @@ function durationOf(startedAt?: string, endedAt?: string) {
   const end = Date.parse(endedAt);
   if (Number.isNaN(start) || Number.isNaN(end) || end < start) return undefined;
   return end - start;
+}
+
+function compactJSON(value: unknown) {
+  if (value === undefined || value === null) return undefined;
+  try {
+    const encoded = JSON.stringify(value, null, 2);
+    return encoded && encoded !== "{}" && encoded !== "[]" ? encoded : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 function toolStatus(status?: string): HomeToolEntry["status"] {
@@ -121,7 +134,9 @@ function riskOf(kind?: string): HomeConfirmEntry["risk"] {
 
 function approvalDetail(pending: AgentApproval) {
   const lines: string[] = [];
-  if (pending.method) lines.push(`操作：\`${pending.method}\``);
+  if (pending.method) lines.push(`操作：${pending.method}`);
+  const params = compactJSON(pending.params);
+  if (params) lines.push(`参数：\n${params}`);
   const description = pending.data?.description;
   if (typeof description === "string" && description.trim()) lines.push(description.trim());
   if (!pending.method) lines.push("也可以直接在输入框里回复，回答会作为消息继续会话。");
@@ -154,6 +169,11 @@ function approvalEntry(pending: AgentApproval): HomeConfirmEntry | undefined {
 
 function toolEntry(call: AgentToolCall): HomeToolEntry | undefined {
   if (!call.id || !call.method) return undefined;
+  const evidence = (call.evidence ?? [])
+    .map(value => evidenceRef(value))
+    .filter((item): item is HomeEvidenceRef => Boolean(item));
+  const params = compactJSON(call.params);
+  const result = compactJSON(call.result);
   return {
     kind: "tool",
     id: call.id,
@@ -161,21 +181,28 @@ function toolEntry(call: AgentToolCall): HomeToolEntry | undefined {
     title: `调用 ${call.method}`,
     status: toolStatus(call.status),
     ...(call.error ? { detail: call.error, summary: "工具调用失败" } : {}),
+    ...(params ? { params } : {}),
+    ...(result ? { result } : {}),
+    ...(evidence.length ? { evidence } : {}),
     durationMs: durationOf(call.startedAt, call.endedAt),
   };
 }
 
-function evidenceEntry(call: AgentToolCall): HomeEvidenceEntry | undefined {
-  if (!call.id) return undefined;
-  const items = (call.evidence ?? [])
+function reportEntry(message: AgentMessage): HomeReportEntry | undefined {
+  if (!message.id || !message.text) return undefined;
+  const items = (message.data?.evidence as AgentEvidenceRef[] | undefined ?? [])
     .map(evidenceRef)
     .filter((item): item is HomeEvidenceRef => Boolean(item));
   if (!items.length) return undefined;
+  const result = message.data?.result;
+  const summary = result && typeof result === "object" && typeof (result as Record<string, unknown>).summary === "string"
+    ? (result as Record<string, unknown>).summary as string
+    : undefined;
   return {
-    kind: "evidence",
-    id: `${call.id}:evidence`,
-    title: "证据",
+    kind: "report",
+    id: `${message.id}:report`,
     items,
+    ...(summary ? { summary } : {}),
   };
 }
 
@@ -217,7 +244,6 @@ function translate(session: AgentSession): Translation {
       const call = linked ? calls.get(linked) : undefined;
       if (call) {
         push(toolEntry(call));
-        push(evidenceEntry(call));
       }
       continue;
     }
@@ -229,6 +255,7 @@ function translate(session: AgentSession): Translation {
       text: message.text,
       at: message.createdAt,
     });
+    push(reportEntry(message));
   }
 
   // Tool calls without a linked tool message (for example the currently
@@ -236,7 +263,6 @@ function translate(session: AgentSession): Translation {
   for (const call of session.calls ?? []) {
     if (!call.id || seen.has(call.id)) continue;
     push(toolEntry(call));
-    push(evidenceEntry(call));
   }
 
   if (session.pending) push(approvalEntry(session.pending));
@@ -303,13 +329,13 @@ export function createAgentAdapter(deps: AgentAdapterDeps = {}): HomeSessionAdap
 
 function entryFingerprint(entry: HomeConversationEntry): string {
   if (entry.kind === "tool") {
-    return ["tool", entry.status, entry.summary ?? "", entry.detail ?? "", entry.durationMs ?? 0].join("|");
+    return ["tool", entry.status, entry.summary ?? "", entry.detail ?? "", entry.params ?? "", entry.result ?? "", entry.evidence?.map(item => `${item.kind}:${item.ref ?? ""}:${item.runId ?? ""}`).join(",") ?? "", entry.durationMs ?? 0].join("|");
   }
   if (entry.kind === "confirm") {
     return ["confirm", entry.question, entry.resolvedOptionId ?? ""].join("|");
   }
-  if (entry.kind === "evidence") {
-    return ["evidence", entry.items.map(item => `${item.kind}:${item.ref ?? ""}:${item.runId ?? ""}`).join(",")].join("|");
+  if (entry.kind === "report") {
+    return ["report", entry.summary ?? "", entry.items.map(item => `${item.kind}:${item.ref ?? ""}:${item.runId ?? ""}`).join(",")].join("|");
   }
   return ["text", entry.text].join("|");
 }

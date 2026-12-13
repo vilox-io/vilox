@@ -4,6 +4,7 @@ import {
   ChevronRight,
   Download,
   GitCompare,
+  ChartLine,
   Link2,
   MoreHorizontal,
   Plus,
@@ -73,6 +74,7 @@ import { RunBindingsDrawer } from "./cases/RunBindingsDrawer";
 import { RunAttachments } from "./RunAttachments";
 import { ReportAppReceipts } from "./ReportAppReceipts";
 import { ReportDeviceSnapshots } from "./ReportDeviceSnapshots";
+import { RunTrends } from "./RunTrends";
 import { RunComparison } from "./RunComparison";
 import { RunLauncher } from "./RunLauncher";
 import { FlowInspector } from "./mock/FlowInspector";
@@ -1083,9 +1085,11 @@ function RunDetail({
 export default function RunsPage() {
   const { workspace, workspaceInfo, online, route, reconnect, subscribeEngineEvents, setPage } = useStudio();
   const [runs, setRuns] = useState<RunSummary[]>([]);
+  const finishedRuns = useMemo(() => runs.filter(run => !isRunActive(run.status)), [runs]);
   const [caseIndex, setCaseIndex] = useState<Map<string, CaseSummary>>(new Map());
   const [selectedRunId, setSelectedRunId] = useState("");
-  const [selectedCellKey, setSelectedCellKey] = useState("");
+  const [selection, setSelection] = useState<{ runId: string; key: string }>();
+  const selectedCellKey = selection?.runId === selectedRunId ? selection.key : "";
   const [chosenAttempt, setChosenAttempt] = useState<number>();
   const [detailHidden, setDetailHidden] = useState(false);
   const [loaded, setLoaded] = useState<RunGet | null>(null);
@@ -1098,6 +1102,7 @@ export default function RunsPage() {
   const [query, setQuery] = useState("");
   const [launcherOpen, setLauncherOpen] = useState(false);
   const [compareOpen, setCompareOpen] = useState(false);
+  const [trendsOpen, setTrendsOpen] = useState(false);
   const [cancelOpen, setCancelOpen] = useState(false);
   const [cancelBusy, setCancelBusy] = useState(false);
   const [rerunBusy, setRerunBusy] = useState(false);
@@ -1120,7 +1125,9 @@ export default function RunsPage() {
   useEffect(() => {
     setRuns([]);
     setSelectedRunId("");
-    setSelectedCellKey("");
+    setSelection(undefined);
+    setCompareOpen(false);
+    setTrendsOpen(false);
     setDetailHidden(false);
     setLoaded(null);
     setListError("");
@@ -1278,26 +1285,26 @@ export default function RunsPage() {
     () => buildMatrix(selectedRun, loaded?.matrix, caseIndex),
     [selectedRun, loaded?.matrix, caseIndex],
   );
-  const selectedCell = useMemo(() => {
-    for (const row of matrix.rows) {
-      for (const deviceId of matrix.deviceIds) {
-        const cell = row.cells[deviceId];
-        if (!cell) continue;
-        if (cellKey(cell.caseId, cell.deviceId) === selectedCellKey) return cell;
-      }
-    }
-    return undefined;
-  }, [matrix, selectedCellKey]);
+  const selectedCell = matrix.cells.find(cell => cellKey(cell.caseId, cell.deviceId) === selectedCellKey);
 
   useEffect(() => {
-    if (!matrix.cells.length) {
-      if (selectedCellKey) setSelectedCellKey("");
-      return;
-    }
-    if (matrix.cells.some(cell => cellKey(cell.caseId, cell.deviceId) === selectedCellKey)) return;
-    const first = matrix.cells.find(cell => needsRerun(cell.status)) ?? matrix.cells[0];
-    setSelectedCellKey(cellKey(first.caseId, first.deviceId));
-  }, [matrix, selectedCellKey]);
+    if (selectedCell || !matrix.cells.length) return;
+    const first = matrix.cells.find(cell => needsRerun(cell.status))
+      ?? matrix.cells.find(cell => cell.evidenceIncomplete)
+      ?? matrix.cells.find(cell => selectedRun?.cleanupErrors?.some(error => error.deviceId === cell.deviceId))
+      ?? matrix.cells[0];
+    setSelection({ runId: selectedRunId, key: cellKey(first.caseId, first.deviceId) });
+  }, [matrix, selectedCell, selectedRunId, selectedRun]);
+
+  function openCell(runId: string, cell: RunCell) {
+    setTrendsOpen(false);
+    setCompareOpen(false);
+    setQuery("");
+    setSelectedRunId(runId);
+    setSelection({ runId, key: cellKey(cell.caseId, cell.deviceId) });
+    setChosenAttempt(undefined);
+    setDetailHidden(false);
+  }
 
   const groups = useMemo(() => {
     const needle = query.trim().toLowerCase();
@@ -1341,14 +1348,14 @@ export default function RunsPage() {
     setRefreshKey(value => value + 1);
   }
 
-  async function handleRerun() {
+  async function handleRerun(mode: "current" | "reproduce") {
     if (!workspace || !selectedRunId || rerunBusy) return;
     setRerunBusy(true);
     try {
-      const result = await rerunRun(workspace, { runId: selectedRunId });
+      const result = await rerunRun(workspace, { runId: selectedRunId, mode });
       setSelectedRunId(result.runId);
       bump();
-      toast("已开始按当时输入复现失败的格", "ok");
+      toast(mode === "current" ? "已使用当前工作区复跑" : "已使用执行时归档复跑", "ok");
     } catch (reason) {
       toast(reason instanceof Error ? reason.message : "复现失败", "err");
     } finally {
@@ -1445,6 +1452,11 @@ export default function RunsPage() {
               trigger={<MoreHorizontal size={16} strokeWidth={1.75} />}
               items={[
                 {
+                  label: "用当前工作区复跑异常格",
+                  onSelect: () => void handleRerun("current"),
+                  disabledReason: rerunBusy ? "正在提交" : rerunReason,
+                },
+                {
                   label: importBusy ? "导入中…" : "导入复现包…",
                   onSelect: () => bundleInput.current?.click(),
                   disabledReason: !workspace ? "先选择工作区" : !online ? "引擎未连接" : importBusy ? "正在导入" : undefined,
@@ -1462,7 +1474,13 @@ export default function RunsPage() {
                 {exportBusy ? "导出中…" : "导出"}
               </Button>
             )}
-            {runs.length > 1 && (
+            {finishedRuns.length > 0 && (
+              <Button variant="secondary" size="sm" icon={<ChartLine size={15} strokeWidth={1.75} />}
+                onClick={() => setTrendsOpen(true)}>
+                趋势
+              </Button>
+            )}
+            {finishedRuns.length > 1 && (
               <Button
                 variant="secondary"
                 size="sm"
@@ -1477,10 +1495,10 @@ export default function RunsPage() {
                 variant="secondary"
                 size="sm"
                 icon={<RotateCcw size={15} strokeWidth={1.75} />}
-                disabledReason={rerunReason || undefined}
-                onClick={() => void handleRerun()}
+                disabledReason={rerunBusy ? "正在提交" : rerunReason || undefined}
+                onClick={() => void handleRerun("reproduce")}
               >
-                {rerunBusy ? "提交中…" : "按原输入复现"}
+                {rerunBusy ? "提交中…" : "按原输入复跑"}
               </Button>
             )}
             <Button
@@ -1646,7 +1664,7 @@ export default function RunsPage() {
                       if (cell.status === "running" && key !== selectedCellKey) {
                         setDetailRefreshKey(value => value + 1);
                       }
-                      setSelectedCellKey(key);
+                      setSelection({ runId: selectedRunId, key });
                       setDetailHidden(false);
                     }}
                     onShowSource={showSource}
@@ -1695,13 +1713,14 @@ export default function RunsPage() {
           bump();
         }}
       />
-      <RunComparison
-        open={compareOpen}
-        onClose={() => setCompareOpen(false)}
-        workspace={workspace}
-        runs={runs}
-        currentRunId={selectedRunId}
-      />
+      {trendsOpen && (
+        <RunTrends key={workspace} onClose={() => setTrendsOpen(false)} workspace={workspace}
+          runs={finishedRuns} onOpenCell={openCell} />
+      )}
+      {compareOpen && (
+        <RunComparison key={workspace} onClose={() => setCompareOpen(false)} workspace={workspace}
+          runs={finishedRuns} currentRunId={selectedRunId} onOpenCell={openCell} />
+      )}
       <Drawer
         open={Boolean(sourcePath)}
         onClose={() => setSourcePath("")}

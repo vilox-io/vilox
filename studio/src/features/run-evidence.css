@@ -1,0 +1,175 @@
+.s4-detail-body:has(> .s4-trace) {
+  flex: 1 0 auto;
+}
+
+.s4-trace-jumps {
+  position: sticky;
+  top: calc(var(--control-height-lg) + 2px);
+  z-index: 1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s1);
+  padding: var(--s1) var(--s2);
+  border-bottom: var(--border-width) solid var(--border);
+  background: var(--surface);
+}
+
+.s4-trace-jumps :is(button, select),
+.s4-trace .s4-step-link {
+  min-width: 0;
+  max-width: 100%;
+  border: 0;
+  background-color: transparent;
+  box-shadow: none;
+  color: var(--accent);
+  font-size: var(--fs-sm);
+  cursor: pointer;
+}
+
+.s4-trace-jumps button {
+  padding-inline: var(--s2);
+}
+
+.s4-trace-jumps select {
+  field-sizing: content;
+}
+
+.s4-trace .s4-step-link {
+  display: flex;
+  align-items: center;
+  gap: var(--s1);
+  margin: 0 0 var(--s1) var(--s5);
+  padding-inline: var(--s2);
+}
+
+.s4-trace .s4-step,
+.s4-attachments :is(.s4-attachments-head, button.s4-attachment-head, .s4-attachment-thumb, .s4-json-toggle) {
+  height: auto;
+  box-shadow: none;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.s4-trace .s4-step,
+.s4-trace .s4-step-link {
+  scroll-margin-block-start: calc(var(--control-height-lg) + var(--control-height) + var(--s3));
+}
+
+.s4-trace .s4-step:focus-visible,
+.s4-attachments :is(button, [tabindex]):focus-visible,
+.s4-attachment-viewer:focus-visible {
+  outline-offset: -2px;
+}
+
+.s4-trace .s4-step-title strong {
+  flex-shrink: 1;
+}
+
+.s4-trace .s4-step:not(.is-selected) .s4-step-target {
+  flex: 1 1 0;
+}
+
+.s4-trace .is-selected .s4-step-title {
+  flex-wrap: wrap;
+}
+
+.s4-trace .is-selected .s4-step-target {
+  white-space: normal;
+}
+
+.s4-trace :is(.s4-step-index, .s4-step-time, .s4-step-target, .s4-step-attachment) {
+  color: var(--text-muted);
+  font-size: var(--fs-xs);
+}
+
+.s4-trace :is(.s4-step-error, .s4-step-evidence code, .s4-step-expected code, .s4-step-notice code) {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.s4-trace .s4-step code {
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.s4-trace .s4-step-evidence {
+  color: color-mix(in srgb, var(--warn) 60%, var(--text));
+}
+
+.s4-trace .s4-step-evidence code {
+  display: block;
+  color: var(--text-muted);
+  font: var(--fs-xs)/16px var(--font-mono);
+  user-select: text;
+}
+
+.s4-attachments :is(.s4-attachment, .s4-attachment-info, .s4-json-attachment, .s4-json-tree) {
+  min-width: 0;
+}
+
+.s4-attachments .s4-attachment-head {
+  align-items: center;
+  padding: var(--s1) 0;
+  border: 0;
+  background: transparent;
+  text-align: left;
+}
+
+.s4-attachments :is(button, [tabindex], input) {
+  scroll-margin-block-start: calc(var(--control-height-lg) + var(--s2));
+}
+
+.s4-attachment-info {
+  display: grid;
+  overflow-wrap: anywhere;
+}
+
+.s4-attachments .s4-attachment-head strong {
+  white-space: normal;
+}
+
+.s4-attachments :is(.s4-attachment-head, .s4-json-toggle) svg {
+  flex-shrink: 0;
+}
+
+.s4-attachments .s4-attachment-thumb img {
+  max-width: min(160px, 100%);
+}
+
+.s4-attachments .s4-json-toggle {
+  min-height: var(--control-height-sm);
+}
+
+.s4-attachments .s4-json-leaf {
+  flex-wrap: wrap;
+  row-gap: 0;
+}
+
+.ui-dialog:has(.s4-attachment-viewer) {
+  width: min(960px, 100%);
+  min-width: 0;
+  max-height: 90dvh;
+}
+
+.ui-dialog:has(.s4-attachment-viewer) h2 {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.s4-attachment-viewer {
+  overflow: auto;
+  max-height: calc(90dvh - 150px);
+}
+
+.s4-attachment-viewer .s4-attachment-full {
+  margin-inline: auto;
+  max-height: inherit;
+}
+
+.s4-attachment-viewer.is-actual .s4-attachment-full {
+  max-width: none;
+  max-height: none;
+}

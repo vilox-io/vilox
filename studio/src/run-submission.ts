@@ -90,6 +90,11 @@ export function needsRerun(status: string) {
   return ["failed", "unstable", "blocked", "interrupted"].includes(status);
 }
 
+export function runNeedsAttention(run: RunSummary) {
+  if (isRunActive(run.status) || run.rerunResolution?.status === "passed") return false;
+  return needsRerun(run.status) || Boolean(run.evidenceIncomplete || run.cleanupErrors?.length);
+}
+
 export function runPhaseLabel(run: RunPlan | RunSummary | RunResult, result?: RunResult | null) {
   if (run.status !== "running") return;
   switch (run.phase ?? result?.phase) {
@@ -228,7 +233,7 @@ async function startRun(
 
 export async function rerunRun(
   workspace: string,
-  params: { runId: string; cells?: Array<{ caseId: string; deviceId: string }> },
+  params: { runId: string; mode?: "current" | "reproduce"; cells?: Array<{ caseId: string; deviceId: string }> },
 ) {
   const value = await rpc<{ runId: string }>("run.rerun", workspace, params);
   if (!value?.runId) throw new Error("重跑未返回 runId");

@@ -1,10 +1,11 @@
-import { useEffect, useState } from "react";
-import { CircleAlert, CircleCheck, CircleDashed, CircleSlash, CircleX } from "lucide-react";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { ArrowDown, ArrowUp, CircleAlert, CircleCheck, CircleDashed, CircleSlash, CircleX } from "lucide-react";
 import { localizeDeviceReason } from "../device-state";
 import type { RunAssertion, RunAttachment, RunStep } from "../run-submission";
 import { assertionFailureLabel, formatDuration, runErrorCode } from "../run-submission";
 import { Badge, EmptyState, Skeleton } from "../ui";
 import { readEngineBlob, readEngineText } from "../report-download";
+import "./run-evidence.css";
 
 type FileState = {
   url: string;
@@ -63,54 +64,41 @@ function stepTone(status: string) {
   if (["passed", "pass", "ok", "settled_ok"].includes(value)) return "ok" as const;
   if (["failed", "fail", "error"].includes(value)) return "err" as const;
   if (["running", "started"].includes(value)) return "info" as const;
-  if (["skipped", "skip"].includes(value)) return "muted" as const;
   return "muted" as const;
 }
 
 type StepDisplayTone = ReturnType<typeof stepTone> | "notice" | "expected";
 
-function stepKey(attempt: number, index: number) {
-  return `${attempt}:${index}`;
+function stepKey(step: RunStep, index = step.index) {
+  return `${step.attempt ?? "legacy"}:${index}`;
 }
 
 function confirmedRejections(steps: RunStep[]) {
-  const failedSteps = new Set(
-    steps.flatMap(step => (
-      typeof step.attempt === "number"
-        && Number.isInteger(step.attempt)
-        && stepTone(step.status) === "err"
-        ? [stepKey(step.attempt, step.index)]
-        : []
-    )),
-  );
-  const confirmed = new Set<string>();
+  const byStep = new Map(steps.map(step => [stepKey(step), step]));
+  const related = new Map<RunStep, RunStep>();
   for (const step of steps) {
-    const attempt = step.attempt;
     const rejectedStep = step.assertion?.rejectedStep;
     if (
-      typeof attempt !== "number"
-      || !Number.isInteger(attempt)
+      step.assertion?.kind !== "rejection"
       || stepTone(step.status) !== "ok"
-      || step.assertion?.kind !== "rejection"
+      || !Number.isInteger(step.attempt)
       || typeof rejectedStep !== "number"
       || !Number.isInteger(rejectedStep)
+      || rejectedStep < 1
+      || rejectedStep >= step.index
     ) continue;
-    const key = stepKey(attempt, rejectedStep);
-    if (failedSteps.has(key)) confirmed.add(key);
+    const rejected = byStep.get(stepKey(step, rejectedStep));
+    if (!rejected || stepTone(rejected.status) !== "err") continue;
+    related.set(step, rejected);
+    related.set(rejected, step);
   }
-  return confirmed;
+  return related;
 }
 
-function stepDisplayTone(step: RunStep, cellStatus: string, confirmed: Set<string>) {
+function stepDisplayTone(step: RunStep, cellStatus: string, related?: RunStep) {
   const tone = stepTone(step.status);
   if (tone !== "err") return tone;
-  if (
-    typeof step.attempt === "number"
-    && Number.isInteger(step.attempt)
-    && confirmed.has(stepKey(step.attempt, step.index))
-  ) {
-    return "expected" as const;
-  }
+  if (related) return "expected" as const;
   const code = runErrorCode(step.error ?? "");
   if (step.assertion || code === "ASSERTION_FAILED" || code === "ASSERTION_UNVERIFIED") return "err" as const;
   if (cellStatus === "running" || cellStatus === "passed") return "notice" as const;
@@ -119,26 +107,23 @@ function stepDisplayTone(step: RunStep, cellStatus: string, confirmed: Set<strin
 
 const evidenceReasons: Record<string, string> = {
   NATIVE_OBSERVATION_BUSY: "设备正忙",
+  NATIVE_OBSERVATION_CAPTURE_FAILED: "设备画面采集失败",
   NATIVE_OBSERVATION_TRANSPORT_FAILED: "设备通信失败",
   RUNNER_RECOVERY_UNSUPPORTED: "执行器不支持恢复",
 };
 
-function evidenceSummary(step: RunStep) {
-  const error = step.evidenceError?.trim();
-  if (!error) return "";
-  const missing = [];
-  if (!step.screenshot) missing.push("截图");
-  if (!step.tree) missing.push("界面树");
-  const label = missing.length ? `未采集到${missing.join("和")}` : "证据采集异常";
-  const message = error.replace(/^(?:screenshot|step evidence) unavailable:\s*/i, "").split(/\r?\n/, 1)[0];
-  const code = runErrorCode(message);
+function evidenceSummary(step: RunStep, error: string) {
+  let label = "证据采集异常";
+  if (!step.screenshot && !step.tree) label = "缺少截图和界面树";
+  else if (!step.screenshot) label = "缺少截图，已保留界面树";
+  else if (!step.tree) label = "缺少界面树，已保留截图";
+  const code = runErrorCode(error.replace(/^(?:screenshot|step evidence) unavailable:\s*/i, ""));
   const reason = evidenceReasons[code] ?? localizeDeviceReason(code);
-  return reason ? `${label} · ${reason}` : label;
+  return reason && reason !== code ? `${label} · ${reason}` : label;
 }
 
 function StepIcon({ tone }: { tone: StepDisplayTone }) {
-  if (tone === "ok") return <CircleCheck size={16} strokeWidth={1.75} />;
-  if (tone === "expected") return <CircleCheck size={16} strokeWidth={1.75} />;
+  if (tone === "ok" || tone === "expected") return <CircleCheck size={16} strokeWidth={1.75} />;
   if (tone === "err") return <CircleX size={16} strokeWidth={1.75} />;
   if (tone === "notice") return <CircleAlert size={16} strokeWidth={1.75} />;
   if (tone === "muted") return <CircleSlash size={16} strokeWidth={1.75} />;
@@ -154,11 +139,34 @@ function assertionValue(value: unknown) {
 
 export function AssertionSummary({ assertion }: { assertion: RunAssertion }) {
   return (
-    <div className="s4-assertion">
+    <span className="s4-assertion">
       <span><em>期望</em><code>{assertionValue(assertion.expected)}</code></span>
       <span><em>实际</em><code>{assertionValue(assertion.actual)}</code></span>
       {assertion.modelJudged && <Badge tone="info">模型判断</Badge>}
-    </div>
+    </span>
+  );
+}
+
+function StepJump({ label, steps, onJump }: {
+  label: string;
+  steps: RunStep[];
+  onJump: (index: number) => void;
+}) {
+  if (!steps.length) return null;
+  if (steps.length === 1) {
+    return (
+      <button type="button" onClick={() => onJump(steps[0].index)}>
+        {label} · 步骤 {steps[0].index}
+      </button>
+    );
+  }
+  return (
+    <select aria-label={`定位${label}步骤`} value="" onChange={event => onJump(Number(event.target.value))}>
+      <option value="" disabled>{label} {steps.length} 处</option>
+      {steps.map(step => (
+        <option key={stepKey(step)} value={step.index}>步骤 {step.index} · {step.action}</option>
+      ))}
+    </select>
   );
 }
 
@@ -179,6 +187,7 @@ export function RunTrace({
   onSelect: (index: number) => void;
   attachmentsByStep?: Map<number, RunAttachment[]>;
 }) {
+  const list = useRef<HTMLOListElement>(null);
   if (loading && !steps.length) {
     return <div className="s4-step-skeleton"><Skeleton lines={6} /></div>;
   }
@@ -190,38 +199,68 @@ export function RunTrace({
     if (cellStatus === "running") return <EmptyState title="正在等待首个步骤完成" />;
     return <EmptyState title="这一格没有步骤记录" />;
   }
-  const rejectedSteps = confirmedRejections(steps);
-  const stepRows = steps.map((step, rowIndex) => ({
-    step,
-    rowKey: `${step.attempt ?? "legacy"}:${step.index}:${rowIndex}`,
-    tone: stepDisplayTone(step, cellStatus, rejectedSteps),
-  }));
-  const returnedErrorCount = stepRows.filter(row => row.tone === "notice").length;
+  const rejections = confirmedRejections(steps);
+  const failures: RunStep[] = [];
+  const notices: RunStep[] = [];
+  const gaps: RunStep[] = [];
+  const stepRows = steps.map(step => {
+    const related = rejections.get(step);
+    const tone = stepDisplayTone(step, cellStatus, related);
+    const evidence = step.evidenceError?.trim();
+    if (tone === "err") failures.push(step);
+    if (tone === "notice") notices.push(step);
+    if (evidence) gaps.push(step);
+    return { step, tone, related, evidence };
+  });
+
+  function jump(index: number) {
+    const button = list.current?.querySelector<HTMLButtonElement>(`[data-step="${index}"]`);
+    if (!button) return;
+    onSelect(index);
+    button.focus({ preventScroll: true });
+    requestAnimationFrame(() => {
+      if (button === document.activeElement) button.scrollIntoView({ block: "nearest" });
+    });
+  }
+
+  function navigate(event: KeyboardEvent<HTMLButtonElement>, position: number) {
+    if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+    let next: number;
+    switch (event.key) {
+      case "ArrowUp": next = position - 1; break;
+      case "ArrowDown": next = position + 1; break;
+      case "Home": next = 0; break;
+      case "End": next = steps.length - 1; break;
+      default: return;
+    }
+    event.preventDefault();
+    if (steps[next]) jump(steps[next].index);
+  }
+
   return (
-    <>
-      {returnedErrorCount > 0 && (
-        <p className="s4-step-notice-summary" role="status">
-          {returnedErrorCount} 个操作返回错误
-        </p>
+    <div className="s4-trace">
+      {(failures.length > 0 || notices.length > 0 || gaps.length > 0) && (
+        <nav className="s4-trace-jumps" aria-label="定位步骤">
+          <StepJump label="失败" steps={failures} onJump={jump} />
+          <StepJump label="返回错误" steps={notices} onJump={jump} />
+          <StepJump label="缺证" steps={gaps} onJump={jump} />
+        </nav>
       )}
-      <ol className="s4-steps">
-        {stepRows.map(({ step, rowKey, tone }) => {
+      <ol className="s4-steps" ref={list} aria-label="执行步骤">
+        {stepRows.map(({ step, tone, related, evidence }, position) => {
+          const selected = step.index === selectedIndex;
           const rawError = step.error?.trim() ?? "";
           const failureLabel = tone === "err" ? assertionFailureLabel(rawError) : undefined;
-          const evidence = evidenceSummary(step);
-          const returnedError = tone === "notice" || tone === "expected"
-            ? runErrorCode(rawError || step.status.toUpperCase())
-            : "";
-          const returnedErrorDetail = (tone === "notice" || tone === "expected")
-            && rawError
-            && rawError !== returnedError
-            ? rawError
-            : "";
+          const attachments = attachmentsByStep?.get(step.index);
           return (
-            <li key={rowKey}>
+            <li key={stepKey(step)}>
               <button
                 type="button"
-                className={"s4-step" + (step.index === selectedIndex ? " is-selected" : "")}
+                className={"s4-step" + (selected ? " is-selected" : "")}
+                data-step={step.index}
+                aria-current={selected ? "step" : undefined}
+                tabIndex={selected || (selectedIndex < 0 && position === 0) ? 0 : -1}
+                onKeyDown={event => navigate(event, position)}
                 onClick={() => onSelect(step.index)}
               >
                 <span className={"s4-step-icon is-" + tone} aria-hidden="true">
@@ -231,32 +270,30 @@ export function RunTrace({
                   <span className="s4-step-title">
                     <span className="s4-step-index">{step.index}</span>
                     <strong>{step.action}</strong>
-                    {step.target && <span className="s4-step-target">{step.target}</span>}
+                    {step.target && !attachments?.some(item => item.name === step.target) && (
+                      <span className="s4-step-target">{step.target}</span>
+                    )}
                   </span>
-                  {tone === "notice" && (
-                    <span className="s4-step-notice">返回错误 · {returnedError}</span>
-                  )}
-                  {tone === "expected" && (
-                    <span className="s4-step-expected">
-                      符合预期 · <code>{returnedError}</code>
+                  {tone === "notice" || tone === "expected" ? (
+                    <span className={`s4-step-${tone}`}>
+                      {tone === "expected" ? "预期拒绝" : "返回错误"} · <code>{rawError || step.status}</code>
                     </span>
-                  )}
-                  {(tone === "notice" || tone === "expected") && returnedErrorDetail && (
-                    <span className={"s4-step-error is-" + tone}>{returnedErrorDetail}</span>
-                  )}
-                  {tone !== "notice" && tone !== "expected" && step.error && (
+                  ) : (tone === "err" || rawError) && (
                     <span className="s4-step-error">
-                      {failureLabel && <strong>{failureLabel} · </strong>}
-                      {step.error}
+                      {tone === "err" && <strong>{failureLabel ?? "失败"}{rawError && " · "}</strong>}
+                      {rawError}
                     </span>
                   )}
                   {evidence && (
-                    <span className="s4-step-evidence" title={step.evidenceError}>{evidence}</span>
+                    <span className="s4-step-evidence">
+                      {evidenceSummary(step, evidence)}
+                      <code>{evidence}</code>
+                    </span>
                   )}
                   {step.assertion && <AssertionSummary assertion={step.assertion} />}
-                  {(attachmentsByStep?.get(step.index)?.length ?? 0) > 0 && (
+                  {attachments && attachments.length > 0 && (
                     <span className="s4-step-attachments">
-                      {attachmentsByStep!.get(step.index)!.map(attachment => (
+                      {attachments.map(attachment => (
                         <span key={attachment.name} className="s4-step-attachment">{attachment.name}</span>
                       ))}
                     </span>
@@ -264,10 +301,16 @@ export function RunTrace({
                 </span>
                 <span className="s4-step-time">{formatDuration(step.durationMs)}</span>
               </button>
+              {related && (
+                <button type="button" className="s4-step-link" onClick={() => jump(related.index)}>
+                  {tone === "expected" ? <ArrowDown size={13} /> : <ArrowUp size={13} />}
+                  {tone === "expected" ? `由步骤 ${related.index} 确认` : `确认步骤 ${related.index} 的预期拒绝`}
+                </button>
+              )}
             </li>
           );
         })}
       </ol>
-    </>
+    </div>
   );
 }

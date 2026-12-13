@@ -888,6 +888,11 @@
     border-bottom: 1px solid var(--border);
   }
 
+  .case-tree-scroll .ui-empty-state {
+    padding-block: var(--s2);
+    gap: var(--s2);
+  }
+
   .case-main {
     min-height: 480px;
   }
