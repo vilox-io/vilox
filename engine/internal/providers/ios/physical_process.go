@@ -7,7 +7,6 @@ import (
 	"github.com/vilox-io/vilox/engine/contracts"
 	"github.com/vilox-io/vilox/engine/internal/providers"
 	"net/url"
-	"os"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -192,11 +191,7 @@ func (p *Provider) stopPhysicalRunner(ctx context.Context, r contracts.Preparati
 	// handshake and exits before the first hello, which is exactly the
 	// first-prepare-fails/second-succeeds shape a leftover host produces.
 	// Simulator preparation already reaps these hosts; physical owns the same.
-	raw, err := providers.Run(ctx, providers.Command{Tool: p.processTool, Args: []string{"-axo", "pid=,command="}, Timeout: 3 * time.Second})
-	if err != nil {
-		return fmt.Errorf("IOS_PHYSICAL_RUNNER_STOP_FAILED: %w", err)
-	}
-	if err := stopLeftoverRunnerHosts(ctx, leftoverRunnerHosts(raw, udid, os.Getpid())); err != nil {
+	if err := p.stopViloxRunnerHosts(ctx, "platform=iOS,id="+udid); err != nil {
 		return err
 	}
 	_, process, err := p.physicalRunnerProcess(ctx, r)

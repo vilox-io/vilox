@@ -18,6 +18,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -516,6 +517,29 @@ func Run(ctx context.Context, c Command) ([]byte, error) {
 		stdout = dropHDCDiagnosticLines(stdout)
 	}
 	return stdout, nil
+}
+
+// HostProcessArgs reads arguments only for matching processes of this user.
+// Reading every process's arguments can stall for tens of seconds while
+// CoreSimulator boots, including when discovering other platforms.
+func HostProcessArgs(ctx context.Context, ps, name, columns string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	raw, err := Run(ctx, Command{
+		Tool: "/usr/bin/pgrep", Args: []string{"-x", "-u", strconv.Itoa(os.Getuid()), name},
+	})
+	if err == nil {
+		pids := strings.Join(strings.Fields(string(raw)), ",")
+		raw, err = Run(ctx, Command{Tool: ps, Args: []string{"-ww", "-p", pids, "-o", columns}})
+	}
+	// Both tools exit 1 with empty output for no matches, including processes
+	// that exited between the name lookup and reading the command line.
+	var failure *CommandError
+	if errors.As(err, &failure) && failure.ExitCode == 1 && failure.ContextErr == nil &&
+		len(failure.Stdout) == 0 && len(failure.Stderr) == 0 {
+		return nil, nil
+	}
+	return raw, err
 }
 
 // dropHDCDiagnosticLines removes whole lines carrying the hdc client's own

@@ -2,9 +2,9 @@ package harmony
 
 import (
 	"context"
+	"errors"
 	"github.com/vilox-io/vilox/engine/contracts"
 	"github.com/vilox-io/vilox/engine/internal/providers"
-	"errors"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -325,8 +325,11 @@ func (p *Provider) liveEmulatorInventory(ctx context.Context, listed []emulatorR
 		failures:    []providers.DiscoveryFailure{},
 		failedUUIDs: map[string]bool{},
 	}
-	raw, err := providers.Run(ctx, providers.Command{Tool: p.processTool, Args: []string{"-axww", "-o", "uid=,pid=,args="}})
-	if err != nil || len(raw) == 0 || len(raw) >= 4<<20 || raw[len(raw)-1] != '\n' {
+	raw, err := providers.HostProcessArgs(ctx, p.processTool, filepath.Base(p.emulatorTool), "uid=,pid=,args=")
+	if err == nil && len(raw) == 0 {
+		return live, nil
+	}
+	if err != nil || len(raw) >= 4<<20 || raw[len(raw)-1] != '\n' {
 		return live, errors.New("HARMONY_SIMULATOR_PROCESS_INVENTORY_UNAVAILABLE")
 	}
 	identities := map[string]int{}

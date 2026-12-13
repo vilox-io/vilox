@@ -6,11 +6,11 @@ import (
 	"fmt"
 	"github.com/vilox-io/vilox/engine/contracts"
 	"github.com/vilox-io/vilox/engine/internal/providers"
-	"os"
+	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
-	"time"
 )
 
 func iosTarget(d contracts.Device) (string, bool, error) {
@@ -92,7 +92,9 @@ func (p *Provider) runnerState(ctx context.Context, d contracts.Device) (string,
 	return parseRunnerInventory(raw)
 }
 
-func leftoverRunnerHosts(psOutput []byte, udid string, self int) []int {
+// ps flattens argv, including spaces in the Xcode path and destination.
+// The destination alone also matches unrelated tests on this simulator.
+func viloxRunnerHosts(psOutput []byte, destination string) []int {
 	var hosts []int
 	for _, line := range strings.Split(string(psOutput), "\n") {
 		fields := strings.Fields(line)
@@ -100,26 +102,31 @@ func leftoverRunnerHosts(psOutput []byte, udid string, self int) []int {
 			continue
 		}
 		pid, err := strconv.Atoi(fields[0])
-		if err != nil || pid <= 0 || pid == self {
+		if err != nil || pid <= 0 {
 			continue
 		}
-		command := strings.Join(fields[1:], " ")
-		if strings.Contains(command, "xcodebuild") &&
-			strings.Contains(command, "test-without-building") &&
-			strings.Contains(command, "id="+udid) {
+		executable, args, found := strings.Cut(strings.Join(fields[1:], " "), " test-without-building ")
+		if !found || filepath.Base(executable) != "xcodebuild" {
+			continue
+		}
+		if strings.Contains(" "+args+" ", " -destination "+destination+" ") && slices.Contains(fields, runnerOnlyTesting) {
 			hosts = append(hosts, pid)
 		}
 	}
 	return hosts
 }
 
-func stopLeftoverRunnerHosts(ctx context.Context, hosts []int) error {
-	if err := ctx.Err(); err != nil {
-		return err
+func (p *Provider) stopViloxRunnerHosts(ctx context.Context, destination string) error {
+	raw, err := providers.HostProcessArgs(ctx, p.processTool, "xcodebuild", "pid=,command=")
+	if err != nil {
+		return fmt.Errorf("IOS_RUNNER_HOST_SCAN_FAILED: %w", err)
 	}
-	for _, pid := range hosts {
+	for _, pid := range viloxRunnerHosts(raw, destination) {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		if err := syscall.Kill(pid, syscall.SIGTERM); err != nil && !errors.Is(err, syscall.ESRCH) {
-			_ = syscall.Kill(pid, syscall.SIGKILL)
+			return fmt.Errorf("IOS_RUNNER_HOST_TERMINATE_FAILED: %w", err)
 		}
 	}
 	return nil
@@ -131,21 +138,14 @@ func (p *Provider) stopScheduledSimulatorRunner(ctx context.Context, d contracts
 	if err != nil {
 		return err
 	}
-	raw, err := providers.Run(ctx, providers.Command{Tool: p.processTool, Args: []string{"-axo", "pid=,command="}, Timeout: 3 * time.Second})
-	if err != nil {
-		return fmt.Errorf("IOS_SIMULATOR_RUNNER_STOP_FAILED: %w", err)
-	}
-	if err := stopLeftoverRunnerHosts(ctx, leftoverRunnerHosts(raw, udid, os.Getpid())); err != nil {
+	if err := p.stopViloxRunnerHosts(ctx, "platform=iOS Simulator,id="+udid); err != nil {
 		return err
 	}
 	pid, scheduled, err := p.runnerState(ctx, d)
 	if err != nil {
 		return err
 	}
-	if !scheduled {
-		return nil
-	}
-	if pid == "" {
+	if !scheduled || pid == "" {
 		return nil
 	}
 	if _, err := p.simulator(ctx, d, "terminate", builtRunnerBundleID); err != nil {

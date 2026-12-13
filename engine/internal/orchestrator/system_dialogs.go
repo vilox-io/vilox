@@ -254,25 +254,15 @@ func (c *cellRun) settleSystemDialog(ctx context.Context, observation contracts.
 	return c.dismissSystemDialogs(ctx, observation)
 }
 
-// answerSystemDialogsDuring watches the foreground for the lifetime of ctx
-// and answers every declared system dialog that surfaces. A native act whose
-// target lives behind a mid-operation popup otherwise burns its own timeout
-// resampling a screen it can never reach; this watcher is the act's only
-// in-flight defense because the executor cannot drive the OS-owned overlay
-// itself. Detection is keyed on the platform's own dialog contract and the
-// read+dispatch channel stays inside the provider — the executor lane is
-// occupied by the very act this watcher protects, so a watcher that routed
-// through engine observe would queue behind the session's active slot and
-// never reach the screen at all. Platforms whose provider does not expose a
-// shell-driven answer channel therefore skip this watcher entirely: their
-// acts keep the standing behavior, never gain a hidden dismissal the
-// platform cannot actually deliver. Read failures are absorbed quietly: a
-// popup we cannot see is indistinguishable from one that is not there, and
-// the act's own admission still governs the dispatch.
+// Only the WLAN warning caused by a live proxy needs a second reader while
+// the native lane is occupied. A shell dump competes with editor readback
+// for the same accessibility connection on HarmonyOS.
+func (c *cellRun) watchCaptureWarning() bool {
+	return systemDialogsAccepted(c.workspace) && len(providers.SystemDialogs(c.device.Platform)) > 0 &&
+		c.o.Net.DeviceProxy(c.device.DeviceID) != ""
+}
+
 func (c *cellRun) answerSystemDialogsDuring(ctx context.Context) {
-	if !systemDialogsAccepted(c.workspace) {
-		return
-	}
 	shell, shellCapable := c.provider.(interface {
 		AnswerDeclaredSystemDialogs(context.Context, contracts.Device) (bool, error)
 	})

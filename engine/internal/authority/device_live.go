@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/vilox-io/vilox/engine/contracts"
@@ -57,7 +58,7 @@ func (a *Authority) Devices(ctx context.Context) (DeviceList, error) {
 	// device.list is the inventory surface: discovery errors are facts in its
 	// result, not a reason to discard the verified devices beside them. The
 	// single-device accessors still receive discoverLive's error directly.
-	devices, failures, _ := a.discoverLive(ctx)
+	devices, failures, _ := a.discoverLive(ctx, "")
 	out := make([]DeviceSummary, 0, len(devices))
 	occupied := a.occupancy.WriteOwners()
 	a.mu.Lock()
@@ -119,7 +120,12 @@ func (a *Authority) captureProxyPlan(device contracts.Device) (contracts.DeviceP
 // LiveDevice resolves one device from the current discovery result and merges
 // the execution connection prepared in this Engine process.
 func (a *Authority) LiveDevice(ctx context.Context, id string) (contracts.Device, error) {
-	devices, _, err := a.discoverLive(ctx)
+	// A prepared connection identifies the platform. Discover its current
+	// carriers and read the latest session only after the platform call.
+	a.mu.Lock()
+	platform := a.prepared[id].Platform
+	a.mu.Unlock()
+	devices, _, err := a.discoverLive(ctx, platform)
 	if err != nil {
 		return contracts.Device{}, err
 	}
@@ -240,17 +246,32 @@ func (a *Authority) NextNativeSequence(deviceID string) (string, error) {
 	return strconv.FormatInt(device.NativeSequence, 10), nil
 }
 
-func (a *Authority) discoverLive(ctx context.Context) ([]contracts.Device, []DiscoveryFailureSummary, error) {
+func (a *Authority) discoverLive(ctx context.Context, onlyPlatform string) ([]contracts.Device, []DiscoveryFailureSummary, error) {
 	platforms := make([]string, 0, len(a.providers))
 	for platform := range a.providers {
-		platforms = append(platforms, platform)
+		if onlyPlatform == "" || platform == onlyPlatform {
+			platforms = append(platforms, platform)
+		}
 	}
 	sort.Strings(platforms)
+	type discoveryResult struct {
+		report providers.Discovery
+		err    error
+	}
+	results := make([]discoveryResult, len(platforms))
+	var group sync.WaitGroup
+	for i, platform := range platforms {
+		group.Go(func() {
+			results[i].report, results[i].err = a.providers[platform].Discover(ctx)
+		})
+	}
+	group.Wait()
+
 	var result []contracts.Device
 	var failures []DiscoveryFailureSummary
 	var resultErr error
-	for _, platform := range platforms {
-		report, err := a.providers[platform].Discover(ctx)
+	for i, platform := range platforms {
+		report, err := results[i].report, results[i].err
 		if err != nil {
 			if len(report.Failures) == 0 {
 				failures = append(failures, discoveryErrorFailure(platform, err))

@@ -561,11 +561,7 @@ func (o *Orchestrator) appOperation(ctx context.Context, c *cellRun, operation s
 		Observation:     observation,
 		TimeoutMs:       remainingTimeout(stepCtx, 15*time.Second).Milliseconds(),
 	}
-	if operation == "launch" && len(providers.SystemDialogs(c.device.Platform)) != 0 {
-		// The declared offline dialog can appear while the native launch owns
-		// the focused-window wait. Answer it through the provider's shell
-		// side-channel for this launch only, without taking the launch's native
-		// lane or changing its lifecycle and focus completion contract.
+	if operation == "launch" && c.watchCaptureWarning() {
 		watchCtx, stopWatch := context.WithCancel(stepCtx)
 		defer stopWatch()
 		go c.answerSystemDialogsDuring(watchCtx)
@@ -759,21 +755,7 @@ func (e actOutcomeError) Error() string    { return e.code }
 func (e actOutcomeError) OutcomeData() any { return e.outcome }
 
 func (c *cellRun) executeActCommand(ctx context.Context, command contracts.NativeCommand, operationID string) stepOutcome {
-	// A declared system modal — capture's WLAN offline warning above all —
-	// owns the focused window while it is up, and it can appear at any moment
-	// inside an act's timeout: HarmonyOS raises it asynchronously the moment
-	// the device's connectivity probe next fails under the freshly written
-	// capture proxy. When it lands mid-act, the executor's next sample no
-	// longer finds the target App's focused window and the operation burns
-	// its remaining timeout resampling a screen the executor can never
-	// reach, surfacing as TIMEOUT. Resolve and injection inside the native
-	// round trip still own their readiness contract; this watcher answers
-	// the popups the platform contract already declares answerable for the
-	// whole lifetime of the act. It is bounded by the act's own context, so
-	// it can never outlive the step it serves, and a popup that reappears
-	// faster than we can answer it is the operator's problem, not a loop
-	// the act path should hide.
-	if len(providers.SystemDialogs(c.device.Platform)) != 0 {
+	if c.watchCaptureWarning() {
 		watchCtx, stopWatch := context.WithCancel(ctx)
 		defer stopWatch()
 		go c.answerSystemDialogsDuring(watchCtx)

@@ -14,6 +14,8 @@ import (
 	"strings"
 )
 
+const runnerOnlyTesting = "-only-testing:ViloxAutomation/ViloxAutomationTests/testRunNativeServer"
+
 type Provider struct {
 	*providers.PlatformProvider
 	WebInspector              string
@@ -120,9 +122,6 @@ func (p *Provider) PlanPreparation(ctx context.Context, r contracts.PreparationR
 	}
 	if simulator {
 		if e := providers.VerifyIOSSimulator(ctx, p.Tool, r.BaseDevice); e != nil {
-			return r, e
-		}
-		if e := p.stopScheduledSimulatorRunner(ctx, r.BaseDevice); e != nil {
 			return r, e
 		}
 	} else {
@@ -418,7 +417,7 @@ func (p *Provider) ExecutePreparation(ctx context.Context, r contracts.Preparati
 			}
 		}
 
-		if e := p.startRunner(r, []string{"test-without-building", "-xctestrun", filepath.Join(dir, "run.xctestrun"), "-destination", providers.Parameter(r, "destination"), "-only-testing:ViloxAutomation/ViloxAutomationTests/testRunNativeServer", "-parallel-testing-enabled", "NO", "-resultBundlePath", filepath.Join(dir, "result.xcresult")}); e != nil {
+		if e := p.startRunner(r, []string{"test-without-building", "-xctestrun", filepath.Join(dir, "run.xctestrun"), "-destination", providers.Parameter(r, "destination"), runnerOnlyTesting, "-parallel-testing-enabled", "NO", "-resultBundlePath", filepath.Join(dir, "result.xcresult")}); e != nil {
 			return providers.PreparationResult{}, e
 		}
 		return providers.PreparationResult{Resources: providers.FinishedResources(r, index)}, nil
