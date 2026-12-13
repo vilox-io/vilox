@@ -33,13 +33,17 @@ function register(
     )
   )
     throw new Error("Duplicate test title/row");
+  // Keep paths in caseId for selecting source, and use testId for trends.
+  const parameters = row && Object.keys(row).sort().map(key => [key, row[key]]);
+  const identity = options.id === undefined
+    ? `${r.currentFile}:${title}:${JSON.stringify(row ?? null)}`
+    : JSON.stringify([options.id, parameters]);
+  const id = hash(identity).slice(0, 32);
+  if (r.tests.some(test => test.id === id)) {
+    throw new Error(`Duplicate test id and parameters: ${options.id}`);
+  }
   r.tests.push({
-    // Stable cell identity: it names the run directory, so it must stay a
-    // path-safe token that does not change when the test body changes.
-    id: createHash("sha256")
-      .update(r.currentFile + ":" + title + ":" + JSON.stringify(row ?? null))
-      .digest("hex")
-      .slice(0, 32),
+    id,
     title,
     file: r.currentFile,
     options: evaluated,

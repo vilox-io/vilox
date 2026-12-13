@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -101,7 +102,7 @@ func directorySize(root string) (int64, error) {
 	return total, err
 }
 
-func readTerminalRun(workspace WorkspaceRef, runsRoot, id string, now time.Time) (retainedRun, bool, error) {
+func readTerminalRun(workspace WorkspaceRef, runsRoot, id string, now time.Time, size int64) (retainedRun, bool, error) {
 	if validRunID(id) != nil {
 		return retainedRun{}, false, nil
 	}
@@ -124,10 +125,6 @@ func readTerminalRun(workspace WorkspaceRef, runsRoot, id string, now time.Time)
 		return retainedRun{}, false, nil
 	}
 	finished, parsed := parseRetentionTime(record.FinishedAt)
-	size, err := directorySize(dir)
-	if err != nil {
-		return retainedRun{}, false, err
-	}
 	if !parsed || !validRetentionTime(finished, now) {
 		return retainedRun{workspace: workspace, id: id, finished: time.Time{}, bytes: size}, true, nil
 	}
@@ -156,7 +153,7 @@ func scanWorkspaceRuns(workspace WorkspaceRef, now time.Time) (RetentionWorkspac
 			return usage, nil, err
 		}
 		usage.Bytes += size
-		run, terminal, err := readTerminalRun(workspace, runsRoot, entry.Name(), now)
+		run, terminal, err := readTerminalRun(workspace, runsRoot, entry.Name(), now, size)
 		if err != nil {
 			return usage, nil, err
 		}
@@ -167,19 +164,44 @@ func scanWorkspaceRuns(workspace WorkspaceRef, now time.Time) (RetentionWorkspac
 	return usage, runs, nil
 }
 
-// Evaluate scans every workspace runs/ tree and, when apply is set, deletes
+// Multiple workspace registrations can share the same runs directory.
+// Charge that directory once, both before and after cleanup.
+func storageRoots(workspaces []WorkspaceRef) ([]WorkspaceRef, error) {
+	var roots []WorkspaceRef
+	var seen []fs.FileInfo
+	for _, workspace := range workspaces {
+		if strings.TrimSpace(workspace.Root) == "" {
+			continue
+		}
+		info, err := os.Stat(filepath.Join(workspace.Root, "runs"))
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return nil, err
+		}
+		if info != nil {
+			if slices.ContainsFunc(seen, func(other fs.FileInfo) bool { return os.SameFile(info, other) }) {
+				continue
+			}
+			seen = append(seen, info)
+		}
+		roots = append(roots, workspace)
+	}
+	return roots, nil
+}
+
+// EvaluateRetention scans every workspace runs/ tree and, when apply is set, deletes
 // terminal runs whose age or the shared capacity limit makes them eligible.
 // Deletion is strictly confined to direct children of each workspace runs/.
 func EvaluateRetention(workspaces []WorkspaceRef, settings RetentionSettings, now time.Time, apply bool) (RetentionReport, error) {
 	if err := validateRetentionSettings(settings); err != nil {
 		return RetentionReport{}, err
 	}
+	roots, err := storageRoots(workspaces)
+	if err != nil {
+		return RetentionReport{}, err
+	}
 	report := RetentionReport{EvaluatedAt: now.UTC().Format(time.RFC3339Nano)}
 	candidates := []retainedRun{}
-	for _, workspace := range workspaces {
-		if strings.TrimSpace(workspace.Root) == "" {
-			continue
-		}
+	for _, workspace := range roots {
 		usage, runs, err := scanWorkspaceRuns(workspace, now)
 		if err != nil {
 			return report, err
@@ -270,10 +292,7 @@ func EvaluateRetention(workspaces []WorkspaceRef, settings RetentionSettings, no
 			report.Usage = nil
 			report.TotalBytes = 0
 			report.RunCount = 0
-			for _, workspace := range workspaces {
-				if strings.TrimSpace(workspace.Root) == "" {
-					continue
-				}
+			for _, workspace := range roots {
 				usage, _, err := scanWorkspaceRuns(workspace, now)
 				if err != nil {
 					return report, err

@@ -4933,6 +4933,11 @@
     "AuthorTestOptions": {
       "type": "object",
       "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$",
+          "description": "Stable test identity within a workspace. A parameter row contributes its own values."
+        },
         "requires": {
           "type": "object",
           "propertyNames": {

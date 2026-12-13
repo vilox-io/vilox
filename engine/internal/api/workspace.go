@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -11,6 +12,7 @@ import (
 	"github.com/vilox-io/vilox/engine/internal/authz"
 	"github.com/vilox-io/vilox/engine/internal/client"
 	"github.com/vilox-io/vilox/engine/internal/netplane"
+	"github.com/vilox-io/vilox/engine/internal/providers"
 	"github.com/vilox-io/vilox/engine/internal/store"
 )
 
@@ -165,6 +167,11 @@ func (s *Server) workspace(ctx context.Context, id string) (contracts.Workspace,
 }
 
 func validateWorkspace(w contracts.Workspace) error {
+	for platform, app := range w.Apps {
+		if !providers.ValidAppID(app) {
+			return fmt.Errorf("APP_ID_INVALID: %s", platform)
+		}
+	}
 	if err := validateWorkspacePolicy(w.Policy); err != nil {
 		return err
 	}

@@ -1,6 +1,34 @@
 package agentloop
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"strings"
+
+	"github.com/vilox-io/vilox/engine/contracts"
+)
+
+func sensitiveKey(key string) bool {
+	switch strings.ToLower(key) {
+	case "authorization", "proxy-authorization", "cookie", "set-cookie", "x-api-key",
+		"password", "token", "accesstoken", "access_token", "refresh_token", "apikey":
+		return true
+	}
+	return false
+}
+
+const redactedValue = "[redacted]"
+
+// In-process dispatch can return Go structs at any level of a tool result.
+// Project them to the same JSON fields seen over RPC before walking the result.
+func jsonValue(value any) (any, error) {
+	raw, err := json.Marshal(value)
+	if err != nil {
+		return nil, err
+	}
+	var out any
+	err = contracts.DecodeJSON(raw, &out)
+	return out, err
+}
 
 const (
 	stringBudget  = 4000
@@ -21,6 +49,10 @@ func sanitizeValue(value any, depth int) any {
 	case map[string]any:
 		out := map[string]any{}
 		for key, item := range typed {
+			if sensitiveKey(key) {
+				out[key] = redactedValue
+				continue
+			}
 			if key == "screenshot" {
 				if text, ok := item.(string); ok {
 					out[key] = map[string]any{"omitted": true, "encodedBytes": len(text)}

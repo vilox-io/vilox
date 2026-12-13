@@ -8,6 +8,8 @@ export interface AuthorOperationLifecycle {
   readonly deadline: number;
 }
 export interface TestOptions {
+  /** Stable across file moves and title changes. Unique within the workspace. */
+  id?: string;
   /** Author-facing description only. It is never used to validate a run. */
   requires?: Record<string, unknown>;
   reset?: Record<string, string>;

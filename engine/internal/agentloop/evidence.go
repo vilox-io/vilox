@@ -1,5 +1,22 @@
 package agentloop
 
+// A report can link to evidence returned by a tool in this session.
+func reportEvidence(result map[string]any, calls []ToolCall) []EvidenceRef {
+	observed := make(map[EvidenceRef]bool)
+	for _, call := range calls {
+		for _, ref := range call.Evidence {
+			observed[ref] = true
+		}
+	}
+	var links []EvidenceRef
+	for _, ref := range evidenceRefs(result) {
+		if observed[ref] {
+			links = append(links, ref)
+		}
+	}
+	return links
+}
+
 func evidenceRefs(result any) []EvidenceRef {
 	refs := []EvidenceRef{}
 	seen := map[string]bool{}

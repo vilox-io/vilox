@@ -220,10 +220,13 @@ func (s *Service) Step(ctx context.Context, workspace string, params map[string]
 		var result map[string]any
 		if len(reply.Result) != 0 {
 			_ = json.Unmarshal(reply.Result, &result)
+			result = sanitizeResult(result).(map[string]any)
 		}
 		session.Result = result
 		session.Status = StatusDone
-		s.appendMessage(&session, MessageAssistant, reply.Text, map[string]any{"result": result})
+		s.appendMessage(&session, MessageAssistant, reply.Text, map[string]any{
+			"result": result, "evidence": reportEvidence(result, session.Calls),
+		})
 		err = s.put(ctx, &session, "agent.session.done", map[string]any{"result": result})
 		return session, err
 	case ActionFail:
@@ -287,7 +290,7 @@ func (s *Service) executeTool(ctx context.Context, session Session, method strin
 	if s.Call == nil {
 		return Session{}, errors.New("AGENT_DISPATCH_UNAVAILABLE")
 	}
-	call := ToolCall{ID: store.ID("call"), Method: method, Params: encode(params), Status: "running", StartedAt: store.Now()}
+	call := ToolCall{ID: store.ID("call"), Method: method, Params: encode(sanitizeResult(params)), Status: "running", StartedAt: store.Now()}
 	session.Calls = append(session.Calls, call)
 	session.Status = StatusToolCall
 	s.appendMessage(&session, MessageTool, fmt.Sprintf("调用 `%s`。", method), map[string]any{"toolCallId": call.ID, "method": method})
@@ -296,11 +299,8 @@ func (s *Service) executeTool(ctx context.Context, session Session, method strin
 	}
 	result, err := s.Call(ctx, session.WorkspaceID, method, params)
 	call.EndedAt = store.Now()
-	for index := range session.Calls {
-		if session.Calls[index].ID == call.ID {
-			call = session.Calls[index]
-			break
-		}
+	if err == nil {
+		result, err = jsonValue(result)
 	}
 	if err != nil {
 		call.Status = "failed"

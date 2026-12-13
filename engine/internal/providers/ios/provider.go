@@ -417,7 +417,14 @@ func (p *Provider) ExecutePreparation(ctx context.Context, r contracts.Preparati
 			}
 		}
 
-		if e := p.startRunner(r, []string{"test-without-building", "-xctestrun", filepath.Join(dir, "run.xctestrun"), "-destination", providers.Parameter(r, "destination"), runnerOnlyTesting, "-parallel-testing-enabled", "NO", "-resultBundlePath", filepath.Join(dir, "result.xcresult")}); e != nil {
+		// XCTest's failure diagnostics can keep writing after the runner exits.
+		// The runner observer retains the terminal status and output directly.
+		if e := p.startRunner(r, []string{
+			"test-without-building", "-xctestrun", filepath.Join(dir, "run.xctestrun"),
+			"-destination", providers.Parameter(r, "destination"), runnerOnlyTesting,
+			"-parallel-testing-enabled", "NO", "-collect-test-diagnostics", "never",
+			"-resultBundlePath", filepath.Join(dir, "result.xcresult"),
+		}); e != nil {
 			return providers.PreparationResult{}, e
 		}
 		return providers.PreparationResult{Resources: providers.FinishedResources(r, index)}, nil

@@ -1110,7 +1110,7 @@ func (o *Orchestrator) ExportFileRun(ctx context.Context, workspace, runID strin
 	if err != nil {
 		return "", err
 	}
-	selectedCases, selectedDevices, selectedCells, err := exportSelection(plan, results, cells)
+	selectedCases, selectedDevices, selectedCells, err := exportSelection(plan, cells)
 	if err != nil {
 		return "", err
 	}
@@ -1174,11 +1174,13 @@ func (o *Orchestrator) ExportFileRun(ctx context.Context, workspace, runID strin
 	}
 	files["result/result.json"] = append(resultRaw, '\n')
 	scope := "all"
-	if len(cells) == 1 {
-		caseName := strings.ReplaceAll(path.Base(cells[0].CaseID), ".vilox.ts#", "-")
-		scope = fmt.Sprintf("cell-%.32s-%.16s", caseName, strings.TrimPrefix(cells[0].DeviceID, "device_"))
-	} else if len(cells) > 1 {
-		scope = fmt.Sprintf("%d-cells", len(cells))
+	if len(cells) > 0 {
+		scope = fmt.Sprintf("%d-cells", len(selectedCells))
+		if len(selectedCells) == 1 {
+			cell := selectedCells[0]
+			caseName := strings.ReplaceAll(path.Base(cell.CaseID), ".vilox.ts#", "-")
+			scope = fmt.Sprintf("cell-%.32s-%.16s", caseName, strings.TrimPrefix(cell.DeviceID, "device_"))
+		}
 	}
 	name := fmt.Sprintf("%s-%s-%016x.vilox.zip", runID, scope, rand.Uint64())
 	name = strings.Map(func(char rune) rune {
@@ -1236,14 +1238,16 @@ func filteredResults(run *rundir.Run, cells []RunCellRef) ([]rundir.CellResult, 
 	return results, nil
 }
 
-func exportSelection(plan rundir.Plan, results []rundir.CellResult, cells []RunCellRef) ([]rundir.Case, []string, []rundir.CellRef, error) {
+func exportSelection(plan rundir.Plan, cells []RunCellRef) ([]rundir.Case, []string, []rundir.CellRef, error) {
 	if len(cells) == 0 {
 		return plan.Cases, plan.Devices, plan.Cells, nil
 	}
 	wantedCases, wantedDevices := map[string]bool{}, map[string]bool{}
+	wantedCells := make(map[rundir.CellRef]bool, len(cells))
 	for _, cell := range cells {
 		wantedCases[cell.CaseID] = true
 		wantedDevices[cell.DeviceID] = true
+		wantedCells[rundir.CellRef(cell)] = true
 	}
 	cases := []rundir.Case{}
 	for _, item := range plan.Cases {
@@ -1257,22 +1261,24 @@ func exportSelection(plan rundir.Plan, results []rundir.CellResult, cells []RunC
 			devices = append(devices, device)
 		}
 	}
-	selected := []rundir.CellRef{}
+	selected := make([]rundir.CellRef, 0, len(wantedCells))
+	selectCell := func(cell rundir.CellRef) {
+		if wantedCells[cell] {
+			selected = append(selected, cell)
+			delete(wantedCells, cell)
+		}
+	}
 	if len(plan.Cells) > 0 {
 		for _, cell := range plan.Cells {
-			if wantedCases[cell.CaseID] && wantedDevices[cell.DeviceID] {
-				selected = append(selected, cell)
-			}
+			selectCell(cell)
+		}
+	} else {
+		// A planned cell can have zero or several attempts.
+		for _, cell := range cells {
+			selectCell(rundir.CellRef(cell))
 		}
 	}
-	if len(selected) == 0 {
-		for _, result := range results {
-			if wantedCases[result.CaseID] && wantedDevices[result.DeviceID] {
-				selected = append(selected, rundir.CellRef{CaseID: result.CaseID, DeviceID: result.DeviceID})
-			}
-		}
-	}
-	if len(cases) == 0 || len(devices) == 0 {
+	if len(wantedCells) > 0 || len(cases) == 0 || len(devices) == 0 {
 		return nil, nil, nil, errors.New("RUN_CELL_NOT_FOUND")
 	}
 	return cases, devices, selected, nil

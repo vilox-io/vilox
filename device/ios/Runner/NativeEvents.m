@@ -422,6 +422,9 @@ static NSString *ViloxCanonicalValue(NSDictionary *before, NSDictionary *full, N
 
 static NSString *ViloxProjectedText(NSDictionary *facts, NSString *canonicalValue) {
     XCUIElementType type = [facts[@"type"] unsignedIntegerValue];
+    // XCTest labels the application root with the bundle display name.
+    // Keep it in label so a screen title with the same text matches once.
+    if (type == XCUIElementTypeApplication) return @"";
     // Only an editable's confirmed content is text. Other native values (for
     // example a switch's state) must not replace its captured display label.
     return ViloxEditableType(type) ? canonicalValue : facts[@"label"];
