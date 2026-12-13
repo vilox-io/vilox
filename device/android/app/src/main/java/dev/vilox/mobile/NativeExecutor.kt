@@ -298,8 +298,10 @@ internal class NativeExecutor(private val ui: UiAutomation, private val session:
                     if (destination != null) { from = center; to = destination.point!! }
                     else {
                         val horizontal = action.direction == "left" || action.direction == "right"
-                        val low = if (horizontal) box.left + (box.right - box.left) * .2f else box.top + (box.bottom - box.top) * .2f
-                        val high = if (horizontal) box.left + (box.right - box.left) * .8f else box.top + (box.bottom - box.top) * .8f
+                        // Vertical searches travel 70% of the viewport while retaining overlap between samples.
+                        val verticalMargin = if (action.kind == "scrollUntil") .15f else .2f
+                        val low = if (horizontal) box.left + (box.right - box.left) * .2f else box.top + (box.bottom - box.top) * verticalMargin
+                        val high = if (horizontal) box.left + (box.right - box.left) * .8f else box.top + (box.bottom - box.top) * (1f - verticalMargin)
                         val forward = action.direction == "down" || action.direction == "right"
                         from = if (horizontal) (if (forward) low else high) to center.second else center.first to (if (forward) low else high)
                         to = if (horizontal) (if (forward) high else low) to center.second else center.first to (if (forward) high else low)

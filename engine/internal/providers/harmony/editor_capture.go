@@ -330,7 +330,11 @@ func (p *Provider) captureEditorLayout(ctx context.Context, r contracts.Preparat
 	// Normal HDC shell use, outside AbilityDelegator's narrower command API.
 	// The exclusive directory is this request's owner. Foreground CLI exit is
 	// persisted before replying; losing HDC does not manufacture remote closure.
-	script := "set -eu\numask 077\nmkdir " + word(remote) + "\nset +e\n/system/bin/uitest dumpLayout -i -p " + word(remote+"/layout.json") + " >/dev/null 2>/dev/null\ncode=$?\nprintf '%s\\n' \"$code\" > " + word(remote+"/done") + "\n"
+	// Once the CLI exit is captured the shell is strict again: a failed or
+	// truncated done write, or a readback that cannot print the file, exits
+	// nonzero before the status text reaches stdout. The status therefore
+	// arrives in this one shell session instead of a second HDC round trip.
+	script := "set -eu\numask 077\nmkdir " + word(remote) + "\nset +e\n/system/bin/uitest dumpLayout -i -p " + word(remote+"/layout.json") + " >/dev/null 2>/dev/null\ncode=$?\nset -e\nprintf '%s\\n' \"$code\" > " + word(remote+"/done") + "\ncat " + word(remote+"/done") + "\n"
 	stage = "dump"
 	release, err := p.acquireLayoutDump(ctx, r.BaseDevice)
 	if err != nil {
@@ -341,13 +345,13 @@ func (p *Provider) captureEditorLayout(ctx context.Context, r contracts.Preparat
 		}
 		return
 	}
-	_, err = p.runShellScript(ctx, r.BaseDevice, script)
+	output, err := p.runShellScript(ctx, r.BaseDevice, script)
 	release()
 	if err != nil {
 		return
 	}
 	stage = "exit"
-	status, err := p.editorJobExit(ctx, r, job)
+	status, err := parseEditorJobExit(output)
 	if err != nil {
 		return
 	}
@@ -435,6 +439,9 @@ func (p *Provider) editorJobExit(ctx context.Context, r contracts.PreparationRec
 	if err != nil {
 		return 0, err
 	}
+	return parseEditorJobExit(raw)
+}
+func parseEditorJobExit(raw []byte) (int, error) {
 	text := strings.TrimSpace(string(raw))
 	value, err := strconv.Atoi(text)
 	if err != nil || value < 0 || value > 255 || strconv.Itoa(value) != text {

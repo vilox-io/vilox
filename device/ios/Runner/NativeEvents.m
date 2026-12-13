@@ -3149,7 +3149,8 @@ static id<XCUIElementSnapshot> ViloxVisibleScrollTarget(XCUIElement *element, XC
         // The caller only compares frozen facts, so no extra target RPC can
         // mutate the snapshot between state validation and native routing.
         NSDictionary *state = @{@"node": ViloxSerializeCaptureNode(facts, @[], nil),
-                                @"nativeFrame": facts[@"frame"], @"nativeIdentity": facts[@"identity"]};
+                                @"nativeFrame": facts[@"frame"], @"nativeIdentity": facts[@"identity"],
+                                @"geometry": geometry};
         if (!validateState(state, error)) return nil;
         NSArray *frame = facts[@"frame"];
         CGRect expectedFrame = CGRectMake([frame[0] doubleValue], [frame[1] doubleValue],

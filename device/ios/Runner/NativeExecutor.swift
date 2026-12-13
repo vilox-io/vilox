@@ -541,15 +541,19 @@ final class NativeExecutor {
         return CGPoint(x: values[0] / transform[0], y: values[1] / transform[3])
     }
 
-    private func validateForeground(_ frame: Capture) throws {
-        let geometry: [AnyHashable: Any]
-        do { geometry = try ViloxNativeEvents.geometry(for: XCUIApplication(bundleIdentifier: frame.app)) }
-        catch { throw NativeActFailureError.code("TARGET_FACT_UNAVAILABLE") }
+    private func checkForegroundGeometry(_ geometry: [AnyHashable: Any], frame: Capture) throws {
         guard geometry["foreground"] as? Bool == true else { throw NativeActFailureError.code("APP_NOT_FOREGROUND") }
         guard let logical = frame.viewport["logicalSize"] as? [Int],
               geometry["orientation"] as? Int == frame.orientation,
               geometry["width"] as? Double == Double(logical[0]),
               geometry["height"] as? Double == Double(logical[1]) else { throw NativeActFailureError.code("TARGET_NOT_STABLE") }
+    }
+
+    private func validateForeground(_ frame: Capture) throws {
+        let geometry: [AnyHashable: Any]
+        do { geometry = try ViloxNativeEvents.geometry(for: XCUIApplication(bundleIdentifier: frame.app)) }
+        catch { throw NativeActFailureError.code("TARGET_FACT_UNAVAILABLE") }
+        try checkForegroundGeometry(geometry, frame: frame)
     }
 
     private func readTargetState(_ target: XCUIElement, app: String, fields: Set<String>) throws -> [AnyHashable: Any] {
@@ -639,6 +643,7 @@ final class NativeExecutor {
         let required = try scrollSurfaceFields(source, index: index, fields: fields)
         try validateForeground(source)
         let start = try logicalPoint(point, source)
+        var admittedGeometry: [AnyHashable: Any]?
         let owned: Bool
         var callbackFailure: Error?
         do {
@@ -647,6 +652,12 @@ final class NativeExecutor {
                 expectedIdentity: source.nativeIdentities[index], fields: required, validateState: { value, error in
                     do {
                         _ = try self.checkedScrollSurfaceFrame(value, source: source, index: index, required: required)
+                        // scrollHitTest proves its initial and post-hit geometry
+                        // dictionaries equal before admitting this region. Reuse
+                        // that same synchronous result for the capture-frame
+                        // comparison; the independent beforeDispatch query below
+                        // remains unchanged.
+                        admittedGeometry = value["geometry"] as? [AnyHashable: Any]
                         return true
                     } catch let failure {
                         callbackFailure = failure
@@ -663,7 +674,8 @@ final class NativeExecutor {
             throw NativeActFailureError.code("TARGET_FACT_UNAVAILABLE")
         }
         guard owned else { throw NativeActFailureError.code("TARGET_COVERED") }
-        try validateForeground(source)
+        guard let admittedGeometry else { throw NativeActFailureError.code("TARGET_FACT_UNAVAILABLE") }
+        try checkForegroundGeometry(admittedGeometry, frame: source)
     }
 
     private func selectedPoint(_ params: [String: Any], _ selection: Capture, requestId: String, targetGuard: [String: Any]?, activation: Bool = false) throws -> CGPoint {
