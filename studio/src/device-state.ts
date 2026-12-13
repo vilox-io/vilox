@@ -1,4 +1,17 @@
+const runHints: Record<string, string> = {
+  HARMONY_WLAN_CONNECTED_ROW_NOT_FOUND: "请在鸿蒙的 WLAN 设置中连接网络，再开始抓包。",
+  MODEL_CAPABILITY_NOT_CONFIGURED: "请在当前工作区的模型设置中选择视觉模型。",
+  DEVICE_NOT_PREPARED: "请在设备页重新准备执行器。",
+};
+
+export function runReasonLabel(reason: string) {
+  const code = reason.split(":", 1)[0].trim().toUpperCase();
+  const hint = runHints[code];
+  return hint ? `${reason} · ${hint}` : reason;
+}
+
 const deviceReasons: Record<string, string> = {
+  ...runHints,
   "selected CoreSimulator is booted; native XCTest preparation is separate": "模拟器已启动，执行器仍需单独准备",
   "connected HDC carrier observed; native preparation and runtime kind remain separate": "已检测到 HDC 连接，执行器仍需准备",
   "not yet probed": "尚未检测",

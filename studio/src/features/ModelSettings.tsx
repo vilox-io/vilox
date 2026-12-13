@@ -201,7 +201,7 @@ export function ModelSettings() {
       <div className="settings-section-head">
         <div>
           <h3>模型</h3>
-          <p className="settings-note">用于写用例、视觉断言和首页会话 loop；运行时回放不会调用模型。</p>
+          <p className="settings-note">生成模型用于编写用例和首页会话。运行用例时，视觉断言会调用视觉模型。</p>
         </div>
         <div className="settings-actions">
           <Button variant="ghost" size="sm" icon={<RefreshCw size={16} strokeWidth={1.75} />} disabled={!online || loading} onClick={() => void read()}>

@@ -51,6 +51,7 @@ import {
   runStartedAt,
 } from "../run-submission";
 import { deviceSummaryLine, platformLabel } from "../device-display";
+import { runReasonLabel } from "../device-state";
 import { downloadEngineFile, fetchEngineFile, fileName, readEngineText } from "../report-download";
 import {
   Badge,
@@ -883,7 +884,8 @@ function RunDetail({
   const [bindingsOpen, setBindingsOpen] = useState(false);
   const [selectedStepIndex, setSelectedStepIndex] = useState(-1);
   const [selectedFlowId, setSelectedFlowId] = useState("");
-  const { rows: steps, loading: stepsLoading, error: stepsError } = useCellTrace<RunStep>(workspace, run.runId, cell, "steps");
+  const { rows: rawSteps, loading: stepsLoading, error: stepsError } = useCellTrace<RunStep>(workspace, run.runId, cell, "steps");
+  const steps = useMemo(() => [...rawSteps].sort((left, right) => left.index - right.index), [rawSteps]);
   const { rows: flows, loading: flowsLoading, error: flowsError } = useCellTrace<RunFlow>(workspace, run.runId, cell, "flows");
   const selectedFlow = flows.find(flow => flowId(flow) === selectedFlowId);
   const selectedStep = steps.find(step => step.index === selectedStepIndex);
@@ -958,7 +960,7 @@ function RunDetail({
             </label>
           )}
           {cell.evidenceIncomplete && <p className="s4-evidence-gap">本次证据不完整，详见对应步骤。</p>}
-          {cell.reason && <p className="s4-detail-reason">{cell.reason}</p>}
+          {cell.reason && <p className="s4-detail-reason">{runReasonLabel(cell.reason)}</p>}
           {cell.status === "failed" && (cell.failedStep ?? 0) > 0 && (
             <div className="s4-detail-failure-actions">
               {failedAssertion && <AssertionSummary assertion={failedAssertion} />}
