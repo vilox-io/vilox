@@ -75,6 +75,11 @@ func (a *Authority) prepareDevice(ctx context.Context, id string, preparation pr
 		}
 		defer release()
 	}
+	return a.prepareDeviceLocked(ctx, id, preparation)
+}
+
+// The caller holds the device's preparation lock and write lease.
+func (a *Authority) prepareDeviceLocked(ctx context.Context, id string, preparation providers.Preparation) (providers.Prepared, error) {
 	device, err := a.LiveDevice(ctx, id)
 	if err != nil {
 		return providers.Prepared{}, err
@@ -125,11 +130,59 @@ func (a *Authority) prepareDevice(ctx context.Context, id string, preparation pr
 	if directories != nil {
 		directories.CompletePreparation(id, record.PreparationID)
 	}
-	a.rememberPrepared(prepared.Device)
-	// Recovery reuses the original preparation's workspace: rebuilding must
-	// not silently adopt the scope of whoever happens to notice the death.
-	a.rememberPreparationWorkspace(id, preparation.WorkspaceID)
+	a.mu.Lock()
+	a.prepared[id] = preparedSession{Device: prepared.Device, input: preparation}
+	a.mu.Unlock()
 	return prepared, nil
+}
+
+// InstallDeviceCA serializes the emulator's adb root with preparation and runs.
+// Restarting adbd severs the instrumentation's UiAutomation Binder even when
+// the app process still answers hello. Publish a fresh session only on success.
+func (a *Authority) InstallDeviceCA(ctx context.Context, device contracts.Device, install func(context.Context, *contracts.Device) (map[string]any, error)) (map[string]any, error) {
+	if device.Platform != "android" || device.Kind != "simulator" {
+		return install(ctx, &device)
+	}
+	lock := a.PrepareLock(device.DeviceID)
+	lock.Lock()
+	defer lock.Unlock()
+	release, err := a.holdDeviceExecute(device.DeviceID, "studio")
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	latest, err := a.LiveDevice(ctx, device.DeviceID)
+	if err != nil {
+		return nil, err
+	}
+	if latest.SessionID == "" {
+		return install(ctx, &latest)
+	}
+	probe, ok := a.providers[latest.Platform].(interface {
+		DeviceCARequiresADBRestart(context.Context, contracts.Device) (bool, error)
+	})
+	if !ok {
+		return nil, errors.New("ANDROID_CA_RESTART_PROBE_UNAVAILABLE")
+	}
+	restart, err := probe.DeviceCARequiresADBRestart(ctx, latest)
+	if err != nil {
+		return nil, err
+	}
+	if !restart {
+		return install(ctx, &latest)
+	}
+	a.mu.Lock()
+	input := a.prepared[device.DeviceID].input
+	delete(a.prepared, device.DeviceID)
+	a.mu.Unlock()
+	result, err := install(ctx, &latest)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := a.prepareDeviceLocked(ctx, device.DeviceID, input); err != nil {
+		return nil, err
+	}
+	return result, nil
 }
 
 func (a *Authority) emitPreparation(workspace, deviceID, step string, done bool, err error) {

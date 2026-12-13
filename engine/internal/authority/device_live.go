@@ -200,12 +200,6 @@ func (a *Authority) AnySessionHeld() bool {
 	return a.occupancy.Held()
 }
 
-func (a *Authority) rememberPrepared(device contracts.Device) {
-	a.mu.Lock()
-	a.prepared[device.DeviceID] = device
-	a.mu.Unlock()
-}
-
 // ReplacePreparedSession relinks a recovered execution session into the
 // prepared device state. Recovery replaces only the native execution session:
 // the hardware carrier, preparation identity, boot identity and debug target
@@ -227,7 +221,7 @@ func (a *Authority) ReplacePreparedSession(device contracts.Device, hello contra
 	prepared.Capabilities = providers.RuntimeCapabilities(hello.Platform, hello.Capabilities)
 	prepared.NativeSequence = 0
 	a.prepared[device.DeviceID] = prepared
-	return prepared, nil
+	return prepared.Device, nil
 }
 
 // NextNativeSequence allocates the next dispatch sequence for the prepared

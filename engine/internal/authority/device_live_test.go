@@ -21,7 +21,7 @@ func preparedDevice() contracts.Device {
 func TestReplacePreparedSessionResetsSequenceAndCapabilities(t *testing.T) {
 	a := New(nil)
 	device := preparedDevice()
-	a.rememberPrepared(device)
+	a.prepared[device.DeviceID] = preparedSession{Device: device}
 	hello := contracts.NativeHello{
 		DeviceID: device.DeviceID,
 		Platform: device.Platform,
@@ -88,7 +88,7 @@ func TestReplacePreparedSessionRejectsMismatchedRecovery(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			a := New(nil)
 			if tc.prepared.DeviceID != "" {
-				a.rememberPrepared(tc.prepared)
+				a.prepared[tc.prepared.DeviceID] = preparedSession{Device: tc.prepared}
 			}
 			_, err := a.ReplacePreparedSession(tc.device, tc.hello)
 			if err == nil {

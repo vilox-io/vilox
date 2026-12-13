@@ -132,7 +132,7 @@ func (s *Server) captureOperation(ctx context.Context, r contracts.APIRequest) (
 		if err != nil {
 			return nil, err
 		}
-		return s.Net.CaptureCAForDevice(ctx, &device)
+		return s.Authority.InstallDeviceCA(ctx, device, s.Net.CaptureCAForDevice)
 	default:
 		return nil, errors.New("UNKNOWN_METHOD")
 	}

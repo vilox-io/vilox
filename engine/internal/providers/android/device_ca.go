@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/vilox-io/vilox/engine/contracts"
@@ -62,6 +63,27 @@ func (p *Provider) InstallDeviceCA(ctx context.Context, d contracts.Device, caPa
 		}
 	}
 	return true, nil
+}
+
+// DeviceCARequiresADBRestart reports whether importing the CA on this Android
+// simulator must pass through adb root. The shell UID is the deciding fact:
+// adb root restarts adbd only when the current shell is not already root.
+func (p *Provider) DeviceCARequiresADBRestart(ctx context.Context, d contracts.Device) (bool, error) {
+	if d.Platform != "android" || d.Kind != "simulator" {
+		return false, nil
+	}
+	if d.DebugTarget == "" {
+		return false, errors.New("ANDROID_DEBUG_TARGET_REQUIRED")
+	}
+	raw, err := p.adbOutput(ctx, d, "shell", "id", "-u")
+	if err != nil {
+		return false, err
+	}
+	uid := strings.TrimSpace(string(raw))
+	if !canonicalDecimal(uid, 32, false) {
+		return false, errors.New("ANDROID_SHELL_UID_INVALID")
+	}
+	return uid != "0", nil
 }
 
 func (p *Provider) adb(ctx context.Context, d contracts.Device, args ...string) error {
