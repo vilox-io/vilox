@@ -22,6 +22,9 @@
 - Cover more of the Android viewport per vertical scroll search. Reuse the
   geometry verified by the iOS scroll hit test and reduce redundant editor
   reads and HDC round trips during HarmonyOS text entry.
+- Keep the HarmonyOS connection open while the Engine receives large
+  screenshots. Closing it immediately after sending could truncate a response
+  in transit and leave an assertion without evidence.
 - Bind release promotion to the signed archive, its Lab inventory, and a
   six-device acceptance report.
 
