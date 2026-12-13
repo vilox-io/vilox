@@ -12,7 +12,7 @@
 | 排查失败 | [按运行 ID 查看证据](../README.zh-CN.md#studio-运行结果)，对照断言、截图和界面树，按[错误码](troubleshooting.md)排查。 |
 | 接入自己的 CI | [在 Mac 运行节点执行用例](../README.zh-CN.md#ci)，保存 `--wait` 返回的 JSON，检查业务结果和清理错误。 |
 
-本文档随 `main` 更新。用 `vilox version` 核对 `runtime.buildId`，按[发布标签](https://github.com/vilox-io/vilox/releases)查看对应源码。v0.1.0 已单独记录抓包清理错误。主线增加了[按尝试查看证据与聚合结果](cli-and-mcp.md#运行矩阵与历史)，可用 `vilox help run triage` 确认本机是否支持 `--attempt`。
+本文档跟随 `main` 更新。安装器会取得最新公开稳定版，请按发布标签查看与所用版本对应的文档，并用 `vilox version` 核对 `runtime.buildId`。当前报告模型在 `matrix` 中按用例与设备聚合，在 `result.cells` 中保留每次执行，并分别记录业务状态、`cleanupErrors` 和 `evidenceIncomplete`。详情见[运行矩阵与历史](cli-and-mcp.md#运行矩阵与历史)。
 
 ## 功能指南
 

@@ -19,6 +19,8 @@ and actual values with the screenshot and UI tree from the same step.
 
 On an **Apple silicon Mac**, the [installer](scripts/install.sh) downloads and
 verifies the latest stable [GitHub release](https://github.com/vilox-io/vilox/releases).
+This README follows `main`, so use the matching release tag for version-specific
+documentation.
 If **OpenSSL 3** or newer is on `PATH`, start at `curl`. For an existing
 standalone CLI, follow the [one-time migration](#updates).
 
@@ -31,15 +33,15 @@ vilox version
 vilox web open
 ```
 
-`vilox version` shows the CLI version and `runtime.buildId`. `vilox web open`
-starts the local Engine on demand and opens Studio in your browser. To try
-unreleased changes on `main`, [build from source](#build-from-source).
+`vilox version` shows the CLI and runtime versions, including `runtime.buildId`.
+`vilox web open` starts the local Engine on demand and opens Studio in your
+browser. To run the current source tree, [build from source](#build-from-source).
 
 ## Quickstart
 
 Choose **one platform** for the packaged Lab example. Install its tools on the
 Mac and start one simulator. The image requirements below apply to the Lab app
-and executor shipped in v0.1.0.
+and executor.
 
 | Platform | Local tools | Simulator for Lab |
 | --- | --- | --- |
@@ -53,7 +55,7 @@ check `failures` and the [SDK paths](docs/devices.md#工具发现), including
 
 ### Run the Lab example
 
-The release includes the Lab app and [one offline test](lab/example/first-run.ts).
+The package includes the Lab app and [one offline test](lab/example/first-run.ts).
 It runs without a model, Lab backend, or capture CA.
 
 1. Open **Lab** in Studio. If that name was already taken, look for **Lab（示例）**.
@@ -140,9 +142,10 @@ vilox run get --run-id RUN_ID
 vilox run triage --run-id RUN_ID --cell-id 'CASE_ID/DEVICE_ID'
 ```
 
-**Source builds ahead of v0.1.0** group [evidence by attempt](docs/cli-and-mcp.md#运行矩阵与历史).
-`matrix` summarizes each test and device, and `result.cells` lists the attempts.
-If `vilox help run triage` lists `--attempt`, append `--attempt 2` to inspect a second attempt.
+The [report model](docs/cli-and-mcp.md#运行矩阵与历史) keeps one aggregate row
+per case and device in `matrix` and every raw execution in `result.cells`.
+Append `--attempt 2` to inspect a second attempt. Check `run.cleanupErrors` and
+`run.evidenceIncomplete` even when `result.status` is `passed`.
 
 ## CI
 
@@ -155,15 +158,16 @@ Use `jq` to check every attempt and the cleanup fields reported by your build.
 vilox run start --cases '["cases/example.vilox.ts"]' --device-ids '["DEVICE_ID"]' --wait > report.json &&
   jq -e '.result.status == "passed"
     and (.result.cells | length > 0 and all(.status == "passed"))
-    and (.run.captureCleanupErrors | length) == 0
+    and (.matrix | length > 0 and all(.status == "passed" and .attempts > 0 and .attempts == .passedAttempts))
     and (.run.cleanupErrors | length) == 0
     and .run.evidenceIncomplete != true' report.json
 ```
 
-v0.1.0 reports `captureCleanupErrors`. The `main` source build reports
-`cleanupErrors` and `evidenceIncomplete`. The [workflow examples](.github/examples)
-use a registered workspace. For project-specific runs, enter the project name
-from `vilox.config.ts`.
+Runs recorded before 0.2.0 use `captureCleanupErrors`, and their `matrix` lacks
+the aggregate `attempts` and `passedAttempts` fields above. Use the matching
+release-tag workflow for those runs.
+The [workflow examples](.github/examples) use a registered workspace. For
+project-specific runs, enter the project name from `vilox.config.ts`.
 
 For Vilox contributions, [PR CI](.github/workflows/ci.yml) checks the repository
 layout, contracts, Engine, Worker, and Studio. The [release workflow](.github/workflows/release.yml)

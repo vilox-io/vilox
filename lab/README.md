@@ -1,9 +1,9 @@
 # Vilox Lab
 
 - **Studio example** — The [release workflow](../.github/workflows/release.yml)
-  packages **1 offline case** and three simulator apps for the next release.
+  packages **1 offline case** and three simulator apps.
   The offline example does not call a model. For a
-  [0.1.0 source build](../README.md#build-from-source), opt in with
+  [source build](../README.md#build-from-source), opt in with
   `--example-workspace DIR`, then
   [run the example](../README.md#run-the-lab-example) in Studio's **Lab** workspace.
 - **Source Lab** — This repository contains **65 cases** across 13 files

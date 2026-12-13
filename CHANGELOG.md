@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.2.0
+
+- Inspect each attempt in Studio, the CLI, or MCP. `run.get` groups results by
+  case and device in `matrix` and keeps individual attempts in `result.cells`.
+  `run triage --attempt` opens the steps, screenshots, UI trees, logs, traffic,
+  and attachments from one execution.
+- Distinguish mixed results (`unstable`), setup failures (`blocked`), and lost
+  executions (`interrupted`). An expected error needs a matching rejection
+  assertion in the same attempt. A caught, unverified error fails the attempt.
+- Update CI scripts to check `evidenceIncomplete` and `cleanupErrors` alongside
+  the test result. `cleanupErrors` replaces `captureCleanupErrors` and identifies
+  the device, resource, and error code for each cleanup failure.
+- Rerun or export only the selected case and device pairs. Use explicit test IDs
+  to follow a test through moves and renames. Open the corresponding evidence
+  directly from trends, comparisons, or an AI session.
+- Validate app IDs when saving a workspace. Studio guides first-time users from
+  a matching device through preparation, app installation, and their first run.
+- Reconnect the Android emulator executor after CA installation restarts ADB.
+  Clean up iOS runner diagnostics and skip proxy checks for offline actions.
+- Bind release promotion to the signed archive, its Lab inventory, and a
+  six-device acceptance report.
+
 ## 0.1.0
 
 - Start in the Lab workspace, choose an Android, iOS, or HarmonyOS simulator, and run a bundled form check offline. Preview a real assertion and screenshot before connecting a device.

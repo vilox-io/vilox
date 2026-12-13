@@ -2,6 +2,8 @@
 
 错误输出是 JSON：`error.code` 是稳定契约，`message` 是诊断细节，可能带更具体的原因。CLI 用退出码分类（64 用法、77 权限、130 取消、69/70/75 Engine 状态）。遇到未列出的错误先看 message，再按来源文件查。
 
+本文档跟随 `main` 更新。安装器会取得最新公开稳定版，版本专属错误与字段请结合对应发布标签排查。0.2.0 之前记录的运行使用 `captureCleanupErrors`，并且没有 `evidenceIncomplete` 与尝试级矩阵字段。
+
 ## 设备与准备
 
 ### `DEVICE_KIND_UNKNOWN`
@@ -28,7 +30,7 @@
 
 **只有决定换签名密钥，且接受删除当前 Android 用户的执行器数据和权限时，才手动卸载执行器。** 多台设备在线时，用 `vilox workspace list` 按目录核对 `workspaceId`，用 `vilox device list` 按名称、平台和真机或模拟器类型核对 `deviceId`。切换目标后重新核对两项 ID。
 
-0.1.0 源码构建会在准备失败的 `reason` 中给出带这两个 ID 的命令。也可将下例的 `WORKSPACE_ID`、`DEVICE_ID` 换成目标值。
+准备失败时，`reason` 会给出带这两个 ID 的命令。也可将下例的 `WORKSPACE_ID`、`DEVICE_ID` 换成目标值。
 
 ```sh
 vilox app uninstall --workspace WORKSPACE_ID --device-id DEVICE_ID --app-id dev.vilox.mobile
@@ -159,7 +161,7 @@ iOS 模拟器抓包期间，其他程序更改了 Mac 系统代理。Vilox 会�
 
 `MAC_PROXY_RESTORE_UNCERTAIN` 表示 macOS 在写回代理地址或开关时报错，读回结果无法确认恢复。请在系统设置中核对错误列出的代理项，尤其是抓包前已关闭、但仍保存了地址的代理。确认原设置后，在原工作区显式停止抓包。
 
-0.1.0 源码构建在结束 iOS 模拟器抓包时，会等 macOS 的有效代理设置更新后再关闭监听。`MAC_PROXY_RESTORE_NOT_PROPAGATED` 表示检查超时时仍有代理项指向 Vilox。此时抓包已停止，Engine 暂时保留监听，供其他流量转发。
+结束 iOS 模拟器抓包时，Vilox 会等 macOS 的有效代理设置更新后再关闭监听。`MAC_PROXY_RESTORE_NOT_PROPAGATED` 表示检查超时时仍有代理项指向 Vilox。此时抓包已停止，Engine 暂时保留监听，供其他流量转发。
 
 若后续启动报 `MAC_PROXY_RESTORE_PENDING`，使用错误消息中标明的**原工作区和原设备**显式完成上次的停止操作，再核对 Mac 系统代理。
 
@@ -256,9 +258,9 @@ iOS 特有：无障碍树给出了目标的位置，但屏幕像素上该位置�
 
 ### 迁移旧版独立 CLI
 
-v0.0.8 和 v0.0.9 的旧安装器复制了独立可执行文件。`vilox update` 切换 Runtime 后，旧 CLI 和 MCP 宿主仍可能使用旧契约。0.1.0 源码构建的独立 CLI 在更新结果中会用 `cliMigration` 提示迁移。
+v0.0.8 和 v0.0.9 的旧安装器复制了独立可执行文件。`vilox update` 切换 Runtime 后，旧 CLI 和 MCP 宿主仍可能使用旧契约。使用独立 CLI 时，更新结果中的 `cliMigration` 会提示迁移。
 
-`main` 上的新版安装器提供受管启动器。准备好 OpenSSL 3 或更新版本，选一个 **Runtime 目录之外的空目录**作为 `VILOX_BIN`。以下示例适用于已使用正式包 v0.0.9、希望保留该版本的用户。若示例目录已占用，请换一个新目录。
+从 v0.1.0 起，官方安装器提供受管启动器。准备好 OpenSSL 3 或更新版本，选一个 **Runtime 目录之外的空目录**作为 `VILOX_BIN`。以下示例适用于已使用正式包 v0.0.9、希望保留该版本的用户。若示例目录已占用，请换一个新目录。
 
 ```sh
 export VILOX_BIN="$HOME/.local/vilox/bin"
@@ -280,7 +282,7 @@ CLI 或 MCP 调用 Engine 时会同时校验 `protocolVersion` 和 `schemaHash`�
 
 ### `UPDATE_ENGINE_NOTIFY_FAILED` / `UPDATE_SELECTION_CHANGED`
 
-0.1.0 源码构建中，`UPDATE_ENGINE_NOTIFY_FAILED` 表示新版 Runtime 已在本机选中，Engine 交接尚未确认。`UPDATE_SELECTION_CHANGED` 表示另一项安装更改了当前选择。用 `vilox version` 核对 `runtime.version`、`runtime.buildId` 和 `daemon` 的契约。`restarted: false` 表示 CLI 没有直接重启 Engine，正在运行的 Engine 会自行交接。[检查更新结果](../packaging/upgrade.md#check-the-selected-runtime-and-engine)
+`UPDATE_ENGINE_NOTIFY_FAILED` 表示新版 Runtime 已在本机选中，Engine 交接尚未确认。`UPDATE_SELECTION_CHANGED` 表示另一项安装更改了当前选择。用 `vilox version` 核对 `runtime.version`、`runtime.buildId` 和 `daemon` 的契约。`restarted: false` 表示 CLI 没有直接重启 Engine，正在运行的 Engine 会自行交接。[检查更新结果](../packaging/upgrade.md#check-the-selected-runtime-and-engine)
 
 ### `ENGINE_BUSY` / `ENGINE_CLOSING` / `ENGINE_STOPPED` / `RUNTIME_IN_USE` / `RUNTIME_NOT_INSTALLED`
 

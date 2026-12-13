@@ -17,6 +17,7 @@
 ## 安装发布版
 
 [安装器](scripts/install.sh)在配备 **Apple 芯片的 Mac** 上下载并验证 [GitHub 最新正式包](https://github.com/vilox-io/vilox/releases)。
+本文档跟随 `main` 更新，请按发布标签查看与所用版本对应的文档。
 若 `PATH` 中已有 **OpenSSL 3** 或更新版本，可从 `curl` 那行开始执行。已安装旧版独立 CLI 的用户请先看[一次性迁移](#升级)。
 
 ```sh
@@ -28,12 +29,12 @@ vilox version
 vilox web open
 ```
 
-`vilox version` 显示 CLI 版本和 `runtime.buildId`。`vilox web open` 按需启动本地 Engine，在浏览器中打开 Studio。
-要试用 `main` 上尚未发布的改动，请[从源码构建](#源码构建)。
+`vilox version` 显示 CLI 与 Runtime 版本以及 `runtime.buildId`。`vilox web open` 按需启动本地 Engine，在浏览器中打开 Studio。
+要运行当前源码树，请[从源码构建](#源码构建)。
 
 ## 快速开始
 
-运行随包提供的 Lab 示例，**任选一个平台**，在 Mac 上装好对应工具并启动一台模拟器。下表的系统镜像要求同时考虑了 v0.1.0 发布包中的 Lab App 和执行器。
+运行随包提供的 Lab 示例，**任选一个平台**，在 Mac 上装好对应工具并启动一台模拟器。下表的系统镜像要求适用于 Lab App 和执行器。
 
 | 平台 | 本机工具 | Lab 模拟器 |
 | --- | --- | --- |
@@ -117,7 +118,7 @@ vilox run get --run-id RUN_ID
 vilox run triage --run-id RUN_ID --cell-id 'CASE_ID/DEVICE_ID'
 ```
 
-**v0.1.0 之后的源码构建**会[单独保存每次执行的证据](docs/cli-and-mcp.md#运行矩阵与历史)。`matrix` 按用例与设备聚合，`result.cells` 列出每次执行。如果 `vilox help run triage` 列出 `--attempt`，可在上面的命令后追加 `--attempt 2` 查看第二次执行。
+[报告模型](docs/cli-and-mcp.md#运行矩阵与历史)在 `matrix` 中按用例与设备各保留一行聚合，并在 `result.cells` 中保留每次原始执行。可在上面的命令后追加 `--attempt 2` 查看第二次执行。即使 `result.status` 为 `passed`，也要检查 `run.cleanupErrors` 和 `run.evidenceIncomplete`。
 
 ## CI
 
@@ -127,12 +128,12 @@ vilox run triage --run-id RUN_ID --cell-id 'CASE_ID/DEVICE_ID'
 vilox run start --cases '["cases/example.vilox.ts"]' --device-ids '["DEVICE_ID"]' --wait > report.json &&
   jq -e '.result.status == "passed"
     and (.result.cells | length > 0 and all(.status == "passed"))
-    and (.run.captureCleanupErrors | length) == 0
+    and (.matrix | length > 0 and all(.status == "passed" and .attempts > 0 and .attempts == .passedAttempts))
     and (.run.cleanupErrors | length) == 0
     and .run.evidenceIncomplete != true' report.json
 ```
 
-v0.1.0 提供 `captureCleanupErrors`，`main` 源码构建提供 `cleanupErrors` 和 `evidenceIncomplete`。[工作流示例](.github/examples)使用已注册的工作区。用例按项目运行时，填写 `vilox.config.ts` 中的项目名。
+0.2.0 之前记录的运行使用 `captureCleanupErrors`，其 `matrix` 也没有上述 `attempts` 和 `passedAttempts` 聚合字段。处理这些运行记录时，请沿用对应发布标签中的工作流。[工作流示例](.github/examples)使用已注册的工作区。用例按项目运行时，填写 `vilox.config.ts` 中的项目名。
 
 参与 Vilox 开发时，[PR CI](.github/workflows/ci.yml) 检查仓库布局、契约、Engine、Worker 和 Studio。[发布工作流](.github/workflows/release.yml)在配备 Apple 芯片的运行节点构建完整发布包。另见[本地检查](CONTRIBUTING.md#local-checks)和[设备验收](CONTRIBUTING.md#verify-device-behavior)。
 

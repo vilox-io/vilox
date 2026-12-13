@@ -7,13 +7,11 @@ vilox version
 vilox web open
 ```
 
-`vilox version` 显示 `version`（CLI）和 `runtime.version`（已安装的 Runtime）。`vilox web open` 在浏览器中打开 Studio。
+`vilox version` 显示 `version`（CLI）、`runtime.version` 和 `runtime.buildId`。`vilox web open` 在浏览器中打开 Studio。本文档跟随 `main` 更新，安装器会取得最新公开稳定版，版本专属步骤见对应发布标签。
 
-- **0.1.0 发行包**自带 Lab 工作区，可在 Studio [运行示例](#运行示例)、预览报告或[一键接入社区](#社区示例与目录源)。
-- [从源码构建](../README.zh-CN.md#源码构建)时，先单独打包示例，再用 `--example-workspace DIR` 将它加入开发包。
-- 使用 **v0.0.9** 时，可[用自己的 Android APK 验证首屏](#使用自己的-app)、先看[一次 Lab 实跑的断言和截图](../README.zh-CN.md#studio-运行结果)，或按[旧版说明手动添加目录源](#社区示例与目录源)。
+发布包自带 Lab 工作区，可在 Studio [运行示例](#运行示例)、预览报告或[一键接入社区](#社区示例与目录源)。[从源码构建](../README.zh-CN.md#源码构建)时，先单独打包示例，再用 `--example-workspace DIR` 将它加入开发包。
 
-安装器默认下载 GitHub 最新正式包。已有 v0.0.8 或 v0.0.9 独立 CLI 时，指定 Runtime 之外的空目录作为 `VILOX_BIN`，[重跑一次安装器](troubleshooting.md#迁移旧版独立-cli)。之后用 `vilox update` 升级。
+已有 v0.0.8 或 v0.0.9 独立 CLI 时，指定 Runtime 之外的空目录作为 `VILOX_BIN`，[重跑一次安装器](troubleshooting.md#迁移旧版独立-cli)。之后用 `vilox update` 升级。
 
 ## 准备模拟器
 
@@ -112,7 +110,7 @@ vilox run get --run-id RUN_ID
 
 运行状态 `passed` 表示业务通过，`failed` 表示业务失败，`unstable` 表示同一格既有成功也有失败的执行记录。`blocked`、`interrupted`、`skipped` 和 `cancelled` 分别表示前置条件阻塞、执行中断、平台不适用和用户取消。另需查看 `run.cleanupErrors` 与 `run.evidenceIncomplete`，它们不会被业务 `passed` 掩盖。
 
-如果用例失败，从 顶层 `matrix` 找到需要处理的格，将 `caseId` 和 `deviceId` 用 `/` 拼起来。默认读取该格的代表记录，也可指定 `result.cells` 中的 `attempt`。
+如果用例失败，从顶层 `matrix` 找到需要处理的格，将完整的 `caseId`（含 `#testId`）和 `deviceId` 用 `/` 拼起来。默认读取该格的代表记录，也可指定 `result.cells` 中的 `attempt`。
 
 ```sh
 vilox run triage --run-id RUN_ID --cell-id 'CASE_ID/DEVICE_ID'
@@ -151,7 +149,7 @@ vilox run import --workspace TARGET_WORKSPACE --file path/to/run.vilox.zip
 可先阅读[Unicode 昵称输入](https://github.com/vilox-io/vilox-community/tree/main/cases/lab-login-unicode)和[确认弹窗](https://github.com/vilox-io/vilox-community/tree/main/cases/lab-overlay-dialog)。
 [数据集登录](https://github.com/vilox-io/vilox-community/tree/main/cases/lab-dataset-login)还需要安装并绑定 `sample-users` 资源。
 
-使用 **0.1.0** 时，选择 Lab 工作区，打开 **「设置 → 目录源」**，点击 **「接入 Vilox 社区」**。Studio 从社区仓的 `main` 分支添加或复用三个只读源。
+选择 Lab 工作区，打开 **「设置 → 目录源」**，点击 **「接入 Vilox 社区」**。Studio 从社区仓的 `main` 分支添加或复用三个只读源。
 
 | 类型 | 仓库目录 | 目录源 ID |
 | --- | --- | --- |
@@ -162,7 +160,7 @@ vilox run import --workspace TARGET_WORKSPACE --file path/to/run.vilox.zip
 接入前和写入绑定前，所选工作区的用例源都为空时，Studio 才会绑定社区用例源。已有绑定时沿用原选择，未选工作区时只接入目录源。
 要手动切换，在「用例中心绑定」选择 `Vilox Community Cases`。插件需在市场单独安装。
 
-**v0.0.9** 用户可按[社区仓说明](https://github.com/vilox-io/vilox-community#use-this-repository-as-a-catalog-source)手动添加三个[目录源](catalog-sources.md)，再为 Lab 工作区绑定用例源。数据集用例依赖的资源目录源 ID 为 `vilox-community-assets`。
+v0.0.9 及更早版本请使用对应发布标签中的目录源说明。
 
 ## 操作教程与帮助
 
