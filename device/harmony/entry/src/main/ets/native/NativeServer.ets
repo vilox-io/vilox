@@ -184,7 +184,9 @@ export class NativeServer {
           return;
         }
         const pureRead = method === 'observe' || method === 'app-context';
-        const keep = !connectionClose && !pureRead;
+        // Closing immediately after send can cut off a large screenshot in
+        // the HDC forward. Let the HTTP client finish reading and reuse the socket.
+        const keep = !connectionClose;
         const current = pureRead && readLifetime === 'connection' ? (): void => {
           if (unavailable) { throw new NativeReadAbandoned(); }
         } : undefined;
