@@ -1,8 +1,6 @@
 name: Release
 
 on:
-  push:
-    tags: ['v*']
   workflow_dispatch:
     inputs:
       candidate_run_id:
@@ -12,6 +10,11 @@ on:
         default: ""
       candidate_sha256:
         description: "SHA-256 of the candidate archive being promoted; required together with candidate_run_id, empty for a plain build"
+        required: false
+        type: string
+        default: ""
+      acceptance:
+        description: "Device acceptance JSON from packaging/acceptance.py, required for promotion"
         required: false
         type: string
         default: ""
@@ -25,14 +28,7 @@ concurrency:
 
 jobs:
   build:
-    if: >-
-      ${{
-        github.event_name == 'push' ||
-        (
-          github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
-          inputs.candidate_run_id == ''
-        )
-      }}
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && inputs.candidate_run_id == ''
     # The hosted CI job can run the source checks. The complete payload also
     # needs DevEco's bundled native compilers and Hvigor plus OpenHarmony SDK
     # 26. Physical device executors ship unsigned. Device preparation uses
@@ -42,30 +38,26 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           fetch-depth: 0
           # The self-hosted runner keeps the pinned OpenHarmony/Node/Gradle
           # toolchains in the ignored .toolchains directory.
           clean: false
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v6
         with:
           go-version-file: engine/go.mod
           # The release runner is persistent. Uploading its machine-wide Go
           # build cache as an Actions cache can archive tens of gigabytes and
           # trap the job in the post step after the release itself succeeded.
           cache: false
-      - name: Verify tag and release runner
+      - name: Verify candidate inputs and release runner
         env:
           CANDIDATE_SHA256_INPUT: ${{ inputs.candidate_sha256 }}
+          ACCEPTANCE: ${{ inputs.acceptance }}
         run: |
-          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] && [ -n "$CANDIDATE_SHA256_INPUT" ]; then
-            echo "candidate_sha256 requires candidate_run_id" >&2
-            exit 1
-          fi
-          packaged="$(python3 -c 'import json; print(json.load(open(".codex-plugin/plugin.json"))["version"])')"
-          if [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF_NAME" != "v$packaged" ]; then
-            echo "tag $GITHUB_REF_NAME does not match packaged version $packaged" >&2
+          if [ -n "$CANDIDATE_SHA256_INPUT$ACCEPTANCE" ]; then
+            echo "candidate_sha256 and acceptance require candidate_run_id" >&2
             exit 1
           fi
           test "$(uname -m)" = arm64
@@ -84,6 +76,8 @@ jobs:
           print('HarmonyOS SDK source:', source)
           print('HarmonyOS SDK root:', sdk_root)
           print('HarmonyOS SDK api:', api_dir)
+          with open(os.environ['GITHUB_ENV'], 'a') as env:
+              print(f'OHOS_BASE_SDK_HOME={sdk_root}', file=env)
           PY
           xcodebuild -version
           xcodegen --version
@@ -108,17 +102,18 @@ jobs:
       - name: Build the offline simulator example
         run: |
           export PATH="$PWD/.toolchains/gradle-8.13/bin:$PATH"
-          export OHOS_BASE_SDK_HOME="$PWD/.toolchains/ohos-sdk-26"
           python3 lab/package-example.py --output "$RUNNER_TEMP/vilox-release/example"
       - name: Build payload
         run: |
-          export OHOS_BASE_SDK_HOME="$PWD/.toolchains/ohos-sdk-26"
           python3 packaging/plugin.py build \
             --output "$RUNNER_TEMP/vilox-release/candidate" \
             --example-workspace "$RUNNER_TEMP/vilox-release/example" \
             --unsigned
           python3 packaging/plugin.py verify \
             --plugin "$RUNNER_TEMP/vilox-release/candidate/plugin"
+          mkdir -p dist
+          python3 packaging/acceptance.py collect \
+            --runtime "$RUNNER_TEMP/vilox-release/candidate/plugin/runtime" > dist/lab-cases.json
       - name: Sign release descriptor
         env:
           RELEASE_SIGNING_KEY: ${{ secrets.VILOX_RELEASE_SIGNING_KEY }}
@@ -146,10 +141,11 @@ jobs:
             --signing-key "$signing_key" \
             --notes "Vilox $version"
       - name: Upload release assets
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: vilox-release-${{ github.sha }}
           path: |
+            dist/lab-cases.json
             dist/release/vilox-*.tar.gz
             dist/release/SHA256SUMS
             dist/release/SHA256SUMS.sig
@@ -162,24 +158,13 @@ jobs:
           if [ -d "$RUNNER_TEMP/vilox-release" ]; then find "$RUNNER_TEMP/vilox-release" -depth -delete; fi
 
   publish:
-    if: >-
-      ${{
-        !cancelled() && (
-          (github.event_name == 'push' && needs.build.result == 'success') ||
-          (
-            github.event_name == 'workflow_dispatch' &&
-            inputs.candidate_run_id != '' &&
-            github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
-          )
-        )
-      }}
-    needs: build
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && inputs.candidate_run_id != ''
     runs-on: ubuntu-latest
     permissions:
       actions: read
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           persist-credentials: false
       - name: Resolve candidate artifact source
@@ -192,14 +177,8 @@ jobs:
           RUN_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           RUN_SHA: ${{ github.sha }}
           RUN_ID: ${{ github.run_id }}
-          EVENT_NAME: ${{ github.event_name }}
         run: |
           set -eu
-          if [ "$EVENT_NAME" = push ]; then
-            echo "candidate_run_id=$RUN_ID" >> "$GITHUB_OUTPUT"
-            echo "candidate_sha=$RUN_SHA" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
           if [[ ! "$CANDIDATE_SHA256_INPUT" =~ ^[0-9a-f]{64}$ ]]; then
             echo "candidate_sha256 must be 64 lowercase hex characters" >&2
             exit 1
@@ -231,18 +210,17 @@ jobs:
           print("candidate_sha=" + os.environ["RUN_SHA"])
           PYEOF
           echo "candidate_run_id=$CANDIDATE_INPUT" >> "$GITHUB_OUTPUT"
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           name: vilox-release-${{ steps.resolve.outputs.candidate_sha }}
-          path: dist/release
+          path: dist
           github-token: ${{ github.token }}
           run-id: ${{ steps.resolve.outputs.candidate_run_id }}
           repository: ${{ github.repository }}
       - name: Verify candidate assets
         id: verify
         env:
-          EVENT_NAME: ${{ github.event_name }}
-          REF_NAME: ${{ github.ref_name }}
+          VILOX_ACCEPTANCE: ${{ inputs.acceptance }}
           CANDIDATE_SHA256_INPUT: ${{ inputs.candidate_sha256 }}
         run: |
           set -euo pipefail
@@ -252,20 +230,17 @@ jobs:
           verified_tag="$(python3 -c 'import json; print(json.load(open("verify.json"))["tag"])')"
           archive="$(python3 -c 'import json; print(json.load(open("verify.json"))["archive"])')"
           sha256="$(python3 -c 'import json; print(json.load(open("verify.json"))["sha256"])')"
-          if [ "$EVENT_NAME" = push ] && [ "$verified_tag" != "$REF_NAME" ]; then
-            echo "verified tag $verified_tag does not match pushed ref $REF_NAME" >&2
+          if [ "$sha256" != "$CANDIDATE_SHA256_INPUT" ]; then
+            echo "archive digest differs from the accepted candidate" >&2
             exit 1
           fi
-          if [ "$EVENT_NAME" != push ] && [ "$sha256" != "$CANDIDATE_SHA256_INPUT" ]; then
-            echo "archive sha256 $sha256 does not match the pinned candidate_sha256" >&2
-            exit 1
-          fi
+          python3 packaging/acceptance.py check --verify verify.json \
+            --suite dist/lab-cases.json >> "$GITHUB_STEP_SUMMARY"
           echo "verified_tag=$verified_tag" >> "$GITHUB_OUTPUT"
           echo "archive=$archive" >> "$GITHUB_OUTPUT"
       - name: Publish GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
-          EVENT_NAME: ${{ github.event_name }}
           CANDIDATE_SHA: ${{ steps.resolve.outputs.candidate_sha }}
           VERIFIED_TAG: ${{ steps.verify.outputs.verified_tag }}
           ARCHIVE: ${{ steps.verify.outputs.archive }}
@@ -276,18 +251,14 @@ jobs:
             *-*) set -- --prerelease ;;
             *) set -- ;;
           esac
-          if [ "$EVENT_NAME" = push ]; then
-            set -- "$@" --verify-tag
-          else
-            ls_rc=0
-            git ls-remote --exit-code --refs origin "refs/tags/$VERIFIED_TAG" >/dev/null 2>&1 || ls_rc=$?
-            case "$ls_rc" in
-              0) echo "tag $VERIFIED_TAG already exists on origin" >&2; exit 1 ;;
-              2) ;;
-              *) echo "could not confirm tag $VERIFIED_TAG is absent on origin (ls-remote rc=$ls_rc)" >&2; exit 1 ;;
-            esac
-            set -- "$@" --target "$CANDIDATE_SHA"
-          fi
+          ls_rc=0
+          git ls-remote --exit-code --refs origin "refs/tags/$VERIFIED_TAG" >/dev/null 2>&1 || ls_rc=$?
+          case "$ls_rc" in
+            0) echo "tag $VERIFIED_TAG already exists on origin" >&2; exit 1 ;;
+            2) ;;
+            *) echo "could not confirm tag $VERIFIED_TAG is absent on origin (ls-remote rc=$ls_rc)" >&2; exit 1 ;;
+          esac
+          set -- "$@" --target "$CANDIDATE_SHA"
           python3 - "$version" > "$RUNNER_TEMP/vilox-notes.md" <<'PYEOF'
           import re
           import sys

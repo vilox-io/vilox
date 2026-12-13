@@ -1,8 +1,8 @@
 # Releasing Vilox
 
 The `Release` workflow can build a signed candidate from `main` and publish the
-same files after device verification. Pushing a version tag directly starts a
-new build and publishes it automatically.
+same files after device verification. Both operations start with a manual
+dispatch on the default branch.
 
 This page is the operator's checklist. The trust chain, signing keys, asset
 layout, and migration behavior are documented in
@@ -23,40 +23,38 @@ layout, and migration behavior are documented in
    the result with `scripts/bump-version.py --check-only X.Y.Z`.
 2. Commit the bump and push it to `main` so the tag points at reviewed source.
 3. Run `gh workflow run release.yml --ref main` with empty inputs. The release
-   runner builds the payload, signs the descriptor, and uploads the candidate
-   as an Actions artifact. Record the run ID and source commit.
+   runner builds the payload and uses its Worker to collect the Lab inventory.
+   The Actions artifact contains `lab-cases.json` and the four signed or
+   signature-verified release assets in `release/`. Record the run ID and source commit.
 4. Follow [Publish a GitHub release](../packaging/upgrade.md#publish-a-github-release)
-   to verify the downloaded archive and run device acceptance. Supply the same
-   run ID and verified SHA-256 to the second workflow dispatch. It creates the
+   to verify the downloaded archive and run device acceptance. Supply the candidate run ID, verified SHA-256 and the six-device Lab summary
+   from `packaging/acceptance.py` to the second workflow dispatch. It creates the
    version tag and publishes those files while `main` still points to the
    verified commit.
 
-The version check makes a mismatched tag fail early instead of publishing a
-release whose name disagrees with the binary. Pre-release versions (a `-` in the
+The signed descriptor determines the version tag. Pre-release versions (a `-` in the
 version) publish as GitHub pre-releases.
 
 ## Two kinds of tag
 
 The repository publishes two independent tags for every release. They serve
-different consumers and only the first triggers a build.
+different consumers.
 
-| Tag | Triggers release | Consumed by |
+| Tag | Created by | Consumed by |
 | --- | --- | --- |
-| `vX.Y.Z` | Direct push starts a build. Promotion creates this tag during publication. | End users, the installer, and `vilox update` |
-| `engine/vX.Y.Z` | No | Go module consumers of `github.com/vilox-io/vilox/engine` |
+| `vX.Y.Z` | Promotion of the accepted candidate | End users, the installer, and `vilox update` |
+| `engine/vX.Y.Z` | Maintainer after promotion | Go module consumers of `github.com/vilox-io/vilox/engine` |
 
-Go plugins such as the `vilox-bilibili` suite pin the engine module by version
-(for example `github.com/vilox-io/vilox/engine v0.0.6`). After publishing a
-`vX.Y.Z` release, tag the same commit for the module resolver:
+Go plugins pin the engine module by version. After publishing a `vX.Y.Z`
+release, tag the same commit for the module resolver:
 
 ```sh
 git tag engine/vX.Y.Z 'vX.Y.Z^{commit}'
 git push origin engine/vX.Y.Z
 ```
 
-The `engine/` prefix keeps the module tag out of the `v*` trigger, so it never
-starts a second payload build. Tag both from the same commit that carries the
-release.
+Both tags must point to the same verified commit. Pushing a tag alone never
+publishes a release.
 
 ## The release runner
 

@@ -1,5 +1,5 @@
-# Copy into .github/workflows after provisioning a Linux runner and Android/Harmony device.
-# The runner must already have the matching Vilox distribution and prepared device access.
+# Copy into .github/workflows after registering the workspace and preparing
+# the Android or HarmonyOS device on a macOS Apple silicon runner.
 name: Vilox Android or Harmony tests
 on:
   workflow_dispatch:
@@ -7,44 +7,96 @@ on:
       workspace:
         description: Registered Vilox workspace ID on this runner
         required: true
-      workspaceRoot:
-        description: Absolute workspace root that holds cases/ and receives runs/
-        required: true
       device:
-        description: Explicit Android or Harmony device ID owned by this job
-        required: true
-      project:
-        description: Exact named project declared in vilox.config.ts for this device platform
+        description: Prepared Android or HarmonyOS device ID owned by this job
         required: true
       files:
         description: One workspace-relative TypeScript test entry
         required: true
-        default: tests/smoke.vilox.ts
+        default: cases/example.vilox.ts
+      project:
+        description: Optional named project declared in vilox.config.ts
+        required: false
 permissions:
   contents: read
 concurrency:
-  group: vilox-linux-${{ inputs.device }}
+  group: vilox-android-${{ inputs.device }}
   cancel-in-progress: false
 jobs:
   test:
-    runs-on: [self-hosted, linux, vilox]
+    runs-on: [self-hosted, macOS, ARM64, vilox]
     steps:
-      - uses: actions/checkout@v4
       - name: Verify installed distribution
-        run: vilox version --json
-      - name: Run the case and wait for its terminal status
+        run: vilox version
+      - name: Resolve registered workspace root
+        id: workspace
         env:
           VILOX_WORKSPACE: ${{ inputs.workspace }}
-        run: >-
-          vilox run start
-          --cases '["${{ inputs.files }}"]'
-          --device-ids '["${{ inputs.device }}"]'
-          --project '${{ inputs.project }}'
-          --wait
+        run: |
+          python3 - <<'PY'
+          import json, os, subprocess
+
+          workspace_id = os.environ["VILOX_WORKSPACE"]
+          workspaces = json.loads(subprocess.check_output(
+              ["vilox", "workspace", "list"], text=True))
+          matches = [item for item in workspaces
+                     if item.get("workspaceId") == workspace_id]
+          if len(matches) != 1:
+              raise SystemExit(
+                  f"Expected exactly one registered workspace {workspace_id!r}, found {len(matches)}")
+          root = matches[0].get("root", "")
+          if not root or "\n" in root or not os.path.isabs(root):
+              raise SystemExit(f"Workspace {workspace_id!r} has no valid absolute root")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              print(f"root={root}", file=out)
+          PY
+      - name: Run the case and wait for its terminal status
+        id: run
+        env:
+          VILOX_WORKSPACE: ${{ inputs.workspace }}
+          VILOX_DEVICE: ${{ inputs.device }}
+          VILOX_FILE: ${{ inputs.files }}
+          VILOX_PROJECT: ${{ inputs.project }}
+        run: |
+          python3 - <<'PY'
+          import json, os, subprocess
+
+          params = {
+              "cases": [os.environ["VILOX_FILE"]],
+              "deviceIds": [os.environ["VILOX_DEVICE"]],
+          }
+          project = os.environ.get("VILOX_PROJECT", "")
+          if project:
+              params["project"] = project
+          report = json.loads(subprocess.check_output(
+              ["vilox", "run", "start", "--json", json.dumps(params), "--wait"],
+              text=True))
+          run, result = report["run"], report["result"]
+          run_id = run.get("runId") or result.get("runId")
+          if not run_id:
+              raise SystemExit("Vilox returned no runId")
+          print(run_id, run.get("status"), result.get("status"))
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              print(f"run-id={run_id}", file=out)
+          cells = result.get("cells") or []
+          if (
+              run.get("status") != "passed"
+              or result.get("status") != "passed"
+              or not cells
+              or any(cell.get("status") != "passed" for cell in cells)
+              or run.get("captureCleanupErrors")
+              or run.get("cleanupErrors")
+              or result.get("captureCleanupErrors")
+              or result.get("cleanupErrors")
+              or run.get("evidenceIncomplete") is True
+              or result.get("evidenceIncomplete") is True
+          ):
+              raise SystemExit("Inspect the failed or incomplete Vilox run in artifacts")
+          PY
       - name: Preserve run.json, result.json, steps and captured evidence
-        if: always()
-        uses: actions/upload-artifact@v4
+        if: always() && steps.run.outputs.run-id != ''
+        uses: actions/upload-artifact@v6
         with:
-          name: vilox-linux-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ inputs.workspaceRoot }}/runs/
-          if-no-files-found: warn
+          name: vilox-android-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ steps.workspace.outputs.root }}/runs/${{ steps.run.outputs.run-id }}
+          if-no-files-found: error

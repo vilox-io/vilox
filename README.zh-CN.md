@@ -6,9 +6,9 @@
 
 **在 Mac 上测试 Android、iOS 和 HarmonyOS 应用。**
 
-在模拟器或真机上跑一遍 App 流程。点开 Studio 中的步骤，对照预期和实际显示的内容，查看同一次运行的截图、日志和流量。
+在模拟器或真机上运行 TypeScript 用例。在 Studio 点开断言，对照期望值、实际值和同一步的截图与界面树。
 
-[English](README.md) · [安装](#安装) · [快速开始](#快速开始) · [社区示例](#社区示例) · [操作教程](docs/quickstart.md) · [帮助](docs/troubleshooting.md)
+[English](README.md) · [安装](#安装发布版) · [离线 Lab](#运行-lab-示例) · [首条用例](#使用自己的-app) · [运行证据](#studio-运行结果) · [CI](#ci) · [文档](docs/index.md)
 
 </div>
 
@@ -16,7 +16,7 @@
 
 ## 安装发布版
 
-[GitHub 发布包](https://github.com/vilox-io/vilox/releases)适用于配备 **Apple 芯片的 Mac**。
+[安装器](scripts/install.sh)在配备 **Apple 芯片的 Mac** 上下载并验证 [GitHub 最新正式包](https://github.com/vilox-io/vilox/releases)。
 若 `PATH` 中已有 **OpenSSL 3** 或更新版本，可从 `curl` 那行开始执行。已安装旧版独立 CLI 的用户请先看[一次性迁移](#升级)。
 
 ```sh
@@ -28,40 +28,113 @@ vilox version
 vilox web open
 ```
 
-`vilox version` 显示 CLI 和已安装的 Runtime 版本。`vilox web open` 按需启动本地 Engine，在浏览器中打开 Studio。
-开发者可直接看[源码构建](#源码构建)。
+`vilox version` 显示 CLI 版本和 `runtime.buildId`。`vilox web open` 按需启动本地 Engine，在浏览器中打开 Studio。
+要试用 `main` 上尚未发布的改动，请[从源码构建](#源码构建)。
 
 ## 快速开始
 
-安装器默认下载 GitHub 最新正式包。**Vilox 0.1.0** 发行包自带 Lab 工作区。启动一台模拟器，即可在 Studio [运行 Lab 示例](#运行-lab-示例)。[从源码构建](#源码构建)时，用 `--example-workspace DIR` 加入示例工作区。
+运行随包提供的 Lab 示例，**任选一个平台**，在 Mac 上装好对应工具并启动一台模拟器。下表的系统镜像要求同时考虑了 v0.1.0 发布包中的 Lab App 和执行器。
 
-也可以[用自己的 Android APK 验证首屏](docs/quickstart.md#使用自己的-app)，或先看[已有的 Lab 运行结果](#studio-运行结果)。
+| 平台 | 本机工具 | Lab 模拟器 |
+| --- | --- | --- |
+| Android | SDK Platform Tools（`adb`）、Build Tools（`aapt2`、`apksigner`）、JDK 17（`keytool`） | Android Studio → Device Manager，API 26+ |
+| iOS | Xcode 的 `xcrun simctl` 和已安装的模拟器运行时 | Xcode → Open Developer Tool → Simulator，iOS 17+ |
+| HarmonyOS | DevEco Studio 和 OpenHarmony SDK 的 `hdc` | DevEco 设备管理器，API 22+。首次开机后先完成键盘初始化。 |
+
+执行 `vilox device list`，找到 `kind` 为 `simulator` 的设备。若目标缺失，查看 `failures` 和 [SDK 路径配置](docs/devices.md#工具发现)。自定义安装位置可设置 `ANDROID_HOME` 或 `OHOS_BASE_SDK_HOME`。
 
 ### 运行 Lab 示例
 
-1. 用[对应平台的工具](docs/quickstart.md#准备模拟器)启动一台 Android、iOS 或鸿蒙模拟器。
-2. 在 Studio 的 **Lab** 示例工作区首页选中这台模拟器，点击 **「运行示例」**。Vilox 会按需准备执行器、安装 Lab App。
-3. 在打开的运行详情中查看断言。[示例用例](lab/example/first-run.ts)在登录表单输入 `Vilox`，检查页面是否准确回显 `Nickname: Vilox`。
+发布包内含 Lab App 和[一条离线用例](lab/example/first-run.ts)，无需配置模型、启动 Lab 后端或安装抓包 CA。
 
-这条用例可离线运行，无需配置模型、启动 Lab 后端或安装抓包证书。
-点 **「查看示例报告」** 可预览 [Android 模拟器截图](studio/public/lab-nickname.jpg)和断言，不占用设备，也不创建运行。
-点 **「使用自己的 App」** 可打开新建工作区窗口。
+1. 在 Studio 打开 **Lab** 工作区首页。若已有同名工作区，查找 **Lab（示例）**。
+2. 选中模拟器，点击 **「运行示例」**。Vilox 会按需准备执行器、安装 Lab App。
+3. 点开文本断言。用例在登录表单输入 `Vilox`，期望值和实际值都应为 `Nickname: Vilox`。
 
-### Studio 运行结果
-
-下图来自另一次 [Vilox Lab](lab/README.md) 运行，22 条用例在三台模拟器上共通过 66 格。
-点选 Android 结果格，右侧步骤里可以看到期望值和实际值都是 `Bio: 2000/2000`。
-
-![Studio 中 Android、鸿蒙和 iOS 模拟器的 Lab 运行矩阵与文本断言详情](docs/images/studio-lab-run-matrix.webp)
+手边没有设备时，点击 **「查看示例报告」** 可预览[已录制的截图和断言](studio/public/lab-nickname.jpg)。运行[完整 Lab 套件](lab/README.md#run-cases)需要源码和本地后端。
 
 ## 使用自己的 App
 
-按[自有 APK 教程](docs/quickstart.md#使用自己的-app)注册工作区、安装 App、检查首屏文本，再按 `runId` 查找截图和断言。
-Android 模拟器和真机都需要 `adb`、Android SDK Build Tools 和 JDK 17。Vilox 在本机生成并复用执行器签名密钥。
+用 Android 模拟器和一个调试 APK 跑首条用例。将下方 APK 源路径换成实际路径，在同一终端创建工作区并复制 APK。
 
-真机执行器以未签名形式发布。iPhone 需要你的 Apple 开发证书，以及匹配团队专属 Runner Bundle ID、覆盖目标设备的开发描述文件。
-鸿蒙真机首装在 Studio 点「准备设备」，导入 DevEco 为 `dev.vilox.mobile` 生成的 `build-profile.json5`。
-被测 App 按自己的包名准备签名。详见[设备接入](docs/devices.md)和[真机签名向导](docs/device-signing-setup.md)。
+```sh
+mkdir -p "$HOME/vilox-demo/cases"
+cp /absolute/path/to/app-debug.apk "$HOME/vilox-demo/app-debug.apk"
+vilox workspace create --root "$HOME/vilox-demo" --name demo
+vilox device list
+```
+
+将 `WORKSPACE_ID` 换成返回的 `workspaceId`，所有 `DEVICE_ID` 换成模拟器的 `deviceId`，`com.example.app` 换成 APK 的实际包名。
+
+```sh
+export VILOX_WORKSPACE=WORKSPACE_ID
+vilox workspace update --apps '{"android":"com.example.app"}'
+vilox device prepare --device-id DEVICE_ID
+```
+
+准备结果为 `"ok": true` 后，用工作区相对路径安装 APK。
+
+```sh
+vilox app install --device-id DEVICE_ID --path app-debug.apk
+```
+
+将下面的用例保存为 `$HOME/vilox-demo/cases/example.vilox.ts`。把 `Home` 换成启动后首屏上唯一可见的一段完整文字。
+
+```ts
+import { expect, test } from '@vilox/test';
+
+test('Shows the home screen', { timeoutMs: 60000 }, async ctx => {
+  await ctx.app.launch();
+  await ctx.ui.observe();
+  await expect(ctx.ui.getByText('Home'), 'Home screen text').toBeVisible();
+});
+```
+
+执行 `vilox case check --path cases/example.vilox.ts` 检查文件。返回 `"ok": true` 后运行用例。
+
+```sh
+vilox run start --cases '["cases/example.vilox.ts"]' --device-ids '["DEVICE_ID"]' --wait
+```
+
+### 使用真机
+
+发布包中的真机执行器未签名。Vilox 在[准备设备](docs/devices.md)时在 Mac 上加签。被测 App 需使用匹配自身包名的[签名材料](docs/device-signing-setup.md)。
+
+- **Android** — 授权 USB 调试。Vilox 在本机生成密钥，升级时复用。
+- **iPhone** — 在 Xcode 中配对（`devicectl`）并开启开发者模式。签名需要 Python 3、Apple 开发证书和匹配团队专属 Runner Bundle ID、覆盖目标手机的开发描述文件。
+- **HarmonyOS** — 授权 `hdc` 连接。首装时在 Studio 点击「准备设备」，导入 DevEco 为 `dev.vilox.mobile` 生成的 `build-profile.json5`。
+
+## Studio 运行结果
+
+`--wait` 返回完整报告。查看 `result.status` 是否为 `passed`。在 **demo → 运行** 中按 `result.runId` 找到记录，点选用例与设备交叉的结果格，再点开断言或失败步骤查看截图和界面树。图中是[另一次 Lab 运行](lab/README.md)在三台模拟器上的结果。
+
+![Studio 运行矩阵与选中的 Android 文本断言](docs/images/studio-lab-run-matrix.webp)
+
+将 `RUN_ID` 换成 `result.runId` 可重新查看报告。定位失败时，从 `result.cells` 的同一行复制完整 `caseId`（含 `#testId`）和 `deviceId`。`triage` 返回失败步骤和已有证据的路径，路径相对于工作区的 `runs/RUN_ID/`。
+
+```sh
+vilox run get --run-id RUN_ID
+vilox run triage --run-id RUN_ID --cell-id 'CASE_ID/DEVICE_ID'
+```
+
+**v0.1.0 之后的源码构建**会[单独保存每次执行的证据](docs/cli-and-mcp.md#运行矩阵与历史)。`matrix` 按用例与设备聚合，`result.cells` 列出每次执行。如果 `vilox help run triage` 列出 `--attempt`，可在上面的命令后追加 `--attempt 2` 查看第二次执行。
+
+## CI
+
+在 Mac 运行节点按上述步骤准备工作区、设备和 App。设置 `VILOX_WORKSPACE`，将 `report.json` 保存为作业产物。即使用例失败，`--wait` 成功取回终态报告时也会返回退出码 0。用 `jq` 检查每次执行的结果及当前构建提供的清理字段。
+
+```sh
+vilox run start --cases '["cases/example.vilox.ts"]' --device-ids '["DEVICE_ID"]' --wait > report.json &&
+  jq -e '.result.status == "passed"
+    and (.result.cells | length > 0 and all(.status == "passed"))
+    and (.run.captureCleanupErrors | length) == 0
+    and (.run.cleanupErrors | length) == 0
+    and .run.evidenceIncomplete != true' report.json
+```
+
+v0.1.0 提供 `captureCleanupErrors`，`main` 源码构建提供 `cleanupErrors` 和 `evidenceIncomplete`。[工作流示例](.github/examples)使用已注册的工作区。用例按项目运行时，填写 `vilox.config.ts` 中的项目名。
+
+参与 Vilox 开发时，[PR CI](.github/workflows/ci.yml) 检查仓库布局、契约、Engine、Worker 和 Studio。[发布工作流](.github/workflows/release.yml)在配备 Apple 芯片的运行节点构建完整发布包。另见[本地检查](CONTRIBUTING.md#local-checks)和[设备验收](CONTRIBUTING.md#verify-device-behavior)。
 
 ## 社区示例
 
@@ -71,11 +144,8 @@ Android 模拟器和真机都需要 `adb`、Android SDK Build Tools 和 JDK 17�
 - [弹窗交互](https://github.com/vilox-io/vilox-community/tree/main/cases/lab-overlay-dialog)定位对话框并检查确认结果。
 - [数据集登录](https://github.com/vilox-io/vilox-community/tree/main/cases/lab-dataset-login)从 `sample-users` 资源读取昵称。
 
-使用 **0.1.0** 时，在 Studio 选择 Lab 工作区，点击 **「设置 → 目录源 → 接入 Vilox 社区」**。
-Studio 会添加或复用 `main` 分支上的三个只读目录源，分别对应插件（`plugins/`）、用例（`cases/`）和资源（`assets/`）。
-仅当当前工作区尚未绑定用例源时，Studio 才会绑定 `vilox-community-cases`。插件需在市场单独安装。
-
-使用 **v0.0.9** 时，按[社区仓说明手动添加目录源](https://github.com/vilox-io/vilox-community#use-this-repository-as-a-catalog-source)，再为 Lab 工作区选择[用例中心绑定](docs/catalog-sources.md#用例中心绑定)。
+在 Studio 选择 Lab 工作区，点击 **「设置 → 目录源 → 接入 Vilox 社区」**。
+Studio 会添加或复用插件、用例和资源目录源。当前工作区尚未绑定用例源时，Studio 才会[绑定社区用例源](docs/catalog-sources.md#用例中心绑定)。
 
 ## 抓包与 Mock
 
@@ -94,12 +164,8 @@ Studio、CLI 和 MCP 共用本地 Engine 和工作区文件。`vilox help run st
 
 ## 升级
 
-v0.0.8 和 v0.0.9 的旧安装器复制了独立 CLI，升级 Runtime 后，CLI 仍可能停在旧版本。
-将 `VILOX_BIN` 设为 Runtime 之外的空目录，[重跑一次 `main` 上的官方安装器](packaging/upgrade.md#migrate-a-standalone-cli-once)，迁移到受管启动器。
-看到 `installed with the managed launcher` 后，把这个目录放在 `PATH` 最前面，再用 `command -v vilox` 和 `vilox version` 核对路径和版本。
-
-之后用 `vilox update` 升级。使用 MCP 时，将宿主命令设为启动器的绝对路径，参数为 `mcp`，更新后重启 MCP 进程。
-遇到 `ENGINE_HANDSHAKE_FAILED` 时，[核对 CLI 与 Engine 的契约](docs/troubleshooting.md#engine_handshake_failed)。
+使用受管启动器时，运行 `vilox update` 升级。升级后用 `vilox version` 核对版本，重新准备设备并重启已打开的 MCP 进程。
+独立 CLI 用户需[迁移一次](packaging/upgrade.md#migrate-a-standalone-cli-once)，用 `command -v vilox` 核对路径。遇到 `ENGINE_HANDSHAKE_FAILED` 时，[核对 CLI 与 Engine 的契约](docs/troubleshooting.md#engine_handshake_failed)。
 
 ## 源码构建
 
@@ -126,7 +192,7 @@ python3 third_party/scrcpy/build.py \
 python3 packaging/plugin.py build --output .checks/plugin-candidate --unsigned
 ```
 
-**带 Lab 示例的开发包**（新版源码）
+**带 Lab 示例的开发包**
 
 [构建 Lab App](lab/README.md#build-the-demo-apps) 还需要 Swift 6.1+ 和 `PATH` 中的 `xcodegen`。
 先把三端模拟器 App 和用例打包到一个新目录或空目录，再在构建时通过 `--example-workspace DIR` 附带这份工作区。

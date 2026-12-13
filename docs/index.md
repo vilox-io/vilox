@@ -4,14 +4,15 @@
 
 ## 开始使用
 
-- [安装](../README.zh-CN.md#安装)说明如何安装发布版或从源码构建本地 Runtime，并在浏览器中打开 Studio。
-- [快速入门](quickstart.md)用自己的 Android APK 跑第一条用例，并在 Studio 中查看结果。
-- [Vilox Lab](../lab/README.md)提供样例 App、本地测试后端和可运行的验收用例。
+| 目标 | 操作入口 |
+| --- | --- |
+| 安装发布版 | 在配备 Apple 芯片的 Mac 上[安装并打开 Studio](../README.zh-CN.md#安装发布版)，按目标平台[准备一台模拟器](../README.zh-CN.md#快速开始)。 |
+| 先看一次运行 | 用发布包自带的 App [离线运行 Lab 示例](quickstart.md#运行示例)，或在 Studio 预览示例报告。 |
+| 测试自己的 App | [从 Android APK 跑首条用例](quickstart.md#使用自己的-app)，或先[准备真机签名](device-signing-setup.md)。 |
+| 排查失败 | [按运行 ID 查看证据](../README.zh-CN.md#studio-运行结果)，对照断言、截图和界面树，按[错误码](troubleshooting.md)排查。 |
+| 接入自己的 CI | [在 Mac 运行节点执行用例](../README.zh-CN.md#ci)，保存 `--wait` 返回的 JSON，检查业务结果和清理错误。 |
 
-## 产品设计与验收
-
-- [产品路线](product/README.md)与[视觉和交互](design/visual-and-interaction.md)说明各阶段解决的用户问题。
-- [架构决策](architecture/decisions.md)与[验收标准](product/acceptance.md)说明状态语义、证据归属和验证方法。
+本文档随 `main` 更新。用 `vilox version` 核对 `runtime.buildId`，按[发布标签](https://github.com/vilox-io/vilox/releases)查看对应源码。v0.1.0 已单独记录抓包清理错误。主线增加了[按尝试查看证据与聚合结果](cli-and-mcp.md#运行矩阵与历史)，可用 `vilox help run triage` 确认本机是否支持 `--attempt`。
 
 ## 功能指南
 
@@ -22,11 +23,21 @@
 - [CLI 和 MCP](cli-and-mcp.md)介绍脚本调用和 AI 宿主配置。
 - [插件](plugins.md)介绍声明、安装和调用，并给出一个最小示例。
 - [目录源](catalog-sources.md)介绍插件、用例、资源市场背后的 Git 仓库配置，以及工作区用例中心绑定。
+
+## 开发与发布
+
+- [源码构建](../README.zh-CN.md#源码构建)说明如何打包本地 Runtime、选择是否附带离线示例并验证安装。
+- [完整 Lab 套件](../lab/README.md#run-cases)使用仓库中的样例 App、测试后端和用例。按[设备验收步骤](../CONTRIBUTING.md#verify-device-behavior)记录运行 ID。
+- [PR CI](../.github/workflows/ci.yml) 和[本地检查](../CONTRIBUTING.md#local-checks)列出贡献前的验证命令。
+- [发布工作流](../.github/workflows/release.yml)和[发布指南](releasing.md)说明候选包构建、签名和发布。用户安装与升级见 [Runtime 指南](../packaging/upgrade.md)。
+
+## 产品设计与验收
+
+- [产品路线](product/README.md)与[视觉和交互](design/visual-and-interaction.md)说明各阶段解决的用户问题。
+- [架构决策](architecture/decisions.md)与[验收标准](product/acceptance.md)说明状态语义、证据归属和验证方法。
 - [产品边界](product-boundaries.md)说明 Studio 任务会话、插件与外部 AI 宿主的职责。
 - [仓库结构](repository-layout.md)说明包清单、MCP 配置、skill、AI 协作规则和各构建目录的用途。
 - [Agent loop 与目录契约](design-agent-loop-and-catalog.md)记录当前 agent loop 与 catalog 的设计决策。
-- [发布 Vilox](releasing.md)说明 tag 驱动的发布流程、`engine/vX.Y.Z` 模块 tag 与发布 runner 的运维前提（英文）。
-- [排查问题](troubleshooting.md)列出常见错误码的原因和处理办法。
 
 ## 命令参考
 

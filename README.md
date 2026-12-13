@@ -6,10 +6,10 @@
 
 **Test Android, iOS, and HarmonyOS apps on your Mac.**
 
-Run a flow on a simulator or phone. Open a step in Studio to compare what the
-app displayed with what the test expected, alongside screenshots, logs, and traffic.
+Run a TypeScript test on a simulator or phone. In Studio, compare the expected
+and actual values with the screenshot and UI tree from the same step.
 
-[简体中文](README.zh-CN.md) · [Install](#install) · [Quickstart](#quickstart) · [Community examples](#community-examples) · [How-to guides](docs/index.md#功能指南) · [Help](docs/troubleshooting.md)
+[简体中文](README.zh-CN.md) · [Install](#install) · [Offline Lab](#run-the-lab-example) · [Your first test](#use-your-own-app) · [Run evidence](#studio-run-results) · [CI](#ci) · [Guides](docs/index.md)
 
 </div>
 
@@ -17,10 +17,10 @@ app displayed with what the test expected, alongside screenshots, logs, and traf
 
 ## Install
 
-Install the [GitHub release](https://github.com/vilox-io/vilox/releases) on
-an **Apple silicon Mac**. If you already have **OpenSSL 3** or newer on
-`PATH`, start at `curl`. Existing standalone CLI users should follow the
-[one-time migration](#updates).
+On an **Apple silicon Mac**, the [installer](scripts/install.sh) downloads and
+verifies the latest stable [GitHub release](https://github.com/vilox-io/vilox/releases).
+If **OpenSSL 3** or newer is on `PATH`, start at `curl`. For an existing
+standalone CLI, follow the [one-time migration](#updates).
 
 ```sh
 brew install openssl@3
@@ -31,49 +31,43 @@ vilox version
 vilox web open
 ```
 
-`vilox version` shows the CLI and installed runtime versions. `vilox web open`
-starts the local Engine on demand and opens Studio in your browser.
-For development, see [Build from source](#build-from-source).
+`vilox version` shows the CLI version and `runtime.buildId`. `vilox web open`
+starts the local Engine on demand and opens Studio in your browser. To try
+unreleased changes on `main`, [build from source](#build-from-source).
 
 ## Quickstart
 
-The installer downloads the latest stable GitHub release by default.
-**Vilox 0.1.0** ships with a Lab workspace. Start a simulator and
-[run the Lab example](#run-the-lab-example) from Studio. For a
-[local build](#build-from-source), include the workspace with `--example-workspace DIR`.
+Choose **one platform** for the packaged Lab example. Install its tools on the
+Mac and start one simulator. The image requirements below apply to the Lab app
+and executor shipped in v0.1.0.
 
-You can also [run your own Android APK](#use-your-own-app) or
-[inspect a recorded Lab run](#studio-run-results).
+| Platform | Local tools | Simulator for Lab |
+| --- | --- | --- |
+| Android | SDK Platform Tools (`adb`), Build Tools (`aapt2`, `apksigner`), JDK 17 (`keytool`) | Android Studio → Device Manager, API 26+ |
+| iOS | Xcode with `xcrun simctl` and an installed simulator runtime | Xcode → Open Developer Tool → Simulator, iOS 17+ |
+| HarmonyOS | DevEco Studio and OpenHarmony SDK `hdc` | DevEco Device Manager, API 22+. Complete keyboard setup on first boot. |
+
+Run `vilox device list` and look for `"kind": "simulator"`. If the target is missing,
+check `failures` and the [SDK paths](docs/devices.md#工具发现), including
+`ANDROID_HOME` or `OHOS_BASE_SDK_HOME` for a custom installation.
 
 ### Run the Lab example
 
-1. Start one simulator in Android Studio (`adb`, SDK Build Tools, JDK 17), Xcode (iOS Simulator runtime), or DevEco Studio (`hdc`).
-2. On the **Lab** workspace home screen, select the simulator and click **运行示例** (Run example). Vilox prepares the device executor and installs the Lab app as needed.
-3. In the run details, check the assertion. The [case](lab/example/first-run.ts) enters `Vilox` on the login form and checks for exactly `Nickname: Vilox`.
+The release includes the Lab app and [one offline test](lab/example/first-run.ts).
+It runs without a model, Lab backend, or capture CA.
 
-The case runs offline without a model, Lab server, or capture certificate.
-**查看示例报告** (View example report) previews an [Android screenshot](studio/public/lab-nickname.jpg)
-and assertion without starting a run or using a device. **使用自己的 App**
-(Use your own app) opens the new workspace dialog.
+1. Open **Lab** in Studio. If that name was already taken, look for **Lab（示例）**.
+2. Select the simulator and click **运行示例** (Run example). Vilox prepares the executor and installs Lab as needed.
+3. Open the text assertion. The test types `Vilox` into the login form. Both expected and actual values should read `Nickname: Vilox`.
 
-### Studio run results
-
-This separate [Vilox Lab](lab/README.md) run shows 22 cases on three simulators.
-Click a cell to see its steps. The selected Android assertion shows both the
-expected and observed text, `Bio: 2000/2000`.
-
-![Studio shows 66 passing results across Android, HarmonyOS, and iOS simulators and the selected text assertion](docs/images/studio-lab-run-matrix.webp)
+Without a device, **查看示例报告** (View example report) opens a
+[recorded preview](studio/public/lab-nickname.jpg). The [full Lab suite](lab/README.md#run-cases)
+uses the source checkout and a local backend.
 
 ## Use your own app
 
-Start an Android emulator and prepare a debug APK with a known package name
-and a visible label on its first screen. Android preparation uses `adb`,
-Android SDK Build Tools, and JDK 17 to sign the device executor locally.
-
-<details>
-<summary>Install the APK and check the first screen from the CLI</summary>
-
-Use a new workspace directory and replace the source path with your APK.
+For your first test, use an Android emulator and a debug APK. In one terminal,
+create a new workspace and copy your APK into it. Replace the source path below.
 
 ```sh
 mkdir -p "$HOME/vilox-demo/cases"
@@ -82,8 +76,8 @@ vilox workspace create --root "$HOME/vilox-demo" --name demo
 vilox device list
 ```
 
-Replace `WORKSPACE_ID` and `DEVICE_ID` with the returned `workspaceId` and
-`deviceId` throughout. Replace `com.example.app` with your APK's package name.
+Use the returned `workspaceId` for `WORKSPACE_ID` and the emulator's `deviceId`
+for every `DEVICE_ID`. Replace `com.example.app` with the APK's package name.
 
 ```sh
 export VILOX_WORKSPACE=WORKSPACE_ID
@@ -91,14 +85,14 @@ vilox workspace update --apps '{"android":"com.example.app"}'
 vilox device prepare --device-id DEVICE_ID
 ```
 
-Once preparation returns `"ok": true`, install the APK from the workspace.
+When preparation returns `"ok": true`, install the APK by its workspace-relative path.
 
 ```sh
 vilox app install --device-id DEVICE_ID --path app-debug.apk
 ```
 
 Save this as `$HOME/vilox-demo/cases/example.vilox.ts`. Replace `Home` with
-the exact text of a unique label on the first screen.
+the exact text of a unique label visible on launch.
 
 ```ts
 import { expect, test } from '@vilox/test';
@@ -110,28 +104,71 @@ test('Shows the home screen', { timeoutMs: 60000 }, async ctx => {
 });
 ```
 
-```sh
-vilox case check --path cases/example.vilox.ts
-```
-
-When the check returns `"ok": true`, run the case.
+Check the file with `vilox case check --path cases/example.vilox.ts`.
+When it returns `"ok": true`, run the test.
 
 ```sh
 vilox run start --cases '["cases/example.vilox.ts"]' --device-ids '["DEVICE_ID"]' --wait
 ```
 
-Look for `result.status` equal to `passed`. In Studio, select **demo → 运行**
-(Runs) and use `result.runId` to find the steps and screenshots.
+### Physical devices
 
-</details>
+The release ships unsigned phone executors. Vilox signs them on your Mac
+during [device preparation](docs/devices.md). Your app needs its own matching
+[signing identity](docs/device-signing-setup.md).
 
-For a phone, follow [device setup](docs/devices.md) and the
-[signing guide](docs/device-signing-setup.md). The release ships unsigned
-device executors. An iPhone needs your Apple Development identity and a
-profile for your team's explicit Runner Bundle ID covering that phone.
-For a first HarmonyOS install, choose **准备设备** in Studio and import the
-DevEco `build-profile.json5` for `dev.vilox.mobile`. Your app needs its own
-matching signing material.
+- **Android** — Authorize USB debugging. Vilox generates a local key and reuses it for upgrades.
+- **iPhone** — Pair in Xcode (`devicectl`) and enable Developer Mode. Signing requires Python 3, an Apple Development identity, and a profile covering the phone and your team's explicit Runner Bundle ID.
+- **HarmonyOS** — Authorize `hdc`. In Studio, click **准备设备** and import the `build-profile.json5` generated by DevEco for `dev.vilox.mobile` on first install.
+
+## Studio run results
+
+`--wait` returns the finished report. Look for `result.status` equal to
+`passed`. In **demo → 运行** (Runs), find `result.runId`, open a case on one
+device, and select an assertion or failed step to inspect its screenshot and
+UI tree. This [Lab run](lab/README.md) shows a text assertion across three simulators.
+
+![Studio run matrix and selected Android text assertion](docs/images/studio-lab-run-matrix.webp)
+
+To reopen a report, use `result.runId` for `RUN_ID`. For a failure, copy the
+full `caseId` (including `#testId`) and `deviceId` from the same `result.cells`
+row. `triage` returns the failed step and available evidence paths relative to
+`runs/RUN_ID/` in the workspace.
+
+```sh
+vilox run get --run-id RUN_ID
+vilox run triage --run-id RUN_ID --cell-id 'CASE_ID/DEVICE_ID'
+```
+
+**Source builds ahead of v0.1.0** group [evidence by attempt](docs/cli-and-mcp.md#运行矩阵与历史).
+`matrix` summarizes each test and device, and `result.cells` lists the attempts.
+If `vilox help run triage` lists `--attempt`, append `--attempt 2` to inspect a second attempt.
+
+## CI
+
+On a Mac runner, prepare the workspace, device, and app as above. Set
+`VILOX_WORKSPACE` and save `report.json` as a job artifact. `--wait` exits
+with code 0 when it retrieves a terminal report, even for a failed test.
+Use `jq` to check every attempt and the cleanup fields reported by your build.
+
+```sh
+vilox run start --cases '["cases/example.vilox.ts"]' --device-ids '["DEVICE_ID"]' --wait > report.json &&
+  jq -e '.result.status == "passed"
+    and (.result.cells | length > 0 and all(.status == "passed"))
+    and (.run.captureCleanupErrors | length) == 0
+    and (.run.cleanupErrors | length) == 0
+    and .run.evidenceIncomplete != true' report.json
+```
+
+v0.1.0 reports `captureCleanupErrors`. The `main` source build reports
+`cleanupErrors` and `evidenceIncomplete`. The [workflow examples](.github/examples)
+use a registered workspace. For project-specific runs, enter the project name
+from `vilox.config.ts`.
+
+For Vilox contributions, [PR CI](.github/workflows/ci.yml) checks the repository
+layout, contracts, Engine, Worker, and Studio. The [release workflow](.github/workflows/release.yml)
+builds the full package on an Apple silicon runner. See [local checks](CONTRIBUTING.md#local-checks)
+and [device validation](CONTRIBUTING.md#verify-device-behavior).
 
 ## Community examples
 
@@ -142,15 +179,10 @@ has three cases for the Lab app (`dev.vilox.lab`).
 - [Dialog interaction](https://github.com/vilox-io/vilox-community/tree/main/cases/lab-overlay-dialog) locates a dialog and checks the confirmation result.
 - [Dataset login](https://github.com/vilox-io/vilox-community/tree/main/cases/lab-dataset-login) reads a nickname from the `sample-users` resource.
 
-In **0.1.0**, select your Lab workspace and open
+Select your Lab workspace and open
 **设置 → 目录源 → 接入 Vilox 社区** (Settings → Catalog sources → Connect to Vilox Community).
-Studio adds or reuses three read-only sources on `main` for plugins (`plugins/`),
-cases (`cases/`), and resources (`assets/`). It binds `vilox-community-cases`
-only if the selected workspace has no case source. Install plugins separately
-from the marketplace.
-
-On **v0.0.9**, [add the sources manually](https://github.com/vilox-io/vilox-community#use-this-repository-as-a-catalog-source)
-and select the case source under [用例中心绑定](docs/catalog-sources.md#用例中心绑定).
+Studio adds or reuses the plugin, case, and resource sources. It binds the
+[community case source](docs/catalog-sources.md#用例中心绑定) only if the workspace has none.
 
 ## Capture and Mock
 
@@ -172,16 +204,12 @@ Studio, the CLI, and MCP share a local Engine and workspace files. Use
 
 ## Updates
 
-The v0.0.8 and v0.0.9 installers copied a standalone CLI. Updating the runtime
-can leave that CLI on its old version. To switch to the managed launcher on
-`main`, set `VILOX_BIN` to an empty directory outside the runtime and
-[rerun the official installer once](packaging/upgrade.md#migrate-a-standalone-cli-once).
-Look for `installed with the managed launcher` in its output. Put the new
-directory first on `PATH` and check `command -v vilox` and `vilox version`.
+Use `vilox update` with the managed launcher. After an update, check
+`vilox version`, prepare the device again, and restart any open MCP process.
+For a standalone CLI, [migrate once](packaging/upgrade.md#migrate-a-standalone-cli-once)
+and check `command -v vilox`. For `ENGINE_HANDSHAKE_FAILED`, [check the CLI and Engine](docs/troubleshooting.md#engine_handshake_failed).
 
-Use `vilox update` for future releases. Set your MCP host's command to the
-launcher's absolute path with `mcp` as its argument. Restart the MCP process
-after updating. For `ENGINE_HANDSHAKE_FAILED`, [check the CLI and Engine](docs/troubleshooting.md#engine_handshake_failed).
+<a id="install-from-source"></a>
 
 ## Build from source
 
@@ -210,7 +238,7 @@ Choose one build. The build replaces its `--output` directory.
 python3 packaging/plugin.py build --output .checks/plugin-candidate --unsigned
 ```
 
-**Development build with Lab** (new source only)
+**Development build with Lab**
 
 The [Lab build](lab/README.md#build-the-demo-apps) also needs Swift 6.1+ and
 `xcodegen` on `PATH`. Package the three simulator apps and case in a new or empty

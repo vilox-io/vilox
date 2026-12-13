@@ -25,9 +25,9 @@ the repository root.
 | iOS (`device/ios/`) | Xcode and iOS Simulator SDK | `xcodebuild -project Vilox.xcodeproj -scheme ViloxAutomation -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= build-for-testing` |
 | HarmonyOS (repository root) | DevEco Studio and OpenHarmony SDK | `python3 scripts/build-harmony.py --target default` and `python3 scripts/build-harmony.py --target ohosTest` |
 
-After editing `contracts/*.schema.json` or device sources, regenerate from
-the root before building (Python 3.12+ and Go for `gofmt`). Run the check
-separately and confirm exit code 0.
+After editing `contracts/schema.json`, `contracts/*.schema.json`, or device
+sources, regenerate from the root before building (Python 3.12+ and Go for
+`gofmt`). Run the check separately and confirm exit code 0.
 
 ```sh
 python3 contracts/generate.py
@@ -68,7 +68,8 @@ vilox workspace list
 
 Check that `daemon.phase` is `ready`, `version` matches `runtime.version`
 and `runtime.buildId` matches `buildId` in `.checks/plugin-candidate/build-receipt.json`.
-Select the workspace rooted at this repository's `lab/`,
+[Register this checkout's `lab/` directory](lab/README.md#register-this-lab-directory)
+once as **Vilox Lab**. Select that workspace by its `root`,
 [prepare the device again](lab/README.md#prepare-the-device) and rerun the affected files.
 
 ## Pull requests
@@ -89,5 +90,5 @@ affected code. Use sanitized reproductions when sharing logs or run evidence.
 
 ## Releasing
 
-Maintainers can [promote a verified candidate or publish a new build by tag](docs/releasing.md).
+Maintainers can [promote a candidate after device acceptance](docs/releasing.md).
 Tag the same commit as `engine/vX.Y.Z` for Go consumers.

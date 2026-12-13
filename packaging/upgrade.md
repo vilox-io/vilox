@@ -168,8 +168,8 @@ Vilox prompts again after the migration.
 Release publishing has two operator-controlled stages. A manual workflow run
 with empty inputs builds candidate assets on the default branch and uploads
 them as an Actions artifact. It sets no tag. After the exact artifact is
-verified and accepted, a second manual run promotes those same bytes by run ID
-and SHA-256. The promotion job creates the release tag with `GITHUB_TOKEN`.
+verified and accepted, a second manual run promotes those same bytes by run ID,
+SHA-256, and a device acceptance summary. The promotion job creates the release tag with `GITHUB_TOKEN`.
 
 Start the candidate build and record the run ID from GitHub Actions. When
 selecting a run from the list, match the dispatch time, actor, branch, and
@@ -200,10 +200,9 @@ named for the same full source SHA into a fresh directory:
 ```sh
 gh run watch "$RUN_ID" --repo vilox-io/vilox --exit-status
 STAGE="$(mktemp -d "${TMPDIR:-/tmp}/vilox-release-candidate.XXXXXXXX")"
-ARTIFACT_DIR="$STAGE/assets"
-mkdir "$ARTIFACT_DIR"
+ARTIFACT_DIR="$STAGE/release"
 gh run download "$RUN_ID" --repo vilox-io/vilox \
-  --name "vilox-release-$SOURCE_SHA" --dir "$ARTIFACT_DIR"
+  --name "vilox-release-$SOURCE_SHA" --dir "$STAGE"
 ```
 
 Verify the signature, exactly four release files, the update descriptor, and
@@ -230,13 +229,34 @@ from the verified archive payload only in isolated runtime and state
 directories, run device acceptance on that installation, and record the
 managed runtime's `active.json` `version`, `buildId`, and `installationId`.
 
+Run the full Lab suite with `lab/run.py` on the verified installation. Include
+all test files and one simulator and one physical device for each platform in
+a single invocation. Set `LAB_REPORT` to the JSON file produced by `--output`.
+The candidate's Worker collects the complete Lab test inventory into
+`lab-cases.json` alongside the `release/` directory. Generate the summary
+against that list. Every case and device pair must have a passing matrix
+entry and all its numbered attempts, with overlapping device execution windows.
+
+```sh
+python3 packaging/acceptance.py summary --verify "$STAGE/verify.json" \
+  --suite "$STAGE/lab-cases.json" \
+  --report "$LAB_REPORT" > "$STAGE/acceptance.json"
+```
+
+The summary carries the run ID, six device roles, case and pass counts, build
+ID and archive digest. Keep the raw run directory for review. The workflow
+checks the maintainer-supplied summary against the signed candidate and records
+the accepted run in the Actions job summary. It cannot independently attest to
+the underlying device execution.
+
 After device acceptance and explicit release approval, promote the same
 candidate bytes while the default branch still points at the accepted source
 commit:
 
 ```sh
 gh workflow run release.yml --ref main --repo vilox-io/vilox \
-  -f candidate_run_id="$RUN_ID" -f candidate_sha256="$CANDIDATE_SHA256"
+  -f candidate_run_id="$RUN_ID" -f candidate_sha256="$CANDIDATE_SHA256" \
+  -F acceptance=@"$STAGE/acceptance.json"
 ```
 
 When promotion completes, verify the exact tag recorded at acceptance time
@@ -278,7 +298,7 @@ python3 packaging/release.py sign \
   --signing-key ~/vilox-release-signing-key.pem
 ```
 
-The workflow runs on `v*` tags that match the version in `.codex-plugin/plugin.json`.
+Dispatch the workflow on the default branch. The release version comes from `.codex-plugin/plugin.json`.
 Python, Go, Node, and the source checks can run on the GitHub-hosted `macos-15` image, as
 they do in CI. The complete payload uses a self-hosted Apple silicon Mac labeled
 `vilox-release`. Provision it with:
