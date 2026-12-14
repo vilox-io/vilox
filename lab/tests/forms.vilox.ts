@@ -5,6 +5,7 @@ import { formAccount } from './accounts';
 // Login & Forms traps: CJK/emoji/combining text, 2000-char limit, password, IME punctuation.
 
 test('表单：中文、emoji 与组合字符原样回显并按 UTF-16 计数', {
+  network: { proxyOptional: true },
   requires: { echo: 'ui', length: 'ui', readback: 'value' },
 }, async context => {
   await open(context, 'login');
@@ -18,6 +19,7 @@ test('表单：中文、emoji 与组合字符原样回显并按 UTF-16 计数', 
 });
 
 test('表单：2000 字上限丢弃第 2001 个字符', {
+  network: { proxyOptional: true },
   timeoutMs: 120000, requires: { full: 'ui', capped: 'ui' },
 }, async context => {
   await open(context, 'login');
@@ -35,6 +37,7 @@ test('表单：2000 字上限丢弃第 2001 个字符', {
 });
 
 test('表单：输入法改写标点时回显实际收到的值', {
+  network: { proxyOptional: true },
   requires: { punct: 'ui' },
 }, async context => {
   await open(context, 'login');
@@ -90,6 +93,7 @@ test('登录：密码错误显示服务端错误', {
 });
 
 test('表单：占位文本同值、完整长值、追加和清空互不混淆', {
+  network: { proxyOptional: true },
   timeoutMs: 90000,
   requires: { placeholder: 'value', echo: 'ui', long: 'value', appended: 'value', cleared: 'value' },
 }, async context => {
@@ -108,6 +112,7 @@ test('表单：占位文本同值、完整长值、追加和清空互不混淆',
 });
 
 test('表单：真实焦点、启用状态、原生几何与元素截图', {
+  network: { proxyOptional: true },
   requires: { echo: 'ui', value: 'value', enabled: 'value', focused: 'value', bounds: 'value', image: 'value' },
 }, async context => {
   await open(context, 'login');
@@ -127,6 +132,7 @@ test('表单：真实焦点、启用状态、原生几何与元素截图', {
 });
 
 test('表单：原生勾选与取消重复调用保持同一状态', {
+  network: { proxyOptional: true },
   requires: { count: 'value', initial: 'ui', checked: 'ui', unchecked: 'ui' },
 }, async context => {
   await open(context, 'login');

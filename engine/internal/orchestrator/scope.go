@@ -69,20 +69,6 @@ func networkRules(ctx context.Context, d workersup.Definition, t workersup.Manif
 	return rules, nil
 }
 
-// captureInUse reports whether one cell's declared behavior needs the proxy to
-// decrypt TLS: declared mock scopes, network facts, capture hosts and network
-// environment overrides all imply capture. A cell with none of those only uses
-// the UI and must run without the capture CA.
-func captureInUse(w contracts.Workspace, t workersup.ManifestTest, rules []netplane.Rule) bool {
-	if len(rules) > 0 || testCaptureDeclared(t) {
-		return true
-	}
-	if len(w.CaptureHosts) > 0 || networkEnvironmentEffective(w.NetworkEnvironment) {
-		return true
-	}
-	return false
-}
-
 func testCaptureDeclared(t workersup.ManifestTest) bool {
 	if t.Options.Network.Scope != "" || networkEnvironmentEffective(t.Options.Network.Environment) {
 		return true
@@ -107,38 +93,23 @@ func networkEnvironmentEffective(environment *contracts.NetworkEnvironment) bool
 		(len(environment.HostsOverrides) != 0 || len(environment.RequestHeaderOverrides) != 0 || len(environment.UpstreamCAs) != 0)
 }
 
-// batchCaptureInUse reports whether any runnable cell of this device batch
-// needs the capture plane. Capture is batch-scoped — one device proxy, reverse
-// forward and Mac system proxy per batch — so a single network-dependent cell
-// is enough to require the session for the whole batch. Only a batch whose
-// every cell uses nothing but the UI may run without taking over the proxy.
-//
-// The decision intentionally does not compile every cell's scoped mock rules:
-// Network.Scope is itself the declaration that this cell consumes those rules,
-// and collection has already rejected a missing scope. Manifest signals decide
-// only the per-cell part; workspace capture hosts, enabled scene rules and
-// effective environment overrides come from netplane's durable configuration
-// loader so the batch uses the same facts capture startup would use.
+// Decide once per device, before any app can send its first request. An
+// optional test may share a proxy with other tests, but never requires one
+// solely because its workspace has capture URLs or environment overrides.
 func batchCaptureInUse(ctx context.Context, n *netplane.Netplane, deviceID string, batch []*queuedCell) (bool, error) {
-	if n == nil {
-		return false, nil
-	}
 	if n.DeviceProxy(deviceID) != "" {
 		return true, nil
 	}
-	configured, err := n.RunCaptureConfigured(ctx, batch[0].state.workspace)
-	if err != nil {
-		return false, err
-	}
-	if configured {
-		return true, nil
-	}
+	inheritWorkspace := false
 	for _, item := range batch {
 		if testCaptureDeclared(item.test) {
 			return true, nil
 		}
+		if !item.test.Options.Network.ProxyOptional {
+			inheritWorkspace = true
+		}
 	}
-	return false, nil
+	return n.RunCaptureConfigured(ctx, batch[0].state.workspace, inheritWorkspace)
 }
 
 func substitute(v any, vars map[string]any) (any, error) {

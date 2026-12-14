@@ -16,14 +16,22 @@ type Instance struct {
 	OperatorSocket  string `json:"operatorSocket"`
 	PID             int    `json:"pid"`
 	StartedAt       string `json:"startedAt"`
+	Version         string `json:"version,omitempty"`
+	BuildID         string `json:"buildId,omitempty"`
 	ProtocolVersion string `json:"protocolVersion"`
 	SchemaHash      string `json:"schemaHash"`
 	Phase           string `json:"phase"`
 	WebURL          string `json:"webURL,omitempty"`
 }
+type RuntimeSelection struct {
+	Version        string `json:"version"`
+	BuildID        string `json:"buildId"`
+	InstallationID string `json:"installationId"`
+}
 type Status struct {
 	Instance
-	InFlight int `json:"inFlight"`
+	InFlight int               `json:"inFlight"`
+	Selected *RuntimeSelection `json:"selected,omitempty"`
 }
 type Lifecycle struct {
 	mu         sync.Mutex
@@ -80,8 +88,17 @@ func (c *Lifecycle) Begin(allowClosing bool) (func(), error) {
 }
 func (c *Lifecycle) Status() Status {
 	c.mu.Lock()
-	defer c.mu.Unlock()
-	return Status{Instance: c.instance, InFlight: c.inflight}
+	status := Status{Instance: c.instance, InFlight: c.inflight}
+	c.mu.Unlock()
+	var installed Installed
+	if err := c.paths.Read("active", &installed); err == nil {
+		status.Selected = &RuntimeSelection{
+			Version:        installed.Version,
+			BuildID:        installed.BuildID,
+			InstallationID: installed.InstallationID,
+		}
+	}
+	return status
 }
 
 // QuietFor is Idle with the settle window honestly measured: true only when

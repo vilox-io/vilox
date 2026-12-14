@@ -16,6 +16,8 @@ export interface TestOptions {
   platforms?: string[];
   runtimeKinds?: Array<"physical" | "simulator">;
   network?: {
+    /** Allow a batch of local UI tests to run without the workspace proxy. */
+    proxyOptional?: boolean;
     scope?: string;
     environment?: NetworkEnvironment;
     vars?:

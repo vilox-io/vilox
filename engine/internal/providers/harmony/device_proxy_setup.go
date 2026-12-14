@@ -864,10 +864,10 @@ func (p *Provider) selectProxyMode(ctx context.Context, d contracts.Device, cand
 	return errors.New("HARMONY_PROXY_MODE_NOT_FOUND")
 }
 
-func (p *Provider) saveProxyPage(ctx context.Context, d contracts.Device) (bool, error) {
+func (p *Provider) saveProxyPage(ctx context.Context, d contracts.Device) (bool, []wlanNode, error) {
 	nodes, err := p.settingsTreeClean(ctx, d)
 	if err != nil {
-		return false, err
+		return false, nil, err
 	}
 	button := findClickableIDSuffix(nodes, saveButtonID)
 	if button == nil {
@@ -888,13 +888,13 @@ func (p *Provider) saveProxyPage(ctx context.Context, d contracts.Device) (bool,
 		}
 	}
 	if button == nil {
-		return false, errors.New("HARMONY_PROXY_SAVE_NOT_FOUND")
+		return false, nil, errors.New("HARMONY_PROXY_SAVE_NOT_FOUND")
 	}
 	tapErr := p.settingsTapNode(ctx, d, *button)
 	if tapErr != nil {
 		var commandErr *providers.CommandError
 		if !errors.As(tapErr, &commandErr) || commandErr.ExitCode < 0 && commandErr.Signal == nil {
-			return false, fmt.Errorf("HARMONY_PROXY_SAVE_NOT_DISPATCHED: %w", tapErr)
+			return false, nil, fmt.Errorf("HARMONY_PROXY_SAVE_NOT_DISPATCHED: %w", tapErr)
 		}
 	}
 	savedPage := func(nodes []wlanNode) bool {
@@ -902,16 +902,22 @@ func (p *Provider) saveProxyPage(ctx context.Context, d contracts.Device) (bool,
 		return page == "detail" || page == "wlan_list"
 	}
 	if d.Kind == "physical" && providers.WirelessNetworkAddress(d.DebugTarget) {
-		err = p.awaitWirelessSave(ctx, d, tapErr, savedPage)
+		nodes, err = p.awaitWirelessSave(ctx, d, tapErr, savedPage)
 	} else if tapErr == nil {
-		_, err = p.awaitSettings(ctx, d, savedPage)
+		nodes, err = p.awaitSettings(ctx, d, savedPage)
 	} else {
 		err = tapErr
 	}
 	if err != nil {
-		return true, fmt.Errorf("HARMONY_PROXY_SAVE_UNCONFIRMED: %w", err)
+		return true, nil, fmt.Errorf("HARMONY_PROXY_SAVE_UNCONFIRMED: %w", err)
 	}
-	return true, nil
+	if nodes == nil || !savedPage(nodes) {
+		nodes, err = p.settingsTreeClean(ctx, d)
+		if err != nil {
+			return true, nil, fmt.Errorf("HARMONY_PROXY_SAVE_UNCONFIRMED: %w", err)
+		}
+	}
+	return true, nodes, nil
 }
 
 // fillProxyInputs leaves other Manual settings alone and only edits fields
@@ -1022,6 +1028,17 @@ func (p *Provider) readProxyOnWLAN(ctx context.Context, d contracts.Device, expe
 	return state, nil
 }
 
+func (p *Provider) readSavedProxy(ctx context.Context, d contracts.Device, nodes []wlanNode, network string) (wlanProxyState, error) {
+	if connectedNetworkDetail(nodes, network) {
+		state, err := p.openWLANProxy(ctx, d)
+		if err != nil {
+			return wlanProxyState{}, fmt.Errorf("HARMONY_PROXY_VALUE_UNVERIFIED: %w", err)
+		}
+		return state, nil
+	}
+	return p.readProxyOnWLAN(ctx, d, network)
+}
+
 // writeWLANProxy saves once and reopens the sheet to prove the committed state.
 // It flags errors for which Save could have reached Settings without a readback.
 func (p *Provider) writeWLANProxy(ctx context.Context, d contracts.Device, network string, current, next wlanProxyState) (bool, error) {
@@ -1050,16 +1067,11 @@ func (p *Provider) writeWLANProxy(ctx context.Context, d contracts.Device, netwo
 	if draft != next {
 		return false, errors.New("HARMONY_PROXY_VALUE_MISMATCH")
 	}
-	if dispatched, err := p.saveProxyPage(ctx, d); err != nil {
+	dispatched, savedPage, err := p.saveProxyPage(ctx, d)
+	if err != nil {
 		return dispatched, err
 	}
-	var saved wlanProxyState
-	nodes, err = p.settingsTreeClean(ctx, d)
-	if err == nil && connectedNetworkDetail(nodes, network) {
-		saved, err = p.openWLANProxy(ctx, d)
-	} else if err == nil {
-		saved, err = p.readProxyOnWLAN(ctx, d, network)
-	}
+	saved, err := p.readSavedProxy(ctx, d, savedPage, network)
 	if err != nil {
 		if errors.Is(err, errWLANProxyRestoreNetworkChanged) {
 			return false, err

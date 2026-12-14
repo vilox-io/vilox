@@ -14,7 +14,7 @@ import (
 // network environment object only clears inherited settings and is not a
 // capture requirement. Enabled scene rules are capture requirements because
 // their selected responses must intercept matching traffic.
-func (n *Netplane) RunCaptureConfigured(ctx context.Context, workspace string) (bool, error) {
+func (n *Netplane) RunCaptureConfigured(ctx context.Context, workspace string, inheritWorkspace bool) (bool, error) {
 	if n == nil || n.capture == nil || workspace == "" {
 		return false, nil
 	}
@@ -24,7 +24,13 @@ func (n *Netplane) RunCaptureConfigured(ctx context.Context, workspace string) (
 	}
 	n.capture.mu.Lock()
 	defer n.capture.mu.Unlock()
-	if len(state.hosts) != 0 || len(state.sceneRules) != 0 {
+	if len(state.sceneRules) != 0 {
+		return true, nil
+	}
+	if !inheritWorkspace {
+		return false, nil
+	}
+	if len(state.hosts) != 0 {
 		return true, nil
 	}
 	environment := state.environment

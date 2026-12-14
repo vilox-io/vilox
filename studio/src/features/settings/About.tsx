@@ -14,6 +14,16 @@ function phaseLabel(phase?: string) {
   return "空闲";
 }
 
+function updateLabel(update: UpdateStatus | undefined, loading: boolean) {
+  if (loading) return "正在读取更新状态";
+  if (!update) return "更新状态未知";
+  if (update.state === "ready") return "新版本待生效 " + (update.version ?? "");
+  if (update.state === "checking") return "正在检查更新";
+  if (update.state === "downloading") return "正在下载更新";
+  if (update.state === "blocked") return "有会话在跑，更新待生效";
+  return "未检查更新";
+}
+
 export function About() {
   const { online, setError } = useStudio();
   const [status, setStatus] = useState<EngineStatusView>();
@@ -84,17 +94,7 @@ export function About() {
                   <span className="settings-row-title">Vilox Studio</span>
                   <span className="settings-row-note">v{pkg.version}</span>
                 </div>
-                {update && update.state !== "idle" ? (
-                  <span className="settings-row-note">
-                    {update.state === "ready" ? "新版本待生效 " + (update.version ?? "")
-                      : update.state === "checking" ? "正在检查更新"
-                      : update.state === "downloading" ? "正在下载更新"
-                      : update.state === "blocked" ? "有会话在跑,更新待生效"
-                      : ""}
-                  </span>
-                ) : (
-                  <span className="settings-row-note">已是最新</span>
-                )}
+                <span className="settings-row-note">{updateLabel(update, loading)}</span>
               </div>
             </div>
           </div>
@@ -117,6 +117,20 @@ export function About() {
             </div>
           </div>
           <dl className="settings-definition">
+            <div>
+              <dt>运行中 Engine</dt>
+              <dd>
+                <code>{status?.version || "—"}</code>
+                {status?.buildId && <> · Build <code>{status.buildId}</code></>}
+              </dd>
+            </div>
+            <div>
+              <dt>已选 Runtime</dt>
+              <dd>
+                <code>{status?.selected?.version || "—"}</code>
+                {status?.selected?.buildId && <> · Build <code>{status.selected.buildId}</code></>}
+              </dd>
+            </div>
             <div>
               <dt>协议版本</dt>
               <dd>{status?.protocolVersion ?? "—"}</dd>

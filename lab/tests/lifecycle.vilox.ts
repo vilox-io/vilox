@@ -2,6 +2,7 @@ import { expect, test } from '@vilox/test';
 import { id, launchArguments, open } from './lab';
 
 test('生命周期：前后台切换计数，冷启动计数递增', {
+  network: { proxyOptional: true },
   requires: { resumed: 'ui', cold: 'value' },
 }, async context => {
   const run = await open(context, 'lifecycle');
@@ -18,6 +19,7 @@ test('生命周期：前后台切换计数，冷启动计数递增', {
 });
 
 test('生命周期：崩溃触发后以新的进程代际恢复', {
+  network: { proxyOptional: true },
   requires: { generation: 'value', crashSource: 'ui', relaunched: 'ui' },
 }, async context => {
   const run = await open(context, 'lifecycle');

@@ -10215,6 +10215,10 @@
     "network": {
      "type": "object",
      "properties": {
+      "proxyOptional": {
+       "type": "boolean",
+       "description": "A batch containing only opted-in tests can skip workspace proxy setup. Active capture, scene rules and explicit network requirements take precedence."
+      },
       "scope": {
        "type": "string"
       },
@@ -11830,6 +11834,27 @@
    ],
    "additionalProperties": false
   },
+  "RuntimeSelection": {
+   "type": "object",
+   "description": "Runtime identity currently selected by active.json. During an update handover this can differ from the Engine process identity until the running process is replaced.",
+   "properties": {
+    "version": {
+     "type": "string"
+    },
+    "buildId": {
+     "type": "string"
+    },
+    "installationId": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "version",
+    "buildId",
+    "installationId"
+   ],
+   "additionalProperties": false
+  },
   "EngineStatus": {
    "type": "object",
    "properties": {
@@ -11851,6 +11876,14 @@
     "startedAt": {
      "type": "string"
     },
+    "version": {
+     "type": "string",
+     "description": "Version of the Engine process serving this response. Empty when the Engine runs from an unpackaged development build."
+    },
+    "buildId": {
+     "type": "string",
+     "description": "Build ID of the Engine process serving this response. Empty when the Engine runs from an unpackaged development build."
+    },
     "protocolVersion": {
      "type": "string"
     },
@@ -11868,6 +11901,10 @@
     },
     "inFlight": {
      "type": "integer"
+    },
+    "selected": {
+     "$ref": "#/$defs/RuntimeSelection",
+     "description": "Runtime currently selected by active.json. This can differ from the running process during an update handover."
     }
    },
    "required": [

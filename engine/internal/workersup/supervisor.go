@@ -29,9 +29,10 @@ type ManifestTest struct {
 		Platforms    []string          `json:"platforms"`
 		RuntimeKinds []string          `json:"runtimeKinds"`
 		Network      struct {
-			Scope       string                        `json:"scope"`
-			Vars        map[string]any                `json:"vars"`
-			Environment *contracts.NetworkEnvironment `json:"environment,omitempty"`
+			ProxyOptional bool                          `json:"proxyOptional,omitempty"`
+			Scope         string                        `json:"scope"`
+			Vars          map[string]any                `json:"vars"`
+			Environment   *contracts.NetworkEnvironment `json:"environment,omitempty"`
 		} `json:"network"`
 		TimeoutMs int `json:"timeoutMs"`
 	} `json:"options"`

@@ -1,17 +1,21 @@
 # 第一次用 Vilox 跑用例
 
-[安装发布版](../README.zh-CN.md#安装发布版)需要 Apple 芯片的 Mac 和 OpenSSL 3 或更新版本。安装后在终端执行以下命令。
+[安装发布版](../README.zh-CN.md#安装发布版)需要 Apple 芯片的 Mac 和 OpenSSL 3 或更新版本。
+`PATH` 中没有 OpenSSL 3 时，先按 README 安装 Homebrew 和 OpenSSL。安装后在终端执行以下命令。
 
 ```sh
+command -v vilox
 vilox version
 vilox web open
 ```
 
-`vilox version` 显示 `version`（CLI）、`runtime.version` 和 `runtime.buildId`。`vilox web open` 在浏览器中打开 Studio。本文档跟随 `main` 更新，安装器会取得最新公开稳定版，版本专属步骤见对应发布标签。
+`command -v vilox` 应指向安装器放在 `$VILOX_BIN` 或 `$HOME/.local/bin` 中的受管启动器。
+`vilox version` 显示 `version`（CLI）、`runtime.version` 和 `runtime.buildId`。`vilox web open` 在浏览器中打开 Studio。
+本文档跟随 `main` 更新，安装器会取得最新公开稳定版，版本专属步骤见对应发布标签。
 
 发布包自带 Lab 工作区，可在 Studio [运行示例](#运行示例)、预览报告或[一键接入社区](#社区示例与目录源)。[从源码构建](../README.zh-CN.md#源码构建)时，先单独打包示例，再用 `--example-workspace DIR` 将它加入开发包。
 
-已有 v0.0.8 或 v0.0.9 独立 CLI 时，指定 Runtime 之外的空目录作为 `VILOX_BIN`，[重跑一次安装器](troubleshooting.md#迁移旧版独立-cli)。之后用 `vilox update` 升级。
+升级或迁移已有安装，见[升级说明](../README.zh-CN.md#升级)。
 
 ## 准备模拟器
 

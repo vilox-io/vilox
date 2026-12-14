@@ -29,33 +29,7 @@ type Provider struct {
 }
 
 func (p *Provider) ObserveCandidate(ctx context.Context, d contracts.Device, selector contracts.Selector) (providers.RawObservation, error) {
-	wanted := map[string]bool{"visible": true}
-	var collect func(any)
-	collect = func(value any) {
-		switch value := value.(type) {
-		case map[string]any:
-			for key, child := range value {
-				switch key {
-				case "text", "label", "placeholder", "checked", "focused", "selected", "clickable":
-					wanted[key] = true
-				case "hasText", "hasNotText":
-					wanted["text"] = true
-				}
-				collect(child)
-			}
-		case []any:
-			for _, child := range value {
-				collect(child)
-			}
-		}
-	}
-	collect(selector)
-	fields := make([]string, 0, len(wanted))
-	for _, field := range []string{"visible", "text", "label", "placeholder", "checked", "focused", "selected", "clickable"} {
-		if wanted[field] {
-			fields = append(fields, field)
-		}
-	}
+	fields := providers.CandidateFields(selector, "text", "label", "placeholder", "checked", "focused", "selected", "clickable")
 	return p.Registry.ObserveCandidate(ctx, d, selector, fields)
 }
 

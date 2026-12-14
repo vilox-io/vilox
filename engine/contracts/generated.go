@@ -4,7 +4,7 @@ package contracts
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "a0d151d44f25f6a23c250a5711f28fde713d59edd89f8913f2bc0572f5315f44"
+const SchemaHash = "1947127489349131dc549ccbff94f61f82511d54336e5bb382a6ca508663ecbf"
 const NativeSchemaHash = "cb3f1d2311a4bfcf57366e80e6661033ca3b3861ab6c1cdf404ca95c09dd1f01"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
@@ -1103,18 +1103,21 @@ type DiscoveryFailure struct {
 	Message     string `json:"message"`
 }
 type EngineStatus struct {
-	RuntimeID       string `json:"runtimeId"`
-	StoreID         string `json:"storeId"`
-	StateRoot       string `json:"stateRoot"`
-	Socket          string `json:"socket"`
-	OperatorSocket  string `json:"operatorSocket"`
-	StartedAt       string `json:"startedAt"`
-	ProtocolVersion string `json:"protocolVersion"`
-	SchemaHash      string `json:"schemaHash"`
-	Phase           string `json:"phase"`
-	WebURL          string `json:"webURL,omitempty,omitzero"`
-	Pid             int64  `json:"pid"`
-	InFlight        int64  `json:"inFlight"`
+	RuntimeID       string           `json:"runtimeId"`
+	StoreID         string           `json:"storeId"`
+	StateRoot       string           `json:"stateRoot"`
+	Socket          string           `json:"socket"`
+	OperatorSocket  string           `json:"operatorSocket"`
+	StartedAt       string           `json:"startedAt"`
+	Version         string           `json:"version,omitempty,omitzero"`
+	BuildID         string           `json:"buildId,omitempty,omitzero"`
+	ProtocolVersion string           `json:"protocolVersion"`
+	SchemaHash      string           `json:"schemaHash"`
+	Phase           string           `json:"phase"`
+	WebURL          string           `json:"webURL,omitempty,omitzero"`
+	Pid             int64            `json:"pid"`
+	InFlight        int64            `json:"inFlight"`
+	Selected        RuntimeSelection `json:"selected,omitempty,omitzero"`
 }
 type EnvVarEntry struct {
 	Value     string `json:"value"`
@@ -2503,6 +2506,11 @@ type RunSummary struct {
 	RerunResolution    RunRerunResolution `json:"rerunResolution,omitempty,omitzero"`
 	EvidenceIncomplete bool               `json:"evidenceIncomplete,omitempty,omitzero"`
 }
+type RuntimeSelection struct {
+	Version        string `json:"version"`
+	BuildID        string `json:"buildId"`
+	InstallationID string `json:"installationId"`
+}
 type ScreenTicket struct {
 	URL       string `json:"url"`
 	ExpiresAt string `json:"expiresAt"`
@@ -2884,4 +2892,4 @@ var Methods = map[string]MethodInfo{
 	"workspace.reveal":       {"view", true, false, "optional", "workspace reveal", "vilox_workspace", "view", "Open the registered workspace directory in Finder on the Engine Mac.", "rpc", false},
 }
 
-var NativeSourceHashes = map[string]string{"android": "0b9e8a065bd38836455260724df5d123f15eefc36b42b5b8b629ce8df06d7c5d", "ios": "b6cc09b3dae76bfad5a614ff8b296bcc4265feeefa7459d80877e8be6e53ecb8", "harmony": "1dec051a2c823f496183ec89f45ed9cf2b1f6a3ab7d300c8b113db2ef519e657"}
+var NativeSourceHashes = map[string]string{"android": "bd49409aeab1d0b55b6018d7c732010eefa768eb9c84127c90f8f8a1bc54e196", "ios": "739f805841c3c0db7bc0f7ea8e914b616edc453a472d5c5359d4821ac33a3fcd", "harmony": "307e4b4dfc82e2897a80e7c74053d636e2038123a9f93c00462b472b9ca74a0b"}

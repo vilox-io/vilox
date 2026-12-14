@@ -24,6 +24,13 @@ type Provider struct {
 	proxyPorts   map[string]int
 }
 
+func (p *Provider) ObserveCandidate(ctx context.Context, d contracts.Device, selector contracts.Selector) (providers.RawObservation, error) {
+	fields := providers.CandidateFields(selector,
+		"id", "text", "class", "package", "inputProtection", "enabled", "clickable", "checked",
+		"focused", "label", "placeholder", "hint", "role", "selected", "editable", "scrollable")
+	return p.Registry.ObserveCandidate(ctx, d, selector, fields)
+}
+
 func New(tool string, r *providers.AgentRegistry, executorArtifact string) *Provider {
 	p := &Provider{
 		PlatformProvider: &providers.PlatformProvider{Name: "android", Tool: tool, Registry: r},

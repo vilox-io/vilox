@@ -11,6 +11,7 @@ async function openOverlay(context: TestContext) {
 }
 
 test('遮挡处置：识别遮罩，按目标移除后重新定位并核对业务结果', {
+  network: { proxyOptional: true },
   requires: { blocker: 'ui', untouched: 'ui', handled: 'value', removed: 'value', counted: 'ui' },
 }, async context => {
   await openOverlay(context);
@@ -30,6 +31,7 @@ test('遮挡处置：识别遮罩，按目标移除后重新定位并核对业�
 
 // A persistent blocker must time out, keep the mask and leave the covered target untouched.
 test('持续阻挡：等待超时保留失败且不点击目标', {
+  network: { proxyOptional: true },
   requires: { blocker: 'ui', timedOut: 'value', untouched: 'ui', retained: 'ui' },
 }, async context => {
   await openOverlay(context);
@@ -56,6 +58,7 @@ test('持续阻挡：等待超时保留失败且不点击目标', {
 });
 
 test('独立续跑：重新进入后移除遮挡并核对点击业务结果', {
+  network: { proxyOptional: true },
   requires: { untouched: 'ui', removed: 'value', counted: 'ui' },
 }, async context => {
   await openOverlay(context);

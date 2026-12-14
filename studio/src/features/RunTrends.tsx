@@ -31,7 +31,7 @@ type TrendAttempt = {
 type TrendCell = {
   run: RunSummary;
   cell: RunCell;
-  cleanup: boolean;
+  cleanup: string[];
   attempts: TrendAttempt[];
   environmentKey: string;
   environmentLabel: string;
@@ -118,7 +118,9 @@ function durationRegression(segment: TrendCell[]): DurationRegression | undefine
 
 function rerunsRecovered(items: TrendCell[]) {
   const recovered: TrendCell[] = [];
-  const originalRuns = new Set(items.filter(item => !item.run.rerunOf).map(item => item.run.runId));
+  const originalRuns = new Set(items
+    .filter(item => !item.run.rerunOf)
+    .map(item => item.run.runId));
   for (const item of items) {
     if (!item.run.rerunOf || !originalRuns.has(item.run.rerunOf) || item.cell.status !== "passed") continue;
     const original = items.find(candidate => candidate.run.runId === item.run.rerunOf && needsRerun(candidate.cell.status));
@@ -192,13 +194,14 @@ function rowFacts(row: TrendRow) {
   const blocked = cells.filter(item => item.cell.status === "blocked").length;
   const interrupted = cells.filter(item => item.cell.status === "interrupted").length;
   const evidence = cells.filter(item => item.cell.evidenceIncomplete).length;
+  const cleanup = cells.filter(item => item.cleanup.length).length;
   const statuses = new Set(cells.map(item => item.cell.status));
   const durations = cells.flatMap(item => item.attempts.map(attempt => attempt.durationMs));
   const average = durations.length
     ? durations.reduce((total, value) => total + value, 0) / durations.length
     : undefined;
   return {
-    current, rounds, executions: durations.length, failures, unstable, blocked, interrupted, evidence,
+    current, rounds, executions: durations.length, failures, unstable, blocked, interrupted, evidence, cleanup,
     changed: statuses.size > 1,
     average,
   };
@@ -206,7 +209,7 @@ function rowFacts(row: TrendRow) {
 
 function isAttentionRow(row: TrendRow) {
   return Boolean(durationRegression(row.segments[0] ?? [])) || row.segments.some(segment => segment.some(item =>
-    needsRerun(item.cell.status) || item.cell.evidenceIncomplete || item.cleanup));
+    needsRerun(item.cell.status) || item.cell.evidenceIncomplete || item.cleanup.length));
 }
 
 function trendIdentity(cell: RunCell) {
@@ -221,13 +224,13 @@ function trendRows(details: Detail[], runs: RunSummary[]) {
     const { value } = detail;
     const run = byId.get(value.run.runId);
     if (!run) continue;
-    const environments = new Map<string, { environmentKey: string; environmentLabel: string; cleanup: boolean }>();
+    const environments = new Map<string, { environmentKey: string; environmentLabel: string; cleanup: string[] }>();
     for (const id of value.run.devices) {
       const facts = appEnvironment(value, id);
       environments.set(id, {
         environmentKey: facts.platform ? JSON.stringify(facts) : run.runId,
         environmentLabel: environmentLabel(facts),
-        cleanup: value.run.cleanupErrors?.some(issue => issue.deviceId === id) ?? false,
+        cleanup: value.run.cleanupErrors?.filter(issue => issue.deviceId === id).map(issue => issue.code) ?? [],
       });
     }
     const attemptsByCell = new Map<string, RunCell[]>();
@@ -288,7 +291,9 @@ function TrendMarker({ item, onOpen }: { item: TrendCell; onOpen: (runId: string
         ? `${item.cell.passedAttempts ?? 0}/${item.cell.attempts}`
         : item.attempts.length ? formatDuration(item.cell.durationMs) : ""}</span>
       {item.cell.evidenceIncomplete && <TriangleAlert size={12} strokeWidth={1.75} aria-label="证据不完整" />}
-      {item.cleanup && <span>清理异常</span>}
+      {item.cleanup.length > 0 && (
+        <span className="rt-cleanup" title={item.cleanup.join("\n")}>清理异常 · {item.cleanup[0]}</span>
+      )}
     </button>
   );
 }
@@ -400,6 +405,7 @@ function TrendRowView({
           {facts.blocked > 0 && <Badge tone="warn">{facts.blocked} 轮阻塞</Badge>}
           {facts.interrupted > 0 && <Badge tone="warn">{facts.interrupted} 轮中断</Badge>}
           {facts.evidence > 0 && <Badge tone="warn">{facts.evidence} 轮缺证</Badge>}
+          {facts.cleanup > 0 && <Badge tone="warn">{facts.cleanup} 轮清理异常</Badge>}
           {facts.changed && !facts.failures && !facts.unstable && !facts.blocked && !facts.interrupted && (
             <Badge tone="info">有变动</Badge>
           )}

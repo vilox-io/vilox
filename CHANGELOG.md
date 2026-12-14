@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.0 (unreleased)
+
+- Manage workspace storage and removal, inspect per-device timing and compare run outcomes in Studio.
+- Open Vilox Agent on Android, iOS and HarmonyOS to see the installed version and setup guidance. Android keeps a shortcut to battery settings.
+- Let local UI tests opt out of workspace proxy setup with `network.proxyOptional`. A device batch shares one proxy when any test needs capture or a mock scene is active.
+
 ## 0.2.1
 
 - On Android, account for keyboard resizing and temporary coverage when locating

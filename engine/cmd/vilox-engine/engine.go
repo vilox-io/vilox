@@ -314,7 +314,7 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 	if studio != nil {
 		browserURL = studio.URL
 	}
-	instance := runtimecontrol.Instance{RuntimeID: runtimecontrol.ID("runtime"), StoreID: storeIdentity.ID, StateRoot: c.root, Socket: c.socket, OperatorSocket: server.OperatorSocket, PID: os.Getpid(), StartedAt: store.Now(), Phase: "ready", ProtocolVersion: contracts.ProtocolVersion, SchemaHash: contracts.SchemaHash, WebURL: browserURL}
+	instance := runtimecontrol.Instance{RuntimeID: runtimecontrol.ID("runtime"), StoreID: storeIdentity.ID, StateRoot: c.root, Socket: c.socket, OperatorSocket: server.OperatorSocket, PID: os.Getpid(), StartedAt: store.Now(), Version: version, BuildID: buildID, Phase: "ready", ProtocolVersion: contracts.ProtocolVersion, SchemaHash: contracts.SchemaHash, WebURL: browserURL}
 	// The update loop watches the published pointer, never its own binary:
 	// vilox versions live in immutable trees, so "a newer build exists" is
 	// active.json naming another build. The loop runs for managed payloads.

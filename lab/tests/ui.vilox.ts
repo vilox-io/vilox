@@ -4,6 +4,7 @@ import { id, open } from './lab';
 // List, animation, overlay, duplicate, gesture, keyboard and delay traps.
 
 test('长列表：虚拟列表无限加载到第 999 行', {
+  network: { proxyOptional: true },
   timeoutMs: 340000, requires: { last: 'ui', selected: 'ui', footer: 'ui' },
 }, async context => {
   await open(context, 'list');
@@ -19,6 +20,7 @@ test('长列表：虚拟列表无限加载到第 999 行', {
 });
 
 test('长列表：横向嵌套滚动不影响纵向位置', {
+  network: { proxyOptional: true },
   requires: { card: 'ui', rowZero: 'ui' },
 }, async context => {
   await open(context, 'list');
@@ -30,6 +32,7 @@ test('长列表：横向嵌套滚动不影响纵向位置', {
 });
 
 test('长列表：下拉刷新重置并计数', {
+  network: { proxyOptional: true },
   requires: { refreshed: 'ui' },
 }, async context => {
   await open(context, 'list');
@@ -41,6 +44,7 @@ test('长列表：下拉刷新重置并计数', {
 });
 
 test('滚动：并排纵向容器使用相同文本，定向与反向滚动互不干扰', {
+  network: { proxyOptional: true },
   timeoutMs: 180000,
   requires: { leftEnd: 'ui', rightStart: 'ui', rightEnd: 'ui', leftStillEnd: 'ui', leftStart: 'ui', rightStillEnd: 'ui' },
 }, async context => {
@@ -63,6 +67,7 @@ test('滚动：并排纵向容器使用相同文本，定向与反向滚动互�
 });
 
 test('动画：入场动画中的按钮旁有永久转圈，点击仍命中', {
+  network: { proxyOptional: true },
   requires: { tapped: 'ui', confirmed: 'ui' },
 }, async context => {
   await open(context, 'anim');
@@ -74,6 +79,7 @@ test('动画：入场动画中的按钮旁有永久转圈，点击仍命中', {
 });
 
 test('遮挡：等待临时遮罩消失后重新定位并点击', {
+  network: { proxyOptional: true },
   requires: { counted: 'ui' },
 }, async context => {
   await open(context, 'overlay');
@@ -86,6 +92,7 @@ test('遮挡：等待临时遮罩消失后重新定位并点击', {
 });
 
 test('弹层：对话框、底部弹层与自动消失的 Toast', {
+  network: { proxyOptional: true },
   requires: { dialog: 'ui', sheet: 'ui', toast: 'ui' },
 }, async context => {
   await open(context, 'overlay');
@@ -100,6 +107,7 @@ test('弹层：对话框、底部弹层与自动消失的 Toast', {
 });
 
 test('重名：10 个“删除”按作用域定位，动态 id 不可依赖', {
+  network: { proxyOptional: true },
   requires: { ambiguous: 'value', deleted: 'ui', remaining: 'ui' },
 }, async context => {
   await open(context, 'dup');
@@ -114,6 +122,7 @@ test('重名：10 个“删除”按作用域定位，动态 id 不可依赖', {
 });
 
 test('手势：拖拽排序把 A 放到 C 的位置', {
+  network: { proxyOptional: true },
   requires: { order: 'ui' },
 }, async context => {
   await open(context, 'gesture');
@@ -122,6 +131,7 @@ test('手势：拖拽排序把 A 放到 C 的位置', {
 });
 
 test('手势：捏合放大到 2.0', {
+  network: { proxyOptional: true },
   requires: { scale: 'ui' },
 }, async context => {
   await open(context, 'gesture');
@@ -130,6 +140,7 @@ test('手势：捏合放大到 2.0', {
 });
 
 test('手势：长按菜单与双击不被拆成两次单击', {
+  network: { proxyOptional: true },
   requires: { menu: 'ui', doubles: 'ui', singles: 'ui' },
 }, async context => {
   await open(context, 'gesture');
@@ -146,6 +157,7 @@ test('手势：长按菜单与双击不被拆成两次单击', {
 });
 
 test('键盘：键盘盖住输入框仍可输入，回车发送，收起键盘', {
+  network: { proxyOptional: true },
   requires: { keyboard: 'ui', sent: 'ui', hidden: 'ui', focus: 'ui' },
 }, async context => {
   await open(context, 'keyboard');
@@ -166,6 +178,7 @@ test('键盘：键盘盖住输入框仍可输入，回车发送，收起键盘',
 });
 
 test('随机延迟：每次 0–2 秒随机渲染，靠状态等待而非睡眠', {
+  network: { proxyOptional: true },
   requires: { first: 'ui', second: 'ui', third: 'ui' },
 }, async context => {
   await open(context, 'delay');

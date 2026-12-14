@@ -1145,7 +1145,7 @@ function RunDetail({
 }
 
 export default function RunsPage() {
-  const { workspace, workspaceInfo, online, route, reconnect, subscribeEngineEvents, setPage } = useStudio();
+  const { workspace, workspaceInfo, online, route, reconnect, subscribeEngineEvents, setPage, navigate } = useStudio();
   const [runs, setRuns] = useState<RunSummary[]>([]);
   const finishedRuns = useMemo(() => runs.filter(run => !isRunActive(run.status)), [runs]);
   const [caseIndex, setCaseIndex] = useState<Map<string, CaseSummary>>(new Map());
@@ -1409,6 +1409,7 @@ export default function RunsPage() {
   const counts = countCells(matrix.cells);
   const failedCells = matrix.cells.filter(cell => needsRerun(cell.status));
   const cleanupErrors = selectedRun?.cleanupErrors ?? [];
+  const firstEvidenceGap = matrix.cells.find(cell => cell.evidenceIncomplete);
   const statsRun: RunPlan = selectedRun ?? {
     runId: selectedRunId,
     kind: selectedSummary?.kind ?? "run",
@@ -1620,7 +1621,7 @@ export default function RunsPage() {
         )}
       </div>
 
-      <div className={"s4-runs-body" + (online ? "" : " is-offline")}>
+      <div className={"s4-runs-body" + (online ? "" : " is-offline") + (detailHidden ? " detail-hidden" : "")}>
         {!online ? (
           <EmptyState
             className="s4-runs-offline"
@@ -1712,12 +1713,24 @@ export default function RunsPage() {
                           const iosSimulator = snapshotDevice?.platform === "ios" && snapshotDevice.kind === "simulator";
                           return (
                             <span className="s4-run-cleanup-item" key={`${error.deviceId}:${error.resource}:${index}`}>
-                              <span className="s4-run-cleanup-device">
+                              <button
+                                type="button"
+                                className="s4-run-cleanup-device"
+                                aria-label={`${deviceName(error.deviceId, deviceList)} 本次运行耗时`}
+                                onClick={() => openDeviceTiming(error.deviceId)}
+                              >
                                 <strong>{deviceName(error.deviceId, deviceList)}</strong>
                                 <Badge tone="muted">{cleanupResourceLabel(error.resource)}</Badge>
                                 <code>{error.code}</code>
-                              </span>
+                              </button>
                               <small>{cleanupGuidance(error, iosSimulator)}</small>
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                onClick={() => navigate("devices", { deviceId: error.deviceId })}
+                              >
+                                设备
+                              </Button>
                             </span>
                           );
                         })}
@@ -1739,7 +1752,16 @@ export default function RunsPage() {
                   {counts.blocked > 0 && <span>{counts.blocked} 环境阻塞</span>}
                   {counts.interrupted > 0 && <span>{counts.interrupted} 已中断</span>}
                   {counts.cancelled > 0 && <span>{counts.cancelled} 已取消</span>}
-                  {counts.evidenceIncomplete > 0 && <span className="s4-evidence-gap">{counts.evidenceIncomplete} 格证据不完整</span>}
+                  {cleanupErrors.length > 0 && (
+                    <button type="button" className="s4-summary-action" onClick={() => openDeviceTiming(cleanupErrors[0].deviceId)}>
+                      {cleanupErrors.length} 项清理异常
+                    </button>
+                  )}
+                  {firstEvidenceGap && (
+                    <button type="button" className="s4-summary-action" onClick={() => openCell(selectedRunId, firstEvidenceGap)}>
+                      {counts.evidenceIncomplete} 格证据不完整
+                    </button>
+                  )}
                   <span>{counts.skipped} 跳过</span>
                   <span>{counts.running} 运行中</span>
                   <span>{counts.queued} 排队中</span>

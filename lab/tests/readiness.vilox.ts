@@ -10,6 +10,7 @@ async function start(context: TestContext, mode: string) {
 }
 
 test('动作就绪：无关动画持续运行时仍可完成普通点击', {
+  network: { proxyOptional: true },
   requires: { hit: 'ui', early: 'ui', blocker: 'ui', phase: 'ui' },
 }, async context => {
   await start(context, 'unrelated');
@@ -23,6 +24,7 @@ test('动作就绪：无关动画持续运行时仍可完成普通点击', {
 });
 
 test('动作就绪：移动目标结束后点击，实际处理器未提前触发', {
+  network: { proxyOptional: true },
   requires: { hit: 'ui', early: 'ui', blocker: 'ui', phase: 'ui' },
 }, async context => {
   await start(context, 'moving');
@@ -34,6 +36,7 @@ test('动作就绪：移动目标结束后点击，实际处理器未提前触�
 });
 
 test('动作就绪：延迟启用遵循原生 enabled 状态，不提前触发处理器', {
+  network: { proxyOptional: true },
   requires: { hit: 'ui', early: 'ui', blocker: 'ui', phase: 'ui' },
 }, async context => {
   await start(context, 'delayed');
@@ -45,6 +48,7 @@ test('动作就绪：延迟启用遵循原生 enabled 状态，不提前触发�
 });
 
 test('动作就绪：已知临时遮挡消失后重新定位，目标和阻挡层独立计数', {
+  network: { proxyOptional: true },
   requires: { hit: 'ui', early: 'ui', blocker: 'ui', phase: 'ui' },
 }, async context => {
   await start(context, 'overlay');

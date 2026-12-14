@@ -880,6 +880,35 @@ func (r *AgentRegistry) Observe(ctx context.Context, d contracts.Device, project
 	return result, finalErr
 }
 
+// CandidateFields returns the platform-specific projection for a visibility
+// check. Nested selectors can require fields on ancestors or descendants.
+func CandidateFields(selector contracts.Selector, supported ...string) []string {
+	wanted := make(map[string]bool)
+	var collect func(any)
+	collect = func(value any) {
+		switch node := value.(type) {
+		case map[string]any:
+			for key, child := range node {
+				wanted[key] = true
+				collect(child)
+			}
+		case []any:
+			for _, child := range node {
+				collect(child)
+			}
+		}
+	}
+	collect(selector)
+	wanted["text"] = wanted["text"] || wanted["hasText"] || wanted["hasNotText"]
+	fields := []string{"visible"}
+	for _, field := range supported {
+		if wanted[field] {
+			fields = append(fields, field)
+		}
+	}
+	return fields
+}
+
 func (r *AgentRegistry) ObserveCandidate(ctx context.Context, d contracts.Device, selector contracts.Selector, fields []string, options ...CaptureOptions) (RawObservation, error) {
 	followForeground := false
 	if len(options) != 0 {

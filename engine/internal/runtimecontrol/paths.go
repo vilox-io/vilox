@@ -120,11 +120,9 @@ func (p Paths) lock(ctx context.Context, name string, wait bool) (*Lock, error) 
 	if err := localipc.SecureDir(p.Root); err != nil {
 		return nil, err
 	}
-	// No O_CLOEXEC: the engine lock is the one descriptor a handover spawn
-	// passes to its child through ExtraFiles, so single ownership of the
-	// state directory survives the swap without a window. Other lock users
-	// are short-lived CLI processes whose children never outlive them.
-	flags := syscall.O_CREAT | syscall.O_RDWR | syscall.O_NOFOLLOW
+	// Only a handover explicitly transfers the lock via Cmd.ExtraFiles.
+	// A background tool such as adb must never outlive the Engine with its lock.
+	flags := syscall.O_CREAT | syscall.O_RDWR | syscall.O_NOFOLLOW | syscall.O_CLOEXEC
 	fd, err := syscall.Open(filepath.Join(p.Root, name+".lock"), flags, 0600)
 	if err != nil {
 		return nil, err

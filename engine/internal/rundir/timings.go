@@ -26,6 +26,13 @@ const (
 
 const timingsFile = "timings.json"
 
+// timingFileRow keeps the existing cumulative device timing fields and adds
+// individual samples for phases whose distributions are part of acceptance.
+type timingFileRow struct {
+	contracts.DeviceTiming
+	SamplesMs []int64 `json:"samplesMs,omitempty"`
+}
+
 func validTimingPhase(phase string) bool {
 	switch phase {
 	case TimingPrepare, TimingProxy, TimingLaunch, TimingObservation, TimingScreenshot, TimingTree, TimingCleanup, TimingBatch:
@@ -34,8 +41,17 @@ func validTimingPhase(phase string) bool {
 	return false
 }
 
+func collectTimingSamples(phase string) bool {
+	switch phase {
+	case TimingPrepare, TimingObservation, TimingScreenshot, TimingTree:
+		return true
+	}
+	return false
+}
+
 // RecordTiming adds one measured interval to the device's in-memory phase
-// total. The total is persisted by the next existing result.json write, never
+// total and optionally retains the interval for distribution analysis. The
+// archive is written by the next existing result.json write, never
 // synchronously on the measurement path.
 func (r *Run) RecordTiming(deviceID, phase string, durationMs int64) {
 	if r == nil || deviceID == "" || !validTimingPhase(phase) {
@@ -49,16 +65,25 @@ func (r *Run) RecordTiming(deviceID, phase string, durationMs int64) {
 	for i := range r.timings {
 		if r.timings[i].DeviceID == deviceID && r.timings[i].Phase == phase {
 			r.timings[i].DurationMs += durationMs
+			if collectTimingSamples(phase) {
+				r.timings[i].SamplesMs = append(r.timings[i].SamplesMs, durationMs)
+			}
 			return
 		}
 	}
-	r.timings = append(r.timings, contracts.DeviceTiming{DeviceID: deviceID, Phase: phase, DurationMs: durationMs})
+	row := timingFileRow{
+		DeviceTiming: contracts.DeviceTiming{DeviceID: deviceID, Phase: phase, DurationMs: durationMs},
+	}
+	if collectTimingSamples(phase) {
+		row.SamplesMs = []int64{durationMs}
+	}
+	r.timings = append(r.timings, row)
 }
 
-// ReadTimings reads one archived run's per-device phase totals without
-// opening the execution record. Missing means the run predates timing
-// collection; it is not reported as zero-duration work.
-func ReadTimings(workspaceRoot, runID string) ([]contracts.DeviceTiming, error) {
+// ReadTimings reads one archived run's per-device phase totals and optional
+// samples without opening the execution record. Missing means the run predates
+// timing collection; it is not reported as zero-duration work.
+func ReadTimings(workspaceRoot, runID string) ([]timingFileRow, error) {
 	if err := validRunID(runID); err != nil {
 		return nil, err
 	}
@@ -72,22 +97,22 @@ func ReadTimings(workspaceRoot, runID string) ([]contracts.DeviceTiming, error) 
 	return DecodeTimings(raw)
 }
 
-func DecodeTimings(raw []byte) ([]contracts.DeviceTiming, error) {
-	var timings []contracts.DeviceTiming
+func DecodeTimings(raw []byte) ([]timingFileRow, error) {
+	var rows []timingFileRow
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&timings); err != nil {
+	if err := decoder.Decode(&rows); err != nil {
 		return nil, errors.New("RUN_TIMINGS_INVALID")
 	}
 	if err := decoder.Decode(new(any)); err != io.EOF {
 		return nil, errors.New("RUN_TIMINGS_INVALID")
 	}
-	for _, timing := range timings {
-		if timing.DeviceID == "" || !validTimingPhase(timing.Phase) || timing.DurationMs < 0 {
+	for _, row := range rows {
+		if row.DeviceID == "" || !validTimingPhase(row.Phase) || row.DurationMs < 0 {
 			return nil, errors.New("RUN_TIMINGS_INVALID")
 		}
 	}
-	return timings, nil
+	return rows, nil
 }
 
 func (r *Run) writeTimingsLocked() error {
@@ -101,7 +126,7 @@ func (r *Run) writeTimingsLocked() error {
 	return writeFileAtomic(filepath.Join(r.dir, timingsFile), append(raw, '\n'))
 }
 
-func sortTimings(timings []contracts.DeviceTiming) {
+func sortTimings(timings []timingFileRow) {
 	sort.Slice(timings, func(i, j int) bool {
 		if timings[i].DeviceID == timings[j].DeviceID {
 			return timings[i].Phase < timings[j].Phase
@@ -222,9 +247,11 @@ func (r *Run) AdvanceDeviceBatch(deviceID, phase string) {
 		return
 	}
 	delete(r.batchByDevice, deviceID)
-	r.timings = append(r.timings, contracts.DeviceTiming{
-		DeviceID: deviceID, Phase: TimingBatch,
-		DurationMs: time.Since(batch.started).Round(time.Millisecond).Milliseconds(),
+	r.timings = append(r.timings, timingFileRow{
+		DeviceTiming: contracts.DeviceTiming{
+			DeviceID: deviceID, Phase: TimingBatch,
+			DurationMs: time.Since(batch.started).Round(time.Millisecond).Milliseconds(),
+		},
 	})
 }
 
@@ -240,7 +267,7 @@ func (r *Run) TimingSnapshot(stats []contracts.DeviceRunStats) []contracts.Devic
 	stages := make([]contracts.DeviceTiming, 0, len(r.timings))
 	for _, timing := range r.timings {
 		if timing.Phase != TimingBatch {
-			stages = append(stages, timing)
+			stages = append(stages, timing.DeviceTiming)
 		} else if row := rows[timing.DeviceID]; row != nil {
 			row.BatchDurationMs += timing.DurationMs
 		}

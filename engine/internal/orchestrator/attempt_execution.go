@@ -173,7 +173,7 @@ func (o *Orchestrator) ExecuteCell(ctx context.Context, job CellJob) error {
 		return nil
 	}
 	if o.Net != nil {
-		if captureInUse(c.workspace, c.test, rules) {
+		if o.Net.DeviceProxy(c.device.DeviceID) != "" {
 			if caReason := caNotInstalled(ctx, o.Net, c.device); caReason != "" {
 				reason = caReason
 				return nil

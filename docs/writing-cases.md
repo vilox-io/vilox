@@ -65,6 +65,7 @@ app: {
 - `test.each(rows)`：按行展开参数化用例，标题里的 `$name` 会被行值替换，行值同时出现在 `ctx.row`。
 - `beforeEach(fn)` / `afterEach(fn)`：当前文件的每条用例前后执行。也可以写成 `test.beforeEach` / `test.afterEach`。
 - 常用 `options`：`timeoutMs`（毫秒）、`platforms`（`['android','ios','harmony']` 子集）、`runtimeKinds`（`['physical','simulator']` 子集）、`requires`（面向读者的前置说明，不参与校验）、`network`（本格网络范围与变量）。
+- 只操作本地 UI、无需通过代理访问工作区后端的用例，可设置 `network: { proxyOptional: true }`。只有同一设备整批用例都允许跳过代理，且没有已开启的抓包、场景 Mock 或明确的网络需求时，Engine 才跳过工作区代理准备。需要采集启动请求的用例应保留默认行为。
 
 `timeoutMs` 未显式给出时，继承 `vilox.config.ts` 里 `run.timeouts.test`（`"30s"` 这类写法，`duration()` 支持 `ms`/`s`/`m`）；断言预算来自 `run.timeouts.assertion`。
 

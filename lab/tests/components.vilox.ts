@@ -18,6 +18,7 @@ async function seek(context: TestContext, target: string, container: string, dir
 }
 
 test('自绘：原生画布嵌入声明式 UI，点击与重置保留画面证据', {
+  network: { proxyOptional: true },
   requires: { tapped: 'ui', reset: 'ui' },
 }, async context => {
   await open(context, 'render');
@@ -30,6 +31,7 @@ test('自绘：原生画布嵌入声明式 UI，点击与重置保留画面证�
 });
 
 test('自绘：双图审查使用同次运行的点击前后观察', {
+  network: { proxyOptional: true },
   requires: {
     before: 'ui', after: 'ui',
     comparison: { source: 'visual', sourceStrength: 'model-review' },
@@ -53,6 +55,7 @@ test('自绘：双图审查使用同次运行的点击前后观察', {
 });
 
 test('组合控件：Tab、图片 Banner 与 BottomSheet 切换后保留状态', {
+  network: { proxyOptional: true },
   requires: { tab: 'ui', banner: 'ui', sheet: 'ui', tabPreserved: 'ui', bannerPreserved: 'ui' },
 }, async context => {
   await open(context, 'components');
@@ -71,6 +74,7 @@ test('组合控件：Tab、图片 Banner 与 BottomSheet 切换后保留状态',
 });
 
 test('动态组件：真实异步追加后切 Tab，已加载内容不丢失', {
+  network: { proxyOptional: true },
   requires: { loaded: 'ui', retained: 'ui' },
 }, async context => {
   await open(context, 'components');
@@ -84,6 +88,7 @@ test('动态组件：真实异步追加后切 Tab，已加载内容不丢失', {
 });
 
 test('图片：真实解码失败后可以重新加载同一份本地 PNG', {
+  network: { proxyOptional: true },
   requires: { ready: 'ui', failed: 'ui', recovered: 'ui' },
 }, async context => {
   await open(context, 'media');
@@ -96,6 +101,7 @@ test('图片：真实解码失败后可以重新加载同一份本地 PNG', {
 });
 
 test('视频：真实本地 H264 播放进度前进，暂停得到原生播放器状态', {
+  network: { proxyOptional: true },
   requires: { ready: 'ui', playing: 'ui', progressed: 'ui', paused: 'ui' },
 }, async context => {
   await open(context, 'media');
@@ -109,6 +115,7 @@ test('视频：真实本地 H264 播放进度前进，暂停得到原生播放�
 });
 
 test('应用内闪屏：可跳过并显示启动后的内容', {
+  network: { proxyOptional: true },
   requires: { showing: 'ui', skipped: 'ui', content: 'ui' },
 }, async context => {
   await open(context, 'startup');
@@ -120,6 +127,7 @@ test('应用内闪屏：可跳过并显示启动后的内容', {
 });
 
 test('应用内闪屏：自动完成以状态为准，不在用例里睡眠', {
+  network: { proxyOptional: true },
   requires: { completed: 'ui', content: 'ui' },
 }, async context => {
   await open(context, 'startup');
@@ -129,6 +137,7 @@ test('应用内闪屏：自动完成以状态为准，不在用例里睡眠', {
 });
 
 test('应用内闪屏：从真实冷启动入口进入，完成后内容可交互', {
+  network: { proxyOptional: true },
   requires: { startedFromLaunch: 'ui', content: 'ui' },
 }, async context => {
   const args = await launchArguments(context, randomUUID(), 'off');

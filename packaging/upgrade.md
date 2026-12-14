@@ -71,11 +71,19 @@ update cycle (about a minute) for handover. New CLI and MCP calls can return
 finish active work, run `vilox engine stop --drain --wait`, run `vilox update`,
 then run `vilox engine start`.
 
-Use `vilox version` to compare `version` with `runtime.version`. When the Engine is
-serving, compare `protocolVersion` and `schemaHash` with the corresponding `daemon`
-fields. Once they match, verify `vilox workspace list` and call `vilox_workspace`
-with `{"action":"list"}` from a fresh MCP process. MCP discovery alone reads the
-client's local catalog.
+Use `vilox version` to inspect three distinct records. The top-level `version` is
+the CLI build, `runtime` is the Runtime selected by `active.json`, and
+`daemon.version` plus `daemon.buildId` identify the process actually serving the
+Engine. `engine.status` exposes the same running-process identity as top-level
+`version` and `buildId`, with the selected Runtime under `selected`. During an
+update handover, `selected` can name a newer Runtime before the running process
+has switched, so compare `daemon.version` and `daemon.buildId` to confirm what
+is executing. Also compare `protocolVersion` and `schemaHash` with the
+corresponding `daemon` fields. Once they match, verify `vilox workspace list`
+and call `vilox_workspace` with `{"action":"list"}` from a fresh MCP process.
+MCP discovery alone reads the client's local catalog. In Studio, an update state
+of `idle` means that no update check is active, not that the installed Runtime is
+the latest release.
 
 ## Build and verify a local candidate
 

@@ -21,21 +21,27 @@ On an **Apple silicon Mac**, the [installer](scripts/install.sh) downloads and
 verifies the latest stable [GitHub release](https://github.com/vilox-io/vilox/releases).
 This README follows `main`, so use the matching release tag for version-specific
 documentation.
-If **OpenSSL 3** or newer is on `PATH`, start at `curl`. For an existing
-standalone CLI, follow the [one-time migration](#updates).
+The installer needs **OpenSSL 3** or newer. If it is unavailable on `PATH`,
+install Homebrew from [brew.sh](https://brew.sh), then run the first two
+commands below. If OpenSSL 3 is already available, start at `curl`.
+
+Upgrading an existing installation? See [Updates](#updates).
 
 ```sh
 brew install openssl@3
 export PATH="$(brew --prefix openssl@3)/bin:$PATH"
 curl -fsSL https://raw.githubusercontent.com/vilox-io/vilox/main/scripts/install.sh | sh
 export PATH="${VILOX_BIN:-$HOME/.local/bin}:$PATH"
+command -v vilox
 vilox version
 vilox web open
 ```
 
 `vilox version` shows the CLI and runtime versions, including `runtime.buildId`.
 `vilox web open` starts the local Engine on demand and opens Studio in your
-browser. To run the current source tree, [build from source](#build-from-source).
+browser. Set `VILOX_VERSION` to install a specific published release, or
+`VILOX_BIN` to choose the launcher directory. To run the current source tree,
+[build from source](#build-from-source).
 
 ## Quickstart
 
@@ -208,10 +214,29 @@ Studio, the CLI, and MCP share a local Engine and workspace files. Use
 
 ## Updates
 
-Use `vilox update` with the managed launcher. After an update, check
-`vilox version`, prepare the device again, and restart any open MCP process.
-For a standalone CLI, [migrate once](packaging/upgrade.md#migrate-a-standalone-cli-once)
-and check `command -v vilox`. For `ENGINE_HANDSHAKE_FAILED`, [check the CLI and Engine](docs/troubleshooting.md#engine_handshake_failed).
+Use `vilox update` with the managed launcher. It downloads and verifies the
+latest release, publishes it as the selected runtime, then asks a running Engine
+to hand over after its device sessions finish.
+
+```sh
+vilox update
+vilox version
+```
+
+To choose the switch time, stop the Engine while allowing active work to finish,
+update, and start it again.
+
+```sh
+vilox engine stop --drain --wait
+vilox update
+vilox engine start
+```
+
+After a runtime update, prepare each device again before its next run. Restart
+any open MCP process so it loads the new tool catalog. A standalone CLI remains
+pinned even after it selects a runtime, so [migrate once](packaging/upgrade.md#migrate-a-standalone-cli-once)
+and point your shell and MCP host at the launcher. For
+`ENGINE_HANDSHAKE_FAILED`, [check the CLI and Engine](docs/troubleshooting.md#engine_handshake_failed).
 
 <a id="install-from-source"></a>
 

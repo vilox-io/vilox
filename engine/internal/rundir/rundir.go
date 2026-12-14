@@ -181,7 +181,7 @@ type Run struct {
 	dir           string
 	record        Record
 	cells         []CellResult
-	timings       []contracts.DeviceTiming
+	timings       []timingFileRow
 	byCell        map[string]*Cell
 	phaseCells    map[string]int
 	batchByDevice map[string]*deviceBatch

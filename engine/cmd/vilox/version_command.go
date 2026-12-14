@@ -56,6 +56,8 @@ func versionCommand(root, socket string) int {
 	var daemon struct {
 		PID             int    `json:"pid"`
 		Phase           string `json:"phase"`
+		Version         string `json:"version"`
+		BuildID         string `json:"buildId"`
 		ProtocolVersion string `json:"protocolVersion"`
 		SchemaHash      string `json:"schemaHash"`
 		StartedAt       string `json:"startedAt"`
@@ -64,6 +66,8 @@ func versionCommand(root, socket string) int {
 		out["daemon"] = map[string]any{
 			"pid":             daemon.PID,
 			"phase":           daemon.Phase,
+			"version":         daemon.Version,
+			"buildId":         daemon.BuildID,
 			"protocolVersion": daemon.ProtocolVersion,
 			"schemaHash":      daemon.SchemaHash,
 			"startedAt":       daemon.StartedAt,

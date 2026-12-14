@@ -18,19 +18,23 @@
 
 [安装器](scripts/install.sh)在配备 **Apple 芯片的 Mac** 上下载并验证 [GitHub 最新正式包](https://github.com/vilox-io/vilox/releases)。
 本文档跟随 `main` 更新，请按发布标签查看与所用版本对应的文档。
-若 `PATH` 中已有 **OpenSSL 3** 或更新版本，可从 `curl` 那行开始执行。已安装旧版独立 CLI 的用户请先看[一次性迁移](#升级)。
+安装器需要 **OpenSSL 3** 或更新版本。若 `PATH` 中没有，先从 [brew.sh](https://brew.sh) 安装 Homebrew，
+再执行以下命令。已有 OpenSSL 3 时从 `curl` 开始。
+
+已有旧版 CLI 时，请先阅读[升级说明](#升级)。
 
 ```sh
 brew install openssl@3
 export PATH="$(brew --prefix openssl@3)/bin:$PATH"
 curl -fsSL https://raw.githubusercontent.com/vilox-io/vilox/main/scripts/install.sh | sh
 export PATH="${VILOX_BIN:-$HOME/.local/bin}:$PATH"
+command -v vilox
 vilox version
 vilox web open
 ```
 
 `vilox version` 显示 CLI 与 Runtime 版本以及 `runtime.buildId`。`vilox web open` 按需启动本地 Engine，在浏览器中打开 Studio。
-要运行当前源码树，请[从源码构建](#源码构建)。
+安装指定正式版本可设置 `VILOX_VERSION`，自定义启动器目录可设置 `VILOX_BIN`。要运行当前源码树，请[从源码构建](#源码构建)。
 
 ## 快速开始
 
@@ -165,8 +169,24 @@ Studio、CLI 和 MCP 共用本地 Engine 和工作区文件。`vilox help run st
 
 ## 升级
 
-使用受管启动器时，运行 `vilox update` 升级。升级后用 `vilox version` 核对版本，重新准备设备并重启已打开的 MCP 进程。
-独立 CLI 用户需[迁移一次](packaging/upgrade.md#migrate-a-standalone-cli-once)，用 `command -v vilox` 核对路径。遇到 `ENGINE_HANDSHAKE_FAILED` 时，[核对 CLI 与 Engine 的契约](docs/troubleshooting.md#engine_handshake_failed)。
+使用受管启动器时，`vilox update` 会下载并验证最新正式包，将它发布为选中的 Runtime，再通知运行中的 Engine 在设备任务结束后切换。
+
+```sh
+vilox update
+vilox version
+```
+
+需要控制切换时机时，先等待现有任务结束并停止 Engine，再更新和启动。
+
+```sh
+vilox engine stop --drain --wait
+vilox update
+vilox engine start
+```
+
+Runtime 更新后，在每台设备下次运行前重新准备设备。重启已打开的 MCP 进程，让它加载新的工具目录。
+独立 CLI 即使选中了新 Runtime 仍会固定运行旧程序，因此需要[迁移一次](packaging/upgrade.md#migrate-a-standalone-cli-once)，并让 shell 与 MCP 宿主都指向启动器。
+遇到 `ENGINE_HANDSHAKE_FAILED` 时，[核对 CLI 与 Engine 的契约](docs/troubleshooting.md#engine_handshake_failed)。
 
 ## 源码构建
 
