@@ -11,6 +11,7 @@ import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.ViewConfiguration
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityWindowInfo
 import androidx.core.view.accessibility.AccessibilityNodeInfoCompat
 import java.lang.reflect.InvocationTargetException
 import org.json.JSONObject
@@ -59,6 +60,7 @@ internal class NativeExecutor(private val ui: UiAutomation, private val session:
     private var pointerTiming: MutableList<PointerTiming>? = null
     private var pressCadence: MutableList<PressCadenceFact>? = null
     private var activeAct: NativeActRequest? = null
+    private var keyboardSwitchWindow: Int? = null
     @Volatile private var selectedApp: String? = null
     private val observationScope: (String) -> Boolean = { app -> app in systemApps || app == selectedApp }
     @Suppress("DEPRECATION")
@@ -95,6 +97,7 @@ internal class NativeExecutor(private val ui: UiAutomation, private val session:
         if (request.app.isBlank()) return NativeActResult(request.actionId, request.sessionId, "not_applied", "INVALID_REQUEST",
             timing = dev.vilox.mobile.protocol.NativeActTiming(0, 0, 0, 0))
         selectedApp = request.app
+        if (request.action.kind != "scrollUntil") keyboardSwitchWindow = null
         val scoped = object : ActDriver by actDriver {
             override fun input(action: NativeActAction, target: ActTarget?, destination: ActTarget?, current: () -> Unit): InputCompletion {
                 val scopedCurrent = {
@@ -143,7 +146,18 @@ internal class NativeExecutor(private val ui: UiAutomation, private val session:
         private val nativeFrames = java.util.IdentityHashMap<ActFrame, NativeCapture.ActFrame>()
         override fun sample(pointer: Boolean, deadline: Long, current: () -> Unit): ActFrame {
             if (pointer && Build.VERSION.SDK_INT < 30) throw NativeActAbort("TARGET_FACT_UNAVAILABLE")
-            val source = capture.actFrame(deadline, pointer, current)
+            var source = capture.actFrame(deadline, pointer, current)
+            // Switching between regular and protected editors can replace the IME.
+            // Its temporary absence exposes controls that will immediately move.
+            while (activeAct?.action?.kind == "scrollUntil" && keyboardSwitchWindow == source.windowId && source.app == selectedApp &&
+                source.windows.none { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD } &&
+                source.targets.values.any { it.isEditable && it.isFocused }) {
+                val generation = source.generation
+                source.close()
+                capture.waitActChange(generation, deadline, current)
+                source = capture.actFrame(deadline, pointer, current)
+            }
+            if (activeAct?.action?.kind == "scrollUntil") keyboardSwitchWindow = null
             lateinit var frame: ActFrame
             frame = ActFrame(source.app, source.width, source.height, source.windowId, source.nodes,
                 source.targets, source.presentation, source.generation, source::geometry,
@@ -233,6 +247,11 @@ internal class NativeExecutor(private val ui: UiAutomation, private val session:
                     val editorId = node.viewIdResourceName
                     val editorClass = node.className?.toString()
                     val protectedInput = node.isPassword
+                    val inputFrame = checkNotNull(nativeFrames[target.frame])
+                    if (!initiallyFocused && inputFrame.windows.any { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD } &&
+                        inputFrame.targets.values.any { it.isEditable && it.isFocused && it.isPassword != protectedInput }) {
+                        keyboardSwitchWindow = inputFrame.windowId
+                    }
                     val semantics = AccessibilityNodeInfoCompat.wrap(node)
                     val original = TextEdit.exposedValue(node.text?.toString(), true, semantics.isShowingHintText)
                     fun liveEditor(focused: Boolean, unchangedValue: Boolean): Boolean =
