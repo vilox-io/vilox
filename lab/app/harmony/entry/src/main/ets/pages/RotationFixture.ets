@@ -77,7 +77,8 @@ class LabRotationState {
     this.windowSize(rect.width, rect.height, 'window_bound');
   }
   unbind(): void {
-    if (this.owner !== undefined) { this.owner.off('windowSizeChange', this.sizeChanged); }
+    // onWindowStageDestroy runs after the native window and its listeners are gone.
+    // Calling Window.off here can throw 1300002 when SceneBoard has restarted.
     this.owner = undefined;
     this.stopAuto();
     if (AppStorage.get<boolean>('labRotationPresented') === true) {

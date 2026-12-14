@@ -53,7 +53,7 @@ function needsPreparation(device: DeviceView) {
 }
 
 export function FirstRun({ exampleCase, onOpenChat, onCreateWorkspace }: FirstRunProps) {
-  const { workspace, online, devices, deviceFailures, refreshDevices, runs, openRun, navigate } = useStudio();
+  const { workspace, online, devices, devicesStatus, deviceFailures, refreshDevices, runs, openRun, navigate } = useStudio();
   const [selection, setSelection] = useState<Selection>();
   const [preview, setPreview] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -86,6 +86,7 @@ export function FirstRun({ exampleCase, onOpenChat, onCreateWorkspace }: FirstRu
   const submissionKey = JSON.stringify([workspace, deviceId]);
   const phase = useSyncExternalStore(subscribe, () => submissions.get(submissionKey));
   const busy = Boolean(phase) || refreshing;
+  const discovering = online && !devices.length && devicesStatus === "loading";
 
   function choose(value: string) {
     const device = simulators.find(item => item.deviceId === value);
@@ -100,6 +101,8 @@ export function FirstRun({ exampleCase, onOpenChat, onCreateWorkspace }: FirstRu
 
   function hint() {
     if (!online) return "连接引擎后即可选择模拟器。";
+    if (discovering) return "正在查找可用的模拟器…";
+    if (devicesStatus === "error") return "读取设备列表失败，请点击「刷新设备」。";
     if (phase === "preparing") return "正在为所选模拟器准备执行器…";
     if (phase === "starting") return "正在提交示例…";
     if (disconnected) return "所选模拟器已断开。请启动后刷新设备，或换一台模拟器。";
@@ -177,7 +180,7 @@ export function FirstRun({ exampleCase, onOpenChat, onCreateWorkspace }: FirstRu
               size="sm"
               variant="ghost"
               icon={<RefreshCw size={13} className={refreshing ? "home-send-spinner" : undefined} />}
-              disabled={!online || busy}
+              disabled={!online || busy || discovering}
               onClick={() => {
                 setRefreshing(true);
                 void refreshDevices().then(() => setError("")).finally(() => setRefreshing(false));
@@ -190,10 +193,11 @@ export function FirstRun({ exampleCase, onOpenChat, onCreateWorkspace }: FirstRu
             <Select
               id="first-run-device"
               aria-describedby="first-run-hint"
-              value={deviceId ?? platform}
-              disabled={!online || busy}
+              value={discovering ? "" : deviceId ?? platform}
+              disabled={!online || busy || discovering}
               onChange={event => choose(event.target.value)}
             >
+              {discovering && <option value="">正在发现设备…</option>}
               {disconnected && <option value={disconnected.deviceId} disabled>{disconnected.name} · 已断开</option>}
               {simulators.map(item => (
                 <option key={item.deviceId} value={item.deviceId}>

@@ -347,14 +347,16 @@ final class NativeExecutor {
     // closed-world: system surfaces declared by preparation plus the selected
     // App. It never guesses arbitrary third-party bundles.
     private func foregroundProbeApps() -> [String] {
-        var apps: [String] = []
-        for app in systemApps + [current] where !apps.contains(app) {
+        var apps = current == springboardBundle ? [] : [current]
+        for app in systemApps where !apps.contains(app) {
             apps.append(app)
         }
         return apps
     }
 
     private func actualForegroundApp() throws -> String? {
+        // A system alert owns input even when XCTest still reports the app as foreground.
+        if ViloxNativeEvents.springboardAlertPresent() { return springboardBundle }
         for bundle in foregroundProbeApps() {
             let foreground = try ViloxNativeEvents.foreground(for: XCUIApplication(bundleIdentifier: bundle))
             try checkReadable()
@@ -367,9 +369,8 @@ final class NativeExecutor {
         // A system alert is a SpringBoard-owned surface. The tested App can
         // keep reporting foreground while its own tree does not contain the
         // alert, so select the actual system source for this observation.
-        if ViloxNativeEvents.springboardAlertPresent() { return springboardBundle }
-        guard followForeground else { return current }
-        return try actualForegroundApp() ?? current
+        if followForeground { return try actualForegroundApp() ?? current }
+        return ViloxNativeEvents.springboardAlertPresent() ? springboardBundle : current
     }
 
     // This read proves only App context. It neither creates a UI observation
@@ -2794,7 +2795,8 @@ extension NativeExecutor {
                 // window. On devices whose AX layer tracks the model layer,
                 // this pair of screenshots is the only evidence that the
                 // rendered pixels moved while AX frames stayed at the endpoint.
-                let firstShot = pixelAction ? XCUIScreen.main.screenshot().image.cgImage : nil
+                let firstShot = pixelAction ? ViloxNativeEvents.displayImage(
+                    XCUIScreen.main.screenshot().image, orientation: resolvedFrame.orientation).cgImage : nil
                 let firstSampledAt = DispatchTime.now().uptimeNanoseconds
                 try await awaitStabilityWindow(since: firstSampledAt)
                 try check()
@@ -2842,7 +2844,8 @@ extension NativeExecutor {
                     // while such an animator is still running.
                     lastStabilityRejection = nil
                     if pixelAction, let target = second, target.index != nil,
-                       let firstShot, let afterShot = XCUIScreen.main.screenshot().image.cgImage {
+                       let firstShot, let afterShot = ViloxNativeEvents.displayImage(
+                        XCUIScreen.main.screenshot().image, orientation: resolvedNext.orientation).cgImage {
                         switch pixelMotion(frame: resolvedNext, target: target,
                                            firstShot: firstShot, afterShot: afterShot) {
                         case .stationary, .unproven:

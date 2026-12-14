@@ -1,10 +1,12 @@
 # Changelog
 
-## 0.3.0 (unreleased)
+## 0.3.0
 
 - Manage workspace storage and removal, inspect per-device timing and compare run outcomes in Studio.
 - Open Vilox Agent on Android, iOS and HarmonyOS to see the installed version and setup guidance. Android keeps a shortcut to battery settings.
 - Let local UI tests opt out of workspace proxy setup with `network.proxyOptional`. A device batch shares one proxy when any test needs capture or a mock scene is active.
+- Align landscape screenshots and tap verification on iPhone. Surface system alerts recorded at a failed step.
+- Show the running Engine and selected runtime build IDs. Release the Engine lock when launching background tools such as ADB.
 
 ## 0.2.1
 

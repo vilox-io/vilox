@@ -15,7 +15,7 @@ import {
   TriangleAlert,
   X,
 } from "lucide-react";
-import type { RunCleanupError, RunDeviceSnapshot } from "../generated/protocol";
+import type { RunCleanupError, RunDeviceSnapshot, UINode } from "../generated/protocol";
 import { runUpdatedCell, type RunUpdatedCell } from "../bridge";
 import { runStatus } from "../studio-state";
 import { useStudio } from "../StudioContext";
@@ -859,6 +859,31 @@ function FlowsView({
   );
 }
 
+function systemAlertLabel(text: string) {
+  if (!text) return;
+  try {
+    const evidence = JSON.parse(text);
+    if (evidence.appContext !== "com.apple.springboard") return;
+    const nodes: UINode[] = [...evidence.tree];
+    for (const node of nodes) {
+      if (node.visible && node.role === "alert" && node.package === evidence.appContext) {
+        return node.label || node.text || "系统提示";
+      }
+      if (node.children) nodes.push(...node.children);
+    }
+  } catch {
+    // Only an identifiable alert in the archived tree can support this hint.
+    return;
+  }
+}
+
+function SystemAlertEvidence({ workspace, path }: { workspace: string; path: string }) {
+  const file = useEngineFile(workspace, path, "text");
+  const label = useMemo(() => systemAlertLabel(file.text), [file.text]);
+  if (!label) return null;
+  return <Banner tone="warn">失败时屏幕上有系统弹窗「{label}」</Banner>;
+}
+
 function RunReason({
   cell,
   devices,
@@ -1020,6 +1045,13 @@ function RunDetail({
           )}
           {cell.evidenceIncomplete && <p className="s4-evidence-gap">本次证据不完整，详见对应步骤。</p>}
           <RunReason cell={cell} devices={devices} />
+          {cell.status === "failed" && failedStep?.tree && devices.some(d => d.deviceId === cell.deviceId && d.platform === "ios") && (
+            <SystemAlertEvidence
+              key={failedStep.tree}
+              workspace={workspace}
+              path={runFilePath(run.runId, cell, failedStep.tree)}
+            />
+          )}
           {cell.status === "failed" && (cell.failedStep ?? 0) > 0 && (
             <div className="s4-detail-failure-actions">
               {failedAssertion && <AssertionSummary assertion={failedAssertion} />}
@@ -1150,9 +1182,9 @@ export default function RunsPage() {
   const finishedRuns = useMemo(() => runs.filter(run => !isRunActive(run.status)), [runs]);
   const [caseIndex, setCaseIndex] = useState<Map<string, CaseSummary>>(new Map());
   const [selectedRunId, setSelectedRunId] = useState("");
-  const [selection, setSelection] = useState<{ runId: string; key: string }>();
+  const [selection, setSelection] = useState<{ runId: string; key: string; attempt?: number }>();
   const selectedCellKey = selection?.runId === selectedRunId ? selection.key : "";
-  const [chosenAttempt, setChosenAttempt] = useState<number>();
+  const selectedCellAttempt = selection?.runId === selectedRunId ? selection.attempt : undefined;
   const [detailHidden, setDetailHidden] = useState(false);
   const [loaded, setLoaded] = useState<RunGet | null>(null);
   const [listLoading, setListLoading] = useState(false);
@@ -1378,8 +1410,7 @@ export default function RunsPage() {
     setCompareOpen(false);
     setQuery("");
     setSelectedRunId(runId);
-    setSelection({ runId, key: cellKey(cell.caseId, cell.deviceId) });
-    setChosenAttempt(undefined);
+    setSelection({ runId, key: cellKey(cell.caseId, cell.deviceId), attempt: cell.attempt });
     setDetailHidden(false);
   }
 
@@ -1400,8 +1431,9 @@ export default function RunsPage() {
   const attempts = selectedResult?.cells.filter(row =>
     row.caseId === selectedCell?.caseId && row.deviceId === selectedCell.deviceId,
   ) ?? [];
-  useEffect(() => setChosenAttempt(undefined), [selectedRunId, selectedCellKey]);
-  const selectedAttempt = attempts.find(row => row.attempt === (chosenAttempt ?? selectedCell?.attempt)) ?? selectedCell;
+  const selectedAttempt = attempts.find(row =>
+    row.attempt === (selectedCellAttempt ?? selectedCell?.attempt),
+  ) ?? selectedCell;
   const selectedCellWithTitle = selectedAttempt
     ? { ...selectedAttempt, title: selectedAttempt.title || runCaseTitle(selectedRun, selectedAttempt.caseId, caseIndex) }
     : undefined;
@@ -1409,7 +1441,7 @@ export default function RunsPage() {
   const counts = countCells(matrix.cells);
   const failedCells = matrix.cells.filter(cell => needsRerun(cell.status));
   const cleanupErrors = selectedRun?.cleanupErrors ?? [];
-  const firstEvidenceGap = matrix.cells.find(cell => cell.evidenceIncomplete);
+  const firstEvidenceGap = selectedResult?.cells.find(cell => cell.evidenceIncomplete);
   const statsRun: RunPlan = selectedRun ?? {
     runId: selectedRunId,
     kind: selectedSummary?.kind ?? "run",
@@ -1778,7 +1810,7 @@ export default function RunsPage() {
                       if (cell.status === "running" && key !== selectedCellKey) {
                         setDetailRefreshKey(value => value + 1);
                       }
-                      setSelection({ runId: selectedRunId, key });
+                      setSelection({ runId: selectedRunId, key, attempt: cell.attempt });
                       setDetailHidden(false);
                     }}
                     onShowSource={showSource}
@@ -1799,7 +1831,7 @@ export default function RunsPage() {
             devices={deviceList}
             cells={matrix.cells}
             attempts={attempts}
-            onAttempt={setChosenAttempt}
+            onAttempt={attempt => setSelection({ runId: selectedRunId, key: selectedCellKey, attempt })}
             attachments={selectedResult?.attachments?.[attemptPath(selectedCellWithTitle)] ?? []}
             onExportCell={() => void handleExport(selectedCellWithTitle)}
             exportBusy={exportBusy}
@@ -1857,7 +1889,7 @@ export default function RunsPage() {
           onOpenCell={cell => {
             setTimingOpen(false);
             const key = cellKey(cell.caseId, cell.deviceId);
-            setSelection({ runId: selectedRunId, key });
+            setSelection({ runId: selectedRunId, key, attempt: cell.attempt });
             setDetailHidden(false);
           }}
         />

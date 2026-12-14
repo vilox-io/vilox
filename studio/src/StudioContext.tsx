@@ -35,6 +35,7 @@ export interface StudioController {
   refreshWorkspaces: () => Promise<void>;
 
   devices: DeviceView[];
+  devicesStatus: "loading" | "ready" | "error";
   deviceFailures: DeviceDiscoveryFailure[];
   refreshDevices: () => Promise<void>;
   runs: RunSummary[];
@@ -79,6 +80,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   const [workspaces, setWorkspaces] = useState<WorkspaceView[]>([]);
   const [workspace, setWorkspace] = useState("");
   const [devices, setDevices] = useState<DeviceView[]>([]);
+  const [devicesStatus, setDevicesStatus] = useState<StudioController["devicesStatus"]>("loading");
   const [deviceFailures, setDeviceFailures] = useState<DeviceDiscoveryFailure[]>([]);
   const [runs, setRuns] = useState<RunSummary[]>([]);
   const workspaceRef = useRef(workspace);
@@ -86,6 +88,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   const workspacesRef = useRef(workspaces);
   workspacesRef.current = workspaces;
   const workspaceEpoch = useRef(0);
+  const deviceRequest = useRef(0);
   const mount = useRef(0);
   const eventListeners = useRef(new Set<(event: EngineEvent) => void>());
   const eventCursor = useRef<{ workspace: string; cursor: string }>({ workspace: "", cursor: "0" });
@@ -94,9 +97,11 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   const activateWorkspace = useCallback((workspaceId: string) => {
     if (workspaceRef.current === workspaceId) return;
     workspaceEpoch.current++;
+    deviceRequest.current++;
     workspaceRef.current = workspaceId;
     setWorkspace(workspaceId);
     setDevices([]);
+    setDevicesStatus("loading");
     setDeviceFailures([]);
     setRuns([]);
   }, []);
@@ -172,27 +177,46 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     };
   }, [connect]);
 
+  const loadDevices = useCallback(async (workspaceId: string, epoch: number, options?: { reportError?: boolean; foreground?: boolean }) => {
+    if (!workspaceId) return;
+    const request = ++deviceRequest.current;
+    const current = () => epoch === workspaceEpoch.current && request === deviceRequest.current && workspaceRef.current === workspaceId;
+    if (options?.foreground) setDevicesStatus("loading");
+    try {
+      const value = await call("device.list", workspaceId, {});
+      if (!current()) return;
+      setDevices(value.devices);
+      setDeviceFailures(value.failures ?? []);
+      setDevicesStatus("ready");
+    } catch (reason) {
+      if (!current()) return;
+      setDevicesStatus("error");
+      if (options?.reportError) setError(messageOf(reason));
+    }
+  }, []);
+
   useEffect(() => {
     if (!online || !workspace) {
+      deviceRequest.current++;
+      setDevices([]);
+      setDevicesStatus("loading");
       setDeviceFailures([]);
       setRuns([]);
       return;
     }
     const epoch = workspaceEpoch.current;
     let active = true;
-    void Promise.all([
-      call("device.list", workspace, {}),
-      call("run.list", workspace, {}) as unknown as Promise<RunSummary[]>,
-    ]).then(([nextDevices, nextRuns]) => {
-      if (!active || epoch !== workspaceEpoch.current) return;
-      setDevices(nextDevices.devices);
-      setDeviceFailures(nextDevices.failures ?? []);
-      setRuns(nextRuns);
-    }).catch(reason => {
-      if (active && epoch === workspaceEpoch.current) setError(messageOf(reason));
-    });
+    void loadDevices(workspace, epoch, { reportError: true, foreground: true });
+    void (call("run.list", workspace, {}) as unknown as Promise<RunSummary[]>)
+      .then(value => {
+        if (!active || epoch !== workspaceEpoch.current) return;
+        setRuns(value);
+      })
+      .catch(reason => {
+        if (active && epoch === workspaceEpoch.current) setError(messageOf(reason));
+      });
     return () => { active = false; };
-  }, [online, workspace]);
+  }, [online, workspace, loadDevices]);
 
   useEffect(() => {
     if (!online || !workspace) return;
@@ -219,14 +243,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
         pending.device = false;
         pending.run = false;
         if (scope.device) {
-          void call("device.list", workspace, {})
-            .then(value => {
-              if (!disposed && epoch === workspaceEpoch.current) {
-                setDevices(value.devices);
-                setDeviceFailures(value.failures ?? []);
-              }
-            })
-            .catch(() => {});
+          void loadDevices(workspace, epoch);
         }
         if (scope.run) {
           void call("run.list", workspace, {})
@@ -264,7 +281,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       window.clearTimeout(timer);
       dispose?.();
     };
-  }, [online, workspace, connect]);
+  }, [online, workspace, connect, loadDevices]);
 
   const subscribeEngineEvents = useCallback((listener: (event: EngineEvent) => void) => {
     eventListeners.current.add(listener);
@@ -305,14 +322,8 @@ export function StudioProvider({ children }: { children: ReactNode }) {
 
   const refreshDevices = useCallback(async () => {
     if (!online || !workspace) return;
-    try {
-      const value = await call("device.list", workspace, {});
-      setDevices(value.devices);
-      setDeviceFailures(value.failures ?? []);
-    } catch (reason) {
-      setError(messageOf(reason));
-    }
-  }, [online, workspace]);
+    await loadDevices(workspace, workspaceEpoch.current, { reportError: true, foreground: true });
+  }, [online, workspace, loadDevices]);
 
   const refreshRuns = useCallback(async () => {
     if (!online || !workspace) return;
@@ -355,6 +366,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       createWorkspace,
       refreshWorkspaces,
       devices,
+      devicesStatus,
       deviceFailures,
       refreshDevices,
       runs,

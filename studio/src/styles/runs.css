@@ -865,6 +865,7 @@
 
 .s4-detail-head{
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--s1);
   padding: var(--s3) var(--s4);
   border-bottom: var(--border-width) solid var(--border);
@@ -875,6 +876,10 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--s2);
+}
+
+.s4-detail-title > button{
+  flex: none;
 }
 
 .s4-detail-title strong{

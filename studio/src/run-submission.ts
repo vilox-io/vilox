@@ -14,7 +14,7 @@ import type {
   RunDeviceSnapshot,
   NetworkFlowSummary,
 } from "./generated/protocol";
-import { deviceName as deviceDisplayName } from "./device-display";
+import { deviceName as deviceDisplayName, deviceSummaryLine } from "./device-display";
 
 export type RunKind = "run" | "qualify";
 
@@ -153,7 +153,11 @@ export function caseFileName(path: string) {
 }
 
 export function deviceName(deviceId: string, devices: readonly (DeviceLike | RunDeviceSnapshot)[]) {
-  return deviceDisplayName(devices.find(item => item.deviceId === deviceId), deviceId);
+  const device = devices.find(item => item.deviceId === deviceId);
+  const name = deviceDisplayName(device, deviceId);
+  return device && !("name" in device) && !device.model?.trim()
+    ? `${deviceSummaryLine(device)} · ${name}`
+    : name;
 }
 
 export function formatDuration(ms?: number) {

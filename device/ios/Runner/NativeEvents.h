@@ -81,6 +81,8 @@ typedef NS_ENUM(NSInteger, ViloxNativeErrorCode) {
 // System-owned alerts are hosted by SpringBoard even when the tested App
 // remains foreground. This is a read fact used to select the observation
 // source, not an input authority.
++ (UIImage *)displayImage:(UIImage *)image orientation:(NSInteger)orientation
+    NS_SWIFT_NAME(displayImage(_:orientation:));
 + (BOOL)springboardAlertPresent;
 @end
 

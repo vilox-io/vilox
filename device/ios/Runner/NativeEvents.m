@@ -2366,6 +2366,25 @@ static id<XCUIElementSnapshot> ViloxVisibleScrollTarget(XCUIElement *element, XC
         return nil;
     }
 }
+// AX frames use the application's interface orientation. Some phones return
+// a portrait pixel buffer even when the foreground app is in landscape.
++ (UIImage *)displayImage:(UIImage *)image orientation:(NSInteger)orientation {
+    CGImageRef pixels = image.CGImage;
+    if (!pixels || !UIInterfaceOrientationIsLandscape(orientation) ||
+        CGImageGetWidth(pixels) >= CGImageGetHeight(pixels)) return image;
+
+    UIImageOrientation rotation = orientation == UIInterfaceOrientationLandscapeRight
+        ? UIImageOrientationLeft : UIImageOrientationRight;
+    UIImage *oriented = [UIImage imageWithCGImage:pixels scale:1 orientation:rotation];
+    UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat defaultFormat];
+    format.scale = 1;
+    CGSize size = CGSizeMake(CGImageGetHeight(pixels), CGImageGetWidth(pixels));
+    UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:size format:format];
+    return [renderer imageWithActions:^(UIGraphicsImageRendererContext *context) {
+        [oriented drawInRect:(CGRect){CGPointZero, size}];
+    }];
+}
+
 + (BOOL)springboardAlertPresent {
     @try {
         XCUIApplication *springboard = [[XCUIApplication alloc] initWithBundleIdentifier:@"com.apple.springboard"];
@@ -2868,7 +2887,13 @@ static id<XCUIElementSnapshot> ViloxVisibleScrollTarget(XCUIElement *element, XC
                     @"height": @(logical.height), @"foreground": @NO};
             }
         }
-        CGImageRef pixels = shot.image.CGImage;
+        UIImage *original = shot.image;
+        // SpringBoard can report the foreground app's landscape orientation
+        // while its own alert still has a portrait accessibility frame.
+        BOOL landscapeFrame = [geometry[@"width"] doubleValue] > [geometry[@"height"] doubleValue];
+        UIImage *display = wantsPixels && landscapeFrame
+            ? [self displayImage:original orientation:[geometry[@"orientation"] integerValue]] : original;
+        CGImageRef pixels = display.CGImage;
         if (wantsPixels && (!pixels || CGImageGetWidth(pixels) == 0 || CGImageGetHeight(pixels) == 0)) {
             if (error) *error = ViloxEventError(@"XCTest screenshot unavailable");
             return nil;
@@ -2914,9 +2939,10 @@ static id<XCUIElementSnapshot> ViloxVisibleScrollTarget(XCUIElement *element, XC
                 hitPoints[@(index)] = point;
             }
         }
+        NSData *png = wantsPixels ? (display == original ? shot.PNGRepresentation : UIImagePNGRepresentation(display)) : [NSData data];
         NSMutableDictionary *result = [@{@"geometry": geometry, @"nodes": nodes, @"targets": elements, @"nativeIdentities": nativeIdentities,
                  @"hitPoints": [hitPoints copy], @"activationCandidates": [activationCandidates copy],
-                 @"keyboardVisible": @(keyboardVisible), @"png": wantsPixels ? shot.PNGRepresentation : [NSData data],
+                 @"keyboardVisible": @(keyboardVisible), @"png": png,
                  @"width": @(pixelWidth), @"height": @(pixelHeight)} mutableCopy];
         if (foreground && wantsTree && wantsPixels) result[@"peerNodes"] = [nodes copy];
         return [result copy];
