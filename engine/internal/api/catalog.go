@@ -322,6 +322,36 @@ func (sources *CatalogSources) SetCaseSource(workspace, sourceID string) error {
 	return nil
 }
 
+// UnbindWorkspace removes only this workspace's case-source binding. Sources
+// and every other workspace binding remain configured. The previous binding
+// is returned so a failed paired lifecycle operation can restore it.
+func (sources *CatalogSources) UnbindWorkspace(workspace string) (string, error) {
+	if workspace == "" {
+		return "", errors.New("CATALOG_WORKSPACE_CASE_SOURCE_INVALID")
+	}
+	sources.mu.Lock()
+	defer sources.mu.Unlock()
+	previous, exists := sources.config.WorkspaceCaseSources[workspace]
+	if !exists {
+		return "", nil
+	}
+	config := catalogSourceConfig{Sources: append([]extensions.GitSource(nil), sources.config.Sources...)}
+	config.WorkspaceCaseSources = map[string]string{}
+	for ws, id := range sources.config.WorkspaceCaseSources {
+		if ws != workspace {
+			config.WorkspaceCaseSources[ws] = id
+		}
+	}
+	if len(config.WorkspaceCaseSources) == 0 {
+		config.WorkspaceCaseSources = nil
+	}
+	if err := writeCatalogSourceConfig(sources.stateRoot, config); err != nil {
+		return "", err
+	}
+	sources.config = config
+	return previous, nil
+}
+
 func (sources *CatalogSources) Read(ctx context.Context, sourceID string) (resources.Catalog, error) {
 	catalog, err := sources.read(ctx)
 	if err != nil {

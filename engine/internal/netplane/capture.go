@@ -546,6 +546,20 @@ func devicePlatformProxyAutomatic(device contracts.Device) bool {
 	return device.Platform == "android" || device.Platform == "harmony"
 }
 
+func (n *Netplane) WorkspaceBusy(workspace string) bool {
+	if n == nil || n.capture == nil || workspace == "" {
+		return false
+	}
+	n.capture.mu.Lock()
+	defer n.capture.mu.Unlock()
+	for _, device := range n.capture.devices {
+		if device.Workspace == workspace && (device.Active || device.DeviceSet || device.RunID != "") {
+			return true
+		}
+	}
+	return false
+}
+
 // CheckIOSSimulatorProxy fails when another program has replaced the Mac system
 // proxy while an iOS simulator cell depends on it. It deliberately does not
 // reapply Vilox's proxy: the cell must fail instead of running without capture.

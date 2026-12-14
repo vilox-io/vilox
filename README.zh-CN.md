@@ -48,7 +48,7 @@ vilox web open
 
 发布包内含 Lab App 和[一条离线用例](lab/example/first-run.ts)，无需配置模型、启动 Lab 后端或安装抓包 CA。
 
-1. 在 Studio 打开 **Lab** 工作区首页。若已有同名工作区，查找 **Lab（示例）**。
+1. 在 Studio 打开 **Lab** 工作区首页。Vilox 仅在工作区列表为空时自动创建示例。
 2. 选中模拟器，点击 **「运行示例」**。Vilox 会按需准备执行器、安装 Lab App。
 3. 点开文本断言。用例在登录表单输入 `Vilox`，期望值和实际值都应为 `Nickname: Vilox`。
 

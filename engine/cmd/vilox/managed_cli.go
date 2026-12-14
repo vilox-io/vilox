@@ -49,38 +49,61 @@ func activeCLI(paths runtimecontrol.Paths, running string) (runtimecontrol.Insta
 	return active, cli, nil
 }
 
-func followManagedCLI() (bool, error) {
+// managedCLIReplacement is the CLI selected by the runtime registry when it
+// differs from the executable that invoked this process. The second result is
+// false for source checkout executables and for processes already running the
+// selected payload. Read errors mean the registry cannot establish a selected
+// CLI at all; the managed launcher reports that same failure verbatim.
+func managedCLIReplacement() (string, bool, error) {
 	executable, err := os.Executable()
 	if err != nil {
-		return false, err
+		return "", false, err
 	}
 	executable, err = filepath.EvalSymlinks(executable)
 	if err != nil {
-		return false, err
+		return "", false, err
 	}
 	base := filepath.Dir(filepath.Dir(executable))
 	versions := filepath.Dir(base)
 	if filepath.Base(versions) != "versions" || !strings.Contains(filepath.Base(base), "-install_") ||
 		executable != filepath.Join(base, "bin", "vilox") {
-		return false, nil
+		return "", false, nil
 	}
 	paths, err := runtimecontrol.DefaultPaths()
 	if err != nil {
-		return false, err
+		return "", false, err
 	}
 	root, err := filepath.EvalSymlinks(paths.Root)
 	if os.IsNotExist(err) {
-		return false, nil
+		return "", false, nil
 	}
 	if err != nil || versions != filepath.Join(root, "versions") {
-		return false, err
+		return "", false, err
 	}
 	_, cli, err := activeCLI(paths, executable)
 	if err != nil {
+		return "", false, err
+	}
+	return cli, executable != cli, nil
+}
+
+func followManagedCLI() (bool, error) {
+	cli, replace, err := managedCLIReplacement()
+	if err != nil {
 		return false, err
 	}
-	if executable != cli {
+	if replace {
 		return false, syscall.Exec(cli, append([]string{cli}, os.Args[1:]...), os.Environ())
 	}
-	return true, nil
+	return cli != "", nil
+}
+
+func followMCPUpdate(workspace string) error {
+	cli, replace, err := managedCLIReplacement()
+	if err != nil || !replace {
+		return err
+	}
+	global, _ := globalFlags(os.Args[1:])
+	args := append([]string{cli}, global...)
+	return syscall.Exec(cli, append(args, "--workspace", workspace, "mcp"), os.Environ())
 }

@@ -160,6 +160,20 @@ func (m *Manager) Stop(workspace, id string) (Session, error) {
 	return session, nil
 }
 
+func (m *Manager) WorkspaceActive(workspace string) bool {
+	if workspace == "" {
+		return false
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for key := range m.active {
+		if strings.HasPrefix(key, workspace+"\x00") {
+			return true
+		}
+	}
+	return false
+}
+
 func stepFromAction(action string, params map[string]any) (Step, error) {
 	values := maps.Clone(params)
 	if values == nil {

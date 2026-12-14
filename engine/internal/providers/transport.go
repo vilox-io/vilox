@@ -730,6 +730,20 @@ func (r *AgentRegistry) Bind(d contracts.Device, a *Agent) error {
 	return nil
 }
 
+func (r *AgentRegistry) Unbind(ctx context.Context, deviceID string) error {
+	if r == nil || deviceID == "" {
+		return nil
+	}
+	r.mu.Lock()
+	agent := r.agents[deviceID]
+	delete(r.agents, deviceID)
+	r.mu.Unlock()
+	if agent == nil {
+		return nil
+	}
+	return agent.Close(ctx)
+}
+
 func (r *AgentRegistry) Execute(ctx context.Context, d contracts.Device, command contracts.NativeCommand) (contracts.NativeExecutionReply, error) {
 	if command.Operation == "act" {
 		return r.executeAct(ctx, d, command)

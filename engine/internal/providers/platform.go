@@ -64,6 +64,9 @@ func (p *PlatformProvider) openAgent(ctx context.Context, d contracts.Device, en
 }
 
 func (p *PlatformProvider) Platform() string { return p.Name }
+
+func (p *PlatformProvider) NativeRegistry() *AgentRegistry { return p.Registry }
+
 func (p *PlatformProvider) Discover(ctx context.Context, selected ...contracts.Device) (Discovery, error) {
 	args := []string{}
 	switch p.Name {

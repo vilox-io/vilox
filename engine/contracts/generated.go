@@ -4,7 +4,7 @@ package contracts
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "ba612838ec3baa4cf1decb28d2398fda9b310e00a22556e16b11e7246fb5e04c"
+const SchemaHash = "12b082da12f31cdaa723797fa41c8bebbcaceb4e4ce03f841edb7c3bf1c4e42b"
 const NativeSchemaHash = "cb3f1d2311a4bfcf57366e80e6661033ca3b3861ab6c1cdf404ca95c09dd1f01"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
@@ -2726,6 +2726,7 @@ var Methods = map[string]MethodInfo{
 	"workspace.list":         {"view", false, false, "optional", "workspace list", "vilox_workspace", "view", "List workspaces.", "rpc", false},
 	"workspace.create":       {"view", true, false, "optional", "workspace create", "vilox_workspace", "view", "Create a workspace rooted at a directory.", "rpc", false},
 	"workspace.update":       {"view", true, false, "optional", "workspace update", "vilox_workspace", "view", "Update workspace name, apps, plugins or environment.", "rpc", false},
+	"workspace.remove":       {"view", true, false, "optional", "workspace remove", "vilox_workspace", "view", "Remove a workspace registration and its Engine-private configuration. Project files and run directories are preserved.", "rpc", true},
 	"device.list":            {"device.manage", false, false, "optional", "device list", "vilox_device", "device", "List currently connected devices from adb, hdc, simctl and devicectl.", "rpc", false},
 	"device.discover":        {"device.manage", false, false, "optional", "device discover", "vilox_device", "device", "Discover wireless setup candidates for one platform without connecting, pairing or changing device state.", "rpc", false},
 	"device.prepare":         {"device.manage", true, false, "required", "device prepare", "vilox_device", "device", "Prepare a device for automation; progress arrives on engine.events.", "rpc", false},
@@ -2824,4 +2825,4 @@ var Methods = map[string]MethodInfo{
 	"attempt.op":             {"attempt", false, false, "required", "", "", "", "attempt.op through the authoritative Vilox Engine.", "caller", false},
 }
 
-var NativeSourceHashes = map[string]string{"android": "16590ad1db7804fefac01e2ea31fc99149a8192d6091909bf6637b0871335543", "ios": "275a8133110f777f9c78a2a0089e6fd4abf3ad1d5ee628ce83cbf0f311b6ab11", "harmony": "f3b7a25b011804b2daef10e55695d60e908330dcf68a93e7de68ebce467cd36e"}
+var NativeSourceHashes = map[string]string{"android": "ce8dc76407336bb3cec2cd3dded0550ffe15d2ae6dd3998a8d7e38c7378fd74e", "ios": "584d1b819d762318929f948163de919b7f9121f5d18328878b1c855bfabefaed", "harmony": "d049f4016009c23a7f53c67e403e360943562a651227fc5ceb071a3c81746c2a"}

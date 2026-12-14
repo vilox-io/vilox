@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -15,7 +14,7 @@ import (
 	"github.com/vilox-io/vilox/engine/internal/store"
 )
 
-func ensureExampleWorkspace(ctx context.Context, db *store.Store, payloadDir string, workspaces []json.RawMessage) (bool, error) {
+func ensureExampleWorkspace(ctx context.Context, db *store.Store, payloadDir string) (bool, error) {
 	payload, err := os.OpenRoot(payloadDir)
 	if err != nil {
 		return false, err
@@ -45,17 +44,6 @@ func ensureExampleWorkspace(ctx context.Context, db *store.Store, payloadDir str
 	if err != nil || casePath != example.Case || !strings.HasPrefix(casePath, "cases/") {
 		return false, errors.New("CASE_PATH_INVALID")
 	}
-	names := make(map[string]bool, len(workspaces))
-	for _, row := range workspaces {
-		var workspace contracts.Workspace
-		if err := contracts.DecodeJSON(row, &workspace); err != nil {
-			return false, err
-		}
-		if workspace.ExampleCase == casePath {
-			return true, nil
-		}
-		names[workspace.Name] = true
-	}
 	example.Name = strings.TrimSpace(example.Name)
 	if example.Name == "" {
 		return false, errors.New("WORKSPACE_NAME_REQUIRED")
@@ -74,7 +62,7 @@ func ensureExampleWorkspace(ctx context.Context, db *store.Store, payloadDir str
 	}
 	if err = os.CopyFS(root, source.FS()); err == nil {
 		_, err = createWorkspace(ctx, db, map[string]any{
-			"name": exampleWorkspaceName(example.Name, names),
+			"name": example.Name,
 			"root": root,
 			"apps": example.Apps,
 		}, casePath)
@@ -83,17 +71,6 @@ func ensureExampleWorkspace(ctx context.Context, db *store.Store, payloadDir str
 		return false, errors.Join(err, os.RemoveAll(root))
 	}
 	return true, nil
-}
-
-func exampleWorkspaceName(name string, used map[string]bool) string {
-	if !used[name] {
-		return name
-	}
-	candidate := name + "（示例）"
-	for index := 2; used[candidate]; index++ {
-		candidate = fmt.Sprintf("%s（示例 %d）", name, index)
-	}
-	return candidate
 }
 
 func validateExampleFiles(source fs.FS, casePath string) error {

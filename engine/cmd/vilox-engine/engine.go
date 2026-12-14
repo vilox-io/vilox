@@ -242,6 +242,11 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 		result = errors.Join(result, supervisor.Close(cleanup))
 	}()
 	if taken == nil {
+		if e = startup.run(ctx, "workers.cleanup", func(context.Context) error {
+			return supervisor.CleanupTemporary()
+		}); e != nil {
+			return e
+		}
 		if e = startup.run(ctx, "runtime.reset", db.ResetRuntimeState); e != nil {
 			return e
 		}

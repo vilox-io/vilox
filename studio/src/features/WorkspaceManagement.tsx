@@ -3,7 +3,7 @@ import { call } from "../bridge";
 import { deviceKindLabel, deviceName, deviceStatus, deviceSummaryLine } from "../device-display";
 import { useStudio } from "../StudioContext";
 import type { WorkspaceView } from "../studio-state";
-import { Button, Field, Input, Select, toast } from "../ui";
+import { Button, Dialog, Field, Input, Select, toast } from "../ui";
 import { CaptureHosts } from "./settings/CaptureHosts";
 
 const PLATFORMS = [
@@ -60,10 +60,12 @@ function WorkspaceTargets({ apps }: { apps: WorkspaceView["apps"] }) {
 }
 
 function WorkspaceForm({ info }: { info: WorkspaceView }) {
-  const { online, busy, navigate, refreshWorkspaces } = useStudio();
+  const { online, busy, navigate, workspaces, workspace, chooseWorkspace, refreshWorkspaces } = useStudio();
   const [draftName, setDraftName] = useState<string>();
   const [edits, setEdits] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
+  const [removing, setRemoving] = useState(false);
+  const [removeBusy, setRemoveBusy] = useState(false);
   const [error, setError] = useState("");
   const name = draftName ?? info.name;
   const apps = { ...info.apps };
@@ -78,6 +80,26 @@ function WorkspaceForm({ info }: { info: WorkspaceView }) {
   const nameChanged = name.trim() !== info.name;
   const dirty = appsChanged || nameChanged;
   const canSave = online && !saving && !busy && dirty && Boolean(name.trim());
+  const removable = workspaces.length > 1;
+
+  async function removeWorkspace() {
+    if (!online || removeBusy || !removable) return;
+    setRemoveBusy(true);
+    setError("");
+    try {
+      await call("workspace.remove", "", { workspaceId: info.workspaceId });
+      const remaining = workspaces.filter(item => item.workspaceId !== info.workspaceId);
+      if (workspace === info.workspaceId && remaining[0]) chooseWorkspace(remaining[0].workspaceId);
+      await refreshWorkspaces();
+      setRemoving(false);
+      toast(`已移除工作区「${info.name}」`, "ok");
+    } catch (reason) {
+      const message = reason instanceof Error ? reason.message : String(reason);
+      setError(message.includes("WORKSPACE_BUSY") ? "请先结束当前工作区的运行、抓包、录制或任务。" : `移除工作区失败 · ${message}`);
+    } finally {
+      setRemoveBusy(false);
+    }
+  }
 
   async function save() {
     if (!canSave) return;
@@ -167,6 +189,15 @@ function WorkspaceForm({ info }: { info: WorkspaceView }) {
           <Button type="submit" variant={dirty ? "primary" : "secondary"} disabled={!canSave}>
             {saving ? "保存中…" : "保存工作区"}
           </Button>
+          <Button
+            type="button"
+            variant="danger"
+            disabled={!online || saving || removeBusy || !removable}
+            disabledReason={!removable ? "至少保留一个工作区" : undefined}
+            onClick={() => { setError(""); setRemoving(true); }}
+          >
+            移除工作区
+          </Button>
           {dirty && !name.trim() && <p className="settings-note">请填写工作区名称。</p>}
           {appsChanged && configured && name.trim() && <p className="settings-note">保存后按平台匹配设备。</p>}
           {online && !dirty && !configured && (
@@ -175,6 +206,22 @@ function WorkspaceForm({ info }: { info: WorkspaceView }) {
         </div>
       </form>
       {online && !dirty && configured && <WorkspaceTargets apps={apps} />}
+      <Dialog
+        open={removing}
+        onClose={() => { if (!removeBusy) setRemoving(false); }}
+        title="移除工作区"
+        footer={
+          <>
+            <Button variant="secondary" disabled={removeBusy} onClick={() => setRemoving(false)}>取消</Button>
+            <Button variant="danger" disabled={removeBusy} onClick={() => void removeWorkspace()}>
+              {removeBusy ? "移除中…" : "移除"}
+            </Button>
+          </>
+        }
+      >
+        {error && <p role="alert">{error}</p>}
+        <p>移除工作区“{info.name}”的 Vilox 配置和会话状态？项目目录、用例、Mock 和运行记录会保留在 {info.root}。</p>
+      </Dialog>
     </section>
   );
 }

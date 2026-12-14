@@ -2,7 +2,9 @@ package authority
 
 import (
 	"context"
+	"errors"
 	"sync"
+	"time"
 
 	"github.com/vilox-io/vilox/engine/contracts"
 	"github.com/vilox-io/vilox/engine/internal/digest"
@@ -52,6 +54,67 @@ func (a *Authority) preparationWorkspace(deviceID string) (string, bool) {
 	workspace := a.prepared[deviceID].input.WorkspaceID
 	a.mu.Unlock()
 	return workspace, workspace != ""
+}
+
+// DetachWorkspacePrepared drops this Engine's prepared connections owned by a
+// removed workspace. It is mutual exclusion with actual device use through the
+// same preparation lock and Execute occupancy as preparation itself. This is
+// not an unprepare feature and does not uninstall device executors; it only
+// releases process-owned transports and launchers, matching the ownership an
+// Engine exit would have released.
+func (a *Authority) DetachWorkspacePrepared(ctx context.Context, workspace string) error {
+	if a == nil || workspace == "" {
+		return nil
+	}
+	a.mu.Lock()
+	deviceIDs := make([]string, 0, len(a.prepared))
+	for deviceID, prepared := range a.prepared {
+		if prepared.input.WorkspaceID == workspace {
+			deviceIDs = append(deviceIDs, deviceID)
+		}
+	}
+	a.mu.Unlock()
+	for _, deviceID := range deviceIDs {
+		lock := a.PrepareLock(deviceID)
+		lock.Lock()
+		release, err := a.holdDeviceExecute(deviceID, "workspace.remove")
+		if err != nil {
+			lock.Unlock()
+			return err
+		}
+		a.mu.Lock()
+		prepared, exists := a.prepared[deviceID]
+		a.mu.Unlock()
+		var result error
+		if exists && prepared.input.WorkspaceID == workspace {
+			provider, ok := a.providers[prepared.Platform].(interface {
+				NativeRegistry() *providers.AgentRegistry
+			})
+			if ok && provider.NativeRegistry() != nil {
+				closeCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+				registry := provider.NativeRegistry()
+				result = registry.Unbind(closeCtx, deviceID)
+				if registry.Processes != nil {
+					key := prepared.Platform + "/" + deviceID + "/" + prepared.PreparationID
+					result = errors.Join(result, registry.Processes.StopAndWait(closeCtx, key))
+				}
+				cancel()
+			}
+			if result == nil {
+				a.mu.Lock()
+				if current, still := a.prepared[deviceID]; still && current.PreparationID == prepared.PreparationID {
+					delete(a.prepared, deviceID)
+				}
+				a.mu.Unlock()
+			}
+		}
+		release()
+		lock.Unlock()
+		if result != nil {
+			return result
+		}
+	}
+	return nil
 }
 
 // PrepareLock serializes preparation and preparation checks for one device.

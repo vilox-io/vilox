@@ -5,10 +5,10 @@ import (
 	"context"
 	"crypto/rand"
 	"database/sql"
-	"github.com/vilox-io/vilox/engine/contracts"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"github.com/vilox-io/vilox/engine/contracts"
 	_ "modernc.org/sqlite"
 	sqlite3 "modernc.org/sqlite/lib"
 	"net/url"
@@ -159,6 +159,34 @@ func (s *Store) List(ctx context.Context, kind, workspace string) ([]json.RawMes
 func (s *Store) Put(ctx context.Context, kind, id, workspace string, value any) error {
 	return s.Batch(ctx, []Doc{{Kind: kind, ID: id, Workspace: workspace, Value: value}}, kind+".updated", id, nil)
 }
+
+func (s *Store) DeleteWorkspace(ctx context.Context, workspace string) error {
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	result, err := tx.ExecContext(ctx, "DELETE FROM docs WHERE workspace=?", workspace)
+	if err != nil {
+		return err
+	}
+	removed, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if removed == 0 {
+		return ErrNotFound
+	}
+	if _, err = tx.ExecContext(ctx, "DELETE FROM events WHERE workspace=?", workspace); err != nil {
+		return err
+	}
+	if err = tx.Commit(); err != nil {
+		return err
+	}
+	s.notify()
+	return nil
+}
+
 func (s *Store) Batch(ctx context.Context, docs []Doc, event, subject string, data any) (result error) {
 	return s.batchEvents(ctx, docs, event, subject, data, "")
 }

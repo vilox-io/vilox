@@ -11,6 +11,8 @@ import (
 	"sync"
 	"syscall"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/vilox-io/vilox/engine/contracts"
 	"github.com/vilox-io/vilox/engine/internal/client"
 	"github.com/vilox-io/vilox/engine/internal/mcpserver"
@@ -165,6 +167,28 @@ func serveMCPContext(parent context.Context, input io.Reader, output io.Writer, 
 	var requests sync.WaitGroup
 	reader := bufio.NewReaderSize(input, 64<<10)
 	for {
+		// Wait before consuming stdin. An idle MCP can then exec the selected
+		// CLI with the entire next request still in the pipe.
+		if input == os.Stdin && reader.Buffered() == 0 {
+			ready, err := unix.Poll([]unix.PollFd{{Fd: 0, Events: unix.POLLIN}}, 1000)
+			if ctx.Err() != nil {
+				break
+			}
+			if err == unix.EINTR || ready == 0 && err == nil {
+				continue
+			}
+			pendingMu.Lock()
+			idle := len(pending) == 0
+			pendingMu.Unlock()
+			if idle && err == nil {
+				requests.Wait()
+				if err := followMCPUpdate(s.currentWorkspace()); err != nil {
+					writeCLIError(os.Stderr, err)
+					code = cliErrorExit(err)
+					break
+				}
+			}
+		}
 		line, oversized, readErr := readMCPLine(reader)
 		if readErr != nil && readErr != io.EOF {
 			if ctx.Err() == nil {

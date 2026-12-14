@@ -63,7 +63,10 @@ func (o *Orchestrator) collectTypeScript(ctx context.Context, workspace string, 
 		return d, e
 	}
 	if e := validateProjectScope(d, snapshot); e != nil {
-		return d, e
+		// No consumer has received this definition yet. Release the collector
+		// staging directory here instead of leaving it for startup recovery.
+		o.Workers.ReleaseDefinition(d)
+		return workersup.Definition{}, e
 	}
 	return d, nil
 }

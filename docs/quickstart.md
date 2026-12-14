@@ -29,7 +29,7 @@ vilox web open
 
 ## 运行示例
 
-在 Studio 切换到 **Lab** 示例工作区，打开首页「运行第一个示例」。已有同名工作区时，查找「Lab（示例）」。
+在 Studio 切换到 **Lab** 示例工作区，打开首页「运行第一个示例」。Vilox 仅在工作区列表为空时自动创建示例。已有项目时，升级或重启会沿用现有工作区。
 
 1. 选择空闲的模拟器。刚启动的模拟器可以点「刷新设备」查找。
 2. 点击 **「运行示例」**。Vilox 按需准备执行器、安装 Lab App，随后打开运行详情。
@@ -132,6 +132,12 @@ vilox run import --workspace TARGET_WORKSPACE --file path/to/run.vilox.zip
 ```
 
 导入只恢复复现包，不执行用例或设备操作。字段和 MCP 映射见 [CLI 与 MCP](cli-and-mcp.md#运行矩阵与历史)。
+
+## 移除工作区
+
+在 Studio「设置 → 工作区」中确认要移除的名称和目录。也可以用 `vilox workspace list` 核对 `root`，再执行 `vilox workspace remove --workspace-id WORKSPACE_ID`。
+
+移除会清除该工作区在 Engine 内的配置和会话。项目文件、用例和 `runs/` 目录会保留。请先结束正在进行的任务和抓包，并至少保留一个工作区。
 
 ## 使用真机
 

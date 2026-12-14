@@ -2,6 +2,7 @@ package orchestrator
 
 import (
 	"context"
+	"errors"
 	"sync"
 
 	"github.com/vilox-io/vilox/engine/contracts"
@@ -84,4 +85,37 @@ func (o *Orchestrator) Workspace(ctx context.Context, id string) (contracts.Work
 	var w contracts.Workspace
 	_, e := o.Store.Get(ctx, "workspace", id, &w)
 	return w, e
+}
+
+func (o *Orchestrator) RemoveWorkspaceExclusive(workspace string, remove func() error) error {
+	o.runMu.Lock()
+	defer o.runMu.Unlock()
+	if o.workspaceBusyLocked(workspace) {
+		return errors.New("WORKSPACE_BUSY")
+	}
+	return remove()
+}
+
+func (o *Orchestrator) workspaceBusyLocked(workspace string) bool {
+	busy := false
+	o.fileRuns.Range(func(_, value any) bool {
+		if value.(*fileRun).workspace == workspace {
+			busy = true
+			return false
+		}
+		return true
+	})
+	if busy {
+		return true
+	}
+	o.queueMu.Lock()
+	defer o.queueMu.Unlock()
+	for _, queue := range o.deviceQueues {
+		for _, item := range queue.items {
+			if item.state.workspace == workspace {
+				return true
+			}
+		}
+	}
+	return false
 }

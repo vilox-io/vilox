@@ -17569,6 +17569,43 @@
         "$ref": "#/$defs/Workspace"
       }
     },
+    "workspace.remove": {
+      "scope": "view",
+      "mutates": true,
+      "human": false,
+      "destructive": true,
+      "params": {
+        "type": "object",
+        "properties": {
+          "workspaceId": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Workspace to remove."
+          }
+        },
+        "required": [
+          "workspaceId"
+        ],
+        "additionalProperties": false
+      },
+      "workspace": "optional",
+      "cli": "workspace remove",
+      "mcp": "vilox_workspace",
+      "description": "Remove a workspace registration and its Engine-private configuration. Project files and run directories are preserved.",
+      "mcpPolicy": "view",
+      "result": {
+        "type": "object",
+        "properties": {
+          "workspaceId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "workspaceId"
+        ],
+        "additionalProperties": false
+      }
+    },
     "device.list": {
       "scope": "device.manage",
       "mutates": false,

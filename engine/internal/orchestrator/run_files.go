@@ -272,6 +272,11 @@ func (o *Orchestrator) StartFiles(ctx context.Context, workspace string, request
 		plan.Seed = request.Seed
 	}
 	o.runMu.Lock()
+	// Collection can outlive a concurrent workspace removal.
+	if _, err := o.Workspace(ctx, workspace); err != nil {
+		o.runMu.Unlock()
+		return "", err
+	}
 	run, err := rundir.Create(w.Root, plan)
 	if err != nil {
 		o.runMu.Unlock()

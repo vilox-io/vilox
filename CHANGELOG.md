@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.2.1
+
+- Discover nearby iPhones over wireless in Studio. Distinguish pairing, XCTest
+  runner, and Wi-Fi proxy failures, and tear down the proxy through the live
+  iPhone session.
+- Create the bundled first-run example only when the Engine has no workspace,
+  leaving an existing project untouched.
+- Remove a workspace registration with `workspace.remove` or
+  `vilox workspace remove`. Project files and run directories remain on disk.
+- Clear abandoned worker snapshots on cold startup and release failed project
+  checks immediately.
+- Let an idle managed MCP process switch to an updated CLI before reading the
+  next request, preserving the selected workspace.
+
 ## 0.2.0
 
 - Inspect each attempt in Studio, the CLI, or MCP. `run.get` groups results by

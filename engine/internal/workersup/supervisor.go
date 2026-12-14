@@ -209,6 +209,35 @@ func (s *Supervisor) ReleaseDefinition(d Definition) {
 	_ = os.RemoveAll(filepath.Dir(d.SnapshotPath))
 }
 
+// CleanupTemporary removes worker-owned staging directories left by a previous
+// Engine process. Run archives live below each workspace's runs directory and
+// are deliberately outside this cleanup scope.
+func (s *Supervisor) CleanupTemporary() error {
+	if err := removeTemporaryEntries(filepath.Join(s.Store.Root, "jobs"), "collect_"); err != nil {
+		return err
+	}
+	return removeTemporaryEntries(filepath.Join(s.Store.Root, "attempt-workers"), "attempt_")
+}
+
+func removeTemporaryEntries(parent, prefix string) error {
+	entries, err := os.ReadDir(parent)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		if !entry.IsDir() || !strings.HasPrefix(entry.Name(), prefix) {
+			continue
+		}
+		if err := os.RemoveAll(filepath.Join(parent, entry.Name())); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (s *Supervisor) ExecuteAttempt(ctx context.Context, d Definition, workspaceID, workspaceRoot, testID, attemptID, deviceID, platform, runtimeKind string, timeout time.Duration) (map[string]any, error) {
 	if strings.TrimSpace(deviceID) == "" {
 		return nil, errors.New("ATTEMPT_DEVICE_ID_REQUIRED")

@@ -58,7 +58,7 @@ check `failures` and the [SDK paths](docs/devices.md#工具发现), including
 The package includes the Lab app and [one offline test](lab/example/first-run.ts).
 It runs without a model, Lab backend, or capture CA.
 
-1. Open **Lab** in Studio. If that name was already taken, look for **Lab（示例）**.
+1. Open **Lab** in Studio. Vilox adds this example only when you first start with an empty workspace list.
 2. Select the simulator and click **运行示例** (Run example). Vilox prepares the executor and installs Lab as needed.
 3. Open the text assertion. The test types `Vilox` into the login form. Both expected and actual values should read `Nickname: Vilox`.
 

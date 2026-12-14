@@ -4,15 +4,17 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/vilox-io/vilox/engine/contracts"
+	"github.com/vilox-io/vilox/engine/internal/agentloop"
 	"github.com/vilox-io/vilox/engine/internal/authz"
 	"github.com/vilox-io/vilox/engine/internal/client"
 	"github.com/vilox-io/vilox/engine/internal/netplane"
 	"github.com/vilox-io/vilox/engine/internal/providers"
+	"github.com/vilox-io/vilox/engine/internal/recording"
 	"github.com/vilox-io/vilox/engine/internal/store"
 )
 
@@ -26,6 +28,69 @@ func (s *Server) workspaceOperation(ctx context.Context, p authz.Principal, r co
 		return s.allowedWorkspaces(ctx, p)
 	case "workspace.create":
 		return createWorkspace(ctx, s.Store, x, "")
+	case "workspace.remove":
+		s.mutation.Lock()
+		defer s.mutation.Unlock()
+		s.CatalogSources.operations.Lock()
+		defer s.CatalogSources.operations.Unlock()
+		target := str(x, "workspaceId")
+		if target == "" || target != strings.TrimSpace(target) {
+			return nil, errors.New("WORKSPACE_ID_INVALID")
+		}
+		if _, err := s.workspace(ctx, target); err != nil {
+			return nil, err
+		}
+		rows, err := s.Store.List(ctx, "workspace", "")
+		if err != nil {
+			return nil, err
+		}
+		if len(rows) <= 1 {
+			return nil, errors.New("WORKSPACE_LAST")
+		}
+		agents, err := s.Store.List(ctx, "agent_session", target)
+		if err != nil {
+			return nil, err
+		}
+		for _, raw := range agents {
+			var session agentloop.Session
+			if err = contracts.DecodeJSON(raw, &session); err != nil {
+				return nil, err
+			}
+			if session.Status != agentloop.StatusDone && session.Status != agentloop.StatusFailed && session.Status != agentloop.StatusCancelled {
+				return nil, errors.New("WORKSPACE_BUSY")
+			}
+		}
+		if s.Net != nil && s.Net.WorkspaceBusy(target) ||
+			recording.Default.WorkspaceActive(target) {
+			return nil, errors.New("WORKSPACE_BUSY")
+		}
+		remove := func() error {
+			if s.Authority != nil {
+				if err := s.Authority.DetachWorkspacePrepared(ctx, target); err != nil {
+					return err
+				}
+			}
+			previousCaseSource, err := s.CatalogSources.UnbindWorkspace(target)
+			if err != nil {
+				return err
+			}
+			if err := s.Store.DeleteWorkspace(ctx, target); err != nil {
+				if previousCaseSource != "" {
+					return errors.Join(err, s.CatalogSources.SetCaseSource(target, previousCaseSource))
+				}
+				return err
+			}
+			return nil
+		}
+		if s.Orchestrator != nil {
+			err = s.Orchestrator.RemoveWorkspaceExclusive(target, remove)
+		} else {
+			err = remove()
+		}
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"workspaceId": target}, nil
 	case "workspace.update":
 		s.mutation.Lock()
 		defer s.mutation.Unlock()
@@ -124,20 +189,14 @@ func EnsureDefaultWorkspace(ctx context.Context, db *store.Store, payloadDir str
 	if err != nil {
 		return err
 	}
-	if payloadDir != "" {
-		available, err := ensureExampleWorkspace(ctx, db, payloadDir, workspaces)
-		if err != nil {
-			if len(workspaces) == 0 {
-				return err
-			}
-			slog.Warn("Could not install example workspace", "error", err)
-		}
-		if available {
-			return nil
-		}
-	}
 	if len(workspaces) != 0 {
 		return nil
+	}
+	if payloadDir != "" {
+		created, err := ensureExampleWorkspace(ctx, db, payloadDir)
+		if err != nil || created {
+			return err
+		}
 	}
 	// A custom state store owns its default workspace. Otherwise its startup
 	// retention pass could delete run archives in the normal Engine's workspace.

@@ -102,4 +102,5 @@ Source: `contracts/schema.json`. MCP names identify canonical tools. Empty entri
 | `task.start` | `vilox task start` | `vilox_task` | run | required | `run` |
 | `workspace.create` | `vilox workspace create` | `vilox_workspace` | view | optional | `view` |
 | `workspace.list` | `vilox workspace list` | `vilox_workspace` | view | optional | `view` |
+| `workspace.remove` | `vilox workspace remove` | `vilox_workspace` | view | optional | `view` |
 | `workspace.update` | `vilox workspace update` | `vilox_workspace` | view | optional | `view` |
