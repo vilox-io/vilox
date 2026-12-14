@@ -38,6 +38,7 @@ internal class NativeAct(private val driver: ActDriver, private val now: () -> L
     // must not delay this target's admission or extend the action deadline.
     private val targetStabilityWindowMs = 100L
     private data class Ready(val frame: ActFrame, val target: ActTarget?, val destination: ActTarget? = null)
+    private data class ScrollMatch(val target: ActTarget, val regionBounds: TouchRect?)
     private data class ScrollVisibility(val frame: ActFrame, val visible: Boolean)
     private data class SelectionTrace(val frame: ActFrame, val matchCount: Int, val nodeRef: String?)
     private data class ScrollFact(val identity: Any, val bounds: TouchRect, val values: List<String?>)
@@ -304,7 +305,7 @@ internal class NativeAct(private val driver: ActDriver, private val now: () -> L
                 .put("nextTargetBounds", second?.bounds?.let { JSONArray(it.toArray().toList()) } ?: JSONObject.NULL)
                 .put("targetRef", first?.ref ?: JSONObject.NULL).put("nextTargetRef", second?.ref ?: JSONObject.NULL)
         }
-        fun visibleScrollTarget(frame: ActFrame): ActTarget? {
+        fun visibleScrollTarget(frame: ActFrame): ScrollMatch? {
             val summary = JSONObject().put("event", "scroll_until_frame").put("phase", "predicate")
                 .put("actionId", request.actionId).put("sessionId", request.sessionId).put("sequence", request.sequence)
                 .put("captureSeq", frame.captureSeq).put("timeMs", now()).put("viewport", JSONArray(listOf(frame.width, frame.height)))
@@ -322,12 +323,13 @@ internal class NativeAct(private val driver: ActDriver, private val now: () -> L
                 val selector = request.target?.selector?.let { ancestor ->
                     JSONObject().put("kind", "descendant").put("ancestor", JSONObject(ancestor.toString())).put("locator", until)
                 } ?: until
-                request.target?.let { region ->
+                val regionBounds = request.target?.let { region ->
                     val regions = select(frame, JSONObject((region.selector ?: throw NativeActAbort("TARGET_REQUIRED")).toString()))
                     summary.put("regionMatchCount", regions.size)
                     if (regions.size > 1) throw NativeActAbort("AMBIGUOUS")
                     if (regions.isEmpty()) { summary.put("decision", "continue"); return null }
                     summary.put("regionBounds", NativeNodeFacts.value(regions.single(), "bounds") ?: JSONObject.NULL)
+                    clipped(frame, regions.single())
                 }
                 val found = select(frame, selector)
                 summary.put("untilMatchCount", found.size)
@@ -345,7 +347,7 @@ internal class NativeAct(private val driver: ActDriver, private val now: () -> L
                 return try {
                     val reachable = geometry.target(box)
                     summary.put("effectiveRect", JSONArray(reachable.toArray().toList())).put("decision", "satisfied")
-                    ActTarget(frame, node, null, reachable)
+                    ScrollMatch(ActTarget(frame, node, null, reachable), regionBounds)
                 } catch (_: IllegalArgumentException) {
                     coveredScrollTarget = box
                     summary.put("decision", "covered")
@@ -364,7 +366,7 @@ internal class NativeAct(private val driver: ActDriver, private val now: () -> L
             // decide that another swipe is owed; they stay single-frame.
             var baseline = first
             var stableSince = now()
-            scrollVisibilityBaseline = baseline
+            scrollVisibilityBaseline = baseline.target
             try {
                 while (true) {
                     // A frame before an IME/layout transition cannot complete
@@ -373,9 +375,11 @@ internal class NativeAct(private val driver: ActDriver, private val now: () -> L
                     val foregroundMissesBeforeSample = foregroundMisses
                     val nextFrame = sample(true, waitForForeground)
                     val next = visibleScrollTarget(nextFrame) ?: return ScrollVisibility(nextFrame, false)
-                    if (foregroundMisses != foregroundMissesBeforeSample || !equivalent(baseline, next)) {
+                    // The IME can resize the viewport before the destination itself moves.
+                    if (foregroundMisses != foregroundMissesBeforeSample || baseline.regionBounds != next.regionBounds ||
+                        !equivalent(baseline.target, next.target)) {
                         baseline = next
-                        scrollVisibilityBaseline = baseline
+                        scrollVisibilityBaseline = baseline.target
                         stableSince = now()
                     }
                     if (now() - stableSince >= targetStabilityWindowMs)
@@ -710,11 +714,22 @@ internal class NativeAct(private val driver: ActDriver, private val now: () -> L
                         lastScrollFrame?.put("noNewObservationRounds", noNewObservationRounds)
                             ?.put("scopedFactCount", observed?.facts?.size ?: JSONObject.NULL)
                             ?.put("newScopedFactCount", newFacts ?: JSONObject.NULL)
-                        // This is an incomplete search observation, not an end
-                        // boundary or a claim that rendering physically stopped.
-                        // Both rounds follow separate confirmed swipes and the
-                        // existing synchronized, fresh post-input capture path.
-                        if (noNewObservationRounds >= 2) throw NativeActAbort("SCROLL_NO_PROGRESS")
+                        // Two motionless swipes end input. An asynchronous result can still
+                        // appear in the current viewport without another gesture or AX event.
+                        if (noNewObservationRounds >= 2) {
+                            try {
+                                while (true) {
+                                    driver.awaitChange(searchFrame.generation, deadline, ::check)
+                                    val settled = scrollVisibility(sample(true))
+                                    searchFrame = settled.frame
+                                    if (settled.visible) break
+                                }
+                            } catch (error: NativeActAbort) {
+                                if (error.code == "TIMEOUT") throw NativeActAbort("SCROLL_NO_PROGRESS")
+                                throw error
+                            }
+                            break
+                        }
                         val inputCapture = searchFrame.captureSeq
                         val cycleStarted = SystemClock.elapsedRealtimeNanos()
                         var checkNs: Long? = null; var inputNs: Long? = null; var sampleNs: Long? = null

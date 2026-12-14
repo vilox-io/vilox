@@ -2,7 +2,9 @@
 
 ## 0.2.1
 
-- On Android, wait for a covered target when the requested swipe would move it farther out of reach.
+- On Android, account for keyboard resizing and temporary coverage when locating
+  scroll targets. After scrolling stops, observe asynchronous content within the
+  original action deadline without sending further swipes.
 - Discover nearby iPhones over wireless in Studio. Distinguish pairing, XCTest
   runner, and Wi-Fi proxy failures, and tear down the proxy through the live
   iPhone session.
