@@ -88,12 +88,8 @@ export default class ViloxTestRunner implements TestRunner {
         output.write('VILOX_STAGE ' + preparation + ' ' + value);
       };
       report('module_context');
-      // The test module supplies resources. ApplicationContext storage is shared
-      // with the local preparation UI; module-scoped filesDir is a different sandbox.
-      const appContext = delegator.getAppContext().getApplicationContext();
-      const testContext = await application.createModuleContext(appContext, 'entry_test');
-      const context = appContext;
-      if (!context.filesDir || !context.cacheDir) { throw new Error('entry module storage unavailable'); }
+      const context = delegator.getAppContext().getApplicationContext();
+      const testContext = await application.createModuleContext(context, 'entry_test');
       report('bootstrap');
       const value = args.parameters['-s vilox_connection'];
       if (typeof value !== 'string' || value.length > 65536) { throw new Error('public bootstrap missing'); }
@@ -114,13 +110,14 @@ export default class ViloxTestRunner implements TestRunner {
       const editor = new EditorLayoutReader(config);
       let driver: UiTestBackend;
       if (deviceInfo.sdkApiVersion >= 26) {
+        if (!context.cacheDir) { throw new Error('entry module cache unavailable'); }
         const direct = await import('../../../main/ets/native/DirectUiTest');
         driver = new direct.DirectUiTest(context.cacheDir, config.preparationId, editor);
       } else {
         // Loading the public exporter here would acquire a second controller.
         driver = new NativeUiTest(config.preparationId, editor);
       }
-      const server = new native.NativeServer(config, context.filesDir,
+      const server = new native.NativeServer(config,
         util.TextDecoder.create('utf-8', { fatal: true }).decodeWithStream(schema), driver, editor,
         (message: string): void => { output.write(message); });
       report('listen');

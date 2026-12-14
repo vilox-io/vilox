@@ -186,7 +186,7 @@ out['device/harmony/entry/src/main/resources/rawfile/schema.json']=native_raw
 # are excluded from their own digest; generated protocol/schema bytes use this run's outputs.
 native_patterns={
  'android':['engine/internal/providers/android/assets/app-command.sh','device/android/app/src/main/**/*.png','device/android/app/src/main/**/*.kt','device/android/app/src/main/**/*.java','device/android/app/src/main/**/*.xml','device/android/app/src/main/**/*.json','device/android/app/build.gradle.kts','device/android/build.gradle.kts','device/android/settings.gradle.kts','device/android/gradle.properties'],
- 'ios':['device/ios/Assets.xcassets/**/*','device/ios/brand-runner.py','device/ios/Runner/**/*.m','device/ios/Runner/**/*.h','device/ios/Runner/**/*.swift','device/ios/Shared/**/*.swift','device/ios/Shared/**/*.json','device/ios/Runner/*.entitlements','device/ios/generate-project.py','device/ios/Vilox.xcodeproj/project.pbxproj'],
+ 'ios':['device/ios/AgentMain.m','device/ios/Agent.storyboard','device/ios/Assets.xcassets/**/*','device/ios/brand-runner.py','device/ios/Runner/**/*.m','device/ios/Runner/**/*.h','device/ios/Runner/**/*.swift','device/ios/Shared/**/*.swift','device/ios/Shared/**/*.json','device/ios/Runner/*.entitlements','device/ios/generate-project.py','device/ios/Vilox.xcodeproj/project.pbxproj'],
  # The application-level build profile owns SDK aliases and signing material.
  # Those values affect how a HAP is built or signed, not its runtime protocol.
  # scripts/build-harmony.py is the host-side build orchestrator. It decides how

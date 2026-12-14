@@ -6,7 +6,6 @@ import { NativeCommand, NativeActRequest } from '../protocol/Generated';
 import { NativeRuntime } from './NativeRuntime';
 import { EditorLayoutReader } from './EditorLayout';
 import { ExecutionAdmissionFailure, ExecutionStopped } from './ExecutionSession';
-import { LocalRuntime } from './LocalRuntime';
 import { SchemaValidator } from './SchemaValidator';
 import { Bootstrap } from './Connection';
 import { UiTestBackend } from './UiTestBackend';
@@ -40,18 +39,15 @@ export class NativeServer {
   private runtime: NativeRuntime;
   private config: Bootstrap;
   private validator: SchemaValidator;
-  private files: string;
   private output: (message: string) => void;
   private mjpeg: MjpegStream;
-  constructor(config: Bootstrap, files: string, schema: string, driver: UiTestBackend, editor: EditorLayoutReader,
+  constructor(config: Bootstrap, schema: string, driver: UiTestBackend, editor: EditorLayoutReader,
     output: (message: string) => void) {
     this.config = config;
-    this.files = files;
     this.output = output;
     this.mjpeg = new MjpegStream(driver);
     this.validator = new SchemaValidator(schema);
     this.runtime = new NativeRuntime(config, driver, editor, output);
-    LocalRuntime.record(this.files, 'prepared');
   }
   private failureDiagnostic(message: string): void {
     console.error(message);
@@ -66,7 +62,6 @@ export class NativeServer {
       console.error('VILOX_NATIVE_SOCKET_ERROR code=' + String(error.code));
     });
     this.server.on('connect', (connection: socket.TCPSocketConnection) => { this.accept(connection); });
-    LocalRuntime.record(this.files, 'listening');
   }
   private accept(connection: socket.TCPSocketConnection): void {
     let data = new Uint8Array(0);

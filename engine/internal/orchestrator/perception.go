@@ -285,14 +285,15 @@ func (o *Orchestrator) checkUI(ctx context.Context, c *cellRun, params map[strin
 		}
 		matched, known, actual, err := uiCondition(observation, matcher, expected, selector, getString(params, "app"))
 		outcome := uiAssertionOutcome(assertion, target, matched, known, actual, err)
-		if err == nil && known && matched {
+		if observation.ScreenshotRef != "" && observation.TreeRef != "" {
+			outcome.Observation = &observation
+		} else if err == nil && known && matched {
 			outcome.CheckedUIObservation = &observation
 		}
 		return outcome
 	}
 	timeout := durationParam(params, 10000)
 	deadline := time.Now().Add(timeout)
-	var lastActual string
 	for {
 		// A window can disappear between a tree match and a second capture.
 		// Evaluate the same frame that will become the assertion's evidence.
@@ -307,7 +308,6 @@ func (o *Orchestrator) checkUI(ctx context.Context, c *cellRun, params map[strin
 		if err != nil {
 			return stepOutcome{Target: target, Assertion: assertion, Err: err}
 		}
-		lastActual = actual
 		if known && matched {
 			assertion.Actual = actual
 			return stepOutcome{Target: target, Assertion: assertion, Value: map[string]any{"status": "pass", "obligationId": id}, Observation: &observation}
@@ -316,15 +316,15 @@ func (o *Orchestrator) checkUI(ctx context.Context, c *cellRun, params map[strin
 			continue
 		}
 		if pkg := systemDialogApp(c.device.Platform, observation); pkg != "" && !selectorUsesDialogPackage(selector, pkg) {
-			return stepOutcome{Target: target, Assertion: assertion, Err: errors.New("OBSERVATION_SYSTEM_DIALOG")}
+			return stepOutcome{Target: target, Assertion: assertion, Observation: &observation, Err: errors.New("OBSERVATION_SYSTEM_DIALOG")}
 		}
 		if time.Now().After(deadline) {
-			assertion.Actual = lastActual
+			assertion.Actual = actual
 			message := "element did not satisfy the expectation"
-			if lastActual != "" {
-				message += ": " + lastActual
+			if actual != "" {
+				message += ": " + actual
 			}
-			return stepOutcome{Target: target, Assertion: assertion, Err: errors.New("ASSERTION_FAILED: " + message)}
+			return stepOutcome{Target: target, Assertion: assertion, Observation: &observation, Err: errors.New("ASSERTION_FAILED: " + message)}
 		}
 		select {
 		case <-ctx.Done():

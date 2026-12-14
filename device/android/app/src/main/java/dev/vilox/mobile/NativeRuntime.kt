@@ -25,8 +25,7 @@ internal class NativeRuntime(
     @Volatile private var session = ExecutionSession(config.deviceId)
     private var executor = createExecutor(session)
 
-    fun stopLocal(): JSONObject = synchronized(lifecycle) { encoded(session.stop()) }
-    fun localSessionState(): String = synchronized(lifecycle) { session.status().state }
+    fun stopSession() { synchronized(lifecycle) { session.stop() } }
 
     private inline fun <reified T> encoded(value: T): JSONObject = JSONObject(Json.encodeToString(value))
 
@@ -162,12 +161,6 @@ internal class NativeRuntime(
         } finally {
             android.util.Log.i("ViloxTiming", "stage=runtime." + path.substringAfterLast('/') +
                 " sessionId=" + session.id + " duration_ns=" + (System.nanoTime() - started))
-            if (RuntimeState.runtime === this && (path == "/v2/session/open" || localSessionState() in setOf("stopping", "stopped"))) {
-                // Notification delivery cannot change the already-recorded
-                // native outcome or prevent its original result being read.
-                try { RuntimeService.refreshNotification(context) }
-                catch (error: Exception) { android.util.Log.e("ViloxNotification", "Unable to publish current control state", error) }
-            }
         }
     }
 

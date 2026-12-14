@@ -3,11 +3,21 @@
 from pathlib import Path
 import hashlib
 import json
+import re
 
 ROOT = Path(__file__).resolve().parent
 ID = lambda value: hashlib.sha256(value.encode()).hexdigest()[:24].upper()
 q = lambda value: json.dumps(str(value))
 objects = {}
+
+# Release tooling updates these values in the checked-in project.
+project_text = (ROOT / 'Vilox.xcodeproj/project.pbxproj').read_text()
+def release_setting(name):
+    values = set(re.findall(r'"' + name + r'" = "([^"]+)"', project_text))
+    if len(values) != 1:
+        raise SystemExit('Missing or inconsistent Xcode setting: ' + name)
+    return values.pop()
+
 
 def add(key, body):
     objects[ID(key)] = body
@@ -46,12 +56,12 @@ for target, typ, bundle, sources, minimum in target_specs:
     phases, dependencies = [source_phase, framework_phase, resource_phase], []
     configurations = []
     for name in ['Debug', 'Release']:
-        settings = {'PRODUCT_NAME': target, 'MARKETING_VERSION': '0.0.3', 'CURRENT_PROJECT_VERSION': '4',
+        settings = {'PRODUCT_NAME': target, 'MARKETING_VERSION': release_setting('MARKETING_VERSION'), 'CURRENT_PROJECT_VERSION': release_setting('CURRENT_PROJECT_VERSION'),
                     'PRODUCT_BUNDLE_IDENTIFIER': bundle, 'SWIFT_VERSION': '5.0', 'IPHONEOS_DEPLOYMENT_TARGET': minimum,
                     'SDKROOT': 'iphoneos', 'TARGETED_DEVICE_FAMILY': '1,2', 'CODE_SIGN_STYLE': 'Manual',
                     'ENABLE_USER_SCRIPT_SANDBOXING': 'YES', 'ENABLE_DEBUG_DYLIB': 'NO',
                     'SWIFT_OPTIMIZATION_LEVEL': '-Onone' if name == 'Debug' else '-O'}
-        settings.update(GENERATE_INFOPLIST_FILE='YES', INFOPLIST_KEY_CFBundleDisplayName='Vilox Automation',
+        settings.update(GENERATE_INFOPLIST_FILE='YES', INFOPLIST_KEY_CFBundleDisplayName='Vilox Agent',
                         ASSETCATALOG_COMPILER_APPICON_NAME='AppIcon',
                         SWIFT_OBJC_BRIDGING_HEADER='Runner/Bridging.h', CLANG_ENABLE_OBJC_ARC='YES')
         configurations.append(add('cfg:' + target + name, 'isa = XCBuildConfiguration; name = ' + name + '; buildSettings = {' + ''.join(q(key) + ' = ' + q(value) + ';' for key, value in settings.items()) + '};'))

@@ -992,6 +992,21 @@ func (p *Provider) openWLANProxy(ctx context.Context, d contracts.Device) (wlanP
 	return readWLANProxyState(nodes)
 }
 
+// Saving can leave Settings on the connected network's detail page. Read
+// that page directly when it proves both identity and live connection. Going
+// back to the scanning list loses the row during WLAN reassociation.
+func connectedNetworkDetail(nodes []wlanNode, expected string) bool {
+	if expected == "" || settingsPage(nodes) != "detail" || wlanDetailName(nodes) != expected {
+		return false
+	}
+	for _, node := range nodes {
+		if strings.HasSuffix(node.id, ".ap_state.result") && textMatchesAny(node.text, connectedDespTexts) {
+			return true
+		}
+	}
+	return false
+}
+
 func (p *Provider) readProxyOnWLAN(ctx context.Context, d contracts.Device, expected string) (wlanProxyState, error) {
 	network, err := p.openConnectedNetworkDetail(ctx, d)
 	if err != nil {
@@ -1038,7 +1053,13 @@ func (p *Provider) writeWLANProxy(ctx context.Context, d contracts.Device, netwo
 	if dispatched, err := p.saveProxyPage(ctx, d); err != nil {
 		return dispatched, err
 	}
-	saved, err := p.readProxyOnWLAN(ctx, d, network)
+	var saved wlanProxyState
+	nodes, err = p.settingsTreeClean(ctx, d)
+	if err == nil && connectedNetworkDetail(nodes, network) {
+		saved, err = p.openWLANProxy(ctx, d)
+	} else if err == nil {
+		saved, err = p.readProxyOnWLAN(ctx, d, network)
+	}
 	if err != nil {
 		if errors.Is(err, errWLANProxyRestoreNetworkChanged) {
 			return false, err

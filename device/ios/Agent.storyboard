@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<document type="com.apple.InterfaceBuilder3.CocoaTouch.Storyboard.XIB" version="3.0" toolsVersion="23000" targetRuntime="iOS.CocoaTouch" useAutolayout="YES" useTraitCollections="YES" useSafeAreas="YES" colorMatched="YES" initialViewController="agent">
+    <device id="retina6_12" orientation="portrait" appearance="light"/>
+    <dependencies>
+        <deployment identifier="iOS"/>
+        <plugIn identifier="com.apple.InterfaceBuilder.IBCocoaTouchPlugin" version="23000"/>
+        <capability name="Safe area layout guides" minToolsVersion="9.0"/>
+    </dependencies>
+    <scenes>
+        <scene sceneID="main">
+            <objects>
+                <viewController id="agent" sceneMemberID="viewController">
+                    <view key="view" contentMode="scaleToFill" id="root">
+                        <rect key="frame" x="0.0" y="0.0" width="393" height="852"/>
+                        <subviews>
+                            <imageView contentMode="scaleAspectFit" tag="1" image="AgentIcon.png" translatesAutoresizingMaskIntoConstraints="NO" id="logo">
+                                <constraints>
+                                    <constraint firstAttribute="width" constant="88" id="width"/>
+                                    <constraint firstAttribute="height" constant="88" id="height"/>
+                                </constraints>
+                                <userDefinedRuntimeAttributes>
+                                    <userDefinedRuntimeAttribute type="number" keyPath="layer.cornerRadius"><integer key="value" value="20"/></userDefinedRuntimeAttribute>
+                                    <userDefinedRuntimeAttribute type="boolean" keyPath="clipsToBounds" value="YES"/>
+                                </userDefinedRuntimeAttributes>
+                            </imageView>
+                            <label opaque="NO" text="Vilox Agent" textAlignment="center" translatesAutoresizingMaskIntoConstraints="NO" id="title">
+                                <color key="backgroundColor" white="0.0" alpha="0.0" colorSpace="custom" customColorSpace="genericGamma22GrayColorSpace"/>
+                                <fontDescription key="fontDescription" type="system" weight="semibold" pointSize="28"/>
+                                <color key="textColor" red="0.055" green="0.129" blue="0.220" alpha="1" colorSpace="custom" customColorSpace="sRGB"/>
+                            </label>
+                            <label tag="2" opaque="NO" text="在 Vilox Studio 选择这台设备&#10;测试期间请保持设备解锁" textAlignment="center" numberOfLines="0" translatesAutoresizingMaskIntoConstraints="NO" id="guide">
+                                <color key="backgroundColor" white="0.0" alpha="0.0" colorSpace="custom" customColorSpace="genericGamma22GrayColorSpace"/>
+                                <fontDescription key="fontDescription" type="system" pointSize="16"/>
+                                <color key="textColor" red="0.275" green="0.376" blue="0.502" alpha="1" colorSpace="custom" customColorSpace="sRGB"/>
+                            </label>
+                            <label opaque="NO" text="iOS · vVILOX_VERSION" textAlignment="center" translatesAutoresizingMaskIntoConstraints="NO" id="version">
+                                <color key="backgroundColor" white="0.0" alpha="0.0" colorSpace="custom" customColorSpace="genericGamma22GrayColorSpace"/>
+                                <fontDescription key="fontDescription" type="system" pointSize="13"/>
+                                <color key="textColor" red="0.376" green="0.478" blue="0.596" alpha="1" colorSpace="custom" customColorSpace="sRGB"/>
+                            </label>
+                        </subviews>
+                        <viewLayoutGuide key="safeArea" id="safe"/>
+                        <color key="backgroundColor" red="0.925" green="0.957" blue="0.992" alpha="1" colorSpace="custom" customColorSpace="sRGB"/>
+                        <constraints>
+                            <constraint firstItem="logo" firstAttribute="centerX" secondItem="safe" secondAttribute="centerX" id="logoX"/>
+                            <constraint firstItem="logo" firstAttribute="top" relation="greaterThanOrEqual" secondItem="safe" secondAttribute="top" constant="8" id="logoTop"/>
+                            <constraint firstItem="title" firstAttribute="centerX" secondItem="safe" secondAttribute="centerX" id="titleX"/>
+                            <constraint firstItem="title" firstAttribute="centerY" secondItem="safe" secondAttribute="centerY" priority="750" constant="-8" id="titleY"/>
+                            <constraint firstItem="title" firstAttribute="top" secondItem="logo" secondAttribute="bottom" constant="20" id="titleTop"/>
+                            <constraint firstItem="guide" firstAttribute="top" secondItem="title" secondAttribute="bottom" constant="16" id="guideTop"/>
+                            <constraint firstItem="guide" firstAttribute="leading" secondItem="safe" secondAttribute="leading" constant="40" id="guideL"/>
+                            <constraint firstItem="safe" firstAttribute="trailing" secondItem="guide" secondAttribute="trailing" constant="40" id="guideR"/>
+                            <constraint firstItem="version" firstAttribute="centerX" secondItem="safe" secondAttribute="centerX" id="versionX"/>
+                            <constraint firstItem="safe" firstAttribute="bottom" secondItem="version" secondAttribute="bottom" constant="32" id="versionBottom"/>
+                            <constraint firstItem="version" firstAttribute="top" relation="greaterThanOrEqual" secondItem="guide" secondAttribute="bottom" constant="8" id="versionTop"/>
+                        </constraints>
+                    </view>
+                </viewController>
+                <placeholder placeholderIdentifier="IBFirstResponder" id="first" sceneMemberID="firstResponder"/>
+            </objects>
+        </scene>
+    </scenes>
+    <resources><image name="AgentIcon.png" width="120" height="120"/></resources>
+</document>

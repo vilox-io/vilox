@@ -12,7 +12,7 @@ import subprocess
 import tempfile
 import time
 
-DISPLAY_NAME = 'Vilox Automation'
+DISPLAY_NAME = 'Vilox Agent'
 RUNNER_ID = 'dev.vilox.automation.xctrunner'
 APP_ID_PATTERN = re.compile(r'^[A-Za-z][A-Za-z0-9_-]*(\.[A-Za-z0-9_-]+)+$')
 p = argparse.ArgumentParser()
@@ -258,7 +258,7 @@ if args.resign_only:
         checked(candidate, runner_id)
         replace_runner(products, candidate)
     checked(runner, runner_id)
-    print('Vilox Automation wrapper re-signed and verified')
+    print('Vilox Agent wrapper re-signed and verified')
     raise SystemExit(0)
 
 if args.check_only:
@@ -292,6 +292,38 @@ with tempfile.TemporaryDirectory(prefix='.vilox-runner-brand-', dir=products) as
     # the repository (device/ios/brand-runner.py) and in a packaged payload
     # (templates/ios/brand-runner.py): contracts/generated sits three levels up.
     script_dir = Path(__file__).resolve().parent
+    # A standalone UIKit entry point also works when the simulator has no
+    # XCTest search path. The test bundle and xctestrun remain Xcode products.
+    sdk = info['DTPlatformName']
+    simulator = sdk == 'iphonesimulator'
+    executable = candidate / info['CFBundleExecutable']
+    architectures = ['arm64', 'x86_64'] if simulator else ['arm64']
+    slices = []
+    for arch in architectures:
+        target = arch + '-apple-ios16.0' + ('-simulator' if simulator else '')
+        output = staging / arch
+        subprocess.run(['xcrun', '--sdk', sdk, 'clang', '-target', target, '-fobjc-arc', '-Os',
+                        '-framework', 'UIKit', '-framework', 'Foundation',
+                        '-framework', 'QuartzCore', '-framework', 'CoreGraphics',
+                        '-Wl,-rpath,@executable_path/Frameworks',
+                        '-Wl,-rpath,/System/Developer/Library/Frameworks',
+                        '-Wl,-rpath,/Developer/Library/Frameworks',
+                        script_dir / 'AgentMain.m', '-o', output], check=True)
+        slices.append(output)
+    subprocess.run(['xcrun', 'lipo', '-create', *slices, '-output', executable], check=True)
+    scenes = info['UIApplicationSceneManifest']['UISceneConfigurations']
+    for scene in scenes['UIWindowSceneSessionRoleApplication']:
+        scene['UISceneDelegateClassName'] = 'ViloxAgentDelegate'
+        scene['UISceneStoryboardFile'] = 'Agent'
+    storyboard = staging / 'Agent.storyboard'
+    template = (script_dir / 'Agent.storyboard').read_text()
+    storyboard.write_text(template.replace('VILOX_VERSION', info['CFBundleShortVersionString']))
+    subprocess.run(['xcrun', 'ibtool', '--compile', candidate / 'Agent.storyboardc',
+                    '--target-device', 'iphone', '--target-device', 'ipad',
+                    '--minimum-deployment-target', '16.0', storyboard], check=True)
+    shutil.copyfile(assets / 'AppIcon60x60@2x.png', candidate / 'AgentIcon.png')
+    info['UILaunchStoryboardName'] = 'Agent'
+    info['UIUserInterfaceStyle'] = 'Light'
     identity_manifest = script_dir.parent.parent / 'contracts/generated/native-source-manifest.json'
     if not identity_manifest.is_file():
         raise SystemExit('iOS native source identity manifest missing: ' + str(identity_manifest))
@@ -341,4 +373,4 @@ with tempfile.TemporaryDirectory(prefix='.vilox-runner-brand-', dir=products) as
         backup.rename(runner)
         raise
 checked(runner, expected_runner_id)
-print('Vilox Automation wrapper verified')
+print('Vilox Agent wrapper verified')

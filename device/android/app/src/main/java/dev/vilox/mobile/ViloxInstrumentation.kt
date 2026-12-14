@@ -22,6 +22,11 @@ class ViloxInstrumentation : Instrumentation() {
     private val controls = ThreadPoolExecutor(0, 16, 60, TimeUnit.SECONDS, SynchronousQueue())
     private var userId: Int? = null
 
+    // The instrumentation process owns its listener and native runtime directly.
+    // Destroy stops them through these references; there is no process-global owner.
+    private var native: NativeRuntime? = null
+    private var listener: ServerSocket? = null
+
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)
         userId = requireNotNull(arguments?.getString("androidUserId")?.toIntOrNull()) { "explicit Android user required" }
@@ -32,12 +37,10 @@ class ViloxInstrumentation : Instrumentation() {
     override fun onStart() {
         val context = targetContext
         var native: NativeRuntime? = null
-        var service: java.io.Closeable? = null
         var listener: ServerSocket? = null
-        synchronized(lifecycle) { if (destroyed) return; RuntimeState.message = "测试程序正在启动" }
+        if (destroyed) return
         try {
             val config = BootstrapConfig.parse(JSONObject(File(context.filesDir, "bootstrap.json").readText()))
-            service = RuntimeService.start(context)
             if (destroyed) return
             uiAutomation.serviceInfo = uiAutomation.serviceInfo.apply {
                 flags = flags or AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
@@ -50,28 +53,21 @@ class ViloxInstrumentation : Instrumentation() {
             check(pending.renameTo(File(context.filesDir, "native-diagnostic.json")))
             synchronized(lifecycle) {
                 if (destroyed) return
-                RuntimeState.runtime = native
-                RuntimeState.server = listener
-                RuntimeState.message = "设备程序已启动，执行详情请在电脑查看"
+                this.native = native
+                this.listener = listener
             }
-            RuntimeService.refreshNotification(context)
             while (!listener.isClosed) {
                 val connection = listener.accept()
                 connections.add(connection)
                 try { controls.execute { try { serve(connection, native) } finally { connections.remove(connection) } } }
                 catch (_: java.util.concurrent.RejectedExecutionException) { connections.remove(connection); connection.close() }
             }
-        } catch (_: Exception) {
-            synchronized(lifecycle) {
-                if (!destroyed) {
-                    RuntimeState.message = "设备程序不可用；请重新连接"
-                }
-            }
+        } catch (error: Exception) {
+            if (!destroyed) android.util.Log.e("Vilox", "Executor stopped: ${error.javaClass.simpleName}")
         } finally {
             listener?.close()
-            synchronized(lifecycle) { RuntimeState.server = null; RuntimeState.runtime = null }
+            synchronized(lifecycle) { this.listener = null; this.native = null }
             native?.close()
-            service?.close()
         }
     }
 
@@ -143,9 +139,8 @@ class ViloxInstrumentation : Instrumentation() {
     override fun onDestroy() {
         synchronized(lifecycle) {
             destroyed = true
-            RuntimeState.runtime?.stopLocal()
-            RuntimeState.server?.close()
-            RuntimeState.message = "设备程序正在停止；执行结果请在电脑查看"
+            native?.stopSession()
+            listener?.close()
         }
         connections.forEach { it.close() }
         controls.shutdown()
