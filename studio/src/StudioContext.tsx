@@ -31,7 +31,7 @@ export interface StudioController {
   workspace: string;
   workspaceInfo?: WorkspaceView;
   chooseWorkspace: (workspaceId: string) => void;
-  createWorkspace: (root: string, name: string) => Promise<WorkspaceView | undefined>;
+  createWorkspace: (name: string, root?: string) => Promise<WorkspaceView | undefined>;
   refreshWorkspaces: () => Promise<void>;
 
   devices: DeviceView[];
@@ -57,14 +57,13 @@ function messageOf(reason: unknown) {
 }
 
 function selectWorkspace(values: WorkspaceView[], current: string) {
-  const saved = localStorage.getItem("vilox:selected-workspace") ?? "";
   const next = values.find(item => item.workspaceId === current)
-    ?? values.find(item => item.workspaceId === saved)
     ?? values[0];
-  const workspaceId = next?.workspaceId ?? "";
-  if (workspaceId) localStorage.setItem("vilox:selected-workspace", workspaceId);
-  else localStorage.removeItem("vilox:selected-workspace");
-  return workspaceId;
+  return next?.workspaceId ?? "";
+}
+
+function listedWorkspace(values: WorkspaceView[], workspaceId: string) {
+  return workspaceId && values.some(item => item.workspaceId === workspaceId) ? workspaceId : "";
 }
 
 export function StudioProvider({ children }: { children: ReactNode }) {
@@ -72,31 +71,68 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   const hash = useSyncExternalStore(navigation.subscribe, () => window.location.hash);
   const route = routeTarget(hash);
   const page = route.page;
+  const requestedWorkspace = route.workspaceId;
 
   const [connection, setConnection] = useState<ConnectionState>("connecting");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [workspaces, setWorkspaces] = useState<WorkspaceView[]>([]);
-  const [workspace, setWorkspace] = useState(
-    () => localStorage.getItem("vilox:selected-workspace") ?? "",
-  );
+  const [workspace, setWorkspace] = useState("");
   const [devices, setDevices] = useState<DeviceView[]>([]);
   const [deviceFailures, setDeviceFailures] = useState<DeviceDiscoveryFailure[]>([]);
   const [runs, setRuns] = useState<RunSummary[]>([]);
   const workspaceRef = useRef(workspace);
   workspaceRef.current = workspace;
+  const workspacesRef = useRef(workspaces);
+  workspacesRef.current = workspaces;
+  const workspaceEpoch = useRef(0);
   const mount = useRef(0);
   const eventListeners = useRef(new Set<(event: EngineEvent) => void>());
   const eventCursor = useRef<{ workspace: string; cursor: string }>({ workspace: "", cursor: "0" });
   const online = connection === "online";
 
+  const activateWorkspace = useCallback((workspaceId: string) => {
+    if (workspaceRef.current === workspaceId) return;
+    workspaceEpoch.current++;
+    workspaceRef.current = workspaceId;
+    setWorkspace(workspaceId);
+    setDevices([]);
+    setDeviceFailures([]);
+    setRuns([]);
+  }, []);
+
+  const applyWorkspaceList = useCallback((values: WorkspaceView[], preferred: string) => {
+    workspacesRef.current = values;
+    setWorkspaces(values);
+    const workspaceId = selectWorkspace(values, preferred);
+    activateWorkspace(workspaceId);
+  }, [activateWorkspace]);
+
   const refreshWorkspaces = useCallback(async () => {
     const values = await call("workspace.list", "", {}) as WorkspaceView[];
+    workspacesRef.current = values;
     setWorkspaces(values);
-    const workspaceId = selectWorkspace(values, workspaceRef.current);
-    setWorkspace(workspaceId);
-    workspaceRef.current = workspaceId;
-  }, []);
+    const requested = routeTarget(window.location.hash).workspaceId;
+    if (requested) {
+      activateWorkspace(listedWorkspace(values, requested));
+      return;
+    }
+    if (!listedWorkspace(values, workspaceRef.current)) {
+      activateWorkspace(selectWorkspace(values, workspaceRef.current));
+    }
+  }, [activateWorkspace]);
+
+  useEffect(() => {
+    if (!online || !workspaces.length) return;
+    if (requestedWorkspace) {
+      const listed = listedWorkspace(workspaces, requestedWorkspace);
+      if (listed !== workspaceRef.current) {
+        activateWorkspace(listed);
+      }
+      return;
+    }
+    if (workspaceRef.current) navigation.syncWorkspace(workspaceRef.current);
+  }, [online, workspaces, requestedWorkspace, activateWorkspace, navigation]);
 
   // A dropped event stream only re-checks reachability, so an Engine the user
   // stopped stays stopped until the user explicitly reconnects.
@@ -107,14 +143,19 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     try {
       const values = await call("workspace.list", "", {}) as WorkspaceView[];
       if (visit !== mount.current) return;
+      workspacesRef.current = values;
       setWorkspaces(values);
-      const workspaceId = selectWorkspace(values, workspaceRef.current);
-      setWorkspace(workspaceId);
-      workspaceRef.current = workspaceId;
+      const requested = routeTarget(window.location.hash).workspaceId;
+      if (requested) {
+        activateWorkspace(listedWorkspace(values, requested));
+      } else {
+        applyWorkspaceList(values, workspaceRef.current);
+      }
       setConnection("online");
     } catch (reason) {
       if (visit !== mount.current) return;
       setConnection("offline");
+      workspacesRef.current = [];
       setWorkspaces([]);
       setDeviceFailures([]);
       setRuns([]);
@@ -122,7 +163,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       // 才值得在页面里重复展示；代理断开时的非 JSON 文本属于传输实现细节。
       setError(reason instanceof StudioError ? reason.message : "");
     }
-  }, []);
+  }, [applyWorkspaceList]);
 
   useEffect(() => {
     void connect();
@@ -137,23 +178,25 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       setRuns([]);
       return;
     }
+    const epoch = workspaceEpoch.current;
     let active = true;
     void Promise.all([
       call("device.list", workspace, {}),
       call("run.list", workspace, {}) as unknown as Promise<RunSummary[]>,
     ]).then(([nextDevices, nextRuns]) => {
-      if (!active) return;
+      if (!active || epoch !== workspaceEpoch.current) return;
       setDevices(nextDevices.devices);
       setDeviceFailures(nextDevices.failures ?? []);
       setRuns(nextRuns);
     }).catch(reason => {
-      if (active) setError(messageOf(reason));
+      if (active && epoch === workspaceEpoch.current) setError(messageOf(reason));
     });
     return () => { active = false; };
   }, [online, workspace]);
 
   useEffect(() => {
     if (!online || !workspace) return;
+    const epoch = workspaceEpoch.current;
     let dispose: (() => void) | undefined;
     let disposed = false;
     let timer = 0;
@@ -178,7 +221,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
         if (scope.device) {
           void call("device.list", workspace, {})
             .then(value => {
-              if (!disposed) {
+              if (!disposed && epoch === workspaceEpoch.current) {
                 setDevices(value.devices);
                 setDeviceFailures(value.failures ?? []);
               }
@@ -187,7 +230,9 @@ export function StudioProvider({ children }: { children: ReactNode }) {
         }
         if (scope.run) {
           void call("run.list", workspace, {})
-            .then(value => { if (!disposed) setRuns(value as unknown as RunSummary[]); })
+            .then(value => {
+              if (!disposed && epoch === workspaceEpoch.current) setRuns(value as unknown as RunSummary[]);
+            })
             .catch(() => {});
         }
       }, 200);
@@ -230,22 +275,24 @@ export function StudioProvider({ children }: { children: ReactNode }) {
 
   const chooseWorkspace = useCallback((workspaceId: string) => {
     if (workspaceRef.current === workspaceId) return;
-    workspaceRef.current = workspaceId;
-    setWorkspace(workspaceId);
-    setDevices([]);
-    setDeviceFailures([]);
-    setRuns([]);
-    if (workspaceId) localStorage.setItem("vilox:selected-workspace", workspaceId);
-    else localStorage.removeItem("vilox:selected-workspace");
-  }, []);
+    if (!workspacesRef.current.some(item => item.workspaceId === workspaceId)) return;
+    navigation.selectWorkspace(workspaceId);
+  }, [navigation]);
 
-  const createWorkspace = useCallback(async (root: string, name: string) => {
+  const createWorkspace = useCallback(async (name: string, root?: string) => {
     setBusy(true);
     setError("");
     try {
-      const value = await call("workspace.create", "", { root, name }) as WorkspaceView;
-      await refreshWorkspaces();
-      chooseWorkspace(value.workspaceId);
+      const value = await call("workspace.create", "", { name, root });
+      const values = await call("workspace.list", "", {}) as WorkspaceView[];
+      workspacesRef.current = values;
+      setWorkspaces(values);
+      const listed = listedWorkspace(values, value.workspaceId);
+      if (!listed) {
+        throw new Error("WORKSPACE_CREATE_UNLISTED");
+      }
+      activateWorkspace(listed);
+      navigation.selectWorkspace(listed);
       toast("工作区已创建", "ok");
       return value;
     } catch (reason) {
@@ -254,7 +301,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     } finally {
       setBusy(false);
     }
-  }, [chooseWorkspace, refreshWorkspaces]);
+  }, [navigation]);
 
   const refreshDevices = useCallback(async () => {
     if (!online || !workspace) return;
@@ -277,15 +324,18 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   }, [online, workspace]);
 
   const openRun = useCallback((runId: string) => {
-    navigation.navigate("runs", { runId });
+    navigation.navigate("runs", { workspaceId: workspaceRef.current || undefined, runId });
   }, [navigation]);
 
   const navigate = useCallback((next: Page, params?: NavigateParams) => {
-    navigation.navigate(next, params);
+    navigation.navigate(next, {
+      workspaceId: workspaceRef.current || undefined,
+      ...params,
+    });
   }, [navigation]);
 
   const setPage = useCallback((next: Page) => {
-    navigation.navigate(next);
+    navigation.navigate(next, { workspaceId: workspaceRef.current || undefined });
   }, [navigation]);
 
   const workspaceInfo = workspaces.find(item => item.workspaceId === workspace);

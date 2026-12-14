@@ -9,7 +9,11 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
+	"syscall"
 	"time"
+
+	"github.com/vilox-io/vilox/engine/contracts"
 )
 
 // RetentionSettings is the persisted Engine-local policy. Age and capacity are
@@ -51,6 +55,380 @@ type retainedRun struct {
 	id        string
 	finished  time.Time
 	bytes     int64
+	pinned    bool
+}
+
+type runPinState struct {
+	Runs map[string]bool `json:"runs"`
+}
+
+var runManageLocks sync.Map
+
+func lockRunManagement(workspaceRoot string) func() {
+	key := workspaceRoot
+	if resolved, err := filepath.EvalSymlinks(workspaceRoot); err == nil {
+		key = resolved
+	}
+	value, _ := runManageLocks.LoadOrStore(key, &sync.Mutex{})
+	lock := value.(*sync.Mutex)
+	lock.Lock()
+	return lock.Unlock
+}
+
+// openRunsRoot resolves the workspace runs directory once. A symlinked runs
+// root is outside Vilox's archive ownership model: following it would let a
+// workspace registration turn management operations into operations on an
+// unrelated directory tree.
+func openRunsRoot(workspaceRoot string) (*os.Root, error) {
+	runsRoot := filepath.Join(workspaceRoot, "runs")
+	info, err := os.Lstat(runsRoot)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return nil, errors.New("RUNS_ROOT_INVALID")
+	}
+	return os.OpenRoot(runsRoot)
+}
+
+func readRunPins(root *os.Root) (map[string]bool, error) {
+	raw, err := root.ReadFile("pins.json")
+	if errors.Is(err, os.ErrNotExist) {
+		return map[string]bool{}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var state runPinState
+	if err = json.Unmarshal(raw, &state); err != nil {
+		return nil, errors.New("RUN_PINS_INVALID")
+	}
+	pins := map[string]bool{}
+	for id, pinned := range state.Runs {
+		if pinned && validRunID(id) == nil {
+			pins[id] = true
+		}
+	}
+	return pins, nil
+}
+
+func writeRunPins(root *os.Root, pins map[string]bool) error {
+	ids := make([]string, 0, len(pins))
+	for id, pinned := range pins {
+		if pinned && validRunID(id) == nil {
+			ids = append(ids, id)
+		}
+	}
+	if len(ids) == 0 {
+		err := root.Remove("pins.json")
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	sort.Strings(ids)
+	state := runPinState{Runs: map[string]bool{}}
+	for _, id := range ids {
+		state.Runs[id] = true
+	}
+	raw, err := json.MarshalIndent(state, "", "  ")
+	if err != nil {
+		return err
+	}
+	temp, err := root.Create("pins.json.tmp")
+	if err != nil {
+		return err
+	}
+	_, writeErr := temp.Write(append(raw, '\n'))
+	closeErr := temp.Close()
+	if writeErr != nil {
+		_ = root.Remove("pins.json.tmp")
+		return writeErr
+	}
+	if closeErr != nil {
+		_ = root.Remove("pins.json.tmp")
+		return closeErr
+	}
+	return root.Rename("pins.json.tmp", "pins.json")
+}
+
+// PinRuns persists pins only for existing run directories.
+func PinRuns(workspaceRoot string, ids []string, pinned bool) ([]string, error) {
+	if len(ids) == 0 {
+		return nil, errors.New("RUN_IDS_REQUIRED")
+	}
+	unlock := lockRunManagement(workspaceRoot)
+	defer unlock()
+	unique := map[string]bool{}
+	for _, id := range ids {
+		if validRunID(id) != nil {
+			return nil, errors.New("RUN_ID_INVALID")
+		}
+		unique[id] = true
+	}
+	root, err := openRunsRoot(workspaceRoot)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	for id := range unique {
+		info, err := root.Lstat(id)
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, os.ErrNotExist
+		}
+		if err != nil {
+			return nil, err
+		}
+		if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+			return nil, errors.New("RUN_ID_INVALID")
+		}
+	}
+	pins, err := readRunPins(root)
+	if err != nil {
+		return nil, err
+	}
+	for id := range unique {
+		if pinned {
+			pins[id] = true
+		} else {
+			delete(pins, id)
+		}
+	}
+	if err = writeRunPins(root, pins); err != nil {
+		return nil, err
+	}
+	updated := make([]string, 0, len(unique))
+	for id := range unique {
+		updated = append(updated, id)
+	}
+	sort.Strings(updated)
+	return updated, nil
+}
+
+func inRunSection(relative, section string) bool {
+	return relative == section || strings.HasPrefix(relative, section+"/") ||
+		strings.Contains(relative, "/"+section+"/")
+}
+
+// ScanRunUsage walks one run directory once and assigns every regular file to
+// one byte category. The names mirror the evidence Vilox itself writes:
+// screenshots are step-*.jpg images, trees are tree-*.json projections, flows
+// include both the summary stream and decoded detail files, logs are *.log,
+// and files below attachments/ are author attachments. Older archives place
+// cell files directly below <case>/<device>; newer attempts place the same
+// names below attempts/NNN, so classification is based on file and section
+// names rather than one exact depth.
+func scanRunUsageRoot(root *os.Root, runID string) (contracts.RunStorageUsage, error) {
+	usage := contracts.RunStorageUsage{RunID: runID}
+	err := fs.WalkDir(root.FS(), ".", func(path string, entry fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if entry.IsDir() {
+			return nil
+		}
+		if entry.Type()&os.ModeSymlink != 0 {
+			return nil
+		}
+		info, err := entry.Info()
+		if err != nil {
+			return err
+		}
+		if !info.Mode().IsRegular() {
+			return nil
+		}
+		size := info.Size()
+		usage.Bytes += size
+		relative := filepath.ToSlash(path)
+		name := filepath.Base(relative)
+		switch {
+		case inRunSection(relative, "attachments"):
+			usage.Attachments += size
+		case strings.HasPrefix(name, "step-") && strings.HasSuffix(name, ".jpg"):
+			usage.Screenshots += size
+		case strings.HasPrefix(name, "tree-") && strings.HasSuffix(name, ".json"):
+			usage.Trees += size
+		case name == "flows.jsonl" || inRunSection(relative, "flows"):
+			usage.Flows += size
+		case strings.HasSuffix(name, ".log"):
+			usage.Logs += size
+		default:
+			usage.Other += size
+		}
+		return nil
+	})
+	if errors.Is(err, os.ErrNotExist) {
+		return usage, nil
+	}
+	return usage, err
+}
+
+func scanRunUsageIn(runs *os.Root, runID string) (contracts.RunStorageUsage, error) {
+	root, err := runs.OpenRoot(runID)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return contracts.RunStorageUsage{RunID: runID}, nil
+		}
+		return contracts.RunStorageUsage{}, err
+	}
+	defer root.Close()
+	return scanRunUsageRoot(root, runID)
+}
+
+// RunManagementSnapshot reads pins and usage under one management lock, so a
+// concurrent pin, delete or retention pass cannot appear between the two
+// halves of the answer.
+func RunManagementSnapshot(workspaceRoot string) (map[string]bool, []contracts.RunStorageUsage, error) {
+	unlock := lockRunManagement(workspaceRoot)
+	defer unlock()
+	root, err := openRunsRoot(workspaceRoot)
+	if errors.Is(err, os.ErrNotExist) {
+		return map[string]bool{}, []contracts.RunStorageUsage{}, nil
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	defer root.Close()
+	pins, err := readRunPins(root)
+	if err != nil {
+		return nil, nil, err
+	}
+	entries, err := fs.ReadDir(root.FS(), ".")
+	if err != nil {
+		return nil, nil, err
+	}
+	usage := []contracts.RunStorageUsage{}
+	for _, entry := range entries {
+		if !entry.IsDir() || entry.Type()&os.ModeSymlink != 0 || validRunID(entry.Name()) != nil {
+			continue
+		}
+		row, err := scanRunUsageIn(root, entry.Name())
+		if err != nil {
+			return nil, nil, err
+		}
+		usage = append(usage, row)
+	}
+	sort.Slice(usage, func(i, j int) bool { return usage[i].RunID < usage[j].RunID })
+	return pins, usage, nil
+}
+
+func runDirectoryActive(root *os.Root, id string) (bool, error) {
+	file, err := root.Open(id)
+	if err != nil {
+		return false, err
+	}
+	defer file.Close()
+	err = syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+	if err == nil {
+		_ = syscall.Flock(int(file.Fd()), syscall.LOCK_UN)
+		return false, nil
+	}
+	if errors.Is(err, syscall.EWOULDBLOCK) || errors.Is(err, syscall.EAGAIN) {
+		return true, nil
+	}
+	return false, err
+}
+
+func readManagedRunRecord(root *os.Root, id string) (Record, error) {
+	raw, err := root.ReadFile(filepath.Join(id, "run.json"))
+	if err != nil {
+		return Record{}, err
+	}
+	var record Record
+	if err := json.Unmarshal(raw, &record); err != nil {
+		return Record{}, err
+	}
+	if record.RunID != id {
+		return Record{}, errors.New("RUN_ID_MISMATCH")
+	}
+	if err := validatePlan(record.Plan); err != nil {
+		return Record{}, err
+	}
+	return record, nil
+}
+
+func validateRunDeletionTarget(root *os.Root, id string, pins map[string]bool) error {
+	if pins[id] {
+		return errors.New("RUN_PINNED: " + id)
+	}
+	info, err := root.Lstat(id)
+	if errors.Is(err, os.ErrNotExist) {
+		return os.ErrNotExist
+	}
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return errors.New("RUN_DELETE_PATH_INVALID: " + id)
+	}
+	record, err := readManagedRunRecord(root, id)
+	if err != nil {
+		return err
+	}
+	if !Terminal(record.Status) {
+		return errors.New("RUN_ACTIVE: " + id)
+	}
+	active, err := runDirectoryActive(root, id)
+	if err != nil {
+		return err
+	}
+	if active {
+		return errors.New("RUN_ACTIVE: " + id)
+	}
+	return nil
+}
+
+func removeRunDirectory(root *os.Root, id string) error {
+	return root.RemoveAll(id)
+}
+
+// DeleteRuns validates the complete requested set before deleting anything.
+// Only then does it remove terminal, unpinned directories below the real
+// workspace runs root.
+func DeleteRuns(workspaceRoot string, ids []string) ([]string, error) {
+	if len(ids) == 0 {
+		return nil, errors.New("RUN_IDS_REQUIRED")
+	}
+	unlock := lockRunManagement(workspaceRoot)
+	defer unlock()
+	unique := make([]string, 0, len(ids))
+	seen := map[string]bool{}
+	for _, id := range ids {
+		if validRunID(id) != nil {
+			return nil, errors.New("RUN_ID_INVALID")
+		}
+		if !seen[id] {
+			seen[id] = true
+			unique = append(unique, id)
+		}
+	}
+	root, err := openRunsRoot(workspaceRoot)
+	if err != nil {
+		return nil, err
+	}
+	pins, err := readRunPins(root)
+	if err != nil {
+		root.Close()
+		return nil, err
+	}
+	defer root.Close()
+	for _, id := range unique {
+		if err := validateRunDeletionTarget(root, id, pins); err != nil {
+			return nil, err
+		}
+	}
+	removed := []string{}
+	for _, id := range unique {
+		if err := removeRunDirectory(root, id); err != nil {
+			return removed, err
+		}
+		removed = append(removed, id)
+	}
+	sort.Strings(removed)
+	return removed, nil
 }
 
 func parseRetentionTime(value string) (time.Time, bool) {
@@ -78,36 +456,11 @@ func validateRetentionSettings(settings RetentionSettings) error {
 	return nil
 }
 
-func directorySize(root string) (int64, error) {
-	var total int64
-	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
-		}
-		if entry.IsDir() {
-			return nil
-		}
-		info, err := entry.Info()
-		if err != nil {
-			return err
-		}
-		if info.Mode().IsRegular() {
-			total += info.Size()
-		}
-		return nil
-	})
-	if errors.Is(err, os.ErrNotExist) {
-		return 0, nil
-	}
-	return total, err
-}
-
-func readTerminalRun(workspace WorkspaceRef, runsRoot, id string, now time.Time, size int64) (retainedRun, bool, error) {
+func readTerminalRun(workspace WorkspaceRef, runs *os.Root, id string, now time.Time, size int64, pinned bool) (retainedRun, bool, error) {
 	if validRunID(id) != nil {
 		return retainedRun{}, false, nil
 	}
-	dir := filepath.Join(runsRoot, id)
-	raw, err := os.ReadFile(filepath.Join(dir, "run.json"))
+	raw, err := runs.ReadFile(filepath.Join(id, "run.json"))
 	if errors.Is(err, os.ErrNotExist) {
 		return retainedRun{}, false, nil
 	}
@@ -121,20 +474,33 @@ func readTerminalRun(workspace WorkspaceRef, runsRoot, id string, now time.Time,
 	if !Terminal(record.Status) {
 		return retainedRun{}, false, nil
 	}
-	if info, statErr := os.Lstat(dir); statErr == nil && !info.IsDir() {
+	if info, statErr := runs.Lstat(id); statErr == nil && !info.IsDir() {
 		return retainedRun{}, false, nil
 	}
 	finished, parsed := parseRetentionTime(record.FinishedAt)
 	if !parsed || !validRetentionTime(finished, now) {
-		return retainedRun{workspace: workspace, id: id, finished: time.Time{}, bytes: size}, true, nil
+		return retainedRun{workspace: workspace, id: id, finished: time.Time{}, bytes: size, pinned: pinned}, true, nil
 	}
-	return retainedRun{workspace: workspace, id: id, finished: finished, bytes: size}, true, nil
+	return retainedRun{workspace: workspace, id: id, finished: finished, bytes: size, pinned: pinned}, true, nil
 }
 
 func scanWorkspaceRuns(workspace WorkspaceRef, now time.Time) (RetentionWorkspaceUsage, []retainedRun, error) {
 	usage := RetentionWorkspaceUsage{WorkspaceID: workspace.WorkspaceID, Name: workspace.Name, Root: workspace.Root}
-	runsRoot := filepath.Join(workspace.Root, "runs")
-	entries, err := os.ReadDir(runsRoot)
+	unlock := lockRunManagement(workspace.Root)
+	defer unlock()
+	root, err := openRunsRoot(workspace.Root)
+	if errors.Is(err, os.ErrNotExist) {
+		return usage, nil, nil
+	}
+	if err != nil {
+		return usage, nil, err
+	}
+	defer root.Close()
+	pins, err := readRunPins(root)
+	if err != nil {
+		return usage, nil, err
+	}
+	entries, err := fs.ReadDir(root.FS(), ".")
 	if errors.Is(err, os.ErrNotExist) {
 		return usage, nil, nil
 	}
@@ -143,17 +509,16 @@ func scanWorkspaceRuns(workspace WorkspaceRef, now time.Time) (RetentionWorkspac
 	}
 	runs := []retainedRun{}
 	for _, entry := range entries {
-		if !entry.IsDir() {
+		if !entry.IsDir() || entry.Type()&os.ModeSymlink != 0 {
 			continue
 		}
 		usage.Runs++
-		dir := filepath.Join(runsRoot, entry.Name())
-		size, err := directorySize(dir)
+		runUsage, err := scanRunUsageIn(root, entry.Name())
 		if err != nil {
 			return usage, nil, err
 		}
-		usage.Bytes += size
-		run, terminal, err := readTerminalRun(workspace, runsRoot, entry.Name(), now, size)
+		usage.Bytes += runUsage.Bytes
+		run, terminal, err := readTerminalRun(workspace, root, entry.Name(), now, runUsage.Bytes, pins[entry.Name()])
 		if err != nil {
 			return usage, nil, err
 		}
@@ -173,7 +538,7 @@ func storageRoots(workspaces []WorkspaceRef) ([]WorkspaceRef, error) {
 		if strings.TrimSpace(workspace.Root) == "" {
 			continue
 		}
-		info, err := os.Stat(filepath.Join(workspace.Root, "runs"))
+		info, err := os.Lstat(filepath.Join(workspace.Root, "runs"))
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			return nil, err
 		}
@@ -214,6 +579,9 @@ func EvaluateRetention(workspaces []WorkspaceRef, settings RetentionSettings, no
 	cutoff := now.Add(-time.Duration(settings.RetentionDays) * 24 * time.Hour)
 	selected := map[string]retainedRun{}
 	for _, run := range candidates {
+		if run.pinned {
+			continue
+		}
 		if !run.finished.IsZero() && run.finished.Before(cutoff) {
 			selected[run.workspace.WorkspaceID+"\x00"+run.id] = run
 		}
@@ -228,12 +596,18 @@ func EvaluateRetention(workspaces []WorkspaceRef, settings RetentionSettings, no
 		})
 		retainedBytes := report.TotalBytes
 		for _, run := range candidates {
+			if run.pinned {
+				continue
+			}
 			if _, exists := selected[run.workspace.WorkspaceID+"\x00"+run.id]; exists {
 				retainedBytes -= run.bytes
 			}
 		}
 		noTimestamp := []retainedRun{}
 		for _, run := range ordered {
+			if run.pinned {
+				continue
+			}
 			if retainedBytes <= settings.MaxBytes {
 				break
 			}
@@ -272,15 +646,28 @@ func EvaluateRetention(workspaces []WorkspaceRef, settings RetentionSettings, no
 		sort.Strings(keys)
 		for _, key := range keys {
 			run := selected[key]
-			runsRoot := filepath.Join(run.workspace.Root, "runs")
 			if validRunID(run.id) != nil {
 				return report, errors.New("STORAGE_DELETE_PATH_INVALID")
 			}
-			runDir := filepath.Join(runsRoot, run.id)
-			if filepath.Dir(runDir) != runsRoot {
-				return report, errors.New("STORAGE_DELETE_PATH_INVALID")
+			unlock := lockRunManagement(run.workspace.Root)
+			root, err := openRunsRoot(run.workspace.Root)
+			if err == nil {
+				var pins map[string]bool
+				pins, err = readRunPins(root)
+				if err == nil {
+					if pins[run.id] {
+						err = errors.New("RUN_PINNED: " + run.id)
+					} else {
+						err = removeRunDirectory(root, run.id)
+					}
+				}
+				closeErr := root.Close()
+				if err == nil {
+					err = closeErr
+				}
 			}
-			if err := os.RemoveAll(runDir); err != nil {
+			unlock()
+			if err != nil {
 				return report, err
 			}
 			removedRuns++

@@ -530,7 +530,9 @@ func (o *Orchestrator) appOperation(ctx context.Context, c *cellRun, operation s
 	}
 	var observation contracts.NativeCaptureRef
 	if operation == "background" {
+		observeStarted := time.Now()
 		raw, observeErr := c.provider.Observe(stepCtx, c.device, contracts.ObserveTree, providers.CaptureOptions{})
+		c.recordObservationTiming(contracts.ObserveTree, observeStarted)
 		if observeErr != nil {
 			return stepOutcome{Err: observeErr}
 		}
@@ -568,7 +570,12 @@ func (o *Orchestrator) appOperation(ctx context.Context, c *cellRun, operation s
 		defer stopWatch()
 		go c.answerSystemDialogsDuring(watchCtx)
 	}
-	return c.executeCommand(stepCtx, command, c.appID)
+	executeStarted := time.Now()
+	outcome := c.executeCommand(stepCtx, command, c.appID)
+	if operation == "launch" {
+		c.recordLaunchTiming(executeStarted)
+	}
+	return outcome
 }
 
 // nativeActionOperation is the Locator action entry point. It sends one

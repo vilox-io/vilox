@@ -1,0 +1,47 @@
+.s4-step-diagnosis {
+  display: grid;
+  gap: var(--s1);
+  margin: var(--s2);
+  padding: var(--s2);
+  border: var(--border-width) solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+}
+
+.s4-step-diagnosis-kind {
+  display: grid;
+  grid-template-columns: minmax(96px, auto) minmax(0, 1fr);
+  gap: var(--s2);
+  align-items: baseline;
+  min-width: 0;
+}
+
+.s4-step-diagnosis-kind strong {
+  font-size: var(--fs-sm);
+  line-height: 16px;
+}
+
+.s4-step-diagnosis-kind span {
+  min-width: 0;
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+  line-height: 16px;
+  overflow-wrap: anywhere;
+}
+
+.s4-step-diagnosis-kind.is-expected strong,
+.s4-step-diagnosis-kind.is-recovered strong {
+  color: var(--ok);
+}
+
+.s4-step-diagnosis-kind.is-unexpected strong {
+  color: var(--err);
+}
+
+.s4-trace .s4-step-error code {
+  display: block;
+  margin-top: 1px;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+}

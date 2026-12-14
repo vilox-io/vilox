@@ -22,11 +22,17 @@ const batchSize = 5;
 
 type Detail = { value: RunGet } | { error: string };
 
+type TrendAttempt = {
+  attempt: number;
+  status: RunCell["status"];
+  durationMs: number;
+};
+
 type TrendCell = {
   run: RunSummary;
   cell: RunCell;
   cleanup: boolean;
-  durations: number[];
+  attempts: TrendAttempt[];
   environmentKey: string;
   environmentLabel: string;
 };
@@ -38,6 +44,116 @@ type TrendRow = {
   title: string;
   segments: TrendCell[][];
 };
+
+type ReasonGroup = {
+  key: string;
+  label: string;
+  count: number;
+  cells: TrendCell[];
+};
+
+type DurationRegression = {
+  cell: TrendCell;
+  baselineCell: TrendCell;
+  increase: number;
+  ratio: number;
+};
+
+function isCompletedExecution(status: string) {
+  return status === "passed" || status === "failed" || status === "unstable";
+}
+
+function executionAttempts(cells: RunCell[]) {
+  return cells
+    .filter(attempt => isCompletedExecution(attempt.status))
+    .map(attempt => ({
+      attempt: attempt.attempt ?? 1,
+      status: attempt.status,
+      durationMs: attempt.durationMs,
+    }))
+    .sort((left, right) => left.attempt - right.attempt);
+}
+
+function averageDuration(attempts: TrendAttempt[]) {
+  const values = attempts.map(attempt => attempt.durationMs).filter(value => Number.isFinite(value) && value >= 0);
+  return values.length ? values.reduce((total, value) => total + value, 0) / values.length : undefined;
+}
+
+function latestDuration(item: TrendCell) {
+  return averageDuration(item.attempts) ?? item.cell.durationMs;
+}
+
+function reasonLabel(reason?: string) {
+  const value = reason?.trim();
+  if (!value) return "未记录失败原因";
+  const firstLine = value.split(/\r?\n/, 1)[0].trim();
+  const match = firstLine.match(/^([A-Z][A-Z0-9_]+)(?=\s*:|\s+|$)/);
+  return match?.[1] ?? firstLine;
+}
+
+function failureGroups(items: TrendCell[]) {
+  const groups = new Map<string, ReasonGroup>();
+  for (const item of items.filter(item => needsRerun(item.cell.status))) {
+    const label = reasonLabel(item.cell.reason);
+    const key = label;
+    const group = groups.get(key) ?? { key, label, count: 0, cells: [] };
+    group.count += 1;
+    group.cells.push(item);
+    groups.set(key, group);
+  }
+  return [...groups.values()].sort((left, right) =>
+    right.count - left.count || left.label.localeCompare(right.label, "zh-Hans-CN"));
+}
+
+function durationRegression(segment: TrendCell[]): DurationRegression | undefined {
+  const [latest, baselineCell] = segment.filter(item => item.cell.status === "passed");
+  if (!latest || !baselineCell || segment[0] !== latest) return undefined;
+  const baseline = latestDuration(baselineCell);
+  const current = latestDuration(latest);
+  if (!Number.isFinite(current) || !Number.isFinite(baseline) || baseline <= 0 || current <= baseline) return undefined;
+  const increase = current - baseline;
+  if (increase < 1000 || increase / baseline < 0.2) return undefined;
+  return { cell: latest, baselineCell, increase, ratio: current / baseline };
+}
+
+function rerunsRecovered(items: TrendCell[]) {
+  const recovered: TrendCell[] = [];
+  const originalRuns = new Set(items.filter(item => !item.run.rerunOf).map(item => item.run.runId));
+  for (const item of items) {
+    if (!item.run.rerunOf || !originalRuns.has(item.run.rerunOf) || item.cell.status !== "passed") continue;
+    const original = items.find(candidate => candidate.run.runId === item.run.rerunOf && needsRerun(candidate.cell.status));
+    if (original) recovered.push(item);
+  }
+  return recovered;
+}
+
+function verdictMix(items: TrendCell[]) {
+  const statuses = new Set(items.filter(item => isCompletedExecution(item.cell.status)).map(item => item.cell.status));
+  return {
+    mixed: statuses.size > 1,
+    labels: [...statuses].map(status => status === "passed" ? "通过" : status === "failed" ? "失败" : "不稳定"),
+  };
+}
+
+function attemptMix(items: TrendCell[]) {
+  const outcomes = items.flatMap(item => item.attempts).filter(attempt => isCompletedExecution(attempt.status));
+  const statuses = new Set(outcomes.map(attempt => attempt.status));
+  return {
+    mixed: statuses.size > 1,
+    count: outcomes.length,
+    passed: outcomes.filter(attempt => attempt.status === "passed").length,
+    failed: outcomes.filter(attempt => attempt.status === "failed").length,
+    unstable: outcomes.filter(attempt => attempt.status === "unstable").length,
+  };
+}
+
+function compactDuration(ms?: number) {
+  return ms === undefined ? "—" : formatDuration(ms);
+}
+
+function representativeRunId(segment: TrendCell[]) {
+  return segment.map(item => item.run.runId).join("\u0000");
+}
 
 function appEnvironment(detail: RunGet, deviceId: string) {
   const device = detail.run.snapshot?.devices.find(item => item.deviceId === deviceId);
@@ -77,7 +193,7 @@ function rowFacts(row: TrendRow) {
   const interrupted = cells.filter(item => item.cell.status === "interrupted").length;
   const evidence = cells.filter(item => item.cell.evidenceIncomplete).length;
   const statuses = new Set(cells.map(item => item.cell.status));
-  const durations = cells.flatMap(item => item.durations);
+  const durations = cells.flatMap(item => item.attempts.map(attempt => attempt.durationMs));
   const average = durations.length
     ? durations.reduce((total, value) => total + value, 0) / durations.length
     : undefined;
@@ -89,8 +205,8 @@ function rowFacts(row: TrendRow) {
 }
 
 function isAttentionRow(row: TrendRow) {
-  return row.segments[0]?.some(item =>
-    needsRerun(item.cell.status) || item.cell.evidenceIncomplete || item.cleanup) ?? false;
+  return Boolean(durationRegression(row.segments[0] ?? [])) || row.segments.some(segment => segment.some(item =>
+    needsRerun(item.cell.status) || item.cell.evidenceIncomplete || item.cleanup));
 }
 
 function trendIdentity(cell: RunCell) {
@@ -105,14 +221,6 @@ function trendRows(details: Detail[], runs: RunSummary[]) {
     const { value } = detail;
     const run = byId.get(value.run.runId);
     if (!run) continue;
-    const durations = new Map<string, number[]>();
-    for (const attempt of value.result?.cells ?? []) {
-      if (attempt.status !== "passed" && attempt.status !== "failed") continue;
-      const key = trendIdentity(attempt);
-      const values = durations.get(key) ?? [];
-      values.push(attempt.durationMs);
-      durations.set(key, values);
-    }
     const environments = new Map<string, { environmentKey: string; environmentLabel: string; cleanup: boolean }>();
     for (const id of value.run.devices) {
       const facts = appEnvironment(value, id);
@@ -122,12 +230,19 @@ function trendRows(details: Detail[], runs: RunSummary[]) {
         cleanup: value.run.cleanupErrors?.some(issue => issue.deviceId === id) ?? false,
       });
     }
+    const attemptsByCell = new Map<string, RunCell[]>();
+    for (const attempt of value.result?.cells ?? []) {
+      const key = trendIdentity(attempt);
+      const list = attemptsByCell.get(key) ?? [];
+      list.push(attempt);
+      attemptsByCell.set(key, list);
+    }
     for (const cell of value.matrix) {
       const environment = environments.get(cell.deviceId);
       if (!environment) continue;
       const key = trendIdentity(cell);
       const items = grouped.get(key) ?? [];
-      items.push({ run, cell, durations: durations.get(key) ?? [], ...environment });
+      items.push({ run, cell, attempts: executionAttempts(attemptsByCell.get(key) ?? []), ...environment });
       grouped.set(key, items);
     }
   }
@@ -141,6 +256,10 @@ function trendRows(details: Detail[], runs: RunSummary[]) {
       } else {
         segments.push([item]);
       }
+    }
+    for (const segment of segments) {
+      segment.sort((left, right) =>
+        Date.parse(runStartedAt(right.run) || right.run.createdAt) - Date.parse(runStartedAt(left.run) || left.run.createdAt));
     }
     const first = items[0];
     return {
@@ -167,10 +286,87 @@ function TrendMarker({ item, onOpen }: { item: TrendCell; onOpen: (runId: string
       <RunStatusBadge status={item.cell.status} reason={item.cell.reason} dot />
       <span>{item.cell.attempts && item.cell.attempts > 1
         ? `${item.cell.passedAttempts ?? 0}/${item.cell.attempts}`
-        : item.durations.length ? formatDuration(item.cell.durationMs) : ""}</span>
+        : item.attempts.length ? formatDuration(item.cell.durationMs) : ""}</span>
       {item.cell.evidenceIncomplete && <TriangleAlert size={12} strokeWidth={1.75} aria-label="证据不完整" />}
       {item.cleanup && <span>清理异常</span>}
     </button>
+  );
+}
+
+function TrendReasonGroups({ row, onOpen }: {
+  row: TrendRow;
+  onOpen: (runId: string, cell: RunCell) => void;
+}) {
+  const groups = failureGroups(row.segments.flat());
+  if (!groups.length) return null;
+  return (
+    <section className="rt-failure-groups" aria-label={`${row.title} 失败原因聚类`}>
+      <strong>失败原因</strong>
+      {groups.map(group => (
+        <div className="rt-failure-group" key={group.key}>
+          <span className="rt-failure-label">
+            <Badge tone="err">{group.count} 次</Badge>
+            <code title={group.label}>{group.label}</code>
+          </span>
+          <span className="rt-failure-items">
+            {group.cells.slice(0, 4).map(item => (
+              <button
+                type="button"
+                key={item.run.runId + ":" + item.cell.attempt}
+                title={`${item.run.runId} · ${item.cell.reason ?? "未记录失败原因"}`}
+                onClick={() => onOpen(item.run.runId, item.cell)}
+              >
+                {relativeTime(runStartedAt(item.run) || item.run.createdAt)}
+                {item.cell.failedStep ? ` · 步骤 ${item.cell.failedStep}` : ""}
+              </button>
+            ))}
+            {group.cells.length > 4 && <small>等 {group.count} 次</small>}
+          </span>
+        </div>
+      ))}
+    </section>
+  );
+}
+
+function TrendDiagnostics({ row, onOpen }: {
+  row: TrendRow;
+  onOpen: (runId: string, cell: RunCell) => void;
+}) {
+  const items = row.segments.flat();
+  const regression = durationRegression(row.segments[0] ?? []);
+  const recovered = rerunsRecovered(items);
+  const facts: string[] = [];
+  const segment = row.segments[0] ?? [];
+  const mix = verdictMix(segment);
+  const attempts = segment.map(item => attemptMix([item])).find(result => result.mixed);
+  if (mix.mixed) facts.push(`同格结果在 ${mix.labels.join("、")} 间波动`);
+  if (attempts) facts.push(`同轮 ${attempts.count} 次执行中 ${attempts.passed} 次通过、${attempts.failed + attempts.unstable} 次未通过`);
+  if (!facts.length && !regression && !recovered.length) return null;
+  return (
+    <section className="rt-diagnostics" aria-label={`${row.title} 趋势诊断`}>
+      {facts.map(fact => <Badge tone="warn" key={fact}>{fact}</Badge>)}
+      {regression && (
+        <button
+          type="button"
+          className="rt-diagnostic-link"
+          title={`最新 ${compactDuration(latestDuration(regression.cell))}，上次通过 ${compactDuration(latestDuration(regression.baselineCell))}`}
+          onClick={() => onOpen(regression.cell.run.runId, regression.cell.cell)}
+        >
+          耗时回退 +{formatDuration(Math.round(regression.increase))} · {regression.ratio.toFixed(1)}×
+        </button>
+      )}
+      {recovered.slice(0, 2).map(item => (
+        <button
+          type="button"
+          className="rt-diagnostic-link is-recovered"
+          key={item.run.runId}
+          title={`${item.run.runId} · 同格复跑通过，原始失败保留在 ${item.run.rerunOf}`}
+          onClick={() => onOpen(item.run.runId, item.cell)}
+        >
+          同格复跑通过 · {relativeTime(runStartedAt(item.run) || item.run.createdAt)}
+        </button>
+      ))}
+    </section>
   );
 }
 
@@ -186,6 +382,7 @@ function TrendRowView({
   const [expanded, setExpanded] = useState(false);
   const facts = rowFacts(row);
   const latest = facts.current;
+  const regression = durationRegression(row.segments[0] ?? []);
   if (!latest) return null;
   const visibleSegments = expanded ? row.segments : row.segments.slice(0, 1);
   return (
@@ -211,13 +408,18 @@ function TrendRowView({
           )}
         </span>
       </div>
+      <TrendDiagnostics row={row} onOpen={onOpen} />
+      <TrendReasonGroups row={row} onOpen={onOpen} />
       {visibleSegments.map((segment, index) => {
         const representative = segment[0];
         return (
-          <section className="rt-segment" key={representative.run.runId}>
+          <section className="rt-segment" key={representativeRunId(segment)}>
             <div className="rt-segment-head">
               <span title={representative.environmentLabel}>{representative.environmentLabel}</span>
               {index > 0 && <Badge tone="muted">环境已变化</Badge>}
+              {index === 0 && regression && (
+                <Badge tone="warn" title="同环境下相比上次通过增加至少 1 秒且增幅达到 20%">耗时回退</Badge>
+              )}
             </div>
             <div className="rt-timeline" aria-label={`${row.title} 最近趋势`}>
               {segment.map(item => (
@@ -273,7 +475,10 @@ export function RunTrends({ onClose, workspace, runs, onOpenCell }: {
   const scoped = useMemo(() => page.map(run => details[run.runId]).filter(Boolean), [page, details]);
   const rows = useMemo(() => trendRows(scoped, page), [scoped, page]);
   const attention = rows.filter(isAttentionRow);
-  const filtered = mode === "attention" ? attention : rows;
+  const [reason, setReason] = useState("");
+  const groups = useMemo(() => failureGroups(rows.flatMap(row => row.segments.flat())), [rows]);
+  const filtered = (mode === "attention" ? attention : rows).filter(row => !reason ||
+    row.segments.some(segment => segment.some(item => needsRerun(item.cell.status) && reasonLabel(item.cell.reason) === reason)));
   const devices = scoped.flatMap(entry => "value" in entry ? entry.value.run.snapshot?.devices ?? [] : []);
 
   return (
@@ -286,6 +491,14 @@ export function RunTrends({ onClose, workspace, runs, onOpenCell }: {
           ]} />
           <small>最近 {page.length} 次已结束运行 · 按环境分段</small>
         </div>
+        {groups.length > 0 && (
+          <label className="rt-reason-filter">按失败原因筛选
+            <select value={reason} onChange={event => setReason(event.target.value)}>
+              <option value="">全部原因</option>
+              {groups.map(group => <option key={group.key} value={group.label}>{group.label} · {group.count} 次</option>)}
+            </select>
+          </label>
+        )}
         {page.map(run => {
           const entry = details[run.runId];
           return entry && "error" in entry && <p role="alert" key={run.runId}>{run.runId} · {entry.error}</p>;

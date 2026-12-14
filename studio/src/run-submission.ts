@@ -68,6 +68,8 @@ export interface CaseSummary {
 export type DeviceLike = DeviceSummary;
 
 export interface RunGet {
+  deviceStats: GeneratedRunDetails["deviceStats"];
+  timings?: GeneratedRunDetails["timings"];
   matrix: GeneratedRunDetails["matrix"];
   run: GeneratedRunDetails["run"];
   result: GeneratedRunDetails["result"] | null;

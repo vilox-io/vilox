@@ -236,3 +236,154 @@
     max-height: calc(100vh - (var(--s3) * 2));
   }
 }
+
+/* 设备执行耗时对比：A/B 两条横向 bar 共享同一标尺（取两侧最大墙钟），
+   差值用徽章表达快慢；不可比的设备降级为文字说明，不占 bar 位。 */
+.rc-timing {
+  display: grid;
+  gap: var(--s2);
+  min-width: 0;
+  padding: var(--s2) var(--s3);
+  border: var(--border-width) solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+}
+
+.rc-timing-title {
+  margin: 0;
+  color: var(--text);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+}
+
+.rc-timing-rows {
+  display: grid;
+  gap: var(--s2);
+  min-width: 0;
+}
+
+.rc-timing-row {
+  display: grid;
+  grid-template-columns: minmax(56px, 110px) minmax(0, 1fr) minmax(0, max-content);
+  align-items: center;
+  gap: var(--s3);
+  min-width: 0;
+}
+
+.rc-timing-row.is-incomparable {
+  grid-template-columns: minmax(56px, 110px) minmax(0, 1fr);
+}
+
+.rc-timing-name {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text);
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rc-timing-bars {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
+.rc-timing-bar-line {
+  display: grid;
+  grid-template-columns: 12px minmax(0, 1fr) minmax(0, max-content);
+  align-items: center;
+  gap: var(--s2);
+  min-width: 0;
+}
+
+.rc-timing-bar-line > small {
+  color: var(--text-weak);
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.rc-timing-track {
+  position: relative;
+  height: 10px;
+  min-width: 0;
+  overflow: hidden;
+  border-radius: 3px;
+  background: var(--surface-2);
+}
+
+.rc-timing-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: 3px;
+}
+
+.rc-timing-fill.is-a {
+  background: color-mix(in srgb, var(--accent) 55%, #ffffff);
+}
+
+.rc-timing-fill.is-b {
+  background: var(--accent);
+}
+
+.rc-timing-value {
+  max-width: 100%;
+  overflow: hidden;
+  color: var(--text);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rc-timing-incomparable {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--s2);
+  min-width: 0;
+}
+
+.rc-timing-incomparable .ui-badge {
+  flex: 0 0 auto;
+}
+
+.rc-timing-incomparable > small {
+  min-width: 12ch;
+  color: var(--text-muted);
+  font-size: var(--fs-xs);
+  overflow-wrap: anywhere;
+}
+
+.rc-timing-partial {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--s3);
+  margin-left: auto;
+  max-width: 100%;
+  color: var(--text-muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.rc-timing-row > .ui-badge {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (max-width: 760px) {
+  .rc-timing-row,
+  .rc-timing-row.is-incomparable {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--s1);
+  }
+
+  .rc-timing-partial {
+    margin-left: 0;
+  }
+}

@@ -174,15 +174,26 @@ type Assertion struct {
 }
 
 type Run struct {
-	lock       *os.File
-	mu         sync.Mutex
-	root       string
-	id         string
-	dir        string
-	record     Record
-	cells      []CellResult
-	byCell     map[string]*Cell
-	phaseCells map[string]int
+	lock          *os.File
+	mu            sync.Mutex
+	root          string
+	id            string
+	dir           string
+	record        Record
+	cells         []CellResult
+	timings       []contracts.DeviceTiming
+	byCell        map[string]*Cell
+	phaseCells    map[string]int
+	batchByDevice map[string]*deviceBatch
+}
+
+// deviceBatch is the live wall clock of one device's batch while that batch is
+// active. It exists only in memory: the completed duration is archived as the
+// batch timing phase and the entry is cleared. Archived runs opened from disk
+// carry no active batch.
+type deviceBatch struct {
+	started time.Time
+	phase   string
 }
 
 // Create writes runs/<newRunId>/run.json with status queued.
@@ -266,6 +277,12 @@ func Open(workspaceRoot, runID string) (*Run, error) {
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
+	timings, err := ReadTimings(workspaceRoot, runID)
+	if err != nil {
+		return nil, err
+	}
+	sortTimings(timings)
+	run.timings = timings
 	return run, nil
 }
 
@@ -501,6 +518,9 @@ func (r *Run) writeRecord() error {
 }
 
 func (r *Run) writeResult() error {
+	if err := r.writeTimingsLocked(); err != nil {
+		return err
+	}
 	result := Result{
 		RunID: r.id, Status: r.record.Status, Phase: r.record.Phase, StartedAt: r.record.StartedAt, FinishedAt: r.record.FinishedAt,
 		CleanupErrors: r.record.CleanupErrors, EvidenceIncomplete: r.record.EvidenceIncomplete,
@@ -531,6 +551,7 @@ type Cell struct {
 func (c *Cell) CaseID() string   { return c.caseID }
 func (c *Cell) DeviceID() string { return c.deviceID }
 func (c *Cell) Dir() string      { return c.dir }
+func (c *Cell) Run() *Run        { return c.run }
 
 // AttemptPath is relative to the run directory. Its callers validate the cell
 // against the plan before using external identifiers to open any files.

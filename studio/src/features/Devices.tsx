@@ -15,6 +15,7 @@ import {
   CirclePlay,
   CornerDownLeft,
   Ellipsis,
+  FolderOpen,
   Hexagon,
   House,
   Keyboard,
@@ -49,6 +50,13 @@ import {
 } from "./Inspector";
 import { LogPanel } from "./device/LogPanel";
 import { HarmonySigning } from "./device/HarmonySigning";
+import { DeviceGroups } from "./device/DeviceGroups";
+import { PrepareFailure } from "./device/PrepareFailure";
+import {
+  diagnosePrepare,
+  shouldOpenHarmonySigning,
+  type PrepareDiagnostic,
+} from "./device/prepare-diagnostic";
 import { captureCALabel, connectionLabel, deviceKindLabel, deviceStatus, platformLabel } from "../device-display";
 import { captureCA } from "./mock/rpc";
 import { WirelessConnection } from "./WirelessConnection";
@@ -245,7 +253,12 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
   const [renameValue, setRenameValue] = useState("");
   const [renameError, setRenameError] = useState("");
   const [preparingId, setPreparingId] = useState("");
-  const [prepareError, setPrepareError] = useState<{ deviceId: string; message: string }>();
+  const [prepareError, setPrepareError] = useState<{
+    deviceId: string;
+    message: string;
+    diagnostic: PrepareDiagnostic;
+  }>();
+  const [groupsOpen, setGroupsOpen] = useState(false);
   const [harmonySigningOpen, setHarmonySigningOpen] = useState(false);
   const [caBusy, setCaBusy] = useState(false);
   const [caError, setCAError] = useState("");
@@ -450,17 +463,23 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
         ? result as { ok?: boolean; reason?: string }
         : undefined;
       if (outcome?.ok !== true) {
-        if (selected.platform === "harmony" && selected.kind === "physical" &&
-          /^HARMONY_SIGNING_(CONFIG_REQUIRED|PROFILE_(?:BUNDLE_MISMATCH|DEVICE_NOT_COVERED|EXPIRED)|CERT_PROFILE_MISMATCH)$/.test(outcome?.reason ?? "")) {
+        const reason = outcome?.reason?.trim() || "PREPARE_FAILED";
+        const code = reason.split(":", 1)[0].trim().toUpperCase();
+        if (selected.platform === "harmony" && selected.kind === "physical"
+          && shouldOpenHarmonySigning(code)) {
           setHarmonySigningOpen(true);
         }
-        throw new Error(outcome?.reason || "准备失败。");
+        throw new StudioError(code, reason);
       }
       await refreshDevices();
       toast("设备已准备", "ok");
       if (inspecting) void inspectTree();
     } catch (reason) {
-      setPrepareError({ deviceId, message: deviceErrorMessage(reason, selected, "准备失败。") });
+      setPrepareError({
+        deviceId,
+        message: deviceErrorMessage(reason, selected, "准备失败。"),
+        diagnostic: diagnosePrepare(reason, selected),
+      });
     } finally {
       setPreparingId("");
     }
@@ -670,6 +689,17 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
           }}
         />
       )}
+    </Drawer>
+  );
+
+  const groupsDrawer = (
+    <Drawer
+      open={groupsOpen}
+      onClose={() => setGroupsOpen(false)}
+      title="设备组合"
+      width={560}
+    >
+      <DeviceGroups devices={visibleDevices} showHeading={false} />
     </Drawer>
   );
 
@@ -906,7 +936,14 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
             icon={<Smartphone size={32} strokeWidth={1.75} />}
             title="还没有设备"
             description="用 USB 连上手机或启动模拟器,会自动出现在这里。"
-            action={<Button onClick={() => { setAddTab("wireless"); setAddOpen(true); }}>无线连接</Button>}
+            action={
+              <div className="devices-empty-actions">
+                <Button onClick={() => { setAddTab("wireless"); setAddOpen(true); }}>无线连接</Button>
+                <Button variant="secondary" icon={<FolderOpen size={15} strokeWidth={1.75} />} onClick={() => setGroupsOpen(true)}>
+                  设备组合
+                </Button>
+              </div>
+            }
           />
         </>
       ) : (
@@ -916,14 +953,24 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
               设备
               <span className="device-studio-count">{visibleDevices.length}</span>
             </span>
-            <Button
-              variant="primary"
-              size="sm"
-              icon={<Plus size={15} strokeWidth={1.75} />}
-              onClick={() => { setAddTab("usb"); setAddOpen(true); }}
-            >
-              添加设备
-            </Button>
+            <div className="device-studio-actions">
+              <Button
+                variant="secondary"
+                size="sm"
+                icon={<FolderOpen size={15} strokeWidth={1.75} />}
+                onClick={() => setGroupsOpen(true)}
+              >
+                设备组合
+              </Button>
+              <Button
+                variant="primary"
+                size="sm"
+                icon={<Plus size={15} strokeWidth={1.75} />}
+                onClick={() => { setAddTab("usb"); setAddOpen(true); }}
+              >
+                添加设备
+              </Button>
+            </div>
           </header>
           {discoveryNotices.length > 0 && (
             <div className="device-studio-notices">
@@ -1098,9 +1145,21 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
 
             <div className="device-stage-notices">
               {prepareError && prepareError.deviceId === selectedId ? (
-                <Banner tone="err" className="device-prepare-error">
-                  {prepareError.message}
-                </Banner>
+                <PrepareFailure
+                  diagnostic={prepareError.diagnostic}
+                  message={prepareError.message}
+                  preparing={Boolean(preparingId)}
+                  online={online}
+                  onRetry={() => void performPrepare()}
+                  onRefresh={() => void refreshDevices()}
+                  onWireless={() => {
+                    setAddTab("wireless");
+                    setAddOpen(true);
+                  }}
+                  onSigning={selected?.platform === "harmony" && selected.kind === "physical"
+                    ? () => setHarmonySigningOpen(true)
+                    : undefined}
+                />
               ) : selected?.launcherExited && !preparingId && !selected.occupiedBy ? (
                 <Banner tone="warn" className="device-prepare-error">
                   XCTest 启动进程已退出，原会话已失效。点击「准备设备」重新启动执行器。
@@ -1237,6 +1296,7 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
         </div>
       )}
 
+      {groupsDrawer}
       {addDrawer}
       {detailDrawer}
       {harmonySigningOpen && selected?.platform === "harmony" && selected.kind === "physical" && (

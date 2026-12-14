@@ -47,12 +47,43 @@ func settleObservationConflict(ctx context.Context, deadline time.Time, err erro
 
 func (c *cellRun) observe(ctx context.Context, projection contracts.ObservationProjection) (contracts.Observation, providers.RawObservation, error) {
 	options := providers.CaptureOptions{Keyboard: contracts.ObservationHasTree(projection)}
+	started := time.Now()
 	raw, err := c.provider.Observe(ctx, c.device, projection, options)
+	c.recordObservationTiming(projection, started)
 	if err != nil {
 		return contracts.Observation{}, providers.RawObservation{}, err
 	}
 	observation, err := c.recordObservation(raw)
 	return observation, raw, err
+}
+
+func (c *cellRun) recordObservationTiming(projection contracts.ObservationProjection, started time.Time) {
+	if c.cell == nil || c.cell.Run() == nil {
+		return
+	}
+	duration := time.Since(started).Milliseconds()
+	if projection == contracts.ObserveCombined {
+		c.cell.Run().RecordTiming(c.device.DeviceID, rundir.TimingObservation, duration)
+		return
+	}
+	if contracts.ObservationHasPixels(projection) {
+		c.cell.Run().RecordTiming(c.device.DeviceID, rundir.TimingScreenshot, duration)
+	}
+	if contracts.ObservationHasTree(projection) {
+		c.cell.Run().RecordTiming(c.device.DeviceID, rundir.TimingTree, duration)
+	}
+}
+
+func (c *cellRun) recordPrepareTiming(started time.Time) {
+	if c.cell != nil && c.cell.Run() != nil {
+		c.cell.Run().RecordTiming(c.device.DeviceID, rundir.TimingPrepare, time.Since(started).Milliseconds())
+	}
+}
+
+func (c *cellRun) recordLaunchTiming(started time.Time) {
+	if c.cell != nil && c.cell.Run() != nil {
+		c.cell.Run().RecordTiming(c.device.DeviceID, rundir.TimingLaunch, time.Since(started).Milliseconds())
+	}
 }
 
 func (c *cellRun) recordObservation(raw providers.RawObservation) (contracts.Observation, error) {
@@ -100,7 +131,9 @@ func (c *cellRun) observeCondition(ctx context.Context, condition string, select
 	if observer, ok := c.provider.(interface {
 		ObserveCandidate(context.Context, contracts.Device, contracts.Selector) (providers.RawObservation, error)
 	}); ok && condition == "visible" {
+		started := time.Now()
 		raw, err := observer.ObserveCandidate(ctx, c.device, selector)
+		c.recordObservationTiming(contracts.ObserveTree, started)
 		if err != nil {
 			return contracts.Observation{}, err
 		}

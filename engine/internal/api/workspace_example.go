@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/vilox-io/vilox/engine/contracts"
@@ -56,16 +57,25 @@ func ensureExampleWorkspace(ctx context.Context, db *store.Store, payloadDir str
 	if err := validateExampleFiles(source.FS(), casePath); err != nil {
 		return false, err
 	}
-	root, err := os.MkdirTemp(db.Root, "first-run-")
+	// The bundled example is managed: the Engine copied its files into the
+	// private tree, so removing the workspace may delete them outright.
+	managed := managedWorkspaceRoot(db.Root)
+	if err := os.MkdirAll(managed, 0700); err != nil {
+		return false, err
+	}
+	root, err := os.MkdirTemp(managed, "first-run-")
 	if err != nil {
 		return false, err
 	}
 	if err = os.CopyFS(root, source.FS()); err == nil {
-		_, err = createWorkspace(ctx, db, map[string]any{
-			"name": example.Name,
-			"root": root,
-			"apps": example.Apps,
-		}, casePath)
+		var resolved string
+		resolved, err = filepath.EvalSymlinks(root)
+		if err == nil {
+			_, err = putWorkspace(ctx, db, map[string]any{
+				"name": example.Name,
+				"apps": example.Apps,
+			}, resolved, true, casePath)
+		}
 	}
 	if err != nil {
 		return false, errors.Join(err, os.RemoveAll(root))

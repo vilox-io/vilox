@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Check, ChevronDown, Unplug, X } from "lucide-react";
+import { Check, ChevronDown, FolderSearch, Unplug, X } from "lucide-react";
 import { StudioProvider, useStudio } from "./StudioContext";
 import { PRIMARY_PAGES, SECONDARY_PAGES, type Page } from "./navigation";
 import { Home } from "./features/Home";
@@ -15,9 +15,11 @@ import { Resources } from "./features/resources/Resources";
 import {
   Button,
   Dialog,
+  EmptyState,
   Field,
   Input,
   Menu,
+  SegmentedControl,
   Sidebar,
   Toaster,
 } from "./ui";
@@ -27,18 +29,21 @@ function lastPathSegment(path: string) {
 }
 
 function WorkspaceMenu({ onCreate }: { onCreate: () => void }) {
-  const { workspaces, workspace, workspaceInfo, chooseWorkspace, online } = useStudio();
+  const { workspaces, workspace, workspaceInfo, chooseWorkspace, navigate, online } = useStudio();
+  const manageAll = () => navigate("settings", { settingsTab: "workspace" });
+  const itemCount = workspaces.length + 2;
   return (
     <div className="workspace-menu">
       <Menu
         ariaLabel="切换工作区"
+        search={itemCount > 4 ? { placeholder: "搜索工作区", emptyLabel: "没有匹配的工作区" } : undefined}
         trigger={
           <>
             <span className="workspace-trigger-mark" aria-hidden="true">
               {(workspaceInfo?.name ?? "工").slice(0, 1)}
             </span>
             <span className="workspace-trigger-copy">
-              <span className="workspace-trigger-label">{workspaceInfo?.name ?? "工作区"}</span>
+              <span className="workspace-trigger-label">{workspaceInfo?.name ?? "选择工作区"}</span>
             </span>
             <ChevronDown className="workspace-trigger-chevron" size={14} strokeWidth={1.75} />
           </>
@@ -60,13 +65,21 @@ function WorkspaceMenu({ onCreate }: { onCreate: () => void }) {
                   </span>
                 </span>
               ),
+              keywords: `${item.name} ${pathLabel} ${item.root}`,
               onSelect: () => chooseWorkspace(item.workspaceId),
+              manage: () => navigate("settings", { settingsTab: "workspace", workspaceId: item.workspaceId }),
             };
           }),
           {
             label: "新建工作区",
             onSelect: onCreate,
+            className: "workspace-menu-new",
             disabledReason: online ? undefined : "引擎未连接",
+          },
+          {
+            label: "管理工作区",
+            onSelect: manageAll,
+            className: "workspace-menu-manage-all",
           },
         ]}
       />
@@ -82,6 +95,7 @@ function StudioShell() {
   );
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState("");
+  const [createMode, setCreateMode] = useState<"managed" | "directory">("managed");
   const [root, setRoot] = useState("");
 
   useEffect(() => {
@@ -100,14 +114,30 @@ function StudioShell() {
 
   function openCreate() {
     setName("");
+    setCreateMode("managed");
     setRoot("");
     setCreating(true);
   }
 
   const engineTone = studio.connection === "connecting" ? "warn" : studio.online ? "ok" : "err";
   const engineLabel = studio.connection === "connecting" ? "连接中" : studio.online ? "已连接" : "未连接";
+  const unknownWorkspace = studio.online
+    && Boolean(studio.route.workspaceId)
+    && !studio.workspaces.some(item => item.workspaceId === studio.route.workspaceId);
 
   function content() {
+    if (unknownWorkspace) {
+      return (
+        <EmptyState
+          icon={<FolderSearch size={32} strokeWidth={1.75} />}
+          title="链接里的工作区不存在"
+          description={studio.workspaces.length
+            ? "请从左上角工作区菜单选择一个已有工作区，或新建工作区。"
+            : "当前没有可选择的工作区，请新建工作区。"}
+          action={<Button variant="primary" onClick={openCreate}>新建工作区</Button>}
+        />
+      );
+    }
     switch (studio.page) {
       case "devices": return <Devices initialDeviceId={studio.route.deviceId} />;
       case "cases": return <Cases />;
@@ -189,7 +219,15 @@ function StudioShell() {
               variant="primary"
               type="submit"
               form="workspace-create"
-              disabledReason={!studio.online ? "引擎未连接" : studio.busy ? "正在创建工作区" : !root.trim() ? "请选择目录" : undefined}
+              disabledReason={!studio.online
+                ? "引擎未连接"
+                : studio.busy
+                  ? "正在创建工作区"
+                  : createMode === "managed" && !name.trim()
+                    ? "请填写名称"
+                    : createMode === "directory" && !root.trim()
+                      ? "请选择目录"
+                      : undefined}
             >
               创建工作区
             </Button>
@@ -201,30 +239,59 @@ function StudioShell() {
           className="form-stack"
           onSubmit={event => {
             event.preventDefault();
-            if (!root.trim() || studio.busy) return;
+            const workspaceName = name.trim();
+            if (studio.busy) return;
+            if (createMode === "managed") {
+              if (!workspaceName) return;
+              void studio.createWorkspace(workspaceName).then(value => {
+                if (!value) return;
+                setCreating(false);
+                studio.navigate("settings", { settingsTab: "workspace", workspaceId: value.workspaceId });
+              });
+              return;
+            }
             const fallbackName = lastPathSegment(root);
-            void studio.createWorkspace(root.trim(), name.trim() || fallbackName).then(value => {
+            if (!root.trim()) return;
+            void studio.createWorkspace(workspaceName || fallbackName, root.trim()).then(value => {
               if (!value) return;
               setCreating(false);
-              studio.navigate("settings", { settingsTab: "workspace" });
+              studio.navigate("settings", { settingsTab: "workspace", workspaceId: value.workspaceId });
             });
           }}
         >
-          <Field label="名称" hint="显示在侧栏的工作区切换里。">
-            <Input value={name} onChange={event => setName(event.target.value)} placeholder={lastPathSegment(root) || "例如：我的项目"} autoFocus />
+          <Field label="位置" hint="托管由 Vilox 建目录，可随时整个删除；已有项目只登记目录，不移动也不接管文件。">
+            <SegmentedControl
+              ariaLabel="工作区位置"
+              items={[
+                { id: "managed", label: "托管工作区" },
+                { id: "directory", label: "已有目录" },
+              ]}
+              value={createMode}
+              onChange={id => setCreateMode(id as "managed" | "directory")}
+            />
           </Field>
-          <div className="ui-field settings-path-field">
-            <label className="ui-field-label" htmlFor="workspace-root">目录</label>
-            <span className="settings-path-row">
-              <Input
-                id="workspace-root"
-                value={root}
-                onChange={event => setRoot(event.target.value)}
-                placeholder="/Users/you/project"
-              />
-            </span>
-            <span className="ui-field-hint">用例、Mock 和运行记录都保存在这个目录。</span>
-          </div>
+          <Field label="名称" hint="显示在侧栏的工作区切换里。">
+            <Input
+              value={name}
+              onChange={event => setName(event.target.value)}
+              placeholder={createMode === "directory" ? lastPathSegment(root) || "例如：我的项目" : "例如：我的项目"}
+              autoFocus
+            />
+          </Field>
+          {createMode === "directory" && (
+            <div className="ui-field settings-path-field">
+              <label className="ui-field-label" htmlFor="workspace-root">目录</label>
+              <span className="settings-path-row">
+                <Input
+                  id="workspace-root"
+                  value={root}
+                  onChange={event => setRoot(event.target.value)}
+                  placeholder="/Users/you/project"
+                />
+              </span>
+              <span className="ui-field-hint">用例、Mock 和运行记录都保存在这个目录。</span>
+            </div>
+          )}
         </form>
       </Dialog>
       <Toaster />

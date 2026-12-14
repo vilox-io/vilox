@@ -1,0 +1,75 @@
+.device-prepare-failure {
+  display: grid;
+  gap: 7px;
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--err) 28%, var(--border));
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--err) 7%, var(--surface));
+  color: var(--text);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.device-prepare-failure-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.device-prepare-failure-head > div {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.device-prepare-failure-head strong {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.device-prepare-failure-head code {
+  color: var(--text-weak);
+  font-size: 10px;
+}
+
+.device-prepare-failure-icon {
+  display: inline-grid;
+  flex: 0 0 auto;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--err) 12%, transparent);
+  color: var(--err);
+}
+
+.device-prepare-failure p {
+  margin: 0;
+}
+
+.device-prepare-failure-detail {
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.device-prepare-failure-next {
+  display: flex;
+  gap: 7px;
+  color: var(--text-muted);
+}
+
+.device-prepare-failure-next strong {
+  flex: 0 0 auto;
+  color: var(--text);
+  font-weight: 600;
+}
+
+.device-prepare-failure-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  padding-top: 2px;
+}

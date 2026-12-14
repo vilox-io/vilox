@@ -1,0 +1,337 @@
+import { useEffect, useMemo, useState } from "react";
+import { ArrowDownWideNarrow, ArrowUpNarrowWide, ChartColumn, Clock } from "lucide-react";
+import type { RunCell } from "../run-submission";
+import { deviceName, formatDuration } from "../run-submission";
+import type { DeviceRunStats as DeviceSummary, DeviceTiming, RunDeviceSnapshot } from "../generated/protocol";
+import { deviceSummaryLine } from "../device-display";
+import { Drawer, EmptyState, SegmentedControl } from "../ui";
+import {
+  type DeviceRunStats,
+  devicePhaseTimings,
+  deviceRunStats,
+  phaseLabel,
+  slowestCases,
+  sortDevicesByWallTime,
+} from "./device-timing";
+import "./RunDeviceStats.css";
+
+/* 设备耗时统计的视图层：矩阵列头里的实时进度徽章、
+   点击列头打开的耗时分析抽屉、慢用例与分阶段拆解。
+   只展示 run.get 返回的实际数据，timings 缺失时对应区块整体隐藏。 */
+
+type Devices = readonly RunDeviceSnapshot[];
+
+function useNow(live: boolean) {
+  // 运行中的设备需要毫秒级滚动计时；全部终态后冻结。
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!live) return;
+    const timer = window.setInterval(() => setNow(Date.now()), 200);
+    return () => window.clearInterval(timer);
+  }, [live]);
+  return now;
+}
+
+/* 列头里的每设备统计：进度条与通过/失败文字 + 实时执行耗时。点击打开详情。 */
+export function DeviceColumnStats({
+  stats,
+  devices,
+  onOpen,
+}: {
+  stats: DeviceRunStats;
+  devices: Devices;
+  onOpen: (deviceId: string) => void;
+}) {
+  const attention = stats.failed + stats.unstable + stats.blocked + stats.interrupted;
+  const passRatio = stats.total ? stats.passed / stats.total : 0;
+  const failRatio = stats.total ? Math.min(attention, stats.finished) / stats.total : 0;
+  let outcome = `${stats.passed} 通过`;
+  if (stats.batchPhase === "preparing") outcome = "准备中";
+  else if (stats.batchPhase === "finishing") outcome = "收尾中";
+  else if (stats.batchPhase === "running") outcome = `运行中 · ${stats.finished}/${stats.total}`;
+  else if (stats.queued === stats.total) outcome = "排队中";
+  else if (stats.live) outcome = `运行中 · ${stats.finished}/${stats.total}`;
+  else if (attention) outcome = `${stats.passed} 通过 · ${attention} ${stats.failed === attention ? "失败" : "异常"}`;
+  else if (stats.passed === stats.total) outcome = `${stats.passed} 全部通过`;
+  else if (stats.skipped || stats.cancelled) outcome = `${stats.finished}/${stats.total} 已结束`;
+  return (
+    <button
+      type="button"
+      className="rds-column"
+      onClick={() => onOpen(stats.deviceId)}
+      title={`${deviceName(stats.deviceId, devices)} ${stats.hasBatch ? "设备总耗时（含准备与收尾）" : "用例执行耗时"}与进度详情`}
+    >
+      <span className="rds-column-progress">
+        <span
+          className="rds-progress"
+          role="progressbar"
+          aria-label={`${deviceName(stats.deviceId, devices)} 进度`}
+          aria-valuemin={0}
+          aria-valuemax={stats.total}
+          aria-valuenow={stats.finished}
+          title={`${stats.finished}/${stats.total} 完成`}
+        >
+          <span className="rds-progress-pass" style={{ width: `${passRatio * 100}%` }} />
+          <span className="rds-progress-fail" style={{ width: `${failRatio * 100}%`, left: `${passRatio * 100}%` }} />
+        </span>
+        <span className="rds-column-outcome">{outcome}</span>
+      </span>
+      <span className={"rds-column-clock" + (stats.live ? " is-live" : "")}>
+        <Clock size={11} strokeWidth={1.75} aria-hidden="true" />
+        {stats.wallMs !== undefined ? formatDuration(stats.wallMs) : "—"}
+      </span>
+    </button>
+  );
+}
+
+function PhaseBars({ timings, deviceId }: { timings: readonly DeviceTiming[] | undefined; deviceId: string }) {
+  const rows = devicePhaseTimings(timings, deviceId);
+  if (!rows.length) return null;
+  const max = Math.max(...rows.map(row => row.durationMs), 1);
+  return (
+    <section className="rds-block" aria-label="分阶段耗时">
+      <h3 className="rds-block-title">
+        阶段累计耗时（部分阶段重叠）
+      </h3>
+      <div className="rds-phases">
+        {rows.map(row => (
+          <div className="rds-phase-row" key={row.phase}>
+            <span className="rds-phase-label">{phaseLabel(row.phase)}</span>
+            <span className="rds-phase-track">
+              <span
+                className="rds-phase-fill"
+                style={{ width: `${Math.max(2, (row.durationMs / max) * 100)}%` }}
+              />
+            </span>
+            <span className="rds-phase-value">{formatDuration(row.durationMs)}</span>
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+function SlowestList({
+  stats,
+  cells,
+  now,
+  devices,
+  onOpenCell,
+}: {
+  stats: DeviceRunStats | undefined;
+  cells: RunCell[];
+  now: number;
+  devices: Devices;
+  onOpenCell?: (cell: RunCell) => void;
+}) {
+  const scope = stats ? cells.filter(cell => cell.deviceId === stats.deviceId) : cells;
+  const rows = slowestCases(scope, now, 10);
+  if (!rows.length) return null;
+  const max = Math.max(...rows.map(row => row.durationMs), 1);
+  return (
+    <section className="rds-block" aria-label="慢用例排行">
+      <h3 className="rds-block-title">慢用例 Top {rows.length}</h3>
+      <ol className="rds-slowest">
+        {rows.map((row, index) => (
+          <li key={`${row.caseId}:${row.deviceId}:${index}`}>
+            <button
+              type="button"
+              className="rds-slow-row"
+              onClick={() => onOpenCell?.(row.cell)}
+              disabled={!onOpenCell}
+              title={row.caseId}
+            >
+              <span className="rds-slow-rank">{index + 1}</span>
+              <span className="rds-slow-copy">
+                <strong>{row.title}</strong>
+                <small>{deviceName(row.deviceId, devices)}</small>
+              </span>
+              <span className="rds-slow-track">
+                <span
+                  className={"rds-slow-fill is-" + row.status}
+                  style={{ width: `${Math.max(2, (row.durationMs / max) * 100)}%` }}
+                />
+              </span>
+              <span className="rds-slow-value">{formatDuration(row.durationMs)}</span>
+            </button>
+          </li>
+        ))}
+      </ol>
+    </section>
+  );
+}
+
+/* 耗时分析抽屉：单设备视图（分阶段 + 该设备慢用例）或
+   跨设备总览（按设备执行耗时排序 + 全局慢用例 top10）。 */
+export function DeviceTimingDrawer({
+  open,
+  deviceId,
+  cells,
+  deviceStats,
+  devices,
+  timings,
+  onClose,
+  onOpenCell,
+}: {
+  open: boolean;
+  deviceId: string;
+  cells: RunCell[];
+  deviceStats: readonly DeviceSummary[];
+  devices: Devices;
+  timings: readonly DeviceTiming[] | undefined;
+  onClose: () => void;
+  onOpenCell?: (cell: RunCell) => void;
+}) {
+  const anyLive = deviceStats.some(row => row.batchPhase || row.running);
+  const now = useNow(open && anyLive);
+  const [orderDesc, setOrderDesc] = useState(true);
+  const stats = useMemo(
+    () => deviceStats.map(row => deviceRunStats(row, now)),
+    [deviceStats, now],
+  );
+  const sorted = useMemo(() => {
+    const list = sortDevicesByWallTime(stats);
+    return orderDesc ? list : list.reverse();
+  }, [stats, orderDesc]);
+  const focused = deviceId ? stats.find(item => item.deviceId === deviceId) : undefined;
+  const title = focused
+    ? `${deviceName(focused.deviceId, devices)} · 耗时分析`
+    : "设备耗时分析";
+
+  return (
+    <Drawer open={open} onClose={onClose} title={title} width={560} className="rds-drawer">
+      {!cells.length ? (
+        <EmptyState title="还没有计时数据" description="运行产生结果格后，这里会显示每台设备的耗时与进度。" />
+      ) : (
+        <>
+          {!focused && (
+            <div className="rds-toolbar">
+              <SegmentedControl
+                ariaLabel="设备耗时排序"
+                items={[
+                  { id: "desc", label: "慢在前" },
+                  { id: "asc", label: "快在前" },
+                ]}
+                value={orderDesc ? "desc" : "asc"}
+                onChange={id => setOrderDesc(id !== "asc")}
+              />
+              {orderDesc
+                ? <ArrowDownWideNarrow size={15} strokeWidth={1.75} aria-hidden="true" />
+                : <ArrowUpNarrowWide size={15} strokeWidth={1.75} aria-hidden="true" />}
+            </div>
+          )}
+          {focused ? (
+            <DeviceFocusSection stats={focused} timings={timings} />
+          ) : (
+            <section className="rds-block" aria-label="设备耗时对比">
+              <h3 className="rds-block-title">
+                <ChartColumn size={14} strokeWidth={1.75} aria-hidden="true" />
+                {stats.some(row => row.hasBatch) ? "设备总耗时（含准备与收尾）" : "用例执行耗时"}
+              </h3>
+              <DeviceComparison rows={sorted} devices={devices} />
+            </section>
+          )}
+          <SlowestList
+            stats={focused}
+            cells={cells}
+            now={now}
+            devices={devices}
+            onOpenCell={onOpenCell}
+          />
+        </>
+      )}
+    </Drawer>
+  );
+}
+
+function DeviceFocusSection({
+  stats,
+  timings,
+}: {
+  stats: DeviceRunStats;
+  timings: readonly DeviceTiming[] | undefined;
+}) {
+  return (
+    <>
+      <section className="rds-block" aria-label="设备进度">
+        <div className="rds-focus-stats">
+          <span><strong>{stats.passed}</strong> 通过</span>
+          <span><strong>{stats.failed}</strong> 失败</span>
+          {stats.unstable > 0 && <span><strong>{stats.unstable}</strong> 不稳定</span>}
+          {stats.blocked > 0 && <span><strong>{stats.blocked}</strong> 阻塞</span>}
+          {stats.interrupted > 0 && <span><strong>{stats.interrupted}</strong> 中断</span>}
+          {stats.skipped > 0 && <span><strong>{stats.skipped}</strong> 跳过</span>}
+          {stats.cancelled > 0 && <span><strong>{stats.cancelled}</strong> 取消</span>}
+          {stats.running > 0 && <span className="rds-live"><strong>{stats.running}</strong> 运行中</span>}
+          {stats.queued > 0 && <span><strong>{stats.queued}</strong> 排队</span>}
+          {stats.startedAt && <span>首格开始 {new Date(stats.startedAt).toLocaleString("zh-CN", { hour12: false })}</span>}
+          {stats.finishedAt && <span>末格结束 {new Date(stats.finishedAt).toLocaleString("zh-CN", { hour12: false })}</span>}
+          <span className="rds-focus-wall">
+            {stats.hasBatch && <>设备总耗时 {formatDuration(stats.wallMs!)} · </>}
+            用例执行 {stats.executionMs !== undefined ? formatDuration(stats.executionMs) : "—"}
+          </span>
+        </div>
+      </section>
+      <PhaseBars timings={timings} deviceId={stats.deviceId} />
+    </>
+  );
+}
+
+function DeviceComparison({ rows, devices }: { rows: DeviceRunStats[]; devices: Devices }) {
+  const timed = rows.filter(row => row.wallMs !== undefined);
+  if (!timed.length) {
+    return <EmptyState title="设备尚未计时" description="首格开始后，这里按设备执行耗时排列各设备。" />;
+  }
+  const max = Math.max(...timed.map(row => row.wallMs!), 1);
+  return (
+    <div className="rds-compare">
+      {rows.map(row => {
+        const device = devices.find(item => item.deviceId === row.deviceId);
+        const ratio = row.wallMs !== undefined ? row.wallMs / max : 0;
+        return (
+          <div className="rds-compare-row" key={row.deviceId}>
+            <span className="rds-compare-name" title={row.deviceId}>
+              {deviceName(row.deviceId, devices)}
+              {device && <small>{deviceSummaryLine(device)}</small>}
+            </span>
+            <span className="rds-compare-track">
+              <span
+                className={"rds-compare-fill" + (row.live ? " is-live" : "") + (row.failed ? " has-failed" : "")}
+                style={{ width: `${Math.max(row.wallMs !== undefined ? 2 : 0, ratio * 100)}%` }}
+              />
+            </span>
+            <span className="rds-compare-value">
+              {row.wallMs !== undefined ? formatDuration(row.wallMs) : "—"}
+            </span>
+            <span className="rds-compare-count">{row.finished}/{row.total}</span>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+/* 矩阵列头单元：设备名 + 概要行 + 实时统计按钮。 */
+export function DeviceMatrixHeadCell({
+  deviceId,
+  devices,
+  summary,
+  onOpen,
+}: {
+  deviceId: string;
+  devices: Devices;
+  summary?: DeviceSummary;
+  onOpen: (deviceId: string) => void;
+}) {
+  const now = useNow(Boolean(summary?.batchPhase || summary?.running));
+  const device = devices.find(item => item.deviceId === deviceId);
+  return (
+    <div className="rds-head-cell">
+      <span className="rds-head-name">
+        <strong>{deviceName(deviceId, devices)}</strong>
+        {device && <small>{deviceSummaryLine(device)}</small>}
+      </span>
+      {summary && <DeviceColumnStats stats={deviceRunStats(summary, now)} devices={devices} onOpen={onOpen} />}
+    </div>
+  );
+}

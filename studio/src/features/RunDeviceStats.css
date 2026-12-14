@@ -1,0 +1,418 @@
+/* 设备耗时统计（列头徽章 + 耗时分析抽屉）。
+   独立于 runs.css：矩阵结构样式仍在 runs.css，这里只管耗时可视化。 */
+
+/* 矩阵列头单元：设备名在上，实时统计在下。 */
+.rds-head-cell{
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.rds-head-name{
+  display: grid;
+  gap: 0;
+  min-width: 0;
+  line-height: 15px;
+  text-align: left;
+}
+
+.rds-head-name strong{
+  overflow: hidden;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rds-head-name small{
+  color: var(--text-muted);
+  font-size: 10px;
+  font-weight: 400;
+}
+
+/* 列头里的统计按钮：通过/失败计数 + 实时墙钟。 */
+button.rds-column{
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 2px;
+  height: auto;
+  box-shadow: none;
+  min-width: 0;
+  padding: 1px 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  cursor: pointer;
+}
+
+.rds-column:hover{
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.rds-column-progress{
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+}
+
+.rds-column-progress .ui-badge{
+  padding: 0 5px;
+  font-size: 10px;
+  line-height: 16px;
+}
+
+.rds-progress{
+  position: relative;
+  flex: 1;
+  min-width: 22px;
+  height: 4px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: var(--surface-3);
+}
+
+.rds-progress-pass,
+.rds-progress-fail{
+  position: absolute;
+  top: 0;
+  left: 0;
+  height: 100%;
+}
+
+.rds-progress-pass{
+  background: var(--ok);
+}
+
+.rds-progress-fail{
+  background: var(--err);
+}
+
+.rds-column-outcome{
+  overflow: hidden;
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  line-height: 14px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rds-column-clock{
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  line-height: 14px;
+  white-space: nowrap;
+}
+
+.rds-column-clock.is-live{
+  color: var(--accent);
+}
+
+.rds-column-clock.is-live svg{
+  animation: rds-clock-pulse 1.6s ease-in-out infinite;
+}
+
+@keyframes rds-clock-pulse{
+  0%, 100%{ opacity: 1; }
+  50%{ opacity: 0.35; }
+}
+
+@media (prefers-reduced-motion: reduce){
+  .rds-column-clock.is-live svg{
+    animation: none;
+  }
+}
+
+/* 抽屉 */
+.rds-drawer .ui-drawer-content{
+  display: flex;
+  flex-direction: column;
+  gap: var(--s4);
+}
+
+.rds-toolbar{
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s3);
+  color: var(--text-muted);
+}
+
+.rds-block{
+  display: flex;
+  flex-direction: column;
+  gap: var(--s3);
+  min-width: 0;
+}
+
+.rds-block-title{
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin: 0;
+  color: var(--text);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+}
+
+/* 单设备进度计数 */
+.rds-focus-stats{
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--s3);
+  padding: var(--s3);
+  border: var(--border-width) solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+}
+
+.rds-focus-stats strong{
+  color: var(--text);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.rds-focus-stats .rds-live{
+  color: var(--accent);
+}
+
+.rds-focus-wall{
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 分阶段横向条形 */
+.rds-phases{
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+}
+
+.rds-phase-row{
+  display: grid;
+  grid-template-columns: 92px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--s3);
+}
+
+.rds-phase-label{
+  color: var(--text-muted);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.rds-phase-track{
+  position: relative;
+  height: 14px;
+  overflow: hidden;
+  border-radius: 4px;
+  background: var(--surface-2);
+}
+
+.rds-phase-fill{
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: 4px;
+  background: linear-gradient(90deg, var(--accent-from), var(--accent-to));
+}
+
+.rds-phase-value{
+  color: var(--text);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* 慢用例排行 */
+.rds-slowest{
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+button.rds-slow-row{
+  height: auto;
+  min-height: 46px;
+  box-shadow: none;
+  display: grid;
+  grid-template-columns: 20px minmax(0, 2fr) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--s3);
+  width: 100%;
+  padding: 5px var(--s2);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.rds-slow-row:disabled{
+  cursor: default;
+}
+
+.rds-slow-row:not(:disabled):hover{
+  background: var(--surface-hover);
+}
+
+.rds-slow-rank{
+  color: var(--text-weak);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.rds-slow-copy{
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+}
+
+.rds-slow-copy strong{
+  overflow: hidden;
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rds-slow-copy small{
+  color: var(--text-muted);
+  font-size: 10px;
+}
+
+.rds-slow-track{
+  position: relative;
+  height: 8px;
+  overflow: hidden;
+  border-radius: 4px;
+  background: var(--surface-2);
+}
+
+.rds-slow-fill{
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: 4px;
+  background: var(--text-weak);
+}
+
+.rds-slow-fill.is-passed{
+  background: var(--ok);
+}
+
+.rds-slow-fill.is-failed{
+  background: var(--err);
+}
+
+.rds-slow-fill.is-unstable,
+.rds-slow-fill.is-blocked,
+.rds-slow-fill.is-interrupted{
+  background: var(--warn);
+}
+
+.rds-slow-fill.is-running{
+  background: var(--accent);
+}
+
+.rds-slow-value{
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* 跨设备墙钟对比 */
+.rds-compare{
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+}
+
+.rds-compare-row{
+  display: grid;
+  grid-template-columns: minmax(0, 110px) minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: var(--s3);
+}
+
+.rds-compare-name{
+  overflow: hidden;
+  color: var(--text);
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rds-compare-track{
+  position: relative;
+  height: 16px;
+  overflow: hidden;
+  border-radius: 5px;
+  background: var(--surface-2);
+}
+
+.rds-compare-fill{
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: 5px;
+  background: linear-gradient(90deg, var(--accent-from), var(--accent-to));
+}
+
+.rds-compare-fill.is-live{
+  background: linear-gradient(90deg, color-mix(in srgb, var(--accent) 70%, #ffffff), var(--accent));
+}
+
+.rds-compare-fill.has-failed{
+  background: linear-gradient(90deg, color-mix(in srgb, var(--err) 80%, #ffffff), var(--err));
+}
+
+.rds-compare-value{
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.rds-compare-count{
+  color: var(--text-muted);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* The file-group header sticks directly below the device header. */
+.s4-matrix:has(.rds-head-cell){
+  --s4-matrix-head-h: 82px;
+}
+
+.s4-matrix:has(.rds-head-cell) .s4-matrix-head{
+  height: var(--s4-matrix-head-h);
+}
+
+.s4-matrix:has(.rds-head-cell) .s4-matrix-group-head{
+  top: var(--s4-matrix-head-h);
+}
+
+.rds-head-cell{
+  flex: 1 1 auto;
+  justify-content: center;
+}
+
+.rds-compare-name small {
+  display: block;
+  color: var(--text-muted);
+  font-size: 10px;
+}

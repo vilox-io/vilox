@@ -949,6 +949,23 @@
   width: 100%;
 }
 
+.settings-workspace-usage {
+  border-top: var(--border-width) solid var(--line-2);
+}
+
+.settings-workspace-usage-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s4);
+  min-height: 52px;
+  padding: 10px var(--s4);
+}
+
+.settings-workspace-usage-row + .settings-workspace-usage-row {
+  border-top: var(--border-width) solid var(--line-2);
+}
+
 .settings-row-path {
   overflow: hidden;
   color: var(--text-muted);

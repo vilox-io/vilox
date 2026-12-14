@@ -1,0 +1,263 @@
+.device-groups {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+
+.device-groups-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.device-groups-head > div:first-child {
+  display: grid;
+  min-width: 0;
+  gap: 3px;
+}
+
+.device-groups-head strong {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.device-groups-head span,
+.device-groups-muted,
+.device-groups-empty span {
+  color: var(--text-muted);
+  font-size: 11px;
+  line-height: 17px;
+}
+
+.device-groups-head-actions,
+.device-group-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.device-groups .ui-banner {
+  margin: 0;
+}
+
+.device-groups .ui-banner-message {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.device-groups-inline-action {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: 600 11px/1 var(--font-sans);
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.device-groups-applied {
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--accent-border);
+  border-radius: var(--radius-control);
+  background: var(--accent-soft);
+  color: var(--text);
+  font-size: 11px;
+  line-height: 17px;
+}
+
+.device-groups-empty {
+  display: grid;
+  place-items: center;
+  gap: 3px;
+  min-height: 104px;
+  padding: 16px;
+  border: 1px dashed var(--border);
+  border-radius: 8px;
+  text-align: center;
+}
+
+.device-groups-list {
+  display: grid;
+  gap: 8px;
+}
+
+.device-group-card {
+  display: grid;
+  gap: 9px;
+  min-width: 0;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+.device-group-summary,
+.device-group-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.device-group-title {
+  justify-content: flex-start;
+}
+
+.device-group-title strong {
+  overflow: hidden;
+  font-size: 13px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.device-group-title span {
+  flex: 0 0 auto;
+  color: var(--text-weak);
+  font-size: 11px;
+}
+
+.device-group-unavailable {
+  display: grid;
+  gap: 4px;
+  padding: 8px;
+  border-radius: 6px;
+  background: var(--surface-2);
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.device-group-unavailable > strong {
+  color: var(--warn);
+  font-weight: 600;
+}
+
+.device-group-unavailable ul {
+  display: grid;
+  gap: 3px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.device-group-unavailable li {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.device-group-unavailable code {
+  overflow: hidden;
+  color: var(--text);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.device-group-unavailable li span {
+  flex: 0 0 auto;
+  max-width: 58%;
+  overflow: hidden;
+  color: var(--text-weak);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.device-group-unavailable small {
+  color: var(--text-weak);
+}
+
+.device-group-actions {
+  padding-top: 1px;
+  border-top: 1px solid var(--border);
+}
+
+.device-group-form {
+  display: grid;
+  gap: 14px;
+}
+
+.device-group-input {
+  width: 100%;
+}
+
+.device-group-device-field {
+  display: grid;
+  gap: 6px;
+}
+
+.device-group-device-field > span {
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.device-group-device-list {
+  max-height: 320px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.device-group-device {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 46px;
+  margin: 0;
+  padding: 6px 9px;
+  border-bottom: 1px solid var(--border);
+  cursor: pointer;
+}
+
+.device-group-device:last-child {
+  border-bottom: 0;
+}
+
+.device-group-device:hover,
+.device-group-device.is-selected {
+  background: var(--surface-hover);
+}
+
+.device-group-device.is-selected {
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+.device-group-device > span {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  gap: 1px;
+}
+
+.device-group-device strong,
+.device-group-device small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.device-group-device strong {
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.device-group-device small {
+  color: var(--text-weak);
+  font: 10px/1.35 var(--font-mono);
+}
+
+.device-groups-confirm {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 19px;
+}

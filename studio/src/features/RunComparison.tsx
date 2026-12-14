@@ -4,6 +4,7 @@ import {
   formatDuration, getRun, cellKey, needsRerun, runDuration, runStartedAt,
 } from "../run-submission";
 import { runStatus } from "../studio-state";
+import { deviceRunStats, type DeviceRunStats } from "./device-timing";
 import {
   Badge, Button, Dialog, EmptyState, Field, Select, Skeleton, Switch, Table,
   type BadgeTone, type TableColumn,
@@ -185,6 +186,148 @@ function CleanupChanges({
   </div>;
 }
 
+/* 设备执行耗时对比：对齐同设备同用例集合的两次运行墙钟。
+   设备间隔和状态由 run.get 的 deviceStats 提供，前端只推进运行中的本地时钟。
+   重复次数或用例集不一致都降级为明确的"不可比"，不影响逐格对比。 */
+
+type DeviceTimingRow = {
+  deviceId: string;
+  left?: DeviceRunStats;
+  right?: DeviceRunStats;
+  comparable: boolean;
+  reason: string;
+};
+
+function caseSetKey(detail: RunGet | undefined, deviceId: string) {
+  const ids = (detail?.matrix ?? [])
+    .filter(cell => cell.deviceId === deviceId)
+    .map(cell => cell.testId || cell.caseId)
+    .sort();
+  return ids.join("\u0000");
+}
+
+function deviceWallStats(detail: RunGet | undefined) {
+  if (!detail) return new Map<string, DeviceRunStats>();
+  const map = new Map<string, DeviceRunStats>();
+  for (const stats of (detail.deviceStats ?? []).map(row => deviceRunStats(row, Date.now()))) {
+    map.set(stats.deviceId, stats);
+  }
+  return map;
+}
+
+function deviceTimingRows(left: RunGet | undefined, right: RunGet | undefined): DeviceTimingRow[] {
+  const leftStats = deviceWallStats(left);
+  const rightStats = deviceWallStats(right);
+  const deviceIds = [...new Set([...leftStats.keys(), ...rightStats.keys()])].sort();
+  const leftRepeat = left?.run.repeat ?? 1;
+  const rightRepeat = right?.run.repeat ?? 1;
+  return deviceIds.map(deviceId => {
+    const l = leftStats.get(deviceId);
+    const r = rightStats.get(deviceId);
+    let comparable = true;
+    let reason = "";
+    if (!l || !r) {
+      comparable = false;
+      reason = l ? "仅 A 有该设备" : "仅 B 有该设备";
+    } else if (l.hasBatch !== r.hasBatch) {
+      comparable = false;
+      reason = "仅一侧记录了准备与收尾耗时";
+    } else if (leftRepeat !== rightRepeat) {
+      comparable = false;
+      reason = `重复次数不同 · A ${leftRepeat} 次 / B ${rightRepeat} 次`;
+    } else if (caseSetKey(left, deviceId) !== caseSetKey(right, deviceId)) {
+      comparable = false;
+      reason = "用例集不同";
+    } else if (l.wallMs === undefined || r.wallMs === undefined) {
+      comparable = false;
+      reason = "缺少计时数据";
+    }
+    return { deviceId, left: l, right: r, comparable, reason };
+  });
+}
+
+function timingDeltaTone(delta: number, base: number): BadgeTone {
+  if (!base) return "muted";
+  const ratio = delta / base;
+  if (ratio <= -0.05) return "ok";
+  if (ratio >= 0.05) return "warn";
+  return "muted";
+}
+
+function timingDeltaLabel(delta: number, base: number) {
+  const sign = delta > 0 ? "+" : delta < 0 ? "−" : "";
+  const abs = Math.abs(delta);
+  const magnitude = formatDuration(abs);
+  const suffix = base ? ` (${sign}${Math.round((Math.abs(delta) / base) * 100)}%)` : "";
+  if (delta === 0) return "持平";
+  return `${sign}${magnitude}${suffix}`;
+}
+
+function DeviceTimingComparison({
+  left, right, devices,
+}: {
+  left: RunGet;
+  right: RunGet;
+  devices: Parameters<typeof deviceName>[1];
+}) {
+  const rows = deviceTimingRows(left, right);
+  if (!rows.length) return null;
+  const maxWall = Math.max(
+    ...rows.flatMap(row => [row.left?.wallMs ?? 0, row.right?.wallMs ?? 0]),
+    1,
+  );
+  return (
+    <section className="rc-timing" aria-label="设备执行耗时对比">
+      <h3 className="rc-timing-title">{rows.some(row => row.left?.hasBatch || row.right?.hasBatch) ? "设备总耗时（含准备与收尾）" : "用例执行耗时"}</h3>
+      <div className="rc-timing-rows">
+        {rows.map(row => {
+          const delta = row.comparable && row.left?.wallMs !== undefined && row.right?.wallMs !== undefined
+            ? row.right.wallMs - row.left.wallMs
+            : undefined;
+          const base = row.left?.wallMs ?? 0;
+          const label = deviceName(row.deviceId, devices);
+          const labelTitle = `${label} · ${row.deviceId}`;
+          return (
+            <div className={"rc-timing-row" + (row.comparable ? "" : " is-incomparable")} key={row.deviceId}>
+              <span className="rc-timing-name" title={labelTitle}>{label}</span>
+              {row.comparable && delta !== undefined ? (
+                <>
+                  <span className="rc-timing-bars">
+                    <span className="rc-timing-bar-line">
+                      <small>A</small>
+                      <span className="rc-timing-track">
+                        <span className="rc-timing-fill is-a" style={{ width: `${((row.left?.wallMs ?? 0) / maxWall) * 100}%` }} />
+                      </span>
+                      <span className="rc-timing-value">{formatDuration(row.left?.wallMs)}</span>
+                    </span>
+                    <span className="rc-timing-bar-line">
+                      <small>B</small>
+                      <span className="rc-timing-track">
+                        <span className="rc-timing-fill is-b" style={{ width: `${((row.right?.wallMs ?? 0) / maxWall) * 100}%` }} />
+                      </span>
+                      <span className="rc-timing-value">{formatDuration(row.right?.wallMs)}</span>
+                    </span>
+                  </span>
+                  <Badge tone={timingDeltaTone(delta, base)}>{timingDeltaLabel(delta, base)}</Badge>
+                </>
+              ) : (
+                <span className="rc-timing-incomparable">
+                  <Badge tone="muted">不可比</Badge>
+                  <small>{row.reason}</small>
+                  <span className="rc-timing-partial">
+                    {row.left?.wallMs !== undefined && <span>A {formatDuration(row.left.wallMs)}</span>}
+                    {row.right?.wallMs !== undefined && <span>B {formatDuration(row.right.wallMs)}</span>}
+                  </span>
+                </span>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
+
 export function RunComparison({ onClose, workspace, runs, currentRunId, onOpenCell }: {
   onClose: () => void;
   workspace: string;
@@ -272,6 +415,7 @@ export function RunComparison({ onClose, workspace, runs, currentRunId, onOpenCe
             <Summary side="B" detail={right} />
           </div>
           <CleanupChanges left={left} right={right} devices={devices} />
+          <DeviceTimingComparison left={left} right={right} devices={devices} />
           <div className="rc-toolbar">
             <span>{rows.length} 格 · {count} 格变化</span>
             <Switch checked={onlyChanged} onChange={setOnlyChanged} label="仅看变化" />

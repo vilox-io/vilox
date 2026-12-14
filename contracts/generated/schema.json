@@ -6077,6 +6077,27 @@
       ],
       "additionalProperties": false
     },
+    "DeviceGroup": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "deviceIds": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "deviceIds"
+      ]
+    },
     "DeviceLogsTicket": {
       "type": "object",
       "properties": {
@@ -6205,6 +6226,106 @@
       ],
       "additionalProperties": false
     },
+    "DeviceRunStats": {
+      "type": "object",
+      "properties": {
+        "deviceId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "total": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "finished": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "passed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "failed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "running": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "queued": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "unstable": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "blocked": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "interrupted": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "skipped": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "cancelled": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "startedAt": {
+          "type": "string",
+          "description": "Earliest actual attempt start on this device. Omitted when no attempt has started."
+        },
+        "finishedAt": {
+          "type": "string",
+          "description": "Latest actual attempt finish on this device. Omitted while any attempt is still running or none has finished."
+        },
+        "durationMs": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Wall-clock span from the earliest attempt start to the latest attempt end, or to now while any attempt is running. Omitted when no attempt has started."
+        },
+        "batchStartedAt": {
+          "type": "string",
+          "description": "Start of this device's active batch, for live clock refresh. Omitted when no batch is active."
+        },
+        "batchDurationMs": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Whole-batch wall clock from preparation through cleanup. Archived for finished batches; live to now while a batch is active. Omitted when the batch never started."
+        },
+        "batchPhase": {
+          "type": "string",
+          "enum": [
+            "preparing",
+            "running",
+            "finishing"
+          ],
+          "description": "Current batch phase. Present only while the batch is active."
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "deviceId",
+        "total",
+        "finished",
+        "passed",
+        "failed",
+        "running",
+        "queued",
+        "unstable",
+        "blocked",
+        "interrupted",
+        "skipped",
+        "cancelled"
+      ],
+      "description": "Per-device matrix-cell counts and execution wall clock. Counts use aggregate matrix cells; the interval spans all raw attempts."
+    },
     "DeviceSummary": {
       "type": "object",
       "properties": {
@@ -6276,6 +6397,38 @@
         "state"
       ],
       "additionalProperties": false
+    },
+    "DeviceTiming": {
+      "type": "object",
+      "properties": {
+        "deviceId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "phase": {
+          "type": "string",
+          "enum": [
+            "prepare",
+            "proxy",
+            "launch",
+            "screenshot",
+            "tree",
+            "observation",
+            "cleanup",
+            "batch"
+          ]
+        },
+        "durationMs": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "deviceId",
+        "phase",
+        "durationMs"
+      ]
     },
     "DiscoveryFailure": {
       "type": "object",
@@ -15792,6 +15945,19 @@
         },
         "asOf": {
           "type": "string"
+        },
+        "timings": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DeviceTiming"
+          }
+        },
+        "deviceStats": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DeviceRunStats"
+          },
+          "description": "Per-device matrix counts and execution wall clock for this run. Omitted for runs archived before device statistics were introduced."
         }
       },
       "required": [
@@ -16069,6 +16235,54 @@
       ],
       "additionalProperties": false,
       "description": "Runtime identity and device facts observed at run admission. Declared App artifacts describe requested inputs, not device readbacks."
+    },
+    "RunStorageUsage": {
+      "type": "object",
+      "properties": {
+        "runId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "screenshots": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "trees": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "flows": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "logs": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "attachments": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "other": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "runId",
+        "bytes",
+        "screenshots",
+        "trees",
+        "flows",
+        "logs",
+        "attachments",
+        "other"
+      ]
     },
     "RunSummary": {
       "type": "object",
@@ -17457,6 +17671,10 @@
           },
           "maxItems": 256,
           "description": "Capture targets: absolute HTTP(S) URLs match their exact path and optional query; a trailing * matches a path prefix. Host and host:port entries match the entire host. HTTPS connections are decrypted by host before URL paths can be selected. Empty does not enable capture by itself."
+        },
+        "managed": {
+          "type": "boolean",
+          "description": "Vilox owns this workspace directory and its contents."
         }
       },
       "required": [
@@ -17469,6 +17687,57 @@
         "evidence"
       ],
       "additionalProperties": false
+    },
+    "WorkspacePreview": {
+      "type": "object",
+      "properties": {
+        "workspaceId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "root": {
+          "type": "string",
+          "minLength": 1
+        },
+        "managed": {
+          "type": "boolean"
+        },
+        "cases": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "mocks": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "runs": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "flows": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "busy": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "workspaceId",
+        "root",
+        "managed",
+        "cases",
+        "mocks",
+        "runs",
+        "flows",
+        "bytes",
+        "busy"
+      ]
     }
   },
   "x-methods": {
@@ -17503,22 +17772,19 @@
         "properties": {
           "root": {
             "type": "string",
-            "description": "Directory the workspace is rooted at."
+            "description": "Existing project directory. Omit for a new managed workspace."
           },
           "name": {
             "type": "string",
             "description": "Display name."
           }
         },
-        "required": [
-          "root"
-        ],
         "additionalProperties": true
       },
       "workspace": "optional",
       "cli": "workspace create",
       "mcp": "vilox_workspace",
-      "description": "Create a workspace rooted at a directory.",
+      "description": "Create a managed workspace by name, or register an existing project by providing its root.",
       "mcpPolicy": "view",
       "result": {
         "$ref": "#/$defs/Workspace"
@@ -17581,6 +17847,10 @@
             "type": "string",
             "minLength": 1,
             "description": "Workspace to remove."
+          },
+          "deleteFiles": {
+            "type": "boolean",
+            "description": "Permanently delete the managed directory. External projects cannot be deleted."
           }
         },
         "required": [
@@ -17591,7 +17861,7 @@
       "workspace": "optional",
       "cli": "workspace remove",
       "mcp": "vilox_workspace",
-      "description": "Remove a workspace registration and its Engine-private configuration. Project files and run directories are preserved.",
+      "description": "Remove workspace configuration and live capture. Preserve project files unless deleteFiles is requested for a managed workspace.",
       "mcpPolicy": "view",
       "result": {
         "type": "object",
@@ -20922,6 +21192,244 @@
       "description": "attempt.op through the authoritative Vilox Engine.",
       "mcpPolicy": "",
       "lifetime": "caller"
+    },
+    "workspace.preview": {
+      "scope": "view",
+      "mutates": false,
+      "human": false,
+      "params": {
+        "type": "object",
+        "properties": {
+          "workspaceId": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "workspaceId"
+        ]
+      },
+      "workspace": "optional",
+      "cli": "workspace preview",
+      "mcp": "vilox_workspace",
+      "description": "Inspect workspace ownership, contents and activity before removal.",
+      "mcpPolicy": "view",
+      "result": {
+        "$ref": "#/$defs/WorkspacePreview"
+      }
+    },
+    "workspace.export": {
+      "scope": "view",
+      "mutates": true,
+      "human": false,
+      "params": {
+        "type": "object",
+        "properties": {
+          "workspaceId": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "workspaceId"
+        ]
+      },
+      "workspace": "optional",
+      "cli": "workspace export",
+      "mcp": "vilox_workspace",
+      "description": "Export portable workspace settings, cases and mocks to a local archive.",
+      "mcpPolicy": "view",
+      "result": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "path"
+        ]
+      }
+    },
+    "workspace.import": {
+      "scope": "view",
+      "mutates": true,
+      "human": false,
+      "params": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "minLength": 1
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "path"
+        ]
+      },
+      "workspace": "optional",
+      "cli": "workspace import",
+      "mcp": "vilox_workspace",
+      "description": "Import an archive into a new managed workspace.",
+      "mcpPolicy": "view",
+      "result": {
+        "$ref": "#/$defs/Workspace"
+      }
+    },
+    "device.groups": {
+      "scope": "device.manage",
+      "mutates": true,
+      "human": false,
+      "params": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "list",
+              "save",
+              "remove"
+            ]
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "deviceIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "action"
+        ]
+      },
+      "workspace": "optional",
+      "cli": "device groups",
+      "mcp": "vilox_device",
+      "description": "List, save or remove named selections of device IDs.",
+      "mcpPolicy": "device",
+      "result": {
+        "type": "object",
+        "properties": {
+          "groups": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/DeviceGroup"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "groups"
+        ]
+      }
+    },
+    "run.manage": {
+      "scope": "run",
+      "mutates": true,
+      "human": false,
+      "params": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "list",
+              "pin",
+              "unpin",
+              "delete"
+            ]
+          },
+          "runIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "action"
+        ]
+      },
+      "workspace": "required",
+      "cli": "run manage",
+      "mcp": "vilox_run",
+      "description": "Inspect run storage, pin runs against cleanup, unpin or remove finished runs.",
+      "mcpPolicy": "run",
+      "result": {
+        "type": "object",
+        "properties": {
+          "pinned": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "removed": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "usage": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/RunStorageUsage"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "pinned",
+          "removed",
+          "usage"
+        ]
+      },
+      "destructive": true
+    },
+    "workspace.reveal": {
+      "scope": "view",
+      "mutates": true,
+      "human": false,
+      "params": {
+        "type": "object",
+        "properties": {
+          "workspaceId": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "workspaceId"
+        ]
+      },
+      "workspace": "optional",
+      "cli": "workspace reveal",
+      "mcp": "vilox_workspace",
+      "description": "Open the registered workspace directory in Finder on the Engine Mac.",
+      "mcpPolicy": "view",
+      "result": {
+        "type": "null"
+      }
     }
   },
   "x-limits": {

@@ -4,7 +4,7 @@ package contracts
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "12b082da12f31cdaa723797fa41c8bebbcaceb4e4ce03f841edb7c3bf1c4e42b"
+const SchemaHash = "a0d151d44f25f6a23c250a5711f28fde713d59edd89f8913f2bc0572f5315f44"
 const NativeSchemaHash = "cb3f1d2311a4bfcf57366e80e6661033ca3b3861ab6c1cdf404ca95c09dd1f01"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
@@ -1024,6 +1024,10 @@ type DeviceControl struct {
 	Basis     string `json:"basis"`
 	SessionID string `json:"sessionId,omitempty,omitzero"`
 }
+type DeviceGroup struct {
+	Name      string   `json:"name"`
+	DeviceIDs []string `json:"deviceIds"`
+}
 type DeviceLogsTicket struct {
 	URL string `json:"url"`
 }
@@ -1050,6 +1054,26 @@ type DeviceProxy struct {
 	Hint    string `json:"hint,omitempty,omitzero"`
 	Mode    string `json:"mode"`
 }
+type DeviceRunStats struct {
+	DeviceID        string `json:"deviceId"`
+	Total           int64  `json:"total"`
+	Finished        int64  `json:"finished"`
+	Passed          int64  `json:"passed"`
+	Failed          int64  `json:"failed"`
+	Running         int64  `json:"running"`
+	Queued          int64  `json:"queued"`
+	Unstable        int64  `json:"unstable"`
+	Blocked         int64  `json:"blocked"`
+	Interrupted     int64  `json:"interrupted"`
+	Skipped         int64  `json:"skipped"`
+	Cancelled       int64  `json:"cancelled"`
+	StartedAt       string `json:"startedAt,omitempty,omitzero"`
+	FinishedAt      string `json:"finishedAt,omitempty,omitzero"`
+	DurationMs      int64  `json:"durationMs,omitempty,omitzero"`
+	BatchStartedAt  string `json:"batchStartedAt,omitempty,omitzero"`
+	BatchDurationMs int64  `json:"batchDurationMs,omitempty,omitzero"`
+	BatchPhase      string `json:"batchPhase,omitempty,omitzero"`
+}
 type DeviceSummary struct {
 	DeviceID       string      `json:"deviceId"`
 	Name           string      `json:"name"`
@@ -1065,6 +1089,11 @@ type DeviceSummary struct {
 	LauncherExited bool        `json:"launcherExited,omitempty,omitzero"`
 	Proxy          DeviceProxy `json:"proxy,omitempty,omitzero"`
 	Ca             Readiness   `json:"ca,omitempty,omitzero"`
+}
+type DeviceTiming struct {
+	DeviceID   string `json:"deviceId"`
+	Phase      string `json:"phase"`
+	DurationMs int64  `json:"durationMs"`
 }
 type DiscoveryFailure struct {
 	Platform    string `json:"platform"`
@@ -2392,10 +2421,12 @@ type RunCommit struct {
 	Fallback bool   `json:"fallback"`
 }
 type RunDetails struct {
-	Run    Run            `json:"run"`
-	Result map[string]any `json:"result"`
-	Matrix []RunCell      `json:"matrix"`
-	AsOf   string         `json:"asOf"`
+	Run         Run              `json:"run"`
+	Result      map[string]any   `json:"result"`
+	Matrix      []RunCell        `json:"matrix"`
+	AsOf        string           `json:"asOf"`
+	Timings     []DeviceTiming   `json:"timings,omitempty,omitzero"`
+	DeviceStats []DeviceRunStats `json:"deviceStats,omitempty,omitzero"`
 }
 type RunDeviceSnapshot struct {
 	DeviceID   string         `json:"deviceId"`
@@ -2445,6 +2476,16 @@ type RunResult struct {
 type RunSnapshot struct {
 	Runtime map[string]any      `json:"runtime"`
 	Devices []RunDeviceSnapshot `json:"devices"`
+}
+type RunStorageUsage struct {
+	RunID       string `json:"runId"`
+	Bytes       int64  `json:"bytes"`
+	Screenshots int64  `json:"screenshots"`
+	Trees       int64  `json:"trees"`
+	Flows       int64  `json:"flows"`
+	Logs        int64  `json:"logs"`
+	Attachments int64  `json:"attachments"`
+	Other       int64  `json:"other"`
 }
 type RunSummary struct {
 	RunID              string             `json:"runId"`
@@ -2705,6 +2746,18 @@ type Workspace struct {
 	NetworkEnvironment          *NetworkEnvironment         `json:"networkEnvironment,omitempty,omitzero"`
 	NetworkEnvironmentSelection NetworkEnvironmentSelection `json:"networkEnvironmentSelection,omitempty,omitzero"`
 	CaptureHosts                []string                    `json:"captureHosts,omitempty,omitzero"`
+	Managed                     bool                        `json:"managed,omitempty,omitzero"`
+}
+type WorkspacePreview struct {
+	WorkspaceID string `json:"workspaceId"`
+	Root        string `json:"root"`
+	Managed     bool   `json:"managed"`
+	Cases       int64  `json:"cases"`
+	Mocks       int64  `json:"mocks"`
+	Runs        int64  `json:"runs"`
+	Flows       int64  `json:"flows"`
+	Bytes       int64  `json:"bytes"`
+	Busy        bool   `json:"busy"`
 }
 
 var InputRequiresObservation = map[string]bool{"launch": false, "terminate": false, "tap": true, "type": true, "key": true, "swipe": true, "install": false, "reset": false, "gesture": true, "background": true, "drag": true, "pinch": true, "act": false, "longPress": true, "doubleTap": true, "activate": false, "web.click": false, "web.fill": false, "web.scroll": false}
@@ -2724,9 +2777,9 @@ type MethodInfo struct {
 
 var Methods = map[string]MethodInfo{
 	"workspace.list":         {"view", false, false, "optional", "workspace list", "vilox_workspace", "view", "List workspaces.", "rpc", false},
-	"workspace.create":       {"view", true, false, "optional", "workspace create", "vilox_workspace", "view", "Create a workspace rooted at a directory.", "rpc", false},
+	"workspace.create":       {"view", true, false, "optional", "workspace create", "vilox_workspace", "view", "Create a managed workspace by name, or register an existing project by providing its root.", "rpc", false},
 	"workspace.update":       {"view", true, false, "optional", "workspace update", "vilox_workspace", "view", "Update workspace name, apps, plugins or environment.", "rpc", false},
-	"workspace.remove":       {"view", true, false, "optional", "workspace remove", "vilox_workspace", "view", "Remove a workspace registration and its Engine-private configuration. Project files and run directories are preserved.", "rpc", true},
+	"workspace.remove":       {"view", true, false, "optional", "workspace remove", "vilox_workspace", "view", "Remove workspace configuration and live capture. Preserve project files unless deleteFiles is requested for a managed workspace.", "rpc", true},
 	"device.list":            {"device.manage", false, false, "optional", "device list", "vilox_device", "device", "List currently connected devices from adb, hdc, simctl and devicectl.", "rpc", false},
 	"device.discover":        {"device.manage", false, false, "optional", "device discover", "vilox_device", "device", "Discover wireless setup candidates for one platform without connecting, pairing or changing device state.", "rpc", false},
 	"device.prepare":         {"device.manage", true, false, "required", "device prepare", "vilox_device", "device", "Prepare a device for automation; progress arrives on engine.events.", "rpc", false},
@@ -2823,6 +2876,12 @@ var Methods = map[string]MethodInfo{
 	"service.status":         {"view", false, false, "optional", "service status", "", "", "Read the launchd service install and running state.", "rpc", false},
 	"engine.events":          {"view", false, false, "optional", "engine events", "", "", "Subscribe to Engine events over SSE. This is a CLI/SSE streaming operation, not a unary RPC method.", "stream", false},
 	"attempt.op":             {"attempt", false, false, "required", "", "", "", "attempt.op through the authoritative Vilox Engine.", "caller", false},
+	"workspace.preview":      {"view", false, false, "optional", "workspace preview", "vilox_workspace", "view", "Inspect workspace ownership, contents and activity before removal.", "rpc", false},
+	"workspace.export":       {"view", true, false, "optional", "workspace export", "vilox_workspace", "view", "Export portable workspace settings, cases and mocks to a local archive.", "rpc", false},
+	"workspace.import":       {"view", true, false, "optional", "workspace import", "vilox_workspace", "view", "Import an archive into a new managed workspace.", "rpc", false},
+	"device.groups":          {"device.manage", true, false, "optional", "device groups", "vilox_device", "device", "List, save or remove named selections of device IDs.", "rpc", false},
+	"run.manage":             {"run", true, false, "required", "run manage", "vilox_run", "run", "Inspect run storage, pin runs against cleanup, unpin or remove finished runs.", "rpc", true},
+	"workspace.reveal":       {"view", true, false, "optional", "workspace reveal", "vilox_workspace", "view", "Open the registered workspace directory in Finder on the Engine Mac.", "rpc", false},
 }
 
 var NativeSourceHashes = map[string]string{"android": "951fa7d28b5733163e3fba96c4330edebbb058c745e37c330ace4459b0b25719", "ios": "584d1b819d762318929f948163de919b7f9121f5d18328878b1c855bfabefaed", "harmony": "d049f4016009c23a7f53c67e403e360943562a651227fc5ceb071a3c81746c2a"}

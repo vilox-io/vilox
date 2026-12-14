@@ -3,6 +3,15 @@ import { Badge } from "../../ui";
 import { deviceName, deviceStatus, deviceSummaryLine, platformLabel } from "../../device-display";
 import type { CasePlatform, DeviceLite } from "./api";
 
+export function deviceChoiceReason(device: DeviceLite, platforms?: CasePlatform[]) {
+  const state = deviceStatus(device);
+  if (!state.selectable) return state.reason || state.detail || state.label;
+  if (platforms?.length && !platforms.includes(device.platform)) {
+    return `这个用例只跑 ${platforms.map(platformLabel).join(" · ")}`;
+  }
+  return "";
+}
+
 export function DeviceChoices({
   devices,
   selected,
@@ -23,14 +32,7 @@ export function DeviceChoices({
     <div className="case-device-list" role="group" aria-label="选择设备">
       {devices.map(device => {
         const state = deviceStatus(device);
-        const unsupported = platforms?.length && !platforms.includes(device.platform);
-        const reason = device.state === "running" || device.occupiedBy
-          ? "设备正在使用"
-          : state.label === "出错"
-            ? "设备出错，暂不可用"
-            : unsupported
-              ? `这个用例只跑 ${platforms!.map(platformLabel).join(" · ")}`
-              : undefined;
+        const reason = deviceChoiceReason(device, platforms) || undefined;
         const checked = selected.includes(device.deviceId);
         return (
           <label

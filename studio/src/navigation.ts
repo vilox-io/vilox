@@ -92,10 +92,22 @@ export function routeTarget(hash: string): RouteTarget {
 }
 
 export interface NavigateParams {
+  workspaceId?: string;
   deviceId?: string;
   runId?: string;
   settingsTab?: SettingsTab;
   casesTab?: CasesTab;
+}
+
+export function workspaceHash(hash: string, workspaceId: string) {
+  const target = routeTarget(hash);
+  const query = new URLSearchParams();
+  if (workspaceId) query.set("workspaceId", workspaceId);
+  if (target.deviceId) query.set("deviceId", target.deviceId);
+  if (target.runId && (!target.workspaceId || target.workspaceId === workspaceId)) query.set("runId", target.runId);
+  if (target.settingsTab) query.set("tab", target.settingsTab);
+  if (target.casesTab) query.set("tab", target.casesTab);
+  return "#/" + target.page + (query.size ? "?" + query : "");
 }
 
 export function createNavigation(browser: Pick<Window, "location" | "history" | "addEventListener" | "removeEventListener">) {
@@ -104,18 +116,32 @@ export function createNavigation(browser: Pick<Window, "location" | "history" | 
   const changed = () => {
     for (const listener of listeners) listener();
   };
+  const write = (hash: string, mode: "push" | "replace") => {
+    if (browser.location.hash === hash) return;
+    const url = browser.location.pathname + browser.location.search + hash;
+    if (mode === "replace") browser.history.replaceState(null, "", url);
+    else browser.history.pushState(null, "", url);
+    changed();
+  };
   return {
     read,
     target: () => routeTarget(browser.location.hash),
     navigate(page: Page, params: NavigateParams = {}) {
       const query = new URLSearchParams();
+      if (params.workspaceId) query.set("workspaceId", params.workspaceId);
       if (params.deviceId) query.set("deviceId", params.deviceId);
       if (params.runId) query.set("runId", params.runId);
       if (params.settingsTab) query.set("tab", params.settingsTab);
       if (params.casesTab) query.set("tab", params.casesTab);
       const hash = "#/" + page + (query.size ? "?" + query : "");
-      if (browser.location.hash !== hash) browser.location.hash = hash;
-      else changed();
+      if (browser.location.hash === hash) changed();
+      else write(hash, "push");
+    },
+    selectWorkspace(workspaceId: string) {
+      write(workspaceHash(browser.location.hash, workspaceId), "push");
+    },
+    syncWorkspace(workspaceId: string) {
+      write(workspaceHash(browser.location.hash, workspaceId), "replace");
     },
     subscribe(listener: () => void) {
       if (listeners.size === 0) {

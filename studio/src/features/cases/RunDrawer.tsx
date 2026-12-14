@@ -3,6 +3,7 @@ import { Play, ShieldCheck } from "lucide-react";
 import { Button, Drawer } from "../../ui";
 import { caseApi, type CasePlatform, type DeviceLite } from "./api";
 import { DeviceChoices } from "./DeviceChoices";
+import { DeviceGroups } from "../device/DeviceGroups";
 
 export function RunDrawer({
   open,
@@ -81,6 +82,12 @@ export function RunDrawer({
             ? "验证会在每台设备上连跑两次；最近一次验证全部通过才算已验证。"
             : "运行会按用例声明的平台和设备执行，每台设备一个队列。"}
         </p>
+        <DeviceGroups
+          devices={devices}
+          selected={selected}
+          platforms={platforms}
+          onApply={setSelected}
+        />
         <DeviceChoices
           devices={devices}
           selected={selected}

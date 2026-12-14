@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
-import { RefreshCw, Trash2 } from "lucide-react";
+import { FolderCog, RefreshCw, Trash2 } from "lucide-react";
 import { call } from "../../bridge";
 import { useStudio } from "../../StudioContext";
 import type { StorageStatus } from "../../generated/protocol";
 import { Button, Input, toast } from "../../ui";
+import { RunManagement } from "../RunManagement";
 
 function messageOf(reason: unknown) {
   return reason instanceof Error ? reason.message : String(reason);
@@ -26,13 +27,14 @@ function gigabytesInput(bytes: number) {
 }
 
 export function Storage() {
-  const { online, setError } = useStudio();
+  const { online, setError, refreshRuns } = useStudio();
   const [status, setStatus] = useState<StorageStatus>();
   const [retentionDays, setRetentionDays] = useState("7");
   const [maxGigabytes, setMaxGigabytes] = useState("10");
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [cleaning, setCleaning] = useState(false);
+  const [managingWorkspace, setManagingWorkspace] = useState("");
 
   function show(result: StorageStatus) {
     setStatus(result);
@@ -167,16 +169,43 @@ export function Storage() {
                 </div>
               </div>
               {status?.workspaces?.length ? (
-                <div className="settings-row settings-row--note">
-                  <span className="settings-row-note">
-                    {status.workspaces.map(item => `${item.name || item.workspaceId}: ${formatBytes(item.bytes)} / ${item.runs} 个`).join("；")}
-                  </span>
+                <div className="settings-workspace-usage">
+                  {status.workspaces.map(item => (
+                    <div className="settings-workspace-usage-row" key={item.workspaceId}>
+                      <div className="settings-row-copy">
+                        <span className="settings-row-title">{item.name || item.workspaceId}</span>
+                        <span className="settings-row-note">{formatBytes(item.bytes)} / {item.runs} 个运行</span>
+                      </div>
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        icon={<FolderCog size={15} strokeWidth={1.75} />}
+                        disabled={!online || busy}
+                        onClick={() => setManagingWorkspace(item.workspaceId)}
+                      >
+                        管理运行
+                      </Button>
+                    </div>
+                  ))}
                 </div>
               ) : null}
             </div>
           </div>
         </div>
       )}
+      <RunManagement
+        workspaceId={managingWorkspace}
+        workspaceName={status?.workspaces.find(item => item.workspaceId === managingWorkspace)?.name}
+        open={Boolean(managingWorkspace)}
+        online={online}
+        onClose={() => setManagingWorkspace("")}
+        onChanged={result => {
+          if (result.removed.length) {
+            void read();
+            void refreshRuns();
+          }
+        }}
+      />
     </section>
   );
 }

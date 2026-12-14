@@ -5,6 +5,7 @@ import {
   Download,
   GitCompare,
   ChartLine,
+  Timer,
   Link2,
   MoreHorizontal,
   Plus,
@@ -50,7 +51,6 @@ import {
   runPhaseLabel,
   runStartedAt,
 } from "../run-submission";
-import { deviceSummaryLine, platformLabel } from "../device-display";
 import { iphoneDiagnostic, runReasonLabel } from "../device-state";
 import { downloadEngineFile, fetchEngineFile, fileName, readEngineText } from "../report-download";
 import {
@@ -69,12 +69,15 @@ import {
   toast,
 } from "../ui";
 import { LiveRun, RunStats, RunStatusBadge, countCells } from "./LiveRun";
+import { timingMatrix } from "./device-timing";
+import { DeviceMatrixHeadCell, DeviceTimingDrawer } from "./RunDeviceStats";
 import { AssertionSummary, RunTrace, useEngineFile } from "./RunTrace";
 import { CodeView } from "./cases/CodeView";
 import { RunBindingsDrawer } from "./cases/RunBindingsDrawer";
 import { RunAttachments } from "./RunAttachments";
 import { ReportAppReceipts } from "./ReportAppReceipts";
 import { ReportDeviceSnapshots } from "./ReportDeviceSnapshots";
+import { RunManagement } from "./RunManagement";
 import { RunTrends } from "./RunTrends";
 import { RunComparison } from "./RunComparison";
 import { RunLauncher } from "./RunLauncher";
@@ -450,6 +453,7 @@ function flowTone(status?: number | string) {
 }
 
 function RunHistory({
+  onManage,
   groups,
   selectedRunId,
   onSelect,
@@ -462,6 +466,7 @@ function RunHistory({
   canCreate,
   emptyDescription,
 }: {
+  onManage: () => void;
   groups: RunGroup[];
   selectedRunId: string;
   onSelect: (runId: string) => void;
@@ -484,6 +489,7 @@ function RunHistory({
     <aside className="s4-runs-history s4-runs-pane" aria-label="运行历史">
       <div className="s4-pane-head">
         <span className="s4-pane-title">运行历史</span>
+        <Button size="sm" variant="ghost" onClick={onManage} aria-label="管理运行记录">管理</Button>
         <span className="s4-pane-count">{groups.reduce((total, group) => total + group.children.length + 1, 0)}</span>
       </div>
       <div className="s4-history-search">
@@ -597,16 +603,20 @@ function ResultMatrix({
   rows,
   deviceIds,
   devices,
+  deviceStats,
   selectedKey,
   onSelect,
   onShowSource,
+  onOpenDevice,
 }: {
   rows: MatrixRow[];
   deviceIds: string[];
   devices: readonly RunDeviceSnapshot[];
+  deviceStats: RunGet["deviceStats"];
   selectedKey: string;
   onSelect: (cell: RunCell) => void;
   onShowSource: (path: string) => void;
+  onOpenDevice: (deviceId: string) => void;
 }) {
   /* 矩阵按测试文件分组：一个文件一段，段头可折叠。
      宽表格不用 table 布局（首列会被压扁），改用 CSS grid +  sticky
@@ -662,10 +672,7 @@ function ResultMatrix({
         <div className="s4-matrix-head-cell s4-matrix-sticky" role="columnheader">用例</div>
         {deviceIds.map(deviceId => (
           <div className="s4-matrix-head-cell" role="columnheader" key={deviceId} title={deviceId}>
-            <span className="s4-device-column">
-              <strong>{deviceName(deviceId, devices)}</strong>
-              <small>{deviceSummaryLine(devices.find(device => device.deviceId === deviceId))}</small>
-            </span>
+            <DeviceMatrixHeadCell deviceId={deviceId} devices={devices} summary={deviceStats?.find(row => row.deviceId === deviceId)} onOpen={onOpenDevice} />
           </div>
         ))}
       </div>
@@ -938,6 +945,11 @@ function RunDetail({
   const selectedStep = steps.find(step => step.index === selectedStepIndex);
   const failedStep = steps.find(step => step.index === cell.failedStep);
   const failedAssertion = failedStep?.assertion;
+  const laterAttempt = attempts.filter(row => (row.attempt ?? 1) > (cell.attempt ?? 1) && (row.status === "passed" || row.status === "failed"))
+    .sort((a, b) => (b.attempt ?? 1) - (a.attempt ?? 1))[0];
+  const laterOutcome = needsRerun(cell.status) && laterAttempt
+    ? laterAttempt.status === "passed" ? "same-cell-passed" : "same-cell-failed"
+    : undefined;
   const attachmentsByStep = useMemo(() => {
     const map = new Map<number, RunAttachment[]>();
     for (const attachment of attachments) {
@@ -1071,6 +1083,7 @@ function RunDetail({
                 loading={stepsLoading}
                 error=""
                 cellStatus={cell.status}
+                laterOutcome={laterOutcome}
                 selectedIndex={selectedStepIndex}
                 onSelect={setSelectedStepIndex}
                 attachmentsByStep={attachmentsByStep}
@@ -1149,9 +1162,12 @@ export default function RunsPage() {
   const [refreshKey, setRefreshKey] = useState(0);
   const [detailRefreshKey, setDetailRefreshKey] = useState(0);
   const [query, setQuery] = useState("");
+  const [managementWorkspace, setManagementWorkspace] = useState("");
   const [launcherOpen, setLauncherOpen] = useState(false);
   const [compareOpen, setCompareOpen] = useState(false);
   const [trendsOpen, setTrendsOpen] = useState(false);
+  const [timingOpen, setTimingOpen] = useState(false);
+  const [timingDeviceId, setTimingDeviceId] = useState("");
   const [cancelOpen, setCancelOpen] = useState(false);
   const [cancelBusy, setCancelBusy] = useState(false);
   const [rerunBusy, setRerunBusy] = useState(false);
@@ -1327,12 +1343,19 @@ export default function RunsPage() {
     };
   }, [workspace, online, selectedRunId, refreshKey, detailRefreshKey]);
 
+  const runTimings = loaded?.timings;
   const selectedRun = loaded?.run.runId === selectedRunId ? loaded.run : undefined;
   const deviceList = selectedRun?.snapshot?.devices ?? [];
   const selectedResult = selectedRun ? loaded?.result ?? null : null;
   const matrix = useMemo(
     () => buildMatrix(selectedRun, loaded?.matrix, caseIndex),
     [selectedRun, loaded?.matrix, caseIndex],
+  );
+  // 墙钟统计看每一次实际尝试的时间轴：聚合格只带代表尝试，
+  // 重试更早的开始时间会丢，导致墙钟偏短。运行中行也在 result.cells 里。
+  const timingCells = useMemo(
+    () => timingMatrix(matrix.cells, selectedResult?.cells),
+    [selectedResult?.cells, matrix.cells],
   );
   const selectedCell = matrix.cells.find(cell => cellKey(cell.caseId, cell.deviceId) === selectedCellKey);
 
@@ -1344,6 +1367,11 @@ export default function RunsPage() {
       ?? matrix.cells[0];
     setSelection({ runId: selectedRunId, key: cellKey(first.caseId, first.deviceId) });
   }, [matrix, selectedCell, selectedRunId, selectedRun]);
+
+  function openDeviceTiming(deviceId: string) {
+    setTimingDeviceId(deviceId);
+    setTimingOpen(true);
+  }
 
   function openCell(runId: string, cell: RunCell) {
     setTrendsOpen(false);
@@ -1523,6 +1551,19 @@ export default function RunsPage() {
                 {exportBusy ? "导出中…" : "导出"}
               </Button>
             )}
+            {selectedRun && (
+              <Button
+                variant="secondary"
+                size="sm"
+                icon={<Timer size={15} strokeWidth={1.75} />}
+                onClick={() => {
+                  setTimingDeviceId("");
+                  setTimingOpen(true);
+                }}
+              >
+                耗时
+              </Button>
+            )}
             {finishedRuns.length > 0 && (
               <Button variant="secondary" size="sm" icon={<ChartLine size={15} strokeWidth={1.75} />}
                 onClick={() => setTrendsOpen(true)}>
@@ -1590,6 +1631,7 @@ export default function RunsPage() {
         ) : (
           <>
         <RunHistory
+          onManage={() => setManagementWorkspace(workspace)}
           groups={groups}
           selectedRunId={selectedRunId}
           onSelect={setSelectedRunId}
@@ -1707,6 +1749,7 @@ export default function RunsPage() {
                     rows={matrix.rows}
                     deviceIds={matrix.deviceIds}
                     devices={deviceList}
+                    deviceStats={loaded?.deviceStats ?? []}
                     selectedKey={selectedCellKey}
                     onSelect={cell => {
                       const key = cellKey(cell.caseId, cell.deviceId);
@@ -1717,6 +1760,7 @@ export default function RunsPage() {
                       setDetailHidden(false);
                     }}
                     onShowSource={showSource}
+                    onOpenDevice={openDeviceTiming}
                   />
                 </div>
               </>
@@ -1754,6 +1798,23 @@ export default function RunsPage() {
       </div>
       </div>
 
+      {managementWorkspace && managementWorkspace === workspace && (
+        <RunManagement
+          open
+          workspaceId={workspace}
+          workspaceName={workspaceInfo?.name}
+          online={online}
+          onClose={() => setManagementWorkspace("")}
+          onChanged={({ removed }) => {
+            if (removed.includes(selectedRunId)) {
+              setLoaded(null);
+              setSelectedRunId("");
+              setPage("runs");
+            }
+            bump();
+          }}
+        />
+      )}
       <RunLauncher
         open={launcherOpen}
         onClose={() => setLauncherOpen(false)}
@@ -1762,6 +1823,23 @@ export default function RunsPage() {
           bump();
         }}
       />
+      {selectedRun && (
+        <DeviceTimingDrawer
+          open={timingOpen}
+          deviceId={timingDeviceId}
+          cells={timingCells}
+          deviceStats={loaded?.deviceStats ?? []}
+          devices={deviceList}
+          timings={runTimings}
+          onClose={() => setTimingOpen(false)}
+          onOpenCell={cell => {
+            setTimingOpen(false);
+            const key = cellKey(cell.caseId, cell.deviceId);
+            setSelection({ runId: selectedRunId, key });
+            setDetailHidden(false);
+          }}
+        />
+      )}
       {trendsOpen && (
         <RunTrends key={workspace} onClose={() => setTrendsOpen(false)} workspace={workspace}
           runs={finishedRuns} onOpenCell={openCell} />

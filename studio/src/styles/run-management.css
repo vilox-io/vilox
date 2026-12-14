@@ -1,0 +1,318 @@
+.run-mgmt-drawer .ui-drawer-content{
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: 0;
+  background: var(--window-bg);
+}
+
+.run-mgmt{
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+
+.run-mgmt-summary{
+  display: grid;
+  grid-template-columns: minmax(140px, auto) minmax(0, 1fr);
+  align-items: center;
+  gap: var(--s4);
+  padding: var(--s4) var(--s5);
+  border-bottom: var(--border-width) solid var(--border);
+  background: var(--surface);
+}
+
+.run-mgmt-summary > div:first-child{
+  display: grid;
+  gap: 2px;
+}
+
+.run-mgmt-summary-value{
+  color: var(--text);
+  font-size: var(--fs-h1);
+  font-weight: 650;
+  line-height: 28px;
+}
+
+.run-mgmt-summary-label{
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+}
+
+.run-mgmt-toolbar{
+  display: grid;
+  grid-template-columns: minmax(180px, 1fr) auto auto auto;
+  align-items: center;
+  gap: var(--s3);
+  padding: var(--s3) var(--s5);
+  border-bottom: var(--border-width) solid var(--border);
+  background: var(--surface);
+}
+
+.run-mgmt-search{
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.run-mgmt-search > svg{
+  position: absolute;
+  left: var(--s2);
+  z-index: 1;
+  color: var(--text-weak);
+  pointer-events: none;
+}
+
+.run-mgmt-search .ui-input,
+.run-mgmt-search input{
+  width: 100%;
+  padding-left: 28px;
+}
+
+.run-mgmt-batchbar{
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+  min-height: 42px;
+  padding: 0 var(--s5);
+  border-bottom: var(--border-width) solid var(--border);
+  background: var(--surface-2);
+}
+
+.run-mgmt-batchbar .run-mgmt-checkall{
+  flex-direction: row;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s2);
+  color: var(--text);
+  font-size: var(--fs-sm);
+}
+
+.run-mgmt-selection{
+  flex: 1;
+  min-width: 0;
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+}
+
+.run-mgmt-list{
+  display: grid;
+  align-content: start;
+  gap: var(--s2);
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--s3) var(--s5) var(--s5);
+}
+
+.run-mgmt-row{
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: var(--s3);
+  padding: var(--s3);
+  border: var(--border-width) solid var(--border);
+  border-radius: var(--radius-panel);
+  background: var(--surface);
+}
+
+.run-mgmt-row.is-selected{
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+}
+
+.run-mgmt-select{
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 100%;
+  min-height: 40px;
+  cursor: pointer;
+}
+
+.run-mgmt-row-main{
+  display: grid;
+  gap: var(--s2);
+  min-width: 0;
+}
+
+.run-mgmt-row-title,
+.run-mgmt-row-meta{
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--s2);
+  min-width: 0;
+}
+
+.run-mgmt-row-title strong{
+  overflow: hidden;
+  color: var(--text);
+  font-size: var(--fs-base);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.run-mgmt-row-meta{
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+}
+
+.run-mgmt-row-bytes{
+  color: var(--text);
+  font-size: var(--fs-base);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.run-mgmt-row-actions{
+  display: flex;
+  align-items: center;
+  gap: var(--s1);
+}
+
+.run-mgmt-usage{
+  display: grid;
+  gap: var(--s2);
+  min-width: 0;
+}
+
+.run-mgmt-usage-bar{
+  display: flex;
+  width: 100%;
+  height: 7px;
+  overflow: hidden;
+  border-radius: var(--radius-pill);
+  background: var(--surface-3);
+}
+
+.run-mgmt-usage-segment{
+  display: block;
+  min-width: 2px;
+  height: 100%;
+}
+
+.run-mgmt-usage-list{
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--s2) var(--s3);
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+}
+
+.run-mgmt-usage-list > span{
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.run-mgmt-usage-dot{
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+}
+
+.run-mgmt-usage-segment.is-screenshots,
+.run-mgmt-usage-dot.is-screenshots{ background: var(--accent); }
+.run-mgmt-usage-segment.is-trees,
+.run-mgmt-usage-dot.is-trees{ background: var(--ok); }
+.run-mgmt-usage-segment.is-flows,
+.run-mgmt-usage-dot.is-flows{ background: var(--purple); }
+.run-mgmt-usage-segment.is-logs,
+.run-mgmt-usage-dot.is-logs{ background: var(--warn); }
+.run-mgmt-usage-segment.is-attachments,
+.run-mgmt-usage-dot.is-attachments{ background: var(--err); }
+.run-mgmt-usage-segment.is-other,
+.run-mgmt-usage-dot.is-other{ background: var(--text-weak); }
+
+.run-mgmt-usage-empty{
+  color: var(--text-weak);
+  font-size: var(--fs-sm);
+}
+
+.run-mgmt-error{
+  display: grid;
+  justify-items: start;
+  gap: var(--s3);
+  padding: var(--s5);
+  color: var(--err);
+}
+
+.run-mgmt-error p{
+  margin: 0;
+}
+
+.run-mgmt-delete-preview{
+  display: grid;
+  gap: var(--s3);
+}
+
+.run-mgmt-delete-preview p{
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+  line-height: 20px;
+}
+
+.run-mgmt-delete-list{
+  display: grid;
+  max-height: 300px;
+  overflow-y: auto;
+  border: var(--border-width) solid var(--border);
+  border-radius: var(--radius-panel);
+}
+
+.run-mgmt-delete-row{
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s3);
+  padding: var(--s3);
+}
+
+.run-mgmt-delete-row + .run-mgmt-delete-row{
+  border-top: var(--border-width) solid var(--line-2);
+}
+
+.run-mgmt-delete-row > div{
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.run-mgmt-delete-row strong{
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.run-mgmt-delete-row small{
+  color: var(--text-muted);
+}
+
+.run-mgmt-delete-row > span{
+  flex: 0 0 auto;
+  color: var(--text);
+  font-weight: 600;
+}
+
+@media (max-width: 760px) {
+  .run-mgmt-summary,
+  .run-mgmt-toolbar{
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .run-mgmt-row{
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .run-mgmt-row-bytes,
+  .run-mgmt-row-actions{
+    grid-column: 2;
+  }
+}

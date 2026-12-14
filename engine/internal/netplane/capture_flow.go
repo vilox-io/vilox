@@ -77,6 +77,21 @@ func (n *Netplane) CaptureFlows(workspace, deviceID, query string, seq int64) []
 	return n.captureFlows(workspace, deviceID, "", query, seq)
 }
 
+// WorkspaceFlowCount reports how many live flows the workspace's capture
+// buffer currently retains, including responses still in flight.
+func (n *Netplane) WorkspaceFlowCount(workspace string) int64 {
+	if n == nil || n.capture == nil || workspace == "" {
+		return 0
+	}
+	n.capture.mu.Lock()
+	defer n.capture.mu.Unlock()
+	state := n.capture.workspaces[workspace]
+	if state == nil {
+		return 0
+	}
+	return int64(len(state.flowsByID))
+}
+
 // ClearCapture drops live flows for one device, or the whole workspace when
 // deviceID is empty. Flow ordering remains monotonic. Epochs discard requests
 // that were already in flight when the user cleared, so they cannot reappear

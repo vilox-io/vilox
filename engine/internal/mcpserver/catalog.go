@@ -9,11 +9,11 @@ import (
 )
 
 var descriptions = map[string]string{
-	"vilox_workspace": "List, create and update workspaces.",
-	"vilox_device":    "Discover, prepare, connect and rename devices; inspect the screen and tree; perform native actions; read the live screen and logs.",
+	"vilox_workspace": "Create, inspect, transfer or remove managed workspaces and external project registrations.",
+	"vilox_device":    "Discover, prepare, connect, group and rename devices; inspect the screen and tree; perform native actions; read the live screen and logs.",
 	"vilox_app":       "List, install, uninstall, launch and stop Apps on a device.",
 	"vilox_case":      "List, read, save, delete and check cases; qualify them; save baselines; record device actions.",
-	"vilox_run":       "Start, inspect, cancel and rerun runs. Triage failures and export or import reproduction bundles.",
+	"vilox_run":       "Start, inspect, cancel and rerun runs. Triage failures, manage run storage and favorites, and transfer reproduction bundles.",
 	"vilox_capture":   "Start and stop capture; read flows and certificates.",
 	"vilox_mock":      "List, save and delete Mock rules; select responses and scenes; create rules from captured flows.",
 	"vilox_env":       "Read and set the current environment and capture host allowlist.",

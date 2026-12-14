@@ -35,6 +35,13 @@ func (o *Orchestrator) registerFileRun(workspace string, run *rundir.Run, defini
 	return state
 }
 
+func (o *Orchestrator) fileRunState(runID string) *fileRun {
+	if value, ok := o.fileRuns.Load(runID); ok {
+		return value.(*fileRun)
+	}
+	return nil
+}
+
 func (r *fileRun) moveBatch(from, to string, count int) error {
 	done, err := r.run.MoveBatch(from, to, count, func(record rundir.Record) {
 		r.o.publishRunRecord(r.workspace, record)
@@ -97,6 +104,17 @@ func newBatchCapture(o *Orchestrator, deviceID, workspace, runID string) *batchC
 	return &batchCapture{orchestrator: o, deviceID: deviceID, workspace: workspace, runID: runID}
 }
 
+func (c *batchCapture) ensureRunDeviceTimed(ctx context.Context, device contracts.Device) (string, error) {
+	o := c.orchestrator
+	deviceStarted := time.Now()
+	proxy, err := o.Net.EnsureRunDevice(ctx, device, c.workspace, c.runID)
+	deviceDuration := time.Since(deviceStarted).Milliseconds()
+	if state := o.fileRunState(c.runID); state != nil {
+		state.run.RecordTiming(c.deviceID, rundir.TimingProxy, deviceDuration)
+	}
+	return proxy, err
+}
+
 // ensure establishes this batch's capture once and returns its proxy address.
 // The critical section covers the full acquisition: a close cannot start
 // StopRunDevice while EnsureRunDevice is still registering the session, and
@@ -125,7 +143,7 @@ func (c *batchCapture) ensure(ctx context.Context) (string, error) {
 			return "", err
 		}
 	}
-	proxy, err := o.Net.EnsureRunDevice(ctx, device, c.workspace, c.runID)
+	proxy, err := c.ensureRunDeviceTimed(ctx, device)
 	if err != nil {
 		if release != nil {
 			release()
@@ -152,8 +170,12 @@ func (c *batchCapture) close(ctx context.Context) error {
 	release := c.macGate
 	c.macGate = nil
 	var result error
-	if c.orchestrator != nil && c.orchestrator.Net != nil {
+	if c.orchestrator != nil && c.orchestrator.Net != nil && c.proxy != "" {
+		started := time.Now()
 		result = c.orchestrator.Net.StopRunDevice(ctx, c.deviceID, c.workspace, c.runID)
+		if state := c.orchestrator.fileRunState(c.runID); state != nil {
+			state.run.RecordTiming(c.deviceID, rundir.TimingCleanup, time.Since(started).Milliseconds())
+		}
 	}
 	c.closeErr = result
 	if release != nil {
@@ -264,8 +286,10 @@ func (o *Orchestrator) executeDeviceBatch(deviceID string, batch []*queuedCell) 
 	advance := func(next string) error {
 		previous := phase
 		phase = next
+		state.run.AdvanceDeviceBatch(deviceID, next)
 		return state.moveBatch(previous, next, count)
 	}
+	// Registered first so the batch clock includes app and proxy cleanup.
 	defer advance("")
 	ctx := state.ctx
 	if err := ctx.Err(); err != nil {
@@ -302,7 +326,9 @@ func (o *Orchestrator) executeDeviceBatch(deviceID string, batch []*queuedCell) 
 	// Concurrent runs of the same device serialize here: the second one sees
 	// the prepared session the first one established instead of preparing
 	// again or failing on a transient DEVICE_BUSY.
+	prepareStarted := time.Now()
 	prepErr := o.ensureRunDevicePrepared(ctx, deviceID)
+	state.run.RecordTiming(deviceID, rundir.TimingPrepare, time.Since(prepareStarted).Milliseconds())
 	if prepErr != nil {
 		code := blockedReason(prepErr, "DEVICE_PREPARE_FAILED")
 		slog.Error("batch device prepare failed", "deviceId", deviceID, "code", code, "error", prepErr)
@@ -345,7 +371,9 @@ func (o *Orchestrator) executeDeviceBatch(deviceID string, batch []*queuedCell) 
 			cleanupCtx := context.WithoutCancel(ctx)
 			device, err := o.Authority.LiveDevice(cleanupCtx, deviceID)
 			if err == nil {
+				cleanupStarted := time.Now()
 				err = terminateBatchApp(cleanupCtx, batch[0], device)
+				state.run.RecordTiming(deviceID, rundir.TimingCleanup, time.Since(cleanupStarted).Milliseconds())
 			}
 			if err != nil {
 				recordCleanupFailure(state.run, deviceID, "app", err)
@@ -353,7 +381,9 @@ func (o *Orchestrator) executeDeviceBatch(deviceID string, batch []*queuedCell) 
 		}
 	}()
 	if batch[0].provider.Platform() == "android" {
+		probeStarted := time.Now()
 		probeErr := o.probeAndroidRunDevice(ctx, batch[0].provider, deviceID)
+		state.run.RecordTiming(deviceID, rundir.TimingPrepare, time.Since(probeStarted).Milliseconds())
 		if probeErr != nil {
 			code := blockedReason(probeErr, "DEVICE_PREPARE_FAILED")
 			slog.Error("batch android control probe failed", "deviceId", deviceID, "code", code, "error", probeErr)
@@ -375,7 +405,12 @@ func (o *Orchestrator) executeDeviceBatch(deviceID string, batch []*queuedCell) 
 	// a licence to drift. Skipping when the fingerprints already agree is the
 	// steady-state fast path; mismatch or absence installs exactly this
 	// artifact over whatever the device carries, including a newer build.
-	if freshErr := o.ensureRunDeviceAppFresh(ctx, deviceID, batch[0]); freshErr != nil {
+	freshStarted := time.Now()
+	freshChecked, freshErr := o.ensureRunDeviceAppFresh(ctx, deviceID, batch[0])
+	if freshChecked {
+		state.run.RecordTiming(deviceID, rundir.TimingPrepare, time.Since(freshStarted).Milliseconds())
+	}
+	if freshErr != nil {
 		code := blockedReason(freshErr, "APP_FRESHNESS_CHECK_FAILED")
 		slog.Error("batch app freshness failed", "deviceId", deviceID, "code", code, "error", freshErr)
 		o.failBatchBlocked(ctx, batch, code)
@@ -599,18 +634,18 @@ func (o *Orchestrator) probeAndroidRunDevice(ctx context.Context, provider provi
 // an artifact the run never named. Providers that do not implement the
 // freshness contract treat the device as observability-limited and fail
 // closed instead of silently drifting.
-func (o *Orchestrator) ensureRunDeviceAppFresh(ctx context.Context, deviceID string, item *queuedCell) error {
+func (o *Orchestrator) ensureRunDeviceAppFresh(ctx context.Context, deviceID string, item *queuedCell) (bool, error) {
 	device, err := o.Authority.LiveDevice(ctx, deviceID)
 	if err != nil {
-		return err
+		return false, err
 	}
 	appID := frozenApp(item.definition, device.Platform, device.Kind)
 	if appID == "" {
-		return nil
+		return false, nil
 	}
 	workspace, err := o.Workspace(ctx, item.state.workspace)
 	if err != nil {
-		return err
+		return false, err
 	}
 	artifact := resetArtifact(item.definition, device, workspace.Root, item.state.run.Plan().App.Path)
 	if artifact == "" {
@@ -621,15 +656,15 @@ func (o *Orchestrator) ensureRunDeviceAppFresh(ctx context.Context, deviceID str
 		// here — but it is recorded, because a stale-device false failure is
 		// undiagnosable without it.
 		slog.Warn("skip batch app freshness check", "deviceId", deviceID, "appId", appID, "reason", "APP_ARTIFACT_NOT_DECLARED")
-		return nil
+		return false, nil
 	}
 	platform, ok := o.Providers[device.Platform]
 	if !ok {
-		return errors.New("APP_FRESHNESS_PROVIDER_MISSING")
+		return true, errors.New("APP_FRESHNESS_PROVIDER_MISSING")
 	}
 	freshness, ok := platform.(providers.AppFreshness)
 	if !ok {
-		return fmt.Errorf("APP_FRESHNESS_UNSUPPORTED platform %s does not implement the freshness contract", device.Platform)
+		return true, fmt.Errorf("APP_FRESHNESS_UNSUPPORTED platform %s does not implement the freshness contract", device.Platform)
 	}
 	// The batch context carries no deadline because the batch itself is bounded
 	// by its cells, not by a single operation budget. iOS physical install
@@ -639,9 +674,9 @@ func (o *Orchestrator) ensureRunDeviceAppFresh(ctx context.Context, deviceID str
 	freshCtx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
 	if err := freshness.EnsureAppFresh(freshCtx, device, appID, artifact, batchCommands{}); err != nil {
-		return err
+		return true, err
 	}
-	return nil
+	return true, nil
 }
 
 func (o *Orchestrator) acquireQueuedDevice(ctx context.Context, deviceID, runID string) (func(), error) {

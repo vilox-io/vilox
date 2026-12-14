@@ -108,6 +108,14 @@
   font-variant-numeric: tabular-nums;
 }
 
+.device-studio-actions,
+.devices-empty-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--s2);
+}
+
 .device-studio-notices {
   display: grid;
   gap: var(--s2);

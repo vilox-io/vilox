@@ -180,7 +180,9 @@ func (c *cellRun) saveStepEvidence(ctx context.Context, step *rundir.Step, outco
 func (c *cellRun) captureStepEvidence(ctx context.Context) (providers.RawObservation, error) {
 	captureCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
+	started := time.Now()
 	observation, err := c.provider.Observe(captureCtx, c.device, contracts.ObserveCombined, providers.CaptureOptions{Keyboard: true})
+	c.recordObservationTiming(contracts.ObserveCombined, started)
 	if err != nil {
 		return providers.RawObservation{}, err
 	}

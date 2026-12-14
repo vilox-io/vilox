@@ -6,6 +6,7 @@ import { assertionFailureLabel, formatDuration, runErrorCode } from "../run-subm
 import { Badge, EmptyState, Skeleton } from "../ui";
 import { readEngineBlob, readEngineText } from "../report-download";
 import "./run-evidence.css";
+import "./RunTrace.css";
 
 type FileState = {
   url: string;
@@ -178,6 +179,7 @@ export function RunTrace({
   selectedIndex,
   onSelect,
   attachmentsByStep,
+  laterOutcome,
 }: {
   steps: RunStep[];
   loading: boolean;
@@ -186,6 +188,7 @@ export function RunTrace({
   selectedIndex: number;
   onSelect: (index: number) => void;
   attachmentsByStep?: Map<number, RunAttachment[]>;
+  laterOutcome?: "same-cell-passed" | "same-cell-failed";
 }) {
   const list = useRef<HTMLOListElement>(null);
   if (loading && !steps.length) {
@@ -203,12 +206,14 @@ export function RunTrace({
   const failures: RunStep[] = [];
   const notices: RunStep[] = [];
   const gaps: RunStep[] = [];
+  const expected: RunStep[] = [];
   const stepRows = steps.map(step => {
     const related = rejections.get(step);
     const tone = stepDisplayTone(step, cellStatus, related);
     const evidence = step.evidenceError?.trim();
     if (tone === "err") failures.push(step);
     if (tone === "notice") notices.push(step);
+    if (tone === "expected") expected.push(step);
     if (evidence) gaps.push(step);
     return { step, tone, related, evidence };
   });
@@ -239,9 +244,38 @@ export function RunTrace({
 
   return (
     <div className="s4-trace">
-      {(failures.length > 0 || notices.length > 0 || gaps.length > 0) && (
+      {(failures.length > 0 || expected.length > 0 || laterOutcome) && (
+        <section className="s4-step-diagnosis" aria-label="失败诊断">
+          {expected.length > 0 && (
+            <div className="s4-step-diagnosis-kind is-expected">
+              <strong>预期拒绝</strong>
+              <span>{expected.length} 个错误均有后续断言确认。</span>
+            </div>
+          )}
+          {failures.length > 0 && (
+            <div className="s4-step-diagnosis-kind is-unexpected">
+              <strong>意外失败</strong>
+              <span>{failures.length} 个步骤未被预期拒绝断言确认，原始错误保留在步骤内。</span>
+            </div>
+          )}
+          {laterOutcome === "same-cell-passed" && (
+            <div className="s4-step-diagnosis-kind is-recovered">
+              <strong>本轮后续尝试通过</strong>
+              <span>该用例在同一设备上随后通过，请对照两次执行的步骤与证据。</span>
+            </div>
+          )}
+          {laterOutcome === "same-cell-failed" && (
+            <div className="s4-step-diagnosis-kind is-unexpected">
+              <strong>本轮后续尝试仍失败</strong>
+              <span>对照两次尝试的错误和现场证据。</span>
+            </div>
+          )}
+        </section>
+      )}
+      {(failures.length > 0 || expected.length > 0 || notices.length > 0 || gaps.length > 0) && (
         <nav className="s4-trace-jumps" aria-label="定位步骤">
-          <StepJump label="失败" steps={failures} onJump={jump} />
+          <StepJump label="意外失败" steps={failures} onJump={jump} />
+          <StepJump label="预期拒绝" steps={expected} onJump={jump} />
           <StepJump label="返回错误" steps={notices} onJump={jump} />
           <StepJump label="缺证" steps={gaps} onJump={jump} />
         </nav>
@@ -280,8 +314,8 @@ export function RunTrace({
                     </span>
                   ) : (tone === "err" || rawError) && (
                     <span className="s4-step-error">
-                      {tone === "err" && <strong>{failureLabel ?? "失败"}{rawError && " · "}</strong>}
-                      {rawError}
+                      {tone === "err" && <strong>{failureLabel ?? "意外失败"}{rawError && " · "}</strong>}
+                      {rawError && <code>{rawError}</code>}
                     </span>
                   )}
                   {evidence && (

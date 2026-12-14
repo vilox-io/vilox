@@ -50,6 +50,7 @@ Source: `contracts/schema.json`. MCP names identify canonical tools. Empty entri
 | `device.act` | `vilox device act` | `vilox_device` | device | required | `control.manual` |
 | `device.connect` | `vilox device connect` | `vilox_device` | device | optional | `device.manage` |
 | `device.discover` | `vilox device discover` | `vilox_device` | device | optional | `device.manage` |
+| `device.groups` | `vilox device groups` | `vilox_device` | device | optional | `device.manage` |
 | `device.list` | `vilox device list` | `vilox_device` | device | optional | `device.manage` |
 | `device.logs` | `vilox device logs` | `vilox_device` | device | required | `control.manual` |
 | `device.observe` | `vilox device observe` | `vilox_device` | device | required | `control.manual` |
@@ -90,6 +91,7 @@ Source: `contracts/schema.json`. MCP names identify canonical tools. Empty entri
 | `run.get` | `vilox run get` | `vilox_run` | view | required | `view` |
 | `run.import` | `vilox run import` | `vilox_run` | run | required | `run` |
 | `run.list` | `vilox run list` | `vilox_run` | view | required | `view` |
+| `run.manage` | `vilox run manage` | `vilox_run` | run | required | `run` |
 | `run.rerun` | `vilox run rerun` | `vilox_run` | run | required | `run` |
 | `run.start` | `vilox run start` | `vilox_run` | run | required | `run` |
 | `run.triage` | `vilox run triage` | `vilox_run` | view | required | `view` |
@@ -101,6 +103,10 @@ Source: `contracts/schema.json`. MCP names identify canonical tools. Empty entri
 | `task.plan` | `vilox task plan` | `vilox_task` | run | required | `run` |
 | `task.start` | `vilox task start` | `vilox_task` | run | required | `run` |
 | `workspace.create` | `vilox workspace create` | `vilox_workspace` | view | optional | `view` |
+| `workspace.export` | `vilox workspace export` | `vilox_workspace` | view | optional | `view` |
+| `workspace.import` | `vilox workspace import` | `vilox_workspace` | view | optional | `view` |
 | `workspace.list` | `vilox workspace list` | `vilox_workspace` | view | optional | `view` |
+| `workspace.preview` | `vilox workspace preview` | `vilox_workspace` | view | optional | `view` |
 | `workspace.remove` | `vilox workspace remove` | `vilox_workspace` | view | optional | `view` |
+| `workspace.reveal` | `vilox workspace reveal` | `vilox_workspace` | view | optional | `view` |
 | `workspace.update` | `vilox workspace update` | `vilox_workspace` | view | optional | `view` |

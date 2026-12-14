@@ -34,12 +34,21 @@ func (s *Server) dispatch(ctx context.Context, p authz.Principal, r contracts.AP
 	case "service":
 		return s.runtimeOperation(ctx, r)
 	case "workspace":
+		if r.Method == "workspace.export" || r.Method == "workspace.import" {
+			return s.workspaceTransfer(ctx, r)
+		}
 		return s.workspaceOperation(ctx, p, r)
 	case "device":
+		if r.Method == "device.groups" {
+			return s.deviceGroups(ctx, r)
+		}
 		return s.deviceOperation(ctx, p, r)
 	case "app":
 		return s.appOperation(ctx, p, r)
 	case "case", "run", "attempt", "model":
+		if r.Method == "run.manage" {
+			return s.runManage(ctx, r)
+		}
 		if r.Method == "case.history" {
 			return s.caseHistory(ctx, r.WorkspaceID, str(r.Params, "path"), str(r.Params, "commit"))
 		}

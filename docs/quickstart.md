@@ -133,11 +133,31 @@ vilox run import --workspace TARGET_WORKSPACE --file path/to/run.vilox.zip
 
 导入只恢复复现包，不执行用例或设备操作。字段和 MCP 映射见 [CLI 与 MCP](cli-and-mcp.md#运行矩阵与历史)。
 
-## 移除工作区
+## 管理工作区与运行记录
 
-在 Studio「设置 → 工作区」中确认要移除的名称和目录。也可以用 `vilox workspace list` 核对 `root`，再执行 `vilox workspace remove --workspace-id WORKSPACE_ID`。
+打开左上角工作区菜单，在项目旁点「管理」。新建时选择「托管工作区」可让 Vilox 创建目录。选择「已有目录」可直接注册本地项目。
 
-移除会清除该工作区在 Engine 内的配置和会话。项目文件、用例和 `runs/` 目录会保留。请先结束正在进行的任务和抓包，并至少保留一个工作区。
+移除前核对项目名、路径、用例文件和运行数量。普通移除会清除注册、私有设置、会话和实时抓包，保留目录及归档。托管工作区还可彻底删除，包含所有用例、Mock、收藏的运行及其他文件。外部项目可以在运行管理中选择要删除的归档。至少保留一个工作区。
+
+```sh
+vilox workspace create --name demo
+vilox workspace list
+vilox workspace preview --workspace-id WORKSPACE_ID
+vilox workspace export --workspace-id WORKSPACE_ID
+vilox workspace import --path /absolute/path/to/export.vilox-workspace.zip --name demo-copy
+```
+
+工作区包用于搬迁用例、Mock 和项目配置。新机器上要重新配置插件、密钥、签名材料和本地应用包。要搬迁某次运行的证据，请使用前面的 `run export`。
+
+在「运行」页面点击设备列头查看进度、阶段用时和慢用例。点击「耗时」可比较设备，点击「趋势」可查看历史波动。运行历史的「管理」支持筛选、收藏和批量删除。收藏可防止自动清理，在取消收藏后才可单独删除该运行。
+
+```sh
+vilox --workspace WORKSPACE_ID run manage --action list
+vilox --workspace WORKSPACE_ID run manage --action pin --run-ids '["RUN_ID"]'
+vilox device groups --action save --name simulators --device-ids '["DEVICE_ID"]'
+vilox device groups --action list
+```
+
 
 ## 使用真机
 

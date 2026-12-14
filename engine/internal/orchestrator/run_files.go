@@ -667,7 +667,14 @@ func (o *Orchestrator) FileRun(ctx context.Context, workspace, runID string) (ma
 	if len(record.CleanupErrors) != 0 {
 		result["cleanupErrors"] = record.CleanupErrors
 	}
-	return map[string]any{"run": record, "result": result, "matrix": rundir.Matrix(record, cells), "asOf": record.FinishedAt}, nil
+	matrix := rundir.Matrix(record, cells)
+	now := time.Now()
+	deviceStats := rundir.DeviceStats(record.Devices, matrix, cells, now)
+	timings := run.TimingSnapshot(deviceStats)
+	return map[string]any{
+		"run": record, "result": result, "matrix": matrix, "asOf": record.FinishedAt,
+		"timings": timings, "deviceStats": deviceStats,
+	}, nil
 }
 
 // Trace files are created on their first append. Omit an unknown size so

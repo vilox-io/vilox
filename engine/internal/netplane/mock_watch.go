@@ -11,8 +11,8 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"github.com/vilox-io/vilox/engine/contracts"
 	"github.com/fsnotify/fsnotify"
+	"github.com/vilox-io/vilox/engine/contracts"
 )
 
 var mockWatchRegistry = struct {
@@ -158,6 +158,29 @@ func (n *Netplane) stopMockWatchers() error {
 		})
 	}
 	return result
+}
+
+// releaseMockWorkspace stops the file watcher owned by one workspace and drops
+// its mock hit counters. Watchers for every other workspace keep running.
+func (n *Netplane) releaseMockWorkspace(workspace string) {
+	mockWatchRegistry.Lock()
+	watcher := mockWatchRegistry.byPlane[n][workspace]
+	if watcher != nil {
+		delete(mockWatchRegistry.byPlane[n], workspace)
+	}
+	mockWatchRegistry.Unlock()
+	mockHitRegistry.Lock()
+	if mockHitRegistry.byPlane[n] != nil {
+		delete(mockHitRegistry.byPlane[n], workspace)
+	}
+	mockHitRegistry.Unlock()
+	if watcher != nil {
+		watcher.once.Do(func() {
+			close(watcher.done)
+			_ = watcher.watcher.Close()
+			watcher.wg.Wait()
+		})
+	}
 }
 
 func (n *Netplane) resetMockHits(workspace string, library contracts.MockLibrary) {

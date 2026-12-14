@@ -87,6 +87,12 @@ func (o *Orchestrator) Workspace(ctx context.Context, id string) (contracts.Work
 	return w, e
 }
 
+func (o *Orchestrator) WorkspaceBusy(workspace string) bool {
+	o.runMu.Lock()
+	defer o.runMu.Unlock()
+	return o.workspaceBusyLocked(workspace)
+}
+
 func (o *Orchestrator) RemoveWorkspaceExclusive(workspace string, remove func() error) error {
 	o.runMu.Lock()
 	defer o.runMu.Unlock()

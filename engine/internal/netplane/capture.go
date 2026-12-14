@@ -560,6 +560,21 @@ func (n *Netplane) WorkspaceBusy(workspace string) bool {
 	return false
 }
 
+// ReleaseWorkspace drops one workspace's in-memory capture state: cached
+// hosts/environment, flow buffers, sequence epochs and mock bookkeeping.
+// Callers must have already established the workspace is not busy, so no
+// device or endpoint can still write into this state. Mock file watchers
+// and hit counters owned by the workspace are stopped and removed.
+func (n *Netplane) ReleaseWorkspace(workspace string) {
+	if n == nil || n.capture == nil || workspace == "" {
+		return
+	}
+	n.capture.mu.Lock()
+	delete(n.capture.workspaces, workspace)
+	n.capture.mu.Unlock()
+	n.releaseMockWorkspace(workspace)
+}
+
 // CheckIOSSimulatorProxy fails when another program has replaced the Mac system
 // proxy while an iOS simulator cell depends on it. It deliberately does not
 // reapply Vilox's proxy: the cell must fail instead of running without capture.
