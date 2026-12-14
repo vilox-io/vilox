@@ -45,7 +45,9 @@ vilox device connect --platform android \
 
 Android 和 HarmonyOS 真机同时连接 USB 与无线调试时，设备列表只显示一行。首次准备优先使用已连接的无线通道。准备完成后，Vilox 沿用本次准备的通道。拔线或切换网络后，原通道如果已断开，在设备页重新准备即可。
 
-iPhone 的调试通道由 Apple 管理。需要验证无线运行时，拔下数据线后运行 `vilox device list`，确认目标 iPhone 的 `connection` 为 `network`。
+在 Studio 的「设备 → 添加设备 → 无线 → iOS」中刷新 Apple 设备清单，或运行 `vilox device discover --platform ios`。`pairingState` 表示配对状态，`connectionState` 表示当前连接状态，`transport` 表示调试通道。已配对的手机即使暂时不可用也可能出现在发现结果中。选择已配对、已连接且通道为 `network` 的设备。多台设备时，命令行的 `--address` 使用发现结果里的 `target`。
+
+iPhone 的调试通道由 Apple 管理。拔线后运行 `vilox device list`，核对目标设备的 `connection` 为 `network`。`ready` 表示执行器已准备，`launcherExited` 为真表示上一次准备的启动进程已退出，需要重新准备设备。
 
 ## 执行器就绪：`device prepare`
 

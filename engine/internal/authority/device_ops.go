@@ -281,6 +281,25 @@ func wirelessNetworkDevice(connection providers.WirelessDebugConnection, target 
 	return contracts.Device{}, false
 }
 
+func (a *Authority) DiscoverWirelessDevices(ctx context.Context, platform string) (providers.WirelessDiscovery, error) {
+	provider := a.providers[platform]
+	if provider == nil {
+		return providers.WirelessDiscovery{}, errors.New("PLATFORM_UNSUPPORTED")
+	}
+	debugger, ok := provider.(providers.WirelessDebugger)
+	if !ok {
+		return providers.WirelessDiscovery{}, errors.New("WIRELESS_PLATFORM_UNSUPPORTED")
+	}
+	discovery, err := debugger.DiscoverWireless(ctx)
+	if err != nil {
+		return providers.WirelessDiscovery{}, err
+	}
+	if discovery.Candidates == nil {
+		discovery.Candidates = []contracts.WirelessCandidate{}
+	}
+	return discovery, nil
+}
+
 func (a *Authority) ConnectDevice(ctx context.Context, platform, address, pairingAddress, pairingCode string) (contracts.Device, error) {
 	if a.providers[platform] == nil {
 		return contracts.Device{}, errors.New("PLATFORM_UNSUPPORTED")

@@ -20,19 +20,20 @@ var ErrDeviceNotFound = errors.New("DEVICE_NOT_FOUND")
 // DeviceSummary is the device.list projection. Platform and occupancy fields
 // are read live; Proxy is the fixed capture plan when discovery carries none.
 type DeviceSummary struct {
-	DeviceID     string                `json:"deviceId"`
-	Name         string                `json:"name"`
-	Platform     string                `json:"platform"`
-	Kind         string                `json:"kind"`
-	Connection   string                `json:"connection"`
-	OSVersion    string                `json:"osVersion"`
-	State        string                `json:"state"`
-	OccupiedBy   string                `json:"occupiedBy,omitempty"`
-	OccupiedRun  string                `json:"occupiedRun,omitempty"`
-	OccupiedCase string                `json:"occupiedCase,omitempty"`
-	Ready        bool                  `json:"ready,omitempty"`
-	Proxy        contracts.DeviceProxy `json:"proxy,omitempty,omitzero"`
-	CA           contracts.Readiness   `json:"ca,omitempty,omitzero"`
+	DeviceID       string                `json:"deviceId"`
+	Name           string                `json:"name"`
+	Platform       string                `json:"platform"`
+	Kind           string                `json:"kind"`
+	Connection     string                `json:"connection"`
+	OSVersion      string                `json:"osVersion"`
+	State          string                `json:"state"`
+	OccupiedBy     string                `json:"occupiedBy,omitempty"`
+	OccupiedRun    string                `json:"occupiedRun,omitempty"`
+	OccupiedCase   string                `json:"occupiedCase,omitempty"`
+	Ready          bool                  `json:"ready,omitempty"`
+	LauncherExited bool                  `json:"launcherExited,omitempty"`
+	Proxy          contracts.DeviceProxy `json:"proxy,omitempty,omitzero"`
+	CA             contracts.Readiness   `json:"ca,omitempty,omitzero"`
 }
 
 // DiscoveryFailureSummary is one live inventory or endpoint failure. It never
@@ -84,19 +85,20 @@ func (a *Authority) Devices(ctx context.Context) (DeviceList, error) {
 		matches := found && prepared.matches(device)
 		launcherExited := matches && prepared.launcherExit.Closed()
 		out = append(out, DeviceSummary{
-			DeviceID:     device.DeviceID,
-			Name:         a.deviceName(device),
-			Platform:     device.Platform,
-			Kind:         device.Kind,
-			Connection:   deviceConnection(device),
-			OSVersion:    device.OSVersion,
-			State:        deviceState(device, owner.Owner, launcherExited),
-			OccupiedBy:   owner.Owner,
-			OccupiedRun:  owner.Run,
-			OccupiedCase: owner.CasePath,
-			Ready:        matches && !launcherExited && prepared.SessionID != "",
-			Proxy:        proxy,
-			CA:           device.Readiness["ca"],
+			DeviceID:       device.DeviceID,
+			Name:           a.deviceName(device),
+			Platform:       device.Platform,
+			Kind:           device.Kind,
+			Connection:     deviceConnection(device),
+			OSVersion:      device.OSVersion,
+			State:          deviceState(device, owner.Owner, launcherExited),
+			OccupiedBy:     owner.Owner,
+			OccupiedRun:    owner.Run,
+			OccupiedCase:   owner.CasePath,
+			Ready:          matches && !launcherExited && prepared.SessionID != "",
+			LauncherExited: launcherExited,
+			Proxy:          proxy,
+			CA:             device.Readiness["ca"],
 		})
 	}
 	sort.Slice(out, func(i, j int) bool {

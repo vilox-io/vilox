@@ -322,7 +322,15 @@ Runtime 目录必须是当前用户拥有、权限为 `0700` 的真实目录，�
 
 ### `IOS_WIRELESS_NOT_CONNECTED` / `IOS_EXPLICIT_COREDEVICE_TARGET_REQUIRED`
 
-iOS 无线：没有发现已配对且连上的局域网 iOS 设备，或发现多台需要显式指定 `--address`（CoreDevice 标识）。先用 Xcode 配对并确认设备在同一局域网。
+运行 `vilox device discover --platform ios` 检查 Apple 返回的状态。`unpaired` 时先用数据线连接并在 Xcode 中配对。已配对但显示 `unavailable` 时，解锁手机，确认 Mac 和手机所在的网络允许相互发现，再刷新设备。`usb` 表示 Apple 当前通过数据线调试。多个无线目标同时可用时，用 `--address` 指定目标的 `target`。
+
+### `IOS_RUNNER_CERTIFICATE_NOT_TRUSTED` / `IOS_RUNNER_AUTOMATION_MODE_TIMEOUT`
+
+前者表示 iOS 拒绝启动执行器。请在「设置 → 通用 → VPN 与设备管理」核对执行器的开发者并确认信任。后者表示 XCTest 等待启用自动化模式超时。检查「设置 → 开发者」中的 UI 自动化开关并处理系统提示，然后重新准备设备。
+
+### `IOS_PROXY_SAVE_UNCONFIRMED` / `IOS_PROXY_UNREACHABLE`
+
+保存结果未知时，先在当前 Wi-Fi 详情核对代理模式、服务器和端口。若仍指向 Vilox，在原工作区停止抓包。代理探测失败时，检查设备详情中的计划地址、Mac 与手机能否互访，并在 Mac 上运行 `route -n get <手机 IP>` 查看回程接口。若回程走隧道，请核对网络策略。仅凭探测失败无法确定原因。
 
 ### `DEVICE_ADDRESS_REQUIRED` / `EXPLICIT_DEVICE_NETWORK_ADDRESS_REQUIRED`
 

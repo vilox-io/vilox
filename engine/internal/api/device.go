@@ -20,6 +20,8 @@ func (s *Server) deviceOperation(ctx context.Context, _ authz.Principal, r contr
 	switch r.Method {
 	case "device.list":
 		return s.Authority.Devices(ctx)
+	case "device.discover":
+		return s.Authority.DiscoverWirelessDevices(ctx, str(x, "platform"))
 	case "device.prepare":
 		_, err := s.Authority.PrepareDevice(ctx, str(x, "deviceId"), providers.Preparation{
 			WorkspaceID:  r.WorkspaceID,

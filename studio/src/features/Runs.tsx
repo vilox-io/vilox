@@ -51,7 +51,7 @@ import {
   runStartedAt,
 } from "../run-submission";
 import { deviceSummaryLine, platformLabel } from "../device-display";
-import { runReasonLabel } from "../device-state";
+import { iphoneDiagnostic, runReasonLabel } from "../device-state";
 import { downloadEngineFile, fetchEngineFile, fileName, readEngineText } from "../report-download";
 import {
   Badge,
@@ -852,6 +852,53 @@ function FlowsView({
   );
 }
 
+function RunReason({
+  cell,
+  devices,
+}: {
+  cell: RunCell;
+  devices: readonly RunDeviceSnapshot[];
+}) {
+  const reason = cell.reason;
+  if (!reason) return null;
+  const snapshotDevice = devices.find(device => device.deviceId === cell.deviceId);
+  const diagnostic = cell.status === "failed" || cell.status === "blocked"
+    ? iphoneDiagnostic(reason, snapshotDevice)
+    : undefined;
+  if (!diagnostic) {
+    return <p className="s4-detail-reason">{runReasonLabel(reason)}</p>;
+  }
+  return (
+    <section className="s4-iphone-diagnostic" aria-label="iPhone 故障诊断">
+      <div className="s4-iphone-diagnostic-head">
+        <TriangleAlert size={15} strokeWidth={1.75} aria-hidden="true" />
+        <strong>iPhone 故障诊断</strong>
+        <span className="s4-iphone-diagnostic-stage">{diagnostic.stage}</span>
+      </div>
+      <dl className="s4-iphone-diagnostic-facts">
+        <div>
+          <dt>依据</dt>
+          <dd>{diagnostic.summary}</dd>
+        </div>
+        <div>
+          <dt>操作</dt>
+          <dd>{diagnostic.action}</dd>
+        </div>
+      </dl>
+      <div className="s4-iphone-diagnostic-code">
+        <span>错误码</span>
+        <code>{diagnostic.code}</code>
+      </div>
+      {reason.trim() !== diagnostic.code && (
+        <details className="s4-iphone-diagnostic-raw">
+          <summary>原始错误详情</summary>
+          <div>{reason}</div>
+        </details>
+      )}
+    </section>
+  );
+}
+
 function RunDetail({
   workspace,
   run,
@@ -960,7 +1007,7 @@ function RunDetail({
             </label>
           )}
           {cell.evidenceIncomplete && <p className="s4-evidence-gap">本次证据不完整，详见对应步骤。</p>}
-          {cell.reason && <p className="s4-detail-reason">{runReasonLabel(cell.reason)}</p>}
+          <RunReason cell={cell} devices={devices} />
           {cell.status === "failed" && (cell.failedStep ?? 0) > 0 && (
             <div className="s4-detail-failure-actions">
               {failedAssertion && <AssertionSummary assertion={failedAssertion} />}

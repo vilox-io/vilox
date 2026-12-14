@@ -54,6 +54,10 @@
      "type": "boolean",
      "description": "Whether the device is prepared for automation in this Engine process."
     },
+    "launcherExited": {
+     "type": "boolean",
+     "description": "The launcher of this device’s last prepared session has exited."
+    },
     "proxy": {
      "$ref": "#/$defs/DeviceProxy"
     },
@@ -13739,6 +13743,7 @@
      "enum": [
       "connected",
       "disconnected",
+      "unavailable",
       "unknown"
      ]
     }
@@ -14580,6 +14585,63 @@
     },
     "required": [
      "devices"
+    ],
+    "additionalProperties": false
+   }
+  },
+  "device.discover": {
+   "scope": "device.manage",
+   "mutates": false,
+   "human": false,
+   "params": {
+    "type": "object",
+    "properties": {
+     "platform": {
+      "type": "string",
+      "enum": [
+       "android",
+       "ios",
+       "harmony"
+      ],
+      "description": "Device platform whose official wireless discovery should be read."
+     }
+    },
+    "required": [
+     "platform"
+    ],
+    "additionalProperties": false
+   },
+   "workspace": "optional",
+   "cli": "device discover",
+   "mcp": "vilox_device",
+   "description": "Discover wireless setup candidates for one platform without connecting, pairing or changing device state.",
+   "mcpPolicy": "device",
+   "result": {
+    "type": "object",
+    "properties": {
+     "platform": {
+      "type": "string",
+      "enum": [
+       "android",
+       "ios",
+       "harmony"
+      ]
+     },
+     "candidates": {
+      "type": "array",
+      "items": {
+       "$ref": "#/$defs/WirelessCandidate"
+      }
+     },
+     "checkedAt": {
+      "type": "string",
+      "description": "RFC3339 time when the platform discovery read completed."
+     }
+    },
+    "required": [
+     "platform",
+     "candidates",
+     "checkedAt"
     ],
     "additionalProperties": false
    }

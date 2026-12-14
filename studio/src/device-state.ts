@@ -1,3 +1,5 @@
+import { StudioError } from "./bridge";
+
 const runHints: Record<string, string> = {
   HARMONY_WLAN_CONNECTED_ROW_NOT_FOUND: "请在鸿蒙的 WLAN 设置中连接网络，再开始抓包。",
   MODEL_CAPABILITY_NOT_CONFIGURED: "请在当前工作区的模型设置中选择视觉模型。",
@@ -93,7 +95,6 @@ const deviceReasons: Record<string, string> = {
   "DEVICE_NOT_FOUND": "找不到这台设备",
   "DEVICE_ADDRESS_REQUIRED": "请填写设备地址",
   "PLATFORM_UNSUPPORTED": "当前平台不支持无线连接",
-  "IOS_WIRELESS_NOT_CONNECTED": "iOS 无线设备未连接或未配对",
   "STUDIO_UNREACHABLE": "无法连接 Vilox Engine",
   "PROVIDER_UNAVAILABLE": "当前平台执行器不可用",
   "APP_ARTIFACT_TYPE_OR_BUDGET": "安装包类型不受支持或文件过大",
@@ -102,9 +103,93 @@ const deviceReasons: Record<string, string> = {
   "HDC target is not connected": "鸿蒙设备未连接",
 };
 
-export function localizeDeviceReason(value?: string) {
+type DiagnosticDevice = { platform?: string; kind?: string; connection?: string };
+
+// A run only has the device facts frozen at start. Never use today's proxy
+// plan, network or pairing state to explain an archived failure.
+export function iphoneDiagnostic(reason?: string, device?: DiagnosticDevice) {
+  if (device && (device.platform !== "ios" || device.kind !== "physical")) return;
+  const code = reason?.trim().split(":", 1)[0].trim();
+  if (!code) return;
+  const diagnosis = (stage: string, summary: string, action: string) => ({ stage, summary, action, code });
+  const prepare = "在设备页选择这台 iPhone，点击「准备设备」。";
+  const discover = "解锁 iPhone，确认 Mac 和手机所在的网络允许设备互相发现，再刷新无线设备。";
+  const wifi = "在 iPhone 的「设置 → 无线局域网」中确认当前网络，再打开该网络的详情。";
+  switch (code) {
+    case "IOS_WIRELESS_NOT_CONNECTED":
+      return diagnosis("无线发现", "Apple 未返回可用的无线调试连接。", discover);
+    case "IOS_WIRELESS_DISCOVERY_INVALID":
+    case "IOS_PLATFORM_INVENTORY_UNAVAILABLE":
+      return diagnosis("无线发现", "无法读取 Apple 的设备清单。", "在 Mac 上运行 xcrun devicectl list devices，检查 Xcode 能否列出设备。");
+    case "IOS_DISCOVERED_COREDEVICE_TARGET_REQUIRED":
+    case "IOS_EXPLICIT_COREDEVICE_TARGET_REQUIRED":
+      return diagnosis("无线发现", "无法确定要连接的 Apple 设备。", "刷新无线设备并选择目标 iPhone。");
+    case "IOS_WIRELESS_PAIRING_REQUIRED":
+      return diagnosis("设备配对", "Apple 未确认这台设备的配对身份。", "用数据线连接 Mac，在 iPhone 上确认信任，并在 Xcode 中完成配对。");
+    case "IOS_DEVICE_TUNNEL_ADDRESS_REQUIRED":
+    case "IOS_DEVICE_TUNNEL_ADDRESS_INVALID":
+      return diagnosis("调试连接", "Apple 调试通道缺少可用地址。", discover);
+    case "IOS_RUNNER_CERTIFICATE_NOT_TRUSTED":
+      return diagnosis("XCTest 启动", "iOS 拒绝启动执行器，开发者证书尚未受信任。", "在「设置 → 通用 → VPN 与设备管理」中核对并信任执行器的开发者，再准备设备。");
+    case "IOS_RUNNER_AUTOMATION_MODE_TIMEOUT":
+      return diagnosis("XCTest 启动", "XCTest 等待启用自动化模式超时。", "在 iPhone 的「设置 → 开发者」中检查 UI 自动化开关，并处理系统提示。");
+    case "IOS_PROXY_DEVICE_NOT_PREPARED":
+      return diagnosis("执行器会话", "设置或撤销 Wi-Fi 代理需要已准备的执行器。", prepare);
+    case "IOS_WIFI_ROW_UNAVAILABLE":
+    case "IOS_WIFI_PAGE_UNAVAILABLE":
+    case "IOS_WIFI_DETAIL_ENTRY_UNAVAILABLE":
+    case "IOS_WIFI_NETWORK_DETAIL_UNAVAILABLE":
+    case "IOS_PROXY_PAGE_UNAVAILABLE":
+      return diagnosis("Wi-Fi 代理配置", "执行器未能打开所需的 Wi-Fi 设置页面。", wifi);
+    case "IOS_PROXY_NETWORK_CHANGED":
+    case "IOS_WIFI_NETWORK_IDENTITY_UNVERIFIED":
+    case "IOS_PROXY_SAVED_NETWORK_UNKNOWN":
+      return diagnosis("Wi-Fi 代理配置", "无法确认当前网络与操作目标一致。", wifi);
+    case "IOS_PROXY_USER_CONFIGURATION_PRESENT":
+      return diagnosis("Wi-Fi 代理配置", "当前网络已有其他代理配置。", "在 Wi-Fi 详情中核对「配置代理」，确认原代理的用途后再决定是否切换。");
+    case "IOS_PROXY_SAVE_UNCONFIRMED":
+    case "IOS_PROXY_WRITE_UNVERIFIED":
+    case "IOS_PROXY_ROLLBACK_FAILED":
+      return diagnosis("Wi-Fi 代理配置", "保存后的代理状态未能确认。", "先在 Wi-Fi 详情中核对代理模式、服务器和端口。若仍指向 Vilox，准备设备后在原工作区停止抓包。");
+    case "IOS_PROXY_MODE_STATE_UNAVAILABLE":
+    case "IOS_PROXY_VALUE_UNVERIFIED":
+    case "IOS_PROXY_DRAFT_MISMATCH":
+    case "IOS_PROXY_NOT_APPLIED":
+    case "IOS_PROXY_STEP_FAILED":
+      return diagnosis("Wi-Fi 代理配置", "执行器未能完成代理设置或核对。", "检查 Wi-Fi 详情中的代理模式、服务器和端口，并处理遮挡设置页的系统提示。");
+    case "IOS_PROXY_UNREACHABLE":
+      return diagnosis("代理连通性", "iPhone 的代理探测未收到 Vilox 的有效响应。", "核对 Wi-Fi 代理的服务器和端口。在 Mac 上用 route -n get <手机 IP> 检查回程接口，确认局域网允许互访。");
+    default:
+      if (!device) return;
+      switch (code) {
+        case "DEVICE_NOT_FOUND":
+        case "DEVICE_DISCONNECTED":
+          return diagnosis("设备连接", "设备清单中找不到这台 iPhone。", device.connection === "usb" ? "解锁手机并检查 USB 连接和信任提示。" : discover);
+        case "NATIVE_LAUNCHER_EXITED_BEFORE_HELLO":
+          return diagnosis("XCTest 启动", "XCTest 启动进程在执行器握手前已退出。", "检查手机上的开发者提示和 Xcode 启动日志，再准备设备。");
+        case "DEVICE_NOT_PREPARED":
+        case "NATIVE_BINDING_UNAVAILABLE":
+          return diagnosis("执行器会话", "当前没有可用的执行器会话。", prepare);
+        case "NATIVE_SESSION_CHANGED":
+          return diagnosis("执行器会话", "操作使用的会话与执行器当前会话不一致。", "先核对手机上的操作结果，再刷新设备状态。");
+        case "NATIVE_OBSERVATION_TRANSPORT_FAILED":
+        case "NATIVE_TRANSPORT_FAILED":
+          return diagnosis("执行器通信", "与 iPhone 执行器的通信失败。", "先确认手机上的实际操作结果，再检查调试连接和执行器状态。");
+      }
+  }
+}
+
+export function localizeDeviceReason(value?: string, device?: DiagnosticDevice) {
   const reason = value?.trim();
   if (!reason) return "";
+  const detail = iphoneDiagnostic(reason, device);
+  if (detail) return `${detail.stage} · ${detail.summary}${detail.action}（${detail.code}）`;
   return deviceReasons[reason] ?? deviceReasons[reason.toUpperCase()] ?? reason;
 }
 
+export function deviceErrorMessage(error: unknown, device: DiagnosticDevice | undefined, fallback: string) {
+  if (error instanceof StudioError && iphoneDiagnostic(error.code, device)) {
+    return localizeDeviceReason(error.code, device);
+  }
+  return error instanceof Error ? localizeDeviceReason(error.message, device) || fallback : fallback;
+}

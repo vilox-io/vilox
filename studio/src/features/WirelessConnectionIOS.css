@@ -1,0 +1,97 @@
+.wireless-ios-discovery {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--s3);
+}
+
+.wireless-ios-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s3);
+}
+
+.wireless-ios-checked {
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+}
+
+.wireless-ios-note {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+  line-height: 20px;
+}
+
+.wireless-ios-list {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--s2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.wireless-ios-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--s3);
+  width: 100%;
+  height: auto;
+  min-height: 40px;
+  white-space: normal;
+  line-height: 18px;
+  box-shadow: none;
+  padding: var(--s2) var(--s3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.wireless-ios-row:disabled {
+  cursor: default;
+  opacity: 1;
+}
+
+.wireless-ios-row.is-selected {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent-soft) 40%, transparent);
+}
+
+.wireless-ios-row-main {
+  display: grid;
+  overflow-wrap: anywhere;
+  gap: 2px;
+  min-width: 0;
+}
+
+.wireless-ios-row-name {
+  font-size: var(--fs-sm);
+  font-weight: 600;
+}
+
+.wireless-ios-row-target {
+  margin-left: var(--s2);
+  color: var(--text-muted);
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 11px;
+  font-weight: 400;
+}
+
+.wireless-ios-row-guidance {
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+  line-height: 18px;
+}
+
+.wireless-ios-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+  flex-wrap: wrap;
+}

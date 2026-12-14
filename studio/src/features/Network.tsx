@@ -13,6 +13,7 @@ import {
 import type { MockRule } from "../generated/protocol";
 import type { DeviceView } from "../studio-state";
 import { deviceName } from "../device-display";
+import { deviceErrorMessage } from "../device-state";
 import { useStudio } from "../StudioContext";
 import { Button, Dialog, EmptyState, Menu, PageHeader, Skeleton, StatusDot, Tabs, toast } from "../ui";
 import { ResizeHandle, usePanelResize } from "../resizable";
@@ -199,7 +200,8 @@ export default function CapturePage({
           if (value.status === "fulfilled") {
             sessions[deviceIDs[index]] = value.value.proxy;
           } else {
-            errors[deviceIDs[index]] = value.reason instanceof Error ? value.reason.message : "抓包启动失败";
+            const id = deviceIDs[index];
+            errors[id] = deviceErrorMessage(value.reason, devicesByID.get(id), "抓包启动失败");
           }
         });
         setCaptureSession(current => ({ ...current, ...sessions }));
@@ -248,7 +250,7 @@ export default function CapturePage({
               return next;
             });
           } catch (reason) {
-            const message = reason instanceof Error ? reason.message : "停止抓包失败";
+            const message = deviceErrorMessage(reason, devicesByID.get(id), "停止抓包失败");
             failures.push(`${id}: ${message}`);
             setCaptureErrors(current => ({ ...current, [id]: message }));
           }

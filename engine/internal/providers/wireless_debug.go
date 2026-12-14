@@ -11,9 +11,9 @@ import (
 // WirelessDebugger manages first platform debug access, not a prepared native
 // execution session. Each platform preserves its own trust/transport semantics.
 type WirelessDiscovery struct {
-	Platform   string
-	Candidates []contracts.WirelessCandidate
-	CheckedAt  string
+	Platform   string                        `json:"platform"`
+	Candidates []contracts.WirelessCandidate `json:"candidates"`
+	CheckedAt  string                        `json:"checkedAt"`
 }
 
 type WirelessDebugger interface {

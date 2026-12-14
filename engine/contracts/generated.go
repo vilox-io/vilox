@@ -4,7 +4,7 @@ package contracts
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "2725221fb216b2f5e0d4d957b8499b63e5b95e2ece0a170653d0534ecea5afd8"
+const SchemaHash = "ba612838ec3baa4cf1decb28d2398fda9b310e00a22556e16b11e7246fb5e04c"
 const NativeSchemaHash = "cb3f1d2311a4bfcf57366e80e6661033ca3b3861ab6c1cdf404ca95c09dd1f01"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
@@ -1051,19 +1051,20 @@ type DeviceProxy struct {
 	Mode    string `json:"mode"`
 }
 type DeviceSummary struct {
-	DeviceID     string      `json:"deviceId"`
-	Name         string      `json:"name"`
-	Platform     string      `json:"platform"`
-	Kind         string      `json:"kind"`
-	Connection   string      `json:"connection"`
-	OSVersion    string      `json:"osVersion,omitempty,omitzero"`
-	State        string      `json:"state"`
-	OccupiedBy   string      `json:"occupiedBy,omitempty,omitzero"`
-	OccupiedRun  string      `json:"occupiedRun,omitempty,omitzero"`
-	OccupiedCase string      `json:"occupiedCase,omitempty,omitzero"`
-	Ready        bool        `json:"ready,omitempty,omitzero"`
-	Proxy        DeviceProxy `json:"proxy,omitempty,omitzero"`
-	Ca           Readiness   `json:"ca,omitempty,omitzero"`
+	DeviceID       string      `json:"deviceId"`
+	Name           string      `json:"name"`
+	Platform       string      `json:"platform"`
+	Kind           string      `json:"kind"`
+	Connection     string      `json:"connection"`
+	OSVersion      string      `json:"osVersion,omitempty,omitzero"`
+	State          string      `json:"state"`
+	OccupiedBy     string      `json:"occupiedBy,omitempty,omitzero"`
+	OccupiedRun    string      `json:"occupiedRun,omitempty,omitzero"`
+	OccupiedCase   string      `json:"occupiedCase,omitempty,omitzero"`
+	Ready          bool        `json:"ready,omitempty,omitzero"`
+	LauncherExited bool        `json:"launcherExited,omitempty,omitzero"`
+	Proxy          DeviceProxy `json:"proxy,omitempty,omitzero"`
+	Ca             Readiness   `json:"ca,omitempty,omitzero"`
 }
 type DiscoveryFailure struct {
 	Platform    string `json:"platform"`
@@ -2726,6 +2727,7 @@ var Methods = map[string]MethodInfo{
 	"workspace.create":       {"view", true, false, "optional", "workspace create", "vilox_workspace", "view", "Create a workspace rooted at a directory.", "rpc", false},
 	"workspace.update":       {"view", true, false, "optional", "workspace update", "vilox_workspace", "view", "Update workspace name, apps, plugins or environment.", "rpc", false},
 	"device.list":            {"device.manage", false, false, "optional", "device list", "vilox_device", "device", "List currently connected devices from adb, hdc, simctl and devicectl.", "rpc", false},
+	"device.discover":        {"device.manage", false, false, "optional", "device discover", "vilox_device", "device", "Discover wireless setup candidates for one platform without connecting, pairing or changing device state.", "rpc", false},
 	"device.prepare":         {"device.manage", true, false, "required", "device prepare", "vilox_device", "device", "Prepare a device for automation; progress arrives on engine.events.", "rpc", false},
 	"device.connect":         {"device.manage", true, false, "optional", "device connect", "vilox_device", "device", "Pair and connect a wireless device.", "rpc", false},
 	"device.rename":          {"device.manage", true, false, "optional", "device rename", "vilox_device", "device", "Rename a device.", "rpc", false},

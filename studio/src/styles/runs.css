@@ -870,6 +870,149 @@
   overflow-wrap: anywhere;
 }
 
+.s4-iphone-diagnostic{
+  display: grid;
+  gap: var(--s1);
+  min-width: 0;
+  padding: var(--s2) var(--s3);
+  border: var(--border-width) solid var(--warn-border);
+  border-left: 3px solid var(--warn);
+  border-radius: var(--radius-sm);
+  background: var(--warn-soft);
+}
+
+.s4-iphone-diagnostic-head{
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--s1) var(--s2);
+  min-width: 0;
+}
+
+.s4-iphone-diagnostic-head > svg{
+  flex: 0 0 auto;
+  color: var(--warn);
+}
+
+.s4-iphone-diagnostic-head strong{
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  line-height: 16px;
+}
+
+.s4-iphone-diagnostic-stage{
+  min-width: 0;
+  max-width: 100%;
+  margin-left: auto;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--warn);
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  line-height: 18px;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.s4-iphone-diagnostic-facts{
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  margin: 0;
+}
+
+.s4-iphone-diagnostic-facts > div{
+  display: grid;
+  grid-template-columns: 2.5em minmax(0, 1fr);
+  gap: var(--s1);
+  min-width: 0;
+}
+
+.s4-iphone-diagnostic-facts dt{
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+  line-height: 16px;
+}
+
+.s4-iphone-diagnostic-facts dd{
+  min-width: 0;
+  margin: 0;
+  color: var(--text);
+  font-size: var(--fs-sm);
+  line-height: 16px;
+  overflow-wrap: anywhere;
+}
+
+.s4-iphone-diagnostic-code{
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--s1);
+  min-width: 0;
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+  line-height: 16px;
+}
+
+.s4-iphone-diagnostic-code code{
+  min-width: 0;
+  max-width: 100%;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: var(--surface);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: var(--fs-sm);
+  line-height: 16px;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  user-select: text;
+}
+
+.s4-iphone-diagnostic-raw{
+  min-width: 0;
+}
+
+.s4-iphone-diagnostic-raw > summary{
+  width: max-content;
+  max-width: 100%;
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+  line-height: 16px;
+  cursor: pointer;
+  list-style: none;
+}
+
+.s4-iphone-diagnostic-raw > summary::-webkit-details-marker{
+  display: none;
+}
+
+.s4-iphone-diagnostic-raw > summary::before{
+  content: "›";
+  display: inline-block;
+  width: 14px;
+  color: var(--text-weak);
+  transition: transform var(--transition-fast);
+}
+
+.s4-iphone-diagnostic-raw[open] > summary::before{
+  transform: rotate(90deg);
+}
+
+.s4-iphone-diagnostic-raw > div{
+  margin-top: var(--s1);
+  padding: var(--s2);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text);
+  font-size: var(--fs-sm);
+  line-height: 16px;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  user-select: text;
+}
+
 .s4-run-facts-block{
   border-bottom: var(--border-width) solid var(--border);
 }

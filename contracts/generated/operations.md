@@ -49,6 +49,7 @@ Source: `contracts/schema.json`. MCP names identify canonical tools. Empty entri
 | `context.sources` | `vilox context sources` | `vilox_context` | view | required | `view` |
 | `device.act` | `vilox device act` | `vilox_device` | device | required | `control.manual` |
 | `device.connect` | `vilox device connect` | `vilox_device` | device | optional | `device.manage` |
+| `device.discover` | `vilox device discover` | `vilox_device` | device | optional | `device.manage` |
 | `device.list` | `vilox device list` | `vilox_device` | device | optional | `device.manage` |
 | `device.logs` | `vilox device logs` | `vilox_device` | device | required | `control.manual` |
 | `device.observe` | `vilox device observe` | `vilox_device` | device | required | `control.manual` |

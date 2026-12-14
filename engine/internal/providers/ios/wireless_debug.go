@@ -89,7 +89,7 @@ func (p *Provider) DiscoverWireless(ctx context.Context) (providers.WirelessDisc
 			candidate.PairingState = properties.Connection.PairingState
 		}
 		switch properties.Connection.State {
-		case "connected", "disconnected":
+		case "connected", "disconnected", "unavailable":
 			candidate.ConnectionState = properties.Connection.State
 		}
 		candidates = append(candidates, candidate)

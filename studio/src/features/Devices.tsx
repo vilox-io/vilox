@@ -35,7 +35,7 @@ import {
 import { StudioError } from "../bridge";
 import type { DeviceView, Platform } from "../studio-state";
 import { useStudio } from "../StudioContext";
-import { localizeDeviceReason } from "../device-state";
+import { deviceErrorMessage, localizeDeviceReason } from "../device-state";
 import { canvasPoint } from "../geometry";
 import { AppManagement } from "./AppManagement";
 import {
@@ -245,7 +245,7 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
   const [renameValue, setRenameValue] = useState("");
   const [renameError, setRenameError] = useState("");
   const [preparingId, setPreparingId] = useState("");
-  const [prepareError, setPrepareError] = useState("");
+  const [prepareError, setPrepareError] = useState<{ deviceId: string; message: string }>();
   const [harmonySigningOpen, setHarmonySigningOpen] = useState(false);
   const [caBusy, setCaBusy] = useState(false);
   const [caError, setCAError] = useState("");
@@ -361,6 +361,7 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
     setInspectionError("");
     setInspectionErrorCode("");
     setTreeQuery("");
+    setPrepareError(undefined);
     setFrameError("");
     setScreenSize({ width: 1080, height: 2340 });
   }, [workspace, selectedId]);
@@ -431,9 +432,7 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
     } catch (reason) {
       if (request === inspectionRequest.current) {
         setInspectionErrorCode(reason instanceof StudioError ? reason.code : "");
-        setInspectionError(reason instanceof Error
-          ? localizeDeviceReason(reason.message) || "界面树读取失败。"
-          : "界面树读取失败。");
+        setInspectionError(deviceErrorMessage(reason, selected, "界面树读取失败。"));
       }
     } finally {
       if (request === inspectionRequest.current) setInspectionBusy(false);
@@ -444,7 +443,7 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
     if (!selected || !online || preparingId) return;
     const deviceId = selected.deviceId;
     setPreparingId(deviceId);
-    setPrepareError("");
+    setPrepareError(undefined);
     try {
       const result = await prepareDevice(workspace, deviceId);
       const outcome = result && typeof result === "object"
@@ -455,15 +454,13 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
           /^HARMONY_SIGNING_(CONFIG_REQUIRED|PROFILE_(?:BUNDLE_MISMATCH|DEVICE_NOT_COVERED|EXPIRED)|CERT_PROFILE_MISMATCH)$/.test(outcome?.reason ?? "")) {
           setHarmonySigningOpen(true);
         }
-        throw new Error(localizeDeviceReason(outcome?.reason) || "准备失败。");
+        throw new Error(outcome?.reason || "准备失败。");
       }
       await refreshDevices();
       toast("设备已准备", "ok");
       if (inspecting) void inspectTree();
     } catch (reason) {
-      setPrepareError(reason instanceof Error
-        ? localizeDeviceReason(reason.message) || "准备失败。"
-        : "准备失败。");
+      setPrepareError({ deviceId, message: deviceErrorMessage(reason, selected, "准备失败。") });
     } finally {
       setPreparingId("");
     }
@@ -534,9 +531,7 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
       if (inspecting) void inspectTree();
       return true;
     } catch (reason) {
-      setFrameError(reason instanceof Error
-        ? localizeDeviceReason(reason.message) || "设备操作失败。"
-        : "设备操作失败。");
+      setFrameError(deviceErrorMessage(reason, selected, "设备操作失败。"));
       return false;
     } finally {
       setFrameBusy(false);
@@ -706,18 +701,21 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
             {state && <StatusDot tone={state.tone} label={state.label} title={state.detail} />}
           </div>
           <p className="devices-note">
-            {selected.ready
-              ? "执行器已准备，可以运行有授权 App 的工作区用例。"
-              : "这台设备还没有准备执行器。"}
+            {selected.launcherExited
+              ? "XCTest 启动进程已退出，请重新准备设备。"
+              : selected.ready
+                ? "执行器已准备，可以运行有授权 App 的工作区用例。"
+                : "这台设备还没有准备执行器。"}
           </p>
         </section>
         <section className="devices-section">
           <h3>代理与证书</h3>
           {(selected.proxy?.address || selected.proxy?.hint) && (
             <p className="devices-note">
-              {selected.proxy?.address && <>代理地址 <code>{selected.proxy.address}</code></>}
-              {selected.proxy?.address && selected.proxy?.hint && <br />}
-              {selected.proxy?.hint && <>代理提示 {selected.proxy.hint}</>}
+              {selected.proxy?.address && <>计划代理地址 <code>{selected.proxy.address}</code></>}
+              {selected.platform === "ios" && selected.kind === "physical" && selected.proxy?.address ? (
+                <><br />开始抓包时会自动配置 Wi-Fi 代理，再由手机发出探测请求，确认能否到达 Mac。</>
+              ) : selected.proxy?.hint && <><br />代理提示 {selected.proxy.hint}</>}
             </p>
           )}
           <div className="devices-inline">
@@ -1099,11 +1097,15 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
             </header>
 
             <div className="device-stage-notices">
-              {prepareError && (
+              {prepareError && prepareError.deviceId === selectedId ? (
                 <Banner tone="err" className="device-prepare-error">
-                  {prepareError}
+                  {prepareError.message}
                 </Banner>
-              )}
+              ) : selected?.launcherExited && !preparingId && !selected.occupiedBy ? (
+                <Banner tone="warn" className="device-prepare-error">
+                  XCTest 启动进程已退出，原会话已失效。点击「准备设备」重新启动执行器。
+                </Banner>
+              ) : null}
               {frameError && <Banner tone="err">{frameError}</Banner>}
             </div>
 
