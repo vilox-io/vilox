@@ -376,7 +376,7 @@ func (s *mcpConnection) callTool(ctx context.Context, name string, args map[stri
 	if err != nil {
 		return nil, err, nil, false
 	}
-	return body, nil, nil, mcpserver.NativeFailed(method, body)
+	return body, nil, nil, client.NativeFailed(method, body)
 }
 
 func mcpResult(value any, err error) map[string]any {

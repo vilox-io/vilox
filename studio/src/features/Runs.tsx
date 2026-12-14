@@ -47,6 +47,7 @@ import {
   rerunRun,
   runDeviceIds,
   runDuration,
+  runErrorCode,
   runFilePath,
   runPhaseLabel,
   runStartedAt,
@@ -887,24 +888,35 @@ function SystemAlertEvidence({ workspace, path }: { workspace: string; path: str
 function RunReason({
   cell,
   devices,
+  onOpenDevice,
 }: {
   cell: RunCell;
   devices: readonly RunDeviceSnapshot[];
+  onOpenDevice?: (deviceId: string) => void;
 }) {
   const reason = cell.reason;
   if (!reason) return null;
   const snapshotDevice = devices.find(device => device.deviceId === cell.deviceId);
-  const diagnostic = cell.status === "failed" || cell.status === "blocked"
-    ? iphoneDiagnostic(reason, snapshotDevice)
-    : undefined;
+  const code = runErrorCode(reason);
+  const signing = snapshotDevice?.platform === "harmony" && snapshotDevice.kind === "physical"
+    && (code === "HARMONY_SIGNING_CERT_PROFILE_MISMATCH" || code === "HARMONY_SIGNING_PROFILE_NOT_CONFIGURED");
+  const title = signing ? "HarmonyOS 签名诊断" : "iPhone 故障诊断";
+  const diagnostic = signing ? {
+    code,
+    stage: "本机加签",
+    summary: code === "HARMONY_SIGNING_CERT_PROFILE_MISMATCH"
+      ? "开发证书与描述文件授权的证书不匹配。"
+      : "该包名缺少调试描述文件。",
+    action: "在设备菜单中导入对应项目的 build-profile.json5。准备设备时选「导入执行器签名」，安装被测应用时选「导入应用签名」。",
+  } : iphoneDiagnostic(reason, snapshotDevice);
   if (!diagnostic) {
     return <p className="s4-detail-reason">{runReasonLabel(reason)}</p>;
   }
   return (
-    <section className="s4-iphone-diagnostic" aria-label="iPhone 故障诊断">
+    <section className="s4-iphone-diagnostic" aria-label={title}>
       <div className="s4-iphone-diagnostic-head">
         <TriangleAlert size={15} strokeWidth={1.75} aria-hidden="true" />
-        <strong>iPhone 故障诊断</strong>
+        <strong>{title}</strong>
         <span className="s4-iphone-diagnostic-stage">{diagnostic.stage}</span>
       </div>
       <dl className="s4-iphone-diagnostic-facts">
@@ -917,6 +929,9 @@ function RunReason({
           <dd>{diagnostic.action}</dd>
         </div>
       </dl>
+      {onOpenDevice && (
+        <Button size="sm" variant="secondary" onClick={() => onOpenDevice(cell.deviceId)}>打开这台设备</Button>
+      )}
       <div className="s4-iphone-diagnostic-code">
         <span>错误码</span>
         <code>{diagnostic.code}</code>
@@ -943,6 +958,7 @@ function RunDetail({
   onExportCell,
   exportBusy,
   onClose,
+  onOpenDevice,
   open = true,
 }: {
   workspace: string;
@@ -956,6 +972,7 @@ function RunDetail({
   onExportCell: () => void;
   exportBusy: boolean;
   onClose?: () => void;
+  onOpenDevice: (deviceId: string) => void;
   open?: boolean;
 }) {
   const { online } = useStudio();
@@ -1044,7 +1061,7 @@ function RunDetail({
             </label>
           )}
           {cell.evidenceIncomplete && <p className="s4-evidence-gap">本次证据不完整，详见对应步骤。</p>}
-          <RunReason cell={cell} devices={devices} />
+          <RunReason cell={cell} devices={devices} onOpenDevice={onOpenDevice} />
           {cell.status === "failed" && failedStep?.tree && devices.some(d => d.deviceId === cell.deviceId && d.platform === "ios") && (
             <SystemAlertEvidence
               key={failedStep.tree}
@@ -1836,6 +1853,7 @@ export default function RunsPage() {
             onExportCell={() => void handleExport(selectedCellWithTitle)}
             exportBusy={exportBusy}
             onClose={() => setDetailHidden(true)}
+            onOpenDevice={deviceId => navigate("devices", { deviceId })}
             open={!detailHidden}
           />
         ) : (

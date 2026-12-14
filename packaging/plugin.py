@@ -337,8 +337,7 @@ def _build_plugin(output, work, build_id, selection, sign_identity, without_ios_
         shutil.copytree(worker / name, runtime / 'worker' / name, symlinks=False)
     for name in ['package.json', 'package-lock.json']:
         shutil.copy2(worker / name, runtime / 'worker' / name)
-    for platform in ['ios', 'harmony']:
-        shutil.copytree(ROOT / 'device' / platform, runtime / 'templates' / platform, ignore=IGNORED)
+    shutil.copytree(ROOT / 'device/ios', runtime / 'templates/ios', ignore=IGNORED)
     native = runtime / 'native'
     native.mkdir()
     # Build the executor from this runtime's frozen source copy. Lab is a
@@ -397,7 +396,16 @@ def _build_plugin(output, work, build_id, selection, sign_identity, without_ios_
     if sys.platform == 'darwin':
         harmony_native = native / 'harmony'
         harmony_native.mkdir()
-        shutil.copytree(ROOT / 'device/harmony', work / 'device/harmony', ignore=IGNORED)
+        harmony_project = work / 'device/harmony'
+        shutil.copytree(ROOT / 'device/harmony', harmony_project, ignore=IGNORED)
+        # Export the unsigned source project before Hvigor writes local build state.
+        profile = json.loads((harmony_project / 'build-profile.json5').read_text())
+        if profile['app'].get('signingConfigs') or any(
+            path.suffix.lower() in {'.p12', '.p7b', '.cer', '.jks', '.keystore', '.pem', '.key'}
+            or path.name == 'material' for path in harmony_project.rglob('*')
+        ):
+            raise SystemExit('Use a clean HarmonyOS project without personal signing material')
+        shutil.make_archive(str(runtime / 'web/vilox-harmony'), 'zip', harmony_project.parent, 'harmony')
         ios_source = work / 'device/ios'
         shutil.copytree(ROOT / 'device/ios', ios_source, ignore=IGNORED)
         shutil.copytree(ROOT / 'scripts', work / 'scripts', ignore=IGNORED)

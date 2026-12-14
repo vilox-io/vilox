@@ -20,7 +20,7 @@ import (
 )
 
 func Handler(c *client.Client, origin, prefix string, assets fs.FS, screen http.Handler,
-	importHarmonySigning func(context.Context, string, providers.HarmonySigningConfig) error) (http.Handler, error) {
+	importHarmonySigning func(context.Context, string, string, providers.HarmonySigningConfig) error) (http.Handler, error) {
 	parsedOrigin, err := ParseOrigin(origin)
 	if err != nil {
 		return nil, err
@@ -39,6 +39,7 @@ func Handler(c *client.Client, origin, prefix string, assets fs.FS, screen http.
 		}
 		var input struct {
 			DeviceID string                         `json:"deviceId"`
+			BundleID string                         `json:"bundleId,omitempty"`
 			Signing  providers.HarmonySigningConfig `json:"signing"`
 		}
 		body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 64<<10))
@@ -47,7 +48,7 @@ func Handler(c *client.Client, origin, prefix string, assets fs.FS, screen http.
 			return
 		}
 		w.Header().Set("Cache-Control", "no-store")
-		if err := importHarmonySigning(r.Context(), input.DeviceID, input.Signing); err != nil {
+		if err := importHarmonySigning(r.Context(), input.DeviceID, input.BundleID, input.Signing); err != nil {
 			code, _, _ := strings.Cut(err.Error(), ":")
 			if !strings.HasPrefix(code, "HARMONY_") {
 				code = "HARMONY_SIGNING_IMPORT_FAILED"

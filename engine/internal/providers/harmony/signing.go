@@ -413,9 +413,9 @@ func harmonySigningGuidance(err error) error {
 	var guidance string
 	switch err.Error() {
 	case "HARMONY_SIGNING_CERT_PROFILE_MISMATCH":
-		guidance = "the certificate in certPath signs the HAP, but the selected .p7b authorizes a different development certificate. In AppGallery Connect, apply for this bundle's debug profile using the same debug certificate as certPath; do not generate a new key and CSR in DevEco. Then point harmony.profiles at the new .p7b in ~/.vilox/device-signing.json"
+		guidance = "the certificate in certPath signs the HAP, but the selected .p7b authorizes a different development certificate. In AppGallery Connect, apply for this bundle's debug profile using the same debug certificate as certPath; do not generate a new key and CSR in DevEco. Then import the new .p7b through the application signing entry, or point harmony.profiles at it in ~/.vilox/device-signing.json"
 	case "HARMONY_SIGNING_PROFILE_NOT_CONFIGURED":
-		guidance = "no debug profile is configured for this bundle. A HarmonyOS debug profile is per-bundle: register the bundle in AppGallery Connect, download its .p7b, and name it under harmony.profiles in ~/.vilox/device-signing.json"
+		guidance = "no debug profile is configured for this bundle. A HarmonyOS debug profile is per-bundle: register the bundle in AppGallery Connect, download its .p7b, and import it through the application signing entry or name it under harmony.profiles in ~/.vilox/device-signing.json"
 	case "HARMONY_SIGNING_KEYSTORE_PASSWORD_INVALID":
 		guidance = "the keystore password in ~/.vilox/device-signing.json does not match the .p12; correct storePassword"
 	case "HARMONY_SIGNING_KEY_PASSWORD_INVALID":
@@ -577,30 +577,14 @@ func (p *Provider) ImportExecutorSigning(ctx context.Context, device contracts.D
 	return nil
 }
 
-// signHAPsWithConfig signs each unsigned HAP in place using the profile the
-// configuration resolves for the HAP's own bundle. This is the shared signing
-// engine for both executor preparation and application-under-test installs:
-// the executor bundle resolves the operator's profile through the same
-// per-bundle selection as any application, so nothing here hard-codes which
-// bundle is being signed. The caller resolves the bundle once and every input
-// must carry that same bundle, because a single profile cannot authorize two.
-func (p *Provider) signHAPsWithConfig(ctx context.Context, config providers.HarmonySigningConfig, bundle, udid string, unsigned []string) error {
+// validateSigningMaterialForBundle verifies the selected .p7b against its
+// exact bundle, this device's UDID, validity, and the certificate that will
+// sign the HAP. It performs no signing write, so an application import can be
+// validated without substituting the executor HAP for that application.
+func validateSigningMaterialForBundle(ctx context.Context, java, tool string, config providers.HarmonySigningConfig, bundle, udid string) error {
 	profile := config.ResolveProfile(bundle)
 	if profile == "" {
-		// The application under test has no configured profile. This is the
-		// explicit operator-actionable answer: a HarmonyOS debug profile is
-		// per-bundle, so signing this application requires registering its
-		// bundle in AppGallery Connect and naming the resulting .p7b under
-		// harmony.profiles in ~/.vilox/device-signing.json.
 		return errors.New("HARMONY_SIGNING_PROFILE_NOT_CONFIGURED")
-	}
-	tool, err := p.hapSignTool()
-	if err != nil {
-		return err
-	}
-	java, err := javaTool()
-	if err != nil {
-		return err
 	}
 	verify, err := providers.Run(ctx, providers.Command{Tool: java, Args: []string{
 		"-jar", tool, "verify-profile", "-inFile", profile}, Timeout: time.Minute})
@@ -622,7 +606,67 @@ func (p *Provider) signHAPsWithConfig(ctx context.Context, config providers.Harm
 	if err = validateHarmonySigningProfile(document, bundle, udid); err != nil {
 		return err
 	}
-	if err = validateHarmonySigningCertificateMatch(config, document); err != nil {
+	return validateHarmonySigningCertificateMatch(config, document)
+}
+
+func (p *Provider) ImportAppSigning(ctx context.Context, device contracts.Device, bundle string, config providers.HarmonySigningConfig) error {
+	if device.Platform != "harmony" || device.Kind != "physical" {
+		return errors.New("HARMONY_SIGNING_PHYSICAL_DEVICE_REQUIRED")
+	}
+	udid := strings.TrimPrefix(device.PlatformIdentityRef, "harmony:")
+	if !hardwareUDID.MatchString(udid) {
+		return errors.New("HARMONY_HARDWARE_IDENTITY_REQUIRED")
+	}
+	config, err := providers.ValidateHarmonyAppSigningConfig(bundle, config)
+	if err != nil {
+		return err
+	}
+	tool, err := p.hapSignTool()
+	if err != nil {
+		return err
+	}
+	java, err := javaTool()
+	if err != nil {
+		return err
+	}
+	if err := validateSigningMaterialForBundle(ctx, java, tool, config, bundle, udid); err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := providers.SaveHarmonyAppSigningConfig(bundle, config); err != nil {
+		return errors.New("HARMONY_SIGNING_CONFIG_WRITE_FAILED")
+	}
+	return nil
+}
+
+// signHAPsWithConfig signs each unsigned HAP in place using the profile the
+// configuration resolves for the HAP's own bundle. This is the shared signing
+// engine for both executor preparation and application-under-test installs:
+// the executor bundle resolves the operator's profile through the same
+// per-bundle selection as any application, so nothing here hard-codes which
+// bundle is being signed. The caller resolves the bundle once and every input
+// must carry that same bundle, because a single profile cannot authorize two.
+func (p *Provider) signHAPsWithConfig(ctx context.Context, config providers.HarmonySigningConfig, bundle, udid string, unsigned []string) error {
+	profile := config.ResolveProfile(bundle)
+	if profile == "" {
+		// The application under test has no configured profile. This is the
+		// explicit operator-actionable answer: a HarmonyOS debug profile is
+		// per-bundle, so signing this application requires registering its
+		// bundle in AppGallery Connect and configuring the resulting .p7b
+		// through the application signing import or the legacy global document.
+		return errors.New("HARMONY_SIGNING_PROFILE_NOT_CONFIGURED")
+	}
+	tool, err := p.hapSignTool()
+	if err != nil {
+		return err
+	}
+	java, err := javaTool()
+	if err != nil {
+		return err
+	}
+	if err := validateSigningMaterialForBundle(ctx, java, tool, config, bundle, udid); err != nil {
 		return err
 	}
 	storePassword, err := harmonySigningPassword(config.StorePassword, config.MaterialDir)
@@ -654,7 +698,18 @@ func (p *Provider) signHAPsWithConfig(ctx context.Context, config providers.Harm
 			"-outFile", output,
 			"-compatibleVersion", compatible,
 		}
-		_, signErr := providers.Run(ctx, providers.Command{Tool: java, Args: args, Timeout: 2 * time.Minute})
+		// Java reads the argument file from the pipe. The process list must not
+		// contain the keystore or key password.
+		var inputArgs strings.Builder
+		escape := strings.NewReplacer(`\`, `\\`, `"`, `\"`, "\t", `\t`, "\r", `\r`, "\n", `\n`)
+		for _, arg := range args {
+			inputArgs.WriteByte('"')
+			inputArgs.WriteString(escape.Replace(arg))
+			inputArgs.WriteString("\"\n")
+		}
+		_, signErr := providers.Run(ctx, providers.Command{
+			Tool: java, Args: []string{"@/dev/stdin"}, Stdin: []byte(inputArgs.String()), Timeout: 2 * time.Minute,
+		})
 		if signErr != nil {
 			var command *providers.CommandError
 			diagnostics := []byte(nil)
@@ -724,7 +779,7 @@ func (p *Provider) signArtifactForInstall(ctx context.Context, d contracts.Devic
 	if err != nil {
 		return "", noop, errors.New("HARMONY_SIGNING_HAP_INVALID")
 	}
-	config, err := providers.LoadHarmonySigningConfig()
+	config, err := providers.LoadHarmonyAppSigningConfig(bundle)
 	if err != nil {
 		return "", noop, err
 	}

@@ -45,7 +45,8 @@ vilox device prepare --workspace WORKSPACE_ID --device-id DEVICE_ID
 ### `IOS_SIGNING_*` / `HARMONY_SIGNING_*`
 
 - iPhone 真机需要 Apple Development 证书和开发描述文件。遇到 `IOS_SIGNING_PROFILE_APP_ID_MISMATCH`，核对团队注册的明确 Runner Bundle ID。遇到 `IOS_SIGNING_PROFILE_DEVICE_NOT_COVERED`，核对目标 iPhone 的 UDID。[iPhone 签名步骤](device-signing-setup.md#part-1--ios-physical-device)
-- 鸿蒙真机首装在 Studio「设备 → 准备设备」导入 DevEco 项目根目录的 `build-profile.json5`。执行器的调试描述文件须覆盖该设备并匹配 `dev.vilox.mobile`。`HARMONY_SIGNING_CERT_PROFILE_MISMATCH` 表示证书和描述文件不配对。被测 App 另用与自身包名匹配的材料。[鸿蒙首装步骤](device-signing-setup.md#first-install-in-studio)
+- 鸿蒙真机首装在 Studio「设备 → 准备设备」导入 DevEco 项目根目录的 `build-profile.json5`。导入后的执行器身份独立保存在 `~/.vilox/harmony-runner-signing.json`，优先用于 `dev.vilox.mobile`；被测应用优先读 `~/.vilox/harmony-signing/<bundle>.json`，缺少该文件才回退 `~/.vilox/device-signing.json` 的全局 `harmony` 及其 `profiles`。
+- `HARMONY_SIGNING_CERT_PROFILE_MISMATCH` 表示本机选择的 `certPath` 叶子证书与所选 `.p7b` 内嵌开发证书不配对。该错配在签装前于 Mac 上检出，卸载设备上的旧包无效。用 AppGallery Connect 给同一证书和对应包名重新申请 debug profile，更新适用文件后重试。排查入口是错误里的稳定 code/message、本机对应签名 JSON 的路径与字段、以及[鸿蒙签名材料读取顺序](device-signing-setup.md#where-vilox-reads-harmonyos-signing-material)。[鸿蒙首装步骤](device-signing-setup.md#first-install-in-studio)
 
 ### `IOS_RUNNER_AUTOMATION_MODE_TIMEOUT`
 

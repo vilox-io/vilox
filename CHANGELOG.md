@@ -7,6 +7,8 @@
 - Let local UI tests opt out of workspace proxy setup with `network.proxyOptional`. A device batch shares one proxy when any test needs capture or a mock scene is active.
 - Align landscape screenshots and tap verification on iPhone. Surface system alerts recorded at a failed step.
 - Show the running Engine and selected runtime build IDs. Release the Engine lock when launching background tools such as ADB.
+- Download the HarmonyOS executor project in Studio and import separate DevEco identities for each app.
+- Report unsuccessful device preparation, device actions and recording saves through the CLI exit status.
 
 ## 0.2.1
 

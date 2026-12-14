@@ -79,7 +79,7 @@ vilox --workspace WORKSPACE_ID device observe --device-id DEVICE_ID --tree true
 
 Vilox 发布未签名的 Android APK、鸿蒙 HAP 和 iOS 真机执行器。Android 准备设备时生成本机签名身份，鸿蒙和 iOS 真机使用设备所有者在 DevEco 或 Xcode 准备的开发材料。密钥保留在运行 Engine 的 Mac 上。
 
-鸿蒙真机首次使用时，可以在 Studio 选择设备，点击「准备设备」，导入 DevEco 项目的 `build-profile.json5`。Vilox 在本机验证并保存执行器签名配置，再签装发布包里的两个 HAP。iOS 及手动配置鸿蒙签名的步骤见[真机签名向导](device-signing-setup.md)。
+鸿蒙真机首次使用时，在 Studio 选择设备，点击「准备设备 → 下载执行器项目」。解压后用 DevEco 打开 `harmony` 目录并生成调试签名，再回到 Studio 导入项目根目录的 `build-profile.json5`。Vilox 在本机验证并保存执行器签名配置，再签装发布包里的两个 HAP。已签名的被测应用可以直接安装。未签名的应用在工作区配置包名后，使用设备菜单的「导入应用签名」选择该应用的 DevEco 配置。iOS 及手动配置鸿蒙签名的步骤见[真机签名向导](device-signing-setup.md)。
 
 手动配置写在 `~/.vilox/device-signing.json`（权限 0600）。Studio 导入的鸿蒙执行器配置单独保存，优先用于执行器：
 

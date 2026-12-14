@@ -252,6 +252,9 @@ func run() int {
 		}
 	}
 	fmt.Println(string(result))
+	if client.NativeFailed(method, result) {
+		return 69
+	}
 	return 0
 }
 

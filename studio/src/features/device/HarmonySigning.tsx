@@ -51,8 +51,9 @@ function isLocalAbsolute(path: string) {
   return path.startsWith("/") || path.startsWith("~/");
 }
 
-export function HarmonySigning({ deviceId, onClose, onImported }: {
+export function HarmonySigning({ deviceId, bundleId, onClose, onImported }: {
   deviceId: string;
+  bundleId?: string;
   onClose: () => void;
   onImported: () => void;
 }) {
@@ -81,8 +82,12 @@ export function HarmonySigning({ deviceId, onClose, onImported }: {
       const response = await fetch("/__vilox/harmony-signing", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ deviceId, signing: { ...signing, storeFile: resolve(signing.storeFile),
-          certPath: resolve(signing.certPath), profile: resolve(signing.profile) } }),
+        body: JSON.stringify({
+          deviceId,
+          ...(bundleId ? { bundleId } : {}),
+          signing: { ...signing, storeFile: resolve(signing.storeFile),
+            certPath: resolve(signing.certPath), profile: resolve(signing.profile) },
+        }),
       });
       if (!response.ok) throw new Error(localizeDeviceReason(await response.text()));
       onImported();
@@ -94,7 +99,7 @@ export function HarmonySigning({ deviceId, onClose, onImported }: {
   }
 
   return (
-    <Dialog open onClose={() => { if (!busy) onClose(); }} title="导入鸿蒙调试签名"
+    <Dialog open onClose={() => { if (!busy) onClose(); }} title={bundleId ? "导入应用签名" : "导入执行器签名"}
       footer={<>
         <Button variant="secondary" disabled={busy} onClick={onClose}>取消</Button>
         <Button variant="primary" type="submit" form="harmony-signing" disabled={!file || busy}>
@@ -102,7 +107,14 @@ export function HarmonySigning({ deviceId, onClose, onImported }: {
         </Button>
       </>}>
       <form id="harmony-signing" onSubmit={submit}>
-        <p>在 DevEco Studio 打开 Vilox 源码的 <code>device/harmony</code> 项目，连接这台真机。在 Project Structure → Signing Configs 勾选自动生成。若出现 Support HarmonyOS，也勾选后保存。</p>
+        {bundleId
+          ? <p>在 DevEco Studio 打开应用项目，连接这台真机。在 Project Structure → Signing Configs 为应用包名 <code>{bundleId}</code> 生成并保存调试签名。</p>
+          : (
+            <p>
+              <a href="/vilox-harmony.zip" download>下载执行器项目</a>，解压后用 DevEco Studio 打开 <code>harmony</code> 文件夹。
+              连接这台真机，在 Project Structure → Signing Configs 为 <code>dev.vilox.mobile</code> 勾选自动签名并保存。
+            </p>
+          )}
         <Field label="DevEco 项目的 build-profile.json5">
           <Input type="file" accept=".json5,.json" disabled={busy} onChange={event => {
             setFile(event.currentTarget.files?.[0]);

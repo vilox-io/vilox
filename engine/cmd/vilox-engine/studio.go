@@ -29,7 +29,7 @@ type studio struct {
 }
 
 func openStudio(c config, inherited *net.TCPListener, screen http.HandlerFunc,
-	importHarmonySigning func(context.Context, string, providers.HarmonySigningConfig) error) (_ *studio, result error) {
+	importHarmonySigning func(context.Context, string, string, providers.HarmonySigningConfig) error) (_ *studio, result error) {
 	if c.webAddress == "" {
 		return nil, nil
 	}

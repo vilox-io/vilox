@@ -186,6 +186,7 @@ interface DevicesPageProps {
 export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
   const {
     workspace,
+    workspaceInfo,
     devices,
     deviceFailures,
     online,
@@ -259,7 +260,7 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
     diagnostic: PrepareDiagnostic;
   }>();
   const [groupsOpen, setGroupsOpen] = useState(false);
-  const [harmonySigningOpen, setHarmonySigningOpen] = useState(false);
+  const [harmonySigning, setHarmonySigning] = useState<{ mode: "executor" } | { mode: "app"; bundleId: string }>();
   const [caBusy, setCaBusy] = useState(false);
   const [caError, setCAError] = useState("");
   const [recordingBusy, setRecordingBusy] = useState(false);
@@ -313,6 +314,7 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
   }, [initialDeviceId, selectedId, visibleDevices]);
 
   const selected = visibleDevices.find(device => device.deviceId === selectedId);
+  const harmonyAppBundle = workspaceInfo?.apps?.harmony?.trim() ?? "";
   const state = selected ? deviceStatus(selected) : undefined;
   const needsPrepare = selected?.state === "needsPrepare";
   const inspecting = inspectMode;
@@ -467,7 +469,7 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
         const code = reason.split(":", 1)[0].trim().toUpperCase();
         if (selected.platform === "harmony" && selected.kind === "physical"
           && shouldOpenHarmonySigning(code)) {
-          setHarmonySigningOpen(true);
+          setHarmonySigning({ mode: "executor" });
         }
         throw new StudioError(code, reason);
       }
@@ -1119,8 +1121,13 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
                       disabledReason: selected ? undefined : "先选择设备",
                     },
                     ...(selected?.platform === "harmony" && selected.kind === "physical" ? [{
-                      label: "导入鸿蒙调试签名",
-                      onSelect: () => setHarmonySigningOpen(true),
+                      label: "导入执行器签名",
+                      onSelect: () => setHarmonySigning({ mode: "executor" }),
+                      disabledReason: !online ? "等待 Engine 连接" : preparingId ? "设备正在准备" : undefined,
+                    }] : []),
+                    ...(selected?.platform === "harmony" && selected.kind === "physical" && harmonyAppBundle ? [{
+                      label: `导入应用签名（${harmonyAppBundle}）`,
+                      onSelect: () => setHarmonySigning({ mode: "app", bundleId: harmonyAppBundle }),
                       disabledReason: !online ? "等待 Engine 连接" : preparingId ? "设备正在准备" : undefined,
                     }] : []),
                     {
@@ -1157,7 +1164,7 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
                     setAddOpen(true);
                   }}
                   onSigning={selected?.platform === "harmony" && selected.kind === "physical"
-                    ? () => setHarmonySigningOpen(true)
+                    ? () => setHarmonySigning({ mode: "executor" })
                     : undefined}
                 />
               ) : selected?.launcherExited && !preparingId && !selected.occupiedBy ? (
@@ -1299,12 +1306,21 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
       {groupsDrawer}
       {addDrawer}
       {detailDrawer}
-      {harmonySigningOpen && selected?.platform === "harmony" && selected.kind === "physical" && (
-        <HarmonySigning key={selected.deviceId} deviceId={selected.deviceId}
-          onClose={() => setHarmonySigningOpen(false)}
+      {harmonySigning && selected?.platform === "harmony" && selected.kind === "physical"
+        && (harmonySigning.mode !== "app" || harmonySigning.bundleId === harmonyAppBundle) && (
+        <HarmonySigning
+          key={`${workspace}:${selected.deviceId}:${harmonySigning.mode}:${harmonySigning.mode === "app" ? harmonySigning.bundleId : ""}`}
+          deviceId={selected.deviceId}
+          bundleId={harmonySigning.mode === "app" ? harmonySigning.bundleId : undefined}
+          onClose={() => setHarmonySigning(undefined)}
           onImported={() => {
-            setHarmonySigningOpen(false);
-            toast("鸿蒙调试签名已导入", "ok");
+            const mode = harmonySigning.mode;
+            setHarmonySigning(undefined);
+            if (mode === "app") {
+              toast("应用签名已导入", "ok");
+              return;
+            }
+            toast("执行器签名已导入", "ok");
             void performPrepare();
           }} />
       )}

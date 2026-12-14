@@ -96,7 +96,9 @@ vilox run import --file path/to/run.vilox.zip
 
 ## 退出码
 
-错误输出是 JSON（`error.code` + `message`），退出码按错误分类：64 是用法/参数类，77 是权限类（`FORBIDDEN`/`HUMAN_REQUIRED`），130 是取消，69/70/75 是 Engine 与运行状态类。完整错误码见 [troubleshooting.md](troubleshooting.md)。
+RPC、传输和参数错误的输出是 JSON（`error.code` + `message`），退出码按错误分类：64 是用法/参数类，77 是权限类（`FORBIDDEN`/`HUMAN_REQUIRED`），130 是取消，69/70/75 是 Engine 与运行状态类。完整错误码见 [troubleshooting.md](troubleshooting.md)。
+
+`device prepare`、`device act` 和 `case record stop` 的操作级失败仍可能是成功的 RPC 响应。CLI 会原样输出结果 JSON，不会将其改写成 `error` 对象；随后返回 69。对于前两者，`ok` 不为 `true`（包括带 `reason` 的 `{"ok":false}`）即为失败；对于 `case record stop`，结果缺少非空 `path` 即为失败。脚本应检查退出码，需要读取原因时再解析标准输出。
 
 ## MCP
 
@@ -115,6 +117,8 @@ vilox mcp
 ```
 
 `action` 是方法去掉资源前缀后的名字（如 `vilox_case` 的 `record.start`）；同一 MCP 连接会复用最近传入的 `workspaceId`，不用每次重复。每个工具输入 schema 里的 `oneOf` 按 action 给出各自的参数契约。
+
+`device.prepare`、`device.act` 和 `case.record.stop` 使用与 CLI 相同的失败判定。操作级失败时，MCP 结果的 `isError` 为 `true`，同时保留原始结果：`content` 的文本块包含原 JSON，JSON 合法时 `structuredContent` 也包含同一个对象（例如 `{"ok":false,"reason":"..."}`）。因此宿主既可按 `isError` 判败，也可读取结构化诊断。普通 RPC 错误仍以 MCP 错误或 `isError:true` 的错误内容返回，失败条件不同但都不会被当作成功。
 
 ### 接入 Codex
 
