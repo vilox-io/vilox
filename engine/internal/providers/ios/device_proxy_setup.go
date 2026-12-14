@@ -1059,7 +1059,9 @@ func verifyProxyNetwork(page providers.RawObservation, ssid string, editor bool)
 	if observed == "" || ssid == "" {
 		return errProxyNetworkUnverified
 	}
-	if observed != ssid {
+	// iOS can omit trailing spaces in both navigation titles. The selected
+	// network row and saved proxy state still use the exact SSID.
+	if observed != ssid && observed != strings.TrimRight(ssid, " ") {
 		return errProxyNetworkChanged
 	}
 	return nil

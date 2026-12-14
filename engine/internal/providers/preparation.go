@@ -13,9 +13,22 @@ type PreparationAdapter interface {
 }
 
 type PreparationResult struct {
-	Device    contracts.Device
-	Binding   map[string]any
-	Resources []contracts.ResourceClosure
+	Device       contracts.Device
+	Binding      map[string]any
+	Resources    []contracts.ResourceClosure
+	LauncherExit LauncherExit
+}
+
+// LauncherExit is set only when the execution session depends on the host launcher.
+type LauncherExit <-chan struct{}
+
+func (exit LauncherExit) Closed() bool {
+	select {
+	case <-exit:
+		return true
+	default:
+		return false
+	}
 }
 
 func AddStep(r *contracts.PreparationRecord, kind string, kinds ...string) {

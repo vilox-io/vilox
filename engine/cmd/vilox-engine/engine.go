@@ -224,6 +224,8 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 	n.Descriptors = protocolSources
 	defer func() { result = errors.Join(result, n.Close()) }()
 	n.ProxyPlatforms = providersByPlatform
+	n.LiveDevice = a.LiveDevice
+	n.AcquireDevice = a.AcquireDevice
 	n.NativeSequence = a.NextNativeSequence
 	a.SetProxyPlanner(func(device contracts.Device) (contracts.DeviceProxy, bool) {
 		proxy, err := n.DeviceProxyPlan(device)
@@ -378,8 +380,9 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 }
 
 func shutdownEngine(ctx context.Context, orch *orchestrator.Orchestrator, n *netplane.Netplane, processes *providers.ManagedProcesses, db *store.Store) error {
-	processErr := processes.StopAll(ctx)
-	macErr := netplane.RestoreMacSystemProxy(ctx, db.Root)
 	runErr := orch.Close(ctx)
-	return errors.Join(processErr, macErr, runErr, n.Close())
+	macErr := netplane.RestoreMacSystemProxy(ctx, db.Root)
+	// Restoring a physical device's Wi-Fi proxy still needs its live runner.
+	captureErr := n.Close()
+	return errors.Join(runErr, macErr, captureErr, processes.StopAll(ctx))
 }

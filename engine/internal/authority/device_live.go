@@ -66,10 +66,6 @@ func (a *Authority) Devices(ctx context.Context) (DeviceList, error) {
 	a.mu.Unlock()
 	for _, device := range devices {
 		owner := occupied[device.DeviceID]
-		a.mu.Lock()
-		prepared, preparedHere := a.prepared[device.DeviceID]
-		a.mu.Unlock()
-		ready := preparedHere && prepared.matches(device) && prepared.SessionID != ""
 		proxy := device.Proxy
 		if proxy.Address == "" {
 			if planned, ok := a.captureProxyPlan(device); ok {
@@ -82,6 +78,11 @@ func (a *Authority) Devices(ctx context.Context) (DeviceList, error) {
 			}
 			device.Readiness["ca"] = caProbe(ctx, device)
 		}
+		a.mu.Lock()
+		prepared, found := a.prepared[device.DeviceID]
+		a.mu.Unlock()
+		matches := found && prepared.matches(device)
+		launcherExited := matches && prepared.launcherExit.Closed()
 		out = append(out, DeviceSummary{
 			DeviceID:     device.DeviceID,
 			Name:         a.deviceName(device),
@@ -89,11 +90,11 @@ func (a *Authority) Devices(ctx context.Context) (DeviceList, error) {
 			Kind:         device.Kind,
 			Connection:   deviceConnection(device),
 			OSVersion:    device.OSVersion,
-			State:        deviceState(device, owner.Owner),
+			State:        deviceState(device, owner.Owner, launcherExited),
 			OccupiedBy:   owner.Owner,
 			OccupiedRun:  owner.Run,
 			OccupiedCase: owner.CasePath,
-			Ready:        ready,
+			Ready:        matches && !launcherExited && prepared.SessionID != "",
 			Proxy:        proxy,
 			CA:           device.Readiness["ca"],
 		})
@@ -117,9 +118,31 @@ func (a *Authority) captureProxyPlan(device contracts.Device) (contracts.DeviceP
 	return plan(device)
 }
 
+// Keep the original preparation input even after its execution session ends.
+func (a *Authority) activePreparedLocked(id string) (preparedSession, bool) {
+	prepared, ok := a.prepared[id]
+	return prepared, ok && !prepared.launcherExit.Closed()
+}
+
 // ADB and HDC forwards belong to the particular target used by prepare.
 func (prepared preparedSession) matches(device contracts.Device) bool {
 	return prepared.PlatformIdentityRef == device.PlatformIdentityRef && prepared.DebugTarget == device.DebugTarget
+}
+
+// ExitedRunPreparation identifies a terminated launcher only between attempts
+// of a run that still holds this device. LiveDevice keeps the old session hidden.
+func (a *Authority) ExitedRunPreparation(device contracts.Device) string {
+	owner := a.occupancy.WriteOwner(device.DeviceID)
+	if owner.Run == "" || owner.CaseID != "" {
+		return ""
+	}
+	a.mu.Lock()
+	prepared, ok := a.prepared[device.DeviceID]
+	a.mu.Unlock()
+	if !ok || !prepared.matches(device) || !prepared.launcherExit.Closed() {
+		return ""
+	}
+	return prepared.PreparationID
 }
 
 // LiveDevice resolves one device from the current discovery result and merges
@@ -139,7 +162,7 @@ func (a *Authority) LiveDevice(ctx context.Context, id string) (contracts.Device
 			continue
 		}
 		a.mu.Lock()
-		prepared, ok := a.prepared[id]
+		prepared, ok := a.activePreparedLocked(id)
 		a.mu.Unlock()
 		if ok && prepared.matches(device) {
 			device.SessionID = prepared.SessionID
@@ -214,7 +237,7 @@ func (a *Authority) AnySessionHeld() bool {
 func (a *Authority) ReplacePreparedSession(device contracts.Device, hello contracts.NativeHello) (contracts.Device, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	prepared, ok := a.prepared[device.DeviceID]
+	prepared, ok := a.activePreparedLocked(device.DeviceID)
 	if !ok || prepared.SessionID == "" {
 		return contracts.Device{}, errors.New("DEVICE_NOT_PREPARED")
 	}
@@ -236,7 +259,7 @@ func (a *Authority) ReplacePreparedSession(device contracts.Device, hello contra
 func (a *Authority) NextNativeSequence(deviceID string) (string, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	device, ok := a.prepared[deviceID]
+	device, ok := a.activePreparedLocked(deviceID)
 	if !ok || device.SessionID == "" {
 		return "", errors.New("DEVICE_NOT_PREPARED")
 	}
@@ -398,11 +421,11 @@ func deviceConnection(device contracts.Device) string {
 	return "usb"
 }
 
-func deviceState(device contracts.Device, owner string) string {
+func deviceState(device contracts.Device, owner string, launcherExited bool) string {
 	if owner != "" {
 		return "running"
 	}
-	if readiness, ok := device.Readiness["debug"]; ok && readiness.Status == "needs_setup" {
+	if launcherExited || device.Readiness["debug"].Status == "needs_setup" {
 		return "needsPrepare"
 	}
 	return "idle"

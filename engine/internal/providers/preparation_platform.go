@@ -101,9 +101,14 @@ func (p *PlatformProvider) ConnectPrepared(ctx context.Context, r contracts.Prep
 	readiness, stopReadiness := context.WithCancelCause(ctx)
 	defer stopReadiness(nil)
 	launcherExited := errors.New("NATIVE_LAUNCHER_EXITED_BEFORE_HELLO")
+	var launcherExit LauncherExit
 	for _, resource := range r.Resources {
 		if resource.Kind == "native_launcher" {
 			exited := p.Registry.Processes.ExitSignal(ProcessKey(r))
+			// A physical iPhone can keep the Runner process alive after xcodebuild ends its XCTest session.
+			if device.Platform == "ios" && device.Kind == "physical" {
+				launcherExit = exited
+			}
 			go func() {
 				select {
 				case <-exited:
@@ -236,11 +241,15 @@ func (p *PlatformProvider) ConnectPrepared(ctx context.Context, r contracts.Prep
 			return PreparationResult{Binding: binding}, errors.New("NATIVE_CONFIGURATION_SOURCE_REQUIRED")
 		}
 	}
+	if launcherExit.Closed() {
+		return PreparationResult{Binding: binding}, ErrNativeExecutionStopped
+	}
+	agent.launcherExit = launcherExit
 	if err = p.Registry.Bind(next, agent); err != nil {
 		return PreparationResult{Binding: binding}, err
 	}
 	keep = true
-	return PreparationResult{Device: next, Binding: binding, Resources: FinishedResources(r, index)}, nil
+	return PreparationResult{Device: next, Binding: binding, Resources: FinishedResources(r, index), LauncherExit: launcherExit}, nil
 }
 
 // SystemConfigurationApps declares configuration applications whose native

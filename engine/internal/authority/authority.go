@@ -12,7 +12,8 @@ import (
 
 type preparedSession struct {
 	contracts.Device
-	input providers.Preparation
+	input        providers.Preparation
+	launcherExit providers.LauncherExit
 }
 
 // Authority is the Engine's device and App control surface. Devices are read

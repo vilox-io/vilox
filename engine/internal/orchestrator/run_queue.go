@@ -711,14 +711,8 @@ func (o *Orchestrator) executeQueuedCell(ctx context.Context, item *queuedCell) 
 	}
 }
 
-// recoverRunDevice probes the prepared runner's control channel before an
-// attempt starts and rebuilds it once if the transport proves the runner
-// dead. The probe is the session-less hello: it answers whether the runner
-// process is alive without depending on the very session identity a rebuild
-// will replace. Anything other than a transport fingerprint — a protocol
-// refusal, a live runner in a stopped state — is the runner answering, and
-// the attempt proceeds against it exactly as before; rebuilding there would
-// hide a real defect.
+// Between attempts the batch can replace a runner whose launcher exited or
+// whose control transport proved it dead. A missing session alone proves neither.
 func (o *Orchestrator) recoverRunDevice(ctx context.Context, deviceID string) (contracts.Device, error) {
 	lock := o.Authority.PrepareLock(deviceID)
 	lock.Lock()
@@ -727,25 +721,33 @@ func (o *Orchestrator) recoverRunDevice(ctx context.Context, deviceID string) (c
 		lock.Unlock()
 		return contracts.Device{}, err
 	}
-	if live.Platform != "ios" || live.Kind != "physical" || live.SessionID == "" {
-		lock.Unlock()
-		return live, nil
+	var probeErr error
+	var exitedID string
+	if providers.SupportsRunnerRecovery(live) {
+		provider, ok := o.Providers[live.Platform].(interface {
+			ProbeControl(context.Context, contracts.Device) error
+		})
+		if ok && live.SessionID != "" {
+			probeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+			probeErr = provider.ProbeControl(probeCtx, live)
+			cancel()
+		}
+		exitedID = o.Authority.ExitedRunPreparation(live)
 	}
-	provider, ok := o.Providers[live.Platform].(interface {
-		ProbeControl(context.Context, contracts.Device) error
-	})
-	if !ok {
-		lock.Unlock()
-		return live, nil
-	}
-	probeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	probeErr := provider.ProbeControl(probeCtx, live)
-	cancel()
 	lock.Unlock()
-	if probeErr == nil || !providers.RunnerDeathTransport(probeErr) {
+	var cause string
+	switch {
+	case exitedID != "":
+		cause = "NATIVE_LAUNCHER_EXITED"
+	case live.SessionID == "":
+		return contracts.Device{}, errors.New("DEVICE_NOT_PREPARED: prepare this device on the devices page first")
+	case providers.RunnerDeathTransport(probeErr):
+		exitedID = live.PreparationID
+		cause = operationFailure(probeErr)
+	default:
 		return live, nil
 	}
-	slog.WarnContext(ctx, "runner_death_detected", "deviceId", deviceID, "preparationId", live.PreparationID, "stage", "run_boundary", "causes", operationFailure(probeErr))
+	slog.WarnContext(ctx, "runner_death_detected", "deviceId", deviceID, "preparationId", exitedID, "stage", "run_boundary", "causes", cause)
 	slog.InfoContext(ctx, "reprepare_started", "deviceId", deviceID, "stage", "run_boundary")
 	device, err := o.Authority.ReprepareHeld(ctx, live)
 	if err != nil {

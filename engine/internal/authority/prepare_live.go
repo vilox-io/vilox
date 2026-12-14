@@ -108,6 +108,7 @@ func (a *Authority) prepareDeviceLocked(ctx context.Context, id string, preparat
 			return providers.Prepared{}, err
 		}
 	}
+	var launcherExit providers.LauncherExit
 	for index := range record.Steps {
 		step := record.Steps[index].Kind
 		a.emitPreparation(preparation.WorkspaceID, id, step, false, nil)
@@ -119,6 +120,7 @@ func (a *Authority) prepareDeviceLocked(ctx context.Context, id string, preparat
 		a.emitPreparation(preparation.WorkspaceID, id, step, true, nil)
 		if result.Device.DeviceID != "" {
 			record.CandidateDevice = result.Device
+			launcherExit = result.LauncherExit
 		}
 		for key, value := range result.Binding {
 			record.Bindings[key] = value
@@ -131,7 +133,7 @@ func (a *Authority) prepareDeviceLocked(ctx context.Context, id string, preparat
 		directories.CompletePreparation(id, record.PreparationID)
 	}
 	a.mu.Lock()
-	a.prepared[id] = preparedSession{Device: prepared.Device, input: preparation}
+	a.prepared[id] = preparedSession{Device: prepared.Device, input: preparation, launcherExit: launcherExit}
 	a.mu.Unlock()
 	return prepared, nil
 }

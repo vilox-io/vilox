@@ -86,6 +86,8 @@ type Agent struct {
 	// xctestrun environment, and never logged; empty means the listener does
 	// not authenticate (loopback-only carriers such as the iOS simulator).
 	AccessToken string
+	// Reject new lookups after launcher exit without interrupting in-flight inputs.
+	launcherExit LauncherExit
 }
 
 // The endpoint is derived by the platform adapter from an owned debug forward
@@ -703,7 +705,7 @@ func (r *AgentRegistry) Get(d contracts.Device) (*Agent, error) {
 	r.mu.RLock()
 	a := r.agents[d.DeviceID]
 	r.mu.RUnlock()
-	if a == nil {
+	if a == nil || a.launcherExit.Closed() {
 		return nil, ErrNativeBindingUnavailable
 	}
 	return a, nil

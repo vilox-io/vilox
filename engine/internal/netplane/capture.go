@@ -677,7 +677,7 @@ func (n *Netplane) stopDeviceLocked(ctx context.Context, deviceID, workspace str
 		if ownerKind == captureOwnerManual && device.OwnerKind == captureOwnerStudio && device.OwnerID != "" {
 			return fmt.Errorf("CAPTURE_OWNER_CONFLICT: device %s %s", deviceID, captureOwnerFact(device))
 		}
-		return n.stopDeviceProxy(ctx, device, reason)
+		return n.stopExplicitDevice(ctx, device)
 	}
 	switch ownerKind {
 	case captureOwnerRun:
@@ -724,7 +724,32 @@ func (n *Netplane) stopDeviceLocked(ctx context.Context, deviceID, workspace str
 			return nil
 		}
 	}
+	if reason == captureStopRequested && ownerKind != captureOwnerRun {
+		n.capture.mu.Unlock()
+		return n.stopExplicitDevice(ctx, device)
+	}
 	return n.releaseCaptureDeviceLocked(ctx, device, reason)
+}
+
+// The per-device capture lock still serializes starts and stops. Take the
+// iPhone write hold before detaching the endpoint or opening Settings.
+func (n *Netplane) stopExplicitDevice(ctx context.Context, device *captureDevice) error {
+	d := device.Device
+	if device.DeviceSet && d.Platform == "ios" && d.Kind == "physical" {
+		if n.AcquireDevice == nil {
+			return errors.New("NETPLANE_UNAVAILABLE")
+		}
+		release, err := n.AcquireDevice(d.DeviceID, "capture.stop")
+		if err != nil {
+			return err
+		}
+		defer release()
+	}
+	if !device.Active {
+		return n.stopDeviceProxy(ctx, device, captureStopRequested)
+	}
+	n.capture.mu.Lock()
+	return n.releaseCaptureDeviceLocked(ctx, device, captureStopRequested)
 }
 
 func (n *Netplane) releaseCaptureDeviceLocked(ctx context.Context, device *captureDevice, reason captureStopReason) error {
@@ -785,6 +810,25 @@ func (n *Netplane) stopMacProxy(ctx context.Context, key string, ep *captureEndp
 }
 
 func (n *Netplane) clearDeviceProxy(ctx context.Context, device contracts.Device, address string) error {
+	if device.Platform == "ios" && device.Kind == "physical" {
+		// A pending WLAN change can outlive the runner that saved it. Resolve
+		// the current session before allocating its first cleanup sequence.
+		if n.LiveDevice == nil {
+			return errors.New("IOS_PROXY_DEVICE_NOT_PREPARED")
+		}
+		live, err := n.LiveDevice(ctx, device.DeviceID)
+		if err != nil {
+			return err
+		}
+		if live.DeviceID != device.DeviceID || live.PlatformIdentityRef != device.PlatformIdentityRef ||
+			live.Platform != device.Platform || live.Kind != device.Kind {
+			return errors.New("CAPTURE_DEVICE_CONFLICT: proxy cleanup device identity changed")
+		}
+		if live.SessionID == "" {
+			return errors.New("IOS_PROXY_DEVICE_NOT_PREPARED")
+		}
+		device = live
+	}
 	if provider := n.proxyProvider(device.Platform); provider != nil {
 		if sequenced, ok := provider.(interface {
 			ClearDeviceProxyWithSequence(context.Context, contracts.Device, string, string, func(deviceID string) (string, error)) error

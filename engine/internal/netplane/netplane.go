@@ -27,6 +27,8 @@ type Netplane struct {
 	Descriptors     DescriptorProvider
 	AppCommit       func(deviceID string) string
 	Descriptor      func(ctx context.Context, workspace, appCommit string) (string, error)
+	LiveDevice      func(ctx context.Context, deviceID string) (contracts.Device, error)
+	AcquireDevice   func(deviceID, owner string) (func(), error)
 	NativeSequence  func(deviceID string) (string, error)
 	ProxyPlatforms  map[string]providers.Provider
 	descriptorMu    sync.Mutex
