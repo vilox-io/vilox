@@ -5,7 +5,7 @@
   "nativeProtocolVersion": "2.0.0",
   "files": {
     "contracts/generated/operations.md": "f0729229401aa2c2614c91ec2cb88e4b29f1c8616dd4dd2ac142e88e04f27ffe",
-    "engine/contracts/generated.go": "a593904dc2d853cd7a7df1ebde8d03af7f1d0056dee0887747342c86294a891b",
+    "engine/contracts/generated.go": "fdaa5bb374a78b48a1978a69144a1dced38231e23720288ddc63165ecd822419",
     "engine/contracts/schema.json": "12b082da12f31cdaa723797fa41c8bebbcaceb4e4ce03f841edb7c3bf1c4e42b",
     "contracts/generated/protocol.ts": "382d26776f35e433c3fc135d29b00f5d0ca0947033697ed133d2950e895f061b",
     "contracts/generated/schema.json": "12b082da12f31cdaa723797fa41c8bebbcaceb4e4ce03f841edb7c3bf1c4e42b",
@@ -19,10 +19,10 @@
     "device/ios/Shared/schema.json": "cb3f1d2311a4bfcf57366e80e6661033ca3b3861ab6c1cdf404ca95c09dd1f01",
     "device/harmony/entry/src/main/ets/protocol/Generated.ets": "6538f3bf2ebc1b1b8bd02c436b3af423b8d9252398ff420a2d2f12e26e25ddd6",
     "device/harmony/entry/src/main/resources/rawfile/schema.json": "cb3f1d2311a4bfcf57366e80e6661033ca3b3861ab6c1cdf404ca95c09dd1f01",
-    "device/android/app/src/main/java/dev/vilox/mobile/NativeIdentity.kt": "60872bf99b72cf9f26a3138229e59cdd1247a41fbfc3ff45d452a8c11e95c5da",
+    "device/android/app/src/main/java/dev/vilox/mobile/NativeIdentity.kt": "69a9bcf22bac85d6d5db42e5190495e90ba86aa7cc91e138a8cab445f5ae92b5",
     "device/ios/Shared/NativeIdentity.swift": "586639d59ef69d4e2d79534f842c20edc1babf13f81ea5f96f40d2a193cfb871",
     "device/harmony/entry/src/main/ets/native/NativeIdentity.ets": "01930637d86d0e066a163fbdd1164e1cd127b2e78b7b23aa784c3a6a541e178a",
-    "device/android/app/executor-version.properties": "831d78a308e5d134bf9be2288aff6a74e9f8f45e3bc60cf89e9e6a80617f1b09",
-    "contracts/generated/native-source-manifest.json": "1f20cbaf03a87f810af6b402979e67c3b1c838e19523e2fda5f31cd7dc32a7af"
+    "device/android/app/executor-version.properties": "147b4016f9aace11ad0fa20a8488519c892898a403ddeed1afcbb0dbbc3a19f6",
+    "contracts/generated/native-source-manifest.json": "23d8646dd19a1dc8b6da2a23cca1b0767851782661d4ddafd3a1cf853703e19e"
   }
 }

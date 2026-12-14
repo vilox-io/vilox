@@ -2,6 +2,7 @@
 
 ## 0.2.1
 
+- On Android, wait for a covered target when the requested swipe would move it farther out of reach.
 - Discover nearby iPhones over wireless in Studio. Distinguish pairing, XCTest
   runner, and Wi-Fi proxy failures, and tear down the proxy through the live
   iPhone session.

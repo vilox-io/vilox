@@ -64,6 +64,7 @@ internal class NativeAct(private val driver: ActDriver, private val now: () -> L
         var scrollInputAttempts = 0L
         var scrollInputsCompleted = 0L
         var lastScrollFrame: JSONObject? = null
+        var coveredScrollTarget: TouchRect? = null
         var scrollBaseline: ScrollObservation? = null
         var noNewObservationRounds = 0
         var terminalFailure: String? = null
@@ -315,6 +316,7 @@ internal class NativeAct(private val driver: ActDriver, private val now: () -> L
                 .put("inputAttemptCount", scrollInputAttempts).put("inputCount", scrollInputsCompleted)
                 .put("inputCountBasis", "completed_swipe_calls").put("decision", "error")
             lastScrollFrame = summary
+            coveredScrollTarget = null
             try {
                 val until = JSONObject(requireNotNull(request.action.until).toString())
                 val selector = request.target?.selector?.let { ancestor ->
@@ -344,7 +346,11 @@ internal class NativeAct(private val driver: ActDriver, private val now: () -> L
                     val reachable = geometry.target(box)
                     summary.put("effectiveRect", JSONArray(reachable.toArray().toList())).put("decision", "satisfied")
                     ActTarget(frame, node, null, reachable)
-                } catch (_: IllegalArgumentException) { summary.put("decision", "continue"); null } // No uncovered owned intersection.
+                } catch (_: IllegalArgumentException) {
+                    coveredScrollTarget = box
+                    summary.put("decision", "covered")
+                    null
+                }
             } finally { Log.i("ViloxTiming", summary.toString()) }
         }
         fun scrollVisibility(initial: ActFrame, waitForForeground: Boolean = false): ScrollVisibility {
@@ -661,6 +667,29 @@ internal class NativeAct(private val driver: ActDriver, private val now: () -> L
                                 Ready(searchFrame, next) else ready(searchFrame, inputTarget!!, true, waitForForeground = false, stabilize = false)
                             chosen = resolved.target; searchFrame = resolved.frame
                             targetInfo = chosen?.info()
+                            continue
+                        }
+                        // The destination is already in the viewport. A swipe away from
+                        // the reachable region would discard it, so wait for the cover
+                        // to change. A swipe toward the region (e.g. above an IME) is valid.
+                        val covered = coveredScrollTarget
+                        val region = requireNotNull(chosen!!.bounds)
+                        val movesAway = covered != null && when (request.action.direction) {
+                            "up" -> covered.bottom <= region.top
+                            "down" -> covered.top >= region.bottom
+                            "left" -> covered.right <= region.left
+                            "right" -> covered.left >= region.right
+                            else -> false
+                        }
+                        if (movesAway) {
+                            readiness("target_covered", searchFrame, first = chosen)
+                            try {
+                                driver.awaitChange(searchFrame.generation, deadline, ::check)
+                                searchFrame = sample(true)
+                            } catch (error: NativeActAbort) {
+                                if (error.code == "TIMEOUT") throw NativeActAbort("TARGET_COVERED")
+                                throw error
+                            }
                             continue
                         }
                         val observed = scrollObservation(chosen!!)
