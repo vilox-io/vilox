@@ -55,22 +55,20 @@ func (p *Provider) finishWLANSave(ctx context.Context, d contracts.Device) error
 	}
 	switch state {
 	case "Connected":
-		if err := p.verifyWLANPhone(ctx, d); err != nil {
-			return err
-		}
 	case "Offline":
-		connection, err := p.ConnectWirelessDebug(ctx, d.DebugTarget)
-		if err != nil {
+		if err := p.connectWirelessCarrier(ctx, d.DebugTarget); err != nil {
 			return err
-		}
-		if connection.Identity != d.PlatformIdentityRef {
-			return errors.New("HARMONY_WIRELESS_HARDWARE_MISMATCH")
 		}
 		slog.InfoContext(ctx, "harmony WLAN save switched HDC link", "deviceId", d.DeviceID)
 	case "Unauthorized":
 		return errors.New("HARMONY_WIRELESS_AUTHORIZATION_REQUIRED")
 	default:
 		return errors.New("HARMONY_WLAN_TRANSITION_NOT_OBSERVED")
+	}
+	// The target is already selected. Verify the exact phone on the live
+	// carrier before republishing ports, without probing unrelated devices.
+	if err := p.verifyWLANPhone(ctx, d); err != nil {
+		return err
 	}
 	if d.PreparationID == "" {
 		return nil

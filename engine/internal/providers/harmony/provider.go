@@ -59,7 +59,7 @@ func word(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\\''") + 
 // AAMS rejects overlapping UiTestKit connections on one device. Serialize HDC
 // layout dumps from editor capture and the WLAN dialog watcher independently
 // for each target. An interrupted HDC command may still be exiting on device.
-func (p *Provider) acquireLayoutDump(ctx context.Context, d contracts.Device) (func(), error) {
+func (p *Provider) layoutDumpGate(d contracts.Device) chan struct{} {
 	key := d.DebugTarget
 	p.dumpMu.Lock()
 	if p.dumpGates == nil {
@@ -71,6 +71,11 @@ func (p *Provider) acquireLayoutDump(ctx context.Context, d contracts.Device) (f
 		p.dumpGates[key] = gate
 	}
 	p.dumpMu.Unlock()
+	return gate
+}
+
+func (p *Provider) acquireLayoutDump(ctx context.Context, d contracts.Device) (func(), error) {
+	gate := p.layoutDumpGate(d)
 	select {
 	case gate <- struct{}{}:
 		if err := ctx.Err(); err != nil {

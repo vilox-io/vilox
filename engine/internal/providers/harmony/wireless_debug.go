@@ -135,32 +135,34 @@ func hdcWirelessEndpoint(target string) (string, bool, error) {
 	return net.JoinHostPort(ip.String(), port), ip.IsLoopback(), nil
 }
 
-func (p *Provider) ConnectWirelessDebug(ctx context.Context, target string) (providers.WirelessDebugConnection, error) {
+func (p *Provider) connectWirelessCarrier(ctx context.Context, target string) error {
 	if !providers.WirelessNetworkAddress(target) {
-		return providers.WirelessDebugConnection{}, &providers.WirelessDebugError{Code: "EXPLICIT_REMOTE_NETWORK_ENDPOINT_REQUIRED"}
+		return &providers.WirelessDebugError{Code: "EXPLICIT_REMOTE_NETWORK_ENDPOINT_REQUIRED"}
 	}
 	if err := ctx.Err(); err != nil {
-		return providers.WirelessDebugConnection{}, &providers.WirelessDebugError{Code: "HARMONY_WIRELESS_CONNECT_NOT_DISPATCHED", Cause: err}
-	}
-	failure := func(err error) (providers.WirelessDebugConnection, error) {
-		return providers.WirelessDebugConnection{}, &providers.WirelessDebugError{Code: "HARMONY_WIRELESS_CONNECTION_INVALID", Dispatched: true, Cause: err}
+		return &providers.WirelessDebugError{Code: "HARMONY_WIRELESS_CONNECT_NOT_DISPATCHED", Cause: err}
 	}
 	// tmode can restart/disconnect the source. Only connect to an explicitly
 	// enabled remote TCP endpoint; no mode changes, removal or fallback occur.
 	_, connectErr := providers.Run(ctx, providers.Command{Tool: p.Tool, Args: []string{"tconn", target}, Timeout: 30 * time.Second})
 	// Read the resulting authorization fact once, without dispatching another
 	// connection when the device is still waiting for system trust.
-	inventory, _, inventoryErr := p.hdcInventory(ctx)
-	if inventoryErr == nil {
-		for _, unavailable := range inventory.Failures {
-			if unavailable.DebugTarget == target && unavailable.Code == "HARMONY_TARGET_UNAUTHORIZED" {
-				return providers.WirelessDebugConnection{}, &providers.WirelessDebugError{Code: "HARMONY_WIRELESS_AUTHORIZATION_REQUIRED", Dispatched: true,
-					Cause: errors.Join(connectErr, errors.New(unavailable.Code))}
-			}
-		}
+	state, err := p.hdcTCPTargetState(ctx, target)
+	if state == "Unauthorized" {
+		return &providers.WirelessDebugError{Code: "HARMONY_WIRELESS_AUTHORIZATION_REQUIRED", Dispatched: true, Cause: connectErr}
 	}
-	if err := errors.Join(connectErr, inventoryErr); err != nil {
-		return failure(err)
+	if err != nil || state != "Connected" {
+		return &providers.WirelessDebugError{Code: "HARMONY_WIRELESS_CONNECTION_INVALID", Dispatched: true, Cause: errors.Join(connectErr, err)}
+	}
+	return nil
+}
+
+func (p *Provider) ConnectWirelessDebug(ctx context.Context, target string) (providers.WirelessDebugConnection, error) {
+	if err := p.connectWirelessCarrier(ctx, target); err != nil {
+		return providers.WirelessDebugConnection{}, err
+	}
+	failure := func(err error) (providers.WirelessDebugConnection, error) {
+		return providers.WirelessDebugConnection{}, &providers.WirelessDebugError{Code: "HARMONY_WIRELESS_CONNECTION_INVALID", Dispatched: true, Cause: err}
 	}
 	// Discover resolves the hardware UDID for each connected carrier. Use
 	// that same observation instead of opening another shell after tconn.

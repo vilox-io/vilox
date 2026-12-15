@@ -568,7 +568,7 @@ func (o *Orchestrator) appOperation(ctx context.Context, c *cellRun, operation s
 	if operation == "launch" && c.acceptsDeclaredDialogs() {
 		watchCtx, stopWatch := context.WithCancel(stepCtx)
 		defer stopWatch()
-		go c.answerSystemDialogsDuring(watchCtx)
+		go c.answerSystemDialogsDuring(watchCtx, true)
 	}
 	executeStarted := time.Now()
 	outcome := c.executeCommand(stepCtx, command, c.appID)
@@ -767,7 +767,7 @@ func (c *cellRun) executeActCommand(ctx context.Context, command contracts.Nativ
 	if c.watchCaptureWarning() {
 		watchCtx, stopWatch := context.WithCancel(ctx)
 		defer stopWatch()
-		go c.answerSystemDialogsDuring(watchCtx)
+		go c.answerSystemDialogsDuring(watchCtx, false)
 	}
 	reply, err := c.provider.Execute(ctx, c.device, command)
 	if err != nil {

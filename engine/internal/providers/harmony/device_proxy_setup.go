@@ -244,6 +244,10 @@ func (p *Provider) settingsTree(ctx context.Context, d contracts.Device) ([]wlan
 	if err != nil {
 		return nil, err
 	}
+	return p.dumpSettingsTree(ctx, d, release)
+}
+
+func (p *Provider) dumpSettingsTree(ctx context.Context, d contracts.Device, release func()) ([]wlanNode, error) {
 	remote := fmt.Sprintf("/data/local/tmp/vilox-settings-tree-%d.json", time.Now().UnixNano())
 	// dumpLayout can return after creating the empty file but before its writer
 	// publishes the JSON in one write. Wait only for that write, never reissue
@@ -407,7 +411,15 @@ func (p *Provider) DismissSystemDialog(ctx context.Context, d contracts.Device, 
 // AnswerDeclaredSystemDialogs reads one foreground frame and answers a matching
 // dialog while the native lane is busy. Its caller owns the next observation.
 func (p *Provider) AnswerDeclaredSystemDialogs(ctx context.Context, d contracts.Device) (bool, error) {
-	nodes, err := p.settingsTree(ctx, d)
+	// An optional dialog scan must not queue ahead of the editor's next
+	// readback. An occupied dump slot means this scan has no observation.
+	gate := p.layoutDumpGate(d)
+	select {
+	case gate <- struct{}{}:
+	default:
+		return false, nil
+	}
+	nodes, err := p.dumpSettingsTree(ctx, d, func() { <-gate })
 	if err != nil {
 		return false, err
 	}

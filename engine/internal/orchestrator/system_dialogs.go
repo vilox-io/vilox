@@ -264,18 +264,22 @@ func (c *cellRun) watchCaptureWarning() bool {
 	return c.acceptsDeclaredDialogs() && c.o.Net.DeviceProxy(c.device.DeviceID) != ""
 }
 
-func (c *cellRun) answerSystemDialogsDuring(ctx context.Context) {
+func (c *cellRun) answerSystemDialogsDuring(ctx context.Context, onLaunch bool) {
 	shell, shellCapable := c.provider.(interface {
 		AnswerDeclaredSystemDialogs(context.Context, contracts.Device) (bool, error)
 	})
 	if !shellCapable {
 		return
 	}
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		default:
+	// Inspect immediately at launch. For actions use the existing scan
+	// cadence so quick inputs can finish without a competing shell dump.
+	for first := true; ctx.Err() == nil; first = false {
+		if !first || !onLaunch {
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(400 * time.Millisecond):
+			}
 		}
 		answered, err := shell.AnswerDeclaredSystemDialogs(ctx, c.device)
 		switch {
@@ -287,11 +291,6 @@ func (c *cellRun) answerSystemDialogsDuring(ctx context.Context) {
 		case answered:
 			slog.InfoContext(ctx, "system dialog watch answered a popup",
 				"runId", c.runID)
-		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(400 * time.Millisecond):
 		}
 	}
 }
