@@ -145,7 +145,7 @@ func (p *Provider) clearPhysicalWLANProxy(ctx context.Context, d contracts.Devic
 		return err
 	}
 	defer p.leaveSettings(ctx, d)
-	network, err := p.openConnectedNetworkDetail(ctx, d)
+	network, nodes, err := p.openConnectedNetworkDetail(ctx, d)
 	if err != nil {
 		return fmt.Errorf("HARMONY_PROXY_NETWORK_UNVERIFIED: %w", err)
 	}
@@ -157,7 +157,7 @@ func (p *Provider) clearPhysicalWLANProxy(ctx context.Context, d contracts.Devic
 	if err != nil {
 		return err
 	}
-	current, err := p.openWLANProxy(ctx, d)
+	current, err := p.openWLANProxy(ctx, d, nodes)
 	if err != nil {
 		return fmt.Errorf("HARMONY_PROXY_VALUE_UNVERIFIED: %w", err)
 	}

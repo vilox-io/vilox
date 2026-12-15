@@ -71,6 +71,27 @@ def write_archive(runtime, archive):
                         tar.addfile(info, stream)
 
 
+def require_release_executors(sizes):
+    # Local builds can deliberately omit physical iOS. The GitHub download
+    # must include the binaries referenced by both test descriptors.
+    required = [
+        "native/vilox-device.apk",
+        "native/harmony/entry-default-unsigned.hap",
+        "native/harmony/entry-ohosTest-unsigned.hap",
+    ]
+    for target, sdk in (("physical", "iphoneos"), ("simulator", "iphonesimulator")):
+        root = f"native/ios-{target}"
+        app = f"{root}/Debug-{sdk}/ViloxAutomation-Runner.app"
+        required.extend([
+            f"{root}/vilox-{target}.xctestrun",
+            f"{app}/ViloxAutomation-Runner",
+            f"{app}/PlugIns/ViloxAutomation.xctest/ViloxAutomation",
+        ])
+    missing = [name for name in required if sizes.get(name, 0) <= 0]
+    if missing:
+        raise SystemExit("Missing or empty release executor files: " + ", ".join(missing))
+
+
 def validate_runtime(runtime, manifest):
     files = manifest.get("files")
     if not isinstance(files, dict) or not files:
@@ -95,6 +116,7 @@ def validate_runtime(runtime, manifest):
         expected[name] = entry["size"]
     if observed != expected:
         raise SystemExit("Runtime file inventory differs from its manifest")
+    require_release_executors(observed)
 
 
 def sign(key, message, signature):
@@ -234,6 +256,7 @@ def verify_release(args):
     if digest(archive) != sha256:
         raise SystemExit("Release archive SHA-256 verification failed")
     with tarfile.open(archive, mode="r:gz") as bundle:
+        require_release_executors({entry.name: entry.size for entry in bundle if entry.isfile()})
         member = bundle.getmember("manifest.json")
         if not member.isfile():
             raise SystemExit("Release archive has no ordinary runtime manifest")
