@@ -9,6 +9,10 @@ import (
 // RawObservation is the strict native observe reply. Combined reads share
 // a capture sequence, but the tree and pixels are sampled sequentially.
 type RawObservation struct {
+	ResponseWaitMs   int64  `json:"-"`
+	ResponseBytes    int64  `json:"-"`
+	ResponseLength   int64  `json:"-"`
+	ResponseStage    string `json:"-"`
 	ScreenReadMs     *int64 `json:"screenReadMs,omitempty"`
 	ScreenEncodeMs   *int64 `json:"screenEncodeMs,omitempty"`
 	ResponseReadMs   int64  `json:"-"`

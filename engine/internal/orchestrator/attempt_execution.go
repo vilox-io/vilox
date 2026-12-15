@@ -53,6 +53,7 @@ type cellRun struct {
 	appPath       string
 	ensureCapture func(context.Context) (string, error)
 	attemptID     string
+	execution     context.Context
 	mu            sync.Mutex
 	nextStep      int
 	failures      map[int]attemptFailure
@@ -137,8 +138,6 @@ func (o *Orchestrator) ExecuteCell(ctx context.Context, job CellJob) error {
 			slog.Warn("start run device log attempt", "runId", c.runID, "caseId", job.Cell.CaseID(), "deviceId", c.device.DeviceID, "error", err)
 		}
 	}
-	o.stepTraces.Store(attemptID, c)
-	defer o.stepTraces.Delete(attemptID)
 
 	status, reason := rundir.StatusBlocked, ""
 	defer func() {
@@ -195,6 +194,9 @@ func (o *Orchestrator) ExecuteCell(ctx context.Context, job CellJob) error {
 	timeout := cellTimeout(c.test)
 	execution, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
+	c.execution = execution
+	o.stepTraces.Store(attemptID, c)
+	defer o.stepTraces.Delete(attemptID)
 	result, executeErr := o.Workers.ExecuteAttempt(execution, c.definition, c.workspaceID, c.inputsRoot, c.test.TestID, attemptID,
 		c.device.DeviceID, c.device.Platform, c.device.Kind, timeout)
 	if errors.Is(executeErr, workersup.ErrWorkerTimedOut) {

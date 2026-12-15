@@ -1,17 +1,10 @@
 import { useMemo, useState } from "react";
 import { ChevronDown, ChevronRight, Download, Search } from "lucide-react";
 import type { RunAttachment, RunCell } from "../run-submission";
-import { cellDirectory } from "../run-submission";
+import { cellDirectory, formatSize } from "../run-submission";
 import { Button, Dialog, Input, Skeleton } from "../ui";
 import { downloadEngineFile } from "../report-download";
 import { useEngineFile } from "./RunTrace";
-
-function formatSize(bytes?: number) {
-  if (bytes === undefined) return "";
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
 
 const RASTER_TYPES = new Set([
   "image/png",

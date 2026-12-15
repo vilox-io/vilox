@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { ArrowDown, ArrowUp, CircleAlert, CircleCheck, CircleDashed, CircleSlash, CircleX } from "lucide-react";
 import { localizeDeviceReason } from "../device-state";
 import type { RunAssertion, RunAttachment, RunStep } from "../run-submission";
-import { assertionFailureLabel, formatDuration, runErrorCode } from "../run-submission";
+import { assertionFailureLabel, formatDuration, formatSize, runErrorCode } from "../run-submission";
 import { Badge, EmptyState, Skeleton } from "../ui";
 import { readEngineBlob, readEngineText } from "../report-download";
 import "./run-evidence.css";
@@ -58,6 +58,33 @@ export function useEngineFile(
     };
   }, [workspace, path, kind, blobType]);
   return state;
+}
+
+function TransferSummary({ transfers }: { transfers: NonNullable<RunStep["transfers"]> }) {
+  const last = transfers[transfers.length - 1];
+  const wait = transfers.reduce((total, item) => total + item.waitMs, 0);
+  const read = transfers.reduce((total, item) => total + item.readMs, 0);
+  const bytes = transfers.reduce((total, item) => total + item.receivedBytes, 0);
+  const reason = {
+    headers: "响应头未到达",
+    headersStalled: "等待响应头超时",
+    body: "响应体未收完",
+    bodyStalled: "响应体接收停滞",
+    decode: "响应解析失败",
+    complete: "",
+  }[last.stage];
+  return (
+    <span className="s4-step-review s4-step-transfer">
+      {transfers.length > 1 && <span>{transfers.length} 次观察合计</span>}
+      <span>等待响应 {formatDuration(wait)}</span>
+      <span>接收 {formatDuration(read)}</span>
+      <span>{formatSize(bytes)}</span>
+      {reason && <span className="s4-step-error">
+        {reason}
+        {last.expectedBytes > 0 && ` · 已收 ${formatSize(last.receivedBytes)} / ${formatSize(last.expectedBytes)}`}
+      </span>}
+    </span>
+  );
 }
 
 function stepTone(status: string) {
@@ -324,6 +351,9 @@ export function RunTrace({
                       <code>{evidence}</code>
                     </span>
                   )}
+                  {step.transfers?.length && (selected || step.status === "failed") ? (
+                    <TransferSummary transfers={step.transfers} />
+                  ) : null}
                   {step.review && (
                     <span className="s4-step-review">
                       AI 等待 {formatDuration(step.review.durationMs)}{step.review.failed ? " · 请求失败" : ""}

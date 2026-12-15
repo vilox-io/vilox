@@ -193,17 +193,14 @@ func (p *Provider) keyboardVisible(ctx context.Context, d contracts.Device) (*bo
 
 func (p *Provider) Observe(ctx context.Context, d contracts.Device, projection contracts.ObservationProjection, options providers.CaptureOptions) (providers.RawObservation, error) {
 	hasTree := contracts.ObservationHasTree(projection)
-	if hasTree {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, providers.NativeReadTimeout)
-		defer cancel()
-	}
 	observation, err := p.PlatformProvider.Observe(ctx, d, projection, options)
 	observation.KeyboardVisible = nil
 	if err != nil || !hasTree || !options.Keyboard {
 		return observation, err
 	}
-	observation.KeyboardVisible, err = p.keyboardVisible(ctx, d)
+	keyboardCtx, cancel := context.WithTimeout(ctx, providers.NativeReadTimeout)
+	defer cancel()
+	observation.KeyboardVisible, err = p.keyboardVisible(keyboardCtx, d)
 	return observation, err
 }
 

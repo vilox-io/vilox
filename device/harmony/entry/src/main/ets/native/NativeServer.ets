@@ -1,5 +1,6 @@
 import socket from '@ohos.net.socket';
 import util from '@ohos.util';
+import zlib from '@ohos.zlib';
 import systemDateTime from '@ohos.systemDateTime';
 import { BusinessError } from '@ohos.base';
 import { NativeCommand, NativeActRequest } from '../protocol/Generated';
@@ -117,17 +118,36 @@ export class NativeServer {
       await closePromise;
     };
     diagnostic('accepted');
-    const respond = async (status: string, result: Object, keep: boolean): Promise<void> => {
+    const respond = async (status: string, result: Object, keep: boolean, deflate: boolean = false): Promise<void> => {
       const body = JSON.stringify(result);
-      const length = new util.TextEncoder().encodeInto(body).length;
+      const encoder = new util.TextEncoder();
+      const raw = encoder.encodeInto(body);
+      let payload = raw;
+      let encoding = '';
+      if (deflate && raw.length >= 16384) {
+        const zip = zlib.createZipSync();
+        const output = new ArrayBuffer(await zip.compressBound(raw.length));
+        const info = await zip.compress2(output, raw.buffer, zlib.CompressLevel.COMPRESS_LEVEL_BEST_SPEED, raw.length);
+        if (info.status !== zlib.ReturnStatus.OK) { throw new Error('NATIVE_RESPONSE_COMPRESSION_FAILED'); }
+        payload = new Uint8Array(output, 0, info.destLen);
+        encoding = 'Content-Encoding: deflate\r\n';
+      }
+      const header = encoder.encodeInto('HTTP/1.1 ' + status + '\r\nContent-Type: application/json\r\n' + encoding +
+        'Content-Length: ' + String(payload.length) + '\r\nConnection: ' + (keep ? 'keep-alive' : 'close') + '\r\n\r\n');
+      const response = new Uint8Array(header.length + payload.length);
+      response.set(header);
+      response.set(payload, header.length);
       if (closeEventObserved || closeRequested) {
         diagnostic('response_not_sent_closed');
         throw new Error('NATIVE_RESPONSE_CONNECTION_CLOSED');
       }
+      if (method === 'observe') {
+        console.info('VILOX_OBSERVATION_BYTES sequence=' + String(requestSequence) +
+          ' json=' + String(raw.length) + ' wire=' + String(payload.length));
+      }
       sendStarted = true; sendCompleted = false; diagnostic('response_send_started');
       try {
-        await connection.send({ data: 'HTTP/1.1 ' + status + '\r\nContent-Type: application/json\r\nContent-Length: ' + String(length) +
-          '\r\nConnection: ' + (keep ? 'keep-alive' : 'close') + '\r\n\r\n' + body });
+        await connection.send({ data: response.buffer });
         sendCompleted = true; diagnostic('response_send_completed');
       } catch (error) { diagnostic('response_send_failed', error as BusinessError); throw error as Error; }
     };
@@ -146,11 +166,13 @@ export class NativeServer {
         let size: number | undefined;
         let readLifetime: string | undefined;
         let connectionClose = false;
+        let deflate = false;
         for (let i = 1; i < headers.length; i++) {
           const colon = headers[i].indexOf(':');
           if (colon <= 0) { throw new Error('request header malformed'); }
           const key = headers[i].slice(0, colon).toLowerCase();
           const value = headers[i].slice(colon + 1).trim();
+          if (key === 'accept-encoding' && value.toLowerCase() === 'deflate') { deflate = true; }
           if (key === 'transfer-encoding') { throw new Error('transfer encoding unsupported'); }
           if (key === 'content-length') {
             if (size !== undefined || !/^[0-9]+$/.test(value)) { throw new Error('request duplicate/invalid length'); }
@@ -190,7 +212,7 @@ export class NativeServer {
         this.handle(first[1], body, current).then(async (result: Object) => {
           if (current) { current(); }
           stage = RequestStage.Send;
-          await respond('200 OK', result, keep);
+          await respond('200 OK', result, keep, method === 'observe' && deflate);
           if (!keep || unavailable) { await close(); }
         }).catch(async (error: Error) => {
           if (error instanceof NativeReadAbandoned) { await close(); return; }

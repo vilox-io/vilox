@@ -1,3 +1,19 @@
+.s4-step-transfer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px var(--s3);
+  min-width: 0;
+}
+
+.s4-step-transfer > span:not(.s4-step-error) {
+  white-space: nowrap;
+}
+
+.s4-step-transfer > .s4-step-error {
+  flex-basis: 100%;
+  margin-left: 0;
+}
+
 .s4-step-diagnosis {
   display: grid;
   gap: var(--s1);

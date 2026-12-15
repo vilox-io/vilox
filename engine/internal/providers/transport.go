@@ -2,6 +2,7 @@ package providers
 
 import (
 	"bytes"
+	"compress/zlib"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -26,9 +27,24 @@ import (
 	"time"
 )
 
-// Native reads have one end-to-end deadline, including platform metadata.
-// A caller's earlier deadline always wins.
+// An observation may use the caller's remaining budget while data flows.
+// An unbounded caller still receives the default read deadline.
 const NativeReadTimeout = 10 * time.Second
+
+// A request-scoped timer cannot leak a socket deadline into a reused HTTP
+// connection. A stalled read never replays the request.
+type progressReader struct {
+	io.Reader
+	timer *time.Timer
+}
+
+func (r progressReader) Read(p []byte) (int, error) {
+	n, err := r.Reader.Read(p)
+	if n > 0 && err == nil && r.timer.Stop() {
+		r.timer.Reset(NativeReadTimeout)
+	}
+	return n, err
+}
 
 // TransportError reports observed request writes, not a guessed SDK result.
 // An interrupted write is never retried by the transport.
@@ -282,6 +298,9 @@ func (a *Agent) Call(ctx context.Context, method string, in, out any) error {
 	}
 	r.GetBody = nil
 	r.Header.Set("Content-Type", "application/json")
+	if method == "observe" {
+		r.Header.Set("Accept-Encoding", "deflate")
+	}
 	if a.AccessToken != "" {
 		r.Header.Set("X-Vilox-Runner-Token", a.AccessToken)
 	}
@@ -309,7 +328,29 @@ func (a *Agent) Call(ctx context.Context, method string, in, out any) error {
 	} else if read {
 		client = a.Read
 	}
+	observation, observing := out.(*RawObservation)
+	var progress *time.Timer
+	var stalled error
+	if observing && method == "observe" {
+		// A single deadline still bounds the case, assertion or manual read.
+		// Within it bound the wait for headers and each gap in the body.
+		var cancel context.CancelCauseFunc
+		ctx, cancel = context.WithCancelCause(r.Context())
+		defer cancel(nil)
+		r = r.WithContext(ctx)
+		stalled = fmt.Errorf("NATIVE_OBSERVATION_STALLED: %w", context.DeadlineExceeded)
+		progress = time.AfterFunc(NativeReadTimeout, func() { cancel(stalled) })
+		defer progress.Stop()
+		observation.ResponseStage = "headers"
+	}
+	requested := time.Now()
 	resp, e := client.Do(r)
+	if progress != nil {
+		observation.ResponseWaitMs = time.Since(requested).Milliseconds()
+		if e != nil && context.Cause(ctx) == stalled {
+			observation.ResponseStage = "headersStalled"
+		}
+	}
 	if e != nil {
 		// Classify the failure stage in the cause chain so the Engine log
 		// separates resolution, dial refusal, cancellation, and a dropped
@@ -318,6 +359,8 @@ func (a *Agent) Call(ctx context.Context, method string, in, out any) error {
 		var resolution *EndpointResolutionError
 		var dialFailure *CarrierDialError
 		switch {
+		case ctx.Err() != nil:
+			cause = context.Cause(ctx)
 		case errors.As(e, &resolution), errors.As(e, &dialFailure):
 			// Already stage-classified by the resolving dialer.
 		case errors.Is(e, context.Canceled) || errors.Is(e, context.DeadlineExceeded):
@@ -340,12 +383,32 @@ func (a *Agent) Call(ctx context.Context, method string, in, out any) error {
 	}
 	readStarted := time.Now()
 	readBody := executiontrace.Stage(ctx, "native.response_body")
-	body, e := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	var reader io.Reader = resp.Body
+	if progress != nil {
+		observation.ResponseStage = "body"
+		observation.ResponseLength = resp.ContentLength
+		if progress.Stop() {
+			progress.Reset(NativeReadTimeout)
+		}
+		reader = progressReader{Reader: resp.Body, timer: progress}
+	}
+	body, e := io.ReadAll(io.LimitReader(reader, limit+1))
 	readMs := time.Since(readStarted).Milliseconds()
 	readBody()
+	if progress != nil {
+		progress.Stop()
+		observation.ResponseReadMs = readMs
+		observation.ResponseBytes = int64(len(body))
+		if context.Cause(ctx) == stalled {
+			observation.ResponseStage = "bodyStalled"
+		}
+	}
 	if e != nil {
-		// The request reached the peer; losing the response stream is the
-		// runner's side of the session breaking, never a dial problem.
+		slog.WarnContext(ctx, "native response body interrupted", "deviceId", a.DeviceID, "method", method,
+			"expectedBytes", resp.ContentLength, "receivedBytes", len(body), "readMs", readMs, "context", context.Cause(ctx))
+		if ctx.Err() != nil {
+			return fail(observationTransportFailed, &TransportError{Written: true, Cause: context.Cause(ctx)})
+		}
 		return fail(observationTransportFailed, &TransportError{Written: true, Cause: &SessionBrokenError{Cause: e}})
 	}
 	if int64(len(body)) > limit {
@@ -376,8 +439,26 @@ func (a *Agent) Call(ctx context.Context, method string, in, out any) error {
 		"candidate":   "NativeCandidate",
 		"app-context": "NativeAppContext",
 	}[method]
+	if progress != nil {
+		observation.ResponseStage = "decode"
+	}
 	decodeStarted := time.Now()
 	defer executiontrace.Stage(ctx, "native.validate_decode")()
+	if method == "observe" && resp.Header.Get("Content-Encoding") == "deflate" {
+		wireBytes := len(body)
+		compressed, err := zlib.NewReader(bytes.NewReader(body))
+		if err != nil {
+			return fail(observationDecodeFailed, err)
+		}
+		body, err = io.ReadAll(io.LimitReader(compressed, limit+1))
+		if err = errors.Join(err, compressed.Close()); err != nil {
+			return fail(observationDecodeFailed, err)
+		}
+		if int64(len(body)) > limit {
+			return fail(observationResponseInvalid, &ProtocolError{Code: "NATIVE_RESPONSE_TOO_LARGE"})
+		}
+		slog.DebugContext(ctx, "native observation transfer", "deviceId", a.DeviceID, "wireBytes", wireBytes, "jsonBytes", len(body), "readMs", readMs)
+	}
 	if shape != "" && contracts.Validate(shape, json.RawMessage(body)) != nil {
 		return fail(observationValidationFailed, &ProtocolError{Code: "NATIVE_RESPONSE_SHAPE_INVALID"})
 	}
@@ -390,7 +471,8 @@ func (a *Agent) Call(ctx context.Context, method string, in, out any) error {
 	if decoder.Decode(new(any)) != io.EOF {
 		return fail(observationDecodeFailed, &ProtocolError{Code: "NATIVE_RESPONSE_TRAILING_DATA"})
 	}
-	if observation, ok := out.(*RawObservation); ok {
+	if observing {
+		observation.ResponseStage = "complete"
 		observation.ResponseReadMs = readMs
 		observation.ResponseDecodeMs = time.Since(decodeStarted).Milliseconds()
 	}

@@ -35,6 +35,13 @@ export interface RunAssertion {
 }
 
 export interface RunStep {
+  transfers?: {
+    stage: "headers" | "headersStalled" | "body" | "bodyStalled" | "decode" | "complete";
+    waitMs: number;
+    readMs: number;
+    receivedBytes: number;
+    expectedBytes: number;
+  }[];
   evidenceTiming?: { source: "operation" | "postOperation" | "checkedTree"; durationMs: number };
   review?: { startedAt: string; durationMs: number; failed: boolean; httpStatus?: number };
   attempt?: number;
@@ -163,6 +170,13 @@ export function deviceName(deviceId: string, devices: readonly (DeviceLike | Run
   return device && !("name" in device) && !device.model?.trim()
     ? `${deviceSummaryLine(device)} · ${name}`
     : name;
+}
+
+export function formatSize(bytes?: number) {
+  if (bytes === undefined) return "";
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
 export function formatDuration(ms?: number) {

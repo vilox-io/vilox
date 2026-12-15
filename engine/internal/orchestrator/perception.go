@@ -45,10 +45,23 @@ func settleObservationConflict(ctx context.Context, deadline time.Time, err erro
 	}
 }
 
+type transferKey struct{}
+
 func (c *cellRun) readFrame(ctx context.Context, projection contracts.ObservationProjection, options providers.CaptureOptions) (providers.RawObservation, error) {
 	started := time.Now()
 	raw, err := c.provider.Observe(ctx, c.device, projection, options)
 	c.recordObservationTiming(projection, started)
+	if raw.ResponseStage != "" {
+		if transfers, ok := ctx.Value(transferKey{}).(*[]rundir.ObservationTransfer); ok {
+			*transfers = append(*transfers, rundir.ObservationTransfer{
+				Stage: raw.ResponseStage, WaitMs: raw.ResponseWaitMs, ReadMs: raw.ResponseReadMs,
+				ReceivedBytes: raw.ResponseBytes, ExpectedBytes: raw.ResponseLength,
+			})
+		}
+		if c.cell != nil && c.cell.Run() != nil && raw.ResponseStage != "headers" && raw.ResponseStage != "headersStalled" {
+			c.cell.Run().RecordTiming(c.device.DeviceID, rundir.TimingResponseRead, raw.ResponseReadMs)
+		}
+	}
 	if err == nil && c.cell != nil && c.cell.Run() != nil {
 		run, device := c.cell.Run(), c.device.DeviceID
 		if raw.ScreenReadMs != nil {
@@ -57,7 +70,6 @@ func (c *cellRun) readFrame(ctx context.Context, projection contracts.Observatio
 		if raw.ScreenEncodeMs != nil {
 			run.RecordTiming(device, rundir.TimingScreenEncode, *raw.ScreenEncodeMs)
 		}
-		run.RecordTiming(device, rundir.TimingResponseRead, raw.ResponseReadMs)
 		run.RecordTiming(device, rundir.TimingResponseDecode, raw.ResponseDecodeMs)
 	}
 	return raw, err

@@ -74,7 +74,21 @@ func (o *Orchestrator) Op(ctx context.Context, principal authz.Principal, worksp
 	}
 	index := c.beginStep()
 	started := time.Now()
-	outcome := o.executeOperation(ctx, c, operation, params)
+	// Worker RPCs have their own cancellation context. Reattach the original
+	// case deadline to reads without interrupting already dispatched input.
+	opCtx := ctx
+	switch operation {
+	case "observe", "artifact.screenshot", "check.ui", "check.visual", "agent.check", "wait", "native.read":
+		deadline, _ := c.execution.Deadline()
+		bounded, cancel := context.WithDeadline(ctx, deadline)
+		defer cancel()
+		stop := context.AfterFunc(c.execution, cancel)
+		defer stop()
+		opCtx = bounded
+	}
+	var transfers []rundir.ObservationTransfer
+	outcome := o.executeOperation(context.WithValue(opCtx, transferKey{}, &transfers), c, operation, params)
+	outcome.Transfers = transfers
 	if stepErr := c.recordStep(ctx, index, operation, started, outcome); stepErr != nil {
 		outcome.Err = stepErr
 	}

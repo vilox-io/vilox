@@ -157,9 +157,20 @@ type StepEvidenceTiming struct {
 	DurationMs int64  `json:"durationMs"`
 }
 
+// ObservationTransfer describes the raw HTTP response before decompression.
+// WaitMs includes device work before headers arrive.
+type ObservationTransfer struct {
+	Stage         string `json:"stage"`
+	WaitMs        int64  `json:"waitMs"`
+	ReadMs        int64  `json:"readMs"`
+	ReceivedBytes int64  `json:"receivedBytes"`
+	ExpectedBytes int64  `json:"expectedBytes"`
+}
+
 // Step is one line of steps.jsonl.
 type Step struct {
-	EvidenceTiming *StepEvidenceTiming `json:"evidenceTiming,omitempty"`
+	Transfers      []ObservationTransfer `json:"transfers,omitempty"`
+	EvidenceTiming *StepEvidenceTiming   `json:"evidenceTiming,omitempty"`
 
 	Review         *Review    `json:"review,omitempty"`
 	Index          int        `json:"index"`
