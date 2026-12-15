@@ -22,6 +22,7 @@ import (
 // CellJob is one case × device unit handed to the step executor. The run
 // scheduler owns device queues and passes a device that is ready for input.
 type CellJob struct {
+	SceneRules    []netplane.Rule
 	Run           *rundir.Run
 	Cell          *rundir.Cell
 	Definition    workersup.Definition
@@ -181,7 +182,7 @@ func (o *Orchestrator) ExecuteCell(ctx context.Context, job CellJob) error {
 			c.caChecked = true
 		}
 		c.rules = rules
-		c.flowStartSeq = o.Net.BeginCaptureAttempt(c.workspaceID, c.device.DeviceID, c.attemptID, rules, c.archiveFlow)
+		c.flowStartSeq = o.Net.BeginCaptureAttempt(c.workspaceID, c.device.DeviceID, c.attemptID, rules, c.archiveFlow, job.SceneRules)
 	}
 	if err := c.prepare(ctx); err != nil {
 		reason = operationFailure(err)

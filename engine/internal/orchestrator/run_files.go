@@ -25,6 +25,7 @@ import (
 	"github.com/vilox-io/vilox/engine/contracts"
 	"github.com/vilox-io/vilox/engine/internal/casepkg"
 	"github.com/vilox-io/vilox/engine/internal/envvars"
+	"github.com/vilox-io/vilox/engine/internal/netplane"
 	"github.com/vilox-io/vilox/engine/internal/protocolsource"
 	"github.com/vilox-io/vilox/engine/internal/providers"
 	"github.com/vilox-io/vilox/engine/internal/rundir"
@@ -285,7 +286,10 @@ func (o *Orchestrator) StartFiles(ctx context.Context, workspace string, request
 	state := o.registerFileRun(workspace, run, definition)
 	o.runMu.Unlock()
 	if err = rundir.WriteBindings(run, bindings); err == nil {
-		err = archiveRunInputs(collectRoot, run, entries, definition)
+		err = archiveRunInputs(ctx, collectRoot, run, entries, definition)
+	}
+	if err == nil {
+		state.sceneRules, err = netplane.CompileScene(rundir.InputsWorkspaceRoot(run.Dir()))
 	}
 	if err != nil {
 		_ = state.finish(rundir.StatusFailed)
@@ -957,7 +961,7 @@ func runCaseSelector(item rundir.Case) string {
 // run's entries, keyed by workspace-relative path. After this point the run
 // record answers "what did we execute" on its own; nothing later reads the
 // live workspace to reconstruct the input.
-func archiveRunInputs(root string, run *rundir.Run, entries []string, definition workersup.Definition) error {
+func archiveRunInputs(ctx context.Context, root string, run *rundir.Run, entries []string, definition workersup.Definition) error {
 	if definition.SnapshotPath == "" {
 		return errors.New("RUN_INPUTS_SNAPSHOT_MISSING")
 	}
@@ -977,24 +981,44 @@ func archiveRunInputs(root string, run *rundir.Run, entries []string, definition
 	if err != nil {
 		return err
 	}
-	files := make([]rundir.InputsFile, 0, len(collection.Files))
+	sceneName, _ := run.Plan().Scene["name"].(string)
+	sceneFiles, err := netplane.RunSceneInputs(ctx, root, sceneName)
+	if err != nil {
+		return err
+	}
+	files := make([]rundir.InputsFile, 0, len(collection.Files)+len(sceneFiles))
+	write := func(name, source, kind string, data []byte) error {
+		if err := rundir.WriteInputsFile(run.Dir(), name, data); err != nil {
+			return err
+		}
+		files = append(files, rundir.InputsFile{
+			Path: name, Source: source, Kind: kind,
+			Size: int64(len(data)), SHA256: rundir.HashBytes(data),
+		})
+		return nil
+	}
 	for _, item := range collection.Files {
 		name, err := workspacePath(root, item.Source)
 		if err != nil {
 			return err
 		}
+		if _, selected := sceneFiles[name]; selected || name == "mocks/scenes.json" {
+			continue
+		}
 		data, err := os.ReadFile(item.Source)
 		if err != nil {
 			return err
 		}
-		if err := rundir.WriteInputsFile(run.Dir(), name, data); err != nil {
+		if err := write(name, item.Source, item.Kind, data); err != nil {
 			return err
 		}
-		files = append(files, rundir.InputsFile{
-			Path: name, Source: item.Source, Kind: item.Kind,
-			Size: int64(len(data)), SHA256: rundir.HashBytes(data),
-		})
 	}
+	for name, data := range sceneFiles {
+		if err := write(name, filepath.Join(root, name), casepkg.KindMock, data); err != nil {
+			return err
+		}
+	}
+	sort.Slice(files, func(i, j int) bool { return files[i].Path < files[j].Path })
 	if err := rundir.WriteInputsManifest(run.Dir(), files); err != nil {
 		return err
 	}

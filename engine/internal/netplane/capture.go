@@ -38,10 +38,11 @@ type mockSequenceState struct {
 }
 
 type captureAttempt struct {
-	id        string
-	rules     []Rule
-	writeFlow func(Flow)
-	writes    sync.WaitGroup
+	id         string
+	rules      []Rule
+	sceneRules []Rule
+	writeFlow  func(Flow)
+	writes     sync.WaitGroup
 }
 
 type captureDevice struct {
@@ -991,11 +992,11 @@ func deviceProxyHint(device contracts.Device, address string) string {
 	}
 }
 
-func (n *Netplane) BeginCaptureAttempt(workspace, deviceID, attemptID string, rules []Rule, writeFlow func(Flow)) int64 {
+func (n *Netplane) BeginCaptureAttempt(workspace, deviceID, attemptID string, rules []Rule, writeFlow func(Flow), sceneRules []Rule) int64 {
 	n.capture.mu.Lock()
 	defer n.capture.mu.Unlock()
 	n.capture.clearMockStates(deviceID)
-	n.capture.deviceAttempts[deviceID] = &captureAttempt{id: attemptID, rules: rules, writeFlow: writeFlow}
+	n.capture.deviceAttempts[deviceID] = &captureAttempt{id: attemptID, rules: rules, sceneRules: sceneRules, writeFlow: writeFlow}
 	return n.capture.workspaces[workspace].flowSeq
 }
 
@@ -1115,12 +1116,12 @@ func (n *Netplane) advanceMockSequence(deviceID string, rule Rule) (*Rule, strin
 
 func (n *Netplane) matchCaptureRule(ctx context.Context, workspace string, flow *Flow, r *http.Request, requestBody []byte, truncated bool, requestBodySHA256 string) (*Rule, error) {
 	n.capture.mu.Lock()
-	var deviceRules []Rule
+	var deviceRules, sceneRules []Rule
 	if attempt := n.capture.deviceAttempts[flow.DeviceID]; attempt != nil && attempt.id == flow.attemptID {
 		deviceRules = append([]Rule{}, attempt.rules...)
-	}
-	var sceneRules []Rule
-	if state := n.capture.workspaces[workspace]; state != nil {
+		// The run owns its scene, including a deliberately empty selection.
+		sceneRules = attempt.sceneRules
+	} else if state := n.capture.workspaces[workspace]; flow.attemptID == "" && state != nil {
 		sceneRules = append([]Rule{}, state.sceneRules...)
 	}
 	n.capture.mu.Unlock()

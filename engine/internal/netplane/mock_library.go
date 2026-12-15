@@ -193,6 +193,62 @@ func CompileScene(workspaceRoot string) ([]Rule, error) {
 	return compileMockScene(context.Background(), state.Library, scene.Selections)
 }
 
+// RunSceneInputs freezes just the selected scene and its referenced rules.
+// CompileScene reads the staged copy, so a later change to the live workspace
+// cannot alter this run or its reproductions.
+func RunSceneInputs(ctx context.Context, root, name string) (map[string][]byte, error) {
+	state, err := readMockLibrary(filepath.Join(root, "mocks"))
+	if err != nil {
+		return nil, err
+	}
+	if err := validateMockLibrary(ctx, state); err != nil {
+		return nil, err
+	}
+	var chosen *contracts.MockScene
+	for i := range state.Library.Scenes {
+		scene := &state.Library.Scenes[i]
+		if name == "" {
+			if scene.SceneID != state.Library.ActiveSceneID {
+				continue
+			}
+		} else if scene.SceneID != name && scene.Name != name {
+			continue
+		}
+		if chosen != nil {
+			return nil, errors.New("MOCK_SCENE_AMBIGUOUS")
+		}
+		chosen = scene
+	}
+	if chosen == nil {
+		return nil, errors.New("MOCK_SCENE_NOT_FOUND")
+	}
+	files := make(map[string][]byte)
+	if len(chosen.Selections) == 0 && name == "" {
+		return files, nil
+	}
+	raw, err := json.Marshal(mockScenesDocument{Scenes: []contracts.MockScene{*chosen}, ActiveSceneID: chosen.SceneID})
+	if err != nil {
+		return nil, err
+	}
+	files["mocks/"+mockScenesFileName] = raw
+	for _, rule := range state.Library.Rules {
+		if _, selected := chosen.Selections[rule.RuleID]; !selected {
+			continue
+		}
+		relative, err := filepath.Rel(root, state.RuleFiles[rule.RuleID])
+		if err != nil {
+			return nil, err
+		}
+		rule.Hash = ""
+		raw, err := json.Marshal(rule)
+		if err != nil {
+			return nil, err
+		}
+		files[filepath.ToSlash(relative)] = raw
+	}
+	return files, nil
+}
+
 // CompileNamed compiles rules selected by rule and response name for one
 // running case. It does not consult the workspace's current scene.
 func CompileNamed(workspaceRoot string, selections []contracts.MockSelection) ([]Rule, error) {

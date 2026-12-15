@@ -102,7 +102,7 @@ func batchCaptureInUse(ctx context.Context, n *netplane.Netplane, deviceID strin
 	}
 	inheritWorkspace := false
 	for _, item := range batch {
-		if testCaptureDeclared(item.test) {
+		if len(item.state.sceneRules) != 0 || testCaptureDeclared(item.test) {
 			return true, nil
 		}
 		if !item.test.Options.Network.ProxyOptional {

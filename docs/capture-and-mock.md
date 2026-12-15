@@ -105,6 +105,8 @@ vilox mock from-flow --flow-id FLOW_ID
 
 Mock 规则是磁盘文件，位于工作区 `mocks/<host>/<规则名>.mock.json`；场景位于 `mocks/scenes.json`。规则描述匹配条件（method/host/path，可加 queryContains/headerContains）和一组候选响应；场景记录"哪条规则用哪个响应"。当前场景立即作用于所有已抓包设备。
 
+`run start --scene <场景名或 ID>` 为本次运行指定场景，仅本次生效，不改变工作区当前活动场景；省略时使用当前场景。复跑时 `run rerun --mode current` 使用当前工作区活动场景，`--mode reproduce` 使用原运行冻结的场景。
+
 ```sh
 vilox mock list                                              # 规则、场景、当前场景
 vilox mock select --json '{"ruleId":"R","responseId":"P"}'   # 当前场景下切换响应；responseId 为 null 停用该规则

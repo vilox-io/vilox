@@ -11,6 +11,7 @@ import (
 
 	"github.com/vilox-io/vilox/engine/contracts"
 	"github.com/vilox-io/vilox/engine/internal/errs"
+	"github.com/vilox-io/vilox/engine/internal/netplane"
 	"github.com/vilox-io/vilox/engine/internal/occupy"
 	"github.com/vilox-io/vilox/engine/internal/providers"
 	"github.com/vilox-io/vilox/engine/internal/rundir"
@@ -20,6 +21,7 @@ import (
 // fileRun coordinates one run across all device queues. A batch settles its
 // cells together after returning the device and releasing its capture.
 type fileRun struct {
+	sceneRules []netplane.Rule
 	o          *Orchestrator
 	run        *rundir.Run
 	ctx        context.Context
@@ -729,7 +731,7 @@ func (o *Orchestrator) executeQueuedCell(ctx context.Context, item *queuedCell) 
 			err = o.ExecuteCell(ctx, CellJob{
 				Run: run, Cell: cell, Definition: item.definition, Test: item.test,
 				CasePath: item.caseItem.Path, WorkspaceID: item.state.workspace, Device: current, Provider: item.provider,
-				EnsureCapture: item.ensureCapture,
+				EnsureCapture: item.ensureCapture, SceneRules: item.state.sceneRules,
 			})
 		}
 		if err != nil {
