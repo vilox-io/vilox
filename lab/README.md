@@ -149,7 +149,10 @@ vilox version
 
 `result.cells` contains one row per attempt. Each attempt lives at
 `runs/RUN_ID/CASE_ID/DEVICE_ID/attempts/NNN/`, with screenshots, interface
-trees, attachments, `steps.jsonl`, `device.log`, and `flows.jsonl`.
+trees, attachments, `steps.jsonl`, and `flows.jsonl`. Each device batch
+uses one log stream. Check `device-log-status.json` for `recorded`, `empty`,
+`unsupported`, or `failed` and an optional diagnostic code. Completed logs
+are stored as `device.log` or `device.log.gz`. Studio reads both directly.
 `blocked`, `unstable`, and `interrupted` are terminal failure results.
 `evidenceIncomplete` and any `cleanupErrors` item prevent acceptance even when
 the case verdict passed. Each cleanup item is

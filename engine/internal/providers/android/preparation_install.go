@@ -35,13 +35,12 @@ func (p *Provider) preparationInstall(ctx context.Context, r contracts.Preparati
 	if err != nil {
 		return providers.PreparationResult{}, err
 	}
-	if installed == artifactVersion {
-		err := p.verifyInstalledSignature(ctx, transport, r)
-		var failure *providers.PrepareError
-		if errors.As(err, &failure) && failure.Code == androidExecutorSignatureMismatch {
-			err = androidSignatureMigrationError(r, err)
-		}
+	expected, err := p.prepareSigning(ctx, r, snapshot, installed != artifactVersion)
+	if err != nil {
 		return providers.PreparationResult{}, err
+	}
+	if installed == artifactVersion {
+		return providers.PreparationResult{}, p.verifyInstalledSignature(ctx, transport, r, expected)
 	}
 	user := providers.BindingString(r, "androidUserId")
 	out, err := runInstallWithAutoAccept(ctx, transport, func() ([]byte, error) {
@@ -67,6 +66,16 @@ func (p *Provider) preparationInstall(ctx context.Context, r contracts.Preparati
 			return providers.PreparationResult{}, errors.New("ANDROID_INSTALL_AUTHORIZATION_REQUIRED")
 		}
 		return providers.PreparationResult{}, errors.New(strings.TrimSpace(string(out)))
+	}
+	after, err := androidInstalledVersionCode(ctx, transport, "dev.vilox.mobile")
+	if err != nil {
+		return providers.PreparationResult{}, err
+	}
+	if after != artifactVersion {
+		return providers.PreparationResult{}, fmt.Errorf("ANDROID_EXECUTOR_VERSION_MISMATCH installed versionCode %d after install, artifact versionCode %d", after, artifactVersion)
+	}
+	if err := p.verifyInstalledSignature(ctx, transport, r, expected); err != nil {
+		return providers.PreparationResult{}, err
 	}
 	return providers.PreparationResult{}, nil
 }

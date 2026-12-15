@@ -29,7 +29,7 @@ type Orchestrator struct {
 	WebViews       *webview.Manager
 	RuntimeVersion string
 	RuntimeBuildID string
-	RecordLogs     func(ctx context.Context, deviceID, path string) (func(), error)
+	StartBatchLogs func(ctx context.Context, deviceID string) BatchLogSession
 	runMu          sync.Mutex
 	closing        bool
 	stepTraces     sync.Map
@@ -47,6 +47,15 @@ type Orchestrator struct {
 	// iosSimulatorGate serializes capture acquisition across concurrent iOS
 	// simulator batches; see ios_simulator_gate.go for the platform rationale.
 	iosSimulatorGate iosSimulatorGate
+}
+
+// BatchLogSession is the orchestrator-owned boundary of one device batch log
+// stream. FinishAttempt closes the attribution window. Close drains and
+// archives the batch, including late records for earlier attempts.
+type BatchLogSession interface {
+	BeginAttempt(path string) error
+	FinishAttempt(path string) error
+	Close()
 }
 
 // SetModel wires the single Engine model gateway after construction. Keeping

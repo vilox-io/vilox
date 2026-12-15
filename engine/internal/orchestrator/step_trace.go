@@ -13,21 +13,20 @@ import (
 	"time"
 
 	"github.com/vilox-io/vilox/engine/contracts"
-	"github.com/vilox-io/vilox/engine/internal/authority"
 	"github.com/vilox-io/vilox/engine/internal/providers"
 	"github.com/vilox-io/vilox/engine/internal/rundir"
-	"github.com/vilox-io/vilox/engine/internal/store"
 )
 
 // stepOutcome is what one authored operation contributes to steps.jsonl.
 // Value is returned to the worker unchanged; the rest is reporting metadata.
 type stepOutcome struct {
-	Review      *rundir.Review
-	Value       any
-	Assertion   *rundir.Assertion
-	Target      string
-	Err         error
-	Observation *contracts.Observation
+	Review         *rundir.Review
+	Value          any
+	Assertion      *rundir.Assertion
+	Target         string
+	Err            error
+	Observation    *contracts.Observation
+	RawObservation *providers.RawObservation
 	// CheckedUIObservation is the validated observation that satisfied a
 	// check.ui assertion. Unlike Observation, it does not replace the normal
 	// post-operation evidence capture; it only identifies the assertion input
@@ -162,7 +161,10 @@ func (c *cellRun) saveStepEvidence(ctx context.Context, step *rundir.Step, outco
 	step.EvidenceTiming = &rundir.StepEvidenceTiming{Source: "postOperation"}
 	var observation providers.RawObservation
 	var captureErr, shotErr, treeErr error
-	if original := outcome.Observation; original != nil {
+	if outcome.RawObservation != nil {
+		step.EvidenceTiming.Source = "operation"
+		observation = *outcome.RawObservation
+	} else if original := outcome.Observation; original != nil {
 		step.EvidenceTiming.Source = "operation"
 		observation = providers.RawObservation{Projection: original.Projection, AppContext: original.AppContext, Viewport: original.Viewport, Tree: original.Tree}
 		if original.ScreenshotRef != "" {
@@ -188,37 +190,18 @@ func (c *cellRun) saveStepEvidence(ctx context.Context, step *rundir.Step, outco
 func (c *cellRun) captureStepEvidence(ctx context.Context) (providers.RawObservation, error) {
 	captureCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
-	started := time.Now()
-	observation, err := c.provider.Observe(captureCtx, c.device, contracts.ObserveCombined, providers.CaptureOptions{})
-	c.recordObservationTiming(contracts.ObserveCombined, started)
-	if err != nil {
-		return providers.RawObservation{}, err
-	}
-	if err := providers.ValidateObservation(observation, c.device); err != nil {
-		return providers.RawObservation{}, err
-	}
-	// The run-owned device cannot be observed live, so this validated frame is
-	// also the latest evidence a viewer may see. Keep the raw bytes: the tree
-	// coordinates belong to this exact screenshot, not a downscaled copy.
-	if len(observation.Screenshot) != 0 || len(observation.Tree) != 0 {
-		c.o.putRunObservation(c.device.DeviceID, authority.RunObservation{
-			Screenshot:    append([]byte(nil), observation.Screenshot...),
-			Tree:          append([]contracts.UINode(nil), observation.Tree...),
-			AppID:         observation.AppContext,
-			CapturedAt:    time.Now().UTC().Format(time.RFC3339Nano),
-			ObservationID: store.ID("obs"),
-			RunID:         c.runID,
-			CasePath:      c.casePath,
-			CaseID:        c.cell.CaseID(),
-		})
-	}
-	return observation, nil
+	_, raw, err := c.observeUIFrame(captureCtx, false)
+	return raw, err
 }
 
 func (c *cellRun) writeStepScreenshot(index int, pixels []byte) (string, error) {
 	if len(pixels) == 0 {
 		return "", errors.New("screenshot missing")
 	}
+	started := time.Now()
+	defer func() {
+		c.cell.Run().RecordTiming(c.device.DeviceID, rundir.TimingArchiveImage, time.Since(started).Milliseconds())
+	}()
 	encoded, err := screenshotJPEG(pixels)
 	if err != nil {
 		return "", fmt.Errorf("screenshot invalid: %v", err)

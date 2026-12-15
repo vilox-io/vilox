@@ -12834,6 +12834,10 @@
     "deviceLog": {
      "type": "string"
     },
+    "deviceLogStatus": {
+     "type": "string",
+     "description": "Relative path to the device log recording status for this attempt, empty if unavailable."
+    },
     "flows": {
      "type": "string"
     }
@@ -14825,6 +14829,11 @@
       "screenshot",
       "tree",
       "observation",
+      "screenRead",
+      "screenEncode",
+      "responseRead",
+      "responseDecode",
+      "archiveImage",
       "cleanup",
       "batch"
      ]

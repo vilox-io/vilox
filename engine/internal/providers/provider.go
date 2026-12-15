@@ -9,16 +9,20 @@ import (
 // RawObservation is the strict native observe reply. Combined reads share
 // a capture sequence, but the tree and pixels are sampled sequentially.
 type RawObservation struct {
-	Projection      contracts.ObservationProjection
-	TreeStructure   string
-	TreeComplete    *bool
-	Tree            []contracts.UINode
-	Screenshot      []byte
-	AppContext      string
-	Viewport        map[string]any
-	CaptureSeq      string
-	SessionID       string
-	KeyboardVisible *bool
+	ScreenReadMs     *int64 `json:"screenReadMs,omitempty"`
+	ScreenEncodeMs   *int64 `json:"screenEncodeMs,omitempty"`
+	ResponseReadMs   int64  `json:"-"`
+	ResponseDecodeMs int64  `json:"-"`
+	Projection       contracts.ObservationProjection
+	TreeStructure    string
+	TreeComplete     *bool
+	Tree             []contracts.UINode
+	Screenshot       []byte
+	AppContext       string
+	Viewport         map[string]any
+	CaptureSeq       string
+	SessionID        string
+	KeyboardVisible  *bool
 }
 type Preparation struct {
 	Artifact, TestArtifact, TeamID, Transport string

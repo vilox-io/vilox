@@ -567,6 +567,9 @@ func (r *Run) writeAttemptsLocked() error {
 }
 
 type Cell struct {
+	// mu orders this cell's step appends before Finish publishes its result.
+	// It is per-cell so other devices never wait on it.
+	mu                 sync.Mutex
 	reviewing          int64
 	reviews            []reviewInterval
 	run                *Run
@@ -621,30 +624,33 @@ func (c *Cell) MarkEvidenceIncomplete() {
 	c.run.record.EvidenceIncomplete = true
 }
 
-// Step appends one line to steps.jsonl.
+// Step appends one line to steps.jsonl. The per-cell mutex keeps this append
+// ahead of Finish. The run lock only guards the attempt boundary; encoding
+// and the append run outside it so that a step on one device never waits
+// behind another device's log write.
 func (c *Cell) Step(step Step) error {
 	if step.EvidenceError != "" {
 		c.MarkEvidenceIncomplete()
 	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	c.run.mu.Lock()
-	defer c.run.mu.Unlock()
-	if !c.executing {
+	executing, attempt, dir := c.executing, c.attempt, c.dir
+	c.run.mu.Unlock()
+	if !executing {
 		return errors.New("RUN_ATTEMPT_NOT_RUNNING")
 	}
-	step.Attempt = c.attempt
+	step.Attempt = attempt
 	raw, err := json.Marshal(step)
 	if err != nil {
 		return err
 	}
-	file, err := os.OpenFile(filepath.Join(c.dir, "steps.jsonl"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644)
+	file, err := os.OpenFile(filepath.Join(dir, "steps.jsonl"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644)
 	if err != nil {
 		return err
 	}
-	defer file.Close()
-	if _, err = file.Write(append(raw, '\n')); err != nil {
-		return err
-	}
-	return nil
+	_, writeErr := file.Write(append(raw, '\n'))
+	return errors.Join(writeErr, file.Close())
 }
 
 // File writes a screenshot, tree or log for this cell and returns a path
@@ -690,6 +696,8 @@ func (c *Cell) Finish(status, reason string, failedStep int) error {
 	if !Terminal(status) {
 		return errors.New("CELL_STATUS_INVALID")
 	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	c.run.mu.Lock()
 	defer c.run.mu.Unlock()
 	started := c.started

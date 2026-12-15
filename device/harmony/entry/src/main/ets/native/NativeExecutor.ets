@@ -18,7 +18,7 @@ interface Selector { nodeId: string; }
 interface Params { app: string; abilityName?: string; arguments?: Record<string, string>; selector?: Selector; text?: string; replace?: boolean; verifyValue?: string; key?: string; x?: number; y?: number; from?: Array<number>; to?: Array<number>; center?: Array<number>; scale?: number; durationMs?: number; }
 interface Viewport { physicalSize: Array<number>; logicalSize: Array<number>; orientation: string; transform: Array<number>; }
 interface NodeFrame { sequence: string; app: string; sessionId: string; rotation: number; width: number; height: number; nodes: Array<UINode>; identities: Array<LayoutIdentity>; png: ArrayBuffer; layoutPurpose: LayoutReadPurpose; layoutBasis: LayoutBasis | undefined; }
-export interface Capture { projection: string; treeStructure?: string; treeComplete?: boolean; tree?: Array<UINode>; screenshot?: string; appContext: string; viewport: Viewport; captureSeq: string; sessionId: string; }
+export interface Capture { projection: string; screenReadMs?: number; treeStructure?: string; treeComplete?: boolean; tree?: Array<UINode>; screenshot?: string; appContext: string; viewport: Viewport; captureSeq: string; sessionId: string; }
 interface PendingCapture { frame: NodeFrame; capture: Capture; }
 interface CapturedTarget { frame: NodeFrame; node: UINode; identity: LayoutIdentity; }
 interface DispatchTargetFact { identity: LayoutIdentity; bounds: Array<number>; captureSeq: string; binding: string; }
@@ -35,7 +35,6 @@ export class NativeExecutor implements ActPort {
   private seq: number = 0;
   private actCaptureSeq: number = 0;
   private frames: Array<NodeFrame> = [];
-  private frameBytes: number = 0;
   private session: ExecutionSession;
   private pendingCapture?: PendingCapture;
   private actFrame?: ActFrame;
@@ -288,15 +287,18 @@ export class NativeExecutor implements ActPort {
       occlusion: { windows: [] } } : await this.layout(app, sequence, size.x, size.y, LayoutReadPurpose.Screen, driver);
     if (current) { current(); }
     stage = CaptureStage.Screenshot;
+    const screenStarted = actNow();
     const png = projection === 'tree' ? new ArrayBuffer(0) : await this.screenshot(driver);
     if (current) { current(); }
+    const screenReadMs = actNow() - screenStarted;
     const screenshot = projection === 'tree' ? undefined : new util.Base64Helper().encodeToStringSync(new Uint8Array(png));
     const viewport: Viewport = { physicalSize: [size.x, size.y], logicalSize: [size.x, size.y], orientation: size.x > size.y ? 'landscape' : 'portrait', transform: [1, 0, 0, 1, 0, 0] };
     pending = {
-      frame: { sequence: sequence, app: app, sessionId: sessionId, rotation: rotation, width: size.x, height: size.y, nodes: layout.nodes, identities: layout.identities, png: png,
+      frame: { sequence: sequence, app: app, sessionId: sessionId, rotation: rotation, width: size.x, height: size.y, nodes: layout.nodes, identities: layout.identities, png: new ArrayBuffer(0),
         layoutPurpose: LayoutReadPurpose.Screen, layoutBasis: projection === 'pixels' ? undefined : LayoutBasis.Merged },
       capture: { projection: projection, screenshot: screenshot, appContext: app, viewport: viewport, captureSeq: sequence, sessionId: sessionId }
     };
+    if (projection !== 'tree') { pending.capture.screenReadMs = screenReadMs; }
     if (projection !== 'pixels') { pending.capture.treeStructure = 'hierarchical'; pending.capture.treeComplete = true; pending.capture.tree = layout.tree; }
     } catch (error) {
       if (error instanceof NativeReadAbandoned) { throw error; }
@@ -317,8 +319,8 @@ export class NativeExecutor implements ActPort {
     if (this.pendingCapture !== undefined) {
       const frame = this.pendingCapture.frame;
       this.seq++;
-      this.frames.push(frame); this.frameBytes += frame.png.byteLength;
-      while (this.frames.length > 8 || this.frameBytes > 64 * 1024 * 1024) { this.frameBytes -= this.frames.shift()!.png.byteLength; }
+      this.frames.push(frame);
+      if (this.frames.length > 8) { this.frames.shift(); }
     }
     this.discardRead();
   }
@@ -692,7 +694,7 @@ export class NativeExecutor implements ActPort {
   }
   async close(): Promise<void> {
     await this.driver.cleanup(true);
-    this.frames = []; this.frameBytes = 0; this.discardRead();
+    this.frames = []; this.discardRead();
   }
   private completion(status: string, code: string): OperationCompletion {
     return { status: status, code: code.substring(0, 300) };

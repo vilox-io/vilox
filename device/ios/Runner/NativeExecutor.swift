@@ -100,7 +100,8 @@ final class NativeExecutor {
         let activationAnchors: Set<Int>
         let keyboardVisible: Bool?
         let pendingInputSurfaceRect: [Int]?
-        let png: Data
+        let screenReadMs: Int?
+        let screenEncodeMs: Int?
     }
     private struct Step {
         let record: Any
@@ -323,7 +324,8 @@ final class NativeExecutor {
                         orientation: orientation, viewport: viewport, nodes: nodes, tree: tree, treeComplete: foreground && projection != "pixels", targets: targets,
                         nativeIdentities: nativeIdentities, hitPoints: hitPoints, activationCandidates: activationCandidates, activationAnchors: [],
                         keyboardVisible: foreground && projection != "pixels" ? keyboardVisible : nil,
-                        pendingInputSurfaceRect: pendingInputSurfaceRect, png: png), png)
+                        pendingInputSurfaceRect: pendingInputSurfaceRect,
+                        screenReadMs: value["screenReadMs"] as? Int, screenEncodeMs: value["screenEncodeMs"] as? Int), png)
     }
 
     // Manual device control follows the real foreground surface; case reads
@@ -498,7 +500,7 @@ final class NativeExecutor {
         let observed = try observedApp(followForeground: followForeground)
         let (frame, png) = try capture(observed, projection: projection, observationFields: fields, readMethod: .observe)
         captures.append(frame)
-        while captures.count > 8 || captures.reduce(0, { $0 + $1.png.count }) > 64 * 1024 * 1024 { captures.removeFirst() }
+        if captures.count > 8 { captures.removeFirst() }
         var observation: [String: Any] = ["projection": projection,
             "appContext": frame.app, "viewport": frame.viewport,
             "captureSeq": frame.sequence, "sessionId": frame.sessionId]
@@ -508,7 +510,11 @@ final class NativeExecutor {
             observation["tree"] = frame.tree
             if let keyboardVisible = frame.keyboardVisible { observation["keyboardVisible"] = keyboardVisible }
         }
-        if projection != "tree" { observation["screenshot"] = png.base64EncodedString() }
+        if projection != "tree" {
+            observation["screenshot"] = png.base64EncodedString()
+            observation["screenReadMs"] = frame.screenReadMs
+            observation["screenEncodeMs"] = frame.screenEncodeMs
+        }
         return observation
     }
 
@@ -868,7 +874,8 @@ final class NativeExecutor {
         return Capture(sequence: source.sequence, sessionId: source.sessionId, app: source.app, orientation: source.orientation,
             viewport: source.viewport, nodes: nodes, tree: replacing(source.tree), treeComplete: source.treeComplete,
             targets: source.targets, nativeIdentities: source.nativeIdentities, hitPoints: hitPoints, activationCandidates: activationCandidates, activationAnchors: anchors,
-            keyboardVisible: source.keyboardVisible, pendingInputSurfaceRect: source.pendingInputSurfaceRect, png: source.png)
+            keyboardVisible: source.keyboardVisible, pendingInputSurfaceRect: source.pendingInputSurfaceRect,
+            screenReadMs: source.screenReadMs, screenEncodeMs: source.screenEncodeMs)
     }
 
     // Unbound key follows Android's live-focus contract: no captured selector,

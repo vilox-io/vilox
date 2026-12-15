@@ -37,10 +37,36 @@ type mockSequenceState struct {
 	remaining int64
 }
 
+// Each published set is immutable, including while requests are matching it.
+type captureRules struct {
+	items    []Rule
+	patterns map[string]*regexp.Regexp
+	err      error
+}
+
+func compileCaptureRules(rules []Rule) captureRules {
+	set := captureRules{items: append([]Rule(nil), rules...)}
+	for _, rule := range rules {
+		if rule.PathRegex == "" || set.patterns[rule.PathRegex] != nil {
+			continue
+		}
+		if set.patterns == nil {
+			set.patterns = make(map[string]*regexp.Regexp)
+		}
+		pattern, err := regexp.Compile(rule.PathRegex)
+		if err != nil {
+			set.err = err
+			break
+		}
+		set.patterns[rule.PathRegex] = pattern
+	}
+	return set
+}
+
 type captureAttempt struct {
 	id         string
-	rules      []Rule
-	sceneRules []Rule
+	rules      captureRules
+	sceneRules captureRules
 	writeFlow  func(Flow)
 	writes     sync.WaitGroup
 }
@@ -64,7 +90,7 @@ type captureWorkspace struct {
 	root        string
 	hosts       []string
 	environment *networkEnvironment
-	sceneRules  []Rule
+	sceneRules  captureRules
 	sceneLoaded bool
 	flows       map[string][]*Flow
 	flowsByID   map[string]*Flow
@@ -268,10 +294,14 @@ func (n *Netplane) reloadWorkspaceScene(workspace, root string) error {
 	if err != nil {
 		return err
 	}
+	compiled := compileCaptureRules(rules)
+	if compiled.err != nil {
+		return compiled.err
+	}
 	n.capture.mu.Lock()
 	state := n.capture.workspaces[workspace]
 	if state != nil && state.root == root {
-		state.sceneRules = rules
+		state.sceneRules = compiled
 		state.sceneLoaded = true
 	}
 	n.capture.mu.Unlock()
@@ -993,18 +1023,20 @@ func deviceProxyHint(device contracts.Device, address string) string {
 }
 
 func (n *Netplane) BeginCaptureAttempt(workspace, deviceID, attemptID string, rules []Rule, writeFlow func(Flow), sceneRules []Rule) int64 {
+	deviceSet, sceneSet := compileCaptureRules(rules), compileCaptureRules(sceneRules)
 	n.capture.mu.Lock()
 	defer n.capture.mu.Unlock()
 	n.capture.clearMockStates(deviceID)
-	n.capture.deviceAttempts[deviceID] = &captureAttempt{id: attemptID, rules: rules, sceneRules: sceneRules, writeFlow: writeFlow}
+	n.capture.deviceAttempts[deviceID] = &captureAttempt{id: attemptID, rules: deviceSet, sceneRules: sceneSet, writeFlow: writeFlow}
 	return n.capture.workspaces[workspace].flowSeq
 }
 
 func (n *Netplane) SetAttemptMocks(deviceID, attemptID string, rules []Rule) {
+	compiled := compileCaptureRules(rules)
 	n.capture.mu.Lock()
 	defer n.capture.mu.Unlock()
 	if attempt := n.capture.deviceAttempts[deviceID]; attempt != nil && attempt.id == attemptID {
-		attempt.rules = rules
+		attempt.rules = compiled
 	}
 }
 
@@ -1076,7 +1108,8 @@ func (n *Netplane) CaptureCAForDevice(ctx context.Context, device *contracts.Dev
 	return result, nil
 }
 
-func (n *Netplane) advanceMockSequence(deviceID string, rule Rule) (*Rule, string) {
+func (n *Netplane) advanceMockSequence(flow *Flow, rule Rule) (*Rule, string) {
+	deviceID := flow.DeviceID
 	state := rule.State
 	if state == nil {
 		return &rule, ""
@@ -1087,6 +1120,13 @@ func (n *Netplane) advanceMockSequence(deviceID string, rule Rule) (*Rule, strin
 	}
 	key := deviceID + "\x00" + stateID
 	n.capture.mu.Lock()
+	// Matching may have yielded to the next attempt. Never spend its
+	// response or forward an old mocked request to the real upstream.
+	active := n.capture.deviceAttempts[deviceID]
+	if (active == nil && flow.attemptID != "") || (active != nil && active.id != flow.attemptID) {
+		n.capture.mu.Unlock()
+		return &rule, "attemptEnded"
+	}
 	position := n.capture.mockStates[key]
 	if position == nil {
 		position = &mockSequenceState{}
@@ -1116,13 +1156,13 @@ func (n *Netplane) advanceMockSequence(deviceID string, rule Rule) (*Rule, strin
 
 func (n *Netplane) matchCaptureRule(ctx context.Context, workspace string, flow *Flow, r *http.Request, requestBody []byte, truncated bool, requestBodySHA256 string) (*Rule, error) {
 	n.capture.mu.Lock()
-	var deviceRules, sceneRules []Rule
+	var deviceRules, sceneRules captureRules
 	if attempt := n.capture.deviceAttempts[flow.DeviceID]; attempt != nil && attempt.id == flow.attemptID {
-		deviceRules = append([]Rule{}, attempt.rules...)
+		deviceRules = attempt.rules
 		// The run owns its scene, including a deliberately empty selection.
 		sceneRules = attempt.sceneRules
 	} else if state := n.capture.workspaces[workspace]; flow.attemptID == "" && state != nil {
-		sceneRules = append([]Rule{}, state.sceneRules...)
+		sceneRules = state.sceneRules
 	}
 	n.capture.mu.Unlock()
 	if rule, err := selectCaptureRule(ctx, deviceRules, r, requestBody, truncated, requestBodySHA256); err != nil || rule != nil {
@@ -1131,25 +1171,11 @@ func (n *Netplane) matchCaptureRule(ctx context.Context, workspace string, flow 
 	return selectCaptureRule(ctx, sceneRules, r, requestBody, truncated, requestBodySHA256)
 }
 
-func selectCaptureRule(ctx context.Context, rules []Rule, r *http.Request, requestBody []byte, truncated bool, requestBodySHA256 string) (*Rule, error) {
-	if len(rules) == 0 {
-		return nil, nil
+func selectCaptureRule(ctx context.Context, rules captureRules, r *http.Request, requestBody []byte, truncated bool, requestBodySHA256 string) (*Rule, error) {
+	if rules.err != nil || len(rules.items) == 0 {
+		return nil, rules.err
 	}
-	patterns := map[string]*regexp.Regexp{}
-	for _, rule := range rules {
-		if rule.PathRegex == "" {
-			continue
-		}
-		if pattern := patterns[rule.PathRegex]; pattern != nil {
-			continue
-		}
-		pattern, err := regexp.Compile(rule.PathRegex)
-		if err != nil {
-			return nil, err
-		}
-		patterns[rule.PathRegex] = pattern
-	}
-	return selectRule(ctx, rules, &requestMatch{request: r, patterns: patterns, sha256: requestBodySHA256, body: requestBodyMatcher{request: r, wire: requestBody}, bodyUnavailable: truncated})
+	return selectRule(ctx, rules.items, &requestMatch{request: r, patterns: rules.patterns, sha256: requestBodySHA256, body: requestBodyMatcher{request: r, wire: requestBody}, bodyUnavailable: truncated})
 }
 
 func (n *Netplane) mockRuleBody(ctx context.Context, workspace string, rule Rule) ([]byte, error) {

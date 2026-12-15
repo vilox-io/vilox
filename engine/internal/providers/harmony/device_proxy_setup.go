@@ -825,18 +825,26 @@ func displayGeometry(nodes []wlanNode) (int64, int64) {
 	return width, height
 }
 
-func (p *Provider) openProxyPage(ctx context.Context, d contracts.Device) error {
+func (p *Provider) openProxyPage(ctx context.Context, d contracts.Device) ([]wlanNode, error) {
 	row, err := p.revealProxyRow(ctx, d)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if err := p.settingsTapNode(ctx, d, *row); err != nil {
-		return err
+		return nil, err
 	}
-	_, err = p.awaitSettings(ctx, d, func(ns []wlanNode) bool {
-		return len(proxyModeColumns(ns, proxyModeManualTexts, proxyModeManualID)) != 0 && len(proxyModeColumns(ns, proxyModeNoneTexts, proxyModeNoneID)) != 0
+	return p.awaitSettings(ctx, d, func(ns []wlanNode) bool {
+		return proxyEditorPresent(ns)
 	})
-	return err
+}
+
+// proxyEditorPresent is the terminal fact of opening the proxy sheet. The
+// tree that satisfies it is the proxy editor itself, so it can be reused
+// for the same page's state read without proving anything new through a
+// second dump.
+func proxyEditorPresent(nodes []wlanNode) bool {
+	return len(proxyModeColumns(nodes, proxyModeManualTexts, proxyModeManualID)) != 0 &&
+		len(proxyModeColumns(nodes, proxyModeNoneTexts, proxyModeNoneID)) != 0
 }
 
 // proxyModeState reads which mode column is currently selected. The selected
@@ -876,11 +884,7 @@ func (p *Provider) selectProxyMode(ctx context.Context, d contracts.Device, cand
 	return errors.New("HARMONY_PROXY_MODE_NOT_FOUND")
 }
 
-func (p *Provider) saveProxyPage(ctx context.Context, d contracts.Device) (bool, []wlanNode, error) {
-	nodes, err := p.settingsTreeClean(ctx, d)
-	if err != nil {
-		return false, nil, err
-	}
+func (p *Provider) saveProxyPage(ctx context.Context, d contracts.Device, nodes []wlanNode) (bool, []wlanNode, error) {
 	button := findClickableIDSuffix(nodes, saveButtonID)
 	if button == nil {
 		// OHOS 7 exposes the sheet save control as an accessibility-disabled
@@ -913,6 +917,7 @@ func (p *Provider) saveProxyPage(ctx context.Context, d contracts.Device) (bool,
 		page := settingsPage(nodes)
 		return page == "detail" || page == "wlan_list"
 	}
+	var err error
 	if d.Kind == "physical" && providers.WirelessNetworkAddress(d.DebugTarget) {
 		nodes, err = p.awaitWirelessSave(ctx, d, tapErr, savedPage)
 	} else if tapErr == nil {
@@ -1000,10 +1005,7 @@ func readWLANProxyState(nodes []wlanNode) (wlanProxyState, error) {
 }
 
 func (p *Provider) openWLANProxy(ctx context.Context, d contracts.Device) (wlanProxyState, error) {
-	if err := p.openProxyPage(ctx, d); err != nil {
-		return wlanProxyState{}, err
-	}
-	nodes, err := p.settingsTreeClean(ctx, d)
+	nodes, err := p.openProxyPage(ctx, d)
 	if err != nil {
 		return wlanProxyState{}, err
 	}
@@ -1089,7 +1091,7 @@ func (p *Provider) writeWLANProxy(ctx context.Context, d contracts.Device, netwo
 			return false, err
 		}
 	}
-	dispatched, savedPage, err := p.saveProxyPage(ctx, d)
+	dispatched, savedPage, err := p.saveProxyPage(ctx, d, nodes)
 	if err != nil {
 		return dispatched, err
 	}

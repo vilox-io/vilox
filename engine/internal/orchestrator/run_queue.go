@@ -81,6 +81,7 @@ type queuedCell struct {
 	collected     bool
 	applicable    bool
 	ensureCapture func(context.Context) (string, error)
+	batchLogs     BatchLogSession
 }
 
 // batchCapture owns the capture lifecycle of one device batch. Its zero value
@@ -472,7 +473,15 @@ func (o *Orchestrator) executeDeviceBatch(deviceID string, batch []*queuedCell) 
 		commit = "master"
 	}
 	o.appCommits.Store(deviceID, commit)
+	// Saving a WLAN proxy can replace the wireless HDC connection. Bind the
+	// stream to the resulting connection and release it before proxy restore.
+	var logs BatchLogSession
+	if o.StartBatchLogs != nil {
+		logs = o.StartBatchLogs(ctx, deviceID)
+		defer logs.Close()
+	}
 	for _, item := range batch {
+		item.batchLogs = logs
 		o.executeQueuedCell(ctx, item)
 	}
 }
@@ -731,7 +740,7 @@ func (o *Orchestrator) executeQueuedCell(ctx context.Context, item *queuedCell) 
 			err = o.ExecuteCell(ctx, CellJob{
 				Run: run, Cell: cell, Definition: item.definition, Test: item.test,
 				CasePath: item.caseItem.Path, WorkspaceID: item.state.workspace, Device: current, Provider: item.provider,
-				EnsureCapture: item.ensureCapture, SceneRules: item.state.sceneRules,
+				EnsureCapture: item.ensureCapture, SceneRules: item.state.sceneRules, BatchLogs: item.batchLogs,
 			})
 		}
 		if err != nil {

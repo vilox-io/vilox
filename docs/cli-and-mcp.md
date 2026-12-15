@@ -90,6 +90,10 @@ Studio 的「运行 → 耗时」、CLI 的 `run get` 和 MCP 的 `vilox_run` �
 | `steps.jsonl` | `review.startedAt`、`review.durationMs` 和 `review.failed` 记录一次模型审查的开始、时长及服务结果。 |
 | `steps.jsonl` 中的 `evidenceTiming` | 有此字段时，步骤 `durationMs` 包含操作结束后用于取证和归档的 `evidenceTiming.durationMs`。两者之差为操作耗时，包含操作内部的采集和模型等待。 |
 
+设备采集分项以毫秒为单位。`screenRead` 计量系统截屏调用，鸿蒙的系统调用包含 PNG 编码。Android 和 iOS 可单独测量 `screenEncode`。`responseRead` 计量响应体读取，`responseDecode` 计量协议解析，`archiveImage` 包含截图解码、缩放、JPEG 编码及写盘。读取响应体只覆盖响应头返回后的读操作。采集分项可能落在同一观察区间内。
+
+失败诊断的 `evidence.deviceLogStatus` 指向日志状态文件。`recorded` 表示有日志，`empty` 表示采集期间无输出，`unsupported` 表示此设备不提供日志，`failed` 表示采集失败并带有原因码。非空日志的 `evidence.deviceLog` 指向实际文件，扩展名为 `.gz` 时可用 `gzip -dc` 读取。
+
 `evidenceTiming.source` 标明证据来源。`operation` 使用操作所依据的观察，`postOperation` 在操作返回后另行采集，`checkedTree` 表示后续采集失败时保留了断言读取的树。检查 `evidenceError` 和文件引用可确认实际保存结果。补采画面只能说明补采时的状态。缺少来源字段的旧记录无法据此推断采集时机。
 
 AI 等待从证据组装完成后的模型调用开始，覆盖响应解析及格式校验。截图、界面树、证据准备与写盘归入自动化。模型判定业务失败时，断言失败，AI 服务调用仍算成功。服务拒绝、超时或无效输出计入 `aiTiming.failures`。服务返回 HTTP 错误时，步骤中的 `review.httpStatus` 记录状态码。执行中的 `aiTiming.inFlight` 表示尚未返回的请求数，完成后计入分布。同一次尝试的并发等待按时间区间并集扣除，单次延迟按独立样本统计。

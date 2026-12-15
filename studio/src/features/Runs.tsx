@@ -816,12 +816,32 @@ function TreeView({
 }
 
 function LogsView({ workspace, runId, cell }: { workspace: string; runId: string; cell: RunCell }) {
-  const path = cellDirectory(runId, cell) + "/device.log";
-  const file = useEngineFile(workspace, path, "text");
-  if (file.loading) return <Skeleton lines={8} />;
-  if (file.error === "文件不存在") return <EmptyState title="没有设备日志" description="运行结束或写入日志后会显示在这里。" />;
-  if (file.error) return <p className="s4-inline-error" role="alert">{file.error}</p>;
-  return <pre className="s4-code-block s4-log">{file.text}</pre>;
+  const directory = cellDirectory(runId, cell);
+  const file = useEngineFile(workspace, directory + "/device.log", "text");
+  const metadata = useEngineFile(workspace, directory + "/device-log-status.json", "text");
+  if (file.loading || metadata.loading) return <Skeleton lines={8} />;
+  let recording: { status?: string; reason?: string } = {};
+  if (metadata.text) {
+    try {
+      recording = JSON.parse(metadata.text);
+    } catch {
+      return <p className="s4-inline-error" role="alert">无法解析设备日志采集状态</p>;
+    }
+  }
+  if (recording.status === "unsupported") return <EmptyState title="此设备不支持日志采集" />;
+  if (file.error && file.error !== "文件不存在") return <p className="s4-inline-error" role="alert">{file.error}</p>;
+  if (!file.text && recording.status !== "failed") {
+    if (cell.status === "running") return <EmptyState title="等待设备输出日志" />;
+    if (recording.status === "recorded") return <EmptyState title="当前归档中没有日志文件" />;
+    return <EmptyState title="此格没有采集到设备日志" />;
+  }
+  return <>
+    {recording.status === "failed" && <p className="s4-inline-error" role="alert">
+      {file.text ? "日志采集中断，以下为已保存的部分" : "设备日志采集失败"}
+      {recording.reason && <code> {recording.reason}</code>}
+    </p>}
+    {file.text && <pre className="s4-code-block s4-log">{file.text}</pre>}
+  </>;
 }
 
 function FlowsView({
@@ -1160,7 +1180,7 @@ function RunDetail({
           {tab === "tree" && (
             <TreeView workspace={workspace} runId={run.runId} cell={cell} step={selectedStep} />
           )}
-          {tab === "logs" && <LogsView workspace={workspace} runId={run.runId} cell={cell} />}
+          {tab === "logs" && <LogsView key={cellDirectory(run.runId, cell) + cell.status + run.status} workspace={workspace} runId={run.runId} cell={cell} />}
           {tab === "flows" && (
             <FlowsView
               flows={flows}

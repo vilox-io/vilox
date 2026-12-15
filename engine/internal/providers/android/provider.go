@@ -108,9 +108,6 @@ func (p *Provider) executeNativePreparation(ctx context.Context, r contracts.Pre
 		if e != nil {
 			return providers.PreparationResult{}, e
 		}
-		if e = p.prepareSigning(ctx, r, snapshot); e != nil {
-			return providers.PreparationResult{}, e
-		}
 		dir := providers.PreparationDir(p.Registry, r)
 		if e = os.MkdirAll(dir, 0700); e != nil {
 			return providers.PreparationResult{}, e

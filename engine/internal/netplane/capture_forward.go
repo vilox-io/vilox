@@ -13,7 +13,6 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -377,11 +376,11 @@ func mockHostsForDevices(capture *capturePlane, workspace string, deviceIDs []st
 	}
 	for _, deviceID := range deviceIDs {
 		if attempt := capture.deviceAttempts[deviceID]; attempt != nil {
-			collect(attempt.rules)
+			collect(attempt.rules.items)
 		}
 	}
 	if state := capture.workspaces[workspace]; state != nil {
-		collect(state.sceneRules)
+		collect(state.sceneRules.items)
 	}
 	return hosts
 }
@@ -456,14 +455,14 @@ func (n *Netplane) captureRequest(ep *captureEndpoint, request *http.Request) bo
 		return false
 	}
 	var targets []string
-	var rules []Rule
+	var sets []captureRules
 	if state := n.capture.workspaces[ep.workspace]; state != nil {
 		targets = append(targets, state.hosts...)
-		rules = append(rules, state.sceneRules...)
+		sets = append(sets, state.sceneRules)
 	}
 	for deviceID := range ep.devices {
 		if attempt := n.capture.deviceAttempts[deviceID]; attempt != nil {
-			rules = append(rules, attempt.rules...)
+			sets = append(sets, attempt.rules)
 		}
 	}
 	n.capture.mu.Unlock()
@@ -520,17 +519,15 @@ func (n *Netplane) captureRequest(ep *captureEndpoint, request *http.Request) bo
 			return true
 		}
 	}
-	for _, rule := range rules {
-		patterns := map[string]*regexp.Regexp{}
-		if rule.PathRegex != "" {
-			pattern, err := regexp.Compile(rule.PathRegex)
-			if err != nil {
-				continue
-			}
-			patterns[rule.PathRegex] = pattern
+	for _, set := range sets {
+		if set.err != nil {
+			continue
 		}
-		if matched, _ := ruleMatch(rule, &requestMatch{request: request, patterns: patterns}); matched {
-			return true
+		match := &requestMatch{request: request, patterns: set.patterns}
+		for _, rule := range set.items {
+			if matched, _ := ruleMatch(rule, match); matched {
+				return true
+			}
 		}
 	}
 	return false
@@ -598,15 +595,18 @@ func (n *Netplane) forwardCapture(w http.ResponseWriter, r *http.Request, scheme
 	}
 	if rule != nil && rule.Action == "mock" && rule.State != nil {
 		var exhausted string
-		rule, exhausted = n.advanceMockSequence(flow.DeviceID, *rule)
+		rule, exhausted = n.advanceMockSequence(flow, *rule)
 		switch exhausted {
 		case "passThrough":
 			rule = nil
-		case "failClosed":
+		case "failClosed", "attemptEnded":
 			flow.RuleID = rule.ID
 			flow.Mock = true
 			flow.Error = "mock_sequence_exhausted"
-			http.Error(w, "mock sequence exhausted", http.StatusBadGateway)
+			if exhausted == "attemptEnded" {
+				flow.Error = "mock_attempt_ended"
+			}
+			http.Error(w, strings.ReplaceAll(flow.Error, "_", " "), http.StatusBadGateway)
 			n.finishFlow(ep, flow, started, "")
 			return
 		}

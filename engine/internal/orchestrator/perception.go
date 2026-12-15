@@ -45,10 +45,26 @@ func settleObservationConflict(ctx context.Context, deadline time.Time, err erro
 	}
 }
 
-func (c *cellRun) observe(ctx context.Context, projection contracts.ObservationProjection, options providers.CaptureOptions) (contracts.Observation, providers.RawObservation, error) {
+func (c *cellRun) readFrame(ctx context.Context, projection contracts.ObservationProjection, options providers.CaptureOptions) (providers.RawObservation, error) {
 	started := time.Now()
 	raw, err := c.provider.Observe(ctx, c.device, projection, options)
 	c.recordObservationTiming(projection, started)
+	if err == nil && c.cell != nil && c.cell.Run() != nil {
+		run, device := c.cell.Run(), c.device.DeviceID
+		if raw.ScreenReadMs != nil {
+			run.RecordTiming(device, rundir.TimingScreenRead, *raw.ScreenReadMs)
+		}
+		if raw.ScreenEncodeMs != nil {
+			run.RecordTiming(device, rundir.TimingScreenEncode, *raw.ScreenEncodeMs)
+		}
+		run.RecordTiming(device, rundir.TimingResponseRead, raw.ResponseReadMs)
+		run.RecordTiming(device, rundir.TimingResponseDecode, raw.ResponseDecodeMs)
+	}
+	return raw, err
+}
+
+func (c *cellRun) observe(ctx context.Context, projection contracts.ObservationProjection, options providers.CaptureOptions) (contracts.Observation, providers.RawObservation, error) {
+	raw, err := c.readFrame(ctx, projection, options)
 	if err != nil {
 		return contracts.Observation{}, providers.RawObservation{}, err
 	}
@@ -111,6 +127,11 @@ func (c *cellRun) recordObservation(raw providers.RawObservation) (contracts.Obs
 	c.mu.Lock()
 	c.observations[observation.ObsID] = observation
 	c.mu.Unlock()
+	c.publishObservation(observation, raw)
+	return observation, nil
+}
+
+func (c *cellRun) publishObservation(observation contracts.Observation, raw providers.RawObservation) {
 	if len(raw.Tree) != 0 || len(raw.Screenshot) != 0 {
 		c.o.putRunObservation(c.device.DeviceID, authority.RunObservation{
 			Screenshot: append([]byte(nil), raw.Screenshot...), Tree: append([]contracts.UINode(nil), raw.Tree...), AppID: raw.AppContext,
@@ -118,7 +139,21 @@ func (c *cellRun) recordObservation(raw providers.RawObservation) (contracts.Obs
 			RunID: c.runID, CasePath: c.casePath, CaseID: c.cell.CaseID(),
 		})
 	}
-	return observation, nil
+}
+
+// Internal frames need the same validation and Studio coordinates as public
+// observations, but no reusable handle or temporary evidence files.
+func (c *cellRun) observeUIFrame(ctx context.Context, keyboard bool) (contracts.Observation, providers.RawObservation, error) {
+	raw, err := c.readFrame(ctx, contracts.ObserveCombined, providers.CaptureOptions{Keyboard: keyboard})
+	if err == nil {
+		err = providers.ValidateObservation(raw, c.device)
+	}
+	if err != nil {
+		return contracts.Observation{}, providers.RawObservation{}, err
+	}
+	observation := normalizeObservation(c, raw)
+	c.publishObservation(observation, raw)
+	return observation, raw, nil
 }
 
 func (c *cellRun) observeTree(ctx context.Context) (contracts.Observation, error) {
@@ -221,47 +256,8 @@ func (o *Orchestrator) waitOperation(ctx context.Context, c *cellRun, params map
 			return stepOutcome{Target: operationTarget("wait", params), Err: err}
 		}
 	}
-	selector := params["selector"]
 	expected := uiExpectation(condition, params["expected"])
-	timeout := durationParam(params, 10000)
-	deadline := time.Now().Add(timeout)
-	var lastActual string
-	for {
-		observation, err := c.observeCondition(ctx, condition, selector)
-		if err != nil {
-			if err = settleObservationConflict(ctx, deadline, err); err == nil {
-				continue
-			}
-			return stepOutcome{Target: operationTarget("wait", params), Err: err}
-		}
-		matched, known, actual, err := uiCondition(observation, condition, expected, selector, app)
-		if err != nil {
-			return stepOutcome{Target: operationTarget("wait", params), Err: err}
-		}
-		if known && matched {
-			return stepOutcome{Value: observation, Target: operationTarget("wait", params)}
-		}
-		if c.settleSystemDialog(ctx, observation) {
-			continue
-		}
-		if pkg := systemDialogApp(c.device.Platform, observation); pkg != "" && !selectorUsesDialogPackage(selector, pkg) {
-			return stepOutcome{Target: operationTarget("wait", params), Err: errors.New("OBSERVATION_SYSTEM_DIALOG")}
-		}
-		if known {
-			lastActual = actual
-		}
-		if time.Now().After(deadline) {
-			if lastActual == "" {
-				lastActual = "condition was not observable"
-			}
-			return stepOutcome{Target: operationTarget("wait", params), Err: fmt.Errorf("OBSERVATION_WAIT_TIMEOUT: %s", lastActual)}
-		}
-		select {
-		case <-ctx.Done():
-			return stepOutcome{Target: operationTarget("wait", params), Err: ctx.Err()}
-		case <-time.After(100 * time.Millisecond):
-		}
-	}
+	return c.pollUI(ctx, params, condition, expected, stepOutcome{Target: operationTarget("wait", params)})
 }
 
 func (o *Orchestrator) checkUI(ctx context.Context, c *cellRun, params map[string]any) stepOutcome {
@@ -293,47 +289,120 @@ func (o *Orchestrator) checkUI(ctx context.Context, c *cellRun, params map[strin
 		}
 		return outcome
 	}
-	timeout := durationParam(params, 10000)
-	deadline := time.Now().Add(timeout)
-	for {
-		// A window can disappear between a tree match and a second capture.
-		// Evaluate the same frame that will become the assertion's evidence.
-		// Keyboard visibility is a separate window service query on Harmony.
-		observation, _, err := c.observe(ctx, contracts.ObserveCombined, providers.CaptureOptions{Keyboard: matcher == "keyboardVisible"})
-		if err != nil {
-			if err = settleObservationConflict(ctx, deadline, err); err == nil {
+	return c.pollUI(ctx, params, matcher, expected, stepOutcome{Target: target, Assertion: assertion})
+}
+
+// A read may finish after its deadline before the timer publishes ctx.Err().
+func uiContextError(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if deadline, ok := ctx.Deadline(); ok && !time.Now().Before(deadline) {
+		return context.DeadlineExceeded
+	}
+	return nil
+}
+
+// A zero timeout asks for one settled sample under the caller's read budget.
+// Positive budgets cover reads, declared dialogs and the polling interval.
+func (c *cellRun) pollUI(parent context.Context, params map[string]any, matcher string, expected any, outcome stepOutcome) stepOutcome {
+	timeout := durationParam(params, 10*time.Second)
+	ctx := parent
+	if timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(parent, timeout)
+		defer cancel()
+	}
+	selector := params["selector"]
+	app := getString(params, "app")
+	assertion := outcome.Assertion
+	var observed bool
+	var lastActual string
+	var readErr error
+	deadline, _ := ctx.Deadline()
+	for uiContextError(ctx) == nil {
+		var observation contracts.Observation
+		var raw providers.RawObservation
+		if assertion == nil {
+			observation, readErr = c.observeCondition(ctx, matcher, selector)
+		} else {
+			observation, raw, readErr = c.observeUIFrame(ctx, matcher == "keyboardVisible")
+		}
+		if readErr != nil {
+			if timeout > 0 && settleObservationConflict(ctx, deadline, readErr) == nil {
 				continue
 			}
-			return stepOutcome{Target: target, Assertion: assertion, Err: err}
+			break
 		}
-		matched, known, actual, err := uiCondition(observation, matcher, expected, selector, getString(params, "app"))
+		matched, known, actual, err := uiCondition(observation, matcher, expected, selector, app)
+		if uiContextError(ctx) != nil {
+			break
+		}
+		if assertion != nil {
+			outcome.RawObservation = &raw
+			assertion.Actual = actual
+		}
 		if err != nil {
-			return stepOutcome{Target: target, Assertion: assertion, Err: err}
+			outcome.Err = err
+			return outcome
 		}
 		if known && matched {
-			assertion.Actual = actual
-			return stepOutcome{Target: target, Assertion: assertion, Value: map[string]any{"status": "pass", "obligationId": id}, Observation: &observation}
+			if assertion == nil {
+				outcome.Value = observation
+			} else {
+				outcome.Value = map[string]any{"status": "pass", "obligationId": assertion.ID}
+			}
+			return outcome
 		}
 		if c.settleSystemDialog(ctx, observation) {
+			// Dismissing a popup invalidates this sample.
 			continue
 		}
-		if pkg := systemDialogApp(c.device.Platform, observation); pkg != "" && !selectorUsesDialogPackage(selector, pkg) {
-			return stepOutcome{Target: target, Assertion: assertion, Observation: &observation, Err: errors.New("OBSERVATION_SYSTEM_DIALOG")}
+		if uiContextError(ctx) != nil {
+			break
 		}
-		if time.Now().After(deadline) {
-			assertion.Actual = actual
-			message := "element did not satisfy the expectation"
-			if actual != "" {
-				message += ": " + actual
-			}
-			return stepOutcome{Target: target, Assertion: assertion, Observation: &observation, Err: errors.New("ASSERTION_FAILED: " + message)}
+		if pkg := systemDialogApp(c.device.Platform, observation); pkg != "" && !selectorUsesDialogPackage(selector, pkg) {
+			outcome.Err = errors.New("OBSERVATION_SYSTEM_DIALOG")
+			return outcome
+		}
+		observed = true
+		if known {
+			lastActual = actual
+		}
+		if timeout == 0 {
+			break
 		}
 		select {
 		case <-ctx.Done():
-			return stepOutcome{Target: target, Assertion: assertion, Err: ctx.Err()}
 		case <-time.After(100 * time.Millisecond):
 		}
 	}
+
+	// expect.rejection can consume a condition timeout as proof. Only an
+	// evaluated, settled frame can supply that proof. Preserve the provider's
+	// original error if the first read failed or its own budget expired.
+	parentErr := uiContextError(parent)
+	budgetExpired := errors.Is(readErr, context.DeadlineExceeded) && uiContextError(ctx) == context.DeadlineExceeded
+	switch {
+	case parentErr != nil:
+		outcome.Err = parentErr
+	case readErr != nil && (!observed || !budgetExpired):
+		outcome.Err = readErr
+	case !observed:
+		outcome.Err = context.DeadlineExceeded
+	case assertion == nil:
+		if lastActual == "" {
+			lastActual = "condition was not observable"
+		}
+		outcome.Err = fmt.Errorf("OBSERVATION_WAIT_TIMEOUT: %s", lastActual)
+	default:
+		message := "element did not satisfy the expectation"
+		if assertion.Actual != "" {
+			message += ": " + assertion.Actual
+		}
+		outcome.Err = errors.New("ASSERTION_FAILED: " + message)
+	}
+	return outcome
 }
 
 // nativeReadOperation reads one element fact. It is a tree read, never a

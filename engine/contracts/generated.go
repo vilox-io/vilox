@@ -4,7 +4,7 @@ package contracts
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "ebb98d754384cc267385d4f06d2224933769899c0e8c59b12df2233533d05e12"
+const SchemaHash = "569fc70043ae8d64f2f47bc532e8be2a39f729bb5e670e4d3b3454a07d887e73"
 const NativeSchemaHash = "370aaf8d048cea119db187945b29c990df95fc15dc24d176c3ce44c0bff677ba"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
@@ -1257,11 +1257,12 @@ type FailureTriage struct {
 	Attempt    int64                 `json:"attempt,omitempty,omitzero"`
 }
 type FailureTriageEvidence struct {
-	Cell       string `json:"cell"`
-	Screenshot string `json:"screenshot"`
-	Tree       string `json:"tree"`
-	DeviceLog  string `json:"deviceLog"`
-	Flows      string `json:"flows"`
+	Cell            string `json:"cell"`
+	Screenshot      string `json:"screenshot"`
+	Tree            string `json:"tree"`
+	DeviceLog       string `json:"deviceLog"`
+	DeviceLogStatus string `json:"deviceLogStatus,omitempty,omitzero"`
+	Flows           string `json:"flows"`
 }
 type Flow struct {
 	FlowID               string            `json:"flowId"`
@@ -2915,4 +2916,4 @@ var Methods = map[string]MethodInfo{
 	"workspace.reveal":       {"view", true, false, "optional", "workspace reveal", "vilox_workspace", "view", "Open the registered workspace directory in Finder on the Engine Mac.", "rpc", false},
 }
 
-var NativeSourceHashes = map[string]string{"android": "426fea6591b91681692158d978d8bc8f6d39c8183d42b43bff7e168134e06937", "ios": "1ec4f55eddfbc511ffa6b881991f4ba51883a44459f11e0ba056054fed198b6b", "harmony": "cb3658ee41553b483514aa09282e211ed549f3e27a7727d89fe47b24eb27db48"}
+var NativeSourceHashes = map[string]string{"android": "5ef8404f853760b37935e6cca5d998968ed87fea018f704d8db592c5e4408d91", "ios": "aaaf43aae9ccc0d2561e2c5b7da3e1c03d903bfccf5901baa477aaac7e35390b", "harmony": "29278ccff9c78aa556f271352950fe060df67dadd56f4cdcef4b4432d67acd5d"}

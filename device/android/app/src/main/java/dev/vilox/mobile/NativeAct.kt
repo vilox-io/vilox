@@ -355,7 +355,11 @@ internal class NativeAct(private val driver: ActDriver, private val now: () -> L
                 }
             } finally { Log.i("ViloxTiming", summary.toString()) }
         }
+        // ready() and the search loop can consume the same completed quiet
+        // window. Any new observation has a distinct capture sequence.
+        var confirmedScrollFrame: ActFrame? = null
         fun scrollVisibility(initial: ActFrame, waitForForeground: Boolean = false): ScrollVisibility {
+            if (initial === confirmedScrollFrame) return ScrollVisibility(initial, true)
             val first = visibleScrollTarget(initial) ?: return ScrollVisibility(initial, false)
             // Every caller shares this terminal appearance claim. A positive
             // answer decides that no more input is needed, so it must observe
@@ -382,8 +386,10 @@ internal class NativeAct(private val driver: ActDriver, private val now: () -> L
                         scrollVisibilityBaseline = baseline.target
                         stableSince = now()
                     }
-                    if (now() - stableSince >= targetStabilityWindowMs)
+                    if (now() - stableSince >= targetStabilityWindowMs) {
+                        confirmedScrollFrame = nextFrame
                         return ScrollVisibility(nextFrame, true)
+                    }
                 }
             } finally { scrollVisibilityBaseline = null }
         }

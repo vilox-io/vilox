@@ -1,0 +1,219 @@
+package devicestream
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sync"
+	"time"
+)
+
+type deviceLogStatus struct {
+	Status string `json:"status"`
+	Reason string `json:"reason,omitempty"`
+}
+
+type attemptLog struct {
+	path       string
+	start, end time.Time
+	written    int64
+	reason     string
+}
+
+// One process per device batch. logcat can deliver a burst after the
+// originating attempt has ended. Route by timestamp and keep one open file.
+type BatchLogSession struct {
+	mu          sync.Mutex
+	cancel      context.CancelFunc
+	stdout      io.ReadCloser
+	done        chan struct{}
+	streamError string
+	offset      time.Duration
+	attempts    []*attemptLog
+}
+
+func (l *Logs) StartBatch(ctx context.Context, deviceID string) *BatchLogSession {
+	ctx, cancel := context.WithCancel(ctx)
+	session := &BatchLogSession{cancel: cancel}
+	if err := l.startLogReader(ctx, deviceID, session); err != nil {
+		session.streamError = "DEVICE_LOG_STREAM_START_FAILED"
+		if err.Error() == "DEVICE_LOGS_UNSUPPORTED" {
+			session.streamError = err.Error()
+		}
+	}
+	return session
+}
+
+func (l *Logs) startLogReader(ctx context.Context, deviceID string, session *BatchLogSession) error {
+	device, err := l.resolve(ctx, deviceID)
+	if err != nil {
+		return err
+	}
+	cmd, err := l.command(ctx, device, "")
+	if err != nil {
+		return err
+	}
+	session.offset, err = l.logClockOffset(ctx, device.Platform, device.DebugTarget)
+	if err != nil {
+		return err
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return err
+	}
+	if err = cmd.Start(); err != nil {
+		stdout.Close()
+		return err
+	}
+	session.stdout = stdout
+	session.done = make(chan struct{})
+	go session.read(ctx, cmd, device.Platform)
+	return nil
+}
+
+func (s *BatchLogSession) now() time.Time {
+	return time.Now().UTC().Add(s.offset)
+}
+
+func (s *BatchLogSession) owner(stamp time.Time) *attemptLog {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := len(s.attempts) - 1; i >= 0; i-- {
+		a := s.attempts[i]
+		if stamp.Before(a.start) {
+			continue
+		}
+		if a.end.IsZero() || stamp.Before(a.end) {
+			return a
+		}
+		break
+	}
+	return nil
+}
+
+func (s *BatchLogSession) read(ctx context.Context, cmd *exec.Cmd, platform string) {
+	defer close(s.done)
+	scanner := bufio.NewScanner(s.stdout)
+	scanner.Buffer(make([]byte, 64<<10), 1<<20)
+	var current *attemptLog
+	var file *os.File
+	closeFile := func() {
+		if file != nil {
+			if err := file.Close(); err != nil && current.reason == "" {
+				current.reason = "DEVICE_LOG_CLOSE_FAILED"
+			}
+			file = nil
+		}
+	}
+	var stamp time.Time
+	for scanner.Scan() {
+		line := scanner.Text()
+		if platform == "ios" {
+			if len(line) >= 23 {
+				if at, err := time.ParseInLocation("2006-01-02 15:04:05.000", line[:23], time.Local); err == nil {
+					stamp = at
+				}
+			}
+		} else if at, ok := deviceLogTime(line, s.now()); ok {
+			stamp = at
+		}
+		// Continuation lines inherit the timestamp of the preceding record.
+		owner := s.owner(stamp)
+		if owner != current {
+			closeFile()
+			current = owner
+			if current != nil && current.reason == "" {
+				var err error
+				file, err = os.OpenFile(current.path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0600)
+				if err != nil {
+					current.reason = "DEVICE_LOG_OPEN_FAILED"
+				}
+			}
+		}
+		if file != nil {
+			n, err := file.Write(append(scanner.Bytes(), '\n'))
+			current.written += int64(n)
+			if err != nil {
+				current.reason = "DEVICE_LOG_WRITE_FAILED"
+				closeFile()
+			}
+		}
+	}
+	closeFile()
+	if ctx.Err() == nil {
+		s.mu.Lock()
+		s.streamError = "DEVICE_LOG_STREAM_EXITED"
+		if scanner.Err() != nil {
+			s.streamError = "DEVICE_LOG_READ_FAILED"
+		}
+		if len(s.attempts) > 0 {
+			last := s.attempts[len(s.attempts)-1]
+			if last.end.IsZero() && last.reason == "" {
+				last.reason = s.streamError
+			}
+		}
+		s.mu.Unlock()
+	}
+	s.cancel()
+	_ = cmd.Wait()
+}
+
+func (s *BatchLogSession) BeginAttempt(path string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.attempts) > 0 && s.attempts[len(s.attempts)-1].end.IsZero() {
+		return errors.New("DEVICE_LOG_ATTEMPT_ACTIVE")
+	}
+	s.attempts = append(s.attempts, &attemptLog{path: path, start: s.now(), reason: s.streamError})
+	return nil
+}
+
+func (s *BatchLogSession) FinishAttempt(path string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.attempts) == 0 || s.attempts[len(s.attempts)-1].path != path {
+		return errors.New("DEVICE_LOG_ATTEMPT_NOT_OPEN")
+	}
+	s.attempts[len(s.attempts)-1].end = s.now()
+	return nil
+}
+
+func (a *attemptLog) archive() error {
+	if a.written > 0 {
+		compactDeviceLog(a.path)
+	}
+	result := deviceLogStatus{Status: "recorded", Reason: a.reason}
+	switch {
+	case a.reason == "DEVICE_LOGS_UNSUPPORTED":
+		result.Status = "unsupported"
+	case a.reason != "":
+		result.Status = "failed"
+	case a.written == 0:
+		result.Status = "empty"
+	}
+	raw, err := json.Marshal(result)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(filepath.Dir(a.path), "device-log-status.json"), append(raw, '\n'), 0600)
+}
+
+func (s *BatchLogSession) Close() {
+	s.cancel()
+	if s.done != nil {
+		// launchd_sim can retain the pipe writer even after simctl exits.
+		_ = s.stdout.Close()
+		<-s.done
+	}
+	for _, a := range s.attempts {
+		if err := a.archive(); err != nil {
+			slog.Warn("archive device log status", "error", err)
+		}
+	}
+}

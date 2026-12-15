@@ -824,7 +824,7 @@ static NSArray<NSDictionary *> *ViloxCaptureFacts(id<XCUIElementSnapshot> root, 
 // again. The request projection itself stays limited to the key paths Vilox
 // materializes; the SDK may still add hierarchy metadata required to construct
 // snapshots. Truncated values use XCTest's complete-value getter unchanged.
-static NSArray<NSString *> *ViloxHierarchyAttributeNames(Class snapshotClass, NSString *visibilityName, NSError **error) {
+static NSArray<NSString *> *ViloxHierarchyAttributeNames(Class snapshotClass, NSString *visibilityName, BOOL includeVisibility, NSError **error) {
     @try {
         SEL selector = NSSelectorFromString(@"axAttributesForElementSnapshotKeyPaths:isMacOS:");
         NSMethodSignature *signature = [snapshotClass methodSignatureForSelector:selector];
@@ -847,7 +847,7 @@ static NSArray<NSString *> *ViloxHierarchyAttributeNames(Class snapshotClass, NS
             }
             [names unionSet:mapped];
         }
-        [names addObject:visibilityName];
+        if (includeVisibility) [names addObject:visibilityName];
         for (id name in names) {
             if (![name isKindOfClass:NSString.class] || [name length] == 0) {
                 ViloxCaptureReject(error, @"XCTest hierarchy attribute name invalid"); return nil;
@@ -888,13 +888,17 @@ static NSString *ViloxVisibilityAttributeName(NSNumber **key, NSError **error) {
     return name;
 }
 
-static NSDictionary *ViloxVisibilityAttributes(NSError **error) {
+static NSDictionary *ViloxHierarchyAttributes(BOOL batchReadiness, NSError **error) {
     NSNumber *key = nil;
     NSString *name = ViloxVisibilityAttributeName(&key, error);
     if (!name || !key) return nil;
     Class snapshotClass = NSClassFromString(@"XCElementSnapshot");
-    NSArray *names = ViloxHierarchyAttributeNames(snapshotClass, name, error);
+    NSArray *names = ViloxHierarchyAttributeNames(snapshotClass, name, !batchReadiness, error);
     return names ? @{@"key": key, @"name": name, @"names": names} : nil;
+}
+
+static NSDictionary *ViloxVisibilityAttributes(NSError **error) {
+    return ViloxHierarchyAttributes(NO, error);
 }
 
 static NSDictionary *ViloxCandidateVisibilityAttributes(NSSet<NSString *> *fields, NSDictionary *visibility, NSError **error) {
@@ -935,41 +939,6 @@ static NSDictionary *ViloxCandidateVisibilityAttributes(NSSet<NSString *> *field
         return [projected copy];
     } @catch (NSException *exception) {
         ViloxCaptureReject(error, @"XCTest candidate attribute projection exception"); return nil;
-    }
-}
-
-// A batch hierarchy never pays the AX visibility attribute: it costs one
-// occlusion hit-test fault per occurrence (~85% of request time on large
-// trees), while batch consumers — keyboard geometry, scroll clipping,
-// interruption visibility, readiness — read geometric layout truth. Occlusion
-// verdicts are consumed per selected target through the targeted re-read and
-// the input hit-point channel, which keep paying the attribute. Every other
-// scalar stays cached in the request, because the materialize walk reads
-// them lazily and an uncached getter would fault per node through the AX
-// bridge — the exact per-occurrence cost this projection removes.
-static NSDictionary *ViloxBatchHierarchyAttributes(NSSet<NSString *> *fields, NSDictionary *visibility, NSError **error) {
-    @try {
-        NSMutableArray<NSString *> *keyPaths = [@[@"elementType", @"identifier", @"frame", @"enabled", @"label", @"selected", @"hasKeyboardFocus",
-            @"value", @"placeholderValue"] mutableCopy];
-        Class snapshotClass = NSClassFromString(@"XCElementSnapshot");
-        NSMutableSet<NSString *> *names = [NSMutableSet new];
-        for (NSString *keyPath in keyPaths) {
-            NSSet *mapped = [snapshotClass axAttributesForElementSnapshotKeyPaths:@[keyPath] isMacOS:NO];
-            if (![mapped isKindOfClass:NSSet.class] || mapped.count == 0) {
-                ViloxCaptureReject(error, @"XCTest batch hierarchy logical attributes unavailable"); return nil;
-            }
-            [names unionSet:mapped];
-        }
-        for (id name in names) {
-            if (![name isKindOfClass:NSString.class] || [name length] == 0) {
-                ViloxCaptureReject(error, @"XCTest batch hierarchy attribute name invalid"); return nil;
-            }
-        }
-        NSMutableDictionary *projected = [visibility mutableCopy];
-        projected[@"names"] = [[names allObjects] sortedArrayUsingSelector:@selector(compare:)];
-        return [projected copy];
-    } @catch (NSException *exception) {
-        ViloxCaptureReject(error, @"XCTest batch hierarchy attribute projection exception"); return nil;
     }
 }
 
@@ -2571,11 +2540,9 @@ static id<XCUIElementSnapshot> ViloxVisibleScrollTarget(XCUIElement *element, XC
                     }
                 }
                 id source = rootElement ? ViloxSnapshotAttributeDataSource(query, rootElement, error) : nil;
-                visibility = source ? ViloxVisibilityAttributes(error) : nil;
-                if (visibility && ((!bindTargets && !wantsText) || (bindingIndices && ![fields containsObject:@"clickable"])))
-                    visibility = ViloxCandidateVisibilityAttributes(fields, visibility, error);
-                if (visibility && batchReadiness)
-                    visibility = ViloxBatchHierarchyAttributes(fields, visibility, error);
+                // The materializer needs all scalar fields even for scroll
+                // readiness. Only the per-node occlusion attribute is optional.
+                visibility = source ? ViloxHierarchyAttributes(batchReadiness, error) : nil;
                 ViloxCapturePhase(&timing, "candidate-visibility");
                 if (current && !current(error)) return nil;
                 root = visibility ? ViloxVisibleSnapshotDeep(rootElement, visibility, source, app, 64, error) : nil;
@@ -2817,15 +2784,14 @@ static id<XCUIElementSnapshot> ViloxVisibleScrollTarget(XCUIElement *element, XC
         NSMutableArray<id<XCUIElementSnapshot>> *snapshots = [NSMutableArray new];
         NSMutableArray<NSArray<NSNumber *> *> *children = [NSMutableArray new];
         NSError *visibilityError = nil;
-        NSDictionary *visibility = foreground && wantsTree ? ViloxVisibilityAttributes(&visibilityError) : nil;
+        BOOL batchReadiness = hierarchyProjection == ViloxHierarchyReadiness;
+        NSDictionary *batchVisibility = foreground && wantsTree ? ViloxHierarchyAttributes(batchReadiness, &visibilityError) : nil;
         // A readiness capture pays no hit points, so the per-node occlusion
         // attribute is pure cost: the materialize walk derives geometric
         // layout visibility instead. A complete projection still needs the
         // precise visibility boolean gating its hit-point reads, so it keeps
         // the proven full-attribute request unchanged.
-        BOOL batchReadiness = hierarchyProjection == ViloxHierarchyReadiness;
-        NSDictionary *batchVisibility = (visibility && batchReadiness)
-            ? ViloxBatchHierarchyAttributes(nil, visibility, &visibilityError) : visibility;
+
         NSMutableDictionary<NSNumber *, XCUIElement *> *elements = [NSMutableDictionary new];
         NSArray<NSDictionary *> *captureFacts = @[];
         if (foreground && wantsTree) {
@@ -2875,17 +2841,16 @@ static id<XCUIElementSnapshot> ViloxVisibleScrollTarget(XCUIElement *element, XC
                 }
                 elements[@(index)] = target;
             }
-            if (wantsPixels) shot = XCUIScreen.mainScreen.screenshot;
-            ViloxCapturePhase(&timing, NULL);
-        } else {
-            ViloxCapturePhase(&timing, "screenshot");
-            if (wantsPixels) shot = XCUIScreen.mainScreen.screenshot;
-            ViloxCapturePhase(&timing, NULL);
-            if (!geometry) {
-                CGSize logical = wantsPixels ? shot.image.size : UIScreen.mainScreen.bounds.size;
-                geometry = @{@"orientation": @0, @"width": @(logical.width),
-                    @"height": @(logical.height), @"foreground": @NO};
-            }
+        }
+        ViloxCapturePhase(&timing, "screenshot");
+        uint64_t screenStarted = mach_absolute_time();
+        if (wantsPixels) shot = XCUIScreen.mainScreen.screenshot;
+        double screenMs = ViloxCaptureMilliseconds(screenStarted, mach_absolute_time());
+        ViloxCapturePhase(&timing, NULL);
+        if (!geometry) {
+            CGSize logical = wantsPixels ? shot.image.size : UIScreen.mainScreen.bounds.size;
+            geometry = @{@"orientation": @0, @"width": @(logical.width),
+                @"height": @(logical.height), @"foreground": @NO};
         }
         UIImage *original = shot.image;
         // SpringBoard can report the foreground app's landscape orientation
@@ -2939,8 +2904,11 @@ static id<XCUIElementSnapshot> ViloxVisibleScrollTarget(XCUIElement *element, XC
                 hitPoints[@(index)] = point;
             }
         }
+        uint64_t encodeStarted = mach_absolute_time();
         NSData *png = wantsPixels ? (display == original ? shot.PNGRepresentation : UIImagePNGRepresentation(display)) : [NSData data];
+        double encodeMs = ViloxCaptureMilliseconds(encodeStarted, mach_absolute_time());
         return @{@"geometry": geometry, @"nodes": nodes, @"targets": elements, @"nativeIdentities": nativeIdentities,
+                 @"screenReadMs": @(llround(screenMs)), @"screenEncodeMs": @(llround(encodeMs)),
                  @"hitPoints": [hitPoints copy], @"activationCandidates": [activationCandidates copy],
                  @"keyboardVisible": @(keyboardVisible), @"png": png,
                  @"width": @(pixelWidth), @"height": @(pixelHeight)};
@@ -3484,9 +3452,8 @@ static id<XCUIElementSnapshot> ViloxVisibleScrollTarget(XCUIElement *element, XC
     uint64_t budgetStarted = mach_absolute_time();
     BOOL completed = NO;
     BOOL invoking = NO;
-    NSString *trace = ([operation isEqualToString:@"launch"] || [operation isEqualToString:@"activateApp"] || [operation isEqualToString:@"terminate"])
-        ? NSThread.currentThread.threadDictionary[@"ViloxExecutionTrace"] : nil;
-    uint64_t started = trace.length ? mach_absolute_time() : 0;
+    NSString *trace = NSThread.currentThread.threadDictionary[@"ViloxExecutionTrace"] ?: @"";
+    uint64_t started = budgetStarted;
     ViloxLifecycleSpan primitive = {0}, initialState = {0}, transitionWait = {0}, finalStateRead = {0};
     BOOL exceptionCaught = NO;
     uint64_t exceptionAt = 0;

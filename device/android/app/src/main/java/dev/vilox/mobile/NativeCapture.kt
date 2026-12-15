@@ -56,7 +56,7 @@ internal class NativeCapture(private val ui: UiAutomation, private val session: 
     } }
     private data class Frame(val app: String, val sessionId: String, val width: Int, val height: Int, val windowId: Int,
                              val windows: List<CaptureWindow>, val nodes: JSONArray,
-                             val targets: Map<String, AccessibilityNodeInfo>, val png: ByteArray, val rotation: Int?,
+                             val targets: Map<String, AccessibilityNodeInfo>, val rotation: Int?,
                              val treeComplete: Boolean = true)
     private data class Snapshot(val fingerprint: CaptureFingerprint, val nodes: JSONArray,
                                 val targets: Map<String, AccessibilityNodeInfo>, val treeComplete: Boolean = true)
@@ -195,7 +195,6 @@ internal class NativeCapture(private val ui: UiAutomation, private val session: 
         ActScreenshot(it.getString("screenshot"), it.getString("captureSeq"), it.getString("appContext"))
     }
     private val frames = linkedMapOf<String, Frame>()
-    private var frameBytes = 0L
     private fun bounds(node: AccessibilityNodeInfo) = Rect().also { node.getBoundsInScreen(it) }
     private class Budget(var nodes: Int = 0, var refreshCount: Int = 0, var refreshNs: Long = 0) {
         var childCount = 0; var childNs = 0L; var childMaxNs = 0L; val childBins = LongArray(5)
@@ -549,7 +548,7 @@ internal class NativeCapture(private val ui: UiAutomation, private val session: 
         } finally { releaseTargets(source.targets) }
     }
 
-    private fun publish(capture: String, projection: String, frame: Frame): JSONObject {
+    private fun publish(capture: String, projection: String, timing: CaptureTiming, frame: Frame, screenshot: String? = null): JSONObject {
         val result = JSONObject().put("projection", projection)
             .put("appContext", frame.app).put("captureSeq", capture).put("sessionId", frame.sessionId)
             .put("viewport", JSONObject().put("physicalSize", JSONArray(listOf(frame.width, frame.height)))
@@ -558,22 +557,27 @@ internal class NativeCapture(private val ui: UiAutomation, private val session: 
                 .put("transform", JSONArray(listOf(1, 0, 0, 1, 0, 0))))
         if (projection != "pixels") result.put("treeStructure", "hierarchical").put("treeComplete", frame.treeComplete)
             .put("tree", frame.nodes).put("keyboardVisible", frame.windows.any { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD })
-        if (projection != "tree") result.put("screenshot", Base64.encodeToString(frame.png, Base64.NO_WRAP))
+        if (screenshot != null) {
+            result.put("screenshot", screenshot)
+            result.put("screenReadMs", timing.screenshotNs / 1_000_000)
+            result.put("screenEncodeMs", timing.encodeNs / 1_000_000)
+        }
         synchronized(frames) {
             frames[capture] = frame
-            frameBytes += frame.png.size
-            while (frames.size > 16 || frameBytes > 64L * 1024 * 1024) frames.remove(frames.keys.first())?.let {
-                frameBytes -= it.png.size
+            while (frames.size > 16) frames.remove(frames.keys.first())?.let {
                 releaseTargets(it.targets, frames.values.flatMap { kept -> kept.targets.values })
             }
         }
         return result
     }
 
-    private fun png(image: android.graphics.Bitmap): ByteArray {
-        val output = ByteArrayOutputStream()
-        check(image.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, output))
-        return output.toByteArray().also { require(it.size <= 32 * 1024 * 1024) { "capture screenshot exceeds budget" } }
+    // The retained frame authorizes input using native targets and geometry.
+    // Only the outgoing observation needs the screenshot bytes.
+    private class ScreenshotBuffer : ByteArrayOutputStream() {
+        fun base64(): String {
+            require(count <= 32 * 1024 * 1024) { "capture screenshot exceeds budget" }
+            return Base64.encodeToString(buf, 0, count, Base64.NO_WRAP)
+        }
     }
 
     private fun readScreenshot(current: () -> Unit, timing: CaptureTiming): android.graphics.Bitmap {
@@ -585,14 +589,17 @@ internal class NativeCapture(private val ui: UiAutomation, private val session: 
         finally { timing.screenshotNs += SystemClock.elapsedRealtimeNanos() - started }
     }
 
-    private fun encodeScreenshot(image: android.graphics.Bitmap, current: () -> Unit, timing: CaptureTiming): ByteArray {
+    private fun encodeScreenshot(image: android.graphics.Bitmap, current: () -> Unit, timing: CaptureTiming): String {
         current()
         timing.stage = "png"
         val started = SystemClock.elapsedRealtimeNanos()
         timing.encodeCount++
-        val encoded = try { png(image) } finally { timing.encodeNs += SystemClock.elapsedRealtimeNanos() - started }
+        val output = ScreenshotBuffer()
+        try {
+            check(image.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, output))
+        } finally { timing.encodeNs += SystemClock.elapsedRealtimeNanos() - started }
         current()
-        return encoded
+        return output.base64()
     }
 
     fun observe(projection: String, current: () -> Unit): JSONObject = timedRead(projection, current) { capture, timing ->
@@ -607,8 +614,8 @@ internal class NativeCapture(private val ui: UiAutomation, private val session: 
                 if (size != displaySize()) throw CaptureChanged("display_changed")
                 clipTree(source.nodes, size.x, size.y)
                 timing.stage = "publish"
-                return@timedRead publish(capture, projection, Frame(source.fingerprint.app, source.fingerprint.sessionId, size.x, size.y,
-                    source.fingerprint.activeWindowId, source.fingerprint.windows, source.nodes, source.targets, byteArrayOf(), rotation,
+                return@timedRead publish(capture, projection, timing, Frame(source.fingerprint.app, source.fingerprint.sessionId, size.x, size.y,
+                    source.fingerprint.activeWindowId, source.fingerprint.windows, source.nodes, source.targets, rotation,
                     source.treeComplete)).also { retained = true }
             } finally { if (!retained) releaseTargets(source.targets) }
         }
@@ -630,8 +637,8 @@ internal class NativeCapture(private val ui: UiAutomation, private val session: 
                 if (image.width != size.x || image.height != size.y || size != displaySize()) throw CaptureChanged("display_changed")
                 val encoded = encodeScreenshot(image, current, timing)
                 timing.stage = "publish"
-                return@timedRead publish(capture, projection, Frame(identity.first, sessionId, size.x, size.y, identity.second,
-                    windows, JSONArray(), emptyMap(), encoded, rotation, treeComplete = false))
+                return@timedRead publish(capture, projection, timing, Frame(identity.first, sessionId, size.x, size.y, identity.second,
+                    windows, JSONArray(), emptyMap(), rotation, treeComplete = false), encoded)
             } finally { image.recycle() }
         }
         require(projection == "combined") { "unknown observation projection" }
@@ -644,9 +651,9 @@ internal class NativeCapture(private val ui: UiAutomation, private val session: 
             clipTree(source.nodes, image.width, image.height)
             val encoded = encodeScreenshot(image, current, timing)
             timing.stage = "publish"
-            return@timedRead publish(capture, projection, Frame(source.fingerprint.app, source.fingerprint.sessionId, image.width, image.height,
-                source.fingerprint.activeWindowId, source.fingerprint.windows, source.nodes, source.targets, encoded, rotation,
-                source.treeComplete)).also { retained = true }
+            return@timedRead publish(capture, projection, timing, Frame(source.fingerprint.app, source.fingerprint.sessionId, image.width, image.height,
+                source.fingerprint.activeWindowId, source.fingerprint.windows, source.nodes, source.targets, rotation,
+                source.treeComplete), encoded).also { retained = true }
         } finally {
             image.recycle()
             if (!retained) releaseTargets(source.targets)
@@ -658,7 +665,6 @@ internal class NativeCapture(private val ui: UiAutomation, private val session: 
         synchronized(frames) {
             releaseTargets(frames.values.flatMap { it.targets.entries }.associate { it.key to it.value })
             frames.clear()
-            frameBytes = 0
         }
     }
 

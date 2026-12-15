@@ -14,14 +14,19 @@ import (
 )
 
 const (
-	TimingPrepare     = "prepare"
-	TimingProxy       = "proxy"
-	TimingLaunch      = "launch"
-	TimingObservation = "observation"
-	TimingScreenshot  = "screenshot"
-	TimingTree        = "tree"
-	TimingCleanup     = "cleanup"
-	TimingBatch       = "batch"
+	TimingPrepare        = "prepare"
+	TimingProxy          = "proxy"
+	TimingLaunch         = "launch"
+	TimingObservation    = "observation"
+	TimingScreenshot     = "screenshot"
+	TimingTree           = "tree"
+	TimingScreenRead     = "screenRead"
+	TimingScreenEncode   = "screenEncode"
+	TimingResponseRead   = "responseRead"
+	TimingResponseDecode = "responseDecode"
+	TimingArchiveImage   = "archiveImage"
+	TimingCleanup        = "cleanup"
+	TimingBatch          = "batch"
 )
 
 const timingsFile = "timings.json"
@@ -35,18 +40,14 @@ type timingFileRow struct {
 
 func validTimingPhase(phase string) bool {
 	switch phase {
-	case TimingPrepare, TimingProxy, TimingLaunch, TimingObservation, TimingScreenshot, TimingTree, TimingCleanup, TimingBatch:
+	case TimingPrepare, TimingProxy, TimingLaunch, TimingObservation, TimingScreenshot, TimingTree, TimingScreenRead, TimingScreenEncode, TimingResponseRead, TimingResponseDecode, TimingArchiveImage, TimingCleanup, TimingBatch:
 		return true
 	}
 	return false
 }
 
 func collectTimingSamples(phase string) bool {
-	switch phase {
-	case TimingPrepare, TimingProxy, TimingLaunch, TimingObservation, TimingScreenshot, TimingTree, TimingCleanup:
-		return true
-	}
-	return false
+	return phase != TimingBatch && validTimingPhase(phase)
 }
 
 // RecordTiming adds one measured interval to the device's in-memory phase

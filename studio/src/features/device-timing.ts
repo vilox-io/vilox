@@ -2,7 +2,7 @@ import type { DeviceTiming, DeviceRunStats as DeviceSummary } from "../generated
 import type { RunCell } from "../run-submission";
 import { isRunActive } from "../run-submission";
 
-export const TIMING_PHASES = ["prepare", "proxy", "launch", "screenshot", "tree", "observation", "cleanup"] as const;
+export const TIMING_PHASES = ["prepare", "proxy", "launch", "screenshot", "tree", "observation", "screenRead", "screenEncode", "responseRead", "responseDecode", "archiveImage", "cleanup"] as const;
 
 export function phaseLabel(phase: string) {
   switch (phase) {
@@ -12,6 +12,11 @@ export function phaseLabel(phase: string) {
     case "screenshot": return "截图";
     case "tree": return "界面树";
     case "observation": return "图树联合采集";
+    case "screenRead": return "设备截屏";
+    case "screenEncode": return "图片编码";
+    case "responseRead": return "读取响应体";
+    case "responseDecode": return "解析响应";
+    case "archiveImage": return "截图归档";
     case "cleanup": return "清理";
     default: return phase;
   }

@@ -338,8 +338,10 @@ func (a *Agent) Call(ctx context.Context, method string, in, out any) error {
 	if read && resp.StatusCode != http.StatusOK {
 		limit = 4096
 	}
+	readStarted := time.Now()
 	readBody := executiontrace.Stage(ctx, "native.response_body")
 	body, e := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	readMs := time.Since(readStarted).Milliseconds()
 	readBody()
 	if e != nil {
 		// The request reached the peer; losing the response stream is the
@@ -374,6 +376,7 @@ func (a *Agent) Call(ctx context.Context, method string, in, out any) error {
 		"candidate":   "NativeCandidate",
 		"app-context": "NativeAppContext",
 	}[method]
+	decodeStarted := time.Now()
 	defer executiontrace.Stage(ctx, "native.validate_decode")()
 	if shape != "" && contracts.Validate(shape, json.RawMessage(body)) != nil {
 		return fail(observationValidationFailed, &ProtocolError{Code: "NATIVE_RESPONSE_SHAPE_INVALID"})
@@ -386,6 +389,10 @@ func (a *Agent) Call(ctx context.Context, method string, in, out any) error {
 	}
 	if decoder.Decode(new(any)) != io.EOF {
 		return fail(observationDecodeFailed, &ProtocolError{Code: "NATIVE_RESPONSE_TRAILING_DATA"})
+	}
+	if observation, ok := out.(*RawObservation); ok {
+		observation.ResponseReadMs = readMs
+		observation.ResponseDecodeMs = time.Since(decodeStarted).Milliseconds()
 	}
 	return nil
 }

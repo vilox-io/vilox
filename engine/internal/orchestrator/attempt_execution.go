@@ -32,6 +32,7 @@ type CellJob struct {
 	Device        contracts.Device
 	Provider      providers.Provider
 	EnsureCapture func(context.Context) (string, error)
+	BatchLogs     BatchLogSession
 }
 
 // cellRun is the in-memory attempt behind one attemptId. It is the only state
@@ -130,12 +131,10 @@ func (o *Orchestrator) ExecuteCell(ctx context.Context, job CellJob) error {
 		// The batch release clears this device's run evidence.
 		o.Authority.DescribeDeviceRun(c.device.DeviceID, c.runID, "", "")
 	}()
-	if o.RecordLogs != nil {
-		stopLogs, err := o.RecordLogs(ctx, c.device.DeviceID, filepath.Join(job.Cell.Dir(), "device.log"))
-		if err != nil {
-			slog.Warn("start run device log", "runId", c.runID, "caseId", job.Cell.CaseID(), "deviceId", c.device.DeviceID, "error", err)
-		} else {
-			defer stopLogs()
+	logPath := filepath.Join(job.Cell.Dir(), "device.log")
+	if job.BatchLogs != nil {
+		if err := job.BatchLogs.BeginAttempt(logPath); err != nil {
+			slog.Warn("start run device log attempt", "runId", c.runID, "caseId", job.Cell.CaseID(), "deviceId", c.device.DeviceID, "error", err)
 		}
 	}
 	o.stepTraces.Store(attemptID, c)
@@ -155,6 +154,11 @@ func (o *Orchestrator) ExecuteCell(ctx context.Context, job CellJob) error {
 		c.traceMu.Unlock()
 		if status == rundir.StatusBlocked && ctx.Err() != nil {
 			status, reason = rundir.StatusCancelled, "CANCELLED"
+		}
+		if job.BatchLogs != nil {
+			if err := job.BatchLogs.FinishAttempt(logPath); err != nil {
+				slog.Warn("finish run device log attempt", "runId", c.runID, "caseId", job.Cell.CaseID(), "deviceId", c.device.DeviceID, "error", err)
+			}
 		}
 		finalStatus, finalReason, failedStep := c.stepVerdict(status, reason)
 		if err := job.Cell.Finish(finalStatus, finalReason, failedStep); err != nil {

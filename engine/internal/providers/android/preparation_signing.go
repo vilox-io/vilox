@@ -146,46 +146,37 @@ func androidKeystoreFingerprint(ctx context.Context, config androidSigningConfig
 	return strings.ToLower(strings.ReplaceAll(match[1], ":", "")), nil
 }
 
-// prepareSigning signs the unsigned frozen APK copy in place with the
-// machine's stable local identity. The copy belongs to this one preparation
-// and is destroyed with it; the payload artifact is never modified.
-//
-// The artifact parameter decides the input contract. The release payload
-// artifact is unsigned by construction and preparation enforces that: a
-// signed payload is a foreign or stale build, never correct input. An
-// explicit device prepare --artifact with an already signed development APK
-// is the operator's deliberate choice and is used as-is, matching how the
-// parameter has always bypassed the payload for development iteration.
-func (p *Provider) prepareSigning(ctx context.Context, r contracts.PreparationRecord, apk string) error {
+// Resolve the expected signer once. Only sign the frozen copy when
+// installing. Explicit signed development APKs retain their own identity.
+func (p *Provider) prepareSigning(ctx context.Context, r contracts.PreparationRecord, apk string, install bool) (string, error) {
 	fail := func(err error) error {
 		return &providers.PrepareError{Code: err.Error(), BeforeEffect: true, Cause: err}
 	}
 	digest, err := androidAPKSignatureDigest(ctx, apk)
 	if err != nil {
-		return fail(err)
+		return "", fail(err)
 	}
 	if digest != "" {
-		if p.isExplicitArtifact(r) {
-			// The operator explicitly supplied this artifact. It is already
-			// signed, so there is nothing to do: Android accepts it directly
-			// and any cross-key conflict with an installed executor surfaces
-			// as the ordinary install-time mismatch.
-			return nil
+		if providers.BindingString(r, "explicitArtifact") != "" {
+			return digest, nil
 		}
-		return fail(errors.New("ANDROID_EXECUTOR_APK_UNSIGNED_REQUIRED"))
+		return "", fail(errors.New("ANDROID_EXECUTOR_APK_UNSIGNED_REQUIRED"))
 	}
 	config, err := provisionAndroidSigning(ctx)
 	if err != nil {
-		return fail(err)
+		return "", fail(err)
 	}
 	tool, err := androidTool("apksigner")
 	if err != nil {
-		return fail(errors.New("ANDROID_SIGNING_TOOL_UNAVAILABLE"))
+		return "", fail(errors.New("ANDROID_SIGNING_TOOL_UNAVAILABLE"))
 	}
 	dir := filepath.Dir(apk)
 	expected, err := androidKeystoreFingerprint(ctx, config, dir)
 	if err != nil {
-		return fail(err)
+		return "", fail(err)
+	}
+	if !install {
+		return expected, nil
 	}
 	output := apk + ".signed"
 	os.Remove(output)
@@ -213,59 +204,33 @@ func (p *Provider) prepareSigning(ctx context.Context, r contracts.PreparationRe
 		if errors.As(signErr, &command) {
 			diagnostics = append(append([]byte(nil), command.Stdout...), command.Stderr...)
 		}
-		return fail(errors.New(androidSigningFailureMessage(diagnostics)))
+		return "", fail(errors.New(androidSigningFailureMessage(diagnostics)))
 	}
 	signed, err := androidAPKSignatureDigest(ctx, output)
 	if err != nil {
 		os.Remove(output)
-		return fail(err)
+		return "", fail(err)
 	}
 	if signed == "" || signed != expected {
 		os.Remove(output)
-		return fail(errors.New("ANDROID_SIGNING_FAILED"))
+		return "", fail(errors.New("ANDROID_SIGNING_FAILED"))
 	}
 	if err := os.Rename(output, apk); err != nil {
 		os.Remove(output)
-		return fail(errors.New("ANDROID_SIGNING_FAILED"))
+		return "", fail(errors.New("ANDROID_SIGNING_FAILED"))
 	}
-	return nil
+	return expected, nil
 }
 
-// isExplicitArtifact reports whether this preparation's artifact came from an
-// explicit operator selection rather than the payload default. The artifact
-// parameter binding is recorded at planning time; the payload default never
-// carries it.
-func (p *Provider) isExplicitArtifact(r contracts.PreparationRecord) bool {
-	return providers.BindingString(r, "explicitArtifact") != ""
-}
-
-// verifyInstalledSignature reads the installed executor's signing certificate
-// straight from the device and compares it with the artifact this
-// preparation would install. A same-version prepare only skips installation
-// when the installed package carries exactly the certificate of the signed
-// artifact snapshot: matching means the in-place upgrade chain is intact for
-// whatever artifact contract this preparation uses, including an explicit
-// already-signed development artifact. Anything else — a foreign release key,
-// a stale identity — is the ownership answer
-// ANDROID_EXECUTOR_SIGNATURE_MISMATCH, never an automatic uninstall.
-func (p *Provider) verifyInstalledSignature(ctx context.Context, transport *lifecycleTransport, r contracts.PreparationRecord) error {
-	fail := func(err error) error {
-		return &providers.PrepareError{Code: err.Error(), BeforeEffect: true, Cause: err}
-	}
-	snapshot := providers.BindingString(r, "artifactSnapshot")
-	if snapshot == "" {
-		return fail(errors.New("ANDROID_EXECUTOR_SIGNATURE_MISMATCH"))
-	}
-	expected, err := androidAPKSignatureDigest(ctx, snapshot)
+// installedAPKSignatureDigest reads one installed package's signing
+// certificate straight from the device. A failed path lookup, pull or
+// apksigner read is an inventory/read failure rather than an ownership answer:
+// callers only map an actually read digest onto their own accept/reject
+// decision.
+func (p *Provider) installedAPKSignatureDigest(ctx context.Context, transport *lifecycleTransport, packageID, destination string) (string, error) {
+	paths, err := transport.shell(ctx, []string{"pm", "path", packageID})
 	if err != nil {
-		return fail(err)
-	}
-	if expected == "" {
-		return fail(errors.New("ANDROID_EXECUTOR_APK_UNSIGNED_REQUIRED"))
-	}
-	paths, err := transport.shell(ctx, []string{"pm", "path", "dev.vilox.mobile"})
-	if err != nil {
-		return fail(err)
+		return "", err
 	}
 	var base string
 	for line := range strings.Lines(string(paths)) {
@@ -283,30 +248,40 @@ func (p *Provider) verifyInstalledSignature(ctx context.Context, transport *life
 		// pm path answered without the package's APK even though dumpsys
 		// reported it installed; the device inventory contradicts itself,
 		// which is a read failure rather than an ownership answer.
-		return fail(errors.New("ANDROID_EXECUTOR_INSTALLED_READ_FAILED"))
+		return "", errors.New("ANDROID_EXECUTOR_INSTALLED_READ_FAILED")
 	}
-	dir := providers.PreparationDir(p.Registry, r)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return fail(errors.New("ANDROID_EXECUTOR_INSTALLED_READ_FAILED"))
+	if err := os.MkdirAll(filepath.Dir(destination), 0o700); err != nil {
+		return "", errors.New("ANDROID_EXECUTOR_INSTALLED_READ_FAILED")
 	}
 	id, err := transport.currentID(ctx)
 	if err != nil {
-		return fail(err)
+		return "", err
 	}
-	pulled := filepath.Join(dir, "installed.apk")
-	if _, err := providers.Run(ctx, providers.Command{Tool: p.Tool, Args: []string{"-t", id, "pull", base, pulled}, Timeout: 2 * time.Minute}); err != nil {
+	if _, err := providers.Run(ctx, providers.Command{Tool: p.Tool, Args: []string{"-t", id, "pull", base, destination}, Timeout: 2 * time.Minute}); err != nil {
 		// A failed pull is a carrier or permission failure. It must not be
 		// read as a certificate mismatch, which would send the operator
 		// uninstalling a healthy installation.
-		return fail(errors.New("ANDROID_EXECUTOR_INSTALLED_READ_FAILED"))
+		return "", errors.New("ANDROID_EXECUTOR_INSTALLED_READ_FAILED")
 	}
-	installedDigest, err := androidAPKSignatureDigest(ctx, pulled)
-	os.Remove(pulled)
+	digest, err := androidAPKSignatureDigest(ctx, destination)
+	os.Remove(destination)
 	if err != nil {
-		return fail(err)
+		return "", err
 	}
-	if installedDigest == "" || installedDigest != expected {
-		return fail(errors.New("ANDROID_EXECUTOR_SIGNATURE_MISMATCH"))
+	if digest == "" {
+		return "", errors.New("ANDROID_EXECUTOR_INSTALLED_READ_FAILED")
+	}
+	return digest, nil
+}
+
+func (p *Provider) verifyInstalledSignature(ctx context.Context, transport *lifecycleTransport, r contracts.PreparationRecord, expected string) error {
+	pulled := filepath.Join(providers.PreparationDir(p.Registry, r), "installed.apk")
+	digest, err := p.installedAPKSignatureDigest(ctx, transport, "dev.vilox.mobile", pulled)
+	if err != nil {
+		return err
+	}
+	if digest != expected {
+		return androidSignatureMigrationError(r, errors.New(androidExecutorSignatureMismatch))
 	}
 	return nil
 }

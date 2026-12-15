@@ -1091,18 +1091,22 @@ func (o *Orchestrator) TriageFileRun(ctx context.Context, workspace, runID, cell
 	}
 	relative := func(name string) string {
 		file := filepath.Join(cellDir, name)
-		if _, err := os.Stat(file); err != nil {
+		if info, err := os.Stat(file); err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
 			return ""
 		}
 		value, _ := filepath.Rel(run.Dir(), file)
 		return filepath.ToSlash(value)
+	}
+	deviceLog := relative("device.log")
+	if deviceLog == "" {
+		deviceLog = relative("device.log.gz")
 	}
 	return map[string]any{
 		"summary": summary, "failedStep": failedStep, "attempt": cell.Attempt,
 		"evidence": map[string]any{
 			"cell": cellID, "screenshot": relative(fmt.Sprintf("step-%03d.jpg", failedStep)),
 			"tree":      relative(fmt.Sprintf("tree-%03d.json", failedStep)),
-			"deviceLog": relative("device.log"), "flows": relative("flows.jsonl"),
+			"deviceLog": deviceLog, "deviceLogStatus": relative("device-log-status.json"), "flows": relative("flows.jsonl"),
 		},
 	}, nil
 }
@@ -1402,7 +1406,7 @@ func writeAttemptEvidence(writer *zip.Writer, runDir string, cell rundir.CellRes
 		if !entry.Type().IsRegular() {
 			return nil
 		}
-		if (name == "device.log" || name == "flows.jsonl") && cell.Status == rundir.StatusPassed && !cell.EvidenceIncomplete {
+		if (name == "device.log" || name == "device.log.gz" || name == "flows.jsonl") && cell.Status == rundir.StatusPassed && !cell.EvidenceIncomplete {
 			return nil
 		}
 		file, err := root.Open(name)

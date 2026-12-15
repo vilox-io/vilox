@@ -253,7 +253,7 @@ func scanRunUsageRoot(root *os.Root, runID string) (contracts.RunStorageUsage, e
 			usage.Trees += size
 		case name == "flows.jsonl" || inRunSection(relative, "flows"):
 			usage.Flows += size
-		case strings.HasSuffix(name, ".log"):
+		case strings.HasSuffix(name, ".log") || name == "device.log.gz":
 			usage.Logs += size
 		default:
 			usage.Other += size

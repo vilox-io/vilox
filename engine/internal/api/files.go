@@ -37,6 +37,12 @@ func (s *Server) file(w http.ResponseWriter, r *http.Request) {
 	}
 	defer root.Close()
 	file, err := root.Open(name)
+	if errors.Is(err, fs.ErrNotExist) && path.Base(name) == "device.log" {
+		file, err = root.Open(name + ".gz")
+		if err == nil {
+			w.Header().Set("Content-Encoding", "gzip")
+		}
+	}
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			http.Error(w, "file not found", http.StatusNotFound)
