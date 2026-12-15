@@ -4,7 +4,7 @@ package contracts
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "edbdf7fde2063258b9a8c2e6f5949e6c4c046d5d49aed5504780e3e5fa796852"
+const SchemaHash = "0338278285c467685ee1f756a0da7442a6357de6542813944243b5e6cf403c9b"
 const NativeSchemaHash = "cb3f1d2311a4bfcf57366e80e6661033ca3b3861ab6c1cdf404ca95c09dd1f01"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
@@ -2424,13 +2424,14 @@ type RunCommit struct {
 	Fallback bool   `json:"fallback"`
 }
 type RunDetails struct {
-	Run             Run                `json:"run"`
-	RerunResolution RunRerunResolution `json:"rerunResolution,omitempty,omitzero"`
-	Result          map[string]any     `json:"result"`
-	Matrix          []RunCell          `json:"matrix"`
-	AsOf            string             `json:"asOf"`
-	Timings         []DeviceTiming     `json:"timings,omitempty,omitzero"`
-	DeviceStats     []DeviceRunStats   `json:"deviceStats,omitempty,omitzero"`
+	ExternalExecution bool               `json:"externalExecution,omitempty,omitzero"`
+	Run               Run                `json:"run"`
+	RerunResolution   RunRerunResolution `json:"rerunResolution,omitempty,omitzero"`
+	Result            map[string]any     `json:"result"`
+	Matrix            []RunCell          `json:"matrix"`
+	AsOf              string             `json:"asOf"`
+	Timings           []DeviceTiming     `json:"timings,omitempty,omitzero"`
+	DeviceStats       []DeviceRunStats   `json:"deviceStats,omitempty,omitzero"`
 }
 type RunDeviceSnapshot struct {
 	DeviceID   string         `json:"deviceId"`
@@ -2468,6 +2469,7 @@ type RunRerunResolution struct {
 	Status            string `json:"status"`
 }
 type RunResult struct {
+	Running            []RunCell         `json:"running,omitempty,omitzero"`
 	RunID              string            `json:"runId"`
 	Status             string            `json:"status"`
 	StartedAt          string            `json:"startedAt,omitempty,omitzero"`
@@ -2893,4 +2895,4 @@ var Methods = map[string]MethodInfo{
 	"workspace.reveal":       {"view", true, false, "optional", "workspace reveal", "vilox_workspace", "view", "Open the registered workspace directory in Finder on the Engine Mac.", "rpc", false},
 }
 
-var NativeSourceHashes = map[string]string{"android": "bd49409aeab1d0b55b6018d7c732010eefa768eb9c84127c90f8f8a1bc54e196", "ios": "2c3a02905cc0b07a74b2891e902d0a61c870e814f74df6e0764e09944d592172", "harmony": "307e4b4dfc82e2897a80e7c74053d636e2038123a9f93c00462b472b9ca74a0b"}
+var NativeSourceHashes = map[string]string{"android": "bd49409aeab1d0b55b6018d7c732010eefa768eb9c84127c90f8f8a1bc54e196", "ios": "aef3172572c6d80cb6b38949e89d1f2ed13fbda840eb8a3b0a700d69f45cc080", "harmony": "e50a4a8fea451efb3954f1a7cca3a4959d2b718dd64acf6cfd1f45cc2d88dbd3"}

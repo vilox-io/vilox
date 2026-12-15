@@ -28,7 +28,7 @@ interface DispatchInput {
   durationMs?: number; speedPxPerSecond?: number;
 }
 interface OperationCompletion { status: string; code: string; }
-interface EditorState { node: UINode; clipboardPoint?: NativePoint; }
+interface EditorState { node: UINode; clipboardPoint?: NativePoint; layout: LayoutSnapshot; }
 export class NativeExecutor implements ActPort {
   private driver: UiTestBackend;
   private editor: EditorLayoutReader;
@@ -460,7 +460,7 @@ export class NativeExecutor implements ActPort {
     }
   }
   private async find(capturedSelector: Selector | undefined, command: NativeCommand,
-    task: ExecutionTask): Promise<NativeComponentHandle> {
+    task: ExecutionTask, editorBeforeLayout?: LayoutSnapshot): Promise<NativeComponentHandle> {
     const started = actNow(); const timing = new ActStageTimer(); timing.start('capturedTarget');
     let outcome = 'failed'; let failedStage: string | undefined; let failure: string | undefined;
     let sdkCode: number | undefined; let lookupShape: ComponentLookupShape | undefined; let targetCount: number | undefined;
@@ -476,15 +476,20 @@ export class NativeExecutor implements ActPort {
       timing.start('beforeLayout');
       const guardPurpose = command.operation === 'type' ? LayoutReadPurpose.Editor : LayoutReadPurpose.Screen;
       let before: LayoutSnapshot;
-      try {
-        before = await this.layout(source.app, source.sequence, source.width, source.height, guardPurpose,
-          undefined, undefined, 'layout', task.deadline);
-      } catch (error) {
-        // Same pre-binding transition as the focused-window guard below: the
-        // window left the dump before the component lookup, so the act loop
-        // resamples rather than reporting a binding or injection failure.
-        if (layoutReadIsTransient(error as Object)) { throw new NativeTargetChanged('focused window absent from transitional layout before binding'); }
-        throw error as Error;
+      if (editorBeforeLayout !== undefined) {
+        if (guardPurpose !== LayoutReadPurpose.Editor) { throw new Error('editor beforeLayout reuse requires editor purpose'); }
+        before = editorBeforeLayout;
+      } else {
+        try {
+          before = await this.layout(source.app, source.sequence, source.width, source.height, guardPurpose,
+            undefined, undefined, 'layout', task.deadline);
+        } catch (error) {
+          // Same pre-binding transition as the focused-window guard below: the
+          // window left the dump before the component lookup, so the act loop
+          // resamples rather than reporting a binding or injection failure.
+          if (layoutReadIsTransient(error as Object)) { throw new NativeTargetChanged('focused window absent from transitional layout before binding'); }
+          throw error as Error;
+        }
       }
       timing.start('selectorExpression');
       // Choose once from the fresh guard snapshot, before any SDK lookup.
@@ -857,7 +862,11 @@ export class NativeExecutor implements ActPort {
     // change gets its own readback, and notifications are armed at dispatch.
     let state = await this.editorState(captured, command, task);
     if (!state.node.focused && (text.length > 0 || params.replace && state.node.text.length > 0)) {
-      const component = await this.find(params.selector, command, task);
+      // The entry readback is this same request's complete editor inventory.
+      // No device call intervenes before the focus binding, so it is the
+      // beforeLayout snapshot for exactly this selector. The click below is
+      // the first input event and every later state is read again.
+      const component = await this.find(params.selector, command, task, state.layout);
       const focusToken = await this.driver.changeToken();
       await this.dispatchCurrent(command, task, frame, () => component.click(), undefined,
         { api: 'Component.click', coordinateSpace: 'sdk_component_hit_point' });
@@ -963,7 +972,7 @@ export class NativeExecutor implements ActPort {
     const actual = matches[0];
     if (actual.id !== captured.node.id || actual.class !== captured.node.class || actual.editable !== true ||
         typeof actual.text !== 'string') { throw new ActFailure('TARGET_FACT_UNAVAILABLE'); }
-    return { node: actual, clipboardPoint: layout.clipboardPoint };
+    return { node: actual, clipboardPoint: layout.clipboardPoint, layout: layout };
   }
   private speed(distance: number, durationMs?: number, defaultDurationMs?: number): number {
     if (durationMs === undefined) {

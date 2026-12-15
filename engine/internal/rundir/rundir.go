@@ -103,6 +103,7 @@ type Result struct {
 	CleanupErrors      []contracts.RunCleanupError `json:"cleanupErrors,omitempty"`
 	EvidenceIncomplete bool                        `json:"evidenceIncomplete,omitempty"`
 	Cells              []CellResult                `json:"cells"`
+	Running            []CellResult                `json:"running,omitempty"`
 }
 
 // CellResult is one row of the case × device matrix. A repeated run of the
@@ -174,17 +175,19 @@ type Assertion struct {
 }
 
 type Run struct {
-	lock          *os.File
-	mu            sync.Mutex
-	root          string
-	id            string
-	dir           string
-	record        Record
-	cells         []CellResult
-	timings       []timingFileRow
-	byCell        map[string]*Cell
-	phaseCells    map[string]int
-	batchByDevice map[string]*deviceBatch
+	lock   *os.File
+	mu     sync.Mutex
+	root   string
+	id     string
+	dir    string
+	record Record
+	cells  []CellResult
+	// Only readers of a shared directory use the writer's active attempts.
+	observedRunning []CellResult
+	timings         []timingFileRow
+	byCell          map[string]*Cell
+	phaseCells      map[string]int
+	batchByDevice   map[string]*deviceBatch
 }
 
 // deviceBatch is the live wall clock of one device's batch while that batch is
@@ -274,6 +277,12 @@ func Open(workspaceRoot, runID string) (*Run, error) {
 			}
 		}
 		run.cells = result.Cells
+		for _, row := range result.Running {
+			if row.Status != StatusRunning || !slotSelected(record.Plan, row.CaseID, row.DeviceID) {
+				return nil, errors.New("RUN_CELL_INVALID")
+			}
+		}
+		run.observedRunning = result.Running
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
@@ -355,17 +364,25 @@ func (r *Run) Results() []CellResult {
 	return append([]CellResult{}, r.cells...)
 }
 
-// Snapshot includes attempts that this Engine is still executing. Only
-// completed attempts are written to the result archive.
+// Snapshot includes live attempts without counting them as completed results.
 func (r *Run) Snapshot() (Record, []CellResult) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	rows := append([]CellResult{}, r.cells...)
+	return r.record, append(rows, r.runningLocked()...)
+}
+
+func (r *Run) runningLocked() []CellResult {
 	if r.record.Status != StatusRunning {
-		return r.record, rows
+		return nil
 	}
-	var active []CellResult
 	now := time.Now()
+	active := append([]CellResult(nil), r.observedRunning...)
+	for i := range active {
+		if started, err := time.Parse(time.RFC3339Nano, active[i].StartedAt); err == nil {
+			active[i].DurationMs = now.Sub(started).Milliseconds()
+		}
+	}
 	for _, cell := range r.byCell {
 		if cell.started.IsZero() || !cell.executing {
 			continue
@@ -380,7 +397,7 @@ func (r *Run) Snapshot() (Record, []CellResult) {
 		}
 		return active[i].DeviceID < active[j].DeviceID
 	})
-	return r.record, append(rows, active...)
+	return active
 }
 
 // Cleanup failures are independent of the business verdict. Keep every
@@ -521,10 +538,14 @@ func (r *Run) writeResult() error {
 	if err := r.writeTimingsLocked(); err != nil {
 		return err
 	}
+	return r.writeAttemptsLocked()
+}
+
+func (r *Run) writeAttemptsLocked() error {
 	result := Result{
 		RunID: r.id, Status: r.record.Status, Phase: r.record.Phase, StartedAt: r.record.StartedAt, FinishedAt: r.record.FinishedAt,
 		CleanupErrors: r.record.CleanupErrors, EvidenceIncomplete: r.record.EvidenceIncomplete,
-		Cells: append([]CellResult{}, r.cells...),
+		Cells: append([]CellResult{}, r.cells...), Running: r.runningLocked(),
 	}
 	raw, err := json.MarshalIndent(result, "", "  ")
 	if err != nil {
@@ -575,7 +596,7 @@ func (c *Cell) BeginExecution() error {
 	c.attempt++
 	c.executing = true
 	c.evidenceIncomplete = false
-	return nil
+	return c.run.writeAttemptsLocked()
 }
 
 func (c *Cell) MarkEvidenceIncomplete() {

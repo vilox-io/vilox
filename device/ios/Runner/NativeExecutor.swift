@@ -2016,9 +2016,9 @@ extension NativeExecutor {
                     if request.verify?.kind == "valueEquals" { requested.insert("text") }
                     if request.action.kind == "type" || request.action.kind == "key" && request.target?.selector != nil { requested.insert("focused") }
                     if request.action.kind == "scrollUntil" { requested.formUnion(Self.scrollContentFields) }
-                    let bindingPlan: (([[String: Any]], [[String: Any]]) throws -> IndexSet)? = request.action.kind == "scrollUntil" ? { tree, nodes in
-                        try self.scrollBindingIndices(tree, nodes: nodes)
-                    } : nil
+                    let bindingPlan: (([[String: Any]], [[String: Any]]) throws -> IndexSet)? = { tree, nodes in
+                        try self.actionBindingIndices(tree, nodes: nodes)
+                    }
                     let visibilityPlan: (([[String: Any]], [[String: Any]]) throws -> [String: Any])? = request.action.kind == "scrollUntil" ? { tree, nodes in
                         try self.scrollVisibilityPlan(tree, nodes: nodes)
                     } : nil
@@ -2225,6 +2225,24 @@ extension NativeExecutor {
                 NativeExecutor.inputLog.notice("event=scroll_binding_plan requestId=\(self.request.actionId, privacy: .public) decision=unbound reason=\(failure.code, privacy: .public)")
                 return IndexSet()
             }
+        }
+        private func actionBindingIndices(_ tree: [[String: Any]], nodes: [[String: Any]]) throws -> IndexSet {
+            if request.action.kind == "scrollUntil" { return try scrollBindingIndices(tree, nodes: nodes) }
+            // Bind all possible occurrences, including uncertain matches. The final
+            // resolver still checks uniqueness and actionability on this frame.
+            let predicates = try selectors()
+            if predicates.isEmpty || predicates.contains(where: { NativeSelector.readPlan($0).requiresHostEvaluation }) {
+                return IndexSet(integersIn: nodes.indices)
+            }
+            let evaluator = try NativeSelector(tree: tree, current: check)
+            var candidates = Set<String>()
+            for predicate in predicates {
+                for match in try evaluator.potentialMatches(predicate) {
+                    guard let id = match.node["nodeId"] as? String else { throw NativeObservationFailure.nodeInvalid }
+                    candidates.insert(id)
+                }
+            }
+            return IndexSet(nodes.indices.filter { candidates.contains(nodes[$0]["nodeId"] as? String ?? "") })
         }
         private func untilVisible(_ frame: Capture, _ selector: Selector) throws -> Bool {
             let previous = beginMeasurement("predicate")
@@ -2775,6 +2793,20 @@ extension NativeExecutor {
             // (keyboard, scroll carrier) have no such click-anchor gap.
             let pixelAction = actionTarget?.selector != nil &&
                 ["tap", "longPress", "doubleTap", "setChecked"].contains(request.action.kind)
+            // During a navigation transition AX can expose the outgoing page
+            // clipped at the screen edge alongside the incoming page. Confirm
+            // that observation over the normal stability window. Never choose
+            // one of the duplicates or dispatch from a single unique sample.
+            if pixelAction, let selector = actionTarget?.selector {
+                let initialMatches = try matches(frame, selector)
+                if initialMatches.count > 1 && initialMatches.contains(where: { index in
+                    guard let bounds = frame.nodes[index]["bounds"] as? [Int], bounds.count == 4 else { return false }
+                    return bounds[0] == bounds[2] || bounds[1] == bounds[3]
+                }) {
+                    try await awaitStabilityWindow(since: DispatchTime.now().uptimeNanoseconds)
+                    frame = try await admissionSample()
+                }
+            }
             while true {
                 let beforeFrame = frame
                 var resolvedFrame = beforeFrame
@@ -3043,6 +3075,12 @@ extension NativeExecutor {
                 if request.action.kind == "key", request.target != nil, request.target?.selector == nil { throw NativeActFailureError.code("TARGET_REQUIRED") }
                 if request.action.kind == "type" && request.action.mode == "keys" { throw NativeActFailureError.code("TEXT_ACTION_UNSUPPORTED") }
                 executor.selectApp(request.app)
+                // Only predicate-driven actions and tree diffs consume a pre-wait
+                // frame. For ordinary input the first useful sample is after
+                // presentation settles, before the usual stability checks.
+                let needsInitialFrame = request.action.kind == "scrollUntil" ||
+                    request.action.kind == "setChecked" || request.capture == "afterTreeDiff"
+                if !needsInitialFrame { try waitForInputPresentation() }
                 var frame = try await admissionSample(), target: Target?
                 let original = frame
                 phase("wait")
@@ -3081,8 +3119,10 @@ extension NativeExecutor {
                         (frame, target, prepared) = try await admit(frame, actionTarget)
                     }
                 } else {
-                    if request.action.kind != "scrollUntil" { try waitForInputPresentation() }
-                    frame = try await admissionSample()
+                    if needsInitialFrame {
+                        if request.action.kind != "scrollUntil" { try waitForInputPresentation() }
+                        frame = try await admissionSample()
+                    }
                     (frame, target, prepared) = try await admit(frame, actionTarget)
                 }
                 var selectedFrame = frame, selectedTarget = target

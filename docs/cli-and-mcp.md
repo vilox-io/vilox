@@ -59,7 +59,7 @@ vilox run get --run-id RUN_ID
 `run start --scene <场景名或 ID>` 为本次运行指定 Mock 场景，只对本次运行生效，不改变工作区当前活动场景。省略时使用当前活动场景。
 
 - `run` 是运行计划与来源快照，包含用例、设备、App、环境、场景、提交和运行时快照。重新打开历史运行读取归档时，不依赖当前工作区里的同名文件。
-- `result.status` 是整个运行的状态。`result.cells` 是原始 attempt 行，同一格执行多次就有多行，`attempt` 从 1 开始。磁盘上的 `result.json` 只写终态行，`run.get` 还会补入当前 Engine 仍在执行的 attempt。
+- `result.status` 是整个运行的状态。`result.cells` 是原始 attempt 行，同一格执行多次就有多行，`attempt` 从 1 开始。磁盘上的 `result.json` 用 `running` 记录正在执行的尝试，结束时将结果移入 `cells`。`run.get` 合并两者。若返回 `externalExecution: true`，运行由另一个 Engine 执行，需在发起端取消。
 - 原运行有复跑结论时，`run.get` 和 `run.list` 都返回 `rerunResolution`。`result.status` 保留原始结论。
 - `matrix` 是每个 `caseId` 与 `deviceId` 组合的一行聚合。`attempts` 和 `passedAttempts` 给出尝试总数与通过数，其他字段来自矩阵选中的代表 attempt。同格既有通过又有失败时，聚合状态为 `unstable`。
 - `result.attachments` 按 `<caseId>/<deviceId>/attempts/<三位 attempt>` 分组。`stepsBytes`、`flowsBytes` 和 `evidenceIncomplete` 描述选中 attempt 或整格的实时证据状态。

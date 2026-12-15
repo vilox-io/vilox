@@ -68,6 +68,7 @@ export interface CaseSummary {
 export type DeviceLike = DeviceSummary;
 
 export interface RunGet {
+  externalExecution?: GeneratedRunDetails["externalExecution"];
   rerunResolution?: GeneratedRunDetails["rerunResolution"];
   deviceStats: GeneratedRunDetails["deviceStats"];
   timings?: GeneratedRunDetails["timings"];

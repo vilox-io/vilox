@@ -11556,6 +11556,10 @@
   "RunDetails": {
    "type": "object",
    "properties": {
+    "externalExecution": {
+     "type": "boolean",
+     "description": "Another Engine owns this active run. Read progress from the workspace directory; local events and cancellation are unavailable."
+    },
     "run": {
      "$ref": "#/$defs/Run"
     },
@@ -11630,7 +11634,7 @@
       "cells"
      ],
      "additionalProperties": false,
-     "description": "run.get result content: archived result.json rows plus rows still executing in this Engine, and scanned attachments. The archived result.json remains terminal rows only."
+     "description": "run.get combines completed and running attempts in cells and includes scanned attachments."
     },
     "matrix": {
      "type": "array",
@@ -14209,6 +14213,13 @@
   "RunResult": {
    "type": "object",
    "properties": {
+    "running": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/RunCell"
+     },
+     "description": "Active attempts, removed atomically as their final results enter cells."
+    },
     "runId": {
      "type": "string"
     },

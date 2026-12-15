@@ -623,7 +623,7 @@ func runCasesForManifest(root string, manifest []workersup.ManifestTest, selecti
 	return cases, nil
 }
 
-// FileRun returns the archived results and attempts this Engine is executing.
+// FileRun returns completed and active attempts, including runs in a shared workspace.
 func (o *Orchestrator) FileRun(ctx context.Context, workspace, runID string) (map[string]any, error) {
 	w, err := o.Workspace(ctx, workspace)
 	if err != nil {
@@ -636,7 +636,8 @@ func (o *Orchestrator) FileRun(ctx context.Context, workspace, runID string) (ma
 			run = active.run
 		}
 	}
-	if run == nil {
+	fromDisk := run == nil
+	if fromDisk {
 		run, err = rundir.Open(w.Root, runID)
 		if err != nil {
 			return nil, err
@@ -678,6 +679,9 @@ func (o *Orchestrator) FileRun(ctx context.Context, workspace, runID string) (ma
 	details := map[string]any{
 		"run": record, "result": result, "matrix": matrix, "asOf": record.FinishedAt,
 		"timings": timings, "deviceStats": deviceStats,
+	}
+	if fromDisk && !rundir.Terminal(record.Status) {
+		details["externalExecution"] = true
 	}
 	if record.RerunOf == "" && rundir.NeedsRerun(record.Status) {
 		summaries, err := rundir.List(w.Root)

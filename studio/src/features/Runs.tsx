@@ -1392,12 +1392,28 @@ export default function RunsPage() {
     let active = true;
     setDetailLoading(true);
     setDetailError("");
-    void getRun(workspace, selectedRunId)
-      .then(value => active && setLoaded(value))
-      .catch(reason => active && setDetailError(reason instanceof Error ? reason.message : "运行详情读取失败"))
-      .finally(() => active && setDetailLoading(false));
+    let timer: number | undefined;
+    // Only the Engine executing the run receives its run.updated events.
+    async function readDetail() {
+      try {
+        const value = await getRun(workspace, selectedRunId);
+        if (!active) return;
+        setLoaded(value);
+        if (value.externalExecution) {
+          timer = window.setTimeout(readDetail, 800);
+        } else if (timer !== undefined) {
+          setRefreshKey(key => key + 1);
+        }
+      } catch (reason) {
+        if (active) setDetailError(reason instanceof Error ? reason.message : "运行详情读取失败");
+      } finally {
+        if (active) setDetailLoading(false);
+      }
+    }
+    void readDetail();
     return () => {
       active = false;
+      window.clearTimeout(timer);
     };
   }, [workspace, online, selectedRunId, refreshKey, detailRefreshKey]);
 
@@ -1801,7 +1817,7 @@ export default function RunsPage() {
                   result={selectedResult}
                   cells={matrix.cells}
                   cancelBusy={cancelBusy}
-                  onCancel={() => setCancelOpen(true)}
+                  onCancel={loaded?.externalExecution ? undefined : () => setCancelOpen(true)}
                 />
                 <div className="s4-run-summary-line">
                   <span>{counts.passed} 通过</span>

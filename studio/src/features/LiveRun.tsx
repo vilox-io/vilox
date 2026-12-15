@@ -68,7 +68,7 @@ export function LiveRun({
   run: RunPlan;
   result?: RunResult | null;
   cells: RunCell[];
-  onCancel: () => void;
+  onCancel?: () => void;
   cancelBusy: boolean;
 }) {
   const total = cells.length;
@@ -83,14 +83,18 @@ export function LiveRun({
         <StatusDot
           tone={status.tone}
           label={runPhaseLabel(run, result) ?? status.label}
-          title={active ? "运行事件到达时自动刷新" : undefined}
+          title={active ? "自动刷新运行进度" : undefined}
         />
-        {active && <span className="s4-live-pulse"><Radio size={13} strokeWidth={1.75} />实时</span>}
+        {active && (
+          <span className="s4-live-pulse" title={onCancel ? undefined : "请在发起运行的 Engine 中取消"}>
+            <Radio size={13} strokeWidth={1.75} />{onCancel ? "实时" : "其他 Engine 执行中"}
+          </span>
+        )}
         <span className="s4-live-progress-copy">
           {completed} / {total || "—"} 格 · {progress}%
           {active ? ` · ${counts.running} 运行中 · ${counts.queued} 排队中` : ""}
         </span>
-        {active && (
+        {active && onCancel && (
           <Button
             size="sm"
             variant="ghost"
