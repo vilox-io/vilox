@@ -62,7 +62,27 @@ func (o *Orchestrator) agentCheck(ctx context.Context, c *cellRun, params map[st
 		outcome.Err = err
 		return outcome
 	}
-	decision, err := o.Model.Review(ctx, c.workspaceID, c.attemptID, config, refs, goal)
+	notify := func() { o.publishRunUpdated(c.workspaceID, c.runID, rundir.StatusRunning, c.cellRef()) }
+	span := model.ReviewSpan{OnStart: func() error {
+		if err := c.cell.BeginReview(); err != nil {
+			return err
+		}
+		notify()
+		return nil
+	}}
+	decision, err := o.Model.Review(ctx, c.workspaceID, c.attemptID, config, refs, goal, &span)
+	if !span.Started.IsZero() {
+		outcome.Review, outcome.Err = c.cell.FinishReview(span.Started, span.Finished, span.Failed)
+		notify()
+		if outcome.Err != nil {
+			outcome.Err = errors.Join(err, outcome.Err)
+			return outcome
+		}
+		var rejection *model.ProviderRejection
+		if errors.As(err, &rejection) {
+			outcome.Review.HTTPStatus = rejection.Status
+		}
+	}
 	if err != nil {
 		assertion.Actual = "model review failed: " + err.Error()
 		outcome.Err = err

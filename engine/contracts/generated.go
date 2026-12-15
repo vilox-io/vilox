@@ -4,7 +4,7 @@ package contracts
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "0338278285c467685ee1f756a0da7442a6357de6542813944243b5e6cf403c9b"
+const SchemaHash = "00f0d3b28ba15dff1544b45c19b67f352433530138ee3355f1629ba72d07346a"
 const NativeSchemaHash = "cb3f1d2311a4bfcf57366e80e6661033ca3b3861ab6c1cdf404ca95c09dd1f01"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
@@ -837,6 +837,13 @@ type AuthorTestOptions struct {
 	TimeoutMs    int64             `json:"timeoutMs,omitempty,omitzero"`
 	Retry        int64             `json:"retry,omitempty,omitzero"`
 }
+type AutomationStats struct {
+	Count         int64  `json:"count"`
+	P50Ms         int64  `json:"p50Ms"`
+	P95Ms         int64  `json:"p95Ms"`
+	MaxMs         int64  `json:"maxMs"`
+	SlowestCaseID string `json:"slowestCaseId"`
+}
 type Capability struct {
 	Operation       string            `json:"operation"`
 	Status          string            `json:"status"`
@@ -1055,24 +1062,26 @@ type DeviceProxy struct {
 	Mode    string `json:"mode"`
 }
 type DeviceRunStats struct {
-	DeviceID        string `json:"deviceId"`
-	Total           int64  `json:"total"`
-	Finished        int64  `json:"finished"`
-	Passed          int64  `json:"passed"`
-	Failed          int64  `json:"failed"`
-	Running         int64  `json:"running"`
-	Queued          int64  `json:"queued"`
-	Unstable        int64  `json:"unstable"`
-	Blocked         int64  `json:"blocked"`
-	Interrupted     int64  `json:"interrupted"`
-	Skipped         int64  `json:"skipped"`
-	Cancelled       int64  `json:"cancelled"`
-	StartedAt       string `json:"startedAt,omitempty,omitzero"`
-	FinishedAt      string `json:"finishedAt,omitempty,omitzero"`
-	DurationMs      int64  `json:"durationMs,omitempty,omitzero"`
-	BatchStartedAt  string `json:"batchStartedAt,omitempty,omitzero"`
-	BatchDurationMs int64  `json:"batchDurationMs,omitempty,omitzero"`
-	BatchPhase      string `json:"batchPhase,omitempty,omitzero"`
+	AiTiming        *ReviewTiming    `json:"aiTiming,omitempty,omitzero"`
+	AutomationStats *AutomationStats `json:"automationStats,omitempty,omitzero"`
+	DeviceID        string           `json:"deviceId"`
+	Total           int64            `json:"total"`
+	Finished        int64            `json:"finished"`
+	Passed          int64            `json:"passed"`
+	Failed          int64            `json:"failed"`
+	Running         int64            `json:"running"`
+	Queued          int64            `json:"queued"`
+	Unstable        int64            `json:"unstable"`
+	Blocked         int64            `json:"blocked"`
+	Interrupted     int64            `json:"interrupted"`
+	Skipped         int64            `json:"skipped"`
+	Cancelled       int64            `json:"cancelled"`
+	StartedAt       string           `json:"startedAt,omitempty,omitzero"`
+	FinishedAt      string           `json:"finishedAt,omitempty,omitzero"`
+	DurationMs      int64            `json:"durationMs,omitempty,omitzero"`
+	BatchStartedAt  string           `json:"batchStartedAt,omitempty,omitzero"`
+	BatchDurationMs int64            `json:"batchDurationMs,omitempty,omitzero"`
+	BatchPhase      string           `json:"batchPhase,omitempty,omitzero"`
 }
 type DeviceSummary struct {
 	DeviceID       string      `json:"deviceId"`
@@ -1091,9 +1100,10 @@ type DeviceSummary struct {
 	Ca             Readiness   `json:"ca,omitempty,omitzero"`
 }
 type DeviceTiming struct {
-	DeviceID   string `json:"deviceId"`
-	Phase      string `json:"phase"`
-	DurationMs int64  `json:"durationMs"`
+	Distribution map[string]any `json:"distribution,omitempty,omitzero"`
+	DeviceID     string         `json:"deviceId"`
+	Phase        string         `json:"phase"`
+	DurationMs   int64          `json:"durationMs"`
 }
 type DiscoveryFailure struct {
 	Platform    string `json:"platform"`
@@ -2344,6 +2354,16 @@ type ResourceInput struct {
 	Required    bool   `json:"required,omitempty,omitzero"`
 	Description string `json:"description,omitempty,omitzero"`
 }
+type ReviewTiming struct {
+	InFlight   int64   `json:"inFlight,omitempty,omitzero"`
+	DurationMs int64   `json:"durationMs"`
+	Requests   int64   `json:"requests"`
+	Failures   int64   `json:"failures"`
+	SamplesMs  []int64 `json:"samplesMs,omitempty,omitzero"`
+	P50Ms      int64   `json:"p50Ms,omitempty,omitzero"`
+	P95Ms      int64   `json:"p95Ms,omitempty,omitzero"`
+	MaxMs      int64   `json:"maxMs,omitempty,omitzero"`
+}
 type Run struct {
 	Kind               string               `json:"kind"`
 	Order              string               `json:"order,omitempty,omitzero"`
@@ -2392,23 +2412,25 @@ type RunCase struct {
 	TestID string `json:"testId,omitempty,omitzero"`
 }
 type RunCell struct {
-	CaseID             string `json:"caseId"`
-	CasePath           string `json:"casePath,omitempty,omitzero"`
-	TestID             string `json:"testId,omitempty,omitzero"`
-	Title              string `json:"title,omitempty,omitzero"`
-	DeviceID           string `json:"deviceId"`
-	Attempt            int64  `json:"attempt,omitempty,omitzero"`
-	Status             string `json:"status"`
-	DurationMs         int64  `json:"durationMs"`
-	FailedStep         int64  `json:"failedStep"`
-	StepsBytes         int64  `json:"stepsBytes,omitempty,omitzero"`
-	FlowsBytes         int64  `json:"flowsBytes,omitempty,omitzero"`
-	Reason             string `json:"reason,omitempty,omitzero"`
-	StartedAt          string `json:"startedAt,omitempty,omitzero"`
-	FinishedAt         string `json:"finishedAt,omitempty,omitzero"`
-	Attempts           int64  `json:"attempts,omitempty,omitzero"`
-	PassedAttempts     int64  `json:"passedAttempts,omitempty,omitzero"`
-	EvidenceIncomplete bool   `json:"evidenceIncomplete,omitempty,omitzero"`
+	AiTiming           *ReviewTiming `json:"aiTiming,omitempty,omitzero"`
+	AutomationMs       *int64        `json:"automationMs,omitempty,omitzero"`
+	CaseID             string        `json:"caseId"`
+	CasePath           string        `json:"casePath,omitempty,omitzero"`
+	TestID             string        `json:"testId,omitempty,omitzero"`
+	Title              string        `json:"title,omitempty,omitzero"`
+	DeviceID           string        `json:"deviceId"`
+	Attempt            int64         `json:"attempt,omitempty,omitzero"`
+	Status             string        `json:"status"`
+	DurationMs         int64         `json:"durationMs"`
+	FailedStep         int64         `json:"failedStep"`
+	StepsBytes         int64         `json:"stepsBytes,omitempty,omitzero"`
+	FlowsBytes         int64         `json:"flowsBytes,omitempty,omitzero"`
+	Reason             string        `json:"reason,omitempty,omitzero"`
+	StartedAt          string        `json:"startedAt,omitempty,omitzero"`
+	FinishedAt         string        `json:"finishedAt,omitempty,omitzero"`
+	Attempts           int64         `json:"attempts,omitempty,omitzero"`
+	PassedAttempts     int64         `json:"passedAttempts,omitempty,omitzero"`
+	EvidenceIncomplete bool          `json:"evidenceIncomplete,omitempty,omitzero"`
 }
 type RunCellRef struct {
 	CaseID   string `json:"caseId"`
@@ -2424,6 +2446,7 @@ type RunCommit struct {
 	Fallback bool   `json:"fallback"`
 }
 type RunDetails struct {
+	TimingSummary     *RunTimingSummary  `json:"timingSummary,omitempty,omitzero"`
 	ExternalExecution bool               `json:"externalExecution,omitempty,omitzero"`
 	Run               Run                `json:"run"`
 	RerunResolution   RunRerunResolution `json:"rerunResolution,omitempty,omitzero"`
@@ -2508,6 +2531,11 @@ type RunSummary struct {
 	CaseTitles         []string           `json:"caseTitles,omitempty,omitzero"`
 	RerunResolution    RunRerunResolution `json:"rerunResolution,omitempty,omitzero"`
 	EvidenceIncomplete bool               `json:"evidenceIncomplete,omitempty,omitzero"`
+}
+type RunTimingSummary struct {
+	WallMs       int64        `json:"wallMs"`
+	AutomationMs int64        `json:"automationMs"`
+	AiTiming     ReviewTiming `json:"aiTiming"`
 }
 type RuntimeSelection struct {
 	Version        string `json:"version"`

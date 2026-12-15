@@ -324,6 +324,13 @@ export function RunTrace({
                       <code>{evidence}</code>
                     </span>
                   )}
+                  {step.review && (
+                    <span className="s4-step-review">
+                      AI 等待 {formatDuration(step.review.durationMs)}{step.review.failed ? " · 请求失败" : ""}
+                      {step.review.httpStatus && `（HTTP ${step.review.httpStatus}）`}
+                      {" · "}本地处理 {formatDuration((step.durationMs ?? 0) - step.review.durationMs)}
+                    </span>
+                  )}
                   {step.assertion && <AssertionSummary assertion={step.assertion} />}
                   {attachments && attachments.length > 0 && (
                     <span className="s4-step-attachments">

@@ -76,6 +76,27 @@ vilox run get --run-id RUN_ID
 
 `cleanupErrors` 按设备记录 App、WebView 和抓包的收尾错误码。即使业务通过，也要核对该数组和证据缺失标记 `evidenceIncomplete`。
 
+### 诊断运行耗时
+
+Studio 的「运行 → 耗时」、CLI 的 `run get` 和 MCP 的 `vilox_run` 读取同一组毫秒数据。先看整轮耗时，再按设备、尝试和步骤定位慢点。
+
+| 位置 | 口径 |
+| --- | --- |
+| `timingSummary.wallMs` | 从运行开始至收尾结束的实际时间。 |
+| `timingSummary.automationMs` 和 `aiTiming.durationMs` | 分别累计各设备的自动化执行和 AI 等待。并发时两项之和可超过整轮墙钟时间。 |
+| `deviceStats[]` | `batchDurationMs` 含准备和收尾，`durationMs` 覆盖首格到末格。`automationStats` 汇总通过和失败的每次尝试，给出样本数、P50、P95、最大值及最慢用例。 |
+| `timings[]` | 每设备各阶段的累计时间和可用的逐次分布。阶段可能重叠。 |
+| `result.cells[]` | 同一尝试的 `durationMs = automationMs + aiTiming.durationMs`。原始尝试保留重复执行的差异。 |
+| `steps.jsonl` | `review.startedAt`、`durationMs` 和 `failed` 记录一次模型审查的开始、时长及服务结果。 |
+
+AI 等待从证据组装完成后的模型调用开始，覆盖响应解析及格式校验。截图、界面树、证据准备与写盘归入自动化。模型判定业务失败时，断言失败，AI 服务调用仍算成功。服务拒绝、超时或无效输出计入 `aiTiming.failures`。服务返回 HTTP 错误时，步骤中的 `review.httpStatus` 记录状态码。执行中的 `aiTiming.inFlight` 表示尚未返回的请求数，完成后计入分布。同一次尝试的并发等待按时间区间并集扣除，单次延迟按独立样本统计。
+
+完整导出包含 `result/timings.json`，单格导出只携带对应尝试和步骤。旧记录缺少计时字段时，AI 耗时未知。可用下列命令定位最慢的自动化尝试。
+
+```sh
+vilox run get --run-id RUN_ID | jq '[.result.cells[] | select(.automationMs != null)] | sort_by(-.automationMs) | .[:10] | map({deviceId,caseId,attempt,durationMs,automationMs,aiTiming})'
+```
+
 ### 复跑、查看历史源码与导出
 
 复跑创建新运行，原运行的 `status`、attempt 和证据保持不变。

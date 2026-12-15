@@ -43,7 +43,7 @@ func validTimingPhase(phase string) bool {
 
 func collectTimingSamples(phase string) bool {
 	switch phase {
-	case TimingPrepare, TimingObservation, TimingScreenshot, TimingTree:
+	case TimingPrepare, TimingProxy, TimingLaunch, TimingObservation, TimingScreenshot, TimingTree, TimingCleanup:
 		return true
 	}
 	return false
@@ -154,6 +154,7 @@ func DeviceStats(devices []string, matrix, cells []CellResult, now time.Time) []
 	stats := make([]contracts.DeviceRunStats, 0, len(ids))
 	for _, deviceID := range ids {
 		row := contracts.DeviceRunStats{DeviceID: deviceID}
+		deviceAttemptStats(&row, cells)
 		for _, cell := range matrix {
 			if cell.DeviceID != deviceID {
 				continue
@@ -267,7 +268,14 @@ func (r *Run) TimingSnapshot(stats []contracts.DeviceRunStats) []contracts.Devic
 	stages := make([]contracts.DeviceTiming, 0, len(r.timings))
 	for _, timing := range r.timings {
 		if timing.Phase != TimingBatch {
-			stages = append(stages, timing.DeviceTiming)
+			stage := timing.DeviceTiming
+			if len(timing.SamplesMs) > 0 {
+				samples := append([]int64(nil), timing.SamplesMs...)
+				sort.Slice(samples, func(i, j int) bool { return samples[i] < samples[j] })
+				stage.Distribution = map[string]any{"count": len(samples), "p50Ms": percentile(samples, 50),
+					"p95Ms": percentile(samples, 95), "maxMs": samples[len(samples)-1]}
+			}
+			stages = append(stages, stage)
 		} else if row := rows[timing.DeviceID]; row != nil {
 			row.BatchDurationMs += timing.DurationMs
 		}

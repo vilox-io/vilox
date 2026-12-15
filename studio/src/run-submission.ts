@@ -35,6 +35,7 @@ export interface RunAssertion {
 }
 
 export interface RunStep {
+  review?: { startedAt: string; durationMs: number; failed: boolean; httpStatus?: number };
   attempt?: number;
   index: number;
   action: string;
@@ -68,6 +69,7 @@ export interface CaseSummary {
 export type DeviceLike = DeviceSummary;
 
 export interface RunGet {
+  timingSummary?: GeneratedRunDetails["timingSummary"];
   externalExecution?: GeneratedRunDetails["externalExecution"];
   rerunResolution?: GeneratedRunDetails["rerunResolution"];
   deviceStats: GeneratedRunDetails["deviceStats"];

@@ -22,6 +22,7 @@ import (
 // stepOutcome is what one authored operation contributes to steps.jsonl.
 // Value is returned to the worker unchanged; the rest is reporting metadata.
 type stepOutcome struct {
+	Review      *rundir.Review
 	Value       any
 	Assertion   *rundir.Assertion
 	Target      string
@@ -71,6 +72,7 @@ func (c *cellRun) recordStep(ctx context.Context, index int, operation string, s
 		message = outcome.Err.Error()
 	}
 	step := rundir.Step{
+		Review:         outcome.Review,
 		Index:          index,
 		Action:         operation,
 		Target:         outcome.Target,

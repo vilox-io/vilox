@@ -1,5 +1,5 @@
 import { CircleStop, Radio } from "lucide-react";
-import type { RunCell, RunPlan, RunResult } from "../run-submission";
+import type { RunCell, RunGet, RunPlan, RunResult } from "../run-submission";
 import { assertionFailureLabel, formatDuration, isRunActive, runDuration, runPhaseLabel } from "../run-submission";
 import { runStatus } from "../studio-state";
 import { Badge, Button, StatStrip, StatusDot } from "../ui";
@@ -39,12 +39,18 @@ export function countCells(cells: RunCell[]) {
   };
 }
 
-export function RunStats({ run, result, cells }: { run: RunPlan; result?: RunResult | null; cells: RunCell[] }) {
+export function RunStats({ run, result, cells, timing }: {
+  run: RunPlan;
+  result?: RunResult | null;
+  cells: RunCell[];
+  timing?: RunGet["timingSummary"];
+}) {
   const counts = countCells(cells);
   const pending = counts.unstable + counts.blocked + counts.interrupted;
+  const measured = timing && !isRunActive(run.status);
   return (
     <StatStrip
-      className="s4-run-stats"
+      className={measured ? "s4-run-stats has-timing" : "s4-run-stats"}
       ariaLabel="运行统计"
       items={[
         { label: "通过", value: counts.passed, tone: "ok" },
@@ -52,7 +58,11 @@ export function RunStats({ run, result, cells }: { run: RunPlan; result?: RunRes
         pending
           ? { label: "需复核", value: pending, tone: "warn" }
           : { label: "跳过", value: counts.skipped, tone: "muted" },
-        { label: "耗时", value: formatDuration(runDuration(run, result)) },
+        { label: "实际总耗时", value: formatDuration(runDuration(run, result)) },
+        ...(measured ? [
+          { label: "自动化 · 设备累计", value: formatDuration(timing.automationMs) },
+          { label: "AI 等待 · 设备累计", value: formatDuration(timing.aiTiming.durationMs) },
+        ] : []),
       ]}
     />
   );

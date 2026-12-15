@@ -11556,6 +11556,10 @@
   "RunDetails": {
    "type": "object",
    "properties": {
+    "timingSummary": {
+     "$ref": "#/$defs/RunTimingSummary",
+     "x-preserve-presence": true
+    },
     "externalExecution": {
      "type": "boolean",
      "description": "Another Engine owns this active run. Read progress from the workspace directory; local events and cancellation are unavailable."
@@ -14124,9 +14128,123 @@
    "additionalProperties": false,
    "description": "Outcome for the original matrix after overlaying completed, matching rerun results. It leaves the original run status and evidence intact."
   },
+  "ReviewTiming": {
+   "type": "object",
+   "properties": {
+    "inFlight": {
+     "type": "integer",
+     "minimum": 0,
+     "description": "Active reviews. Duration and latency samples include only completed calls."
+    },
+    "durationMs": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "requests": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "failures": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "samplesMs": {
+     "type": "array",
+     "items": {
+      "type": "integer",
+      "minimum": 0
+     }
+    },
+    "p50Ms": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "p95Ms": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "maxMs": {
+     "type": "integer",
+     "minimum": 0
+    }
+   },
+   "required": [
+    "durationMs",
+    "requests",
+    "failures"
+   ],
+   "additionalProperties": false,
+   "description": "Measured model review waits. Concurrent waits within an attempt count once in durationMs. Failures exclude valid negative verdicts. Samples include failed calls."
+  },
+  "AutomationStats": {
+   "type": "object",
+   "properties": {
+    "count": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "p50Ms": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "p95Ms": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "maxMs": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "slowestCaseId": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "count",
+    "p50Ms",
+    "p95Ms",
+    "maxMs",
+    "slowestCaseId"
+   ],
+   "additionalProperties": false,
+   "description": "Nearest-rank percentiles of completed attempt durations excluding model waits. Includes each passed and failed attempt."
+  },
+  "RunTimingSummary": {
+   "type": "object",
+   "properties": {
+    "wallMs": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "automationMs": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "aiTiming": {
+     "$ref": "#/$defs/ReviewTiming"
+    }
+   },
+   "required": [
+    "wallMs",
+    "automationMs",
+    "aiTiming"
+   ],
+   "additionalProperties": false,
+   "description": "Elapsed wall time and cumulative automation and AI time across devices. Device contributions overlap in parallel runs."
+  },
   "RunCell": {
    "type": "object",
    "properties": {
+    "aiTiming": {
+     "$ref": "#/$defs/ReviewTiming",
+     "x-preserve-presence": true
+    },
+    "automationMs": {
+     "type": "integer",
+     "minimum": 0,
+     "x-preserve-presence": true,
+     "description": "Duration of this attempt excluding measured model waits."
+    },
     "caseId": {
      "type": "string"
     },
@@ -14575,6 +14693,14 @@
   "DeviceRunStats": {
    "type": "object",
    "properties": {
+    "aiTiming": {
+     "$ref": "#/$defs/ReviewTiming",
+     "x-preserve-presence": true
+    },
+    "automationStats": {
+     "$ref": "#/$defs/AutomationStats",
+     "x-preserve-presence": true
+    },
     "deviceId": {
      "type": "string",
      "minLength": 1
@@ -14675,6 +14801,17 @@
   "DeviceTiming": {
    "type": "object",
    "properties": {
+    "distribution": {
+     "type": "object",
+     "properties": {
+      "count": { "type": "integer", "minimum": 1 },
+      "p50Ms": { "type": "integer", "minimum": 0 },
+      "p95Ms": { "type": "integer", "minimum": 0 },
+      "maxMs": { "type": "integer", "minimum": 0 }
+     },
+     "required": ["count", "p50Ms", "p95Ms", "maxMs"],
+     "additionalProperties": false
+    },
     "deviceId": {
      "type": "string",
      "minLength": 1

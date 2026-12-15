@@ -898,6 +898,15 @@
   white-space: nowrap;
 }
 
+.s4-detail-timing{
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s1) var(--s3);
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+  font-variant-numeric: tabular-nums;
+}
+
 .s4-detail-head .s4-detail-reason{
   color: var(--err);
   white-space: normal;
@@ -1198,6 +1207,34 @@
   color: var(--text-weak);
   font-size: 10px;
   font-variant-numeric: tabular-nums;
+}
+
+.s4-step-review{
+  margin-left: calc(18px + var(--s2));
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.s4-runs-stats .s4-run-stats.has-timing{
+  grid-template-columns: repeat(3, minmax(52px, 1fr)) repeat(3, minmax(148px, 2fr));
+}
+
+.s4-run-stats.has-timing .ui-stat{
+  padding-inline: 0 var(--s2);
+}
+
+.s4-run-stats.has-timing .ui-stat dd{
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+
+@media (max-width: 1050px) {
+  .s4-runs-stats .s4-run-stats.has-timing{
+    grid-auto-flow: row;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
 }
 
 .s4-step-notice-summary{
@@ -1742,6 +1779,11 @@
 
   .s4-runs-stats .ui-stat dd{
     font-size: var(--fs-h2);
+  }
+
+  .s4-runs-stats .has-timing .ui-stat:nth-child(n+4) dd{
+    font-size: clamp(12px, 3.25vw, 16px);
+    line-height: 20px;
   }
 
   .s4-runs-body{

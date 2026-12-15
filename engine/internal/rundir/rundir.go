@@ -109,6 +109,8 @@ type Result struct {
 // CellResult is one row of the case × device matrix. A repeated run of the
 // same cell appends another row and keeps the earlier one.
 type CellResult struct {
+	AITiming     *contracts.ReviewTiming `json:"aiTiming,omitempty"`
+	AutomationMs *int64                  `json:"automationMs,omitempty"`
 	// Only aggregate matrix rows include attempt counts. Attempt selects the trace.
 	Attempts           int    `json:"attempts,omitempty"`
 	PassedAttempts     int    `json:"passedAttempts,omitempty"`
@@ -150,6 +152,7 @@ type Summary struct {
 
 // Step is one line of steps.jsonl.
 type Step struct {
+	Review         *Review    `json:"review,omitempty"`
 	Index          int        `json:"index"`
 	Attempt        int        `json:"attempt,omitempty"`
 	Action         string     `json:"action"`
@@ -380,7 +383,7 @@ func (r *Run) runningLocked() []CellResult {
 	active := append([]CellResult(nil), r.observedRunning...)
 	for i := range active {
 		if started, err := time.Parse(time.RFC3339Nano, active[i].StartedAt); err == nil {
-			active[i].DurationMs = now.Sub(started).Milliseconds()
+			active[i].setDuration(now.Sub(started))
 		}
 	}
 	for _, cell := range r.byCell {
@@ -388,7 +391,7 @@ func (r *Run) runningLocked() []CellResult {
 			continue
 		}
 		row := cell.result(StatusRunning, cell.started)
-		row.DurationMs = now.Sub(cell.started).Milliseconds()
+		row.setDuration(now.Sub(cell.started))
 		active = append(active, row)
 	}
 	sort.Slice(active, func(i, j int) bool {
@@ -555,6 +558,8 @@ func (r *Run) writeAttemptsLocked() error {
 }
 
 type Cell struct {
+	reviewing          int64
+	reviews            []reviewInterval
 	run                *Run
 	caseID             string
 	casePath           string
@@ -593,6 +598,7 @@ func (c *Cell) BeginExecution() error {
 	}
 	c.dir = dir
 	c.started = time.Now()
+	c.reviews = nil
 	c.attempt++
 	c.executing = true
 	c.evidenceIncomplete = false
@@ -657,8 +663,11 @@ func (c *Cell) File(name string, data []byte) (string, error) {
 }
 
 func (c *Cell) result(status string, started time.Time) CellResult {
+	timing := reviewStats(c.reviews)
+	timing.InFlight = c.reviewing
 	return CellResult{
-		CaseID: c.caseID, CasePath: c.casePath, TestID: c.testID, Title: c.title,
+		AITiming: timing,
+		CaseID:   c.caseID, CasePath: c.casePath, TestID: c.testID, Title: c.title,
 		DeviceID: c.deviceID, Attempt: c.attempt, Status: status, EvidenceIncomplete: c.evidenceIncomplete,
 		StartedAt: started.UTC().Format(time.RFC3339Nano),
 	}
@@ -677,13 +686,14 @@ func (c *Cell) Finish(status, reason string, failedStep int) error {
 	started := c.started
 	if started.IsZero() {
 		// A queue decision records its own outcome without creating trace files.
+		c.reviews = nil
 		started = time.Now()
 		c.attempt++
 		c.evidenceIncomplete = false
 	}
 	finished := time.Now()
 	row := c.result(status, started)
-	row.DurationMs = finished.Sub(started).Milliseconds()
+	row.setDuration(finished.Sub(started))
 	row.FailedStep = failedStep
 	row.Reason = reason
 	row.FinishedAt = finished.UTC().Format(time.RFC3339Nano)

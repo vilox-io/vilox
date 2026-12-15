@@ -11,6 +11,7 @@ import {
   deviceRunStats,
   phaseLabel,
   slowestCases,
+  type TimeMetric,
   sortDevicesByWallTime,
 } from "./device-timing";
 import "./RunDeviceStats.css";
@@ -104,6 +105,12 @@ function PhaseBars({ timings, deviceId }: { timings: readonly DeviceTiming[] | u
               />
             </span>
             <span className="rds-phase-value">{formatDuration(row.durationMs)}</span>
+            {row.distribution && row.distribution.count > 1 && (
+              <small className="rds-phase-samples">
+                {row.distribution.count} 次 · P50 {formatDuration(row.distribution.p50Ms)}
+                {" · "}P95 {formatDuration(row.distribution.p95Ms)} · 最大 {formatDuration(row.distribution.maxMs)}
+              </small>
+            )}
           </div>
         ))}
       </div>
@@ -124,13 +131,29 @@ function SlowestList({
   devices: Devices;
   onOpenCell?: (cell: RunCell) => void;
 }) {
+  const [metric, setMetric] = useState<TimeMetric>("actual");
   const scope = stats ? cells.filter(cell => cell.deviceId === stats.deviceId) : cells;
-  const rows = slowestCases(scope, now, 10);
+  const measured = scope.some(cell => cell.automationMs !== undefined && cell.status !== "running");
+  const hasReviews = scope.some(cell => cell.aiTiming?.requests);
+  const sortBy = measured && (metric !== "ai" || hasReviews) ? metric : "actual";
+  const rows = slowestCases(scope, now, 10, sortBy);
   if (!rows.length) return null;
-  const max = Math.max(...rows.map(row => row.durationMs), 1);
+  const max = Math.max(...rows.map(row => row.sortMs), 1);
   return (
     <section className="rds-block" aria-label="慢用例排行">
-      <h3 className="rds-block-title">慢用例 Top {rows.length}</h3>
+      <div className="rds-slow-head">
+        <h3 className="rds-block-title">慢用例排行</h3>
+        {measured && <SegmentedControl
+          ariaLabel="慢用例耗时口径"
+          items={[
+            { id: "actual", label: "实际" },
+            { id: "automation", label: "自动化" },
+            ...(hasReviews ? [{ id: "ai", label: "AI 等待" }] : []),
+          ]}
+          value={sortBy}
+          onChange={id => setMetric(id as TimeMetric)}
+        />}
+      </div>
       <ol className="rds-slowest">
         {rows.map((row, index) => (
           <li key={`${row.caseId}:${row.deviceId}:${index}`}>
@@ -144,15 +167,19 @@ function SlowestList({
               <span className="rds-slow-rank">{index + 1}</span>
               <span className="rds-slow-copy">
                 <strong>{row.title}</strong>
-                <small>{deviceName(row.deviceId, devices)}</small>
+                <small>{deviceName(row.deviceId, devices)}{(row.cell.attempt ?? 1) > 1 && ` · 第 ${row.cell.attempt} 次`}</small>
               </span>
               <span className="rds-slow-track">
                 <span
                   className={"rds-slow-fill is-" + row.status}
-                  style={{ width: `${Math.max(2, (row.durationMs / max) * 100)}%` }}
+                  style={{ width: `${Math.max(2, (row.sortMs / max) * 100)}%` }}
                 />
               </span>
-              <span className="rds-slow-value">{formatDuration(row.durationMs)}</span>
+              <span className="rds-slow-value">
+                {formatDuration(row.sortMs)}
+                {sortBy === "actual" && Boolean(row.cell.aiTiming?.requests) && row.automationMs !== undefined && <small>自动化 {formatDuration(row.automationMs)}</small>}
+                {sortBy !== "actual" && Boolean(row.cell.aiTiming?.requests) && <small>实际 {formatDuration(row.durationMs)}</small>}
+              </span>
             </button>
           </li>
         ))}
@@ -221,7 +248,7 @@ export function DeviceTimingDrawer({
             </div>
           )}
           {focused ? (
-            <DeviceFocusSection stats={focused} timings={timings} />
+            <DeviceFocusSection stats={focused} timings={timings} cells={cells} />
           ) : (
             <section className="rds-block" aria-label="设备耗时对比">
               <h3 className="rds-block-title">
@@ -247,10 +274,17 @@ export function DeviceTimingDrawer({
 function DeviceFocusSection({
   stats,
   timings,
+  cells,
 }: {
   stats: DeviceRunStats;
   timings: readonly DeviceTiming[] | undefined;
+  cells: RunCell[];
 }) {
+  const slowestTitle = stats.automationStats?.slowestCaseId
+    ? cells.find(cell => cell.deviceId === stats.deviceId && cell.caseId === stats.automationStats?.slowestCaseId)?.title
+      || stats.automationStats.slowestCaseId.split("#").pop()
+      || stats.automationStats.slowestCaseId
+    : undefined;
   return (
     <>
       <section className="rds-block" aria-label="设备进度">
@@ -266,11 +300,49 @@ function DeviceFocusSection({
           {stats.queued > 0 && <span><strong>{stats.queued}</strong> 排队</span>}
           {stats.startedAt && <span>首格开始 {new Date(stats.startedAt).toLocaleString("zh-CN", { hour12: false })}</span>}
           {stats.finishedAt && <span>末格结束 {new Date(stats.finishedAt).toLocaleString("zh-CN", { hour12: false })}</span>}
-          <span className="rds-focus-wall">
-            {stats.hasBatch && <>设备总耗时 {formatDuration(stats.wallMs!)} · </>}
-            用例执行 {stats.executionMs !== undefined ? formatDuration(stats.executionMs) : "—"}
-          </span>
         </div>
+        <dl className="rds-timing-grid">
+          <div>
+            <dt>设备总耗时</dt>
+            <dd>{stats.wallMs !== undefined ? formatDuration(stats.wallMs) : "—"}</dd>
+          </div>
+          <div>
+            <dt>自动化执行</dt>
+            <dd>{stats.automationMs !== undefined ? formatDuration(stats.automationMs) : "—"}</dd>
+          </div>
+          <div>
+            <dt>用例执行</dt>
+            <dd>{stats.executionMs !== undefined ? formatDuration(stats.executionMs) : "—"}</dd>
+          </div>
+          <div>
+            <dt>AI 等待</dt>
+            <dd>{stats.aiTiming?.inFlight ? "等待响应" : stats.aiTiming ? formatDuration(stats.aiTiming.durationMs) : "—"}</dd>
+          </div>
+          <div>
+            <dt>AI 请求</dt>
+            <dd>{stats.aiTiming ? `${stats.aiTiming.requests} 次 · ${stats.aiTiming.failures} 失败` : "—"}</dd>
+          </div>
+        </dl>
+        {!stats.aiTiming && <div className="rds-missing">AI 耗时未记录</div>}
+        {(stats.aiTiming?.p50Ms !== undefined || stats.automationStats) && (
+          <div className="rds-distributions">
+            {stats.aiTiming?.p50Ms !== undefined && (
+              <span>
+                单次 AI 审查 P50 {formatDuration(stats.aiTiming.p50Ms)}
+                {stats.aiTiming.p95Ms !== undefined && <> · P95 {formatDuration(stats.aiTiming.p95Ms)}</>}
+                {stats.aiTiming.maxMs !== undefined && <> · 最大 {formatDuration(stats.aiTiming.maxMs)}</>}
+              </span>
+            )}
+            {stats.automationStats && (
+              <span>
+                自动化执行 {stats.automationStats.count} 次 · P50 {formatDuration(stats.automationStats.p50Ms)}
+                {" · "}P95 {formatDuration(stats.automationStats.p95Ms)}
+                {" · "}最大 {formatDuration(stats.automationStats.maxMs)}
+                {slowestTitle && <> · 最慢 {slowestTitle}</>}
+              </span>
+            )}
+          </div>
+        )}
       </section>
       <PhaseBars timings={timings} deviceId={stats.deviceId} />
     </>

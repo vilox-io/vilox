@@ -14,6 +14,11 @@ import (
 	"github.com/vilox-io/vilox/engine/internal/executiontrace"
 )
 
+// Keep the provider status for diagnosis without exposing its response body.
+type ProviderRejection struct{ Status int }
+
+func (e *ProviderRejection) Error() string { return "MODEL_PROVIDER_REJECTED" }
+
 // All provider protocols share one owned transport. A request is submitted
 // once; malformed answers and interrupted POSTs never trigger hidden retries.
 func (g *Gateway) postJSON(ctx context.Context, c Config, body any, responseLimit int64) ([]byte, error) {
@@ -88,7 +93,7 @@ func (g *Gateway) requestHTTP(ctx context.Context, c Config, req *http.Request, 
 	if response.StatusCode != http.StatusOK {
 		slog.WarnContext(ctx, "model_provider_rejected", "traceId", executiontrace.TraceID(ctx),
 			"connectionId", c.ConnectionID, "protocol", c.Protocol, "model", c.Model, "httpStatus", response.StatusCode)
-		return nil, errors.New("MODEL_PROVIDER_REJECTED")
+		return nil, &ProviderRejection{Status: response.StatusCode}
 	}
 	data, err := io.ReadAll(io.LimitReader(response.Body, responseLimit+1))
 	if ctx.Err() != nil {

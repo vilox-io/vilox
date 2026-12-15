@@ -70,7 +70,6 @@ import {
   toast,
 } from "../ui";
 import { LiveRun, RunStats, RunStatusBadge, countCells } from "./LiveRun";
-import { timingMatrix } from "./device-timing";
 import { DeviceMatrixHeadCell, DeviceTimingDrawer } from "./RunDeviceStats";
 import { AssertionSummary, RunTrace, useEngineFile } from "./RunTrace";
 import { CodeView } from "./cases/CodeView";
@@ -738,7 +737,7 @@ function ResultMatrix({
                         <RunStatusBadge status={cell.status} reason={cell.reason} dot />
                         {(cell.attempts ?? 0) > 1
                           ? <span>{cell.passedAttempts ?? 0}/{cell.attempts} 通过</span>
-                          : <span>{cellDurationLabel(cell)}</span>}
+                          : <span>{cell.aiTiming?.inFlight ? "等待 AI" : cellDurationLabel(cell)}</span>}
                         {cell.evidenceIncomplete && <TriangleAlert aria-label="证据不完整" size={14} />}
                         {cell.status === "failed" && (cell.failedStep ?? 0) > 0 && (
                           <small>步骤 {cell.failedStep}</small>
@@ -1057,6 +1056,13 @@ function RunDetail({
               ? ` · 失败在步骤 ${cell.failedStep}`
               : ""}
           </p>
+          {cell.aiTiming && cell.aiTiming.requests > 0 && !isRunActive(cell.status) && (
+            <div className="s4-detail-timing">
+              <span>自动化 {formatDuration(cell.automationMs)}</span>
+              <span>AI 等待 {formatDuration(cell.aiTiming.durationMs)}</span>
+              <span>{cell.aiTiming.requests} 次审查{cell.aiTiming.failures ? ` · ${cell.aiTiming.failures} 次请求失败` : ""}</span>
+            </div>
+          )}
           {attempts.length > 1 && (
             <label className="s4-attempt-picker">
               执行记录
@@ -1425,12 +1431,8 @@ export default function RunsPage() {
     () => buildMatrix(selectedRun, loaded?.matrix, caseIndex),
     [selectedRun, loaded?.matrix, caseIndex],
   );
-  // 墙钟统计看每一次实际尝试的时间轴：聚合格只带代表尝试，
-  // 重试更早的开始时间会丢，导致墙钟偏短。运行中行也在 result.cells 里。
-  const timingCells = useMemo(
-    () => timingMatrix(matrix.cells, selectedResult?.cells),
-    [selectedResult?.cells, matrix.cells],
-  );
+  // Rank individual attempts so that a slow attempt opens its own trace.
+  const timingCells = selectedResult?.cells ?? matrix.cells;
   const selectedCell = matrix.cells.find(cell => cellKey(cell.caseId, cell.deviceId) === selectedCellKey);
 
   useEffect(() => {
@@ -1681,7 +1683,7 @@ export default function RunsPage() {
 
       <div className="s4-runs-stats">
         {selectedRunId ? (
-          <RunStats run={statsRun} result={selectedResult} cells={matrix.cells} />
+          <RunStats run={statsRun} result={selectedResult} cells={matrix.cells} timing={selectedRun && loaded?.timingSummary} />
         ) : (
           <StatStrip
             ariaLabel="运行统计"

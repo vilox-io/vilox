@@ -1,22 +1,6 @@
 import type { DeviceTiming, DeviceRunStats as DeviceSummary } from "../generated/protocol";
 import type { RunCell } from "../run-submission";
-import { cellKey, isRunActive } from "../run-submission";
-
-// Count each planned cell once, but include all its attempts in the device interval.
-export function timingMatrix(matrix: RunCell[], attempts: RunCell[] = []) {
-  const intervals = new Map<string, { startedAt?: string; finishedAt?: string }>();
-  for (const row of attempts) {
-    if (!row.startedAt || row.status === "queued") continue;
-    const id = cellKey(row.caseId, row.deviceId);
-    const interval = intervals.get(id) ?? {};
-    if (!interval.startedAt || Date.parse(row.startedAt) < Date.parse(interval.startedAt)) interval.startedAt = row.startedAt;
-    if (row.finishedAt && (!interval.finishedAt || Date.parse(row.finishedAt) > Date.parse(interval.finishedAt))) {
-      interval.finishedAt = row.finishedAt;
-    }
-    intervals.set(id, interval);
-  }
-  return matrix.map(cell => ({ ...cell, ...intervals.get(cellKey(cell.caseId, cell.deviceId)) }));
-}
+import { isRunActive } from "../run-submission";
 
 export const TIMING_PHASES = ["prepare", "proxy", "launch", "screenshot", "tree", "observation", "cleanup"] as const;
 
@@ -60,6 +44,7 @@ export function cellElapsedMs(cell: RunCell, now: number) {
 export type DeviceRunStats = DeviceSummary & {
   wallMs?: number;
   executionMs?: number;
+  automationMs?: number;
   live: boolean;
   hasBatch: boolean;
 };
@@ -74,12 +59,17 @@ export function deviceRunStats(summary: DeviceSummary, now: number): DeviceRunSt
   const executionMs = summary.running && start !== undefined ? elapsed(start, now) : summary.durationMs;
   const batchStart = parseTime(summary.batchStartedAt);
   const batchMs = summary.batchPhase && batchStart !== undefined ? elapsed(batchStart, now) : summary.batchDurationMs;
+  const wallMs = batchMs ?? executionMs;
+  const automationMs = summary.aiTiming && !summary.running && wallMs !== undefined
+    ? Math.max(0, Math.round(wallMs - summary.aiTiming.durationMs))
+    : undefined;
   return {
     ...summary,
     live: Boolean(summary.batchPhase || summary.running),
     hasBatch: batchMs !== undefined,
-    wallMs: batchMs ?? executionMs,
+    wallMs,
     executionMs,
+    automationMs,
   };
 }
 
@@ -95,8 +85,10 @@ export function devicePhaseTimings(timings: readonly DeviceTiming[] | undefined,
   const extra = [...byPhase.keys()]
     .filter(phase => !(TIMING_PHASES as readonly string[]).includes(phase))
     .map(phase => ({ phase, durationMs: byPhase.get(phase)! }));
-  const all = [...known, ...extra];
-  return all;
+  return [...known, ...extra].map(row => ({
+    ...row,
+    distribution: rows.find(timing => timing.phase === row.phase)?.distribution,
+  }));
 }
 
 /* 设备排序：按墙钟降序（慢的在前），未计时设备排最后。 */
@@ -114,24 +106,34 @@ export type SlowCaseEntry = {
   deviceId: string;
   title: string;
   durationMs: number;
+  automationMs?: number;
+  sortMs: number;
   status: string;
   cell: RunCell;
 };
 
-/* 慢用例 top N：按格耗时降序取最慢的用例执行，跨设备排列。 */
-export function slowestCases(cells: RunCell[], now: number, limit = 10): SlowCaseEntry[] {
+/* 慢用例 top N：实际耗时包含 AI 等待，自动化耗时使用 Engine 记录的净时长。 */
+export type TimeMetric = "actual" | "automation" | "ai";
+
+export function slowestCases(cells: RunCell[], now: number, limit = 10, metric: TimeMetric = "actual"): SlowCaseEntry[] {
   const entries: SlowCaseEntry[] = [];
   for (const cell of cells) {
-    const ms = cellElapsedMs(cell, now);
+    const ms = isRunActive(cell.status) ? cellElapsedMs(cell, now) : cell.durationMs;
     if (ms === undefined) continue;
+    const automationMs = !isRunActive(cell.status) && typeof cell.automationMs === "number" && Number.isFinite(cell.automationMs) ? cell.automationMs : undefined;
+    const ai = cell.aiTiming?.requests ? cell.aiTiming.durationMs : undefined;
+    const sortMs = { actual: ms, automation: automationMs, ai }[metric];
+    if (sortMs === undefined) continue;
     entries.push({
       caseId: cell.caseId,
       deviceId: cell.deviceId,
       title: cell.title || cell.caseId.split("#").pop() || cell.caseId,
       durationMs: ms,
+      automationMs,
+      sortMs,
       status: cell.status,
       cell,
     });
   }
-  return entries.sort((a, b) => b.durationMs - a.durationMs).slice(0, limit);
+  return entries.sort((a, b) => b.sortMs - a.sortMs).slice(0, limit);
 }

@@ -683,6 +683,9 @@ func (o *Orchestrator) FileRun(ctx context.Context, workspace, runID string) (ma
 	if fromDisk && !rundir.Terminal(record.Status) {
 		details["externalExecution"] = true
 	}
+	if summary := rundir.TimingSummary(record, deviceStats, now); summary != nil {
+		details["timingSummary"] = summary
+	}
 	if record.RerunOf == "" && rundir.NeedsRerun(record.Status) {
 		summaries, err := rundir.List(w.Root)
 		if err != nil {
@@ -1225,6 +1228,19 @@ func (o *Orchestrator) ExportFileRun(ctx context.Context, workspace, runID strin
 		return "", err
 	}
 	files["result/result.json"] = append(resultRaw, '\n')
+	// Batch phases belong to the whole run. A subset only carries the
+	// durations of the exported attempts and their steps.
+	if len(cells) == 0 && rundir.Terminal(record.Status) {
+		stats := rundir.DeviceStats(record.Devices, rundir.Matrix(record, results), results, time.Now())
+		phases := run.TimingSnapshot(stats)
+		timingRaw, err := json.MarshalIndent(map[string]any{
+			"timingSummary": rundir.TimingSummary(record, stats, time.Now()), "deviceStats": stats, "timings": phases,
+		}, "", "  ")
+		if err != nil {
+			return "", err
+		}
+		files["result/timings.json"] = append(timingRaw, '\n')
+	}
 	scope := "all"
 	if len(cells) > 0 {
 		scope = fmt.Sprintf("%d-cells", len(selectedCells))

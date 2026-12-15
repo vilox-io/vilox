@@ -9,8 +9,14 @@ import subprocess
 import tempfile
 
 
-ROLES = {f"{platform}/{kind}" for platform in ("android", "harmony", "ios")
-         for kind in ("physical", "simulator")}
+# 0.2.1, 20261214-083123-8647d4. Removing the six model reviews from
+# the measured cells leaves all six reference P95 values unchanged.
+BASELINE_MS = {
+    "android/simulator": 13089, "android/physical": 21224,
+    "ios/simulator": 33783, "ios/physical": 45840,
+    "harmony/simulator": 40219, "harmony/physical": 60970,
+}
+ROLES = set(BASELINE_MS)
 LAB = Path(__file__).resolve().parents[1] / "lab"
 
 
@@ -27,6 +33,14 @@ def collect(runtime):
     tests = json.loads(output)["manifest"]
     return {"buildId": json.loads((runtime / "manifest.json").read_text())["buildId"],
             "cases": sorted(f'{test["file"]}#{test["testId"]}' for test in tests)}
+
+
+def distribution(samples):
+    if not samples:
+        return {"count": 0}
+    values = sorted(samples)
+    return {"count": len(values), "p50Ms": values[(len(values)-1)//2],
+            "p95Ms": values[(95*len(values)-1)//100], "maxMs": values[-1]}
 
 
 def summarize(report, candidate, cases):
@@ -63,12 +77,24 @@ def summarize(report, candidate, cases):
         raise SystemExit("The Lab report has an incomplete attempt count")
     remaining = {(pair, number) for pair in expected for number in range(1, repeat + 1)}
     starts, ends = {}, {}
+    automation = {role: [] for role in ROLES}
+    reviews = {role: [] for role in ROLES}
     for cell in attempts:
         attempt = key(cell), cell["attempt"]
         if attempt not in remaining:
             raise SystemExit("Unexpected or duplicate Lab attempt")
         remaining.remove(attempt)
         device = cell["deviceId"]
+        ai = cell.get("aiTiming")
+        net = cell.get("automationMs")
+        if not ai or not isinstance(net, int) or net < 0 or net + ai["durationMs"] != cell["durationMs"]:
+            raise SystemExit("Missing or inconsistent attempt timing")
+        samples = ai.get("samplesMs", [])
+        if ai["failures"] or ai["requests"] != len(samples):
+            raise SystemExit("Missing or failed AI reviews")
+        role = devices[device]
+        automation[role].append(net)
+        reviews[role].extend(samples)
         start = datetime.fromisoformat(cell["startedAt"])
         end = datetime.fromisoformat(cell["finishedAt"])
         if end < start:
@@ -79,7 +105,9 @@ def summarize(report, candidate, cases):
         raise SystemExit("Device execution windows must overlap")
     return {"runId": run["runId"], "buildId": snapshot["runtime"]["buildId"],
             "sha256": candidate["sha256"], "roles": sorted(devices.values()),
-            "cases": len(cases), "passed": len(matrix)}
+            "cases": len(cases), "passed": len(matrix), "repeat": repeat,
+            "automation": {role: distribution(automation[role]) for role in sorted(ROLES)},
+            "ai": {role: distribution(reviews[role]) for role in sorted(ROLES)}}
 
 
 def check(receipt, candidate, cases):
@@ -89,6 +117,20 @@ def check(receipt, candidate, cases):
         raise SystemExit("A Lab run ID is required")
     if receipt["roles"] != sorted(ROLES) or receipt["cases"] != len(cases) or receipt["passed"] != len(ROLES) * len(cases):
         raise SystemExit("Expected the complete six-device Lab matrix")
+    repeat = receipt.get("repeat", 0)
+    if not isinstance(repeat, int) or repeat < 1:
+        raise SystemExit("Missing Lab repeat count")
+    for role, baseline in BASELINE_MS.items():
+        stats = receipt.get("automation", {}).get(role, {})
+        ai = receipt.get("ai", {}).get(role, {})
+        if stats.get("count") != len(cases) * repeat or ai.get("count", 0) < repeat:
+            raise SystemExit(f"{role}: incomplete automation or AI measurements")
+        for group in (stats, ai):
+            if not 0 <= group["p50Ms"] <= group["p95Ms"] <= group["maxMs"]:
+                raise SystemExit(f"{role}: invalid latency distribution")
+        limit = baseline * 11 // 10
+        if stats["p95Ms"] > limit:
+            raise SystemExit(f"{role}: automation P95 {stats['p95Ms']} ms exceeds {limit} ms")
 
 
 def main():

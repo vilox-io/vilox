@@ -185,9 +185,73 @@ button.rds-column{
   color: var(--accent);
 }
 
-.rds-focus-wall{
-  margin-left: auto;
+.rds-timing-grid{
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(138px, 100%), 1fr));
+  gap: var(--s2);
+  margin: 0;
+}
+
+.rds-timing-grid > div{
+  min-width: 0;
+  padding: var(--s2) var(--s3);
+  border: var(--border-width) solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+}
+
+.rds-timing-grid dt{
+  color: var(--text-muted);
+  font-size: 10px;
+  line-height: 15px;
+}
+
+.rds-timing-grid dd{
+  margin: 0;
+  color: var(--text);
+  font-size: var(--fs-sm);
   font-variant-numeric: tabular-nums;
+  line-height: 20px;
+  overflow-wrap: anywhere;
+}
+
+.rds-distributions{
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  color: var(--text-muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  line-height: 17px;
+}
+
+.rds-missing{
+  color: var(--text-muted);
+  font-size: 11px;
+  line-height: 17px;
+}
+
+.rds-slow-head{
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s3);
+}
+
+.rds-slow-head .rds-block-title{
+  flex: 1;
+}
+
+@media (max-width: 520px){
+  .rds-timing-grid{
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (min-width: 521px) and (max-width: 680px){
+  .rds-timing-grid{
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
 }
 
 /* 分阶段横向条形 */
@@ -202,6 +266,14 @@ button.rds-column{
   grid-template-columns: 92px minmax(0, 1fr) auto;
   align-items: center;
   gap: var(--s3);
+  row-gap: 2px;
+}
+
+.rds-phase-samples{
+  grid-column: 1 / -1;
+  color: var(--text-muted);
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
 }
 
 .rds-phase-label{
@@ -329,9 +401,17 @@ button.rds-slow-row{
 }
 
 .rds-slow-value{
+  display: grid;
+  gap: 1px;
   font-size: 11px;
   font-variant-numeric: tabular-nums;
+  text-align: right;
   white-space: nowrap;
+}
+
+.rds-slow-value small{
+  color: var(--text-muted);
+  font-size: 10px;
 }
 
 /* 跨设备墙钟对比 */
