@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from "react";
 import {
-  AppWindow,
   ArrowLeft,
   ArrowUp,
   ArrowUpRight,
@@ -10,10 +9,8 @@ import {
   Smartphone,
   SquareCheckBig,
 } from "lucide-react";
-import { call } from "../bridge";
 import { isRunActive, runNeedsAttention } from "../run-submission";
 import { useStudio } from "../StudioContext";
-import type { AppInventory, InstalledApp } from "../generated/protocol";
 import { runStatus, type RunSummary } from "../studio-state";
 import { Badge, Button, PageHeader, Select } from "../ui";
 import { ConversationEntry, ConversationError } from "./home/Conversation";
@@ -25,8 +22,6 @@ import {
 import type { HomeSessionsController } from "./home/useHomeSessions";
 import "../styles/home.css";
 import "./home/ai-conversation.css";
-
-type AppLoadState = "idle" | "loading" | "ready" | "error";
 
 /* 能力入口。这是 vilox 的"写文档/做表格/截图识别":一句话告诉第一次
    用的人这个产品能干什么,点击即带出一句话到输入框。图标不是装饰,
@@ -81,11 +76,6 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
   const { adapter, sessionId, setSessionId, refreshList, setOpeningId } = controller;
   const [chatOpen, setChatOpen] = useState(false);
   const [deviceId, setDeviceId] = useState(route.deviceId);
-  const [appId, setAppId] = useState("");
-  const [apps, setApps] = useState<InstalledApp[]>([]);
-  const [appState, setAppState] = useState<AppLoadState>("idle");
-  const [appError, setAppError] = useState("");
-  const [appRefresh, setAppRefresh] = useState(0);
   const [text, setText] = useState("");
   const [entries, setEntries] = useState<HomeConversationEntry[]>([]);
   const [sending, setSending] = useState(false);
@@ -116,28 +106,6 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
   useEffect(() => {
     if (deviceId && !devices.some(item => item.deviceId === deviceId)) setDeviceId("");
   }, [devices, deviceId]);
-
-  useEffect(() => {
-    if (firstRun) return;
-    setApps([]);
-    setAppId("");
-    setAppError("");
-    setAppState("idle");
-    if (!online || !workspace || !deviceId) return;
-    let active = true;
-    setAppState("loading");
-    void call("app.list", workspace, { deviceId }).then((value: AppInventory) => {
-      if (!active) return;
-      setApps(value.apps);
-      setAppState("ready");
-      if (preferredApp) setAppId(current => current || preferredApp);
-    }).catch((reason: unknown) => {
-      if (!active) return;
-      setAppError(messageOf(reason));
-      setAppState("error");
-    });
-    return () => { active = false; };
-  }, [online, workspace, deviceId, preferredApp, appRefresh, firstRun]);
 
   useEffect(() => {
     const element = scroller.current;
@@ -218,7 +186,7 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
         const created = await adapter.create({
           workspaceId: workspace,
           ...(deviceId ? { deviceId } : {}),
-          ...(appId ? { appId } : {}),
+          ...(preferredApp ? { appId: preferredApp } : {}),
         });
         id = created.sessionId;
         attachedRef.current = id;
@@ -271,11 +239,6 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
     );
   }
 
-  const appOptions = apps.slice();
-  if (appId && !appOptions.some(app => app.appId === appId)) {
-    appOptions.unshift({ appId, name: appId });
-  }
-
   const activeRuns = runs.filter(run => isRunActive(run.status));
   const attention = runs.find(runNeedsAttention);
 
@@ -314,30 +277,6 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
                 ))}
               </Select>
             </span>
-            <span className="home-context-chip">
-              <AppWindow size={14} strokeWidth={1.75} aria-hidden="true" />
-              <Select
-                aria-label="App"
-                value={appId}
-                disabled={!deviceId || appState === "loading"}
-                onChange={event => setAppId(event.target.value)}
-              >
-                <option value="">{appState === "loading" ? "读取 App…" : "自动识别 App"}</option>
-                {appOptions.map(item => (
-                  <option key={item.appId} value={item.appId}>{item.name ?? item.appId}</option>
-                ))}
-              </Select>
-            </span>
-            {appError && (
-              <button
-                type="button"
-                className="home-context-error"
-                onClick={() => setAppRefresh(value => value + 1)}
-                title={appError}
-              >
-                App 读取失败，重试
-              </button>
-            )}
           </div>
           <div className="home-composer-actions">
             <span className="home-enter-hint">Enter 发送</span>
@@ -391,9 +330,7 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
         <div className="home-console">
           <div className="home-console-inner">
             <h2 className="home-hero-title">
-              在真实的设备上,
-              <br />
-              <span className="home-hero-title-accent">验证每一个问题</span>
+              <span className="home-hero-title-accent">嗨，</span>今天想测点什么？
             </h2>
             <div className="home-capabilities" role="group" aria-label="能力">
               {CAPABILITIES.map(capability => (
