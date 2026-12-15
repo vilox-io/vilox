@@ -211,7 +211,7 @@ func (n *Netplane) tunnelCapture(ep *captureEndpoint, accepted *captureConn, con
 	}
 	first, err := conn.reader.Peek(1)
 	if err != nil {
-		slog.Warn("Capture TLS peek failed", "host", host, "stage", "peek", "error", err)
+		slog.Warn("Capture TLS peek failed", "proxyPort", ep.port, "host", host, "stage", "peek", "error", err)
 		return
 	}
 	if first[0] != 0x16 {
@@ -225,7 +225,7 @@ func (n *Netplane) tunnelCapture(ep *captureEndpoint, accepted *captureConn, con
 	}
 	leaf, err := ep.ca.Leaf(host)
 	if err != nil {
-		slog.Warn("Capture TLS leaf failed", "host", host, "stage", "leaf", "error", err)
+		slog.Warn("Capture TLS leaf failed", "proxyPort", ep.port, "host", host, "stage", "leaf", "error", err)
 		return
 	}
 	tunnel := tls.Server(conn, &tls.Config{
@@ -234,7 +234,7 @@ func (n *Netplane) tunnelCapture(ep *captureEndpoint, accepted *captureConn, con
 		NextProtos:   []string{"h2", "http/1.1"},
 	})
 	if err := tunnel.HandshakeContext(ctx); err != nil {
-		slog.Warn("Capture TLS handshake failed", "host", host, "stage", "handshake", "error", err)
+		slog.Warn("Capture TLS handshake failed", "proxyPort", ep.port, "host", host, "stage", "handshake", "error", err)
 		return
 	}
 	handler := http.HandlerFunc(func(out http.ResponseWriter, in *http.Request) {

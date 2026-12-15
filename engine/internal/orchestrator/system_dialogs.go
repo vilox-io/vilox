@@ -266,7 +266,7 @@ func (c *cellRun) watchCaptureWarning() bool {
 
 func (c *cellRun) answerSystemDialogsDuring(ctx context.Context, onLaunch bool) {
 	shell, shellCapable := c.provider.(interface {
-		AnswerDeclaredSystemDialogs(context.Context, contracts.Device) (bool, error)
+		AnswerDeclaredSystemDialogs(context.Context, contracts.Device, time.Time) (bool, error)
 	})
 	if !shellCapable {
 		return
@@ -274,6 +274,7 @@ func (c *cellRun) answerSystemDialogsDuring(ctx context.Context, onLaunch bool) 
 	// Inspect immediately at launch. For actions use the existing scan
 	// cadence so quick inputs can finish without a competing shell dump.
 	for first := true; ctx.Err() == nil; first = false {
+		since := time.Now()
 		if !first || !onLaunch {
 			select {
 			case <-ctx.Done():
@@ -281,7 +282,7 @@ func (c *cellRun) answerSystemDialogsDuring(ctx context.Context, onLaunch bool) 
 			case <-time.After(400 * time.Millisecond):
 			}
 		}
-		answered, err := shell.AnswerDeclaredSystemDialogs(ctx, c.device)
+		answered, err := shell.AnswerDeclaredSystemDialogs(ctx, c.device, since)
 		switch {
 		case err != nil && ctx.Err() != nil:
 			return

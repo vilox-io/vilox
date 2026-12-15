@@ -1,6 +1,7 @@
 package harmony
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -33,10 +34,11 @@ type harmonyBootstrap struct {
 	EditorPort int `json:"editorPort"`
 }
 type editorCaptureService struct {
-	server *http.Server
-	lane   sync.Mutex
-	route  editorCarrier
-	target string
+	lastClearLayout time.Time // guarded by Provider.editorMu
+	server          *http.Server
+	lane            sync.Mutex
+	route           editorCarrier
+	target          string
 }
 type editorCaptureRequest struct {
 	PreparationID string              `json:"preparationId"`
@@ -319,10 +321,30 @@ func (p *Provider) serveEditorCapture(service *editorCaptureService, r contracts
 		result = p.typeEditorText(ctx, r, *in.Text)
 	} else {
 		result = p.captureEditorLayout(ctx, r)
+		var clearAt time.Time
+		if len(result.Layout) > 0 && !containsDialogMarker(result.Layout) {
+			clearAt = time.Now()
+		}
+		p.editorMu.Lock()
+		service.lastClearLayout = clearAt
+		p.editorMu.Unlock()
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	_ = json.NewEncoder(w).Encode(result)
+}
+
+// Editor inventories include other windows. A marker only requests a fresh
+// screen-space check. Never tap using window-local editor coordinates.
+func containsDialogMarker(layout []byte) bool {
+	for _, dialog := range providers.SystemDialogs("harmony") {
+		for _, marker := range dialog.Markers() {
+			if bytes.Contains(layout, []byte(marker)) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (p *Provider) typeEditorText(ctx context.Context, r contracts.PreparationRecord, text string) editorCaptureReply {

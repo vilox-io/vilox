@@ -426,7 +426,16 @@ func (p *Provider) DismissSystemDialog(ctx context.Context, d contracts.Device, 
 
 // AnswerDeclaredSystemDialogs reads one foreground frame and answers a matching
 // dialog while the native lane is busy. Its caller owns the next observation.
-func (p *Provider) AnswerDeclaredSystemDialogs(ctx context.Context, d contracts.Device) (bool, error) {
+func (p *Provider) AnswerDeclaredSystemDialogs(ctx context.Context, d contracts.Device, since time.Time) (bool, error) {
+	// Reuse a clear editor inventory from this scan interval only. A blocked
+	// action with no new inventory still gets a normal foreground scan.
+	p.editorMu.Lock()
+	service := p.editorServices[d.DeviceID]
+	observed := service != nil && service.lastClearLayout.After(since)
+	p.editorMu.Unlock()
+	if observed {
+		return false, nil
+	}
 	// An optional dialog scan must not queue ahead of the editor's next
 	// readback. An occupied dump slot means this scan has no observation.
 	gate := p.layoutDumpGate(d)

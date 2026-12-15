@@ -61,6 +61,8 @@ vilox capture ca --device DEVICE_ID
 - iOS 真机：vilox 不推文件到设备，`installed=false`；命令返回的 `file` 是 Mac 上的 CA 路径。用 AirDrop 传给设备，或在抓包自动写好代理后用设备浏览器打开 `vilox.ca` 下载。安装描述文件后，还要到 设置 → 通用 → 关于本机 → 证书信任设置 开启对 Vilox CA 的完全信任。
 - HarmonyOS：证书发送到 Download 目录，并由 Engine 通过 UiTest 自动驱动系统证书管理器导入；设备语言/布局差异或选择器缺失导致流程失败时返回 `HARMONY_CERT_*` 错误。
 
+多台设备同时请求同一域名时，按 Engine 日志中的 `proxyPort` 对照 `vilox device list` 的 `proxy.address`。出现 `Capture TLS handshake failed` 且原因为 `remote error: tls: unknown certificate` 时，客户端拒绝了代理提供的证书。检查设备是否信任当前 Mac 的 Vilox CA，以及被测应用是否接受用户 CA。iOS 模拟器与 Mac 共用代理端口，需结合请求时间和应用日志判断来源。
+
 ## 开始抓包
 
 ```sh
