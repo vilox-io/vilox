@@ -1513,8 +1513,10 @@ extension NativeExecutor {
                 max(first[1], second[1]) < min(first[3], second[3])
         }
         private func upwardInputTransitionRect(_ frame: Capture) -> [Int]? {
+            // A focused field can keep an offscreen keyboard indefinitely.
+            // After a completed swipe, use the fresh frame's actual occlusion.
             guard request.action.kind == "scrollUntil", request.action.direction == "up",
-                  request.action.maxSwipes != 0 else { return nil }
+                  request.action.maxSwipes != 0, scrollInputsCompleted == 0 else { return nil }
             return frame.pendingInputSurfaceRect
         }
         private struct Measurement {

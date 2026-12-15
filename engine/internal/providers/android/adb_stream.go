@@ -56,22 +56,16 @@ func (p *Provider) nativeProviderOnTransport(transport *lifecycleTransport) *pro
 	return &scoped
 }
 
-// The source observer has already qualified this exact carrier and boot.
-// The dialer outlives the preparation that pinned the transport: keep-alive
-// replacement and authority reconnects dial again long after a USB reconnect
-// may have replaced the server-side transport handle, so every connection
-// resolves the target's current id against the live inventory first.
+// Select the verified carrier on the same ADB socket that opens the agent.
+// A new observation connection must not depend on other devices' inventory
+// rows or a numeric handle from an earlier connection to the server.
 func openNativeAgentOnTransport(endpoint string, u *url.URL, transport *lifecycleTransport) (*providers.Agent, error) {
 	network, server, err := adbServerAddress()
 	if err != nil {
 		return nil, err
 	}
 	return providers.NewAgentWithDialer(endpoint, func(ctx context.Context, _, _ string) (net.Conn, error) {
-		id, err := transport.currentID(ctx)
-		if err != nil {
-			return nil, err
-		}
-		return openADBStream(ctx, network, server, id, "tcp:"+u.Port())
+		return dialADBService(ctx, network, server, "host:transport:"+transport.target, "tcp:"+u.Port())
 	})
 }
 
@@ -118,6 +112,10 @@ func openADBStream(ctx context.Context, network, server, transport, service stri
 	if err != nil || id == 0 || strconv.FormatUint(id, 10) != transport || service == "" {
 		return nil, errors.New("ANDROID_ADB_STREAM_TARGET_INVALID")
 	}
+	return dialADBService(ctx, network, server, "host:transport-id:"+transport, service)
+}
+
+func dialADBService(ctx context.Context, network, server, selector, service string) (net.Conn, error) {
 	conn, err := (&net.Dialer{Timeout: 5 * time.Second}).DialContext(ctx, network, server)
 	if err != nil {
 		return nil, fmt.Errorf("ANDROID_ADB_SERVER_UNREACHABLE: %w", err)
@@ -129,7 +127,7 @@ func openADBStream(ctx context.Context, network, server, transport, service stri
 		deadline = end
 	}
 	if err = conn.SetDeadline(deadline); err == nil {
-		err = adbService(conn, "host:transport-id:"+transport)
+		err = adbService(conn, selector)
 	}
 	if err == nil {
 		err = adbService(conn, service)
