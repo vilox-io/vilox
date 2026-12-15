@@ -277,8 +277,8 @@ function runTitles(run: RunPlan | RunSummary, caseIndex: Map<string, CaseSummary
 }
 
 function cellDurationLabel(cell: Pick<RunCell, "status" | "durationMs">) {
-  if (["queued", "running", "blocked", "interrupted", "skipped"].includes(cell.status)) return "—";
-  return formatDuration(cell.durationMs);
+  if (cell.status === "queued" || cell.status === "running") return "—";
+  return cell.durationMs > 0 ? formatDuration(cell.durationMs) : "—";
 }
 
 function buildMatrix(
@@ -1453,7 +1453,7 @@ export default function RunsPage() {
   }, [runs, query, caseIndex]);
 
   const selectedSummary = runs.find(run => run.runId === selectedRunId);
-  const selectedResolution = selectedSummary ? rerunResolution(selectedSummary) : undefined;
+  const selectedResolution = selectedSummary ? rerunResolution(selectedSummary) : selectedRun && loaded?.rerunResolution;
   const attempts = selectedResult?.cells.filter(row =>
     row.caseId === selectedCell?.caseId && row.deviceId === selectedCell.deviceId,
   ) ?? [];

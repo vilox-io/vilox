@@ -11559,6 +11559,9 @@
     "run": {
      "$ref": "#/$defs/Run"
     },
+    "rerunResolution": {
+     "$ref": "#/$defs/RunRerunResolution"
+    },
     "result": {
      "type": "object",
      "properties": {

@@ -58,6 +58,10 @@ Apple XCTest 等待系统进入 UI 自动化模式超时。解锁 iPhone，在�
 
 Apple 拒绝启动已安装的执行器。在 iPhone 的「设置 → 通用 → VPN 与设备管理」核对给 Runner 签名的开发者，确认身份后由设备所有者决定是否信任，再在 Studio 点「准备设备」。抓包 CA 的信任设置位于「设置 → 通用 → 关于本机 → 证书信任设置」。见 [iOS 本机签名](device-signing-setup.md#on-device-trust)。
 
+### iOS 软件键盘可见性
+
+只有断言 `keyboardVisible` 的用例需要此设置，普通 UI 点击、输入和断言不需要。Xcode 27 中打开 **Device Hub → Device → Keyboard**，关闭 **Simulate Hardware Keyboard**；聚焦输入框后，按需使用 **Toggle Software Keyboard**。
+
 ### `DEVICE_BUSY`
 
 来源：`engine/internal/occupy/occupy.go`。

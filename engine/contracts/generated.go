@@ -4,7 +4,7 @@ package contracts
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "1947127489349131dc549ccbff94f61f82511d54336e5bb382a6ca508663ecbf"
+const SchemaHash = "edbdf7fde2063258b9a8c2e6f5949e6c4c046d5d49aed5504780e3e5fa796852"
 const NativeSchemaHash = "cb3f1d2311a4bfcf57366e80e6661033ca3b3861ab6c1cdf404ca95c09dd1f01"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
@@ -2424,12 +2424,13 @@ type RunCommit struct {
 	Fallback bool   `json:"fallback"`
 }
 type RunDetails struct {
-	Run         Run              `json:"run"`
-	Result      map[string]any   `json:"result"`
-	Matrix      []RunCell        `json:"matrix"`
-	AsOf        string           `json:"asOf"`
-	Timings     []DeviceTiming   `json:"timings,omitempty,omitzero"`
-	DeviceStats []DeviceRunStats `json:"deviceStats,omitempty,omitzero"`
+	Run             Run                `json:"run"`
+	RerunResolution RunRerunResolution `json:"rerunResolution,omitempty,omitzero"`
+	Result          map[string]any     `json:"result"`
+	Matrix          []RunCell          `json:"matrix"`
+	AsOf            string             `json:"asOf"`
+	Timings         []DeviceTiming     `json:"timings,omitempty,omitzero"`
+	DeviceStats     []DeviceRunStats   `json:"deviceStats,omitempty,omitzero"`
 }
 type RunDeviceSnapshot struct {
 	DeviceID   string         `json:"deviceId"`

@@ -671,10 +671,26 @@ func (o *Orchestrator) FileRun(ctx context.Context, workspace, runID string) (ma
 	now := time.Now()
 	deviceStats := rundir.DeviceStats(record.Devices, matrix, cells, now)
 	timings := run.TimingSnapshot(deviceStats)
-	return map[string]any{
+	details := map[string]any{
 		"run": record, "result": result, "matrix": matrix, "asOf": record.FinishedAt,
 		"timings": timings, "deviceStats": deviceStats,
-	}, nil
+	}
+	if record.RerunOf == "" && rundir.NeedsRerun(record.Status) {
+		summaries, err := rundir.List(w.Root)
+		if err != nil {
+			return nil, err
+		}
+		for i := range summaries {
+			if summaries[i].RunID == runID {
+				rundir.ApplyRerunResolutions(w.Root, summaries, runID)
+				if resolution := summaries[i].RerunResolution; resolution != nil {
+					details["rerunResolution"] = resolution
+				}
+				break
+			}
+		}
+	}
+	return details, nil
 }
 
 // Trace files are created on their first append. Omit an unknown size so
@@ -796,7 +812,7 @@ func (o *Orchestrator) FileRuns(ctx context.Context, workspace string) ([]rundir
 	if err != nil {
 		return nil, err
 	}
-	rundir.ApplyRerunResolutions(w.Root, runs)
+	rundir.ApplyRerunResolutions(w.Root, runs, "")
 	return runs, nil
 }
 
@@ -851,11 +867,7 @@ func (o *Orchestrator) RerunFileRun(ctx context.Context, workspace, runID string
 		return o.StartFiles(ctx, workspace, RunRequest{
 			Cases: paths, Devices: devices, Cells: selected, Kind: plan.Kind, Repeat: plan.Repeat,
 			Order: plan.Order, Seed: plan.Seed,
-			App: RunApp{
-				Platform: plan.App.Platform, Source: plan.App.Source,
-				Build: plan.App.Build, Commit: plan.App.Commit, Path: plan.App.Path,
-			},
-			Scene: plan.Scene, Environment: plan.Environment, RerunOf: runID, Mode: mode,
+			RerunOf: runID, Mode: mode,
 		})
 	}
 	if err = rundir.StageInputsWorkspace(run.Dir()); err != nil {

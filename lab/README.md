@@ -96,6 +96,13 @@ Check `ca.status` in the device list. `needs_setup` blocks capture. With
 On a physical phone, prepare after signing, run `capture ca`, then trust the
 certificate manually in the platform settings.
 
+### iOS software keyboard visibility
+
+Only cases that assert `keyboardVisible` need this setup. Ordinary UI
+interaction does not. In Xcode 27, open **Device Hub → Device → Keyboard** and
+turn off **Simulate Hardware Keyboard**. When an input is focused, use
+**Toggle Software Keyboard** as needed.
+
 ### Run one file on one device
 
 ```sh

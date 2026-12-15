@@ -52,7 +52,7 @@ type rerunEdge struct {
 // ApplyRerunResolutions adds display-only rerun outcomes to the original runs
 // present in summaries. It reads only the archives belonging to each rerun
 // tree and never changes the run's or child's own status.
-func ApplyRerunResolutions(workspaceRoot string, summaries []Summary) {
+func ApplyRerunResolutions(workspaceRoot string, summaries []Summary, onlyRunID string) {
 	if len(summaries) == 0 {
 		return
 	}
@@ -89,6 +89,9 @@ func ApplyRerunResolutions(workspaceRoot string, summaries []Summary) {
 	}
 
 	for i := range summaries {
+		if onlyRunID != "" && summaries[i].RunID != onlyRunID {
+			continue
+		}
 		if summaries[i].RerunOf != "" || !NeedsRerun(summaries[i].Status) {
 			continue
 		}
