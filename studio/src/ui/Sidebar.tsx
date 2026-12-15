@@ -45,8 +45,8 @@ export function Sidebar({
         type="button"
         className={["sidebar-nav-item", selected ? "is-active" : ""].filter(Boolean).join(" ")}
         aria-current={selected ? "page" : undefined}
-        aria-label={collapsed ? item.label : undefined}
-        title={collapsed ? item.label : undefined}
+        aria-label={item.label}
+        title={item.label}
         data-tooltip={collapsed ? item.label : undefined}
         onClick={() => onNavigate(item.id)}
       >

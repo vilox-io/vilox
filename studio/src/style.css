@@ -909,15 +909,19 @@ summary:hover{
   border-radius: var(--radius-pill);
   font-size: 13px;
 }
-.sidebar.is-collapsed .sidebar-nav-section + .sidebar-nav-section{
-  margin-top: var(--s4);
-  padding-top: var(--s2);
-  border-top: var(--border-width) solid var(--border);
-}
-/* home 是单列组，与 test 之间不用分隔线，避免把顶部切得太碎。 */
-.sidebar.is-collapsed .sidebar-nav-section--home + .sidebar-nav-section--test{
-  border-top: 0;
-  padding-top: 0;
+/* 分组间距是竖向堆叠的桌面样式；窄屏侧栏转为横向顶栏后不再适用，
+   否则各组因 padding/border 叠加而垂直错位。 */
+@media (min-width: 901px){
+  .sidebar.is-collapsed .sidebar-nav-section + .sidebar-nav-section{
+    margin-top: var(--s4);
+    padding-top: var(--s2);
+    border-top: var(--border-width) solid var(--border);
+  }
+  /* home 是单列组，与 test 之间不用分隔线，避免把顶部切得太碎。 */
+  .sidebar.is-collapsed .sidebar-nav-section--home + .sidebar-nav-section--test{
+    border-top: 0;
+    padding-top: 0;
+  }
 }
 .sidebar.is-collapsed .sidebar-nav-item{
   position: relative;
@@ -927,20 +931,6 @@ summary:hover{
 }
 .sidebar.is-collapsed .sidebar-nav-item.is-active{
   background: transparent;
-}
-.sidebar.is-collapsed .sidebar-nav-item.is-active::before{
-  content: "";
-  position: absolute;
-  left: -10px;
-  top: 50%;
-  width: 2px;
-  height: 18px;
-  border-radius: var(--radius-pill);
-  background: var(--accent);
-  transform: translateY(-50%);
-}
-.sidebar.is-collapsed .sidebar-nav-item.is-active > svg{
-  color: var(--accent);
 }
 .sidebar.is-collapsed .sidebar-engine{
   flex-direction: column;
@@ -1046,6 +1036,11 @@ summary:hover{
     flex: 0 0 36px;
     justify-content: center;
     padding: 0;
+  }
+
+  /* 窄屏侧栏转为横向顶栏，选中指示用顶部水平线。 */
+  .sidebar-nav-item.is-active{
+    box-shadow: inset 0 2px 0 var(--accent);
   }
 
   .sidebar-nav-item > span{

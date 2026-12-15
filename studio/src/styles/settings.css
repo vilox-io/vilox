@@ -364,6 +364,7 @@
 
 .settings-section{
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   align-content: start;
   gap: var(--s3);
   min-width: 0;
@@ -671,8 +672,9 @@
 }
 
 @media (max-width: 560px) {
-  .plugin-page > .ui-page-header{
-    align-items: flex-start;
+  .settings-section-head{
+    flex-wrap: wrap;
+    gap: var(--s2);
   }
 }
 

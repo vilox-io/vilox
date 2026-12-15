@@ -1,17 +1,12 @@
 /* Network layout. Shared colors, radii and spacing come from tokens.css. */
 
-.network-page,
-  .plugin-page{
+.network-page{
   display: grid;
   gap: var(--s4);
   min-width: 0;
 }
 
 /* Plugin page */
-
-.plugin-page{
-  max-width: 1320px;
-}
 
 .plugin-card{
   display: flex;
@@ -363,19 +358,22 @@
 .mock-topbar{
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
-  flex: 0 0 52px;
-  height: 52px;
-  padding: 0 var(--s3) 0 var(--s4);
+  flex: 0 0 auto;
+  min-height: 52px;
+  padding: 4px var(--s3) 4px var(--s4);
   border-bottom: 1px solid var(--border);
 }
 
 .mock-topbar .ui-tabs{
   border: 0;
+  flex: 0 0 auto;
+  min-width: 0;
 }
 
 .mock-topbar .ui-tab{
-  height: 52px;
+  height: 44px;
   padding: 0 10px;
   font-size: 12px;
 }
@@ -419,8 +417,9 @@
   gap: 6px;
   width: auto;
   max-width: 320px;
-  height: 28px;
-  padding: 0 8px;
+  height: auto;
+  min-height: 28px;
+  padding: 3px 8px;
   border: 1px solid var(--border);
   border-radius: 6px;
   background: var(--surface-2);
@@ -459,11 +458,13 @@
   color: var(--text);
   font-size: 11.5px;
   font-weight: 500;
+  line-height: 13px;
 }
 
 .capture-scope-trigger-copy small{
-  color: var(--text-weak);
+  color: var(--text-muted);
   font-size: 9.5px;
+  line-height: 11px;
 }
 
 .capture-scope-trigger .ui-status{
@@ -678,10 +679,11 @@
 .mock-flow-toolbar{
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
   flex: 0 0 auto;
   min-height: 44px;
-  padding: 0 10px;
+  padding: 6px 10px;
   border-bottom: 1px solid var(--border);
 }
 
@@ -2359,14 +2361,6 @@
   background: var(--surface-2);
   color: var(--text-muted);
   font-size: 9.5px;
-}
-
-.code-editor-hint{
-  overflow: hidden;
-  color: var(--text-weak);
-  font-size: 9.5px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .code-editor-spacer{

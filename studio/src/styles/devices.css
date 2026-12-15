@@ -1344,7 +1344,7 @@
   }
 
   .device-list-row {
-    flex: 0 0 220px;
+    flex: 0 0 clamp(190px, calc((100% - 2 * var(--s1)) / 3), 220px);
   }
 
   .device-stage-toolbar {
@@ -1374,6 +1374,16 @@
   }
 
   .console-log-row code {
+    display: none;
+  }
+}
+
+@media (max-width: 560px) {
+  .device-list-row {
+    flex-basis: calc((100% - var(--s1)) / 2);
+  }
+
+  .device-list-row .ui-status-label {
     display: none;
   }
 }

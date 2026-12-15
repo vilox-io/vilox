@@ -44,7 +44,7 @@ export function FlowInspector({
   const [summaryOnly, setSummaryOnly] = useState(false);
   const [loading, setLoading] = useState(false);
   const [tab, setTab] = useState<"request" | "response">("response");
-  const [editField, setEditField] = useState<{ pointer: string; text: string } | null>(null);
+  const [editField, setEditField] = useState<{ pointer: string; text: string; originalText: string } | null>(null);
   const [fieldError, setFieldError] = useState("");
   const [busy, setBusy] = useState(false);
   const { runId, caseId, deviceId, attempt } = runCell ?? {};
@@ -105,7 +105,8 @@ export function FlowInspector({
 
   function editPointer(pointer: string, value: unknown) {
     setFieldError("");
-    setEditField({ pointer, text: JSON.stringify(value, null, 2) });
+    const text = JSON.stringify(value, null, 2);
+    setEditField({ pointer, text, originalText: text });
     copyPointer(pointer);
   }
 
@@ -269,7 +270,7 @@ export function FlowInspector({
                   title="原始响应"
                   body={original || "(无响应正文)"}
                   readOnly
-                  hint={allowPatch ? "点击字段改值" : undefined}
+                  hint={allowPatch ? "点击字段配置 Mock" : undefined}
                   onPointer={allowPatch ? editPointer : undefined}
                 />
                 <BodyPane title="修改后响应" body={delivered || "(无响应正文)"} readOnly />
@@ -279,7 +280,7 @@ export function FlowInspector({
                 title={flow.mock ? "Mock 响应" : "响应正文"}
                 body={delivered || "(无响应正文)"}
                 readOnly
-                hint={flow.mock ? "来自当前 Mock 场景" : allowPatch ? "点击字段改值" : undefined}
+                hint={flow.mock ? "来自当前 Mock 场景" : allowPatch ? "点击字段配置 Mock" : undefined}
                 onPointer={allowPatch ? editPointer : undefined}
               />
             )}
@@ -303,6 +304,13 @@ export function FlowInspector({
                 <textarea
                   value={editField.text}
                   onChange={(event) => setEditField({ ...editField, text: event.target.value })}
+                  onKeyDown={(event) => {
+                    if (event.key !== "Escape") return;
+                    if (editField.text !== editField.originalText) return;
+                    event.preventDefault();
+                    event.stopPropagation();
+                    setEditField(null);
+                  }}
                   aria-label="字段值"
                 />
                 {fieldError && (

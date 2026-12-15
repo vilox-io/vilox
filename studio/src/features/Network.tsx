@@ -162,6 +162,24 @@ export default function CapturePage({
   const caFile = ca?.file ?? "";
   const detailOpen = Boolean(selectedRule || summary);
 
+  function closeDetail() {
+    setSelectedFlowId("");
+    setSelectedRuleId("");
+  }
+
+  useEffect(() => {
+    if (!summary || selectedRule || dialog) return;
+    function closeOnEscape(event: KeyboardEvent) {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      const target = event.target as HTMLElement | null;
+      if (target?.closest(".mock-field-editor")) return;
+      if (target?.closest(".code-editor-search")) return;
+      closeDetail();
+    }
+    document.addEventListener("keydown", closeOnEscape);
+    return () => document.removeEventListener("keydown", closeOnEscape);
+  }, [summary, selectedRule, dialog]);
+
   useEffect(() => {
     if (!workspace || !online) return;
     const sessionID = crypto.randomUUID();
@@ -916,10 +934,7 @@ export default function CapturePage({
             </section>
 
             {detailOpen && (
-              <div className="mock-detail-scrim" onClick={() => {
-                setSelectedFlowId("");
-                setSelectedRuleId("");
-              }} />
+              <div className="mock-detail-scrim" onClick={closeDetail} />
             )}
             <aside
               className={"mock-right" + (detailOpen ? " is-open" : "")}
@@ -935,10 +950,7 @@ export default function CapturePage({
                   type="button"
                   className="mock-detail-close"
                   aria-label="关闭详情"
-                  onClick={() => {
-                    setSelectedFlowId("");
-                    setSelectedRuleId("");
-                  }}
+                  onClick={closeDetail}
                 >
                   <X size={15} strokeWidth={1.75} />
                 </button>

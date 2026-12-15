@@ -394,7 +394,6 @@ export function CodeEditor({
         onClick={() => setSearchOpen((open) => !open)}>
         <Search size={14} strokeWidth={1.75} /> 搜索
       </button>
-      {readOnly && <span className="code-editor-hint">点击字段复制路径</span>}
       <span className="code-editor-spacer" />
       <span className="code-editor-mode">{readOnly ? "只读" : "可编辑"}</span>
     </div>
