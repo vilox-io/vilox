@@ -1788,7 +1788,7 @@ extension NativeExecutor {
             return max(abs(dx), abs(dy))
         }
 
-        private enum PixelVerdict {
+        private enum PixelVerdict: String {
             case stationary   // painted at the AX frame; safe to admit
             case moving       // rendered target translated away from the AX frame
             case unrendered   // flat AX core is background, not a painted control
@@ -1810,7 +1810,7 @@ extension NativeExecutor {
         // control painted there differs from its surroundings, while background
         // at a model-only endpoint does not.
         private func pixelMotion(frame: Capture, target: Target,
-                                 firstShot: CGImage, afterShot: CGImage) -> PixelVerdict {
+                                 firstShot: CGImage, afterShot: CGImage, trackingMotion: Bool) -> PixelVerdict {
             let bounds = target.bounds
             guard bounds.count == 4,
                   let transform = frame.viewport["transform"] as? [Double], transform.count == 6,
@@ -1818,10 +1818,9 @@ extension NativeExecutor {
             let widthLogical = Double(bounds[2] - bounds[0]) / transform[0]
             let heightLogical = Double(bounds[3] - bounds[1]) / transform[3]
             guard widthLogical >= 4, heightLogical >= 4 else { return .unproven }
-            // Search margin: one quarter of the smaller dimension. This is
-            // strictly smaller than the target itself, so the match cannot lock
-            // onto a repeated neighbour one whole control away.
-            let margin = min(widthLogical, heightLogical) / 4
+            // A moving hit point can travel beyond the ordinary search margin
+            // between screenshots. Keep the wider search inside one control.
+            let margin = min(widthLogical, heightLogical) / (trackingMotion ? 2 : 4)
             guard margin >= 1.5 else { return .unproven }
             guard let templateGeo = Self.cropGeometry(CGSize(width: firstShot.width, height: firstShot.height),
                                                       frame: frame, boundsPhysical: bounds, marginPoints: 0),
@@ -2775,6 +2774,7 @@ extension NativeExecutor {
         // submitted from a single moving observation.
         private func stableCandidate(_ initial: Capture, _ actionTarget: NativeActTarget?) async throws -> (frame: Capture, target: Target?) {
             var frame = initial
+            var trackingMotion = false
             // A pointer action bound to a real selector can be fired by a UIView
             // animation whose AX frame already reads the endpoint. Other actions
             // (keyboard, scroll carrier) have no such click-anchor gap.
@@ -2867,11 +2867,21 @@ extension NativeExecutor {
                     if pixelAction, let target = second, target.index != nil,
                        let firstShot, let afterShot = ViloxNativeEvents.displayImage(
                         XCUIScreen.main.screenshot().image, orientation: resolvedNext.orientation).cgImage {
-                        switch pixelMotion(frame: resolvedNext, target: target,
-                                           firstShot: firstShot, afterShot: afterShot) {
-                        case .stationary, .unproven:
+                        let verdict = pixelMotion(frame: resolvedNext, target: target,
+                                                  firstShot: firstShot, afterShot: afterShot, trackingMotion: trackingMotion)
+                        NativeExecutor.inputLog.notice("event=target_motion requestId=\(self.request.actionId, privacy: .public) verdict=\(verdict.rawValue, privacy: .public) tracking=\(trackingMotion)")
+                        switch verdict {
+                        case .stationary:
                             break
+                        case .unproven:
+                            // Equal AX anchors alone cannot end observed movement.
+                            if trackingMotion {
+                                lastStabilityRejection = "TARGET_NOT_STABLE"
+                                frame = try await admissionSample()
+                                continue
+                            }
                         case .moving:
+                            trackingMotion = true
                             // The AX pair is stale because the model layer
                             // already holds the endpoint; resample under the
                             // same act deadline and rebuild the pair.
@@ -2884,6 +2894,8 @@ extension NativeExecutor {
                             frame = try await admissionSample()
                             continue
                         }
+                    } else if trackingMotion {
+                        throw NativeActFailureError.code("TARGET_FACT_UNAVAILABLE")
                     }
                     return (resolvedNext, second)
                 }
@@ -2893,7 +2905,12 @@ extension NativeExecutor {
                 var mismatches: [String] = []
                 if first?.index == nil || second?.index == nil { mismatches.append("nil_index") }
                 else if let first, let second, let firstIndex = first.index, let secondIndex = second.index {
-                    if resolvedFrame.nativeIdentities[firstIndex] != resolvedNext.nativeIdentities[secondIndex] { mismatches.append("identity") }
+                    if resolvedFrame.nativeIdentities[firstIndex] != resolvedNext.nativeIdentities[secondIndex] {
+                        mismatches.append("identity")
+                        trackingMotion = false
+                    } else if pixelAction && (first.bounds != second.bounds || first.point != second.point) {
+                        trackingMotion = true
+                    }
                     if first.bounds != second.bounds { mismatches.append("bounds") }
                     if first.point != second.point { mismatches.append("point:\(String(describing: first.point))->\(String(describing: second.point))") }
                     if let before = first.node, let after = second.node {
