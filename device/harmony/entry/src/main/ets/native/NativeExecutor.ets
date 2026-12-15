@@ -5,7 +5,7 @@ import { UiTestBackend, NativePoint, NativeComponentHandle, NativeWindowHandle, 
 import keyCode from '@ohos.multimodalInput.keyCode';
 import util from '@ohos.util';
 import systemDateTime from '@ohos.systemDateTime';
-import { Capability, NativeActRequest, NativeActResult, NativeCaptureEvidence, NativeCaptureRef, NativeCommand, NativeExecutionReply, NativeTargetGuard, UINode } from '../protocol/Generated';
+import { Capability, NativeActRequest, NativeActResult, NativeCaptureRef, NativeCommand, NativeExecutionReply, NativeTargetGuard, UINode } from '../protocol/Generated';
 import { NativeAct, ActFrame, ActPort, ActFailure, ActStageTimer, NativeTargetChanged, actNow } from './NativeAct';
 import { ExecutionSession, ExecutionTask, ExecutionAdmissionFailure } from './ExecutionSession';
 import { AbilityLaunch } from './AbilityLaunch';
@@ -18,7 +18,7 @@ interface Selector { nodeId: string; }
 interface Params { app: string; abilityName?: string; arguments?: Record<string, string>; selector?: Selector; text?: string; replace?: boolean; verifyValue?: string; key?: string; x?: number; y?: number; from?: Array<number>; to?: Array<number>; center?: Array<number>; scale?: number; durationMs?: number; }
 interface Viewport { physicalSize: Array<number>; logicalSize: Array<number>; orientation: string; transform: Array<number>; }
 interface NodeFrame { sequence: string; app: string; sessionId: string; rotation: number; width: number; height: number; nodes: Array<UINode>; identities: Array<LayoutIdentity>; png: ArrayBuffer; layoutPurpose: LayoutReadPurpose; layoutBasis: LayoutBasis | undefined; }
-export interface Capture { projection: string; treeStructure?: string; treeComplete?: boolean; tree?: Array<UINode>; screenshot?: string; appContext: string; viewport: Viewport; captureSeq: string; sessionId: string; capture: NativeCaptureEvidence; }
+export interface Capture { projection: string; treeStructure?: string; treeComplete?: boolean; tree?: Array<UINode>; screenshot?: string; appContext: string; viewport: Viewport; captureSeq: string; sessionId: string; }
 interface PendingCapture { frame: NodeFrame; capture: Capture; }
 interface CapturedTarget { frame: NodeFrame; node: UINode; identity: LayoutIdentity; }
 interface DispatchTargetFact { identity: LayoutIdentity; bounds: Array<number>; captureSeq: string; binding: string; }
@@ -292,11 +292,10 @@ export class NativeExecutor implements ActPort {
     if (current) { current(); }
     const screenshot = projection === 'tree' ? undefined : new util.Base64Helper().encodeToStringSync(new Uint8Array(png));
     const viewport: Viewport = { physicalSize: [size.x, size.y], logicalSize: [size.x, size.y], orientation: size.x > size.y ? 'landscape' : 'portrait', transform: [1, 0, 0, 1, 0, 0] };
-    const capture: NativeCaptureEvidence = { method: projection === 'tree' ? 'tree-only-v1' : projection === 'pixels' ? 'pixels-only-v1' : 'harmony-uitest-bookends-v1', source: { sessionId: this.session.id } };
     pending = {
       frame: { sequence: sequence, app: app, sessionId: sessionId, rotation: rotation, width: size.x, height: size.y, nodes: layout.nodes, identities: layout.identities, png: png,
         layoutPurpose: LayoutReadPurpose.Screen, layoutBasis: projection === 'pixels' ? undefined : LayoutBasis.Merged },
-      capture: { projection: projection, screenshot: screenshot, appContext: app, viewport: viewport, captureSeq: sequence, sessionId: sessionId, capture: capture }
+      capture: { projection: projection, screenshot: screenshot, appContext: app, viewport: viewport, captureSeq: sequence, sessionId: sessionId }
     };
     if (projection !== 'pixels') { pending.capture.treeStructure = 'hierarchical'; pending.capture.treeComplete = true; pending.capture.tree = layout.tree; }
     } catch (error) {

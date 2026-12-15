@@ -148,18 +148,10 @@ typealias NativeActFailure = String
   val `fields`: List<String>,
   val `followForeground`: Boolean? = null,
 )
-@Serializable data class NativeCaptureEvidence(
-  val `method`: String,
-  val `source`: NativeCaptureSource,
-  val `peerTree`: List<UINode>? = null,
-)
 @Serializable data class NativeCaptureRef(
   val `captureSeq`: String,
   val `appContext`: String,
   val `viewport`: JsonElement,
-  val `sessionId`: String,
-)
-@Serializable data class NativeCaptureSource(
   val `sessionId`: String,
 )
 @Serializable data class NativeCommand(

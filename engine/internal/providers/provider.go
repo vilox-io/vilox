@@ -2,17 +2,14 @@ package providers
 
 import (
 	"context"
-	"encoding/json"
 
 	"github.com/vilox-io/vilox/engine/contracts"
 )
 
-// RawObservation is decoded strictly from the native observe reply, so every
-// field the executors send must be declared here even when Engine only
-// forwards it.
+// RawObservation is the strict native observe reply. Combined reads share
+// a capture sequence, but the tree and pixels are sampled sequentially.
 type RawObservation struct {
 	Projection      contracts.ObservationProjection
-	Capture         json.RawMessage `json:"capture"`
 	TreeStructure   string
 	TreeComplete    *bool
 	Tree            []contracts.UINode

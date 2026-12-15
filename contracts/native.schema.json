@@ -4,84 +4,6 @@
   "title": "Vilox Native Execution Protocol",
   "protocolVersion": "2.0.0",
   "$defs": {
-    "NativeCaptureSource": {
-      "type": "object",
-      "properties": {
-        "sessionId": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        }
-      },
-      "required": [
-        "sessionId"
-      ],
-      "additionalProperties": false
-    },
-    "NativeCaptureEvidence": {
-      "type": "object",
-      "description": "A retained native capture with explicit requested content. Combined captures keep both tree bookends around the PNG; tree-only and pixels-only captures contain only the requested projection.",
-      "properties": {
-        "method": {
-          "type": "string",
-          "enum": [
-            "android-ax-bookends-v1",
-            "ios-xctest-bookends-v1",
-            "harmony-uitest-bookends-v1",
-            "screen-only-v1",
-            "tree-only-v1",
-            "pixels-only-v1"
-          ]
-        },
-        "source": {
-          "$ref": "#/$defs/NativeCaptureSource"
-        },
-        "peerTree": {
-          "type": "array",
-          "maxItems": 10000,
-          "items": {
-            "$ref": "shared.schema.json#/$defs/UINode"
-          }
-        }
-      },
-      "required": [
-        "method",
-        "source"
-      ],
-      "additionalProperties": false,
-      "oneOf": [
-        {
-          "properties": {
-            "method": {
-              "enum": [
-                "android-ax-bookends-v1",
-                "ios-xctest-bookends-v1",
-                "harmony-uitest-bookends-v1"
-              ]
-            }
-          },
-          "required": [
-            "peerTree"
-          ]
-        },
-        {
-          "properties": {
-            "method": {
-              "enum": [
-                "screen-only-v1",
-                "tree-only-v1",
-                "pixels-only-v1"
-              ]
-            }
-          },
-          "not": {
-            "required": [
-              "peerTree"
-            ]
-          }
-        }
-      ]
-    },
     "NativeCaptureRef": {
       "type": "object",
       "description": "Reference to a capture retained by the native executor. Host trees, evidence references and hashes never cross the input boundary.",
@@ -576,6 +498,7 @@
       "additionalProperties": false
     },
     "ObservationProjection": {
+      "description": "Combined requests return the UI tree and screenshot from one observation. The native reads are sequential and the screen may change between them.",
       "type": "string",
       "enum": [
         "tree",

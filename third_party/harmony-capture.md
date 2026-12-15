@@ -26,12 +26,12 @@ The adapter was traced against OpenHarmony `testfwk_arkxtest` commit
   host window id, hashcode, bounds, visibility and interaction attributes.
   `widget_operator.cpp` resolves retained widgets for click/replacement input.
 
-Capture takes two bounded native layouts around one screenshot, keeps explicit
-window roots belonging to the focused App, preserves actual child edges and
-validates required attributes. Only equal valid bookends publish a frame.
-Changed valid bookends return a typed capture-invalidated read result; malformed
-or unavailable capture remains an error. Capture-local public node ids are
-separate from native identity.
+Combined observation reads the focused window and display geometry, then
+the layout and screenshot in sequence. The two reads share a capture sequence.
+The UI can change between them, especially during animations or slow screenshot
+encoding. A missing focused window in a transitional layout invalidates the
+observation. Malformed or unavailable capture remains an error. Capture-local
+public node ids are separate from native identity.
 
 Selector input checks the stored accessibility/window/hash tuple in a fresh
 layout, resolves its unique native handle, checks current facts, and validates

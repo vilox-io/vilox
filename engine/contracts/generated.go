@@ -4,8 +4,8 @@ package contracts
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "00f0d3b28ba15dff1544b45c19b67f352433530138ee3355f1629ba72d07346a"
-const NativeSchemaHash = "cb3f1d2311a4bfcf57366e80e6661033ca3b3861ab6c1cdf404ca95c09dd1f01"
+const SchemaHash = "ebb98d754384cc267385d4f06d2224933769899c0e8c59b12df2233533d05e12"
+const NativeSchemaHash = "370aaf8d048cea119db187945b29c990df95fc15dc24d176c3ce44c0bff677ba"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
 const RPCResponseBytes = 67108864
@@ -1677,19 +1677,11 @@ type NativeCandidateRequest struct {
 	Fields           []string   `json:"fields"`
 	FollowForeground bool       `json:"followForeground,omitempty,omitzero"`
 }
-type NativeCaptureEvidence struct {
-	Method   string              `json:"method"`
-	Source   NativeCaptureSource `json:"source"`
-	PeerTree []UINode            `json:"peerTree,omitempty,omitzero"`
-}
 type NativeCaptureRef struct {
 	CaptureSeq string         `json:"captureSeq"`
 	AppContext string         `json:"appContext"`
 	Viewport   map[string]any `json:"viewport"`
 	SessionID  string         `json:"sessionId"`
-}
-type NativeCaptureSource struct {
-	SessionID string `json:"sessionId"`
 }
 type NativeCommand struct {
 	ProtocolVersion string            `json:"protocolVersion"`
@@ -2923,4 +2915,4 @@ var Methods = map[string]MethodInfo{
 	"workspace.reveal":       {"view", true, false, "optional", "workspace reveal", "vilox_workspace", "view", "Open the registered workspace directory in Finder on the Engine Mac.", "rpc", false},
 }
 
-var NativeSourceHashes = map[string]string{"android": "bd49409aeab1d0b55b6018d7c732010eefa768eb9c84127c90f8f8a1bc54e196", "ios": "aef3172572c6d80cb6b38949e89d1f2ed13fbda840eb8a3b0a700d69f45cc080", "harmony": "e50a4a8fea451efb3954f1a7cca3a4959d2b718dd64acf6cfd1f45cc2d88dbd3"}
+var NativeSourceHashes = map[string]string{"android": "426fea6591b91681692158d978d8bc8f6d39c8183d42b43bff7e168134e06937", "ios": "1ec4f55eddfbc511ffa6b881991f4ba51883a44459f11e0ba056054fed198b6b", "harmony": "cb3658ee41553b483514aa09282e211ed549f3e27a7727d89fe47b24eb27db48"}

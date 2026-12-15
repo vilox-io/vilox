@@ -2940,12 +2940,10 @@ static id<XCUIElementSnapshot> ViloxVisibleScrollTarget(XCUIElement *element, XC
             }
         }
         NSData *png = wantsPixels ? (display == original ? shot.PNGRepresentation : UIImagePNGRepresentation(display)) : [NSData data];
-        NSMutableDictionary *result = [@{@"geometry": geometry, @"nodes": nodes, @"targets": elements, @"nativeIdentities": nativeIdentities,
+        return @{@"geometry": geometry, @"nodes": nodes, @"targets": elements, @"nativeIdentities": nativeIdentities,
                  @"hitPoints": [hitPoints copy], @"activationCandidates": [activationCandidates copy],
                  @"keyboardVisible": @(keyboardVisible), @"png": png,
-                 @"width": @(pixelWidth), @"height": @(pixelHeight)} mutableCopy];
-        if (foreground && wantsTree && wantsPixels) result[@"peerNodes"] = [nodes copy];
-        return [result copy];
+                 @"width": @(pixelWidth), @"height": @(pixelHeight)};
     } @catch (NSException *exception) {
         if (error) *error = ViloxEventError(@"XCTest capture exception");
         return nil;

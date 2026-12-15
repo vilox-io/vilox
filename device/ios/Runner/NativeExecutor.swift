@@ -211,7 +211,7 @@ final class NativeExecutor {
                          observationFields: Set<String> = [],
                          readMethod: NativeReadMethod? = nil,
                          bindingPlan: (([[String: Any]], [[String: Any]]) throws -> IndexSet)? = nil,
-                         visibilityPlan: (([[String: Any]], [[String: Any]]) throws -> [String: Any])? = nil) throws -> (Capture, Data, [[String: Any]]?) {
+                         visibilityPlan: (([[String: Any]], [[String: Any]]) throws -> [String: Any])? = nil) throws -> (Capture, Data) {
         try checkReadable()
         let sessionId = session.id
         let value: [AnyHashable: Any]
@@ -289,16 +289,7 @@ final class NativeExecutor {
               rawNodes.count <= 10000,
               let keyboardVisible = value["keyboardVisible"] as? Bool,
               sequence < UInt64.max else { throw NativeObservationFailure.captureShapeInvalid }
-        let rawPeerNodes: [[String: Any]]?
-        if foreground && projection == "combined" {
-            guard let peer = value["peerNodes"] as? [[String: Any]], peer.count == rawNodes.count else {
-                throw NativeObservationFailure.captureShapeInvalid
-            }
-            rawPeerNodes = peer
-        } else {
-            guard (foreground && projection == "tree" || rawNodes.isEmpty), value["peerNodes"] == nil else { throw NativeObservationFailure.captureShapeInvalid }
-            rawPeerNodes = nil
-        }
+        guard (foreground && (projection == "combined" || projection == "tree")) || rawNodes.isEmpty else { throw NativeObservationFailure.captureShapeInvalid }
         guard logicalWidth > 0, logicalHeight > 0, width > 0, height > 0, png.count <= 32 * 1024 * 1024,
               width <= 40_000_000 / height else {
             throw NativeObservationFailure.geometryInvalid
@@ -317,13 +308,6 @@ final class NativeExecutor {
         let projected = try NativeCaptureTree.project(rawNodes, sequence: seq, app: app,
                                                       width: width, height: height, scaleX: scaleX, scaleY: scaleY)
         let nodes = projected.nodes, tree = projected.tree
-        let peerTree: [[String: Any]]?
-        if let rawPeerNodes {
-            peerTree = try NativeCaptureTree.project(rawPeerNodes, sequence: seq, app: app,
-                                                    width: width, height: height, scaleX: scaleX, scaleY: scaleY).tree
-        } else {
-            peerTree = nil
-        }
         let viewport: [String: Any] = ["physicalSize": [width, height],
                                       "logicalSize": [Int(logicalWidth), Int(logicalHeight)],
                                       "orientation": width > height ? "landscape" : "portrait",
@@ -339,7 +323,7 @@ final class NativeExecutor {
                         orientation: orientation, viewport: viewport, nodes: nodes, tree: tree, treeComplete: foreground && projection != "pixels", targets: targets,
                         nativeIdentities: nativeIdentities, hitPoints: hitPoints, activationCandidates: activationCandidates, activationAnchors: [],
                         keyboardVisible: foreground && projection != "pixels" ? keyboardVisible : nil,
-                        pendingInputSurfaceRect: pendingInputSurfaceRect, png: png), png, peerTree)
+                        pendingInputSurfaceRect: pendingInputSurfaceRect, png: png), png)
     }
 
     // Manual device control follows the real foreground surface; case reads
@@ -512,14 +496,10 @@ final class NativeExecutor {
         dispatchPrecondition(condition: .onQueue(.main))
         try checkReadable()
         let observed = try observedApp(followForeground: followForeground)
-        let (frame, png, peerTree) = try capture(observed, projection: projection, observationFields: fields, readMethod: .observe)
+        let (frame, png) = try capture(observed, projection: projection, observationFields: fields, readMethod: .observe)
         captures.append(frame)
         while captures.count > 8 || captures.reduce(0, { $0 + $1.png.count }) > 64 * 1024 * 1024 { captures.removeFirst() }
-        let method = projection == "tree" ? "tree-only-v1" : projection == "pixels" ? "pixels-only-v1" :
-            frame.treeComplete ? "ios-xctest-bookends-v1" : "screen-only-v1"
-        var evidence: [String: Any] = ["method": method, "source": ["sessionId": session.id]]
-        if projection == "combined", let peerTree { evidence["peerTree"] = peerTree }
-        var observation: [String: Any] = ["projection": projection, "capture": evidence,
+        var observation: [String: Any] = ["projection": projection,
             "appContext": frame.app, "viewport": frame.viewport,
             "captureSeq": frame.sequence, "sessionId": frame.sessionId]
         if projection != "pixels" {
@@ -2978,7 +2958,7 @@ extension NativeExecutor {
             try check()
             if mode == "afterScreenshot" {
                 do {
-                    let (frame, png, _) = try executor.capture(request.app, projection: "pixels")
+                    let (frame, png) = try executor.capture(request.app, projection: "pixels")
                     measuredCapture(frame)
                     guard frame.app == request.app else { throw NativeActFailureError.code("CAPTURE_FAILED") }
                     result.after = NativeActAfter(screenshot: png.base64EncodedString(), captureSeq: frame.sequence, appContext: frame.app)

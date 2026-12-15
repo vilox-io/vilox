@@ -146,18 +146,10 @@ struct NativeCandidateRequest: Codable {
   var `fields`: [String]
   var `followForeground`: Bool?
 }
-struct NativeCaptureEvidence: Codable {
-  var `method`: String
-  var `source`: NativeCaptureSource
-  var `peerTree`: [UINode]?
-}
 struct NativeCaptureRef: Codable {
   var `captureSeq`: String
   var `appContext`: String
   var `viewport`: JSONValue
-  var `sessionId`: String
-}
-struct NativeCaptureSource: Codable {
   var `sessionId`: String
 }
 struct NativeCommand: Codable {

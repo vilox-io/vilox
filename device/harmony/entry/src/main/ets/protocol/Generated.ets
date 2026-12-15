@@ -145,18 +145,10 @@ export interface NativeCandidateRequest {
   fields: Array<string>;
   followForeground?: boolean;
 }
-export interface NativeCaptureEvidence {
-  method: string;
-  source: NativeCaptureSource;
-  peerTree?: Array<UINode>;
-}
 export interface NativeCaptureRef {
   captureSeq: string;
   appContext: string;
   viewport: Object;
-  sessionId: string;
-}
-export interface NativeCaptureSource {
   sessionId: string;
 }
 export interface NativeCommand {
