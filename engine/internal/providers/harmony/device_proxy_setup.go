@@ -1014,18 +1014,23 @@ func connectedNetworkDetail(nodes []wlanNode, expected string) bool {
 }
 
 func (p *Provider) readProxyOnWLAN(ctx context.Context, d contracts.Device, expected string) (wlanProxyState, error) {
+	_, state, err := p.readCurrentWLANProxy(ctx, d, expected)
+	return state, err
+}
+
+func (p *Provider) readCurrentWLANProxy(ctx context.Context, d contracts.Device, expected string) (string, wlanProxyState, error) {
 	network, err := p.openConnectedNetworkDetail(ctx, d)
 	if err != nil {
-		return wlanProxyState{}, fmt.Errorf("HARMONY_PROXY_NETWORK_UNVERIFIED: %w", err)
+		return "", wlanProxyState{}, fmt.Errorf("HARMONY_PROXY_NETWORK_UNVERIFIED: %w", err)
 	}
-	if network != expected {
-		return wlanProxyState{}, errWLANProxyRestoreNetworkChanged
+	if expected != "" && network != expected {
+		return network, wlanProxyState{}, errWLANProxyRestoreNetworkChanged
 	}
 	state, err := p.openWLANProxy(ctx, d)
 	if err != nil {
-		return wlanProxyState{}, fmt.Errorf("HARMONY_PROXY_VALUE_UNVERIFIED: %w", err)
+		return "", wlanProxyState{}, fmt.Errorf("HARMONY_PROXY_VALUE_UNVERIFIED: %w", err)
 	}
-	return state, nil
+	return network, state, nil
 }
 
 func (p *Provider) readSavedProxy(ctx context.Context, d contracts.Device, nodes []wlanNode, network string) (wlanProxyState, error) {
@@ -1041,7 +1046,7 @@ func (p *Provider) readSavedProxy(ctx context.Context, d contracts.Device, nodes
 
 // writeWLANProxy saves once and reopens the sheet to prove the committed state.
 // It flags errors for which Save could have reached Settings without a readback.
-func (p *Provider) writeWLANProxy(ctx context.Context, d contracts.Device, network string, current, next wlanProxyState) (bool, error) {
+func (p *Provider) writeWLANProxy(ctx context.Context, d contracts.Device, network string, current, next wlanProxyState, beforeSave func() error) (bool, error) {
 	if current.manual != next.manual {
 		texts, id := proxyModeNoneTexts, proxyModeNoneID
 		if next.manual {
@@ -1066,6 +1071,11 @@ func (p *Provider) writeWLANProxy(ctx context.Context, d contracts.Device, netwo
 	}
 	if draft != next {
 		return false, errors.New("HARMONY_PROXY_VALUE_MISMATCH")
+	}
+	if beforeSave != nil {
+		if err := beforeSave(); err != nil {
+			return false, err
+		}
 	}
 	dispatched, savedPage, err := p.saveProxyPage(ctx, d)
 	if err != nil {
@@ -1095,22 +1105,20 @@ func (p *Provider) applyWLANProxy(ctx context.Context, d contracts.Device, host 
 	}
 	defer p.leaveSettings(ctx, d)
 	slog.InfoContext(ctx, "harmony proxy apply start", "deviceId", d.DeviceID, "host", host, "port", port)
-	previous, pending := p.pendingWLANProxy(d.DeviceID)
-	network, err := p.openConnectedNetworkDetail(ctx, d)
+	network, current, err := p.readCurrentWLANProxy(ctx, d, "")
 	if err != nil {
 		return err
 	}
-	if pending && network != previous.network {
-		return errWLANProxyRestoreNetworkChanged
-	}
-	current, err := p.openWLANProxy(ctx, d)
-	if err != nil {
-		return err
+	previous, pending, stateErr := p.pendingWLANProxy(d, network)
+	if stateErr != nil {
+		return stateErr
 	}
 	next := wlanProxyState{manual: true, host: host, port: strconv.Itoa(port)}
 	if pending {
 		if current != previous.written {
-			p.forgetWLANProxy(d.DeviceID, previous)
+			if err := p.forgetWLANProxy(d, previous); err != nil {
+				return err
+			}
 		} else if current != next {
 			return errors.New("HARMONY_PROXY_RESTORE_PENDING: the previous capture proxy is still configured on this WLAN")
 		}
@@ -1120,11 +1128,18 @@ func (p *Provider) applyWLANProxy(ctx context.Context, d contracts.Device, host 
 		return nil
 	}
 	change := wlanProxyChange{network: network, original: current, written: next}
-	unconfirmed, err := p.writeWLANProxy(ctx, d, network, current, next)
-	if err == nil || unconfirmed || errors.Is(err, errWLANProxyRestoreNetworkChanged) {
-		p.proxyMu.Lock()
-		p.wlanProxies[d.DeviceID] = change
-		p.proxyMu.Unlock()
+	var beforeSave func() error
+	if d.Kind == "physical" {
+		// The Settings UI cannot prove whether an interrupted Save reached the
+		// device. Record ownership only after the validated draft is complete
+		// and immediately before the first Save reaches Settings.
+		beforeSave = func() error { return p.rememberWLANProxy(d, change) }
+	}
+	unconfirmed, err := p.writeWLANProxy(ctx, d, network, current, next, beforeSave)
+	if d.Kind != "physical" && (err == nil || unconfirmed || errors.Is(err, errWLANProxyRestoreNetworkChanged)) {
+		if err := p.rememberWLANProxy(d, change); err != nil {
+			return err
+		}
 	}
 	if unconfirmed {
 		// Capture has not recorded DeviceSet yet. Settle the possible write
@@ -1139,16 +1154,30 @@ func (p *Provider) applyWLANProxy(ctx context.Context, d contracts.Device, host 
 	return err
 }
 
-func (p *Provider) restoreWLANProxy(ctx context.Context, d contracts.Device, change wlanProxyChange) (result error) {
-	defer func() {
-		if result == nil || errors.Is(result, errWLANProxyRestoreValueChanged) {
-			p.forgetWLANProxy(d.DeviceID, change)
-		}
-	}()
+func (p *Provider) restoreWLANProxy(ctx context.Context, d contracts.Device, change wlanProxyChange) error {
 	current, err := p.readProxyOnWLAN(ctx, d, change.network)
 	if err != nil {
 		return err
 	}
+	return p.restoreObservedWLANProxy(ctx, d, change, current)
+}
+
+func (p *Provider) restoreObservedWLANProxy(ctx context.Context, d contracts.Device, change wlanProxyChange, current wlanProxyState) (result error) {
+	defer func() {
+		if result == nil {
+			result = p.forgetWLANProxy(d, change)
+			return
+		}
+		if errors.Is(result, errWLANProxyRestoreValueChanged) {
+			// The caller treats a user-changed value as consumed ownership. A
+			// failed consume must surface on its own: joining it with the
+			// value-changed sentinel would let that caller swallow the delete
+			// failure together with the sentinel.
+			if deleteErr := p.forgetWLANProxy(d, change); deleteErr != nil {
+				result = deleteErr
+			}
+		}
+	}()
 	if current == change.original {
 		return nil
 	}
@@ -1156,7 +1185,7 @@ func (p *Provider) restoreWLANProxy(ctx context.Context, d contracts.Device, cha
 		slog.InfoContext(ctx, "harmony proxy changed since capture start", "deviceId", d.DeviceID)
 		return errWLANProxyRestoreValueChanged
 	}
-	if unconfirmed, err := p.writeWLANProxy(ctx, d, change.network, current, change.original); err != nil {
+	if unconfirmed, err := p.writeWLANProxy(ctx, d, change.network, current, change.original, nil); err != nil {
 		if !unconfirmed {
 			return fmt.Errorf("HARMONY_PROXY_RESTORE_FAILED: %w", err)
 		}

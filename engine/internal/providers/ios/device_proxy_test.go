@@ -542,7 +542,11 @@ func proxyStateTestProvider(t *testing.T) (*Provider, contracts.Device) {
 }
 
 func (p *Provider) loadProxyState(identity string) (deviceProxyState, bool) {
-	state, ok, _ := p.readProxyState(identity)
+	return p.loadProxyNetworkState(identity, "test-network")
+}
+
+func (p *Provider) loadProxyNetworkState(identity, network string) (deviceProxyState, bool) {
+	state, ok, _ := p.readProxyState(identity, network)
 	return state, ok
 }
 
@@ -806,8 +810,8 @@ func TestClearOwnedProxyRestoresOriginalManualEndpoint(t *testing.T) {
 
 func TestProxyStateFileIsAtomicAndPerIdentity(t *testing.T) {
 	provider, device := proxyStateTestProvider(t)
-	first := deviceProxyState{OriginalMode: "off", WrittenHost: "192.0.2.10", WrittenPort: "9107"}
-	second := deviceProxyState{OriginalMode: "manual", OriginalHost: "10.0.0.9", OriginalPort: "8080", WrittenHost: "192.0.2.11", WrittenPort: "9108"}
+	first := deviceProxyState{SSID: "test-network", OriginalMode: "off", WrittenHost: "192.0.2.10", WrittenPort: "9107"}
+	second := deviceProxyState{SSID: "test-network", OriginalMode: "manual", OriginalHost: "10.0.0.9", OriginalPort: "8080", WrittenHost: "192.0.2.11", WrittenPort: "9108"}
 	if err := provider.saveProxyState(device.PlatformIdentityRef, first); err != nil {
 		t.Fatal(err)
 	}
@@ -829,7 +833,7 @@ func TestProxyStateFileIsAtomicAndPerIdentity(t *testing.T) {
 	if !strings.Contains(string(raw), "other-device") || !strings.Contains(string(raw), device.PlatformIdentityRef) {
 		t.Fatalf("state file missing identities: %s", raw)
 	}
-	if err := provider.deleteProxyState(device.PlatformIdentityRef); err != nil {
+	if err := provider.deleteProxyState(device.PlatformIdentityRef, first.SSID); err != nil {
 		t.Fatal(err)
 	}
 	if _, ok := provider.loadProxyState(device.PlatformIdentityRef); ok {

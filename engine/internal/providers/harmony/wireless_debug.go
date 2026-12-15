@@ -2,10 +2,10 @@ package harmony
 
 import (
 	"context"
+	"errors"
 	"github.com/vilox-io/vilox/engine/contracts"
 	"github.com/vilox-io/vilox/engine/internal/providers"
 	"github.com/vilox-io/vilox/engine/internal/store"
-	"errors"
 	"net"
 	"net/netip"
 	"regexp"
@@ -162,38 +162,22 @@ func (p *Provider) ConnectWirelessDebug(ctx context.Context, target string) (pro
 	if err := errors.Join(connectErr, inventoryErr); err != nil {
 		return failure(err)
 	}
-	var selected *contracts.Device
-	for _, device := range inventory.Devices {
-		if device.DebugTarget != target {
-			continue
-		}
-		network := false
-		for _, carrier := range device.Presence.Carriers {
-			network = network || carrier.DebugTarget == target && carrier.Kind == "network" && carrier.State == "available"
-		}
-		if !network {
-			return failure(errors.New("HARMONY_REMOTE_TCP_CARRIER_REQUIRED"))
-		}
-		value := device
-		selected = &value
-	}
-	if selected == nil {
-		return failure(errors.New("HARMONY_CONNECTED_TARGET_NOT_OBSERVED"))
-	}
-	udid, err := p.hardwareIdentity(ctx, *selected)
-	if err != nil {
-		return failure(err)
-	}
-	identity := "harmony:" + udid
+	// Discover resolves the hardware UDID for each connected carrier. Use
+	// that same observation instead of opening another shell after tconn.
 	report, err := p.Discover(ctx)
 	if err != nil {
 		return failure(err)
 	}
 	for _, device := range report.Devices {
-		if device.DebugTarget != target || device.PlatformIdentityRef != identity || device.Kind == "simulator" {
+		if device.DebugTarget != target || device.Kind != "physical" || device.PlatformIdentityRef == "" {
 			continue
 		}
-		return providers.WirelessDebugConnection{Discovery: report, Identity: identity}, nil
+		for _, carrier := range device.Presence.Carriers {
+			if carrier.DebugTarget == target && carrier.Kind == "network" && carrier.State == "available" {
+				return providers.WirelessDebugConnection{Discovery: report, Identity: device.PlatformIdentityRef}, nil
+			}
+		}
+		return failure(errors.New("HARMONY_REMOTE_TCP_CARRIER_REQUIRED"))
 	}
-	return failure(errors.New("HARMONY_WIRELESS_HARDWARE_MISMATCH"))
+	return failure(errors.New("HARMONY_CONNECTED_TARGET_NOT_OBSERVED"))
 }

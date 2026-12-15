@@ -105,7 +105,13 @@ vilox run get --workspace WORKSPACE_ID --run-id RUN_ID
 | 鸿蒙 | 在原 WLAN 详情里核对代理。`HARMONY_PROXY_RESTORE_NETWORK_CHANGED` 表示已切换网络，`HARMONY_PROXY_RESTORE_NOT_APPLIED` 表示读回时仍是抓包地址。 |
 | iOS 模拟器 | 用 `scutil --proxy` 核对 Mac 的 HTTP、HTTPS 和 SOCKS 代理。若仍指向 Vilox，按[恢复 Mac 代理](#恢复-mac-代理)处理。 |
 
-核对时保留抓包前的代理信息和用户后来设置的新值。若问题持续，记录
+iPhone 和鸿蒙真机按设备和 Wi-Fi 名称在本机保存待恢复的代理。抓包中途切换网络时，旧网络可能仍指向原来的抓包地址。结束原会话后，可以在新网络上独立抓包。下次连回旧网络时，解锁并准备好设备，在原工作区执行以下命令，再核对该网络的代理。
+
+```sh
+vilox capture stop --workspace WORKSPACE_ID --device-id DEVICE_ID
+```
+
+恢复时只处理当前网络上仍匹配 Vilox 写入值的代理。若已手动修改，保留新值。若问题持续，记录
 `runId`、`deviceId`、`resource` 和 `code`。
 
 ### `CAPTURE_OWNER_CONFLICT` / `CAPTURE_WORKSPACE_CONFLICT`

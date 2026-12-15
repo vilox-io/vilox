@@ -9,7 +9,7 @@ Vilox 的抓包只用系统代理加一张 Vilox CA。没有设备端 VPN，没�
 - 每台设备按批次共享代理。只要一条用例声明网络断言、Mock 范围或有效的网络覆盖，整批就会在首条用例启动前准备代理，结束时统一释放。工作区启用的场景规则覆盖整个批次。用例中动态开启的 Mock 只在该次执行的生效区间内替换响应。所有用例都声明 [`proxyOptional`](writing-cases.md) 时，可以跳过仅由工作区默认配置引起的代理准备。
 - 抓包边界是 host:port：CONNECT 隧道层只能看到主机和端口，解密之后的请求层再按 URL 的 scheme、路径和查询参数筛选。裸主机名匹配全部端口，`host:port` 只匹配该端口，URL 条目按 scheme 的默认端口（https 443、http 80）或显式端口收敛。
 - Vilox 不操作 Clash 等其他代理软件，也不要求 Mac 信任 Vilox CA。
-- 端口映射和系统代理由创建它们的抓包会话释放。Engine 异常退出时，设备代理、反向映射或 Mac 系统代理可能残留。Android 和 iPhone 可以通过已保存的记录识别 Vilox 写入的代理。鸿蒙设备可在原 WLAN 设置中核对残留代理，iOS 模拟器可在 Mac 系统代理设置中核对。设备已信任的 Vilox CA 可供后续抓包使用。
+- 端口映射和系统代理由创建它们的抓包会话释放。Engine 异常退出时可能留下代理或映射，按[异常退出后的恢复](#engine-异常退出后的恢复)处理。设备已信任的 Vilox CA 可供后续抓包使用。
 
 ## 边界与代价
 
@@ -31,11 +31,19 @@ Vilox 的抓包只用系统代理加一张 Vilox CA。没有设备端 VPN，没�
 
 `vilox device list` 输出里每台设备的 `proxy.address` 和 `proxy.hint` 给出抓包地址和模式提示。除 Android 普通 App 不读取全局代理时需按地址在 Wi-Fi 设置里手填外，无需手工填写。运行中 Mac 系统代理被别的程序改走，Engine 报 `MAC_PROXY_TAKEN_OVER` 并停止抓包，不抢回。iOS 模拟器共用同一个 Mac 系统代理入口，同一时间只能抓一台；第二台会报 `CAPTURE_IOS_SIMULATOR_EXCLUSIVE`，需停止前一台或等其结束。
 
-Android 自动代理在写入前把设备原有 `http_proxy` 保存到 Engine 状态目录的 `device_proxy.json`，停止时恢复原值；原值为空或 `:0` 才写回 `:0`。如果 Engine 异常退出，设备上的代理会残留，下一次抓包启动会识别 Vilox 自己写入的值并复用保存的原值，不会把残留值当成用户代理。写入完成后 Engine 会从设备侧探测一次 capture 监听的 CA 端点；设备与 Mac 不在同一网段或 Mac 局域网 IP 已变化时，启动会报 `ANDROID_PROXY_UNREACHABLE`，而不是静默抓到零流量。这个探测只证明设备能连到 Vilox 的 capture 监听，不证明被测 App 会使用系统代理。设备没有 `nc` 时跳过探测并记录警告。
+### Engine 异常退出后的恢复
 
-iPhone 真机的 Wi-Fi 代理不是全局字符串，无法像 Android 一样推断一个孤立值是不是 Vilox 写入。Engine 因此在 `ios_device_proxy.json` 里记录写入事实、写入地址和原状态；正常停止时恢复原状态，Engine 重启后也能继续识别。已经存在且与 capture 地址完全相同、但没有这条所有权记录的手动代理会被当作用户配置：capture 可以使用它，停止时不会把它关掉。抓包期间用户改过的代理也不会被 Vilox 覆盖。
+重启 Engine，连接并准备设备。Android 设备、iPhone 和鸿蒙真机可在原工作区执行以下命令。iPhone 和鸿蒙真机只会恢复当前 Wi-Fi。换到其他网络后可以独立抓包，回到旧网络再处理它的待恢复记录。
 
-鸿蒙的 WLAN 代理归属于当前网络。抓包结束时，Engine 会读回当前 WLAN 和代理地址。确认仍是本轮写入的值后，恢复原手工代理或关闭状态。抓包期间用户设置的新值优先。若切换了 WLAN，Engine 会记录无法复核原网络的代理，并释放本轮监听和反向映射。
+```sh
+vilox capture stop --workspace WORKSPACE_ID --device-id DEVICE_ID
+```
+
+- **Android**：Engine 根据保存的 `device_proxy.json` 核对全局代理，只恢复仍与写入值匹配的设置。用 `adb -s SERIAL shell settings get global http_proxy` 确认结果。模拟器可用 `adb -s SERIAL reverse --list` 核对反向端口映射。
+- **iOS**：模拟器重启 Engine 时会先恢复保存的 Mac 系统代理，否则在 系统设置 → 网络 → 代理 中手动还原。真机按设备、Wi-Fi 保存 `ios_device_proxy.json`，重新连接原 Wi-Fi 后可执行上面的 `capture stop`。只在当前 SSID 和代理仍匹配时恢复，用户中途修改的值保留。
+- **HarmonyOS**：真机按设备和 WLAN 保存待恢复状态。切换过网络时先连回原 WLAN，再执行上面的 `capture stop`。模拟器记录只在 Engine 进程内有效，异常退出后在 WLAN 设置中把代理改为无或恢复原手动值；用 `hdc -t TARGET fport ls` 检查残留映射。
+
+Android 写入后还会从设备侧探测 capture 的 CA 端点。设备无法连接 Mac 的抓包端口时会报 `ANDROID_PROXY_UNREACHABLE`。设备没有 `nc` 时跳过探测并记录警告。这个探测不证明被测 App 会使用系统代理。
 
 ## CA
 

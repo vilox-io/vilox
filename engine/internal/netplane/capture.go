@@ -295,6 +295,20 @@ func (n *Netplane) EnsureRunDevice(ctx context.Context, device contracts.Device,
 	return n.ensureDevice(ctx, device, workspace, captureOwnerRun, runID)
 }
 
+func (n *Netplane) captureLock(device contracts.Device) *sync.Mutex {
+	n.capture.mu.Lock()
+	deviceLock := n.capture.deviceLocks[device.DeviceID]
+	if deviceLock == nil {
+		deviceLock = &sync.Mutex{}
+		if device.Platform == "ios" && device.Kind == "simulator" {
+			deviceLock = &n.capture.macProxyMu
+		}
+		n.capture.deviceLocks[device.DeviceID] = deviceLock
+	}
+	n.capture.mu.Unlock()
+	return deviceLock
+}
+
 func (n *Netplane) ensureDevice(ctx context.Context, device contracts.Device, workspace string, ownerKind captureOwnerKind, ownerID string) (string, error) {
 	if n == nil || n.capture == nil {
 		return "", errors.New("NETPLANE_UNAVAILABLE")
@@ -323,16 +337,7 @@ func (n *Netplane) ensureDevice(ctx context.Context, device contracts.Device, wo
 	}
 	n.capture.proxyMu.RLock()
 	defer n.capture.proxyMu.RUnlock()
-	n.capture.mu.Lock()
-	deviceLock := n.capture.deviceLocks[device.DeviceID]
-	if deviceLock == nil {
-		deviceLock = &sync.Mutex{}
-		if iosSimulator {
-			deviceLock = &n.capture.macProxyMu
-		}
-		n.capture.deviceLocks[device.DeviceID] = deviceLock
-	}
-	n.capture.mu.Unlock()
+	deviceLock := n.captureLock(device)
 	deviceLock.Lock()
 	defer deviceLock.Unlock()
 	n.capture.mu.Lock()
@@ -376,7 +381,10 @@ func (n *Netplane) ensureDevice(ctx context.Context, device contracts.Device, wo
 		listenHost, proxyHost = "0.0.0.0", lan.String()
 	}
 	proxy := net.JoinHostPort(proxyHost, key)
-	if (active || pending) && (previous.Key != key || previous.Address != proxy) {
+	// A pending phone restore belongs to the original WLAN. The provider
+	// checks the current WLAN before accepting a new capture address.
+	phoneWLAN := device.Kind == "physical" && (device.Platform == "ios" || device.Platform == "harmony")
+	if (active || (pending && !phoneWLAN)) && (previous.Key != key || previous.Address != proxy) {
 		return "", fmt.Errorf("CAPTURE_DEVICE_CONFLICT: capture address changed for device %s, call capture.stop in workspace %s before starting capture again", device.DeviceID, previous.Workspace)
 	}
 	iphone := device.Platform == "ios" && device.Kind == "physical"
@@ -672,12 +680,49 @@ func (n *Netplane) stopDevice(ctx context.Context, deviceID, workspace string, o
 	n.capture.mu.Lock()
 	deviceLock := n.capture.deviceLocks[deviceID]
 	n.capture.mu.Unlock()
+	var live contracts.Device
 	if deviceLock == nil {
-		return nil
+		if ownerKind == captureOwnerRun || n.LiveDevice == nil {
+			return nil
+		}
+		var err error
+		live, err = n.LiveDevice(ctx, deviceID)
+		if err != nil || (live.Kind != "physical" && live.Platform != "android") {
+			return err
+		}
+		deviceLock = n.captureLock(live)
 	}
 	deviceLock.Lock()
 	defer deviceLock.Unlock()
+	// Only an explicit stop may recover a previous WLAN after an Engine
+	// restart or after a later capture finished on a different network.
+	if ownerKind != captureOwnerRun {
+		n.capture.mu.Lock()
+		device := n.capture.devices[deviceID]
+		if device != nil {
+			live = device.Device
+		}
+		idle := device == nil || (!device.Active && !device.DeviceSet && n.capture.macProxyOwner != device)
+		n.capture.mu.Unlock()
+		if idle && (live.Kind == "physical" || live.Platform == "android") {
+			return n.stopSavedProxy(ctx, live)
+		}
+	}
 	return n.stopDeviceLocked(ctx, deviceID, workspace, ownerKind, ownerID, captureStopRequested)
+}
+
+func (n *Netplane) stopSavedProxy(ctx context.Context, device contracts.Device) error {
+	provider, ok := n.proxyProvider(device.Platform).(interface {
+		SavedDeviceProxy(contracts.Device) (string, error)
+	})
+	if !ok {
+		return nil
+	}
+	address, err := provider.SavedDeviceProxy(device)
+	if err != nil || address == "" {
+		return err
+	}
+	return n.stopExplicitDevice(ctx, &captureDevice{Device: device, Address: address, DeviceSet: true})
 }
 
 func (n *Netplane) stopDeviceLocked(ctx context.Context, deviceID, workspace string, ownerKind captureOwnerKind, ownerID string, reason captureStopReason) error {
@@ -697,14 +742,11 @@ func (n *Netplane) stopDeviceLocked(ctx context.Context, deviceID, workspace str
 		if device.Workspace != workspace {
 			return fmt.Errorf("CAPTURE_WORKSPACE_CONFLICT: device %s %s", deviceID, captureOwnerFact(device))
 		}
-		if ownerKind == captureOwnerStudio && (ownerID == "" || device.OwnerKind != captureOwnerStudio || device.OwnerID != ownerID) {
-			return nil
+		if device.OwnerKind == captureOwnerStudio && device.OwnerID != "" && device.OwnerID != ownerID {
+			return fmt.Errorf("CAPTURE_OWNER_CONFLICT: device %s %s", deviceID, captureOwnerFact(device))
 		}
 		if macPending {
 			return n.stopMacProxy(ctx, device.Key, ep)
-		}
-		if ownerKind == captureOwnerManual && device.OwnerKind == captureOwnerStudio && device.OwnerID != "" {
-			return fmt.Errorf("CAPTURE_OWNER_CONFLICT: device %s %s", deviceID, captureOwnerFact(device))
 		}
 		return n.stopExplicitDevice(ctx, device)
 	}
@@ -734,6 +776,9 @@ func (n *Netplane) stopDeviceLocked(ctx context.Context, deviceID, workspace str
 	case captureOwnerStudio:
 		if device.OwnerKind != captureOwnerStudio || device.OwnerID != ownerID {
 			n.capture.mu.Unlock()
+			if reason == captureStopRequested {
+				return fmt.Errorf("CAPTURE_OWNER_CONFLICT: device %s %s", deviceID, captureOwnerFact(device))
+			}
 			return nil
 		}
 		if device.Workspace != workspace {
@@ -761,10 +806,10 @@ func (n *Netplane) stopDeviceLocked(ctx context.Context, deviceID, workspace str
 }
 
 // The per-device capture lock still serializes starts and stops. Take the
-// iPhone write hold before detaching the endpoint or opening Settings.
+// phone write hold before detaching the endpoint or opening Settings.
 func (n *Netplane) stopExplicitDevice(ctx context.Context, device *captureDevice) error {
 	d := device.Device
-	if device.DeviceSet && d.Platform == "ios" && d.Kind == "physical" {
+	if device.DeviceSet && (d.Kind == "physical" || d.Platform == "android") {
 		if n.AcquireDevice == nil {
 			return errors.New("NETPLANE_UNAVAILABLE")
 		}
@@ -839,11 +884,10 @@ func (n *Netplane) stopMacProxy(ctx context.Context, key string, ep *captureEndp
 }
 
 func (n *Netplane) clearDeviceProxy(ctx context.Context, device contracts.Device, address string) error {
-	if device.Platform == "ios" && device.Kind == "physical" {
-		// A pending WLAN change can outlive the runner that saved it. Resolve
-		// the current session before allocating its first cleanup sequence.
+	// A physical device may have switched between USB and Wi-Fi since capture started.
+	if device.Kind == "physical" {
 		if n.LiveDevice == nil {
-			return errors.New("IOS_PROXY_DEVICE_NOT_PREPARED")
+			return errors.New("NETPLANE_UNAVAILABLE")
 		}
 		live, err := n.LiveDevice(ctx, device.DeviceID)
 		if err != nil {
@@ -853,7 +897,7 @@ func (n *Netplane) clearDeviceProxy(ctx context.Context, device contracts.Device
 			live.Platform != device.Platform || live.Kind != device.Kind {
 			return errors.New("CAPTURE_DEVICE_CONFLICT: proxy cleanup device identity changed")
 		}
-		if live.SessionID == "" {
+		if live.Platform == "ios" && live.SessionID == "" {
 			return errors.New("IOS_PROXY_DEVICE_NOT_PREPARED")
 		}
 		device = live

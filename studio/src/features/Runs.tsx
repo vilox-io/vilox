@@ -190,9 +190,18 @@ function cleanupResourceLabel(resource: RunCleanupError["resource"]) {
 
 function cleanupGuidance(error: RunCleanupError, iosSimulator: boolean) {
   if (error.resource === "capture") {
-    return iosSimulator ? "iOS 模拟器抓包代理解除异常，请检查 Mac 系统代理。" : "抓包代理解除异常，请检查该设备的代理设置。";
+    if (iosSimulator) return "iOS 模拟器抓包代理解除异常，请检查 Mac 系统代理。";
+    if (error.code === "DEVICE_NOT_FOUND") return "设备已掉线，未能解除抓包代理。请重连设备并确认代理已恢复。";
+    if (error.code === "HARMONY_PROXY_NETWORK_UNVERIFIED"
+      || error.code === "HARMONY_PROXY_RESTORE_NETWORK_CHANGED"
+      || error.code === "IOS_PROXY_NETWORK_CHANGED"
+      || error.code === "IOS_WIFI_NETWORK_IDENTITY_UNVERIFIED") {
+      return "未能解除抓包代理。请连接原 Wi-Fi 并检查原代理设置。";
+    }
+    return "抓包代理解除异常，请检查该设备的代理设置。";
   }
   if (error.resource === "webview") return "WebView 清理异常，请检查对应页面或执行器状态。";
+  if (error.code === "DEVICE_NOT_FOUND") return "设备已掉线，未能完成清理。请重连设备后核对设备状态。";
   return "App 清理异常，请检查应用是否仍被占用。";
 }
 

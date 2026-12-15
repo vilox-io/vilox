@@ -101,6 +101,14 @@ const deviceReasons: Record<string, string> = {
   "IPA_BUNDLE_ID_MISMATCH": "安装包与目标 App 不匹配",
   "adb device target not found": "找不到 ADB 设备",
   "HDC target is not connected": "鸿蒙设备未连接",
+  "CAPTURE_STUDIO_SESSION_DISCONNECTED": "抓包会话已断开，请重新进入抓包页",
+  "CAPTURE_DEVICE_CONFLICT": "抓包地址已变化，请先恢复原代理",
+  "CAPTURE_IOS_SIMULATOR_EXCLUSIVE": "iOS 模拟器共用 Mac 系统代理，同一时间只能抓包一台",
+  "CAPTURE_OWNER_CONFLICT": "这台设备的代理由其他会话或运行占用",
+  "CAPTURE_PROXY_PROVIDER_UNAVAILABLE": "当前平台不支持配置代理",
+  "CAPTURE_PROXY_VERIFIER_UNAVAILABLE": "无法验证代理连通性",
+  "CAPTURE_WORKSPACE_CONFLICT": "这台设备的代理由其他工作区占用",
+  "CAPTURE_WORKSPACE_REQUIRED": "请先选择工作区",
 };
 
 type DiagnosticDevice = { platform?: string; kind?: string; connection?: string };
@@ -184,12 +192,75 @@ export function localizeDeviceReason(value?: string, device?: DiagnosticDevice) 
   if (!reason) return "";
   const detail = iphoneDiagnostic(reason, device);
   if (detail) return `${detail.stage} · ${detail.summary}${detail.action}（${detail.code}）`;
+  const harmony = harmonyDiagnostic(reason, device);
+  if (harmony) return `${harmony.stage} · ${harmony.summary}${harmony.action}（${harmony.code}）`;
   return deviceReasons[reason] ?? deviceReasons[reason.toUpperCase()] ?? reason;
 }
 
 export function deviceErrorMessage(error: unknown, device: DiagnosticDevice | undefined, fallback: string) {
-  if (error instanceof StudioError && iphoneDiagnostic(error.code, device)) {
-    return localizeDeviceReason(error.code, device);
+  if (error instanceof StudioError) {
+    const localized = localizeDeviceReason(error.code, device);
+    if (localized && localized !== error.code) return localized;
   }
   return error instanceof Error ? localizeDeviceReason(error.message, device) || fallback : fallback;
+}
+
+// Harmony proxy capture drives the device through its own Settings UI. The
+// stage tells the user which surface the executor failed on, the action what
+// they can verify by hand on the same WLAN.
+function harmonyDiagnostic(reason?: string, device?: DiagnosticDevice) {
+  if (device && device.platform !== "harmony") return;
+  const code = reason?.trim().split(":", 1)[0].trim();
+  if (!code) return;
+  const diagnosis = (stage: string, summary: string, action: string) => ({ stage, summary, action, code });
+  const settings = "在鸿蒙设备的「设置」中确认能正常打开，并处理遮挡设置页的系统提示。";
+  const wlan = "在鸿蒙设备的「设置 → WLAN」中确认已连接网络，再打开该网络的详情。";
+  const proxy = "在 WLAN 网络详情中核对「代理」的模式、主机名和端口。";
+  const reconnect = "连接原 Wi-Fi 并检查原代理设置。";
+  switch (code) {
+    case "HARMONY_SETTINGS_LAUNCH_FAILED":
+      return diagnosis("系统设置", "未能启动鸿蒙的「设置」应用。", settings);
+    case "HARMONY_SETTINGS_NAVIGATION_FAILED":
+      return diagnosis("系统设置", "执行器未能在「设置」中进入目标页面。", settings);
+    case "HARMONY_SETTINGS_TREE_INVALID":
+    case "HARMONY_SETTINGS_TREE_NOT_READY":
+      return diagnosis("系统设置", "未能读取「设置」页面的界面结构。", settings);
+    case "HARMONY_WLAN_ENTRY_NOT_FOUND":
+      return diagnosis("WLAN 页面", "未能在「设置」中找到 WLAN 入口。", wlan);
+    case "HARMONY_WLAN_CONNECTED_ROW_NOT_FOUND":
+      return diagnosis("WLAN 页面", "未找到已连接的 WLAN 网络行。", wlan);
+    case "HARMONY_WLAN_DETAIL_NOT_REACHED":
+      return diagnosis("WLAN 页面", "未能进入 WLAN 网络的详情页。", wlan);
+    case "HARMONY_WLAN_NETWORK_IDENTITY_UNVERIFIED":
+      return diagnosis("WLAN 页面", "无法确认当前网络与操作目标一致。", wlan);
+    case "HARMONY_OFFLINE_WARNING_NO_CONFIRM":
+    case "HARMONY_OFFLINE_WARNING_PERSISTENT":
+      return diagnosis("离线提醒", "设备提示网络不可用，且提醒未能确认或持续存在。", "确认设备所连 Wi-Fi 可用；若设备通过代理上网，请检查 Mac 上的抓包代理仍在运行。");
+    case "HARMONY_PROXY_ROW_NOT_FOUND":
+    case "HARMONY_PROXY_MODE_NOT_FOUND":
+    case "HARMONY_PROXY_MODE_UNVERIFIED":
+      return diagnosis("WLAN 代理配置", "未能找到或确认代理的模式。", proxy);
+    case "HARMONY_PROXY_INPUTS_NOT_FOUND":
+      return diagnosis("WLAN 代理配置", "未能找到代理的主机名和端口输入框。", proxy);
+    case "HARMONY_PROXY_SAVE_NOT_FOUND":
+    case "HARMONY_PROXY_SAVE_NOT_DISPATCHED":
+    case "HARMONY_PROXY_SAVE_UNCONFIRMED":
+      return diagnosis("WLAN 代理配置", "无法确认代理设置已保存。", proxy);
+    case "HARMONY_PROXY_VALUE_INVALID":
+    case "HARMONY_PROXY_VALUE_MISMATCH":
+    case "HARMONY_PROXY_VALUE_UNVERIFIED":
+    case "HARMONY_PROXY_SAVED_VALUE_MISMATCH":
+      return diagnosis("WLAN 代理配置", "代理的主机名或端口未能写入或核对一致。", proxy);
+    case "HARMONY_PROXY_NETWORK_UNVERIFIED":
+      return diagnosis("恢复代理", "未能核实当前网络，代理状态无法确认。", reconnect);
+    case "HARMONY_PROXY_RESTORE_NETWORK_CHANGED":
+      return diagnosis("恢复代理", "原 WLAN 已断开，无法读取并恢复其代理。", reconnect);
+    case "HARMONY_PROXY_RESTORE_VALUE_CHANGED":
+      return diagnosis("恢复代理", "恢复原代理时读到的值与预期不一致。", reconnect);
+    case "HARMONY_PROXY_RESTORE_NOT_APPLIED":
+    case "HARMONY_PROXY_RESTORE_FAILED":
+      return diagnosis("恢复代理", "未能撤销设备上的代理设置。", reconnect);
+    case "HARMONY_PROXY_RESTORE_PENDING":
+      return diagnosis("恢复代理", "设备上仍配置着上一次抓包的代理。", reconnect);
+  }
 }

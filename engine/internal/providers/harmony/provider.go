@@ -22,6 +22,10 @@ type Provider struct {
 	*providers.PlatformProvider
 	ExecutorArtifact     string
 	ExecutorTestArtifact string
+	// StateRoot is the Engine state directory. WLAN proxy ownership is
+	// recorded next to netplane's ports.json so an explicit capture stop can
+	// restore it after an Engine restart.
+	StateRoot string
 	// ToolFailure is an explicit provider-level availability result. Discovery
 	// reports it beside healthy platforms instead of preventing Engine startup.
 	ToolFailure    error
@@ -39,6 +43,11 @@ type Provider struct {
 
 func New(tool string, r *providers.AgentRegistry) *Provider {
 	p := &Provider{PlatformProvider: &providers.PlatformProvider{Name: "harmony", Tool: tool, Registry: r}, emulatorTool: "/Applications/DevEco-Studio.app/Contents/tools/emulator/Emulator", processTool: "/bin/ps", socketTool: "/usr/sbin/lsof", proxyPorts: map[string]int{}, wlanProxies: map[string]wlanProxyChange{}}
+	if r != nil && r.Root != "" {
+		// Registry.Root is <engine root>/preparation; proxy ownership belongs
+		// to the Engine state root alongside netplane's ports.json.
+		p.StateRoot = filepath.Dir(r.Root)
+	}
 	p.RuntimeBoot = func(_ context.Context, _ contracts.Device, hello contracts.NativeHello) (providers.RuntimeBootIdentity, error) {
 		return bootIdentityFromHello(hello)
 	}

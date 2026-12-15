@@ -150,6 +150,15 @@ export default function CapturePage({
   const onlineRows = rows.filter(row => row.online);
   const devicesByID = new Map(devices.map(device => [device.deviceId, device]));
   const clearScope = filter ? rows.find(row => row.key === filter) : null;
+  const clearDevice = filter ? devicesByID.get(filter) : undefined;
+  const restoreTarget =
+    clearScope &&
+    clearScope.online &&
+    !captureSession[filter] &&
+    clearDevice &&
+    (clearDevice.platform === "android" || clearDevice.kind === "physical")
+      ? filter
+      : "";
   const caFile = ca?.file ?? "";
   const detailOpen = Boolean(selectedRule || summary);
 
@@ -234,24 +243,31 @@ export default function CapturePage({
     }
   }
 
-  async function stopDevices(deviceIDs: string[]) {
+  async function stopDevices(deviceIDs: string[], restore = false) {
     if (!workspace || !online || !captureLease || !deviceIDs.length) return;
     const sessionID = captureLease;
     setCaptureBusy(deviceIDs.slice().sort().join("\n"));
     const failures: string[] = [];
+    const failureLabel = restore ? "恢复代理失败" : "停止抓包失败";
     try {
       await (pendingCapture = pendingCapture.then(async () => {
         await Promise.all(deviceIDs.map(async id => {
           try {
             await captureStop(workspace, id, sessionID);
+            setCaptureErrors(current => {
+              const next = { ...current };
+              delete next[id];
+              return next;
+            });
             setCaptureSession(current => {
               const next = { ...current };
               delete next[id];
               return next;
             });
           } catch (reason) {
-            const message = deviceErrorMessage(reason, devicesByID.get(id), "停止抓包失败");
-            failures.push(`${id}: ${message}`);
+            const device = devicesByID.get(id);
+            const message = deviceErrorMessage(reason, device, failureLabel);
+            failures.push(`${device ? deviceName(device) : id.slice(-8)} · ${message}`);
             setCaptureErrors(current => ({ ...current, [id]: message }));
           }
         }));
@@ -260,9 +276,9 @@ export default function CapturePage({
       setCaptureBusy("");
     }
     if (failures.length) {
-      toast(`停止抓包失败:${failures.join("；")}`, "err");
+      toast(`${failureLabel} ${failures.join("；")}`, "err");
     } else {
-      toast("已停止抓包", "ok");
+      toast(restore ? "已检查当前网络的代理记录" : "已停止抓包", "ok");
     }
   }
 
@@ -684,6 +700,19 @@ export default function CapturePage({
                       onStart={deviceIDs => void startDevices(deviceIDs)}
                       onStop={deviceIDs => void stopDevices(deviceIDs)}
                     />
+                    {restoreTarget && (
+                      <button
+                        type="button"
+                        className="mock-text-button"
+                        title="检查并恢复当前网络上由 Vilox 设置的代理"
+                        aria-label="恢复代理"
+                        disabled={Boolean(captureBusy) || !captureLease}
+                        onClick={() => void stopDevices([restoreTarget], true)}
+                      >
+                        <RefreshCw size={14} strokeWidth={1.75} />
+                        <span>{captureBusy === restoreTarget ? "处理中…" : "恢复代理"}</span>
+                      </button>
+                    )}
                     <span className="mock-toolbar-spacer" />
                     <button
                       type="button"

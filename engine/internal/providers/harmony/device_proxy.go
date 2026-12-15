@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"net/netip"
 	"strconv"
@@ -76,11 +77,44 @@ func proxyAddress(address string) (string, int, error) {
 	return host, port, nil
 }
 
-func (p *Provider) pendingWLANProxy(deviceID string) (wlanProxyChange, bool) {
+func (p *Provider) pendingMemoryWLANProxy(deviceID string) (wlanProxyChange, bool) {
 	p.proxyMu.Lock()
 	defer p.proxyMu.Unlock()
 	change, ok := p.wlanProxies[deviceID]
 	return change, ok
+}
+
+func (p *Provider) pendingWLANProxy(d contracts.Device, network string) (wlanProxyChange, bool, error) {
+	if d.Kind == "physical" {
+		return p.pendingPhysicalWLANProxy(d.DeviceID, network)
+	}
+	change, pending := p.pendingMemoryWLANProxy(d.DeviceID)
+	if pending && network != "" && change.network != network {
+		return wlanProxyChange{}, false, nil
+	}
+	return change, pending, nil
+}
+
+func (p *Provider) rememberWLANProxy(d contracts.Device, change wlanProxyChange) error {
+	if d.Kind == "physical" {
+		return p.rememberPhysicalWLANProxy(d.DeviceID, change)
+	}
+	p.proxyMu.Lock()
+	p.wlanProxies[d.DeviceID] = change
+	p.proxyMu.Unlock()
+	return nil
+}
+
+func (p *Provider) forgetWLANProxy(d contracts.Device, change wlanProxyChange) error {
+	if d.Kind == "physical" {
+		return p.forgetPhysicalWLANProxy(d.DeviceID, change.network, change.written)
+	}
+	p.proxyMu.Lock()
+	defer p.proxyMu.Unlock()
+	if p.wlanProxies[d.DeviceID] == change {
+		delete(p.wlanProxies, d.DeviceID)
+	}
+	return nil
 }
 
 func (p *Provider) DeviceProxyPending(d contracts.Device, address string) (bool, error) {
@@ -94,29 +128,54 @@ func (p *Provider) DeviceProxyPending(d contracts.Device, address string) (bool,
 	if d.Kind == "simulator" && host == "127.0.0.1" && p.proxyPort(d.DeviceID) == port {
 		return true, nil
 	}
-	change, pending := p.pendingWLANProxy(d.DeviceID)
+	if d.Kind == "physical" {
+		return p.physicalWLANProxyWritten(d, host, strconv.Itoa(port))
+	}
+	change, pending, err := p.pendingWLANProxy(d, "")
+	if err != nil {
+		return false, err
+	}
 	expected := wlanProxyState{manual: true, host: host, port: strconv.Itoa(port)}
 	return pending && change.written == expected, nil
 }
 
-func (p *Provider) forgetWLANProxy(deviceID string, change wlanProxyChange) {
-	p.proxyMu.Lock()
-	defer p.proxyMu.Unlock()
-	if p.wlanProxies[deviceID] == change {
-		delete(p.wlanProxies, deviceID)
+func (p *Provider) clearPhysicalWLANProxy(ctx context.Context, d contracts.Device) error {
+	records, _, err := p.physicalProxyRecords(d.DeviceID)
+	if err != nil || len(records) == 0 {
+		return err
 	}
+	defer p.leaveSettings(ctx, d)
+	network, err := p.openConnectedNetworkDetail(ctx, d)
+	if err != nil {
+		return fmt.Errorf("HARMONY_PROXY_NETWORK_UNVERIFIED: %w", err)
+	}
+	record, found := records[network]
+	if !found {
+		return errWLANProxyRestoreNetworkChanged
+	}
+	change, err := record.change(network)
+	if err != nil {
+		return err
+	}
+	current, err := p.openWLANProxy(ctx, d)
+	if err != nil {
+		return fmt.Errorf("HARMONY_PROXY_VALUE_UNVERIFIED: %w", err)
+	}
+	return p.restoreObservedWLANProxy(ctx, d, change, current)
 }
 
 func (p *Provider) ClearDeviceProxy(ctx context.Context, d contracts.Device) error {
+	restoreCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), wlanProxyTimeout)
+	defer cancel()
 	var restoreErr error
-	if change, pending := p.pendingWLANProxy(d.DeviceID); pending {
-		restoreCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), wlanProxyTimeout)
-		defer cancel()
+	if d.Kind == "physical" {
+		restoreErr = p.clearPhysicalWLANProxy(restoreCtx, d)
+	} else if change, pending := p.pendingMemoryWLANProxy(d.DeviceID); pending {
 		defer p.leaveSettings(restoreCtx, d)
 		restoreErr = p.restoreWLANProxy(restoreCtx, d, change)
-		if errors.Is(restoreErr, errWLANProxyRestoreValueChanged) {
-			restoreErr = nil
-		}
+	}
+	if errors.Is(restoreErr, errWLANProxyRestoreValueChanged) {
+		restoreErr = nil
 	}
 	if d.Kind != "simulator" {
 		return restoreErr

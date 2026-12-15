@@ -93,6 +93,43 @@ func (p *Provider) loadProxyState(identity string) (deviceProxyState, bool, erro
 	return state, ok, nil
 }
 
+// SavedDeviceProxy returns the exact endpoint persisted before the Engine
+// stopped. The stable platform identity, rather than the current ADB carrier or
+// DeviceID, selects the record. Restoring an emulator's port also lets the
+// normal clear path remove its ADB reverse route after an Engine restart.
+func (p *Provider) SavedDeviceProxy(d contracts.Device) (string, error) {
+	if d.Platform != "android" {
+		return "", nil
+	}
+	identity, err := p.proxyIdentity(d)
+	if err != nil {
+		return "", err
+	}
+	state, saved, err := p.loadProxyState(identity)
+	if err != nil || !saved {
+		return "", err
+	}
+	host, port, err := androidProxyAddress(state.Written)
+	if err != nil {
+		return "", errors.New("ANDROID_PROXY_SAVED_ADDRESS_INVALID")
+	}
+	address, _ := netip.ParseAddr(host)
+	switch d.Kind {
+	case "simulator":
+		if !address.IsLoopback() {
+			return "", errors.New("ANDROID_PROXY_SAVED_ADDRESS_INVALID")
+		}
+		p.setProxyPort(d.DeviceID, port)
+	case "physical":
+		if address.IsLoopback() {
+			return "", errors.New("ANDROID_PROXY_SAVED_ADDRESS_INVALID")
+		}
+	default:
+		return "", errors.New("ANDROID_PROXY_DEVICE_KIND_INVALID")
+	}
+	return state.Written, nil
+}
+
 func (p *Provider) saveProxyState(identity string, state deviceProxyState) error {
 	path := p.proxyStatePath()
 	deviceProxyStateMu.Lock()

@@ -112,11 +112,11 @@ func (p *Provider) configureWiFiProxy(ctx context.Context, device contracts.Devi
 	if err != nil {
 		return err
 	}
-	previous, found, err := p.readProxyState(identity)
+	pending, err := p.readProxyStates(identity)
 	if err != nil {
 		return err
 	}
-	if clear && (!found || !previous.matchesAddress(desired.Host, desired.Port)) {
+	if clear && len(pending) == 0 {
 		return nil
 	}
 	if device.SessionID == "" {
@@ -175,8 +175,15 @@ func (p *Provider) configureWiFiProxy(ctx context.Context, device contracts.Devi
 			return p.withWiFiProxyEditor(ctx, device, nextSequence, ssid, edit)
 		},
 	}
-	return editor.open(ctx, previous.SSID, func(current proxyUIState) error {
+	// A phone can have unfinished captures on several WLANs. Only the
+	// observed SSID identifies the original settings to restore.
+	return editor.open(ctx, "", func(current proxyUIState) error {
 		if clear {
+			state, found := pending[current.SSID]
+			if !found {
+				return errProxyNetworkChanged
+			}
+			desired.Host, desired.Port = state.WrittenHost, state.WrittenPort
 			return p.clearOwnedProxyUIState(ctx, identity, current, desired, editor)
 		}
 		return p.setOwnedProxyUIState(ctx, identity, current, desired, editor)
@@ -316,7 +323,7 @@ func proxyStateMatchesCurrent(state deviceProxyState, current proxyUIState) bool
 }
 
 func (p *Provider) setOwnedProxyUIState(ctx context.Context, identity string, current, desired proxyUIState, editor proxyEditor) error {
-	state, hadState, err := p.readProxyState(identity)
+	state, hadState, err := p.readProxyState(identity, current.SSID)
 	if err != nil {
 		return err
 	}
@@ -330,7 +337,11 @@ func (p *Provider) setOwnedProxyUIState(ctx context.Context, identity string, cu
 			}
 			return errors.New("IOS_PROXY_USER_CONFIGURATION_PRESENT")
 		}
-		if err := p.deleteProxyState(identity); err != nil {
+		// The record for this network no longer matches the device: either the
+		// user replaced the values or the proxy was already turned off. The
+		// ownership claim is stale for this network only; other networks keep
+		// their pending restore.
+		if err := p.deleteProxyState(identity, current.SSID); err != nil {
 			return err
 		}
 	}
@@ -361,7 +372,7 @@ func (p *Provider) setOwnedProxyUIState(ctx context.Context, identity string, cu
 	}
 	effect, saveErr := editor.save(ctx, save, desired)
 	if effect == "not_applied" {
-		return errors.Join(saveErr, p.deleteProxyState(identity))
+		return errors.Join(saveErr, p.deleteProxyState(identity, original.SSID))
 	}
 	if saveErr == nil || effect != "applied" || errors.Is(saveErr, errProxyNetworkChanged) || errors.Is(saveErr, errProxyNetworkUnverified) {
 		return saveErr
@@ -373,7 +384,7 @@ func (p *Provider) setOwnedProxyUIState(ctx context.Context, identity string, cu
 			return err
 		}
 		if saved.Off && original.OriginalMode == "off" {
-			return p.deleteProxyState(identity)
+			return p.deleteProxyState(identity, original.SSID)
 		}
 		if !proxyStateMatchesCurrent(original, saved) {
 			return errors.New("IOS_PROXY_USER_CONFIGURATION_PRESENT")
@@ -387,7 +398,7 @@ func (p *Provider) setOwnedProxyUIState(ctx context.Context, identity string, cu
 }
 
 func (p *Provider) clearOwnedProxyUIState(ctx context.Context, identity string, current, desired proxyUIState, editor proxyEditor) error {
-	state, hadState, err := p.readProxyState(identity)
+	state, hadState, err := p.readProxyState(identity, current.SSID)
 	if err != nil {
 		return err
 	}
@@ -401,7 +412,7 @@ func (p *Provider) clearOwnedProxyUIState(ctx context.Context, identity string, 
 		// Either capture was already turned off or the user changed the fields
 		// during capture. Both are newer device facts; consume only the stale
 		// ownership record.
-		return p.deleteProxyState(identity)
+		return p.deleteProxyState(identity, current.SSID)
 	}
 	return p.restoreProxy(ctx, identity, state, editor)
 }
@@ -418,7 +429,7 @@ func (p *Provider) restoreProxy(ctx context.Context, identity string, state devi
 	if _, err := editor.save(ctx, save, restore); err != nil {
 		return err
 	}
-	return p.deleteProxyState(identity)
+	return p.deleteProxyState(identity, state.SSID)
 }
 
 // manualProxyWriteAllowed protects a pre-existing manual endpoint. Any nonempty

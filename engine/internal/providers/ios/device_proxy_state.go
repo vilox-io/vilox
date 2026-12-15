@@ -3,8 +3,11 @@ package ios
 import (
 	"encoding/json"
 	"errors"
+	"net"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"sync"
 
 	"github.com/vilox-io/vilox/engine/contracts"
@@ -50,6 +53,32 @@ func (p *Provider) proxyIdentity(d contracts.Device) (string, error) {
 	return identity, nil
 }
 
+func (p *Provider) SavedDeviceProxy(d contracts.Device) (string, error) {
+	if d.Platform != "ios" || d.Kind != "physical" {
+		return "", nil
+	}
+	identity, err := p.proxyIdentity(d)
+	if err != nil {
+		return "", err
+	}
+	states, err := p.readProxyStates(identity)
+	if err != nil {
+		return "", err
+	}
+	keys := make([]string, 0, len(states))
+	for key := range states {
+		keys = append(keys, key)
+	}
+	slices.Sort(keys)
+	for _, key := range keys {
+		state := states[key]
+		if state.WrittenHost != "" && state.WrittenPort != "" {
+			return net.JoinHostPort(state.WrittenHost, state.WrittenPort), nil
+		}
+	}
+	return "", nil
+}
+
 func (p *Provider) DeviceProxyPending(d contracts.Device, address string) (bool, error) {
 	if d.Platform != "ios" || d.Kind != "physical" {
 		return false, nil
@@ -62,11 +91,18 @@ func (p *Provider) DeviceProxyPending(d contracts.Device, address string) (bool,
 	if err != nil {
 		return false, err
 	}
-	state, found, err := p.readProxyState(identity)
+	// Any network's record can own this address. Matching only one ordering
+	// winner would strand every other network's pending restore.
+	states, err := p.readProxyStates(identity)
 	if err != nil {
 		return false, err
 	}
-	return found && state.matchesAddress(host, port), nil
+	for _, state := range states {
+		if state.matchesAddress(host, port) {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 func (p *Provider) proxyStatePath() string {
@@ -94,29 +130,7 @@ func readProxyStates(path string) (map[string]deviceProxyState, error) {
 	return states, nil
 }
 
-func (p *Provider) readProxyState(identity string) (deviceProxyState, bool, error) {
-	deviceProxyStateMu.Lock()
-	defer deviceProxyStateMu.Unlock()
-	states, err := readProxyStates(p.proxyStatePath())
-	if err != nil {
-		return deviceProxyState{}, false, err
-	}
-	state, ok := states[identity]
-	if ok && state.SSID == "" {
-		return state, true, errors.New("IOS_PROXY_SAVED_NETWORK_UNKNOWN")
-	}
-	return state, ok, nil
-}
-
-func (p *Provider) saveProxyState(identity string, state deviceProxyState) error {
-	path := p.proxyStatePath()
-	deviceProxyStateMu.Lock()
-	defer deviceProxyStateMu.Unlock()
-	states, err := readProxyStates(path)
-	if err != nil {
-		return err
-	}
-	states[identity] = state
+func writeProxyStates(path string, states map[string]deviceProxyState) error {
 	raw, err := json.Marshal(states)
 	if err != nil {
 		return err
@@ -127,7 +141,50 @@ func (p *Provider) saveProxyState(identity string, state deviceProxyState) error
 	return writeProxyStateFile(path, raw)
 }
 
-func (p *Provider) deleteProxyState(identity string) error {
+// readProxyStates returns every pending ownership record of one device. The
+// network-less first record migrates into its own SSID on the way out, so
+// callers always match records by the network they were written on.
+func (p *Provider) readProxyStates(identity string) (map[string]deviceProxyState, error) {
+	deviceProxyStateMu.Lock()
+	defer deviceProxyStateMu.Unlock()
+	states, err := readProxyStates(p.proxyStatePath())
+	if err != nil {
+		return nil, err
+	}
+	networks := map[string]deviceProxyState{}
+	prefix := identity + "\x00"
+	if state, ok := states[identity]; ok {
+		if state.SSID == "" {
+			return nil, errors.New("IOS_PROXY_SAVED_NETWORK_UNKNOWN")
+		}
+		networks[state.SSID] = state
+	}
+	for key, state := range states {
+		if !strings.HasPrefix(key, prefix) {
+			continue
+		}
+		network := strings.TrimPrefix(key, prefix)
+		if network == "" || state.SSID == "" {
+			return nil, errors.New("IOS_PROXY_SAVED_NETWORK_UNKNOWN")
+		}
+		networks[network] = state
+	}
+	return networks, nil
+}
+
+func (p *Provider) readProxyState(identity, network string) (deviceProxyState, bool, error) {
+	states, err := p.readProxyStates(identity)
+	if err != nil {
+		return deviceProxyState{}, false, err
+	}
+	state, ok := states[network]
+	return state, ok, nil
+}
+
+func (p *Provider) saveProxyState(identity string, state deviceProxyState) error {
+	if state.SSID == "" {
+		return errors.New("IOS_PROXY_SAVED_NETWORK_UNKNOWN")
+	}
 	path := p.proxyStatePath()
 	deviceProxyStateMu.Lock()
 	defer deviceProxyStateMu.Unlock()
@@ -135,18 +192,43 @@ func (p *Provider) deleteProxyState(identity string) error {
 	if err != nil {
 		return err
 	}
-	if _, ok := states[identity]; !ok {
-		return nil
+	// Keep the original single-network key and avoid duplicating a network
+	// when its sibling is removed.
+	key := identity + "\x00" + state.SSID
+	first, hasFirst := states[identity]
+	if _, exists := states[key]; !exists && (!hasFirst || first.SSID == state.SSID) {
+		key = identity
 	}
-	delete(states, identity)
-	if len(states) == 0 {
-		return os.Remove(path)
-	}
-	raw, err := json.Marshal(states)
+	states[key] = state
+	return writeProxyStates(path, states)
+}
+
+// deleteProxyState consumes exactly one network's ownership record. Other
+// networks of the same device keep their pending restore untouched.
+func (p *Provider) deleteProxyState(identity, network string) error {
+	path := p.proxyStatePath()
+	deviceProxyStateMu.Lock()
+	defer deviceProxyStateMu.Unlock()
+	states, err := readProxyStates(path)
 	if err != nil {
 		return err
 	}
-	return writeProxyStateFile(path, raw)
+	first, hasFirst := states[identity]
+	key := identity + "\x00" + network
+	if hasFirst && first.SSID == network {
+		delete(states, identity)
+	} else if _, ok := states[key]; ok {
+		delete(states, key)
+	} else {
+		return nil
+	}
+	if len(states) == 0 {
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		return nil
+	}
+	return writeProxyStates(path, states)
 }
 
 // writeProxyStateFile replaces the state file atomically. A crash while
