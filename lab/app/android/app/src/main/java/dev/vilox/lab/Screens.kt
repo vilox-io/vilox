@@ -48,6 +48,7 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
@@ -364,7 +365,8 @@ fun GestureScreen() {
     var menuResult by remember { mutableStateOf("none") }
     var doubles by remember { mutableIntStateOf(0) }
     var singles by remember { mutableIntStateOf(0) }
-    val rowPx = with(LocalDensity.current) { 56.dp.toPx() }
+    val reorderRowHeight = 48.dp
+    val rowPx = with(LocalDensity.current) { reorderRowHeight.toPx() }
     ScrollPage {
         Text("Order: ${order.joinToString(",")}", Modifier.id("lab-reorder-order"))
         Column {
@@ -372,7 +374,7 @@ fun GestureScreen() {
                 key(letter) {
                     val active = dragging == letter
                     Box(
-                        Modifier.fillMaxWidth().height(56.dp)
+                        Modifier.fillMaxWidth().height(reorderRowHeight)
                             .zIndex(if (active) 1f else 0f)
                             .offset { IntOffset(0, if (active) dragOffset.roundToInt() else 0) }
                             .background(if (active) Color(0xFFC7D2FE) else Color(0xFFF1F5F9))
@@ -426,21 +428,35 @@ fun GestureScreen() {
             Box(Modifier.size(80.dp).graphicsLayer { scaleX = scale; scaleY = scale }.background(Color(0xFFF97316)))
         }
         Text(String.format(Locale.ROOT, "Scale: %.1f", scale), Modifier.id("lab-gesture-scale"))
-        Box {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Box(Modifier.weight(1f)) {
+                Surface(
+                    Modifier.fillMaxWidth().combinedClickable(onClick = {}, onLongClick = { menu = true }).id("lab-gesture-press"),
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                ) {
+                    Text(
+                        "Long press me",
+                        Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 12.dp),
+                        textAlign = TextAlign.Center,
+                    )
+                }
+                DropdownMenu(menu, onDismissRequest = { menu = false }, modifier = ResourceIds) {
+                    DropdownMenuItem(text = { Text("复制") }, onClick = { menuResult = "复制"; menu = false }, modifier = Modifier.id("lab-menu-copy"))
+                    DropdownMenuItem(text = { Text("分享") }, onClick = { menuResult = "分享"; menu = false }, modifier = Modifier.id("lab-menu-share"))
+                }
+            }
             Surface(
-                Modifier.combinedClickable(onClick = {}, onLongClick = { menu = true }).id("lab-gesture-press"),
-                color = MaterialTheme.colorScheme.primaryContainer,
-            ) { Text("Long press me", Modifier.padding(16.dp)) }
-            DropdownMenu(menu, onDismissRequest = { menu = false }, modifier = ResourceIds) {
-                DropdownMenuItem(text = { Text("复制") }, onClick = { menuResult = "复制"; menu = false }, modifier = Modifier.id("lab-menu-copy"))
-                DropdownMenuItem(text = { Text("分享") }, onClick = { menuResult = "分享"; menu = false }, modifier = Modifier.id("lab-menu-share"))
+                Modifier.weight(1f).combinedClickable(onClick = { singles++ }, onDoubleClick = { doubles++ }).id("lab-gesture-double"),
+                color = MaterialTheme.colorScheme.secondaryContainer,
+            ) {
+                Text(
+                    "Double tap me",
+                    Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 12.dp),
+                    textAlign = TextAlign.Center,
+                )
             }
         }
         Text("Menu: $menuResult", Modifier.id("lab-gesture-menu-result"))
-        Surface(
-            Modifier.combinedClickable(onClick = { singles++ }, onDoubleClick = { doubles++ }).id("lab-gesture-double"),
-            color = MaterialTheme.colorScheme.secondaryContainer,
-        ) { Text("Double tap me", Modifier.padding(16.dp)) }
         Text("Double taps: $doubles", Modifier.id("lab-gesture-double-count"))
         Text("Single taps: $singles", Modifier.id("lab-gesture-single-count"))
     }
