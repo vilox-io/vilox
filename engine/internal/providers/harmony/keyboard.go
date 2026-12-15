@@ -2,10 +2,10 @@ package harmony
 
 import (
 	"context"
+	"errors"
 	"github.com/vilox-io/vilox/engine/contracts"
 	"github.com/vilox-io/vilox/engine/internal/executiontrace"
 	"github.com/vilox-io/vilox/engine/internal/providers"
-	"errors"
 	"log/slog"
 	"regexp"
 	"strconv"
@@ -192,18 +192,17 @@ func (p *Provider) keyboardVisible(ctx context.Context, d contracts.Device) (*bo
 }
 
 func (p *Provider) Observe(ctx context.Context, d contracts.Device, projection contracts.ObservationProjection, options providers.CaptureOptions) (providers.RawObservation, error) {
-	if !options.Keyboard || !contracts.ObservationHasTree(projection) {
-		observation, err := p.PlatformProvider.Observe(ctx, d, projection, options)
-		observation.KeyboardVisible = nil
-		return observation, err
+	hasTree := contracts.ObservationHasTree(projection)
+	if hasTree {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, providers.NativeReadTimeout)
+		defer cancel()
 	}
-	ctx, cancel := context.WithTimeout(ctx, providers.NativeReadTimeout)
-	defer cancel()
 	observation, err := p.PlatformProvider.Observe(ctx, d, projection, options)
-	if err != nil {
+	observation.KeyboardVisible = nil
+	if err != nil || !hasTree || !options.Keyboard {
 		return observation, err
 	}
-	observation.KeyboardVisible = nil
 	observation.KeyboardVisible, err = p.keyboardVisible(ctx, d)
 	return observation, err
 }

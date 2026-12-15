@@ -35,6 +35,7 @@ export interface RunAssertion {
 }
 
 export interface RunStep {
+  evidenceTiming?: { source: "operation" | "postOperation" | "checkedTree"; durationMs: number };
   review?: { startedAt: string; durationMs: number; failed: boolean; httpStatus?: number };
   attempt?: number;
   index: number;

@@ -77,14 +77,17 @@ func (c *cellRun) recordStep(ctx context.Context, index int, operation string, s
 		Action:         operation,
 		Target:         outcome.Target,
 		StartedAt:      started.UTC().Format(time.RFC3339Nano),
-		DurationMs:     time.Since(started).Milliseconds(),
 		Status:         status,
 		Error:          message,
 		Assertion:      outcome.Assertion,
 		AttachmentType: outcome.AttachmentType,
 	}
+	step.DurationMs = time.Since(started).Milliseconds()
 	if status == rundir.StatusFailed || outcome.Assertion != nil {
+		operationMs := step.DurationMs
 		c.saveStepEvidence(ctx, &step, outcome)
+		step.DurationMs = time.Since(started).Milliseconds()
+		step.EvidenceTiming.DurationMs = step.DurationMs - operationMs
 	}
 	if err := c.cell.Step(step); err != nil {
 		c.cell.MarkEvidenceIncomplete()
@@ -156,9 +159,11 @@ func (c *cellRun) stepVerdict(status, reason string) (string, string, int) {
 // Save both artifacts independently. If a new capture failed, the validated
 // assertion tree remains useful and the missing screenshot stays explicit.
 func (c *cellRun) saveStepEvidence(ctx context.Context, step *rundir.Step, outcome stepOutcome) {
+	step.EvidenceTiming = &rundir.StepEvidenceTiming{Source: "postOperation"}
 	var observation providers.RawObservation
 	var captureErr, shotErr, treeErr error
 	if original := outcome.Observation; original != nil {
+		step.EvidenceTiming.Source = "operation"
 		observation = providers.RawObservation{Projection: original.Projection, AppContext: original.AppContext, Viewport: original.Viewport, Tree: original.Tree}
 		if original.ScreenshotRef != "" {
 			observation.Screenshot, _, shotErr = c.o.Evidence.ReadOwned(ctx, original.ScreenshotRef, c.workspaceID)
@@ -167,6 +172,7 @@ func (c *cellRun) saveStepEvidence(ctx context.Context, step *rundir.Step, outco
 		observation, captureErr = c.captureStepEvidence(ctx)
 	}
 	if captureErr != nil && outcome.CheckedUIObservation != nil {
+		step.EvidenceTiming.Source = "checkedTree"
 		checked := outcome.CheckedUIObservation
 		observation = providers.RawObservation{Projection: checked.Projection, AppContext: checked.AppContext, Viewport: checked.Viewport, Tree: checked.Tree}
 	}
@@ -183,7 +189,7 @@ func (c *cellRun) captureStepEvidence(ctx context.Context) (providers.RawObserva
 	captureCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
 	started := time.Now()
-	observation, err := c.provider.Observe(captureCtx, c.device, contracts.ObserveCombined, providers.CaptureOptions{Keyboard: true})
+	observation, err := c.provider.Observe(captureCtx, c.device, contracts.ObserveCombined, providers.CaptureOptions{})
 	c.recordObservationTiming(contracts.ObserveCombined, started)
 	if err != nil {
 		return providers.RawObservation{}, err

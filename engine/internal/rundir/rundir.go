@@ -150,8 +150,17 @@ type Summary struct {
 	RerunResolution    *RerunResolution            `json:"rerunResolution,omitempty"`
 }
 
+// StepEvidenceTiming measures work after the operation returned. Capturing
+// the original frame, if any, is already part of the operation itself.
+type StepEvidenceTiming struct {
+	Source     string `json:"source"`
+	DurationMs int64  `json:"durationMs"`
+}
+
 // Step is one line of steps.jsonl.
 type Step struct {
+	EvidenceTiming *StepEvidenceTiming `json:"evidenceTiming,omitempty"`
+
 	Review         *Review    `json:"review,omitempty"`
 	Index          int        `json:"index"`
 	Attempt        int        `json:"attempt,omitempty"`

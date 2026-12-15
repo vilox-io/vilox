@@ -328,7 +328,15 @@ export function RunTrace({
                     <span className="s4-step-review">
                       AI 等待 {formatDuration(step.review.durationMs)}{step.review.failed ? " · 请求失败" : ""}
                       {step.review.httpStatus && `（HTTP ${step.review.httpStatus}）`}
-                      {" · "}本地处理 {formatDuration((step.durationMs ?? 0) - step.review.durationMs)}
+                      {" · "}本地处理 {formatDuration((step.durationMs ?? 0) - step.review.durationMs - (step.evidenceTiming?.durationMs ?? 0))}
+                    </span>
+                  )}
+                  {step.evidenceTiming && (selected || step.status === "failed") && (
+                    <span className="s4-step-review">
+                      操作 {formatDuration((step.durationMs ?? 0) - step.evidenceTiming.durationMs)}
+                      {" · "}{step.evidenceTiming.source === "operation" ? "原始证据归档"
+                        : step.evidenceTiming.source === "checkedTree" ? "补采失败，保留断言树" : "操作后采集与归档"}
+                      {" "}{formatDuration(step.evidenceTiming.durationMs)}
                     </span>
                   )}
                   {step.assertion && <AssertionSummary assertion={step.assertion} />}

@@ -45,8 +45,7 @@ func settleObservationConflict(ctx context.Context, deadline time.Time, err erro
 	}
 }
 
-func (c *cellRun) observe(ctx context.Context, projection contracts.ObservationProjection) (contracts.Observation, providers.RawObservation, error) {
-	options := providers.CaptureOptions{Keyboard: contracts.ObservationHasTree(projection)}
+func (c *cellRun) observe(ctx context.Context, projection contracts.ObservationProjection, options providers.CaptureOptions) (contracts.Observation, providers.RawObservation, error) {
 	started := time.Now()
 	raw, err := c.provider.Observe(ctx, c.device, projection, options)
 	c.recordObservationTiming(projection, started)
@@ -123,7 +122,7 @@ func (c *cellRun) recordObservation(raw providers.RawObservation) (contracts.Obs
 }
 
 func (c *cellRun) observeTree(ctx context.Context) (contracts.Observation, error) {
-	observation, _, err := c.observe(ctx, contracts.ObserveTree)
+	observation, _, err := c.observe(ctx, contracts.ObserveTree, providers.CaptureOptions{})
 	return observation, err
 }
 
@@ -139,7 +138,9 @@ func (c *cellRun) observeCondition(ctx context.Context, condition string, select
 		}
 		return c.recordObservation(raw)
 	}
-	return c.observeTree(ctx)
+	// A wait returns a reusable observation, including keyboard state.
+	observation, _, err := c.observe(ctx, contracts.ObserveTree, providers.CaptureOptions{Keyboard: true})
+	return observation, err
 }
 
 func normalizeObservation(c *cellRun, raw providers.RawObservation) contracts.Observation {
@@ -167,7 +168,7 @@ func normalizeObservation(c *cellRun, raw providers.RawObservation) contracts.Ob
 }
 
 func (c *cellRun) observeCombined(ctx context.Context) (contracts.Observation, providers.RawObservation, error) {
-	return c.observe(ctx, contracts.ObserveCombined)
+	return c.observe(ctx, contracts.ObserveCombined, providers.CaptureOptions{})
 }
 
 func (c *cellRun) storedObservation(id string) (contracts.Observation, error) {
@@ -192,7 +193,7 @@ func (o *Orchestrator) observeOperation(ctx context.Context, c *cellRun, params 
 	}
 	deadline := time.Now().Add(observeSettleWindow)
 	for {
-		observation, _, err := c.observe(ctx, projection)
+		observation, _, err := c.observe(ctx, projection, providers.CaptureOptions{Keyboard: contracts.ObservationHasTree(projection)})
 		if err != nil {
 			if err = settleObservationConflict(ctx, deadline, err); err == nil {
 				continue
@@ -297,7 +298,8 @@ func (o *Orchestrator) checkUI(ctx context.Context, c *cellRun, params map[strin
 	for {
 		// A window can disappear between a tree match and a second capture.
 		// Evaluate the same frame that will become the assertion's evidence.
-		observation, _, err := c.observeCombined(ctx)
+		// Keyboard visibility is a separate window service query on Harmony.
+		observation, _, err := c.observe(ctx, contracts.ObserveCombined, providers.CaptureOptions{Keyboard: matcher == "keyboardVisible"})
 		if err != nil {
 			if err = settleObservationConflict(ctx, deadline, err); err == nil {
 				continue
@@ -358,7 +360,7 @@ func (o *Orchestrator) nativeReadOperation(ctx context.Context, c *cellRun, para
 	deadline := time.Now().Add(timeout)
 	result := contracts.NativeReadResult{ReadID: store.ID("read"), Property: request.Property, EvidenceRefs: []string{}}
 	for {
-		observation, err := c.observeTree(ctx)
+		observation, _, err := c.observe(ctx, contracts.ObserveTree, providers.CaptureOptions{Keyboard: request.Property == "keyboardVisible"})
 		if err != nil {
 			if timeout > 0 {
 				if err = settleObservationConflict(ctx, deadline, err); err == nil {
