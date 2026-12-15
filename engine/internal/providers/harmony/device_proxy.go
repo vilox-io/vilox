@@ -157,11 +157,11 @@ func (p *Provider) clearPhysicalWLANProxy(ctx context.Context, d contracts.Devic
 	if err != nil {
 		return err
 	}
-	current, err := p.openWLANProxy(ctx, d, nodes)
+	current, proxyPage, err := p.openWLANProxyState(ctx, d, nodes)
 	if err != nil {
 		return fmt.Errorf("HARMONY_PROXY_VALUE_UNVERIFIED: %w", err)
 	}
-	return p.restoreObservedWLANProxy(ctx, d, change, current)
+	return p.restoreObservedWLANProxy(ctx, d, proxyPage, change, current)
 }
 
 func (p *Provider) ClearDeviceProxy(ctx context.Context, d contracts.Device) error {

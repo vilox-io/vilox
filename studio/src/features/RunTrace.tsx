@@ -71,6 +71,7 @@ function TransferSummary({ transfers }: { transfers: NonNullable<RunStep["transf
     body: "响应体未收完",
     bodyStalled: "响应体接收停滞",
     decode: "响应解析失败",
+    waitExpired: "条件等待期限已到",
     complete: "",
   }[last.stage];
   return (
@@ -79,7 +80,7 @@ function TransferSummary({ transfers }: { transfers: NonNullable<RunStep["transf
       <span>等待响应 {formatDuration(wait)}</span>
       <span>接收 {formatDuration(read)}</span>
       <span>{formatSize(bytes)}</span>
-      {reason && <span className="s4-step-error">
+      {reason && <span className={last.stage === "waitExpired" ? undefined : "s4-step-error"}>
         {reason}
         {last.expectedBytes > 0 && ` · 已收 ${formatSize(last.receivedBytes)} / ${formatSize(last.expectedBytes)}`}
       </span>}
@@ -168,11 +169,33 @@ function assertionValue(value: unknown) {
 export function AssertionSummary({ assertion }: { assertion: RunAssertion }) {
   return (
     <span className="s4-assertion">
+      {assertion.matcher && <span><em>条件</em><code>{assertion.negated ? "不满足 " : ""}{assertion.matcher}</code></span>}
       <span><em>期望</em><code>{assertionValue(assertion.expected)}</code></span>
       <span><em>实际</em><code>{assertionValue(assertion.actual)}</code></span>
       {assertion.modelJudged && <Badge tone="info">模型判断</Badge>}
     </span>
   );
+}
+
+function automationMs(step: RunStep) {
+  return (step.durationMs ?? 0) - (step.review?.durationMs ?? 0);
+}
+
+function actionLabel(step: RunStep) {
+  return step.nativeAction ? step.action + " · " + step.nativeAction : step.action;
+}
+
+// Engine timestamps are UTC RFC3339Nano. Preserve sub-millisecond ordering.
+function instant(value: string) {
+  return value.slice(0, 19) + value.slice(20, -1).padEnd(9, "0");
+}
+
+function overlappingSteps(steps: RunStep[], selected?: RunStep) {
+  if (!selected?.startedAt || !selected.finishedAt) return [];
+  const start = instant(selected.startedAt);
+  const end = instant(selected.finishedAt);
+  return steps.filter(other => other !== selected && other.attempt === selected.attempt &&
+    other.startedAt && other.finishedAt && instant(other.startedAt) < end && instant(other.finishedAt) > start);
 }
 
 function StepJump({ label, steps, onJump }: {
@@ -192,7 +215,7 @@ function StepJump({ label, steps, onJump }: {
     <select aria-label={`定位${label}步骤`} value="" onChange={event => onJump(Number(event.target.value))}>
       <option value="" disabled>{label} {steps.length} 处</option>
       {steps.map(step => (
-        <option key={stepKey(step)} value={step.index}>步骤 {step.index} · {step.action}</option>
+        <option key={stepKey(step)} value={step.index}>步骤 {step.index} · {actionLabel(step)} · {formatDuration(automationMs(step))}</option>
       ))}
     </select>
   );
@@ -234,6 +257,8 @@ export function RunTrace({
   const notices: RunStep[] = [];
   const gaps: RunStep[] = [];
   const expected: RunStep[] = [];
+  const slow: RunStep[] = [];
+  const parallel = overlappingSteps(steps, steps.find(step => step.index === selectedIndex));
   const stepRows = steps.map(step => {
     const related = rejections.get(step);
     const tone = stepDisplayTone(step, cellStatus, related);
@@ -241,9 +266,12 @@ export function RunTrace({
     if (tone === "err") failures.push(step);
     if (tone === "notice") notices.push(step);
     if (tone === "expected") expected.push(step);
+    if (tone !== "expected" && automationMs(step) > 5000) slow.push(step);
     if (evidence) gaps.push(step);
     return { step, tone, related, evidence };
   });
+
+  slow.sort((a, b) => automationMs(b) - automationMs(a));
 
   function jump(index: number) {
     const button = list.current?.querySelector<HTMLButtonElement>(`[data-step="${index}"]`);
@@ -299,12 +327,13 @@ export function RunTrace({
           )}
         </section>
       )}
-      {(failures.length > 0 || expected.length > 0 || notices.length > 0 || gaps.length > 0) && (
+      {(failures.length > 0 || expected.length > 0 || notices.length > 0 || gaps.length > 0 || slow.length > 0) && (
         <nav className="s4-trace-jumps" aria-label="定位步骤">
           <StepJump label="意外失败" steps={failures} onJump={jump} />
           <StepJump label="预期拒绝" steps={expected} onJump={jump} />
           <StepJump label="返回错误" steps={notices} onJump={jump} />
           <StepJump label="缺证" steps={gaps} onJump={jump} />
+          <StepJump label="自动化超 5 秒" steps={slow} onJump={jump} />
         </nav>
       )}
       <ol className="s4-steps" ref={list} aria-label="执行步骤">
@@ -330,11 +359,14 @@ export function RunTrace({
                 <span className="s4-step-copy">
                   <span className="s4-step-title">
                     <span className="s4-step-index">{step.index}</span>
-                    <strong>{step.action}</strong>
+                    <strong>{actionLabel(step)}</strong>
                     {step.target && !attachments?.some(item => item.name === step.target) && (
                       <span className="s4-step-target">{step.target}</span>
                     )}
                   </span>
+                  {selected && parallel.length > 0 && (
+                    <span className="s4-step-review">与步骤 {parallel.map(item => item.index).join("、")} 并发，重叠时间只计一次</span>
+                  )}
                   {step.status === "cancelled" ? (
                     <span className="s4-step-review">运行已取消</span>
                   ) : tone === "notice" || tone === "expected" ? (

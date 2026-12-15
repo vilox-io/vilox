@@ -4,14 +4,16 @@ import type { RunCell } from "../run-submission";
 import { deviceName, formatDuration } from "../run-submission";
 import type { DeviceRunStats as DeviceSummary, DeviceTiming, RunDeviceSnapshot } from "../generated/protocol";
 import { deviceSummaryLine } from "../device-display";
-import { Drawer, EmptyState, SegmentedControl } from "../ui";
+import { Badge, Button, Drawer, EmptyState, SegmentedControl } from "../ui";
+import { runStatus } from "../studio-state";
 import {
   type DeviceRunStats,
+  type TimeMetric,
   devicePhaseTimings,
   deviceRunStats,
   phaseLabel,
+  SLOW_CASE_THRESHOLD_MS,
   slowestCases,
-  type TimeMetric,
   sortDevicesByWallTime,
 } from "./device-timing";
 import "./RunDeviceStats.css";
@@ -118,6 +120,8 @@ function PhaseBars({ timings, deviceId }: { timings: readonly DeviceTiming[] | u
   );
 }
 
+const COLLAPSED_SLOW_CASE_COUNT = 6;
+
 function SlowestList({
   stats,
   cells,
@@ -132,17 +136,35 @@ function SlowestList({
   onOpenCell?: (cell: RunCell) => void;
 }) {
   const [metric, setMetric] = useState<TimeMetric>("actual");
+  const [expanded, setExpanded] = useState(false);
   const scope = stats ? cells.filter(cell => cell.deviceId === stats.deviceId) : cells;
-  const measured = scope.some(cell => cell.automationMs !== undefined && cell.status !== "running");
+  const limit = Math.max(scope.length, 1);
+  const actualRows = slowestCases(scope, now, limit, "actual");
+  const automationRows = slowestCases(scope, now, limit, "automation");
   const hasReviews = scope.some(cell => cell.aiTiming?.requests);
+  const aiRows = hasReviews ? slowestCases(scope, now, limit, "ai") : [];
+  if (!actualRows.length) return null;
+  const measured = automationRows.length > 0;
   const sortBy = measured && (metric !== "ai" || hasReviews) ? metric : "actual";
-  const rows = slowestCases(scope, now, 10, sortBy);
-  if (!rows.length) return null;
-  const max = Math.max(...rows.map(row => row.sortMs), 1);
+  const rankedRows = { actual: actualRows, automation: automationRows, ai: aiRows }[sortBy];
+  const actualSlowRows = actualRows.filter(row => row.durationMs > SLOW_CASE_THRESHOLD_MS);
+  const automationSlowRows = automationRows.filter(row => (row.automationMs ?? 0) > SLOW_CASE_THRESHOLD_MS);
+  const slowCells = new Set([...actualSlowRows, ...automationSlowRows].map(row => row.cell));
+  const slowCellCount = slowCells.size;
+  const actualPeak = actualRows[0]?.cell;
+  const automationPeak = automationRows[0]?.cell;
+  const rows = rankedRows;
+  const visibleRows = expanded ? rows : rows.slice(0, COLLAPSED_SLOW_CASE_COUNT);
+  const max = Math.max(...visibleRows.map(row => row.sortMs), 1);
   return (
-    <section className="rds-block" aria-label="慢用例排行">
+    <section className="rds-block" aria-label="慢格与最长耗时">
       <div className="rds-slow-head">
-        <h3 className="rds-block-title">慢用例排行</h3>
+        <h3 className="rds-block-title">
+          慢用例排行
+          <small className="rds-missing">
+            {">"}30 秒 {slowCellCount} 格 · 实际 {actualSlowRows.length} · 自动化 {automationSlowRows.length}
+          </small>
+        </h3>
         {measured && <SegmentedControl
           ariaLabel="慢用例耗时口径"
           items={[
@@ -154,42 +176,73 @@ function SlowestList({
           onChange={id => setMetric(id as TimeMetric)}
         />}
       </div>
-      <ol className="rds-slowest">
-        {rows.map((row, index) => (
-          <li key={`${row.caseId}:${row.deviceId}:${index}`}>
-            <button
+      {rows.length === 0 ? (
+        <p className="rds-missing">当前耗时口径没有可排序的慢格。</p>
+      ) : (
+        <>
+          <ol className="rds-slowest">
+            {visibleRows.map((row, index) => {
+              const attempt = row.cell.attempt ?? 1;
+              const status = runStatus(row.status).label;
+              const actualMarker = row.cell === actualPeak ? "实际峰" : "";
+              const automationMarker = row.cell === automationPeak ? "自动化峰" : "";
+              const secondaryTiming = [
+                sortBy !== "actual" && `实际 ${formatDuration(row.durationMs)}`,
+                sortBy !== "automation" && row.automationMs !== undefined && `自动化 ${formatDuration(row.automationMs)}`,
+              ].filter(Boolean).join(" · ");
+              return (
+                <li key={`${row.caseId}:${row.deviceId}:${attempt}`}>
+                  <button
+                    type="button"
+                    className="rds-slow-row"
+                    onClick={() => onOpenCell?.(row.cell)}
+                    disabled={!onOpenCell}
+                    title={`${row.caseId}${onOpenCell ? " · 打开原尝试" : ""}`}
+                    aria-label={`${row.title}，${deviceName(row.deviceId, devices)}，第 ${attempt} 次，${status}${onOpenCell ? "，打开原尝试" : ""}`}
+                  >
+                    <span className="rds-slow-rank">{index + 1}</span>
+                    <span className="rds-slow-copy">
+                      <strong>{row.title}</strong>
+                      <small>
+                        {deviceName(row.deviceId, devices)} · 第 {attempt} 次 · {status}
+                        {actualMarker && <Badge tone="info">{actualMarker}{row.durationMs > SLOW_CASE_THRESHOLD_MS ? " >30 秒" : ""}</Badge>}
+                        {automationMarker && <Badge tone="info">{automationMarker}{(row.automationMs ?? 0) > SLOW_CASE_THRESHOLD_MS ? " >30 秒" : ""}</Badge>}
+                      </small>
+                    </span>
+                    <span className="rds-slow-track">
+                      <span
+                        className={"rds-slow-fill is-" + row.status}
+                        style={{ width: `${Math.max(2, (row.sortMs / max) * 100)}%` }}
+                      />
+                    </span>
+                    <span className="rds-slow-value">
+                      {formatDuration(row.sortMs)}
+                      {secondaryTiming && <small>{secondaryTiming}</small>}
+                    </span>
+                  </button>
+                </li>
+              );
+            })}
+          </ol>
+          {rows.length > COLLAPSED_SLOW_CASE_COUNT && (
+            <Button
               type="button"
-              className="rds-slow-row"
-              onClick={() => onOpenCell?.(row.cell)}
-              disabled={!onOpenCell}
-              title={row.caseId}
+              variant="ghost"
+              size="sm"
+              aria-expanded={expanded}
+              onClick={() => setExpanded(value => !value)}
             >
-              <span className="rds-slow-rank">{index + 1}</span>
-              <span className="rds-slow-copy">
-                <strong>{row.title}</strong>
-                <small>{deviceName(row.deviceId, devices)}{(row.cell.attempt ?? 1) > 1 && ` · 第 ${row.cell.attempt} 次`}</small>
-              </span>
-              <span className="rds-slow-track">
-                <span
-                  className={"rds-slow-fill is-" + row.status}
-                  style={{ width: `${Math.max(2, (row.sortMs / max) * 100)}%` }}
-                />
-              </span>
-              <span className="rds-slow-value">
-                {formatDuration(row.sortMs)}
-                {sortBy === "actual" && Boolean(row.cell.aiTiming?.requests) && row.automationMs !== undefined && <small>自动化 {formatDuration(row.automationMs)}</small>}
-                {sortBy !== "actual" && Boolean(row.cell.aiTiming?.requests) && <small>实际 {formatDuration(row.durationMs)}</small>}
-              </span>
-            </button>
-          </li>
-        ))}
-      </ol>
+              {expanded ? "收起排行" : `展开全部 ${rows.length} 格`}
+            </Button>
+          )}
+        </>
+      )}
     </section>
   );
 }
 
-/* 耗时分析抽屉：单设备视图（分阶段 + 该设备慢用例）或
-   跨设备总览（按设备执行耗时排序 + 全局慢用例 top10）。 */
+/* 耗时分析抽屉：单设备视图（分阶段 + 该设备慢格）或
+   跨设备总览（按设备执行耗时排序 + 实际与自动化慢格）。 */
 export function DeviceTimingDrawer({
   open,
   deviceId,

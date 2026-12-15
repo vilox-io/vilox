@@ -235,11 +235,13 @@ button.rds-column{
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: var(--s3);
 }
 
 .rds-slow-head .rds-block-title{
   flex: 1;
+  min-width: 0;
 }
 
 @media (max-width: 520px){
@@ -363,6 +365,10 @@ button.rds-slow-row{
 }
 
 .rds-slow-copy small{
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px;
   color: var(--text-muted);
   font-size: 10px;
 }
@@ -471,6 +477,18 @@ button.rds-slow-row{
   font-size: 10px;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+}
+
+@media (max-width: 520px){
+  .rds-slow-head .rds-block-title{
+    flex-basis: 100%;
+  }
+  button.rds-slow-row{
+    grid-template-columns: 20px minmax(0, 1fr) auto;
+  }
+  .rds-slow-track{
+    display: none;
+  }
 }
 
 /* The file-group header sticks directly below the device header. */

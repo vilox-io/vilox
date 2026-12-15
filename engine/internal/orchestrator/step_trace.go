@@ -20,14 +20,16 @@ import (
 // stepOutcome is what one authored operation contributes to steps.jsonl.
 // Value is returned to the worker unchanged; the rest is reporting metadata.
 type stepOutcome struct {
-	Transfers      []rundir.ObservationTransfer
-	Review         *rundir.Review
-	Value          any
-	Assertion      *rundir.Assertion
-	Target         string
-	Err            error
-	Observation    *contracts.Observation
-	RawObservation *providers.RawObservation
+	WaitForReadIdle bool
+	NativeAction    string
+	Transfers       []rundir.ObservationTransfer
+	Review          *rundir.Review
+	Value           any
+	Assertion       *rundir.Assertion
+	Target          string
+	Err             error
+	Observation     *contracts.Observation
+	RawObservation  *providers.RawObservation
 	// CheckedUIObservation is the validated observation that satisfied a
 	// check.ui assertion. Unlike Observation, it does not replace the normal
 	// post-operation evidence capture; it only identifies the assertion input
@@ -57,11 +59,11 @@ func (e stepIndexedError) StepIndex() int {
 
 // beginStep reserves the next step index. Steps are recorded even when the
 // operation fails, so a failed run always names the step that failed.
-func (c *cellRun) beginStep() int {
+func (c *cellRun) beginStep() (int, time.Time) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.nextStep++
-	return c.nextStep
+	return c.nextStep, time.Now()
 }
 
 func (c *cellRun) recordStep(ctx context.Context, index int, operation string, started time.Time, outcome stepOutcome) error {
@@ -79,6 +81,7 @@ func (c *cellRun) recordStep(ctx context.Context, index int, operation string, s
 		Review:         outcome.Review,
 		Index:          index,
 		Action:         operation,
+		NativeAction:   outcome.NativeAction,
 		Target:         outcome.Target,
 		StartedAt:      started.UTC().Format(time.RFC3339Nano),
 		Status:         status,
@@ -86,13 +89,15 @@ func (c *cellRun) recordStep(ctx context.Context, index int, operation string, s
 		Assertion:      outcome.Assertion,
 		AttachmentType: outcome.AttachmentType,
 	}
-	step.DurationMs = time.Since(started).Milliseconds()
+	finished := time.Now()
 	if status != rundir.StatusCancelled && (status == rundir.StatusFailed || outcome.Assertion != nil) {
-		operationMs := step.DurationMs
+		operationMs := finished.Sub(started).Milliseconds()
 		c.saveStepEvidence(ctx, &step, outcome)
-		step.DurationMs = time.Since(started).Milliseconds()
-		step.EvidenceTiming.DurationMs = step.DurationMs - operationMs
+		finished = time.Now()
+		step.EvidenceTiming.DurationMs = finished.Sub(started).Milliseconds() - operationMs
 	}
+	step.DurationMs = finished.Sub(started).Milliseconds()
+	step.FinishedAt = finished.UTC().Format(time.RFC3339Nano)
 	if err := c.cell.Step(step); err != nil {
 		c.cell.MarkEvidenceIncomplete()
 		slog.Error("write run step", "runId", c.runID, "caseId", c.cell.CaseID(), "deviceId", c.device.DeviceID, "error", err)
@@ -176,7 +181,7 @@ func (c *cellRun) saveStepEvidence(ctx context.Context, step *rundir.Step, outco
 			observation.Screenshot, _, shotErr = c.o.Evidence.ReadOwned(ctx, original.ScreenshotRef, c.workspaceID)
 		}
 	} else {
-		observation, captureErr = c.captureStepEvidence(ctx)
+		observation, captureErr = c.captureStepEvidence(ctx, outcome.WaitForReadIdle)
 	}
 	if captureErr != nil && outcome.CheckedUIObservation != nil {
 		step.EvidenceTiming.Source = "checkedTree"
@@ -192,10 +197,12 @@ func (c *cellRun) saveStepEvidence(ctx context.Context, step *rundir.Step, outco
 	}
 }
 
-func (c *cellRun) captureStepEvidence(ctx context.Context) (providers.RawObservation, error) {
+func (c *cellRun) captureStepEvidence(ctx context.Context, wait bool) (providers.RawObservation, error) {
 	captureCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
-	_, raw, err := c.observeUIFrame(captureCtx, false)
+	// The SDK can still own the slot after the client stopped waiting for
+	// headers. Wait for release within the evidence budget, then capture once.
+	_, raw, err := c.observeUIFrame(captureCtx, providers.CaptureOptions{WaitForReadIdle: wait})
 	return raw, err
 }
 

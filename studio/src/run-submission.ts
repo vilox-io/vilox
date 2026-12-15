@@ -26,6 +26,8 @@ export type RunSummary = GeneratedRunSummary;
 export type RunPlan = GeneratedRun;
 
 export interface RunAssertion {
+  matcher?: string;
+  negated?: boolean;
   id?: string;
   kind?: string;
   rejectedStep?: number;
@@ -35,8 +37,10 @@ export interface RunAssertion {
 }
 
 export interface RunStep {
+  nativeAction?: string;
+  finishedAt?: string;
   transfers?: {
-    stage: "headers" | "headersStalled" | "body" | "bodyStalled" | "decode" | "complete";
+    stage: "headers" | "headersStalled" | "body" | "bodyStalled" | "decode" | "complete" | "waitExpired";
     waitMs: number;
     readMs: number;
     receivedBytes: number;

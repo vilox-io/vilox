@@ -58,7 +58,9 @@ func (c *cellRun) readFrame(ctx context.Context, projection contracts.Observatio
 				ReceivedBytes: raw.ResponseBytes, ExpectedBytes: raw.ResponseLength,
 			})
 		}
-		if c.cell != nil && c.cell.Run() != nil && raw.ResponseStage != "headers" && raw.ResponseStage != "headersStalled" {
+		hasBody := raw.ResponseStage != "headers" && raw.ResponseStage != "headersStalled" &&
+			(raw.ResponseStage != "waitExpired" || raw.ResponseLength != 0)
+		if c.cell != nil && c.cell.Run() != nil && hasBody {
 			c.cell.Run().RecordTiming(c.device.DeviceID, rundir.TimingResponseRead, raw.ResponseReadMs)
 		}
 	}
@@ -155,8 +157,8 @@ func (c *cellRun) publishObservation(observation contracts.Observation, raw prov
 
 // Internal frames need the same validation and Studio coordinates as public
 // observations, but no reusable handle or temporary evidence files.
-func (c *cellRun) observeUIFrame(ctx context.Context, keyboard bool) (contracts.Observation, providers.RawObservation, error) {
-	raw, err := c.readFrame(ctx, contracts.ObserveCombined, providers.CaptureOptions{Keyboard: keyboard})
+func (c *cellRun) observeUIFrame(ctx context.Context, options providers.CaptureOptions) (contracts.Observation, providers.RawObservation, error) {
+	raw, err := c.readFrame(ctx, contracts.ObserveCombined, options)
 	if err == nil {
 		err = providers.ValidateObservation(raw, c.device)
 	}
@@ -322,7 +324,7 @@ func (c *cellRun) pollUI(parent context.Context, params map[string]any, matcher 
 	ctx := parent
 	if timeout > 0 {
 		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(parent, timeout)
+		ctx, cancel = context.WithTimeoutCause(parent, timeout, providers.ErrObservationWaitDeadline)
 		defer cancel()
 	}
 	selector := params["selector"]
@@ -338,7 +340,7 @@ func (c *cellRun) pollUI(parent context.Context, params map[string]any, matcher 
 		if assertion == nil {
 			observation, readErr = c.observeCondition(ctx, matcher, selector)
 		} else {
-			observation, raw, readErr = c.observeUIFrame(ctx, matcher == "keyboardVisible")
+			observation, raw, readErr = c.observeUIFrame(ctx, providers.CaptureOptions{Keyboard: matcher == "keyboardVisible"})
 		}
 		if readErr != nil {
 			if timeout > 0 && settleObservationConflict(ctx, deadline, readErr) == nil {
@@ -394,7 +396,8 @@ func (c *cellRun) pollUI(parent context.Context, params map[string]any, matcher 
 	// evaluated, settled frame can supply that proof. Preserve the provider's
 	// original error if the first read failed or its own budget expired.
 	parentErr := uiContextError(parent)
-	budgetExpired := errors.Is(readErr, context.DeadlineExceeded) && uiContextError(ctx) == context.DeadlineExceeded
+	budgetExpired := errors.Is(readErr, providers.ErrObservationWaitDeadline) && uiContextError(ctx) == context.DeadlineExceeded
+	outcome.WaitForReadIdle = budgetExpired
 	switch {
 	case parentErr != nil:
 		outcome.Err = parentErr

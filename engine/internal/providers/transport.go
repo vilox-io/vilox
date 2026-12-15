@@ -53,6 +53,12 @@ type TransportError struct {
 	Cause   error
 }
 
+// ErrObservationWaitDeadline is the cause a waiting operation attaches to its
+// positive condition budget. The wrapped deadline keeps errors.Is compatible
+// with ordinary timeout handling while letting transport distinguish that
+// deliberate wait boundary from peer damage and independent cancellation.
+var ErrObservationWaitDeadline = fmt.Errorf("OBSERVATION_WAIT_DEADLINE: %w", context.DeadlineExceeded)
+
 // ProtocolError means the carrier returned a response that violates the native
 // contract. Reconnecting cannot turn that response into missing optional data.
 type ProtocolError struct {
@@ -243,7 +249,11 @@ func (a *Agent) Call(ctx context.Context, method string, in, out any) error {
 			if errors.As(err, &transport) {
 				attributes = append(attributes, "transportWritten", transport.Written)
 			}
-			slog.WarnContext(ctx, "Native read failed", attributes...)
+			if errors.Is(err, ErrObservationWaitDeadline) {
+				slog.DebugContext(ctx, "Condition deadline ended native read", attributes...)
+			} else {
+				slog.WarnContext(ctx, "Native read failed", attributes...)
+			}
 			return observationFailure(code, err)
 		}
 		if method == "act" || method == "execute" {
@@ -259,7 +269,7 @@ func (a *Agent) Call(ctx context.Context, method string, in, out any) error {
 		}
 		return err
 	}
-	if err := ctx.Err(); err != nil {
+	if err := context.Cause(ctx); err != nil {
 		return fail(observationTransportFailed, &TransportError{Cause: err})
 	}
 	a.mu.Lock()
@@ -347,7 +357,9 @@ func (a *Agent) Call(ctx context.Context, method string, in, out any) error {
 	resp, e := client.Do(r)
 	if progress != nil {
 		observation.ResponseWaitMs = time.Since(requested).Milliseconds()
-		if e != nil && context.Cause(ctx) == stalled {
+		if e != nil && errors.Is(context.Cause(ctx), ErrObservationWaitDeadline) {
+			observation.ResponseStage = "waitExpired"
+		} else if e != nil && context.Cause(ctx) == stalled {
 			observation.ResponseStage = "headersStalled"
 		}
 	}
@@ -399,7 +411,9 @@ func (a *Agent) Call(ctx context.Context, method string, in, out any) error {
 		progress.Stop()
 		observation.ResponseReadMs = readMs
 		observation.ResponseBytes = int64(len(body))
-		if context.Cause(ctx) == stalled {
+		if errors.Is(context.Cause(ctx), ErrObservationWaitDeadline) {
+			observation.ResponseStage = "waitExpired"
+		} else if context.Cause(ctx) == stalled {
 			observation.ResponseStage = "bodyStalled"
 		}
 	}
@@ -905,6 +919,10 @@ func (r *AgentRegistry) OpenSession(ctx context.Context, d contracts.Device) (co
 // retry loop: an in-flight SDK call has no alternative completion channel once
 // its caller is gone.
 func (r *AgentRegistry) DrainSession(ctx context.Context, d contracts.Device) error {
+	return r.waitSession(ctx, d, "stopping", "stopped")
+}
+
+func (r *AgentRegistry) waitSession(ctx context.Context, d contracts.Device, pending, done string) error {
 	agent, err := r.Get(d)
 	if err != nil {
 		return err
@@ -920,9 +938,9 @@ func (r *AgentRegistry) DrainSession(ctx context.Context, d contracts.Device) er
 			return errors.New("NATIVE_SESSION_CHANGED")
 		}
 		switch status.State {
-		case "stopped":
+		case done:
 			return nil
-		case "stopping":
+		case pending:
 		default:
 			return errors.New("NATIVE_SESSION_STATUS_INVALID")
 		}
@@ -935,6 +953,11 @@ func (r *AgentRegistry) DrainSession(ctx context.Context, d contracts.Device) er
 }
 
 func (r *AgentRegistry) Observe(ctx context.Context, d contracts.Device, projection contracts.ObservationProjection, options CaptureOptions) (RawObservation, error) {
+	if options.WaitForReadIdle {
+		if err := r.waitSession(ctx, d, "running", "idle"); err != nil {
+			return RawObservation{}, err
+		}
+	}
 	// Reads are idempotent, so a runner proven dead justifies exactly one
 	// transparent retry against the rebuilt session. Callers inside a run
 	// still reject the retried frame at session validation — their evidence

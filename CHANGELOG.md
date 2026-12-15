@@ -3,6 +3,8 @@
 ## 0.3.0
 
 - Manage workspace storage and removal, inspect per-device timing and compare run outcomes in Studio.
+- Find slow cases and jump to the exact attempt and action. Inspect overlapping steps, Web assertions and the time spent waiting for evidence.
+- Keep passive Android gesture bars out of the app tree and reuse the initial HarmonyOS editor snapshot before typing.
 - Open Vilox Agent on Android, iOS and HarmonyOS to see the installed version and setup guidance. Android keeps a shortcut to battery settings.
 - Let local UI tests opt out of workspace proxy setup with `network.proxyOptional`. A device batch shares one proxy when any test needs capture or a mock scene is active.
 - Align landscape screenshots and tap verification on iPhone. Surface system alerts recorded at a failed step.

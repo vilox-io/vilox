@@ -174,25 +174,26 @@ func (o *Orchestrator) checkWeb(ctx context.Context, c *cellRun, params map[stri
 	id := getString(params, "obligationId")
 	matcher := getString(params, "matcher")
 	expected := params["expected"]
+	negated, _ := params["negated"].(bool)
 	assertion := rundirAssertion(id, "web", expected, "")
+	assertion.Matcher = matcher
+	assertion.Negated = negated
 	timeout := durationParam(params, 10*time.Second)
 	deadline := time.Now().Add(timeout)
 	for {
 		inspection := o.webOperation(ctx, c, "web.inspect", map[string]any{"contextId": params["contextId"], "selector": params["selector"]})
 		if inspection.Err != nil {
+			assertion.Actual = "DOM inspection unavailable"
 			return stepOutcome{Assertion: assertion, Err: inspection.Err}
 		}
 		view, _ := inspection.Value.(contracts.WebInspection)
-		matched, known := webMatches(view, matcher, expected)
-		if negated, _ := params["negated"].(bool); negated && known {
-			matched = !matched
-		}
-		assertion.Actual = webActual(view)
-		if known && matched {
+		fact := webMatch(view, matcher, expected, negated)
+		assertion.Actual = fact.actual
+		if fact.known && fact.matched {
 			return stepOutcome{Assertion: assertion, Value: map[string]any{"status": "pass", "obligationId": id}}
 		}
 		if time.Now().After(deadline) {
-			if !known {
+			if !fact.known {
 				return stepOutcome{Assertion: assertion, Err: errors.New("ASSERTION_UNVERIFIED: DOM facts unavailable")}
 			}
 			return stepOutcome{Assertion: assertion, Err: errors.New("ASSERTION_FAILED: DOM did not satisfy the expectation")}
@@ -205,55 +206,82 @@ func (o *Orchestrator) checkWeb(ctx context.Context, c *cellRun, params map[stri
 	}
 }
 
-func webActual(view contracts.WebInspection) string {
-	if !view.Complete {
-		return "incomplete DOM"
-	}
-	if len(view.Elements) == 1 {
-		return view.Elements[0].Text
-	}
-	return fmt.Sprintf("elements=%d", view.Total)
+type webMatchFact struct {
+	matched bool
+	known   bool
+	actual  string
 }
 
-func webMatches(view contracts.WebInspection, matcher string, expected any) (bool, bool) {
+func webMatch(view contracts.WebInspection, matcher string, expected any, negated bool) webMatchFact {
+	result := func(matched, known bool, actual string) webMatchFact {
+		if negated && known {
+			matched = !matched
+		}
+		return webMatchFact{matched: matched, known: known, actual: actual}
+	}
 	if !view.Complete {
-		return false, false
+		return result(false, false, "incomplete DOM")
 	}
 	if matcher == "count" {
 		value, ok := contracts.JSONInteger(expected)
-		return ok && view.Total == value, ok
+		return result(ok && view.Total == value, ok, fmt.Sprintf("%d", view.Total))
 	}
 	if matcher == "hidden" && view.Total == 0 {
-		return true, true
+		return result(true, true, "true")
 	}
 	if view.Total != 1 || len(view.Elements) != 1 {
-		return false, false
+		actual := "element unavailable"
+		if view.Total == 0 {
+			actual = "0"
+		} else if view.Total > 1 {
+			actual = fmt.Sprintf("%d", view.Total)
+		}
+		return result(false, false, actual)
 	}
 	element := view.Elements[0]
 	switch matcher {
 	case "visible":
 		value, ok := expected.(bool)
-		return ok && element.Visible == value, ok
+		return result(ok && element.Visible == value, ok, fmt.Sprintf("%t", element.Visible))
 	case "hidden":
-		return !element.Visible, true
+		return result(!element.Visible, true, fmt.Sprintf("%t", !element.Visible))
 	case "text":
 		value, ok := expected.(string)
-		return ok && element.TextComplete && strings.Join(strings.Fields(element.Text), " ") == strings.Join(strings.Fields(value), " "), ok && element.TextComplete
+		if !element.TextComplete {
+			return result(false, false, "text incomplete")
+		}
+		matched := ok && strings.Join(strings.Fields(element.Text), " ") == strings.Join(strings.Fields(value), " ")
+		return result(matched, ok, webFormActual(element, element.Text))
 	case "value":
 		value, ok := expected.(string)
-		return ok && element.ValueAvailable && element.Value != nil && *element.Value == value, ok && element.ValueAvailable && element.Value != nil
+		if !element.ValueAvailable || element.Value == nil {
+			return result(false, false, "value unavailable")
+		}
+		matched := ok && *element.Value == value
+		return result(matched, ok, webFormActual(element, *element.Value))
 	case "enabled":
 		value, ok := expected.(bool)
-		return ok && element.Enabled == value, ok
+		return result(ok && element.Enabled == value, ok, fmt.Sprintf("%t", element.Enabled))
 	case "editable":
 		value, ok := expected.(bool)
-		return ok && element.Editable == value, ok
+		return result(ok && element.Editable == value, ok, fmt.Sprintf("%t", element.Editable))
 	case "focused":
 		value, ok := expected.(bool)
-		return ok && element.Focused == value, ok
+		return result(ok && element.Focused == value, ok, fmt.Sprintf("%t", element.Focused))
 	case "checked":
 		value, ok := expected.(bool)
-		return ok && element.Checked != nil && *element.Checked == value, ok && element.Checked != nil
+		if element.Checked == nil {
+			return result(false, false, "checked unavailable")
+		}
+		return result(ok && *element.Checked == value, ok, fmt.Sprintf("%t", *element.Checked))
 	}
-	return false, false
+	return result(false, false, "matcher unavailable")
+}
+
+func webFormActual(element contracts.WebElement, value string) string {
+	tag := strings.ToLower(strings.TrimSpace(element.Tag))
+	if element.Editable || tag == "input" || tag == "textarea" || tag == "select" {
+		return "[protected]"
+	}
+	return value
 }

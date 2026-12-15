@@ -835,6 +835,14 @@ function LogsView({ workspace, runId, cell }: { workspace: string; runId: string
   if (!file.text && recording.status !== "failed") {
     if (cell.status === "running") return <EmptyState title="等待设备输出日志" />;
     if (recording.status === "recorded") return <EmptyState title="当前归档中没有日志文件" />;
+    if (recording.status === "empty") {
+      const reasons: Record<string, string> = {
+        DEVICE_LOG_STREAM_NO_OUTPUT: "整批运行期间，设备日志流没有输出。",
+        DEVICE_LOG_TIMESTAMP_MISSING: "日志缺少可识别的时间戳，无法归属到具体用例。",
+        DEVICE_LOG_NO_RECORDS_IN_WINDOW: "设备有日志输出，这次执行的时间范围内没有匹配记录。",
+      };
+      return <EmptyState title="此格没有设备日志" description={reasons[recording.reason ?? ""]} />;
+    }
     return <EmptyState title="此格没有采集到设备日志" />;
   }
   return <>

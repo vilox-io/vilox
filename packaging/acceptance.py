@@ -1,5 +1,6 @@
-"""Produce and check the public summary of a release candidate's Lab run."""
+"""Produce, check, and audit the public evidence from a release candidate's Lab run."""
 import argparse
+from collections import Counter
 from datetime import datetime
 import json
 import os
@@ -18,6 +19,7 @@ BASELINE_MS = {
 }
 ROLES = set(BASELINE_MS)
 LAB = Path(__file__).resolve().parents[1] / "lab"
+AUDIT_THRESHOLDS = {"attemptMs": 30000, "automationActionMs": 5000}
 
 
 def collect(runtime):
@@ -41,6 +43,378 @@ def distribution(samples):
     values = sorted(samples)
     return {"count": len(values), "p50Ms": values[(len(values)-1)//2],
             "p95Ms": values[(95*len(values)-1)//100], "maxMs": values[-1]}
+
+
+def audit_json(path):
+    try:
+        value = json.loads(path.read_text())
+    except (OSError, UnicodeError, json.JSONDecodeError):
+        raise SystemExit("Lab audit input is not readable JSON")
+    if not isinstance(value, dict):
+        raise SystemExit("Lab audit input must contain a JSON object")
+    return value
+
+
+def audit_path(root, *parts):
+    path = (root / Path(*parts)).resolve()
+    if root.resolve() not in path.parents:
+        raise SystemExit("Lab run evidence contains an unsafe path")
+    return path
+
+
+def audit_devices(run):
+    rows = (run.get("snapshot") or {}).get("devices")
+    if not isinstance(rows, list):
+        raise SystemExit("Lab run snapshot has no devices")
+    devices = {}
+    for row in rows:
+        if not isinstance(row, dict) or not all(isinstance(row.get(key), str) and row[key]
+                                                  for key in ("deviceId", "platform", "kind")):
+            raise SystemExit("Lab run snapshot contains an invalid device")
+        role = f'{row["platform"]}/{row["kind"]}'
+        if row["deviceId"] in devices or role in devices.values():
+            raise SystemExit("Lab run snapshot contains duplicate device roles")
+        devices[row["deviceId"]] = role
+    return devices
+
+
+def audit_cell_key(cell):
+    if not isinstance(cell, dict) or not isinstance(cell.get("caseId"), str) or not cell["caseId"]:
+        raise SystemExit("Lab result contains an invalid cell")
+    if not isinstance(cell.get("deviceId"), str) or not isinstance(cell.get("attempt"), int) or cell["attempt"] < 1:
+        raise SystemExit("Lab result cell has no attempt identity")
+    return cell["caseId"], cell["deviceId"], cell["attempt"]
+
+
+def audit_error_code(value):
+    if not isinstance(value, str):
+        return None
+    try:
+        value = json.loads(value) if value.startswith('"') else value
+    except json.JSONDecodeError:
+        pass
+    match = re.match(r"[A-Z][A-Z0-9_]{2,}", value.strip()) if isinstance(value, str) else None
+    return match.group(0) if match else None
+
+
+def audit_automation_type(step):
+    native = step.get("nativeAction")
+    if isinstance(native, str) and native:
+        return native
+    action = step.get("action")
+    return action if isinstance(action, str) and action else None
+
+
+def audit_step_ms(step):
+    duration = step.get("durationMs")
+    if not isinstance(duration, int) or duration < 0:
+        return None
+    review = step.get("review") if isinstance(step.get("review"), dict) else {}
+    evidence = step.get("evidenceTiming") if isinstance(step.get("evidenceTiming"), dict) else {}
+    model_ms = review.get("durationMs") if isinstance(review.get("durationMs"), int) and review["durationMs"] >= 0 else 0
+    evidence_ms = evidence.get("durationMs") if isinstance(evidence.get("durationMs"), int) and evidence["durationMs"] >= 0 else 0
+    automation_ms = max(duration - model_ms, 0)
+    return automation_ms, max(automation_ms - evidence_ms, 0), model_ms, evidence_ms
+
+
+def audit_steps(run_dir, cell):
+    path = audit_path(run_dir, cell["caseId"], cell["deviceId"], "attempts", f'{cell["attempt"]:03d}', "steps.jsonl")
+    steps, issues = [], []
+    try:
+        lines = path.read_text().splitlines()
+    except FileNotFoundError:
+        lines = []
+        issues.append({"kind": "missingSteps"})
+    except (OSError, UnicodeError):
+        lines = []
+        issues.append({"kind": "unreadableSteps"})
+    for line_number, line in enumerate(lines, 1):
+        if not line.strip():
+            continue
+        try:
+            step = json.loads(line)
+            if not isinstance(step, dict):
+                raise ValueError
+            steps.append(step)
+        except (json.JSONDecodeError, ValueError):
+            issues.append({"kind": "invalidStep", "line": line_number})
+
+    failed = {step["index"]: step for step in steps
+              if isinstance(step.get("index"), int) and (step.get("status") != "passed" or step.get("error"))}
+    paired = {}
+    for step in steps:
+        assertion = step.get("assertion")
+        if not isinstance(assertion, dict) or assertion.get("kind") != "rejection" or step.get("status") != "passed":
+            continue
+        rejected = assertion.get("rejectedStep")
+        original = failed.get(rejected)
+        expected, actual = audit_error_code(assertion.get("expected")), audit_error_code(assertion.get("actual"))
+        error = audit_error_code(original.get("error")) if original else None
+        if (original and original.get("status") == "failed" and rejected < step["index"]
+                and original.get("attempt") == step.get("attempt") == cell["attempt"]
+                and expected and expected == actual == error):
+            paired[rejected] = {"stepIndex": step.get("index"), "assertionId": assertion.get("id")}
+    errors = [{
+        "stepIndex": index, "operation": step.get("action"), "actionType": audit_automation_type(step),
+        "errorCode": audit_error_code(step.get("error")) or "UNCLASSIFIED_ERROR",
+        "classification": "expectedRejection" if index in paired else "unexpectedError",
+        "rejectedBy": paired.get(index),
+    } for index, step in sorted(failed.items())]
+
+    automation_ms, operation_ms, slow, excluded, maximum = [], [], [], [], None
+    total_model_ms, total_evidence_ms = 0, 0
+    errors_by_index = {error["stepIndex"]: error for error in errors}
+    for step in steps:
+        action_type, measured = audit_automation_type(step), audit_step_ms(step)
+        review = step.get("review")
+        if isinstance(review, dict) and isinstance(review.get("durationMs"), int) and review["durationMs"] >= 0:
+            total_model_ms += review["durationMs"]
+        evidence = step.get("evidenceTiming")
+        if isinstance(evidence, dict) and isinstance(evidence.get("durationMs"), int) and evidence["durationMs"] >= 0:
+            total_evidence_ms += evidence["durationMs"]
+        if action_type is None or measured is None:
+            continue
+        step_automation_ms, step_operation_ms, step_model_ms, step_evidence_ms = measured
+        row = {"stepIndex": step.get("index"), "operation": step.get("action"), "actionType": action_type,
+               "automationMs": step_automation_ms, "operationMs": step_operation_ms,
+               "modelMs": step_model_ms, "evidenceMs": step_evidence_ms}
+        error = errors_by_index.get(step.get("index"))
+        if error:
+            error.update({"automationMs": step_automation_ms, "operationMs": step_operation_ms,
+                          "modelMs": step_model_ms, "evidenceMs": step_evidence_ms})
+        if error and error["classification"] == "expectedRejection":
+            excluded.append(row)
+            continue
+        automation_ms.append(step_automation_ms)
+        operation_ms.append(step_operation_ms)
+        if maximum is None or step_automation_ms > maximum["automationMs"]:
+            maximum = row
+        if step_automation_ms > AUDIT_THRESHOLDS["automationActionMs"]:
+            slow.append(row)
+    return {
+        "count": len(steps), "issues": issues,
+        "actions": {"automationMs": distribution(automation_ms), "operationMs": distribution(operation_ms)},
+        "slowActions": slow, "excludedExpectedRejectionActions": excluded, "maxAction": maximum,
+        "errors": errors, "modelMs": total_model_ms, "evidenceMs": total_evidence_ms,
+    }
+
+
+def audit_log(run_dir, cell):
+    path = audit_path(run_dir, cell["caseId"], cell["deviceId"], "attempts", f'{cell["attempt"]:03d}', "device-log-status.json")
+    if not path.is_file():
+        return {"status": "missing"}
+    try:
+        value = json.loads(path.read_text())
+    except (OSError, UnicodeError, json.JSONDecodeError):
+        return {"status": "invalid"}
+    if not isinstance(value, dict) or not isinstance(value.get("status"), str):
+        return {"status": "invalid"}
+    return {"status": value["status"], "reason": audit_error_code(value.get("reason"))}
+
+
+def audit_attempt(run_dir, cell):
+    steps = audit_steps(run_dir, cell)
+    duration, automation = cell.get("durationMs"), cell.get("automationMs")
+    if not isinstance(automation, int) and isinstance(duration, int):
+        ai = cell.get("aiTiming")
+        model_ms = ai.get("durationMs") if isinstance(ai, dict) else None
+        if not isinstance(model_ms, int):
+            model_ms = steps.get("modelMs", 0)
+        automation = max(duration - model_ms, 0)
+    # Evidence from one step can overlap another operation. Only split it at step scope.
+    return {"attempt": cell["attempt"], "status": cell.get("status"), "durationMs": duration,
+            "automationMs": automation, **steps, "log": audit_log(run_dir, cell)}
+
+
+def audit_timings(run_dir, devices):
+    path = audit_path(run_dir, "timings.json")
+    if not path.is_file():
+        return {}
+    try:
+        rows = json.loads(path.read_text())
+    except (OSError, UnicodeError, json.JSONDecodeError):
+        return {}
+    if not isinstance(rows, list):
+        return {}
+    phases = {role: {} for role in devices.values()}
+    for row in rows:
+        if not isinstance(row, dict) or row.get("deviceId") not in devices or not isinstance(row.get("phase"), str):
+            continue
+        raw_samples = row.get("samplesMs")
+        samples = [sample for sample in raw_samples if isinstance(sample, int) and sample >= 0] \
+            if isinstance(raw_samples, list) else []
+        stats = distribution(samples)
+        if isinstance(row.get("durationMs"), int):
+            stats["totalMs"] = row["durationMs"]
+        phases[devices[row["deviceId"]]][row["phase"]] = stats
+    return phases
+
+
+def audit_change(current, baseline):
+    current_ms, baseline_ms = current.get("maxMs"), (baseline or {}).get("maxMs")
+    if not isinstance(current_ms, int) or not isinstance(baseline_ms, int):
+        return {"comparable": False}
+    delta = current_ms - baseline_ms
+    return {"comparable": True, "baselineMaxMs": baseline_ms, "deltaMaxMs": delta,
+            "changePercent": round(delta * 100 / baseline_ms, 2) if baseline_ms else None}
+
+
+def audit_cells(run_dir, cells, devices, matrix=None):
+    groups = {}
+    for cell in cells:
+        case_id, device_id, _ = audit_cell_key(cell)
+        if device_id not in devices:
+            raise SystemExit("Lab result cell refers to an unknown device")
+        groups.setdefault((case_id, devices[device_id], device_id), []).append(audit_attempt(run_dir, cell))
+    result = []
+    for (case_id, role, device_id), attempts in groups.items():
+        durations = [attempt["durationMs"] for attempt in attempts if isinstance(attempt["durationMs"], int)]
+        automation = [attempt["automationMs"] for attempt in attempts if isinstance(attempt["automationMs"], int)]
+        info = matrix.get((case_id, device_id), {}) if matrix is not None else {}
+        statuses = Counter(attempt["status"] for attempt in attempts if isinstance(attempt["status"], str))
+        maximum = max((attempt["maxAction"] for attempt in attempts if attempt["maxAction"]),
+                      key=lambda item: item["automationMs"], default=None)
+        result.append({
+            "caseId": case_id, "deviceRole": role,
+            "status": info.get("status") or (statuses.most_common(1)[0][0] if statuses else None),
+            "attemptsPlanned": info.get("attempts"), "passedAttempts": info.get("passedAttempts"),
+            "evidenceIncomplete": bool(info.get("evidenceIncomplete")),
+            "durationMs": distribution(durations), "automationMs": distribution(automation),
+            "maxAction": maximum, "attempts": attempts,
+        })
+    return result
+
+
+def audit_run(args):
+    report = audit_json(args.report)
+    run, result, matrix = report.get("run"), report.get("result"), report.get("matrix")
+    if not isinstance(run, dict) or not isinstance(result, dict) or not isinstance(matrix, list):
+        raise SystemExit("Lab report must contain run, result, and matrix")
+    raw_run = audit_json(args.run_dir / "run.json")
+    raw_result = audit_json(args.run_dir / "result.json")
+    run_ids = {run.get("runId"), result.get("runId"), raw_run.get("runId"), raw_result.get("runId")}
+    if len(run_ids) != 1 or not isinstance(next(iter(run_ids)), str):
+        raise SystemExit("Lab report and raw run have different run IDs")
+    devices = audit_devices(run)
+    if devices != audit_devices(raw_run):
+        raise SystemExit("Lab report and raw run disagree on device roles")
+    cells, raw_cells = result.get("cells"), raw_result.get("cells")
+    if not isinstance(cells, list) or not isinstance(raw_cells, list):
+        raise SystemExit("Lab result has no attempt cells")
+    raw_by_key = {audit_cell_key(cell): cell for cell in raw_cells}
+    if len(raw_by_key) != len(raw_cells):
+        raise SystemExit("Raw result contains duplicate attempt cells")
+    if len(cells) != len(raw_cells) or {audit_cell_key(cell) for cell in cells} != set(raw_by_key):
+        raise SystemExit("Lab report and raw run cover different attempts")
+    for cell in cells:
+        raw = raw_by_key.get(audit_cell_key(cell))
+        if not raw or (cell.get("status"), cell.get("durationMs")) != (raw.get("status"), raw.get("durationMs")):
+            raise SystemExit("Lab report and raw run disagree on an attempt")
+    if not all(isinstance(cell, dict) for cell in matrix):
+        raise SystemExit("Lab matrix contains an invalid cell")
+    matrix = {(cell.get("caseId"), cell.get("deviceId")): cell for cell in matrix}
+    if len(matrix) != len(report["matrix"]) or \
+            set(matrix) != {(cell["caseId"], cell["deviceId"]) for cell in cells}:
+        raise SystemExit("Lab matrix does not cover the report attempts")
+
+    current = audit_cells(args.run_dir, cells, devices, matrix)
+    current_phases = audit_timings(args.run_dir, devices)
+    changed_devices = []
+    baseline = baseline_groups = baseline_phases = None
+    if args.baseline:
+        baseline = audit_json(args.baseline / "run.json")
+        baseline_result = audit_json(args.baseline / "result.json")
+        if baseline.get("runId") != baseline_result.get("runId") or not isinstance(baseline_result.get("cells"), list):
+            raise SystemExit("Baseline raw run has no matching result")
+        baseline_devices = audit_devices(baseline)
+        changed_devices = sorted(role for device_id, role in devices.items()
+                                 if role in baseline_devices.values() and baseline_devices.get(device_id) != role)
+        baseline_groups = audit_cells(args.baseline, baseline_result["cells"], baseline_devices)
+        baseline_phases = audit_timings(args.baseline, baseline_devices)
+        baseline_by_key = {(row["caseId"], row["deviceRole"]): row for row in baseline_groups}
+        for row in current:
+            reference = None if row["deviceRole"] in changed_devices else baseline_by_key.get((row["caseId"], row["deviceRole"]))
+            row["baseline"] = reference and {
+                "durationMs": reference["durationMs"], "automationMs": reference["automationMs"],
+                "maxAction": reference["maxAction"],
+            }
+            row["change"] = {
+                "durationMs": audit_change(row["durationMs"], reference and reference["durationMs"]),
+                "automationMs": audit_change(row["automationMs"], reference and reference["automationMs"]),
+            }
+    else:
+        for row in current:
+            row["baseline"], row["change"] = None, None
+
+    roles = {}
+    for role in sorted(set(devices.values())):
+        rows = [row for row in current if row["deviceRole"] == role]
+        attempts = [attempt for row in rows for attempt in row["attempts"]]
+        stats = {
+            "cells": len(rows), "attempts": len(attempts),
+            "durationMs": distribution([attempt["durationMs"] for attempt in attempts if isinstance(attempt["durationMs"], int)]),
+            "automationMs": distribution([attempt["automationMs"] for attempt in attempts if isinstance(attempt["automationMs"], int)]),
+            "maxAction": max((row["maxAction"] for row in rows if row["maxAction"]),
+                             key=lambda item: item["automationMs"], default=None),
+            "phases": current_phases.get(role, {}),
+            "logs": dict(Counter(attempt["log"]["status"] for attempt in attempts)),
+        }
+        if baseline_groups is not None and role not in changed_devices:
+            base_rows = [row for row in baseline_groups if row["deviceRole"] == role]
+            base_attempts = [attempt for row in base_rows for attempt in row["attempts"]]
+            reference = {
+                "durationMs": distribution([attempt["durationMs"] for attempt in base_attempts
+                                            if isinstance(attempt["durationMs"], int)]),
+                "automationMs": distribution([attempt["automationMs"] for attempt in base_attempts
+                                              if isinstance(attempt["automationMs"], int)]),
+                "maxAction": max((row["maxAction"] for row in base_rows if row["maxAction"]),
+                                 key=lambda item: item["automationMs"], default=None),
+                "phases": (baseline_phases or {}).get(role, {}),
+                "logs": dict(Counter(attempt["log"]["status"] for attempt in base_attempts)),
+            }
+            stats["baseline"] = reference
+            stats["change"] = {
+                "durationMs": audit_change(stats["durationMs"], reference["durationMs"]),
+                "automationMs": audit_change(stats["automationMs"], reference["automationMs"]),
+            }
+        else:
+            stats["baseline"] = stats["change"] = None
+        roles[role] = stats
+
+    hotspots, matched = [], 0
+    expected_errors = 0
+    for row in current:
+        if row["baseline"]:
+            matched += 1
+        for attempt in row["attempts"]:
+            expected_errors += sum(error["classification"] == "expectedRejection" for error in attempt["errors"])
+            if isinstance(attempt["durationMs"], int) and attempt["durationMs"] > AUDIT_THRESHOLDS["attemptMs"]:
+                hotspots.append({"kind": "attemptDuration", "blocking": False, "caseId": row["caseId"],
+                                 "deviceRole": row["deviceRole"], "attempt": attempt["attempt"],
+                                 "durationMs": attempt["durationMs"]})
+            for action in attempt["slowActions"]:
+                hotspots.append({"kind": "automationAction", "blocking": False, "caseId": row["caseId"],
+                                 "deviceRole": row["deviceRole"], "attempt": attempt["attempt"], **action})
+    hotspots.sort(key=lambda item: item.get("automationMs", item.get("durationMs", 0)), reverse=True)
+    return {
+        "schemaVersion": 1, "mode": "advisory", "runId": run.get("runId"),
+        "baselineRunId": baseline.get("runId") if baseline else None, "status": result.get("status"),
+        "thresholds": {**AUDIT_THRESHOLDS, "automationIncludesEvidence": True,
+                       "operationExcludesEvidence": True, "blocking": False}, "roles": roles,
+        "cells": sorted(current, key=lambda row: (row["caseId"], row["deviceRole"])), "hotspots": hotspots,
+        "summary": {
+            "cells": len(current), "attempts": len(cells),
+            "stepIssues": sum(len(attempt["issues"]) for row in current for attempt in row["attempts"]),
+            "slowAttempts": sum(item["kind"] == "attemptDuration" for item in hotspots),
+            "logs": dict(Counter(attempt["log"]["status"] for row in current for attempt in row["attempts"])),
+            "slowAutomationActions": sum(len(attempt["slowActions"]) for row in current for attempt in row["attempts"]),
+            "expectedRejections": expected_errors,
+            "unexpectedStepErrors": sum(error["classification"] == "unexpectedError"
+                                        for row in current for attempt in row["attempts"] for error in attempt["errors"]),
+            "baselineMatchedCells": matched if baseline else None,
+            "changedDeviceRoles": changed_devices,
+        },
+    }
 
 
 def summarize(report, candidate, cases):
@@ -137,6 +511,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("collect").add_argument("--runtime", type=Path, required=True)
+    audit = commands.add_parser("audit")
+    audit.add_argument("--report", type=Path, required=True, help="Lab run JSON output")
+    audit.add_argument("--run-dir", type=Path, required=True, help="raw run directory")
+    audit.add_argument("--baseline", type=Path, help="optional raw baseline run directory")
     summary = commands.add_parser("summary")
     summary.add_argument("--report", type=Path, required=True, help="lab/run.py output")
     for command in (summary, commands.add_parser("check")):
@@ -145,6 +523,9 @@ def main():
     args = parser.parse_args()
     if args.command == "collect":
         print(json.dumps(collect(args.runtime), indent=2))
+        return
+    if args.command == "audit":
+        print(json.dumps(audit_run(args), indent=2, sort_keys=True))
         return
     candidate = json.loads(args.verify.read_text())
     suite = json.loads(args.suite.read_text())

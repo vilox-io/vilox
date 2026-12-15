@@ -118,7 +118,8 @@ export class NativeServer {
       await closePromise;
     };
     diagnostic('accepted');
-    const respond = async (status: string, result: Object, keep: boolean, deflate: boolean = false): Promise<void> => {
+    const respond = async (status: string, result: Object, keep: boolean, deflate: boolean = false,
+      current?: () => void): Promise<void> => {
       const body = JSON.stringify(result);
       const encoder = new util.TextEncoder();
       const raw = encoder.encodeInto(body);
@@ -139,6 +140,7 @@ export class NativeServer {
       response.set(payload, header.length);
       if (closeEventObserved || closeRequested) {
         diagnostic('response_not_sent_closed');
+        if (current && closeEventObserved) { current(); }
         throw new Error('NATIVE_RESPONSE_CONNECTION_CLOSED');
       }
       if (method === 'observe') {
@@ -212,7 +214,7 @@ export class NativeServer {
         this.handle(first[1], body, current).then(async (result: Object) => {
           if (current) { current(); }
           stage = RequestStage.Send;
-          await respond('200 OK', result, keep, method === 'observe' && deflate);
+          await respond('200 OK', result, keep, method === 'observe' && deflate, current);
           if (!keep || unavailable) { await close(); }
         }).catch(async (error: Error) => {
           if (error instanceof NativeReadAbandoned) { await close(); return; }

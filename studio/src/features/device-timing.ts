@@ -120,6 +120,8 @@ export type SlowCaseEntry = {
 /* 慢用例 top N：实际耗时包含 AI 等待，自动化耗时使用 Engine 记录的净时长。 */
 export type TimeMetric = "actual" | "automation" | "ai";
 
+export const SLOW_CASE_THRESHOLD_MS = 30_000;
+
 export function slowestCases(cells: RunCell[], now: number, limit = 10, metric: TimeMetric = "actual"): SlowCaseEntry[] {
   const entries: SlowCaseEntry[] = [];
   for (const cell of cells) {

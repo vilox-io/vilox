@@ -55,7 +55,11 @@ internal fun selectObservationRoot(windows: List<AccessibilityWindowInfo>,
             val root = rootOf(window) ?: continue
             val pkg = root.packageName?.toString()
             val applicationOwned = window.type == AccessibilityWindowInfo.TYPE_APPLICATION && pkg != null && inScope(pkg)
-            if (pkg != null && (applicationOwned || pkg in systemDialogPackages)) {
+            // System gesture strips also belong to "android" and sit above the app.
+            // Keep them in touch geometry, but a passive strip cannot own the UI tree.
+            val passiveSystemView = pkg == "android" && !window.isActive && !window.isFocused &&
+                root.childCount == 0 && !root.isClickable && !root.isFocusable
+            if (pkg != null && (applicationOwned || pkg in systemDialogPackages && !passiveSystemView)) {
                 fallback?.recycle()
                 return root
             }

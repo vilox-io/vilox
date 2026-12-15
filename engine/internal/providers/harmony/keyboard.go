@@ -156,7 +156,7 @@ type keyboardInventory struct {
 }
 
 func (p *Provider) readKeyboardInventory(ctx context.Context, d contracts.Device) (*keyboardInventory, error) {
-	if err := ctx.Err(); err != nil {
+	if err := context.Cause(ctx); err != nil {
 		return nil, err
 	}
 	if err := validateDeviceIdentity(d); err != nil {
@@ -165,7 +165,7 @@ func (p *Provider) readKeyboardInventory(ctx context.Context, d contracts.Device
 	stage := executiontrace.Stage(ctx, "harmony.keyboard.inventory")
 	out, commandErr := p.shell(ctx, d, []string{"sh", "-c", keyboardInventoryCommand})
 	stage()
-	if err := ctx.Err(); err != nil {
+	if err := context.Cause(ctx); err != nil {
 		return nil, err
 	}
 	if commandErr != nil {
@@ -184,8 +184,8 @@ func (p *Provider) keyboardVisible(ctx context.Context, d contracts.Device) (*bo
 		visible := inventory.visible
 		return &visible, nil
 	}
-	if ctx.Err() != nil {
-		return nil, ctx.Err()
+	if cause := context.Cause(ctx); cause != nil {
+		return nil, cause
 	}
 	slog.Warn("Harmony keyboard metadata unavailable", "deviceId", d.DeviceID, "error", err)
 	return nil, nil

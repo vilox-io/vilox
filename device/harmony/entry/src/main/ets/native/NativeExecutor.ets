@@ -182,12 +182,13 @@ export class NativeExecutor implements ActPort {
       const screenFrame: ActFrame | undefined = screen === undefined ? undefined : {
         app: app, sequence: sequence + ':screen', sessionId: this.session.id, width: size.x, height: size.y,
         rotation: rotation, tree: screen.tree, nodes: screen.nodes, identities: screen.identities, png: png,
-        layoutPurpose: LayoutReadPurpose.Screen, layoutBasis: screen.basis, selectorTree: screen.tree,
+        layoutPurpose: LayoutReadPurpose.Screen, layoutBasis: screen.basis,
+        editorLayout: purpose === LayoutReadPurpose.Editor ? layout : undefined, selectorTree: screen.tree,
         occlusion: screen.occlusion
       };
       const frame: ActFrame = { app: app, sequence: sequence, sessionId: this.session.id, width: size.x, height: size.y,
         rotation: rotation, tree: layout.tree, nodes: layout.nodes, identities: layout.identities, png: png,
-        layoutPurpose: purpose, layoutBasis: layout.basis, screenFrame: screenFrame,
+        layoutPurpose: purpose, layoutBasis: layout.basis, editorLayout: purpose === LayoutReadPurpose.Editor ? layout : undefined, screenFrame: screenFrame,
         selectorTree: screen === undefined ? layout.tree : editorSelectorTree(layout, screen), occlusion: layout.occlusion };
       outcome = 'completed'; return frame;
     } catch (error) {
@@ -478,7 +479,7 @@ export class NativeExecutor implements ActPort {
       const guardPurpose = command.operation === 'type' ? LayoutReadPurpose.Editor : LayoutReadPurpose.Screen;
       let before: LayoutSnapshot;
       if (editorBeforeLayout !== undefined) {
-        if (guardPurpose !== LayoutReadPurpose.Editor) { throw new Error('editor beforeLayout reuse requires editor purpose'); }
+        if (guardPurpose !== LayoutReadPurpose.Editor) { throw new Error('editor layout reuse requires editor purpose'); }
         before = editorBeforeLayout;
       } else {
         try {
@@ -619,6 +620,7 @@ export class NativeExecutor implements ActPort {
         stageSpans: timing.stageSpans, outcome: outcome, failedStage: failedStage, failure: failure,
         sdkCode: sdkCode, lookupShape: lookupShape, targetCount: targetCount, selectorKind: selectorKind,
         selectorAccessibilityCount: selectorAccessibilityCount, selectorHasText: bindingSelector?.text !== undefined, failureBasis: failureBasis,
+        editorBeforeLayoutReused: editorBeforeLayout !== undefined,
         guardPhase: guardSelectorCount === undefined ? undefined : guardPhase,
         guardIdentity: guardSelectorCount === undefined ? undefined : bindingIdentity,
         guardSelectorCount: guardSelectorCount, guardIdentityCount: guardIdentityCount, guardFailure: guardFailure }));
@@ -861,12 +863,16 @@ export class NativeExecutor implements ActPort {
     if (text.includes('\u0000')) { return this.completion('rejected', 'text_input_unrepresentable'); }
     // Reuse the verified editor only until the next input. Each focus or key
     // change gets its own readback, and notifications are armed at dispatch.
-    let state = await this.editorState(captured, command, task);
+    // The initial type frame is already this input sample's complete editor
+    // inventory. Reuse that inventory for identity and text state even when
+    // pointer facts were rebound to its screen frame; coordinate spaces stay
+    // separate and every post-input state is read back from the device.
+    let state = await this.initialEditorState(captured, command, task);
     if (!state.node.focused && (text.length > 0 || params.replace && state.node.text.length > 0)) {
-      // The entry readback is this same request's complete editor inventory.
-      // No device call intervenes before the focus binding, so it is the
-      // beforeLayout snapshot for exactly this selector. The click below is
-      // the first input event and every later state is read again.
+      // The entry state is this sample's complete editor inventory. No input
+      // intervenes before the focus binding, so it is the beforeLayout
+      // snapshot for exactly this selector. The click below is the first
+      // input event and every later state is read again.
       const component = await this.find(params.selector, command, task, state.layout);
       const focusToken = await this.driver.changeToken();
       await this.dispatchCurrent(command, task, frame, () => component.click(), undefined,
@@ -916,6 +922,29 @@ export class NativeExecutor implements ActPort {
     if (!state.node.focused || !state.node.enabled) { throw new ActFailure('TARGET_FACT_UNAVAILABLE'); }
     return state.node;
   }
+  private async initialEditorState(captured: CapturedTarget, command: NativeCommand,
+    task: ExecutionTask): Promise<EditorState> {
+    const started = actNow();
+    const active: ActFrame | undefined = this.actFrame !== undefined && this.actFrame.sequence === command.observation?.captureSeq ? this.actFrame : undefined;
+    const layout = active?.editorLayout;
+    if (layout === undefined) { return this.editorState(captured, command, task); }
+    return this.editorStateFromLayout(layout, captured, command, 'act_frame', started);
+  }
+  private editorStateFromLayout(layout: LayoutSnapshot, captured: CapturedTarget, command: NativeCommand,
+    source: string, started: number): EditorState {
+    const matches = layout.nodes.filter((_: UINode, index: number): boolean =>
+      sameLayoutIdentity(captured.identity, layout.identities[index]));
+    const elapsedMs = Math.max(0, actNow() - started);
+    this.diagnostic('VILOX_EDITOR_READ session=' + command.sessionId + ' sequence=' + command.sequence +
+      ' sourceCaptureSeq=' + captured.frame.sequence + ' phase=text_readback purpose=' + LayoutReadPurpose.Editor +
+      ' basis=' + layout.basis + ' source=' + source + ' identity=' + JSON.stringify(captured.identity) +
+      ' matchCount=' + String(matches.length) + ' elapsedMs=' + String(elapsedMs));
+    if (matches.length !== 1) { throw new ActFailure('TARGET_FACT_UNAVAILABLE'); }
+    const actual = matches[0];
+    if (actual.id !== captured.node.id || actual.class !== captured.node.class || actual.editable !== true ||
+        typeof actual.text !== 'string') { throw new ActFailure('TARGET_FACT_UNAVAILABLE'); }
+    return { node: actual, clipboardPoint: layout.clipboardPoint, layout: layout };
+  }
   private async clearFocusedEditor(captured: CapturedTarget, command: NativeCommand, task: ExecutionTask,
     prior: EditorState, clipboardText?: string): Promise<EditorState | undefined> {
     this.requireFocusedEditor(prior);
@@ -948,6 +977,7 @@ export class NativeExecutor implements ActPort {
   private async editorState(captured: CapturedTarget, command: NativeCommand, task: ExecutionTask,
     clipboardText?: string): Promise<EditorState> {
     const current = (): void => this.session.check(task);
+    const started = actNow();
     let layout: LayoutSnapshot;
     for (;;) {
       current();
@@ -964,16 +994,7 @@ export class NativeExecutor implements ActPort {
         await this.waitForChange(token, current, task);
       }
     }
-    const matches = layout.nodes.filter((_: UINode, index: number): boolean =>
-      sameLayoutIdentity(captured.identity, layout.identities[index]));
-    this.diagnostic('VILOX_EDITOR_READ session=' + command.sessionId + ' sequence=' + command.sequence +
-      ' sourceCaptureSeq=' + captured.frame.sequence + ' phase=text_readback purpose=' + LayoutReadPurpose.Editor +
-      ' basis=' + layout.basis + ' identity=' + JSON.stringify(captured.identity) + ' matchCount=' + String(matches.length));
-    if (matches.length !== 1) { throw new ActFailure('TARGET_FACT_UNAVAILABLE'); }
-    const actual = matches[0];
-    if (actual.id !== captured.node.id || actual.class !== captured.node.class || actual.editable !== true ||
-        typeof actual.text !== 'string') { throw new ActFailure('TARGET_FACT_UNAVAILABLE'); }
-    return { node: actual, clipboardPoint: layout.clipboardPoint, layout: layout };
+    return this.editorStateFromLayout(layout, captured, command, 'device_read', started);
   }
   private speed(distance: number, durationMs?: number, defaultDurationMs?: number): number {
     if (durationMs === undefined) {

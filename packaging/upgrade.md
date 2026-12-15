@@ -246,10 +246,17 @@ against that list. Every case and device pair must have a passing matrix
 entry and all its numbered attempts, with overlapping device execution windows.
 
 ```sh
+python3 packaging/acceptance.py audit --report "$LAB_REPORT" \
+  --run-dir "$LAB_RUN_DIR" > "$STAGE/quality.json"
 python3 packaging/acceptance.py summary --verify "$STAGE/verify.json" \
   --suite "$STAGE/lab-cases.json" \
   --report "$LAB_REPORT" > "$STAGE/acceptance.json"
 ```
+
+Set `LAB_RUN_DIR` to the raw directory for this run before running the commands.
+For a per-case comparison, add `--baseline /path/to/previous/run` to the audit.
+Review slow cells, unexpected errors and missing logs in `quality.json` even
+when the aggregate P95 passes. Keep this diagnostic report local.
 
 The summary carries the run ID, six device roles, case and pass counts, build
 ID and archive digest. Keep the raw run directory for review. The workflow

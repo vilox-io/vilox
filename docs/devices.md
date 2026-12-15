@@ -69,6 +69,8 @@ vilox --workspace WORKSPACE_ID device prepare --device-id DEVICE_ID
 
 部分手机会冻结后台的 Vilox Agent。打开 Android 版 Vilox Agent，点「电池优化设置」可查看系统优化列表，点「本应用设置」可进入本应用详情。系统优化豁免与厂商后台运行权限各自生效。如果准备成功，切到目标应用几十秒后操作却开始超时，请在系统的应用电池设置中为 Vilox Agent 选择「允许后台耗电」或「允许后台运行」。打开一次 Vilox Agent，切回目标应用，再执行上面的准备命令。
 
+在提供「应用启动管理」的华为 Android 手机上，进入「设置 → 应用和服务 → 应用启动管理」，搜索 Vilox Agent。将该应用切换为手动管理，开启「允许后台活动」并确认。即使系统已豁免电池优化，也要单独检查这一项。
+
 让目标应用保持在前台。等过此前发生超时的时间点，运行以下命令，确认能读取当前截图和界面树。
 
 ```sh
@@ -114,7 +116,14 @@ prepare 时 vilox 先验证描述文件本身，再做五项检查：类型必�
 
 **iOS** 真机执行器（Runner）使用 Keychain 里的 Apple Development 证书和团队自己的开发描述文件。描述文件须授权一个明确的 Runner Bundle ID、所选证书及目标设备 UDID。准备设备时，Vilox 从描述文件读取 Bundle ID，再对 Runner 副本加签。续签和覆盖升级时复用同一团队和 Bundle ID。申请步骤与失败码见[设备签名向导](device-signing-setup.md#part-1--ios-physical-device)。
 
-**Android**：prepare 用本机 JDK 和 Android SDK Build Tools 生成并复用签名身份。执行器源码变化时 `versionCode` 单调递增，同版本复用已安装的执行器。若以前用 v0.0.8 发布者密钥或 Android debug key 安装过，签名冲突会报 `ANDROID_EXECUTOR_SIGNATURE_MISMATCH`。遇到该报错时，显式卸载 `dev.vilox.mobile` 后重新 prepare。
+**Android** 的 prepare 用本机 JDK 和 Android SDK Build Tools 生成并复用签名身份。执行器源码变化时 `versionCode` 单调递增，同版本会校验已安装包的签名。遇到 `ANDROID_EXECUTOR_SIGNATURE_MISMATCH` 时，优先使用原签名密钥给当前版本的执行器 APK 加签，再指定该文件进行覆盖升级。
+
+```sh
+vilox --workspace WORKSPACE_ID device prepare \
+  --json '{"deviceId":"DEVICE_ID","artifact":"/absolute/path/to/signed-executor.apk"}'
+```
+
+如果原密钥不可用，例如旧版由发布者签名，更换身份需要先卸载 `dev.vilox.mobile`。卸载会删除执行器本地数据并撤销其权限。接受这一影响后再卸载，然后重新准备设备。
 
 **模拟器**：iOS 模拟器执行器使用 ad-hoc 签名，Android 模拟器复用本机 Android 签名身份，鸿蒙模拟器直接安装未签名执行器 HAP。
 

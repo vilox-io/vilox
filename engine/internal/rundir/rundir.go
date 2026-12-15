@@ -176,8 +176,10 @@ type Step struct {
 	Index          int        `json:"index"`
 	Attempt        int        `json:"attempt,omitempty"`
 	Action         string     `json:"action"`
+	NativeAction   string     `json:"nativeAction,omitempty"`
 	Target         string     `json:"target"`
 	StartedAt      string     `json:"startedAt"`
+	FinishedAt     string     `json:"finishedAt"`
 	DurationMs     int64      `json:"durationMs"`
 	Status         string     `json:"status"`
 	Error          string     `json:"error,omitempty"`
@@ -189,6 +191,8 @@ type Step struct {
 }
 
 type Assertion struct {
+	Matcher      string `json:"matcher,omitempty"`
+	Negated      bool   `json:"negated,omitempty"`
 	ID           string `json:"id"`
 	Kind         string `json:"kind"`
 	RejectedStep int    `json:"rejectedStep,omitempty"`

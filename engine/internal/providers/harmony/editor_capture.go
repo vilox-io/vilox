@@ -420,8 +420,10 @@ func (p *Provider) captureEditorLayout(ctx context.Context, r contracts.Preparat
 		}
 		return
 	}
+	// The layout file and its receipt use the same HDC carrier as the dump.
+	// Keep optional WLAN scans out until this editor read has settled.
+	defer release()
 	output, err := p.runShellScript(ctx, r.BaseDevice, script)
-	release()
 	if err != nil {
 		return
 	}

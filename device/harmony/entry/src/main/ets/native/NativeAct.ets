@@ -3,7 +3,7 @@ import systemDateTime from '@ohos.systemDateTime';
 import { NativeActRequest, NativeActResult, NativeActTarget, NativeActTargetInfo, NativeActCandidate,
   NativeActDiffEntry, NativeExecutionReply, Selector, SelectorDescendant, SelectorIdentity, UINode } from '../protocol/Generated';
 import { ExecutionSession, ExecutionTask } from './ExecutionSession';
-import { LayoutIdentity, OcclusionAnalysis, OcclusionCapture, analyzeOcclusion, sameLayoutIdentity } from './NativeLayout';
+import { LayoutIdentity, LayoutSnapshot, OcclusionAnalysis, OcclusionCapture, analyzeOcclusion, sameLayoutIdentity } from './NativeLayout';
 import { resolveNativeSelector, NativeSelectorUnavailable } from './NativeSelector';
 import { NativeAPIFailure } from './NativeReadError';
 import { LayoutReadPurpose, LayoutBasis } from './UiTestBackend';
@@ -11,7 +11,7 @@ import { LayoutReadPurpose, LayoutBasis } from './UiTestBackend';
 export interface ActFrame {
   sequence: string; app: string; sessionId: string; rotation: number; width: number; height: number;
   tree: Array<UINode>; nodes: Array<UINode>; identities: Array<LayoutIdentity>; png: ArrayBuffer;
-  layoutPurpose: LayoutReadPurpose; layoutBasis: LayoutBasis; selectorTree: Array<UINode>; screenFrame?: ActFrame;
+  layoutPurpose: LayoutReadPurpose; layoutBasis: LayoutBasis; editorLayout?: LayoutSnapshot; selectorTree: Array<UINode>; screenFrame?: ActFrame;
   occlusion: OcclusionCapture;
 }
 export interface ActPort {

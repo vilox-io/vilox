@@ -29,13 +29,14 @@ type attemptLog struct {
 // One process per device batch. logcat can deliver a burst after the
 // originating attempt has ended. Route by timestamp and keep one open file.
 type BatchLogSession struct {
-	mu          sync.Mutex
-	cancel      context.CancelFunc
-	stdout      io.ReadCloser
-	done        chan struct{}
-	streamError string
-	offset      time.Duration
-	attempts    []*attemptLog
+	mu                      sync.Mutex
+	cancel                  context.CancelFunc
+	stdout                  io.ReadCloser
+	done                    chan struct{}
+	streamError             string
+	hasOutput, hasTimestamp bool
+	offset                  time.Duration
+	attempts                []*attemptLog
 }
 
 func (l *Logs) StartBatch(ctx context.Context, deviceID string) *BatchLogSession {
@@ -113,6 +114,7 @@ func (s *BatchLogSession) read(ctx context.Context, cmd *exec.Cmd, platform stri
 	}
 	var stamp time.Time
 	for scanner.Scan() {
+		s.hasOutput = true
 		line := scanner.Text()
 		if platform == "ios" {
 			if len(line) >= 23 {
@@ -124,6 +126,10 @@ func (s *BatchLogSession) read(ctx context.Context, cmd *exec.Cmd, platform stri
 			stamp = at
 		}
 		// Continuation lines inherit the timestamp of the preceding record.
+		if stamp.IsZero() {
+			continue
+		}
+		s.hasTimestamp = true
 		owner := s.owner(stamp)
 		if owner != current {
 			closeFile()
@@ -184,7 +190,7 @@ func (s *BatchLogSession) FinishAttempt(path string) error {
 	return nil
 }
 
-func (a *attemptLog) archive() error {
+func (s *BatchLogSession) archive(a *attemptLog) error {
 	if a.written > 0 {
 		compactDeviceLog(a.path)
 	}
@@ -196,6 +202,14 @@ func (a *attemptLog) archive() error {
 		result.Status = "failed"
 	case a.written == 0:
 		result.Status = "empty"
+		switch {
+		case !s.hasOutput:
+			result.Reason = "DEVICE_LOG_STREAM_NO_OUTPUT"
+		case !s.hasTimestamp:
+			result.Reason = "DEVICE_LOG_TIMESTAMP_MISSING"
+		default:
+			result.Reason = "DEVICE_LOG_NO_RECORDS_IN_WINDOW"
+		}
 	}
 	raw, err := json.Marshal(result)
 	if err != nil {
@@ -212,7 +226,7 @@ func (s *BatchLogSession) Close() {
 		<-s.done
 	}
 	for _, a := range s.attempts {
-		if err := a.archive(); err != nil {
+		if err := s.archive(a); err != nil {
 			slog.Warn("archive device log status", "error", err)
 		}
 	}
