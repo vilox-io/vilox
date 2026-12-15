@@ -10,7 +10,8 @@ permissions:
 
 jobs:
   check:
-    runs-on: macos-15
+    # Exercise the Darwin sources on Intel. Release builds also gate on Apple Silicon.
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6

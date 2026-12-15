@@ -397,6 +397,12 @@ func (p *Provider) startAbility(ctx context.Context, r contracts.PreparationReco
 	return reply
 }
 
+// UiTest can return after creating an empty file, before its writer publishes
+// the JSON. Wait on the device for that single write, without repeating the dump.
+const waitForLayoutFile = `if [ ! -s "$file" ]; then
+    timeout 1 /bin/sh -c 'while [ ! -s "$1" ]; do sleep 0.01 || exit $?; done' sh "$file"
+fi`
+
 func (p *Provider) captureEditorLayout(ctx context.Context, r contracts.PreparationRecord) (reply editorCaptureReply) {
 	reply = editorCaptureReply{PreparationID: r.PreparationID, DeviceID: r.DeviceID}
 	stage := "request_identity"
@@ -430,7 +436,9 @@ func (p *Provider) captureEditorLayout(ctx context.Context, r contracts.Preparat
 	// session as the dump. The layout itself uses the bounded file transport.
 	done := word(remote + "/done")
 	script := "set -eu\numask 077\nmkdir " + word(remote) + "\n" +
-		"code=0\n/system/bin/uitest dumpLayout -i -p " + word(remote+"/layout.json") + " >/dev/null 2>&1 || code=$?\n" +
+		"file=" + word(remote+"/layout.json") + "\n" +
+		"code=0\n/system/bin/uitest dumpLayout -i -p \"$file\" >/dev/null 2>&1 || code=$?\n" +
+		"if [ \"$code\" -eq 0 ]; then\n" + waitForLayoutFile + " || code=$?\nfi\n" +
 		"printf '%s\\n' \"$code\" > " + done + "\nprintf '%s\\n' \"$code\"\n"
 	stage = "dump"
 	release, err := p.acquireLayoutDump(ctx, r.BaseDevice)

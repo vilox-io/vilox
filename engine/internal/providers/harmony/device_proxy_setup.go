@@ -249,20 +249,15 @@ func (p *Provider) settingsTree(ctx context.Context, d contracts.Device) ([]wlan
 
 func (p *Provider) dumpSettingsTree(ctx context.Context, d contracts.Device, release func()) ([]wlanNode, error) {
 	remote := fmt.Sprintf("/data/local/tmp/vilox-settings-tree-%d.json", time.Now().UnixNano())
-	// dumpLayout can return after creating the empty file but before its writer
-	// publishes the JSON in one write. Wait only for that write, never reissue
-	// the dump. Bound the wait on the device even if the host cancels HDC.
 	const notReady = "HARMONY_SETTINGS_TREE_NOT_READY"
 	script := fmt.Sprintf(`umask 077
 file=%s
 uitest dumpLayout -p "$file" 2>&1 || exit $?
-if [ ! -s "$file" ]; then
-    timeout 1 /bin/sh -c 'while [ ! -s "$1" ]; do sleep 0.01 || exit $?; done' sh "$file" || {
-        status=$?
-        echo %s
-        exit "$status"
-    }
-fi`, word(remote), notReady)
+%s || {
+    status=$?
+    echo %s
+    exit "$status"
+}`, word(remote), waitForLayoutFile, notReady)
 	started := time.Now()
 	raw, err := p.runShellScript(ctx, d, script)
 	dumped := time.Now()
