@@ -38,13 +38,15 @@ internal class NativeCapture(private val ui: UiAutomation, private val session: 
     private val displayRotation: (() -> Int)? = null, private val displaySize: () -> android.graphics.Point,
     private val inScope: (String) -> Boolean) {
     private val seq = AtomicLong()
-    // The input sink waits for WindowManager transactions before a touch down.
-    // Resolve its @TestApi barrier once, then revalidate the retained target
-    // after that barrier at pointer admission. Accessibility frames alone can
-    // retain a transition's transform while the outer rectangle is stationary.
-    // Older systems do not expose the API 30 touch-region proof for pointers.
-    private val syncInputTransactions = if (Build.VERSION.SDK_INT >= 30)
-        UiAutomation::class.java.getMethod("syncInputTransactions") else null
+    // Synchronize the input surface before both target samples. From Android 12
+    // the transaction barrier can exclude unrelated animations, such as a
+    // persistent IME inset animation. Target stability is checked by NativeAct.
+    private val syncInputTransactions = when {
+        Build.VERSION.SDK_INT >= 31 -> UiAutomation::class.java.getMethod(
+            "syncInputTransactions", Boolean::class.javaPrimitiveType)
+        Build.VERSION.SDK_INT == 30 -> UiAutomation::class.java.getMethod("syncInputTransactions")
+        else -> null
+    }
     private val eventGeneration = CaptureGeneration()
     private val eventSignal = Object()
     private val descendantPrefetch = AccessibilityNodeInfo.FLAG_PREFETCH_DESCENDANTS_DEPTH_FIRST or
@@ -354,7 +356,10 @@ internal class NativeCapture(private val ui: UiAutomation, private val session: 
         val started = SystemClock.elapsedRealtimeNanos()
         try {
             current()
-            try { syncInputTransactions?.invoke(ui) }
+            try {
+                if (Build.VERSION.SDK_INT >= 31) syncInputTransactions?.invoke(ui, false)
+                else syncInputTransactions?.invoke(ui)
+            }
             catch (error: InvocationTargetException) { throw error.targetException }
             current()
             if (SystemClock.uptimeMillis() >= deadline) throw CaptureUnavailable()

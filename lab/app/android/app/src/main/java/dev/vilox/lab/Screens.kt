@@ -85,6 +85,7 @@ fun ScrollPage(modifier: Modifier = Modifier, content: @Composable ColumnScope.(
 
 @Composable
 fun LoginScreen() {
+    val focus = LocalFocusManager.current
     var disabledTaps by remember { mutableIntStateOf(0) }
     var consent by remember { mutableStateOf(false) }
     var username by remember { mutableStateOf("") }
@@ -113,6 +114,9 @@ fun LoginScreen() {
         OutlinedTextField(bio, { bio = it.take(2000) }, Modifier.fillMaxWidth().heightIn(min = 96.dp, max = 200.dp).id("lab-login-bio"), label = { Text("Bio") })
         Text("Bio: ${bio.length}/2000", Modifier.id("lab-login-bio-count"))
         Button(onClick = {
+            // End editing when the form is submitted so the result stays visible
+            // even when the password keyboard occupies most of the screen.
+            focus.clearFocus()
             error = null; welcome = null
             val priorToken = LabAccount.token
             LabAccount.clear()

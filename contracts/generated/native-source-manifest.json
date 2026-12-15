@@ -1,6 +1,6 @@
 {
   "android": {
-    "sourceHash": "8aebaf7a3082d4c8ed946aab777263322a4b7b6a0fc5a96c5149e9f0866626a2",
+    "sourceHash": "b5f7b7a4225ff28328ab18b9b0c0365d87341accdfb53ffe3f3d4dc416816bcc",
     "files": [
       {
         "path": "device/android/app/build.gradle.kts",
@@ -56,7 +56,7 @@
       },
       {
         "path": "device/android/app/src/main/java/dev/vilox/mobile/NativeCapture.kt",
-        "sha256": "6802a8e0cb811e0137752a2c83a6c6cdab151e9f1223620bb78b53fd67d61123"
+        "sha256": "5657b1b4923ddd3fe9257d5440971129dc3eb1e095d7a70392694236a7a226c1"
       },
       {
         "path": "device/android/app/src/main/java/dev/vilox/mobile/NativeExecutor.kt",
