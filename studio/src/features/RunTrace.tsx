@@ -385,6 +385,14 @@ export function RunTrace({
                       <code>{evidence}</code>
                     </span>
                   )}
+                  {step.nativeTiming && (selected || step.status === "failed") && (
+                    <span className="s4-step-review s4-step-transfer" aria-label="设备端耗时">
+                      <span>定位 {formatDuration(step.nativeTiming.resolve)}</span>
+                      <span>等待 {formatDuration(step.nativeTiming.wait)}</span>
+                      <span>执行 {formatDuration(step.nativeTiming.act)}</span>
+                      <span>验证 {formatDuration(step.nativeTiming.verify)}</span>
+                    </span>
+                  )}
                   {step.transfers?.length && (selected || step.status === "failed") ? (
                     <TransferSummary transfers={step.transfers} />
                   ) : null}

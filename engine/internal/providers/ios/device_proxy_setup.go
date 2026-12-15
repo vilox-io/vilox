@@ -1164,6 +1164,26 @@ func cellSubtreeContainsTextIgnoreVisibility(node contracts.UINode, values ...st
 	return false
 }
 
+// verticalScrollThumbBounds reads the system table's vertical scroll thumb.
+// The network detail table virtualizes rows below the viewport and reports
+// their frames as a zero-height strip at the screen bottom, so the proxy row's
+// own frame cannot prove whether a swipe moved the page. The thumb is outside
+// the row tree and changes with the table's actual scroll position.
+func verticalScrollThumbBounds(page providers.RawObservation) []int64 {
+	for _, node := range flattenTree(page.Tree) {
+		text := nodeText(node)
+		if !strings.Contains(text, "垂直滚动条") && !strings.Contains(text, "Vertical scroll bar") {
+			continue
+		}
+		for _, child := range node.Children {
+			if len(child.Bounds) == 4 && child.Bounds[2] > child.Bounds[0] && child.Bounds[3] > child.Bounds[1] {
+				return child.Bounds
+			}
+		}
+	}
+	return nil
+}
+
 // XCTest can mark the rendered proxy row invisible and clip it against the
 // Home indicator. Use the row and label's live geometry, then wait for the
 // row's position to settle before returning its center in capture pixels.
@@ -1176,7 +1196,7 @@ func (p *Provider) revealConfigureProxy(ctx context.Context, device contracts.De
 		return nil, errors.New("IOS_VIEWPORT_HEIGHT_UNAVAILABLE")
 	}
 	current := page
-	var lastBounds []int64
+	var lastThumb []int64
 	var stableBounds []int64
 	for attempt := 0; attempt < 6; attempt++ {
 		cell, found := configureProxyCell(current)
@@ -1192,6 +1212,7 @@ func (p *Provider) revealConfigureProxy(ctx context.Context, device contracts.De
 					return []float64{float64(left+right) / 2, float64(top+bottom) / 2}, nil
 				}
 				stableBounds = bounds
+				lastThumb = nil
 				next, err := p.observeSettings(ctx, device)
 				if err != nil {
 					return nil, err
@@ -1199,11 +1220,12 @@ func (p *Provider) revealConfigureProxy(ctx context.Context, device contracts.De
 				current = next
 				continue
 			}
-			if slices.Equal(bounds, lastBounds) {
-				return nil, errors.New("IOS_CONFIGURE_PROXY_SCROLL_NO_PROGRESS")
-			}
-			lastBounds = bounds
 		}
+		thumb := verticalScrollThumbBounds(current)
+		if thumb != nil && slices.Equal(thumb, lastThumb) {
+			return nil, errors.New("IOS_CONFIGURE_PROXY_SCROLL_NO_PROGRESS")
+		}
+		lastThumb = thumb
 		stableBounds = nil
 		if err := p.swipeSettings(ctx, device, nextSequence, "reveal-configure-proxy", "up", 4*time.Second); err != nil {
 			return nil, err

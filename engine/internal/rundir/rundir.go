@@ -169,8 +169,9 @@ type ObservationTransfer struct {
 
 // Step is one line of steps.jsonl.
 type Step struct {
-	Transfers      []ObservationTransfer `json:"transfers,omitempty"`
-	EvidenceTiming *StepEvidenceTiming   `json:"evidenceTiming,omitempty"`
+	NativeTiming   *contracts.NativeActTiming `json:"nativeTiming,omitempty"`
+	Transfers      []ObservationTransfer      `json:"transfers,omitempty"`
+	EvidenceTiming *StepEvidenceTiming        `json:"evidenceTiming,omitempty"`
 
 	Review         *Review    `json:"review,omitempty"`
 	Index          int        `json:"index"`

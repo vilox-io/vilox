@@ -809,13 +809,15 @@ func (c *cellRun) executeActCommand(ctx context.Context, command contracts.Nativ
 		"inputRefs":       []string{},
 		"evidenceRefs":    []string{},
 	}
+	outcome := stepOutcome{Value: result}
 	if reply.Act != nil {
 		result["act"] = reply.Act
+		outcome.NativeTiming = &reply.Act.Timing
 	}
 	switch reply.Status {
 	case "completed":
 		result["status"] = "succeeded"
-		return stepOutcome{Value: result}
+		return outcome
 	case "rejected", "failed":
 		code := reply.Code
 		if code == "" {
@@ -823,7 +825,8 @@ func (c *cellRun) executeActCommand(ctx context.Context, command contracts.Nativ
 		}
 		result["status"] = "failed"
 		result["code"] = code
-		return stepOutcome{Value: result, Err: actOutcomeError{code: code, outcome: result}}
+		outcome.Err = actOutcomeError{code: code, outcome: result}
+		return outcome
 	case "interrupted":
 		code := reply.Code
 		if code == "" {
@@ -831,7 +834,8 @@ func (c *cellRun) executeActCommand(ctx context.Context, command contracts.Nativ
 		}
 		result["status"] = "interrupted"
 		result["code"] = code
-		return stepOutcome{Value: result, Err: actOutcomeError{code: code, outcome: result}}
+		outcome.Err = actOutcomeError{code: code, outcome: result}
+		return outcome
 	default:
 		return stepOutcome{Value: result, Err: errors.New("NATIVE_ACTION_FAILED")}
 	}

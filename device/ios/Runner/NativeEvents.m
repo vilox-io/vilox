@@ -3347,8 +3347,10 @@ static id<XCUIElementSnapshot> ViloxVisibleScrollTarget(XCUIElement *element, XC
                 // clearText receives one prebounded deletion string from the
                 // same complete editor value, not a selection shortcut. Its
                 // completion still needs an independent empty-value readback.
-                // Let the daemon pace key events. Completion still requires editor readback.
-                [path typeText:text atOffset:0 typingSpeed:NSUIntegerMax shouldRedact:NO];
+                // On hardware a burst of long input can delay XCTest's acknowledgement
+                // beyond the action deadline even after the field has filled.
+                const unsigned long long frequency = TARGET_OS_SIMULATOR ? NSUIntegerMax : 120;
+                [path typeText:text atOffset:0 typingSpeed:frequency shouldRedact:NO];
             }
             else {
                 if (!ViloxRequires(path, @[@"typeKey:modifiers:atOffset:", @"setModifiers:mergeWithCurrentModifierFlags:atOffset:"])) {
