@@ -183,6 +183,7 @@ function cleanupResourceLabel(resource: RunCleanupError["resource"]) {
   switch (resource) {
     case "app": return "App";
     case "webview": return "WebView";
+    case "session": return "执行会话";
     case "capture": return "抓包";
   }
 }
@@ -199,6 +200,7 @@ function cleanupGuidance(error: RunCleanupError, iosSimulator: boolean) {
     }
     return "抓包代理解除异常，请检查该设备的代理设置。";
   }
+  if (error.resource === "session") return "执行器会话未能恢复，请在设备页重新准备这台设备。";
   if (error.resource === "webview") return "WebView 清理异常，请检查对应页面或执行器状态。";
   if (error.code === "DEVICE_NOT_FOUND") return "设备已掉线，未能完成清理。请重连设备后核对设备状态。";
   return "App 清理异常，请检查应用是否仍被占用。";

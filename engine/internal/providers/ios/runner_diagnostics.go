@@ -139,10 +139,22 @@ func (p *Provider) startRunner(r contracts.PreparationRecord, args []string) err
 				}
 			}
 		}
+		logRunnerTerminal(receipt, r)
 		return writeRunnerReceipt(filepath.Join(dir, "terminal.json"), receipt)
 	}
 	if err := p.Registry.Processes.StartObserved(providers.ProcessKey(r), p.xcodeTool, args, out, diagnostic, func(err error) error { return save(err, true) }); err != nil {
 		return errors.Join(err, save(err, false))
 	}
 	return nil
+}
+
+func logRunnerTerminal(receipt runnerTerminal, r contracts.PreparationRecord) {
+	attributes := []any{"deviceId", r.DeviceID, "preparationId", r.PreparationID, "state", receipt.State, "at", receipt.At}
+	if receipt.ExitCode != nil {
+		attributes = append(attributes, "exitCode", *receipt.ExitCode)
+	}
+	if receipt.Signal != "" {
+		attributes = append(attributes, "signal", receipt.Signal)
+	}
+	slog.Warn("iOS Runner terminal state", attributes...)
 }

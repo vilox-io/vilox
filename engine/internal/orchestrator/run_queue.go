@@ -568,12 +568,7 @@ func (o *Orchestrator) ensureRunDevicePrepared(ctx context.Context, deviceID str
 		probeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		probeErr := platform.ProbeControl(probeCtx, live)
 		cancel()
-		if probeErr != nil {
-			if providers.RunnerDeathTransport(probeErr) {
-				return fmt.Errorf("DEVICE_NOT_PREPARED: prepare this device explicitly on the devices page before starting the run: %w", probeErr)
-			}
-			return probeErr
-		}
+		return o.runProbeResult(live, probeErr)
 	}
 	if live.Platform == "harmony" {
 		platform, ok := provider.(interface {
@@ -586,9 +581,7 @@ func (o *Orchestrator) ensureRunDevicePrepared(ctx context.Context, deviceID str
 		if err := platform.VerifyHarmonyForward(ctx, live, providers.HarmonyNativeDevicePort); err != nil {
 			return err
 		}
-		if err := platform.ProbeControl(ctx, live); err != nil {
-			return err
-		}
+		return o.runProbeResult(live, platform.ProbeControl(ctx, live))
 	}
 	return nil
 }
@@ -614,14 +607,17 @@ func (o *Orchestrator) probeAndroidRunDevice(ctx context.Context, provider provi
 	probeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	probeErr := platform.ProbeControl(probeCtx, live)
 	cancel()
+	return o.runProbeResult(live, probeErr)
+}
+
+func (o *Orchestrator) runProbeResult(live contracts.Device, probeErr error) error {
 	if probeErr == nil {
 		return nil
 	}
 	var protocol *providers.ProtocolError
-	if errors.As(probeErr, &protocol) && protocol.Code == "NATIVE_SDK_CHANNEL_UNAVAILABLE" {
-		return fmt.Errorf("DEVICE_NOT_PREPARED: prepare this device explicitly on the devices page before starting the run: %w", probeErr)
-	}
-	if providers.RunnerDeathTransport(probeErr) {
+	if providers.RunnerDeathTransport(probeErr) || errors.Is(probeErr, providers.ErrNativeBindingUnavailable) ||
+		(errors.As(probeErr, &protocol) && protocol.Code == "NATIVE_SDK_CHANNEL_UNAVAILABLE") {
+		o.Authority.InvalidateSession(live)
 		return fmt.Errorf("DEVICE_NOT_PREPARED: prepare this device explicitly on the devices page before starting the run: %w", probeErr)
 	}
 	return probeErr

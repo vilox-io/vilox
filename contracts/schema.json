@@ -14629,6 +14629,7 @@
      "enum": [
       "app",
       "webview",
+      "session",
       "capture"
      ]
     },

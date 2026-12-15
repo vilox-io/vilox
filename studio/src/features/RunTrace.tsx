@@ -335,7 +335,9 @@ export function RunTrace({
                       <span className="s4-step-target">{step.target}</span>
                     )}
                   </span>
-                  {tone === "notice" || tone === "expected" ? (
+                  {step.status === "cancelled" ? (
+                    <span className="s4-step-review">运行已取消</span>
+                  ) : tone === "notice" || tone === "expected" ? (
                     <span className={`s4-step-${tone}`}>
                       {tone === "expected" ? "预期拒绝" : "返回错误"} · <code>{rawError || step.status}</code>
                     </span>

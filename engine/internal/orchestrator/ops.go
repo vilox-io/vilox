@@ -69,6 +69,11 @@ func (o *Orchestrator) Op(ctx context.Context, principal authz.Principal, worksp
 	if err != nil {
 		return nil, err
 	}
+	c.operations.RLock()
+	defer c.operations.RUnlock()
+	if err := c.execution.Err(); err != nil {
+		return nil, err
+	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -777,13 +782,22 @@ type actOutcomeError struct {
 func (e actOutcomeError) Error() string    { return e.code }
 func (e actOutcomeError) OutcomeData() any { return e.outcome }
 
+func (c *cellRun) dispatchNative(ctx context.Context, command contracts.NativeCommand) (contracts.NativeExecutionReply, error) {
+	reply, err := c.provider.Execute(ctx, c.device, command)
+	var transport *providers.TransportError
+	if errors.As(err, &transport) && transport.Written && c.execution.Err() != nil {
+		c.unsettledInput.Store(true)
+	}
+	return reply, err
+}
+
 func (c *cellRun) executeActCommand(ctx context.Context, command contracts.NativeCommand, operationID string) stepOutcome {
 	if c.watchCaptureWarning() {
 		watchCtx, stopWatch := context.WithCancel(ctx)
 		defer stopWatch()
 		go c.answerSystemDialogsDuring(watchCtx, false)
 	}
-	reply, err := c.provider.Execute(ctx, c.device, command)
+	reply, err := c.dispatchNative(ctx, command)
 	if err != nil {
 		return stepOutcome{Err: err}
 	}
@@ -858,7 +872,7 @@ func (c *cellRun) executeCommand(ctx context.Context, command contracts.NativeCo
 		}
 		return stepOutcome{Target: target, Value: input}
 	}
-	reply, err := c.provider.Execute(ctx, c.device, command)
+	reply, err := c.dispatchNative(ctx, command)
 	if err != nil {
 		return stepOutcome{Target: target, Err: err}
 	}

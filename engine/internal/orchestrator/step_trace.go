@@ -70,6 +70,9 @@ func (c *cellRun) recordStep(ctx context.Context, index int, operation string, s
 	if outcome.Err != nil {
 		status = rundir.StatusFailed
 		message = outcome.Err.Error()
+		if errors.Is(c.execution.Err(), context.Canceled) {
+			status = rundir.StatusCancelled
+		}
 	}
 	step := rundir.Step{
 		Transfers:      outcome.Transfers,
@@ -84,7 +87,7 @@ func (c *cellRun) recordStep(ctx context.Context, index int, operation string, s
 		AttachmentType: outcome.AttachmentType,
 	}
 	step.DurationMs = time.Since(started).Milliseconds()
-	if status == rundir.StatusFailed || outcome.Assertion != nil {
+	if status != rundir.StatusCancelled && (status == rundir.StatusFailed || outcome.Assertion != nil) {
 		operationMs := step.DurationMs
 		c.saveStepEvidence(ctx, &step, outcome)
 		step.DurationMs = time.Since(started).Milliseconds()

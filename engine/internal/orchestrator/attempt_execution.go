@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/vilox-io/vilox/engine/contracts"
@@ -38,35 +39,37 @@ type CellJob struct {
 // cellRun is the in-memory attempt behind one attemptId. It is the only state
 // attempt.op needs; steps and results live in the run directory.
 type cellRun struct {
-	o             *Orchestrator
-	runID         string
-	casePath      string
-	workspaceID   string
-	cell          *rundir.Cell
-	definition    workersup.Definition
-	test          workersup.ManifestTest
-	device        contracts.Device
-	provider      providers.Provider
-	workspace     contracts.Workspace
-	inputsRoot    string
-	appID         string
-	appPath       string
-	ensureCapture func(context.Context) (string, error)
-	attemptID     string
-	execution     context.Context
-	mu            sync.Mutex
-	nextStep      int
-	failures      map[int]attemptFailure
-	flowStartSeq  int64
-	flowMu        sync.Mutex
-	traceMu       sync.RWMutex
-	traceClosed   bool
-	observations  map[string]contracts.Observation
-	rules         []netplane.Rule
-	mocks         []mockRegistration
-	recordings    map[string]*networkRecordingState
-	evidence      []string
-	caChecked     bool
+	o              *Orchestrator
+	runID          string
+	casePath       string
+	workspaceID    string
+	cell           *rundir.Cell
+	definition     workersup.Definition
+	test           workersup.ManifestTest
+	device         contracts.Device
+	provider       providers.Provider
+	workspace      contracts.Workspace
+	inputsRoot     string
+	appID          string
+	appPath        string
+	ensureCapture  func(context.Context) (string, error)
+	attemptID      string
+	execution      context.Context
+	operations     sync.RWMutex
+	unsettledInput atomic.Bool
+	mu             sync.Mutex
+	nextStep       int
+	failures       map[int]attemptFailure
+	flowStartSeq   int64
+	flowMu         sync.Mutex
+	traceMu        sync.RWMutex
+	traceClosed    bool
+	observations   map[string]contracts.Observation
+	rules          []netplane.Rule
+	mocks          []mockRegistration
+	recordings     map[string]*networkRecordingState
+	evidence       []string
+	caChecked      bool
 }
 
 func (c *cellRun) workspaceSnapshot() WorkspaceSnapshot {
@@ -193,18 +196,25 @@ func (o *Orchestrator) ExecuteCell(ctx context.Context, job CellJob) error {
 	}
 	timeout := cellTimeout(c.test)
 	execution, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
 	c.execution = execution
 	o.stepTraces.Store(attemptID, c)
-	defer o.stepTraces.Delete(attemptID)
 	result, executeErr := o.Workers.ExecuteAttempt(execution, c.definition, c.workspaceID, c.inputsRoot, c.test.TestID, attemptID,
 		c.device.DeviceID, c.device.Platform, c.device.Kind, timeout)
-	if errors.Is(executeErr, workersup.ErrWorkerTimedOut) {
+	// A stopped worker can leave HTTP handlers finishing their last step.
+	// Close admission and wait for their writes before releasing evidence.
+	o.stepTraces.Delete(attemptID)
+	cancel()
+	c.operations.Lock()
+	c.operations.Unlock()
+	if errors.Is(executeErr, workersup.ErrWorkerTimedOut) || c.unsettledInput.Load() {
 		// The worker abandoned its transport wait, but the runner's SDK work
 		// still owns the single execution slot. Recover the device at the same
 		// boundary that abandoned it: stop that session, open its replacement,
 		// and relink the new execution identity before the next cell arrives.
-		o.recoverNativeExecution(c)
+		if err := o.recoverNativeExecution(c); err != nil {
+			o.Authority.InvalidateSession(c.device)
+			recordCleanupFailure(job.Run, c.device.DeviceID, "session", err)
+		}
 	}
 	failures, failureErr := authorFailures(result)
 	var authorErr *workersup.AuthorError
@@ -366,49 +376,34 @@ func cellTimeout(test workersup.ManifestTest) time.Duration {
 	return 3 * time.Minute
 }
 
-// recoverNativeExecution replaces the runner session abandoned by a timed out
-// attempt. session/stop is terminal, so it is never used alone: the same
-// recovery must reopen the session and atomically write its new identity and
-// reset sequence back into the prepared device state. Recovery failure is
-// logged but never masks this cell's own timeout outcome; the next cell will
-// surface the device's real state instead of being silently retried here.
-func (o *Orchestrator) recoverNativeExecution(c *cellRun) {
+// A stopped native session cannot accept new input. Drain the old SDK
+// operation before publishing a replacement under the same device lease.
+func (o *Orchestrator) recoverNativeExecution(c *cellRun) error {
 	platform, ok := o.Providers[c.device.Platform].(interface {
 		StopSession(context.Context, contracts.Device) (string, error)
 		OpenSession(context.Context, contracts.Device) (contracts.NativeHello, error)
 		DrainSession(context.Context, contracts.Device) error
 	})
-	if !ok {
-		return
+	if !ok || c.device.SessionID == "" {
+		return errors.New("NATIVE_SESSION_UNAVAILABLE")
 	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(context.Background()), 30*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	device := c.device
-	if live, err := o.Authority.LiveDevice(ctx, c.device.DeviceID); err == nil && live.SessionID != "" {
-		device = live
-	}
-	if device.SessionID == "" {
-		return
-	}
-	state, err := platform.StopSession(ctx, device)
+	state, err := platform.StopSession(ctx, c.device)
 	if err != nil {
-		slog.Warn("stop native session after attempt timeout", "runId", c.runID, "caseId", c.casePath, "deviceId", c.device.DeviceID, "error", err)
-		return
+		return err
 	}
 	if state != "stopped" {
-		if err := platform.DrainSession(ctx, device); err != nil {
-			slog.Warn("drain native session after attempt timeout", "runId", c.runID, "caseId", c.casePath, "deviceId", c.device.DeviceID, "error", err)
-			return
+		if err := platform.DrainSession(ctx, c.device); err != nil {
+			return err
 		}
 	}
-	hello, err := platform.OpenSession(ctx, device)
+	hello, err := platform.OpenSession(ctx, c.device)
 	if err != nil {
-		slog.Warn("open native session after attempt timeout", "runId", c.runID, "caseId", c.casePath, "deviceId", c.device.DeviceID, "error", err)
-		return
+		return err
 	}
-	if _, err := o.Authority.ReplacePreparedSession(device, hello); err != nil {
-		slog.Warn("relink native session after attempt timeout", "runId", c.runID, "caseId", c.casePath, "deviceId", c.device.DeviceID, "error", err)
-	}
+	_, err = o.Authority.ReplacePreparedSession(c.device, hello)
+	return err
 }
 
 func authorFailures(result map[string]any) ([]contracts.AuthorFailure, error) {

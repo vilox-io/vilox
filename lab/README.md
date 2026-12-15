@@ -156,7 +156,7 @@ are stored as `device.log` or `device.log.gz`. Studio reads both directly.
 `blocked`, `unstable`, and `interrupted` are terminal failure results.
 `evidenceIncomplete` and any `cleanupErrors` item prevent acceptance even when
 the case verdict passed. Each cleanup item is
-`{deviceId, resource, code}`, where resource is `app`, `webview`, or `capture`.
+`{deviceId, resource, code}`, where resource is `app`, `webview`, `session`, or `capture`.
 Repeated attempts are numbered from `001` without gaps.
 
 Report step timing across all recorded attempts:

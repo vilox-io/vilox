@@ -104,6 +104,7 @@ function cleanupDelta(left: RunGet | null, right: RunGet | null) {
 
 function cleanupResourceLabel(resource: CleanupError["resource"]) {
   if (resource === "webview") return "WebView";
+  if (resource === "session") return "执行会话";
   if (resource === "capture") return "抓包";
   return "App";
 }

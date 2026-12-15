@@ -91,7 +91,7 @@ func (a *Authority) Devices(ctx context.Context) (DeviceList, error) {
 			Kind:           device.Kind,
 			Connection:     deviceConnection(device),
 			OSVersion:      device.OSVersion,
-			State:          deviceState(device, owner.Owner, launcherExited),
+			State:          deviceState(device, owner.Owner, launcherExited || matches && prepared.SessionID == ""),
 			OccupiedBy:     owner.Owner,
 			OccupiedRun:    owner.Run,
 			OccupiedCase:   owner.CasePath,
@@ -123,7 +123,19 @@ func (a *Authority) captureProxyPlan(device contracts.Device) (contracts.DeviceP
 // Keep the original preparation input even after its execution session ends.
 func (a *Authority) activePreparedLocked(id string) (preparedSession, bool) {
 	prepared, ok := a.prepared[id]
-	return prepared, ok && !prepared.launcherExit.Closed()
+	return prepared, ok && prepared.SessionID != "" && !prepared.launcherExit.Closed()
+}
+
+// Invalidate only the probed session. Retain its preparation for cleanup
+// and never let a delayed failure clear a newer session on the same phone.
+func (a *Authority) InvalidateSession(device contracts.Device) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	prepared, ok := a.prepared[device.DeviceID]
+	if ok && prepared.PreparationID == device.PreparationID && prepared.SessionID == device.SessionID {
+		prepared.SessionID = ""
+		a.prepared[device.DeviceID] = prepared
+	}
 }
 
 // ADB and HDC forwards belong to the particular target used by prepare.
@@ -240,7 +252,7 @@ func (a *Authority) ReplacePreparedSession(device contracts.Device, hello contra
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	prepared, ok := a.activePreparedLocked(device.DeviceID)
-	if !ok || prepared.SessionID == "" {
+	if !ok {
 		return contracts.Device{}, errors.New("DEVICE_NOT_PREPARED")
 	}
 	if prepared.PreparationID != device.PreparationID || prepared.PlatformIdentityRef != device.PlatformIdentityRef ||
@@ -262,7 +274,7 @@ func (a *Authority) NextNativeSequence(deviceID string) (string, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	device, ok := a.activePreparedLocked(deviceID)
-	if !ok || device.SessionID == "" {
+	if !ok {
 		return "", errors.New("DEVICE_NOT_PREPARED")
 	}
 	device.NativeSequence++
@@ -423,11 +435,11 @@ func deviceConnection(device contracts.Device) string {
 	return "usb"
 }
 
-func deviceState(device contracts.Device, owner string, launcherExited bool) string {
+func deviceState(device contracts.Device, owner string, needsPrepare bool) string {
 	if owner != "" {
 		return "running"
 	}
-	if launcherExited || device.Readiness["debug"].Status == "needs_setup" {
+	if needsPrepare || device.Readiness["debug"].Status == "needs_setup" {
 		return "needsPrepare"
 	}
 	return "idle"
