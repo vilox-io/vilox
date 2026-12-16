@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 
 	"github.com/vilox-io/vilox/engine/internal/recording"
@@ -72,7 +73,7 @@ func actionDraftSteps(session Session, checks []draftCheck) ([]recording.Step, e
 	}
 	actions, assertions := 0, 0
 	steps := make([]recording.Step, 0, len(session.Calls))
-	for _, call := range session.Calls {
+	for index, call := range session.Calls {
 		if call.Status != "done" {
 			continue
 		}
@@ -82,6 +83,13 @@ func actionDraftSteps(session Session, checks []draftCheck) ([]recording.Step, e
 		)
 		switch call.Method {
 		case "device.observe", "web.observe":
+			if index > 0 && call.Method == "device.observe" && decode(call.Params)["waitForChange"] == true {
+				if layer := disappearedLayer(session.Calls[index-1], call); layer != "" {
+					steps = append(steps, recording.Step{Operation: "waitHidden", Params: map[string]any{
+						"selector": map[string]any{"id": layer},
+					}})
+				}
+			}
 			for _, check := range byObservation[call.ID] {
 				var id string
 				for _, node := range call.Observed {
@@ -142,6 +150,35 @@ func actionDraftSteps(session Session, checks []draftCheck) ([]recording.Step, e
 		return nil, errors.New("AGENT_DRAFT_NO_ACTIONS")
 	}
 	return steps, nil
+}
+
+// Preserve a recorded wait only when the rest of the named layer set
+// stayed the same. A navigation to another page supplies no such evidence.
+func disappearedLayer(before, after ToolCall) string {
+	if before.Method != "device.observe" || before.Status != "done" {
+		return ""
+	}
+	type observation struct {
+		AppID  string   `json:"appId"`
+		Source string   `json:"source"`
+		Layers []string `json:"visibleLayers"`
+	}
+	var old, next observation
+	if json.Unmarshal(before.Result, &old) != nil || json.Unmarshal(after.Result, &next) != nil ||
+		old.AppID == "" || old.AppID != next.AppID || old.Source != "live" || next.Source != "live" {
+		return ""
+	}
+	previous, current := old.Layers, next.Layers
+	if current == nil || len(previous) > arrayBudget || len(previous) != len(current)+1 {
+		return ""
+	}
+	for index, id := range previous {
+		if id != "" && !slices.Contains(current, id) && slices.Equal(previous[:index], current[:index]) &&
+			slices.Equal(previous[index+1:], current[index:]) {
+			return id
+		}
+	}
+	return ""
 }
 
 func draftParams(raw json.RawMessage) (map[string]any, error) {

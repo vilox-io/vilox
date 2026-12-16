@@ -149,12 +149,11 @@ func (s *liveScreen) selector(ref int) (map[string]any, error) {
 	if !n.Enabled {
 		return nil, errors.New("AGENT_NODE_DISABLED")
 	}
-	// Some accessibility trees expose a button and a separate static
-	// caption with identical text. Address the button in the raw tree,
-	// where a text-only selector would still match both nodes.
+	// A native control and its static caption can have identical text.
+	// Address the control, leaving unrelated repeated labels ambiguous.
 	if n.Parent > 0 && !n.Clickable && !n.Editable && n.ID == "" && n.Text != "" {
 		parent := s.Nodes[n.Parent-1]
-		if parent.Role == "button" && parent.Text == n.Text {
+		if parent.Text == n.Text && (parent.Clickable || parent.Role == "button" || parent.Checked != nil) {
 			return s.selector(parent.Ref)
 		}
 	}
@@ -184,7 +183,7 @@ func (s *liveScreen) selector(ref int) (map[string]any, error) {
 			matches++
 		}
 	}
-	if n.Role == "button" && matches == 2 && hasCaption && idMatches == 1 && !s.Truncated {
+	if matches == 2 && hasCaption && idMatches == 1 && !s.Truncated {
 		return map[string]any{"id": n.ID}, nil
 	}
 	if matches == 1 && !s.Truncated {

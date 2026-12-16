@@ -46,6 +46,7 @@ type ActRequest struct {
 	Selector    any
 	X, Y        *float64
 	Text        string
+	Replace     bool
 	Key         string
 	To          *Point
 }
@@ -222,6 +223,9 @@ func (a *Authority) ActDevice(ctx context.Context, id string, request ActRequest
 		action["kind"] = "type"
 		action["text"] = request.Text
 		action["mode"] = "append"
+		if request.Replace {
+			action["mode"] = "replace"
+		}
 	case "key":
 		action["kind"] = "key"
 		action["key"] = request.Key

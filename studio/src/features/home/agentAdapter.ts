@@ -266,10 +266,12 @@ function approvalDetail(pending: AgentApproval) {
 }
 
 function approvalOptions(pending: AgentApproval): HomeConfirmOption[] {
-  // Convention shared with confirm(): the first option is always approval
-  // (approved: true), every other option is a denial. Ask-kind approvals are
-  // really answered with free text via the composer; rendering the buttons
-  // still lets the user explicitly approve or reject the pending request.
+  if (pending.kind === "step_budget") {
+    return [
+      { id: "approve", label: "继续探索", tone: "primary" },
+      { id: "deny", label: "先停在这里" },
+    ];
+  }
   if (!pending.method) return [];
   return [
     { id: "approve", label: "批准执行", tone: "primary" },

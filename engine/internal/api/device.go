@@ -91,6 +91,7 @@ func (s *Server) deviceAct(ctx context.Context, params map[string]any) (any, map
 		Action:      str(params, "action"),
 		Selector:    params["selector"],
 		Text:        str(params, "text"),
+		Replace:     boolean(params, "replace"),
 		Key:         str(params, "key"),
 	}
 	if params["x"] != nil {

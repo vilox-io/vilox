@@ -217,7 +217,13 @@ func (s *Service) Approve(ctx context.Context, workspace string, params map[stri
 		}
 		return session, nil
 	}
-	s.appendMessage(&session, MessageSystem, "用户批准了需要确认的操作。", map[string]any{"approval": pending})
+	if pending.Kind == "step_budget" {
+		session.Step = 0
+		session.Turn++
+		s.appendMessage(&session, MessageSystem, "已继续当前任务。", nil)
+	} else {
+		s.appendMessage(&session, MessageSystem, "用户批准了需要确认的操作。", map[string]any{"approval": pending})
+	}
 	session.Status = StatusPlanning
 	if err = s.put(ctx, &session, "agent.session.approved", map[string]any{"approval": pending.ID}); err != nil {
 		return Session{}, err
@@ -707,6 +713,17 @@ func (s *Service) executeTool(ctx context.Context, session Session, method strin
 			delete(object, "tree")
 		}
 		call.Observed = session.Screen.observedText()
+		if session.Screen != nil && !session.Screen.Truncated {
+			// Textless nodes can carry the only evidence of a transient layer.
+			// Preserve their presence separately from assertable text.
+			visible := []string{}
+			for _, node := range session.Screen.Nodes {
+				if node.ID != "" && node.Text == "" && !node.Editable && !node.Protected {
+					visible = append(visible, node.ID)
+				}
+			}
+			object["visibleLayers"] = visible
+		}
 	} else if method == "device.act" || method == "app.launch" || method == "app.stop" || isWebInput(method) {
 		session.Screen = nil
 		session.Web = nil

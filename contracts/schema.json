@@ -15572,6 +15572,10 @@
       "type": "integer",
       "description": "Vertical coordinate for tap or the swipe start point."
      },
+     "replace": {
+      "type": "boolean",
+      "description": "For type, replace the current input value instead of appending."
+     },
      "text": {
       "type": "string",
       "description": "Text to enter for the type action."

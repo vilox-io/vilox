@@ -144,6 +144,11 @@ func RenderStep(step Step) (string, error) {
 			}
 		}
 		return "await context.app." + step.Operation + "(" + literal(options) + ");", nil
+	case "waitHidden":
+		if selectorParam(params) == nil {
+			return "", errors.New("RECORDED_SELECTOR_REQUIRED")
+		}
+		return "await " + locator + ".waitFor({ state: 'hidden' });", nil
 	case "assert":
 		if selectorParam(params) == nil {
 			return "", errors.New("RECORDED_SELECTOR_REQUIRED")
