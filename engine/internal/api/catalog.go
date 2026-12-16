@@ -23,13 +23,11 @@ type catalogSourceConfig struct {
 }
 
 type CatalogSources struct {
-	stateRoot    string
-	operations   sync.Mutex
-	mu           sync.RWMutex
-	config       catalogSourceConfig
-	catalog      extensions.Catalog
-	catalogErr   error
-	catalogBuilt bool
+	stateRoot  string
+	operations sync.Mutex
+	mu         sync.RWMutex
+	config     catalogSourceConfig
+	batches    map[string]extensions.CatalogBatch
 }
 
 func catalogCacheRoot(stateRoot string) string {
@@ -103,22 +101,37 @@ func (sources *CatalogSources) caseSource() string {
 	return sources.config.CaseSourceID
 }
 
-func (sources *CatalogSources) read(ctx context.Context) (extensions.Catalog, error) {
+// Each source owns a pinned snapshot. A scoped read or refresh must not
+// fetch unrelated repositories, including after an Engine restart.
+func (sources *CatalogSources) read(ctx context.Context, sourceID string, refresh bool) (extensions.Catalog, error) {
 	sources.mu.Lock()
 	defer sources.mu.Unlock()
-	if !sources.catalogBuilt {
-		sources.catalog, sources.catalogErr = extensions.BuildCatalog(ctx, sources.config.Sources)
-		sources.catalogBuilt = true
+	var pending []extensions.GitSource
+	var batches []extensions.CatalogBatch
+	for _, source := range sources.config.Sources {
+		if sourceID != "" && source.ID != sourceID {
+			continue
+		}
+		if batch, ok := sources.batches[source.ID]; ok && !refresh {
+			batches = append(batches, batch)
+		} else {
+			pending = append(pending, source)
+		}
 	}
-	return sources.catalog, sources.catalogErr
-}
-
-func (sources *CatalogSources) refresh() {
-	sources.mu.Lock()
-	defer sources.mu.Unlock()
-	sources.catalogBuilt = false
-	sources.catalog = extensions.Catalog{}
-	sources.catalogErr = nil
+	if len(pending) > 0 {
+		fresh := extensions.BuildCatalogBatches(ctx, pending)
+		if err := ctx.Err(); err != nil {
+			return extensions.Catalog{}, err
+		}
+		if sources.batches == nil {
+			sources.batches = make(map[string]extensions.CatalogBatch)
+		}
+		for _, batch := range fresh {
+			sources.batches[batch.Source.ID] = batch
+		}
+		batches = append(batches, fresh...)
+	}
+	return extensions.MergeCatalogBatches(batches)
 }
 
 // writeConfig atomically persists the catalog source configuration. The file
@@ -319,9 +332,7 @@ func (sources *CatalogSources) add(spec catalogSourceSpec) (extensions.GitSource
 		return extensions.GitSource{}, err
 	}
 	sources.config = config
-	sources.catalogBuilt = false
-	sources.catalog = extensions.Catalog{}
-	sources.catalogErr = nil
+	delete(sources.batches, next.ID)
 	return list[existing], nil
 }
 
@@ -359,9 +370,7 @@ func (sources *CatalogSources) Remove(id string) (bool, error) {
 		return false, err
 	}
 	sources.config = config
-	sources.catalogBuilt = false
-	sources.catalog = extensions.Catalog{}
-	sources.catalogErr = nil
+	delete(sources.batches, id)
 	return true, nil
 }
 
@@ -394,7 +403,7 @@ func (sources *CatalogSources) SetCaseSource(sourceID string) error {
 }
 
 func (sources *CatalogSources) Read(ctx context.Context, sourceID string) (resources.Catalog, error) {
-	catalog, err := sources.read(ctx)
+	catalog, err := sources.read(ctx, sourceID, false)
 	if err != nil {
 		return resources.Catalog{}, err
 	}
@@ -420,14 +429,6 @@ func (sources *CatalogSources) Read(ctx context.Context, sourceID string) (resou
 		return result, nil
 	}
 	return resources.Catalog{}, errors.New("RESOURCE_CATALOG_SOURCE_MISMATCH")
-}
-
-func (s *workspaceCatalog) catalog(ctx context.Context) (extensions.Catalog, error) {
-	return s.sources.read(ctx)
-}
-
-func (s *workspaceCatalog) refreshCatalog() {
-	s.sources.refresh()
 }
 
 func variantsToContract(variants []extensions.CatalogVariant) []map[string]any {
@@ -567,7 +568,7 @@ func entryToDetail(entry extensions.CatalogEntry) contracts.CatalogEntryDetail {
 // catalogList answers catalog.list: entries across sources filtered by
 // sourceId/kind and matched against the search text.
 func (s *workspaceCatalog) catalogList(ctx context.Context, r contracts.APIRequest) (any, error) {
-	catalog, err := s.catalog(ctx)
+	catalog, err := s.sources.read(ctx, str(r.Params, "sourceId"), false)
 	if err != nil {
 		return nil, err
 	}
@@ -620,7 +621,7 @@ func (s *workspaceCatalog) catalogList(ctx context.Context, r contracts.APIReque
 }
 
 func (s *workspaceCatalog) catalogSources(ctx context.Context, r contracts.APIRequest) (any, error) {
-	catalog, err := s.catalog(ctx)
+	catalog, err := s.sources.read(ctx, "", false)
 	if err != nil {
 		return nil, err
 	}
@@ -672,7 +673,7 @@ func (s *workspaceCatalog) catalogCaseSourceSet(ctx context.Context, r contracts
 // catalogSourceInfoByID reads the freshly rebuilt catalog entry for one
 // source. An unreachable source is still reported, with its error field set.
 func (s *workspaceCatalog) catalogSourceInfoByID(ctx context.Context, id string) (contracts.CatalogSourceInfo, error) {
-	catalog, err := s.catalog(ctx)
+	catalog, err := s.sources.read(ctx, id, false)
 	if err != nil {
 		return contracts.CatalogSourceInfo{}, err
 	}
@@ -688,7 +689,7 @@ func (s *workspaceCatalog) catalogSourceInfoByID(ctx context.Context, id string)
 
 // catalogGet answers catalog.get: one exact entry by identity.
 func (s *workspaceCatalog) catalogGet(ctx context.Context, r contracts.APIRequest) (any, error) {
-	catalog, err := s.catalog(ctx)
+	catalog, err := s.sources.read(ctx, str(r.Params, "sourceId"), false)
 	if err != nil {
 		return nil, err
 	}
@@ -729,8 +730,8 @@ func (s *workspaceCatalog) catalogGet(ctx context.Context, r contracts.APIReques
 // workspace selection against freshly loaded catalog content.
 func (s *workspaceCatalog) catalogCheck(ctx context.Context, r contracts.APIRequest) (any, error) {
 	out := []map[string]any{}
-	s.refreshCatalog()
-	catalog, err := s.catalog(ctx)
+	sourceID := str(r.Params, "sourceId")
+	catalog, err := s.sources.read(ctx, sourceID, true)
 	if err != nil {
 		return nil, err
 	}
@@ -743,7 +744,6 @@ func (s *workspaceCatalog) catalogCheck(ctx context.Context, r contracts.APIRequ
 		return nil, err
 	}
 	x := r.Params
-	sourceID := str(x, "sourceId")
 	kind := str(x, "kind")
 	entryID := str(x, "entryId")
 

@@ -13,7 +13,7 @@ import (
 
 // ResolveDependencies expands explicit targets from a single catalog snapshot.
 // The resulting package list carries the exact edges selected for each case.
-func (m Manager) ResolveDependencies(ctx context.Context, workspaceID string, catalog Catalog, request *contracts.CatalogPlan, applying bool) (WorkspaceCatalogInput, error) {
+func (m Manager) ResolveDependencies(ctx context.Context, workspaceID string, readSource func(string) (Catalog, error), request *contracts.CatalogPlan, applying bool) (WorkspaceCatalogInput, error) {
 	workspace, revision, selection, err := m.loadWorkspace(ctx, workspaceID)
 	if err != nil {
 		return WorkspaceCatalogInput{}, err
@@ -21,19 +21,17 @@ func (m Manager) ResolveDependencies(ctx context.Context, workspaceID string, ca
 	// Preserve the exact workspace revision used for dependency resolution.
 	// The final store write rejects concurrent changes to that selection.
 	resolver := dependencyResolver{
-		workspace: workspace,
-		manager:   m,
-		bindings:  selection.Bindings,
-		catalog:   make(map[string]CatalogEntry),
-		installed: make(map[string]WorkspaceEntry),
-		targets:   make(map[string]contracts.CatalogPlanItem),
-		visiting:  make(map[string]bool),
-		resolved:  make(map[string]contracts.CatalogEntryRef),
-		request:   request,
-		applying:  applying,
-	}
-	for _, e := range catalog.Entries {
-		resolver.catalog[workspaceEntryKey(entryReference(e))] = e
+		workspace:  workspace,
+		manager:    m,
+		bindings:   selection.Bindings,
+		readSource: readSource,
+		catalog:    make(map[string]map[string]CatalogEntry),
+		installed:  make(map[string]WorkspaceEntry),
+		targets:    make(map[string]contracts.CatalogPlanItem),
+		visiting:   make(map[string]bool),
+		resolved:   make(map[string]contracts.CatalogEntryRef),
+		request:    request,
+		applying:   applying,
 	}
 	for _, e := range selection.Entries {
 		if e.Enabled {
@@ -84,7 +82,10 @@ func (m Manager) ResolveDependencies(ctx context.Context, workspaceID string, ca
 				if item.Entry.Revision == dep.Revision {
 					continue
 				}
-				candidate, found := resolver.catalog[key]
+				candidate, found, err := resolver.lookup(existing.Entry)
+				if err != nil {
+					return WorkspaceCatalogInput{}, err
+				}
 				if applying || !found || candidate.Revision != existing.Entry.Revision {
 					return WorkspaceCatalogInput{}, fmt.Errorf("CATALOG_DEPENDENT_CASE_REQUIRES_UPDATE: %s requires %s", existing.Entry.EntryID, dep.EntryID)
 				}
@@ -107,21 +108,41 @@ func (m Manager) ResolveDependencies(ctx context.Context, workspaceID string, ca
 }
 
 type dependencyResolver struct {
-	workspace contracts.Workspace
-	manager   Manager
-	bindings  []contracts.ResourceBinding
-	catalog   map[string]CatalogEntry
-	installed map[string]WorkspaceEntry
-	targets   map[string]contracts.CatalogPlanItem
-	visiting  map[string]bool
-	resolved  map[string]contracts.CatalogEntryRef
-	request   *contracts.CatalogPlan
-	applying  bool
-	packages  []WorkspaceCatalogPackage
+	workspace  contracts.Workspace
+	manager    Manager
+	bindings   []contracts.ResourceBinding
+	readSource func(string) (Catalog, error)
+	catalog    map[string]map[string]CatalogEntry
+	installed  map[string]WorkspaceEntry
+	targets    map[string]contracts.CatalogPlanItem
+	visiting   map[string]bool
+	resolved   map[string]contracts.CatalogEntryRef
+	request    *contracts.CatalogPlan
+	applying   bool
+	packages   []WorkspaceCatalogPackage
 }
 
 func entryReference(e CatalogEntry) contracts.CatalogEntryRef {
 	return contracts.CatalogEntryRef{SourceID: e.SourceID, Kind: e.Kind, EntryID: e.EntryID, Revision: e.Revision, Version: e.Version, DisplayName: e.Name}
+}
+
+// Load each repository once, including explicitly named cross-source
+// dependencies and dependent cases that need a new lock.
+func (r *dependencyResolver) lookup(ref contracts.CatalogEntryRef) (CatalogEntry, bool, error) {
+	entries, loaded := r.catalog[ref.SourceID]
+	if !loaded {
+		catalog, err := r.readSource(ref.SourceID)
+		if err != nil {
+			return CatalogEntry{}, false, err
+		}
+		entries = make(map[string]CatalogEntry, len(catalog.Entries))
+		for _, entry := range catalog.Entries {
+			entries[workspaceEntryKey(entryReference(entry))] = entry
+		}
+		r.catalog[ref.SourceID] = entries
+	}
+	entry, found := entries[workspaceEntryKey(ref)]
+	return entry, found, nil
 }
 
 func (r *dependencyResolver) resolve(ref contracts.CatalogEntryRef) (contracts.CatalogEntryRef, error) {
@@ -132,7 +153,10 @@ func (r *dependencyResolver) resolve(ref contracts.CatalogEntryRef) (contracts.C
 	if selected, ok := r.resolved[key]; ok {
 		return selected, nil
 	}
-	entry, ok := r.catalog[key]
+	entry, ok, err := r.lookup(ref)
+	if err != nil {
+		return ref, err
+	}
 	if !ok {
 		return ref, fmt.Errorf("CATALOG_ENTRY_MISSING: %s/%s/%s", ref.SourceID, ref.Kind, ref.EntryID)
 	}
@@ -181,7 +205,11 @@ func (r *dependencyResolver) require(d casepkg.Dependency, parent string) (contr
 			d.As = d.ID
 		}
 		if d.Policy == "" {
-			asset, err := resources.DecodeReference(r.catalog[key].Asset)
+			entry, _, err := r.lookup(ref)
+			if err != nil {
+				return ref, err
+			}
+			asset, err := resources.DecodeReference(entry.Asset)
 			if err != nil {
 				return ref, fmt.Errorf("CATALOG_RESOURCE_UNAVAILABLE: %s: %w", d.ID, err)
 			}
@@ -217,7 +245,10 @@ func (r *dependencyResolver) require(d casepkg.Dependency, parent string) (contr
 		if r.applying {
 			return ref, fmt.Errorf("CATALOG_PLAN_INCOMPLETE: %s", ref.EntryID)
 		}
-		entry, exists := r.catalog[key]
+		entry, exists, err := r.lookup(ref)
+		if err != nil {
+			return ref, err
+		}
 		if !exists {
 			return ref, fmt.Errorf("CATALOG_DEPENDENCY_MISSING: %s/%s", ref.SourceID, ref.EntryID)
 		}
@@ -236,7 +267,7 @@ func (r *dependencyResolver) require(d casepkg.Dependency, parent string) (contr
 		return ref, fmt.Errorf("CATALOG_DEPENDENCY_VERSION_CONFLICT: %s requires %s, selected %s", ref.EntryID, d.Version, actual.Version)
 	}
 	if len(d.Actions) > 0 {
-		manifest, err := ReadSourceManifest(r.catalog[key].PackageRoot)
+		manifest, err := ReadSourceManifest(r.catalog[ref.SourceID][key].PackageRoot)
 		if err != nil {
 			return ref, err
 		}

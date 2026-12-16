@@ -89,7 +89,7 @@ func (s *workspaceCatalog) publishInput(ctx context.Context, workspace string, r
 		input := publish.Input{Kind: publish.KindCase, EntryID: ref.EntryID}
 		return input.WithTarget(target)
 	}
-	catalog, err := s.catalog(ctx)
+	catalog, err := s.sources.read(ctx, ref.SourceID, false)
 	if err != nil {
 		return publish.Input{}, err
 	}

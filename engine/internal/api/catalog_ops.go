@@ -41,15 +41,14 @@ func (s *workspaceCatalog) dispatchCatalog(ctx context.Context, r contracts.APIR
 }
 
 func (s *workspaceCatalog) workspaceCatalogInput(ctx context.Context, workspace string, requested *contracts.CatalogPlan, applying bool) (extensions.WorkspaceCatalogInput, error) {
-	catalog, err := s.catalog(ctx)
-	if err != nil {
-		return extensions.WorkspaceCatalogInput{}, err
+	readSource := func(id string) (extensions.Catalog, error) {
+		return s.sources.read(ctx, id, false)
 	}
 	manager := extensions.Manager{WorkspaceID: workspace, Root: s.Store.Root, WorkspaceStore: s.Store}
 	manager.Env = func(ctx context.Context) (map[string]string, error) {
 		return (&envvars.Service{Store: s.Store}).Resolve(ctx, workspace)
 	}
-	return manager.ResolveDependencies(ctx, workspace, catalog, requested, applying)
+	return manager.ResolveDependencies(ctx, workspace, readSource, requested, applying)
 }
 
 func requestedCatalogPlan(params map[string]any) (contracts.CatalogPlan, error) {
@@ -154,8 +153,10 @@ func (s *workspaceCatalog) catalogApply(ctx context.Context, r contracts.APIRequ
 			return nil, err
 		}
 		plan.PublishPreview = requested.PublishPreview
+		s.sources.mu.Lock()
+		delete(s.sources.batches, requested.PublishPreview.TargetSource.SourceID)
+		s.sources.mu.Unlock()
 	}
-	s.refreshCatalog()
 	result := map[string]any{"plan": plan}
 	if publishResult != nil {
 		result["publishResult"] = publishResult

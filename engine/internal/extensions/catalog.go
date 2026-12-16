@@ -117,7 +117,7 @@ func (entry CatalogEntry) Ref() CatalogEntryRef {
 	return entry.CatalogEntryRef
 }
 
-func BuildCatalog(ctx context.Context, sources []GitSource) (Catalog, error) {
+func BuildCatalogBatches(ctx context.Context, sources []GitSource) []CatalogBatch {
 	batches := make([]CatalogBatch, 0, len(sources))
 	snapshots := map[string]gitSnapshot{}
 	for _, source := range sources {
@@ -146,7 +146,7 @@ func BuildCatalog(ctx context.Context, sources []GitSource) (Catalog, error) {
 		state.Problems = scan.Problems
 		batches = append(batches, CatalogBatch{Source: state, Entries: scan.Entries})
 	}
-	return MergeCatalogBatches(batches)
+	return batches
 }
 
 func MergeCatalogBatches(batches []CatalogBatch) (Catalog, error) {
