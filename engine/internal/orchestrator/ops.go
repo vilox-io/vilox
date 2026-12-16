@@ -1029,7 +1029,7 @@ func (c *cellRun) resolveStableTarget(ctx context.Context, selector any, timeout
 			if expired() {
 				return "", observation, errActTimeout
 			}
-			if err = settleObservationConflict(ctx, deadline, err); err == nil {
+			if err = providers.SettleObservationConflict(ctx, deadline, err); err == nil {
 				continue
 			}
 			if errors.Is(err, context.DeadlineExceeded) || expired() {

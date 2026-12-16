@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/vilox-io/vilox/engine/contracts"
+	"github.com/vilox-io/vilox/engine/internal/agentloop"
 	"github.com/vilox-io/vilox/engine/internal/authority"
 	"github.com/vilox-io/vilox/engine/internal/deviceendpoint"
 	"github.com/vilox-io/vilox/engine/internal/devicestream"
@@ -26,21 +27,22 @@ import (
 )
 
 type Server struct {
-	Media          *authority.Media
-	Logs           *devicestream.Logs
-	Store          *store.Store
-	Evidence       *evidence.Store
-	Authority      *authority.Authority
-	Orchestrator   *orchestrator.Orchestrator
-	Net            *netplane.Netplane
-	Model          *model.Gateway
-	Protocol       *protocolsource.Manager
-	Resources      *resources.Manager
-	Endpoints      *deviceendpoint.Manager
-	CatalogSources *CatalogSources
-	Socket         string
-	OperatorSocket string
-	Runtime        *runtimecontrol.Lifecycle
+	agentActivities agentloop.Activities
+	Media           *authority.Media
+	Logs            *devicestream.Logs
+	Store           *store.Store
+	Evidence        *evidence.Store
+	Authority       *authority.Authority
+	Orchestrator    *orchestrator.Orchestrator
+	Net             *netplane.Netplane
+	Model           *model.Gateway
+	Protocol        *protocolsource.Manager
+	Resources       *resources.Manager
+	Endpoints       *deviceendpoint.Manager
+	CatalogSources  *CatalogSources
+	Socket          string
+	OperatorSocket  string
+	Runtime         *runtimecontrol.Lifecycle
 	// Updater answers engine.updateStatus and takes the engine.update nudge.
 	// Nil on an Engine with no update loop (a source checkout): the methods
 	// then report idle rather than failing, because "nothing will ever

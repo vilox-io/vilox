@@ -8,12 +8,13 @@ import (
 
 const planSystemPrompt = `You plan Vilox mobile UI test tasks. Return one JSON object only.
 Rules:
-- Every point must carry a basis. Allowed basis types are requirement, knowledge and user.
+- Every executable point must carry a valid basis. Allowed basis types are requirement, knowledge and user. Points without explicit supporting evidence must set "basis": null and state in the point text what evidence or expectation is missing; such points are shown as missing basis and will not run.
 - Choose the basis for each point in this order:
-  1. A requirement or knowledge evidence hit directly supports the point: use that type and copy basis.ref exactly from the hit.
-  2. Otherwise, the user's own input can be the basis, but only for observable facts stated verbatim in the input text. When the point restates a behavior the user literally described, use {"type":"user","ref":"input.text"}. The user basis covers only what the user actually said; never use it to invent concrete assertions that are not in the user's words. When the input is only an intent such as "test login" with no observable detail, do not fabricate expected text or navigation targets under a user basis.
-  3. Otherwise set "basis": null and say in the point text what evidence is missing. Such a point is shown as missing basis and will not run. Points the user clearly requested should rarely end here: they belong in layer 2 whenever the user's words carry any observable fact.
-- Requirement or knowledge evidence strengthens a point but is never a prerequisite for it. Never withhold a point the user clearly requested only because no external document restates it. Code hits may identify entry points, selectors, Mock targets and test scope, but code is never an assertion basis.
+  1. A requirement or knowledge evidence hit directly supports the point: use that type ("requirement" or "knowledge") and copy basis.ref exactly from the hit so the reference keeps pointing to its source.
+  2. Otherwise, Input.text explicitly states an observable behavior or expected result for the point: copy the concrete sentence or phrase verbatim from Input.text into basis.ref. basis.ref must be an exact substring of Input.text, never a paraphrase or a placeholder such as "input.text". The point must stay within what that excerpt states and must not add expected text, navigation targets, validation messages or outcomes that the excerpt does not state. For example, for Input.text "输错密码应提示密码错误且不进入首页", a valid user basis ref is "提示密码错误且不进入首页".
+  3. If Input.text only states an intent without expected behavior (for example "测试登录"), or otherwise has no concrete expectation for the point, do not invent one: set "basis": null and say in the point text which expectation or evidence is missing.
+- Requirement or knowledge evidence strengthens a point but is never a prerequisite when the user's own words carry a concrete expectation; use the verbatim user excerpt in that case.
+- Code hits may identify entry points, selectors, Mock targets and test scope, but code is never an assertion basis. Code behavior or strings never establish business expectations.
 - Reuse an existing case path only when it covers the point. Otherwise propose a new path under cases/ and set "new": true.
 - Mock names use "host/rule name". Reuse a supplied mock name when it fits. For a new Mock, add a complete mock.save rule in the top-level "mocks" array, with the same name.
 - Choose device IDs only from the supplied device list, matching the app platform when known.
@@ -39,14 +40,19 @@ Available context (these are the real APIs; anything not listed here does not ex
 - await expect.backend('basis id', '/path', { origin }).toEqual(expected) to assert server-side state; the same backend is reachable through context.backend.get/post/delete(path, { origin })
 - await context.agent.waitFor(observation => ...) for deterministic polling of UI state; it never calls a model
 - context.ui.swipe({ from: [x, y], to: [x, y] }) and context.ui.key('Enter' | 'Back' | 'Home' | 'Backspace' | 'Escape' | 'Tab') for gestures and keys
-Use only stable selectors, one linear test body, and literal expected values taken from the point's requirement basis.
+Use only stable selectors and one linear test body.
+Every assertion must trace to a point and use that point's id as the basis id. Literal expected values, text, counts, states and navigation targets must be explicitly supported by the point's basis:
+- For basis.type "user", basis.ref is a verbatim excerpt from the user input. Assert only what that excerpt states; never add an expectation, destination, validation message or outcome the excerpt does not state.
+- For basis.type "requirement" or "knowledge", basis.ref points to the cited source. Assert only what the cited evidence states.
+- Code hits are context for entry points, selectors, Mock targets and scope only; code behavior or strings are never a business expectation.
+- If a point's basis does not state a concrete expectation, do not invent an assertion for it.
 Never call a model from the test. Do not use agent.act. Do not invent helper imports beyond '@vilox/test'.`
 
 func planPrompt(input Input, app map[string]any, evidence, code []SearchHit, cases []CaseSummary, devices []DeviceSummary, mocks map[string]bool) string {
 	var sections []string
 	sections = append(sections, "Input:"+jsonBlock(map[string]any{"text": input.Text, "issue": input.Issue, "mr": input.MR, "app": app}))
-	sections = append(sections, "Evidence hits (the only allowed basis refs):"+jsonBlock(limitHits(evidence)))
-	sections = append(sections, "Code hits (context only, never a basis):"+jsonBlock(limitHits(code)))
+	sections = append(sections, "Evidence hits (the only allowed requirement/knowledge basis refs; each ref points to its source):"+jsonBlock(limitHits(evidence)))
+	sections = append(sections, "Code hits (context only for entry points, selectors, Mock targets and scope; never an assertion basis or business expectation):"+jsonBlock(limitHits(code)))
 	sections = append(sections, "Existing cases:"+jsonBlock(cases))
 	sections = append(sections, "Devices:"+jsonBlock(devices))
 	names := make([]string, 0, len(mocks))
@@ -57,7 +63,7 @@ func planPrompt(input Input, app map[string]any, evidence, code []SearchHit, cas
 	sections = append(sections, `Return:
 {"title":"","app":{"platform":"android|ios|harmony","source":"","build":"","commit":""},
  "devices":["deviceId"],
- "points":[{"text":"","basis":{"type":"requirement|knowledge|user","ref":"hit ref or input.text"} or null,
+ "points":[{"text":"","basis":{"type":"requirement|knowledge|user","ref":"exact hit ref or verbatim substring of Input.text"} or null,
             "cases":["cases/path.vilox.ts"],"new":false,"mocks":["host/rule name"]}],
  "mocks":[{"name":"host/rule name","rule":{"ruleId":"stable-id","name":"rule name","match":{"method":"GET","host":"example.test","path":"/api"},"responses":[{"responseId":"stable-response","name":"normal","kind":"replace","status":200,"bodyKind":"json","body":"{}"}]}}]}`)
 	return strings.Join(sections, "\n")
@@ -69,24 +75,29 @@ func casePrompt(task Task, path string, points []Point, mocks []PlannedMock, exa
 		objects = append(objects, map[string]any{"name": mock.Name, "rule": mock.Rule})
 	}
 	return fmt.Sprintf(`Task: %s
+Original input: %s
 Target file: %s
 App: %s
-Points to cover:
+Points to cover (assert only what each point's basis explicitly states):
 %s
+Assertion basis rules:
+- basis.type "user": basis.ref is a verbatim excerpt from the user input; do not add expected text, destinations, messages or outcomes beyond that excerpt.
+- basis.type "requirement" or "knowledge": basis.ref points to the cited source; do not assert facts beyond the cited evidence.
+- If a point's basis does not state a concrete expectation, do not invent one for it.
 New Mocks available to the test:
 %s
 Existing case examples:
 %s
-Code context (entry points, selectors, Mock targets; never an assertion basis):
+Code context (entry points, selectors, Mock targets and scope only; never an assertion basis):
 %s`,
-		task.Title, path, jsonBlock(task.App), jsonBlock(points), jsonBlock(objects), jsonBlock(examples), jsonBlock(limitHits(code)))
+		task.Title, jsonBlock(task.Input), path, jsonBlock(task.App), jsonBlock(points), jsonBlock(objects), jsonBlock(examples), jsonBlock(limitHits(code)))
 }
 
 func caseCheckFeedbackPrompt(task Task, path, source, checkErrors string) string {
 	return fmt.Sprintf(`Task: %s
 Target file: %s
 The previously written source failed Vilox's static case.check. Rewrite the full corrected file.
-Fix exactly what the errors report, use only APIs that exist in the system prompt, and keep every point covered.
+Fix exactly what the errors report, use only APIs that exist in the system prompt, keep every point covered, and never add or change expected values beyond the point's basis.
 
 check errors (line: message):
 %s

@@ -1,6 +1,7 @@
 package model
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -137,20 +138,59 @@ func (g *Gateway) reviewDecision(ctx context.Context, owner string, c Config, sc
 		value["publicExplanation"] = string(runes[:300])
 	}
 	allowedRefs := map[string]bool{}
+	currentRef, referenceRef := "", ""
 	for _, ref := range refs {
 		allowedRefs[ref.EvidenceID] = true
+		switch strings.ToLower(ref.Role) {
+		case "current":
+			currentRef = ref.EvidenceID
+		case "reference":
+			referenceRef = ref.EvidenceID
+		}
 	}
+	citedRefs := map[string]bool{}
 	if cited, ok := value["evidenceRefs"].([]any); ok {
 		for _, ref := range cited {
 			text, _ := ref.(string)
 			if !allowedRefs[text] {
 				return nil, errors.New("MODEL_EVIDENCE_REF_OUT_OF_SCOPE")
 			}
+			citedRefs[text] = true
+		}
+	}
+	if len(images) >= 2 && currentRef != "" && referenceRef != "" && (status == "pass" || status == "fail") {
+		if !citedRefs[currentRef] || !citedRefs[referenceRef] {
+			value["status"] = "unverified"
+			value["publicExplanation"] = "Unverified: pass or fail requires citing both CURRENT and REFERENCE screenshot refs."
 		}
 	}
 	return value, nil
 }
-func (g *Gateway) call(ctx context.Context, owner string, c Config, system, prompt string, images []string) ([]byte, error) {
+
+func (g *Gateway) call(ctx context.Context, owner string, c Config, system, prompt string, images []string) (out []byte, callErr error) {
+	capability := capabilityFromContext(ctx)
+	started := time.Now()
+	recordModel := c.Model
+	usage := tokenUsage{}
+	defer func() {
+		record := map[string]any{
+			"connectionId": c.ConnectionID, "provider": c.Provider, "protocol": c.Protocol,
+			"model": recordModel, "capability": capability, "durationMs": time.Since(started).Milliseconds(),
+			"requestedReasoningEffort": c.ReasoningEffort,
+		}
+		usage.record(record)
+		if callErr != nil {
+			record["errorCode"] = modelFailureCode(callErr)
+			var rejection *ProviderRejection
+			if errors.As(callErr, &rejection) {
+				record["httpStatus"] = rejection.Status
+			}
+		}
+		if appendErr := g.Store.Append(context.WithoutCancel(ctx), c.WorkspaceID, "model.call", owner, record); callErr == nil && appendErr != nil {
+			callErr = appendErr
+			out = nil
+		}
+	}()
 	body := map[string]any{"model": c.Model}
 	if c.Protocol == "openai-responses" {
 		body = openAIResponsesBody(c.Model, system, prompt, images)
@@ -166,7 +206,7 @@ func (g *Gateway) call(ctx context.Context, owner string, c Config, system, prom
 		body["system"] = system
 		parts := []any{map[string]any{"type": "text", "text": prompt}}
 		for _, image := range images {
-			parts = append(parts, map[string]any{"type": "image", "source": map[string]any{"type": "base64", "media_type": "image/png", "data": image}})
+			parts = append(parts, map[string]any{"type": "image", "source": map[string]any{"type": "base64", "media_type": imageMediaType(image), "data": image}})
 		}
 		body["messages"] = []any{map[string]any{"role": "user", "content": parts}}
 		if c.ReasoningEffort != "" {
@@ -176,7 +216,7 @@ func (g *Gateway) call(ctx context.Context, owner string, c Config, system, prom
 	} else {
 		parts := []any{map[string]any{"type": "text", "text": prompt}}
 		for _, image := range images {
-			parts = append(parts, map[string]any{"type": "image_url", "image_url": map[string]any{"url": "data:image/png;base64," + image}})
+			parts = append(parts, map[string]any{"type": "image_url", "image_url": map[string]any{"url": imageDataURL(image)}})
 		}
 		body["messages"] = []any{map[string]any{"role": "system", "content": system}, map[string]any{"role": "user", "content": parts}}
 		body["response_format"] = map[string]any{"type": "json_object"}
@@ -184,9 +224,7 @@ func (g *Gateway) call(ctx context.Context, owner string, c Config, system, prom
 			body["reasoning_effort"] = c.ReasoningEffort
 		}
 	}
-	started := time.Now()
 	data, e := g.postJSON(ctx, c, body, 1<<20)
-	duration := time.Since(started)
 	if e != nil {
 		return nil, e
 	}
@@ -204,16 +242,19 @@ func (g *Gateway) call(ctx context.Context, owner string, c Config, system, prom
 				Refusal *string `json:"refusal"`
 			} `json:"message"`
 		} `json:"choices"`
+		Usage json.RawMessage `json:"usage"`
 		openAIResponse
 	}
 	if e = json.Unmarshal(data, &result); e != nil {
 		return nil, errors.New("MODEL_RESPONSE_INVALID")
 	}
-	if err := g.Store.Append(ctx, c.WorkspaceID, "model.call", owner, map[string]any{
-		"connectionId": c.ConnectionID, "provider": c.Provider, "model": result.Model, "durationMs": duration.Milliseconds(),
-		"requestedReasoningEffort": c.ReasoningEffort,
-	}); err != nil {
-		return nil, err
+	recordModel = result.Model
+	if c.Protocol == "openai-responses" {
+		usage = openAIResponsesTokenUsage(result.Usage)
+	} else if c.Protocol == "anthropic-messages" {
+		usage = anthropicTokenUsage(result.Usage)
+	} else {
+		usage = parseTokenUsage(result.Usage, "prompt_tokens", "completion_tokens")
 	}
 	text := ""
 	if c.Protocol == "openai-responses" {
@@ -253,4 +294,96 @@ func (g *Gateway) call(ctx context.Context, owner string, c Config, system, prom
 		return nil, errors.New("MODEL_RESPONSE_EMPTY")
 	}
 	return []byte(text), nil
+}
+
+type tokenUsage struct {
+	inputTokens  *int64
+	outputTokens *int64
+}
+
+func parseTokenUsage(raw json.RawMessage, inputKey, outputKey string) tokenUsage {
+	var fields map[string]json.RawMessage
+	if len(raw) == 0 || json.Unmarshal(raw, &fields) != nil {
+		return tokenUsage{}
+	}
+	return tokenUsage{inputTokens: tokenCount(fields[inputKey]), outputTokens: tokenCount(fields[outputKey])}
+}
+
+func tokenCount(raw json.RawMessage) *int64 {
+	if len(raw) == 0 {
+		return nil
+	}
+	var count *int64
+	if json.Unmarshal(raw, &count) != nil {
+		return nil
+	}
+	return count
+}
+
+func (usage tokenUsage) record(record map[string]any) {
+	if usage.inputTokens != nil {
+		record["inputTokens"] = *usage.inputTokens
+	}
+	if usage.outputTokens != nil {
+		record["outputTokens"] = *usage.outputTokens
+	}
+}
+
+func modelFailureCode(err error) string {
+	if errors.Is(err, context.DeadlineExceeded) {
+		return "MODEL_REQUEST_TIMEOUT"
+	}
+	if errors.Is(err, context.Canceled) {
+		return "MODEL_REQUEST_CANCELED"
+	}
+	var rejection *ProviderRejection
+	if errors.As(err, &rejection) {
+		return "MODEL_PROVIDER_REJECTED"
+	}
+	code, _, _ := strings.Cut(err.Error(), ":")
+	if validErrorCode(code) {
+		return code
+	}
+	return "MODEL_REQUEST_FAILED"
+}
+
+func validErrorCode(code string) bool {
+	if code == "" {
+		return false
+	}
+	for index := 0; index < len(code); index++ {
+		char := code[index]
+		if char >= 'A' && char <= 'Z' {
+			continue
+		}
+		if index > 0 && (char == '_' || char >= '0' && char <= '9') {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+// imageMediaType inspects only the encoded prefix so the image bytes
+// stay untouched while the correct MIME type is declared to the provider.
+// Unrecognized payloads keep the existing image/png fallback.
+func imageMediaType(encoded string) string {
+	prefix := encoded
+	if len(prefix) > 16 {
+		prefix = prefix[:16]
+	}
+	header, err := base64.StdEncoding.DecodeString(prefix)
+	if err == nil {
+		if bytes.HasPrefix(header, []byte{0xff, 0xd8, 0xff}) {
+			return "image/jpeg"
+		}
+		if bytes.HasPrefix(header, []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'}) {
+			return "image/png"
+		}
+	}
+	return "image/png"
+}
+
+func imageDataURL(encoded string) string {
+	return "data:" + imageMediaType(encoded) + ";base64," + encoded
 }

@@ -11,7 +11,7 @@ import (
 func openAIResponsesBody(model, system, prompt string, images []string) map[string]any {
 	parts := []any{map[string]any{"type": "input_text", "text": prompt}}
 	for _, image := range images {
-		parts = append(parts, map[string]any{"type": "input_image", "image_url": "data:image/png;base64," + image})
+		parts = append(parts, map[string]any{"type": "input_image", "image_url": imageDataURL(image)})
 	}
 	return map[string]any{
 		"model": model,
@@ -23,6 +23,10 @@ func openAIResponsesBody(model, system, prompt string, images []string) map[stri
 		},
 		"store": false, "text": map[string]any{"format": map[string]any{"type": "json_object"}},
 	}
+}
+
+func openAIResponsesTokenUsage(raw json.RawMessage) tokenUsage {
+	return parseTokenUsage(raw, "input_tokens", "output_tokens")
 }
 
 type openAIResponse struct {

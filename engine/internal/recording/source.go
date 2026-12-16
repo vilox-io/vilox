@@ -205,5 +205,12 @@ func Source(title string, steps []Step) (string, error) {
 	if strings.TrimSpace(body) != "" {
 		body += "\n"
 	}
-	return "import { " + imports + " } from '@vilox/test';\n\ntest(" + literal(title) + ", { requires: {} }, async context => {\n" + body + "});\n", nil
+	requires := map[string]string{}
+	for _, step := range steps {
+		if step.Operation == "assert" {
+			id, _ := step.Params["obligationId"].(string)
+			requires[id] = "ui"
+		}
+	}
+	return "import { " + imports + " } from '@vilox/test';\n\ntest(" + literal(title) + ", { requires: " + literal(requires) + " }, async context => {\n" + body + "});\n", nil
 }

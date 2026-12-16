@@ -36,21 +36,24 @@ type Target struct {
 }
 
 type Session struct {
-	ID          string         `json:"id"`
-	WorkspaceID string         `json:"workspaceId"`
-	Title       string         `json:"title,omitempty"`
-	Status      string         `json:"status"`
-	Target      Target         `json:"target"`
-	StepBudget  int            `json:"stepBudget"`
-	Step        int            `json:"step"`
-	Messages    []Message      `json:"messages"`
-	Calls       []ToolCall     `json:"calls"`
-	Pending     *Approval      `json:"pending,omitempty"`
-	Result      map[string]any `json:"result,omitempty"`
-	Error       string         `json:"error,omitempty"`
-	CreatedAt   string         `json:"createdAt"`
-	UpdatedAt   string         `json:"updatedAt"`
-	Revision    int64          `json:"revision,omitempty"`
+	LiveOnly         bool           `json:"liveOnly,omitempty"`
+	Screen           *liveScreen    `json:"screen,omitempty"`
+	MainConnectionID string         `json:"mainConnectionId,omitempty"`
+	ID               string         `json:"id"`
+	WorkspaceID      string         `json:"workspaceId"`
+	Title            string         `json:"title,omitempty"`
+	Status           string         `json:"status"`
+	Target           Target         `json:"target"`
+	StepBudget       int            `json:"stepBudget"`
+	Step             int            `json:"step"`
+	Messages         []Message      `json:"messages"`
+	Calls            []ToolCall     `json:"calls"`
+	Pending          *Approval      `json:"pending,omitempty"`
+	Result           map[string]any `json:"result,omitempty"`
+	Error            string         `json:"error,omitempty"`
+	CreatedAt        string         `json:"createdAt"`
+	UpdatedAt        string         `json:"updatedAt"`
+	Revision         int64          `json:"revision,omitempty"`
 }
 
 type Message struct {
@@ -62,7 +65,14 @@ type Message struct {
 	CreatedAt string         `json:"createdAt"`
 }
 
+type observedText struct {
+	Ref  int    `json:"ref"`
+	ID   string `json:"id"`
+	Text string `json:"text,omitempty"`
+}
+
 type ToolCall struct {
+	Observed  []observedText  `json:"observed,omitempty"`
 	ID        string          `json:"id"`
 	Method    string          `json:"method"`
 	Params    json.RawMessage `json:"params,omitempty"`

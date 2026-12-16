@@ -7,49 +7,65 @@ import (
 )
 
 var toolWhitelist = map[string]bool{
-	"device.list":    true,
-	"device.observe": true,
-	"device.act":     true,
-	"device.prepare": true,
-	"device.logs":    true,
-	"app.install":    true,
-	"app.launch":     true,
-	"app.stop":       true,
-	"case.list":      true,
-	"case.read":      true,
-	"case.check":     true,
-	"case.save":      true,
-	"case.qualify":   true,
-	"run.start":      true,
-	"run.get":        true,
-	"run.list":       true,
-	"run.cancel":     true,
-	"run.triage":     true,
-	"capture.start":  true,
-	"capture.stop":   true,
-	"capture.flows":  true,
-	"capture.flow":   true,
-	"capture.ca":     true,
-	"mock.list":      true,
-	"mock.fromFlow":  true,
-	"mock.save":      true,
-	"mock.scene":     true,
-	"mock.select":    true,
-	"env.get":        true,
-	"env.vars.get":   true,
-	"plugin.list":    true,
-	"plugin.invoke":  true,
-	"model.get":      true,
-	"task.plan":      true,
-	"task.start":     true,
-	"task.get":       true,
-	"task.list":      true,
+	"device.list":     true,
+	"device.observe":  true,
+	"device.act":      true,
+	"device.prepare":  true,
+	"device.logs":     true,
+	"app.install":     true,
+	"app.launch":      true,
+	"app.stop":        true,
+	"case.list":       true,
+	"case.read":       true,
+	"case.check":      true,
+	"case.save":       true,
+	"case.qualify":    true,
+	"run.start":       true,
+	"run.get":         true,
+	"run.list":        true,
+	"run.cancel":      true,
+	"run.triage":      true,
+	"capture.start":   true,
+	"capture.stop":    true,
+	"capture.flows":   true,
+	"capture.flow":    true,
+	"capture.ca":      true,
+	"mock.list":       true,
+	"mock.fromFlow":   true,
+	"mock.save":       true,
+	"mock.scene":      true,
+	"mock.select":     true,
+	"env.get":         true,
+	"env.vars.get":    true,
+	"plugin.list":     true,
+	"plugin.invoke":   true,
+	"model.get":       true,
+	"context.sources": true,
+	"context.search":  true,
+	"context.read":    true,
+	"task.plan":       true,
+	"task.start":      true,
+	"task.get":        true,
+	"task.list":       true,
 }
 
-func AllowedTool(method string) bool { return toolWhitelist[method] }
+func (s Session) allowedTool(method string) bool {
+	if !s.LiveOnly {
+		return toolWhitelist[method]
+	}
+	switch method {
+	case "device.observe", "device.act", "app.launch", "app.stop":
+		return true
+	}
+	return false
+}
 
 func RiskApproval(method string, params json.RawMessage) (kind, reason string) {
 	switch method {
+	case "device.observe":
+		if question := stringValue(decode(params)["visualQuestion"]); question != "" {
+			return "screen_review", "将当前设备截图发送给工作区视觉模型，以回答「" + question + "」"
+		}
 	case "app.install":
 		return ApprovalInstallApp, "安装或覆盖设备上的 App 需要确认"
 	case "capture.ca":
@@ -62,9 +78,20 @@ func RiskApproval(method string, params json.RawMessage) (kind, reason string) {
 		return ApprovalNewMock, "新增或修改 Mock 规则需要确认"
 	case "task.start":
 		var x struct {
-			Confirm bool `json:"confirm"`
+			Confirm       bool `json:"confirm"`
+			Confirmations []struct {
+				PointID  string `json:"pointId"`
+				Expected string `json:"expected"`
+			} `json:"confirmations"`
 		}
 		_ = json.Unmarshal(params, &x)
+		if len(x.Confirmations) > 0 {
+			lines := []string{"请核对新用例的预期结果，确认后才会执行。"}
+			for _, confirmation := range x.Confirmations {
+				lines = append(lines, confirmation.PointID+" · "+confirmation.Expected)
+			}
+			return ApprovalNewCase, strings.Join(lines, "\n")
+		}
 		if x.Confirm {
 			return ApprovalNewCase, "确认执行会创建新用例或新 Mock，需要人工批准"
 		}

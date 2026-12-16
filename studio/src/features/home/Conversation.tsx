@@ -2,15 +2,21 @@ import {
   ArrowUpRight,
   Camera,
   CheckCircle2,
+  CircleAlert,
   CircleX,
+  CornerDownLeft,
   FileBox,
+  FileCheck2,
   ListTree,
   LoaderCircle,
+  MessageCircleQuestion,
   Play,
   RadioTower,
+  ScanEye,
   ScrollText,
-  ShieldQuestion,
+  ShieldAlert,
   Sparkles,
+  TriangleAlert,
   Wrench,
 } from "lucide-react";
 import { Badge, Button } from "../../ui";
@@ -39,10 +45,71 @@ const EVIDENCE_ICON: Record<HomeEvidenceKind, typeof Camera> = {
   file: FileBox,
 };
 
+const EVIDENCE_KIND_LABEL: Record<HomeEvidenceKind, string> = {
+  screenshot: "截图",
+  tree: "界面树",
+  log: "日志",
+  network: "抓包",
+  run: "运行",
+  file: "文件",
+};
+
+const EVIDENCE_PRIORITY: Record<HomeEvidenceKind, number> = {
+  screenshot: 6,
+  tree: 5,
+  network: 4,
+  log: 3,
+  run: 2,
+  file: 1,
+};
+
 const RISK = {
-  low: { tone: "muted" as const, label: "低风险" },
-  medium: { tone: "warn" as const, label: "会改动工作区或设备" },
-  high: { tone: "err" as const, label: "高风险操作" },
+  low: { tone: "muted" as const, label: "低风险", hint: "" },
+  medium: { tone: "warn" as const, label: "会改动工作区或设备", hint: "确认后会改动工作区或设备。" },
+  high: { tone: "err" as const, label: "高风险操作", hint: "请核对操作对象和影响范围后再确认。" },
+};
+
+const METHOD_LABEL: Record<string, string> = {
+  "device.list": "设备列表",
+  "device.observe": "界面观察",
+  "device.act": "设备操作",
+  "device.prepare": "准备设备",
+  "device.logs": "读取设备日志",
+  "app.install": "安装应用",
+  "app.launch": "启动应用",
+  "app.stop": "停止应用",
+  "case.list": "列出用例",
+  "case.read": "读取用例",
+  "case.check": "检查用例",
+  "case.save": "保存用例",
+  "case.qualify": "验证用例",
+  "run.start": "启动运行",
+  "run.get": "读取运行",
+  "run.list": "列出运行",
+  "run.cancel": "取消运行",
+  "run.triage": "分析运行",
+  "capture.start": "开始抓包",
+  "capture.stop": "停止抓包",
+  "capture.flows": "读取抓包",
+  "capture.flow": "读取请求",
+  "capture.ca": "抓包证书",
+  "mock.list": "列出 Mock",
+  "mock.fromFlow": "从请求生成 Mock",
+  "mock.save": "保存 Mock",
+  "mock.scene": "Mock 场景",
+  "mock.select": "选择 Mock",
+  "env.get": "读取环境",
+  "env.vars.get": "读取环境变量",
+  "plugin.list": "列出插件",
+  "plugin.invoke": "调用插件",
+  "model.get": "读取模型",
+  "context.sources": "读取资料来源",
+  "context.search": "搜索资料",
+  "context.read": "读取资料",
+  "task.plan": "规划任务",
+  "task.start": "启动任务",
+  "task.get": "读取任务",
+  "task.list": "列出任务",
 };
 
 function duration(value?: number) {
@@ -51,11 +118,189 @@ function duration(value?: number) {
   return (value / 1000).toFixed(value < 10_000 ? 1 : 0) + " s";
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function parseRecord(value?: string) {
+  if (!value) return undefined;
+  try {
+    const parsed: unknown = JSON.parse(value);
+    return isRecord(parsed) ? parsed : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function textValue(value: unknown) {
+  return typeof value === "string" && value.trim() ? value.trim() : undefined;
+}
+
+function shortTimestamp(value?: string) {
+  if (!value) return "";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  const options: Intl.DateTimeFormatOptions = date.toDateString() === new Date().toDateString()
+    ? { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false }
+    : { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false };
+  return date.toLocaleString("zh-CN", options);
+}
+
+function dedupeEvidence(items: HomeEvidenceRef[]) {
+  const seen = new Map<string, number>();
+  const unique: HomeEvidenceRef[] = [];
+  for (const item of items) {
+    const key = item.ref ? `ref:${item.ref}` : item.runId ? `run:${item.runId}` : "";
+    if (!key) {
+      unique.push(item);
+      continue;
+    }
+    const index = seen.get(key);
+    if (index === undefined) {
+      seen.set(key, unique.length);
+      unique.push(item);
+      continue;
+    }
+    if (EVIDENCE_PRIORITY[item.kind] > EVIDENCE_PRIORITY[unique[index].kind]) {
+      unique[index] = item;
+    }
+  }
+  return unique;
+}
+
+function selectorLabel(selector: unknown): string | undefined {
+  if (typeof selector === "string") return textValue(selector);
+  if (!isRecord(selector)) return undefined;
+  const direct = textValue(selector.text)
+    ?? textValue(selector.label)
+    ?? textValue(selector.id)
+    ?? textValue(selector.value);
+  if (direct) return direct;
+  return selectorLabel(selector.locator);
+}
+
+function actionLabel(params: Record<string, unknown>) {
+  const action = textValue(params.action);
+  if (!action) return undefined;
+  const labels: Record<string, string> = {
+    tap: "点按",
+    click: "点按",
+    longPress: "长按",
+    type: "输入文本",
+    key: "按键",
+    back: "返回",
+    home: "回到主屏",
+    swipe: "滑动",
+    tapPoint: "点按坐标",
+  };
+  const base = labels[action] ?? action;
+  if (action === "key") {
+    const key = textValue(params.key);
+    return key ? `${base} ${key}` : base;
+  }
+  if (action === "back" || action === "home") return base;
+  const target = selectorLabel(params.selector)
+    ?? (typeof params.nodeRef === "number" ? `#${params.nodeRef}` : undefined);
+  if (action === "type") return target ? `${base}到「${target}」` : base;
+  return target ? `${base}「${target}」` : base;
+}
+
+function derivedToolTitle(method: string, params?: Record<string, unknown>) {
+  if (!params) return undefined;
+  if (method === "device.act") return actionLabel(params);
+  if (method === "app.launch" || method === "app.stop") {
+    const app = textValue(params.appId) ?? textValue(params.app);
+    const base = method === "app.launch" ? "启动应用" : "停止应用";
+    return app ? `${base} · ${app}` : base;
+  }
+  if (method === "device.prepare" || method === "capture.start" || method === "capture.stop") {
+    const base = method === "device.prepare" ? "准备设备" : method === "capture.start" ? "开始抓包" : "停止抓包";
+    const device = textValue(params.deviceId);
+    return device ? `${base} · ${device}` : base;
+  }
+  if (method === "run.start") {
+    const parts: string[] = [];
+    if (Array.isArray(params.cases)) parts.push(`${params.cases.length} 条用例`);
+    if (Array.isArray(params.deviceIds)) parts.push(`${params.deviceIds.length} 台设备`);
+    const base = params.kind === "qualify" ? "验证用例" : "启动运行";
+    return parts.length ? `${base} · ${parts.join(" / ")}` : base;
+  }
+  return undefined;
+}
+
+function observationView(entry: HomeToolEntry) {
+  const params = parseRecord(entry.params);
+  const result = parseRecord(entry.result);
+  const question = textValue(params?.visualQuestion);
+  const waitForChange = params?.waitForChange === true;
+  const description = textValue(result?.description);
+  const rawSource = textValue(result?.source);
+  const stale = result?.stale === true;
+  const isRetained = rawSource === "run-evidence" || stale;
+  const truncated = result?.truncated === true;
+
+  let source: { tone: "ok" | "warn" | "muted"; label: string } | undefined;
+  if (rawSource === "live" && !stale) source = { tone: "ok", label: "实时界面" };
+  else if (isRetained) source = { tone: "warn", label: stale ? "非实时留证" : "运行留证" };
+  else if (rawSource) source = { tone: "muted", label: rawSource };
+
+  let note: string | undefined;
+  if (isRetained) note = "不是实时界面，仅代表采集时的画面，不能当作当前画面。";
+  else if (rawSource && rawSource !== "live") note = `来源为 ${rawSource}，不是实时界面。`;
+
+  const genericTitle = `调用 ${entry.method}`;
+  const title = question
+    ? "视觉观察"
+    : waitForChange
+      ? "等待界面变化"
+      : entry.title && entry.title !== genericTitle
+        ? entry.title
+        : "界面观察";
+  const progress = entry.status === "running"
+    ? question
+      ? "正在读取界面并等待视觉描述…"
+      : waitForChange
+        ? "正在等待界面发生变化…"
+        : "正在读取当前界面…"
+    : undefined;
+
+  return {
+    title,
+    source,
+    note,
+    appId: textValue(result?.appId),
+    deviceId: textValue(params?.deviceId) ?? textValue(result?.deviceId),
+    capturedAt: textValue(result?.capturedAt),
+    question,
+    description,
+    progress,
+    truncated,
+    missingDescription: Boolean(entry.status === "ok" && result && !truncated && question && !description),
+  };
+}
+
 function TextEntry({ entry }: { entry: HomeTextEntry }) {
   if (entry.role === "user") {
     return (
       <div className="home-message home-message--user">
         <div className="home-user-bubble">{entry.text}</div>
+      </div>
+    );
+  }
+  // The adapter currently turns terminal session failures into an assistant
+  // text entry; show those as errors until entries carry a dedicated kind.
+  const failure = entry.text.match(/^会话失败[：:]\s*([\s\S]*)$/);
+  if (failure) {
+    const message = failure[1].trim();
+    return (
+      <div className="home-message home-message--error">
+        <span className="home-message--error-mark" aria-hidden="true">
+          <CircleAlert size={15} strokeWidth={1.75} />
+        </span>
+        <div className="home-message--error-copy">
+          <strong>会话失败</strong>
+          {message && <p>{message}</p>}
+        </div>
       </div>
     );
   }
@@ -69,87 +314,200 @@ function TextEntry({ entry }: { entry: HomeTextEntry }) {
   );
 }
 
+function DetailBlock({ label, value }: { label: string; value: string }) {
+  return (
+    <details className="home-tool-detail">
+      <summary>{label}</summary>
+      <pre>{value}</pre>
+    </details>
+  );
+}
+
+function ToolError({ detail, summary }: { detail?: string; summary?: string }) {
+  const body = detail ?? summary;
+  if (!body) return null;
+  const title = summary && summary !== "工具调用失败" && summary !== body ? summary : "失败原因";
+  return (
+    <div className="home-tool-error" role="note">
+      <CircleAlert size={14} strokeWidth={1.75} aria-hidden="true" />
+      <div className="home-tool-error-copy">
+        <strong>{title}</strong>
+        {body !== title && <pre>{body}</pre>}
+      </div>
+    </div>
+  );
+}
+
 function ToolEntry({ entry, onOpenRun }: { entry: HomeToolEntry; onOpenRun: (runId: string) => void }) {
   const status = TOOL_STATUS[entry.status];
+  const derived = derivedToolTitle(entry.method, parseRecord(entry.params));
+  const genericTitle = `调用 ${entry.method}`;
+  const title = derived
+    ?? (entry.title && entry.title !== genericTitle ? entry.title : METHOD_LABEL[entry.method] ?? entry.title);
+  const showSummary = Boolean(entry.summary && entry.status !== "error" && entry.summary !== title);
   return (
-    <article className={"home-tool home-tool--" + entry.status}>
+    <article className={"home-tool home-tool--" + entry.status} aria-busy={entry.status === "running"}>
       <span className="home-tool-mark" aria-hidden="true">
         {entry.status === "running"
           ? <LoaderCircle className="home-tool-spinner" size={15} strokeWidth={1.75} />
-          : <Wrench size={15} strokeWidth={1.75} />}
+          : entry.status === "error"
+            ? <CircleX size={15} strokeWidth={1.75} />
+            : <Wrench size={15} strokeWidth={1.75} />}
       </span>
       <div className="home-tool-copy">
         <div className="home-tool-line">
-          <code>{entry.method}</code>
+          <code className="home-tool-method">{entry.method}</code>
           <Badge tone={status.tone}>{status.label}</Badge>
-          {entry.durationMs !== undefined && <span className="home-tool-duration">{duration(entry.durationMs)}</span>}
+          {entry.durationMs !== undefined && <span className="home-tool-duration">用时 {duration(entry.durationMs)}</span>}
         </div>
-        <span className="home-tool-title">{entry.title}</span>
-        {entry.summary && <p className="home-tool-summary">{entry.summary}</p>}
+        {title && title !== entry.method && <span className="home-tool-title">{title}</span>}
+        {showSummary && <p className="home-tool-summary">{entry.summary}</p>}
+        {entry.status === "error" && <ToolError summary={entry.summary} detail={entry.detail} />}
+        {entry.evidence && entry.evidence.length > 0 && (
+          <div className="home-tool-evidence">
+            <span className="home-tool-section-label">关联证据</span>
+            <EvidenceItems items={entry.evidence} onOpenRun={onOpenRun} />
+          </div>
+        )}
+        {entry.detail && entry.status !== "error" && <DetailBlock label="补充信息" value={entry.detail} />}
+        {entry.params && <DetailBlock label="调用参数" value={entry.params} />}
+        {entry.result && <DetailBlock label="运行结果" value={entry.result} />}
+      </div>
+    </article>
+  );
+}
+
+function ObservationEntry({ entry, onOpenRun }: { entry: HomeToolEntry; onOpenRun: (runId: string) => void }) {
+  const status = TOOL_STATUS[entry.status];
+  const view = observationView(entry);
+  return (
+    <article
+      className={"home-tool home-observation home-tool--" + entry.status}
+      aria-busy={entry.status === "running"}
+    >
+      <span className="home-tool-mark" aria-hidden="true">
+        {entry.status === "running"
+          ? <LoaderCircle className="home-tool-spinner" size={15} strokeWidth={1.75} />
+          : entry.status === "error"
+            ? <CircleX size={15} strokeWidth={1.75} />
+            : <ScanEye size={15} strokeWidth={1.75} />}
+      </span>
+      <div className="home-tool-copy">
+        <div className="home-tool-line">
+          <span className="home-observation-title">{view.title}</span>
+          <code className="home-tool-method">{entry.method}</code>
+          <Badge tone={status.tone}>{status.label}</Badge>
+          {view.source && <Badge tone={view.source.tone}>{view.source.label}</Badge>}
+          {entry.durationMs !== undefined && <span className="home-tool-duration">用时 {duration(entry.durationMs)}</span>}
+        </div>
+        {(view.appId || view.deviceId || view.capturedAt) && (
+          <div className="home-observation-context">
+            {view.appId && (
+              <span className="home-observation-context-item" title={view.appId}>App {view.appId}</span>
+            )}
+            {view.deviceId && (
+              <span className="home-observation-context-item" title={view.deviceId}>设备 {view.deviceId}</span>
+            )}
+            {view.capturedAt && (
+              <span className="home-observation-context-item">
+                采集 <time dateTime={view.capturedAt} title={view.capturedAt}>{shortTimestamp(view.capturedAt)}</time>
+              </span>
+            )}
+          </div>
+        )}
+        {view.progress && <p className="home-observation-progress">{view.progress}</p>}
+        {view.note && (
+          <p className="home-observation-note">
+            <TriangleAlert size={13} strokeWidth={1.75} aria-hidden="true" />
+            <span>{view.note}</span>
+          </p>
+        )}
+        {view.question && (
+          <div className="home-observation-block home-observation-block--question">
+            <span>视觉问题</span>
+            <p>{view.question}</p>
+          </div>
+        )}
+        {view.description && (
+          <div className="home-observation-block">
+            <span>观察结果</span>
+            <p>{view.description}</p>
+          </div>
+        )}
+        {view.truncated && <p className="home-observation-empty">原始结果已截断，证据引用仍可查看。</p>}
+        {view.missingDescription && <p className="home-observation-empty">本次观察未返回视觉描述。</p>}
+        {entry.summary && entry.status !== "error" && <p className="home-tool-summary">{entry.summary}</p>}
+        {entry.status === "error" && <ToolError summary={entry.summary} detail={entry.detail} />}
         {entry.evidence && entry.evidence.length > 0 && (
           <EvidenceItems items={entry.evidence} onOpenRun={onOpenRun} />
         )}
-        {entry.detail && (
-          <details className="home-tool-detail">
-            <summary>错误详情</summary>
-            <pre>{entry.detail}</pre>
-          </details>
-        )}
-        {entry.params && (
-          <details className="home-tool-detail">
-            <summary>调用参数</summary>
-            <pre>{entry.params}</pre>
-          </details>
-        )}
-        {entry.result && (
-          <details className="home-tool-detail">
-            <summary>运行结果</summary>
-            <pre>{entry.result}</pre>
-          </details>
-        )}
+        {entry.detail && entry.status !== "error" && <DetailBlock label="补充信息" value={entry.detail} />}
+        {entry.params && <DetailBlock label="调用参数" value={entry.params} />}
+        {entry.result && <DetailBlock label="原始观察结果" value={entry.result} />}
       </div>
     </article>
   );
 }
 
 function EvidenceItems({ items, onOpenRun }: { items: HomeEvidenceRef[]; onOpenRun: (runId: string) => void }) {
+  const unique = dedupeEvidence(items);
+  if (unique.length === 0) return null;
   return (
     <div className="home-evidence-items">
-      {items.map((item, index) => {
-        const Icon = EVIDENCE_ICON[item.kind];
+      {unique.map((item, index) => {
+        const Icon = EVIDENCE_ICON[item.kind] ?? FileBox;
+        const kindLabel = EVIDENCE_KIND_LABEL[item.kind] ?? item.kind;
+        const showKind = item.label !== kindLabel;
+        const runId = item.runId;
         const body = (
           <>
-            <span className="home-evidence-icon" aria-hidden="true"><Icon size={14} strokeWidth={1.75} /></span>
+            <span className={"home-evidence-icon home-evidence-icon--" + item.kind} aria-hidden="true">
+              <Icon size={14} strokeWidth={1.75} />
+            </span>
             <span className="home-evidence-copy">
-              <strong>{item.label}</strong>
+              <span className="home-evidence-title">
+                <strong>{item.label}</strong>
+                {showKind && <span className="home-evidence-kind">{kindLabel}</span>}
+              </span>
               {item.ref && <code title={item.ref}>{item.ref}</code>}
             </span>
+            {runId && (
+              <span className="home-evidence-open" aria-hidden="true">
+                <span className="home-evidence-open-label">打开运行</span>
+                <ArrowUpRight size={12} strokeWidth={1.75} />
+              </span>
+            )}
           </>
         );
-        return item.runId
+        const key = `${item.kind}:${item.ref ?? runId ?? item.label}:${index}`;
+        return runId
           ? (
             <button
               type="button"
-              className="home-evidence-item"
-              key={item.kind + index}
-              onClick={() => onOpenRun(item.runId!)}
+              className="home-evidence-item home-evidence-item--action"
+              key={key}
+              title={`打开运行 ${runId}`}
+              onClick={() => onOpenRun(runId)}
             >
               {body}
             </button>
           )
-          : <span className="home-evidence-item" key={item.kind + index}>{body}</span>;
+          : <span className="home-evidence-item" key={key}>{body}</span>;
       })}
     </div>
   );
 }
 
 function ReportEntry({ entry, onOpenRun }: { entry: HomeReportEntry; onOpenRun: (runId: string) => void }) {
-  const runIds = entry.items.flatMap(item => item.runId ? [item.runId] : []);
+  const runIds = Array.from(new Set(entry.items.flatMap(item => item.runId ? [item.runId] : [])));
   const evidence = entry.items.filter(item => !item.runId);
   return (
     <article className="home-ai-report">
       <header className="home-ai-report-head">
-        <span>验证报告</span>
+        <span className="home-ai-report-title">
+          <FileCheck2 size={15} strokeWidth={1.75} aria-hidden="true" />
+          <span>验证报告</span>
+        </span>
         {runIds.length > 0 && (
           <div className="home-ai-report-actions">
             {runIds.map(runId => (
@@ -182,26 +540,46 @@ function ConfirmEntry({
   disabled: boolean;
   onChoose: (entryId: string, optionId: string) => void;
 }) {
+  const isQuestion = entry.options.length === 0;
   const resolved = entry.options.find(option => option.id === entry.resolvedOptionId);
   const risk = entry.risk ? RISK[entry.risk] : undefined;
+  const showRisk = Boolean(risk && (!isQuestion || entry.risk !== "low"));
+  const hasReplyHint = Boolean(entry.detail?.includes("输入框"));
   return (
-    <article className="home-confirm">
+    <article
+      className={isQuestion ? "home-confirm home-confirm--question" : "home-confirm"}
+      aria-busy={disabled}
+    >
       <div className="home-confirm-head">
         <span className="home-confirm-mark" aria-hidden="true">
-          <ShieldQuestion size={16} strokeWidth={1.75} />
+          {isQuestion
+            ? <MessageCircleQuestion size={16} strokeWidth={1.75} />
+            : <ShieldAlert size={16} strokeWidth={1.75} />}
         </span>
         <div className="home-confirm-copy">
-          <strong>{entry.options.length ? "需要你确认" : "等待你的回复"}</strong>
+          <div className="home-confirm-title">
+            <strong>{isQuestion ? "需要你的回复" : "需要你确认"}</strong>
+            {showRisk && risk && <Badge tone={risk.tone}>{risk.label}</Badge>}
+          </div>
           <p>{entry.question}</p>
           {entry.detail && <span className="home-confirm-detail">{entry.detail}</span>}
         </div>
       </div>
-      {risk && <Badge tone={risk.tone}>{risk.label}</Badge>}
+      {!isQuestion && risk?.hint && !resolved && (
+        <p className="home-confirm-risk-hint">{risk.hint}</p>
+      )}
       {resolved ? (
         <p className="home-confirm-resolved">
           <CheckCircle2 size={14} strokeWidth={1.75} aria-hidden="true" />
           已选择：{resolved.label}
         </p>
+      ) : isQuestion ? (
+        !hasReplyHint && (
+          <p className="home-confirm-hint">
+            <CornerDownLeft size={13} strokeWidth={1.75} aria-hidden="true" />
+            <span>在下方输入框回复即可继续当前会话。</span>
+          </p>
+        )
       ) : (
         <div className="home-confirm-actions">
           {entry.options.map(option => (
@@ -215,6 +593,7 @@ function ConfirmEntry({
               {option.label}
             </Button>
           ))}
+          {disabled && <span className="home-confirm-pending" role="status">正在提交…</span>}
         </div>
       )}
     </article>
@@ -233,16 +612,25 @@ export function ConversationEntry({
   onOpenRun: (runId: string) => void;
 }) {
   if (entry.kind === "text") return <TextEntry entry={entry} />;
-  if (entry.kind === "tool") return <ToolEntry entry={entry} onOpenRun={onOpenRun} />;
+  if (entry.kind === "tool") {
+    return entry.method === "device.observe"
+      ? <ObservationEntry entry={entry} onOpenRun={onOpenRun} />
+      : <ToolEntry entry={entry} onOpenRun={onOpenRun} />;
+  }
   if (entry.kind === "report") return <ReportEntry entry={entry} onOpenRun={onOpenRun} />;
   return <ConfirmEntry entry={entry} disabled={confirming} onChoose={onConfirm} />;
 }
 
 export function ConversationError({ message }: { message: string }) {
   return (
-    <p className="home-conversation-error" role="alert">
-      <CircleX size={14} strokeWidth={1.75} aria-hidden="true" />
-      {message}
-    </p>
+    <div className="home-conversation-error" role="alert">
+      <span className="home-conversation-error-icon" aria-hidden="true">
+        <CircleAlert size={15} strokeWidth={1.75} />
+      </span>
+      <div className="home-conversation-error-copy">
+        <strong>操作未完成</strong>
+        <p>{message}</p>
+      </div>
+    </div>
   );
 }

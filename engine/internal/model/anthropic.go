@@ -23,6 +23,10 @@ type modelInfo struct {
 	err       error
 }
 
+func anthropicTokenUsage(raw json.RawMessage) tokenUsage {
+	return parseTokenUsage(raw, "input_tokens", "output_tokens")
+}
+
 // Messages requires max_tokens on the wire. An explicitly configured request
 // limit is sent as-is; otherwise use the provider's declared model capacity.
 // This is not a task quota, and no model-name table or default invents a limit.

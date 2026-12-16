@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -323,40 +324,80 @@ func mergeSourceInfo(byID map[string]SourceInfo, incoming SourceInfo) error {
 	return nil
 }
 
-func (m *Manager) Search(ctx context.Context, workspace, query string, kinds []string, commit string) ([]SearchResult, error) {
+type SearchFailure struct {
+	Source string `json:"source"`
+	Error  string `json:"error"`
+}
+
+type SearchResponse struct {
+	Results  []SearchResult  `json:"results"`
+	Skipped  int             `json:"skipped"`
+	Failures []SearchFailure `json:"failures"`
+}
+
+func (m *Manager) Search(ctx context.Context, workspace, query string, kinds, sources []string, commit string) (SearchResponse, error) {
+	result := SearchResponse{Results: []SearchResult{}, Failures: []SearchFailure{}}
+	if len(kinds) > 0 && len(sources) > 0 {
+		return result, errors.New("CONTEXT_SOURCE_FILTER_CONFLICT")
+	}
 	plugins, err := m.Plugins.WorkspacePlugins(ctx, workspace)
 	if err != nil {
-		return nil, err
+		return result, err
 	}
-	payload := map[string]any{"query": query, "commit": commit}
-	if len(kinds) != 0 {
-		payload["kinds"] = kinds
-	}
-	input, err := json.Marshal(payload)
-	if err != nil {
-		return nil, err
-	}
-	result := []SearchResult{}
+	selected := map[string]bool{}
 	for _, plugin := range plugins {
 		if plugin.Context == nil {
 			continue
 		}
+		payload := map[string]any{"query": query, "commit": commit}
+		var local []string
+		if len(sources) > 0 {
+			for _, id := range sources {
+				if slices.Contains(plugin.Context.SearchSources, id) || slices.ContainsFunc(plugin.Sources, func(source extensions.Source) bool { return source.ID == id }) {
+					local = append(local, id)
+					selected[id] = true
+				}
+			}
+			if len(local) == 0 {
+				continue
+			}
+			payload["sources"] = local
+		} else if len(kinds) > 0 {
+			payload["kinds"] = kinds
+		}
+		input, err := json.Marshal(payload)
+		if err != nil {
+			return result, err
+		}
 		_, output, err := m.pluginsForWorkspace(workspace).RunCommand(ctx, plugin.ID, plugin.Version, plugin.Context.Search, input)
 		if err != nil {
-			return nil, err
+			if ctx.Err() != nil {
+				return result, ctx.Err()
+			}
+			result.Failures = append(result.Failures, SearchFailure{Source: plugin.ID, Error: err.Error()})
+			continue
 		}
-		raw, err := json.Marshal(output["results"])
+		raw, err := json.Marshal(output)
 		if err != nil {
-			return nil, err
+			return result, err
 		}
-		var values []SearchResult
-		if output["results"] == nil || json.Unmarshal(raw, &values) != nil {
-			return nil, errors.New("PLUGIN_CONTEXT_SEARCH_OUTPUT_INVALID")
+		var response SearchResponse
+		if json.Unmarshal(raw, &response) != nil || response.Results == nil || response.Skipped < 0 {
+			return result, errors.New("PLUGIN_CONTEXT_SEARCH_OUTPUT_INVALID")
 		}
-		for index := range values {
-			values[index].Commit = commit
+		for _, hit := range response.Results {
+			if len(local) > 0 && !slices.Contains(local, hit.Source) {
+				return result, errors.New("PLUGIN_CONTEXT_SOURCE_MISMATCH")
+			}
+			result.Results = append(result.Results, hit)
 		}
-		result = append(result, values...)
+		result.Skipped += response.Skipped
+		result.Failures = append(result.Failures, response.Failures...)
+	}
+	for _, id := range sources {
+		if !selected[id] {
+			result.Failures = append(result.Failures, SearchFailure{Source: id, Error: "CONTEXT_SOURCE_NOT_AVAILABLE"})
+		}
 	}
 	return result, nil
 }

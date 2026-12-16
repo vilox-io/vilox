@@ -87,10 +87,11 @@ func (s *Server) deviceOperation(ctx context.Context, _ authz.Principal, r contr
 
 func (s *Server) deviceAct(ctx context.Context, params map[string]any) (any, map[string]any, error) {
 	request := authority.ActRequest{
-		Action:   str(params, "action"),
-		Selector: params["selector"],
-		Text:     str(params, "text"),
-		Key:      str(params, "key"),
+		ExpectedApp: str(params, "expectedApp"),
+		Action:      str(params, "action"),
+		Selector:    params["selector"],
+		Text:        str(params, "text"),
+		Key:         str(params, "key"),
 	}
 	if params["x"] != nil {
 		value := number(params, "x")

@@ -13,6 +13,9 @@ import (
 // agentCheck is the only model judgment in execution. It reviews the current
 // settled frame against the author's expectation and is reported as such.
 func (o *Orchestrator) agentCheck(ctx context.Context, c *cellRun, params map[string]any) stepOutcome {
+	if c.cell.Run().Plan().Kind == "qualify" {
+		return stepOutcome{Err: errors.New("CASE_QUALIFY_MODEL_REVIEW_REQUIRED: use a regular run for explicit visual review")}
+	}
 	id, expectation := getString(params, "obligationId"), getString(params, "expectation")
 	if id == "" || expectation == "" {
 		return stepOutcome{Err: errors.New("AGENT_CHECK_REQUIRES_EXPECTATION_AND_OBLIGATION")}
@@ -136,8 +139,10 @@ func (c *cellRun) boundReviewReferences(params map[string]any, expectation strin
 		Reference: agentObservationEvidence(reference),
 	}
 	roleJSON, _ := json.Marshal(roles)
-	goal := "Evaluate this fixed author expectation against the supplied CURRENT observation and earlier REFERENCE observation from this attempt. " +
-		"The reference is an earlier settled frame, not the current UI. " +
+	goal := "Evaluate this fixed author expectation against the supplied CURRENT observation and REFERENCE observation from this attempt. " +
+		"CURRENT is the subject and REFERENCE is the comparison. Do not infer chronology from the roles. " +
+		"Engine observation windows (UTC): CURRENT " + current.StudioStart + " to " + current.StudioEnd +
+		"; REFERENCE " + reference.StudioStart + " to " + reference.StudioEnd + ". " +
 		"For pass or fail cite both screenshot refs; unavailable or ambiguous comparison remains unverified. " +
 		"Engine-resolved observation roles: " + string(roleJSON) + ". Expectation: " + expectation
 	return []model.ReviewReference{

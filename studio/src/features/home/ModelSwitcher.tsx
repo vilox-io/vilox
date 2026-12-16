@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { ChevronDown, Cpu, KeyRound, LoaderCircle, Settings2 } from "lucide-react";
 import { call } from "../../bridge";
 import type {
@@ -8,69 +8,120 @@ import type {
 import { useStudio } from "../../StudioContext";
 import { Badge, Menu, toast, type MenuItem } from "../../ui";
 
-type LoadState = "idle" | "loading" | "ready" | "error";
+export type ModelSwitcherLoadState = "idle" | "loading" | "ready" | "error";
 
-function messageOf(reason: unknown) {
-  return reason instanceof Error ? reason.message : String(reason);
+export interface ModelSwitcherStatus {
+  workspace: string;
+  loadState: ModelSwitcherLoadState;
+  connectionIds: string[];
+  defaultConnectionId: string;
 }
+
+// Settings remain valid only for the workspace and connection state that
+// requested them, so a late response cannot seed a newly selected workspace.
+interface ModelSnapshot {
+  workspace: string;
+  online: boolean;
+  loadState: ModelSwitcherLoadState;
+  settings?: ModelSettingsResult;
+}
+
+const EMPTY_CONNECTIONS: ModelConnection[] = [];
 
 function modelName(connection: ModelConnection) {
   return connection.model || connection.connectionId;
 }
 
-export function ModelSwitcher() {
+export interface ModelSwitcherProps {
+  sessionId?: string;
+  mainConnectionId?: string;
+  mainConnectionLoaded: boolean;
+  onSelect: (connectionId: string) => void;
+  onStatusChange?: (status: ModelSwitcherStatus) => void;
+}
+
+export function ModelSwitcher({
+  sessionId = "",
+  mainConnectionId = "",
+  mainConnectionLoaded,
+  onSelect,
+  onStatusChange,
+}: ModelSwitcherProps) {
   const { online, workspace, navigate } = useStudio();
-  const [settings, setSettings] = useState<ModelSettingsResult>();
-  const [loadState, setLoadState] = useState<LoadState>("idle");
-  const [switching, setSwitching] = useState("");
-  const workspaceRef = useRef(workspace);
-  workspaceRef.current = workspace;
+  const [snapshot, setSnapshot] = useState<ModelSnapshot>({
+    workspace: "",
+    online: false,
+    loadState: "idle",
+  });
 
   useEffect(() => {
-    setSettings(undefined);
-    setSwitching("");
     if (!online || !workspace) {
-      setLoadState("idle");
+      setSnapshot({ workspace, online, loadState: "idle" });
       return;
     }
     let active = true;
-    setLoadState("loading");
+    setSnapshot({ workspace, online, loadState: "loading" });
     void call("model.get", workspace, {}).then((result: ModelSettingsResult) => {
       if (!active) return;
-      setSettings(result);
-      setLoadState("ready");
+      setSnapshot({ workspace, online, loadState: "ready", settings: result });
     }).catch(() => {
       if (!active) return;
-      setLoadState("error");
+      setSnapshot({ workspace, online, loadState: "error" });
     });
     return () => { active = false; };
   }, [online, workspace]);
 
-  const connections = settings?.connections ?? [];
-  const currentId = settings?.bindings.generate ?? "";
+  const scoped = snapshot.workspace === workspace && snapshot.online === online;
+  const loadState: ModelSwitcherLoadState = scoped
+    ? snapshot.loadState
+    : online && workspace
+      ? "loading"
+      : "idle";
+  const settings = scoped ? snapshot.settings : undefined;
+  const connections = settings?.connections ?? EMPTY_CONNECTIONS;
+  const connectionIds = useMemo(
+    () => connections.map(connection => connection.connectionId),
+    [connections],
+  );
+  const workspaceDefaultId = settings?.bindings.generate || "";
+  const locked = Boolean(sessionId);
+  const sessionMainLoading = locked && !mainConnectionLoaded;
+  const currentId = sessionMainLoading ? "" : mainConnectionId || workspaceDefaultId;
   const current = connections.find(connection => connection.connectionId === currentId);
 
-  async function choose(connection: ModelConnection) {
-    if (!workspace || switching || connection.connectionId === currentId) return;
-    const requestedWorkspace = workspace;
-    setSwitching(connection.connectionId);
-    try {
-      const result = await call("model.set", workspace, {
-        bindGenerate: connection.connectionId,
-      }) as ModelSettingsResult;
-      if (requestedWorkspace !== workspaceRef.current) return;
-      setSettings(result);
-      toast(`后续回复将使用 ${modelName(connection)}`, "ok");
-    } catch (reason) {
-      if (requestedWorkspace === workspaceRef.current) {
-        toast(messageOf(reason), "err");
-      }
-    } finally {
-      if (requestedWorkspace === workspaceRef.current) setSwitching("");
+  useEffect(() => {
+    onStatusChange?.({
+      workspace,
+      loadState,
+      connectionIds,
+      defaultConnectionId: workspaceDefaultId,
+    });
+  }, [connectionIds, loadState, onStatusChange, workspace, workspaceDefaultId]);
+
+  useEffect(() => {
+    if (!online || !workspace) return;
+    if (loadState !== "ready" || locked || mainConnectionId) return;
+    if (workspaceDefaultId && connectionIds.includes(workspaceDefaultId)) {
+      onSelect(workspaceDefaultId);
     }
+  }, [
+    connectionIds,
+    loadState,
+    locked,
+    mainConnectionId,
+    online,
+    onSelect,
+    workspace,
+    workspaceDefaultId,
+  ]);
+
+  function choose(connection: ModelConnection) {
+    if (locked || connection.connectionId === currentId) return;
+    onSelect(connection.connectionId);
+    toast(`本次会话主模型将使用 ${modelName(connection)}`, "ok");
   }
 
-  const triggerLabel = current ? modelName(current) : "选择生成模型";
+  const lockedReason = locked ? "本次会话主模型已固定，新建会话后可切换" : undefined;
   const items: MenuItem[] = connections.map(connection => {
     const isCurrent = connection.connectionId === currentId;
     return {
@@ -92,14 +143,22 @@ export function ModelSwitcher() {
                 </span>
               </Badge>
             )}
-            {isCurrent && <Badge tone="info">当前</Badge>}
+            {isCurrent && <Badge tone="info">{locked ? "主模型已固定" : "本次会话主模型"}</Badge>}
           </span>
         </span>
       ),
-      onSelect: () => void choose(connection),
-      disabledReason: switching ? "正在切换模型" : undefined,
+      onSelect: () => choose(connection),
+      disabledReason: lockedReason,
     };
   });
+
+  const triggerLabel = current ? modelName(current) : currentId || "选择本次会话主模型";
+  const sessionBadge = locked ? "主模型已固定" : "本次会话主模型";
+  const triggerTitle = current
+    ? `${current.provider} · ${current.endpoint} · ${locked ? "本次会话主模型已固定" : "仅用于本次会话"}`
+    : currentId
+      ? `${currentId} · ${locked ? "本次会话主模型已固定" : "仅用于本次会话"}`
+      : "选择本次会话主模型";
 
   if (!online) {
     return (
@@ -115,6 +174,18 @@ export function ModelSwitcher() {
       <span className="home-model-trigger home-model-trigger--disabled">
         <Cpu size={14} strokeWidth={1.75} aria-hidden="true" />
         <span className="home-model-trigger-name">未选择工作区</span>
+      </span>
+    );
+  }
+
+  if (sessionMainLoading) {
+    return (
+      <span
+        className="home-model-trigger home-model-trigger--disabled"
+        title="正在读取本次会话主模型"
+      >
+        <LoaderCircle className="home-model-spinner" size={14} strokeWidth={1.75} aria-hidden="true" />
+        <span className="home-model-trigger-name">读取会话主模型…</span>
       </span>
     );
   }
@@ -144,6 +215,20 @@ export function ModelSwitcher() {
   }
 
   if (connections.length === 0) {
+    if (locked && mainConnectionId) {
+      return (
+        <div className="home-model-switcher">
+          <span
+            className="home-model-trigger home-model-trigger--disabled"
+            title={`${mainConnectionId} · 本次会话主模型已固定`}
+          >
+            <Cpu size={14} strokeWidth={1.75} aria-hidden="true" />
+            <span className="home-model-trigger-name">{mainConnectionId}</span>
+            <Badge tone="info">主模型已固定</Badge>
+          </span>
+        </div>
+      );
+    }
     return (
       <button
         type="button"
@@ -160,19 +245,18 @@ export function ModelSwitcher() {
   return (
     <div className="home-model-switcher">
       <Menu
-        ariaLabel="切换生成模型"
+        ariaLabel={locked ? "本次会话主模型（已固定）" : "选择本次会话主模型"}
         trigger={
           <span
             className="home-model-trigger-content"
-            title={current ? `${current.provider} · ${current.endpoint}` : "选择生成模型"}
+            title={triggerTitle}
           >
-            {switching
-              ? <LoaderCircle className="home-model-spinner" size={14} strokeWidth={1.75} aria-hidden="true" />
-              : <Cpu size={14} strokeWidth={1.75} aria-hidden="true" />}
-            <span className="home-model-trigger-name">{switching ? "切换中…" : triggerLabel}</span>
-            {current?.reasoningEffort && !switching && (
+            <Cpu size={14} strokeWidth={1.75} aria-hidden="true" />
+            <span className="home-model-trigger-name">{triggerLabel}</span>
+            {current?.reasoningEffort && (
               <Badge tone="muted">{current.reasoningEffort}</Badge>
             )}
+            <Badge tone="info">{sessionBadge}</Badge>
             <ChevronDown className="home-model-trigger-chevron" size={13} strokeWidth={1.75} aria-hidden="true" />
           </span>
         }

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
   ArrowUp,
@@ -15,7 +15,7 @@ import { runStatus, type RunSummary } from "../studio-state";
 import { Badge, Button, PageHeader, Select } from "../ui";
 import { ConversationEntry, ConversationError } from "./home/Conversation";
 import { FirstRun } from "./home/FirstRun";
-import { ModelSwitcher } from "./home/ModelSwitcher";
+import { ModelSwitcher, type ModelSwitcherStatus } from "./home/ModelSwitcher";
 import {
   type HomeConversationEntry,
 } from "./home/session";
@@ -65,6 +65,51 @@ function messageOf(reason: unknown) {
   return reason instanceof Error ? reason.message : String(reason);
 }
 
+function attachmentKey(workspaceId: string, sessionId: string) {
+  return `${workspaceId}\u0000${sessionId}`;
+}
+
+function mainModelBlocker({
+  online,
+  adapterAvailable,
+  workspace,
+  sessionId,
+  mainConnectionLoaded,
+  mainConnectionId,
+  status,
+}: {
+  online: boolean;
+  adapterAvailable: boolean;
+  workspace: string;
+  sessionId: string;
+  mainConnectionLoaded: boolean;
+  mainConnectionId: string;
+  status?: ModelSwitcherStatus;
+}) {
+  if (!online) return "";
+  if (!workspace) return "请先选择工作区。";
+  if (!adapterAvailable) return "会话执行器尚未接入，暂时不能发送。";
+  if (sessionId && !mainConnectionLoaded) return "正在读取本次会话主模型…";
+  if (!status || status.loadState === "idle" || status.loadState === "loading") {
+    return "正在读取模型配置，暂时不能发送。";
+  }
+  if (status.loadState === "error") return "模型配置读取失败，请前往设置检查。";
+  const effectiveId = sessionId
+    ? mainConnectionId || status.defaultConnectionId
+    : mainConnectionId;
+  if (!effectiveId) {
+    return sessionId
+      ? "工作区尚未配置可用的主模型，请前往设置。"
+      : "请先选择本次会话主模型。";
+  }
+  if (!status.connectionIds.includes(effectiveId)) {
+    return sessionId
+      ? "本次会话的主模型连接不可用，请新建会话。"
+      : "本次会话主模型不可用，请重新选择。";
+  }
+  return "";
+}
+
 interface HomeProps {
   controller: HomeSessionsController;
   onCreateWorkspace: () => void;
@@ -73,7 +118,17 @@ interface HomeProps {
 export function Home({ controller, onCreateWorkspace }: HomeProps) {
   const studio = useStudio();
   const { online, workspace, workspaceInfo, devices, route, runs } = studio;
-  const { adapter, sessionId, setSessionId, refreshList, setOpeningId } = controller;
+  const {
+    adapter,
+    sessionId,
+    setSessionId,
+    mainConnectionId,
+    mainConnectionLoaded,
+    setMainConnectionId,
+    setSessionMainConnection,
+    refreshList,
+    setOpeningId,
+  } = controller;
   const [chatOpen, setChatOpen] = useState(false);
   const [deviceId, setDeviceId] = useState(route.deviceId);
   const [text, setText] = useState("");
@@ -81,16 +136,52 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
   const [sending, setSending] = useState(false);
   const [confirming, setConfirming] = useState("");
   const [error, setError] = useState("");
+  const [modelSwitcherStatus, setModelSwitcherStatus] = useState<ModelSwitcherStatus>();
   const composer = useRef<HTMLTextAreaElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const dispose = useRef<() => void>(() => {});
+  // Subscription callbacks can outlive the render that started them. Check
+  // the committed selection before touching the visible conversation.
+  const activeSelection = useRef({ sessionId, workspace, adapter });
+
+  useLayoutEffect(() => {
+    activeSelection.current = { sessionId, workspace, adapter };
+  }, [sessionId, workspace, adapter]);
+
+  function isCurrentSelection(
+    targetSessionId: string,
+    targetWorkspace: string,
+    targetAdapter = adapter,
+  ) {
+    const active = activeSelection.current;
+    return active.sessionId === targetSessionId
+      && active.workspace === targetWorkspace
+      && active.adapter === targetAdapter;
+  }
 
   const device = devices.find(item => item.deviceId === deviceId);
   const preferredApp = device
     ? workspaceInfo?.apps?.[`${device.platform}:${device.kind}`] ?? workspaceInfo?.apps?.[device.platform] ?? ""
     : "";
   const sessionReady = online && adapter.available;
-  const canSend = adapter.available && online && Boolean(workspace) && Boolean(text.trim()) && !sending;
+  const modelStatus = modelSwitcherStatus?.workspace === workspace
+    ? modelSwitcherStatus
+    : undefined;
+  const modelBlocker = mainModelBlocker({
+    online,
+    adapterAvailable: adapter.available,
+    workspace,
+    sessionId,
+    mainConnectionLoaded,
+    mainConnectionId,
+    status: modelStatus,
+  });
+  const canSend = adapter.available
+    && online
+    && Boolean(workspace)
+    && !modelBlocker
+    && Boolean(text.trim())
+    && !sending;
   const empty = entries.length === 0;
   const exampleCase = empty && !sessionId ? workspaceInfo?.exampleCase : undefined;
   const firstRun = chatOpen ? undefined : exampleCase;
@@ -114,21 +205,35 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
 
   useEffect(() => () => dispose.current(), []);
 
-  function subscribeTo(id: string) {
-    dispose.current = adapter.subscribe(
+  function subscribeTo(
+    id: string,
+    targetAdapter = adapter,
+    targetWorkspace = workspace,
+  ) {
+    dispose.current = targetAdapter.subscribe(
       id,
-      entry => setEntries(current => {
-        // Tool cards change state as the loop advances (running -> done);
-        // the adapter republishes them under the same id, so merge by id
-        // instead of blindly appending. Order is stable: a replaced entry
-        // keeps its original position in the conversation.
-        const index = current.findIndex(existing => existing.id === entry.id);
-        if (index < 0) return [...current, entry];
-        const next = [...current];
-        next[index] = entry;
-        return next;
-      }),
-      message => setError(message),
+      entry => {
+        if (!isCurrentSelection(id, targetWorkspace, targetAdapter)) return;
+        setEntries(current => {
+          // Tool cards change state as the loop advances (running -> done);
+          // the adapter republishes them under the same id, so merge by id
+          // instead of blindly appending. Order is stable: a replaced entry
+          // keeps its original position in the conversation.
+          const index = current.findIndex(existing => existing.id === entry.id);
+          if (index < 0) return [...current, entry];
+          const next = [...current];
+          next[index] = entry;
+          return next;
+        });
+      },
+      message => {
+        if (!isCurrentSelection(id, targetWorkspace, targetAdapter)) return;
+        setError(message);
+      },
+      connectionId => {
+        if (!isCurrentSelection(id, targetWorkspace, targetAdapter)) return;
+        setSessionMainConnection(id, targetWorkspace, connectionId);
+      },
     );
   }
 
@@ -147,24 +252,33 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
       setError("");
       return;
     }
-    if (attachedRef.current === sessionId) return;
+    const key = workspace ? attachmentKey(workspace, sessionId) : "";
+    if (key && attachedRef.current === key) return;
+    dispose.current();
+    dispose.current = () => {};
+    attachedRef.current = "";
     if (!online || !adapter.available || !workspace) return;
+    setEntries([]);
     let cancelled = false;
     setOpeningId(sessionId);
     setError("");
     void adapter.attach(sessionId, workspace)
       .then(() => {
-        if (cancelled) return;
-        attachedRef.current = sessionId;
+        if (cancelled || !isCurrentSelection(sessionId, workspace, adapter)) return;
+        attachedRef.current = key;
         dispose.current();
         setEntries([]);
-        subscribeTo(sessionId);
+        subscribeTo(sessionId, adapter, workspace);
       })
       .catch(reason => {
-        if (!cancelled) setError(messageOf(reason));
+        if (!cancelled && isCurrentSelection(sessionId, workspace, adapter)) {
+          setError(messageOf(reason));
+        }
       })
       .finally(() => {
-        if (!cancelled) setOpeningId("");
+        if (!cancelled && isCurrentSelection(sessionId, workspace, adapter)) {
+          setOpeningId("");
+        }
       });
     return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -177,21 +291,36 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
 
   async function send() {
     const value = text.trim();
-    if (!online || !adapter.available || !value || !workspace || sending) return;
+    if (
+      !online
+      || !adapter.available
+      || !value
+      || !workspace
+      || sending
+      || modelBlocker
+    ) return;
+    const selectedMainConnectionId = mainConnectionId;
     setSending(true);
     setError("");
+    let id = sessionId;
     try {
-      let id = sessionId;
       if (!id) {
         const created = await adapter.create({
           workspaceId: workspace,
           ...(deviceId ? { deviceId } : {}),
           ...(preferredApp ? { appId: preferredApp } : {}),
+          mainConnectionId: selectedMainConnectionId,
         });
+        if (
+          activeSelection.current.sessionId !== ""
+          || activeSelection.current.workspace !== workspace
+          || activeSelection.current.adapter !== adapter
+        ) return;
         id = created.sessionId;
-        attachedRef.current = id;
-        setSessionId(id);
-        subscribeTo(id);
+        activeSelection.current = { sessionId: id, workspace, adapter };
+        attachedRef.current = attachmentKey(workspace, id);
+        setSessionId(id, selectedMainConnectionId);
+        subscribeTo(id, adapter, workspace);
       }
       setEntries(current => [...current, {
         kind: "text",
@@ -203,9 +332,20 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
       await adapter.send(id, value);
       // The send bumps updatedAt and may seed the title, so refresh the list
       // once the loop has had a moment to persist the turn.
-      refreshList();
+      if (
+        activeSelection.current.workspace === workspace
+        && activeSelection.current.adapter === adapter
+      ) {
+        refreshList();
+      }
     } catch (reason) {
-      setError(messageOf(reason));
+      if (
+        activeSelection.current.workspace === workspace
+        && activeSelection.current.adapter === adapter
+        && activeSelection.current.sessionId === id
+      ) {
+        setError(messageOf(reason));
+      }
     } finally {
       setSending(false);
     }
@@ -262,7 +402,13 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
         />
         <div className="home-composer-bar">
           <div className="home-context">
-            <ModelSwitcher />
+            <ModelSwitcher
+              sessionId={sessionId}
+              mainConnectionId={mainConnectionId}
+              mainConnectionLoaded={mainConnectionLoaded}
+              onSelect={setMainConnectionId}
+              onStatusChange={setModelSwitcherStatus}
+            />
             <span className="home-context-chip">
               <Smartphone size={14} strokeWidth={1.75} aria-hidden="true" />
               <Select
@@ -285,7 +431,7 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
               className="home-send"
               aria-label="发送"
               disabled={!canSend}
-              title="发送"
+              title={modelBlocker || (sending ? "正在发送" : "发送")}
               onClick={() => void send()}
             >
               {sending
@@ -297,6 +443,9 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
       </div>
       {!online && (
         <p className="home-loop-note">Engine 未连接，恢复连接后才能在这个会话里执行。</p>
+      )}
+      {online && modelBlocker && (
+        <p className="home-loop-note">{modelBlocker}</p>
       )}
     </div>
   );

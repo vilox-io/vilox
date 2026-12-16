@@ -41,12 +41,13 @@ type RunObservation struct {
 }
 
 type ActRequest struct {
-	Action   string
-	Selector any
-	X, Y     *float64
-	Text     string
-	Key      string
-	To       *Point
+	ExpectedApp string
+	Action      string
+	Selector    any
+	X, Y        *float64
+	Text        string
+	Key         string
+	To          *Point
 }
 
 type Point struct {
@@ -55,6 +56,15 @@ type Point struct {
 }
 
 func (a *Authority) ObserveDevice(ctx context.Context, id string, tree bool) (Observation, error) {
+	projection := contracts.ObservePixels
+	if tree {
+		projection = contracts.ObserveCombined
+	}
+	return a.ObserveProjection(ctx, id, projection)
+}
+
+// ObserveProjection shares the device read lease and recovery policy with Studio.
+func (a *Authority) ObserveProjection(ctx context.Context, id string, projection contracts.ObservationProjection) (Observation, error) {
 	// A run owns both the device screen and the executor's single UI read
 	// slot; reading beside it would either race the executor or return a
 	// frame the run is about to replace. The run's validated evidence is the
@@ -62,7 +72,7 @@ func (a *Authority) ObserveDevice(ctx context.Context, id string, tree bool) (Ob
 	if a.occupancy.WriteOwner(id).Run != "" {
 		return a.runEvidence(id)
 	}
-	native, device, err := a.nativeObserve(ctx, id, tree)
+	native, device, err := a.nativeObserve(ctx, id, projection)
 	if err == nil {
 		return liveObservation(native), nil
 	}
@@ -83,7 +93,7 @@ func (a *Authority) ObserveDevice(ctx context.Context, id string, tree bool) (Ob
 	if _, reprepareErr := a.ReprepareDevice(ctx, id); reprepareErr != nil {
 		return Observation{}, errors.Join(err, reprepareErr)
 	}
-	native, _, retryErr := a.nativeObserve(ctx, id, tree)
+	native, _, retryErr := a.nativeObserve(ctx, id, projection)
 	if retryErr != nil {
 		return Observation{}, errors.Join(err, retryErr)
 	}
@@ -93,7 +103,7 @@ func (a *Authority) ObserveDevice(ctx context.Context, id string, tree bool) (Ob
 // nativeObserve performs one live device read while owning the executor's
 // observation slot for the entire sequence. LiveDevice stays inside the hold
 // so a recovery retry cannot use a session snapshot replaced by preparation.
-func (a *Authority) nativeObserve(ctx context.Context, id string, tree bool) (providers.RawObservation, contracts.Device, error) {
+func (a *Authority) nativeObserve(ctx context.Context, id string, projection contracts.ObservationProjection) (providers.RawObservation, contracts.Device, error) {
 	release, err := a.occupancy.AcquireNativeRead(id, "studio")
 	if err != nil {
 		return providers.RawObservation{}, contracts.Device{}, err
@@ -103,16 +113,17 @@ func (a *Authority) nativeObserve(ctx context.Context, id string, tree bool) (pr
 	if err != nil {
 		return providers.RawObservation{}, contracts.Device{}, err
 	}
-	projection := contracts.ObservePixels
-	if tree {
-		projection = contracts.ObserveCombined
-	}
 	options := providers.CaptureOptions{Keyboard: true, FollowForeground: device.Platform == "ios", ExternalRecovery: true}
-	native, err := a.providers[device.Platform].Observe(ctx, device, projection, options)
-	if err != nil {
-		return providers.RawObservation{}, device, err
+	deadline := time.Now().Add(providers.ObserveSettleWindow)
+	for {
+		native, err := a.providers[device.Platform].Observe(ctx, device, projection, options)
+		if err == nil {
+			return native, device, nil
+		}
+		if err = providers.SettleObservationConflict(ctx, deadline, err); err != nil {
+			return providers.RawObservation{}, device, err
+		}
 	}
-	return native, device, nil
 }
 
 func liveObservation(native providers.RawObservation) Observation {
@@ -180,6 +191,9 @@ func (a *Authority) ActDevice(ctx context.Context, id string, request ActRequest
 	}
 	if err != nil {
 		return nil, err
+	}
+	if request.ExpectedApp != "" && request.ExpectedApp != app {
+		return nil, errors.New("AGENT_APP_CHANGED")
 	}
 	params := map[string]any{"app": app, "timeoutMs": int64(30000)}
 	if device.Platform == "ios" {

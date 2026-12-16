@@ -1,12 +1,15 @@
 package agentloop
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"strings"
 
+	"github.com/vilox-io/vilox/engine/internal/model"
 	"github.com/vilox-io/vilox/engine/internal/store"
 )
 
@@ -32,18 +35,32 @@ func (s *Service) Create(ctx context.Context, workspace string, params map[strin
 	if err := validateCreateTarget(target); err != nil {
 		return Session{}, err
 	}
+	liveOnly, _ := params["liveOnly"].(bool)
+	if liveOnly {
+		app, _ := target.App.(string)
+		if strings.TrimSpace(target.DeviceID) == "" || strings.TrimSpace(app) == "" {
+			return Session{}, errors.New("AGENT_LIVE_TARGET_REQUIRED")
+		}
+	}
 	budget := defaultBudget(intParam(params["stepBudget"]))
 	now := store.Now()
 	session := Session{
-		ID: store.ID("agent"), WorkspaceID: workspace, Title: firstLine(text), Status: StatusInput,
+		LiveOnly:         liveOnly,
+		MainConnectionID: stringValue(params["mainConnectionId"]),
+		ID:               store.ID("agent"), WorkspaceID: workspace, Title: firstLine(text), Status: StatusInput,
 		Target: target, StepBudget: budget, Messages: []Message{}, Calls: []ToolCall{}, CreatedAt: now, UpdatedAt: now,
 	}
+	ctx, finish, err := s.Activities.Begin(ctx, workspace, session.ID)
+	if err != nil {
+		return Session{}, err
+	}
+	defer finish()
 	s.appendMessage(&session, MessageUser, strings.TrimSpace(text), nil)
 	session.Status = StatusPlanning
 	if err := s.put(ctx, &session, "agent.session.created", map[string]any{"title": session.Title, "target": session.Target}); err != nil {
 		return Session{}, err
 	}
-	return s.Step(ctx, workspace, map[string]any{"sessionId": session.ID})
+	return s.step(ctx, workspace, session.ID)
 }
 
 func (s *Service) Get(ctx context.Context, workspace string, params map[string]any) (Session, error) {
@@ -67,6 +84,11 @@ func (s *Service) List(ctx context.Context, workspace string) ([]Session, error)
 }
 
 func (s *Service) Message(ctx context.Context, workspace string, params map[string]any) (Session, error) {
+	ctx, finish, err := s.Activities.Begin(ctx, workspace, stringValue(params["sessionId"]))
+	if err != nil {
+		return Session{}, err
+	}
+	defer finish()
 	session, revision, err := s.get(ctx, workspace, stringValue(params["sessionId"]))
 	if err != nil {
 		return Session{}, err
@@ -79,6 +101,7 @@ func (s *Service) Message(ctx context.Context, workspace string, params map[stri
 	if strings.TrimSpace(text) == "" {
 		return Session{}, errors.New("AGENT_INPUT_REQUIRED")
 	}
+	session.Screen = nil
 	s.appendMessage(&session, MessageUser, strings.TrimSpace(text), nil)
 	// A user message starts a new turn: the step budget counts this turn's
 	// autonomous steps, so the counter resets here regardless of how far the
@@ -93,10 +116,15 @@ func (s *Service) Message(ctx context.Context, workspace string, params map[stri
 	if err = s.put(ctx, &session, "agent.session.message", map[string]any{"role": MessageUser}); err != nil {
 		return Session{}, err
 	}
-	return s.Step(ctx, workspace, map[string]any{"sessionId": session.ID})
+	return s.step(ctx, workspace, session.ID)
 }
 
 func (s *Service) Approve(ctx context.Context, workspace string, params map[string]any) (Session, error) {
+	ctx, finish, err := s.Activities.Begin(ctx, workspace, stringValue(params["sessionId"]))
+	if err != nil {
+		return Session{}, err
+	}
+	defer finish()
 	session, revision, err := s.get(ctx, workspace, stringValue(params["sessionId"]))
 	if err != nil {
 		return Session{}, err
@@ -104,6 +132,9 @@ func (s *Service) Approve(ctx context.Context, workspace string, params map[stri
 	session.Revision = revision
 	if session.Status != StatusWaitingUser || session.Pending == nil {
 		return Session{}, errors.New("AGENT_APPROVAL_NOT_PENDING")
+	}
+	if id := stringValue(params["approvalId"]); id != "" && id != session.Pending.ID {
+		return Session{}, errors.New("AGENT_APPROVAL_SUPERSEDED")
 	}
 	approved := true
 	if value, ok := params["approved"].(bool); ok {
@@ -138,10 +169,11 @@ func (s *Service) Approve(ctx context.Context, workspace string, params map[stri
 	if err = s.put(ctx, &session, "agent.session.approved", map[string]any{"approval": pending.ID}); err != nil {
 		return Session{}, err
 	}
-	return s.executeApproved(ctx, session, pending)
+	return s.executeApproved(model.WithMainConnection(ctx, session.MainConnectionID), session, pending)
 }
 
 func (s *Service) Cancel(ctx context.Context, workspace string, params map[string]any) (Session, error) {
+	s.Activities.Cancel(workspace, stringValue(params["sessionId"]))
 	session, revision, err := s.get(ctx, workspace, stringValue(params["sessionId"]))
 	if err != nil {
 		return Session{}, err
@@ -160,7 +192,20 @@ func (s *Service) Cancel(ctx context.Context, workspace string, params map[strin
 }
 
 func (s *Service) Step(ctx context.Context, workspace string, params map[string]any) (Session, error) {
-	session, revision, err := s.get(ctx, workspace, stringValue(params["sessionId"]))
+	id := stringValue(params["sessionId"])
+	ctx, finish, err := s.Activities.Begin(ctx, workspace, id)
+	if err != nil {
+		return Session{}, err
+	}
+	defer finish()
+	return s.step(ctx, workspace, id)
+}
+
+func (s *Service) step(ctx context.Context, workspace, id string) (Session, error) {
+	if err := ctx.Err(); err != nil {
+		return Session{}, err
+	}
+	session, revision, err := s.get(ctx, workspace, id)
 	if err != nil {
 		return Session{}, err
 	}
@@ -184,13 +229,25 @@ func (s *Service) Step(ctx context.Context, workspace string, params map[string]
 		_ = s.put(ctx, &session, "agent.session.waiting_user", map[string]any{"approval": session.Pending, "reason": "step_budget"})
 		return session, nil
 	}
-	if s.Model == nil {
+	ctx = model.WithMainConnection(ctx, session.MainConnectionID)
+	respond := s.Generate
+	if session.Screen != nil {
+		respond = s.Decide
+	}
+	if respond == nil {
 		session.Status = StatusFailed
 		session.Error = "AGENT_MODEL_UNAVAILABLE"
 		_ = s.put(ctx, &session, "agent.session.failed", map[string]any{"error": session.Error})
 		return session, errors.New(session.Error)
 	}
-	output, err := s.Model(ctx, workspace, systemPrompt, loopPrompt(session))
+	instructions := systemPrompt
+	if session.LiveOnly {
+		instructions = livePrompt
+	}
+	output, err := respond(ctx, workspace, session.ID, instructions, loopPrompt(session))
+	if ctx.Err() != nil {
+		return Session{}, ctx.Err()
+	}
 	if err != nil {
 		session.Status = StatusFailed
 		session.Error = "MODEL_UNAVAILABLE"
@@ -198,13 +255,9 @@ func (s *Service) Step(ctx context.Context, workspace string, params map[string]
 		_ = s.put(ctx, &session, "agent.session.failed", map[string]any{"error": session.Error})
 		return session, err
 	}
-	var reply modelReply
+	var reply Action
 	if err = json.Unmarshal(output, &reply); err != nil {
-		session.Status = StatusFailed
-		session.Error = "AGENT_MODEL_OUTPUT_INVALID"
-		s.appendMessage(&session, MessageSystem, "模型输出不是合法 JSON。", nil)
-		_ = s.put(ctx, &session, "agent.session.failed", map[string]any{"error": session.Error})
-		return session, errors.New(session.Error)
+		return s.invalidReply(ctx, session, output, err)
 	}
 	session.Step++
 	switch reply.Type {
@@ -219,7 +272,9 @@ func (s *Service) Step(ctx context.Context, workspace string, params map[string]
 	case ActionDone:
 		var result map[string]any
 		if len(reply.Result) != 0 {
-			_ = json.Unmarshal(reply.Result, &result)
+			if err := json.Unmarshal(reply.Result, &result); err != nil || result == nil {
+				return s.invalidReply(ctx, session, reply.Result, err)
+			}
 			result = sanitizeResult(result).(map[string]any)
 		}
 		session.Result = result
@@ -238,8 +293,13 @@ func (s *Service) Step(ctx context.Context, workspace string, params map[string]
 	case ActionWait:
 		s.appendMessage(&session, MessageAssistant, reply.Text, map[string]any{"reason": reply.Reason})
 		session.Status = StatusObserving
-		err = s.put(ctx, &session, "agent.session.wait", map[string]any{"reason": reply.Reason})
-		return session, err
+		if err = s.put(ctx, &session, "agent.session.wait", map[string]any{"reason": reply.Reason}); err != nil {
+			return Session{}, err
+		}
+		if session.Screen == nil {
+			return session, nil
+		}
+		return s.waitForScreenChange(ctx, session)
 	default:
 		session.Status = StatusFailed
 		session.Error = "AGENT_MODEL_ACTION_INVALID"
@@ -249,16 +309,106 @@ func (s *Service) Step(ctx context.Context, workspace string, params map[string]
 	}
 }
 
-func (s *Service) performTool(ctx context.Context, session Session, reply modelReply) (Session, error) {
+// Keep diagnostics structural. Provider output can include private page text.
+func (s *Service) invalidReply(ctx context.Context, session Session, raw []byte, cause error) (Session, error) {
+	details := map[string]any{"bytes": len(raw)}
+	var syntax *json.SyntaxError
+	var mismatch *json.UnmarshalTypeError
+	message := "模型返回的参数或结果必须是 JSON 对象。"
+	session.Error = "AGENT_MODEL_RESULT_INVALID"
+	switch {
+	case errors.As(cause, &syntax):
+		session.Error = "AGENT_MODEL_JSON_INVALID"
+		details["offset"] = syntax.Offset
+		// A syntax error at the last byte can mean either a truncated
+		// object or extra data after it. Diagnose only, never execute a prefix.
+		decoder := json.NewDecoder(bytes.NewReader(raw))
+		var first json.RawMessage
+		switch err := decoder.Decode(&first); {
+		case err == nil:
+			details["cause"] = "trailing_data"
+			tail := bytes.TrimSpace(raw[decoder.InputOffset():])
+			details["trailingBytes"] = len(tail)
+			if len(tail) == 1 && (tail[0] == '}' || tail[0] == ']') {
+				details["cause"] = "extra_closing_delimiter"
+			}
+			message = "模型在完整 JSON 值之后又返回了额外内容。"
+		case errors.Is(err, io.ErrUnexpectedEOF):
+			details["cause"] = "incomplete"
+			message = "模型响应在 JSON 结构结束前中断。"
+		default:
+			details["cause"] = "syntax"
+			message = fmt.Sprintf("模型响应在第 %d 字节出现 JSON 语法错误。", syntax.Offset)
+		}
+	case errors.As(cause, &mismatch):
+		session.Error = "AGENT_MODEL_FIELD_INVALID"
+		details["field"] = mismatch.Field
+		details["offset"] = mismatch.Offset
+		details["expectedType"] = mismatch.Type.String()
+		message = "模型响应的字段类型与动作定义不符。"
+	}
+	session.Status = StatusFailed
+	details["error"] = session.Error
+	s.appendMessage(&session, MessageSystem, message, details)
+	if err := s.put(ctx, &session, "agent.session.failed", details); err != nil {
+		return session, err
+	}
+	return session, errors.New(session.Error)
+}
+
+func (s *Service) performTool(ctx context.Context, session Session, reply Action) (Session, error) {
 	method := strings.TrimSpace(reply.Method)
-	if !AllowedTool(method) {
+	if !session.allowedTool(method) {
 		session.Status = StatusFailed
 		session.Error = "AGENT_TOOL_NOT_ALLOWED"
 		s.appendMessage(&session, MessageSystem, "模型选择了白名单外工具。", map[string]any{"method": method})
 		_ = s.put(ctx, &session, "agent.session.failed", map[string]any{"error": session.Error, "method": method})
 		return session, errors.New(session.Error)
 	}
-	params := decode(reply.Params)
+	params := map[string]any{}
+	if len(reply.Params) > 0 {
+		if err := json.Unmarshal(reply.Params, &params); err != nil || params == nil {
+			return s.invalidReply(ctx, session, reply.Params, err)
+		}
+	}
+	if session.LiveOnly {
+		// Bind to the exact session snapshot that produced this decision.
+		// Explicit conflicting targets still go through the normal checks.
+		if _, supplied := params["deviceId"]; !supplied {
+			params["deviceId"] = session.Target.DeviceID
+		}
+		if _, supplied := params["appId"]; !supplied && (method == "app.launch" || method == "app.stop") {
+			params["appId"] = session.Target.App
+		}
+		if _, supplied := params["observationId"]; !supplied && method == "device.act" && session.Screen != nil {
+			params["observationId"] = session.Screen.ObservationID
+		}
+	}
+	if method == "capture.start" || method == "capture.stop" {
+		params["studioSessionId"] = session.ID
+	}
+	if (method == "app.launch" || method == "app.stop") && session.Target.App != nil {
+		if app, ok := session.Target.App.(string); ok && app != "" && app != stringValue(params["appId"]) {
+			session.Status = StatusFailed
+			session.Error = "AGENT_APP_SWITCH_DENIED"
+			if err := s.put(ctx, &session, "agent.session.failed", map[string]any{"error": session.Error}); err != nil {
+				return session, err
+			}
+			return session, errors.New(session.Error)
+		}
+	}
+	if method == "device.observe" {
+		params["tree"] = true
+		params["pixels"] = stringValue(params["visualQuestion"]) != ""
+	}
+	if method == "device.act" {
+		if err := session.resolveAction(params); err != nil {
+			session.Status = StatusWaitingUser
+			session.Pending = &Approval{ID: store.ID("approval"), Kind: "answer", Reason: err.Error(), CreatedAt: store.Now()}
+			s.appendMessage(&session, MessageAssistant, "当前页面无法唯一确认操作目标，请重新观察或示范。", map[string]any{"reason": err.Error()})
+			return session, s.put(ctx, &session, "agent.session.waiting_user", map[string]any{"reason": err.Error()})
+		}
+	}
 	encoded := encode(params)
 	if err := ValidateTarget(method, session.Target, encoded); err != nil {
 		session.Status = StatusFailed
@@ -280,7 +430,7 @@ func (s *Service) performTool(ctx context.Context, session Session, reply modelR
 
 func (s *Service) executeApproved(ctx context.Context, session Session, pending Approval) (Session, error) {
 	if pending.Method == "" {
-		return s.Step(ctx, session.WorkspaceID, map[string]any{"sessionId": session.ID})
+		return s.step(ctx, session.WorkspaceID, session.ID)
 	}
 	params := decode(pending.Params)
 	return s.executeTool(ctx, session, pending.Method, params)
@@ -297,11 +447,11 @@ func (s *Service) executeTool(ctx context.Context, session Session, method strin
 	if err := s.put(ctx, &session, "agent.tool.started", map[string]any{"toolCallId": call.ID, "method": method}); err != nil {
 		return session, err
 	}
-	result, err := s.Call(ctx, session.WorkspaceID, method, params)
-	call.EndedAt = store.Now()
-	if err == nil {
-		result, err = jsonValue(result)
+	if err := ctx.Err(); err != nil {
+		return Session{}, err
 	}
+	result, err := s.callTool(ctx, session, method, params)
+	call.EndedAt = store.Now()
 	if err != nil {
 		call.Status = "failed"
 		call.Error = err.Error()
@@ -321,7 +471,31 @@ func (s *Service) executeTool(ctx context.Context, session Session, method strin
 		return session, err
 	}
 	call.Status = "done"
+	if method == "device.observe" {
+		object, _ := result.(map[string]any)
+		session.Screen = compactScreen(call, object)
+		call.Observed = session.Screen.observedText()
+	} else if method == "device.act" || method == "app.launch" || method == "app.stop" {
+		session.Screen = nil
+	}
 	preserved, preservedRefs := s.preserveObservation(ctx, session.WorkspaceID, method, result)
+	if question := stringValue(params["visualQuestion"]); method == "device.observe" && question != "" {
+		err = s.describeObservation(ctx, session, preserved, preservedRefs, question)
+		call.EndedAt = store.Now()
+		if err != nil {
+			call.Status = "failed"
+			call.Error = err.Error()
+			call.Evidence = preservedRefs
+			s.updateCall(&session, call)
+			session.Status = StatusFailed
+			session.Error = err.Error()
+			s.appendMessage(&session, MessageTool, "视觉观察失败。", map[string]any{"error": call.Error})
+			if saveErr := s.put(ctx, &session, "agent.session.failed", map[string]any{"error": call.Error}); saveErr != nil {
+				return session, saveErr
+			}
+			return session, err
+		}
+	}
 	call.Result = encode(sanitizeResult(preserved))
 	call.Evidence = mergeEvidenceRefs(preservedRefs, evidenceRefs(preserved))
 	session.Status = StatusObserving
@@ -330,7 +504,12 @@ func (s *Service) executeTool(ctx context.Context, session Session, method strin
 	if err = s.put(ctx, &session, "agent.tool.finished", map[string]any{"toolCallId": call.ID, "method": method, "evidence": call.Evidence}); err != nil {
 		return session, err
 	}
-	return s.Step(ctx, session.WorkspaceID, map[string]any{"sessionId": session.ID})
+	// Read back the live state before asking the model to decide again.
+	// Recording the action first keeps a failed observation from replaying it.
+	if method == "device.act" || method == "app.launch" {
+		return s.executeTool(ctx, session, "device.observe", map[string]any{"deviceId": params["deviceId"], "tree": true})
+	}
+	return s.step(ctx, session.WorkspaceID, session.ID)
 }
 
 func (s *Service) updateCall(session *Session, call ToolCall) {

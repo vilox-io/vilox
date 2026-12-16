@@ -8796,11 +8796,6 @@
      "type": "string",
      "minLength": 1,
      "maxLength": 128
-    },
-    "readText": {
-     "type": "string",
-     "minLength": 1,
-     "maxLength": 128
     }
    },
    "additionalProperties": false
@@ -12598,6 +12593,9 @@
     "title": {
      "type": "string"
     },
+    "commit": {
+     "type": "string"
+    },
     "snippet": {
      "type": "string"
     }
@@ -12689,6 +12687,12 @@
   "PluginContext": {
    "type": "object",
    "properties": {
+    "searchSources": {
+     "type":"array",
+     "items":{"type":"string","minLength":1},
+     "uniqueItems":true,
+     "description":"Additional source IDs searchable by this plugin without assuming ownership of their artifacts."
+    },
     "search": {
      "type": "string"
     },
@@ -16986,6 +16990,13 @@
       "type": "string",
       "description": "Free-text search query."
      },
+     "sources": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": { "type": "string", "minLength": 1 },
+      "description": "Search only these declared source IDs. Use either sources or kinds."
+     },
      "kinds": {
       "type": "array",
       "description": "Restrict results to source kinds: protocol, code or knowledge.",
@@ -16995,7 +17006,7 @@
      },
      "app": {
       "type": "object",
-      "description": "App under test used to resolve source commits {platform, source, build, commit}; missing commits fall back to master.",
+      "description": "App under test used to resolve source commits {platform, source, build, commit}; source revisions are resolved from the selected build when supplied.",
       "properties": {
        "platform": {
         "type": "string"
@@ -17023,10 +17034,22 @@
    "description": "Search declared sources.",
    "mcpPolicy": "view",
    "result": {
-    "type": "array",
-    "items": {
-     "$ref": "#/$defs/ContextSearchResult"
-    }
+    "type": "object",
+    "properties": {
+     "results": { "type": "array", "items": { "$ref": "#/$defs/ContextSearchResult" } },
+     "skipped": { "type": "integer", "minimum": 0 },
+     "failures": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": { "source": { "type": "string" }, "error": { "type": "string" } },
+       "required": ["source", "error"],
+       "additionalProperties": false
+      }
+     }
+    },
+    "required": ["results", "skipped", "failures"],
+    "additionalProperties": false
    }
   },
   "context.read": {
@@ -17042,7 +17065,7 @@
      },
      "app": {
       "type": "object",
-      "description": "App under test used to resolve source commits {platform, source, build, commit}; missing commits fall back to master.",
+      "description": "App under test used to resolve source commits {platform, source, build, commit}; source revisions are resolved from the selected build when supplied.",
       "properties": {
        "platform": {
         "type": "string"
@@ -17832,6 +17855,19 @@
       "type": "string",
       "description": "Task ID from task.plan."
      },
+     "confirmations": {
+      "type": "array",
+      "description": "Author-confirmed expected outcome for each new test point, with pointId from task.plan and the reviewed expected text.",
+      "items": {
+       "type": "object",
+       "properties": {
+        "pointId": {"type":"string","minLength":1},
+        "expected": {"type":"string","minLength":1}
+       },
+       "required": ["pointId","expected"],
+       "additionalProperties": false
+      }
+     },
      "confirm": {
       "type": "boolean",
       "description": "Required true when the plan introduces new cases or new mock rules."
@@ -17931,6 +17967,15 @@
       "description": "Fixed session target {deviceId, app}. workspaceId must match the request workspace when present.",
       "additionalProperties": true
      },
+     "liveOnly": {
+      "type": "boolean",
+      "description": "Explore a fixed device and app using only live observations and device actions. Excludes saved cases, history, knowledge and plugins."
+     },
+     "mainConnectionId": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Select the main model for this session only. Unbound operation and vision roles follow it."
+     },
      "stepBudget": {
       "type": "integer",
       "description": "Maximum model/tool steps; defaults to 24 and is capped at 80."
@@ -17949,6 +17994,40 @@
    "result": {
     "type": "object",
     "additionalProperties": true
+   }
+  },
+  "agent.draft": {
+   "scope": "view",
+   "mutates": false,
+   "human": false,
+   "params": {
+    "type": "object",
+    "properties": {
+     "sessionId": {"type":"string","minLength":1},
+     "checks": {
+      "type":"array",
+      "description":"Author-provided expected text after a recorded observation. observationId is the device.observe call ID. Defaults to the current screen.",
+      "items": {
+       "type":"object",
+       "properties":{"observationId":{"type":"string","minLength":1},"nodeRef":{"type":"integer","minimum":1},"expected":{"type":"string"}},
+       "required":["nodeRef","expected"],
+       "additionalProperties":false
+      }
+     }
+    },
+    "required":["sessionId"],
+    "additionalProperties":false
+   },
+   "workspace":"required",
+   "cli":"agent draft",
+   "mcp":"vilox_agent",
+   "description":"Preview TypeScript from recorded actions and explicit user checks without writing or executing a case.",
+   "mcpPolicy":"view",
+   "result":{
+    "type":"object",
+    "properties":{"source":{"type":"string"},"verified":{"type":"boolean","const":false},"checkCount":{"type":"integer","minimum":0}},
+    "required":["source","verified","checkCount"],
+    "additionalProperties":false
    }
   },
   "agent.get": {
@@ -18071,6 +18150,11 @@
       "type": "string",
       "description": "Agent loop session ID."
      },
+     "approvalId": {
+      "type": "string",
+      "minLength": 1,
+      "description": "ID of the reviewed pending request. A superseded request cannot authorize a later action."
+     },
      "approved": {
       "type": "boolean",
       "description": "Whether the pending high-risk operation is approved. Omitting it means approved."
@@ -18180,9 +18264,13 @@
       "type": "string",
       "description": "Bind the generate capability to the named existing connection without otherwise editing it."
      },
+     "bindDecide": {
+      "type": "string",
+      "description": "Bind device decisions to this connection. An empty string follows the main model."
+     },
      "bindVision": {
       "type": "string",
-      "description": "Bind the vision capability to the named existing connection."
+      "description": "Bind visual review to this connection. An empty string follows the main model."
      },
      "removeConnection": {
       "type": "boolean",

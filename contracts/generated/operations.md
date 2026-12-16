@@ -7,6 +7,7 @@ Source: `contracts/schema.json`. MCP names identify canonical tools. Empty entri
 | `agent.approve` | `vilox agent approve` | `vilox_agent` | run | required | `run` |
 | `agent.cancel` | `vilox agent cancel` | `vilox_agent` | run | required | `run` |
 | `agent.create` | `vilox agent create` | `vilox_agent` | run | required | `run` |
+| `agent.draft` | `vilox agent draft` | `vilox_agent` | view | required | `view` |
 | `agent.get` | `vilox agent get` | `vilox_agent` | view | required | `view` |
 | `agent.list` | `vilox agent list` | `vilox_agent` | view | required | `view` |
 | `agent.message` | `vilox agent message` | `vilox_agent` | run | required | `run` |

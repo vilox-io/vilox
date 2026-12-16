@@ -2,16 +2,16 @@ package agentloop
 
 // A report can link to evidence returned by a tool in this session.
 func reportEvidence(result map[string]any, calls []ToolCall) []EvidenceRef {
-	observed := make(map[EvidenceRef]bool)
+	observed := make(map[EvidenceRef]EvidenceRef)
 	for _, call := range calls {
 		for _, ref := range call.Evidence {
-			observed[ref] = true
+			observed[ref.identity()] = ref
 		}
 	}
 	var links []EvidenceRef
 	for _, ref := range evidenceRefs(result) {
-		if observed[ref] {
-			links = append(links, ref)
+		if matched, ok := observed[ref.identity()]; ok {
+			links = append(links, matched)
 		}
 	}
 	return links
@@ -74,12 +74,21 @@ func evidenceRefs(result any) []EvidenceRef {
 	return refs
 }
 
+// Observations carry a typed reference and their JSON body also exposes a
+// generic evidenceId. Both identify the same stored artifact.
+func (ref EvidenceRef) identity() EvidenceRef {
+	if ref.Kind == "tree" || ref.Kind == "screenshot" {
+		ref.Kind = "evidence"
+	}
+	return ref
+}
+
 func mergeEvidenceRefs(lists ...[]EvidenceRef) []EvidenceRef {
-	seen := map[string]bool{}
+	seen := map[EvidenceRef]bool{}
 	out := []EvidenceRef{}
 	for _, list := range lists {
 		for _, ref := range list {
-			key := ref.Kind + "\x00" + ref.Ref
+			key := ref.identity()
 			if ref.Ref == "" || seen[key] {
 				continue
 			}

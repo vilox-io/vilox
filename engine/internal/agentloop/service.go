@@ -13,17 +13,21 @@ import (
 const sessionKind = "agent_session"
 
 type Caller func(ctx context.Context, workspace, method string, params map[string]any) (any, error)
-type Model func(ctx context.Context, workspace, system, prompt string) ([]byte, error)
+type Model func(ctx context.Context, workspace, owner, system, prompt string) ([]byte, error)
 
 type EvidenceSink interface {
 	Put(ctx context.Context, workspace, kind string, body []byte) (contracts.EvidenceItem, error)
 }
 
 type Service struct {
-	Store    *store.Store
-	Evidence EvidenceSink
-	Call     Caller
-	Model    Model
+	Activities     *Activities
+	ReleaseCapture func(context.Context, string, string) error
+	DescribeScreen func(ctx context.Context, workspace, owner, evidenceID, question string) (string, error)
+	Store          *store.Store
+	Evidence       EvidenceSink
+	Call           Caller
+	Generate       Model
+	Decide         Model
 }
 
 func encode(value any) json.RawMessage {
@@ -67,6 +71,19 @@ func (s *Service) get(ctx context.Context, workspace, id string) (Session, int64
 }
 
 func (s *Service) put(ctx context.Context, session *Session, event string, data map[string]any) error {
+	if terminal(session.Status) && s.ReleaseCapture != nil {
+		for _, call := range session.Calls {
+			if call.Method == "capture.start" {
+				if err := s.ReleaseCapture(context.WithoutCancel(ctx), session.WorkspaceID, session.ID); err != nil {
+					session.Status = StatusFailed
+					session.Error = "AGENT_CAPTURE_RELEASE_FAILED: " + err.Error()
+					s.appendMessage(session, MessageSystem, "抓包未能正常释放，请检查设备代理。", map[string]any{"error": session.Error})
+					event = "agent.session.failed"
+				}
+				break
+			}
+		}
+	}
 	clampSession(session)
 	copyValue := *session
 	revision := session.Revision

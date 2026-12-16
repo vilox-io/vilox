@@ -1,0 +1,296 @@
+package agentloop
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"strings"
+
+	"github.com/vilox-io/vilox/engine/internal/recording"
+)
+
+// Draft turns successful state-changing actions into a
+// reviewable case draft. Observations, failed calls, and unexecuted calls do
+// not become replay steps, and no assertions are inferred from them.
+func (s *Service) Draft(ctx context.Context, workspace string, params map[string]any) (map[string]any, error) {
+	session, err := s.Get(ctx, workspace, params)
+	if err != nil {
+		return nil, err
+	}
+	var checks []draftCheck
+	if raw, ok := params["checks"]; ok {
+		if err := json.Unmarshal(encode(raw), &checks); err != nil {
+			return nil, err
+		}
+	}
+	steps, err := actionDraftSteps(session, checks)
+	if err != nil {
+		return nil, err
+	}
+	source, err := recording.Source(session.Title, steps)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"source": source, "verified": false, "checkCount": len(checks)}, nil
+}
+
+type draftCheck struct {
+	ObservationID string `json:"observationId"`
+	NodeRef       int    `json:"nodeRef"`
+	Expected      string `json:"expected"`
+}
+
+func actionDraftSteps(session Session, checks []draftCheck) ([]recording.Step, error) {
+	byObservation := make(map[string][]draftCheck)
+	for _, check := range checks {
+		if check.ObservationID == "" && session.Screen != nil {
+			check.ObservationID = session.Screen.ObservationID
+		}
+		byObservation[check.ObservationID] = append(byObservation[check.ObservationID], check)
+	}
+	actions, assertions := 0, 0
+	steps := make([]recording.Step, 0, len(session.Calls))
+	for _, call := range session.Calls {
+		if call.Status != "done" {
+			continue
+		}
+		var (
+			step recording.Step
+			err  error
+		)
+		switch call.Method {
+		case "device.observe":
+			for _, check := range byObservation[call.ID] {
+				var id string
+				for _, node := range call.Observed {
+					if node.Ref == check.NodeRef {
+						id = node.ID
+						break
+					}
+				}
+				if id == "" {
+					return nil, errors.New("AGENT_DRAFT_CHECK_TARGET_INVALID")
+				}
+				assertions++
+				steps = append(steps, recording.Step{Operation: "assert", Params: map[string]any{
+					"selector": map[string]any{"id": id}, "condition": "text",
+					"expected": check.Expected, "obligationId": fmt.Sprintf("check%d", assertions),
+				}})
+			}
+			delete(byObservation, call.ID)
+			continue
+		case "device.act":
+			step, err = draftActionStep(call.Params)
+		case "app.launch", "app.stop":
+			step, err = draftLaunchStep(call.Params)
+			if call.Method == "app.stop" {
+				step.Operation = "terminate"
+			}
+		default:
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		steps = append(steps, step)
+		actions++
+	}
+	if len(byObservation) > 0 {
+		return nil, errors.New("AGENT_DRAFT_OBSERVATION_UNKNOWN")
+	}
+	if actions == 0 {
+		return nil, errors.New("AGENT_DRAFT_NO_ACTIONS")
+	}
+	return steps, nil
+}
+
+func draftParams(raw json.RawMessage) (map[string]any, error) {
+	if len(bytes.TrimSpace(raw)) == 0 {
+		return map[string]any{}, nil
+	}
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	var params map[string]any
+	if decoder.Decode(&params) != nil || params == nil || decoder.Decode(new(any)) != io.EOF {
+		return nil, errors.New("AGENT_DRAFT_PARAMS_INVALID")
+	}
+	return params, nil
+}
+
+func draftActionStep(raw json.RawMessage) (recording.Step, error) {
+	params, err := draftParams(raw)
+	if err != nil {
+		return recording.Step{}, err
+	}
+	if draftSensitive(params) {
+		return recording.Step{}, errors.New("AGENT_DRAFT_SENSITIVE_INPUT")
+	}
+	action, _ := params["action"].(string)
+	if strings.TrimSpace(action) == "" {
+		return recording.Step{}, errors.New("AGENT_DRAFT_ACTION_REQUIRED")
+	}
+	selector, hasSelector := params["selector"].(map[string]any)
+	coordinate := params["x"] != nil || params["y"] != nil
+	switch action {
+	case "tap", "click":
+		if !hasSelector || len(selector) == 0 {
+			if coordinate {
+				return recording.Step{}, errors.New("AGENT_DRAFT_COORDINATES_UNSUPPORTED")
+			}
+			return recording.Step{}, errors.New("RECORDED_SELECTOR_REQUIRED")
+		}
+		step := recording.Step{Operation: "tap", Params: map[string]any{"selector": selector}}
+		if app := draftApp(params); app != nil {
+			step.Params["app"] = app
+		}
+		return step, nil
+	case "longPress":
+		if !hasSelector || len(selector) == 0 {
+			if coordinate {
+				return recording.Step{}, errors.New("AGENT_DRAFT_COORDINATES_UNSUPPORTED")
+			}
+			return recording.Step{}, errors.New("RECORDED_SELECTOR_REQUIRED")
+		}
+		step := recording.Step{Operation: "longPress", Params: map[string]any{"selector": selector}}
+		if app := draftApp(params); app != nil {
+			step.Params["app"] = app
+		}
+		if duration, ok := params["durationMs"]; ok {
+			step.Params["durationMs"] = duration
+		}
+		return step, nil
+	case "type":
+		if !hasSelector || len(selector) == 0 {
+			return recording.Step{}, errors.New("RECORDED_SELECTOR_REQUIRED")
+		}
+		if draftSensitiveSelector(selector) {
+			return recording.Step{}, errors.New("AGENT_DRAFT_SENSITIVE_INPUT")
+		}
+		text, ok := params["text"].(string)
+		if !ok {
+			return recording.Step{}, errors.New("RECORDED_TEXT_REQUIRED")
+		}
+		if text == redactedValue {
+			return recording.Step{}, errors.New("AGENT_DRAFT_SENSITIVE_INPUT")
+		}
+		step := recording.Step{Operation: "type", Params: map[string]any{
+			"selector": selector,
+			"text":     text,
+			"replace":  params["replace"] == true,
+		}}
+		if app := draftApp(params); app != nil {
+			step.Params["app"] = app
+		}
+		return step, nil
+	case "key":
+		key, ok := params["key"].(string)
+		if !ok || key == "" {
+			return recording.Step{}, errors.New("RECORDED_KEY_REQUIRED")
+		}
+		return recording.Step{Operation: "key", Params: map[string]any{"key": key}}, nil
+	case "back", "home":
+		return recording.Step{Operation: "key", Params: map[string]any{"key": action}}, nil
+	case "swipe", "tapPoint":
+		return recording.Step{}, errors.New("AGENT_DRAFT_COORDINATES_UNSUPPORTED")
+	case "launch", "terminate", "stop":
+		step, err := draftLaunchStep(raw)
+		if action == "stop" {
+			step.Operation = "terminate"
+		}
+		return step, err
+	default:
+		return recording.Step{}, errors.New("RECORDED_OPERATION_UNSUPPORTED")
+	}
+}
+
+func draftLaunchStep(raw json.RawMessage) (recording.Step, error) {
+	params, err := draftParams(raw)
+	if err != nil {
+		return recording.Step{}, err
+	}
+	if draftSensitive(params) {
+		return recording.Step{}, errors.New("AGENT_DRAFT_SENSITIVE_INPUT")
+	}
+	app, _ := params["appId"].(string)
+	if strings.TrimSpace(app) == "" {
+		app, _ = params["app"].(string)
+	}
+	if strings.TrimSpace(app) == "" {
+		return recording.Step{}, errors.New("AGENT_DRAFT_APP_REQUIRED")
+	}
+	step := recording.Step{Operation: "launch", Params: map[string]any{"app": app}}
+	for _, key := range []string{"arguments", "abilityName"} {
+		if value, ok := params[key]; ok {
+			step.Params[key] = value
+		}
+	}
+	return step, nil
+}
+
+func draftApp(params map[string]any) any {
+	if value := params["app"]; value != nil {
+		return value
+	}
+	return params["expectedApp"]
+}
+
+func draftSensitive(value any) bool {
+	switch typed := value.(type) {
+	case map[string]any:
+		for key, item := range typed {
+			if sensitiveKey(key) {
+				return true
+			}
+			lower := strings.ToLower(key)
+			if (lower == "protected" || lower == "sensitive" || lower == "secure") && item == true {
+				return true
+			}
+			if lower == "inputprotection" && strings.EqualFold(stringValue(item), "protected") {
+				return true
+			}
+			if item == redactedValue || draftSensitive(item) {
+				return true
+			}
+		}
+	case []any:
+		for _, item := range typed {
+			if item == redactedValue || draftSensitive(item) {
+				return true
+			}
+		}
+	case string:
+		return typed == redactedValue
+	}
+	return false
+}
+
+func draftSensitiveSelector(selector map[string]any) bool {
+	var text strings.Builder
+	var visit func(any)
+	visit = func(value any) {
+		switch typed := value.(type) {
+		case map[string]any:
+			for _, item := range typed {
+				visit(item)
+			}
+		case []any:
+			for _, item := range typed {
+				visit(item)
+			}
+		case string:
+			text.WriteString(" ")
+			text.WriteString(strings.ToLower(typed))
+		}
+	}
+	visit(selector)
+	joined := text.String()
+	for _, marker := range []string{"password", "passwd", "passcode", "密码", "口令", "验证码", "otp", "secret", "token"} {
+		if strings.Contains(joined, marker) {
+			return true
+		}
+	}
+	return false
+}

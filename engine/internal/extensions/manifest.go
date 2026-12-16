@@ -57,9 +57,10 @@ type DescriptorCommand struct {
 // {ref, body, commit?}; publish receives {title, body, source, ref, tags}
 // and returns {url}.
 type ContextCommands struct {
-	Search  string `json:"search"`
-	Read    string `json:"read"`
-	Publish string `json:"publish"`
+	SearchSources []string `json:"searchSources,omitempty"`
+	Search        string   `json:"search"`
+	Read          string   `json:"read"`
+	Publish       string   `json:"publish"`
 }
 
 // Action is one machine-readable contract entry of a plugin: a stable ID,
@@ -296,6 +297,11 @@ func readManifest(directory string, verifyFiles bool) (Manifest, error) {
 			return m, errors.New("PLUGIN_DESCRIPTOR_REQUIRED")
 		}
 		if m.Context != nil {
+			for _, id := range m.Context.SearchSources {
+				if !identifier.MatchString(id) {
+					return m, errors.New("PLUGIN_CONTEXT_SOURCE_INVALID")
+				}
+			}
 			if !declaredCommand(m.Commands, m.Context.Search) || !declaredCommand(m.Commands, m.Context.Read) || !declaredCommand(m.Commands, m.Context.Publish) {
 				return m, errors.New("PLUGIN_CONTEXT_INVALID")
 			}

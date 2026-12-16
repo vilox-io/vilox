@@ -79,7 +79,19 @@ type SearchHit struct {
 	Source  string `json:"source"`
 	Ref     string `json:"ref"`
 	Title   string `json:"title"`
+	Commit  string `json:"commit,omitempty"`
 	Snippet string `json:"snippet"`
+}
+
+type searchFailure struct {
+	Source string `json:"source"`
+	Error  string `json:"error"`
+}
+
+type searchReport struct {
+	Hits     []SearchHit
+	Failures []searchFailure
+	Skipped  int
 }
 
 type DeviceSummary struct {
@@ -163,7 +175,7 @@ func (s *Service) Plan(ctx context.Context, workspace string, params map[string]
 	if err != nil {
 		return Task{}, err
 	}
-	output, err := s.Model(ctx, workspace, planSystemPrompt, planPrompt(input, app, evidence, code, cases, devices, mocks))
+	output, err := s.Model(ctx, workspace, planSystemPrompt, planPrompt(input, app, evidence.Hits, code.Hits, cases, devices, mocks))
 	if err != nil {
 		return Task{}, err
 	}
@@ -171,23 +183,25 @@ func (s *Service) Plan(ctx context.Context, workspace string, params map[string]
 	if err := decodeModelJSON(output, &planned); err != nil {
 		return Task{}, errors.New("TASK_PLAN_MODEL_OUTPUT_INVALID")
 	}
-	return s.normalizePlan(root, planned, input, app, evidence, cases, devices, mocks)
+	searchWarnings := append(searchReportWarnings("knowledge", evidence), searchReportWarnings("code", code)...)
+	return s.normalizePlan(root, planned, input, app, evidence.Hits, cases, devices, mocks, searchWarnings)
 }
 
-func (s *Service) normalizePlan(root string, planned planModel, input Input, app map[string]any, evidence []SearchHit, cases []CaseSummary, devices []DeviceSummary, mocks map[string]bool) (Task, error) {
+func (s *Service) normalizePlan(root string, planned planModel, input Input, app map[string]any, evidence []SearchHit, cases []CaseSummary, devices []DeviceSummary, mocks map[string]bool, searchWarnings []string) (Task, error) {
 	if strings.TrimSpace(planned.Title) == "" {
 		return Task{}, errors.New("TASK_PLAN_TITLE_REQUIRED")
 	}
 	id := store.ID("task")
 	task := Task{
-		ID:      id,
-		Title:   strings.TrimSpace(planned.Title),
-		Input:   input,
-		App:     planned.App,
-		Points:  []Point{},
-		Devices: []string{},
-		Runs:    []string{},
-		Status:  StatusPlanned,
+		ID:       id,
+		Title:    strings.TrimSpace(planned.Title),
+		Input:    input,
+		App:      planned.App,
+		Points:   []Point{},
+		Devices:  []string{},
+		Runs:     []string{},
+		Status:   StatusPlanned,
+		Warnings: append([]string{}, searchWarnings...),
 	}
 	if task.App.Platform == "" {
 		task.App.Platform = strings.ToLower(stringValue(app["platform"]))
@@ -230,6 +244,8 @@ func (s *Service) normalizePlan(root string, planned planModel, input Input, app
 	for _, item := range cases {
 		existingCases[normalizePath(item.Path)] = true
 	}
+	// Only knowledge evidence hits may back a point's assertion. Code hits are
+	// context for entry points, selectors and scope, never a business expectation.
 	evidenceRefs := map[string]bool{}
 	for _, hit := range evidence {
 		if hit.Ref != "" {
@@ -253,26 +269,9 @@ func (s *Service) normalizePlan(root string, planned planModel, input Input, app
 		}
 		seenPoints[text] = true
 		point := Point{ID: fmt.Sprintf("p%d", index+1), Text: text, Cases: []string{}, Mocks: []string{}}
-		if source.Basis != nil {
-			basis := &Basis{Type: strings.TrimSpace(source.Basis.Type), Ref: strings.TrimSpace(source.Basis.Ref)}
-			switch basis.Type {
-			case "requirement", "knowledge":
-				if !evidenceRefs[basis.Ref] {
-					basis = nil
-				}
-			case "user":
-				if strings.TrimSpace(input.Text) == "" {
-					basis = nil
-				} else if basis.Ref == "" {
-					basis.Ref = "input.text"
-				}
-			default:
-				basis = nil
-			}
-			point.Basis = basis
-		}
+		point.Basis = validateBasis(source.Basis, input, evidenceRefs)
 		if point.Basis == nil {
-			task.Warnings = append(task.Warnings, fmt.Sprintf("%s 缺少断言依据，不执行：%s", point.ID, text))
+			task.Warnings = append(task.Warnings, missingBasisWarning(point))
 		}
 		seenCase := map[string]bool{}
 		for _, declared := range source.Cases {
@@ -344,6 +343,37 @@ func (s *Service) normalizePlan(root string, planned planModel, input Input, app
 	return task, nil
 }
 
+func validateBasis(source *Basis, input Input, evidenceRefs map[string]bool) *Basis {
+	if source == nil {
+		return nil
+	}
+	basis := &Basis{
+		Type: strings.TrimSpace(source.Type),
+		Ref:  strings.TrimSpace(source.Ref),
+	}
+	if basis.Ref == "" || basis.Ref == "input.text" {
+		return nil
+	}
+	switch basis.Type {
+	case "requirement", "knowledge":
+		if evidenceRefs != nil && !evidenceRefs[basis.Ref] {
+			return nil
+		}
+		return basis
+	case "user":
+		if !strings.Contains(input.Text, basis.Ref) {
+			return nil
+		}
+		return basis
+	default:
+		return nil
+	}
+}
+
+func missingBasisWarning(point Point) string {
+	return fmt.Sprintf("%s 缺少断言依据，不执行：%s", point.ID, point.Text)
+}
+
 func (s *Service) Start(ctx context.Context, workspace string, params map[string]any) (map[string]any, error) {
 	root, err := s.Root(ctx, workspace)
 	if err != nil {
@@ -356,9 +386,28 @@ func (s *Service) Start(ctx context.Context, workspace string, params map[string
 	}
 	confirm := boolParam(params, "confirm")
 	executable := []Point{}
-	for _, point := range task.Points {
-		if point.Basis != nil {
-			executable = append(executable, point)
+	basisChanged := false
+	for index := range task.Points {
+		point := &task.Points[index]
+		if point.Basis == nil {
+			continue
+		}
+		validated := validateBasis(point.Basis, task.Input, nil)
+		if validated == nil {
+			point.Basis = nil
+			basisChanged = true
+			task.Warnings = append(task.Warnings, missingBasisWarning(*point))
+			continue
+		}
+		if *validated != *point.Basis {
+			*point.Basis = *validated
+			basisChanged = true
+		}
+		executable = append(executable, *point)
+	}
+	if basisChanged {
+		if err := s.write(root, id, &task); err != nil {
+			return nil, err
 		}
 	}
 	if len(executable) == 0 {
@@ -424,7 +473,7 @@ func (s *Service) Start(ctx context.Context, workspace string, params map[string
 	sort.Strings(newPaths)
 	for _, path := range newPaths {
 		if pendingCases[path] {
-			if err := s.authorCase(ctx, workspace, root, task, path, newCases[path], mocks); err != nil {
+			if err := s.authorCase(ctx, workspace, root, &task, path, newCases[path], mocks); err != nil {
 				return nil, err
 			}
 		} else if _, err := s.checkAuthoredCase(ctx, workspace, path); err != nil {
@@ -477,7 +526,7 @@ func (s *Service) Start(ctx context.Context, workspace string, params map[string
 	return map[string]any{"runIds": started}, nil
 }
 
-func (s *Service) authorCase(ctx context.Context, workspace, root string, task Task, path string, points []Point, mocks []PlannedMock) error {
+func (s *Service) authorCase(ctx context.Context, workspace, root string, task *Task, path string, points []Point, mocks []PlannedMock) error {
 	if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(path))); err == nil {
 		_, err := s.checkAuthoredCase(ctx, workspace, path)
 		return err
@@ -507,8 +556,16 @@ func (s *Service) authorCase(ctx context.Context, workspace, root string, task T
 	for _, point := range points {
 		queries = append(queries, point.Text)
 	}
-	code, _ := s.searchAll(ctx, workspace, queries, []string{"code"})
-	prompt := casePrompt(task, path, points, mocks, examples, code)
+	code, err := s.searchAll(ctx, workspace, queries, []string{"code"})
+	if err != nil {
+		return err
+	}
+	if appendTaskWarnings(task, searchReportWarnings("code", code)) {
+		if err := s.write(root, task.ID, task); err != nil {
+			return err
+		}
+	}
+	prompt := casePrompt(*task, path, points, mocks, examples, code.Hits)
 	for attempt := 0; attempt < 2; attempt++ {
 		output, err := s.Model(ctx, workspace, caseSystemPrompt, prompt)
 		if err != nil {
@@ -523,7 +580,7 @@ func (s *Service) authorCase(ctx context.Context, workspace, root string, task T
 		}
 		diagnostics, err := s.checkAuthoredCase(ctx, workspace, path)
 		if attempt == 0 && errors.Is(err, errTaskCaseCheckFailed) {
-			prompt = caseCheckFeedbackPrompt(task, path, authored.Source, diagnostics)
+			prompt = caseCheckFeedbackPrompt(*task, path, authored.Source, diagnostics)
 			continue
 		}
 		return err
@@ -615,39 +672,99 @@ func (s *Service) refresh(root string, task *Task) {
 	}
 }
 
-func (s *Service) search(ctx context.Context, workspace, query string, kinds []string) ([]SearchHit, error) {
+func (s *Service) search(ctx context.Context, workspace, query string, kinds []string) (searchReport, error) {
 	if strings.TrimSpace(query) == "" {
-		return []SearchHit{}, nil
+		return searchReport{Hits: []SearchHit{}}, nil
 	}
 	value, err := s.Call(ctx, workspace, "context.search", map[string]any{"query": query, "kinds": kinds})
 	if err != nil {
-		return nil, err
+		return searchReport{}, err
 	}
-	var hits []SearchHit
-	if err := convert(value, &hits); err != nil {
-		return nil, errors.New("CONTEXT_SEARCH_RESULT_INVALID")
+	var response struct {
+		Results  *[]SearchHit     `json:"results"`
+		Failures *[]searchFailure `json:"failures"`
+		Skipped  *int             `json:"skipped"`
 	}
-	return hits, nil
+	if err := convert(value, &response); err != nil || response.Results == nil || response.Failures == nil || response.Skipped == nil || *response.Skipped < 0 {
+		return searchReport{}, errors.New("CONTEXT_SEARCH_RESULT_INVALID")
+	}
+	return searchReport{Hits: *response.Results, Failures: *response.Failures, Skipped: *response.Skipped}, nil
 }
 
-func (s *Service) searchAll(ctx context.Context, workspace string, queries, kinds []string) ([]SearchHit, error) {
-	result := []SearchHit{}
-	seen := map[string]bool{}
+func (s *Service) searchAll(ctx context.Context, workspace string, queries, kinds []string) (searchReport, error) {
+	result := searchReport{Hits: []SearchHit{}, Failures: []searchFailure{}}
+	seenHits := map[string]bool{}
+	seenFailures := map[string]bool{}
 	for _, query := range queries {
-		hits, err := s.search(ctx, workspace, query, kinds)
+		part, err := s.search(ctx, workspace, query, kinds)
 		if err != nil {
-			return nil, err
+			return searchReport{}, err
 		}
-		for _, hit := range hits {
+		for _, hit := range part.Hits {
 			key := hit.Source + "\x00" + hit.Ref
-			if seen[key] {
+			if seenHits[key] {
 				continue
 			}
-			seen[key] = true
-			result = append(result, hit)
+			seenHits[key] = true
+			result.Hits = append(result.Hits, hit)
 		}
+		for _, failure := range part.Failures {
+			key := failure.Source + "\x00" + failure.Error
+			if seenFailures[key] {
+				continue
+			}
+			seenFailures[key] = true
+			result.Failures = append(result.Failures, failure)
+		}
+		result.Skipped += part.Skipped
+	}
+	if len(result.Hits) == 0 && len(result.Failures) > 0 {
+		return searchReport{}, fmt.Errorf("CONTEXT_SEARCH_ALL_FAILED: %s: %s", searchLabel(kinds), formatSearchFailures(result.Failures))
 	}
 	return result, nil
+}
+
+func searchLabel(kinds []string) string {
+	if len(kinds) == 0 {
+		return "context"
+	}
+	return strings.Join(kinds, ",")
+}
+
+func formatSearchFailures(failures []searchFailure) string {
+	parts := make([]string, 0, len(failures))
+	for _, failure := range failures {
+		parts = append(parts, fmt.Sprintf("%s: %s", failure.Source, failure.Error))
+	}
+	return strings.Join(parts, "; ")
+}
+
+func searchReportWarnings(kinds string, report searchReport) []string {
+	warnings := []string{}
+	for _, failure := range report.Failures {
+		warnings = append(warnings, fmt.Sprintf("%s 检索部分失败，来源 %s：%s", kinds, failure.Source, failure.Error))
+	}
+	if report.Skipped > 0 {
+		warnings = append(warnings, fmt.Sprintf("%s 检索跳过 %d 项", kinds, report.Skipped))
+	}
+	return warnings
+}
+
+func appendTaskWarnings(task *Task, warnings []string) bool {
+	existing := make(map[string]bool, len(task.Warnings))
+	for _, warning := range task.Warnings {
+		existing[warning] = true
+	}
+	added := false
+	for _, warning := range warnings {
+		if existing[warning] {
+			continue
+		}
+		existing[warning] = true
+		task.Warnings = append(task.Warnings, warning)
+		added = true
+	}
+	return added
 }
 
 func (s *Service) cases(ctx context.Context, workspace string) ([]CaseSummary, error) {

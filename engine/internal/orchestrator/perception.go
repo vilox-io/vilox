@@ -17,34 +17,6 @@ import (
 	"github.com/vilox-io/vilox/engine/internal/store"
 )
 
-func observationConflict(err error) bool {
-	return errs.HasCode(err, "NATIVE_OBSERVATION_CAPTURE_CHANGED") || errs.HasCode(err, "NATIVE_OBSERVATION_BUSY")
-}
-
-// observeSettleWindow bounds how long a bare observe digests torn frames before
-// it reads a stable one. A bare observe has no caller-supplied deadline, unlike
-// wait/check. The window matches the magnitude of platform cold-start window
-// churn (the splash transition that produces torn frames), not an arbitrary
-// retry budget.
-const observeSettleWindow = 3 * time.Second
-
-// settleObservationConflict discards a torn frame while the existing polling
-// deadline remains. Other observation failures stay final.
-func settleObservationConflict(ctx context.Context, deadline time.Time, err error) error {
-	if !observationConflict(err) {
-		return err
-	}
-	if time.Now().After(deadline) {
-		return err
-	}
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-time.After(100 * time.Millisecond):
-		return nil
-	}
-}
-
 type transferKey struct{}
 
 func (c *cellRun) readFrame(ctx context.Context, projection contracts.ObservationProjection, options providers.CaptureOptions) (providers.RawObservation, error) {
@@ -78,11 +50,12 @@ func (c *cellRun) readFrame(ctx context.Context, projection contracts.Observatio
 }
 
 func (c *cellRun) observe(ctx context.Context, projection contracts.ObservationProjection, options providers.CaptureOptions) (contracts.Observation, providers.RawObservation, error) {
+	started := time.Now()
 	raw, err := c.readFrame(ctx, projection, options)
 	if err != nil {
 		return contracts.Observation{}, providers.RawObservation{}, err
 	}
-	observation, err := c.recordObservation(raw)
+	observation, err := c.recordObservation(raw, started)
 	return observation, raw, err
 }
 
@@ -115,11 +88,11 @@ func (c *cellRun) recordLaunchTiming(started time.Time) {
 	}
 }
 
-func (c *cellRun) recordObservation(raw providers.RawObservation) (contracts.Observation, error) {
+func (c *cellRun) recordObservation(raw providers.RawObservation, started time.Time) (contracts.Observation, error) {
 	if err := providers.ValidateObservation(raw, c.device); err != nil {
 		return contracts.Observation{}, err
 	}
-	observation := normalizeObservation(c, raw)
+	observation := normalizeObservation(c, raw, started)
 	if len(raw.Screenshot) != 0 {
 		item, err := c.putEvidence("screenshot", raw.Screenshot)
 		if err != nil {
@@ -158,6 +131,7 @@ func (c *cellRun) publishObservation(observation contracts.Observation, raw prov
 // Internal frames need the same validation and Studio coordinates as public
 // observations, but no reusable handle or temporary evidence files.
 func (c *cellRun) observeUIFrame(ctx context.Context, options providers.CaptureOptions) (contracts.Observation, providers.RawObservation, error) {
+	started := time.Now()
 	raw, err := c.readFrame(ctx, contracts.ObserveCombined, options)
 	if err == nil {
 		err = providers.ValidateObservation(raw, c.device)
@@ -165,7 +139,7 @@ func (c *cellRun) observeUIFrame(ctx context.Context, options providers.CaptureO
 	if err != nil {
 		return contracts.Observation{}, providers.RawObservation{}, err
 	}
-	observation := normalizeObservation(c, raw)
+	observation := normalizeObservation(c, raw, started)
 	c.publishObservation(observation, raw)
 	return observation, raw, nil
 }
@@ -185,14 +159,14 @@ func (c *cellRun) observeCondition(ctx context.Context, condition string, select
 		if err != nil {
 			return contracts.Observation{}, err
 		}
-		return c.recordObservation(raw)
+		return c.recordObservation(raw, started)
 	}
 	// A wait returns a reusable observation, including keyboard state.
 	observation, _, err := c.observe(ctx, contracts.ObserveTree, providers.CaptureOptions{Keyboard: true})
 	return observation, err
 }
 
-func normalizeObservation(c *cellRun, raw providers.RawObservation) contracts.Observation {
+func normalizeObservation(c *cellRun, raw providers.RawObservation, started time.Time) contracts.Observation {
 	return contracts.Observation{
 		Origin:           contracts.ObservationOrigin{HoldID: "", ConnectionHash: ""},
 		ObsID:            store.ID("obs"),
@@ -201,7 +175,7 @@ func normalizeObservation(c *cellRun, raw providers.RawObservation) contracts.Ob
 		Epoch:            c.device.Epoch,
 		AppContext:       raw.AppContext,
 		Viewport:         raw.Viewport,
-		StudioStart:      time.Now().UTC().Format(time.RFC3339Nano),
+		StudioStart:      started.UTC().Format(time.RFC3339Nano),
 		StudioEnd:        time.Now().UTC().Format(time.RFC3339Nano),
 		AfterSettled:     true,
 		Tree:             raw.Tree,
@@ -240,11 +214,11 @@ func (o *Orchestrator) observeOperation(ctx context.Context, c *cellRun, params 
 	default:
 		return stepOutcome{Err: errors.New("OBSERVATION_PROJECTION_INVALID")}
 	}
-	deadline := time.Now().Add(observeSettleWindow)
+	deadline := time.Now().Add(providers.ObserveSettleWindow)
 	for {
 		observation, _, err := c.observe(ctx, projection, providers.CaptureOptions{Keyboard: contracts.ObservationHasTree(projection)})
 		if err != nil {
-			if err = settleObservationConflict(ctx, deadline, err); err == nil {
+			if err = providers.SettleObservationConflict(ctx, deadline, err); err == nil {
 				continue
 			}
 			return stepOutcome{Err: err}
@@ -343,7 +317,7 @@ func (c *cellRun) pollUI(parent context.Context, params map[string]any, matcher 
 			observation, raw, readErr = c.observeUIFrame(ctx, providers.CaptureOptions{Keyboard: matcher == "keyboardVisible"})
 		}
 		if readErr != nil {
-			if timeout > 0 && settleObservationConflict(ctx, deadline, readErr) == nil {
+			if timeout > 0 && providers.SettleObservationConflict(ctx, deadline, readErr) == nil {
 				continue
 			}
 			break
@@ -439,7 +413,7 @@ func (o *Orchestrator) nativeReadOperation(ctx context.Context, c *cellRun, para
 	// Non-waiting reads still need a valid frame. Use the observe window to
 	// discard an incomplete capture, then read the property from the first valid tree.
 	if !waiting {
-		timeout = min(timeout, observeSettleWindow)
+		timeout = min(timeout, providers.ObserveSettleWindow)
 	}
 	deadline := time.Now().Add(timeout)
 	result := contracts.NativeReadResult{ReadID: store.ID("read"), Property: request.Property, EvidenceRefs: []string{}}
@@ -447,7 +421,7 @@ func (o *Orchestrator) nativeReadOperation(ctx context.Context, c *cellRun, para
 		observation, _, err := c.observe(ctx, contracts.ObserveTree, providers.CaptureOptions{Keyboard: request.Property == "keyboardVisible"})
 		if err != nil {
 			if timeout > 0 {
-				if err = settleObservationConflict(ctx, deadline, err); err == nil {
+				if err = providers.SettleObservationConflict(ctx, deadline, err); err == nil {
 					continue
 				}
 			}

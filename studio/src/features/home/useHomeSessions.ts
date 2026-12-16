@@ -4,6 +4,7 @@ import { homeSessionAdapter } from "./agentAdapter";
 import type { HomeSessionAdapter, HomeSessionSummary } from "./session";
 
 export type SessionStatusTone = "active" | "waiting" | "done" | "failed";
+type HomeSessionRuntimeAdapter = ReturnType<typeof homeSessionAdapter>;
 
 export function sessionStatusTone(session: HomeSessionSummary): SessionStatusTone {
   if (session.pending || session.status === "waiting_user") return "waiting";
@@ -36,18 +37,31 @@ interface SessionView {
   listState: "idle" | "loading" | "ready" | "error";
   sessionId: string;
   openingId: string;
+  mainConnectionId: string;
+  // False until agent.get reads the session's fixed main model. A loaded
+  // empty value means the session was created without a per-session binding.
+  mainConnectionLoaded: boolean;
 }
 
 export interface HomeSessionsController extends SessionView {
-  adapter: HomeSessionAdapter;
-  setSessionId: (id: string) => void;
+  adapter: HomeSessionRuntimeAdapter;
+  setSessionId: (id: string, selectedMainConnectionId?: string) => void;
+  setMainConnectionId: (id: string) => void;
+  setSessionMainConnection: (sessionId: string, workspaceId: string, connectionId: string) => void;
   refreshList: () => void;
   startNew: () => void;
   setOpeningId: (id: string) => void;
 }
 
 function workspaceSessions({ workspace, subscribeEngineEvents }: StudioController) {
-  const view: SessionView = { sessions: [], listState: "idle", sessionId: "", openingId: "" };
+  const view: SessionView = {
+    sessions: [],
+    listState: "idle",
+    sessionId: "",
+    openingId: "",
+    mainConnectionId: "",
+    mainConnectionLoaded: false,
+  };
   return { workspace, adapter: homeSessionAdapter({ subscribeEngineEvents }), ...view };
 }
 
@@ -57,13 +71,25 @@ export function useHomeSessions(): HomeSessionsController {
   const [state, setState] = useState(() => workspaceSessions(studio));
   const current = state.workspace === workspace ? state : workspaceSessions(studio);
   if (current !== state) setState(current);
-  const { adapter, sessions, listState, sessionId, openingId } = current;
+  const {
+    adapter,
+    sessions,
+    listState,
+    sessionId,
+    openingId,
+    mainConnectionId,
+    mainConnectionLoaded,
+  } = current;
   const [listEpoch, setListEpoch] = useState(0);
   const refresh = useRef<{ adapter: HomeSessionAdapter; timer?: number } | null>(null);
 
   const update = useCallback((patch: Partial<SessionView>) => {
-    setState(previous => previous.adapter === adapter ? { ...previous, ...patch } : previous);
-  }, [adapter]);
+    setState(previous => (
+      previous.adapter === adapter && previous.workspace === workspace
+        ? { ...previous, ...patch }
+        : previous
+    ));
+  }, [adapter, workspace]);
 
   useLayoutEffect(() => {
     refresh.current = { adapter };
@@ -103,9 +129,43 @@ export function useHomeSessions(): HomeSessionsController {
     sessions,
     listState,
     sessionId,
-    setSessionId: id => update({ sessionId: id }),
+    setSessionId: (id, selectedMainConnectionId) => setState(previous => {
+      if (previous.adapter !== adapter || previous.workspace !== workspace) return previous;
+      if (previous.sessionId === id && selectedMainConnectionId === undefined) return previous;
+      return {
+        ...previous,
+        sessionId: id,
+        mainConnectionId: selectedMainConnectionId ?? "",
+        mainConnectionLoaded: selectedMainConnectionId !== undefined,
+      };
+    }),
+    mainConnectionId,
+    mainConnectionLoaded,
+    setMainConnectionId: id => setState(previous => {
+      if (
+        previous.adapter !== adapter
+        || previous.workspace !== workspace
+        || previous.sessionId !== ""
+      ) return previous;
+      if (previous.mainConnectionId === id && previous.mainConnectionLoaded) return previous;
+      return { ...previous, mainConnectionId: id, mainConnectionLoaded: true };
+    }),
+    setSessionMainConnection: (sessionId, workspaceId, connectionId) => setState(previous => {
+      if (
+        previous.adapter !== adapter
+        || previous.workspace !== workspaceId
+        || previous.sessionId !== sessionId
+      ) return previous;
+      if (previous.mainConnectionId === connectionId && previous.mainConnectionLoaded) return previous;
+      return { ...previous, mainConnectionId: connectionId, mainConnectionLoaded: true };
+    }),
     refreshList,
-    startNew: () => update({ sessionId: "", openingId: "" }),
+    startNew: () => update({
+      sessionId: "",
+      openingId: "",
+      mainConnectionId: "",
+      mainConnectionLoaded: false,
+    }),
     openingId,
     setOpeningId: id => update({ openingId: id }),
   };

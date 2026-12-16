@@ -15,6 +15,7 @@ import (
 
 const (
 	GenerateCapability = "generate"
+	DecideCapability   = "decide"
 	VisionCapability   = "vision"
 )
 
@@ -106,7 +107,7 @@ func (g *Gateway) Configuration(ctx context.Context, workspace string) (Settings
 func supports(protocol, capability string) bool {
 	switch protocol {
 	case "openai-responses", "chat-completions", "anthropic-messages":
-		return capability == GenerateCapability || capability == VisionCapability
+		return capability == GenerateCapability || capability == DecideCapability || capability == VisionCapability
 	default:
 		return false
 	}
@@ -181,8 +182,11 @@ func (g *Gateway) Set(ctx context.Context, workspace string, params map[string]a
 	if bind := strings.TrimSpace(stringParam(params, "bindGenerate")); bind != "" {
 		return g.rebind(ctx, workspace, current, GenerateCapability, bind)
 	}
-	if bind := strings.TrimSpace(stringParam(params, "bindVision")); bind != "" {
-		return g.rebind(ctx, workspace, current, VisionCapability, bind)
+	if bind, ok := params["bindDecide"].(string); ok {
+		return g.rebind(ctx, workspace, current, DecideCapability, strings.TrimSpace(bind))
+	}
+	if bind, ok := params["bindVision"].(string); ok {
+		return g.rebind(ctx, workspace, current, VisionCapability, strings.TrimSpace(bind))
 	}
 	if boolParam(params, "newConnection") {
 		return g.addConnection(ctx, workspace, current, params)
@@ -236,14 +240,7 @@ func (g *Gateway) Set(ctx context.Context, workspace string, params map[string]a
 		current.Connections[index].APIKeyEnv = strings.TrimSpace(value)
 		current.Connections[index].APIKey = ""
 	}
-	bindings := current.Bindings
-	if bindings == nil {
-		bindings = map[string]string{}
-	}
-	for capability, id := range capabilityBindings(current.Connections[index]) {
-		bindings[capability] = id
-	}
-	return g.Configure(ctx, workspace, current.Revision, current.Connections, bindings)
+	return g.Configure(ctx, workspace, current.Revision, current.Connections, current.Bindings)
 }
 
 func connectionIndex(connections []Config, id string) int {
@@ -263,14 +260,18 @@ func boolParam(params map[string]any, key string) bool {
 // rebind points one capability at an existing connection. The connection must
 // support the capability; nothing else about the settings document changes.
 func (g *Gateway) rebind(ctx context.Context, workspace string, current Settings, capability, connectionID string) (Settings, error) {
-	if connectionIndex(current.Connections, connectionID) < 0 {
+	if connectionID != "" && connectionIndex(current.Connections, connectionID) < 0 {
 		return Settings{}, errors.New("MODEL_CONNECTION_UNKNOWN")
 	}
 	bindings := map[string]string{}
 	for key, value := range current.Bindings {
 		bindings[key] = value
 	}
-	bindings[capability] = connectionID
+	if connectionID == "" {
+		delete(bindings, capability)
+	} else {
+		bindings[capability] = connectionID
+	}
 	return g.Configure(ctx, workspace, current.Revision, current.Connections, bindings)
 }
 
@@ -310,6 +311,9 @@ func (g *Gateway) addConnection(ctx context.Context, workspace string, current S
 		APIKey:          strings.TrimSpace(stringParam(params, "apiKey")),
 	}
 	connections := append(append([]Config{}, current.Connections...), connection)
+	if len(current.Connections) == 0 {
+		return g.Configure(ctx, workspace, current.Revision, connections, capabilityBindings(connection))
+	}
 	return g.Configure(ctx, workspace, current.Revision, connections, current.Bindings)
 }
 
@@ -386,16 +390,8 @@ func (g *Gateway) removeConnection(ctx context.Context, workspace string, curren
 	return g.Configure(ctx, workspace, current.Revision, connections, current.Bindings)
 }
 
-// capabilityBindings assigns every capability the connection's protocol
-// supports to that connection. Generate is always bound because Set requires
-// a generation-capable protocol; vision follows the same matrix so a
-// configured model can also answer visual checks.
 func capabilityBindings(connection Config) map[string]string {
-	bindings := map[string]string{GenerateCapability: connection.ConnectionID}
-	if supports(connection.Protocol, VisionCapability) {
-		bindings[VisionCapability] = connection.ConnectionID
-	}
-	return bindings
+	return map[string]string{GenerateCapability: connection.ConnectionID}
 }
 
 func providerProtocol(provider string) (string, bool) {
@@ -416,15 +412,27 @@ func stringParam(params map[string]any, key string) string {
 	return value
 }
 
+type mainConnectionKey struct{}
+
+func WithMainConnection(ctx context.Context, id string) context.Context {
+	return context.WithValue(ctx, mainConnectionKey{}, id)
+}
+
 func (g *Gateway) Start(ctx context.Context, workspace, capability string) (Config, error) {
-	if capability != GenerateCapability && capability != VisionCapability {
+	if capability != GenerateCapability && capability != DecideCapability && capability != VisionCapability {
 		return Config{}, errors.New("MODEL_CAPABILITY_INVALID")
 	}
 	settings, err := g.Configuration(ctx, workspace)
 	if err != nil {
 		return Config{}, err
 	}
-	id := settings.Bindings[capability]
+	id, _ := ctx.Value(mainConnectionKey{}).(string)
+	if id == "" {
+		id = settings.Bindings[GenerateCapability]
+	}
+	if dedicated := settings.Bindings[capability]; capability != GenerateCapability && dedicated != "" {
+		id = dedicated
+	}
 	for _, connection := range settings.Connections {
 		if id != "" && connection.ConnectionID == id {
 			if !supports(connection.Protocol, capability) {

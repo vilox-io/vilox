@@ -38,7 +38,7 @@ func (s *Server) contextOperation(ctx context.Context, r contracts.APIRequest) (
 		if err != nil {
 			return nil, err
 		}
-		values, err := s.Protocol.Search(ctx, r.WorkspaceID, str(x, "query"), stringsParam(x, "kinds"), commit)
+		values, err := s.Protocol.Search(ctx, r.WorkspaceID, str(x, "query"), stringsParam(x, "kinds"), stringsParam(x, "sources"), commit)
 		if err != nil {
 			return nil, err
 		}

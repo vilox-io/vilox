@@ -1,0 +1,215 @@
+package agentloop
+
+import (
+	"encoding/json"
+	"errors"
+	"strings"
+
+	"github.com/vilox-io/vilox/engine/contracts"
+)
+
+// References only address the latest live frame. The durable selector uses
+// semantic properties and the closest named ancestor, never a list index.
+type screenNode struct {
+	Ref        int    `json:"ref"`
+	Parent     int    `json:"parent,omitempty"`
+	ID         string `json:"id,omitempty"`
+	Text       string `json:"text,omitempty"`
+	Label      string `json:"label,omitempty"`
+	Role       string `json:"role,omitempty"`
+	Enabled    bool   `json:"enabled"`
+	Clickable  bool   `json:"clickable,omitempty"`
+	Editable   bool   `json:"editable,omitempty"`
+	Scrollable bool   `json:"scrollable,omitempty"`
+	Checked    *bool  `json:"checked,omitempty"`
+	Selected   *bool  `json:"selected,omitempty"`
+	Focused    *bool  `json:"focused,omitempty"`
+	Protected  bool   `json:"protected,omitempty"`
+}
+
+type liveScreen struct {
+	ObservationID string       `json:"observationId"`
+	DeviceID      string       `json:"deviceId"`
+	AppID         string       `json:"appId"`
+	Nodes         []screenNode `json:"nodes"`
+	Truncated     bool         `json:"truncated,omitempty"`
+}
+
+func compactScreen(call ToolCall, object map[string]any) *liveScreen {
+	if object["source"] != "live" || object["stale"] != false || object["tree"] == nil {
+		return nil
+	}
+	var roots []contracts.UINode
+	if json.Unmarshal(encode(object["tree"]), &roots) != nil {
+		return nil
+	}
+	screen := &liveScreen{ObservationID: call.ID, DeviceID: stringValue(decode(call.Params)["deviceId"]), AppID: stringValue(object["appId"])}
+	var visit func([]contracts.UINode, int)
+	visit = func(nodes []contracts.UINode, parent int) {
+		for _, node := range nodes {
+			if node.Visible != nil && !*node.Visible {
+				continue
+			}
+			if len(screen.Nodes) >= 120 {
+				screen.Truncated = true
+				return
+			}
+			item := screenNode{
+				Parent: parent, ID: node.ID, Enabled: node.Enabled, Clickable: node.Clickable,
+				Editable: node.Editable != nil && *node.Editable, Scrollable: node.Scrollable != nil && *node.Scrollable,
+				Focused: node.Focused, Checked: node.Checked, Selected: node.Selected,
+				Protected: node.InputProtection == "protected",
+			}
+			if node.Role != nil {
+				item.Role = *node.Role
+			}
+			// Some native trees expose an action container with its caption
+			// in a separate text child. Keep the caption inside the row scope
+			// without binding the action to a transient container ID.
+			if item.Clickable && !item.Editable && node.Text == "" {
+				if caption := actionCaption(node.Children); caption != "" {
+					node.Text, node.Children = caption, nil
+				}
+			}
+			if !item.Protected {
+				item.Text = screenText(node.Text)
+				if node.Label != nil {
+					item.Label = screenText(*node.Label)
+				}
+				if item.Text == item.Label {
+					item.Label = ""
+				}
+			}
+			next := parent
+			if item.ID != "" || item.Text != "" || item.Label != "" || item.Editable || item.Clickable || item.Scrollable {
+				item.Ref = len(screen.Nodes) + 1
+				screen.Nodes = append(screen.Nodes, item)
+				next = item.Ref
+			}
+			visit(node.Children, next)
+		}
+	}
+	visit(roots, 0)
+	return screen
+}
+
+func actionCaption(children []contracts.UINode) string {
+	var caption string
+	for _, child := range children {
+		if child.Visible != nil && !*child.Visible {
+			continue
+		}
+		if child.Clickable || child.InputProtection == "protected" || child.Editable != nil && *child.Editable ||
+			len(child.Children) > 0 || child.ID != "" || child.Checked != nil || child.Selected != nil && *child.Selected {
+			return ""
+		}
+		if child.Text == "" && (child.Label == nil || *child.Label == "") {
+			continue
+		}
+		if child.Text == "" || caption != "" {
+			return ""
+		}
+		caption = child.Text
+	}
+	return caption
+}
+
+func screenText(text string) string {
+	runes := []rune(strings.TrimSpace(text))
+	if len(runes) > 120 {
+		return string(runes[:120]) + "…"
+	}
+	return string(runes)
+}
+
+func (s *liveScreen) selector(ref int) (map[string]any, error) {
+	if ref < 1 || ref > len(s.Nodes) {
+		return nil, errors.New("AGENT_NODE_NOT_OBSERVED")
+	}
+	n := s.Nodes[ref-1]
+	if n.Protected {
+		return nil, errors.New("AGENT_PROTECTED_INPUT")
+	}
+	if !n.Enabled {
+		return nil, errors.New("AGENT_NODE_DISABLED")
+	}
+	var target map[string]any
+	switch {
+	case n.Text != "" && !n.Editable && !strings.HasSuffix(n.Text, "…"):
+		target = map[string]any{"text": n.Text}
+	case n.ID != "":
+		target = map[string]any{"id": n.ID}
+	case n.Label != "" && !strings.HasSuffix(n.Label, "…"):
+		target = map[string]any{"label": n.Label}
+	default:
+		return nil, errors.New("AGENT_NODE_NEEDS_ANCHOR")
+	}
+	// Scope repeated targets by their enclosing row. A unique label does
+	// not need a platform-specific root such as the Android content view.
+	matches := 0
+	for _, candidate := range s.Nodes {
+		if target["text"] == candidate.Text || target["label"] == candidate.Label || target["id"] == candidate.ID {
+			matches++
+		}
+	}
+	if matches == 1 && !s.Truncated {
+		return target, nil
+	}
+	for parent := n.Parent; parent > 0; {
+		ancestor := s.Nodes[parent-1]
+		if ancestor.ID != "" {
+			return map[string]any{"kind": "descendant", "ancestor": map[string]any{"id": ancestor.ID}, "locator": target}, nil
+		}
+		parent = ancestor.Parent
+	}
+	return nil, errors.New("AGENT_NODE_AMBIGUOUS")
+}
+
+func (session Session) resolveAction(params map[string]any) error {
+	screen := session.Screen
+	if screen == nil || screen.DeviceID != stringValue(params["deviceId"]) || screen.ObservationID != stringValue(params["observationId"]) {
+		return errors.New("AGENT_LIVE_OBSERVATION_REQUIRED")
+	}
+	if app, ok := session.Target.App.(string); ok && app != "" && app != screen.AppID {
+		return errors.New("AGENT_APP_CHANGED")
+	}
+	if screen.AppID == "" {
+		return errors.New("AGENT_APP_UNAVAILABLE")
+	}
+	params["expectedApp"] = screen.AppID
+	switch stringValue(params["action"]) {
+	case "tap", "type", "longPress":
+		ref, ok := params["nodeRef"].(float64)
+		if !ok || ref != float64(int(ref)) {
+			return errors.New("AGENT_NODE_NOT_OBSERVED")
+		}
+		target, err := screen.selector(int(ref))
+		if err != nil {
+			return err
+		}
+		params["selector"] = target
+		delete(params, "x")
+		delete(params, "y")
+	}
+	return nil
+}
+
+// Preserve named readbacks for author-selected assertions after the live
+// evidence store expires. A repeated ID cannot identify a unique locator.
+func (s *liveScreen) observedText() []observedText {
+	if s == nil {
+		return nil
+	}
+	counts := make(map[string]int)
+	for _, node := range s.Nodes {
+		counts[node.ID]++
+	}
+	var values []observedText
+	for _, node := range s.Nodes {
+		if node.ID == "" || counts[node.ID] != 1 || node.Protected || node.Editable || node.Text == "" {
+			continue
+		}
+		values = append(values, observedText{Ref: node.Ref, ID: node.ID, Text: node.Text})
+	}
+	return values
+}

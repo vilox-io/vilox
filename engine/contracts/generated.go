@@ -5,7 +5,7 @@ import "github.com/vilox-io/vilox/sdk/types"
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "8375f2f502373dc26c6742f00c43a86b3ff953c45ba31ae381d3003cef9bfeb3"
+const SchemaHash = "3234265e2a1efefb22f790cf1d3b0e41f113a7e72fde99d992b6f79691871479"
 const NativeSchemaHash = "370aaf8d048cea119db187945b29c990df95fc15dc24d176c3ce44c0bff677ba"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
@@ -989,6 +989,7 @@ type ContextSearchResult struct {
 	Source  string `json:"source"`
 	Ref     string `json:"ref"`
 	Title   string `json:"title"`
+	Commit  string `json:"commit,omitempty,omitzero"`
 	Snippet string `json:"snippet"`
 }
 type ContextSource struct {
@@ -1454,7 +1455,6 @@ type ModelBindings struct {
 	Generate string `json:"generate,omitempty,omitzero"`
 	Decide   string `json:"decide,omitempty,omitzero"`
 	Vision   string `json:"vision,omitempty,omitzero"`
-	ReadText string `json:"readText,omitempty,omitzero"`
 }
 type ModelConnection struct {
 	WorkspaceID        string            `json:"workspaceId,omitempty,omitzero"`
@@ -2067,9 +2067,10 @@ type PluginCommand struct {
 	Description string `json:"description"`
 }
 type PluginContext struct {
-	Search  string `json:"search"`
-	Read    string `json:"read"`
-	Publish string `json:"publish"`
+	SearchSources []string `json:"searchSources,omitempty,omitzero"`
+	Search        string   `json:"search"`
+	Read          string   `json:"read"`
+	Publish       string   `json:"publish"`
 }
 type PluginDecoder = types.PluginDecoder
 type PluginDescriptor struct {
@@ -2755,6 +2756,7 @@ var Methods = map[string]MethodInfo{
 	"task.get":               {"view", false, false, "required", "task get", "vilox_task", "view", "Read a task.", "rpc", false},
 	"task.list":              {"view", false, false, "required", "task list", "vilox_task", "view", "List tasks.", "rpc", false},
 	"agent.create":           {"run", true, false, "required", "agent create", "vilox_agent", "run", "Create and advance a Vilox task-loop session for mobile testing and device operation.", "rpc", false},
+	"agent.draft":            {"view", false, false, "required", "agent draft", "vilox_agent", "view", "Preview TypeScript from recorded actions and explicit user checks without writing or executing a case.", "rpc", false},
 	"agent.get":              {"view", false, false, "required", "agent get", "vilox_agent", "view", "Read one Vilox task-loop session, including messages, tool calls, evidence references and pending approvals.", "rpc", false},
 	"agent.list":             {"view", false, false, "required", "agent list", "vilox_agent", "view", "List Vilox task-loop sessions in a workspace.", "rpc", false},
 	"agent.message":          {"run", true, false, "required", "agent message", "vilox_agent", "run", "Append a user message to a task-loop session and advance it.", "rpc", false},
