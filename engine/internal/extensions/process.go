@@ -42,7 +42,8 @@ type preparedProcess struct {
 }
 
 func (m Manager) prepareProcess(ctx context.Context, p Installed, argv []string, codes processCodes) (*preparedProcess, error) {
-	if err := checkRequiredSettings(p); err != nil {
+	settingsEnv, err := m.settingsEnvironment(ctx, p)
+	if err != nil {
 		return nil, err
 	}
 	life, cancel := context.WithCancel(ctx)
@@ -69,7 +70,11 @@ func (m Manager) prepareProcess(ctx context.Context, p Installed, argv []string,
 		return nil, errors.New("PLUGIN_REQUIRES_ENV_MISSING: " + strings.Join(missing, ","))
 	}
 	cmd := exec.CommandContext(life, binary, args...)
-	cmd.Env = envvars.Merge(envvars.StripInternal(os.Environ()), injected, []string{"VILOX_STATE=" + m.Root, "VILOX_PLUGIN_ROOT=" + p.Directory})
+	internal := []string{"VILOX_STATE=" + m.Root, "VILOX_PLUGIN_ROOT=" + p.Directory}
+	if settingsEnv != "" {
+		internal = append(internal, settingsEnv)
+	}
+	cmd.Env = envvars.Merge(envvars.StripInternal(os.Environ()), injected, internal)
 	cmd.Dir = p.Directory
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	cmd.Cancel = func() error { return processgroup.Signal(cmd.Process.Pid, syscall.SIGTERM) }

@@ -136,7 +136,7 @@ func (s *Server) environmentSet(ctx context.Context, r contracts.APIRequest) (co
 	if err != nil {
 		return contracts.NetworkEnvironmentStatus{}, err
 	}
-	manager := extensions.Manager{Root: s.Store.Root, Kind: "cli", WorkspaceStore: s.Store}
+	manager := extensions.Manager{WorkspaceID: r.WorkspaceID, Root: s.Store.Root, Kind: "cli", WorkspaceStore: s.Store}
 	service := &envvars.Service{Store: s.Store}
 	workspaceID := r.WorkspaceID
 	manager.Env = func(ctx context.Context) (map[string]string, error) {

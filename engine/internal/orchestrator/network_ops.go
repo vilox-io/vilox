@@ -701,7 +701,7 @@ func (o *Orchestrator) networkDecode(ctx context.Context, c *cellRun, params map
 	if err != nil {
 		return stepOutcome{Err: err}
 	}
-	manager := extensions.Manager{Root: o.Store.Root, WorkspaceStore: o.Store, Kind: "cli"}
+	manager := extensions.Manager{WorkspaceID: c.workspaceID, Root: o.Store.Root, WorkspaceStore: o.Store, Kind: "cli"}
 	bound, found := boundPluginRef(bindings, query.PluginID)
 	if !found {
 		return stepOutcome{Err: errors.New("PLUGIN_NOT_BOUND")}

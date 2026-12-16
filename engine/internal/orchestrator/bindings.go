@@ -12,6 +12,7 @@ import (
 	"github.com/vilox-io/vilox/engine/contracts"
 	"github.com/vilox-io/vilox/engine/internal/casepkg"
 	"github.com/vilox-io/vilox/engine/internal/extensions"
+	"github.com/vilox-io/vilox/engine/internal/resourceinjection"
 	"github.com/vilox-io/vilox/engine/internal/resources"
 	"github.com/vilox-io/vilox/engine/internal/rundir"
 )
@@ -371,9 +372,9 @@ func boundPluginRef(bindings contracts.RunBindings, pluginID string) (contracts.
 	return contracts.CatalogEntryRef{}, false
 }
 
-func boundResourceInput(bindings contracts.RunBindings, pluginID, actionID, inputName string) (contracts.ResourceBinding, bool) {
+func boundResourceInput(bindings []contracts.ResourceBinding, pluginID, actionID, inputName string) (contracts.ResourceBinding, bool) {
 	reference := pluginID + ":" + actionID + "/" + inputName
-	for _, binding := range bindings.Resources {
+	for _, binding := range bindings {
 		if binding.Input == reference {
 			return binding, true
 		}
@@ -421,4 +422,75 @@ func validateRunBindings(bindings contracts.RunBindings) error {
 
 func missingBindingText(missing []string) string {
 	return strings.Join(missing, ", ")
+}
+
+// injectActionResources uses the frozen bindings of an attempt when present.
+// A direct invocation resolves only its own declared workspace inputs.
+func (o *Orchestrator) injectActionResources(ctx context.Context, manager extensions.Manager,
+	plugin extensions.Installed, action extensions.Action, input map[string]any, frozen *contracts.RunBindings, app RunApp) (map[string]any, error) {
+	workspace := manager.WorkspaceID
+	if len(action.ResourceInputs) == 0 {
+		return input, nil
+	}
+	for _, resource := range action.ResourceInputs {
+		if err := resourceinjection.CheckInput(resource, input); err != nil {
+			return nil, err
+		}
+	}
+	if frozen == nil {
+		active := contracts.RunBindings{}
+		if workspace != "" {
+			selection, err := manager.WorkspaceSelection(ctx, workspace)
+			if err != nil {
+				return nil, err
+			}
+			selected, err := actionResourceBindings(selection, plugin.ID, action)
+			if err != nil {
+				return nil, err
+			}
+			active.Resources, err = o.resolveBindingResources(ctx, workspace, app, selected)
+			if err != nil {
+				return nil, err
+			}
+		}
+		frozen = &active
+	}
+	for _, resource := range action.ResourceInputs {
+		binding, found := boundResourceInput(frozen.Resources, plugin.ID, action.ID, resource.Name)
+		if !found {
+			if resource.Required {
+				return nil, fmt.Errorf("PLUGIN_ACTION_RESOURCE_INPUT_UNBOUND: %s", resource.Name)
+			}
+			continue
+		}
+		if o.Protocol == nil || o.Protocol.Resources == nil {
+			return nil, errors.New("RESOURCE_MANAGER_UNAVAILABLE")
+		}
+		injector := resourceinjection.Manager{Resources: o.Protocol.Resources}
+		var err error
+		input, err = injector.Inject(ctx, workspace, action, resource, binding, input)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return input, nil
+}
+
+func actionResourceBindings(selection extensions.WorkspaceSelection, pluginID string, action extensions.Action) (map[string]contracts.ResourceBinding, error) {
+	selected := make(map[string]contracts.ResourceBinding, len(action.ResourceInputs))
+	for _, resource := range action.ResourceInputs {
+		binding, found := boundResourceInput(selection.Bindings, pluginID, action.ID, resource.Name)
+		if !found {
+			continue
+		}
+		entry, err := dependencyResourceEntry(selection, binding.EntryRef)
+		if err != nil {
+			return nil, err
+		}
+		if err := validateResourceBindingForEntry(binding.Input, binding, entry.Entry); err != nil {
+			return nil, err
+		}
+		selected[binding.Input] = binding
+	}
+	return selected, nil
 }

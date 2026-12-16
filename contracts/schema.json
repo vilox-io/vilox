@@ -17831,6 +17831,10 @@
       "type": "string",
       "description": "Declared workspace application for a device-scoped action."
      },
+     "app": {
+      "$ref": "#/$defs/RunApp",
+      "description": "Build identity for resolving declared follow-build resource inputs during a direct invocation."
+     },
      "input": {
       "type": "object",
       "description": "Action input object validated against the declared input schema.",
@@ -17873,7 +17877,7 @@
    "workspace": "optional",
    "cli": "plugin settings get",
    "mcp": "vilox_plugin",
-   "description": "Read declared plugin settings; secret values are never echoed.",
+   "description": "Read declared plugin settings in this workspace, or the local file for unscoped calls. Secrets return presence only.",
    "mcpPolicy": "view",
    "result": {
     "$ref": "#/$defs/PluginSettings"
@@ -17907,7 +17911,7 @@
    "workspace": "optional",
    "cli": "plugin settings set",
    "mcp": "vilox_plugin",
-   "description": "Write declared plugin settings to the plugin's private config file.",
+   "description": "Update declared plugin settings in this workspace, or the local file for unscoped calls. Empty strings clear keys.",
    "mcpPolicy": "view",
    "result": {
     "$ref": "#/$defs/PluginSettings"

@@ -317,6 +317,26 @@
   overflow-wrap: anywhere;
 }
 
+.plugin-config-scope {
+  margin-bottom: var(--s1);
+}
+
+.plugin-setting-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: var(--s2);
+  min-width: 0;
+}
+
+.plugin-setting-row .ui-field {
+  min-width: 0;
+}
+
+.plugin-setting-row > .ui-button-wrap {
+  margin-top: 28px;
+}
+
 .plugin-requirement-copy strong,
 .plugin-plan-copy strong {
   color: var(--text);
@@ -376,6 +396,15 @@
   }
 
   .plugin-config-list li > .ui-badge {
+    justify-self: start;
+  }
+
+  .plugin-setting-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .plugin-setting-row > .ui-button-wrap {
+    margin-top: 0;
     justify-self: start;
   }
 }

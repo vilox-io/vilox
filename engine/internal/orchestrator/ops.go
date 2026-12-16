@@ -16,11 +16,9 @@ import (
 
 	"github.com/vilox-io/vilox/engine/contracts"
 	"github.com/vilox-io/vilox/engine/internal/authz"
-	"github.com/vilox-io/vilox/engine/internal/deviceendpoint"
 	"github.com/vilox-io/vilox/engine/internal/digest"
 	"github.com/vilox-io/vilox/engine/internal/extensions"
 	"github.com/vilox-io/vilox/engine/internal/providers"
-	"github.com/vilox-io/vilox/engine/internal/resourceinjection"
 	"github.com/vilox-io/vilox/engine/internal/rundir"
 	uiselect "github.com/vilox-io/vilox/engine/internal/selector"
 	"github.com/vilox-io/vilox/engine/internal/store"
@@ -224,7 +222,7 @@ func (o *Orchestrator) pluginCall(ctx context.Context, c *cellRun, params map[st
 	if err != nil {
 		return stepOutcome{Target: target, Err: err}
 	}
-	manager := extensions.Manager{Root: o.Store.Root, WorkspaceStore: o.Store, Kind: "cli"}
+	manager := extensions.Manager{WorkspaceID: c.workspaceID, Root: o.Store.Root, WorkspaceStore: o.Store, Kind: "cli"}
 	values := c.definition.Env
 	manager.Env = func(ctx context.Context) (map[string]string, error) {
 		return values, nil
@@ -242,82 +240,13 @@ func (o *Orchestrator) pluginCall(ctx context.Context, c *cellRun, params map[st
 		if action.ID != actionID {
 			continue
 		}
-		input := copyActionInput(object(params, "input"))
-		hasEndpoints := len(action.DeviceEndpoints) > 0
-		if hasEndpoints {
-			delete(input, "endpoints")
-		}
-		for _, resourceInput := range action.ResourceInputs {
-			binding, boundResource := boundResourceInput(bindings, plugin.ID, action.ID, resourceInput.Name)
-			if resourceInput.Required && !boundResource {
-				return stepOutcome{Target: target, Err: fmt.Errorf("PLUGIN_ACTION_RESOURCE_INPUT_UNBOUND: %s", resourceInput.Name)}
-			}
-			if boundResource {
-				if o.Protocol == nil || o.Protocol.Resources == nil {
-					return stepOutcome{Target: target, Err: errors.New("RESOURCE_MANAGER_UNAVAILABLE")}
-				}
-				injector := resourceinjection.Manager{Resources: o.Protocol.Resources, Plugins: manager}
-				input, err = injector.Inject(ctx, c.workspaceID, plugin, bound.Version, action, resourceInput, binding, input)
-				if err != nil {
-					return stepOutcome{Target: target, Err: err}
-				}
-			}
-		}
-		declaresDevice := ActionDeclaresDevice(action.Input)
-		if declaresDevice {
-			input["device"] = map[string]any{
-				"deviceId": c.device.DeviceID,
-				"platform": c.device.Platform,
-				"kind":     c.device.Kind,
-				"appId":    c.appID,
-			}
-		}
-		if len(action.Input) != 0 {
-			var document map[string]any
-			if err := json.Unmarshal(action.Input, &document); err != nil {
-				return stepOutcome{Target: target, Err: errors.New("PLUGIN_ACTION_SCHEMA_INVALID")}
-			}
-			if err := contracts.ValidateJSONSchema(document, input); err != nil {
-				return stepOutcome{Target: target, Err: errors.New("PLUGIN_ACTION_INPUT_INVALID")}
-			}
-		}
-		var lease *deviceendpoint.Lease
-		if hasEndpoints {
+		if len(action.DeviceEndpoints) > 0 {
 			if err := o.requireWorkspaceApp(c, c.appID); err != nil {
 				return stepOutcome{Target: target, Err: err}
 			}
-			var injected map[string]any
-			lease, injected, err = o.Endpoints.Open(ctx, c.device, action.DeviceEndpoints)
-			if err != nil {
-				return stepOutcome{Target: target, Err: err}
-			}
-			input = overlayExecutionActionInput(input, injected)
 		}
-		payload, err := json.Marshal(input)
-		if err != nil {
-			if lease != nil {
-				err = errors.Join(err, lease.Close())
-			}
-			return stepOutcome{Target: target, Err: err}
-		}
-		_, output, err := manager.RunCommand(ctx, plugin.ID, bound.Version, action.Command, payload)
-		var cleanupErr error
-		if lease != nil {
-			cleanupErr = lease.Close()
-		}
-		if err != nil || cleanupErr != nil {
-			return stepOutcome{Target: target, Value: output, Err: errors.Join(err, cleanupErr)}
-		}
-		if len(action.Output) != 0 {
-			var document map[string]any
-			if err := json.Unmarshal(action.Output, &document); err != nil {
-				return stepOutcome{Target: target, Err: errors.New("PLUGIN_ACTION_SCHEMA_INVALID")}
-			}
-			if err := contracts.ValidateJSONSchema(document, output); err != nil {
-				return stepOutcome{Target: target, Err: errors.New("PLUGIN_ACTION_OUTPUT_INVALID")}
-			}
-		}
-		return stepOutcome{Target: target, Value: output}
+		output, err := o.InvokePluginAction(ctx, manager, plugin, action, object(params, "input"), c.device, c.appID, &bindings, RunApp{})
+		return stepOutcome{Target: target, Value: output, Err: err}
 	}
 	return stepOutcome{Target: target, Err: errors.New("PLUGIN_ACTION_NOT_FOUND")}
 }
@@ -343,15 +272,67 @@ func copyActionInput(input map[string]any) map[string]any {
 	return copied
 }
 
-func overlayExecutionActionInput(input map[string]any, system map[string]any) map[string]any {
-	merged := make(map[string]any, len(input)+len(system))
-	for key, value := range input {
-		merged[key] = value
+// InvokePluginAction runs after the caller acquires and authorizes its device.
+// A case supplies frozen bindings. A direct call resolves the workspace selection.
+func (o *Orchestrator) InvokePluginAction(ctx context.Context, manager extensions.Manager,
+	plugin extensions.Installed, action extensions.Action, supplied map[string]any,
+	device contracts.Device, appID string, frozen *contracts.RunBindings, app RunApp) (output any, err error) {
+	if frozen == nil {
+		manager.ExpectedPackageDigest = plugin.PackageDigest
 	}
-	for key, value := range system {
-		merged[key] = value
+	input := copyActionInput(supplied)
+	if len(action.DeviceEndpoints) > 0 {
+		delete(input, "endpoints")
 	}
-	return merged
+	input, err = o.injectActionResources(ctx, manager, plugin, action, input, frozen, app)
+	if err != nil {
+		return nil, err
+	}
+	if ActionDeclaresDevice(action.Input) {
+		input["device"] = map[string]any{
+			"deviceId": device.DeviceID, "platform": device.Platform,
+			"kind": device.Kind, "appId": appID,
+		}
+	}
+	if err := validateActionValue(action.Input, input, "PLUGIN_ACTION_INPUT_INVALID"); err != nil {
+		return nil, err
+	}
+	if len(action.DeviceEndpoints) > 0 {
+		lease, injected, openErr := o.Endpoints.Open(ctx, device, action.DeviceEndpoints)
+		if openErr != nil {
+			return nil, openErr
+		}
+		defer func() { err = errors.Join(err, lease.Close()) }()
+		for key, value := range injected {
+			input[key] = value
+		}
+	}
+	payload, err := json.Marshal(input)
+	if err != nil {
+		return nil, err
+	}
+	_, output, err = manager.RunCommand(ctx, plugin.ID, plugin.Version, action.Command, payload)
+	if err != nil {
+		return output, err
+	}
+	if err := validateActionValue(action.Output, output, "PLUGIN_ACTION_OUTPUT_INVALID"); err != nil {
+		return nil, err
+	}
+	return output, nil
+}
+
+func validateActionValue(schema json.RawMessage, value any, code string) error {
+	if len(schema) == 0 {
+		return nil
+	}
+	var document map[string]any
+	if err := json.Unmarshal(schema, &document); err != nil {
+		return errors.New("PLUGIN_ACTION_SCHEMA_INVALID")
+	}
+	if err := contracts.ValidateJSONSchema(document, value); err != nil {
+		return errors.New(code)
+	}
+	return nil
 }
 
 // resourceRead serves one versioned data resource file to the case runtime.

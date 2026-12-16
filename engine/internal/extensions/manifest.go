@@ -341,6 +341,13 @@ func readManifest(directory string, verifyFiles bool) (Manifest, error) {
 			}
 			seenSettings[setting.Key] = true
 		}
+		if m.Requires != nil {
+			for _, requirement := range m.Requires.Settings {
+				if !seenSettings[requirement.Key] {
+					return m, errors.New("PLUGIN_SETTING_UNKNOWN")
+				}
+			}
+		}
 		if m.SettingsPath != "" && !homePath(m.SettingsPath) {
 			return m, errors.New("PLUGIN_SETTINGS_PATH_INVALID")
 		}

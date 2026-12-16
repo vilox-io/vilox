@@ -18,6 +18,7 @@ import (
 )
 
 type Manager struct {
+	WorkspaceID           string
 	ExpectedPackageDigest string
 	Root                  string
 	Kind                  string

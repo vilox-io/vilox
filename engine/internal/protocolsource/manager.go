@@ -98,6 +98,7 @@ func New(root string, plugins extensions.Manager) *Manager {
 
 func (m *Manager) pluginsForWorkspace(workspace string) extensions.Manager {
 	plugins := m.Plugins
+	plugins.WorkspaceID = workspace
 	if m.Store == nil || workspace == "" {
 		return plugins
 	}

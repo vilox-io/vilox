@@ -32,7 +32,6 @@ const (
 
 type Manager struct {
 	Resources *resources.Manager
-	Plugins   extensions.Manager
 }
 
 type cacheIdentity struct {
@@ -40,11 +39,21 @@ type cacheIdentity struct {
 	Roots   []string          `json:"roots"`
 }
 
+// CheckInput reserves the host-populated field even when an optional
+// resource is absent. A caller cannot supply an untracked replacement.
+func CheckInput(resource extensions.ResourceInput, input map[string]any) error {
+	if resource.Accepts != ProtobufDescriptorSet {
+		return nil
+	}
+	if _, exists := input[descriptorBase64Field]; exists {
+		return fmt.Errorf("RESOURCE_INPUT_CONFLICT: %s", resource.Name)
+	}
+	return nil
+}
+
 func (manager Manager) Inject(
 	ctx context.Context,
 	workspace string,
-	plugin extensions.Installed,
-	pluginVersion string,
 	action extensions.Action,
 	resourceInput extensions.ResourceInput,
 	binding contracts.ResourceBinding,

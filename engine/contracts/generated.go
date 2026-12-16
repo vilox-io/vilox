@@ -5,7 +5,7 @@ import "github.com/vilox-io/vilox/sdk/types"
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "8cb9099a3da3ba4ab139655a43b69a9bab13c5bb85c97ad57392405eb01fb128"
+const SchemaHash = "8976511636b727f321612b0a5364c0277fbcc2e07eae2b8d3d9474c7c8c50b02"
 const NativeSchemaHash = "370aaf8d048cea119db187945b29c990df95fc15dc24d176c3ce44c0bff677ba"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
@@ -2766,8 +2766,8 @@ var Methods = map[string]MethodInfo{
 	"plugin.remove":          {"view", true, false, "optional", "plugin remove", "vilox_plugin", "view", "Remove a plugin.", "rpc", false},
 	"plugin.enable":          {"view", true, false, "optional", "plugin enable", "vilox_plugin", "view", "Enable or disable a plugin.", "rpc", false},
 	"plugin.invoke":          {"view", true, false, "optional", "plugin invoke", "vilox_plugin", "view", "Invoke a plugin action declared in the actions contract; backs the vilox <platform> CLI projection.", "rpc", false},
-	"plugin.settings.get":    {"view", false, false, "optional", "plugin settings get", "vilox_plugin", "view", "Read declared plugin settings; secret values are never echoed.", "rpc", false},
-	"plugin.settings.set":    {"view", true, false, "optional", "plugin settings set", "vilox_plugin", "view", "Write declared plugin settings to the plugin's private config file.", "rpc", false},
+	"plugin.settings.get":    {"view", false, false, "optional", "plugin settings get", "vilox_plugin", "view", "Read declared plugin settings in this workspace, or the local file for unscoped calls. Secrets return presence only.", "rpc", false},
+	"plugin.settings.set":    {"view", true, false, "optional", "plugin settings set", "vilox_plugin", "view", "Update declared plugin settings in this workspace, or the local file for unscoped calls. Empty strings clear keys.", "rpc", false},
 	"task.plan":              {"run", true, false, "required", "task plan", "vilox_task", "run", "Draft a task plan from text, issue or MR input.", "rpc", false},
 	"task.start":             {"run", true, false, "required", "task start", "vilox_task", "run", "Start a planned task.", "rpc", false},
 	"task.get":               {"view", false, false, "required", "task get", "vilox_task", "view", "Read a task.", "rpc", false},

@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/vilox-io/vilox/engine/internal/store"
 )
 
 // SettingValue is the status of one declared setting. Value is present only
@@ -48,6 +50,28 @@ func (m Manager) declaredPlugin(ctx context.Context, workspaceID, id string) (In
 	return Installed{}, errors.New("PLUGIN_NOT_FOUND")
 }
 
+const pluginSettingsKind = "plugin_settings"
+
+func (m Manager) readSettings(ctx context.Context, workspace string, plugin Installed) (map[string]json.RawMessage, int64, error) {
+	if workspace == "" {
+		path, err := pluginSettingsPath(plugin)
+		if err != nil {
+			return nil, 0, err
+		}
+		data, err := readSettingsFile(path)
+		return data, 0, err
+	}
+	if m.WorkspaceStore == nil {
+		return nil, 0, errors.New("WORKSPACE_REQUIRED")
+	}
+	data := map[string]json.RawMessage{}
+	revision, err := m.WorkspaceStore.GetInWorkspace(ctx, pluginSettingsKind, workspace+":"+plugin.ID, workspace, &data)
+	if errors.Is(err, store.ErrNotFound) {
+		return data, 0, nil
+	}
+	return data, revision, err
+}
+
 // ReadSettings reports which declared settings are set. Secret values are
 // never returned. Plugins without declared settings have no readable status.
 func (m Manager) ReadSettings(ctx context.Context, workspaceID, id string) (Settings, error) {
@@ -58,20 +82,15 @@ func (m Manager) ReadSettings(ctx context.Context, workspaceID, id string) (Sett
 	if len(plugin.Settings) == 0 {
 		return Settings{}, errors.New("PLUGIN_SETTINGS_NOT_DECLARED")
 	}
-	path, err := pluginSettingsPath(plugin)
-	if err != nil {
-		return Settings{}, err
-	}
-	stored, err := readSettingsFile(path)
+	stored, _, err := m.readSettings(ctx, workspaceID, plugin)
 	if err != nil {
 		return Settings{}, err
 	}
 	return settingValues(plugin.Settings, stored), nil
 }
 
-// SetSettings merges declared settings into the plugin's own config file and
-// preserves keys the manifest does not declare, such as connection blocks the
-// plugin itself reads.
+// Workspace overrides are private to that workspace and never merge with
+// a user-level file. An unscoped invocation uses the local plugin settings.
 func (m Manager) SetSettings(ctx context.Context, workspaceID, id string, values map[string]string) (Settings, error) {
 	plugin, err := m.declaredPlugin(ctx, workspaceID, id)
 	if err != nil {
@@ -89,20 +108,36 @@ func (m Manager) SetSettings(ctx context.Context, workspaceID, id string, values
 			return Settings{}, errors.New("PLUGIN_SETTING_UNKNOWN")
 		}
 	}
-	path, err := pluginSettingsPath(plugin)
-	if err != nil {
-		return Settings{}, err
-	}
-	stored, err := readSettingsFile(path)
+	stored, revision, err := m.readSettings(ctx, workspaceID, plugin)
 	if err != nil {
 		return Settings{}, err
 	}
 	for key, value := range values {
+		if value == "" {
+			delete(stored, key)
+			continue
+		}
 		raw, err := json.Marshal(value)
 		if err != nil {
 			return Settings{}, err
 		}
 		stored[key] = raw
+	}
+	if workspaceID != "" {
+		doc := store.Doc{Kind: pluginSettingsKind, ID: workspaceID + ":" + plugin.ID, Workspace: workspaceID, Value: stored}
+		if revision == 0 {
+			doc.CreateOnly = true
+		} else {
+			doc.Expected = &revision
+		}
+		if err := m.WorkspaceStore.Batch(ctx, []store.Doc{doc}, "plugin.settings.changed", plugin.ID, nil); err != nil {
+			return Settings{}, err
+		}
+		return settingValues(plugin.Settings, stored), nil
+	}
+	path, err := pluginSettingsPath(plugin)
+	if err != nil {
+		return Settings{}, err
 	}
 	raw, err := json.MarshalIndent(stored, "", "  ")
 	if err != nil {
@@ -114,31 +149,37 @@ func (m Manager) SetSettings(ctx context.Context, workspaceID, id string, values
 	return settingValues(plugin.Settings, stored), nil
 }
 
-func checkRequiredSettings(plugin Installed) error {
-	if plugin.Requires == nil {
-		return nil
+func (m Manager) settingsEnvironment(ctx context.Context, plugin Installed) (string, error) {
+	if len(plugin.Settings) == 0 {
+		return "", nil
 	}
-	var stored map[string]json.RawMessage
-	for _, setting := range plugin.Requires.Settings {
-		if !setting.Required {
-			continue
-		}
-		if stored == nil {
-			path, err := pluginSettingsPath(plugin)
-			if err != nil {
-				return err
-			}
-			stored, err = readSettingsFile(path)
-			if err != nil {
-				return err
+	stored, _, err := m.readSettings(ctx, m.WorkspaceID, plugin)
+	if err != nil {
+		return "", err
+	}
+	if plugin.Requires != nil {
+		for _, setting := range plugin.Requires.Settings {
+			var value string
+			if setting.Required && (json.Unmarshal(stored[setting.Key], &value) != nil || value == "") {
+				return "", errors.New("PLUGIN_REQUIRES_SETTING_MISSING: " + setting.Key)
 			}
 		}
-		var value string
-		if json.Unmarshal(stored[setting.Key], &value) != nil || value == "" {
-			return errors.New("PLUGIN_REQUIRES_SETTING_MISSING: " + setting.Key)
+	}
+	if m.WorkspaceID == "" {
+		return "", nil
+	}
+	// Only currently declared keys are visible, including after an upgrade.
+	declared := map[string]json.RawMessage{}
+	for _, setting := range plugin.Settings {
+		if raw, ok := stored[setting.Key]; ok {
+			declared[setting.Key] = raw
 		}
 	}
-	return nil
+	data, err := json.Marshal(declared)
+	if err != nil {
+		return "", err
+	}
+	return "VILOX_PLUGIN_SETTINGS_JSON=" + string(data), nil
 }
 
 func pluginSettingsPath(plugin Installed) (string, error) {

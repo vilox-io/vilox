@@ -13,7 +13,6 @@ import (
 	"github.com/vilox-io/vilox/engine/contracts"
 	"github.com/vilox-io/vilox/engine/internal/agentloop"
 	"github.com/vilox-io/vilox/engine/internal/authority"
-	"github.com/vilox-io/vilox/engine/internal/deviceendpoint"
 	"github.com/vilox-io/vilox/engine/internal/devicestream"
 	"github.com/vilox-io/vilox/engine/internal/evidence"
 	"github.com/vilox-io/vilox/engine/internal/localipc"
@@ -38,7 +37,6 @@ type Server struct {
 	Model           *model.Gateway
 	Protocol        *protocolsource.Manager
 	Resources       *resources.Manager
-	Endpoints       *deviceendpoint.Manager
 	CatalogSources  *CatalogSources
 	Socket          string
 	OperatorSocket  string

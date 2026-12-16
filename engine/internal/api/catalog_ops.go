@@ -47,7 +47,7 @@ func (s *Server) workspaceCatalogInput(ctx context.Context, workspace string, re
 	if err != nil {
 		return extensions.WorkspaceCatalogInput{}, err
 	}
-	manager := extensions.Manager{Root: s.Store.Root, WorkspaceStore: s.Store}
+	manager := extensions.Manager{WorkspaceID: workspace, Root: s.Store.Root, WorkspaceStore: s.Store}
 	manager.Env = func(ctx context.Context) (map[string]string, error) {
 		return (&envvars.Service{Store: s.Store}).Resolve(ctx, workspace)
 	}

@@ -224,9 +224,6 @@ func (walker *caseDependencyWalker) addPlugin(entry extensions.WorkspaceEntry) e
 }
 
 func (walker *caseDependencyWalker) requirePluginActions(entry extensions.WorkspaceEntry, actions []string) error {
-	if len(actions) == 0 {
-		return nil
-	}
 	pluginID := entry.PluginID
 	if pluginID == "" {
 		pluginID = entry.Entry.EntryID
@@ -253,16 +250,30 @@ func (walker *caseDependencyWalker) requirePluginActions(entry extensions.Worksp
 	if installed == nil {
 		return fmt.Errorf("PLUGIN_VERSION_NOT_INSTALLED: %s@%s", pluginID, entry.Entry.Version)
 	}
-	for _, actionID := range actions {
-		found := false
+	available := make(map[string]extensions.Action, len(installed.Actions))
+	for _, action := range installed.Actions {
+		available[action.ID] = action
+	}
+	// An unrestricted dependency can call any action. Freeze its mounted
+	// inputs, but only require an unbound input when that action is called.
+	if len(actions) == 0 {
 		for _, action := range installed.Actions {
-			if action.ID == actionID {
-				found = true
-				break
-			}
+			actions = append(actions, action.ID)
 		}
+	}
+	for _, actionID := range actions {
+		action, found := available[actionID]
 		if !found {
 			return fmt.Errorf("RUN_BINDING_PLUGIN_ACTION_MISSING: %s@%s: %s", pluginID, installed.Version, actionID)
+		}
+		bindings, err := actionResourceBindings(walker.selection, pluginID, action)
+		if err != nil {
+			return err
+		}
+		for _, binding := range bindings {
+			if err := walker.mergeResource(binding); err != nil {
+				return err
+			}
 		}
 	}
 	return nil

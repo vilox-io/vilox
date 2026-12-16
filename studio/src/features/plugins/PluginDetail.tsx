@@ -1,12 +1,12 @@
 import { Fragment, type ReactNode } from "react";
 import { ExternalLink, TriangleAlert } from "lucide-react";
 import { Badge, Button, Drawer } from "../../ui";
-import { PluginConfig } from "../settings/PluginConfig";
 import type { MarketAction, MarketCheckResult } from "./api";
 import {
   ConfigStatusBadge,
   PluginHealthBadges,
 } from "./PluginBadges";
+import { PluginConfigForm } from "./PluginConfigForm";
 import {
   dependencyKindLabel,
   displayRevision,
@@ -206,12 +206,6 @@ export function PluginDetail({
     meta.push({ label: "入口", value: <code>{plugin.entrypoint}</code> });
   }
   if (plugin?.runtime) meta.push({ label: "运行时", value: plugin.runtime });
-  if (plugin?.settingsPath && !canConfigure) {
-    meta.push({
-      label: "设置文件",
-      value: <code>{plugin.settingsPath}</code>,
-    });
-  }
   if (hasWorkspace) {
     const workspaceSelected = Boolean(pkg.workspaceSelection || enabled);
     const workspaceActive = pkg.workspaceSelection
@@ -248,7 +242,7 @@ export function PluginDetail({
     ? [
         ...config.env.map((item) => ({
           key: "env:" + item.key,
-          kind: "环境变量",
+          kind: "工作区环境变量",
           name: item.key,
           code: "",
           required: item.required,
@@ -258,7 +252,7 @@ export function PluginDetail({
         })),
         ...config.settings.map((item) => ({
           key: "setting:" + item.key,
-          kind: "私有设置",
+          kind: "工作区设置",
           name: item.label,
           code: item.key,
           required: item.required,
@@ -442,17 +436,39 @@ export function PluginDetail({
           )}
         </DetailSection>
 
-        <DetailSection title="配置需求" aside={configAside}>
+        <DetailSection
+          title={hasWorkspace ? "当前工作区配置" : "配置需求"}
+          aside={configAside}
+        >
           {!plugin ? (
             <p className="catalog-muted">
-              安装到工作区后检查环境变量与插件私有配置状态。
+              安装并启用到工作区后，检查当前工作区的环境变量与插件设置状态。
             </p>
-          ) : !config?.hasRequirements && !canConfigure ? (
+          ) : !config?.hasRequirements
+            && !canConfigure
+            && settingsFields.length === 0 ? (
             <p className="catalog-muted">
-              该插件未声明环境变量、私有设置或其他配置项。
+              该插件未声明环境变量、工作区插件设置或其他配置项。
             </p>
           ) : (
             <>
+              {!canConfigure && (config?.hasRequirements || settingsFields.length > 0) && (
+                <p className="catalog-muted plugin-config-scope">
+                  {hasWorkspace
+                    ? `当前工作区「${workspaceName || workspace}」`
+                    : "请选择工作区以查看和编辑配置。"}
+                </p>
+              )}
+              {hasWorkspace
+                && settingsFields.length > 0
+                && !canConfigure
+                && plugin && (
+                <p className="catalog-muted plugin-config-scope">
+                  {problem
+                    ? "插件安装异常，修复后才能编辑当前工作区设置。"
+                    : "当前工作区未启用该插件，启用后才能编辑当前工作区设置。"}
+                </p>
+              )}
               {missingRequired.length > 0 && (
                 <div className="catalog-problem" role="alert">
                   <TriangleAlert size={15} strokeWidth={1.75} aria-hidden="true" />
@@ -484,10 +500,12 @@ export function PluginDetail({
                 </ul>
               )}
               {canConfigure && plugin && (
-                <PluginConfig
+                <PluginConfigForm
+                  key={`${workspace}:${plugin.id}:${plugin.version}`}
                   plugin={plugin}
                   workspace={workspace}
-                  onSaved={() => onRefresh()}
+                  workspaceName={workspaceName}
+                  onSaved={onRefresh}
                 />
               )}
               <div className="catalog-detail-actions">
