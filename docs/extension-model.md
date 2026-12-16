@@ -3,8 +3,10 @@
 Vilox 0.4.0 uses one extension model for plugins, cases, and resources. Users
 add a Git source, inspect its entries, preview workspace changes, and apply an
 explicit plan. Authors declare dependencies in a case manifest and build
-plugins against the public Go SDK. Each run records the inputs and bindings it
-used so reproduce mode can verify and restore that exact setup.
+plugins against the public Go SDK. Each run records the plugin versions,
+resource bindings, and frozen inputs it used so reproduce mode can verify and
+restore that execution state. Workspace plugin settings remain workspace-owned
+and are stored outside the run bindings.
 
 The public repository carries the generic Engine, SDK, and public examples.
 Private business implementations, internal protocol descriptors, credentials,
@@ -61,14 +63,13 @@ The public catalog operations separate discovery from workspace mutation.
 
 - `catalog.source.add`, `catalog.source.remove`, and `catalog.sources` manage
   and inspect configured sources. Removing a source stops synchronization,
-  invalidates the catalog cache, and clears every workspace case-source binding
+  invalidates the catalog cache, and clears every default publishing destination
   that refers to it. Installed entries and workspace selections remain in
   place.
 - `catalog.caseSource.get` and `catalog.caseSource.set` read and change the
-  case-source binding for a workspace. With a workspace specified,
-  `catalog.list` and `catalog.get` expose case entries only from that bound
-  source, or no case entries when unbound. Plugin and resource visibility is
-  unaffected.
+  default publishing destination for an application's cases. Browsing and
+  installing cases includes every configured source. An explicit publishing
+  destination takes precedence and must support case publication.
 - `catalog.list` and `catalog.get` browse entries. `catalog.get` reads the
   current entry identified by source, kind, and entry ID. An optional
   `revision` checks the current revision and fails with
@@ -183,17 +184,27 @@ resource mounts are restored and the workspace selection keeps its previous
 entries. Immutable plugin packages installed earlier in the same operation can
 remain available for reuse by a later plan.
 
-Plugin visibility and removal have three scopes. `plugin.list` without a
-workspace lists globally installed packages, while `plugin.list` with a
-workspace lists the plugins selected for that workspace. Studio combines both
-lists when it displays installed plugins. Removing a plugin from a workspace,
-through a `remove` item in `catalog.apply` or the workspace's `plugins` list,
-changes only that workspace selection and leaves the installed package
-available elsewhere. `plugin.remove` deletes the globally installed package
-across all versions. It fails with `PLUGIN_IN_USE` when any workspace still
-selects the plugin and `PLUGIN_BUSY` when a process holds a lease on a package
-no workspace selects. `workspace.remove` removes workspace state and live
-capture without deleting globally installed plugin packages.
+Plugin installation, version selection, enablement, configuration and removal
+belong to the selected workspace. Both local packages and catalog installs
+use the same version lock. Identical immutable package files can be shared on
+disk. Disabling or removing a plugin in one workspace leaves the other
+workspace's selection intact. A dependency of an enabled case must be changed
+through a plan that also addresses that case.
+
+`plugin.remove` removes only the plugin entry from the current workspace and
+drops the resource bindings owned by that plugin in the same workspace. It
+fails with `CATALOG_DEPENDENT_CASE_REQUIRES_UPDATE` when an enabled case in the
+workspace still depends on the plugin. It does not delete package files from
+disk, and the engine does not automatically clean up unreferenced package
+files. Earlier runs keep their exact plugin references in `bindings.json`;
+their reproduction can continue to use the matching immutable package file
+while it remains on disk.
+
+`plugin.list` includes disabled plugins. Only enabled actions appear in the
+invocation surfaces. Every catalog query and plugin call carries its workspace.
+A local named account can be shared explicitly with `plugin.account.bind`.
+Unbinding restores the workspace's own values. Account management operations
+list affected workspaces and refuse to remove accounts in use.
 
 ## Resources and version policies
 
@@ -229,6 +240,22 @@ is the alias from the case dependency, such as `users` for the `sample-users`
 resource. Plugin actions can declare named resource inputs
 represented as `pluginId:action/input`.
 
+An action declares resource inputs in `resourceInputs` with `name`, `accepts`,
+`required`, and an optional `description`. A binding for an action input uses
+the key `pluginId:action/input`.
+
+When a case calls a plugin action through `ctx.plugin.call`, the engine uses
+the plugin and resource bindings frozen in `runs/<runId>/bindings.json`. It
+does not re-resolve the current workspace resource selection. A direct
+`plugin.invoke` is workspace-scoped and resolves the action's declared inputs
+from the current workspace binding. For a `follow-build` input, pass the build
+identity in the top-level `app` object (`platform`, `source`, `build`,
+`commit`, and `path`) rather than inside `input`. The build identity is not
+carried by the CLI `--app` flag used by action projections, which selects a
+workspace `appId`, so use `plugin invoke --json` to supply `app`. An unbound
+required input fails with `PLUGIN_ACTION_RESOURCE_INPUT_UNBOUND`. The engine
+also rejects caller input that tries to occupy a host-injected resource field.
+
 The injected `ctx.data` reader exposes four methods to cases.
 
 ```ts
@@ -248,11 +275,32 @@ bindings, writes them into the run directory, and freezes the execution input.
 
 | Path under `runs/<runId>/` | Contents |
 | --- | --- |
-| `bindings.json` | Exact plugin entry references and versions, resource bindings with `versionPolicy` and `resolvedRevision`, and case references |
+| `bindings.json` | Exact plugin entry references and versions, resource bindings with `versionPolicy` and `resolvedRevision`, and case references whose `revision` is the catalog install baseline |
 | `inputs/snapshot.json` | Frozen Worker snapshot collected for the run |
 | `inputs/manifest.json` | Paths, kinds, sizes, and digests of frozen case input files |
 | `inputs/files/...` | Case sources, helpers, data, baselines, Mock files, and scene inputs |
 | `inputs/workspace/` | Staged private workspace assembled from the frozen inputs for execution |
+
+In `bindings.json`, `cases[].revision` records the catalog revision installed
+as the workspace baseline when the case was selected or updated. It identifies
+the catalog selection, and it is not a content digest or byte snapshot of the
+case files executed by the run. The execution input is frozen separately: the
+exact case sources, helpers, data, baselines, Mock files, and scene inputs are
+stored under `inputs/files/...`, the exact Worker snapshot is stored in
+`inputs/snapshot.json`, and `inputs/manifest.json` records the frozen paths,
+kinds, sizes, and SHA-256 digests. The run executes from `inputs/workspace/`,
+assembled from those frozen bytes.
+
+`bindings.json` does not contain workspace plugin settings, and plugin
+settings have no workspace-free global scope. For every plugin subprocess
+launched in a workspace, the engine reads the current workspace's
+`plugin_settings` store document or the local account explicitly bound to that
+workspace. When the manifest declares top-level settings, it sets
+`VILOX_PLUGIN_SETTINGS_JSON` to a JSON object that contains only the declared,
+set settings values, or `{}` when none are set. Because this value is read on
+each process launch, changing workspace plugin settings can affect later plugin
+calls in an active run and a `mode: reproduce` rerun, while the plugin version
+and resource revisions remain frozen.
 
 Vilox records each locked resource snapshot under a key derived from source,
 entry ID, catalog revision, and `resolvedRevision`. Inline resources keep
@@ -265,9 +313,10 @@ inline bytes against their recorded digest.
 The run executes from the staged workspace and uses its recorded bindings.
 Editing workspace files after start does not change what that run executes.
 Workspace updates likewise leave an active run's plugin and resource choices
-on its recorded versions. Removing a plugin package while an active process
-holds its lease returns `PLUGIN_BUSY`, and removal is refused with
-`PLUGIN_IN_USE` while any workspace still selects it.
+on its recorded versions. Removing a plugin from the workspace clears only
+that workspace selection and its resource bindings; the immutable package
+file stays on disk, so a run with those recorded bindings can still reproduce
+while that exact package version and digest remain available.
 
 `run.rerun` provides two modes.
 
@@ -280,7 +329,9 @@ holds its lease returns `PLUGIN_BUSY`, and removal is refused with
   independently of the current case selection. Missing plugin packages or
   unavailable locked resource content stop the request with
   `RUN_REPLAY_BINDINGS_MISSING`. Missing or damaged archived inputs stop it
-  with `RUN_REPRODUCE_INPUTS_UNAVAILABLE`.
+  with `RUN_REPRODUCE_INPUTS_UNAVAILABLE`. Workspace plugin settings are not
+  archived with the run and are still read from the current workspace when
+  plugin processes start.
 - `mode: current` reruns the selected cells, or the failed, unstable,
   interrupted, and blocked cells when no cells are supplied. It collects case
   input from the current workspace, resolves current plugin and resource
@@ -313,10 +364,11 @@ execution, and proxy changes remain explicit later actions. The returned
 `runId` can be passed to `run.rerun`.
 
 Project transfer uses a separate archive. `workspace.export` and
-`workspace.import` carry portable workspace settings, case files, Mocks, and
-statically referenced local project files. Run history, extension selections,
-resource bindings, device preparation, and environment variables are managed
-separately from the workspace file archive.
+`workspace.import` carry portable project files, cases, Mocks, applications,
+`captureHosts`, `backendOrigins`, and the portable system-dialog policy. Plugin
+settings, run history, extension selections, resource bindings, device
+preparation, and environment variables are managed separately from the
+workspace file archive.
 
 ## Plugin protocol and SDK
 
@@ -347,6 +399,14 @@ environment. A missing required variable fails before the process starts.
 Declared values are available for injection, and read responses omit
 credentials and secret values.
 
+`requires.settings` refers to keys declared in the top-level `settings` array.
+Mark a key as required to check its value before launch. Plugin settings belong
+to a workspace and never fall back to a workspace-free global setting. The
+engine reads the current workspace `plugin_settings` document or explicitly
+bound local account and injects the declared top-level settings values through
+`VILOX_PLUGIN_SETTINGS_JSON`, using `{}` when none are set. A missing required
+value fails before the process starts.
+
 ### Studio actions
 
 An action can declare a host-rendered form in `ui`. A `page` action opens
@@ -355,16 +415,23 @@ Contextual actions open on a run, a selected request, a conversation, or the
 settings page. The [manifest guide](plugins.md) lists the placement and field
 contracts. Inputs follow the existing action schema. The `json` control sends
 a parsed JSON value. A string `resultKey` enables a copyable text preview.
+The current-workspace settings form edits only that workspace's
+`plugin_settings` and is available when the workspace enables a healthy
+installation. Host-injected
+device and resource fields cannot be declared as editable form fields.
 
 ### Process protocol
 
 The engine starts the declared executable, or the declared runtime with the
 entrypoint path, and passes the words of the declared command name as
 arguments. For example, a command named `greet user` receives two arguments,
-`greet` and `user`. Each declared command name in `commands` must match a key
-in the SDK's `plugin.Commands` map.
+`greet` and `user`. For standard single-object commands, `Commands.Run` joins
+those arguments with single spaces to look up a key in the SDK's
+`plugin.Commands` map. The `descriptor` and `streamCommand` protocols are
+independent and must not be passed to `Commands.Run`.
 
-One command invocation exchanges one JSON object.
+Standard commands exchange one JSON object per invocation. Actions, unary
+decoders, `resolveApp`, `context`, and `environment` use this protocol.
 
 - Standard input contains exactly one JSON object. Arrays, scalars, `null`,
   empty input, multiple objects, and trailing data are rejected.
@@ -379,15 +446,42 @@ One command invocation exchanges one JSON object.
   status 1 after an error.
 - Cancellation sends `SIGTERM` to the process group. Handlers receive a
   cancelled context and must observe `ctx.Done()` and return promptly.
-- The engine rejects unknown commands and validates declared action schemas at
-  the host boundary.
+- The engine rejects undeclared command references before launch and validates
+  declared action schemas at the host boundary.
+
+`plugin.ErrorCode` carries a stable, non-sensitive plugin failure code. When a
+handler returns an `ErrorCode` or an error wrapping it, `Commands.Main` writes
+exactly one stderr line, `VILOX_PLUGIN_ERROR=<CODE>`, and exits with status 1.
+When a plugin process exits non-zero, the engine checks the complete captured
+stderr. It recognizes the code only when that stderr matches
+`^VILOX_PLUGIN_ERROR=([A-Z][A-Z0-9_]{1,95})\n?$`. Any additional stderr byte
+prevents recognition. On a match, the engine reports its generic process
+failure code, such as `PLUGIN_COMMAND_EXECUTION_FAILED`, and exposes the plugin
+code as its detail. Without a match, only the generic failure code is reported,
+or the stderr-truncated code when stderr exceeds the 64 KiB capture limit. A
+custom `descriptor` or JSONL dispatcher that bypasses `Commands.Main` must write
+the same single marker line to stderr and exit non-zero itself to report an
+`ErrorCode`.
+
+The manifest `descriptor.command` is an independent argv protocol. The engine
+invokes the declared command words followed by `--commit <sha>`, with empty
+standard input, and reads one JSON object `{"file":"<path>"}` from standard
+output. For a command named `descriptor`, argv is
+`["descriptor", "--commit", "<sha>"]`. The command must be declared in
+`commands`. `Commands.Run` cannot handle it because it expects `args` to
+contain only the command name and requires one JSON object on stdin. Dispatch
+`descriptor` in `main` before `Commands.Main`, as shown in the
+[sdk/plugin README](../sdk/plugin/README.md).
 
 Decoder entries in `plugin.json` declare a unary `command`, a decoder output
-schema, and an optional `streamCommand`. The unary decoder path uses the same
-single-object request and response protocol. For streaming decoder formats,
-`sdk/stream` defines JSONL `DecoderStreamRequest` and
-`DecoderStreamResponse` frames plus `DecoderStreamCursor` helpers for
-sequence, offset, and evidence continuity.
+schema, and an optional `streamCommand`. The unary decoder path uses the
+standard single-object protocol. `streamCommand` is an independent JSONL
+protocol. The engine starts the process with `strings.Fields(streamCommand)` as
+argv, then exchanges one JSON object per line for `sdk/stream.DecoderStreamRequest`
+(`init`, `chunk`, and `end`) and `sdk/stream.DecoderStreamResponse` frames.
+`sdk/stream` defines the frame types and `DecoderStreamCursor` continuity
+helpers, not a command dispatcher. Do not pass `streamCommand` to
+`Commands.Run`.
 
 Pass `stream: true` to `net.decode` to use a declared stream command for an
 already captured HTTP flow. The host verifies the exact bound plugin version

@@ -57,7 +57,9 @@ git diff --check
 
 For Engine or device changes, [build the candidate](README.md#build-from-source)
 on an Apple silicon Mac with all three mobile toolchains and the pinned scrcpy
-server. The standard build works with the source Lab.
+server. The standard build contains the Runtime without an example workspace.
+Run the separate `vilox-lab` checkout against that candidate; Lab is versioned
+and released from its own repository.
 
 From the repository root, verify the build with
 `python3 packaging/plugin.py verify --plugin .checks/plugin-candidate/plugin`.
@@ -77,7 +79,7 @@ Check that `daemon.phase` is `ready`, `version` matches `runtime.version`
 and `runtime.buildId` matches `buildId` in `.checks/plugin-candidate/build-receipt.json`.
 [Register the separate `vilox-lab` checkout](https://github.com/vilox-io/vilox-lab#register-this-lab-directory)
 once as **Vilox Lab**. Select that workspace by its `root`,
-[prepare the device again](https://github.com/vilox-io/vilox-lab#prepare-the-device) and rerun the affected files.
+[prepare the device again](https://github.com/vilox-io/vilox-lab#prepare-the-device-and-capture-ca) and rerun the affected files.
 
 ## Pull requests
 
@@ -99,6 +101,8 @@ affected code. Use sanitized reproductions when sharing logs or run evidence.
 ## Releasing
 
 Maintainers can [promote a candidate after device acceptance](docs/releasing.md).
-Promotion creates the single `vX.Y.Z` tag. Go consumers resolve the root SDK
-module `github.com/vilox-io/vilox` from that tag, while Engine ships inside
-the application.
+The release build contains the Runtime without a Lab example workspace, and
+acceptance runs from the separately versioned `vilox-lab` checkout. Promotion
+creates the single `vX.Y.Z` tag. Go consumers resolve the root SDK module
+`github.com/vilox-io/vilox` from that tag, while Engine ships inside the
+application.

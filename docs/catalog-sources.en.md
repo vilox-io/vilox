@@ -2,9 +2,9 @@
 
 [简体中文](catalog-sources.md)
 
-Vilox uses unified **extension sources** to discover and synchronize plugins, case packages, and resources. One Git repository and ref can provide several kinds at once. The open-source edition starts with no extension sources configured. An empty plugin marketplace, case package list, or resource list is expected until you add a usable repository.
+Vilox uses unified **extension sources** to discover and synchronize plugins, case packages, and resources in the current workspace. Each workspace independently stores its source configuration, checkout cache, and synchronization state. One workspace can contain multiple logical applications distinguished by `appId`. A `repository` source can provide several kinds at once from one Git repository and ref or local path. After you add it to the current workspace, its plugins, case packages, and resources are available in Studio. Adding a source does not install entries automatically, bind logical applications automatically, or change the current workspace's default publishing target. A `plugin`, `case`, or `resource` source provides only that single kind. The open-source edition starts with no extension sources configured, so empty lists are expected until you add a usable source.
 
-Source management lives under **扩展 → 来源** (Extensions → Sources) in Studio. The Settings page no longer contains a catalog sources entry.
+Source management lives under **扩展 → 来源** (Extensions → Sources). Manage workspaces and their logical applications under **设置 → 工作区与应用** (Settings → Workspaces & apps). Switching workspaces switches to that workspace's own sources, visible entries, and installation state. Extension sources, installed selections, and resource mounts belong to the current workspace. The machine-level shared plugin account library takes effect only after an account is explicitly bound to a workspace.
 
 ## Source kinds and fields
 
@@ -12,7 +12,7 @@ Each extension source points to a Git repository and tracks one ref. Adding a so
 
 | Field | Meaning |
 | --- | --- |
-| `sourceId` | Stable identifier. When omitted, it is derived from the repository name. The display name can change, while dependency references and workspace bindings use this ID. |
+| `sourceId` | Stable identifier, unique within the current workspace. When omitted, it is derived from the repository name. The display name can change, while dependency references, plan entries, and default publishing targets use this ID. |
 | `kind` | Source kind. Defaults to `repository`. |
 | `repository` | Required. Git repository URL or local path. |
 | `ref` | Branch or ref to track. Defaults to `main`. |
@@ -22,6 +22,8 @@ Each extension source points to a Git repository and tracks one ref. Adding a so
 
 The `kind` determines which directories are scanned.
 
+A catalog source that discovers several kinds uses `kind=repository`. Use `plugin`, `case`, or `resource` only for a source that provides a single kind.
+
 | `kind` | Directories scanned | Entry kinds |
 | --- | --- | --- |
 | `repository` | `<directory>/plugins/`, `<directory>/cases/`, and `<directory>/assets/` | Plugins, case packages, and resources |
@@ -29,7 +31,7 @@ The `kind` determines which directories are scanned.
 | `case` | `<directory>/`, defaulting to `cases/` | Case packages |
 | `resource` | `<directory>/`, defaulting to `assets/` | Resources |
 
-A `repository` source allows any kind directory to be absent, treating that kind as empty. The same repository and ref can only be configured as one source. Passing an existing `sourceId` explicitly replaces that source's configuration. Omitting `sourceId` when the derived ID already exists returns `CATALOG_SOURCE_DUPLICATE`.
+A `repository` source allows any kind directory to be absent, treating that kind as empty. Within one workspace, the same repository and ref can only be configured as one source. Passing an existing `sourceId` explicitly replaces that source's configuration. Omitting `sourceId` when the derived ID already exists returns `CATALOG_SOURCE_DUPLICATE`.
 
 ## Directory layout and synchronization
 
@@ -41,28 +43,28 @@ Each non-hidden direct child directory under a scanned directory represents one 
 | Case package | `case.json` | `cases/<id>/case.json` |
 | Resource | `asset.json` | `assets/<id>/asset.json` |
 
-If an entry has a missing or malformed manifest, it is recorded in the source's `problems` while other valid entries remain browsable and installable. Each synchronization resolves the ref to a Git commit and reads the snapshot for that commit. An entry is identified by `sourceId`, `kind`, and `entryId`, and its `revision` pins the exact content. Installed workspace entries keep their recorded baseline until you plan and apply a change.
+If an entry has a missing or malformed manifest, it is recorded in the source's `problems` while other valid entries remain browsable and installable. Each synchronization resolves the ref to a Git commit and reads the snapshot for that commit. An entry is identified by `sourceId`, `kind`, and `entryId`, and its `revision` pins the exact content. Entries installed into the current workspace keep their recorded baseline until you plan and apply a change.
 
-`vilox catalog sources` returns the current state of configured sources, including the current `revision`, an unreachable-source `error`, and entry `problems`. Sources that allow publishing also list their publishable entry kinds in `publishes`. A source with an `error` is shown as **不可达** (Unreachable).
+`vilox catalog sources --workspace WORKSPACE_ID` returns the current state of sources configured in the current workspace, including the current `revision`, an unreachable-source `error`, and entry `problems`. Sources that allow publishing also list their publishable entry kinds in `publishes`. A source with an `error` is shown as **不可达** (Unreachable).
 
-Removing a source stops synchronization. Already installed packages and workspace selections remain. Removing a source, or replacing it with one that no longer supports cases, clears the case center binding for affected workspaces.
+Removing a source stops synchronization. Packages, files, and workspace selections already installed in the current workspace remain. Removing a source, or replacing it with one that no longer supports cases, clears any default publishing target that refers to it.
 
 ## Studio entry points
 
-The **扩展** (Extensions) page in the main navigation has four tabs.
+The **扩展** (Extensions) page in the main navigation has four tabs, all showing data for the current workspace.
 
 | Tab | Purpose |
 | --- | --- |
-| 插件 (Plugins) | Browse available plugins in **插件市场** (Plugin marketplace), and inspect, configure, or update installed plugins in **已安装** (Installed). |
-| 用例包 (Case packages) | Browse cases from the current workspace's bound case source, inspect dependencies and the install preview, then click **安装到工作区** (Install into workspace). |
-| 资源 (Resources) | Browse, mount, adjust versions of, or publish resources. Resources required by a case are mounted automatically by its install plan. |
-| 来源 (Sources) | Connect Vilox Community, add or edit Git repositories, inspect synchronization status, and set the current workspace's **用例中心绑定** (Case center binding). |
+| 插件 (Plugins) | Browse plugins from sources configured in the current workspace, and inspect, configure, or update that workspace's installed plugins under **已安装** (Installed). |
+| 用例包 (Case packages) | Browse case packages from sources configured in the current workspace that match its logical applications. The package's `app.id` matches the target logical application. Inspect dependencies and the install preview, then install into the current workspace. |
+| 资源 (Resources) | Browse resources and their mount state for the current workspace, mount them into the workspace, adjust versions, or publish them. Applications and runs in the workspace share the mount selection. Resources required by a case are mounted automatically by its install plan. |
+| 来源 (Sources) | Connect Vilox Community, add or edit Git repositories or local paths, inspect synchronization status, and set the current workspace's default publishing target. |
 
 Click **添加仓库** (Add repository) to enter a repository address and optional display name. Expand **高级选项** (Advanced options) to set the branch or ref, directory, and publish permission. Editing an existing source keeps its `sourceId`.
 
 ## Connect the community repository once
 
-Under **扩展 → 来源**, click **接入 Vilox 社区** (Connect Vilox Community). Studio adds or reuses one read-only `repository` source.
+Under **扩展 → 来源** in the current workspace, click **接入 Vilox 社区** (Connect Vilox Community). Studio adds or reuses one read-only `repository` source in that workspace only.
 
 | Configuration | Value |
 | --- | --- |
@@ -72,14 +74,14 @@ Under **扩展 → 来源**, click **接入 Vilox 社区** (Connect Vilox Commun
 | `directory` | `.` |
 | `name` | `Vilox Community` |
 
-If the same `sourceId` already points to a different configuration, the connect operation stops and reports the conflict. If the current workspace has no case source binding, the operation binds it to `vilox-community`. An existing binding remains unchanged. With no workspace selected, Studio only adds the extension source.
+If the same `sourceId` already points to a different configuration in the current workspace, the connect operation stops and reports the conflict. Connecting adds or reuses the current workspace's source, does not install entries, and does not automatically bind a logical application or change the current workspace's default publishing target.
 
 The community repository provides the `json-tools` plugin, the `lab-login-unicode`, `lab-overlay-dialog`, and `lab-dataset-login` case packages, and the `sample-users` resource.
 
-- Under **扩展 → 用例包**, select a case and click **安装到工作区** (Install into workspace). The install preview expands all relative dependencies.
+- Under **扩展 → 用例包** in the current workspace, browse case packages from this and other configured sources that match the workspace's logical applications. The package's `app.id` matches the target logical application. For example, the community packages declare `dev.vilox.lab`, which matches the Lab example workspace's application configuration. The install preview expands all relative dependencies.
 - `lab-dataset-login` declares a resource dependency on `sample-users`. Installing it produces a plan that includes both the `sample-users` mount and its `sample-users` input binding. You do not need to mount or bind it manually from the Resources tab.
-- Install `json-tools` separately under **扩展 → 插件 → 插件市场** (Extensions → Plugins → Plugin marketplace).
-- `sample-users` also appears under **扩展 → 资源** (Extensions → Resources), where you can mount it directly for other cases or manual use.
+- Install `json-tools` separately under **扩展 → 插件 → 插件市场** (Extensions → Plugins → Plugin marketplace) in the current workspace.
+- `sample-users` also appears in the current workspace's **扩展 → 资源** (Extensions → Resources) view, where you can mount it into the workspace for that workspace's cases or manual use.
 
 ## Relative dependencies and install plans
 
@@ -98,51 +100,53 @@ The Engine expands dependencies recursively and supports version constraints, re
 
 Callers only need to submit the target case to `catalog.plan`. The returned plan lists every entry to install, mount, upgrade, or remove, along with resource bindings, conflicts, and missing permissions. For an install plan targeting `lab-dataset-login`, the plan automatically includes `sample-users` and its binding.
 
-`catalog.apply` accepts the complete plan returned by `catalog.plan` and revalidates it against the current workspace before writing. If the workspace or source changed and the plan is stale or incomplete, the Engine rejects it and you need to generate a new plan. Studio, CLI, and MCP all use the same planning and application flow.
+All `catalog.*` actions run in a workspace. `catalog.plan` expands dependencies and produces a plan for the current workspace. `catalog.apply` validates the plan and then writes the resulting installation, mount, and selection state to the current workspace. Case packages that do not match a logical application configured in the workspace are omitted from `catalog.list`. Calling `catalog.get`, `catalog.plan`, or publishing a mismatched case package returns `CATALOG_CASE_APP_MISMATCH`. CLI selects the workspace with `--workspace WORKSPACE_ID` or `VILOX_WORKSPACE`. MCP takes `workspaceId` at the top level of a call, or `application` to resolve the owning workspace. With a sole accessible workspace, the Engine selects it automatically.
 
-## Case center binding
+`catalog.apply` accepts the complete plan returned by `catalog.plan` and revalidates it against the current workspace's selection before writing. If the workspace selection or source changed and the plan is stale or incomplete, the Engine rejects it and you need to generate a new plan. Studio, CLI, and MCP all use the same planning and application flow.
 
-Browsing and installing case packages requires the current workspace to bind a source that supports cases. Both `repository` and `case` sources support cases.
+## Default publishing target
 
-In Studio, use **扩展 → 来源 → 用例中心绑定** (Extensions → Sources → Case center binding) to select a source or **未绑定** (Unbound). The corresponding CLI commands follow.
+Case packages from both `repository` and `case` sources are directly browsable and installable. The default publishing target does not control discovery, dependency resolution, or installation.
+
+`catalog.caseSource.get` and `catalog.caseSource.set` only read and write the current workspace's **default case publishing target**, which is stored per workspace. Once the current workspace has a source that allows case publishing, Studio shows **扩展 → 来源 → 用例发布** (Extensions → Sources → Case publishing), where you can set or clear **默认发布目标** (Default publishing target). Choosing **发布时选择** (Choose when publishing) clears the default. When publishing a case package, you can explicitly choose any other source in the current workspace that allows case publishing. The explicit choice takes precedence over the default.
+
+If no explicit target is selected and the current workspace has no default, publishing returns `PUBLISH_TARGET_SOURCE_REQUIRED`. A target that does not exist, does not support case publishing, or does not allow publishing returns `PUBLISH_TARGET_SOURCE_NOT_FOUND`. When setting the default, a source ID that is not configured in the workspace returns `CATALOG_CASE_SOURCE_NOT_FOUND`, and a source that does not support cases returns `CATALOG_CASE_SOURCE_KIND_INVALID`. An empty `sourceId` clears the default.
+
+The corresponding CLI commands follow. `WORKSPACE_ID` is the current workspace's `workspaceId`, and `team-cases` is a source configured in the current workspace that allows case publishing.
 
 ```sh
 vilox catalog case-source get --workspace WORKSPACE_ID
-vilox catalog case-source set --workspace WORKSPACE_ID --source-id vilox-community
+vilox catalog case-source set --workspace WORKSPACE_ID --source-id team-cases
 vilox catalog case-source set --workspace WORKSPACE_ID --source-id ""
 ```
 
-When a workspace is specified, case entries returned by `catalog.list` and `catalog.get` come only from the workspace's bound case source. Case source binding does not affect the visibility of plugins or resources. Binding a `plugin` or `resource` source returns `CATALOG_CASE_SOURCE_KIND_INVALID`.
-
-When publishing a case package, the target must be the workspace's bound source and must accept case publishing. An unbound workspace returns `CATALOG_WORKSPACE_CASE_SOURCE_REQUIRED`. A target other than the bound source returns `CATALOG_WORKSPACE_CASE_SOURCE_MISMATCH`.
-
 ## Check for updates and upgrades
 
-`vilox catalog check --workspace WORKSPACE_ID` refreshes the catalog and compares installed entry baselines in the workspace with the current catalog. Each entry returns `current`, `update`, `unreadable`, or `removed`, with an explanation in `reason`.
+`vilox catalog check --workspace WORKSPACE_ID` refreshes the current workspace's catalog sources and compares installed entry baselines in the workspace with the current catalog. Each entry returns `current`, `update`, `unreadable`, or `removed`, with an explanation in `reason`. The Studio Extensions page shows available entries and installation state for the current workspace.
 
-Checking for updates does not change the workspace automatically. To upgrade, generate a new `catalog.plan` from the current `revision` and apply it with `catalog.apply`. When a dependency change affects other selected cases whose own catalog revisions are unchanged, the plan includes those cases for review. When an affected case needs a new catalog revision, planning returns `CATALOG_DEPENDENT_CASE_REQUIRES_UPDATE` and you need to include that case update in the plan.
+Checking for updates does not change the current workspace's selection automatically. To upgrade, generate a new `catalog.plan` from the current `revision` and apply it with `catalog.apply`. When a dependency change affects other selected cases in the same workspace whose own catalog revisions are unchanged, the plan includes those cases for review. When an affected case needs a new catalog revision, planning returns `CATALOG_DEPENDENT_CASE_REQUIRES_UPDATE` and you need to include that case update in the plan.
 
 ## CLI and MCP
 
-CLI commands output JSON. MCP provides the corresponding operations through the `vilox_catalog` tool. Action-specific parameters go in `params`. For actions that need a workspace, pass `workspaceId` at the top level. Later calls reuse the most recent `workspaceId` until you pass a new one.
+CLI commands output JSON. MCP provides the corresponding operations through the `vilox_catalog` tool, with action-specific parameters in `params`. Every `catalog.*` action requires a workspace context. CLI selects it with `--workspace WORKSPACE_ID` or `VILOX_WORKSPACE`, and MCP takes `workspaceId` at the top level of each call. `--application` on the CLI or top-level `application` in MCP resolves the owning workspace when a logical `appId`, name, or package ID matches exactly one application. Source configuration and installation state still belong to that workspace. MCP's selector applies only to the current call and is never reused by later requests. When only one workspace is accessible, the Engine selects it automatically.
 
 | Operation | CLI | `vilox_catalog` action |
 | --- | --- | --- |
 | List configured sources | `vilox catalog sources` | `sources` |
 | Add or replace a source | `vilox catalog source add` | `source.add` |
 | Remove a source | `vilox catalog source remove` | `source.remove` |
-| Read the case source binding | `vilox catalog case-source get` | `caseSource.get` |
-| Set or clear the case source binding | `vilox catalog case-source set` | `caseSource.set` |
+| Read the default case publishing target | `vilox catalog case-source get` | `caseSource.get` |
+| Set or clear the default case publishing target | `vilox catalog case-source set` | `caseSource.set` |
 | List entries | `vilox catalog list` | `list` |
 | Read entry details | `vilox catalog get` | `get` |
 | Check installed entries for updates | `vilox catalog check` | `check` |
 | Generate an install or upgrade plan | `vilox catalog plan` | `plan` |
 | Apply a plan | `vilox catalog apply` | `apply` |
 
-Add, inspect, and remove the community source.
+Add and inspect the community source.
 
 ```sh
-vilox catalog source add \
+vilox catalog source add --workspace WORKSPACE_ID \
   --source-id vilox-community \
   --kind repository \
   --repository https://github.com/vilox-io/vilox-community.git \
@@ -150,14 +154,13 @@ vilox catalog source add \
   --directory . \
   --name "Vilox Community"
 
-vilox catalog sources
-vilox catalog source remove --source-id vilox-community
+vilox catalog sources --workspace WORKSPACE_ID
 ```
 
-List entries and inspect one entry. Replace `REVISION` with the actual value returned by `catalog list`.
+List entries and inspect one entry. Replace `REVISION` with the actual value returned by `catalog list --workspace WORKSPACE_ID`. `catalog get` can verify the current revision with it, and the plan below also uses it.
 
 ```sh
-vilox catalog list --source-id vilox-community
+vilox catalog list --workspace WORKSPACE_ID --source-id vilox-community
 vilox catalog list --workspace WORKSPACE_ID --source-id vilox-community --kind case
 vilox catalog get --workspace WORKSPACE_ID \
   --source-id vilox-community \
@@ -166,7 +169,7 @@ vilox catalog get --workspace WORKSPACE_ID \
   --revision REVISION
 ```
 
-Generate a plan for only the target case. The Engine adds dependencies automatically.
+To generate the install plan, submit only the target case and the Engine adds dependencies automatically in the current workspace. The package's `app.id` must match a logical application configured in that workspace.
 
 ```sh
 vilox catalog plan --workspace WORKSPACE_ID \
@@ -180,11 +183,18 @@ Save the returned `CatalogPlan` object as the value of the `plan` field in `appl
 vilox catalog apply --workspace WORKSPACE_ID --json @apply.json
 ```
 
+To stop synchronizing and remove the community source from the configuration, run:
+
+```sh
+vilox catalog source remove --workspace WORKSPACE_ID --source-id vilox-community
+```
+
 The MCP `source.add` arguments are shown below.
 
 ```json
 {
   "action": "source.add",
+  "workspaceId": "WORKSPACE_ID",
   "params": {
     "sourceId": "vilox-community",
     "kind": "repository",
@@ -196,42 +206,46 @@ The MCP `source.add` arguments are shown below.
 }
 ```
 
-The MCP `caseSource.set` action takes `workspaceId` at the top level.
+Every `vilox_catalog` action requires a workspace context, including `sources`, `source.add`, `list`, `get`, and `check`. When multiple workspaces are accessible, pass `workspaceId` at the top level of each call, or top-level `application` to resolve the owning workspace. With a sole accessible workspace, the Engine selects it automatically. The selector is not reused by the next request. `caseSource.get` and `caseSource.set` only read and write the current workspace's default publishing target. Replace `team-cases` with a source in that workspace that allows case publishing.
 
 ```json
 {
   "action": "caseSource.set",
   "workspaceId": "WORKSPACE_ID",
   "params": {
-    "sourceId": "vilox-community"
+    "sourceId": "team-cases"
   }
 }
 ```
 
-For `list`, `get`, `check`, `plan`, and `apply`, `params` uses the same JSON parameter names and shapes as the corresponding CLI call. For example, `plan` takes `items` and `bindings`, and `apply` takes the complete returned plan object as `params.plan`.
+For `list`, `get`, `check`, `plan`, and `apply`, `params` uses the same JSON parameter names and shapes as the corresponding CLI call. For example, `plan` takes `items` and `bindings`, and `apply` takes the complete returned plan object as `params.plan`. Every call still runs in the workspace selected for that call.
 
 ## Private repositories and publishing
 
 - Cloning and fetching use the credentials already configured for local Git, such as SSH keys and credential helpers. Vilox does not store a separate set of read credentials.
 - A source without `publish` is read-only. `gitlab` pushes directly when allowed and `gitlab-mr` always opens a merge request.
-- GitLab publishing credentials come from the workspace environment variable `GITLAB_TOKEN` or the Engine process environment. They are not written to the source configuration.
+- GitLab publishing credentials come from the current workspace's `GITLAB_TOKEN` environment variable or the Engine process environment. They are not written to the source configuration.
 - Sources that allow publishing list their publishable entry kinds in `publishes`. Read-only sources do not expose publishing permissions.
 
 ## Troubleshooting
 
 | Symptom | Cause and fix |
 | --- | --- |
-| The plugin marketplace or Resources tab is empty | No source supports that kind. Connect the community repository or add a repository under **扩展 → 来源**, then refresh. |
-| The Case packages tab is empty or reports an unbound workspace | No source supports cases, or the current workspace has no bound case source. Choose a `repository` or `case` source under **用例中心绑定**. |
+| The plugin marketplace, Case packages, or Resources tab is empty | The current workspace has no source for that kind. For case packages, none of the entries may match the workspace's logical applications. Connect the community repository or add a repository under **扩展 → 来源** and refresh. For case packages, also configure a logical application with a matching `appId` and platform package IDs under **设置 → 工作区与应用**. |
 | A source is labeled **不可达** (Unreachable) | Check the repository URL, ref, directory, and local Git credentials. The `error` field from `catalog sources` contains the specific reason. |
 | A source reports **N 个条目异常** (N invalid entries) | The source is readable, but individual entry manifests or directories are invalid. Inspect `problems` for paths and reasons, fix them, and synchronize again. Other entries remain usable. |
-| `CATALOG_SOURCE_DUPLICATE` | The `sourceId` is duplicated, or the same repository and ref is already configured as another source. Use one `repository` source for that repository. |
-| `CATALOG_CASE_SOURCE_KIND_INVALID` | The selected source only supports plugins or resources. Choose a `repository` or `case` source. |
-| `CATALOG_PLAN_STALE` or `CATALOG_PLAN_INCOMPLETE` | The source or workspace changed after preview, or the submitted plan is missing resolved dependencies. Generate a new plan and apply it again. |
+| `CATALOG_SOURCE_DUPLICATE` | The `sourceId` is duplicated in the current workspace, or the same repository and ref is already configured as another source. Use one `repository` source for that repository. |
+| `CATALOG_CASE_SOURCE_KIND_INVALID` | The default publishing target does not support cases. Choose a `repository` or `case` source. |
+| `CATALOG_CASE_SOURCE_NOT_FOUND` | The default publishing target refers to a source that is not configured in the current workspace. Check the source ID, or pass an empty `sourceId` to clear the default. |
+| `PUBLISH_TARGET_SOURCE_REQUIRED` | No explicit target was selected and the current workspace has no default publishing target. Choose a source that allows case publishing. |
+| `PUBLISH_TARGET_SOURCE_NOT_FOUND` | The publishing target does not exist, does not support case publishing, or does not allow publishing. |
+| `CATALOG_CASE_APP_MISMATCH` | The case package's `app` declaration does not match the current workspace's logical applications. Configure the matching `appId` and platform package IDs under **设置 → 工作区与应用**, or use a case package that matches the workspace. |
+| `CATALOG_PLAN_STALE` or `CATALOG_PLAN_INCOMPLETE` | The source or the current workspace's selection changed after preview, or the submitted plan is missing resolved dependencies. Generate a new plan and apply it again. |
+| `CATALOG_DEPENDENT_CASE_REQUIRES_UPDATE` | A dependency change affects another selected case in the workspace that needs a new catalog revision. Include that case update in the plan. |
 | Dependency installation fails | Check `CATALOG_ENTRY_MISSING`, `CATALOG_DEPENDENCY_VERSION_CONFLICT`, `CATALOG_ACTION_MISSING`, `CATALOG_DEPENDENCY_CYCLE`, and the install preview for the specific failure. |
 
 ## Related documentation
 
 - [Extension model](extension-model.md) describes extension entries, dependency resolution, resource policies, and publishing rules.
 - [Quickstart](quickstart.en.md) walks through installing and running a case from the community repository.
-- [CLI and MCP](cli-and-mcp.md) documents shared command parameters, workspaces, and MCP setup.
+- [CLI and MCP](cli-and-mcp.md) documents shared command parameters, workspace selection, and MCP setup.

@@ -13,9 +13,9 @@ vilox web open
 
 `command -v vilox` 应指向安装器放在 `$VILOX_BIN` 或 `$HOME/.local/bin` 中的受管启动器。
 `vilox version` 显示 `version`（CLI）、`runtime.version` 和 `runtime.buildId`。`vilox web open` 在浏览器中打开 Studio。
-本文档跟随 `main` 更新，安装器会取得最新公开稳定版，版本专属步骤见对应发布标签。
+本文档跟随 `main`，包含下一版本尚未发布的改动。当前最新公开稳定版为 `v0.3.0`，稳定安装请按该发布标签查阅本文档。下文的 `workspace create --app-id`、多应用工作区和按工作区隔离的扩展流程需要 `main` 构建（见[源码构建](../README.zh-CN.md#源码构建)）。
 
-[Vilox Lab](https://github.com/vilox-io/vilox-lab) 独立分发。已有示例可以继续运行，删除后不会随 Vilox 升级重新安装。
+[Vilox Lab](https://github.com/vilox-io/vilox-lab) 位于独立仓库并独立发布。`main` 的发布流程不再捆绑 Lab App、用例或 Lab 工作区；已发布的 `v0.3.0` 早于这次拆分，仍包含旧版随包示例。`main` 的开发构建可用 `--example-workspace DIR` 选择附带离线昵称示例，`main` 的发布构建不包含该可选示例。
 
 升级或迁移已有安装，见[升级说明](../README.zh-CN.md#升级)。
 
@@ -35,7 +35,17 @@ vilox web open
 
 ## 运行示例
 
-按 [Lab 指南](https://github.com/vilox-io/vilox-lab#run-cases) 注册独立项目并运行用例。已安装的离线示例可以从原 Lab 工作区运行。昵称断言应显示 `Nickname: Vilox`。也可以直接[预览报告截图](../studio/public/lab-nickname.jpg)。
+从 [Lab 发布页](https://github.com/vilox-io/vilox-lab/releases/latest) 下载与模拟器对应的 `android`、`ios` 或 `harmony` 压缩包。解压到准备长期保留的目录，在含有 `example.json` 的目录执行以下命令。
+
+```sh
+vilox workspace create --root "$PWD" --name Lab --app-id lab \
+  --apps "$(python3 -c 'import json; print(json.dumps(json.load(open("example.json"))["apps"]))')"
+vilox web open
+```
+
+在 Studio 左上角选择 **Lab**，进入 **用例**，打开 `cases/first-run.vilox.ts`，选择对应模拟器并运行。打开运行结果，检查昵称断言和截图。
+
+按 [Lab 指南](https://github.com/vilox-io/vilox-lab#run-cases) 克隆并登记独立项目，再运行参考用例和验收套件。昵称断言应显示 `Nickname: Vilox`；也可以直接[预览报告截图](../studio/public/lab-nickname.jpg)。由旧版安装或开发构建创建的 Lab 或示例工作区会保留在原处，移除后不会重新创建。
 
 ## 使用自己的 App
 
@@ -43,7 +53,9 @@ vilox web open
 
 在 Studio 左上角工作区菜单选择或新建工作区。新建时选择「托管工作区」可让 Vilox 创建目录，选择「已有目录」可直接登记本地项目。
 
-打开 **设置 → 工作区与应用**，在「当前工作区的应用」中添加或编辑应用：填写应用名称、逻辑应用标识 `appId` 和 Android、iOS、HarmonyOS 包名，也可按真机或模拟器分别覆盖。一个工作区可包含多个逻辑应用。「添加应用」只更新当前工作区，不会新建工作区或移动目录。扩展源、工作区选用与启用的插件、插件设置、资源、用例、会话、模型配置、环境变量和凭据按工作区隔离。共享账号保存在本机账号库，绑定到工作区后生效。
+打开 **设置 → 工作区与应用**，在「当前工作区的应用」中添加或编辑应用：填写应用名称、逻辑应用标识 `appId` 和 Android、iOS、HarmonyOS 包名，也可按真机或模拟器分别覆盖。一个工作区可包含主应用（`appId` 与 `apps`）以及 `applications[]` 中的附加应用。每个已配置应用使用逻辑标识，并与各平台包名或 Bundle ID 分开保存；`android:physical`、`ios:simulator` 这类 `platform:runtimeKind` 目标可覆盖平台默认包名。附加应用必须有名称、唯一逻辑标识和至少一个平台包名。「添加应用」只更新当前工作区，不会新建工作区或移动目录。Studio 会拒绝同一工作区内的重复逻辑标识，以及同一平台上的重复包名或 Bundle ID。
+
+扩展源、工作区选用与启用的插件、插件设置、资源、用例、会话、模型配置、环境变量和凭据按工作区隔离。共享账号保存在本机账号库，绑定到工作区后生效。Studio 正常启动时会恢复上次选择的工作区；URL 显式指定其他工作区时则打开该工作区。
 
 也可以改用下面的 CLI 流程。CLI 用 `workspaceId` 选择工作区，用 `appId` 标识工作区内的逻辑应用。
 
@@ -60,6 +72,13 @@ vilox device list
 ```
 
 这里的 `--app-id demo` 设置主应用的逻辑标识。它和各平台包名分开保存。
+
+要在同一工作区内添加另一个逻辑应用，请先替换下方示例中的应用标识、名称和包名，再传入完整的 `applications` 列表。该更新会整体替换列表，需要保留的其他附加应用也要一并传入。
+
+```sh
+vilox --workspace WORKSPACE_ID workspace update \
+  --applications '[{"id":"demo-admin","name":"Demo Admin","targets":{"android":"com.example.demo.admin"}}]'
+```
 
 ### 准备设备并安装 APK
 
@@ -103,6 +122,13 @@ vilox case check --path cases/example.vilox.ts
 vilox run start --cases '["cases/example.vilox.ts"]' --device-ids '["DEVICE_ID"]' --wait
 ```
 
+同一文件可以注册多个 `test()`。只传文件路径会运行其中所有已注册测试；要只跑一个测试，请先列出收集结果，再把返回的 `path` 与 `testId` 拼成 `path#testId`。`testId` 由 Worker 分配，报告、定位失败和复跑沿用同一个 `caseId`。
+
+```sh
+vilox case list --collect
+vilox run start --cases '["cases/example.vilox.ts#TEST_ID"]' --device-ids '["DEVICE_ID"]' --wait
+```
+
 ### 查看结果
 
 `result.status` 是整个运行的状态。顶层 `matrix` 按“一个用例 × 一台设备”聚合，用 `attempts`、`passedAttempts` 和 `status` 查看一格的结论。`result.cells` 保存每次执行的原始结果，同一格的执行历史不会被后一次覆盖。在 Studio 切换到 `demo` 工作区并打开 **运行** 页，用 `result.runId` 找到本次记录。运行记录会标明所属逻辑应用。
@@ -140,7 +166,9 @@ vilox run import --workspace TARGET_WORKSPACE_ID --file path/to/run.vilox.zip
 
 ## 管理工作区、应用与运行记录
 
-在 Studio 左上角工作区菜单可以切换工作区、新建工作区或进入「管理工作区」。新建时选择「托管工作区」可让 Vilox 创建目录，选择「已有目录」可直接登记本地项目。**设置 → 工作区与应用** 的「工作区」区域列出全部工作区并在其间切换，「当前工作区的应用」区域用于添加或编辑逻辑应用并配置 `appId` 和平台包名。除内置 Lab 示例外，至少保留一个工作区。
+在 Studio 左上角工作区菜单可以切换工作区、新建工作区或进入「管理工作区」。新建时选择「托管工作区」可让 Vilox 创建目录，选择「已有目录」可直接登记本地项目。**设置 → 工作区与应用** 的「工作区」区域列出全部工作区并在其间切换，「当前工作区的应用」区域用于添加或编辑逻辑应用并配置 `appId` 和平台包名。
+
+首次初始化时，Vilox 会创建默认的本机工作区；如果开发构建附带示例，则创建示例工作区。Studio 正常启动时会恢复上次选择的工作区，URL 显式指定工作区时则打开该工作区。普通工作区在只剩一个时不能移除；只有构建附带的示例工作区在作为唯一工作区时可以移除，移除后不会重新创建。
 
 移除工作区前核对工作区名称、路径、用例文件和运行数量。普通移除会清除工作区登记及该工作区的 Vilox 私有配置，包括应用配置、插件选择与设置、会话、模型配置、工作区环境变量与凭据、扩展源状态和抓包范围。本机账号库中的共享插件账号保留。目录中的项目文件、用例、Mock 与运行归档会保留，但不再受自动清理管理。托管工作区还可选择彻底删除目录，包含其中所有用例、Mock、收藏的运行及其他文件。外部目录不会被 Vilox 删除。移除附加应用只会从当前工作区的应用列表中移除该应用，工作区目录、用例、Mock、运行记录、插件和抓包范围都会保留。
 
@@ -152,7 +180,7 @@ vilox workspace export --workspace-id WORKSPACE_ID
 vilox workspace import --path /absolute/path/to/export.vilox-workspace.zip --name demo-copy
 ```
 
-CLI 的 `workspace` 命令管理的是工作区。`WORKSPACE_ID` 是工作区标识，取自 `workspace create` 或 `workspace list` 的返回。一个工作区可包含多个逻辑应用，用各自的 `appId` 区分，并分别保存各平台包名。每个工作区独立保存扩展源、工作区选用的插件与插件设置、资源、用例、会话、模型配置、环境变量与凭据以及运行归档。共享插件账号仍保存在本机账号库并显式绑定到工作区。导出的工作区包（`.vilox-workspace.zip`）包含工作区名称、逻辑应用与平台包名、`vilox.config.ts`、`.vilox.ts` 用例、Mock、这些文件引用的相对依赖，以及工作区捕获范围等配置。它不包含运行归档、扩展源配置、插件选择、资源挂载、模型、环境变量、凭据或签名材料。到新机器后要重新接入扩展源并配置插件选择、资源挂载、环境变量和密钥、模型、签名材料及本地应用包。要搬迁某次运行的证据，请使用前面的 `run export` 导入目标工作区。
+CLI 的 `workspace` 命令管理的是工作区。`WORKSPACE_ID` 是工作区标识，取自 `workspace create` 或 `workspace list` 的返回。一个工作区可包含主应用（`appId` 与 `apps`）以及 `applications[]` 中的附加应用；每个应用使用逻辑标识并独立保存各平台包名。每个工作区独立保存扩展源、工作区选用的插件与插件设置、资源、用例、会话、模型配置、环境变量与凭据以及运行归档。共享插件账号仍保存在本机账号库并显式绑定到工作区。导出的工作区包（`.vilox-workspace.zip`）包含工作区名称、逻辑应用与平台包名、`vilox.config.ts`、`.vilox.ts` 用例、Mock、这些文件引用的相对依赖，以及工作区捕获范围等配置。它不包含运行归档、扩展源配置、插件选择、资源挂载、模型、环境变量、凭据或签名材料。到新机器后要重新接入扩展源并配置插件选择、资源挂载、环境变量和密钥、模型、签名材料及本地应用包。要搬迁某次运行的证据，请使用前面的 `run export` 导入目标工作区。
 
 Studio 的 **运行** 页显示当前工作区中所有逻辑应用的运行记录。点击设备列头查看进度、阶段用时和慢用例。点击「耗时」可比较设备，点击「趋势」可查看历史波动。运行历史的「管理」支持筛选、收藏和批量删除。收藏可防止自动清理，在取消收藏后才可单独删除该运行。用 CLI 管理某个工作区的运行时，把该工作区的 `workspaceId` 传给 `--workspace`。
 
@@ -166,7 +194,7 @@ vilox device groups --action list
 
 ## 使用真机
 
-真机需单独[连接并准备设备](devices.md)。发布包中的真机执行器在本机加签，Lab 真机包按独立项目的说明准备。
+真机需单独[连接并准备设备](devices.md)。发布包中的真机执行器在本机加签，Lab 真机包按独立项目的说明准备。开发构建通过 `--example-workspace` 附带的可选示例只包含模拟器 Lab App，不随 `main` 的发布构建一起提供。
 
 - Android 使用 JDK 和 Android SDK Build Tools 签名，后续覆盖安装复用本机密钥。
 - iPhone 需要 Apple 开发证书，以及与你的 Runner Bundle ID 匹配且覆盖目标 iPhone 的开发描述文件。
@@ -176,17 +204,17 @@ vilox device groups --action list
 
 ## 社区示例与扩展源
 
-[vilox-io/vilox-community](https://github.com/vilox-io/vilox-community) 是一个统一的扩展仓库，提供 `json-tools` 插件、三个面向 `dev.vilox.lab` 的用例包，以及 `sample-users` 资源。
+[vilox-io/vilox-community](https://github.com/vilox-io/vilox-community) 是一个统一的扩展仓库，提供 `json-tools` 插件、三个面向 Lab 应用的参考用例包（逻辑标识 `lab`，各平台包名 `dev.vilox.lab`），以及 `sample-users` 资源。
 可先阅读[Unicode 昵称输入](https://github.com/vilox-io/vilox-community/tree/main/cases/lab-login-unicode)和[确认弹窗](https://github.com/vilox-io/vilox-community/tree/main/cases/lab-overlay-dialog)。[数据集登录](https://github.com/vilox-io/vilox-community/tree/main/cases/lab-dataset-login)声明了对 `sample-users` 的相对资源依赖。
 
-Studio 的 **「扩展」** 页包含 **「插件」**、**「用例包」**、**「资源」**、**「来源」** 四个标签，显示当前工作区的可用条目和安装状态。切换到 **Lab** 工作区后，打开 **「扩展 → 来源」**，点击 **「接入 Vilox 社区」**。Studio 只添加或复用一个只读 `repository` 源，ID 为 `vilox-community`，仓库为 `https://github.com/vilox-io/vilox-community.git`，跟踪 `main`，并从仓库根目录同时发现 `plugins/`、`cases/` 和 `assets/`。
+Studio 的 **「扩展」** 页包含 **「插件」**、**「用例包」**、**「资源」**、**「来源」** 四个标签，显示当前工作区的可用条目和安装状态。切换到已配置 Lab 应用的工作区后，打开 **「扩展 → 来源」**，点击 **「接入 Vilox 社区」**。Studio 只添加或复用一个只读 `repository` 源，ID 为 `vilox-community`，仓库为 `https://github.com/vilox-io/vilox-community.git`，跟踪 `main`，并从仓库根目录同时发现 `plugins/`、`cases/` 和 `assets/`。
 
-- 扩展源按工作区独立保存。接入只修改当前工作区的源配置，不创建其他工作区的源，也不会修改当前工作区的默认发布目标。一个 `repository` 源即可同时发现插件、用例包和资源。添加一次后，这些条目出现在当前工作区的对应标签中。用例包还须 `case.json` 的 `app.id` 匹配当前工作区已配置的逻辑应用。切换工作区后，使用的是该工作区自己的源和安装状态。安装插件、安装用例包或挂载资源也只更新当前工作区。
-- 在 **「扩展 → 用例包」** 中浏览当前工作区已配置源中的用例包。社区用例清单声明 `app.id` 为 `dev.vilox.lab`，Lab 示例工作区的应用配置与该目标匹配。安装预览会由 Engine 递归展开相对依赖。安装 `lab-dataset-login` 时会自动规划并挂载 `sample-users` 资源，无需单独安装资源或手工绑定。
+- 扩展源按工作区独立保存。接入只修改当前工作区的源配置，不创建其他工作区的源，也不会修改当前工作区的默认发布目标。一个 `repository` 源即可同时发现插件、用例包和资源。添加一次后，这些条目出现在当前工作区的对应标签中。切换工作区后，使用的是该工作区自己的源和安装状态。安装插件、安装用例包或挂载资源也只更新当前工作区。
+- 在 **「扩展 → 用例包」** 中浏览当前工作区已配置源中的用例包。用例包按 `case.json` 的 `app.id` 匹配当前工作区的逻辑应用标识。社区包声明 `app.id` 为 `lab`，与 Lab 应用的标准逻辑标识一致。为 Lab 应用使用逻辑标识 `lab`，并将 Android、iOS、HarmonyOS 包名或 Bundle ID 设为 `dev.vilox.lab`；真正安装到设备的包名或 Bundle ID 取自该应用的各平台目标。安装预览会由 Engine 递归展开相对依赖。安装 `lab-dataset-login` 时会自动规划并挂载 `sample-users` 资源，无需单独安装资源或手工绑定。
 - `json-tools` 在 **「扩展 → 插件 → 插件市场」** 中安装到当前工作区。`sample-users` 也可以在 **「扩展 → 资源」** 中查看，或挂载到当前工作区。
 - 默认发布目标按工作区保存。`catalog.caseSource.get/set`（CLI 为 `vilox catalog case-source get/set`）只读写当前工作区的这个默认目标，可在 **「扩展 → 来源 → 用例发布」** 设置或清除，不决定浏览和安装。发布用例时，可显式选择当前工作区中其他允许发布用例的源。
 
-同样的接入可以通过 CLI 完成。下面的 `--kind repository` 会同时扫描一个仓库或本机路径中的插件、用例和资源。把 `WORKSPACE_ID` 换成 Lab 工作区的 `workspaceId`（可由 `vilox workspace list` 查看）。这条命令只修改该工作区，且不会修改默认发布目标。
+同样的接入可以通过 CLI 完成。下面的 `--kind repository` 会同时扫描一个仓库或本机路径中的插件、用例和资源。把 `WORKSPACE_ID` 换成目标工作区的 `workspaceId`（可由 `vilox workspace list` 查看）。这条命令只修改该工作区，且不会修改默认发布目标。
 
 ```sh
 vilox catalog source add --workspace WORKSPACE_ID \
@@ -198,9 +226,9 @@ vilox catalog source add --workspace WORKSPACE_ID \
 vilox catalog sources --workspace WORKSPACE_ID
 ```
 
-MCP 使用同一个 `vilox_catalog` 工具。所有 `catalog.*` 动作都需要工作区上下文。有多个可访问工作区时，每次调用在顶层传 `workspaceId`（也可用 `application` 解析所属工作区）。只有一个可访问工作区时 Engine 会自动选中它。选择不会沿用到下一次请求，`source.add` 也一样。`plugin.*` 中只有本机共享账号库管理 `plugin.account.list`、`plugin.account.save`、`plugin.account.remove` 可省略工作区，这三个动作与 `plugin.account.bind` 均不在 `vilox_plugin` MCP 工具中。`plugin.account.bind` 以及 `vilox_plugin` 暴露的各插件动作都需要工作区。浏览、依赖展开、检查更新和安装计划的完整 CLI 与 MCP 对照见[扩展源与安装计划](catalog-sources.md)。
+MCP 使用同一个 `vilox_catalog` 工具。所有 `catalog.*` 动作都需要工作区上下文。有多个可访问工作区时，每次调用在顶层传 `workspaceId`（也可用 `application` 解析所属工作区）。只有一个可访问工作区时 Engine 会自动选中它。选择不会沿用到下一次请求，`source.add` 也一样。所有插件操作都需要工作区。账号保存在本机，账号字段由当前工作区选用的插件版本决定。通过 Studio 或 CLI 管理和绑定账号。浏览、依赖展开、检查更新和安装计划的完整 CLI 与 MCP 对照见[扩展源与安装计划](catalog-sources.md)。
 
-v0.0.9 及更早版本请使用对应发布标签中的说明。
+v0.3.0 及更早版本请使用对应发布标签中的说明。
 
 ## 操作教程与帮助
 

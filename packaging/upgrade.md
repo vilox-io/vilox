@@ -148,6 +148,59 @@ An Engine first started with a custom `--state DIR` creates its default workspac
 in `DIR/local`. To use an existing project with that state directory, register
 the project explicitly.
 
+## Upgrade from 0.3
+
+Vilox 0.4 changes catalog sources, plugin registration, and case dependency
+manifests. Upgrading the runtime does not migrate those records or rewrite existing
+workspace files, case files, or old run directories. Keep or archive the files you
+need; run retention still applies to unpinned finished runs.
+
+Bring each workspace forward explicitly:
+
+1. Re-add catalog sources in each workspace. Version 0.3 stored sources once for
+   the machine, while version 0.4 stores them per workspace and does not import
+   the old source list. Re-add the required sources with
+   `vilox catalog source add --workspace WORKSPACE_ID ...` (`catalog.source.add`).
+2. Select plugins for the workspace again. Version 0.3 plugin registrations do
+   not contain the immutable package digest required by 0.4, so those records
+   cannot be selected or verified until 0.4 packages are installed. Install or
+   select plugins from the workspace's configured sources or a local package, then
+   enable the versions that workspace should use. If you must reinstall a version
+   recorded only in the 0.3 registry, stop the Engine and move the legacy `plugins/`
+   directory aside as a backup before reapplying the plugin plan. With the default
+   state layout this directory is
+   `$HOME/Library/Application Support/dev.vilox.studio/plugins`; with `--state` it
+   is `<state>/plugins`.
+3. Update each case manifest and explicitly approve a fresh case plan. In
+   `case.json`, replace dependency `entryId` with `id` and express compatibility
+   with a semantic `version` range instead of the old exact `revision` dependency.
+   Keep `revision` only when an exact catalog revision pin is intended. Add or
+   refresh the source containing the updated package, generate a new `catalog.plan`,
+   and apply it for each affected case so Vilox installs the updated manifest and
+   files and records the new dependency lock. If a plan would overwrite local edits,
+   it reports a `case-file-conflict`; preserve or reconcile those files before
+   applying the plan.
+
+For example, a 0.3 plugin dependency that used `entryId` and an exact `revision`
+becomes a version range in 0.4:
+
+```json
+{
+  "kind": "plugin",
+  "id": "json-tools",
+  "version": ">=1.0.0 <2.0.0",
+  "actions": ["json.merge"]
+}
+```
+
+For each 0.4 run, `bindings.json` `cases[].revision` is the catalog install
+baseline. The executed case bytes and Worker snapshot are frozen separately under
+`runs/<runId>/inputs/`. Runs created by 0.3 that lack that archive cannot use
+`mode: reproduce` and fail with `RUN_REPRODUCE_INPUTS_UNAVAILABLE`; after
+reconfiguring the workspace, use `mode: current` to create a new run from the
+retained files. Reproduction also requires matching 0.4 plugin package files with
+recorded package digests.
+
 ## Migrate a development runtime
 
 An existing runtime that was signed with a development certificate cannot be replaced by

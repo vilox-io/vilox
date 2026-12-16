@@ -8,7 +8,7 @@
 
 在模拟器或真机上运行 TypeScript 用例。在 Studio 点开断言，对照期望值、实际值和同一步的截图与界面树。
 
-[English](README.md) · [安装](#安装发布版) · [离线 Lab](#运行-lab-示例) · [首条用例](#使用自己的-app) · [运行证据](#studio-运行结果) · [CI](#ci) · [文档](docs/index.md)
+[English](README.md) · [安装](#安装发布版) · [Lab 示例](#运行-lab-示例) · [首条用例](#使用自己的-app) · [运行证据](#studio-运行结果) · [CI](#ci) · [文档](docs/index.md)
 
 </div>
 
@@ -17,9 +17,10 @@
 ## 安装发布版
 
 [安装器](scripts/install.sh)在配备 **Apple 芯片的 Mac** 上下载并验证 [GitHub 最新正式包](https://github.com/vilox-io/vilox/releases)。
-本文档跟随 `main` 更新，请按发布标签查看与所用版本对应的文档。
 安装器需要 **OpenSSL 3** 或更新版本。若 `PATH` 中没有，先从 [brew.sh](https://brew.sh) 安装 Homebrew，
 再执行以下命令。已有 OpenSSL 3 时从 `curl` 开始。
+
+**版本状态。** 本文档跟随 `main`，包含下一版本尚未发布的改动。当前最新公开稳定版为 `v0.3.0`，尚不包含下文的多应用工作区、记忆工作区选择或统一扩展源。使用正式发布版时，请按对应发布标签查阅文档；要运行下文的 `main` 流程，请[从源码构建](#源码构建)生成开发候选包。
 
 已有旧版 CLI 时，请先阅读[升级说明](#升级)。
 
@@ -38,7 +39,9 @@ vilox web open
 
 ## 快速开始
 
-运行可选的 Lab 示例，**任选一个平台**，在 Mac 上装好对应工具并启动一台模拟器。下表的系统镜像要求适用于 Lab App 和执行器。
+下面的流程使用 `main` 上尚未发布的命令集。稳定版 `v0.3.0` 用户请按该发布标签中的 README 和教程操作。
+
+若要按独立的 Lab 指南运行示例，**任选一个平台**，在 Mac 上装好对应工具并启动一台模拟器。下表的工具和系统镜像要求同样适用于 Vilox 执行器。
 
 | 平台 | 本机工具 | Lab 模拟器 |
 | --- | --- | --- |
@@ -50,15 +53,19 @@ vilox web open
 
 ### 运行 Lab 示例
 
-[Vilox Lab](https://github.com/vilox-io/vilox-lab#run-cases) 独立分发，提供三端示例 App、测试后端与完整用例。已有 Lab 工作区可继续使用。移除后，重启或升级 Vilox 都不会自动添加。
+从 [Lab 发布页](https://github.com/vilox-io/vilox-lab/releases/latest) 下载对应模拟器的示例包，按[快速开始](docs/quickstart.md#运行示例)运行内置用例。
 
-如果本机已有离线示例，在 Studio 选择 Lab，使用模拟器运行[昵称用例](https://github.com/vilox-io/vilox-lab/blob/main/example/first-run.ts)，检查期望值和实际值是否均为 `Nickname: Vilox`。没有设备时可以先看[示例截图](studio/public/lab-nickname.jpg)。
+[Vilox Lab](https://github.com/vilox-io/vilox-lab) 位于独立仓库并独立发布。`main` 的发布流程不再捆绑参考 Android、iOS 和 HarmonyOS App、对应用例或 Lab 工作区；已发布的 `v0.3.0` 早于这次拆分，仍包含旧版随包示例。
+
+`main` 的开发构建可通过 `--example-workspace DIR` 选择附带离线昵称示例（见[源码构建](#源码构建)）。要运行完整的源码 Lab，请克隆独立仓库并按[运行指南](https://github.com/vilox-io/vilox-lab#run-cases)登记该目录、运行验收套件。[昵称用例](https://github.com/vilox-io/vilox-lab/blob/main/example/first-run.ts)的期望值为 `Nickname: Vilox`；没有设备时也可以先看[示例截图](studio/public/lab-nickname.jpg)。
+
+由旧版安装或开发构建创建的 Lab 或示例工作区会保留在原处。移除后，即使重启或升级 Vilox 也不会重新创建。
 
 ## 使用自己的 App
 
 用 Android 模拟器和一个调试 APK 跑首条用例。在 Studio 左上角工作区菜单选择或新建工作区。新建时选择「托管工作区」可让 Vilox 创建目录，选择「已有目录」可直接登记本地项目。
 
-打开 **设置 → 工作区与应用** 管理当前工作区及其应用。一个工作区可包含多个逻辑应用，每个应用用逻辑标识 `appId` 区分，并分别配置 Android、iOS、HarmonyOS 包名（可为真机和模拟器单独覆盖）。「添加应用」只更新当前工作区，不会新建工作区或移动目录。扩展源、工作区选用与启用的插件、插件设置、资源、用例、会话、模型配置、环境变量和凭据按工作区隔离。共享账号保存在本机账号库，绑定到工作区后生效。
+打开 **设置 → 工作区与应用** 管理当前工作区及其应用。一个工作区可包含主应用（`appId` 与 `apps`），也可在 `applications[]` 中保存附加应用。每个已配置应用使用逻辑应用标识，与 Android 包名、iOS Bundle ID、HarmonyOS 包名分开保存；`android:physical`、`ios:simulator` 这类 `platform:runtimeKind` 目标可覆盖平台默认包名。附加应用必须有名称、唯一逻辑标识和至少一个平台包名。「添加应用」只更新当前工作区，不会新建工作区或移动目录。Studio 会拒绝同一工作区内的重复逻辑标识，以及同一平台上的重复包名或 Bundle ID。Studio 正常启动时会恢复上次选择的工作区；URL 显式指定其他工作区时则打开该工作区。扩展源、工作区选用与启用的插件、插件设置、资源、用例、会话、模型配置、环境变量和凭据按工作区隔离。共享账号保存在本机账号库，绑定到工作区后生效。
 
 也可以改用下面的 CLI 流程。它创建工作区并返回 `workspaceId`，后续用它选择工作区。将下方 APK 源路径换成实际路径，在同一终端复制 APK。
 
@@ -75,6 +82,13 @@ vilox device list
 export VILOX_WORKSPACE=WORKSPACE_ID
 vilox workspace update --apps '{"android":"com.example.app"}'
 vilox device prepare --device-id DEVICE_ID
+```
+
+要在同一工作区内添加另一个逻辑应用，请先替换下方示例中的应用标识、名称和包名，再传入完整的 `applications` 列表。`workspace update` 会整体替换该列表，需要保留的其他附加应用也要一并传入。
+
+```sh
+vilox --workspace WORKSPACE_ID workspace update \
+  --applications '[{"id":"demo-admin","name":"Demo Admin","targets":{"android":"com.example.demo.admin"}}]'
 ```
 
 准备结果为 `"ok": true` 后，用工作区目录内的相对路径安装 APK。
@@ -99,6 +113,13 @@ test('Shows the home screen', { timeoutMs: 60000 }, async ctx => {
 
 ```sh
 vilox run start --cases '["cases/example.vilox.ts"]' --device-ids '["DEVICE_ID"]' --wait
+```
+
+同一文件可以注册多个 `test()`。只传文件路径会运行其中所有已注册测试；要只跑一个测试，请先收集测试，再把返回的 `path` 与 `testId` 拼成 `path#testId`。`testId` 由 Worker 分配，报告和复跑沿用同一个 `caseId`。
+
+```sh
+vilox case list --collect
+vilox run start --cases '["cases/example.vilox.ts#TEST_ID"]' --device-ids '["DEVICE_ID"]' --wait
 ```
 
 ### 使用真机
@@ -139,17 +160,17 @@ vilox run start --cases '["cases/example.vilox.ts"]' --device-ids '["DEVICE_ID"]
 
 0.2.0 之前记录的运行使用 `captureCleanupErrors`，其 `matrix` 也没有上述 `attempts` 和 `passedAttempts` 聚合字段。处理这些运行记录时，请沿用对应发布标签中的工作流。[工作流示例](.github/examples)使用已登记的工作区 ID。用例按项目运行时，填写 `vilox.config.ts` 中的项目名。
 
-参与 Vilox 开发时，[PR CI](.github/workflows/ci.yml) 检查仓库布局、契约、Engine、Worker 和 Studio。[发布工作流](.github/workflows/release.yml)在配备 Apple 芯片的运行节点构建完整发布包。另见[本地检查](CONTRIBUTING.md#local-checks)和[设备验收](CONTRIBUTING.md#verify-device-behavior)。
+参与 Vilox 开发时，[PR CI](.github/workflows/ci.yml) 检查仓库布局、契约、Engine、Worker 和 Studio。[发布工作流](.github/workflows/release.yml)在配备 Apple 芯片的运行节点构建 Runtime 发布载荷；Lab 从独立仓库发布。另见[本地检查](CONTRIBUTING.md#local-checks)和[设备验收](CONTRIBUTING.md#verify-device-behavior)。
 
 ## 社区示例
 
-公开社区仓 [vilox-io/vilox-community](https://github.com/vilox-io/vilox-community) 有三条针对 Lab App（`dev.vilox.lab`）的用例。
+公开社区仓 [vilox-io/vilox-community](https://github.com/vilox-io/vilox-community) 有三条针对 Lab 应用的参考用例，逻辑标识为 `lab`，各平台包名为 `dev.vilox.lab`。
 
 - [Unicode 输入](https://github.com/vilox-io/vilox-community/tree/main/cases/lab-login-unicode)验证含中文和表情的昵称能否准确回显。
 - [弹窗交互](https://github.com/vilox-io/vilox-community/tree/main/cases/lab-overlay-dialog)定位对话框并检查确认结果。
 - [数据集登录](https://github.com/vilox-io/vilox-community/tree/main/cases/lab-dataset-login)从 `sample-users` 资源读取昵称。
 
-在 Studio 切换到 **Lab** 工作区，打开「扩展 → 来源」，点击「接入 Vilox 社区」。扩展源、插件选用、已安装用例包和资源挂载均按工作区隔离。接入只添加或复用当前工作区的只读 `repository` 源，不会修改当前工作区的默认发布目标。同一个源即可同时发现插件、用例包和资源。进入「用例包」后，用例包按 `case.json` 的 `app.id` 匹配当前工作区已配置的逻辑应用。每个应用的各平台包名决定对应平台上的目标。社区用例面向 `dev.vilox.lab`，Lab 示例工作区的应用配置与该目标匹配。安装 `json-tools`、安装用例包或挂载 `sample-users` 只更新当前工作区。安装数据集登录示例时，安装计划会自动包含 `sample-users`。`catalog.caseSource.get/set` 只读写当前工作区的默认用例发布目标。发布用例包时，可在当前工作区中显式选择其他允许发布用例的源。
+在 Studio 切换到已配置 Lab 应用的工作区，打开「扩展 → 来源」，点击「接入 Vilox 社区」。扩展源、插件选用与设置、已安装用例包和资源挂载均按工作区隔离。接入只添加或复用当前工作区的只读 `repository` 源，不会修改当前工作区的默认发布目标。同一个源即可同时发现插件、用例包和资源。进入「用例包」后，用例包按 `case.json` 的 `app.id` 匹配当前工作区的逻辑应用标识。社区包声明 `app.id` 为 `lab`，与 Lab 应用的标准逻辑标识一致。为 Lab 应用使用逻辑标识 `lab`，并将 Android、iOS、HarmonyOS 包名或 Bundle ID 设为 `dev.vilox.lab`；真正安装到设备的包名或 Bundle ID 取自该应用的各平台目标。安装 `json-tools`、安装用例包或挂载 `sample-users` 只更新当前工作区。安装数据集登录示例时，安装计划会自动包含 `sample-users`。`catalog.caseSource.get/set` 只读写当前工作区的默认用例发布目标。发布用例包时，可在当前工作区中显式选择其他允许发布用例的源。
 来源布局与安装规则见[扩展模型](docs/extension-model.md)。
 
 ## 抓包与 Mock
@@ -161,7 +182,7 @@ vilox run start --cases '["cases/example.vilox.ts"]' --device-ids '["DEVICE_ID"]
 
 ## 文档
 
-- [操作教程](docs/quickstart.md) · [录制与编写用例](docs/writing-cases.md) · [抓包与 Mock](docs/capture-and-mock.md) · [文档索引](docs/index.md)
+- [操作教程](docs/quickstart.md)（[English](docs/quickstart.en.md)） · [录制与编写用例](docs/writing-cases.md) · [抓包与 Mock](docs/capture-and-mock.md) · [文档索引](docs/index.md)
 - [CLI 和 MCP](docs/cli-and-mcp.md) · [接口参考](contracts/generated/operations.md) · [仓库结构](docs/repository-layout.md)
 - [常见问题与错误码](docs/troubleshooting.md) · [GitHub Issues](https://github.com/vilox-io/vilox/issues)
 
@@ -215,7 +236,7 @@ python3 third_party/scrcpy/build.py \
 
 以下两种构建方式选一种。构建会替换 `--output` 指定的候选包目录。
 
-**普通开发包**（默认不附带 Lab 工作区）
+**普通开发包**（仅含 Runtime，不附带示例工作区）
 
 ```sh
 python3 packaging/plugin.py build --output .checks/plugin-candidate --unsigned
@@ -224,7 +245,7 @@ python3 packaging/plugin.py build --output .checks/plugin-candidate --unsigned
 **带 Lab 示例的开发包**
 
 [构建 Lab App](https://github.com/vilox-io/vilox-lab#build-the-demo-apps) 还需要 Swift 6.1+ 和 `PATH` 中的 `xcodegen`。
-先把三端模拟器 App 和用例打包到一个新目录或空目录，再在构建时通过 `--example-workspace DIR` 附带这份示例工作区。
+请把独立仓库 [`vilox-lab`](https://github.com/vilox-io/vilox-lab#run-cases) 克隆到本仓库的同级目录，使下文的 `../vilox-lab/package-example.py` 可用（也可替换为自己的克隆路径）；再把三端模拟器 App 和用例打包到一个新目录或空目录，并在构建时通过 `--example-workspace DIR` 附带这份示例工作区。这个可选离线示例用于开发构建，不包含在 `main` 的发布构建中。
 
 ```sh
 export PATH="$PWD/.toolchains/gradle-8.13/bin:$PATH"
