@@ -16,10 +16,11 @@ are intentionally present; generated release payloads are built elsewhere.
 | `device/` | Android, iOS, and HarmonyOS executors. |
 | `packaging/` | Runtime build, signing, installation, and release tooling. |
 | `contracts/` | Source schema and checked-in generated protocol/API files. Edit the source schema, then run `python3 contracts/generate.py`. |
-| `lab/` | Sample apps, local test backend, and acceptance cases. It is a consumer of the public product, not part of the Engine. |
 | `scripts/` | Maintainer and build scripts invoked by the Makefile, CI, or packaging. |
 | `third_party/` | Pinned third-party source references and license material. |
 | `docs/` | User guides, screenshots, and design records. |
 
 `dist/`, `build/`, `.checks/`, `.toolchains/`, `work/`, and `node_modules/`
 are local outputs or caches and are intentionally ignored.
+
+[Vilox Lab](https://github.com/vilox-io/vilox-lab) maintains the reference apps, local backend and acceptance cases in a separate repository.

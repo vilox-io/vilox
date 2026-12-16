@@ -14,7 +14,7 @@ import sys
 ROOT = Path(__file__).resolve().parent.parent
 SOURCE_ROOTS = (
     '.codex-plugin', '.github', 'contracts', 'studio', 'device', 'docs',
-    'engine', 'extensions', 'lab', 'packaging', 'scripts', 'sdk', 'skills', 'third_party', 'worker',
+    'engine', 'extensions', 'packaging', 'scripts', 'sdk', 'skills', 'third_party', 'worker',
 )
 ROOT_FILES = (
     '.gitignore', '.mcp.json', 'CHANGELOG.md', 'CONTRIBUTING.md', 'go.mod', 'go.sum', 'LICENSE',
@@ -28,16 +28,12 @@ IGNORED = {
 GENERATED_DIRS = {
     'third_party/scrcpy/source',
     'studio/output',
-    'lab/tests/local',
 }
 IGNORED_FILES = {'source.tar.gz', 'local.properties', '.DS_Store', '__vilox_draft__.vilox.ts'}
 IGNORED_PATHS = {
     'device/android/signing.properties',
     'engine/vilox',
     'engine/vilox-engine',
-    'lab/app/ios/ViloxLab.xcodeproj/project.pbxproj',
-    'lab/app/ios/ViloxLab.xcodeproj/project.xcworkspace/contents.xcworkspacedata',
-    'lab/server/server',
 }
 IGNORED_SUFFIXES = (
     '.pyc', '.log', '.xcuserstate', '.apk', '.hap', '.ipa', '.dmg',

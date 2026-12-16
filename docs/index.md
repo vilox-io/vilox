@@ -7,7 +7,7 @@
 | 目标 | 操作入口 |
 | --- | --- |
 | 安装发布版 | 在配备 Apple 芯片的 Mac 上[安装并打开 Studio](../README.zh-CN.md#安装发布版)，按目标平台[准备一台模拟器](../README.zh-CN.md#快速开始)。 |
-| 先看一次运行 | 用发布包自带的 App [离线运行 Lab 示例](quickstart.md#运行示例)，或在 Studio 预览示例报告。 |
+| 先看一次运行 | 用独立示例 App [离线运行 Lab 示例](quickstart.md#运行示例)，或在 Studio 预览示例报告。 |
 | 测试自己的 App | [从 Android APK 跑首条用例](quickstart.md#使用自己的-app)，或先[准备真机签名](device-signing-setup.md)。 |
 | 排查失败 | [按运行 ID 查看证据](../README.zh-CN.md#studio-运行结果)，对照断言、截图和界面树，按[错误码](troubleshooting.md)排查。 |
 | 接入自己的 CI | [在 Mac 运行节点执行用例](../README.zh-CN.md#ci)，保存 `--wait` 返回的 JSON，检查业务结果和清理错误。 |
@@ -28,7 +28,7 @@
 ## 开发与发布
 
 - [源码构建](../README.zh-CN.md#源码构建)说明如何打包本地 Runtime、选择是否附带离线示例并验证安装。
-- [完整 Lab 套件](../lab/README.md#run-cases)使用仓库中的样例 App、测试后端和用例。按[设备验收步骤](../CONTRIBUTING.md#verify-device-behavior)记录运行 ID。
+- [完整 Lab 套件](https://github.com/vilox-io/vilox-lab#run-cases)使用独立仓库中的样例 App、测试后端和用例。按[设备验收步骤](../CONTRIBUTING.md#verify-device-behavior)记录运行 ID。
 - [PR CI](../.github/workflows/ci.yml) 和[本地检查](../CONTRIBUTING.md#local-checks)列出贡献前的验证命令。
 - [发布工作流](../.github/workflows/release.yml)和[发布指南](releasing.md)说明候选包构建、签名和发布。用户安装与升级见 [Runtime 指南](../packaging/upgrade.md)。
 

@@ -38,7 +38,7 @@ vilox web open
 
 ## 快速开始
 
-运行随包提供的 Lab 示例，**任选一个平台**，在 Mac 上装好对应工具并启动一台模拟器。下表的系统镜像要求适用于 Lab App 和执行器。
+运行可选的 Lab 示例，**任选一个平台**，在 Mac 上装好对应工具并启动一台模拟器。下表的系统镜像要求适用于 Lab App 和执行器。
 
 | 平台 | 本机工具 | Lab 模拟器 |
 | --- | --- | --- |
@@ -50,26 +50,26 @@ vilox web open
 
 ### 运行 Lab 示例
 
-发布包内含 Lab App 和[一条离线用例](lab/example/first-run.ts)，无需配置模型、启动 Lab 后端或安装抓包 CA。
+[Vilox Lab](https://github.com/vilox-io/vilox-lab#run-cases) 独立分发，提供三端示例 App、测试后端与完整用例。已有 Lab 工作区可继续使用。移除后，重启或升级 Vilox 都不会自动添加。
 
-1. 在 Studio 打开 **Lab** 工作区首页。Vilox 仅在工作区列表为空时自动创建示例。
-2. 选中模拟器，点击 **「运行示例」**。Vilox 会按需准备执行器、安装 Lab App。
-3. 点开文本断言。用例在登录表单输入 `Vilox`，期望值和实际值都应为 `Nickname: Vilox`。
-
-手边没有设备时，点击 **「查看示例报告」** 可预览[已录制的截图和断言](studio/public/lab-nickname.jpg)。运行[完整 Lab 套件](lab/README.md#run-cases)需要源码和本地后端。
+如果本机已有离线示例，在 Studio 选择 Lab，使用模拟器运行[昵称用例](https://github.com/vilox-io/vilox-lab/blob/main/example/first-run.ts)，检查期望值和实际值是否均为 `Nickname: Vilox`。没有设备时可以先看[示例截图](studio/public/lab-nickname.jpg)。
 
 ## 使用自己的 App
 
-用 Android 模拟器和一个调试 APK 跑首条用例。将下方 APK 源路径换成实际路径，在同一终端创建工作区并复制 APK。
+用 Android 模拟器和一个调试 APK 跑首条用例。在 Studio 左上角工作区菜单选择或新建工作区。新建时选择「托管工作区」可让 Vilox 创建目录，选择「已有目录」可直接登记本地项目。
+
+打开 **设置 → 工作区与应用** 管理当前工作区及其应用。一个工作区可包含多个逻辑应用，每个应用用逻辑标识 `appId` 区分，并分别配置 Android、iOS、HarmonyOS 包名（可为真机和模拟器单独覆盖）。「添加应用」只更新当前工作区，不会新建工作区或移动目录。扩展源、工作区选用与启用的插件、插件设置、资源、用例、会话、模型配置、环境变量和凭据按工作区隔离。共享账号保存在本机账号库，绑定到工作区后生效。
+
+也可以改用下面的 CLI 流程。它创建工作区并返回 `workspaceId`，后续用它选择工作区。将下方 APK 源路径换成实际路径，在同一终端复制 APK。
 
 ```sh
 mkdir -p "$HOME/vilox-demo/cases"
 cp /absolute/path/to/app-debug.apk "$HOME/vilox-demo/app-debug.apk"
-vilox workspace create --root "$HOME/vilox-demo" --name demo
+vilox workspace create --root "$HOME/vilox-demo" --name demo --app-id demo
 vilox device list
 ```
 
-将 `WORKSPACE_ID` 换成返回的 `workspaceId`，所有 `DEVICE_ID` 换成模拟器的 `deviceId`，`com.example.app` 换成 APK 的实际包名。
+将 `WORKSPACE_ID` 换成返回的 `workspaceId`，所有 `DEVICE_ID` 换成模拟器的 `deviceId`，`com.example.app` 换成 APK 的实际包名。`--workspace` 与 `VILOX_WORKSPACE` 用于选择工作区。`appId` 标识工作区内的逻辑应用，与各平台包名分开保存。
 
 ```sh
 export VILOX_WORKSPACE=WORKSPACE_ID
@@ -77,7 +77,7 @@ vilox workspace update --apps '{"android":"com.example.app"}'
 vilox device prepare --device-id DEVICE_ID
 ```
 
-准备结果为 `"ok": true` 后，用工作区相对路径安装 APK。
+准备结果为 `"ok": true` 后，用工作区目录内的相对路径安装 APK。
 
 ```sh
 vilox app install --device-id DEVICE_ID --path app-debug.apk
@@ -111,7 +111,7 @@ vilox run start --cases '["cases/example.vilox.ts"]' --device-ids '["DEVICE_ID"]
 
 ## Studio 运行结果
 
-`--wait` 返回完整报告。查看 `result.status` 是否为 `passed`。在 **demo → 运行** 中按 `result.runId` 找到记录，点选用例与设备交叉的结果格，再点开断言或失败步骤查看截图和界面树。图中是[另一次 Lab 运行](lab/README.md)在三台模拟器上的结果。
+`--wait` 返回完整报告。查看 `result.status` 是否为 `passed`。在 **demo** 工作区打开 **运行** 页，按 `result.runId` 找到记录，点选用例与设备交叉的结果格，再点开断言或失败步骤查看截图和界面树。每条运行记录会标明所属逻辑应用。图中是[另一次 Lab 运行](https://github.com/vilox-io/vilox-lab)在三台模拟器上的结果。
 
 ![Studio 运行矩阵与选中的 Android 文本断言](docs/images/studio-lab-run-matrix.webp)
 
@@ -126,7 +126,7 @@ vilox run triage --run-id RUN_ID --cell-id 'CASE_ID/DEVICE_ID'
 
 ## CI
 
-在 Mac 运行节点按上述步骤准备工作区、设备和 App。设置 `VILOX_WORKSPACE`，将 `report.json` 保存为作业产物。即使用例失败，`--wait` 成功取回终态报告时也会返回退出码 0。用 `jq` 检查每次执行的结果及当前构建提供的清理字段。
+在 Mac 运行节点按上述步骤准备工作区、设备和 App。把 `VILOX_WORKSPACE` 设为工作区 ID，将 `report.json` 保存为作业产物。即使用例失败，`--wait` 成功取回终态报告时也会返回退出码 0。用 `jq` 检查每次执行的结果及当前构建提供的清理字段。
 
 ```sh
 vilox run start --cases '["cases/example.vilox.ts"]' --device-ids '["DEVICE_ID"]' --wait > report.json &&
@@ -137,7 +137,7 @@ vilox run start --cases '["cases/example.vilox.ts"]' --device-ids '["DEVICE_ID"]
     and .run.evidenceIncomplete != true' report.json
 ```
 
-0.2.0 之前记录的运行使用 `captureCleanupErrors`，其 `matrix` 也没有上述 `attempts` 和 `passedAttempts` 聚合字段。处理这些运行记录时，请沿用对应发布标签中的工作流。[工作流示例](.github/examples)使用已注册的工作区。用例按项目运行时，填写 `vilox.config.ts` 中的项目名。
+0.2.0 之前记录的运行使用 `captureCleanupErrors`，其 `matrix` 也没有上述 `attempts` 和 `passedAttempts` 聚合字段。处理这些运行记录时，请沿用对应发布标签中的工作流。[工作流示例](.github/examples)使用已登记的工作区 ID。用例按项目运行时，填写 `vilox.config.ts` 中的项目名。
 
 参与 Vilox 开发时，[PR CI](.github/workflows/ci.yml) 检查仓库布局、契约、Engine、Worker 和 Studio。[发布工作流](.github/workflows/release.yml)在配备 Apple 芯片的运行节点构建完整发布包。另见[本地检查](CONTRIBUTING.md#local-checks)和[设备验收](CONTRIBUTING.md#verify-device-behavior)。
 
@@ -149,8 +149,8 @@ vilox run start --cases '["cases/example.vilox.ts"]' --device-ids '["DEVICE_ID"]
 - [弹窗交互](https://github.com/vilox-io/vilox-community/tree/main/cases/lab-overlay-dialog)定位对话框并检查确认结果。
 - [数据集登录](https://github.com/vilox-io/vilox-community/tree/main/cases/lab-dataset-login)从 `sample-users` 资源读取昵称。
 
-在 Studio 选择 Lab 工作区，打开「扩展 → 来源」，点击「接入 Vilox 社区」。进入「用例包」安装数据集登录示例，确认安装计划中已包含 `sample-users`。
-Vilox 从该仓库与 ref 发现插件、用例和资源。来源布局与安装规则见[扩展模型](docs/extension-model.md)。
+在 Studio 切换到 **Lab** 工作区，打开「扩展 → 来源」，点击「接入 Vilox 社区」。扩展源、插件选用、已安装用例包和资源挂载均按工作区隔离。接入只添加或复用当前工作区的只读 `repository` 源，不会修改当前工作区的默认发布目标。同一个源即可同时发现插件、用例包和资源。进入「用例包」后，用例包按 `case.json` 的 `app.id` 匹配当前工作区已配置的逻辑应用。每个应用的各平台包名决定对应平台上的目标。社区用例面向 `dev.vilox.lab`，Lab 示例工作区的应用配置与该目标匹配。安装 `json-tools`、安装用例包或挂载 `sample-users` 只更新当前工作区。安装数据集登录示例时，安装计划会自动包含 `sample-users`。`catalog.caseSource.get/set` 只读写当前工作区的默认用例发布目标。发布用例包时，可在当前工作区中显式选择其他允许发布用例的源。
+来源布局与安装规则见[扩展模型](docs/extension-model.md)。
 
 ## 抓包与 Mock
 
@@ -223,12 +223,12 @@ python3 packaging/plugin.py build --output .checks/plugin-candidate --unsigned
 
 **带 Lab 示例的开发包**
 
-[构建 Lab App](lab/README.md#build-the-demo-apps) 还需要 Swift 6.1+ 和 `PATH` 中的 `xcodegen`。
-先把三端模拟器 App 和用例打包到一个新目录或空目录，再在构建时通过 `--example-workspace DIR` 附带这份工作区。
+[构建 Lab App](https://github.com/vilox-io/vilox-lab#build-the-demo-apps) 还需要 Swift 6.1+ 和 `PATH` 中的 `xcodegen`。
+先把三端模拟器 App 和用例打包到一个新目录或空目录，再在构建时通过 `--example-workspace DIR` 附带这份示例工作区。
 
 ```sh
 export PATH="$PWD/.toolchains/gradle-8.13/bin:$PATH"
-python3 lab/package-example.py --output .checks/lab-example
+python3 ../vilox-lab/package-example.py --output .checks/lab-example
 python3 packaging/plugin.py build --output .checks/plugin-candidate --unsigned \
   --example-workspace .checks/lab-example
 ```

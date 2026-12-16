@@ -45,7 +45,7 @@ browser. Set `VILOX_VERSION` to install a specific published release, or
 
 ## Quickstart
 
-Choose **one platform** for the packaged Lab example. Install its tools on the
+Choose **one platform** for the optional Lab example. Install its tools on the
 Mac and start one simulator. The image requirements below apply to the Lab app
 and executor.
 
@@ -61,31 +61,53 @@ check `failures` and the [SDK paths](docs/devices.md#工具发现), including
 
 ### Run the Lab example
 
-The package includes the Lab app and [one offline test](lab/example/first-run.ts).
-It runs without a model, Lab backend, or capture CA.
+[Vilox Lab](https://github.com/vilox-io/vilox-lab#run-cases) ships separately. Clone it to run the
+reference Android, iOS and HarmonyOS apps and their acceptance suite.
+An existing Lab workspace stays where it is. Removing it is persistent
+across Vilox upgrades and restarts.
 
-1. Open **Lab** in Studio. Vilox adds this example only when you first start with an empty workspace list.
-2. Select the simulator and click **运行示例** (Run example). Vilox prepares the executor and installs Lab as needed.
-3. Open the text assertion. The test types `Vilox` into the login form. Both expected and actual values should read `Nickname: Vilox`.
-
-Without a device, **查看示例报告** (View example report) opens a
-[recorded preview](studio/public/lab-nickname.jpg). The [full Lab suite](lab/README.md#run-cases)
-uses the source checkout and a local backend.
+If you already have the offline example, select **Lab** and run the
+[nickname test](https://github.com/vilox-io/vilox-lab/blob/main/example/first-run.ts) on a simulator.
+The expected value is `Nickname: Vilox`. You can also inspect a
+[recorded example](studio/public/lab-nickname.jpg).
 
 ## Use your own app
 
-For your first test, use an Android emulator and a debug APK. In one terminal,
-create a new workspace and copy your APK into it. Replace the source path below.
+For your first test, use an Android emulator and a debug APK. In Studio, switch
+to or create a workspace from the workspace menu in the upper-left corner. When
+creating one, choose **托管工作区** (Managed workspace) to let Vilox create the
+directory, or **已有目录** (Existing directory) to register a local project in
+place.
+
+Open **设置 → 工作区与应用** (Settings → Workspaces & apps) to manage a
+workspace and its applications. One workspace can contain multiple logical
+applications. Each application has a logical `appId` and platform-specific
+Android, iOS, and HarmonyOS package IDs, with optional physical-device and
+simulator overrides. **添加应用** (Add application) updates only the current
+workspace and does not create another workspace or move its directory.
+Extension sources, workspace-selected and enabled plugins, plugin configuration,
+resources, cases, sessions, model configuration, environment variables, and
+credentials are isolated per workspace. Shared plugin accounts live in a
+machine-level account library and take effect in a workspace after you bind
+them to it.
+
+Alternatively, use the CLI walkthrough below. It registers a workspace and uses
+the returned `workspaceId` to select that workspace for subsequent commands.
+In one terminal, copy the APK into a new workspace directory. Replace the source
+path below.
 
 ```sh
 mkdir -p "$HOME/vilox-demo/cases"
 cp /absolute/path/to/app-debug.apk "$HOME/vilox-demo/app-debug.apk"
-vilox workspace create --root "$HOME/vilox-demo" --name demo
+vilox workspace create --root "$HOME/vilox-demo" --name demo --app-id demo
 vilox device list
 ```
 
 Use the returned `workspaceId` for `WORKSPACE_ID` and the emulator's `deviceId`
 for every `DEVICE_ID`. Replace `com.example.app` with the APK's package name.
+`--workspace` and `VILOX_WORKSPACE` select the workspace for workspace-scoped
+commands. `appId` identifies a logical application inside the workspace and is
+separate from the platform package IDs.
 
 ```sh
 export VILOX_WORKSPACE=WORKSPACE_ID
@@ -93,7 +115,8 @@ vilox workspace update --apps '{"android":"com.example.app"}'
 vilox device prepare --device-id DEVICE_ID
 ```
 
-When preparation returns `"ok": true`, install the APK by its workspace-relative path.
+When preparation returns `"ok": true`, install the APK by its workspace-relative
+path.
 
 ```sh
 vilox app install --device-id DEVICE_ID --path app-debug.apk
@@ -132,9 +155,10 @@ during [device preparation](docs/devices.md). Your app needs its own matching
 ## Studio run results
 
 `--wait` returns the finished report. Look for `result.status` equal to
-`passed`. In **demo → 运行** (Runs), find `result.runId`, open a case on one
-device, and select an assertion or failed step to inspect its screenshot and
-UI tree. This [Lab run](lab/README.md) shows a text assertion across three simulators.
+`passed`. In the **demo** workspace, open **运行** (Runs), find `result.runId`,
+open a case on one device, and select an assertion or failed step to inspect its
+screenshot and UI tree. Each record identifies its logical application. This
+[Lab run](https://github.com/vilox-io/vilox-lab) shows a text assertion across three simulators.
 
 ![Studio run matrix and selected Android text assertion](docs/images/studio-lab-run-matrix.webp)
 
@@ -156,9 +180,10 @@ Append `--attempt 2` to inspect a second attempt. Check `run.cleanupErrors` and
 ## CI
 
 On a Mac runner, prepare the workspace, device, and app as above. Set
-`VILOX_WORKSPACE` and save `report.json` as a job artifact. `--wait` exits
-with code 0 when it retrieves a terminal report, even for a failed test.
-Use `jq` to check every attempt and the cleanup fields reported by your build.
+`VILOX_WORKSPACE` to the workspace ID, and save `report.json` as a job artifact.
+`--wait` exits with code 0 when it retrieves a terminal report, even for a
+failed test. Use `jq` to check every attempt and the cleanup fields reported by
+your build.
 
 ```sh
 vilox run start --cases '["cases/example.vilox.ts"]' --device-ids '["DEVICE_ID"]' --wait > report.json &&
@@ -172,7 +197,7 @@ vilox run start --cases '["cases/example.vilox.ts"]' --device-ids '["DEVICE_ID"]
 Runs recorded before 0.2.0 use `captureCleanupErrors`, and their `matrix` lacks
 the aggregate `attempts` and `passedAttempts` fields above. Use the matching
 release-tag workflow for those runs.
-The [workflow examples](.github/examples) use a registered workspace. For
+The [workflow examples](.github/examples) use a registered workspace ID. For
 project-specific runs, enter the project name from `vilox.config.ts`.
 
 For Vilox contributions, [PR CI](.github/workflows/ci.yml) checks the repository
@@ -189,9 +214,23 @@ has three cases for the Lab app (`dev.vilox.lab`).
 - [Dialog interaction](https://github.com/vilox-io/vilox-community/tree/main/cases/lab-overlay-dialog) locates a dialog and checks the confirmation result.
 - [Dataset login](https://github.com/vilox-io/vilox-community/tree/main/cases/lab-dataset-login) reads a nickname from the `sample-users` resource.
 
-In Studio, select Lab and open **Extensions → Sources** (扩展 → 来源).
-Choose **接入 Vilox 社区**. Under **用例包**, select Dataset login and review
+In Studio, switch to the **Lab** workspace, open **Extensions → Sources**
+(扩展 → 来源), and choose **接入 Vilox 社区**. Extension sources, plugin
+selections, installed case packages, and resource mounts are scoped to each
+workspace.
+Connecting adds or reuses one read-only `repository` source for the current
+workspace and does not change its default publishing target. That one source
+discovers plugins, case packages, and resources together. Installing
+`json-tools`, installing a case package, or mounting `sample-users` updates only
+the current workspace. Under **用例包**, packages are matched to logical
+applications configured in the current workspace by `case.json`'s `app.id`.
+Each application's platform package IDs determine the target for that platform.
+The community packages target `dev.vilox.lab`, which the Lab example
+workspace's application configuration matches. Select Dataset login and review
 the installation plan. Vilox includes the `sample-users` resource automatically.
+`catalog.caseSource.get/set` only manages the current workspace's default case
+publishing target. When publishing a case package, you can explicitly choose
+another source configured in the current workspace that allows case publishing.
 See the [extension model](docs/extension-model.md) for the source layout and
 installation rules.
 
@@ -281,13 +320,14 @@ python3 packaging/plugin.py build --output .checks/plugin-candidate --unsigned
 
 **Development build with Lab**
 
-The [Lab build](lab/README.md#build-the-demo-apps) also needs Swift 6.1+ and
+The [Lab build](https://github.com/vilox-io/vilox-lab#build-the-demo-apps) also needs Swift 6.1+ and
 `xcodegen` on `PATH`. Package the three simulator apps and case in a new or empty
-directory, then pass it to `build` with `--example-workspace DIR`.
+directory, then pass that example workspace to `build` with
+`--example-workspace DIR`.
 
 ```sh
 export PATH="$PWD/.toolchains/gradle-8.13/bin:$PATH"
-python3 lab/package-example.py --output .checks/lab-example
+python3 ../vilox-lab/package-example.py --output .checks/lab-example
 python3 packaging/plugin.py build --output .checks/plugin-candidate --unsigned \
   --example-workspace .checks/lab-example
 ```

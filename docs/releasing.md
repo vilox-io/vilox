@@ -23,12 +23,11 @@ layout, and migration behavior are documented in
    the result with `scripts/bump-version.py --check-only X.Y.Z`.
 2. Commit the bump and push it to `main` so the tag points at reviewed source.
 3. Run `gh workflow run release.yml --ref main` with empty inputs. The release
-   runner builds the payload and uses its Worker to collect the Lab inventory.
+   runner builds the product payload independently of the example project.
    Before building, it checks the root SDK module and nested Engine module,
    vendors and builds an independent author plugin against a temporary
    candidate module proxy, and records `source-manifest.json` for the checked
-   source. The Actions artifact contains `lab-cases.json`,
-   `source-manifest.json`, and the four signed or signature-verified release
+   source. The Actions artifact contains `source-manifest.json` and the four signed or signature-verified release
    assets in `release/`. Record the run ID and source commit.
 4. Follow [Publish a GitHub release](../packaging/upgrade.md#publish-a-github-release)
    to verify the downloaded archive and run device acceptance. Supply the candidate run ID, verified SHA-256 and the six-device Lab summary

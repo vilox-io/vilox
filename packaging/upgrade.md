@@ -237,15 +237,15 @@ from the verified archive payload only in isolated runtime and state
 directories, run device acceptance on that installation, and record the
 managed runtime's `active.json` `version`, `buildId`, and `installationId`.
 
-Run the full Lab suite with `lab/run.py` on the verified installation. Include
-all test files and one simulator and one physical device for each platform in
-a single invocation. Set `LAB_REPORT` to the JSON file produced by `--output`.
-The candidate's Worker collects the complete Lab test inventory into
-`lab-cases.json` alongside the `release/` directory. Generate the summary
-against that list. Every case and device pair must have a passing matrix
-entry and all its numbered attempts, with overlapping device execution windows.
+Run the full [Vilox Lab suite](https://github.com/vilox-io/vilox-lab#run-cases) on the verified installation.
+Set `LAB_ROOT` to the clean Lab checkout, `VILOX_RUNTIME` to the verified
+candidate runtime, and `LAB_REPORT` to the report from one concurrent run
+with one simulator and one physical device per platform. The inventory is
+collected at acceptance time. The summary records the Lab revision and the
+digest of the reviewed test identities alongside the product build and archive.
 
 ```sh
+python3 packaging/acceptance.py collect --runtime "$VILOX_RUNTIME" --lab "$LAB_ROOT" > "$STAGE/lab-cases.json"
 python3 packaging/acceptance.py audit --report "$LAB_REPORT" \
   --run-dir "$LAB_RUN_DIR" > "$STAGE/quality.json"
 python3 packaging/acceptance.py summary --verify "$STAGE/verify.json" \

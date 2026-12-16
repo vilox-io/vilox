@@ -15,7 +15,7 @@ vilox web open
 `vilox version` prints `version` for the CLI plus `runtime.version` and `runtime.buildId`. `vilox web open` opens Studio in your browser.
 This guide follows `main`. The installer downloads the latest public stable release. For version-specific steps, use the matching release tag.
 
-The release bundle includes a Lab workspace. In Studio you can [run the example](#run-the-example), preview its report, or [connect the community extension source](#community-examples-and-extension-sources). When you [build from source](../README.md#build-from-source), package the example separately first and add it to the development bundle with `--example-workspace DIR`.
+[Vilox Lab](https://github.com/vilox-io/vilox-lab) ships separately. Removing its workspace is persistent across Vilox upgrades.
 
 To upgrade or migrate an existing installation, see [Updates](../README.md#updates).
 
@@ -35,36 +35,38 @@ After starting a simulator, run `vilox device list` and verify that its `kind` i
 
 ## Run the example
 
-Switch to the **Lab** example workspace in Studio and open **运行第一个示例** (Run your first example) on the home page. Vilox creates the example automatically only when the workspace list is empty. Existing projects are kept on upgrade or restart.
-
-1. Select an idle simulator. If you just started it, click **刷新设备** (Refresh devices) to find it.
-2. Click **运行示例** (Run example). Vilox prepares the executor on demand, installs the Lab app, and opens the run details.
-3. Open a result cell and find the text assertion under **步骤** (Steps). The [test](../lab/example/first-run.ts) opens the login form and enters `Vilox`. Both the expected and actual values should read `Nickname: Vilox`.
-
-This is an offline UI check. It does not need a configured model, a running Lab backend, or a capture CA.
-If you have no device, **查看示例报告** (View example report) previews a [recorded Android emulator screenshot](../studio/public/lab-nickname.jpg) and its assertion without running the case or creating a run record. To review your own result, click **查看这次运行** (View this run) from the home run history, or open **运行** (Runs).
+Follow the [Lab guide](https://github.com/vilox-io/vilox-lab#run-cases) to register the separate checkout
+and run the reference cases. An existing offline example can still run in its
+Lab workspace. The nickname assertion should read `Nickname: Vilox`.
+A [recorded screenshot](../studio/public/lab-nickname.jpg) is available without a device.
 
 ## Use your own app
 
 This walkthrough uses an Android emulator and a debug APK. Prepare the [Android tools](#prepare-a-simulator), the APK package name, and a unique piece of text visible on the app's first screen.
-Click **使用自己的 App** (Use your own app) on the Lab home page to create a workspace. The CLI steps below cover everything from workspace creation to reading results.
 
-### Register a workspace
+In Studio, select or create a workspace from the upper-left workspace menu. When creating one, choose **托管工作区** (Managed workspace) to let Vilox create the directory, or **已有目录** (Existing directory) to register a local project in place.
 
-Choose a new directory and replace `/absolute/path/to/app-debug.apk` with the real path. Run the remaining commands in the same terminal.
-If you already registered this directory in Studio, replace the `workspace create` command below with `vilox workspace list` and find the matching workspace by `root`.
+Open **设置 → 工作区与应用** (Settings → Workspaces & apps) and use **当前工作区的应用** (Applications in the current workspace) to add or edit applications: enter the application name, logical application ID `appId`, and Android, iOS, and HarmonyOS package IDs, with optional physical-device and simulator overrides. A workspace can contain multiple logical applications. **添加应用** (Add application) updates only the current workspace and does not create a workspace or move its directory. Extension sources, workspace-selected and enabled plugins, plugin configuration, resources, cases, sessions, model configuration, environment variables, and credentials are isolated per workspace. Shared plugin accounts live in a machine-level account library and take effect in a workspace after you bind them to it.
+
+Alternatively, use the CLI steps below. `workspaceId` selects the workspace, while `appId` identifies a logical application inside it.
+
+### Create a workspace and configure the app
+
+For the CLI path, choose a new directory, replace `/absolute/path/to/app-debug.apk` with the real path, and run the remaining commands in the same terminal. `workspace create` returns the new workspace's `workspaceId`. If you already registered this directory in Studio, run `vilox workspace list`, find the existing `workspaceId` by `root`, skip `workspace create`, and use that value as `WORKSPACE_ID` below.
 
 ```sh
 vilox_demo_root="$HOME/vilox-demo"
 mkdir -p "$vilox_demo_root/cases"
 cp /absolute/path/to/app-debug.apk "$vilox_demo_root/app-debug.apk"
-vilox workspace create --root "$vilox_demo_root" --name demo
+vilox workspace create --root "$vilox_demo_root" --name demo --app-id demo
 vilox device list
 ```
 
+`--app-id demo` sets the primary application's logical ID. It is stored separately from the platform package IDs.
+
 ### Prepare the device and install the APK
 
-Replace `WORKSPACE_ID` with the returned `workspaceId` and every `DEVICE_ID` below with the emulator's `deviceId`. Replace `com.example.app` with the APK's actual package name.
+Replace `WORKSPACE_ID` with the returned `workspaceId`, every `DEVICE_ID` below with the emulator's `deviceId`, and `com.example.app` with the APK's actual package name. `export VILOX_WORKSPACE=WORKSPACE_ID` selects the workspace for subsequent workspace-scoped commands. You can also pass `--workspace WORKSPACE_ID` on an individual command. In Studio you can also prepare the device and install the APK directly from **设备** (Devices).
 
 ```sh
 export VILOX_WORKSPACE=WORKSPACE_ID
@@ -106,7 +108,7 @@ vilox run start --cases '["cases/example.vilox.ts"]' --device-ids '["DEVICE_ID"]
 
 ### Read the results
 
-`result.status` is the status of the entire run. The top-level `matrix` aggregates one row per case and device. Use `attempts`, `passedAttempts`, and `status` to inspect the verdict for a cell. `result.cells` keeps every execution attempt, so a later attempt does not overwrite the history of the same cell. In Studio, select the `demo` workspace, open **运行** (Runs), and find the record by `result.runId`.
+`result.status` is the status of the entire run. The top-level `matrix` aggregates one row per case and device. Use `attempts`, `passedAttempts`, and `status` to inspect the verdict for a cell. `result.cells` keeps every execution attempt, so a later attempt does not overwrite the history of the same cell. In Studio, switch to the `demo` workspace, open **运行** (Runs), and find the record by `result.runId`. Each record identifies its logical application.
 
 You can also replace `RUN_ID` with `result.runId` and inspect the result in the terminal.
 
@@ -123,27 +125,27 @@ vilox run triage --run-id RUN_ID --cell-id 'CASE_ID/DEVICE_ID'
 vilox run triage --run-id RUN_ID --cell-id 'CASE_ID/DEVICE_ID' --attempt 2
 ```
 
-After fixing the source, rerun only the failed cells. By default, `reproduce` uses the source and bindings archived with the original run. `current` uses the current workspace. For a cross-machine rerun, the optional `deviceMap` explicitly maps original device IDs to local devices of the same platform and device kind. `cells` are selected by original device IDs.
+After fixing the source, rerun only the failed cells. By default, `reproduce` uses the source and bindings archived with the run. `current` uses the current workspace's case files and bindings. For a cross-machine rerun, the optional `deviceMap` explicitly maps the recorded device IDs to local devices of the same platform and device kind. `cells` are selected by the recorded device IDs.
 
 ```sh
 vilox run rerun --run-id RUN_ID --cells '[{"caseId":"CASE_ID","deviceId":"DEVICE_ID"}]'
 vilox run rerun --run-id RUN_ID --cells '[{"caseId":"CASE_ID","deviceId":"DEVICE_ID"}]' --mode current
 ```
 
-A rerun returns a new `RUN_ID` and keeps the original run. To carry the source, configuration, and result evidence to another workspace, export a `.vilox.zip` reproduction bundle and import it there.
+A rerun returns a new `RUN_ID` and keeps the archived run. To carry the source, configuration, and result evidence to another existing workspace, export a `.vilox.zip` reproduction bundle and import it there.
 
 ```sh
 vilox run export --run-id RUN_ID
-vilox run import --workspace TARGET_WORKSPACE --file path/to/run.vilox.zip
+vilox run import --workspace TARGET_WORKSPACE_ID --file path/to/run.vilox.zip
 ```
 
-Import restores the archive under `runs/<fresh-local-ID>` and returns the local `runId` and the archive's `sourceRunId`. Pass that `runId` to `run.rerun`. Inline resources travel with the archive. Git references and plugins retain exact locks only, and the target must already have the locked content and plugin packages available. Import does not install plugins, start a rerun, or perform device operations. For fields and MCP mappings, see [CLI and MCP](cli-and-mcp.md#运行矩阵与历史).
+`TARGET_WORKSPACE_ID` is the target workspace's `workspaceId`. Import restores the archive under that workspace's `runs/<fresh-local-ID>` and returns the local `runId` and the archive's `sourceRunId`. Pass that `runId` to `run.rerun`. The imported record appears in the workspace's run history with its logical application. Inline resources travel with the archive. Git references and plugins retain exact locks only, and the target workspace must already have the locked content and plugin packages available. Import does not install plugins, start a rerun, or perform device operations. For fields and MCP mappings, see [CLI and MCP](cli-and-mcp.md#运行矩阵与历史).
 
-## Manage workspaces and run history
+## Manage workspaces, applications, and run history
 
-Open the workspace menu in the upper-left corner and click **管理** (Manage) beside a project. When creating a workspace, choose **托管工作区** (Managed workspace) to let Vilox create the directory, or **已有目录** (Existing directory) to register a local project in place.
+Use the workspace menu in Studio's upper-left corner to switch workspaces, create one, or open **管理工作区** (Manage workspaces). When creating one, choose **托管工作区** (Managed workspace) to let Vilox create the directory, or **已有目录** (Existing directory) to register a local project in place. In **设置 → 工作区与应用** (Settings → Workspaces & apps), the **工作区** (Workspaces) section lists all workspaces and lets you switch between them, while **当前工作区的应用** (Applications in the current workspace) adds or edits logical applications with their `appId` and platform package IDs. Keep at least one workspace unless you are removing the built-in Lab example.
 
-Before removing anything, check the project name, path, case files, and run count. A normal removal clears the registration, private settings, sessions, and live capture while preserving project files and run archives. A managed workspace can also be deleted permanently, including all cases, Mocks, pinned runs, and other files. External projects can delete selected run archives from run management. At least one workspace must remain.
+Before removing a workspace, check its name, path, case files, and run count. A normal removal clears the workspace registration and that workspace's Vilox-private configuration, including application configuration, plugin selections and configuration, sessions, model configuration, workspace environment variables and credentials, catalog source state, and capture hosts. Shared plugin accounts in the machine-level account library are preserved. It preserves project files, cases, Mocks, and run archives in the directory. Automatic cleanup no longer covers those archived runs. A managed directory can also be deleted permanently, including all cases, Mocks, pinned runs, and other files. Vilox never deletes an external directory. Removing an additional application only removes it from the current workspace's application list and keeps the workspace directory, cases, Mocks, run records, plugins, and capture hosts.
 
 ```sh
 vilox workspace create --name demo
@@ -153,9 +155,9 @@ vilox workspace export --workspace-id WORKSPACE_ID
 vilox workspace import --path /absolute/path/to/export.vilox-workspace.zip --name demo-copy
 ```
 
-Workspace archives move cases, Mocks, and project configuration. On a new machine, reconfigure extension sources, plugin selections, resource bindings, secrets, signing material, and local app packages. To move evidence for a specific run, use `run export` above.
+CLI `workspace` commands manage workspaces. `WORKSPACE_ID` is the workspace identifier returned by `workspace create` or `workspace list`. A workspace can contain multiple logical applications distinguished by `appId`, each with its own platform package IDs. Each workspace separately stores extension sources, workspace-selected plugins and plugin configuration, resources, cases, sessions, model configuration, environment variables and credentials, and run archives. Shared plugin accounts remain in the machine-level account library and are explicitly bound to a workspace. The exported workspace archive (`.vilox-workspace.zip`) includes the workspace name, logical applications and platform package IDs, `vilox.config.ts`, `.vilox.ts` cases, Mocks, relative dependencies of those files, and portable configuration such as the workspace capture host list. It excludes run archives, extension source configuration, plugin selections, resource mounts, models, environment variables, credentials, and signing material. On a new machine, reconnect extension sources and reconfigure plugin selections, resource mounts, environment variables and secrets, models, signing material, and local app packages. To move evidence for a specific run, use `run export` above and import it into the target workspace.
 
-On **运行** (Runs), click a device column header to inspect progress, phase durations, and slow cases. Click **耗时** (Durations) to compare devices and **趋势** (Trends) to inspect historical variation. **管理** (Manage) in run history supports filtering, pinning, and bulk deletion. Pinning protects a run from automatic cleanup. Cancel the pin before deleting that run individually.
+The Studio **运行** (Runs) view shows runs for all logical applications in the current workspace. Click a device column header to inspect progress, phase durations, and slow cases. Click **耗时** (Durations) to compare devices and **趋势** (Trends) to inspect historical variation. **管理** (Manage) in run history supports filtering, pinning, and bulk deletion. Pinning protects a run from automatic cleanup. Cancel the pin before deleting that run individually. When using CLI run management for a workspace, pass its `workspaceId` with `--workspace`.
 
 ```sh
 vilox --workspace WORKSPACE_ID run manage --action list
@@ -172,33 +174,33 @@ Connect and prepare physical devices separately as described in the [device guid
 - iPhone requires an Apple development certificate and a development provisioning profile that matches your Runner Bundle ID and covers the target iPhone.
 - For the first HarmonyOS physical-device installation, open **设备** (Devices) in Studio, click **准备设备** (Prepare device), and import the `build-profile.json5` that DevEco generates for `dev.vilox.mobile`. The app under test uses signing material that matches its own package name.
 
-See [device signing setup](device-signing-setup.md) and [running Lab on physical devices](../lab/README.md#physical-devices).
+See [device signing setup](device-signing-setup.md) and [running Lab on physical devices](https://github.com/vilox-io/vilox-lab#physical-devices).
 
 ## Community examples and extension sources
 
 [vilox-io/vilox-community](https://github.com/vilox-io/vilox-community) is a single extension repository. It provides the `json-tools` plugin, three case packages for `dev.vilox.lab`, and the `sample-users` resource.
 Start with [Unicode nickname input](https://github.com/vilox-io/vilox-community/tree/main/cases/lab-login-unicode) and [dialog confirmation](https://github.com/vilox-io/vilox-community/tree/main/cases/lab-overlay-dialog). [Dataset login](https://github.com/vilox-io/vilox-community/tree/main/cases/lab-dataset-login) declares a relative resource dependency on `sample-users`.
 
-The **扩展** (Extensions) page in Studio has four tabs, **插件** (Plugins), **用例包** (Case packages), **资源** (Resources), and **来源** (Sources). Select the Lab workspace, open **扩展 → 来源**, and click **接入 Vilox 社区** (Connect Vilox Community). Studio adds or reuses one read-only `repository` source with ID `vilox-community`, repository `https://github.com/vilox-io/vilox-community.git`, ref `main`, and the repository root as its directory. That one source discovers `plugins/`, `cases/`, and `assets/` together.
+The **扩展** (Extensions) page in Studio has four tabs, **插件** (Plugins), **用例包** (Case packages), **资源** (Resources), and **来源** (Sources), and shows available entries and installation state for the current workspace. Switch to the **Lab** workspace, open **扩展 → 来源**, and click **接入 Vilox 社区** (Connect Vilox Community). Studio adds or reuses one read-only `repository` source with ID `vilox-community`, repository `https://github.com/vilox-io/vilox-community.git`, ref `main`, and the repository root as its directory. That one source discovers `plugins/`, `cases/`, and `assets/` together.
 
-- If the current workspace has no case source binding, connecting automatically binds `vilox-community` as its case source. An existing binding is preserved. With no workspace selected, Studio only adds the extension source.
-- Select and install cases under **扩展 → 用例包** (Extensions → Case packages). The install preview expands relative dependencies in the Engine. Installing `lab-dataset-login` automatically plans and mounts the `sample-users` resource, so you do not need to install the resource separately or bind it by hand.
-- Install `json-tools` separately under **扩展 → 插件 → 插件市场** (Extensions → Plugins → Plugin marketplace). You can also inspect or mount `sample-users` directly under **扩展 → 资源** (Extensions → Resources).
-- To rebind or unbind the case source, use **用例中心绑定** (Case center binding) under **扩展 → 来源** and choose a source or **未绑定** (Unbound).
+- Extension sources are stored per workspace. Connecting only modifies the current workspace's source configuration, does not create sources in other workspaces, and does not change the current workspace's default publishing target. A single `repository` source discovers plugins, case packages, and resources together. Adding it once makes them visible in the current workspace's corresponding tabs. Case packages must also have an `app.id` in `case.json` that matches a logical application configured in the current workspace. Switching workspaces switches to that workspace's own sources and installation state. Installing a plugin, installing a case package, or mounting a resource also updates only the current workspace.
+- Under **扩展 → 用例包** (Extensions → Case packages), browse case packages from sources configured in the current workspace. The community packages declare `app.id` as `dev.vilox.lab`, which the Lab example workspace's application configuration matches. The install preview expands relative dependencies in the Engine. Installing `lab-dataset-login` automatically plans and mounts the `sample-users` resource, so you do not need to install the resource separately or bind it by hand.
+- Install `json-tools` under **扩展 → 插件 → 插件市场** (Extensions → Plugins → Plugin marketplace) for the current workspace. You can also inspect `sample-users` under **扩展 → 资源** (Extensions → Resources) or mount it in the current workspace.
+- Default publishing targets are stored per workspace. `catalog.caseSource.get/set` (CLI: `vilox catalog case-source get/set`) only reads and writes the current workspace's default target. You can set or clear it under **扩展 → 来源 → 用例发布** (Extensions → Sources → Case publishing). It does not control discovery or installation. When publishing a case, you can explicitly choose any other source in the current workspace that allows case publishing.
 
-You can perform the same setup with the CLI. Replace `WORKSPACE_ID` with the current workspace ID.
+The same setup is available through the CLI. The `--kind repository` source below scans plugins, cases, and resources in one repository or local path. Replace `WORKSPACE_ID` with the Lab workspace's `workspaceId` from `vilox workspace list`. The command only modifies that workspace and does not change its default publishing target.
 
 ```sh
-vilox catalog source add \
+vilox catalog source add --workspace WORKSPACE_ID \
   --source-id vilox-community \
   --kind repository \
   --repository https://github.com/vilox-io/vilox-community.git \
   --ref main \
   --name "Vilox Community"
-vilox catalog case-source set --workspace WORKSPACE_ID --source-id vilox-community
+vilox catalog sources --workspace WORKSPACE_ID
 ```
 
-MCP exposes the same operations through the `vilox_catalog` tool with actions `source.add` and `caseSource.set`. Pass `workspaceId` at the top level for workspace actions. See [Extension sources and install plans](catalog-sources.en.md) for the full CLI and MCP mapping, dependency planning, update checks, and installation workflows.
+MCP exposes the same operations through the `vilox_catalog` tool. Every `catalog.*` action requires a workspace context. When multiple workspaces are accessible, pass `workspaceId` at the top level of each call, including `source.add`, or use `application` to resolve the owning workspace. With a sole accessible workspace, the Engine selects it automatically. The selector is never reused by a later call. Among `plugin.*` operations, only local shared account-library management (`plugin.account.list`, `plugin.account.save`, and `plugin.account.remove`) may omit a workspace. Those three actions and `plugin.account.bind` are not exposed by the `vilox_plugin` MCP tool. `plugin.account.bind` and every plugin action exposed by `vilox_plugin` require a workspace. See [Extension sources and install plans](catalog-sources.en.md) for the full CLI and MCP mapping, dependency planning, update checks, and installation workflows.
 
 For v0.0.9 and earlier, use the documentation from the matching release tag.
 

@@ -10,8 +10,8 @@ workflow it would support. See the [security policy](SECURITY.md) for vulnerabil
 ## Local checks
 
 Reproduce a device bug with the [installed release](README.md#install) and
-[one file from the 65-case source Lab](lab/README.md#run-cases). For Mock
-behavior, try `tests/network-variants.vilox.ts` from `lab/`.
+[one file from the 65-case source Lab](https://github.com/vilox-io/vilox-lab#run-cases). For Mock
+behavior, try `tests/network-variants.vilox.ts` from the Lab repository root.
 For a documentation change, check the links and examples and run `git diff --check`.
 
 While iterating, run the checks for the component you changed. Paths start at
@@ -75,9 +75,9 @@ vilox workspace list
 
 Check that `daemon.phase` is `ready`, `version` matches `runtime.version`
 and `runtime.buildId` matches `buildId` in `.checks/plugin-candidate/build-receipt.json`.
-[Register this checkout's `lab/` directory](lab/README.md#register-this-lab-directory)
+[Register the separate `vilox-lab` checkout](https://github.com/vilox-io/vilox-lab#register-this-lab-directory)
 once as **Vilox Lab**. Select that workspace by its `root`,
-[prepare the device again](lab/README.md#prepare-the-device) and rerun the affected files.
+[prepare the device again](https://github.com/vilox-io/vilox-lab#prepare-the-device) and rerun the affected files.
 
 ## Pull requests
 
@@ -85,10 +85,10 @@ once as **Vilox Lab**. Select that workspace by its `root`,
 Engine Go modules, independent SDK consumption, Worker and Studio.
 Contributors verify packaging, installation and device behavior locally.
 Report each step separately in the [PR template](.github/PULL_REQUEST_TEMPLATE.md)
-and include [device evidence](lab/README.md#run-one-file-on-one-device) for each `runId`.
+and include [device evidence](https://github.com/vilox-io/vilox-lab#run-one-file-on-one-device) for each `runId`.
 List any missing toolchains or devices and the cases a maintainer needs to run.
 
-Use the target branch's reviewed Lab as the baseline. If you add a regression
+Record the reviewed Lab revision used for acceptance. If you add a regression
 case, show that it reproduces the bug on the previous Runtime and passes on the
 candidate. Explain changes to existing expectations or fixture data and ask a
 Lab maintainer to review them.

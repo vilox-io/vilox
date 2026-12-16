@@ -121,20 +121,13 @@ jobs:
           python3 third_party/scrcpy/build.py \
             --gradle third_party/scrcpy/source/gradlew \
             --android-sdk "$ANDROID_HOME"
-      - name: Build the offline simulator example
-        run: |
-          export PATH="$PWD/.toolchains/gradle-8.13/bin:$PATH"
-          python3 lab/package-example.py --output "$RUNNER_TEMP/vilox-release/example"
       - name: Build payload
         run: |
           python3 packaging/plugin.py build \
             --output "$RUNNER_TEMP/vilox-release/candidate" \
-            --example-workspace "$RUNNER_TEMP/vilox-release/example" \
             --unsigned
           python3 packaging/plugin.py verify \
             --plugin "$RUNNER_TEMP/vilox-release/candidate/plugin"
-          python3 packaging/acceptance.py collect \
-            --runtime "$RUNNER_TEMP/vilox-release/candidate/plugin/runtime" > dist/lab-cases.json
       - name: Sign release descriptor
         env:
           RELEASE_SIGNING_KEY: ${{ secrets.VILOX_RELEASE_SIGNING_KEY }}
@@ -166,7 +159,6 @@ jobs:
         with:
           name: vilox-release-${{ github.sha }}
           path: |
-            dist/lab-cases.json
             dist/source-manifest.json
             dist/release/vilox-*.tar.gz
             dist/release/SHA256SUMS
@@ -258,8 +250,7 @@ jobs:
             echo "archive digest differs from the accepted candidate" >&2
             exit 1
           fi
-          python3 packaging/acceptance.py check --verify verify.json \
-            --suite dist/lab-cases.json >> "$GITHUB_STEP_SUMMARY"
+          python3 packaging/acceptance.py check --verify verify.json >> "$GITHUB_STEP_SUMMARY"
           echo "verified_tag=$verified_tag" >> "$GITHUB_OUTPUT"
           echo "archive=$archive" >> "$GITHUB_OUTPUT"
       - name: Publish GitHub release

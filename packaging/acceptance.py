@@ -2,6 +2,7 @@
 import argparse
 from collections import Counter
 from datetime import datetime
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -18,22 +19,34 @@ BASELINE_MS = {
     "harmony/simulator": 40219, "harmony/physical": 60970,
 }
 ROLES = set(BASELINE_MS)
-LAB = Path(__file__).resolve().parents[1] / "lab"
+# The reviewed six-device baseline is independent of any Lab release tag.
+BASELINE_CASE_COUNT = 65
+BASELINE_CASE_DIGEST = "83408539ac8ea8b35ed13f810c82e3760972548356aaaf860bc79953aba36594"
 AUDIT_THRESHOLDS = {"attemptMs": 30000, "automationActionMs": 5000}
 
 
-def collect(runtime):
+def inventory_digest(cases):
+    return hashlib.sha256(json.dumps(sorted(cases), separators=(",", ":")).encode()).hexdigest()
+
+
+def collect(runtime, lab):
     """Freeze the Lab selection with the same Worker that ships in the candidate."""
-    files = sorted(str(path.relative_to(LAB)) for path in (LAB / "tests").rglob("*.vilox.ts"))
+    lab = lab.resolve()
+    revision = subprocess.check_output(["git", "-C", lab, "rev-parse", "HEAD"], text=True).strip()
+    if subprocess.check_output(["git", "-C", lab, "status", "--porcelain", "--untracked-files=no"]):
+        raise SystemExit("Collect from a clean Lab revision")
+    files = subprocess.check_output(["git", "-C", lab, "ls-files", "-z", "tests/*.vilox.ts"], text=True).strip("\0").split("\0")
+    if not files or not files[0]:
+        raise SystemExit("No tracked Lab cases in the supplied checkout")
     with tempfile.TemporaryDirectory() as directory:
         request = Path(directory) / "input.json"
-        request.write_text(json.dumps({"root": str(LAB), "entryPoints": files}))
+        request.write_text(json.dumps({"root": str(lab), "entryPoints": sorted(files)}))
         output = subprocess.check_output([
             runtime / "node/bin/node", runtime / "worker/dist/runner.js",
             "collect", request, Path(directory) / "snapshot.json",
         ])
     tests = json.loads(output)["manifest"]
-    return {"buildId": json.loads((runtime / "manifest.json").read_text())["buildId"],
+    return {"buildId": json.loads((runtime / "manifest.json").read_text())["buildId"], "labRevision": revision,
             "cases": sorted(f'{test["file"]}#{test["testId"]}' for test in tests)}
 
 
@@ -484,12 +497,16 @@ def summarize(report, candidate, cases):
             "ai": {role: distribution(reviews[role]) for role in sorted(ROLES)}}
 
 
-def check(receipt, candidate, cases):
+def check(receipt, candidate):
+    if not re.fullmatch(r"[a-f0-9]{40}", receipt.get("labRevision", "")):
+        raise SystemExit("Missing Lab checkout revision")
+    if receipt.get("inventorySha256") != BASELINE_CASE_DIGEST:
+        raise SystemExit("Acceptance inventory differs from the reviewed baseline")
     if receipt["buildId"] != candidate["buildId"] or receipt["sha256"] != candidate["sha256"]:
         raise SystemExit("Lab acceptance belongs to a different build or archive")
     if not re.fullmatch(r"[0-9]{8}-[0-9]{6}-[a-f0-9]{6}", receipt["runId"]):
         raise SystemExit("A Lab run ID is required")
-    if receipt["roles"] != sorted(ROLES) or receipt["cases"] != len(cases) or receipt["passed"] != len(ROLES) * len(cases):
+    if receipt["roles"] != sorted(ROLES) or receipt["cases"] != BASELINE_CASE_COUNT or receipt["passed"] != len(ROLES) * BASELINE_CASE_COUNT:
         raise SystemExit("Expected the complete six-device Lab matrix")
     repeat = receipt.get("repeat", 0)
     if not isinstance(repeat, int) or repeat < 1:
@@ -497,7 +514,7 @@ def check(receipt, candidate, cases):
     for role, baseline in BASELINE_MS.items():
         stats = receipt.get("automation", {}).get(role, {})
         ai = receipt.get("ai", {}).get(role, {})
-        if stats.get("count") != len(cases) * repeat or ai.get("count", 0) < repeat:
+        if stats.get("count") != BASELINE_CASE_COUNT * repeat or ai.get("count", 0) < repeat:
             raise SystemExit(f"{role}: incomplete automation or AI measurements")
         for group in (stats, ai):
             if not 0 <= group["p50Ms"] <= group["p95Ms"] <= group["maxMs"]:
@@ -510,37 +527,41 @@ def check(receipt, candidate, cases):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
-    commands.add_parser("collect").add_argument("--runtime", type=Path, required=True)
+    inventory = commands.add_parser("collect")
+    inventory.add_argument("--runtime", type=Path, required=True)
+    inventory.add_argument("--lab", type=Path, required=True, help="Independent Lab checkout")
     audit = commands.add_parser("audit")
     audit.add_argument("--report", type=Path, required=True, help="Lab run JSON output")
     audit.add_argument("--run-dir", type=Path, required=True, help="raw run directory")
     audit.add_argument("--baseline", type=Path, help="optional raw baseline run directory")
     summary = commands.add_parser("summary")
-    summary.add_argument("--report", type=Path, required=True, help="lab/run.py output")
+    summary.add_argument("--report", type=Path, required=True, help="Vilox Lab run report")
+    summary.add_argument("--suite", type=Path, required=True, help="Collected acceptance inventory")
     for command in (summary, commands.add_parser("check")):
         command.add_argument("--verify", type=Path, required=True, help="release.py verify output")
-        command.add_argument("--suite", type=Path, required=True, help="candidate Lab inventory")
     args = parser.parse_args()
     if args.command == "collect":
-        print(json.dumps(collect(args.runtime), indent=2))
+        print(json.dumps(collect(args.runtime, args.lab), indent=2))
         return
     if args.command == "audit":
         print(json.dumps(audit_run(args), indent=2, sort_keys=True))
         return
     candidate = json.loads(args.verify.read_text())
-    suite = json.loads(args.suite.read_text())
-    cases = suite["cases"]
-    if suite["buildId"] != candidate["buildId"] or not cases or len(cases) != len(set(cases)):
-        raise SystemExit("Expected a unique Lab case list from this candidate")
     if args.command == "check":
         if not os.environ.get("VILOX_ACCEPTANCE"):
             parser.error("Supply the device acceptance summary for this candidate")
         receipt = json.loads(os.environ["VILOX_ACCEPTANCE"])
     else:
+        suite = json.loads(args.suite.read_text())
+        cases = suite["cases"]
+        if suite["buildId"] != candidate["buildId"] or not cases or len(cases) != len(set(cases)):
+            raise SystemExit("Expected a unique Lab case list from this candidate")
         receipt = summarize(json.loads(args.report.read_text()), candidate, cases)
-    check(receipt, candidate, cases)
+        receipt["inventorySha256"] = inventory_digest(cases)
+        receipt["labRevision"] = suite["labRevision"]
+    check(receipt, candidate)
     if args.command == "check":
-        print(f'Lab `{receipt["runId"]}` · {receipt["passed"]} passed · build `{candidate["buildId"]}` · SHA-256 `{candidate["sha256"]}`')
+        print(f'Lab `{receipt["labRevision"]}` · run `{receipt["runId"]}` · {receipt["passed"]} passed · build `{candidate["buildId"]}` · SHA-256 `{candidate["sha256"]}`')
     else:
         print(json.dumps(receipt, separators=(",", ":")))
 
