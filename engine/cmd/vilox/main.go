@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 
@@ -19,6 +20,31 @@ import (
 var buildVersion = "0.4.0"
 
 func main() { os.Exit(run()) }
+
+func stageRunArchive(path string) (string, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return "", err
+	}
+	if !info.Mode().IsRegular() {
+		return "", errors.New("INVALID_REQUEST: run import requires a regular file")
+	}
+	source, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer source.Close()
+	staged, err := os.CreateTemp("", "vilox-import-*.vilox.zip")
+	if err != nil {
+		return "", err
+	}
+	_, copyErr := io.Copy(staged, source)
+	if err := errors.Join(copyErr, staged.Close()); err != nil {
+		os.Remove(staged.Name())
+		return "", err
+	}
+	return staged.Name(), nil
+}
 
 func takeWait(args []string) ([]string, bool) {
 	out := make([]string, 0, len(args))
@@ -271,6 +297,18 @@ func run() int {
 	}
 	if method == "engine.events" {
 		return eventsCommand(ctx, c, resolvedWorkspace, os.Stdout)
+	}
+	// The invoking terminal and the background Engine can have different
+	// access to protected folders on macOS. Keep the file prompt outside
+	// the Engine request. Relative paths belong to the selected workspace.
+	if file, ok := params["file"].(string); method == "run.import" && ok && filepath.IsAbs(file) {
+		staged, err := stageRunArchive(file)
+		if err != nil {
+			writeCLIError(os.Stderr, err)
+			return cliErrorExit(err)
+		}
+		defer os.Remove(staged)
+		params["file"] = staged
 	}
 	result, err := c.Call(ctx, method, resolvedWorkspace, params)
 	if err != nil {
