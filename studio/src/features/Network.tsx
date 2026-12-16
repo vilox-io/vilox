@@ -5,6 +5,7 @@ import {
   Copy,
   Eraser,
   FileJson,
+  MessageCircleQuestion,
   RadioTower,
   RefreshCw,
   Search,
@@ -20,6 +21,7 @@ import { ResizeHandle, usePanelResize } from "../resizable";
 import { durationText, flowLocation, flowMockLabel, isMockableFlow, methodClass } from "../network-inspection";
 import { fileName } from "../report-download";
 import { DeviceScopePicker } from "./capture/DeviceScopePicker";
+import { askViloxPayload, flowRestoreFromHash } from "./capture/askVilox";
 import { EnvironmentTag } from "./mock/EnvironmentTag";
 import { FlowInspector } from "./mock/FlowInspector";
 import { MockRuleEditor } from "./mock/MockRuleEditor";
@@ -85,17 +87,23 @@ export default function CapturePage({
   workspace,
   devices,
   deviceId,
+  restoreFlowId,
+  restoreArchive,
   online,
   reconnect,
   openRun,
+  navigate,
   subscribeEngineEvents,
 }: {
   workspace: string;
   devices: DeviceView[];
   deviceId?: string;
+  restoreFlowId?: string;
+  restoreArchive?: boolean;
   online: boolean;
   reconnect: () => void;
   openRun: (runId: string) => void;
+  navigate: ReturnType<typeof useStudio>["navigate"];
   subscribeEngineEvents: ReturnType<typeof useStudio>["subscribeEngineEvents"];
 }) {
   const [mainTab, setMainTab] = useState<MainTab>("traffic");
@@ -125,8 +133,9 @@ export default function CapturePage({
   const [caBusy, setCABusy] = useState(false);
   const [caError, setCAError] = useState("");
   const [clearingFlows, setClearingFlows] = useState(false);
-  const [includeArchive, setIncludeArchive] = useState(false);
+  const [includeArchive, setIncludeArchive] = useState(Boolean(restoreArchive));
   const flowEpoch = useRef(0);
+  const restoredFlow = useRef("");
   const detailPanel = usePanelResize({
     storageKey: "vilox:panel:network:right",
     defaultWidth: 440,
@@ -392,6 +401,14 @@ export default function CapturePage({
     };
   }, [workspace, online, activeQuery, includeArchive, flowRevision, subscribeEngineEvents]);
 
+  useEffect(() => {
+    if (!restoreFlowId || restoredFlow.current === restoreFlowId || flowsLoading || !flows.length) return;
+    if (!visibleFlows.some(flow => flow.flowId === restoreFlowId)) return;
+    restoredFlow.current = restoreFlowId;
+    setSelectedRuleId("");
+    setSelectedFlowId(restoreFlowId);
+  }, [restoreFlowId, flows, flowsLoading, visibleFlows]);
+
   async function loadCA() {
     if (!workspace || !online || caBusy) return;
     setCABusy(true);
@@ -558,6 +575,22 @@ export default function CapturePage({
     } finally {
       setMockingFlow("");
     }
+  }
+
+  function askVilox(flow: CaptureFlowSummary) {
+    if (!workspace || !flow.flowId) return;
+    const payload = askViloxPayload(
+      workspace,
+      flow,
+      flow.deviceId ? devicesByID.get(flow.deviceId) : undefined,
+    );
+    try {
+      window.sessionStorage.setItem(`vilox:ask:${workspace}`, JSON.stringify(payload));
+    } catch {
+      toast("无法把当前请求带入首页会话", "err");
+      return;
+    }
+    navigate("overview");
   }
 
   async function patchField(pointer: string, value: unknown) {
@@ -969,11 +1002,30 @@ export default function CapturePage({
                 />
               ) : summary ? (
                 <>
-                {summary.runCell && (
-                  <button type="button" className="mock-text-button" onClick={() => openRun(summary.runCell!.runId)}>
-                    查看来源运行
-                  </button>
-                )}
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "flex-end",
+                    gap: "var(--s1)",
+                    flex: "0 0 auto",
+                    padding: "8px 40px 0 10px",
+                  }}
+                >
+                  {summary.runCell && (
+                    <button type="button" className="mock-text-button" onClick={() => openRun(summary.runCell!.runId)}>
+                      查看来源运行
+                    </button>
+                  )}
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    icon={<MessageCircleQuestion size={16} strokeWidth={1.75} />}
+                    onClick={() => askVilox(summary)}
+                  >
+                    问 Vilox
+                  </Button>
+                </div>
                 <FlowInspector
                   key={`${summary.flowId}:${summary.lifecycle ?? "closed"}`}
                   summary={summary}
@@ -1041,16 +1093,20 @@ export default function CapturePage({
 }
 
 export function Network() {
-  const { workspace, devices, online, route, subscribeEngineEvents, reconnect, openRun } = useStudio();
+  const { workspace, devices, online, route, subscribeEngineEvents, reconnect, openRun, navigate } = useStudio();
+  const restore = flowRestoreFromHash(window.location.hash);
   return (
     <CapturePage
       key={workspace}
       workspace={workspace}
       devices={devices}
       deviceId={route.deviceId}
+      restoreFlowId={restore.flowId}
+      restoreArchive={restore.archive}
       online={online}
       reconnect={reconnect}
       openRun={openRun}
+      navigate={navigate}
       subscribeEngineEvents={subscribeEngineEvents}
     />
   );

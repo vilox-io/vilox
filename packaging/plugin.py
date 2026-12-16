@@ -544,6 +544,8 @@ async def probe_mcp(command, cwd):
         command['command'], *command['args'], cwd=cwd,
         stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
+        # tools/list encodes the full method catalog on one JSON-RPC line.
+        limit=1 << 20,
         env={key: value for key, value in os.environ.items() if key != 'VILOX_WORKSPACE'})
     responses = []
     try:

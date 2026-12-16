@@ -23,7 +23,7 @@ export interface SidebarProps {
   onToggle: () => void;
 }
 
-const PRIMARY_GROUPS: PageGroup[] = ["home", "test", "debug", "capability"];
+const PRIMARY_GROUPS: PageGroup[] = ["home", "test", "debug", "capability", "conversation"];
 
 export function Sidebar({
   items,

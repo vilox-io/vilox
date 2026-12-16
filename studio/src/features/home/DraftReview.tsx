@@ -1,0 +1,501 @@
+import { useEffect, useRef, useState } from "react";
+import { CheckCircle2, ShieldCheck, Sparkles } from "lucide-react";
+import { call, StudioError } from "../../bridge";
+import { useStudio } from "../../StudioContext";
+import { Badge, Button, Drawer, Field, Input, Skeleton, toast } from "../../ui";
+import type { CaseCheck, CasePlatform } from "../cases/api";
+import {
+  ExplorationCheckEditor,
+  ExplorationDraftPreview,
+  parseExplorationSession,
+  useExplorationChecks,
+  useExplorationDraft,
+  type ExplorationSession,
+} from "../cases/AiTaskDrawer";
+import { DeviceChoices } from "../cases/DeviceChoices";
+import "../cases/cases.css";
+
+function defaultCasePath() {
+  const now = new Date();
+  const pad = (value: number) => String(value).padStart(2, "0");
+  const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
+  return `cases/exploration-${stamp}.vilox.ts`;
+}
+
+function casePathError(value: string) {
+  const path = value.trim();
+  if (!path) return "先填写新用例路径";
+  if (!path.endsWith(".vilox.ts") || path.startsWith("/") || path.includes("\\")) {
+    return "路径需为工作区内的 .vilox.ts 文件";
+  }
+  if (path.split("/").some(segment => segment === "" || segment === "." || segment === "..")) {
+    return "路径需为工作区内的 .vilox.ts 文件";
+  }
+  return "";
+}
+
+function messageOf(cause: unknown, fallback: string) {
+  return cause instanceof Error && cause.message.trim() ? cause.message : fallback;
+}
+
+function parseCaseCheck(raw: unknown): CaseCheck {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    throw new Error("用例检查结果格式无效");
+  }
+  const value = raw as Record<string, unknown>;
+  if (typeof value.ok !== "boolean" || !Array.isArray(value.errors)) {
+    throw new Error("用例检查结果格式无效");
+  }
+  const errors: CaseCheck["errors"] = [];
+  for (const rawError of value.errors) {
+    if (!rawError || typeof rawError !== "object" || Array.isArray(rawError)) continue;
+    const item = rawError as Record<string, unknown>;
+    if (typeof item.message !== "string") continue;
+    errors.push({
+      line: typeof item.line === "number" && Number.isInteger(item.line) && item.line > 0
+        ? item.line
+        : 1,
+      message: item.message,
+    });
+  }
+  return { ok: value.ok, errors };
+}
+
+async function inspectSavedCase(workspace: string, path: string) {
+  const check = parseCaseCheck(await call("case.check", workspace, { path }));
+  let platforms: CasePlatform[] = [];
+  if (check.ok) {
+    try {
+      const cases = await call("case.list", workspace, {});
+      const entry = Array.isArray(cases) ? cases.find(item => item.path === path) : undefined;
+      platforms = Array.isArray(entry?.platforms) ? entry.platforms as CasePlatform[] : [];
+    } catch {
+      platforms = [];
+    }
+  }
+  return { check, platforms };
+}
+
+export function DraftReview({
+  workspace,
+  sessionId,
+  onClose,
+}: {
+  workspace: string;
+  sessionId: string;
+  onClose: () => void;
+}) {
+  const studio = useStudio();
+  const explorationDraft = useExplorationDraft();
+  const [session, setSession] = useState<ExplorationSession>();
+  const [sessionLoading, setSessionLoading] = useState(true);
+  const [sessionError, setSessionError] = useState("");
+  const [reloadSession, setReloadSession] = useState(0);
+  const [path, setPath] = useState(() => defaultCasePath());
+  const [source, setSource] = useState("");
+  const [savedPath, setSavedPath] = useState("");
+  const [check, setCheck] = useState<CaseCheck>();
+  const [platforms, setPlatforms] = useState<CasePlatform[]>([]);
+  const [selectedDevices, setSelectedDevices] = useState<string[]>([]);
+  const [saving, setSaving] = useState(false);
+  const [checking, setChecking] = useState(false);
+  const [qualifying, setQualifying] = useState(false);
+  const [error, setError] = useState("");
+  const actionVisit = useRef(0);
+  const sessionVisit = useRef(0);
+  const contextKey = `${workspace}\u0000${sessionId}\u0000${studio.online ? "1" : "0"}`;
+  const contextRef = useRef(contextKey);
+  contextRef.current = contextKey;
+  const explorationChecks = useExplorationChecks(session, () => {
+    actionVisit.current++;
+    explorationDraft.invalidate();
+    setSource("");
+    setSavedPath("");
+    setCheck(undefined);
+    setPlatforms([]);
+    setSelectedDevices([]);
+    setSaving(false);
+    setChecking(false);
+    setQualifying(false);
+    setError("");
+  });
+
+  useEffect(() => {
+    sessionVisit.current++;
+    actionVisit.current++;
+    explorationDraft.reset();
+    explorationChecks.clear();
+    setSession(undefined);
+    setSessionError("");
+    setSessionLoading(false);
+    setPath(defaultCasePath());
+    setSource("");
+    setSavedPath("");
+    setCheck(undefined);
+    setPlatforms([]);
+    setSelectedDevices([]);
+    setSaving(false);
+    setChecking(false);
+    setQualifying(false);
+    setError("");
+    if (!workspace || !sessionId || !studio.online) {
+      if (studio.online && !workspace) setSessionError("缺少工作区。");
+      else if (studio.online && !sessionId) setSessionError("缺少探索会话标识。");
+      return;
+    }
+    let active = true;
+    const visit = sessionVisit.current;
+    setSessionLoading(true);
+    void (async () => {
+      try {
+        const value = await call("agent.get", workspace, { sessionId });
+        if (!active || visit !== sessionVisit.current) return;
+        const next = parseExplorationSession(value);
+        const valueWorkspace = value && typeof value === "object" && !Array.isArray(value)
+          ? (value as Record<string, unknown>).workspaceId
+          : undefined;
+        if (!next || next.id !== sessionId) {
+          throw new Error("未找到当前工作区的这条探索会话。");
+        }
+        if (typeof valueWorkspace === "string" && valueWorkspace && valueWorkspace !== workspace) {
+          throw new Error("探索会话不属于当前工作区。");
+        }
+        setSession(next);
+      } catch (cause) {
+        if (!active || visit !== sessionVisit.current) return;
+        setSession(undefined);
+        setSessionError(messageOf(cause, "读取探索会话失败"));
+      } finally {
+        if (active && visit === sessionVisit.current) setSessionLoading(false);
+      }
+    })();
+    return () => {
+      active = false;
+      sessionVisit.current++;
+    };
+  }, [workspace, sessionId, studio.online, reloadSession]);
+
+  async function generateDraft() {
+    if (!workspace || !session || session.id !== sessionId || !studio.online ||
+        explorationDraft.drafting || saving || checking || qualifying) return;
+    const context = contextRef.current;
+    const generated = await explorationDraft.generate(
+      workspace,
+      studio.online,
+      sessionId,
+      explorationChecks.draftChecks,
+    );
+    if (!generated || context !== contextRef.current) return;
+    actionVisit.current++;
+    setSource(generated.source);
+    setSavedPath("");
+    setCheck(undefined);
+    setPlatforms([]);
+    setSelectedDevices([]);
+    setError("");
+  }
+
+  async function saveAndCheck() {
+    if (!workspace || !studio.online || !explorationDraft.preview || savedPath ||
+        saving || checking || qualifying) return;
+    const pathIssue = casePathError(path);
+    if (pathIssue) {
+      setError(pathIssue);
+      return;
+    }
+    if (!source.trim()) {
+      setError("源码不能为空。");
+      return;
+    }
+    const target = path.trim();
+    const context = contextRef.current;
+    const visit = ++actionVisit.current;
+    setSaving(true);
+    setError("");
+    setCheck(undefined);
+    setPlatforms([]);
+    setSelectedDevices([]);
+    try {
+      await call("case.save", workspace, { path: target, source, createOnly: true });
+      if (context !== contextRef.current || visit !== actionVisit.current) return;
+      setSavedPath(target);
+      setSaving(false);
+      setChecking(true);
+      try {
+        const inspection = await inspectSavedCase(workspace, target);
+        if (context !== contextRef.current || visit !== actionVisit.current) return;
+        setPlatforms(inspection.platforms);
+        setCheck(inspection.check);
+      } catch (cause) {
+        if (context !== contextRef.current || visit !== actionVisit.current) return;
+        setError(`${messageOf(cause, "检查用例失败")}（文件已保存，可重新检查。）`);
+      } finally {
+        if (context === contextRef.current && visit === actionVisit.current) setChecking(false);
+      }
+    } catch (cause) {
+      if (context !== contextRef.current || visit !== actionVisit.current) return;
+      if (cause instanceof StudioError && cause.code === "CASE_ALREADY_EXISTS") {
+        setError("目标文件已存在，请修改新用例路径后再保存。");
+      } else {
+        setError(messageOf(cause, "保存用例失败"));
+      }
+    } finally {
+      if (context === contextRef.current && visit === actionVisit.current) setSaving(false);
+    }
+  }
+
+  async function recheckSaved() {
+    if (!workspace || !studio.online || !savedPath || saving || checking || qualifying) return;
+    const target = savedPath;
+    const context = contextRef.current;
+    const visit = ++actionVisit.current;
+    setChecking(true);
+    setError("");
+    setCheck(undefined);
+    setPlatforms([]);
+    setSelectedDevices([]);
+    try {
+      const inspection = await inspectSavedCase(workspace, target);
+      if (context !== contextRef.current || visit !== actionVisit.current) return;
+      setPlatforms(inspection.platforms);
+      setCheck(inspection.check);
+    } catch (cause) {
+      if (context !== contextRef.current || visit !== actionVisit.current) return;
+      setError(`${messageOf(cause, "检查用例失败")}（文件已保存，可重新检查。）`);
+    } finally {
+      if (context === contextRef.current && visit === actionVisit.current) setChecking(false);
+    }
+  }
+
+  async function qualifyCase() {
+    if (!workspace || !studio.online || !savedPath || !check?.ok || !selectedDevices.length ||
+        saving || checking || qualifying) return;
+    const target = savedPath;
+    const devices = [...selectedDevices];
+    const context = contextRef.current;
+    const visit = ++actionVisit.current;
+    setQualifying(true);
+    setError("");
+    try {
+      const result = await call("case.qualify", workspace, { path: target, deviceIds: devices });
+      if (context !== contextRef.current || visit !== actionVisit.current) return;
+      const runId = result && typeof result === "object" &&
+        typeof (result as Record<string, unknown>).runId === "string"
+        ? ((result as Record<string, unknown>).runId as string).trim()
+        : "";
+      if (!runId) throw new Error("验证运行 ID 无效");
+      toast("验证已开始", "ok");
+      if (studio.workspace === workspace) void studio.refreshRuns();
+      studio.navigate("runs", { workspaceId: workspace, runId });
+      onClose();
+    } catch (cause) {
+      if (context !== contextRef.current || visit !== actionVisit.current) return;
+      setError(messageOf(cause, "启动验证失败"));
+    } finally {
+      if (context === contextRef.current && visit === actionVisit.current) setQualifying(false);
+    }
+  }
+
+  const busy = saving || checking || qualifying;
+  const pathIssue = casePathError(path);
+  const draftDisabledReason = !studio.online
+    ? "引擎未连接"
+    : sessionLoading
+      ? "正在读取探索会话"
+      : !session
+        ? "探索会话不可用"
+        : explorationChecks.hasUnfilledCheck
+          ? "已选检查需手填预期文本"
+          : busy || explorationDraft.drafting
+            ? "正在处理当前操作"
+            : undefined;
+  const saveDisabledReason = !studio.online
+    ? "引擎未连接"
+    : !explorationDraft.preview
+      ? "先生成动作草稿"
+      : saving || checking
+        ? "正在保存或检查"
+        : pathIssue || (!source.trim() ? "源码不能为空" : undefined);
+  const qualifyDisabledReason = !studio.online
+    ? "引擎未连接"
+    : !selectedDevices.length
+      ? "先选择至少一台设备"
+      : undefined;
+
+  return (
+    <Drawer
+      open
+      onClose={onClose}
+      title="审阅动作草稿"
+      width={640}
+      footer={
+        <>
+          <span className="case-footer-hint">{savedPath || path || sessionId}</span>
+          <Button variant="secondary" onClick={onClose}>{savedPath ? "关闭" : "取消"}</Button>
+          {savedPath ? (
+            check?.ok ? (
+              <Button
+                variant="primary"
+                icon={<ShieldCheck size={16} strokeWidth={1.75} />}
+                disabled={!studio.online || !selectedDevices.length || busy}
+                disabledReason={qualifyDisabledReason}
+                onClick={() => void qualifyCase()}
+              >{qualifying ? "启动中…" : "验证并查看运行"}</Button>
+            ) : (
+              <Button
+                variant="primary"
+                disabled={!studio.online || busy}
+                disabledReason={!studio.online ? "引擎未连接" : checking ? "正在检查" : undefined}
+                onClick={() => void recheckSaved()}
+              >{checking ? "检查中…" : "重新检查"}</Button>
+            )
+          ) : (
+            <Button
+              variant="primary"
+              icon={<Sparkles size={16} strokeWidth={1.75} />}
+              disabled={!studio.online || !explorationDraft.preview || !source.trim() || busy || Boolean(pathIssue)}
+              disabledReason={saveDisabledReason}
+              onClick={() => void saveAndCheck()}
+            >{saving ? "保存中…" : checking ? "检查中…" : "保存并检查"}</Button>
+          )}
+        </>
+      }
+    >
+      <div className="case-drawer-stack">
+        {!studio.online && (
+          <p className="case-muted-line">引擎未连接，暂不能读取、保存或验证探索草稿。</p>
+        )}
+        {studio.online && sessionError && (
+          <>
+            <p className="case-error-text" role="alert">{sessionError}</p>
+            <div>
+              <Button size="sm" variant="secondary" onClick={() => setReloadSession(value => value + 1)}>
+                重新读取
+              </Button>
+            </div>
+          </>
+        )}
+        {studio.online && sessionLoading && <Skeleton lines={6} />}
+        {studio.online && !sessionLoading && !sessionError && !session && (
+          <p className="case-muted-line">当前没有可审阅的探索会话。</p>
+        )}
+        {session && !sessionLoading && (
+          <>
+            <div className="case-plan-head">
+              <strong>{session.title}</strong>
+              <Badge tone="muted">未验证</Badge>
+              <span className="case-muted-line">会话 {session.id.slice(-6)}</span>
+            </div>
+            <p className="case-muted-line">
+              仅使用这条探索会话。节点按动作顺序排列，切换检查时点会保留其他时点的已选检查和手填预期。
+            </p>
+            <ExplorationCheckEditor
+              checks={explorationChecks}
+              disabled={explorationDraft.drafting || busy || Boolean(savedPath)}
+            />
+            {!savedPath && (
+              <div>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  disabled={explorationDraft.drafting || busy}
+                  disabledReason={draftDisabledReason}
+                  onClick={() => void generateDraft()}
+                >{explorationDraft.drafting ? "生成中…" : explorationDraft.preview ? "更新预览" : "生成动作草稿"}</Button>
+              </div>
+            )}
+            {explorationDraft.error && (
+              <p className="case-error-text" role="alert">{explorationDraft.error}</p>
+            )}
+            {explorationDraft.preview && (
+              <>
+                <ExplorationDraftPreview
+                  draft={explorationDraft.preview}
+                  source={source}
+                  editable={!savedPath && !busy}
+                  onChange={value => {
+                    setSource(value);
+                    setError("");
+                  }}
+                  ariaLabel="可编辑动作草稿源码"
+                />
+                {!savedPath ? (
+                  <Field
+                    label="新用例路径"
+                    hint="只创建新文件，不会覆盖已有用例。"
+                    error={pathIssue || undefined}
+                  >
+                    <Input
+                      value={path}
+                      disabled={busy}
+                      placeholder="cases/exploration.vilox.ts"
+                      autoComplete="off"
+                      onChange={event => {
+                        setPath(event.target.value);
+                        setError("");
+                      }}
+                    />
+                  </Field>
+                ) : (
+                  <div style={{ display: "grid", gap: 8 }}>
+                    <div className="case-plan-head">
+                      <Badge tone="info">已保存为新文件</Badge>
+                      <code style={{ overflowWrap: "anywhere" }}>{savedPath}</code>
+                    </div>
+                    {checking && <p className="case-muted-line">正在检查已保存用例…</p>}
+                    {check?.ok && (
+                      <p className="case-ok-text">
+                        <CheckCircle2 size={16} strokeWidth={1.75} />
+                        用例检查通过
+                      </p>
+                    )}
+                    {check && !check.ok && (
+                      <>
+                        <p className="case-error-text" role="alert">用例检查未通过：</p>
+                        {check.errors.length > 0 && (
+                          <ul className="case-check-errors">
+                            {check.errors.map((item, index) => (
+                              <li key={index}>
+                                <span>第 {item.line} 行</span>
+                                <code>{item.message}</code>
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                      </>
+                    )}
+                  </div>
+                )}
+                {check?.ok && savedPath && (
+                  <section style={{ display: "grid", gap: 12, paddingTop: 16, borderTop: "1px solid var(--border)" }}>
+                    <div className="case-plan-head">
+                      <strong>在设备上验证</strong>
+                      <span className="case-muted-line">每台设备连跑两次</span>
+                    </div>
+                    <p className="case-muted-line">
+                      验证会重置状态后连续运行两次，最近一次验证全部通过才算已验证。
+                    </p>
+                    {studio.devicesStatus === "loading" && !studio.devices.length
+                      ? <Skeleton lines={3} />
+                      : (
+                        <DeviceChoices
+                          devices={studio.devices}
+                          selected={selectedDevices}
+                          platforms={platforms}
+                          onChange={deviceIds => {
+                            setSelectedDevices(deviceIds);
+                            setError("");
+                          }}
+                        />
+                      )}
+                  </section>
+                )}
+              </>
+            )}
+            {error && <p className="case-error-text" role="alert">{error}</p>}
+          </>
+        )}
+      </div>
+    </Drawer>
+  );
+}

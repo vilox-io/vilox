@@ -46,7 +46,7 @@ func (s *Server) testOperation(ctx context.Context, p authz.Principal, r contrac
 			}
 			steps = decoded
 		}
-		return s.Orchestrator.SaveCase(ctx, ws, str(x, "path"), source, steps)
+		return s.Orchestrator.SaveCase(ctx, ws, str(x, "path"), source, steps, boolean(x, "createOnly"))
 	case "case.delete":
 		if err := s.Orchestrator.DeleteCase(ctx, ws, str(x, "path")); err != nil {
 			return nil, err

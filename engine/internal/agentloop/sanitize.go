@@ -89,25 +89,16 @@ func sanitizeValue(value any, depth int) any {
 	}
 }
 
+// Bound bulky receipts without deleting earlier user instructions or
+// assistant conclusions. Only the prompt projection limits chat history.
 func clampSession(session *Session) {
-	for {
-		raw, err := json.Marshal(session)
-		if err != nil || len(raw) <= sessionBudget {
-			return
-		}
-		if len(session.Messages) > 80 {
-			session.Messages = append([]Message{session.Messages[0]}, session.Messages[len(session.Messages)-79:]...)
-			continue
-		}
-		for index := range session.Calls {
-			if len(session.Calls[index].Result) > 2048 {
-				session.Calls[index].Result = json.RawMessage(`{"truncated":true}`)
-			}
-		}
-		if len(session.Messages) > 24 {
-			session.Messages = append([]Message{session.Messages[0]}, session.Messages[len(session.Messages)-23:]...)
-			continue
-		}
+	raw, err := json.Marshal(session)
+	if err != nil || len(raw) <= sessionBudget {
 		return
+	}
+	for index := range session.Calls {
+		if len(session.Calls[index].Result) > 2048 && index < len(session.Calls)-1 {
+			session.Calls[index].Result = json.RawMessage(`{"truncated":true}`)
+		}
 	}
 }

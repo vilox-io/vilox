@@ -94,7 +94,7 @@ func (s *Server) caseRecordStop(ctx context.Context, r contracts.APIRequest) (an
 			return s.saveRecordedCase(ctx, r.WorkspaceID, fallback, steps, session.Skipped)
 		}
 	}
-	view, err := s.Orchestrator.SaveCase(ctx, r.WorkspaceID, file, nil, steps)
+	view, err := s.Orchestrator.SaveCase(ctx, r.WorkspaceID, file, nil, steps, false)
 	if err != nil {
 		if file == fallback {
 			return nil, err
@@ -105,7 +105,7 @@ func (s *Server) caseRecordStop(ctx context.Context, r contracts.APIRequest) (an
 }
 
 func (s *Server) saveRecordedCase(ctx context.Context, workspace, file string, steps []recording.Step, skipped []recording.Skip) (any, error) {
-	view, err := s.Orchestrator.SaveCase(ctx, workspace, file, nil, steps)
+	view, err := s.Orchestrator.SaveCase(ctx, workspace, file, nil, steps, false)
 	if err != nil {
 		return nil, err
 	}

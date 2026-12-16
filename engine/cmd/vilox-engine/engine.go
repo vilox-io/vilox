@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/vilox-io/vilox/engine/contracts"
+	"github.com/vilox-io/vilox/engine/internal/agentloop"
 	"github.com/vilox-io/vilox/engine/internal/api"
 	"github.com/vilox-io/vilox/engine/internal/authority"
 	"github.com/vilox-io/vilox/engine/internal/client"
@@ -260,6 +261,9 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 	}
 	if taken == nil {
 		interruptAbandonedRuns(ctx, db)
+		if e = agentloop.InterruptAbandoned(ctx, db); e != nil {
+			return e
+		}
 		if e = startup.run(ctx, "network.mac-proxy", func(ctx context.Context) error {
 			return netplane.RestoreMacSystemProxy(ctx, c.root)
 		}); e != nil {

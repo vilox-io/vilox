@@ -45,6 +45,7 @@ func (s *Service) Create(ctx context.Context, workspace string, params map[strin
 	budget := defaultBudget(intParam(params["stepBudget"]))
 	now := store.Now()
 	session := Session{
+		Turn:             1,
 		LiveOnly:         liveOnly,
 		MainConnectionID: stringValue(params["mainConnectionId"]),
 		ID:               store.ID("agent"), WorkspaceID: workspace, Title: firstLine(text), Status: StatusInput,
@@ -84,35 +85,39 @@ func (s *Service) List(ctx context.Context, workspace string) ([]Session, error)
 }
 
 func (s *Service) Message(ctx context.Context, workspace string, params map[string]any) (Session, error) {
-	ctx, finish, err := s.Activities.Begin(ctx, workspace, stringValue(params["sessionId"]))
+	id := stringValue(params["sessionId"])
+	text := strings.TrimSpace(stringValue(params["text"]))
+	if text == "" {
+		return Session{}, errors.New("AGENT_INPUT_REQUIRED")
+	}
+	if accepted, err := s.Activities.steer(ctx, workspace, id, text); accepted {
+		if err != nil {
+			return Session{}, err
+		}
+		return s.Get(ctx, workspace, params)
+	}
+	ctx, finish, err := s.Activities.Begin(ctx, workspace, id)
 	if err != nil {
 		return Session{}, err
 	}
 	defer finish()
-	session, revision, err := s.get(ctx, workspace, stringValue(params["sessionId"]))
+	session, _, err := s.get(ctx, workspace, id)
 	if err != nil {
 		return Session{}, err
 	}
-	session.Revision = revision
+	if session.Archived {
+		return Session{}, errors.New("AGENT_SESSION_ARCHIVED")
+	}
 	if terminal(session.Status) {
-		return Session{}, errors.New("AGENT_SESSION_TERMINAL")
+		session.Turn++
 	}
-	text, _ := params["text"].(string)
-	if strings.TrimSpace(text) == "" {
-		return Session{}, errors.New("AGENT_INPUT_REQUIRED")
-	}
+	session.Status = StatusPlanning
+	session.Pending = nil
+	session.Result = nil
+	session.Error = ""
+	session.Step = 0
 	session.Screen = nil
 	s.appendMessage(&session, MessageUser, strings.TrimSpace(text), nil)
-	// A user message starts a new turn: the step budget counts this turn's
-	// autonomous steps, so the counter resets here regardless of how far the
-	// previous turn got.
-	session.Step = 0
-	if session.Status == StatusWaitingUser {
-		session.Pending = nil
-		session.Status = StatusPlanning
-	} else if session.Status == StatusInput || session.Status == StatusObserving || session.Status == StatusToolCall {
-		session.Status = StatusPlanning
-	}
 	if err = s.put(ctx, &session, "agent.session.message", map[string]any{"role": MessageUser}); err != nil {
 		return Session{}, err
 	}
@@ -173,7 +178,15 @@ func (s *Service) Approve(ctx context.Context, workspace string, params map[stri
 }
 
 func (s *Service) Cancel(ctx context.Context, workspace string, params map[string]any) (Session, error) {
-	s.Activities.Cancel(workspace, stringValue(params["sessionId"]))
+	id := stringValue(params["sessionId"])
+	if err := s.Activities.Cancel(ctx, workspace, id); err != nil {
+		return Session{}, err
+	}
+	ctx, finish, err := s.Activities.Begin(ctx, workspace, id)
+	if err != nil {
+		return Session{}, err
+	}
+	defer finish()
 	session, revision, err := s.get(ctx, workspace, stringValue(params["sessionId"]))
 	if err != nil {
 		return Session{}, err
@@ -184,6 +197,7 @@ func (s *Service) Cancel(ctx context.Context, workspace string, params map[strin
 	}
 	session.Status = StatusCancelled
 	session.Pending = nil
+	session.interruptCalls("AGENT_CANCELLED")
 	session.Error = "AGENT_CANCELLED"
 	s.appendMessage(&session, MessageSystem, "会话已取消。", nil)
 	if err = s.put(ctx, &session, "agent.session.cancelled", nil); err != nil {
@@ -213,6 +227,9 @@ func (s *Service) step(ctx context.Context, workspace, id string) (Session, erro
 	session.Revision = revision
 	if terminal(session.Status) || session.Status == StatusWaitingUser {
 		return session, nil
+	}
+	if _, err := s.acceptInputs(ctx, &session); err != nil {
+		return Session{}, err
 	}
 	if session.Step >= session.StepBudget {
 		// The budget caps one turn's autonomous steps, never the session's
@@ -248,6 +265,14 @@ func (s *Service) step(ctx context.Context, workspace, id string) (Session, erro
 	output, err := respond(session.recordCalls(ctx), workspace, session.ID, instructions, loopPrompt(session))
 	if ctx.Err() != nil {
 		return Session{}, ctx.Err()
+	}
+	// A new instruction invalidates a pending model decision. No input
+	// from that decision has been sent to the device yet.
+	if changed, saveErr := s.acceptInputs(ctx, &session); changed {
+		if saveErr != nil {
+			return Session{}, saveErr
+		}
+		return s.step(ctx, workspace, id)
 	}
 	if err != nil {
 		session.Status = StatusFailed
@@ -416,6 +441,12 @@ func (s *Service) performTool(ctx context.Context, session Session, reply Action
 			return session, s.put(ctx, &session, "agent.session.waiting_user", map[string]any{"reason": err.Error()})
 		}
 	}
+	if err := ValidateToolParams(method, params); err != nil {
+		session.Status = StatusFailed
+		session.Error = err.Error()
+		s.appendMessage(&session, MessageSystem, "当前会话无法执行这项变更。", map[string]any{"error": session.Error})
+		return session, s.put(ctx, &session, "agent.session.failed", map[string]any{"error": session.Error})
+	}
 	encoded := encode(params)
 	if err := ValidateTarget(method, session.Target, encoded); err != nil {
 		session.Status = StatusFailed
@@ -468,7 +499,13 @@ func (s *Service) executeTool(ctx context.Context, session Session, method strin
 			}
 		}
 	}
-	call := ToolCall{ID: store.ID("call"), Method: method, Params: encode(sanitizeResult(params)), Status: "running", StartedAt: started}
+	if changed, saveErr := s.acceptInputs(ctx, &session); changed {
+		if saveErr != nil {
+			return Session{}, saveErr
+		}
+		return s.step(ctx, session.WorkspaceID, session.ID)
+	}
+	call := ToolCall{Turn: session.Turn, ID: store.ID("call"), Method: method, Params: encode(sanitizeResult(params)), Status: "running", StartedAt: started}
 	session.Calls = append(session.Calls, call)
 	session.Status = StatusToolCall
 	s.appendMessage(&session, MessageTool, fmt.Sprintf("调用 `%s`。", method), map[string]any{"toolCallId": call.ID, "method": method})
@@ -480,6 +517,13 @@ func (s *Service) executeTool(ctx context.Context, session Session, method strin
 	}
 	if err == nil && result == nil {
 		result, err = s.callTool(session.recordCalls(ctx), session, method, params)
+		if err == nil {
+			var verified map[string]any
+			verified, err = s.verifySetting(ctx, session.WorkspaceID, method, params)
+			if verified != nil {
+				result = verified
+			}
+		}
 	}
 	call.EndedAt = store.Now()
 	if err != nil {

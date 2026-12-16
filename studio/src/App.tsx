@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react";
-import { Check, ChevronDown, FolderSearch, Unplug, X } from "lucide-react";
+import { Check, ChevronDown, FolderSearch, MessageSquare, PackageOpen, Puzzle, Unplug, X } from "lucide-react";
 import { StudioProvider, useStudio } from "./StudioContext";
 import { PRIMARY_PAGES, SECONDARY_PAGES, type Page } from "./navigation";
 import { Home } from "./features/Home";
 import { useHomeSessions } from "./features/home/useHomeSessions";
 import { SidebarSessions } from "./features/home/SidebarSessions";
+import { AskVilox } from "./features/home/AskVilox";
 import { Devices } from "./features/Devices";
 import { Cases } from "./features/Cases";
 import { Runs } from "./features/Runs";
@@ -95,6 +96,26 @@ function WorkspaceMenu({ onCreate }: { onCreate: () => void }) {
 function StudioShell() {
   const studio = useStudio();
   const homeSessions = useHomeSessions();
+  const [sessionsOpen, setSessionsOpen] = useState(false);
+  const activePage = studio.page === "extensions" && studio.route.extensionTab === "resources"
+    ? "resources" : studio.page;
+  useEffect(() => {
+    if (!sessionsOpen) return;
+    function dismiss(event: PointerEvent) {
+      if (event.target instanceof Element && !event.target.closest(".sidebar-sessions, .sidebar-nav-section--conversation")) {
+        setSessionsOpen(false);
+      }
+    }
+    function escape(event: KeyboardEvent) {
+      if (event.key === "Escape") setSessionsOpen(false);
+    }
+    document.addEventListener("pointerdown", dismiss);
+    document.addEventListener("keydown", escape);
+    return () => {
+      document.removeEventListener("pointerdown", dismiss);
+      document.removeEventListener("keydown", escape);
+    };
+  }, [sessionsOpen]);
   const [collapsed, setCollapsed] = useState(
     () => localStorage.getItem("vilox.sidebar.collapsed") === "true",
   );
@@ -169,22 +190,29 @@ function StudioShell() {
   return (
     <div className="app">
       <Sidebar
-        items={PRIMARY_PAGES.map(page => ({
-          id: page.id,
-          label: page.label,
-          icon: page.icon,
-          group: page.group,
-        }))}
-        footerItems={SECONDARY_PAGES.map(page => ({
-          id: page.id,
-          label: page.label,
-          icon: page.icon,
-          group: page.group,
-        }))}
-        active={studio.page}
-        onNavigate={id => studio.navigate(id as Page)}
+        items={[
+          ...PRIMARY_PAGES.map(page => page.id === "extensions"
+            ? { ...page, label: "插件", icon: Puzzle }
+            : page),
+          { id: "resources", label: "资源", icon: PackageOpen, group: "capability" },
+          { id: "sessions", label: "会话", icon: MessageSquare, group: "conversation" },
+        ]}
+        footerItems={[...SECONDARY_PAGES]}
+        active={sessionsOpen ? "sessions" : activePage}
+        onNavigate={id => {
+          if (id === "sessions") setSessionsOpen(value => !value);
+          else if (id === "resources") studio.navigate("extensions", { extensionTab: "resources" });
+          else if (id === "extensions") studio.navigate("extensions", { extensionTab: "plugins" });
+          else studio.navigate(id as Page);
+        }}
         header={<WorkspaceMenu onCreate={openCreate} />}
-        sessions={collapsed ? undefined : <SidebarSessions controller={homeSessions} />}
+        sessions={
+          <SidebarSessions
+            controller={homeSessions}
+            floating={sessionsOpen}
+            onSelect={() => setSessionsOpen(false)}
+          />
+        }
         status={{ tone: engineTone, label: `Engine ${engineLabel}` }}
         collapsed={collapsed}
         onToggle={() => setCollapsed(current => !current)}
@@ -223,6 +251,7 @@ function StudioShell() {
             <div className="shell-page">{content()}</div>
           </div>
         </main>
+        <AskVilox controller={homeSessions} />
       </section>
       <Dialog
         open={creating}

@@ -18,51 +18,9 @@
 .home-chat {
   flex: 1;
   display: grid;
-  grid-template-rows: minmax(0, 1fr) auto;
-  min-height: 0;
-}
-
-.home-body {
-  flex: 1;
-  display: flex;
-  min-height: 0;
-}
-
-.home-chat-scroll {
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  overflow-y: auto;
-  padding: var(--s2) var(--s2) var(--s4);
-}
-
-.home-conversation,
-.home-conversation-error {
-  width: min(860px, 100%);
-  margin: 0 auto;
-}
-
-.home {
-  display: flex;
-  flex-direction: column;
-  flex: 1;
-  min-height: 0;
-}
-
-.home > .ui-page-header {
-  margin-bottom: var(--s3);
-}
-
-.home-header-actions {
-  display: flex;
-  align-items: center;
-  gap: var(--s2);
-}
-
-.home-chat {
-  flex: 1;
-  display: grid;
-  grid-template-rows: minmax(0, 1fr) auto;
+  grid-template-rows: minmax(0, 1fr) auto auto;
+  min-width: 0;
+  padding-inline: clamp(12px, 3vw, 36px);
   min-height: 0;
 }
 
@@ -231,18 +189,18 @@
   padding: var(--s3) var(--s3) var(--s2);
   box-shadow:
     0 1px 0 rgba(0, 0, 0, 0.06),
-    0 16px 44px -18px rgba(0, 0, 0, 0.6),
+    0 12px 32px -16px rgba(20, 36, 62, 0.30),
     0 0 0 0.5px color-mix(in srgb, var(--accent) 10%, transparent),
-    0 0 44px -12px color-mix(in srgb, var(--accent) 26%, transparent);
+    0 0 32px -12px color-mix(in srgb, var(--accent) 18%, transparent);
   transition: border-color var(--transition-fast), box-shadow var(--transition);
 }
 
 .home-console .home-input-dock:focus-within {
   box-shadow:
     0 1px 0 rgba(0, 0, 0, 0.06),
-    0 16px 44px -18px rgba(0, 0, 0, 0.6),
+    0 12px 32px -16px rgba(20, 36, 62, 0.30),
     0 0 0 0.5px color-mix(in srgb, var(--accent) 34%, transparent),
-    0 0 56px -10px color-mix(in srgb, var(--accent) 42%, transparent);
+    0 0 36px -10px color-mix(in srgb, var(--accent) 23%, transparent);
 }
 
 .home-console .home-composer-input {
@@ -1152,3 +1110,27 @@ button.home-evidence-item:hover {
     0 0 0 0.5px color-mix(in srgb, var(--accent) 8%, transparent),
     0 0 36px -14px color-mix(in srgb, var(--accent) 18%, transparent);
 }
+
+.home-turn-progress {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 13px;
+  color: var(--text-muted);
+  padding: 4px 2px 10px;
+}
+
+.home-trace {
+  margin: 4px 0 14px;
+  padding: 0 2px;
+}
+.home-trace > summary {
+  cursor: pointer;
+  color: var(--text-muted);
+  font-size: 13px;
+  line-height: 24px;
+}
+.home-trace[open] > summary { margin-bottom: 8px; }
+.home-trace > summary:hover { color: var(--accent); }
+.home-chat-scroll > .home-conversation { flex: none; }

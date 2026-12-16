@@ -36,6 +36,8 @@ type Target struct {
 }
 
 type Session struct {
+	Archived         bool             `json:"archived,omitempty"`
+	Turn             int              `json:"turn"`
 	ModelCalls       []map[string]any `json:"modelCalls,omitempty"`
 	LiveOnly         bool             `json:"liveOnly,omitempty"`
 	Screen           *liveScreen      `json:"screen,omitempty"`
@@ -58,6 +60,7 @@ type Session struct {
 }
 
 type Message struct {
+	Turn      int            `json:"turn"`
 	ID        string         `json:"id"`
 	Role      string         `json:"role"`
 	Text      string         `json:"text,omitempty"`
@@ -73,6 +76,7 @@ type observedText struct {
 }
 
 type ToolCall struct {
+	Turn      int             `json:"turn"`
 	Observed  []observedText  `json:"observed,omitempty"`
 	ID        string          `json:"id"`
 	Method    string          `json:"method"`

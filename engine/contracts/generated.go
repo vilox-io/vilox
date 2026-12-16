@@ -5,7 +5,7 @@ import "github.com/vilox-io/vilox/sdk/types"
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "16751fa408df5f5621022a7c0a795e4f28c1c31ed139dacac8f363bfea12a699"
+const SchemaHash = "1ab491eae1d4f00add027b7a570634dfa81e62756013848200decaf0fcab3d36"
 const NativeSchemaHash = "370aaf8d048cea119db187945b29c990df95fc15dc24d176c3ce44c0bff677ba"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
@@ -2760,6 +2760,11 @@ var Methods = map[string]MethodInfo{
 	"agent.get":              {"view", false, false, "required", "agent get", "vilox_agent", "view", "Read one Vilox task-loop session, including messages, tool calls, evidence references and pending approvals.", "rpc", false},
 	"agent.list":             {"view", false, false, "required", "agent list", "vilox_agent", "view", "List Vilox task-loop sessions in a workspace.", "rpc", false},
 	"agent.demonstrate":      {"run", true, false, "required", "agent demonstrate", "vilox_agent", "run", "Demonstrate one explicitly selected action on a paused session, observe the resulting screen and resume exploration.", "rpc", false},
+	"agent.update":           {"run", true, false, "required", "agent update", "vilox_agent", "run", "Rename or archive a workspace conversation.", "rpc", false},
+	"agent.history":          {"view", false, false, "required", "agent history", "vilox_agent", "view", "Search conversation titles, messages and operation summaries in the current workspace.", "rpc", false},
+	"agent.feedback.list":    {"view", false, false, "required", "agent feedback list", "vilox_agent", "view", "Find local product requests, including closed requests.", "rpc", false},
+	"agent.feedback.get":     {"view", false, false, "required", "agent feedback get", "vilox_agent", "view", "Read one local product request.", "rpc", false},
+	"agent.feedback.save":    {"run", true, false, "required", "agent feedback save", "vilox_agent", "run", "Create or edit a local product request. For edits supply its id and revision. This method never publishes externally.", "rpc", false},
 	"agent.message":          {"run", true, false, "required", "agent message", "vilox_agent", "run", "Append a user message to a task-loop session and advance it.", "rpc", false},
 	"agent.step":             {"run", true, false, "required", "agent step", "vilox_agent", "run", "Advance a non-terminal task-loop session once.", "rpc", false},
 	"agent.approve":          {"run", true, false, "required", "agent approve", "vilox_agent", "run", "Approve or deny a pending high-risk task-loop operation.", "rpc", false},

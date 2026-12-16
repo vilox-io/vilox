@@ -14,6 +14,10 @@ import { useStudio } from "../StudioContext";
 import { runStatus, type RunSummary } from "../studio-state";
 import { Badge, Button, PageHeader, Select } from "../ui";
 import { ConversationEntry, ConversationError } from "./home/Conversation";
+import { DraftReview } from "./home/DraftReview";
+import type { AgentSession } from "./home/agentAdapter";
+import { SessionActions } from "./home/SessionActions";
+import { FeedbackPanel } from "./home/FeedbackPanel";
 import { FirstRun } from "./home/FirstRun";
 import { ModelSwitcher, type ModelSwitcherStatus } from "./home/ModelSwitcher";
 import { ModelUsage } from "./home/ModelUsage";
@@ -114,6 +118,21 @@ function mainModelBlocker({
   return "";
 }
 
+function conversationBlocks(entries: HomeConversationEntry[]) {
+  type ToolEntry = Extract<HomeConversationEntry, { kind: "tool" }>;
+  const blocks: (HomeConversationEntry | ToolEntry[])[] = [];
+  for (const entry of entries) {
+    if (entry.kind === "tool" && entry.status === "ok") {
+      const previous = blocks.at(-1);
+      if (Array.isArray(previous)) previous.push(entry);
+      else blocks.push([entry]);
+    } else {
+      blocks.push(entry);
+    }
+  }
+  return blocks;
+}
+
 interface HomeProps {
   controller: HomeSessionsController;
   onCreateWorkspace: () => void;
@@ -140,8 +159,36 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
   const [chatOpen, setChatOpen] = useState(false);
   const [deviceId, setDeviceId] = useState(route.deviceId);
   const [text, setText] = useState("");
+  const [panel, setPanel] = useState<"feedback" | "review">();
+  const [returnHash, setReturnHash] = useState("");
+  const draftKey = `vilox:composer:${workspace}:${sessionId}`;
+  useLayoutEffect(() => {
+    setPanel(undefined);
+    setReturnHash("");
+    if (!workspace) return;
+    const key = `vilox:ask:${workspace}`;
+    const previous = sessionStorage.getItem(draftKey) ?? "";
+    const raw = sessionStorage.getItem(key);
+    if (!raw) {
+      setText(previous);
+      if (previous) setChatOpen(true);
+      return;
+    }
+    sessionStorage.removeItem(key);
+    const incoming = JSON.parse(raw) as { text?: string; returnHash?: string };
+    if (incoming.returnHash?.startsWith("#/")) setReturnHash(incoming.returnHash);
+    const next = [previous, incoming.text].filter(Boolean).join("\n");
+    sessionStorage.setItem(draftKey, next);
+    setText(next);
+    setChatOpen(true);
+  }, [workspace, draftKey]);
   const [entries, setEntries] = useState<HomeConversationEntry[]>([]);
   const [sending, setSending] = useState(false);
+  const [snapshot, setSnapshot] = useState<{ key: string; session: AgentSession }>();
+  const progress = snapshot?.key === attachmentKey(workspace, sessionId) ? snapshot.session : undefined;
+  const [stopping, setStopping] = useState(false);
+  const followLatest = useRef(true);
+  const [unread, setUnread] = useState(false);
   const [confirming, setConfirming] = useState("");
   const [demonstrating, setDemonstrating] = useState("");
   const [demonstration, setDemonstration] = useState<ActiveDemonstration>();
@@ -209,7 +256,7 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
     && !demonstrating;
   const empty = entries.length === 0;
   const exampleCase = empty && !sessionId ? workspaceInfo?.exampleCase : undefined;
-  const firstRun = chatOpen ? undefined : exampleCase;
+  const firstRun = chatOpen || text ? undefined : exampleCase;
 
   useEffect(() => {
     setChatOpen(false);
@@ -227,7 +274,9 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
 
   useEffect(() => {
     const element = scroller.current;
-    if (element) element.scrollTop = element.scrollHeight;
+    if (!element) return;
+    if (followLatest.current) element.scrollTop = element.scrollHeight;
+    else setUnread(true);
   }, [entries, error]);
 
   useEffect(() => () => dispose.current(), []);
@@ -280,16 +329,23 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
         if (!isCurrentSelection(id, targetWorkspace, targetAdapter)) return;
         setModelCallState({ key: attachmentKey(targetWorkspace, id), calls });
       },
+      session => {
+        if (!isCurrentSelection(id, targetWorkspace, targetAdapter)) return;
+        const key = attachmentKey(targetWorkspace, id);
+        setSnapshot(current => current?.key === key && current.session.revision === session.revision
+          ? current : { key, session });
+      },
     );
   }
 
   // The sidebar drives sessionId: picking a history session sets it to the
   // engine id, starting a new one clears it. Home reacts to that single source
   // of truth — attaching and subscribing when an id appears, resetting the
-  // conversation when it is cleared. A freshly created session uses a lazy
-  // local key (not yet an engine id), so attach is a no-op the adapter absorbs.
+  // conversation when it is cleared. The Engine owns the ID from the first message.
   const attachedRef = useRef("");
   useEffect(() => {
+    followLatest.current = true;
+    setUnread(false);
     if (!sessionId) {
       dispose.current();
       dispose.current = () => {};
@@ -332,6 +388,7 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
 
   function fillExample(value: string) {
     setText(value);
+    sessionStorage.setItem(draftKey, value);
     composer.current?.focus();
   }
 
@@ -354,6 +411,7 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
     try {
       if (!id) {
         const created = await adapter.create({
+          text: value,
           workspaceId: workspace,
           ...(deviceId ? { deviceId } : {}),
           ...(preferredApp ? { appId: preferredApp } : {}),
@@ -369,17 +427,14 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
         attachedRef.current = attachmentKey(workspace, id);
         setSessionId(id, selectedMainConnectionId);
         subscribeTo(id, adapter, workspace);
+      } else {
+        await adapter.send(id, value);
       }
-      setEntries(current => [...current, {
-        kind: "text",
-        id: crypto.randomUUID(),
-        role: "user",
-        text: value,
-      }]);
-      setText("");
-      await adapter.send(id, value);
-      // The send bumps updatedAt and may seed the title, so refresh the list
-      // once the loop has had a moment to persist the turn.
+      if (sessionStorage.getItem(draftKey)?.trim() === value) sessionStorage.removeItem(draftKey);
+      if (isCurrentSelection(id, workspace, adapter)) {
+        setText(current => current === value || current.trim() === value ? "" : current);
+        followLatest.current = true;
+      }
       if (
         activeSelection.current.workspace === workspace
         && activeSelection.current.adapter === adapter
@@ -494,8 +549,70 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
           ? "正在执行示范"
           : undefined;
 
+  const currentStatus = progress?.status ?? "";
+  const busy = ["input", "planning", "observing", "tool_call"].includes(currentStatus);
+  const lastTool = entries.findLast(entry => entry.kind === "tool" && entry.status === "running");
+  const activity = lastTool?.kind === "tool" ? lastTool.title : "正在选择下一步";
+  async function stop() {
+    if (!sessionId || stopping) return;
+    setStopping(true);
+    try {
+      await adapter.cancel(sessionId);
+      refreshList();
+    } catch (reason) {
+      if (isCurrentSelection(sessionId, workspace, adapter)) setError(messageOf(reason));
+    } finally {
+      setStopping(false);
+    }
+  }
+
+  function renderEntry(entry: HomeConversationEntry) {
+    if (entry.kind === "confirm" && entry.id !== progress?.pending?.id) return null;
+    const active = demonstration?.key === activeDemoKey && demonstration.pendingId === entry.id
+      ? demonstration : undefined;
+    return (
+      <ConversationEntry
+        key={entry.id}
+        entry={entry}
+        confirming={confirming === entry.id}
+        demonstration={active}
+        demonstrating={demonstrating === entry.id}
+        demoDisabledReason={demoDisabledReason}
+        onConfirm={choose}
+        onDemonstrate={demonstrate}
+        onOpenRun={studio.openRun}
+      />
+    );
+  }
+
   const composerBlock = (
     <div className="home-composer">
+      {panel === "review" && sessionId && (
+        <DraftReview workspace={workspace} sessionId={sessionId} onClose={() => setPanel(undefined)} />
+      )}
+      {panel === "feedback" && (
+        <FeedbackPanel workspace={workspace} sessionId={sessionId || undefined}
+          initialText={text} onClose={() => setPanel(undefined)} />
+      )}
+      {returnHash && (
+        <Button size="sm" variant="ghost" icon={<ArrowLeft size={14} />}
+          onClick={() => { window.location.hash = returnHash; }}>返回来源页面</Button>
+      )}
+      {unread && (
+        <Button size="sm" variant="secondary" onClick={() => {
+          followLatest.current = true;
+          setUnread(false);
+          if (scroller.current) scroller.current.scrollTop = scroller.current.scrollHeight;
+        }}>查看新进展 ↓</Button>
+      )}
+      {busy && (
+        <div className="home-turn-progress">
+          <span role="status">{activity}</span>
+          <Button size="sm" variant="secondary" disabled={stopping} onClick={() => void stop()}>
+            {stopping ? "正在停止…" : "停止任务"}
+          </Button>
+        </div>
+      )}
       <div className="home-input-dock">
         <textarea
           ref={composer}
@@ -503,10 +620,13 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
           rows={2}
           autoFocus={chatOpen}
           value={text}
-          placeholder="描述要在设备上验证的事"
-          onChange={event => setText(event.target.value)}
+          placeholder={busy ? "补充这次任务的要求…" : sessionId ? "继续追问，或交代下一项任务…" : "描述测试目标、查历史，或调整设置…"}
+          onChange={event => {
+            setText(event.target.value);
+            sessionStorage.setItem(draftKey, event.target.value);
+          }}
           onKeyDown={event => {
-            if (event.key === "Enter" && !event.shiftKey && canSend) {
+            if (event.key === "Enter" && !event.nativeEvent.isComposing && !event.shiftKey && canSend) {
               event.preventDefault();
               void send();
             }
@@ -525,11 +645,14 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
               <Smartphone size={14} strokeWidth={1.75} aria-hidden="true" />
               <Select
                 aria-label="设备"
-                value={deviceId}
-                disabled={!online}
+                value={sessionId ? progress?.target?.deviceId ?? "" : deviceId}
+                disabled={!online || Boolean(sessionId)}
                 onChange={event => setDeviceId(event.target.value)}
               >
-                <option value="">选择设备</option>
+                <option value="">{sessionId ? "未指定设备" : "选择设备"}</option>
+                {progress?.target?.deviceId && !devices.some(item => item.deviceId === progress.target?.deviceId) && (
+                  <option value={progress.target.deviceId}>目标设备离线</option>
+                )}
                 {devices.map(item => (
                   <option key={item.deviceId} value={item.deviceId}>{deviceLabel(item)}</option>
                 ))}
@@ -537,7 +660,10 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
             </span>
           </div>
           <div className="home-composer-actions">
-            <span className="home-enter-hint">Enter 发送</span>
+            {!sessionId && (
+              <Button variant="ghost" size="sm" disabled={!online || !workspace}
+                onClick={() => setPanel("feedback")}>产品需求</Button>
+            )}
             <button
               type="button"
               className="home-send"
@@ -669,33 +795,34 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
 
       <div className="home-body">
         <div className="home-chat">
-        <div className="home-chat-scroll" ref={scroller}>
+        <div className="home-chat-scroll" ref={scroller} onScroll={event => {
+          const pane = event.currentTarget;
+          followLatest.current = pane.scrollHeight - pane.scrollTop - pane.clientHeight < 48;
+          if (followLatest.current) setUnread(false);
+        }}>
           {activeUsageKey && modelCalls.length > 0 && (
             <ModelUsage key={activeUsageKey} calls={modelCalls} />
           )}
           <div className="home-conversation">
-            {entries.map(entry => {
-              const active = demonstration?.key === activeDemoKey
-                && demonstration.pendingId === entry.id
-                ? demonstration
-                : undefined;
-              return (
-                <ConversationEntry
-                  key={entry.id}
-                  entry={entry}
-                  confirming={confirming === entry.id}
-                  demonstration={active}
-                  demonstrating={demonstrating === entry.id}
-                  demoDisabledReason={demoDisabledReason}
-                  onConfirm={choose}
-                  onDemonstrate={demonstrate}
-                  onOpenRun={studio.openRun}
-                />
-              );
+            {conversationBlocks(entries).map(block => {
+              if (Array.isArray(block)) {
+                const reads = block.filter(item => item.method === "device.observe").length;
+                return (
+                  <details className="home-trace" key={block[0].id}>
+                    <summary>查看执行过程 · {block.length} 次操作{reads > 0 ? `，含 ${reads} 次观察` : ""}</summary>
+                    {block.map(renderEntry)}
+                  </details>
+                );
+              }
+              return renderEntry(block);
             })}
           </div>
           {error && <ConversationError message={error} />}
         </div>
+        {sessionId && (
+          <SessionActions workspace={workspace} calls={progress?.calls}
+            onReview={() => setPanel("review")} onFeedback={() => setPanel("feedback")} />
+        )}
         {composerBlock}
         </div>
       </div>

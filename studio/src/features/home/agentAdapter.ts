@@ -71,7 +71,8 @@ interface AgentScreen {
   truncated?: boolean;
 }
 
-interface AgentSession {
+export interface AgentSession {
+  revision?: number;
   id?: string;
   workspaceId?: string;
   title?: string;
@@ -403,7 +404,7 @@ export interface AgentAdapterDeps {
 }
 
 export interface AgentAdapter extends Omit<HomeSessionAdapter, "create" | "subscribe"> {
-  create(context: HomeSessionContext & { mainConnectionId: string }): Promise<{ sessionId: string }>;
+  create(context: HomeSessionContext & { mainConnectionId: string; text: string }): Promise<{ sessionId: string }>;
   subscribe(
     sessionId: string,
     onEntry: (entry: HomeConversationEntry) => void,
@@ -411,29 +412,19 @@ export interface AgentAdapter extends Omit<HomeSessionAdapter, "create" | "subsc
     onMainConnection?: (mainConnectionId: string) => void,
     onDemonstration?: (demonstration: HomeDemonstration | undefined) => void,
     onModelCalls?: (calls: HomeModelCall[]) => void,
+    onStatus?: (session: AgentSession) => void,
   ): () => void;
   disconnect(): void;
 }
 
-// Real adapter for the agent.* task-loop contract. create() is lazy: it only
-// records the target context and hands back a local correlation key, because
-// agent.create requires the first user text while Home.tsx calls create()
-// before the first send(). The engine session is created inside the first
-// send() — agent.create already ingests that first message, so it must not
-// be re-sent through agent.message — and every later call uses the resolved
-// engine session id.
 export function createAgentAdapter(deps: AgentAdapterDeps = {}): AgentAdapter {
   interface SessionState {
     workspaceId: string;
-    deviceId?: string;
-    appId?: string;
-    engineId?: string;
-    enginePromise?: Promise<string>;
+    engineId: string;
     mainConnectionId: string;
     notify?: () => void;
     pushed: Map<string, string>;
     userMessages: Set<string>;
-    pendingEchoes: string[];
     active: boolean;
   }
 
@@ -444,15 +435,6 @@ export function createAgentAdapter(deps: AgentAdapterDeps = {}): AgentAdapter {
     const state = sessions.get(key);
     if (!state) throw new Error("AGENT_SESSION_UNKNOWN");
     return state;
-  }
-
-  function lookup(sessionId: string) {
-    const direct = sessions.get(sessionId);
-    if (direct) return direct;
-    for (const state of sessions.values()) {
-      if (state.engineId === sessionId) return state;
-    }
-    return undefined;
   }
 
   async function fetchSession(state: SessionState) {
@@ -479,8 +461,7 @@ function entryFingerprint(entry: HomeConversationEntry): string {
     state: {
       pushed: Map<string, string>;
       userMessages: Set<string>;
-      pendingEchoes: string[];
-    },
+      },
     session: AgentSession,
     onEntry: (entry: HomeConversationEntry) => void,
   ) {
@@ -490,62 +471,8 @@ function entryFingerprint(entry: HomeConversationEntry): string {
       const fingerprint = entryFingerprint(entry);
       if (state.pushed.get(entry.id) === fingerprint) continue;
       state.pushed.set(entry.id, fingerprint);
-      // Drop the engine replay of a user message the UI already echoed at
-      // send time: the echo carries a random uuid, so an unseen engine id
-      // with the same text is the same message arriving from the server.
-      // The id is still marked pushed so a later snapshot re-pull stays
-      // idempotent; only the UI emission is skipped.
-      if (
-        entry.kind === "text"
-        && entry.role === "user"
-        && state.pendingEchoes.includes(entry.text)
-      ) {
-        const index = state.pendingEchoes.indexOf(entry.text);
-        state.pendingEchoes.splice(index, 1);
-        continue;
-      }
       onEntry(entry);
     }
-  }
-
-  function ensureEngineSession(state: SessionState, text: string): Promise<string> {
-    if (state.engineId) return Promise.resolve(state.engineId);
-    if (!state.enginePromise) {
-      const target = state.deviceId || state.appId
-        ? {
-          ...(state.deviceId ? { deviceId: state.deviceId } : {}),
-          ...(state.appId ? { app: state.appId } : {}),
-        }
-        : undefined;
-      const params = {
-        text,
-        ...(state.deviceId ? { deviceId: state.deviceId } : {}),
-        ...(target ? { target } : {}),
-        mainConnectionId: state.mainConnectionId,
-      };
-      state.enginePromise = call("agent.create", state.workspaceId, params)
-        .then(value => {
-          const created = value as AgentSession;
-          if (!created.id) throw new Error("AGENT_SESSION_ID_MISSING");
-          if (!state.active) return created.id;
-          state.engineId = created.id;
-          if (created.mainConnectionId !== undefined) {
-            state.mainConnectionId = created.mainConnectionId;
-          }
-          sessions.set(created.id, state);
-          // The subscription's first pump ran before the engine id existed
-          // and found nothing; wake it now that agent.get can succeed. This
-          // also covers create()'s synchronous advancement: the loop may
-          // already be several steps in or waiting on the user.
-          state.notify?.();
-          return created.id;
-        })
-        .catch(reason => {
-          state.enginePromise = undefined;
-          throw reason instanceof Error ? reason : new Error(messageOf(reason));
-        });
-    }
-    return state.enginePromise;
   }
 
   return {
@@ -557,20 +484,23 @@ function entryFingerprint(entry: HomeConversationEntry): string {
       sessions.clear();
     },
 
-    async create(context: HomeSessionContext & { mainConnectionId: string }) {
+    async create(context: HomeSessionContext & { mainConnectionId: string; text: string }) {
       if (!context.workspaceId) throw new Error("WORKSPACE_REQUIRED");
-      const key = `home:${crypto.randomUUID()}`;
-      sessions.set(key, {
-        workspaceId: context.workspaceId,
+      const target = {
         ...(context.deviceId ? { deviceId: context.deviceId } : {}),
-        ...(context.appId ? { appId: context.appId } : {}),
+        ...(context.appId ? { app: context.appId } : {}),
+      };
+      const created = await call("agent.create", context.workspaceId, {
+        text: context.text,
         mainConnectionId: context.mainConnectionId,
-        pushed: new Map(),
-        userMessages: new Set(),
-        pendingEchoes: [],
-        active: true,
-      });
-      return { sessionId: key };
+        target,
+        background: true,
+      }) as AgentSession;
+      if (!created.id) throw new Error("AGENT_SESSION_ID_MISSING");
+      await this.attach(created.id, context.workspaceId);
+      const state = stateFor(created.id);
+      state.mainConnectionId = context.mainConnectionId;
+      return { sessionId: created.id };
     },
 
     async attach(sessionId: string, workspaceId: string) {
@@ -579,25 +509,22 @@ function entryFingerprint(entry: HomeConversationEntry): string {
       const cached = sessions.get(sessionId);
       if (cached) {
         if (cached.workspaceId !== workspaceId) throw new Error("AGENT_WORKSPACE_SWITCH_DENIED");
+        cached.pushed.clear();
         return;
       }
-      // Adopt the engine session under its real id: subscribe() pumps replay
-      // the full conversation via agent.get, and send()/confirm()/cancel()
-      // hit the engine directly without the lazy-create path.
       sessions.set(sessionId, {
         workspaceId,
         engineId: sessionId,
         mainConnectionId: "",
         pushed: new Map(),
         userMessages: new Set(),
-        pendingEchoes: [],
         active: true,
       });
     },
 
     async list(workspaceId: string) {
       if (!workspaceId) return [];
-      const rows = await call("agent.list", workspaceId, {}) as AgentSession[];
+      const rows = await call("agent.list", workspaceId, { summary: true }) as AgentSession[];
       const summaries: HomeSessionSummary[] = [];
       for (const row of Array.isArray(rows) ? rows : []) {
         if (!row.id || (row.workspaceId && row.workspaceId !== workspaceId)) continue;
@@ -618,20 +545,10 @@ function entryFingerprint(entry: HomeConversationEntry): string {
       const state = stateFor(sessionId);
       const value = text.trim();
       if (!value) throw new Error("AGENT_INPUT_REQUIRED");
-      // The first send becomes the agent.create payload; agent.create already
-      // ingests it, so re-sending through agent.message would double it. The
-      // echo is recorded either way so the engine replay can be deduplicated
-      // against the optimistic bubble Home.tsx renders locally.
-      state.pendingEchoes.push(value);
-      if (!state.engineId && !state.enginePromise) {
-        await ensureEngineSession(state, value);
-        return;
-      }
-      await state.enginePromise;
       if (!state.active) return;
       if (!state.engineId) throw new Error("AGENT_SESSION_ID_MISSING");
       try {
-        await call("agent.message", state.workspaceId, { sessionId: state.engineId, text: value });
+        await call("agent.message", state.workspaceId, { sessionId: state.engineId, text: value, background: true });
       } finally {
         if (state.active) state.notify?.();
       }
@@ -639,12 +556,11 @@ function entryFingerprint(entry: HomeConversationEntry): string {
 
     async confirm(sessionId: string, entryId: string, optionId: string) {
       const state = stateFor(sessionId);
-      await state.enginePromise;
       if (!state.active) return;
       if (!state.engineId) throw new Error("AGENT_SESSION_ID_MISSING");
       const approved = APPROVE_OPTION_IDS.has(optionId);
       try {
-        await call("agent.approve", state.workspaceId, { sessionId: state.engineId, approvalId: entryId, approved });
+        await call("agent.approve", state.workspaceId, { sessionId: state.engineId, approvalId: entryId, approved, background: true });
       } finally {
         if (state.active) state.notify?.();
       }
@@ -657,7 +573,6 @@ function entryFingerprint(entry: HomeConversationEntry): string {
       action: HomeDemonstrateAction,
     ) {
       const state = stateFor(sessionId);
-      await state.enginePromise;
       if (!state.active) return;
       if (!state.engineId) throw new Error("AGENT_SESSION_ID_MISSING");
       try {
@@ -666,6 +581,7 @@ function entryFingerprint(entry: HomeConversationEntry): string {
           observationId,
           nodeRef,
           action,
+          background: true,
         });
       } finally {
         if (state.active) state.notify?.();
@@ -673,21 +589,15 @@ function entryFingerprint(entry: HomeConversationEntry): string {
     },
 
     async cancel(sessionId: string) {
-      const state = lookup(sessionId);
-      if (!state) return;
-      state.active = false;
-      sessions.delete(sessionId);
-      if (state.engineId) sessions.delete(state.engineId);
-      if (!state.engineId) return;
+      const state = stateFor(sessionId);
       try {
         await call("agent.cancel", state.workspaceId, { sessionId: state.engineId });
-      } catch {
-        // Cancelling a terminal session is a no-op server side, and the user
-        // is resetting the conversation either way.
+      } finally {
+        state.notify?.();
       }
     },
 
-    subscribe(sessionId, onEntry, onError, onMainConnection, onDemonstration, onModelCalls) {
+    subscribe(sessionId, onEntry, onError, onMainConnection, onDemonstration, onModelCalls, onStatus) {
       const state = sessions.get(sessionId);
       if (!state) {
         onError("AGENT_SESSION_UNKNOWN");
@@ -704,6 +614,7 @@ function entryFingerprint(entry: HomeConversationEntry): string {
       };
 
       let disposed = false;
+      let settled = false;
       let timer = 0;
       let inflight = false;
       let dirty = false;
@@ -736,6 +647,8 @@ function entryFingerprint(entry: HomeConversationEntry): string {
         inflight = true;
         void fetchSession(state).then(session => {
           if (disposed || !state.active || !session) return;
+          settled = ["done", "failed", "cancelled", "waiting_user"].includes(session.status ?? "");
+          onStatus?.(session);
           reportMainConnection();
           reportModelCalls(session);
           publish(state, session, onEntry);
@@ -759,18 +672,11 @@ function entryFingerprint(entry: HomeConversationEntry): string {
         if (!disposed && matches(event)) schedule();
       }) ?? (() => {});
 
-      // The lazy create path resolves the engine id after subscribe() has
-      // already run its first pump; notify lets the adapter re-pull as soon
-      // as the id exists instead of waiting for the next engine event.
       state.notify = schedule;
 
-      // Initial pull covers the just-created session and refresh recovery.
-      // A slow poller backstops events dropped while the SSE stream is
-      // reconnecting; every tick re-reads the full session via agent.get,
-      // which the contract explicitly supports.
       pump();
       const poll = window.setInterval(() => {
-        if (!disposed && state.engineId) schedule();
+        if (!disposed && !settled) schedule();
       }, 5000);
 
       const dispose = () => {

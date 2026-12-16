@@ -117,15 +117,7 @@ export interface HomeSessionSummary {
 
 export interface HomeSessionAdapter {
   readonly available: boolean;
-  // create() may be lazy: implementations that need the first user text to
-  // open the engine session can defer the real creation into the first
-  // send(). Callers must treat the returned id as an opaque correlation key
-  // and keep using it for every later adapter call.
-  create(context: HomeSessionContext): Promise<{ sessionId: string }>;
-  // attach() adopts a session that already exists in the engine (for example
-  // one picked from the history list) under its real engine id, so subscribe()
-  // pumps replay the full conversation. Unlike create() it is not lazy: the
-  // id is the engine session id from the start.
+  create(context: HomeSessionContext & { text: string }): Promise<{ sessionId: string }>;
   attach(sessionId: string, workspaceId: string): Promise<void>;
   list(workspaceId: string): Promise<HomeSessionSummary[]>;
   send(sessionId: string, text: string): Promise<void>;

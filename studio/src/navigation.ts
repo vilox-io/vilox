@@ -13,7 +13,8 @@ export const NAV_GROUP_LABELS = {
   home: "",
   test: "测试",
   debug: "调试",
-  capability: "能力",
+  capability: "扩展",
+  conversation: "",
   footer: "设置",
 } as const;
 
@@ -69,6 +70,9 @@ export interface RouteTarget {
   workspaceId: string;
   deviceId: string;
   runId: string;
+  caseId?: string;
+  attempt?: number;
+  step?: number;
   settingsTab?: SettingsTab;
   casesTab?: CasesTab;
   casePackage?: string;
@@ -77,6 +81,28 @@ export interface RouteTarget {
 
 function isPage(value: string): value is Page {
   return PAGES.some(page => page.id === value);
+}
+
+function parsePositiveIndex(value: string | null) {
+  if (!value || !/^\d+$/.test(value)) return undefined;
+  const parsed = Number(value);
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : undefined;
+}
+
+function positiveIndex(value?: number) {
+  return value !== undefined && Number.isSafeInteger(value) && value > 0 ? value : undefined;
+}
+
+function setRunQuery(
+  query: URLSearchParams,
+  target: Pick<NavigateParams, "runId" | "caseId" | "attempt" | "step">,
+) {
+  if (target.runId) query.set("runId", target.runId);
+  if (target.caseId) query.set("caseId", target.caseId);
+  const attempt = positiveIndex(target.attempt);
+  if (attempt !== undefined) query.set("attempt", String(attempt));
+  const step = positiveIndex(target.step);
+  if (step !== undefined) query.set("step", String(step));
 }
 
 export function routeTarget(hash: string): RouteTarget {
@@ -89,6 +115,9 @@ export function routeTarget(hash: string): RouteTarget {
     workspaceId: query.get("workspaceId") ?? "",
     deviceId: query.get("deviceId") ?? "",
     runId: query.get("runId") ?? "",
+    caseId: query.get("caseId") || undefined,
+    attempt: parsePositiveIndex(query.get("attempt")),
+    step: parsePositiveIndex(query.get("step")),
     settingsTab: page === "settings" && tab && Object.hasOwn(SETTINGS_TABS, tab)
       ? tab as SettingsTab
       : undefined,
@@ -106,10 +135,25 @@ export interface NavigateParams {
   workspaceId?: string;
   deviceId?: string;
   runId?: string;
+  caseId?: string;
+  attempt?: number;
+  step?: number;
   settingsTab?: SettingsTab;
   casesTab?: CasesTab;
   casePackage?: string;
   extensionTab?: ExtensionTab;
+}
+
+export function routeHash(page: Page, params: NavigateParams = {}) {
+  const query = new URLSearchParams();
+  if (params.workspaceId) query.set("workspaceId", params.workspaceId);
+  if (params.deviceId) query.set("deviceId", params.deviceId);
+  setRunQuery(query, params);
+  if (params.settingsTab) query.set("tab", params.settingsTab);
+  if (params.extensionTab) query.set("tab", params.extensionTab);
+  if (params.casePackage) query.set("package", params.casePackage);
+  if (params.casesTab) query.set("tab", params.casesTab);
+  return "#/" + page + (query.size ? "?" + query : "");
 }
 
 export function workspaceHash(hash: string, workspaceId: string) {
@@ -117,7 +161,7 @@ export function workspaceHash(hash: string, workspaceId: string) {
   const query = new URLSearchParams();
   if (workspaceId) query.set("workspaceId", workspaceId);
   if (target.deviceId) query.set("deviceId", target.deviceId);
-  if (target.runId && (!target.workspaceId || target.workspaceId === workspaceId)) query.set("runId", target.runId);
+  if (!target.workspaceId || target.workspaceId === workspaceId) setRunQuery(query, target);
   if (target.settingsTab) query.set("tab", target.settingsTab);
   if (target.extensionTab) query.set("tab", target.extensionTab);
   if (target.casePackage && target.workspaceId === workspaceId) query.set("package", target.casePackage);
@@ -142,15 +186,7 @@ export function createNavigation(browser: Pick<Window, "location" | "history" | 
     read,
     target: () => routeTarget(browser.location.hash),
     navigate(page: Page, params: NavigateParams = {}) {
-      const query = new URLSearchParams();
-      if (params.workspaceId) query.set("workspaceId", params.workspaceId);
-      if (params.deviceId) query.set("deviceId", params.deviceId);
-      if (params.runId) query.set("runId", params.runId);
-      if (params.settingsTab) query.set("tab", params.settingsTab);
-      if (params.extensionTab) query.set("tab", params.extensionTab);
-      if (params.casePackage) query.set("package", params.casePackage);
-      if (params.casesTab) query.set("tab", params.casesTab);
-      const hash = "#/" + page + (query.size ? "?" + query : "");
+      const hash = routeHash(page, params);
       if (browser.location.hash === hash) changed();
       else write(hash, "push");
     },

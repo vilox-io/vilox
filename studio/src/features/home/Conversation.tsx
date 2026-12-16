@@ -20,6 +20,7 @@ import {
   TriangleAlert,
   Wrench,
 } from "lucide-react";
+import { formatDuration } from "../../run-submission";
 import { Badge, Button } from "../../ui";
 import type {
   HomeConfirmEntry,
@@ -117,9 +118,7 @@ const METHOD_LABEL: Record<string, string> = {
 };
 
 function duration(value?: number) {
-  if (value === undefined) return "";
-  if (value < 1000) return value + " ms";
-  return (value / 1000).toFixed(value < 10_000 ? 1 : 0) + " s";
+  return value === undefined ? "" : formatDuration(value);
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

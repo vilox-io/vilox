@@ -7,6 +7,7 @@ import {
   ChartLine,
   Timer,
   Link2,
+  MessageCircleQuestion,
   MoreHorizontal,
   Plus,
   RefreshCw,
@@ -18,6 +19,7 @@ import {
 } from "lucide-react";
 import type { RunCleanupError, RunDeviceSnapshot, UINode } from "../generated/protocol";
 import { runUpdatedCell, type RunUpdatedCell } from "../bridge";
+import { routeHash } from "../navigation";
 import { runStatus } from "../studio-state";
 import { useStudio } from "../StudioContext";
 import { uploadEngineFile } from "../engine-upload";
@@ -274,6 +276,18 @@ function runCaseTitle(run: RunPlan | undefined, caseId: string, caseIndex: Map<s
   return planned && typeof planned !== "string" && planned.title
     ? planned.title
     : caseTitle(caseId, caseIndex);
+}
+
+function askViloxPrompt(workspace: string, runId: string, cell: RunCell, step: RunStep) {
+  return [
+    "请结合当前工作区的运行记录，解释我选中的步骤并给出下一步建议。",
+    `工作区 ID：${workspace}`,
+    `运行 ID：${runId}`,
+    `用例 ID：${cell.caseId}`,
+    `设备 ID：${cell.deviceId}`,
+    `尝试：${cell.attempt ?? 1}`,
+    `步骤：${step.index}`,
+  ].join("\n");
 }
 
 function runTitles(run: RunPlan | RunSummary, caseIndex: Map<string, CaseSummary>) {
@@ -998,6 +1012,7 @@ function RunDetail({
   cells,
   attachments,
   attempts,
+  requestedStep,
   onAttempt,
   onExportCell,
   exportBusy,
@@ -1012,6 +1027,7 @@ function RunDetail({
   cells: RunCell[];
   attachments: RunAttachment[];
   attempts: RunCell[];
+  requestedStep?: number;
   onAttempt: (attempt: number) => void;
   onExportCell: () => void;
   exportBusy: boolean;
@@ -1019,11 +1035,12 @@ function RunDetail({
   onOpenDevice: (deviceId: string) => void;
   open?: boolean;
 }) {
-  const { online } = useStudio();
+  const { online, navigate } = useStudio();
   const [tab, setTab] = useState<DetailTab>("steps");
   const [bindingsOpen, setBindingsOpen] = useState(false);
   const [selectedStepIndex, setSelectedStepIndex] = useState(-1);
   const [selectedFlowId, setSelectedFlowId] = useState("");
+  const requestedStepApplied = useRef<number | undefined>(undefined);
   const { rows: rawSteps, loading: stepsLoading, error: stepsError } = useCellTrace<RunStep>(workspace, run.runId, cell, "steps");
   const steps = useMemo(() => [...rawSteps].sort((left, right) => left.index - right.index), [rawSteps]);
   const { rows: flows, loading: flowsLoading, error: flowsError } = useCellTrace<RunFlow>(workspace, run.runId, cell, "flows");
@@ -1046,12 +1063,42 @@ function RunDetail({
     return map;
   }, [attachments]);
   useEffect(() => {
+    if (requestedStep === undefined) {
+      requestedStepApplied.current = undefined;
+    } else if (steps.some(step => step.index === requestedStep)) {
+      if (requestedStepApplied.current !== requestedStep) {
+        requestedStepApplied.current = requestedStep;
+        setSelectedStepIndex(requestedStep);
+        return;
+      }
+    }
     setSelectedStepIndex(current => {
       if (steps.some(step => step.index === current)) return current;
       const failed = failedStep ?? steps.find(step => ["failed", "fail", "error"].includes(step.status.toLowerCase()));
       return failed?.index ?? steps.at(-1)?.index ?? -1;
     });
-  }, [steps, failedStep]);
+  }, [steps, failedStep, requestedStep]);
+  function askVilox() {
+    if (!selectedStep) return;
+    const payload = {
+      text: askViloxPrompt(workspace, run.runId, cell, selectedStep),
+      returnHash: routeHash("runs", {
+        workspaceId: workspace,
+        runId: run.runId,
+        deviceId: cell.deviceId,
+        caseId: cell.caseId,
+        attempt: cell.attempt ?? 1,
+        step: selectedStep.index,
+      }),
+    };
+    try {
+      window.sessionStorage.setItem(`vilox:ask:${workspace}`, JSON.stringify(payload));
+    } catch {
+      toast("无法保存问 Vilox 的步骤引用", "err");
+      return;
+    }
+    navigate("overview");
+  }
   return (
     <>
       <aside
@@ -1074,15 +1121,27 @@ function RunDetail({
         <div className="s4-detail-head">
           <div className="s4-detail-title">
             <strong title={cell.title || caseFileName(cell.caseId)}>{cell.title || caseFileName(cell.caseId)}</strong>
-            <Button
-              size="sm"
-              variant="ghost"
-              icon={<Download size={16} strokeWidth={1.75} />}
-              disabled={exportBusy}
-              onClick={onExportCell}
-            >
-              导出此格
-            </Button>
+            <div style={{ display: "flex", alignItems: "center", flexWrap: "wrap", justifyContent: "flex-end", gap: "var(--s1)" }}>
+              <Button
+                size="sm"
+                variant="ghost"
+                icon={<Download size={16} strokeWidth={1.75} />}
+                disabled={exportBusy}
+                onClick={onExportCell}
+              >
+                导出此格
+              </Button>
+              <Button
+                size="sm"
+                variant="secondary"
+                icon={<MessageCircleQuestion size={16} strokeWidth={1.75} />}
+                disabled={!selectedStep}
+                disabledReason={!selectedStep ? "先选择一个步骤" : undefined}
+                onClick={askVilox}
+              >
+                问 Vilox
+              </Button>
+            </div>
           </div>
           <p>
             {deviceName(cell.deviceId, devices)}
@@ -1295,14 +1354,20 @@ export default function RunsPage() {
   const [sourceText, setSourceText] = useState("");
   const [sourceLoading, setSourceLoading] = useState(false);
   const [sourceError, setSourceError] = useState("");
-  const appliedRouteRun = useRef("");
+  const appliedRouteTarget = useRef("");
+  const appliedRouteCell = useRef("");
   const historyEventTimer = useRef<number | undefined>(undefined);
   const detailEventTimer = useRef<number | undefined>(undefined);
   const selectedRunIdRef = useRef("");
 
   selectedRunIdRef.current = selectedRunId;
+  const routeTargetKey = route.runId && (!route.workspaceId || route.workspaceId === workspace)
+    ? JSON.stringify([workspace, route.runId, route.deviceId, route.caseId ?? "", route.attempt ?? null])
+    : "";
 
   useEffect(() => {
+    appliedRouteTarget.current = "";
+    appliedRouteCell.current = "";
     setRuns([]);
     setSelectedRunId("");
     setSelection(undefined);
@@ -1414,11 +1479,11 @@ export default function RunsPage() {
   }, [workspace, online, refreshKey]);
 
   useEffect(() => {
-    if (!route.runId || appliedRouteRun.current === route.runId) return;
+    if (!routeTargetKey || appliedRouteTarget.current === routeTargetKey) return;
     if (!runs.some(run => run.runId === route.runId)) return;
-    appliedRouteRun.current = route.runId;
+    appliedRouteTarget.current = routeTargetKey;
     setSelectedRunId(route.runId);
-  }, [route.runId, runs]);
+  }, [route.runId, routeTargetKey, runs]);
 
   useEffect(() => {
     if (!workspace || !online) return;
@@ -1489,15 +1554,52 @@ export default function RunsPage() {
   // Rank individual attempts so that a slow attempt opens its own trace.
   const timingCells = selectedResult?.cells ?? matrix.cells;
   const selectedCell = matrix.cells.find(cell => cellKey(cell.caseId, cell.deviceId) === selectedCellKey);
+  const routeMatchesSelectedRun = Boolean(routeTargetKey && selectedRun && selectedRun.runId === route.runId);
+  const routeTargetCell = routeMatchesSelectedRun && (route.caseId || route.deviceId)
+    ? matrix.cells.find(cell =>
+      (!route.caseId || cell.caseId === route.caseId) &&
+      (!route.deviceId || cell.deviceId === route.deviceId))
+    : undefined;
 
   useEffect(() => {
-    if (selectedCell || !matrix.cells.length) return;
+    if (!selectedRun || !matrix.cells.length) return;
+    if (routeMatchesSelectedRun && appliedRouteCell.current !== routeTargetKey) {
+      if (routeTargetCell) {
+        const key = cellKey(routeTargetCell.caseId, routeTargetCell.deviceId);
+        const requestedAttempt = route.attempt !== undefined && selectedResult?.cells.some(row =>
+          row.caseId === routeTargetCell.caseId &&
+          row.deviceId === routeTargetCell.deviceId &&
+          row.attempt === route.attempt)
+          ? route.attempt
+          : routeTargetCell.attempt;
+        appliedRouteCell.current = routeTargetKey;
+        if (selectedCellKey !== key || selectedCellAttempt !== requestedAttempt) {
+          setSelection({ runId: selectedRun.runId, key, attempt: requestedAttempt });
+        }
+        return;
+      }
+      appliedRouteCell.current = routeTargetKey;
+    }
+    if (selectedCell) return;
+    if (routeMatchesSelectedRun && routeTargetCell) return;
     const first = matrix.cells.find(cell => needsRerun(cell.status))
       ?? matrix.cells.find(cell => cell.evidenceIncomplete)
       ?? matrix.cells.find(cell => selectedRun?.cleanupErrors?.some(error => error.deviceId === cell.deviceId))
       ?? matrix.cells[0];
     setSelection({ runId: selectedRunId, key: cellKey(first.caseId, first.deviceId) });
-  }, [matrix, selectedCell, selectedRunId, selectedRun]);
+  }, [
+    matrix,
+    route.attempt,
+    routeMatchesSelectedRun,
+    routeTargetCell,
+    routeTargetKey,
+    selectedCell,
+    selectedCellAttempt,
+    selectedCellKey,
+    selectedResult,
+    selectedRun,
+    selectedRunId,
+  ]);
 
   function openDeviceTiming(deviceId: string) {
     setTimingDeviceId(deviceId);
@@ -1535,6 +1637,13 @@ export default function RunsPage() {
   ) ?? selectedCell;
   const selectedCellWithTitle = selectedAttempt
     ? { ...selectedAttempt, title: selectedAttempt.title || runCaseTitle(selectedRun, selectedAttempt.caseId, caseIndex) }
+    : undefined;
+  const requestedStep = selectedCellWithTitle && routeTargetKey
+    && selectedRun?.runId === route.runId
+    && (!route.caseId || selectedCellWithTitle.caseId === route.caseId)
+    && (!route.deviceId || selectedCellWithTitle.deviceId === route.deviceId)
+    && (route.attempt === undefined || selectedCellWithTitle.attempt === route.attempt)
+    ? route.step
     : undefined;
   const active = isRunActive(selectedRun?.status);
   const counts = countCells(matrix.cells);
@@ -2085,6 +2194,7 @@ export default function RunsPage() {
             devices={deviceList}
             cells={matrix.cells}
             attempts={attempts}
+            requestedStep={requestedStep}
             onAttempt={attempt => setSelection({ runId: selectedRunId, key: selectedCellKey, attempt })}
             attachments={selectedResult?.attachments?.[attemptPath(selectedCellWithTitle)] ?? []}
             onExportCell={() => void handleExport(selectedCellWithTitle)}

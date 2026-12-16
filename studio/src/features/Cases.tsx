@@ -300,6 +300,25 @@ export default function CasesPage() {
     studio.navigate("extensions", { extensionTab: "sources" });
   }
 
+  async function askVilox() {
+    if (!workspace || !detail || detail.path !== selectedPath) return;
+    const workspaceId = workspace;
+    const path = detail.path;
+    const returnHash = window.location.hash;
+    if (dirty && !(await saveCurrent())) return;
+    if (workspaceId !== editor.current.workspace) return;
+    try {
+      window.sessionStorage.setItem(`vilox:ask:${workspaceId}`, JSON.stringify({
+        text: `帮我看看用例 ${path}`,
+        returnHash,
+      }));
+    } catch {
+      toast("无法把当前用例带入首页会话", "err");
+      return;
+    }
+    studio.navigate("overview");
+  }
+
   async function openModal(next: Modal) {
     if (dirty && !(await saveCurrent())) return;
     setModal(next);
@@ -468,6 +487,14 @@ export default function CasesPage() {
               disabledReason={!online ? "引擎未连接" : !selectedPath ? "先选择一个用例" : undefined}
               onClick={() => void openModal("qualify")}
             >验证</Button>
+            <Button
+              variant="secondary"
+              size="sm"
+              icon={<Sparkles size={15} strokeWidth={1.75} />}
+              disabled={!detail || detail.path !== selectedPath}
+              disabledReason={!selectedPath ? "先选择一个用例" : detailLoading ? "正在读取用例" : undefined}
+              onClick={() => void askVilox()}
+            >问 Vilox</Button>
             <Menu
               ariaLabel="更多用例操作"
               trigger={<span className="case-more-trigger"><Ellipsis size={16} strokeWidth={1.75} />更多</span>}

@@ -18738,6 +18738,10 @@
             "type": "string",
             "description": "Workspace-relative case file path."
           },
+          "createOnly": {
+            "type": "boolean",
+            "description": "Save new source only when the destination does not exist. Never replaces another case."
+          },
           "source": {
             "type": "string",
             "description": "Complete TypeScript source replacing the file; mutually exclusive with steps."
@@ -20986,6 +20990,10 @@
       "params": {
         "type": "object",
         "properties": {
+          "background": {
+            "type": "boolean",
+            "description": "Return the persisted session immediately. Use agent.get for progress and agent.cancel to stop this turn."
+          },
           "text": {
             "type": "string",
             "description": "User instruction for the Vilox task loop."
@@ -21131,7 +21139,14 @@
       "human": false,
       "params": {
         "type": "object",
-        "properties": {},
+        "properties": {
+          "summary": {
+            "type": "boolean"
+          },
+          "archived": {
+            "type": "boolean"
+          }
+        },
         "required": [],
         "additionalProperties": true
       },
@@ -21155,6 +21170,10 @@
       "params": {
         "type": "object",
         "properties": {
+          "background": {
+            "type": "boolean",
+            "description": "Return the persisted session immediately. Use agent.get for progress and agent.cancel to stop this turn."
+          },
           "sessionId": {
             "type": "string",
             "minLength": 1,
@@ -21196,6 +21215,195 @@
         "additionalProperties": true
       }
     },
+    "agent.update": {
+      "scope": "run",
+      "mutates": true,
+      "human": false,
+      "params": {
+        "type": "object",
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1
+          },
+          "archived": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "sessionId"
+        ],
+        "additionalProperties": false
+      },
+      "workspace": "required",
+      "cli": "agent update",
+      "mcp": "vilox_agent",
+      "description": "Rename or archive a workspace conversation.",
+      "mcpPolicy": "run",
+      "result": {
+        "type": "object",
+        "additionalProperties": true
+      }
+    },
+    "agent.history": {
+      "scope": "view",
+      "mutates": false,
+      "human": false,
+      "params": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string"
+          },
+          "sessionId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "deviceId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "status": {
+            "type": "string"
+          },
+          "from": {
+            "type": "string"
+          },
+          "to": {
+            "type": "string"
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "workspace": "required",
+      "cli": "agent history",
+      "mcp": "vilox_agent",
+      "description": "Search conversation titles, messages and operation summaries in the current workspace.",
+      "mcpPolicy": "view",
+      "result": {
+        "type": "object",
+        "additionalProperties": true
+      }
+    },
+    "agent.feedback.list": {
+      "scope": "view",
+      "mutates": false,
+      "human": false,
+      "params": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "workspace": "required",
+      "cli": "agent feedback list",
+      "mcp": "vilox_agent",
+      "description": "Find local product requests, including closed requests.",
+      "mcpPolicy": "view",
+      "result": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "additionalProperties": true
+        }
+      }
+    },
+    "agent.feedback.get": {
+      "scope": "view",
+      "mutates": false,
+      "human": false,
+      "params": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      },
+      "workspace": "required",
+      "cli": "agent feedback get",
+      "mcp": "vilox_agent",
+      "description": "Read one local product request.",
+      "mcpPolicy": "view",
+      "result": {
+        "type": "object",
+        "additionalProperties": true
+      }
+    },
+    "agent.feedback.save": {
+      "scope": "run",
+      "mutates": true,
+      "human": false,
+      "params": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1
+          },
+          "scenario": {
+            "type": "string"
+          },
+          "expected": {
+            "type": "string"
+          },
+          "acceptance": {
+            "type": "string"
+          },
+          "sessionId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "draft",
+              "closed"
+            ]
+          }
+        },
+        "required": [
+          "title"
+        ],
+        "additionalProperties": false
+      },
+      "workspace": "required",
+      "cli": "agent feedback save",
+      "mcp": "vilox_agent",
+      "description": "Create or edit a local product request. For edits supply its id and revision. This method never publishes externally.",
+      "mcpPolicy": "run",
+      "result": {
+        "type": "object",
+        "additionalProperties": true
+      }
+    },
     "agent.message": {
       "scope": "run",
       "mutates": true,
@@ -21203,6 +21411,10 @@
       "params": {
         "type": "object",
         "properties": {
+          "background": {
+            "type": "boolean",
+            "description": "Return the persisted session immediately. Use agent.get for progress and agent.cancel to stop this turn."
+          },
           "sessionId": {
             "type": "string",
             "description": "Agent loop session ID."
@@ -21235,6 +21447,10 @@
       "params": {
         "type": "object",
         "properties": {
+          "background": {
+            "type": "boolean",
+            "description": "Return the persisted session immediately. Use agent.get for progress and agent.cancel to stop this turn."
+          },
           "sessionId": {
             "type": "string",
             "description": "Agent loop session ID."
@@ -21262,6 +21478,10 @@
       "params": {
         "type": "object",
         "properties": {
+          "background": {
+            "type": "boolean",
+            "description": "Return the persisted session immediately. Use agent.get for progress and agent.cancel to stop this turn."
+          },
           "sessionId": {
             "type": "string",
             "description": "Agent loop session ID."

@@ -1,14 +1,87 @@
-import { ShieldQuestion, SquarePen } from "lucide-react";
+import { useEffect, useState } from "react";
+import {
+  Archive,
+  Check,
+  ChevronDown,
+  LoaderCircle,
+  Pencil,
+  RotateCcw,
+  Search,
+  ShieldQuestion,
+  SquarePen,
+  X,
+} from "lucide-react";
 import { useStudio } from "../../StudioContext";
-import type { HomeSessionsController } from "./useHomeSessions";
-import { SESSION_STATUS_LABEL, relativeTime, sessionStatusTone } from "./useHomeSessions";
+import type { HomeSessionSummary } from "./session";
+import type { HomeSessionsController, SessionStatusFilter } from "./useHomeSessions";
+import {
+  SESSION_STATUS_LABEL,
+  UNASSIGNED_DEVICE_FILTER,
+  relativeTime,
+  sessionListGroup,
+  sessionStatusTone,
+} from "./useHomeSessions";
+import "./sidebar-sessions.css";
 
-/* 侧边栏的会话列表：常驻在导航层，因为工作会话是跨页面的——跑着会话
-   时用户也会去看设备、运行、抓包，需要随时看到哪个会话在跑并跳回去。
-   点击会话跳到首页并载入它；新会话按钮清空当前对话回到空态。 */
-export function SidebarSessions({ controller }: { controller: HomeSessionsController }) {
+const STATUS_FILTERS: ReadonlyArray<{ value: SessionStatusFilter; label: string }> = [
+  { value: "all", label: "全部状态" },
+  { value: "attention", label: "需要处理" },
+  { value: "waiting", label: "待确认" },
+  { value: "active", label: "进行中" },
+  { value: "done", label: "已结束" },
+  { value: "failed", label: "失败" },
+];
+
+const GROUP_LABELS = {
+  attention: "需要我处理",
+  active: "进行中",
+  done: "已结束",
+} as const;
+
+interface SessionGroup {
+  key: "attention" | "active" | "done" | "results";
+  label?: string;
+  items: HomeSessionSummary[];
+}
+
+/* 侧边栏的会话列表常驻在导航层：跑着会话时用户也会去看设备、运行、抓包，
+   需要随时看到哪个会话在跑并跳回去。点击会话跳到首页并载入它；
+   新会话按钮清空当前对话回到空态。 */
+export function SidebarSessions({ controller, floating, onSelect }: {
+  controller: HomeSessionsController;
+  floating: boolean;
+  onSelect: () => void;
+}) {
   const studio = useStudio();
-  const { sessions, listState, sessionId, openingId, setOpeningId } = controller;
+  const {
+    sessions,
+    resultState,
+    sessionId,
+    openingId,
+    busySessionId,
+    query,
+    statusFilter,
+    deviceFilter,
+    showArchived,
+    sessionError,
+    deviceOptions,
+  } = controller;
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [editingId, setEditingId] = useState("");
+  const [draftTitle, setDraftTitle] = useState("");
+
+  useEffect(() => {
+    setEditingId("");
+    setDraftTitle("");
+  }, [studio.workspace]);
+
+  useEffect(() => {
+    if (!editingId) return;
+    if (!sessions.some(session => session.id === editingId)) {
+      setEditingId("");
+      setDraftTitle("");
+    }
+  }, [editingId, sessions]);
 
   function openSession(id: string) {
     if (openingId) return;
@@ -17,17 +90,229 @@ export function SidebarSessions({ controller }: { controller: HomeSessionsContro
     // through the shared sessionId it watches.
     studio.navigate("overview");
     controller.setSessionId(id);
+    onSelect();
   }
 
   function startNew() {
     studio.navigate("overview");
     controller.startNew();
+    onSelect();
+  }
+
+  function beginRename(session: HomeSessionSummary) {
+    if (busySessionId) return;
+    setEditingId(session.id);
+    setDraftTitle(session.title);
+  }
+
+  function cancelRename() {
+    setEditingId("");
+    setDraftTitle("");
+  }
+
+  async function submitRename() {
+    if (!editingId || busySessionId) return;
+    const saved = await controller.renameSession(editingId, draftTitle);
+    if (saved) cancelRename();
+  }
+
+  async function toggleArchive(session: HomeSessionSummary) {
+    if (busySessionId) return;
+    await controller.archiveSession(session.id, !showArchived);
+  }
+
+  const searching = query.trim().length > 0;
+  const hasFilter = statusFilter !== "all" || Boolean(deviceFilter);
+  let groups: SessionGroup[] = [];
+  if (sessions.length) {
+    if (filtersOpen && !showArchived && !searching && statusFilter === "all") {
+      const buckets: Record<"attention" | "active" | "done", HomeSessionSummary[]> = {
+        attention: [],
+        active: [],
+        done: [],
+      };
+      for (const session of sessions) {
+        buckets[sessionListGroup(session)].push(session);
+      }
+      groups = (["attention", "active", "done"] as const)
+        .filter(key => buckets[key].length > 0)
+        .map(key => ({ key, label: GROUP_LABELS[key], items: buckets[key] }));
+    } else {
+      groups = [{ key: "results", items: sessions }];
+    }
+  }
+
+  let resultText = "";
+  if (resultState === "ready") {
+    if (searching) {
+      resultText = !hasFilter && controller.searchTotal > sessions.length
+        ? `显示 ${sessions.length} / ${controller.searchTotal} 条`
+        : `${sessions.length} 条结果`;
+    } else if (hasFilter) {
+      resultText = `${sessions.length} 条结果`;
+    } else if (showArchived) {
+      resultText = `${sessions.length} 条已归档`;
+    }
+  }
+
+  const emptyText = resultState === "error"
+    ? searching ? "搜索会话失败" : "会话读取失败"
+    : resultState === "loading"
+      ? searching ? "搜索会话…" : "读取会话…"
+      : resultState === "idle"
+        ? "会话未连接"
+        : searching
+          ? "没有匹配的会话"
+          : hasFilter
+            ? "没有符合条件的会话"
+            : showArchived
+              ? "没有已归档的会话"
+              : "还没有会话";
+
+  function renderSession(session: HomeSessionSummary) {
+    const busy = busySessionId === session.id;
+    if (editingId === session.id) {
+      return (
+        <form
+          key={session.id}
+          className="sidebar-session-item is-editing"
+          role="listitem"
+          onSubmit={event => {
+            event.preventDefault();
+            void submitRename();
+          }}
+        >
+          <div className="sidebar-session-rename">
+            <input
+              className="sidebar-session-rename-input"
+              value={draftTitle}
+              disabled={busy}
+              autoFocus
+              onFocus={event => event.currentTarget.select()}
+              onChange={event => setDraftTitle(event.target.value)}
+              onKeyDown={event => {
+                if (event.key === "Escape") {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  cancelRename();
+                }
+              }}
+              aria-label="会话名称"
+            />
+            <button
+              type="submit"
+              className="sidebar-session-icon is-confirm"
+              disabled={busy || !draftTitle.trim()}
+              title="保存名称"
+              aria-label="保存名称"
+            >
+              {busy
+                ? <LoaderCircle className="sidebar-session-spin" size={13} strokeWidth={1.75} aria-hidden="true" />
+                : <Check size={13} strokeWidth={2} aria-hidden="true" />}
+            </button>
+            <button
+              type="button"
+              className="sidebar-session-icon"
+              disabled={busy}
+              title="取消重命名"
+              aria-label="取消重命名"
+              onClick={cancelRename}
+            >
+              <X size={13} strokeWidth={1.75} aria-hidden="true" />
+            </button>
+          </div>
+        </form>
+      );
+    }
+
+    const tone = sessionStatusTone(session);
+    const selected = session.id === sessionId;
+    const deviceName = session.deviceId
+      ? studio.devices.find(item => item.deviceId === session.deviceId)?.name ?? session.deviceId
+      : "";
+    const match = controller.snippets[session.id];
+    const snippet = match === session.title ? "" : match;
+    return (
+      <div
+        key={session.id}
+        role="listitem"
+        className={[
+          "sidebar-session-item",
+          selected ? "is-active" : "",
+          openingId === session.id ? "is-opening" : "",
+        ].filter(Boolean).join(" ")}
+      >
+        <button
+          type="button"
+          className="sidebar-session-main"
+          title={session.title}
+          aria-current={selected ? "true" : undefined}
+          disabled={busy}
+          onClick={() => openSession(session.id)}
+        >
+          <span className="sidebar-session-item-head">
+            <span className={`sidebar-session-dot sidebar-session-dot--${tone}`} aria-hidden="true" />
+            <span className="sidebar-session-title">{session.title}</span>
+            {session.pending && (
+              <span className="sidebar-session-pending" title="有待确认的操作">
+                <ShieldQuestion size={11} strokeWidth={2} aria-hidden="true" />
+              </span>
+            )}
+          </span>
+          <span className="sidebar-session-item-meta">
+            <span>{SESSION_STATUS_LABEL[tone]}</span>
+            {deviceName && <span className="sidebar-session-device" title={deviceName}>{deviceName}</span>}
+            <span className="sidebar-session-time">{relativeTime(session.updatedAt)}</span>
+          </span>
+          {snippet && <span className="sidebar-session-snippet">{snippet}</span>}
+        </button>
+        <div className="sidebar-session-actions">
+          <button
+            type="button"
+            className="sidebar-session-icon"
+            disabled={Boolean(busySessionId)}
+            title="重命名"
+            aria-label={`重命名会话 ${session.title}`}
+            onClick={() => beginRename(session)}
+          >
+            <Pencil size={12} strokeWidth={1.75} aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            className="sidebar-session-icon"
+            disabled={Boolean(busySessionId)}
+            title={showArchived ? "恢复到当前会话" : "归档"}
+            aria-label={`${showArchived ? "恢复" : "归档"}会话 ${session.title}`}
+            onClick={() => void toggleArchive(session)}
+          >
+            {busy
+              ? <LoaderCircle className="sidebar-session-spin" size={12} strokeWidth={1.75} aria-hidden="true" />
+              : showArchived
+                ? <RotateCcw size={12} strokeWidth={1.75} aria-hidden="true" />
+                : <Archive size={12} strokeWidth={1.75} aria-hidden="true" />}
+          </button>
+        </div>
+      </div>
+    );
   }
 
   return (
-    <div className="sidebar-sessions">
+    <section aria-label="会话" className={"sidebar-sessions" + (floating ? " is-floating" : "")}>
       <div className="sidebar-sessions-head">
-        <span className="sidebar-sessions-label">会话</span>
+        <span className="sidebar-sessions-label">{showArchived ? "已归档会话" : "最近会话"}</span>
+        <button type="button" className="sidebar-new-session" aria-label="搜索与筛选会话"
+          title="搜索与筛选会话" aria-expanded={filtersOpen}
+          onClick={() => {
+            if (filtersOpen) {
+              controller.setStatusFilter("all");
+              controller.setDeviceFilter("");
+              controller.setQuery("");
+              controller.setShowArchived(false);
+            }
+            setFiltersOpen(!filtersOpen);
+          }}>
+          {filtersOpen ? <X size={14} /> : <Search size={14} />}
+        </button>
         <button
           type="button"
           className="sidebar-new-session"
@@ -36,55 +321,114 @@ export function SidebarSessions({ controller }: { controller: HomeSessionsContro
           aria-label="新会话"
         >
           <SquarePen size={14} strokeWidth={1.75} aria-hidden="true" />
-          <span>新会话</span>
+
         </button>
       </div>
+
+      {filtersOpen && <div className="sidebar-session-tools">
+        <div className="sidebar-session-search">
+          <Search className="sidebar-session-search-icon" size={13} strokeWidth={1.75} aria-hidden="true" />
+          <input
+            type="search"
+            className="sidebar-session-search-input"
+            value={query}
+            placeholder="搜索标题或内容"
+            aria-label="搜索会话标题或内容"
+            onChange={event => controller.setQuery(event.target.value)}
+            onKeyDown={event => {
+              if (event.key === "Escape" && query) {
+                event.preventDefault();
+                controller.setQuery("");
+              }
+            }}
+          />
+          {query && (
+            <button
+              type="button"
+              className="sidebar-session-search-clear"
+              title="清空搜索"
+              aria-label="清空搜索"
+              onClick={() => controller.setQuery("")}
+            >
+              <X size={12} strokeWidth={1.75} aria-hidden="true" />
+            </button>
+          )}
+        </div>
+
+        <div className="sidebar-session-filter-row">
+          <div className="sidebar-session-select">
+            <select
+              value={statusFilter}
+              aria-label="按状态筛选"
+              onChange={event => controller.setStatusFilter(event.target.value as SessionStatusFilter)}
+            >
+              {STATUS_FILTERS.map(filter => (
+                <option key={filter.value} value={filter.value}>{filter.label}</option>
+              ))}
+            </select>
+            <ChevronDown size={11} strokeWidth={1.75} aria-hidden="true" />
+          </div>
+          <div className="sidebar-session-select">
+            <select
+              value={deviceFilter}
+              aria-label="按设备筛选"
+              onChange={event => controller.setDeviceFilter(event.target.value)}
+            >
+              <option value="">全部设备</option>
+              {deviceOptions.map(device => (
+                <option key={device.id} value={device.id}>{device.label}</option>
+              ))}
+              <option value={UNASSIGNED_DEVICE_FILTER}>未指定设备</option>
+            </select>
+            <ChevronDown size={11} strokeWidth={1.75} aria-hidden="true" />
+          </div>
+        </div>
+
+        <div className="sidebar-session-views" role="group" aria-label="会话范围">
+          <button
+            type="button"
+            className={!showArchived ? "is-active" : ""}
+            aria-pressed={!showArchived}
+            onClick={() => controller.setShowArchived(false)}
+          >
+            当前
+          </button>
+          <button
+            type="button"
+            className={showArchived ? "is-active" : ""}
+            aria-pressed={showArchived}
+            onClick={() => controller.setShowArchived(true)}
+          >
+            归档
+          </button>
+        </div>
+      </div>}
+
+      {sessionError && (
+        <p className="sidebar-session-alert" role="alert">{sessionError}</p>
+      )}
+
+      {resultText && (
+        <div className="sidebar-session-results" role="status">{resultText}</div>
+      )}
+
       <div className="sidebar-session-list" role="list">
-        {listState !== "ready" && sessions.length === 0 ? (
-          <p className="sidebar-session-empty">
-            {listState === "error" ? "会话读取失败" : listState === "loading" ? "读取会话…" : "还没有会话"}
-          </p>
-        ) : sessions.length === 0 ? (
-          <p className="sidebar-session-empty">还没有会话</p>
+        {sessions.length === 0 ? (
+          <p className="sidebar-session-empty">{emptyText}</p>
         ) : (
-          sessions.map(session => {
-            const tone = sessionStatusTone(session);
-            const selected = session.id === sessionId;
-            const deviceName = session.deviceId
-              ? studio.devices.find(item => item.deviceId === session.deviceId)?.name ?? ""
-              : "";
-            return (
-              <button
-                key={session.id}
-                type="button"
-                role="listitem"
-                className={[
-                  "sidebar-session-item",
-                  selected ? "is-active" : "",
-                  openingId === session.id ? "is-opening" : "",
-                ].filter(Boolean).join(" ")}
-                aria-current={selected ? "true" : undefined}
-                onClick={() => openSession(session.id)}
-              >
-                <span className="sidebar-session-item-head">
-                  <span className={`sidebar-session-dot sidebar-session-dot--${tone}`} aria-hidden="true" />
-                  <span className="sidebar-session-title">{session.title}</span>
-                  {session.pending && (
-                    <span className="sidebar-session-pending" title="有待确认的操作">
-                      <ShieldQuestion size={11} strokeWidth={2} aria-hidden="true" />
-                    </span>
-                  )}
-                </span>
-                <span className="sidebar-session-item-meta">
-                  <span>{SESSION_STATUS_LABEL[tone]}</span>
-                  {deviceName && <span className="sidebar-session-device">{deviceName}</span>}
-                  <span className="sidebar-session-time">{relativeTime(session.updatedAt)}</span>
-                </span>
-              </button>
-            );
-          })
+          groups.map(group => (
+            <div key={group.key} className="sidebar-session-group" role="group" aria-label={group.label}>
+              {group.label && (
+                <div className="sidebar-session-group-label">
+                  <span>{group.label}</span>
+                  <span>{group.items.length}</span>
+                </div>
+              )}
+              {group.items.map(renderSession)}
+            </div>
+          ))
         )}
       </div>
-    </div>
+    </section>
   );
 }

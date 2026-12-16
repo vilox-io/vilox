@@ -12,25 +12,31 @@ const statusLabels: Record<string, string> = {
   done: "已完成",
 };
 
-interface ExplorationNode {
+export interface ExplorationNode {
   ref: number;
   id: string;
   text?: string;
 }
 
-interface ExplorationObservation {
+export interface ExplorationObservation {
   observationId: string;
   nodes: ExplorationNode[];
 }
 
-interface ExplorationSession {
+export interface ExplorationSession {
   id: string;
   title: string;
   observations: ExplorationObservation[];
 }
 
-interface CheckInput {
+export interface ExplorationCheckInput {
   selected: boolean;
+  expected: string;
+}
+
+export interface ExplorationCheck {
+  observationId: string;
+  nodeRef: number;
   expected: string;
 }
 
@@ -40,44 +46,369 @@ export interface ExplorationDraft {
   checkCount: number;
 }
 
-function parseExplorationSessions(raw: unknown): ExplorationSession[] {
+export function parseExplorationSession(raw: unknown): ExplorationSession | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const value = raw as Record<string, unknown>;
+  if (typeof value.id !== "string" || !value.id) return undefined;
+  const calls = Array.isArray(value.calls) ? value.calls : [];
+  const observations: ExplorationObservation[] = [];
+  const observationIds = new Set<string>();
+  for (const rawCall of calls) {
+    if (!rawCall || typeof rawCall !== "object") continue;
+    const call = rawCall as Record<string, unknown>;
+    if (call.method !== "device.observe") continue;
+    if (typeof call.id !== "string" || !call.id.trim() || observationIds.has(call.id)) continue;
+    if (!Array.isArray(call.observed)) continue;
+    const nodes: ExplorationNode[] = [];
+    for (const rawNode of call.observed) {
+      if (!rawNode || typeof rawNode !== "object") continue;
+      const node = rawNode as Record<string, unknown>;
+      if (!Number.isInteger(node.ref) || typeof node.id !== "string" || !node.id.trim()) continue;
+      const ref = node.ref as number;
+      if (ref < 1 || nodes.some(existing => existing.ref === ref)) continue;
+      nodes.push({
+        ref,
+        id: node.id,
+        ...(typeof node.text === "string" && node.text ? { text: node.text } : {}),
+      });
+    }
+    observationIds.add(call.id);
+    observations.push({ observationId: call.id, nodes });
+  }
+  const title = typeof value.title === "string" && value.title.trim()
+    ? value.title.trim()
+    : "未命名探索会话";
+  return { id: value.id, title, observations };
+}
+
+export function parseExplorationSessions(raw: unknown): ExplorationSession[] {
   if (!Array.isArray(raw)) return [];
   const sessions: ExplorationSession[] = [];
   for (const item of raw) {
-    if (!item || typeof item !== "object") continue;
-    const value = item as Record<string, unknown>;
-    if (typeof value.id !== "string" || !value.id) continue;
-    const calls = Array.isArray(value.calls) ? value.calls : [];
-    const observations: ExplorationObservation[] = [];
-    const observationIds = new Set<string>();
-    for (const rawCall of calls) {
-      if (!rawCall || typeof rawCall !== "object") continue;
-      const call = rawCall as Record<string, unknown>;
-      if (call.method !== "device.observe") continue;
-      if (typeof call.id !== "string" || !call.id.trim() || observationIds.has(call.id)) continue;
-      if (!Array.isArray(call.observed)) continue;
-      const nodes: ExplorationNode[] = [];
-      for (const rawNode of call.observed) {
-        if (!rawNode || typeof rawNode !== "object") continue;
-        const node = rawNode as Record<string, unknown>;
-        if (!Number.isInteger(node.ref) || typeof node.id !== "string" || !node.id.trim()) continue;
-        const ref = node.ref as number;
-        if (ref < 1 || nodes.some(existing => existing.ref === ref)) continue;
-        nodes.push({
-          ref,
-          id: node.id,
-          ...(typeof node.text === "string" && node.text ? { text: node.text } : {}),
-        });
-      }
-      observationIds.add(call.id);
-      observations.push({ observationId: call.id, nodes });
-    }
-    const title = typeof value.title === "string" && value.title.trim()
-      ? value.title.trim()
-      : "未命名探索会话";
-    sessions.push({ id: value.id, title, observations });
+    const session = parseExplorationSession(item);
+    if (session) sessions.push(session);
   }
   return sessions;
+}
+
+function parseExplorationDraft(raw: unknown): ExplorationDraft {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    throw new Error("动作草稿结果格式无效");
+  }
+  const result = raw as Record<string, unknown>;
+  if (typeof result.source !== "string" || !result.source.trim() ||
+      result.verified !== false || !Number.isInteger(result.checkCount) ||
+      (result.checkCount as number) < 0) {
+    throw new Error("动作草稿结果格式无效");
+  }
+  return {
+    source: result.source,
+    verified: false,
+    checkCount: result.checkCount as number,
+  };
+}
+
+export interface ExplorationChecksController {
+  observations: ExplorationObservation[];
+  selectedObservationId: string;
+  selectedObservationIndex: number;
+  nodes: ExplorationNode[];
+  checkInputs: Record<string, Record<number, ExplorationCheckInput>>;
+  draftChecks: ExplorationCheck[];
+  hasUnfilledCheck: boolean;
+  selectObservation: (observationId: string) => void;
+  setNodeSelected: (observationId: string, nodeRef: number, selected: boolean) => void;
+  setNodeExpected: (observationId: string, nodeRef: number, expected: string) => void;
+  clear: () => void;
+}
+
+export function useExplorationChecks(
+  session?: ExplorationSession,
+  onChange?: () => void,
+): ExplorationChecksController {
+  const observations = session?.observations ?? [];
+  const sessionId = session?.id ?? "";
+  const [selectedObservationId, setSelectedObservationId] = useState("");
+  const [checkInputs, setCheckInputs] = useState<Record<string, Record<number, ExplorationCheckInput>>>({});
+  const previousSessionId = useRef(sessionId);
+  const onChangeRef = useRef(onChange);
+  onChangeRef.current = onChange;
+
+  useEffect(() => {
+    const currentObservations = session?.observations ?? [];
+    const switched = previousSessionId.current !== sessionId;
+    previousSessionId.current = sessionId;
+    setSelectedObservationId(current => {
+      if (!switched && current &&
+          currentObservations.some(observation => observation.observationId === current)) {
+        return current;
+      }
+      return currentObservations.at(-1)?.observationId ?? "";
+    });
+  }, [sessionId, session]);
+
+  const selectedObservation = observations.find(observation =>
+    observation.observationId === selectedObservationId
+  ) ?? observations.at(-1);
+  const selectedObservationIndex = selectedObservation
+    ? observations.findIndex(observation => observation.observationId === selectedObservation.observationId)
+    : -1;
+  const currentObservationId = selectedObservation?.observationId ?? "";
+  const nodes = selectedObservation?.nodes ?? [];
+  const draftChecks = observations.flatMap(observation =>
+    observation.nodes.flatMap(node => {
+      const input = checkInputs[observation.observationId]?.[node.ref];
+      return input?.selected
+        ? [{ observationId: observation.observationId, nodeRef: node.ref, expected: input.expected }]
+        : [];
+    })
+  );
+  const hasUnfilledCheck = draftChecks.some(check => !check.expected.trim());
+
+  function selectObservation(observationId: string) {
+    if (observationId === currentObservationId) return;
+    setSelectedObservationId(observationId);
+    onChangeRef.current?.();
+  }
+
+  function setNodeSelected(observationId: string, nodeRef: number, selected: boolean) {
+    onChangeRef.current?.();
+    setCheckInputs(current => {
+      const observation = current[observationId] ?? {};
+      return {
+        ...current,
+        [observationId]: {
+          ...observation,
+          [nodeRef]: {
+            selected,
+            expected: observation[nodeRef]?.expected ?? "",
+          },
+        },
+      };
+    });
+  }
+
+  function setNodeExpected(observationId: string, nodeRef: number, expected: string) {
+    onChangeRef.current?.();
+    setCheckInputs(current => {
+      const observation = current[observationId] ?? {};
+      return {
+        ...current,
+        [observationId]: {
+          ...observation,
+          [nodeRef]: {
+            selected: observation[nodeRef]?.selected ?? false,
+            expected,
+          },
+        },
+      };
+    });
+  }
+
+  function clear() {
+    setCheckInputs({});
+  }
+
+  return {
+    observations,
+    selectedObservationId: currentObservationId,
+    selectedObservationIndex,
+    nodes,
+    checkInputs,
+    draftChecks,
+    hasUnfilledCheck,
+    selectObservation,
+    setNodeSelected,
+    setNodeExpected,
+    clear,
+  };
+}
+
+export function ExplorationCheckEditor({
+  checks,
+  disabled = false,
+}: {
+  checks: ExplorationChecksController;
+  disabled?: boolean;
+}) {
+  if (!checks.observations.length) {
+    return <p className="case-muted-line">该会话没有可用的观察点，可直接预览已记录动作。</p>;
+  }
+  return (
+    <>
+      <Field label="检查时点">
+        <select
+          value={checks.selectedObservationId}
+          disabled={disabled}
+          onChange={event => checks.selectObservation(event.target.value)}
+        >
+          {checks.observations.map((observation, index) => (
+            <option key={observation.observationId} value={observation.observationId}>
+              第 {index + 1} 次观察 · {observation.nodes.length} 个可检查节点
+            </option>
+          ))}
+        </select>
+      </Field>
+      {checks.nodes.length > 0 ? (
+        <div className="case-device-list" role="group" aria-label="可检查节点">
+          {checks.nodes.map(node => {
+            const input = checks.checkInputs[checks.selectedObservationId]?.[node.ref];
+            const selected = input?.selected ?? false;
+            const expected = input?.expected ?? "";
+            return (
+              <div
+                key={node.ref}
+                className="case-device-option"
+                style={{ flexDirection: "column", alignItems: "stretch", gap: 8, cursor: "default" }}
+              >
+                <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                  <input
+                    type="checkbox"
+                    checked={selected}
+                    disabled={disabled}
+                    onChange={event => checks.setNodeSelected(checks.selectedObservationId, node.ref, event.target.checked)}
+                  />
+                  <span>节点 #{node.ref}</span>
+                  <code>{node.id}</code>
+                </label>
+                {node.text && (
+                  <small className="case-muted-line" style={{ marginLeft: 24 }}>
+                    页面文本 {node.text}
+                  </small>
+                )}
+                <Input
+                  size="sm"
+                  value={expected}
+                  disabled={!selected || disabled}
+                  placeholder="手填预期文本"
+                  aria-label={`观察 ${checks.selectedObservationIndex + 1} 节点 ${node.ref} 的检查预期`}
+                  autoComplete="off"
+                  onChange={event => checks.setNodeExpected(checks.selectedObservationId, node.ref, event.target.value)}
+                />
+              </div>
+            );
+          })}
+        </div>
+      ) : (
+        <p className="case-muted-line">该观察点没有可检查的文本节点，可切换其他时点或直接预览已记录动作。</p>
+      )}
+      {checks.draftChecks.length > 0 && (
+        <p className="case-muted-line">已选 {checks.draftChecks.length} 项检查，切换时点会保留。</p>
+      )}
+      {checks.hasUnfilledCheck && (
+        <p className="case-warning-text">已选检查需手填预期文本后才能生成预览。</p>
+      )}
+    </>
+  );
+}
+
+export function ExplorationDraftPreview({
+  draft,
+  source = draft.source,
+  editable = false,
+  onChange,
+  ariaLabel = "动作草稿预览",
+  height = 320,
+}: {
+  draft: ExplorationDraft;
+  source?: string;
+  editable?: boolean;
+  onChange?: (source: string) => void;
+  ariaLabel?: string;
+  height?: number;
+}) {
+  return (
+    <>
+      <div className="case-plan-head">
+        <strong>动作草稿预览</strong>
+        <Badge tone="muted">未验证</Badge>
+        <span className="case-muted-line">{draft.checkCount} 项显式检查</span>
+      </div>
+      <p className="case-warning-text">草稿尚未回放验证，检查预期仅来自上方手填内容。</p>
+      <div style={{ height }}>
+        <CodeView value={source} readOnly={!editable} onChange={onChange} ariaLabel={ariaLabel} />
+      </div>
+    </>
+  );
+}
+
+export interface ExplorationDraftController {
+  preview?: ExplorationDraft;
+  drafting: boolean;
+  error: string;
+  generate: (
+    workspace: string,
+    online: boolean,
+    sessionId: string,
+    checks: ExplorationCheck[],
+  ) => Promise<ExplorationDraft | undefined>;
+  invalidate: () => void;
+  reset: () => void;
+}
+
+export function useExplorationDraft(): ExplorationDraftController {
+  const [preview, setPreview] = useState<ExplorationDraft>();
+  const [drafting, setDrafting] = useState(false);
+  const [error, setError] = useState("");
+  const visit = useRef(0);
+  const active = useRef(0);
+
+  useEffect(() => () => {
+    visit.current++;
+    active.current = 0;
+  }, []);
+
+  function reset() {
+    visit.current++;
+    active.current = 0;
+    setPreview(undefined);
+    setDrafting(false);
+    setError("");
+  }
+
+  function invalidate() {
+    reset();
+  }
+
+  async function generate(
+    workspace: string,
+    online: boolean,
+    sessionId: string,
+    checks: ExplorationCheck[],
+  ) {
+    if (!workspace || !online || !sessionId || active.current) return undefined;
+    if (checks.some(check => !check.expected.trim())) {
+      setError("已选检查需手填预期文本");
+      return undefined;
+    }
+    const current = ++visit.current;
+    active.current = current;
+    setDrafting(true);
+    setError("");
+    setPreview(undefined);
+    try {
+      const result = await call(
+        "agent.draft",
+        workspace,
+        checks.length ? { sessionId, checks } : { sessionId },
+      );
+      if (current !== visit.current) return undefined;
+      const next = parseExplorationDraft(result);
+      setPreview(next);
+      return next;
+    } catch (cause) {
+      if (current !== visit.current) return undefined;
+      setError(cause instanceof Error ? cause.message : "生成动作草稿失败");
+      return undefined;
+    } finally {
+      if (current === visit.current) {
+        active.current = 0;
+        setDrafting(false);
+      }
+    }
+  }
+
+  return { preview, drafting, error, generate, invalidate, reset };
 }
 
 function taskIdOf(plan: Record<string, unknown> | undefined) {
@@ -123,19 +454,24 @@ export function AiTaskDrawer({
   const [sessionsLoaded, setSessionsLoaded] = useState(false);
   const [sessionsError, setSessionsError] = useState("");
   const [explorationSessionId, setExplorationSessionId] = useState("");
-  const [selectedObservationId, setSelectedObservationId] = useState("");
-  const [checkInputs, setCheckInputs] = useState<Record<string, Record<number, CheckInput>>>({});
-  const [draftPreview, setDraftPreview] = useState<ExplorationDraft>();
-  const [drafting, setDrafting] = useState(false);
-  const [draftError, setDraftError] = useState("");
+  const [importError, setImportError] = useState("");
   const [importing, setImporting] = useState(false);
   const sessionVisit = useRef(0);
-  const draftVisit = useRef(0);
+  const explorationDraft = useExplorationDraft();
+  const selectedSession = sessions.find(session => session.id === explorationSessionId);
+  const explorationChecks = useExplorationChecks(selectedSession, () => {
+    explorationDraft.invalidate();
+    setImportError("");
+  });
+  const draftPreview = explorationDraft.preview;
+  const drafting = explorationDraft.drafting;
+  const draftError = explorationDraft.error;
 
   useEffect(() => {
     if (!open) return;
     sessionVisit.current++;
-    draftVisit.current++;
+    explorationDraft.reset();
+    explorationChecks.clear();
     setInstruction("");
     setPlan(undefined);
     setError("");
@@ -146,11 +482,7 @@ export function AiTaskDrawer({
     setSessionsLoaded(false);
     setSessionsError("");
     setExplorationSessionId("");
-    setSelectedObservationId("");
-    setCheckInputs({});
-    setDraftPreview(undefined);
-    setDrafting(false);
-    setDraftError("");
+    setImportError("");
     setImporting(false);
     return () => { taskVisit.current++; };
   }, [open, path, workspace]);
@@ -159,35 +491,24 @@ export function AiTaskDrawer({
     if (!open) return;
     if (!online || !workspace) {
       sessionVisit.current++;
-      draftVisit.current++;
+      explorationDraft.reset();
       setSessionsLoading(false);
-      setDrafting(false);
       return;
     }
     void loadExplorationSessions();
     return () => {
       sessionVisit.current++;
-      draftVisit.current++;
+      explorationDraft.reset();
     };
   }, [open, workspace, online]);
-
-  useEffect(() => {
-    const observations = sessions.find(session => session.id === explorationSessionId)?.observations ?? [];
-    setSelectedObservationId(current =>
-      current && observations.some(observation => observation.observationId === current)
-        ? current
-        : observations.at(-1)?.observationId ?? ""
-    );
-  }, [sessions, explorationSessionId]);
 
   async function loadExplorationSessions() {
     if (!workspace || !online) return;
     const visit = ++sessionVisit.current;
-    draftVisit.current++;
+    explorationDraft.reset();
+    setImportError("");
     setSessionsLoading(true);
     setSessionsError("");
-    setDraftPreview(undefined);
-    setDraftError("");
     try {
       const value = await call("agent.list", workspace, {});
       if (visit !== sessionVisit.current) return;
@@ -198,14 +519,15 @@ export function AiTaskDrawer({
           ? current
           : next[0]?.id ?? ""
       );
-      setCheckInputs({});
-      setDraftPreview(undefined);
-      setDraftError("");
+      explorationChecks.clear();
+      explorationDraft.reset();
+      setImportError("");
       setSessionsLoaded(true);
     } catch (cause) {
       if (visit !== sessionVisit.current) return;
       setSessions([]);
       setExplorationSessionId("");
+      explorationChecks.clear();
       setSessionsError(cause instanceof Error ? cause.message : "读取探索会话失败");
       setSessionsLoaded(true);
     } finally {
@@ -215,98 +537,32 @@ export function AiTaskDrawer({
 
   function chooseExplorationSession(id: string) {
     if (id === explorationSessionId) return;
-    const session = sessions.find(item => item.id === id);
-    draftVisit.current++;
+    explorationDraft.invalidate();
+    explorationChecks.clear();
+    setImportError("");
     setExplorationSessionId(id);
-    setSelectedObservationId(session?.observations.at(-1)?.observationId ?? "");
-    setCheckInputs({});
-    setDraftPreview(undefined);
-    setDraftError("");
-  }
-
-  function chooseObservation(observationId: string) {
-    if (observationId === selectedObservationId) return;
-    draftVisit.current++;
-    setSelectedObservationId(observationId);
-    setDraftPreview(undefined);
-    setDraftError("");
-  }
-
-  function setNodeSelected(observationId: string, nodeRef: number, selected: boolean) {
-    draftVisit.current++;
-    setDraftPreview(undefined);
-    setDraftError("");
-    setCheckInputs(current => {
-      const observation = current[observationId] ?? {};
-      return {
-        ...current,
-        [observationId]: {
-          ...observation,
-          [nodeRef]: {
-            selected,
-            expected: observation[nodeRef]?.expected ?? "",
-          },
-        },
-      };
-    });
-  }
-
-  function setNodeExpected(observationId: string, nodeRef: number, expected: string) {
-    draftVisit.current++;
-    setDraftPreview(undefined);
-    setDraftError("");
-    setCheckInputs(current => {
-      const observation = current[observationId] ?? {};
-      return {
-        ...current,
-        [observationId]: {
-          ...observation,
-          [nodeRef]: {
-            selected: observation[nodeRef]?.selected ?? false,
-            expected,
-          },
-        },
-      };
-    });
   }
 
   async function previewExplorationDraft() {
-    if (!workspace || !online || !explorationSessionId || drafting || importing || hasUnfilledCheck) return;
-    const visit = ++draftVisit.current;
-    setDrafting(true);
-    setDraftError("");
-    setDraftPreview(undefined);
-    try {
-      const params = draftChecks.length
-        ? { sessionId: explorationSessionId, checks: draftChecks }
-        : { sessionId: explorationSessionId };
-      const result = await call("agent.draft", workspace, params);
-      if (visit !== draftVisit.current) return;
-      if (typeof result.source !== "string" || !result.source.trim() ||
-          result.verified !== false || !Number.isInteger(result.checkCount) || result.checkCount < 0) {
-        throw new Error("动作草稿结果格式无效");
-      }
-      setDraftPreview({
-        source: result.source,
-        verified: false,
-        checkCount: result.checkCount,
-      });
-    } catch (cause) {
-      if (visit !== draftVisit.current) return;
-      setDraftError(cause instanceof Error ? cause.message : "生成动作草稿失败");
-    } finally {
-      if (visit === draftVisit.current) setDrafting(false);
-    }
+    if (!workspace || !online || !explorationSessionId || drafting || importing ||
+        explorationChecks.hasUnfilledCheck) return;
+    setImportError("");
+    await explorationDraft.generate(
+      workspace,
+      online,
+      explorationSessionId,
+      explorationChecks.draftChecks,
+    );
   }
 
   async function importExplorationDraft() {
     if (!draftPreview || !onImportDraft || !online || importing) return;
     setImporting(true);
-    setDraftError("");
+    setImportError("");
     try {
       await onImportDraft(draftPreview);
     } catch (cause) {
-      setDraftError(cause instanceof Error ? cause.message : "导入动作草稿失败");
+      setImportError(cause instanceof Error ? cause.message : "导入动作草稿失败");
     } finally {
       setImporting(false);
     }
@@ -346,32 +602,13 @@ export function AiTaskDrawer({
     Boolean(point.new) ||
     (Array.isArray(point.mocks) && point.mocks.length > 0)
   );
-  const selectedSession = sessions.find(session => session.id === explorationSessionId);
-  const observations = selectedSession?.observations ?? [];
-  const selectedObservation = observations.find(observation =>
-    observation.observationId === selectedObservationId
-  ) ?? observations.at(-1);
-  const selectedObservationIndex = selectedObservation
-    ? observations.findIndex(observation => observation.observationId === selectedObservation.observationId)
-    : -1;
-  const currentObservationId = selectedObservation?.observationId ?? "";
-  const observationNodes = selectedObservation?.nodes ?? [];
-  const draftChecks = observations.flatMap(observation =>
-    observation.nodes.flatMap(node => {
-      const input = checkInputs[observation.observationId]?.[node.ref];
-      return input?.selected
-        ? [{ observationId: observation.observationId, nodeRef: node.ref, expected: input.expected }]
-        : [];
-    })
-  );
-  const hasUnfilledCheck = draftChecks.some(check => !check.expected.trim());
   const draftDisabledReason = !online
     ? "引擎未连接"
     : sessionsLoading
       ? "正在读取探索会话"
       : !explorationSessionId
         ? "先选择探索会话"
-        : hasUnfilledCheck
+        : explorationChecks.hasUnfilledCheck
           ? "已选检查需手填预期文本"
           : undefined;
 
@@ -520,72 +757,10 @@ export function AiTaskDrawer({
                   ))}
                 </select>
               </Field>
-              {observations.length > 0 ? (
-                <>
-                  <Field label="检查时点">
-                    <select
-                      value={currentObservationId}
-                      disabled={sessionsLoading || drafting || importing}
-                      onChange={event => chooseObservation(event.target.value)}
-                    >
-                      {observations.map((observation, index) => (
-                        <option key={observation.observationId} value={observation.observationId}>
-                          第 {index + 1} 次观察 · {observation.nodes.length} 个可检查节点
-                        </option>
-                      ))}
-                    </select>
-                  </Field>
-                  {observationNodes.length > 0 ? (
-                    <div className="case-device-list" role="group" aria-label="可检查节点">
-                      {observationNodes.map(node => {
-                        const input = checkInputs[currentObservationId]?.[node.ref];
-                        const selected = input?.selected ?? false;
-                        const expected = input?.expected ?? "";
-                        return (
-                          <div
-                            key={node.ref}
-                            className="case-device-option"
-                            style={{ flexDirection: "column", alignItems: "stretch", gap: 8, cursor: "default" }}
-                          >
-                            <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                              <input
-                                type="checkbox"
-                                checked={selected}
-                                disabled={sessionsLoading || drafting || importing}
-                                onChange={event => setNodeSelected(currentObservationId, node.ref, event.target.checked)}
-                              />
-                              <span>节点 #{node.ref}</span>
-                              <code>{node.id}</code>
-                            </label>
-                            {node.text && (
-                              <small className="case-muted-line" style={{ marginLeft: 24 }}>
-                                页面文本 {node.text}
-                              </small>
-                            )}
-                            <Input
-                              size="sm"
-                              value={expected}
-                              disabled={!selected || sessionsLoading || drafting || importing}
-                              placeholder="手填预期文本"
-                              aria-label={`观察 ${selectedObservationIndex + 1} 节点 ${node.ref} 的检查预期`}
-                              autoComplete="off"
-                              onChange={event => setNodeExpected(currentObservationId, node.ref, event.target.value)}
-                            />
-                          </div>
-                        );
-                      })}
-                    </div>
-                  ) : (
-                    <p className="case-muted-line">该观察点没有可检查的文本节点，可切换其他时点或直接预览已记录动作。</p>
-                  )}
-                  {draftChecks.length > 0 && (
-                    <p className="case-muted-line">已选 {draftChecks.length} 项检查，切换时点会保留。</p>
-                  )}
-                </>
-              ) : (
-                <p className="case-muted-line">该会话没有可用的观察点，可直接预览已记录动作。</p>
-              )}
-              {hasUnfilledCheck && <p className="case-warning-text">已选检查需手填预期文本后才能生成预览。</p>}
+              <ExplorationCheckEditor
+                checks={explorationChecks}
+                disabled={sessionsLoading || drafting || importing}
+              />
               <div>
                 <Button
                   size="sm"
@@ -600,15 +775,7 @@ export function AiTaskDrawer({
           {draftError && <p className="case-error-text" role="alert">{draftError}</p>}
           {draftPreview && (
             <>
-              <div className="case-plan-head">
-                <strong>动作草稿预览</strong>
-                <Badge tone="muted">未验证</Badge>
-                <span className="case-muted-line">{draftPreview.checkCount} 项显式检查</span>
-              </div>
-              <p className="case-warning-text">草稿尚未回放验证，检查预期仅来自上方手填内容。</p>
-              <div style={{ height: 320 }}>
-                <CodeView value={draftPreview.source} readOnly ariaLabel="动作草稿预览" />
-              </div>
+              <ExplorationDraftPreview draft={draftPreview} />
               <div style={{ display: "flex", justifyContent: "flex-end" }}>
                 <Button
                   size="sm"
@@ -620,6 +787,7 @@ export function AiTaskDrawer({
               </div>
             </>
           )}
+          {importError && <p className="case-error-text" role="alert">{importError}</p>}
         </section>
       </div>
     </Drawer>

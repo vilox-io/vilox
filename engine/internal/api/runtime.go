@@ -42,10 +42,9 @@ func runtimeMethod(method string) bool {
 	return false
 }
 
-// allowedWhileClosing admits the one mutating request that must still reach a
-// run while the Engine drains.
+// allowedWhileClosing admits cancellation while the Engine drains.
 func allowedWhileClosing(method string) bool {
-	return method == "run.cancel"
+	return method == "run.cancel" || method == "agent.cancel"
 }
 func (s *Server) runtimeOperation(ctx context.Context, r contracts.APIRequest) (any, error) {
 	if s.Runtime == nil {

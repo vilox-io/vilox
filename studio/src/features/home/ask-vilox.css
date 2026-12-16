@@ -1,0 +1,114 @@
+.shell:has(.ask-vilox-layer) {
+  position: relative;
+}
+
+.ask-vilox-layer {
+  position: absolute;
+  right: var(--s4);
+  bottom: var(--s4);
+  z-index: 45;
+  display: flex;
+  justify-content: flex-end;
+  max-width: calc(100% - 2 * var(--s4));
+  pointer-events: none;
+}
+
+.ask-vilox-dock {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  pointer-events: auto;
+}
+
+.ask-vilox-trigger,
+.ask-vilox-return {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border-radius: var(--radius-pill);
+  white-space: nowrap;
+  font-size: var(--fs-sm);
+  line-height: 1;
+  transition:
+    background-color var(--transition-fast),
+    border-color var(--transition-fast),
+    color var(--transition-fast),
+    box-shadow var(--transition-fast),
+    transform 80ms ease-out;
+}
+
+.ask-vilox-trigger {
+  height: 34px;
+  padding: 0 13px 0 11px;
+  border: var(--border-width) solid color-mix(in srgb, var(--accent) 28%, var(--border));
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--surface) 88%, var(--accent) 12%),
+    var(--surface)
+  );
+  color: var(--text);
+  font-weight: 600;
+  box-shadow:
+    var(--shadow-popover),
+    0 0 18px -10px color-mix(in srgb, var(--accent) 55%, transparent);
+}
+
+.ask-vilox-trigger > svg:first-child {
+  color: var(--accent);
+}
+
+.ask-vilox-trigger > svg:last-child {
+  color: var(--text-muted);
+}
+
+.ask-vilox-trigger:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--surface) 80%, var(--accent) 20%),
+    color-mix(in srgb, var(--surface) 94%, var(--accent) 6%)
+  );
+  color: var(--text);
+  transform: translateY(-1px);
+}
+
+.ask-vilox-trigger:active:not(:disabled) {
+  background: color-mix(in srgb, var(--surface) 86%, var(--accent) 14%);
+  transform: translateY(0);
+}
+
+.ask-vilox-return {
+  height: 30px;
+  padding: 0 11px;
+  border: var(--border-width) solid var(--border);
+  background: var(--surface);
+  color: var(--text-muted);
+  font-weight: 500;
+  box-shadow: var(--shadow-control);
+}
+
+.ask-vilox-return:hover:not(:disabled) {
+  border-color: var(--border-strong);
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+@media (max-width: 560px) {
+  .ask-vilox-layer {
+    right: var(--s3);
+    bottom: var(--s3);
+    max-width: calc(100% - 2 * var(--s3));
+  }
+
+  .ask-vilox-return {
+    padding: 0 9px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ask-vilox-trigger,
+  .ask-vilox-return {
+    transition: none;
+  }
+}

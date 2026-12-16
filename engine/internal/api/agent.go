@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"log/slog"
 
 	"github.com/vilox-io/vilox/engine/contracts"
 	"github.com/vilox-io/vilox/engine/internal/agentloop"
@@ -10,7 +11,6 @@ import (
 )
 
 func (s *Server) agentOperation(ctx context.Context, p authz.Principal, r contracts.APIRequest) (any, error) {
-	workspace := r.WorkspaceID
 	service := &agentloop.Service{
 		Activities:     &s.agentActivities,
 		ReleaseCapture: s.Net.StopStudioSession,
@@ -63,7 +63,21 @@ func (s *Server) agentOperation(ctx context.Context, p authz.Principal, r contra
 		Generate: s.Model.GenerateJSON,
 		Decide:   s.Model.DecideJSON,
 	}
+	if boolean(r.Params, "background") && blocksHandover(r.Method) {
+		return s.startAgentTurn(ctx, service, r)
+	}
+	return dispatchAgent(ctx, service, r)
+}
+
+func dispatchAgent(ctx context.Context, service *agentloop.Service, r contracts.APIRequest) (any, error) {
+	workspace := r.WorkspaceID
 	switch r.Method {
+	case "agent.update":
+		return service.Update(ctx, workspace, r.Params)
+	case "agent.history":
+		return service.History(ctx, workspace, r.Params)
+	case "agent.feedback.list", "agent.feedback.get", "agent.feedback.save":
+		return service.Feedback(ctx, workspace, r.Method, r.Params)
 	case "agent.create":
 		return service.Create(ctx, workspace, r.Params)
 	case "agent.draft":
@@ -71,7 +85,7 @@ func (s *Server) agentOperation(ctx context.Context, p authz.Principal, r contra
 	case "agent.get":
 		return service.Get(ctx, workspace, r.Params)
 	case "agent.list":
-		return service.List(ctx, workspace)
+		return service.ListView(ctx, workspace, r.Params)
 	case "agent.demonstrate":
 		return service.Demonstrate(ctx, workspace, r.Params)
 	case "agent.message":
@@ -85,4 +99,41 @@ func (s *Server) agentOperation(ctx context.Context, p authz.Principal, r contra
 	default:
 		return nil, errors.New("UNKNOWN_METHOD")
 	}
+}
+
+// Background turns own a lifecycle slot beyond the HTTP response. Return
+// only after the first durable write so a caller can immediately read or
+// cancel this session without waiting on the model.
+func (s *Server) startAgentTurn(ctx context.Context, service *agentloop.Service, r contracts.APIRequest) (any, error) {
+	finish := func() {}
+	if s.Runtime != nil {
+		release, err := s.Runtime.Begin(false)
+		if err != nil {
+			return nil, err
+		}
+		finish = release
+	}
+	type response struct {
+		value any
+		err   error
+	}
+	ready := make(chan response, 1)
+	service.OnStarted = func(session agentloop.Session) {
+		ready <- response{value: map[string]any{
+			"id": session.ID, "workspaceId": session.WorkspaceID,
+			"status": session.Status, "turn": session.Turn, "revision": session.Revision,
+			"mainConnectionId": session.MainConnectionID,
+		}}
+	}
+	go func() {
+		defer finish()
+		value, err := dispatchAgent(context.WithoutCancel(ctx), service, r)
+		if service.OnStarted != nil {
+			ready <- response{value: value, err: err}
+		} else if err != nil && !errors.Is(err, context.Canceled) {
+			slog.Warn("background agent turn failed", "method", r.Method, "workspace", r.WorkspaceID, "type", "agent")
+		}
+	}()
+	result := <-ready
+	return result.value, result.err
 }

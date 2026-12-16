@@ -18,6 +18,7 @@ import (
 	"github.com/vilox-io/vilox/engine/internal/casepkg"
 	"github.com/vilox-io/vilox/engine/internal/recording"
 	"github.com/vilox-io/vilox/engine/internal/rundir"
+	"github.com/vilox-io/vilox/engine/internal/store"
 	"github.com/vilox-io/vilox/engine/internal/workersup"
 )
 
@@ -340,7 +341,7 @@ func (o *Orchestrator) DeleteCase(ctx context.Context, workspace, original strin
 	return root.Remove(filepath.FromSlash(name))
 }
 
-func (o *Orchestrator) SaveCase(ctx context.Context, workspace, original string, source *string, steps []recording.Step) (CaseView, error) {
+func (o *Orchestrator) SaveCase(ctx context.Context, workspace, original string, source *string, steps []recording.Step, createOnly bool) (CaseView, error) {
 	w, root, err := o.caseRoot(ctx, workspace)
 	if err != nil {
 		return CaseView{}, err
@@ -350,11 +351,28 @@ func (o *Orchestrator) SaveCase(ctx context.Context, workspace, original string,
 	if err != nil {
 		return CaseView{}, err
 	}
+	if createOnly && source == nil {
+		return CaseView{}, errors.New("CASE_SOURCE_REQUIRED")
+	}
 	if source != nil {
 		if steps != nil {
 			return CaseView{}, errors.New("CASE_SOURCE_AND_STEPS_EXCLUSIVE")
 		}
-		if err := writeCaseFile(root, name, []byte(*source)); err != nil {
+		if createOnly {
+			// Publish the complete source only if no other editor has
+			// created this case since the draft was previewed.
+			temp := path.Join(path.Dir(name), store.ID(".draft"))
+			if err := writeCaseFile(root, temp, []byte(*source)); err != nil {
+				return CaseView{}, err
+			}
+			defer root.Remove(filepath.FromSlash(temp))
+			if err := root.Link(filepath.FromSlash(temp), filepath.FromSlash(name)); err != nil {
+				if errors.Is(err, fs.ErrExist) {
+					return CaseView{}, errors.New("CASE_ALREADY_EXISTS")
+				}
+				return CaseView{}, err
+			}
+		} else if err := writeCaseFile(root, name, []byte(*source)); err != nil {
 			return CaseView{}, err
 		}
 		return o.ReadCase(ctx, workspace, name)

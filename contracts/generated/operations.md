@@ -9,10 +9,15 @@ Source: `contracts/schema.json`. MCP names identify canonical tools. Empty entri
 | `agent.create` | `vilox agent create` | `vilox_agent` | run | required | `run` |
 | `agent.demonstrate` | `vilox agent demonstrate` | `vilox_agent` | run | required | `run` |
 | `agent.draft` | `vilox agent draft` | `vilox_agent` | view | required | `view` |
+| `agent.feedback.get` | `vilox agent feedback get` | `vilox_agent` | view | required | `view` |
+| `agent.feedback.list` | `vilox agent feedback list` | `vilox_agent` | view | required | `view` |
+| `agent.feedback.save` | `vilox agent feedback save` | `vilox_agent` | run | required | `run` |
 | `agent.get` | `vilox agent get` | `vilox_agent` | view | required | `view` |
+| `agent.history` | `vilox agent history` | `vilox_agent` | view | required | `view` |
 | `agent.list` | `vilox agent list` | `vilox_agent` | view | required | `view` |
 | `agent.message` | `vilox agent message` | `vilox_agent` | run | required | `run` |
 | `agent.step` | `vilox agent step` | `vilox_agent` | run | required | `run` |
+| `agent.update` | `vilox agent update` | `vilox_agent` | run | required | `run` |
 | `app.install` | `vilox app install` | `vilox_app` | device | required | `device.manage` |
 | `app.launch` | `vilox app launch` | `vilox_app` | device | required | `device.manage` |
 | `app.list` | `vilox app list` | `vilox_app` | device | required | `device.manage` |

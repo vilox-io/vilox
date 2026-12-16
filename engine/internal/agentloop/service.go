@@ -20,6 +20,7 @@ type EvidenceSink interface {
 }
 
 type Service struct {
+	OnStarted      func(Session)
 	Activities     *Activities
 	ReleaseCapture func(context.Context, string, string) error
 	DescribeScreen func(ctx context.Context, workspace, owner, evidenceID, question string) (string, error)
@@ -71,7 +72,7 @@ func (s *Service) get(ctx context.Context, workspace, id string) (Session, int64
 }
 
 func (s *Service) put(ctx context.Context, session *Session, event string, data map[string]any) error {
-	if terminal(session.Status) && s.ReleaseCapture != nil {
+	if terminal(session.Status) && event != "agent.session.updated" && s.ReleaseCapture != nil {
 		for _, call := range session.Calls {
 			if call.Method == "capture.start" {
 				if err := s.ReleaseCapture(context.WithoutCancel(ctx), session.WorkspaceID, session.ID); err != nil {
@@ -103,6 +104,11 @@ func (s *Service) put(ctx context.Context, session *Session, event string, data 
 		return err
 	}
 	session.Revision = revision + 1
+	if s.OnStarted != nil {
+		notify := s.OnStarted
+		s.OnStarted = nil
+		notify(*session)
+	}
 	return nil
 }
 
@@ -115,7 +121,7 @@ func (s *Service) appendMessage(session *Session, role, text string, data map[st
 			data = sanitized
 		}
 	}
-	message := Message{ID: store.ID("msg"), Role: role, Text: text, Data: data, CreatedAt: store.Now()}
+	message := Message{Turn: session.Turn, ID: store.ID("msg"), Role: role, Text: text, Data: data, CreatedAt: store.Now()}
 	session.Messages = append(session.Messages, message)
 	session.UpdatedAt = store.Now()
 	return message

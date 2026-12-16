@@ -1151,6 +1151,8 @@ summary:hover{
    内容区,不被 1280px 栏宽和 24px 内边距框在中央。工作页(设备/用例/
    运行)保持原样的居中栏目,首页独有一份全 bleed。 */
 .shell-main:has(.home){
+  height: 100%;
+  min-height: 0;
   max-width: none;
   padding: 0;
 }
@@ -1531,3 +1533,50 @@ a:hover{
   color: var(--info);
 }
 
+
+/* Expanded navigation keeps the session list in the left column. */
+.sidebar-sessions-head .sidebar-sessions-label { margin-right: auto; }
+.sidebar-sessions-head .sidebar-new-session { padding: 4px; }
+.sidebar-sessions .sidebar-session-list { overflow-x: hidden; }
+.sidebar-sessions .sidebar-session-group { min-width: 0; }
+.sidebar-sessions .sidebar-session-actions { opacity: 0; }
+.sidebar-sessions .sidebar-session-item:hover .sidebar-session-actions,
+.sidebar-sessions .sidebar-session-item:focus-within .sidebar-session-actions { opacity: 1; }
+
+@media (min-width: 901px) {
+  .sidebar:not(.is-collapsed) .sidebar-nav-section--conversation { display: none; }
+  .sidebar.is-collapsed .sidebar-sessions.is-floating {
+    display: flex;
+    position: fixed;
+    top: 72px;
+    left: var(--sidebar-width);
+    width: 300px;
+    max-height: calc(100dvh - 88px);
+  }
+}
+@media (min-width: 901px) and (max-height: 760px) {
+  .sidebar .sidebar-nav-section + .sidebar-nav-section { margin-top: 6px; padding-top: 0; }
+  .sidebar .sidebar-nav-section-label { display: none; }
+  .sidebar > .sidebar-nav { flex-shrink: 1; min-height: 0; max-height: 44vh; overflow-y: auto; }
+}
+@media (max-width: 900px) {
+  .sidebar .sidebar-nav-section { flex: none; }
+  .sidebar .sidebar-nav-item { flex-shrink: 0; }
+  .sidebar .sidebar-sessions.is-floating {
+    display: flex;
+    position: fixed;
+    left: 8px;
+    top: 56px;
+    width: min(320px, calc(100vw - 16px));
+    max-height: calc(100dvh - 72px);
+  }
+}
+.sidebar .sidebar-sessions.is-floating {
+  z-index: 5;
+  background: var(--surface);
+  padding: 12px 8px;
+  border: var(--border-width) solid var(--border);
+  border-radius: 12px;
+  margin: 0;
+  box-shadow: 0 8px 30px #0002;
+}
