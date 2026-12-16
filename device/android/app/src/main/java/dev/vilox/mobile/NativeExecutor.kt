@@ -322,7 +322,11 @@ internal class NativeExecutor(private val ui: UiAutomation, private val session:
                         val low = if (horizontal) box.left + (box.right - box.left) * .2f else box.top + (box.bottom - box.top) * verticalMargin
                         val high = if (horizontal) box.left + (box.right - box.left) * .8f else box.top + (box.bottom - box.top) * (1f - verticalMargin)
                         val forward = action.direction == "down" || action.direction == "right"
-                        from = if (horizontal) (if (forward) low else high) to center.second else center.first to (if (forward) low else high)
+                        val start = if (forward) low else high
+                        from = if (horizontal) start to center.second else {
+                            val source = checkNotNull(nativeFrames[target.frame])
+                            center.first to verticalScrollStart(target, source, box, center.first, start, forward)
+                        }
                         to = if (horizontal) (if (forward) high else low) to center.second else center.first to (if (forward) high else low)
                     }
                     target.frame.geometry().requirePath(from, to)
@@ -589,6 +593,39 @@ internal class NativeExecutor(private val ui: UiAutomation, private val session:
             if (remaining <= 0) return
             SystemClock.sleep(minOf(10, remaining))
         }
+    }
+
+    // A multiline editor can consume the entire gesture even when AX marks
+    // it non-scrollable. Start the parent swipe in a gap between its editors.
+    private fun verticalScrollStart(
+        target: ActTarget, frame: NativeCapture.ActFrame, box: TouchRect,
+        x: Float, start: Float, down: Boolean,
+    ): Float {
+        val parent = target.ref ?: return start
+        val editors = frame.targets.mapNotNull { (ref, node) ->
+            if (!ref.startsWith("$parent/") || !node.isEditable || !node.isVisibleToUser) return@mapNotNull null
+            val rect = android.graphics.Rect().also { node.getBoundsInScreen(it) }
+            rect.takeIf { x >= it.left && x < it.right }
+        }
+        if (editors.none { start >= it.top && start < it.bottom }) return start
+
+        val middle = (box.top + box.bottom) / 2
+        var cursor = if (down) box.top else middle
+        val end = if (down) middle else box.bottom
+        var widest = 0
+        var origin = start
+        fun consider(limit: Int) {
+            if (limit - cursor > widest) {
+                widest = limit - cursor
+                origin = cursor + widest / 2f
+            }
+        }
+        for (rect in editors.sortedBy { it.top }) {
+            consider(minOf(rect.top, end))
+            cursor = maxOf(cursor, rect.bottom)
+        }
+        consider(end)
+        return origin
     }
 
     // AX exposes clickable blockers, not every input receiver. Passing this
