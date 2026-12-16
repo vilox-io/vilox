@@ -68,7 +68,9 @@ func (s *Server) deviceOperation(ctx context.Context, _ authz.Principal, r contr
 		return result, nil
 	case "device.act":
 		result, recordingParams, err := s.deviceAct(ctx, x)
-		if err == nil {
+		if err == nil && str(x, "action") == "type" && boolean(x, "sensitive") {
+			recording.Default.Skip(r.WorkspaceID, str(x, "deviceId"), "type", "RECORDING_SENSITIVE_INPUT")
+		} else if err == nil {
 			recording.Default.Capture(r.WorkspaceID, str(x, "deviceId"), str(x, "action"), recordingParams)
 		}
 		return result, err
@@ -89,6 +91,7 @@ func (s *Server) deviceAct(ctx context.Context, params map[string]any) (any, map
 	request := authority.ActRequest{
 		ExpectedApp: str(params, "expectedApp"),
 		Action:      str(params, "action"),
+		Direction:   str(params, "direction"),
 		Selector:    params["selector"],
 		Text:        str(params, "text"),
 		Replace:     boolean(params, "replace"),

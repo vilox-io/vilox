@@ -639,7 +639,7 @@ func (o *Orchestrator) nativeActionOperation(ctx context.Context, c *cellRun, pa
 		}
 	}
 	timeout := durationParam(params, 30*time.Second)
-	wire, err := nativeActAction(action, selector, params)
+	wire, err := nativeActAction(action, params)
 	if err != nil {
 		return stepOutcome{Err: err}
 	}
@@ -727,7 +727,7 @@ func (o *Orchestrator) nativeScrollOperation(ctx context.Context, c *cellRun, pa
 	return c.executeActCommand(ctx, command, operationID)
 }
 
-func nativeActAction(action string, selector any, params map[string]any) (map[string]any, error) {
+func nativeActAction(action string, params map[string]any) (map[string]any, error) {
 	wire := map[string]any{"kind": action}
 	switch action {
 	case "tap", "doubleTap":
@@ -771,13 +771,15 @@ func nativeActAction(action string, selector any, params map[string]any) (map[st
 			wire["durationMs"] = duration
 		}
 	case "scroll":
-		wire["kind"] = "scrollUntil"
-		wire["until"] = selector
+		wire["kind"] = "swipe"
 		direction := getString(params, "direction")
 		if direction == "" {
 			direction = "up"
 		}
 		wire["direction"] = direction
+		if duration, ok := params["durationMs"]; ok {
+			wire["durationMs"] = duration
+		}
 	default:
 		return nil, errors.New("UNKNOWN_NATIVE_ACTION")
 	}

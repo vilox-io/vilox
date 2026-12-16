@@ -65,6 +65,29 @@ func selectorParam(params map[string]any) map[string]any {
 	return selector
 }
 
+func validateScroll(selector map[string]any, direction string) error {
+	if len(selector) == 0 {
+		return errors.New("RECORDED_SELECTOR_REQUIRED")
+	}
+	switch direction {
+	case "up", "down", "left", "right":
+		return nil
+	default:
+		return errors.New("RECORDED_SCROLL_DIRECTION_INVALID")
+	}
+}
+
+func ScrollStep(selector map[string]any, direction string, app any) (Step, error) {
+	if err := validateScroll(selector, direction); err != nil {
+		return Step{}, err
+	}
+	params := map[string]any{"selector": selector, "direction": direction}
+	if app != nil {
+		params["app"] = app
+	}
+	return Step{Operation: "scroll", Params: params}, nil
+}
+
 func RenderStep(step Step) (string, error) {
 	params := step.Params
 	if params == nil {
@@ -115,6 +138,16 @@ func RenderStep(step Step) (string, error) {
 			options["app"] = params["app"]
 		}
 		return "await " + locator + ".type(" + literal(text) + ", " + literal(options) + ");", nil
+	case "scroll":
+		direction, _ := params["direction"].(string)
+		if err := validateScroll(selectorParam(params), direction); err != nil {
+			return "", err
+		}
+		args := literal(direction)
+		if app := params["app"]; app != nil {
+			args += ", " + literal(map[string]any{"app": app})
+		}
+		return "await " + locator + ".scroll(" + args + ");", nil
 	case "key":
 		key, _ := params["key"].(string)
 		if key == "" {

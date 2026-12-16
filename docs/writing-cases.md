@@ -98,7 +98,7 @@ await locator.clear();
 await locator.check();               // setChecked(true)
 await locator.dragTo(target);
 await locator.pinch(0.5);
-await locator.scroll('up');
+await container.scroll('up'); // 在容器内向上滑动一次，查看后面的内容
 await locator.scrollIntoViewIfNeeded({ container, direction: 'up', maxSwipes: 10 });
 ```
 

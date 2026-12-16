@@ -211,17 +211,20 @@ func (session Session) resolveAction(params map[string]any) error {
 		return errors.New("AGENT_APP_UNAVAILABLE")
 	}
 	params["expectedApp"] = screen.AppID
-	switch stringValue(params["action"]) {
-	case "tap", "type", "longPress":
+	action := stringValue(params["action"])
+	switch action {
+	case "swipe":
+		return errors.New("AGENT_SCROLL_CONTAINER_REQUIRED")
+	case "tap", "type", "longPress", "scroll":
 		ref, ok := params["nodeRef"].(float64)
-		if !ok || ref != float64(int(ref)) {
+		if !ok || ref != float64(int(ref)) || ref < 1 || ref > float64(len(screen.Nodes)) {
 			return errors.New("AGENT_NODE_NOT_OBSERVED")
 		}
+		node := screen.Nodes[int(ref)-1]
+		if action == "scroll" && !node.Scrollable {
+			return errors.New("AGENT_SCROLL_CONTAINER_REQUIRED")
+		}
 		if label, supplied := params["targetText"]; supplied {
-			if ref < 1 || ref > float64(len(screen.Nodes)) {
-				return errors.New("AGENT_NODE_NOT_OBSERVED")
-			}
-			node := screen.Nodes[int(ref)-1]
 			text, ok := label.(string)
 			if !ok || text == "" || (node.Text != text && node.Label != text) {
 				return errors.New("AGENT_NODE_TEXT_MISMATCH")

@@ -39,6 +39,10 @@ var toolWhitelist = map[string]string{
 
 func ValidateToolParams(method string, params map[string]any) error {
 	switch method {
+	case "device.act":
+		if params["sensitive"] == true {
+			return errors.New("AGENT_PROTECTED_INPUT")
+		}
 	case "model.set":
 		if len(params) == 1 {
 			for _, key := range []string{"bindGenerate", "bindDecide", "bindVision"} {

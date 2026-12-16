@@ -305,6 +305,15 @@ func draftActionStep(raw json.RawMessage) (recording.Step, error) {
 			step.Params["app"] = app
 		}
 		return step, nil
+	case "scroll":
+		if !hasSelector || len(selector) == 0 {
+			if coordinate {
+				return recording.Step{}, errors.New("AGENT_DRAFT_COORDINATES_UNSUPPORTED")
+			}
+			return recording.Step{}, errors.New("RECORDED_SELECTOR_REQUIRED")
+		}
+		direction, _ := params["direction"].(string)
+		return recording.ScrollStep(selector, direction, draftApp(params))
 	case "key":
 		key, ok := params["key"].(string)
 		if !ok || key == "" {

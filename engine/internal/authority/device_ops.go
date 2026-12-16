@@ -43,6 +43,7 @@ type RunObservation struct {
 type ActRequest struct {
 	ExpectedApp string
 	Action      string
+	Direction   string
 	Selector    any
 	X, Y        *float64
 	Text        string
@@ -235,6 +236,17 @@ func (a *Authority) ActDevice(ctx context.Context, id string, request ActRequest
 	case "home":
 		action["kind"] = "key"
 		action["key"] = "Home"
+	case "scroll":
+		if canonicalSelector == nil {
+			return nil, errors.New("SCROLL_CONTAINER_REQUIRED")
+		}
+		switch request.Direction {
+		case "up", "down", "left", "right":
+			action["kind"] = "swipe"
+			action["direction"] = request.Direction
+		default:
+			return nil, errors.New("SCROLL_DIRECTION_INVALID")
+		}
 	case "swipe":
 		action["kind"] = "swipe"
 		action["direction"] = "up"

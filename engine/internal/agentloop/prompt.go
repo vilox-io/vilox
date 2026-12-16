@@ -45,6 +45,7 @@ When the user specifies an order, match the completed actions to that sequence b
 Choose one:
 {"type":"tool","method":"app.launch","params":{}}
 {"type":"tool","method":"device.act","params":{"action":"tap","nodeRef":12,"targetText":"exact visible caption"}}
+{"type":"tool","method":"device.act","params":{"action":"scroll","nodeRef":4,"direction":"up"}}
 {"type":"tool","method":"device.observe","params":{}}
 {"type":"tool","method":"device.observe","params":{"visualQuestion":"specific question about pixels"}}
 {"type":"wait","text":"visible blocking condition"}
@@ -126,7 +127,7 @@ func loopPrompt(session Session, modelInfo *promptModelInfo) string {
 	sort.Strings(whitelist)
 	// Prompt ordering is semantic, not security; method enforcement is in policy.go.
 	if session.LiveOnly {
-		return "Allowed methods: " + strings.Join(whitelist, ", ") + ". For type add text and set replace=true to overwrite an existing value, for key add key, for swipe add x, y and to (x,y).\nSession:\n" + string(raw)
+		return "Allowed methods: " + strings.Join(whitelist, ", ") + ". For type add text and set replace=true to overwrite an existing value, for key add key, for scrolling use a scrollable nodeRef and finger direction (up reveals later content, down reveals earlier content, left or right). Never guess screen coordinates. If protected input is needed, ask for local entry and never type a placeholder.\nSession:\n" + string(raw)
 	}
 	if session.Library {
 		return "This is a read-only conversation covering applications in the current workspace. Use runId for run details and path for case details. For an action, ask the user which app to target.\nAllowed methods:\n" + methodCatalog(whitelist) + "\nSession:\n" + string(raw)
@@ -149,7 +150,7 @@ func methodCatalog(whitelist []string) string {
 			continue
 		}
 		if method == "device.act" {
-			lines = append(lines, "- device.act: deviceId, observationId, action (tap, longPress, type, swipe, back or key). For tap, longPress or type provide numeric nodeRef. For a labeled tap or longPress include targetText matching that node’s exact text or label. For type include text and set replace=true to overwrite an existing value. For key provide key. For swipe provide x, y and to (x,y string).")
+			lines = append(lines, "- device.act: deviceId, observationId, action (tap, longPress, type, scroll, back or key). For tap, longPress or type provide numeric nodeRef. For a labeled tap or longPress include targetText matching that node’s exact text or label. For type include text and set replace=true to overwrite an existing value. For key provide key. For scroll provide a scrollable nodeRef and finger direction (up reveals later content, down reveals earlier content, left or right). Never guess coordinates.")
 			continue
 		}
 		if method == "device.observe" {

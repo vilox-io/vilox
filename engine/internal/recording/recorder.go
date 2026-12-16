@@ -282,6 +282,12 @@ func stepFromAction(action string, params map[string]any) (Step, error) {
 		if app != nil {
 			step.Params["app"] = app
 		}
+	case "scroll":
+		direction, _ := values["direction"].(string)
+		if app == nil {
+			app = values["expectedApp"]
+		}
+		return ScrollStep(selector, direction, app)
 	case "key":
 		key, ok := values["key"].(string)
 		if !ok || key == "" {

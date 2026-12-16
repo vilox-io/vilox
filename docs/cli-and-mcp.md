@@ -28,6 +28,10 @@ vilox run start --json '{"cases":["cases/example.vilox.ts"],"deviceIds":["DEVICE
 export VILOX_WORKSPACE=WORKSPACE_ID
 ```
 
+对滚动容器执行一次手势时，用 `device act` 的 `scroll` 动作，传入 `selector` 和手指滑动方向 `direction`。向上滑动会显示下方内容。
+
+本机代填敏感字段时，向 `vilox device act --json @/dev/stdin` 提供含 `"action":"type"`、`"replace":true` 和 `"sensitive":true` 的参数。录制器会将这次输入标为跳过。请通过本机输入渠道提供值，避免把它写入会话、命令行参数或用例源码。回放前需要单独准备该输入。
+
 帮助不是静态文本，是从契约生成的：
 
 ```sh

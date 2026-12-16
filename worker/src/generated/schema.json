@@ -18620,7 +18620,17 @@
           },
           "action": {
             "type": "string",
-            "description": "One of tap, swipe, type, key, longPress, back or home."
+            "description": "One of tap, scroll, swipe, type, key, longPress, back or home."
+          },
+          "direction": {
+            "type": "string",
+            "enum": [
+              "up",
+              "down",
+              "left",
+              "right"
+            ],
+            "description": "Finger direction for one scroll gesture on the selected container. Up reveals later content."
           },
           "selector": {
             "type": "object",
@@ -18638,6 +18648,10 @@
           "replace": {
             "type": "boolean",
             "description": "For type, replace the current input value instead of appending."
+          },
+          "sensitive": {
+            "type": "boolean",
+            "description": "For a local type action, exclude the supplied text from active case recording."
           },
           "text": {
             "type": "string",
