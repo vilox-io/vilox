@@ -336,11 +336,12 @@ internal class NativeExecutor(private val ui: UiAutomation, private val session:
                             from.first + (to.first - from.first) * i / 10 to from.second + (to.second - from.second) * i / 10)
                     }
                     val duration = action.durationMs ?: NativeIdentity.gestureDurationMs
-                    val locating = action.kind == "scrollUntil"
+                    val settleScroll = action.kind == "scrollUntil" ||
+                        (action.kind == "swipe" && destination == null && action.durationMs == null && target.ref != null)
                     val execute: (InputSequence) -> Boolean = { sequence ->
                         var down = 0L
                         val first = NativeEvent("touch", "down", x = from.first, y = from.second)
-                        var success = if (locating) sequence.sendPrepared(first) {
+                        var success = if (settleScroll) sequence.sendPrepared(first) {
                             // Admission may query AX. Start the real contact only
                             // after it succeeds; never backdate its event clock.
                             down = SystemClock.uptimeMillis()
@@ -351,11 +352,11 @@ internal class NativeExecutor(private val ui: UiAutomation, private val session:
                         }
                         if (success && action.kind == "drag") wait(ViewConfiguration.getLongPressTimeout().toLong())
                         val movementStart = if (action.kind == "drag") SystemClock.uptimeMillis() else down
-                        if (locating) {
+                        if (settleScroll) {
                             val sampleInterval = duration / 10
-                            // scrollUntil forbids authored durationMs and uses
-                            // the existing 300ms internal gesture budget. Stop
-                            // the pointer within that same contact. Reserve
+                            // End a container scroll at rest so the next tap
+                            // doesn't merely cancel a fling. Stay within the
+                            // existing gesture duration. Reserve
                             // AOSP's 100ms velocity history plus one existing
                             // sample interval for stationary MOVE observations
                             // before the final UP.
