@@ -387,46 +387,30 @@ func (walker *caseDependencyWalker) mergeResource(binding contracts.ResourceBind
 	return nil
 }
 
-func (walker *caseDependencyWalker) addLocalCaseWorkspace(workspacePlugins []string) ([]string, error) {
-	selectedPluginIDs := map[string]bool{}
+func (walker *caseDependencyWalker) addLocalCaseWorkspace() error {
 	for _, entry := range walker.selection.Entries {
-		if entry.Entry.Kind != "plugin" {
-			continue
-		}
-		pluginID := entry.PluginID
-		if pluginID == "" {
-			pluginID = entry.Entry.EntryID
-		}
-		selectedPluginIDs[pluginID] = true
-		if !entry.Enabled {
-			continue
-		}
-		if err := walker.addPlugin(entry); err != nil {
-			return nil, err
-		}
-	}
-	var localPluginIDs []string
-	for _, pluginID := range workspacePlugins {
-		if !selectedPluginIDs[pluginID] {
-			localPluginIDs = append(localPluginIDs, pluginID)
+		if entry.Entry.Kind == "plugin" && entry.Enabled {
+			if err := walker.addPlugin(entry); err != nil {
+				return err
+			}
 		}
 	}
 	for _, binding := range walker.selection.Bindings {
 		if binding.Input == "" || binding.EntryRef.Kind != "resource" || !validRunResourcePolicy(binding.VersionPolicy) {
-			return nil, fmt.Errorf("RUN_BINDING_RESOURCE_INVALID: %s", binding.Input)
+			return fmt.Errorf("RUN_BINDING_RESOURCE_INVALID: %s", binding.Input)
 		}
 		entry, err := dependencyResourceEntry(walker.selection, binding.EntryRef)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		if err := validateResourceBindingForEntry(binding.Input, binding, entry.Entry); err != nil {
-			return nil, err
+			return err
 		}
 		if err := walker.mergeResource(binding); err != nil {
-			return nil, err
+			return err
 		}
 	}
-	return localPluginIDs, nil
+	return nil
 }
 
 func (walker *caseDependencyWalker) addCase(entry contracts.CatalogEntryRef) error {

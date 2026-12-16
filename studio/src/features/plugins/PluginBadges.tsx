@@ -1,7 +1,7 @@
 import { Badge } from "../../ui";
 import type { MarketCheckResult } from "./api";
-import type { MarketPackageView, PluginConfigStatus } from "./market";
-import { hasMissingConfig, packageTargetVersion } from "./pluginView";
+import type { MarketPackageView } from "./market";
+import { packageTargetVersion, pluginMissingConfig } from "./pluginView";
 
 export function CheckBadge({
   check,
@@ -28,15 +28,14 @@ export function CheckBadge({
 export function PluginHealthBadges({
   pkg,
   check,
-  config,
 }: {
   pkg: MarketPackageView;
   check?: MarketCheckResult;
-  config?: PluginConfigStatus;
 }) {
+  const missing = pluginMissingConfig(pkg);
   return (
     <>
-      {hasMissingConfig(config) && <Badge tone="warn">缺配置</Badge>}
+      {missing.workspace && <Badge tone="warn">当前工作区缺配置</Badge>}
       {pkg.installedPlugin?.problem?.trim() && <Badge tone="err">异常</Badge>}
       <CheckBadge check={check} targetVersion={packageTargetVersion(pkg)} />
     </>

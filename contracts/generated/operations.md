@@ -4,17 +4,17 @@ Source: `contracts/schema.json`. MCP names identify canonical tools. Empty entri
 
 | Engine method | CLI | MCP | MCP policy | Workspace | Scope |
 |---|---|---|---|---|---|
-| `agent.approve` | `vilox agent approve` | `vilox_agent` | run | required | `run` |
-| `agent.cancel` | `vilox agent cancel` | `vilox_agent` | run | required | `run` |
+| `agent.approve` | `vilox agent approve` | `vilox_agent` | run | optional | `run` |
+| `agent.cancel` | `vilox agent cancel` | `vilox_agent` | run | optional | `run` |
 | `agent.create` | `vilox agent create` | `vilox_agent` | run | required | `run` |
-| `agent.demonstrate` | `vilox agent demonstrate` | `vilox_agent` | run | required | `run` |
+| `agent.demonstrate` | `vilox agent demonstrate` | `vilox_agent` | run | optional | `run` |
 | `agent.draft` | `vilox agent draft` | `vilox_agent` | view | required | `view` |
-| `agent.get` | `vilox agent get` | `vilox_agent` | view | required | `view` |
-| `agent.history` | `vilox agent history` | `vilox_agent` | view | required | `view` |
-| `agent.list` | `vilox agent list` | `vilox_agent` | view | required | `view` |
-| `agent.message` | `vilox agent message` | `vilox_agent` | run | required | `run` |
-| `agent.step` | `vilox agent step` | `vilox_agent` | run | required | `run` |
-| `agent.update` | `vilox agent update` | `vilox_agent` | run | required | `run` |
+| `agent.get` | `vilox agent get` | `vilox_agent` | view | optional | `view` |
+| `agent.history` | `vilox agent history` | `vilox_agent` | view | optional | `view` |
+| `agent.list` | `vilox agent list` | `vilox_agent` | view | optional | `view` |
+| `agent.message` | `vilox agent message` | `vilox_agent` | run | optional | `run` |
+| `agent.step` | `vilox agent step` | `vilox_agent` | run | optional | `run` |
+| `agent.update` | `vilox agent update` | `vilox_agent` | run | optional | `run` |
 | `app.install` | `vilox app install` | `vilox_app` | device | required | `device.manage` |
 | `app.launch` | `vilox app launch` | `vilox_app` | device | required | `device.manage` |
 | `app.list` | `vilox app list` | `vilox_app` | device | required | `device.manage` |
@@ -31,7 +31,7 @@ Source: `contracts/schema.json`. MCP names identify canonical tools. Empty entri
 | `case.check` | `vilox case check` | `vilox_case` | view | required | `view` |
 | `case.delete` | `vilox case delete` | `vilox_case` | run | required | `run` |
 | `case.history` | `vilox case history` | `vilox_case` | view | required | `view` |
-| `case.list` | `vilox case list` | `vilox_case` | view | required | `view` |
+| `case.list` | `vilox case list` | `vilox_case` | view | optional | `view` |
 | `case.qualify` | `vilox case qualify` | `vilox_case` | run | required | `run` |
 | `case.read` | `vilox case read` | `vilox_case` | view | required | `view` |
 | `case.record.start` | `vilox case record start` | `vilox_case` | device | required | `control.manual` |
@@ -40,13 +40,13 @@ Source: `contracts/schema.json`. MCP names identify canonical tools. Empty entri
 | `catalog.apply` | `vilox catalog apply` | `vilox_catalog` | view | required | `view` |
 | `catalog.caseSource.get` | `vilox catalog case-source get` | `vilox_catalog` | view | required | `view` |
 | `catalog.caseSource.set` | `vilox catalog case-source set` | `vilox_catalog` | view | required | `view` |
-| `catalog.check` | `vilox catalog check` | `vilox_catalog` | view | optional | `view` |
-| `catalog.get` | `vilox catalog get` | `vilox_catalog` | view | optional | `view` |
-| `catalog.list` | `vilox catalog list` | `vilox_catalog` | view | optional | `view` |
+| `catalog.check` | `vilox catalog check` | `vilox_catalog` | view | required | `view` |
+| `catalog.get` | `vilox catalog get` | `vilox_catalog` | view | required | `view` |
+| `catalog.list` | `vilox catalog list` | `vilox_catalog` | view | required | `view` |
 | `catalog.plan` | `vilox catalog plan` | `vilox_catalog` | view | required | `view` |
-| `catalog.source.add` | `vilox catalog source add` | `vilox_catalog` | view | optional | `view` |
-| `catalog.source.remove` | `vilox catalog source remove` | `vilox_catalog` | view | optional | `view` |
-| `catalog.sources` | `vilox catalog sources` | `vilox_catalog` | view | optional | `view` |
+| `catalog.source.add` | `vilox catalog source add` | `vilox_catalog` | view | required | `view` |
+| `catalog.source.remove` | `vilox catalog source remove` | `vilox_catalog` | view | required | `view` |
+| `catalog.sources` | `vilox catalog sources` | `vilox_catalog` | view | required | `view` |
 | `context.publish` | `vilox context publish` | `vilox_context` | view | required | `view` |
 | `context.read` | `vilox context read` | `vilox_context` | view | required | `view` |
 | `context.search` | `vilox context search` | `vilox_context` | view | required | `view` |
@@ -83,22 +83,26 @@ Source: `contracts/schema.json`. MCP names identify canonical tools. Empty entri
 | `mock.select` | `vilox mock select` | `vilox_mock` | network | required | `network.manual` |
 | `model.get` | `vilox model get` | `vilox_model` | view | required | `view` |
 | `model.set` | `vilox model set` | `vilox_model` | view | required | `view` |
-| `plugin.enable` | `vilox plugin enable` | `vilox_plugin` | view | optional | `view` |
-| `plugin.install` | `vilox plugin install` | `vilox_plugin` | view | optional | `view` |
-| `plugin.invoke` | `vilox plugin invoke` | `vilox_plugin` | view | optional | `view` |
-| `plugin.list` | `vilox plugin list` | `vilox_plugin` | view | optional | `view` |
-| `plugin.remove` | `vilox plugin remove` | `vilox_plugin` | view | optional | `view` |
-| `plugin.settings.get` | `vilox plugin settings get` | `vilox_plugin` | view | optional | `view` |
-| `plugin.settings.set` | `vilox plugin settings set` | `vilox_plugin` | view | optional | `view` |
-| `run.cancel` | `vilox run cancel` | `vilox_run` | run | required | `run` |
-| `run.export` | `vilox run export` | `vilox_run` | view | required | `view` |
-| `run.get` | `vilox run get` | `vilox_run` | view | required | `view` |
+| `plugin.account.bind` | `vilox plugin account bind` | — | — | required | `engine.manage` |
+| `plugin.account.list` | `vilox plugin account list` | — | — | required | `engine.manage` |
+| `plugin.account.remove` | `vilox plugin account remove` | — | — | required | `engine.manage` |
+| `plugin.account.save` | `vilox plugin account save` | — | — | required | `engine.manage` |
+| `plugin.enable` | `vilox plugin enable` | `vilox_plugin` | view | required | `view` |
+| `plugin.install` | `vilox plugin install` | `vilox_plugin` | view | required | `view` |
+| `plugin.invoke` | `vilox plugin invoke` | `vilox_plugin` | view | required | `view` |
+| `plugin.list` | `vilox plugin list` | `vilox_plugin` | view | required | `view` |
+| `plugin.remove` | `vilox plugin remove` | `vilox_plugin` | view | required | `view` |
+| `plugin.settings.get` | `vilox plugin settings get` | `vilox_plugin` | view | required | `view` |
+| `plugin.settings.set` | `vilox plugin settings set` | `vilox_plugin` | view | required | `view` |
+| `run.cancel` | `vilox run cancel` | `vilox_run` | run | optional | `run` |
+| `run.export` | `vilox run export` | `vilox_run` | view | optional | `view` |
+| `run.get` | `vilox run get` | `vilox_run` | view | optional | `view` |
 | `run.import` | `vilox run import` | `vilox_run` | run | required | `run` |
-| `run.list` | `vilox run list` | `vilox_run` | view | required | `view` |
+| `run.list` | `vilox run list` | `vilox_run` | view | optional | `view` |
 | `run.manage` | `vilox run manage` | `vilox_run` | run | required | `run` |
-| `run.rerun` | `vilox run rerun` | `vilox_run` | run | required | `run` |
+| `run.rerun` | `vilox run rerun` | `vilox_run` | run | optional | `run` |
 | `run.start` | `vilox run start` | `vilox_run` | run | required | `run` |
-| `run.triage` | `vilox run triage` | `vilox_run` | view | required | `view` |
+| `run.triage` | `vilox run triage` | `vilox_run` | view | optional | `view` |
 | `service.install` | `vilox service install` | — | — | optional | `view` |
 | `service.status` | `vilox service status` | — | — | optional | `view` |
 | `service.uninstall` | `vilox service uninstall` | — | — | optional | `view` |

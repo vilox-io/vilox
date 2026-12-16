@@ -167,7 +167,6 @@ type Manifest struct {
 	Migrations    []Migration        `json:"migrations,omitempty"`
 	Environment   *Environment       `json:"environment,omitempty"`
 	Settings      []Setting          `json:"settings,omitempty"`
-	SettingsPath  string             `json:"settingsPath,omitempty"`
 	Actions       []Action           `json:"actions,omitempty"`
 	Requires      *Requirements      `json:"requires,omitempty"`
 	MinProtocol   string             `json:"minProtocol,omitempty"`
@@ -189,12 +188,6 @@ var settingKey = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]*$`)
 
 func RelativePath(path string) bool {
 	return path != "" && path != "." && !filepath.IsAbs(path) && filepath.Clean(path) == path && path != ".." && !strings.HasPrefix(path, ".."+string(filepath.Separator)) && !strings.ContainsAny(path, "\\\x00")
-}
-
-// homePath is a portable "~/"-relative path declared by a plugin. It never
-// escapes the user's home directory.
-func homePath(path string) bool {
-	return strings.HasPrefix(path, "~/") && RelativePath(strings.TrimPrefix(path, "~/"))
 }
 
 func ReadManifest(directory string) (Manifest, error) {
@@ -347,9 +340,6 @@ func readManifest(directory string, verifyFiles bool) (Manifest, error) {
 					return m, errors.New("PLUGIN_SETTING_UNKNOWN")
 				}
 			}
-		}
-		if m.SettingsPath != "" && !homePath(m.SettingsPath) {
-			return m, errors.New("PLUGIN_SETTINGS_PATH_INVALID")
 		}
 		if err = validateActionsContract(m); err != nil {
 			return m, err

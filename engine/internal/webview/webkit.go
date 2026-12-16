@@ -41,7 +41,6 @@ type inspectorWire struct {
 	listing     map[string]uint64
 	changed     chan struct{}
 	messages    chan json.RawMessage
-	done        chan struct{}
 	closed      bool
 	closeMu     sync.Mutex
 	closeErr    error
@@ -59,20 +58,28 @@ func openInspectorWire(ctx context.Context, app string, dial func(context.Contex
 		slog.Warn("WebKit inspector transport unavailable", "app", app, "cause", err)
 		return nil, errors.New("IOS_WEBINSPECTOR_TRANSPORT_UNAVAILABLE")
 	}
-	w := &inspectorWire{conn: conn, apps: map[string]inspectorApp{}, pages: map[string]map[string]inspectorPage{}, listing: map[string]uint64{}, changed: make(chan struct{}), messages: make(chan json.RawMessage, 256), done: make(chan struct{}), identifier: strings.ToUpper(store.ID("inspector"))}
+	w := &inspectorWire{conn: conn, apps: map[string]inspectorApp{}, pages: map[string]map[string]inspectorPage{}, listing: map[string]uint64{}, changed: make(chan struct{}), messages: make(chan json.RawMessage, 256), identifier: strings.ToUpper(store.ID("inspector"))}
 	w.trace = executiontrace.TraceID(ctx) != ""
-	go w.readLoop()
-	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	stop := context.AfterFunc(ctx, func() { _ = w.close() })
 	defer stop()
+	go w.readLoop()
 	if err := w.send("_rpc_reportIdentifier:", nil); err != nil {
-		_ = w.close()
-		return nil, err
+		return nil, joinCloseError(err, w.close())
 	}
 	if err := w.send("_rpc_getConnectedApplications:", map[string]any{}); err != nil {
-		_ = w.close()
-		return nil, err
+		return nil, joinCloseError(err, w.close())
 	}
 	return w, nil
+}
+
+func joinCloseError(err, closeErr error) error {
+	if closeErr == nil {
+		return err
+	}
+	if err == nil {
+		return closeErr
+	}
+	return errors.Join(err, closeErr)
 }
 
 func (w *inspectorWire) send(selector string, args map[string]any) error {
@@ -128,7 +135,6 @@ func (w *inspectorWire) writeFailure(selector, phase string, cause error) error 
 
 func (w *inspectorWire) notify() { close(w.changed); w.changed = make(chan struct{}) }
 func (w *inspectorWire) readLoop() {
-	defer close(w.done)
 	for {
 		var length [4]byte
 		n, err := io.ReadFull(w.conn, length[:])
@@ -172,7 +178,7 @@ func (w *inspectorWire) fail(err error) {
 	}
 	w.notify()
 	w.mu.Unlock()
-	_ = w.conn.Close()
+	_ = w.close()
 }
 func dict(value any) (map[string]any, bool) { v, ok := value.(map[string]any); return v, ok }
 func text(value any) string                 { v, _ := value.(string); return v }
@@ -386,16 +392,26 @@ func (w *inspectorWire) wait(ctx context.Context, predicate func() bool) error {
 	}
 }
 func (w *inspectorWire) next(ctx context.Context) (json.RawMessage, error) {
-	select {
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	case <-w.done:
+	for {
 		w.mu.Lock()
-		err := w.failure
+		if w.failure != nil {
+			err := w.failure
+			w.mu.Unlock()
+			return nil, err
+		}
+		if w.closed {
+			w.mu.Unlock()
+			return nil, errors.New("WEBKIT_INSPECTOR_CLOSED")
+		}
+		changed := w.changed
 		w.mu.Unlock()
-		return nil, err
-	case message := <-w.messages:
-		return message, nil
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-changed:
+		case message := <-w.messages:
+			return message, nil
+		}
 	}
 }
 func (w *inspectorWire) close() error {
@@ -440,8 +456,7 @@ func NewWebKitBrowser(ctx context.Context, app string, dial func(context.Context
 	}
 	b := &WebKitBrowser{app: app, dial: dial, verify: verify, wire: wire, pages: map[*webKitPage]struct{}{}}
 	if _, err := b.application(ctx, wire); err != nil {
-		_ = wire.close()
-		return nil, err
+		return nil, joinCloseError(err, wire.close())
 	}
 	return b, nil
 }
@@ -472,7 +487,7 @@ func (b *WebKitBrowser) application(ctx context.Context, wire *inspectorWire) (i
 func (b *WebKitBrowser) Targets(ctx context.Context) (Inventory, error) {
 	ctx, cancel := context.WithDeadline(ctx, protocolDeadline(ctx))
 	defer cancel()
-	stop := context.AfterFunc(ctx, func() { _ = b.wire.conn.Close() })
+	stop := context.AfterFunc(ctx, func() { _ = b.wire.close() })
 	defer stop()
 	b.mu.Lock()
 	closed := b.closed
@@ -488,10 +503,10 @@ func (b *WebKitBrowser) Targets(ctx context.Context) (Inventory, error) {
 	version := b.wire.listing[app.ID]
 	b.wire.mu.Unlock()
 	if err := b.wire.send("_rpc_forwardGetListing:", map[string]any{"WIRApplicationIdentifierKey": app.ID}); err != nil {
-		return Inventory{}, err
+		return Inventory{}, joinCloseError(err, b.wire.close())
 	}
 	if err := b.wire.wait(ctx, func() bool { return b.wire.listing[app.ID] > version }); err != nil {
-		return Inventory{}, err
+		return Inventory{}, joinCloseError(err, b.wire.close())
 	}
 	b.wire.mu.Lock()
 	pages := b.wire.pages[app.ID]
@@ -525,48 +540,41 @@ func (b *WebKitBrowser) attach(ctx context.Context, inventoryApp inspectorApp, e
 	if err != nil {
 		return nil, err
 	}
-	stop := context.AfterFunc(ctx, func() { _ = wire.conn.Close() })
+	stop := context.AfterFunc(ctx, func() { _ = wire.close() })
 	defer stop()
 	app, err := b.application(ctx, wire)
 	if err != nil {
-		_ = wire.close()
-		return nil, err
+		return nil, joinCloseError(err, wire.close())
 	}
 	wire.mu.Lock()
 	wire.selectedApp = app.ID
 	wire.mu.Unlock()
 	parts := strings.SplitN(id, "/", 2)
 	if len(parts) != 2 || parts[0] != app.ID {
-		_ = wire.close()
-		return nil, errors.New("WEBKIT_TARGET_INVALID")
+		return nil, joinCloseError(errors.New("WEBKIT_TARGET_INVALID"), wire.close())
 	}
 	if err := wire.send("_rpc_forwardGetListing:", map[string]any{"WIRApplicationIdentifierKey": app.ID}); err != nil {
-		_ = wire.close()
-		return nil, err
+		return nil, joinCloseError(err, wire.close())
 	}
 	if err := wire.wait(ctx, func() bool { _, found := wire.pages[app.ID]; return found }); err != nil {
-		_ = wire.close()
-		return nil, err
+		return nil, joinCloseError(err, wire.close())
 	}
 	wire.mu.Lock()
 	page, ok := wire.pages[app.ID][parts[1]]
 	wire.mu.Unlock()
 	if !ok {
-		_ = wire.close()
-		return nil, errors.New("WEBKIT_TARGET_INVALID")
+		return nil, joinCloseError(errors.New("WEBKIT_TARGET_INVALID"), wire.close())
 	}
 	sender := strings.ToUpper(store.ID("page"))
 	if err := wire.send("_rpc_forwardSocketSetup:", map[string]any{"WIRApplicationIdentifierKey": app.ID, "WIRPageIdentifierKey": page.ID, "WIRSenderKey": sender, "WIRMessageDataTypeChunkSupportedKey": 0, "WIRAutomaticallyPause": false}); err != nil {
-		_ = wire.close()
-		return nil, err
+		return nil, joinCloseError(err, wire.close())
 	}
 	var target string
 	var frames webKitFrames
 	for target == "" {
 		raw, err := wire.next(ctx)
 		if err != nil {
-			_ = wire.close()
-			return nil, err
+			return nil, joinCloseError(err, wire.close())
 		}
 		var event struct {
 			Method string `json:"method"`
@@ -579,8 +587,7 @@ func (b *WebKitBrowser) attach(ctx context.Context, inventoryApp inspectorApp, e
 			} `json:"params"`
 		}
 		if json.Unmarshal(raw, &event) != nil {
-			_ = wire.close()
-			return nil, errors.New("WEBKIT_TARGET_EVENT_INVALID")
+			return nil, joinCloseError(errors.New("WEBKIT_TARGET_EVENT_INVALID"), wire.close())
 		}
 		if event.Method == "Target.targetCreated" {
 			info := event.Params.TargetInfo
@@ -592,13 +599,13 @@ func (b *WebKitBrowser) attach(ctx context.Context, inventoryApp inspectorApp, e
 	}
 	result := &webKitPage{wire: wire, app: app, page: page, sender: sender, target: target, frames: frames}
 	b.mu.Lock()
-	defer b.mu.Unlock()
 	if b.closed {
-		_ = result.Close()
-		return nil, errors.New("WEBKIT_BROWSER_CLOSED")
+		b.mu.Unlock()
+		return nil, joinCloseError(errors.New("WEBKIT_BROWSER_CLOSED"), result.Close())
 	}
 	result.onClose = func() { b.mu.Lock(); delete(b.pages, result); b.mu.Unlock() }
 	b.pages[result] = struct{}{}
+	b.mu.Unlock()
 	return result, nil
 }
 func (b *WebKitBrowser) Close() error {
@@ -615,6 +622,7 @@ func (b *WebKitBrowser) Close() error {
 	for page := range b.pages {
 		pages = append(pages, page)
 	}
+	b.pages = nil
 	b.mu.Unlock()
 	failures := []error{}
 	for _, page := range pages {
@@ -625,10 +633,11 @@ func (b *WebKitBrowser) Close() error {
 	if err := b.wire.close(); err != nil {
 		failures = append(failures, err)
 	}
+	closeErr := errors.Join(failures...)
 	b.mu.Lock()
-	b.closeErr = errors.Join(failures...)
+	b.closeErr = closeErr
 	b.mu.Unlock()
-	return b.closeErr
+	return closeErr
 }
 
 type webKitPage struct {
@@ -648,7 +657,13 @@ func (p *webKitPage) Call(ctx context.Context, method string, params map[string]
 }
 func (p *webKitPage) call(ctx context.Context, target, method string, params map[string]any, mutation bool) (json.RawMessage, error) {
 	p.mu.Lock()
-	defer p.mu.Unlock()
+	var onClose func()
+	defer func() {
+		p.mu.Unlock()
+		if onClose != nil {
+			onClose()
+		}
+	}()
 	if p.closed || ctx.Err() != nil {
 		return nil, &DispatchError{Code: "WEBKIT_PAGE_CLOSED_BEFORE_SEND"}
 	}
@@ -659,14 +674,19 @@ func (p *webKitPage) call(ctx context.Context, target, method string, params map
 	outerID := innerID + 1_000_000
 	inner, _ := json.Marshal(map[string]any{"id": innerID, "method": method, "params": params})
 	outer, _ := json.Marshal(map[string]any{"id": outerID, "method": "Target.sendMessageToTarget", "params": map[string]any{"targetId": target, "message": string(inner)}})
-	stop := context.AfterFunc(deadline, func() { _ = p.wire.conn.Close() })
+	stop := context.AfterFunc(deadline, func() { _ = p.wire.close() })
 	defer stop()
 	sendStarted := time.Now()
 	sendStage := executiontrace.Stage(ctx, "webview.webkit.send")
 	if err := p.wire.send("_rpc_forwardSocketData:", map[string]any{"WIRApplicationIdentifierKey": p.app.ID, "WIRPageIdentifierKey": p.page.ID, "WIRSessionIdentifierKey": p.sender, "WIRSenderKey": p.sender, "WIRSocketDataKey": outer}); err != nil {
 		sendStage()
 		p.closed = true
-		return nil, &DispatchError{Sent: mutation, Code: "WEBKIT_WRITE_FAILED", Cause: err}
+		closeErr := p.wire.close()
+		if closeErr == nil {
+			onClose = p.onClose
+			p.onClose = nil
+		}
+		return nil, &DispatchError{Sent: mutation, Code: "WEBKIT_WRITE_FAILED", Cause: joinCloseError(err, closeErr)}
 	}
 	sendStage()
 	sendDuration := time.Since(sendStarted)
@@ -680,9 +700,14 @@ func (p *webKitPage) call(ctx context.Context, target, method string, params map
 		raw, err := p.wire.next(deadline)
 		if err != nil {
 			p.closed = true
+			closeErr := p.wire.close()
+			if closeErr == nil {
+				onClose = p.onClose
+				p.onClose = nil
+			}
 			slog.WarnContext(ctx, "WebKit command response unavailable", "method", method, "app", p.app.Bundle,
-				"wire", p.wire.identifier, "target", p.target, "cause", err, "underlyingCause", errors.Unwrap(err), "contextError", deadline.Err(), "sendDurationNs", sendDuration.Nanoseconds(), "queued", len(p.wire.messages), "received", received)
-			return nil, &DispatchError{Sent: mutation, Code: "WEBKIT_REPLY_UNAVAILABLE", Cause: err}
+				"wire", p.wire.identifier, "target", p.target, "cause", err, "underlyingCause", errors.Unwrap(err), "closeError", closeErr, "contextError", deadline.Err(), "sendDurationNs", sendDuration.Nanoseconds(), "queued", len(p.wire.messages), "received", received)
+			return nil, &DispatchError{Sent: mutation, Code: "WEBKIT_REPLY_UNAVAILABLE", Cause: joinCloseError(err, closeErr)}
 		}
 		var envelope struct {
 			ID     int             `json:"id"`

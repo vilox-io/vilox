@@ -48,13 +48,13 @@ func (s *Server) contextOperation(ctx context.Context, r contracts.APIRequest) (
 		if err != nil {
 			return nil, err
 		}
-		value, err := s.Protocol.Read(ctx, r.WorkspaceID, str(x, "ref"), commit)
+		value, err := s.Protocol.Read(ctx, r.WorkspaceID, str(x, "ref"), commit, str(x, "pluginId"))
 		if err != nil {
 			return nil, err
 		}
 		return value, nil
 	case "context.publish":
-		url, err := s.Protocol.Publish(ctx, r.WorkspaceID, protocolsource.PublishInput{Title: str(x, "title"), Body: str(x, "body"), Source: str(x, "source"), Ref: str(x, "ref"), Tags: stringsParam(x, "tags")})
+		url, err := s.Protocol.Publish(ctx, r.WorkspaceID, str(x, "pluginId"), protocolsource.PublishInput{Title: str(x, "title"), Body: str(x, "body"), Source: str(x, "source"), Ref: str(x, "ref"), Tags: stringsParam(x, "tags")})
 		if err != nil {
 			return nil, err
 		}

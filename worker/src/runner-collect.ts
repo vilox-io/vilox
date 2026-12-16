@@ -331,3 +331,73 @@ export async function collect(
     throw new AuthorRuntimeError("collect", "AUTHOR_COLLECTION_ERROR", error);
   }
 }
+
+interface ProjectWebviewPortInput {
+  root: string;
+  app: string;
+  workspaceSnapshot?: Record<string, unknown>;
+}
+
+// Read only the Harmony debug port from vilox.config.ts. The configuration
+// bundle is built with registrations closed and without any test entry point.
+export async function projectWebviewPort(
+  inputPath: string,
+  outputPath: string,
+  signal = new AbortController().signal,
+) {
+  const input = (await readJSON(inputPath)) as ProjectWebviewPortInput;
+  try {
+    if (
+      !input ||
+      typeof input.root !== "string" ||
+      !input.root.trim() ||
+      typeof input.app !== "string" ||
+      !/^[A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)+$/.test(input.app)
+    )
+      throw new CollectionValidationError("INVALID_PROJECT_CONFIG");
+    const { r } = await loadAuthorModules(
+      { root: input.root, entryPoints: [] },
+      outputPath,
+      signal,
+      true,
+    );
+    const rawConfig = r.projectConfig === undefined ? {} : r.projectConfig;
+    if (!rawConfig || typeof rawConfig !== "object" || Array.isArray(rawConfig))
+      throw new CollectionValidationError("INVALID_PROJECT_CONFIG");
+    if (
+      Object.hasOwn(rawConfig, "selectedProject") ||
+      Object.hasOwn(rawConfig, "projectSelection")
+    )
+      throw new CollectionValidationError("RESERVED_DEFINITION_CONFIG_KEY");
+    const config: Record<string, unknown> = { ...rawConfig };
+    if (input.workspaceSnapshot !== undefined)
+      config.workspaceSnapshot = input.workspaceSnapshot;
+    selectProject(config);
+    const apps = config.app;
+    const harmony =
+      apps && typeof apps === "object" && !Array.isArray(apps)
+        ? (apps as Record<string, unknown>).harmony
+        : undefined;
+    if (
+      !harmony ||
+      typeof harmony !== "object" ||
+      Array.isArray(harmony) ||
+      (harmony as Record<string, unknown>).id !== input.app
+    )
+      throw new CollectionValidationError("INVALID_PROJECT_CONFIG");
+    const declaration = harmony as Record<string, unknown>;
+    if (!Object.hasOwn(declaration, "webviewPort")) return { webviewPort: 0 };
+    const port = declaration.webviewPort;
+    if (
+      typeof port !== "number" ||
+      !Number.isSafeInteger(port) ||
+      port < 1025 ||
+      port > 65535
+    )
+      throw new CollectionValidationError("WEBVIEW_PORT_INVALID");
+    return { webviewPort: port };
+  } catch (error) {
+    if (error instanceof WorkerInfrastructureError) throw error.original;
+    throw new AuthorRuntimeError("collect", "AUTHOR_COLLECTION_ERROR", error);
+  }
+}

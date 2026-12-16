@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"sort"
 	"sync"
 	"time"
 
@@ -78,6 +79,7 @@ type queuedCell struct {
 	definition    workersup.Definition
 	provider      providers.Provider
 	deviceID      string
+	appID         string
 	collected     bool
 	applicable    bool
 	ensureCapture func(context.Context) (string, error)
@@ -96,11 +98,12 @@ type batchCapture struct {
 	workspace    string
 	runID        string
 
-	mu       sync.Mutex
-	proxy    string
-	macGate  func()
-	closed   bool
-	closeErr error
+	mu        sync.Mutex
+	proxy     string
+	attempted bool
+	macGate   func()
+	closed    bool
+	closeErr  error
 }
 
 func newBatchCapture(o *Orchestrator, deviceID, workspace, runID string) *batchCapture {
@@ -139,22 +142,22 @@ func (c *batchCapture) ensure(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	var release func()
-	if macSystemCaptureDevice(device) {
-		release, err = o.iosSimulatorGate.acquire(ctx)
+	if macSystemCaptureDevice(device) && c.macGate == nil {
+		release, err := o.iosSimulatorGate.acquire(ctx)
 		if err != nil {
 			return "", err
 		}
+		c.macGate = release
 	}
+	// From here on the device may carry proxy state written by this run even
+	// if setup fails, so close still hands that pending cleanup to this run's
+	// teardown. StopRunDevice ignores records owned by anyone else.
+	c.attempted = true
 	proxy, err := c.ensureRunDeviceTimed(ctx, device)
 	if err != nil {
-		if release != nil {
-			release()
-		}
 		return "", err
 	}
 	c.proxy = proxy
-	c.macGate = release
 	return proxy, nil
 }
 
@@ -173,7 +176,7 @@ func (c *batchCapture) close(ctx context.Context) error {
 	release := c.macGate
 	c.macGate = nil
 	var result error
-	if c.orchestrator != nil && c.orchestrator.Net != nil && c.proxy != "" {
+	if c.orchestrator != nil && c.orchestrator.Net != nil && (c.proxy != "" || c.attempted) {
 		started := time.Now()
 		result = c.orchestrator.Net.StopRunDevice(ctx, c.deviceID, c.workspace, c.runID)
 		if state := c.orchestrator.fileRunState(c.runID); state != nil {
@@ -301,6 +304,11 @@ func (o *Orchestrator) executeDeviceBatch(deviceID string, batch []*queuedCell) 
 		}
 		return
 	}
+	liveDevice, err := o.Authority.LiveDevice(ctx, deviceID)
+	if err != nil {
+		o.failBatchBlocked(ctx, batch, blockedReason(err, "DEVICE_UNAVAILABLE"))
+		return
+	}
 	runnable := make([]*queuedCell, 0, len(batch))
 	for _, item := range batch {
 		switch {
@@ -309,6 +317,12 @@ func (o *Orchestrator) executeDeviceBatch(deviceID string, batch []*queuedCell) 
 		case !item.applicable:
 			o.finishQueuedCell(item, rundir.StatusSkipped, "PLATFORM_NOT_APPLICABLE")
 		default:
+			appID, appErr := resolveRunApp(item.definition, liveDevice, item.caseItem.AppID)
+			if appErr != nil {
+				o.finishQueuedCell(item, rundir.StatusBlocked, appErr.Error())
+				continue
+			}
+			item.appID = appID
 			runnable = append(runnable, item)
 		}
 	}
@@ -375,7 +389,7 @@ func (o *Orchestrator) executeDeviceBatch(deviceID string, batch []*queuedCell) 
 			device, err := o.Authority.LiveDevice(cleanupCtx, deviceID)
 			if err == nil {
 				cleanupStarted := time.Now()
-				err = terminateBatchApp(cleanupCtx, batch[0], device)
+				err = terminateBatchApps(cleanupCtx, batch, device)
 				state.run.RecordTiming(deviceID, rundir.TimingCleanup, time.Since(cleanupStarted).Milliseconds())
 			}
 			if err != nil {
@@ -409,15 +423,38 @@ func (o *Orchestrator) executeDeviceBatch(deviceID string, batch []*queuedCell) 
 	// steady-state fast path; mismatch or absence installs exactly this
 	// artifact over whatever the device carries, including a newer build.
 	freshStarted := time.Now()
-	freshChecked, freshErr := o.ensureRunDeviceAppFresh(ctx, deviceID, batch[0])
+	freshChecked := false
+	checkedApps := map[string]bool{}
+	freshErrors := map[string]error{}
+	for _, item := range batch {
+		if checkedApps[item.appID] {
+			continue
+		}
+		checkedApps[item.appID] = true
+		checked, freshErr := o.ensureRunDeviceAppFresh(ctx, deviceID, item)
+		freshChecked = freshChecked || checked
+		if freshErr != nil {
+			freshErrors[item.appID] = freshErr
+		}
+	}
 	if freshChecked {
 		state.run.RecordTiming(deviceID, rundir.TimingPrepare, time.Since(freshStarted).Milliseconds())
 	}
-	if freshErr != nil {
-		code := blockedReason(freshErr, "APP_FRESHNESS_CHECK_FAILED")
-		slog.Error("batch app freshness failed", "deviceId", deviceID, "code", code, "error", freshErr)
-		o.failBatchBlocked(ctx, batch, code)
-		return
+	if len(freshErrors) != 0 {
+		remaining := batch[:0]
+		for _, item := range batch {
+			if freshErr, failed := freshErrors[item.appID]; failed {
+				code := blockedReason(freshErr, "APP_FRESHNESS_CHECK_FAILED")
+				slog.Error("batch app freshness failed", "deviceId", deviceID, "appId", item.appID, "code", code, "error", freshErr)
+				o.finishQueuedCell(item, rundir.StatusBlocked, code)
+				continue
+			}
+			remaining = append(remaining, item)
+		}
+		batch = remaining
+		if len(batch) == 0 {
+			return
+		}
 	}
 	// Capture is batch-scoped, never cell-scoped: the device proxy, reverse
 	// forward and Mac system proxy are established through this batch's capture
@@ -497,11 +534,39 @@ func recordCleanupFailure(run *rundir.Run, deviceID, resource string, err error)
 // A repeat starts with a new app process. Termination preserves user data
 // and stays inside the same device lease as the final batch cleanup.
 func terminateBatchApp(ctx context.Context, item *queuedCell, device contracts.Device) error {
-	appID := frozenApp(item.definition, device.Platform, device.Kind)
+	appID := item.appID
+	if appID == "" {
+		appID, _ = resolveRunApp(item.definition, device, item.caseItem.AppID)
+	}
 	if appID == "" {
 		return nil
 	}
 	return terminateManagedApp(ctx, item.provider, device, appID)
+}
+
+func terminateBatchApps(ctx context.Context, batch []*queuedCell, device contracts.Device) error {
+	apps := map[string]bool{}
+	for _, item := range batch {
+		appID := item.appID
+		if appID == "" {
+			appID, _ = resolveRunApp(item.definition, device, item.caseItem.AppID)
+		}
+		if appID != "" {
+			apps[appID] = true
+		}
+	}
+	ids := make([]string, 0, len(apps))
+	for appID := range apps {
+		ids = append(ids, appID)
+	}
+	sort.Strings(ids)
+	var result error
+	for _, appID := range ids {
+		if err := terminateManagedApp(ctx, batch[0].provider, device, appID); err != nil && result == nil {
+			result = err
+		}
+	}
+	return result
 }
 
 func terminateManagedApp(ctx context.Context, provider providers.Provider, device contracts.Device, appID string) error {
@@ -642,7 +707,13 @@ func (o *Orchestrator) ensureRunDeviceAppFresh(ctx context.Context, deviceID str
 	if err != nil {
 		return false, err
 	}
-	appID := frozenApp(item.definition, device.Platform, device.Kind)
+	appID := item.appID
+	if appID == "" {
+		appID, err = resolveRunApp(item.definition, device, item.caseItem.AppID)
+		if err != nil {
+			return false, err
+		}
+	}
 	if appID == "" {
 		return false, nil
 	}
@@ -650,7 +721,7 @@ func (o *Orchestrator) ensureRunDeviceAppFresh(ctx context.Context, deviceID str
 	if err != nil {
 		return false, err
 	}
-	artifact := resetArtifact(item.definition, device, workspace.Root, item.state.run.Plan().App.Path)
+	artifact := resetArtifact(item.definition, device, workspace.Root, item.state.run.Plan().App.Path, appID)
 	if artifact == "" {
 		// A run whose plan carries no artifact and whose definition declares no
 		// install target cannot be freshened: the Engine has nothing to compare
@@ -731,7 +802,7 @@ func (o *Orchestrator) executeQueuedCell(ctx context.Context, item *queuedCell) 
 		if err == nil {
 			err = o.ExecuteCell(ctx, CellJob{
 				Run: run, Cell: cell, Definition: item.definition, Test: item.test,
-				CasePath: item.caseItem.Path, WorkspaceID: item.state.workspace, Device: current, Provider: item.provider,
+				CaseAppID: item.caseItem.AppID, CasePath: item.caseItem.Path, WorkspaceID: item.state.workspace, Device: current, Provider: item.provider,
 				EnsureCapture: item.ensureCapture, SceneRules: item.state.sceneRules, BatchLogs: item.batchLogs,
 			})
 		}

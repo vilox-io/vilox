@@ -40,6 +40,10 @@ func (o *Orchestrator) agentCheck(ctx context.Context, c *cellRun, params map[st
 			assertion.Actual = "screen unavailable"
 			return stepOutcome{Assertion: assertion, Target: id, Err: errors.New("SCREENSHOT_UNAVAILABLE: " + err.Error())}
 		}
+		if contracts.HasProtectedInput(observation.Tree) {
+			assertion.Actual = "protected input"
+			return stepOutcome{Assertion: assertion, Target: id, Err: errors.New("AGENT_PROTECTED_SCREEN")}
+		}
 		if observation.ScreenshotRef != "" {
 			refs = append(refs, model.ReviewReference{Role: "current", EvidenceID: observation.ScreenshotRef})
 		}
@@ -155,6 +159,9 @@ func (c *cellRun) agentObservation(id string) (contracts.Observation, error) {
 	observation, err := c.storedObservation(id)
 	if err != nil {
 		return contracts.Observation{}, errors.New("AGENT_OBSERVATION_UNKNOWN: " + id)
+	}
+	if contracts.HasProtectedInput(observation.Tree) {
+		return contracts.Observation{}, errors.New("AGENT_PROTECTED_SCREEN")
 	}
 	if observation.ScreenshotRef == "" {
 		return contracts.Observation{}, errors.New("AGENT_OBSERVATION_SCREENSHOT_UNAVAILABLE: " + id)

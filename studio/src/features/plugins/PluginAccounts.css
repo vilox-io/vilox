@@ -1,0 +1,242 @@
+.plugin-accounts {
+  display: grid;
+  gap: var(--s3);
+  min-width: 0;
+  padding-top: var(--s3);
+  border-top: var(--border-width) solid var(--border);
+}
+
+.plugin-accounts-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--s3);
+  min-width: 0;
+}
+
+.plugin-accounts-copy {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.plugin-accounts-title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.plugin-accounts-title h4 {
+  margin: 0;
+  color: var(--text);
+  font-size: var(--fs-base);
+  font-weight: 600;
+  line-height: 20px;
+}
+
+.plugin-accounts-copy p {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--fs-xs);
+  line-height: 17px;
+  overflow-wrap: anywhere;
+}
+
+.plugin-accounts-empty {
+  margin: 0;
+  padding: 10px 12px;
+  border: var(--border-width) dashed var(--border);
+  border-radius: var(--radius);
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+  line-height: 18px;
+  overflow-wrap: anywhere;
+}
+
+.plugin-account-list .plugin-account-item {
+  align-items: center;
+}
+
+.plugin-account-item.is-active {
+  background: var(--surface-2);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+.plugin-account-copy {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.plugin-account-title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.plugin-account-title strong {
+  color: var(--text);
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  line-height: 18px;
+  overflow-wrap: anywhere;
+}
+
+.plugin-account-scope {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--fs-xs);
+  line-height: 17px;
+  overflow-wrap: anywhere;
+}
+
+.plugin-account-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 2px;
+  min-width: 0;
+}
+
+.plugin-account-bound {
+  display: grid;
+  gap: var(--s2);
+  min-width: 0;
+  padding: 10px 12px;
+  border: var(--border-width) solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+}
+
+.plugin-account-bound-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--s2);
+  min-width: 0;
+}
+
+.plugin-account-values {
+  display: grid;
+  margin: 2px 0 0;
+  border-top: var(--border-width) solid var(--line-2);
+}
+
+.plugin-account-value-row {
+  display: grid;
+  grid-template-columns: minmax(72px, 0.75fr) minmax(0, 1.25fr);
+  align-items: start;
+  gap: var(--s2);
+  padding: 7px 0;
+  border-top: var(--border-width) solid var(--line-2);
+}
+
+.plugin-account-value-row:first-child {
+  border-top: 0;
+}
+
+.plugin-account-value-row dt {
+  min-width: 0;
+  color: var(--text-muted);
+  font-size: var(--fs-xs);
+  line-height: 18px;
+  overflow-wrap: anywhere;
+}
+
+.plugin-account-value-row dd {
+  display: flex;
+  justify-content: flex-end;
+  min-width: 0;
+  margin: 0;
+  color: var(--text);
+  font-size: var(--fs-sm);
+  line-height: 18px;
+}
+
+.plugin-account-value-row code {
+  min-width: 0;
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  line-height: 18px;
+  text-align: right;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.plugin-account-form {
+  display: grid;
+  gap: var(--s3);
+  min-width: 0;
+}
+
+.plugin-account-dialog-scope {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: var(--radius);
+  background: var(--surface-2);
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+  line-height: 18px;
+  overflow-wrap: anywhere;
+}
+
+.plugin-account-fields {
+  display: grid;
+  gap: var(--s3);
+  min-width: 0;
+}
+
+.plugin-account-field-label {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.plugin-account-dialog-copy {
+  display: grid;
+  gap: var(--s3);
+  min-width: 0;
+}
+
+.plugin-account-dialog-copy p {
+  margin: 0;
+  color: var(--text);
+  font-size: var(--fs-base);
+  line-height: 20px;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 720px) {
+  .plugin-account-actions {
+    justify-content: flex-start;
+  }
+}
+
+@media (max-width: 520px) {
+  .plugin-accounts-head {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .plugin-account-value-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+  }
+
+  .plugin-account-value-row dd {
+    justify-content: flex-start;
+  }
+
+  .plugin-account-value-row code {
+    text-align: left;
+  }
+}

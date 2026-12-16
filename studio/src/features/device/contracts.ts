@@ -1,6 +1,7 @@
 import { call, StudioError } from "../../bridge";
 import type {
   AppInventory,
+  AppResult,
   DeviceLogsTicket,
   DeviceObservation,
   InstalledApp,
@@ -122,8 +123,8 @@ export async function listApps(workspace: string, deviceId: string): Promise<Ins
   return value.apps;
 }
 
-export async function installApp(workspace: string, deviceId: string, path: string) {
-  return await featureCall("app.install", workspace, { deviceId, path });
+export async function installApp(workspace: string, deviceId: string, path: string): Promise<AppResult> {
+  return await featureCall("app.install", workspace, { deviceId, path }) as AppResult;
 }
 
 export async function uninstallApp(workspace: string, deviceId: string, appId: string) {

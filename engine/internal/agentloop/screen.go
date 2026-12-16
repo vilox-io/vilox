@@ -32,6 +32,7 @@ type liveScreen struct {
 	DeviceID      string       `json:"deviceId"`
 	AppID         string       `json:"appId"`
 	Nodes         []screenNode `json:"nodes"`
+	Protected     bool         `json:"protected,omitempty"`
 	Truncated     bool         `json:"truncated,omitempty"`
 }
 
@@ -43,17 +44,16 @@ func compactScreen(call ToolCall, object map[string]any) *liveScreen {
 	if json.Unmarshal(encode(object["tree"]), &roots) != nil {
 		return nil
 	}
-	screen := &liveScreen{ObservationID: call.ID, DeviceID: stringValue(decode(call.Params)["deviceId"]), AppID: stringValue(object["appId"])}
+	screen := &liveScreen{
+		ObservationID: call.ID,
+		DeviceID:      stringValue(decode(call.Params)["deviceId"]),
+		AppID:         stringValue(object["appId"]),
+		Protected:     contracts.HasProtectedInput(roots),
+	}
 	var visit func([]contracts.UINode, int)
 	visit = func(nodes []contracts.UINode, parent int) {
 		for _, node := range nodes {
-			if node.Visible != nil && !*node.Visible {
-				continue
-			}
-			// Android adds these inert window decorations after app launch.
-			// They are outside the app content and cannot be action targets.
-			if (node.ID == "android:id/navigationBarBackground" || node.ID == "android:id/statusBarBackground") &&
-				!node.Clickable && len(node.Children) == 0 {
+			if !includeScreenNode(node) {
 				continue
 			}
 			if len(screen.Nodes) >= 120 {
@@ -97,6 +97,16 @@ func compactScreen(call ToolCall, object map[string]any) *liveScreen {
 	}
 	visit(roots, 0)
 	return screen
+}
+
+func includeScreenNode(node contracts.UINode) bool {
+	if node.Visible != nil && !*node.Visible {
+		return false
+	}
+	// Android adds these inert window decorations after app launch.
+	// They are outside the app content and cannot be action targets.
+	return !((node.ID == "android:id/navigationBarBackground" || node.ID == "android:id/statusBarBackground") &&
+		!node.Clickable && len(node.Children) == 0)
 }
 
 func actionCaption(children []contracts.UINode) string {

@@ -193,7 +193,7 @@ func (o *Orchestrator) executeOperation(ctx context.Context, c *cellRun, operati
 }
 
 func (o *Orchestrator) requireWorkspaceApp(c *cellRun, app string) error {
-	if workspaceAppAuthorized(c.workspaceSnapshot(), c.device.Platform, c.device.Kind, app) {
+	if workspaceAppAuthorized(c.workspaceSnapshot(), c.device.Platform, c.device.Kind, c.appID, app) {
 		return nil
 	}
 	return errors.New("APP_NOT_AUTHORIZED")
@@ -209,10 +209,16 @@ func (o *Orchestrator) requireOperationApp(c *cellRun, app string) error {
 	return errors.New("APP_NOT_AUTHORIZED")
 }
 
-// WorkspaceAppAuthorized applies the same declared workspace App scope used by
-// case execution to direct plugin invocations.
+// WorkspaceAppAuthorized covers direct plugin invocations, which have no
+// single cell target. Every package explicitly mapped by the workspace's
+// primary or additional applications is in scope, as are auxiliary apps.
 func WorkspaceAppAuthorized(workspace contracts.Workspace, platform, kind, app string) bool {
-	return workspaceAppAuthorized(WorkspaceSnapshot{Apps: workspace.Apps, AllowedApps: workspace.AllowedApps}, platform, kind, app)
+	return workspaceConfigAppAuthorized(WorkspaceSnapshot{
+		Applications: workspace.Applications,
+		AppID:        workspace.AppID,
+		Apps:         workspace.Apps,
+		AllowedApps:  workspace.AllowedApps,
+	}, platform, kind, app)
 }
 
 func (o *Orchestrator) pluginCall(ctx context.Context, c *cellRun, params map[string]any) stepOutcome {
@@ -632,7 +638,7 @@ func (o *Orchestrator) nativeActionOperation(ctx context.Context, c *cellRun, pa
 	if app == "" {
 		app = c.appID
 	} else if app != c.appID {
-		if workspaceAppAuthorized(c.workspaceSnapshot(), c.device.Platform, c.device.Kind, app) {
+		if workspaceAppAuthorized(c.workspaceSnapshot(), c.device.Platform, c.device.Kind, c.appID, app) {
 			// Authorized business Apps addressable by this workspace need no
 			// dialog constraint: the executor applies the act against that App.
 		} else if !systemDialogPackage(c.device.Platform, app) || !systemDialogsAccepted(c.workspace) ||

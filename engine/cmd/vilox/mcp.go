@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"strings"
 	"sync"
 	"syscall"
 
@@ -15,10 +16,11 @@ import (
 
 	"github.com/vilox-io/vilox/engine/contracts"
 	"github.com/vilox-io/vilox/engine/internal/client"
+	"github.com/vilox-io/vilox/engine/internal/errs"
 	"github.com/vilox-io/vilox/engine/internal/mcpserver"
 )
 
-func mcpCommand(input io.Reader, output io.Writer, root, socket, workspace string, args []string) int {
+func mcpCommand(input io.Reader, output io.Writer, root, socket string, args []string) int {
 	if len(args) != 0 {
 		return usageError("vilox mcp (stdio MCP server, no arguments)")
 	}
@@ -26,13 +28,15 @@ func mcpCommand(input io.Reader, output io.Writer, root, socket, workspace strin
 	defer stop()
 	return serveMCPContext(ctx, input, output, func(ctx context.Context) (*client.Client, error) {
 		return connectEngineContext(ctx, root, socket, true)
-	}, workspace)
+	})
 }
 
 func mcpRPCError(err error) map[string]any {
 	result := map[string]any{"code": -32000, "message": err.Error()}
 	if details := structuredCallError(err); details != nil {
 		result["data"] = details
+	} else if code := errs.CodeOf(err); code != "" {
+		result["data"] = map[string]any{"error": map[string]any{"code": code, "message": err.Error()}}
 	}
 	return result
 }
@@ -41,7 +45,6 @@ type mcpConnection struct {
 	bootstrap func(context.Context) (*client.Client, error)
 	mu        sync.Mutex
 	client    *client.Client
-	workspace string
 }
 
 func (s *mcpConnection) close() error {
@@ -66,21 +69,6 @@ func (s *mcpConnection) ensure(ctx context.Context) (*client.Client, error) {
 	}
 	s.client = c
 	return c, nil
-}
-
-func (s *mcpConnection) currentWorkspace() string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.workspace
-}
-
-func (s *mcpConnection) useWorkspace(workspace string) string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if workspace != "" {
-		s.workspace = workspace
-	}
-	return s.workspace
 }
 
 type mcpRequest struct {
@@ -130,7 +118,7 @@ func readMCPLine(reader *bufio.Reader) (line []byte, oversized bool, err error) 
 	}
 }
 
-func serveMCPContext(parent context.Context, input io.Reader, output io.Writer, bootstrap func(context.Context) (*client.Client, error), workspace string) int {
+func serveMCPContext(parent context.Context, input io.Reader, output io.Writer, bootstrap func(context.Context) (*client.Client, error)) int {
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	readStopped := make(chan struct{})
@@ -145,7 +133,7 @@ func serveMCPContext(parent context.Context, input io.Reader, output io.Writer, 
 			<-readStopped
 		}
 	}()
-	s := &mcpConnection{bootstrap: bootstrap, workspace: workspace}
+	s := &mcpConnection{bootstrap: bootstrap}
 	encoder := json.NewEncoder(output)
 	var outputMu, pendingMu sync.Mutex
 	pending := map[string]context.CancelFunc{}
@@ -182,7 +170,7 @@ func serveMCPContext(parent context.Context, input io.Reader, output io.Writer, 
 			pendingMu.Unlock()
 			if idle && err == nil {
 				requests.Wait()
-				if err := followMCPUpdate(s.currentWorkspace()); err != nil {
+				if err := followMCPUpdate(); err != nil {
 					writeCLIError(os.Stderr, err)
 					code = cliErrorExit(err)
 					break
@@ -288,7 +276,7 @@ func (s *mcpConnection) handle(ctx context.Context, req mcpRequest) (any, any) {
 	}
 	switch req.Method {
 	case "initialize":
-		return map[string]any{"protocolVersion": "2025-06-18", "capabilities": map[string]any{"tools": map[string]any{"listChanged": false}, "resources": map[string]any{"listChanged": false}}, "serverInfo": map[string]any{"name": "vilox", "version": buildVersion}, "instructions": "Use vilox_workspace action=list to find a workspace, then pass workspaceId with project tool calls. The latest workspaceId is reused until changed."}, nil
+		return map[string]any{"protocolVersion": "2025-06-18", "capabilities": map[string]any{"tools": map[string]any{"listChanged": false}, "resources": map[string]any{"listChanged": false}}, "serverInfo": map[string]any{"name": "vilox", "version": buildVersion}, "instructions": "Applications, devices, runs, cases and conversations can be browsed globally. Plugins, catalog sources, resources and model configuration are workspace-scoped. Pass application (logical appId, name, or package ID) or workspaceId on the same call for workspace-scoped tools; selectors apply only to that call and are never remembered. Run, session and other object IDs without a selector are resolved by the Engine."}, nil
 	case "ping":
 		return map[string]any{}, nil
 	case "tools/list":
@@ -312,22 +300,17 @@ func (s *mcpConnection) handle(ctx context.Context, req mcpRequest) (any, any) {
 		}
 		return result, nil
 	case "resources/list":
-		resources := []any{}
-		if s.currentWorkspace() != "" {
-			resources = append(resources, map[string]any{"uri": "vilox://runs", "name": "Vilox runs", "mimeType": "application/json"})
-		}
-		return map[string]any{"resources": resources}, nil
+		return map[string]any{"resources": []any{map[string]any{"uri": "vilox://runs", "name": "Vilox runs", "mimeType": "application/json"}}}, nil
 	case "resources/read":
 		uri, _ := req.Params["uri"].(string)
-		workspace := s.currentWorkspace()
-		if uri != "vilox://runs" || workspace == "" {
+		if uri != "vilox://runs" {
 			return nil, map[string]any{"code": -32602, "message": "Unknown resource"}
 		}
 		c, err := s.ensure(ctx)
 		if err != nil {
 			return nil, mcpRPCError(err)
 		}
-		body, err := c.Call(ctx, "run.list", workspace, map[string]any{})
+		body, err := c.Call(ctx, "run.list", "", map[string]any{})
 		if err != nil {
 			return nil, mcpRPCError(err)
 		}
@@ -345,21 +328,31 @@ func (s *mcpConnection) callTool(ctx context.Context, name string, args map[stri
 		return nil, nil, map[string]any{"code": -32602, "message": "Unknown tool action"}, false
 	}
 	for key := range args {
-		if key != "params" && key != "workspaceId" && key != "action" {
+		if key != "params" && key != "workspaceId" && key != "application" && key != "action" {
 			return nil, nil, map[string]any{"code": -32602, "message": "Invalid tool arguments"}, false
 		}
 	}
 	workspace := ""
+	application := ""
 	if raw, ok := args["workspaceId"]; ok {
 		requested, valid := raw.(string)
 		if !valid {
 			return nil, nil, map[string]any{"code": -32602, "message": "workspaceId must be a string"}, false
 		}
-		workspace = requested
+		if strings.TrimSpace(requested) == "" {
+			return nil, nil, map[string]any{"code": -32602, "message": "workspaceId must not be empty"}, false
+		}
+		workspace = strings.TrimSpace(requested)
 	}
-	workspace = s.useWorkspace(workspace)
-	if info.Workspace == "required" && workspace == "" {
-		return nil, nil, map[string]any{"code": -32602, "message": "WORKSPACE_REQUIRED: pass workspaceId"}, false
+	if raw, ok := args["application"]; ok {
+		requested, valid := raw.(string)
+		if !valid {
+			return nil, nil, map[string]any{"code": -32602, "message": "application must be a string"}, false
+		}
+		if strings.TrimSpace(requested) == "" {
+			return nil, nil, map[string]any{"code": -32602, "message": "application must not be empty"}, false
+		}
+		application = requested
 	}
 	params, ok := args["params"].(map[string]any)
 	if !ok {
@@ -369,6 +362,14 @@ func (s *mcpConnection) callTool(ctx context.Context, name string, args map[stri
 		params = map[string]any{}
 	}
 	c, err := s.ensure(ctx)
+	if err != nil {
+		return nil, err, nil, false
+	}
+	workspace, selectedApplication, err := resolveCommandSelection(ctx, c, workspace, application, method, params)
+	if err != nil {
+		return nil, err, nil, false
+	}
+	params, err = applyApplicationParam(method, params, selectedApplication)
 	if err != nil {
 		return nil, err, nil, false
 	}
@@ -384,6 +385,8 @@ func mcpResult(value any, err error) map[string]any {
 		result := map[string]any{"isError": true, "content": []any{map[string]any{"type": "text", "text": err.Error()}}}
 		if details := structuredCallError(err); details != nil {
 			result["structuredContent"] = details
+		} else if code := errs.CodeOf(err); code != "" {
+			result["structuredContent"] = map[string]any{"error": map[string]any{"code": code, "message": err.Error()}}
 		}
 		return result
 	}

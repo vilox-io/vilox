@@ -86,7 +86,7 @@ type Catalog struct {
 }
 
 type CatalogReader interface {
-	Read(ctx context.Context, sourceID string) (Catalog, error)
+	Read(ctx context.Context, workspace, sourceID string) (Catalog, error)
 }
 
 type BuildInput struct {

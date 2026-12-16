@@ -9,6 +9,7 @@ export type RuleAction = "rename" | "duplicate" | "delete";
 
 export function MockSceneBar({
   library,
+  appName,
   query,
   onlyEnabled,
   onQuery,
@@ -20,6 +21,7 @@ export function MockSceneBar({
   onResumeAll,
 }: {
   library: MockList;
+  appName?: string;
   query: string;
   onlyEnabled: boolean;
   onQuery: (value: string) => void;
@@ -40,7 +42,7 @@ export function MockSceneBar({
           <select
             value={scene?.name ?? ""}
             onChange={(event) => onActivate(event.target.value)}
-            aria-label="Mock 场景"
+            aria-label={appName ? `${appName} 的 Mock 场景` : "Mock 场景"}
           >
             {library.scenes.map((item) => (
               <option key={item.sceneId} value={item.name}>
@@ -71,7 +73,11 @@ export function MockSceneBar({
           ]}
         />
         <span className="mock-toolbar-spacer" />
-        <button type="button" className="mock-text-button" onClick={enabled ? onPauseAll : onResumeAll}>
+        <button
+          type="button"
+          className="mock-text-button"
+          onClick={enabled ? onPauseAll : onResumeAll}
+        >
           {enabled ? <Pause size={14} strokeWidth={1.75} /> : <Play size={14} strokeWidth={1.75} />}
           {enabled ? "全部暂停" : "全部恢复"}
         </button>

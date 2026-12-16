@@ -16,10 +16,8 @@ func (s *Service) verifySetting(ctx context.Context, workspace, method string, p
 	case "engine.storageSet":
 		query = "engine.storageStatus"
 	case "plugin.enable":
-		// Enabling a plugin changes the local installation. The workspace
-		// inventory only contains selected packages and cannot prove this.
+		// Plugin enablement is stored in the workspace plugin selection.
 		query = "plugin.list"
-		workspace = ""
 	default:
 		return nil, nil
 	}
@@ -35,15 +33,40 @@ func (s *Service) verifySetting(ctx context.Context, workspace, method string, p
 	mismatch := errors.New("AGENT_SETTING_NOT_CONFIRMED")
 	switch method {
 	case "model.set":
+		if len(params) != 1 || document["workspaceId"] != workspace {
+			return nil, mismatch
+		}
 		bindings, ok := document["bindings"].(map[string]any)
 		if !ok {
 			return nil, mismatch
 		}
-		for field, role := range map[string]string{"bindGenerate": "generate", "bindDecide": "decide", "bindVision": "vision"} {
-			if expected, present := params[field].(string); present && stringValue(bindings[role]) != strings.TrimSpace(expected) {
+		roles := map[string]string{"bindGenerate": "generate", "bindDecide": "decide", "bindVision": "vision"}
+		for field, raw := range params {
+			role, known := roles[field]
+			expected, isString := raw.(string)
+			if !known || !isString {
+				return nil, mismatch
+			}
+			expected = strings.TrimSpace(expected)
+			if role == "generate" && expected == "" {
+				return nil, mismatch
+			}
+			actual, exists := bindings[role]
+			if expected == "" {
+				if exists {
+					value, isString := actual.(string)
+					if !isString || value != "" {
+						return nil, mismatch
+					}
+				}
+				continue
+			}
+			value, isString := actual.(string)
+			if !exists || !isString || value != expected {
 				return nil, mismatch
 			}
 		}
+		// Keep connection headers and credentials out of the receipt.
 		return map[string]any{"bindings": bindings, "revision": document["revision"], "verified": true}, nil
 	case "engine.storageSet":
 		settings, ok := document["settings"].(map[string]any)
@@ -59,11 +82,21 @@ func (s *Service) verifySetting(ctx context.Context, workspace, method string, p
 		}
 		return map[string]any{"settings": settings, "verified": true}, nil
 	case "plugin.enable":
+		pluginID, ok := params["pluginId"].(string)
+		if !ok {
+			return nil, mismatch
+		}
+		enabled, ok := params["enabled"].(bool)
+		if !ok {
+			return nil, mismatch
+		}
 		items, _ := value.([]any)
 		for _, item := range items {
 			plugin, _ := item.(map[string]any)
-			if plugin["id"] == params["pluginId"] && plugin["enabled"] == params["enabled"] {
-				return map[string]any{"pluginId": plugin["id"], "enabled": plugin["enabled"], "verified": true}, nil
+			id, idOK := plugin["id"].(string)
+			state, stateOK := plugin["enabled"].(bool)
+			if idOK && stateOK && id == pluginID && state == enabled {
+				return map[string]any{"pluginId": id, "enabled": state, "verified": true}, nil
 			}
 		}
 	}

@@ -1,4 +1,4 @@
-import { Cpu, FolderKanban, HardDrive, Info, KeyRound, Palette, SlidersHorizontal } from "lucide-react";
+import { Boxes, Cpu, HardDrive, Info, KeyRound, Palette, SlidersHorizontal } from "lucide-react";
 import { useStudio } from "../StudioContext";
 import { SETTINGS_TABS, type SettingsTab } from "../navigation";
 import { PluginActions } from "./plugins/PluginActions";
@@ -18,13 +18,13 @@ const TABS = [
   { id: "model", icon: Cpu },
   { id: "env", icon: KeyRound },
   { id: "storage", icon: HardDrive },
-  { id: "workspace", icon: FolderKanban },
+  { id: "workspace", icon: Boxes },
   { id: "about", icon: Info },
 ] as const satisfies ReadonlyArray<{ id: SettingsTab; icon: typeof Info }>;
 
 export function Settings({ tab }: { tab?: SettingsTab }) {
-  const { workspace, navigate } = useStudio();
-  const selected: SettingsTab = tab ?? (workspace ? "general" : "about");
+  const { navigate } = useStudio();
+  const selected: SettingsTab = tab ?? "general";
 
   return (
     <div className="document-page settings-page">

@@ -12,7 +12,7 @@ import (
 // through the existing executeTool path.
 func (s *Service) Demonstrate(ctx context.Context, workspace string, params map[string]any) (Session, error) {
 	sessionID := stringValue(params["sessionId"])
-	ctx, finish, err := s.Activities.Begin(ctx, workspace, sessionID)
+	ctx, finish, err := s.beginTurn(ctx, workspace, sessionID)
 	if err != nil {
 		return Session{}, err
 	}
@@ -23,6 +23,9 @@ func (s *Service) Demonstrate(ctx context.Context, workspace string, params map[
 		return Session{}, err
 	}
 	session.Revision = revision
+	if err := s.validateApplication(ctx, workspace, session.Target); err != nil {
+		return Session{}, err
+	}
 
 	if session.Status != StatusWaitingUser || session.Pending == nil ||
 		(session.Pending.Kind != "answer" && session.Pending.Kind != "step_budget") {
@@ -60,5 +63,13 @@ func (s *Service) Demonstrate(ctx context.Context, workspace string, params map[
 		"observationId": observationID,
 		"nodeRef":       nodeRef,
 	})
+	if err := s.put(ctx, &session, "agent.session.demonstrated", map[string]any{
+		"source":        "demonstration",
+		"action":        action,
+		"observationId": observationID,
+		"nodeRef":       nodeRef,
+	}); err != nil {
+		return Session{}, err
+	}
 	return s.executeTool(ctx, session, "device.act", actParams)
 }

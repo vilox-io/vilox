@@ -45,6 +45,17 @@
   min-width: 0;
 }
 
+.plugin-action-targets {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
+  gap: var(--s4);
+  min-width: 0;
+}
+
+.plugin-action-targets .ui-field {
+  min-width: 0;
+}
+
 .plugin-action-field {
   min-width: 0;
 }

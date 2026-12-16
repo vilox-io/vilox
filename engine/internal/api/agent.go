@@ -11,12 +11,34 @@ import (
 )
 
 func (s *Server) agentOperation(ctx context.Context, p authz.Principal, r contracts.APIRequest) (any, error) {
+	if r.Method == "agent.history" && r.WorkspaceID == "" {
+		apps, err := s.allowedWorkspaces(ctx, p)
+		if err != nil {
+			return nil, err
+		}
+		return (&agentloop.Service{Store: s.Store}).HistoryForApps(ctx, apps, r.Params)
+	}
 	service := &agentloop.Service{
-		Activities:     &s.agentActivities,
-		ReleaseCapture: s.Net.StopStudioSession,
-		Store:          s.Store,
-		Evidence:       s.Evidence,
-		DescribeScreen: s.Model.DescribeScreen,
+		WebCall: s.agentWeb,
+		WebPort: func(ctx context.Context, workspace, deviceID, app string) (int, error) {
+			d, err := s.Authority.LiveDevice(ctx, deviceID)
+			if err != nil || d.Platform != "harmony" {
+				return 0, err
+			}
+			return s.Orchestrator.AgentWebPort(ctx, workspace, app)
+		},
+		ReleaseWeb: func(ctx context.Context, workspace, owner, deviceID string) error {
+			if s.Orchestrator.WebViews == nil {
+				return nil
+			}
+			return s.Orchestrator.WebViews.CloseDeviceOwner(ctx, workspace, owner, deviceID)
+		},
+		Activities:          &s.agentActivities,
+		ReleaseCapture:      s.Net.StopStudioSession,
+		ValidateApplication: s.validateAgentApplication,
+		Store:               s.Store,
+		Evidence:            s.Evidence,
+		DescribeScreen:      s.Model.DescribeScreen,
 		Call: func(callCtx context.Context, ws, method string, params map[string]any) (any, error) {
 			info, ok := contracts.Methods[method]
 			if !ok {
@@ -99,9 +121,10 @@ func dispatchAgent(ctx context.Context, service *agentloop.Service, r contracts.
 	}
 }
 
-// Background turns own a lifecycle slot beyond the HTTP response. Return
-// only after the first durable write so a caller can immediately read or
-// cancel this session without waiting on the model.
+// Background turns own a lifecycle slot beyond the HTTP response. New turns
+// return after their first durable write. A steer on an active turn returns
+// once the running writer accepts it into its queue, while this worker stays
+// alive until persistence or a follow-up turn completes.
 func (s *Server) startAgentTurn(ctx context.Context, service *agentloop.Service, r contracts.APIRequest) (any, error) {
 	finish := func() {}
 	if s.Runtime != nil {
@@ -117,16 +140,15 @@ func (s *Server) startAgentTurn(ctx context.Context, service *agentloop.Service,
 	}
 	ready := make(chan response, 1)
 	service.OnStarted = func(session agentloop.Session) {
-		ready <- response{value: map[string]any{
-			"id": session.ID, "workspaceId": session.WorkspaceID,
-			"status": session.Status, "turn": session.Turn, "revision": session.Revision,
-			"mainConnectionId": session.MainConnectionID,
-		}}
+		ready <- response{value: backgroundSession(session)}
 	}
 	go func() {
 		defer finish()
 		value, err := dispatchAgent(context.WithoutCancel(ctx), service, r)
 		if service.OnStarted != nil {
+			if session, ok := value.(agentloop.Session); ok && err == nil {
+				value = backgroundSession(session)
+			}
 			ready <- response{value: value, err: err}
 		} else if err != nil && !errors.Is(err, context.Canceled) {
 			slog.Warn("background agent turn failed", "method", r.Method, "workspace", r.WorkspaceID, "type", "agent")
@@ -134,4 +156,12 @@ func (s *Server) startAgentTurn(ctx context.Context, service *agentloop.Service,
 	}()
 	result := <-ready
 	return result.value, result.err
+}
+
+func backgroundSession(session agentloop.Session) map[string]any {
+	return map[string]any{
+		"id": session.ID, "workspaceId": session.WorkspaceID,
+		"status": session.Status, "turn": session.Turn, "revision": session.Revision,
+		"mainConnectionId": session.MainConnectionID,
+	}
 }

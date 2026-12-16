@@ -24,6 +24,7 @@ import {
   ScanSearch,
   ShieldCheck,
   Smartphone,
+  Square,
   Wifi,
 } from "lucide-react";
 import {
@@ -31,8 +32,14 @@ import {
   observeDevice,
   prepareDevice,
   renameDevice,
-  startRecording,
 } from "./device/contracts";
+import {
+  applyCaseRecordingEvent,
+  startCaseRecording,
+  stopCaseRecording,
+  useCaseRecordings,
+  type CaseRecordingSession,
+} from "../recording-client";
 import { StudioError } from "../bridge";
 import type { DeviceView, Platform } from "../studio-state";
 import { useStudio } from "../StudioContext";
@@ -52,6 +59,7 @@ import { LogPanel } from "./device/LogPanel";
 import { HarmonySigning } from "./device/HarmonySigning";
 import { DeviceGroups } from "./device/DeviceGroups";
 import { PrepareFailure } from "./device/PrepareFailure";
+import { applicationsForDevice, type DeviceApplication } from "./device/app-context";
 import {
   diagnosePrepare,
   shouldOpenHarmonySigning,
@@ -193,8 +201,8 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
     connection,
     refreshDevices,
     reconnect,
-    setPage,
     navigate,
+    subscribeEngineEvents,
   } = useStudio();
   const compactLayout = useMediaQuery("(max-width: 1180px)");
   const leftPanel = usePanelResize({
@@ -260,10 +268,13 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
     diagnostic: PrepareDiagnostic;
   }>();
   const [groupsOpen, setGroupsOpen] = useState(false);
-  const [harmonySigning, setHarmonySigning] = useState<{ mode: "executor" } | { mode: "app"; bundleId: string }>();
+  const [harmonySigning, setHarmonySigning] = useState<
+    { mode: "executor" } | { mode: "app"; bundleId: string; applicationKey: string }
+  >();
   const [caBusy, setCaBusy] = useState(false);
   const [caError, setCAError] = useState("");
-  const [recordingBusy, setRecordingBusy] = useState(false);
+  const [recordingAction, setRecordingAction] = useState<"" | "start" | "stop">("");
+  const [recordingTargetOpen, setRecordingTargetOpen] = useState(false);
   const [frameRevision, setFrameRevision] = useState(0);
   const [frameBusy, setFrameBusy] = useState(false);
   const [frameError, setFrameError] = useState("");
@@ -286,6 +297,25 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
     point: { x: number; y: number };
   } | undefined>(undefined);
   const inspectionRequest = useRef(0);
+  const mounted = useRef(true);
+  const ownedRecordings = useRef(new Map<string, string>());
+  const recordingBusy = recordingAction !== "";
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      const owned = [...ownedRecordings.current];
+      ownedRecordings.current.clear();
+      for (const [recordingId, workspaceId] of owned) {
+        void stopCaseRecording(workspaceId, recordingId).catch(() => {});
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    return subscribeEngineEvents(applyCaseRecordingEvent);
+  }, [subscribeEngineEvents]);
 
   useEffect(() => {
     initialSelection.current = initialDeviceId;
@@ -314,7 +344,24 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
   }, [initialDeviceId, selectedId, visibleDevices]);
 
   const selected = visibleDevices.find(device => device.deviceId === selectedId);
-  const harmonyAppBundle = workspaceInfo?.apps?.harmony?.trim() ?? "";
+  const recordings = useCaseRecordings();
+  const activeRecording = selected
+    ? recordings.find(item => item.workspaceId === workspace && item.deviceId === selected.deviceId)
+    : undefined;
+  const deviceApplications = useMemo(
+    () => selected ? applicationsForDevice(workspaceInfo, selected) : [],
+    [selected, workspaceInfo],
+  );
+  const harmonyApplications = useMemo(
+    () => selected?.platform === "harmony" && selected.kind === "physical"
+      ? deviceApplications
+      : [],
+    [deviceApplications, selected],
+  );
+  const activeHarmonySigningApp = harmonySigning?.mode === "app"
+    ? harmonyApplications.find(app =>
+        app.key === harmonySigning.applicationKey && app.packageId === harmonySigning.bundleId)
+    : undefined;
   const state = selected ? deviceStatus(selected) : undefined;
   const needsPrepare = selected?.state === "needsPrepare";
   const inspecting = inspectMode;
@@ -379,6 +426,8 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
     setPrepareError(undefined);
     setFrameError("");
     setScreenSize({ width: 1080, height: 2340 });
+    setRecordingTargetOpen(false);
+    setHarmonySigning(undefined);
   }, [workspace, selectedId]);
 
   // Esc 退出检查模式并立即恢复直接操控;输入框里按 Esc 不抢占文本编辑。
@@ -489,17 +538,72 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
 
   async function beginRecording() {
     if (!selected || !online || !workspace || recordingBusy) return;
-    setRecordingBusy(true);
+    if (activeRecording) {
+      if (!activeRecording.stopping) await stopRecording(activeRecording);
+      return;
+    }
+    if (!deviceApplications.length) {
+      setFrameError(`这里还没有适用于这台 ${platformLabel(selected.platform)} ${deviceKindLabel(selected.kind)} 的应用包名。`);
+      return;
+    }
+    if (deviceApplications.length > 1) {
+      setRecordingTargetOpen(true);
+      return;
+    }
+    await startRecordingFor(deviceApplications[0]);
+  }
+
+  async function startRecordingFor(app: DeviceApplication) {
+    if (!selected || !online || !workspace || !app || recordingBusy) return;
+    const targetWorkspace = workspace;
+    const targetDeviceId = selected.deviceId;
+    setRecordingAction("start");
+    setFrameError("");
     try {
-      await startRecording(workspace, selected.deviceId);
+      const result = await startCaseRecording(targetWorkspace, {
+        deviceId: targetDeviceId,
+        ...(app.appId ? { appId: app.appId } : {}),
+      });
+      if (!mounted.current) {
+        void stopCaseRecording(targetWorkspace, result.recordingId).catch(() => {});
+        return;
+      }
+      ownedRecordings.current.set(result.recordingId, targetWorkspace);
+      setRecordingTargetOpen(false);
       toast("录制已开始", "ok");
-      setPage("cases");
     } catch (reason) {
-      setFrameError(reason instanceof Error
-        ? localizeDeviceReason(reason.message) || "无法开始录制。"
-        : "无法开始录制。");
+      if (mounted.current) {
+        setRecordingTargetOpen(false);
+        setFrameError(reason instanceof Error
+          ? localizeDeviceReason(reason.message) || "无法开始录制。"
+          : "无法开始录制。");
+      }
     } finally {
-      setRecordingBusy(false);
+      if (mounted.current) setRecordingAction("");
+    }
+  }
+
+  async function stopRecording(recording: CaseRecordingSession) {
+    if (recordingBusy || recording.stopping) return;
+    setRecordingAction("stop");
+    setFrameError("");
+    try {
+      const result = await stopCaseRecording(recording.workspaceId, recording.recordingId);
+      ownedRecordings.current.delete(recording.recordingId);
+      if (!mounted.current) return;
+      if (result.skipped.length) {
+        toast(`${result.skipped.length} 个操作未录成代码：${result.skipped.map(item => `${item.action}（${item.reason}）`).join("、")}`, "info");
+      } else {
+        toast(`录制已保存到 ${result.path}`, "ok");
+      }
+    } catch (reason) {
+      if (mounted.current) {
+        setFrameError(reason instanceof Error
+          ? localizeDeviceReason(reason.message) || "结束录制失败。"
+          : "结束录制失败。");
+      }
+    } finally {
+      if (mounted.current) setRecordingAction("");
     }
   }
 
@@ -736,7 +840,7 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
             {selected.launcherExited
               ? "XCTest 启动进程已退出，请重新准备设备。"
               : selected.ready
-                ? "执行器已准备，可以运行有授权 App 的工作区用例。"
+                ? "执行器已准备，可以运行授权应用的用例。"
                 : "这台设备还没有准备执行器。"}
           </p>
         </section>
@@ -903,8 +1007,9 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
         )}
         {panel === "apps" && selected && (
           <AppManagement
-            key={selected.deviceId}
-            workspace={workspace}
+            key={`${workspace}:${selected.deviceId}`}
+            workspaceId={workspace}
+            workspaceInfo={workspaceInfo}
             device={selected}
             online={online}
           />
@@ -1082,19 +1187,33 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
                 </Button>
                 <Button
                   size="sm"
-                  variant="ghost"
-                  icon={<CirclePlay size={15} strokeWidth={1.75} />}
-                  disabled={!selected || !online || recordingBusy}
+                  variant={activeRecording ? "primary" : "ghost"}
+                  icon={activeRecording
+                    ? <Square size={15} strokeWidth={1.75} />
+                    : <CirclePlay size={15} strokeWidth={1.75} />}
+                  disabled={!selected || !online || recordingBusy || Boolean(activeRecording?.stopping)}
                   disabledReason={!selected
                     ? "先选择设备"
                     : !online
                       ? "等待 Engine 连接"
-                      : recordingBusy
-                        ? "正在开始录制"
-                        : undefined}
+                      : activeRecording
+                        ? activeRecording.stopping || recordingBusy ? "正在结束录制" : undefined
+                        : !workspace
+                          ? "先选择应用"
+                          : !deviceApplications.length
+                            ? "当前应用未配置适用于这台设备的包名"
+                            : recordingBusy
+                              ? "正在开始录制"
+                              : undefined}
                   onClick={() => void beginRecording()}
                 >
-                  {recordingBusy ? "正在开始" : "开始录制"}
+                  {activeRecording
+                    ? activeRecording.stopping
+                      ? "正在停止"
+                      : activeRecording.state === "preparing"
+                        ? "停止回放"
+                        : "结束录制"
+                    : recordingAction === "start" ? "正在开始" : "开始录制"}
                 </Button>
                 <Button
                   size="sm"
@@ -1125,11 +1244,16 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
                       onSelect: () => setHarmonySigning({ mode: "executor" }),
                       disabledReason: !online ? "等待 Engine 连接" : preparingId ? "设备正在准备" : undefined,
                     }] : []),
-                    ...(selected?.platform === "harmony" && selected.kind === "physical" && harmonyAppBundle ? [{
-                      label: `导入应用签名（${harmonyAppBundle}）`,
-                      onSelect: () => setHarmonySigning({ mode: "app", bundleId: harmonyAppBundle }),
+                    ...harmonyApplications.map(app => ({
+                      label: `导入 ${app.name} 的签名（${app.packageId}）`,
+                      keywords: `${app.name} ${app.packageId}`,
+                      onSelect: () => setHarmonySigning({
+                        mode: "app",
+                        bundleId: app.packageId,
+                        applicationKey: app.key,
+                      }),
                       disabledReason: !online ? "等待 Engine 连接" : preparingId ? "设备正在准备" : undefined,
-                    }] : []),
+                    })),
                     {
                       label: "改名...",
                       onSelect: () => {
@@ -1306,10 +1430,38 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
       {groupsDrawer}
       {addDrawer}
       {detailDrawer}
+      <Dialog
+        open={recordingTargetOpen}
+        onClose={() => {
+          if (!recordingBusy) setRecordingTargetOpen(false);
+        }}
+        title="选择录制应用"
+        footer={
+          <Button size="sm" disabled={recordingBusy} onClick={() => setRecordingTargetOpen(false)}>
+            取消
+          </Button>
+        }
+      >
+        <p className="devices-note">选择这次录制归属的应用。</p>
+        <ul className="device-app-list">
+          {deviceApplications.map(app => (
+            <li key={app.key}>
+              <button
+                type="button"
+                disabled={recordingBusy}
+                onClick={() => void startRecordingFor(app)}
+              >
+                <span>{app.name}</span>
+                <small>{app.packageId}</small>
+              </button>
+            </li>
+          ))}
+        </ul>
+      </Dialog>
       {harmonySigning && selected?.platform === "harmony" && selected.kind === "physical"
-        && (harmonySigning.mode !== "app" || harmonySigning.bundleId === harmonyAppBundle) && (
+        && (harmonySigning.mode !== "app" || activeHarmonySigningApp) && (
         <HarmonySigning
-          key={`${workspace}:${selected.deviceId}:${harmonySigning.mode}:${harmonySigning.mode === "app" ? harmonySigning.bundleId : ""}`}
+          key={`${workspace}:${selected.deviceId}:${harmonySigning.mode}:${harmonySigning.mode === "app" ? `${harmonySigning.applicationKey}:${harmonySigning.bundleId}` : ""}`}
           deviceId={selected.deviceId}
           bundleId={harmonySigning.mode === "app" ? harmonySigning.bundleId : undefined}
           onClose={() => setHarmonySigning(undefined)}

@@ -8,6 +8,7 @@ import {
 import { useStudio } from "../../StudioContext";
 import type { DeviceView, RunSummary } from "../../studio-state";
 import { toast } from "../../ui";
+import { usePinnedPluginPages } from "../plugins/PluginActions";
 import type { HomeSessionsController } from "./useHomeSessions";
 import "./ask-vilox.css";
 
@@ -17,21 +18,27 @@ function platformLabel(platform: DeviceView["platform"]) {
   return "HarmonyOS";
 }
 
-function deviceReference(deviceId: string, device: DeviceView | undefined) {
-  if (!device) return `设备 ${deviceId}`;
+function deviceReference(device: DeviceView) {
   const platform = platformLabel(device.platform);
   const name = device.name.trim();
-  if (!name || name === deviceId) return `设备 ${deviceId}（${platform}）`;
-  return `设备 ${name}（${deviceId}，${platform}）`;
+  if (!name || name === device.deviceId) return `设备 ${device.deviceId}（${platform}）`;
+  return `设备 ${name}（${device.deviceId}，${platform}）`;
 }
 
-function runReference(runId: string, run: RunSummary | undefined) {
-  const title = run?.caseTitles?.[0] ?? run?.cases[0] ?? run?.kind ?? "";
-  return title ? `运行 ${runId}（${title}）` : `运行 ${runId}`;
+function runReference(run: RunSummary) {
+  const title = (run.caseTitles?.[0] ?? run.cases[0] ?? run.kind).trim();
+  return title ? `运行 ${run.runId}（${title}）` : `运行 ${run.runId}`;
+}
+
+function runHasCase(run: RunSummary, caseId: string) {
+  if (run.cases.includes(caseId)) return true;
+  const delimiter = caseId.indexOf("#");
+  return delimiter > 0 && run.cases.includes(caseId.slice(0, delimiter));
 }
 
 export function AskVilox({ controller }: { controller: HomeSessionsController }) {
   const { route, workspace, workspaceInfo, devices, runs, navigate } = useStudio();
+  const pinnedPages = usePinnedPluginPages();
 
   if (route.page === "overview" || !workspace) return null;
 
@@ -39,23 +46,30 @@ export function AskVilox({ controller }: { controller: HomeSessionsController })
   const workspaceName = workspaceInfo?.name.trim() ?? "";
   const location = `${workspaceName ? `工作区「${workspaceName}」的` : ""}「${pageLabel}」页`;
   const references: string[] = [];
+  const pinnedPage = route.page === "extensions" && route.pluginPage
+    ? pinnedPages.find(item => item.id === route.pluginPage)
+    : undefined;
 
   if ((route.page === "devices" || route.page === "network") && route.deviceId) {
     const device = devices.find(item => item.deviceId === route.deviceId);
-    references.push(deviceReference(route.deviceId, device));
+    if (device) references.push(deviceReference(device));
   }
-  if (route.page === "runs") {
-    if (route.runId) {
-      const run = runs.find(item => item.runId === route.runId);
-      references.push(runReference(route.runId, run));
+  if (route.page === "runs" && route.runId) {
+    const run = runs.find(item => item.runId === route.runId);
+    if (run) {
+      references.push(runReference(run));
+      if (route.deviceId && run.devices.includes(route.deviceId)) {
+        const device = devices.find(item => item.deviceId === route.deviceId);
+        if (device) references.push(deviceReference(device));
+      }
+      const hasCase = Boolean(route.caseId && runHasCase(run, route.caseId));
+      if (hasCase && route.caseId) references.push(`用例 ${route.caseId}`);
+      const hasCell = hasCase && Boolean(
+        route.deviceId && run.devices.includes(route.deviceId),
+      );
+      if (hasCell && route.attempt !== undefined) references.push(`第 ${route.attempt} 次尝试`);
+      if (hasCell && route.step !== undefined) references.push(`步骤 ${route.step}`);
     }
-    if (route.deviceId) {
-      const device = devices.find(item => item.deviceId === route.deviceId);
-      references.push(deviceReference(route.deviceId, device));
-    }
-    if (route.caseId) references.push(`用例 ${route.caseId}`);
-    if (route.attempt !== undefined) references.push(`第 ${route.attempt} 次尝试`);
-    if (route.step !== undefined) references.push(`步骤 ${route.step}`);
   }
   if (route.page === "cases") {
     const tabLabel = CASES_TABS[route.casesTab ?? "mine"];
@@ -64,8 +78,14 @@ export function AskVilox({ controller }: { controller: HomeSessionsController })
       : `用例 · ${tabLabel}`);
   }
   if (route.page === "extensions") {
-    const tab = route.extensionTab ?? "plugins";
-    references.push(`扩展 · ${EXTENSION_TABS[tab]}`);
+    if (pinnedPage) {
+      references.push(`插件页 ${pinnedPage.label}`);
+    } else if (route.pluginPage) {
+      references.push("插件页");
+    } else {
+      const tab = route.extensionTab ?? "plugins";
+      references.push(`扩展 · ${EXTENSION_TABS[tab]}`);
+    }
   }
   if (route.page === "settings") {
     const tab = route.settingsTab ?? "general";
@@ -75,7 +95,9 @@ export function AskVilox({ controller }: { controller: HomeSessionsController })
   const askText = references.length
     ? `帮我看看${location}，引用对象：${references.join("、")}`
     : `帮我看看${location}`;
-  const hasConversation = Boolean(controller.sessionId);
+  const hasConversation = Boolean(
+    controller.sessionId && controller.sessionWorkspaceId === workspace,
+  );
   const dedicatedCaseAsk = route.page === "cases" && (route.casesTab ?? "mine") === "mine";
 
   if (dedicatedCaseAsk && !hasConversation) return null;
@@ -91,12 +113,15 @@ export function AskVilox({ controller }: { controller: HomeSessionsController })
       toast("无法把当前页面带入首页会话", "err");
       return;
     }
-    navigate("overview");
+    navigate("overview", { workspaceId: workspace });
   }
 
   function returnToConversation() {
-    if (!controller.sessionId) return;
-    navigate("overview");
+    if (!hasConversation) return;
+    try {
+      window.sessionStorage.removeItem(`vilox:ask:${workspace}`);
+    } catch {}
+    navigate("overview", { workspaceId: workspace });
   }
 
   return (
@@ -106,7 +131,7 @@ export function AskVilox({ controller }: { controller: HomeSessionsController })
           <button
             type="button"
             className="ask-vilox-return"
-            title="不写入页面引用，返回当前对话"
+            title="返回当前工作区的原对话，不带入页面引用"
             onClick={returnToConversation}
           >
             <MessageSquare size={13} strokeWidth={1.75} aria-hidden="true" />

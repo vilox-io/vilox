@@ -457,7 +457,7 @@ export function DeviceGroups({
       >
         <p className="device-groups-confirm">
           删除「{deleteTarget?.name}
-          」？这只会移除组合，不会移除设备、工作区或运行记录。
+          」？这只会移除组合，不会移除设备、应用或运行记录。
         </p>
         {deleteError && <Banner tone="err">{deleteError}</Banner>}
       </Dialog>

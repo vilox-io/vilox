@@ -12,21 +12,13 @@ import (
 )
 
 // Decode executes one explicitly declared contribution. The selected registry
-// version and the package lease cover the entire process lifetime.
+// version covers the entire process lifetime.
 // This is a local subprocess boundary, not an OS sandbox.
 func (m Manager) Decode(ctx context.Context, id, version, decoderID string, input, configuration []byte) (Installed, map[string]any, error) {
-	var p Installed
-	var release func()
-	var err error
-	if version != "" {
-		p, release, err = m.acquireVersion(id, version, false)
-	} else {
-		p, release, err = m.Acquire(id)
-	}
+	p, err := m.verifiedVersion(id, version)
 	if err != nil {
 		return Installed{}, nil, err
 	}
-	defer release()
 	var selected *Decoder
 	for _, decoder := range p.Decoders {
 		if decoder.ID == decoderID {

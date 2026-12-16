@@ -212,6 +212,7 @@ func readCaseCatalog(root, sourceID string) (catalogScan, error) {
 			},
 			Revision:     digest,
 			Name:         name,
+			CaseAppID:    manifest.App.ID,
 			Description:  "Vilox case for " + manifest.App.ID,
 			Category:     "case",
 			Components:   components,

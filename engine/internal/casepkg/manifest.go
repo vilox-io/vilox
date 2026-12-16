@@ -38,6 +38,10 @@ func LoadManifest(packageDir string) (Manifest, error) {
 	return manifest, nil
 }
 
+func ValidApplicationID(id string) bool {
+	return id != "." && id != ".." && stableIDPattern.MatchString(id)
+}
+
 func ValidateManifest(manifest Manifest) error {
 	if manifest.SchemaVersion != 1 {
 		return invalid("CASE_MANIFEST_SCHEMA_INVALID", "")
@@ -47,6 +51,9 @@ func ValidateManifest(manifest Manifest) error {
 	}
 	if strings.TrimSpace(manifest.App.ID) == "" {
 		return invalid("CASE_APP_ID_REQUIRED", "")
+	}
+	if !ValidApplicationID(manifest.App.ID) {
+		return invalid("CASE_APP_ID_INVALID", "")
 	}
 	if len(manifest.App.Platforms) == 0 {
 		return invalid("CASE_PLATFORMS_REQUIRED", "")

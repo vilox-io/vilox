@@ -1,6 +1,6 @@
 import { StudioError } from "../../bridge";
 import type { InstalledPlugin } from "../../generated/protocol";
-import type { MarketAction, MarketCheckResult, MarketLoadResult } from "./api";
+import type { MarketAction, MarketCheckResult } from "./api";
 import type {
   MarketComponentKind,
   MarketData,
@@ -28,21 +28,32 @@ export function pluginCheck(
 }
 
 export function isEnabledInWorkspace(pkg: MarketPackageView) {
-  if (!pkg.installed) return false;
-  const selected = pkg.workspaceSelection
-    ? pkg.workspaceSelection.enabled
-    : pkg.workspaceEnabled;
-  return Boolean(selected && pkg.installedPlugin?.enabled !== false);
+  return pkg.installed && pkg.workspaceEnabled;
 }
 
-export function primaryPluginAction(pkg: MarketPackageView, check?: MarketCheckResult): MarketAction | undefined {
+export function pluginHasUpdate(
+  _pkg: MarketPackageView,
+  check?: MarketCheckResult,
+) {
+  return check?.status === "update";
+}
+
+export function primaryPluginAction(
+  pkg: MarketPackageView,
+  check?: MarketCheckResult,
+): MarketAction | undefined {
   if (!pkg.installed) return "install";
-  if (check?.status === "update") return "upgrade";
-  if (!isEnabledInWorkspace(pkg) && pkg.revision && pkg.variants.length > 0) return "install";
+  if (pluginHasUpdate(pkg, check)) return "upgrade";
+  return undefined;
 }
 
 export function hasMissingConfig(config?: PluginConfigStatus) {
   return Boolean(config && config.missingRequired.length > 0);
+}
+
+export function pluginMissingConfig(pkg: MarketPackageView) {
+  const workspace = hasMissingConfig(pkg.config);
+  return { workspace, any: workspace };
 }
 
 export function packageTargetVersion(pkg: MarketPackageView) {
@@ -57,28 +68,14 @@ export function checkIssueReason(check?: MarketCheckResult) {
     : "";
 }
 
-export function workspacePluginNotice(
-  error: NonNullable<MarketLoadResult["workspacePluginError"]>,
-) {
-  if (error.code === "PLUGIN_NOT_INSTALLED") {
-    return "当前工作区选择的插件版本尚未安装或已不可用（PLUGIN_NOT_INSTALLED）；已显示全局安装版本，可在插件市场重新安装或更新对应插件。";
-  }
-  const detail = error.message.trim() || error.code || "未知错误";
-  return `无法读取当前工作区插件精确版本：${detail}。已显示全局安装版本。`;
-}
-
-export function localUninstallError(reason: unknown) {
+export function pluginRemoveError(reason: unknown) {
   if (!(reason instanceof StudioError)) {
-    return messageOf(reason).trim() || "本机卸载失败";
+    return messageOf(reason).trim() || "移除插件失败";
   }
   const detail = reason.message.trim();
-  if (reason.code === "PLUGIN_IN_USE") {
-    const cause = detail ? `：${detail}` : "";
-    return `插件仍被工作区选择（PLUGIN_IN_USE）${cause}。请先从相关工作区移除该插件后重试。`;
-  }
-  if (reason.code === "PLUGIN_BUSY") {
-    return "插件正在被运行中的任务使用（PLUGIN_BUSY），请等待任务结束后重试。";
+  if (reason.code === "CATALOG_DEPENDENT_CASE_REQUIRES_UPDATE") {
+    return "当前工作区仍有启用用例依赖此插件，请在目录计划中更新或移除相关用例后再移除插件。";
   }
   if (detail && detail !== reason.code) return `${detail}（${reason.code}）`;
-  return detail || reason.code || "本机卸载失败";
+  return detail || reason.code || "移除插件失败";
 }

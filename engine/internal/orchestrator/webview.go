@@ -20,6 +20,9 @@ func (o *Orchestrator) SetWebViews(m *webview.Manager) { o.WebViews = m }
 func (o *Orchestrator) webScope(c *cellRun) (webview.Scope, error) {
 	owner := "run:" + c.runID
 	scope := webview.Scope{WorkspaceID: c.workspaceID, HoldID: owner, AttemptID: c.attemptID, OwnerID: owner, OwnerScope: "run", App: c.appID}
+	if configuredAppID(c.definition, c.device.Platform) != c.appID {
+		return scope, nil
+	}
 	apps, _ := c.definition.Config["app"].(map[string]any)
 	platformApp, _ := apps[c.device.Platform].(map[string]any)
 	if raw, exists := platformApp["webviewPort"]; exists {
@@ -33,7 +36,9 @@ func (o *Orchestrator) webScope(c *cellRun) (webview.Scope, error) {
 }
 
 func (o *Orchestrator) webAnchor(ctx context.Context, c *cellRun) (webview.NativeAnchor, error) {
-	observation, err := c.observeTree(ctx)
+	// WebView ownership needs the foreground identity, not an actionable
+	// UI frame. A page transition can invalidate a full tree mid-capture.
+	foreground, err := c.provider.AppContext(ctx, c.device)
 	if err != nil {
 		return webview.NativeAnchor{}, err
 	}
@@ -49,7 +54,7 @@ func (o *Orchestrator) webAnchor(ctx context.Context, c *cellRun) (webview.Nativ
 		DeviceID:         c.device.DeviceID,
 		Epoch:            c.device.Epoch,
 		SessionID:        c.device.SessionID,
-		AppContext:       observation.AppContext,
+		AppContext:       foreground,
 		StudioInstanceID: "run",
 	}, nil
 }
@@ -132,7 +137,7 @@ func (o *Orchestrator) webInputOperation(ctx context.Context, c *cellRun, operat
 		Params:          wire,
 		TimeoutMs:       remainingTimeout(stepCtx, 15*time.Second).Milliseconds(),
 	}
-	anchor, err := o.webAnchor(ctx, c)
+	anchor, err := o.webAnchor(stepCtx, c)
 	if err != nil {
 		return stepOutcome{Target: target, Err: err}
 	}

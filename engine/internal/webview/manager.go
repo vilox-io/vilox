@@ -2,13 +2,13 @@ package webview
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
 	"github.com/vilox-io/vilox/engine/contracts"
 	"github.com/vilox-io/vilox/engine/internal/digest"
 	"github.com/vilox-io/vilox/engine/internal/evidence"
 	"github.com/vilox-io/vilox/engine/internal/store"
-	"encoding/json"
-	"errors"
-	"fmt"
 	"reflect"
 	"sort"
 	"sync"
@@ -52,27 +52,23 @@ type boundContext struct {
 	order                      []string
 }
 type Manager struct {
-	evidence       *evidence.Store
-	adapters       map[string]Adapter
-	mu             sync.Mutex
-	openings       map[string]*browserOpening
-	browsers       map[string]*browserOwner
-	allBrowsers    map[*browserOwner]struct{}
-	bindings       map[string]*boundContext
+	evidence     *evidence.Store
+	adapters     map[string]Adapter
+	mu           sync.Mutex
+	openings     map[string]*browserOpening
+	openingCalls map[*browserOpening]struct{}
+	browsers     map[string]*browserOwner
+	allBrowsers  map[*browserOwner]struct{}
+	bindings     map[string]*boundContext
+	// Close markers block new producers while a close is in flight and stay
+	// only when a close failed; successful closes remove them.
 	closed         map[string]bool
 	closedAttempts map[string]bool
-	known          map[string]struct {
-		scope  Scope
-		device contracts.Device
-	}
-	shuttingDown bool
+	shuttingDown   bool
 }
 
 func New(ev *evidence.Store, adapters map[string]Adapter) *Manager {
-	return &Manager{evidence: ev, adapters: adapters, openings: map[string]*browserOpening{}, browsers: map[string]*browserOwner{}, allBrowsers: map[*browserOwner]struct{}{}, bindings: map[string]*boundContext{}, closed: map[string]bool{}, closedAttempts: map[string]bool{}, known: map[string]struct {
-		scope  Scope
-		device contracts.Device
-	}{}}
+	return &Manager{evidence: ev, adapters: adapters, openings: map[string]*browserOpening{}, openingCalls: map[*browserOpening]struct{}{}, browsers: map[string]*browserOwner{}, allBrowsers: map[*browserOwner]struct{}{}, bindings: map[string]*boundContext{}, closed: map[string]bool{}, closedAttempts: map[string]bool{}}
 }
 func ownerKey(scope Scope) string { return scope.WorkspaceID + "\x00" + scope.OwnerID }
 func browserKey(scope Scope, device string) string {
@@ -138,6 +134,9 @@ func (m *Manager) browser(ctx context.Context, s Scope, d contracts.Device, fres
 			return value, nil
 		}
 		err := m.closeBrowser(value)
+		if err == nil {
+			m.forgetClosedBrowser(value)
+		}
 		value.mu.Unlock()
 		if err != nil {
 			return nil, err
@@ -191,6 +190,20 @@ func (m *Manager) Targets(ctx context.Context, s Scope, d contracts.Device, anch
 }
 
 func (m *Manager) Bind(ctx context.Context, s Scope, d contracts.Device, anchor NativeAnchor, request BindRequest) (Binding, error) {
+	return m.bind(ctx, s, d, anchor, request, false)
+}
+
+// BindCurrent observes the page selected by target ID. The discovery listing
+// can lag same-document navigation, so read the address from the captured
+// document. Authored bindings continue to require their exact expected URL.
+func (m *Manager) BindCurrent(ctx context.Context, s Scope, d contracts.Device, anchor NativeAnchor, request BindRequest) (Binding, error) {
+	if request.TargetID == "" || request.ParentContextID != "" {
+		return Binding{}, errors.New("WEBVIEW_BINDING_INVALID")
+	}
+	return m.bind(ctx, s, d, anchor, request, true)
+}
+
+func (m *Manager) bind(ctx context.Context, s Scope, d contracts.Device, anchor NativeAnchor, request BindRequest, readCurrentURL bool) (Binding, error) {
 	if request.DebugPort != 0 {
 		if request.DebugPort < 1025 || request.DebugPort > 65535 || s.DebugPort != 0 && s.DebugPort != int(request.DebugPort) {
 			return Binding{}, errors.New("WEBVIEW_DEBUG_PORT_CONFLICT")
@@ -295,6 +308,19 @@ func (m *Manager) Bind(ctx context.Context, s Scope, d contracts.Device, anchor 
 		document, err = remoteObject(raw)
 		if err != nil {
 			return Binding{}, err
+		}
+		if readCurrentURL {
+			location, err := page.Call(ctx, "Runtime.callFunctionOn", map[string]any{
+				"objectId": document, "functionDeclaration": "function(){return this.location.href}",
+				"returnByValue": true,
+			}, false)
+			if err != nil {
+				return Binding{}, err
+			}
+			if err := remoteValue(location, &documentURL); err != nil || documentURL == "" || len(documentURL) > 16384 {
+				return Binding{}, errors.New("WEBVIEW_DOCUMENT_UNAVAILABLE")
+			}
+			request.URL = documentURL
 		}
 		documentID = store.ID("document")
 	}
@@ -558,7 +584,7 @@ func (m *Manager) closeOwner(ctx context.Context, workspace, owner, device strin
 	m.mu.Lock()
 	m.closed[key] = true
 	pending := []<-chan struct{}{}
-	for _, opening := range m.openings {
+	for opening := range m.openingCalls {
 		if opening.scope.WorkspaceID == workspace && opening.scope.OwnerID == owner && (device == "" || opening.device == device) {
 			pending = append(pending, opening.done)
 		}
@@ -575,6 +601,7 @@ func (m *Manager) closeOwner(ctx context.Context, workspace, owner, device strin
 		}
 	}
 	m.mu.Unlock()
+	sortBrowsers(browsers)
 	var failures []error
 	for _, browser := range browsers {
 		browser.mu.Lock()
@@ -591,6 +618,9 @@ func (m *Manager) closeOwner(ctx context.Context, workspace, owner, device strin
 			delete(m.bindings, id)
 		}
 	}
+	if len(failures) == 0 {
+		delete(m.closed, key)
+	}
 	m.mu.Unlock()
 	return errors.Join(failures...)
 }
@@ -603,9 +633,13 @@ func (m *Manager) Close(ctx context.Context) error {
 	m.mu.Lock()
 	m.shuttingDown = true
 	owners := map[string]struct{ workspace, owner, device string }{}
-	for _, known := range m.known {
-		key := known.scope.WorkspaceID + "\x00" + known.scope.OwnerID + "\x00" + known.device.DeviceID
-		owners[key] = struct{ workspace, owner, device string }{known.scope.WorkspaceID, known.scope.OwnerID, known.device.DeviceID}
+	for browser := range m.allBrowsers {
+		key := browser.scope.WorkspaceID + "\x00" + browser.scope.OwnerID + "\x00" + browser.device.DeviceID
+		owners[key] = struct{ workspace, owner, device string }{browser.scope.WorkspaceID, browser.scope.OwnerID, browser.device.DeviceID}
+	}
+	for opening := range m.openingCalls {
+		key := opening.scope.WorkspaceID + "\x00" + opening.scope.OwnerID + "\x00" + opening.device
+		owners[key] = struct{ workspace, owner, device string }{opening.scope.WorkspaceID, opening.scope.OwnerID, opening.device}
 	}
 	m.mu.Unlock()
 	keys := make([]string, 0, len(owners))

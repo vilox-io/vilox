@@ -31,14 +31,14 @@ func anthropicTokenUsage(raw json.RawMessage) tokenUsage {
 // limit is sent as-is; otherwise use the provider's declared model capacity.
 // This is not a task quota, and no model-name table or default invents a limit.
 // Concurrent calls share discovery until the connection settings are replaced.
-func (g *Gateway) anthropicMaxTokens(ctx context.Context, c Config) (int64, error) {
+func (g *Gateway) anthropicMaxTokens(ctx context.Context, workspace string, c Config, credential requestCredential) (int64, error) {
 	if err := ctx.Err(); err != nil {
 		return 0, err
 	}
 	if c.OutputTokenLimit != 0 {
 		return c.OutputTokenLimit, nil
 	}
-	client, err := g.httpClient(c)
+	client, err := g.httpClient(workspace, c)
 	if err != nil {
 		return 0, err
 	}
@@ -68,7 +68,7 @@ func (g *Gateway) anthropicMaxTokens(ctx context.Context, c Config) (int64, erro
 			g.models = make(map[modelKey]*modelInfo)
 		}
 		g.models[key] = info
-		go g.loadAnthropicModel(queryCtx, c, metadataURL, key, info)
+		go g.loadAnthropicModel(queryCtx, workspace, c, credential, metadataURL, key, info)
 	}
 	info.waiters++
 	g.clientsMu.Unlock()
@@ -91,9 +91,9 @@ func (g *Gateway) anthropicMaxTokens(ctx context.Context, c Config) (int64, erro
 	}
 }
 
-func (g *Gateway) loadAnthropicModel(ctx context.Context, c Config, metadataURL string, key modelKey, info *modelInfo) {
+func (g *Gateway) loadAnthropicModel(ctx context.Context, workspace string, c Config, credential requestCredential, metadataURL string, key modelKey, info *modelInfo) {
 	defer info.cancel()
-	data, err := g.requestJSON(ctx, c, http.MethodGet, metadataURL, nil, 1<<20)
+	data, err := g.requestJSON(ctx, workspace, c, credential, http.MethodGet, metadataURL, nil, 1<<20)
 	if err == nil {
 		var wire struct {
 			ID        string `json:"id"`

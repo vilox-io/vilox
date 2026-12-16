@@ -23,10 +23,13 @@ import {
   Menu,
   PageHeader,
   SegmentedControl,
+  Select,
   Skeleton,
   toast,
 } from "../ui";
 import { useStudio } from "../StudioContext";
+import { routeHash, routeTarget } from "../navigation";
+import { caseRunSelector } from "../run-submission";
 import { caseApi, type CaseCheck, type CaseDetail, type CasePlatform, type CaseSummary, type DeviceLite } from "./cases/api";
 import { platformLabel } from "../device-display";
 import { runStatus } from "../studio-state";
@@ -41,6 +44,133 @@ import { ResizeHandle, usePanelResize } from "../resizable";
 import "./cases/cases.css";
 
 type Modal = "run" | "qualify" | "record" | "ai" | "version" | "baseline" | "check";
+
+interface ScopedCase extends CaseSummary {
+  workspaceId: string;
+}
+
+interface CaseIdentity {
+  testId?: string;
+  workspaceId: string;
+  path: string;
+}
+
+interface CaseAskSnapshot {
+  workspaceId: string;
+  path: string;
+  testId: string;
+  title: string;
+  appId: string;
+  appName: string;
+  selector: string;
+}
+
+interface WorkspaceApplication {
+  id: string;
+  name: string;
+  targets?: Record<string, string>;
+}
+
+type WorkspaceWithApplications = {
+  workspaceId: string;
+  name: string;
+  apps?: Record<string, string>;
+  appId?: string;
+  applications?: WorkspaceApplication[];
+};
+
+interface CaseAppOption {
+  key: string;
+  appId: string;
+  name: string;
+  label: string;
+}
+
+const ALL_APPS = "__all_apps__";
+const ALL_PLATFORMS = "__all_platforms__";
+
+function caseKey(item: CaseIdentity) {
+  return `${item.workspaceId}\u0000${caseRunSelector(item)}`;
+}
+
+function caseAskPrompt(snapshot: CaseAskSnapshot) {
+  return [
+    "请结合当前工作区的用例源码，只针对我选中的测试解释并给出下一步建议。",
+    `工作区 ID：${snapshot.workspaceId}`,
+    `应用：${snapshot.appName}`,
+    `应用 ID：${snapshot.appId}`,
+    `用例文件：${snapshot.path}`,
+    `测试标题：${snapshot.title}`,
+    `测试 ID：${snapshot.testId}`,
+    `运行选择器：${snapshot.selector}`,
+  ].join("\n");
+}
+
+function caseReturnHash(workspaceId: string, casePath: string, caseTestId?: string) {
+  return routeHash("cases", { workspaceId, casesTab: "mine", casePath, caseTestId });
+}
+
+function replaceCaseRouteSelection(workspaceId: string, path: string, testId?: string) {
+  const route = routeTarget(window.location.hash);
+  if (route.page !== "cases" || route.casesTab === "discover") return;
+  if (route.workspaceId && route.workspaceId !== workspaceId) return;
+  const next = caseReturnHash(workspaceId, path, testId);
+  if (next !== window.location.hash) window.history.replaceState(null, "", next);
+}
+
+function workspaceAppId(workspace?: WorkspaceWithApplications) {
+  return typeof workspace?.appId === "string" ? workspace.appId.trim() : "";
+}
+
+function logicalAppKey(
+  item: Pick<CaseSummary, "appId" | "workspaceId">,
+  workspace?: WorkspaceWithApplications,
+) {
+  return item.appId?.trim()
+    || workspaceAppId(workspace)
+    || item.workspaceId?.trim()
+    || workspace?.workspaceId?.trim()
+    || "";
+}
+
+function appDefinitions(workspace?: WorkspaceWithApplications) {
+  const apps = new Map<string, { key: string; appId: string; name: string }>();
+  if (!workspace) return apps;
+  for (const app of workspace.applications ?? []) {
+    const id = app?.id?.trim();
+    if (!id) continue;
+    apps.set(id, {
+      key: id,
+      appId: id,
+      name: app?.name?.trim() || id,
+    });
+  }
+  const defaultAppId = workspaceAppId(workspace);
+  if (defaultAppId) {
+    const existing = apps.get(defaultAppId);
+    apps.set(defaultAppId, {
+      key: defaultAppId,
+      appId: defaultAppId,
+      name: existing?.name || workspace.name?.trim() || defaultAppId,
+    });
+  } else if (!apps.size) {
+    apps.set(workspace.workspaceId, {
+      key: workspace.workspaceId,
+      appId: "",
+      name: workspace.name?.trim() || "未命名应用",
+    });
+  }
+  return apps;
+}
+
+function scopedCases(items: CaseSummary[], workspaceId: string): ScopedCase[] {
+  if (!workspaceId) return [];
+  return items.flatMap(item => {
+    const owner = item.workspaceId?.trim();
+    if (owner && owner !== workspaceId) return [];
+    return [{ ...item, workspaceId }];
+  });
+}
 
 function directoryOf(path: string) {
   const parts = path.split("/").filter(Boolean);
@@ -69,7 +199,13 @@ function platformList(platforms: string[]) {
   return platforms.map(platform => platformLabel(platform)).join(" · ");
 }
 
-function draftCasePath(existing: CaseSummary[]) {
+function matchesPlatform(item: Pick<CaseSummary, "platforms">, filter: string) {
+  if (filter === ALL_PLATFORMS) return true;
+  const platforms = (item.platforms ?? []).map(platform => platform.trim()).filter(Boolean);
+  return !platforms.length || platforms.includes(filter);
+}
+
+function draftCasePath(existing: ScopedCase[]) {
   const now = new Date();
   const pad = (value: number) => String(value).padStart(2, "0");
   const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
@@ -83,20 +219,29 @@ function draftCasePath(existing: CaseSummary[]) {
 
 export default function CasesPage() {
   const studio = useStudio();
-  const { workspace, online, openRun, refreshRuns } = studio;
+  const { workspace, online, refreshRuns } = studio;
+  const currentWorkspace = studio.workspaceInfo as WorkspaceWithApplications | undefined;
   const devices = studio.devices as unknown as DeviceLite[];
   const casesTab = studio.route.casesTab ?? "mine";
+  const routePackage = studio.route.casePackage;
+  const route = routeTarget(window.location.hash);
+  const caseRoutePath = route.casePath ?? "";
+  const caseRouteTestId = route.caseTestId ?? "";
 
   function selectTab(next: "mine" | "discover") {
     studio.navigate("cases", { casesTab: next });
   }
 
-  const [cases, setCases] = useState<CaseSummary[]>([]);
+  const [cases, setCases] = useState<ScopedCase[]>([]);
   const [listLoading, setListLoading] = useState(false);
+  const [listSettled, setListSettled] = useState("");
   const [listError, setListError] = useState("");
+  const [routeNotice, setRouteNotice] = useState("");
   const [query, setQuery] = useState("");
-  const [selectedPath, setSelectedPath] = useState("");
-  const [detail, setDetail] = useState<CaseDetail>();
+  const [appFilter, setAppFilter] = useState(ALL_APPS);
+  const [platformFilter, setPlatformFilter] = useState(ALL_PLATFORMS);
+  const [selected, setSelected] = useState<CaseIdentity | null>(null);
+  const [detailRecord, setDetailRecord] = useState<{ workspaceId: string; detail: CaseDetail }>();
   const [source, setSource] = useState("");
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -112,16 +257,83 @@ export default function CasesPage() {
   const [importName, setImportName] = useState("");
   const [importPath, setImportPath] = useState("");
   const [importText, setImportText] = useState("");
+  const [importWorkspace, setImportWorkspace] = useState("");
   const [importError, setImportError] = useState("");
   const [importBusy, setImportBusy] = useState(false);
 
   const listVisit = useRef(0);
   const detailVisit = useRef(0);
+  const checkVisit = useRef(0);
+  const importVisit = useRef(0);
+  const importBusyRef = useRef(false);
+  const alive = useRef(true);
+  const listErrorRef = useRef("");
+  const handledPackageRoute = useRef("");
+  const handledCaseRoute = useRef("");
+  const selectionIntent = useRef("");
   const selectedRow = useRef<HTMLButtonElement>(null);
-  const editor = useRef({ workspace, dirty, saving });
-  editor.current = { workspace, dirty, saving };
+  const casesRef = useRef<ScopedCase[]>([]);
+  const rememberedSelection = useRef<{
+    workspaceId: string;
+    path: string;
+    testId?: string;
+    index: number;
+  } | null>(null);
+  const workspaceCases = useMemo(
+    () => cases.filter(item => item.workspaceId === workspace),
+    [cases, workspace],
+  );
+  casesRef.current = workspaceCases;
+  const currentSelected = selected && selected.workspaceId === workspace ? selected : null;
+  const selectedWorkspace = currentSelected?.workspaceId ?? "";
+  const selectedPath = currentSelected?.path ?? "";
+  const selectedKey = currentSelected ? caseKey(currentSelected) : "";
+  const selectedFileKey = selectedWorkspace && selectedPath
+    ? `${selectedWorkspace}\u0000${selectedPath}`
+    : "";
+  const detail = currentSelected
+    && detailRecord
+    && detailRecord.workspaceId === selectedWorkspace
+    && detailRecord.detail.path === selectedPath
+    ? detailRecord.detail
+    : undefined;
+  const selectedFileCases = workspaceCases.filter(item =>
+    item.workspaceId === selectedWorkspace && item.path === selectedPath
+  );
+  const selectedMatchIndex = selectedFileCases.findIndex(item => caseKey(item) === selectedKey);
+  const remembered = rememberedSelection.current;
+  const selectedFileIndex = selectedMatchIndex >= 0
+    ? selectedMatchIndex
+    : remembered?.workspaceId === selectedWorkspace && remembered?.path === selectedPath
+      ? remembered.index
+      : 0;
+  const editor = useRef({
+    workspace,
+    selectedWorkspace,
+    selectedPath,
+    selectedTestId: currentSelected?.testId,
+    selectedIndex: selectedFileIndex,
+    detailPath: detail?.path ?? "",
+    dirty,
+    saving,
+  });
+  editor.current = {
+    workspace,
+    selectedWorkspace,
+    selectedPath,
+    selectedTestId: currentSelected?.testId,
+    selectedIndex: selectedFileIndex,
+    detailPath: detail?.path ?? "",
+    dirty,
+    saving,
+  };
   const editorSource = useRef(source);
   editorSource.current = source;
+
+  useEffect(() => {
+    alive.current = true;
+    return () => { alive.current = false; };
+  }, []);
 
   useEffect(() => {
     if (!dirty && !saving) return;
@@ -134,7 +346,11 @@ export default function CasesPage() {
   }, [dirty, saving]);
 
   const saveRef = useRef<() => Promise<boolean>>(async () => true);
-  const savePromise = useRef<Promise<boolean> | null>(null);
+  const savePromise = useRef<{
+    workspaceId: string;
+    path: string;
+    promise: Promise<boolean>;
+  } | null>(null);
   const importFile = useRef<HTMLInputElement>(null);
 
   // 三栏工作台:用例列表 / 编辑器 / 属性,左右栏宽都可拖拽记忆,左栏拖到
@@ -154,73 +370,394 @@ export default function CasesPage() {
     max: 420,
     side: "right",
   });
-  const engineOffline = Boolean(workspace && !online);
+  const engineOffline = !online;
   const caseListCollapsed = leftPanel.collapsed && !engineOffline;
   const caseListWidth = engineOffline && leftPanel.collapsed
     ? 320
     : leftPanel.width;
 
-  const loadCaseList = useCallback(async (quiet = false, installedPackageId?: string) => {
-    if (workspace !== editor.current.workspace) return;
-    const visit = ++listVisit.current;
-    if (!workspace || !online) {
-      setCases([]);
-      setListError("");
-      setListLoading(false);
-      return;
+  const appOptions = useMemo<CaseAppOption[]>(() => {
+    const map = appDefinitions(currentWorkspace);
+    const defaultAppId = workspaceAppId(currentWorkspace);
+    for (const item of workspaceCases) {
+      const key = logicalAppKey(item, currentWorkspace);
+      if (!key) continue;
+      if (!map.has(key)) {
+        map.set(key, {
+          key,
+          appId: item.appId?.trim() || (defaultAppId && key === defaultAppId ? defaultAppId : ""),
+          name: item.appName?.trim() || key,
+        });
+      } else if (!map.get(key)?.name) {
+        map.set(key, {
+          key,
+          appId: item.appId?.trim() || defaultAppId,
+          name: item.appName?.trim() || key,
+        });
+      }
     }
+    if (
+      currentWorkspace
+      && !defaultAppId
+      && workspaceCases.length > 0
+      && !(currentWorkspace.applications ?? []).some(
+        app => app?.id?.trim() === currentWorkspace.workspaceId
+      )
+      && !workspaceCases.some(item =>
+        logicalAppKey(item, currentWorkspace) === currentWorkspace.workspaceId
+      )
+    ) {
+      map.delete(currentWorkspace.workspaceId);
+    }
+    const items = [...map.values()].sort((left, right) =>
+      left.name.localeCompare(right.name, "zh-CN") || left.key.localeCompare(right.key)
+    );
+    const nameCounts = new Map<string, number>();
+    for (const item of items) {
+      nameCounts.set(item.name, (nameCounts.get(item.name) ?? 0) + 1);
+    }
+    return items.map(item => ({
+      ...item,
+      label: (nameCounts.get(item.name) ?? 0) > 1 && item.appId
+        ? `${item.name} · ${item.appId}`
+        : item.name,
+    }));
+  }, [currentWorkspace, workspaceCases]);
+
+  const appLabelByKey = useMemo(
+    () => new Map(appOptions.map(item => [item.key, item.label])),
+    [appOptions],
+  );
+
+  const platformOptions = useMemo(() => {
+    const values = new Set<string>(["android", "ios", "harmony"]);
+    for (const item of workspaceCases) {
+      for (const platform of item.platforms ?? []) {
+        const value = platform.trim();
+        if (value) values.add(value);
+      }
+    }
+    return [...values];
+  }, [workspaceCases]);
+
+  const appScopedCases = useMemo(() => {
+    if (appFilter === ALL_APPS) return workspaceCases;
+    return workspaceCases.filter(item => logicalAppKey(item, currentWorkspace) === appFilter);
+  }, [appFilter, currentWorkspace, workspaceCases]);
+
+  const platformScopedCases = useMemo(
+    () => appScopedCases.filter(item => matchesPlatform(item, platformFilter)),
+    [appScopedCases, platformFilter],
+  );
+
+  const filtered = useMemo(() => {
+    const needle = query.trim().toLowerCase();
+    if (!needle) return platformScopedCases;
+    return platformScopedCases.filter(item => {
+      const appKey = logicalAppKey(item, currentWorkspace);
+      const haystack = [
+        item.path,
+        item.title,
+        item.appId,
+        item.appName,
+        appLabelByKey.get(appKey),
+        directoryOf(item.path),
+        groupLabel(directoryOf(item.path)),
+        ...(item.platforms ?? []),
+        ...(item.platforms ?? []).map(platformLabel),
+      ].filter(Boolean).join(" ").toLowerCase();
+      return haystack.includes(needle);
+    });
+  }, [appLabelByKey, currentWorkspace, platformScopedCases, query]);
+
+  const groups = useMemo(() => {
+    const byApp = new Map<string, Map<string, ScopedCase[]>>();
+    for (const item of filtered) {
+      const appKey = logicalAppKey(item, currentWorkspace);
+      const directory = directoryOf(item.path);
+      const directories = byApp.get(appKey) ?? new Map<string, ScopedCase[]>();
+      directories.set(directory, [...(directories.get(directory) ?? []), item]);
+      byApp.set(appKey, directories);
+    }
+    return [...byApp.entries()]
+      .map(([key, directories]) => ({
+        key,
+        label: appLabelByKey.get(key) || key || "未命名应用",
+        total: [...directories.values()].reduce((sum, items) => sum + items.length, 0),
+        directories: [...directories.entries()]
+          .sort(([left], [right]) => left.localeCompare(right))
+          .map(([directory, items]) => ({
+            directory,
+            label: groupLabel(directory),
+            items: [...items].sort((left, right) =>
+              left.title.localeCompare(right.title, "zh-CN") || left.path.localeCompare(right.path)
+            ),
+          })),
+      }))
+      .sort((left, right) =>
+        left.label.localeCompare(right.label, "zh-CN") || left.key.localeCompare(right.key)
+      );
+  }, [appLabelByKey, currentWorkspace, filtered]);
+
+  const loadCaseList = useCallback(async (quiet = false): Promise<ScopedCase[] | null> => {
+    const owner = workspace;
+    if (owner !== editor.current.workspace) return null;
+    const visit = ++listVisit.current;
+    if (!online || !owner) {
+      setCases([]);
+      casesRef.current = [];
+      listErrorRef.current = "";
+      setListError("");
+      setListSettled("");
+      setListLoading(false);
+      return null;
+    }
+    const current = () => visit === listVisit.current && owner === editor.current.workspace;
     if (!quiet) setListLoading(true);
+    listErrorRef.current = "";
     setListError("");
     try {
-      const value = await caseApi.list(workspace);
-      if (visit !== listVisit.current) return;
-      const items = Array.isArray(value) ? value : [];
-      setCases(items);
-      if (installedPackageId && !editor.current.dirty && !editor.current.saving) {
-        const installed = items.find(item => item.packageId === installedPackageId);
-        if (installed) setSelectedPath(installed.path);
+      const [collectedResult, filesResult] = await Promise.allSettled([
+        caseApi.list(owner, true),
+        caseApi.list(owner),
+      ]);
+      if (!current()) return null;
+      let value: CaseSummary[];
+      if (collectedResult.status === "fulfilled") {
+        const collected = Array.isArray(collectedResult.value) ? collectedResult.value : [];
+        if (filesResult.status === "fulfilled") {
+          const files = Array.isArray(filesResult.value) ? filesResult.value : [];
+          const covered = new Set(collected.map(item => item.path));
+          value = [...collected, ...files.filter(item => !covered.has(item.path))];
+        } else {
+          value = collected;
+        }
+      } else if (filesResult.status === "fulfilled") {
+        // Syntax errors must leave the source files available for editing.
+        value = Array.isArray(filesResult.value) ? filesResult.value : [];
+        const message =
+          "用例收集失败，当前仅显示源文件。"
+          + (collectedResult.reason instanceof Error ? collectedResult.reason.message : "");
+        listErrorRef.current = message;
+        setListError(message);
+      } else {
+        throw filesResult.reason;
       }
+      const items = scopedCases(value, owner);
+      casesRef.current = items;
+      setCases(items);
+      setListSettled(owner);
+      return items;
     } catch (cause) {
-      if (visit !== listVisit.current) return;
-      setListError(cause instanceof Error ? cause.message : "读取用例失败");
-      if (!quiet && !installedPackageId) setCases([]);
+      if (!current()) return null;
+      const message = cause instanceof Error ? cause.message : "读取用例失败";
+      listErrorRef.current = message;
+      setListError(message);
+      if (!quiet) {
+        casesRef.current = [];
+        setCases([]);
+      }
+      setListSettled(owner);
+      return null;
     } finally {
       if (visit === listVisit.current) setListLoading(false);
     }
-  }, [workspace, online]);
+  }, [online, workspace]);
 
   useEffect(() => {
-    void loadCaseList(false, studio.route.casePackage);
-    return () => { listVisit.current++; };
-  }, [loadCaseList, studio.route.casePackage]);
-
-  function showInstalledCase(packageId: string) {
-    if (workspace !== editor.current.workspace) return;
+    listVisit.current++;
+    detailVisit.current++;
+    checkVisit.current++;
+    importVisit.current++;
+    importBusyRef.current = false;
+    handledCaseRoute.current = "";
+    handledPackageRoute.current = "";
+    selectionIntent.current = "";
+    rememberedSelection.current = null;
+    casesRef.current = [];
+    setCases([]);
+    listErrorRef.current = "";
+    setListError("");
+    setListSettled("");
+    setRouteNotice("");
+    setListLoading(false);
     setQuery("");
-    void loadCaseList(false, packageId);
+    setAppFilter(ALL_APPS);
+    setPlatformFilter(ALL_PLATFORMS);
+    setSelected(null);
+    setDetailRecord(undefined);
+    setSource("");
+    setDirty(false);
+    setDetailLoading(false);
+    setDetailError("");
+    setSaveError("");
+    setActionError("");
+    setCheck(undefined);
+    setBaselineFile("");
+    setActiveRunId("");
+    setModal(null);
+    setImportOpen(false);
+    setImportBusy(false);
+    setImportError("");
+  }, [workspace]);
+
+  useEffect(() => {
+    void loadCaseList(false);
+    return () => { listVisit.current++; };
+  }, [loadCaseList]);
+
+  useEffect(() => {
+    if (listLoading) return;
+    if (appFilter !== ALL_APPS && !appOptions.some(item => item.key === appFilter)) {
+      setAppFilter(ALL_APPS);
+    }
+    if (platformFilter !== ALL_PLATFORMS && !platformOptions.includes(platformFilter)) {
+      setPlatformFilter(ALL_PLATFORMS);
+    }
+  }, [appFilter, appOptions, listLoading, platformFilter, platformOptions]);
+
+  async function showInstalledCase(packageId: string) {
+    const owner = editor.current.workspace;
+    if (!owner) return;
+    setQuery("");
     selectTab("mine");
+    const items = await loadCaseList(true);
+    if (!items || editor.current.workspace !== owner) return;
+    const installed = items.find(item =>
+      item.packageId === packageId && item.workspaceId === owner
+    );
+    if (installed) await revealCase(installed);
   }
 
   useEffect(() => {
     selectedRow.current?.scrollIntoView({ block: "nearest" });
-  }, [casesTab, selectedPath]);
+  }, [casesTab, selectedKey]);
 
   useEffect(() => {
-    if (!cases.length) {
-      if (!listLoading) {
-        setSelectedPath("");
-        setDetail(undefined);
+    if (!workspace || !online || listSettled !== workspace) return;
+    const routeCaseKey = caseRoutePath
+      ? `${workspace}\u0000${caseRoutePath}\u0000${caseRouteTestId}`
+      : "";
+    let skipPackage = false;
+    if (routeCaseKey) {
+      const exact = workspaceCases.find(item =>
+        item.workspaceId === workspace
+        && item.path === caseRoutePath
+        && (item.testId ?? "") === caseRouteTestId
+      );
+      if (exact) {
+        if (selectedKey === caseKey(exact)) {
+          handledCaseRoute.current = routeCaseKey;
+          setRouteNotice("");
+          skipPackage = true;
+        } else if (handledCaseRoute.current !== routeCaseKey) {
+          if (dirty || saving) return;
+          handledCaseRoute.current = routeCaseKey;
+          setRouteNotice("");
+          handledPackageRoute.current = "";
+          rememberCase(exact);
+          focusCase(exact, true);
+          replaceCaseRouteSelection(exact.workspaceId, exact.path, exact.testId);
+          setSelected({
+            workspaceId: exact.workspaceId,
+            path: exact.path,
+            testId: exact.testId,
+          });
+          return;
+        } else {
+          skipPackage = true;
+        }
+      } else {
+        if (dirty || saving) return;
+        if (handledCaseRoute.current !== routeCaseKey) {
+          handledCaseRoute.current = routeCaseKey;
+          setRouteNotice(listError
+            ? "用例收集失败，无法恢复链接中的测试，请在左侧重新选择用例。"
+            : "链接中的测试已不存在，可能已被重命名或删除，请在左侧重新选择用例。");
+          rememberedSelection.current = null;
+          setSelected(null);
+          setDetailRecord(undefined);
+          setSource("");
+          editorSource.current = "";
+          editor.current.dirty = false;
+          setDirty(false);
+        }
+        return;
+      }
+    } else {
+      handledCaseRoute.current = "";
+    }
+    if (!skipPackage) {
+      const routeKey = routePackage && workspace
+        ? `${workspace}\u0000${routePackage}`
+        : "";
+      if (!routeKey) {
+        handledPackageRoute.current = "";
+      } else if (!dirty && !saving && handledPackageRoute.current !== routeKey) {
+        const installed = workspaceCases.find(item =>
+          item.workspaceId === workspace && item.packageId === routePackage
+        );
+        if (installed) {
+          handledPackageRoute.current = routeKey;
+          setRouteNotice("");
+          rememberCase(installed);
+          focusCase(installed, true);
+          replaceCaseRouteSelection(installed.workspaceId, installed.path, installed.testId);
+          setSelected({
+            workspaceId: installed.workspaceId,
+            path: installed.path,
+            testId: installed.testId,
+          });
+          return;
+        }
+      }
+    }
+    if (!platformScopedCases.length) {
+      if (!listLoading && !dirty && !saving) {
+        rememberedSelection.current = null;
+        setSelected(null);
+        setDetailRecord(undefined);
         setSource("");
+        editorSource.current = "";
+        editor.current.dirty = false;
+        setDirty(false);
       }
       return;
     }
-    if (!cases.some(item => item.path === selectedPath)) {
-      setSelectedPath(cases[0].path);
+    if (selected && platformScopedCases.some(item => caseKey(item) === selectedKey)) return;
+    if (dirty || saving) return;
+    const next = platformScopedCases[0];
+    if (next) {
+      setRouteNotice("");
+      rememberCase(next);
+      replaceCaseRouteSelection(next.workspaceId, next.path, next.testId);
+      setSelected({ workspaceId: next.workspaceId, path: next.path, testId: next.testId });
     }
-  }, [cases, selectedPath, listLoading]);
+  }, [
+    caseRoutePath,
+    caseRouteTestId,
+    dirty,
+    listError,
+    listLoading,
+    listSettled,
+    online,
+    platformScopedCases,
+    routePackage,
+    saving,
+    selected,
+    selectedKey,
+    workspace,
+    workspaceCases,
+  ]);
 
-  const loadDetail = useCallback(async (path: string) => {
-    if (!workspace || !online || !path) return;
+  useEffect(() => {
+    if (casesTab !== "mine" || !workspace || !currentSelected) return;
+    replaceCaseRouteSelection(workspace, currentSelected.path, currentSelected.testId);
+  }, [casesTab, currentSelected, workspace]);
+
+  const loadDetail = useCallback(async (workspaceId: string, path: string) => {
+    if (!workspaceId || !online || !path) return;
+    if (workspaceId !== editor.current.workspace) return;
     const visit = ++detailVisit.current;
     setDetailLoading(true);
     setDetailError("");
@@ -228,99 +765,359 @@ export default function CasesPage() {
     setActionError("");
     setCheck(undefined);
     try {
-      const value = await caseApi.read(workspace, path);
-      if (visit !== detailVisit.current) return;
-      setDetail(value);
+      const value = await caseApi.read(workspaceId, path);
+      if (visit !== detailVisit.current || workspaceId !== editor.current.workspace) return;
+      if (
+        editor.current.selectedWorkspace === workspaceId
+        && editor.current.selectedPath === path
+        && (editor.current.dirty || editor.current.saving)
+      ) {
+        return;
+      }
+      setDetailRecord({ workspaceId, detail: value });
       setSource(value.source);
+      editorSource.current = value.source;
+      editor.current.dirty = false;
       setDirty(false);
       setBaselineFile("");
     } catch (cause) {
-      if (visit !== detailVisit.current) return;
+      if (visit !== detailVisit.current || workspaceId !== editor.current.workspace) return;
       setDetailError(cause instanceof Error ? cause.message : "读取用例失败");
-      setDetail(undefined);
+      setDetailRecord(undefined);
     } finally {
-      if (visit === detailVisit.current) setDetailLoading(false);
+      if (visit === detailVisit.current && workspaceId === editor.current.workspace) {
+        setDetailLoading(false);
+      }
     }
-  }, [workspace, online]);
+  }, [online]);
 
   useEffect(() => {
-    if (selectedPath) void loadDetail(selectedPath);
-  }, [selectedPath, loadDetail]);
+    if (selectedWorkspace && selectedPath) void loadDetail(selectedWorkspace, selectedPath);
+  }, [selectedWorkspace, selectedPath, loadDetail]);
 
   useEffect(() => {
     setActiveRunId("");
-  }, [selectedPath, workspace]);
+    checkVisit.current++;
+  }, [selectedKey]);
 
-  const summary = cases.find(item => item.path === selectedPath);
+  function focusCase(
+    item: Pick<CaseSummary, "workspaceId" | "appId" | "platforms">,
+    clearQuery = false,
+  ) {
+    if (clearQuery) setQuery("");
+    const appKey = logicalAppKey(item, currentWorkspace);
+    if (appFilter !== ALL_APPS && appFilter !== appKey) setAppFilter(ALL_APPS);
+    if (!matchesPlatform(item, platformFilter)) setPlatformFilter(ALL_PLATFORMS);
+  }
+
+  function rememberCase(
+    item: Pick<CaseIdentity, "workspaceId" | "path" | "testId">,
+    items: ScopedCase[] = casesRef.current,
+  ) {
+    if (!item.workspaceId || !item.path) return;
+    if (!item.testId) {
+      const previous = rememberedSelection.current;
+      if (
+        !previous
+        || previous.workspaceId !== item.workspaceId
+        || previous.path !== item.path
+      ) {
+        rememberedSelection.current = {
+          workspaceId: item.workspaceId,
+          path: item.path,
+          index: 0,
+        };
+      }
+      return;
+    }
+    const candidates = items.filter(candidate =>
+      candidate.workspaceId === item.workspaceId && candidate.path === item.path
+    );
+    const index = Math.max(0, candidates.findIndex(candidate => candidate.testId === item.testId));
+    rememberedSelection.current = {
+      workspaceId: item.workspaceId,
+      path: item.path,
+      testId: item.testId,
+      index,
+    };
+  }
+
+  function reconcileSelection(
+    items: ScopedCase[],
+    workspaceId: string,
+    path: string,
+    previousTestId?: string,
+    previousIndex = 0,
+  ): CaseIdentity | null {
+    const candidates = items.filter(item =>
+      item.workspaceId === workspaceId && item.path === path
+    );
+    if (!candidates.length) {
+      rememberedSelection.current = null;
+      setSelected(null);
+      setDetailRecord(undefined);
+      setSource("");
+      editorSource.current = "";
+      editor.current.dirty = false;
+      setDirty(false);
+      return null;
+    }
+    const previous = rememberedSelection.current;
+    const remembered = previous?.workspaceId === workspaceId && previous.path === path
+      ? previous
+      : null;
+    const preferredTestId = previousTestId ?? remembered?.testId;
+    const preferredIndex = previousTestId
+      ? remembered?.testId === previousTestId ? remembered.index : previousIndex
+      : remembered?.index ?? previousIndex;
+    let index = preferredTestId
+      ? candidates.findIndex(item => item.testId === preferredTestId)
+      : candidates.findIndex(item => !item.testId);
+    if (index < 0) {
+      index = Math.min(Math.max(preferredIndex, 0), candidates.length - 1);
+    }
+    const item = candidates[index];
+    const next: CaseIdentity = { workspaceId, path: item.path, testId: item.testId };
+    rememberCase(item, items);
+    if (alive.current) replaceCaseRouteSelection(next.workspaceId, next.path, next.testId);
+    setSelected(next);
+    editor.current.selectedTestId = next.testId;
+    editor.current.selectedIndex = index;
+    return next;
+  }
+
+  async function refreshCases() {
+    if (!online || !workspace || listLoading) return;
+    if (dirty || saving) {
+      await saveCurrent();
+      return;
+    }
+    const owner = workspace;
+    const target = editor.current;
+    const items = await loadCaseList(false);
+    if (!items) return;
+    if (!target.selectedWorkspace || !target.selectedPath) return;
+    if (
+      editor.current.workspace !== owner ||
+      editor.current.selectedWorkspace !== target.selectedWorkspace ||
+      editor.current.selectedPath !== target.selectedPath ||
+      editor.current.dirty ||
+      editor.current.saving
+    ) {
+      return;
+    }
+    const next = reconcileSelection(
+      items,
+      target.selectedWorkspace,
+      target.selectedPath,
+      target.selectedTestId,
+      target.selectedIndex,
+    );
+    if (
+      next
+      && !editor.current.dirty
+      && !editor.current.saving
+      && editor.current.workspace === owner
+    ) {
+      await loadDetail(target.selectedWorkspace, target.selectedPath);
+    }
+  }
+
+  const summary = workspaceCases.find(item => caseKey(item) === selectedKey);
   const lastRunId = summary?.lastRunId;
-  const runsForCase = selectedPath
-    ? studio.runs.filter(run => run.cases.includes(selectedPath))
+  const runsForCase = selectedWorkspace && selectedPath
+    ? studio.allRuns.filter(run =>
+        run.workspaceId === selectedWorkspace && run.cases.includes(selectedPath)
+      )
     : [];
   const latestRunId = (runsForCase.find(run => run.status !== "running" && run.status !== "queued") ?? runsForCase[0])?.runId ?? "";
   const visibleLastRunId = activeRunId || latestRunId || lastRunId || "";
   const baselineRunId = latestRunId || lastRunId || "";
-  const runSummary = studio.runs.find(run => run.runId === visibleLastRunId);
+  const runSummary = studio.allRuns.find(run =>
+    run.workspaceId === selectedWorkspace && run.runId === visibleLastRunId
+  );
 
   async function saveCurrent(): Promise<boolean> {
-    if (!workspace || !selectedPath || !detail || !dirty) return true;
-    if (savePromise.current) return savePromise.current;
+    const target = editor.current;
+    const pending = savePromise.current;
+    if (
+      pending
+      && pending.workspaceId === target.selectedWorkspace
+      && pending.path === target.selectedPath
+    ) {
+      const saved = await pending.promise;
+      if (!saved) return false;
+      return editor.current.dirty ? saveCurrent() : true;
+    }
+    if (
+      !target.selectedWorkspace ||
+      !target.selectedPath ||
+      target.detailPath !== target.selectedPath ||
+      !target.dirty
+    ) {
+      return true;
+    }
+    const ownerWorkspace = target.workspace;
     const operation = (async () => {
       setSaving(true);
       setSaveError("");
       try {
-        const result = await caseApi.saveSource(workspace, selectedPath, source);
-        // A later edit may have arrived while the previous save was in flight.
-        if (editorSource.current !== source) return false;
-        setSource(result.source);
-        setDetail(current => current ? result : current);
-        setDirty(false);
-        void loadCaseList(true);
-        return true;
+        for (;;) {
+          const current = editor.current;
+          if (!current.dirty) return true;
+          if (
+            current.workspace !== ownerWorkspace ||
+            !current.selectedWorkspace ||
+            !current.selectedPath ||
+            current.detailPath !== current.selectedPath
+          ) {
+            return false;
+          }
+          const workspaceId = current.selectedWorkspace;
+          const path = current.selectedPath;
+          const value = editorSource.current;
+          const result = await caseApi.saveSource(workspaceId, path, value);
+          if (
+            editor.current.workspace !== ownerWorkspace ||
+            editor.current.selectedWorkspace !== workspaceId ||
+            editor.current.selectedPath !== path
+          ) {
+            return false;
+          }
+          setDetailRecord({ workspaceId, detail: result });
+          // A later edit may have arrived while the previous save was in flight.
+          if (editorSource.current !== value) continue;
+          editorSource.current = result.source;
+          editor.current.dirty = false;
+          setSource(result.source);
+          setDirty(false);
+          const items = await loadCaseList(true);
+          if (
+            editor.current.workspace !== ownerWorkspace ||
+            editor.current.selectedWorkspace !== workspaceId ||
+            editor.current.selectedPath !== path
+          ) {
+            return false;
+          }
+          if (items) {
+            const next = reconcileSelection(
+              items,
+              workspaceId,
+              path,
+              editor.current.selectedTestId,
+              editor.current.selectedIndex,
+            );
+            if (!next) return false;
+          }
+          if (!editor.current.dirty) return true;
+        }
       } catch (cause) {
-        setSaveError(cause instanceof Error ? cause.message : "保存失败");
+        if (editor.current.workspace === ownerWorkspace) {
+          setSaveError(cause instanceof Error ? cause.message : "保存失败");
+        }
         return false;
-      } finally {
-        setSaving(false);
       }
     })();
-    savePromise.current = operation;
+    const record = {
+      workspaceId: target.selectedWorkspace,
+      path: target.selectedPath,
+      promise: operation,
+    };
+    savePromise.current = record;
     try {
       return await operation;
     } finally {
-      if (savePromise.current === operation) savePromise.current = null;
+      if (savePromise.current === record) {
+        savePromise.current = null;
+        setSaving(false);
+      }
     }
   }
   saveRef.current = saveCurrent;
 
   async function configureCaseSource() {
-    if (dirty && !(await saveCurrent())) {
+    if ((dirty || saving) && !(await saveCurrent())) {
       selectTab("mine");
       return;
     }
-    studio.navigate("extensions", { extensionTab: "sources" });
+    studio.navigate("extensions", {
+      extensionTab: "sources",
+      workspaceId: selectedWorkspace || workspace || undefined,
+    });
   }
 
   async function askVilox() {
-    if (!workspace || !detail || detail.path !== selectedPath) return;
-    const workspaceId = workspace;
+    if (
+      !selectedWorkspace
+      || !detail
+      || detail.path !== selectedPath
+      || !summary
+      || !summary.testId
+      || summary.path !== detail.path
+    ) return;
+    const workspaceId = selectedWorkspace;
     const path = detail.path;
-    const returnHash = window.location.hash;
-    if (dirty && !(await saveCurrent())) return;
-    if (workspaceId !== editor.current.workspace) return;
-    try {
-      window.sessionStorage.setItem(`vilox:ask:${workspaceId}`, JSON.stringify({
-        text: `帮我看看用例 ${path}`,
-        returnHash,
-      }));
-    } catch {
-      toast("无法把当前用例带入首页会话", "err");
+    const testId = summary.testId;
+    const appKey = logicalAppKey(summary, currentWorkspace);
+    const snapshot: CaseAskSnapshot = {
+      workspaceId,
+      path,
+      testId,
+      title: summary.title?.trim() || path.split("/").pop()?.replace(/\.vilox\.ts$/, "") || path,
+      appId: summary.appId?.trim() || workspaceAppId(currentWorkspace) || appKey,
+      appName: summary.appName?.trim()
+        || appLabelByKey.get(appKey)
+        || currentWorkspace?.name?.trim()
+        || appKey,
+      selector: caseRunSelector({ path, testId }),
+    };
+    const snapshotKey = caseKey({ workspaceId, path, testId });
+    if (selectionIntent.current && selectionIntent.current !== snapshotKey) {
+      toast("正在切换用例，请稍后重试", "info");
       return;
     }
-    studio.navigate("overview");
+    if ((dirty || saving) && !(await saveCurrent())) return;
+    if (
+      !alive.current
+      || (selectionIntent.current && selectionIntent.current !== snapshotKey)
+      || editor.current.workspace !== workspaceId
+      || editor.current.selectedWorkspace !== workspaceId
+      || editor.current.selectedPath !== path
+      || editor.current.selectedTestId !== testId
+      || editor.current.detailPath !== path
+    ) {
+      if (alive.current) toast("当前选中的测试已变化，已取消提问，请确认后重试", "err");
+      return;
+    }
+    if (listErrorRef.current) {
+      if (alive.current) toast("刷新用例列表失败，无法确认所选测试", "err");
+      return;
+    }
+    const refreshed = casesRef.current.find(item => caseKey(item) === snapshotKey);
+    if (!refreshed || refreshed.path !== path || refreshed.testId !== testId) {
+      if (alive.current) toast("当前选中的测试已变化，请确认后重试", "err");
+      return;
+    }
+    const payload = {
+      text: caseAskPrompt(snapshot),
+      returnHash: caseReturnHash(workspaceId, path, testId),
+    };
+    if (!alive.current) return;
+    try {
+      window.sessionStorage.setItem(`vilox:ask:${workspaceId}`, JSON.stringify(payload));
+    } catch {
+      if (alive.current) toast("无法把当前用例带入首页会话", "err");
+      return;
+    }
+    if (!alive.current) return;
+    replaceCaseRouteSelection(workspaceId, path, testId);
+    studio.navigate("overview", { workspaceId });
   }
 
   async function openModal(next: Modal) {
-    if (dirty && !(await saveCurrent())) return;
+    const owner = editor.current.workspace;
+    if ((dirty || saving) && !(await saveCurrent())) return;
+    if (editor.current.workspace !== owner) return;
     setModal(next);
   }
 
@@ -334,33 +1131,114 @@ export default function CasesPage() {
     return () => window.removeEventListener("keydown", keydown);
   }, []);
 
-  async function choosePath(path: string) {
-    if (path === selectedPath) return;
-    if (dirty && !(await saveCurrent())) return;
-    setSelectedPath(path);
+  async function chooseCase(item: ScopedCase) {
+    if (!item.workspaceId || caseKey(item) === selectedKey) return;
+    if (item.workspaceId !== workspace) return;
+    const owner = item.workspaceId;
+    const targetKey = caseKey(item);
+    if (dirty || saving) {
+      selectionIntent.current = targetKey;
+      if (!(await saveCurrent())) {
+        if (selectionIntent.current === targetKey) selectionIntent.current = "";
+        return;
+      }
+      if (
+        !alive.current
+        || editor.current.workspace !== owner
+        || selectionIntent.current !== targetKey
+      ) {
+        if (selectionIntent.current === targetKey) selectionIntent.current = "";
+        return;
+      }
+    }
+    if (!alive.current || editor.current.workspace !== owner) return;
+    const refreshed = casesRef.current.filter(candidate =>
+      candidate.workspaceId === owner && candidate.path === item.path
+    );
+    const resolved = item.testId
+      ? refreshed.find(candidate => candidate.testId === item.testId)
+      : refreshed.find(candidate => !candidate.testId);
+    selectionIntent.current = "";
+    if (!resolved) {
+      setRouteNotice("目标测试已不存在，可能已被重命名或删除，请在左侧重新选择用例。");
+      toast("目标测试已不存在，请重新选择", "err");
+      return;
+    }
+    setRouteNotice("");
+    rememberCase(resolved);
+    focusCase(resolved);
+    const next = {
+      workspaceId: resolved.workspaceId,
+      path: resolved.path,
+      testId: resolved.testId,
+    };
+    replaceCaseRouteSelection(next.workspaceId, next.path, next.testId);
+    setSelected(next);
+    setActiveRunId("");
+  }
+
+  async function revealCase(item: ScopedCase) {
+    focusCase(item, true);
+    await chooseCase(item);
   }
 
   async function checkCase() {
-    if (!workspace || !selectedPath || !online) return;
-    if (dirty && !(await saveCurrent())) return;
+    const owner = selectedWorkspace;
+    const path = selectedPath;
+    const ownerWorkspace = editor.current.workspace;
+    if (!owner || !path || !online || owner !== ownerWorkspace) return;
+    if ((dirty || saving) && !(await saveCurrent())) return;
+    if (
+      editor.current.workspace !== owner
+      || editor.current.selectedWorkspace !== owner
+      || editor.current.selectedPath !== path
+    ) return;
+    const visit = ++checkVisit.current;
     setModal("check");
     setCheck(undefined);
     setActionError("");
     try {
-      setCheck(await caseApi.check(workspace, selectedPath));
+      const result = await caseApi.check(owner, path);
+      if (
+        visit !== checkVisit.current
+        || editor.current.workspace !== owner
+        || editor.current.selectedWorkspace !== owner
+        || editor.current.selectedPath !== path
+      ) return;
+      setCheck(result);
     } catch (cause) {
+      if (
+        visit !== checkVisit.current
+        || editor.current.workspace !== owner
+        || editor.current.selectedWorkspace !== owner
+        || editor.current.selectedPath !== path
+      ) return;
       setActionError(cause instanceof Error ? cause.message : "检查用例失败");
     }
   }
 
   async function recordingFinished(path: string) {
-    setSelectedPath(path);
-    await loadCaseList(true);
-    await loadDetail(path);
+    const owner = editor.current.selectedWorkspace;
+    const ownerWorkspace = editor.current.workspace;
+    if (!owner || owner !== ownerWorkspace) return;
+    const items = await loadCaseList(true);
+    if (!items || editor.current.workspace !== ownerWorkspace) return;
+    const created = items?.find(item => item.path === path && item.workspaceId === owner);
+    if (created) focusCase(created, true);
+    else setQuery("");
+    const next = { workspaceId: owner, path, testId: created?.testId };
+    rememberCase(next, items);
+    if (alive.current) replaceCaseRouteSelection(next.workspaceId, next.path, next.testId);
+    setSelected(next);
+    await loadDetail(owner, path);
+    if (editor.current.workspace !== ownerWorkspace) return;
     toast("录制已写入用例", "ok");
   }
 
   function openImport() {
+    if (importBusyRef.current) return;
+    importVisit.current++;
+    setImportWorkspace(selectedWorkspace || workspace || "");
     setImportOpen(true);
     setImportName("");
     setImportPath("");
@@ -368,9 +1246,19 @@ export default function CasesPage() {
     setImportError("");
   }
 
+  function closeImport() {
+    if (importBusyRef.current) return;
+    importVisit.current++;
+    setImportOpen(false);
+  }
+
   function importDraft(draft: ExplorationDraft) {
-    if (!workspace || !online || workspace !== editor.current.workspace) return;
-    const path = draftCasePath(cases);
+    if (importBusyRef.current) return;
+    importVisit.current++;
+    const owner = editor.current.selectedWorkspace || editor.current.workspace;
+    if (!owner || !online) return;
+    const path = draftCasePath(casesRef.current.filter(item => item.workspaceId === owner));
+    setImportWorkspace(owner);
     setImportOpen(true);
     setImportName(path.split("/").pop() ?? "探索动作草稿.vilox.ts");
     setImportPath(path);
@@ -380,49 +1268,88 @@ export default function CasesPage() {
   }
 
   async function chooseImportFile(file?: File) {
-    if (!file) return;
+    if (!file || importBusyRef.current) return;
+    const owner = editor.current.workspace;
+    const visit = ++importVisit.current;
+    setImportName("");
+    setImportPath("");
+    setImportText("");
     if (!file.name.endsWith(".vilox.ts")) {
       setImportError("请选择 .vilox.ts 文件");
       return;
     }
+    let text: string;
+    try {
+      text = await file.text();
+    } catch {
+      if (visit === importVisit.current) setImportError("无法读取所选文件，请重新选择。");
+      return;
+    }
+    if (visit !== importVisit.current || editor.current.workspace !== owner) return;
     setImportName(file.name);
     setImportPath(`cases/${file.name}`);
-    setImportText(await file.text());
+    setImportText(text);
     setImportError("");
   }
 
   async function submitImport() {
-    if (!workspace || !online || !importText || importBusy) return;
+    const owner = workspace || importWorkspace || selectedWorkspace;
+    if (
+      !owner
+      || !online
+      || !importText
+      || importBusyRef.current
+      || owner !== editor.current.workspace
+    ) return;
     const path = importPath.trim();
     const segments = path.split("/");
     if (!path.endsWith(".vilox.ts") || path.startsWith("/") ||
         segments.some(segment => segment === "" || segment === "." || segment === "..")) {
-      setImportError("路径需为工作区内的 .vilox.ts 文件");
+      setImportError("路径需为应用内的 .vilox.ts 文件");
       return;
     }
-    if (cases.some(item => item.path === path)) {
+    if (casesRef.current.some(item => item.workspaceId === owner && item.path === path)) {
       setImportError("目标文件已存在，换一个路径。");
       return;
     }
+    const visit = ++importVisit.current;
+    importBusyRef.current = true;
     setImportBusy(true);
     setImportError("");
     try {
-      if (dirty && !(await saveCurrent())) {
-        setImportError("当前用例未保存，已取消导入。");
+      if ((dirty || saving) && !(await saveCurrent())) {
+        if (visit === importVisit.current && editor.current.workspace === owner) {
+          setImportError("当前用例未保存，已取消导入。");
+        }
         return;
       }
-      if (workspace !== editor.current.workspace) return;
-      await caseApi.saveSource(workspace, path, importText);
-      if (workspace !== editor.current.workspace) return;
+      if (visit !== importVisit.current || editor.current.workspace !== owner) return;
+      await caseApi.saveSource(owner, path, importText);
+      if (visit !== importVisit.current || editor.current.workspace !== owner) return;
+      const items = await loadCaseList(true);
+      if (visit !== importVisit.current || editor.current.workspace !== owner) return;
       setImportOpen(false);
-      await loadCaseList(true);
-      if (workspace !== editor.current.workspace) return;
-      setSelectedPath(path);
+      if (!items) {
+        toast("文件已保存，用例列表刷新失败", "err");
+        return;
+      }
+      const created = items?.find(item => item.path === path && item.workspaceId === owner);
+      if (created) focusCase(created, true);
+      else setQuery("");
+      const next = { workspaceId: owner, path, testId: created?.testId };
+      rememberCase(next, items);
+      if (alive.current) replaceCaseRouteSelection(next.workspaceId, next.path, next.testId);
+      setSelected(next);
       toast("用例已导入", "ok");
     } catch (cause) {
-      setImportError(cause instanceof Error ? cause.message : "导入用例失败");
+      if (visit === importVisit.current && editor.current.workspace === owner) {
+        setImportError(cause instanceof Error ? cause.message : "导入用例失败");
+      }
     } finally {
-      setImportBusy(false);
+      if (visit === importVisit.current) {
+        importBusyRef.current = false;
+        setImportBusy(false);
+      }
     }
   }
 
@@ -440,30 +1367,72 @@ export default function CasesPage() {
     toast("用例已导出", "ok");
   }
 
-  const filtered = useMemo(() => {
-    const needle = query.trim().toLowerCase();
-    if (!needle) return cases;
-    return cases.filter(item =>
-      item.path.toLowerCase().includes(needle) ||
-      item.title.toLowerCase().includes(needle)
-    );
-  }, [cases, query]);
-
-  const groups = useMemo(() => {
-    const map = new Map<string, CaseSummary[]>();
-    for (const item of filtered) {
-      const directory = directoryOf(item.path);
-      map.set(directory, [...(map.get(directory) ?? []), item]);
-    }
-    return [...map.entries()].sort(([left], [right]) => left.localeCompare(right));
-  }, [filtered]);
-
   const platforms = (summary?.platforms ?? []) as CasePlatform[];
-  const emptyWorkspace = workspace && online && !listLoading && !listError && !cases.length;
-  const canRun = Boolean(selectedPath && online && detail);
+  const selectedAppLabel = summary
+    ? appLabelByKey.get(logicalAppKey(summary, currentWorkspace)) ?? "未命名应用"
+    : "";
+  const selectedDirectoryLabel = detail ? groupLabel(directoryOf(detail.path)) : "";
+  const noCases = Boolean(workspace && online && !listLoading && !listError && !workspaceCases.length);
+  const noScopedCases = Boolean(
+    workspace && online && !listLoading && !listError
+    && workspaceCases.length > 0 && !platformScopedCases.length && !detail
+  );
+  const filtersActive = appFilter !== ALL_APPS || platformFilter !== ALL_PLATFORMS || Boolean(query.trim());
+  const clearFilters = () => {
+    setQuery("");
+    setAppFilter(ALL_APPS);
+    setPlatformFilter(ALL_PLATFORMS);
+  };
+  const importTargetLabel = selectedAppLabel
+    || currentWorkspace?.name?.trim()
+    || "当前应用";
+  const drawerScopes = modal === "qualify"
+    ? selectedFileCases.map(item => ({
+        platforms: item.platforms ?? [],
+        runtimeKinds: item.runtimeKinds ?? [],
+      }))
+    : summary
+      ? [{ platforms: summary.platforms ?? [], runtimeKinds: summary.runtimeKinds ?? [] }]
+      : [];
+  const canRun = Boolean(summary && online && detail && detail.path === selectedPath);
+  const canAsk = Boolean(
+    !listError
+    && summary?.testId
+    && summary.path === selectedPath
+    && detail
+    && detail.path === selectedPath
+  );
+  const askDisabledReason = canAsk
+    ? undefined
+    : !selectedPath
+      ? "先选择一个用例"
+      : listError
+        ? "用例收集失败，无法确定所选测试"
+        : !summary || summary.path !== selectedPath
+          ? "正在刷新用例列表"
+          : !summary.testId
+            ? "无法确定所选测试，请重新选择"
+            : "正在读取用例";
+  const runDisabledReason = !online
+    ? "引擎未连接"
+    : !selectedPath
+      ? "先选择一个用例"
+      : !summary
+        ? "正在刷新用例列表"
+        : !detail
+          ? "正在读取用例"
+          : undefined;
   const recordingSteps = detail?.path === selectedPath && detail.editable ? detail.steps : undefined;
   const runStatusValue = runSummary ? runStatus(runSummary.status) : { tone: "muted" as const, label: "未运行" };
   const lastRunTime = runSummary ? runSummary.finishedAt ?? runSummary.startedAt ?? runSummary.createdAt ?? "" : "";
+
+  function openRun(runId: string) {
+    if (!runId) return;
+    studio.navigate("runs", {
+      workspaceId: selectedWorkspace || workspace || undefined,
+      runId,
+    });
+  }
 
   return (
     <div className="case-page">
@@ -476,7 +1445,7 @@ export default function CasesPage() {
               size="sm"
               icon={<Play size={15} strokeWidth={1.75} />}
               disabled={!canRun}
-              disabledReason={!online ? "引擎未连接" : !selectedPath ? "先选择一个用例" : undefined}
+              disabledReason={runDisabledReason}
               onClick={() => void openModal("run")}
             >运行</Button>
             <Button
@@ -484,15 +1453,15 @@ export default function CasesPage() {
               size="sm"
               icon={<ShieldCheck size={15} strokeWidth={1.75} />}
               disabled={!canRun}
-              disabledReason={!online ? "引擎未连接" : !selectedPath ? "先选择一个用例" : undefined}
+              disabledReason={runDisabledReason}
               onClick={() => void openModal("qualify")}
             >验证</Button>
             <Button
               variant="secondary"
               size="sm"
               icon={<Sparkles size={15} strokeWidth={1.75} />}
-              disabled={!detail || detail.path !== selectedPath}
-              disabledReason={!selectedPath ? "先选择一个用例" : detailLoading ? "正在读取用例" : undefined}
+              disabled={!canAsk}
+              disabledReason={askDisabledReason}
               onClick={() => void askVilox()}
             >问 Vilox</Button>
             <Menu
@@ -547,24 +1516,46 @@ export default function CasesPage() {
             <input
               type="search"
               value={query}
-              placeholder="搜索用例"
-              aria-label="搜索用例"
+              placeholder={appFilter === ALL_APPS ? "搜索应用、用例或目录" : "搜索用例或目录"}
+              aria-label="搜索当前工作区的用例"
               onChange={event => setQuery(event.target.value)}
             />
+          </div>
+          <div className="case-filters">
+            <Select
+              aria-label="按应用筛选"
+              value={appFilter}
+              onChange={event => setAppFilter(event.target.value)}
+            >
+              <option value={ALL_APPS}>全部应用</option>
+              {appOptions.map(item => (
+                <option key={item.key} value={item.key}>{item.label}</option>
+              ))}
+            </Select>
+            <Select
+              aria-label="按平台筛选"
+              value={platformFilter}
+              onChange={event => setPlatformFilter(event.target.value)}
+            >
+              <option value={ALL_PLATFORMS}>全部平台</option>
+              {platformOptions.map(platform => (
+                <option key={platform} value={platform}>{platformLabel(platform)}</option>
+              ))}
+            </Select>
           </div>
           <div className="case-tree-scroll">
             {!workspace && (
               <EmptyState
                 icon={<Folder size={32} strokeWidth={1.75} />}
                 title="还没有工作区"
-                description="在左上角工作区菜单里新建一个工作区。"
+                description="先选择或新建一个工作区，再查看其中的用例。"
               />
             )}
             {workspace && !online && (
               <EmptyState
                 icon={<Folder size={32} strokeWidth={1.75} />}
                 title="引擎未连接"
-                description="连接后可浏览工作区里的用例。"
+                description="连接后可浏览当前工作区内的用例。"
               />
             )}
             {workspace && online && listLoading && <Skeleton lines={8} />}
@@ -572,46 +1563,74 @@ export default function CasesPage() {
             {workspace && online && !listLoading && !listError && !filtered.length && (
               <EmptyState
                 icon={<FileText size={32} strokeWidth={1.75} />}
-                title={query ? "没有匹配的用例" : "还没有用例"}
-                description={query ? "换一个关键词。" : "在工作区里添加 .vilox.ts 文件。"}
-                action={!query && online && workspace ? (
+                title={query
+                  ? "没有匹配的用例"
+                  : workspaceCases.length
+                    ? "当前筛选没有用例"
+                    : "还没有用例"}
+                description={query
+                  ? "换一个关键词，或清空搜索。"
+                  : workspaceCases.length
+                    ? "切换应用或平台筛选。"
+                    : "导入 .vilox.ts 用例，或从发现安装用例包。"}
+                action={filtersActive && workspaceCases.length ? (
+                  <Button size="sm" variant="secondary" onClick={clearFilters}>清除筛选</Button>
+                ) : !query && online && workspace ? (
                   <Button size="sm" variant="secondary" icon={<Upload size={16} strokeWidth={1.75} />} onClick={openImport}>
                     导入用例
                   </Button>
                 ) : undefined}
               />
             )}
-            {groups.map(([directory, items]) => (
-              <section className="case-tree-group" key={directory}>
-                <h2>{groupLabel(directory)}</h2>
-                {items.map(item => (
-                  <button
-                    type="button"
-                    key={item.path}
-                    ref={item.path === selectedPath ? selectedRow : undefined}
-                    className={"case-tree-row" + (item.path === selectedPath ? " is-selected" : "")}
-                    onClick={() => void choosePath(item.path)}
-                  >
-                    <FileText size={16} strokeWidth={1.75} />
-                    <span className="case-tree-copy">
-                      <strong title={item.title}>{item.title}</strong>
-                      <small title={platformList(item.platforms) || "通用"}>{platformList(item.platforms) || "通用"}</small>
-                    </span>
-                    {item.verified && <CheckCircle2 className="case-verified" size={15} strokeWidth={2} aria-label="已验证" />}
-                  </button>
-                ))}
-              </section>
-            ))}
+            {groups.map(group => {
+              const showAppHeading = appFilter === ALL_APPS && appOptions.length > 1;
+              const directories = group.directories.map(({ directory, label, items }) => (
+                <section className="case-tree-group" key={`${group.key}\u0000${directory}`}>
+                  <h2 title={directory}>{label}</h2>
+                  {items.map(item => {
+                    const key = caseKey(item);
+                    return (
+                      <button
+                        type="button"
+                        key={key}
+                        ref={key === selectedKey ? selectedRow : undefined}
+                        className={"case-tree-row" + (key === selectedKey ? " is-selected" : "")}
+                        onClick={() => void chooseCase(item)}
+                      >
+                        <FileText size={16} strokeWidth={1.75} />
+                        <span className="case-tree-copy">
+                          <strong title={item.title || item.path}>{item.title || item.path.split("/").pop()}</strong>
+                          <small title={platformList(item.platforms) || "通用"}>
+                            {platformList(item.platforms) || "通用"}
+                          </small>
+                        </span>
+                        {item.verified && <CheckCircle2 className="case-verified" size={15} strokeWidth={2} aria-label="已验证" />}
+                      </button>
+                    );
+                  })}
+                </section>
+              ));
+              if (!showAppHeading) return directories;
+              return (
+                <section className="case-tree-app-group" key={group.key}>
+                  <div className="case-tree-app-head">
+                    <strong title={group.label}>{group.label}</strong>
+                    <span>{group.total}</span>
+                  </div>
+                  {directories}
+                </section>
+              );
+            })}
           </div>
           <footer className="case-tree-footer">
-            <span>{filtered.length} 个用例</span>
+            <span>{filtersActive ? `${filtered.length} / ${workspaceCases.length} 个用例` : `${workspaceCases.length} 个用例`}</span>
             <button
               type="button"
               className="case-icon-button"
               aria-label="刷新用例"
               title="刷新用例"
               disabled={!online || listLoading}
-              onClick={() => void loadCaseList()}
+              onClick={() => void refreshCases()}
             >
               <RefreshCw size={16} strokeWidth={1.75} />
             </button>
@@ -622,21 +1641,30 @@ export default function CasesPage() {
         )}
 
         <section className="case-main" aria-label="用例详情">
+          {routeNotice && <p className="case-warning-text" role="alert" style={{ marginBottom: 12 }}>{routeNotice}</p>}
           {detailLoading && <Skeleton lines={12} />}
           {detailError && <p className="case-error-text" role="alert">{detailError}</p>}
-          {emptyWorkspace && (
+          {noCases && (
             <EmptyState
               icon={<FileText size={32} strokeWidth={1.75} />}
               title="从目录源安装用例"
-              description="在「发现」中浏览当前工作区可用的用例。"
+              description="在「发现」中浏览当前工作区可用的用例包，也可以导入已有用例。"
               action={<Button variant="primary" onClick={() => selectTab("discover")}>发现用例</Button>}
             />
           )}
-          {!emptyWorkspace && !listLoading && !detailLoading && !detailError && !detail && (
+          {noScopedCases && (
+            <EmptyState
+              icon={<Folder size={32} strokeWidth={1.75} />}
+              title="当前筛选没有用例"
+              description="切换应用或平台筛选，查看当前工作区中的其他用例。"
+              action={<Button variant="secondary" onClick={clearFilters}>清除筛选</Button>}
+            />
+          )}
+          {!noCases && !noScopedCases && !listLoading && !detailLoading && !detailError && !detail && (
             <EmptyState
               icon={<FileText size={32} strokeWidth={1.75} />}
               title={online ? "选择一个用例" : "连接后查看用例"}
-              description={online ? "从左侧列表选择用例查看源码。" : "连接后可浏览工作区里的用例。"}
+              description={online ? "从左侧列表选择用例查看源码。" : "连接后可浏览当前工作区内的用例。"}
             />
           )}
           {!detailLoading && detail && (
@@ -651,6 +1679,7 @@ export default function CasesPage() {
                     onClick={() => void navigator.clipboard.writeText(detail.path).then(() => toast("路径已复制", "ok"))}
                   >{detail.path}</button>
                   <div className="case-badges">
+                    {selectedAppLabel && <Badge tone="info">{selectedAppLabel}</Badge>}
                     <Badge tone={summary?.verified ? "ok" : "muted"}>{summary?.verified ? "已验证" : "未验证"}</Badge>
                     {platforms.length ? platforms.map(platform => <Badge key={platform} tone="muted">{platformLabel(platform)}</Badge>) : <Badge tone="muted">通用</Badge>}
                     <Badge tone={runStatusValue.tone}>{runStatusValue.label}</Badge>
@@ -664,10 +1693,12 @@ export default function CasesPage() {
               {actionError && <p className="case-error-text" role="alert">{actionError}</p>}
               <div className="case-detail-body">
                 <CodeView
-                  key={detail.path}
+                  key={selectedFileKey}
                   value={source}
                   ariaLabel={`${detail.path} 源码`}
                   onChange={value => {
+                    editorSource.current = value;
+                    editor.current.dirty = true;
                     setSource(value);
                     setDirty(true);
                   }}
@@ -690,7 +1721,9 @@ export default function CasesPage() {
               <section className="case-property-section">
                 <h3>属性</h3>
                 <dl className="case-property-list">
+                  <div><dt>应用</dt><dd>{selectedAppLabel || "未命名应用"}</dd></div>
                   <div><dt>平台</dt><dd>{platforms.length ? platformList(platforms) : "通用"}</dd></div>
+                  <div><dt>目录</dt><dd>{selectedDirectoryLabel}</dd></div>
                   <div><dt>状态</dt><dd>{summary?.verified ? "已验证" : "未验证"}</dd></div>
                 </dl>
               </section>
@@ -752,13 +1785,17 @@ export default function CasesPage() {
           <RunDrawer
             open={modal === "run" || modal === "qualify"}
             onClose={() => setModal(null)}
-            workspace={workspace}
+            workspace={selectedWorkspace}
             path={detail.path}
+            testId={currentSelected?.testId}
             platforms={platforms}
+            runtimeKinds={summary?.runtimeKinds ?? []}
+            scopes={drawerScopes}
             devices={devices}
             online={online}
             mode={modal === "qualify" ? "qualify" : "run"}
             onStarted={runId => {
+              if (editor.current.workspace !== selectedWorkspace) return;
               setActiveRunId(runId);
               toast(modal === "qualify" ? "验证已开始" : "运行已开始", "ok");
               void loadCaseList(true);
@@ -768,11 +1805,12 @@ export default function CasesPage() {
           <AiTaskDrawer
             open={modal === "ai"}
             onClose={() => setModal(null)}
-            workspace={workspace}
+            workspace={selectedWorkspace}
             path={detail.path}
             source={source}
             online={online}
             onStarted={() => {
+              if (editor.current.workspace !== selectedWorkspace) return;
               toast("修改任务已开始", "ok");
               void loadCaseList(true);
               void refreshRuns();
@@ -782,7 +1820,7 @@ export default function CasesPage() {
           <VersionDrawer
             open={modal === "version"}
             onClose={() => setModal(null)}
-            workspace={workspace}
+            workspace={selectedWorkspace}
             path={detail.path}
             source={source}
             online={online}
@@ -790,11 +1828,12 @@ export default function CasesPage() {
           <BaselineDialog
             open={modal === "baseline"}
             onClose={() => setModal(null)}
-            workspace={workspace}
+            workspace={selectedWorkspace}
             path={detail.path}
             runId={baselineRunId}
             online={online}
             onSaved={file => {
+              if (editor.current.workspace !== selectedWorkspace) return;
               setBaselineFile(file);
               toast("已设为基线", "ok");
             }}
@@ -802,7 +1841,7 @@ export default function CasesPage() {
           <RecordingDrawer
             open={modal === "record"}
             onClose={() => setModal(null)}
-            workspace={workspace}
+            workspace={selectedWorkspace}
             online={online}
             devices={devices}
             path={detail.path}
@@ -837,11 +1876,11 @@ export default function CasesPage() {
 
       <Dialog
         open={importOpen}
-        onClose={() => setImportOpen(false)}
+        onClose={closeImport}
         title="导入用例"
         footer={
           <>
-            <Button variant="ghost" onClick={() => setImportOpen(false)}>取消</Button>
+            <Button variant="ghost" disabled={importBusy} onClick={closeImport}>取消</Button>
             <Button
               variant="primary"
               disabled={importBusy || !importText}
@@ -866,6 +1905,7 @@ export default function CasesPage() {
               size="sm"
               variant="secondary"
               icon={<Upload size={16} strokeWidth={1.75} />}
+              disabled={importBusy}
               onClick={() => importFile.current?.click()}
             >
               选择文件
@@ -874,9 +1914,10 @@ export default function CasesPage() {
           </div>
           <Field
             label="目标路径"
-            hint="保存到工作区，例如 cases/login.vilox.ts。"
+            hint={`保存到「${importTargetLabel}」，例如 cases/login.vilox.ts。`}
           >
             <Input
+              disabled={importBusy}
               value={importPath}
               placeholder="cases/example.vilox.ts"
               onChange={event => setImportPath(event.target.value)}

@@ -22,7 +22,7 @@ import type { RunCleanupError, RunDeviceSnapshot, UINode } from "../generated/pr
 import { runUpdatedCell, type RunUpdatedCell } from "../bridge";
 import { routeHash } from "../navigation";
 import { runStatus } from "../studio-state";
-import { useStudio } from "../StudioContext";
+import { useStudio, type ApplicationRun } from "../StudioContext";
 import { uploadEngineFile } from "../engine-upload";
 import { caseApi } from "./cases/api";
 import {
@@ -93,13 +93,14 @@ import { RunLauncher } from "./RunLauncher";
 import { PluginActions } from "./plugins/PluginActions";
 import { FlowInspector } from "./mock/FlowInspector";
 import type { CaptureFlowSummary } from "./mock/rpc";
+import { listWorkspaceApplications } from "./workspace-management/app-management";
 import "../styles/runs.css";
 
 type DetailTab = "steps" | "screenshot" | "tree" | "logs" | "flows";
 
 type RunGroup = {
-  root: RunSummary;
-  children: RunSummary[];
+  root: ApplicationRun;
+  children: ApplicationRun[];
 };
 
 type MatrixRow = {
@@ -114,8 +115,55 @@ type MatrixGroup = {
   rows: MatrixRow[];
   passed: number;
   failed: number;
+  notApplicable: number;
   total: number;
 };
+
+type AppFilterOption = {
+  key: string;
+  appId: string;
+  appName: string;
+  packageIds: string[];
+};
+
+const EMPTY_CASE_INDEX = new Map<string, CaseSummary>();
+
+function runScopeKey(workspaceId: string, runId: string) {
+  return `${workspaceId}\u0000${runId}`;
+}
+
+function runIdentity(run: Pick<ApplicationRun, "workspaceId" | "runId">) {
+  return runScopeKey(run.workspaceId, run.runId);
+}
+
+function isNotApplicableCell(cell: Pick<RunCell, "status" | "reason">) {
+  return cell.status === "skipped" && runErrorCode(cell.reason ?? "") === "PLATFORM_NOT_APPLICABLE";
+}
+
+function canonicalAppScope(facts: { appId?: string; appName?: string }, apps: readonly AppFilterOption[]) {
+  const ids = (facts.appId ?? "").split(",").map(value => value.trim()).filter(Boolean);
+  if (ids.length) {
+    const scopes = ids.map(id => {
+      const byId = apps.find(app => app.appId === id);
+      if (byId) return byId.key;
+      const byPackage = apps.filter(app => app.packageIds.includes(id));
+      return byPackage.length === 1 ? byPackage[0].key : `id:${id}`;
+    });
+    const unique = [...new Set(scopes)].sort();
+    return unique.length === 1 ? unique[0] : `ids:${unique.join(",")}`;
+  }
+  const name = (facts.appName ?? "").trim();
+  if (!name) return "";
+  const byName = apps.filter(app => app.appName === name);
+  return byName.length === 1 ? byName[0].key : `name:${name}`;
+}
+
+function runMatchesApp(run: ApplicationRun, app: AppFilterOption, apps: readonly AppFilterOption[]) {
+  const scopes = run.appIds?.length
+    ? run.appIds.map(appId => canonicalAppScope({ appId }, apps))
+    : (run.appName || "").split(" · ").filter(Boolean).map(appName => canonicalAppScope({ appName }, apps));
+  return scopes.includes(app.key);
+}
 
 function formatWhen(value?: string) {
   if (!value) return "—";
@@ -236,19 +284,22 @@ function summaryTitle(titles: string[]) {
   return `${titles[0]} 等 ${titles.length} 个用例`;
 }
 
-function groupsOf(runs: RunSummary[]) {
-  const byId = new Map(runs.map(run => [run.runId, run]));
+function groupsOf(runs: ApplicationRun[]) {
+  const byId = new Map(runs.map(run => [runIdentity(run), run]));
   const groups = new Map<string, RunGroup>();
   for (const run of runs) {
     let root = run;
     const seen = new Set<string>();
-    while (root.rerunOf && byId.has(root.rerunOf) && !seen.has(root.runId)) {
-      seen.add(root.runId);
-      root = byId.get(root.rerunOf)!;
+    while (root.rerunOf) {
+      const parentKey = runScopeKey(root.workspaceId, root.rerunOf);
+      if (!byId.has(parentKey) || seen.has(runIdentity(root))) break;
+      seen.add(runIdentity(root));
+      root = byId.get(parentKey)!;
     }
-    const group = groups.get(root.runId) ?? { root, children: [] };
-    if (run.runId !== root.runId) group.children.push(run);
-    groups.set(root.runId, group);
+    const rootKey = runIdentity(root);
+    const group = groups.get(rootKey) ?? { root, children: [] };
+    if (runIdentity(run) !== rootKey) group.children.push(run);
+    groups.set(rootKey, group);
   }
   return [...groups.values()]
     .map(group => ({
@@ -259,9 +310,10 @@ function groupsOf(runs: RunSummary[]) {
       Math.max(activityTime(a.root), ...a.children.map(activityTime)));
 }
 
-function groupRootId(runId: string, groups: RunGroup[]) {
-  return groups.find(group => group.root.runId === runId || group.children.some(run => run.runId === runId))
-    ?.root.runId ?? "";
+function groupRootId(runKey: string, groups: RunGroup[]) {
+  const group = groups.find(item =>
+    runIdentity(item.root) === runKey || item.children.some(run => runIdentity(run) === runKey));
+  return group ? runIdentity(group.root) : "";
 }
 
 function caseTitle(caseId: string, caseIndex: Map<string, CaseSummary>) {
@@ -280,10 +332,11 @@ function runCaseTitle(run: RunPlan | undefined, caseId: string, caseIndex: Map<s
     : caseTitle(caseId, caseIndex);
 }
 
-function askViloxPrompt(workspace: string, runId: string, cell: RunCell, step: RunStep) {
+function askViloxPrompt(workspace: string, appName: string, runId: string, cell: RunCell, step: RunStep) {
   return [
-    "请结合当前工作区的运行记录，解释我选中的步骤并给出下一步建议。",
+    "请结合当前应用的运行记录，解释我选中的步骤并给出下一步建议。",
     `工作区 ID：${workspace}`,
+    `应用：${appName || "当前应用"}`,
     `运行 ID：${runId}`,
     `用例 ID：${cell.caseId}`,
     `设备 ID：${cell.deviceId}`,
@@ -489,12 +542,16 @@ function RunHistory({
   onManage,
   groups,
   selectedRunId,
+  selectedWorkspaceId,
   onSelect,
   caseIndex,
   loading,
   error,
   query,
   setQuery,
+  appFilter,
+  setAppFilter,
+  appOptions,
   onNew,
   canCreate,
   emptyDescription,
@@ -502,17 +559,22 @@ function RunHistory({
   onManage: () => void;
   groups: RunGroup[];
   selectedRunId: string;
-  onSelect: (runId: string) => void;
+  selectedWorkspaceId: string;
+  onSelect: (run: ApplicationRun) => void;
   caseIndex: Map<string, CaseSummary>;
   loading: boolean;
   error: string;
   query: string;
   setQuery: (value: string) => void;
+  appFilter: string;
+  setAppFilter: (value: string) => void;
+  appOptions: AppFilterOption[];
   onNew: () => void;
   canCreate: boolean;
   emptyDescription: string;
 }) {
-  const selectedRoot = groupRootId(selectedRunId, groups);
+  const selectedKey = selectedRunId ? runScopeKey(selectedWorkspaceId, selectedRunId) : "";
+  const selectedRoot = groupRootId(selectedKey, groups);
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set(selectedRoot ? [selectedRoot] : []));
   useEffect(() => {
     if (!selectedRoot) return;
@@ -525,16 +587,28 @@ function RunHistory({
         <Button size="sm" variant="ghost" onClick={onManage} aria-label="管理运行记录">管理</Button>
         <span className="s4-pane-count">{groups.reduce((total, group) => total + group.children.length + 1, 0)}</span>
       </div>
-      <div className="s4-history-search">
+      <div className="s4-history-search" style={{ display: "grid", gap: "var(--s2)" }}>
         <label className="s4-search">
           <Search size={14} strokeWidth={1.75} aria-hidden="true" />
           <input
             value={query}
             onChange={event => setQuery(event.target.value)}
-            placeholder="搜索用例或运行"
-            aria-label="搜索运行"
+            placeholder="搜索用例、应用或运行"
+            aria-label="搜索所有应用的运行"
           />
         </label>
+        {appOptions.length > 0 && (
+          <select
+            value={appFilter}
+            aria-label="按应用筛选运行"
+            onChange={event => setAppFilter(event.target.value)}
+          >
+            <option value="all">全部应用</option>
+            {appOptions.map(item => (
+              <option key={item.key} value={item.key}>{item.appName}</option>
+            ))}
+          </select>
+        )}
       </div>
       <div className="s4-runs-scroll s4-history-scroll">
         {loading && !groups.length ? (
@@ -543,12 +617,21 @@ function RunHistory({
           <p className="s4-inline-error s4-pane-pad" role="alert">{error}</p>
         ) : !groups.length ? (
           <EmptyState
-            title={query ? "没有匹配的运行" : canCreate ? "还没有运行" : "运行记录暂不可用"}
-            description={query ? "换一个用例名或运行 ID 试试。" : emptyDescription}
+            title={query
+              ? "没有匹配的运行"
+              : appFilter !== "all"
+                ? "这个应用还没有运行"
+                : canCreate ? "还没有运行" : "运行记录暂不可用"}
+            description={query
+              ? "换一个应用名、用例名或运行 ID 试试。"
+              : appFilter !== "all"
+                ? "切换到全部应用，或为这个应用开始第一次运行。"
+                : emptyDescription}
             action={query || !canCreate ? undefined : <Button variant="secondary" size="sm" icon={<Plus size={16} strokeWidth={1.75} />} onClick={onNew}>新建运行</Button>}
           />
         ) : groups.map(group => {
-          const open = expanded.has(group.root.runId);
+          const rootKey = runIdentity(group.root);
+          const open = expanded.has(rootKey);
           const titles = runTitles(group.root, caseIndex);
           const children = group.children;
           const resolution = rerunResolution(group.root);
@@ -556,12 +639,12 @@ function RunHistory({
           const recoveredLabel = recoveredRerunLabel(group.root);
           const originalLabel = originalFailureLabel(group.root);
           return (
-            <div className="s4-history-group" key={group.root.runId}>
+            <div className="s4-history-group" key={rootKey}>
               <div className="s4-history-row-wrap">
                 <button
                   type="button"
-                  className={"s4-history-row" + (selectedRunId === group.root.runId ? " is-selected" : "")}
-                  onClick={() => onSelect(group.root.runId)}
+                  className={"s4-history-row" + (selectedKey === rootKey ? " is-selected" : "")}
+                  onClick={() => onSelect(group.root)}
                 >
                   <div className="s4-history-row-top">
                     <span style={{ display: "inline-flex", alignItems: "center", gap: "var(--s1)", minWidth: 0 }}>
@@ -581,6 +664,8 @@ function RunHistory({
                     <CleanupMarker errors={group.root.cleanupErrors} />
                   </span>
                   <span className="s4-history-meta" title={`${runKindLabel(group.root.kind)} · ${formatDuration(runDuration(group.root))}`}>
+                    {group.root.appName || "未命名应用"}
+                    {" · "}
                     {runKindLabel(group.root.kind)}
                     {" · "}
                     {formatDuration(runDuration(group.root))}
@@ -596,8 +681,8 @@ function RunHistory({
                     aria-expanded={open}
                     onClick={() => setExpanded(current => {
                       const next = new Set(current);
-                      if (next.has(group.root.runId)) next.delete(group.root.runId);
-                      else next.add(group.root.runId);
+                      if (next.has(rootKey)) next.delete(rootKey);
+                      else next.add(rootKey);
                       return next;
                     })}
                   >
@@ -608,9 +693,9 @@ function RunHistory({
               {open && children.map(child => (
                 <button
                   type="button"
-                  className={"s4-history-row s4-history-child" + (selectedRunId === child.runId ? " is-selected" : "")}
-                  key={child.runId}
-                  onClick={() => onSelect(child.runId)}
+                  className={"s4-history-row s4-history-child" + (selectedKey === runIdentity(child) ? " is-selected" : "")}
+                  key={runIdentity(child)}
+                  onClick={() => onSelect(child)}
                 >
                   <div className="s4-history-row-top">
                     <RunStatusBadge status={child.status} label={runPhaseLabel(child)} dot />
@@ -621,7 +706,11 @@ function RunHistory({
                     {child.evidenceIncomplete && <Badge tone="warn">缺证</Badge>}
                     <CleanupMarker errors={child.cleanupErrors} />
                   </span>
-                  <span className="s4-history-meta">{formatDuration(runDuration(child))}</span>
+                  <span className="s4-history-meta">
+                    {child.appName || group.root.appName || "未命名应用"}
+                    {" · "}
+                    {formatDuration(runDuration(child))}
+                  </span>
                 </button>
               ))}
             </div>
@@ -669,17 +758,22 @@ function ResultMatrix({
       const groupRows = byPath.get(path)!;
       let passed = 0;
       let failed = 0;
+      let notApplicable = 0;
       let total = 0;
       for (const row of groupRows) {
         for (const deviceId of deviceIds) {
           const cell = row.cells[deviceId];
           if (!cell) continue;
+          if (isNotApplicableCell(cell)) {
+            notApplicable += 1;
+            continue;
+          }
           total += 1;
           if (cell.status === "passed") passed += 1;
           if (cell.status === "failed") failed += 1;
         }
       }
-      return { path, rows: groupRows, passed, failed, total };
+      return { path, rows: groupRows, passed, failed, notApplicable, total };
     });
   }, [rows, deviceIds]);
 
@@ -725,7 +819,11 @@ function ResultMatrix({
                   : <ChevronDown size={14} strokeWidth={1.75} />}
                 <strong title={group.path}>{group.path}</strong>
                 <span className="s4-matrix-group-stats">
-                  {group.passed}/{group.total} 通过{group.failed ? ` · ${group.failed} 失败` : ""}
+                  {[
+                    group.total > 0 ? `${group.passed}/${group.total} 通过` : "",
+                    group.failed ? `${group.failed} 失败` : "",
+                    group.notApplicable ? `${group.notApplicable} 不适用` : "",
+                  ].filter(Boolean).join(" · ")}
                 </span>
               </button>
               <button
@@ -758,7 +856,12 @@ function ResultMatrix({
                         className={"s4-matrix-cell is-" + cell.status + (selectedKey === cellKey(cell.caseId, cell.deviceId) ? " is-selected" : "")}
                         onClick={() => onSelect(cell)}
                       >
-                        <RunStatusBadge status={cell.status} reason={cell.reason} dot />
+                        <RunStatusBadge
+                          status={cell.status}
+                          reason={cell.reason}
+                          label={isNotApplicableCell(cell) ? "不适用" : undefined}
+                          dot
+                        />
                         {(cell.attempts ?? 0) > 1
                           ? <span>{cell.passedAttempts ?? 0}/{cell.attempts} 通过</span>
                           : <span>{cell.aiTiming?.inFlight ? "等待 AI" : cellDurationLabel(cell)}</span>}
@@ -956,8 +1059,11 @@ function RunReason({
 }) {
   const reason = cell.reason;
   if (!reason) return null;
-  const snapshotDevice = devices.find(device => device.deviceId === cell.deviceId);
   const code = runErrorCode(reason);
+  if (isNotApplicableCell(cell)) {
+    return <p className="s4-detail-reason">当前平台不适用此用例，不计入失败或通过。</p>;
+  }
+  const snapshotDevice = devices.find(device => device.deviceId === cell.deviceId);
   const signing = snapshotDevice?.platform === "harmony" && snapshotDevice.kind === "physical"
     && (code === "HARMONY_SIGNING_CERT_PROFILE_MISMATCH" || code === "HARMONY_SIGNING_PROFILE_NOT_CONFIGURED");
   const title = signing ? "HarmonyOS 签名诊断" : "iPhone 故障诊断";
@@ -1008,6 +1114,7 @@ function RunReason({
 
 function RunDetail({
   workspace,
+  appName,
   run,
   cell,
   devices,
@@ -1023,6 +1130,7 @@ function RunDetail({
   open = true,
 }: {
   workspace: string;
+  appName: string;
   run: RunPlan;
   cell: RunCell;
   devices: readonly RunDeviceSnapshot[];
@@ -1092,7 +1200,7 @@ function RunDetail({
   function askVilox() {
     if (!selectedStep) return;
     const payload = {
-      text: askViloxPrompt(workspace, run.runId, cell, selectedStep),
+      text: askViloxPrompt(workspace, appName, run.runId, cell, selectedStep),
       returnHash: routeHash("runs", {
         workspaceId: workspace,
         runId: run.runId,
@@ -1108,7 +1216,7 @@ function RunDetail({
       toast("无法保存问 Vilox 的步骤引用", "err");
       return;
     }
-    navigate("overview");
+    navigate("overview", { workspaceId: workspace });
   }
   return (
     <>
@@ -1118,7 +1226,11 @@ function RunDetail({
       >
       <div className="s4-pane-head">
         <span className="s4-pane-title">详情</span>
-        <RunStatusBadge status={cell.status} reason={cell.reason} />
+        <RunStatusBadge
+          status={cell.status}
+          reason={cell.reason}
+          label={isNotApplicableCell(cell) ? "不适用" : undefined}
+        />
         <button
           type="button"
           className="s4-detail-close"
@@ -1167,6 +1279,7 @@ function RunDetail({
             </div>
           </div>
           <p>
+            {appName ? `${appName} · ` : ""}
             {deviceName(cell.deviceId, devices)}
             {" · "}
             {cellDurationLabel(cell)}
@@ -1334,29 +1447,115 @@ export default function RunsPage() {
     route,
     reconnect,
     subscribeEngineEvents,
-    setPage,
     navigate,
     devices,
     devicesStatus,
     refreshDevices,
+    workspaces,
+    refreshRuns,
   } = useStudio();
-  const [runs, setRuns] = useState<RunSummary[]>([]);
-  const finishedRuns = useMemo(() => runs.filter(run => !isRunActive(run.status)), [runs]);
-  const [caseIndex, setCaseIndex] = useState<Map<string, CaseSummary>>(new Map());
-  const [selectedRunId, setSelectedRunId] = useState("");
-  const [selection, setSelection] = useState<{ runId: string; key: string; attempt?: number }>();
-  const selectedCellKey = selection?.runId === selectedRunId ? selection.key : "";
-  const selectedCellAttempt = selection?.runId === selectedRunId ? selection.attempt : undefined;
+  const [runs, setRuns] = useState<ApplicationRun[]>([]);
+  const sortedRuns = useMemo(
+    () => {
+      const unique = new Map<string, ApplicationRun>();
+      for (const run of runs) {
+        if (workspace && run.workspaceId !== workspace) continue;
+        const key = runIdentity(run);
+        if (!unique.has(key)) unique.set(key, run);
+      }
+      return [...unique.values()].sort((left, right) => activityTime(right) - activityTime(left));
+    },
+    [runs, workspace],
+  );
+  const finishedRuns = useMemo(
+    () => sortedRuns.filter(run => !isRunActive(run.status)),
+    [sortedRuns],
+  );
+  const appOptions = useMemo(() => {
+    const apps = new Map<string, AppFilterOption>();
+    const add = (appId: string, appName: string, packageIds: string[] = []) => {
+      const key = appId ? `id:${appId}` : `name:${appName}`;
+      if (!apps.has(key)) {
+        apps.set(key, { key, appId, appName: appName || "未命名应用", packageIds });
+      }
+    };
+    if (workspaceInfo) {
+      for (const app of listWorkspaceApplications(workspaceInfo)) {
+        add(app.id, app.name, [...new Set(Object.values(app.targets).map(value => value.trim()).filter(Boolean))]);
+      }
+    }
+    for (const run of sortedRuns) {
+      const ids = (run.appIds ?? []).map(id => id.trim()).filter(Boolean);
+      const names = (run.appName || "").split(" · ").filter(Boolean);
+      if (ids.length) {
+        ids.forEach((id, index) => {
+          const existing = canonicalAppScope({ appId: id }, [...apps.values()]);
+          if (apps.has(existing)) return;
+          add(id, names.length === ids.length ? names[index] : names[0] || "未命名应用");
+        });
+      } else {
+        const fallbackNames = names.length ? names : [workspaceInfo?.name || "未命名应用"];
+        for (const fallbackName of fallbackNames) {
+          const existing = canonicalAppScope({ appName: fallbackName }, [...apps.values()]);
+          if (!apps.has(existing)) {
+            add("", fallbackName);
+          }
+        }
+      }
+    }
+    return [...apps.values()]
+      .sort((left, right) => left.appName.localeCompare(right.appName, "zh-Hans-CN"));
+  }, [workspaceInfo, sortedRuns]);
+  const [caseIndexState, setCaseIndexState] = useState<{
+    workspaceId: string;
+    index: Map<string, CaseSummary>;
+  }>(() => ({ workspaceId: "", index: EMPTY_CASE_INDEX }));
+  const [selectedRunId, setSelectedRunId] = useState(() =>
+    route.runId && workspace && (!route.workspaceId || route.workspaceId === workspace) ? route.runId : "");
+  const [selectedWorkspaceId, setSelectedWorkspaceId] = useState(route.workspaceId || workspace);
+  const selectedSummary = useMemo(() => {
+    if (!selectedRunId) return undefined;
+    return sortedRuns.find(run =>
+      run.runId === selectedRunId && (!selectedWorkspaceId || run.workspaceId === selectedWorkspaceId));
+  }, [sortedRuns, selectedRunId, selectedWorkspaceId]);
+  const routeWorkspaceId = route.runId && (!route.workspaceId || route.workspaceId === workspace)
+    ? route.workspaceId || workspace
+    : "";
+  const detailWorkspace = selectedSummary?.workspaceId
+    || routeWorkspaceId
+    || (selectedWorkspaceId === workspace ? selectedWorkspaceId : workspace)
+    || workspace;
+  const caseWorkspaceId = detailWorkspace || workspace;
+  const caseIndex = caseIndexState.workspaceId === caseWorkspaceId
+    ? caseIndexState.index
+    : EMPTY_CASE_INDEX;
+  const detailWorkspaceInfo = workspaces.find(item => item.workspaceId === detailWorkspace)
+    ?? (detailWorkspace === workspace ? workspaceInfo : undefined);
+  const detailAppName = selectedSummary?.appName || detailWorkspaceInfo?.name || "未命名应用";
+  const [selection, setSelection] = useState<{
+    workspaceId: string;
+    runId: string;
+    key: string;
+    attempt?: number;
+  }>();
+  const selectionMatches = selection?.workspaceId === detailWorkspace && selection.runId === selectedRunId;
+  const selectedCellKey = selectionMatches ? selection.key : "";
+  const selectedCellAttempt = selectionMatches ? selection.attempt : undefined;
   const [detailHidden, setDetailHidden] = useState(false);
-  const [loaded, setLoaded] = useState<RunGet | null>(null);
+  const loadedKey = detailWorkspace && selectedRunId ? runScopeKey(detailWorkspace, selectedRunId) : "";
+  const [loadedState, setLoadedState] = useState<{ key: string; value: RunGet } | null>(null);
+  const loaded = loadedState?.key === loadedKey ? loadedState.value : null;
+  const [listReady, setListReady] = useState(false);
   const [listLoading, setListLoading] = useState(false);
   const [listError, setListError] = useState("");
   const [detailLoading, setDetailLoading] = useState(false);
-  const [detailError, setDetailError] = useState("");
+  const [detailErrorState, setDetailErrorState] = useState<{ key: string; message: string } | null>(null);
+  const detailError = detailErrorState?.key === loadedKey ? detailErrorState.message : "";
   const [refreshKey, setRefreshKey] = useState(0);
   const [detailRefreshKey, setDetailRefreshKey] = useState(0);
   const [query, setQuery] = useState("");
-  const [managementWorkspace, setManagementWorkspace] = useState("");
+  const [appFilter, setAppFilter] = useState("all");
+  const [managementOpen, setManagementOpen] = useState(false);
   const [launcherOpen, setLauncherOpen] = useState(false);
   const [compareOpen, setCompareOpen] = useState(false);
   const [trendsOpen, setTrendsOpen] = useState(false);
@@ -1377,53 +1576,142 @@ export default function RunsPage() {
   const [sourceText, setSourceText] = useState("");
   const [sourceLoading, setSourceLoading] = useState(false);
   const [sourceError, setSourceError] = useState("");
-  const appliedRouteTarget = useRef("");
   const appliedRouteCell = useRef("");
+  const appliedInvalidRoute = useRef("");
   const historyEventTimer = useRef<number | undefined>(undefined);
   const detailEventTimer = useRef<number | undefined>(undefined);
   const selectedRunIdRef = useRef("");
+  const selectedWorkspaceIdRef = useRef("");
+  const previousWorkspace = useRef(workspace);
+  const defaultSelectionDone = useRef(Boolean(
+    route.runId && (!route.workspaceId || route.workspaceId === workspace),
+  ));
 
   selectedRunIdRef.current = selectedRunId;
-  const routeTargetKey = route.runId && (!route.workspaceId || route.workspaceId === workspace)
-    ? JSON.stringify([workspace, route.runId, route.deviceId, route.caseId ?? "", route.attempt ?? null])
+  selectedWorkspaceIdRef.current = detailWorkspace;
+  const routeTargetKey = route.runId && (!route.workspaceId || route.workspaceId === detailWorkspace)
+    ? JSON.stringify([detailWorkspace, route.runId, route.deviceId, route.caseId ?? "", route.attempt ?? null])
     : "";
 
   useEffect(() => {
-    appliedRouteTarget.current = "";
-    appliedRouteCell.current = "";
-    setRuns([]);
+    if (previousWorkspace.current === workspace) return;
+    previousWorkspace.current = workspace;
+    defaultSelectionDone.current = false;
     setSelectedRunId("");
+    setSelectedWorkspaceId(workspace);
     setSelection(undefined);
+    setDetailHidden(false);
+    setAppFilter("all");
+    setManagementOpen(false);
     setCompareOpen(false);
     setTrendsOpen(false);
-    setDetailHidden(false);
-    setLoaded(null);
-    setListError("");
-    setDetailError("");
-    setSourcePath("");
-    setSourceRunId("");
-    setSourceMode("execution");
-    setSourceText("");
-    setSourceError("");
+    setTimingOpen(false);
+    setCancelOpen(false);
     setDeviceMapOpen(false);
     setDeviceMapDraft({});
   }, [workspace]);
 
   useEffect(() => {
-    if (!sourcePath || !workspace || !online) return;
+    if (appFilter !== "all" && !appOptions.some(item => item.key === appFilter)) {
+      setAppFilter("all");
+    }
+  }, [appFilter, appOptions]);
+
+  useEffect(() => {
+    if (!route.runId) {
+      appliedInvalidRoute.current = "";
+      return;
+    }
+    if (!workspace || (route.workspaceId && route.workspaceId !== workspace)) return;
+    const match = sortedRuns.find(run => run.runId === route.runId && run.workspaceId === workspace);
+    if (match) appliedInvalidRoute.current = "";
+    const routeKey = runScopeKey(workspace, route.runId);
+    if (!match && !listReady) {
+      if (appliedInvalidRoute.current === routeKey) return;
+      if (selectedRunId === route.runId && selectedWorkspaceId === workspace) return;
+      setSelectedRunId(route.runId);
+      setSelectedWorkspaceId(workspace);
+      setSelection(undefined);
+      setDetailHidden(false);
+      return;
+    }
+    const target = match ?? (listReady ? sortedRuns[0] : undefined);
+    if (!target) {
+      if (listReady && selectedRunId) {
+        setSelectedRunId("");
+        setSelectedWorkspaceId(workspace);
+        setSelection(undefined);
+      }
+      return;
+    }
+    if (!match && appliedInvalidRoute.current === routeKey
+      && selectedRunId === target.runId && selectedWorkspaceId === target.workspaceId) return;
+    if (!match) appliedInvalidRoute.current = routeKey;
+    if (selectedRunId === target.runId && selectedWorkspaceId === target.workspaceId) return;
+    setSelectedRunId(target.runId);
+    setSelectedWorkspaceId(target.workspaceId);
+    setSelection(undefined);
+    setDetailHidden(false);
+  }, [route.runId, route.workspaceId, workspace, selectedRunId, selectedWorkspaceId, sortedRuns, listReady]);
+
+  useEffect(() => {
+    if (defaultSelectionDone.current || !online || selectedRunId || !sortedRuns.length) return;
+    defaultSelectionDone.current = true;
+    const newest = sortedRuns[0];
+    setSelectedRunId(newest.runId);
+    setSelectedWorkspaceId(newest.workspaceId);
+    setSelection(undefined);
+    setDetailHidden(false);
+  }, [online, selectedRunId, sortedRuns]);
+
+  useEffect(() => {
+    if (!online || !workspace) {
+      setRuns([]);
+      setListReady(false);
+      setListLoading(false);
+      setListError("");
+      return;
+    }
+    let active = true;
+    setListLoading(true);
+    setListError("");
+    setListReady(false);
+    void listRuns(workspace)
+      .then(values => {
+        if (!active) return;
+        setRuns(values.map(run => ({
+          ...run,
+          workspaceId: workspace,
+          appName: run.appName || workspaceInfo?.name || "",
+        })));
+        setListReady(true);
+      })
+      .catch(reason => {
+        if (active) setListError(reason instanceof Error ? reason.message : "运行列表读取失败");
+      })
+      .finally(() => {
+        if (active) setListLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [online, workspace, workspaceInfo?.name, refreshKey]);
+
+  useEffect(() => {
+    if (!sourcePath || !detailWorkspace || !online) return;
     let active = true;
     setSourceLoading(true);
     setSourceError("");
     setSourceText("");
     const readSource = sourceMode === "execution"
-      ? readEngineText(workspace, `runs/${sourceRunId}/inputs/files/${sourcePath}`)
+      ? readEngineText(detailWorkspace, `runs/${sourceRunId}/inputs/files/${sourcePath}`)
           .catch(reason => {
             if (reason instanceof Error && reason.message === "文件不存在") {
               throw new Error("这次运行没有归档该源码文件，无法展示执行时的版本");
             }
             throw reason;
           })
-      : caseApi.read(workspace, sourcePath).then(value => value.source);
+      : caseApi.read(detailWorkspace, sourcePath).then(value => value.source);
     void readSource
       .then(value => {
         if (!active) return;
@@ -1438,7 +1726,7 @@ export default function RunsPage() {
     return () => {
       active = false;
     };
-  }, [sourcePath, sourceRunId, sourceMode, workspace, online]);
+  }, [sourcePath, sourceRunId, sourceMode, detailWorkspace, online]);
 
   function showSource(path: string) {
     if (!selectedRunId) return;
@@ -1448,13 +1736,15 @@ export default function RunsPage() {
   }
 
   useEffect(() => {
-    if (!workspace || !online) return;
+    if (!online) return;
     const unsubscribe = subscribeEngineEvents(event => {
       // Only run events invalidate the runs cache: a dense capture.flow stream
       // must not keep resetting this timer, and unrelated events carry no run
       // change. The disk record stays the source of truth; the event is only
       // the invalidation notice.
       if (event.kind !== "run.updated") return;
+      if (event.workspaceId && selectedWorkspaceIdRef.current
+        && event.workspaceId !== selectedWorkspaceIdRef.current) return;
       const cell = runUpdatedCell(event);
       if (cell) {
         if (cell.trace || cell.runId !== selectedRunIdRef.current) return;
@@ -1480,38 +1770,16 @@ export default function RunsPage() {
       detailEventTimer.current = undefined;
       unsubscribe();
     };
-  }, [workspace, online, subscribeEngineEvents]);
+  }, [online, subscribeEngineEvents]);
 
   useEffect(() => {
-    if (!workspace || !online) return;
+    if (!caseWorkspaceId || !online) {
+      setCaseIndexState({ workspaceId: caseWorkspaceId, index: EMPTY_CASE_INDEX });
+      return;
+    }
     let active = true;
-    setListLoading(true);
-    setListError("");
-    void listRuns(workspace)
-      .then(value => {
-        if (!active) return;
-        const sorted = [...value].sort((a, b) => activityTime(b) - activityTime(a));
-        setRuns(sorted);
-        setSelectedRunId(current => sorted.some(run => run.runId === current) ? current : sorted[0]?.runId ?? "");
-      })
-      .catch(reason => active && setListError(reason instanceof Error ? reason.message : "运行列表读取失败"))
-      .finally(() => active && setListLoading(false));
-    return () => {
-      active = false;
-    };
-  }, [workspace, online, refreshKey]);
-
-  useEffect(() => {
-    if (!routeTargetKey || appliedRouteTarget.current === routeTargetKey) return;
-    if (!runs.some(run => run.runId === route.runId)) return;
-    appliedRouteTarget.current = routeTargetKey;
-    setSelectedRunId(route.runId);
-  }, [route.runId, routeTargetKey, runs]);
-
-  useEffect(() => {
-    if (!workspace || !online) return;
-    let active = true;
-    void listCases(workspace)
+    setCaseIndexState({ workspaceId: caseWorkspaceId, index: EMPTY_CASE_INDEX });
+    void listCases(caseWorkspaceId)
       .then(values => {
         if (!active) return;
         const index = new Map<string, CaseSummary>();
@@ -1519,42 +1787,60 @@ export default function RunsPage() {
           index.set(value.path, value);
           index.set(caseFileName(value.path), value);
         }
-        setCaseIndex(index);
+        setCaseIndexState({ workspaceId: caseWorkspaceId, index });
       })
       .catch(() => {});
     return () => {
       active = false;
     };
-  }, [workspace, online]);
+  }, [caseWorkspaceId, online]);
 
   useEffect(() => {
-    setLoaded(null);
+    appliedRouteCell.current = "";
+    setLoadedState(null);
+    setDetailErrorState(null);
     setDeviceMapOpen(false);
     setDeviceMapDraft({});
-  }, [selectedRunId]);
+    setSourcePath("");
+    setSourceRunId("");
+    setSourceMode("execution");
+    setSourceText("");
+    setSourceError("");
+    setCompareOpen(false);
+    setTrendsOpen(false);
+    setCancelOpen(false);
+  }, [selectedRunId, selectedWorkspaceId]);
 
   useEffect(() => {
-    if (!workspace || !online || !selectedRunId) {
-      setLoaded(null);
+    if (!detailWorkspace || !online || !selectedRunId) {
+      setLoadedState(null);
+      setDetailLoading(false);
+      setDetailErrorState(null);
       return;
     }
+    const targetKey = runScopeKey(detailWorkspace, selectedRunId);
     let active = true;
     setDetailLoading(true);
-    setDetailError("");
+    setDetailErrorState(null);
     let timer: number | undefined;
     // Only the Engine executing the run receives its run.updated events.
     async function readDetail() {
       try {
-        const value = await getRun(workspace, selectedRunId);
+        const value = await getRun(detailWorkspace, selectedRunId);
         if (!active) return;
-        setLoaded(value);
+        setLoadedState({ key: targetKey, value });
         if (value.externalExecution) {
           timer = window.setTimeout(readDetail, 800);
         } else if (timer !== undefined) {
           setRefreshKey(key => key + 1);
         }
       } catch (reason) {
-        if (active) setDetailError(reason instanceof Error ? reason.message : "运行详情读取失败");
+        if (active) {
+          setDetailErrorState({
+            key: targetKey,
+            message: reason instanceof Error ? reason.message : "运行详情读取失败",
+          });
+        }
       } finally {
         if (active) setDetailLoading(false);
       }
@@ -1564,7 +1850,7 @@ export default function RunsPage() {
       active = false;
       window.clearTimeout(timer);
     };
-  }, [workspace, online, selectedRunId, refreshKey, detailRefreshKey]);
+  }, [detailWorkspace, online, selectedRunId, refreshKey, detailRefreshKey]);
 
   const runTimings = loaded?.timings;
   const selectedRun = loaded?.run.runId === selectedRunId ? loaded.run : undefined;
@@ -1574,10 +1860,22 @@ export default function RunsPage() {
     () => buildMatrix(selectedRun, loaded?.matrix, caseIndex),
     [selectedRun, loaded?.matrix, caseIndex],
   );
+  const applicableCells = useMemo(
+    () => matrix.cells.filter(cell => !isNotApplicableCell(cell)),
+    [matrix.cells],
+  );
   // Rank individual attempts so that a slow attempt opens its own trace.
-  const timingCells = selectedResult?.cells ?? matrix.cells;
+  const timingCells = useMemo(
+    () => (selectedResult?.cells ?? applicableCells).filter(cell => !isNotApplicableCell(cell)),
+    [selectedResult?.cells, applicableCells],
+  );
   const selectedCell = matrix.cells.find(cell => cellKey(cell.caseId, cell.deviceId) === selectedCellKey);
-  const routeMatchesSelectedRun = Boolean(routeTargetKey && selectedRun && selectedRun.runId === route.runId);
+  const routeMatchesSelectedRun = Boolean(
+    routeTargetKey
+    && selectedRun
+    && selectedRun.runId === route.runId
+    && (!route.workspaceId || route.workspaceId === detailWorkspace),
+  );
   const routeTargetCell = routeMatchesSelectedRun && (route.caseId || route.deviceId)
     ? matrix.cells.find(cell =>
       (!route.caseId || cell.caseId === route.caseId) &&
@@ -1597,7 +1895,12 @@ export default function RunsPage() {
           : routeTargetCell.attempt;
         appliedRouteCell.current = routeTargetKey;
         if (selectedCellKey !== key || selectedCellAttempt !== requestedAttempt) {
-          setSelection({ runId: selectedRun.runId, key, attempt: requestedAttempt });
+          setSelection({
+            workspaceId: detailWorkspace,
+            runId: selectedRun.runId,
+            key,
+            attempt: requestedAttempt,
+          });
         }
         return;
       }
@@ -1608,9 +1911,15 @@ export default function RunsPage() {
     const first = matrix.cells.find(cell => needsRerun(cell.status))
       ?? matrix.cells.find(cell => cell.evidenceIncomplete)
       ?? matrix.cells.find(cell => selectedRun?.cleanupErrors?.some(error => error.deviceId === cell.deviceId))
+      ?? matrix.cells.find(cell => !isNotApplicableCell(cell))
       ?? matrix.cells[0];
-    setSelection({ runId: selectedRunId, key: cellKey(first.caseId, first.deviceId) });
+    setSelection({
+      workspaceId: detailWorkspace,
+      runId: selectedRunId,
+      key: cellKey(first.caseId, first.deviceId),
+    });
   }, [
+    detailWorkspace,
     matrix,
     route.attempt,
     routeMatchesSelectedRun,
@@ -1629,28 +1938,51 @@ export default function RunsPage() {
     setTimingOpen(true);
   }
 
-  function openCell(runId: string, cell: RunCell) {
+  function focusRun(workspaceId: string, runId: string, options?: {
+    cell?: Pick<RunCell, "caseId" | "deviceId" | "attempt">;
+    clearQuery?: boolean;
+  }) {
+    if (options?.clearQuery) setQuery("");
     setTrendsOpen(false);
     setCompareOpen(false);
-    setQuery("");
+    setSelectedWorkspaceId(workspaceId);
     setSelectedRunId(runId);
-    setSelection({ runId, key: cellKey(cell.caseId, cell.deviceId), attempt: cell.attempt });
+    setSelection(options?.cell
+      ? {
+        workspaceId,
+        runId,
+        key: cellKey(options.cell.caseId, options.cell.deviceId),
+        attempt: options.cell.attempt,
+      }
+      : undefined);
     setDetailHidden(false);
+    navigate("runs", { workspaceId, runId });
   }
+
+  function openCell(workspaceId: string, runId: string, cell: RunCell) {
+    setAppFilter("all");
+    focusRun(workspaceId, runId, { cell, clearQuery: true });
+  }
+
+  const appScopedRuns = useMemo(() => {
+    if (appFilter === "all") return sortedRuns;
+    const selectedApp = appOptions.find(item => item.key === appFilter);
+    return selectedApp ? sortedRuns.filter(run => runMatchesApp(run, selectedApp, appOptions)) : [];
+  }, [sortedRuns, appFilter, appOptions]);
 
   const groups = useMemo(() => {
     const needle = query.trim().toLowerCase();
-    const allGroups = groupsOf(runs);
+    const allGroups = groupsOf(appScopedRuns);
     if (!needle) return allGroups;
     return allGroups.filter(group => {
       return [group.root, ...group.children].some(run => {
         const titles = runTitles(run, caseIndex).join(" ");
-        return (titles + " " + run.runId + " " + runKindLabel(run.kind)).toLowerCase().includes(needle);
+        const haystack = `${titles} ${run.appName ?? ""} ${run.appIds?.join(" ") ?? ""} ${run.runId} ${runKindLabel(run.kind)}`;
+        return haystack.toLowerCase().includes(needle);
       });
     });
-  }, [runs, query, caseIndex]);
+  }, [appScopedRuns, query, caseIndex]);
 
-  const selectedSummary = runs.find(run => run.runId === selectedRunId);
   const selectedResolution = selectedSummary ? rerunResolution(selectedSummary) : selectedRun && loaded?.rerunResolution;
   const attempts = selectedResult?.cells.filter(row =>
     row.caseId === selectedCell?.caseId && row.deviceId === selectedCell.deviceId,
@@ -1661,6 +1993,9 @@ export default function RunsPage() {
   const selectedCellWithTitle = selectedAttempt
     ? { ...selectedAttempt, title: selectedAttempt.title || runCaseTitle(selectedRun, selectedAttempt.caseId, caseIndex) }
     : undefined;
+  const selectedCellAppName = selectedRun && selectedCellWithTitle
+    ? plannedCase(selectedRun, selectedCellWithTitle.caseId)?.appName || ""
+    : "";
   const requestedStep = selectedCellWithTitle && routeTargetKey
     && selectedRun?.runId === route.runId
     && (!route.caseId || selectedCellWithTitle.caseId === route.caseId)
@@ -1670,6 +2005,29 @@ export default function RunsPage() {
     : undefined;
   const active = isRunActive(selectedRun?.status);
   const counts = countCells(matrix.cells);
+  const notApplicableCount = matrix.cells.filter(isNotApplicableCell).length;
+  const skippedOnlyCount = counts.skipped - notApplicableCount;
+  const applicableDeviceStats = useMemo(() => {
+    const stats = loaded?.deviceStats ?? [];
+    if (!stats.length || notApplicableCount === 0) return stats;
+    const excludedByDevice = new Map<string, number>();
+    for (const cell of matrix.cells) {
+      if (!isNotApplicableCell(cell)) continue;
+      excludedByDevice.set(cell.deviceId, (excludedByDevice.get(cell.deviceId) ?? 0) + 1);
+    }
+    return stats.flatMap(stat => {
+      const excluded = excludedByDevice.get(stat.deviceId) ?? 0;
+      if (!excluded) return [stat];
+      const total = Math.max(0, stat.total - excluded);
+      if (total === 0) return [];
+      return [{
+        ...stat,
+        total,
+        finished: Math.max(0, stat.finished - excluded),
+        skipped: Math.max(0, stat.skipped - excluded),
+      }];
+    });
+  }, [loaded?.deviceStats, matrix.cells, notApplicableCount]);
   const failedCells = matrix.cells.filter(cell => needsRerun(cell.status));
   const replayImported = Boolean(selectedRun?.sourceRunId) && failedCells.length === 0;
   const rerunCells = replayImported
@@ -1775,24 +2133,27 @@ export default function RunsPage() {
   };
 
   function bump() {
+    setListReady(false);
     setRefreshKey(value => value + 1);
+    void refreshRuns();
   }
 
   async function handleRerun(mode: "current" | "reproduce", deviceMap?: RunDeviceMap) {
-    if (!workspace || !selectedRunId || rerunBusy) return;
+    const targetWorkspace = detailWorkspace || workspace;
+    if (!targetWorkspace || !selectedRunId || rerunBusy) return;
     const mapping = deviceMap && Object.keys(deviceMap).length ? deviceMap : undefined;
     setRerunBusy(true);
     try {
-      const result = await rerunRun(workspace, {
+      const result = await rerunRun(targetWorkspace, {
         runId: selectedRunId,
         mode,
         ...(replayImported ? { cells: rerunCells.map(({ caseId, deviceId }) => ({ caseId, deviceId })) } : {}),
         ...(mapping ? { deviceMap: mapping } : {}),
       });
-      setSelectedRunId(result.runId);
       setDeviceMapOpen(false);
       setDeviceMapDraft({});
-      bump();
+      focusRun(targetWorkspace, result.runId);
+      if (targetWorkspace === workspace) bump();
       const mapped = mapping ? Object.keys(mapping).length : 0;
       toast(
         (mode === "current" ? "已使用当前工作区复跑" : "已使用执行时归档复跑")
@@ -1807,12 +2168,14 @@ export default function RunsPage() {
   }
 
   async function handleCancel() {
-    if (!workspace || !selectedRunId || cancelBusy) return;
+    const targetWorkspace = detailWorkspace || workspace;
+    if (!targetWorkspace || !selectedRunId || cancelBusy) return;
     setCancelBusy(true);
     try {
-      await cancelRun(workspace, selectedRunId);
+      await cancelRun(targetWorkspace, selectedRunId);
       setCancelOpen(false);
-      bump();
+      if (targetWorkspace === workspace) bump();
+      else setRefreshKey(value => value + 1);
       toast("已取消运行", "ok");
     } catch (reason) {
       toast(reason instanceof Error ? reason.message : "取消失败", "err");
@@ -1822,18 +2185,19 @@ export default function RunsPage() {
   }
 
   async function handleExport(cell?: RunCell) {
-    if (!workspace || !selectedRunId || exportBusy) return;
+    const targetWorkspace = detailWorkspace || workspace;
+    if (!targetWorkspace || !selectedRunId || exportBusy) return;
     setExportBusy(true);
     try {
-      const result = await exportRun(workspace, {
+      const result = await exportRun(targetWorkspace, {
         runId: selectedRunId,
         ...(cell ? { cells: [{ caseId: cell.caseId, deviceId: cell.deviceId }] } : {}),
       });
-      const root = workspaceInfo?.root?.replace(/\/+$/, "");
+      const root = detailWorkspaceInfo?.root?.replace(/\/+$/, "");
       const path = root && result.path.startsWith(root + "/")
         ? result.path.slice(root.length + 1)
         : result.path;
-      await downloadEngineFile(workspace, path, fileName(result.path));
+      await downloadEngineFile(targetWorkspace, path, fileName(result.path));
       toast(cell ? "这一格的复现包已导出" : "复现包已导出", "ok");
     } catch (reason) {
       toast(reason instanceof Error ? reason.message : "导出失败", "err");
@@ -1848,11 +2212,9 @@ export default function RunsPage() {
     try {
       const path = await uploadEngineFile(workspace, file);
       const result = await importRun(workspace, path);
-      setSelectedRunId(result.runId);
-      setSelection(undefined);
-      setDetailHidden(false);
       setQuery("");
-      navigate("runs", { runId: result.runId });
+      setAppFilter("all");
+      focusRun(workspace, result.runId);
       bump();
       const source = result.sourceRunId && result.sourceRunId !== result.runId
         ? `，来源运行 ${result.sourceRunId}`
@@ -1899,7 +2261,10 @@ export default function RunsPage() {
   function openDevicesForRerun() {
     const localTarget = rerunSourceDeviceIds.find(id => devices.some(device => device.deviceId === id));
     setDeviceMapOpen(false);
-    navigate("devices", localTarget ? { deviceId: localTarget } : {});
+    navigate("devices", {
+      workspaceId: detailWorkspace || workspace,
+      ...(localTarget ? { deviceId: localTarget } : {}),
+    });
   }
 
   return (
@@ -2007,7 +2372,34 @@ export default function RunsPage() {
 
       <div className="s4-runs-stats">
         {selectedRunId ? (
-          <RunStats run={statsRun} result={selectedResult} cells={matrix.cells} timing={selectedRun && loaded?.timingSummary} />
+          notApplicableCount > 0 ? (
+            <StatStrip
+              className={loaded?.timingSummary && !isRunActive(statsRun.status) ? "s4-run-stats has-timing" : "s4-run-stats"}
+              ariaLabel="运行统计"
+              items={[
+                { label: "通过", value: counts.passed, tone: "ok" },
+                { label: "失败", value: counts.failed, tone: counts.failed ? "err" : "muted" },
+                ...(counts.unstable + counts.blocked + counts.interrupted > 0
+                  ? [{
+                    label: "需复核",
+                    value: counts.unstable + counts.blocked + counts.interrupted,
+                    tone: "warn" as const,
+                  }]
+                  : []),
+                { label: "不适用", value: notApplicableCount, tone: "muted" },
+                ...(skippedOnlyCount > 0
+                  ? [{ label: "跳过", value: skippedOnlyCount, tone: "muted" as const }]
+                  : []),
+                { label: "实际总耗时", value: formatDuration(runDuration(statsRun, selectedResult)) },
+                ...(loaded?.timingSummary && !isRunActive(statsRun.status) ? [
+                  { label: "自动化 · 设备累计", value: formatDuration(loaded.timingSummary.automationMs) },
+                  { label: "AI 等待 · 设备累计", value: formatDuration(loaded.timingSummary.aiTiming.durationMs) },
+                ] : []),
+              ]}
+            />
+          ) : (
+            <RunStats run={statsRun} result={selectedResult} cells={matrix.cells} timing={selectedRun && loaded?.timingSummary} />
+          )
         ) : (
           <StatStrip
             ariaLabel="运行统计"
@@ -2032,15 +2424,19 @@ export default function RunsPage() {
         ) : (
           <>
         <RunHistory
-          onManage={() => setManagementWorkspace(workspace)}
+          onManage={() => setManagementOpen(true)}
           groups={groups}
           selectedRunId={selectedRunId}
-          onSelect={setSelectedRunId}
+          selectedWorkspaceId={detailWorkspace}
+          onSelect={run => focusRun(run.workspaceId, run.runId)}
           caseIndex={caseIndex}
           loading={listLoading}
           error={listError}
           query={query}
           setQuery={setQuery}
+          appFilter={appFilter}
+          setAppFilter={setAppFilter}
+          appOptions={appOptions}
           onNew={() => setLauncherOpen(true)}
           canCreate={online && Boolean(workspace)}
           emptyDescription={!online
@@ -2060,7 +2456,7 @@ export default function RunsPage() {
             )}
           </div>
           <div className="s4-runs-scroll">
-            {detailLoading && !selectedRun ? (
+            {(detailLoading || (selectedRunId && !detailError)) && !selectedRun ? (
               <div className="s4-pane-pad"><Skeleton lines={8} /></div>
             ) : detailError ? (
               <p className="s4-inline-error s4-pane-pad" role="alert">{detailError}</p>
@@ -2078,6 +2474,7 @@ export default function RunsPage() {
                   <div className="s4-run-head-main">
                     <div className="s4-run-head-title">
                       <h2>{runKindLabel(selectedRun.kind)}</h2>
+                      <Badge tone="muted">{detailAppName}</Badge>
                       <RunStatusBadge
                         status={selectedRun.status}
                         label={selectedResolution ? `首跑${runStatus(selectedRun.status).label}` : runPhaseLabel(selectedRun, selectedResult)}
@@ -2145,7 +2542,7 @@ export default function RunsPage() {
                               <Button
                                 size="sm"
                                 variant="ghost"
-                                onClick={() => navigate("devices", { deviceId: error.deviceId })}
+                                onClick={() => navigate("devices", { workspaceId: detailWorkspace, deviceId: error.deviceId })}
                               >
                                 设备
                               </Button>
@@ -2159,7 +2556,7 @@ export default function RunsPage() {
                 <LiveRun
                   run={selectedRun}
                   result={selectedResult}
-                  cells={matrix.cells}
+                  cells={applicableCells}
                   cancelBusy={cancelBusy}
                   onCancel={loaded?.externalExecution ? undefined : () => setCancelOpen(true)}
                 />
@@ -2176,11 +2573,13 @@ export default function RunsPage() {
                     </button>
                   )}
                   {firstEvidenceGap && (
-                    <button type="button" className="s4-summary-action" onClick={() => openCell(selectedRunId, firstEvidenceGap)}>
+                    <button type="button" className="s4-summary-action"
+                      onClick={() => openCell(detailWorkspace, selectedRunId, firstEvidenceGap)}>
                       {counts.evidenceIncomplete} 格证据不完整
                     </button>
                   )}
-                  <span>{counts.skipped} 跳过</span>
+                  {notApplicableCount > 0 && <span>{notApplicableCount} 不适用</span>}
+                  {skippedOnlyCount > 0 && <span>{skippedOnlyCount} 跳过</span>}
                   <span>{counts.running} 运行中</span>
                   <span>{counts.queued} 排队中</span>
                 </div>
@@ -2189,14 +2588,19 @@ export default function RunsPage() {
                     rows={matrix.rows}
                     deviceIds={matrix.deviceIds}
                     devices={deviceList}
-                    deviceStats={loaded?.deviceStats ?? []}
+                    deviceStats={applicableDeviceStats}
                     selectedKey={selectedCellKey}
                     onSelect={cell => {
                       const key = cellKey(cell.caseId, cell.deviceId);
                       if (cell.status === "running" && key !== selectedCellKey) {
                         setDetailRefreshKey(value => value + 1);
                       }
-                      setSelection({ runId: selectedRunId, key, attempt: cell.attempt });
+                      setSelection({
+                        workspaceId: detailWorkspace,
+                        runId: selectedRunId,
+                        key,
+                        attempt: cell.attempt,
+                      });
                       setDetailHidden(false);
                     }}
                     onShowSource={showSource}
@@ -2210,20 +2614,26 @@ export default function RunsPage() {
 
         {selectedRun && selectedCellWithTitle ? (
           <RunDetail
-            key={workspace + "\n" + cellDirectory(selectedRun.runId, selectedCellWithTitle)}
-            workspace={workspace}
+            key={detailWorkspace + "\n" + cellDirectory(selectedRun.runId, selectedCellWithTitle)}
+            workspace={detailWorkspace}
+            appName={selectedCellAppName || detailAppName}
             run={selectedRun}
             cell={selectedCellWithTitle}
             devices={deviceList}
             cells={matrix.cells}
             attempts={attempts}
             requestedStep={requestedStep}
-            onAttempt={attempt => setSelection({ runId: selectedRunId, key: selectedCellKey, attempt })}
+            onAttempt={attempt => setSelection({
+              workspaceId: detailWorkspace,
+              runId: selectedRunId,
+              key: selectedCellKey,
+              attempt,
+            })}
             attachments={selectedResult?.attachments?.[attemptPath(selectedCellWithTitle)] ?? []}
             onExportCell={() => void handleExport(selectedCellWithTitle)}
             exportBusy={exportBusy}
             onClose={() => setDetailHidden(true)}
-            onOpenDevice={deviceId => navigate("devices", { deviceId })}
+            onOpenDevice={deviceId => navigate("devices", { workspaceId: detailWorkspace, deviceId })}
             open={!detailHidden}
           />
         ) : (
@@ -2240,18 +2650,28 @@ export default function RunsPage() {
       </div>
       </div>
 
-      {managementWorkspace && managementWorkspace === workspace && (
+      {managementOpen && (
         <RunManagement
           open
           workspaceId={workspace}
           workspaceName={workspaceInfo?.name}
+          appFilters={appOptions}
           online={online}
-          onClose={() => setManagementWorkspace("")}
+          onClose={() => setManagementOpen(false)}
           onChanged={({ removed }) => {
-            if (removed.includes(selectedRunId)) {
-              setLoaded(null);
-              setSelectedRunId("");
-              setPage("runs");
+            if (detailWorkspace === workspace && selectedRunId && removed.includes(selectedRunId)) {
+              const removedIds = new Set(removed);
+              const next = sortedRuns.find(run =>
+                run.workspaceId === workspace && !removedIds.has(run.runId));
+              if (next) {
+                setAppFilter("all");
+                focusRun(next.workspaceId, next.runId);
+              } else {
+                setLoadedState(null);
+                setSelectedRunId("");
+                setSelection(undefined);
+                navigate("runs", { workspaceId: workspace });
+              }
             }
             bump();
           }}
@@ -2261,7 +2681,9 @@ export default function RunsPage() {
         open={launcherOpen}
         onClose={() => setLauncherOpen(false)}
         onStarted={runId => {
-          setSelectedRunId(runId);
+          defaultSelectionDone.current = true;
+          setAppFilter("all");
+          focusRun(workspace, runId);
           bump();
         }}
       />
@@ -2270,25 +2692,32 @@ export default function RunsPage() {
           open={timingOpen}
           deviceId={timingDeviceId}
           cells={timingCells}
-          deviceStats={loaded?.deviceStats ?? []}
+          deviceStats={applicableDeviceStats}
           devices={deviceList}
           timings={runTimings}
           onClose={() => setTimingOpen(false)}
           onOpenCell={cell => {
             setTimingOpen(false);
             const key = cellKey(cell.caseId, cell.deviceId);
-            setSelection({ runId: selectedRunId, key, attempt: cell.attempt });
+            setSelection({
+              workspaceId: detailWorkspace,
+              runId: selectedRunId,
+              key,
+              attempt: cell.attempt,
+            });
             setDetailHidden(false);
           }}
         />
       )}
       {trendsOpen && (
-        <RunTrends key={workspace} onClose={() => setTrendsOpen(false)} workspace={workspace}
-          runs={finishedRuns} onOpenCell={openCell} />
+        <RunTrends key={workspace} onClose={() => setTrendsOpen(false)}
+          runs={finishedRuns} appOptions={appOptions} onOpenCell={openCell} />
       )}
       {compareOpen && (
         <RunComparison key={workspace} onClose={() => setCompareOpen(false)} workspace={workspace}
-          runs={finishedRuns} currentRunId={selectedRunId} onOpenCell={openCell} />
+          runs={finishedRuns} currentRunId={selectedRunId}
+          appOptions={appOptions}
+          onOpenCell={(runId, cell) => openCell(workspace, runId, cell)} />
       )}
       <Drawer
         open={Boolean(sourcePath)}
@@ -2304,7 +2733,7 @@ export default function RunsPage() {
               variant="secondary"
               onClick={() => {
                 setSourcePath("");
-                setPage("cases");
+                navigate("cases", { workspaceId: detailWorkspace || workspace });
               }}
             >
               在编辑器中打开

@@ -217,6 +217,16 @@ func (u *updater) consider(ctx context.Context, rt *updateRuntime) {
 	// measured remains true for the whole attempt rather than only at its
 	// instant. Runtime/read operations stay available throughout.
 	rt.server.FreezeAdmission()
+	// RPCs register with the lifecycle before checking the freeze. Recheck
+	// after freezing to cover work admitted during the initial idle check.
+	if rt.lifecycle.InFlight() != 0 || !rt.lifecycle.QuietFor(idleSettle) || !rt.deviceIdle() {
+		rt.server.ThawAdmission()
+		u.mu.Lock()
+		u.handoverInFlight = false
+		u.mu.Unlock()
+		u.transition("blocked", installed.Version)
+		return
+	}
 	u.transition("ready", installed.Version)
 	go func() {
 		defer func() {

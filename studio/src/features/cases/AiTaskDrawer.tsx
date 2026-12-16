@@ -18,8 +18,11 @@ export interface ExplorationNode {
   text?: string;
 }
 
+export type ExplorationObservationSource = "native" | "web";
+
 export interface ExplorationObservation {
   observationId: string;
+  source: ExplorationObservationSource;
   nodes: ExplorationNode[];
 }
 
@@ -56,7 +59,7 @@ export function parseExplorationSession(raw: unknown): ExplorationSession | unde
   for (const rawCall of calls) {
     if (!rawCall || typeof rawCall !== "object") continue;
     const call = rawCall as Record<string, unknown>;
-    if (call.method !== "device.observe") continue;
+    if (call.method !== "device.observe" && call.method !== "web.observe") continue;
     if (typeof call.id !== "string" || !call.id.trim() || observationIds.has(call.id)) continue;
     if (!Array.isArray(call.observed)) continue;
     const nodes: ExplorationNode[] = [];
@@ -73,7 +76,11 @@ export function parseExplorationSession(raw: unknown): ExplorationSession | unde
       });
     }
     observationIds.add(call.id);
-    observations.push({ observationId: call.id, nodes });
+    observations.push({
+      observationId: call.id,
+      source: call.method === "web.observe" ? "web" : "native",
+      nodes,
+    });
   }
   const title = typeof value.title === "string" && value.title.trim()
     ? value.title.trim()
@@ -244,7 +251,7 @@ export function ExplorationCheckEditor({
         >
           {checks.observations.map((observation, index) => (
             <option key={observation.observationId} value={observation.observationId}>
-              第 {index + 1} 次观察 · {observation.nodes.length} 个可检查节点
+              第 {index + 1} 次观察 · {observation.source === "web" ? "网页" : "原生"} · {observation.nodes.length} 个可检查节点
             </option>
           ))}
         </select>
@@ -734,7 +741,7 @@ export function AiTaskDrawer({
             >{sessionsLoading ? "读取中…" : "刷新会话"}</Button>
           </div>
           <p className="case-muted-line">
-            检查时点按会话动作顺序排列，默认最后一次观察。节点编号只属于所在时点，切换时会保留其他时点已选检查。预期文本由你手填。
+            原生与网页观察按会话动作顺序排列，默认最后一次观察。节点编号只属于所在时点，切换时会保留其他时点已选检查。预期文本由你手填。
           </p>
           {sessionsError && <p className="case-error-text" role="alert">{sessionsError}</p>}
           {!online && <p className="case-muted-line">引擎未连接，暂不能读取探索会话。</p>}

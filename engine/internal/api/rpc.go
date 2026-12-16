@@ -76,16 +76,16 @@ func (s *Server) rpc(w http.ResponseWriter, r *http.Request) {
 	// Lifecycle commands serialize their own state. Status stays available while
 	// domain services drain, without admitting another domain operation.
 	if s.Runtime != nil && !runtimeMethod(request.Method) {
-		if s.AdmissionFrozen() && blocksHandover(request.Method) {
-			s.write(w, nil, errors.New("ENGINE_UPDATE_HANDOVER"), 409)
-			return
-		}
 		finish, err := s.Runtime.Begin(allowedWhileClosing(request.Method) || !info.Mutates)
 		if err != nil {
 			s.write(w, nil, err, 409)
 			return
 		}
 		defer finish()
+		if s.AdmissionFrozen() && blocksHandover(request.Method) {
+			s.write(w, nil, errors.New("ENGINE_UPDATE_HANDOVER"), 409)
+			return
+		}
 	}
 	ctx := r.Context()
 	if r.Header.Get("X-Vilox-Client") == "web" {

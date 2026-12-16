@@ -2,7 +2,7 @@ import { StudioError } from "./bridge";
 
 const runHints: Record<string, string> = {
   HARMONY_WLAN_CONNECTED_ROW_NOT_FOUND: "请在鸿蒙的 WLAN 设置中连接网络，再开始抓包。",
-  MODEL_CAPABILITY_NOT_CONFIGURED: "请在当前工作区的模型设置中选择视觉模型。",
+  MODEL_CAPABILITY_NOT_CONFIGURED: "请在设置中配置视觉模型。",
   DEVICE_NOT_PREPARED: "请在设备页重新准备执行器。",
 };
 
@@ -19,7 +19,7 @@ const deviceReasons: Record<string, string> = {
   "not yet probed": "尚未检测",
   "independent traffic configuration": "网络抓包独立配置",
   "PREPARATION_ARTIFACT_BUDGET": "执行器安装文件超过大小限制",
-  "WORKSPACE_REQUIRED": "请先选择工作区",
+  "WORKSPACE_REQUIRED": "请选择目标应用",
   "DEVICE_BUSY": "设备正在执行其他操作",
   "DEVICE_OBSERVATION_EXECUTING": "设备正在执行用例，暂时没有可展示的执行证据快照；执行产生校验证据后即可查看。",
   "NATIVE_SESSION_NOT_IDLE": "原执行器仍在工作，请稍后重试",
@@ -63,7 +63,7 @@ const deviceReasons: Record<string, string> = {
   "ANDROID_EXECUTOR_APK_REQUIRED": "请选择 Android 执行器 APK",
   "ANDROID_INSTALL_AUTHORIZATION_REQUIRED": "设备厂商要求人工确认安装授权；请在设备上完成安装授权（vivo/OriginOS 可能需要验证 vivo 账号）后重试",
   "TARGET_APP_REQUIRED": "请先为这个平台配置目标 App",
-  "WORKSPACE_APP_SCOPE_REQUIRED": "请先选择工作区",
+  "WORKSPACE_APP_SCOPE_REQUIRED": "请选择目标应用",
   "IOS_DEVICE_TUNNEL_ADDRESS_REQUIRED": "无法建立 iOS 设备连接",
   "IOS_EXPLICIT_NATIVE_PORT_REQUIRED": "无法分配 iOS 执行器端口",
   "IOS_PRODUCT_PATH_UNRESOLVED": "找不到 iOS 执行器安装文件",
@@ -107,8 +107,8 @@ const deviceReasons: Record<string, string> = {
   "CAPTURE_OWNER_CONFLICT": "这台设备的代理由其他会话或运行占用",
   "CAPTURE_PROXY_PROVIDER_UNAVAILABLE": "当前平台不支持配置代理",
   "CAPTURE_PROXY_VERIFIER_UNAVAILABLE": "无法验证代理连通性",
-  "CAPTURE_WORKSPACE_CONFLICT": "这台设备的代理由其他工作区占用",
-  "CAPTURE_WORKSPACE_REQUIRED": "请先选择工作区",
+  "CAPTURE_WORKSPACE_CONFLICT": "这台设备的代理正用于另一个应用的抓包",
+  "CAPTURE_WORKSPACE_REQUIRED": "请选择目标应用",
 };
 
 type DiagnosticDevice = { platform?: string; kind?: string; connection?: string };
@@ -158,7 +158,7 @@ export function iphoneDiagnostic(reason?: string, device?: DiagnosticDevice) {
     case "IOS_PROXY_SAVE_UNCONFIRMED":
     case "IOS_PROXY_WRITE_UNVERIFIED":
     case "IOS_PROXY_ROLLBACK_FAILED":
-      return diagnosis("Wi-Fi 代理配置", "保存后的代理状态未能确认。", "先在 Wi-Fi 详情中核对代理模式、服务器和端口。若仍指向 Vilox，准备设备后在原工作区停止抓包。");
+      return diagnosis("Wi-Fi 代理配置", "保存后的代理状态未能确认。", "先在 Wi-Fi 详情中核对代理模式、服务器和端口。若仍指向 Vilox，准备设备后在原抓包会话中停止抓包。");
     case "IOS_PROXY_MODE_STATE_UNAVAILABLE":
     case "IOS_PROXY_VALUE_UNVERIFIED":
     case "IOS_PROXY_DRAFT_MISMATCH":

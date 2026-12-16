@@ -365,115 +365,45 @@ func (m Manager) Versions(id string) ([]Installed, error) {
 	return result, nil
 }
 
-// Acquire selects the active version and leases it under the registry lock.
-// Removal cannot unlink the selected package between lookup and lease creation.
-func (m Manager) Acquire(id string) (Installed, func(), error) {
-	return m.acquireVersion(id, "", true)
-}
-
-func (m Manager) acquireVersion(id, selected string, activeOnly bool) (Installed, func(), error) {
+// A pinned version belongs to the calling workspace or archived run.
+// Only unversioned commands use the registry's active selection.
+func (m Manager) verifiedVersion(id, selected string) (Installed, error) {
 	lock, err := m.lock()
 	if err != nil {
-		return Installed{}, nil, err
+		return Installed{}, err
 	}
 	defer unlock(lock)
 	values, err := m.registry()
 	if err != nil {
-		return Installed{}, nil, err
+		return Installed{}, err
 	}
 	r, ok := values[id]
 	if !ok {
-		return Installed{}, nil, errors.New("PLUGIN_NOT_INSTALLED")
+		return Installed{}, errors.New("PLUGIN_NOT_INSTALLED")
 	}
 	if m.Kind != "" && r.Kind != m.Kind {
-		return Installed{}, nil, errors.New("PLUGIN_KIND_NOT_ALLOWED")
+		return Installed{}, errors.New("PLUGIN_KIND_NOT_ALLOWED")
 	}
 	if selected == "" {
+		if !r.Enabled {
+			return Installed{}, errors.New("PLUGIN_DISABLED")
+		}
 		selected = r.Version
-	}
-	if activeOnly && (!r.Enabled || selected != r.Version) {
-		return Installed{}, nil, errors.New("PLUGIN_DISABLED")
 	}
 	p, err := m.installedVersion(id, r, selected)
 	if err != nil {
-		return Installed{}, nil, errors.New("PLUGIN_PACKAGE_UNAVAILABLE")
+		return Installed{}, errors.New("PLUGIN_PACKAGE_UNAVAILABLE")
 	}
 	if m.ExpectedPackageDigest != "" && p.PackageDigest != m.ExpectedPackageDigest {
-		return Installed{}, nil, errors.New("PLUGIN_PACKAGE_DIGEST_MISMATCH")
+		return Installed{}, errors.New("PLUGIN_PACKAGE_DIGEST_MISMATCH")
 	}
 	if !ProtocolCompatible(contracts.ProtocolVersion, p.MinProtocol) {
-		return Installed{}, nil, errors.New("PLUGIN_PROTOCOL_INCOMPATIBLE")
-	}
-	f, err := os.OpenFile(filepath.Join(p.Directory, ".lease"), os.O_CREATE|os.O_RDWR, 0600)
-	if err != nil {
-		return Installed{}, nil, err
-	}
-	if err = syscall.Flock(int(f.Fd()), syscall.LOCK_SH); err != nil {
-		f.Close()
-		return Installed{}, nil, err
+		return Installed{}, errors.New("PLUGIN_PROTOCOL_INCOMPATIBLE")
 	}
 	if err = verifyPackageIntegrity(p.Directory, p.PackageDigest); err != nil {
-		unlock(f)
-		return Installed{}, nil, err
+		return Installed{}, err
 	}
-	return p, func() { unlock(f) }, nil
-}
-
-// Remove deletes only package-owned versions after all readers have released
-// them. User project cases, Mock edits and reports are stored elsewhere.
-func (m Manager) Remove(id string) error {
-	lock, err := m.lock()
-	if err != nil {
-		return err
-	}
-	defer unlock(lock)
-	values, err := m.registry()
-	if err != nil {
-		return err
-	}
-	r, ok := values[id]
-	if !ok {
-		return errors.New("PLUGIN_NOT_INSTALLED")
-	}
-	if !identifier.MatchString(id) || !version.MatchString(r.Version) {
-		return errors.New("PLUGIN_REGISTRY_INVALID")
-	}
-	if m.Kind != "" && r.Kind != m.Kind {
-		return errors.New("PLUGIN_KIND_NOT_ALLOWED")
-	}
-	if err := m.checkPluginReferences(context.Background(), id); err != nil {
-		return err
-	}
-	parent := filepath.Join(m.directory(), "packages", id)
-	versions, err := os.ReadDir(parent)
-	if err != nil {
-		return err
-	}
-	leases := []*os.File{}
-	defer func() {
-		for _, f := range leases {
-			unlock(f)
-		}
-	}()
-	for _, entry := range versions {
-		if !entry.IsDir() {
-			continue
-		}
-		f, err := os.OpenFile(filepath.Join(parent, entry.Name(), ".lease"), os.O_CREATE|os.O_RDWR, 0600)
-		if err != nil {
-			return err
-		}
-		if err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
-			f.Close()
-			return errors.New("PLUGIN_BUSY")
-		}
-		leases = append(leases, f)
-	}
-	delete(values, id)
-	if err = m.save(values); err != nil {
-		return err
-	}
-	return os.RemoveAll(parent)
+	return p, nil
 }
 
 const packageBytes = 512 << 20

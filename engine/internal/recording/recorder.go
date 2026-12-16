@@ -1,6 +1,7 @@
 package recording
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -13,6 +14,7 @@ import (
 )
 
 type Session struct {
+	AppID       string `json:"appId,omitempty"`
 	RecordingID string `json:"recordingId"`
 	WorkspaceID string `json:"workspaceId"`
 	DeviceID    string `json:"deviceId"`
@@ -36,14 +38,24 @@ const (
 )
 
 type Manager struct {
-	mu       sync.Mutex
-	sessions map[string]Session
-	active   map[string]string
-	emit     func(event map[string]any)
+	mu           sync.Mutex
+	sessions     map[string]Session
+	active       map[string]string
+	preparations map[string]*preparation
+	emit         func(event map[string]any)
+}
+
+type preparation struct {
+	cancel context.CancelFunc
+	done   chan struct{}
 }
 
 func NewManager() *Manager {
-	return &Manager{sessions: map[string]Session{}, active: map[string]string{}}
+	return &Manager{
+		sessions:     map[string]Session{},
+		active:       map[string]string{},
+		preparations: map[string]*preparation{},
+	}
 }
 
 var Default = NewManager()
@@ -64,41 +76,51 @@ func newRecordingID() (string, error) {
 	return "recording-" + hex.EncodeToString(suffix[:]), nil
 }
 
-func (m *Manager) Start(workspace, device, path string, fromStep int) (Session, error) {
+func (m *Manager) Start(workspace, device, path, appID string, fromStep int) (Session, context.Context, error) {
 	if workspace == "" || device == "" {
-		return Session{}, errors.New("RECORDING_DEVICE_REQUIRED")
+		return Session{}, nil, errors.New("RECORDING_DEVICE_REQUIRED")
 	}
 	if fromStep < -1 {
-		return Session{}, errors.New("RECORDING_FROM_STEP_INVALID")
+		return Session{}, nil, errors.New("RECORDING_FROM_STEP_INVALID")
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if id := m.active[activeKey(workspace, device)]; id != "" {
-		return Session{}, errors.New("RECORDING_ALREADY_ACTIVE")
+		return Session{}, nil, errors.New("RECORDING_ALREADY_ACTIVE")
 	}
 	id, err := newRecordingID()
 	if err != nil {
-		return Session{}, err
+		return Session{}, nil, err
 	}
 	state := StateRecording
+	ctx := context.Background()
 	if fromStep >= 0 {
 		state = StatePreparing
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithCancel(context.Background())
+		m.preparations[id] = &preparation{cancel: cancel, done: make(chan struct{})}
 	}
 	session := Session{
-		RecordingID: id, WorkspaceID: workspace, DeviceID: device, Path: path,
+		RecordingID: id, WorkspaceID: workspace, DeviceID: device, Path: path, AppID: appID,
 		FromStep: fromStep, StartedAt: time.Now().UTC().Format(time.RFC3339Nano),
 		State: state, Steps: []Step{}, Skipped: []Skip{},
 	}
 	m.sessions[id] = session
 	m.active[activeKey(workspace, device)] = id
-	return session, nil
+	return session, ctx, nil
 }
 
-// FinishPreparation records the background prefix result and emits the state
-// transition on the engine event stream. It is a no-op when the recording was
-// already stopped.
+// FinishPreparation records the background prefix result, releases any Stop
+// waiting for it, and emits the state transition on the engine event stream.
+// The session transition is a no-op when the recording was already stopped.
 func (m *Manager) FinishPreparation(workspace, id string, failure error) {
 	m.mu.Lock()
+	prep := m.preparations[id]
+	if prep != nil {
+		prep.cancel()
+		delete(m.preparations, id)
+		close(prep.done)
+	}
 	session, ok := m.sessions[id]
 	if !ok || session.WorkspaceID != workspace || session.State != StatePreparing {
 		m.mu.Unlock()
@@ -136,7 +158,10 @@ func (m *Manager) Capture(workspace, device, action string, params map[string]an
 	if id == "" {
 		return
 	}
-	session := m.sessions[id]
+	session, ok := m.sessions[id]
+	if !ok || session.State != StateRecording {
+		return
+	}
 	step, err := stepFromAction(action, params)
 	if err != nil {
 		session.Skipped = append(session.Skipped, Skip{Action: action, Reason: err.Error()})
@@ -150,14 +175,33 @@ func (m *Manager) Capture(workspace, device, action string, params map[string]an
 
 func (m *Manager) Stop(workspace, id string) (Session, error) {
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	session, ok := m.sessions[id]
 	if !ok || session.WorkspaceID != workspace {
+		m.mu.Unlock()
 		return Session{}, errors.New("RECORDING_NOT_FOUND")
 	}
 	delete(m.sessions, id)
-	delete(m.active, activeKey(session.WorkspaceID, session.DeviceID))
+	prep := m.preparations[id]
+	m.mu.Unlock()
+	if prep != nil {
+		prep.cancel()
+		<-prep.done
+	}
+	// Keep the active slot while the prefix unwinds so no new recording can
+	// race with the device and capture resources it is still releasing.
+	m.mu.Lock()
+	key := activeKey(session.WorkspaceID, session.DeviceID)
+	if m.active[key] == id {
+		delete(m.active, key)
+	}
+	m.mu.Unlock()
 	return session, nil
+}
+
+func (m *Manager) Active() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return len(m.active) != 0
 }
 
 func (m *Manager) WorkspaceActive(workspace string) bool {

@@ -309,8 +309,8 @@ func (n *Netplane) reloadWorkspaceScene(workspace, root string) error {
 }
 
 // EnsureManualDevice starts or joins a manual capture endpoint in the caller's
-// workspace. Runs may reuse this endpoint, but only manual capture.stop owns
-// its lifecycle.
+// workspace. Runs in the same workspace may reuse this endpoint, but only
+// manual capture.stop owns its lifecycle.
 func (n *Netplane) EnsureManualDevice(ctx context.Context, device contracts.Device, workspace string) (string, error) {
 	return n.ensureDevice(ctx, device, workspace, captureOwnerManual, "")
 }
@@ -321,7 +321,10 @@ func (n *Netplane) EnsureStudioDevice(ctx context.Context, device contracts.Devi
 
 // EnsureRunDevice is the run-owned form of capture setup. The device session
 // remembers which run acquired it, so batch cleanup releases only that run's
-// resources and never stops a user's manual capture session.
+// resources and never stops a user's manual capture session. A run only reuses
+// an active manual or Studio capture in its own workspace. A failed start that
+// leaves pending proxy cleanup records this run as owner so StopRunDevice can
+// finish its own teardown without touching another owner's resources.
 func (n *Netplane) EnsureRunDevice(ctx context.Context, device contracts.Device, workspace, runID string) (string, error) {
 	return n.ensureDevice(ctx, device, workspace, captureOwnerRun, runID)
 }
@@ -390,10 +393,10 @@ func (n *Netplane) ensureDevice(ctx context.Context, device contracts.Device, wo
 		}
 	}
 	if active {
-		// A run can borrow a manual or Studio endpoint across workspaces.
-		// Its RunID grants release of the borrow, not the underlying capture.
-		canBorrow := ownerKind == captureOwnerRun && previous.OwnerKind != captureOwnerRun
-		if previous.Workspace != workspace && !canBorrow {
+		// A run may reuse an active manual or Studio endpoint only in its own
+		// workspace. Its RunID grants release of the borrow, not the underlying
+		// capture.
+		if previous.Workspace != workspace {
 			return "", fmt.Errorf("CAPTURE_WORKSPACE_CONFLICT: device %s %s", device.DeviceID, captureOwnerFact(previous))
 		}
 		if ownerKind == captureOwnerRun && previous.RunID != "" && previous.RunID != ownerID ||
@@ -503,30 +506,36 @@ func (n *Netplane) ensureDevice(ctx context.Context, device contracts.Device, wo
 	// Only a completed setup can be rolled back here. If a provider lost
 	// the Save result, leave its snapshot for an explicit stop after closing
 	// this listener. Keep the original owner when resuming pending cleanup.
-	fail := func(cause error, retainProxy bool) (string, error) {
+	// Once this attempt has touched the device proxy, a residual pending state
+	// belongs to this owner so its own teardown can finish the cleanup.
+	fail := func(cause error, retainProxy, attemptedProxy bool) (string, error) {
 		n.capture.mu.Lock()
 		current.RunID = ""
 		stopErr := n.releaseCaptureDeviceLocked(context.WithoutCancel(ctx), current, captureStartFailed)
 		n.capture.mu.Lock()
-		n.capture.devices[device.DeviceID].DeviceSet = retainProxy || current.DeviceSet
+		record := n.capture.devices[device.DeviceID]
+		record.DeviceSet = retainProxy || current.DeviceSet
+		if pending && attemptedProxy && record.DeviceSet {
+			record.OwnerKind, record.OwnerID, record.RunID = ownerKind, ownerID, ""
+		}
 		n.capture.mu.Unlock()
 		return "", errors.Join(cause, stopErr)
 	}
 
 	if err := n.ensureMockWatcher(ctx, workspace); err != nil {
-		return fail(err, pending)
+		return fail(err, pending, false)
 	}
 
 	if iosSimulator {
 		if err := n.enableMacSystemProxy(ctx, current); err != nil {
-			return fail(err, pending)
+			return fail(err, pending, false)
 		}
 	}
 	if devicePlatformProxyAutomatic(device) {
 		setErr := n.setDeviceProxy(ctx, device, proxy)
 		owned, checkErr := n.deviceProxyPending(device, proxy, setErr == nil)
 		if setErr != nil || checkErr != nil {
-			return fail(errors.Join(setErr, checkErr), owned || checkErr != nil)
+			return fail(errors.Join(setErr, checkErr), owned || checkErr != nil, true)
 		}
 		n.capture.mu.Lock()
 		current.DeviceSet = owned
@@ -534,7 +543,7 @@ func (n *Netplane) ensureDevice(ctx context.Context, device contracts.Device, wo
 	}
 	if iphone {
 		if err := n.verifyIOSCaptureProxy(ctx, device, proxy); err != nil {
-			return fail(err, false)
+			return fail(err, false, true)
 		}
 	}
 	if pending {
@@ -586,13 +595,22 @@ func devicePlatformProxyAutomatic(device contracts.Device) bool {
 }
 
 func (n *Netplane) WorkspaceBusy(workspace string) bool {
-	if n == nil || n.capture == nil || workspace == "" {
+	return workspace != "" && n.captureBusy(workspace)
+}
+
+func (n *Netplane) CaptureBusy() bool {
+	return n.captureBusy("")
+}
+
+func (n *Netplane) captureBusy(workspace string) bool {
+	if n == nil || n.capture == nil {
 		return false
 	}
 	n.capture.mu.Lock()
 	defer n.capture.mu.Unlock()
 	for _, device := range n.capture.devices {
-		if device.Workspace == workspace && (device.Active || device.DeviceSet || device.RunID != "") {
+		if (workspace == "" || device.Workspace == workspace) &&
+			(device.Active || device.DeviceSet || device.RunID != "" || n.capture.macProxyOwner == device) {
 			return true
 		}
 	}
@@ -682,10 +700,10 @@ func (n *Netplane) StopStudioSession(ctx context.Context, workspace, sessionID s
 		if device.Workspace != workspace || device.OwnerKind != captureOwnerStudio || device.OwnerID != sessionID {
 			continue
 		}
-		if device.Active {
+		// A failed Studio capture start can leave its proxy or Mac restore
+		// pending. The disconnecting session owns that teardown too.
+		if device.Active || device.DeviceSet || n.capture.macProxyOwner == device {
 			deviceIDs = append(deviceIDs, deviceID)
-		} else if device.DeviceSet {
-			device.OwnerID = ""
 		}
 	}
 	n.capture.mu.Unlock()
@@ -693,11 +711,26 @@ func (n *Netplane) StopStudioSession(ctx context.Context, workspace, sessionID s
 	for _, deviceID := range deviceIDs {
 		result = errors.Join(result, n.stopDeviceLocked(ctx, deviceID, workspace, captureOwnerStudio, sessionID, captureStudioDisconnected))
 	}
+	// If teardown left pending state behind, the session is gone. Hand the
+	// residual to the workspace for an explicit capture.stop instead of
+	// keeping a dead Studio session as its owner.
+	n.capture.mu.Lock()
+	for _, device := range n.capture.devices {
+		if device.Workspace != workspace || device.OwnerKind != captureOwnerStudio || device.OwnerID != sessionID {
+			continue
+		}
+		if !device.Active && (device.DeviceSet || n.capture.macProxyOwner == device) {
+			device.OwnerID = ""
+		}
+	}
+	n.capture.mu.Unlock()
 	return result
 }
 
-// StopRunDevice releases a run's capture and any borrowed capture whose
-// Studio session ended while the run was using it.
+// StopRunDevice releases a run's capture and any same-workspace borrowed
+// capture whose Studio session ended while the run was using it. When capture
+// setup left pending proxy or Mac restore state owned by this run, the same
+// teardown finishes that cleanup and never stops another owner's resource.
 func (n *Netplane) StopRunDevice(ctx context.Context, deviceID, workspace, runID string) error {
 	return n.stopDevice(ctx, deviceID, workspace, captureOwnerRun, runID)
 }
@@ -766,14 +799,39 @@ func (n *Netplane) stopDeviceLocked(ctx context.Context, deviceID, workspace str
 	if !device.Active {
 		ep := n.capture.endpoints[device.Key]
 		macPending := n.capture.macProxyOwner == device
+		deviceWorkspace := device.Workspace
+		recordOwnerKind := device.OwnerKind
+		recordOwnerID := device.OwnerID
+		deviceSet := device.DeviceSet
 		n.capture.mu.Unlock()
-		if reason != captureStopRequested || ownerKind == captureOwnerRun || (!macPending && !device.DeviceSet) {
+		if !macPending && !deviceSet {
 			return nil
 		}
-		if device.Workspace != workspace {
+		if ownerKind == captureOwnerRun {
+			// A failed run start can leave the proxy it wrote pending. Only the
+			// run that owns that record may finish its own teardown.
+			if reason != captureStopRequested || deviceWorkspace != workspace ||
+				recordOwnerKind != captureOwnerRun || recordOwnerID != ownerID {
+				return nil
+			}
+			if macPending {
+				return n.stopMacProxy(ctx, device.Key, ep)
+			}
+			// The batch still holds its device lease here, so the run cleanup
+			// clears the proxy directly instead of taking a second write hold.
+			return n.stopDeviceProxy(ctx, device, reason)
+		}
+		if reason != captureStopRequested && reason != captureStudioDisconnected {
+			return nil
+		}
+		if reason == captureStudioDisconnected &&
+			(ownerKind != captureOwnerStudio || recordOwnerKind != captureOwnerStudio || recordOwnerID != ownerID) {
+			return nil
+		}
+		if deviceWorkspace != workspace {
 			return fmt.Errorf("CAPTURE_WORKSPACE_CONFLICT: device %s %s", deviceID, captureOwnerFact(device))
 		}
-		if device.OwnerKind == captureOwnerStudio && device.OwnerID != "" && device.OwnerID != ownerID {
+		if recordOwnerKind == captureOwnerStudio && recordOwnerID != "" && recordOwnerID != ownerID {
 			return fmt.Errorf("CAPTURE_OWNER_CONFLICT: device %s %s", deviceID, captureOwnerFact(device))
 		}
 		if macPending {
@@ -787,13 +845,23 @@ func (n *Netplane) stopDeviceLocked(ctx context.Context, deviceID, workspace str
 			n.capture.mu.Unlock()
 			return nil
 		}
-		device.RunID = ""
-		// A borrower can run in a different workspace. Its run ID provides the
-		// release authority when the Studio owner has already disconnected.
-		studioEnded := device.OwnerKind == captureOwnerStudio && device.OwnerID == ""
-		if !studioEnded && (device.OwnerKind != captureOwnerRun || device.Workspace != workspace) {
-			n.capture.mu.Unlock()
-			return nil
+		if device.OwnerKind == captureOwnerRun {
+			if device.Workspace != workspace {
+				n.capture.mu.Unlock()
+				return nil
+			}
+			device.RunID = ""
+		} else {
+			// The run borrowed a manual or Studio endpoint in its own workspace.
+			// Releasing the borrow never stops the underlying capture. If the
+			// Studio session disconnected while borrowed, the run is the final
+			// owner and releases the endpoint now.
+			studioEnded := device.OwnerKind == captureOwnerStudio && device.OwnerID == ""
+			device.RunID = ""
+			if !studioEnded || device.Workspace != workspace {
+				n.capture.mu.Unlock()
+				return nil
+			}
 		}
 	case captureOwnerManual:
 		if device.OwnerKind != captureOwnerManual || device.RunID != "" {

@@ -12,7 +12,7 @@ import (
 )
 
 // RunCommand executes one command declared by a CLI plugin and returns its JSON
-// object result. The registry version and package lease cover the process.
+// object result. The selected registry version covers the process.
 func (m Manager) RunCommand(ctx context.Context, id, version, command string, input []byte) (Installed, map[string]any, error) {
 	p, stdout, err := m.RunDeclared(ctx, id, version, command, nil, input)
 	if err != nil {
@@ -34,18 +34,10 @@ func (m Manager) RunDeclared(ctx context.Context, id, version, command string, a
 	if len(input) > contracts.RPCRequestBytes {
 		return Installed{}, nil, errors.New("PLUGIN_COMMAND_INPUT_TOO_LARGE")
 	}
-	var p Installed
-	var release func()
-	var err error
-	if version != "" {
-		p, release, err = m.acquireVersion(id, version, false)
-	} else {
-		p, release, err = m.Acquire(id)
-	}
+	p, err := m.verifiedVersion(id, version)
 	if err != nil {
 		return Installed{}, nil, err
 	}
-	defer release()
 	declared := false
 	for _, candidate := range p.Commands {
 		if candidate.Name == command {

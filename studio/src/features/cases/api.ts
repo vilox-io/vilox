@@ -72,8 +72,8 @@ function history(workspace: string, path: string, commit?: string) {
 }
 
 export const caseApi = {
-  list: (workspace: string) =>
-    invoke("case.list", workspace, {}) as Promise<CaseSummary[]>,
+  list: (workspace: string, collect = false) =>
+    invoke("case.list", workspace, { collect }) as Promise<CaseSummary[]>,
   read: (workspace: string, path: string) =>
     invoke("case.read", workspace, { path }) as Promise<CaseDetail>,
   history,
@@ -85,8 +85,8 @@ export const caseApi = {
     invoke("case.qualify", workspace, { path, deviceIds }) as Promise<{ runId: string }>,
   baseline: (workspace: string, path: string, runId: string, cellId: string, step: number, attempt: number) =>
     invoke("case.baseline", workspace, { path, runId, cellId, step, attempt }) as Promise<{ file: string }>,
-  runStart: (workspace: string, path: string, deviceIds: string[]) =>
-    invoke("run.start", workspace, { cases: [path], deviceIds }) as Promise<{ runId: string }>,
+  runStart: (workspace: string, selector: string, deviceIds: string[]) =>
+    invoke("run.start", workspace, { cases: [selector], deviceIds }) as Promise<{ runId: string }>,
   taskPlan: (workspace: string, text: string) =>
     invoke("task.plan", workspace, { text }) as Promise<TaskPlan>,
   taskStart: (

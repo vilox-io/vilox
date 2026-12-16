@@ -38,7 +38,7 @@ var errPackageIntegrity = errors.New("PLUGIN_PACKAGE_INTEGRITY")
 
 // packageHash is the sha256 of every regular file in a plugin package:
 // length-prefixed slash-separated relative path, file mode, content length and
-// bytes. Lease and legacy hash files are engine bookkeeping, not package
+// bytes. Legacy lease and hash files are engine bookkeeping, not package
 // content.
 func packageHash(dir string) (string, error) {
 	files, err := packageFiles(dir)

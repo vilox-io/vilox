@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { AppWindow, RefreshCw, Trash2 } from "lucide-react";
-import type { DeviceView } from "../studio-state";
+import type { DeviceView, WorkspaceView } from "../studio-state";
 import { uploadEngineFile } from "../engine-upload";
+import { deviceKindLabel, platformLabel } from "../device-display";
 import {
   installApp,
   launchApp,
@@ -10,18 +11,21 @@ import {
   uninstallApp,
   type InstalledApp,
 } from "./device/contracts";
-import { Badge, Banner, Button, Dialog, EmptyState, Field, toast } from "../ui";
+import { applicationsForDevice } from "./device/app-context";
+import { Badge, Banner, Button, Dialog, EmptyState, Field, Select, toast } from "../ui";
 
 function errorText(error: unknown) {
   return error instanceof Error ? error.message : "App 操作失败。";
 }
 
 export function AppManagement({
-  workspace,
+  workspaceId,
+  workspaceInfo,
   device,
   online,
 }: {
-  workspace: string;
+  workspaceId: string;
+  workspaceInfo?: WorkspaceView;
   device: DeviceView;
   online: boolean;
 }) {
@@ -33,6 +37,13 @@ export function AppManagement({
   const [uninstall, setUninstall] = useState<InstalledApp>();
   const fileInput = useRef<HTMLInputElement>(null);
   const loadRequest = useRef(0);
+  const active = online && Boolean(workspaceId);
+  const configuredApplications = useMemo(
+    () => applicationsForDevice(workspaceInfo, device),
+    [workspaceInfo, device],
+  );
+  const deviceLabel = device.name?.trim()
+    || `${platformLabel(device.platform)} · ${deviceKindLabel(device.kind)}`;
 
   useEffect(() => {
     setApps(undefined);
@@ -41,15 +52,15 @@ export function AppManagement({
     setError("");
     setUninstall(undefined);
     loadRequest.current++;
-  }, [device.deviceId, workspace]);
+  }, [device.deviceId, workspaceId]);
 
   async function refresh() {
-    if (!online || busy) return;
+    if (!active || busy) return;
     const request = ++loadRequest.current;
     setBusy(true);
     setError("");
     try {
-      const next = await listApps(workspace, device.deviceId);
+      const next = await listApps(workspaceId, device.deviceId);
       if (request === loadRequest.current) setApps(next);
     } catch (reason) {
       if (request === loadRequest.current) setError(errorText(reason));
@@ -59,17 +70,17 @@ export function AppManagement({
   }
 
   useEffect(() => {
-    if (online) void refresh();
-  }, [online, device.deviceId, workspace]);
+    if (active) void refresh();
+  }, [active, device.deviceId, workspaceId]);
 
   async function run(action: () => Promise<unknown>, success: string, reload = false) {
-    if (!online || busy) return;
+    if (!active || busy) return;
     setBusy(true);
     setError("");
     try {
       await action();
       if (reload) {
-        const next = await listApps(workspace, device.deviceId);
+        const next = await listApps(workspaceId, device.deviceId);
         setApps(next);
       }
       toast(success, "ok");
@@ -81,13 +92,14 @@ export function AppManagement({
   }
 
   async function installSelected() {
-    if (!file || !online || busy) return;
+    if (!file || !active || busy) return;
     setBusy(true);
     setError("");
     try {
-      const path = await uploadEngineFile(workspace, file);
-      await installApp(workspace, device.deviceId, path);
-      setApps(await listApps(workspace, device.deviceId));
+      const path = await uploadEngineFile(workspaceId, file);
+      const result = await installApp(workspaceId, device.deviceId, path);
+      if (result.appId) setAppId(result.appId);
+      setApps(await listApps(workspaceId, device.deviceId));
       setFile(null);
       toast("App 已安装", "ok");
     } catch (reason) {
@@ -108,7 +120,7 @@ export function AppManagement({
           size="sm"
           variant="ghost"
           icon={<RefreshCw size={15} strokeWidth={1.75} />}
-          disabled={!online || busy}
+          disabled={!active || busy}
           onClick={() => void refresh()}
         >
           刷新
@@ -123,18 +135,26 @@ export function AppManagement({
         />
       ) : apps.length ? (
         <ul className="device-app-list">
-          {apps.map(app => (
-            <li key={app.appId}>
-              <button
-                type="button"
-                className={app.appId === appId ? "is-selected" : ""}
-                onClick={() => setAppId(app.appId)}
-              >
-                <span>{app.name || app.appId}</span>
-                <small>{app.version ? `${app.appId} · ${app.version}` : app.appId}</small>
-              </button>
-            </li>
-          ))}
+          {apps.map(app => {
+            const application = configuredApplications.find(item => item.packageId === app.appId);
+            const title = app.name || application?.name || app.appId;
+            const details = [
+              application?.name && application.name !== title ? application.name : "",
+              app.version ? `${app.appId} · ${app.version}` : app.appId,
+            ].filter(Boolean).join(" · ");
+            return (
+              <li key={app.appId}>
+                <button
+                  type="button"
+                  className={app.appId === appId ? "is-selected" : ""}
+                  onClick={() => setAppId(app.appId)}
+                >
+                  <span>{title}</span>
+                  <small>{details}</small>
+                </button>
+              </li>
+            );
+          })}
         </ul>
       ) : (
         <EmptyState
@@ -145,27 +165,51 @@ export function AppManagement({
       )}
 
       <div className="device-app-form">
-        <Field label="App ID" hint="选择上方 App 或直接填写包名。">
+        {configuredApplications.length > 0 && (
+          <Field label="当前应用" hint="当前配置中适用于这台设备的应用。">
+            <Select
+              value={configuredApplications.find(app => app.packageId === appId)?.packageId ?? ""}
+              disabled={!active || busy}
+              onChange={event => {
+                setAppId(event.target.value);
+              }}
+            >
+              <option value="">选择当前应用…</option>
+              {configuredApplications.map(app => (
+                <option key={app.key} value={app.packageId}>
+                  {app.name} · {app.packageId}
+                </option>
+              ))}
+            </Select>
+          </Field>
+        )}
+        <Field label="应用包名" hint="选择上方应用，或直接填写设备上的包名。">
           <input
             className="devices-control"
             value={appId}
             onChange={event => setAppId(event.target.value)}
             placeholder="dev.example.app"
-            disabled={!online || busy}
+            disabled={!active || busy}
           />
         </Field>
         <div className="device-app-actions">
           <Button
             size="sm"
-            disabled={!online || busy || !appId}
-            onClick={() => void run(() => launchApp(workspace, device.deviceId, appId), "已发送启动请求")}
+            disabled={!active || busy || !appId}
+            onClick={() => void run(
+              () => launchApp(workspaceId, device.deviceId, appId),
+              "已发送启动请求",
+            )}
           >
             启动
           </Button>
           <Button
             size="sm"
-            disabled={!online || busy || !appId}
-            onClick={() => void run(() => stopApp(workspace, device.deviceId, appId), "已发送停止请求")}
+            disabled={!active || busy || !appId}
+            onClick={() => void run(
+              () => stopApp(workspaceId, device.deviceId, appId),
+              "已发送停止请求",
+            )}
           >
             停止
           </Button>
@@ -173,7 +217,7 @@ export function AppManagement({
             size="sm"
             variant="danger"
             icon={<Trash2 size={15} strokeWidth={1.75} />}
-            disabled={!online || busy || !appId}
+            disabled={!active || busy || !appId}
             onClick={() => setUninstall({ appId, name: apps?.find(app => app.appId === appId)?.name })}
           >
             卸载
@@ -200,7 +244,7 @@ export function AppManagement({
         <div className="device-app-actions">
           <Button
             size="sm"
-            disabled={!online || busy}
+            disabled={!active || busy}
             onClick={() => fileInput.current?.click()}
           >
             选择安装包
@@ -208,7 +252,7 @@ export function AppManagement({
           <Button
             size="sm"
             variant="secondary"
-            disabled={!online || busy || !file}
+            disabled={!active || busy || !file}
             onClick={() => void installSelected()}
           >
             {busy ? "上传并安装中..." : "上传并安装"}
@@ -235,7 +279,7 @@ export function AppManagement({
                 const target = uninstall;
                 setUninstall(undefined);
                 if (target) void run(
-                  () => uninstallApp(workspace, device.deviceId, target.appId),
+                  () => uninstallApp(workspaceId, device.deviceId, target.appId),
                   "App 已卸载",
                   true,
                 );
@@ -246,7 +290,7 @@ export function AppManagement({
           </>
         }
       >
-        <p>将从 {device.name || device.deviceId} 卸载 <strong>{uninstall?.name || uninstall?.appId}</strong>,并删除本地数据。</p>
+        <p>将从 {deviceLabel} 卸载 <strong>{uninstall?.name || uninstall?.appId}</strong>,并删除本地数据。</p>
       </Dialog>
     </section>
   );

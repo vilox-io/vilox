@@ -24,6 +24,15 @@ export type MarketComponentKind =
   | "source"
   | "environment";
 
+export type MarketCheckStatus = "current" | "update" | "unreadable" | "removed";
+
+export interface MarketCheckResult {
+  pluginId: string;
+  entry: CatalogEntryRef;
+  status: MarketCheckStatus;
+  reason: string;
+}
+
 export const MARKET_COMPONENT_KINDS: MarketComponentKind[] = [
   "action",
   "command",
@@ -102,6 +111,7 @@ export interface MarketPackageView extends MarketPackage {
   installed: boolean;
   workspaceEnabled: boolean;
   workspaceSelection?: WorkspacePluginSelection;
+  config?: PluginConfigStatus;
 }
 
 export interface PluginConfigStatus {
@@ -139,6 +149,10 @@ export interface WorkspacePluginSelection {
 
 export function marketPackageKey(sourceId: MarketSourceID, id: string) {
   return sourceId + ":" + id;
+}
+
+export function workspaceLabel(workspace?: Workspace) {
+  return workspace?.name?.trim() || "未命名工作区";
 }
 
 export function defaultMarketSource(sourceId: MarketSourceID): MarketSource {
@@ -402,20 +416,15 @@ function mergeComponents(base: MarketComponent[], extra: MarketComponent[]) {
   return merged;
 }
 
-export function workspaceEnabledPluginIds(workspace?: Workspace) {
-  const enabled = new Set<string>();
-  if (!workspace) return enabled;
-  const disabled = new Set<string>();
-  for (const selection of workspacePluginSelections(workspace).values()) {
-    if (selection.enabled) enabled.add(selection.pluginId);
-    else disabled.add(selection.pluginId);
-  }
-  for (const pluginId of workspace.plugins ?? []) {
-    if (typeof pluginId === "string" && pluginId && !disabled.has(pluginId)) {
-      enabled.add(pluginId);
-    }
-  }
-  return enabled;
+export function pluginEnabledInWorkspace(
+  plugin?: InstalledPlugin,
+  workspace?: Workspace,
+  selection?: WorkspacePluginSelection,
+) {
+  if (!plugin) return false;
+  const activeSelection =
+    selection ?? workspacePluginSelections(workspace, [plugin]).get(plugin.id);
+  return activeSelection?.enabled === true;
 }
 
 function selectionString(value: unknown) {
@@ -433,7 +442,12 @@ export function workspacePluginSelections(
   );
   const selection = workspace.policy?.extensionSelection;
   if (selection && typeof selection === "object" && !Array.isArray(selection)) {
-    const entries = (selection as { entries?: unknown }).entries;
+    const scope = selection as { workspaceId?: unknown; entries?: unknown };
+    const selectionWorkspace = selectionString(scope.workspaceId);
+    if (selectionWorkspace && selectionWorkspace !== workspace.workspaceId) {
+      return selections;
+    }
+    const entries = scope.entries;
     if (Array.isArray(entries)) {
       for (const value of entries) {
         if (!value || typeof value !== "object") continue;
@@ -455,7 +469,7 @@ export function workspacePluginSelections(
           || undefined;
         selections.set(pluginId, {
           pluginId,
-          enabled: item.enabled !== false,
+          enabled: item.enabled === true,
           entry: {
             sourceId,
             kind: "plugin",
@@ -713,14 +727,16 @@ export function capabilitySummary(pkg: MarketPackageView) {
 export function installedPackageView(
   pkg: MarketPackage,
   plugins: InstalledPlugin[],
-  workspaceEnabled: Set<string>,
-  workspaceSelections?: ReadonlyMap<string, WorkspacePluginSelection>,
+  workspace?: Workspace,
+  envStatus?: Record<string, EnvVarStatus>,
+  settingsStatus: Record<string, PluginSettingValue[]> = {},
 ): MarketPackageView {
   const plugin = plugins.find((candidate) => candidate.id === pkg.id);
+  const selections = workspacePluginSelections(workspace, plugins);
   const workspaceSelection =
-    workspaceSelections?.get(plugin?.id ?? pkg.id)
-    ?? [...(workspaceSelections?.values() ?? [])].find(
-      (selection) => selection.entry.entryId === pkg.id,
+    selections.get(pkg.id)
+    ?? [...selections.values()].find(
+      (candidate) => candidate.entry.entryId === pkg.id,
     );
   return {
     ...pkg,
@@ -730,17 +746,26 @@ export function installedPackageView(
       : pkg.components,
     installed: Boolean(plugin),
     installedPlugin: plugin,
-    workspaceEnabled: Boolean(plugin && workspaceEnabled.has(plugin.id)),
+    workspaceEnabled: pluginEnabledInWorkspace(
+      plugin,
+      workspace,
+      workspaceSelection,
+    ),
     workspaceSelection,
+    config: plugin
+      ? pluginConfigStatus(plugin, envStatus, settingsStatus[plugin.id])
+      : undefined,
   };
 }
 
 export function installedPluginPackage(
   plugin: InstalledPlugin,
-  workspaceEnabled: boolean,
+  workspace?: Workspace,
+  envStatus?: Record<string, EnvVarStatus>,
+  settingsStatus: Record<string, PluginSettingValue[]> = {},
   origin?: Pick<CatalogEntryRef, "sourceId" | "revision">,
-  workspaceSelection?: WorkspacePluginSelection,
 ): MarketPackageView {
+  const selection = workspacePluginSelections(workspace, [plugin]).get(plugin.id);
   return {
     id: plugin.id,
     sourceId: origin?.sourceId || "local",
@@ -760,8 +785,9 @@ export function installedPluginPackage(
     sourceUrl: "",
     installedPlugin: plugin,
     installed: true,
-    workspaceEnabled,
-    workspaceSelection,
+    workspaceEnabled: pluginEnabledInWorkspace(plugin, workspace, selection),
+    workspaceSelection: selection,
+    config: pluginConfigStatus(plugin, envStatus, settingsStatus[plugin.id]),
   };
 }
 

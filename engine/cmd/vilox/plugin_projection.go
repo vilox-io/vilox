@@ -138,7 +138,12 @@ func parsePluginProjectionInvocation(projection *projectedAction, args []string,
 	return invocation, nil
 }
 
-func pluginProjectionCommand(ctx context.Context, c *client.Client, workspace string, args []string) int {
+func pluginProjectionCommand(ctx context.Context, c *client.Client, workspace, application string, args []string) int {
+	workspace, err := resolveCommandWorkspace(ctx, c, workspace, application, "plugin.list", nil)
+	if err != nil {
+		writeCLIError(os.Stderr, err)
+		return cliErrorExit(err)
+	}
 	body, err := c.Call(ctx, "plugin.list", workspace, map[string]any{})
 	if err != nil {
 		writeCLIError(os.Stderr, err)
@@ -220,7 +225,12 @@ func pluginListBestEffort() ([]pluginListEntry, error) {
 		return nil, err
 	}
 	defer c.HTTP.CloseIdleConnections()
-	body, err := c.Call(ctx, "plugin.list", pluginProjectionWorkspace(), map[string]any{})
+	workspace, application := pluginProjectionSelection()
+	workspace, err = resolveCommandWorkspace(ctx, c, workspace, application, "plugin.list", nil)
+	if err != nil {
+		return nil, err
+	}
+	body, err := c.Call(ctx, "plugin.list", workspace, map[string]any{})
 	if err != nil {
 		return nil, err
 	}
@@ -231,8 +241,9 @@ func pluginListBestEffort() ([]pluginListEntry, error) {
 	return plugins, nil
 }
 
-func pluginProjectionWorkspace() string {
-	workspace := os.Getenv("VILOX_WORKSPACE")
+func pluginProjectionSelection() (workspace, application string) {
+	workspace = os.Getenv("VILOX_WORKSPACE")
+	workspaceExplicit := false
 	global, _ := globalFlags(os.Args[1:])
 	for index := 0; index < len(global); index++ {
 		flag := global[index]
@@ -240,15 +251,28 @@ func pluginProjectionWorkspace() string {
 			continue
 		}
 		name, value, assigned := strings.Cut(strings.TrimLeft(flag, "-"), "=")
-		if name != "workspace" {
+		if name != "workspace" && name != "application" {
 			continue
 		}
 		if assigned {
-			workspace = value
+			if name == "workspace" {
+				workspace = value
+				workspaceExplicit = true
+			} else {
+				application = value
+			}
 		} else if index+1 < len(global) {
 			index++
-			workspace = global[index]
+			if name == "workspace" {
+				workspace = global[index]
+				workspaceExplicit = true
+			} else {
+				application = global[index]
+			}
 		}
 	}
-	return workspace
+	if strings.TrimSpace(application) != "" && !workspaceExplicit {
+		workspace = ""
+	}
+	return workspace, application
 }

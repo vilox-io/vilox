@@ -46,7 +46,7 @@ export const SETTINGS_TABS = {
   model: "AI 模型",
   env: "环境变量",
   storage: "存储",
-  workspace: "工作区",
+  workspace: "工作区与应用",
   about: "关于与更新",
 } as const;
 export type SettingsTab = keyof typeof SETTINGS_TABS;
@@ -76,6 +76,8 @@ export interface RouteTarget {
   settingsTab?: SettingsTab;
   casesTab?: CasesTab;
   casePackage?: string;
+  casePath?: string;
+  caseTestId?: string;
   extensionTab?: ExtensionTab;
   pluginPage?: string;
 }
@@ -126,6 +128,8 @@ export function routeTarget(hash: string): RouteTarget {
     extensionTab: page === "extensions" && tab && Object.hasOwn(EXTENSION_TABS, tab)
       ? tab as ExtensionTab
       : undefined,
+    casePath: page === "cases" ? query.get("casePath") ?? undefined : undefined,
+    caseTestId: page === "cases" ? query.get("caseTestId") ?? undefined : undefined,
     casePackage: page === "cases" ? query.get("package") ?? undefined : undefined,
     casesTab: page === "cases" && tab && Object.hasOwn(CASES_TABS, tab)
       ? tab as CasesTab
@@ -143,6 +147,8 @@ export interface NavigateParams {
   settingsTab?: SettingsTab;
   casesTab?: CasesTab;
   casePackage?: string;
+  casePath?: string;
+  caseTestId?: string;
   extensionTab?: ExtensionTab;
   pluginPage?: string;
 }
@@ -155,23 +161,31 @@ export function routeHash(page: Page, params: NavigateParams = {}) {
   if (params.settingsTab) query.set("tab", params.settingsTab);
   if (page === "extensions" && params.pluginPage) query.set("pluginPage", params.pluginPage);
   if (params.extensionTab) query.set("tab", params.extensionTab);
-  if (params.casePackage) query.set("package", params.casePackage);
+  if (page === "cases" && params.casePath && params.caseTestId) {
+    query.set("casePath", params.casePath);
+    query.set("caseTestId", params.caseTestId);
+  } else if (params.casePackage) query.set("package", params.casePackage);
   if (params.casesTab) query.set("tab", params.casesTab);
   return "#/" + page + (query.size ? "?" + query : "");
 }
 
 export function workspaceHash(hash: string, workspaceId: string) {
   const target = routeTarget(hash);
-  const query = new URLSearchParams();
-  if (workspaceId) query.set("workspaceId", workspaceId);
-  if (target.deviceId) query.set("deviceId", target.deviceId);
-  if (!target.workspaceId || target.workspaceId === workspaceId) setRunQuery(query, target);
-  if (target.settingsTab) query.set("tab", target.settingsTab);
-  if (target.pluginPage && target.workspaceId === workspaceId) query.set("pluginPage", target.pluginPage);
-  if (target.extensionTab) query.set("tab", target.extensionTab);
-  if (target.casePackage && target.workspaceId === workspaceId) query.set("package", target.casePackage);
-  if (target.casesTab) query.set("tab", target.casesTab);
-  return "#/" + target.page + (query.size ? "?" + query : "");
+  const sameWorkspace = target.workspaceId === workspaceId;
+  return routeHash(target.page, {
+    workspaceId,
+    deviceId: target.deviceId,
+    settingsTab: target.settingsTab,
+    extensionTab: target.extensionTab,
+    casesTab: target.casesTab,
+    ...(!target.workspaceId || sameWorkspace ? {
+      runId: target.runId, caseId: target.caseId, step: target.step, attempt: target.attempt,
+    } : {}),
+    ...(sameWorkspace ? {
+      pluginPage: target.pluginPage, casePackage: target.casePackage,
+      casePath: target.casePath, caseTestId: target.caseTestId,
+    } : {}),
+  });
 }
 
 export function createNavigation(browser: Pick<Window, "location" | "history" | "addEventListener" | "removeEventListener">) {

@@ -57,6 +57,7 @@ func (s *Service) ListView(ctx context.Context, workspace string, params map[str
 			item.Messages = nil
 			item.ModelCalls = nil
 			item.Screen = nil
+			item.Web = nil
 			item.Result = nil
 			if item.Pending != nil {
 				item.Pending = &Approval{ID: item.Pending.ID, Kind: item.Pending.Kind}

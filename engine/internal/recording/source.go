@@ -68,6 +68,10 @@ func RenderStep(step Step) (string, error) {
 	if params == nil {
 		params = map[string]any{}
 	}
+	switch step.Operation {
+	case "web.click", "web.fill", "web.scroll", "web.assert":
+		return renderWebStep(step, params)
+	}
 	locator := "context.ui.locator(" + literal(selectorParam(params)) + ")"
 	switch step.Operation {
 	case "tap", "click":
@@ -183,17 +187,29 @@ func RenderBody(steps []Step, indent string) (string, error) {
 		indent = "  "
 	}
 	lines := make([]string, 0, len(steps))
+	needsLocalPage := false
 	for _, step := range steps {
 		line, err := RenderStep(step)
 		if err != nil {
 			return "", err
 		}
+		if strings.HasPrefix(step.Operation, "web.") && strings.Contains(line, "await localPage(") {
+			needsLocalPage = true
+		}
 		lines = append(lines, indent+line)
+	}
+	if needsLocalPage {
+		helper := indent + strings.ReplaceAll(localWebPageHelper, "\n", "\n"+indent)
+		lines = append([]string{helper, ""}, lines...)
 	}
 	return strings.Join(lines, "\n"), nil
 }
 
 func Source(title string, steps []Step) (string, error) {
+	return ApplicationSource(title, "", steps)
+}
+
+func ApplicationSource(title, appID string, steps []Step) (string, error) {
 	body, err := RenderBody(steps, "  ")
 	if err != nil {
 		return "", err
@@ -205,12 +221,20 @@ func Source(title string, steps []Step) (string, error) {
 	if strings.TrimSpace(body) != "" {
 		body += "\n"
 	}
-	requires := map[string]string{}
+	requires := map[string]any{}
 	for _, step := range steps {
-		if step.Operation == "assert" {
+		switch step.Operation {
+		case "assert":
 			id, _ := step.Params["obligationId"].(string)
 			requires[id] = "ui"
+		case "web.assert":
+			id, _ := step.Params["obligationId"].(string)
+			requires[id] = map[string]any{"source": "ui", "sourceStrength": "dom-tree"}
 		}
 	}
-	return "import { " + imports + " } from '@vilox/test';\n\ntest(" + literal(title) + ", { requires: " + literal(requires) + " }, async context => {\n" + body + "});\n", nil
+	application := ""
+	if appID != "" {
+		application = "appId: " + literal(appID) + ", "
+	}
+	return "import { " + imports + " } from '@vilox/test';\n\ntest(" + literal(title) + ", { " + application + "requires: " + literal(requires) + " }, async context => {\n" + body + "});\n", nil
 }

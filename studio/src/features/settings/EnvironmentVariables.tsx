@@ -3,7 +3,7 @@ import { Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { call } from "../../bridge";
 import { useStudio } from "../../StudioContext";
 import type { EnvVarValues } from "../../generated/protocol";
-import { Badge, Button, EmptyState, Field, Input, Switch, toast } from "../../ui";
+import { Badge, Button, EmptyState, Field, Input, Select, Switch, toast } from "../../ui";
 
 const KEY_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const RESERVED = new Set(["http_proxy", "https_proxy", "all_proxy", "no_proxy", "node_options", "node_path", "node_icu_data", "node_extra_ca_certs", "node_compile_cache", "ld_preload", "ld_library_path", "ld_audit", "openssl_conf", "openssl_modules", "openssl_engines"]);
@@ -27,7 +27,12 @@ interface VariableRow {
 }
 
 export function EnvironmentVariables() {
-  const { online, workspace, setError } = useStudio();
+  const { workspace } = useStudio();
+  return <ApplicationVariables key={workspace} />;
+}
+
+function ApplicationVariables() {
+  const { online, workspace, workspaces, chooseWorkspace, setError } = useStudio();
   const [values, setValues] = useState<Record<string, { secret: boolean; length?: number; updatedAt?: string }>>({});
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -116,10 +121,24 @@ export function EnvironmentVariables() {
         <div className="settings-section-head">
           <div>
             <h3>环境变量</h3>
-            <p className="settings-note">注入用例、插件和 vilox exec 子进程；界面和 MCP 只显示脱敏状态。vilox exec 通过同用户 operator socket 解析后注入，该 socket 不是秘密隔离边界。</p>
+            <p className="settings-note">应用的用例和 vilox exec 可读取这些变量。插件只接收已声明的变量。</p>
           </div>
           <div className="settings-actions">
-            <Button variant="ghost" size="sm" icon={<RefreshCw size={16} strokeWidth={1.75} />} disabled={!online || loading} onClick={() => void read()}>
+            <Select
+              aria-label="环境变量所属应用"
+              value={workspace}
+              disabled={!online || saving || editing || !workspaces.length}
+              onChange={event => chooseWorkspace(event.target.value)}
+            >
+              {workspaces.map(app => (
+                <option key={app.workspaceId} value={app.workspaceId}>
+                  {workspaces.some(other => other.name === app.name && other.workspaceId !== app.workspaceId)
+                    ? `${app.name} · ${app.root}`
+                    : app.name}
+                </option>
+              ))}
+            </Select>
+            <Button variant="ghost" size="sm" icon={<RefreshCw size={16} strokeWidth={1.75} />} disabled={!online || !workspace || saving || loading} onClick={() => void read()}>
               刷新
             </Button>
             <Button variant="secondary" size="sm" icon={<Plus size={16} strokeWidth={1.75} />} disabled={!online || !workspace} onClick={() => setEditing(true)}>
@@ -168,7 +187,7 @@ export function EnvironmentVariables() {
                 ))}
               </div>
             ) : (
-              <EmptyState title="还没有环境变量" description="新增后，运行中的用例和插件子进程会读到它；系统同名变量会被这里的值覆盖。" />
+              <EmptyState title="还没有环境变量" description="添加后，下次运行该应用的用例时生效。" />
             )}
             {editing && (
               <div className="settings-form envvar-editor">

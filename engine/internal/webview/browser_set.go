@@ -6,13 +6,19 @@ import (
 	"errors"
 	"sort"
 	"strings"
+	"sync"
 )
 
 type BrowserMember struct {
 	Key     string
 	Browser Browser
 }
-type browserSet struct{ members []BrowserMember }
+type browserSet struct {
+	members  []BrowserMember
+	mu       sync.Mutex
+	closed   bool
+	closeErr error
+}
 
 func NewBrowserSet(members []BrowserMember) (Browser, error) {
 	if len(members) == 0 || len(members) > 16 {
@@ -70,11 +76,18 @@ func (b *browserSet) attach(ctx context.Context, inventories []Inventory, id str
 	return nil, errors.New("WEBVIEW_TARGET_NOT_OWNED")
 }
 func (b *browserSet) Close() error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.closed {
+		return b.closeErr
+	}
+	b.closed = true
 	var failures []error
 	for _, member := range b.members {
 		if err := member.Browser.Close(); err != nil {
 			failures = append(failures, err)
 		}
 	}
-	return errors.Join(failures...)
+	b.closeErr = errors.Join(failures...)
+	return b.closeErr
 }

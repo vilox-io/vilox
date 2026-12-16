@@ -136,6 +136,9 @@ function state(element) {
   const text = element.innerText || element.textContent || "";
   const check = ["checkbox", "radio"].includes(type) ? element.checked : ["true", "false"].includes(element.getAttribute("aria-checked")) ? element.getAttribute("aria-checked") === "true" : undefined;
   return { nodeId: "", tag: element.tagName, id: element.id || "", text: text.slice(0, 4096), textComplete: text.length <= 4096,
+    ...(["IFRAME", "FRAME"].includes(element.tagName) && element.src ? { frameUrl: element.src } : {}),
+    ...(element.shadowRoot ? { shadowHost: true } : {}),
+    ...(type === "password" ? { protected: true } : {}),
     ...(typeof element.value === "string" ? { value: element.value.slice(0, 10000) } : {}), valueAvailable: typeof element.value === "string" && element.value.length <= 10000,
     enabled: enabled(element), visible: visible(element), editable: input && enabled(element) && !element.readOnly,
     ...(check === undefined ? {} : { checked: check }), focused: element.getRootNode().activeElement === element,

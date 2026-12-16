@@ -4,12 +4,19 @@ import { useStudio } from "../StudioContext";
 import {
   type CaseSummary,
   type DeviceLike,
+  caseAppliesToDevice,
   caseFileName,
+  caseRunSelector,
   deviceName,
   listCases,
   useRunStarter,
 } from "../run-submission";
-import { deviceStatus, deviceSummaryLine, platformLabel } from "../device-display";
+import {
+  deviceKindLabel,
+  deviceStatus,
+  deviceSummaryLine,
+  platformLabel,
+} from "../device-display";
 import { Badge, Button, Drawer, EmptyState, Field, Input, Select, Skeleton, StatusDot } from "../ui";
 
 interface RunLauncherProps {
@@ -18,8 +25,63 @@ interface RunLauncherProps {
   onStarted?: (runId: string) => void;
 }
 
-function casePlatforms(caseItem: CaseSummary) {
-  return (caseItem.platforms ?? []).map(value => value.split(/[.:]/)[0]);
+const ALL_APPS = "all";
+const PLATFORM_OPTIONS = ["android", "ios", "harmony"] as const;
+
+function caseIdentity(item: CaseSummary) {
+  return `${item.workspaceId ?? ""}\u0000${item.path}\u0000${item.testId ?? ""}`;
+}
+
+function caseOwnerKey(item: CaseSummary) {
+  return item.workspaceId?.trim() ?? "";
+}
+
+function caseAppKey(item: CaseSummary) {
+  return item.appId?.trim() || item.workspaceId?.trim() || "";
+}
+
+function caseAppName(item: CaseSummary) {
+  return item.appName?.trim() || "未命名应用";
+}
+
+function caseSupportsPlatform(item: CaseSummary, platform: string) {
+  const platforms = item.platforms ?? [];
+  return !platform || platforms.length === 0 || platforms.includes(platform);
+}
+
+function caseConstraintLabel(item: CaseSummary) {
+  const platforms = item.platforms ?? [];
+  const runtimeKinds = item.runtimeKinds ?? [];
+  const platformText = platforms.length
+    ? platforms.map(platformLabel).join(" / ")
+    : "全部平台";
+  const runtimeText = runtimeKinds.length
+    ? runtimeKinds.map(deviceKindLabel).join(" / ")
+    : "不限设备类型";
+  return `${platformText} · ${runtimeText}`;
+}
+
+function deviceCompatibilityReason(cases: CaseSummary[], device: DeviceLike) {
+  if (!cases.length || cases.some(item => caseAppliesToDevice(item, device))) return "";
+  const platformMatches = cases.some(item => {
+    const platforms = item.platforms ?? [];
+    return platforms.length === 0 || platforms.includes(device.platform);
+  });
+  if (!platformMatches) return `所选用例不支持 ${platformLabel(device.platform)}`;
+  return device.kind === "unknown"
+    ? "所选用例不适用于当前设备类型"
+    : `所选用例不适用于${deviceKindLabel(device.kind)}`;
+}
+
+function caseDeviceCompatibilityReason(item: CaseSummary, devices: DeviceLike[]) {
+  if (!devices.length || devices.some(device => caseAppliesToDevice(item, device))) return "";
+  const platforms = item.platforms ?? [];
+  const platformMatches = devices.some(device =>
+    platforms.length === 0 || platforms.includes(device.platform)
+  );
+  return platformMatches
+    ? "不适用于已选设备的类型"
+    : "不适用于已选设备的平台";
 }
 
 export function RunLauncher({
@@ -27,10 +89,12 @@ export function RunLauncher({
   onClose,
   onStarted,
 }: RunLauncherProps) {
-  const { workspace, devices, online, setPage, navigate } = useStudio();
+  const { devices, online, navigate, workspace } = useStudio();
   const [cases, setCases] = useState<CaseSummary[]>([]);
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState("");
+  const [appFilter, setAppFilter] = useState(ALL_APPS);
+  const [platformFilter, setPlatformFilter] = useState("");
   const [query, setQuery] = useState("");
   const [selectedCases, setSelectedCases] = useState<string[]>([]);
   const [selectedDevices, setSelectedDevices] = useState<string[]>([]);
@@ -38,30 +102,97 @@ export function RunLauncher({
   const [order, setOrder] = useState<"sequential" | "random">("sequential");
   const [seed, setSeed] = useState("");
   const [scene, setScene] = useState("");
-  const starter = useRunStarter(workspace, runId => {
-    onStarted?.(runId);
-    onClose();
-    setPage("runs");
-  });
   const deviceList = devices as unknown as DeviceLike[];
 
-  useEffect(() => {
-    if (!open || !workspace || !online) return;
-    let active = true;
-    setLoading(true);
-    setLoadError("");
-    void listCases(workspace)
-      .then(value => active && setCases(value))
-      .catch(reason => active && setLoadError(reason instanceof Error ? reason.message : "用例列表读取失败"))
-      .finally(() => active && setLoading(false));
-    return () => {
-      active = false;
-    };
-  }, [open, workspace, online]);
+  const caseByKey = useMemo(
+    () => new Map(cases.map(item => [caseIdentity(item), item])),
+    [cases],
+  );
+  const selectedCaseItems = useMemo(
+    () => selectedCases
+      .map(key => caseByKey.get(key))
+      .filter((item): item is CaseSummary => Boolean(item)),
+    [caseByKey, selectedCases],
+  );
+  const selectedDeviceItems = useMemo(
+    () => deviceList.filter(device => selectedDevices.includes(device.deviceId)),
+    [deviceList, selectedDevices],
+  );
+  const selectedScopes = useMemo(
+    () => new Set(selectedCaseItems.map(item => `${caseOwnerKey(item)}\u0000${caseAppKey(item)}`)),
+    [selectedCaseItems],
+  );
+  const sameRunScope = selectedCaseItems.length > 0
+    && selectedCaseItems.every(item => Boolean(caseOwnerKey(item)))
+    && selectedScopes.size === 1;
+  const selectedWorkspaceId = sameRunScope ? caseOwnerKey(selectedCaseItems[0]) : "";
+  const starter = useRunStarter(selectedWorkspaceId, runId => {
+    onStarted?.(runId);
+    onClose();
+    navigate("runs", { workspaceId: selectedWorkspaceId, runId });
+  });
+
+  const appOptions = useMemo(() => {
+    const apps = new Map<string, string>();
+    for (const item of cases) {
+      const key = caseAppKey(item);
+      if (!key || apps.has(key)) continue;
+      apps.set(key, caseAppName(item));
+    }
+    return [...apps.entries()]
+      .map(([id, label]) => ({ id, label }))
+      .sort((left, right) => left.label.localeCompare(right.label, "zh-Hans-CN"));
+  }, [cases]);
+
+  const filteredCases = useMemo(() => {
+    const needle = query.trim().toLowerCase();
+    return cases.filter(item => {
+      if (appFilter !== ALL_APPS && caseAppKey(item) !== appFilter) return false;
+      if (!caseSupportsPlatform(item, platformFilter)) return false;
+      return !needle
+        || `${item.title} ${item.path} ${item.appName ?? ""}`.toLowerCase().includes(needle);
+    });
+  }, [appFilter, cases, platformFilter, query]);
+
+  const visibleDevices = useMemo(
+    () => platformFilter
+      ? deviceList.filter(device => device.platform === platformFilter)
+      : deviceList,
+    [deviceList, platformFilter],
+  );
+
+  const executableCellCount = useMemo(
+    () => selectedDeviceItems.reduce(
+      (count, device) => count + selectedCaseItems.filter(item => caseAppliesToDevice(item, device)).length,
+      0,
+    ),
+    [selectedCaseItems, selectedDeviceItems],
+  );
+  const uncoveredCaseItems = useMemo(
+    () => selectedDeviceItems.length
+      ? selectedCaseItems.filter(item =>
+          !selectedDeviceItems.some(device => caseAppliesToDevice(item, device))
+        )
+      : [],
+    [selectedCaseItems, selectedDeviceItems],
+  );
+  const uncoveredDeviceItems = useMemo(
+    () => selectedCaseItems.length
+      ? selectedDeviceItems.filter(device =>
+          !selectedCaseItems.some(item => caseAppliesToDevice(item, device))
+        )
+      : [],
+    [selectedCaseItems, selectedDeviceItems],
+  );
 
   useEffect(() => {
     if (!open) return;
+    setCases([]);
+    setLoading(false);
+    setLoadError("");
     setQuery("");
+    setAppFilter(ALL_APPS);
+    setPlatformFilter("");
     starter.clearError();
     setSelectedCases([]);
     setSelectedDevices([]);
@@ -71,63 +202,125 @@ export function RunLauncher({
     setScene("");
   }, [open]);
 
-  const selectedCaseItems = useMemo(
-    () => cases.filter(item => selectedCases.includes(item.path)),
-    [cases, selectedCases],
-  );
-  const requiredPlatforms = useMemo(
-    () => [...new Set(selectedCaseItems.flatMap(casePlatforms))],
-    [selectedCaseItems],
-  );
-  const filteredCases = cases.filter(item => {
-    const needle = query.trim().toLowerCase();
-    return !needle || (item.title + " " + item.path).toLowerCase().includes(needle);
-  });
-  const selectedDeviceItems = deviceList.filter(device => selectedDevices.includes(device.deviceId));
+  useEffect(() => {
+    if (!open) return;
+    if (!online) {
+      setCases([]);
+      setLoading(false);
+      setLoadError("");
+      return;
+    }
+    let active = true;
+    setLoading(true);
+    setLoadError("");
+    void listCases(workspace, { collect: true })
+      .then(value => active && setCases(value))
+      .catch(reason => active && setLoadError(reason instanceof Error ? reason.message : "用例列表读取失败"))
+      .finally(() => active && setLoading(false));
+    return () => {
+      active = false;
+    };
+  }, [open, online, workspace]);
+
   const seedText = seed.trim();
   const seedValue = /^\d+$/.test(seedText) ? Number.parseInt(seedText, 10) : undefined;
   const seedInvalid = order === "random" && seedText !== "" && (!Number.isSafeInteger(seedValue) || (seedValue ?? -1) < 0);
-  const unavailable = !workspace
-    ? "先选择工作区"
-    : !online
-      ? "引擎未连接"
-      : starter.busy
-        ? "正在提交"
-        : seedInvalid
-          ? "随机种子要是非负整数"
-          : !selectedCaseItems.length
-            ? "先选用例"
-            : !selectedDeviceItems.length
-              ? "先选设备"
-              : "";
+  const unavailable = !online
+    ? "引擎未连接"
+    : seedInvalid
+      ? "随机种子要是非负整数"
+      : !selectedCaseItems.length
+        ? "先选用例"
+        : !sameRunScope
+          ? "所选用例无法确定所属应用，请刷新后重试"
+          : !selectedDeviceItems.length
+            ? "先选设备"
+            : uncoveredCaseItems.length
+              ? `有 ${uncoveredCaseItems.length} 条用例没有适用设备`
+              : uncoveredDeviceItems.length
+                ? `有 ${uncoveredDeviceItems.length} 台设备没有适用用例`
+                : !executableCellCount
+                  ? "所选用例与设备不适用"
+                  : "";
 
-  function toggleCase(path: string, checked: boolean) {
-    const next = checked
-      ? [...selectedCases, path]
-      : selectedCases.filter(value => value !== path);
-    setSelectedCases(next);
-    const nextCases = cases.filter(item => next.includes(item.path));
-    const platforms = [...new Set(nextCases.flatMap(casePlatforms))];
-    if (platforms.length) {
-      setSelectedDevices(current => current.filter(id => {
-        const device = deviceList.find(item => item.deviceId === id);
-        return !!device && platforms.includes(device.platform ?? "");
-      }));
+  function pruneDevicesForCases(items: CaseSummary[]) {
+    if (!items.length) return;
+    setSelectedDevices(current => current.filter(id => {
+      const device = deviceList.find(entry => entry.deviceId === id);
+      return Boolean(device && items.some(item => caseAppliesToDevice(item, device)));
+    }));
+  }
+
+  function caseBlockReason(item: CaseSummary) {
+    if (!caseOwnerKey(item)) return "无法确定用例所属应用，请刷新后重试";
+    if (selectedCaseItems.length) {
+      const first = selectedCaseItems[0];
+      if (caseAppKey(item) !== caseAppKey(first)) return "一次运行只能选择同一应用的用例";
+      if (caseOwnerKey(item) !== caseOwnerKey(first)) return "不能与已选用例在同一运行中执行";
     }
+    if (selectedDeviceItems.length) {
+      return caseDeviceCompatibilityReason(item, selectedDeviceItems);
+    }
+    return "";
+  }
+
+  function toggleCase(key: string, checked: boolean) {
+    const item = caseByKey.get(key);
+    if (!item) return;
+    if (checked) {
+      if (selectedCases.includes(key) || caseBlockReason(item)) return;
+      const isFirst = selectedCaseItems.length === 0;
+      setSelectedCases(current => [...current, key]);
+      if (isFirst && appFilter === ALL_APPS) {
+        const appKey = caseAppKey(item);
+        if (appKey) setAppFilter(appKey);
+      }
+      return;
+    }
+    const nextCaseItems = selectedCaseItems.filter(candidate => caseIdentity(candidate) !== key);
+    setSelectedCases(nextCaseItems.map(caseIdentity));
+    pruneDevicesForCases(nextCaseItems);
   }
 
   function toggleDevice(id: string, checked: boolean) {
-    setSelectedDevices(current => checked
-      ? [...current, id]
-      : current.filter(value => value !== id));
+    if (!checked) {
+      setSelectedDevices(current => current.filter(value => value !== id));
+      return;
+    }
+    const device = deviceList.find(item => item.deviceId === id);
+    if (!device || !deviceStatus(device).selectable) return;
+    if (deviceCompatibilityReason(selectedCaseItems, device)) return;
+    setSelectedDevices(current => current.includes(id) ? current : [...current, id]);
+  }
+
+  function changeAppFilter(next: string) {
+    setAppFilter(next);
+    const nextCaseItems = next === ALL_APPS
+      ? selectedCaseItems
+      : selectedCaseItems.filter(item => caseAppKey(item) === next);
+    setSelectedCases(nextCaseItems.map(caseIdentity));
+    pruneDevicesForCases(nextCaseItems);
+  }
+
+  function changePlatformFilter(next: string) {
+    setPlatformFilter(next);
+    const nextCaseItems = selectedCaseItems.filter(item => caseSupportsPlatform(item, next));
+    setSelectedCases(nextCaseItems.map(caseIdentity));
+    setSelectedDevices(current => current.filter(id => {
+      const device = deviceList.find(item => item.deviceId === id);
+      if (!device) return false;
+      if (next && device.platform !== next) return false;
+      if (!nextCaseItems.length) return true;
+      return nextCaseItems.some(item => caseAppliesToDevice(item, device));
+    }));
   }
 
   function start() {
     if (unavailable) return;
     const count = Number.parseInt(repeat, 10);
     void starter.start({
-      cases: selectedCases,
-      deviceIds: selectedDevices,
+      cases: selectedCaseItems.map(caseRunSelector),
+      deviceIds: selectedDeviceItems.map(device => device.deviceId),
       kind: "run",
       ...(Number.isSafeInteger(count) && count > 1 ? { repeat: count } : {}),
       ...(order === "random" ? { order } : {}),
@@ -151,7 +344,7 @@ export function RunLauncher({
             disabledReason={unavailable || undefined}
             onClick={start}
           >
-            {starter.busy ? "…" : `开始运行（${selectedCaseItems.length} 个用例 × ${selectedDeviceItems.length} 台设备）`}
+            {starter.busy ? "…" : `开始运行（${executableCellCount} 个可执行格）`}
           </Button>
         </>
       }
@@ -167,10 +360,52 @@ export function RunLauncher({
           />
         </label>
 
+        <div style={{
+          display: "grid",
+          gridTemplateColumns: "repeat(2, minmax(0, 1fr))",
+          gap: "var(--s2)",
+        }}>
+          <Field label="应用">
+            <Select
+              aria-label="按应用过滤"
+              value={appFilter}
+              onChange={event => changeAppFilter(event.target.value)}
+            >
+              <option value={ALL_APPS}>全部应用</option>
+              {appOptions.map(option => (
+                <option key={option.id} value={option.id}>{option.label}</option>
+              ))}
+            </Select>
+          </Field>
+          <Field label="平台">
+            <Select
+              aria-label="按平台过滤"
+              value={platformFilter}
+              onChange={event => changePlatformFilter(event.target.value)}
+            >
+              <option value="">全部平台</option>
+              {PLATFORM_OPTIONS.map(platform => (
+                <option key={platform} value={platform}>{platformLabel(platform)}</option>
+              ))}
+            </Select>
+          </Field>
+        </div>
+
+        {selectedCaseItems.length > 0 && (
+          <p style={{
+            margin: 0,
+            color: "var(--text-muted)",
+            fontSize: "var(--fs-sm)",
+            fontVariantNumeric: "tabular-nums",
+          }}>
+            已选 {selectedCaseItems.length} 条用例 · {selectedDeviceItems.length} 台设备 · {executableCellCount} 个可执行格
+          </p>
+        )}
+
         <section className="s4-launcher-section">
           <div className="s4-launcher-heading">
             <h3>用例</h3>
-            <span>{selectedCases.length} 已选</span>
+            <span>{selectedCaseItems.length} 已选</span>
           </div>
           {loading ? (
             <Skeleton lines={5} />
@@ -178,25 +413,43 @@ export function RunLauncher({
             <p className="s4-inline-error" role="alert">{loadError}</p>
           ) : filteredCases.length ? (
             <div className="s4-pick-list">
-              {filteredCases.map(item => (
-                <label className="s4-pick-row" key={item.path}>
-                  <input
-                    type="checkbox"
-                    checked={selectedCases.includes(item.path)}
-                    onChange={event => toggleCase(item.path, event.target.checked)}
-                  />
-                  <span className="s4-pick-copy">
-                    <strong>{item.title || caseFileName(item.path)}</strong>
-                    <small>{item.path}</small>
-                  </span>
-                  {item.verified && <Badge tone="ok">已验证</Badge>}
-                </label>
-              ))}
+              {filteredCases.map(item => {
+                const key = caseIdentity(item);
+                const checked = selectedCases.includes(key);
+                const blockReason = checked ? "" : caseBlockReason(item);
+                const disabled = Boolean(blockReason);
+                const detail = [
+                  caseConstraintLabel(item),
+                  appFilter === ALL_APPS ? caseAppName(item) : "",
+                  item.path,
+                ].filter(Boolean).join(" · ");
+                return (
+                  <label
+                    className={"s4-pick-row" + (disabled ? " is-disabled" : "")}
+                    key={key}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      disabled={disabled}
+                      onChange={event => toggleCase(key, event.target.checked)}
+                    />
+                    <span className="s4-pick-copy">
+                      <strong>{item.title || caseFileName(item.path)}</strong>
+                      <small>{detail}</small>
+                      {blockReason && <small className="s4-pick-reason">{blockReason}</small>}
+                    </span>
+                    {item.verified && <Badge tone="ok">已验证</Badge>}
+                  </label>
+                );
+              })}
             </div>
           ) : (
             <EmptyState
-              title="没有用例"
-              description="在用例页新建或导入一条 .vilox.ts 用例。"
+              title={cases.length ? "没有匹配的用例" : "没有可运行用例"}
+              description={cases.length
+                ? "调整应用、平台或搜索条件后再选。"
+                : "先添加应用并在用例页保存可收集的 .vilox.ts 用例。"}
             />
           )}
         </section>
@@ -204,16 +457,17 @@ export function RunLauncher({
         <section className="s4-launcher-section">
           <div className="s4-launcher-heading">
             <h3>设备</h3>
-            <span>{selectedDevices.length} 已选</span>
+            <span>{selectedDeviceItems.length} 已选</span>
           </div>
-          {deviceList.length ? (
+          {visibleDevices.length ? (
             <div className="s4-pick-list">
-              {deviceList.map(device => {
+              {visibleDevices.map(device => {
                 const state = deviceStatus(device);
-                const platformMismatch = requiredPlatforms.length > 0 && !requiredPlatforms.includes(device.platform ?? "");
-                const reason = state.reason || (platformMismatch ? `所选用例只跑 ${requiredPlatforms.map(platformLabel).join(" / ")}` : "");
-                const disabled = !state.selectable || platformMismatch;
-                if (!platformMismatch && device.state === "needsPrepare" && device.connection !== "offline") {
+                const checked = selectedDevices.includes(device.deviceId);
+                const compatibilityReason = deviceCompatibilityReason(selectedCaseItems, device);
+                const reason = [state.reason, compatibilityReason].filter(Boolean).join("；");
+                const disabled = !checked && (!state.selectable || Boolean(compatibilityReason));
+                if (!compatibilityReason && device.state === "needsPrepare" && device.connection !== "offline") {
                   return (
                     <div className="s4-pick-row" key={device.deviceId}>
                       <span className="s4-pick-copy">
@@ -234,7 +488,7 @@ export function RunLauncher({
                   >
                     <input
                       type="checkbox"
-                      checked={selectedDevices.includes(device.deviceId)}
+                      checked={checked}
                       disabled={disabled}
                       onChange={event => toggleDevice(device.deviceId, event.target.checked)}
                     />
@@ -253,7 +507,7 @@ export function RunLauncher({
             </div>
           ) : (
             <EmptyState
-              title="没有在线设备"
+              title={platformFilter ? `${platformLabel(platformFilter)} 没有在线设备` : "没有在线设备"}
               description="连接手机或启动模拟器后会出现在这里。"
             />
           )}

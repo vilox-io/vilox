@@ -5,7 +5,7 @@ import "strings"
 // Global options can surround the human command. Values of command options and
 // arguments after -- (or the executable in exec) remain owned by that command.
 func globalFlags(args []string) (global, command []string) {
-	values := map[string]bool{"state": true, "socket": true, "workspace": true}
+	values := map[string]bool{"state": true, "socket": true, "workspace": true, "application": true}
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
 		if arg == "--" {

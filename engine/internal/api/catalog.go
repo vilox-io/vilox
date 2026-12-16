@@ -18,8 +18,8 @@ import (
 )
 
 type catalogSourceConfig struct {
-	Sources              []extensions.GitSource `json:"sources"`
-	WorkspaceCaseSources map[string]string      `json:"workspaceCaseSources,omitempty"`
+	Sources      []extensions.GitSource `json:"sources"`
+	CaseSourceID string                 `json:"caseSourceId,omitempty"`
 }
 
 type CatalogSources struct {
@@ -75,11 +75,8 @@ func NewCatalogSources(stateRoot string) (*CatalogSources, error) {
 	if err := configureSources(stateRoot, sources.config.Sources); err != nil {
 		return nil, err
 	}
-	for workspace, sourceID := range sources.config.WorkspaceCaseSources {
-		source, exists := sources.source(sourceID)
-		if workspace == "" || workspace != strings.TrimSpace(workspace) || !exists || !source.Supports("case") {
-			return nil, fmt.Errorf("CATALOG_WORKSPACE_CASE_SOURCE_INVALID: %s", workspace)
-		}
+	if id := sources.config.CaseSourceID; id != "" && !validCaseSourceBinding(sources.config.Sources, id) {
+		return nil, errors.New("CATALOG_WORKSPACE_CASE_SOURCE_INVALID")
 	}
 	return sources, nil
 }
@@ -100,10 +97,10 @@ func (sources *CatalogSources) supportsKind(id, kind string) bool {
 	return exists && source.Supports(kind)
 }
 
-func (sources *CatalogSources) caseSource(workspace string) string {
+func (sources *CatalogSources) caseSource() string {
 	sources.mu.RLock()
 	defer sources.mu.RUnlock()
-	return sources.config.WorkspaceCaseSources[workspace]
+	return sources.config.CaseSourceID
 }
 
 func (sources *CatalogSources) read(ctx context.Context) (extensions.Catalog, error) {
@@ -315,13 +312,8 @@ func (sources *CatalogSources) add(spec catalogSourceSpec) (extensions.GitSource
 		return extensions.GitSource{}, err
 	}
 	config := catalogSourceConfig{Sources: list}
-	if len(sources.config.WorkspaceCaseSources) > 0 {
-		config.WorkspaceCaseSources = map[string]string{}
-		for workspace, sourceID := range sources.config.WorkspaceCaseSources {
-			if validCaseSourceBinding(list, sourceID) {
-				config.WorkspaceCaseSources[workspace] = sourceID
-			}
-		}
+	if validCaseSourceBinding(list, sources.config.CaseSourceID) {
+		config.CaseSourceID = sources.config.CaseSourceID
 	}
 	if err := writeCatalogSourceConfig(sources.stateRoot, config); err != nil {
 		return extensions.GitSource{}, err
@@ -360,13 +352,8 @@ func (sources *CatalogSources) Remove(id string) (bool, error) {
 		return false, nil
 	}
 	config := catalogSourceConfig{Sources: list}
-	if len(sources.config.WorkspaceCaseSources) > 0 {
-		config.WorkspaceCaseSources = map[string]string{}
-		for workspace, sourceID := range sources.config.WorkspaceCaseSources {
-			if sourceID != id && validCaseSourceBinding(list, sourceID) {
-				config.WorkspaceCaseSources[workspace] = sourceID
-			}
-		}
+	if validCaseSourceBinding(list, sources.config.CaseSourceID) {
+		config.CaseSourceID = sources.config.CaseSourceID
 	}
 	if err := writeCatalogSourceConfig(sources.stateRoot, config); err != nil {
 		return false, err
@@ -378,17 +365,8 @@ func (sources *CatalogSources) Remove(id string) (bool, error) {
 	return true, nil
 }
 
-// CaseSource returns the default destination for publishing an application’s cases.
-func (sources *CatalogSources) CaseSource(workspace string) string {
-	return sources.caseSource(workspace)
-}
-
-// SetCaseSource records a default publishing destination. Readers discover
-// all configured sources regardless of this preference.
-func (sources *CatalogSources) SetCaseSource(workspace, sourceID string) error {
-	if workspace == "" || workspace != strings.TrimSpace(workspace) {
-		return errors.New("CATALOG_WORKSPACE_CASE_SOURCE_INVALID")
-	}
+// SetCaseSource selects the default publishing destination for this workspace.
+func (sources *CatalogSources) SetCaseSource(sourceID string) error {
 	sources.mu.Lock()
 	defer sources.mu.Unlock()
 	if sourceID != "" {
@@ -406,57 +384,13 @@ func (sources *CatalogSources) SetCaseSource(workspace, sourceID string) error {
 			return errors.New("CATALOG_CASE_SOURCE_NOT_FOUND")
 		}
 	}
-	config := catalogSourceConfig{Sources: append([]extensions.GitSource(nil), sources.config.Sources...)}
-	config.WorkspaceCaseSources = map[string]string{}
-	for ws, id := range sources.config.WorkspaceCaseSources {
-		config.WorkspaceCaseSources[ws] = id
-	}
-	if sourceID == "" {
-		delete(config.WorkspaceCaseSources, workspace)
-	} else {
-		config.WorkspaceCaseSources[workspace] = sourceID
-	}
-	if len(config.WorkspaceCaseSources) == 0 {
-		config.WorkspaceCaseSources = nil
-	}
+	config := sources.config
+	config.CaseSourceID = sourceID
 	if err := writeCatalogSourceConfig(sources.stateRoot, config); err != nil {
 		return err
 	}
 	sources.config = config
-	sources.catalogBuilt = false
-	sources.catalog = extensions.Catalog{}
-	sources.catalogErr = nil
 	return nil
-}
-
-// UnbindWorkspace removes only this workspace's case-source binding. Sources
-// and every other workspace binding remain configured. The previous binding
-// is returned so a failed paired lifecycle operation can restore it.
-func (sources *CatalogSources) UnbindWorkspace(workspace string) (string, error) {
-	if workspace == "" {
-		return "", errors.New("CATALOG_WORKSPACE_CASE_SOURCE_INVALID")
-	}
-	sources.mu.Lock()
-	defer sources.mu.Unlock()
-	previous, exists := sources.config.WorkspaceCaseSources[workspace]
-	if !exists {
-		return "", nil
-	}
-	config := catalogSourceConfig{Sources: append([]extensions.GitSource(nil), sources.config.Sources...)}
-	config.WorkspaceCaseSources = map[string]string{}
-	for ws, id := range sources.config.WorkspaceCaseSources {
-		if ws != workspace {
-			config.WorkspaceCaseSources[ws] = id
-		}
-	}
-	if len(config.WorkspaceCaseSources) == 0 {
-		config.WorkspaceCaseSources = nil
-	}
-	if err := writeCatalogSourceConfig(sources.stateRoot, config); err != nil {
-		return "", err
-	}
-	sources.config = config
-	return previous, nil
 }
 
 func (sources *CatalogSources) Read(ctx context.Context, sourceID string) (resources.Catalog, error) {
@@ -488,12 +422,12 @@ func (sources *CatalogSources) Read(ctx context.Context, sourceID string) (resou
 	return resources.Catalog{}, errors.New("RESOURCE_CATALOG_SOURCE_MISMATCH")
 }
 
-func (s *Server) catalog(ctx context.Context) (extensions.Catalog, error) {
-	return s.CatalogSources.read(ctx)
+func (s *workspaceCatalog) catalog(ctx context.Context) (extensions.Catalog, error) {
+	return s.sources.read(ctx)
 }
 
-func (s *Server) refreshCatalog() {
-	s.CatalogSources.refresh()
+func (s *workspaceCatalog) refreshCatalog() {
+	s.sources.refresh()
 }
 
 func variantsToContract(variants []extensions.CatalogVariant) []map[string]any {
@@ -632,7 +566,7 @@ func entryToDetail(entry extensions.CatalogEntry) contracts.CatalogEntryDetail {
 
 // catalogList answers catalog.list: entries across sources filtered by
 // sourceId/kind and matched against the search text.
-func (s *Server) catalogList(ctx context.Context, r contracts.APIRequest) (any, error) {
+func (s *workspaceCatalog) catalogList(ctx context.Context, r contracts.APIRequest) (any, error) {
 	catalog, err := s.catalog(ctx)
 	if err != nil {
 		return nil, err
@@ -640,6 +574,14 @@ func (s *Server) catalogList(ctx context.Context, r contracts.APIRequest) (any, 
 	x := r.Params
 	sourceID := str(x, "sourceId")
 	kind := str(x, "kind")
+	appID := str(x, "appId")
+	var target contracts.Workspace
+	if r.WorkspaceID != "" && (kind == "" || kind == "case") {
+		target, err = s.workspace(ctx, r.WorkspaceID)
+		if err != nil {
+			return nil, err
+		}
+	}
 	search := strings.ToLower(str(x, "search"))
 	out := []contracts.CatalogEntryDetail{}
 	for _, entry := range catalog.Entries {
@@ -648,6 +590,14 @@ func (s *Server) catalogList(ctx context.Context, r contracts.APIRequest) (any, 
 		}
 		if kind != "" && entry.Kind != kind {
 			continue
+		}
+		if entry.Kind == "case" {
+			if appID != "" && entry.CaseAppID != appID {
+				continue
+			}
+			if r.WorkspaceID != "" && !entry.MatchesApplication(target) {
+				continue
+			}
 		}
 		if search != "" {
 			haystack := strings.ToLower(entry.Name + " " + entry.EntryID + " " + entry.Description)
@@ -669,14 +619,14 @@ func (s *Server) catalogList(ctx context.Context, r contracts.APIRequest) (any, 
 	return out, nil
 }
 
-func (s *Server) catalogSources(ctx context.Context, r contracts.APIRequest) (any, error) {
+func (s *workspaceCatalog) catalogSources(ctx context.Context, r contracts.APIRequest) (any, error) {
 	catalog, err := s.catalog(ctx)
 	if err != nil {
 		return nil, err
 	}
 	out := []contracts.CatalogSourceInfo{}
 	for _, source := range catalog.Sources {
-		spec, _ := s.CatalogSources.source(source.ID)
+		spec, _ := s.sources.source(source.ID)
 		out = append(out, catalogSourceInfo(source, spec))
 	}
 	return out, nil
@@ -685,12 +635,12 @@ func (s *Server) catalogSources(ctx context.Context, r contracts.APIRequest) (an
 // catalogSourceAdd answers catalog.source.add: validate, upsert, persist and
 // refresh one Git catalog source. The response is the source as catalog
 // sources now reports it, including reachability after the refresh.
-func (s *Server) catalogSourceAdd(ctx context.Context, r contracts.APIRequest) (any, error) {
+func (s *workspaceCatalog) catalogSourceAdd(ctx context.Context, r contracts.APIRequest) (any, error) {
 	spec, err := decodeParams[catalogSourceSpec](r.Params)
 	if err != nil {
 		return nil, err
 	}
-	added, err := s.CatalogSources.add(spec)
+	added, err := s.sources.add(spec)
 	if err != nil {
 		return nil, err
 	}
@@ -699,29 +649,29 @@ func (s *Server) catalogSourceAdd(ctx context.Context, r contracts.APIRequest) (
 
 // catalogSourceRemove answers catalog.source.remove: delete one configured
 // source and report whether it existed.
-func (s *Server) catalogSourceRemove(ctx context.Context, r contracts.APIRequest) (any, error) {
-	removed, err := s.CatalogSources.Remove(str(r.Params, "sourceId"))
+func (s *workspaceCatalog) catalogSourceRemove(ctx context.Context, r contracts.APIRequest) (any, error) {
+	removed, err := s.sources.Remove(str(r.Params, "sourceId"))
 	if err != nil {
 		return nil, err
 	}
 	return map[string]any{"removed": removed}, nil
 }
 
-func (s *Server) catalogCaseSourceGet(ctx context.Context, r contracts.APIRequest) (any, error) {
-	return map[string]any{"sourceId": s.CatalogSources.CaseSource(r.WorkspaceID)}, nil
+func (s *workspaceCatalog) catalogCaseSourceGet(ctx context.Context, r contracts.APIRequest) (any, error) {
+	return map[string]any{"sourceId": s.sources.caseSource()}, nil
 }
 
-func (s *Server) catalogCaseSourceSet(ctx context.Context, r contracts.APIRequest) (any, error) {
+func (s *workspaceCatalog) catalogCaseSourceSet(ctx context.Context, r contracts.APIRequest) (any, error) {
 	sourceID := str(r.Params, "sourceId")
-	if err := s.CatalogSources.SetCaseSource(r.WorkspaceID, sourceID); err != nil {
+	if err := s.sources.SetCaseSource(sourceID); err != nil {
 		return nil, err
 	}
-	return map[string]any{"sourceId": s.CatalogSources.CaseSource(r.WorkspaceID)}, nil
+	return map[string]any{"sourceId": s.sources.caseSource()}, nil
 }
 
 // catalogSourceInfoByID reads the freshly rebuilt catalog entry for one
 // source. An unreachable source is still reported, with its error field set.
-func (s *Server) catalogSourceInfoByID(ctx context.Context, id string) (contracts.CatalogSourceInfo, error) {
+func (s *workspaceCatalog) catalogSourceInfoByID(ctx context.Context, id string) (contracts.CatalogSourceInfo, error) {
 	catalog, err := s.catalog(ctx)
 	if err != nil {
 		return contracts.CatalogSourceInfo{}, err
@@ -730,14 +680,14 @@ func (s *Server) catalogSourceInfoByID(ctx context.Context, id string) (contract
 		if source.ID != id {
 			continue
 		}
-		spec, _ := s.CatalogSources.source(source.ID)
+		spec, _ := s.sources.source(source.ID)
 		return catalogSourceInfo(source, spec), nil
 	}
 	return contracts.CatalogSourceInfo{}, errors.New("CATALOG_SOURCE_NOT_FOUND")
 }
 
 // catalogGet answers catalog.get: one exact entry by identity.
-func (s *Server) catalogGet(ctx context.Context, r contracts.APIRequest) (any, error) {
+func (s *workspaceCatalog) catalogGet(ctx context.Context, r contracts.APIRequest) (any, error) {
 	catalog, err := s.catalog(ctx)
 	if err != nil {
 		return nil, err
@@ -748,6 +698,15 @@ func (s *Server) catalogGet(ctx context.Context, r contracts.APIRequest) (any, e
 	entryID := str(x, "entryId")
 	for _, entry := range catalog.Entries {
 		if entry.SourceID == sourceID && entry.Kind == kind && entry.EntryID == entryID {
+			if kind == "case" && r.WorkspaceID != "" {
+				target, err := s.workspace(ctx, r.WorkspaceID)
+				if err != nil {
+					return nil, err
+				}
+				if !entry.MatchesApplication(target) {
+					return nil, errors.New("CATALOG_CASE_APP_MISMATCH")
+				}
+			}
 			if revision := str(x, "revision"); revision != "" && revision != entry.Revision {
 				return nil, errors.New("CATALOG_ENTRY_REVISION_MISMATCH")
 			}
@@ -755,10 +714,10 @@ func (s *Server) catalogGet(ctx context.Context, r contracts.APIRequest) (any, e
 		}
 	}
 	for _, source := range catalog.Sources {
-		if source.ID != sourceID || !s.CatalogSources.supportsKind(source.ID, kind) {
+		if source.ID != sourceID || !s.sources.supportsKind(source.ID, kind) {
 			continue
 		}
-		spec, _ := s.CatalogSources.source(source.ID)
+		spec, _ := s.sources.source(source.ID)
 		if problem := catalogEntryProblem(spec, source, kind, entryID); problem != "" {
 			return nil, errors.New("CATALOG_ENTRY_UNREADABLE: " + problem)
 		}
@@ -768,7 +727,7 @@ func (s *Server) catalogGet(ctx context.Context, r contracts.APIRequest) (any, e
 
 // catalogCheck answers catalog.check: compare installed baselines in the
 // workspace selection against freshly loaded catalog content.
-func (s *Server) catalogCheck(ctx context.Context, r contracts.APIRequest) (any, error) {
+func (s *workspaceCatalog) catalogCheck(ctx context.Context, r contracts.APIRequest) (any, error) {
 	out := []map[string]any{}
 	s.refreshCatalog()
 	catalog, err := s.catalog(ctx)
@@ -799,7 +758,7 @@ func (s *Server) catalogCheck(ctx context.Context, r contracts.APIRequest) (any,
 		if entryID != "" && entry.EntryID != entryID {
 			continue
 		}
-		spec, _ := s.CatalogSources.source(entry.SourceID)
+		spec, _ := s.sources.source(entry.SourceID)
 		checked := catalogForKindCheck(catalog, spec, entry.SourceID, entry.Kind)
 		result := checked.CheckVersioned(extensions.CatalogBaseline{
 			SourceID: entry.SourceID,

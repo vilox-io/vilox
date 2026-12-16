@@ -20,7 +20,6 @@ import {
   type MarketComponentKind,
   type MarketPackageView,
   type MarketSource,
-  type PluginConfigStatus,
 } from "./market";
 import {
   PluginEmptyPanel,
@@ -28,9 +27,10 @@ import {
   PluginSourceSection,
 } from "./PluginList";
 import {
-  hasMissingConfig,
   isEnabledInWorkspace,
   pluginCheck,
+  pluginHasUpdate,
+  pluginMissingConfig,
   type CapabilityFilter,
   type InstalledFilter,
   type PluginSection,
@@ -41,8 +41,6 @@ interface PluginBrowserProps {
   installed: MarketPackageView[];
   sources: MarketSource[];
   checksByPlugin: ReadonlyMap<string, MarketCheckResult>;
-  configByPlugin: ReadonlyMap<string, PluginConfigStatus>;
-  workspace: string;
   workspaceName?: string;
   loading: boolean;
   notices?: ReactNode;
@@ -58,8 +56,6 @@ export function PluginBrowser({
   installed,
   sources,
   checksByPlugin,
-  configByPlugin,
-  workspace,
   workspaceName,
   loading,
   notices,
@@ -74,7 +70,6 @@ export function PluginBrowser({
   const [sourceFilter, setSourceFilter] = useState("all");
   const [capabilityFilter, setCapabilityFilter] = useState<CapabilityFilter>("all");
   const [query, setQuery] = useState("");
-  const hasWorkspace = Boolean(workspace);
 
   const market = useMemo(
     () => packages.filter((pkg) => !pkg.installed),
@@ -108,25 +103,33 @@ export function PluginBrowser({
       : "all";
 
   const updatableCount = installed.filter(
-    (pkg) => pluginCheck(pkg.installedPlugin, checksByPlugin)?.status === "update",
+    (pkg) => pluginHasUpdate(
+      pkg,
+      pluginCheck(pkg.installedPlugin, checksByPlugin),
+    ),
   ).length;
   const enabledCount = installed.filter(isEnabledInWorkspace).length;
   const missingCount = installed.filter((pkg) =>
-    hasMissingConfig(
-      pkg.installedPlugin ? configByPlugin.get(pkg.installedPlugin.id) : undefined,
-    ),
+    pluginMissingConfig(pkg).any
   ).length;
 
   const visibleInstalled = installed.filter((pkg) => {
     if (!packageMatches(pkg, query, sources)) return false;
-    if (installedFilter === "enabled" && !isEnabledInWorkspace(pkg)) return false;
-    const config = pkg.installedPlugin
-      ? configByPlugin.get(pkg.installedPlugin.id)
-      : undefined;
-    if (installedFilter === "unconfigured" && !hasMissingConfig(config)) return false;
+    if (installedFilter === "enabled" && !isEnabledInWorkspace(pkg)) {
+      return false;
+    }
+    if (
+      installedFilter === "unconfigured"
+      && !pluginMissingConfig(pkg).any
+    ) {
+      return false;
+    }
     if (
       installedFilter === "updatable"
-      && pluginCheck(pkg.installedPlugin, checksByPlugin)?.status !== "update"
+      && !pluginHasUpdate(
+        pkg,
+        pluginCheck(pkg.installedPlugin, checksByPlugin),
+      )
     ) {
       return false;
     }
@@ -173,7 +176,7 @@ export function PluginBrowser({
         ariaLabel="筛选已安装插件"
         items={[
           { id: "all", label: "全部", count: installed.length },
-          { id: "enabled", label: "当前工作区已启用", count: enabledCount },
+          { id: "enabled", label: "已启用", count: enabledCount },
           { id: "unconfigured", label: "缺配置", count: missingCount },
           { id: "updatable", label: "可更新", count: updatableCount },
         ]}
@@ -186,7 +189,7 @@ export function PluginBrowser({
         </Button>
       )}
       <span className="plugin-filter-meta">
-        {workspaceName ? `工作区：${workspaceName}` : "未选择工作区"}
+        当前工作区：{workspaceName || "未命名工作区"}
       </span>
     </div>
   ) : (
@@ -260,12 +263,6 @@ export function PluginBrowser({
                 pkg={pkg}
                 sources={sources}
                 check={pluginCheck(pkg.installedPlugin, checksByPlugin)}
-                config={
-                  pkg.installedPlugin
-                    ? configByPlugin.get(pkg.installedPlugin.id)
-                    : undefined
-                }
-                hasWorkspace={hasWorkspace}
                 onDetail={() => onDetail(pkg)}
                 onAction={(action) => onAction(pkg, action)}
                 onUninstall={() => onUninstall(pkg)}
@@ -339,7 +336,6 @@ export function PluginBrowser({
             key={group.source.id}
             group={group}
             sources={sources}
-            hasWorkspace={hasWorkspace}
             onDetail={onDetail}
             onAction={onAction}
           />

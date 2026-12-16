@@ -29,7 +29,8 @@ export async function runLane(): Promise<void> {
         typeof frame.testId !== "string" ||
         typeof frame.deviceId !== "string" || !isDevicePlatform(frame.platform) ||
         !isDeviceRuntimeKind(frame.runtimeKind) ||
-        typeof frame.workspaceId !== "string" || typeof frame.socket !== "string" ||
+        typeof frame.workspaceId !== "string" || typeof frame.appId !== "string" || !frame.appId.trim() ||
+        typeof frame.socket !== "string" ||
         !Number.isSafeInteger(frame.deadlineEpochMs) || (frame.deadlineEpochMs as number) < 1)
       throw new Error("WORKER_INVALID_REQUEST");
     const abort = new AbortController();
@@ -46,6 +47,7 @@ export async function runLane(): Promise<void> {
       VILOX_DEVICE_PLATFORM: frame.platform,
       VILOX_DEVICE_RUNTIME_KIND: frame.runtimeKind,
       VILOX_WORKSPACE: frame.workspaceId,
+      VILOX_APP_ID: frame.appId,
       VILOX_ATTEMPT_DEADLINE_MS: String(frame.deadlineEpochMs),
     });
     current.done = (async () => {

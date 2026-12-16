@@ -103,7 +103,12 @@ export type HomeConversationEntry =
 export interface HomeSessionContext {
   workspaceId: string;
   deviceId?: string;
+  /** Logical application ID shared by every platform target. */
   appId?: string;
+  /** Platform package / bundle ID for the fixed session target. */
+  app?: string;
+  /** Read-only conversation over the current workspace library. */
+  library?: boolean;
 }
 
 export interface HomeSessionSummary {

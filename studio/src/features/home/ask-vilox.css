@@ -15,14 +15,18 @@
 
 .ask-vilox-dock {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
+  justify-content: flex-end;
   gap: var(--s2);
+  max-width: 100%;
   pointer-events: auto;
 }
 
 .ask-vilox-trigger,
 .ask-vilox-return {
   display: inline-flex;
+  flex: 0 0 auto;
   align-items: center;
   justify-content: center;
   gap: 6px;

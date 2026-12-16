@@ -120,6 +120,17 @@ func (s *Store) Get(ctx context.Context, kind, id string, out any) (int64, error
 	}
 	return rev, contracts.DecodeJSON(b, out)
 }
+
+// Owner locates a document by its unique ID without loading its contents.
+func (s *Store) Owner(ctx context.Context, kind, id string) (string, error) {
+	var owner string
+	err := s.reader(ctx).QueryRowContext(ctx, "SELECT workspace FROM docs WHERE kind=? AND id=?", kind, id).Scan(&owner)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", ErrNotFound
+	}
+	return owner, err
+}
+
 func (s *Store) GetInWorkspace(ctx context.Context, kind, id, workspace string, out any) (int64, error) {
 	var body []byte
 	var revision int64

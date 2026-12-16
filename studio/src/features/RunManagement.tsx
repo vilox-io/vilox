@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { RefreshCw, Search, Star, Trash2 } from "lucide-react";
 import { call } from "../bridge";
 import type { RunStorageUsage } from "../generated/protocol";
@@ -8,8 +8,9 @@ import {
   runDuration,
   type RunSummary,
 } from "../run-submission";
-import { runStatus } from "../studio-state";
+import { runStatus, type WorkspaceView } from "../studio-state";
 import { Badge, Button, Dialog, Drawer, EmptyState, Input, SegmentedControl, Skeleton, toast } from "../ui";
+import { listWorkspaceApplications } from "./workspace-management/app-management";
 import "../styles/run-management.css";
 
 export type RunUsage = RunStorageUsage;
@@ -19,6 +20,19 @@ interface RunManageResult {
   removed: string[];
   usage: RunUsage[];
 }
+
+type ManagedRun = RunSummary & { workspaceId: string; appName: string };
+type ManagedUsage = RunUsage & { workspaceId: string; appName: string };
+type ManagedRow = {
+  key: string;
+  workspaceId: string;
+  appName: string;
+  usage: RunUsage;
+  run?: ManagedRun;
+  missing: boolean;
+};
+
+type ManagedAppOption = { key: string; appId: string; appName: string; packageIds?: string[] };
 
 type RunManageAction = "list" | "pin" | "unpin" | "delete";
 
@@ -95,6 +109,73 @@ function emptyUsage(runId: string): RunUsage {
   };
 }
 
+function scopeKey(workspaceId: string, runId: string) {
+  return `${workspaceId}\u0000${runId}`;
+}
+
+function splitScopeKey(key: string) {
+  const separator = key.indexOf("\u0000");
+  return separator < 0
+    ? { workspaceId: "", runId: key }
+    : { workspaceId: key.slice(0, separator), runId: key.slice(separator + 1) };
+}
+
+function canonicalAppScope(facts: { appId?: string; appName?: string }, apps: readonly ManagedAppOption[]) {
+  const ids = (facts.appId ?? "").split(",").map(value => value.trim()).filter(Boolean);
+  if (ids.length) {
+    const scopes = ids.map(id => {
+      const byId = apps.find(app => app.appId === id);
+      if (byId) return byId.key;
+      const byPackage = apps.filter(app => app.packageIds?.includes(id));
+      return byPackage.length === 1 ? byPackage[0].key : `id:${id}`;
+    });
+    const unique = [...new Set(scopes)].sort();
+    return unique.length === 1 ? unique[0] : `ids:${unique.join(",")}`;
+  }
+  const name = (facts.appName ?? "").trim();
+  if (!name) return "";
+  const byName = apps.filter(app => app.appName === name);
+  return byName.length === 1 ? byName[0].key : `name:${name}`;
+}
+
+function runMatchesApp(run: RunSummary, app: ManagedAppOption, apps: readonly ManagedAppOption[]) {
+  const scopes = run.appIds?.length
+    ? run.appIds.map(appId => canonicalAppScope({ appId }, apps))
+    : (run.appName || "").split(" · ").filter(Boolean).map(appName => canonicalAppScope({ appName }, apps));
+  return scopes.includes(app.key);
+}
+
+function workspaceAppOptions(workspace?: WorkspaceView): ManagedAppOption[] {
+  if (!workspace) return [];
+  const apps = new Map<string, ManagedAppOption>();
+  for (const application of listWorkspaceApplications(workspace)) {
+    const appId = application.id.trim();
+    const appName = application.name.trim() || "未命名应用";
+    const key = appId ? `id:${appId}` : `name:${appName}`;
+    if (apps.has(key)) continue;
+    apps.set(key, {
+      key,
+      appId,
+      appName,
+      packageIds: [...new Set(Object.values(application.targets).map(value => value.trim()).filter(Boolean))],
+    });
+  }
+  return [...apps.values()];
+}
+
+function storageUsage(item: ManagedUsage): RunUsage {
+  return {
+    runId: item.runId,
+    bytes: item.bytes,
+    screenshots: item.screenshots,
+    trees: item.trees,
+    flows: item.flows,
+    logs: item.logs,
+    attachments: item.attachments,
+    other: item.other,
+  };
+}
+
 async function manage(workspaceId: string, action: RunManageAction, runIds?: string[]) {
   return await call("run.manage", workspaceId, { action, ...(runIds?.length ? { runIds } : {}) });
 }
@@ -142,6 +223,7 @@ function UsageBreakdown({ usage, compact = false }: { usage: RunUsage; compact?:
 export interface RunManagementProps {
   workspaceId: string;
   workspaceName?: string;
+  appFilters?: ManagedAppOption[];
   open: boolean;
   onClose: () => void;
   online?: boolean;
@@ -151,79 +233,202 @@ export interface RunManagementProps {
 export function RunManagement({
   workspaceId,
   workspaceName,
+  appFilters,
   open,
   onClose,
   online = true,
   onChanged,
 }: RunManagementProps) {
-  const [runs, setRuns] = useState<RunSummary[]>([]);
+  const targets = useMemo(() => {
+    return workspaceId ? [{ workspaceId, appName: workspaceName ?? "" }] : [];
+  }, [workspaceId, workspaceName]);
+  const targetsKey = targets.map(item => scopeKey(item.workspaceId, item.appName)).join("\n");
+  const [runs, setRuns] = useState<ManagedRun[]>([]);
   const [pinned, setPinned] = useState<string[]>([]);
-  const [usage, setUsage] = useState<RunUsage[]>([]);
+  const [usage, setUsage] = useState<ManagedUsage[]>([]);
+  const [workspaceApps, setWorkspaceApps] = useState<ManagedAppOption[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [query, setQuery] = useState("");
+  const [appFilter, setAppFilter] = useState("all");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [sortMode, setSortMode] = useState<SortMode>("recent");
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [pendingRunIds, setPendingRunIds] = useState<Set<string>>(new Set());
   const [deleting, setDeleting] = useState(false);
   const [deletePreview, setDeletePreview] = useState<string[]>([]);
+  const readVersion = useRef(0);
+
+  const filterOptions = useMemo(() => {
+    if (appFilters?.length) return appFilters;
+    const apps = new Map<string, ManagedAppOption>();
+    for (const app of workspaceApps) apps.set(app.key, app);
+    const add = (appId: string, appName: string) => {
+      const key = appId ? `id:${appId}` : `name:${appName}`;
+      if (!apps.has(key)) {
+        apps.set(key, { key, appId, appName: appName || "未命名应用" });
+      }
+    };
+    for (const run of runs) {
+      const ids = (run.appIds ?? []).map(id => id.trim()).filter(Boolean);
+      const names = (run.appName || "").split(" · ").filter(Boolean);
+      if (ids.length) {
+        ids.forEach((id, index) => {
+          const existing = canonicalAppScope({ appId: id }, [...apps.values()]);
+          if (apps.has(existing)) return;
+          add(id, names.length === ids.length ? names[index] : names[0] || "未命名应用");
+        });
+      } else {
+        const fallbackNames = names.length ? names : [workspaceName || "未命名应用"];
+        for (const appName of fallbackNames) {
+          const existing = canonicalAppScope({ appName }, [...apps.values()]);
+          if (!apps.has(existing)) add("", appName);
+        }
+      }
+    }
+    return [...apps.values()].sort((left, right) => left.appName.localeCompare(right.appName, "zh-Hans-CN"));
+  }, [appFilters, runs, workspaceApps, workspaceName]);
 
   const pinnedSet = useMemo(() => new Set(pinned), [pinned]);
   const usageById = useMemo(() => {
-    const map = new Map<string, RunUsage>();
-    for (const item of usage) map.set(item.runId, item);
+    const map = new Map<string, ManagedUsage>();
+    for (const item of usage) map.set(scopeKey(item.workspaceId, item.runId), item);
     return map;
   }, [usage]);
-  const runById = useMemo(() => new Map(runs.map(run => [run.runId, run])), [runs]);
-
+  const runById = useMemo(
+    () => new Map(runs.map(run => [scopeKey(run.workspaceId, run.runId), run])),
+    [runs],
+  );
   async function read(showLoading = true) {
-    if (!open || !online || !workspaceId) return;
+    if (!open || !online || !targets.length) return;
+    const version = ++readVersion.current;
     if (showLoading) setLoading(true);
     setError("");
     try {
-      const [runRows, managed] = await Promise.all([
-        listRuns(workspaceId),
-        manage(workspaceId, "list"),
+      const workspaceAppsRequest = appFilters?.length
+        ? Promise.resolve<ManagedAppOption[]>([])
+        : call("workspace.list", "", {})
+          .then(values => workspaceAppOptions(values.find(item => item.workspaceId === workspaceId)))
+          .catch(() => []);
+      const [results, discoveredApps] = await Promise.all([
+        Promise.all(targets.map(async target => {
+          const [runRows, managed] = await Promise.all([
+            listRuns(target.workspaceId),
+            manage(target.workspaceId, "list"),
+          ]);
+          return { target, runRows, managed };
+        })),
+        workspaceAppsRequest,
       ]);
-      setRuns(runRows);
-      setPinned(managed.pinned ?? []);
-      setUsage(managed.usage ?? []);
-      setSelected(current => new Set([...current].filter(runId => managed.usage?.some(item => item.runId === runId))));
+      if (version !== readVersion.current) return;
+      if (!appFilters?.length) setWorkspaceApps(discoveredApps);
+      const nextRuns = [...new Map(results.flatMap(({ target, runRows }) => runRows.map(run => {
+        const row: ManagedRun = {
+          ...run,
+          workspaceId: target.workspaceId,
+          appName: run.appName || target.appName || "未命名应用",
+        };
+        return [scopeKey(row.workspaceId, row.runId), row] as const;
+      }))).values()];
+      const nextUsage = [...new Map(results.flatMap(({ target, managed }) =>
+        (managed.usage ?? []).map(item => {
+          const row: ManagedUsage = {
+            ...item,
+            workspaceId: target.workspaceId,
+            appName: target.appName || "未命名应用",
+          };
+          return [scopeKey(row.workspaceId, row.runId), row] as const;
+        }))).values()];
+      const nextPinned = results.flatMap(({ target, managed }) =>
+        (managed.pinned ?? []).map(runId => scopeKey(target.workspaceId, runId)));
+      setRuns(nextRuns);
+      setPinned(nextPinned);
+      setUsage(nextUsage);
+      const usageKeys = new Set(nextUsage.map(item => scopeKey(item.workspaceId, item.runId)));
+      setSelected(current => new Set([...current].filter(key => usageKeys.has(key))));
     } catch (reason) {
-      setError(messageOf(reason));
+      if (version === readVersion.current) setError(messageOf(reason));
     } finally {
-      if (showLoading) setLoading(false);
+      if (version === readVersion.current && showLoading) setLoading(false);
     }
   }
 
   useEffect(() => {
+    readVersion.current++;
     if (!open) return;
+    setRuns([]);
+    setPinned([]);
+    setUsage([]);
+    setWorkspaceApps([]);
+    setError("");
     setSelected(new Set());
     setDeletePreview([]);
+    setAppFilter("all");
     void read();
-  }, [open, workspaceId, online]);
+    return () => {
+      readVersion.current++;
+    };
+  }, [open, targetsKey, online]);
+
+  useEffect(() => {
+    if (appFilter !== "all" && !filterOptions.some(item => item.key === appFilter)) {
+      setAppFilter("all");
+    }
+  }, [appFilter, filterOptions]);
+
+  useEffect(() => {
+    setSelected(new Set());
+  }, [appFilter]);
 
   const mergedRows = useMemo(() => {
-    const knownIds = new Set(runs.map(run => run.runId));
-    const merged = usage.map(item => ({
-      usage: item,
-      run: runById.get(item.runId),
-      missing: !knownIds.has(item.runId),
-    }));
+    const knownKeys = new Set(runs.map(run => scopeKey(run.workspaceId, run.runId)));
+    const merged: ManagedRow[] = [...usageById.values()].map(item => {
+      const key = scopeKey(item.workspaceId, item.runId);
+      const run = runById.get(key);
+      return {
+        key,
+        workspaceId: item.workspaceId,
+        appName: run?.appName || item.appName || "未命名应用",
+        usage: item,
+        run,
+        missing: !knownKeys.has(key),
+      };
+    });
     for (const run of runs) {
-      if (!usageById.has(run.runId)) {
-        merged.push({ usage: emptyUsage(run.runId), run, missing: false });
+      const key = scopeKey(run.workspaceId, run.runId);
+      if (!usageById.has(key)) {
+        merged.push({
+          key,
+          workspaceId: run.workspaceId,
+          appName: run.appName || "未命名应用",
+          usage: emptyUsage(run.runId),
+          run,
+          missing: false,
+        });
       }
     }
     return merged;
   }, [runs, usage, runById, usageById]);
 
+  const appRows = useMemo(() => {
+    if (appFilter === "all") return mergedRows;
+    const selected = filterOptions.find(item => item.key === appFilter);
+    if (!selected) return [];
+    return mergedRows.filter(item => {
+      if (item.run) return runMatchesApp(item.run, selected, filterOptions);
+      return canonicalAppScope({ appName: item.appName }, filterOptions) === selected.key;
+    });
+  }, [mergedRows, appFilter, filterOptions]);
+  const scopedUsage = useMemo(
+    () => appRows.map(item => usageById.get(item.key)).filter((item): item is ManagedUsage => Boolean(item)),
+    [appRows, usageById],
+  );
+
   const rows = useMemo(() => {
     const needle = query.trim().toLowerCase();
-    return mergedRows.filter(item => {
+    return appRows.filter(item => {
       const run = item.run;
-      if (statusFilter === "pinned" && !pinnedSet.has(item.usage.runId)) return false;
+      if (statusFilter === "pinned" && !pinnedSet.has(item.key)) return false;
       if (statusFilter === "attention" && (!run || !isAttention(run))) return false;
       if (statusFilter === "passed" && run?.status !== "passed") return false;
       if (statusFilter === "failed" && !(run && ["failed", "unstable"].includes(run.status))) return false;
@@ -231,6 +436,8 @@ export function RunManagement({
       if (!needle) return true;
       const haystack = [
         item.usage.runId,
+        item.appName,
+        ...(run?.appIds ?? []),
         runTitle(run),
         run?.kind ?? "",
         run?.status ?? "",
@@ -244,82 +451,121 @@ export function RunManagement({
       const rightTime = runTime(right.run);
       return sortMode === "oldest" ? leftTime - rightTime : rightTime - leftTime;
     });
-  }, [mergedRows, query, statusFilter, sortMode, pinnedSet]);
+  }, [appRows, query, statusFilter, sortMode, pinnedSet]);
 
-  const allFilteredSelected = rows.length > 0 && rows.every(item => selected.has(item.usage.runId));
-  const selectedRows = rows.filter(item => selected.has(item.usage.runId));
-  const totalBytes = totalUsage(usage);
+  const allFilteredSelected = rows.length > 0 && rows.every(item => selected.has(item.key));
+  const selectedRows = rows.filter(item => selected.has(item.key));
+  const totalBytes = totalUsage(scopedUsage);
   const aggregate = useMemo(() => {
     const result = emptyUsage("aggregate");
-    for (const item of usage) {
+    for (const item of scopedUsage) {
       result.bytes += item.bytes;
       for (const type of USAGE_TYPES) result[type.key] += item[type.key];
     }
     return result;
-  }, [usage]);
+  }, [scopedUsage]);
   const counts = useMemo(() => ({
-    all: mergedRows.length,
-    attention: mergedRows.filter(item => item.run && isAttention(item.run)).length,
-    passed: mergedRows.filter(item => item.run?.status === "passed").length,
-    failed: mergedRows.filter(item => item.run && ["failed", "unstable"].includes(item.run.status)).length,
-    active: mergedRows.filter(item => item.run && ["queued", "running"].includes(item.run.status)).length,
-    pinned: mergedRows.filter(item => pinnedSet.has(item.usage.runId)).length,
-  }), [mergedRows, pinnedSet]);
+    all: appRows.length,
+    attention: appRows.filter(item => item.run && isAttention(item.run)).length,
+    passed: appRows.filter(item => item.run?.status === "passed").length,
+    failed: appRows.filter(item => item.run && ["failed", "unstable"].includes(item.run.status)).length,
+    active: appRows.filter(item => item.run && ["queued", "running"].includes(item.run.status)).length,
+    pinned: appRows.filter(item => pinnedSet.has(item.key)).length,
+  }), [appRows, pinnedSet]);
 
-  function toggle(runId: string, checked: boolean) {
+  function toggle(key: string, checked: boolean) {
     setSelected(current => {
       const next = new Set(current);
-      if (checked) next.add(runId);
-      else next.delete(runId);
+      if (checked) next.add(key);
+      else next.delete(key);
       return next;
     });
   }
 
   function toggleAll(checked: boolean) {
-    setSelected(checked ? new Set(rows.map(item => item.usage.runId)) : new Set());
+    setSelected(checked ? new Set(rows.map(item => item.key)) : new Set());
   }
 
-  async function togglePinned(row: { usage: RunUsage; run?: RunSummary }) {
+  async function togglePinned(row: ManagedRow) {
+    const { workspaceId: rowWorkspaceId, key } = row;
     const runId = row.usage.runId;
-    if (pendingRunIds.has(runId) || deleting) return;
-    const nextPinned = !pinnedSet.has(runId);
-    setPendingRunIds(current => new Set(current).add(runId));
-    setPinned(current => nextPinned ? [...current, runId] : current.filter(item => item !== runId));
+    if (pendingRunIds.has(key) || deleting) return;
+    const nextPinned = !pinnedSet.has(key);
+    setPendingRunIds(current => new Set(current).add(key));
+    setPinned(current => nextPinned ? [...current, key] : current.filter(item => item !== key));
     try {
-      const result = await manage(workspaceId, nextPinned ? "pin" : "unpin", [runId]);
-      setPinned(result.pinned ?? []);
+      const result = await manage(rowWorkspaceId, nextPinned ? "pin" : "unpin", [runId]);
+      const prefix = rowWorkspaceId + "\u0000";
+      setPinned(current => [
+        ...current.filter(item => !item.startsWith(prefix)),
+        ...(result.pinned ?? []).map(id => scopeKey(rowWorkspaceId, id)),
+      ]);
       onChanged?.(result);
       toast(nextPinned ? "已收藏，自动清理会保留该运行" : "已取消收藏", "ok");
     } catch (reason) {
-      setPinned(current => nextPinned ? current.filter(item => item !== runId) : [...current, runId]);
+      setPinned(current => nextPinned ? current.filter(item => item !== key) : [...current, key]);
       toast((nextPinned ? "收藏失败 · " : "取消收藏失败 · ") + messageOf(reason), "err");
     } finally {
       setPendingRunIds(current => {
         const next = new Set(current);
-        next.delete(runId);
+        next.delete(key);
         return next;
       });
     }
   }
 
-  function requestDelete(runIds: string[]) {
-    if (!runIds.length || deleting) return;
-    setDeletePreview(runIds);
+  function requestDelete(keys: string[]) {
+    if (!keys.length || deleting) return;
+    setDeletePreview(keys);
   }
 
   async function confirmDelete() {
     if (!deletePreview.length || deleting) return;
     setDeleting(true);
     try {
-      const result = await manage(workspaceId, "delete", deletePreview);
-      const removed = new Set(result.removed ?? deletePreview);
-      setUsage(current => current.filter(item => !removed.has(item.runId)));
-      setRuns(current => current.filter(item => !removed.has(item.runId)));
-      setPinned(result.pinned ?? []);
-      setSelected(current => new Set([...current].filter(runId => !removed.has(runId))));
+      const grouped = new Map<string, string[]>();
+      for (const key of deletePreview) {
+        const { workspaceId: owner, runId } = splitScopeKey(key);
+        if (!owner) continue;
+        const runIds = grouped.get(owner) ?? [];
+        runIds.push(runId);
+        grouped.set(owner, runIds);
+      }
+      const results = await Promise.all([...grouped.entries()].map(async ([owner, runIds]) => ({
+        workspaceId: owner,
+        runIds,
+        result: await manage(owner, "delete", runIds),
+      })));
+      const removedKeys = new Set<string>();
+      const removedRunIds: string[] = [];
+      let nextPinned = pinned;
+      for (const { workspaceId: owner, runIds, result } of results) {
+        const removedHere = result.removed ?? runIds;
+        for (const runId of removedHere) {
+          removedKeys.add(scopeKey(owner, runId));
+          removedRunIds.push(runId);
+        }
+        const prefix = owner + "\u0000";
+        nextPinned = [
+          ...nextPinned.filter(key => !key.startsWith(prefix)),
+          ...(result.pinned ?? []).map(id => scopeKey(owner, id)),
+        ];
+      }
+      const remainingUsage = usage.filter(item => !removedKeys.has(scopeKey(item.workspaceId, item.runId)));
+      setUsage(remainingUsage);
+      setRuns(current => current.filter(item => !removedKeys.has(scopeKey(item.workspaceId, item.runId))));
+      setPinned(nextPinned);
+      setSelected(current => new Set([...current].filter(key => !removedKeys.has(key))));
       setDeletePreview([]);
-      onChanged?.(result);
-      toast(`已删除 ${removed.size} 个运行`, "ok");
+      onChanged?.({
+        pinned: nextPinned.flatMap(key => {
+          const split = splitScopeKey(key);
+          return split.workspaceId === workspaceId ? [split.runId] : [];
+        }),
+        removed: removedRunIds,
+        usage: remainingUsage.map(storageUsage),
+      });
+      toast(`已删除 ${removedKeys.size} 个运行`, "ok");
     } catch (reason) {
       toast("删除运行失败 · " + messageOf(reason), "err");
     } finally {
@@ -327,10 +573,19 @@ export function RunManagement({
     }
   }
 
-  const previewRows = deletePreview.map(runId => ({
-    usage: usageById.get(runId) ?? emptyUsage(runId),
-    run: runById.get(runId),
-  }));
+  const previewRows = deletePreview.map(key => {
+    const { workspaceId: owner, runId } = splitScopeKey(key);
+    const matchedUsage = usageById.get(key);
+    const usage = matchedUsage ?? emptyUsage(runId);
+    const run = runById.get(key);
+    return {
+      key,
+      workspaceId: owner,
+      appName: run?.appName || matchedUsage?.appName || "未命名应用",
+      usage,
+      run,
+    };
+  });
   const previewBytes = totalUsage(previewRows.map(item => item.usage));
 
   return (
@@ -355,7 +610,7 @@ export function RunManagement({
           <section className="run-mgmt-summary" aria-label="空间统计">
             <div>
               <span className="run-mgmt-summary-value">{formatBytes(totalBytes)}</span>
-              <span className="run-mgmt-summary-label">{usage.length} 个运行产物</span>
+              <span className="run-mgmt-summary-label">{scopedUsage.length} 个运行产物</span>
             </div>
             <UsageBreakdown usage={aggregate} />
           </section>
@@ -366,7 +621,7 @@ export function RunManagement({
               <Input
                 value={query}
                 onChange={event => setQuery(event.target.value)}
-                placeholder="搜索用例、运行 ID 或状态"
+                placeholder="搜索用例、应用或运行 ID"
                 aria-label="搜索运行产物"
               />
             </label>
@@ -383,11 +638,25 @@ export function RunManagement({
                 { id: "pinned", label: "已收藏", count: counts.pinned },
               ]}
             />
-            <select value={sortMode} aria-label="排序方式" onChange={event => setSortMode(event.target.value as SortMode)}>
-              <option value="recent">最近优先</option>
-              <option value="largest">空间最大</option>
-              <option value="oldest">最早优先</option>
-            </select>
+            <div style={{ display: "flex", alignItems: "center", gap: "var(--s2)", minWidth: 0 }}>
+              <select value={sortMode} aria-label="排序方式" onChange={event => setSortMode(event.target.value as SortMode)}>
+                <option value="recent">最近优先</option>
+                <option value="largest">空间最大</option>
+                <option value="oldest">最早优先</option>
+              </select>
+              {filterOptions.length > 0 && (
+                <select
+                  value={appFilter}
+                  aria-label="按应用筛选"
+                  onChange={event => setAppFilter(event.target.value)}
+                >
+                  <option value="all">全部应用</option>
+                  {filterOptions.map(item => (
+                    <option key={item.key} value={item.key}>{item.appName}</option>
+                  ))}
+                </select>
+              )}
+            </div>
             <Button variant="ghost" size="sm" icon={<RefreshCw size={15} strokeWidth={1.75} />} disabled={loading || deleting} onClick={() => void read()}>
               刷新
             </Button>
@@ -419,25 +688,27 @@ export function RunManagement({
 
           {!rows.length ? (
             <EmptyState
-              title={query || statusFilter !== "all" ? "没有匹配的运行" : "没有运行产物"}
-              description={query || statusFilter !== "all" ? "调整搜索或筛选条件。" : "运行结束后产生的截图、日志和流量会在这里统计。"}
+              title={query || statusFilter !== "all" || appFilter !== "all" ? "没有匹配的运行" : "没有运行产物"}
+              description={query || statusFilter !== "all" || appFilter !== "all"
+                ? "调整搜索或筛选条件。"
+                : "运行结束后产生的截图、日志和流量会在这里统计。"}
             />
           ) : (
             <div className="run-mgmt-list" role="list" aria-label="运行产物列表">
               {rows.map(item => {
                 const runId = item.usage.runId;
                 const run = item.run;
-                const isPinned = pinnedSet.has(runId);
-                const busyRow = pendingRunIds.has(runId) || deleting;
+                const isPinned = pinnedSet.has(item.key);
+                const busyRow = pendingRunIds.has(item.key) || deleting;
                 const statusMeta = run ? runStatus(run.status) : undefined;
                 return (
-                  <article className={"run-mgmt-row" + (selected.has(runId) ? " is-selected" : "")} key={runId}>
+                  <article className={"run-mgmt-row" + (selected.has(item.key) ? " is-selected" : "")} key={item.key}>
                     <label className="run-mgmt-select" aria-label={`选择运行 ${runId}`}>
                       <input
                         type="checkbox"
-                        checked={selected.has(runId)}
+                        checked={selected.has(item.key)}
                         disabled={busyRow}
-                        onChange={event => toggle(runId, event.target.checked)}
+                        onChange={event => toggle(item.key, event.target.checked)}
                       />
                     </label>
                     <div className="run-mgmt-row-main">
@@ -449,6 +720,7 @@ export function RunManagement({
                       </div>
                       <div className="run-mgmt-row-meta">
                         {statusMeta && <Badge tone={statusMeta.tone}>{statusMeta.label}</Badge>}
+                        <Badge tone="muted">{item.appName}</Badge>
                         <span title={runId}>#{runId.slice(-6)}</span>
                         <span>{timeLabel(run?.startedAt ?? run?.createdAt)}</span>
                         <span>{formatDuration(run ? runDuration(run) : undefined)}</span>
@@ -474,7 +746,7 @@ export function RunManagement({
                         aria-label="删除运行"
                         title="删除运行"
                         disabled={busyRow}
-                        onClick={() => requestDelete([runId])}
+                        onClick={() => requestDelete([item.key])}
                       >
                         <Trash2 size={15} strokeWidth={1.75} />
                       </Button>
@@ -506,10 +778,10 @@ export function RunManagement({
           </p>
           <div className="run-mgmt-delete-list">
             {previewRows.map(item => (
-              <div className="run-mgmt-delete-row" key={item.usage.runId}>
+              <div className="run-mgmt-delete-row" key={item.key}>
                 <div>
                   <strong>{runTitle(item.run)}</strong>
-                  <small>#{item.usage.runId.slice(-6)} · {timeLabel(item.run?.startedAt ?? item.run?.createdAt)}</small>
+                  <small>{item.appName} · #{item.usage.runId.slice(-6)} · {timeLabel(item.run?.startedAt ?? item.run?.createdAt)}</small>
                 </div>
                 <span>{formatBytes(item.usage.bytes)}</span>
               </div>

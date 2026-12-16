@@ -105,7 +105,7 @@ function draftOf(connection?: ModelConnection): Draft {
 }
 
 export function ModelSettings() {
-  const { online, workspace, setError } = useStudio();
+  const { online, workspace, workspaceInfo, setError } = useStudio();
   const [settings, setSettings] = useState<ModelSettingsResult | undefined>(undefined);
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState("");
@@ -313,16 +313,16 @@ export function ModelSettings() {
     <section className="settings-section" aria-label="模型">
       <div className="settings-section-head">
         <div>
-          <h3>模型</h3>
+          <h3>模型 · {workspaceInfo?.name}</h3>
           <p className="settings-note">
             主模型负责对话、任务规划、编写和总结。操作模型执行当前页面行动；视觉模型负责页面观察及显式视觉检查，需选择支持图像输入的模型。操作模型和视觉模型可跟随主模型。
           </p>
         </div>
         <div className="settings-actions">
-          <Button variant="ghost" size="sm" icon={<RefreshCw size={16} strokeWidth={1.75} />} disabled={!online || loading} onClick={() => void read()}>
+          <Button variant="ghost" size="sm" icon={<RefreshCw size={16} strokeWidth={1.75} />} disabled={!online || !workspace || anyBusy} onClick={() => void read()}>
             刷新
           </Button>
-          <Button variant="secondary" size="sm" icon={<Plus size={16} strokeWidth={1.75} />} disabled={!online || !workspace} onClick={startCreate}>
+          <Button variant="secondary" size="sm" icon={<Plus size={16} strokeWidth={1.75} />} disabled={!online || !workspace || anyBusy} onClick={startCreate}>
             添加连接
           </Button>
         </div>
@@ -544,7 +544,7 @@ export function ModelSettings() {
                   高级
                 </button>
                 {advancedOpen && (
-                  <Field label="API Key 环境变量" hint="改从 Engine 进程可见的环境变量读取密钥；与上方 API Key 二选一，同时填写时密钥优先。">
+                  <Field label="API Key 环境变量" hint="从当前工作区的环境变量读取。与上方 API Key 二选一。">
                     <Input value={draft.apiKeyEnv} disabled={anyBusy} placeholder="例如 OPENAI_API_KEY" autoComplete="off" onChange={event => setDraft({ ...draft, apiKeyEnv: event.target.value })} />
                   </Field>
                 )}

@@ -50,11 +50,12 @@ type SourceInfo struct {
 }
 
 type SearchResult struct {
-	Source  string `json:"source"`
-	Ref     string `json:"ref"`
-	Title   string `json:"title"`
-	Snippet string `json:"snippet"`
-	Commit  string `json:"commit,omitempty"`
+	PluginID string `json:"pluginId,omitempty"`
+	Source   string `json:"source"`
+	Ref      string `json:"ref"`
+	Title    string `json:"title"`
+	Snippet  string `json:"snippet"`
+	Commit   string `json:"commit,omitempty"`
 }
 
 type Document struct {
@@ -390,6 +391,7 @@ func (m *Manager) Search(ctx context.Context, workspace, query string, kinds, so
 			if len(local) > 0 && !slices.Contains(local, hit.Source) {
 				return result, errors.New("PLUGIN_CONTEXT_SOURCE_MISMATCH")
 			}
+			hit.PluginID = plugin.ID
 			result.Results = append(result.Results, hit)
 		}
 		result.Skipped += response.Skipped
@@ -403,8 +405,38 @@ func (m *Manager) Search(ctx context.Context, workspace, query string, kinds, so
 	return result, nil
 }
 
-func (m *Manager) Read(ctx context.Context, workspace, ref, commit string) (Document, error) {
-	if m.Resources != nil && workspace != "" {
+func (m *Manager) contextProvider(ctx context.Context, workspace, id string, publish bool) (extensions.Installed, error) {
+	plugins, err := m.Plugins.WorkspacePlugins(ctx, workspace)
+	if err != nil {
+		return extensions.Installed{}, err
+	}
+	var selected extensions.Installed
+	for _, plugin := range plugins {
+		if plugin.Context == nil || (id != "" && plugin.ID != id) {
+			continue
+		}
+		if publish && (plugin.Context.Publish == "" || !hasKind(plugin.Sources, "knowledge")) {
+			continue
+		}
+		if !publish && plugin.Context.Read == "" {
+			continue
+		}
+		if selected.ID != "" {
+			return extensions.Installed{}, errors.New("CONTEXT_PLUGIN_AMBIGUOUS")
+		}
+		selected = plugin
+	}
+	if selected.ID == "" {
+		if publish {
+			return selected, errors.New("PLUGIN_CONTEXT_PUBLISH_UNAVAILABLE")
+		}
+		return selected, errors.New("CONTEXT_SOURCE_NOT_AVAILABLE")
+	}
+	return selected, nil
+}
+
+func (m *Manager) Read(ctx context.Context, workspace, ref, commit, pluginID string) (Document, error) {
+	if pluginID == "" && m.Resources != nil && workspace != "" {
 		sourceID, name, ok := splitSourceRef(ref)
 		if ok {
 			sources, err := m.Resources.Sources(workspace)
@@ -423,7 +455,7 @@ func (m *Manager) Read(ctx context.Context, workspace, ref, commit string) (Docu
 			}
 		}
 	}
-	plugins, err := m.Plugins.WorkspacePlugins(ctx, workspace)
+	plugin, err := m.contextProvider(ctx, workspace, pluginID, false)
 	if err != nil {
 		return Document{}, err
 	}
@@ -431,57 +463,39 @@ func (m *Manager) Read(ctx context.Context, workspace, ref, commit string) (Docu
 	if err != nil {
 		return Document{}, err
 	}
-	var last error
-	for _, plugin := range plugins {
-		if plugin.Context == nil {
-			continue
-		}
-		_, output, err := m.pluginsForWorkspace(workspace).RunCommand(ctx, plugin.ID, plugin.Version, plugin.Context.Read, input)
-		if err != nil {
-			last = err
-			continue
-		}
-		raw, err := json.Marshal(output)
-		if err != nil {
-			return Document{}, err
-		}
-		var document Document
-		if json.Unmarshal(raw, &document) != nil || document.Ref == "" {
-			return Document{}, errors.New("PLUGIN_CONTEXT_READ_OUTPUT_INVALID")
-		}
-		document.Commit = commit
-		return document, nil
+	_, output, err := m.pluginsForWorkspace(workspace).RunCommand(ctx, plugin.ID, plugin.Version, plugin.Context.Read, input)
+	if err != nil {
+		return Document{}, err
 	}
-	if last != nil {
-		return Document{}, last
+	raw, err := json.Marshal(output)
+	if err != nil {
+		return Document{}, err
 	}
-	return Document{}, errors.New("CONTEXT_READ_FAILED")
+	var document Document
+	if json.Unmarshal(raw, &document) != nil || document.Ref == "" {
+		return Document{}, errors.New("PLUGIN_CONTEXT_READ_OUTPUT_INVALID")
+	}
+	return document, nil
 }
 
-func (m *Manager) Publish(ctx context.Context, workspace string, input PublishInput) (string, error) {
-	plugins, err := m.Plugins.WorkspacePlugins(ctx, workspace)
+func (m *Manager) Publish(ctx context.Context, workspace, pluginID string, input PublishInput) (string, error) {
+	plugin, err := m.contextProvider(ctx, workspace, pluginID, true)
 	if err != nil {
 		return "", err
 	}
-	for _, plugin := range plugins {
-		if plugin.Context == nil || !hasKind(plugin.Sources, "knowledge") {
-			continue
-		}
-		payload, err := json.Marshal(input)
-		if err != nil {
-			return "", err
-		}
-		_, output, err := m.pluginsForWorkspace(workspace).RunCommand(ctx, plugin.ID, plugin.Version, plugin.Context.Publish, payload)
-		if err != nil {
-			return "", err
-		}
-		url, _ := output["url"].(string)
-		if url == "" {
-			return "", errors.New("PLUGIN_CONTEXT_PUBLISH_OUTPUT_INVALID")
-		}
-		return url, nil
+	payload, err := json.Marshal(input)
+	if err != nil {
+		return "", err
 	}
-	return "", errors.New("PLUGIN_CONTEXT_PUBLISH_UNAVAILABLE")
+	_, output, err := m.pluginsForWorkspace(workspace).RunCommand(ctx, plugin.ID, plugin.Version, plugin.Context.Publish, payload)
+	if err != nil {
+		return "", err
+	}
+	url, _ := output["url"].(string)
+	if url == "" {
+		return "", errors.New("PLUGIN_CONTEXT_PUBLISH_OUTPUT_INVALID")
+	}
+	return url, nil
 }
 
 func (m *Manager) DescriptorForMessage(ctx context.Context, workspace, message string) (string, error) {

@@ -33,6 +33,7 @@ import (
 )
 
 type RunRequest struct {
+	AppID       string
 	Cases       []string
 	Devices     []string
 	Cells       []rundir.CellRef
@@ -142,6 +143,7 @@ func (o *Orchestrator) StartFiles(ctx context.Context, workspace string, request
 	reproduce := request.RerunOf != "" && mode == "reproduce"
 	collectRoot := w.Root
 	var archivedSnapshot string
+	var archivedApps map[string]string
 	var imported bool
 	if reproduce {
 		// A reproduce run executes the frozen input of the run it reproduces,
@@ -156,6 +158,10 @@ func (o *Orchestrator) StartFiles(ctx context.Context, workspace string, request
 		}
 		if !rundir.InputsSnapshotExists(replayRun.Dir()) {
 			return "", errors.New("RUN_REPRODUCE_INPUTS_UNAVAILABLE: RUN_INPUTS_NOT_ARCHIVED")
+		}
+		archivedApps = make(map[string]string)
+		for _, item := range replayRun.Plan().Cases {
+			archivedApps[item.CaseID] = item.AppID
 		}
 		collectRoot = rundir.InputsWorkspaceRoot(replayRun.Dir())
 		archivedSnapshot = rundir.InputsSnapshotPath(replayRun.Dir())
@@ -196,6 +202,25 @@ func (o *Orchestrator) StartFiles(ctx context.Context, workspace string, request
 	cases, err := runCasesForManifest(collectRoot, definition.Manifest, selections)
 	if err != nil {
 		return "", err
+	}
+	frozen := definitionWorkspaceSnapshot(definition)
+	for index := range cases {
+		item := &cases[index]
+		if item.AppID == "" {
+			item.AppID = archivedApps[item.CaseID]
+		}
+		if request.AppID != "" {
+			if item.AppID != "" && item.AppID != request.AppID {
+				return "", errors.New("CASE_APPLICATION_CONFLICT")
+			}
+			item.AppID = request.AppID
+		}
+		if item.AppID == "" {
+			item.AppID = frozen.AppID
+		}
+		if item.AppName == "" {
+			item.AppName = applicationName(frozen.Applications, item.AppID, w.Name)
+		}
 	}
 	devices := []contracts.Device{}
 	app := rundir.App{
@@ -565,6 +590,14 @@ func runCasesForManifest(root string, manifest []workersup.ManifestTest, selecti
 	cases := []rundir.Case{}
 	seen := map[string]bool{}
 	for _, selection := range selections {
+		pkg, _, err := caseManifestForEntry(root, selection.Path)
+		if err != nil {
+			return nil, err
+		}
+		base := rundir.Case{Path: selection.Path, AppID: pkg.App.ID, AppName: pkg.App.Name}
+		if base.AppName == "" {
+			base.AppName = base.AppID
+		}
 		tests := manifestTestsForFile(root, manifest, selection.Path)
 		if selection.Test != "" {
 			matched := []workersup.ManifestTest{}
@@ -594,7 +627,8 @@ func runCasesForManifest(root string, manifest []workersup.ManifestTest, selecti
 			// registers no tests, rather than inventing a test identity.
 			if !seen[selection.Path] {
 				seen[selection.Path] = true
-				cases = append(cases, rundir.Case{CaseID: selection.Path, Path: selection.Path})
+				base.CaseID = selection.Path
+				cases = append(cases, base)
 			}
 			continue
 		}
@@ -607,9 +641,15 @@ func runCasesForManifest(root string, manifest []workersup.ManifestTest, selecti
 				continue
 			}
 			seen[caseID] = true
-			cases = append(cases, rundir.Case{
-				CaseID: caseID, Path: selection.Path, Title: test.Title, TestID: test.TestID,
-			})
+			item := base
+			if id := test.Options.AppID; id != "" {
+				if item.AppID != "" && item.AppID != id {
+					return nil, errors.New("CASE_APPLICATION_CONFLICT")
+				}
+				item.AppID = id
+			}
+			item.CaseID, item.Title, item.TestID = caseID, test.Title, test.TestID
+			cases = append(cases, item)
 		}
 	}
 	return cases, nil

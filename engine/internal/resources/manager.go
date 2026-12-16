@@ -63,7 +63,7 @@ func (manager *Manager) PreviewMount(ctx context.Context, workspace string, bind
 	if binding.EntryRef.Kind != "resource" {
 		return Mount{}, errors.New("RESOURCE_ENTRY_KIND_INVALID")
 	}
-	catalog, err := manager.Catalog.Read(ctx, binding.EntryRef.SourceID)
+	catalog, err := manager.Catalog.Read(ctx, workspace, binding.EntryRef.SourceID)
 	if err != nil {
 		return Mount{}, err
 	}

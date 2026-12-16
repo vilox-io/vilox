@@ -27,5 +27,5 @@ func (g *Gateway) structuredJSON(ctx context.Context, workspace, owner, capabili
 	if err != nil {
 		return nil, err
 	}
-	return g.call(context.WithValue(ctx, capabilityKey{}, capability), owner, config, system, prompt, nil)
+	return g.call(context.WithValue(ctx, capabilityKey{}, capability), workspace, owner, config, system, prompt, nil, nil)
 }

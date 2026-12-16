@@ -33,8 +33,10 @@ type workspaceTransferFile struct {
 }
 
 type workspaceTransferManifestBody struct {
+	Applications   []contracts.Application `json:"applications,omitempty"`
 	SchemaVersion  int                     `json:"schemaVersion"`
 	Name           string                  `json:"name"`
+	AppID          string                  `json:"appId,omitempty"`
 	Apps           map[string]string       `json:"apps"`
 	BackendOrigins []string                `json:"backendOrigins,omitempty"`
 	SystemDialogs  string                  `json:"systemDialogs,omitempty"`
@@ -100,6 +102,8 @@ func workspaceManifest(w contracts.Workspace, files []workspaceTransferFile) ([]
 	body := workspaceTransferManifestBody{
 		SchemaVersion:  1,
 		Name:           w.Name,
+		Applications:   w.Applications,
+		AppID:          w.AppID,
 		Apps:           maps.Clone(w.Apps),
 		BackendOrigins: slices.Clone(w.BackendOrigins),
 		SystemDialogs:  portableSystemDialogs(w.Policy),
@@ -430,6 +434,8 @@ func importWorkspaceArchive(ctx context.Context, db *store.Store, archive, reque
 	}
 	params := map[string]any{
 		"name":           name,
+		"applications":   manifest.Applications,
+		"appId":          manifest.AppID,
 		"apps":           manifest.Apps,
 		"backendOrigins": manifest.BackendOrigins,
 		"captureHosts":   manifest.CaptureHosts,

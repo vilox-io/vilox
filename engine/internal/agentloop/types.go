@@ -30,12 +30,17 @@ const (
 )
 
 type Target struct {
+	AppID       string `json:"appId,omitempty"`
 	WorkspaceID string `json:"workspaceId"`
 	DeviceID    string `json:"deviceId,omitempty"`
 	App         any    `json:"app,omitempty"`
 }
 
 type Session struct {
+	Library          bool             `json:"library,omitempty"`
+	Web              *webScreen       `json:"web,omitempty"`
+	WebOwner         string           `json:"webOwner,omitempty"`
+	WebPort          int              `json:"webPort,omitempty"`
 	Archived         bool             `json:"archived,omitempty"`
 	Turn             int              `json:"turn"`
 	ModelCalls       []map[string]any `json:"modelCalls,omitempty"`

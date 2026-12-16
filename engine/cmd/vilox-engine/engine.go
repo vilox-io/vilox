@@ -31,6 +31,7 @@ import (
 	"github.com/vilox-io/vilox/engine/internal/providers/android"
 	"github.com/vilox-io/vilox/engine/internal/providers/harmony"
 	"github.com/vilox-io/vilox/engine/internal/providers/ios"
+	"github.com/vilox-io/vilox/engine/internal/recording"
 	"github.com/vilox-io/vilox/engine/internal/resources"
 	"github.com/vilox-io/vilox/engine/internal/runtimecontrol"
 	"github.com/vilox-io/vilox/engine/internal/store"
@@ -102,20 +103,22 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 	var storeIdentity struct {
 		ID string `json:"id"`
 	}
+	// An empty list after the user removed the example is a valid choice.
+	// Seed only once, before marking the data store as initialized.
 	if _, e = db.Get(ctx, "store_identity", "active", &storeIdentity); errors.Is(e, store.ErrNotFound) {
+		if e = startup.run(ctx, "workspace.default", func(ctx context.Context) error {
+			var payloadDir string
+			if c.payloadManifest != "" {
+				payloadDir = filepath.Dir(c.payloadManifest)
+			}
+			return api.EnsureDefaultWorkspace(ctx, db, payloadDir)
+		}); e != nil {
+			return e
+		}
 		storeIdentity.ID = store.ID("store")
 		e = db.Put(ctx, "store_identity", "active", "", storeIdentity)
 	}
 	if e != nil {
-		return e
-	}
-	if e = startup.run(ctx, "workspace.default", func(ctx context.Context) error {
-		var payloadDir string
-		if c.payloadManifest != "" {
-			payloadDir = filepath.Dir(c.payloadManifest)
-		}
-		return api.EnsureDefaultWorkspace(ctx, db, payloadDir)
-	}); e != nil {
 		return e
 	}
 	registry := providers.NewRegistry()
@@ -216,10 +219,7 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 	if err != nil {
 		return err
 	}
-	catalogSources, err := api.NewCatalogSources(c.root)
-	if err != nil {
-		return err
-	}
+	catalogSources := api.NewCatalogRegistry(c.root)
 	resourceManager := resources.New(c.root, catalogSources, protocolSources)
 	protocolSources.Resources = resourceManager
 	protocolSources.Store = &envvars.Service{Store: db}
@@ -370,7 +370,7 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 				config:    c,
 				lifecycle: lifecycle,
 				server:    server,
-				idle:      func() bool { return !a.AnySessionHeld() },
+				idle:      func() bool { return !a.AnySessionHeld() && !n.CaptureBusy() && !recording.Default.Active() },
 				lock:      lock,
 				studio:    studio,
 				version:   version,

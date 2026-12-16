@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import { call } from "../../bridge";
 import { useStudio, type StudioController } from "../../StudioContext";
 import { homeSessionAdapter } from "./agentAdapter";
-import type { HomeSessionAdapter, HomeSessionSummary } from "./session";
+import type { HomeSessionSummary } from "./session";
 
 export type SessionStatusTone = "active" | "waiting" | "done" | "failed";
 export type SessionListState = "idle" | "loading" | "ready" | "error";
@@ -13,6 +13,15 @@ export const UNASSIGNED_DEVICE_FILTER = "__unassigned__";
 const REMEMBERED_SESSIONS_KEY = "vilox.home.rememberedSessions";
 const HISTORY_LIMIT = 100;
 type HomeSessionRuntimeAdapter = ReturnType<typeof homeSessionAdapter>;
+
+export interface HomeSessionListItem extends HomeSessionSummary {
+  workspaceId: string;
+  appName?: string;
+}
+
+export function homeSessionKey(session: Pick<HomeSessionListItem, "workspaceId" | "id">) {
+  return `${session.workspaceId}\u0000${session.id}`;
+}
 
 export function sessionStatusTone(session: HomeSessionSummary): SessionStatusTone {
   if (session.pending || session.status === "waiting_user") return "waiting";
@@ -123,21 +132,17 @@ function forgetRememberedSession(workspace: string, expectedId?: string) {
   }
 }
 
-interface HistoryMatch {
-  id: string;
-  title: string;
-  status: string;
-  updatedAt: string;
+interface HistoryMatch extends HomeSessionListItem {
   snippet: string;
-  deviceId?: string;
 }
 
-interface WorkspaceSessionState {
-  workspace: string;
+interface GlobalSessionState {
   adapter: HomeSessionRuntimeAdapter;
-  sessions: HomeSessionSummary[];
+  sessions: HomeSessionListItem[];
   listState: SessionListState;
+  listVersion: number;
   sessionId: string;
+  sessionWorkspaceId: string;
   openingId: string;
   mainConnectionId: string;
   // False until agent.get reads the session's fixed main model. A loaded
@@ -147,12 +152,14 @@ interface WorkspaceSessionState {
   statusFilter: SessionStatusFilter;
   deviceFilter: string;
   showArchived: boolean;
+  restoreWorkspace: string;
   restoreCandidate: string;
   searchQuery: string;
   searchState: SessionListState;
   historyMatches: HistoryMatch[];
   searchTotal: number;
   busySessionId: string;
+  busySessionKey: string;
   sessionError: string;
 }
 
@@ -163,10 +170,11 @@ export interface SessionDeviceOption {
 
 export interface HomeSessionsController {
   adapter: HomeSessionRuntimeAdapter;
-  sessions: HomeSessionSummary[];
+  sessions: HomeSessionListItem[];
   listState: SessionListState;
   resultState: SessionListState;
   sessionId: string;
+  sessionWorkspaceId: string;
   openingId: string;
   mainConnectionId: string;
   mainConnectionLoaded: boolean;
@@ -178,8 +186,9 @@ export interface HomeSessionsController {
   snippets: Record<string, string>;
   deviceOptions: SessionDeviceOption[];
   busySessionId: string;
+  busySessionKey: string;
   sessionError: string;
-  setSessionId: (id: string, selectedMainConnectionId?: string) => void;
+  setSessionId: (id: string, selectedMainConnectionId?: string, workspaceId?: string) => void;
   setMainConnectionId: (id: string) => void;
   setSessionMainConnection: (sessionId: string, workspaceId: string, connectionId: string) => void;
   refreshList: () => void;
@@ -189,17 +198,18 @@ export interface HomeSessionsController {
   setStatusFilter: (filter: SessionStatusFilter) => void;
   setDeviceFilter: (deviceId: string) => void;
   setShowArchived: (showArchived: boolean) => void;
-  renameSession: (sessionId: string, title: string) => Promise<boolean>;
-  archiveSession: (sessionId: string, archived: boolean) => Promise<boolean>;
+  renameSession: (sessionId: string, title: string, workspaceId?: string) => Promise<boolean>;
+  archiveSession: (sessionId: string, archived: boolean, workspaceId?: string) => Promise<boolean>;
 }
 
-function workspaceSessions({ workspace, subscribeEngineEvents }: StudioController) {
-  const state: WorkspaceSessionState = {
-    workspace,
+function createSessionState({ workspace, subscribeEngineEvents }: StudioController): GlobalSessionState {
+  return {
     adapter: homeSessionAdapter({ subscribeEngineEvents }),
     sessions: [],
     listState: "idle",
+    listVersion: 0,
     sessionId: "",
+    sessionWorkspaceId: "",
     openingId: "",
     mainConnectionId: "",
     mainConnectionLoaded: false,
@@ -207,53 +217,64 @@ function workspaceSessions({ workspace, subscribeEngineEvents }: StudioControlle
     statusFilter: "all",
     deviceFilter: "",
     showArchived: false,
+    restoreWorkspace: workspace,
     restoreCandidate: workspace ? readRememberedSession(workspace) : "",
     searchQuery: "",
     searchState: "idle",
     historyMatches: [],
     searchTotal: 0,
     busySessionId: "",
+    busySessionKey: "",
     sessionError: "",
   };
-  return state;
 }
 
-function normalizeSessionList(value: unknown, workspace: string) {
+function stringValue(value: unknown) {
+  return typeof value === "string" ? value.trim() : "";
+}
+
+function normalizeSessionList(value: unknown) {
   if (!Array.isArray(value)) return [];
-  const items: HomeSessionSummary[] = [];
+  const items: HomeSessionListItem[] = [];
   const seen = new Set<string>();
   for (const raw of value) {
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
     const row = raw as Record<string, unknown>;
-    const id = typeof row.id === "string" ? row.id : "";
-    if (!id || seen.has(id)) continue;
-    if (typeof row.workspaceId === "string" && row.workspaceId && row.workspaceId !== workspace) continue;
+    const id = stringValue(row.id);
+    const workspaceId = stringValue(row.workspaceId);
+    if (!id || !workspaceId) continue;
+    const key = homeSessionKey({ id, workspaceId });
+    if (seen.has(key)) continue;
     const target = row.target && typeof row.target === "object" && !Array.isArray(row.target)
       ? row.target as Record<string, unknown>
       : undefined;
     const pending = row.pending && typeof row.pending === "object" && !Array.isArray(row.pending)
       ? row.pending as Record<string, unknown>
       : undefined;
-    const summary: HomeSessionSummary = {
+    const summary: HomeSessionListItem = {
       id,
-      title: typeof row.title === "string" && row.title.trim() ? row.title.trim() : "未命名会话",
-      status: typeof row.status === "string" ? row.status : "",
-      updatedAt: typeof row.updatedAt === "string" ? row.updatedAt : "",
+      workspaceId,
+      title: stringValue(row.title) || "未命名会话",
+      status: stringValue(row.status),
+      updatedAt: stringValue(row.updatedAt),
     };
-    if (typeof target?.deviceId === "string" && target.deviceId) {
-      summary.deviceId = target.deviceId;
-    }
-    if (typeof pending?.id === "string" && pending.id) {
-      summary.pending = true;
-    }
-    seen.add(id);
+    const appName = stringValue(row.appName);
+    if (appName) summary.appName = appName;
+    const deviceId = stringValue(target?.deviceId);
+    if (deviceId) summary.deviceId = deviceId;
+    if (stringValue(pending?.id)) summary.pending = true;
+    seen.add(key);
     items.push(summary);
   }
-  items.sort((left, right) => right.updatedAt.localeCompare(left.updatedAt));
+  items.sort((left, right) => (
+    right.updatedAt.localeCompare(left.updatedAt)
+    || left.workspaceId.localeCompare(right.workspaceId)
+    || left.id.localeCompare(right.id)
+  ));
   return items;
 }
 
-function normalizeHistory(value: unknown) {
+function normalizeHistory(value: unknown, workspace: string) {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
     return { items: [] as HistoryMatch[], total: 0 };
   }
@@ -264,19 +285,31 @@ function normalizeHistory(value: unknown) {
   for (const raw of rows) {
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
     const row = raw as Record<string, unknown>;
-    const id = typeof row.sessionId === "string" ? row.sessionId : "";
-    if (!id || seen.has(id)) continue;
+    const id = stringValue(row.sessionId);
+    const workspaceId = stringValue(row.workspaceId) || workspace;
+    if (!id || !workspaceId) continue;
+    const key = homeSessionKey({ id, workspaceId });
+    if (seen.has(key)) continue;
     const match: HistoryMatch = {
       id,
-      title: typeof row.title === "string" ? row.title.trim() : "",
-      status: typeof row.status === "string" ? row.status : "",
-      updatedAt: typeof row.updatedAt === "string" ? row.updatedAt : "",
-      snippet: typeof row.snippet === "string" ? row.snippet.trim() : "",
+      workspaceId,
+      title: stringValue(row.title),
+      status: stringValue(row.status),
+      updatedAt: stringValue(row.updatedAt),
+      snippet: stringValue(row.snippet),
     };
-    if (typeof row.deviceId === "string" && row.deviceId) match.deviceId = row.deviceId;
-    seen.add(id);
+    const appName = stringValue(row.appName);
+    if (appName) match.appName = appName;
+    const deviceId = stringValue(row.deviceId);
+    if (deviceId) match.deviceId = deviceId;
+    seen.add(key);
     items.push(match);
   }
+  items.sort((left, right) => (
+    right.updatedAt.localeCompare(left.updatedAt)
+    || left.workspaceId.localeCompare(right.workspaceId)
+    || left.id.localeCompare(right.id)
+  ));
   const total = typeof response.total === "number" && Number.isFinite(response.total) && response.total >= 0
     ? response.total
     : items.length;
@@ -296,17 +329,26 @@ function sessionErrorText(reason: unknown, fallback: string) {
   return message;
 }
 
+function deviceDisplayLabel(device: { deviceId?: string; name?: string; platform?: string } | undefined) {
+  const name = device?.name?.trim() ?? "";
+  if (name && name !== device?.deviceId) return name;
+  if (device?.platform === "android") return "Android 设备";
+  if (device?.platform === "ios") return "iOS 设备";
+  if (device?.platform === "harmony") return "HarmonyOS 设备";
+  return "";
+}
+
 export function useHomeSessions(): HomeSessionsController {
   const studio = useStudio();
-  const { online, workspace, devices } = studio;
-  const [state, setState] = useState(() => workspaceSessions(studio));
-  const current = state.workspace === workspace ? state : workspaceSessions(studio);
-  if (current !== state) setState(current);
+  const { online, workspace, workspaces, devices, subscribeEngineEvents } = studio;
+  const [state, setState] = useState(() => createSessionState(studio));
   const {
     adapter,
     sessions,
     listState,
+    listVersion,
     sessionId,
+    sessionWorkspaceId,
     openingId,
     mainConnectionId,
     mainConnectionLoaded,
@@ -319,40 +361,48 @@ export function useHomeSessions(): HomeSessionsController {
     historyMatches,
     searchTotal,
     busySessionId,
+    busySessionKey,
     sessionError,
-  } = current;
-  const [listEpoch, setListEpoch] = useState(0);
-  const refresh = useRef<{ adapter: HomeSessionAdapter; timer?: number } | null>(null);
-  const mutation = useRef<{ id: string; workspace: string; adapter: HomeSessionRuntimeAdapter } | null>(null);
-  const selection = useRef({ workspace, adapter, sessionId });
+  } = state;
+  const reload = useRef<{ adapter: HomeSessionRuntimeAdapter; trigger: () => void } | null>(null);
+  const mutation = useRef<{ key: string; workspaceId: string; adapter: HomeSessionRuntimeAdapter } | null>(null);
+  const selection = useRef({ workspaceId: sessionWorkspaceId, sessionId, adapter });
+  const restoreInitialized = useRef(Boolean(workspace));
 
-  const updateWith = useCallback((change: (previous: WorkspaceSessionState) => Partial<WorkspaceSessionState>) => {
+  const updateWith = useCallback((change: (previous: GlobalSessionState) => Partial<GlobalSessionState>) => {
     setState(previous => (
-      previous.adapter === adapter && previous.workspace === workspace
+      previous.adapter === adapter
         ? { ...previous, ...change(previous) }
         : previous
     ));
-  }, [adapter, workspace]);
+  }, [adapter]);
 
-  const update = useCallback((patch: Partial<WorkspaceSessionState>) => {
+  const update = useCallback((patch: Partial<GlobalSessionState>) => {
     updateWith(() => patch);
   }, [updateWith]);
 
   useLayoutEffect(() => {
-    selection.current = { workspace, adapter, sessionId };
-  }, [workspace, adapter, sessionId]);
+    selection.current = { workspaceId: sessionWorkspaceId, sessionId, adapter };
+  }, [sessionWorkspaceId, sessionId, adapter]);
 
   useLayoutEffect(() => {
-    refresh.current = { adapter };
-    return () => {
-      window.clearTimeout(refresh.current?.timer);
-      refresh.current = null;
-      adapter.disconnect();
-    };
+    if (restoreInitialized.current || !workspace) return;
+    restoreInitialized.current = true;
+    const candidate = readRememberedSession(workspace);
+    if (!candidate) return;
+    setState(previous => (
+      previous.adapter !== adapter || previous.sessionId || previous.restoreCandidate
+        ? previous
+        : { ...previous, restoreWorkspace: workspace, restoreCandidate: candidate }
+    ));
+  }, [workspace, adapter]);
+
+  useLayoutEffect(() => () => {
+    adapter.disconnect();
   }, [adapter]);
 
   useEffect(() => {
-    if (!adapter.available || !online || !workspace) {
+    if (!adapter.available || !online) {
       update({
         sessions: [],
         listState: "idle",
@@ -364,61 +414,145 @@ export function useHomeSessions(): HomeSessionsController {
       return;
     }
     let active = true;
-    update({ listState: "loading" });
-    void call("agent.list", workspace, { summary: true, archived: showArchived }).then(value => {
+    let inflight = false;
+    let dirty = false;
+    let timer: number | undefined;
+
+    function schedule() {
       if (!active) return;
-      const values = normalizeSessionList(value, workspace);
-      setState(previous => {
-        if (previous.adapter !== adapter || previous.workspace !== workspace) return previous;
-        const next: WorkspaceSessionState = { ...previous, sessions: values, listState: "ready" };
-        if (!showArchived && previous.restoreCandidate && !previous.sessionId) {
-          const candidate = previous.restoreCandidate;
-          if (values.some(item => item.id === candidate)) {
-            next.sessionId = candidate;
-            next.openingId = "";
-            next.mainConnectionId = "";
-            next.mainConnectionLoaded = false;
-          } else {
-            forgetRememberedSession(workspace, candidate);
-          }
-          next.restoreCandidate = "";
-        } else if (!showArchived && previous.sessionId) {
-          next.restoreCandidate = "";
+      if (inflight) {
+        dirty = true;
+        return;
+      }
+      if (timer !== undefined) return;
+      timer = window.setTimeout(() => {
+        timer = undefined;
+        void load();
+      }, 250);
+    }
+
+    async function load() {
+      if (!active || inflight) return;
+      inflight = true;
+      setState(previous => (
+        previous.adapter === adapter && previous.listState !== "ready"
+          ? { ...previous, listState: "loading" }
+          : previous
+      ));
+      try {
+        const value = await call("agent.list", workspace, { summary: true, archived: showArchived });
+        if (!active) return;
+        const values = normalizeSessionList(value);
+        setState(previous => (
+          previous.adapter === adapter
+            ? {
+              ...previous,
+              sessions: values,
+              listState: "ready",
+              listVersion: previous.listVersion + 1,
+            }
+            : previous
+        ));
+      } catch {
+        if (!active) return;
+        updateWith(previous => ({
+          sessions: [],
+          listState: "error",
+          ...(previous.query.trim() ? {
+            searchQuery: "",
+            searchState: "error",
+            historyMatches: [],
+            searchTotal: 0,
+          } : {}),
+        }));
+      } finally {
+        inflight = false;
+        if (active && dirty) {
+          dirty = false;
+          schedule();
         }
-        return next;
-      });
-    }).catch(() => {
-      if (!active) return;
-      updateWith(previous => ({
-        sessions: [],
-        listState: "error",
-        ...(previous.query.trim() ? {
-          searchQuery: "",
-          searchState: "error",
-          historyMatches: [],
-          searchTotal: 0,
-        } : {}),
-      }));
+      }
+    }
+
+    const target = { adapter, trigger: schedule };
+    reload.current = target;
+    void load();
+    const unsubscribe = subscribeEngineEvents(event => {
+      if (!event.kind?.startsWith("agent.session.")) return;
+      const owner = stringValue(event.workspaceId);
+      if (!owner) return;
+      if (workspaces.length && !workspaces.some(item => item.workspaceId === owner)) return;
+      schedule();
     });
-    return () => { active = false; };
-  }, [adapter, online, workspace, listEpoch, showArchived, update, updateWith]);
+    return () => {
+      active = false;
+      if (timer !== undefined) window.clearTimeout(timer);
+      if (reload.current === target) reload.current = null;
+      unsubscribe();
+    };
+  }, [adapter, online, showArchived, workspaces, subscribeEngineEvents, update, updateWith]);
 
   useEffect(() => {
-    const text = query.trim();
-    if (!text || !adapter.available || !online || !workspace || listState !== "ready") return;
+    if (!online || listState !== "ready" || !state.restoreCandidate || sessionId) return;
+    if (query.trim() || statusFilter !== "all" || deviceFilter || showArchived) return;
+    const candidate = state.restoreCandidate;
+    const found = sessions.find(item => (
+      item.workspaceId === state.restoreWorkspace && item.id === candidate
+    ));
+    if (found) {
+      rememberSession(found.workspaceId, found.id);
+      setState(previous => (
+        previous.adapter === adapter && previous.restoreCandidate === candidate
+          ? {
+            ...previous,
+            sessionId: found.id,
+            sessionWorkspaceId: found.workspaceId,
+            openingId: "",
+            mainConnectionId: "",
+            mainConnectionLoaded: false,
+            restoreCandidate: "",
+          }
+          : previous
+      ));
+    } else {
+      forgetRememberedSession(state.restoreWorkspace, candidate);
+      setState(previous => (
+        previous.adapter === adapter && previous.restoreCandidate === candidate
+          ? { ...previous, restoreCandidate: "" }
+          : previous
+      ));
+    }
+  }, [
+    online,
+    listState,
+    state.restoreCandidate,
+    state.restoreWorkspace,
+    sessionId,
+    query,
+    statusFilter,
+    deviceFilter,
+    showArchived,
+    sessions,
+    adapter,
+  ]);
+
+  const trimmedQuery = query.trim();
+  const searching = trimmedQuery.length > 0;
+
+  useEffect(() => {
+    if (!searching || !adapter.available || !online || listState !== "ready") return;
     let active = true;
     const timer = window.setTimeout(() => {
       if (!active) return;
-      update({ searchQuery: text, searchState: "loading" });
-      void call("agent.history", workspace, { query: text, limit: HISTORY_LIMIT }).then(value => {
+      void call("agent.history", workspace, { query: trimmedQuery, limit: HISTORY_LIMIT }).then(value => {
         if (!active) return;
-        const result = normalizeHistory(value);
+        const result = normalizeHistory(value, workspace);
         setState(previous => {
-          if (previous.adapter !== adapter || previous.workspace !== workspace) return previous;
-          if (previous.query.trim() !== text) return previous;
+          if (previous.adapter !== adapter) return previous;
+          if (previous.query.trim() !== trimmedQuery) return previous;
           return {
             ...previous,
-            searchQuery: text,
+            searchQuery: trimmedQuery,
             searchState: "ready",
             historyMatches: result.items,
             searchTotal: result.total,
@@ -426,8 +560,8 @@ export function useHomeSessions(): HomeSessionsController {
         });
       }).catch(() => {
         if (!active) return;
-        updateWith(previous => previous.query.trim() === text ? {
-          searchQuery: text,
+        updateWith(previous => previous.query.trim() === trimmedQuery ? {
+          searchQuery: trimmedQuery,
           searchState: "error",
           historyMatches: [],
           searchTotal: 0,
@@ -438,35 +572,33 @@ export function useHomeSessions(): HomeSessionsController {
       active = false;
       window.clearTimeout(timer);
     };
-  }, [query, adapter, online, workspace, listState, listEpoch, showArchived, update, updateWith]);
+  }, [trimmedQuery, searching, adapter, online, listState, listVersion, showArchived, updateWith]);
 
   const refreshList = useCallback(() => {
-    const pending = refresh.current;
-    if (pending?.adapter !== adapter) return;
-    window.clearTimeout(pending.timer);
-    pending.timer = window.setTimeout(() => {
-      setListEpoch(value => value + 1);
-    }, 1200);
+    const target = reload.current;
+    if (target?.adapter === adapter) target.trigger();
   }, [adapter]);
 
-  const baseById = new Map(sessions.map(session => [session.id, session]));
-  const trimmedQuery = query.trim();
-  const searching = trimmedQuery.length > 0;
+  const baseByKey = new Map(sessions.map(session => [homeSessionKey(session), session]));
   const historyReady = searching && searchState === "ready" && searchQuery === trimmedQuery;
-  const source: HomeSessionSummary[] = [];
+  const source: HomeSessionListItem[] = [];
   const snippets: Record<string, string> = {};
   if (searching) {
     if (historyReady) {
       for (const match of historyMatches) {
-        const listed = baseById.get(match.id);
+        const key = homeSessionKey(match);
+        const listed = baseByKey.get(key);
         if (!listed) continue;
-        if (match.snippet) snippets[match.id] = match.snippet;
-        const summary: HomeSessionSummary = {
+        if (match.snippet) snippets[key] = match.snippet;
+        const summary: HomeSessionListItem = {
           id: listed.id,
+          workspaceId: listed.workspaceId,
           title: match.title || listed.title || "未命名会话",
           status: match.status || listed.status,
           updatedAt: match.updatedAt || listed.updatedAt,
         };
+        const appName = listed.appName || match.appName;
+        if (appName) summary.appName = appName;
         const deviceId = match.deviceId || listed.deviceId;
         if (deviceId) summary.deviceId = deviceId;
         if (listed.pending) summary.pending = true;
@@ -482,13 +614,19 @@ export function useHomeSessions(): HomeSessionsController {
 
   const deviceOptions: SessionDeviceOption[] = [];
   const seenDevices = new Set<string>();
+  let unknownDeviceCount = 0;
   const addDevice = (id?: string, label?: string) => {
     if (!id || id === UNASSIGNED_DEVICE_FILTER || seenDevices.has(id)) return;
+    const device = devices.find(item => item.deviceId === id);
+    let resolved = label?.trim() || deviceDisplayLabel(device);
+    if (!resolved) {
+      unknownDeviceCount++;
+      resolved = unknownDeviceCount === 1 ? "离线设备" : `离线设备 ${unknownDeviceCount}`;
+    }
     seenDevices.add(id);
-    const resolved = label || devices.find(device => device.deviceId === id)?.name || id;
     deviceOptions.push({ id, label: resolved });
   };
-  for (const device of devices) addDevice(device.deviceId, device.name);
+  for (const device of devices) addDevice(device.deviceId, deviceDisplayLabel(device));
   for (const session of sessions) addDevice(session.deviceId);
   if (historyReady) {
     for (const match of historyMatches) addDevice(match.deviceId);
@@ -496,7 +634,7 @@ export function useHomeSessions(): HomeSessionsController {
   if (deviceFilter && deviceFilter !== UNASSIGNED_DEVICE_FILTER) addDevice(deviceFilter);
 
   let resultState: SessionListState;
-  if (!online || !workspace || !adapter.available) {
+  if (!online || !adapter.available) {
     resultState = "idle";
   } else if (listState === "error" || (searching && searchState === "error")) {
     resultState = "error";
@@ -506,21 +644,47 @@ export function useHomeSessions(): HomeSessionsController {
     resultState = listState === "idle" ? "loading" : listState;
   }
 
-  async function renameSession(id: string, rawTitle: string) {
+  function resolveSessionOwner(id: string, explicitWorkspaceId?: string) {
+    const explicit = explicitWorkspaceId?.trim() ?? "";
+    if (explicit) return explicit;
+    const owners = new Set<string>();
+    if (sessionId === id && sessionWorkspaceId) owners.add(sessionWorkspaceId);
+    for (const session of sessions) {
+      if (session.id === id) owners.add(session.workspaceId);
+    }
+    for (const match of historyMatches) {
+      if (match.id === id) owners.add(match.workspaceId);
+    }
+    if (owners.size === 1) return [...owners][0];
+    if (owners.size > 1) return "";
+    return workspace;
+  }
+
+  async function renameSession(id: string, rawTitle: string, workspaceId?: string) {
     const title = rawTitle.trim();
     if (!title) {
       update({ sessionError: "会话名称不能为空" });
       return false;
     }
+    const owner = resolveSessionOwner(id, workspaceId);
+    if (!owner) {
+      update({ sessionError: "无法确定会话所属应用，请从列表重新选择" });
+      return false;
+    }
     if (mutation.current) return false;
-    const target = { id, workspace, adapter };
+    const key = homeSessionKey({ id, workspaceId: owner });
+    const target = { key, workspaceId: owner, adapter };
     mutation.current = target;
-    update({ busySessionId: id, sessionError: "" });
+    update({ busySessionId: id, busySessionKey: key, sessionError: "" });
     try {
-      await call("agent.update", workspace, { sessionId: id, title });
+      await call("agent.update", owner, { sessionId: id, title });
       updateWith(previous => ({
-        sessions: previous.sessions.map(session => session.id === id ? { ...session, title } : session),
-        historyMatches: previous.historyMatches.map(match => match.id === id ? { ...match, title } : match),
+        sessions: previous.sessions.map(session => (
+          session.id === id && session.workspaceId === owner ? { ...session, title } : session
+        )),
+        historyMatches: previous.historyMatches.map(match => (
+          match.id === id && match.workspaceId === owner ? { ...match, title } : match
+        )),
         sessionError: "",
       }));
       return true;
@@ -529,32 +693,45 @@ export function useHomeSessions(): HomeSessionsController {
       return false;
     } finally {
       if (mutation.current === target) mutation.current = null;
-      update({ busySessionId: "" });
+      update({ busySessionId: "", busySessionKey: "" });
     }
   }
 
-  async function archiveSession(id: string, archived: boolean) {
+  async function archiveSession(id: string, archived: boolean, workspaceId?: string) {
+    const owner = resolveSessionOwner(id, workspaceId);
+    if (!owner) {
+      update({ sessionError: "无法确定会话所属应用，请从列表重新选择" });
+      return false;
+    }
     if (mutation.current) return false;
-    const target = { id, workspace, adapter };
+    const key = homeSessionKey({ id, workspaceId: owner });
+    const target = { key, workspaceId: owner, adapter };
     mutation.current = target;
-    update({ busySessionId: id, sessionError: "" });
+    update({ busySessionId: id, busySessionKey: key, sessionError: "" });
     try {
-      await call("agent.update", workspace, { sessionId: id, archived });
+      await call("agent.update", owner, { sessionId: id, archived });
       const active = selection.current;
-      if (active.workspace === workspace && active.adapter === adapter && active.sessionId === id) {
-        if (archived) forgetRememberedSession(workspace, id);
-        else rememberSession(workspace, id);
+      if (active.workspaceId === owner && active.sessionId === id && active.adapter === adapter) {
+        if (archived) forgetRememberedSession(owner, id);
+        else rememberSession(owner, id);
       }
       updateWith(previous => {
-        const removedMatch = previous.historyMatches.some(match => match.id === id);
-        const next: Partial<WorkspaceSessionState> = {
-          sessions: previous.sessions.filter(session => session.id !== id),
-          historyMatches: previous.historyMatches.filter(match => match.id !== id),
+        const removedMatch = previous.historyMatches.some(match => (
+          match.id === id && match.workspaceId === owner
+        ));
+        const next: Partial<GlobalSessionState> = {
+          sessions: previous.sessions.filter(session => !(
+            session.id === id && session.workspaceId === owner
+          )),
+          historyMatches: previous.historyMatches.filter(match => !(
+            match.id === id && match.workspaceId === owner
+          )),
           searchTotal: Math.max(0, previous.searchTotal - (removedMatch ? 1 : 0)),
           sessionError: "",
         };
-        if (archived && previous.sessionId === id) {
+        if (archived && previous.sessionId === id && previous.sessionWorkspaceId === owner) {
           next.sessionId = "";
+          next.sessionWorkspaceId = "";
           next.openingId = "";
           next.mainConnectionId = "";
           next.mainConnectionLoaded = false;
@@ -567,7 +744,7 @@ export function useHomeSessions(): HomeSessionsController {
       return false;
     } finally {
       if (mutation.current === target) mutation.current = null;
-      update({ busySessionId: "" });
+      update({ busySessionId: "", busySessionKey: "" });
     }
   }
 
@@ -577,19 +754,45 @@ export function useHomeSessions(): HomeSessionsController {
     listState,
     resultState,
     sessionId,
-    setSessionId: (id, selectedMainConnectionId) => {
-      const archivedSelection = showArchived && sessions.some(session => session.id === id);
-      if (id && !archivedSelection) rememberSession(workspace, id);
+    sessionWorkspaceId,
+    setSessionId: (id, selectedMainConnectionId, explicitWorkspaceId) => {
+      const trimmedId = id.trim();
+      let owner = explicitWorkspaceId?.trim() ?? "";
+      if (!trimmedId) {
+        owner = "";
+      } else if (!owner) {
+        const owners = new Set<string>();
+        if (sessionId === trimmedId && sessionWorkspaceId) owners.add(sessionWorkspaceId);
+        for (const session of sessions) {
+          if (session.id === trimmedId) owners.add(session.workspaceId);
+        }
+        for (const match of historyMatches) {
+          if (match.id === trimmedId) owners.add(match.workspaceId);
+        }
+        if (owners.size === 1) owner = [...owners][0];
+        else if (owners.size > 1) {
+          update({ sessionError: "无法区分同名会话，请从列表重新选择" });
+          return;
+        } else {
+          owner = workspace;
+        }
+      }
+      const archivedSelection = showArchived && sessions.some(session => (
+        session.id === trimmedId && session.workspaceId === owner
+      ));
+      if (trimmedId && owner && !archivedSelection) rememberSession(owner, trimmedId);
       setState(previous => {
-        if (previous.adapter !== adapter || previous.workspace !== workspace) return previous;
+        if (previous.adapter !== adapter) return previous;
         if (
-          previous.sessionId === id
+          previous.sessionId === trimmedId
+          && previous.sessionWorkspaceId === owner
           && selectedMainConnectionId === undefined
           && !previous.restoreCandidate
         ) return previous;
         return {
           ...previous,
-          sessionId: id,
+          sessionId: trimmedId,
+          sessionWorkspaceId: owner,
           restoreCandidate: "",
           mainConnectionId: selectedMainConnectionId ?? "",
           mainConnectionLoaded: selectedMainConnectionId !== undefined,
@@ -601,7 +804,6 @@ export function useHomeSessions(): HomeSessionsController {
     setMainConnectionId: id => setState(previous => {
       if (
         previous.adapter !== adapter
-        || previous.workspace !== workspace
         || previous.sessionId !== ""
       ) return previous;
       if (previous.mainConnectionId === id && previous.mainConnectionLoaded) return previous;
@@ -610,7 +812,7 @@ export function useHomeSessions(): HomeSessionsController {
     setSessionMainConnection: (targetSessionId, workspaceId, connectionId) => setState(previous => {
       if (
         previous.adapter !== adapter
-        || previous.workspace !== workspaceId
+        || previous.sessionWorkspaceId !== workspaceId
         || previous.sessionId !== targetSessionId
       ) return previous;
       if (previous.mainConnectionId === connectionId && previous.mainConnectionLoaded) return previous;
@@ -620,8 +822,9 @@ export function useHomeSessions(): HomeSessionsController {
     startNew: () => {
       forgetRememberedSession(workspace);
       updateWith(previous => {
-        const patch: Partial<WorkspaceSessionState> = {
+        const patch: Partial<GlobalSessionState> = {
           sessionId: "",
+          sessionWorkspaceId: "",
           openingId: "",
           mainConnectionId: "",
           mainConnectionLoaded: false,
@@ -650,22 +853,32 @@ export function useHomeSessions(): HomeSessionsController {
     snippets,
     deviceOptions,
     busySessionId,
+    busySessionKey,
     sessionError,
-    setQuery: value => updateWith(() => ({
-      query: value,
-      searchQuery: "",
-      searchState: value.trim() ? "loading" : "idle",
-      historyMatches: [],
-      searchTotal: 0,
-      sessionError: "",
-    })),
+    setQuery: value => updateWith(previous => {
+      const text = value.trim();
+      if (text === previous.query.trim()) {
+        return { query: value, sessionError: "" };
+      }
+      return {
+        query: value,
+        searchQuery: "",
+        searchState: text ? "loading" : "idle",
+        historyMatches: [],
+        searchTotal: 0,
+        sessionError: "",
+        ...(text ? { restoreCandidate: "" } : {}),
+      };
+    }),
     setStatusFilter: filter => updateWith(() => ({
       statusFilter: filter,
       sessionError: "",
+      ...(filter !== "all" ? { restoreCandidate: "" } : {}),
     })),
     setDeviceFilter: deviceId => updateWith(() => ({
       deviceFilter: deviceId,
       sessionError: "",
+      ...(deviceId ? { restoreCandidate: "" } : {}),
     })),
     setShowArchived: next => {
       if (next === showArchived) return;

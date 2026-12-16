@@ -69,7 +69,6 @@ function planRevisionLabel(item: CatalogPlanItem) {
 export function PluginPlanDialog({
   draft,
   sources,
-  workspace,
   workspaceName,
   onClose,
   onRetry,
@@ -77,7 +76,6 @@ export function PluginPlanDialog({
 }: {
   draft: PlanDialogState | null;
   sources: MarketSource[];
-  workspace: string;
   workspaceName?: string;
   onClose: () => void;
   onRetry: () => void;
@@ -93,12 +91,14 @@ export function PluginPlanDialog({
         : draft.pkg.installed ? "添加到工作区" : "安装";
   const title =
     draft.action === "remove"
-      ? `从工作区移除 ${draft.pkg.name}`
-      : draft.action === "install" && draft.pkg.installed
-        ? `将 ${draft.pkg.name} 添加到工作区`
+      ? `从当前工作区移除 ${draft.pkg.name}`
+      : draft.pkg.installed
+        ? `将 ${draft.pkg.name} 添加到当前工作区`
         : `${actionLabel} ${draft.pkg.name}`;
   const confirmLabel =
-    draft.action === "remove" ? "确认从工作区移除" : `确认${actionLabel}`;
+    draft.action === "remove"
+      ? "确认从当前工作区移除"
+      : `确认${actionLabel}`;
   const blockers = planBlockers(draft.plan);
   const hasItems = Boolean(draft.plan?.items.length);
   const installedVersion = draft.pkg.installedPlugin?.version ?? "";
@@ -114,17 +114,14 @@ export function PluginPlanDialog({
     draft.plan
     && hasItems
     && blockers.length === 0
-    && workspace
-    && draft.workspaceId === workspace
+    && draft.workspaceId
     && !draft.loading
     && !draft.applying,
   );
   const confirmReason = draft.applying
     ? "正在处理，请稍候"
-    : !workspace
-      ? "先选择工作区"
-      : draft.workspaceId !== workspace
-        ? "工作区已切换，请重新打开移除计划"
+    : !draft.workspaceId
+      ? "请先选择工作区"
       : !hasItems
         ? "计划中没有可应用的变更"
         : blockers.length > 0
@@ -171,7 +168,7 @@ export function PluginPlanDialog({
     >
       <div className="catalog-detail plugin-plan">
         <p className="catalog-detail-description">
-          {workspaceName || workspace || "未选择工作区"} · {source.name}
+          当前工作区：{workspaceName || "未命名工作区"} · {source.name}
           {draft.action === "remove"
             ? ` · 工作区版本 ${workspaceVersion || "未声明"}`
               + (workspaceRevision ? ` · 修订 ${workspaceRevision}` : "")
@@ -184,7 +181,7 @@ export function PluginPlanDialog({
         {draft.loading ? (
           <div className="plugin-plan-loading">
             <p className="catalog-muted">
-              正在由 Engine 生成变更计划并检查依赖与权限…
+              正在由 Engine 为当前工作区生成变更计划并检查依赖与权限…
             </p>
             <Skeleton lines={4} />
           </div>
@@ -252,8 +249,8 @@ export function PluginPlanDialog({
                 {blockers.length === 0 && hasItems && (
                   <p className="catalog-muted">
                     {draft.action === "remove"
-                      ? "确认后仅从当前工作区移除该插件的选择，不删除本机插件包。"
-                      : "确认后由 Engine 一次性应用变更；失败时工作区保持原有状态。"}
+                      ? "确认后仅从当前工作区移除该插件的选择，不删除共享插件包，也不影响其他工作区。"
+                      : "确认后由 Engine 在当前工作区内应用变更；失败时该工作区保持原有状态。"}
                   </p>
                 )}
               </>

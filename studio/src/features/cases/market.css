@@ -1137,6 +1137,84 @@
   flex-wrap: wrap;
 }
 
+.market-case-filters {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 0.8fr) minmax(180px, 2fr) auto;
+  align-items: center;
+  gap: var(--s2);
+  min-width: 0;
+}
+
+.market-case-filters > .ui-select-wrap,
+.market-case-filters > .ui-input-wrap,
+.market-case-filters > .ui-input {
+  width: 100%;
+  min-width: 0;
+}
+
+.market-case-filters-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: var(--s2);
+}
+
+.market-case-group {
+  display: grid;
+  gap: var(--s3);
+  min-width: 0;
+}
+
+.market-case-group + .market-case-group {
+  padding-top: var(--s3);
+  border-top: var(--border-width) solid var(--border);
+}
+
+.market-case-group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+  min-width: 0;
+}
+
+.market-case-group-head strong {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text);
+  font-size: var(--fs-base);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.market-case-directory {
+  display: grid;
+  gap: var(--s2);
+  min-width: 0;
+}
+
+.market-case-directory h3 {
+  margin: 0;
+  color: var(--text-weak);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+
+.market-case-row .market-row-meta strong {
+  color: var(--text-weak);
+  font-weight: 500;
+}
+
+.market-case-row .market-row-meta code {
+  overflow-wrap: anywhere;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+}
+
 .market-case-notice {
   display: flex;
   align-items: center;
@@ -1218,4 +1296,20 @@
 
 .case-tabbar {
   padding-bottom: var(--s3);
+}
+
+@media (max-width: 920px) {
+  .market-case-filters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .market-case-filters > .ui-input-wrap,
+  .market-case-filters > .ui-input {
+    grid-column: 1 / -1;
+  }
+
+  .market-case-filters-actions {
+    grid-column: 1 / -1;
+    justify-content: space-between;
+  }
 }

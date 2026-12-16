@@ -54,7 +54,7 @@ export function askViloxPayload(
   const flowQuery = `flowId=${encodeURIComponent(flow.flowId)}${flow.runCell ? "&archive=1" : ""}`;
   return {
     text: [
-      "请结合当前工作区的抓包记录，解释我选中的请求并给出下一步建议。",
+      "请结合当前应用的抓包记录，解释我选中的请求并给出下一步建议。",
       `请求 ID：${flow.flowId}`,
       `请求：${flow.method} ${target}`,
       `设备：${deviceLabel(flow, device)}`,

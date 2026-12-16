@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -74,7 +75,22 @@ func (m Manager) prepareProcess(ctx context.Context, p Installed, argv []string,
 	if settingsEnv != "" {
 		internal = append(internal, settingsEnv)
 	}
-	cmd.Env = envvars.Merge(envvars.StripInternal(os.Environ()), injected, internal)
+	base := envvars.StripInternal(os.Environ())
+	if m.WorkspaceID != "" && p.Requires != nil {
+		// An optional credential absent from this application must also be
+		// absent in the child, even if the launcher exported the same name.
+		secretKeys := make(map[string]bool)
+		for _, variable := range p.Requires.Env {
+			if variable.Secret {
+				secretKeys[variable.Key] = true
+			}
+		}
+		base = slices.DeleteFunc(base, func(entry string) bool {
+			name, _, _ := strings.Cut(entry, "=")
+			return secretKeys[name]
+		})
+	}
+	cmd.Env = envvars.Merge(base, injected, internal)
 	cmd.Dir = p.Directory
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	cmd.Cancel = func() error { return processgroup.Signal(cmd.Process.Pid, syscall.SIGTERM) }

@@ -20,15 +20,19 @@ type EvidenceSink interface {
 }
 
 type Service struct {
-	OnStarted      func(Session)
-	Activities     *Activities
-	ReleaseCapture func(context.Context, string, string) error
-	DescribeScreen func(ctx context.Context, workspace, owner, evidenceID, question string) (string, error)
-	Store          *store.Store
-	Evidence       EvidenceSink
-	Call           Caller
-	Generate       Model
-	Decide         Model
+	WebCall             func(ctx context.Context, workspace, owner, deviceID, app, method string, params map[string]any) (any, error)
+	WebPort             func(ctx context.Context, workspace, deviceID, app string) (int, error)
+	ReleaseWeb          func(ctx context.Context, workspace, owner, deviceID string) error
+	OnStarted           func(Session)
+	Activities          *Activities
+	ReleaseCapture      func(context.Context, string, string) error
+	ValidateApplication func(ctx context.Context, workspace string, target Target) error
+	DescribeScreen      func(ctx context.Context, workspace, owner, evidenceID, question string) (string, error)
+	Store               *store.Store
+	Evidence            EvidenceSink
+	Call                Caller
+	Generate            Model
+	Decide              Model
 }
 
 func encode(value any) json.RawMessage {
@@ -61,6 +65,43 @@ func cloneMap(value map[string]any) map[string]any {
 	return out
 }
 
+func (s *Service) SessionOwner(ctx context.Context, id string) (string, error) {
+	return s.Store.Owner(ctx, sessionKind, id)
+}
+
+func (s *Service) beginTurn(ctx context.Context, workspace, id string) (context.Context, func(), error) {
+	ctx, finish, err := s.Activities.Begin(ctx, workspace, id)
+	if err != nil {
+		return nil, nil, err
+	}
+	return ctx, func() {
+		s.finalizeCancelled(ctx, workspace, id)
+		finish()
+	}, nil
+}
+
+// A canceled turn must leave a terminal record and release its resources even
+// after the request context that started it has gone away.
+func (s *Service) finalizeCancelled(ctx context.Context, workspace, id string) {
+	if ctx.Err() == nil {
+		return
+	}
+	if s.Activities == nil || !s.Activities.started(workspace, id) {
+		return
+	}
+	cleanup := context.WithoutCancel(ctx)
+	session, _, err := s.get(cleanup, workspace, id)
+	if err != nil || terminal(session.Status) || session.Status == StatusWaitingUser {
+		return
+	}
+	session.Status = StatusCancelled
+	session.Pending = nil
+	session.interruptCalls("AGENT_CANCELLED")
+	session.Error = "AGENT_CANCELLED"
+	s.appendMessage(&session, MessageSystem, "会话已取消。", nil)
+	_ = s.put(cleanup, &session, "agent.session.cancelled", nil)
+}
+
 func (s *Service) get(ctx context.Context, workspace, id string) (Session, int64, error) {
 	var session Session
 	revision, err := s.Store.GetInWorkspace(ctx, sessionKind, id, workspace, &session)
@@ -72,6 +113,18 @@ func (s *Service) get(ctx context.Context, workspace, id string) (Session, int64
 }
 
 func (s *Service) put(ctx context.Context, session *Session, event string, data map[string]any) error {
+	if session.WebOwner != "" && (terminal(session.Status) || session.Status == StatusWaitingUser) && s.ReleaseWeb != nil {
+		if err := s.ReleaseWeb(context.WithoutCancel(ctx), session.WorkspaceID, session.WebOwner, session.Target.DeviceID); err != nil {
+			session.Status = StatusFailed
+			session.Error = "AGENT_WEB_RELEASE_FAILED"
+			session.Pending = nil
+			s.appendMessage(session, MessageSystem, "网页调试连接释放失败。", map[string]any{"error": err.Error()})
+			event = "agent.session.failed"
+		}
+		session.WebOwner = ""
+		session.WebPort = 0
+		session.Web = nil
+	}
 	if terminal(session.Status) && event != "agent.session.updated" && s.ReleaseCapture != nil {
 		for _, call := range session.Calls {
 			if call.Method == "capture.start" {
@@ -104,12 +157,19 @@ func (s *Service) put(ctx context.Context, session *Session, event string, data 
 		return err
 	}
 	session.Revision = revision + 1
+	if s.Activities != nil {
+		s.Activities.markStarted(session.WorkspaceID, session.ID)
+	}
+	s.confirmStarted(*session)
+	return nil
+}
+
+func (s *Service) confirmStarted(session Session) {
 	if s.OnStarted != nil {
 		notify := s.OnStarted
 		s.OnStarted = nil
-		notify(*session)
+		notify(session)
 	}
-	return nil
 }
 
 func (s *Service) appendMessage(session *Session, role, text string, data map[string]any) Message {
@@ -132,6 +192,13 @@ func validateCreateTarget(target Target) error {
 		return errors.New("AGENT_TARGET_WORKSPACE_REQUIRED")
 	}
 	return nil
+}
+
+func (s *Service) validateApplication(ctx context.Context, workspace string, target Target) error {
+	if s.ValidateApplication == nil {
+		return nil
+	}
+	return s.ValidateApplication(ctx, workspace, target)
 }
 
 func defaultBudget(value int) int {

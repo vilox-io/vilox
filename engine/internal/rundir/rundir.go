@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -56,10 +57,12 @@ type Plan struct {
 }
 
 type Case struct {
-	CaseID string `json:"caseId"`
-	Path   string `json:"path"`
-	Title  string `json:"title,omitempty"`
-	TestID string `json:"testId,omitempty"`
+	AppID   string `json:"appId,omitempty"`
+	AppName string `json:"appName,omitempty"`
+	CaseID  string `json:"caseId"`
+	Path    string `json:"path"`
+	Title   string `json:"title,omitempty"`
+	TestID  string `json:"testId,omitempty"`
 }
 
 type CellRef struct {
@@ -135,6 +138,8 @@ type CellResult struct {
 
 // Summary is returned by List.
 type Summary struct {
+	AppName            string                      `json:"appName,omitempty"`
+	AppIDs             []string                    `json:"appIds,omitempty"`
 	RunID              string                      `json:"runId"`
 	Kind               string                      `json:"kind"`
 	Status             string                      `json:"status"`
@@ -308,6 +313,19 @@ func Restore(dir string, record Record, result Result) (Record, error) {
 	return record, nil
 }
 
+// Contains checks only the run record. Resolving a link must not load
+// every result, matrix and attachment in the application library.
+func Contains(root, id string) (bool, error) {
+	if err := validRunID(id); err != nil {
+		return false, err
+	}
+	_, err := os.Stat(filepath.Join(root, "runs", id, "run.json"))
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
 // Open reads an existing run directory.
 func Open(workspaceRoot, runID string) (*Run, error) {
 	if err := validRunID(runID); err != nil {
@@ -386,11 +404,17 @@ func List(workspaceRoot string) ([]Summary, error) {
 		}
 		cases := make([]string, 0, len(record.Cases))
 		titles := make([]string, 0, len(record.Cases))
+		var appIDs, names []string
 		for _, item := range record.Cases {
+			if item.AppID != "" && !slices.Contains(appIDs, item.AppID) {
+				appIDs = append(appIDs, item.AppID)
+				names = append(names, item.AppName)
+			}
 			cases = append(cases, item.Path)
 			titles = append(titles, item.Title)
 		}
 		out = append(out, Summary{
+			AppIDs: appIDs, AppName: strings.Join(names, " · "),
 			RunID: record.RunID, Kind: record.Kind, Status: record.Status, Phase: record.Phase,
 			RerunOf: record.RerunOf, CreatedAt: record.CreatedAt,
 			StartedAt: record.StartedAt, FinishedAt: record.FinishedAt,

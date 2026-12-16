@@ -37,7 +37,7 @@ type Server struct {
 	Model           *model.Gateway
 	Protocol        *protocolsource.Manager
 	Resources       *resources.Manager
-	CatalogSources  *CatalogSources
+	CatalogSources  *CatalogRegistry
 	Socket          string
 	OperatorSocket  string
 	Runtime         *runtimecontrol.Lifecycle
@@ -124,7 +124,7 @@ func (s *Server) AdmissionFrozen() bool {
 // writes do not block: they are durable state the successor reads too.
 func blocksHandover(method string) bool {
 	switch method {
-	case "device.prepare", "device.act", "capture.ca", "app.install", "app.uninstall", "run.start", "run.rerun", "run.import", "task.start", "plugin.invoke":
+	case "device.prepare", "device.act", "capture.start", "case.record.start", "capture.ca", "app.install", "app.uninstall", "run.start", "run.rerun", "run.import", "task.start", "plugin.invoke":
 		return true
 	case "agent.create", "agent.message", "agent.demonstrate", "agent.step", "agent.approve":
 		return true

@@ -14,6 +14,7 @@ import (
 	"github.com/vilox-io/vilox/engine/contracts"
 	"github.com/vilox-io/vilox/engine/internal/agentloop"
 	"github.com/vilox-io/vilox/engine/internal/authz"
+	"github.com/vilox-io/vilox/engine/internal/casepkg"
 	"github.com/vilox-io/vilox/engine/internal/client"
 	"github.com/vilox-io/vilox/engine/internal/netplane"
 	"github.com/vilox-io/vilox/engine/internal/providers"
@@ -87,8 +88,6 @@ func (s *Server) workspaceOperation(ctx context.Context, p authz.Principal, r co
 	case "workspace.remove":
 		s.mutation.Lock()
 		defer s.mutation.Unlock()
-		s.CatalogSources.operations.Lock()
-		defer s.CatalogSources.operations.Unlock()
 		target := str(x, "workspaceId")
 		if target == "" || target != strings.TrimSpace(target) {
 			return nil, errors.New("WORKSPACE_ID_INVALID")
@@ -97,6 +96,12 @@ func (s *Server) workspaceOperation(ctx context.Context, p authz.Principal, r co
 		if err != nil {
 			return nil, err
 		}
+		sources, err := s.CatalogSources.forWorkspace(target)
+		if err != nil {
+			return nil, err
+		}
+		sources.operations.Lock()
+		defer sources.operations.Unlock()
 		deleteFiles := boolean(x, "deleteFiles")
 		if deleteFiles && !workspace.Managed {
 			return nil, errors.New("WORKSPACE_NOT_MANAGED")
@@ -105,7 +110,7 @@ func (s *Server) workspaceOperation(ctx context.Context, p authz.Principal, r co
 		if err != nil {
 			return nil, err
 		}
-		if len(rows) <= 1 {
+		if len(rows) <= 1 && workspace.ExampleCase == "" {
 			return nil, errors.New("WORKSPACE_LAST")
 		}
 		busy, err := s.workspaceBusy(ctx, target)
@@ -158,16 +163,13 @@ func (s *Server) workspaceOperation(ctx context.Context, p authz.Principal, r co
 				}
 				return err
 			}
-			previousCaseSource, err := s.CatalogSources.UnbindWorkspace(target)
-			if err != nil {
-				return restore(err)
-			}
 			if err := s.Store.DeleteWorkspace(ctx, target); err != nil {
-				if previousCaseSource != "" {
-					err = errors.Join(err, s.CatalogSources.SetCaseSource(target, previousCaseSource))
-				}
 				return restore(err)
 			}
+			s.CatalogSources.mu.Lock()
+			delete(s.CatalogSources.byWorkspace, target)
+			s.CatalogSources.mu.Unlock()
+			catalogErr := os.RemoveAll(sources.stateRoot)
 			if s.Net != nil {
 				s.Net.ReleaseWorkspace(target)
 			}
@@ -176,7 +178,7 @@ func (s *Server) workspaceOperation(ctx context.Context, p authz.Principal, r co
 					return errors.Join(errors.New("WORKSPACE_FILES_DELETE_FAILED"), err)
 				}
 			}
-			return nil
+			return catalogErr
 		}
 		if s.Orchestrator != nil {
 			err = s.Orchestrator.RemoveWorkspaceExclusive(target, remove)
@@ -201,14 +203,20 @@ func (s *Server) workspaceOperation(ctx context.Context, p authz.Principal, r co
 		if x["name"] != nil {
 			w.Name = str(x, "name")
 		}
+		if x["appId"] != nil {
+			w.AppID = str(x, "appId")
+		}
+		if x["applications"] != nil {
+			w.Applications, e = decodeParams[[]contracts.Application](x["applications"])
+			if e != nil {
+				return nil, e
+			}
+		}
 		if x["apps"] != nil {
 			w.Apps, e = decodeParams[map[string]string](x["apps"])
 			if e != nil {
 				return nil, e
 			}
-		}
-		if x["plugins"] != nil {
-			w.Plugins = stringsParam(x, "plugins")
 		}
 		environmentChanged := false
 		if raw, exists := x["environment"]; exists {
@@ -353,11 +361,11 @@ func putWorkspace(ctx context.Context, db *store.Store, x map[string]any, root s
 	}
 	w := contracts.Workspace{
 		WorkspaceID:    store.ID("workspace"),
+		AppID:          str(x, "appId"),
 		Name:           str(x, "name"),
 		Root:           root,
 		Managed:        managed,
 		Apps:           apps,
-		Plugins:        stringsParam(x, "plugins"),
 		ExampleCase:    exampleCase,
 		AllowedApps:    map[string][]string{},
 		BackendOrigins: stringsParam(x, "backendOrigins"),
@@ -367,6 +375,12 @@ func putWorkspace(ctx context.Context, db *store.Store, x map[string]any, root s
 			"program":       map[string]any{"view": true, "device": false, "network": false, "run": false},
 		},
 		CreatedAt: store.Now(),
+	}
+	if raw, exists := x["applications"]; exists {
+		w.Applications, e = decodeParams[[]contracts.Application](raw)
+		if e != nil {
+			return contracts.Workspace{}, e
+		}
 	}
 	if raw, exists := x["captureHosts"]; exists {
 		hosts, err := decodeParams[[]string](raw)
@@ -560,6 +574,26 @@ func (s *Server) workspaceBusy(ctx context.Context, id string) (bool, error) {
 }
 
 func validateWorkspace(w contracts.Workspace) error {
+	if w.AppID != "" && !casepkg.ValidApplicationID(w.AppID) {
+		return errors.New("APPLICATION_ID_INVALID")
+	}
+	seen := map[string]bool{w.AppID: true}
+	for _, app := range w.Applications {
+		if !casepkg.ValidApplicationID(app.ID) || strings.TrimSpace(app.Name) == "" || len(app.Targets) == 0 {
+			return errors.New("APPLICATION_DECLARATION_INVALID")
+		}
+		if seen[app.ID] {
+			return fmt.Errorf("APPLICATION_DUPLICATE: %s", app.ID)
+		}
+		seen[app.ID] = true
+		for key, target := range app.Targets {
+			platform, kind, variant := strings.Cut(key, ":")
+			if (platform != "android" && platform != "ios" && platform != "harmony") ||
+				(variant && kind != "physical" && kind != "simulator") || !providers.ValidAppID(target) {
+				return fmt.Errorf("APPLICATION_TARGET_INVALID: %s/%s", app.ID, key)
+			}
+		}
+	}
 	for platform, app := range w.Apps {
 		if !providers.ValidAppID(app) {
 			return fmt.Errorf("APP_ID_INVALID: %s", platform)

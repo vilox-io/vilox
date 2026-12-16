@@ -41,6 +41,8 @@ type CatalogComponent struct {
 
 type CatalogEntry struct {
 	CatalogEntryRef
+	CaseTargets  map[string]string    `json:"-"`
+	CaseAppID    string               `json:"-"`
 	Revision     string               `json:"revision"`
 	Name         string               `json:"name"`
 	Description  string               `json:"description,omitempty"`
@@ -52,6 +54,21 @@ type CatalogEntry struct {
 	Metadata     map[string]any       `json:"metadata,omitempty"`
 	PackageRoot  string               `json:"-"`
 	Asset        []byte               `json:"-"`
+}
+
+// A case package names one application. Platform and runtime variants of
+// that application can have different package IDs. AllowedApps only grants
+// permission to interact with companion apps and never implies ownership.
+func MatchesCaseApp(apps map[string]string, id string) bool {
+	if id == "" {
+		return false
+	}
+	for _, packageID := range apps {
+		if packageID == id {
+			return true
+		}
+	}
+	return false
 }
 
 type CatalogSource struct {

@@ -14,13 +14,14 @@ import {
   Trash2,
 } from "lucide-react";
 import { platformLabel } from "../../device-display";
+import { useStudio } from "../../StudioContext";
 import type {
   CatalogEntryRef,
   CatalogPlan,
   CatalogPlanItem,
   ResourceBinding,
 } from "../../generated/protocol";
-import { Badge, Button, Drawer, EmptyState, Input, Skeleton, toast } from "../../ui";
+import { Badge, Button, Drawer, EmptyState, Input, Select, Skeleton, toast } from "../../ui";
 import {
   applyMarketPlan,
   checkCasePackages,
@@ -51,6 +52,23 @@ interface CaseRow {
   check?: MarketCheckResult;
   catalogAvailable: boolean;
 }
+
+interface CaseAppOption {
+  id: string;
+  name: string;
+  label: string;
+}
+
+type WorkspaceApplicationsView = {
+  workspaceId: string;
+  name: string;
+  apps?: Record<string, string>;
+  appId?: string;
+  applications?: Array<{ id: string; name: string; targets?: Record<string, string> }>;
+};
+
+const ALL_APPS = "__all_apps__";
+const ALL_PLATFORMS = "__all_platforms__";
 
 const planActionLabel: Record<CatalogPlanItem["action"], string> = {
   install: "安装",
@@ -124,8 +142,8 @@ function bindingMatchesRequirement(binding: ResourceBinding, requirement: Market
     && binding.entryRef.entryId === requirement.entryId;
 }
 
-function fallbackDetail(installed: WorkspaceCaseSelectionEntry): MarketEntryDetail {
-  const cached = entryDetail(installed.entry);
+function fallbackDetail(workspace: string, installed: WorkspaceCaseSelectionEntry): MarketEntryDetail {
+  const cached = entryDetail(installed.entry, workspace);
   const requirements = cached.requirements.length
     ? cached.requirements
     : installed.dependencies.map(entry => ({
@@ -144,13 +162,15 @@ function fallbackDetail(installed: WorkspaceCaseSelectionEntry): MarketEntryDeta
     entry: installed.entry,
     description: cached.metadataAvailable
       ? cached.description
-      : "该用例包已安装，但当前用例源未提供目录详情。",
+      : "该用例包已安装，但当前目录源未提供详情。",
+    packageDirectory: cached.packageDirectory || installed.entry.entryId,
     dependencies: installed.dependencies.length ? installed.dependencies : cached.dependencies,
     requirements,
   };
 }
 
 function buildCaseRows(
+  workspace: string,
   entries: MarketEntryDetail[],
   installedCases: WorkspaceCaseSelectionEntry[],
   checks: MarketCheckResult[],
@@ -178,7 +198,7 @@ function buildCaseRows(
       const key = entryKey(installed.entry);
       return {
         key,
-        detail: fallbackDetail(installed),
+        detail: fallbackDetail(workspace, installed),
         installed,
         check: checksByKey.get(key),
         catalogAvailable: false,
@@ -187,7 +207,19 @@ function buildCaseRows(
   return [...rows, ...installedOnly];
 }
 
-function rowMatches(row: CaseRow, search: string) {
+function rowAppIds(row: CaseRow) {
+  return [...new Set(
+    (row.detail.apps ?? []).map(app => app.trim()).filter(Boolean)
+  )];
+}
+
+function rowAppIdsLabel(row: CaseRow, apps: CaseAppOption[]) {
+  const ids = rowAppIds(row);
+  if (!ids.length) return "应用未声明";
+  return ids.map(id => apps.find(app => app.id === id)?.label || id).join(" · ");
+}
+
+function rowMatches(row: CaseRow, search: string, workspace: string, apps: CaseAppOption[]) {
   if (!search) return true;
   const haystack = [
     row.detail.entry.displayName,
@@ -197,12 +229,108 @@ function rowMatches(row: CaseRow, search: string) {
     row.detail.description,
     ...row.detail.apps,
     ...row.detail.platforms,
+    ...row.detail.platforms.map(platformLabel),
+    rowAppIdsLabel(row, apps),
+    row.detail.businessDirectory,
+    row.detail.packageDirectory,
+    sourceLabel(row.detail.entry.sourceId, workspace),
     ...row.detail.dependencies.flatMap(entry => [entry.displayName, entry.entryId]),
   ]
     .filter(Boolean)
     .join(" ")
     .toLowerCase();
   return haystack.includes(search.toLowerCase());
+}
+
+function matchesPlatform(row: CaseRow, filter: string) {
+  if (filter === ALL_PLATFORMS) return true;
+  const platforms = (row.detail.platforms ?? []).map(platform => platform.trim()).filter(Boolean);
+  return !platforms.length || platforms.includes(filter);
+}
+
+function matchesApp(row: CaseRow, filter: string) {
+  if (filter === ALL_APPS) return true;
+  return rowAppIds(row).includes(filter);
+}
+
+function workspaceAppOptions(
+  workspaceInfo: WorkspaceApplicationsView | undefined,
+  rows: CaseRow[],
+): CaseAppOption[] {
+  const apps = new Map<string, { id: string; name: string }>();
+  if (workspaceInfo) {
+    const defaultId = workspaceInfo.appId?.trim() || "";
+    for (const app of workspaceInfo.applications ?? []) {
+      const id = app?.id?.trim();
+      if (!id) continue;
+      apps.set(id, { id, name: app?.name?.trim() || id });
+    }
+    if (defaultId) {
+      const current = apps.get(defaultId);
+      apps.set(defaultId, {
+        id: defaultId,
+        name: current?.name || workspaceInfo.name?.trim() || defaultId,
+      });
+    }
+  }
+  const configuredTargets = new Set(Object.values(workspaceInfo?.apps ?? {}).map(value => value.trim()));
+  for (const row of rows) {
+    const ids = rowAppIds(row);
+    const catalogAppName = ids.length === 1 ? row.detail.appName?.trim() || "" : "";
+    for (const id of ids) {
+      if (apps.has(id)) continue;
+      const matchesLegacyDefault = workspaceInfo
+        && !workspaceInfo.appId?.trim()
+        && !(workspaceInfo.applications ?? []).length
+        && configuredTargets.has(id);
+      apps.set(id, {
+        id,
+        name: matchesLegacyDefault
+          ? workspaceInfo.name?.trim() || catalogAppName || id
+          : catalogAppName || id,
+      });
+    }
+  }
+  const items = [...apps.values()].sort((left, right) =>
+    left.name.localeCompare(right.name, "zh-CN") || left.id.localeCompare(right.id)
+  );
+  const counts = new Map<string, number>();
+  for (const item of items) counts.set(item.name, (counts.get(item.name) ?? 0) + 1);
+  return items.map(item => ({
+    ...item,
+    label: (counts.get(item.name) ?? 0) > 1 && item.id
+      ? `${item.name} · ${item.id}`
+      : item.name,
+  }));
+}
+
+function rowsByApplication(rows: CaseRow[], apps: CaseAppOption[]) {
+  const byApp = new Map<string, Map<string, CaseRow[]>>();
+  for (const row of rows) {
+    const ids = rowAppIds(row);
+    const appKey = ids[0] || "";
+    const directory = row.detail.businessDirectory?.trim() || "";
+    const directories = byApp.get(appKey) ?? new Map<string, CaseRow[]>();
+    directories.set(directory, [...(directories.get(directory) ?? []), row]);
+    byApp.set(appKey, directories);
+  }
+  return [...byApp.entries()]
+    .map(([appKey, directories]) => ({
+      appKey,
+      appLabel: apps.find(app => app.id === appKey)?.label || appKey || "应用未声明",
+      directories: [...directories.entries()]
+        .sort(([left], [right]) => left.localeCompare(right, "zh-CN"))
+        .map(([directory, items]) => ({
+          directory,
+          rows: [...items].sort((left, right) =>
+            dependencyLabel(left.detail.entry).localeCompare(
+              dependencyLabel(right.detail.entry),
+              "zh-CN",
+            )
+          ),
+        })),
+    }))
+    .sort((left, right) => left.appLabel.localeCompare(right.appLabel, "zh-CN"));
 }
 
 function planActionTone(action: CatalogPlanItem["action"]) {
@@ -302,12 +430,14 @@ function RequirementList({
 function CaseDetailDrawer({
   row,
   workspace,
+  apps,
   workspaceBindings,
   onClose,
   onChanged,
 }: {
   row: CaseRow;
   workspace: string;
+  apps: CaseAppOption[];
   workspaceBindings: ResourceBinding[];
   onClose: () => void;
   onChanged: (action: CasePlanAction, packageId: string) => void;
@@ -354,7 +484,7 @@ function CaseDetailDrawer({
     const request = mode === "remove"
       ? planRemove(workspace, row.installed!.entry)
       : mode === "upgrade"
-        ? planUpgrade(workspace, row.installed!.entry)
+        ? planUpgrade(workspace, row.detail.entry, true)
         : planInstall(workspace, row.detail.entry);
     void request
       .then(value => { if (active) setPlan(value); })
@@ -392,7 +522,7 @@ function CaseDetailDrawer({
       await applyMarketPlan(workspace, plan);
       toast(
         mode === "install"
-          ? "用例已安装到工作区"
+          ? "用例已安装到应用"
           : mode === "upgrade"
             ? "用例包已更新"
             : "用例包已移除",
@@ -420,7 +550,7 @@ function CaseDetailDrawer({
         ? "确认移除"
         : mode === "upgrade"
           ? "更新到最新修订"
-          : "安装到工作区";
+          : "安装到应用";
   const disabledReason = blockers
     ? "计划存在阻断项"
     : !hasPlan && !planning
@@ -490,17 +620,28 @@ function CaseDetailDrawer({
               {row.detail.platforms.map(platform => (
                 <Badge tone="muted" key={platform}>{platformLabel(platform)}</Badge>
               ))}
-              {row.detail.apps.map(app => <Badge tone="info" key={app}>{app}</Badge>)}
-              {!row.detail.platforms.length && <span className="market-muted">平台未声明</span>}
+              {rowAppIds(row).map(app => (
+                <Badge tone="info" key={app}>
+                  {apps.find(item => item.id === app)?.label || app}
+                </Badge>
+              ))}
+              {!row.detail.platforms.length && <span className="market-muted">通用平台</span>}
               {!row.detail.apps.length && <span className="market-muted">适用 App 未声明</span>}
             </div>
           </div>
         </section>
 
         <dl className="market-definition-list market-case-facts">
+          <div><dt>应用</dt><dd>{rowAppIdsLabel(row, apps)}</dd></div>
           {row.detail.author && <div><dt>作者</dt><dd>{row.detail.author}</dd></div>}
           {row.detail.entry.version && <div><dt>版本</dt><dd>{row.detail.entry.version}</dd></div>}
-          <div><dt>来源</dt><dd>{sourceLabel(row.detail.entry.sourceId)}</dd></div>
+          <div><dt>来源</dt><dd>{sourceLabel(row.detail.entry.sourceId, workspace)}</dd></div>
+          {(row.detail.packageDirectory || row.detail.entry.entryId) && (
+            <div>
+              <dt>目录</dt>
+              <dd><code>{row.detail.packageDirectory || row.detail.entry.entryId}</code></dd>
+            </div>
+          )}
           <div><dt>修订</dt><dd><code>{shortRevision(row.detail.entry.revision) || "未声明"}</code></dd></div>
           {row.installed && row.check && (
             <div>
@@ -512,7 +653,7 @@ function CaseDetailDrawer({
 
         {row.installed && !row.catalogAvailable && row.check?.status !== "removed"
           && row.check?.status !== "unreadable" && (
-          <p className="market-muted">当前用例源未提供该已安装用例包的目录详情，仍可检查或移除。</p>
+          <p className="market-muted">当前目录源未提供该已安装用例包的详情，仍可检查或移除。</p>
         )}
 
         <section>
@@ -555,7 +696,7 @@ function CaseDetailDrawer({
         {row.installed && (relatedBindings.length > 0
           || requirements.some(requirement => requirement.kind === "resource")) && (
           <section>
-            <h3>当前工作区绑定</h3>
+            <h3>资源绑定</h3>
             {relatedBindings.length ? (
               <BindingList bindings={relatedBindings} />
             ) : (
@@ -566,17 +707,17 @@ function CaseDetailDrawer({
 
         {mode === "installed" ? (
           <section>
-            <h3>工作区状态</h3>
+            <h3>安装状态</h3>
             <p className="market-muted">
               {row.check?.status === "current"
                 ? "已安装修订与来源目录一致。"
                 : row.check?.status === "update"
-                  ? "发现可用更新，但当前用例源不包含该用例包；切回原用例源后可更新。"
+                  ? "发现可用更新，但当前目录暂未提供该用例包；来源恢复后可更新。"
                   : row.check?.status === "removed"
-                    ? "来源已移除该用例包，已安装文件仍在工作区。"
+                    ? "来源已移除该用例包，已安装文件仍保留。"
                     : row.check?.status === "unreadable"
-                      ? "来源当前不可读，已安装文件仍在工作区。"
-                      : "当前用例源未提供该已安装用例包的目录详情。"}
+                      ? "来源当前不可读，已安装文件仍保留。"
+                      : "当前目录源未提供该已安装用例包的详情。"}
             </p>
           </section>
         ) : (
@@ -586,7 +727,7 @@ function CaseDetailDrawer({
               <div className="market-preserve-note">
                 <ShieldAlert size={16} strokeWidth={1.75} aria-hidden="true" />
                 <p>
-                  移除只删除安装后未修改且未被其他用例包或工作区用例引用的文件；
+                  移除只删除安装后未修改且未被其他用例包或应用内用例引用的文件；
                   本地修改和共享文件保留，关联插件与资源绑定不会自动删除。
                 </p>
               </div>
@@ -668,7 +809,7 @@ function CaseDetailDrawer({
                 )}
                 {mode !== "remove" && (
                   <p className="market-muted">
-                    应用时会重新校验工作区和目录源；本地文件与安装内容冲突时不会覆盖。
+                    应用时会重新校验目标应用和目录源；本地文件与安装内容冲突时不会覆盖。
                   </p>
                 )}
               </>
@@ -709,7 +850,17 @@ export function CaseCenter({
   onConfigure: () => void;
   onInstalled: (packageId: string) => void;
 }) {
-  const [source, setSource] = useState<Awaited<ReturnType<typeof getCaseSource>>>();
+  const studio = useStudio();
+  const workspaceInfo = studio.workspaceInfo as WorkspaceApplicationsView | undefined;
+  type CaseSourceState = Awaited<ReturnType<typeof getCaseSource>>;
+  const emptySource = (): CaseSourceState => ({
+    hasSources: false,
+    sources: [],
+    allSources: [],
+    defaultSourceId: "",
+    defaultSource: undefined,
+  });
+  const [source, setSource] = useState<CaseSourceState>();
   const [entries, setEntries] = useState<MarketEntryDetail[]>([]);
   const [workspaceState, setWorkspaceState] = useState<WorkspaceCaseState>({
     cases: [],
@@ -718,6 +869,8 @@ export function CaseCenter({
   const [checks, setChecks] = useState<MarketCheckResult[]>([]);
   const [checkedAt, setCheckedAt] = useState("");
   const [query, setQuery] = useState("");
+  const [appFilter, setAppFilter] = useState(ALL_APPS);
+  const [platformFilter, setPlatformFilter] = useState(ALL_PLATFORMS);
   const [reloadKey, setReloadKey] = useState(0);
   const [loading, setLoading] = useState(true);
   const [loaded, setLoaded] = useState(false);
@@ -725,19 +878,48 @@ export function CaseCenter({
   const [selectedKey, setSelectedKey] = useState("");
   const search = query.trim();
   const rows = useMemo(
-    () => buildCaseRows(entries, workspaceState.cases, checks),
-    [checks, entries, workspaceState.cases],
+    () => buildCaseRows(workspace, entries, workspaceState.cases, checks),
+    [checks, entries, workspace, workspaceState.cases],
+  );
+  const apps = useMemo(
+    () => workspaceAppOptions(workspaceInfo, rows),
+    [rows, workspaceInfo],
+  );
+  const appScopedRows = useMemo(
+    () => rows.filter(row => matchesApp(row, appFilter)),
+    [appFilter, rows],
+  );
+  const platformScopedRows = useMemo(
+    () => appScopedRows.filter(row => matchesPlatform(row, platformFilter)),
+    [appScopedRows, platformFilter],
   );
   const visibleRows = useMemo(
-    () => rows.filter(row => rowMatches(row, search)),
-    [rows, search],
+    () => platformScopedRows.filter(row => rowMatches(row, search, workspace, apps)),
+    [apps, platformScopedRows, search, workspace],
   );
-  const selectedRow = rows.find(row => row.key === selectedKey);
-  const installedCount = rows.filter(row => row.installed).length;
-  const updateCount = rows.filter(row => row.installed && row.check?.status === "update").length;
-  const attentionCount = rows.filter(row =>
+  const groupedRows = useMemo(() => rowsByApplication(visibleRows, apps), [apps, visibleRows]);
+  const platformOptions = useMemo(() => {
+    const values = new Set<string>(["android", "ios", "harmony"]);
+    for (const row of rows) {
+      for (const platform of row.detail.platforms ?? []) {
+        const value = platform.trim();
+        if (value) values.add(value);
+      }
+    }
+    return [...values];
+  }, [rows]);
+  const selectedRow = visibleRows.find(row => row.key === selectedKey);
+  const installedCount = visibleRows.filter(row => row.installed).length;
+  const updateCount = visibleRows.filter(row => row.installed && row.check?.status === "update").length;
+  const attentionCount = visibleRows.filter(row =>
     row.installed && (row.check?.status === "removed" || row.check?.status === "unreadable")
   ).length;
+  const filterActive = appFilter !== ALL_APPS || platformFilter !== ALL_PLATFORMS || Boolean(search);
+  const clearFilters = () => {
+    setQuery("");
+    setAppFilter(ALL_APPS);
+    setPlatformFilter(ALL_PLATFORMS);
+  };
 
   useEffect(() => {
     setSource(undefined);
@@ -746,9 +928,28 @@ export function CaseCenter({
     setChecks([]);
     setCheckedAt("");
     setSelectedKey("");
+    setQuery("");
+    setAppFilter(ALL_APPS);
+    setPlatformFilter(ALL_PLATFORMS);
     setError("");
     setLoaded(false);
   }, [workspace]);
+
+  useEffect(() => {
+    if (loading) return;
+    if (appFilter !== ALL_APPS && !apps.some(app => app.id === appFilter)) {
+      setAppFilter(ALL_APPS);
+    }
+    if (platformFilter !== ALL_PLATFORMS && !platformOptions.includes(platformFilter)) {
+      setPlatformFilter(ALL_PLATFORMS);
+    }
+  }, [appFilter, apps, loading, platformFilter, platformOptions]);
+
+  useEffect(() => {
+    if (selectedKey && !visibleRows.some(row => row.key === selectedKey)) {
+      setSelectedKey("");
+    }
+  }, [selectedKey, visibleRows]);
 
   useEffect(() => {
     if (!online || !workspace) {
@@ -772,31 +973,39 @@ export function CaseCenter({
         setChecks(nextChecks);
         setCheckedAt(formatTime());
       }
-      try {
-        const [nextSource, nextEntries, nextState] = await Promise.all([
-          getCaseSource(workspace),
-          listMarketEntries("case", "", workspace),
-          getWorkspaceCaseState(workspace),
-        ]);
-        if (!active) return;
-        setSource(nextSource);
-        setEntries(nextEntries);
-        setWorkspaceState(nextState);
-        setError(checkError);
-      } catch (cause) {
-        if (active) setError(checkError || messageOf(cause, "读取用例中心失败"));
-      } finally {
-        if (active) {
-          setLoaded(true);
-          setLoading(false);
-        }
+      const [sourceResult, entriesResult, stateResult] = await Promise.allSettled([
+        getCaseSource(workspace),
+        listMarketEntries("case", "", workspace),
+        getWorkspaceCaseState(workspace),
+      ]);
+      if (!active) return;
+      const failures: string[] = [];
+      if (sourceResult.status === "fulfilled") {
+        setSource(sourceResult.value);
+      } else {
+        setSource(emptySource());
+        failures.push(messageOf(sourceResult.reason, "读取目录源失败"));
       }
+      if (entriesResult.status === "fulfilled") {
+        setEntries(entriesResult.value);
+      } else {
+        setEntries([]);
+        failures.push(messageOf(entriesResult.reason, "读取用例目录失败"));
+      }
+      if (stateResult.status === "fulfilled") {
+        setWorkspaceState(stateResult.value);
+      } else {
+        failures.push(messageOf(stateResult.reason, "读取已安装用例包失败"));
+      }
+      setError([checkError, ...failures].filter(Boolean).join("；"));
+      setLoaded(true);
+      setLoading(false);
     })();
     return () => { active = false; };
   }, [online, reloadKey, workspace]);
 
   if (!online) return <EmptyState title="引擎未连接" description="连接后可浏览用例目录。" />;
-  if (!workspace) return <EmptyState title="还没有工作区" description="在左上角工作区菜单里新建一个工作区。" />;
+  if (!workspace) return <EmptyState title="还没有工作区" description="先选择或新建一个工作区，再浏览其中的用例包。" />;
 
   const configure = <Button size="sm" onClick={onConfigure}>配置目录源</Button>;
   if (!source) {
@@ -811,59 +1020,82 @@ export function CaseCenter({
     }
     return <Skeleton lines={8} />;
   }
-  if (source.bound?.error && !rows.length && !loading) {
-    return (
-      <EmptyState
-        title="读取用例源失败"
-        description={<span role="alert">{source.bound.error}</span>}
-        action={configure}
-      />
-    );
-  }
-  if (!source.bound && !rows.length && !loading) {
+  if (!source.hasSources && !rows.length && !loading) {
+    if (error) {
+      return (
+        <EmptyState
+          icon={<ShieldAlert size={32} strokeWidth={1.75} />}
+          title="读取用例目录失败"
+          description={<span role="alert">{error}</span>}
+          action={configure}
+        />
+      );
+    }
     return (
       <EmptyState
         icon={<FileCode2 size={32} strokeWidth={1.75} />}
-        title={source.hasSources ? "当前工作区未绑定用例源" : "还没有用例目录源"}
-        description={source.hasSources
-          ? "在「扩展 → 来源」中选择当前工作区的用例源。"
-          : "添加一个用例目录源，再将它绑定到当前工作区。"}
+        title="还没有用例目录源"
+        description="在「扩展 → 来源」中添加或接入目录源，即可浏览和安装用例包。"
         action={configure}
       />
     );
   }
+  const unavailableSources = source.allSources.filter(item => item.error);
 
   return (
     <section className="market-section">
-      {!source.bound && (
+      {!source.hasSources && (
         <div className="market-case-notice" role="status">
           <div className="market-case-notice-copy">
             <ShieldAlert size={17} strokeWidth={1.75} />
-            <p>当前工作区未绑定用例源，以下仅显示已安装用例包；仍可检查状态并移除。</p>
+            <p>当前没有可用用例目录源，仅显示已安装的用例包。</p>
           </div>
           {configure}
         </div>
       )}
-      {source.bound?.error && (
-        <div className="market-case-notice" role="alert">
+      {unavailableSources.length > 0 && (
+        <div className="market-case-notice" role="status">
           <div className="market-case-notice-copy">
             <ShieldAlert size={17} strokeWidth={1.75} />
-            <p>读取用例源失败：{source.bound.error}。已安装用例包仍可检查状态并移除。</p>
+            <p>
+              部分目录源暂不可达：{unavailableSources.map(item => item.name || item.sourceId).join("、")}。
+              其他来源和已安装用例包仍可使用。
+            </p>
           </div>
           {configure}
         </div>
       )}
-      <div className="market-toolbar market-case-toolbar">
+      <div className="market-case-filters">
+        <Select
+          aria-label="按应用筛选用例包"
+          value={appFilter}
+          onChange={event => setAppFilter(event.target.value)}
+        >
+          <option value={ALL_APPS}>全部应用</option>
+          {apps.map(app => (
+            <option key={app.id} value={app.id}>{app.label}</option>
+          ))}
+        </Select>
+        <Select
+          aria-label="按平台筛选用例包"
+          value={platformFilter}
+          onChange={event => setPlatformFilter(event.target.value)}
+        >
+          <option value={ALL_PLATFORMS}>全部平台</option>
+          {platformOptions.map(platform => (
+            <option key={platform} value={platform}>{platformLabel(platform)}</option>
+          ))}
+        </Select>
         <Input
           aria-label="搜索用例包"
           icon={<Search size={15} strokeWidth={1.75} />}
-          placeholder="搜索用例包、作者或适用 App"
+          placeholder="搜索用例包、来源、应用或目录"
           value={query}
           onChange={event => setQuery(event.target.value)}
         />
-        <div className="market-case-toolbar-actions">
+        <div className="market-case-filters-actions">
           <span className="market-toolbar-count">
-            {search ? `${visibleRows.length} / ${rows.length} 个用例包` : `${rows.length} 个用例包`}
+            {filterActive ? `${visibleRows.length} / ${rows.length} 个用例包` : `${rows.length} 个用例包`}
           </span>
           <Button
             size="sm"
@@ -889,58 +1121,80 @@ export function CaseCenter({
       {!loading && !visibleRows.length && (
         <EmptyState
           icon={<FileCode2 size={32} strokeWidth={1.75} />}
-          title={search ? "没有匹配的用例包" : "当前用例源暂无用例"}
-          description={search
-            ? "换一个关键词，或清空搜索。"
-            : "可在「扩展 → 来源」中查看或切换当前工作区的用例源。"}
-          action={search
-            ? <Button size="sm" onClick={() => setQuery("")}>清空搜索</Button>
+          title={rows.length ? "当前筛选没有用例包" : "当前目录源暂无用例"}
+          description={rows.length
+            ? "调整应用、平台筛选或清空搜索。"
+            : "刷新目录源，或在「扩展 → 来源」添加可用仓库。"}
+          action={rows.length
+            ? <Button size="sm" onClick={clearFilters}>清除筛选</Button>
             : configure}
         />
       )}
-      <div className="market-list">
-        {visibleRows.map(row => (
-          <article className="market-row market-case-row" key={row.key}>
-            <button type="button" className="market-row-head" onClick={() => setSelectedKey(row.key)}>
-              <span className="market-row-icon" aria-hidden="true">
-                <FileCode2 size={17} strokeWidth={1.75} />
-              </span>
-              <span className="market-row-copy">
-                <span className="market-row-title">
-                  <strong>{row.detail.entry.displayName ?? row.detail.entry.entryId}</strong>
-                  {row.detail.entry.version && <Badge tone="muted">{row.detail.entry.version}</Badge>}
-                  {row.installed && <Badge tone="ok">已安装</Badge>}
-                  {row.check?.status === "update" && (
-                    <Badge tone="warn" title={row.check.reason}>可更新</Badge>
-                  )}
-                  {row.check?.status === "removed" && (
-                    <Badge tone="err" title={row.check.reason}>来源已移除</Badge>
-                  )}
-                  {row.check?.status === "unreadable" && (
-                    <Badge tone="err" title={row.check.reason}>来源不可读</Badge>
-                  )}
-                </span>
-                <span className="market-row-description">{row.detail.description}</span>
-              </span>
-              <ChevronRight className="market-row-chevron" size={15} strokeWidth={1.75} aria-hidden="true" />
-            </button>
-            <div className="market-row-meta">
-              {row.detail.author && <span>{row.detail.author}</span>}
-              <span>{row.detail.apps.join(" · ") || "适用 App 未声明"}</span>
-              <span>{row.detail.platforms.map(platformLabel).join(" · ") || "平台未声明"}</span>
-              <span>{row.detail.dependencies.length} 个依赖 · {row.detail.files.length} 个文件</span>
-              {source.bound && row.detail.entry.sourceId !== source.bound.sourceId && (
-                <span>来源：{sourceLabel(row.detail.entry.sourceId)}</span>
-              )}
+      {groupedRows.map(group => (
+        <section className="market-case-group" key={group.appKey || "unknown-app"}>
+          {appFilter === ALL_APPS && apps.length > 1 && (
+            <div className="market-case-group-head">
+              <strong>{group.appLabel}</strong>
+              <Badge tone="muted">
+                {group.directories.reduce((sum, directory) => sum + directory.rows.length, 0)} 个用例包
+              </Badge>
             </div>
-          </article>
-        ))}
-      </div>
+          )}
+          {group.directories.map(directory => (
+            <div className="market-case-directory" key={directory.directory || "all"}>
+              {directory.directory && <h3>{directory.directory}</h3>}
+              <div className="market-list">
+                {directory.rows.map(row => (
+                  <article className="market-row market-case-row" key={row.key}>
+                    <button type="button" className="market-row-head" onClick={() => setSelectedKey(row.key)}>
+                      <span className="market-row-icon" aria-hidden="true">
+                        <FileCode2 size={17} strokeWidth={1.75} />
+                      </span>
+                      <span className="market-row-copy">
+                        <span className="market-row-title">
+                          <strong>{row.detail.entry.displayName ?? row.detail.entry.entryId}</strong>
+                          {row.detail.entry.version && <Badge tone="muted">{row.detail.entry.version}</Badge>}
+                          {row.installed && <Badge tone="ok">已安装</Badge>}
+                          {row.check?.status === "update" && (
+                            <Badge tone="warn" title={row.check.reason}>可更新</Badge>
+                          )}
+                          {row.check?.status === "removed" && (
+                            <Badge tone="err" title={row.check.reason}>来源已移除</Badge>
+                          )}
+                          {row.check?.status === "unreadable" && (
+                            <Badge tone="err" title={row.check.reason}>来源不可读</Badge>
+                          )}
+                        </span>
+                        <span className="market-row-description">{row.detail.description}</span>
+                      </span>
+                      <ChevronRight className="market-row-chevron" size={15} strokeWidth={1.75} aria-hidden="true" />
+                    </button>
+                    <div className="market-row-meta">
+                      {row.detail.author && <span>{row.detail.author}</span>}
+                      <span><strong>应用</strong> {rowAppIdsLabel(row, apps)}</span>
+                      <span><strong>来源</strong> {sourceLabel(row.detail.entry.sourceId, workspace)}</span>
+                      <span>{row.detail.platforms.map(platformLabel).join(" · ") || "通用平台"}</span>
+                      {(row.detail.packageDirectory || row.detail.entry.entryId) && (
+                        <span>
+                          <strong>目录</strong>{" "}
+                          <code>{row.detail.packageDirectory || row.detail.entry.entryId}</code>
+                        </span>
+                      )}
+                      <span>{row.detail.dependencies.length} 个依赖 · {row.detail.files.length} 个文件</span>
+                    </div>
+                  </article>
+                ))}
+              </div>
+            </div>
+          ))}
+        </section>
+      ))}
       {selectedRow && (
         <CaseDetailDrawer
           key={selectedRow.key}
           row={selectedRow}
           workspace={workspace}
+          apps={apps}
           workspaceBindings={workspaceState.bindings}
           onClose={() => setSelectedKey("")}
           onChanged={(action, packageId) => {

@@ -98,12 +98,12 @@ func followManagedCLI() (bool, error) {
 	return cli != "", nil
 }
 
-func followMCPUpdate(workspace string) error {
+func followMCPUpdate() error {
 	cli, replace, err := managedCLIReplacement()
 	if err != nil || !replace {
 		return err
 	}
 	global, _ := globalFlags(os.Args[1:])
 	args := append([]string{cli}, global...)
-	return syscall.Exec(cli, append(args, "--workspace", workspace, "mcp"), os.Environ())
+	return syscall.Exec(cli, append(args, "mcp"), os.Environ())
 }

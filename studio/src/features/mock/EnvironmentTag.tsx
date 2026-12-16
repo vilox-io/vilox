@@ -4,7 +4,20 @@ import { toast } from "../../ui";
 import type { NetworkEnvironmentStatus } from "../../generated/protocol";
 import { envGet, envSet } from "./rpc";
 
-export function EnvironmentTag({ workspace, online }: { workspace: string; online: boolean }) {
+function visibleMessage(reason: unknown, fallback: string) {
+  const raw = reason instanceof Error ? reason.message : fallback;
+  return raw.replace(/workspace_[0-9a-z]{8,}/gi, "当前应用").replaceAll("工作区", "应用");
+}
+
+export function EnvironmentTag({
+  workspace,
+  appName,
+  online,
+}: {
+  workspace: string;
+  appName: string;
+  online: boolean;
+}) {
   const [state, setState] = useState<NetworkEnvironmentStatus | null>(null);
   const [open, setOpen] = useState(false);
   const [pluginId, setPluginId] = useState("");
@@ -26,7 +39,7 @@ export function EnvironmentTag({ workspace, online }: { workspace: string; onlin
       setOverrides(Object.entries(value.overrides ?? {}).map(([host, target]) => ({ host, target })));
       setError("");
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "网络环境读取失败");
+      setError(visibleMessage(reason, "网络环境读取失败"));
     }
   }
 
@@ -71,7 +84,7 @@ export function EnvironmentTag({ workspace, online }: { workspace: string; onlin
       setOpen(false);
       toast("网络环境已切换", "ok");
     } catch (reason) {
-      toast(reason instanceof Error ? reason.message : "网络环境切换失败", "err");
+      toast(visibleMessage(reason, "网络环境切换失败"), "err");
     } finally {
       setBusy(false);
     }
@@ -91,10 +104,10 @@ export function EnvironmentTag({ workspace, online }: { workspace: string; onlin
         <ChevronDown size={13} strokeWidth={1.75} />
       </button>
       {open && (
-        <div className="mock-env-popover" role="dialog" aria-label="网络环境">
+        <div className="mock-env-popover" role="dialog" aria-label={`${appName || "应用"}的网络环境`}>
           <header>
             <strong>网络环境</strong>
-            <span>切换后热生效到正在抓包的设备</span>
+            <span>{appName ? `「${appName}」· ` : ""}切换后热生效到正在抓包的设备</span>
           </header>
           {error ? (
             <p className="mock-inline-error">{error}</p>

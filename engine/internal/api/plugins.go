@@ -26,10 +26,23 @@ func (s *Server) pluginRPC(ctx context.Context, r contracts.APIRequest) (any, er
 	case "plugin.install":
 		return s.pluginInstall(ctx, m, x)
 	case "plugin.enable":
-		return m.Enable(str(x, "pluginId"), boolean(x, "enabled"))
+		return m.EnableForWorkspace(ctx, str(x, "pluginId"), boolean(x, "enabled"))
 	case "plugin.remove":
-		err := m.Remove(str(x, "pluginId"))
+		err := m.RemoveForWorkspace(ctx, str(x, "pluginId"))
 		return map[string]any{"removed": err == nil}, err
+	case "plugin.account.list":
+		return m.Accounts(ctx, r.WorkspaceID, str(x, "pluginId"))
+	case "plugin.account.save":
+		values, err := decodeParams[map[string]string](x["values"])
+		if err != nil {
+			return nil, err
+		}
+		return m.SaveAccount(ctx, r.WorkspaceID, str(x, "pluginId"), str(x, "accountId"), str(x, "name"), values)
+	case "plugin.account.bind":
+		return m.BindAccount(ctx, r.WorkspaceID, str(x, "pluginId"), str(x, "accountId"))
+	case "plugin.account.remove":
+		err := m.RemoveAccount(ctx, r.WorkspaceID, str(x, "pluginId"), str(x, "accountId"))
+		return map[string]bool{"removed": err == nil}, err
 	case "plugin.settings.get":
 		return m.ReadSettings(ctx, r.WorkspaceID, str(x, "pluginId"))
 	case "plugin.settings.set":
@@ -135,7 +148,7 @@ func (s *Server) invokeAction(ctx context.Context, m extensions.Manager, workspa
 func (s *Server) pluginInstall(ctx context.Context, m extensions.Manager, x map[string]any) (any, error) {
 	source := str(x, "source")
 	if source != "" {
-		return m.Install(ctx, source, contracts.CommandNamespaces())
+		return m.InstallForWorkspace(ctx, source, contracts.CommandNamespaces())
 	}
 	return nil, errors.New("PLUGIN_INSTALL_PARAMS_INVALID")
 }

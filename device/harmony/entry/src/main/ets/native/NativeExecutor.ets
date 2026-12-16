@@ -58,16 +58,19 @@ export class NativeExecutor implements ActPort {
       const driver = current === undefined ? this.driver : this.driver.forObservation(current);
       const window = await driver.findWindow({ focused: true });
       windowFound = window !== null;
-      if (window === null) { outcome = 'returned_null'; return 'unknown'; }
-      readAPI = 'UiWindow.getBundleName';
-      const app = await window.getBundleName();
+      if (windowFound) { readAPI = 'UiWindow.getBundleName'; }
+      const app = await this.windowOwner(window, current);
       outcome = 'completed';
-      return app === '' ? 'unknown' : app;
+      return app;
     } catch (error) {
       outcome = error instanceof NativeReadAbandoned ? 'abandoned' : error instanceof NativeAPIFailure ? 'sdk_exception' : 'failed';
       sdkCode = nativeSDKCode(error as Object);
       if (error instanceof NativeReadAbandoned) { throw error; }
-      if (error instanceof NativeObservationFailure) { throw error; }
+      if (error instanceof NativeObservationFailure) {
+        outcome = error.code;
+        if (error.diagnostics.length > 0) { sdkCode = error.diagnostics[0].sdkCode; }
+        throw error;
+      }
       throw new NativeObservationFailure(ObservationFailureCode.CaptureFailed, CaptureStage.Window, error);
     } finally {
       // Window getters can refresh a different SDK inventory from findWindow.
@@ -337,7 +340,12 @@ export class NativeExecutor implements ActPort {
   }
   private async screenshot(driver?: UiTestBackend): Promise<ArrayBuffer> { return (driver === undefined ? this.driver : driver).screenshot(); }
   private async readFocusedWindowApp(driver: UiTestBackend, current: (() => void) | undefined): Promise<string> {
-    const window: NativeWindowHandle | null = await driver.findWindow({ focused: true });
+    return this.windowOwner(await driver.findWindow({ focused: true }), current);
+  }
+
+  // Full observations and foreground-only queries share the same window
+  // lifetime. A handle can expire between finding it and reading its owner.
+  private async windowOwner(window: NativeWindowHandle | null, current: (() => void) | undefined): Promise<string> {
     if (current) { current(); }
     // No focused window anywhere means the screen itself is mid-transition —
     // after a force-stop before the launcher regains focus, or while a cold

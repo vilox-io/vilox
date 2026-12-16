@@ -4,8 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/vilox-io/vilox/engine/internal/store"
@@ -20,14 +18,15 @@ type SettingValue struct {
 }
 
 type Settings struct {
-	Values []SettingValue `json:"values"`
+	AccountID string         `json:"accountId,omitempty"`
+	Values    []SettingValue `json:"values"`
 }
 
 func (m Manager) ListForScope(ctx context.Context, workspaceID string) ([]Installed, error) {
-	if workspaceID != "" {
-		return m.WorkspacePlugins(ctx, workspaceID)
+	if strings.TrimSpace(workspaceID) == "" {
+		return nil, errors.New("WORKSPACE_REQUIRED")
 	}
-	return m.List()
+	return m.ListWorkspacePlugins(ctx, workspaceID)
 }
 
 func (m Manager) declaredPlugin(ctx context.Context, workspaceID, id string) (Installed, error) {
@@ -38,6 +37,10 @@ func (m Manager) declaredPlugin(ctx context.Context, workspaceID, id string) (In
 	if err != nil {
 		return Installed{}, err
 	}
+	return findDeclaredPlugin(plugins, id)
+}
+
+func findDeclaredPlugin(plugins []Installed, id string) (Installed, error) {
 	for _, plugin := range plugins {
 		if plugin.ID != id {
 			continue
@@ -53,13 +56,8 @@ func (m Manager) declaredPlugin(ctx context.Context, workspaceID, id string) (In
 const pluginSettingsKind = "plugin_settings"
 
 func (m Manager) readSettings(ctx context.Context, workspace string, plugin Installed) (map[string]json.RawMessage, int64, error) {
-	if workspace == "" {
-		path, err := pluginSettingsPath(plugin)
-		if err != nil {
-			return nil, 0, err
-		}
-		data, err := readSettingsFile(path)
-		return data, 0, err
+	if strings.TrimSpace(workspace) == "" {
+		return nil, 0, errors.New("WORKSPACE_REQUIRED")
 	}
 	if m.WorkspaceStore == nil {
 		return nil, 0, errors.New("WORKSPACE_REQUIRED")
@@ -75,12 +73,19 @@ func (m Manager) readSettings(ctx context.Context, workspace string, plugin Inst
 // ReadSettings reports which declared settings are set. Secret values are
 // never returned. Plugins without declared settings have no readable status.
 func (m Manager) ReadSettings(ctx context.Context, workspaceID, id string) (Settings, error) {
-	plugin, err := m.declaredPlugin(ctx, workspaceID, id)
+	plugin, err := m.declaredSettingsPlugin(ctx, workspaceID, id)
 	if err != nil {
 		return Settings{}, err
 	}
-	if len(plugin.Settings) == 0 {
-		return Settings{}, errors.New("PLUGIN_SETTINGS_NOT_DECLARED")
+	accountID, account, bound, err := m.workspaceAccount(ctx, plugin.ID, workspaceID)
+	if err != nil {
+		return Settings{}, err
+	}
+	if bound {
+		return Settings{
+			AccountID: accountID,
+			Values:    accountSettingValues(plugin.Settings, account.Values),
+		}, nil
 	}
 	stored, _, err := m.readSettings(ctx, workspaceID, plugin)
 	if err != nil {
@@ -89,15 +94,11 @@ func (m Manager) ReadSettings(ctx context.Context, workspaceID, id string) (Sett
 	return settingValues(plugin.Settings, stored), nil
 }
 
-// Workspace overrides are private to that workspace and never merge with
-// a user-level file. An unscoped invocation uses the local plugin settings.
+// Settings are stored only in the specified workspace.
 func (m Manager) SetSettings(ctx context.Context, workspaceID, id string, values map[string]string) (Settings, error) {
-	plugin, err := m.declaredPlugin(ctx, workspaceID, id)
+	plugin, err := m.declaredSettingsPlugin(ctx, workspaceID, id)
 	if err != nil {
 		return Settings{}, err
-	}
-	if len(plugin.Settings) == 0 {
-		return Settings{}, errors.New("PLUGIN_SETTINGS_NOT_DECLARED")
 	}
 	declared := map[string]bool{}
 	for _, setting := range plugin.Settings {
@@ -107,6 +108,13 @@ func (m Manager) SetSettings(ctx context.Context, workspaceID, id string, values
 		if !declared[key] {
 			return Settings{}, errors.New("PLUGIN_SETTING_UNKNOWN")
 		}
+	}
+	accountID, _, _, err := m.workspaceAccount(ctx, plugin.ID, workspaceID)
+	if err != nil {
+		return Settings{}, err
+	}
+	if accountID != "" {
+		return Settings{}, errors.New("PLUGIN_SETTINGS_ACCOUNT_BOUND")
 	}
 	stored, revision, err := m.readSettings(ctx, workspaceID, plugin)
 	if err != nil {
@@ -123,27 +131,13 @@ func (m Manager) SetSettings(ctx context.Context, workspaceID, id string, values
 		}
 		stored[key] = raw
 	}
-	if workspaceID != "" {
-		doc := store.Doc{Kind: pluginSettingsKind, ID: workspaceID + ":" + plugin.ID, Workspace: workspaceID, Value: stored}
-		if revision == 0 {
-			doc.CreateOnly = true
-		} else {
-			doc.Expected = &revision
-		}
-		if err := m.WorkspaceStore.Batch(ctx, []store.Doc{doc}, "plugin.settings.changed", plugin.ID, nil); err != nil {
-			return Settings{}, err
-		}
-		return settingValues(plugin.Settings, stored), nil
+	doc := store.Doc{Kind: pluginSettingsKind, ID: workspaceID + ":" + plugin.ID, Workspace: workspaceID, Value: stored}
+	if revision == 0 {
+		doc.CreateOnly = true
+	} else {
+		doc.Expected = &revision
 	}
-	path, err := pluginSettingsPath(plugin)
-	if err != nil {
-		return Settings{}, err
-	}
-	raw, err := json.MarshalIndent(stored, "", "  ")
-	if err != nil {
-		return Settings{}, err
-	}
-	if err := writeSettingsFile(path, raw); err != nil {
+	if err := m.WorkspaceStore.Batch(ctx, []store.Doc{doc}, "plugin.settings.changed", plugin.ID, nil); err != nil {
 		return Settings{}, err
 	}
 	return settingValues(plugin.Settings, stored), nil
@@ -152,6 +146,33 @@ func (m Manager) SetSettings(ctx context.Context, workspaceID, id string, values
 func (m Manager) settingsEnvironment(ctx context.Context, plugin Installed) (string, error) {
 	if len(plugin.Settings) == 0 {
 		return "", nil
+	}
+	if strings.TrimSpace(m.WorkspaceID) == "" {
+		return "", errors.New("WORKSPACE_REQUIRED")
+	}
+	_, account, bound, err := m.workspaceAccount(ctx, plugin.ID, m.WorkspaceID)
+	if err != nil {
+		return "", err
+	}
+	if bound {
+		if plugin.Requires != nil {
+			for _, setting := range plugin.Requires.Settings {
+				if setting.Required && account.Values[setting.Key] == "" {
+					return "", errors.New("PLUGIN_REQUIRES_SETTING_MISSING: " + setting.Key)
+				}
+			}
+		}
+		declared := map[string]string{}
+		for _, setting := range plugin.Settings {
+			if value := account.Values[setting.Key]; value != "" {
+				declared[setting.Key] = value
+			}
+		}
+		data, err := json.Marshal(declared)
+		if err != nil {
+			return "", err
+		}
+		return "VILOX_PLUGIN_SETTINGS_JSON=" + string(data), nil
 	}
 	stored, _, err := m.readSettings(ctx, m.WorkspaceID, plugin)
 	if err != nil {
@@ -164,9 +185,6 @@ func (m Manager) settingsEnvironment(ctx context.Context, plugin Installed) (str
 				return "", errors.New("PLUGIN_REQUIRES_SETTING_MISSING: " + setting.Key)
 			}
 		}
-	}
-	if m.WorkspaceID == "" {
-		return "", nil
 	}
 	// Only currently declared keys are visible, including after an upgrade.
 	declared := map[string]json.RawMessage{}
@@ -182,32 +200,6 @@ func (m Manager) settingsEnvironment(ctx context.Context, plugin Installed) (str
 	return "VILOX_PLUGIN_SETTINGS_JSON=" + string(data), nil
 }
 
-func pluginSettingsPath(plugin Installed) (string, error) {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "", err
-	}
-	if plugin.SettingsPath != "" {
-		return filepath.Join(home, strings.TrimPrefix(plugin.SettingsPath, "~/")), nil
-	}
-	return filepath.Join(home, ".vilox", plugin.ID, "config.json"), nil
-}
-
-func readSettingsFile(path string) (map[string]json.RawMessage, error) {
-	raw, err := os.ReadFile(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return map[string]json.RawMessage{}, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	stored := map[string]json.RawMessage{}
-	if err := json.Unmarshal(raw, &stored); err != nil || stored == nil {
-		return nil, errors.New("PLUGIN_SETTINGS_INVALID")
-	}
-	return stored, nil
-}
-
 func settingValues(declared []Setting, stored map[string]json.RawMessage) Settings {
 	result := Settings{Values: []SettingValue{}}
 	for _, setting := range declared {
@@ -221,27 +213,4 @@ func settingValues(declared []Setting, stored map[string]json.RawMessage) Settin
 		result.Values = append(result.Values, item)
 	}
 	return result
-}
-
-func writeSettingsFile(path string, data []byte) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
-		return err
-	}
-	file, err := os.CreateTemp(filepath.Dir(path), ".settings-")
-	if err != nil {
-		return err
-	}
-	temp := file.Name()
-	defer os.Remove(temp)
-	_, err = file.Write(data)
-	if closeErr := file.Close(); err == nil {
-		err = closeErr
-	}
-	if err != nil {
-		return err
-	}
-	if err := os.Chmod(temp, 0600); err != nil {
-		return err
-	}
-	return os.Rename(temp, path)
 }

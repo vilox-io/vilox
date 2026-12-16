@@ -21,6 +21,7 @@ func (m Manager) ResolveDependencies(ctx context.Context, workspaceID string, ca
 	// Preserve the exact workspace revision used for dependency resolution.
 	// The final store write rejects concurrent changes to that selection.
 	resolver := dependencyResolver{
+		workspace: workspace,
 		manager:   m,
 		bindings:  selection.Bindings,
 		catalog:   make(map[string]CatalogEntry),
@@ -101,10 +102,12 @@ func (m Manager) ResolveDependencies(ctx context.Context, workspaceID string, ca
 	if err != nil {
 		return WorkspaceCatalogInput{}, err
 	}
+	workspace.AppID = resolver.workspace.AppID
 	return WorkspaceCatalogInput{workspace: workspace, revision: revision, selection: selection, Packages: packages}, nil
 }
 
 type dependencyResolver struct {
+	workspace contracts.Workspace
 	manager   Manager
 	bindings  []contracts.ResourceBinding
 	catalog   map[string]CatalogEntry
@@ -135,6 +138,12 @@ func (r *dependencyResolver) resolve(ref contracts.CatalogEntryRef) (contracts.C
 	}
 	if ref.Revision != entry.Revision {
 		return ref, fmt.Errorf("CATALOG_PLAN_STALE: %s", ref.EntryID)
+	}
+	if !entry.MatchesApplication(r.workspace) {
+		return ref, fmt.Errorf("CATALOG_CASE_APP_MISMATCH: %s requires %s", entry.EntryID, entry.CaseAppID)
+	}
+	if entry.Kind == "case" && r.workspace.AppID == "" && entry.matchesPrimaryApp("", r.workspace.Apps) {
+		r.workspace.AppID = entry.CaseAppID
 	}
 	ref = entryReference(entry)
 	r.visiting[key] = true

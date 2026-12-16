@@ -11,8 +11,8 @@ type clientKey struct {
 
 // Connections belong to the gateway configuration, not to individual model
 // requests. Credentials remain request headers, never shared transport state.
-func (g *Gateway) httpClient(c Config) (*http.Client, error) {
-	key := clientKey{c.WorkspaceID, c.ConnectionID, c.Provider, c.Endpoint}
+func (g *Gateway) httpClient(workspace string, c Config) (*http.Client, error) {
+	key := clientKey{workspace, c.ConnectionID, c.Provider, c.Endpoint}
 	g.clientsMu.Lock()
 	defer g.clientsMu.Unlock()
 	if g.closed {

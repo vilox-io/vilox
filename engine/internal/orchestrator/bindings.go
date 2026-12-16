@@ -72,15 +72,12 @@ func (o *Orchestrator) resolveRunBindings(ctx context.Context, workspace string,
 			return contracts.RunBindings{}, err
 		}
 	}
-	var localPluginIDs []string
 	if hasLocalCase {
-		var err error
-		localPluginIDs, err = dependencies.addLocalCaseWorkspace(w.Plugins)
-		if err != nil {
+		if err := dependencies.addLocalCaseWorkspace(); err != nil {
 			return contracts.RunBindings{}, err
 		}
 	}
-	plugins, err := resolveBindingPlugins(manager, pluginEntries, localPluginIDs)
+	plugins, err := resolveBindingPlugins(manager, pluginEntries)
 	if err != nil {
 		return contracts.RunBindings{}, err
 	}
@@ -214,29 +211,7 @@ func dependencyCaseEntry(selection extensions.WorkspaceSelection, dependency con
 	return extensions.WorkspaceEntry{}, fmt.Errorf("RUN_BINDING_CASE_NOT_SELECTED: %s", dependency.EntryID)
 }
 
-func resolveBindingPlugins(manager extensions.Manager, entries map[string]extensions.WorkspaceEntry, localPluginIDs []string) ([]contracts.CatalogEntryRef, error) {
-	if len(entries) == 0 && len(localPluginIDs) == 0 {
-		return []contracts.CatalogEntryRef{}, nil
-	}
-	active, err := manager.List()
-	if err != nil {
-		return nil, err
-	}
-	activeByID := map[string]extensions.Installed{}
-	for _, plugin := range active {
-		activeByID[plugin.ID] = plugin
-	}
-	for _, pluginID := range localPluginIDs {
-		current, found := activeByID[pluginID]
-		if !found || !current.Enabled {
-			return nil, fmt.Errorf("PLUGIN_BINDING_NOT_ACTIVE: %s", pluginID)
-		}
-		ref := contracts.CatalogEntryRef{
-			SourceID: "local", EntryID: pluginID, Kind: "plugin",
-			Version: current.Version, Revision: current.Version, DisplayName: current.Name,
-		}
-		entries[workspaceEntryKey(ref)] = extensions.WorkspaceEntry{Entry: ref, PluginID: pluginID}
-	}
+func resolveBindingPlugins(manager extensions.Manager, entries map[string]extensions.WorkspaceEntry) ([]contracts.CatalogEntryRef, error) {
 	pluginIDs := map[string]bool{}
 	result := make([]contracts.CatalogEntryRef, 0, len(entries))
 	for _, entry := range entries {

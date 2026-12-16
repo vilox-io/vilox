@@ -23,7 +23,7 @@ func hasPublishAction(items []contracts.CatalogPlanItem) bool {
 	return false
 }
 
-func (s *Server) catalogPublishInput(ctx context.Context, workspace string, plan contracts.CatalogPlan, params map[string]any) (publish.Input, bool, error) {
+func (s *workspaceCatalog) catalogPublishInput(ctx context.Context, workspace string, plan contracts.CatalogPlan, params map[string]any) (publish.Input, bool, error) {
 	var entry contracts.CatalogEntryRef
 	count := 0
 	for _, item := range plan.Items {
@@ -46,9 +46,9 @@ func (s *Server) catalogPublishInput(ctx context.Context, workspace string, plan
 	return input, true, nil
 }
 
-func (s *Server) publishInput(ctx context.Context, workspace string, ref contracts.CatalogEntryRef, targetID, localPath string) (publish.Input, error) {
+func (s *workspaceCatalog) publishInput(ctx context.Context, workspace string, ref contracts.CatalogEntryRef, targetID, localPath string) (publish.Input, error) {
 	if ref.Kind == "case" && targetID == "" {
-		targetID = s.CatalogSources.caseSource(workspace)
+		targetID = s.sources.caseSource()
 		if targetID == "" {
 			return publish.Input{}, errors.New("PUBLISH_TARGET_SOURCE_REQUIRED")
 		}
@@ -56,7 +56,7 @@ func (s *Server) publishInput(ctx context.Context, workspace string, ref contrac
 	if targetID == "" {
 		targetID = ref.SourceID
 	}
-	target, exists := s.CatalogSources.source(targetID)
+	target, exists := s.sources.source(targetID)
 	if !exists || !target.Supports(ref.Kind) || target.Publish == "" {
 		return publish.Input{}, errors.New("PUBLISH_TARGET_SOURCE_NOT_FOUND")
 	}
@@ -117,7 +117,7 @@ func (s *Server) publishInput(ctx context.Context, workspace string, ref contrac
 	return publish.Input{}, errors.New("PUBLISH_SOURCE_NOT_FOUND")
 }
 
-func (s *Server) workspaceCasePublishInput(ctx context.Context, workspaceID, entryID string, target extensions.GitSource) (publish.Input, []map[string]any, error) {
+func (s *workspaceCatalog) workspaceCasePublishInput(ctx context.Context, workspaceID, entryID string, target extensions.GitSource) (publish.Input, []map[string]any, error) {
 	var workspace contracts.Workspace
 	if _, err := s.Store.GetInWorkspace(ctx, "workspace", workspaceID, workspaceID, &workspace); err != nil {
 		return publish.Input{}, nil, err
@@ -130,6 +130,9 @@ func (s *Server) workspaceCasePublishInput(ctx context.Context, workspaceID, ent
 	manifest, err := casepkg.LoadManifest(caseDir)
 	if err != nil {
 		return publish.Input{}, nil, err
+	}
+	if !(extensions.CatalogEntry{CatalogEntryRef: extensions.CatalogEntryRef{Kind: "case"}, CaseAppID: manifest.App.ID}).MatchesApplication(workspace) {
+		return publish.Input{}, nil, errors.New("CATALOG_CASE_APP_MISMATCH")
 	}
 	entries := make([]string, 0, len(manifest.Entries))
 	for _, entry := range manifest.Entries {
@@ -195,15 +198,15 @@ func (s *Server) workspaceCasePublishInput(ctx context.Context, workspaceID, ent
 	return input, confirmations, err
 }
 
-func (s *Server) workspacePublishInput(ctx context.Context, workspaceID string, input publish.Input) (publish.Input, []map[string]any, error) {
+func (s *workspaceCatalog) workspacePublishInput(ctx context.Context, workspaceID string, input publish.Input) (publish.Input, []map[string]any, error) {
 	if input.Kind != publish.KindCase {
 		return input, []map[string]any{}, nil
 	}
-	target, _ := s.CatalogSources.source(input.TargetSource.SourceID)
+	target, _ := s.sources.source(input.TargetSource.SourceID)
 	return s.workspaceCasePublishInput(ctx, workspaceID, input.EntryID, target)
 }
 
-func PreviewPublishInput(ctx context.Context, s *Server, workspaceID string, input publish.Input) (contracts.PublishPreview, error) {
+func PreviewPublishInput(ctx context.Context, s *workspaceCatalog, workspaceID string, input publish.Input) (contracts.PublishPreview, error) {
 	input, confirmations, err := s.workspacePublishInput(ctx, workspaceID, input)
 	if err != nil {
 		return contracts.PublishPreview{}, err
@@ -222,7 +225,7 @@ func PreviewPublishInput(ctx context.Context, s *Server, workspaceID string, inp
 	return preview.Contract, nil
 }
 
-func ApplyPublishInput(ctx context.Context, s *Server, workspaceID string, input publish.Input) (*contracts.PublishResult, error) {
+func ApplyPublishInput(ctx context.Context, s *workspaceCatalog, workspaceID string, input publish.Input) (*contracts.PublishResult, error) {
 	input, confirmations, err := s.workspacePublishInput(ctx, workspaceID, input)
 	if err != nil {
 		return nil, err

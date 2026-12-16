@@ -3,6 +3,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
@@ -18,6 +19,8 @@ import type {
   WorkspaceView,
 } from "./studio-state";
 import { toast } from "./ui";
+
+export type ApplicationRun = RunSummary & { workspaceId: string; appName: string };
 
 export interface StudioController {
   connection: ConnectionState;
@@ -39,6 +42,8 @@ export interface StudioController {
   deviceFailures: DeviceDiscoveryFailure[];
   refreshDevices: () => Promise<void>;
   runs: RunSummary[];
+  allRuns: ApplicationRun[];
+  resolveApp: (text: string) => WorkspaceView | undefined;
   refreshRuns: () => Promise<void>;
   openRun: (runId: string) => void;
   subscribeEngineEvents: (listener: (event: EngineEvent) => void) => () => void;
@@ -57,12 +62,6 @@ function messageOf(reason: unknown) {
   if (reason instanceof StudioError) return reason.message;
   if (reason instanceof Error) return reason.message;
   return String(reason);
-}
-
-function selectWorkspace(values: WorkspaceView[], current: string) {
-  const next = values.find(item => item.workspaceId === current)
-    ?? values[0];
-  return next?.workspaceId ?? "";
 }
 
 function listedWorkspace(values: WorkspaceView[], workspaceId: string) {
@@ -90,82 +89,85 @@ function preferredWorkspace(values: WorkspaceView[]) {
   return listedWorkspace(values, readPreferredWorkspace());
 }
 
+export function matchApplication(apps: WorkspaceView[], text: string) {
+  if (apps.length === 1) return apps[0];
+  const normalized = text.normalize("NFKC").toLowerCase();
+  const matches = apps.filter(app =>
+    [app.appId ?? "", app.name, ...Object.values(app.apps ?? {})].some(value => {
+      const token = value.trim().normalize("NFKC").toLowerCase();
+      if (!token) return false;
+      let at = normalized.indexOf(token);
+      while (at >= 0) {
+        const before = normalized[at - 1] ?? "";
+        const after = normalized[at + token.length] ?? "";
+        if (!/[a-z0-9_]/.test(before) && !/[a-z0-9_]/.test(after)) return true;
+        at = normalized.indexOf(token, at + 1);
+      }
+      return false;
+    }),
+  );
+  return matches.length === 1 ? matches[0] : undefined;
+}
+
 export function StudioProvider({ children }: { children: ReactNode }) {
   const [navigation] = useState(() => createNavigation(window));
   const hash = useSyncExternalStore(navigation.subscribe, () => window.location.hash);
   const route = routeTarget(hash);
   const page = route.page;
+  const [runRows, setAllRuns] = useState<ApplicationRun[]>([]);
   const requestedWorkspace = route.workspaceId;
 
   const [connection, setConnection] = useState<ConnectionState>("connecting");
+  const online = connection === "online";
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [workspaces, setWorkspaces] = useState<WorkspaceView[]>([]);
-  const [workspace, setWorkspace] = useState("");
+  // Resolve a deep link in the same render as its object ID. A delayed
+  // state update could briefly read a different application's same-named case.
+  const workspace = requestedWorkspace
+    ? listedWorkspace(workspaces, requestedWorkspace)
+    : preferredWorkspace(workspaces) || (workspaces.find(item => item.exampleCase) ?? workspaces[0])?.workspaceId || "";
+  const workspaceInfo = workspaces.find(item => item.workspaceId === workspace);
+  useEffect(() => {
+    if (!workspace) {
+      if (online && !workspaces.length) {
+        try { window.localStorage.removeItem(WORKSPACE_PREFERENCE_KEY); } catch { /* Optional preference. */ }
+      }
+      return;
+    }
+    rememberWorkspace(workspace);
+    if (!requestedWorkspace) navigation.syncWorkspace(workspace);
+  }, [navigation, requestedWorkspace, workspace, online, workspaces.length]);
   const [devices, setDevices] = useState<DeviceView[]>([]);
   const [devicesStatus, setDevicesStatus] = useState<StudioController["devicesStatus"]>("loading");
   const [deviceFailures, setDeviceFailures] = useState<DeviceDiscoveryFailure[]>([]);
-  const [runs, setRuns] = useState<RunSummary[]>([]);
+  const allRuns = useMemo(() => runRows.filter(run => run.workspaceId === workspace), [runRows, workspace]);
+  const runs = allRuns;
+  const resolveApp = useCallback((text: string) => {
+    if (!workspaceInfo) return;
+    const candidates = (workspaceInfo.applications ?? []).map(app => ({
+      ...workspaceInfo, appId: app.id, name: app.name, apps: app.targets,
+    }));
+    if (workspaceInfo.appId || Object.keys(workspaceInfo.apps ?? {}).length) {
+      candidates.unshift({ ...workspaceInfo, appId: workspaceInfo.appId ?? "" });
+    }
+    return matchApplication(candidates, text);
+  }, [workspaceInfo]);
+  const runRequest = useRef(0);
   const workspaceRef = useRef(workspace);
   workspaceRef.current = workspace;
   const workspacesRef = useRef(workspaces);
   workspacesRef.current = workspaces;
-  const workspaceEpoch = useRef(0);
   const deviceRequest = useRef(0);
   const mount = useRef(0);
   const eventListeners = useRef(new Set<(event: EngineEvent) => void>());
-  const eventCursor = useRef<{ workspace: string; cursor: string }>({ workspace: "", cursor: "0" });
-  const online = connection === "online";
-
-  const activateWorkspace = useCallback((workspaceId: string) => {
-    if (workspaceRef.current === workspaceId) return;
-    workspaceEpoch.current++;
-    deviceRequest.current++;
-    workspaceRef.current = workspaceId;
-    setWorkspace(workspaceId);
-    setDevices([]);
-    setDevicesStatus("loading");
-    setDeviceFailures([]);
-    setRuns([]);
-  }, []);
-
-  const applyWorkspaceList = useCallback((values: WorkspaceView[], preferred: string) => {
-    workspacesRef.current = values;
-    setWorkspaces(values);
-    const workspaceId = selectWorkspace(values, preferred);
-    activateWorkspace(workspaceId);
-  }, [activateWorkspace]);
+  const eventCursor = useRef("0");
 
   const refreshWorkspaces = useCallback(async () => {
-    const values = await call("workspace.list", "", {}) as WorkspaceView[];
+    const values = await call("workspace.list", "", {});
     workspacesRef.current = values;
     setWorkspaces(values);
-    const requested = routeTarget(window.location.hash).workspaceId;
-    if (requested) {
-      activateWorkspace(listedWorkspace(values, requested));
-      return;
-    }
-    const preferred = preferredWorkspace(values);
-    if (!listedWorkspace(values, workspaceRef.current)) {
-      activateWorkspace(selectWorkspace(values, preferred || workspaceRef.current));
-    }
-  }, [activateWorkspace]);
-
-  useEffect(() => {
-    if (!online || !workspaces.length) return;
-    if (requestedWorkspace) {
-      const listed = listedWorkspace(workspaces, requestedWorkspace);
-      if (listed !== workspaceRef.current) {
-        activateWorkspace(listed);
-      }
-      return;
-    }
-    if (!workspaceRef.current) {
-      activateWorkspace(selectWorkspace(workspaces, preferredWorkspace(workspaces)));
-      return;
-    }
-    navigation.syncWorkspace(workspaceRef.current);
-  }, [online, workspaces, requestedWorkspace, activateWorkspace, navigation, workspace]);
+  }, []);
 
   // A dropped event stream only re-checks reachability, so an Engine the user
   // stopped stays stopped until the user explicitly reconnects.
@@ -178,15 +180,6 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       if (visit !== mount.current) return;
       workspacesRef.current = values;
       setWorkspaces(values);
-      const requested = routeTarget(window.location.hash).workspaceId;
-      if (requested) {
-        activateWorkspace(listedWorkspace(values, requested));
-      } else {
-        applyWorkspaceList(
-          values,
-          listedWorkspace(values, workspaceRef.current) || preferredWorkspace(values),
-        );
-      }
       setConnection("online");
     } catch (reason) {
       if (visit !== mount.current) return;
@@ -194,12 +187,12 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       workspacesRef.current = [];
       setWorkspaces([]);
       setDeviceFailures([]);
-      setRuns([]);
+      setAllRuns([]);
       // 连接失败已经由统一的 Engine 离线条表达。只有 Engine 返回的结构化错误
       // 才值得在页面里重复展示；代理断开时的非 JSON 文本属于传输实现细节。
       setError(reason instanceof StudioError ? reason.message : "");
     }
-  }, [applyWorkspaceList]);
+  }, []);
 
   useEffect(() => {
     void connect();
@@ -208,13 +201,12 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     };
   }, [connect]);
 
-  const loadDevices = useCallback(async (workspaceId: string, epoch: number, options?: { reportError?: boolean; foreground?: boolean }) => {
-    if (!workspaceId) return;
+  const loadDevices = useCallback(async (options?: { reportError?: boolean; foreground?: boolean }) => {
     const request = ++deviceRequest.current;
-    const current = () => epoch === workspaceEpoch.current && request === deviceRequest.current && workspaceRef.current === workspaceId;
+    const current = () => request === deviceRequest.current;
     if (options?.foreground) setDevicesStatus("loading");
     try {
-      const value = await call("device.list", workspaceId, {});
+      const value = await call("device.list", "", {});
       if (!current()) return;
       setDevices(value.devices);
       setDeviceFailures(value.failures ?? []);
@@ -226,37 +218,46 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  const refreshRuns = useCallback(async () => {
+    if (!online || !workspace) return;
+    const request = ++runRequest.current;
+    try {
+      const rows = await call("run.list", workspace, {});
+      if (request === runRequest.current) {
+        setAllRuns(rows.map(row => ({
+          ...row, workspaceId: workspace, appName: row.appName || workspaceInfo?.name || "",
+        })));
+      }
+    } catch (reason) {
+      if (request === runRequest.current) setError(messageOf(reason));
+    }
+  }, [online, workspace, workspaceInfo]);
+
   useEffect(() => {
-    if (!online || !workspace) {
+    if (!online) {
       deviceRequest.current++;
+      runRequest.current++;
       setDevices([]);
       setDevicesStatus("loading");
       setDeviceFailures([]);
-      setRuns([]);
+      setAllRuns([]);
       return;
     }
-    const epoch = workspaceEpoch.current;
-    let active = true;
-    void loadDevices(workspace, epoch, { reportError: true, foreground: true });
-    void (call("run.list", workspace, {}) as unknown as Promise<RunSummary[]>)
-      .then(value => {
-        if (!active || epoch !== workspaceEpoch.current) return;
-        setRuns(value);
-      })
-      .catch(reason => {
-        if (active && epoch === workspaceEpoch.current) setError(messageOf(reason));
-      });
-    return () => { active = false; };
-  }, [online, workspace, loadDevices]);
+    void loadDevices({ reportError: true, foreground: true });
+  }, [online, loadDevices]);
 
   useEffect(() => {
-    if (!online || !workspace) return;
-    const epoch = workspaceEpoch.current;
+    void refreshRuns();
+  }, [refreshRuns, workspaces]);
+
+  useEffect(() => {
+    if (!online) return;
     let dispose: (() => void) | undefined;
     let disposed = false;
     let timer = 0;
     const pending = { device: false, run: false };
     const refresh = (event: EngineEvent) => {
+      if (event.workspaceId && event.workspaceId !== workspaceRef.current) return;
       for (const listener of eventListeners.current) listener(event);
       const kind = (event.kind ?? "").toLowerCase();
       const runCell = runUpdatedCell(event);
@@ -273,27 +274,13 @@ export function StudioProvider({ children }: { children: ReactNode }) {
         const scope = { device: pending.device, run: pending.run };
         pending.device = false;
         pending.run = false;
-        if (scope.device) {
-          void loadDevices(workspace, epoch);
-        }
-        if (scope.run) {
-          void call("run.list", workspace, {})
-            .then(value => {
-              if (!disposed && epoch === workspaceEpoch.current) setRuns(value as unknown as RunSummary[]);
-            })
-            .catch(() => {});
-        }
+        if (scope.device) void loadDevices();
+        if (scope.run) void refreshRuns();
       }, 200);
     };
-    // Resume from the last seq this workspace delivered rather than "0": the
-    // store's seq survives an Engine restart, so a dropped stream that
-    // re-subscribes at zero replays the workspace's entire event history and
-    // turns every replayed frame into a redundant full device/run refetch. The
-    // cursor is keyed by workspace so switching workspaces can never carry one
-    // workspace's position into another's stream.
-    const cursor = eventCursor.current.workspace === workspace ? eventCursor.current.cursor : "0";
-    void subscribe(workspace, refresh, lastEventId => {
-      eventCursor.current = { workspace, cursor: lastEventId };
+    // A single operator event stream follows all applications across navigation.
+    void subscribe("", refresh, lastEventId => {
+      eventCursor.current = lastEventId;
       if (!disposed) {
         // The event stream ending proves only that the notification channel
         // stopped, not that Engine is unreachable. Re-check the RPC fact once.
@@ -301,7 +288,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
         // reconnect cannot emit vilox:offline and loop back here.
         void connect();
       }
-    }, cursor).then(value => {
+    }, eventCursor.current).then(value => {
       if (disposed) value();
       else dispose = value;
     }).catch(() => {
@@ -312,7 +299,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       window.clearTimeout(timer);
       dispose?.();
     };
-  }, [online, workspace, connect, loadDevices]);
+  }, [online, connect, loadDevices, refreshRuns]);
 
   const subscribeEngineEvents = useCallback((listener: (event: EngineEvent) => void) => {
     eventListeners.current.add(listener);
@@ -323,8 +310,6 @@ export function StudioProvider({ children }: { children: ReactNode }) {
 
   const chooseWorkspace = useCallback((workspaceId: string) => {
     if (!workspacesRef.current.some(item => item.workspaceId === workspaceId)) return;
-    rememberWorkspace(workspaceId);
-    if (workspaceRef.current === workspaceId) return;
     navigation.selectWorkspace(workspaceId);
   }, [navigation]);
 
@@ -340,8 +325,6 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       if (!listed) {
         throw new Error("WORKSPACE_CREATE_UNLISTED");
       }
-      activateWorkspace(listed);
-      rememberWorkspace(listed);
       navigation.selectWorkspace(listed);
       toast("工作区已创建", "ok");
       return value;
@@ -354,18 +337,8 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   }, [navigation]);
 
   const refreshDevices = useCallback(async () => {
-    if (!online || !workspace) return;
-    await loadDevices(workspace, workspaceEpoch.current, { reportError: true, foreground: true });
-  }, [online, workspace, loadDevices]);
-
-  const refreshRuns = useCallback(async () => {
-    if (!online || !workspace) return;
-    try {
-      setRuns(await call("run.list", workspace, {}) as unknown as RunSummary[]);
-    } catch (reason) {
-      setError(messageOf(reason));
-    }
-  }, [online, workspace]);
+    if (online) await loadDevices({ reportError: true, foreground: true });
+  }, [online, loadDevices]);
 
   const openRun = useCallback((runId: string) => {
     navigation.navigate("runs", { workspaceId: workspaceRef.current || undefined, runId });
@@ -381,8 +354,6 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   const setPage = useCallback((next: Page) => {
     navigation.navigate(next, { workspaceId: workspaceRef.current || undefined });
   }, [navigation]);
-
-  const workspaceInfo = workspaces.find(item => item.workspaceId === workspace);
 
   return (
     <StudioContext.Provider value={{
@@ -403,6 +374,8 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       deviceFailures,
       refreshDevices,
       runs,
+      allRuns,
+      resolveApp,
       refreshRuns,
       openRun,
       subscribeEngineEvents,

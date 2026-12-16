@@ -28,7 +28,7 @@ export function PluginUninstallDialog({
     <Dialog
       open
       onClose={close}
-      title={`卸载本机插件 ${draft.pkg.name}`}
+      title={`从当前工作区移除 ${draft.pkg.name}`}
       footer={
         <>
           <Button variant="secondary" disabled={draft.busy} onClick={close}>
@@ -40,10 +40,10 @@ export function PluginUninstallDialog({
             onClick={onConfirm}
           >
             {draft.busy
-              ? "正在卸载…"
+              ? "正在移除…"
               : draft.error
-                ? "重试本机卸载"
-                : "确认本机卸载"}
+                ? "重试移除"
+                : "确认移除"}
           </Button>
         </>
       }
@@ -54,9 +54,9 @@ export function PluginUninstallDialog({
           {plugin.id && plugin.id !== draft.pkg.name ? ` · ${plugin.id}` : ""}
         </p>
         <p className="catalog-muted">
-          本机卸载会删除该插件在本机的全部已安装版本和包文件，并从本机插件列表移除。
-          它与从工作区移除相互独立。
-          若仍有工作区选择该插件，Engine 会阻断并显示占用原因。
+          此操作仅从当前工作区解除插件选择，并移除该插件在本工作区的资源绑定，不影响其他工作区。
+          磁盘上的插件制品会保留，Engine 不会删除共享包文件；制品仍可用时，已有运行可通过复现继续使用该插件。
+          若当前工作区有已启用的用例依赖此插件，移除会被拒绝，需先更新该用例。
         </p>
         {plugin.directory && (
           <p className="catalog-detail-path">
@@ -67,7 +67,7 @@ export function PluginUninstallDialog({
           <div className="catalog-problem" role="alert">
             <CircleX size={15} strokeWidth={1.75} aria-hidden="true" />
             <div className="plugin-problem-copy">
-              <strong>无法卸载本机插件</strong>
+              <strong>无法从当前工作区移除插件</strong>
               <span>{draft.error}</span>
             </div>
           </div>

@@ -23,6 +23,7 @@ type ManifestTest struct {
 	Title   string `json:"title"`
 	File    string `json:"file"`
 	Options struct {
+		AppID        string            `json:"appId,omitempty"`
 		ID           string            `json:"id,omitempty"`
 		Requires     map[string]any    `json:"requires"`
 		Reset        map[string]string `json:"reset"`
@@ -86,6 +87,10 @@ func (e *CollectionError) PublicMessage() string {
 		return "MockSet 的根节点必须是对象。"
 	case "UNSAFE_JSON_INTEGER":
 		return "作者配置包含 JavaScript 无法安全表示的数值，未生成定义；请保留字段的原始类型。ProtoJSON int64／uint64 按协议使用十进制字符串。"
+	case "INVALID_PROJECT_CONFIG":
+		return "工作区配置无效；请核对 vilox.config.ts 中的 app 声明。"
+	case "WEBVIEW_PORT_INVALID":
+		return "鸿蒙 WebView 调试端口必须是 1025–65535 之间的整数。"
 	}
 	return "Collection failed."
 }
@@ -103,7 +108,7 @@ func (e *CollectionError) withAuthorDetail(message string) string {
 func collectionFailure(result map[string]any) error {
 	code, _ := result["error"].(string)
 	switch code {
-	case "MOCK_SCOPE_MISSING", "UNSCOPED_MOCK_RULES_UNSUPPORTED", "INVALID_MOCK_SCOPES", "INVALID_MOCK_CONFIG", "INVALID_MOCKSET", "UNSAFE_JSON_INTEGER":
+	case "MOCK_SCOPE_MISSING", "UNSCOPED_MOCK_RULES_UNSUPPORTED", "INVALID_MOCK_SCOPES", "INVALID_MOCK_CONFIG", "INVALID_MOCKSET", "UNSAFE_JSON_INTEGER", "INVALID_PROJECT_CONFIG", "WEBVIEW_PORT_INVALID":
 		author, err := authorEnvelope(result, "collect")
 		if err != nil {
 			return err
@@ -123,6 +128,38 @@ func (s *Supervisor) Collect(ctx context.Context, root string, entries []string,
 		request["config"] = config
 	}
 	return s.collect(ctx, root, request, env)
+}
+
+// ProjectWebviewPort evaluates only the workspace configuration and returns
+// its declared Harmony WebView debug port (0 when no port is declared).
+func (s *Supervisor) ProjectWebviewPort(ctx context.Context, root, app string, workspaceSnapshot any, env map[string]string) (int, error) {
+	dir := filepath.Join(s.Store.Root, "jobs", store.ID("collect"))
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return 0, err
+	}
+	defer func() { _ = os.RemoveAll(dir) }()
+	request := map[string]any{"root": root, "app": app, "workspaceSnapshot": workspaceSnapshot}
+	body, err := json.Marshal(request)
+	if err != nil {
+		return 0, err
+	}
+	input := filepath.Join(dir, "input.json")
+	if err := os.WriteFile(input, body, 0600); err != nil {
+		return 0, err
+	}
+	result, err := s.execute(ctx, []string{"project-config", input, filepath.Join(dir, "config")}, environmentList(env), 2*time.Minute)
+	if err != nil {
+		return 0, err
+	}
+	raw, exists := result["webviewPort"]
+	if !exists {
+		return 0, errors.New("WEBVIEW_PORT_INVALID")
+	}
+	port, ok := contracts.JSONInteger(raw)
+	if !ok || port != 0 && (port < 1025 || port > 65535) {
+		return 0, errors.New("WEBVIEW_PORT_INVALID")
+	}
+	return int(port), nil
 }
 
 func (s *Supervisor) CollectSource(ctx context.Context, root, source string, config map[string]any, env map[string]string) (Definition, error) {
@@ -239,7 +276,7 @@ func removeTemporaryEntries(parent, prefix string) error {
 	return nil
 }
 
-func (s *Supervisor) ExecuteAttempt(ctx context.Context, d Definition, workspaceID, workspaceRoot, testID, attemptID, deviceID, platform, runtimeKind string, timeout time.Duration) (map[string]any, error) {
+func (s *Supervisor) ExecuteAttempt(ctx context.Context, d Definition, workspaceID, workspaceRoot, testID, attemptID, deviceID, platform, runtimeKind, appID string, timeout time.Duration) (map[string]any, error) {
 	if strings.TrimSpace(deviceID) == "" {
 		return nil, errors.New("ATTEMPT_DEVICE_ID_REQUIRED")
 	}
@@ -249,6 +286,9 @@ func (s *Supervisor) ExecuteAttempt(ctx context.Context, d Definition, workspace
 	}
 	if platform != "android" && platform != "ios" && platform != "harmony" {
 		return nil, errors.New("ATTEMPT_DEVICE_PLATFORM_REQUIRED")
+	}
+	if strings.TrimSpace(appID) == "" {
+		return nil, errors.New("ATTEMPT_APP_ID_REQUIRED")
 	}
 	dir := filepath.Join(s.Store.Root, "attempt-workers", attemptID)
 	if e = os.MkdirAll(dir, 0700); e != nil {
@@ -269,7 +309,7 @@ func (s *Supervisor) ExecuteAttempt(ctx context.Context, d Definition, workspace
 	if expected.TestID == "" {
 		return nil, errors.New("DEFINITION_MISMATCH")
 	}
-	result, err := s.executeLane(ctx, d, snapshot, workspaceRoot, testID, attemptID, deviceID, platform, runtimeKind, workspaceID, timeout)
+	result, err := s.executeLane(ctx, d, snapshot, workspaceRoot, testID, attemptID, deviceID, platform, runtimeKind, workspaceID, appID, timeout)
 	if err != nil {
 		return result, err
 	}

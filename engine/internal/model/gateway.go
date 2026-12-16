@@ -66,6 +66,7 @@ func (g *Gateway) Review(ctx context.Context, workspace, owner string, c Config,
 		return nil, errors.New("MODEL_GENERATION_PROTOCOL_REQUIRED")
 	}
 	images := []string{}
+	evidenceRefs := make([]string, 0, len(refs))
 	content := []map[string]any{{"kind": "goal", "text": goal}}
 	for _, ref := range refs {
 		id := ref.EvidenceID
@@ -76,6 +77,7 @@ func (g *Gateway) Review(ctx context.Context, workspace, owner string, c Config,
 		if item.Kind != "tree" && item.Kind != "network_flow" && item.Kind != "screenshot" && item.Kind != "backend_response" {
 			return nil, errors.New("MODEL_EVIDENCE_KIND_DENIED")
 		}
+		evidenceRefs = append(evidenceRefs, id)
 		if item.Kind == "screenshot" {
 			if len(b) > 2<<20 {
 				return nil, errors.New("MODEL_IMAGE_TOO_LARGE")
@@ -107,7 +109,7 @@ func (g *Gateway) Review(ctx context.Context, workspace, owner string, c Config,
 		return nil, err
 	}
 	span.Started = time.Now()
-	value, e := g.reviewDecision(ctx, owner, c, schemaHint, prompt, images, refs)
+	value, e := g.reviewDecision(ctx, workspace, owner, c, schemaHint, prompt, images, evidenceRefs, refs)
 	span.Finished = time.Now()
 	span.Failed = e != nil
 	if e != nil {
@@ -119,8 +121,8 @@ func (g *Gateway) Review(ctx context.Context, workspace, owner string, c Config,
 	return value, nil
 }
 
-func (g *Gateway) reviewDecision(ctx context.Context, owner string, c Config, schemaHint, prompt string, images []string, refs []ReviewReference) (map[string]any, error) {
-	out, e := g.call(ctx, owner, c, schemaHint, prompt, images)
+func (g *Gateway) reviewDecision(ctx context.Context, workspace, owner string, c Config, schemaHint, prompt string, images, evidenceRefs []string, refs []ReviewReference) (map[string]any, error) {
+	out, e := g.call(ctx, workspace, owner, c, schemaHint, prompt, images, evidenceRefs)
 	if e != nil {
 		return nil, e
 	}
@@ -170,22 +172,29 @@ func (g *Gateway) reviewDecision(ctx context.Context, owner string, c Config, sc
 type callRecorderKey struct{}
 
 // WithCallRecorder receives the same usage metadata as model.call, without
-// request content, credentials, or the model's response.
+// request content, credential values, or the model's response.
 func WithCallRecorder(ctx context.Context, record func(map[string]any)) context.Context {
 	return context.WithValue(ctx, callRecorderKey{}, record)
 }
 
-func (g *Gateway) call(ctx context.Context, owner string, c Config, system, prompt string, images []string) (out []byte, callErr error) {
+func (g *Gateway) call(ctx context.Context, workspace, owner string, c Config, system, prompt string, images, evidenceRefs []string) (out []byte, callErr error) {
 	capability := capabilityFromContext(ctx)
 	started := time.Now()
 	recordModel := c.Model
 	usage := tokenUsage{}
+	credential := requestCredential{}
 	defer func() {
 		record := map[string]any{
 			"startedAt":    started.UTC().Format(time.RFC3339Nano),
 			"connectionId": c.ConnectionID, "provider": c.Provider, "protocol": c.Protocol,
 			"model": recordModel, "capability": capability, "durationMs": time.Since(started).Milliseconds(),
 			"requestedReasoningEffort": c.ReasoningEffort,
+		}
+		if credential.reference != "" {
+			record["credentialRef"] = credential.reference
+		}
+		if len(evidenceRefs) != 0 {
+			record["evidenceRefs"] = evidenceRefs
 		}
 		usage.record(record)
 		if callErr != nil {
@@ -198,11 +207,19 @@ func (g *Gateway) call(ctx context.Context, owner string, c Config, system, prom
 		if capture, ok := ctx.Value(callRecorderKey{}).(func(map[string]any)); ok {
 			capture(record)
 		}
-		if appendErr := g.Store.Append(context.WithoutCancel(ctx), c.WorkspaceID, "model.call", owner, record); callErr == nil && appendErr != nil {
+		if appendErr := g.Store.Append(context.WithoutCancel(ctx), workspace, "model.call", owner, record); callErr == nil && appendErr != nil {
 			callErr = appendErr
 			out = nil
 		}
 	}()
+	if workspace == "" || c.WorkspaceID != workspace {
+		return nil, errors.New("MODEL_CONFIG_WORKSPACE_MISMATCH")
+	}
+	var credentialErr error
+	credential, credentialErr = g.resolveCredential(ctx, workspace, c)
+	if credentialErr != nil {
+		return nil, credentialErr
+	}
 	body := map[string]any{"model": c.Model}
 	if c.Protocol == "openai-responses" {
 		body = openAIResponsesBody(c.Model, system, prompt, images)
@@ -210,7 +227,7 @@ func (g *Gateway) call(ctx context.Context, owner string, c Config, system, prom
 			body["reasoning"] = map[string]any{"effort": c.ReasoningEffort}
 		}
 	} else if c.Protocol == "anthropic-messages" {
-		maxTokens, err := g.anthropicMaxTokens(ctx, c)
+		maxTokens, err := g.anthropicMaxTokens(ctx, workspace, c, credential)
 		if err != nil {
 			return nil, err
 		}
@@ -236,7 +253,7 @@ func (g *Gateway) call(ctx context.Context, owner string, c Config, system, prom
 			body["reasoning_effort"] = c.ReasoningEffort
 		}
 	}
-	data, e := g.postJSON(ctx, c, body, 1<<20)
+	data, e := g.postJSON(ctx, workspace, c, credential, body, 1<<20)
 	if e != nil {
 		return nil, e
 	}

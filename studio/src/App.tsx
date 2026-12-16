@@ -94,6 +94,11 @@ function WorkspaceMenu({ onCreate }: { onCreate: () => void }) {
   );
 }
 
+function WorkspaceShell() {
+  const { workspace } = useStudio();
+  return <StudioShell key={workspace} />;
+}
+
 function StudioShell() {
   const studio = useStudio();
   const homeSessions = useHomeSessions();
@@ -181,7 +186,7 @@ function StudioShell() {
     }
     switch (studio.page) {
       case "devices": return <Devices initialDeviceId={studio.route.deviceId} />;
-      case "cases": return <Cases key={studio.workspace} />;
+      case "cases": return <Cases />;
       case "runs": return <Runs />;
       case "network": return <Network />;
       case "extensions": return <Extensions />;
@@ -352,7 +357,7 @@ function StudioShell() {
 export function App() {
   return (
     <StudioProvider>
-      <PluginUIProvider><StudioShell /></PluginUIProvider>
+      <PluginUIProvider><WorkspaceShell /></PluginUIProvider>
     </StudioProvider>
   );
 }

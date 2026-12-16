@@ -1,0 +1,236 @@
+package agentloop
+
+import (
+	"context"
+	"errors"
+	"net/url"
+	"path"
+	"strings"
+	"time"
+
+	"github.com/vilox-io/vilox/engine/contracts"
+	"github.com/vilox-io/vilox/engine/internal/store"
+)
+
+const webToolPrompt = `For a WebView use web.observe with {} to inspect the page DOM. The latest web nodes use their own references. On an editable field, matchesLastFill is an exact DOM value comparison against the last web.fill text. Use this and empty to verify the input without a screenshot. Use web.click {"nodeRef":4}, web.fill {"nodeRef":3,"text":"..."}, or web.scroll {"nodeRef":6} on the current web observation only. When an enabled element is outside the viewport (visible=false), scroll to it, then use the new observation to decide whether to click or fill. Never act on disabled elements. Use web.observe {"rootRef":5} to enter an observed iframe or shadow host. web.observe {} returns to the top document. When several pages exist, supply their exact visible title. Never supply scripts or debugger addresses. Use device.observe to return to native controls. Actions cause a new observation; never repeat an input to check its outcome.`
+
+func isWebInput(method string) bool {
+	return method == "web.click" || method == "web.fill" || method == "web.scroll"
+}
+
+func (session Session) webParams(method string, requested map[string]any) (map[string]any, error) {
+	if session.Target.DeviceID == "" || stringValue(session.Target.App) == "" {
+		return nil, errors.New("AGENT_LIVE_TARGET_REQUIRED")
+	}
+	params := map[string]any{"deviceId": session.Target.DeviceID}
+	if method == "web.observe" && requested["rootRef"] == nil {
+		if title := stringValue(requested["title"]); title != "" {
+			params["title"] = title
+		}
+		return params, nil
+	}
+	screen := session.Web
+	if screen == nil || (requested["observationId"] != nil && requested["observationId"] != screen.ObservationID) {
+		return nil, errors.New("AGENT_WEB_OBSERVATION_REQUIRED")
+	}
+	key := "nodeRef"
+	if method == "web.observe" {
+		key = "rootRef"
+	}
+	number, ok := contracts.JSONInteger(requested[key])
+	if !ok || number < 1 || number > int64(len(screen.Nodes)) {
+		return nil, errors.New("AGENT_NODE_NOT_OBSERVED")
+	}
+	ref := int(number)
+	node := screen.Nodes[ref-1]
+	if node.Protected {
+		return nil, errors.New("AGENT_PROTECTED_INPUT")
+	}
+	selector, err := screen.selector(ref)
+	if err != nil {
+		return nil, err
+	}
+	params["observationId"] = screen.ObservationID
+	params["title"] = screen.Title
+	setWebAddress(params, screen.Binding.URL)
+	params["rootPath"] = screen.Binding.RootPath
+	if method == "web.observe" {
+		step := selector.Steps[0]
+		if step.Kind != "css" {
+			return nil, errors.New("AGENT_WEB_ROOT_SELECTOR_REQUIRED")
+		}
+		root := contracts.WebRoot{Selector: step.Value}
+		switch {
+		case node.FrameURL != "":
+			root.Kind = "frame"
+			root.ExpectedURL = node.FrameURL
+		case node.ShadowHost:
+			root.Kind = "shadow"
+		default:
+			return nil, errors.New("AGENT_WEB_ROOT_REQUIRED")
+		}
+		params["rootPath"] = append(append([]contracts.WebRoot{}, screen.Binding.RootPath...), root)
+		return params, nil
+	}
+	if !node.Enabled {
+		return nil, errors.New("AGENT_WEB_NODE_NOT_ACTIONABLE")
+	}
+	if method == "web.fill" {
+		text, present := requested["text"].(string)
+		if !node.Editable || !present {
+			return nil, errors.New("AGENT_WEB_INPUT_REQUIRED")
+		}
+		params["text"] = text
+	}
+	params["selector"] = selector
+	params["nodeRef"] = ref
+	return params, nil
+}
+
+func (s *Service) webOperation(ctx context.Context, session *Session, method string, params map[string]any, id string) (any, error) {
+	if s.WebCall == nil {
+		return nil, errors.New("WEBVIEW_UNAVAILABLE")
+	}
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	device, app := session.Target.DeviceID, stringValue(session.Target.App)
+	invoke := func(operation string, args map[string]any) (any, error) {
+		if session.WebPort != 0 {
+			args["debugPort"] = session.WebPort
+		}
+		return s.WebCall(ctx, session.WorkspaceID, session.WebOwner, device, app, operation, args)
+	}
+	if isWebInput(method) {
+		frame := session.Web
+		if frame == nil || params["observationId"] != frame.ObservationID {
+			return nil, errors.New("AGENT_WEB_OBSERVATION_REQUIRED")
+		}
+		wire := map[string]any{"contextId": frame.Binding.ContextID, "selector": params["selector"]}
+		raw, err := invoke("web.inspect", wire)
+		if err != nil {
+			return nil, err
+		}
+		capture, ok := raw.(contracts.WebInspection)
+		if !ok || capture.Binding.DocumentID != frame.Binding.DocumentID || !capture.Complete || len(capture.Elements) != 1 {
+			return nil, errors.New("AGENT_WEB_TARGET_CHANGED")
+		}
+		found := compactWebScreen(id, capture).Nodes[0]
+		expected := frame.Nodes[intParam(params["nodeRef"])-1]
+		if found.ID != expected.ID || found.Tag != expected.Tag || found.Text != expected.Text || found.Protected {
+			return nil, errors.New("AGENT_WEB_TARGET_CHANGED")
+		}
+		wire["captureId"] = capture.CaptureID
+		if method == "web.fill" {
+			wire["text"] = params["text"]
+		}
+		_, err = invoke(method, wire)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"ok": true, "documentId": frame.Binding.DocumentID}, nil
+	}
+	raw, err := invoke("web.targets", map[string]any{})
+	if err != nil {
+		return nil, err
+	}
+	targets, ok := raw.([]contracts.WebTarget)
+	if !ok {
+		return nil, errors.New("WEBVIEW_TARGET_CONTRACT_INVALID")
+	}
+	session.Web = nil
+	var matches []contracts.WebTarget
+	titles := make([]string, 0, len(targets))
+	title := stringValue(params["title"])
+	for _, target := range targets {
+		// WebKit lists a provisional page before navigation commits.
+		if target.URL == "" || target.URL == "about:blank" && target.Title == "" {
+			continue
+		}
+		titles = append(titles, screenText(target.Title))
+		if title == "" || title == target.Title {
+			matches = append(matches, target)
+		}
+	}
+	if len(matches) != 1 {
+		return map[string]any{"titles": titles, "bound": false}, nil
+	}
+	target := matches[0]
+	args := map[string]any{"targetId": target.TargetID, "url": target.URL}
+	if roots := params["rootPath"]; roots != nil {
+		args["rootPath"] = roots
+	}
+	raw, err = invoke("web.bind", args)
+	if err != nil {
+		return nil, err
+	}
+	binding, ok := raw.(contracts.WebBinding)
+	if !ok {
+		return nil, errors.New("WEBVIEW_BINDING_INVALID")
+	}
+	// Read controls and leaf content, excluding passwords and hidden form data.
+	query := contracts.WebSelector{Steps: []contracts.WebSelectorStep{{Kind: "css", Value: ":is([id],button,a,input,textarea,select,iframe,canvas,[role],p,h1,h2,output):not(input[type=password]):not(input[type=hidden]):not(script):not(style)"}}}
+	raw, err = invoke("web.inspect", map[string]any{"contextId": binding.ContextID, "selector": query})
+	if err != nil {
+		return nil, err
+	}
+	capture, ok := raw.(contracts.WebInspection)
+	if !ok {
+		return nil, errors.New("WEBVIEW_INSPECTION_INVALID")
+	}
+	frame := compactWebScreen(id, capture)
+	frame.compareLastFill(session, capture)
+	frame.Title = screenText(target.Title)
+	session.Web = frame
+	return map[string]any{"title": frame.Title, "url": displayWebURL(binding.URL), "nodes": len(frame.Nodes), "truncated": frame.Truncated, "evidenceId": capture.EvidenceRef}, nil
+}
+
+// Tool logs drop URL fragments to avoid leaking tokens. Keep simple document
+// anchors separately for exact replay and omit local device container paths.
+func setWebAddress(params map[string]any, address string) {
+	delete(params, "fragment")
+	parsed, err := url.Parse(address)
+	if err != nil {
+		return
+	}
+	if parsed.Scheme == "file" || parsed.Scheme == "resource" {
+		address = displayWebURL(address)
+	}
+	params["url"] = address
+	if parsed.Fragment != "" && !strings.ContainsAny(parsed.Fragment, "?=&") {
+		params["fragment"] = parsed.EscapedFragment()
+	}
+}
+
+func displayWebURL(value string) string {
+	parsed, err := url.Parse(value)
+	if err != nil {
+		return ""
+	}
+	switch parsed.Scheme {
+	case "file", "resource":
+		// Expose the document name and fragment without a device container path.
+		parsed.Host, parsed.Path, parsed.RawPath = "", "/"+path.Base(parsed.Path), ""
+	case "http", "https":
+	default:
+		return ""
+	}
+	parsed.RawQuery = ""
+	parsed.User = nil
+	if strings.ContainsAny(parsed.Fragment, "?=&") {
+		parsed.Fragment = ""
+	}
+	return parsed.String()
+}
+
+func (s *Service) beginWeb(ctx context.Context, session *Session) error {
+	if session.WebOwner != "" {
+		return nil
+	}
+	port, err := s.WebPort(ctx, session.WorkspaceID, session.Target.DeviceID, stringValue(session.Target.App))
+	if err != nil {
+		return err
+	}
+	session.WebPort = port
+	session.WebOwner = store.ID("agent-web")
+	return nil
+}

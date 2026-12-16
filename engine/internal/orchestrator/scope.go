@@ -167,6 +167,13 @@ func frozenApp(d workersup.Definition, platform, kind string) string {
 	return app
 }
 
+func configuredAppID(definition workersup.Definition, platform string) string {
+	apps, _ := definition.Config["app"].(map[string]any)
+	platformApp, _ := apps[platform].(map[string]any)
+	id, _ := platformApp["id"].(string)
+	return id
+}
+
 // declaredArtifact reads the artifact the project configuration declares for
 // this device from vilox.config.ts's app block. The declaration sits next to
 // the App id because both describe the same tested application: the id is
@@ -177,6 +184,13 @@ func frozenApp(d workersup.Definition, platform, kind string) string {
 // no artifact rather than guessing, because a wrong artifact cover-installs
 // over whatever the device carries.
 func declaredArtifact(definition workersup.Definition, device contracts.Device) string {
+	return declaredArtifactForApp(definition, device, frozenApp(definition, device.Platform, device.Kind))
+}
+
+func declaredArtifactForApp(definition workersup.Definition, device contracts.Device, appID string) string {
+	if appID == "" || configuredAppID(definition, device.Platform) != appID {
+		return ""
+	}
 	apps, _ := definition.Config["app"].(map[string]any)
 	platformApp, _ := apps[device.Platform].(map[string]any)
 	declaration, exists := platformApp["artifact"]
@@ -191,12 +205,21 @@ func declaredArtifact(definition workersup.Definition, device contracts.Device) 
 	return path
 }
 
-func resetArtifact(definition workersup.Definition, device contracts.Device, workspaceRoot, appPath string) string {
+func resetArtifact(definition workersup.Definition, device contracts.Device, workspaceRoot, appPath, appID string) string {
+	if appID == "" {
+		return ""
+	}
+	configured := configuredAppID(definition, device.Platform)
+	if configured != "" && configured != appID {
+		return ""
+	}
 	selected := ""
-	if appPath != "" {
+	defaultApp := frozenApp(definition, device.Platform, device.Kind)
+	ownsRunArtifact := configured == appID || configured == "" && defaultApp == appID
+	if appPath != "" && ownsRunArtifact {
 		selected = appPath
 	} else {
-		selected = declaredArtifact(definition, device)
+		selected = declaredArtifactForApp(definition, device, appID)
 	}
 	if selected == "" {
 		return ""

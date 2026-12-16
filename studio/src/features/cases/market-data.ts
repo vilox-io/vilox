@@ -37,7 +37,10 @@ export interface MarketEntryDetail {
   metadataAvailable: boolean;
   author: string;
   apps: string[];
+  appName?: string;
   platforms: string[];
+  businessDirectory?: string;
+  packageDirectory?: string;
   description: string;
   files: string[];
   dependencies: CatalogEntryRef[];
@@ -99,6 +102,16 @@ function joinCatalogPath(...parts: string[]) {
     .flatMap(part => part.split("/"))
     .filter(segment => segment.length > 0 && segment !== ".")
     .join("/");
+}
+
+function workspaceKey(workspace: string) {
+  return `${workspace.trim()}\u0000`;
+}
+
+function requireWorkspace(workspace: string) {
+  const value = workspace.trim();
+  if (!value) throw new Error("WORKSPACE_REQUIRED");
+  return value;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -202,8 +215,10 @@ export function entryKey(entry: Pick<CatalogEntryRef, "sourceId" | "kind" | "ent
   return `${entry.sourceId}\u0000${entry.kind}\u0000${entry.entryId}`;
 }
 
-export function entryDetail(entry: CatalogEntryRef): MarketEntryDetail {
-  const cached = catalogDetails.get(entryKey(entry));
+export function entryDetail(entry: CatalogEntryRef, workspace = ""): MarketEntryDetail {
+  const cached = workspace
+    ? catalogDetails.get(workspaceKey(workspace) + entryKey(entry))
+    : undefined;
   if (cached) return cached;
   return {
     entry,
@@ -231,7 +246,7 @@ function publishRequestPreview(targetSource: CatalogSource): PublishPreview {
   };
 }
 
-function entryFromCatalog(detail: CatalogEntryDetail): MarketEntryDetail {
+function entryFromCatalog(workspace: string, detail: CatalogEntryDetail): MarketEntryDetail {
   const entry: CatalogEntryRef = {
     sourceId: detail.sourceId,
     kind: detail.kind,
@@ -249,12 +264,23 @@ function entryFromCatalog(detail: CatalogEntryDetail): MarketEntryDetail {
     ...detail.components.map(component => component.path),
     ...detail.variants.map(variant => variant.path),
   ])];
+  const caseComponent = detail.components.find(component => component.type === "case");
+  const packageDirectory = caseComponent?.path
+    ? caseComponent.path.split("/").slice(0, -1).join("/")
+    : "";
+  const businessDirectory =
+    stringValue(metadata.businessDirectory).trim()
+    || stringValue(metadata.directory).trim()
+    || undefined;
   const result: MarketEntryDetail = {
     entry,
     metadataAvailable: true,
     author: detail.author,
     apps: stringList(metadata.apps),
+    appName: stringValue(metadata.appName).trim() || undefined,
     platforms: stringList(metadata.platforms),
+    businessDirectory,
+    packageDirectory: packageDirectory || undefined,
     description: detail.description || "目录尚未提供简介。",
     files,
     dependencies,
@@ -264,58 +290,76 @@ function entryFromCatalog(detail: CatalogEntryDetail): MarketEntryDetail {
     updateSummary:
       typeof metadata.updateSummary === "string" ? metadata.updateSummary : undefined,
   };
-  catalogDetails.set(entryKey(entry), result);
+  catalogDetails.set(workspaceKey(workspace) + entryKey(entry), result);
   return result;
 }
 
-async function latestDetail(entry: CatalogEntryRef) {
-  const entries = await call("catalog.list", "", {
+async function latestDetail(workspace: string, entry: CatalogEntryRef) {
+  const owner = requireWorkspace(workspace);
+  const entries = await call("catalog.list", owner, {
     sourceId: entry.sourceId,
     kind: entry.kind,
   });
   const current = entries.find(candidate => candidate.entryId === entry.entryId);
   if (!current) throw new Error("CATALOG_ENTRY_NOT_FOUND");
-  return entryFromCatalog(current);
+  return entryFromCatalog(owner, current);
 }
 
-export function sourceLabel(sourceId: string) {
-  return catalogSourceNames.get(sourceId) ?? sourceId;
+export function sourceLabel(sourceId: string, workspace = "") {
+  const key = workspace ? workspaceKey(workspace) + sourceId : sourceId;
+  return catalogSourceNames.get(key) ?? sourceId;
 }
 
-export async function listMarketEntries(kind: MarketKind, search = "", workspace = "") {
-  const entries = await call("catalog.list", workspace, { kind, search });
-  return entries.map(entryFromCatalog);
+export async function listMarketEntries(
+  kind: MarketKind,
+  search = "",
+  workspace = "",
+  appId = "",
+) {
+  const owner = requireWorkspace(workspace);
+  const entries = await call("catalog.list", owner, {
+    kind,
+    search,
+    ...(appId.trim() ? { appId: appId.trim() } : {}),
+  });
+  return entries.map(entry => entryFromCatalog(owner, entry));
 }
 
 export async function planInstall(workspace: string, entry: CatalogEntryRef) {
+  const owner = requireWorkspace(workspace);
   const items: CatalogPlanRequest["items"] = [{ entry, action: "install" }];
-  return call("catalog.plan", workspace, { items, bindings: [] });
+  return call("catalog.plan", owner, { items, bindings: [] });
 }
 
-export async function planUpgrade(workspace: string, entry: CatalogEntryRef) {
-  const detail = await latestDetail(entry);
+export async function planUpgrade(workspace: string, entry: CatalogEntryRef, useDisplayedRevision = false) {
+  const owner = requireWorkspace(workspace);
+  const detail = useDisplayedRevision ? { entry } : await latestDetail(owner, entry);
   const items: CatalogPlanRequest["items"] = [{
     entry: detail.entry,
     action: "upgrade",
   }];
-  return call("catalog.plan", workspace, { items, bindings: [] });
+  return call("catalog.plan", owner, { items, bindings: [] });
 }
 
 export async function planRemove(workspace: string, entry: CatalogEntryRef) {
+  const owner = requireWorkspace(workspace);
   const items: CatalogPlanRequest["items"] = [{ entry, action: "remove" }];
-  return call("catalog.plan", workspace, { items, bindings: [] });
+  return call("catalog.plan", owner, { items, bindings: [] });
 }
 
 export async function applyMarketPlan(workspace: string, value: CatalogPlan) {
-  return call("catalog.apply", workspace, { plan: value });
+  const owner = requireWorkspace(workspace);
+  return call("catalog.apply", owner, { plan: value });
 }
 
 export async function checkMarketUpdates(workspace: string) {
-  return call("catalog.check", workspace, {});
+  const owner = requireWorkspace(workspace);
+  return call("catalog.check", owner, {});
 }
 
 export async function checkCasePackages(workspace: string) {
-  return call("catalog.check", workspace, { kind: "case" });
+  const owner = requireWorkspace(workspace);
+  return call("catalog.check", owner, { kind: "case" });
 }
 
 export async function getWorkspaceCaseState(workspaceId: string): Promise<WorkspaceCaseState> {
@@ -384,29 +428,38 @@ export async function listWorkspaceCasePackages(workspace: string): Promise<Work
 }
 
 export async function listCatalogSources(workspace: string): Promise<CatalogSourceInfo[]> {
-  const sources = await call("catalog.sources", workspace, {}) as CatalogSourceInfo[];
+  const owner = requireWorkspace(workspace);
+  const sources = await call("catalog.sources", owner, {}) as CatalogSourceInfo[];
   for (const source of sources) {
-    if (source.name) catalogSourceNames.set(source.sourceId, source.name);
+    if (source.name) {
+      catalogSourceNames.set(source.sourceId, source.name);
+      catalogSourceNames.set(workspaceKey(owner) + source.sourceId, source.name);
+    }
   }
   return sources;
 }
 
 export async function getCaseSource(workspace: string) {
+  const owner = requireWorkspace(workspace);
   const [sources, sourceId] = await Promise.all([
-    listCatalogSources(""),
-    getBoundCaseSourceId(workspace),
+    listCatalogSources(owner),
+    getBoundCaseSourceId(owner).catch(() => ""),
   ]);
   const caseSources = sources.filter(source =>
     catalogSourceSupportsKind(source, "case")
   );
   return {
     hasSources: caseSources.length > 0,
-    bound: caseSources.find(source => source.sourceId === sourceId),
+    sources: caseSources,
+    allSources: sources,
+    defaultSourceId: sourceId,
+    defaultSource: caseSources.find(source => source.sourceId === sourceId),
   };
 }
 
 export async function getBoundCaseSourceId(workspace: string) {
-  const binding = await call("catalog.caseSource.get", workspace, {});
+  const owner = requireWorkspace(workspace);
+  const binding = await call("catalog.caseSource.get", owner, {});
   return binding.sourceId;
 }
 
@@ -423,11 +476,12 @@ export async function planPublish(
   entry: CatalogEntryRef,
   targetSource: CatalogSource,
 ) {
+  const owner = requireWorkspace(workspace);
   const items: CatalogPlanRequest["items"] = [{ entry, action: "publish" }];
   const request: CatalogPlanRequest = { items, bindings: [] };
   // Engine reads the destination from targetSource and returns the real preview.
   request.publishPreview = publishRequestPreview(targetSource);
-  return call("catalog.plan", workspace, request);
+  return call("catalog.plan", owner, request);
 }
 
 const publishKey = "vilox.market.publishes";

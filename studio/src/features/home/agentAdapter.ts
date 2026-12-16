@@ -1,3 +1,4 @@
+import type { MethodParams } from "../../generated/protocol";
 import { call, type EngineEvent } from "../../bridge";
 import type {
   HomeConfirmEntry,
@@ -75,6 +76,7 @@ export interface AgentSession {
   revision?: number;
   id?: string;
   workspaceId?: string;
+  library?: boolean;
   title?: string;
   status?: string;
   mainConnectionId?: string;
@@ -84,7 +86,7 @@ export interface AgentSession {
   pending?: AgentApproval | null;
   screen?: AgentScreen | null;
   error?: string;
-  target?: { deviceId?: string };
+  target?: { workspaceId?: string; deviceId?: string; appId?: string; app?: unknown };
   createdAt?: string;
   updatedAt?: string;
 }
@@ -440,6 +442,9 @@ export function createAgentAdapter(deps: AgentAdapterDeps = {}): AgentAdapter {
   async function fetchSession(state: SessionState) {
     if (!state.engineId) return undefined;
     const session = await call("agent.get", state.workspaceId, { sessionId: state.engineId }) as AgentSession;
+    if (session.workspaceId && session.workspaceId !== state.workspaceId) {
+      throw new Error("AGENT_WORKSPACE_SWITCH_DENIED");
+    }
     state.mainConnectionId = session.mainConnectionId ?? "";
     return session;
   }
@@ -486,17 +491,28 @@ function entryFingerprint(entry: HomeConversationEntry): string {
 
     async create(context: HomeSessionContext & { mainConnectionId: string; text: string }) {
       if (!context.workspaceId) throw new Error("WORKSPACE_REQUIRED");
-      const target = {
-        ...(context.deviceId ? { deviceId: context.deviceId } : {}),
-        ...(context.appId ? { app: context.appId } : {}),
-      };
-      const created = await call("agent.create", context.workspaceId, {
+      const params: MethodParams<"agent.create"> = {
         text: context.text,
         mainConnectionId: context.mainConnectionId,
-        target,
         background: true,
-      }) as AgentSession;
+      };
+      if (context.library) {
+        params.library = true;
+      } else {
+        const deviceId = context.deviceId?.trim() ?? "";
+        const appId = context.appId?.trim() ?? "";
+        const app = context.app?.trim() ?? "";
+        if (appId) params.appId = appId;
+        const target: Record<string, unknown> = {};
+        if (deviceId) target.deviceId = deviceId;
+        if (app) target.app = app;
+        if (Object.keys(target).length > 0) params.target = target;
+      }
+      const created = await call("agent.create", context.workspaceId, params) as AgentSession;
       if (!created.id) throw new Error("AGENT_SESSION_ID_MISSING");
+      if (created.workspaceId && created.workspaceId !== context.workspaceId) {
+        throw new Error("AGENT_WORKSPACE_SWITCH_DENIED");
+      }
       await this.attach(created.id, context.workspaceId);
       const state = stateFor(created.id);
       state.mainConnectionId = context.mainConnectionId;

@@ -166,7 +166,7 @@ export function PublishWizard({
     setPreview(undefined);
     const loadEntries = kind === "case"
       ? listWorkspaceCasePackages(workspace).then(setWorkspaceCases)
-      : listMarketEntries(kind as MarketKind).then(setEntries);
+      : listMarketEntries(kind as MarketKind, "", workspace).then(setEntries);
     const loadCaseSource = kind === "case" && workspace
       ? getBoundCaseSourceId(workspace).then(setBoundCaseSourceId)
       : Promise.resolve();

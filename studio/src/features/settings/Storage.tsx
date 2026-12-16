@@ -131,7 +131,7 @@ export function Storage() {
               <div className="settings-row">
                 <div className="settings-row-copy">
                   <span className="settings-row-title">容量上限（GB）</span>
-                  <span className="settings-row-note">所有工作区 runs/ 合计超过该值时，从最旧的已结束运行开始删除，直到低于上限。默认 10 GB。</span>
+                  <span className="settings-row-note">所有应用的运行记录合计超过该值时，从最旧的已结束运行开始删除，直到低于上限。默认 10 GB。</span>
                 </div>
                 <div className="settings-row-control">
                   <Input value={maxGigabytes} inputMode="numeric" disabled={busy} onChange={event => setMaxGigabytes(event.target.value)} />

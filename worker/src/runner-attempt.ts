@@ -8,6 +8,21 @@ import type { Snapshot } from "./runner-types.js";
 import {isDevicePlatform,isDeviceRuntimeKind} from "./runtime.js";
 import "./author-loader.js";
 async function readJSON(path: string) { return parseJSON(await readFile(path, "utf8")); }
+function withAttemptApp(config: Record<string, unknown>, appId: string, platform: string, runtimeKind: string): Record<string, unknown> {
+  const snapshot = config.workspaceSnapshot && typeof config.workspaceSnapshot === "object" && !Array.isArray(config.workspaceSnapshot)
+    ? config.workspaceSnapshot as Record<string, unknown>
+    : {};
+  const apps = snapshot.apps && typeof snapshot.apps === "object" && !Array.isArray(snapshot.apps)
+    ? snapshot.apps as Record<string, string>
+    : {};
+  return {
+    ...config,
+    workspaceSnapshot: {
+      ...snapshot,
+      apps: {...apps, [platform]: appId, [`${platform}:${runtimeKind}`]: appId},
+    },
+  };
+}
 export async function attempt(snapshotPath: string, workspaceRoot: string, testId: string, signal: AbortSignal) {
   const deviceId = process.env.VILOX_DEVICE_ID;
   if (!deviceId?.trim()) throw new Error("ATTEMPT_DEVICE_ID_REQUIRED");
@@ -20,6 +35,8 @@ export async function attempt(snapshotPath: string, workspaceRoot: string, testI
   // Convert the Engine deadline once; local elapsed time uses a monotonic clock.
   const deadline = performance.now() + (deadlineEpochMs - Date.now());
   const s = (await readJSON(snapshotPath)) as Snapshot;
+  const appId = process.env.VILOX_APP_ID;
+  const config = appId?.trim() ? withAttemptApp(s.config, appId, platform, runtimeKind) : s.config;
   const r: Runtime = {
     mode: "attempt",
     root: workspaceRoot,
@@ -39,8 +56,8 @@ export async function attempt(snapshotPath: string, workspaceRoot: string, testI
   await writeFile(bundlePath, Buffer.from(s.bundle, "base64"), { mode: 0o600 });
   try {
     await import(pathToFileURL(bundlePath).href);
-    applyProjectDefaults(s.config,r.tests);
-    finalizeRegistrations(s.config);
+    applyProjectDefaults(config,r.tests);
+    finalizeRegistrations(config);
   } catch (error) {
     if (error instanceof DefinitionMismatchError) throw error;
     throw new AuthorRuntimeError("registration", "AUTHOR_REGISTRATION_ERROR", error);

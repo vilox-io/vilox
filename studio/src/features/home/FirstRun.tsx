@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
-import { FileText, FolderPlus, LoaderCircle, MessageSquare, Play, RefreshCw, Smartphone } from "lucide-react";
+import { ArrowLeft, FileText, FolderPlus, LoaderCircle, MessageSquare, Play, RefreshCw, Smartphone } from "lucide-react";
 import { useStudio } from "../../StudioContext";
 import { deviceName, deviceStatus, platformLabel } from "../../device-display";
 import { localizeDeviceReason } from "../../device-state";
@@ -17,6 +17,7 @@ interface FirstRunProps {
   exampleCase: string;
   onOpenChat: () => void;
   onCreateWorkspace: () => void;
+  onBack?: () => void;
 }
 
 const platforms: Platform[] = ["android", "ios", "harmony"];
@@ -52,7 +53,7 @@ function needsPreparation(device: DeviceView) {
   return device.state === "needsPrepare" || !device.ready;
 }
 
-export function FirstRun({ exampleCase, onOpenChat, onCreateWorkspace }: FirstRunProps) {
+export function FirstRun({ exampleCase, onOpenChat, onCreateWorkspace, onBack }: FirstRunProps) {
   const { workspace, online, devices, devicesStatus, deviceFailures, refreshDevices, runs, openRun, navigate } = useStudio();
   const [selection, setSelection] = useState<Selection>();
   const [preview, setPreview] = useState(false);
@@ -152,9 +153,16 @@ export function FirstRun({ exampleCase, onOpenChat, onCreateWorkspace }: FirstRu
       <PageHeader
         title="首页"
         actions={
-          <Button variant="ghost" icon={<MessageSquare size={15} />} onClick={onOpenChat}>
-            进入 AI 会话
-          </Button>
+          <>
+            {onBack && (
+              <Button variant="ghost" icon={<ArrowLeft size={15} />} onClick={onBack}>
+                返回应用
+              </Button>
+            )}
+            <Button variant="ghost" icon={<MessageSquare size={15} />} onClick={onOpenChat}>
+              进入 AI 会话
+            </Button>
+          </>
         }
       />
       <div className="first-run-body">

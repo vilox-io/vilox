@@ -33,6 +33,8 @@ function modelName(connection: ModelConnection) {
 }
 
 export interface ModelSwitcherProps {
+  workspace?: string;
+  disabled?: boolean;
   sessionId?: string;
   mainConnectionId?: string;
   mainConnectionLoaded: boolean;
@@ -41,13 +43,16 @@ export interface ModelSwitcherProps {
 }
 
 export function ModelSwitcher({
+  workspace: workspaceOverride,
+  disabled = false,
   sessionId = "",
   mainConnectionId = "",
   mainConnectionLoaded,
   onSelect,
   onStatusChange,
 }: ModelSwitcherProps) {
-  const { online, workspace, navigate } = useStudio();
+  const { online, workspace: studioWorkspace, navigate } = useStudio();
+  const workspace = workspaceOverride ?? studioWorkspace;
   const [snapshot, setSnapshot] = useState<ModelSnapshot>({
     workspace: "",
     online: false,
@@ -85,6 +90,7 @@ export function ModelSwitcher({
   );
   const workspaceDefaultId = settings?.bindings.generate || "";
   const locked = Boolean(sessionId);
+  const selectionDisabled = locked || disabled;
   const sessionMainLoading = locked && !mainConnectionLoaded;
   const currentId = sessionMainLoading ? "" : mainConnectionId || workspaceDefaultId;
   const current = connections.find(connection => connection.connectionId === currentId);
@@ -100,7 +106,9 @@ export function ModelSwitcher({
 
   useEffect(() => {
     if (!online || !workspace) return;
-    if (loadState !== "ready" || locked || mainConnectionId) return;
+    if (loadState !== "ready" || locked) return;
+    const selectionValid = !mainConnectionId || connectionIds.includes(mainConnectionId);
+    if (selectionValid && mainConnectionId) return;
     if (workspaceDefaultId && connectionIds.includes(workspaceDefaultId)) {
       onSelect(workspaceDefaultId);
     }
@@ -116,12 +124,16 @@ export function ModelSwitcher({
   ]);
 
   function choose(connection: ModelConnection) {
-    if (locked || connection.connectionId === currentId) return;
+    if (selectionDisabled || connection.connectionId === currentId) return;
     onSelect(connection.connectionId);
     toast(`本次会话主模型将使用 ${modelName(connection)}`, "ok");
   }
 
-  const lockedReason = locked ? "本次会话主模型已固定，新建会话后可切换" : undefined;
+  const lockedReason = locked
+    ? "本次会话主模型已固定，新建会话后可切换"
+    : disabled
+      ? "会话正在创建，主模型已确定"
+      : undefined;
   const items: MenuItem[] = connections.map(connection => {
     const isCurrent = connection.connectionId === currentId;
     return {
@@ -205,7 +217,7 @@ export function ModelSwitcher({
         type="button"
         className="home-model-trigger home-model-trigger--empty"
         title="模型读取失败，前往设置检查"
-        onClick={() => navigate("settings", { settingsTab: "model" })}
+        onClick={() => navigate("settings", { workspaceId: workspace, settingsTab: "model" })}
       >
         <Cpu size={14} strokeWidth={1.75} aria-hidden="true" />
         <span className="home-model-trigger-name">模型读取失败</span>
@@ -234,7 +246,7 @@ export function ModelSwitcher({
         type="button"
         className="home-model-trigger home-model-trigger--empty"
         title="前往设置添加模型连接"
-        onClick={() => navigate("settings", { settingsTab: "model" })}
+        onClick={() => navigate("settings", { workspaceId: workspace, settingsTab: "model" })}
       >
         <Settings2 size={14} strokeWidth={1.75} aria-hidden="true" />
         <span className="home-model-trigger-name">未配置模型</span>

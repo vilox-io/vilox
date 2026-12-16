@@ -73,9 +73,11 @@ export interface PluginDetailProps {
   workspace: string;
   workspaceName?: string;
   refreshing: boolean;
+  toggling?: boolean;
   onClose: () => void;
   onAction: (action: MarketAction) => void;
   onUninstall: () => void;
+  onToggle: () => void;
   onRefresh: () => void;
   onOpenSources: () => void;
   onOpenEnv: () => void;
@@ -89,9 +91,11 @@ export function PluginDetail({
   workspace,
   workspaceName,
   refreshing,
+  toggling = false,
   onClose,
   onAction,
   onUninstall,
+  onToggle,
   onRefresh,
   onOpenSources,
   onOpenEnv,
@@ -123,7 +127,7 @@ export function PluginDetail({
           <Badge tone={pkg.installed ? "ok" : "muted"}>
             {pkg.installed ? "已安装" : "未安装"}
           </Badge>
-          <PluginHealthBadges pkg={pkg} check={check} config={config} />
+          <PluginHealthBadges pkg={pkg} check={check} />
         </>
       ),
     },
@@ -207,23 +211,17 @@ export function PluginDetail({
   }
   if (plugin?.runtime) meta.push({ label: "运行时", value: plugin.runtime });
   if (hasWorkspace) {
-    const workspaceSelected = Boolean(pkg.workspaceSelection || enabled);
-    const workspaceActive = pkg.workspaceSelection
-      ? pkg.workspaceSelection.enabled
-      : enabled;
     meta.push({
       label: "当前工作区",
       value: (
         <>
-          <span>{workspaceName || workspace}</span>
-          <Badge tone={workspaceSelected && workspaceActive ? "ok" : "muted"}>
-            {pkg.workspaceSelection
-              ? pkg.workspaceSelection.enabled
-                ? "已选择并启用"
-                : "已选择但未启用"
+          <span>{workspaceName || "当前工作区"}</span>
+          <Badge tone={enabled ? "ok" : "muted"}>
+            {!plugin
+              ? "未安装"
               : enabled
                 ? "已启用"
-                : "未选择"}
+                : "未启用"}
           </Badge>
           {pkg.workspaceSelection?.entry.version && (
             <span>工作区版本 {pkg.workspaceSelection.entry.version}</span>
@@ -286,8 +284,28 @@ export function PluginDetail({
         <>
           <Button variant="secondary" onClick={onClose}>关闭</Button>
           {plugin && (
+            <Button
+              variant="secondary"
+              disabled={toggling || !hasWorkspace || Boolean(problem)}
+              disabledReason={
+                !hasWorkspace
+                  ? "请先选择工作区"
+                  : problem
+                    ? "插件安装异常，无法切换启用状态"
+                    : undefined
+              }
+              onClick={onToggle}
+            >
+              {toggling
+                ? "正在处理…"
+                : enabled
+                  ? "在当前工作区停用"
+                  : "在当前工作区启用"}
+            </Button>
+          )}
+          {plugin && (
             <Button variant="danger" onClick={onUninstall}>
-              本机卸载
+              从当前工作区移除
             </Button>
           )}
           {pkg.workspaceSelection && hasWorkspace && (
@@ -295,7 +313,7 @@ export function PluginDetail({
               variant="secondary"
               onClick={() => onAction("remove")}
             >
-              从工作区移除
+              解除目录选择
             </Button>
           )}
           {primaryAction && (
@@ -437,12 +455,12 @@ export function PluginDetail({
         </DetailSection>
 
         <DetailSection
-          title={hasWorkspace ? "当前工作区配置" : "配置需求"}
+          title="当前工作区配置"
           aside={configAside}
         >
           {!plugin ? (
             <p className="catalog-muted">
-              安装并启用到工作区后，检查当前工作区的环境变量与插件设置状态。
+              在当前工作区安装并启用后，检查该工作区的环境变量与插件设置状态。
             </p>
           ) : !config?.hasRequirements
             && !canConfigure
@@ -455,7 +473,7 @@ export function PluginDetail({
               {!canConfigure && (config?.hasRequirements || settingsFields.length > 0) && (
                 <p className="catalog-muted plugin-config-scope">
                   {hasWorkspace
-                    ? `当前工作区「${workspaceName || workspace}」`
+                    ? `当前工作区「${workspaceName || "当前工作区"}」`
                     : "请选择工作区以查看和编辑配置。"}
                 </p>
               )}

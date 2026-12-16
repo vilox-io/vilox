@@ -12,11 +12,15 @@ import {
   X,
 } from "lucide-react";
 import { useStudio } from "../../StudioContext";
-import type { HomeSessionSummary } from "./session";
-import type { HomeSessionsController, SessionStatusFilter } from "./useHomeSessions";
+import type {
+  HomeSessionListItem,
+  HomeSessionsController,
+  SessionStatusFilter,
+} from "./useHomeSessions";
 import {
   SESSION_STATUS_LABEL,
   UNASSIGNED_DEVICE_FILTER,
+  homeSessionKey,
   relativeTime,
   sessionListGroup,
   sessionStatusTone,
@@ -41,7 +45,7 @@ const GROUP_LABELS = {
 interface SessionGroup {
   key: "attention" | "active" | "done" | "results";
   label?: string;
-  items: HomeSessionSummary[];
+  items: HomeSessionListItem[];
 }
 
 /* 侧边栏的会话列表常驻在导航层：跑着会话时用户也会去看设备、运行、抓包，
@@ -57,8 +61,9 @@ export function SidebarSessions({ controller, floating, onSelect }: {
     sessions,
     resultState,
     sessionId,
+    sessionWorkspaceId,
     openingId,
-    busySessionId,
+    busySessionKey,
     query,
     statusFilter,
     deviceFilter,
@@ -67,29 +72,27 @@ export function SidebarSessions({ controller, floating, onSelect }: {
     deviceOptions,
   } = controller;
   const [filtersOpen, setFiltersOpen] = useState(false);
-  const [editingId, setEditingId] = useState("");
+  const [editing, setEditing] = useState<{
+    key: string;
+    id: string;
+    workspaceId: string;
+  } | null>(null);
   const [draftTitle, setDraftTitle] = useState("");
 
   useEffect(() => {
-    setEditingId("");
-    setDraftTitle("");
-  }, [studio.workspace]);
-
-  useEffect(() => {
-    if (!editingId) return;
-    if (!sessions.some(session => session.id === editingId)) {
-      setEditingId("");
+    if (!editing) return;
+    if (!sessions.some(session => homeSessionKey(session) === editing.key)) {
+      setEditing(null);
       setDraftTitle("");
     }
-  }, [editingId, sessions]);
+  }, [editing, sessions]);
 
-  function openSession(id: string) {
+  function openSession(session: HomeSessionListItem) {
     if (openingId) return;
-    // navigate() first so a session opened from another page lands on home;
-    // when already on home it is a no-op. The actual attach happens in Home
-    // through the shared sessionId it watches.
-    studio.navigate("overview");
-    controller.setSessionId(id);
+    // Route to the session's owning storage scope so Home loads detail with
+    // the same workspaceId the list row came from.
+    studio.navigate("overview", { workspaceId: session.workspaceId });
+    controller.setSessionId(session.id, undefined, session.workspaceId);
     onSelect();
   }
 
@@ -99,26 +102,30 @@ export function SidebarSessions({ controller, floating, onSelect }: {
     onSelect();
   }
 
-  function beginRename(session: HomeSessionSummary) {
-    if (busySessionId) return;
-    setEditingId(session.id);
+  function beginRename(session: HomeSessionListItem) {
+    if (busySessionKey) return;
+    setEditing({
+      key: homeSessionKey(session),
+      id: session.id,
+      workspaceId: session.workspaceId,
+    });
     setDraftTitle(session.title);
   }
 
   function cancelRename() {
-    setEditingId("");
+    setEditing(null);
     setDraftTitle("");
   }
 
   async function submitRename() {
-    if (!editingId || busySessionId) return;
-    const saved = await controller.renameSession(editingId, draftTitle);
+    if (!editing || busySessionKey) return;
+    const saved = await controller.renameSession(editing.id, draftTitle, editing.workspaceId);
     if (saved) cancelRename();
   }
 
-  async function toggleArchive(session: HomeSessionSummary) {
-    if (busySessionId) return;
-    await controller.archiveSession(session.id, !showArchived);
+  async function toggleArchive(session: HomeSessionListItem) {
+    if (busySessionKey) return;
+    await controller.archiveSession(session.id, !showArchived, session.workspaceId);
   }
 
   const searching = query.trim().length > 0;
@@ -126,7 +133,7 @@ export function SidebarSessions({ controller, floating, onSelect }: {
   let groups: SessionGroup[] = [];
   if (sessions.length) {
     if (filtersOpen && !showArchived && !searching && statusFilter === "all") {
-      const buckets: Record<"attention" | "active" | "done", HomeSessionSummary[]> = {
+      const buckets: Record<"attention" | "active" | "done", HomeSessionListItem[]> = {
         attention: [],
         active: [],
         done: [],
@@ -169,12 +176,13 @@ export function SidebarSessions({ controller, floating, onSelect }: {
               ? "没有已归档的会话"
               : "还没有会话";
 
-  function renderSession(session: HomeSessionSummary) {
-    const busy = busySessionId === session.id;
-    if (editingId === session.id) {
+  function renderSession(session: HomeSessionListItem) {
+    const key = homeSessionKey(session);
+    const busy = busySessionKey === key;
+    if (editing?.key === key) {
       return (
         <form
-          key={session.id}
+          key={key}
           className="sidebar-session-item is-editing"
           role="listitem"
           onSubmit={event => {
@@ -226,15 +234,16 @@ export function SidebarSessions({ controller, floating, onSelect }: {
     }
 
     const tone = sessionStatusTone(session);
-    const selected = session.id === sessionId;
+    const selected = session.id === sessionId && session.workspaceId === sessionWorkspaceId;
     const deviceName = session.deviceId
-      ? studio.devices.find(item => item.deviceId === session.deviceId)?.name ?? session.deviceId
+      ? deviceOptions.find(item => item.id === session.deviceId)?.label ?? ""
       : "";
-    const match = controller.snippets[session.id];
+    const ownership = [session.appName, deviceName].filter(Boolean).join(" · ");
+    const match = controller.snippets[key];
     const snippet = match === session.title ? "" : match;
     return (
       <div
-        key={session.id}
+        key={key}
         role="listitem"
         className={[
           "sidebar-session-item",
@@ -245,10 +254,10 @@ export function SidebarSessions({ controller, floating, onSelect }: {
         <button
           type="button"
           className="sidebar-session-main"
-          title={session.title}
+          title={ownership ? `${session.title} · ${ownership}` : session.title}
           aria-current={selected ? "true" : undefined}
           disabled={busy}
-          onClick={() => openSession(session.id)}
+          onClick={() => openSession(session)}
         >
           <span className="sidebar-session-item-head">
             <span className={`sidebar-session-dot sidebar-session-dot--${tone}`} aria-hidden="true" />
@@ -261,7 +270,7 @@ export function SidebarSessions({ controller, floating, onSelect }: {
           </span>
           <span className="sidebar-session-item-meta">
             <span>{SESSION_STATUS_LABEL[tone]}</span>
-            {deviceName && <span className="sidebar-session-device" title={deviceName}>{deviceName}</span>}
+            {ownership && <span className="sidebar-session-device" title={ownership}>{ownership}</span>}
             <span className="sidebar-session-time">{relativeTime(session.updatedAt)}</span>
           </span>
           {snippet && <span className="sidebar-session-snippet">{snippet}</span>}
@@ -270,9 +279,9 @@ export function SidebarSessions({ controller, floating, onSelect }: {
           <button
             type="button"
             className="sidebar-session-icon"
-            disabled={Boolean(busySessionId)}
+            disabled={Boolean(busySessionKey)}
             title="重命名"
-            aria-label={`重命名会话 ${session.title}`}
+            aria-label={`重命名会话 ${session.title}${ownership ? `（${ownership}）` : ""}`}
             onClick={() => beginRename(session)}
           >
             <Pencil size={12} strokeWidth={1.75} aria-hidden="true" />
@@ -280,9 +289,9 @@ export function SidebarSessions({ controller, floating, onSelect }: {
           <button
             type="button"
             className="sidebar-session-icon"
-            disabled={Boolean(busySessionId)}
+            disabled={Boolean(busySessionKey)}
             title={showArchived ? "恢复到当前会话" : "归档"}
-            aria-label={`${showArchived ? "恢复" : "归档"}会话 ${session.title}`}
+            aria-label={`${showArchived ? "恢复" : "归档"}会话 ${session.title}${ownership ? `（${ownership}）` : ""}`}
             onClick={() => void toggleArchive(session)}
           >
             {busy

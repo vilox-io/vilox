@@ -14,9 +14,12 @@ import {
   type MarketPackageView,
   type MarketSource,
   type MarketSourceGroup,
-  type PluginConfigStatus,
 } from "./market";
-import { checkIssueReason, isEnabledInWorkspace, primaryPluginAction } from "./pluginView";
+import {
+  checkIssueReason,
+  isEnabledInWorkspace,
+  primaryPluginAction,
+} from "./pluginView";
 
 export function PluginEmptyPanel({
   icon,
@@ -45,8 +48,6 @@ export function PluginRow({
   pkg,
   sources,
   check,
-  config,
-  hasWorkspace,
   onDetail,
   onAction,
   onUninstall,
@@ -54,8 +55,6 @@ export function PluginRow({
   pkg: MarketPackageView;
   sources: MarketSource[];
   check?: MarketCheckResult;
-  config?: PluginConfigStatus;
-  hasWorkspace: boolean;
   onDetail: () => void;
   onAction: (action: MarketAction) => void;
   onUninstall?: () => void;
@@ -66,6 +65,7 @@ export function PluginRow({
   const problem = plugin?.problem?.trim() || checkIssueReason(check);
   const enabled = isEnabledInWorkspace(pkg);
   const primaryAction = primaryPluginAction(pkg, check);
+  const removable = pkg.installed && Boolean(pkg.workspaceSelection);
   return (
     <article
       className={[
@@ -87,8 +87,12 @@ export function PluginRow({
           ) : pkg.version ? (
             <Badge tone="muted">{pkg.version}</Badge>
           ) : null}
-          {pkg.installed && <Badge tone="ok">已安装</Badge>}
-          <PluginHealthBadges pkg={pkg} check={check} config={config} />
+          {pkg.installed && (
+            <Badge tone={enabled ? "ok" : "muted"}>
+              {enabled ? "当前工作区已启用" : "当前工作区未启用"}
+            </Badge>
+          )}
+          <PluginHealthBadges pkg={pkg} check={check} />
         </div>
         <p className="catalog-row-description">
           {pkg.description || "发布方未提供说明"}
@@ -106,37 +110,22 @@ export function PluginRow({
               <span>{sourceKindLabel(source.kind)}</span>
             </>
           )}
-          {hasWorkspace && (pkg.installed || pkg.workspaceSelection) && (
-            <>
-              <span className="catalog-dot" aria-hidden="true" />
-              <span>
-                {pkg.workspaceSelection
-                  ? pkg.workspaceSelection.enabled
-                    ? "当前工作区已启用"
-                    : "当前工作区未启用"
-                  : enabled
-                    ? "当前工作区已启用"
-                    : "当前工作区未选择"}
-                {pkg.workspaceSelection?.entry.version
-                  ? ` · 工作区 ${pkg.workspaceSelection.entry.version}`
-                  : ""}
-              </span>
-            </>
-          )}
+          <span className="catalog-dot" aria-hidden="true" />
+          <span>{capabilitySummary(pkg)}</span>
           {!pkg.installed && pkg.revision && (
             <>
               <span className="catalog-dot" aria-hidden="true" />
               <code title={pkg.revision}>{displayRevision(pkg.revision)}</code>
             </>
           )}
-          <span className="catalog-dot" aria-hidden="true" />
-          <span>{capabilitySummary(pkg)}</span>
         </div>
       </div>
       <div className="catalog-row-side">
-        {plugin && <PluginActions placement="page" pluginId={plugin.id} />}
+        {plugin && enabled && (
+          <PluginActions placement="page" pluginId={plugin.id} />
+        )}
         <Button variant="ghost" size="sm" onClick={onDetail}>详情</Button>
-        {pkg.installed && pkg.workspaceSelection && hasWorkspace && (
+        {removable && (
           <Button
             variant="ghost"
             size="sm"
@@ -147,18 +136,20 @@ export function PluginRow({
         )}
         {pkg.installed && plugin && onUninstall && (
           <Button variant="ghost" size="sm" onClick={onUninstall}>
-            本机卸载
+            卸载插件
           </Button>
         )}
         {primaryAction && (
           <Button
             variant="primary"
             size="sm"
-            disabled={!hasWorkspace}
-            disabledReason={!hasWorkspace ? "先选择工作区" : undefined}
             onClick={() => onAction(primaryAction)}
           >
-            {primaryAction === "upgrade" ? "更新" : pkg.installed ? "添加到工作区" : "安装"}
+            {primaryAction === "upgrade"
+              ? "更新"
+              : pkg.installed
+                ? "添加到工作区"
+                : "安装"}
           </Button>
         )}
       </div>
@@ -169,13 +160,11 @@ export function PluginRow({
 export function PluginSourceSection({
   group,
   sources,
-  hasWorkspace,
   onDetail,
   onAction,
 }: {
   group: MarketSourceGroup;
   sources: MarketSource[];
-  hasWorkspace: boolean;
   onDetail: (pkg: MarketPackageView) => void;
   onAction: (pkg: MarketPackageView, action: MarketAction) => void;
 }) {
@@ -217,7 +206,6 @@ export function PluginSourceSection({
             key={marketPackageKey(pkg.sourceId, pkg.id)}
             pkg={pkg}
             sources={sources}
-            hasWorkspace={hasWorkspace}
             onDetail={() => onDetail(pkg)}
             onAction={(action) => onAction(pkg, action)}
           />

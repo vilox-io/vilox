@@ -28,6 +28,7 @@ type CellJob struct {
 	Cell          *rundir.Cell
 	Definition    workersup.Definition
 	Test          workersup.ManifestTest
+	CaseAppID     string
 	CasePath      string
 	WorkspaceID   string
 	Device        contracts.Device
@@ -51,6 +52,7 @@ type cellRun struct {
 	workspace      contracts.Workspace
 	inputsRoot     string
 	appID          string
+	appErr         error
 	appPath        string
 	ensureCapture  func(context.Context) (string, error)
 	attemptID      string
@@ -73,15 +75,7 @@ type cellRun struct {
 }
 
 func (c *cellRun) workspaceSnapshot() WorkspaceSnapshot {
-	raw, err := json.Marshal(c.definition.Config["workspaceSnapshot"])
-	if err != nil {
-		return WorkspaceSnapshot{}
-	}
-	var snapshot WorkspaceSnapshot
-	if json.Unmarshal(raw, &snapshot) != nil {
-		return WorkspaceSnapshot{}
-	}
-	return snapshot
+	return definitionWorkspaceSnapshot(c.definition)
 }
 
 type mockRegistration struct {
@@ -113,10 +107,11 @@ func (o *Orchestrator) ExecuteCell(ctx context.Context, job CellJob) error {
 	if rundir.InputsSnapshotExists(job.Run.Dir()) {
 		inputsRoot = rundir.InputsWorkspaceRoot(job.Run.Dir())
 	}
+	appID, appErr := resolveRunApp(job.Definition, job.Device, job.CaseAppID)
 	c := &cellRun{
 		o: o, runID: job.Run.ID(), casePath: job.CasePath, workspaceID: workspace.WorkspaceID,
 		cell: job.Cell, definition: job.Definition, test: job.Test, device: job.Device,
-		provider: job.Provider, workspace: workspace, appID: frozenApp(job.Definition, job.Device.Platform, job.Device.Kind),
+		provider: job.Provider, workspace: workspace, appID: appID, appErr: appErr,
 		inputsRoot:    inputsRoot,
 		appPath:       job.Run.Plan().App.Path,
 		ensureCapture: job.EnsureCapture,
@@ -172,6 +167,9 @@ func (o *Orchestrator) ExecuteCell(ctx context.Context, job CellJob) error {
 
 	if c.appID == "" {
 		reason = "WORKSPACE_APP_NOT_DECLARED"
+		if c.appErr != nil {
+			reason = c.appErr.Error()
+		}
 		return nil
 	}
 	rules, err := networkRules(ctx, c.definition, c.test)
@@ -199,7 +197,7 @@ func (o *Orchestrator) ExecuteCell(ctx context.Context, job CellJob) error {
 	c.execution = execution
 	o.stepTraces.Store(attemptID, c)
 	result, executeErr := o.Workers.ExecuteAttempt(execution, c.definition, c.workspaceID, c.inputsRoot, c.test.TestID, attemptID,
-		c.device.DeviceID, c.device.Platform, c.device.Kind, timeout)
+		c.device.DeviceID, c.device.Platform, c.device.Kind, c.appID, timeout)
 	// A stopped worker can leave HTTP handlers finishing their last step.
 	// Close admission and wait for their writes before releasing evidence.
 	o.stepTraces.Delete(attemptID)
@@ -262,7 +260,7 @@ func (c *cellRun) prepare(ctx context.Context) error {
 	if mode == "" {
 		return nil
 	}
-	artifact := resetArtifact(c.definition, c.device, c.workspace.Root, c.appPath)
+	artifact := resetArtifact(c.definition, c.device, c.workspace.Root, c.appPath, c.appID)
 	if mode == "reinstall" && artifact == "" {
 		return errors.New("REINSTALL_ARTIFACT_REQUIRED")
 	}

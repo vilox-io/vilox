@@ -3,7 +3,14 @@ package webview
 import (
 	"context"
 	"errors"
+	"sort"
 )
+
+func sortBrowsers(browsers []*browserOwner) {
+	sort.Slice(browsers, func(i, j int) bool {
+		return browserKey(browsers[i].scope, browsers[i].device.DeviceID) < browserKey(browsers[j].scope, browsers[j].device.DeviceID)
+	})
+}
 
 // These lifecycle operations run with the browser owner locked.
 func closePage(page *pageOwner) error {
@@ -40,6 +47,8 @@ func (m *Manager) closeBrowser(browser *browserOwner) error {
 		return browser.closeErr
 	}
 	browser.closed = true
+	pages := browser.pages
+	browser.pages = nil
 	m.mu.Lock()
 	for id, binding := range m.bindings {
 		if binding.owner == browser {
@@ -47,9 +56,14 @@ func (m *Manager) closeBrowser(browser *browserOwner) error {
 		}
 	}
 	m.mu.Unlock()
+	pageKeys := make([]string, 0, len(pages))
+	for key := range pages {
+		pageKeys = append(pageKeys, key)
+	}
+	sort.Strings(pageKeys)
 	var failures []error
-	for _, page := range browser.pages {
-		if err := closePage(page); err != nil {
+	for _, key := range pageKeys {
+		if err := closePage(pages[key]); err != nil {
 			failures = append(failures, err)
 		}
 	}
@@ -60,18 +74,19 @@ func (m *Manager) closeBrowser(browser *browserOwner) error {
 	return browser.closeErr
 }
 
-// CloseAttempt retires that attempt's browsers, pages and owned forwards before
-// releasing its evidence pins. The caller first revokes/drains its operations
-// and commits every returned snapshot and tool receipt. Native Authority and
+// CloseAttempt retires that attempt's browsers, pages and adapter-owned
+// connections/forwards. The caller first revokes/drains its operations and
+// commits every returned snapshot and tool receipt. Native Authority and
 // manual-session ownership remain independent.
 func (m *Manager) CloseAttempt(ctx context.Context, workspace, attempt string) error {
 	if workspace == "" || attempt == "" {
 		return errors.New("WEBVIEW_ATTEMPT_REQUIRED")
 	}
+	key := attemptKey(workspace, attempt)
 	m.mu.Lock()
-	m.closedAttempts[attemptKey(workspace, attempt)] = true
+	m.closedAttempts[key] = true
 	pending := []<-chan struct{}{}
-	for _, opening := range m.openings {
+	for opening := range m.openingCalls {
 		if opening.scope.WorkspaceID == workspace && opening.scope.AttemptID == attempt {
 			pending = append(pending, opening.done)
 		}
@@ -88,6 +103,7 @@ func (m *Manager) CloseAttempt(ctx context.Context, workspace, attempt string) e
 		}
 	}
 	m.mu.Unlock()
+	sortBrowsers(browsers)
 	var failures []error
 	for _, browser := range browsers {
 		browser.mu.Lock()
@@ -103,6 +119,9 @@ func (m *Manager) CloseAttempt(ctx context.Context, workspace, attempt string) e
 		if binding.scope.WorkspaceID == workspace && binding.scope.AttemptID == attempt {
 			delete(m.bindings, id)
 		}
+	}
+	if len(failures) == 0 {
+		delete(m.closedAttempts, key)
 	}
 	m.mu.Unlock()
 	return errors.Join(failures...)

@@ -24,13 +24,14 @@ const maxProtocolBytes = 8 << 20
 // CDPPage is a serial, single-send protocol connection. A write error may be a
 // partial write and is therefore uncertain for a mutating command.
 type CDPPage struct {
-	mu       sync.Mutex
-	conn     *websocket.Conn
-	next     int
-	closed   bool
-	closeErr error
-	onClose  func()
-	frames   cdpFrames
+	mu        sync.Mutex
+	conn      *websocket.Conn
+	next      int
+	closed    bool
+	closeOnce sync.Once
+	closeErr  error
+	onClose   func()
+	frames    cdpFrames
 }
 
 func NewCDPPage(ctx context.Context, endpoint string) (*CDPPage, error) {
@@ -74,9 +75,22 @@ func (p *CDPPage) Call(ctx context.Context, method string, params map[string]any
 	return p.call(ctx, "", method, params, mutation)
 }
 
+func (p *CDPPage) closeConn() error {
+	p.closeOnce.Do(func() {
+		p.closeErr = p.conn.Close()
+	})
+	return p.closeErr
+}
+
 func (p *CDPPage) call(ctx context.Context, session string, method string, params map[string]any, mutation bool) (json.RawMessage, error) {
 	p.mu.Lock()
-	defer p.mu.Unlock()
+	var onClose func()
+	defer func() {
+		p.mu.Unlock()
+		if onClose != nil {
+			onClose()
+		}
+	}()
 	if p.closed || ctx.Err() != nil {
 		return nil, &DispatchError{Code: "WEBVIEW_PROTOCOL_CLOSED_BEFORE_SEND"}
 	}
@@ -87,7 +101,7 @@ func (p *CDPPage) call(ctx context.Context, session string, method string, param
 	deadline, _ := callCtx.Deadline()
 	_ = p.conn.SetWriteDeadline(deadline)
 	_ = p.conn.SetReadDeadline(deadline)
-	stop := context.AfterFunc(callCtx, func() { _ = p.conn.Close() })
+	stop := context.AfterFunc(callCtx, func() { _ = p.closeConn() })
 	defer stop()
 	request := map[string]any{"id": id, "method": method, "params": params}
 	if session != "" {
@@ -95,15 +109,31 @@ func (p *CDPPage) call(ctx context.Context, session string, method string, param
 	}
 	if err := p.conn.WriteJSON(request); err != nil {
 		p.closed = true
-		_ = p.conn.Close()
-		return nil, &DispatchError{Sent: mutation, Code: "WEBVIEW_PROTOCOL_WRITE_FAILED", Cause: err}
+		closeErr := p.closeConn()
+		if closeErr == nil {
+			onClose = p.onClose
+			p.onClose = nil
+		}
+		cause := error(err)
+		if closeErr != nil {
+			cause = errors.Join(err, closeErr)
+		}
+		return nil, &DispatchError{Sent: mutation, Code: "WEBVIEW_PROTOCOL_WRITE_FAILED", Cause: cause}
 	}
 	for {
 		_, body, err := p.conn.ReadMessage()
 		if err != nil {
 			p.closed = true
-			_ = p.conn.Close()
-			return nil, &DispatchError{Sent: mutation, Code: "WEBVIEW_PROTOCOL_REPLY_UNAVAILABLE", Cause: err}
+			closeErr := p.closeConn()
+			if closeErr == nil {
+				onClose = p.onClose
+				p.onClose = nil
+			}
+			cause := error(err)
+			if closeErr != nil {
+				cause = errors.Join(err, closeErr)
+			}
+			return nil, &DispatchError{Sent: mutation, Code: "WEBVIEW_PROTOCOL_REPLY_UNAVAILABLE", Cause: cause}
 		}
 		var message struct {
 			ID        int             `json:"id"`
@@ -129,11 +159,9 @@ func (p *CDPPage) call(ctx context.Context, session string, method string, param
 
 func (p *CDPPage) Close() error {
 	p.mu.Lock()
-	if !p.closed {
-		p.closed = true
-		p.closeErr = p.conn.Close()
-	}
-	callback, err := p.onClose, p.closeErr
+	p.closed = true
+	err := p.closeConn()
+	callback := p.onClose
 	if err == nil {
 		p.onClose = nil
 	}
@@ -253,13 +281,17 @@ func (b *CDPBrowser) attach(ctx context.Context, entries []cdpTarget, id string)
 				return nil, err
 			}
 			b.mu.Lock()
-			defer b.mu.Unlock()
 			if b.closed {
-				page.Close()
+				b.mu.Unlock()
+				closeErr := page.Close()
+				if closeErr != nil {
+					return nil, errors.Join(errors.New("WEBVIEW_BROWSER_CLOSED"), closeErr)
+				}
 				return nil, errors.New("WEBVIEW_BROWSER_CLOSED")
 			}
 			page.onClose = func() { b.mu.Lock(); delete(b.pages, page); b.mu.Unlock() }
 			b.pages[page] = struct{}{}
+			b.mu.Unlock()
 			return page, nil
 		}
 	}
@@ -279,6 +311,7 @@ func (b *CDPBrowser) Close() error {
 	for page := range b.pages {
 		pages = append(pages, page)
 	}
+	b.pages = nil
 	b.mu.Unlock()
 	var failures []error
 	for _, page := range pages {
@@ -287,14 +320,17 @@ func (b *CDPBrowser) Close() error {
 		}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	if err := b.closeRoute(ctx); err != nil {
-		failures = append(failures, err)
+	routeErr := b.closeRoute(ctx)
+	cancel()
+	if routeErr != nil {
+		failures = append(failures, routeErr)
 	}
+	var closeErr error
 	if len(failures) > 0 {
-		b.mu.Lock()
-		b.closeErr = fmt.Errorf("WEBVIEW_CLOSE_FAILED: %w", errors.Join(failures...))
-		b.mu.Unlock()
+		closeErr = fmt.Errorf("WEBVIEW_CLOSE_FAILED: %w", errors.Join(failures...))
 	}
-	return b.closeErr
+	b.mu.Lock()
+	b.closeErr = closeErr
+	b.mu.Unlock()
+	return closeErr
 }

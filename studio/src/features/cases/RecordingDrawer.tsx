@@ -2,9 +2,10 @@ import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } f
 import { ArrowLeft, CircleDot, Home, Keyboard, Square } from "lucide-react";
 import { Button, Drawer, Field, toast } from "../../ui";
 import {
+  applyCaseRecordingEvent,
   startCaseRecording,
   stopCaseRecording,
-  watchCaseRecording,
+  useCaseRecordings,
   type CaseRecordingState,
 } from "../../recording-client";
 import { actOnDevice } from "../device/contracts";
@@ -36,12 +37,21 @@ export function RecordingDrawer({
 }) {
   const [deviceId, setDeviceId] = useState(devices[0]?.deviceId ?? "");
   const [selectedStep, setSelectedStep] = useState<number>();
-  const [recordingId, setRecordingId] = useState("");
-  const [state, setState] = useState<CaseRecordingState>("recording");
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [screenSize, setScreenSize] = useState<[number, number]>([0, 0]);
+  const recordings = useCaseRecordings();
+  const pathRecordings = recordings.filter(item =>
+    item.workspaceId === workspace
+    && item.path === path
+  );
+  const recording = pathRecordings.find(item => item.deviceId === deviceId) ?? pathRecordings[0];
+  const activeDeviceId = recording?.deviceId ?? deviceId;
+  const recordingId = recording?.recordingId ?? "";
+  const state: CaseRecordingState = recording?.state ?? "recording";
+  const stopping = Boolean(recording?.stopping);
+  const errorText = error || recording?.error || (state === "failed" ? "前缀步骤执行失败" : "");
   const fromStep = selectedStep ?? steps.at(-1)?.index;
   const startDisabledReason = !online
     ? "引擎未连接"
@@ -51,6 +61,11 @@ export function RecordingDrawer({
         ? "用例没有可补录的线性操作"
         : undefined;
   const stage = useRef<HTMLDivElement>(null);
+  const mounted = useRef(true);
+  const openRef = useRef(open);
+  const contextRef = useRef({ workspace, path });
+  const actionsEnabled = useRef(false);
+  const ownedRecording = useRef<{ workspaceId: string; recordingId: string; path: string } | null>(null);
   const gesture = useRef<{
     pointerId: number;
     startX: number;
@@ -58,21 +73,27 @@ export function RecordingDrawer({
     startedAt: number;
     point: { x: number; y: number };
   } | undefined>(undefined);
+  openRef.current = open;
+  contextRef.current = { workspace, path };
+  actionsEnabled.current = Boolean(recordingId && !busy && !stopping && state === "recording");
 
   function close() {
-    if (recordingId) void stop();
+    if (recording) void stop();
     else onClose();
   }
 
   useEffect(() => {
     if (!open) return;
     setSelectedStep(undefined);
-    setRecordingId("");
-    setState("recording");
     setText("");
     setError("");
     setScreenSize([0, 0]);
   }, [open]);
+
+  useEffect(() => {
+    if (!open || !recording || busy) return;
+    setDeviceId(recording.deviceId);
+  }, [open, recording?.recordingId, recording?.deviceId, busy]);
 
   useEffect(() => {
     if (!open || recordingId || busy) return;
@@ -82,63 +103,89 @@ export function RecordingDrawer({
   }, [open, devices, recordingId, busy]);
 
   useEffect(() => {
-    if (!open || !recordingId) return;
-    let active = true;
-    const dispose = watchCaseRecording(recordingId, update => {
-      if (!active) return;
-      setState(update.state);
-      if (update.state === "failed") setError(update.error ?? "前缀步骤执行失败");
-    }, subscribeEngineEvents);
+    return subscribeEngineEvents(applyCaseRecordingEvent);
+  }, [subscribeEngineEvents]);
+
+  useEffect(() => {
+    const owned = ownedRecording.current;
+    if (!owned) return;
+    if (open && owned.workspaceId === workspace && owned.path === path) return;
+    ownedRecording.current = null;
+    gesture.current = undefined;
+    void stopCaseRecording(owned.workspaceId, owned.recordingId).catch(() => {});
+  }, [open, workspace, path]);
+
+  useEffect(() => {
+    mounted.current = true;
     return () => {
-      active = false;
-      dispose();
+      mounted.current = false;
+      const owned = ownedRecording.current;
+      ownedRecording.current = null;
+      gesture.current = undefined;
+      if (owned) void stopCaseRecording(owned.workspaceId, owned.recordingId).catch(() => {});
     };
-  }, [open, recordingId, subscribeEngineEvents]);
+  }, []);
 
   async function start() {
     if (!deviceId || busy || !online || fromStep === undefined) return;
+    const targetWorkspace = workspace;
+    const targetPath = path;
+    const targetDeviceId = deviceId;
+    actionsEnabled.current = false;
     setBusy(true);
     setError("");
     try {
-      const result = await startCaseRecording(workspace, {
-        deviceId,
-        path,
+      const result = await startCaseRecording(targetWorkspace, {
+        deviceId: targetDeviceId,
+        path: targetPath,
         fromStep,
       });
-      setRecordingId(result.recordingId);
-      setState(result.state);
+      const context = contextRef.current;
+      if (!mounted.current || !openRef.current
+        || context.workspace !== targetWorkspace || context.path !== targetPath) {
+        void stopCaseRecording(targetWorkspace, result.recordingId).catch(() => {});
+        return;
+      }
+      ownedRecording.current = {
+        workspaceId: targetWorkspace,
+        recordingId: result.recordingId,
+        path: targetPath,
+      };
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "开始录制失败");
+      if (mounted.current) setError(cause instanceof Error ? cause.message : "开始录制失败");
     } finally {
-      setBusy(false);
+      if (mounted.current) setBusy(false);
     }
   }
 
   async function stop() {
-    if (!recordingId || busy) return;
+    if (!recording || busy || recording.stopping) return;
+    actionsEnabled.current = false;
+    gesture.current = undefined;
     setBusy(true);
     setError("");
     try {
-      const result = await stopCaseRecording(workspace, recordingId);
-      setRecordingId("");
+      const result = await stopCaseRecording(recording.workspaceId, recording.recordingId);
+      if (ownedRecording.current?.recordingId === recording.recordingId) ownedRecording.current = null;
+      if (!mounted.current) return;
       onFinished(result.path);
       onClose();
       if (result.skipped.length) {
         toast(`${result.skipped.length} 个操作未录成代码：${result.skipped.map(item => `${item.action}（${item.reason}）`).join("、")}`, "info");
       }
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "结束录制失败");
+      if (mounted.current) setError(cause instanceof Error ? cause.message : "结束录制失败");
     } finally {
-      setBusy(false);
+      if (mounted.current) setBusy(false);
     }
   }
 
   async function act(action: Record<string, unknown>) {
-    if (!recordingId || busy || state !== "recording") return;
+    if (!actionsEnabled.current || !recordingId) return;
     setBusy(true);
     setError("");
     try {
-      await actOnDevice(workspace, deviceId, action);
+      await actOnDevice(workspace, activeDeviceId, action);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "设备操作失败");
     } finally {
@@ -154,7 +201,7 @@ export function RecordingDrawer({
   }
 
   function pointerDown(event: ReactPointerEvent<HTMLDivElement>) {
-    if (event.button !== 0) return;
+    if (event.button !== 0 || !actionsEnabled.current) return;
     const point = pointFromEvent(event.clientX, event.clientY);
     if (!point) return;
     event.preventDefault();
@@ -206,9 +253,9 @@ export function RecordingDrawer({
       footer={
         <>
           <span className="case-footer-hint">{path}</span>
-          <Button variant="secondary" onClick={close} disabled={busy}>关闭</Button>
+          <Button variant="secondary" onClick={close} disabled={busy || stopping}>关闭</Button>
           {recordingId
-            ? <Button variant="primary" icon={<Square size={16} strokeWidth={1.75} />} disabled={busy || state === "preparing"} disabledReason={state === "preparing" ? "前缀步骤执行中" : undefined} onClick={() => void stop()}>{busy ? "保存中…" : state === "preparing" ? "准备中…" : "结束并保存"}</Button>
+            ? <Button variant="primary" icon={<Square size={16} strokeWidth={1.75} />} disabled={busy || stopping} disabledReason={stopping ? "正在停止录制" : undefined} onClick={() => void stop()}>{stopping ? "正在停止…" : busy ? "处理中…" : state === "preparing" ? "停止回放" : "结束并保存"}</Button>
             : <Button variant="primary" icon={<CircleDot size={16} strokeWidth={1.75} />} disabled={busy} disabledReason={startDisabledReason} onClick={() => void start()}>{busy ? "开始中…" : "开始录制"}</Button>}
         </>
       }
@@ -216,7 +263,7 @@ export function RecordingDrawer({
       <div className="case-drawer-stack">
         {devices.length ? (
           <Field label="设备">
-            <select value={deviceId} disabled={Boolean(recordingId) || busy} onChange={event => setDeviceId(event.target.value)}>
+            <select value={activeDeviceId} disabled={Boolean(recordingId) || busy || stopping} onChange={event => setDeviceId(event.target.value)}>
               {devices.map(device => <option key={device.deviceId} value={device.deviceId}>{deviceName(device)}</option>)}
             </select>
           </Field>
@@ -234,9 +281,9 @@ export function RecordingDrawer({
         ) : (
           <p className="case-muted-line">用例没有可补录的线性操作。</p>
         ))}
-        {error && <p className="case-error-text" role="alert">{error}</p>}
+        {errorText && <p className="case-error-text" role="alert">{errorText}</p>}
         {recordingId && state === "preparing" && (
-          <p className="case-muted-line">正在执行前缀步骤，完成后自动开始录制。</p>
+          <p className="case-muted-line">正在执行前缀步骤，完成后自动开始录制；也可以停止回放并保存。</p>
         )}
         {recordingId && (
           <>
@@ -252,21 +299,22 @@ export function RecordingDrawer({
                 onPointerCancel={() => { gesture.current = undefined; }}
               >
                 <Preview
-                  key={`${workspace}:${deviceId}:${recordingId}`}
+                  key={`${workspace}:${activeDeviceId}:${recordingId}`}
                   workspace={workspace}
-                  deviceId={deviceId}
+                  deviceId={activeDeviceId}
                   onGeometry={(width, height) => setScreenSize([width, height])}
                 />
               </div>
             </div>
             <div className="case-record-controls">
-              <Button size="sm" variant="secondary" icon={<ArrowLeft size={16} strokeWidth={1.75} />} disabled={busy || state !== "recording"} onClick={() => void act({ action: "back" })}>返回</Button>
-              <Button size="sm" variant="secondary" icon={<Home size={16} strokeWidth={1.75} />} disabled={busy || state !== "recording"} onClick={() => void act({ action: "home" })}>主屏</Button>
+              <Button size="sm" variant="secondary" icon={<ArrowLeft size={16} strokeWidth={1.75} />} disabled={busy || stopping || state !== "recording"} onClick={() => void act({ action: "back" })}>返回</Button>
+              <Button size="sm" variant="secondary" icon={<Home size={16} strokeWidth={1.75} />} disabled={busy || stopping || state !== "recording"} onClick={() => void act({ action: "home" })}>主屏</Button>
             </div>
             <div className="case-record-text">
               <input
                 value={text}
                 placeholder="输入文本"
+                disabled={busy || stopping || state !== "recording"}
                 onChange={event => setText(event.target.value)}
                 onKeyDown={event => {
                   if (event.key !== "Enter" || !text.trim()) return;
@@ -279,7 +327,7 @@ export function RecordingDrawer({
                 size="sm"
                 variant="secondary"
                 icon={<Keyboard size={16} strokeWidth={1.75} />}
-                disabled={busy || state !== "recording" || !text.trim()}
+                disabled={busy || stopping || state !== "recording" || !text.trim()}
                 onClick={() => {
                   void act({ action: "type", text });
                   setText("");

@@ -6,7 +6,6 @@ import type {
   EnvVarStatus,
   InstalledPlugin,
   PluginSettingValue,
-  Workspace,
 } from "../generated/protocol";
 import {
   Button,
@@ -18,10 +17,10 @@ import {
   loadMarket,
   planBlockers,
   planMarketPackage,
-  uninstallLocalPlugin,
+  setPluginEnabled,
+  uninstallWorkspacePlugin,
   type MarketAction,
   type MarketCheckResult,
-  type MarketLoadResult,
   type MarketSourceProblem,
 } from "./plugins/api";
 import { PluginBrowser } from "./plugins/PluginBrowser";
@@ -40,23 +39,25 @@ import {
   installedPluginPackage,
   marketPackageKey,
   pluginConfigStatus,
-  workspaceEnabledPluginIds,
+  workspacePluginSelections,
   type MarketData,
   type MarketPackageView,
   type PluginConfigStatus,
-  type WorkspacePluginSelection,
 } from "./plugins/market";
 import {
   emptyMarketData,
-  localUninstallError,
   messageOf,
   pluginCheck,
-  workspacePluginNotice,
+  pluginRemoveError,
 } from "./plugins/pluginView";
 import "../styles/catalog.css";
 import "./plugins/plugins-market.css";
 
-const EMPTY_WORKSPACE_SELECTIONS = new Map<string, WorkspacePluginSelection>();
+function checkPriority(status: MarketCheckResult["status"]) {
+  if (status === "update") return 3;
+  if (status === "unreadable" || status === "removed") return 2;
+  return 1;
+}
 
 export function PluginCenter() {
   const {
@@ -69,16 +70,13 @@ export function PluginCenter() {
   } = useStudio();
   const workspaceRef = useRef(workspace);
   workspaceRef.current = workspace;
+  const workspaceName = workspaceInfo?.name?.trim() || "";
+
   const [data, setData] = useState<MarketData>(emptyMarketData);
   const [plugins, setPlugins] = useState<InstalledPlugin[]>([]);
-  const [loadedWorkspace, setLoadedWorkspace] = useState<Workspace>();
-  const [workspaceSelections, setWorkspaceSelections] = useState<
-    Map<string, WorkspacePluginSelection>
-  >(new Map());
   const [checks, setChecks] = useState<MarketCheckResult[]>([]);
   const [sourceProblems, setSourceProblems] = useState<MarketSourceProblem[]>([]);
-  const [workspacePluginError, setWorkspacePluginError] =
-    useState<MarketLoadResult["workspacePluginError"]>();
+  const [checkError, setCheckError] = useState("");
   const [envStatus, setEnvStatus] = useState<Record<string, EnvVarStatus>>();
   const [settingsStatus, setSettingsStatus] = useState<
     Record<string, PluginSettingValue[]>
@@ -89,33 +87,51 @@ export function PluginCenter() {
   const [planDraft, setPlanDraft] = useState<PlanDialogState | null>(null);
   const [uninstallDraft, setUninstallDraft] =
     useState<UninstallDialogState | null>(null);
+  const [togglingId, setTogglingId] = useState("");
+
   const loadSeq = useRef(0);
   const planSeq = useRef(0);
   const uninstallSeq = useRef(0);
+  const toggleSeq = useRef(0);
 
   async function load() {
     const targetWorkspace = workspaceRef.current;
+    if (!targetWorkspace) {
+      setLoading(false);
+      return;
+    }
     const request = ++loadSeq.current;
     setLoading(true);
     setError("");
-    setSourceProblems([]);
-    setWorkspacePluginError(undefined);
     try {
       const result = await loadMarket(targetWorkspace);
-      if (request !== loadSeq.current) return;
+      if (
+        request !== loadSeq.current
+        || workspaceRef.current !== targetWorkspace
+      ) {
+        return;
+      }
       setData(result.data);
       setPlugins(result.plugins);
-      setLoadedWorkspace(result.workspace);
-      setWorkspaceSelections(result.workspaceSelections);
       setChecks(result.checks);
       setSourceProblems(result.problems);
-      setWorkspacePluginError(result.workspacePluginError);
+      setCheckError(result.checkError ?? "");
       setEnvStatus(result.envStatus);
       setSettingsStatus(result.settingsStatus);
     } catch (reason) {
-      if (request === loadSeq.current) setError(messageOf(reason));
+      if (
+        request === loadSeq.current
+        && workspaceRef.current === targetWorkspace
+      ) {
+        setError(messageOf(reason));
+      }
     } finally {
-      if (request === loadSeq.current) setLoading(false);
+      if (
+        request === loadSeq.current
+        && workspaceRef.current === targetWorkspace
+      ) {
+        setLoading(false);
+      }
     }
   }
 
@@ -123,20 +139,20 @@ export function PluginCenter() {
     loadSeq.current++;
     planSeq.current++;
     uninstallSeq.current++;
+    toggleSeq.current++;
+    setData(emptyMarketData());
     setPlugins([]);
-    setLoadedWorkspace(undefined);
-    setWorkspaceSelections(new Map());
     setChecks([]);
     setSourceProblems([]);
-    setWorkspacePluginError(undefined);
+    setCheckError("");
     setEnvStatus(undefined);
     setSettingsStatus({});
     setDetailKey("");
     setPlanDraft(null);
     setUninstallDraft(null);
+    setTogglingId("");
     setError("");
-    if (!online) {
-      setData(emptyMarketData());
+    if (!online || !workspace) {
       setLoading(false);
       return;
     }
@@ -145,20 +161,9 @@ export function PluginCenter() {
       loadSeq.current++;
       planSeq.current++;
       uninstallSeq.current++;
+      toggleSeq.current++;
     };
   }, [online, workspace]);
-
-  const currentWorkspace =
-    loadedWorkspace?.workspaceId === workspace ? loadedWorkspace : workspaceInfo;
-  const activeWorkspaceSelections =
-    loadedWorkspace?.workspaceId === workspace
-      ? workspaceSelections
-      : EMPTY_WORKSPACE_SELECTIONS;
-  const enabled = useMemo(
-    () => workspaceEnabledPluginIds(currentWorkspace),
-    [currentWorkspace],
-  );
-  const workspaceName = currentWorkspace?.name ?? workspaceInfo?.name;
 
   const configByPlugin = useMemo(() => {
     const result = new Map<string, PluginConfigStatus>();
@@ -174,49 +179,67 @@ export function PluginCenter() {
   const checksByPlugin = useMemo(() => {
     const result = new Map<string, MarketCheckResult>();
     for (const check of checks) {
-      if (!result.has(check.pluginId)) result.set(check.pluginId, check);
+      const current = result.get(check.pluginId);
+      if (!current || checkPriority(check.status) > checkPriority(current.status)) {
+        result.set(check.pluginId, check);
+      }
     }
     return result;
   }, [checks]);
 
-  const packages = useMemo(
-    () =>
-      data.packages.map((pkg) =>
-        installedPackageView(
-          pkg,
-          plugins,
-          enabled,
-          activeWorkspaceSelections,
-        ),
-      ),
-    [data.packages, plugins, enabled, activeWorkspaceSelections],
+  const selections = useMemo(
+    () => workspacePluginSelections(workspaceInfo, plugins),
+    [workspaceInfo, plugins],
   );
+
+  const packages = useMemo(
+    () => data.packages.map((pkg) =>
+      installedPackageView(
+        pkg,
+        plugins,
+        workspaceInfo,
+        envStatus,
+        settingsStatus,
+      )
+    ),
+    [data.packages, plugins, workspaceInfo, envStatus, settingsStatus],
+  );
+
   const installed = useMemo(() => {
-    const byId = new Map<string, MarketPackageView>();
+    const byId = new Map<string, MarketPackageView[]>();
     for (const pkg of packages) {
       if (!pkg.installedPlugin) continue;
-      const selectedSource = pkg.workspaceSelection?.entry.sourceId;
-      if (selectedSource && pkg.sourceId !== selectedSource) continue;
-      if (!byId.has(pkg.id)) byId.set(pkg.id, pkg);
+      const rows = byId.get(pkg.installedPlugin.id) ?? [];
+      rows.push(pkg);
+      byId.set(pkg.installedPlugin.id, rows);
     }
     return plugins.map((plugin) => {
-      const existing = byId.get(plugin.id);
+      const check = checksByPlugin.get(plugin.id);
+      const rows = byId.get(plugin.id) ?? [];
+      const existing =
+        (check
+          ? rows.find((pkg) => pkg.sourceId === check.entry.sourceId)
+          : undefined)
+        ?? rows[0];
       if (existing) return existing;
-      const selection = activeWorkspaceSelections.get(plugin.id);
       return installedPluginPackage(
         plugin,
-        enabled.has(plugin.id),
-        checksByPlugin.get(plugin.id)?.entry ?? selection?.entry,
-        selection,
+        workspaceInfo,
+        envStatus,
+        settingsStatus,
+        check?.entry ?? selections.get(plugin.id)?.entry,
       );
     });
   }, [
     packages,
     plugins,
-    enabled,
     checksByPlugin,
-    activeWorkspaceSelections,
+    workspaceInfo,
+    envStatus,
+    settingsStatus,
+    selections,
   ]);
+
   const detail = [...packages, ...installed].find(
     (pkg) => marketPackageKey(pkg.sourceId, pkg.id) === detailKey,
   );
@@ -244,32 +267,47 @@ export function PluginCenter() {
     });
     try {
       const plan = await planMarketPackage(targetWorkspace, entry, action);
-      if (seq !== planSeq.current || workspaceRef.current !== targetWorkspace) {
+      if (
+        seq !== planSeq.current
+        || workspaceRef.current !== targetWorkspace
+      ) {
         return;
       }
       setPlanDraft((current) =>
-        current?.loading ? { ...current, loading: false, plan } : current,
+        current && current.workspaceId === targetWorkspace
+          ? { ...current, loading: false, plan }
+          : current
       );
     } catch (reason) {
-      if (seq !== planSeq.current || workspaceRef.current !== targetWorkspace) {
+      if (
+        seq !== planSeq.current
+        || workspaceRef.current !== targetWorkspace
+      ) {
         return;
       }
       setPlanDraft((current) =>
         current
           ? { ...current, loading: false, error: messageOf(reason) }
-          : current,
+          : current
       );
     }
   }
 
   function openPlan(pkg: MarketPackageView, action: MarketAction) {
+    const targetWorkspace = workspaceRef.current;
+    if (!targetWorkspace) {
+      setError("请先选择工作区。");
+      return;
+    }
     const entry = action === "remove"
       ? pkg.workspaceSelection?.entry
       : entryForPackage(pkg);
     if (!entry) {
-      if (action === "remove") {
-        setError("当前工作区没有可精确移除的插件选择，请刷新后重试。");
-      }
+      setError(
+        action === "remove"
+          ? "当前工作区没有可精确移除的插件选择，请刷新后重试。"
+          : "目录条目缺少可安装修订，请刷新后重试。",
+      );
       return;
     }
     setDetailKey("");
@@ -284,10 +322,10 @@ export function PluginCenter() {
 
   async function confirmPlan() {
     if (!planDraft?.plan || planDraft.loading || planDraft.applying) return;
-    const targetWorkspace = workspaceRef.current;
+    const targetWorkspace = planDraft.workspaceId;
     if (
       !targetWorkspace
-      || planDraft.workspaceId !== targetWorkspace
+      || workspaceRef.current !== targetWorkspace
       || planBlockers(planDraft.plan).length > 0
     ) {
       return;
@@ -295,7 +333,7 @@ export function PluginCenter() {
     const seq = planSeq.current;
     const { pkg, action, plan } = planDraft;
     setPlanDraft((current) =>
-      current ? { ...current, applying: true, error: "" } : current,
+      current ? { ...current, applying: true, error: "" } : current
     );
     try {
       await applyMarketPlan(targetWorkspace, pkg.id, plan, action);
@@ -304,22 +342,27 @@ export function PluginCenter() {
         setPlanDraft((current) =>
           current
             ? { ...current, applying: false, error: messageOf(reason) }
-            : current,
+            : current
         );
       }
       return;
     }
-    if (seq !== planSeq.current || workspaceRef.current !== targetWorkspace) {
+    if (
+      seq !== planSeq.current
+      || workspaceRef.current !== targetWorkspace
+    ) {
       return;
     }
     planSeq.current++;
     setPlanDraft(null);
     toast(
       action === "remove"
-        ? "已从工作区移除"
+        ? "已解除当前工作区的插件选择"
         : action === "upgrade"
-          ? "插件已更新"
-          : pkg.installed ? "已添加到工作区" : "插件已安装",
+          ? "插件已在当前工作区更新"
+          : pkg.installed
+            ? "已添加到当前工作区"
+            : "插件已安装到当前工作区",
       "ok",
     );
     let refreshError = "";
@@ -332,6 +375,59 @@ export function PluginCenter() {
     await load();
     if (refreshError) {
       setError((current) => current || refreshError);
+    }
+  }
+
+  async function togglePlugin(pkg: MarketPackageView) {
+    const plugin = pkg.installedPlugin;
+    const targetWorkspace = workspaceRef.current;
+    if (!plugin || !targetWorkspace || togglingId) return;
+    const seq = ++toggleSeq.current;
+    setTogglingId(plugin.id);
+    setError("");
+    try {
+      await setPluginEnabled(
+        targetWorkspace,
+        plugin.id,
+        !pkg.workspaceEnabled,
+      );
+      if (
+        seq !== toggleSeq.current
+        || workspaceRef.current !== targetWorkspace
+      ) {
+        return;
+      }
+      toast(
+        pkg.workspaceEnabled
+          ? "已在当前工作区停用插件"
+          : "已在当前工作区启用插件",
+        "ok",
+      );
+      let refreshError = "";
+      try {
+        await refreshWorkspaces();
+      } catch (reason) {
+        refreshError = messageOf(reason);
+      }
+      if (
+        seq !== toggleSeq.current
+        || workspaceRef.current !== targetWorkspace
+      ) {
+        return;
+      }
+      await load();
+      if (refreshError) {
+        setError((current) => current || refreshError);
+      }
+    } catch (reason) {
+      if (
+        seq === toggleSeq.current
+        && workspaceRef.current === targetWorkspace
+      ) {
+        setError(messageOf(reason));
+      }
+    } finally {
+      if (seq === toggleSeq.current) setTogglingId("");
     }
   }
 
@@ -351,13 +447,14 @@ export function PluginCenter() {
   async function confirmUninstall() {
     const draft = uninstallDraft;
     const plugin = draft?.pkg.installedPlugin;
-    if (!draft || !plugin || draft.busy) return;
+    const targetWorkspace = workspaceRef.current;
+    if (!draft || !plugin || !targetWorkspace || draft.busy) return;
     const seq = ++uninstallSeq.current;
     setUninstallDraft((current) =>
-      current ? { ...current, busy: true, error: "" } : current,
+      current ? { ...current, busy: true, error: "" } : current
     );
     try {
-      await uninstallLocalPlugin(plugin.id);
+      await uninstallWorkspacePlugin(targetWorkspace, plugin.id);
     } catch (reason) {
       if (seq === uninstallSeq.current) {
         setUninstallDraft((current) =>
@@ -365,18 +462,33 @@ export function PluginCenter() {
             ? {
                 ...current,
                 busy: false,
-                error: localUninstallError(reason),
+                error: pluginRemoveError(reason),
               }
-            : current,
+            : current
         );
       }
       return;
     }
-    if (seq !== uninstallSeq.current) return;
+    if (
+      seq !== uninstallSeq.current
+      || workspaceRef.current !== targetWorkspace
+    ) {
+      return;
+    }
     uninstallSeq.current++;
     setUninstallDraft(null);
-    toast("本机插件已卸载", "ok");
+    toast("已从当前工作区移除插件", "ok");
+    let refreshError = "";
+    try {
+      await refreshWorkspaces();
+    } catch (reason) {
+      refreshError = messageOf(reason);
+    }
+    if (workspaceRef.current !== targetWorkspace) return;
     await load();
+    if (refreshError) {
+      setError((current) => current || refreshError);
+    }
   }
 
   const notices = (
@@ -387,10 +499,10 @@ export function PluginCenter() {
           <span>{error}</span>
         </div>
       )}
-      {workspacePluginError && (
+      {checkError && (
         <div className="catalog-notice plugin-version-notice" role="status">
           <TriangleAlert size={15} strokeWidth={1.75} aria-hidden="true" />
-          <span>{workspacePluginNotice(workspacePluginError)}</span>
+          <span>目录更新检查失败：{checkError}</span>
         </div>
       )}
       {sourceProblems.length > 0 && (
@@ -421,10 +533,18 @@ export function PluginCenter() {
             <EmptyState
               icon={<Plug size={32} strokeWidth={1.75} />}
               title="引擎未连接"
-              description="连接后查看已安装插件和插件市场。"
+              description="连接后查看当前工作区的插件。"
               action={
                 <Button size="sm" onClick={reconnect}>重新连接</Button>
               }
+            />
+          </div>
+        ) : !workspace ? (
+          <div className="catalog-empty">
+            <EmptyState
+              icon={<Plug size={32} strokeWidth={1.75} />}
+              title="请先选择工作区"
+              description="在侧栏选择工作区后，查看和管理该工作区的插件。"
             />
           </div>
         ) : (
@@ -433,8 +553,6 @@ export function PluginCenter() {
             installed={installed}
             sources={data.sources}
             checksByPlugin={checksByPlugin}
-            configByPlugin={configByPlugin}
-            workspace={workspace}
             workspaceName={workspaceName}
             loading={loading}
             notices={notices}
@@ -459,12 +577,19 @@ export function PluginCenter() {
         workspace={workspace}
         workspaceName={workspaceName}
         refreshing={loading}
+        toggling={
+          Boolean(detail?.installedPlugin)
+          && togglingId === detail?.installedPlugin?.id
+        }
         onClose={() => setDetailKey("")}
         onAction={(action) => {
           if (detail) openPlan(detail, action);
         }}
         onUninstall={() => {
           if (detail) openUninstall(detail);
+        }}
+        onToggle={() => {
+          if (detail) void togglePlugin(detail);
         }}
         onRefresh={() => void load()}
         onOpenSources={() =>
@@ -475,7 +600,6 @@ export function PluginCenter() {
       <PluginPlanDialog
         draft={planDraft}
         sources={data.sources}
-        workspace={workspace}
         workspaceName={workspaceName}
         onClose={closePlan}
         onRetry={() => {

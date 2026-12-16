@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Boxes,
   CircleX,
@@ -31,11 +31,12 @@ import {
 import { PublishWizard } from "../publish/PublishWizard";
 import {
   applyResourcePlan,
+  bindingAliases,
   bindingFor,
   loadResources,
   mountResource,
   planUnmountResource,
-  resourceAlias,
+  resourceAliases,
   resourcePlanBlockers,
   type ResourceCheck,
   type ResourceKind,
@@ -48,6 +49,16 @@ import "./resources.css";
 
 function messageOf(reason: unknown) {
   return reason instanceof Error ? reason.message : String(reason);
+}
+
+function emptySnapshot(workspaceId = ""): ResourceSnapshot {
+  return {
+    workspaceId,
+    generatedFrom: "",
+    resources: [],
+    problems: [],
+    checks: [],
+  };
 }
 
 function kindLabel(kind: ResourceKind) {
@@ -134,28 +145,99 @@ function resourceIcon(kind: ResourceKind) {
   return Boxes;
 }
 
+function bindingPolicies(bindings: ResourceBinding[]) {
+  return [...new Set(bindings.map(binding => binding.versionPolicy))];
+}
+
+function resourcePolicySummary(resource: ResourceView) {
+  if (!resource.bindings.length) {
+    return resourcePolicyLabel(resource, resource.defaultVersionPolicy);
+  }
+  const policies = bindingPolicies(resource.bindings);
+  if (policies.length === 1) return resourcePolicyLabel(resource, policies[0]);
+  return `${policies.length} 种策略`;
+}
+
+function bindingRevisionLabel(binding: ResourceBinding) {
+  if (binding.resolvedRevision) return shortRevision(binding.resolvedRevision);
+  return binding.versionPolicy === "follow-build" ? "待构建解析" : "待解析";
+}
+
+function mountedRevisionSummary(resource: ResourceView) {
+  const revisions = new Set<string>();
+  let pendingFollowBuild = false;
+  for (const binding of resource.bindings) {
+    if (binding.resolvedRevision) revisions.add(binding.resolvedRevision);
+    else if (binding.versionPolicy === "follow-build") pendingFollowBuild = true;
+  }
+  if (revisions.size === 0) return pendingFollowBuild ? "待构建解析" : "待解析";
+  if (revisions.size === 1) return shortRevision([...revisions][0]);
+  return `${revisions.size} 个版本`;
+}
+
+function mountedRevisionTitle(resource: ResourceView) {
+  const revisions = [...new Set(
+    resource.bindings
+      .map(binding => binding.resolvedRevision)
+      .filter((value): value is string => Boolean(value)),
+  )];
+  if (revisions.length > 0) return revisions.join("\n");
+  return resource.bindings.some(binding => binding.versionPolicy === "follow-build")
+    ? "待构建解析"
+    : "待解析";
+}
+
 function matches(resource: ResourceView, query: string) {
   const needle = query.trim().toLowerCase();
   if (!needle) return true;
   return [
     resource.id,
     resource.name,
-    resourceAlias(resource),
     resource.description,
     kindLabel(resource.kind),
     resourcePolicyLabel(resource, resource.defaultVersionPolicy),
+    resourcePolicySummary(resource),
     resource.entry.sourceId,
     resource.source.repository,
     resource.source.directory,
+    ...resourceAliases(resource),
     ...resource.references.flatMap((reference) => [
       reference.title,
       reference.path,
     ]),
+    ...resource.bindings.flatMap((binding) => [
+      binding.input,
+      binding.resolvedRevision || "",
+      policyLabel(binding.versionPolicy),
+    ]),
+    resource.check?.reason || "",
   ].some((value) => value.toLowerCase().includes(needle));
 }
 
 function resourceKey(resource: ResourceView) {
   return `${resource.entry.sourceId}/${resource.id}`;
+}
+
+function initialMountPolicy(resource?: ResourceView): ResourceVersionPolicy {
+  if (!resource || resource.inline) return "fixed";
+  const policies = bindingPolicies(resource.bindings);
+  return policies.length === 1 ? policies[0] : resource.defaultVersionPolicy;
+}
+
+function initialFixedRevision(
+  resource: ResourceView | undefined,
+  policy: ResourceVersionPolicy,
+) {
+  if (!resource || resource.inline || policy !== "fixed" || resource.bindings.length === 0) {
+    return "";
+  }
+  let revision = "";
+  for (const binding of resource.bindings) {
+    if (binding.versionPolicy !== "fixed" || !binding.resolvedRevision) return "";
+    if (revision && revision !== binding.resolvedRevision) return "";
+    revision = binding.resolvedRevision;
+  }
+  return revision;
 }
 
 function ResourceRow({
@@ -170,10 +252,12 @@ function ResourceRow({
   onUnmount: () => void;
 }) {
   const Icon = resourceIcon(resource.kind);
-  const mounted = Boolean(resource.binding);
-  const policy = resource.binding?.versionPolicy ?? resource.defaultVersionPolicy;
-  const alias = resourceAlias(resource);
-  const mountedRevision = resource.binding?.resolvedRevision || "";
+  const mounted = resource.bindings.length > 0;
+  const aliases = resourceAliases(resource);
+  const aliasText = aliases.length <= 2
+    ? aliases.join("、")
+    : `${aliases.slice(0, 2).join("、")} +${aliases.length - 2}`;
+  const revisionSummary = mountedRevisionSummary(resource);
   const hasUpdate = resource.check?.status === "update";
   return (
     <article className={"catalog-row" + (mounted ? " is-mounted" : "")}>
@@ -184,7 +268,7 @@ function ResourceRow({
         <div className="catalog-row-title">
           <strong>{resource.name}</strong>
           <Badge tone="muted">{kindLabel(resource.kind)}</Badge>
-          <Badge tone="info">{resourcePolicyLabel(resource, policy)}</Badge>
+          <Badge tone="info">{resourcePolicySummary(resource)}</Badge>
           <Badge tone={mounted ? "ok" : "muted"}>
             {mounted ? "已挂载" : "未挂载"}
           </Badge>
@@ -208,7 +292,7 @@ function ResourceRow({
             {resource.entry.sourceId} · {resource.source.repository || "未声明来源"}
           </span>
           <span className="catalog-dot" aria-hidden="true" />
-          <span>别名 <code>{alias}</code></span>
+          <span>别名 <code title={aliases.join("、")}>{aliasText}</code></span>
           <span className="catalog-dot" aria-hidden="true" />
           <span>
             目录{" "}
@@ -221,9 +305,8 @@ function ResourceRow({
               <span className="catalog-dot" aria-hidden="true" />
               <span>
                 挂载{" "}
-                <code title={mountedRevision}>
-                  {shortRevision(mountedRevision)
-                    || (policy === "follow-build" ? "待构建解析" : "待解析")}
+                <code title={mountedRevisionTitle(resource)}>
+                  {revisionSummary}
                 </code>
               </span>
             </>
@@ -260,53 +343,64 @@ function ResourceRow({
 function MountDialog({
   resource,
   workspace,
+  workspaceName,
   onClose,
-  onMounted,
+  onRefresh,
 }: {
   resource?: ResourceView;
   workspace: string;
+  workspaceName: string;
   onClose: () => void;
-  onMounted: (binding: ResourceBinding) => void;
+  onRefresh: () => void;
 }) {
-  const [policy, setPolicy] = useState<ResourceVersionPolicy>(
-    resource?.inline
-      ? "fixed"
-      : resource?.binding?.versionPolicy
-        ?? resource?.defaultVersionPolicy
-        ?? "fixed",
+  const [policy, setPolicy] = useState<ResourceVersionPolicy>(() =>
+    initialMountPolicy(resource)
   );
-  const [fixedRevision, setFixedRevision] = useState(
-    resource?.binding?.resolvedRevision || "",
-  );
+  const [fixedRevision, setFixedRevision] = useState(() => {
+    const initialPolicy = initialMountPolicy(resource);
+    return initialFixedRevision(resource, initialPolicy);
+  });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const bindingsKey = resource?.bindings
+    .map(binding =>
+      `${binding.input}:${binding.versionPolicy}:${binding.resolvedRevision ?? ""}`
+    )
+    .join("|") ?? "";
 
   useEffect(() => {
     if (!resource) return;
-    setPolicy(
-      resource.inline
-        ? "fixed"
-        : resource.binding?.versionPolicy ?? resource.defaultVersionPolicy,
-    );
-    setFixedRevision(
-      resource.binding?.resolvedRevision || "",
-    );
+    const nextPolicy = initialMountPolicy(resource);
+    setPolicy(nextPolicy);
+    setFixedRevision(initialFixedRevision(resource, nextPolicy));
+    setBusy(false);
     setError("");
-  }, [resource?.entry.sourceId, resource?.id]);
+  }, [
+    resource?.entry.sourceId,
+    resource?.id,
+    resource?.entry.revision,
+    bindingsKey,
+    workspace,
+  ]);
 
+  const updating = Boolean(resource && resource.bindings.length > 0);
   const requiresCommit = Boolean(
     resource && !resource.inline && policy === "fixed",
   );
-  const updating = resource?.check?.status === "update";
 
   async function submit() {
-    if (!resource) return;
+    if (!resource || !workspace || busy) return;
     setBusy(true);
     setError("");
     try {
-      const binding = bindingFor(resource, policy, fixedRevision.trim());
-      const mounted = await mountResource(workspace, resource, binding);
-      onMounted(mounted);
+      const aliases = resource.bindings.length > 0
+        ? bindingAliases(resource.bindings)
+        : [resource.id];
+      const bindings = aliases.map(input =>
+        bindingFor(resource, policy, fixedRevision.trim(), input)
+      );
+      await mountResource(workspace, resource, bindings);
+      onRefresh();
       toast(updating ? "资源已更新" : "资源已挂载", "ok");
       onClose();
     } catch (reason) {
@@ -319,7 +413,9 @@ function MountDialog({
   return (
     <Dialog
       open={Boolean(resource)}
-      onClose={onClose}
+      onClose={() => {
+        if (!busy) onClose();
+      }}
       title={
         resource
           ? `${updating ? "更新" : "挂载"} ${resource.name}`
@@ -327,7 +423,7 @@ function MountDialog({
       }
       footer={
         <>
-          <Button variant="secondary" onClick={onClose}>
+          <Button variant="secondary" disabled={busy} onClick={onClose}>
             取消
           </Button>
           <Button
@@ -356,8 +452,40 @@ function MountDialog({
       {resource && (
         <div className="catalog-detail resource-mount">
           <p className="catalog-detail-description">
-            {workspace || "尚未选择工作区"} · {resource.entry.sourceId} · {resource.source.repository || "未声明来源"}
+            {workspace ? `当前工作区「${workspaceName}」` : "尚未选择工作区"}
+            {" · "}{resource.entry.sourceId}{" · "}
+            {resource.source.repository || "未声明来源"}
           </p>
+          {workspace && (
+            <p className="catalog-muted">
+              挂载属于当前工作区，工作区内的应用与运行共用这份资源选择。
+            </p>
+          )}
+
+          {resource.bindings.length > 0 && (
+            <section className="resource-binding-section">
+              <div className="resource-binding-head">
+                <strong>当前挂载</strong>
+                <span className="catalog-muted">
+                  {resource.bindings.length} 个绑定 · 更新时保留别名
+                </span>
+              </div>
+              <ul className="resource-binding-list">
+                {resource.bindings.map(binding => (
+                  <li key={binding.input} className="resource-binding-item">
+                    <code>{binding.input}</code>
+                    {!resource.inline && (
+                      <Badge tone="muted">{policyLabel(binding.versionPolicy)}</Badge>
+                    )}
+                    <code title={binding.resolvedRevision}>
+                      {bindingRevisionLabel(binding)}
+                    </code>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+
           {resource.inline ? (
             <p className="catalog-muted">
               {policyExplanation(resource, "fixed")}无需填写 Git 提交。
@@ -373,9 +501,10 @@ function MountDialog({
                 >
                   <input
                     type="radio"
-                    name="version-policy"
+                    name="resource-version-policy"
                     value="fixed"
                     checked={policy === "fixed"}
+                    disabled={busy}
                     onChange={() => setPolicy("fixed")}
                   />
                   <span>
@@ -391,9 +520,10 @@ function MountDialog({
                 >
                   <input
                     type="radio"
-                    name="version-policy"
+                    name="resource-version-policy"
                     value="track-branch"
                     checked={policy === "track-branch"}
+                    disabled={busy}
                     onChange={() => setPolicy("track-branch")}
                   />
                   <span>
@@ -409,9 +539,10 @@ function MountDialog({
                 >
                   <input
                     type="radio"
-                    name="version-policy"
+                    name="resource-version-policy"
                     value="follow-build"
                     checked={policy === "follow-build"}
+                    disabled={busy}
                     onChange={() => setPolicy("follow-build")}
                   />
                   <span>
@@ -429,6 +560,7 @@ function MountDialog({
                     <Input
                       value={fixedRevision}
                       placeholder="40 或 64 位 Git commit SHA"
+                      disabled={busy}
                       onChange={(event) => setFixedRevision(event.target.value)}
                     />
                   </Field>
@@ -449,20 +581,25 @@ function MountDialog({
 
 function ResourceDetail({
   resource,
+  workspaceName,
   onClose,
   onMount,
   onUnmount,
 }: {
   resource?: ResourceView;
+  workspaceName: string;
   onClose: () => void;
   onMount: () => void;
   onUnmount: () => void;
 }) {
   if (!resource) return null;
-  const mounted = Boolean(resource.binding);
-  const policy = resource.binding?.versionPolicy ?? resource.defaultVersionPolicy;
-  const alias = resourceAlias(resource);
-  const mountedRevision = resource.binding?.resolvedRevision || "";
+  const mounted = resource.bindings.length > 0;
+  const policies = bindingPolicies(resource.bindings);
+  const policy = policies.length === 1
+    ? policies[0]
+    : resource.defaultVersionPolicy;
+  const aliases = resourceAliases(resource);
+  const revisionSummary = mountedRevisionSummary(resource);
   const hasUpdate = resource.check?.status === "update";
   const repository = resource.source.repository;
   return (
@@ -498,9 +635,11 @@ function ResourceDetail({
         <dl className="catalog-meta">
           <dt>类型</dt>
           <dd><Badge tone="muted">{kindLabel(resource.kind)}</Badge></dd>
+          <dt>当前工作区</dt>
+          <dd>{workspaceName}</dd>
           <dt>挂载别名</dt>
           <dd>
-            <code>{alias}</code>
+            {aliases.map(alias => <code key={alias}>{alias}</code>)}
             <span className="catalog-muted">
               {mounted ? "保留已有挂载别名" : "新建挂载默认使用资源 ID"}
             </span>
@@ -521,15 +660,12 @@ function ResourceDetail({
           <dd><code>{resource.entry.revision || "未声明"}</code></dd>
           <dt>已挂载版本</dt>
           <dd>
-            <code>
-              {mountedRevision
-                || (mounted
-                  ? (policy === "follow-build" ? "运行准备时解析" : "待解析")
-                  : "未挂载")}
+            <code title={mountedRevisionTitle(resource)}>
+              {mounted ? revisionSummary : "未挂载"}
             </code>
           </dd>
           <dt>版本策略</dt>
-          <dd><Badge tone="info">{resourcePolicyLabel(resource, policy)}</Badge></dd>
+          <dd><Badge tone="info">{resourcePolicySummary(resource)}</Badge></dd>
           <dt>挂载状态</dt>
           <dd>
             <Badge tone={mounted ? "ok" : "muted"}>
@@ -576,6 +712,28 @@ function ResourceDetail({
           </div>
         )}
 
+        {mounted && (
+          <section className="catalog-detail-section resource-binding-section">
+            <h3>当前工作区挂载</h3>
+            <ul className="resource-binding-list">
+              {resource.bindings.map(binding => (
+                <li key={binding.input} className="resource-binding-item">
+                  <code>{binding.input}</code>
+                  {!resource.inline && (
+                    <Badge tone="muted">{policyLabel(binding.versionPolicy)}</Badge>
+                  )}
+                  <code title={binding.resolvedRevision}>
+                    {bindingRevisionLabel(binding)}
+                  </code>
+                </li>
+              ))}
+            </ul>
+            <p className="catalog-muted">
+              资源按当前工作区独立保存；工作区内的应用和运行共用这里的选择。
+            </p>
+          </section>
+        )}
+
         <section className="catalog-detail-section">
           <h3>版本解析</h3>
           <p className="catalog-muted">{policyExplanation(resource, policy)}</p>
@@ -604,13 +762,15 @@ function ResourceDetail({
 function UnmountDialog({
   resource,
   workspace,
+  workspaceName,
   onClose,
-  onUnmounted,
+  onRefresh,
 }: {
   resource?: ResourceView;
   workspace: string;
+  workspaceName: string;
   onClose: () => void;
-  onUnmounted: (resource: ResourceView) => void;
+  onRefresh: () => void;
 }) {
   const [attempt, setAttempt] = useState(0);
   const [planState, setPlanState] = useState<{
@@ -623,7 +783,11 @@ function UnmountDialog({
 
   const resourceSourceId = resource?.entry.sourceId;
   const resourceId = resource?.id;
-  const installedRevision = resource?.binding?.entryRef.revision;
+  const installedKey = resource?.bindings
+    .map(binding =>
+      `${binding.input}:${binding.versionPolicy}:${binding.entryRef.revision}:${binding.resolvedRevision ?? ""}`
+    )
+    .join("|");
 
   useEffect(() => {
     if (!resource) return;
@@ -650,7 +814,7 @@ function UnmountDialog({
     return () => {
       active = false;
     };
-  }, [resourceSourceId, resourceId, installedRevision, workspace, attempt]);
+  }, [resourceSourceId, resourceId, installedKey, workspace, attempt]);
 
   if (!resource) return null;
   const plan = planState?.plan;
@@ -672,7 +836,7 @@ function UnmountDialog({
     : !workspace
       ? "先选择工作区"
       : planState && !workspaceMatches
-        ? "工作区已切换，请重新生成计划"
+        ? "当前工作区已变化，请重新生成计划"
         : !hasItems
           ? "计划中没有可应用的变更"
           : blockers.length > 0
@@ -693,10 +857,15 @@ function UnmountDialog({
       return;
     }
     setApplying(false);
-    toast("已从当前工作区取消挂载", "ok");
-    onUnmounted(resource);
+    toast(`已从「${workspaceName}」取消挂载`, "ok");
+    onRefresh();
     onClose();
   }
+
+  const aliases = resourceAliases(resource);
+  const mountedVersions = [...new Set(
+    resource.bindings.map(binding => binding.resolvedRevision || bindingRevisionLabel(binding)),
+  )];
 
   return (
     <Dialog
@@ -738,16 +907,24 @@ function UnmountDialog({
     >
       <div className="catalog-detail resource-mount">
         <p className="catalog-detail-description">
-          {workspace || "尚未选择工作区"} · {resource.entry.sourceId} · {resource.source.repository || "未声明来源"}
+          {workspace ? `当前工作区「${workspaceName}」` : "尚未选择工作区"}
+          {" · "}{resource.entry.sourceId}{" · "}
+          {resource.source.repository || "未声明来源"}
         </p>
         <dl className="catalog-meta">
           <dt>挂载别名</dt>
-          <dd><code>{resourceAlias(resource)}</code></dd>
+          <dd>
+            {aliases.map(alias => <code key={alias}>{alias}</code>)}
+          </dd>
           <dt>已挂载版本</dt>
-          <dd><code>{resource.binding?.resolvedRevision || "待解析"}</code></dd>
+          <dd>
+            {mountedVersions.map(version => (
+              <code key={version}>{version}</code>
+            ))}
+          </dd>
         </dl>
         <p className="catalog-muted">
-          仅从当前工作区取消挂载，不会删除目录来源或已发布资源。
+          仅从当前工作区取消挂载，不会影响其他工作区、目录来源或已发布资源。
         </p>
         {loading ? (
           <>
@@ -807,7 +984,7 @@ function UnmountDialog({
                 )}
                 {blockers.length === 0 && hasItems && !error && (
                   <p className="catalog-muted">
-                    确认后由 Engine 应用 remove 计划，仅更新当前工作区。
+                    确认后由 Engine 应用 remove 计划，仅更新当前工作区的资源选择。
                   </p>
                 )}
               </>
@@ -820,16 +997,11 @@ function UnmountDialog({
 }
 
 export function Resources() {
-  const { online, workspace, navigate } = useStudio();
+  const { online, workspace, workspaceInfo, navigate } = useStudio();
   const workspaceRef = useRef(workspace);
   workspaceRef.current = workspace;
   const loadSeq = useRef(0);
-  const [snapshot, setSnapshot] = useState<ResourceSnapshot>({
-    generatedFrom: "",
-    resources: [],
-    problems: [],
-    checks: [],
-  });
+  const [snapshot, setSnapshot] = useState<ResourceSnapshot>(() => emptySnapshot());
   const [query, setQuery] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -838,26 +1010,24 @@ export function Resources() {
   const [unmountId, setUnmountId] = useState("");
   const [publishOpen, setPublishOpen] = useState(false);
 
-  async function load() {
+  const load = useCallback(async () => {
     const targetWorkspace = workspaceRef.current;
     const seq = ++loadSeq.current;
+    if (!targetWorkspace) {
+      setLoading(false);
+      setSnapshot(emptySnapshot());
+      return;
+    }
     setLoading(true);
     setError("");
-    setSnapshot(current => ({ ...current, problems: [] }));
     try {
       const next = await loadResources(targetWorkspace);
-      if (
-        seq !== loadSeq.current
-        || workspaceRef.current !== targetWorkspace
-      ) {
+      if (seq !== loadSeq.current || workspaceRef.current !== targetWorkspace) {
         return;
       }
       setSnapshot(next);
     } catch (reason) {
-      if (
-        seq !== loadSeq.current
-        || workspaceRef.current !== targetWorkspace
-      ) {
+      if (seq !== loadSeq.current || workspaceRef.current !== targetWorkspace) {
         return;
       }
       setError(messageOf(reason));
@@ -869,88 +1039,48 @@ export function Resources() {
         setLoading(false);
       }
     }
-  }
+  }, []);
 
   useEffect(() => {
-    if (!online) {
-      loadSeq.current++;
+    loadSeq.current++;
+    setQuery("");
+    setDetailId("");
+    setMountId("");
+    setUnmountId("");
+    setPublishOpen(false);
+    setError("");
+    if (!online || !workspace) {
       setLoading(false);
-      setSnapshot({
-        generatedFrom: "",
-        resources: [],
-        problems: [],
-        checks: [],
-      });
+      setSnapshot(emptySnapshot());
       return;
     }
+    setSnapshot(emptySnapshot(workspace));
+    setLoading(true);
     void load();
-  }, [online, workspace]);
+  }, [online, workspace, load]);
 
+  const hasCurrentSnapshot = snapshot.workspaceId === workspace;
+  const currentSnapshot = hasCurrentSnapshot ? snapshot : emptySnapshot();
+  const workspaceName = workspaceInfo?.name?.trim() || "当前工作区";
   const visible = useMemo(
-    () => snapshot.resources.filter((resource) => matches(resource, query)),
-    [snapshot.resources, query],
+    () => currentSnapshot.resources.filter(resource => matches(resource, query)),
+    [currentSnapshot.resources, query],
   );
-  const detail = snapshot.resources.find(
-    (resource) => resourceKey(resource) === detailId,
+  const detail = currentSnapshot.resources.find(
+    resource => resourceKey(resource) === detailId,
   );
-  const mounting = snapshot.resources.find(
-    (resource) => resourceKey(resource) === mountId,
+  const mounting = currentSnapshot.resources.find(
+    resource => resourceKey(resource) === mountId,
   );
-  const unmounting = snapshot.resources.find(
-    (resource) => resourceKey(resource) === unmountId,
+  const unmounting = currentSnapshot.resources.find(
+    resource => resourceKey(resource) === unmountId,
   );
-  const updateCount = snapshot.checks.filter(
-    (check) => check.status === "update",
+  const updateCount = currentSnapshot.checks.filter(
+    check => check.status === "update",
   ).length;
-  const checkProblems = snapshot.checks.filter(
-    (check) => check.status === "unreadable" || check.status === "removed",
+  const checkProblems = currentSnapshot.checks.filter(
+    check => check.status === "unreadable" || check.status === "removed",
   );
-
-  function applyBinding(binding: ResourceBinding) {
-    setSnapshot((current) => ({
-      ...current,
-      resources: current.resources.map((resource) =>
-        resource.entry.sourceId === binding.entryRef.sourceId && resource.id === binding.entryRef.entryId
-          ? {
-              ...resource,
-              binding,
-              resolvedRevision:
-                binding.resolvedRevision || "",
-              check: undefined,
-            }
-          : resource,
-      ),
-      checks: current.checks.filter(
-        (check) =>
-          check.entry.sourceId !== binding.entryRef.sourceId
-          || check.entry.entryId !== binding.entryRef.entryId,
-      ),
-    }));
-    void load();
-  }
-
-  function applyUnmount(resource: ResourceView) {
-    setSnapshot((current) => ({
-      ...current,
-      resources: current.resources.map((candidate) =>
-        candidate.entry.sourceId === resource.entry.sourceId
-          && candidate.id === resource.id
-          ? {
-              ...candidate,
-              binding: undefined,
-              resolvedRevision: "",
-              check: undefined,
-            }
-          : candidate,
-      ),
-      checks: current.checks.filter(
-        (check) =>
-          check.entry.sourceId !== resource.entry.sourceId
-          || check.entry.entryId !== resource.id,
-      ),
-    }));
-    void load();
-  }
 
   return (
     <>
@@ -960,16 +1090,43 @@ export function Resources() {
             <EmptyState
               icon={<Boxes size={32} strokeWidth={1.75} />}
               title="引擎未连接"
-              description="连接后浏览代码、协议、知识、Mock 与数据资源。"
+              description="连接后浏览当前工作区的代码、协议、知识、Mock 与数据资源。"
+            />
+          </div>
+        ) : !workspace ? (
+          <div className="catalog-empty">
+            <EmptyState
+              icon={<Boxes size={32} strokeWidth={1.75} />}
+              title="还没有工作区"
+              description="创建或选择工作区后，即可管理它的插件、目录源与资源。"
+              action={
+                <Button
+                  size="sm"
+                  variant="primary"
+                  onClick={() =>
+                    navigate("settings", { settingsTab: "workspace" })
+                  }
+                >
+                  管理应用与工作区
+                </Button>
+              }
             />
           </div>
         ) : (
           <>
-            <div className="catalog-toolbar">
-              <span className="catalog-toolbar-label">
-                资源目录
-                <span>{snapshot.resources.length}</span>
-              </span>
+            <div className="catalog-toolbar resource-toolbar">
+              <div className="resource-toolbar-lead">
+                <span className="catalog-toolbar-label">
+                  资源目录
+                  <span>{currentSnapshot.resources.length}</span>
+                </span>
+                <span
+                  className="resource-workspace-chip"
+                  title={`当前工作区：${workspaceName}`}
+                >
+                  当前工作区 · {workspaceName}
+                </span>
+              </div>
               <div className="catalog-toolbar-end">
                 {updateCount > 0 && (
                   <Badge tone="warn" title="catalog.check 检测到可更新的资源">
@@ -1024,34 +1181,35 @@ export function Resources() {
                 </span>
               </div>
             )}
-            {snapshot.problems.length > 0 && (
+            {currentSnapshot.problems.length > 0 && (
               <div className="catalog-notice" role="alert">
                 <CircleX size={15} strokeWidth={1.75} aria-hidden="true" />
                 <span>
-                  {snapshot.problems.length} 个资源条目无法读取：
-                  {snapshot.problems
+                  {currentSnapshot.problems.length} 个资源条目无法读取：
+                  {currentSnapshot.problems
                     .slice(0, 3)
                     .map(problem =>
                       `${problem.sourceId}/${problem.path ?? ""} ${problem.problem}`,
                     )
                     .join("；")}
-                  {snapshot.problems.length > 3 ? "；更多见扩展 → 来源" : ""}
+                  {currentSnapshot.problems.length > 3 ? "；更多见扩展 → 来源" : ""}
                 </span>
               </div>
             )}
 
             <div className="catalog-scroll">
               <div className="catalog-stack">
-                {loading && !snapshot.resources.length ? (
+                {(loading || (!error && !hasCurrentSnapshot))
+                  && !currentSnapshot.resources.length ? (
                   <Skeleton lines={6} />
                 ) : visible.length ? (
                   <div className="catalog-group">
                     <div className="catalog-group-label">
-                      全部资源
+                      当前工作区的资源
                       <span>{visible.length}</span>
                     </div>
                     <div className="catalog-list">
-                      {visible.map((resource) => (
+                      {visible.map(resource => (
                         <ResourceRow
                           key={resourceKey(resource)}
                           resource={resource}
@@ -1066,14 +1224,14 @@ export function Resources() {
                   <div className="catalog-empty">
                     <EmptyState
                       icon={<Boxes size={32} strokeWidth={1.75} />}
-                      title={query ? "没有匹配的资源" : "还没有资源"}
+                      title={query.trim() ? "没有匹配的资源" : "当前工作区还没有资源"}
                       description={
-                        query
+                        query.trim()
                           ? "换个关键词，或清空搜索。"
-                          : "在扩展 → 来源配置资源仓，或发布一个新资源。"
+                          : "在扩展 → 来源配置当前工作区的资源仓，或发布一个新资源。"
                       }
                       action={
-                        query ? (
+                        query.trim() ? (
                           <Button size="sm" onClick={() => setQuery("")}>
                             清空搜索
                           </Button>
@@ -1109,8 +1267,9 @@ export function Resources() {
       </div>
 
       <ResourceDetail
-        key={detail ? resourceKey(detail) : "empty-resource-detail"}
+        key={detail ? `${workspace}:${resourceKey(detail)}` : "empty-resource-detail"}
         resource={detail}
+        workspaceName={workspaceName}
         onClose={() => setDetailId("")}
         onMount={() => {
           if (detail) setMountId(resourceKey(detail));
@@ -1120,16 +1279,20 @@ export function Resources() {
         }}
       />
       <MountDialog
+        key={mounting ? `${workspace}:${resourceKey(mounting)}` : "mount-closed"}
         resource={mounting}
         workspace={workspace}
+        workspaceName={workspaceName}
         onClose={() => setMountId("")}
-        onMounted={applyBinding}
+        onRefresh={() => void load()}
       />
       <UnmountDialog
+        key={unmounting ? `${workspace}:${resourceKey(unmounting)}` : "unmount-closed"}
         resource={unmounting}
         workspace={workspace}
+        workspaceName={workspaceName}
         onClose={() => setUnmountId("")}
-        onUnmounted={applyUnmount}
+        onRefresh={() => void load()}
       />
       <PublishWizard
         open={publishOpen}
@@ -1139,6 +1302,7 @@ export function Resources() {
         onPublished={() => {
           setPublishOpen(false);
           toast("发布已提交", "ok");
+          void load();
         }}
       />
     </>

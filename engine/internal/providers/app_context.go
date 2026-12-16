@@ -3,6 +3,7 @@ package providers
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/vilox-io/vilox/engine/contracts"
 )
@@ -29,9 +30,18 @@ func readAppContextScope(ctx context.Context, agent *Agent, d contracts.Device, 
 	if contracts.Validate("NativeSessionRequest", params) != nil {
 		return "", errors.New("invalid native app-context request")
 	}
+	// The foreground window may be replaced while its owner is being read.
+	// Settle only observation conflicts on the same session, before any input.
+	deadline := time.Now().Add(ObserveSettleWindow)
 	var current contracts.NativeAppContext
-	if err := agent.Call(ctx, "app-context", params, &current); err != nil {
-		return "", err
+	for {
+		err := agent.Call(ctx, "app-context", params, &current)
+		if err == nil {
+			break
+		}
+		if err := SettleObservationConflict(ctx, deadline, err); err != nil {
+			return "", err
+		}
 	}
 	// Agent.Call validates and decodes the native wire shape exactly once.
 	if current.DeviceID != d.DeviceID || current.SessionID != d.SessionID {

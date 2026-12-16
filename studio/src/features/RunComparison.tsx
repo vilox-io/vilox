@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   type RunCell, type RunGet, type RunSummary, caseFileName, deviceName,
-  formatDuration, getRun, cellKey, needsRerun, runDuration, runStartedAt,
+  formatDuration, getRun, cellKey, needsRerun, runDuration, runErrorCode, runStartedAt,
 } from "../run-submission";
 import { runStatus } from "../studio-state";
 import { deviceRunStats, type DeviceRunStats } from "./device-timing";
@@ -14,7 +14,87 @@ import "./RunComparison.css";
 
 type Change = { label: string; tone: BadgeTone };
 type CleanupError = NonNullable<RunGet["run"]["cleanupErrors"]>[number];
-type Row = { id: string; deviceId: string; left?: RunCell; right?: RunCell; changes: Change[] };
+type Row = {
+  id: string;
+  deviceId: string;
+  appScope: string;
+  appName: string;
+  left?: RunCell;
+  right?: RunCell;
+  changes: Change[];
+};
+type ComparisonAppOption = { key: string; appId: string; appName: string; packageIds?: string[] };
+type ScopedCases = {
+  byCase: Map<string, string>;
+  nameByCase: Map<string, string>;
+  fallback: string;
+  fallbackName: string;
+};
+
+const EMPTY_APP_OPTIONS: readonly ComparisonAppOption[] = [];
+
+function isNotApplicableCell(cell: Pick<RunCell, "status" | "reason">) {
+  return cell.status === "skipped" && runErrorCode(cell.reason ?? "") === "PLATFORM_NOT_APPLICABLE";
+}
+
+function cellStatusLabel(cell: Pick<RunCell, "status" | "reason">) {
+  return isNotApplicableCell(cell) ? "不适用" : runStatus(cell.status).label;
+}
+
+function canonicalAppScope(facts: { appId?: string; appName?: string }, apps: readonly ComparisonAppOption[]) {
+  const ids = (facts.appId ?? "").split(",").map(value => value.trim()).filter(Boolean);
+  if (ids.length) {
+    const scopes = ids.map(id => {
+      const byId = apps.find(app => app.appId === id);
+      if (byId) return byId.key;
+      const byPackage = apps.filter(app => app.packageIds?.includes(id));
+      return byPackage.length === 1 ? byPackage[0].key : `id:${id}`;
+    });
+    const unique = [...new Set(scopes)].sort();
+    return unique.length === 1 ? unique[0] : `ids:${unique.join(",")}`;
+  }
+  const name = (facts.appName ?? "").trim();
+  if (!name) return "";
+  const byName = apps.filter(app => app.appName === name);
+  return byName.length === 1 ? byName[0].key : `name:${name}`;
+}
+
+function caseAppScopes(
+  detail: RunGet | undefined,
+  summary: RunSummary | undefined,
+  apps: readonly ComparisonAppOption[],
+): ScopedCases {
+  const byCase = new Map<string, string>();
+  const nameByCase = new Map<string, string>();
+  for (const item of detail?.run.cases ?? []) {
+    const scope = canonicalAppScope({ appId: item.appId, appName: item.appName }, apps);
+    if (!scope) continue;
+    byCase.set(item.caseId, scope);
+    const name = item.appName?.trim() || apps.find(app => app.key === scope)?.appName || "";
+    if (name) nameByCase.set(item.caseId, name);
+  }
+  const scopes = summary?.appIds?.length
+    ? summary.appIds.map(appId => canonicalAppScope({ appId }, apps))
+    : (summary?.appName || "").split(" · ").filter(Boolean).map(appName => canonicalAppScope({ appName }, apps));
+  const unique = [...new Set(scopes.filter(Boolean))].sort();
+  const fallback = unique.length === 1 ? unique[0] : unique.length > 1 ? `ids:${unique.join(",")}` : "";
+  const fallbackName = unique.length === 1
+    ? apps.find(app => app.key === unique[0])?.appName || summary?.appName?.trim() || ""
+    : "";
+  return { byCase, nameByCase, fallback, fallbackName };
+}
+
+function cellAppScope(scopes: ScopedCases, cell: RunCell) {
+  return scopes.byCase.get(cell.caseId) || scopes.fallback;
+}
+
+function cellAppName(scopes: ScopedCases, cell: RunCell, apps: readonly ComparisonAppOption[]) {
+  return scopes.nameByCase.get(cell.caseId)
+    || apps.find(app => app.key === cellAppScope(scopes, cell))?.appName
+    || scopes.fallbackName
+    || "";
+}
+
 // History arrives in descending order. A rerun compares with its parent by default.
 function preferredLeft(runs: RunSummary[], rightId: string) {
   const index = runs.findIndex(run => run.runId === rightId);
@@ -62,6 +142,11 @@ function changesFor(left?: RunCell, right?: RunCell): Change[] {
   const changes: Change[] = [];
   const add = (label: string, tone: BadgeTone) => changes.push({ label, tone });
   if (!left && right) {
+    if (isNotApplicableCell(right)) {
+      add("新增不适用", "muted");
+      if (right.evidenceIncomplete) add("新增缺证", "warn");
+      return changes;
+    }
     const attention = needsRerun(right.status);
     add(right.status === "failed" ? "新增失败" : attention
       ? `新增${runStatus(right.status).label}` : "新增结果格",
@@ -71,11 +156,20 @@ function changesFor(left?: RunCell, right?: RunCell): Change[] {
   }
   if (left && !right) return [{ label: "结果格移除", tone: "muted" }];
   if (!left || !right) return changes;
+  const leftNotApplicable = isNotApplicableCell(left);
+  const rightNotApplicable = isNotApplicableCell(right);
   if (left.status !== right.status) {
-    if (right.status === "failed") add("新增失败", "err");
+    if (rightNotApplicable) add("变为不适用", "info");
+    else if (leftNotApplicable) {
+      add("恢复适用", "info");
+      if (right.status === "failed") add("新增失败", "err");
+    } else if (right.status === "failed") add("新增失败", "err");
     else if (right.status === "passed" && needsRerun(left.status)) add("业务恢复", "ok");
     else add("状态变化", "info");
-  } else if (left.reason !== right.reason || left.failedStep !== right.failedStep) {
+  } else if (leftNotApplicable !== rightNotApplicable) {
+    add(rightNotApplicable ? "变为不适用" : "恢复适用", "info");
+  } else if (!leftNotApplicable && !rightNotApplicable
+    && (left.reason !== right.reason || left.failedStep !== right.failedStep)) {
     add("失败原因或步骤变化", "warn");
   } else if (left.attempts !== right.attempts || left.passedAttempts !== right.passedAttempts) {
     add("尝试变化", "info");
@@ -111,11 +205,16 @@ function cleanupResourceLabel(resource: CleanupError["resource"]) {
 
 function Summary({ side, detail }: { side: string; detail: RunGet }) {
   const counts = countCells(detail.matrix);
+  const notApplicable = detail.matrix.filter(isNotApplicableCell).length;
+  const applicable = detail.matrix.length - notApplicable;
+  const skippedOnly = counts.skipped - notApplicable;
   const errors = detail.run.cleanupErrors?.length ?? 0;
   return <div>
     <Badge tone="muted">{side}</Badge>
     <RunStatusBadge status={detail.run.status} />
-    <span>{counts.passed}/{detail.matrix.length} 通过</span>
+    {applicable > 0 && <span>{counts.passed}/{applicable} 通过</span>}
+    {notApplicable > 0 && <span>{notApplicable} 不适用</span>}
+    {skippedOnly > 0 && <span>{skippedOnly} 跳过</span>}
     {counts.evidenceIncomplete > 0 && <span>{counts.evidenceIncomplete} 格缺证</span>}
     {errors > 0 && <span>{errors} 项清理异常</span>}
     <span>{formatDuration(runDuration(detail.run, detail.result))}</span>
@@ -150,10 +249,16 @@ function Side({
   onOpenCell: (runId: string, cell: RunCell) => void;
 }) {
   if (!cell) return <span className="rc-muted">—</span>;
-  return <button type="button" className="rc-cell" title={cell.reason}
-    aria-label={`查看 ${cellTitle(cell)} ${runStatus(cell.status).label} 的证据`}
+  const notApplicable = isNotApplicableCell(cell);
+  return <button type="button" className="rc-cell"
+    title={notApplicable ? "当前平台不适用此用例，不计入失败或通过" : cell.reason}
+    aria-label={`查看 ${cellTitle(cell)} ${cellStatusLabel(cell)} 的证据`}
     onClick={() => onOpenCell(runId, cell)}>
-    <RunStatusBadge status={cell.status} reason={cell.reason} />
+    <RunStatusBadge
+      status={cell.status}
+      reason={cell.reason}
+      label={notApplicable ? "不适用" : undefined}
+    />
     {cell.evidenceIncomplete && <Badge tone="warn">缺证</Badge>}
     {Number(cell.attempts) > 1 && <small>{cell.passedAttempts ?? 0}/{cell.attempts} 通过</small>}
   </button>;
@@ -199,10 +304,16 @@ type DeviceTimingRow = {
   reason: string;
 };
 
-function caseSetKey(detail: RunGet | undefined, deviceId: string) {
+function caseSetKey(
+  detail: RunGet | undefined,
+  summary: RunSummary | undefined,
+  deviceId: string,
+  apps: readonly ComparisonAppOption[],
+) {
+  const scopes = caseAppScopes(detail, summary, apps);
   const ids = (detail?.matrix ?? [])
     .filter(cell => cell.deviceId === deviceId)
-    .map(cell => cell.testId || cell.caseId)
+    .map(cell => `${cellAppScope(scopes, cell)}\u0000${cell.testId || cell.caseId}`)
     .sort();
   return ids.join("\u0000");
 }
@@ -216,9 +327,16 @@ function deviceWallStats(detail: RunGet | undefined) {
   return map;
 }
 
-function deviceTimingRows(left: RunGet | undefined, right: RunGet | undefined): DeviceTimingRow[] {
+function deviceTimingRows(
+  left: RunGet | undefined,
+  right: RunGet | undefined,
+  runs: RunSummary[],
+  apps: readonly ComparisonAppOption[],
+): DeviceTimingRow[] {
   const leftStats = deviceWallStats(left);
   const rightStats = deviceWallStats(right);
+  const leftSummary = left ? runs.find(run => run.runId === left.run.runId) : undefined;
+  const rightSummary = right ? runs.find(run => run.runId === right.run.runId) : undefined;
   const deviceIds = [...new Set([...leftStats.keys(), ...rightStats.keys()])].sort();
   const leftRepeat = left?.run.repeat ?? 1;
   const rightRepeat = right?.run.repeat ?? 1;
@@ -236,7 +354,7 @@ function deviceTimingRows(left: RunGet | undefined, right: RunGet | undefined): 
     } else if (leftRepeat !== rightRepeat) {
       comparable = false;
       reason = `重复次数不同 · A ${leftRepeat} 次 / B ${rightRepeat} 次`;
-    } else if (caseSetKey(left, deviceId) !== caseSetKey(right, deviceId)) {
+    } else if (caseSetKey(left, leftSummary, deviceId, apps) !== caseSetKey(right, rightSummary, deviceId, apps)) {
       comparable = false;
       reason = "用例集不同";
     } else if (l.wallMs === undefined || r.wallMs === undefined) {
@@ -265,13 +383,15 @@ function timingDeltaLabel(delta: number, base: number) {
 }
 
 function DeviceTimingComparison({
-  left, right, devices,
+  left, right, devices, runs, appOptions,
 }: {
   left: RunGet;
   right: RunGet;
   devices: Parameters<typeof deviceName>[1];
+  runs: RunSummary[];
+  appOptions: readonly ComparisonAppOption[];
 }) {
-  const rows = deviceTimingRows(left, right);
+  const rows = deviceTimingRows(left, right, runs, appOptions);
   if (!rows.length) return null;
   const maxWall = Math.max(
     ...rows.flatMap(row => [row.left?.wallMs ?? 0, row.right?.wallMs ?? 0]),
@@ -329,56 +449,91 @@ function DeviceTimingComparison({
   );
 }
 
-export function RunComparison({ onClose, workspace, runs, currentRunId, onOpenCell }: {
+export function RunComparison({ onClose, workspace, runs, currentRunId, appOptions = EMPTY_APP_OPTIONS, onOpenCell }: {
   onClose: () => void;
   workspace: string;
   runs: RunSummary[];
   currentRunId: string;
+  appOptions?: readonly ComparisonAppOption[];
   onOpenCell: (runId: string, cell: RunCell) => void;
 }) {
+  const uniqueRuns = useMemo(() => {
+    const seen = new Set<string>();
+    return runs.filter(run => {
+      if (run.workspaceId && run.workspaceId !== workspace) return false;
+      const key = `${run.workspaceId ?? workspace}\u0000${run.runId}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+  }, [runs, workspace]);
   const [selection, setSelection] = useState(() => {
-    const rightId = runs.find(run => run.runId === currentRunId)?.runId ?? runs[0]?.runId ?? "";
-    return { leftId: preferredLeft(runs, rightId), rightId };
+    const rightId = uniqueRuns.find(run => run.runId === currentRunId)?.runId ?? uniqueRuns[0]?.runId ?? "";
+    return { leftId: preferredLeft(uniqueRuns, rightId), rightId };
   });
-  const [pair, setPair] = useState<[RunGet, RunGet]>();
-  const [error, setError] = useState("");
+  const [pair, setPair] = useState<{ workspaceId: string; left: RunGet; right: RunGet }>();
+  const [errorState, setErrorState] = useState<{ workspaceId: string; message: string }>();
+  const error = errorState?.workspaceId === workspace ? errorState.message : "";
   const [onlyChanged, setOnlyChanged] = useState(false);
-  const rightId = runs.find(run => run.runId === selection.rightId)?.runId ?? runs[0]?.runId ?? "";
-  const leftId = runs.find(run => run.runId === selection.leftId && run.runId !== rightId)?.runId
-    ?? preferredLeft(runs, rightId);
-  const [left, right] = pair ?? [];
+  const rightId = uniqueRuns.find(run => run.runId === selection.rightId)?.runId ?? uniqueRuns[0]?.runId ?? "";
+  const leftId = uniqueRuns.find(run => run.runId === selection.leftId && run.runId !== rightId)?.runId
+    ?? preferredLeft(uniqueRuns, rightId);
+  const left = pair?.workspaceId === workspace ? pair.left : undefined;
+  const right = pair?.workspaceId === workspace ? pair.right : undefined;
 
   useEffect(() => {
     if (!leftId || !rightId) return;
     let live = true;
-    setError("");
+    setErrorState(undefined);
     void Promise.all([getRun(workspace, leftId), getRun(workspace, rightId)])
-      .then(values => { if (live) setPair(values); })
-      .catch(reason => live && setError(reason instanceof Error ? reason.message : "运行详情读取失败"));
+      .then(values => {
+        if (live) setPair({ workspaceId: workspace, left: values[0], right: values[1] });
+      })
+      .catch(reason => {
+        if (live) {
+          setErrorState({
+            workspaceId: workspace,
+            message: reason instanceof Error ? reason.message : "运行详情读取失败",
+          });
+        }
+      });
     return () => { live = false; };
   }, [workspace, leftId, rightId]);
 
   const rows = useMemo(() => {
     const map = new Map<string, Row>();
-    const add = (cell: RunCell, side: "left" | "right") => {
-      const id = cellKey(cell.testId || cell.caseId, cell.deviceId);
-      const row = map.get(id) ?? { id, deviceId: cell.deviceId, changes: [] };
+    const leftScopes = caseAppScopes(left, uniqueRuns.find(run => run.runId === left?.run.runId), appOptions);
+    const rightScopes = caseAppScopes(right, uniqueRuns.find(run => run.runId === right?.run.runId), appOptions);
+    const add = (cell: RunCell, side: "left" | "right", scopes: ScopedCases) => {
+      const scope = cellAppScope(scopes, cell);
+      const id = `${scope}\u0000${cellKey(cell.testId || cell.caseId, cell.deviceId)}`;
+      const row = map.get(id) ?? {
+        id,
+        deviceId: cell.deviceId,
+        appScope: scope,
+        appName: "",
+        changes: [],
+      };
+      if (!row.appName) row.appName = cellAppName(scopes, cell, appOptions);
       row[side] = cell;
       map.set(id, row);
     };
-    for (const cell of left?.matrix ?? []) add(cell, "left");
-    for (const cell of right?.matrix ?? []) add(cell, "right");
+    for (const cell of left?.matrix ?? []) add(cell, "left", leftScopes);
+    for (const cell of right?.matrix ?? []) add(cell, "right", rightScopes);
     return [...map.values()].map(row => ({ ...row, changes: changesFor(row.left, row.right) }))
       .sort((leftRow, rightRow) => Number(rightRow.changes.length > 0) - Number(leftRow.changes.length > 0)
         || cellTitle(leftRow.right ?? leftRow.left!).localeCompare(
           cellTitle(rightRow.right ?? rightRow.left!), "zh-CN",
         )
+        || leftRow.appName.localeCompare(rightRow.appName, "zh-CN")
+        || leftRow.appScope.localeCompare(rightRow.appScope, "zh-CN")
         || leftRow.deviceId.localeCompare(rightRow.deviceId, "zh-CN"));
-  }, [left, right]);
+  }, [left, right, uniqueRuns, appOptions]);
 
   const devices = [...(right?.run.snapshot?.devices ?? []), ...(left?.run.snapshot?.devices ?? [])];
   const count = rows.filter(row => row.changes.length).length;
   const visible = onlyChanged ? rows.filter(row => row.changes.length) : rows;
+  const multipleApps = new Set(rows.map(row => row.appScope)).size > 1;
   const columns: TableColumn<Row>[] = [
     { key: "case", label: "用例", width: "27%", render: row => {
       const current = row.right ?? row.left!;
@@ -387,6 +542,9 @@ export function RunComparison({ onClose, workspace, runs, currentRunId, onOpenCe
       const before = previousName(row.left, row.right);
       return <><strong title={cellPath(current)}>{title}</strong>
         {file !== title && <code>{file}</code>}
+        {multipleApps && row.appName && (
+          <small className="rc-previous-name" title={row.appName}>应用 · {row.appName}</small>
+        )}
         {before && <small className="rc-previous-name" title={before}>{before}</small>}</>;
     } },
     { key: "device", label: "设备", width: "15%", render: row => deviceName(row.deviceId, devices) },
@@ -396,16 +554,16 @@ export function RunComparison({ onClose, workspace, runs, currentRunId, onOpenCe
       <Side cell={row.right} runId={rightId} onOpenCell={onOpenCell} /> },
     { key: "change", label: "变化", width: "18%", render: row => <Changes changes={row.changes} /> },
   ];
-  const hasTwo = runs.length > 1;
+  const hasTwo = uniqueRuns.length > 1;
   const loadedSelection = left?.run.runId === leftId && right?.run.runId === rightId;
 
   return <Dialog open onClose={onClose} title="比较运行"
     footer={<Button variant="secondary" onClick={onClose}>关闭</Button>}>
     <div className="rc-root">
       <div className="rc-controls">
-        <RunPicker label="A · 基线" value={leftId} runs={runs} disabled={!runs.length}
+        <RunPicker label="A · 基线" value={leftId} runs={uniqueRuns} disabled={!uniqueRuns.length}
           onChange={next => setSelection({ leftId: next, rightId: next === rightId ? leftId : rightId })} />
-        <RunPicker label="B · 对照" value={rightId} runs={runs} disabled={!hasTwo} excluded={leftId}
+        <RunPicker label="B · 对照" value={rightId} runs={uniqueRuns} disabled={!hasTwo} excluded={leftId}
           onChange={next => setSelection({ leftId, rightId: next })} />
       </div>
       {!hasTwo ? <EmptyState className="rc-empty" title="需要两次已结束的运行" /> :
@@ -416,7 +574,7 @@ export function RunComparison({ onClose, workspace, runs, currentRunId, onOpenCe
             <Summary side="B" detail={right} />
           </div>
           <CleanupChanges left={left} right={right} devices={devices} />
-          <DeviceTimingComparison left={left} right={right} devices={devices} />
+          <DeviceTimingComparison left={left} right={right} devices={devices} runs={uniqueRuns} appOptions={appOptions} />
           <div className="rc-toolbar">
             <span>{rows.length} 格 · {count} 格变化</span>
             <Switch checked={onlyChanged} onChange={setOnlyChanged} label="仅看变化" />

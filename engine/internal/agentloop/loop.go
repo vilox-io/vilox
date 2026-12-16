@@ -21,7 +21,7 @@ func (s *Service) Create(ctx context.Context, workspace string, params map[strin
 	if strings.TrimSpace(text) == "" {
 		return Session{}, errors.New("AGENT_INPUT_REQUIRED")
 	}
-	target := Target{WorkspaceID: workspace}
+	target := Target{WorkspaceID: workspace, AppID: stringValue(params["appId"])}
 	if raw, ok := params["target"].(map[string]any); ok {
 		if v, _ := raw["workspaceId"].(string); v != "" && v != workspace {
 			return Session{}, errors.New("AGENT_WORKSPACE_SWITCH_DENIED")
@@ -36,22 +36,30 @@ func (s *Service) Create(ctx context.Context, workspace string, params map[strin
 		return Session{}, err
 	}
 	liveOnly, _ := params["liveOnly"].(bool)
+	library, _ := params["library"].(bool)
+	if library && (liveOnly || target.App != nil || target.AppID != "") {
+		return Session{}, errors.New("AGENT_LIBRARY_TARGET_CONFLICT")
+	}
 	if liveOnly {
 		app, _ := target.App.(string)
 		if strings.TrimSpace(target.DeviceID) == "" || strings.TrimSpace(app) == "" {
 			return Session{}, errors.New("AGENT_LIVE_TARGET_REQUIRED")
 		}
 	}
+	if err := s.validateApplication(ctx, workspace, target); err != nil {
+		return Session{}, err
+	}
 	budget := defaultBudget(intParam(params["stepBudget"]))
 	now := store.Now()
 	session := Session{
 		Turn:             1,
 		LiveOnly:         liveOnly,
+		Library:          library,
 		MainConnectionID: stringValue(params["mainConnectionId"]),
 		ID:               store.ID("agent"), WorkspaceID: workspace, Title: firstLine(text), Status: StatusInput,
 		Target: target, StepBudget: budget, Messages: []Message{}, Calls: []ToolCall{}, CreatedAt: now, UpdatedAt: now,
 	}
-	ctx, finish, err := s.Activities.Begin(ctx, workspace, session.ID)
+	ctx, finish, err := s.beginTurn(ctx, workspace, session.ID)
 	if err != nil {
 		return Session{}, err
 	}
@@ -90,19 +98,43 @@ func (s *Service) Message(ctx context.Context, workspace string, params map[stri
 	if text == "" {
 		return Session{}, errors.New("AGENT_INPUT_REQUIRED")
 	}
-	if accepted, err := s.Activities.steer(ctx, workspace, id, text); accepted {
+	background, _ := params["background"].(bool)
+	var queued func()
+	if background {
+		queued = func() {
+			if s.OnStarted == nil {
+				return
+			}
+			if snapshot, _, err := s.get(ctx, workspace, id); err == nil {
+				s.confirmStarted(snapshot)
+			}
+		}
+	}
+	var turnCtx context.Context
+	var finish func()
+	for {
+		accepted, err := s.Activities.steer(ctx, workspace, id, text, queued)
 		if err != nil {
 			return Session{}, err
 		}
-		return s.Get(ctx, workspace, params)
+		if accepted {
+			return s.Get(context.WithoutCancel(ctx), workspace, params)
+		}
+		turnCtx, finish, err = s.beginTurn(ctx, workspace, id)
+		if errors.Is(err, errSessionActive) {
+			continue
+		}
+		if err != nil {
+			return Session{}, err
+		}
+		break
 	}
-	ctx, finish, err := s.Activities.Begin(ctx, workspace, id)
+	defer finish()
+	session, _, err := s.get(turnCtx, workspace, id)
 	if err != nil {
 		return Session{}, err
 	}
-	defer finish()
-	session, _, err := s.get(ctx, workspace, id)
-	if err != nil {
+	if err := s.validateApplication(turnCtx, workspace, session.Target); err != nil {
 		return Session{}, err
 	}
 	if session.Archived {
@@ -118,23 +150,27 @@ func (s *Service) Message(ctx context.Context, workspace string, params map[stri
 	session.Step = 0
 	session.Screen = nil
 	s.appendMessage(&session, MessageUser, strings.TrimSpace(text), nil)
-	if err = s.put(ctx, &session, "agent.session.message", map[string]any{"role": MessageUser}); err != nil {
+	if err = s.put(turnCtx, &session, "agent.session.message", map[string]any{"role": MessageUser}); err != nil {
 		return Session{}, err
 	}
-	return s.step(ctx, workspace, session.ID)
+	return s.step(turnCtx, workspace, session.ID)
 }
 
 func (s *Service) Approve(ctx context.Context, workspace string, params map[string]any) (Session, error) {
-	ctx, finish, err := s.Activities.Begin(ctx, workspace, stringValue(params["sessionId"]))
+	id := stringValue(params["sessionId"])
+	ctx, finish, err := s.beginTurn(ctx, workspace, id)
 	if err != nil {
 		return Session{}, err
 	}
 	defer finish()
-	session, revision, err := s.get(ctx, workspace, stringValue(params["sessionId"]))
+	session, revision, err := s.get(ctx, workspace, id)
 	if err != nil {
 		return Session{}, err
 	}
 	session.Revision = revision
+	if err := s.validateApplication(ctx, workspace, session.Target); err != nil {
+		return Session{}, err
+	}
 	if session.Status != StatusWaitingUser || session.Pending == nil {
 		return Session{}, errors.New("AGENT_APPROVAL_NOT_PENDING")
 	}
@@ -179,15 +215,12 @@ func (s *Service) Approve(ctx context.Context, workspace string, params map[stri
 
 func (s *Service) Cancel(ctx context.Context, workspace string, params map[string]any) (Session, error) {
 	id := stringValue(params["sessionId"])
-	if err := s.Activities.Cancel(ctx, workspace, id); err != nil {
-		return Session{}, err
-	}
-	ctx, finish, err := s.Activities.Begin(ctx, workspace, id)
+	ctx, finish, err := s.Activities.Cancel(ctx, workspace, id)
 	if err != nil {
 		return Session{}, err
 	}
 	defer finish()
-	session, revision, err := s.get(ctx, workspace, stringValue(params["sessionId"]))
+	session, revision, err := s.get(ctx, workspace, id)
 	if err != nil {
 		return Session{}, err
 	}
@@ -208,11 +241,25 @@ func (s *Service) Cancel(ctx context.Context, workspace string, params map[strin
 
 func (s *Service) Step(ctx context.Context, workspace string, params map[string]any) (Session, error) {
 	id := stringValue(params["sessionId"])
-	ctx, finish, err := s.Activities.Begin(ctx, workspace, id)
+	ctx, finish, err := s.beginTurn(ctx, workspace, id)
 	if err != nil {
 		return Session{}, err
 	}
 	defer finish()
+	session, _, err := s.get(ctx, workspace, id)
+	if err != nil {
+		return Session{}, err
+	}
+	if err := s.validateApplication(ctx, workspace, session.Target); err != nil {
+		return Session{}, err
+	}
+	if terminal(session.Status) || session.Status == StatusWaitingUser {
+		return session, nil
+	}
+	session.Status = StatusPlanning
+	if err := s.put(ctx, &session, "agent.session.step", map[string]any{"step": session.Step}); err != nil {
+		return Session{}, err
+	}
 	return s.step(ctx, workspace, id)
 }
 
@@ -249,7 +296,7 @@ func (s *Service) step(ctx context.Context, workspace, id string) (Session, erro
 	}
 	ctx = model.WithMainConnection(ctx, session.MainConnectionID)
 	respond := s.Generate
-	if session.Screen != nil {
+	if session.Screen != nil || session.Web != nil {
 		respond = s.Decide
 	}
 	if respond == nil {
@@ -262,16 +309,17 @@ func (s *Service) step(ctx context.Context, workspace, id string) (Session, erro
 	if session.LiveOnly {
 		instructions = livePrompt
 	}
-	output, err := respond(session.recordCalls(ctx), workspace, session.ID, instructions, loopPrompt(session))
+	output, err := respond(session.recordCalls(ctx), workspace, session.ID, instructions+"\n"+webToolPrompt, loopPrompt(session))
 	if ctx.Err() != nil {
 		return Session{}, ctx.Err()
 	}
 	// A new instruction invalidates a pending model decision. No input
 	// from that decision has been sent to the device yet.
-	if changed, saveErr := s.acceptInputs(ctx, &session); changed {
-		if saveErr != nil {
-			return Session{}, saveErr
-		}
+	changed, saveErr := s.acceptInputs(ctx, &session)
+	if saveErr != nil {
+		return Session{}, saveErr
+	}
+	if changed {
 		return s.step(ctx, workspace, id)
 	}
 	if err != nil {
@@ -322,8 +370,14 @@ func (s *Service) step(ctx context.Context, workspace, id string) (Session, erro
 		if err = s.put(ctx, &session, "agent.session.wait", map[string]any{"reason": reply.Reason}); err != nil {
 			return Session{}, err
 		}
+		if session.Web != nil {
+			return s.executeTool(ctx, session, "web.observe", map[string]any{"deviceId": session.Target.DeviceID, "rootPath": session.Web.Binding.RootPath})
+		}
 		if session.Screen == nil {
-			return session, nil
+			session.Status = StatusWaitingUser
+			session.Pending = &Approval{ID: store.ID("approval"), Kind: "answer", Reason: "AGENT_WAIT_NEEDS_TARGET", CreatedAt: store.Now()}
+			s.appendMessage(&session, MessageAssistant, "当前没有可观察的页面，请选择设备或补充目标。", nil)
+			return session, s.put(ctx, &session, "agent.session.waiting_user", nil)
 		}
 		return s.waitForScreenChange(ctx, session)
 	default:
@@ -400,6 +454,25 @@ func (s *Service) performTool(ctx context.Context, session Session, reply Action
 			return s.invalidReply(ctx, session, reply.Params, err)
 		}
 	}
+	if strings.HasPrefix(method, "web.") {
+		webParams, err := session.webParams(method, params)
+		if err != nil {
+			session.Status = StatusWaitingUser
+			session.Pending = &Approval{ID: store.ID("approval"), Kind: "answer", Reason: err.Error(), CreatedAt: store.Now()}
+			s.appendMessage(&session, MessageAssistant, "当前网页无法确认操作目标，请核对页面和控件。", map[string]any{"reason": err.Error()})
+			return session, s.put(ctx, &session, "agent.session.waiting_user", map[string]any{"reason": err.Error()})
+		}
+		params = webParams
+		// Scrolling is a distinct action. A fresh observation must establish
+		// visibility before the next click or fill decision.
+		if method == "web.click" || method == "web.fill" {
+			node := session.Web.Nodes[intParam(params["nodeRef"])-1]
+			if !node.Visible {
+				method = "web.scroll"
+				delete(params, "text")
+			}
+		}
+	}
 	if method == "device.act" {
 		delete(params, "source")
 	}
@@ -439,6 +512,14 @@ func (s *Service) performTool(ctx context.Context, session Session, reply Action
 			session.Pending = &Approval{ID: store.ID("approval"), Kind: "answer", Reason: err.Error(), CreatedAt: store.Now()}
 			s.appendMessage(&session, MessageAssistant, "当前页面无法唯一确认操作目标，请重新观察或示范。", map[string]any{"reason": err.Error()})
 			return session, s.put(ctx, &session, "agent.session.waiting_user", map[string]any{"reason": err.Error()})
+		}
+	}
+	if session.Target.AppID != "" {
+		switch method {
+		case "case.list", "catalog.list", "case.record.start", "run.start":
+			if stringValue(params["appId"]) == "" {
+				params["appId"] = session.Target.AppID
+			}
 		}
 	}
 	if err := ValidateToolParams(method, params); err != nil {
@@ -499,11 +580,16 @@ func (s *Service) executeTool(ctx context.Context, session Session, method strin
 			}
 		}
 	}
-	if changed, saveErr := s.acceptInputs(ctx, &session); changed {
-		if saveErr != nil {
-			return Session{}, saveErr
-		}
+	changed, saveErr := s.acceptInputs(ctx, &session)
+	if saveErr != nil {
+		return Session{}, saveErr
+	}
+	if changed {
 		return s.step(ctx, session.WorkspaceID, session.ID)
+	}
+	web := strings.HasPrefix(method, "web.")
+	if web {
+		err = s.beginWeb(ctx, &session)
 	}
 	call := ToolCall{Turn: session.Turn, ID: store.ID("call"), Method: method, Params: encode(sanitizeResult(params)), Status: "running", StartedAt: started}
 	session.Calls = append(session.Calls, call)
@@ -515,7 +601,9 @@ func (s *Service) executeTool(ctx context.Context, session Session, method strin
 	if err := ctx.Err(); err != nil {
 		return Session{}, err
 	}
-	if err == nil && result == nil {
+	if web && err == nil {
+		result, err = s.webOperation(ctx, &session, method, params, call.ID)
+	} else if err == nil && result == nil {
 		result, err = s.callTool(session.recordCalls(ctx), session, method, params)
 		if err == nil {
 			var verified map[string]any
@@ -545,12 +633,27 @@ func (s *Service) executeTool(ctx context.Context, session Session, method strin
 		return session, err
 	}
 	call.Status = "done"
-	if method == "device.observe" {
+	if method == "web.observe" {
+		if session.Web != nil {
+			session.Screen = nil
+			call.Observed = session.Web.observedText()
+			setWebAddress(params, session.Web.Binding.URL)
+			params["rootPath"] = session.Web.Binding.RootPath
+			params["title"] = session.Web.Title
+			call.Params = encode(sanitizeResult(params))
+		}
+	} else if method == "device.observe" {
+		session.Web = nil
 		object, _ := result.(map[string]any)
 		session.Screen = compactScreen(call, object)
+		if session.Screen != nil && session.Screen.Protected {
+			delete(object, "screenshot")
+			delete(object, "tree")
+		}
 		call.Observed = session.Screen.observedText()
-	} else if method == "device.act" || method == "app.launch" || method == "app.stop" {
+	} else if method == "device.act" || method == "app.launch" || method == "app.stop" || isWebInput(method) {
 		session.Screen = nil
+		session.Web = nil
 	}
 	preserved, preservedRefs := s.preserveObservation(ctx, session.WorkspaceID, method, result)
 	if question := stringValue(params["visualQuestion"]); method == "device.observe" && question != "" {
@@ -586,7 +689,10 @@ func (s *Service) executeTool(ctx context.Context, session Session, method strin
 	}
 	// Read back the live state before asking the model to decide again.
 	// Recording the action first keeps a failed observation from replaying it.
-	if method == "device.act" || method == "app.launch" {
+	if isWebInput(method) {
+		return s.executeTool(ctx, session, "web.observe", map[string]any{"deviceId": session.Target.DeviceID, "rootPath": params["rootPath"]})
+	}
+	if method == "device.act" || method == "app.launch" || (method == "web.observe" && session.Web == nil) {
 		return s.executeTool(ctx, session, "device.observe", map[string]any{"deviceId": params["deviceId"], "tree": true})
 	}
 	return s.step(ctx, session.WorkspaceID, session.ID)

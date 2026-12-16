@@ -30,7 +30,7 @@ func (s *Service) Draft(ctx context.Context, workspace string, params map[string
 	if err != nil {
 		return nil, err
 	}
-	source, err := recording.Source(session.Title, steps)
+	source, err := recording.ApplicationSource(session.Title, session.Target.AppID, steps)
 	if err != nil {
 		return nil, err
 	}
@@ -62,7 +62,7 @@ func actionDraftSteps(session Session, checks []draftCheck) ([]recording.Step, e
 			err  error
 		)
 		switch call.Method {
-		case "device.observe":
+		case "device.observe", "web.observe":
 			for _, check := range byObservation[call.ID] {
 				var id string
 				for _, node := range call.Observed {
@@ -75,6 +75,15 @@ func actionDraftSteps(session Session, checks []draftCheck) ([]recording.Step, e
 					return nil, errors.New("AGENT_DRAFT_CHECK_TARGET_INVALID")
 				}
 				assertions++
+				if call.Method == "web.observe" {
+					web := decode(call.Params)
+					steps = append(steps, recording.Step{Operation: "web.assert", Params: map[string]any{
+						"url": web["url"], "fragment": web["fragment"], "rootPath": web["rootPath"], "title": web["title"],
+						"selector": map[string]any{"steps": []any{map[string]any{"kind": "css", "value": "#" + escapeCSSIdentifier(id)}}},
+						"expected": check.Expected, "obligationId": fmt.Sprintf("check%d", assertions),
+					}})
+					continue
+				}
 				steps = append(steps, recording.Step{Operation: "assert", Params: map[string]any{
 					"selector": map[string]any{"id": id}, "condition": "text",
 					"expected": check.Expected, "obligationId": fmt.Sprintf("check%d", assertions),
@@ -82,6 +91,15 @@ func actionDraftSteps(session Session, checks []draftCheck) ([]recording.Step, e
 			}
 			delete(byObservation, call.ID)
 			continue
+		case "web.click", "web.fill", "web.scroll":
+			web, decodeErr := draftParams(call.Params)
+			if decodeErr != nil {
+				return nil, decodeErr
+			}
+			if draftSensitive(web) {
+				return nil, errors.New("AGENT_DRAFT_SENSITIVE_INPUT")
+			}
+			step = recording.Step{Operation: call.Method, Params: web}
 		case "device.act":
 			step, err = draftActionStep(call.Params)
 		case "app.launch", "app.stop":

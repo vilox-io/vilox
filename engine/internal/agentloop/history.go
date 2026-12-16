@@ -4,11 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"regexp"
 	"sort"
 	"strings"
 	"time"
 	"unicode"
+
+	"github.com/vilox-io/vilox/engine/contracts"
 )
 
 const (
@@ -16,11 +17,6 @@ const (
 	historyMaxLimit        = 100
 	historySnippetRunes    = 180
 	historyIdentifierRunes = 80
-)
-
-var (
-	historyCredentialPattern = regexp.MustCompile(`(?i)\b(bearer|basic)\s+[^\s,;]+`)
-	historySecretPattern     = regexp.MustCompile(`(?i)(["']?(?:authorization|proxy-authorization|cookie|set-cookie|x-api-key|password|passwd|passcode|token|access[ _-]?token|refresh[ _-]?token|api[ _-]?key|apikey|secret|client[ _-]?secret|private[ _-]?key|otp|verification[ _-]?code|credentials|credential|密码|口令|验证码)["']?)(?:\s*[:=：]\s*|\s*(?:是|为)\s*|\s+is\s+)[^\r\n,，;；]+`)
 )
 
 type historyItem struct {
@@ -36,6 +32,17 @@ type historyItem struct {
 type historyResponse struct {
 	Items []historyItem `json:"items"`
 	Total int           `json:"total"`
+}
+
+type appHistoryItem struct {
+	historyItem
+	WorkspaceID string `json:"workspaceId"`
+	AppName     string `json:"appName"`
+}
+
+type appHistoryResponse struct {
+	Items []appHistoryItem `json:"items"`
+	Total int              `json:"total"`
 }
 
 type historyMatch struct {
@@ -70,13 +77,7 @@ func (s *Service) History(ctx context.Context, workspace string, params map[stri
 	if err != nil {
 		return nil, err
 	}
-	limit := intParam(params["limit"])
-	if limit <= 0 {
-		limit = historyDefaultLimit
-	}
-	if limit > historyMaxLimit {
-		limit = historyMaxLimit
-	}
+	limit := historyLimit(params)
 
 	rows, err := s.Store.List(ctx, sessionKind, workspace)
 	if err != nil {
@@ -131,8 +132,58 @@ func (s *Service) History(ctx context.Context, workspace string, params map[stri
 	return historyResponse{Items: items, Total: total}, nil
 }
 
+// HistoryForApps searches the supplied authorized applications and merges
+// their results into one time-ordered page.
+func (s *Service) HistoryForApps(ctx context.Context, apps []contracts.Workspace, params map[string]any) (any, error) {
+	limit := historyLimit(params)
+	items := make([]appHistoryItem, 0)
+	total := 0
+	for _, app := range apps {
+		value, err := s.History(ctx, app.WorkspaceID, params)
+		if err != nil {
+			return nil, err
+		}
+		response := value.(historyResponse)
+		total += response.Total
+		for _, item := range response.Items {
+			items = append(items, appHistoryItem{
+				historyItem: item,
+				WorkspaceID: app.WorkspaceID,
+				AppName:     app.Name,
+			})
+		}
+	}
+
+	sort.SliceStable(items, func(left, right int) bool {
+		leftAt := historyTime(items[left].UpdatedAt)
+		rightAt := historyTime(items[right].UpdatedAt)
+		if !leftAt.Equal(rightAt) {
+			return leftAt.After(rightAt)
+		}
+		if items[left].SessionID != items[right].SessionID {
+			return items[left].SessionID < items[right].SessionID
+		}
+		return items[left].WorkspaceID < items[right].WorkspaceID
+	})
+	if len(items) > limit {
+		items = items[:limit]
+	}
+	return appHistoryResponse{Items: items, Total: total}, nil
+}
+
+func historyLimit(params map[string]any) int {
+	limit := intParam(params["limit"])
+	if limit <= 0 {
+		limit = historyDefaultLimit
+	}
+	if limit > historyMaxLimit {
+		limit = historyMaxLimit
+	}
+	return limit
+}
+
 func historySessionItem(session Session, needle string) (historyItem, bool) {
-	title := strings.TrimSpace(redactHistoryText(session.Title))
+	title := strings.TrimSpace(redactSensitiveText(session.Title))
 	titleText := historyNormalize(title)
 	item := historyItem{
 		SessionID: session.ID,
@@ -305,16 +356,11 @@ func historyEntryNewer(left, right historyEntry) bool {
 }
 
 func historySafeText(value string) string {
-	return historyNormalize(redactHistoryText(value))
+	return historyNormalize(redactSensitiveText(value))
 }
 
 func historyNormalize(value string) string {
 	return strings.Join(strings.Fields(value), " ")
-}
-
-func redactHistoryText(value string) string {
-	value = historyCredentialPattern.ReplaceAllString(value, "${1} "+redactedValue)
-	return historySecretPattern.ReplaceAllString(value, "${1}="+redactedValue)
 }
 
 func historyMatches(text, needleLower string) bool {

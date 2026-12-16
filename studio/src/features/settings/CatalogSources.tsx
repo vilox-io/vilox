@@ -53,7 +53,7 @@ interface CommunityResult {
 
 async function readCatalog(workspace: string) {
   const [sources, binding] = await Promise.all([
-    call("catalog.sources", "", {}),
+    call("catalog.sources", workspace, {}),
     workspace ? call("catalog.caseSource.get", workspace, {}) : { sourceId: "" },
   ]);
   return { sources, binding: binding.sourceId };
@@ -91,14 +91,14 @@ async function connectCommunity(workspace: string, signal: AbortSignal): Promise
   const completed: string[] = [];
   let step = "检查扩展源";
   try {
-    const initial = await call("catalog.sources", "", {});
+    const initial = await call("catalog.sources", workspace, {});
     let current = communitySource(initial);
     if (current) {
       if (signal.aborted) return;
       step = `刷新 ${COMMUNITY_SOURCE_ID}`;
       await call("catalog.check", workspace, { sourceId: COMMUNITY_SOURCE_ID });
       if (signal.aborted) return;
-      current = communitySource(await call("catalog.sources", "", {}));
+      current = communitySource(await call("catalog.sources", workspace, {}));
     }
 
     if (signal.aborted) return;
@@ -106,7 +106,7 @@ async function connectCommunity(workspace: string, signal: AbortSignal): Promise
     if (current) {
       completed.push("社区扩展源已复用并刷新");
     } else {
-      const added = await call("catalog.source.add", "", {
+      const added = await call("catalog.source.add", workspace, {
         sourceId: COMMUNITY_SOURCE_ID,
         repository: COMMUNITY_REPOSITORY,
         name: COMMUNITY_NAME,
@@ -115,7 +115,7 @@ async function connectCommunity(workspace: string, signal: AbortSignal): Promise
       const problem = sourceProblems(added);
       if (problem) throw new Error(problem);
       if (signal.aborted) return;
-      current = communitySource(await call("catalog.sources", "", {}));
+      current = communitySource(await call("catalog.sources", workspace, {}));
     }
 
     if (!current) throw new Error("扩展源已发生变化，请检查当前配置。");
@@ -132,7 +132,7 @@ async function connectCommunity(workspace: string, signal: AbortSignal): Promise
 }
 
 export function CatalogSources() {
-  const { online, workspace, workspaces, chooseWorkspace, setError, navigate } = useStudio();
+  const { online, workspace, setError, navigate } = useStudio();
   const [sources, setSources] = useState<CatalogSourceInfo[]>([]);
   const [loading, setLoading] = useState(true);
   const [operation, setOperation] = useState<"manual" | "community">();
@@ -261,7 +261,7 @@ export function CatalogSources() {
   function save() {
     return changeCatalog("manual", async signal => {
       const wasEditing = Boolean(editingId);
-      const saved = await call("catalog.source.add", "", {
+      const saved = await call("catalog.source.add", workspace, {
         ...(editingId ? { sourceId: editingId, kind: form.kind } : {}),
         repository: form.repository.trim(),
         ...(form.ref.trim() ? { ref: form.ref.trim() } : {}),
@@ -283,7 +283,7 @@ export function CatalogSources() {
 
   function removeSource(source: CatalogSourceInfo) {
     return changeCatalog("manual", async signal => {
-      await call("catalog.source.remove", "", { sourceId: source.sourceId });
+      await call("catalog.source.remove", workspace, { sourceId: source.sourceId });
       if (!signal.aborted) toast("扩展源已删除", "ok");
     });
   }
@@ -363,12 +363,6 @@ export function CatalogSources() {
             <div className="settings-group">
               <span className="settings-group-label">用例发布</span>
               <div className="settings-card">
-                <div className="settings-row">
-                  <span className="settings-row-title">应用</span>
-                  <Select value={workspace} disabled={busy} aria-label="发布应用" onChange={event => chooseWorkspace(event.target.value)}>
-                    {workspaces.map(app => <option key={app.workspaceId} value={app.workspaceId}>{app.name}</option>)}
-                  </Select>
-                </div>
                 <div className="settings-row">
                   <span className="settings-row-title">默认发布目标</span>
                   <Select
@@ -531,7 +525,7 @@ export function CatalogSources() {
         }
       >
         <p>确定删除扩展源「{removeTarget?.name ?? ""}」？</p>
-        <p>移除后将停止同步并清除关联应用的默认发布目标。已安装内容和本地文件会保留。</p>
+        <p>移除后，当前工作区将停止同步并解除关联的发布目标。已安装内容和本地文件会保留。</p>
       </Dialog>
     </section>
   );

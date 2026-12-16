@@ -35,7 +35,7 @@ function UpdateDrawer({
   const [plan, setPlan] = useState<CatalogPlan>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const detail = entry ? entryDetail(entry) : undefined;
+  const detail = entry ? entryDetail(entry, workspace) : undefined;
 
   useEffect(() => {
     if (!entry) {

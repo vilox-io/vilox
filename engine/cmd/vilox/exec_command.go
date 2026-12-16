@@ -21,15 +21,15 @@ type programCommand struct {
 	args []string
 }
 
-func parseProgramCommand(workspace string, args []string) (programCommand, error) {
+func parseProgramCommand(args []string) (programCommand, error) {
 	f := flag.NewFlagSet("exec", flag.ContinueOnError)
 	f.SetOutput(io.Discard)
 	cwd := f.String("cwd", "", "program working directory (default: invoking directory)")
 	if err := f.Parse(args); err != nil {
 		return programCommand{}, err
 	}
-	if workspace == "" || f.NArg() == 0 {
-		return programCommand{}, errors.New("INVALID_REQUEST: Use vilox --workspace ID exec [--cwd DIR] COMMAND [ARG...].")
+	if f.NArg() == 0 {
+		return programCommand{}, errors.New("INVALID_REQUEST: Use vilox --application NAME_OR_PACKAGE exec [--cwd DIR] COMMAND [ARG...].")
 	}
 	directory := *cwd
 	if directory == "" {
@@ -55,10 +55,6 @@ func parseProgramCommand(workspace string, args []string) (programCommand, error
 }
 
 func runProgramCommand(ctx context.Context, c *client.Client, workspace string, program programCommand) (code int) {
-	if err := checkEngine(ctx, c, "exec"); err != nil {
-		writeCLIError(os.Stderr, err)
-		return 69
-	}
 	raw, err := c.Call(ctx, "env.vars.resolve", workspace, map[string]any{})
 	if err != nil {
 		writeCLIError(os.Stderr, err)

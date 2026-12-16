@@ -3,16 +3,17 @@ import { TriangleAlert } from "lucide-react";
 import {
   type RunCell,
   type RunGet,
-  type RunSummary,
   needsRerun,
   caseFileName,
   cellKey,
   deviceName,
   formatDuration,
   getRun,
+  runErrorCode,
   runStartedAt,
 } from "../run-submission";
 import { relativeTime } from "../studio-state";
+import type { ApplicationRun } from "../StudioContext";
 import { deviceSummaryLine } from "../device-display";
 import { Badge, Button, Dialog, EmptyState, SegmentedControl, Skeleton } from "../ui";
 import { RunStatusBadge } from "./LiveRun";
@@ -29,8 +30,10 @@ type TrendAttempt = {
 };
 
 type TrendCell = {
-  run: RunSummary;
+  run: ApplicationRun;
   cell: RunCell;
+  appScope: string;
+  appName: string;
   cleanup: string[];
   attempts: TrendAttempt[];
   environmentKey: string;
@@ -39,6 +42,8 @@ type TrendCell = {
 
 type TrendRow = {
   key: string;
+  appScope: string;
+  appName: string;
   casePath: string;
   deviceId: string;
   title: string;
@@ -58,6 +63,50 @@ type DurationRegression = {
   increase: number;
   ratio: number;
 };
+
+type TrendAppOption = { key: string; appId: string; appName: string; packageIds?: string[] };
+
+function runScopeKey(workspaceId: string, runId: string) {
+  return `${workspaceId}\u0000${runId}`;
+}
+
+function runKeyOf(run: ApplicationRun) {
+  return runScopeKey(run.workspaceId, run.runId);
+}
+
+function isNotApplicableCell(cell: Pick<RunCell, "status" | "reason">) {
+  return cell.status === "skipped" && runErrorCode(cell.reason ?? "") === "PLATFORM_NOT_APPLICABLE";
+}
+
+function canonicalAppScope(facts: { appId?: string; appName?: string }, apps: readonly TrendAppOption[]) {
+  const ids = (facts.appId ?? "").split(",").map(value => value.trim()).filter(Boolean);
+  if (ids.length) {
+    const scopes = ids.map(id => {
+      const byId = apps.find(app => app.appId === id);
+      if (byId) return byId.key;
+      const byPackage = apps.filter(app => app.packageIds?.includes(id));
+      return byPackage.length === 1 ? byPackage[0].key : `id:${id}`;
+    });
+    const unique = [...new Set(scopes)].sort();
+    return unique.length === 1 ? unique[0] : `ids:${unique.join(",")}`;
+  }
+  const name = (facts.appName ?? "").trim();
+  if (!name) return "";
+  const byName = apps.filter(app => app.appName === name);
+  return byName.length === 1 ? byName[0].key : `name:${name}`;
+}
+
+function runMatchesApp(run: ApplicationRun, app: TrendAppOption, apps: readonly TrendAppOption[]) {
+  const scopes = run.appIds?.length
+    ? run.appIds.map(appId => canonicalAppScope({ appId }, apps))
+    : (run.appName || "").split(" · ").filter(Boolean).map(appName => canonicalAppScope({ appName }, apps));
+  return scopes.includes(app.key);
+}
+
+function trendRowMatchesApp(row: Pick<TrendRow, "appScope">, app: TrendAppOption) {
+  return row.appScope === app.key
+    || (row.appScope.startsWith("ids:") && row.appScope.slice(4).split(",").includes(app.key));
+}
 
 function isCompletedExecution(status: string) {
   return status === "passed" || status === "failed" || status === "unstable";
@@ -193,6 +242,7 @@ function rowFacts(row: TrendRow) {
   const unstable = cells.filter(item => item.cell.status === "unstable").length;
   const blocked = cells.filter(item => item.cell.status === "blocked").length;
   const interrupted = cells.filter(item => item.cell.status === "interrupted").length;
+  const notApplicable = cells.filter(item => isNotApplicableCell(item.cell)).length;
   const evidence = cells.filter(item => item.cell.evidenceIncomplete).length;
   const cleanup = cells.filter(item => item.cleanup.length).length;
   const statuses = new Set(cells.map(item => item.cell.status));
@@ -201,7 +251,7 @@ function rowFacts(row: TrendRow) {
     ? durations.reduce((total, value) => total + value, 0) / durations.length
     : undefined;
   return {
-    current, rounds, executions: durations.length, failures, unstable, blocked, interrupted, evidence, cleanup,
+    current, rounds, executions: durations.length, failures, unstable, blocked, interrupted, notApplicable, evidence, cleanup,
     changed: statuses.size > 1,
     average,
   };
@@ -212,18 +262,29 @@ function isAttentionRow(row: TrendRow) {
     needsRerun(item.cell.status) || item.cell.evidenceIncomplete || item.cleanup.length));
 }
 
-function trendIdentity(cell: RunCell) {
-  return cellKey(cell.testId || cell.caseId, cell.deviceId);
+function trendIdentity(workspaceId: string, appScope: string, cell: RunCell) {
+  return runScopeKey(workspaceId, appScope + "\u0000" + cellKey(cell.testId || cell.caseId, cell.deviceId));
 }
 
-function trendRows(details: Detail[], runs: RunSummary[]) {
-  const byId = new Map(runs.map(run => [run.runId, run]));
+function trendRows(details: Record<string, Detail>, runs: ApplicationRun[], appOptions: readonly TrendAppOption[]) {
   const grouped = new Map<string, TrendCell[]>();
-  for (const detail of details) {
-    if (!("value" in detail)) continue;
+  for (const run of runs) {
+    const detail = details[runKeyOf(run)];
+    if (!detail || !("value" in detail)) continue;
     const { value } = detail;
-    const run = byId.get(value.run.runId);
-    if (!run) continue;
+    const caseApps = new Map<string, { appId: string; appName: string }>();
+    for (const item of value.run.cases ?? []) {
+      const facts = { appId: item.appId ?? "", appName: item.appName ?? "" };
+      caseApps.set(item.caseId, facts);
+      if (item.path) caseApps.set(item.path, facts);
+    }
+    const fallbackApp = {
+      appId: run.appIds?.join(",") ?? "",
+      appName: run.appName || "未命名应用",
+    };
+    const appForCell = (cell: RunCell) =>
+      caseApps.get(cell.caseId) ?? caseApps.get(cell.casePath ?? "") ?? fallbackApp;
+    const appScopeFor = (facts: { appId: string; appName: string }) => canonicalAppScope(facts, appOptions);
     const environments = new Map<string, { environmentKey: string; environmentLabel: string; cleanup: string[] }>();
     for (const id of value.run.devices) {
       const facts = appEnvironment(value, id);
@@ -235,7 +296,8 @@ function trendRows(details: Detail[], runs: RunSummary[]) {
     }
     const attemptsByCell = new Map<string, RunCell[]>();
     for (const attempt of value.result?.cells ?? []) {
-      const key = trendIdentity(attempt);
+      const app = appForCell(attempt);
+      const key = trendIdentity(run.workspaceId, appScopeFor(app), attempt);
       const list = attemptsByCell.get(key) ?? [];
       list.push(attempt);
       attemptsByCell.set(key, list);
@@ -243,13 +305,22 @@ function trendRows(details: Detail[], runs: RunSummary[]) {
     for (const cell of value.matrix) {
       const environment = environments.get(cell.deviceId);
       if (!environment) continue;
-      const key = trendIdentity(cell);
+      const app = appForCell(cell);
+      const appScope = appScopeFor(app);
+      const key = trendIdentity(run.workspaceId, appScope, cell);
       const items = grouped.get(key) ?? [];
-      items.push({ run, cell, attempts: executionAttempts(attemptsByCell.get(key) ?? []), ...environment });
+      items.push({
+        run,
+        cell,
+        appScope,
+        appName: app.appName || fallbackApp.appName,
+        attempts: executionAttempts(attemptsByCell.get(key) ?? []),
+        ...environment,
+      });
       grouped.set(key, items);
     }
   }
-  return [...grouped.values()].map(items => {
+  return [...grouped.entries()].map(([key, items]) => {
     // Preserve the order of the runs, including blocked cells without timestamps.
     const segments: TrendCell[][] = [];
     for (const item of items) {
@@ -266,7 +337,9 @@ function trendRows(details: Detail[], runs: RunSummary[]) {
     }
     const first = items[0];
     return {
-      key: trendIdentity(first.cell),
+      key,
+      appScope: first.appScope,
+      appName: first.appName || first.run.appName || "未命名应用",
       casePath: first.cell.casePath || first.cell.caseId.split("#", 1)[0],
       deviceId: first.cell.deviceId,
       title: first.cell.title || caseFileName(first.cell.caseId),
@@ -275,18 +348,25 @@ function trendRows(details: Detail[], runs: RunSummary[]) {
   }).sort((left, right) => Number(isAttentionRow(right)) - Number(isAttentionRow(left)));
 }
 
-function TrendMarker({ item, onOpen }: { item: TrendCell; onOpen: (runId: string, cell: RunCell) => void }) {
+type OpenTrendCell = (workspaceId: string, runId: string, cell: RunCell) => void;
+
+function TrendMarker({ item, onOpen }: { item: TrendCell; onOpen: OpenTrendCell }) {
   const origin = item.run.rerunOf ? "复跑" : "首跑";
-  const title = `${item.run.runId} · ${origin} · ${item.environmentLabel}`;
+  const title = `${item.appName} · ${item.run.runId} · ${origin} · ${item.environmentLabel}`;
   return (
     <button
       type="button"
       className={"rt-marker is-" + item.cell.status}
       title={title}
       aria-label={`打开运行 ${item.run.runId}，${origin}`}
-      onClick={() => onOpen(item.run.runId, item.cell)}
+      onClick={() => onOpen(item.run.workspaceId, item.run.runId, item.cell)}
     >
-      <RunStatusBadge status={item.cell.status} reason={item.cell.reason} dot />
+      <RunStatusBadge
+        status={item.cell.status}
+        reason={item.cell.reason}
+        label={isNotApplicableCell(item.cell) ? "不适用" : undefined}
+        dot
+      />
       <span>{item.cell.attempts && item.cell.attempts > 1
         ? `${item.cell.passedAttempts ?? 0}/${item.cell.attempts}`
         : item.attempts.length ? formatDuration(item.cell.durationMs) : ""}</span>
@@ -300,7 +380,7 @@ function TrendMarker({ item, onOpen }: { item: TrendCell; onOpen: (runId: string
 
 function TrendReasonGroups({ row, onOpen }: {
   row: TrendRow;
-  onOpen: (runId: string, cell: RunCell) => void;
+  onOpen: OpenTrendCell;
 }) {
   const groups = failureGroups(row.segments.flat());
   if (!groups.length) return null;
@@ -318,8 +398,8 @@ function TrendReasonGroups({ row, onOpen }: {
               <button
                 type="button"
                 key={item.run.runId + ":" + item.cell.attempt}
-                title={`${item.run.runId} · ${item.cell.reason ?? "未记录失败原因"}`}
-                onClick={() => onOpen(item.run.runId, item.cell)}
+                title={`${item.appName} · ${item.run.runId} · ${item.cell.reason ?? "未记录失败原因"}`}
+                onClick={() => onOpen(item.run.workspaceId, item.run.runId, item.cell)}
               >
                 {relativeTime(runStartedAt(item.run) || item.run.createdAt)}
                 {item.cell.failedStep ? ` · 步骤 ${item.cell.failedStep}` : ""}
@@ -335,7 +415,7 @@ function TrendReasonGroups({ row, onOpen }: {
 
 function TrendDiagnostics({ row, onOpen }: {
   row: TrendRow;
-  onOpen: (runId: string, cell: RunCell) => void;
+  onOpen: OpenTrendCell;
 }) {
   const items = row.segments.flat();
   const regression = durationRegression(row.segments[0] ?? []);
@@ -355,7 +435,7 @@ function TrendDiagnostics({ row, onOpen }: {
           type="button"
           className="rt-diagnostic-link"
           title={`最新 ${compactDuration(latestDuration(regression.cell))}，上次通过 ${compactDuration(latestDuration(regression.baselineCell))}`}
-          onClick={() => onOpen(regression.cell.run.runId, regression.cell.cell)}
+          onClick={() => onOpen(regression.cell.run.workspaceId, regression.cell.run.runId, regression.cell.cell)}
         >
           耗时回退 +{formatDuration(Math.round(regression.increase))} · {regression.ratio.toFixed(1)}×
         </button>
@@ -366,7 +446,7 @@ function TrendDiagnostics({ row, onOpen }: {
           className="rt-diagnostic-link is-recovered"
           key={item.run.runId}
           title={`${item.run.runId} · 同格复跑通过，原始失败保留在 ${item.run.rerunOf}`}
-          onClick={() => onOpen(item.run.runId, item.cell)}
+          onClick={() => onOpen(item.run.workspaceId, item.run.runId, item.cell)}
         >
           同格复跑通过 · {relativeTime(runStartedAt(item.run) || item.run.createdAt)}
         </button>
@@ -382,7 +462,7 @@ function TrendRowView({
 }: {
   row: TrendRow;
   devices: Parameters<typeof deviceName>[1];
-  onOpen: (runId: string, cell: RunCell) => void;
+  onOpen: OpenTrendCell;
 }) {
   const [expanded, setExpanded] = useState(false);
   const facts = rowFacts(row);
@@ -395,11 +475,17 @@ function TrendRowView({
       <div className="rt-row-head">
         <span className="rt-row-title">
           <strong title={row.casePath}>{row.title}</strong>
-          <small>{deviceName(row.deviceId, devices)}</small>
+          <small>{row.appName} · {deviceName(row.deviceId, devices)}</small>
         </span>
         <span className="rt-row-summary">
-          <RunStatusBadge status={latest.cell.status} reason={latest.cell.reason} dot />
+          <RunStatusBadge
+            status={latest.cell.status}
+            reason={latest.cell.reason}
+            label={isNotApplicableCell(latest.cell) ? "不适用" : undefined}
+            dot
+          />
           <span>{facts.rounds} 轮</span>
+          {facts.notApplicable > 0 && <Badge tone="muted">{facts.notApplicable} 轮不适用</Badge>}
           {facts.failures > 0 && <Badge tone="err">{facts.failures} 轮失败</Badge>}
           {facts.unstable > 0 && <Badge tone="warn">{facts.unstable} 轮不稳定</Badge>}
           {facts.blocked > 0 && <Badge tone="warn">{facts.blocked} 轮阻塞</Badge>}
@@ -448,26 +534,58 @@ function TrendRowView({
   );
 }
 
-export function RunTrends({ onClose, workspace, runs, onOpenCell }: {
+export function RunTrends({ onClose, runs, appOptions, onOpenCell }: {
   onClose: () => void;
-  workspace: string;
-  runs: RunSummary[];
-  onOpenCell: (runId: string, cell: RunCell) => void;
+  runs: ApplicationRun[];
+  appOptions: TrendAppOption[];
+  onOpenCell: OpenTrendCell;
 }) {
   const [details, setDetails] = useState<Record<string, Detail>>({});
   const [limit, setLimit] = useState(batchSize);
   const [visibleRows, setVisibleRows] = useState(24);
   const [mode, setMode] = useState("all");
+  const [appFilter, setAppFilter] = useState("all");
+  const [reason, setReason] = useState("");
+  useEffect(() => {
+    if (appFilter !== "all" && !appOptions.some(item => item.key === appFilter)) {
+      setAppFilter("all");
+    }
+  }, [appFilter, appOptions]);
+  useEffect(() => {
+    setLimit(batchSize);
+    setVisibleRows(24);
+    setReason("");
+  }, [appFilter]);
+  const selectedApp = useMemo(
+    () => appFilter === "all" ? undefined : appOptions.find(item => item.key === appFilter),
+    [appFilter, appOptions],
+  );
+  const filteredRuns = useMemo(() => {
+    const seen = new Set<string>();
+    return runs.filter(run => {
+      const key = runKeyOf(run);
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return !selectedApp || runMatchesApp(run, selectedApp, appOptions);
+    });
+  }, [runs, selectedApp, appOptions]);
   // Completed runs are immutable, so a finished run's cached detail never
   // needs refetching when the list refreshes.
-  const page = useMemo(() => runs.slice(0, limit), [runs, limit]);
-  const pendingIds = page.filter(run => !details[run.runId]).slice(0, batchSize).map(run => run.runId).join("\n");
+  const page = useMemo(() => filteredRuns.slice(0, limit), [filteredRuns, limit]);
+  const pendingIds = page
+    .filter(run => !details[runKeyOf(run)])
+    .slice(0, batchSize)
+    .map(runKeyOf)
+    .join("\n");
   useEffect(() => {
     if (!pendingIds) return;
     let active = true;
     const load = async (id: string): Promise<[string, Detail]> => {
+      const separator = id.indexOf("\u0000");
+      const workspaceId = id.slice(0, separator);
+      const runId = id.slice(separator + 1);
       try {
-        return [id, { value: await getRun(workspace, id) }];
+        return [id, { value: await getRun(workspaceId, runId) }];
       } catch (reason) {
         return [id, { error: reason instanceof Error ? reason.message : "运行详情读取失败" }];
       }
@@ -476,12 +594,17 @@ export function RunTrends({ onClose, workspace, runs, onOpenCell }: {
       if (active) setDetails(previous => ({ ...previous, ...Object.fromEntries(results) }));
     });
     return () => { active = false; };
-  }, [workspace, pendingIds]);
+  }, [pendingIds]);
 
-  const scoped = useMemo(() => page.map(run => details[run.runId]).filter(Boolean), [page, details]);
-  const rows = useMemo(() => trendRows(scoped, page), [scoped, page]);
+  const scoped = useMemo(
+    () => page.map(run => details[runKeyOf(run)]).filter((entry): entry is Detail => Boolean(entry)),
+    [page, details],
+  );
+  const rows = useMemo(() => {
+    const values = trendRows(details, page, appOptions);
+    return selectedApp ? values.filter(row => trendRowMatchesApp(row, selectedApp)) : values;
+  }, [details, page, selectedApp, appOptions]);
   const attention = rows.filter(isAttentionRow);
-  const [reason, setReason] = useState("");
   const groups = useMemo(() => failureGroups(rows.flatMap(row => row.segments.flat())), [rows]);
   const filtered = (mode === "attention" ? attention : rows).filter(row => !reason ||
     row.segments.some(segment => segment.some(item => needsRerun(item.cell.status) && reasonLabel(item.cell.reason) === reason)));
@@ -491,10 +614,24 @@ export function RunTrends({ onClose, workspace, runs, onOpenCell }: {
     <Dialog open onClose={onClose} title="历史质量趋势">
       <div className="rt-panel">
         <div className="rt-toolbar">
-          <SegmentedControl ariaLabel="趋势范围" value={mode} onChange={setMode} items={[
-            { id: "all", label: `全部 ${rows.length}` },
-            { id: "attention", label: `有异常 ${attention.length}` },
-          ]} />
+          <div style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: "var(--s2)", minWidth: 0 }}>
+            <SegmentedControl ariaLabel="趋势范围" value={mode} onChange={setMode} items={[
+              { id: "all", label: `全部 ${rows.length}` },
+              { id: "attention", label: `有异常 ${attention.length}` },
+            ]} />
+            {appOptions.length > 1 && (
+              <select
+                value={appFilter}
+                aria-label="按应用筛选"
+                onChange={event => setAppFilter(event.target.value)}
+              >
+                <option value="all">全部应用</option>
+                {appOptions.map(item => (
+                  <option key={item.key} value={item.key}>{item.appName}</option>
+                ))}
+              </select>
+            )}
+          </div>
           <small>最近 {page.length} 次已结束运行 · 按环境分段</small>
         </div>
         {groups.length > 0 && (
@@ -506,8 +643,11 @@ export function RunTrends({ onClose, workspace, runs, onOpenCell }: {
           </label>
         )}
         {page.map(run => {
-          const entry = details[run.runId];
-          return entry && "error" in entry && <p role="alert" key={run.runId}>{run.runId} · {entry.error}</p>;
+          const key = runKeyOf(run);
+          const entry = details[key];
+          return entry && "error" in entry
+            ? <p role="alert" key={key}>{run.appName} · {run.runId} · {entry.error}</p>
+            : null;
         })}
         {filtered.length > 0 ? (
           <div className="rt-list">
@@ -516,12 +656,18 @@ export function RunTrends({ onClose, workspace, runs, onOpenCell }: {
             ))}
           </div>
         ) : pendingIds ? <Skeleton lines={6} /> : (
-          <EmptyState title={rows.length ? "已读记录中没有异常格" : "暂无已结束的运行结果"} />
+          <EmptyState
+            title={rows.length
+              ? "已读记录中没有异常格"
+              : appFilter !== "all"
+                ? "这个应用暂无已结束的运行结果"
+                : "暂无已结束的运行结果"}
+          />
         )}
         {filtered.length > visibleRows && (
           <Button variant="secondary" onClick={() => setVisibleRows(count => count + 24)}>显示更多结果格</Button>
         )}
-        {limit < runs.length && (
+        {limit < filteredRuns.length && (
           <Button variant="secondary" disabled={!!pendingIds} onClick={() => setLimit(count => count + batchSize)}>
             读取更早的运行
           </Button>

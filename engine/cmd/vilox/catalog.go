@@ -189,8 +189,16 @@ func catalogHelp(output io.Writer, args []string) error {
 		if command, _ := catalogMethod(args); command != "" {
 			info := contracts.Methods[command]
 			fmt.Fprintf(output, "vilox %s\n  %s\n", info.CLI, methodDescription(command))
-			if info.Workspace == "required" {
-				fmt.Fprintln(output, "  Workspace: --workspace ID or VILOX_WORKSPACE.")
+			if methodRequiresWorkspace(command) {
+				fmt.Fprintln(output, "  Workspace-scoped: pass --application (logical appId, name, or package ID) or --workspace; a sole accessible workspace is selected automatically.")
+				if methodUsesCasePaths(command) {
+					fmt.Fprintln(output, "  Declared case paths are used to infer the workspace when possible.")
+				}
+			} else {
+				switch command {
+				case "run.list", "case.list", "agent.list", "agent.history":
+					fmt.Fprintln(output, "  Without an application or workspace selector, reads across all accessible applications.")
+				}
 			}
 			schema := commandParameterSchema(command)
 			props, _ := schema["properties"].(map[string]any)
@@ -253,6 +261,7 @@ func catalogHelp(output io.Writer, args []string) error {
 		fmt.Fprint(output, line)
 	}
 	if query == "" {
+		fmt.Fprintln(output, "Applications: pass --application APP_ID_OR_NAME_OR_PACKAGE; workspace-scoped commands also accept --workspace.")
 		fmt.Fprintln(output, "vilox help <resource> <action>")
 	}
 	return nil
@@ -280,10 +289,10 @@ func localCommandHelp(output io.Writer, query string) bool {
 		{"test", "vilox test ...\n  Alias of vilox run: vilox test start --json '{...}' equals vilox run start --json '{...}'.\n"},
 		{"status", "vilox status [--fix]\n  Check local tools, Engine, devices and the Mac system proxy; --fix installs missing adb, hdc and Xcode Command Line Tools. Prints JSON.\n"},
 		{"doctor", "vilox status [--fix]\n  Alias for vilox status.\n"},
-		{"init", "vilox init [dir]\n  Create vilox.config.ts and cases/example.vilox.ts, then register the workspace.\n"},
+		{"init", "vilox init [dir]\n  Create vilox.config.ts and cases/example.vilox.ts, then register the application.\n"},
 		{"web open", "vilox web open\n  Open the Studio UI in the browser.\n"},
-		{"mcp", "vilox mcp\n  Serve the MCP protocol over stdio.\n"},
-		{"exec", "vilox --workspace ID exec [--cwd DIR] COMMAND [ARG...]\n  Run a program with the Engine socket in its environment.\n"},
+		{"mcp", "vilox mcp\n  Serve the MCP protocol over stdio. Pass application or workspaceId per tool call; startup selectors are not reused.\n"},
+		{"exec", "vilox exec [--cwd DIR] COMMAND [ARG...]\n  Run a program with the Engine socket in its environment. Pass --application or --workspace; a sole accessible workspace is used automatically.\n"},
 	}
 	matched := false
 	for _, entry := range entries {

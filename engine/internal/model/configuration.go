@@ -6,10 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"net"
-	"os"
 	"strings"
 
 	"github.com/vilox-io/vilox/engine/contracts"
+	"github.com/vilox-io/vilox/engine/internal/envvars"
 	"github.com/vilox-io/vilox/engine/internal/store"
 )
 
@@ -25,23 +25,23 @@ type settingsData struct {
 	Bindings    map[string]string `json:"bindings"`
 }
 type Settings struct {
+	envKeys map[string]bool
 	settingsData
 	Revision int64 `json:"revision"`
 }
 
 type connectionView struct {
-	WorkspaceID        string            `json:"workspaceId"`
-	ConnectionID       string            `json:"connectionId"`
-	Provider           string            `json:"provider"`
-	Protocol           string            `json:"protocol"`
-	ExperimentalImages bool              `json:"experimentalImages,omitempty"`
-	ReasoningEffort    string            `json:"reasoningEffort,omitempty"`
-	OutputTokenLimit   int64             `json:"outputTokenLimit,omitempty"`
-	Endpoint           string            `json:"endpoint"`
-	Model              string            `json:"model"`
-	APIKeyEnv          string            `json:"apiKeyEnv,omitempty"`
-	APIKeySet          bool              `json:"apiKeySet"`
-	Headers            map[string]string `json:"headers,omitempty"`
+	WorkspaceID        string `json:"workspaceId"`
+	ConnectionID       string `json:"connectionId"`
+	Provider           string `json:"provider"`
+	Protocol           string `json:"protocol"`
+	ExperimentalImages bool   `json:"experimentalImages,omitempty"`
+	ReasoningEffort    string `json:"reasoningEffort,omitempty"`
+	OutputTokenLimit   int64  `json:"outputTokenLimit,omitempty"`
+	Endpoint           string `json:"endpoint"`
+	Model              string `json:"model"`
+	APIKeyEnv          string `json:"apiKeyEnv,omitempty"`
+	APIKeySet          bool   `json:"apiKeySet"`
 }
 
 func (s Settings) MarshalJSON() ([]byte, error) {
@@ -58,8 +58,7 @@ func (s Settings) MarshalJSON() ([]byte, error) {
 			Endpoint:           connection.Endpoint,
 			Model:              connection.Model,
 			APIKeyEnv:          connection.APIKeyEnv,
-			APIKeySet:          connection.APIKey != "" || os.Getenv(connection.APIKeyEnv) != "",
-			Headers:            connection.Headers,
+			APIKeySet:          connection.APIKey != "" || s.envKeys[connection.APIKeyEnv],
 		}
 	}
 	return json.Marshal(struct {
@@ -101,7 +100,22 @@ func (g *Gateway) Configuration(ctx context.Context, workspace string) (Settings
 	if data.Bindings == nil {
 		data.Bindings = map[string]string{}
 	}
-	return Settings{settingsData: data, Revision: revision}, nil
+	result = Settings{settingsData: data, Revision: revision}
+	for _, connection := range data.Connections {
+		if connection.APIKeyEnv == "" {
+			continue
+		}
+		status, err := (&envvars.Service{Store: g.Store}).Status(ctx, workspace)
+		if err != nil {
+			return Settings{}, err
+		}
+		result.envKeys = make(map[string]bool, len(status.Values))
+		for key, item := range status.Values {
+			result.envKeys[key] = item.Set && item.Length > 0
+		}
+		break
+	}
+	return result, nil
 }
 
 func supports(protocol, capability string) bool {
@@ -163,7 +177,7 @@ func (g *Gateway) Configure(ctx context.Context, workspace string, expected int6
 		return Settings{}, err
 	}
 	g.retireClients(workspace)
-	return Settings{settingsData: data, Revision: expected + 1}, nil
+	return g.Configuration(ctx, workspace)
 }
 
 // Set updates the generation connection. With no connection configured it
@@ -366,9 +380,12 @@ func applyFlatUpdates(connection *Config, params map[string]any) error {
 		connection.ReasoningEffort = value
 	}
 	freshKey := strings.TrimSpace(stringParam(params, "apiKey")) != "" || strings.TrimSpace(stringParam(params, "apiKeyEnv")) != ""
-	if (connection.Endpoint != endpointBefore || connection.Provider != providerBefore) && !freshKey {
-		connection.APIKey = ""
-		connection.APIKeyEnv = ""
+	if connection.Endpoint != endpointBefore || connection.Provider != providerBefore {
+		connection.Headers = nil
+		if !freshKey {
+			connection.APIKey = ""
+			connection.APIKeyEnv = ""
+		}
 	}
 	return nil
 }

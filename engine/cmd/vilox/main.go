@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 
 	"github.com/vilox-io/vilox/engine/contracts"
@@ -68,11 +69,22 @@ func run() int {
 	root := f.String("state", client.DefaultRoot(), "state root")
 	socket := f.String("socket", "", "UDS endpoint")
 	workspace := f.String("workspace", os.Getenv("VILOX_WORKSPACE"), "workspace ID (or explicit VILOX_WORKSPACE)")
+	application := f.String("application", "", "application appId, name, or package ID")
 	_ = f.Bool("json", false, "emit JSON (the default output format)")
 	global, args := globalFlags(os.Args[1:])
 	if err := f.Parse(global); err != nil {
 		writeCLIError(os.Stderr, errors.New("INVALID_REQUEST: "+err.Error()))
 		return 64
+	}
+	workspaceExplicit := false
+	f.Visit(func(set *flag.Flag) {
+		if set.Name == "workspace" {
+			workspaceExplicit = true
+		}
+	})
+	commandWorkspace := *workspace
+	if strings.TrimSpace(*application) != "" && !workspaceExplicit {
+		commandWorkspace = ""
 	}
 	if len(args) == 0 {
 		fmt.Print(`Vilox · mobile App verification workbench
@@ -97,7 +109,7 @@ func run() int {
 		if *socket == "" {
 			*socket = client.Socket(*root)
 		}
-		return mcpCommand(os.Stdin, os.Stdout, *root, *socket, *workspace, args[1:])
+		return mcpCommand(os.Stdin, os.Stdout, *root, *socket, args[1:])
 	}
 	if args[0] == "web" {
 		if *socket == "" {
@@ -131,7 +143,7 @@ func run() int {
 		return pluginAuthorCommand(*root, args[1:])
 	}
 	if args[0] == "exec" {
-		program, err := parseProgramCommand(*workspace, args[1:])
+		program, err := parseProgramCommand(args[1:])
 		if err != nil {
 			writeCLIError(os.Stderr, err)
 			return 64
@@ -143,7 +155,16 @@ func run() int {
 			writeCLIError(os.Stderr, err)
 			return cliErrorExit(err)
 		}
-		return runProgramCommand(ctx, c, *workspace, program)
+		if err := checkEngine(ctx, c, "exec"); err != nil {
+			writeCLIError(os.Stderr, err)
+			return cliErrorExit(err)
+		}
+		resolvedWorkspace, err := resolveCommandWorkspace(ctx, c, commandWorkspace, *application, "exec", nil)
+		if err != nil {
+			writeCLIError(os.Stderr, err)
+			return cliErrorExit(err)
+		}
+		return runProgramCommand(ctx, c, resolvedWorkspace, program)
 	}
 	// Engine lifecycle commands read or own the state directory itself. They
 	// must not fall through to the RPC path, which auto-starts an Engine.
@@ -218,12 +239,7 @@ func run() int {
 			writeCLIError(os.Stderr, err)
 			return cliErrorExit(err)
 		}
-		return pluginProjectionCommand(ctx, c, *workspace, args)
-	}
-	info := contracts.Methods[method]
-	if info.Workspace == "required" && *workspace == "" {
-		writeCLIError(os.Stderr, errors.New("WORKSPACE_REQUIRED: --workspace is required for this operation"))
-		return 64
+		return pluginProjectionCommand(ctx, c, commandWorkspace, *application, args)
 	}
 	if *socket == "" {
 		*socket = client.Socket(*root)
@@ -243,16 +259,26 @@ func run() int {
 			return cliErrorExit(err)
 		}
 	}
-	if method == "engine.events" {
-		return eventsCommand(ctx, c, *workspace, os.Stdout)
+	resolvedWorkspace, selectedApplication, err := resolveCommandSelection(ctx, c, commandWorkspace, *application, method, params)
+	if err != nil {
+		writeCLIError(os.Stderr, err)
+		return cliErrorExit(err)
 	}
-	result, err := c.Call(ctx, method, *workspace, params)
+	params, err = applyApplicationParam(method, params, selectedApplication)
+	if err != nil {
+		writeCLIError(os.Stderr, err)
+		return cliErrorExit(err)
+	}
+	if method == "engine.events" {
+		return eventsCommand(ctx, c, resolvedWorkspace, os.Stdout)
+	}
+	result, err := c.Call(ctx, method, resolvedWorkspace, params)
 	if err != nil {
 		writeCLIError(os.Stderr, err)
 		return cliErrorExit(err)
 	}
 	if method == "run.start" && wait {
-		result, err = waitForRun(ctx, c, *workspace, result)
+		result, err = waitForRun(ctx, c, resolvedWorkspace, result)
 		if err != nil {
 			writeRunWaitError(os.Stderr, result, err)
 			return cliErrorExit(err)

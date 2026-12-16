@@ -13,9 +13,7 @@ import (
 // catalogOperation dispatches catalog.* methods. list/get/check are served by
 // catalog.go from the unified source catalog; plan/apply mutate workspace
 // selection through the extensions manager.
-func (s *Server) catalogOperation(ctx context.Context, r contracts.APIRequest) (any, error) {
-	s.CatalogSources.operations.Lock()
-	defer s.CatalogSources.operations.Unlock()
+func (s *workspaceCatalog) dispatchCatalog(ctx context.Context, r contracts.APIRequest) (any, error) {
 	switch r.Method {
 	case "catalog.list":
 		return s.catalogList(ctx, r)
@@ -42,7 +40,7 @@ func (s *Server) catalogOperation(ctx context.Context, r contracts.APIRequest) (
 	}
 }
 
-func (s *Server) workspaceCatalogInput(ctx context.Context, workspace string, requested *contracts.CatalogPlan, applying bool) (extensions.WorkspaceCatalogInput, error) {
+func (s *workspaceCatalog) workspaceCatalogInput(ctx context.Context, workspace string, requested *contracts.CatalogPlan, applying bool) (extensions.WorkspaceCatalogInput, error) {
 	catalog, err := s.catalog(ctx)
 	if err != nil {
 		return extensions.WorkspaceCatalogInput{}, err
@@ -61,7 +59,7 @@ func requestedCatalogPlan(params map[string]any) (contracts.CatalogPlan, error) 
 	return decodeParams[contracts.CatalogPlan](params)
 }
 
-func (s *Server) catalogPlan(ctx context.Context, r contracts.APIRequest) (any, error) {
+func (s *workspaceCatalog) catalogPlan(ctx context.Context, r contracts.APIRequest) (any, error) {
 	requested, err := requestedCatalogPlan(r.Params)
 	if err != nil {
 		return nil, err
@@ -101,7 +99,7 @@ func (s *Server) catalogPlan(ctx context.Context, r contracts.APIRequest) (any, 
 	return plan, nil
 }
 
-func (s *Server) catalogApply(ctx context.Context, r contracts.APIRequest) (any, error) {
+func (s *workspaceCatalog) catalogApply(ctx context.Context, r contracts.APIRequest) (any, error) {
 	requested, err := requestedCatalogPlan(r.Params)
 	if err != nil {
 		return nil, err

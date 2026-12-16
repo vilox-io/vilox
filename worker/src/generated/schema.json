@@ -171,6 +171,31 @@
       ],
       "additionalProperties": false
     },
+    "Application": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9._-]*$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "targets": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "targets"
+      ],
+      "additionalProperties": false
+    },
     "Attempt": {
       "type": "object",
       "properties": {
@@ -4937,6 +4962,12 @@
     "AuthorTestOptions": {
       "type": "object",
       "properties": {
+        "appId": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[^\\s]+$",
+          "description": "Logical workspace application selected for this test. Must match any enclosing case package declaration."
+        },
         "id": {
           "type": "string",
           "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$",
@@ -5179,6 +5210,27 @@
     "CaseEntry": {
       "type": "object",
       "properties": {
+        "testId": {
+          "type": "string"
+        },
+        "runtimeKinds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "appId": {
+          "type": "string",
+          "description": "Logical application declared by the case package. Platform-specific launch IDs are resolved at execution."
+        },
+        "workspaceId": {
+          "type": "string",
+          "description": "Owning storage scope for operations on this item."
+        },
+        "appName": {
+          "type": "string",
+          "description": "Application name for cross-application lists."
+        },
         "path": {
           "type": "string"
         },
@@ -5949,6 +6001,11 @@
     "ContextSearchResult": {
       "type": "object",
       "properties": {
+        "pluginId": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Context provider in the selected workspace. Required when more than one provider is available."
+        },
         "source": {
           "type": "string"
         },
@@ -8447,9 +8504,6 @@
           "items": {
             "$ref": "#/$defs/PluginSetting"
           }
-        },
-        "settingsPath": {
-          "type": "string"
         },
         "actions": {
           "type": "array",
@@ -14637,6 +14691,40 @@
         "combined"
       ]
     },
+    "PluginAccount": {
+      "type": "object",
+      "properties": {
+        "accountId": {
+          "type": "string"
+        },
+        "pluginId": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "values": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PluginSettingValue"
+          }
+        },
+        "workspaceNames": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "accountId",
+        "pluginId",
+        "name",
+        "values",
+        "workspaceNames"
+      ],
+      "additionalProperties": false
+    },
     "PluginAction": {
       "type": "object",
       "properties": {
@@ -15024,6 +15112,9 @@
     "PluginSettings": {
       "type": "object",
       "properties": {
+        "accountId": {
+          "type": "string"
+        },
         "values": {
           "type": "array",
           "items": {
@@ -15968,6 +16059,12 @@
     "RunCase": {
       "type": "object",
       "properties": {
+        "appId": {
+          "type": "string"
+        },
+        "appName": {
+          "type": "string"
+        },
         "caseId": {
           "type": "string"
         },
@@ -16585,6 +16682,21 @@
     "RunSummary": {
       "type": "object",
       "properties": {
+        "appIds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Distinct application IDs frozen from the selected case packages."
+        },
+        "workspaceId": {
+          "type": "string",
+          "description": "Owning storage scope for operations on this item."
+        },
+        "appName": {
+          "type": "string",
+          "description": "Application name for cross-application lists."
+        },
         "runId": {
           "type": "string"
         },
@@ -17932,6 +18044,16 @@
     "Workspace": {
       "type": "object",
       "properties": {
+        "applications": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Application"
+          }
+        },
+        "appId": {
+          "type": "string",
+          "description": "Logical application identity shared across device platforms and case packages."
+        },
         "workspaceId": {
           "type": "string"
         },
@@ -17949,12 +18071,6 @@
           "type": "object",
           "description": "Package IDs keyed by platform (android/ios/harmony), applying to every device on that platform, or by platform:runtimeKind (android/ios/harmony followed by :physical or :simulator). For a device, use the non-empty platform:kind entry when present, otherwise use the platform entry.",
           "additionalProperties": {
-            "type": "string"
-          }
-        },
-        "plugins": {
-          "type": "array",
-          "items": {
             "type": "string"
           }
         },
@@ -18122,6 +18238,21 @@
       "params": {
         "type": "object",
         "properties": {
+          "applications": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/Application"
+            }
+          },
+          "apps": {
+            "type": "object",
+            "description": "App IDs keyed by platform: android, harmony, ios:simulator or ios:physical.",
+            "additionalProperties": true
+          },
+          "appId": {
+            "type": "string",
+            "description": "Logical application identity shared across device platforms and case packages."
+          },
           "root": {
             "type": "string",
             "description": "Existing project directory. Omit for a new managed workspace."
@@ -18149,6 +18280,16 @@
       "params": {
         "type": "object",
         "properties": {
+          "applications": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/Application"
+            }
+          },
+          "appId": {
+            "type": "string",
+            "description": "Logical application identity shared across device platforms and case packages."
+          },
           "workspaceId": {
             "type": "string",
             "description": "Workspace to update; defaults to the call workspace."
@@ -18162,13 +18303,6 @@
             "description": "App IDs keyed by platform: android, harmony, ios:simulator or ios:physical.",
             "additionalProperties": true
           },
-          "plugins": {
-            "type": "array",
-            "description": "Plugin IDs enabled for the workspace.",
-            "items": {
-              "type": "string"
-            }
-          },
           "environment": {
             "type": "object",
             "description": "Default environment selection for the workspace.",
@@ -18181,7 +18315,7 @@
       "workspace": "optional",
       "cli": "workspace update",
       "mcp": "vilox_workspace",
-      "description": "Update workspace name, apps, plugins or environment.",
+      "description": "Update workspace name, applications or environment.",
       "mcpPolicy": "view",
       "result": {
         "$ref": "#/$defs/Workspace"
@@ -18757,14 +18891,23 @@
       "human": false,
       "params": {
         "type": "object",
-        "properties": {},
+        "properties": {
+          "appId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "collect": {
+            "type": "boolean",
+            "description": "Collect registered TypeScript tests with their exact platform and runtime constraints."
+          }
+        },
         "required": [],
         "additionalProperties": true
       },
-      "workspace": "required",
+      "workspace": "optional",
       "cli": "case list",
       "mcp": "vilox_case",
-      "description": "List case files in the workspace.",
+      "description": "List cases for one application or across all accessible applications.",
       "mcpPolicy": "view",
       "result": {
         "type": "array",
@@ -19041,6 +19184,11 @@
       "params": {
         "type": "object",
         "properties": {
+          "appId": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Logical ID of the application being recorded."
+          },
           "deviceId": {
             "type": "string",
             "description": "Device whose actions are recorded."
@@ -19151,6 +19299,11 @@
       "params": {
         "type": "object",
         "properties": {
+          "appId": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Logical application for unbound tests. Explicit case application declarations must match."
+          },
           "cases": {
             "type": "array",
             "description": "Workspace-relative case file paths. Append #testName (or the collected testId) to run a single test from that file.",
@@ -19251,10 +19404,10 @@
         "required": [],
         "additionalProperties": true
       },
-      "workspace": "required",
+      "workspace": "optional",
       "cli": "run list",
       "mcp": "vilox_run",
-      "description": "List runs from the workspace runs directory.",
+      "description": "List runs for one application or across all accessible applications.",
       "mcpPolicy": "view",
       "result": {
         "type": "array",
@@ -19280,7 +19433,7 @@
         ],
         "additionalProperties": true
       },
-      "workspace": "required",
+      "workspace": "optional",
       "cli": "run get",
       "mcp": "vilox_run",
       "description": "Read the run, its environment, individual attempts, aggregate matrix and evidence quality.",
@@ -19306,7 +19459,7 @@
         ],
         "additionalProperties": true
       },
-      "workspace": "required",
+      "workspace": "optional",
       "cli": "run cancel",
       "mcp": "vilox_run",
       "description": "Cancel a run.",
@@ -19369,7 +19522,7 @@
         ],
         "additionalProperties": true
       },
-      "workspace": "required",
+      "workspace": "optional",
       "cli": "run rerun",
       "mcp": "vilox_run",
       "description": "Reproduce selected cells or all failed, unstable, interrupted and blocked cells.",
@@ -19414,7 +19567,7 @@
         ],
         "additionalProperties": true
       },
-      "workspace": "required",
+      "workspace": "optional",
       "cli": "run triage",
       "mcp": "vilox_run",
       "description": "Summarize a failed run cell and its evidence.",
@@ -19467,7 +19620,7 @@
         ],
         "additionalProperties": true
       },
-      "workspace": "required",
+      "workspace": "optional",
       "cli": "run export",
       "mcp": "vilox_run",
       "description": "Export a reproduction zip for a run.",
@@ -20195,6 +20348,11 @@
       "params": {
         "type": "object",
         "properties": {
+          "pluginId": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Context provider in the selected workspace. Required when more than one provider is available."
+          },
           "ref": {
             "type": "string",
             "description": "Source reference returned by context.search, for example repo@<commit>:<path>."
@@ -20239,6 +20397,11 @@
       "params": {
         "type": "object",
         "properties": {
+          "pluginId": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Context provider in the selected workspace. Required when more than one provider is available."
+          },
           "title": {
             "type": "string",
             "description": "Knowledge entry title."
@@ -20302,6 +20465,11 @@
       "params": {
         "type": "object",
         "properties": {
+          "appId": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Filter case packages by their declared application ID."
+          },
           "sourceId": {
             "type": "string",
             "description": "Restrict results to one configured catalog source."
@@ -20322,7 +20490,7 @@
         "required": [],
         "additionalProperties": false
       },
-      "workspace": "optional",
+      "workspace": "required",
       "cli": "catalog list",
       "mcp": "vilox_catalog",
       "description": "List catalog entries filtered by source, kind or search text.",
@@ -20344,7 +20512,7 @@
         "required": [],
         "additionalProperties": false
       },
-      "workspace": "optional",
+      "workspace": "required",
       "cli": "catalog sources",
       "mcp": "vilox_catalog",
       "description": "List configured catalog sources with reachability, revision, and publish capability.",
@@ -20410,7 +20578,7 @@
         ],
         "additionalProperties": false
       },
-      "workspace": "optional",
+      "workspace": "required",
       "cli": "catalog source add",
       "mcp": "vilox_catalog",
       "description": "Add a Git catalog source, or replace the configuration of an existing source with the same id. The catalog refreshes immediately.",
@@ -20436,7 +20604,7 @@
         ],
         "additionalProperties": false
       },
-      "workspace": "optional",
+      "workspace": "required",
       "cli": "catalog source remove",
       "mcp": "vilox_catalog",
       "description": "Remove a configured catalog source. Entries already installed into workspaces are not affected.",
@@ -20467,7 +20635,7 @@
       "workspace": "required",
       "cli": "catalog case-source get",
       "mcp": "vilox_catalog",
-      "description": "Read which case source the workspace case center is bound to. Empty sourceId means unbound.",
+      "description": "Read the default case publishing destination for this application.",
       "mcpPolicy": "view",
       "result": {
         "type": "object",
@@ -20491,7 +20659,7 @@
         "properties": {
           "sourceId": {
             "type": "string",
-            "description": "Configured kind=case source to bind the workspace case center to. Empty unbinds."
+            "description": "Case publishing destination. An empty ID clears the default."
           }
         },
         "required": [
@@ -20502,7 +20670,7 @@
       "workspace": "required",
       "cli": "catalog case-source set",
       "mcp": "vilox_catalog",
-      "description": "Bind the workspace case center to a configured case source so its cases can be browsed, installed and published. Empty sourceId unbinds.",
+      "description": "Set the default case publishing destination for this application. Discovery and installation include all configured sources.",
       "mcpPolicy": "view",
       "result": {
         "type": "object",
@@ -20550,7 +20718,7 @@
         ],
         "additionalProperties": false
       },
-      "workspace": "optional",
+      "workspace": "required",
       "cli": "catalog get",
       "mcp": "vilox_catalog",
       "description": "Read the current catalog entry, optionally checking its revision.",
@@ -20691,7 +20859,7 @@
         "required": [],
         "additionalProperties": false
       },
-      "workspace": "optional",
+      "workspace": "required",
       "cli": "catalog check",
       "mcp": "vilox_catalog",
       "description": "Refresh catalog sources. With a workspace, compare installed entries and report current, update, unreadable or removed with a reason.",
@@ -20736,7 +20904,7 @@
         "required": [],
         "additionalProperties": true
       },
-      "workspace": "optional",
+      "workspace": "required",
       "cli": "plugin list",
       "mcp": "vilox_plugin",
       "description": "List installed plugins and declared capabilities.",
@@ -20765,7 +20933,7 @@
         ],
         "additionalProperties": true
       },
-      "workspace": "optional",
+      "workspace": "required",
       "cli": "plugin install",
       "mcp": "vilox_plugin",
       "description": "Install a plugin from a local package path.",
@@ -20791,7 +20959,7 @@
         ],
         "additionalProperties": true
       },
-      "workspace": "optional",
+      "workspace": "required",
       "cli": "plugin remove",
       "mcp": "vilox_plugin",
       "description": "Remove a plugin.",
@@ -20829,7 +20997,7 @@
         ],
         "additionalProperties": true
       },
-      "workspace": "optional",
+      "workspace": "required",
       "cli": "plugin enable",
       "mcp": "vilox_plugin",
       "description": "Enable or disable a plugin.",
@@ -20877,7 +21045,7 @@
         ],
         "additionalProperties": true
       },
-      "workspace": "optional",
+      "workspace": "required",
       "cli": "plugin invoke",
       "mcp": "vilox_plugin",
       "description": "Invoke a plugin action declared in the actions contract; backs the vilox <platform> CLI projection.",
@@ -20885,6 +21053,147 @@
       "result": {
         "type": "object",
         "additionalProperties": true
+      }
+    },
+    "plugin.account.list": {
+      "scope": "engine.manage",
+      "mutates": false,
+      "human": false,
+      "params": {
+        "type": "object",
+        "properties": {
+          "pluginId": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "pluginId"
+        ],
+        "additionalProperties": false
+      },
+      "workspace": "required",
+      "cli": "plugin account list",
+      "mcp": "",
+      "description": "List local accounts and workspace bindings using the plugin version selected in this workspace.",
+      "mcpPolicy": "",
+      "result": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/PluginAccount"
+        }
+      }
+    },
+    "plugin.account.save": {
+      "scope": "engine.manage",
+      "mutates": true,
+      "human": false,
+      "params": {
+        "type": "object",
+        "properties": {
+          "pluginId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "accountId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "values": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "pluginId",
+          "name",
+          "values"
+        ],
+        "additionalProperties": false
+      },
+      "workspace": "required",
+      "cli": "plugin account save",
+      "mcp": "",
+      "description": "Create or edit a named plugin account. Empty values remove individual keys.",
+      "mcpPolicy": "",
+      "result": {
+        "$ref": "#/$defs/PluginAccount"
+      }
+    },
+    "plugin.account.bind": {
+      "scope": "engine.manage",
+      "mutates": true,
+      "human": false,
+      "params": {
+        "type": "object",
+        "properties": {
+          "pluginId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "accountId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "pluginId",
+          "accountId"
+        ],
+        "additionalProperties": false
+      },
+      "workspace": "required",
+      "cli": "plugin account bind",
+      "mcp": "",
+      "description": "Bind a named plugin account to this workspace. An empty account ID restores its private configuration.",
+      "mcpPolicy": "",
+      "result": {
+        "$ref": "#/$defs/PluginSettings"
+      }
+    },
+    "plugin.account.remove": {
+      "scope": "engine.manage",
+      "mutates": true,
+      "human": false,
+      "params": {
+        "type": "object",
+        "properties": {
+          "pluginId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "accountId": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "pluginId",
+          "accountId"
+        ],
+        "additionalProperties": false
+      },
+      "workspace": "required",
+      "cli": "plugin account remove",
+      "mcp": "",
+      "description": "Remove an unused local plugin account.",
+      "mcpPolicy": "",
+      "result": {
+        "type": "object",
+        "properties": {
+          "removed": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "removed"
+        ],
+        "additionalProperties": false
       }
     },
     "plugin.settings.get": {
@@ -20904,10 +21213,10 @@
         ],
         "additionalProperties": true
       },
-      "workspace": "optional",
+      "workspace": "required",
       "cli": "plugin settings get",
       "mcp": "vilox_plugin",
-      "description": "Read declared plugin settings in this workspace, or the local file for unscoped calls. Secrets return presence only.",
+      "description": "Read declared plugin settings in this workspace. Secrets return presence only.",
       "mcpPolicy": "view",
       "result": {
         "$ref": "#/$defs/PluginSettings"
@@ -20938,10 +21247,10 @@
         ],
         "additionalProperties": true
       },
-      "workspace": "optional",
+      "workspace": "required",
       "cli": "plugin settings set",
       "mcp": "vilox_plugin",
-      "description": "Update declared plugin settings in this workspace, or the local file for unscoped calls. Empty strings clear keys.",
+      "description": "Update declared plugin settings in this workspace. Empty strings clear keys.",
       "mcpPolicy": "view",
       "result": {
         "$ref": "#/$defs/PluginSettings"
@@ -21097,6 +21406,7 @@
       }
     },
     "agent.create": {
+      "lifetime": "caller",
       "scope": "run",
       "mutates": true,
       "human": false,
@@ -21119,6 +21429,15 @@
             "type": "object",
             "description": "Fixed session target {deviceId, app}. workspaceId must match the request workspace when present.",
             "additionalProperties": true
+          },
+          "appId": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Logical application ID for the session and its generated case."
+          },
+          "library": {
+            "type": "boolean",
+            "description": "Read-only conversation across accessible applications. Excludes execution and live exploration."
           },
           "liveOnly": {
             "type": "boolean",
@@ -21236,7 +21555,7 @@
         ],
         "additionalProperties": true
       },
-      "workspace": "required",
+      "workspace": "optional",
       "cli": "agent get",
       "mcp": "vilox_agent",
       "description": "Read one Vilox task-loop session, including messages, tool calls, evidence references and pending approvals.",
@@ -21263,10 +21582,10 @@
         "required": [],
         "additionalProperties": true
       },
-      "workspace": "required",
+      "workspace": "optional",
       "cli": "agent list",
       "mcp": "vilox_agent",
-      "description": "List Vilox task-loop sessions in a workspace.",
+      "description": "List conversations for one application or across all accessible applications.",
       "mcpPolicy": "view",
       "result": {
         "type": "array",
@@ -21277,6 +21596,7 @@
       }
     },
     "agent.demonstrate": {
+      "lifetime": "caller",
       "scope": "run",
       "mutates": true,
       "human": false,
@@ -21318,7 +21638,7 @@
         ],
         "additionalProperties": false
       },
-      "workspace": "required",
+      "workspace": "optional",
       "cli": "agent demonstrate",
       "mcp": "vilox_agent",
       "description": "Demonstrate one explicitly selected action on a paused session, observe the resulting screen and resume exploration.",
@@ -21352,7 +21672,7 @@
         ],
         "additionalProperties": false
       },
-      "workspace": "required",
+      "workspace": "optional",
       "cli": "agent update",
       "mcp": "vilox_agent",
       "description": "Rename or archive a workspace conversation.",
@@ -21398,10 +21718,10 @@
         "required": [],
         "additionalProperties": false
       },
-      "workspace": "required",
+      "workspace": "optional",
       "cli": "agent history",
       "mcp": "vilox_agent",
-      "description": "Search conversation titles, messages and operation summaries in the current workspace.",
+      "description": "Search conversation titles, messages and operation summaries for one application or across all accessible applications.",
       "mcpPolicy": "view",
       "result": {
         "type": "object",
@@ -21409,6 +21729,7 @@
       }
     },
     "agent.message": {
+      "lifetime": "caller",
       "scope": "run",
       "mutates": true,
       "human": false,
@@ -21434,7 +21755,7 @@
         ],
         "additionalProperties": true
       },
-      "workspace": "required",
+      "workspace": "optional",
       "cli": "agent message",
       "mcp": "vilox_agent",
       "description": "Append a user message to a task-loop session and advance it.",
@@ -21445,6 +21766,7 @@
       }
     },
     "agent.step": {
+      "lifetime": "caller",
       "scope": "run",
       "mutates": true,
       "human": false,
@@ -21465,7 +21787,7 @@
         ],
         "additionalProperties": true
       },
-      "workspace": "required",
+      "workspace": "optional",
       "cli": "agent step",
       "mcp": "vilox_agent",
       "description": "Advance a non-terminal task-loop session once.",
@@ -21476,6 +21798,7 @@
       }
     },
     "agent.approve": {
+      "lifetime": "caller",
       "scope": "run",
       "mutates": true,
       "human": false,
@@ -21505,7 +21828,7 @@
         ],
         "additionalProperties": true
       },
-      "workspace": "required",
+      "workspace": "optional",
       "cli": "agent approve",
       "mcp": "vilox_agent",
       "description": "Approve or deny a pending high-risk task-loop operation.",
@@ -21532,7 +21855,7 @@
         ],
         "additionalProperties": true
       },
-      "workspace": "required",
+      "workspace": "optional",
       "cli": "agent cancel",
       "mcp": "vilox_agent",
       "description": "Cancel a non-terminal Vilox task-loop session.",
@@ -21555,7 +21878,7 @@
       "workspace": "required",
       "cli": "model get",
       "mcp": "vilox_model",
-      "description": "Read model settings.",
+      "description": "Read model connections and role assignments for the current workspace.",
       "mcpPolicy": "view",
       "result": {
         "$ref": "#/$defs/ModelSettings"
@@ -21586,7 +21909,7 @@
           },
           "apiKeyEnv": {
             "type": "string",
-            "description": "Environment variable holding the provider API key. It must be visible to the Engine process, which macOS starts through launchd without shell exports."
+            "description": "Name of a credential in the current workspace environment. Missing values stop the request."
           },
           "apiKey": {
             "type": "string",
@@ -21623,7 +21946,7 @@
       "workspace": "required",
       "cli": "model set",
       "mcp": "vilox_model",
-      "description": "Update model settings: edit or create connections, switch capability bindings, or remove connections. Without connection-management fields, the flat form edits the generate-bound connection.",
+      "description": "Update the current workspace model configuration. Edit or create connections, switch capability bindings, or remove connections. Without connection-management fields, the flat form edits the generate-bound connection.",
       "mcpPolicy": "view",
       "result": {
         "$ref": "#/$defs/ModelSettings"

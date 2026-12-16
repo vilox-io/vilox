@@ -298,6 +298,11 @@ func (source GitSource) readRepositoryCatalog(ctx context.Context, snapshotRoot 
 	if err != nil {
 		return catalogScan{}, err
 	}
+	repository, err := os.OpenRoot(base)
+	if err != nil {
+		return catalogScan{}, err
+	}
+	defer repository.Close()
 	scan := catalogScan{}
 	for _, kind := range []string{"plugin", "case", "resource"} {
 		kindDirectory := defaultCatalogDirectory(kind)
@@ -315,7 +320,22 @@ func (source GitSource) readRepositoryCatalog(ctx context.Context, snapshotRoot 
 			scan.Problems = append(scan.Problems, CatalogSourceProblem{Path: directory, Problem: err.Error()})
 			continue
 		}
-		scan.Entries = append(scan.Entries, kindScan.Entries...)
+		for _, entry := range kindScan.Entries {
+			if entry.Kind == "case" {
+				name, targets, err := readApplication(repository, entry.CaseAppID)
+				if err != nil {
+					scan.reject(entry.EntryID, path.Join(source.Directory, "apps", entry.CaseAppID, "app.json"), err)
+					continue
+				}
+				if name != "" {
+					entry.Name = name + " · " + entry.EntryID
+					entry.CaseTargets = targets
+					entry.Metadata["appName"] = name
+					entry.Metadata["targets"] = targets
+				}
+			}
+			scan.Entries = append(scan.Entries, entry)
+		}
 		scan.Problems = append(scan.Problems, kindScan.Problems...)
 	}
 	sortCatalogEntries(scan.Entries)
@@ -419,6 +439,24 @@ func catalogTrackedDirectoryDigest(ctx context.Context, root string) (string, er
 		}
 		names = append(names, name)
 	}
+	return catalogContentDigest(root, names)
+}
+
+// Catalog revisions describe the source tree. A directly installed binary
+// package has no Git index, so use its packaged files with the same encoding.
+func catalogPackageDigest(root string) (string, error) {
+	files, err := packageFiles(root)
+	if err != nil {
+		return "", err
+	}
+	names := make([]string, len(files))
+	for index, file := range files {
+		names[index] = file.relative
+	}
+	return catalogContentDigest(root, names)
+}
+
+func catalogContentDigest(root string, names []string) (string, error) {
 	sort.Strings(names)
 	hash := sha256.New()
 	for _, relativePath := range names {

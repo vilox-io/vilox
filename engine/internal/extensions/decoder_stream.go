@@ -21,17 +21,10 @@ func (m Manager) DecodeStream(ctx context.Context, id, version, decoderID string
 	if err != nil {
 		return Installed{}, nil, err
 	}
-	var p Installed
-	var release func()
-	if version != "" {
-		p, release, err = m.acquireVersion(id, version, false)
-	} else {
-		p, release, err = m.Acquire(id)
-	}
+	p, err := m.verifiedVersion(id, version)
 	if err != nil {
 		return Installed{}, nil, err
 	}
-	defer release()
 	var selected *Decoder
 	for _, decoder := range p.Decoders {
 		if decoder.ID == decoderID {

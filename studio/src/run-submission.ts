@@ -73,9 +73,14 @@ export type RunFlow = Partial<Omit<NetworkFlowSummary, "status">> & {
 };
 
 export interface CaseSummary {
+  workspaceId?: string;
+  appId?: string;
+  appName?: string;
   path: string;
+  testId?: string;
   title: string;
   platforms: string[];
+  runtimeKinds?: string[];
   verified: boolean;
   lastRunId?: string;
 }
@@ -182,6 +187,20 @@ export function caseFileName(path: string) {
   return name.replace(/\.vilox\.ts$/, "").replace(/\.(ts|tsx|js|jsx)$/, "");
 }
 
+export function caseRunSelector(item: Pick<CaseSummary, "path" | "testId">) {
+  return item.testId ? `${item.path}#${item.testId}` : item.path;
+}
+
+export function caseAppliesToDevice(
+  item: Pick<CaseSummary, "platforms" | "runtimeKinds">,
+  device: Pick<DeviceLike, "platform" | "kind">,
+) {
+  const platforms = item.platforms ?? [];
+  const runtimeKinds = item.runtimeKinds ?? [];
+  return (platforms.length === 0 || platforms.includes(device.platform))
+    && (runtimeKinds.length === 0 || runtimeKinds.includes(device.kind));
+}
+
 export function deviceName(deviceId: string, devices: readonly (DeviceLike | RunDeviceSnapshot)[]) {
   const device = devices.find(item => item.deviceId === deviceId);
   const name = deviceDisplayName(device, deviceId);
@@ -253,8 +272,10 @@ export async function listRuns(workspace: string) {
   return value;
 }
 
-export async function listCases(workspace: string) {
-  const value = await rpc<CaseSummary[]>("case.list", workspace, {});
+export async function listCases(workspace: string, options?: { collect?: boolean }) {
+  const value = await rpc<CaseSummary[]>("case.list", workspace, {
+    ...(options?.collect ? { collect: true } : {}),
+  });
   if (!Array.isArray(value)) throw new Error("用例列表格式无效");
   return value;
 }
@@ -311,7 +332,7 @@ export function useRunStarter(workspace: string, onStarted?: (runId: string) => 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   async function start(params: Parameters<typeof startRun>[1]) {
-    if (busy) return;
+    if (busy || !workspace) return;
     setBusy(true);
     setError("");
     try {

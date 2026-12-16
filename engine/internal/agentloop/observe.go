@@ -41,10 +41,8 @@ func (s *Service) describeObservation(ctx context.Context, session Session, resu
 	if session.Screen == nil {
 		return errors.New("AGENT_LIVE_OBSERVATION_REQUIRED")
 	}
-	for _, node := range session.Screen.Nodes {
-		if node.Protected {
-			return errors.New("AGENT_PROTECTED_SCREEN")
-		}
+	if session.Screen.Protected {
+		return errors.New("AGENT_PROTECTED_SCREEN")
 	}
 	for _, ref := range refs {
 		if ref.Kind != "screenshot" {
@@ -85,13 +83,11 @@ func (s *Service) callTool(ctx context.Context, session Session, method string, 
 			return value, err
 		}
 		view, _ := value.(map[string]any)
-		if session.LiveOnly {
-			if view["source"] != "live" || view["stale"] == true {
-				return nil, errors.New("AGENT_LIVE_OBSERVATION_REQUIRED")
-			}
-			if view["appId"] != session.Target.App {
-				return nil, errors.New("AGENT_APP_CHANGED")
-			}
+		if session.LiveOnly && (view["source"] != "live" || view["stale"] == true) {
+			return nil, errors.New("AGENT_LIVE_OBSERVATION_REQUIRED")
+		}
+		if app := stringValue(session.Target.App); app != "" && view["appId"] != app {
+			return nil, errors.New("AGENT_APP_CHANGED")
 		}
 		if !wait {
 			return value, nil

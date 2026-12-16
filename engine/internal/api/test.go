@@ -26,7 +26,7 @@ func (s *Server) testOperation(ctx context.Context, p authz.Principal, r contrac
 	case "run.triage":
 		return s.Orchestrator.TriageFileRun(ctx, ws, str(x, "runId"), str(x, "cellId"), attempt)
 	case "case.list":
-		return s.Orchestrator.ListCases(ctx, ws)
+		return s.Orchestrator.DiscoverCases(ctx, ws, str(r.Params, "appId"), boolean(r.Params, "collect"))
 	case "case.read":
 		return s.Orchestrator.ReadCase(ctx, ws, str(x, "path"))
 	case "case.save":
@@ -101,7 +101,7 @@ func (s *Server) testOperation(ctx context.Context, p authz.Principal, r contrac
 		}
 		runID, err := s.Orchestrator.StartFiles(ctx, ws, orchestrator.RunRequest{
 			Cases: stringsParam(x, "cases"), Devices: stringsParam(x, "deviceIds"), Kind: str(x, "kind"),
-			Repeat: repeat, Order: str(x, "order"), Seed: seed, App: app, Scene: sceneParam(x["scene"]), Project: str(x, "project"),
+			AppID: str(x, "appId"), Repeat: repeat, Order: str(x, "order"), Seed: seed, App: app, Scene: sceneParam(x["scene"]), Project: str(x, "project"),
 		})
 		if err != nil {
 			return nil, err

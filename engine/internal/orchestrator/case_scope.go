@@ -23,13 +23,18 @@ import (
 )
 
 type CaseSummary struct {
-	Path        string   `json:"path"`
-	Title       string   `json:"title"`
-	Platforms   []string `json:"platforms"`
-	Verified    bool     `json:"verified"`
-	LastRunID   string   `json:"lastRunId,omitempty"`
-	PackageID   string   `json:"packageId,omitempty"`
-	Publishable bool     `json:"publishable,omitempty"`
+	WorkspaceID  string   `json:"workspaceId"`
+	TestID       string   `json:"testId,omitempty"`
+	RuntimeKinds []string `json:"runtimeKinds,omitempty"`
+	AppID        string   `json:"appId,omitempty"`
+	AppName      string   `json:"appName,omitempty"`
+	Path         string   `json:"path"`
+	Title        string   `json:"title"`
+	Platforms    []string `json:"platforms"`
+	Verified     bool     `json:"verified"`
+	LastRunID    string   `json:"lastRunId,omitempty"`
+	PackageID    string   `json:"packageId,omitempty"`
+	Publishable  bool     `json:"publishable,omitempty"`
 }
 
 type CaseView struct {
@@ -188,6 +193,67 @@ func (o *Orchestrator) qualificationMarks(ctx context.Context, workspace string,
 	return marks, nil
 }
 
+func applicationName(apps []contracts.Application, id, fallback string) string {
+	for _, app := range apps {
+		if app.ID == id {
+			return app.Name
+		}
+	}
+	return fallback
+}
+
+// DiscoverCases can expand files into their actual registered tests.
+// Read-only browsing never evaluates a project's TypeScript.
+func (o *Orchestrator) DiscoverCases(ctx context.Context, workspace, appID string, collect bool) ([]CaseSummary, error) {
+	files, err := o.ListCases(ctx, workspace)
+	if err != nil {
+		return nil, err
+	}
+	selected := files[:0]
+	for _, file := range files {
+		if appID == "" || file.AppID == appID || (collect && file.PackageID == "") {
+			selected = append(selected, file)
+		}
+	}
+	if !collect || len(selected) == 0 {
+		return selected, nil
+	}
+	w, err := o.Workspace(ctx, workspace)
+	if err != nil {
+		return nil, err
+	}
+	paths := make([]string, len(selected))
+	for i, file := range selected {
+		paths[i] = file.Path
+	}
+	definition, err := o.Collect(ctx, workspace, paths, nil, "")
+	if err != nil {
+		return nil, err
+	}
+	defer o.Workers.ReleaseDefinition(definition)
+	rows := make([]CaseSummary, 0, len(definition.Manifest))
+	for _, file := range selected {
+		for _, test := range manifestTestsForFile(w.Root, definition.Manifest, file.Path) {
+			row := file
+			if id := test.Options.AppID; id != "" {
+				if row.PackageID != "" && row.AppID != id {
+					return nil, errors.New("CASE_APPLICATION_CONFLICT")
+				}
+				row.AppID = id
+				row.AppName = applicationName(w.Applications, id, w.Name)
+			}
+			if appID != "" && row.AppID != appID {
+				continue
+			}
+			row.Title, row.TestID = test.Title, test.TestID
+			row.Platforms = append([]string{}, test.Options.Platforms...)
+			row.RuntimeKinds = test.Options.RuntimeKinds
+			rows = append(rows, row)
+		}
+	}
+	return rows, nil
+}
+
 func (o *Orchestrator) ListCases(ctx context.Context, workspace string) ([]CaseSummary, error) {
 	w, root, err := o.caseRoot(ctx, workspace)
 	if err != nil {
@@ -223,12 +289,19 @@ func (o *Orchestrator) ListCases(ctx context.Context, workspace string) ([]CaseS
 			return err
 		}
 		title, platforms := caseMetadata(string(body))
-		item := CaseSummary{Path: relative, Title: title, Platforms: platforms}
+		item := CaseSummary{WorkspaceID: workspace, Path: relative, Title: title, Platforms: platforms, AppID: w.AppID, AppName: w.Name}
 		caseHashes[relative] = rundir.HashBytes(body)
 		manifest, found, manifestErr := caseManifestForEntry(workspaceRoot, relative)
-		if manifestErr == nil && found && strings.HasPrefix(relative, "cases/"+manifest.ID+"/") {
-			item.PackageID = manifest.ID
-			item.Publishable = true
+		if manifestErr == nil && found {
+			item.AppID = manifest.App.ID
+			item.AppName = manifest.App.Name
+			if item.AppName == "" {
+				item.AppName = manifest.App.ID
+			}
+			if strings.HasPrefix(relative, "cases/"+manifest.ID+"/") {
+				item.PackageID = manifest.ID
+				item.Publishable = true
+			}
 		}
 		items = append(items, item)
 		return nil

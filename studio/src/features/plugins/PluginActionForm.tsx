@@ -1,13 +1,31 @@
-import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import {
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+} from "react";
 import { Check, Copy } from "lucide-react";
 import { CodeEditor } from "../../ui/CodeEditor";
 import { StudioError, call } from "../../bridge";
+import { useStudio } from "../../StudioContext";
+import {
+  deviceKindLabel,
+  deviceName,
+  platformLabel,
+} from "../../device-display";
 import type {
   InstalledPlugin,
   PluginAction,
   PluginUIField,
 } from "../../generated/protocol";
+import type { DeviceView } from "../../studio-state";
 import { Badge, Banner, Button, Drawer, Field, Input, Select } from "../../ui";
+import {
+  applicationsForDevice,
+  type DeviceApplication,
+} from "../device/app-context";
 import { effectLabel } from "./market";
 import "./PluginActionForm.css";
 
@@ -40,6 +58,11 @@ interface FieldValidation {
   value?: unknown;
 }
 
+interface ActionDeviceTarget {
+  device: DeviceView;
+  application: DeviceApplication;
+}
+
 const SOURCE_LABELS: Record<NonNullable<PluginUIField["source"]>, string> = {
   version: "版本",
   platform: "平台",
@@ -55,6 +78,7 @@ const SOURCE_LABELS: Record<NonNullable<PluginUIField["source"]>, string> = {
 
 export interface PluginActionFormProps {
   workspace: string;
+  workspaceName?: string;
   plugin: InstalledPlugin;
   action: PluginAction;
   context?: ActionContext;
@@ -64,6 +88,32 @@ export interface PluginActionFormProps {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function actionUsesDevice(action: PluginAction) {
+  if ((action.deviceEndpoints?.length ?? 0) > 0) return true;
+  const input = isRecord(action.input) ? action.input : {};
+  const properties = isRecord(input.properties) ? input.properties : {};
+  return Object.prototype.hasOwnProperty.call(properties, "device");
+}
+
+function deviceOptionLabel(device: DeviceView) {
+  return `${deviceName(device)} · ${platformLabel(device.platform)} · ${deviceKindLabel(device.kind)}`;
+}
+
+function applicationName(application: DeviceApplication) {
+  const name = application.name.trim() || application.packageId;
+  const logicalId = application.appId.trim();
+  return logicalId && logicalId !== name && logicalId !== application.packageId
+    ? `${name} · ${logicalId}`
+    : name;
+}
+
+function applicationOptionLabel(application: DeviceApplication) {
+  const name = applicationName(application);
+  return name === application.packageId
+    ? name
+    : `${name} · ${application.packageId}`;
 }
 
 function finiteNumber(value: unknown) {
@@ -462,9 +512,11 @@ function contextSignature(context?: ActionContext) {
 function ActionIntro({
   plugin,
   action,
+  workspaceName,
 }: {
   plugin: InstalledPlugin;
   action: PluginAction;
+  workspaceName?: string;
 }) {
   const description = action.description?.trim();
   const effect = effectLabel(action.effect) || action.effect;
@@ -475,6 +527,7 @@ function ActionIntro({
       )}
       <div className="plugin-action-meta">
         <span>{plugin.name}</span>
+        {workspaceName && <span>工作区：{workspaceName}</span>}
         {plugin.version && <span>v{plugin.version}</span>}
         <Badge tone={action.effect === "read" ? "muted" : "warn"}>
           {effect}
@@ -487,21 +540,30 @@ function ActionIntro({
 function ConfirmationView({
   action,
   plugin,
-  workspace,
+  workspaceName,
   specs,
   input,
+  target,
 }: {
   action: PluginAction;
   plugin: InstalledPlugin;
-  workspace: string;
+  workspaceName?: string;
   specs: FieldSpec[];
   input: Record<string, unknown>;
+  target?: ActionDeviceTarget;
 }) {
   const parameters = specs.map((spec) => ({
     key: spec.field.key,
     label: spec.field.label,
     value: formatPreparedValue(spec, input),
   }));
+  const submitted = target
+    ? {
+        deviceId: target.device.deviceId,
+        appId: target.application.packageId,
+        input,
+      }
+    : input;
   return (
     <section className="plugin-action-confirm" aria-label="确认操作">
       <Banner tone="warn" className="plugin-action-banner">
@@ -523,9 +585,32 @@ function ConfirmationView({
         <div className="plugin-action-summary-row">
           <dt>工作区</dt>
           <dd>
-            <code>{workspace}</code>
+            {workspaceName || "当前工作区"}
           </dd>
         </div>
+        {target && (
+          <>
+            <div className="plugin-action-summary-row">
+              <dt>设备</dt>
+              <dd>
+                {deviceOptionLabel(target.device)}{" "}
+                <code>{target.device.deviceId}</code>
+              </dd>
+            </div>
+            <div className="plugin-action-summary-row">
+              <dt>App</dt>
+              <dd>
+                {applicationName(target.application)}
+                {applicationName(target.application) !== target.application.packageId && (
+                  <>
+                    {" "}
+                    <code>{target.application.packageId}</code>
+                  </>
+                )}
+              </dd>
+            </div>
+          </>
+        )}
         <div className="plugin-action-summary-row">
           <dt>效果</dt>
           <dd>{effectLabel(action.effect) || action.effect}</dd>
@@ -551,7 +636,7 @@ function ConfirmationView({
       </section>
       <details className="plugin-action-json">
         <summary>查看提交 JSON</summary>
-        <pre tabIndex={0}>{JSON.stringify(input, null, 2)}</pre>
+        <pre tabIndex={0}>{JSON.stringify(submitted, null, 2)}</pre>
       </details>
     </section>
   );
@@ -630,6 +715,7 @@ function ResultPanel({
 
 function PluginActionFormBody({
   workspace,
+  workspaceName,
   plugin,
   action,
   context,
@@ -637,6 +723,8 @@ function PluginActionFormBody({
   embedded = false,
 }: PluginActionFormProps) {
   const specs = fieldSpecsFor(action);
+  const deviceScoped = actionUsesDevice(action);
+  const { workspaceInfo, devices, devicesStatus } = useStudio();
   const formId = useId();
   const formRef = useRef<HTMLFormElement>(null);
   const requestSeq = useRef(0);
@@ -652,8 +740,15 @@ function PluginActionFormBody({
   const [phase, setPhase] = useState<"form" | "confirm" | "done">("form");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<InvokeError | undefined>(undefined);
+  const [selectedDeviceId, setSelectedDeviceId] = useState("");
+  const [selectedApplicationKey, setSelectedApplicationKey] = useState("");
+  const [deviceTouched, setDeviceTouched] = useState(false);
+  const [applicationTouched, setApplicationTouched] = useState(false);
   const [preparedInput, setPreparedInput] = useState<
     Record<string, unknown> | null
+  >(null);
+  const [preparedTarget, setPreparedTarget] = useState<
+    ActionDeviceTarget | null
   >(null);
   const [result, setResult] = useState<
     { value: unknown; sequence: number } | null
@@ -669,6 +764,29 @@ function PluginActionFormBody({
     if (result) resultAnchor.current?.scrollIntoView({ block: "nearest" });
   }, [result]);
 
+  const deviceCandidates = useMemo(
+    () => deviceScoped
+      ? devices.filter(device =>
+        applicationsForDevice(workspaceInfo, device).length > 0
+      )
+      : [],
+    [deviceScoped, devices, workspaceInfo],
+  );
+  const selectedDevice = deviceCandidates.find(
+    device => device.deviceId === selectedDeviceId,
+  ) ?? (deviceCandidates.length === 1 ? deviceCandidates[0] : undefined);
+  const applicationCandidates = useMemo(
+    () => selectedDevice
+      ? applicationsForDevice(workspaceInfo, selectedDevice)
+      : [],
+    [workspaceInfo, selectedDevice],
+  );
+  const selectedApplication = applicationCandidates.find(
+    application => application.key === selectedApplicationKey,
+  ) ?? (applicationCandidates.length === 1
+    ? applicationCandidates[0]
+    : undefined);
+
   const validation = validateForm(specs, values);
   const canInvoke = Boolean(workspace.trim() && action.ui);
   const configError = !action.ui
@@ -676,6 +794,42 @@ function PluginActionFormBody({
     : !workspace.trim()
       ? "请先选择工作区后再执行此操作。"
       : "";
+  const deviceError = deviceScoped && !selectedDevice
+    ? deviceCandidates.length === 0
+      ? devicesStatus === "loading"
+        ? "正在读取设备列表"
+        : "当前工作区没有可用的匹配设备"
+      : "请选择设备"
+    : undefined;
+  const applicationError = deviceScoped && selectedDevice && !selectedApplication
+    ? applicationCandidates.length === 0
+      ? "该设备没有已授权的应用"
+      : "请选择 App"
+    : undefined;
+  const showDeviceError = submitted || deviceTouched;
+  const showApplicationError = submitted || applicationTouched;
+  const deviceHint = !deviceScoped
+    ? undefined
+    : devicesStatus === "error" && deviceCandidates.length === 0
+      ? "设备列表读取失败，请刷新设备后重试。"
+      : devicesStatus === "loading" && deviceCandidates.length === 0
+        ? "正在读取当前工作区的在线设备…"
+        : !workspaceInfo
+          ? "正在读取工作区应用配置…"
+          : deviceCandidates.length === 0
+            ? "当前工作区没有匹配的在线设备，请先连接设备并为该平台配置应用包名。"
+            : deviceCandidates.length === 1
+              ? "已自动带入当前工作区唯一匹配的设备。"
+              : "仅显示当前工作区已配置应用的设备，请选择一台。";
+  const applicationHint = !deviceScoped
+    ? undefined
+    : selectedDevice
+      ? applicationCandidates.length === 0
+        ? "该设备没有当前工作区已授权的应用。"
+        : applicationCandidates.length === 1
+          ? "已自动带入该设备唯一匹配的授权应用。"
+          : "该设备在当前工作区有多个授权应用，请选择目标应用。"
+      : "选择设备后，从当前工作区已授权的应用中选择目标。";
   const busyLabel = action.effect === "read" ? "正在查询…" : "正在执行…";
   const submitLabel =
     action.ui?.submitLabel
@@ -693,12 +847,29 @@ function PluginActionFormBody({
     );
   }
 
+  function chooseDevice(deviceId: string) {
+    setSelectedDeviceId(deviceId);
+    setSelectedApplicationKey("");
+    setError(undefined);
+    if (result) setResult(null);
+  }
+
+  function chooseApplication(key: string) {
+    setSelectedApplicationKey(key);
+    setError(undefined);
+    if (result) setResult(null);
+  }
+
   function handleClose() {
     if (!inFlight.current) onClose();
   }
 
-  async function invoke(input: Record<string, unknown>) {
+  async function invoke(
+    input: Record<string, unknown>,
+    target?: ActionDeviceTarget,
+  ) {
     if (inFlight.current || !workspace || !action.ui) return;
+    if (deviceScoped && !target) return;
     inFlight.current = true;
     const request = ++requestSeq.current;
     setBusy(true);
@@ -708,6 +879,12 @@ function PluginActionFormBody({
       const output = await call("plugin.invoke", workspace, {
         pluginId: plugin.id,
         action: action.id,
+        ...(target
+          ? {
+              deviceId: target.device.deviceId,
+              appId: target.application.packageId,
+            }
+          : {}),
         input,
       });
       if (request !== requestSeq.current) return;
@@ -717,11 +894,13 @@ function PluginActionFormBody({
         sequence: resultSeq.current,
       });
       setPreparedInput(null);
+      setPreparedTarget(null);
       setPhase(action.effect === "read" ? "form" : "done");
     } catch (reason) {
       if (request !== requestSeq.current) return;
       setError(invokeErrorFrom(reason));
       setPreparedInput(null);
+      setPreparedTarget(null);
       setPhase("form");
     } finally {
       if (request === requestSeq.current) {
@@ -735,7 +914,15 @@ function PluginActionFormBody({
     event.preventDefault();
     if (inFlight.current || !canInvoke) return;
     const current = validateForm(specs, values);
-    if (Object.keys(current.errors).length > 0) {
+    const target: ActionDeviceTarget | undefined = deviceScoped
+      ? selectedDevice && selectedApplication
+        ? { device: selectedDevice, application: selectedApplication }
+        : undefined
+      : undefined;
+    if (
+      Object.keys(current.errors).length > 0
+      || (deviceScoped && !target)
+    ) {
       setSubmitted(true);
       requestAnimationFrame(() => {
         formRef.current
@@ -746,10 +933,11 @@ function PluginActionFormBody({
     }
     setError(undefined);
     if (action.effect === "read") {
-      void invoke(current.input);
+      void invoke(current.input, target);
       return;
     }
     setPreparedInput(current.input);
+    setPreparedTarget(target ?? null);
     setPhase("confirm");
   }
 
@@ -852,7 +1040,7 @@ function PluginActionFormBody({
         <Button
           variant="primary"
           disabled={busy || !workspace.trim()}
-          onClick={() => void invoke(preparedInput)}
+          onClick={() => void invoke(preparedInput, preparedTarget ?? undefined)}
         >
           {busy ? busyLabel : "确认执行"}
         </Button>
@@ -924,20 +1112,87 @@ function PluginActionFormBody({
               );
               }
 
+  function renderTargetFields() {
+    if (!deviceScoped) return null;
+    return (
+      <div className="plugin-action-targets">
+        <Field
+          label={
+            <span className="plugin-action-label">
+              <span>设备</span>
+              <span className="plugin-action-required">必填</span>
+            </span>
+          }
+          hint={deviceHint}
+          error={showDeviceError ? deviceError : undefined}
+        >
+          <Select
+            value={selectedDevice?.deviceId ?? ""}
+            invalid={Boolean(showDeviceError && deviceError)}
+            disabled={busy || deviceCandidates.length === 0}
+            onChange={(event) => chooseDevice(event.target.value)}
+            onBlur={() => setDeviceTouched(true)}
+          >
+            <option value="">
+              {deviceCandidates.length > 0 ? "请选择设备" : "暂无可选设备"}
+            </option>
+            {deviceCandidates.map(device => (
+              <option key={device.deviceId} value={device.deviceId}>
+                {deviceOptionLabel(device)}
+              </option>
+            ))}
+          </Select>
+        </Field>
+        <Field
+          label={
+            <span className="plugin-action-label">
+              <span>App</span>
+              <span className="plugin-action-required">必填</span>
+            </span>
+          }
+          hint={applicationHint}
+          error={showApplicationError ? applicationError : undefined}
+        >
+          <Select
+            value={selectedApplication?.key ?? ""}
+            invalid={Boolean(showApplicationError && applicationError)}
+            disabled={busy || !selectedDevice || applicationCandidates.length === 0}
+            onChange={(event) => chooseApplication(event.target.value)}
+            onBlur={() => setApplicationTouched(true)}
+          >
+            <option value="">
+              {!selectedDevice
+                ? "先选择设备"
+                : applicationCandidates.length > 0
+                  ? "请选择 App"
+                  : "暂无可选 App"}
+            </option>
+            {applicationCandidates.map(application => (
+              <option key={application.key} value={application.key}>
+                {applicationOptionLabel(application)}
+              </option>
+            ))}
+          </Select>
+        </Field>
+      </div>
+    );
+  }
+
   const optionalContext = specs.filter(spec => spec.field.source && !spec.required);
   const mainFields = specs.filter(spec => !spec.field.source || spec.required);
   const populated = optionalContext.filter(spec => context?.[spec.field.source!] !== undefined).length;
 
   const content = (
     <div className="plugin-action-layout">
-      <ActionIntro plugin={plugin} action={action} />
+      <ActionIntro plugin={plugin} action={action} workspaceName={workspaceName} />
       {phase === "confirm" && preparedInput ? (
         <ConfirmationView
           action={action}
           plugin={plugin}
-          workspace={workspace}
+          workspaceName={workspaceName}
           specs={specs}
           input={preparedInput}
+          target={preparedTarget ?? undefined}
         />
       ) : phase === "done" && result ? (
         <>
@@ -973,6 +1228,7 @@ function PluginActionFormBody({
                 </span>
               </Banner>
             )}
+            {renderTargetFields()}
             {mainFields.map(renderField)}
             {optionalContext.length > 0 && (
               <details className="plugin-context-fields" open={submitted && optionalContext.some(item => validation.errors[item.field.key]) || undefined}>
@@ -980,7 +1236,7 @@ function PluginActionFormBody({
                 <div className="plugin-action-form">{optionalContext.map(renderField)}</div>
               </details>
             )}
-            {action.ui && specs.length === 0 && (
+            {action.ui && !deviceScoped && specs.length === 0 && (
               <p className="plugin-action-empty">
                 此操作无需填写参数。
               </p>
@@ -1027,6 +1283,7 @@ function PluginActionFormBody({
 export function PluginActionForm(props: PluginActionFormProps) {
   const identity = JSON.stringify([
     props.workspace,
+    props.workspaceName ?? "",
     props.plugin.id,
     props.plugin.version,
     props.action.id,

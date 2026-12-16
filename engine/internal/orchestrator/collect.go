@@ -16,6 +16,8 @@ import (
 )
 
 type WorkspaceSnapshot struct {
+	Applications       []contracts.Application       `json:"applications,omitempty"`
+	AppID              string                        `json:"appId,omitempty"`
 	NetworkEnvironment *contracts.NetworkEnvironment `json:"networkEnvironment,omitempty"`
 	Apps               map[string]string             `json:"apps"`
 	AllowedApps        map[string][]string           `json:"allowedApps"`
@@ -44,7 +46,7 @@ func (o *Orchestrator) collectTypeScript(ctx context.Context, workspace string, 
 		}
 		copyConfig[k] = v
 	}
-	snapshot := WorkspaceSnapshot{Apps: maps.Clone(w.Apps), AllowedApps: w.AllowedApps, BackendOrigins: w.BackendOrigins, NetworkEnvironment: w.NetworkEnvironment, Policy: maps.Clone(w.Policy)}
+	snapshot := WorkspaceSnapshot{Applications: w.Applications, AppID: w.AppID, Apps: maps.Clone(w.Apps), AllowedApps: w.AllowedApps, BackendOrigins: w.BackendOrigins, NetworkEnvironment: w.NetworkEnvironment, Policy: maps.Clone(w.Policy)}
 	if project != "" {
 		copyConfig["projectSelection"] = project
 	}

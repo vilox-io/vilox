@@ -13,12 +13,22 @@ import (
 func (s *Server) dispatch(ctx context.Context, p authz.Principal, r contracts.APIRequest) (any, error) {
 	ctx = executiontrace.Request(ctx, r.RequestID)
 	defer executiontrace.Stage(ctx, "api."+r.Method)()
+	if r.WorkspaceID == "" {
+		if appLibraryMethod(r.Method) {
+			return s.appLibraryOperation(ctx, p, r)
+		}
+		owner, err := s.resolveObjectOwner(ctx, p, r)
+		if err != nil {
+			return nil, err
+		}
+		r.WorkspaceID = owner
+	}
 	domain, _, _ := strings.Cut(r.Method, ".")
 	switch domain {
 	case "plugin":
 		result, err := s.pluginRPC(ctx, r)
 		if err == nil && (r.Method == "plugin.enable" || r.Method == "plugin.install" || r.Method == "plugin.remove") {
-			_ = s.Store.Append(context.WithoutCancel(ctx), "", "plugin.inventory.changed", str(r.Params, "pluginId"), nil)
+			_ = s.Store.Append(context.WithoutCancel(ctx), r.WorkspaceID, "plugin.inventory.changed", str(r.Params, "pluginId"), nil)
 		}
 		return result, err
 	case "catalog":

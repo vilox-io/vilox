@@ -78,6 +78,10 @@ const METHOD_LABEL: Record<string, string> = {
   "device.list": "设备列表",
   "device.observe": "界面观察",
   "device.act": "设备操作",
+  "web.observe": "网页观察",
+  "web.click": "点击网页元素",
+  "web.fill": "填写网页输入",
+  "web.scroll": "滚动网页元素",
   "device.prepare": "准备设备",
   "device.logs": "读取设备日志",
   "app.install": "安装应用",
@@ -171,6 +175,19 @@ function dedupeEvidence(items: HomeEvidenceRef[]) {
   return unique;
 }
 
+type EvidenceAvailability = "available" | "expired" | "missing";
+
+function evidenceAvailability(item: HomeEvidenceRef): EvidenceAvailability | undefined {
+  const value = (item as HomeEvidenceRef & { availability?: unknown }).availability;
+  return value === "available" || value === "expired" || value === "missing" ? value : undefined;
+}
+
+function evidenceStatusLabel(availability?: EvidenceAvailability) {
+  if (availability === "expired") return "已过期";
+  if (availability === "missing") return "缺失";
+  return undefined;
+}
+
 function selectorLabel(selector: unknown): string | undefined {
   if (typeof selector === "string") return textValue(selector);
   if (!isRecord(selector)) return undefined;
@@ -211,6 +228,17 @@ function actionLabel(params: Record<string, unknown>) {
 function derivedToolTitle(method: string, params?: Record<string, unknown>) {
   if (!params) return undefined;
   if (method === "device.act") return actionLabel(params);
+  if (method === "web.click" || method === "web.fill" || method === "web.scroll") {
+    const base = method === "web.click"
+      ? "点击网页元素"
+      : method === "web.fill"
+        ? "填写网页输入"
+        : "滚动网页元素";
+    const target = selectorLabel(params.selector)
+      ?? (typeof params.nodeRef === "number" ? `#${params.nodeRef}` : undefined)
+      ?? (typeof params.ref === "number" ? `#${params.ref}` : undefined);
+    return target ? `${base}「${target}」` : base;
+  }
   if (method === "app.launch" || method === "app.stop") {
     const app = textValue(params.appId) ?? textValue(params.app);
     const base = method === "app.launch" ? "启动应用" : "停止应用";
@@ -234,22 +262,33 @@ function derivedToolTitle(method: string, params?: Record<string, unknown>) {
 function observationView(entry: HomeToolEntry) {
   const params = parseRecord(entry.params);
   const result = parseRecord(entry.result);
+  const isWeb = entry.method === "web.observe";
+  const origin = isWeb ? "网页" : "原生";
   const question = textValue(params?.visualQuestion);
   const waitForChange = params?.waitForChange === true;
   const description = textValue(result?.description);
   const rawSource = textValue(result?.source);
-  const stale = result?.stale === true;
-  const isRetained = rawSource === "run-evidence" || stale;
+  const stale = typeof result?.stale === "boolean" ? result.stale : undefined;
+  const isRetained = rawSource === "run-evidence" || stale === true;
   const truncated = result?.truncated === true;
 
-  let source: { tone: "ok" | "warn" | "muted"; label: string } | undefined;
-  if (rawSource === "live" && !stale) source = { tone: "ok", label: "实时界面" };
-  else if (isRetained) source = { tone: "warn", label: stale ? "非实时留证" : "运行留证" };
-  else if (rawSource) source = { tone: "muted", label: rawSource };
-
+  let source: { tone: "warn" | "muted"; label: string; title: string } | undefined;
   let note: string | undefined;
-  if (isRetained) note = "不是实时界面，仅代表采集时的画面，不能当作当前画面。";
-  else if (rawSource && rawSource !== "live") note = `来源为 ${rawSource}，不是实时界面。`;
+  if (isRetained) {
+    source = {
+      tone: "warn",
+      label: "运行留证",
+      title: "运行时采集的证据，不代表当前设备状态",
+    };
+    note = "仅代表运行时采集到的画面，不代表当前设备状态。";
+  } else if (result) {
+    source = {
+      tone: "muted",
+      label: "当时观察",
+      title: "采集当时的界面，不代表当前设备状态",
+    };
+    note = "仅代表采集时的画面，不代表当前设备状态。";
+  }
 
   const genericTitle = `调用 ${entry.method}`;
   const title = question
@@ -258,22 +297,27 @@ function observationView(entry: HomeToolEntry) {
       ? "等待界面变化"
       : entry.title && entry.title !== genericTitle
         ? entry.title
-        : "界面观察";
+        : isWeb
+          ? "网页观察"
+          : "原生界面观察";
   const progress = entry.status === "running"
     ? question
-      ? "正在读取界面并等待视觉描述…"
+      ? `正在读取${isWeb ? "网页" : "界面"}并等待视觉描述…`
       : waitForChange
         ? "正在等待界面发生变化…"
-        : "正在读取当前界面…"
+        : `正在读取当前${isWeb ? "网页" : "界面"}…`
     : undefined;
 
   return {
     title,
+    origin,
     source,
     note,
     appId: textValue(result?.appId),
     deviceId: textValue(params?.deviceId) ?? textValue(result?.deviceId),
     capturedAt: textValue(result?.capturedAt),
+    rawSource,
+    stale,
     question,
     description,
     progress,
@@ -317,11 +361,89 @@ function TextEntry({ entry }: { entry: HomeTextEntry }) {
   );
 }
 
-function DetailBlock({ label, value }: { label: string; value: string }) {
+function TechnicalDetails({
+  method,
+  source,
+  stale,
+  params,
+  result,
+  resultLabel = "运行结果",
+  detail,
+  evidence,
+}: {
+  method?: string;
+  source?: string;
+  stale?: boolean;
+  params?: string;
+  result?: string;
+  resultLabel?: string;
+  detail?: string;
+  evidence?: HomeEvidenceRef[];
+}) {
+  const sourceFact = [source, stale === undefined ? "" : `stale=${stale}`].filter(Boolean).join(" · ");
+  const refs = dedupeEvidence(evidence ?? []).flatMap((item, index) => {
+    const ref = textValue(item.ref) ?? textValue(item.runId);
+    return ref ? [{ item, ref, index }] : [];
+  });
+  if (!method && !sourceFact && !params && !result && !detail && refs.length === 0) return null;
   return (
-    <details className="home-tool-detail">
-      <summary>{label}</summary>
-      <pre>{value}</pre>
+    <details className="home-tool-technical">
+      <summary>技术详情</summary>
+      <div className="home-tool-technical-body">
+        {(method || sourceFact) && (
+          <dl className="home-tool-technical-facts">
+            {method && (
+              <div>
+                <dt>方法</dt>
+                <dd><code>{method}</code></dd>
+              </div>
+            )}
+            {sourceFact && (
+              <div>
+                <dt>来源</dt>
+                <dd><code>{sourceFact}</code></dd>
+              </div>
+            )}
+          </dl>
+        )}
+        {params && (
+          <div className="home-tool-technical-block">
+            <span>调用参数</span>
+            <pre>{params}</pre>
+          </div>
+        )}
+        {result && (
+          <div className="home-tool-technical-block">
+            <span>{resultLabel}</span>
+            <pre>{result}</pre>
+          </div>
+        )}
+        {detail && (
+          <div className="home-tool-technical-block">
+            <span>补充信息</span>
+            <pre>{detail}</pre>
+          </div>
+        )}
+        {refs.length > 0 && (
+          <div className="home-tool-technical-block">
+            <span>证据引用</span>
+            <ul className="home-tool-technical-refs">
+              {refs.map(({ item, ref, index }) => {
+                const availability = evidenceAvailability(item);
+                return (
+                  <li key={`${item.kind}:${ref}:${index}`}>
+                    <span>{EVIDENCE_KIND_LABEL[item.kind] ?? item.kind}</span>
+                    <code>{ref}</code>
+                    {availability && availability !== "available" && (
+                      <span>{evidenceStatusLabel(availability)}</span>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        )}
+      </div>
     </details>
   );
 }
@@ -359,11 +481,10 @@ function ToolEntry({ entry, onOpenRun }: { entry: HomeToolEntry; onOpenRun: (run
       </span>
       <div className="home-tool-copy">
         <div className="home-tool-line">
-          <code className="home-tool-method">{entry.method}</code>
+          {title && <span className="home-tool-title">{title}</span>}
           <Badge tone={status.tone}>{status.label}</Badge>
           {entry.durationMs !== undefined && <span className="home-tool-duration">用时 {duration(entry.durationMs)}</span>}
         </div>
-        {title && title !== entry.method && <span className="home-tool-title">{title}</span>}
         {showSummary && <p className="home-tool-summary">{entry.summary}</p>}
         {entry.status === "error" && <ToolError summary={entry.summary} detail={entry.detail} />}
         {entry.evidence && entry.evidence.length > 0 && (
@@ -372,9 +493,13 @@ function ToolEntry({ entry, onOpenRun }: { entry: HomeToolEntry; onOpenRun: (run
             <EvidenceItems items={entry.evidence} onOpenRun={onOpenRun} />
           </div>
         )}
-        {entry.detail && entry.status !== "error" && <DetailBlock label="补充信息" value={entry.detail} />}
-        {entry.params && <DetailBlock label="调用参数" value={entry.params} />}
-        {entry.result && <DetailBlock label="运行结果" value={entry.result} />}
+        <TechnicalDetails
+          method={entry.method}
+          params={entry.params}
+          result={entry.result}
+          detail={entry.status !== "error" ? entry.detail : undefined}
+          evidence={entry.evidence}
+        />
       </div>
     </article>
   );
@@ -398,13 +523,15 @@ function ObservationEntry({ entry, onOpenRun }: { entry: HomeToolEntry; onOpenRu
       <div className="home-tool-copy">
         <div className="home-tool-line">
           <span className="home-observation-title">{view.title}</span>
-          <code className="home-tool-method">{entry.method}</code>
+          {view.source && <Badge tone={view.source.tone} title={view.source.title}>{view.source.label}</Badge>}
           <Badge tone={status.tone}>{status.label}</Badge>
-          {view.source && <Badge tone={view.source.tone}>{view.source.label}</Badge>}
           {entry.durationMs !== undefined && <span className="home-tool-duration">用时 {duration(entry.durationMs)}</span>}
         </div>
-        {(view.appId || view.deviceId || view.capturedAt) && (
+        {(view.origin || view.appId || view.deviceId || view.capturedAt) && (
           <div className="home-observation-context">
+            <span className="home-observation-context-item" title={`观察来源：${view.origin}`}>
+              来源 {view.origin}
+            </span>
             {view.appId && (
               <span className="home-observation-context-item" title={view.appId}>App {view.appId}</span>
             )}
@@ -413,15 +540,15 @@ function ObservationEntry({ entry, onOpenRun }: { entry: HomeToolEntry; onOpenRu
             )}
             {view.capturedAt && (
               <span className="home-observation-context-item">
-                采集 <time dateTime={view.capturedAt} title={view.capturedAt}>{shortTimestamp(view.capturedAt)}</time>
+                采集于 <time dateTime={view.capturedAt} title={view.capturedAt}>{shortTimestamp(view.capturedAt)}</time>
               </span>
             )}
           </div>
         )}
         {view.progress && <p className="home-observation-progress">{view.progress}</p>}
         {view.note && (
-          <p className="home-observation-note">
-            <TriangleAlert size={13} strokeWidth={1.75} aria-hidden="true" />
+          <p className={"home-observation-note home-observation-note--" + (view.source?.tone ?? "muted")}>
+            {view.source?.tone === "warn" && <TriangleAlert size={13} strokeWidth={1.75} aria-hidden="true" />}
             <span>{view.note}</span>
           </p>
         )}
@@ -442,11 +569,21 @@ function ObservationEntry({ entry, onOpenRun }: { entry: HomeToolEntry; onOpenRu
         {entry.summary && entry.status !== "error" && <p className="home-tool-summary">{entry.summary}</p>}
         {entry.status === "error" && <ToolError summary={entry.summary} detail={entry.detail} />}
         {entry.evidence && entry.evidence.length > 0 && (
-          <EvidenceItems items={entry.evidence} onOpenRun={onOpenRun} />
+          <div className="home-tool-evidence">
+            <span className="home-tool-section-label">关联证据</span>
+            <EvidenceItems items={entry.evidence} onOpenRun={onOpenRun} />
+          </div>
         )}
-        {entry.detail && entry.status !== "error" && <DetailBlock label="补充信息" value={entry.detail} />}
-        {entry.params && <DetailBlock label="调用参数" value={entry.params} />}
-        {entry.result && <DetailBlock label="原始观察结果" value={entry.result} />}
+        <TechnicalDetails
+          method={entry.method}
+          source={view.rawSource}
+          stale={view.stale}
+          detail={entry.status !== "error" ? entry.detail : undefined}
+          params={entry.params}
+          result={entry.result}
+          resultLabel="原始观察结果"
+          evidence={entry.evidence}
+        />
       </div>
     </article>
   );
@@ -460,8 +597,12 @@ function EvidenceItems({ items, onOpenRun }: { items: HomeEvidenceRef[]; onOpenR
       {unique.map((item, index) => {
         const Icon = EVIDENCE_ICON[item.kind] ?? FileBox;
         const kindLabel = EVIDENCE_KIND_LABEL[item.kind] ?? item.kind;
-        const showKind = item.label !== kindLabel;
-        const runId = item.runId;
+        const label = textValue(item.label) ?? kindLabel;
+        const showKind = label !== kindLabel;
+        const availability = evidenceAvailability(item);
+        const statusLabel = evidenceStatusLabel(availability);
+        const runId = textValue(item.runId);
+        const canOpenRun = Boolean(runId) && !statusLabel;
         const body = (
           <>
             <span className={"home-evidence-icon home-evidence-icon--" + item.kind} aria-hidden="true">
@@ -469,12 +610,16 @@ function EvidenceItems({ items, onOpenRun }: { items: HomeEvidenceRef[]; onOpenR
             </span>
             <span className="home-evidence-copy">
               <span className="home-evidence-title">
-                <strong>{item.label}</strong>
+                <strong title={label}>{label}</strong>
                 {showKind && <span className="home-evidence-kind">{kindLabel}</span>}
               </span>
-              {item.ref && <code title={item.ref}>{item.ref}</code>}
+              {statusLabel && (
+                <span className={"home-evidence-state" + (availability === "missing" ? " home-evidence-state--missing" : "")}>
+                  {statusLabel}
+                </span>
+              )}
             </span>
-            {runId && (
+            {canOpenRun && (
               <span className="home-evidence-open" aria-hidden="true">
                 <span className="home-evidence-open-label">打开运行</span>
                 <ArrowUpRight size={12} strokeWidth={1.75} />
@@ -482,28 +627,37 @@ function EvidenceItems({ items, onOpenRun }: { items: HomeEvidenceRef[]; onOpenR
             )}
           </>
         );
-        const key = `${item.kind}:${item.ref ?? runId ?? item.label}:${index}`;
-        return runId
+        const key = `${item.kind}:${runId ?? item.ref ?? item.label}:${index}`;
+        return canOpenRun && runId
           ? (
             <button
               type="button"
               className="home-evidence-item home-evidence-item--action"
               key={key}
               title={`打开运行 ${runId}`}
+              aria-label={`打开运行 ${label} ${runId}`}
               onClick={() => onOpenRun(runId)}
             >
               {body}
             </button>
           )
-          : <span className="home-evidence-item" key={key}>{body}</span>;
+          : <div className="home-evidence-item home-evidence-item--static" key={key}>{body}</div>;
       })}
     </div>
   );
 }
 
 function ReportEntry({ entry, onOpenRun }: { entry: HomeReportEntry; onOpenRun: (runId: string) => void }) {
-  const runIds = Array.from(new Set(entry.items.flatMap(item => item.runId ? [item.runId] : [])));
-  const evidence = entry.items.filter(item => !item.runId);
+  const items = dedupeEvidence(entry.items);
+  const runIds = Array.from(new Set(items.flatMap(item => {
+    const runId = textValue(item.runId);
+    const statusLabel = evidenceStatusLabel(evidenceAvailability(item));
+    return runId && !statusLabel ? [runId] : [];
+  })));
+  const evidence = items.filter(item => {
+    const runId = textValue(item.runId);
+    return !runId || Boolean(evidenceStatusLabel(evidenceAvailability(item)));
+  });
   return (
     <article className="home-ai-report">
       <header className="home-ai-report-head">
@@ -520,6 +674,7 @@ function ReportEntry({ entry, onOpenRun }: { entry: HomeReportEntry; onOpenRun: 
                 className="home-ai-link home-ai-link--primary"
                 onClick={() => onOpenRun(runId)}
                 title={runId}
+                aria-label={`打开运行详情 ${runId}`}
               >
                 打开运行详情 {runIds.length > 1 && runId.slice(-6)}
                 <ArrowUpRight size={12} strokeWidth={1.75} aria-hidden="true" />
@@ -530,6 +685,7 @@ function ReportEntry({ entry, onOpenRun }: { entry: HomeReportEntry; onOpenRun: 
       </header>
       {entry.summary && <div className="home-ai-report-body"><p>{entry.summary}</p></div>}
       {evidence.length > 0 && <EvidenceItems items={evidence} onOpenRun={onOpenRun} />}
+      <TechnicalDetails evidence={items} />
     </article>
   );
 }
@@ -738,7 +894,7 @@ export function ConversationEntry({
 }) {
   if (entry.kind === "text") return <TextEntry entry={entry} />;
   if (entry.kind === "tool") {
-    return entry.method === "device.observe"
+    return entry.method === "device.observe" || entry.method === "web.observe"
       ? <ObservationEntry entry={entry} onOpenRun={onOpenRun} />
       : <ToolEntry entry={entry} onOpenRun={onOpenRun} />;
   }

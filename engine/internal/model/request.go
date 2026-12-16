@@ -8,11 +8,16 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
-	"os"
 	"strings"
 
+	"github.com/vilox-io/vilox/engine/internal/envvars"
 	"github.com/vilox-io/vilox/engine/internal/executiontrace"
 )
+
+type requestCredential struct {
+	apiKey    string
+	reference string
+}
 
 // Keep the provider status for diagnosis without exposing its response body.
 type ProviderRejection struct{ Status int }
@@ -21,8 +26,8 @@ func (e *ProviderRejection) Error() string { return "MODEL_PROVIDER_REJECTED" }
 
 // All provider protocols share one owned transport. A request is submitted
 // once; malformed answers and interrupted POSTs never trigger hidden retries.
-func (g *Gateway) postJSON(ctx context.Context, c Config, body any, responseLimit int64) ([]byte, error) {
-	return g.requestJSON(ctx, c, http.MethodPost, protocolURL(c), body, responseLimit)
+func (g *Gateway) postJSON(ctx context.Context, workspace string, c Config, credential requestCredential, body any, responseLimit int64) ([]byte, error) {
+	return g.requestJSON(ctx, workspace, c, credential, http.MethodPost, protocolURL(c), body, responseLimit)
 }
 
 // protocolURL turns the configured base URL (for example
@@ -41,7 +46,7 @@ func protocolURL(c Config) string {
 	return base + suffix
 }
 
-func (g *Gateway) requestJSON(ctx context.Context, c Config, method, endpoint string, body any, responseLimit int64) ([]byte, error) {
+func (g *Gateway) requestJSON(ctx context.Context, workspace string, c Config, credential requestCredential, method, endpoint string, body any, responseLimit int64) ([]byte, error) {
 	var raw []byte
 	if body != nil {
 		var err error
@@ -55,11 +60,32 @@ func (g *Gateway) requestJSON(ctx context.Context, c Config, method, endpoint st
 		return nil, err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	return g.requestHTTP(ctx, c, req, responseLimit)
+	return g.requestHTTP(ctx, workspace, c, credential, req, responseLimit)
 }
 
-func (g *Gateway) requestHTTP(ctx context.Context, c Config, req *http.Request, responseLimit int64) ([]byte, error) {
-	client, err := g.httpClient(c)
+// Resolve only the active workspace's declared credential for this request.
+func (g *Gateway) resolveCredential(ctx context.Context, workspace string, c Config) (requestCredential, error) {
+	if c.APIKeyEnv != "" {
+		if workspace != "" && g.Store != nil {
+			values, err := (&envvars.Service{Store: g.Store}).Resolve(ctx, workspace)
+			if err != nil {
+				return requestCredential{}, err
+			}
+			if apiKey := values[c.APIKeyEnv]; apiKey != "" {
+				return requestCredential{apiKey: apiKey, reference: "workspace-env:" + c.APIKeyEnv}, nil
+			}
+		}
+		return requestCredential{reference: "env:" + c.APIKeyEnv}, errors.New("MODEL_API_KEY_ENV_EMPTY:" + c.APIKeyEnv)
+	}
+	reference := ""
+	if c.APIKey != "" || len(c.Headers) != 0 {
+		reference = "connection:" + c.ConnectionID
+	}
+	return requestCredential{apiKey: c.APIKey, reference: reference}, nil
+}
+
+func (g *Gateway) requestHTTP(ctx context.Context, workspace string, c Config, credential requestCredential, req *http.Request, responseLimit int64) ([]byte, error) {
+	client, err := g.httpClient(workspace, c)
 	if err != nil {
 		return nil, err
 	}
@@ -70,14 +96,8 @@ func (g *Gateway) requestHTTP(ctx context.Context, c Config, req *http.Request, 
 	if _, configured := req.Header["User-Agent"]; !configured {
 		req.Header.Set("User-Agent", "Vilox")
 	}
-	if c.APIKeyEnv != "" {
-		apiKey := os.Getenv(c.APIKeyEnv)
-		if apiKey == "" {
-			return nil, errors.New("MODEL_API_KEY_ENV_EMPTY:" + c.APIKeyEnv)
-		}
-		req.Header.Set("Authorization", "Bearer "+apiKey)
-	} else if c.APIKey != "" {
-		req.Header.Set("Authorization", "Bearer "+c.APIKey)
+	if credential.apiKey != "" {
+		req.Header.Set("Authorization", "Bearer "+credential.apiKey)
 	}
 	if c.Protocol == "anthropic-messages" {
 		req.Header.Set("anthropic-version", "2023-06-01")
