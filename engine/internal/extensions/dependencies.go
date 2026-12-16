@@ -164,7 +164,7 @@ func (r *dependencyResolver) resolve(ref contracts.CatalogEntryRef) (contracts.C
 	for _, requirement := range entry.Requirements {
 		dep, err := r.require(requirement, entry.SourceID)
 		if err != nil {
-			return ref, fmt.Errorf("%s: %w", entry.EntryID, err)
+			return ref, fmt.Errorf("%w (required by %s)", err, entry.EntryID)
 		}
 		pkg.Dependencies = append(pkg.Dependencies, dep)
 	}
