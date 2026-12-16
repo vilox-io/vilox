@@ -29,10 +29,10 @@ function register(
   if (typeof fn !== "function") throw new Error("AUTHOR_TEST_REQUIRES_FUNCTION");
   if (
     r.tests.some(
-      (t) => t.title === title && JSON.stringify(t.row) === JSON.stringify(row),
+      (t) => t.file === r.currentFile && t.title === title && JSON.stringify(t.row) === JSON.stringify(row),
     )
   )
-    throw new Error("Duplicate test title/row");
+    throw new Error(`Duplicate test title/row in ${r.currentFile}: ${title}`);
   // Keep paths in caseId for selecting source, and use testId for trends.
   const parameters = row && Object.keys(row).sort().map(key => [key, row[key]]);
   const identity = options.id === undefined
