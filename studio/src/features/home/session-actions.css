@@ -90,19 +90,7 @@ button.home-session-action--review:hover:not(:disabled) {
   color: var(--accent);
 }
 
-.home-session-action--feedback {
-  border-color: var(--border);
-  background: var(--surface);
-  color: var(--text);
-}
-
-button.home-session-action--feedback:hover:not(:disabled) {
-  border-color: var(--border-strong);
-  background: var(--surface-2);
-}
-
-.home-session-action--review svg,
-.home-session-action--feedback svg {
+.home-session-action--review svg {
   opacity: 1;
 }
 

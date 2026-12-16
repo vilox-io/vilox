@@ -33,8 +33,7 @@ var toolWhitelist = map[string]string{
 	"workspace.update": "修改当前工作区",
 	"context.sources":  "", "context.search": "", "context.read": "",
 	"task.plan": "", "task.start": "", "task.get": "", "task.list": "",
-	"agent.history": "", "agent.feedback.list": "", "agent.feedback.get": "",
-	"agent.feedback.save": "保存本地产品需求",
+	"agent.history": "",
 }
 
 func ValidateToolParams(method string, params map[string]any) error {

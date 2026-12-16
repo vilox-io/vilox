@@ -76,8 +76,6 @@ func dispatchAgent(ctx context.Context, service *agentloop.Service, r contracts.
 		return service.Update(ctx, workspace, r.Params)
 	case "agent.history":
 		return service.History(ctx, workspace, r.Params)
-	case "agent.feedback.list", "agent.feedback.get", "agent.feedback.save":
-		return service.Feedback(ctx, workspace, r.Method, r.Params)
 	case "agent.create":
 		return service.Create(ctx, workspace, r.Params)
 	case "agent.draft":

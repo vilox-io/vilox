@@ -17,7 +17,6 @@ import { ConversationEntry, ConversationError } from "./home/Conversation";
 import { DraftReview } from "./home/DraftReview";
 import type { AgentSession } from "./home/agentAdapter";
 import { SessionActions } from "./home/SessionActions";
-import { FeedbackPanel } from "./home/FeedbackPanel";
 import { FirstRun } from "./home/FirstRun";
 import { ModelSwitcher, type ModelSwitcherStatus } from "./home/ModelSwitcher";
 import { ModelUsage } from "./home/ModelUsage";
@@ -159,11 +158,11 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
   const [chatOpen, setChatOpen] = useState(false);
   const [deviceId, setDeviceId] = useState(route.deviceId);
   const [text, setText] = useState("");
-  const [panel, setPanel] = useState<"feedback" | "review">();
+  const [reviewOpen, setReviewOpen] = useState(false);
   const [returnHash, setReturnHash] = useState("");
   const draftKey = `vilox:composer:${workspace}:${sessionId}`;
   useLayoutEffect(() => {
-    setPanel(undefined);
+    setReviewOpen(false);
     setReturnHash("");
     if (!workspace) return;
     const key = `vilox:ask:${workspace}`;
@@ -587,12 +586,8 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
 
   const composerBlock = (
     <div className="home-composer">
-      {panel === "review" && sessionId && (
-        <DraftReview workspace={workspace} sessionId={sessionId} onClose={() => setPanel(undefined)} />
-      )}
-      {panel === "feedback" && (
-        <FeedbackPanel workspace={workspace} sessionId={sessionId || undefined}
-          initialText={text} onClose={() => setPanel(undefined)} />
+      {reviewOpen && sessionId && (
+        <DraftReview workspace={workspace} sessionId={sessionId} onClose={() => setReviewOpen(false)} />
       )}
       {returnHash && (
         <Button size="sm" variant="ghost" icon={<ArrowLeft size={14} />}
@@ -660,10 +655,6 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
             </span>
           </div>
           <div className="home-composer-actions">
-            {!sessionId && (
-              <Button variant="ghost" size="sm" disabled={!online || !workspace}
-                onClick={() => setPanel("feedback")}>产品需求</Button>
-            )}
             <button
               type="button"
               className="home-send"
@@ -821,7 +812,7 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
         </div>
         {sessionId && (
           <SessionActions workspace={workspace} calls={progress?.calls}
-            onReview={() => setPanel("review")} onFeedback={() => setPanel("feedback")} />
+            onReview={() => setReviewOpen(true)} />
         )}
         {composerBlock}
         </div>

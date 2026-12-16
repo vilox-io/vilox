@@ -8,7 +8,6 @@ import {
   Info,
   KeyRound,
   Layers3,
-  MessageSquare,
   Play,
   RadioTower,
   Smartphone,
@@ -483,12 +482,10 @@ function buildSessionActions(
 export function SessionActions({
   workspace,
   calls = NO_CALLS,
-  onFeedback,
   onReview,
 }: {
   workspace: string;
   calls?: AgentCall[];
-  onFeedback: () => void;
   onReview: () => void;
 }) {
   const { navigate, workspaceInfo, devices } = useStudio();
@@ -538,14 +535,6 @@ export function SessionActions({
         >
           <FileCheck2 size={13} strokeWidth={1.75} aria-hidden="true" />
           <span className="home-session-action-label">审阅用例</span>
-        </button>
-        <button
-          type="button"
-          className="home-session-action home-session-action--feedback"
-          onClick={onFeedback}
-        >
-          <MessageSquare size={13} strokeWidth={1.75} aria-hidden="true" />
-          <span className="home-session-action-label">提需求</span>
         </button>
       </div>
     </div>
