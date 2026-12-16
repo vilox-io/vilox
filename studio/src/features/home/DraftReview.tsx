@@ -189,7 +189,8 @@ export function DraftReview({
 
   async function generateDraft() {
     if (!workspace || !session || session.id !== sessionId || !studio.online ||
-        explorationDraft.drafting || saving || checking || qualifying) return;
+        explorationDraft.drafting || saving || checking || qualifying ||
+        explorationChecks.localStepIssue) return;
     const context = contextRef.current;
     const fixture = session.hasLaunch ? launchFixture.trim() : "";
     const generated = await explorationDraft.generate(
@@ -198,6 +199,7 @@ export function DraftReview({
       sessionId,
       explorationChecks.draftChecks,
       fixture,
+      explorationChecks.draftLocalSteps,
     );
     if (!generated || context !== contextRef.current) return;
     actionVisit.current++;
@@ -313,19 +315,22 @@ export function DraftReview({
   const busy = saving || checking || qualifying;
   const pathIssue = casePathError(path);
   const launchFixtureIssue = session?.hasLaunch ? launchFixtureError(launchFixture) : "";
+  const localStepIssue = explorationChecks.localStepIssue;
   const draftDisabledReason = !studio.online
     ? "引擎未连接"
     : sessionLoading
       ? "正在读取探索会话"
       : !session
         ? "探索会话不可用"
-        : launchFixtureIssue
-          ? launchFixtureIssue
-          : explorationChecks.hasUnfilledCheck
-            ? "请为选中的检查项指定预期"
-            : busy || explorationDraft.drafting
-              ? "正在处理当前操作"
-              : undefined;
+        : localStepIssue
+          ? localStepIssue
+          : launchFixtureIssue
+            ? launchFixtureIssue
+            : explorationChecks.hasUnfilledCheck
+              ? "请为选中的检查项指定预期"
+              : busy || explorationDraft.drafting
+                ? "正在处理当前操作"
+                : undefined;
   const saveDisabledReason = !studio.online
     ? "引擎未连接"
     : !explorationDraft.preview

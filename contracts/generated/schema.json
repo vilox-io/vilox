@@ -21538,6 +21538,28 @@
             "pattern": "^[.]/[A-Za-z0-9_-]+(/[A-Za-z0-9_-]+)*$",
             "description": "Relative module exporting a launch fixture for fresh per-attempt setup. Replaces a single initial launch in the generated test."
           },
+          "localSteps": {
+            "type": "array",
+            "description": "Author-selected project modules. Call the exported apply(context) after checks at the given observation, at most one module per observation.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "observationId": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "module": {
+                  "type": "string",
+                  "pattern": "^[.]/[A-Za-z0-9_-]+(/[A-Za-z0-9_-]+)*$"
+                }
+              },
+              "required": [
+                "observationId",
+                "module"
+              ],
+              "additionalProperties": false
+            }
+          },
           "checks": {
             "type": "array",
             "description": "Author-provided expectations at a recorded observation. Defaults to text and the current screen. Native inputValue expects a string and checked expects a boolean.",

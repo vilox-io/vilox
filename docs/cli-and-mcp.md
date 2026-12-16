@@ -158,6 +158,24 @@ export const launch = fixture<string>("launch", async (context, use) => {
 
 草稿以 `await context.use(launch)` 替换轨迹开头的启动动作。此选项要求轨迹仅有一次启动且它是第一个执行步骤。请核对草稿中的预期值与应用归属，保存后执行 `case.qualify` 进行两次独立回放。
 
+如果探索中途由人接管了输入，可以在对应的检查时点添加「本机步骤」。例如，用例需要在点击提交前填入测试密码时，选中填写前的那次观察，指定模块 `./fixtures/sign-in`。CLI 和 MCP 在 `agent.draft` 中传入 `localSteps`，其中的 `observationId` 来自这次会话的观察调用。
+
+```json
+{"localSteps":[{"observationId":"call_example","module":"./fixtures/sign-in"}]}
+```
+
+模块相对于生成的用例文件，导出 `apply(context)`。生成的用例先执行该时点的断言，再调用这个函数。每个时点可指定一个模块。模块源码会随运行包归档，密码从工作区的秘密变量读取。
+
+```ts
+import type { TestContext } from "@vilox/test";
+
+export async function apply(context: TestContext) {
+  const value = process.env.QA_PASSWORD;
+  if (!value) throw new Error("请配置 QA_PASSWORD");
+  await context.ui.locator({ id: "password" }).fill(value);
+}
+```
+
 ## MCP
 
 启动方式：

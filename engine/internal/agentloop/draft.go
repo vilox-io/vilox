@@ -21,13 +21,27 @@ func (s *Service) Draft(ctx context.Context, workspace string, params map[string
 	if err != nil {
 		return nil, err
 	}
-	var checks []draftCheck
-	if raw, ok := params["checks"]; ok {
-		if err := json.Unmarshal(encode(raw), &checks); err != nil {
-			return nil, err
-		}
+	var request struct {
+		Checks     []draftCheck `json:"checks"`
+		LocalSteps []struct {
+			ObservationID string `json:"observationId"`
+			Module        string `json:"module"`
+		} `json:"localSteps"`
 	}
-	steps, err := actionDraftSteps(session, checks)
+	if err := json.Unmarshal(encode(params), &request); err != nil {
+		return nil, err
+	}
+	var imports strings.Builder
+	localSteps := make(map[string]string, len(request.LocalSteps))
+	for i, local := range request.LocalSteps {
+		if _, exists := localSteps[local.ObservationID]; exists {
+			return nil, errors.New("AGENT_DRAFT_DUPLICATE_LOCAL_STEP")
+		}
+		name := fmt.Sprintf("localStep%d", i+1)
+		fmt.Fprintf(&imports, "import { apply as %s } from %q;\n", name, local.Module)
+		localSteps[local.ObservationID] = name
+	}
+	steps, err := actionDraftSteps(session, request.Checks, localSteps)
 	if err != nil {
 		return nil, err
 	}
@@ -54,7 +68,7 @@ func (s *Service) Draft(ctx context.Context, workspace string, params map[string
 		}
 		source = "import { launch } from " + string(module) + ";\n" + source
 	}
-	return map[string]any{"source": source, "verified": false, "checkCount": len(checks)}, nil
+	return map[string]any{"source": imports.String() + source, "verified": false, "checkCount": len(request.Checks)}, nil
 }
 
 type draftCheck struct {
@@ -83,7 +97,7 @@ func normalizeDraftCheck(check draftCheck) (draftCheck, error) {
 	return check, nil
 }
 
-func actionDraftSteps(session Session, checks []draftCheck) ([]recording.Step, error) {
+func actionDraftSteps(session Session, checks []draftCheck, localSteps map[string]string) ([]recording.Step, error) {
 	byObservation := make(map[string][]draftCheck)
 	for _, check := range checks {
 		normalized, err := normalizeDraftCheck(check)
@@ -163,6 +177,10 @@ func actionDraftSteps(session Session, checks []draftCheck) ([]recording.Step, e
 				}})
 			}
 			delete(byObservation, call.ID)
+			if name, ok := localSteps[call.ID]; ok {
+				steps = append(steps, recording.Step{Operation: "raw", Source: "await " + name + "(context)"})
+				delete(localSteps, call.ID)
+			}
 			continue
 		case "web.click", "web.fill", "web.scroll":
 			web, decodeErr := draftParams(call.Params)
@@ -189,7 +207,7 @@ func actionDraftSteps(session Session, checks []draftCheck) ([]recording.Step, e
 		steps = append(steps, step)
 		actions++
 	}
-	if len(byObservation) > 0 {
+	if len(byObservation) > 0 || len(localSteps) > 0 {
 		return nil, errors.New("AGENT_DRAFT_OBSERVATION_UNKNOWN")
 	}
 	if actions == 0 {

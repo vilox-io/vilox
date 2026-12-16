@@ -50,6 +50,11 @@ export interface ExplorationCheck {
   expected: string | boolean;
 }
 
+export interface ExplorationLocalStep {
+  observationId: string;
+  module: string;
+}
+
 export interface ExplorationDraft {
   source: string;
   verified: false;
@@ -154,12 +159,16 @@ export interface ExplorationChecksController {
   selectedObservationIndex: number;
   nodes: ExplorationNode[];
   checkInputs: Record<string, Record<number, ExplorationCheckInput>>;
+  localStepInputs: Record<string, string>;
   draftChecks: ExplorationCheck[];
+  draftLocalSteps: ExplorationLocalStep[];
   hasUnfilledCheck: boolean;
+  localStepIssue: string;
   selectObservation: (observationId: string) => void;
   setNodeSelected: (observationId: string, nodeRef: number, selected: boolean) => void;
   setNodeExpected: (observationId: string, nodeRef: number, expected?: string) => void;
   setNodeCheckedExpected: (observationId: string, nodeRef: number, expected: boolean) => void;
+  setLocalStepModule: (observationId: string, module: string) => void;
   clear: () => void;
 }
 
@@ -171,6 +180,7 @@ export function useExplorationChecks(
   const sessionId = session?.id ?? "";
   const [selectedObservationId, setSelectedObservationId] = useState("");
   const [checkInputs, setCheckInputs] = useState<Record<string, Record<number, ExplorationCheckInput>>>({});
+  const [localStepInputs, setLocalStepInputs] = useState<Record<string, string>>({});
   const previousSessionId = useRef(sessionId);
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
@@ -197,8 +207,15 @@ export function useExplorationChecks(
   const currentObservationId = selectedObservation?.observationId ?? "";
   const nodes = selectedObservation?.nodes ?? [];
   const draftChecks: ExplorationCheck[] = [];
+  const draftLocalSteps: ExplorationLocalStep[] = [];
+  let localStepIssue = "";
   let selectedChecks = 0;
   for (const observation of observations) {
+    const module = localStepInputs[observation.observationId]?.trim() ?? "";
+    if (module) {
+      if (!localStepIssue) localStepIssue = localStepPathError(module);
+      draftLocalSteps.push({ observationId: observation.observationId, module });
+    }
     for (const node of observation.nodes) {
       const input = checkInputs[observation.observationId]?.[node.ref];
       if (!input?.selected) continue;
@@ -273,8 +290,17 @@ export function useExplorationChecks(
     });
   }
 
+  function setLocalStepModule(observationId: string, module: string) {
+    onChangeRef.current?.();
+    setLocalStepInputs(current => ({
+      ...current,
+      [observationId]: module,
+    }));
+  }
+
   function clear() {
     setCheckInputs({});
+    setLocalStepInputs({});
   }
 
   return {
@@ -283,12 +309,16 @@ export function useExplorationChecks(
     selectedObservationIndex,
     nodes,
     checkInputs,
+    localStepInputs,
     draftChecks,
+    draftLocalSteps,
     hasUnfilledCheck,
+    localStepIssue,
     selectObservation,
     setNodeSelected,
     setNodeExpected,
     setNodeCheckedExpected,
+    setLocalStepModule,
     clear,
   };
 }
@@ -307,6 +337,8 @@ export function ExplorationCheckEditor({
   const selectedObservation = checks.observations.find(
     observation => observation.observationId === checks.selectedObservationId,
   );
+  const localStepModule = checks.localStepInputs[checks.selectedObservationId] ?? "";
+  const localStepIssue = localStepPathError(localStepModule);
   return (
     <>
       <Field label="检查时点">
@@ -318,6 +350,9 @@ export function ExplorationCheckEditor({
           {checks.observations.map((observation, index) => (
             <option key={observation.observationId} value={observation.observationId}>
               第 {index + 1} 次观察 · {observation.source === "web" ? "网页" : "原生"} · {observation.nodes.length} 个可检查节点
+              {checks.localStepInputs[observation.observationId]?.trim() && (
+                localStepPathError(checks.localStepInputs[observation.observationId]) ? " · 路径无效" : " · 含本机步骤"
+              )}
             </option>
           ))}
         </select>
@@ -424,6 +459,27 @@ export function ExplorationCheckEditor({
       ) : (
         <p className="case-muted-line">该观察点没有可检查的节点，可切换其他时点或直接预览已记录动作。</p>
       )}
+      <details className="case-raw-plan" key={checks.selectedObservationId}>
+        <summary>
+          本机步骤（可选）{localStepIssue ? " · 路径无效" : localStepModule.trim() ? " · 已填写" : ""}
+        </summary>
+        <div style={{ paddingTop: 8 }}>
+          <Field
+            label="本机步骤"
+            hint="只填相对当前用例文件的模块路径；该时点检查后调用模块导出的 async function apply(context)。不要在这里填写密码，需要本机凭据时由模块自行读取。"
+            error={localStepIssue || undefined}
+          >
+            <Input
+              size="sm"
+              value={localStepModule}
+              disabled={disabled}
+              placeholder="./steps/local"
+              autoComplete="off"
+              onChange={event => checks.setLocalStepModule(checks.selectedObservationId, event.target.value)}
+            />
+          </Field>
+        </div>
+      </details>
       {checks.draftChecks.length > 0 && (
         <p className="case-muted-line">已选 {checks.draftChecks.length} 项检查。</p>
       )}
@@ -464,13 +520,17 @@ export function ExplorationDraftPreview({
   );
 }
 
-export function launchFixtureError(value: string) {
+export function launchFixtureError(value: string, example = "./fixtures/launch") {
   const fixture = value.trim();
   if (!fixture) return "";
   if (!/^\.\/[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)*$/.test(fixture)) {
-    return "需为相对生成文件的模块路径，例如 ./fixtures/launch";
+    return `需为相对生成文件的模块路径，例如 ${example}`;
   }
   return "";
+}
+
+function localStepPathError(value: string) {
+  return launchFixtureError(value, "./steps/local");
 }
 
 export function ExplorationLaunchFixtureField({
@@ -515,6 +575,7 @@ export interface ExplorationDraftController {
     sessionId: string,
     checks: ExplorationCheck[],
     launchFixture?: string,
+    localSteps?: ExplorationLocalStep[],
   ) => Promise<ExplorationDraft | undefined>;
   invalidate: () => void;
   reset: () => void;
@@ -550,6 +611,7 @@ export function useExplorationDraft(): ExplorationDraftController {
     sessionId: string,
     checks: ExplorationCheck[],
     launchFixture?: string,
+    localSteps?: ExplorationLocalStep[],
   ) {
     if (!workspace || !online || !sessionId || active.current) return undefined;
     if (checks.some(check => {
@@ -573,6 +635,7 @@ export function useExplorationDraft(): ExplorationDraftController {
           sessionId,
           ...(fixture ? { launchFixture: fixture } : {}),
           ...(checks.length ? { checks } : {}),
+          ...(localSteps?.length ? { localSteps } : {}),
         },
       );
       if (current !== visit.current) return undefined;
@@ -738,7 +801,7 @@ export function AiTaskDrawer({
 
   async function previewExplorationDraft() {
     if (!workspace || !online || !explorationSessionId || drafting || importing ||
-        explorationChecks.hasUnfilledCheck) return;
+        explorationChecks.hasUnfilledCheck || explorationChecks.localStepIssue) return;
     setImportError("");
     const fixture = selectedSession?.hasLaunch ? launchFixture.trim() : "";
     await explorationDraft.generate(
@@ -747,6 +810,7 @@ export function AiTaskDrawer({
       explorationSessionId,
       explorationChecks.draftChecks,
       fixture,
+      explorationChecks.draftLocalSteps,
     );
   }
 
@@ -798,17 +862,20 @@ export function AiTaskDrawer({
     (Array.isArray(point.mocks) && point.mocks.length > 0)
   );
   const launchFixtureIssue = selectedSession?.hasLaunch ? launchFixtureError(launchFixture) : "";
+  const localStepIssue = explorationChecks.localStepIssue;
   const draftDisabledReason = !online
     ? "引擎未连接"
     : sessionsLoading
       ? "正在读取探索会话"
       : !explorationSessionId
         ? "先选择探索会话"
-        : launchFixtureIssue
-          ? launchFixtureIssue
-          : explorationChecks.hasUnfilledCheck
-            ? "请为选中的检查项指定预期"
-            : undefined;
+        : localStepIssue
+          ? localStepIssue
+          : launchFixtureIssue
+            ? launchFixtureIssue
+            : explorationChecks.hasUnfilledCheck
+              ? "请为选中的检查项指定预期"
+              : undefined;
 
   async function startTask() {
     if (!taskId || starting || pending || !online) return;
