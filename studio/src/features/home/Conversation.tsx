@@ -10,6 +10,7 @@ import {
   ListTree,
   LoaderCircle,
   MessageCircleQuestion,
+  MousePointerClick,
   Play,
   RadioTower,
   ScanEye,
@@ -23,9 +24,12 @@ import { Badge, Button } from "../../ui";
 import type {
   HomeConfirmEntry,
   HomeConversationEntry,
+  HomeDemonstrateAction,
+  HomeDemonstration,
   HomeEvidenceKind,
   HomeEvidenceRef,
   HomeReportEntry,
+  HomeScreenNode,
   HomeTextEntry,
   HomeToolEntry,
 } from "./session";
@@ -531,20 +535,114 @@ function ReportEntry({ entry, onOpenRun }: { entry: HomeReportEntry; onOpenRun: 
   );
 }
 
+function canDemonstrateNode(node: HomeScreenNode) {
+  if (!node.enabled || node.protected) return false;
+  if (node.id) return true;
+  if (node.text && !node.editable && !node.text.endsWith("…")) return true;
+  return Boolean(node.label && !node.label.endsWith("…"));
+}
+
+function demonstrationNodeCopy(node: HomeScreenNode) {
+  const primary = node.text || node.label || node.id || node.role || `节点 #${node.ref}`;
+  const meta = [
+    node.role,
+    node.id && node.id !== primary ? node.id : undefined,
+  ].filter(Boolean).join(" · ");
+  return { primary, meta };
+}
+
+function DemonstrationPicker({
+  demonstration,
+  disabledReason,
+  onDemonstrate,
+}: {
+  demonstration: HomeDemonstration;
+  disabledReason?: string;
+  onDemonstrate: (observationId: string, nodeRef: number, action: HomeDemonstrateAction) => void;
+}) {
+  const nodes = demonstration.screen.nodes.filter(canDemonstrateNode);
+  if (nodes.length === 0) return null;
+  return (
+    <details className="home-demonstrate" open>
+      <summary>
+        <span className="home-demonstrate-summary">
+          <MousePointerClick size={14} strokeWidth={1.75} aria-hidden="true" />
+          <span>手动示范</span>
+          <span className="home-demonstrate-count">{nodes.length} 个节点</span>
+        </span>
+      </summary>
+      <p className="home-demonstrate-note">
+        仅对本次观察有效。点击「点按」或「长按」才会执行，随后自动读回并继续会话。
+      </p>
+      {demonstration.screen.truncated && (
+        <p className="home-demonstrate-note">本次观察已截断，仅列出已返回的节点。</p>
+      )}
+      <div className="home-demonstrate-list" role="group" aria-label="当前观察节点">
+        {nodes.map(node => {
+          const { primary, meta } = demonstrationNodeCopy(node);
+          return (
+            <div className="home-demonstrate-node" key={node.ref}>
+              <div className="home-demonstrate-node-copy">
+                <code className="home-demonstrate-ref">#{node.ref}</code>
+                <div className="home-demonstrate-label">
+                  <strong title={primary}>{primary}</strong>
+                  {meta && <span title={meta}>{meta}</span>}
+                </div>
+              </div>
+              <div className="home-demonstrate-actions">
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  disabledReason={disabledReason}
+                  aria-label={`点按节点 #${node.ref} ${primary}`}
+                  onClick={() => onDemonstrate(demonstration.screen.observationId, node.ref, "tap")}
+                >点按</Button>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  disabledReason={disabledReason}
+                  aria-label={`长按节点 #${node.ref} ${primary}`}
+                  onClick={() => onDemonstrate(demonstration.screen.observationId, node.ref, "longPress")}
+                >长按</Button>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </details>
+  );
+}
+
 function ConfirmEntry({
   entry,
   disabled,
+  demonstration,
+  demonstrating,
+  demoDisabledReason,
   onChoose,
+  onDemonstrate,
 }: {
   entry: HomeConfirmEntry;
   disabled: boolean;
+  demonstration?: HomeDemonstration;
+  demonstrating: boolean;
+  demoDisabledReason?: string;
   onChoose: (entryId: string, optionId: string) => void;
+  onDemonstrate: (
+    entryId: string,
+    observationId: string,
+    nodeRef: number,
+    action: HomeDemonstrateAction,
+  ) => void;
 }) {
   const isQuestion = entry.options.length === 0;
   const resolved = entry.options.find(option => option.id === entry.resolvedOptionId);
   const risk = entry.risk ? RISK[entry.risk] : undefined;
   const showRisk = Boolean(risk && (!isQuestion || entry.risk !== "low"));
   const hasReplyHint = Boolean(entry.detail?.includes("输入框"));
+  const activeDemonstration = isQuestion && demonstration?.pendingId === entry.id
+    ? demonstration
+    : undefined;
   return (
     <article
       className={isQuestion ? "home-confirm home-confirm--question" : "home-confirm"}
@@ -574,12 +672,27 @@ function ConfirmEntry({
           已选择：{resolved.label}
         </p>
       ) : isQuestion ? (
-        !hasReplyHint && (
-          <p className="home-confirm-hint">
-            <CornerDownLeft size={13} strokeWidth={1.75} aria-hidden="true" />
-            <span>在下方输入框回复即可继续当前会话。</span>
-          </p>
-        )
+        <>
+          {demonstrating ? (
+            <p className="home-confirm-hint" role="status">
+              <LoaderCircle className="home-tool-spinner" size={13} strokeWidth={1.75} aria-hidden="true" />
+              <span>正在执行示范并读回界面…</span>
+            </p>
+          ) : activeDemonstration && (
+            <DemonstrationPicker
+              demonstration={activeDemonstration}
+              disabledReason={demoDisabledReason}
+              onDemonstrate={(observationId, nodeRef, action) =>
+                onDemonstrate(entry.id, observationId, nodeRef, action)}
+            />
+          )}
+          {!hasReplyHint && !demonstrating && (
+            <p className="home-confirm-hint">
+              <CornerDownLeft size={13} strokeWidth={1.75} aria-hidden="true" />
+              <span>在下方输入框回复即可继续当前会话。</span>
+            </p>
+          )}
+        </>
       ) : (
         <div className="home-confirm-actions">
           {entry.options.map(option => (
@@ -603,12 +716,25 @@ function ConfirmEntry({
 export function ConversationEntry({
   entry,
   confirming,
+  demonstration,
+  demonstrating,
+  demoDisabledReason,
   onConfirm,
+  onDemonstrate,
   onOpenRun,
 }: {
   entry: HomeConversationEntry;
   confirming: boolean;
+  demonstration?: HomeDemonstration;
+  demonstrating: boolean;
+  demoDisabledReason?: string;
   onConfirm: (entryId: string, optionId: string) => void;
+  onDemonstrate: (
+    entryId: string,
+    observationId: string,
+    nodeRef: number,
+    action: HomeDemonstrateAction,
+  ) => void;
   onOpenRun: (runId: string) => void;
 }) {
   if (entry.kind === "text") return <TextEntry entry={entry} />;
@@ -618,7 +744,17 @@ export function ConversationEntry({
       : <ToolEntry entry={entry} onOpenRun={onOpenRun} />;
   }
   if (entry.kind === "report") return <ReportEntry entry={entry} onOpenRun={onOpenRun} />;
-  return <ConfirmEntry entry={entry} disabled={confirming} onChoose={onConfirm} />;
+  return (
+    <ConfirmEntry
+      entry={entry}
+      disabled={confirming}
+      demonstration={demonstration}
+      demonstrating={demonstrating}
+      demoDisabledReason={demoDisabledReason}
+      onChoose={onConfirm}
+      onDemonstrate={onDemonstrate}
+    />
+  );
 }
 
 export function ConversationError({ message }: { message: string }) {

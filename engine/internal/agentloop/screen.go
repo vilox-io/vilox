@@ -50,6 +50,12 @@ func compactScreen(call ToolCall, object map[string]any) *liveScreen {
 			if node.Visible != nil && !*node.Visible {
 				continue
 			}
+			// Android adds these inert window decorations after app launch.
+			// They are outside the app content and cannot be action targets.
+			if (node.ID == "android:id/navigationBarBackground" || node.ID == "android:id/statusBarBackground") &&
+				!node.Clickable && len(node.Children) == 0 {
+				continue
+			}
 			if len(screen.Nodes) >= 120 {
 				screen.Truncated = true
 				return

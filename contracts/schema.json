@@ -18080,6 +18080,28 @@
     }
    }
   },
+  "agent.demonstrate": {
+   "scope": "run",
+   "mutates": true,
+   "human": false,
+   "params": {
+    "type": "object",
+    "properties": {
+     "sessionId": {"type":"string","minLength":1,"description":"Session paused for input."},
+     "observationId": {"type":"string","minLength":1,"description":"Current observation from this session."},
+     "nodeRef": {"type":"integer","minimum":1,"description":"Node chosen by the operator on the current screen."},
+     "action": {"type":"string","enum":["tap","longPress"]}
+    },
+    "required": ["sessionId","observationId","nodeRef","action"],
+    "additionalProperties": false
+   },
+   "workspace": "required",
+   "cli": "agent demonstrate",
+   "mcp": "vilox_agent",
+   "description": "Demonstrate one explicitly selected action on a paused session, observe the resulting screen and resume exploration.",
+   "mcpPolicy": "run",
+   "result": {"type":"object","additionalProperties":true}
+  },
   "agent.message": {
    "scope": "run",
    "mutates": true,

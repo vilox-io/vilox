@@ -56,6 +56,30 @@ export interface HomeConfirmEntry {
   resolvedOptionId?: string;
 }
 
+export type HomeDemonstrateAction = "tap" | "longPress";
+
+export interface HomeScreenNode {
+  ref: number;
+  id?: string;
+  text?: string;
+  label?: string;
+  role?: string;
+  enabled: boolean;
+  editable?: boolean;
+  protected?: boolean;
+}
+
+export interface HomeScreenSnapshot {
+  observationId: string;
+  nodes: HomeScreenNode[];
+  truncated?: boolean;
+}
+
+export interface HomeDemonstration {
+  pendingId: string;
+  screen: HomeScreenSnapshot;
+}
+
 export type HomeConversationEntry =
   | HomeTextEntry
   | HomeToolEntry
@@ -92,11 +116,19 @@ export interface HomeSessionAdapter {
   list(workspaceId: string): Promise<HomeSessionSummary[]>;
   send(sessionId: string, text: string): Promise<void>;
   confirm(sessionId: string, entryId: string, optionId: string): Promise<void>;
+  demonstrate(
+    sessionId: string,
+    observationId: string,
+    nodeRef: number,
+    action: HomeDemonstrateAction,
+  ): Promise<void>;
   cancel(sessionId: string): Promise<void>;
   subscribe(
     sessionId: string,
     onEntry: (entry: HomeConversationEntry) => void,
     onError: (message: string) => void,
+    onMainConnection?: (mainConnectionId: string) => void,
+    onDemonstration?: (demonstration: HomeDemonstration | undefined) => void,
   ): () => void;
 }
 
@@ -125,6 +157,9 @@ export const pendingHomeSessionAdapter: HomeSessionAdapter = {
     throw new HomeSessionUnavailableError();
   },
   async confirm() {
+    throw new HomeSessionUnavailableError();
+  },
+  async demonstrate() {
     throw new HomeSessionUnavailableError();
   },
   async cancel() {

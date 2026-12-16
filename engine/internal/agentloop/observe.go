@@ -107,3 +107,29 @@ func (s *Service) callTool(ctx context.Context, session Session, method string, 
 		}
 	}
 }
+
+// A model decision can outlive the screen it addressed. Inspect the current
+// tree before dispatch, and return the new observation instead of applying
+// the stale input. The device still validates the selector at action time.
+func (s *Service) checkActionScreen(ctx context.Context, session Session) (any, error) {
+	if session.Screen == nil {
+		return nil, errors.New("AGENT_LIVE_OBSERVATION_REQUIRED")
+	}
+	params := map[string]any{"deviceId": session.Screen.DeviceID, "tree": true}
+	result, err := s.callTool(ctx, session, "device.observe", params)
+	if err != nil {
+		return nil, err
+	}
+	view, _ := result.(map[string]any)
+	current := compactScreen(ToolCall{Params: encode(params)}, view)
+	if current == nil {
+		return nil, errors.New("AGENT_LIVE_OBSERVATION_REQUIRED")
+	}
+	if current.AppID != session.Screen.AppID {
+		return nil, errors.New("AGENT_APP_CHANGED")
+	}
+	if current.Truncated != session.Screen.Truncated || !reflect.DeepEqual(current.Nodes, session.Screen.Nodes) {
+		return result, nil
+	}
+	return nil, nil
+}

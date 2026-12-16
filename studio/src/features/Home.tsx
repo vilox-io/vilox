@@ -18,6 +18,8 @@ import { FirstRun } from "./home/FirstRun";
 import { ModelSwitcher, type ModelSwitcherStatus } from "./home/ModelSwitcher";
 import {
   type HomeConversationEntry,
+  type HomeDemonstrateAction,
+  type HomeDemonstration,
 } from "./home/session";
 import type { HomeSessionsController } from "./home/useHomeSessions";
 import "../styles/home.css";
@@ -115,6 +117,10 @@ interface HomeProps {
   onCreateWorkspace: () => void;
 }
 
+interface ActiveDemonstration extends HomeDemonstration {
+  key: string;
+}
+
 export function Home({ controller, onCreateWorkspace }: HomeProps) {
   const studio = useStudio();
   const { online, workspace, workspaceInfo, devices, route, runs } = studio;
@@ -135,6 +141,8 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
   const [entries, setEntries] = useState<HomeConversationEntry[]>([]);
   const [sending, setSending] = useState(false);
   const [confirming, setConfirming] = useState("");
+  const [demonstrating, setDemonstrating] = useState("");
+  const [demonstration, setDemonstration] = useState<ActiveDemonstration>();
   const [error, setError] = useState("");
   const [modelSwitcherStatus, setModelSwitcherStatus] = useState<ModelSwitcherStatus>();
   const composer = useRef<HTMLTextAreaElement>(null);
@@ -181,13 +189,16 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
     && Boolean(workspace)
     && !modelBlocker
     && Boolean(text.trim())
-    && !sending;
+    && !sending
+    && !demonstrating;
   const empty = entries.length === 0;
   const exampleCase = empty && !sessionId ? workspaceInfo?.exampleCase : undefined;
   const firstRun = chatOpen ? undefined : exampleCase;
 
   useEffect(() => {
     setChatOpen(false);
+    setDemonstration(undefined);
+    setDemonstrating("");
   }, [workspace, sessionId]);
 
   useEffect(() => {
@@ -233,6 +244,21 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
       connectionId => {
         if (!isCurrentSelection(id, targetWorkspace, targetAdapter)) return;
         setSessionMainConnection(id, targetWorkspace, connectionId);
+      },
+      next => {
+        if (!isCurrentSelection(id, targetWorkspace, targetAdapter)) return;
+        const key = attachmentKey(targetWorkspace, id);
+        setDemonstration(current => {
+          if (!next) return current ? undefined : current;
+          if (
+            current?.key === key
+            && current.pendingId === next.pendingId
+            && current.screen.observationId === next.screen.observationId
+          ) {
+            return current;
+          }
+          return { key, ...next };
+        });
       },
     );
   }
@@ -297,11 +323,13 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
       || !value
       || !workspace
       || sending
+      || demonstrating
       || modelBlocker
     ) return;
     const selectedMainConnectionId = mainConnectionId;
     setSending(true);
     setError("");
+    setDemonstration(undefined);
     let id = sessionId;
     try {
       if (!id) {
@@ -352,7 +380,7 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
   }
 
   async function choose(entryId: string, optionId: string) {
-    if (!online || !adapter.available || !sessionId || confirming) return;
+    if (!online || !adapter.available || !sessionId || confirming || demonstrating) return;
     setConfirming(entryId);
     setError("");
     try {
@@ -365,6 +393,60 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
       setError(messageOf(reason));
     } finally {
       setConfirming("");
+    }
+  }
+
+  async function demonstrate(
+    entryId: string,
+    observationId: string,
+    nodeRef: number,
+    action: HomeDemonstrateAction,
+  ) {
+    if (
+      !online
+      || !adapter.available
+      || !workspace
+      || !sessionId
+      || sending
+      || confirming
+      || demonstrating
+    ) return;
+    const active = demonstration;
+    const key = attachmentKey(workspace, sessionId);
+    if (
+      !active
+      || active.key !== key
+      || active.pendingId !== entryId
+      || active.screen.observationId !== observationId
+      || !Number.isInteger(nodeRef)
+      || !active.screen.nodes.some(node =>
+        node.ref === nodeRef && node.enabled && !node.protected)
+      || !isCurrentSelection(sessionId, workspace, adapter)
+    ) return;
+    const targetSessionId = sessionId;
+    const targetWorkspace = workspace;
+    const targetAdapter = adapter;
+    setDemonstrating(entryId);
+    setDemonstration(undefined);
+    setError("");
+    try {
+      await targetAdapter.demonstrate(targetSessionId, observationId, nodeRef, action);
+      if (
+        activeSelection.current.sessionId === targetSessionId
+        && activeSelection.current.workspace === targetWorkspace
+        && activeSelection.current.adapter === targetAdapter
+      ) {
+        refreshList();
+      }
+    } catch (reason) {
+      if (isCurrentSelection(targetSessionId, targetWorkspace, targetAdapter)) {
+        setError(messageOf(reason));
+      }
+    } finally {
+      if (isCurrentSelection(targetSessionId, targetWorkspace, targetAdapter)) {
+        setDemonstration(undefined);
+        setDemonstrating("");
+      }
     }
   }
 
@@ -381,6 +463,16 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
 
   const activeRuns = runs.filter(run => isRunActive(run.status));
   const attention = runs.find(runNeedsAttention);
+  const activeDemoKey = attachmentKey(workspace, sessionId);
+  const demoDisabledReason = !online
+    ? "引擎未连接"
+    : sending
+      ? "正在发送消息"
+      : confirming
+        ? "正在提交确认"
+        : demonstrating
+          ? "正在执行示范"
+          : undefined;
 
   const composerBlock = (
     <div className="home-composer">
@@ -559,15 +651,25 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
         <div className="home-chat">
         <div className="home-chat-scroll" ref={scroller}>
           <div className="home-conversation">
-            {entries.map(entry => (
-              <ConversationEntry
-                key={entry.id}
-                entry={entry}
-                confirming={confirming === entry.id}
-                onConfirm={choose}
-                onOpenRun={studio.openRun}
-              />
-            ))}
+            {entries.map(entry => {
+              const active = demonstration?.key === activeDemoKey
+                && demonstration.pendingId === entry.id
+                ? demonstration
+                : undefined;
+              return (
+                <ConversationEntry
+                  key={entry.id}
+                  entry={entry}
+                  confirming={confirming === entry.id}
+                  demonstration={active}
+                  demonstrating={demonstrating === entry.id}
+                  demoDisabledReason={demoDisabledReason}
+                  onConfirm={choose}
+                  onDemonstrate={demonstrate}
+                  onOpenRun={studio.openRun}
+                />
+              );
+            })}
           </div>
           {error && <ConversationError message={error} />}
         </div>

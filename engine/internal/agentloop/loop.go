@@ -183,6 +183,7 @@ func (s *Service) Cancel(ctx context.Context, workspace string, params map[strin
 		return session, nil
 	}
 	session.Status = StatusCancelled
+	session.Pending = nil
 	session.Error = "AGENT_CANCELLED"
 	s.appendMessage(&session, MessageSystem, "会话已取消。", nil)
 	if err = s.put(ctx, &session, "agent.session.cancelled", nil); err != nil {
@@ -371,6 +372,9 @@ func (s *Service) performTool(ctx context.Context, session Session, reply Action
 			return s.invalidReply(ctx, session, reply.Params, err)
 		}
 	}
+	if method == "device.act" {
+		delete(params, "source")
+	}
 	if session.LiveOnly {
 		// Bind to the exact session snapshot that produced this decision.
 		// Explicit conflicting targets still go through the normal checks.
@@ -440,7 +444,22 @@ func (s *Service) executeTool(ctx context.Context, session Session, method strin
 	if s.Call == nil {
 		return Session{}, errors.New("AGENT_DISPATCH_UNAVAILABLE")
 	}
-	call := ToolCall{ID: store.ID("call"), Method: method, Params: encode(sanitizeResult(params)), Status: "running", StartedAt: store.Now()}
+	started := store.Now()
+	var result any
+	var err error
+	refreshDemonstration := false
+	if method == "device.act" {
+		result, err = s.checkActionScreen(ctx, session)
+		if result != nil || err != nil {
+			refreshDemonstration = params["source"] == "demonstration"
+			method = "device.observe"
+			params = map[string]any{"deviceId": params["deviceId"], "tree": true, "beforeInput": true}
+			if result != nil {
+				s.appendMessage(&session, MessageSystem, "页面已变化，已取消上一步操作并重新观察。", nil)
+			}
+		}
+	}
+	call := ToolCall{ID: store.ID("call"), Method: method, Params: encode(sanitizeResult(params)), Status: "running", StartedAt: started}
 	session.Calls = append(session.Calls, call)
 	session.Status = StatusToolCall
 	s.appendMessage(&session, MessageTool, fmt.Sprintf("调用 `%s`。", method), map[string]any{"toolCallId": call.ID, "method": method})
@@ -450,7 +469,9 @@ func (s *Service) executeTool(ctx context.Context, session Session, method strin
 	if err := ctx.Err(); err != nil {
 		return Session{}, err
 	}
-	result, err := s.callTool(ctx, session, method, params)
+	if err == nil && result == nil {
+		result, err = s.callTool(ctx, session, method, params)
+	}
 	call.EndedAt = store.Now()
 	if err != nil {
 		call.Status = "failed"
@@ -500,6 +521,12 @@ func (s *Service) executeTool(ctx context.Context, session Session, method strin
 	call.Evidence = mergeEvidenceRefs(preservedRefs, evidenceRefs(preserved))
 	session.Status = StatusObserving
 	s.updateCall(&session, call)
+	if refreshDemonstration {
+		session.Status = StatusWaitingUser
+		session.Pending = &Approval{ID: store.ID("approval"), Kind: "answer", Reason: "AGENT_SCREEN_CHANGED", CreatedAt: store.Now()}
+		s.appendMessage(&session, MessageAssistant, "页面已变化，请在最新画面上重新选择示范目标。", map[string]any{"approval": session.Pending})
+		return session, s.put(ctx, &session, "agent.session.waiting_user", map[string]any{"reason": session.Pending.Reason})
+	}
 	s.appendMessage(&session, MessageTool, "工具调用完成。", map[string]any{"toolCallId": call.ID, "method": method, "evidence": call.Evidence})
 	if err = s.put(ctx, &session, "agent.tool.finished", map[string]any{"toolCallId": call.ID, "method": method, "evidence": call.Evidence}); err != nil {
 		return session, err

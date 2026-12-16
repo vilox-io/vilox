@@ -198,7 +198,9 @@ func liveHistory(calls []ToolCall) []ToolCall {
 			entry.Params = encode(params)
 		case "device.observe":
 			description := stringValue(decode(call.Result)["description"])
-			if description == "" && len(call.Observed) == 0 {
+			if decode(call.Params)["beforeInput"] == true {
+				entry.Params = encode(map[string]bool{"screenChangedInputDiscarded": true})
+			} else if description == "" && len(call.Observed) == 0 {
 				continue
 			}
 			if description != "" {

@@ -72,6 +72,8 @@ func (s *Server) agentOperation(ctx context.Context, p authz.Principal, r contra
 		return service.Get(ctx, workspace, r.Params)
 	case "agent.list":
 		return service.List(ctx, workspace)
+	case "agent.demonstrate":
+		return service.Demonstrate(ctx, workspace, r.Params)
 	case "agent.message":
 		return service.Message(ctx, workspace, r.Params)
 	case "agent.step":

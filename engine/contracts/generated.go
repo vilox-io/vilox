@@ -5,7 +5,7 @@ import "github.com/vilox-io/vilox/sdk/types"
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "3234265e2a1efefb22f790cf1d3b0e41f113a7e72fde99d992b6f79691871479"
+const SchemaHash = "16751fa408df5f5621022a7c0a795e4f28c1c31ed139dacac8f363bfea12a699"
 const NativeSchemaHash = "370aaf8d048cea119db187945b29c990df95fc15dc24d176c3ce44c0bff677ba"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
@@ -2759,6 +2759,7 @@ var Methods = map[string]MethodInfo{
 	"agent.draft":            {"view", false, false, "required", "agent draft", "vilox_agent", "view", "Preview TypeScript from recorded actions and explicit user checks without writing or executing a case.", "rpc", false},
 	"agent.get":              {"view", false, false, "required", "agent get", "vilox_agent", "view", "Read one Vilox task-loop session, including messages, tool calls, evidence references and pending approvals.", "rpc", false},
 	"agent.list":             {"view", false, false, "required", "agent list", "vilox_agent", "view", "List Vilox task-loop sessions in a workspace.", "rpc", false},
+	"agent.demonstrate":      {"run", true, false, "required", "agent demonstrate", "vilox_agent", "run", "Demonstrate one explicitly selected action on a paused session, observe the resulting screen and resume exploration.", "rpc", false},
 	"agent.message":          {"run", true, false, "required", "agent message", "vilox_agent", "run", "Append a user message to a task-loop session and advance it.", "rpc", false},
 	"agent.step":             {"run", true, false, "required", "agent step", "vilox_agent", "run", "Advance a non-terminal task-loop session once.", "rpc", false},
 	"agent.approve":          {"run", true, false, "required", "agent approve", "vilox_agent", "run", "Approve or deny a pending high-risk task-loop operation.", "rpc", false},

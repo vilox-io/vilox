@@ -3,9 +3,13 @@ import type {
   HomeConfirmEntry,
   HomeConfirmOption,
   HomeConversationEntry,
+  HomeDemonstrateAction,
+  HomeDemonstration,
   HomeEvidenceKind,
   HomeEvidenceRef,
   HomeReportEntry,
+  HomeScreenNode,
+  HomeScreenSnapshot,
   HomeSessionAdapter,
   HomeSessionContext,
   HomeSessionSummary,
@@ -48,6 +52,23 @@ interface AgentApproval {
   createdAt?: string;
 }
 
+interface AgentScreenNode {
+  ref?: number;
+  id?: string;
+  text?: string;
+  label?: string;
+  role?: string;
+  enabled?: boolean;
+  editable?: boolean;
+  protected?: boolean;
+}
+
+interface AgentScreen {
+  observationId?: string;
+  nodes?: AgentScreenNode[];
+  truncated?: boolean;
+}
+
 interface AgentSession {
   id?: string;
   workspaceId?: string;
@@ -57,6 +78,7 @@ interface AgentSession {
   messages?: AgentMessage[];
   calls?: AgentToolCall[];
   pending?: AgentApproval | null;
+  screen?: AgentScreen | null;
   error?: string;
   target?: { deviceId?: string };
   createdAt?: string;
@@ -131,6 +153,43 @@ function riskOf(kind?: string): HomeConfirmEntry["risk"] {
   if (kind === "install_app" || kind === "install_ca" || kind === "occupancy_conflict") return "high";
   if (kind === "overwrite_case" || kind === "new_case" || kind === "new_mock") return "medium";
   return "low";
+}
+
+const DEMONSTRATION_PENDING_KINDS = new Set(["answer", "step_budget"]);
+
+function screenSnapshot(raw?: AgentScreen | null): HomeScreenSnapshot | undefined {
+  if (!raw || typeof raw.observationId !== "string" || !raw.observationId.trim() || !Array.isArray(raw.nodes)) {
+    return undefined;
+  }
+  const nodes: HomeScreenNode[] = [];
+  for (const node of raw.nodes) {
+    if (!node || !Number.isInteger(node.ref) || (node.ref as number) < 1) continue;
+    if (node.enabled !== true || node.protected === true) continue;
+    nodes.push({
+      ref: node.ref as number,
+      enabled: true,
+      ...(typeof node.id === "string" && node.id ? { id: node.id } : {}),
+      ...(typeof node.text === "string" && node.text ? { text: node.text } : {}),
+      ...(typeof node.label === "string" && node.label ? { label: node.label } : {}),
+      ...(typeof node.role === "string" && node.role ? { role: node.role } : {}),
+      ...(node.editable === true ? { editable: true } : {}),
+    });
+  }
+  if (!nodes.length) return undefined;
+  return {
+    observationId: raw.observationId,
+    nodes,
+    ...(raw.truncated === true ? { truncated: true } : {}),
+  };
+}
+
+function demonstrationOf(session: AgentSession): HomeDemonstration | undefined {
+  if (session.status !== "waiting_user") return undefined;
+  const pending = session.pending;
+  if (!pending?.id || !pending.kind || !DEMONSTRATION_PENDING_KINDS.has(pending.kind)) return undefined;
+  const screen = screenSnapshot(session.screen);
+  if (!screen) return undefined;
+  return { pendingId: pending.id, screen };
 }
 
 function approvalDetail(pending: AgentApproval) {
@@ -291,6 +350,7 @@ export interface AgentAdapter extends Omit<HomeSessionAdapter, "create" | "subsc
     onEntry: (entry: HomeConversationEntry) => void,
     onError: (message: string) => void,
     onMainConnection?: (mainConnectionId: string) => void,
+    onDemonstration?: (demonstration: HomeDemonstration | undefined) => void,
   ): () => void;
   disconnect(): void;
 }
@@ -510,7 +570,11 @@ function entryFingerprint(entry: HomeConversationEntry): string {
       await state.enginePromise;
       if (!state.active) return;
       if (!state.engineId) throw new Error("AGENT_SESSION_ID_MISSING");
-      await call("agent.message", state.workspaceId, { sessionId: state.engineId, text: value });
+      try {
+        await call("agent.message", state.workspaceId, { sessionId: state.engineId, text: value });
+      } finally {
+        if (state.active) state.notify?.();
+      }
     },
 
     async confirm(sessionId: string, entryId: string, optionId: string) {
@@ -519,7 +583,33 @@ function entryFingerprint(entry: HomeConversationEntry): string {
       if (!state.active) return;
       if (!state.engineId) throw new Error("AGENT_SESSION_ID_MISSING");
       const approved = APPROVE_OPTION_IDS.has(optionId);
-      await call("agent.approve", state.workspaceId, { sessionId: state.engineId, approvalId: entryId, approved });
+      try {
+        await call("agent.approve", state.workspaceId, { sessionId: state.engineId, approvalId: entryId, approved });
+      } finally {
+        if (state.active) state.notify?.();
+      }
+    },
+
+    async demonstrate(
+      sessionId: string,
+      observationId: string,
+      nodeRef: number,
+      action: HomeDemonstrateAction,
+    ) {
+      const state = stateFor(sessionId);
+      await state.enginePromise;
+      if (!state.active) return;
+      if (!state.engineId) throw new Error("AGENT_SESSION_ID_MISSING");
+      try {
+        await call("agent.demonstrate", state.workspaceId, {
+          sessionId: state.engineId,
+          observationId,
+          nodeRef,
+          action,
+        });
+      } finally {
+        if (state.active) state.notify?.();
+      }
     },
 
     async cancel(sessionId: string) {
@@ -537,7 +627,7 @@ function entryFingerprint(entry: HomeConversationEntry): string {
       }
     },
 
-    subscribe(sessionId, onEntry, onError, onMainConnection) {
+    subscribe(sessionId, onEntry, onError, onMainConnection, onDemonstration) {
       const state = sessions.get(sessionId);
       if (!state) {
         onError("AGENT_SESSION_UNKNOWN");
@@ -564,6 +654,10 @@ function entryFingerprint(entry: HomeConversationEntry): string {
         reportedMainConnection = mainConnectionId;
         onMainConnection?.(mainConnectionId);
       };
+      const reportDemonstration = (session: AgentSession) => {
+        if (!onDemonstration) return;
+        onDemonstration(demonstrationOf(session));
+      };
       const pump = () => {
         if (disposed || !state.active) return;
         if (inflight) {
@@ -575,6 +669,7 @@ function entryFingerprint(entry: HomeConversationEntry): string {
           if (disposed || !state.active || !session) return;
           reportMainConnection();
           publish(state, session, onEntry);
+          reportDemonstration(session);
         }).catch(reason => {
           if (!disposed && state.active) onError(messageOf(reason));
         }).finally(() => {
