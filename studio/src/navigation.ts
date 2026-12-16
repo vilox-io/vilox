@@ -77,6 +77,7 @@ export interface RouteTarget {
   casesTab?: CasesTab;
   casePackage?: string;
   extensionTab?: ExtensionTab;
+  pluginPage?: string;
 }
 
 function isPage(value: string): value is Page {
@@ -121,6 +122,7 @@ export function routeTarget(hash: string): RouteTarget {
     settingsTab: page === "settings" && tab && Object.hasOwn(SETTINGS_TABS, tab)
       ? tab as SettingsTab
       : undefined,
+    pluginPage: page === "extensions" ? query.get("pluginPage") ?? undefined : undefined,
     extensionTab: page === "extensions" && tab && Object.hasOwn(EXTENSION_TABS, tab)
       ? tab as ExtensionTab
       : undefined,
@@ -142,6 +144,7 @@ export interface NavigateParams {
   casesTab?: CasesTab;
   casePackage?: string;
   extensionTab?: ExtensionTab;
+  pluginPage?: string;
 }
 
 export function routeHash(page: Page, params: NavigateParams = {}) {
@@ -150,6 +153,7 @@ export function routeHash(page: Page, params: NavigateParams = {}) {
   if (params.deviceId) query.set("deviceId", params.deviceId);
   setRunQuery(query, params);
   if (params.settingsTab) query.set("tab", params.settingsTab);
+  if (page === "extensions" && params.pluginPage) query.set("pluginPage", params.pluginPage);
   if (params.extensionTab) query.set("tab", params.extensionTab);
   if (params.casePackage) query.set("package", params.casePackage);
   if (params.casesTab) query.set("tab", params.casesTab);
@@ -163,6 +167,7 @@ export function workspaceHash(hash: string, workspaceId: string) {
   if (target.deviceId) query.set("deviceId", target.deviceId);
   if (!target.workspaceId || target.workspaceId === workspaceId) setRunQuery(query, target);
   if (target.settingsTab) query.set("tab", target.settingsTab);
+  if (target.pluginPage && target.workspaceId === workspaceId) query.set("pluginPage", target.pluginPage);
   if (target.extensionTab) query.set("tab", target.extensionTab);
   if (target.casePackage && target.workspaceId === workspaceId) query.set("package", target.casePackage);
   if (target.casesTab) query.set("tab", target.casesTab);

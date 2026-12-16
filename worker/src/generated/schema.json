@@ -14651,6 +14651,10 @@
         "description": {
           "type": "string"
         },
+        "ui": {
+          "$ref": "#/$defs/PluginActionUI",
+          "x-preserve-presence": true
+        },
         "effect": {
           "type": "string",
           "enum": [
@@ -14722,6 +14726,49 @@
         "name",
         "effect",
         "command"
+      ],
+      "additionalProperties": false
+    },
+    "PluginActionUI": {
+      "type": "object",
+      "properties": {
+        "placements": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "page",
+              "run.failure",
+              "run.detail",
+              "network.flow",
+              "settings",
+              "conversation"
+            ]
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "fields": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PluginUIField"
+          },
+          "maxItems": 40
+        },
+        "submitLabel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "resultKey": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      },
+      "required": [
+        "placements",
+        "fields"
       ],
       "additionalProperties": false
     },
@@ -15019,6 +15066,58 @@
       "required": [
         "id",
         "kind"
+      ],
+      "additionalProperties": false
+    },
+    "PluginUIField": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "control": {
+          "type": "string",
+          "enum": [
+            "text",
+            "json",
+            "textarea",
+            "number",
+            "select",
+            "checkbox"
+          ]
+        },
+        "placeholder": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "source": {
+          "type": "string",
+          "enum": [
+            "version",
+            "platform",
+            "deviceKind",
+            "runId",
+            "caseTitle",
+            "step",
+            "errorCode",
+            "method",
+            "host",
+            "statusCode"
+          ]
+        }
+      },
+      "required": [
+        "key",
+        "label",
+        "control"
       ],
       "additionalProperties": false
     },
@@ -17483,6 +17582,16 @@
         "text": {
           "type": "string",
           "maxLength": 65536
+        },
+        "frameUrl": {
+          "type": "string",
+          "maxLength": 16384
+        },
+        "shadowHost": {
+          "type": "boolean"
+        },
+        "protected": {
+          "type": "boolean"
         },
         "textComplete": {
           "type": "boolean"

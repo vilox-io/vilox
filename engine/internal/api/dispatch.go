@@ -16,7 +16,11 @@ func (s *Server) dispatch(ctx context.Context, p authz.Principal, r contracts.AP
 	domain, _, _ := strings.Cut(r.Method, ".")
 	switch domain {
 	case "plugin":
-		return s.pluginRPC(ctx, r)
+		result, err := s.pluginRPC(ctx, r)
+		if err == nil && (r.Method == "plugin.enable" || r.Method == "plugin.install" || r.Method == "plugin.remove") {
+			_ = s.Store.Append(context.WithoutCancel(ctx), "", "plugin.inventory.changed", str(r.Params, "pluginId"), nil)
+		}
+		return result, err
 	case "catalog":
 		return s.catalogOperation(ctx, r)
 	case "context":

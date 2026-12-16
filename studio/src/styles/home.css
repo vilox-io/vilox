@@ -1134,3 +1134,6 @@ button.home-evidence-item:hover {
 .home-trace[open] > summary { margin-bottom: 8px; }
 .home-trace > summary:hover { color: var(--accent); }
 .home-chat-scroll > .home-conversation { flex: none; }
+
+.home-plugin-actions:not(:empty) { width: min(860px, 100%); margin: 0 auto; }
+.home-plugin-actions:empty { display: none; }

@@ -1,3 +1,4 @@
+import { PluginActions } from "./PluginActions";
 import type { ReactNode } from "react";
 import { Boxes, PackageCheck } from "lucide-react";
 import { Badge, Button, EmptyState } from "../../ui";
@@ -133,6 +134,7 @@ export function PluginRow({
         </div>
       </div>
       <div className="catalog-row-side">
+        {plugin && <PluginActions placement="page" pluginId={plugin.id} />}
         <Button variant="ghost" size="sm" onClick={onDetail}>详情</Button>
         {pkg.installed && pkg.workspaceSelection && hasWorkspace && (
           <Button

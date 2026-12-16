@@ -1,6 +1,7 @@
 import { useStudio } from "../StudioContext";
 import { EXTENSION_TABS, type ExtensionTab } from "../navigation";
 import { Tabs } from "../ui";
+import { PluginPage } from "./plugins/PluginActions";
 import { PluginCenter } from "./Plugins";
 import { CaseCenter } from "./cases/CaseCenter";
 import { Resources } from "./resources/Resources";
@@ -10,6 +11,7 @@ const tabs = Object.entries(EXTENSION_TABS).map(([id, label]) => ({ id, label })
 
 export function Extensions() {
   const { route, navigate, workspace, online } = useStudio();
+  if (route.pluginPage) return <PluginPage id={route.pluginPage} />;
   const tab = route.extensionTab ?? "plugins";
   const open = (extensionTab: ExtensionTab) => navigate("extensions", { extensionTab });
 

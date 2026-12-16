@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import pkg from "../../package.json";
 import {
   ChevronDown,
   ChevronRight,
@@ -89,6 +90,7 @@ import { RunManagement } from "./RunManagement";
 import { RunTrends } from "./RunTrends";
 import { RunComparison } from "./RunComparison";
 import { RunLauncher } from "./RunLauncher";
+import { PluginActions } from "./plugins/PluginActions";
 import { FlowInspector } from "./mock/FlowInspector";
 import type { CaptureFlowSummary } from "./mock/rpc";
 import "../styles/runs.css";
@@ -1048,6 +1050,15 @@ function RunDetail({
   const selectedStep = steps.find(step => step.index === selectedStepIndex);
   const failedStep = steps.find(step => step.index === cell.failedStep);
   const failedAssertion = failedStep?.assertion;
+  const deviceSnapshot = devices.find(device => device.deviceId === cell.deviceId);
+  const pluginPlacement = cell.status === "failed" || cell.status === "blocked"
+    ? "run.failure"
+    : "run.detail";
+  const reasonCode = cell.reason ? runErrorCode(cell.reason) : "";
+  const errorCode = /^[A-Z][A-Z0-9_]+$/.test(reasonCode) ? reasonCode : undefined;
+  const pluginStep = pluginPlacement === "run.failure" && cell.failedStep > 0
+    ? cell.failedStep
+    : selectedStep?.index;
   const laterAttempt = attempts.filter(row => (row.attempt ?? 1) > (cell.attempt ?? 1) && (row.status === "passed" || row.status === "failed"))
     .sort((a, b) => (b.attempt ?? 1) - (a.attempt ?? 1))[0];
   const laterOutcome = needsRerun(cell.status) && laterAttempt
@@ -1121,7 +1132,7 @@ function RunDetail({
         <div className="s4-detail-head">
           <div className="s4-detail-title">
             <strong title={cell.title || caseFileName(cell.caseId)}>{cell.title || caseFileName(cell.caseId)}</strong>
-            <div style={{ display: "flex", alignItems: "center", flexWrap: "wrap", justifyContent: "flex-end", gap: "var(--s1)" }}>
+            <div style={{ display: "flex", alignItems: "center", flex: "0 0 auto", flexWrap: "nowrap", justifyContent: "flex-end", gap: "var(--s1)" }}>
               <Button
                 size="sm"
                 variant="ghost"
@@ -1141,6 +1152,18 @@ function RunDetail({
               >
                 问 Vilox
               </Button>
+              <PluginActions
+                placement={pluginPlacement}
+                context={{
+                  version: pkg.version,
+                  platform: deviceSnapshot?.platform || undefined,
+                  deviceKind: deviceSnapshot?.kind || undefined,
+                  runId: run.runId,
+                  caseTitle: cell.title || caseFileName(cell.caseId),
+                  step: pluginStep,
+                  errorCode,
+                }}
+              />
             </div>
           </div>
           <p>

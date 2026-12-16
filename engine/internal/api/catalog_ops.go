@@ -157,6 +157,7 @@ func (s *Server) catalogApply(ctx context.Context, r contracts.APIRequest) (any,
 	if err != nil {
 		return nil, err
 	}
+	_ = s.Store.Append(context.WithoutCancel(ctx), r.WorkspaceID, "plugin.inventory.changed", "", nil)
 	var publishResult *contracts.PublishResult
 	if publish {
 		publishResult, err = ApplyPublishInput(ctx, s, r.WorkspaceID, publishInput)

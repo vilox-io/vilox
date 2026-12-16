@@ -5,7 +5,7 @@ import "github.com/vilox-io/vilox/sdk/types"
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "0eff4e5a922e001ba823a6165fe5b8dd688687ecc73377f997b86c76c5f3b05e"
+const SchemaHash = "8cb9099a3da3ba4ab139655a43b69a9bab13c5bb85c97ad57392405eb01fb128"
 const NativeSchemaHash = "370aaf8d048cea119db187945b29c990df95fc15dc24d176c3ce44c0bff677ba"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
@@ -2053,6 +2053,7 @@ type PluginAction struct {
 	ID              string           `json:"id"`
 	Name            string           `json:"name"`
 	Description     string           `json:"description,omitempty,omitzero"`
+	UI              *PluginActionUI  `json:"ui,omitempty,omitzero"`
 	Effect          string           `json:"effect"`
 	Guard           string           `json:"guard,omitempty,omitzero"`
 	Command         string           `json:"command"`
@@ -2061,6 +2062,12 @@ type PluginAction struct {
 	DeviceEndpoints []DeviceEndpoint `json:"deviceEndpoints,omitempty,omitzero"`
 	ResourceInputs  []ResourceInput  `json:"resourceInputs,omitempty,omitzero"`
 	Cli             map[string]any   `json:"cli,omitempty,omitzero"`
+}
+type PluginActionUI struct {
+	Placements  []string        `json:"placements"`
+	Fields      []PluginUIField `json:"fields"`
+	SubmitLabel string          `json:"submitLabel,omitempty,omitzero"`
+	ResultKey   string          `json:"resultKey,omitempty,omitzero"`
 }
 type PluginCommand struct {
 	Name        string `json:"name"`
@@ -2125,6 +2132,13 @@ type PluginSource struct {
 	Repository  string `json:"repository,omitempty,omitzero"`
 	Directory   string `json:"directory,omitempty,omitzero"`
 	Description string `json:"description,omitempty,omitzero"`
+}
+type PluginUIField struct {
+	Key         string `json:"key"`
+	Label       string `json:"label"`
+	Control     string `json:"control"`
+	Placeholder string `json:"placeholder,omitempty,omitzero"`
+	Source      string `json:"source,omitempty,omitzero"`
 }
 type PreparationRecord struct {
 	PreparationID   string            `json:"preparationId"`
@@ -2576,6 +2590,9 @@ type WebElement struct {
 	Tag            string  `json:"tag"`
 	ID             string  `json:"id"`
 	Text           string  `json:"text"`
+	FrameURL       string  `json:"frameUrl,omitempty,omitzero"`
+	ShadowHost     bool    `json:"shadowHost,omitempty,omitzero"`
+	Protected      bool    `json:"protected,omitempty,omitzero"`
 	TextComplete   bool    `json:"textComplete"`
 	Value          *string `json:"value,omitempty,omitzero"`
 	ValueAvailable bool    `json:"valueAvailable"`

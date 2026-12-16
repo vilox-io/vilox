@@ -12,6 +12,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	"github.com/vilox-io/vilox/engine/contracts"
 )
 
 type Command struct {
@@ -68,17 +70,18 @@ type ContextCommands struct {
 // that executes it, and JSON schemas the Engine validates input and output
 // against.
 type Action struct {
-	DeviceEndpoints []DeviceEndpoint `json:"deviceEndpoints,omitempty"`
-	ID              string           `json:"id"`
-	Name            string           `json:"name"`
-	Description     string           `json:"description,omitempty"`
-	Effect          string           `json:"effect"`
-	Guard           string           `json:"guard,omitempty"`
-	Command         string           `json:"command"`
-	Input           json.RawMessage  `json:"input,omitempty"`
-	Output          json.RawMessage  `json:"output,omitempty"`
-	ResourceInputs  []ResourceInput  `json:"resourceInputs,omitempty"`
-	CLI             *ActionCLI       `json:"cli,omitempty"`
+	UI              *contracts.PluginActionUI `json:"ui,omitempty"`
+	DeviceEndpoints []DeviceEndpoint          `json:"deviceEndpoints,omitempty"`
+	ID              string                    `json:"id"`
+	Name            string                    `json:"name"`
+	Description     string                    `json:"description,omitempty"`
+	Effect          string                    `json:"effect"`
+	Guard           string                    `json:"guard,omitempty"`
+	Command         string                    `json:"command"`
+	Input           json.RawMessage           `json:"input,omitempty"`
+	Output          json.RawMessage           `json:"output,omitempty"`
+	ResourceInputs  []ResourceInput           `json:"resourceInputs,omitempty"`
+	CLI             *ActionCLI                `json:"cli,omitempty"`
 }
 
 type DeviceEndpoint struct {
@@ -387,6 +390,14 @@ func validateActionsContract(m Manifest) error {
 			var document map[string]any
 			if json.Unmarshal(schema, &document) != nil || document == nil {
 				return errors.New("PLUGIN_ACTION_SCHEMA_INVALID")
+			}
+		}
+		if action.UI != nil {
+			if err := contracts.Validate("PluginActionUI", action.UI); err != nil {
+				return fmt.Errorf("PLUGIN_ACTION_UI_INVALID: %w", err)
+			}
+			if err := validateActionUI(action); err != nil {
+				return err
 			}
 		}
 		seenInputs := map[string]bool{}

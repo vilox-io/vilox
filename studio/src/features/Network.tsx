@@ -27,6 +27,7 @@ import { FlowInspector } from "./mock/FlowInspector";
 import { MockRuleEditor } from "./mock/MockRuleEditor";
 import { MockRuleList, MockSceneBar, type RuleAction } from "./mock/MockRuleList";
 import { activeScene, ruleForFlow, selectedResponseId } from "./mock/model";
+import { PluginActions } from "./plugins/PluginActions";
 import {
   captureCA,
   captureClear,
@@ -1005,10 +1006,12 @@ export default function CapturePage({
                 <div
                   style={{
                     display: "flex",
+                    flexWrap: "wrap",
                     alignItems: "center",
                     justifyContent: "flex-end",
                     gap: "var(--s1)",
                     flex: "0 0 auto",
+                    minWidth: 0,
                     padding: "8px 40px 0 10px",
                   }}
                 >
@@ -1025,6 +1028,14 @@ export default function CapturePage({
                   >
                     问 Vilox
                   </Button>
+                  <PluginActions
+                    placement="network.flow"
+                    context={{
+                      method: summary.method,
+                      host: flowLocation(summary.url).host,
+                      statusCode: summary.status,
+                    }}
+                  />
                 </div>
                 <FlowInspector
                   key={`${summary.flowId}:${summary.lifecycle ?? "closed"}`}

@@ -34,6 +34,55 @@ vilox plugin remove --plugin-id PLUGIN_ID
 
 插件显示与删除分三个作用域。`plugin.list` 不带工作区时列出全局已安装包，带工作区时列出该工作区选中的插件，Studio 市场合并两者显示。`workspace.update --plugins` 或 `catalog.apply` 的 `remove` 只改变工作区选择，全局包继续保留。`workspace.remove` 移除工作区登记、私有设置、会话和实时抓包，不删除全局插件包。`plugin.remove` 删除全局插件及其全部版本，若仍被工作区选中返回 `PLUGIN_IN_USE`，若进程仍持有租约返回 `PLUGIN_BUSY`。
 
+## 在 Studio 提供操作界面
+
+用 `vilox plugin create hello-world` 生成带表单的示例。完成依赖准备后，执行 `vilox plugin check .` 和 `vilox plugin build .`。把构建结果中的 `package` 路径传给 `vilox plugin install --source`。从目录源安装时，Studio 会按计划构建并选择工作区版本。
+
+插件通过 `actions[].ui` 使用宿主提供的界面。用户可在插件列表打开独立页，将常用页面固定到左侧栏。固定状态按浏览器和工作区保存。多个操作共用一个插件菜单，安装插件不会自动新增导航项。上下文动作在用户当前页面打开表单。
+
+以下是一个动作声明。对应命令 `hello` 需要在清单的 `commands` 中声明。
+
+```json
+{
+  "id": "hello.greet",
+  "name": "Say hello",
+  "effect": "read",
+  "command": "hello",
+  "input": {
+    "type": "object",
+    "properties": {"name": {"type": "string"}},
+    "additionalProperties": false
+  },
+  "output": {
+    "type": "object",
+    "properties": {"message": {"type": "string"}},
+    "required": ["message"],
+    "additionalProperties": false
+  },
+  "ui": {
+    "placements": ["page"],
+    "fields": [{"key": "name", "label": "Name", "control": "text"}],
+    "submitLabel": "Say hello",
+    "resultKey": "message"
+  }
+}
+```
+
+| 位置 | 可用场景和上下文 |
+| --- | --- |
+| `page` | 套件在插件列表中的独立工具页 |
+| `run.failure` | 失败或阻塞的运行格，支持平台、设备类型、运行 ID、用例标题、步骤和错误码 |
+| `run.detail` | 其他运行格，使用对应上下文 |
+| `network.flow` | 当前请求的 `method`、`host` 和 `statusCode` |
+| `settings` | 设置页的插件操作 |
+| `conversation` | 已打开的对话中的快捷操作 |
+
+`source` 允许选用 `version`（Vilox 版本）、`platform`、`deviceKind`、`runId`、`caseTitle`、`step`、`errorCode`、`method`、`host`、`statusCode`。字段值仅在对应入口可用时预填，可在调用前编辑。不要把它们当成授权或身份凭据。
+
+`text` 与 `textarea` 对应字符串，`number` 对应整数或数字，`checkbox` 对应布尔值，`select` 用输入 Schema 的枚举。`json` 接收对象、数组或未限制类型的 JSON 值。必填项通过输入 Schema 的 `required` 声明。表单不可覆盖只读字段或宿主注入的设备、资源和端点。当前表单适合无需设备端点和资源绑定的动作。
+
+结果默认呈现为 JSON。声明 `resultKey` 时必须指向输出 Schema 中的字符串字段。Studio 提供复制按钮，非只读动作先预览参数再确认。插件按本机程序权限执行，作者应在插件内落实具体业务授权和数据处理约束。
+
 ## manifest 字段
 
 顶层必填：`schemaVersion`（`2`）、`id`、`name`、`version`、`kind`、`description`。

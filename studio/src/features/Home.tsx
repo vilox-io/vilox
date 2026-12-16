@@ -14,6 +14,7 @@ import { useStudio } from "../StudioContext";
 import { runStatus, type RunSummary } from "../studio-state";
 import { Badge, Button, PageHeader, Select } from "../ui";
 import { ConversationEntry, ConversationError } from "./home/Conversation";
+import { PluginActions } from "./plugins/PluginActions";
 import { DraftReview } from "./home/DraftReview";
 import type { AgentSession } from "./home/agentAdapter";
 import { SessionActions } from "./home/SessionActions";
@@ -808,6 +809,7 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
               return renderEntry(block);
             })}
           </div>
+          {sessionId && !busy && <div className="home-plugin-actions"><PluginActions placement="conversation" /></div>}
           {error && <ConversationError message={error} />}
         </div>
         {sessionId && (

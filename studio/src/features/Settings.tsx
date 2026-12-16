@@ -1,6 +1,7 @@
 import { Cpu, FolderKanban, HardDrive, Info, KeyRound, Palette, SlidersHorizontal } from "lucide-react";
 import { useStudio } from "../StudioContext";
 import { SETTINGS_TABS, type SettingsTab } from "../navigation";
+import { PluginActions } from "./plugins/PluginActions";
 import { PageHeader } from "../ui";
 import { WorkspaceManagement } from "./WorkspaceManagement";
 import { About } from "./settings/About";
@@ -27,7 +28,7 @@ export function Settings({ tab }: { tab?: SettingsTab }) {
 
   return (
     <div className="document-page settings-page">
-      <PageHeader title="设置" />
+      <PageHeader title="设置" actions={<PluginActions placement="settings" />} />
       <div className="document-page-body">
         <div className="settings-layout">
           <nav className="settings-nav" aria-label="设置分类">

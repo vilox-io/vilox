@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Check, ChevronDown, FolderSearch, MessageSquare, PackageOpen, Puzzle, Unplug, X } from "lucide-react";
+import { Check, ChevronDown, FolderSearch, PanelsTopLeft, MessageSquare, PackageOpen, Puzzle, Unplug, X } from "lucide-react";
 import { StudioProvider, useStudio } from "./StudioContext";
 import { PRIMARY_PAGES, SECONDARY_PAGES, type Page } from "./navigation";
 import { Home } from "./features/Home";
@@ -10,6 +10,7 @@ import { Devices } from "./features/Devices";
 import { Cases } from "./features/Cases";
 import { Runs } from "./features/Runs";
 import { Network } from "./features/Network";
+import { PluginUIProvider, usePinnedPluginPages } from "./features/plugins/PluginActions";
 import { Extensions } from "./features/Extensions";
 import { Settings } from "./features/Settings";
 import {
@@ -97,8 +98,10 @@ function StudioShell() {
   const studio = useStudio();
   const homeSessions = useHomeSessions();
   const [sessionsOpen, setSessionsOpen] = useState(false);
-  const activePage = studio.page === "extensions" && studio.route.extensionTab === "resources"
-    ? "resources" : studio.page;
+  const pinnedPages = usePinnedPluginPages();
+  const activePin = pinnedPages.find(item => item.id === studio.route.pluginPage);
+  const activePage = activePin ? activePin.id
+    : studio.page === "extensions" && studio.route.extensionTab === "resources" ? "resources" : studio.page;
   useEffect(() => {
     if (!sessionsOpen) return;
     function dismiss(event: PointerEvent) {
@@ -195,6 +198,7 @@ function StudioShell() {
             ? { ...page, label: "插件", icon: Puzzle }
             : page),
           { id: "resources", label: "资源", icon: PackageOpen, group: "capability" },
+          ...pinnedPages.map(item => ({ ...item, icon: PanelsTopLeft, group: "capability" as const })),
           { id: "sessions", label: "会话", icon: MessageSquare, group: "conversation" },
         ]}
         footerItems={[...SECONDARY_PAGES]}
@@ -203,6 +207,7 @@ function StudioShell() {
           if (id === "sessions") setSessionsOpen(value => !value);
           else if (id === "resources") studio.navigate("extensions", { extensionTab: "resources" });
           else if (id === "extensions") studio.navigate("extensions", { extensionTab: "plugins" });
+          else if (pinnedPages.some(item => item.id === id)) studio.navigate("extensions", { pluginPage: id });
           else studio.navigate(id as Page);
         }}
         header={<WorkspaceMenu onCreate={openCreate} />}
@@ -347,7 +352,7 @@ function StudioShell() {
 export function App() {
   return (
     <StudioProvider>
-      <StudioShell />
+      <PluginUIProvider><StudioShell /></PluginUIProvider>
     </StudioProvider>
   );
 }

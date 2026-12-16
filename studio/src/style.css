@@ -1580,3 +1580,11 @@ a:hover{
   margin: 0;
   box-shadow: 0 8px 30px #0002;
 }
+
+@media (min-width: 901px) {
+  .sidebar > .sidebar-nav {
+    min-height: 0;
+    max-height: max(180px, calc(100dvh - 370px));
+    overflow-y: auto;
+  }
+}

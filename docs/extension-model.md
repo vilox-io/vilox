@@ -347,6 +347,15 @@ environment. A missing required variable fails before the process starts.
 Declared values are available for injection, and read responses omit
 credentials and secret values.
 
+### Studio actions
+
+An action can declare a host-rendered form in `ui`. A `page` action opens
+from the installed plugin row and can be pinned by the user in a workspace.
+Contextual actions open on a run, a selected request, a conversation, or the
+settings page. The [manifest guide](plugins.md) lists the placement and field
+contracts. Inputs follow the existing action schema. The `json` control sends
+a parsed JSON value. A string `resultKey` enables a copyable text preview.
+
 ### Process protocol
 
 The engine starts the declared executable, or the declared runtime with the

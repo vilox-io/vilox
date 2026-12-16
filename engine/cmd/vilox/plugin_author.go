@@ -13,6 +13,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/vilox-io/vilox/engine/contracts"
 	"github.com/vilox-io/vilox/engine/internal/extensions"
 )
 
@@ -238,6 +239,12 @@ func pluginCreateCommand(args []string) int {
 			Command:     pluginTemplateCommand,
 			Input:       json.RawMessage(`{"type":"object","properties":{"name":{"type":"string"}},"additionalProperties":false}`),
 			Output:      json.RawMessage(`{"type":"object","properties":{"message":{"type":"string"}},"required":["message"],"additionalProperties":false}`),
+			UI: &contracts.PluginActionUI{
+				Placements:  []string{"page"},
+				Fields:      []contracts.PluginUIField{{Key: "name", Label: "Name", Control: "text"}},
+				SubmitLabel: "Say hello",
+				ResultKey:   "message",
+			},
 			CLI: &extensions.ActionCLI{
 				Namespace: command,
 				Action:    pluginTemplateCommand,
