@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+
+	"github.com/vilox-io/vilox/engine/internal/providers"
 )
 
 type adbTransport struct{ target, id, state string }
@@ -19,7 +21,7 @@ func adbInventory(raw []byte) ([]adbTransport, error) {
 	rows := []adbTransport{}
 	ids, targets := map[string]bool{}, map[string]bool{}
 	for _, line := range lines[1:] {
-		fields := strings.Fields(line)
+		fields := providers.ADBDeviceFields(line)
 		if len(fields) == 0 {
 			continue
 		}
@@ -46,7 +48,11 @@ func adbInventory(raw []byte) ([]adbTransport, error) {
 		if id == "" || ids[id] || targets[fields[0]] {
 			return nil, errors.New("invalid adb devices output")
 		}
-		ids[id], targets[fields[0]] = true, true
+		ids[id] = true
+		if fields[0] == "" {
+			continue
+		}
+		targets[fields[0]] = true
 		rows = append(rows, adbTransport{target: fields[0], id: id, state: fields[1]})
 	}
 	return rows, nil

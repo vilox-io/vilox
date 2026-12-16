@@ -67,6 +67,17 @@ func (p *PlatformProvider) Platform() string { return p.Name }
 
 func (p *PlatformProvider) NativeRegistry() *AgentRegistry { return p.Registry }
 
+// ADB prints a multi-word placeholder while a transport has no serial.
+// Keep its state and transport ID for validation, but it cannot be selected.
+func ADBDeviceFields(line string) []string {
+	fields := strings.Fields(line)
+	if len(fields) >= 3 && fields[0] == "(no" && fields[1] == "serial" && fields[2] == "number)" {
+		fields = fields[2:]
+		fields[0] = ""
+	}
+	return fields
+}
+
 func (p *PlatformProvider) Discover(ctx context.Context, selected ...contracts.Device) (Discovery, error) {
 	args := []string{}
 	switch p.Name {
@@ -85,17 +96,23 @@ func (p *PlatformProvider) Discover(ctx context.Context, selected ...contracts.D
 	}
 	ids := [][2]string{}
 	for _, line := range strings.Split(string(b), "\n") {
-		fields := strings.Fields(line)
-		if len(fields) == 0 || strings.HasPrefix(line, "List of devices") || strings.HasPrefix(line, "[Empty]") {
+		if strings.HasPrefix(line, "List of devices") || strings.HasPrefix(line, "[Empty]") {
 			continue
 		}
+		var fields []string
 		status := "ready"
 		if p.Name == "android" {
-			if len(fields) < 2 {
+			fields = ADBDeviceFields(line)
+			if len(fields) < 2 || fields[0] == "" {
 				continue
 			}
 			if fields[1] != "device" {
 				status = "needs_setup"
+			}
+		} else {
+			fields = strings.Fields(line)
+			if len(fields) == 0 {
+				continue
 			}
 		}
 		ids = append(ids, [2]string{fields[0], status})
@@ -120,7 +137,7 @@ func (p *PlatformProvider) Discover(ctx context.Context, selected ...contracts.D
 		}
 		if p.Name == "android" {
 			for _, line := range strings.Split(string(b), "\n") {
-				f := strings.Fields(line)
+				f := ADBDeviceFields(line)
 				if len(f) > 2 && f[0] == id[0] {
 					for _, fact := range f[2:] {
 						if strings.HasPrefix(fact, "model:") {
