@@ -12,7 +12,7 @@ import (
 	"github.com/vilox-io/vilox/engine/internal/store"
 )
 
-const webToolPrompt = `For a WebView use web.observe with {} to inspect the page DOM. The latest web nodes use their own references. On an editable field, matchesLastFill is an exact DOM value comparison against the last web.fill text. Use this and empty to verify the input without a screenshot. Use web.click {"nodeRef":4}, web.fill {"nodeRef":3,"text":"..."}, or web.scroll {"nodeRef":6} on the current web observation only. When an enabled element is outside the viewport (visible=false), scroll to it, then use the new observation to decide whether to click or fill. Never act on disabled elements. Use web.observe {"rootRef":5} to enter an observed iframe or shadow host. web.observe {} returns to the top document. When several pages exist, supply their exact visible title. Never supply scripts or debugger addresses. Use device.observe to return to native controls. Actions cause a new observation; never repeat an input to check its outcome.`
+const webToolPrompt = `For a WebView use web.observe with {} to inspect the page DOM. web.binding.url shows the current document address with private query values and device paths omitted. Use its fragment for same-document navigation. The latest web nodes use their own references. On an editable field, matchesLastFill is an exact DOM value comparison against the last web.fill text. Use this and empty to verify the input without a screenshot. Use web.click {"nodeRef":4}, web.fill {"nodeRef":3,"text":"..."}, or web.scroll {"nodeRef":6} on the current web observation only. When an enabled element is outside the viewport (visible=false), scroll to it, then use the new observation to decide whether to click or fill. Never act on disabled elements. Use web.observe {"rootRef":5} to enter an observed iframe or shadow host. web.observe {} returns to the top document. When several pages exist, supply their exact visible title. Never supply scripts or debugger addresses. Use device.observe to return to native controls. Actions cause a new observation; never repeat an input to check its outcome.`
 
 func isWebInput(method string) bool {
 	return method == "web.click" || method == "web.fill" || method == "web.scroll"
@@ -193,7 +193,17 @@ func setWebAddress(params map[string]any, address string) {
 		return
 	}
 	if parsed.Scheme == "file" || parsed.Scheme == "resource" {
-		address = displayWebURL(address)
+		// Local package paths and query values depend on the device.
+		// Keep the query keys so replay can distinguish navigation between
+		// documents with the same filename and title.
+		parsed.Host, parsed.Path, parsed.RawPath = "", "/"+path.Base(parsed.Path), ""
+		parsed.User = nil
+		keys := parsed.Query()
+		for key := range keys {
+			keys.Set(key, "")
+		}
+		parsed.RawQuery = keys.Encode()
+		address = parsed.String()
 	}
 	params["url"] = address
 	if parsed.Fragment != "" && !strings.ContainsAny(parsed.Fragment, "?=&") {

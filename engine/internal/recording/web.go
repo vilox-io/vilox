@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/url"
 	"path"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -108,11 +109,14 @@ func decodeWebSelector(value any) (contracts.WebSelector, error) {
 // Local documents have a device-specific container path. Match the observed
 // title and filename, keep the live platform path and query, and replace any
 // stale listing fragment with the recorded one before strict URL binding.
-const localWebPageHelper = `async function localPage(title: string, filename: string, fragment: string) {
+const localWebPageHelper = `async function localPage(title: string, filename: string, fragment: string, queryKeys: string[]) {
   const target = await context.agent.waitFor(async () => {
     const matches = (await context.web.targets()).filter(page => {
       if (page.title !== title || !/^(file|resource):/.test(page.url)) return false;
-      return new URL(page.url).pathname.split('/').pop() === filename;
+      const address = new URL(page.url);
+      if (address.pathname.split('/').pop() !== filename) return false;
+      const keys = new Set(address.searchParams.keys());
+      return keys.size === queryKeys.length && queryKeys.every(key => keys.has(key));
     });
     if (matches.length > 1) throw new Error('WEB_TARGET_AMBIGUOUS');
     return matches[0] ?? false;
@@ -140,7 +144,12 @@ func renderWebPage(rawURL, title string, roots []contracts.WebRoot) (string, err
 		if index := strings.IndexByte(rawURL, '#'); index >= 0 {
 			fragment = rawURL[index:]
 		}
-		expression = "localPage(" + literal(title) + ", " + literal(file) + ", " + literal(fragment) + ")"
+		keys := make([]string, 0)
+		for key := range parsed.Query() {
+			keys = append(keys, key)
+		}
+		sort.Strings(keys)
+		expression = "localPage(" + literal(title) + ", " + literal(file) + ", " + literal(fragment) + ", " + literal(keys) + ")"
 	}
 	for _, root := range roots {
 		if strings.TrimSpace(root.Selector) == "" || len(root.Selector) > maxWebSelectorValue {

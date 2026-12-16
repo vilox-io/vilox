@@ -569,7 +569,10 @@ func (s *Service) executeTool(ctx context.Context, session Session, method strin
 	var result any
 	var err error
 	refreshDemonstration := false
-	if method == "device.act" {
+	// A navigation tap can return while the previous native screen is
+	// still visible. Revalidate that decision before opening an inspector.
+	enteringWeb := method == "web.observe" && session.Screen != nil
+	if method == "device.act" || enteringWeb {
 		result, err = s.checkActionScreen(ctx, session)
 		if result != nil || err != nil {
 			refreshDemonstration = params["source"] == "demonstration"
