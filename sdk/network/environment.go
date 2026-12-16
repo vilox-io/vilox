@@ -1,4 +1,4 @@
-package netplane
+package network
 
 import (
 	"errors"
@@ -8,13 +8,9 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/vilox-io/vilox/engine/contracts"
+	"github.com/vilox-io/vilox/sdk/types"
 	"golang.org/x/net/http/httpguts"
 )
-
-// BlockedRequestHeaders are hop-by-hop and framing headers an environment
-// override must never replace; capture correctness depends on them.
-var BlockedRequestHeaders = map[string]bool{"host": true, "connection": true, "keep-alive": true, "te": true, "trailer": true, "transfer-encoding": true, "upgrade": true, "content-length": true}
 
 func ValidEnvironmentHost(host string) bool {
 	name := strings.TrimSuffix(host, ".")
@@ -34,12 +30,28 @@ func ValidEnvironmentHost(host string) bool {
 	return true
 }
 
+// ValidRequestHeaderOverrideName reports whether an outgoing request-header
+// override may set or delete name. Hop-by-hop and framing headers, Host, and
+// proxy headers are reserved and must retain their captured values.
+func ValidRequestHeaderOverrideName(name string) bool {
+	lower := strings.ToLower(name)
+	if !httpguts.ValidHeaderFieldName(name) || strings.HasPrefix(lower, "proxy-") {
+		return false
+	}
+	switch lower {
+	case "host", "connection", "keep-alive", "te", "trailer", "transfer-encoding", "upgrade", "content-length":
+		return false
+	default:
+		return true
+	}
+}
+
 // ValidateNetworkEnvironment is the standalone validation form of the capture
 // environment contract. It is part of the public codec surface so plugins can
 // reject invalid overrides before they reach a workspace.
-func ValidateNetworkEnvironment(value contracts.NetworkEnvironment) error {
-	if err := contracts.Validate("NetworkEnvironment", value); err != nil {
-		return err
+func ValidateNetworkEnvironment(value types.NetworkEnvironment) error {
+	if len(value.UpstreamCAs) > types.MaxUpstreamCAs {
+		return errors.New("NETWORK_UPSTREAM_CA_LIMIT_EXCEEDED")
 	}
 	seenCAs := map[string]bool{}
 	for _, path := range value.UpstreamCAs {
@@ -64,8 +76,7 @@ func ValidateNetworkEnvironment(value contracts.NetworkEnvironment) error {
 	}
 	headers := map[string]bool{}
 	for name, values := range value.RequestHeaderOverrides {
-		lower := strings.ToLower(name)
-		if !httpguts.ValidHeaderFieldName(name) || BlockedRequestHeaders[lower] || strings.HasPrefix(lower, "proxy-") {
+		if !ValidRequestHeaderOverrideName(name) {
 			return errors.New("NETWORK_REQUEST_HEADER_OVERRIDE_INVALID")
 		}
 		canonical := http.CanonicalHeaderKey(name)

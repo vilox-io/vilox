@@ -29,6 +29,7 @@ type Reference struct {
 	Kind                 string          `json:"kind"`
 	Name                 string          `json:"name"`
 	Repository           string          `json:"repository"`
+	Branch               string          `json:"branch,omitempty"`
 	Content              json.RawMessage `json:"content,omitempty"`
 	Version              string          `json:"version,omitempty"`
 	Directory            string          `json:"directory,omitempty"`
@@ -59,13 +60,21 @@ func (reference Reference) Validate() error {
 		if !validGitArgument(reference.Repository) {
 			return errors.New("RESOURCE_REPOSITORY_INVALID")
 		}
+		if reference.Branch != "" && !validBranchName(reference.Branch) {
+			return errors.New("RESOURCE_BRANCH_INVALID")
+		}
 		switch reference.DefaultVersionPolicy {
 		case VersionFixed, VersionTrackBranch, VersionFollowBuild:
 		default:
 			return errors.New("RESOURCE_VERSION_POLICY_INVALID")
 		}
-	} else if !json.Valid(reference.Content) {
-		return errors.New("RESOURCE_CONTENT_INVALID")
+	} else {
+		if reference.Branch != "" {
+			return errors.New("RESOURCE_REFERENCE_INVALID")
+		}
+		if !json.Valid(reference.Content) {
+			return errors.New("RESOURCE_CONTENT_INVALID")
+		}
 	}
 	return nil
 }
@@ -142,6 +151,34 @@ func validGitArgument(value string) bool {
 		value == strings.TrimSpace(value) &&
 		!strings.HasPrefix(value, "-") &&
 		!strings.ContainsAny(value, "\x00\r\n")
+}
+
+func validBranchName(value string) bool {
+	if !validGitArgument(value) ||
+		strings.ContainsAny(value, "~^:?*[\\") ||
+		strings.Contains(value, "@{") ||
+		value == "@" {
+		return false
+	}
+	for _, char := range value {
+		if char <= 0x20 || char == 0x7f {
+			return false
+		}
+	}
+	if strings.Contains(value, "..") ||
+		strings.HasPrefix(value, "/") ||
+		strings.HasSuffix(value, "/") ||
+		strings.HasSuffix(value, ".") {
+		return false
+	}
+	for _, component := range strings.Split(value, "/") {
+		if component == "" ||
+			strings.HasPrefix(component, ".") ||
+			strings.HasSuffix(component, ".lock") {
+			return false
+		}
+	}
+	return true
 }
 
 func (reference Reference) revisionPath(path string) string {

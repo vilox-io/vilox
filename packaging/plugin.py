@@ -143,7 +143,7 @@ def run(command, **kwargs):
     subprocess.run([str(item) for item in command], check=True, **kwargs)
 
 
-def inventory(runtime, host_source, frontend):
+def inventory(runtime, host_source, frontend, source_root):
     """Inventory the actual Go and production npm inputs bundled by this command."""
     compliance = runtime / 'compliance'
     licenses = compliance / 'licenses'
@@ -190,7 +190,8 @@ def inventory(runtime, host_source, frontend):
             selected = modules.setdefault(module['Path'], module)
             selected.setdefault('_sources', set()).update(str(Path(package['Dir']) / name) for name in package.get('GoFiles', []) + package.get('CgoFiles', []))
     for name, module in sorted(modules.items()):
-        owned = local_go_module(module, host_source, ROOT, ROOT / '.checks/plugin-delivery-license-cache')
+        owned = local_go_module(module, host_source, ROOT, ROOT / '.checks/plugin-delivery-license-cache',
+                                source_root=source_root)
         if owned:
             observe(name, module.get('Version', ''), Path(module['Dir']), owned['kind'], owned['declaredLicense'], owned['documents'])
             components[-1]['sourceProvenance'] = owned['sourceProvenance']
@@ -292,6 +293,15 @@ def _build_plugin(output, work, build_id, selection, sign_identity, without_ios_
     for name in ['.mcp.json', 'LICENSE', 'NOTICE']:
         shutil.copy2(ROOT / name, plugin / name, follow_symlinks=False)
     version = read_json(plugin / '.codex-plugin/plugin.json')['version']
+    for name in ['go.mod', 'go.sum']:
+        source = ROOT / name
+        if not source.is_file():
+            raise SystemExit('Root Go module source is missing: ' + name)
+        shutil.copy2(source, work / name)
+    shutil.copytree(ROOT / 'sdk', work / 'sdk', ignore=IGNORED)
+    shutil.copytree(ROOT / 'contracts', work / 'contracts', ignore=IGNORED)
+    shutil.copy2(ROOT / 'LICENSE', work / 'LICENSE')
+    shutil.copy2(ROOT / 'NOTICE', work / 'NOTICE')
     host = work / 'engine'
     shutil.copytree(ROOT / 'engine', host, ignore=IGNORED)
     (runtime / 'bin').mkdir(parents=True)
@@ -320,7 +330,6 @@ def _build_plugin(output, work, build_id, selection, sign_identity, without_ios_
     shutil.copy2(toolchain / 'LICENSE', runtime / 'node/LICENSE')
     worker = work / 'worker'
     shutil.copytree(ROOT / 'worker', worker, ignore=IGNORED)
-    shutil.copy2(ROOT / 'LICENSE', work / 'LICENSE')
     environment = dict(os.environ)
     environment['PATH'] = str(toolchain / 'bin') + os.pathsep + environment.get('PATH', '')
     npm = [node, toolchain / 'lib/node_modules/npm/bin/npm-cli.js']
@@ -409,7 +418,6 @@ def _build_plugin(output, work, build_id, selection, sign_identity, without_ios_
         ios_source = work / 'device/ios'
         shutil.copytree(ROOT / 'device/ios', ios_source, ignore=IGNORED)
         shutil.copytree(ROOT / 'scripts', work / 'scripts', ignore=IGNORED)
-        shutil.copytree(ROOT / 'contracts', work / 'contracts', ignore=IGNORED)
         harmony_sdk_root, harmony_api_dir, harmony_sdk_source = resolve_harmony_sdk()
         print('Using HarmonyOS SDK from ' + harmony_sdk_source + ': root=' + str(harmony_sdk_root) + ' api=' + str(harmony_api_dir))
         harmony_version_code = int(time.time())
@@ -451,7 +459,7 @@ def _build_plugin(output, work, build_id, selection, sign_identity, without_ios_
     shutil.copy2(preview, native / 'scrcpy-server')
     if example_workspace is not None:
         copy_example_workspace(example_workspace, runtime / 'examples/first-run')
-    inventory(runtime, host, frontend)
+    inventory(runtime, host, frontend, work)
     files = {p.relative_to(runtime).as_posix(): {'size': p.stat().st_size}
              for p in sorted(runtime.rglob('*')) if p.is_file() and p.name != '.DS_Store'}
     write_json(runtime / 'manifest.json', {'version': version, 'protocolVersion': read_json(ROOT / 'contracts/generated/manifest.json')['protocolVersion'], 'buildId': build_id,

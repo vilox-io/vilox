@@ -5,9 +5,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"syscall"
 	"time"
@@ -16,6 +18,11 @@ import (
 	"github.com/vilox-io/vilox/engine/internal/envvars"
 	"github.com/vilox-io/vilox/engine/internal/processgroup"
 )
+
+const processExitGrace = 250 * time.Millisecond
+
+// Only the explicit SDK diagnostic is public. Other stderr can contain private inputs.
+var pluginDiagnostic = regexp.MustCompile(`^VILOX_PLUGIN_ERROR=([A-Z][A-Z0-9_]{1,95})\n?$`)
 
 // processCodes names the failures a declared plugin contribution can report.
 // Command and decoder keep distinct public codes for the same subprocess steps.
@@ -27,9 +34,18 @@ type processCodes struct {
 	failed          string
 }
 
-func (m Manager) execute(ctx context.Context, p Installed, argv []string, input []byte, codes processCodes) ([]byte, error) {
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
+type preparedProcess struct {
+	cmd    *exec.Cmd
+	cancel context.CancelFunc
+	stderr *decoderBuffer
+	codes  processCodes
+}
+
+func (m Manager) prepareProcess(ctx context.Context, p Installed, argv []string, codes processCodes) (*preparedProcess, error) {
+	if err := checkRequiredSettings(p); err != nil {
+		return nil, err
+	}
+	life, cancel := context.WithCancel(ctx)
 	entry := filepath.Join(p.Directory, p.Entrypoint)
 	binary, args := entry, argv
 	if p.Runtime != "" {
@@ -37,8 +53,9 @@ func (m Manager) execute(ctx context.Context, p Installed, argv []string, input 
 	}
 	resolved := map[string]string{}
 	if m.Env != nil {
-		values, err := m.Env(ctx)
+		values, err := m.Env(life)
 		if err != nil {
+			cancel()
 			return nil, err
 		}
 		resolved = values
@@ -48,38 +65,129 @@ func (m Manager) execute(ctx context.Context, p Installed, argv []string, input 
 	// keys that are not configured fail closed before the process starts.
 	injected := NarrowEnv(p, resolved)
 	if missing := MissingRequiredEnv(p, resolved); len(missing) != 0 {
+		cancel()
 		return nil, errors.New("PLUGIN_REQUIRES_ENV_MISSING: " + strings.Join(missing, ","))
 	}
-	cmd := exec.CommandContext(ctx, binary, args...)
+	cmd := exec.CommandContext(life, binary, args...)
 	cmd.Env = envvars.Merge(envvars.StripInternal(os.Environ()), injected, []string{"VILOX_STATE=" + m.Root, "VILOX_PLUGIN_ROOT=" + p.Directory})
-	cmd.Dir, cmd.Stdin = p.Directory, bytes.NewReader(input)
+	cmd.Dir = p.Directory
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	cmd.Cancel = func() error { return processgroup.Signal(cmd.Process.Pid, syscall.SIGTERM) }
-	cmd.WaitDelay = 250 * time.Millisecond
-	stdout := &decoderBuffer{limit: contracts.RPCResponseBytes, cancel: cancel}
+	cmd.WaitDelay = processExitGrace
 	stderr := &decoderBuffer{limit: 64 << 10, cancel: cancel}
-	cmd.Stdout, cmd.Stderr = stdout, stderr
-	runErr := cmd.Run()
-	if cmd.Process != nil {
-		if err := processgroup.Stop(cmd.Process.Pid); err != nil {
-			return nil, errors.New(codes.failed)
+	cmd.Stderr = stderr
+	return &preparedProcess{cmd: cmd, cancel: cancel, stderr: stderr, codes: codes}, nil
+}
+
+func (m Manager) execute(ctx context.Context, p Installed, argv []string, input []byte, codes processCodes) ([]byte, error) {
+	proc, err := m.prepareProcess(ctx, p, argv, codes)
+	if err != nil {
+		return nil, err
+	}
+	defer proc.cancel()
+	proc.cmd.Stdin = bytes.NewReader(input)
+	stdout := &decoderBuffer{limit: contracts.RPCResponseBytes, cancel: proc.cancel}
+	proc.cmd.Stdout = stdout
+	runErr := proc.cmd.Run()
+	if proc.cmd.Process != nil {
+		if err := processgroup.Stop(proc.cmd.Process.Pid); err != nil {
+			return nil, errors.New(proc.codes.failed)
 		}
 	}
 	if stdout.exceeded {
-		return nil, errors.New(codes.outputTooLarge)
+		return nil, errors.New(proc.codes.outputTooLarge)
 	}
-	if stderr.exceeded {
-		return nil, errors.New(codes.stderrTruncated)
+	if proc.stderr.exceeded {
+		return nil, errors.New(proc.codes.stderrTruncated)
 	}
 	if ctx.Err() != nil {
-		code := codes.cancelled
+		code := proc.codes.cancelled
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			code = codes.deadline
+			code = proc.codes.deadline
 		}
 		return nil, fmt.Errorf("%s: %w", code, ctx.Err())
 	}
 	if runErr != nil {
-		return nil, errors.New(codes.failed)
+		return nil, processExecutionError(proc.codes.failed, proc.stderr.Bytes())
 	}
 	return stdout.Bytes(), nil
+}
+
+func processExecutionError(code string, stderr []byte) error {
+	if match := pluginDiagnostic.FindSubmatch(stderr); match != nil {
+		return fmt.Errorf("%s: %s", code, match[1])
+	}
+	return errors.New(code)
+}
+
+func (m Manager) executeStream(ctx context.Context, p Installed, argv []string, codes processCodes, exchange func(io.Writer, io.Reader) (bool, error)) error {
+	if err := ctx.Err(); err != nil {
+		code := codes.cancelled
+		if errors.Is(err, context.DeadlineExceeded) {
+			code = codes.deadline
+		}
+		return fmt.Errorf("%s: %w", code, err)
+	}
+	proc, err := m.prepareProcess(ctx, p, argv, codes)
+	if err != nil {
+		return err
+	}
+	defer proc.cancel()
+	stdout, err := proc.cmd.StdoutPipe()
+	if err != nil {
+		return errors.New(codes.failed)
+	}
+	stdin, err := proc.cmd.StdinPipe()
+	if err != nil {
+		_ = stdout.Close()
+		return errors.New(codes.failed)
+	}
+	if err := proc.cmd.Start(); err != nil {
+		return errors.New(codes.failed)
+	}
+	terminal, handleErr := exchange(stdin, stdout)
+	_ = stdin.Close()
+	_ = stdout.Close()
+	if handleErr != nil || !terminal {
+		proc.cancel()
+	}
+	// A decoder must exit after the terminal frame. Keep the caller's
+	// deadline in force and only allow a short grace period for shutdown.
+	stop := time.AfterFunc(processExitGrace, proc.cancel)
+	runErr := proc.cmd.Wait()
+	stop.Stop()
+	if proc.cmd.Process != nil {
+		if err := processgroup.Stop(proc.cmd.Process.Pid); err != nil {
+			return errors.New(codes.failed)
+		}
+	}
+	if errors.Is(handleErr, errDecoderStreamOutputLimit) {
+		return errors.New(codes.outputTooLarge)
+	}
+	if proc.stderr.exceeded {
+		return errors.New(codes.stderrTruncated)
+	}
+	if err := ctx.Err(); err != nil {
+		code := codes.cancelled
+		if errors.Is(err, context.DeadlineExceeded) {
+			code = codes.deadline
+		}
+		return fmt.Errorf("%s: %w", code, err)
+	}
+	if handleErr != nil {
+		if errors.Is(handleErr, io.EOF) {
+			if runErr != nil {
+				return processExecutionError(codes.failed, proc.stderr.Bytes())
+			}
+			return errors.New("PLUGIN_DECODER_STREAM_OUTPUT_INVALID")
+		}
+		return handleErr
+	}
+	if runErr != nil {
+		return processExecutionError(codes.failed, proc.stderr.Bytes())
+	}
+	if !terminal {
+		return errors.New("PLUGIN_DECODER_STREAM_OUTPUT_INVALID")
+	}
+	return nil
 }

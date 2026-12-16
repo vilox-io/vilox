@@ -15,7 +15,7 @@ import (
 	"github.com/vilox-io/vilox/engine/internal/client"
 )
 
-var buildVersion = "0.3.0"
+var buildVersion = "0.4.0"
 
 func main() { os.Exit(run()) }
 
@@ -46,10 +46,14 @@ func takeHelp(args []string) ([]string, bool) {
 }
 
 func helpCommand(args []string) int {
+	if pluginAuthorHelpCommand(os.Stdout, args) {
+		return 0
+	}
 	if err := catalogHelp(os.Stdout, args); err != nil {
 		writeCLIError(os.Stderr, err)
 		return cliErrorExit(err)
 	}
+	pluginAuthorHelpAppendix(os.Stdout, args)
 	return 0
 }
 
@@ -122,6 +126,9 @@ func run() int {
 	}
 	if args[0] == "init" {
 		return initCommand(*root, *socket, args[1:])
+	}
+	if args[0] == "plugin" && len(args) > 1 && pluginAuthorSubcommand(args[1]) {
+		return pluginAuthorCommand(*root, args[1:])
 	}
 	if args[0] == "exec" {
 		program, err := parseProgramCommand(*workspace, args[1:])

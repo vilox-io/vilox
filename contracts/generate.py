@@ -124,8 +124,44 @@ def declaration(n, d, lang):
         else: lines.append(f'  {key}{"?" if optional else ""}: {value_type};')
     return lines + [')' if lang == 'kt' else '}']
 
+# Share wire types with plugin authors without exporting the host RPC surface.
+sdk_names = {
+    "MockLibrary", "NetworkEnvironment", "NetworkMockResponse", "NetworkRule",
+    "ProtoPatch", "FlowDecodeOutput", "PluginDecoder", "NetworkStreamChunk",
+}
+
+
+def include_sdk_refs(node):
+    if isinstance(node, list):
+        for child in node:
+            include_sdk_refs(child)
+    elif isinstance(node, dict):
+        ref = node.get("$ref", "")
+        if ref.startswith("#/$defs/"):
+            key = ref.removeprefix("#/$defs/")
+            if key not in sdk_names:
+                sdk_names.add(key)
+                include_sdk_refs(defs[key])
+        for child in node.values():
+            include_sdk_refs(child)
+
+
+for root in sorted(sdk_names):
+    include_sdk_refs(defs[root])
+
+sdk = [g[0], "package types", 'import "encoding/json"']
+g.insert(2, 'import "github.com/vilox-io/vilox/sdk/types"')
+for key in ("rpcRequestBytes", "rpcResponseBytes", "maxCapturedBodyBytes", "maxNetworkStreamChunks"):
+    sdk.append(f'const {name(key)} = {schema["x-limits"][key]}')
+max_cas = defs["NetworkEnvironment"]["properties"]["upstreamCAs"]["maxItems"]
+sdk.append(f"const MaxUpstreamCAs = {max_cas}")
+
 for n, d in defs.items():
-    g.extend(declaration(n, d, 'go'))
+    if n in sdk_names:
+        sdk.extend(declaration(n, d, 'go'))
+        g.append(f'type {n} = types.{n}')
+    else:
+        g.extend(declaration(n, d, 'go'))
     ts.extend(declaration(n, d, 'ts'))
 for n, d in native_defs.items():
     kt.extend(declaration(n, d, 'kt'))
@@ -167,6 +203,9 @@ g += ['type MethodInfo struct { Scope string; Mutates bool; Human bool; Workspac
 for k,v in methodmeta.items():g.append(f'{json.dumps(k)}: {{{json.dumps(v["scope"])}, {str(v["mutates"]).lower()}, {str(v["human"]).lower()}, '+', '.join(json.dumps(v[x]) for x in ['workspace','cli','mcp','mcpPolicy','description','lifetime'])+', '+str(v['destructive']).lower()+'},')
 g.append('}')
 gofmt=subprocess.run(['gofmt'],input='\n'.join(g).encode(),stdout=subprocess.PIPE,check=True).stdout
+out['sdk/types/generated.go'] = subprocess.run(
+    ['gofmt'], input='\n'.join(sdk).encode(), stdout=subprocess.PIPE, check=True
+).stdout
 out['engine/contracts/generated.go']=gofmt
 out['engine/contracts/schema.json']=raw
 out['contracts/generated/protocol.ts']=('\n'.join(ts)+'\n'+f'export const METHODS = {json.dumps(methodmeta,separators=(",",":"))} as const;\n').encode()

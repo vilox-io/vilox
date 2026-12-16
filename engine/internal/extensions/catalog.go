@@ -9,7 +9,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/vilox-io/vilox/engine/contracts"
+	"github.com/vilox-io/vilox/engine/internal/casepkg"
 )
 
 const (
@@ -41,17 +41,17 @@ type CatalogComponent struct {
 
 type CatalogEntry struct {
 	CatalogEntryRef
-	Revision     string                      `json:"revision"`
-	Name         string                      `json:"name"`
-	Description  string                      `json:"description,omitempty"`
-	Category     string                      `json:"category,omitempty"`
-	Version      string                      `json:"version,omitempty"`
-	Variants     []CatalogVariant            `json:"variants"`
-	Components   []CatalogComponent          `json:"components"`
-	Requirements []contracts.CatalogEntryRef `json:"requirements,omitempty"`
-	Metadata     map[string]any              `json:"metadata,omitempty"`
-	PackageRoot  string                      `json:"-"`
-	Asset        []byte                      `json:"-"`
+	Revision     string               `json:"revision"`
+	Name         string               `json:"name"`
+	Description  string               `json:"description,omitempty"`
+	Category     string               `json:"category,omitempty"`
+	Version      string               `json:"version,omitempty"`
+	Variants     []CatalogVariant     `json:"variants"`
+	Components   []CatalogComponent   `json:"components"`
+	Requirements []casepkg.Dependency `json:"requirements,omitempty"`
+	Metadata     map[string]any       `json:"metadata,omitempty"`
+	PackageRoot  string               `json:"-"`
+	Asset        []byte               `json:"-"`
 }
 
 type CatalogSource struct {
@@ -107,8 +107,7 @@ func BuildCatalog(ctx context.Context, sources []GitSource) (Catalog, error) {
 		root := source.cachePath()
 		snapshot, exists := snapshots[root]
 		if !exists {
-			revision, err := source.syncCheckout(ctx, root)
-			snapshot = gitSnapshot{Root: root, Revision: revision, Error: err}
+			snapshot = source.syncSnapshot(ctx, root)
 			snapshots[root] = snapshot
 		}
 		state := CatalogSource{
@@ -147,7 +146,7 @@ func MergeCatalogBatches(batches []CatalogBatch) (Catalog, error) {
 		seenSources[batch.Source.ID] = true
 		out.Sources = append(out.Sources, batch.Source)
 		for _, entry := range batch.Entries {
-			if entry.SourceID != batch.Source.ID || entry.Kind != batch.Source.Kind || entry.EntryID == "" {
+			if entry.SourceID != batch.Source.ID || !catalogSourceSupportsKind(batch.Source.Kind, entry.Kind) || entry.EntryID == "" {
 				return Catalog{}, fmt.Errorf("CATALOG_ENTRY_IDENTITY_INVALID: %s", entry.EntryID)
 			}
 			ref := entry.Ref()
@@ -202,7 +201,7 @@ func (catalog Catalog) Check(baseline CatalogBaseline) CatalogCheckResult {
 	}
 	var source *CatalogSource
 	for i := range catalog.Sources {
-		if catalog.Sources[i].ID == baseline.SourceID && catalog.Sources[i].Kind == baseline.Kind {
+		if catalog.Sources[i].ID == baseline.SourceID && catalogSourceSupportsKind(catalog.Sources[i].Kind, baseline.Kind) {
 			source = &catalog.Sources[i]
 			break
 		}
@@ -217,11 +216,6 @@ func (catalog Catalog) Check(baseline CatalogBaseline) CatalogCheckResult {
 		result.Reason = "source catalog is unreadable: " + source.Error
 		return result
 	}
-	if problem := source.EntryProblem(baseline.EntryID); problem != "" {
-		result.Status = CatalogCheckUnreadable
-		result.Reason = "entry is unreadable: " + problem
-		return result
-	}
 	var current *CatalogEntry
 	for i := range catalog.Entries {
 		if catalog.Entries[i].Ref() == result.CatalogEntryRef {
@@ -230,6 +224,11 @@ func (catalog Catalog) Check(baseline CatalogBaseline) CatalogCheckResult {
 		}
 	}
 	if current == nil {
+		if problem := source.EntryProblem(baseline.EntryID); problem != "" {
+			result.Status = CatalogCheckUnreadable
+			result.Reason = "entry is unreadable: " + problem
+			return result
+		}
 		result.Status = CatalogCheckRemoved
 		result.Reason = "entry is no longer declared by the source catalog"
 		return result

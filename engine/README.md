@@ -1,8 +1,11 @@
 # Go Engine source organization
 
-The Engine is the shared local service used by CLI, MCP and Studio. Product
-methods are generated from `../contracts/schema.json`; this document only
-describes source layout and does not certify device or business acceptance.
+The Engine is the independent host module `github.com/vilox-io/vilox/engine`
+used by CLI, MCP and Studio. It consumes the repository-root module
+`github.com/vilox-io/vilox` from the same source snapshot; Go plugin authors
+build against that root module through the [Go plugin SDK](../sdk/plugin/README.md).
+Product methods are generated from `../contracts/schema.json`; this document
+only describes source layout and does not certify device or business acceptance.
 
 | Code | Responsibility |
 | --- | --- |
@@ -19,7 +22,6 @@ describes source layout and does not certify device or business acceptance.
 | `internal/recording` | Case recording into ordinary `.vilox.ts` files. |
 | `internal/task` | Natural-language task plans and their handoff to case generation and runs. |
 | `internal/netplane` | Device proxy ports, capture CA, HTTP/TLS/gRPC decoding, flows and Mock application. |
-| `netplane`, `protodescriptor`, `contracts`, `decoderstream`, `toolchain` | Public packages plugins may import: the capture codec surface, frozen descriptor parsing, contract DTOs and limits, the decoder stream protocol, and platform tool validation. |
 | `internal/flowdecode`, `internal/payload` | Flow decoding and bounded body handling. |
 | `internal/extensions`, `internal/protocolsource` | Plugin manifests, declared commands and protocol descriptor resolution. |
 | `internal/model` | Model configuration used only for task/case authoring and visual assertions. |
@@ -30,6 +32,15 @@ describes source layout and does not certify device or business acceptance.
 
 ## Boundaries
 
+- Engine is the host for devices, sessions, capture and Mock, extension
+  resolution, process lifecycle, cancellation, runs, and evidence. Plugin
+  executables are independent processes built from the
+  [Go plugin SDK](../sdk/plugin/README.md) in the repository-root module
+  `github.com/vilox-io/vilox`, resolved from the single product release tag
+  `vX.Y.Z`.
+- `engine/go.mod` is a product-internal module that imports the root module from
+  the same source snapshot. The [extension model](../docs/extension-model.md)
+  defines extension sources, dependency planning, and resource lifecycle.
 - Device discovery is live: `device.list` reads adb, hdc, simctl and devicectl
   results rather than maintaining a durable device inventory.
 - Capture uses system proxy configuration and the Vilox CA. Device-side code is

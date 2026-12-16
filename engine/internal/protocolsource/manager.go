@@ -20,7 +20,7 @@ import (
 
 	"github.com/vilox-io/vilox/engine/internal/extensions"
 	"github.com/vilox-io/vilox/engine/internal/resources"
-	"github.com/vilox-io/vilox/engine/protodescriptor"
+	"github.com/vilox-io/vilox/sdk/protodescriptor"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/descriptorpb"
 )
@@ -34,15 +34,6 @@ type App struct {
 }
 
 type Resolution = resources.BuildResolution
-
-// resolveCommit returns one source's commit. A source the plugin did not
-// resolve uses master, and the boolean reports that fallback to the reader.
-func resolveCommit(commit string, fallback bool) (string, bool) {
-	if commit != "" {
-		return commit, fallback
-	}
-	return "master", true
-}
 
 type SourceInfo struct {
 	ID            string
@@ -186,8 +177,8 @@ func (m *Manager) ResolveBuildSources(ctx context.Context, app resources.BuildIn
 	return result, nil
 }
 
-// Descriptor returns the plugin-owned descriptor file for the app commit. A
-// protocol source with no resolved commit falls back to master.
+// Descriptor returns the plugin-owned descriptor file for the app commit.
+// Protocol sources without a resolved commit mapping fail before invocation.
 func (m *Manager) Descriptor(ctx context.Context, workspace, appCommit string) (string, error) {
 	bindings, err := m.bindings(ctx, workspace)
 	if err != nil {
@@ -214,10 +205,14 @@ func (m *Manager) Descriptor(ctx context.Context, workspace, appCommit string) (
 		if item.source.Kind != "protocol" {
 			continue
 		}
-		commit, fallback := resolveCommit(resolved.Commits[item.source.ID], resolved.Fallback[item.source.ID])
+		commit := resolved.Commits[item.source.ID]
+		if commit == "" {
+			return "", fmt.Errorf("PROTOCOL_SOURCE_COMMIT_MISSING: %s", item.source.ID)
+		}
 		if !validCommit(commit) {
 			return "", errors.New("PROTOCOL_SOURCE_COMMIT_INVALID")
 		}
+		fallback := resolved.Fallback[item.source.ID]
 		key := sourceKey(workspace, item.plugin.ID, item.source.ID)
 		m.mu.Lock()
 		m.commits[key] = commit
@@ -247,50 +242,85 @@ func (m *Manager) SourcesForWorkspace(ctx context.Context, workspace string) ([]
 	if err != nil {
 		return nil, err
 	}
-	result := make([]SourceInfo, 0, len(bindings))
+	byID := make(map[string]SourceInfo, len(bindings))
 	for _, item := range bindings {
 		key := sourceKey(workspace, item.plugin.ID, item.source.ID)
 		m.mu.Lock()
-		commit, fallback := resolveCommit(m.commits[key], m.fallbacks[key])
+		commit := m.commits[key]
+		fallback := commit != "" && m.fallbacks[key]
 		m.mu.Unlock()
 		name := item.source.Name
 		if name == "" {
 			name = item.source.ID
 		}
-		result = append(result, SourceInfo{ID: item.source.ID, Kind: item.source.Kind, Plugin: item.plugin.ID, Name: name, Repository: item.source.Repository, Commit: commit, Fallback: fallback})
-	}
-	if m.Resources == nil || workspace == "" {
-		return result, nil
-	}
-	mounted, err := m.Resources.Sources(workspace)
-	if err != nil {
-		return nil, err
-	}
-	byID := map[string]SourceInfo{}
-	for _, source := range result {
-		byID[source.ID] = source
-	}
-	for _, source := range mounted {
-		if existing, conflict := byID[source.ID]; conflict {
-			return nil, fmt.Errorf("PROTOCOL_SOURCE_ID_CONFLICT: %s is declared by plugin %s and also mounted as a workspace resource", source.ID, existing.Plugin)
-		}
-		byID[source.ID] = SourceInfo{
-			ID:            source.ID,
-			Kind:          source.Kind,
-			Name:          source.Name,
-			Repository:    source.Repository,
-			Directory:     source.Directory,
-			Commit:        source.Revision,
-			VersionPolicy: source.VersionPolicy,
-			Mounted:       source.Mounted,
+		if err := mergeSourceInfo(byID, SourceInfo{
+			ID:         item.source.ID,
+			Kind:       item.source.Kind,
+			Plugin:     item.plugin.ID,
+			Name:       name,
+			Repository: item.source.Repository,
+			Directory:  item.source.Directory,
+			Commit:     commit,
+			Fallback:   fallback,
+		}); err != nil {
+			return nil, err
 		}
 	}
-	result = make([]SourceInfo, 0, len(byID))
+	if m.Resources != nil && workspace != "" {
+		mounted, err := m.Resources.Sources(workspace)
+		if err != nil {
+			return nil, err
+		}
+		for _, source := range mounted {
+			if err := mergeSourceInfo(byID, SourceInfo{
+				ID:            source.ID,
+				Kind:          source.Kind,
+				Name:          source.Name,
+				Repository:    source.Repository,
+				Directory:     source.Directory,
+				Commit:        source.Revision,
+				VersionPolicy: source.VersionPolicy,
+				Mounted:       source.Mounted,
+			}); err != nil {
+				return nil, err
+			}
+		}
+	}
+	result := make([]SourceInfo, 0, len(byID))
 	for _, source := range byID {
 		result = append(result, source)
 	}
 	sort.Slice(result, func(i, j int) bool { return result[i].ID < result[j].ID })
 	return result, nil
+}
+
+func mergeSourceInfo(byID map[string]SourceInfo, incoming SourceInfo) error {
+	existing, found := byID[incoming.ID]
+	if !found {
+		byID[incoming.ID] = incoming
+		return nil
+	}
+	if existing.Kind != incoming.Kind || existing.Repository != incoming.Repository || existing.Directory != incoming.Directory {
+		return fmt.Errorf("PROTOCOL_SOURCE_ID_CONFLICT: %s", incoming.ID)
+	}
+	if existing.Plugin == "" {
+		existing.Plugin = incoming.Plugin
+	}
+	if (existing.Name == "" || existing.Name == existing.ID) && incoming.Name != "" {
+		existing.Name = incoming.Name
+	}
+	if incoming.Mounted {
+		existing.Mounted = true
+	}
+	if incoming.VersionPolicy != "" {
+		existing.VersionPolicy = incoming.VersionPolicy
+	}
+	if incoming.Commit != "" {
+		existing.Commit = incoming.Commit
+		existing.Fallback = false
+	}
+	byID[incoming.ID] = existing
+	return nil
 }
 
 func (m *Manager) Search(ctx context.Context, workspace, query string, kinds []string, commit string) ([]SearchResult, error) {
@@ -342,9 +372,6 @@ func (m *Manager) Read(ctx context.Context, workspace, ref, commit string) (Docu
 			for _, source := range sources {
 				if source.ID != sourceID {
 					continue
-				}
-				if commit == "master" && source.Revision != "" {
-					commit = source.Revision
 				}
 				content, err := m.Resources.ReadSource(ctx, workspace, sourceID, commit, name)
 				if err != nil {
@@ -586,7 +613,7 @@ func splitSourceRef(ref string) (string, string, bool) {
 	return ref[:index], ref[index+1:], true
 }
 
-var commitPattern = regexp.MustCompile(`^(?:[0-9a-f]{4,64}|master)$`)
+var commitPattern = regexp.MustCompile(`^[0-9a-f]{4,64}$`)
 
 func validCommit(value string) bool {
 	return commitPattern.MatchString(value)

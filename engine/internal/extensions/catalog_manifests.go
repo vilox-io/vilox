@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/vilox-io/vilox/engine/contracts"
 	"github.com/vilox-io/vilox/engine/internal/casepkg"
 	"github.com/vilox-io/vilox/engine/internal/resources"
 )
@@ -117,6 +116,9 @@ func readViloxPluginCatalog(ctx context.Context, root, sourceID string) (catalog
 			}},
 			Components: catalogManifestComponents(manifest),
 		}
+		if manifest.Requires != nil || len(manifest.Settings) > 0 {
+			entry.Metadata = map[string]any{"requires": manifest.Requires, "settings": manifest.Settings}
+		}
 		finalizeCatalogEntry(&entry)
 		scan.Entries = append(scan.Entries, entry)
 	}
@@ -146,34 +148,44 @@ func catalogManifestComponents(manifest Manifest) []CatalogComponent {
 	return components
 }
 
-func readCaseCatalog(root, sourceID string) ([]CatalogEntry, error) {
+func readCaseCatalog(root, sourceID string) (catalogScan, error) {
 	caseDirs, err := os.ReadDir(root)
 	if err != nil {
-		return nil, fmt.Errorf("CATALOG_SOURCE_CASE_DIRECTORY_UNREADABLE: %w", err)
+		return catalogScan{}, fmt.Errorf("CATALOG_SOURCE_CASE_DIRECTORY_UNREADABLE: %w", err)
 	}
-	entries := []CatalogEntry{}
+	scan := catalogScan{}
 	for _, item := range caseDirs {
 		if !item.IsDir() || strings.HasPrefix(item.Name(), ".") {
 			continue
 		}
-		if _, statErr := os.Stat(filepath.Join(root, item.Name(), "case.json")); errors.Is(statErr, os.ErrNotExist) {
+		entryID := item.Name()
+		if !validCatalogEntryID(entryID) {
+			scan.reject(entryID, entryID, fmt.Errorf("CATALOG_SOURCE_CASE_ID_INVALID: %s", entryID))
 			continue
 		}
-		relativeDirectory := filepath.ToSlash(item.Name())
+		relativeDirectory := filepath.ToSlash(entryID)
 		packageRoot, err := resolveCatalogPackage(root, relativeDirectory)
 		if err != nil {
-			return nil, err
+			scan.reject(entryID, relativeDirectory, err)
+			continue
 		}
 		manifest, err := casepkg.LoadManifest(packageRoot)
-		if err != nil {
-			return nil, fmt.Errorf("CATALOG_SOURCE_CASE_INVALID: %s: %w", relativeDirectory, err)
+		if errors.Is(err, os.ErrNotExist) {
+			scan.reject(entryID, path.Join(relativeDirectory, casepkg.ManifestName), errors.New("CATALOG_SOURCE_CASE_MANIFEST_NOT_FOUND"))
+			continue
 		}
-		if manifest.ID != item.Name() {
-			return nil, fmt.Errorf("CATALOG_SOURCE_CASE_ID_MISMATCH: %s: %s", relativeDirectory, manifest.ID)
+		if err != nil {
+			scan.reject(entryID, path.Join(relativeDirectory, casepkg.ManifestName), fmt.Errorf("CATALOG_SOURCE_CASE_INVALID: %s: %w", relativeDirectory, err))
+			continue
+		}
+		if manifest.ID != entryID {
+			scan.reject(entryID, path.Join(relativeDirectory, casepkg.ManifestName), fmt.Errorf("CATALOG_SOURCE_CASE_ID_MISMATCH: %s: %s", relativeDirectory, manifest.ID))
+			continue
 		}
 		digest, err := casepkg.ContentDigest(packageRoot)
 		if err != nil {
-			return nil, fmt.Errorf("CATALOG_SOURCE_CASE_DIGEST_FAILED: %s: %w", relativeDirectory, err)
+			scan.reject(entryID, relativeDirectory, fmt.Errorf("CATALOG_SOURCE_CASE_DIGEST_FAILED: %s: %w", relativeDirectory, err))
+			continue
 		}
 		components := []CatalogComponent{{
 			Kind: casepkg.KindCase,
@@ -191,7 +203,7 @@ func readCaseCatalog(root, sourceID string) ([]CatalogEntry, error) {
 		if manifest.App.Name != "" {
 			name = manifest.App.Name + " · " + manifest.ID
 		}
-		entries = append(entries, CatalogEntry{
+		scan.Entries = append(scan.Entries, CatalogEntry{
 			CatalogEntryRef: CatalogEntryRef{
 				SourceID: sourceID,
 				Kind:     "case",
@@ -202,15 +214,15 @@ func readCaseCatalog(root, sourceID string) ([]CatalogEntry, error) {
 			Description:  "Vilox case for " + manifest.App.ID,
 			Category:     "case",
 			Components:   components,
-			Requirements: append([]contracts.CatalogEntryRef(nil), manifest.Dependencies...),
+			Requirements: append([]casepkg.Dependency(nil), manifest.Dependencies...),
 			Metadata: map[string]any{
 				"apps":      []string{manifest.App.ID},
 				"platforms": manifest.App.Platforms,
 			},
 		})
 	}
-	sortCatalogEntries(entries)
-	return entries, nil
+	sortCatalogEntries(scan.Entries)
+	return scan, nil
 }
 
 func readViloxAssetCatalog(root, sourceID string) (catalogScan, error) {
@@ -274,6 +286,12 @@ func readViloxAssetCatalog(root, sourceID string) (catalogScan, error) {
 			Category:    reference.Kind,
 			Version:     reference.Version,
 			Asset:       body,
+			Metadata: map[string]any{
+				"inline":               len(reference.Content) > 0,
+				"defaultVersionPolicy": reference.DefaultVersionPolicy,
+				"directory":            reference.Directory,
+				"branch":               reference.Branch,
+			},
 			Components: []CatalogComponent{{
 				Kind: reference.Kind,
 				Name: reference.Name,

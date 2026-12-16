@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -76,7 +77,7 @@ func NewCatalogSources(stateRoot string) (*CatalogSources, error) {
 	}
 	for workspace, sourceID := range sources.config.WorkspaceCaseSources {
 		source, exists := sources.source(sourceID)
-		if workspace == "" || workspace != strings.TrimSpace(workspace) || !exists || source.Kind != "case" {
+		if workspace == "" || workspace != strings.TrimSpace(workspace) || !exists || !source.Supports("case") {
 			return nil, fmt.Errorf("CATALOG_WORKSPACE_CASE_SOURCE_INVALID: %s", workspace)
 		}
 	}
@@ -92,6 +93,11 @@ func (sources *CatalogSources) source(id string) (extensions.GitSource, bool) {
 		}
 	}
 	return extensions.GitSource{}, false
+}
+
+func (sources *CatalogSources) supportsKind(id, kind string) bool {
+	source, exists := sources.source(id)
+	return exists && source.Supports(kind)
 }
 
 func (sources *CatalogSources) caseSource(workspace string) string {
@@ -173,36 +179,144 @@ type catalogSourceSpec struct {
 	Publish    string `json:"publish,omitempty"`
 }
 
+// catalogSourceIDFromRepository derives the default source id from the last
+// path segment of a repository URL or local path.
+func catalogSourceIDFromRepository(repository string) (string, bool) {
+	if repository == "" || strings.TrimSpace(repository) != repository {
+		return "", false
+	}
+	raw := strings.TrimRight(repository, `/\`)
+	if raw == "" {
+		return "", false
+	}
+	if scheme := strings.Index(raw, "://"); scheme >= 0 {
+		rest := raw[scheme+3:]
+		slash := strings.IndexByte(rest, '/')
+		if slash < 0 {
+			return "", false
+		}
+		raw = strings.Trim(rest[slash+1:], `/\`)
+	} else if colon := strings.LastIndex(raw, ":"); colon >= 0 && !strings.ContainsAny(raw[:colon], `/\`) {
+		raw = raw[colon+1:]
+	}
+	raw = strings.TrimRight(raw, `/\`)
+	if slash := strings.LastIndexAny(raw, `/\`); slash >= 0 {
+		raw = raw[slash+1:]
+	}
+	raw = strings.TrimSuffix(strings.ToLower(raw), ".git")
+	if raw == "" {
+		return "", false
+	}
+	return sanitizeCatalogSourceID(raw)
+}
+
+func sanitizeCatalogSourceID(name string) (string, bool) {
+	var out strings.Builder
+	separator := byte(0)
+	for _, r := range strings.ToLower(name) {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
+			if out.Len() > 0 && separator != 0 {
+				out.WriteByte(separator)
+			}
+			separator = 0
+			out.WriteRune(r)
+			continue
+		}
+		if r == '.' && separator == 0 {
+			separator = '.'
+		} else {
+			separator = '-'
+		}
+	}
+	if out.Len() == 0 {
+		return "", false
+	}
+	return out.String(), true
+}
+
 // Add validates, upserts and persists one catalog source, then refreshes the
-// built catalog so the change is visible without an Engine restart. The
-// workspace case-source bindings of a replaced or removed case source are
-// dropped rather than left pointing at a missing source.
+// built catalog so the change is visible without an Engine restart. Missing
+// kind and ref default to repository and main; a missing sourceId comes from
+// the repository name. Auto-derived ids and duplicate repository/ref pairs are
+// rejected rather than replacing an existing source. The workspace case-source
+// bindings of a replaced or removed case source are dropped rather than left
+// pointing at a missing source.
 func (sources *CatalogSources) Add(spec catalogSourceSpec) error {
+	_, err := sources.add(spec)
+	return err
+}
+
+func (sources *CatalogSources) add(spec catalogSourceSpec) (extensions.GitSource, error) {
+	kind := spec.Kind
+	if kind == "" {
+		kind = "repository"
+	}
+	ref := spec.Ref
+	if ref == "" {
+		ref = "main"
+	}
+	explicitID := spec.ID != ""
+	id := spec.ID
+	if id == "" {
+		validation := extensions.GitSource{
+			ID:         "source",
+			Kind:       kind,
+			Repository: spec.Repository,
+			Ref:        ref,
+			Directory:  spec.Directory,
+			Publish:    spec.Publish,
+		}
+		if err := validation.Configure(catalogCacheRoot(sources.stateRoot)); err != nil {
+			return extensions.GitSource{}, fmt.Errorf("CATALOG_CONFIG_INVALID: source %q: %w", spec.ID, err)
+		}
+		derived, ok := catalogSourceIDFromRepository(spec.Repository)
+		if !ok {
+			return extensions.GitSource{}, fmt.Errorf("CATALOG_CONFIG_INVALID: source %q: %w", spec.ID, errors.New("CATALOG_SOURCE_ID_INVALID"))
+		}
+		id = derived
+	}
 	next := extensions.GitSource{
-		ID:         spec.ID,
+		ID:         id,
 		Name:       spec.Name,
-		Kind:       spec.Kind,
+		Kind:       kind,
 		Repository: spec.Repository,
-		Ref:        spec.Ref,
+		Ref:        ref,
 		Directory:  spec.Directory,
 		Publish:    spec.Publish,
+	}
+	if err := next.Configure(catalogCacheRoot(sources.stateRoot)); err != nil {
+		return extensions.GitSource{}, fmt.Errorf("CATALOG_CONFIG_INVALID: source %q: %w", next.ID, err)
 	}
 	sources.mu.Lock()
 	defer sources.mu.Unlock()
 	list := append([]extensions.GitSource(nil), sources.config.Sources...)
-	replaced := false
+	existing := -1
 	for index := range list {
 		if list[index].ID == next.ID {
-			list[index] = next
-			replaced = true
+			existing = index
 			break
 		}
 	}
-	if !replaced {
+	if existing >= 0 && !explicitID {
+		return extensions.GitSource{}, fmt.Errorf("CATALOG_SOURCE_DUPLICATE: %s", next.ID)
+	}
+	for index := range list {
+		if index == existing {
+			continue
+		}
+		if list[index].Repository != next.Repository || list[index].Ref != next.Ref {
+			continue
+		}
+		return extensions.GitSource{}, fmt.Errorf("CATALOG_SOURCE_DUPLICATE: %s#%s is already configured as %s", next.Repository, next.Ref, list[index].ID)
+	}
+	if existing >= 0 {
+		list[existing] = next
+	} else {
 		list = append(list, next)
+		existing = len(list) - 1
 	}
 	if err := configureSources(sources.stateRoot, list); err != nil {
-		return err
+		return extensions.GitSource{}, err
 	}
 	config := catalogSourceConfig{Sources: list}
 	if len(sources.config.WorkspaceCaseSources) > 0 {
@@ -214,19 +328,19 @@ func (sources *CatalogSources) Add(spec catalogSourceSpec) error {
 		}
 	}
 	if err := writeCatalogSourceConfig(sources.stateRoot, config); err != nil {
-		return err
+		return extensions.GitSource{}, err
 	}
 	sources.config = config
 	sources.catalogBuilt = false
 	sources.catalog = extensions.Catalog{}
 	sources.catalogErr = nil
-	return nil
+	return list[existing], nil
 }
 
 func validCaseSourceBinding(list []extensions.GitSource, sourceID string) bool {
 	for _, source := range list {
 		if source.ID == sourceID {
-			return source.Kind == "case"
+			return source.Supports("case")
 		}
 	}
 	return false
@@ -288,7 +402,7 @@ func (sources *CatalogSources) SetCaseSource(workspace, sourceID string) error {
 		found := false
 		for _, source := range sources.config.Sources {
 			if source.ID == sourceID {
-				if source.Kind != "case" {
+				if !source.Supports("case") {
 					return errors.New("CATALOG_CASE_SOURCE_KIND_INVALID")
 				}
 				found = true
@@ -358,7 +472,7 @@ func (sources *CatalogSources) Read(ctx context.Context, sourceID string) (resou
 		return resources.Catalog{}, err
 	}
 	for _, source := range catalog.Sources {
-		if source.ID != sourceID || source.Kind != "resource" {
+		if source.ID != sourceID || !sources.supportsKind(sourceID, "resource") {
 			continue
 		}
 		if source.Error != "" {
@@ -366,7 +480,7 @@ func (sources *CatalogSources) Read(ctx context.Context, sourceID string) (resou
 		}
 		result := resources.Catalog{SourceID: sourceID, Revision: source.Revision, Entries: []resources.Reference{}}
 		for _, entry := range catalog.Entries {
-			if entry.SourceID != sourceID {
+			if entry.SourceID != sourceID || entry.Kind != "resource" {
 				continue
 			}
 			reference, err := resources.DecodeReference(entry.Asset)
@@ -424,10 +538,88 @@ func sourceProblemsToContract(problems []extensions.CatalogSourceProblem) []cont
 	return out
 }
 
+func catalogProblemMatchesKind(spec extensions.GitSource, kind string, problem extensions.CatalogSourceProblem) bool {
+	if !spec.Supports(kind) {
+		return false
+	}
+	if spec.Kind != "repository" {
+		return true
+	}
+	directory := spec.DirectoryFor(kind)
+	if directory == "" {
+		return false
+	}
+	directory = path.Clean(directory)
+	problemPath := path.Clean(problem.Path)
+	return problemPath == directory || strings.HasPrefix(problemPath, directory+"/")
+}
+
+func catalogEntryProblem(spec extensions.GitSource, source extensions.CatalogSource, kind, entryID string) string {
+	for _, problem := range source.Problems {
+		if problem.EntryID != entryID || !catalogProblemMatchesKind(spec, kind, problem) {
+			continue
+		}
+		if problem.Path == "" {
+			return problem.Problem
+		}
+		return problem.Path + ": " + problem.Problem
+	}
+	return ""
+}
+
+func catalogForKindCheck(catalog extensions.Catalog, spec extensions.GitSource, sourceID, kind string) extensions.Catalog {
+	sources := append([]extensions.CatalogSource(nil), catalog.Sources...)
+	for index := range sources {
+		if sources[index].ID != sourceID {
+			continue
+		}
+		problems := make([]extensions.CatalogSourceProblem, 0, len(sources[index].Problems))
+		for _, problem := range sources[index].Problems {
+			if catalogProblemMatchesKind(spec, kind, problem) {
+				problems = append(problems, problem)
+			}
+		}
+		sources[index].Problems = problems
+	}
+	return extensions.Catalog{Sources: sources, Entries: catalog.Entries}
+}
+
+func catalogPublishes(source extensions.GitSource) []string {
+	if source.Publish == "" {
+		return nil
+	}
+	publishes := []string{}
+	for _, kind := range []string{"plugin", "case", "resource"} {
+		if source.Supports(kind) {
+			publishes = append(publishes, kind)
+		}
+	}
+	return publishes
+}
+
+func catalogSourceInfo(source extensions.CatalogSource, spec extensions.GitSource) contracts.CatalogSourceInfo {
+	return contracts.CatalogSourceInfo{
+		SourceID:   source.ID,
+		Kind:       source.Kind,
+		Name:       source.Name,
+		Repository: source.Repository,
+		Ref:        source.Ref,
+		Directory:  spec.Directory,
+		Publish:    spec.Publish,
+		Revision:   source.Revision,
+		Error:      source.Error,
+		Problems:   sourceProblemsToContract(source.Problems),
+		Publishes:  catalogPublishes(spec),
+	}
+}
+
 func entryToDetail(entry extensions.CatalogEntry) contracts.CatalogEntryDetail {
 	requires := make([]map[string]any, 0, len(entry.Requirements))
 	for _, requirement := range entry.Requirements {
-		requires = append(requires, map[string]any{"entry": requirement})
+		requires = append(requires, map[string]any{
+			"entry":       requirement.Reference(entry.SourceID),
+			"requirement": requirement,
+		})
 	}
 	return contracts.CatalogEntryDetail{
 		SourceID:     entry.SourceID,
@@ -497,24 +689,8 @@ func (s *Server) catalogSources(ctx context.Context, r contracts.APIRequest) (an
 		if !s.CatalogSources.visible(r.WorkspaceID, source.Kind, source.ID) {
 			continue
 		}
-		var publishes []string
 		spec, _ := s.CatalogSources.source(source.ID)
-		if spec.Publish != "" {
-			publishes = []string{source.Kind}
-		}
-		out = append(out, contracts.CatalogSourceInfo{
-			SourceID:   source.ID,
-			Kind:       source.Kind,
-			Name:       source.Name,
-			Repository: source.Repository,
-			Ref:        source.Ref,
-			Directory:  spec.Directory,
-			Publish:    spec.Publish,
-			Revision:   source.Revision,
-			Error:      source.Error,
-			Problems:   sourceProblemsToContract(source.Problems),
-			Publishes:  publishes,
-		})
+		out = append(out, catalogSourceInfo(source, spec))
 	}
 	return out, nil
 }
@@ -527,10 +703,11 @@ func (s *Server) catalogSourceAdd(ctx context.Context, r contracts.APIRequest) (
 	if err != nil {
 		return nil, err
 	}
-	if err := s.CatalogSources.Add(spec); err != nil {
+	added, err := s.CatalogSources.add(spec)
+	if err != nil {
 		return nil, err
 	}
-	return s.catalogSourceInfoByID(ctx, spec.ID)
+	return s.catalogSourceInfoByID(ctx, added.ID)
 }
 
 // catalogSourceRemove answers catalog.source.remove: delete one configured
@@ -570,24 +747,8 @@ func (s *Server) catalogSourceInfoByID(ctx context.Context, id string) (contract
 		if source.ID != id {
 			continue
 		}
-		var publishes []string
 		spec, _ := s.CatalogSources.source(source.ID)
-		if spec.Publish != "" {
-			publishes = []string{source.Kind}
-		}
-		return contracts.CatalogSourceInfo{
-			SourceID:   source.ID,
-			Kind:       source.Kind,
-			Name:       source.Name,
-			Repository: source.Repository,
-			Ref:        source.Ref,
-			Directory:  spec.Directory,
-			Publish:    spec.Publish,
-			Revision:   source.Revision,
-			Error:      source.Error,
-			Problems:   sourceProblemsToContract(source.Problems),
-			Publishes:  publishes,
-		}, nil
+		return catalogSourceInfo(source, spec), nil
 	}
 	return contracts.CatalogSourceInfo{}, errors.New("CATALOG_SOURCE_NOT_FOUND")
 }
@@ -607,14 +768,18 @@ func (s *Server) catalogGet(ctx context.Context, r contracts.APIRequest) (any, e
 	}
 	for _, entry := range catalog.Entries {
 		if entry.SourceID == sourceID && entry.Kind == kind && entry.EntryID == entryID {
+			if revision := str(x, "revision"); revision != "" && revision != entry.Revision {
+				return nil, errors.New("CATALOG_ENTRY_REVISION_MISMATCH")
+			}
 			return entryToDetail(entry), nil
 		}
 	}
 	for _, source := range catalog.Sources {
-		if source.ID != sourceID || source.Kind != kind {
+		if source.ID != sourceID || !s.CatalogSources.supportsKind(source.ID, kind) {
 			continue
 		}
-		if problem := source.EntryProblem(entryID); problem != "" {
+		spec, _ := s.CatalogSources.source(source.ID)
+		if problem := catalogEntryProblem(spec, source, kind, entryID); problem != "" {
 			return nil, errors.New("CATALOG_ENTRY_UNREADABLE: " + problem)
 		}
 	}
@@ -624,17 +789,17 @@ func (s *Server) catalogGet(ctx context.Context, r contracts.APIRequest) (any, e
 // catalogCheck answers catalog.check: compare installed baselines in the
 // workspace selection against freshly loaded catalog content.
 func (s *Server) catalogCheck(ctx context.Context, r contracts.APIRequest) (any, error) {
-	m := extensions.Manager{Root: s.Store.Root, WorkspaceStore: s.Store}
-	selection, err := m.WorkspaceSelection(ctx, r.WorkspaceID)
+	out := []map[string]any{}
+	s.refreshCatalog()
+	catalog, err := s.catalog(ctx)
 	if err != nil {
 		return nil, err
 	}
-	out := []map[string]any{}
-	s.refreshCatalog()
-	if len(selection.Entries) == 0 {
+	if r.WorkspaceID == "" {
 		return out, nil
 	}
-	catalog, err := s.catalog(ctx)
+	m := extensions.Manager{Root: s.Store.Root, WorkspaceStore: s.Store}
+	selection, err := m.WorkspaceSelection(ctx, r.WorkspaceID)
 	if err != nil {
 		return nil, err
 	}
@@ -654,7 +819,9 @@ func (s *Server) catalogCheck(ctx context.Context, r contracts.APIRequest) (any,
 		if entryID != "" && entry.EntryID != entryID {
 			continue
 		}
-		result := catalog.CheckVersioned(extensions.CatalogBaseline{
+		spec, _ := s.CatalogSources.source(entry.SourceID)
+		checked := catalogForKindCheck(catalog, spec, entry.SourceID, entry.Kind)
+		result := checked.CheckVersioned(extensions.CatalogBaseline{
 			SourceID: entry.SourceID,
 			Kind:     entry.Kind,
 			EntryID:  entry.EntryID,

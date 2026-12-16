@@ -3,19 +3,14 @@
 package flowdecode
 
 import (
-	"bytes"
-	"compress/gzip"
-	"compress/zlib"
 	"encoding/base64"
-	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"strings"
 
-	"github.com/vilox-io/vilox/engine/protodescriptor"
-	"github.com/klauspost/compress/zstd"
+	"github.com/vilox-io/vilox/sdk/network"
+	"github.com/vilox-io/vilox/sdk/protodescriptor"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
@@ -42,21 +37,30 @@ func decodeGRPC(descriptorBase64, method string, raw []byte, encoding string, re
 	}
 	messages := []json.RawMessage{}
 	for len(raw) > 0 {
-		if len(raw) < 5 {
-			return nil, errors.New("GRPC_FRAME_TRUNCATED")
+		payload, remaining, compressed, err := network.SplitGRPCFrame(raw)
+		if err != nil {
+			switch {
+			case errors.Is(err, network.ErrGRPCFrameTruncated):
+				return nil, errors.New("GRPC_FRAME_TRUNCATED")
+			case errors.Is(err, network.ErrGRPCCompressionFlagInvalid):
+				return nil, errors.New("GRPC_COMPRESSION_FLAG_INVALID")
+			default:
+				return nil, err
+			}
 		}
-		compressed := raw[0] == 1
-		if raw[0] > 1 {
-			return nil, errors.New("GRPC_COMPRESSION_FLAG_INVALID")
-		}
-		length := int(binary.BigEndian.Uint32(raw[1:5]))
-		if length < 0 || length > len(raw)-5 {
-			return nil, errors.New("GRPC_FRAME_TRUNCATED")
-		}
-		payload := raw[5 : 5+length]
-		raw = raw[5+length:]
-		if payload, err = decompress(payload, compressed, encoding); err != nil {
-			return nil, err
+		raw = remaining
+		if compressed {
+			payload, err = network.DecodeGRPCPayload(payload, true, strings.ToLower(encoding), maxDecodedBody)
+			if err != nil {
+				switch {
+				case errors.Is(err, network.ErrGRPCCompression):
+					return nil, errors.New("GRPC_COMPRESSION_UNSUPPORTED")
+				case errors.Is(err, network.ErrGRPCSize):
+					return nil, errors.New("GRPC_DECODED_BODY_TOO_LARGE")
+				default:
+					return nil, err
+				}
+			}
 		}
 		data, err := messageJSON(files, message, payload)
 		if err != nil {
@@ -120,38 +124,4 @@ func messageJSON(files *protoregistry.Files, name protoreflect.FullName, raw []b
 		return nil, err
 	}
 	return protojson.MarshalOptions{UseProtoNames: true, Resolver: dynamicpb.NewTypes(files)}.Marshal(value)
-}
-
-func decompress(payload []byte, compressed bool, encoding string) ([]byte, error) {
-	if !compressed {
-		return payload, nil
-	}
-	var reader io.ReadCloser
-	var err error
-	switch strings.ToLower(encoding) {
-	case "gzip":
-		reader, err = gzip.NewReader(bytes.NewReader(payload))
-	case "deflate":
-		reader, err = zlib.NewReader(bytes.NewReader(payload))
-	case "zstd":
-		var decoder *zstd.Decoder
-		decoder, err = zstd.NewReader(bytes.NewReader(payload), zstd.WithDecoderConcurrency(1), zstd.WithDecoderMaxMemory(maxDecodedBody))
-		if err == nil {
-			reader = decoder.IOReadCloser()
-		}
-	default:
-		return nil, errors.New("GRPC_COMPRESSION_UNSUPPORTED")
-	}
-	if err != nil {
-		return nil, err
-	}
-	defer reader.Close()
-	body, err := io.ReadAll(io.LimitReader(reader, maxDecodedBody+1))
-	if err != nil {
-		return nil, err
-	}
-	if len(body) > maxDecodedBody {
-		return nil, errors.New("GRPC_DECODED_BODY_TOO_LARGE")
-	}
-	return body, nil
 }

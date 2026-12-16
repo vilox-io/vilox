@@ -1,14 +1,14 @@
-package netplane
+package network
 
 import (
 	"context"
-	"github.com/vilox-io/vilox/engine/contracts"
-	"github.com/vilox-io/vilox/engine/protodescriptor"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"github.com/bufbuild/protocompile"
+	"github.com/vilox-io/vilox/sdk/protodescriptor"
+	"github.com/vilox-io/vilox/sdk/types"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protodesc"
@@ -30,8 +30,14 @@ func CompileProto(ctx context.Context, sources map[string]string, roots []string
 // LoadProto accepts one frozen schema closure: text sources with roots, or an
 // encoded FileDescriptorSet.
 func LoadProto(ctx context.Context, sources map[string]string, roots []string, descriptorBase64 string) (*Schemas, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if descriptorBase64 == "" {
 		return CompileProto(ctx, sources, roots)
+	}
+	if len(sources) != 0 || len(roots) != 0 {
+		return nil, errors.New("PROTO_SCHEMA_MODE_CONFLICT")
 	}
 	data, err := base64.StdEncoding.Strict().DecodeString(descriptorBase64)
 	if err != nil || base64.StdEncoding.EncodeToString(data) != descriptorBase64 {
@@ -44,9 +50,28 @@ func LoadProto(ctx context.Context, sources map[string]string, roots []string, d
 }
 
 func compileProtoSources(ctx context.Context, sources map[string]string, roots []string) (*Schemas, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	for n := range sources {
-		if path.Clean(n) != n || strings.HasPrefix(n, "/") || strings.HasPrefix(n, "../") || strings.Contains(n, "\\") {
+		if !canonicalProtoPath(n) {
 			return nil, errors.New("schema import outside frozen asset closure")
+		}
+	}
+	for _, root := range roots {
+		if !canonicalProtoPath(root) {
+			return nil, errors.New("schema import outside frozen asset closure")
+		}
+	}
+	if len(sources) == 0 {
+		return nil, errors.New("PROTO_SCHEMA_SOURCES_REQUIRED")
+	}
+	if len(roots) == 0 {
+		return nil, errors.New("PROTO_SCHEMA_ROOTS_REQUIRED")
+	}
+	for _, root := range roots {
+		if _, ok := sources[root]; !ok {
+			return nil, fmt.Errorf("frozen schema import missing: %s", root)
 		}
 	}
 	compiler := protocompile.Compiler{MaxParallelism: 1, Resolver: &protocompile.SourceResolver{Accessor: func(n string) (io.ReadCloser, error) {
@@ -79,6 +104,20 @@ func compileProtoSources(ctx context.Context, sources map[string]string, roots [
 	files, e := protodesc.NewFiles(set)
 	return &Schemas{files}, e
 }
+
+func canonicalProtoPath(name string) bool {
+	if name == "" || name == "." || name == ".." {
+		return false
+	}
+	if strings.HasPrefix(name, "/") || strings.ContainsAny(name, "\\\x00") {
+		return false
+	}
+	if len(name) >= 2 && name[1] == ':' && ((name[0] >= 'a' && name[0] <= 'z') || (name[0] >= 'A' && name[0] <= 'Z')) {
+		return false
+	}
+	return path.Clean(name) == name && !strings.HasPrefix(name, "../")
+}
+
 func DescriptorSet(b []byte) (*Schemas, error) {
 	f, e := protodescriptor.Parse(b)
 	if e != nil {
@@ -88,7 +127,7 @@ func DescriptorSet(b []byte) (*Schemas, error) {
 }
 
 // Patch is the generated protocol DTO. The network implementation does not maintain a second patch contract.
-type Patch = contracts.ProtoPatch
+type Patch = types.ProtoPatch
 
 func requireExplicitOneofSwitch(target protoreflect.Message, field protoreflect.FieldDescriptor, operation string) error {
 	if one := field.ContainingOneof(); one != nil && !one.IsSynthetic() {

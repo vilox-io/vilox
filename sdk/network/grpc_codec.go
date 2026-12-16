@@ -1,4 +1,4 @@
-package netplane
+package network
 
 import (
 	"bytes"
@@ -9,8 +9,8 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/vilox-io/vilox/engine/contracts"
 	"github.com/klauspost/compress/zstd"
+	"github.com/vilox-io/vilox/sdk/types"
 )
 
 // GRPCMessage is one decoded length-prefixed message. Compressed preserves the
@@ -20,7 +20,16 @@ type GRPCMessage struct {
 	Body       []byte
 }
 
-var errGRPCSize = errors.New("GRPC_BODY_BUDGET_EXCEEDED")
+// ErrGRPCFrameTruncated marks a frame whose fixed header or declared payload
+// is incomplete.
+var ErrGRPCFrameTruncated = errors.New("truncated gRPC frame")
+
+// ErrGRPCCompressionFlagInvalid marks a frame whose compression flag is not 0
+// or 1.
+var ErrGRPCCompressionFlagInvalid = errors.New("invalid gRPC compression flag")
+
+// ErrGRPCSize marks wire or decoded data that exceeds the active size budget.
+var ErrGRPCSize = errors.New("GRPC_BODY_BUDGET_EXCEEDED")
 
 // ErrGRPCCompression lets protocol adapters report their own public error code
 // without parsing the unsupported encoding's diagnostic text.
@@ -28,7 +37,7 @@ var ErrGRPCCompression = errors.New("GRPC_COMPRESSION_UNSUPPORTED")
 
 func grpcFrameHeader(header []byte) (length uint32, compressed bool, err error) {
 	if header[0] > 1 {
-		return 0, false, errors.New("invalid gRPC compression flag")
+		return 0, false, ErrGRPCCompressionFlagInvalid
 	}
 	return binary.BigEndian.Uint32(header[1:5]), header[0] == 1, nil
 }
@@ -75,15 +84,15 @@ func (r *GRPCReader) next() (GRPCMessage, error) {
 	if err != nil {
 		return GRPCMessage{}, err
 	}
-	if uint64(length)+5 > uint64(contracts.MaxCapturedBodyBytes-r.wire) {
-		return GRPCMessage{}, errGRPCSize
+	if uint64(length)+5 > uint64(types.MaxCapturedBodyBytes-r.wire) {
+		return GRPCMessage{}, ErrGRPCSize
 	}
 	payload := make([]byte, int(length))
 	if _, err := io.ReadFull(r.source, payload); err != nil {
 		return GRPCMessage{}, fmt.Errorf("truncated gRPC frame payload: %w", err)
 	}
 	r.wire += 5 + len(payload)
-	body, err := decodeGRPCMessage(payload, compressed, r.encoding, contracts.MaxCapturedBodyBytes-r.decoded)
+	body, err := decodeGRPCPayload(payload, compressed, r.encoding, types.MaxCapturedBodyBytes-r.decoded, types.MaxCapturedBodyBytes)
 	if err != nil {
 		return GRPCMessage{}, err
 	}
@@ -91,16 +100,17 @@ func (r *GRPCReader) next() (GRPCMessage, error) {
 	return GRPCMessage{Compressed: compressed, Body: body}, nil
 }
 
-func splitGRPCFrame(raw []byte) (payload, remaining []byte, compressed bool, err error) {
+// SplitGRPCFrame splits one explicit 5-byte length-prefixed gRPC frame from raw.
+func SplitGRPCFrame(raw []byte) (payload, remaining []byte, compressed bool, err error) {
 	if len(raw) < 5 {
-		return nil, nil, false, errors.New("truncated gRPC frame")
+		return nil, nil, false, ErrGRPCFrameTruncated
 	}
 	length, compressed, err := grpcFrameHeader(raw[:5])
 	if err != nil {
 		return nil, nil, false, err
 	}
 	if uint64(length) > uint64(len(raw)-5) {
-		return nil, nil, false, errors.New("truncated gRPC frame payload")
+		return nil, nil, false, fmt.Errorf("%w payload", ErrGRPCFrameTruncated)
 	}
 	end := 5 + int(length)
 	return raw[5:end], raw[end:], compressed, nil
@@ -119,7 +129,7 @@ func (r *grpcDecompressor) Read(body []byte) (int, error) {
 	return n, err
 }
 
-func grpcCompressionReader(raw []byte, encoding string) (io.ReadCloser, error) {
+func grpcCompressionReader(raw []byte, encoding string, maxMemory int) (io.ReadCloser, error) {
 	source := bytes.NewReader(raw)
 	var reader io.ReadCloser
 	var err error
@@ -130,7 +140,7 @@ func grpcCompressionReader(raw []byte, encoding string) (io.ReadCloser, error) {
 		reader, err = zlib.NewReader(source)
 	case "zstd":
 		var decoder *zstd.Decoder
-		decoder, err = zstd.NewReader(source, zstd.WithDecoderConcurrency(1), zstd.WithDecoderMaxMemory(contracts.MaxCapturedBodyBytes))
+		decoder, err = zstd.NewReader(source, zstd.WithDecoderConcurrency(1), zstd.WithDecoderMaxMemory(uint64(max(maxMemory, 1))))
 		if err == nil {
 			reader = decoder.IOReadCloser()
 		}
@@ -156,21 +166,31 @@ func grpcCompressionWriter(out io.Writer, encoding string) (io.WriteCloser, erro
 	}
 }
 
-func decodeGRPCMessage(payload []byte, compressed bool, encoding string, limit int) ([]byte, error) {
+// DecodeGRPCPayload decodes one frame payload within limit bytes. Uncompressed
+// bodies alias payload; compressed bodies are newly allocated. limit also caps
+// zstd decoder memory, and exceeding it returns ErrGRPCSize.
+func DecodeGRPCPayload(payload []byte, compressed bool, encoding string, limit int) ([]byte, error) {
+	return decodeGRPCPayload(payload, compressed, encoding, limit, limit)
+}
+
+func decodeGRPCPayload(payload []byte, compressed bool, encoding string, decodedLimit, maxMemory int) ([]byte, error) {
+	if decodedLimit < 0 {
+		return nil, ErrGRPCSize
+	}
 	if !compressed {
-		if len(payload) > limit {
-			return nil, errGRPCSize
+		if len(payload) > decodedLimit {
+			return nil, ErrGRPCSize
 		}
 		return payload, nil
 	}
-	reader, err := grpcCompressionReader(payload, encoding)
+	reader, err := grpcCompressionReader(payload, encoding, maxMemory)
 	if err != nil {
 		return nil, err
 	}
-	body, readErr := io.ReadAll(io.LimitReader(reader, int64(limit)+1))
+	body, readErr := io.ReadAll(io.LimitReader(reader, int64(decodedLimit)+1))
 	closeErr := reader.Close()
-	if len(body) > limit {
-		return nil, errGRPCSize
+	if len(body) > decodedLimit {
+		return nil, ErrGRPCSize
 	}
 	if err := errors.Join(readErr, closeErr); err != nil {
 		return nil, err
@@ -182,17 +202,17 @@ func decodeGRPCMessage(payload []byte, compressed bool, encoding string, limit i
 // body. Wire and aggregate decoded bodies share the capture body's 32 MiB limit.
 // Uncompressed bodies alias raw; compressed bodies are newly allocated.
 func DecodeGRPC(raw []byte, encoding string) ([]GRPCMessage, error) {
-	if len(raw) > contracts.MaxCapturedBodyBytes {
-		return nil, errGRPCSize
+	if len(raw) > types.MaxCapturedBodyBytes {
+		return nil, ErrGRPCSize
 	}
 	messages := []GRPCMessage{}
 	decoded := 0
 	for len(raw) > 0 {
-		payload, remaining, compressed, err := splitGRPCFrame(raw)
+		payload, remaining, compressed, err := SplitGRPCFrame(raw)
 		if err != nil {
 			return nil, err
 		}
-		body, err := decodeGRPCMessage(payload, compressed, encoding, contracts.MaxCapturedBodyBytes-decoded)
+		body, err := decodeGRPCPayload(payload, compressed, encoding, types.MaxCapturedBodyBytes-decoded, types.MaxCapturedBodyBytes)
 		if err != nil {
 			return nil, err
 		}
@@ -206,8 +226,8 @@ func DecodeGRPC(raw []byte, encoding string) ([]GRPCMessage, error) {
 type grpcWireBuffer struct{ bytes.Buffer }
 
 func (buffer *grpcWireBuffer) Write(body []byte) (int, error) {
-	if len(body) > contracts.MaxCapturedBodyBytes-buffer.Len() {
-		return 0, errGRPCSize
+	if len(body) > types.MaxCapturedBodyBytes-buffer.Len() {
+		return 0, ErrGRPCSize
 	}
 	return buffer.Buffer.Write(body)
 }
@@ -218,8 +238,8 @@ func EncodeGRPC(messages []GRPCMessage, encoding string) ([]byte, error) {
 	var out grpcWireBuffer
 	decoded := 0
 	for _, message := range messages {
-		if len(message.Body) > contracts.MaxCapturedBodyBytes-decoded {
-			return nil, errGRPCSize
+		if len(message.Body) > types.MaxCapturedBodyBytes-decoded {
+			return nil, ErrGRPCSize
 		}
 		decoded += len(message.Body)
 		start := out.Len()
@@ -245,15 +265,15 @@ func EncodeGRPC(messages []GRPCMessage, encoding string) ([]byte, error) {
 }
 
 func DecodeUnary(raw []byte, encoding string) ([]byte, error) {
-	if len(raw) > contracts.MaxCapturedBodyBytes {
-		return nil, errGRPCSize
+	if len(raw) > types.MaxCapturedBodyBytes {
+		return nil, ErrGRPCSize
 	}
-	payload, remaining, compressed, err := splitGRPCFrame(raw)
+	payload, remaining, compressed, err := SplitGRPCFrame(raw)
 	if err != nil {
 		return nil, err
 	}
 	if len(remaining) != 0 {
 		return nil, errors.New("streaming/multiple gRPC frames cannot be rewritten as unary")
 	}
-	return decodeGRPCMessage(payload, compressed, encoding, contracts.MaxCapturedBodyBytes)
+	return decodeGRPCPayload(payload, compressed, encoding, types.MaxCapturedBodyBytes, types.MaxCapturedBodyBytes)
 }

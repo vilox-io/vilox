@@ -17,13 +17,17 @@ import (
 	"github.com/vilox-io/vilox/engine/contracts"
 	"github.com/vilox-io/vilox/engine/internal/extensions"
 	"github.com/vilox-io/vilox/engine/internal/resources"
-	"github.com/vilox-io/vilox/engine/protodescriptor"
+	"github.com/vilox-io/vilox/sdk/network"
+	"github.com/vilox-io/vilox/sdk/protodescriptor"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protodesc"
+	"google.golang.org/protobuf/reflect/protoreflect"
+	"google.golang.org/protobuf/types/descriptorpb"
 )
 
 const (
 	ProtobufDescriptorSet = "protobuf-descriptor-set"
 	descriptorBase64Field = "descriptorBase64"
-	schemaCompileAction   = "schema.compile"
 )
 
 type Manager struct {
@@ -31,20 +35,9 @@ type Manager struct {
 	Plugins   extensions.Manager
 }
 
-type artifactMapping struct {
-	Field          string
-	CompilerAction string
-}
-
 type cacheIdentity struct {
-	CompilerAction   string `json:"compilerAction"`
-	PluginID         string `json:"pluginId"`
-	PluginVersion    string `json:"pluginVersion"`
-	SourceID         string `json:"sourceId"`
-	EntryID          string `json:"entryId"`
-	EntryRevision    string `json:"entryRevision"`
-	ResolvedRevision string `json:"resolvedRevision"`
-	VersionPolicy    string `json:"versionPolicy"`
+	Sources map[string]string `json:"sources"`
+	Roots   []string          `json:"roots"`
 }
 
 func (manager Manager) Inject(
@@ -57,21 +50,21 @@ func (manager Manager) Inject(
 	binding contracts.ResourceBinding,
 	input map[string]any,
 ) (map[string]any, error) {
-	mapping, err := artifactMappingFor(resourceInput.Accepts)
+	field, err := descriptorFieldFor(resourceInput.Accepts)
 	if err != nil {
 		return nil, err
 	}
-	declared, err := declaresStringProperty(action.Input, mapping.Field)
+	declared, err := declaresStringProperty(action.Input, field)
 	if err != nil {
 		return nil, err
 	}
 	if !declared {
-		return nil, fmt.Errorf("RESOURCE_INPUT_FIELD_UNDECLARED: %s/%s", action.ID, mapping.Field)
+		return nil, fmt.Errorf("RESOURCE_INPUT_FIELD_UNDECLARED: %s/%s", action.ID, field)
 	}
-	if _, exists := input[mapping.Field]; exists {
+	if _, exists := input[field]; exists {
 		return nil, fmt.Errorf("RESOURCE_INPUT_CONFLICT: %s", resourceInput.Name)
 	}
-	descriptor, err := manager.descriptorBase64(ctx, workspace, plugin, pluginVersion, mapping, binding)
+	descriptor, err := manager.descriptorBase64(ctx, workspace, binding)
 	if err != nil {
 		return nil, err
 	}
@@ -79,16 +72,16 @@ func (manager Manager) Inject(
 	for key, value := range input {
 		result[key] = value
 	}
-	result[mapping.Field] = descriptor
+	result[field] = descriptor
 	return result, nil
 }
 
-func artifactMappingFor(accepts string) (artifactMapping, error) {
+func descriptorFieldFor(accepts string) (string, error) {
 	switch accepts {
 	case ProtobufDescriptorSet:
-		return artifactMapping{Field: descriptorBase64Field, CompilerAction: schemaCompileAction}, nil
+		return descriptorBase64Field, nil
 	default:
-		return artifactMapping{}, fmt.Errorf("RESOURCE_INPUT_FORMAT_UNSUPPORTED: %s", accepts)
+		return "", fmt.Errorf("RESOURCE_INPUT_FORMAT_UNSUPPORTED: %s", accepts)
 	}
 }
 
@@ -118,19 +111,12 @@ func declaresStringProperty(schema json.RawMessage, name string) (bool, error) {
 func (manager Manager) descriptorBase64(
 	ctx context.Context,
 	workspace string,
-	plugin extensions.Installed,
-	pluginVersion string,
-	mapping artifactMapping,
 	binding contracts.ResourceBinding,
 ) (string, error) {
 	if manager.Resources == nil {
 		return "", errors.New("RESOURCE_MANAGER_UNAVAILABLE")
 	}
-	compiler, found := pluginAction(plugin, mapping.CompilerAction)
-	if !found {
-		return "", fmt.Errorf("RESOURCE_COMPILER_UNAVAILABLE: %s", mapping.CompilerAction)
-	}
-	checkout, err := manager.Resources.Checkout(ctx, workspace, binding.Input)
+	checkout, err := manager.Resources.CheckoutLocked(ctx, workspace, binding)
 	if err != nil {
 		return "", err
 	}
@@ -140,16 +126,11 @@ func (manager Manager) descriptorBase64(
 	if checkout.Revision != binding.ResolvedRevision {
 		return "", fmt.Errorf("RESOURCE_CHECKOUT_REVISION_MISMATCH: %s", binding.ResolvedRevision)
 	}
-	cachePath, err := cachePath(manager.Resources.Root, cacheIdentity{
-		CompilerAction:   compiler.ID,
-		PluginID:         plugin.ID,
-		PluginVersion:    pluginVersion,
-		SourceID:         binding.EntryRef.SourceID,
-		EntryID:          binding.EntryRef.EntryID,
-		EntryRevision:    binding.EntryRef.Revision,
-		ResolvedRevision: binding.ResolvedRevision,
-		VersionPolicy:    binding.VersionPolicy,
-	})
+	sources, roots, err := protoSources(checkout)
+	if err != nil {
+		return "", err
+	}
+	cachePath, err := cachePath(manager.Resources.Root, cacheIdentity{Sources: sources, Roots: roots})
 	if err != nil {
 		return "", err
 	}
@@ -163,42 +144,31 @@ func (manager Manager) descriptorBase64(
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return "", err
 	}
-	sources, roots, err := protoSources(checkout)
+	schemas, err := network.CompileProto(ctx, sources, roots)
 	if err != nil {
 		return "", err
 	}
-	payload, err := json.Marshal(map[string]any{"sources": sources, "roots": roots})
+	raw, err := descriptorSetBytes(schemas)
 	if err != nil {
 		return "", err
 	}
-	_, output, err := manager.Plugins.RunCommand(ctx, plugin.ID, pluginVersion, compiler.Command, payload)
-	if err != nil {
+	if _, err := network.DescriptorSet(raw); err != nil {
 		return "", err
-	}
-	encoded, ok := output[descriptorBase64Field].(string)
-	if !ok || encoded == "" {
-		return "", errors.New("RESOURCE_DESCRIPTOR_OUTPUT_INVALID")
-	}
-	raw, err := base64.StdEncoding.Strict().DecodeString(encoded)
-	if err != nil || base64.StdEncoding.EncodeToString(raw) != encoded {
-		return "", errors.New("RESOURCE_DESCRIPTOR_OUTPUT_INVALID")
-	}
-	if _, err := protodescriptor.Parse(raw); err != nil {
-		return "", errors.New("RESOURCE_DESCRIPTOR_OUTPUT_INVALID")
 	}
 	if err := writeDescriptor(cachePath, raw); err != nil {
 		return "", err
 	}
-	return encoded, nil
+	return base64.StdEncoding.EncodeToString(raw), nil
 }
 
-func pluginAction(plugin extensions.Installed, actionID string) (extensions.Action, bool) {
-	for _, action := range plugin.Actions {
-		if action.ID == actionID {
-			return action, true
-		}
-	}
-	return extensions.Action{}, false
+func descriptorSetBytes(schemas *network.Schemas) ([]byte, error) {
+	set := &descriptorpb.FileDescriptorSet{}
+	schemas.Files.RangeFiles(func(file protoreflect.FileDescriptor) bool {
+		set.File = append(set.File, protodesc.ToFileDescriptorProto(file))
+		return true
+	})
+	sort.Slice(set.File, func(i, j int) bool { return set.File[i].GetName() < set.File[j].GetName() })
+	return proto.MarshalOptions{Deterministic: true}.Marshal(set)
 }
 
 func cachePath(root string, identity cacheIdentity) (string, error) {

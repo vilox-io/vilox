@@ -1,11 +1,11 @@
-package decoderstream
+package stream
 
 import (
 	"encoding/json"
 	"errors"
 	"strconv"
 
-	"github.com/vilox-io/vilox/engine/contracts"
+	"github.com/vilox-io/vilox/sdk/types"
 )
 
 // DecoderStreamChunk carries bytes already read and authorized by the caller.
@@ -58,7 +58,7 @@ func NewDecoderStreamCursor(flowID string) *DecoderStreamCursor {
 func (c *DecoderStreamCursor) Sequence() string { return strconv.FormatInt(c.sequence, 10) }
 func (c *DecoderStreamCursor) Accept(chunk DecoderStreamChunk) error {
 	sequence, err := strconv.ParseInt(chunk.Sequence, 10, 64)
-	if err != nil || chunk.Sequence != strconv.FormatInt(sequence, 10) || sequence != c.sequence+1 || sequence > contracts.MaxNetworkStreamChunks {
+	if err != nil || chunk.Sequence != strconv.FormatInt(sequence, 10) || sequence != c.sequence+1 || sequence > types.MaxNetworkStreamChunks {
 		return errors.New("PLUGIN_DECODER_STREAM_SEQUENCE_GAP")
 	}
 	if chunk.FlowID != c.flowID || c.flowID == "" {
@@ -78,7 +78,7 @@ func (c *DecoderStreamCursor) Accept(chunk DecoderStreamChunk) error {
 		if offset != c.offsets[chunk.Direction] {
 			return errors.New("PLUGIN_DECODER_STREAM_OFFSET_GAP")
 		}
-		if int64(len(chunk.Body)) > int64(contracts.MaxCapturedBodyBytes)-offset {
+		if int64(len(chunk.Body)) > int64(types.MaxCapturedBodyBytes)-offset {
 			return errors.New("PLUGIN_DECODER_STREAM_BODY_BUDGET_EXCEEDED")
 		}
 	} else if offset != 0 {

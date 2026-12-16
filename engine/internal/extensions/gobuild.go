@@ -3,8 +3,6 @@ package extensions
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,11 +12,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"strconv"
 	"strings"
 
-	"github.com/vilox-io/vilox/engine/internal/envvars"
 	"github.com/vilox-io/vilox/engine/internal/localipc"
 	"github.com/vilox-io/vilox/engine/internal/toolchain"
 )
@@ -26,7 +22,17 @@ import (
 var goVersionPattern = regexp.MustCompile(`^go([0-9]+)\.([0-9]+)(?:\.[0-9]+)?$`)
 
 func BuildGoPlugin(ctx context.Context, m Manager, sourceDir string, progress func(phase, detail string)) (string, error) {
-	vendorModules := filepath.Join(sourceDir, "vendor", "modules.txt")
+	sourceSnapshot, err := os.MkdirTemp("", "vilox-plugin-source-")
+	if err != nil {
+		return "", err
+	}
+	defer os.RemoveAll(sourceSnapshot)
+	sourceDigest, err := copyGoPluginSourceSnapshot(ctx, sourceDir, sourceSnapshot)
+	if err != nil {
+		return "", err
+	}
+
+	vendorModules := filepath.Join(sourceSnapshot, "vendor", "modules.txt")
 	info, err := os.Stat(vendorModules)
 	if errors.Is(err, os.ErrNotExist) || err == nil && !info.Mode().IsRegular() {
 		return "", errors.New("PLUGIN_VENDOR_MISSING")
@@ -35,12 +41,22 @@ func BuildGoPlugin(ctx context.Context, m Manager, sourceDir string, progress fu
 		return "", err
 	}
 
-	goPath, goVersion, err := findGoForPlugin(ctx)
+	goPath, err := findGoForPlugin()
 	if err != nil {
 		return "", err
 	}
 
-	manifest, err := readGoBuildManifest(sourceDir)
+	manifest, err := readGoBuildManifest(sourceSnapshot)
+	if err != nil {
+		return "", err
+	}
+
+	environment := goPluginBuildEnvironment()
+	goEnv, err := readGoBuildEnv(ctx, goPath, sourceSnapshot, environment)
+	if err != nil {
+		return "", err
+	}
+	key, err := goBuildCacheKey(manifest, sourceDigest, goPath, goEnv)
 	if err != nil {
 		return "", err
 	}
@@ -49,20 +65,11 @@ func BuildGoPlugin(ctx context.Context, m Manager, sourceDir string, progress fu
 	if err = localipc.SecureDir(cacheRoot); err != nil {
 		return "", err
 	}
-	key := goBuildCacheKey(manifest, goVersion)
 	cacheDir := filepath.Join(cacheRoot, key)
 	entrypoint := filepath.FromSlash(manifest.Entrypoint)
-	cachedBinary := filepath.Join(cacheDir, entrypoint)
-	if executableRegular(cachedBinary) {
-		return filepath.Join(cacheDir, "pkg"), nil
-	}
-
-	if _, statErr := os.Lstat(cacheDir); statErr == nil {
-		if err = os.RemoveAll(cacheDir); err != nil {
-			return "", err
-		}
-	} else if !errors.Is(statErr, os.ErrNotExist) {
-		return "", statErr
+	cachedPackage := filepath.Join(cacheDir, "pkg")
+	if goBuildCacheReady(cacheDir, entrypoint) {
+		return cachedPackage, nil
 	}
 
 	staging, err := os.MkdirTemp(cacheRoot, ".build-")
@@ -78,36 +85,39 @@ func BuildGoPlugin(ctx context.Context, m Manager, sourceDir string, progress fu
 	if progress != nil {
 		progress("compile", "go build")
 	}
-	if err = runGoBuild(ctx, goPath, sourceDir, binary); err != nil {
+	if err = runGoBuild(ctx, goPath, sourceSnapshot, binary, environment); err != nil {
 		return "", err
 	}
 
-	packageDir := filepath.Join(staging, "pkg")
-	if err = localipc.SecureDir(packageDir); err != nil {
+	builtPackage := filepath.Join(staging, "pkg")
+	if err = localipc.SecureDir(builtPackage); err != nil {
 		return "", err
 	}
-	if err = copyBuildFile(filepath.Join(sourceDir, "plugin.json"), filepath.Join(packageDir, "plugin.json")); err != nil {
+	if err = copyBuildFile(filepath.Join(sourceSnapshot, "plugin.json"), filepath.Join(builtPackage, "plugin.json")); err != nil {
 		return "", err
 	}
-	if err = copyBuildFile(binary, filepath.Join(packageDir, entrypoint)); err != nil {
+	if err = copyBuildFile(binary, filepath.Join(builtPackage, entrypoint)); err != nil {
 		return "", err
 	}
-	if err = copyDecoderSchemas(sourceDir, packageDir, manifest); err != nil {
+	if err = copyDecoderSchemas(sourceSnapshot, builtPackage, manifest); err != nil {
 		return "", err
 	}
-	if _, err = ReadManifest(packageDir); err != nil {
+	if _, err = ReadManifest(builtPackage); err != nil {
 		return "", err
 	}
 	if err = syncTree(staging); err != nil {
 		return "", err
 	}
 	if err = os.Rename(staging, cacheDir); err != nil {
+		if goBuildCacheReady(cacheDir, entrypoint) {
+			return cachedPackage, nil
+		}
 		return "", err
 	}
 	if err = syncDirectory(cacheRoot); err != nil {
 		return "", err
 	}
-	return filepath.Join(cacheDir, "pkg"), nil
+	return cachedPackage, nil
 }
 
 func readGoBuildManifest(sourceDir string) (Manifest, error) {
@@ -134,30 +144,16 @@ func readGoBuildManifest(sourceDir string) (Manifest, error) {
 	return manifest, nil
 }
 
-func findGoForPlugin(ctx context.Context) (string, string, error) {
+func findGoForPlugin() (string, error) {
 	goPath, err := exec.LookPath("go")
+	if err == nil {
+		return goPath, nil
+	}
+	goPath, err = toolchain.ManagedGoPath()
 	if err != nil {
-		goPath, err = pathForManagedGo()
-		if err != nil {
-			return "", "", goToolchainMissing()
-		}
+		return "", goToolchainMissing()
 	}
-	output, err := exec.CommandContext(ctx, goPath, "version").Output()
-	if ctx.Err() != nil {
-		return "", "", ctx.Err()
-	}
-	if err != nil {
-		return "", "", goToolchainMissing()
-	}
-	versionText := strings.TrimSpace(string(output))
-	if !supportedGoVersion(versionText) {
-		return "", "", goToolchainMissing()
-	}
-	return goPath, versionText, nil
-}
-
-func pathForManagedGo() (string, error) {
-	return toolchain.ManagedGoPath()
+	return goPath, nil
 }
 
 func supportedGoVersion(output string) bool {
@@ -177,44 +173,38 @@ func goToolchainMissing() error {
 	return errors.New("PLUGIN_GO_TOOLCHAIN_MISSING: Go 1.21 or newer is required; run `vilox status --fix`")
 }
 
-func goBuildCacheKey(manifest Manifest, goVersion string) string {
-	hash := sha256.New()
-	for _, value := range []string{manifest.ID, manifest.Version, runtime.GOOS, runtime.GOARCH, goVersion} {
-		_, _ = hash.Write([]byte(value))
-		_, _ = hash.Write([]byte{0})
-	}
-	return hex.EncodeToString(hash.Sum(nil))
-}
-
 func executableRegular(path string) bool {
 	info, err := os.Stat(path)
 	return err == nil && info.Mode().IsRegular() && info.Mode().Perm()&0111 != 0
 }
 
-func runGoBuild(ctx context.Context, goPath, sourceDir, destination string) error {
+func runGoBuild(ctx context.Context, goPath, sourceDir, destination string, environment []string) error {
 	var stderr bytes.Buffer
-	command := exec.CommandContext(ctx, goPath, "build", "-o", destination, ".")
+	arguments := append([]string{"build"}, goPluginBuildFlags...)
+	arguments = append(arguments, "-o", destination, ".")
+	command := exec.CommandContext(ctx, goPath, arguments...)
 	command.Dir = sourceDir
-	command.Env = envvars.Merge(envvars.StripInternal(os.Environ()), map[string]string{
-		"CGO_ENABLED": "0",
-		"GOFLAGS":     "-mod=vendor",
-	}, nil)
+	command.Env = environment
 	command.Stderr = &stderr
 	err := command.Run()
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
 	if err != nil {
-		tail := strings.TrimSpace(stderr.String())
-		if len(tail) > 4096 {
-			tail = tail[len(tail)-4096:]
-		}
-		if tail == "" {
-			tail = err.Error()
-		}
-		return fmt.Errorf("PLUGIN_COMPILE_FAILED: %s", tail)
+		return goPluginCommandError(err, stderr.String())
 	}
 	return nil
+}
+
+func goPluginCommandError(err error, stderr string) error {
+	tail := strings.TrimSpace(stderr)
+	if len(tail) > 4096 {
+		tail = tail[len(tail)-4096:]
+	}
+	if tail == "" {
+		tail = err.Error()
+	}
+	return fmt.Errorf("PLUGIN_COMPILE_FAILED: %s", tail)
 }
 
 func copyBuildFile(source, destination string) error {

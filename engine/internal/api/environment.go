@@ -23,8 +23,8 @@ func (s *Server) environmentOperation(ctx context.Context, r contracts.APIReques
 	return nil, errors.New("UNKNOWN_METHOD")
 }
 
-func (s *Server) environmentPlugins() ([]extensions.Installed, error) {
-	return (extensions.Manager{Root: s.Store.Root, Kind: "cli"}).List()
+func (s *Server) environmentPlugins(ctx context.Context, workspace string) ([]extensions.Installed, error) {
+	return (extensions.Manager{Root: s.Store.Root, Kind: "cli", WorkspaceStore: s.Store}).WorkspacePlugins(ctx, workspace)
 }
 
 func (s *Server) environmentGet(ctx context.Context, workspace string) (contracts.NetworkEnvironmentStatus, error) {
@@ -32,7 +32,7 @@ func (s *Server) environmentGet(ctx context.Context, workspace string) (contract
 	if err != nil {
 		return contracts.NetworkEnvironmentStatus{}, err
 	}
-	plugins, err := s.environmentPlugins()
+	plugins, err := s.environmentPlugins(ctx, workspace)
 	if err != nil {
 		return contracts.NetworkEnvironmentStatus{}, err
 	}
@@ -73,7 +73,7 @@ func (s *Server) environmentSet(ctx context.Context, r contracts.APIRequest) (co
 		if err != nil {
 			return contracts.NetworkEnvironmentStatus{}, err
 		}
-		plugins, err := s.environmentPlugins()
+		plugins, err := s.environmentPlugins(ctx, r.WorkspaceID)
 		if err != nil {
 			return contracts.NetworkEnvironmentStatus{}, err
 		}
@@ -83,11 +83,11 @@ func (s *Server) environmentSet(ctx context.Context, r contracts.APIRequest) (co
 	if environment == "" {
 		return contracts.NetworkEnvironmentStatus{}, errors.New("NETWORK_ENVIRONMENT_VALUE_REQUIRED")
 	}
-	plugins, err := s.environmentPlugins()
+	w, err := s.workspace(ctx, r.WorkspaceID)
 	if err != nil {
 		return contracts.NetworkEnvironmentStatus{}, err
 	}
-	w, err := s.workspace(ctx, r.WorkspaceID)
+	plugins, err := s.environmentPlugins(ctx, r.WorkspaceID)
 	if err != nil {
 		return contracts.NetworkEnvironmentStatus{}, err
 	}
@@ -136,7 +136,7 @@ func (s *Server) environmentSet(ctx context.Context, r contracts.APIRequest) (co
 	if err != nil {
 		return contracts.NetworkEnvironmentStatus{}, err
 	}
-	manager := extensions.Manager{Root: s.Store.Root, Kind: "cli"}
+	manager := extensions.Manager{Root: s.Store.Root, Kind: "cli", WorkspaceStore: s.Store}
 	service := &envvars.Service{Store: s.Store}
 	workspaceID := r.WorkspaceID
 	manager.Env = func(ctx context.Context) (map[string]string, error) {

@@ -48,9 +48,10 @@ if before is None:before=source.manifest()
 (OUT/'source-before.json').write_text(json.dumps(before,indent=2)+'\n')
 # Process integration checks share this Mac with SDKs and simulators.
 # Bound package concurrency instead of changing their production deadlines.
-jobs=[('layout',['python3','scripts/check-layout.py'],ROOT,None),('contracts',['python3','contracts/generate.py','--check'],ROOT,None),('go',['sh','-c','go mod tidy -diff && go mod verify && go vet -p=2 ./...'],ROOT/'engine',None),('web',['sh','-c','npm ci --ignore-scripts --no-audit --no-fund && npm run build'],ROOT/'studio',None)]
+jobs=[('layout',['python3','scripts/check-layout.py'],ROOT,None),('contracts',['python3','contracts/generate.py','--check'],ROOT,None),('go-sdk',['sh','-c','GOWORK=off go mod tidy -diff && GOWORK=off go mod verify && GOWORK=off go build ./... && GOWORK=off go vet -p=2 ./...'],ROOT,None),('go-engine',['sh','-c','GOWORK=off go mod tidy -diff && GOWORK=off go mod verify && GOWORK=off go build ./... && GOWORK=off go vet -p=2 ./...'],ROOT/'engine',None),('web',['sh','-c','npm ci --ignore-scripts --no-audit --no-fund && npm run build'],ROOT/'studio',None)]
 with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
  for result in pool.map(lambda job:run(*job),jobs):results.append(result)
+results.append(run('sdk-consumer',['python3','scripts/check-sdk-consumer.py'],ROOT,None))
 if all(x['exitCode']==0 for x in results):
  results.append(run('runtime-binaries-idle',['python3','packaging/local_signing.py','--check-idle','--binaries',str(ROOT/'dist')]))
  if results[-1]['exitCode']==0:

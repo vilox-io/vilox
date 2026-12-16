@@ -66,6 +66,9 @@ func ValidateManifest(manifest Manifest) error {
 	if len(manifest.Entries) == 0 {
 		return invalid("CASE_ENTRIES_REQUIRED", "")
 	}
+	if err := validateDependencies(manifest.Dependencies); err != nil {
+		return err
+	}
 	byPath := map[string]File{}
 	targets := map[string]string{}
 	for _, item := range manifest.Files {

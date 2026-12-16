@@ -16,13 +16,14 @@ import (
 )
 
 func (input Input) WithTarget(source extensions.GitSource) (Input, error) {
-	if source.Kind != string(input.Kind) || source.Publish == "" {
+	kind := string(input.Kind)
+	if !source.Supports(kind) || source.Publish == "" {
 		return Input{}, errors.New("PUBLISH_TARGET_KIND_INVALID")
 	}
 	if !entryIDPattern.MatchString(input.EntryID) {
 		return Input{}, errors.New("PUBLISH_ENTRY_ID_INVALID")
 	}
-	manifestPath := extensions.CatalogManifestPath(source.Kind, source.Directory, input.EntryID)
+	manifestPath := extensions.CatalogManifestPath(kind, source.DirectoryFor(kind), input.EntryID)
 	input.TargetSource = contracts.CatalogSource{
 		SourceID: source.ID, Kind: string(input.Kind), Repository: source.Repository,
 		Branch: source.Ref, ManifestPath: manifestPath, Enabled: true,

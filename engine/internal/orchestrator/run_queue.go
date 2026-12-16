@@ -468,11 +468,7 @@ func (o *Orchestrator) executeDeviceBatch(deviceID string, batch []*queuedCell) 
 		return
 	}
 	started = true
-	commit := state.run.Plan().App.Commit
-	if commit == "" {
-		commit = "master"
-	}
-	o.appCommits.Store(deviceID, commit)
+	o.appCommits.Store(deviceID, state.run.Plan().App.Commit)
 	// Saving a WLAN proxy can replace the wireless HDC connection. Bind the
 	// stream to the resulting connection and release it before proxy restore.
 	var logs BatchLogSession

@@ -26,8 +26,8 @@ import (
 	"github.com/vilox-io/vilox/engine/internal/casepkg"
 	"github.com/vilox-io/vilox/engine/internal/envvars"
 	"github.com/vilox-io/vilox/engine/internal/netplane"
-	"github.com/vilox-io/vilox/engine/internal/protocolsource"
 	"github.com/vilox-io/vilox/engine/internal/providers"
+	"github.com/vilox-io/vilox/engine/internal/resources"
 	"github.com/vilox-io/vilox/engine/internal/rundir"
 	"github.com/vilox-io/vilox/engine/internal/workersup"
 )
@@ -214,12 +214,18 @@ func (o *Orchestrator) StartFiles(ctx context.Context, workspace string, request
 	}
 	commits := request.Commits
 	if !reproduce {
-		commits, err = o.resolveRunCommits(ctx, workspace, RunApp{
-			Platform: app.Platform, Source: app.Source, Build: app.Build,
-			Commit: app.Commit, Path: app.Path,
-		})
-		if err != nil {
-			return "", err
+		commits = map[string]rundir.Commit{}
+		if o.Protocol != nil && (app.Build != "" || app.Commit != "") {
+			resolution, resolveErr := o.Protocol.ResolveBuildSources(ctx, resources.BuildInput{Platform: app.Platform, Source: app.Source, Build: app.Build, Commit: app.Commit, Workspace: workspace})
+			if resolveErr != nil {
+				return "", resolveErr
+			}
+			ctx = resources.WithBuildResolution(ctx, &resolution)
+			for id, sha := range resolution.Commits {
+				if sha != "" && !resolution.Fallback[id] {
+					commits[id] = rundir.Commit{SHA: sha}
+				}
+			}
 		}
 	}
 	var bindings contracts.RunBindings
@@ -236,9 +242,14 @@ func (o *Orchestrator) StartFiles(ctx context.Context, workspace string, request
 		bindings, err = o.resolveRunBindings(ctx, workspace, entries, RunApp{
 			Platform: app.Platform, Source: app.Source, Build: app.Build,
 			Commit: app.Commit, Path: app.Path,
-		}, false)
+		})
 		if err != nil {
 			return "", err
+		}
+		for _, binding := range bindings.Resources {
+			if binding.VersionPolicy == resources.VersionFollowBuild {
+				commits[binding.EntryRef.EntryID] = rundir.Commit{SHA: binding.ResolvedRevision}
+			}
 		}
 	}
 	if err = validateRunBindings(bindings); err != nil {
@@ -389,41 +400,6 @@ func (o *Orchestrator) requireDeviceKind(ctx context.Context, device contracts.D
 		}
 	}
 	return fmt.Errorf("DEVICE_KIND_UNKNOWN: %s %s: %s", device.Platform, device.DebugTarget, detail)
-}
-
-func (o *Orchestrator) resolveRunCommits(ctx context.Context, workspace string, app RunApp) (map[string]rundir.Commit, error) {
-	commits := map[string]rundir.Commit{}
-	resolution := protocolsource.Resolution{Commits: map[string]string{}, Fallback: map[string]bool{}}
-	if o.Protocol == nil {
-		return commits, nil
-	}
-	if app.Platform != "" || app.Source != "" || app.Build != "" || app.Commit != "" {
-		resolved, err := o.Protocol.Resolve(ctx, protocolsource.App{
-			Platform: app.Platform, Source: app.Source, Build: app.Build,
-			Commit: app.Commit, Workspace: workspace,
-		})
-		if err != nil {
-			return nil, err
-		}
-		resolution = resolved
-	}
-	sources, err := o.Protocol.SourcesForWorkspace(ctx, workspace)
-	if err != nil {
-		return nil, err
-	}
-	for _, source := range sources {
-		commit, fallback := resolution.Commits[source.ID], resolution.Fallback[source.ID]
-		if commit == "" {
-			commit, fallback = "master", true
-		}
-		commits[source.ID] = rundir.Commit{SHA: commit, Fallback: fallback}
-	}
-	for id, sha := range resolution.Commits {
-		if _, exists := commits[id]; !exists {
-			commits[id] = rundir.Commit{SHA: sha, Fallback: resolution.Fallback[id]}
-		}
-	}
-	return commits, nil
 }
 
 // DeviceAppCommit returns the build commit selected for one device. It is

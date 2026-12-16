@@ -18,23 +18,26 @@ import (
 )
 
 type Manager struct {
-	Root            string
-	Kind            string
-	WorkspaceStore  *store.Store
-	Env             func(ctx context.Context) (map[string]string, error)
-	CompileProgress func(entryID, phase, detail string)
+	ExpectedPackageDigest string
+	Root                  string
+	Kind                  string
+	WorkspaceStore        *store.Store
+	Env                   func(ctx context.Context) (map[string]string, error)
+	CompileProgress       func(entryID, phase, detail string)
 }
 type registration struct {
-	Version         string                         `json:"version"`
-	Enabled         bool                           `json:"enabled"`
-	Kind            string                         `json:"kind"`
-	Command         string                         `json:"command,omitempty"`
-	PreviousVersion string                         `json:"previousVersion,omitempty"`
-	Versions        map[string]versionRegistration `json:"versions,omitempty"`
-}
-type versionRegistration struct {
+	Version string `json:"version"`
+	Enabled bool   `json:"enabled"`
 	Kind    string `json:"kind"`
 	Command string `json:"command,omitempty"`
+
+	Versions map[string]versionRegistration `json:"versions,omitempty"`
+}
+type versionRegistration struct {
+	SourceDigest  string `json:"sourceDigest,omitempty"`
+	PackageDigest string `json:"packageDigest,omitempty"`
+	Kind          string `json:"kind"`
+	Command       string `json:"command,omitempty"`
 }
 
 func (m Manager) directory() string { return filepath.Join(m.Root, "plugins") }
@@ -66,20 +69,9 @@ func (m Manager) registry() (map[string]registration, error) {
 	if err = json.Unmarshal(b, &values); err != nil {
 		return nil, err
 	}
-	for id, value := range values {
-		if value.Versions == nil {
-			value.Versions = map[string]versionRegistration{}
-		}
-		if _, ok := value.Versions[value.Version]; !ok {
-			value.Versions[value.Version] = versionRegistration{
-				Kind:    value.Kind,
-				Command: value.Command,
-			}
-		}
-		values[id] = value
-	}
 	return values, nil
 }
+
 func (m Manager) save(values map[string]registration) error {
 	b, err := json.MarshalIndent(values, "", "  ")
 	if err != nil {
@@ -117,7 +109,16 @@ func (m Manager) installedVersion(id string, r registration, selected string) (I
 	if manifest.ID != id || manifest.Version != selected || manifest.Kind != v.Kind || manifest.Command != v.Command {
 		return Installed{}, errors.New("PLUGIN_REGISTRY_INVALID")
 	}
-	installed := Installed{Manifest: manifest, Enabled: r.Version == selected && r.Enabled, Directory: dir}
+	if v.PackageDigest == "" {
+		return Installed{}, errors.New("PLUGIN_PACKAGE_UNAVAILABLE")
+	}
+	installed := Installed{
+		Manifest:      manifest,
+		SourceDigest:  v.SourceDigest,
+		PackageDigest: v.PackageDigest,
+		Enabled:       r.Version == selected && r.Enabled,
+		Directory:     dir,
+	}
 	return installed, nil
 }
 
@@ -146,7 +147,15 @@ func (m Manager) List() ([]Installed, error) {
 			if !identifier.MatchString(id) || !version.MatchString(r.Version) || r.Kind != "cli" {
 				return nil, errors.New("PLUGIN_REGISTRY_INVALID")
 			}
-			p = Installed{Manifest: Manifest{ID: id, Name: id, Version: r.Version, Kind: r.Kind, Command: r.Command}, Enabled: r.Enabled, Directory: filepath.Join(m.directory(), "packages", id, r.Version), Problem: err.Error()}
+			v := r.Versions[r.Version]
+			p = Installed{
+				Manifest:      Manifest{ID: id, Name: id, Version: r.Version, Kind: r.Kind, Command: r.Command},
+				SourceDigest:  v.SourceDigest,
+				PackageDigest: v.PackageDigest,
+				Enabled:       r.Enabled,
+				Directory:     filepath.Join(m.directory(), "packages", id, r.Version),
+				Problem:       err.Error(),
+			}
 		}
 		if m.Kind == "" || p.Kind == m.Kind {
 			result = append(result, p)
@@ -159,6 +168,10 @@ func (m Manager) List() ([]Installed, error) {
 // Install accepts an unpacked local package or a ZIP with its manifest at root.
 // Versions are immutable; replacing the active version never rewrites old assets.
 func (m Manager) Install(ctx context.Context, source string, reserved []string) (Installed, error) {
+	return m.install(ctx, source, reserved, "", true)
+}
+
+func (m Manager) install(ctx context.Context, source string, reserved []string, sourceDigest string, activate bool) (Installed, error) {
 	if err := os.MkdirAll(m.directory(), 0700); err != nil {
 		return Installed{}, err
 	}
@@ -194,6 +207,10 @@ func (m Manager) Install(ctx context.Context, source string, reserved []string) 
 			return Installed{}, errors.New("PLUGIN_COMMAND_RESERVED")
 		}
 	}
+	packageDigest, err := packageHash(temp)
+	if err != nil {
+		return Installed{}, err
+	}
 	lock, err := m.lock()
 	if err != nil {
 		return Installed{}, err
@@ -203,14 +220,41 @@ func (m Manager) Install(ctx context.Context, source string, reserved []string) 
 	if err != nil {
 		return Installed{}, err
 	}
+	if current, ok := values[p.ID]; ok {
+		if existing, exists := current.Versions[p.Version]; exists {
+			if existing.PackageDigest == "" {
+				return Installed{}, fmt.Errorf("PLUGIN_PACKAGE_UNAVAILABLE: %s@%s: %w", p.ID, p.Version, errors.New("PLUGIN_PACKAGE_UNAVAILABLE"))
+			}
+			if existing.PackageDigest != packageDigest {
+				return Installed{}, errors.New("PLUGIN_VERSION_CONTENT_CONFLICT")
+			}
+			installed, err := m.installedVersion(p.ID, current, p.Version)
+			if err != nil {
+				return Installed{}, fmt.Errorf("PLUGIN_PACKAGE_UNAVAILABLE: %s@%s: %w", p.ID, p.Version, err)
+			}
+			if err := verifyPackageIntegrity(installed.Directory, installed.PackageDigest); err != nil {
+				return Installed{}, err
+			}
+			if activate && !installed.Enabled {
+				current.Version, current.Enabled = p.Version, true
+				current.Kind, current.Command = p.Kind, p.Command
+				values[p.ID] = current
+				if err := m.save(values); err != nil {
+					return Installed{}, err
+				}
+				installed.Enabled = true
+			}
+			return installed, nil
+		}
+	}
 	contributions := []Installed{{Manifest: p}}
 	for id, r := range values {
-		for installedVersion := range r.Versions {
+		for installedVersion, metadata := range r.Versions {
+			if id == p.ID || metadata.Command != p.Command {
+				continue
+			}
 			installed, err := m.installedVersion(id, r, installedVersion)
 			if err != nil {
-				if id == p.ID && installedVersion == p.Version {
-					continue
-				}
 				return Installed{}, fmt.Errorf("PLUGIN_PACKAGE_UNAVAILABLE: %s@%s: %w", id, installedVersion, err)
 			}
 			if id != p.ID && p.Kind == "cli" && installed.Command == p.Command {
@@ -235,23 +279,33 @@ func (m Manager) Install(ctx context.Context, source string, reserved []string) 
 	if err = os.Rename(temp, destination); err != nil {
 		return Installed{}, err
 	}
-	if err = writePackageHash(destination); err != nil {
-		return Installed{}, errors.Join(err, os.RemoveAll(destination))
-	}
 	current := values[p.ID]
 	if current.Versions == nil {
 		current.Versions = map[string]versionRegistration{}
 	}
-	current.Version = p.Version
-	current.Enabled = true
-	current.Kind = p.Kind
-	current.Command = p.Command
-	current.Versions[p.Version] = versionRegistration{Kind: p.Kind, Command: p.Command}
+	// Catalog installs stage immutable packages. Only an explicit global
+	// install may switch the version used outside the target workspace.
+	if activate || current.Version == "" {
+		current.Version, current.Enabled = p.Version, activate
+		current.Kind, current.Command = p.Kind, p.Command
+	}
+	current.Versions[p.Version] = versionRegistration{
+		SourceDigest:  sourceDigest,
+		PackageDigest: packageDigest,
+		Kind:          p.Kind,
+		Command:       p.Command,
+	}
 	values[p.ID] = current
 	if err = m.save(values); err != nil {
 		return Installed{}, errors.Join(err, os.RemoveAll(destination))
 	}
-	return Installed{Manifest: p, Enabled: true, Directory: destination}, nil
+	return Installed{
+		Manifest:      p,
+		SourceDigest:  sourceDigest,
+		PackageDigest: packageDigest,
+		Enabled:       activate,
+		Directory:     destination,
+	}, nil
 }
 
 func (m Manager) Enable(id string, enabled bool) (Installed, error) {
@@ -343,6 +397,9 @@ func (m Manager) acquireVersion(id, selected string, activeOnly bool) (Installed
 	if err != nil {
 		return Installed{}, nil, errors.New("PLUGIN_PACKAGE_UNAVAILABLE")
 	}
+	if m.ExpectedPackageDigest != "" && p.PackageDigest != m.ExpectedPackageDigest {
+		return Installed{}, nil, errors.New("PLUGIN_PACKAGE_DIGEST_MISMATCH")
+	}
 	if !ProtocolCompatible(contracts.ProtocolVersion, p.MinProtocol) {
 		return Installed{}, nil, errors.New("PLUGIN_PROTOCOL_INCOMPATIBLE")
 	}
@@ -352,6 +409,10 @@ func (m Manager) acquireVersion(id, selected string, activeOnly bool) (Installed
 	}
 	if err = syscall.Flock(int(f.Fd()), syscall.LOCK_SH); err != nil {
 		f.Close()
+		return Installed{}, nil, err
+	}
+	if err = verifyPackageIntegrity(p.Directory, p.PackageDigest); err != nil {
+		unlock(f)
 		return Installed{}, nil, err
 	}
 	return p, func() { unlock(f) }, nil
@@ -378,6 +439,9 @@ func (m Manager) Remove(id string) error {
 	}
 	if m.Kind != "" && r.Kind != m.Kind {
 		return errors.New("PLUGIN_KIND_NOT_ALLOWED")
+	}
+	if err := m.checkPluginReferences(context.Background(), id); err != nil {
+		return err
 	}
 	parent := filepath.Join(m.directory(), "packages", id)
 	versions, err := os.ReadDir(parent)

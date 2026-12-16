@@ -1,6 +1,7 @@
 package extensions
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
@@ -20,11 +21,18 @@ type Settings struct {
 	Values []SettingValue `json:"values"`
 }
 
-func (m Manager) declaredPlugin(id string) (Installed, error) {
+func (m Manager) ListForScope(ctx context.Context, workspaceID string) ([]Installed, error) {
+	if workspaceID != "" {
+		return m.WorkspacePlugins(ctx, workspaceID)
+	}
+	return m.List()
+}
+
+func (m Manager) declaredPlugin(ctx context.Context, workspaceID, id string) (Installed, error) {
 	if !identifier.MatchString(id) {
 		return Installed{}, errors.New("PLUGIN_NOT_FOUND")
 	}
-	plugins, err := m.List()
+	plugins, err := m.ListForScope(ctx, workspaceID)
 	if err != nil {
 		return Installed{}, err
 	}
@@ -42,8 +50,8 @@ func (m Manager) declaredPlugin(id string) (Installed, error) {
 
 // ReadSettings reports which declared settings are set. Secret values are
 // never returned. Plugins without declared settings have no readable status.
-func (m Manager) ReadSettings(id string) (Settings, error) {
-	plugin, err := m.declaredPlugin(id)
+func (m Manager) ReadSettings(ctx context.Context, workspaceID, id string) (Settings, error) {
+	plugin, err := m.declaredPlugin(ctx, workspaceID, id)
 	if err != nil {
 		return Settings{}, err
 	}
@@ -64,8 +72,8 @@ func (m Manager) ReadSettings(id string) (Settings, error) {
 // SetSettings merges declared settings into the plugin's own config file and
 // preserves keys the manifest does not declare, such as connection blocks the
 // plugin itself reads.
-func (m Manager) SetSettings(id string, values map[string]string) (Settings, error) {
-	plugin, err := m.declaredPlugin(id)
+func (m Manager) SetSettings(ctx context.Context, workspaceID, id string, values map[string]string) (Settings, error) {
+	plugin, err := m.declaredPlugin(ctx, workspaceID, id)
 	if err != nil {
 		return Settings{}, err
 	}
@@ -104,6 +112,33 @@ func (m Manager) SetSettings(id string, values map[string]string) (Settings, err
 		return Settings{}, err
 	}
 	return settingValues(plugin.Settings, stored), nil
+}
+
+func checkRequiredSettings(plugin Installed) error {
+	if plugin.Requires == nil {
+		return nil
+	}
+	var stored map[string]json.RawMessage
+	for _, setting := range plugin.Requires.Settings {
+		if !setting.Required {
+			continue
+		}
+		if stored == nil {
+			path, err := pluginSettingsPath(plugin)
+			if err != nil {
+				return err
+			}
+			stored, err = readSettingsFile(path)
+			if err != nil {
+				return err
+			}
+		}
+		var value string
+		if json.Unmarshal(stored[setting.Key], &value) != nil || value == "" {
+			return errors.New("PLUGIN_REQUIRES_SETTING_MISSING: " + setting.Key)
+		}
+	}
+	return nil
 }
 
 func pluginSettingsPath(plugin Installed) (string, error) {

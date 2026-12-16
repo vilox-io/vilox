@@ -3,6 +3,8 @@ package resources
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -18,24 +20,45 @@ type gitCache struct {
 	mutex sync.Mutex
 }
 
-func (cache *gitCache) resolveTrack(ctx context.Context, key, remote, directory string) (string, error) {
+func (cache *gitCache) resolveTrack(ctx context.Context, reference Reference) (string, error) {
 	cache.mutex.Lock()
 	defer cache.mutex.Unlock()
-	branch, err := cache.defaultBranch(ctx, remote)
+	remote, branch := reference.Repository, reference.Branch
+	if branch == "" {
+		var err error
+		branch, err = cache.defaultBranch(ctx, remote)
+		if err != nil {
+			return "", err
+		}
+	}
+	key := gitRemoteKey(remote)
+	revision, err := cache.resolveBranchHeadLocked(ctx, key, remote, branch)
 	if err != nil {
 		return "", err
 	}
-	return cache.resolveBranchLocked(ctx, key, remote, branch, directory)
+	return cache.resolveBranchDirectoryLocked(ctx, key, revision, reference.Directory)
 }
 
-func (cache *gitCache) resolveBranch(ctx context.Context, key, remote, branch, directory string) (string, error) {
+func (cache *gitCache) resolveDefaultBranch(ctx context.Context, remote string) (string, error) {
 	cache.mutex.Lock()
 	defer cache.mutex.Unlock()
-	return cache.resolveBranchLocked(ctx, key, remote, branch, directory)
+	return cache.defaultBranch(ctx, remote)
 }
 
-func (cache *gitCache) resolveBranchLocked(ctx context.Context, key, remote, branch, directory string) (string, error) {
-	if branch == "" || strings.HasPrefix(branch, "-") || strings.ContainsAny(branch, " \t\x00\r\n") {
+func (cache *gitCache) resolveBranchHead(ctx context.Context, remote, branch string) (string, error) {
+	cache.mutex.Lock()
+	defer cache.mutex.Unlock()
+	return cache.resolveBranchHeadLocked(ctx, gitRemoteKey(remote), remote, branch)
+}
+
+func (cache *gitCache) resolveBranchDirectory(ctx context.Context, remote, revision, directory string) (string, error) {
+	cache.mutex.Lock()
+	defer cache.mutex.Unlock()
+	return cache.resolveBranchDirectoryLocked(ctx, gitRemoteKey(remote), revision, directory)
+}
+
+func (cache *gitCache) resolveBranchHeadLocked(ctx context.Context, key, remote, branch string) (string, error) {
+	if !validBranchName(branch) {
 		return "", errors.New("RESOURCE_BRANCH_INVALID")
 	}
 	output, err := cache.git(ctx, "", "ls-remote", "--", remote, "refs/heads/"+branch)
@@ -50,8 +73,18 @@ func (cache *gitCache) resolveBranchLocked(ctx context.Context, key, remote, bra
 	if _, err := cache.ensureRevision(ctx, key, remote, revision); err != nil {
 		return "", err
 	}
+	return revision, nil
+}
+
+func (cache *gitCache) resolveBranchDirectoryLocked(ctx context.Context, key, revision, directory string) (string, error) {
+	if !resourceCommitPattern.MatchString(revision) {
+		return "", errors.New("RESOURCE_REVISION_INVALID")
+	}
 	if directory == "" {
 		return revision, nil
+	}
+	if !validRelativePath(directory) {
+		return "", errors.New("RESOURCE_DIRECTORY_INVALID")
 	}
 	repo, err := cache.repository(key)
 	if err != nil {
@@ -125,10 +158,33 @@ func (cache *gitCache) checkout(ctx context.Context, key, remote, revision strin
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return "", err
 	}
-	if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
+	parent := filepath.Dir(target)
+	if err := os.MkdirAll(parent, 0o700); err != nil {
 		return "", err
 	}
-	if _, err := cache.git(ctx, repo, "worktree", "add", "--detach", target, resolved); err != nil {
+	stage, err := os.MkdirTemp(parent, ".checkout-")
+	if err != nil {
+		return "", err
+	}
+	defer os.RemoveAll(stage)
+	if _, err := cache.git(ctx, "", "clone", "--local", "--no-checkout", "--", repo, stage); err != nil {
+		return "", fmt.Errorf("RESOURCE_CHECKOUT_FAILED: %w", err)
+	}
+	if _, err := cache.git(ctx, stage, "remote", "set-url", "origin", remote); err != nil {
+		return "", fmt.Errorf("RESOURCE_CHECKOUT_FAILED: %w", err)
+	}
+	for _, setting := range [][2]string{
+		{"remote.origin.promisor", "true"},
+		{"remote.origin.partialclonefilter", "blob:none"},
+	} {
+		if _, err := cache.git(ctx, stage, "config", setting[0], setting[1]); err != nil {
+			return "", fmt.Errorf("RESOURCE_CHECKOUT_FAILED: %w", err)
+		}
+	}
+	if _, err := cache.git(ctx, stage, "checkout", "--detach", resolved); err != nil {
+		return "", fmt.Errorf("RESOURCE_CHECKOUT_FAILED: %w", err)
+	}
+	if err := os.Rename(stage, target); err != nil {
 		return "", fmt.Errorf("RESOURCE_CHECKOUT_FAILED: %w", err)
 	}
 	return target, nil
@@ -167,13 +223,22 @@ func (cache *gitCache) defaultBranch(ctx context.Context, remote string) (string
 		fields := strings.Fields(line)
 		if len(fields) == 3 && fields[0] == "ref:" && fields[2] == "HEAD" && strings.HasPrefix(fields[1], "refs/heads/") {
 			branch := strings.TrimPrefix(fields[1], "refs/heads/")
-			if branch == "" || strings.HasPrefix(branch, "-") || strings.ContainsAny(branch, " \t\x00\r\n") {
+			if !validBranchName(branch) {
 				return "", errors.New("RESOURCE_DEFAULT_BRANCH_UNAVAILABLE")
 			}
 			return branch, nil
 		}
 	}
 	return "", errors.New("RESOURCE_DEFAULT_BRANCH_UNAVAILABLE")
+}
+
+func gitRemoteKey(remote string) string {
+	return "remote-" + sha256Hex(remote)
+}
+
+func sha256Hex(value string) string {
+	digest := sha256.Sum256([]byte(value))
+	return hex.EncodeToString(digest[:])
 }
 
 func (cache *gitCache) ensureRevision(ctx context.Context, key, remote, revision string) (string, error) {

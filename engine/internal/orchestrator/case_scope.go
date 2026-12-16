@@ -429,8 +429,6 @@ func (o *Orchestrator) ExecuteRecordingPrefix(ctx context.Context, workspace, or
 	}
 	defer release()
 	defer o.clearRunObservation(deviceID)
-	o.appCommits.Store(deviceID, "master")
-	defer o.appCommits.Delete(deviceID)
 	if err := run.Begin(); err != nil {
 		return err
 	}

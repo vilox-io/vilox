@@ -127,7 +127,7 @@ func validateRuleShapes(ctx context.Context, rules []Rule) error {
 			names := map[string]bool{}
 			for key, values := range rule.RequestHeaderOverrides {
 				lower := strings.ToLower(key)
-				if !httpguts.ValidHeaderFieldName(key) || BlockedRequestHeaders[lower] || strings.HasPrefix(lower, "proxy-") {
+				if !ValidRequestHeaderOverrideName(key) {
 					return errors.New("invalid request header override name")
 				}
 				if names[lower] {

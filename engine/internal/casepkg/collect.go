@@ -11,8 +11,6 @@ import (
 	"slices"
 	"sort"
 	"strings"
-
-	"github.com/vilox-io/vilox/engine/contracts"
 )
 
 var (
@@ -271,7 +269,7 @@ func Collect(request CollectRequest) (Collection, error) {
 	})
 	collection := Collection{
 		ID: request.ID, App: app, Entries: entries,
-		Dependencies: append([]contracts.CatalogEntryRef(nil), request.Dependencies...),
+		Dependencies: cloneDependencies(request.Dependencies),
 		Files:        files, AuthorConfirmations: confirmations,
 	}
 	if err := ValidateManifest(collection.Manifest()); err != nil {

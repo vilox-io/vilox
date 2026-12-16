@@ -1594,6 +1594,10 @@
           "type": "string",
           "minLength": 1
         },
+        "stream": {
+          "type": "boolean",
+          "description": "Deliver captured HTTP bodies as ordered JSONL frames to the declared stream command."
+        },
         "decoderId": {
           "type": "string",
           "minLength": 1
@@ -5474,6 +5478,53 @@
               "entry": {
                 "$ref": "#/$defs/CatalogEntryRef"
               },
+              "requirement": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "sourceId": {
+                    "type": "string"
+                  },
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "case",
+                      "plugin",
+                      "resource"
+                    ]
+                  },
+                  "actions": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "version": {
+                    "type": "string"
+                  },
+                  "as": {
+                    "type": "string"
+                  },
+                  "policy": {
+                    "type": "string",
+                    "enum": [
+                      "fixed",
+                      "track-branch",
+                      "follow-build"
+                    ]
+                  },
+                  "revision": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "kind"
+                ],
+                "additionalProperties": false
+              },
               "versionConstraint": {
                 "type": "string"
               },
@@ -5515,7 +5566,7 @@
     },
     "CatalogEntryRef": {
       "type": "object",
-      "description": "Stable identity of one catalog entry. sourceId, kind, entryId and revision identify it; displayName and version are presentation fields. For publish actions on workspace-local content, sourceId and revision may be empty: the entry does not exist upstream yet.",
+      "description": "Source, kind and entry ID identify a catalog entry. Revision pins its selected content. For publish actions on workspace-local content, sourceId and revision may be empty: the entry does not exist upstream yet.",
       "properties": {
         "sourceId": {
           "type": "string"
@@ -5536,6 +5587,10 @@
         "revision": {
           "type": "string",
           "description": "Exact commit or immutable artifact digest."
+        },
+        "packageDigest": {
+          "type": "string",
+          "description": "Installed plugin artifact digest captured by the host when selecting a version."
         },
         "displayName": {
           "type": "string"
@@ -5696,6 +5751,7 @@
         "kind": {
           "type": "string",
           "enum": [
+            "repository",
             "plugin",
             "case",
             "resource"
@@ -5712,7 +5768,7 @@
         },
         "directory": {
           "type": "string",
-          "description": "Directory inside the repository that holds the catalog entries. Entry manifests live at <directory>/<entryId>/<manifest>."
+          "description": "Root directory of the catalog or its single-kind entries."
         },
         "publish": {
           "type": "string",
@@ -6111,6 +6167,32 @@
         "status",
         "checkedAt",
         "basis"
+      ],
+      "additionalProperties": false
+    },
+    "DeviceEndpoint": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9]*(?:[.-][a-z0-9]+)*$"
+        },
+        "protocol": {
+          "type": "string",
+          "enum": [
+            "tcp"
+          ]
+        },
+        "port": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535
+        }
+      },
+      "required": [
+        "name",
+        "protocol",
+        "port"
       ],
       "additionalProperties": false
     },
@@ -14604,6 +14686,13 @@
           "description": "JSON schema of the action output object.",
           "additionalProperties": true
         },
+        "deviceEndpoints": {
+          "type": "array",
+          "description": "Device TCP services provided only for the lifetime of this action.",
+          "items": {
+            "$ref": "#/$defs/DeviceEndpoint"
+          }
+        },
         "resourceInputs": {
           "type": "array",
           "description": "Optional named resources resolved by the Engine for this action.",
@@ -20096,16 +20185,17 @@
           "sourceId": {
             "type": "string",
             "minLength": 1,
-            "description": "Stable identifier for this source. Reusing an existing id replaces that source's configuration."
+            "description": "Stable identifier. Defaults to the repository name."
           },
           "kind": {
             "type": "string",
             "enum": [
+              "repository",
               "plugin",
               "case",
               "resource"
             ],
-            "description": "Entry kind this source catalogs."
+            "description": "Default repository scans plugins, cases and assets together. Specify a single kind for a dedicated directory."
           },
           "repository": {
             "type": "string",
@@ -20115,7 +20205,7 @@
           "ref": {
             "type": "string",
             "minLength": 1,
-            "description": "Branch or ref to track."
+            "description": "Branch or ref to track. Defaults to main."
           },
           "name": {
             "type": "string",
@@ -20123,7 +20213,7 @@
           },
           "directory": {
             "type": "string",
-            "description": "Directory inside the repository that holds entries. Defaults to plugins/cases/assets by kind."
+            "description": "Repository root for discovery, or the directory containing entries for a single kind."
           },
           "publish": {
             "type": "string",
@@ -20135,10 +20225,7 @@
           }
         },
         "required": [
-          "sourceId",
-          "kind",
-          "repository",
-          "ref"
+          "repository"
         ],
         "additionalProperties": false
       },
@@ -20272,21 +20359,20 @@
           },
           "revision": {
             "type": "string",
-            "description": "Exact commit or immutable artifact digest."
+            "description": "Reject the request when the current catalog revision differs."
           }
         },
         "required": [
           "sourceId",
           "kind",
-          "entryId",
-          "revision"
+          "entryId"
         ],
         "additionalProperties": false
       },
       "workspace": "optional",
       "cli": "catalog get",
       "mcp": "vilox_catalog",
-      "description": "Read complete details for one exact catalog entry.",
+      "description": "Read the current catalog entry, optionally checking its revision.",
       "mcpPolicy": "view",
       "result": {
         "$ref": "#/$defs/CatalogEntryDetail"
@@ -20424,10 +20510,10 @@
         "required": [],
         "additionalProperties": false
       },
-      "workspace": "required",
+      "workspace": "optional",
       "cli": "catalog check",
       "mcp": "vilox_catalog",
-      "description": "Check installed catalog entries against their sources and report current, update, unreadable or removed with a reason.",
+      "description": "Refresh catalog sources. With a workspace, compare installed entries and report current, update, unreadable or removed with a reason.",
       "mcpPolicy": "view",
       "result": {
         "type": "array",
@@ -20585,6 +20671,14 @@
           "action": {
             "type": "string",
             "description": "Action ID declared in the plugin manifest actions contract, such as build.list."
+          },
+          "deviceId": {
+            "type": "string",
+            "description": "Live workspace device for a device-scoped action."
+          },
+          "appId": {
+            "type": "string",
+            "description": "Declared workspace application for a device-scoped action."
           },
           "input": {
             "type": "object",

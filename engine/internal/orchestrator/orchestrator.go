@@ -7,6 +7,7 @@ import (
 
 	"github.com/vilox-io/vilox/engine/contracts"
 	"github.com/vilox-io/vilox/engine/internal/authority"
+	"github.com/vilox-io/vilox/engine/internal/deviceendpoint"
 	"github.com/vilox-io/vilox/engine/internal/evidence"
 	"github.com/vilox-io/vilox/engine/internal/model"
 	"github.com/vilox-io/vilox/engine/internal/netplane"
@@ -25,6 +26,7 @@ type Orchestrator struct {
 	Workers        *workersup.Supervisor
 	Model          *model.Gateway
 	Providers      map[string]providers.Provider
+	Endpoints      *deviceendpoint.Manager
 	Protocol       *protocolsource.Manager
 	WebViews       *webview.Manager
 	RuntimeVersion string

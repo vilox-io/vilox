@@ -163,6 +163,9 @@ func buildLocalPlugin(ctx context.Context, root string) error {
 	command.Env = envvars.Merge(envvars.StripInternal(os.Environ()), map[string]string{
 		"CGO_ENABLED": "0",
 		"GOFLAGS":     "-mod=vendor",
+		"GOPROXY":     "off",
+		"GOTOOLCHAIN": "local",
+		"GOWORK":      "off",
 	}, nil)
 	command.Stderr = &stderr
 	err = command.Run()

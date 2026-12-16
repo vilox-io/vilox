@@ -13,14 +13,72 @@ obsolete = (
     'package.json', 'package-lock.json', 'electron-builder.yml', 'studio/src-tauri/Cargo.toml',
     'electron-builder.release.cjs', 'tsconfig.json', 'tsconfig.web.json', 'vite.config.ts',
 )
+
+
+def parse_go_mod(path):
+    module, requires, replaces, block = None, set(), [], None
+    for raw in path.read_text().splitlines():
+        line = raw.split('//', 1)[0].strip()
+        if not line:
+            continue
+        if block:
+            if line == ')':
+                block = None
+                continue
+            values = line.split()
+            if block == 'require' and len(values) >= 2:
+                requires.add((values[0], values[1]))
+            elif block == 'replace' and '=>' in values:
+                replaces.append(values)
+            continue
+        if line in ('require (', 'replace ('):
+            block = line.split()[0]
+        elif line.startswith('module '):
+            module = line.split()[1]
+        elif line.startswith('require '):
+            values = line.split()[1:]
+            if len(values) >= 2:
+                requires.add((values[0], values[1]))
+        elif line.startswith('replace '):
+            replaces.append(line.split()[1:])
+    return module, requires, replaces
+
+
+def parse_replace(tokens):
+    if '=>' not in tokens:
+        return None
+    cut = tokens.index('=>')
+    old, new = tokens[:cut], tokens[cut + 1:]
+    if len(old) not in (1, 2) or len(new) not in (1, 2):
+        return None
+    return old[0], old[1] if len(old) == 2 else '', new[0], new[1] if len(new) == 2 else ''
+
+
 errors = [f'obsolete build entry remains: {name}' for name in obsolete if (ROOT / name).exists()]
 if (ROOT / 'engine/cmd/viloxd').exists():
     errors.append('obsolete Engine command remains: engine/cmd/viloxd')
-required = ('contracts/schema.json', 'engine/go.mod', 'engine/cmd/vilox/main.go',
+required = ('contracts/schema.json', 'go.mod', 'go.sum', 'engine/go.mod', 'engine/go.sum',
+            'engine/cmd/vilox/main.go',
             'engine/cmd/vilox-engine/main.go', 'worker/package-lock.json',
             'studio/package-lock.json', 'studio/index.html', 'packaging/plugin.py',
             'device/ios/Vilox.xcodeproj/project.pbxproj')
 errors += [f'missing build source: {name}' for name in required if not (ROOT / name).is_file()]
+sdk = ROOT / 'sdk'
+if not sdk.is_dir() or not any(sdk.rglob('*.go')):
+    errors.append('missing SDK Go source under sdk/')
+if sdk.is_dir() and any(sdk.rglob('go.mod')):
+    errors.append('sdk/ must stay part of the root Go module, not a nested module')
+if (ROOT / 'go.mod').is_file():
+    if parse_go_mod(ROOT / 'go.mod')[0] != 'github.com/vilox-io/vilox':
+        errors.append('root go.mod module must be github.com/vilox-io/vilox')
+if (ROOT / 'engine/go.mod').is_file():
+    engine_module, engine_requires, engine_replaces = parse_go_mod(ROOT / 'engine/go.mod')
+    if engine_module != 'github.com/vilox-io/vilox/engine':
+        errors.append('engine/go.mod module must be github.com/vilox-io/vilox/engine')
+    if ('github.com/vilox-io/vilox', 'v0.0.0') not in engine_requires:
+        errors.append('engine/go.mod must require github.com/vilox-io/vilox v0.0.0')
+    if ('github.com/vilox-io/vilox', '', '..', '') not in [parse_replace(value) for value in engine_replaces]:
+        errors.append('engine/go.mod must replace github.com/vilox-io/vilox => ..')
 
 
 def load(name):

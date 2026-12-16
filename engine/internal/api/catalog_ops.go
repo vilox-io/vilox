@@ -5,7 +5,9 @@ import (
 	"errors"
 
 	"github.com/vilox-io/vilox/engine/contracts"
+	"github.com/vilox-io/vilox/engine/internal/envvars"
 	"github.com/vilox-io/vilox/engine/internal/extensions"
+	"github.com/vilox-io/vilox/engine/internal/resources"
 )
 
 // catalogOperation dispatches catalog.* methods. list/get/check are served by
@@ -40,72 +42,55 @@ func (s *Server) catalogOperation(ctx context.Context, r contracts.APIRequest) (
 	}
 }
 
-// workspaceCatalogInput resolves requested plan items into the package input
-// the workspace planner needs: which already-published package provides each
-// entry, the plugin ID it installs as, and the target version. Entries that
-// cannot be resolved surface as missing-permission or conflict entries in the
-// resulting plan rather than failing the whole plan.
-func (s *Server) workspaceCatalogInput(ctx context.Context, workspace string, requested contracts.CatalogPlan) (extensions.WorkspaceCatalogInput, error) {
+func (s *Server) workspaceCatalogInput(ctx context.Context, workspace string, requested *contracts.CatalogPlan, applying bool) (extensions.WorkspaceCatalogInput, error) {
 	catalog, err := s.catalog(ctx)
 	if err != nil {
 		return extensions.WorkspaceCatalogInput{}, err
 	}
-	input := extensions.WorkspaceCatalogInput{}
-	for _, item := range requested.Items {
-		if item.Action == "publish" || item.Action == "remove" {
-			continue
-		}
-		if !s.CatalogSources.visible(workspace, item.Entry.Kind, item.Entry.SourceID) {
+	manager := extensions.Manager{Root: s.Store.Root, WorkspaceStore: s.Store}
+	manager.Env = func(ctx context.Context) (map[string]string, error) {
+		return (&envvars.Service{Store: s.Store}).Resolve(ctx, workspace)
+	}
+	input, err := manager.ResolveDependencies(ctx, workspace, catalog, requested, applying)
+	if err != nil {
+		return extensions.WorkspaceCatalogInput{}, err
+	}
+	for _, pkg := range input.Packages {
+		if !s.CatalogSources.visible(workspace, pkg.Entry.Kind, pkg.Entry.SourceID) {
 			return extensions.WorkspaceCatalogInput{}, errors.New("CATALOG_WORKSPACE_CASE_SOURCE_MISMATCH")
-		}
-		for _, entry := range catalog.Entries {
-			if entry.SourceID == item.Entry.SourceID && entry.Kind == item.Entry.Kind && entry.EntryID == item.Entry.EntryID {
-				value := extensions.WorkspaceCatalogPackage{
-					Entry:    item.Entry,
-					PluginID: entry.EntryID,
-					Version:  entry.Version,
-					Digest:   entry.Revision,
-				}
-				for _, variant := range entry.Variants {
-					if variant.Host == extensions.CatalogHostVilox && variant.Digest != "" {
-						value.Digest = variant.Digest
-						break
-					}
-				}
-				if entry.Kind == "case" || entry.Kind == "plugin" {
-					value.Source = entry.PackageRoot
-				}
-				input.Packages = append(input.Packages, value)
-				break
-			}
 		}
 	}
 	return input, nil
 }
 
-func (s *Server) catalogPlan(ctx context.Context, r contracts.APIRequest) (any, error) {
-	x := r.Params
-	var requested contracts.CatalogPlan
-	if raw := x["plan"]; raw != nil {
-		var derr error
-		requested, derr = decodeParams[contracts.CatalogPlan](raw)
-		if derr != nil {
-			return nil, derr
-		}
-	} else {
-		// Allow a bare items/bindings payload as the plan itself.
-		var derr error
-		requested, derr = decodeParams[contracts.CatalogPlan](x)
-		if derr != nil {
-			return nil, derr
-		}
+func requestedCatalogPlan(params map[string]any) (contracts.CatalogPlan, error) {
+	if raw := params["plan"]; raw != nil {
+		return decodeParams[contracts.CatalogPlan](raw)
 	}
-	input, err := s.workspaceCatalogInput(ctx, r.WorkspaceID, requested)
+	return decodeParams[contracts.CatalogPlan](params)
+}
+
+func (s *Server) catalogPlan(ctx context.Context, r contracts.APIRequest) (any, error) {
+	requested, err := requestedCatalogPlan(r.Params)
 	if err != nil {
 		return nil, err
 	}
+	input, err := s.workspaceCatalogInput(ctx, r.WorkspaceID, &requested, false)
+	if err != nil {
+		return nil, err
+	}
+	if len(requested.Bindings) > 0 && s.Resources == nil {
+		return nil, errors.New("RESOURCE_MANAGER_UNAVAILABLE")
+	}
+	for i, binding := range requested.Bindings {
+		preview, err := s.Resources.PreviewMount(ctx, r.WorkspaceID, binding)
+		if err != nil {
+			return nil, err
+		}
+		requested.Bindings[i] = preview.Binding
+	}
 	m := extensions.Manager{Root: s.Store.Root, WorkspaceStore: s.Store}
-	plan, err := m.CatalogPlan(ctx, r.WorkspaceID, requested, input)
+	plan, err := m.CatalogPlan(ctx, requested, input)
 	if err != nil {
 		return nil, err
 	}
@@ -126,22 +111,11 @@ func (s *Server) catalogPlan(ctx context.Context, r contracts.APIRequest) (any, 
 }
 
 func (s *Server) catalogApply(ctx context.Context, r contracts.APIRequest) (any, error) {
-	x := r.Params
-	var requested contracts.CatalogPlan
-	if raw := x["plan"]; raw != nil {
-		var derr error
-		requested, derr = decodeParams[contracts.CatalogPlan](raw)
-		if derr != nil {
-			return nil, derr
-		}
-	} else {
-		var derr error
-		requested, derr = decodeParams[contracts.CatalogPlan](x)
-		if derr != nil {
-			return nil, derr
-		}
+	requested, err := requestedCatalogPlan(r.Params)
+	if err != nil {
+		return nil, err
 	}
-	input, err := s.workspaceCatalogInput(ctx, r.WorkspaceID, requested)
+	input, err := s.workspaceCatalogInput(ctx, r.WorkspaceID, &requested, true)
 	if err != nil {
 		return nil, err
 	}
@@ -155,19 +129,31 @@ func (s *Server) catalogApply(ctx context.Context, r contracts.APIRequest) (any,
 			"type": "catalog.install.progress", "workspaceId": r.WorkspaceID, "entryId": entryID, "phase": phase, "detail": detail,
 		})
 	}
-	if len(requested.Bindings) > 0 {
-		if s.Resources == nil {
-			return nil, errors.New("RESOURCE_MANAGER_UNAVAILABLE")
-		}
-		for index, binding := range requested.Bindings {
-			mounted, err := s.Resources.Mount(ctx, r.WorkspaceID, binding)
-			if err != nil {
-				return nil, err
-			}
-			requested.Bindings[index] = mounted.Binding
+	var mounts []resources.Mount
+	var removed []contracts.CatalogEntryRef
+	for _, item := range requested.Items {
+		if item.Action == "remove" && item.Entry.Kind == "resource" {
+			removed = append(removed, item.Entry)
 		}
 	}
-	plan, err := m.CatalogApply(ctx, r.WorkspaceID, requested, input.Packages)
+	if (len(requested.Bindings) > 0 || len(removed) > 0) && s.Resources == nil {
+		return nil, errors.New("RESOURCE_MANAGER_UNAVAILABLE")
+	}
+	for i, binding := range requested.Bindings {
+		mounted, err := s.Resources.PrepareMount(ctx, r.WorkspaceID, binding)
+		if err != nil {
+			return nil, err
+		}
+		requested.Bindings[i] = mounted.Binding
+		mounts = append(mounts, mounted)
+	}
+	applyResources := func(commit func() error) error {
+		if len(mounts) == 0 && len(removed) == 0 {
+			return commit()
+		}
+		return s.Resources.ApplyBindings(r.WorkspaceID, mounts, removed, commit)
+	}
+	plan, err := m.CatalogApply(ctx, requested, input, applyResources)
 	if err != nil {
 		return nil, err
 	}

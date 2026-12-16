@@ -19,8 +19,10 @@ jobs:
           python-version: '3.13'
       - uses: actions/setup-go@v6
         with:
-          go-version-file: engine/go.mod
-          cache-dependency-path: engine/go.sum
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            engine/go.sum
       - uses: actions/setup-node@v6
         with:
           node-version: 24
@@ -30,8 +32,25 @@ jobs:
             studio/package-lock.json
       - run: python3 scripts/check-layout.py
       - run: python3 contracts/generate.py --check
-      - run: go build ./... && go vet ./...
+      - name: Check SDK module
+        env:
+          GOWORK: off
+        run: |
+          go mod tidy -diff
+          go mod verify
+          go build ./...
+          go vet ./...
+      - name: Check Engine module
+        env:
+          GOWORK: off
         working-directory: engine
+        run: |
+          go mod tidy -diff
+          go mod verify
+          go build ./...
+          go vet ./...
+      - name: Check independent SDK consumption
+        run: python3 scripts/check-sdk-consumer.py
       - run: npm ci && npm run -s check
         working-directory: worker
       - run: npm ci && npm run -s build

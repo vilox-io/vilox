@@ -16,6 +16,7 @@ import (
 	"github.com/vilox-io/vilox/engine/internal/api"
 	"github.com/vilox-io/vilox/engine/internal/authority"
 	"github.com/vilox-io/vilox/engine/internal/client"
+	"github.com/vilox-io/vilox/engine/internal/deviceendpoint"
 	"github.com/vilox-io/vilox/engine/internal/devicestream"
 	"github.com/vilox-io/vilox/engine/internal/envvars"
 	"github.com/vilox-io/vilox/engine/internal/evidence"
@@ -268,6 +269,12 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 	orch := orchestrator.New(db, a, ev, n, supervisor)
 	orch.RuntimeVersion, orch.RuntimeBuildID = version, buildID
 	orch.SetProviders(ps)
+	orch.Endpoints = deviceendpoint.New(orch.Providers)
+	defer func() {
+		cleanup, cancel := context.WithTimeout(context.Background(), orchestrator.ShutdownTimeout)
+		defer cancel()
+		result = errors.Join(result, orch.Endpoints.CloseAll(cleanup))
+	}()
 	orch.SetWebViews(web)
 	orch.Protocol = protocolSources
 	n.Descriptor = protocolSources.Descriptor
@@ -289,7 +296,7 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 		return e
 	}
 	defer logs.Close()
-	server := &api.Server{Media: media, Logs: logs, Store: db, Evidence: ev, Authority: a, Orchestrator: orch, Net: n, Model: gateway, Protocol: protocolSources, Resources: resourceManager, CatalogSources: catalogSources, Socket: c.socket, OperatorSocket: client.OperatorSocket(c.socket)}
+	server := &api.Server{Endpoints: orch.Endpoints, Media: media, Logs: logs, Store: db, Evidence: ev, Authority: a, Orchestrator: orch, Net: n, Model: gateway, Protocol: protocolSources, Resources: resourceManager, CatalogSources: catalogSources, Socket: c.socket, OperatorSocket: client.OperatorSocket(c.socket)}
 	var inheritedStudio *net.TCPListener
 	if taken != nil {
 		server.Inherited = &api.InheritedListeners{Restricted: taken.Restricted, Operator: taken.Operator}

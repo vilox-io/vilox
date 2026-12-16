@@ -181,6 +181,18 @@ func (n *Netplane) captureFlows(workspace, deviceID, attemptID, query string, se
 	return result
 }
 
+// AttemptFlow restricts plugin input to traffic opened by this attempt.
+func (n *Netplane) AttemptFlow(workspace, deviceID, attemptID, id string) (Flow, error) {
+	flow, err := n.RawFlow(workspace, id)
+	if err != nil {
+		return Flow{}, err
+	}
+	if flow.DeviceID != deviceID || attemptID == "" || flow.attemptID != attemptID {
+		return Flow{}, errors.New("FLOW_NOT_IN_ATTEMPT")
+	}
+	return flow, nil
+}
+
 func (n *Netplane) Flow(workspace, id string) (Flow, error) {
 	flow, err := n.RawFlow(workspace, id)
 	if err != nil {

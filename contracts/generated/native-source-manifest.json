@@ -1,10 +1,10 @@
 {
   "android": {
-    "sourceHash": "b5f7b7a4225ff28328ab18b9b0c0365d87341accdfb53ffe3f3d4dc416816bcc",
+    "sourceHash": "e71396be0d93916fb8e3a39b113684bd69f7b7dad097062f307d1ecba89bd137",
     "files": [
       {
         "path": "device/android/app/build.gradle.kts",
-        "sha256": "4ae2cfdca52a6128a1d1741f9a6431bd6b40b5548e1aebec5a4878dbdb0296d7"
+        "sha256": "c60748ebd754650a5e3154a5ab467f85db1a60dbb3145895b3b10d69e615c0e2"
       },
       {
         "path": "device/android/app/src/main/AndroidManifest.xml",
@@ -133,7 +133,7 @@
     ]
   },
   "ios": {
-    "sourceHash": "9409421f64a8d8f93bd9f2fee5346b99ea17b7a4a89ab773a90e287ec63de4a5",
+    "sourceHash": "c1f29c2669d8075e77af434e94b261c3e5293e838af4f3c40d36f808f176b62e",
     "files": [
       {
         "path": "device/ios/Agent.storyboard",
@@ -209,7 +209,7 @@
       },
       {
         "path": "device/ios/Vilox.xcodeproj/project.pbxproj",
-        "sha256": "b4a77fefcd60f4d42548ce41babcc51c2e9fd4f8d4ad1055e3479be19fcac329"
+        "sha256": "e741e83c03b96e1176e8d5076ba8923ce8a67aaa7bbedba10a4654e59535fab4"
       },
       {
         "path": "device/ios/brand-runner.py",
@@ -222,11 +222,11 @@
     ]
   },
   "harmony": {
-    "sourceHash": "e06c59ddaecfa5d0ac84c2eadc5a9f971f64494c16110d989d2eb2f49cbeb0f4",
+    "sourceHash": "915e257af8ee6f4278c7e6bb1d8a0d48cd37d12bbd184da6881fe2e08ec50e66",
     "files": [
       {
         "path": "device/harmony/AppScope/app.json5",
-        "sha256": "ebc61f87087b9fd0f2f1f49847021cbff3602e9f84f43021bb53a72c9a2ca58d"
+        "sha256": "dd5d663c82a0a417374dc979600c2abafd22fc497a622740dfa55388c5dbd7ca"
       },
       {
         "path": "device/harmony/AppScope/resources/base/element/string.json",
@@ -242,7 +242,7 @@
       },
       {
         "path": "device/harmony/entry/oh-package.json5",
-        "sha256": "10c0a43286e03fcdd9f7b9c4277b1e50bf02ed90c198a4b4f5512dc3df587912"
+        "sha256": "835ad1343731521ed57071ddd4e04898333d75708853dc9b6a5db75cdcf7cae9"
       },
       {
         "path": "device/harmony/entry/src/main/ets/entryability/EntryAbility.ets",
@@ -390,7 +390,7 @@
       },
       {
         "path": "device/harmony/oh-package.json5",
-        "sha256": "0918de24ad7ed7320effd3982a7afbf6fae68d2779787e6362f6c86efb994c30"
+        "sha256": "9d4a94872b00536e60b624da5ecd973b5dbebf19afa88a1460f553cadd23f733"
       },
       {
         "path": "device/harmony/uitest/extension_c_api.h",

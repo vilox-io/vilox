@@ -20,6 +20,7 @@ import (
 	"github.com/vilox-io/vilox/engine/internal/netplane"
 	"github.com/vilox-io/vilox/engine/internal/rundir"
 	"github.com/vilox-io/vilox/engine/internal/store"
+	"github.com/vilox-io/vilox/sdk/stream"
 )
 
 type networkRecordingState struct {
@@ -696,28 +697,65 @@ func (o *Orchestrator) networkDecode(ctx context.Context, c *cellRun, params map
 	if err := decodeOperationParams(params, &query); err != nil {
 		return stepOutcome{Err: err}
 	}
-	flow, err := o.Net.Flow(c.workspaceID, query.FlowID)
+	bindings, err := rundir.ReadBindings(c.workspace.Root, c.runID)
 	if err != nil {
 		return stepOutcome{Err: err}
 	}
-	input, err := decoderInput(flow)
+	manager := extensions.Manager{Root: o.Store.Root, WorkspaceStore: o.Store, Kind: "cli"}
+	bound, found := boundPluginRef(bindings, query.PluginID)
+	if !found {
+		return stepOutcome{Err: errors.New("PLUGIN_NOT_BOUND")}
+	}
+	manager.ExpectedPackageDigest = bound.PackageDigest
+	if bound.Version != query.PluginVersion {
+		return stepOutcome{Err: fmt.Errorf("PLUGIN_BINDING_VERSION_MISMATCH: %s requires %s, requested %s", query.PluginID, bound.Version, query.PluginVersion)}
+	}
+	flow, err := o.Net.AttemptFlow(c.workspaceID, c.device.DeviceID, c.attemptID, query.FlowID)
 	if err != nil {
 		return stepOutcome{Err: err}
 	}
-	manager := extensions.Manager{Root: o.Store.Root, Kind: "cli"}
+	if !query.Stream {
+		flow = o.Net.PresentFlow(c.workspaceID, flow)
+	}
 	values := c.definition.Env
 	manager.Env = func(ctx context.Context) (map[string]string, error) {
 		return values, nil
 	}
-	_, output, err := manager.Decode(ctx, query.PluginID, query.PluginVersion, query.DecoderID, input, nil)
+	metadata := decoderMetadata(flow)
+	request, err := decoderBody(flow.RequestBody, flow.RequestBodyBase64)
 	if err != nil {
 		return stepOutcome{Err: err}
+	}
+	response, err := decoderBody(flow.ResponseBody, flow.ResponseBodyBase64)
+	if err != nil {
+		return stepOutcome{Err: err}
+	}
+	var output map[string]any
+	if query.Stream {
+		header, err := json.Marshal(metadata)
+		if err != nil {
+			return stepOutcome{Err: err}
+		}
+		chunks := decoderChunks(flow.FlowID, request, response)
+		complete := metadata.Lifecycle == "closed" && !flow.Truncated && flow.Error == ""
+		_, output, err = manager.DecodeStream(ctx, query.PluginID, query.PluginVersion, query.DecoderID, header, chunks, complete, nil)
+		if err != nil {
+			return stepOutcome{Err: err}
+		}
+	} else {
+		input, err := decoderInput(flow, metadata, request, response)
+		if err != nil {
+			return stepOutcome{Err: err}
+		}
+		_, output, err = manager.Decode(ctx, query.PluginID, query.PluginVersion, query.DecoderID, input, nil)
+		if err != nil {
+			return stepOutcome{Err: err}
+		}
 	}
 	return stepOutcome{Value: map[string]any{"output": output}}
 }
 
-func decoderInput(flow netplane.Flow) ([]byte, error) {
-	payloads := map[string][]byte{}
+func decoderMetadata(flow netplane.Flow) decoderFlow {
 	input := decoderFlow{
 		FlowID:              flow.FlowID,
 		DeviceID:            flow.DeviceID,
@@ -747,10 +785,31 @@ func decoderInput(flow netplane.Flow) ([]byte, error) {
 	if flow.Status != 0 && !flow.Incomplete {
 		input.Lifecycle = "closed"
 	}
-	request, err := decoderBody(flow.RequestBody, flow.RequestBodyBase64)
-	if err != nil {
-		return nil, err
+	return input
+}
+
+// These offsets describe the archived bodies, not original wire packet boundaries.
+func decoderChunks(flowID string, request, response []byte) []stream.DecoderStreamChunk {
+	var chunks []stream.DecoderStreamChunk
+	appendBody := func(direction string, body []byte) {
+		const frameSize = 256 << 10
+		for offset := 0; offset < len(body); offset += frameSize {
+			start := strconv.Itoa(offset)
+			chunks = append(chunks, stream.DecoderStreamChunk{
+				FlowID: flowID, Sequence: strconv.Itoa(len(chunks) + 1),
+				Direction: direction, Kind: "body", Offset: start,
+				EvidenceID: flowID + ":" + direction + ":" + start,
+				Body:       body[offset:min(offset+frameSize, len(body))],
+			})
+		}
 	}
+	appendBody("request", request)
+	appendBody("response", response)
+	return chunks
+}
+
+func decoderInput(flow netplane.Flow, input decoderFlow, request, response []byte) ([]byte, error) {
+	payloads := map[string][]byte{}
 	if len(request) != 0 {
 		ref := flow.FlowID + ":request"
 		payloads[ref] = request
@@ -758,10 +817,6 @@ func decoderInput(flow netplane.Flow) ([]byte, error) {
 		if flow.RequestDecoded {
 			input.RequestDecodedBodyRef = ref
 		}
-	}
-	response, err := decoderBody(flow.ResponseBody, flow.ResponseBodyBase64)
-	if err != nil {
-		return nil, err
 	}
 	if len(response) != 0 {
 		ref := flow.FlowID + ":response"

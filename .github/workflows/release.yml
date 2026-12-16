@@ -46,7 +46,7 @@ jobs:
           clean: false
       - uses: actions/setup-go@v6
         with:
-          go-version-file: engine/go.mod
+          go-version-file: go.mod
           # The release runner is persistent. Uploading its machine-wide Go
           # build cache as an Actions cache can archive tens of gigabytes and
           # trap the job in the post step after the release itself succeeded.
@@ -89,7 +89,29 @@ jobs:
         run: |
           python3 scripts/check-layout.py
           python3 contracts/generate.py --check
-          (cd engine && go build ./... && go vet ./...)
+      - name: Check SDK module
+        env:
+          GOWORK: off
+        run: |
+          go mod tidy -diff
+          go mod verify
+          go build ./...
+          go vet ./...
+      - name: Check Engine module
+        env:
+          GOWORK: off
+        working-directory: engine
+        run: |
+          go mod tidy -diff
+          go mod verify
+          go build ./...
+          go vet ./...
+      - name: Check independent SDK consumption
+        run: python3 scripts/check-sdk-consumer.py
+      - name: Record candidate source
+        run: |
+          mkdir -p dist
+          python3 scripts/source-manifest.py dist/source-manifest.json
       - name: Prepare pinned toolchains
         run: |
           export ANDROID_HOME="${ANDROID_HOME:-$HOME/Library/Android/sdk}"
@@ -111,7 +133,6 @@ jobs:
             --unsigned
           python3 packaging/plugin.py verify \
             --plugin "$RUNNER_TEMP/vilox-release/candidate/plugin"
-          mkdir -p dist
           python3 packaging/acceptance.py collect \
             --runtime "$RUNNER_TEMP/vilox-release/candidate/plugin/runtime" > dist/lab-cases.json
       - name: Sign release descriptor
@@ -146,6 +167,7 @@ jobs:
           name: vilox-release-${{ github.sha }}
           path: |
             dist/lab-cases.json
+            dist/source-manifest.json
             dist/release/vilox-*.tar.gz
             dist/release/SHA256SUMS
             dist/release/SHA256SUMS.sig
@@ -160,6 +182,8 @@ jobs:
   publish:
     if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && inputs.candidate_run_id != ''
     runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.verify.outputs.verified_tag }}
     permissions:
       actions: read
       contents: write
@@ -284,3 +308,42 @@ jobs:
             --title "Vilox $version" \
             --notes-file "$RUNNER_TEMP/vilox-notes.md" \
             --generate-notes
+
+  verify_public_sdk:
+    name: Verify public SDK
+    needs: publish
+    if: needs.publish.result == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Verify clean public SDK consumption
+        id: public_sdk
+        env:
+          RELEASE_TAG: ${{ needs.publish.outputs.tag }}
+        run: python3 scripts/check-sdk-consumer.py --published "$RELEASE_TAG"
+      - name: Report public SDK verification result
+        if: ${{ always() }}
+        env:
+          RELEASE_TAG: ${{ needs.publish.outputs.tag }}
+          VERIFY_OUTCOME: ${{ steps.public_sdk.outcome }}
+        run: |
+          if [ "$VERIFY_OUTCOME" = "success" ]; then
+            echo "Public SDK verification passed for github.com/vilox-io/vilox@$RELEASE_TAG through proxy.golang.org and sum.golang.org, including the offline vendored author sample." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          {
+            echo "### Application published; SDK verification pending"
+            echo
+            echo "The $RELEASE_TAG application release is already published. Do not rebuild this version or move the tag."
+            echo "Re-run the Verify public SDK job, or run:"
+            echo
+            echo "    python3 scripts/check-sdk-consumer.py --published $RELEASE_TAG"
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "::error title=Application published; SDK verification pending::The $RELEASE_TAG application release is published, but clean public Go SDK verification did not pass. Re-run the Verify public SDK job or run python3 scripts/check-sdk-consumer.py --published $RELEASE_TAG; do not rebuild this version or move the tag."
+          exit 1

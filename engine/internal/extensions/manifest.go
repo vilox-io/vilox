@@ -67,16 +67,23 @@ type ContextCommands struct {
 // that executes it, and JSON schemas the Engine validates input and output
 // against.
 type Action struct {
-	ID             string          `json:"id"`
-	Name           string          `json:"name"`
-	Description    string          `json:"description,omitempty"`
-	Effect         string          `json:"effect"`
-	Guard          string          `json:"guard,omitempty"`
-	Command        string          `json:"command"`
-	Input          json.RawMessage `json:"input,omitempty"`
-	Output         json.RawMessage `json:"output,omitempty"`
-	ResourceInputs []ResourceInput `json:"resourceInputs,omitempty"`
-	CLI            *ActionCLI      `json:"cli,omitempty"`
+	DeviceEndpoints []DeviceEndpoint `json:"deviceEndpoints,omitempty"`
+	ID              string           `json:"id"`
+	Name            string           `json:"name"`
+	Description     string           `json:"description,omitempty"`
+	Effect          string           `json:"effect"`
+	Guard           string           `json:"guard,omitempty"`
+	Command         string           `json:"command"`
+	Input           json.RawMessage  `json:"input,omitempty"`
+	Output          json.RawMessage  `json:"output,omitempty"`
+	ResourceInputs  []ResourceInput  `json:"resourceInputs,omitempty"`
+	CLI             *ActionCLI       `json:"cli,omitempty"`
+}
+
+type DeviceEndpoint struct {
+	Name     string `json:"name"`
+	Protocol string `json:"protocol"`
+	Port     int    `json:"port"`
 }
 
 type ResourceInput struct {
@@ -163,6 +170,8 @@ type Manifest struct {
 }
 
 type Installed struct {
+	SourceDigest  string `json:"-"`
+	PackageDigest string `json:"-"`
 	Manifest
 	Enabled   bool   `json:"enabled"`
 	Directory string `json:"directory"`
@@ -375,6 +384,13 @@ func validateActionsContract(m Manifest) error {
 			}
 		}
 		seenInputs := map[string]bool{}
+		endpoints := map[string]bool{}
+		for _, endpoint := range action.DeviceEndpoints {
+			if !identifier.MatchString(endpoint.Name) || endpoints[endpoint.Name] || endpoint.Protocol != "tcp" || endpoint.Port < 1 || endpoint.Port > 65535 {
+				return errors.New("PLUGIN_DEVICE_ENDPOINT_INVALID")
+			}
+			endpoints[endpoint.Name] = true
+		}
 		for _, resourceInput := range action.ResourceInputs {
 			if !identifier.MatchString(resourceInput.Name) || seenInputs[resourceInput.Name] || resourceInput.Accepts == "" || resourceInput.Accepts != strings.TrimSpace(resourceInput.Accepts) || strings.ContainsAny(resourceInput.Accepts, " \t\r\n") {
 				return errors.New("PLUGIN_ACTION_RESOURCE_INPUT_INVALID")

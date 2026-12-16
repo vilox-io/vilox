@@ -12,6 +12,7 @@ import (
 
 	"github.com/vilox-io/vilox/engine/contracts"
 	"github.com/vilox-io/vilox/engine/internal/authority"
+	"github.com/vilox-io/vilox/engine/internal/deviceendpoint"
 	"github.com/vilox-io/vilox/engine/internal/devicestream"
 	"github.com/vilox-io/vilox/engine/internal/evidence"
 	"github.com/vilox-io/vilox/engine/internal/localipc"
@@ -35,6 +36,7 @@ type Server struct {
 	Model          *model.Gateway
 	Protocol       *protocolsource.Manager
 	Resources      *resources.Manager
+	Endpoints      *deviceendpoint.Manager
 	CatalogSources *CatalogSources
 	Socket         string
 	OperatorSocket string
@@ -122,7 +124,7 @@ func (s *Server) AdmissionFrozen() bool {
 // writes do not block: they are durable state the successor reads too.
 func blocksHandover(method string) bool {
 	switch method {
-	case "device.prepare", "device.act", "capture.ca", "app.install", "app.uninstall", "run.start", "run.rerun", "run.import", "task.start":
+	case "device.prepare", "device.act", "capture.ca", "app.install", "app.uninstall", "run.start", "run.rerun", "run.import", "task.start", "plugin.invoke":
 		return true
 	case "agent.create", "agent.message", "agent.step", "agent.approve":
 		return true

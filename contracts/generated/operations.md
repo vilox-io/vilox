@@ -36,7 +36,7 @@ Source: `contracts/schema.json`. MCP names identify canonical tools. Empty entri
 | `catalog.apply` | `vilox catalog apply` | `vilox_catalog` | view | required | `view` |
 | `catalog.caseSource.get` | `vilox catalog case-source get` | `vilox_catalog` | view | required | `view` |
 | `catalog.caseSource.set` | `vilox catalog case-source set` | `vilox_catalog` | view | required | `view` |
-| `catalog.check` | `vilox catalog check` | `vilox_catalog` | view | required | `view` |
+| `catalog.check` | `vilox catalog check` | `vilox_catalog` | view | optional | `view` |
 | `catalog.get` | `vilox catalog get` | `vilox_catalog` | view | optional | `view` |
 | `catalog.list` | `vilox catalog list` | `vilox_catalog` | view | optional | `view` |
 | `catalog.plan` | `vilox catalog plan` | `vilox_catalog` | view | required | `view` |

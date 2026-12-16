@@ -61,7 +61,7 @@ func (s *Server) publishInput(ctx context.Context, workspace string, ref contrac
 		targetID = ref.SourceID
 	}
 	target, exists := s.CatalogSources.source(targetID)
-	if !exists || target.Kind != ref.Kind || target.Publish == "" {
+	if !exists || !target.Supports(ref.Kind) || target.Publish == "" {
 		return publish.Input{}, errors.New("PUBLISH_TARGET_SOURCE_NOT_FOUND")
 	}
 	if localPath != "" {

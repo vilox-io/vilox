@@ -5,8 +5,6 @@ import (
 	"fmt"
 	"sort"
 	"strings"
-
-	"github.com/vilox-io/vilox/engine/contracts"
 )
 
 const ManifestName = "case.json"
@@ -37,14 +35,25 @@ type AuthorConfirmation struct {
 	Reason string `json:"reason"`
 }
 
+type Dependency struct {
+	SourceID string   `json:"sourceId,omitempty"`
+	Kind     string   `json:"kind"`
+	ID       string   `json:"id"`
+	Version  string   `json:"version,omitempty"`
+	As       string   `json:"as,omitempty"`
+	Policy   string   `json:"policy,omitempty"`
+	Revision string   `json:"revision,omitempty"`
+	Actions  []string `json:"actions,omitempty"`
+}
+
 type Manifest struct {
-	SchemaVersion       int                         `json:"schemaVersion"`
-	ID                  string                      `json:"id"`
-	App                 App                         `json:"app"`
-	Entries             []string                    `json:"entries"`
-	Dependencies        []contracts.CatalogEntryRef `json:"dependencies"`
-	Files               []File                      `json:"files"`
-	AuthorConfirmations []AuthorConfirmation        `json:"authorConfirmations,omitempty"`
+	SchemaVersion       int                  `json:"schemaVersion"`
+	ID                  string               `json:"id"`
+	App                 App                  `json:"app"`
+	Entries             []string             `json:"entries"`
+	Dependencies        []Dependency         `json:"dependencies"`
+	Files               []File               `json:"files"`
+	AuthorConfirmations []AuthorConfirmation `json:"authorConfirmations,omitempty"`
 }
 
 type CollectedFile struct {
@@ -55,12 +64,12 @@ type CollectedFile struct {
 }
 
 type Collection struct {
-	ID                  string                      `json:"id"`
-	App                 App                         `json:"app"`
-	Entries             []string                    `json:"entries"`
-	Dependencies        []contracts.CatalogEntryRef `json:"dependencies"`
-	Files               []CollectedFile             `json:"files"`
-	AuthorConfirmations []AuthorConfirmation        `json:"authorConfirmations,omitempty"`
+	ID                  string               `json:"id"`
+	App                 App                  `json:"app"`
+	Entries             []string             `json:"entries"`
+	Dependencies        []Dependency         `json:"dependencies"`
+	Files               []CollectedFile      `json:"files"`
+	AuthorConfirmations []AuthorConfirmation `json:"authorConfirmations,omitempty"`
 }
 
 type CollectRequest struct {
@@ -69,7 +78,7 @@ type CollectRequest struct {
 	InputRefs    []string
 	ID           string
 	App          App
-	Dependencies []contracts.CatalogEntryRef
+	Dependencies []Dependency
 }
 
 type InstallFile struct {
@@ -146,8 +155,10 @@ func (c Collection) Manifest() Manifest {
 	entries := make([]string, 0, len(c.Entries))
 	entries = append(entries, c.Entries...)
 	sort.Strings(entries)
-	dependencies := make([]contracts.CatalogEntryRef, 0, len(c.Dependencies))
-	dependencies = append(dependencies, c.Dependencies...)
+	dependencies := make([]Dependency, 0, len(c.Dependencies))
+	for _, dependency := range c.Dependencies {
+		dependencies = append(dependencies, dependency.clone())
+	}
 	return Manifest{
 		SchemaVersion:       1,
 		ID:                  c.ID,

@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"strings"
 
 	"github.com/vilox-io/vilox/engine/contracts"
 	"github.com/vilox-io/vilox/engine/internal/protocolsource"
@@ -25,12 +26,10 @@ func (s *Server) contextOperation(ctx context.Context, r contracts.APIRequest) (
 			if value.Repository != "" {
 				item["repository"] = value.Repository
 			}
-			commit, fallback := value.Commit, value.Fallback
-			if commit == "" {
-				commit, fallback = "master", true
+			if value.Commit != "" {
+				item["commit"] = value.Commit
+				item["fallback"] = value.Fallback
 			}
-			item["commit"] = commit
-			item["fallback"] = fallback
 			result = append(result, item)
 		}
 		return result, nil
@@ -67,7 +66,7 @@ func (s *Server) contextOperation(ctx context.Context, r contracts.APIRequest) (
 func (s *Server) contextCommit(ctx context.Context, workspace string, params map[string]any) (string, error) {
 	app := object(params, "app")
 	if app == nil {
-		return "master", nil
+		return "", nil
 	}
 	resolved, err := s.Protocol.Resolve(ctx, protocolsource.App{
 		Platform: str(app, "platform"),
@@ -78,5 +77,11 @@ func (s *Server) contextCommit(ctx context.Context, workspace string, params map
 	if err != nil {
 		return "", err
 	}
-	return resolved.Commits[str(app, "source")], nil
+	source := str(app, "source")
+	if refSource, _, ok := strings.Cut(str(params, "ref"), ":"); ok {
+		if commit, mapped := resolved.Commits[refSource]; mapped {
+			return commit, nil
+		}
+	}
+	return resolved.Commits[source], nil
 }

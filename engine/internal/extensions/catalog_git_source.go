@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 )
 
 type GitSource struct {
@@ -36,6 +37,8 @@ type gitSnapshot struct {
 
 var errCatalogPackageOutsideRoot = errors.New("CATALOG_PACKAGE_OUTSIDE_SOURCE")
 
+var catalogCheckoutLocks sync.Map
+
 func (source *GitSource) Configure(cacheRoot string) error {
 	if source.Name == "" {
 		source.Name = source.ID
@@ -44,11 +47,15 @@ func (source *GitSource) Configure(cacheRoot string) error {
 		return errors.New("CATALOG_SOURCE_ID_INVALID")
 	}
 	defaultDirectory := defaultCatalogDirectory(source.Kind)
-	if defaultDirectory == "" {
+	if defaultDirectory == "" && source.Kind != "repository" {
 		return errors.New("CATALOG_SOURCE_KIND_INVALID")
 	}
 	if source.Directory == "" {
-		source.Directory = defaultDirectory
+		if source.Kind == "repository" {
+			source.Directory = "."
+		} else {
+			source.Directory = defaultDirectory
+		}
 	}
 	if source.Directory != "." && (!RelativePath(source.Directory) || strings.ContainsAny(source.Directory, "\r\n") ||
 		strings.Split(source.Directory, "/")[0] == ".git") {
@@ -95,9 +102,97 @@ func defaultCatalogDirectory(kind string) string {
 	}
 }
 
-func (source GitSource) cachePath() string {
+func catalogSourceSupportsKind(sourceKind, kind string) bool {
+	if defaultCatalogDirectory(kind) == "" {
+		return false
+	}
+	return sourceKind == "repository" || sourceKind == kind
+}
+
+func (source GitSource) Supports(kind string) bool {
+	return catalogSourceSupportsKind(source.Kind, kind)
+}
+
+func (source GitSource) DirectoryFor(kind string) string {
+	if !source.Supports(kind) {
+		return ""
+	}
+	if source.Kind == "repository" {
+		base := source.Directory
+		if base == "" {
+			base = "."
+		}
+		return path.Join(base, defaultCatalogDirectory(kind))
+	}
+	if source.Directory != "" {
+		return source.Directory
+	}
+	return defaultCatalogDirectory(kind)
+}
+
+func (source GitSource) cacheKey() string {
 	hash := sha256.Sum256([]byte(source.Repository + "\x00" + source.Ref))
-	return filepath.Join(source.cacheRoot, hex.EncodeToString(hash[:]))
+	return hex.EncodeToString(hash[:])
+}
+
+func (source GitSource) cachePath() string {
+	return filepath.Join(source.cacheRoot, source.cacheKey())
+}
+
+func (source GitSource) snapshotPath(revision string) string {
+	return filepath.Join(source.cacheRoot, "snapshots", source.cacheKey(), revision)
+}
+
+func (source GitSource) syncSnapshot(ctx context.Context, root string) gitSnapshot {
+	lockValue, _ := catalogCheckoutLocks.LoadOrStore(root, &sync.Mutex{})
+	lock := lockValue.(*sync.Mutex)
+	lock.Lock()
+	defer lock.Unlock()
+	revision, err := source.syncCheckout(ctx, root)
+	if err != nil {
+		return gitSnapshot{Error: err}
+	}
+	snapshotRoot, err := source.ensureSnapshot(ctx, root, revision)
+	if err != nil {
+		return gitSnapshot{Revision: revision, Error: err}
+	}
+	return gitSnapshot{Root: snapshotRoot, Revision: revision}
+}
+
+func (source GitSource) ensureSnapshot(ctx context.Context, checkoutRoot, revision string) (string, error) {
+	snapshotRoot := source.snapshotPath(revision)
+	info, err := os.Stat(snapshotRoot)
+	switch {
+	case err == nil:
+		if !info.IsDir() {
+			return "", errors.New("CATALOG_SOURCE_CACHE_INVALID")
+		}
+		if _, err := os.Stat(filepath.Join(snapshotRoot, ".git")); err != nil {
+			return "", errors.New("CATALOG_SOURCE_CACHE_INVALID")
+		}
+		return snapshotRoot, nil
+	case !errors.Is(err, os.ErrNotExist):
+		return "", fmt.Errorf("CATALOG_SOURCE_CACHE_UNAVAILABLE: %w", err)
+	}
+	if err := os.MkdirAll(filepath.Dir(snapshotRoot), 0700); err != nil {
+		return "", fmt.Errorf("CATALOG_SOURCE_CACHE_UNAVAILABLE: %w", err)
+	}
+	stage, err := os.MkdirTemp(filepath.Dir(snapshotRoot), ".snapshot-")
+	if err != nil {
+		return "", err
+	}
+	defer os.RemoveAll(stage)
+	// Clone from the pinned local checkout. Keep Git's index for catalog digests.
+	if _, err = runGit(ctx, "clone", "--local", "--no-checkout", "--", checkoutRoot, stage); err != nil {
+		return "", fmt.Errorf("CATALOG_SOURCE_SNAPSHOT_FAILED: %w", err)
+	}
+	if _, err = runGit(ctx, "-C", stage, "checkout", "--detach", revision); err != nil {
+		return "", fmt.Errorf("CATALOG_SOURCE_SNAPSHOT_FAILED: %w", err)
+	}
+	if err = os.Rename(stage, snapshotRoot); err != nil {
+		return "", err
+	}
+	return snapshotRoot, nil
 }
 
 func (source GitSource) syncCheckout(ctx context.Context, root string) (string, error) {
@@ -123,7 +218,7 @@ func (source GitSource) syncCheckout(ctx context.Context, root string) (string, 
 			return "", err
 		}
 	}
-	revision, err := runGit(ctx, "-C", root, "rev-parse", "--verify", "HEAD")
+	revision, err := runGit(ctx, "-C", root, "rev-parse", "--verify", "HEAD^{commit}")
 	if err != nil {
 		return "", fmt.Errorf("CATALOG_SOURCE_REVISION_UNAVAILABLE: %w", err)
 	}
@@ -178,45 +273,87 @@ func runGit(ctx context.Context, args ...string) ([]byte, error) {
 }
 
 func (source GitSource) readCatalog(ctx context.Context, snapshotRoot string) (catalogScan, error) {
-	root, err := resolveCatalogPackage(snapshotRoot, source.Directory)
+	if source.Kind == "repository" {
+		return source.readRepositoryCatalog(ctx, snapshotRoot)
+	}
+	if !source.Supports(source.Kind) {
+		return catalogScan{}, fmt.Errorf("CATALOG_SOURCE_KIND_INVALID: %s", source.Kind)
+	}
+	directory := source.DirectoryFor(source.Kind)
+	root, err := resolveCatalogPackage(snapshotRoot, directory)
+	if errors.Is(err, os.ErrNotExist) {
+		return catalogScan{}, fmt.Errorf("CATALOG_SOURCE_DIRECTORY_NOT_FOUND: %s", directory)
+	}
+	if err != nil {
+		return catalogScan{}, err
+	}
+	return source.scanCatalogDirectory(ctx, root, directory, source.Kind)
+}
+
+func (source GitSource) readRepositoryCatalog(ctx context.Context, snapshotRoot string) (catalogScan, error) {
+	base, err := resolveCatalogPackage(snapshotRoot, source.Directory)
 	if errors.Is(err, os.ErrNotExist) {
 		return catalogScan{}, fmt.Errorf("CATALOG_SOURCE_DIRECTORY_NOT_FOUND: %s", source.Directory)
 	}
 	if err != nil {
 		return catalogScan{}, err
 	}
+	scan := catalogScan{}
+	for _, kind := range []string{"plugin", "case", "resource"} {
+		kindDirectory := defaultCatalogDirectory(kind)
+		directory := path.Join(source.Directory, kindDirectory)
+		kindRoot, err := resolveCatalogPackage(base, kindDirectory)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			scan.Problems = append(scan.Problems, CatalogSourceProblem{Path: directory, Problem: err.Error()})
+			continue
+		}
+		kindScan, err := source.scanCatalogDirectory(ctx, kindRoot, directory, kind)
+		if err != nil {
+			scan.Problems = append(scan.Problems, CatalogSourceProblem{Path: directory, Problem: err.Error()})
+			continue
+		}
+		scan.Entries = append(scan.Entries, kindScan.Entries...)
+		scan.Problems = append(scan.Problems, kindScan.Problems...)
+	}
+	sortCatalogEntries(scan.Entries)
+	return scan, nil
+}
+
+func (source GitSource) scanCatalogDirectory(ctx context.Context, root, directory, kind string) (catalogScan, error) {
 	var scan catalogScan
-	switch source.Kind {
+	var err error
+	switch kind {
 	case "plugin":
 		scan, err = readViloxPluginCatalog(ctx, root, source.ID)
 	case "case":
-		var entries []CatalogEntry
-		entries, err = readCaseCatalog(root, source.ID)
-		scan = catalogScan{Entries: entries}
+		scan, err = readCaseCatalog(root, source.ID)
 	case "resource":
 		scan, err = readViloxAssetCatalog(root, source.ID)
 	default:
-		return catalogScan{}, fmt.Errorf("CATALOG_SOURCE_KIND_INVALID: %s", source.Kind)
+		return catalogScan{}, fmt.Errorf("CATALOG_SOURCE_KIND_INVALID: %s", kind)
 	}
 	if err != nil {
 		return catalogScan{}, err
 	}
 	for index := range scan.Problems {
 		problem := &scan.Problems[index]
-		problem.Path = path.Join(source.Directory, problem.Path)
+		problem.Path = path.Join(directory, problem.Path)
 	}
 	for index := range scan.Entries {
 		entry := &scan.Entries[index]
 		entry.PackageRoot = filepath.Join(root, entry.EntryID)
 		for variantIndex := range entry.Variants {
 			variant := &entry.Variants[variantIndex]
-			variant.Directory = path.Join(source.Directory, variant.Directory)
-			variant.Manifest = path.Join(source.Directory, variant.Manifest)
+			variant.Directory = path.Join(directory, variant.Directory)
+			variant.Manifest = path.Join(directory, variant.Manifest)
 		}
 		if entry.Kind != "plugin" {
 			for componentIndex := range entry.Components {
 				component := &entry.Components[componentIndex]
-				component.Path = path.Join(source.Directory, component.Path)
+				component.Path = path.Join(directory, component.Path)
 			}
 		}
 	}

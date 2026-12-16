@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-	"sync"
 	"syscall"
 
 	"github.com/vilox-io/vilox/engine/contracts"
@@ -22,7 +21,6 @@ type Manager struct {
 	Catalog CatalogReader
 	Builds  BuildResolver
 	cache   *gitCache
-	mutex   sync.Mutex
 }
 
 type diskState struct {
@@ -42,6 +40,17 @@ func New(root string, catalog CatalogReader, builds BuildResolver) *Manager {
 }
 
 func (manager *Manager) Mount(ctx context.Context, workspace string, binding contracts.ResourceBinding) (Mount, error) {
+	mount, err := manager.PrepareMount(ctx, workspace, binding)
+	if err != nil {
+		return Mount{}, err
+	}
+	if err := manager.ApplyBindings(workspace, []Mount{mount}, nil, nil); err != nil {
+		return Mount{}, err
+	}
+	return mount, nil
+}
+
+func (manager *Manager) PreviewMount(ctx context.Context, workspace string, binding contracts.ResourceBinding) (Mount, error) {
 	if err := manager.validate(workspace); err != nil {
 		return Mount{}, err
 	}
@@ -85,10 +94,11 @@ func (manager *Manager) Mount(ctx context.Context, workspace string, binding con
 	if reference.hasInlineContent() {
 		reference.DefaultVersionPolicy = VersionFixed
 		binding.VersionPolicy = VersionFixed
-		binding.ResolvedRevision = inlineRevision(reference.Content)
-		if err := manager.materializeInline(workspace, reference); err != nil {
+		_, body, err := inlineFile(reference.Content)
+		if err != nil {
 			return Mount{}, err
 		}
+		binding.ResolvedRevision = inlineRevision(body)
 	} else {
 		if binding.VersionPolicy == "" {
 			binding.VersionPolicy = reference.DefaultVersionPolicy
@@ -98,36 +108,190 @@ func (manager *Manager) Mount(ctx context.Context, workspace string, binding con
 			if binding.ResolvedRevision == "" {
 				return Mount{}, errors.New("RESOURCE_FIXED_REVISION_REQUIRED")
 			}
-			revision, err := manager.cache.resolveFixed(ctx, reference.ID, reference.Repository, binding.ResolvedRevision)
-			if err != nil {
-				return Mount{}, err
+			if !resourceCommitPattern.MatchString(binding.ResolvedRevision) {
+				return Mount{}, errors.New("RESOURCE_FIXED_REVISION_INVALID")
 			}
-			binding.ResolvedRevision = revision
-		case VersionTrackBranch:
-			revision, err := manager.cache.resolveTrack(ctx, reference.ID, reference.Repository, reference.Directory)
-			if err != nil {
-				return Mount{}, err
-			}
-			binding.ResolvedRevision = revision
-		case VersionFollowBuild:
+		case VersionTrackBranch, VersionFollowBuild:
 			binding.ResolvedRevision = ""
 		default:
 			return Mount{}, errors.New("RESOURCE_VERSION_POLICY_INVALID")
 		}
 	}
-	mount := Mount{Binding: binding, Reference: reference}
-	if err := manager.updateMounts(workspace, func(mounts []Mount) ([]Mount, error) {
-		for index := range mounts {
-			if mounts[index].Binding.Input == binding.Input {
-				mounts[index] = mount
-				return mounts, nil
-			}
-		}
-		return append(mounts, mount), nil
-	}); err != nil {
+	return Mount{Binding: binding, Reference: reference}, nil
+}
+
+func (manager *Manager) PrepareMount(ctx context.Context, workspace string, binding contracts.ResourceBinding) (Mount, error) {
+	mount, err := manager.PreviewMount(ctx, workspace, binding)
+	if err != nil {
 		return Mount{}, err
 	}
+	if mount.Reference.hasInlineContent() {
+		return mount, nil
+	}
+	switch mount.Binding.VersionPolicy {
+	case VersionFixed:
+		revision, err := manager.cache.resolveFixed(ctx, gitRemoteKey(mount.Reference.Repository), mount.Reference.Repository, mount.Binding.ResolvedRevision)
+		if err != nil {
+			return Mount{}, err
+		}
+		mount.Binding.ResolvedRevision = revision
+	case VersionTrackBranch:
+		revision, err := manager.cache.resolveTrack(ctx, mount.Reference)
+		if err != nil {
+			return Mount{}, err
+		}
+		mount.Binding.ResolvedRevision = revision
+	case VersionFollowBuild:
+		mount.Binding.ResolvedRevision = ""
+	default:
+		return Mount{}, errors.New("RESOURCE_VERSION_POLICY_INVALID")
+	}
 	return mount, nil
+}
+
+func (manager *Manager) ApplyBindings(workspace string, mounts []Mount, removed []contracts.CatalogEntryRef, commit func() error) error {
+	if err := manager.validate(workspace); err != nil {
+		return err
+	}
+	lock, err := manager.lock(workspace)
+	if err != nil {
+		return err
+	}
+	defer unlock(lock)
+	previous, err := manager.readMountsUnlocked(workspace)
+	if err != nil {
+		return err
+	}
+	next := make([]Mount, 0, len(previous)+len(mounts))
+	for _, mount := range previous {
+		if !mountRemoved(mount, removed) {
+			next = append(next, mount)
+		}
+	}
+	for _, mount := range mounts {
+		replaced := false
+		for index := range next {
+			if next[index].Binding.Input == mount.Binding.Input {
+				next[index] = mount
+				replaced = true
+				break
+			}
+		}
+		if !replaced {
+			next = append(next, mount)
+		}
+	}
+	sort.Slice(next, func(i, j int) bool { return next[i].Binding.Input < next[j].Binding.Input })
+	if err := validateMountEntryIDs(next); err != nil {
+		return err
+	}
+	previousInline := make(map[string]Reference)
+	for _, mount := range previous {
+		if mount.Reference.hasInlineContent() {
+			if _, exists := previousInline[mount.Reference.ID]; !exists {
+				previousInline[mount.Reference.ID] = mount.Reference
+			}
+		}
+	}
+	nextInline := make(map[string]bool)
+	for _, mount := range next {
+		if mount.Reference.hasInlineContent() {
+			nextInline[mount.Reference.ID] = true
+		}
+	}
+	changedInline := []string{}
+	changedRefs := make(map[string]Reference)
+	for _, mount := range mounts {
+		id := mount.Reference.ID
+		if !mount.Reference.hasInlineContent() || !nextInline[id] {
+			continue
+		}
+		if _, exists := changedRefs[id]; exists {
+			continue
+		}
+		changedRefs[id] = mount.Reference
+		changedInline = append(changedInline, id)
+	}
+	obsoleteInline := []string{}
+	for id := range previousInline {
+		if !nextInline[id] {
+			obsoleteInline = append(obsoleteInline, id)
+		}
+	}
+	sort.Strings(obsoleteInline)
+	affectedInline := append([]string(nil), changedInline...)
+	affectedSeen := make(map[string]bool, len(changedInline))
+	for _, id := range changedInline {
+		affectedSeen[id] = true
+	}
+	for _, id := range obsoleteInline {
+		if affectedSeen[id] {
+			continue
+		}
+		affectedSeen[id] = true
+		affectedInline = append(affectedInline, id)
+	}
+	for _, id := range changedInline {
+		if err := manager.materializeInline(workspace, changedRefs[id]); err != nil {
+			if restoreErr := manager.restoreInline(workspace, affectedInline, previousInline); restoreErr != nil {
+				return errors.Join(err, restoreErr)
+			}
+			return err
+		}
+	}
+	for _, id := range obsoleteInline {
+		if err := manager.removeInline(workspace, id); err != nil {
+			if restoreErr := manager.restoreInline(workspace, affectedInline, previousInline); restoreErr != nil {
+				return errors.Join(err, restoreErr)
+			}
+			return err
+		}
+	}
+	if err := manager.writeMountsUnlocked(workspace, next); err != nil {
+		if restoreErr := manager.restoreInline(workspace, affectedInline, previousInline); restoreErr != nil {
+			return errors.Join(err, restoreErr)
+		}
+		return err
+	}
+	if commit == nil {
+		return nil
+	}
+	if err := commit(); err != nil {
+		mountErr := manager.writeMountsUnlocked(workspace, previous)
+		inlineErr := manager.restoreInline(workspace, affectedInline, previousInline)
+		if restoreErr := errors.Join(mountErr, inlineErr); restoreErr != nil {
+			return errors.Join(err, restoreErr)
+		}
+		return err
+	}
+	return nil
+}
+
+func validateMountEntryIDs(mounts []Mount) error {
+	sources := make(map[string]string, len(mounts))
+	for _, mount := range mounts {
+		id := mount.Binding.EntryRef.EntryID
+		if id == "" {
+			continue
+		}
+		sourceID := mount.Binding.EntryRef.SourceID
+		if previous, exists := sources[id]; exists && previous != sourceID {
+			return fmt.Errorf("RESOURCE_ENTRY_ID_CONFLICT: %s is mounted from %s and %s", id, previous, sourceID)
+		}
+		sources[id] = sourceID
+	}
+	return nil
+}
+
+func mountRemoved(mount Mount, removed []contracts.CatalogEntryRef) bool {
+	for _, entry := range removed {
+		if mount.Binding.EntryRef.SourceID == entry.SourceID &&
+			mount.Binding.EntryRef.Kind == entry.Kind &&
+			mount.Binding.EntryRef.EntryID == entry.EntryID {
+			return true
+		}
+	}
+	return false
 }
 
 func (manager *Manager) Bindings(workspace string) ([]contracts.ResourceBinding, error) {
@@ -178,18 +342,13 @@ func (manager *Manager) ResolveBuild(ctx context.Context, workspace string, inpu
 		return nil, err
 	}
 	input.Workspace = workspace
-	lock, err := manager.lock(workspace)
-	if err != nil {
-		return nil, err
-	}
-	defer unlock(lock)
-	mounts, err := manager.readMountsUnlocked(workspace)
+	mounts, err := manager.readMounts(workspace)
 	if err != nil {
 		return nil, err
 	}
 	follow := []int{}
 	for index := range mounts {
-		if mounts[index].Binding.VersionPolicy == VersionFollowBuild && (hasBuildInput(input) || mounts[index].Binding.ResolvedRevision == "") {
+		if mounts[index].Binding.VersionPolicy == VersionFollowBuild {
 			follow = append(follow, index)
 		}
 	}
@@ -221,9 +380,6 @@ func (manager *Manager) ResolveBuild(ctx context.Context, workspace string, inpu
 			}
 			mounts[index].Binding.ResolvedRevision = revision
 		}
-		if err := manager.writeMountsUnlocked(workspace, mounts); err != nil {
-			return nil, err
-		}
 	}
 	revisions := map[string]string{}
 	for _, mount := range mounts {
@@ -240,59 +396,104 @@ func (manager *Manager) ResolveBuild(ctx context.Context, workspace string, inpu
 }
 
 func (manager *Manager) Read(ctx context.Context, workspace, input, revision, path string) (Content, error) {
-	mount, err := manager.mountByInput(workspace, input)
+	var mount Mount
+	var resolved, resourcePath, body string
+	err := manager.withReadMounts(workspace, func(mounts []Mount) error {
+		var err error
+		mount, err = findMountByInput(mounts, input)
+		if err != nil {
+			return err
+		}
+		resolved, err = resolveReadRevision(mount, revision)
+		if err != nil {
+			return err
+		}
+		resourcePath = mount.Reference.contentPath(path)
+		if resourcePath == "" {
+			return errors.New("RESOURCE_PATH_INVALID")
+		}
+		if !mount.Reference.hasInlineContent() {
+			return nil
+		}
+		body, err = manager.readMounted(ctx, workspace, mount, resolved, resourcePath)
+		return err
+	})
 	if err != nil {
 		return Content{}, err
 	}
-	resolved, err := resolveReadRevision(mount, revision)
-	if err != nil {
-		return Content{}, err
-	}
-	resourcePath := mount.Reference.contentPath(path)
-	if resourcePath == "" {
-		return Content{}, errors.New("RESOURCE_PATH_INVALID")
-	}
-	body, err := manager.readMounted(ctx, workspace, mount, resolved, resourcePath)
-	if err != nil {
-		return Content{}, err
+	if !mount.Reference.hasInlineContent() {
+		var err error
+		body, err = manager.readMounted(ctx, workspace, mount, resolved, resourcePath)
+		if err != nil {
+			return Content{}, err
+		}
 	}
 	return Content{Source: mount.Reference.ID, Revision: resolved, Path: resourcePath, Body: body}, nil
 }
 
 func (manager *Manager) ReadSource(ctx context.Context, workspace, sourceID, revision, path string) (Content, error) {
-	mount, resolved, err := manager.mountBySource(workspace, sourceID, revision)
+	var mount Mount
+	var resolved, resourcePath, body string
+	err := manager.withReadMounts(workspace, func(mounts []Mount) error {
+		var err error
+		mount, resolved, err = findMountBySource(mounts, sourceID, revision)
+		if err != nil {
+			return err
+		}
+		resourcePath = mount.Reference.contentPath(path)
+		if resourcePath == "" {
+			return errors.New("RESOURCE_PATH_INVALID")
+		}
+		if !mount.Reference.hasInlineContent() {
+			return nil
+		}
+		body, err = manager.readMounted(ctx, workspace, mount, resolved, resourcePath)
+		return err
+	})
 	if err != nil {
 		return Content{}, err
 	}
-	resourcePath := mount.Reference.contentPath(path)
-	if resourcePath == "" {
-		return Content{}, errors.New("RESOURCE_PATH_INVALID")
-	}
-	body, err := manager.readMounted(ctx, workspace, mount, resolved, resourcePath)
-	if err != nil {
-		return Content{}, err
+	if !mount.Reference.hasInlineContent() {
+		var err error
+		body, err = manager.readMounted(ctx, workspace, mount, resolved, resourcePath)
+		if err != nil {
+			return Content{}, err
+		}
 	}
 	return Content{Source: mount.Reference.ID, Revision: resolved, Path: resourcePath, Body: body}, nil
 }
 
 func (manager *Manager) Checkout(ctx context.Context, workspace, input string) (Checkout, error) {
-	mount, err := manager.mountByInput(workspace, input)
-	if err != nil {
-		return Checkout{}, err
-	}
-	resolved, err := resolveReadRevision(mount, "")
+	var mount Mount
+	var resolved, inlineRoot string
+	err := manager.withReadMounts(workspace, func(mounts []Mount) error {
+		var err error
+		mount, err = findMountByInput(mounts, input)
+		if err != nil {
+			return err
+		}
+		resolved, err = resolveReadRevision(mount, "")
+		if err != nil {
+			return err
+		}
+		if !mount.Reference.hasInlineContent() {
+			return nil
+		}
+		root := manager.resourceDirectory(workspace, mount.Reference.ID)
+		info, err := os.Stat(root)
+		if err != nil || !info.IsDir() {
+			return errors.New("RESOURCE_CHECKOUT_PATH_UNAVAILABLE")
+		}
+		inlineRoot = root
+		return nil
+	})
 	if err != nil {
 		return Checkout{}, err
 	}
 	if mount.Reference.hasInlineContent() {
-		root := manager.resourceDirectory(workspace, mount.Reference.ID)
-		info, err := os.Stat(root)
-		if err != nil || !info.IsDir() {
-			return Checkout{}, errors.New("RESOURCE_CHECKOUT_PATH_UNAVAILABLE")
-		}
-		return Checkout{Source: mount.Reference.ID, Revision: resolved, Path: root, Root: root}, nil
+		return Checkout{Source: mount.Reference.ID, Revision: resolved, Path: inlineRoot, Root: inlineRoot}, nil
 	}
-	root, err := manager.cache.checkout(ctx, mount.Reference.ID, mount.Reference.Repository, resolved)
+	root, err := manager.cache.checkout(ctx, gitRemoteKey(mount.Reference.Repository), mount.Reference.Repository, resolved)
 	if err != nil {
 		return Checkout{}, err
 	}
@@ -319,14 +520,7 @@ func (manager *Manager) Checkout(ctx context.Context, workspace, input string) (
 	return Checkout{Source: mount.Reference.ID, Revision: resolved, Path: target, Root: checkoutRoot}, nil
 }
 
-func (manager *Manager) mountByInput(workspace, input string) (Mount, error) {
-	if err := manager.validate(workspace); err != nil {
-		return Mount{}, err
-	}
-	mounts, err := manager.readMounts(workspace)
-	if err != nil {
-		return Mount{}, err
-	}
+func findMountByInput(mounts []Mount, input string) (Mount, error) {
 	for _, mount := range mounts {
 		if mount.Binding.Input == input {
 			return mount, nil
@@ -335,14 +529,7 @@ func (manager *Manager) mountByInput(workspace, input string) (Mount, error) {
 	return Mount{}, errors.New("RESOURCE_MOUNT_NOT_FOUND")
 }
 
-func (manager *Manager) mountBySource(workspace, sourceID, revision string) (Mount, string, error) {
-	if err := manager.validate(workspace); err != nil {
-		return Mount{}, "", err
-	}
-	mounts, err := manager.readMounts(workspace)
-	if err != nil {
-		return Mount{}, "", err
-	}
+func findMountBySource(mounts []Mount, sourceID, revision string) (Mount, string, error) {
 	var selected *Mount
 	resolved := revision
 	for index := range mounts {
@@ -392,7 +579,7 @@ func resolveReadRevision(mount Mount, revision string) (string, error) {
 
 func (manager *Manager) readMounted(ctx context.Context, workspace string, mount Mount, revision, path string) (string, error) {
 	if !mount.Reference.hasInlineContent() {
-		return manager.cache.read(ctx, mount.Reference.ID, mount.Reference.Repository, revision, path)
+		return manager.cache.read(ctx, gitRemoteKey(mount.Reference.Repository), mount.Reference.Repository, revision, path)
 	}
 	body, err := os.ReadFile(filepath.Join(manager.resourceDirectory(workspace, mount.Reference.ID), filepath.FromSlash(path)))
 	if err != nil {
@@ -415,8 +602,23 @@ func (manager *Manager) validate(workspace string) error {
 	return nil
 }
 
-func (manager *Manager) updateMounts(workspace string, update func([]Mount) ([]Mount, error)) error {
-	lock, err := manager.lock(workspace)
+func (manager *Manager) readMounts(workspace string) ([]Mount, error) {
+	var mounts []Mount
+	err := manager.withReadMounts(workspace, func(current []Mount) error {
+		mounts = current
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return mounts, nil
+}
+
+func (manager *Manager) withReadMounts(workspace string, read func([]Mount) error) error {
+	if err := manager.validate(workspace); err != nil {
+		return err
+	}
+	lock, err := manager.readLock(workspace)
 	if err != nil {
 		return err
 	}
@@ -425,18 +627,10 @@ func (manager *Manager) updateMounts(workspace string, update func([]Mount) ([]M
 	if err != nil {
 		return err
 	}
-	mounts, err = update(mounts)
-	if err != nil {
+	if err := validateMountEntryIDs(mounts); err != nil {
 		return err
 	}
-	sort.Slice(mounts, func(i, j int) bool { return mounts[i].Binding.Input < mounts[j].Binding.Input })
-	return manager.writeMountsUnlocked(workspace, mounts)
-}
-
-func (manager *Manager) readMounts(workspace string) ([]Mount, error) {
-	manager.mutex.Lock()
-	defer manager.mutex.Unlock()
-	return manager.readMountsUnlocked(workspace)
+	return read(mounts)
 }
 
 func (manager *Manager) readMountsUnlocked(workspace string) ([]Mount, error) {
@@ -498,6 +692,14 @@ func (manager *Manager) writeMountsUnlocked(workspace string, mounts []Mount) er
 }
 
 func (manager *Manager) lock(workspace string) (*os.File, error) {
+	return manager.lockWorkspace(workspace, syscall.LOCK_EX)
+}
+
+func (manager *Manager) readLock(workspace string) (*os.File, error) {
+	return manager.lockWorkspace(workspace, syscall.LOCK_SH)
+}
+
+func (manager *Manager) lockWorkspace(workspace string, mode int) (*os.File, error) {
 	path, err := manager.statePath(workspace)
 	if err != nil {
 		return nil, err
@@ -509,7 +711,7 @@ func (manager *Manager) lock(workspace string) (*os.File, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := syscall.Flock(int(file.Fd()), syscall.LOCK_EX); err != nil {
+	if err := syscall.Flock(int(file.Fd()), mode); err != nil {
 		file.Close()
 		return nil, err
 	}

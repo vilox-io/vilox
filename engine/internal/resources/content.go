@@ -15,7 +15,7 @@ const (
 	inlineTextFile = "content.txt"
 )
 
-func inlineRevision(content json.RawMessage) string {
+func inlineRevision(content []byte) string {
 	digest := sha256.Sum256(content)
 	return "sha256:" + hex.EncodeToString(digest[:])
 }
@@ -27,7 +27,9 @@ func inlineFile(content json.RawMessage) (string, []byte, error) {
 	}
 	switch body[0] {
 	case '{', '[':
-		return inlineJSONFile, content, nil
+		// Hash and materialize the same bytes after the enclosing mount is re-encoded.
+		canonical, err := json.Marshal(content)
+		return inlineJSONFile, canonical, err
 	case '"':
 		var value string
 		if err := json.Unmarshal(body, &value); err != nil {
@@ -64,6 +66,33 @@ func (manager *Manager) materializeInline(workspace string, reference Reference)
 		}
 	}
 	return nil
+}
+
+func (manager *Manager) removeInline(workspace, resourceID string) error {
+	root := manager.resourceDirectory(workspace, resourceID)
+	var result error
+	for _, name := range []string{inlineJSONFile, inlineTextFile} {
+		if err := os.Remove(filepath.Join(root, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			result = errors.Join(result, err)
+		}
+	}
+	return result
+}
+
+func (manager *Manager) restoreInline(workspace string, resourceIDs []string, previous map[string]Reference) error {
+	var result error
+	for _, id := range resourceIDs {
+		if reference, ok := previous[id]; ok {
+			if err := manager.materializeInline(workspace, reference); err != nil {
+				result = errors.Join(result, err)
+			}
+			continue
+		}
+		if err := manager.removeInline(workspace, id); err != nil {
+			result = errors.Join(result, err)
+		}
+	}
+	return result
 }
 
 func writeContentFile(root, name string, body []byte) error {

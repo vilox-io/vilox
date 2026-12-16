@@ -21,6 +21,12 @@ type projectedAction struct {
 	input     map[string]any
 }
 
+type pluginProjectionInvocation struct {
+	input    map[string]any
+	deviceID *string
+	appID    *string
+}
+
 type pluginActionEntry struct {
 	ID     string `json:"id"`
 	Effect string `json:"effect"`
@@ -79,26 +85,61 @@ func pluginProjection(args []string, plugins []pluginListEntry) *projectedAction
 	return nil
 }
 
-// pluginProjectionInput parses trailing flags into the action input object.
-// Only --json carries input in this v0: per-key projection requires schemas
-// richer than the catalog's flat properties, and inventing a second syntax
-// here would fork the flag grammar.
-func pluginProjectionInput(projection *projectedAction, args []string, consumed int) (map[string]any, error) {
+// parsePluginProjectionInvocation parses trailing flags into the action input
+// and top-level device/app selectors. Only --json carries business input.
+func parsePluginProjectionInvocation(projection *projectedAction, args []string, consumed int) (pluginProjectionInvocation, error) {
+	invocation := pluginProjectionInvocation{input: map[string]any{}}
 	rest := args[consumed:]
-	if len(rest) == 0 {
-		return map[string]any{}, nil
+	for index := 0; index < len(rest); index++ {
+		flag := rest[index]
+		switch flag {
+		case "--json":
+			if index+1 >= len(rest) {
+				return invocation, fmt.Errorf("INVALID_REQUEST: --json requires a JSON object for %s %s", projection.namespace, projection.action)
+			}
+			if index+1 != len(rest)-1 {
+				return invocation, fmt.Errorf("INVALID_REQUEST: --json must be the final argument for %s %s", projection.namespace, projection.action)
+			}
+			input, err := jsonArgument(rest[index+1])
+			if err != nil {
+				return invocation, err
+			}
+			invocation.input = input
+			return invocation, nil
+		case "--device-id", "--device":
+			if index+1 >= len(rest) || strings.HasPrefix(rest[index+1], "--") {
+				return invocation, fmt.Errorf("INVALID_REQUEST: %s requires a value for %s %s", flag, projection.namespace, projection.action)
+			}
+			index++
+			value := rest[index]
+			invocation.deviceID = &value
+		case "--app-id", "--app":
+			if index+1 >= len(rest) || strings.HasPrefix(rest[index+1], "--") {
+				return invocation, fmt.Errorf("INVALID_REQUEST: %s requires a value for %s %s", flag, projection.namespace, projection.action)
+			}
+			index++
+			value := rest[index]
+			invocation.appID = &value
+		default:
+			if strings.HasPrefix(flag, "--json=") {
+				if index != len(rest)-1 {
+					return invocation, fmt.Errorf("INVALID_REQUEST: --json must be the final argument for %s %s", projection.namespace, projection.action)
+				}
+				input, err := jsonArgument(flag[len("--json="):])
+				if err != nil {
+					return invocation, err
+				}
+				invocation.input = input
+				return invocation, nil
+			}
+			return invocation, fmt.Errorf("INVALID_REQUEST: unknown arguments for %s %s: %s; use --device-id, --app-id, or --json '<object>'", projection.namespace, projection.action, strings.Join(rest, " "))
+		}
 	}
-	if len(rest) == 2 && rest[0] == "--json" {
-		return jsonArgument(rest[1])
-	}
-	if len(rest) == 1 && strings.HasPrefix(rest[0], "--json=") {
-		return jsonArgument(rest[0][len("--json="):])
-	}
-	return nil, fmt.Errorf("INVALID_REQUEST: unknown arguments for %s %s: %s; use --json '<object>'", projection.namespace, projection.action, strings.Join(rest, " "))
+	return invocation, nil
 }
 
 func pluginProjectionCommand(ctx context.Context, c *client.Client, workspace string, args []string) int {
-	body, err := c.Call(ctx, "plugin.list", "", map[string]any{})
+	body, err := c.Call(ctx, "plugin.list", workspace, map[string]any{})
 	if err != nil {
 		writeCLIError(os.Stderr, err)
 		return cliErrorExit(err)
@@ -114,16 +155,23 @@ func pluginProjectionCommand(ctx context.Context, c *client.Client, workspace st
 		return 64
 	}
 	consumed := len(strings.Fields(projection.namespace)) + 1
-	input, err := pluginProjectionInput(projection, args, consumed)
+	invocation, err := parsePluginProjectionInvocation(projection, args, consumed)
 	if err != nil {
 		writeCLIError(os.Stderr, err)
 		return 64
 	}
-	result, err := c.Call(ctx, "plugin.invoke", workspace, map[string]any{
+	params := map[string]any{
 		"pluginId": projection.pluginID,
 		"action":   projection.actionID,
-		"input":    input,
-	})
+		"input":    invocation.input,
+	}
+	if invocation.deviceID != nil {
+		params["deviceId"] = *invocation.deviceID
+	}
+	if invocation.appID != nil {
+		params["appId"] = *invocation.appID
+	}
+	result, err := c.Call(ctx, "plugin.invoke", workspace, params)
 	if err != nil {
 		writeCLIError(os.Stderr, err)
 		return cliErrorExit(err)
@@ -172,7 +220,7 @@ func pluginListBestEffort() ([]pluginListEntry, error) {
 		return nil, err
 	}
 	defer c.HTTP.CloseIdleConnections()
-	body, err := c.Call(ctx, "plugin.list", "", map[string]any{})
+	body, err := c.Call(ctx, "plugin.list", pluginProjectionWorkspace(), map[string]any{})
 	if err != nil {
 		return nil, err
 	}
@@ -181,4 +229,26 @@ func pluginListBestEffort() ([]pluginListEntry, error) {
 		return nil, err
 	}
 	return plugins, nil
+}
+
+func pluginProjectionWorkspace() string {
+	workspace := os.Getenv("VILOX_WORKSPACE")
+	global, _ := globalFlags(os.Args[1:])
+	for index := 0; index < len(global); index++ {
+		flag := global[index]
+		if !strings.HasPrefix(flag, "-") {
+			continue
+		}
+		name, value, assigned := strings.Cut(strings.TrimLeft(flag, "-"), "=")
+		if name != "workspace" {
+			continue
+		}
+		if assigned {
+			workspace = value
+		} else if index+1 < len(global) {
+			index++
+			workspace = global[index]
+		}
+	}
+	return workspace
 }

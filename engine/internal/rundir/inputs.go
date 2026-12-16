@@ -176,6 +176,9 @@ func StageInputsWorkspace(runDir string) error {
 		if err != nil {
 			return err
 		}
+		if int64(len(data)) != item.Size || HashBytes(data) != item.SHA256 {
+			return errors.New("RUN_INPUT_DIGEST_MISMATCH: " + clean)
+		}
 		target := filepath.Join(root, filepath.FromSlash(clean))
 		if err := os.MkdirAll(filepath.Dir(target), 0755); err != nil {
 			return err

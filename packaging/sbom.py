@@ -45,7 +45,7 @@ if not goLicense.is_file():goLicense=goRoot.parent/'LICENSE'
 observe('Go standard library and runtime',subprocess.check_output(['go','env','GOVERSION'],text=True).strip(),goRoot,'compiler-runtime','BSD-3-Clause',[goLicense] if goLicense.is_file() else [])
 for module in modules.values():
  folder=Path(module.get('Dir','/__missing_module__'))
- owned=local_go_module(module,ROOT/'engine',ROOT,CACHE)
+ owned=local_go_module(module,ROOT/'engine',ROOT,CACHE,source_root=ROOT)
  if owned:
   observe(module['Path'],module.get('Version',''),folder,owned['kind'],owned['declaredLicense'],owned['documents'])
   components[-1]['sourceProvenance']=owned['sourceProvenance']
