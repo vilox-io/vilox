@@ -80,6 +80,20 @@ export interface HomeDemonstration {
   screen: HomeScreenSnapshot;
 }
 
+export type HomeModelCapability = "generate" | "decide" | "vision";
+
+export interface HomeModelCall {
+  startedAt: string;
+  capability: HomeModelCapability;
+  model: string;
+  durationMs: number;
+  inputTokens?: number;
+  outputTokens?: number;
+  errorCode?: string;
+  connectionId: string;
+  provider: string;
+}
+
 export type HomeConversationEntry =
   | HomeTextEntry
   | HomeToolEntry
@@ -129,6 +143,7 @@ export interface HomeSessionAdapter {
     onError: (message: string) => void,
     onMainConnection?: (mainConnectionId: string) => void,
     onDemonstration?: (demonstration: HomeDemonstration | undefined) => void,
+    onModelCalls?: (calls: HomeModelCall[]) => void,
   ): () => void;
 }
 

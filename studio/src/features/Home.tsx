@@ -16,10 +16,12 @@ import { Badge, Button, PageHeader, Select } from "../ui";
 import { ConversationEntry, ConversationError } from "./home/Conversation";
 import { FirstRun } from "./home/FirstRun";
 import { ModelSwitcher, type ModelSwitcherStatus } from "./home/ModelSwitcher";
+import { ModelUsage } from "./home/ModelUsage";
 import {
   type HomeConversationEntry,
   type HomeDemonstrateAction,
   type HomeDemonstration,
+  type HomeModelCall,
 } from "./home/session";
 import type { HomeSessionsController } from "./home/useHomeSessions";
 import "../styles/home.css";
@@ -143,6 +145,10 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
   const [confirming, setConfirming] = useState("");
   const [demonstrating, setDemonstrating] = useState("");
   const [demonstration, setDemonstration] = useState<ActiveDemonstration>();
+  const [modelCallState, setModelCallState] = useState<{ key: string; calls: HomeModelCall[] }>({
+    key: "",
+    calls: [],
+  });
   const [error, setError] = useState("");
   const [modelSwitcherStatus, setModelSwitcherStatus] = useState<ModelSwitcherStatus>();
   const composer = useRef<HTMLTextAreaElement>(null);
@@ -151,10 +157,20 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
   // Subscription callbacks can outlive the render that started them. Check
   // the committed selection before touching the visible conversation.
   const activeSelection = useRef({ sessionId, workspace, adapter });
+  const activeUsageKey = workspace && sessionId ? attachmentKey(workspace, sessionId) : "";
+  const modelCalls = activeUsageKey && modelCallState.key === activeUsageKey
+    ? modelCallState.calls
+    : [];
 
   useLayoutEffect(() => {
     activeSelection.current = { sessionId, workspace, adapter };
   }, [sessionId, workspace, adapter]);
+
+  useLayoutEffect(() => {
+    setModelCallState(current => (
+      current.key === activeUsageKey ? current : { key: activeUsageKey, calls: [] }
+    ));
+  }, [activeUsageKey]);
 
   function isCurrentSelection(
     targetSessionId: string,
@@ -259,6 +275,10 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
           }
           return { key, ...next };
         });
+      },
+      calls => {
+        if (!isCurrentSelection(id, targetWorkspace, targetAdapter)) return;
+        setModelCallState({ key: attachmentKey(targetWorkspace, id), calls });
       },
     );
   }
@@ -650,6 +670,9 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
       <div className="home-body">
         <div className="home-chat">
         <div className="home-chat-scroll" ref={scroller}>
+          {activeUsageKey && modelCalls.length > 0 && (
+            <ModelUsage key={activeUsageKey} calls={modelCalls} />
+          )}
           <div className="home-conversation">
             {entries.map(entry => {
               const active = demonstration?.key === activeDemoKey

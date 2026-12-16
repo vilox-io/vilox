@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"github.com/vilox-io/vilox/engine/contracts"
+	"github.com/vilox-io/vilox/engine/internal/casepkg"
 	"github.com/vilox-io/vilox/engine/internal/recording"
 	"github.com/vilox-io/vilox/engine/internal/rundir"
 	"github.com/vilox-io/vilox/engine/internal/workersup"
@@ -120,7 +121,7 @@ func caseMetadata(source string) (string, []string) {
 	return title, platforms
 }
 
-func (o *Orchestrator) qualificationMarks(ctx context.Context, workspace string) (map[string]caseMarks, error) {
+func (o *Orchestrator) qualificationMarks(ctx context.Context, workspace string, caseHashes map[string]string) (map[string]caseMarks, error) {
 	w, err := o.Workspace(ctx, workspace)
 	if err != nil {
 		return nil, err
@@ -138,20 +139,48 @@ func (o *Orchestrator) qualificationMarks(ctx context.Context, workspace string)
 		if err != nil {
 			return nil, err
 		}
+		plan := run.Plan()
+		if plan.Repeat != 2 || len(plan.Cells) > 0 {
+			continue
+		}
+		inputs, err := rundir.ReadInputsManifest(run.Dir())
+		if err != nil {
+			return nil, err
+		}
+		inputHashes := map[string]string{}
+		for _, item := range inputs.Files {
+			if item.Kind == casepkg.KindCase && item.SHA256 != "" {
+				inputHashes[item.Path] = item.SHA256
+			}
+		}
 		matrix := rundir.Matrix(run.Record(), run.Results())
 		complete := summary.Status == rundir.StatusPassed && !summary.EvidenceIncomplete && len(summary.CleanupErrors) == 0
 		files := make(map[string]bool)
-		for _, item := range run.Plan().Cases {
-			files[item.Path] = complete
+		casePaths := make(map[string]string)
+		// A qualification applies only to the archived source bytes it ran.
+		for _, item := range plan.Cases {
+			casePaths[item.CaseID] = item.Path
+			if current, exists := caseHashes[item.Path]; exists && current == inputHashes[item.Path] {
+				files[item.Path] = complete
+			}
 		}
+		if len(files) == 0 {
+			continue
+		}
+		matchedCells := make(map[string]int)
 		for _, cell := range matrix {
-			if cell.Status != rundir.StatusPassed || cell.EvidenceIncomplete || cell.PassedAttempts != run.Plan().Repeat {
-				files[cell.CasePath] = false
+			name := casePaths[cell.CaseID]
+			if _, matched := files[name]; !matched {
+				continue
+			}
+			matchedCells[name]++
+			if cell.Status != rundir.StatusPassed || cell.EvidenceIncomplete || cell.PassedAttempts != plan.Repeat {
+				files[name] = false
 			}
 		}
 		for name, verified := range files {
 			if _, exists := marks[name]; !exists {
-				marks[name] = caseMarks{verified: verified && len(matrix) > 0, lastRunID: summary.RunID}
+				marks[name] = caseMarks{verified: verified && matchedCells[name] > 0, lastRunID: summary.RunID}
 			}
 		}
 	}
@@ -165,11 +194,8 @@ func (o *Orchestrator) ListCases(ctx context.Context, workspace string) ([]CaseS
 	}
 	defer root.Close()
 	workspaceRoot := w.Root
-	marks, err := o.qualificationMarks(ctx, workspace)
-	if err != nil {
-		return nil, err
-	}
 	items := []CaseSummary{}
+	caseHashes := map[string]string{}
 	err = fs.WalkDir(root.FS(), ".", func(name string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			if errors.Is(walkErr, fs.ErrNotExist) && name == "." {
@@ -197,9 +223,7 @@ func (o *Orchestrator) ListCases(ctx context.Context, workspace string) ([]CaseS
 		}
 		title, platforms := caseMetadata(string(body))
 		item := CaseSummary{Path: relative, Title: title, Platforms: platforms}
-		if mark, exists := marks[relative]; exists {
-			item.Verified, item.LastRunID = mark.verified, mark.lastRunID
-		}
+		caseHashes[relative] = rundir.HashBytes(body)
 		manifest, found, manifestErr := caseManifestForEntry(workspaceRoot, relative)
 		if manifestErr == nil && found && strings.HasPrefix(relative, "cases/"+manifest.ID+"/") {
 			item.PackageID = manifest.ID
@@ -210,6 +234,15 @@ func (o *Orchestrator) ListCases(ctx context.Context, workspace string) ([]CaseS
 	})
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return nil, err
+	}
+	marks, err := o.qualificationMarks(ctx, workspace, caseHashes)
+	if err != nil {
+		return nil, err
+	}
+	for index := range items {
+		if mark, exists := marks[items[index].Path]; exists {
+			items[index].Verified, items[index].LastRunID = mark.verified, mark.lastRunID
+		}
 	}
 	sort.Slice(items, func(i, j int) bool { return items[i].Path < items[j].Path })
 	return items, nil

@@ -112,7 +112,7 @@ func (o *Orchestrator) StartFiles(ctx context.Context, workspace string, request
 			repeat = 2
 		}
 	}
-	if repeat < 1 {
+	if repeat < 1 || (kind == "qualify" && repeat != 2) {
 		return "", errors.New("RUN_REPEAT_INVALID")
 	}
 	order := request.Order
@@ -164,6 +164,15 @@ func (o *Orchestrator) StartFiles(ctx context.Context, workspace string, request
 	selections, entries, err := resolveRunCases(collectRoot, request.Cases)
 	if err != nil {
 		return "", err
+	}
+	// Qualification labels apply to an entire file. A targeted rerun may
+	// reproduce selected cells, but cannot establish a new file qualification.
+	if kind == "qualify" && request.RerunOf == "" {
+		for _, selection := range selections {
+			if selection.Test != "" {
+				return "", errors.New("QUALIFICATION_FULL_FILE_REQUIRED")
+			}
+		}
 	}
 	var definition workersup.Definition
 	if archivedSnapshot != "" {

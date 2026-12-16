@@ -7,6 +7,8 @@ import type {
   HomeDemonstration,
   HomeEvidenceKind,
   HomeEvidenceRef,
+  HomeModelCall,
+  HomeModelCapability,
   HomeReportEntry,
   HomeScreenNode,
   HomeScreenSnapshot,
@@ -77,6 +79,7 @@ interface AgentSession {
   mainConnectionId?: string;
   messages?: AgentMessage[];
   calls?: AgentToolCall[];
+  modelCalls?: unknown;
   pending?: AgentApproval | null;
   screen?: AgentScreen | null;
   error?: string;
@@ -87,6 +90,62 @@ interface AgentSession {
 
 function messageOf(reason: unknown) {
   return reason instanceof Error ? reason.message : String(reason);
+}
+
+const MODEL_CAPABILITIES = new Set<HomeModelCapability>(["generate", "decide", "vision"]);
+
+function nonNegativeTokenCount(value: unknown) {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
+}
+
+function modelCallsOf(session: AgentSession): HomeModelCall[] {
+  if (!Array.isArray(session.modelCalls)) return [];
+  const calls: HomeModelCall[] = [];
+  for (const raw of session.modelCalls) {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
+    const value = raw as Record<string, unknown>;
+    const capability = typeof value.capability === "string"
+      && MODEL_CAPABILITIES.has(value.capability as HomeModelCapability)
+      ? value.capability as HomeModelCapability
+      : undefined;
+    const durationMs = typeof value.durationMs === "number"
+      && Number.isFinite(value.durationMs)
+      && value.durationMs >= 0
+      ? value.durationMs
+      : undefined;
+    if (!capability || durationMs === undefined) continue;
+    const inputTokens = nonNegativeTokenCount(value.inputTokens);
+    const outputTokens = nonNegativeTokenCount(value.outputTokens);
+    const errorCode = typeof value.errorCode === "string" && value.errorCode.trim()
+      ? value.errorCode.trim()
+      : undefined;
+    calls.push({
+      startedAt: typeof value.startedAt === "string" ? value.startedAt : "",
+      capability,
+      model: typeof value.model === "string" ? value.model : "",
+      durationMs,
+      ...(inputTokens !== undefined ? { inputTokens } : {}),
+      ...(outputTokens !== undefined ? { outputTokens } : {}),
+      ...(errorCode ? { errorCode } : {}),
+      connectionId: typeof value.connectionId === "string" ? value.connectionId : "",
+      provider: typeof value.provider === "string" ? value.provider : "",
+    });
+  }
+  return calls;
+}
+
+function modelCallsFingerprint(calls: HomeModelCall[]) {
+  return JSON.stringify(calls.map(call => [
+    call.startedAt,
+    call.capability,
+    call.model,
+    call.durationMs,
+    call.inputTokens ?? null,
+    call.outputTokens ?? null,
+    call.errorCode ?? null,
+    call.connectionId,
+    call.provider,
+  ]));
 }
 
 function durationOf(startedAt?: string, endedAt?: string) {
@@ -351,6 +410,7 @@ export interface AgentAdapter extends Omit<HomeSessionAdapter, "create" | "subsc
     onError: (message: string) => void,
     onMainConnection?: (mainConnectionId: string) => void,
     onDemonstration?: (demonstration: HomeDemonstration | undefined) => void,
+    onModelCalls?: (calls: HomeModelCall[]) => void,
   ): () => void;
   disconnect(): void;
 }
@@ -627,7 +687,7 @@ function entryFingerprint(entry: HomeConversationEntry): string {
       }
     },
 
-    subscribe(sessionId, onEntry, onError, onMainConnection, onDemonstration) {
+    subscribe(sessionId, onEntry, onError, onMainConnection, onDemonstration, onModelCalls) {
       const state = sessions.get(sessionId);
       if (!state) {
         onError("AGENT_SESSION_UNKNOWN");
@@ -648,6 +708,7 @@ function entryFingerprint(entry: HomeConversationEntry): string {
       let inflight = false;
       let dirty = false;
       let reportedMainConnection: string | undefined;
+      let reportedModelCalls: string | undefined;
       const reportMainConnection = () => {
         const mainConnectionId = state.mainConnectionId;
         if (reportedMainConnection === mainConnectionId) return;
@@ -657,6 +718,14 @@ function entryFingerprint(entry: HomeConversationEntry): string {
       const reportDemonstration = (session: AgentSession) => {
         if (!onDemonstration) return;
         onDemonstration(demonstrationOf(session));
+      };
+      const reportModelCalls = (session: AgentSession) => {
+        if (!onModelCalls) return;
+        const calls = modelCallsOf(session);
+        const fingerprint = modelCallsFingerprint(calls);
+        if (fingerprint === reportedModelCalls) return;
+        reportedModelCalls = fingerprint;
+        onModelCalls(calls);
       };
       const pump = () => {
         if (disposed || !state.active) return;
@@ -668,6 +737,7 @@ function entryFingerprint(entry: HomeConversationEntry): string {
         void fetchSession(state).then(session => {
           if (disposed || !state.active || !session) return;
           reportMainConnection();
+          reportModelCalls(session);
           publish(state, session, onEntry);
           reportDemonstration(session);
         }).catch(reason => {

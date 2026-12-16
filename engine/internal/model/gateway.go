@@ -167,6 +167,14 @@ func (g *Gateway) reviewDecision(ctx context.Context, owner string, c Config, sc
 	return value, nil
 }
 
+type callRecorderKey struct{}
+
+// WithCallRecorder receives the same usage metadata as model.call, without
+// request content, credentials, or the model's response.
+func WithCallRecorder(ctx context.Context, record func(map[string]any)) context.Context {
+	return context.WithValue(ctx, callRecorderKey{}, record)
+}
+
 func (g *Gateway) call(ctx context.Context, owner string, c Config, system, prompt string, images []string) (out []byte, callErr error) {
 	capability := capabilityFromContext(ctx)
 	started := time.Now()
@@ -174,6 +182,7 @@ func (g *Gateway) call(ctx context.Context, owner string, c Config, system, prom
 	usage := tokenUsage{}
 	defer func() {
 		record := map[string]any{
+			"startedAt":    started.UTC().Format(time.RFC3339Nano),
 			"connectionId": c.ConnectionID, "provider": c.Provider, "protocol": c.Protocol,
 			"model": recordModel, "capability": capability, "durationMs": time.Since(started).Milliseconds(),
 			"requestedReasoningEffort": c.ReasoningEffort,
@@ -185,6 +194,9 @@ func (g *Gateway) call(ctx context.Context, owner string, c Config, system, prom
 			if errors.As(callErr, &rejection) {
 				record["httpStatus"] = rejection.Status
 			}
+		}
+		if capture, ok := ctx.Value(callRecorderKey{}).(func(map[string]any)); ok {
+			capture(record)
 		}
 		if appendErr := g.Store.Append(context.WithoutCancel(ctx), c.WorkspaceID, "model.call", owner, record); callErr == nil && appendErr != nil {
 			callErr = appendErr
@@ -248,7 +260,9 @@ func (g *Gateway) call(ctx context.Context, owner string, c Config, system, prom
 	if e = json.Unmarshal(data, &result); e != nil {
 		return nil, errors.New("MODEL_RESPONSE_INVALID")
 	}
-	recordModel = result.Model
+	if result.Model != "" {
+		recordModel = result.Model
+	}
 	if c.Protocol == "openai-responses" {
 		usage = openAIResponsesTokenUsage(result.Usage)
 	} else if c.Protocol == "anthropic-messages" {

@@ -245,7 +245,7 @@ func (s *Service) step(ctx context.Context, workspace, id string) (Session, erro
 	if session.LiveOnly {
 		instructions = livePrompt
 	}
-	output, err := respond(ctx, workspace, session.ID, instructions, loopPrompt(session))
+	output, err := respond(session.recordCalls(ctx), workspace, session.ID, instructions, loopPrompt(session))
 	if ctx.Err() != nil {
 		return Session{}, ctx.Err()
 	}
@@ -349,6 +349,9 @@ func (s *Service) invalidReply(ctx context.Context, session Session, raw []byte,
 		message = "模型响应的字段类型与动作定义不符。"
 	}
 	session.Status = StatusFailed
+	if len(session.ModelCalls) > 0 {
+		session.ModelCalls[len(session.ModelCalls)-1]["errorCode"] = session.Error
+	}
 	details["error"] = session.Error
 	s.appendMessage(&session, MessageSystem, message, details)
 	if err := s.put(ctx, &session, "agent.session.failed", details); err != nil {
@@ -440,6 +443,12 @@ func (s *Service) executeApproved(ctx context.Context, session Session, pending 
 	return s.executeTool(ctx, session, pending.Method, params)
 }
 
+func (session *Session) recordCalls(ctx context.Context) context.Context {
+	return model.WithCallRecorder(ctx, func(record map[string]any) {
+		session.ModelCalls = append(session.ModelCalls, record)
+	})
+}
+
 func (s *Service) executeTool(ctx context.Context, session Session, method string, params map[string]any) (Session, error) {
 	if s.Call == nil {
 		return Session{}, errors.New("AGENT_DISPATCH_UNAVAILABLE")
@@ -470,7 +479,7 @@ func (s *Service) executeTool(ctx context.Context, session Session, method strin
 		return Session{}, err
 	}
 	if err == nil && result == nil {
-		result, err = s.callTool(ctx, session, method, params)
+		result, err = s.callTool(session.recordCalls(ctx), session, method, params)
 	}
 	call.EndedAt = store.Now()
 	if err != nil {
@@ -501,7 +510,7 @@ func (s *Service) executeTool(ctx context.Context, session Session, method strin
 	}
 	preserved, preservedRefs := s.preserveObservation(ctx, session.WorkspaceID, method, result)
 	if question := stringValue(params["visualQuestion"]); method == "device.observe" && question != "" {
-		err = s.describeObservation(ctx, session, preserved, preservedRefs, question)
+		err = s.describeObservation(session.recordCalls(ctx), session, preserved, preservedRefs, question)
 		call.EndedAt = store.Now()
 		if err != nil {
 			call.Status = "failed"

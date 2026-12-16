@@ -36,24 +36,25 @@ type Target struct {
 }
 
 type Session struct {
-	LiveOnly         bool           `json:"liveOnly,omitempty"`
-	Screen           *liveScreen    `json:"screen,omitempty"`
-	MainConnectionID string         `json:"mainConnectionId,omitempty"`
-	ID               string         `json:"id"`
-	WorkspaceID      string         `json:"workspaceId"`
-	Title            string         `json:"title,omitempty"`
-	Status           string         `json:"status"`
-	Target           Target         `json:"target"`
-	StepBudget       int            `json:"stepBudget"`
-	Step             int            `json:"step"`
-	Messages         []Message      `json:"messages"`
-	Calls            []ToolCall     `json:"calls"`
-	Pending          *Approval      `json:"pending,omitempty"`
-	Result           map[string]any `json:"result,omitempty"`
-	Error            string         `json:"error,omitempty"`
-	CreatedAt        string         `json:"createdAt"`
-	UpdatedAt        string         `json:"updatedAt"`
-	Revision         int64          `json:"revision,omitempty"`
+	ModelCalls       []map[string]any `json:"modelCalls,omitempty"`
+	LiveOnly         bool             `json:"liveOnly,omitempty"`
+	Screen           *liveScreen      `json:"screen,omitempty"`
+	MainConnectionID string           `json:"mainConnectionId,omitempty"`
+	ID               string           `json:"id"`
+	WorkspaceID      string           `json:"workspaceId"`
+	Title            string           `json:"title,omitempty"`
+	Status           string           `json:"status"`
+	Target           Target           `json:"target"`
+	StepBudget       int              `json:"stepBudget"`
+	Step             int              `json:"step"`
+	Messages         []Message        `json:"messages"`
+	Calls            []ToolCall       `json:"calls"`
+	Pending          *Approval        `json:"pending,omitempty"`
+	Result           map[string]any   `json:"result,omitempty"`
+	Error            string           `json:"error,omitempty"`
+	CreatedAt        string           `json:"createdAt"`
+	UpdatedAt        string           `json:"updatedAt"`
+	Revision         int64            `json:"revision,omitempty"`
 }
 
 type Message struct {
