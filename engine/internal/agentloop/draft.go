@@ -248,6 +248,9 @@ func draftActionStep(raw json.RawMessage) (recording.Step, error) {
 	if draftSensitive(params) {
 		return recording.Step{}, errors.New("AGENT_DRAFT_SENSITIVE_INPUT")
 	}
+	if err := expandRepeatedInput(params); err != nil {
+		return recording.Step{}, err
+	}
 	action, _ := params["action"].(string)
 	if strings.TrimSpace(action) == "" {
 		return recording.Step{}, errors.New("AGENT_DRAFT_ACTION_REQUIRED")

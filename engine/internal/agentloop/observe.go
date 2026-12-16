@@ -87,6 +87,11 @@ func conflictingLabels(screen *liveScreen) bool {
 }
 
 func (s *Service) callTool(ctx context.Context, session Session, method string, params map[string]any) (any, error) {
+	if method == "device.act" {
+		if err := expandRepeatedInput(params); err != nil {
+			return nil, err
+		}
+	}
 	wait := method == "device.observe" && params["waitForChange"] == true && session.Screen != nil
 	var afterAction bool
 	var launchedApp string

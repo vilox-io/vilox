@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"unicode/utf16"
+	"unicode/utf8"
 
 	"github.com/vilox-io/vilox/engine/contracts"
 )
@@ -11,20 +13,22 @@ import (
 // References only address the latest live frame. The durable selector uses
 // semantic properties and the closest named ancestor, never a list index.
 type screenNode struct {
-	Ref        int    `json:"ref"`
-	Parent     int    `json:"parent,omitempty"`
-	ID         string `json:"id,omitempty"`
-	Text       string `json:"text,omitempty"`
-	Label      string `json:"label,omitempty"`
-	Role       string `json:"role,omitempty"`
-	Enabled    bool   `json:"enabled"`
-	Clickable  bool   `json:"clickable,omitempty"`
-	Editable   bool   `json:"editable,omitempty"`
-	Scrollable bool   `json:"scrollable,omitempty"`
-	Checked    *bool  `json:"checked,omitempty"`
-	Selected   *bool  `json:"selected,omitempty"`
-	Focused    *bool  `json:"focused,omitempty"`
-	Protected  bool   `json:"protected,omitempty"`
+	Ref         int    `json:"ref"`
+	Parent      int    `json:"parent,omitempty"`
+	ID          string `json:"id,omitempty"`
+	Text        string `json:"text,omitempty"`
+	LengthUTF16 int    `json:"lengthUTF16,omitempty"`
+	TextTail    string `json:"textTail,omitempty"`
+	Label       string `json:"label,omitempty"`
+	Role        string `json:"role,omitempty"`
+	Enabled     bool   `json:"enabled"`
+	Clickable   bool   `json:"clickable,omitempty"`
+	Editable    bool   `json:"editable,omitempty"`
+	Scrollable  bool   `json:"scrollable,omitempty"`
+	Checked     *bool  `json:"checked,omitempty"`
+	Selected    *bool  `json:"selected,omitempty"`
+	Focused     *bool  `json:"focused,omitempty"`
+	Protected   bool   `json:"protected,omitempty"`
 }
 
 type liveScreen struct {
@@ -79,6 +83,11 @@ func compactScreen(call ToolCall, object map[string]any) *liveScreen {
 			}
 			if !item.Protected {
 				item.Text = screenText(node.Text)
+				if item.Editable && node.InputProtection == "public" && utf8.RuneCountInString(node.Text) > 120 {
+					value := []rune(node.Text)
+					item.LengthUTF16 = len(utf16.Encode(value))
+					item.TextTail = string(value[len(value)-12:])
+				}
 				if node.Label != nil {
 					item.Label = screenText(*node.Label)
 				}
@@ -197,6 +206,24 @@ func (s *liveScreen) selector(ref int) (map[string]any, error) {
 		parent = ancestor.Parent
 	}
 	return nil, errors.New("AGENT_NODE_AMBIGUOUS")
+}
+
+// Keep repeated input compact in the tool trace. Both execution and draft
+// generation expand it once, using the native action's character limit.
+func expandRepeatedInput(params map[string]any) error {
+	raw, present := params["repeatCount"]
+	if !present {
+		return nil
+	}
+	unit, _ := params["text"].(string)
+	var count int
+	if params["action"] != "type" || unit == "" || len(unit) > stringBudget ||
+		json.Unmarshal(encode(raw), &count) != nil || count < 1 || count > 16384/utf8.RuneCountInString(unit) {
+		return errors.New("AGENT_TEXT_REPEAT_INVALID")
+	}
+	params["text"] = strings.Repeat(unit, count)
+	delete(params, "repeatCount")
+	return nil
 }
 
 func (session Session) resolveAction(params map[string]any) error {

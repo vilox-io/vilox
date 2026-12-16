@@ -283,6 +283,14 @@ function stepOf(node: ts.ExpressionStatement, sourceFile: ts.SourceFile): Outlin
       source,
     };
   }
+  if (last === "scroll") {
+    const found = selector(receiver);
+    const direction = literal(call.arguments[0]);
+    const options = objectLiteral(call.arguments[1]);
+    if (!found || typeof direction !== "string" || (call.arguments.length > 1 && !options)) return raw();
+    const params = { ...options, selector: found, direction };
+    return { index: 0, operation: "scroll", target: targetOf(found), params, source };
+  }
   if (last === "swipe" && (!names.length || names.includes("ui"))) {
     const params = objectLiteral(call.arguments[0]);
     if (!params) return raw();
