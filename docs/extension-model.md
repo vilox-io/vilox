@@ -393,6 +393,13 @@ package validation also requires the entrypoint and every declared decoder
 schema file to exist. See the [plugin reference](plugins.md) for the complete
 manifest field list.
 
+A non-read action may set `guard` to `confirm`. After reviewing a specific
+call, pass `confirm: true` at the top level of `plugin.invoke` or use
+`--confirm` on the projected CLI command. Pass `expectedVersion` to bind
+the review to the selected version. The Engine rejects a missing confirmation
+before invoking the command. Cases cannot approve guarded actions.
+`context.publish` always requires explicit confirmation.
+
 `requires.env` declares the environment variables a plugin needs. During
 invocation, the engine adds only declared workspace variables to the process
 environment. A missing required variable fails before the process starts.

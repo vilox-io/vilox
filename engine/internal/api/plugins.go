@@ -92,6 +92,12 @@ func (s *Server) pluginInvoke(ctx context.Context, m extensions.Manager, workspa
 // invokeAction runs one action with schema validation on both sides,
 // using the same resource binding rules as case execution.
 func (s *Server) invokeAction(ctx context.Context, m extensions.Manager, workspaceID string, plugin extensions.Installed, action extensions.Action, params map[string]any) (any, error) {
+	if expected := str(params, "expectedVersion"); expected != "" && expected != plugin.Version {
+		return nil, errors.New("PLUGIN_ACTION_VERSION_CHANGED")
+	}
+	if err := action.CheckGuard(boolean(params, "confirm")); err != nil {
+		return nil, err
+	}
 	input := map[string]any{}
 	if params["input"] != nil {
 		decoded, err := decodeParams[map[string]any](params["input"])

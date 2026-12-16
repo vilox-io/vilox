@@ -12,7 +12,7 @@ import (
 	"github.com/vilox-io/vilox/engine/internal/store"
 )
 
-const webToolPrompt = `For a WebView use web.observe with {} to inspect the page DOM. web.binding.url shows the current document address with private query values and device paths omitted. Use its fragment for same-document navigation. The latest web nodes use their own references. On an editable field, matchesLastFill is an exact DOM value comparison against the last web.fill text. Use this and empty to verify the input without a screenshot. Use web.click {"nodeRef":4}, web.fill {"nodeRef":3,"text":"..."}, or web.scroll {"nodeRef":6} on the current web observation only. When an enabled element is outside the viewport (visible=false), scroll to it, then use the new observation to decide whether to click or fill. Never act on disabled elements. Use web.observe {"rootRef":5} to enter an observed iframe or shadow host. web.observe {} returns to the top document. When several pages exist, supply their exact visible title. Never supply scripts or debugger addresses. Use device.observe to return to native controls. Actions cause a new observation; never repeat an input to check its outcome.`
+const webToolPrompt = `For a WebView use web.observe with {} to inspect the page DOM. web.binding.url shows the current document address with query values cleared and local directory paths reduced to the document name. Use its fragment for same-document navigation. The latest web nodes use their own references. On an editable field, matchesLastFill is an exact DOM value comparison against the last web.fill text. Use this and empty to verify the input without a screenshot. Use web.observe history for earlier document addresses, fragments and controls. The controls list reports disabled elements and field state without raw values. Use web.click {"nodeRef":4}, web.fill {"nodeRef":3,"text":"..."}, or web.scroll {"nodeRef":6} on the current web observation only. When an enabled element is outside the viewport (visible=false), scroll to it, then use the new observation to decide whether to click or fill. Never act on disabled elements. Use web.observe {"rootRef":5} to enter an observed iframe or shadow host. web.observe {} returns to the top document. When several pages exist, supply their exact visible title. Never supply scripts or debugger addresses. Use device.observe to return to native controls. Actions cause a new observation; never repeat an input to check its outcome.`
 
 func isWebInput(method string) bool {
 	return method == "web.click" || method == "web.fill" || method == "web.scroll"
@@ -181,7 +181,12 @@ func (s *Service) webOperation(ctx context.Context, session *Session, method str
 	frame.compareLastFill(session, capture)
 	frame.Title = screenText(target.Title)
 	session.Web = frame
-	return map[string]any{"title": frame.Title, "url": displayWebURL(binding.URL), "nodes": len(frame.Nodes), "truncated": frame.Truncated, "evidenceId": capture.EvidenceRef}, nil
+	address, fragment := webAddressView(binding.URL)
+	return map[string]any{
+		"title": frame.Title, "url": address, "fragment": fragment,
+		"nodes": len(frame.Nodes), "truncated": frame.Truncated,
+		"controls": frame.historyControls(), "evidenceId": capture.EvidenceRef,
+	}, nil
 }
 
 // Tool logs drop URL fragments to avoid leaking tokens. Keep simple document
@@ -192,44 +197,53 @@ func setWebAddress(params map[string]any, address string) {
 	if err != nil {
 		return
 	}
+	safeAddress, fragment := webAddressView(address)
 	if parsed.Scheme == "file" || parsed.Scheme == "resource" {
-		// Local package paths and query values depend on the device.
-		// Keep the query keys so replay can distinguish navigation between
-		// documents with the same filename and title.
-		parsed.Host, parsed.Path, parsed.RawPath = "", "/"+path.Base(parsed.Path), ""
-		parsed.User = nil
-		keys := parsed.Query()
-		for key := range keys {
-			keys.Set(key, "")
-		}
-		parsed.RawQuery = keys.Encode()
-		address = parsed.String()
+		address = safeAddress
 	}
 	params["url"] = address
-	if parsed.Fragment != "" && !strings.ContainsAny(parsed.Fragment, "?=&") {
-		params["fragment"] = parsed.EscapedFragment()
+	if fragment != "" {
+		params["fragment"] = fragment
 	}
 }
 
-func displayWebURL(value string) string {
+func webAddressView(value string) (string, string) {
 	parsed, err := url.Parse(value)
 	if err != nil {
-		return ""
+		return "", ""
 	}
-	switch parsed.Scheme {
+	switch strings.ToLower(parsed.Scheme) {
 	case "file", "resource":
-		// Expose the document name and fragment without a device container path.
+		// Expose the document name without a device container path.
 		parsed.Host, parsed.Path, parsed.RawPath = "", "/"+path.Base(parsed.Path), ""
 	case "http", "https":
 	default:
+		return "", ""
+	}
+	parsed.User = nil
+	query := parsed.Query()
+	for key := range query {
+		query.Set(key, "")
+	}
+	parsed.RawQuery = query.Encode()
+	parsed.ForceQuery = false
+	fragment := ""
+	if parsed.Fragment != "" && !strings.ContainsAny(parsed.Fragment, "?=&") && !sensitiveKey(parsed.Fragment) {
+		fragment = parsed.EscapedFragment()
+	}
+	parsed.Fragment, parsed.RawFragment = "", ""
+	return parsed.String(), fragment
+}
+
+func displayWebURL(value string) string {
+	address, fragment := webAddressView(value)
+	if address == "" {
 		return ""
 	}
-	parsed.RawQuery = ""
-	parsed.User = nil
-	if strings.ContainsAny(parsed.Fragment, "?=&") {
-		parsed.Fragment = ""
+	if fragment != "" {
+		return address + "#" + fragment
 	}
-	return parsed.String()
+	return address
 }
 
 func (s *Service) beginWeb(ctx context.Context, session *Session) error {

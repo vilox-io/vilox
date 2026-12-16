@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/vilox-io/vilox/engine/contracts"
+	"github.com/vilox-io/vilox/engine/internal/authority"
 	"github.com/vilox-io/vilox/engine/internal/authz"
 	"github.com/vilox-io/vilox/engine/internal/recording"
 )
@@ -34,7 +35,18 @@ func (s *Server) appOperation(ctx context.Context, _ authz.Principal, r contract
 	case "uninstall":
 		return s.Authority.RunApp(ctx, str(x, "deviceId"), "uninstall", str(x, "appId"), "")
 	case "launch":
-		result, err := s.Authority.RunApp(ctx, str(x, "deviceId"), "launch", str(x, "appId"), "")
+		var arguments map[string]string
+		if x["arguments"] != nil {
+			var err error
+			arguments, err = decodeParams[map[string]string](x["arguments"])
+			if err != nil {
+				return nil, err
+			}
+		}
+		result, err := s.Authority.LaunchApp(ctx, str(x, "deviceId"), str(x, "appId"), authority.AppLaunch{
+			Arguments:   arguments,
+			AbilityName: str(x, "abilityName"),
+		})
 		if err == nil {
 			recording.Default.Capture(r.WorkspaceID, str(x, "deviceId"), "launch", x)
 		}

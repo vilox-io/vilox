@@ -63,6 +63,23 @@ interface ActionDeviceTarget {
   application: DeviceApplication;
 }
 
+type PluginInvokeParams = {
+  pluginId: string;
+  action: string;
+  expectedVersion?: string;
+  deviceId?: string;
+  appId?: string;
+  input: Record<string, unknown>;
+  confirm?: true;
+};
+
+interface PreparedInvocation {
+  key: string;
+  workspace: string;
+  target?: ActionDeviceTarget;
+  request: PluginInvokeParams;
+}
+
 const SOURCE_LABELS: Record<NonNullable<PluginUIField["source"]>, string> = {
   version: "版本",
   platform: "平台",
@@ -114,6 +131,10 @@ function applicationOptionLabel(application: DeviceApplication) {
   return name === application.packageId
     ? name
     : `${name} · ${application.packageId}`;
+}
+
+function displayedVersion(plugin: InstalledPlugin) {
+  return plugin.version?.trim() ? plugin.version : undefined;
 }
 
 function finiteNumber(value: unknown) {
@@ -477,7 +498,7 @@ function formatPreparedValue(
   }
   if (typeof value === "string") return value === "" ? "（空字符串）" : value;
   if (typeof value === "number") return String(value);
-  return JSON.stringify(value) ?? String(value);
+  return formatJson(value);
 }
 
 function invokeErrorFrom(reason: unknown): InvokeError {
@@ -509,6 +530,91 @@ function contextSignature(context?: ActionContext) {
   );
 }
 
+function invokeParams({
+  plugin,
+  action,
+  input,
+  target,
+}: {
+  plugin: InstalledPlugin;
+  action: PluginAction;
+  input: Record<string, unknown>;
+  target?: ActionDeviceTarget;
+}): PluginInvokeParams {
+  const expectedVersion = displayedVersion(plugin);
+  return {
+    pluginId: plugin.id,
+    action: action.id,
+    ...(expectedVersion ? { expectedVersion } : {}),
+    ...(target
+      ? {
+          deviceId: target.device.deviceId,
+          appId: target.application.packageId,
+        }
+      : {}),
+    input,
+  };
+}
+
+function definitionFacts(plugin: InstalledPlugin, action: PluginAction) {
+  return [
+    plugin.id,
+    plugin.name,
+    displayedVersion(plugin) ?? "",
+    plugin.command ?? "",
+    action.id,
+    action.name,
+    action.description ?? "",
+    action.effect,
+    action.guard ?? "",
+    action.command,
+    action.ui ?? null,
+    action.input ?? null,
+    action.deviceEndpoints ?? null,
+  ];
+}
+
+function approvalKey({
+  workspace,
+  workspaceName,
+  plugin,
+  action,
+  input,
+  target,
+}: {
+  workspace: string;
+  workspaceName?: string;
+  plugin: InstalledPlugin;
+  action: PluginAction;
+  input: Record<string, unknown>;
+  target?: ActionDeviceTarget;
+}) {
+  return JSON.stringify([
+    workspace,
+    workspaceName ?? "",
+    ...definitionFacts(plugin, action),
+    target
+      ? [
+          target.device.deviceId,
+          target.device.name,
+          target.device.platform,
+          target.device.kind,
+          target.application.key,
+          target.application.workspaceId,
+          target.application.appId,
+          target.application.name,
+          target.application.packageId,
+        ]
+      : null,
+    invokeParams({
+      plugin,
+      action,
+      input,
+      target,
+    }),
+  ]);
+}
+
 function ActionIntro({
   plugin,
   action,
@@ -520,6 +626,7 @@ function ActionIntro({
 }) {
   const description = action.description?.trim();
   const effect = effectLabel(action.effect) || action.effect;
+  const version = displayedVersion(plugin);
   return (
     <header className="plugin-action-intro">
       {description && (
@@ -528,7 +635,7 @@ function ActionIntro({
       <div className="plugin-action-meta">
         <span>{plugin.name}</span>
         {workspaceName && <span>工作区：{workspaceName}</span>}
-        {plugin.version && <span>v{plugin.version}</span>}
+        {version && <span>v{version}</span>}
         <Badge tone={action.effect === "read" ? "muted" : "warn"}>
           {effect}
         </Badge>
@@ -540,30 +647,30 @@ function ActionIntro({
 function ConfirmationView({
   action,
   plugin,
+  workspace,
   workspaceName,
   specs,
   input,
   target,
+  request,
 }: {
   action: PluginAction;
   plugin: InstalledPlugin;
+  workspace: string;
   workspaceName?: string;
   specs: FieldSpec[];
   input: Record<string, unknown>;
   target?: ActionDeviceTarget;
+  request: PluginInvokeParams;
 }) {
-  const parameters = specs.map((spec) => ({
-    key: spec.field.key,
-    label: spec.field.label,
-    value: formatPreparedValue(spec, input),
-  }));
-  const submitted = target
-    ? {
-        deviceId: target.device.deviceId,
-        appId: target.application.packageId,
-        input,
-      }
-    : input;
+  const version = displayedVersion(plugin);
+  const parameters = specs
+    .filter(spec => Object.prototype.hasOwnProperty.call(input, spec.field.key))
+    .map((spec) => ({
+      key: spec.field.key,
+      label: spec.field.label,
+      value: formatPreparedValue(spec, input),
+    }));
   return (
     <section className="plugin-action-confirm" aria-label="确认操作">
       <Banner tone="warn" className="plugin-action-banner">
@@ -577,6 +684,10 @@ function ConfirmationView({
           </dd>
         </div>
         <div className="plugin-action-summary-row">
+          <dt>插件版本</dt>
+          <dd>{version ? `v${version}` : "未声明"}</dd>
+        </div>
+        <div className="plugin-action-summary-row">
           <dt>操作</dt>
           <dd>
             {action.name} <code>{action.id}</code>
@@ -586,6 +697,12 @@ function ConfirmationView({
           <dt>工作区</dt>
           <dd>
             {workspaceName || "当前工作区"}
+            {workspace && workspace !== workspaceName && (
+              <>
+                {" "}
+                <code>{workspace}</code>
+              </>
+            )}
           </dd>
         </div>
         {target && (
@@ -636,7 +753,7 @@ function ConfirmationView({
       </section>
       <details className="plugin-action-json">
         <summary>查看提交 JSON</summary>
-        <pre tabIndex={0}>{JSON.stringify(submitted, null, 2)}</pre>
+        <pre tabIndex={0}>{JSON.stringify(request, null, 2)}</pre>
       </details>
     </section>
   );
@@ -744,12 +861,8 @@ function PluginActionFormBody({
   const [selectedApplicationKey, setSelectedApplicationKey] = useState("");
   const [deviceTouched, setDeviceTouched] = useState(false);
   const [applicationTouched, setApplicationTouched] = useState(false);
-  const [preparedInput, setPreparedInput] = useState<
-    Record<string, unknown> | null
-  >(null);
-  const [preparedTarget, setPreparedTarget] = useState<
-    ActionDeviceTarget | null
-  >(null);
+  const [prepared, setPrepared] = useState<PreparedInvocation | null>(null);
+  const [approvalNotice, setApprovalNotice] = useState("");
   const [result, setResult] = useState<
     { value: unknown; sequence: number } | null
   >(null);
@@ -788,6 +901,28 @@ function PluginActionFormBody({
     : undefined);
 
   const validation = validateForm(specs, values);
+  const selectedTarget: ActionDeviceTarget | undefined = deviceScoped
+    ? selectedDevice && selectedApplication
+      ? { device: selectedDevice, application: selectedApplication }
+      : undefined
+    : undefined;
+  const approvalFacts = approvalKey({
+    workspace,
+    workspaceName,
+    plugin,
+    action,
+    input: validation.input,
+    target: selectedTarget,
+  });
+  const preparedCurrent = Boolean(prepared && prepared.key === approvalFacts);
+
+  useEffect(() => {
+    if (phase !== "confirm" || !prepared || prepared.key === approvalFacts) return;
+    setPrepared(null);
+    setPhase("form");
+    setApprovalNotice("操作对象或参数已发生变化，请重新核对后再确认。");
+  }, [approvalFacts, phase, prepared]);
+
   const canInvoke = Boolean(workspace.trim() && action.ui);
   const configError = !action.ui
     ? "该操作未声明界面配置，无法显示表单。"
@@ -838,6 +973,7 @@ function PluginActionFormBody({
   function updateField(key: string, value: FormValue) {
     setValues((current) => ({ ...current, [key]: value }));
     setError(undefined);
+    setApprovalNotice("");
     if (result) setResult(null);
   }
 
@@ -850,57 +986,54 @@ function PluginActionFormBody({
   function chooseDevice(deviceId: string) {
     setSelectedDeviceId(deviceId);
     setSelectedApplicationKey("");
+    setPrepared(null);
     setError(undefined);
+    setApprovalNotice("");
     if (result) setResult(null);
   }
 
   function chooseApplication(key: string) {
     setSelectedApplicationKey(key);
+    setPrepared(null);
     setError(undefined);
+    setApprovalNotice("");
     if (result) setResult(null);
+  }
+
+  function returnToForm() {
+    setPrepared(null);
+    setApprovalNotice("");
+    setPhase("form");
   }
 
   function handleClose() {
     if (!inFlight.current) onClose();
   }
 
-  async function invoke(
-    input: Record<string, unknown>,
-    target?: ActionDeviceTarget,
-  ) {
-    if (inFlight.current || !workspace || !action.ui) return;
-    if (deviceScoped && !target) return;
+  async function invoke(workspaceId: string, params: PluginInvokeParams) {
+    if (inFlight.current || !workspaceId.trim() || !action.ui) return;
+    if (deviceScoped && !params.deviceId) return;
+    if (action.effect !== "read" && params.confirm !== true) return;
     inFlight.current = true;
     const request = ++requestSeq.current;
     setBusy(true);
     setError(undefined);
     setResult(null);
     try {
-      const output = await call("plugin.invoke", workspace, {
-        pluginId: plugin.id,
-        action: action.id,
-        ...(target
-          ? {
-              deviceId: target.device.deviceId,
-              appId: target.application.packageId,
-            }
-          : {}),
-        input,
-      });
+      const output = await call("plugin.invoke", workspaceId, params);
       if (request !== requestSeq.current) return;
       resultSeq.current += 1;
       setResult({
         value: output,
         sequence: resultSeq.current,
       });
-      setPreparedInput(null);
-      setPreparedTarget(null);
+      setPrepared(null);
+      setApprovalNotice("");
       setPhase(action.effect === "read" ? "form" : "done");
     } catch (reason) {
       if (request !== requestSeq.current) return;
       setError(invokeErrorFrom(reason));
-      setPreparedInput(null);
-      setPreparedTarget(null);
+      setPrepared(null);
       setPhase("form");
     } finally {
       if (request === requestSeq.current) {
@@ -914,14 +1047,9 @@ function PluginActionFormBody({
     event.preventDefault();
     if (inFlight.current || !canInvoke) return;
     const current = validateForm(specs, values);
-    const target: ActionDeviceTarget | undefined = deviceScoped
-      ? selectedDevice && selectedApplication
-        ? { device: selectedDevice, application: selectedApplication }
-        : undefined
-      : undefined;
     if (
       Object.keys(current.errors).length > 0
-      || (deviceScoped && !target)
+      || (deviceScoped && !selectedTarget)
     ) {
       setSubmitted(true);
       requestAnimationFrame(() => {
@@ -932,13 +1060,52 @@ function PluginActionFormBody({
       return;
     }
     setError(undefined);
+    setApprovalNotice("");
     if (action.effect === "read") {
-      void invoke(current.input, target);
+      void invoke(
+        workspace,
+        invokeParams({
+          plugin,
+          action,
+          input: current.input,
+          target: selectedTarget,
+        }),
+      );
       return;
     }
-    setPreparedInput(current.input);
-    setPreparedTarget(target ?? null);
+    setPrepared({
+      key: approvalKey({
+        workspace,
+        workspaceName,
+        plugin,
+        action,
+        input: current.input,
+        target: selectedTarget,
+      }),
+      workspace,
+      target: selectedTarget,
+      request: invokeParams({
+        plugin,
+        action,
+        input: current.input,
+        target: selectedTarget,
+      }),
+    });
     setPhase("confirm");
+  }
+
+  function handleConfirm() {
+    if (inFlight.current || !prepared) return;
+    if (prepared.key !== approvalFacts) {
+      setPrepared(null);
+      setPhase("form");
+      setApprovalNotice("操作对象或参数已发生变化，请重新核对后再确认。");
+      return;
+    }
+    void invoke(prepared.workspace, {
+      ...prepared.request,
+      confirm: true,
+    });
   }
 
   function renderControl(spec: FieldSpec) {
@@ -1027,20 +1194,20 @@ function PluginActionFormBody({
   }
 
   let footer;
-  if (phase === "confirm" && preparedInput) {
+  if (phase === "confirm" && prepared) {
     footer = (
       <>
         <Button
           variant="secondary"
           disabled={busy}
-          onClick={() => setPhase("form")}
+          onClick={returnToForm}
         >
           返回修改
         </Button>
         <Button
           variant="primary"
-          disabled={busy || !workspace.trim()}
-          onClick={() => void invoke(preparedInput, preparedTarget ?? undefined)}
+          disabled={busy || !workspace.trim() || !preparedCurrent}
+          onClick={handleConfirm}
         >
           {busy ? busyLabel : "确认执行"}
         </Button>
@@ -1185,14 +1352,16 @@ function PluginActionFormBody({
   const content = (
     <div className="plugin-action-layout">
       <ActionIntro plugin={plugin} action={action} workspaceName={workspaceName} />
-      {phase === "confirm" && preparedInput ? (
+      {phase === "confirm" && prepared ? (
         <ConfirmationView
           action={action}
           plugin={plugin}
+          workspace={prepared.workspace}
           workspaceName={workspaceName}
           specs={specs}
-          input={preparedInput}
-          target={preparedTarget ?? undefined}
+          input={prepared.request.input}
+          target={prepared.target}
+          request={{ ...prepared.request, confirm: true }}
         />
       ) : phase === "done" && result ? (
         <>
@@ -1218,6 +1387,11 @@ function PluginActionFormBody({
             {configError && (
               <Banner tone="err" className="plugin-action-banner">
                 {configError}
+              </Banner>
+            )}
+            {approvalNotice && (
+              <Banner tone="warn" className="plugin-action-banner">
+                {approvalNotice}
               </Banner>
             )}
             {error && (
@@ -1284,11 +1458,7 @@ export function PluginActionForm(props: PluginActionFormProps) {
   const identity = JSON.stringify([
     props.workspace,
     props.workspaceName ?? "",
-    props.plugin.id,
-    props.plugin.version,
-    props.action.id,
-    props.action.effect,
-    props.action.command,
+    ...definitionFacts(props.plugin, props.action),
     contextSignature(props.context),
   ]);
   return <PluginActionFormBody key={identity} {...props} />;

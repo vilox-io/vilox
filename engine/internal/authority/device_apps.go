@@ -16,6 +16,11 @@ type AppResult struct {
 	Action   string `json:"action"`
 }
 
+type AppLaunch struct {
+	Arguments   map[string]string
+	AbilityName string
+}
+
 func (a *Authority) ListApps(ctx context.Context, id string) (contracts.AppInventory, error) {
 	device, err := a.LiveDevice(ctx, id)
 	if err != nil {
@@ -29,6 +34,14 @@ func (a *Authority) ListApps(ctx context.Context, id string) (contracts.AppInven
 }
 
 func (a *Authority) RunApp(ctx context.Context, id, action, appID, path string) (AppResult, error) {
+	return a.runApp(ctx, id, action, appID, path, AppLaunch{})
+}
+
+func (a *Authority) LaunchApp(ctx context.Context, id, appID string, launch AppLaunch) (AppResult, error) {
+	return a.runApp(ctx, id, "launch", appID, "", launch)
+}
+
+func (a *Authority) runApp(ctx context.Context, id, action, appID, path string, launch AppLaunch) (AppResult, error) {
 	release, err := a.holdDevice(id, "studio")
 	if err != nil {
 		return AppResult{}, err
@@ -37,10 +50,6 @@ func (a *Authority) RunApp(ctx context.Context, id, action, appID, path string) 
 	device, err := a.LiveDevice(ctx, id)
 	if err != nil {
 		return AppResult{}, err
-	}
-	manager, ok := a.providers[device.Platform].(providers.AppManager)
-	if !ok {
-		return AppResult{}, errors.New("APP_MANAGEMENT_UNSUPPORTED")
 	}
 	request := providers.AppRequest{Action: action, AppID: appID, Artifact: path}
 	if action == "stop" {
@@ -53,26 +62,29 @@ func (a *Authority) RunApp(ctx context.Context, id, action, appID, path string) 
 		ctx, cancel = context.WithTimeout(ctx, 5*time.Minute)
 		defer cancel()
 	}
-	if action == "install" && request.AppID == "" {
-		request.AppID, err = manager.AppArtifactIdentity(ctx, device, path)
-		if err != nil {
-			return AppResult{}, err
-		}
+	// Extra launch parameters travel through the prepared executor so they
+	// reach the runner and its active App memory stays aligned. Plain iOS
+	// launches keep the existing activate lifecycle.
+	nativeLaunch := request.Action == "launch" && (len(launch.Arguments) > 0 || launch.AbilityName != "")
+	nativeOperation := ""
+	if nativeLaunch {
+		nativeOperation = "launch"
+	} else if request.Action == "launch" && device.Platform == "ios" && device.SessionID != "" {
+		nativeOperation = "activate"
 	}
-	// A prepared device already has a native execution session driving it:
-	// the runner remembers which App it activated last, and observe/act
-	// resolve their context from that memory. Launching through the platform
-	// channel beside the executor leaves that memory pointing at the wrong
-	// App, so every later context read answers for an App the screen is not
-	// showing. On a prepared device launch must travel the execution lane
-	// (activate preserves a running App and starts a stopped one); the
-	// platform manager remains the only lane before preparation exists.
-	// Only iOS exposes the activate lifecycle operation over the executor;
-	// the other platforms keep their platform launch lane here.
-	if request.Action == "launch" && device.Platform == "ios" && device.SessionID != "" {
+	if nativeOperation != "" {
 		sequence, seqErr := a.NextNativeSequence(device.DeviceID)
 		if seqErr != nil {
 			return AppResult{}, seqErr
+		}
+		params := map[string]any{"app": request.AppID}
+		if nativeLaunch {
+			if len(launch.Arguments) > 0 {
+				params["arguments"] = launch.Arguments
+			}
+			if launch.AbilityName != "" {
+				params["abilityName"] = launch.AbilityName
+			}
 		}
 		// The execution registry reads its transport deadline from the
 		// context, not from the command's TimeoutMs: the runner's budget
@@ -86,8 +98,8 @@ func (a *Authority) RunApp(ctx context.Context, id, action, appID, path string) 
 			RequestID:       "app-launch-" + sequence,
 			SessionID:       device.SessionID,
 			Sequence:        sequence,
-			Operation:       "activate",
-			Params:          map[string]any{"app": request.AppID},
+			Operation:       nativeOperation,
+			Params:          params,
 			TimeoutMs:       int64((15 * time.Second).Milliseconds()),
 		})
 		if execErr != nil {
@@ -101,6 +113,16 @@ func (a *Authority) RunApp(ctx context.Context, id, action, appID, path string) 
 			return AppResult{}, errors.New(code)
 		}
 		return AppResult{DeviceID: device.DeviceID, AppID: request.AppID, Action: request.Action}, nil
+	}
+	manager, ok := a.providers[device.Platform].(providers.AppManager)
+	if !ok {
+		return AppResult{}, errors.New("APP_MANAGEMENT_UNSUPPORTED")
+	}
+	if action == "install" && request.AppID == "" {
+		request.AppID, err = manager.AppArtifactIdentity(ctx, device, path)
+		if err != nil {
+			return AppResult{}, err
+		}
 	}
 	if err = manager.ExecuteApp(ctx, device, request, appCommands{}); err != nil {
 		return AppResult{}, err

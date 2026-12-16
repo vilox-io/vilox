@@ -370,7 +370,7 @@ func validateActionsContract(m Manifest) error {
 		}
 		switch action.Guard {
 		case "", "none":
-		case "confirm", "review", "token-scope":
+		case "confirm":
 			if action.Effect == "read" {
 				return errors.New("PLUGIN_ACTION_GUARD_INVALID")
 			}
@@ -436,6 +436,34 @@ func validateActionsContract(m Manifest) error {
 	}
 	if m.MinProtocol != "" && !version.MatchString(m.MinProtocol) {
 		return errors.New("PLUGIN_MIN_PROTOCOL_INVALID")
+	}
+	return nil
+}
+
+func (a Action) CheckGuard(confirmed bool) error {
+	switch a.Guard {
+	case "", "none":
+		return nil
+	case "confirm":
+		if confirmed {
+			return nil
+		}
+		return errors.New("PLUGIN_ACTION_CONFIRMATION_REQUIRED")
+	default:
+		return errors.New("PLUGIN_ACTION_GUARD_INVALID")
+	}
+}
+
+func ValidateActionValue(schema json.RawMessage, value any, code string) error {
+	if len(schema) == 0 {
+		return nil
+	}
+	var document map[string]any
+	if err := json.Unmarshal(schema, &document); err != nil {
+		return errors.New("PLUGIN_ACTION_SCHEMA_INVALID")
+	}
+	if err := contracts.ValidateJSONSchema(document, value); err != nil {
+		return errors.New(code)
 	}
 	return nil
 }

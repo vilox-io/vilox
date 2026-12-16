@@ -38,6 +38,25 @@ type webScreen struct {
 	Truncated     bool                 `json:"truncated,omitempty"`
 }
 
+// Persist field state for the final report without persisting form values.
+func (s *webScreen) historyControls() []map[string]any {
+	var controls []map[string]any
+	for _, node := range s.Nodes {
+		if node.Protected || (node.Enabled && node.Empty == nil) {
+			continue
+		}
+		control := map[string]any{"id": node.ID, "ref": node.Ref, "enabled": node.Enabled}
+		if node.Empty != nil {
+			control["empty"] = *node.Empty
+		}
+		if node.MatchesLastFill != nil {
+			control["matchesLastFill"] = *node.MatchesLastFill
+		}
+		controls = append(controls, control)
+	}
+	return controls
+}
+
 func compactWebScreen(id string, inspection contracts.WebInspection) *webScreen {
 	screen := &webScreen{
 		ObservationID: id,

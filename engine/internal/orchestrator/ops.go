@@ -246,6 +246,9 @@ func (o *Orchestrator) pluginCall(ctx context.Context, c *cellRun, params map[st
 		if action.ID != actionID {
 			continue
 		}
+		if err := action.CheckGuard(false); err != nil {
+			return stepOutcome{Target: target, Err: err}
+		}
 		if len(action.DeviceEndpoints) > 0 {
 			if err := o.requireWorkspaceApp(c, c.appID); err != nil {
 				return stepOutcome{Target: target, Err: err}
@@ -300,7 +303,7 @@ func (o *Orchestrator) InvokePluginAction(ctx context.Context, manager extension
 			"kind": device.Kind, "appId": appID,
 		}
 	}
-	if err := validateActionValue(action.Input, input, "PLUGIN_ACTION_INPUT_INVALID"); err != nil {
+	if err := extensions.ValidateActionValue(action.Input, input, "PLUGIN_ACTION_INPUT_INVALID"); err != nil {
 		return nil, err
 	}
 	if len(action.DeviceEndpoints) > 0 {
@@ -321,24 +324,10 @@ func (o *Orchestrator) InvokePluginAction(ctx context.Context, manager extension
 	if err != nil {
 		return output, err
 	}
-	if err := validateActionValue(action.Output, output, "PLUGIN_ACTION_OUTPUT_INVALID"); err != nil {
+	if err := extensions.ValidateActionValue(action.Output, output, "PLUGIN_ACTION_OUTPUT_INVALID"); err != nil {
 		return nil, err
 	}
 	return output, nil
-}
-
-func validateActionValue(schema json.RawMessage, value any, code string) error {
-	if len(schema) == 0 {
-		return nil
-	}
-	var document map[string]any
-	if err := json.Unmarshal(schema, &document); err != nil {
-		return errors.New("PLUGIN_ACTION_SCHEMA_INVALID")
-	}
-	if err := contracts.ValidateJSONSchema(document, value); err != nil {
-		return errors.New(code)
-	}
-	return nil
 }
 
 // resourceRead serves one versioned data resource file to the case runtime.

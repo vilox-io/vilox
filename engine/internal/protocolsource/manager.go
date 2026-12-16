@@ -478,10 +478,28 @@ func (m *Manager) Read(ctx context.Context, workspace, ref, commit, pluginID str
 	return document, nil
 }
 
-func (m *Manager) Publish(ctx context.Context, workspace, pluginID string, input PublishInput) (string, error) {
+func (m *Manager) Publish(ctx context.Context, workspace, pluginID string, input PublishInput, confirmed bool) (string, error) {
+	if !confirmed {
+		return "", errors.New("PLUGIN_ACTION_CONFIRMATION_REQUIRED")
+	}
 	plugin, err := m.contextProvider(ctx, workspace, pluginID, true)
 	if err != nil {
 		return "", err
+	}
+	var action *extensions.Action
+	for index := range plugin.Actions {
+		if plugin.Actions[index].ID == "context.publish" {
+			action = &plugin.Actions[index]
+			break
+		}
+	}
+	if action != nil {
+		if err := action.CheckGuard(confirmed); err != nil {
+			return "", err
+		}
+		if err := extensions.ValidateActionValue(action.Input, input, "PLUGIN_ACTION_INPUT_INVALID"); err != nil {
+			return "", err
+		}
 	}
 	payload, err := json.Marshal(input)
 	if err != nil {
@@ -490,6 +508,11 @@ func (m *Manager) Publish(ctx context.Context, workspace, pluginID string, input
 	_, output, err := m.pluginsForWorkspace(workspace).RunCommand(ctx, plugin.ID, plugin.Version, plugin.Context.Publish, payload)
 	if err != nil {
 		return "", err
+	}
+	if action != nil {
+		if err := extensions.ValidateActionValue(action.Output, output, "PLUGIN_ACTION_OUTPUT_INVALID"); err != nil {
+			return "", err
+		}
 	}
 	url, _ := output["url"].(string)
 	if url == "" {

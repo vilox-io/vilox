@@ -12,7 +12,7 @@
 
 - 命名用 `agent.*` 而非 `session.*`：contract、CLI（`vilox agent`）、MCP（`vilox_agent`）与实现统一演化成本最低；"会话"语义由 Session 结构体承载，方法域名叫 agent 不产生歧义。
 - 不新增 `session.events`：复用 `engine.events`，事件 data 携带 `sessionId` 与 `status`（见 `agentloop.Service.put`）。
-- 确认粒度：先只做单次 `once`——`agent.approve` 对一个 pending approval 批准/拒绝，无 turn/session 级授权。
+- 确认粒度：先对单次操作授权。`agent.approve` 必须带上 `sessionId`、当前 `approvalId` 和布尔值 `approved`。同意插件操作时，Engine 按确认时的插件版本和参数执行。
 - `agent.cancel` 只停 loop，不级联取消它已发起的 run；取消运行走 `run.cancel` 显式操作。
 - approve 的人类闸门语义依赖部署拓扑：operator socket 是同用户 Unix socket，UI 的批准动作就是人类操作；autonomous agent 走 MCP 时 `vilox_agent` 的 `agent.approve` 在 scope 上属 `run`，是否收紧为 human-only 留待真实多宿主场景再评估。
 

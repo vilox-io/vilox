@@ -25,11 +25,13 @@ type pluginProjectionInvocation struct {
 	input    map[string]any
 	deviceID *string
 	appID    *string
+	confirm  bool
 }
 
 type pluginActionEntry struct {
 	ID     string `json:"id"`
 	Effect string `json:"effect"`
+	Guard  string `json:"guard"`
 	CLI    *struct {
 		Namespace string `json:"namespace"`
 		Action    string `json:"action"`
@@ -85,14 +87,20 @@ func pluginProjection(args []string, plugins []pluginListEntry) *projectedAction
 	return nil
 }
 
-// parsePluginProjectionInvocation parses trailing flags into the action input
-// and top-level device/app selectors. Only --json carries business input.
+// parsePluginProjectionInvocation parses trailing flags into the action input,
+// top-level device/app selectors, and explicit confirmation. Only --json carries
+// business input.
 func parsePluginProjectionInvocation(projection *projectedAction, args []string, consumed int) (pluginProjectionInvocation, error) {
 	invocation := pluginProjectionInvocation{input: map[string]any{}}
 	rest := args[consumed:]
 	for index := 0; index < len(rest); index++ {
 		flag := rest[index]
 		switch flag {
+		case "--confirm":
+			if index+1 < len(rest) && !strings.HasPrefix(rest[index+1], "--") {
+				return invocation, fmt.Errorf("INVALID_REQUEST: --confirm does not take a value for %s %s", projection.namespace, projection.action)
+			}
+			invocation.confirm = true
 		case "--json":
 			if index+1 >= len(rest) {
 				return invocation, fmt.Errorf("INVALID_REQUEST: --json requires a JSON object for %s %s", projection.namespace, projection.action)
@@ -132,7 +140,10 @@ func parsePluginProjectionInvocation(projection *projectedAction, args []string,
 				invocation.input = input
 				return invocation, nil
 			}
-			return invocation, fmt.Errorf("INVALID_REQUEST: unknown arguments for %s %s: %s; use --device-id, --app-id, or --json '<object>'", projection.namespace, projection.action, strings.Join(rest, " "))
+			if strings.HasPrefix(flag, "--confirm=") {
+				return invocation, fmt.Errorf("INVALID_REQUEST: --confirm does not take a value for %s %s", projection.namespace, projection.action)
+			}
+			return invocation, fmt.Errorf("INVALID_REQUEST: unknown arguments for %s %s: %s; use --device-id, --app-id, --confirm, or --json '<object>'", projection.namespace, projection.action, strings.Join(rest, " "))
 		}
 	}
 	return invocation, nil
@@ -176,6 +187,9 @@ func pluginProjectionCommand(ctx context.Context, c *client.Client, workspace, a
 	if invocation.appID != nil {
 		params["appId"] = *invocation.appID
 	}
+	if invocation.confirm {
+		params["confirm"] = true
+	}
 	result, err := c.Call(ctx, "plugin.invoke", workspace, params)
 	if err != nil {
 		writeCLIError(os.Stderr, err)
@@ -205,7 +219,15 @@ func pluginProjectionHelpLines(query string) []string {
 			if query != "" && !strings.HasPrefix(command, query) {
 				continue
 			}
-			lines = append(lines, fmt.Sprintf("vilox %s\n  %s (%s action, plugin %s).\n", command, action.ID, action.Effect, plugin.ID))
+			guard := action.Guard
+			if guard == "" {
+				guard = "none"
+			}
+			guardHelp := "guard=" + guard
+			if guard == "confirm" {
+				guardHelp += ", requires --confirm"
+			}
+			lines = append(lines, fmt.Sprintf("vilox %s\n  %s (%s action, %s, plugin %s).\n", command, action.ID, action.Effect, guardHelp, plugin.ID))
 		}
 	}
 	return lines

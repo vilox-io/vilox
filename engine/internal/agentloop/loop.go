@@ -40,6 +40,13 @@ func (s *Service) Create(ctx context.Context, workspace string, params map[strin
 	if library && (liveOnly || target.App != nil || target.AppID != "") {
 		return Session{}, errors.New("AGENT_LIBRARY_TARGET_CONFLICT")
 	}
+	launch, startApp := params["launch"].(map[string]any)
+	if startApp && !liveOnly {
+		return Session{}, errors.New("AGENT_LIVE_TARGET_REQUIRED")
+	}
+	if startApp && draftSensitive(launch) {
+		return Session{}, errors.New("AGENT_LAUNCH_SENSITIVE_INPUT")
+	}
 	if liveOnly {
 		app, _ := target.App.(string)
 		if strings.TrimSpace(target.DeviceID) == "" || strings.TrimSpace(app) == "" {
@@ -68,6 +75,11 @@ func (s *Service) Create(ctx context.Context, workspace string, params map[strin
 	session.Status = StatusPlanning
 	if err := s.put(ctx, &session, "agent.session.created", map[string]any{"title": session.Title, "target": session.Target}); err != nil {
 		return Session{}, err
+	}
+	if startApp {
+		setup := cloneMap(launch)
+		setup["deviceId"], setup["appId"] = target.DeviceID, target.App
+		return s.executeTool(ctx, session, "app.launch", setup)
 	}
 	return s.step(ctx, workspace, session.ID)
 }
@@ -174,12 +186,12 @@ func (s *Service) Approve(ctx context.Context, workspace string, params map[stri
 	if session.Status != StatusWaitingUser || session.Pending == nil {
 		return Session{}, errors.New("AGENT_APPROVAL_NOT_PENDING")
 	}
-	if id := stringValue(params["approvalId"]); id != "" && id != session.Pending.ID {
+	if stringValue(params["approvalId"]) != session.Pending.ID {
 		return Session{}, errors.New("AGENT_APPROVAL_SUPERSEDED")
 	}
-	approved := true
-	if value, ok := params["approved"].(bool); ok {
-		approved = value
+	approved, ok := params["approved"].(bool)
+	if !ok || session.Pending.Kind == "answer" {
+		return Session{}, errors.New("AGENT_APPROVAL_DECISION_REQUIRED")
 	}
 	pending := *session.Pending
 	session.Pending = nil
@@ -476,6 +488,11 @@ func (s *Service) performTool(ctx context.Context, session Session, reply Action
 	if method == "device.act" {
 		delete(params, "source")
 	}
+	if method == "app.launch" && session.LiveOnly {
+		// Test setup is supplied by the caller before the first model turn.
+		delete(params, "arguments")
+		delete(params, "abilityName")
+	}
 	if session.LiveOnly {
 		// Bind to the exact session snapshot that produced this decision.
 		// Explicit conflicting targets still go through the normal checks.
@@ -537,6 +554,18 @@ func (s *Service) performTool(ctx context.Context, session Session, reply Action
 		return session, err
 	}
 	if kind, reason := RiskApproval(method, encoded); kind != "" {
+		if method == "plugin.invoke" {
+			version, summary, err := s.ReviewPlugin(ctx, session.WorkspaceID, stringValue(params["pluginId"]), stringValue(params["action"]))
+			if err != nil {
+				session.Status = StatusFailed
+				session.Error = err.Error()
+				return session, s.put(ctx, &session, "agent.session.failed", map[string]any{"error": session.Error})
+			}
+			delete(params, "confirm")
+			params["expectedVersion"] = version
+			encoded = encode(params)
+			reason = summary
+		}
 		approval := &Approval{ID: store.ID("approval"), Kind: kind, Reason: reason, Method: method, Params: encoded, CreatedAt: store.Now()}
 		session.Pending = approval
 		session.Status = StatusWaitingUser
@@ -552,6 +581,9 @@ func (s *Service) executeApproved(ctx context.Context, session Session, pending 
 		return s.step(ctx, session.WorkspaceID, session.ID)
 	}
 	params := decode(pending.Params)
+	if pending.Method == "plugin.invoke" {
+		params["confirm"] = true
+	}
 	return s.executeTool(ctx, session, pending.Method, params)
 }
 

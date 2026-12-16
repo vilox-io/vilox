@@ -14757,9 +14757,7 @@
           "description": "Invocation guard required before running a write-level action.",
           "enum": [
             "none",
-            "confirm",
-            "review",
-            "token-scope"
+            "confirm"
           ]
         },
         "command": {
@@ -18830,6 +18828,18 @@
       "params": {
         "type": "object",
         "properties": {
+          "arguments": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string",
+              "maxLength": 4096
+            },
+            "description": "Portable non-secret test arguments for a prepared device."
+          },
+          "abilityName": {
+            "type": "string",
+            "maxLength": 300
+          },
           "deviceId": {
             "type": "string",
             "description": "Target device ID."
@@ -20397,6 +20407,10 @@
       "params": {
         "type": "object",
         "properties": {
+          "confirm": {
+            "type": "boolean",
+            "description": "Explicit confirmation for this invocation after reviewing the destination and input. Omission does not authorize a guarded write."
+          },
           "pluginId": {
             "type": "string",
             "minLength": 1,
@@ -21013,6 +21027,15 @@
       "params": {
         "type": "object",
         "properties": {
+          "confirm": {
+            "type": "boolean",
+            "description": "Explicit confirmation for this invocation after reviewing the destination and input. Omission does not authorize a guarded write."
+          },
+          "expectedVersion": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Reject execution if the workspace has switched away from the reviewed plugin version."
+          },
           "pluginId": {
             "type": "string",
             "description": "Plugin ID."
@@ -21413,6 +21436,10 @@
       "params": {
         "type": "object",
         "properties": {
+          "launch": {
+            "$ref": "#/$defs/AuthorPlanLaunchParams",
+            "description": "Launch the fixed live target with caller-provided setup before the first decision. Use only non-secret test values."
+          },
           "background": {
             "type": "boolean",
             "description": "Return the persisted session immediately. Use agent.get for progress and agent.cancel to stop this turn."
@@ -21820,11 +21847,13 @@
           },
           "approved": {
             "type": "boolean",
-            "description": "Whether the pending high-risk operation is approved. Omitting it means approved."
+            "description": "Explicit decision on this pending operation."
           }
         },
         "required": [
-          "sessionId"
+          "sessionId",
+          "approvalId",
+          "approved"
         ],
         "additionalProperties": true
       },

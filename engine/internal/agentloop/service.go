@@ -20,6 +20,7 @@ type EvidenceSink interface {
 }
 
 type Service struct {
+	ReviewPlugin        func(ctx context.Context, workspace, pluginID, actionID string) (version, summary string, err error)
 	WebCall             func(ctx context.Context, workspace, owner, deviceID, app, method string, params map[string]any) (any, error)
 	WebPort             func(ctx context.Context, workspace, deviceID, app string) (int, error)
 	ReleaseWeb          func(ctx context.Context, workspace, owner, deviceID string) error

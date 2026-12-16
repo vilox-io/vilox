@@ -40,6 +40,12 @@ vilox --workspace WORKSPACE_ID plugin remove --plugin-id PLUGIN_ID
 
 插件设置只在工作区内读写，没有不带 workspace 的全局插件设置。`plugin.settings.*` 和 `plugin.account.bind` 都要求工作区，未绑定账号的工作区使用自己的 `plugin_settings` 文档。`plugin.settings.set` 仅修改专用设置，传空字符串清除单项，绑定账号后需编辑相应账号或先解除绑定。密钥仅返回设置状态。manifest 声明了顶层 `settings` 时，插件子进程通过 `VILOX_PLUGIN_SETTINGS_JSON` 读取当前工作区或绑定账号中的已设置值，没有已设置的值时收到 `{}`。
 
+### 确认写入
+
+动作声明 `"guard": "confirm"` 后，调用方应先向用户展示工作区、插件版本、动作和输入。用户确认后，在 `plugin.invoke` 的顶层传 `"confirm": true`，并用 `expectedVersion` 指定核对过的插件版本。CLI 投影命令使用独立的 `--confirm` 开关。通过 `context.publish` 发布内容也需要明确确认。
+
+缺少确认时，Engine 在启动插件之前返回 `PLUGIN_ACTION_CONFIRMATION_REQUIRED`。若已切换版本，则返回 `PLUGIN_ACTION_VERSION_CHANGED`，需要重新核对。用例里的 `ctx.plugin.call` 无法批准此类动作。共享本机账号和写入确认各自独立。
+
 ### 资源输入与直接调用
 
 动作通过 `resourceInputs` 声明资源输入，工作区或运行中的绑定键为 `pluginId:action/input`。资源绑定、版本策略和解析出的 revision 都以工作区为边界，并随运行冻结。
@@ -137,7 +143,7 @@ vilox --workspace WORKSPACE_ID plugin invoke --json '{
 | `descriptor` | object | `{command}`：按 commit 解析协议描述符，独立于标准单对象协议。Engine 以声明命令词加 `--commit <sha>` 调用，stdin 为空，stdout 只返回 `{"file":"<path>"}`；实现必须自行按 argv 分发，不能交给 `Commands.Run`。有 protocol 类 source 时必填。 |
 | `context` | object | `{search, read, publish}`：知识搜索/读取/发布命令。search 收 `{query, kinds}` 出 `{results}`；read 收 `{ref}` 出 `{ref, body, commit?}`；publish 收 `{title, body, source, ref, tags}` 出 `{url}`。 |
 | `migrations` | array | 迁移，见下。 |
-| `actions` | array | 机器可读动作契约：`id`、`name`、`effect`（read/write/execute/admin）、`guard`（none/confirm/review/token-scope）、`command`、输入/输出 JSON Schema、`resourceInputs`、`deviceEndpoints` 和可选 CLI 投影。 |
+| `actions` | array | 机器可读动作契约：`id`、`name`、`effect`（read/write/execute/admin）、`guard`（none/confirm）、`command`、输入/输出 JSON Schema、`resourceInputs`、`deviceEndpoints` 和可选 CLI 投影。 |
 | `requires` | object | 依赖声明：`{env, settings}`；缺失必需项时阻止插件进程启动。 |
 | `environment` | object | 环境声明，见下。 |
 | `settings` | array | 用户可编辑设置项，见下。 |

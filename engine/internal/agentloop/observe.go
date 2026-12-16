@@ -68,7 +68,16 @@ func (s *Service) waitForScreenChange(ctx context.Context, session Session) (Ses
 
 func (s *Service) callTool(ctx context.Context, session Session, method string, params map[string]any) (any, error) {
 	wait := method == "device.observe" && params["waitForChange"] == true && session.Screen != nil
-	if wait {
+	// Native launch completion means the OS accepted the request. The first
+	// live read can still belong to the launcher. Wait only on this readback.
+	var launchedApp string
+	if n := len(session.Calls); method == "device.observe" && n >= 2 && session.Calls[n-1].Status == "running" {
+		previous := session.Calls[n-2]
+		if previous.Method == "app.launch" && previous.Status == "done" {
+			launchedApp = stringValue(decode(previous.Params)["appId"])
+		}
+	}
+	if wait || launchedApp != "" {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, 10*time.Second)
 		defer cancel()
@@ -86,15 +95,21 @@ func (s *Service) callTool(ctx context.Context, session Session, method string, 
 		if session.LiveOnly && (view["source"] != "live" || view["stale"] == true) {
 			return nil, errors.New("AGENT_LIVE_OBSERVATION_REQUIRED")
 		}
-		if app := stringValue(session.Target.App); app != "" && view["appId"] != app {
-			return nil, errors.New("AGENT_APP_CHANGED")
-		}
-		if !wait {
-			return value, nil
-		}
-		next := compactScreen(ToolCall{Params: encode(params)}, view)
-		if next == nil || next.AppID != session.Screen.AppID || !reflect.DeepEqual(next.Nodes, session.Screen.Nodes) {
-			return value, nil
+		if launchedApp != "" {
+			if view["appId"] == launchedApp && view["source"] == "live" && view["stale"] == false {
+				return value, nil
+			}
+		} else {
+			if app := stringValue(session.Target.App); app != "" && view["appId"] != app {
+				return nil, errors.New("AGENT_APP_CHANGED")
+			}
+			if !wait {
+				return value, nil
+			}
+			next := compactScreen(ToolCall{Params: encode(params)}, view)
+			if next == nil || next.AppID != session.Screen.AppID || !reflect.DeepEqual(next.Nodes, session.Screen.Nodes) {
+				return value, nil
+			}
 		}
 		select {
 		case <-ctx.Done():

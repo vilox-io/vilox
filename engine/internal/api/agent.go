@@ -3,11 +3,13 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 
 	"github.com/vilox-io/vilox/engine/contracts"
 	"github.com/vilox-io/vilox/engine/internal/agentloop"
 	"github.com/vilox-io/vilox/engine/internal/authz"
+	"github.com/vilox-io/vilox/engine/internal/extensions"
 )
 
 func (s *Server) agentOperation(ctx context.Context, p authz.Principal, r contracts.APIRequest) (any, error) {
@@ -19,7 +21,8 @@ func (s *Server) agentOperation(ctx context.Context, p authz.Principal, r contra
 		return (&agentloop.Service{Store: s.Store}).HistoryForApps(ctx, apps, r.Params)
 	}
 	service := &agentloop.Service{
-		WebCall: s.agentWeb,
+		ReviewPlugin: s.reviewPluginAction,
+		WebCall:      s.agentWeb,
 		WebPort: func(ctx context.Context, workspace, deviceID, app string) (int, error) {
 			d, err := s.Authority.LiveDevice(ctx, deviceID)
 			if err != nil || d.Platform != "harmony" {
@@ -164,4 +167,28 @@ func backgroundSession(session agentloop.Session) map[string]any {
 		"status": session.Status, "turn": session.Turn, "revision": session.Revision,
 		"mainConnectionId": session.MainConnectionID,
 	}
+}
+
+func (s *Server) reviewPluginAction(ctx context.Context, workspace, pluginID, actionID string) (string, string, error) {
+	manager := extensions.Manager{WorkspaceStore: s.Store, Root: s.Store.Root, WorkspaceID: workspace}
+	plugins, err := manager.ListForScope(ctx, workspace)
+	if err != nil {
+		return "", "", err
+	}
+	for _, plugin := range plugins {
+		if plugin.ID != pluginID {
+			continue
+		}
+		if !plugin.Enabled {
+			return "", "", errors.New("PLUGIN_DISABLED")
+		}
+		for _, action := range plugin.Actions {
+			if action.ID == actionID {
+				summary := fmt.Sprintf("调用 %s %s 的「%s」 (%s · %s)", plugin.Name, plugin.Version, action.Name, action.ID, action.Effect)
+				return plugin.Version, summary, nil
+			}
+		}
+		return "", "", errors.New("PLUGIN_ACTION_NOT_FOUND")
+	}
+	return "", "", errors.New("PLUGIN_NOT_FOUND")
 }
