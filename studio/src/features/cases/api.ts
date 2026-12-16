@@ -24,6 +24,45 @@ export type CaseDetail = CaseFile;
 export type { CaseCheck, CaseHistorySource, CaseHistoryVersion, CaseHistoryVersions, CaseStep };
 export type DeviceLite = DeviceSummary;
 
+export type TaskPlan = Record<string, unknown>;
+
+export interface TaskBasis {
+  type?: string;
+  ref?: string;
+}
+
+export interface TaskPoint {
+  id?: string;
+  text?: string;
+  basis?: TaskBasis | null;
+  expected?: string;
+  cases?: string[];
+  new?: boolean;
+  mocks?: string[];
+}
+
+export interface TaskConfirmation {
+  pointId: string;
+  expected: string;
+}
+
+export function taskPlanPoints(plan?: TaskPlan | null): TaskPoint[] {
+  if (!plan || !Array.isArray(plan.points)) return [];
+  const points: TaskPoint[] = [];
+  const rawPoints: unknown[] = plan.points;
+  for (const raw of rawPoints) {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
+    points.push(raw as TaskPoint);
+  }
+  return points;
+}
+
+export function taskPointNeedsConfirmation(point: TaskPoint): boolean {
+  if (!point.new) return false;
+  const basisType = typeof point.basis?.type === "string" ? point.basis.type.trim() : "";
+  return basisType !== "requirement" && basisType !== "knowledge" && basisType !== "author";
+}
+
 function history(workspace: string, path: string): Promise<CaseHistoryVersions>;
 function history(workspace: string, path: string, commit: string): Promise<CaseHistorySource>;
 function history(workspace: string, path: string, commit?: string) {
@@ -49,10 +88,16 @@ export const caseApi = {
   runStart: (workspace: string, path: string, deviceIds: string[]) =>
     invoke("run.start", workspace, { cases: [path], deviceIds }) as Promise<{ runId: string }>,
   taskPlan: (workspace: string, text: string) =>
-    invoke("task.plan", workspace, { text }) as Promise<Record<string, unknown>>,
-  taskStart: (workspace: string, taskId: string, confirm: boolean) =>
+    invoke("task.plan", workspace, { text }) as Promise<TaskPlan>,
+  taskStart: (
+    workspace: string,
+    taskId: string,
+    confirm: boolean,
+    confirmations: TaskConfirmation[] = [],
+  ) =>
     invoke("task.start", workspace, {
       taskId,
       ...(confirm ? { confirm: true } : {}),
+      ...(confirmations.length > 0 ? { confirmations } : {}),
     }) as Promise<{ runIds?: string[] }>,
 };

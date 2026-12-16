@@ -133,6 +133,15 @@ func (s *liveScreen) selector(ref int) (map[string]any, error) {
 	if !n.Enabled {
 		return nil, errors.New("AGENT_NODE_DISABLED")
 	}
+	// Some accessibility trees expose a button and a separate static
+	// caption with identical text. Address the button in the raw tree,
+	// where a text-only selector would still match both nodes.
+	if n.Parent > 0 && !n.Clickable && !n.Editable && n.ID == "" && n.Text != "" {
+		parent := s.Nodes[n.Parent-1]
+		if parent.Role == "button" && parent.Text == n.Text {
+			return s.selector(parent.Ref)
+		}
+	}
 	var target map[string]any
 	switch {
 	case n.Text != "" && !n.Editable && !strings.HasSuffix(n.Text, "…"):
@@ -146,11 +155,21 @@ func (s *liveScreen) selector(ref int) (map[string]any, error) {
 	}
 	// Scope repeated targets by their enclosing row. A unique label does
 	// not need a platform-specific root such as the Android content view.
-	matches := 0
+	matches, idMatches := 0, 0
+	hasCaption := false
 	for _, candidate := range s.Nodes {
+		if n.ID != "" && candidate.ID == n.ID {
+			idMatches++
+		}
+		if candidate.Parent == ref && candidate.Text == n.Text && candidate.ID == "" && !candidate.Clickable && !candidate.Editable {
+			hasCaption = true
+		}
 		if target["text"] == candidate.Text || target["label"] == candidate.Label || target["id"] == candidate.ID {
 			matches++
 		}
+	}
+	if n.Role == "button" && matches == 2 && hasCaption && idMatches == 1 && !s.Truncated {
+		return map[string]any{"id": n.ID}, nil
 	}
 	if matches == 1 && !s.Truncated {
 		return target, nil

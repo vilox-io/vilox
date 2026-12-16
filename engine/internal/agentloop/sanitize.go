@@ -96,7 +96,7 @@ func clampSession(session *Session) {
 			return
 		}
 		if len(session.Messages) > 80 {
-			session.Messages = append([]Message{}, session.Messages[len(session.Messages)-80:]...)
+			session.Messages = append([]Message{session.Messages[0]}, session.Messages[len(session.Messages)-79:]...)
 			continue
 		}
 		for index := range session.Calls {
@@ -105,7 +105,7 @@ func clampSession(session *Session) {
 			}
 		}
 		if len(session.Messages) > 24 {
-			session.Messages = append([]Message{}, session.Messages[len(session.Messages)-24:]...)
+			session.Messages = append([]Message{session.Messages[0]}, session.Messages[len(session.Messages)-23:]...)
 			continue
 		}
 		return

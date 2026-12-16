@@ -30,7 +30,7 @@ import { useStudio } from "../StudioContext";
 import { caseApi, type CaseCheck, type CaseDetail, type CasePlatform, type CaseSummary, type DeviceLite } from "./cases/api";
 import { platformLabel } from "../device-display";
 import { runStatus } from "../studio-state";
-import { AiTaskDrawer } from "./cases/AiTaskDrawer";
+import { AiTaskDrawer, type ExplorationDraft } from "./cases/AiTaskDrawer";
 import { CaseCenter } from "./cases/CaseCenter";
 import { BaselineDialog } from "./cases/BaselineDialog";
 import { CodeView } from "./cases/CodeView";
@@ -67,6 +67,18 @@ function formatTime(value?: string) {
 
 function platformList(platforms: string[]) {
   return platforms.map(platform => platformLabel(platform)).join(" · ");
+}
+
+function draftCasePath(existing: CaseSummary[]) {
+  const now = new Date();
+  const pad = (value: number) => String(value).padStart(2, "0");
+  const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
+  const base = `cases/exploration-${stamp}`;
+  let path = `${base}.vilox.ts`;
+  for (let suffix = 2; existing.some(item => item.path === path); suffix += 1) {
+    path = `${base}-${suffix}.vilox.ts`;
+  }
+  return path;
 }
 
 export default function CasesPage() {
@@ -337,6 +349,17 @@ export default function CasesPage() {
     setImportError("");
   }
 
+  function importDraft(draft: ExplorationDraft) {
+    if (!workspace || !online || workspace !== editor.current.workspace) return;
+    const path = draftCasePath(cases);
+    setImportOpen(true);
+    setImportName(path.split("/").pop() ?? "探索动作草稿.vilox.ts");
+    setImportPath(path);
+    setImportText(draft.source);
+    setImportError("");
+    setModal(null);
+  }
+
   async function chooseImportFile(file?: File) {
     if (!file) return;
     if (!file.name.endsWith(".vilox.ts")) {
@@ -350,7 +373,7 @@ export default function CasesPage() {
   }
 
   async function submitImport() {
-    if (!workspace || !online || !importText) return;
+    if (!workspace || !online || !importText || importBusy) return;
     const path = importPath.trim();
     const segments = path.split("/");
     if (!path.endsWith(".vilox.ts") || path.startsWith("/") ||
@@ -365,9 +388,16 @@ export default function CasesPage() {
     setImportBusy(true);
     setImportError("");
     try {
+      if (dirty && !(await saveCurrent())) {
+        setImportError("当前用例未保存，已取消导入。");
+        return;
+      }
+      if (workspace !== editor.current.workspace) return;
       await caseApi.saveSource(workspace, path, importText);
+      if (workspace !== editor.current.workspace) return;
       setImportOpen(false);
       await loadCaseList(true);
+      if (workspace !== editor.current.workspace) return;
       setSelectedPath(path);
       toast("用例已导入", "ok");
     } catch (cause) {
@@ -720,6 +750,7 @@ export default function CasesPage() {
               void loadCaseList(true);
               void refreshRuns();
             }}
+            onImportDraft={importDraft}
           />
           <VersionDrawer
             open={modal === "version"}

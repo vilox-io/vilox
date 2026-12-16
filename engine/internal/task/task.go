@@ -40,12 +40,18 @@ type Basis struct {
 }
 
 type Point struct {
-	ID    string   `json:"id"`
-	Text  string   `json:"text"`
-	Basis *Basis   `json:"basis"`
-	Cases []string `json:"cases"`
-	New   bool     `json:"new"`
-	Mocks []string `json:"mocks"`
+	ID       string   `json:"id"`
+	Text     string   `json:"text"`
+	Basis    *Basis   `json:"basis"`
+	Expected string   `json:"expected,omitempty"`
+	Cases    []string `json:"cases"`
+	New      bool     `json:"new"`
+	Mocks    []string `json:"mocks"`
+}
+
+type pointConfirmation struct {
+	PointID  string `json:"pointId"`
+	Expected string `json:"expected"`
 }
 
 type PlannedMock struct {
@@ -113,11 +119,12 @@ type planModel struct {
 	App     App      `json:"app"`
 	Devices []string `json:"devices"`
 	Points  []struct {
-		Text  string   `json:"text"`
-		Basis *Basis   `json:"basis"`
-		Cases []string `json:"cases"`
-		New   bool     `json:"new"`
-		Mocks []string `json:"mocks"`
+		Text     string   `json:"text"`
+		Basis    *Basis   `json:"basis"`
+		Expected string   `json:"expected"`
+		Cases    []string `json:"cases"`
+		New      bool     `json:"new"`
+		Mocks    []string `json:"mocks"`
 	} `json:"points"`
 	Mocks []struct {
 		Name string         `json:"name"`
@@ -268,7 +275,13 @@ func (s *Service) normalizePlan(root string, planned planModel, input Input, app
 			continue
 		}
 		seenPoints[text] = true
-		point := Point{ID: fmt.Sprintf("p%d", index+1), Text: text, Cases: []string{}, Mocks: []string{}}
+		point := Point{
+			ID:       fmt.Sprintf("p%d", index+1),
+			Text:     text,
+			Expected: strings.TrimSpace(source.Expected),
+			Cases:    []string{},
+			Mocks:    []string{},
+		}
 		point.Basis = validateBasis(source.Basis, input, evidenceRefs)
 		if point.Basis == nil {
 			task.Warnings = append(task.Warnings, missingBasisWarning(point))
@@ -374,6 +387,16 @@ func missingBasisWarning(point Point) string {
 	return fmt.Sprintf("%s 缺少断言依据，不执行：%s", point.ID, point.Text)
 }
 
+func removeTaskWarning(task *Task, warning string) {
+	filtered := task.Warnings[:0]
+	for _, current := range task.Warnings {
+		if current != warning {
+			filtered = append(filtered, current)
+		}
+	}
+	task.Warnings = filtered
+}
+
 func (s *Service) Start(ctx context.Context, workspace string, params map[string]any) (map[string]any, error) {
 	root, err := s.Root(ctx, workspace)
 	if err != nil {
@@ -385,30 +408,52 @@ func (s *Service) Start(ctx context.Context, workspace string, params map[string
 		return nil, err
 	}
 	confirm := boolParam(params, "confirm")
+	confirmations := map[string]string{}
+	if raw, ok := params["confirmations"]; ok && raw != nil {
+		var entries []pointConfirmation
+		if err := convert(raw, &entries); err != nil {
+			return nil, errors.New("TASK_CONFIRMATIONS_INVALID")
+		}
+		for _, entry := range entries {
+			pointID := strings.TrimSpace(entry.PointID)
+			expected := strings.TrimSpace(entry.Expected)
+			if pointID == "" || expected == "" || confirmations[pointID] != "" {
+				return nil, errors.New("TASK_CONFIRMATIONS_INVALID")
+			}
+			confirmations[pointID] = expected
+		}
+	}
 	executable := []Point{}
-	basisChanged := false
+	taskChanged := false
 	for index := range task.Points {
 		point := &task.Points[index]
-		if point.Basis == nil {
-			continue
+		if point.Basis != nil && point.Basis.Type == "author" {
+			if confirmations[point.ID] == point.Expected {
+				delete(confirmations, point.ID)
+			}
+			if point.Expected == "" || point.Basis.Ref == "" {
+				return nil, fmt.Errorf("TASK_EXPECTATION_REQUIRED: %s", point.ID)
+			}
+		} else {
+			point.Basis = validateBasis(point.Basis, task.Input, nil)
 		}
-		validated := validateBasis(point.Basis, task.Input, nil)
-		if validated == nil {
-			point.Basis = nil
-			basisChanged = true
-			task.Warnings = append(task.Warnings, missingBasisWarning(*point))
-			continue
+		if point.New && (point.Basis == nil || point.Basis.Type == "user") {
+			expected, ok := confirmations[point.ID]
+			if !ok {
+				return nil, fmt.Errorf("TASK_EXPECTATION_REQUIRED: %s", point.ID)
+			}
+			delete(confirmations, point.ID)
+			removeTaskWarning(&task, missingBasisWarning(*point))
+			point.Expected = expected
+			point.Basis = &Basis{Type: "author", Ref: "task.start.params.confirmations"}
+			taskChanged = true
 		}
-		if *validated != *point.Basis {
-			*point.Basis = *validated
-			basisChanged = true
+		if point.Basis != nil {
+			executable = append(executable, *point)
 		}
-		executable = append(executable, *point)
 	}
-	if basisChanged {
-		if err := s.write(root, id, &task); err != nil {
-			return nil, err
-		}
+	if len(confirmations) != 0 {
+		return nil, errors.New("TASK_CONFIRMATIONS_INVALID")
 	}
 	if len(executable) == 0 {
 		return nil, errors.New("TASK_NO_EXECUTABLE_POINTS")
@@ -460,6 +505,11 @@ func (s *Service) Start(ctx context.Context, workspace string, params map[string
 	}
 	if len(task.Devices) == 0 {
 		return nil, errors.New("TASK_DEVICES_REQUIRED")
+	}
+	if taskChanged {
+		if err := s.write(root, id, &task); err != nil {
+			return nil, err
+		}
 	}
 	for _, mock := range mocks {
 		if _, err := s.Call(ctx, workspace, "mock.save", map[string]any{"rule": mock.Rule}); err != nil {

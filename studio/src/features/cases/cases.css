@@ -814,6 +814,19 @@
   font-size: 11px;
 }
 
+.case-task-expectation {
+  display: grid;
+  gap: 8px;
+  margin: 8px 0;
+}
+
+.case-task-expectation > label:last-child {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+}
+
 .case-raw-plan summary {
   color: var(--text-muted);
   font-size: 12px;
