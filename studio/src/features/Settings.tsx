@@ -1,11 +1,10 @@
-import { Cpu, FolderKanban, HardDrive, Info, KeyRound, Library, Palette, SlidersHorizontal } from "lucide-react";
+import { Cpu, FolderKanban, HardDrive, Info, KeyRound, Palette, SlidersHorizontal } from "lucide-react";
 import { useStudio } from "../StudioContext";
 import { SETTINGS_TABS, type SettingsTab } from "../navigation";
 import { PageHeader } from "../ui";
 import { WorkspaceManagement } from "./WorkspaceManagement";
 import { About } from "./settings/About";
 import { Appearance } from "./settings/Appearance";
-import { CatalogSources } from "./settings/CatalogSources";
 import { EnvironmentVariables } from "./settings/EnvironmentVariables";
 import { General } from "./settings/General";
 import { Storage } from "./settings/Storage";
@@ -18,7 +17,6 @@ const TABS = [
   { id: "model", icon: Cpu },
   { id: "env", icon: KeyRound },
   { id: "storage", icon: HardDrive },
-  { id: "catalog", icon: Library },
   { id: "workspace", icon: FolderKanban },
   { id: "about", icon: Info },
 ] as const satisfies ReadonlyArray<{ id: SettingsTab; icon: typeof Info }>;
@@ -52,7 +50,6 @@ export function Settings({ tab }: { tab?: SettingsTab }) {
             {selected === "model" && <ModelSettings />}
             {selected === "env" && <EnvironmentVariables />}
             {selected === "storage" && <Storage />}
-            {selected === "catalog" && <CatalogSources />}
             {selected === "workspace" && <WorkspaceManagement />}
             {selected === "about" && <About />}
           </div>

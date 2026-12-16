@@ -1,472 +1,420 @@
-import { useEffect, useMemo, useState } from "react";
-import {
-  Boxes,
-  CircleX,
-  ExternalLink,
-  PackageCheck,
-  Plug,
-  RefreshCw,
-  Search,
-  TriangleAlert,
-} from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { CircleX, Plug, TriangleAlert } from "lucide-react";
 import { useStudio } from "../StudioContext";
-import type { InstalledPlugin } from "../generated/protocol";
+import type {
+  CatalogEntryRef,
+  EnvVarStatus,
+  InstalledPlugin,
+  PluginSettingValue,
+  Workspace,
+} from "../generated/protocol";
 import {
-  Badge,
   Button,
-  Drawer,
   EmptyState,
-  Input,
-  PageHeader,
-  Skeleton,
-  Tabs,
   toast,
 } from "../ui";
 import {
-  installMarketPackage,
+  applyMarketPlan,
   loadMarket,
+  planBlockers,
+  planMarketPackage,
+  uninstallLocalPlugin,
+  type MarketAction,
   type MarketCheckResult,
+  type MarketLoadResult,
   type MarketSourceProblem,
 } from "./plugins/api";
+import { PluginBrowser } from "./plugins/PluginBrowser";
+import { PluginDetail } from "./plugins/PluginDetail";
+import {
+  PluginPlanDialog,
+  type PlanDialogState,
+} from "./plugins/PluginPlanDialog";
+import {
+  PluginUninstallDialog,
+  type UninstallDialogState,
+} from "./plugins/PluginUninstallDialog";
 import {
   entryForPackage,
-  groupComponents,
   installedPackageView,
   installedPluginPackage,
   marketPackageKey,
-  packageMatches,
+  pluginConfigStatus,
+  workspaceEnabledPluginIds,
   type MarketData,
   type MarketPackageView,
-  type MarketSource,
+  type PluginConfigStatus,
+  type WorkspacePluginSelection,
 } from "./plugins/market";
+import {
+  emptyMarketData,
+  localUninstallError,
+  messageOf,
+  pluginCheck,
+  workspacePluginNotice,
+} from "./plugins/pluginView";
 import "../styles/catalog.css";
 import "./plugins/plugins-market.css";
 
-type Section = "installed" | "market";
-
-function messageOf(reason: unknown) {
-  return reason instanceof Error ? reason.message : String(reason);
-}
-
-function shortRevision(value: string) {
-  return value ? value.slice(0, 8) : "";
-}
-
-function packageSourceLabel(pkg: MarketPackageView, source?: MarketSource) {
-  if (pkg.sourceId === "local") return "本机安装";
-  return source?.name ?? pkg.sourceId;
-}
-
-function sourceLabel(pkg: MarketPackageView, sources: MarketSource[]) {
-  return packageSourceLabel(
-    pkg,
-    sources.find((source) => source.id === pkg.sourceId),
-  );
-}
-
-function checkFor(
-  plugin: InstalledPlugin | undefined,
-  checks: MarketCheckResult[],
-) {
-  if (!plugin) return undefined;
-  return checks.find((check) => check.pluginId === plugin.id);
-}
-
-function CheckBadge({ check }: { check?: MarketCheckResult }) {
-  if (!check) return null;
-  if (check.status === "update") return <Badge tone="warn">有更新</Badge>;
-  if (check.status === "removed") return <Badge tone="err">来源已移除</Badge>;
-  if (check.status === "unreadable") return <Badge tone="err">来源不可读</Badge>;
-  return null;
-}
-
-function capabilitySummary(pkg: MarketPackageView) {
-  const groups = groupComponents(pkg);
-  if (!groups.length) {
-    return pkg.installedPlugin?.kind === "cli" ? "CLI" : "未声明能力";
-  }
-  return groups
-    .map((group) =>
-      group.kind === "cli"
-        ? "CLI"
-        : `${group.components.length} 个${group.label}`,
-    )
-    .join(" · ");
-}
-
-function pluginMatches(plugin: InstalledPlugin | undefined, query: string) {
-  if (!plugin) return false;
-  const needle = query.trim().toLowerCase();
-  if (!needle) return true;
-  return [
-    plugin.id,
-    plugin.name,
-    plugin.description,
-    plugin.command,
-    plugin.family?.name,
-    ...(plugin.actions ?? []).flatMap((action) => [
-      action.id,
-      action.name,
-      action.description,
-    ]),
-    ...(plugin.commands ?? []).flatMap((command) => [
-      command.name,
-      command.description,
-    ]),
-  ].some((value) => typeof value === "string" && value.toLowerCase().includes(needle));
-}
-
-function PluginRow({
-  pkg,
-  sources,
-  check,
-  busy,
-  workspace,
-  onDetail,
-  onInstall,
-}: {
-  pkg: MarketPackageView;
-  sources: MarketSource[];
-  check?: MarketCheckResult;
-  busy: boolean;
-  workspace: string;
-  onDetail: () => void;
-  onInstall: () => void;
-}) {
-  const plugin = pkg.installedPlugin;
-  const problem = plugin?.problem?.trim();
-  return (
-    <article
-      className={[
-        "catalog-row",
-        pkg.installed ? "is-installed" : "",
-        problem ? "is-problem" : "",
-      ].filter(Boolean).join(" ")}
-    >
-      <span className="catalog-row-icon" aria-hidden="true">
-        {pkg.installed
-          ? <PackageCheck size={17} strokeWidth={1.75} />
-          : <Boxes size={17} strokeWidth={1.75} />}
-      </span>
-      <div className="catalog-row-main">
-        <div className="catalog-row-title">
-          <strong>{pkg.name}</strong>
-          {pkg.version && <Badge tone="muted">{pkg.version}</Badge>}
-          {pkg.installed && <Badge tone="ok">已安装</Badge>}
-          {plugin?.enabled === false && <Badge tone="muted">已停用</Badge>}
-          {problem && <Badge tone="err">异常</Badge>}
-          <CheckBadge check={check} />
-        </div>
-        <p className="catalog-row-description">
-          {pkg.description || "发布方未提供说明"}
-        </p>
-        {problem && (
-          <p className="catalog-row-problem" role="alert" title={problem}>
-            {problem}
-          </p>
-        )}
-        <div className="catalog-row-meta">
-          <span className="catalog-row-source">
-            {sourceLabel(pkg, sources)}
-          </span>
-          {pkg.revision && (
-            <>
-              <span className="catalog-dot" aria-hidden="true" />
-              <code>{shortRevision(pkg.revision)}</code>
-            </>
-          )}
-          <span className="catalog-dot" aria-hidden="true" />
-          <span>{capabilitySummary(pkg)}</span>
-        </div>
-      </div>
-      <div className="catalog-row-side">
-        <Button variant="ghost" size="sm" onClick={onDetail}>
-          详情
-        </Button>
-        {!pkg.installed && (
-          <Button
-            variant="primary"
-            size="sm"
-            disabled={busy || !workspace}
-            disabledReason={!workspace ? "先选择工作区" : undefined}
-            onClick={onInstall}
-          >
-            {busy ? "安装中…" : "安装"}
-          </Button>
-        )}
-      </div>
-    </article>
-  );
-}
-
-function DetailDrawer({
-  pkg,
-  source,
-  check,
-  busy,
-  workspace,
-  onClose,
-  onInstall,
-}: {
-  pkg?: MarketPackageView;
-  source?: MarketSource;
-  check?: MarketCheckResult;
-  busy: boolean;
-  workspace: string;
-  onClose: () => void;
-  onInstall: () => void;
-}) {
-  if (!pkg) return null;
-  const groups = groupComponents(pkg);
-  const plugin = pkg.installedPlugin;
-  const problem = plugin?.problem?.trim();
-  return (
-    <Drawer
-      open
-      onClose={onClose}
-      title={pkg.name}
-      width={600}
-      footer={
-        <>
-          <Button variant="secondary" onClick={onClose}>
-            关闭
-          </Button>
-          {!pkg.installed && (
-            <Button
-              variant="primary"
-              disabled={busy || !workspace}
-              disabledReason={!workspace ? "先选择工作区" : undefined}
-              onClick={onInstall}
-            >
-              {busy ? "安装中…" : "安装到工作区"}
-            </Button>
-          )}
-        </>
-      }
-    >
-      <div className="catalog-detail">
-        {problem && (
-          <div className="catalog-problem" role="alert">
-            <TriangleAlert size={15} strokeWidth={1.75} aria-hidden="true" />
-            <span>{problem}</span>
-          </div>
-        )}
-        <p className="catalog-detail-description">
-          {pkg.description || "发布方未提供说明"}
-        </p>
-        <dl className="catalog-meta">
-          <dt>来源</dt>
-          <dd>{packageSourceLabel(pkg, source)}</dd>
-          <dt>版本</dt>
-          <dd>{pkg.version || "发布方未声明版本"}</dd>
-          {pkg.revision && (
-            <>
-              <dt>目录修订</dt>
-              <dd><code>{pkg.revision}</code></dd>
-            </>
-          )}
-          {pkg.directory && (
-            <>
-              <dt>{plugin ? "安装目录" : "包目录"}</dt>
-              <dd><code>{pkg.directory}</code></dd>
-            </>
-          )}
-          <dt>状态</dt>
-          <dd>
-            {pkg.installed ? <Badge tone="ok">已安装</Badge> : <Badge tone="muted">未安装</Badge>}
-            {plugin?.enabled === false && <Badge tone="muted">已停用</Badge>}
-            <CheckBadge check={check} />
-          </dd>
-        </dl>
-
-        <section className="catalog-detail-section">
-          <h3>插件能力</h3>
-          {groups.length ? (
-            <div className="catalog-capability-grid">
-              {groups.map((group) => (
-                <div className="catalog-capability-group" key={group.kind}>
-                  <div className="catalog-capability-head">
-                    <span>{group.label}</span>
-                    <Badge tone="muted">{group.components.length}</Badge>
-                  </div>
-                  <ul className="catalog-capability-list">
-                    {group.components.map((component, index) => (
-                      <li key={component.kind + ":" + component.path + ":" + index}>
-                        <span>{component.name}</span>
-                        {component.path && component.path !== component.name && (
-                          <code>{component.path}</code>
-                        )}
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              ))}
-            </div>
-          ) : (
-            <p className="catalog-muted">发布方未声明动作、命令或 CLI。</p>
-          )}
-        </section>
-
-        {(source?.repository || pkg.sourceUrl || plugin?.directory) && (
-          <section className="catalog-detail-section">
-            <h3>来源信息</h3>
-            <p className="catalog-detail-path">
-              <code>{source?.repository || plugin?.directory || "本机安装"}</code>
-            </p>
-            {pkg.sourceUrl && (
-              <div className="catalog-detail-actions">
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  icon={<ExternalLink size={14} strokeWidth={1.75} />}
-                  onClick={() =>
-                    window.open(pkg.sourceUrl, "_blank", "noopener,noreferrer")
-                  }
-                >
-                  打开来源
-                </Button>
-              </div>
-            )}
-          </section>
-        )}
-      </div>
-    </Drawer>
-  );
-}
+const EMPTY_WORKSPACE_SELECTIONS = new Map<string, WorkspacePluginSelection>();
 
 export function PluginCenter() {
-  const { online, workspace, reconnect, navigate } = useStudio();
-  const [data, setData] = useState<MarketData>({
-    generatedFrom: "",
-    sourceRevision: {},
-    sources: [],
-    packages: [],
-  });
+  const {
+    online,
+    workspace,
+    workspaceInfo,
+    refreshWorkspaces,
+    reconnect,
+    navigate,
+  } = useStudio();
+  const workspaceRef = useRef(workspace);
+  workspaceRef.current = workspace;
+  const [data, setData] = useState<MarketData>(emptyMarketData);
   const [plugins, setPlugins] = useState<InstalledPlugin[]>([]);
+  const [loadedWorkspace, setLoadedWorkspace] = useState<Workspace>();
+  const [workspaceSelections, setWorkspaceSelections] = useState<
+    Map<string, WorkspacePluginSelection>
+  >(new Map());
   const [checks, setChecks] = useState<MarketCheckResult[]>([]);
   const [sourceProblems, setSourceProblems] = useState<MarketSourceProblem[]>([]);
-  const [section, setSection] = useState<Section>("installed");
-  const [query, setQuery] = useState("");
+  const [workspacePluginError, setWorkspacePluginError] =
+    useState<MarketLoadResult["workspacePluginError"]>();
+  const [envStatus, setEnvStatus] = useState<Record<string, EnvVarStatus>>();
+  const [settingsStatus, setSettingsStatus] = useState<
+    Record<string, PluginSettingValue[]>
+  >({});
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [detailKey, setDetailKey] = useState("");
-  const [busyKey, setBusyKey] = useState("");
+  const [planDraft, setPlanDraft] = useState<PlanDialogState | null>(null);
+  const [uninstallDraft, setUninstallDraft] =
+    useState<UninstallDialogState | null>(null);
+  const loadSeq = useRef(0);
+  const planSeq = useRef(0);
+  const uninstallSeq = useRef(0);
 
   async function load() {
+    const targetWorkspace = workspaceRef.current;
+    const request = ++loadSeq.current;
     setLoading(true);
     setError("");
     setSourceProblems([]);
+    setWorkspacePluginError(undefined);
     try {
-      const result = await loadMarket(workspace);
+      const result = await loadMarket(targetWorkspace);
+      if (request !== loadSeq.current) return;
       setData(result.data);
       setPlugins(result.plugins);
+      setLoadedWorkspace(result.workspace);
+      setWorkspaceSelections(result.workspaceSelections);
       setChecks(result.checks);
       setSourceProblems(result.problems);
+      setWorkspacePluginError(result.workspacePluginError);
+      setEnvStatus(result.envStatus);
+      setSettingsStatus(result.settingsStatus);
     } catch (reason) {
-      setError(messageOf(reason));
+      if (request === loadSeq.current) setError(messageOf(reason));
     } finally {
-      setLoading(false);
+      if (request === loadSeq.current) setLoading(false);
     }
   }
 
   useEffect(() => {
+    loadSeq.current++;
+    planSeq.current++;
+    uninstallSeq.current++;
+    setPlugins([]);
+    setLoadedWorkspace(undefined);
+    setWorkspaceSelections(new Map());
+    setChecks([]);
+    setSourceProblems([]);
+    setWorkspacePluginError(undefined);
+    setEnvStatus(undefined);
+    setSettingsStatus({});
+    setDetailKey("");
+    setPlanDraft(null);
+    setUninstallDraft(null);
+    setError("");
     if (!online) {
-      setData({
-        generatedFrom: "",
-        sourceRevision: {},
-        sources: [],
-        packages: [],
-      });
-      setPlugins([]);
-      setChecks([]);
-      setSourceProblems([]);
+      setData(emptyMarketData());
+      setLoading(false);
       return;
     }
     void load();
+    return () => {
+      loadSeq.current++;
+      planSeq.current++;
+      uninstallSeq.current++;
+    };
   }, [online, workspace]);
 
-  const packages = useMemo(
-    () => data.packages.map((pkg) => installedPackageView(pkg, plugins)),
-    [data.packages, plugins],
+  const currentWorkspace =
+    loadedWorkspace?.workspaceId === workspace ? loadedWorkspace : workspaceInfo;
+  const activeWorkspaceSelections =
+    loadedWorkspace?.workspaceId === workspace
+      ? workspaceSelections
+      : EMPTY_WORKSPACE_SELECTIONS;
+  const enabled = useMemo(
+    () => workspaceEnabledPluginIds(currentWorkspace),
+    [currentWorkspace],
   );
-  const localInstalled = useMemo(() => {
-    const covered = new Set<string>();
+  const workspaceName = currentWorkspace?.name ?? workspaceInfo?.name;
+
+  const configByPlugin = useMemo(() => {
+    const result = new Map<string, PluginConfigStatus>();
+    for (const plugin of plugins) {
+      result.set(
+        plugin.id,
+        pluginConfigStatus(plugin, envStatus, settingsStatus[plugin.id]),
+      );
+    }
+    return result;
+  }, [plugins, envStatus, settingsStatus]);
+
+  const checksByPlugin = useMemo(() => {
+    const result = new Map<string, MarketCheckResult>();
+    for (const check of checks) {
+      if (!result.has(check.pluginId)) result.set(check.pluginId, check);
+    }
+    return result;
+  }, [checks]);
+
+  const packages = useMemo(
+    () =>
+      data.packages.map((pkg) =>
+        installedPackageView(
+          pkg,
+          plugins,
+          enabled,
+          activeWorkspaceSelections,
+        ),
+      ),
+    [data.packages, plugins, enabled, activeWorkspaceSelections],
+  );
+  const installed = useMemo(() => {
+    const byId = new Map<string, MarketPackageView>();
     for (const pkg of packages) {
       if (!pkg.installedPlugin) continue;
-      covered.add(pkg.installedPlugin.id);
-      covered.add(pkg.installedPlugin.name);
+      const selectedSource = pkg.workspaceSelection?.entry.sourceId;
+      if (selectedSource && pkg.sourceId !== selectedSource) continue;
+      if (!byId.has(pkg.id)) byId.set(pkg.id, pkg);
     }
-    return plugins
-      .filter((plugin) => !covered.has(plugin.id) && !covered.has(plugin.name))
-      .map(installedPluginPackage);
-  }, [packages, plugins]);
-  const installed = useMemo(
-    () => [...packages.filter((pkg) => pkg.installed), ...localInstalled],
-    [packages, localInstalled],
-  );
-  const market = packages.filter((pkg) => !pkg.installed);
-  const visibleInstalled = installed.filter(
-    (pkg) =>
-      packageMatches(pkg, query, data.sources)
-      || pluginMatches(pkg.installedPlugin, query),
-  );
-  const visibleMarket = market.filter((pkg) =>
-    packageMatches(pkg, query, data.sources),
-  );
-  const detailViews = [...packages, ...localInstalled];
-  const detail = detailViews.find(
+    return plugins.map((plugin) => {
+      const existing = byId.get(plugin.id);
+      if (existing) return existing;
+      const selection = activeWorkspaceSelections.get(plugin.id);
+      return installedPluginPackage(
+        plugin,
+        enabled.has(plugin.id),
+        checksByPlugin.get(plugin.id)?.entry ?? selection?.entry,
+        selection,
+      );
+    });
+  }, [
+    packages,
+    plugins,
+    enabled,
+    checksByPlugin,
+    activeWorkspaceSelections,
+  ]);
+  const detail = [...packages, ...installed].find(
     (pkg) => marketPackageKey(pkg.sourceId, pkg.id) === detailKey,
   );
-  const checkCount = checks.filter((check) => check.status === "update").length;
+  const detailCheck = pluginCheck(detail?.installedPlugin, checksByPlugin);
+  const detailConfig = detail?.installedPlugin
+    ? configByPlugin.get(detail.installedPlugin.id)
+    : undefined;
 
-  async function install(pkg: MarketPackageView) {
-    const key = marketPackageKey(pkg.sourceId, pkg.id);
-    setBusyKey(key);
-    setError("");
+  async function requestPlan(
+    pkg: MarketPackageView,
+    action: MarketAction,
+    entry: CatalogEntryRef,
+  ) {
+    const targetWorkspace = workspaceRef.current;
+    if (!targetWorkspace) return;
+    const seq = ++planSeq.current;
+    setPlanDraft({
+      pkg,
+      action,
+      workspaceId: targetWorkspace,
+      entry,
+      loading: true,
+      applying: false,
+      error: "",
+    });
     try {
-      await installMarketPackage(entryForPackage(pkg), workspace);
-      setPlugins((current) => [
-        {
-          schemaVersion: 2,
-          id: pkg.id,
-          name: pkg.name,
-          version: pkg.version,
-          kind: "cli",
-          description: pkg.description,
-          enabled: true,
-          directory: pkg.directory,
-        },
-        ...current.filter((plugin) => plugin.id !== pkg.id),
-      ]);
-      toast("插件已安装", "ok");
+      const plan = await planMarketPackage(targetWorkspace, entry, action);
+      if (seq !== planSeq.current || workspaceRef.current !== targetWorkspace) {
+        return;
+      }
+      setPlanDraft((current) =>
+        current?.loading ? { ...current, loading: false, plan } : current,
+      );
     } catch (reason) {
-      setError(messageOf(reason));
-    } finally {
-      setBusyKey("");
+      if (seq !== planSeq.current || workspaceRef.current !== targetWorkspace) {
+        return;
+      }
+      setPlanDraft((current) =>
+        current
+          ? { ...current, loading: false, error: messageOf(reason) }
+          : current,
+      );
     }
   }
 
-  const sectionTabs = [
-    { id: "installed", label: "已安装", count: installed.length },
-    { id: "market", label: "插件市场", count: market.length },
-  ];
+  function openPlan(pkg: MarketPackageView, action: MarketAction) {
+    const entry = action === "remove"
+      ? pkg.workspaceSelection?.entry
+      : entryForPackage(pkg);
+    if (!entry) {
+      if (action === "remove") {
+        setError("当前工作区没有可精确移除的插件选择，请刷新后重试。");
+      }
+      return;
+    }
+    setDetailKey("");
+    void requestPlan(pkg, action, entry);
+  }
+
+  function closePlan() {
+    if (planDraft?.applying) return;
+    planSeq.current++;
+    setPlanDraft(null);
+  }
+
+  async function confirmPlan() {
+    if (!planDraft?.plan || planDraft.loading || planDraft.applying) return;
+    const targetWorkspace = workspaceRef.current;
+    if (
+      !targetWorkspace
+      || planDraft.workspaceId !== targetWorkspace
+      || planBlockers(planDraft.plan).length > 0
+    ) {
+      return;
+    }
+    const seq = planSeq.current;
+    const { pkg, action, plan } = planDraft;
+    setPlanDraft((current) =>
+      current ? { ...current, applying: true, error: "" } : current,
+    );
+    try {
+      await applyMarketPlan(targetWorkspace, pkg.id, plan, action);
+    } catch (reason) {
+      if (seq === planSeq.current) {
+        setPlanDraft((current) =>
+          current
+            ? { ...current, applying: false, error: messageOf(reason) }
+            : current,
+        );
+      }
+      return;
+    }
+    if (seq !== planSeq.current || workspaceRef.current !== targetWorkspace) {
+      return;
+    }
+    planSeq.current++;
+    setPlanDraft(null);
+    toast(
+      action === "remove"
+        ? "已从工作区移除"
+        : action === "upgrade"
+          ? "插件已更新"
+          : pkg.installed ? "已添加到工作区" : "插件已安装",
+      "ok",
+    );
+    let refreshError = "";
+    try {
+      await refreshWorkspaces();
+    } catch (reason) {
+      refreshError = messageOf(reason);
+    }
+    if (workspaceRef.current !== targetWorkspace) return;
+    await load();
+    if (refreshError) {
+      setError((current) => current || refreshError);
+    }
+  }
+
+  function openUninstall(pkg: MarketPackageView) {
+    if (!pkg.installedPlugin) return;
+    uninstallSeq.current++;
+    setDetailKey("");
+    setUninstallDraft({ pkg, busy: false, error: "" });
+  }
+
+  function closeUninstall() {
+    if (uninstallDraft?.busy) return;
+    uninstallSeq.current++;
+    setUninstallDraft(null);
+  }
+
+  async function confirmUninstall() {
+    const draft = uninstallDraft;
+    const plugin = draft?.pkg.installedPlugin;
+    if (!draft || !plugin || draft.busy) return;
+    const seq = ++uninstallSeq.current;
+    setUninstallDraft((current) =>
+      current ? { ...current, busy: true, error: "" } : current,
+    );
+    try {
+      await uninstallLocalPlugin(plugin.id);
+    } catch (reason) {
+      if (seq === uninstallSeq.current) {
+        setUninstallDraft((current) =>
+          current
+            ? {
+                ...current,
+                busy: false,
+                error: localUninstallError(reason),
+              }
+            : current,
+        );
+      }
+      return;
+    }
+    if (seq !== uninstallSeq.current) return;
+    uninstallSeq.current++;
+    setUninstallDraft(null);
+    toast("本机插件已卸载", "ok");
+    await load();
+  }
+
+  const notices = (
+    <>
+      {error && (
+        <div className="catalog-notice" role="alert">
+          <CircleX size={15} strokeWidth={1.75} aria-hidden="true" />
+          <span>{error}</span>
+        </div>
+      )}
+      {workspacePluginError && (
+        <div className="catalog-notice plugin-version-notice" role="status">
+          <TriangleAlert size={15} strokeWidth={1.75} aria-hidden="true" />
+          <span>{workspacePluginNotice(workspacePluginError)}</span>
+        </div>
+      )}
+      {sourceProblems.length > 0 && (
+        <div className="catalog-notice" role="alert">
+          <CircleX size={15} strokeWidth={1.75} aria-hidden="true" />
+          <span>
+            {sourceProblems.length} 项目录源问题：
+            {sourceProblems
+              .slice(0, 3)
+              .map((item) => {
+                const label = item.sourceName || item.sourceId;
+                const target = item.path || item.entryId;
+                return `${label}${target ? `/${target}` : ""} ${item.problem}`;
+              })
+              .join("；")}
+            {sourceProblems.length > 3 ? "；更多见扩展 → 来源" : ""}
+          </span>
+        </div>
+      )}
+    </>
+  );
 
   return (
-    <div className="document-page plugin-page">
-      <PageHeader
-        title="插件"
-        actions={
-          <Button
-            variant="ghost"
-            size="sm"
-            icon={<RefreshCw size={15} strokeWidth={1.75} />}
-            disabled={!online || loading}
-            onClick={() => void load()}
-          >
-            {loading ? "刷新中…" : "刷新目录"}
-          </Button>
-        }
-      />
+    <>
       <div className="document-page-body catalog-page-body">
         {!online ? (
           <div className="catalog-empty">
@@ -475,210 +423,77 @@ export function PluginCenter() {
               title="引擎未连接"
               description="连接后查看已安装插件和插件市场。"
               action={
-                <Button size="sm" onClick={reconnect}>
-                  重新连接
-                </Button>
+                <Button size="sm" onClick={reconnect}>重新连接</Button>
               }
             />
           </div>
         ) : (
-          <>
-            <div className="catalog-toolbar">
-              <Tabs
-                items={sectionTabs}
-                value={section}
-                onChange={(value) => setSection(value as Section)}
-              />
-              <div className="catalog-toolbar-end">
-                {section === "installed" && checkCount > 0 && (
-                  <Badge tone="warn">{checkCount} 个有更新</Badge>
-                )}
-                <div className="catalog-search">
-                  <Input
-                    value={query}
-                    icon={<Search size={15} strokeWidth={1.75} />}
-                    placeholder="搜索插件、动作或命令"
-                    aria-label="搜索插件"
-                    onChange={(event) => setQuery(event.target.value)}
-                  />
-                </div>
-              </div>
-            </div>
-
-            {error && (
-              <div className="catalog-notice" role="alert">
-                <CircleX size={15} strokeWidth={1.75} aria-hidden="true" />
-                <span>{error}</span>
-              </div>
-            )}
-            {sourceProblems.length > 0 && (
-              <div className="catalog-notice" role="alert">
-                <CircleX size={15} strokeWidth={1.75} aria-hidden="true" />
-                <span>
-                  {sourceProblems.length} 个插件条目无法读取：
-                  {sourceProblems
-                    .slice(0, 3)
-                    .map(problem =>
-                      `${problem.sourceId}/${problem.path ?? ""} ${problem.problem}`,
-                    )
-                    .join("；")}
-                  {sourceProblems.length > 3 ? "；更多见设置 → 目录源" : ""}
-                </span>
-              </div>
-            )}
-
-            <div className="catalog-scroll">
-              <div className="catalog-stack">
-                {loading && !packages.length && !plugins.length ? (
-                  <Skeleton lines={6} />
-                ) : section === "installed" ? (
-                  <div className="catalog-group">
-                    <div className="catalog-group-label">
-                      已安装
-                      <span>{installed.length}</span>
-                    </div>
-                    {visibleInstalled.length ? (
-                      <div className="catalog-list">
-                        {visibleInstalled.map((pkg) => {
-                          const key = marketPackageKey(pkg.sourceId, pkg.id);
-                          return (
-                            <PluginRow
-                              key={key}
-                              pkg={pkg}
-                              sources={data.sources}
-                              check={checkFor(pkg.installedPlugin, checks)}
-                              busy={busyKey === key}
-                              workspace={workspace}
-                              onDetail={() => setDetailKey(key)}
-                              onInstall={() => void install(pkg)}
-                            />
-                          );
-                        })}
-                      </div>
-                    ) : (
-                      <div className="catalog-empty">
-                        <EmptyState
-                          icon={<PackageCheck size={32} strokeWidth={1.75} />}
-                          title={query ? "没有匹配的已安装插件" : "还没有安装插件"}
-                          description={
-                            query
-                              ? "换个关键词，或清空搜索。"
-                              : "从插件市场安装后，插件会出现在这里。"
-                          }
-                          action={
-                            query ? (
-                              <Button size="sm" onClick={() => setQuery("")}>
-                                清空搜索
-                              </Button>
-                            ) : (
-                              <Button size="sm" onClick={() => setSection("market")}>
-                                浏览插件市场
-                              </Button>
-                            )
-                          }
-                        />
-                      </div>
-                    )}
-                  </div>
-                ) : (
-                  <div className="catalog-group">
-                    <div className="catalog-group-label">
-                      可安装
-                      <span>{market.length}</span>
-                    </div>
-                    {visibleMarket.length ? (
-                      <div className="catalog-list">
-                        {visibleMarket.map((pkg) => {
-                          const key = marketPackageKey(pkg.sourceId, pkg.id);
-                          return (
-                            <PluginRow
-                              key={key}
-                              pkg={pkg}
-                              sources={data.sources}
-                              busy={busyKey === key}
-                              workspace={workspace}
-                              onDetail={() => setDetailKey(key)}
-                              onInstall={() => void install(pkg)}
-                            />
-                          );
-                        })}
-                      </div>
-                    ) : (
-                      <div className="catalog-empty">
-                        <EmptyState
-                          icon={<Boxes size={32} strokeWidth={1.75} />}
-                          title={
-                            query
-                              ? "没有匹配的插件"
-                              : packages.length
-                                ? "全部插件都已安装"
-                                : "插件市场为空"
-                          }
-                          description={
-                            query
-                              ? "搜索会命中包名、简介、动作、命令和 CLI。"
-                              : packages.length
-                                ? "已安装的插件在「已安装」里查看。"
-                                : "先在设置 → 目录源配置插件仓，再刷新目录。"
-                          }
-                          action={
-                            query ? (
-                              <Button size="sm" onClick={() => setQuery("")}>
-                                清空搜索
-                              </Button>
-                            ) : packages.length ? (
-                              <Button size="sm" onClick={() => setSection("installed")}>
-                                查看已安装
-                              </Button>
-                            ) : (
-                              <div className="catalog-empty-actions">
-                                <Button
-                                  size="sm"
-                                  onClick={() =>
-                                    navigate("settings", { settingsTab: "catalog" })
-                                  }
-                                >
-                                  配置目录源
-                                </Button>
-                                <Button
-                                  variant="ghost"
-                                  size="sm"
-                                  disabled={loading}
-                                  onClick={() => void load()}
-                                >
-                                  {loading ? "刷新中…" : "刷新目录"}
-                                </Button>
-                              </div>
-                            )
-                          }
-                        />
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
-            </div>
-          </>
+          <PluginBrowser
+            packages={packages}
+            installed={installed}
+            sources={data.sources}
+            checksByPlugin={checksByPlugin}
+            configByPlugin={configByPlugin}
+            workspace={workspace}
+            workspaceName={workspaceName}
+            loading={loading}
+            notices={notices}
+            onDetail={(pkg) =>
+              setDetailKey(marketPackageKey(pkg.sourceId, pkg.id))
+            }
+            onAction={openPlan}
+            onUninstall={openUninstall}
+            onOpenSources={() =>
+              navigate("extensions", { extensionTab: "sources" })
+            }
+            onRefresh={() => void load()}
+          />
         )}
       </div>
 
-      <DetailDrawer
+      <PluginDetail
         pkg={detail}
-        source={
-          detail
-            ? data.sources.find((source) => source.id === detail.sourceId)
-            : undefined
-        }
-        check={checkFor(detail?.installedPlugin, checks)}
-        busy={Boolean(
-          detail && busyKey === marketPackageKey(detail.sourceId, detail.id),
-        )}
+        sources={data.sources}
+        check={detailCheck}
+        config={detailConfig}
         workspace={workspace}
+        workspaceName={workspaceName}
+        refreshing={loading}
         onClose={() => setDetailKey("")}
-        onInstall={() => {
-          if (detail) void install(detail);
+        onAction={(action) => {
+          if (detail) openPlan(detail, action);
         }}
+        onUninstall={() => {
+          if (detail) openUninstall(detail);
+        }}
+        onRefresh={() => void load()}
+        onOpenSources={() =>
+          navigate("extensions", { extensionTab: "sources" })
+        }
+        onOpenEnv={() => navigate("settings", { settingsTab: "env" })}
       />
-    </div>
+      <PluginPlanDialog
+        draft={planDraft}
+        sources={data.sources}
+        workspace={workspace}
+        workspaceName={workspaceName}
+        onClose={closePlan}
+        onRetry={() => {
+          if (planDraft) {
+            void requestPlan(
+              planDraft.pkg,
+              planDraft.action,
+              planDraft.entry,
+            );
+          }
+        }}
+        onConfirm={() => void confirmPlan()}
+      />
+      <PluginUninstallDialog
+        draft={uninstallDraft}
+        onClose={closeUninstall}
+        onConfirm={() => void confirmUninstall()}
+      />
+    </>
   );
 }

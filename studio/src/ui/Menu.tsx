@@ -28,6 +28,7 @@ export interface MenuProps {
   items: MenuItem[];
   ariaLabel?: string;
   search?: MenuSearch;
+  onOpen?: () => void;
 }
 
 function textOf(node: ReactNode): string {
@@ -39,7 +40,7 @@ function textOf(node: ReactNode): string {
   return "";
 }
 
-export function Menu({ trigger, items, ariaLabel = "更多操作", search }: MenuProps) {
+export function Menu({ trigger, items, ariaLabel = "更多操作", search, onOpen }: MenuProps) {
   const [open, setOpen] = useState(false);
   const [activeIndex, setActiveIndex] = useState(0);
   const [query, setQuery] = useState("");
@@ -60,6 +61,7 @@ export function Menu({ trigger, items, ariaLabel = "更多操作", search }: Men
   }
 
   function openMenu(index = firstEnabled()) {
+    onOpen?.();
     setActiveIndex(Math.max(index, 0));
     setOpen(true);
   }

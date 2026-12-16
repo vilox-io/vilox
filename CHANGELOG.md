@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.4.0
+
+- Build ordinary Go command plugins with the standard-library SDK: one JSON
+  object on stdin, one JSON object on stdout, context cancellation, and stderr
+  diagnostics without importing Engine packages.
+- Isolate compiled plugin caches by actual build inputs, including source
+  contents, platform, architecture, toolchain, and build options, so changes
+  under the same ID and version cannot reuse an unrelated binary.
+- Discover plugins, cases, and resources together from one repository source
+  while retaining single-kind sources for dedicated directories.
+- Declare plugin, case, and resource requirements with version constraints and
+  permissions, then review one workspace plan for reuse, installs, upgrades,
+  conflicts, and missing permissions before applying it.
+
 ## 0.3.0
 
 - Manage workspace storage and removal, inspect per-device timing and compare run outcomes in Studio.

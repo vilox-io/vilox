@@ -1,3 +1,30 @@
+.extension-header {
+  display: flex;
+  align-items: center;
+  gap: var(--s5);
+  padding-inline: var(--page-header-pad-start) var(--page-header-pad-end);
+  min-height: var(--page-header-height);
+  border-bottom: var(--border-width) solid var(--border);
+}
+
+.extension-header h1 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.extension-header .ui-tabs {
+  align-self: stretch;
+  border: 0;
+  min-width: 0;
+  overflow-x: auto;
+}
+
+.extension-header .ui-tabs button.ui-tab {
+  height: 100%;
+  flex-shrink: 0;
+}
+
 /* 能力页（插件 / 资源）共用：固定 52px 页头、工具行、可滚动列表。
    与设备/运行/抓包共用同一页头与内容起始线，不再使用居中的双列卡片网格。 */
 .document-page-body.catalog-page-body {

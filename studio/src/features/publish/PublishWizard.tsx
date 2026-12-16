@@ -6,12 +6,13 @@ import {
   appendPublishRecord,
   applyMarketPlan,
   entryKey,
+  getBoundCaseSourceId,
   listCatalogSources,
   listMarketEntries,
   listWorkspaceCasePackages,
   planPublish,
-  publishPreview,
   publishSourcesForKind,
+  publishTargetSource,
   type MarketEntryDetail,
   type MarketKind,
   type WorkspaceCasePackage,
@@ -119,6 +120,7 @@ export function PublishWizard({
   const [entriesError, setEntriesError] = useState("");
   const [plan, setPlan] = useState<CatalogPlan>();
   const [preview, setPreview] = useState<PublishPreview>();
+  const [boundCaseSourceId, setBoundCaseSourceId] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
@@ -133,22 +135,15 @@ export function PublishWizard({
         displayName: workspaceCase.title,
       }
     : catalogEntry;
-  const publishSources = publishSourcesForKind(sources, kind as MarketKind);
+  const publishSources = publishSourcesForKind(sources, kind as MarketKind)
+    .filter(source => kind !== "case" || source.sourceId === boundCaseSourceId);
   const selectedInfo = publishSources.find(source => source.sourceId === sourceId)
     ?? publishSources.find(source => source.sourceId === catalogEntry?.sourceId)
     ?? publishSources[0];
-  const manifestFileName = kind === "case" ? "case.json" : kind === "plugin" ? "plugin.json" : "asset.json";
-  const manifestPath = [selectedInfo?.directory, selectedEntry?.entryId, manifestFileName]
-    .filter((segment): segment is string => Boolean(segment) && segment !== ".")
-    .join("/");
-  const selectedSource: CatalogSource | undefined = selectedInfo && selectedEntry && {
-    sourceId: selectedInfo.sourceId,
-    kind,
-    repository: selectedInfo.repository,
-    branch: selectedInfo.ref,
-    manifestPath,
-    enabled: true,
-  };
+  const selectedSource: CatalogSource | undefined =
+    selectedInfo && selectedEntry
+      ? publishTargetSource(selectedInfo, selectedEntry.kind, selectedEntry.entryId)
+      : undefined;
   const missingPluginVendor = Boolean(
     kind === "plugin"
     && preview
@@ -166,14 +161,19 @@ export function PublishWizard({
     setWorkspaceCases([]);
     setSelection("");
     setSourceId("");
+    setBoundCaseSourceId("");
     setPlan(undefined);
     setPreview(undefined);
     const loadEntries = kind === "case"
       ? listWorkspaceCasePackages(workspace).then(setWorkspaceCases)
       : listMarketEntries(kind as MarketKind).then(setEntries);
+    const loadCaseSource = kind === "case" && workspace
+      ? getBoundCaseSourceId(workspace).then(setBoundCaseSourceId)
+      : Promise.resolve();
     void Promise.all([
       loadEntries,
       listCatalogSources(workspace).then(setSources),
+      loadCaseSource,
     ])
       .catch(cause => setEntriesError(cause instanceof Error ? cause.message : "读取发布内容失败"))
       .finally(() => setEntriesLoading(false));
@@ -235,8 +235,7 @@ export function PublishWizard({
     setBusy(true);
     setError("");
     try {
-      const requestPreview = publishPreview(selectedEntry, selectedSource);
-      const nextPlan = await planPublish(workspace, selectedEntry, requestPreview);
+      const nextPlan = await planPublish(workspace, selectedEntry, selectedSource);
       if (!nextPlan.publishPreview) throw new Error("Engine 未返回发布预览");
       setPreview(nextPlan.publishPreview);
       setPlan(nextPlan);

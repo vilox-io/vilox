@@ -149,8 +149,8 @@ vilox run start --cases '["cases/example.vilox.ts"]' --device-ids '["DEVICE_ID"]
 - [弹窗交互](https://github.com/vilox-io/vilox-community/tree/main/cases/lab-overlay-dialog)定位对话框并检查确认结果。
 - [数据集登录](https://github.com/vilox-io/vilox-community/tree/main/cases/lab-dataset-login)从 `sample-users` 资源读取昵称。
 
-在 Studio 选择 Lab 工作区，点击 **「设置 → 目录源 → 接入 Vilox 社区」**。
-Studio 会添加或复用插件、用例和资源目录源。当前工作区尚未绑定用例源时，Studio 才会[绑定社区用例源](docs/catalog-sources.md#用例中心绑定)。
+在 Studio 选择 Lab 工作区，打开「扩展 → 来源」，点击「接入 Vilox 社区」。进入「用例包」安装数据集登录示例，确认安装计划中已包含 `sample-users`。
+Vilox 从该仓库与 ref 发现插件、用例和资源。来源布局与安装规则见[扩展模型](docs/extension-model.md)。
 
 ## 抓包与 Mock
 
@@ -166,6 +166,14 @@ Studio 会添加或复用插件、用例和资源目录源。当前工作区尚�
 - [常见问题与错误码](docs/troubleshooting.md) · [GitHub Issues](https://github.com/vilox-io/vilox/issues)
 
 Studio、CLI 和 MCP 共用本地 Engine 和工作区文件。`vilox help run start` 可查看命令参数，`vilox mcp` 通过 stdio 接入 MCP 宿主。
+
+## 扩展
+
+Go 插件使用 [Go 插件 SDK](sdk/plugin/README.md)，基于仓库根模块
+`github.com/vilox-io/vilox` 和单一产品发布标签 `vX.Y.Z` 独立构建可执行文件。
+Engine 是本地宿主，管理设备、会话、抓包与 Mock、扩展进程和运行证据。
+
+[扩展模型](docs/extension-model.md)定义扩展源如何以同一个仓库与 ref 提供插件、用例和资源，并说明依赖规划、安装与资源生命周期。
 
 ## 升级
 

@@ -1097,7 +1097,7 @@
   color: #fff;
 }
 
-/* 目录源列表:标题行内徽章与错误详情。 */
+/* 扩展源列表与表单:标题行内徽章、错误详情和高级选项。 */
 .catalog-source-row .settings-row-title {
   display: flex;
   flex-wrap: wrap;
@@ -1109,4 +1109,40 @@
   color: var(--err);
   word-break: break-all;
   white-space: normal;
+}
+
+.catalog-source-advanced-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  width: fit-content;
+  margin-left: calc(200px + var(--s4));
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.catalog-source-advanced-toggle:hover:not(:disabled) {
+  border-color: transparent;
+  background: transparent;
+  color: var(--text);
+}
+
+.catalog-source-advanced-toggle svg {
+  transition: transform .15s ease;
+}
+
+.catalog-source-advanced-toggle svg.is-open {
+  transform: rotate(180deg);
+}
+
+@media (max-width: 720px) {
+  .catalog-source-advanced-toggle {
+    margin-left: 0;
+  }
 }

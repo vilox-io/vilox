@@ -1,5 +1,7 @@
 # 第一次用 Vilox 跑用例
 
+[English](quickstart.en.md)
+
 [安装发布版](../README.zh-CN.md#安装发布版)需要 Apple 芯片的 Mac 和 OpenSSL 3 或更新版本。
 `PATH` 中没有 OpenSSL 3 时，先按 README 安装 Homebrew 和 OpenSSL。安装后在终端执行以下命令。
 
@@ -13,7 +15,7 @@ vilox web open
 `vilox version` 显示 `version`（CLI）、`runtime.version` 和 `runtime.buildId`。`vilox web open` 在浏览器中打开 Studio。
 本文档跟随 `main` 更新，安装器会取得最新公开稳定版，版本专属步骤见对应发布标签。
 
-发布包自带 Lab 工作区，可在 Studio [运行示例](#运行示例)、预览报告或[一键接入社区](#社区示例与目录源)。[从源码构建](../README.zh-CN.md#源码构建)时，先单独打包示例，再用 `--example-workspace DIR` 将它加入开发包。
+发布包自带 Lab 工作区，可在 Studio [运行示例](#运行示例)、预览报告或[接入社区扩展源](#社区示例与扩展源)。[从源码构建](../README.zh-CN.md#源码构建)时，先单独打包示例，再用 `--example-workspace DIR` 将它加入开发包。
 
 升级或迁移已有安装，见[升级说明](../README.zh-CN.md#升级)。
 
@@ -40,7 +42,7 @@ vilox web open
 3. 点开结果格，在「步骤」中找到文本断言。[用例](../lab/example/first-run.ts)打开登录表单，输入 `Vilox`。期望值和实际值都应是 `Nickname: Vilox`。
 
 这是一次离线界面验证，无需配置模型、启动 Lab 后端或安装抓包 CA。
-手边没有设备时，点 **「查看示例报告」** 可预览[一次 Android 模拟器运行的截图](../studio/public/lab-nickname.jpg)和断言，不会执行用例或创建运行记录。要回看自己的结果，点击「查看上次运行」或打开「运行」。
+手边没有设备时，点 **「查看示例报告」** 可预览[一次 Android 模拟器运行的截图](../studio/public/lab-nickname.jpg)和断言，不会执行用例或创建运行记录。要回看自己的结果，在首页运行记录点击「查看这次运行」，或打开「运行」。
 
 ## 使用自己的 App
 
@@ -151,7 +153,7 @@ vilox workspace export --workspace-id WORKSPACE_ID
 vilox workspace import --path /absolute/path/to/export.vilox-workspace.zip --name demo-copy
 ```
 
-工作区包用于搬迁用例、Mock 和项目配置。新机器上要重新配置插件、密钥、签名材料和本地应用包。要搬迁某次运行的证据，请使用前面的 `run export`。
+工作区包用于搬迁用例、Mock 和项目配置。新机器上要重新配置扩展源、插件选择、资源绑定、密钥、签名材料和本地应用包。要搬迁某次运行的证据，请使用前面的 `run export`。
 
 在「运行」页面点击设备列头查看进度、阶段用时和慢用例。点击「耗时」可比较设备，点击「趋势」可查看历史波动。运行历史的「管理」支持筛选、收藏和批量删除。收藏可防止自动清理，在取消收藏后才可单独删除该运行。
 
@@ -173,24 +175,33 @@ vilox device groups --action list
 
 详见[真机签名向导](device-signing-setup.md)和[在真机上运行 Lab](../lab/README.md#physical-devices)。
 
-## 社区示例与目录源
+## 社区示例与扩展源
 
-[vilox-io/vilox-community](https://github.com/vilox-io/vilox-community) 提供三个面向 `dev.vilox.lab` 的用例。
-可先阅读[Unicode 昵称输入](https://github.com/vilox-io/vilox-community/tree/main/cases/lab-login-unicode)和[确认弹窗](https://github.com/vilox-io/vilox-community/tree/main/cases/lab-overlay-dialog)。
-[数据集登录](https://github.com/vilox-io/vilox-community/tree/main/cases/lab-dataset-login)还需要安装并绑定 `sample-users` 资源。
+[vilox-io/vilox-community](https://github.com/vilox-io/vilox-community) 是一个统一的扩展仓库，提供 `json-tools` 插件、三个面向 `dev.vilox.lab` 的用例包，以及 `sample-users` 资源。
+可先阅读[Unicode 昵称输入](https://github.com/vilox-io/vilox-community/tree/main/cases/lab-login-unicode)和[确认弹窗](https://github.com/vilox-io/vilox-community/tree/main/cases/lab-overlay-dialog)。[数据集登录](https://github.com/vilox-io/vilox-community/tree/main/cases/lab-dataset-login)声明了对 `sample-users` 的相对资源依赖。
 
-选择 Lab 工作区，打开 **「设置 → 目录源」**，点击 **「接入 Vilox 社区」**。Studio 从社区仓的 `main` 分支添加或复用三个只读源。
+Studio 的 **「扩展」** 页包含 **「插件」**、**「用例包」**、**「资源」**、**「来源」** 四个标签。选择 Lab 工作区，打开 **「扩展 → 来源」**，点击 **「接入 Vilox 社区」**。Studio 只添加或复用一个只读 `repository` 源，ID 为 `vilox-community`，仓库为 `https://github.com/vilox-io/vilox-community.git`，跟踪 `main`，并从仓库根目录同时发现 `plugins/`、`cases/` 和 `assets/`。
 
-| 类型 | 仓库目录 | 目录源 ID |
-| --- | --- | --- |
-| 插件 | `plugins/` | `vilox-community-plugins` |
-| 用例 | `cases/` | `vilox-community-cases` |
-| 资源 | `assets/` | `vilox-community-assets` |
+- 当前工作区尚未绑定用例源时，接入操作会自动将 `vilox-community` 绑定为用例源。已有绑定保持不变。未选择工作区时只添加扩展源。
+- 在 **「扩展 → 用例包」** 中选择并安装用例。安装预览会由 Engine 递归展开相对依赖。安装 `lab-dataset-login` 时会自动规划并挂载 `sample-users` 资源，无需单独安装资源或手工绑定。
+- `json-tools` 在 **「扩展 → 插件 → 插件市场」** 中单独安装。`sample-users` 也可以在 **「扩展 → 资源」** 中查看或单独挂载。
+- 需要改绑或解绑时，在 **「扩展 → 来源」** 的 **「用例中心绑定」** 选择来源或「未绑定」。
 
-接入前和写入绑定前，所选工作区的用例源都为空时，Studio 才会绑定社区用例源。已有绑定时沿用原选择，未选工作区时只接入目录源。
-要手动切换，在「用例中心绑定」选择 `Vilox Community Cases`。插件需在市场单独安装。
+同样的接入可以通过 CLI 完成。把 `WORKSPACE_ID` 换成当前工作区 ID。
 
-v0.0.9 及更早版本请使用对应发布标签中的目录源说明。
+```sh
+vilox catalog source add \
+  --source-id vilox-community \
+  --kind repository \
+  --repository https://github.com/vilox-io/vilox-community.git \
+  --ref main \
+  --name "Vilox Community"
+vilox catalog case-source set --workspace WORKSPACE_ID --source-id vilox-community
+```
+
+MCP 使用同一个 `vilox_catalog` 工具，分别调用 `source.add` 和带 `workspaceId` 的 `caseSource.set`。浏览、依赖展开、检查更新和安装计划的完整 CLI 与 MCP 对照见[扩展源与安装计划](catalog-sources.md)。
+
+v0.0.9 及更早版本请使用对应发布标签中的说明。
 
 ## 操作教程与帮助
 

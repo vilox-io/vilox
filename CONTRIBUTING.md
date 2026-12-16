@@ -19,11 +19,18 @@ the repository root.
 
 | Component | Tools | Run in the indicated directory |
 | --- | --- | --- |
-| Engine, CLI or MCP (`engine/`) | Go 1.26, Command Line Tools on macOS | `gofmt -l ./internal ./cmd` (expect no output), `go build ./...`, `go vet ./...` |
+| Root Go SDK (`go.mod`, `sdk/`) | Go 1.26 | `GOWORK=off go mod tidy -diff`, `GOWORK=off go mod verify`, `GOWORK=off go build ./...`, `GOWORK=off go vet ./...` |
+| Engine, CLI or MCP (`engine/`) | Go 1.26, Command Line Tools on macOS | `gofmt -l ./internal ./cmd` (expect no output), `GOWORK=off go mod tidy -diff`, `GOWORK=off go mod verify`, `GOWORK=off go build ./...`, `GOWORK=off go vet ./...` |
 | Worker (`worker/`) or Studio (`studio/`) | Node 24 and npm | `npm ci` on first use or after lockfile changes, then `npm run -s check` in the changed package |
 | Android (`device/android/`) | JDK 17, Gradle 8.13, Android SDK 36 and Build Tools 36.0.0 | `gradle :app:assembleDebug` in a login shell |
 | iOS (`device/ios/`) | Xcode and iOS Simulator SDK | `xcodebuild -project Vilox.xcodeproj -scheme ViloxAutomation -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= build-for-testing` |
 | HarmonyOS (repository root) | DevEco Studio and OpenHarmony SDK | `python3 scripts/build-harmony.py --target default` and `python3 scripts/build-harmony.py --target ohosTest` |
+
+Run `python3 scripts/check-sdk-consumer.py` to verify the independent plugin
+author workflow. It consumes the root SDK module through a temporary module
+proxy built from `git ls-files` and builds with `GOPROXY=off`. Candidate files
+must be tracked in Git, because untracked files and nested modules are excluded
+from the module archive.
 
 After editing `contracts/schema.json`, `contracts/*.schema.json`, or device
 sources, regenerate from the root before building (Python 3.12+ and Go for
@@ -74,7 +81,8 @@ once as **Vilox Lab**. Select that workspace by its `root`,
 
 ## Pull requests
 
-[PR CI](.github/workflows/ci.yml) checks layout, contracts, Go, Worker and Studio.
+[PR CI](.github/workflows/ci.yml) checks layout, contracts, the root SDK and
+Engine Go modules, independent SDK consumption, Worker and Studio.
 Contributors verify packaging, installation and device behavior locally.
 Report each step separately in the [PR template](.github/PULL_REQUEST_TEMPLATE.md)
 and include [device evidence](lab/README.md#run-one-file-on-one-device) for each `runId`.
@@ -91,4 +99,6 @@ affected code. Use sanitized reproductions when sharing logs or run evidence.
 ## Releasing
 
 Maintainers can [promote a candidate after device acceptance](docs/releasing.md).
-Tag the same commit as `engine/vX.Y.Z` for Go consumers.
+Promotion creates the single `vX.Y.Z` tag. Go consumers resolve the root SDK
+module `github.com/vilox-io/vilox` from that tag, while Engine ships inside
+the application.

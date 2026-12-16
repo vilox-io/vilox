@@ -3,7 +3,6 @@ import {
   House,
   Layers3,
   Play,
-  Plug,
   RadioTower,
   Settings as SettingsIcon,
   Smartphone,
@@ -26,8 +25,7 @@ export const PAGES = [
   { id: "cases", label: "用例", icon: FileText, group: "test" },
   { id: "runs", label: "运行", icon: Play, group: "test" },
   { id: "network", label: "抓包", icon: RadioTower, group: "debug" },
-  { id: "plugins", label: "插件", icon: Plug, group: "capability" },
-  { id: "resources", label: "资源", icon: Layers3, group: "capability" },
+  { id: "extensions", label: "扩展", icon: Layers3, group: "capability" },
   { id: "settings", label: "设置", icon: SettingsIcon, group: "footer" },
 ] as const satisfies ReadonlyArray<{
   id: string;
@@ -47,11 +45,18 @@ export const SETTINGS_TABS = {
   model: "AI 模型",
   env: "环境变量",
   storage: "存储",
-  catalog: "目录源",
   workspace: "工作区",
   about: "关于与更新",
 } as const;
 export type SettingsTab = keyof typeof SETTINGS_TABS;
+
+export const EXTENSION_TABS = {
+  plugins: "插件",
+  cases: "用例包",
+  resources: "资源",
+  sources: "来源",
+} as const;
+export type ExtensionTab = keyof typeof EXTENSION_TABS;
 
 export const CASES_TABS = {
   mine: "我的用例",
@@ -66,6 +71,8 @@ export interface RouteTarget {
   runId: string;
   settingsTab?: SettingsTab;
   casesTab?: CasesTab;
+  casePackage?: string;
+  extensionTab?: ExtensionTab;
 }
 
 function isPage(value: string): value is Page {
@@ -85,6 +92,10 @@ export function routeTarget(hash: string): RouteTarget {
     settingsTab: page === "settings" && tab && Object.hasOwn(SETTINGS_TABS, tab)
       ? tab as SettingsTab
       : undefined,
+    extensionTab: page === "extensions" && tab && Object.hasOwn(EXTENSION_TABS, tab)
+      ? tab as ExtensionTab
+      : undefined,
+    casePackage: page === "cases" ? query.get("package") ?? undefined : undefined,
     casesTab: page === "cases" && tab && Object.hasOwn(CASES_TABS, tab)
       ? tab as CasesTab
       : undefined,
@@ -97,6 +108,8 @@ export interface NavigateParams {
   runId?: string;
   settingsTab?: SettingsTab;
   casesTab?: CasesTab;
+  casePackage?: string;
+  extensionTab?: ExtensionTab;
 }
 
 export function workspaceHash(hash: string, workspaceId: string) {
@@ -106,6 +119,8 @@ export function workspaceHash(hash: string, workspaceId: string) {
   if (target.deviceId) query.set("deviceId", target.deviceId);
   if (target.runId && (!target.workspaceId || target.workspaceId === workspaceId)) query.set("runId", target.runId);
   if (target.settingsTab) query.set("tab", target.settingsTab);
+  if (target.extensionTab) query.set("tab", target.extensionTab);
+  if (target.casePackage && target.workspaceId === workspaceId) query.set("package", target.casePackage);
   if (target.casesTab) query.set("tab", target.casesTab);
   return "#/" + target.page + (query.size ? "?" + query : "");
 }
@@ -132,6 +147,8 @@ export function createNavigation(browser: Pick<Window, "location" | "history" | 
       if (params.deviceId) query.set("deviceId", params.deviceId);
       if (params.runId) query.set("runId", params.runId);
       if (params.settingsTab) query.set("tab", params.settingsTab);
+      if (params.extensionTab) query.set("tab", params.extensionTab);
+      if (params.casePackage) query.set("package", params.casePackage);
       if (params.casesTab) query.set("tab", params.casesTab);
       const hash = "#/" + page + (query.size ? "?" + query : "");
       if (browser.location.hash === hash) changed();

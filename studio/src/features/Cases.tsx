@@ -108,6 +108,19 @@ export default function CasesPage() {
   const selectedRow = useRef<HTMLButtonElement>(null);
   const editor = useRef({ workspace, dirty, saving });
   editor.current = { workspace, dirty, saving };
+  const editorSource = useRef(source);
+  editorSource.current = source;
+
+  useEffect(() => {
+    if (!dirty && !saving) return;
+    function warnOnClose(event: BeforeUnloadEvent) {
+      event.preventDefault();
+      event.returnValue = true;
+    }
+    window.addEventListener("beforeunload", warnOnClose);
+    return () => window.removeEventListener("beforeunload", warnOnClose);
+  }, [dirty, saving]);
+
   const saveRef = useRef<() => Promise<boolean>>(async () => true);
   const savePromise = useRef<Promise<boolean> | null>(null);
   const importFile = useRef<HTMLInputElement>(null);
@@ -165,9 +178,9 @@ export default function CasesPage() {
   }, [workspace, online]);
 
   useEffect(() => {
-    void loadCaseList();
+    void loadCaseList(false, studio.route.casePackage);
     return () => { listVisit.current++; };
-  }, [loadCaseList]);
+  }, [loadCaseList, studio.route.casePackage]);
 
   function showInstalledCase(packageId: string) {
     if (workspace !== editor.current.workspace) return;
@@ -244,6 +257,8 @@ export default function CasesPage() {
       setSaveError("");
       try {
         const result = await caseApi.saveSource(workspace, selectedPath, source);
+        // A later edit may have arrived while the previous save was in flight.
+        if (editorSource.current !== source) return false;
         setSource(result.source);
         setDetail(current => current ? result : current);
         setDirty(false);
@@ -270,7 +285,7 @@ export default function CasesPage() {
       selectTab("mine");
       return;
     }
-    studio.navigate("settings", { settingsTab: "catalog" });
+    studio.navigate("extensions", { extensionTab: "sources" });
   }
 
   async function openModal(next: Modal) {

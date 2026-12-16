@@ -9,9 +9,8 @@ import { Devices } from "./features/Devices";
 import { Cases } from "./features/Cases";
 import { Runs } from "./features/Runs";
 import { Network } from "./features/Network";
-import { PluginCenter } from "./features/Plugins";
+import { Extensions } from "./features/Extensions";
 import { Settings } from "./features/Settings";
-import { Resources } from "./features/resources/Resources";
 import {
   Button,
   Dialog,
@@ -29,13 +28,18 @@ function lastPathSegment(path: string) {
 }
 
 function WorkspaceMenu({ onCreate }: { onCreate: () => void }) {
-  const { workspaces, workspace, workspaceInfo, chooseWorkspace, navigate, online } = useStudio();
+  const { workspaces, workspace, workspaceInfo, chooseWorkspace, navigate, online, refreshWorkspaces, setError } = useStudio();
   const manageAll = () => navigate("settings", { settingsTab: "workspace" });
   const itemCount = workspaces.length + 2;
   return (
     <div className="workspace-menu">
       <Menu
         ariaLabel="切换工作区"
+        onOpen={() => {
+          if (online) void refreshWorkspaces().catch(reason => {
+            setError(reason instanceof Error ? reason.message : "读取工作区失败");
+          });
+        }}
         search={itemCount > 4 ? { placeholder: "搜索工作区", emptyLabel: "没有匹配的工作区" } : undefined}
         trigger={
           <>
@@ -50,7 +54,8 @@ function WorkspaceMenu({ onCreate }: { onCreate: () => void }) {
         }
         items={[
           ...workspaces.map(item => {
-            const pathLabel = lastPathSegment(item.root);
+            const duplicate = workspaces.some(other => other.workspaceId !== item.workspaceId && other.name === item.name);
+            const pathLabel = duplicate ? item.root : item.managed ? "" : lastPathSegment(item.root);
             return {
               label: (
                 <span className="workspace-menu-option">
@@ -126,6 +131,16 @@ function StudioShell() {
     && !studio.workspaces.some(item => item.workspaceId === studio.route.workspaceId);
 
   function content() {
+    if (studio.online && studio.workspaces.length === 0 && studio.page === "overview") {
+      return (
+        <EmptyState
+          icon={<FolderSearch size={32} />}
+          title="创建第一个工作区"
+          description="选择已有项目目录，或让 Vilox 创建一个新目录。"
+          action={<Button variant="primary" onClick={openCreate}>新建工作区</Button>}
+        />
+      );
+    }
     if (unknownWorkspace) {
       return (
         <EmptyState
@@ -134,17 +149,18 @@ function StudioShell() {
           description={studio.workspaces.length
             ? "请从左上角工作区菜单选择一个已有工作区，或新建工作区。"
             : "当前没有可选择的工作区，请新建工作区。"}
-          action={<Button variant="primary" onClick={openCreate}>新建工作区</Button>}
+          action={studio.workspaces.length
+            ? <Button variant="primary" onClick={() => studio.navigate("overview", { workspaceId: "" })}>返回首页</Button>
+            : <Button variant="primary" onClick={openCreate}>新建工作区</Button>}
         />
       );
     }
     switch (studio.page) {
       case "devices": return <Devices initialDeviceId={studio.route.deviceId} />;
-      case "cases": return <Cases />;
+      case "cases": return <Cases key={studio.workspace} />;
       case "runs": return <Runs />;
-      case "resources": return <Resources />;
       case "network": return <Network />;
-      case "plugins": return <PluginCenter />;
+      case "extensions": return <Extensions />;
       case "settings": return <Settings tab={studio.route.settingsTab} />;
       default: return <Home controller={homeSessions} onCreateWorkspace={openCreate} />;
     }

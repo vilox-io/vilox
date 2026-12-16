@@ -8,13 +8,13 @@ Codex、Pi 等外部 agent 在各自的宿主中处理项目代码。需要验�
 
 ## 插件市场与凭据边界
 
-插件市场由 catalog RPC 提供，目录来自配置的 Git 目录源（见[目录源](catalog-sources.md)）。开源版默认没有配置任何源，市场为空不是故障；用 `catalog source add` 或设置页把团队仓配进来即可。`catalog.list` 浏览源中的插件、用例和资源，`catalog.plan` / `catalog.apply` 安装或升级，`catalog.check` 根据工作区安装基线检查可用更新。`plugin.install --source` 用于安装本地插件目录或包，已安装插件的运行时能力继续由 `plugin.list`、`plugin.invoke`、`plugin.enable`、`plugin.remove` 和 `plugin.settings.*` 提供。
+插件市场由 catalog RPC 提供，目录来自配置的 Git 目录源（见[目录源](catalog-sources.md)）。开源版默认没有配置任何源，市场为空不是故障；用 `catalog source add` 或在「扩展 → 来源」添加团队仓库。`catalog.list` 浏览源中的插件、用例和资源，`catalog.get` 按 `sourceId`、`kind`、`entryId` 读取当前最新条目，若提供 `revision` 则校验当前修订，不一致返回 `CATALOG_ENTRY_REVISION_MISMATCH`。`catalog.plan` / `catalog.apply` 安装或升级，`catalog.check` 根据工作区安装基线检查可用更新。移除目录源会停止同步并解除指向该源的工作区用例源绑定，已安装插件与工作区选择保留。`plugin.install --source` 用于安装本地插件目录或包，已安装插件的运行时能力继续由 `plugin.list`、`plugin.invoke`、`plugin.enable`、`plugin.remove` 和 `plugin.settings.*` 提供。
 
 插件运行凭据来自 manifest 的 `requires.env` 声明。用户在设置页写入工作区环境变量后，Engine 只在调用插件子进程时注入，读取接口不返回值。
 
 ## Engine 业务插件
 
-开源底座不包含特定业务逻辑。插件在 `plugin.json` 中声明命令、协议解码器、知识/代码来源、环境、迁移和动作，并可声明 `actions` 和 `requires`。Engine 只按声明调用插件命令，不知道具体业务的实现。本文字段以 `engine/internal/extensions/manifest.go` 为准。
+公开仓只承载通用 Engine、SDK 与公开示例，不包含也不接受私有业务实现、内部协议描述、凭据或业务用例；业务实现放在独立私有仓或内部目录源，通过清单声明接入。插件在 `plugin.json` 中声明命令、协议解码器、知识/代码来源、环境、迁移和动作，并可声明 `actions` 和 `requires`。Engine 只按声明调用插件命令，不知道具体业务的实现。本文字段以 `engine/internal/extensions/manifest.go` 为准。
 
 ## 安装与管理
 
@@ -31,6 +31,8 @@ vilox plugin remove --plugin-id PLUGIN_ID
 插件包是一个目录或归档，根上有 `plugin.json`。业务插件不属于开源底座运行所必需的部分，可以独立构建、安装到自己的工作区。
 
 本地 TS 用例可以调用工作区已启用的插件。用 `plugin install --source` 安装的本地插件，通过 `vilox workspace update --workspace-id WORKSPACE_ID --plugins '["PLUGIN_ID"]'` 指定给工作区。`--plugins` 设置完整列表。运行开始时会把插件版本和所选资源记录到运行目录。发布到市场的用例包在 `case.json` 中声明依赖。
+
+插件显示与删除分三个作用域。`plugin.list` 不带工作区时列出全局已安装包，带工作区时列出该工作区选中的插件，Studio 市场合并两者显示。`workspace.update --plugins` 或 `catalog.apply` 的 `remove` 只改变工作区选择，全局包继续保留。`workspace.remove` 移除工作区登记、私有设置、会话和实时抓包，不删除全局插件包。`plugin.remove` 删除全局插件及其全部版本，若仍被工作区选中返回 `PLUGIN_IN_USE`，若进程仍持有租约返回 `PLUGIN_BUSY`。
 
 ## manifest 字段
 
@@ -63,7 +65,7 @@ vilox plugin remove --plugin-id PLUGIN_ID
 
 ### `decoders[]`
 
-流量解码器。Engine 遇到对应流量时调用声明的命令解码（含 protobuf/gRPC 这类需要描述符的协议）。
+流量解码器。`net.decode` 默认使用 `command` 做一元解码，传入 `stream:true` 时使用 `streamCommand`。
 
 | 字段 | 含义 |
 | --- | --- |
@@ -71,7 +73,9 @@ vilox plugin remove --plugin-id PLUGIN_ID
 | `command` | 解码命令，必须在 `commands` 里声明过。 |
 | `schemaPath` | 输出 schema 的包内相对路径（必须是普通文件）。 |
 | `contextSchema` | 可选，上下文 schema 相对路径。 |
-| `streamCommand` | 可选，流式解码命令（如 WebSocket/gRPC 流），同样要声明。 |
+| `streamCommand` | 可选，流式解码命令，`net.decode` 传入 `stream:true` 时使用，必须在 `commands` 里声明。 |
+
+`net.decode` 的 `stream:true` 只针对已经捕获的 HTTP 请求体和响应体顺序分帧。宿主先发送请求体再发送响应体，每块 256 KiB，`sequence` 按 Flow 递增，`offset` 在各自方向内连续并指向归档 body 的位置，不表示原始网络包边界。宿主按 `sdk/stream` JSONL 的 `init`、`chunk`、`end` 协议调用 `streamCommand`，并聚合各帧 sections 为一份 `FlowDecodeResult`。这条路径不产生实时抓包 chunk 或 WebSocket 帧。
 
 ### `sources[]`
 
@@ -102,7 +106,7 @@ vilox plugin remove --plugin-id PLUGIN_ID
 
 ### `requires`
 
-依赖声明的格式为 `{env, settings}`；每项是 `{key, secret?, required?, description?}`。`env` 声明插件需要的环境变量，`settings` 声明插件需要的设置键。缺失 `required: true` 的项时，依赖它的动作不可用；secret 值只用于注入，不回显。
+依赖声明的格式为 `{env, settings}`；每项是 `{key, secret?, required?, description?}`。`env` 声明插件需要的环境变量，`settings` 声明插件需要的设置键。插件进程启动前会检查所有 `required: true` 的项，缺少任一项都会阻止启动；secret 值只用于注入，不回显。
 
 | 字段 | 含义 |
 | --- | --- |

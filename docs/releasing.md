@@ -1,8 +1,8 @@
 # Releasing Vilox
 
 The `Release` workflow can build a signed candidate from `main` and publish the
-same files after device verification. Both operations start with a manual
-dispatch on the default branch.
+same files after device verification, then verify clean public consumption of
+the Go SDK. Both operations start with a manual dispatch on the default branch.
 
 This page is the operator's checklist. The trust chain, signing keys, asset
 layout, and migration behavior are documented in
@@ -24,37 +24,92 @@ layout, and migration behavior are documented in
 2. Commit the bump and push it to `main` so the tag points at reviewed source.
 3. Run `gh workflow run release.yml --ref main` with empty inputs. The release
    runner builds the payload and uses its Worker to collect the Lab inventory.
-   The Actions artifact contains `lab-cases.json` and the four signed or
-   signature-verified release assets in `release/`. Record the run ID and source commit.
+   Before building, it checks the root SDK module and nested Engine module,
+   vendors and builds an independent author plugin against a temporary
+   candidate module proxy, and records `source-manifest.json` for the checked
+   source. The Actions artifact contains `lab-cases.json`,
+   `source-manifest.json`, and the four signed or signature-verified release
+   assets in `release/`. Record the run ID and source commit.
 4. Follow [Publish a GitHub release](../packaging/upgrade.md#publish-a-github-release)
    to verify the downloaded archive and run device acceptance. Supply the candidate run ID, verified SHA-256 and the six-device Lab summary
    from `packaging/acceptance.py` to the second workflow dispatch. It creates the
    version tag and publishes those files while `main` still points to the
    verified commit.
+5. The same promotion run then executes the `verify_public_sdk` job. It creates
+   a clean external Go module, resolves `github.com/vilox-io/vilox@vX.Y.Z`
+   through the public module proxy and checksum database, builds every published
+   SDK package through an independent sample, and verifies the sample's output.
+   If this job fails, the application release and tag remain published and the
+   run reports `Application published; SDK verification pending`.
 
 The signed descriptor determines the version tag. Pre-release versions (a `-` in the
 version) publish as GitHub pre-releases.
 
-## Two kinds of tag
+## One product tag
 
-The repository publishes two independent tags for every release. They serve
-different consumers.
+Promotion creates exactly one Git tag, `vX.Y.Z`, for an accepted candidate.
+End users, the installer, `vilox update`, and Go module consumers of
+`github.com/vilox-io/vilox` all use that tag. The root module contains the
+public `sdk/` packages, so plugin authors do not need a separate SDK release.
 
-| Tag | Created by | Consumed by |
-| --- | --- | --- |
-| `vX.Y.Z` | Promotion of the accepted candidate | End users, the installer, and `vilox update` |
-| `engine/vX.Y.Z` | Maintainer after promotion | Go module consumers of `github.com/vilox-io/vilox/engine` |
+`engine/go.mod` is the internal module for the product host. Local builds and
+the frozen packaging copy require `github.com/vilox-io/vilox v0.0.0` and
+replace it with `..`, so Engine compiles against the SDK from the same source
+snapshot. Engine ships inside the application and does not get an
+`engine/vX.Y.Z` tag.
 
-Go plugins pin the engine module by version. After publishing a `vX.Y.Z`
-release, tag the same commit for the module resolver:
+Keep published tags on their original commits. Pushing a tag alone never
+publishes a release, and a failed release is replaced by a new version rather
+than moving an existing tag.
+
+Before a candidate is uploaded, CI and the release runner verify both Go
+modules with `GOWORK=off`, `go mod tidy -diff`, `go mod verify`,
+`go build ./...`, and `go vet ./...`. The independent SDK consumer check
+derives the candidate file set from `git ls-files`, excludes nested modules,
+rejects private material, resolves the candidate through a temporary file proxy with
+an isolated module cache, and builds an author sample from `vendor` with
+`GOPROXY=off`.
+
+The candidate source manifest includes the root `go.mod`, `go.sum`, `sdk/`,
+Engine, and the remaining product sources. The runtime SBOM and license
+inventory include the repository-owned root module alongside third-party
+dependencies.
+
+## Verify the published Go SDK
+
+The `verify_public_sdk` job runs after the `publish` job succeeds and executes:
 
 ```sh
-git tag engine/vX.Y.Z 'vX.Y.Z^{commit}'
-git push origin engine/vX.Y.Z
+python3 scripts/check-sdk-consumer.py --published vX.Y.Z
 ```
 
-Both tags must point to the same verified commit. Pushing a tag alone never
-publishes a release.
+The workflow supplies the published tag from `needs.publish.outputs.tag`. Run
+the same command from a repository checkout, replacing `vX.Y.Z` with the
+published tag, with Go 1.26 or newer, Python 3, and network access to
+`proxy.golang.org` and `sum.golang.org`.
+
+In `--published` mode, the script creates a clean temporary author module and
+isolated `GOPATH`, `GOMODCACHE`, and `GOCACHE` directories. It sets
+`GOPROXY=https://proxy.golang.org` and `GOSUMDB=sum.golang.org`, clears
+`GOPRIVATE`, `GONOPROXY`, and `GONOSUMDB`, and disables `GOWORK`, `GOENV`, and
+toolchain downloads. The check resolves the SDK exclusively through the public
+proxy and checksum database, using the local checkout only for the verification
+script.
+
+It verifies the exact resolved version, downloaded module checksum, and
+isolated module cache, then compiles and invokes every published package under
+`sdk/` through an independent author sample. It confirms that `sdk/plugin`
+depends only on `sdk/types` and the standard library and rejects any Engine
+import. Finally, it vendors the module, checks the pinned version, builds
+offline with `GOPROXY=off`, and invokes the sample's `echo` command.
+
+If the job fails, its summary and error annotation report
+`Application published; SDK verification pending`. The GitHub release and tag
+are left in place. Do not rebuild the version or move the tag. Use **Re-run
+failed jobs** in the workflow run to retry only `verify_public_sdk`, or use the
+command above. Publishing again rejects an existing tag, so re-running all jobs
+cannot replace the release. If the published module itself is invalid, publish
+a new version.
 
 ## The release runner
 

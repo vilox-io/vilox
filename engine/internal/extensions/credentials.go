@@ -60,9 +60,7 @@ func EnvRequirements(p Installed, values map[string]string) []EnvRequirement {
 	return out
 }
 
-// MissingRequiredEnv lists the required keys the workspace has not set. A
-// write-level action refuses to run while this list is non-empty; read
-// actions degrade to a warning to the caller.
+// MissingRequiredEnv lists keys that must be configured before starting the plugin.
 func MissingRequiredEnv(p Installed, values map[string]string) []string {
 	missing := []string{}
 	for _, requirement := range EnvRequirements(p, values) {

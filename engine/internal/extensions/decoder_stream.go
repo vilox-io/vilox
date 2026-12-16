@@ -97,7 +97,7 @@ func (m Manager) DecodeStream(ctx context.Context, id, version, decoderID string
 	if err != nil {
 		return p, nil, err
 	}
-	aggregate := session.aggregate(complete)
+	aggregate := session.aggregate()
 	if contracts.Validate("FlowDecodeOutput", aggregate) != nil || contracts.ValidateJSONSchema(schema, aggregate) != nil {
 		return p, nil, errors.New("PLUGIN_DECODER_STREAM_OUTPUT_SCHEMA_MISMATCH")
 	}
@@ -127,10 +127,11 @@ type decoderStreamSession struct {
 	schema           map[string]any
 	scanner          *bufio.Scanner
 	sections         []any
-	frameStatuses    []string
-	earlyTerminal    bool
-	terminalPending  bool
-	terminalComplete bool
+	decoded          bool
+	partial          bool
+	unsupported      bool
+	hasError         bool
+	complete         bool
 }
 
 func (s *decoderStreamSession) exchange(ctx context.Context, input io.Writer, request stream.DecoderStreamRequest) (bool, error) {
@@ -208,6 +209,7 @@ func (s *decoderStreamSession) exchange(ctx context.Context, input io.Writer, re
 		if !ok {
 			return false, errors.New("PLUGIN_DECODER_STREAM_OUTPUT_SCHEMA_MISMATCH")
 		}
+		s.recordStatus(section["status"])
 		rawIDs, present := section["evidenceIds"]
 		if !present {
 			continue
@@ -235,64 +237,36 @@ func (s *decoderStreamSession) exchange(ctx context.Context, input io.Writer, re
 		return false, errors.New("PLUGIN_DECODER_STREAM_SETTLEMENT_INVALID")
 	}
 	s.sections = append(s.sections, sections...)
-	s.frameStatuses = append(s.frameStatuses, status)
-	if response.Terminal {
-		s.terminalPending = response.Pending
-		s.terminalComplete = response.Complete
-		if !isEnd {
-			s.earlyTerminal = true
-		}
-		return true, nil
+	// Empty successful frames acknowledge the protocol, not decoded data.
+	if status != "decoded" || response.Complete {
+		s.recordStatus(status)
 	}
-	if isEnd {
-		return false, errors.New("PLUGIN_DECODER_STREAM_SETTLEMENT_INVALID")
-	}
-	return false, nil
+	s.complete = response.Complete
+	return response.Terminal, nil
 }
 
-func (s *decoderStreamSession) aggregate(complete bool) map[string]any {
+func (s *decoderStreamSession) recordStatus(status any) {
+	switch status {
+	case "decoded":
+		s.decoded = true
+	case "partial":
+		s.partial = true
+	case "error":
+		s.hasError = true
+	case "unsupported":
+		s.unsupported = true
+	}
+}
+
+func (s *decoderStreamSession) aggregate() map[string]any {
 	status := "unsupported"
-	decoded, failed, hasError := false, false, false
-	for _, value := range s.frameStatuses {
-		switch value {
-		case "decoded":
-			decoded = true
-		case "partial":
-			decoded, failed = true, true
-		case "unsupported":
-			failed = true
-		case "error":
-			failed, hasError = true, true
-		default:
-			failed = true
-		}
-	}
-	for _, item := range s.sections {
-		section, _ := item.(map[string]any)
-		value, _ := section["status"].(string)
-		switch value {
-		case "decoded":
-			decoded = true
-		case "partial":
-			decoded, failed = true, true
-		case "unsupported":
-			failed = true
-		case "error":
-			failed, hasError = true, true
-		default:
-			failed = true
-		}
-	}
-	if !complete || s.earlyTerminal || s.terminalPending || !s.terminalComplete {
-		failed = true
-	}
-	if decoded {
-		status = "decoded"
-		if failed {
-			status = "partial"
-		}
-	} else if hasError {
+	switch {
+	case s.partial || s.decoded && (!s.complete || s.hasError || s.unsupported):
+		status = "partial"
+	case s.hasError:
 		status = "error"
+	case s.decoded:
+		status = "decoded"
 	}
 	return map[string]any{
 		"schemaVersion": json.Number("1"),

@@ -1,82 +1,237 @@
-# 目录源(插件 / 用例 / 资源市场)
+# 扩展源（插件、用例包与资源）
 
-Vilox 的插件、用例、资源市场不是内置仓库,而是背后挂着的一个或多个 **Git 目录源**。
-开源版默认**没有配置任何源**——市场页空不是故障,而是还没有告诉 Vilox 去哪里取目录。
-把团队的 Git 仓配进来,对应的市场页就有内容;机制对开源(GitHub 等任意 git 仓)和内部(私有 GitLab)一致,不区分内外。
+[English](catalog-sources.en.md)
 
-## 什么是目录源
+Vilox 用统一的 **扩展源** 发现和同步插件、用例包与资源。一个 Git 仓库和 ref 可以同时提供多个类别。开源版默认没有配置扩展源，插件市场、用例包列表和资源列表为空属于初始状态，添加可用仓库后即可浏览。
 
-一个目录源指向一个 Git 仓库里的某个目录,目录下每个子目录是一条条目(插件 / 用例 / 资源)。
-源有三个属性决定它的行为:
+来源管理统一位于 Studio 的 **扩展 → 来源**。
 
-| 属性 | 含义 |
+## 源类型与字段
+
+每个扩展源指向一个 Git 仓库并跟踪一个 ref。添加后立即同步并生效，无需重启 Engine。
+
+| 字段 | 说明 |
 | --- | --- |
-| `kind` | 条目类型:`plugin` / `case` / `resource`。一个源只装一类。 |
-| `repository` + `ref` | Git 仓库地址(https/ssh URL 或本地路径)与跟踪的分支。 |
-| `directory` | 仓内条目所在目录。留空按类型用默认 `plugins` / `cases` / `assets`。 |
-| `publish` | 发布方式。留空是只读源;`gitlab` 允许直推,`gitlab-mr` 始终走合并请求。 |
+| `sourceId` | 稳定标识。省略时由仓库名派生。显示名可以修改，依赖引用和工作区绑定使用这个标识。 |
+| `kind` | 源类型，默认 `repository`。 |
+| `repository` | 必填，Git 仓库 URL 或本机路径。 |
+| `ref` | 跟踪的分支或 ref，默认 `main`。 |
+| `directory` | `repository` 源发现条目的根目录，默认 `.`。单类别源放置条目的目录，默认分别为 `plugins`、`cases`、`assets`。 |
+| `name` | 显示名称，省略时使用 `sourceId`。 |
+| `publish` | 发布方式。省略为只读，`gitlab` 在允许时直推，`gitlab-mr` 始终创建合并请求。启用发布需要 HTTPS 仓库地址。 |
 
-源配置存在 Engine 状态目录的 `catalog-sources.json`,添加后立即生效,不用重启 Engine。
+`kind` 决定扫描范围。
 
-## 配置目录源
+| `kind` | 扫描目录 | 可发现条目 |
+| --- | --- | --- |
+| `repository` | `<directory>/plugins/`、`<directory>/cases/`、`<directory>/assets/` | 插件、用例包、资源 |
+| `plugin` | `<directory>/`，默认 `plugins/` | 插件 |
+| `case` | `<directory>/`，默认 `cases/` | 用例包 |
+| `resource` | `<directory>/`，默认 `assets/` | 资源 |
 
-CLI(输出 JSON):
+`repository` 源允许某个类别目录不存在，缺少的类别视为空。同一个仓库与 ref 只能配置为一个源。显式传入已有 `sourceId` 会替换该源配置。省略 `sourceId` 且派生 ID 已存在时，操作返回 `CATALOG_SOURCE_DUPLICATE`。
 
-```sh
-# 添加一个用例源
-vilox catalog source add \
-  --source-id example-cases \
-  --kind case \
-  --repository https://git.example.com/team/example-cases.git \
-  --ref main \
-  --name 团队用例库 \
-  --publish gitlab-mr
+## 目录布局与同步
 
-# 查看所有源(含可达性、修订、发布能力)
-vilox catalog sources
+扫描目录下的每个非隐藏直接子目录对应一个条目，目录名必须与清单中的 ID 一致。`repository` 源在类别子目录中查找条目，单类别源在其 `directory` 下直接查找条目，省略 `directory` 时使用对应的默认目录。
 
-# 编辑就是再用同一个 source-id add 一次
-# 删除
-vilox catalog source remove --source-id example-cases
+| 条目类别 | 清单文件 | `repository` 源中的默认路径 |
+| --- | --- | --- |
+| 插件 | `plugin.json` | `plugins/<id>/plugin.json` |
+| 用例包 | `case.json` | `cases/<id>/case.json` |
+| 资源 | `asset.json` | `assets/<id>/asset.json` |
+
+某个条目的清单缺失或格式错误时，它会被记入源的 `problems`，其他有效条目仍可浏览和安装。每次同步将 ref 解析为一个 Git 提交并读取该提交的快照。条目由 `sourceId`、`kind` 和 `entryId` 标识，`revision` 固定具体内容。已安装的工作区条目保留原基线，直到重新规划并应用变更。
+
+`vilox catalog sources` 返回已配置源的当前状态，包括当前 `revision`、不可达原因 `error` 和条目问题 `problems`。允许发布的源还会在 `publishes` 中列出可发布的条目类别。包含 `error` 的源显示为「不可达」。
+
+删除源会停止同步，已安装的包和工作区选择仍然保留。删除源或将其替换为不再支持用例的源时，受影响工作区的用例中心绑定会被清除。
+
+## Studio 入口
+
+主导航的 **扩展** 包含四个标签。
+
+| 标签 | 用途 |
+| --- | --- |
+| 插件 | 在「插件市场」浏览可用插件，在「已安装」查看、配置和更新已安装插件。 |
+| 用例包 | 浏览当前工作区绑定用例源中的用例，查看依赖和安装预览，再点击「安装到工作区」。 |
+| 资源 | 浏览、挂载、调整版本或发布资源。被用例依赖的资源会随安装计划自动挂载。 |
+| 来源 | 接入 Vilox 社区、添加或编辑 Git 仓库、查看同步状态，以及设置当前工作区的「用例中心绑定」。 |
+
+点击「添加仓库」可填写仓库地址和可选显示名。展开「高级选项」可设置分支或 ref、目录和发布权限。编辑已有源时沿用它的 `sourceId`。
+
+## 一次接入社区仓库
+
+在 **扩展 → 来源** 点击「接入 Vilox 社区」。Studio 只添加或复用一个只读 `repository` 源。
+
+| 配置 | 值 |
+| --- | --- |
+| `sourceId` | `vilox-community` |
+| `repository` | `https://github.com/vilox-io/vilox-community.git` |
+| `ref` | `main` |
+| `directory` | `.` |
+| `name` | `Vilox Community` |
+
+同一 `sourceId` 已被指向其他配置时，接入操作会停止并报告冲突。当前工作区尚未绑定用例源时，接入会把它绑定到 `vilox-community`。已有绑定保持不变。未选择工作区时只添加扩展源。
+
+社区仓提供 `json-tools` 插件、`lab-login-unicode`、`lab-overlay-dialog`、`lab-dataset-login` 三个用例包，以及 `sample-users` 资源。
+
+- 在 **扩展 → 用例包** 选择用例并点击「安装到工作区」。安装预览会展开所有相对依赖。
+- `lab-dataset-login` 声明对 `sample-users` 的资源依赖。安装该用例时，计划自动包含 `sample-users` 的挂载和 `sample-users` 输入绑定，无需在资源页手工挂载或绑定。
+- `json-tools` 在 **扩展 → 插件 → 插件市场** 中单独安装。
+- `sample-users` 也会显示在 **扩展 → 资源** 中，可直接挂载供其他用例或手工场景使用。
+
+## 相对依赖与安装计划
+
+用例清单 `case.json` 的 `dependencies` 中省略 `sourceId` 时，Engine 从提供该用例的同一个源快照解析依赖。显式提供 `sourceId` 时使用对应的已配置源。例如 `lab-dataset-login` 声明了以下依赖。
+
+```json
+{
+  "kind": "resource",
+  "id": "sample-users",
+  "as": "sample-users",
+  "policy": "fixed"
+}
 ```
 
-Studio:**设置 → 目录源**。可以增删改查每个源,并看到它是否同步成功。
+Engine 会递归展开依赖，支持版本约束、必需动作、资源别名和资源版本策略。存在依赖循环、缺失动作、版本冲突或资源绑定冲突时，规划会拒绝该计划。
 
-MCP 宿主用 `vilox_catalog` 工具的 `source.add` / `source.remove` / `sources` 动作,参数相同。
+调用方只需把目标用例交给 `catalog.plan`。返回的计划会列出需要安装、挂载、升级或移除的每个条目，以及资源绑定、冲突和缺少的权限。对 `lab-dataset-login` 发起安装计划时，计划会自动加入 `sample-users` 及其绑定。
+
+`catalog.apply` 接受刚才返回的完整计划，并在写入前按当前工作区重新校验。工作区或源发生变化导致计划过期或不完整时，Engine 会拒绝应用，需要重新生成计划。Studio、CLI 和 MCP 使用同一个规划和应用流程。
 
 ## 用例中心绑定
 
-用例的浏览、安装、发布还需要把**当前工作区**绑定到一个 `kind=case` 的源。
-开源默认没有绑定,所以「用例 → 发现」为空也是预期。
+用例包浏览和安装需要当前工作区绑定一个支持用例的源。`repository` 与 `case` 源都支持用例。
+
+在 Studio 的 **扩展 → 来源 → 用例中心绑定** 中，可以选择来源或「未绑定」。CLI 的对应命令如下。
 
 ```sh
-# 绑定(需要 --workspace 或 VILOX_WORKSPACE)
-vilox catalog case-source set --source-id example-cases
-
-# 查看当前绑定
-vilox catalog case-source get
-
-# 解绑
-vilox catalog case-source set --source-id ""
+vilox catalog case-source get --workspace WORKSPACE_ID
+vilox catalog case-source set --workspace WORKSPACE_ID --source-id vilox-community
+vilox catalog case-source set --workspace WORKSPACE_ID --source-id ""
 ```
 
-Studio 在 **设置 → 目录源** 顶部为当前工作区选择用例源。绑定后:
+指定工作区时，`catalog.list` 和 `catalog.get` 返回的用例只来自当前绑定的用例源。插件与资源的可见性不受用例源绑定影响。绑定到 `plugin` 或 `resource` 源会返回 `CATALOG_CASE_SOURCE_KIND_INVALID`。
 
-- `catalog list --kind case` 只列出来自绑定源的用例;
-- 发布用例(`catalog plan/apply` 的 publish 动作)推到绑定源;
-- 解绑或未绑定时,用例发布报 `CATALOG_WORKSPACE_CASE_SOURCE_REQUIRED`。
+发布用例包时，目标必须是当前工作区绑定的、且允许发布用例的源。未绑定工作区返回 `CATALOG_WORKSPACE_CASE_SOURCE_REQUIRED`，目标不是当前绑定源返回 `CATALOG_WORKSPACE_CASE_SOURCE_MISMATCH`。
 
-## 私有仓库与凭据
+## 检查更新与升级
 
-`repository` 是 https URL 且源允许发布时,推送到 GitLab 的 token 来自工作区环境变量,不写进源配置。
-clone/fetch 走本机 git 已配置的凭据(ssh key、credential helper),Vilox 不额外管理拉取凭据。
+`vilox catalog check --workspace WORKSPACE_ID` 会刷新目录，并把工作区已安装条目的基线与当前目录比较。每个条目返回 `current`、`update`、`unreadable` 或 `removed`，并在 `reason` 中说明原因。
+
+检查更新不会自动改变工作区。需要升级时，按最新 `revision` 生成新的 `catalog.plan`，再调用 `catalog.apply` 应用。依赖变化影响其他已选用例且该用例的目录修订未变时，计划会把它纳入供确认。受影响用例需要新的目录修订时，会返回 `CATALOG_DEPENDENT_CASE_REQUIRES_UPDATE`，需要在计划中一并更新该用例。
+
+## CLI 与 MCP
+
+CLI 命令输出 JSON。MCP 通过同一个 `vilox_catalog` 工具提供对应动作，参数放在 `params` 中。需要工作区的动作在顶层传 `workspaceId`，后续调用会复用最近一次的 `workspaceId`，直到改传新的值。
+
+| 操作 | CLI | `vilox_catalog` action |
+| --- | --- | --- |
+| 查看已配置源 | `vilox catalog sources` | `sources` |
+| 添加或替换源 | `vilox catalog source add` | `source.add` |
+| 删除源 | `vilox catalog source remove` | `source.remove` |
+| 读取用例源绑定 | `vilox catalog case-source get` | `caseSource.get` |
+| 设置或解除用例源绑定 | `vilox catalog case-source set` | `caseSource.set` |
+| 浏览条目 | `vilox catalog list` | `list` |
+| 查看条目详情 | `vilox catalog get` | `get` |
+| 检查已安装条目更新 | `vilox catalog check` | `check` |
+| 生成安装或升级计划 | `vilox catalog plan` | `plan` |
+| 应用计划 | `vilox catalog apply` | `apply` |
+
+添加、查看和删除社区源。
+
+```sh
+vilox catalog source add \
+  --source-id vilox-community \
+  --kind repository \
+  --repository https://github.com/vilox-io/vilox-community.git \
+  --ref main \
+  --directory . \
+  --name "Vilox Community"
+
+vilox catalog sources
+vilox catalog source remove --source-id vilox-community
+```
+
+浏览条目并查看详情。把 `REVISION` 换成 `catalog list` 返回的实际值。
+
+```sh
+vilox catalog list --source-id vilox-community
+vilox catalog list --workspace WORKSPACE_ID --source-id vilox-community --kind case
+vilox catalog get --workspace WORKSPACE_ID \
+  --source-id vilox-community \
+  --kind case \
+  --entry-id lab-dataset-login \
+  --revision REVISION
+```
+
+只为目标用例生成计划，依赖由 Engine 自动补齐。
+
+```sh
+vilox catalog plan --workspace WORKSPACE_ID \
+  --items '[{"entry":{"sourceId":"vilox-community","kind":"case","entryId":"lab-dataset-login","revision":"REVISION"},"action":"install"}]' \
+  --bindings '[]'
+```
+
+把返回的 `CatalogPlan` 对象作为 `plan` 字段的值保存到 `apply.json`，再应用该计划。
+
+```sh
+vilox catalog apply --workspace WORKSPACE_ID --json @apply.json
+```
+
+MCP 的 `source.add` 调用参数如下。
+
+```json
+{
+  "action": "source.add",
+  "params": {
+    "sourceId": "vilox-community",
+    "kind": "repository",
+    "repository": "https://github.com/vilox-io/vilox-community.git",
+    "ref": "main",
+    "directory": ".",
+    "name": "Vilox Community"
+  }
+}
+```
+
+MCP 的 `caseSource.set` 需要顶层 `workspaceId`。
+
+```json
+{
+  "action": "caseSource.set",
+  "workspaceId": "WORKSPACE_ID",
+  "params": {
+    "sourceId": "vilox-community"
+  }
+}
+```
+
+`list`、`get`、`check`、`plan`、`apply` 的 `params` 与对应 CLI 的 JSON 参数一致。例如 `plan` 传 `items` 和 `bindings`，然后把返回计划中的完整对象放到 `apply` 的 `params.plan`。
+
+## 私有仓库与发布权限
+
+- 克隆和拉取使用本机 Git 已配置的凭据，例如 SSH key 和 credential helper。Vilox 不额外保存拉取凭据。
+- 未设置 `publish` 的源为只读。`gitlab` 在权限允许时直接推送，`gitlab-mr` 始终创建合并请求。
+- GitLab 发布凭据来自工作区环境变量 `GITLAB_TOKEN` 或 Engine 进程环境，不写入源配置。
+- 允许发布的源通过 `publishes` 列出可发布的条目类别。只读源不提供发布权限。
 
 ## 排错
 
-| 现象 | 原因 |
+| 现象 | 原因与处理 |
 | --- | --- |
-| 市场页空 | 没有配置对应 kind 的源;用例还要先绑定工作区用例源。 |
-| 源显示「不可达」 | 仓库地址、分支或本机 git 凭据问题;`catalog sources` 的 `error` 字段给出 git 的原始报错。 |
-| 源显示「N 个条目异常」 | 源本身可读,但个别目录没有合法 manifest。`catalog sources` 的 `problems` 列出条目路径和扫描错误;修好该条目后刷新即可,其余条目照常显示。 |
-| `CATALOG_SOURCE_REPOSITORY_INVALID` | 仓库地址含空白、以 `-` 开头,或不是合法的 http(s)/路径。 |
-| `CATALOG_CASE_SOURCE_KIND_INVALID` | 绑定用例中心时选了 `plugin`/`resource` 源;只有 `case` 源能绑。 |
+| 插件市场或资源页为空 | 没有支持对应类别的源。在 **扩展 → 来源** 接入社区仓或添加仓库，然后刷新。 |
+| 用例包页为空或提示未绑定 | 没有支持用例的源，或当前工作区尚未绑定用例源。在「用例中心绑定」选择 `repository` 或 `case` 源。 |
+| 源显示「不可达」 | 检查仓库地址、ref、目录和本机 Git 凭据。`catalog sources` 的 `error` 字段包含具体原因。 |
+| 源显示「N 个条目异常」 | 源本身可读，个别条目的清单或目录不合法。展开 `problems` 查看路径和原因，修复后重新同步，其余条目仍可使用。 |
+| `CATALOG_SOURCE_DUPLICATE` | `sourceId` 重复，或同一仓库与 ref 已配置为其他源。同一个仓库使用一个 `repository` 源即可。 |
+| `CATALOG_CASE_SOURCE_KIND_INVALID` | 选择绑定的源只支持插件或资源。改用 `repository` 或 `case` 源。 |
+| `CATALOG_PLAN_STALE` 或 `CATALOG_PLAN_INCOMPLETE` | 预览后源或工作区发生变化，或提交的计划缺少已解析依赖。重新生成计划后再应用。 |
+| 依赖安装失败 | 检查 `CATALOG_ENTRY_MISSING`、`CATALOG_DEPENDENCY_VERSION_CONFLICT`、`CATALOG_ACTION_MISSING`、`CATALOG_DEPENDENCY_CYCLE` 等错误，并重新查看安装预览。 |
+
+## 相关文档
+
+- [扩展模型](extension-model.md)说明扩展条目、依赖解析、资源策略和发布规则。
+- [快速入门](quickstart.md)演示如何在社区仓库中安装并运行用例。
+- [CLI 与 MCP](cli-and-mcp.md)说明命令通用参数、工作区和 MCP 接入方式。

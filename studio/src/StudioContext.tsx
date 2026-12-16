@@ -51,6 +51,8 @@ export interface StudioController {
 
 export const StudioContext = createContext<StudioController | null>(null);
 
+const WORKSPACE_PREFERENCE_KEY = "vilox.workspace";
+
 function messageOf(reason: unknown) {
   if (reason instanceof StudioError) return reason.message;
   if (reason instanceof Error) return reason.message;
@@ -65,6 +67,27 @@ function selectWorkspace(values: WorkspaceView[], current: string) {
 
 function listedWorkspace(values: WorkspaceView[], workspaceId: string) {
   return workspaceId && values.some(item => item.workspaceId === workspaceId) ? workspaceId : "";
+}
+
+function readPreferredWorkspace() {
+  try {
+    return window.localStorage.getItem(WORKSPACE_PREFERENCE_KEY) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+function rememberWorkspace(workspaceId: string) {
+  if (!workspaceId) return;
+  try {
+    window.localStorage.setItem(WORKSPACE_PREFERENCE_KEY, workspaceId);
+  } catch {
+    /* 存储不可用时只影响下次普通启动，本次选择仍由 URL 保持。 */
+  }
+}
+
+function preferredWorkspace(values: WorkspaceView[]) {
+  return listedWorkspace(values, readPreferredWorkspace());
 }
 
 export function StudioProvider({ children }: { children: ReactNode }) {
@@ -122,8 +145,9 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       activateWorkspace(listedWorkspace(values, requested));
       return;
     }
+    const preferred = preferredWorkspace(values);
     if (!listedWorkspace(values, workspaceRef.current)) {
-      activateWorkspace(selectWorkspace(values, workspaceRef.current));
+      activateWorkspace(selectWorkspace(values, preferred || workspaceRef.current));
     }
   }, [activateWorkspace]);
 
@@ -136,8 +160,12 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       }
       return;
     }
-    if (workspaceRef.current) navigation.syncWorkspace(workspaceRef.current);
-  }, [online, workspaces, requestedWorkspace, activateWorkspace, navigation]);
+    if (!workspaceRef.current) {
+      activateWorkspace(selectWorkspace(workspaces, preferredWorkspace(workspaces)));
+      return;
+    }
+    navigation.syncWorkspace(workspaceRef.current);
+  }, [online, workspaces, requestedWorkspace, activateWorkspace, navigation, workspace]);
 
   // A dropped event stream only re-checks reachability, so an Engine the user
   // stopped stays stopped until the user explicitly reconnects.
@@ -154,7 +182,10 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       if (requested) {
         activateWorkspace(listedWorkspace(values, requested));
       } else {
-        applyWorkspaceList(values, workspaceRef.current);
+        applyWorkspaceList(
+          values,
+          listedWorkspace(values, workspaceRef.current) || preferredWorkspace(values),
+        );
       }
       setConnection("online");
     } catch (reason) {
@@ -291,8 +322,9 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const chooseWorkspace = useCallback((workspaceId: string) => {
-    if (workspaceRef.current === workspaceId) return;
     if (!workspacesRef.current.some(item => item.workspaceId === workspaceId)) return;
+    rememberWorkspace(workspaceId);
+    if (workspaceRef.current === workspaceId) return;
     navigation.selectWorkspace(workspaceId);
   }, [navigation]);
 
@@ -309,6 +341,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
         throw new Error("WORKSPACE_CREATE_UNLISTED");
       }
       activateWorkspace(listed);
+      rememberWorkspace(listed);
       navigation.selectWorkspace(listed);
       toast("工作区已创建", "ok");
       return value;

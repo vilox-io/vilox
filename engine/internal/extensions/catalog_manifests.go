@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
@@ -225,6 +226,19 @@ func readCaseCatalog(root, sourceID string) (catalogScan, error) {
 	return scan, nil
 }
 
+// Keep embedded credentials and signed URL parameters out of catalog responses.
+func displayRepository(remote string) string {
+	if !strings.Contains(remote, "://") {
+		return remote
+	}
+	u, err := url.Parse(remote)
+	if err != nil {
+		return ""
+	}
+	u.User, u.RawQuery, u.Fragment = nil, "", ""
+	return u.String()
+}
+
 func readViloxAssetCatalog(root, sourceID string) (catalogScan, error) {
 	items, err := os.ReadDir(root)
 	if err != nil {
@@ -289,6 +303,7 @@ func readViloxAssetCatalog(root, sourceID string) (catalogScan, error) {
 			Metadata: map[string]any{
 				"inline":               len(reference.Content) > 0,
 				"defaultVersionPolicy": reference.DefaultVersionPolicy,
+				"repository":           displayRepository(reference.Repository),
 				"directory":            reference.Directory,
 				"branch":               reference.Branch,
 			},

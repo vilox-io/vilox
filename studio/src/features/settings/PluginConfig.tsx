@@ -1,59 +1,101 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { RefreshCw } from "lucide-react";
 import { call } from "../../bridge";
 import type { PluginSettings, PluginSettingValue } from "../../generated/protocol";
 import type { PluginView } from "../../studio-state";
 import { Badge, Banner, Button, Field, Input, toast } from "../../ui";
 
-export function PluginConfig({ plugin }: { plugin: PluginView }) {
+function statusFromSettings(
+  fields: NonNullable<PluginView["settings"]>,
+  values: PluginSettingValue[],
+) {
+  const secretKeys = new Set(
+    fields.filter((field) => field.secret).map((field) => field.key),
+  );
+  return Object.fromEntries(values.map((item) => [
+    item.key,
+    {
+      key: item.key,
+      set: item.set,
+      value: secretKeys.has(item.key) ? undefined : item.value,
+    },
+  ]));
+}
+
+export function PluginConfig({
+  plugin,
+  workspace,
+  onSaved,
+}: {
+  plugin: PluginView;
+  workspace: string;
+  onSaved?: (settings: PluginSettings) => void;
+}) {
   const fields = plugin.settings ?? [];
   const [status, setStatus] = useState<Record<string, PluginSettingValue>>({});
   const [values, setValues] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const requestSeq = useRef(0);
 
   async function refresh() {
-    if (!fields.length) return;
+    if (!workspace || !fields.length) return;
+    const request = ++requestSeq.current;
     setError("");
     try {
-      const result = await call("plugin.settings.get", "", { pluginId: plugin.id }) as PluginSettings;
-      setStatus(Object.fromEntries(result.values.map(item => [item.key, item])));
+      const result = await call("plugin.settings.get", workspace, {
+        pluginId: plugin.id,
+      });
+      if (request !== requestSeq.current) return;
+      setStatus(statusFromSettings(fields, result.values));
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      if (request === requestSeq.current) {
+        setError(reason instanceof Error ? reason.message : String(reason));
+      }
     }
   }
 
   useEffect(() => {
+    requestSeq.current++;
     setError("");
     setStatus({});
     setValues({});
-    if (fields.length) void refresh();
-  }, [plugin.id, plugin.version]);
+    if (workspace && fields.length) void refresh();
+    return () => {
+      requestSeq.current++;
+    };
+  }, [workspace, plugin.id, plugin.version]);
 
   async function save(event: FormEvent) {
     event.preventDefault();
+    if (!workspace) return;
     const input = Object.fromEntries(fields
       .filter(field => values[field.key]?.length)
       .map(field => [field.key, values[field.key]]));
     if (!Object.keys(input).length) return;
+    const request = ++requestSeq.current;
     setBusy(true);
     setError("");
     try {
-      const result = await call("plugin.settings.set", "", {
+      const result = await call("plugin.settings.set", workspace, {
         pluginId: plugin.id,
         values: input,
-      }) as PluginSettings;
-      setStatus(Object.fromEntries(result.values.map(item => [item.key, item])));
+      });
+      if (request !== requestSeq.current) return;
+      setStatus(statusFromSettings(fields, result.values));
       setValues({});
       toast("插件配置已保存", "ok");
+      onSaved?.(result);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      if (request === requestSeq.current) {
+        setError(reason instanceof Error ? reason.message : String(reason));
+      }
     } finally {
-      setBusy(false);
+      if (request === requestSeq.current) setBusy(false);
     }
   }
 
-  if (!fields.length) return null;
+  if (!workspace || !fields.length) return null;
 
   return (
     <section aria-label="插件配置" className="plugin-config">

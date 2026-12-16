@@ -74,7 +74,11 @@ func (m Manager) ResolveDependencies(ctx context.Context, workspaceID string, ca
 					continue
 				}
 				if item.Action == "remove" {
-					return WorkspaceCatalogInput{}, fmt.Errorf("CATALOG_DEPENDENT_CASE_REQUIRES_UPDATE: %s requires %s", existing.Entry.EntryID, dep.EntryID)
+					conflict := planConflict("CATALOG_DEPENDENT_CASE_REQUIRES_UPDATE",
+						fmt.Sprintf("用例包「%s」仍在使用「%s」，请先更新或移除该用例包。", existing.Entry.EntryID, dep.EntryID),
+						[]contracts.CatalogEntryRef{existing.Entry, dep})
+					request.Items[index].Conflicts = append(request.Items[index].Conflicts, conflict)
+					continue
 				}
 				if item.Entry.Revision == dep.Revision {
 					continue

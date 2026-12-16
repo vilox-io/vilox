@@ -243,6 +243,28 @@ const acct = await ctx.use(account);
 
 同名 fixture 每格只 setup 一次，支持依赖（setup 里再 `ctx.use` 别的 fixture），循环依赖报 `FIXTURE_DEPENDENCY_CYCLE`。格结束按依赖反序清理，清理失败计入用例失败。
 
+### 引用同仓库的共享数据
+
+社区的数据集登录用例在 `case.json` 中声明资源和输入别名。
+
+```json
+{
+  "dependencies": [
+    { "kind": "resource", "id": "sample-users", "as": "sample-users", "policy": "fixed" }
+  ]
+}
+```
+
+安装用例包时，Engine 一起安装并挂载数据集。用例通过别名读取当前运行锁定的内容。
+
+```ts
+const dataset = await ctx.data.json<{ users: { nickname: string }[] }>(
+  'sample-users', 'content.json'
+);
+```
+
+版本策略和复跑规则见[扩展模型](extension-model.md)。
+
 ## 数据与附件
 
 ```ts

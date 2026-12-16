@@ -977,6 +977,9 @@
 
 .market-row-head {
   display: flex;
+  height: auto;
+  white-space: normal;
+  box-shadow: none;
   align-items: flex-start;
   gap: var(--s2);
   min-width: 0;
@@ -1014,6 +1017,7 @@
 }
 
 .market-row-title strong {
+  overflow-wrap: anywhere;
   color: var(--text);
   font-size: 14px;
   font-weight: 600;
@@ -1119,6 +1123,97 @@
   color: var(--text-muted);
   font-size: var(--fs-sm);
   white-space: nowrap;
+}
+
+.market-case-toolbar-actions,
+.market-case-statusbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--s2);
+}
+
+.market-case-row .market-row-title {
+  flex-wrap: wrap;
+}
+
+.market-case-notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s3);
+  padding: var(--s3);
+  border: var(--border-width) solid var(--warn-border);
+  border-radius: var(--radius);
+  background: var(--warn-soft);
+}
+
+.market-case-notice-copy {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--s2);
+  min-width: 0;
+}
+
+.market-case-notice-copy > svg {
+  flex: 0 0 auto;
+  margin-top: 1px;
+  color: var(--warn);
+}
+
+.market-case-notice-copy p,
+.market-preserve-note p {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+  line-height: 18px;
+}
+
+.market-case-detail h4 {
+  margin: 0;
+  color: var(--text);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+}
+
+.market-preserve-note {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--s2);
+  padding: var(--s3);
+  border: var(--border-width) solid var(--warn-border);
+  border-radius: var(--radius-control);
+  background: var(--warn-soft);
+}
+
+.market-preserve-note > svg {
+  flex: 0 0 auto;
+  margin-top: 1px;
+  color: var(--warn);
+}
+
+.market-plan-state.is-remove {
+  background: var(--err-soft);
+  color: var(--err);
+}
+
+.market-plan-state.is-publish {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.market-plan-state.is-keep,
+.market-plan-state.is-reuse {
+  background: var(--surface-2);
+  color: var(--text-muted);
+}
+
+.market-plan-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--s2);
 }
 
 .case-tabbar {

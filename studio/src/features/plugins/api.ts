@@ -1,32 +1,52 @@
-import { call, subscribe, type EngineEvent } from "../../bridge";
+import { StudioError, call, subscribe, type EngineEvent } from "../../bridge";
 import type {
-  CatalogEntryDetail,
   CatalogEntryRef,
+  CatalogPlan,
+  CatalogSourceInfo,
+  EnvVarStatus,
   InstalledPlugin,
+  PluginSettingValue,
+  Workspace,
 } from "../../generated/protocol";
 import { toast } from "../../ui";
 import {
+  catalogEntriesToMarketData,
   type MarketData,
-  type MarketComponentKind,
-  type MarketSourceID,
+  type WorkspacePluginSelection,
+  workspacePluginSelections,
 } from "./market";
+
+export type MarketAction = "install" | "upgrade" | "remove";
+export type MarketCheckStatus = "current" | "update" | "unreadable" | "removed";
 
 export interface MarketLoadResult {
   data: MarketData;
   plugins: InstalledPlugin[];
+  workspace?: Workspace;
+  workspaceSelections: Map<string, WorkspacePluginSelection>;
   checks: MarketCheckResult[];
   problems: MarketSourceProblem[];
+  workspacePluginError?: {
+    code: string;
+    message: string;
+  };
+  envStatus?: Record<string, EnvVarStatus>;
+  settingsStatus: Record<string, PluginSettingValue[]>;
 }
 
 export interface MarketSourceProblem {
   sourceId: string;
+  sourceName?: string;
+  entryId?: string;
   path?: string;
   problem: string;
 }
 
 export interface MarketCheckResult {
   pluginId: string;
-  status: string;
+  entry: CatalogEntryRef;
+  status: MarketCheckStatus;
+  reason: string;
 }
 
 export interface CatalogInstallProgress {
@@ -35,6 +55,12 @@ export interface CatalogInstallProgress {
   entryId: string;
   phase: "compile" | "install";
   detail: string;
+}
+
+export function isPluginCatalogSource(
+  source: Pick<CatalogSourceInfo, "kind">,
+) {
+  return source.kind === "plugin" || source.kind === "repository";
 }
 
 function catalogInstallProgress(
@@ -56,111 +82,193 @@ function catalogInstallProgress(
   return data as CatalogInstallProgress;
 }
 
+export function loadPluginSettings(workspace: string, pluginId: string) {
+  return call("plugin.settings.get", workspace, { pluginId });
+}
+
+function loaderError(reason: unknown) {
+  return reason instanceof StudioError
+    ? { code: reason.code, message: reason.message }
+    : {
+        code: "",
+        message: reason instanceof Error ? reason.message : String(reason),
+      };
+}
+
+function mergeWorkspacePlugins(
+  globalPlugins: InstalledPlugin[],
+  workspacePlugins: InstalledPlugin[],
+) {
+  const merged = new Map(globalPlugins.map((plugin) => [plugin.id, plugin]));
+  for (const plugin of workspacePlugins) {
+    merged.set(plugin.id, plugin);
+  }
+  return [...merged.values()].sort((left, right) => left.id.localeCompare(right.id));
+}
+
+async function loadInstalledPluginSettings(
+  workspace: string,
+  plugins: InstalledPlugin[],
+  workspacePluginIds: ReadonlySet<string>,
+): Promise<Record<string, PluginSettingValue[]>> {
+  if (!workspace || workspacePluginIds.size === 0) return {};
+  const results = await Promise.all(
+    plugins
+      .filter((plugin) =>
+        workspacePluginIds.has(plugin.id)
+        && (plugin.settings?.length ?? 0) > 0
+      )
+      .map(async (plugin) => {
+        try {
+          const settings = await loadPluginSettings(workspace, plugin.id);
+          return [plugin.id, settings.values] as const;
+        } catch {
+          return undefined;
+        }
+      }),
+  );
+  const settingsStatus: Record<string, PluginSettingValue[]> = {};
+  for (const result of results) {
+    if (!result) continue;
+    settingsStatus[result[0]] = result[1];
+  }
+  return settingsStatus;
+}
+
 export async function loadMarket(workspace: string): Promise<MarketLoadResult> {
-  const [entries, plugins, sources] = await Promise.all([
-    call("catalog.list", "", { kind: "plugin" }),
-    call("plugin.list", "", {}),
-    call("catalog.sources", "", {}),
-  ]);
+  // catalog.check refreshes the cached Git catalog before entries and sources
+  // are read, so a manual refresh cannot show the previous snapshot with
+  // freshly computed update checks.
   const catalogChecks = workspace
     ? await call("catalog.check", workspace, { kind: "plugin" })
     : [];
-  return {
-    data: catalogEntriesToMarketData(entries),
+  const [
+    entries,
+    globalPlugins,
+    workspacePlugins,
+    allSources,
+    envStatus,
+    workspaces,
+  ] = await Promise.all([
+    call("catalog.list", "", { kind: "plugin" }),
+    call("plugin.list", "", {}),
+    workspace
+      ? call("plugin.list", workspace, {}).then(
+          (plugins) => ({ plugins, error: undefined }),
+          (reason) => ({
+            plugins: [] as InstalledPlugin[],
+            error: loaderError(reason),
+          }),
+        )
+      : Promise.resolve({
+          plugins: [] as InstalledPlugin[],
+          error: undefined,
+        }),
+    call("catalog.sources", "", {}),
+    workspace
+      ? call("env.vars.get", workspace, {})
+          .then((value) => value.values)
+          .catch(() => undefined)
+      : Promise.resolve(undefined),
+    workspace
+      ? call("workspace.list", "", {})
+      : Promise.resolve<Workspace[]>([]),
+  ]);
+  const plugins = mergeWorkspacePlugins(globalPlugins, workspacePlugins.plugins);
+  const workspaceRecord = workspace
+    ? workspaces.find((item) => item.workspaceId === workspace)
+    : undefined;
+  const workspaceSelections = workspacePluginSelections(
+    workspaceRecord,
+    workspacePlugins.plugins,
+  );
+  const workspacePluginIds = new Set(
+    workspacePlugins.plugins.map((plugin) => plugin.id),
+  );
+  const sources = allSources.filter(isPluginCatalogSource);
+  const settingsStatus = await loadInstalledPluginSettings(
+    workspace,
     plugins,
-    checks: catalogChecks.map(item => ({
-      pluginId: item.entry.entryId,
-      status: item.status,
-    })),
-    problems: sources
-      .filter(source => source.kind === "plugin")
-      .flatMap(source => [
-        ...(source.error
-          ? [{ sourceId: source.sourceId, problem: source.error }]
-          : []),
-        ...(source.problems ?? []).map(problem => ({
-          sourceId: source.sourceId,
-          path: problem.path,
-          problem: problem.problem,
-        })),
-      ]),
-  };
-}
-
-function catalogEntriesToMarketData(entries: CatalogEntryDetail[]): MarketData {
-  const sourceRevision: Record<string, string> = {};
-  const sources = new Map<MarketSourceID, MarketData["sources"][number]>();
-  const packages: MarketData["packages"] = entries.map(entry => {
-    const sourceId = entry.sourceId as MarketSourceID;
-    sourceRevision[sourceId] = entry.revision;
-    if (!sources.has(sourceId)) {
-      sources.set(sourceId, {
-        id: sourceId,
-        name: entry.sourceId,
-        repository: typeof entry.metadata?.repository === "string" ? entry.metadata.repository : "",
-        revision: entry.revision,
-      });
-    }
-    const components = entry.components.flatMap(component => {
-      const kind = marketComponentKind(component.type);
-      return kind ? [{ kind, name: component.name, path: component.path }] : [];
-    });
-    return {
-      id: entry.entryId,
-      sourceId,
-      name: entry.displayName || entry.entryId,
-      description: entry.description ?? "",
-      category: typeof entry.metadata?.category === "string" ? entry.metadata.category : "",
-      version: entry.version ?? "",
-      directory: entry.variants[0]?.path ?? "",
-      manifests: entry.variants.map(variant => variant.path),
-      revision: entry.revision,
-      components,
-      sourceUrl: typeof entry.metadata?.sourceUrl === "string" ? entry.metadata.sourceUrl : "",
-    };
-  });
+    workspacePluginIds,
+  );
   return {
-    generatedFrom: "catalog.list",
-    sourceRevision,
-    sources: [...sources.values()],
-    packages,
+    data: catalogEntriesToMarketData(entries, sources),
+    plugins,
+    workspace: workspaceRecord,
+    workspaceSelections,
+    checks: catalogChecks.map((item) => ({
+      pluginId: item.entry.entryId,
+      entry: item.entry,
+      status: item.status,
+      reason: item.reason,
+    })),
+    problems: sources.flatMap((source) => [
+      ...(source.error
+        ? [{
+            sourceId: source.sourceId,
+            sourceName: source.name,
+            problem: source.error,
+          }]
+        : []),
+      ...(source.problems ?? []).map((problem) => ({
+        sourceId: source.sourceId,
+        sourceName: source.name,
+        entryId: problem.entryId,
+        path: problem.path,
+        problem: problem.problem,
+      })),
+    ]),
+    workspacePluginError: workspacePlugins.error,
+    envStatus,
+    settingsStatus,
   };
 }
 
-function marketComponentKind(value: string): MarketComponentKind | undefined {
-  if (value === "action" || value === "command" || value === "cli") {
-    return value;
-  }
-  return undefined;
-}
-
-export async function installMarketPackage(
-  entry: CatalogEntryRef,
+export function planMarketPackage(
   workspace: string,
+  entry: CatalogEntryRef,
+  action: MarketAction,
 ) {
-  const plan = await call("catalog.plan", workspace, {
-    items: [{ entry, action: "install" }],
+  return call("catalog.plan", workspace, {
+    items: [{ entry, action }],
     bindings: [],
   });
-  const blockers = plan.items.flatMap((item) => [
+}
+
+export function planBlockers(plan?: CatalogPlan) {
+  if (!plan) return [];
+  return [...new Set(plan.items.flatMap((item) => [
     ...item.conflicts.map((conflict) => conflict.message),
-    ...item.missingPermissions,
-  ]);
-  if (blockers.length > 0) throw new Error(blockers.join("；"));
+    ...item.missingPermissions.map((permission) => `缺少权限 ${permission}`),
+  ]))];
+}
+
+export function uninstallLocalPlugin(pluginId: string) {
+  return call("plugin.remove", "", { pluginId });
+}
+
+export async function applyMarketPlan(
+  workspace: string,
+  entryId: string,
+  plan: CatalogPlan,
+  action: MarketAction,
+) {
+  if (action === "remove") {
+    return call("catalog.apply", workspace, { plan });
+  }
   const dispose = await subscribe(
     workspace,
-    event => {
-      const progress = catalogInstallProgress(event, workspace, entry.entryId);
+    (event) => {
+      const progress = catalogInstallProgress(event, workspace, entryId);
       if (progress) {
         toast(progress.phase === "compile" ? "编译中…" : "安装中…");
       }
     },
-    () => toast("安装进度连接中断", "err"),
+    () => toast("目录操作进度连接中断", "err"),
   );
   try {
-    await call("catalog.apply", workspace, { plan });
+    return await call("catalog.apply", workspace, { plan });
   } finally {
     dispose();
   }
-  return { mocked: false };
 }

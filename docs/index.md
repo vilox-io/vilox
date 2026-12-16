@@ -22,7 +22,8 @@
 - [抓包与 Mock](capture-and-mock.md)介绍系统代理、证书、流量查看以及 Mock 规则和场景。
 - [CLI 和 MCP](cli-and-mcp.md)介绍脚本调用和 AI 宿主配置。
 - [插件](plugins.md)介绍声明、安装和调用，并给出一个最小示例。
-- [目录源](catalog-sources.md)介绍插件、用例、资源市场背后的 Git 仓库配置，以及工作区用例中心绑定。
+- [扩展源](catalog-sources.md)介绍如何接入社区或团队仓库，并为工作区选择用例源。
+- [扩展模型](extension-model.md)说明依赖解析、版本锁定、资源挂载和历史复跑。
 
 ## 开发与发布
 

@@ -189,10 +189,11 @@ has three cases for the Lab app (`dev.vilox.lab`).
 - [Dialog interaction](https://github.com/vilox-io/vilox-community/tree/main/cases/lab-overlay-dialog) locates a dialog and checks the confirmation result.
 - [Dataset login](https://github.com/vilox-io/vilox-community/tree/main/cases/lab-dataset-login) reads a nickname from the `sample-users` resource.
 
-Select your Lab workspace and open
-**设置 → 目录源 → 接入 Vilox 社区** (Settings → Catalog sources → Connect to Vilox Community).
-Studio adds or reuses the plugin, case, and resource sources. It binds the
-[community case source](docs/catalog-sources.md#用例中心绑定) only if the workspace has none.
+In Studio, select Lab and open **Extensions → Sources** (扩展 → 来源).
+Choose **接入 Vilox 社区**. Under **用例包**, select Dataset login and review
+the installation plan. Vilox includes the `sample-users` resource automatically.
+See the [extension model](docs/extension-model.md) for the source layout and
+installation rules.
 
 ## Capture and Mock
 
@@ -211,6 +212,17 @@ a case. In this Lab run the iOS Simulator displays `REST: Mock item`.
 
 Studio, the CLI, and MCP share a local Engine and workspace files. Use
 `vilox help run start` for command options or `vilox mcp` for a stdio MCP host.
+
+## Extensions
+
+Go plugins build independent executables with the [Go plugin SDK](sdk/plugin/README.md)
+from the repository-root module `github.com/vilox-io/vilox`, using the single
+product release tag `vX.Y.Z`. Engine is the local host that manages devices,
+sessions, capture and Mock, extension processes, and run evidence.
+
+The [extension model](docs/extension-model.md) defines an extension source as
+one repository and ref that provides plugins, cases, and resources, along with
+dependency planning, installation, and resource lifecycle.
 
 ## Updates
 
