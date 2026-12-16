@@ -2,6 +2,21 @@
 
 ## 0.4.0
 
+- Describe a task in Studio, inspect the actions and readbacks, and turn a
+  session into a TypeScript test. Choose the expected values and replay twice
+  from a fresh start. Project modules can supply local steps during replay.
+- Use one model connection or assign separate models for planning, device
+  decisions, and vision. Review model calls alongside execution evidence.
+- Keep multiple apps in a workspace, select platform-specific targets, and
+  return to the last workspace when reopening Studio.
+- Download [Vilox Lab](https://github.com/vilox-io/vilox-lab/releases/latest)
+  separately for the simulator you use. Vilox updates respect removal of the
+  example workspace.
+- Open plugin pages in Studio and keep plugin settings, versions, and resource
+  bindings scoped to the selected workspace.
+- Scroll a native container once with `locator.scroll()` or locate an element
+  with `scrollIntoViewIfNeeded()`. Android scrolls avoid nested text editors.
+
 - Build ordinary Go command plugins with the standard-library SDK: one JSON
   object on stdin, one JSON object on stdout, context cancellation, and stderr
   diagnostics without importing Engine packages.

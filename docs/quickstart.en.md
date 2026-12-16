@@ -13,21 +13,15 @@ vilox web open
 
 `command -v vilox` should point to the managed launcher installed in `$VILOX_BIN` or `$HOME/.local/bin`.
 `vilox version` prints `version` for the CLI plus `runtime.version` and `runtime.buildId`. `vilox web open` opens Studio in your browser.
-This guide follows `main` and documents unreleased changes for the next version.
-The latest published stable release is `v0.3.0`; use the README and its linked
-quickstart at that release tag for a stable installation (the `v0.3.0`
-quickstart is in Chinese). The logical
-`workspace create --app-id` option, multi-application workspace, and
-workspace-scoped extension workflows below require a
-[build from `main`](../README.md#build-from-source).
+This guide covers Vilox 0.4.0. Check your installed version with `vilox version`
+and use the matching tag on [GitHub Releases](https://github.com/vilox-io/vilox/releases).
+To try features under development, [build from source](../README.md#build-from-source).
 
 [Vilox Lab](https://github.com/vilox-io/vilox-lab) lives in a separate
-repository and releases independently. The `main` release pipeline no longer
-bundles the Lab apps, cases, or a Lab workspace. The published `v0.3.0`
-predates that split and still contains its earlier packaged example. A
-development build from `main` can opt into the offline nickname example with
-`--example-workspace DIR`; `main` release builds do not include that optional
-example.
+repository and releases independently. The `main` release pipeline does not
+bundle the Lab apps, cases, or a Lab workspace. Development builds can opt into
+the offline nickname example with `--example-workspace DIR`; release builds do
+not include that optional example.
 
 To upgrade or migrate an existing installation, see [Updates](../README.md#updates).
 
@@ -251,7 +245,7 @@ vilox catalog sources --workspace WORKSPACE_ID
 
 MCP exposes the same operations through the `vilox_catalog` tool. Every `catalog.*` action requires a workspace context. When multiple workspaces are accessible, pass `workspaceId` at the top level of each call, including `source.add`, or use `application` to resolve the owning workspace. With a sole accessible workspace, the Engine selects it automatically. The selector is never reused by a later call. Every plugin operation requires a workspace. Manage and bind local accounts in Studio or the CLI. The plugin version selected in the workspace defines the account fields. See [Extension sources and install plans](catalog-sources.en.md) for the full CLI and MCP mapping, dependency planning, update checks, and installation workflows.
 
-For v0.3.0 and earlier, use the documentation from the matching release tag.
+For other versions, use the documentation from the matching release tag.
 
 ## Tutorials and help
 

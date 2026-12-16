@@ -23,12 +23,9 @@ The installer needs **OpenSSL 3** or newer. If it is unavailable on `PATH`,
 install Homebrew from [brew.sh](https://brew.sh), then run the first two
 commands below. If OpenSSL 3 is already available, start at `curl`.
 
-**Release status.** This README follows `main` and includes unreleased changes
-for the next version. The latest published stable release is `v0.3.0`; it does
-not yet include the multi-application workspaces, remembered workspace
-selection, or unified extension source documented below. Use the matching
-release tag for stable-version instructions, or [build from source](#build-from-source)
-to try these `main` workflows.
+This guide covers Vilox 0.4.0. Run `vilox version` after installing. If your
+version differs, use the README at the matching release tag or
+[build from source](#build-from-source) to try this revision.
 
 Upgrading an existing installation? See [Updates](#updates).
 
@@ -50,9 +47,6 @@ browser. Set `VILOX_VERSION` to install a specific published release, or
 
 ## Quickstart
 
-The walkthroughs below use the unreleased `main` command set. Stable `v0.3.0`
-users should follow the README and quickstart at that release tag.
-
 To follow the separate Lab example, choose **one platform**, install its tools
 on the Mac, and start one simulator. The tool and image requirements below also
 apply to Vilox's executors.
@@ -72,10 +66,8 @@ check `failures` and the [SDK paths](docs/devices.md#工具发现), including
 [Download the simulator example](https://github.com/vilox-io/vilox-lab/releases/latest) and [run the included test](docs/quickstart.en.md#run-the-example).
 
 [Vilox Lab](https://github.com/vilox-io/vilox-lab) lives in a separate
-repository and releases independently. The `main` release pipeline no longer
-bundles the reference Android, iOS, and HarmonyOS apps, their cases, or a Lab
-workspace. The published `v0.3.0` predates this split and still contains its
-earlier packaged example.
+repository and releases independently. Install the example for the simulator
+you want to use. You can update or remove it separately from Vilox.
 
 A development build from `main` can opt into the offline nickname example with
 `--example-workspace DIR` (see [Build from source](#build-from-source)). For the
@@ -89,6 +81,21 @@ is available without a device.
 An existing Lab or example workspace created by an older installation or a
 development build stays where it is. Removing it is persistent across Vilox
 upgrades and restarts, and Vilox does not recreate it.
+
+### Turn an exploration into a test
+
+After running the Lab example, open **设置 → AI 模型** in that workspace.
+Start with one connection for planning and device actions. For image checks,
+choose a model that accepts images. In Studio, select the simulator and try this task.
+
+> Open Vilox Lab, go to Login & Forms, replace the nickname with Vilox,
+> and verify that the page shows “Nickname: Vilox”.
+
+Open **审阅用例** in the conversation. Select the observation after the edit
+and enter `Nickname: Vilox` as the expected text for `lab-login-nickname-echo`.
+Review the generated TypeScript, including how the app returns to the home
+screen before each attempt. Choose **保存并检查**, then **验证并查看运行**
+to replay it twice. Inspect each attempt in the report.
 
 ## Use your own app
 

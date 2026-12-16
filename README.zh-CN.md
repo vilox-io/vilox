@@ -20,7 +20,7 @@
 安装器需要 **OpenSSL 3** 或更新版本。若 `PATH` 中没有，先从 [brew.sh](https://brew.sh) 安装 Homebrew，
 再执行以下命令。已有 OpenSSL 3 时从 `curl` 开始。
 
-**版本状态。** 本文档跟随 `main`，包含下一版本尚未发布的改动。当前最新公开稳定版为 `v0.3.0`，尚不包含下文的多应用工作区、记忆工作区选择或统一扩展源。使用正式发布版时，请按对应发布标签查阅文档；要运行下文的 `main` 流程，请[从源码构建](#源码构建)生成开发候选包。
+本文适用于 Vilox 0.4.0。安装后运行 `vilox version` 核对版本。版本不同时，请查看对应发布标签下的 README，或按[源码构建](#源码构建)体验本次修订。
 
 已有旧版 CLI 时，请先阅读[升级说明](#升级)。
 
@@ -39,8 +39,6 @@ vilox web open
 
 ## 快速开始
 
-下面的流程使用 `main` 上尚未发布的命令集。稳定版 `v0.3.0` 用户请按该发布标签中的 README 和教程操作。
-
 若要按独立的 Lab 指南运行示例，**任选一个平台**，在 Mac 上装好对应工具并启动一台模拟器。下表的工具和系统镜像要求同样适用于 Vilox 执行器。
 
 | 平台 | 本机工具 | Lab 模拟器 |
@@ -55,11 +53,19 @@ vilox web open
 
 从 [Lab 发布页](https://github.com/vilox-io/vilox-lab/releases/latest) 下载对应模拟器的示例包，按[快速开始](docs/quickstart.md#运行示例)运行内置用例。
 
-[Vilox Lab](https://github.com/vilox-io/vilox-lab) 位于独立仓库并独立发布。`main` 的发布流程不再捆绑参考 Android、iOS 和 HarmonyOS App、对应用例或 Lab 工作区；已发布的 `v0.3.0` 早于这次拆分，仍包含旧版随包示例。
+[Vilox Lab](https://github.com/vilox-io/vilox-lab) 独立发布。你可以单独安装、更新或移除对应模拟器的示例。
 
 `main` 的开发构建可通过 `--example-workspace DIR` 选择附带离线昵称示例（见[源码构建](#源码构建)）。要运行完整的源码 Lab，请克隆独立仓库并按[运行指南](https://github.com/vilox-io/vilox-lab#run-cases)登记该目录、运行验收套件。[昵称用例](https://github.com/vilox-io/vilox-lab/blob/main/example/first-run.ts)的期望值为 `Nickname: Vilox`；没有设备时也可以先看[示例截图](studio/public/lab-nickname.jpg)。
 
 由旧版安装或开发构建创建的 Lab 或示例工作区会保留在原处。移除后，即使重启或升级 Vilox 也不会重新创建。
+
+### 把一次探索变成回归用例
+
+跑通 Lab 示例后，在当前工作区打开 **设置 → AI 模型**。可以先用一个连接完成规划和设备操作。需要检查图片时，再选择支持图像输入的视觉模型。在首页选中模拟器，输入下面的任务。
+
+> 打开 Vilox Lab，进入 Login & Forms，把昵称替换为 Vilox，检查页面是否显示“Nickname: Vilox”。
+
+在会话中点 **审阅用例**，选中输入后的观察时点，给 `lab-login-nickname-echo` 填写预期文本 `Nickname: Vilox`。核对生成的 TypeScript，特别是每次运行前如何回到应用首页。点 **保存并检查**，再点 **验证并查看运行**，查看两次独立回放的结果。
 
 ## 使用自己的 App
 

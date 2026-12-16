@@ -13,9 +13,9 @@ vilox web open
 
 `command -v vilox` 应指向安装器放在 `$VILOX_BIN` 或 `$HOME/.local/bin` 中的受管启动器。
 `vilox version` 显示 `version`（CLI）、`runtime.version` 和 `runtime.buildId`。`vilox web open` 在浏览器中打开 Studio。
-本文档跟随 `main`，包含下一版本尚未发布的改动。当前最新公开稳定版为 `v0.3.0`，稳定安装请按该发布标签查阅本文档。下文的 `workspace create --app-id`、多应用工作区和按工作区隔离的扩展流程需要 `main` 构建（见[源码构建](../README.zh-CN.md#源码构建)）。
+本指南适用于 Vilox 0.4.0。请用 `vilox version` 核对已安装版本，并在 [GitHub Releases](https://github.com/vilox-io/vilox/releases) 查看对应标签下的文档。如需体验开发中的功能，可按[源码构建](../README.zh-CN.md#源码构建)运行主分支。
 
-[Vilox Lab](https://github.com/vilox-io/vilox-lab) 位于独立仓库并独立发布。`main` 的发布流程不再捆绑 Lab App、用例或 Lab 工作区；已发布的 `v0.3.0` 早于这次拆分，仍包含旧版随包示例。`main` 的开发构建可用 `--example-workspace DIR` 选择附带离线昵称示例，`main` 的发布构建不包含该可选示例。
+[Vilox Lab](https://github.com/vilox-io/vilox-lab) 位于独立仓库并独立发布。`main` 的发布流程不捆绑 Lab App、用例或 Lab 工作区。开发构建可用 `--example-workspace DIR` 选择附带离线昵称示例，正式发布构建不包含该可选示例。
 
 升级或迁移已有安装，见[升级说明](../README.zh-CN.md#升级)。
 
@@ -229,7 +229,7 @@ vilox catalog sources --workspace WORKSPACE_ID
 
 MCP 使用同一个 `vilox_catalog` 工具。所有 `catalog.*` 动作都需要工作区上下文。有多个可访问工作区时，每次调用在顶层传 `workspaceId`（也可用 `application` 解析所属工作区）。只有一个可访问工作区时 Engine 会自动选中它。选择不会沿用到下一次请求，`source.add` 也一样。所有插件操作都需要工作区。账号保存在本机，账号字段由当前工作区选用的插件版本决定。通过 Studio 或 CLI 管理和绑定账号。浏览、依赖展开、检查更新和安装计划的完整 CLI 与 MCP 对照见[扩展源与安装计划](catalog-sources.md)。
 
-v0.3.0 及更早版本请使用对应发布标签中的说明。
+其他版本请使用对应发布标签中的说明。
 
 ## 操作教程与帮助
 
