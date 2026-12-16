@@ -240,9 +240,10 @@ func (session Session) resolveAction(params map[string]any) error {
 }
 
 // Preserve named readbacks for author-selected assertions after the live
-// evidence store expires. A repeated ID cannot identify a unique locator.
+// evidence store expires. A repeated ID or a truncated projection cannot
+// identify a unique locator.
 func (s *liveScreen) observedText() []observedText {
-	if s == nil {
+	if s == nil || s.Truncated {
 		return nil
 	}
 	counts := make(map[string]int)
@@ -251,10 +252,17 @@ func (s *liveScreen) observedText() []observedText {
 	}
 	var values []observedText
 	for _, node := range s.Nodes {
-		if node.ID == "" || counts[node.ID] != 1 || node.Protected || node.Editable || node.Text == "" {
+		if node.ID == "" || counts[node.ID] != 1 || node.Protected {
 			continue
 		}
-		values = append(values, observedText{Ref: node.Ref, ID: node.ID, Text: node.Text})
+		if !node.Editable && node.Text == "" && node.Checked == nil {
+			continue
+		}
+		entry := observedText{Ref: node.Ref, ID: node.ID, Editable: node.Editable, Checked: node.Checked}
+		if !node.Editable {
+			entry.Text = node.Text
+		}
+		values = append(values, entry)
 	}
 	return values
 }

@@ -322,7 +322,7 @@ export function DraftReview({
         : launchFixtureIssue
           ? launchFixtureIssue
           : explorationChecks.hasUnfilledCheck
-            ? "已选检查需手填预期文本"
+            ? "请为选中的检查项指定预期"
             : busy || explorationDraft.drafting
               ? "正在处理当前操作"
               : undefined;
@@ -404,7 +404,7 @@ export function DraftReview({
               <span className="case-muted-line">会话 {session.id.slice(-6)}</span>
             </div>
             <p className="case-muted-line">
-              仅使用这条探索会话。节点按动作顺序排列，切换检查时点会保留其他时点的已选检查和手填预期。
+              仅使用这条探索会话。节点按动作顺序排列，切换时点会保留已选检查及预期。
             </p>
             <ExplorationCheckEditor
               checks={explorationChecks}

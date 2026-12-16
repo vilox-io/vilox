@@ -60,16 +60,45 @@ func (s *Service) Draft(ctx context.Context, workspace string, params map[string
 type draftCheck struct {
 	ObservationID string `json:"observationId"`
 	NodeRef       int    `json:"nodeRef"`
-	Expected      string `json:"expected"`
+	Condition     string `json:"condition,omitempty"`
+	Expected      any    `json:"expected"`
+}
+
+func normalizeDraftCheck(check draftCheck) (draftCheck, error) {
+	if check.Condition == "" {
+		check.Condition = "text"
+	}
+	switch check.Condition {
+	case "text", "inputValue":
+		if _, ok := check.Expected.(string); !ok {
+			return draftCheck{}, errors.New("AGENT_DRAFT_CHECK_EXPECTED_INVALID")
+		}
+	case "checked":
+		if _, ok := check.Expected.(bool); !ok {
+			return draftCheck{}, errors.New("AGENT_DRAFT_CHECK_EXPECTED_INVALID")
+		}
+	default:
+		return draftCheck{}, errors.New("AGENT_DRAFT_CHECK_CONDITION_UNSUPPORTED")
+	}
+	return check, nil
 }
 
 func actionDraftSteps(session Session, checks []draftCheck) ([]recording.Step, error) {
 	byObservation := make(map[string][]draftCheck)
 	for _, check := range checks {
-		if check.ObservationID == "" && session.Screen != nil {
-			check.ObservationID = session.Screen.ObservationID
+		normalized, err := normalizeDraftCheck(check)
+		if err != nil {
+			return nil, err
 		}
-		byObservation[check.ObservationID] = append(byObservation[check.ObservationID], check)
+		if normalized.ObservationID == "" {
+			switch {
+			case session.Screen != nil:
+				normalized.ObservationID = session.Screen.ObservationID
+			case session.Web != nil:
+				normalized.ObservationID = session.Web.ObservationID
+			}
+		}
+		byObservation[normalized.ObservationID] = append(byObservation[normalized.ObservationID], normalized)
 	}
 	actions, assertions := 0, 0
 	steps := make([]recording.Step, 0, len(session.Calls))
@@ -91,28 +120,45 @@ func actionDraftSteps(session Session, checks []draftCheck) ([]recording.Step, e
 				}
 			}
 			for _, check := range byObservation[call.ID] {
-				var id string
-				for _, node := range call.Observed {
-					if node.Ref == check.NodeRef {
-						id = node.ID
+				var target *observedText
+				for index := range call.Observed {
+					if call.Observed[index].Ref == check.NodeRef {
+						target = &call.Observed[index]
 						break
 					}
 				}
-				if id == "" {
+				if target == nil || target.ID == "" {
 					return nil, errors.New("AGENT_DRAFT_CHECK_TARGET_INVALID")
+				}
+				if call.Method == "web.observe" && check.Condition != "text" {
+					return nil, errors.New("AGENT_DRAFT_CHECK_CONDITION_UNSUPPORTED")
+				}
+				switch check.Condition {
+				case "text":
+					if target.Editable || target.Text == "" {
+						return nil, errors.New("AGENT_DRAFT_CHECK_CONDITION_UNSUPPORTED")
+					}
+				case "inputValue":
+					if !target.Editable {
+						return nil, errors.New("AGENT_DRAFT_CHECK_CONDITION_UNSUPPORTED")
+					}
+				case "checked":
+					if target.Checked == nil {
+						return nil, errors.New("AGENT_DRAFT_CHECK_CONDITION_UNSUPPORTED")
+					}
 				}
 				assertions++
 				if call.Method == "web.observe" {
 					web := decode(call.Params)
 					steps = append(steps, recording.Step{Operation: "web.assert", Params: map[string]any{
 						"url": web["url"], "fragment": web["fragment"], "rootPath": web["rootPath"], "title": web["title"],
-						"selector": map[string]any{"steps": []any{map[string]any{"kind": "css", "value": "#" + escapeCSSIdentifier(id)}}},
+						"selector": map[string]any{"steps": []any{map[string]any{"kind": "css", "value": "#" + escapeCSSIdentifier(target.ID)}}},
 						"expected": check.Expected, "obligationId": fmt.Sprintf("check%d", assertions),
 					}})
 					continue
 				}
 				steps = append(steps, recording.Step{Operation: "assert", Params: map[string]any{
-					"selector": map[string]any{"id": id}, "condition": "text",
+					"selector": map[string]any{"id": target.ID}, "condition": check.Condition,
 					"expected": check.Expected, "obligationId": fmt.Sprintf("check%d", assertions),
 				}})
 			}

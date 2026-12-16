@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Sparkles } from "lucide-react";
 import { Badge, Button, Drawer, Field, Input, Skeleton } from "../../ui";
 import { call } from "../../bridge";
@@ -16,9 +16,13 @@ export interface ExplorationNode {
   ref: number;
   id: string;
   text?: string;
+  editable?: boolean;
+  checked?: boolean;
 }
 
 export type ExplorationObservationSource = "native" | "web";
+
+export type ExplorationCheckCondition = "text" | "inputValue" | "checked";
 
 export interface ExplorationObservation {
   observationId: string;
@@ -35,19 +39,31 @@ export interface ExplorationSession {
 
 export interface ExplorationCheckInput {
   selected: boolean;
-  expected: string;
+  expected?: string;
+  expectedChecked?: boolean;
 }
 
 export interface ExplorationCheck {
   observationId: string;
   nodeRef: number;
-  expected: string;
+  condition?: ExplorationCheckCondition;
+  expected: string | boolean;
 }
 
 export interface ExplorationDraft {
   source: string;
   verified: false;
   checkCount: number;
+}
+
+export function explorationNodeCondition(
+  observation: ExplorationObservation,
+  node: ExplorationNode,
+): ExplorationCheckCondition {
+  if (observation.source !== "native") return "text";
+  if (typeof node.checked === "boolean") return "checked";
+  if (node.editable === true) return "inputValue";
+  return "text";
 }
 
 export function parseExplorationSession(raw: unknown): ExplorationSession | undefined {
@@ -73,6 +89,7 @@ export function parseExplorationSession(raw: unknown): ExplorationSession | unde
     if (call.method !== "device.observe" && call.method !== "web.observe") continue;
     if (typeof call.id !== "string" || !call.id.trim() || observationIds.has(call.id)) continue;
     if (!Array.isArray(call.observed)) continue;
+    const native = call.method === "device.observe";
     const nodes: ExplorationNode[] = [];
     for (const rawNode of call.observed) {
       if (!rawNode || typeof rawNode !== "object") continue;
@@ -80,10 +97,15 @@ export function parseExplorationSession(raw: unknown): ExplorationSession | unde
       if (!Number.isInteger(node.ref) || typeof node.id !== "string" || !node.id.trim()) continue;
       const ref = node.ref as number;
       if (ref < 1 || nodes.some(existing => existing.ref === ref)) continue;
+      const editable = native && node.editable === true;
+      const rawChecked = native ? node.checked : undefined;
+      const checked = typeof rawChecked === "boolean" ? rawChecked : undefined;
       nodes.push({
         ref,
         id: node.id,
         ...(typeof node.text === "string" && node.text ? { text: node.text } : {}),
+        ...(editable ? { editable: true } : {}),
+        ...(checked !== undefined ? { checked } : {}),
       });
     }
     observationIds.add(call.id);
@@ -136,7 +158,8 @@ export interface ExplorationChecksController {
   hasUnfilledCheck: boolean;
   selectObservation: (observationId: string) => void;
   setNodeSelected: (observationId: string, nodeRef: number, selected: boolean) => void;
-  setNodeExpected: (observationId: string, nodeRef: number, expected: string) => void;
+  setNodeExpected: (observationId: string, nodeRef: number, expected?: string) => void;
+  setNodeCheckedExpected: (observationId: string, nodeRef: number, expected: boolean) => void;
   clear: () => void;
 }
 
@@ -173,15 +196,25 @@ export function useExplorationChecks(
     : -1;
   const currentObservationId = selectedObservation?.observationId ?? "";
   const nodes = selectedObservation?.nodes ?? [];
-  const draftChecks = observations.flatMap(observation =>
-    observation.nodes.flatMap(node => {
+  const draftChecks: ExplorationCheck[] = [];
+  let selectedChecks = 0;
+  for (const observation of observations) {
+    for (const node of observation.nodes) {
       const input = checkInputs[observation.observationId]?.[node.ref];
-      return input?.selected
-        ? [{ observationId: observation.observationId, nodeRef: node.ref, expected: input.expected }]
-        : [];
-    })
-  );
-  const hasUnfilledCheck = draftChecks.some(check => !check.expected.trim());
+      if (!input?.selected) continue;
+      selectedChecks++;
+      const condition = explorationNodeCondition(observation, node);
+      const expected = condition === "checked" ? input.expectedChecked : input.expected;
+      if (expected === undefined) continue;
+      draftChecks.push({
+        observationId: observation.observationId,
+        nodeRef: node.ref,
+        condition,
+        expected,
+      });
+    }
+  }
+  const hasUnfilledCheck = selectedChecks !== draftChecks.length;
 
   function selectObservation(observationId: string) {
     if (observationId === currentObservationId) return;
@@ -193,30 +226,47 @@ export function useExplorationChecks(
     onChangeRef.current?.();
     setCheckInputs(current => {
       const observation = current[observationId] ?? {};
+      const existing = observation[nodeRef];
+      return {
+        ...current,
+        [observationId]: {
+          ...observation,
+          [nodeRef]: existing ? { ...existing, selected } : { selected },
+        },
+      };
+    });
+  }
+
+  function setNodeExpected(observationId: string, nodeRef: number, expected?: string) {
+    onChangeRef.current?.();
+    setCheckInputs(current => {
+      const observation = current[observationId] ?? {};
+      const existing = observation[nodeRef] ?? { selected: false };
       return {
         ...current,
         [observationId]: {
           ...observation,
           [nodeRef]: {
-            selected,
-            expected: observation[nodeRef]?.expected ?? "",
+            ...existing,
+            expected,
           },
         },
       };
     });
   }
 
-  function setNodeExpected(observationId: string, nodeRef: number, expected: string) {
+  function setNodeCheckedExpected(observationId: string, nodeRef: number, expectedChecked: boolean) {
     onChangeRef.current?.();
     setCheckInputs(current => {
       const observation = current[observationId] ?? {};
+      const existing = observation[nodeRef] ?? { selected: false };
       return {
         ...current,
         [observationId]: {
           ...observation,
           [nodeRef]: {
-            selected: observation[nodeRef]?.selected ?? false,
-            expected,
+            ...existing,
+            expectedChecked,
           },
         },
       };
@@ -238,6 +288,7 @@ export function useExplorationChecks(
     selectObservation,
     setNodeSelected,
     setNodeExpected,
+    setNodeCheckedExpected,
     clear,
   };
 }
@@ -249,9 +300,13 @@ export function ExplorationCheckEditor({
   checks: ExplorationChecksController;
   disabled?: boolean;
 }) {
+  const radioGroupPrefix = useId();
   if (!checks.observations.length) {
     return <p className="case-muted-line">该会话没有可用的观察点，可直接预览已记录动作。</p>;
   }
+  const selectedObservation = checks.observations.find(
+    observation => observation.observationId === checks.selectedObservationId,
+  );
   return (
     <>
       <Field label="检查时点">
@@ -272,7 +327,12 @@ export function ExplorationCheckEditor({
           {checks.nodes.map(node => {
             const input = checks.checkInputs[checks.selectedObservationId]?.[node.ref];
             const selected = input?.selected ?? false;
-            const expected = input?.expected ?? "";
+            const condition = selectedObservation
+              ? explorationNodeCondition(selectedObservation, node)
+              : "text";
+            const expected = input?.expected;
+            const expectedChecked = input?.expectedChecked;
+            const radioName = `${radioGroupPrefix}-${node.ref}`;
             return (
               <div
                 key={node.ref}
@@ -289,32 +349,86 @@ export function ExplorationCheckEditor({
                   <span>节点 #{node.ref}</span>
                   <code>{node.id}</code>
                 </label>
-                {node.text && (
+                {condition !== "inputValue" && node.text && (
                   <small className="case-muted-line" style={{ marginLeft: 24 }}>
                     页面文本 {node.text}
                   </small>
                 )}
-                <Input
-                  size="sm"
-                  value={expected}
-                  disabled={!selected || disabled}
-                  placeholder="手填预期文本"
-                  aria-label={`观察 ${checks.selectedObservationIndex + 1} 节点 ${node.ref} 的检查预期`}
-                  autoComplete="off"
-                  onChange={event => checks.setNodeExpected(checks.selectedObservationId, node.ref, event.target.value)}
-                />
+                {condition !== "checked" && (
+                  <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                    <Input
+                      size="sm"
+                      value={expected ?? ""}
+                      disabled={!selected || disabled || expected === ""}
+                      placeholder={condition === "inputValue" ? "预期输入值" : "预期文本"}
+                      aria-label={`观察 ${checks.selectedObservationIndex + 1} 节点 ${node.ref} 的预期`}
+                      autoComplete="off"
+                      style={{ flex: 1, minWidth: 0 }}
+                      onChange={event => {
+                        const value = event.target.value;
+                        checks.setNodeExpected(
+                          checks.selectedObservationId,
+                          node.ref,
+                          value === "" ? undefined : value,
+                        );
+                      }}
+                    />
+                    <label style={{ display: "flex", alignItems: "center", gap: 6, whiteSpace: "nowrap" }}>
+                      <input
+                        type="checkbox"
+                        checked={expected === ""}
+                        disabled={!selected || disabled}
+                        aria-label={`观察 ${checks.selectedObservationIndex + 1} 节点 ${node.ref} 的预期为空`}
+                        onChange={event => checks.setNodeExpected(
+                          checks.selectedObservationId,
+                          node.ref,
+                          event.target.checked ? "" : undefined,
+                        )}
+                      />
+                      <span>应为空</span>
+                    </label>
+                  </div>
+                )}
+                {condition === "checked" && (
+                  <div
+                    role="radiogroup"
+                    aria-label={`观察 ${checks.selectedObservationIndex + 1} 节点 ${node.ref} 的勾选预期`}
+                    style={{ display: "flex", alignItems: "center", gap: 16, marginLeft: 24 }}
+                  >
+                    <label style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                      <input
+                        type="radio"
+                        name={radioName}
+                        checked={expectedChecked === true}
+                        disabled={!selected || disabled}
+                        onChange={() => checks.setNodeCheckedExpected(checks.selectedObservationId, node.ref, true)}
+                      />
+                      <span>选中</span>
+                    </label>
+                    <label style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                      <input
+                        type="radio"
+                        name={radioName}
+                        checked={expectedChecked === false}
+                        disabled={!selected || disabled}
+                        onChange={() => checks.setNodeCheckedExpected(checks.selectedObservationId, node.ref, false)}
+                      />
+                      <span>未选中</span>
+                    </label>
+                  </div>
+                )}
               </div>
             );
           })}
         </div>
       ) : (
-        <p className="case-muted-line">该观察点没有可检查的文本节点，可切换其他时点或直接预览已记录动作。</p>
+        <p className="case-muted-line">该观察点没有可检查的节点，可切换其他时点或直接预览已记录动作。</p>
       )}
       {checks.draftChecks.length > 0 && (
-        <p className="case-muted-line">已选 {checks.draftChecks.length} 项检查，切换时点会保留。</p>
+        <p className="case-muted-line">已选 {checks.draftChecks.length} 项检查。</p>
       )}
       {checks.hasUnfilledCheck && (
-        <p className="case-warning-text">已选检查需手填预期文本后才能生成预览。</p>
+        <p className="case-warning-text">请为选中的检查项指定预期。</p>
       )}
     </>
   );
@@ -342,7 +456,7 @@ export function ExplorationDraftPreview({
         <Badge tone="muted">未验证</Badge>
         <span className="case-muted-line">{draft.checkCount} 项显式检查</span>
       </div>
-      <p className="case-warning-text">草稿尚未回放验证，检查预期仅来自上方手填内容。</p>
+      <p className="case-warning-text">草稿尚未回放验证，检查预期仅来自上方设置。</p>
       <div style={{ height }}>
         <CodeView value={source} readOnly={!editable} onChange={onChange} ariaLabel={ariaLabel} />
       </div>
@@ -438,8 +552,11 @@ export function useExplorationDraft(): ExplorationDraftController {
     launchFixture?: string,
   ) {
     if (!workspace || !online || !sessionId || active.current) return undefined;
-    if (checks.some(check => !check.expected.trim())) {
-      setError("已选检查需手填预期文本");
+    if (checks.some(check => {
+      if (check.condition === "checked") return typeof check.expected !== "boolean";
+      return typeof check.expected !== "string";
+    })) {
+      setError("请为选中的检查项指定预期");
       return undefined;
     }
     const current = ++visit.current;
@@ -690,7 +807,7 @@ export function AiTaskDrawer({
         : launchFixtureIssue
           ? launchFixtureIssue
           : explorationChecks.hasUnfilledCheck
-            ? "已选检查需手填预期文本"
+            ? "请为选中的检查项指定预期"
             : undefined;
 
   async function startTask() {
@@ -815,7 +932,7 @@ export function AiTaskDrawer({
             >{sessionsLoading ? "读取中…" : "刷新会话"}</Button>
           </div>
           <p className="case-muted-line">
-            原生与网页观察按会话动作顺序排列，默认最后一次观察。节点编号只属于所在时点，切换时会保留其他时点已选检查。预期文本由你手填。
+            原生与网页观察按会话动作顺序排列，默认最后一次观察。节点编号只属于所在时点，切换时点会保留已选检查及预期。
           </p>
           {sessionsError && <p className="case-error-text" role="alert">{sessionsError}</p>}
           {!online && <p className="case-muted-line">引擎未连接，暂不能读取探索会话。</p>}

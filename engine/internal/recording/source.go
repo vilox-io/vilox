@@ -163,6 +163,8 @@ func RenderStep(step Step) (string, error) {
 			return "await expect(" + locator + ", " + literal(id) + ").toBeVisible();", nil
 		case "text":
 			return "await expect(" + locator + ", " + literal(id) + ").toHaveText(" + literal(params["expected"]) + ");", nil
+		case "inputValue":
+			return "await expect(await " + locator + ".inputValue(), " + literal(id) + ").toEqual(" + literal(params["expected"]) + ");", nil
 		case "checked":
 			if params["expected"] == false {
 				return "await expect(" + locator + ", " + literal(id) + ").not.toBeChecked();", nil
@@ -246,6 +248,9 @@ func ApplicationSource(title, appID string, steps []Step, packages ...string) (s
 		case "assert":
 			id, _ := step.Params["obligationId"].(string)
 			requires[id] = "ui"
+			if step.Params["condition"] == "inputValue" {
+				requires[id] = "value"
+			}
 		case "web.assert":
 			id, _ := step.Params["obligationId"].(string)
 			requires[id] = map[string]any{"source": "ui", "sourceStrength": "dom-tree"}

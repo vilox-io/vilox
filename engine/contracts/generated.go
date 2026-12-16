@@ -5,7 +5,7 @@ import "github.com/vilox-io/vilox/sdk/types"
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "74efeba0c93ba2dad9830d14d5b20d62d835661cfe1fc29cb5c4d4adbdc284ba"
+const SchemaHash = "bd9ba36ce8d0ee6f8bab5f2f32b95cb663f9e34ca46a2227e777815788019617"
 const NativeSchemaHash = "370aaf8d048cea119db187945b29c990df95fc15dc24d176c3ce44c0bff677ba"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864

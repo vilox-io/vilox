@@ -21526,7 +21526,7 @@
           },
           "checks": {
             "type": "array",
-            "description": "Author-provided expected text after a recorded observation. observationId is the device.observe call ID. Defaults to the current screen.",
+            "description": "Author-provided expectations at a recorded observation. Defaults to text and the current screen. Native inputValue expects a string and checked expects a boolean.",
             "items": {
               "type": "object",
               "properties": {
@@ -21538,8 +21538,23 @@
                   "type": "integer",
                   "minimum": 1
                 },
+                "condition": {
+                  "type": "string",
+                  "enum": [
+                    "text",
+                    "inputValue",
+                    "checked"
+                  ]
+                },
                 "expected": {
-                  "type": "string"
+                  "oneOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "boolean"
+                    }
+                  ]
                 }
               },
               "required": [
