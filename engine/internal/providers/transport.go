@@ -578,6 +578,11 @@ func Run(ctx context.Context, c Command) ([]byte, error) {
 	// its command slice after Run returns. Public errors never render it.
 	tool, args := c.Tool, append([]string(nil), c.Args...)
 	cmd := exec.CommandContext(ctx, tool, args...)
+	if filepath.Base(tool) == "hdc" {
+		// The client may spawn the shared HDC server. Keep that server out
+		// of the Engine job's process group when launchd cleans up the job.
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	}
 	cmd.Stdin = bytes.NewReader(c.Stdin)
 	var out limitedBuffer
 	out.limit = c.OutputLimit
