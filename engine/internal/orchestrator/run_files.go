@@ -142,6 +142,7 @@ func (o *Orchestrator) StartFiles(ctx context.Context, workspace string, request
 	reproduce := request.RerunOf != "" && mode == "reproduce"
 	collectRoot := w.Root
 	var archivedSnapshot string
+	var imported bool
 	if reproduce {
 		// A reproduce run executes the frozen input of the run it reproduces,
 		// never the live workspace: the archived snapshot is the exact bundle
@@ -158,6 +159,7 @@ func (o *Orchestrator) StartFiles(ctx context.Context, workspace string, request
 		}
 		collectRoot = rundir.InputsWorkspaceRoot(replayRun.Dir())
 		archivedSnapshot = rundir.InputsSnapshotPath(replayRun.Dir())
+		imported = replayRun.Record().SourceRunID != ""
 	}
 	selections, entries, err := resolveRunCases(collectRoot, request.Cases)
 	if err != nil {
@@ -210,6 +212,11 @@ func (o *Orchestrator) StartFiles(ctx context.Context, workspace string, request
 		devices = append(devices, device)
 		if app.Platform == "" {
 			app.Platform = device.Platform
+		}
+	}
+	if imported {
+		if err := validateReplayArtifacts(w.Root, definition, devices); err != nil {
+			return "", err
 		}
 	}
 	commits := request.Commits
