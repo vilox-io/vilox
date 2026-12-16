@@ -20,12 +20,18 @@ interface FirstRunProps {
   onBack?: () => void;
 }
 
-const platforms: Platform[] = ["android", "ios", "harmony"];
+const platformOrder: Platform[] = ["android", "ios", "harmony"];
 const setup: Record<Platform, { start: string; tool: string }> = {
   android: { start: "在 Android Studio 的 Device Manager 启动模拟器", tool: "Android SDK Platform-Tools 中的 adb" },
   ios: { start: "在 Xcode 中打开 Simulator", tool: "Xcode 的 simctl 和 iOS 模拟器运行时" },
   harmony: { start: "在 DevEco Studio 的设备管理器启动模拟器", tool: "HarmonyOS SDK 中的 hdc 和模拟器" },
 };
+
+function configuredPlatforms(apps: Record<string, string> | undefined) {
+  return platformOrder.filter(platform =>
+    apps?.[platform]?.trim() || apps?.[`${platform}:simulator`]?.trim()
+  );
+}
 
 type Selection = { platform: Platform; deviceId?: string; name?: string };
 type Phase = "preparing" | "starting";
@@ -54,7 +60,7 @@ function needsPreparation(device: DeviceView) {
 }
 
 export function FirstRun({ exampleCase, onOpenChat, onCreateWorkspace, onBack }: FirstRunProps) {
-  const { workspace, online, devices, devicesStatus, deviceFailures, refreshDevices, runs, openRun, navigate } = useStudio();
+  const { workspace, workspaceInfo, online, devices, devicesStatus, deviceFailures, refreshDevices, runs, openRun, navigate } = useStudio();
   const [selection, setSelection] = useState<Selection>();
   const [preview, setPreview] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -65,21 +71,32 @@ export function FirstRun({ exampleCase, onOpenChat, onCreateWorkspace, onBack }:
     return () => { mounted.current = false; };
   }, []);
 
-  const simulators = devices.filter(item => item.kind === "simulator");
+  const availablePlatforms = configuredPlatforms(workspaceInfo?.apps);
+  const simulators = devices.filter(item =>
+    item.kind === "simulator" && availablePlatforms.includes(item.platform));
   const activeRuns = runs.filter(run => isRunActive(run.status));
   const lastRun = runs.find(run => run.cases.includes(exampleCase));
   const attentionRun = runs.find(run => run.cases.includes(exampleCase) && runNeedsAttention(run));
-  const candidates = simulators.filter(item => !selection || item.platform === selection.platform);
+  const selectionPlatform = selection && availablePlatforms.includes(selection.platform)
+    ? selection.platform
+    : undefined;
+  const candidates = simulators.filter(item => !selectionPlatform || item.platform === selectionPlatform);
   const idle = candidates.filter(item =>
     available(item) && !activeRuns.some(run => run.devices.includes(item.deviceId)));
   const selected = selection?.deviceId
     ? candidates.find(item => item.deviceId === selection.deviceId)
     : idle.find(item => !needsPreparation(item)) ?? idle.find(item => item.state === "idle") ?? idle[0] ?? candidates[0];
   const physical = simulators.length ? undefined : devices.find(item =>
-    item.kind === "physical" && (!selection || item.platform === selection.platform));
-  const disconnected = selection?.deviceId && !selected ? selection : undefined;
-  const failures = deviceFailures.filter(item => !item.debugTarget && item.source !== "coredevice" && item.source !== "usbmux");
-  const platform = selected?.platform ?? selection?.platform ?? physical?.platform ?? failures[0]?.platform ?? "android";
+    item.kind === "physical"
+    && availablePlatforms.includes(item.platform)
+    && (!selectionPlatform || item.platform === selectionPlatform));
+  const disconnected = selectionPlatform && selection?.deviceId && !selected ? selection : undefined;
+  const failures = deviceFailures.filter(item =>
+    !item.debugTarget
+    && item.source !== "coredevice"
+    && item.source !== "usbmux"
+    && availablePlatforms.includes(item.platform));
+  const platform = selected?.platform ?? selectionPlatform ?? physical?.platform ?? failures[0]?.platform ?? availablePlatforms[0];
   const failure = failures.find(item => item.platform === platform);
   const activeRun = selected && activeRuns.find(run => run.devices.includes(selected.deviceId));
   const canRun = selected && idle.includes(selected);
@@ -91,7 +108,10 @@ export function FirstRun({ exampleCase, onOpenChat, onCreateWorkspace, onBack }:
 
   function choose(value: string) {
     const device = simulators.find(item => item.deviceId === value);
-    setSelection(device ?? { platform: value as Platform });
+    const nextPlatform = availablePlatforms.find(item => item === value);
+    if (device) setSelection(device);
+    else if (nextPlatform) setSelection({ platform: nextPlatform });
+    else return;
     setError("");
   }
 
@@ -112,6 +132,7 @@ export function FirstRun({ exampleCase, onOpenChat, onCreateWorkspace, onBack }:
     if (selected) return needsPreparation(selected)
       ? "Vilox 会在所选模拟器上准备执行器并按需安装 Lab App。"
       : "执行器已就绪。运行时会按需安装 Lab App。";
+    if (!platform) return "当前示例还没有配置平台包名，请先在应用管理中补充。";
     const guide = failure
       ? `${localizeDeviceReason(failure.message || failure.code)}。请检查 ${setup[platform].tool}。`
       : `${setup[platform].start}，然后刷新设备。`;
@@ -201,18 +222,19 @@ export function FirstRun({ exampleCase, onOpenChat, onCreateWorkspace, onBack }:
             <Select
               id="first-run-device"
               aria-describedby="first-run-hint"
-              value={discovering ? "" : deviceId ?? platform}
-              disabled={!online || busy || discovering}
+              value={discovering ? "" : deviceId ?? platform ?? ""}
+              disabled={!online || busy || discovering || !availablePlatforms.length}
               onChange={event => choose(event.target.value)}
             >
               {discovering && <option value="">正在发现设备…</option>}
+              {!discovering && !availablePlatforms.length && <option value="">未配置平台</option>}
               {disconnected && <option value={disconnected.deviceId} disabled>{disconnected.name} · 已断开</option>}
               {simulators.map(item => (
                 <option key={item.deviceId} value={item.deviceId}>
                   {platformLabel(item.platform)} · {deviceName(item)} · {deviceStatus(item).label}
                 </option>
               ))}
-              {platforms.filter(value => !simulators.some(item => item.platform === value)).map(value => (
+              {availablePlatforms.filter(value => !simulators.some(item => item.platform === value)).map(value => (
                 <option key={value} value={value}>{platformLabel(value)} · 未发现模拟器</option>
               ))}
             </Select>

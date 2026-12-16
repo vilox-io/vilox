@@ -42,7 +42,7 @@ vilox --workspace WORKSPACE_ID plugin remove --plugin-id PLUGIN_ID
 
 ### 确认写入
 
-动作声明 `"guard": "confirm"` 后，调用方应先向用户展示工作区、插件版本、动作和输入。用户确认后，在 `plugin.invoke` 的顶层传 `"confirm": true`，并用 `expectedVersion` 指定核对过的插件版本。CLI 投影命令使用独立的 `--confirm` 开关。通过 `context.publish` 发布内容也需要明确确认。
+动作声明 `"guard": "confirm"` 后，调用方应先向用户展示工作区、插件版本、动作和输入。用户确认后，在 `plugin.invoke` 的顶层传 `"confirm": true`，并用 `expectedVersion` 指定核对过的插件版本。CLI 投影命令使用 `--expected-version VERSION --confirm`，放在 `--json` 之前。通过 `context.publish` 发布内容也需要明确确认。
 
 缺少确认时，Engine 在启动插件之前返回 `PLUGIN_ACTION_CONFIRMATION_REQUIRED`。若已切换版本，则返回 `PLUGIN_ACTION_VERSION_CHANGED`，需要重新核对。用例里的 `ctx.plugin.call` 无法批准此类动作。共享本机账号和写入确认各自独立。
 

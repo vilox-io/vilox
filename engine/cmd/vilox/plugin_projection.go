@@ -14,6 +14,7 @@ import (
 )
 
 type projectedAction struct {
+	version   string
 	pluginID  string
 	actionID  string
 	namespace string
@@ -22,10 +23,11 @@ type projectedAction struct {
 }
 
 type pluginProjectionInvocation struct {
-	input    map[string]any
-	deviceID *string
-	appID    *string
-	confirm  bool
+	expectedVersion string
+	input           map[string]any
+	deviceID        *string
+	appID           *string
+	confirm         bool
 }
 
 type pluginActionEntry struct {
@@ -40,6 +42,7 @@ type pluginActionEntry struct {
 }
 
 type pluginListEntry struct {
+	Version string              `json:"version"`
 	ID      string              `json:"id"`
 	Enabled bool                `json:"enabled"`
 	Problem string              `json:"problem"`
@@ -75,6 +78,7 @@ func pluginProjection(args []string, plugins []pluginListEntry) *projectedAction
 			}
 			if match {
 				return &projectedAction{
+					version:   plugin.Version,
 					pluginID:  plugin.ID,
 					actionID:  action.ID,
 					namespace: action.CLI.Namespace,
@@ -91,11 +95,17 @@ func pluginProjection(args []string, plugins []pluginListEntry) *projectedAction
 // top-level device/app selectors, and explicit confirmation. Only --json carries
 // business input.
 func parsePluginProjectionInvocation(projection *projectedAction, args []string, consumed int) (pluginProjectionInvocation, error) {
-	invocation := pluginProjectionInvocation{input: map[string]any{}}
+	invocation := pluginProjectionInvocation{input: map[string]any{}, expectedVersion: projection.version}
 	rest := args[consumed:]
 	for index := 0; index < len(rest); index++ {
 		flag := rest[index]
 		switch flag {
+		case "--expected-version":
+			if index+1 >= len(rest) || rest[index+1] == "" || strings.HasPrefix(rest[index+1], "--") {
+				return invocation, errors.New("INVALID_REQUEST: --expected-version requires the reviewed plugin version")
+			}
+			index++
+			invocation.expectedVersion = rest[index]
 		case "--confirm":
 			if index+1 < len(rest) && !strings.HasPrefix(rest[index+1], "--") {
 				return invocation, fmt.Errorf("INVALID_REQUEST: --confirm does not take a value for %s %s", projection.namespace, projection.action)
@@ -143,7 +153,7 @@ func parsePluginProjectionInvocation(projection *projectedAction, args []string,
 			if strings.HasPrefix(flag, "--confirm=") {
 				return invocation, fmt.Errorf("INVALID_REQUEST: --confirm does not take a value for %s %s", projection.namespace, projection.action)
 			}
-			return invocation, fmt.Errorf("INVALID_REQUEST: unknown arguments for %s %s: %s; use --device-id, --app-id, --confirm, or --json '<object>'", projection.namespace, projection.action, strings.Join(rest, " "))
+			return invocation, fmt.Errorf("INVALID_REQUEST: unknown arguments for %s %s: %s; use --device-id, --app-id, --expected-version, --confirm, or --json '<object>'", projection.namespace, projection.action, strings.Join(rest, " "))
 		}
 	}
 	return invocation, nil
@@ -187,6 +197,9 @@ func pluginProjectionCommand(ctx context.Context, c *client.Client, workspace, a
 	if invocation.appID != nil {
 		params["appId"] = *invocation.appID
 	}
+	if invocation.expectedVersion != "" {
+		params["expectedVersion"] = invocation.expectedVersion
+	}
 	if invocation.confirm {
 		params["confirm"] = true
 	}
@@ -225,7 +238,7 @@ func pluginProjectionHelpLines(query string) []string {
 			}
 			guardHelp := "guard=" + guard
 			if guard == "confirm" {
-				guardHelp += ", requires --confirm"
+				guardHelp += ", requires --confirm, pin with --expected-version " + plugin.Version
 			}
 			lines = append(lines, fmt.Sprintf("vilox %s\n  %s (%s action, %s, plugin %s).\n", command, action.ID, action.Effect, guardHelp, plugin.ID))
 		}

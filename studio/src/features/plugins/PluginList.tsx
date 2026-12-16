@@ -50,14 +50,14 @@ export function PluginRow({
   check,
   onDetail,
   onAction,
-  onUninstall,
+  onRemove,
 }: {
   pkg: MarketPackageView;
   sources: MarketSource[];
   check?: MarketCheckResult;
   onDetail: () => void;
   onAction: (action: MarketAction) => void;
-  onUninstall?: () => void;
+  onRemove?: () => void;
 }) {
   const plugin = pkg.installedPlugin;
   const source = sourceFor(pkg.sourceId, sources);
@@ -65,7 +65,6 @@ export function PluginRow({
   const problem = plugin?.problem?.trim() || checkIssueReason(check);
   const enabled = isEnabledInWorkspace(pkg);
   const primaryAction = primaryPluginAction(pkg, check);
-  const removable = pkg.installed && Boolean(pkg.workspaceSelection);
   return (
     <article
       className={[
@@ -125,18 +124,14 @@ export function PluginRow({
           <PluginActions placement="page" pluginId={plugin.id} />
         )}
         <Button variant="ghost" size="sm" onClick={onDetail}>详情</Button>
-        {removable && (
+        {pkg.installed && onRemove && (
           <Button
             variant="ghost"
             size="sm"
-            onClick={() => onAction("remove")}
+            title="仅从当前工作区移除，磁盘上的共享制品会保留"
+            onClick={onRemove}
           >
-            从工作区移除
-          </Button>
-        )}
-        {pkg.installed && plugin && onUninstall && (
-          <Button variant="ghost" size="sm" onClick={onUninstall}>
-            卸载插件
+            从当前工作区移除
           </Button>
         )}
         {primaryAction && (

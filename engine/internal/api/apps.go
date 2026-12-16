@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/vilox-io/vilox/engine/contracts"
+	"github.com/vilox-io/vilox/engine/internal/agentloop"
 	"github.com/vilox-io/vilox/engine/internal/authority"
 	"github.com/vilox-io/vilox/engine/internal/authz"
 	"github.com/vilox-io/vilox/engine/internal/recording"
@@ -48,7 +49,11 @@ func (s *Server) appOperation(ctx context.Context, _ authz.Principal, r contract
 			AbilityName: str(x, "abilityName"),
 		})
 		if err == nil {
-			recording.Default.Capture(r.WorkspaceID, str(x, "deviceId"), "launch", x)
+			if agentloop.SensitiveLaunchParams(x) {
+				recording.Default.Skip(r.WorkspaceID, str(x, "deviceId"), "launch", "RECORDING_SENSITIVE_INPUT")
+			} else {
+				recording.Default.Capture(r.WorkspaceID, str(x, "deviceId"), "launch", x)
+			}
 		}
 		return result, err
 	case "stop":

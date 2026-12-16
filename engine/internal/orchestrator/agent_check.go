@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 
 	"github.com/vilox-io/vilox/engine/contracts"
 	"github.com/vilox-io/vilox/engine/internal/model"
@@ -77,9 +78,16 @@ func (o *Orchestrator) agentCheck(ctx context.Context, c *cellRun, params map[st
 		notify()
 		return nil
 	}}
-	decision, err := o.Model.Review(ctx, c.workspaceID, c.attemptID, config, refs, goal, &span)
+	var calls []map[string]any
+	reviewCtx := model.WithCallRecorder(ctx, func(record map[string]any) {
+		metadata := maps.Clone(record)
+		delete(metadata, "credentialRef")
+		calls = append(calls, metadata)
+	})
+	decision, err := o.Model.Review(reviewCtx, c.workspaceID, c.attemptID, config, refs, goal, &span)
 	if !span.Started.IsZero() {
 		outcome.Review, outcome.Err = c.cell.FinishReview(span.Started, span.Finished, span.Failed)
+		outcome.Review.ModelCalls = calls
 		notify()
 		if outcome.Err != nil {
 			outcome.Err = errors.Join(err, outcome.Err)

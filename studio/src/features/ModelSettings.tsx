@@ -88,11 +88,6 @@ interface Draft {
   apiKeyEnv: string;
 }
 
-interface RequestScope {
-  online: boolean;
-  workspace: string;
-}
-
 function draftOf(connection?: ModelConnection): Draft {
   return {
     provider: connection?.provider ?? "openai",
@@ -104,8 +99,17 @@ function draftOf(connection?: ModelConnection): Draft {
   };
 }
 
+function sameDraft(left: Draft, right: Draft) {
+  return left.provider === right.provider
+    && left.baseUrl === right.baseUrl
+    && left.model === right.model
+    && left.reasoning === right.reasoning
+    && left.apiKey === right.apiKey
+    && left.apiKeyEnv === right.apiKeyEnv;
+}
+
 export function ModelSettings() {
-  const { online, workspace, workspaceInfo, setError } = useStudio();
+  const { online, workspace, workspaceInfo, setError, subscribeEngineEvents } = useStudio();
   const [settings, setSettings] = useState<ModelSettingsResult | undefined>(undefined);
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState("");
@@ -115,14 +119,25 @@ export function ModelSettings() {
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [assignmentsOpen, setAssignmentsOpen] = useState(false);
   const [removing, setRemoving] = useState<ModelConnection | undefined>(undefined);
-  const scopeRef = useRef<RequestScope>({ online, workspace });
-  if (scopeRef.current.online !== online || scopeRef.current.workspace !== workspace) {
-    scopeRef.current = { online, workspace };
-  }
+  const onlineRef = useRef(online);
+  const workspaceRef = useRef(workspace);
+  const requestSequence = useRef(0);
+  const loadingRef = useRef(false);
+  const busyRef = useRef(false);
+  const editorRef = useRef({
+    creating: false,
+    selectedId: "",
+    draft: draftOf(),
+    connections: [] as ModelConnection[],
+  });
+  onlineRef.current = online;
+  workspaceRef.current = workspace;
 
   const connections = settings?.connections ?? [];
   const bindings = settings?.bindings ?? {};
   const selected = creating ? undefined : connections.find(item => item.connectionId === selectedId);
+  busyRef.current = busy !== "";
+  editorRef.current = { creating, selectedId, draft, connections };
 
   function selectConnection(connection: ModelConnection) {
     setCreating(false);
@@ -136,11 +151,27 @@ export function ModelSettings() {
     setDraft(draftOf());
   }
 
-  function applyResult(result: ModelSettingsResult, preferId?: string, preserveSelection = true) {
+  function applyResult(
+    result: ModelSettingsResult,
+    preferId?: string,
+    preserveSelection = true,
+    preserveDraft = false,
+  ) {
+    const editor = editorRef.current;
+    const editorConnection = editor.selectedId
+      ? editor.connections.find(item => item.connectionId === editor.selectedId)
+      : undefined;
+    const keepDraft = preserveSelection
+      && preserveDraft
+      && (
+        editor.creating
+        || (Boolean(editorConnection) && !sameDraft(editor.draft, draftOf(editorConnection)))
+      );
     setSettings(result);
+    if (keepDraft) return;
     const prefer = preferId ? result.connections.find(item => item.connectionId === preferId) : undefined;
-    const current = preserveSelection && selectedId
-      ? result.connections.find(item => item.connectionId === selectedId)
+    const current = preserveSelection && editor.selectedId
+      ? result.connections.find(item => item.connectionId === editor.selectedId)
       : undefined;
     const bound = result.connections.find(item => item.connectionId === result.bindings.generate);
     const next = prefer ?? current ?? bound ?? result.connections[0];
@@ -155,26 +186,57 @@ export function ModelSettings() {
     }
   }
 
-  async function read(preserveSelection = true) {
-    if (!online || !workspace) return;
-    const scope = scopeRef.current;
-    setLoading(true);
-    setError("");
+  async function read(preserveSelection = true, background = false) {
+    const requestedWorkspace = workspace;
+    const requestedOnline = online;
+    if (
+      !requestedOnline
+      || !requestedWorkspace
+      || !onlineRef.current
+      || workspaceRef.current !== requestedWorkspace
+    ) return;
+    const requestId = ++requestSequence.current;
+    const showsLoading = !background || loadingRef.current;
+    if (!background) {
+      loadingRef.current = true;
+      setLoading(true);
+      setError("");
+    }
     try {
-      const result = await call("model.get", workspace, {}) as ModelSettingsResult;
-      if (scopeRef.current !== scope) return;
-      applyResult(result, undefined, preserveSelection);
+      const result = await call("model.get", requestedWorkspace, {}) as ModelSettingsResult;
+      if (
+        requestId !== requestSequence.current
+        || !onlineRef.current
+        || workspaceRef.current !== requestedWorkspace
+      ) return;
+      applyResult(result, undefined, preserveSelection, true);
     } catch (reason) {
-      if (scopeRef.current !== scope) return;
+      if (
+        requestId !== requestSequence.current
+        || !onlineRef.current
+        || workspaceRef.current !== requestedWorkspace
+      ) return;
       setError(messageOf(reason));
     } finally {
-      if (scopeRef.current === scope) setLoading(false);
+      if (
+        showsLoading
+        && requestId === requestSequence.current
+        && onlineRef.current
+        && workspaceRef.current === requestedWorkspace
+      ) {
+        loadingRef.current = false;
+        setLoading(false);
+      }
     }
   }
 
   useEffect(() => {
-    scopeRef.current = { online, workspace };
-    const scope = scopeRef.current;
+    requestSequence.current++;
+    onlineRef.current = online;
+    workspaceRef.current = workspace;
+    loadingRef.current = false;
+    busyRef.current = false;
+    editorRef.current = { creating: false, selectedId: "", draft: draftOf(), connections: [] };
     setSettings(undefined);
     setLoading(false);
     setBusy("");
@@ -186,17 +248,24 @@ export function ModelSettings() {
     setRemoving(undefined);
     setError("");
     if (online && workspace) void read(false);
-    return () => {
-      if (scopeRef.current === scope) {
-        scopeRef.current = { online: scope.online, workspace: scope.workspace };
-      }
-    };
   }, [online, workspace]);
+
+  useEffect(() => {
+    if (!online || !workspace) return;
+    const unsubscribe = subscribeEngineEvents(event => {
+      if (event.kind !== "model.settings_changed") return;
+      if (event.workspaceId !== workspace || workspaceRef.current !== workspace) return;
+      if (busyRef.current) return;
+      void read(true, true);
+    });
+    return unsubscribe;
+  }, [online, workspace, subscribeEngineEvents]);
 
   async function save() {
     if (!workspace) return;
     if (!creating && !selected) return;
-    const scope = scopeRef.current;
+    const requestedWorkspace = workspace;
+    const requestId = ++requestSequence.current;
     const wasCreating = creating;
     const selectedConnectionId = selected?.connectionId;
     const previousConnectionIds = new Set(connections.map(item => item.connectionId));
@@ -219,8 +288,12 @@ export function ModelSettings() {
       } else if (draft.apiKeyEnv.trim()) {
         params.apiKeyEnv = draft.apiKeyEnv.trim();
       }
-      const result = await call("model.set", workspace, params) as ModelSettingsResult;
-      if (scopeRef.current !== scope) return;
+      const result = await call("model.set", requestedWorkspace, params) as ModelSettingsResult;
+      if (
+        requestId !== requestSequence.current
+        || !onlineRef.current
+        || workspaceRef.current !== requestedWorkspace
+      ) return;
       if (wasCreating) {
         const created = result.connections.find(item => !previousConnectionIds.has(item.connectionId));
         applyResult(result, created?.connectionId);
@@ -230,56 +303,78 @@ export function ModelSettings() {
         toast("模型设置已保存", "ok");
       }
     } catch (reason) {
-      if (scopeRef.current !== scope) return;
+      if (
+        requestId !== requestSequence.current
+        || !onlineRef.current
+        || workspaceRef.current !== requestedWorkspace
+      ) return;
       setError(messageOf(reason));
     } finally {
-      if (scopeRef.current === scope) setBusy("");
+      if (onlineRef.current && workspaceRef.current === requestedWorkspace) setBusy("");
     }
   }
 
   async function bind(capability: ModelCapability, connectionId: string) {
     if (!workspace) return;
     if (capability === "generate" && !connectionId) return;
-    const scope = scopeRef.current;
+    const requestedWorkspace = workspace;
+    const requestId = ++requestSequence.current;
     const meta = CAPABILITIES[capability];
     setBusy("bind:" + capability + ":" + connectionId);
     setError("");
     try {
-      const result = await call("model.set", workspace, {
+      const result = await call("model.set", requestedWorkspace, {
         [meta.field]: connectionId,
       }) as ModelSettingsResult;
-      if (scopeRef.current !== scope) return;
+      if (
+        requestId !== requestSequence.current
+        || !onlineRef.current
+        || workspaceRef.current !== requestedWorkspace
+      ) return;
       setSettings(result);
       toast(connectionId ? meta.toast : (meta.followToast ?? meta.toast), "ok");
     } catch (reason) {
-      if (scopeRef.current !== scope) return;
+      if (
+        requestId !== requestSequence.current
+        || !onlineRef.current
+        || workspaceRef.current !== requestedWorkspace
+      ) return;
       setError(codeOf(reason) === "MODEL_CAPABILITY_BINDING_INVALID"
         ? "该连接不支持这个模型用途：" + messageOf(reason)
         : messageOf(reason));
     } finally {
-      if (scopeRef.current === scope) setBusy("");
+      if (onlineRef.current && workspaceRef.current === requestedWorkspace) setBusy("");
     }
   }
 
   async function removeConnection(connection: ModelConnection) {
     if (!workspace) return;
-    const scope = scopeRef.current;
+    const requestedWorkspace = workspace;
+    const requestId = ++requestSequence.current;
     setBusy("remove:" + connection.connectionId);
     setError("");
     try {
-      const result = await call("model.set", workspace, {
+      const result = await call("model.set", requestedWorkspace, {
         connectionId: connection.connectionId,
         removeConnection: true,
       }) as ModelSettingsResult;
-      if (scopeRef.current !== scope) return;
+      if (
+        requestId !== requestSequence.current
+        || !onlineRef.current
+        || workspaceRef.current !== requestedWorkspace
+      ) return;
       setRemoving(undefined);
       applyResult(result);
       toast("连接已删除", "ok");
     } catch (reason) {
-      if (scopeRef.current !== scope) return;
+      if (
+        requestId !== requestSequence.current
+        || !onlineRef.current
+        || workspaceRef.current !== requestedWorkspace
+      ) return;
       setError(messageOf(reason));
     } finally {
-      if (scopeRef.current === scope) setBusy("");
+      if (onlineRef.current && workspaceRef.current === requestedWorkspace) setBusy("");
     }
   }
 

@@ -134,6 +134,10 @@ export function friendlyError(reason: unknown, fallback: string) {
   const code = errorCode(reason);
   const raw = rawMessage(reason).trim();
   const text = `${code} ${raw}`;
+  if (text.includes("EXAMPLE_MANIFEST_UNAVAILABLE")) return "无法读取 example.json，请填写包含该文件的解压目录。";
+  if (/EXAMPLE_MANIFEST_INVALID|EXAMPLE_WORKSPACE_INCOMPLETE|EXAMPLE_FILE_TYPE_INVALID|CASE_PATH_INVALID/.test(text)) {
+    return "示例配置无效或文件不完整，请重新解压对应平台的示例包。";
+  }
   if (text.includes("WORKSPACE_NAME_REQUIRED")) return "请填写工作区名称。";
   if (text.includes("APPLICATION_ID_INVALID")) {
     return "应用标识格式无效，请使用小写字母、数字、点、短横线或下划线，并以字母或数字开头。";

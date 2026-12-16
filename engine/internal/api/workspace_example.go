@@ -29,32 +29,8 @@ func ensureExampleWorkspace(ctx context.Context, db *store.Store, payloadDir str
 		return false, err
 	}
 	defer source.Close()
-	raw, err := source.ReadFile("example.json")
+	example, err := readExample(source)
 	if err != nil {
-		return false, err
-	}
-	var example struct {
-		Name string            `json:"name"`
-		Case string            `json:"case"`
-		Apps map[string]string `json:"apps"`
-	}
-	if err := contracts.DecodeJSON(raw, &example); err != nil {
-		return false, err
-	}
-	casePath, err := orchestrator.NormalizeCasePath(source.Name(), example.Case)
-	if err != nil || casePath != example.Case || !strings.HasPrefix(casePath, "cases/") {
-		return false, errors.New("CASE_PATH_INVALID")
-	}
-	example.Name = strings.TrimSpace(example.Name)
-	if example.Name == "" {
-		return false, errors.New("WORKSPACE_NAME_REQUIRED")
-	}
-	for _, platform := range []string{"android", "ios", "harmony"} {
-		if !providers.ValidAppID(example.Apps[platform]) {
-			return false, fmt.Errorf("APP_ID_INVALID: %s", platform)
-		}
-	}
-	if err := validateExampleFiles(source.FS(), casePath); err != nil {
 		return false, err
 	}
 	// The bundled example is managed: the Engine copied its files into the
@@ -72,15 +48,47 @@ func ensureExampleWorkspace(ctx context.Context, db *store.Store, payloadDir str
 		resolved, err = filepath.EvalSymlinks(root)
 		if err == nil {
 			_, err = putWorkspace(ctx, db, map[string]any{
-				"name": example.Name,
-				"apps": example.Apps,
-			}, resolved, true, casePath)
+				"name":  example.Name,
+				"apps":  example.Apps,
+				"appId": "lab",
+			}, resolved, true, example.Case)
 		}
 	}
 	if err != nil {
 		return false, errors.Join(err, os.RemoveAll(root))
 	}
 	return true, nil
+}
+
+type exampleManifest struct {
+	Name string            `json:"name"`
+	Case string            `json:"case"`
+	Apps map[string]string `json:"apps"`
+}
+
+func readExample(source *os.Root) (exampleManifest, error) {
+	var example exampleManifest
+	raw, err := source.ReadFile("example.json")
+	if err != nil {
+		return example, fmt.Errorf("EXAMPLE_MANIFEST_UNAVAILABLE: %w", err)
+	}
+	if err := contracts.DecodeJSON(raw, &example); err != nil {
+		return example, fmt.Errorf("EXAMPLE_MANIFEST_INVALID: %w", err)
+	}
+	casePath, err := orchestrator.NormalizeCasePath(source.Name(), example.Case)
+	if err != nil || casePath != example.Case || !strings.HasPrefix(casePath, "cases/") {
+		return example, errors.New("CASE_PATH_INVALID")
+	}
+	example.Name = strings.TrimSpace(example.Name)
+	if example.Name == "" || len(example.Apps) == 0 {
+		return example, errors.New("EXAMPLE_WORKSPACE_INCOMPLETE")
+	}
+	for platform, app := range example.Apps {
+		if (platform != "android" && platform != "ios" && platform != "harmony") || !providers.ValidAppID(app) {
+			return example, fmt.Errorf("APP_ID_INVALID: %s", platform)
+		}
+	}
+	return example, validateExampleFiles(source.FS(), casePath)
 }
 
 func validateExampleFiles(source fs.FS, casePath string) error {

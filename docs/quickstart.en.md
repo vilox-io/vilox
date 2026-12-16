@@ -47,11 +47,12 @@ After starting a simulator, run `vilox device list` and verify that its `kind` i
 
 ## Run the example
 
-Download the `android`, `ios`, or `harmony` archive for your simulator from [Lab releases](https://github.com/vilox-io/vilox-lab/releases/latest). Extract it where you want to keep the project. Run these commands in the directory containing `example.json`.
+Open the workspace menu in Studio and select **新建工作区 → Lab 示例**. Download the archive for your simulator, extract it, and paste the path to the directory containing `example.json`. Create the workspace, select a matching simulator and click **运行示例**.
+
+Alternatively, run these commands from the extracted directory.
 
 ```sh
-vilox workspace create --root "$PWD" --name Lab --app-id lab \
-  --apps "$(python3 -c 'import json; print(json.dumps(json.load(open("example.json"))["apps"]))')"
+vilox workspace create --root "$PWD" --example true
 vilox web open
 ```
 

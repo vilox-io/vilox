@@ -25,6 +25,10 @@ import {
   Toaster,
 } from "./ui";
 
+type WorkspaceCreateMode = "managed" | "directory" | "example";
+
+const LAB_EXAMPLE_RELEASE_URL = "https://github.com/vilox-io/vilox-lab/releases/latest";
+
 function lastPathSegment(path: string) {
   return path.replace(/[\\/]+$/, "").split(/[\\/]/).pop() ?? "";
 }
@@ -129,7 +133,7 @@ function StudioShell() {
   );
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState("");
-  const [createMode, setCreateMode] = useState<"managed" | "directory">("managed");
+  const [createMode, setCreateMode] = useState<WorkspaceCreateMode>("managed");
   const [root, setRoot] = useState("");
 
   useEffect(() => {
@@ -147,6 +151,7 @@ function StudioShell() {
   }, []);
 
   function openCreate() {
+    studio.setError("");
     setName("");
     setCreateMode("managed");
     setRoot("");
@@ -249,7 +254,7 @@ function StudioShell() {
                   </button>
                 </div>
               )}
-              {studio.error && (
+              {studio.error && !creating && (
                 <div className="error-banner" role="alert">
                   <span>{studio.error}</span>
                   <button aria-label="关闭错误" onClick={() => studio.setError("")}>
@@ -266,10 +271,10 @@ function StudioShell() {
       <Dialog
         open={creating}
         title="新建工作区"
-        onClose={() => setCreating(false)}
+        onClose={() => { studio.setError(""); setCreating(false); }}
         footer={
           <>
-            <Button variant="secondary" onClick={() => setCreating(false)}>取消</Button>
+            <Button variant="secondary" onClick={() => { studio.setError(""); setCreating(false); }}>取消</Button>
             <Button
               variant="primary"
               type="submit"
@@ -280,8 +285,8 @@ function StudioShell() {
                   ? "正在创建工作区"
                   : createMode === "managed" && !name.trim()
                     ? "请填写名称"
-                    : createMode === "directory" && !root.trim()
-                      ? "请选择目录"
+                    : createMode !== "managed" && !root.trim()
+                      ? createMode === "example" ? "请填写解压目录" : "请选择目录"
                       : undefined}
             >
               创建工作区
@@ -298,54 +303,102 @@ function StudioShell() {
             if (studio.busy) return;
             if (createMode === "managed") {
               if (!workspaceName) return;
-              void studio.createWorkspace(workspaceName).then(value => {
+              void studio.createWorkspace({ name: workspaceName }).then(value => {
                 if (!value) return;
                 setCreating(false);
                 studio.navigate("settings", { settingsTab: "workspace", workspaceId: value.workspaceId });
               });
               return;
             }
+            const trimmedRoot = root.trim();
+            if (!trimmedRoot) return;
+            if (createMode === "example") {
+              void studio.createWorkspace({
+                name: workspaceName || undefined,
+                root: trimmedRoot,
+                example: true,
+              }).then(value => {
+                if (!value) return;
+                setCreating(false);
+                studio.navigate("overview", { workspaceId: value.workspaceId });
+              });
+              return;
+            }
             const fallbackName = lastPathSegment(root);
-            if (!root.trim()) return;
-            void studio.createWorkspace(workspaceName || fallbackName, root.trim()).then(value => {
+            void studio.createWorkspace({ name: workspaceName || fallbackName, root: trimmedRoot }).then(value => {
               if (!value) return;
               setCreating(false);
               studio.navigate("settings", { settingsTab: "workspace", workspaceId: value.workspaceId });
             });
           }}
         >
-          <Field label="位置" hint="托管由 Vilox 建目录，可随时整个删除；已有项目只登记目录，不移动也不接管文件。">
+          <Field
+            label="创建方式"
+            hint={createMode === "managed"
+              ? "由 Vilox 创建目录，移除工作区时可选择删除目录。"
+              : createMode === "directory" ? "登记现有项目，文件保留在原目录。" : undefined}
+          >
             <SegmentedControl
               ariaLabel="工作区位置"
               items={[
                 { id: "managed", label: "托管工作区" },
                 { id: "directory", label: "已有目录" },
+                { id: "example", label: "Lab 示例" },
               ]}
               value={createMode}
-              onChange={id => setCreateMode(id as "managed" | "directory")}
+              onChange={id => {
+                studio.setError("");
+                setCreateMode(id as WorkspaceCreateMode);
+              }}
             />
           </Field>
-          <Field label="名称" hint="显示在侧栏的工作区切换里。">
+          {createMode === "example" && (
+            <div className="ui-field">
+              <span className="ui-field-hint">
+                按模拟器平台
+                <a
+                  href={LAB_EXAMPLE_RELEASE_URL}
+                  target="_blank"
+                  rel="noreferrer"
+                >下载 Lab 示例</a>，解压后粘贴含有 example.json 的目录路径。
+              </span>
+            </div>
+          )}
+          <Field
+            label="名称"
+            hint={createMode === "example"
+              ? "可选，显示在侧栏的工作区切换里。"
+              : "显示在侧栏的工作区切换里。"}
+          >
             <Input
               value={name}
               onChange={event => setName(event.target.value)}
-              placeholder={createMode === "directory" ? lastPathSegment(root) || "例如：我的项目" : "例如：我的项目"}
+              placeholder={createMode === "example"
+                ? "可选，例如：Lab 示例"
+                : createMode === "directory" ? lastPathSegment(root) || "例如：我的项目" : "例如：我的项目"}
               autoFocus
             />
           </Field>
-          {createMode === "directory" && (
+          {createMode !== "managed" && (
             <div className="ui-field settings-path-field">
-              <label className="ui-field-label" htmlFor="workspace-root">目录</label>
+              <label className="ui-field-label" htmlFor="workspace-root">
+                {createMode === "example" ? "解压目录" : "目录"}
+              </label>
               <span className="settings-path-row">
                 <Input
                   id="workspace-root"
                   value={root}
                   onChange={event => setRoot(event.target.value)}
-                  placeholder="/Users/you/project"
+                  placeholder={createMode === "example" ? "/Users/you/Downloads/vilox-lab" : "/Users/you/project"}
                 />
               </span>
-              <span className="ui-field-hint">用例、Mock 和运行记录都保存在这个目录。</span>
+              {createMode === "directory" && (
+                <span className="ui-field-hint">用例、Mock 和运行记录都保存在这个目录。</span>
+              )}
             </div>
+          )}
+          {studio.error && (
+            <p role="alert" className="case-error-text">{studio.error}</p>
           )}
         </form>
       </Dialog>

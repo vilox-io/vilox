@@ -443,13 +443,7 @@ func (g *Gateway) Start(ctx context.Context, workspace, capability string) (Conf
 	if err != nil {
 		return Config{}, err
 	}
-	id, _ := ctx.Value(mainConnectionKey{}).(string)
-	if id == "" {
-		id = settings.Bindings[GenerateCapability]
-	}
-	if dedicated := settings.Bindings[capability]; capability != GenerateCapability && dedicated != "" {
-		id = dedicated
-	}
+	id := settings.ConnectionID(ctx, capability)
 	for _, connection := range settings.Connections {
 		if id != "" && connection.ConnectionID == id {
 			if !supports(connection.Protocol, capability) {
@@ -459,4 +453,16 @@ func (g *Gateway) Start(ctx context.Context, workspace, capability string) (Conf
 		}
 	}
 	return Config{}, errors.New("MODEL_CAPABILITY_NOT_CONFIGURED")
+}
+
+// ConnectionID resolves the workspace role with the current session override.
+func (settings Settings) ConnectionID(ctx context.Context, capability string) string {
+	id, _ := ctx.Value(mainConnectionKey{}).(string)
+	if id == "" {
+		id = settings.Bindings[GenerateCapability]
+	}
+	if dedicated := settings.Bindings[capability]; capability != GenerateCapability && dedicated != "" {
+		id = dedicated
+	}
+	return id
 }

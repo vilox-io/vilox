@@ -18236,6 +18236,10 @@
       "params": {
         "type": "object",
         "properties": {
+          "example": {
+            "type": "boolean",
+            "description": "Register a downloaded Lab example from root using its example.json and platform mappings."
+          },
           "applications": {
             "type": "array",
             "items": {
@@ -20407,6 +20411,11 @@
       "params": {
         "type": "object",
         "properties": {
+          "expectedVersion": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Reject execution if the workspace has switched away from the reviewed plugin version."
+          },
           "confirm": {
             "type": "boolean",
             "description": "Explicit confirmation for this invocation after reviewing the destination and input. Omission does not authorize a guarded write."

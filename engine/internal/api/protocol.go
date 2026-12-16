@@ -54,7 +54,7 @@ func (s *Server) contextOperation(ctx context.Context, r contracts.APIRequest) (
 		}
 		return value, nil
 	case "context.publish":
-		url, err := s.Protocol.Publish(ctx, r.WorkspaceID, str(x, "pluginId"), protocolsource.PublishInput{Title: str(x, "title"), Body: str(x, "body"), Source: str(x, "source"), Ref: str(x, "ref"), Tags: stringsParam(x, "tags")}, boolean(x, "confirm"))
+		url, err := s.Protocol.Publish(ctx, r.WorkspaceID, str(x, "pluginId"), protocolsource.PublishInput{Title: str(x, "title"), Body: str(x, "body"), Source: str(x, "source"), Ref: str(x, "ref"), Tags: stringsParam(x, "tags")}, boolean(x, "confirm"), str(x, "expectedVersion"))
 		if err != nil {
 			return nil, err
 		}

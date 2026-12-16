@@ -357,7 +357,7 @@ export function PluginCenter() {
     setPlanDraft(null);
     toast(
       action === "remove"
-        ? "已解除当前工作区的插件选择"
+        ? "已从当前工作区移除插件"
         : action === "upgrade"
           ? "插件已在当前工作区更新"
           : pkg.installed
@@ -436,6 +436,15 @@ export function PluginCenter() {
     uninstallSeq.current++;
     setDetailKey("");
     setUninstallDraft({ pkg, busy: false, error: "" });
+  }
+
+  function openRemove(pkg: MarketPackageView) {
+    const selection = pkg.workspaceSelection?.entry;
+    if (selection && selection.sourceId !== "local") {
+      openPlan(pkg, "remove");
+      return;
+    }
+    openUninstall(pkg);
   }
 
   function closeUninstall() {
@@ -560,7 +569,7 @@ export function PluginCenter() {
               setDetailKey(marketPackageKey(pkg.sourceId, pkg.id))
             }
             onAction={openPlan}
-            onUninstall={openUninstall}
+            onRemove={openRemove}
             onOpenSources={() =>
               navigate("extensions", { extensionTab: "sources" })
             }
@@ -585,8 +594,8 @@ export function PluginCenter() {
         onAction={(action) => {
           if (detail) openPlan(detail, action);
         }}
-        onUninstall={() => {
-          if (detail) openUninstall(detail);
+        onRemove={() => {
+          if (detail) openRemove(detail);
         }}
         onToggle={() => {
           if (detail) void togglePlugin(detail);

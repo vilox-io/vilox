@@ -65,6 +65,7 @@ func (g *Gateway) Review(ctx context.Context, workspace, owner string, c Config,
 	if !supports(c.Protocol, GenerateCapability) {
 		return nil, errors.New("MODEL_GENERATION_PROTOCOL_REQUIRED")
 	}
+	ctx = context.WithValue(ctx, capabilityKey{}, VisionCapability)
 	images := []string{}
 	evidenceRefs := make([]string, 0, len(refs))
 	content := []map[string]any{{"kind": "goal", "text": goal}}

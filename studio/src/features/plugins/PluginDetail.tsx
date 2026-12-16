@@ -76,7 +76,7 @@ export interface PluginDetailProps {
   toggling?: boolean;
   onClose: () => void;
   onAction: (action: MarketAction) => void;
-  onUninstall: () => void;
+  onRemove: () => void;
   onToggle: () => void;
   onRefresh: () => void;
   onOpenSources: () => void;
@@ -94,7 +94,7 @@ export function PluginDetail({
   toggling = false,
   onClose,
   onAction,
-  onUninstall,
+  onRemove,
   onToggle,
   onRefresh,
   onOpenSources,
@@ -304,16 +304,12 @@ export function PluginDetail({
             </Button>
           )}
           {plugin && (
-            <Button variant="danger" onClick={onUninstall}>
-              从当前工作区移除
-            </Button>
-          )}
-          {pkg.workspaceSelection && hasWorkspace && (
             <Button
-              variant="secondary"
-              onClick={() => onAction("remove")}
+              variant="danger"
+              title="仅从当前工作区移除，磁盘上的共享制品会保留"
+              onClick={onRemove}
             >
-              解除目录选择
+              从当前工作区移除
             </Button>
           )}
           {primaryAction && (
@@ -381,6 +377,11 @@ export function PluginDetail({
             </Fragment>
           ))}
         </dl>
+        {plugin && (
+          <p className="catalog-muted">
+            从当前工作区移除只解除当前工作区的插件选择，磁盘上的共享制品会保留，其他工作区不受影响。
+          </p>
+        )}
 
         <DetailSection title="适用平台与制品">
           {pkg.variants.length ? (

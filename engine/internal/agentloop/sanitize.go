@@ -94,6 +94,56 @@ func sensitiveQueryKey(key string) bool {
 	return strings.HasSuffix(name, "accesskeyid")
 }
 
+func sensitiveText(value string) bool {
+	return strings.Contains(value, redactedValue) || redactSensitiveText(value) != value
+}
+
+func sensitiveValue(value any, keySensitive func(string) bool) bool {
+	switch typed := value.(type) {
+	case map[string]any:
+		for key, item := range typed {
+			if keySensitive(key) {
+				return true
+			}
+			lower := strings.ToLower(key)
+			if (lower == "protected" || lower == "sensitive" || lower == "secure") && item == true {
+				return true
+			}
+			if lower == "inputprotection" && strings.EqualFold(stringValue(item), "protected") {
+				return true
+			}
+			if sensitiveValue(item, keySensitive) {
+				return true
+			}
+		}
+	case map[string]string:
+		for key, item := range typed {
+			if keySensitive(key) || sensitiveText(item) {
+				return true
+			}
+		}
+	case []any:
+		for _, item := range typed {
+			if sensitiveValue(item, keySensitive) {
+				return true
+			}
+		}
+	case string:
+		return sensitiveText(typed)
+	}
+	return false
+}
+
+func draftSensitive(value any) bool {
+	return sensitiveValue(value, sensitiveKey)
+}
+
+// SensitiveLaunchParams reports whether launch parameters contain sensitive
+// query keys, URLs, or previously redacted values that cannot be replayed.
+func SensitiveLaunchParams(value any) bool {
+	return sensitiveValue(value, sensitiveQueryKey)
+}
+
 func getField(fields map[string]any, normalized string) (any, bool) {
 	for key, value := range fields {
 		if normalizeKey(key) == normalized {
@@ -358,7 +408,7 @@ func sanitizeMap(fields map[string]any, depth int) any {
 				continue
 			}
 		}
-		if name == "query" || name == "querycontains" {
+		if name == "arguments" || name == "query" || name == "querycontains" {
 			out[key] = sanitizeEntries(item, depth+1, sensitiveQueryKey)
 			continue
 		}

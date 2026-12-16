@@ -10,6 +10,7 @@ import {
   type ReactNode,
 } from "react";
 import { call, runUpdatedCell, StudioError, subscribe, type EngineEvent } from "./bridge";
+import { friendlyError } from "./features/workspace-management/app-management";
 import { createNavigation, routeTarget, type NavigateParams, type Page, type RouteTarget } from "./navigation";
 import type {
   ConnectionState,
@@ -34,7 +35,7 @@ export interface StudioController {
   workspace: string;
   workspaceInfo?: WorkspaceView;
   chooseWorkspace: (workspaceId: string) => void;
-  createWorkspace: (name: string, root?: string) => Promise<WorkspaceView | undefined>;
+  createWorkspace: (input: { name?: string; root?: string; example?: boolean }) => Promise<WorkspaceView | undefined>;
   refreshWorkspaces: () => Promise<void>;
 
   devices: DeviceView[];
@@ -313,11 +314,15 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     navigation.selectWorkspace(workspaceId);
   }, [navigation]);
 
-  const createWorkspace = useCallback(async (name: string, root?: string) => {
+  const createWorkspace = useCallback(async (input: { name?: string; root?: string; example?: boolean }) => {
     setBusy(true);
     setError("");
     try {
-      const value = await call("workspace.create", "", { name, root });
+      const params: { name?: string; root?: string; example?: boolean } = {};
+      if (input.name !== undefined) params.name = input.name;
+      if (input.root !== undefined) params.root = input.root;
+      if (input.example) params.example = true;
+      const value = await call("workspace.create", "", params);
       const values = await call("workspace.list", "", {}) as WorkspaceView[];
       workspacesRef.current = values;
       setWorkspaces(values);
@@ -329,7 +334,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       toast("工作区已创建", "ok");
       return value;
     } catch (reason) {
-      setError(messageOf(reason));
+      setError(friendlyError(reason, "工作区创建失败，请检查目录。"));
       return undefined;
     } finally {
       setBusy(false);

@@ -44,7 +44,7 @@ func (s *Service) Create(ctx context.Context, workspace string, params map[strin
 	if startApp && !liveOnly {
 		return Session{}, errors.New("AGENT_LIVE_TARGET_REQUIRED")
 	}
-	if startApp && draftSensitive(launch) {
+	if startApp && SensitiveLaunchParams(launch) {
 		return Session{}, errors.New("AGENT_LAUNCH_SENSITIVE_INPUT")
 	}
 	if liveOnly {
@@ -321,7 +321,11 @@ func (s *Service) step(ctx context.Context, workspace, id string) (Session, erro
 	if session.LiveOnly {
 		instructions = livePrompt
 	}
-	output, err := respond(session.recordCalls(ctx), workspace, session.ID, instructions+"\n"+webToolPrompt, loopPrompt(session))
+	var modelInfo *promptModelInfo
+	if !session.LiveOnly {
+		modelInfo = s.promptModelInfo(ctx, workspace, session)
+	}
+	output, err := respond(s.recordCalls(ctx, &session, session.Step+1, ""), workspace, session.ID, instructions+"\n"+webToolPrompt, loopPrompt(session, modelInfo))
 	if ctx.Err() != nil {
 		return Session{}, ctx.Err()
 	}
@@ -466,6 +470,13 @@ func (s *Service) performTool(ctx context.Context, session Session, reply Action
 			return s.invalidReply(ctx, session, reply.Params, err)
 		}
 	}
+	if method == "app.launch" && SensitiveLaunchParams(params) {
+		session.Status = StatusFailed
+		session.Error = "AGENT_LAUNCH_SENSITIVE_INPUT"
+		s.appendMessage(&session, MessageSystem, "启动参数包含敏感信息，已拒绝执行。", map[string]any{"method": method})
+		_ = s.put(ctx, &session, "agent.session.failed", map[string]any{"error": session.Error, "method": method})
+		return session, errors.New(session.Error)
+	}
 	if strings.HasPrefix(method, "web.") {
 		webParams, err := session.webParams(method, params)
 		if err != nil {
@@ -587,9 +598,19 @@ func (s *Service) executeApproved(ctx context.Context, session Session, pending 
 	return s.executeTool(ctx, session, pending.Method, params)
 }
 
-func (session *Session) recordCalls(ctx context.Context) context.Context {
+func (s *Service) recordCalls(ctx context.Context, session *Session, step int, toolCallID string) context.Context {
 	return model.WithCallRecorder(ctx, func(record map[string]any) {
+		record["turn"] = session.Turn
+		record["step"] = step
+		if toolCallID != "" {
+			record["toolCallId"] = toolCallID
+		}
 		session.ModelCalls = append(session.ModelCalls, record)
+		// A cancelled turn reloads the stored session when releasing the
+		// activity. Other turns persist their usage with the next state.
+		if ctx.Err() != nil {
+			_ = s.put(context.WithoutCancel(ctx), session, "agent.session.updated", nil)
+		}
 	})
 }
 
@@ -639,7 +660,7 @@ func (s *Service) executeTool(ctx context.Context, session Session, method strin
 	if web && err == nil {
 		result, err = s.webOperation(ctx, &session, method, params, call.ID)
 	} else if err == nil && result == nil {
-		result, err = s.callTool(session.recordCalls(ctx), session, method, params)
+		result, err = s.callTool(s.recordCalls(ctx, &session, session.Step, call.ID), session, method, params)
 		if err == nil {
 			var verified map[string]any
 			verified, err = s.verifySetting(ctx, session.WorkspaceID, method, params)
@@ -692,7 +713,7 @@ func (s *Service) executeTool(ctx context.Context, session Session, method strin
 	}
 	preserved, preservedRefs := s.preserveObservation(ctx, session.WorkspaceID, method, result)
 	if question := stringValue(params["visualQuestion"]); method == "device.observe" && question != "" {
-		err = s.describeObservation(session.recordCalls(ctx), session, preserved, preservedRefs, question)
+		err = s.describeObservation(s.recordCalls(ctx, &session, session.Step, call.ID), session, preserved, preservedRefs, question)
 		call.EndedAt = store.Now()
 		if err != nil {
 			call.Status = "failed"

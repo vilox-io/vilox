@@ -478,13 +478,16 @@ func (m *Manager) Read(ctx context.Context, workspace, ref, commit, pluginID str
 	return document, nil
 }
 
-func (m *Manager) Publish(ctx context.Context, workspace, pluginID string, input PublishInput, confirmed bool) (string, error) {
+func (m *Manager) Publish(ctx context.Context, workspace, pluginID string, input PublishInput, confirmed bool, expectedVersion string) (string, error) {
 	if !confirmed {
 		return "", errors.New("PLUGIN_ACTION_CONFIRMATION_REQUIRED")
 	}
 	plugin, err := m.contextProvider(ctx, workspace, pluginID, true)
 	if err != nil {
 		return "", err
+	}
+	if expectedVersion != "" && expectedVersion != plugin.Version {
+		return "", errors.New("PLUGIN_ACTION_VERSION_CHANGED")
 	}
 	var action *extensions.Action
 	for index := range plugin.Actions {

@@ -40,6 +40,9 @@ func (s *Server) workspaceOperation(ctx context.Context, p authz.Principal, r co
 	case "workspace.create":
 		s.mutation.Lock()
 		defer s.mutation.Unlock()
+		if boolean(x, "example") && str(x, "root") == "" {
+			return nil, errors.New("WORKSPACE_ROOT_REQUIRED")
+		}
 		if str(x, "root") != "" {
 			root, err := resolveWorkspaceRoot(str(x, "root"))
 			if err != nil {
@@ -330,6 +333,22 @@ func createWorkspace(ctx context.Context, db *store.Store, x map[string]any, exa
 	info, e := os.Stat(root)
 	if e != nil || !info.IsDir() {
 		return contracts.Workspace{}, errors.New("WORKSPACE_ROOT_REQUIRED")
+	}
+	if boolean(x, "example") {
+		source, err := os.OpenRoot(root)
+		if err != nil {
+			return contracts.Workspace{}, err
+		}
+		defer source.Close()
+		example, err := readExample(source)
+		if err != nil {
+			return contracts.Workspace{}, err
+		}
+		if strings.TrimSpace(str(x, "name")) == "" {
+			x["name"] = example.Name
+		}
+		x["apps"], x["appId"] = example.Apps, "lab"
+		exampleCase = example.Case
 	}
 	return putWorkspace(ctx, db, x, root, false, exampleCase)
 }

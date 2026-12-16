@@ -46,7 +46,7 @@ interface PluginBrowserProps {
   notices?: ReactNode;
   onDetail: (pkg: MarketPackageView) => void;
   onAction: (pkg: MarketPackageView, action: MarketAction) => void;
-  onUninstall: (pkg: MarketPackageView) => void;
+  onRemove: (pkg: MarketPackageView) => void;
   onOpenSources: () => void;
   onRefresh: () => void;
 }
@@ -61,7 +61,7 @@ export function PluginBrowser({
   notices,
   onDetail,
   onAction,
-  onUninstall,
+  onRemove,
   onOpenSources,
   onRefresh,
 }: PluginBrowserProps) {
@@ -265,7 +265,7 @@ export function PluginBrowser({
                 check={pluginCheck(pkg.installedPlugin, checksByPlugin)}
                 onDetail={() => onDetail(pkg)}
                 onAction={(action) => onAction(pkg, action)}
-                onUninstall={() => onUninstall(pkg)}
+                onRemove={() => onRemove(pkg)}
               />
             ))}
           </div>
@@ -299,10 +299,10 @@ export function PluginBrowser({
       <PluginEmptyPanel
         icon={<Boxes size={32} strokeWidth={1.75} />}
         title="插件市场为空"
-        description="在扩展 → 来源添加包含插件的仓库。"
+        description="当前没有可浏览的插件目录。先到「来源」添加包含插件的 Git 仓库，再刷新目录。"
         action={
           <div className="catalog-empty-actions">
-            <Button size="sm" onClick={onOpenSources}>配置目录源</Button>
+            <Button size="sm" onClick={onOpenSources}>前往「来源」</Button>
             <Button
               variant="ghost"
               size="sm"

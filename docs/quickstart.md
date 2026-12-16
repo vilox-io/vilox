@@ -35,11 +35,12 @@ vilox web open
 
 ## 运行示例
 
-从 [Lab 发布页](https://github.com/vilox-io/vilox-lab/releases/latest) 下载与模拟器对应的 `android`、`ios` 或 `harmony` 压缩包。解压到准备长期保留的目录，在含有 `example.json` 的目录执行以下命令。
+在 Studio 左上角打开工作区菜单，选择 **新建工作区 → Lab 示例**。下载对应模拟器的压缩包并解压，粘贴含有 `example.json` 的目录路径。创建后选择匹配的模拟器，点击 **运行示例**。
+
+也可以从解压目录运行以下命令。
 
 ```sh
-vilox workspace create --root "$PWD" --name Lab --app-id lab \
-  --apps "$(python3 -c 'import json; print(json.dumps(json.load(open("example.json"))["apps"]))')"
+vilox workspace create --root "$PWD" --example true
 vilox web open
 ```
 

@@ -173,6 +173,23 @@ func (m *Manager) Capture(workspace, device, action string, params map[string]an
 	m.sessions[id] = session
 }
 
+// Skip records why a successful device action was left out of the active
+// recording so the saved case cannot silently replay incomplete parameters.
+func (m *Manager) Skip(workspace, device, action, reason string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	id := m.active[activeKey(workspace, device)]
+	if id == "" {
+		return
+	}
+	session, ok := m.sessions[id]
+	if !ok || session.State != StateRecording {
+		return
+	}
+	session.Skipped = append(session.Skipped, Skip{Action: action, Reason: reason})
+	m.sessions[id] = session
+}
+
 func (m *Manager) Stop(workspace, id string) (Session, error) {
 	m.mu.Lock()
 	session, ok := m.sessions[id]

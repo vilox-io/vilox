@@ -703,6 +703,10 @@ export function WorkspaceManagementPanel() {
                   <dd title={`${byteText(removePreview.bytes)} B`}>{readableBytes(removePreview.bytes)}</dd>
                 </div>
               </dl>
+              <p className="wm-remove-note">
+                移除工作区会清除其应用配置、插件选择与设置、模型连接和凭据、目录源、会话、环境与抓包配置，以及实时请求。
+                本机共享插件账号和其他工作区保留，设备执行器不会被卸载。
+              </p>
               <div className="wm-remove-modes">
                 <label className={"wm-remove-mode" + (removeMode === "detach" ? " is-selected" : "")}>
                   <input
@@ -715,8 +719,7 @@ export function WorkspaceManagementPanel() {
                   <span>
                     <strong>移除工作区登记，保留目录文件</strong>
                     <small>
-                      清除工作区登记、应用配置和抓包范围。{removePreview.root} 中的项目、用例、Mock
-                      和运行归档保留在原处，并停止自动清理。
+                      {removePreview.root} 中的项目、用例、Mock 和运行归档保留在原处，并停止自动清理。
                     </small>
                   </span>
                 </label>
@@ -732,7 +735,7 @@ export function WorkspaceManagementPanel() {
                     <span>
                       <strong>删除托管目录和全部数据</strong>
                       <small>
-                        删除 {removePreview.root} 以及其中的用例、Mock、运行归档（包括已收藏的运行）和抓包记录，
+                        删除 {removePreview.root} 及其中的用例、Mock、运行归档（包括已收藏的运行）等全部文件，
                         预计回收 {readableBytes(removePreview.bytes)}。此操作不可恢复。
                       </small>
                     </span>

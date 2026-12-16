@@ -333,7 +333,7 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
   const [text, setText] = useState("");
   const [choiceText, setChoiceText] = useState("");
   const [pendingStart, setPendingStart] = useState<PendingStart>();
-  const [guideOpen, setGuideOpen] = useState(false);
+  const [guideOpen, setGuideOpen] = useState(() => Boolean(workspaceInfo?.exampleCase));
   const [reviewOpen, setReviewOpen] = useState(false);
   const [returnHash, setReturnHash] = useState("");
   const [pendingAsk, setPendingAsk] = useState<PendingAsk>();

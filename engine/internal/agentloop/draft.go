@@ -248,7 +248,7 @@ func draftLaunchStep(raw json.RawMessage) (recording.Step, error) {
 	if err != nil {
 		return recording.Step{}, err
 	}
-	if draftSensitive(params) {
+	if SensitiveLaunchParams(params) {
 		return recording.Step{}, errors.New("AGENT_DRAFT_SENSITIVE_INPUT")
 	}
 	app, _ := params["appId"].(string)
@@ -272,36 +272,6 @@ func draftApp(params map[string]any) any {
 		return value
 	}
 	return params["expectedApp"]
-}
-
-func draftSensitive(value any) bool {
-	switch typed := value.(type) {
-	case map[string]any:
-		for key, item := range typed {
-			if sensitiveKey(key) {
-				return true
-			}
-			lower := strings.ToLower(key)
-			if (lower == "protected" || lower == "sensitive" || lower == "secure") && item == true {
-				return true
-			}
-			if lower == "inputprotection" && strings.EqualFold(stringValue(item), "protected") {
-				return true
-			}
-			if item == redactedValue || draftSensitive(item) {
-				return true
-			}
-		}
-	case []any:
-		for _, item := range typed {
-			if item == redactedValue || draftSensitive(item) {
-				return true
-			}
-		}
-	case string:
-		return typed == redactedValue
-	}
-	return false
 }
 
 func draftSensitiveSelector(selector map[string]any) bool {
