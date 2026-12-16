@@ -47,15 +47,11 @@ func (s *Server) catalogPublishInput(ctx context.Context, workspace string, plan
 }
 
 func (s *Server) publishInput(ctx context.Context, workspace string, ref contracts.CatalogEntryRef, targetID, localPath string) (publish.Input, error) {
-	if ref.Kind == "case" {
-		bound := s.CatalogSources.caseSource(workspace)
-		if bound == "" {
-			return publish.Input{}, errors.New("CATALOG_WORKSPACE_CASE_SOURCE_REQUIRED")
+	if ref.Kind == "case" && targetID == "" {
+		targetID = s.CatalogSources.caseSource(workspace)
+		if targetID == "" {
+			return publish.Input{}, errors.New("PUBLISH_TARGET_SOURCE_REQUIRED")
 		}
-		if targetID != "" && targetID != bound {
-			return publish.Input{}, errors.New("CATALOG_WORKSPACE_CASE_SOURCE_MISMATCH")
-		}
-		targetID = bound
 	}
 	if targetID == "" {
 		targetID = ref.SourceID

@@ -51,16 +51,7 @@ func (s *Server) workspaceCatalogInput(ctx context.Context, workspace string, re
 	manager.Env = func(ctx context.Context) (map[string]string, error) {
 		return (&envvars.Service{Store: s.Store}).Resolve(ctx, workspace)
 	}
-	input, err := manager.ResolveDependencies(ctx, workspace, catalog, requested, applying)
-	if err != nil {
-		return extensions.WorkspaceCatalogInput{}, err
-	}
-	for _, pkg := range input.Packages {
-		if !s.CatalogSources.visible(workspace, pkg.Entry.Kind, pkg.Entry.SourceID) {
-			return extensions.WorkspaceCatalogInput{}, errors.New("CATALOG_WORKSPACE_CASE_SOURCE_MISMATCH")
-		}
-	}
-	return input, nil
+	return manager.ResolveDependencies(ctx, workspace, catalog, requested, applying)
 }
 
 func requestedCatalogPlan(params map[string]any) (contracts.CatalogPlan, error) {

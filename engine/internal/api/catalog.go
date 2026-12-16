@@ -106,10 +106,6 @@ func (sources *CatalogSources) caseSource(workspace string) string {
 	return sources.config.WorkspaceCaseSources[workspace]
 }
 
-func (sources *CatalogSources) visible(workspace, kind, sourceID string) bool {
-	return workspace == "" || kind != "case" || sources.caseSource(workspace) == sourceID
-}
-
 func (sources *CatalogSources) read(ctx context.Context) (extensions.Catalog, error) {
 	sources.mu.Lock()
 	defer sources.mu.Unlock()
@@ -382,16 +378,13 @@ func (sources *CatalogSources) Remove(id string) (bool, error) {
 	return true, nil
 }
 
-// CaseSource reports which case source a workspace's case center is bound to,
-// or the empty string when unbound.
+// CaseSource returns the default destination for publishing an application’s cases.
 func (sources *CatalogSources) CaseSource(workspace string) string {
 	return sources.caseSource(workspace)
 }
 
-// SetCaseSource binds a workspace's case center to one configured kind=case
-// source, or unbinds it when sourceID is empty. Binding to a source of the
-// wrong kind or one that does not exist is rejected so a workspace never
-// points at a catalog that cannot serve cases.
+// SetCaseSource records a default publishing destination. Readers discover
+// all configured sources regardless of this preference.
 func (sources *CatalogSources) SetCaseSource(workspace, sourceID string) error {
 	if workspace == "" || workspace != strings.TrimSpace(workspace) {
 		return errors.New("CATALOG_WORKSPACE_CASE_SOURCE_INVALID")
@@ -650,9 +643,6 @@ func (s *Server) catalogList(ctx context.Context, r contracts.APIRequest) (any, 
 	search := strings.ToLower(str(x, "search"))
 	out := []contracts.CatalogEntryDetail{}
 	for _, entry := range catalog.Entries {
-		if !s.CatalogSources.visible(r.WorkspaceID, entry.Kind, entry.SourceID) {
-			continue
-		}
 		if sourceID != "" && entry.SourceID != sourceID {
 			continue
 		}
@@ -686,9 +676,6 @@ func (s *Server) catalogSources(ctx context.Context, r contracts.APIRequest) (an
 	}
 	out := []contracts.CatalogSourceInfo{}
 	for _, source := range catalog.Sources {
-		if !s.CatalogSources.visible(r.WorkspaceID, source.Kind, source.ID) {
-			continue
-		}
 		spec, _ := s.CatalogSources.source(source.ID)
 		out = append(out, catalogSourceInfo(source, spec))
 	}
@@ -720,14 +707,10 @@ func (s *Server) catalogSourceRemove(ctx context.Context, r contracts.APIRequest
 	return map[string]any{"removed": removed}, nil
 }
 
-// catalogCaseSourceGet answers catalog.caseSource.get with the workspace's
-// bound case source, or an empty sourceId when unbound.
 func (s *Server) catalogCaseSourceGet(ctx context.Context, r contracts.APIRequest) (any, error) {
 	return map[string]any{"sourceId": s.CatalogSources.CaseSource(r.WorkspaceID)}, nil
 }
 
-// catalogCaseSourceSet answers catalog.caseSource.set: bind or unbind the
-// workspace case center's case source.
 func (s *Server) catalogCaseSourceSet(ctx context.Context, r contracts.APIRequest) (any, error) {
 	sourceID := str(r.Params, "sourceId")
 	if err := s.CatalogSources.SetCaseSource(r.WorkspaceID, sourceID); err != nil {
@@ -763,9 +746,6 @@ func (s *Server) catalogGet(ctx context.Context, r contracts.APIRequest) (any, e
 	sourceID := str(x, "sourceId")
 	kind := str(x, "kind")
 	entryID := str(x, "entryId")
-	if !s.CatalogSources.visible(r.WorkspaceID, kind, sourceID) {
-		return nil, errors.New("CATALOG_ENTRY_NOT_FOUND")
-	}
 	for _, entry := range catalog.Entries {
 		if entry.SourceID == sourceID && entry.Kind == kind && entry.EntryID == entryID {
 			if revision := str(x, "revision"); revision != "" && revision != entry.Revision {

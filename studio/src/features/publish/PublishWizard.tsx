@@ -29,7 +29,7 @@ const typeOptions: Array<{
   {
     id: "case",
     title: "用例",
-    description: "把工作区里的 .vilox.ts 用例包发布到团队用例仓。",
+    description: "把应用里的 .vilox.ts 用例包发布到团队用例仓。",
     icon: Upload,
   },
   {
@@ -135,11 +135,11 @@ export function PublishWizard({
         displayName: workspaceCase.title,
       }
     : catalogEntry;
-  const publishSources = publishSourcesForKind(sources, kind as MarketKind)
-    .filter(source => kind !== "case" || source.sourceId === boundCaseSourceId);
+  const publishSources = publishSourcesForKind(sources, kind as MarketKind);
   const selectedInfo = publishSources.find(source => source.sourceId === sourceId)
     ?? publishSources.find(source => source.sourceId === catalogEntry?.sourceId)
-    ?? publishSources[0];
+    ?? publishSources.find(source => kind === "case" && source.sourceId === boundCaseSourceId)
+    ?? (publishSources.length === 1 ? publishSources[0] : undefined);
   const selectedSource: CatalogSource | undefined =
     selectedInfo && selectedEntry
       ? publishTargetSource(selectedInfo, selectedEntry.kind, selectedEntry.entryId)
@@ -221,7 +221,7 @@ export function PublishWizard({
       return;
     }
     if (!workspace) {
-      setError("先选择目标工作区。");
+      setError("先选择目标应用。");
       return;
     }
     if (!apiAvailable) {
@@ -317,7 +317,7 @@ export function PublishWizard({
               variant="primary"
               icon={<ArrowRight size={15} strokeWidth={1.75} />}
               disabled={busy || !canPreview}
-              disabledReason={!workspace ? "未选择工作区" : !apiAvailable ? "引擎未连接" : undefined}
+              disabledReason={!workspace ? "未选择应用" : !apiAvailable ? "引擎未连接" : undefined}
               onClick={() => void loadPreview()}
             >
               {busy ? "生成预览…" : "生成预览"}
@@ -386,10 +386,10 @@ export function PublishWizard({
               {!entriesLoading && !entriesError && kind === "case" && (
                 <>
                   {!workspace && (
-                    <p className="market-muted">选择工作区后才能读取其中的用例。</p>
+                    <p className="market-muted">选择应用后才能读取其中的用例。</p>
                   )}
                   {workspace && !workspaceCases.length && (
-                    <p className="market-muted">当前工作区没有可发布的用例包。用例需要位于 cases/&lt;名称&gt;/ 并带有 case.json 清单。</p>
+                    <p className="market-muted">当前应用没有可发布的用例包。用例需要位于 cases/&lt;名称&gt;/ 并带有 case.json 清单。</p>
                   )}
                   <div className="market-publish-entry-list">
                     {workspaceCases.map(item => (
@@ -452,6 +452,7 @@ export function PublishWizard({
                 value={selectedInfo?.sourceId ?? ""}
                 onChange={event => setSourceId(event.target.value)}
               >
+                {!selectedInfo && <option value="">选择发布目标</option>}
                 {publishSources.map(source => (
                   <option key={source.sourceId} value={source.sourceId}>
                     {source.name} · {source.repository}

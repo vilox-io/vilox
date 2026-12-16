@@ -89,10 +89,10 @@ function communitySource(sources: CatalogSourceInfo[]) {
 
 async function connectCommunity(workspace: string, signal: AbortSignal): Promise<CommunityResult | undefined> {
   const completed: string[] = [];
-  let step = "检查扩展源和工作区绑定";
+  let step = "检查扩展源";
   try {
-    const initial = await readCatalog(workspace);
-    let current = communitySource(initial.sources);
+    const initial = await call("catalog.sources", "", {});
+    let current = communitySource(initial);
     if (current) {
       if (signal.aborted) return;
       step = `刷新 ${COMMUNITY_SOURCE_ID}`;
@@ -122,23 +122,6 @@ async function connectCommunity(workspace: string, signal: AbortSignal): Promise
     const problem = sourceProblems(current);
     if (problem) throw new Error(problem);
 
-    step = "工作区用例源";
-    if (!workspace) {
-      completed.push("当前未选择工作区");
-    } else {
-      if (signal.aborted) return;
-      const binding = await call("catalog.caseSource.get", workspace, {});
-      if (signal.aborted) return;
-      if (binding.sourceId) {
-        completed.push(`沿用已绑定的 ${binding.sourceId}`);
-      } else if (initial.binding) {
-        completed.push("原用例源绑定已解除，保留当前选择");
-      } else {
-        const bound = await call("catalog.caseSource.set", workspace, { sourceId: COMMUNITY_SOURCE_ID });
-        if (bound.sourceId !== COMMUNITY_SOURCE_ID) throw new Error(`实际绑定为 ${bound.sourceId || "未绑定"}`);
-        completed.push("当前工作区已绑定社区扩展源");
-      }
-    }
     return { summary: completed.join(" · ") };
   } catch (reason) {
     return {
@@ -148,11 +131,8 @@ async function connectCommunity(workspace: string, signal: AbortSignal): Promise
   }
 }
 
-/* 扩展源:插件、用例、资源市场背后的 Git 仓库。一次添加整个仓库,默认扫描
-   根目录的 plugins/、cases/、assets/。用例中心还需要把当前工作区绑定到
-   一个扩展源,才能浏览、安装和发布用例。 */
 export function CatalogSources() {
-  const { online, workspace, setError, navigate } = useStudio();
+  const { online, workspace, workspaces, chooseWorkspace, setError, navigate } = useStudio();
   const [sources, setSources] = useState<CatalogSourceInfo[]>([]);
   const [loading, setLoading] = useState(true);
   const [operation, setOperation] = useState<"manual" | "community">();
@@ -176,8 +156,7 @@ export function CatalogSources() {
   const saving = operation !== undefined;
   const busy = loading || saving;
   const caseSources = sources.filter(source =>
-    (source.kind === "repository" || source.kind === "case") &&
-    (!source.error || source.sourceId === caseBinding)
+    (source.publishes?.includes("case") || source.sourceId === caseBinding)
   );
 
   useLayoutEffect(() => {
@@ -321,7 +300,7 @@ export function CatalogSources() {
       const binding = await call("catalog.caseSource.set", workspace, { sourceId });
       if (signal.aborted) return;
       setCaseBinding(binding.sourceId);
-      toast(binding.sourceId ? "用例中心已绑定" : "用例中心已解绑", "ok");
+      toast(binding.sourceId ? "已设置默认发布目标" : "已清除默认发布目标", "ok");
     });
   }
 
@@ -355,7 +334,7 @@ export function CatalogSources() {
               <div className="settings-row-copy">
                 <span className="settings-row-title">vilox-io/vilox-community · main</span>
                 <span className="settings-row-note">
-                  一次接入社区仓库，三类条目共用。当前工作区尚未绑定用例源时，将绑定这个来源。插件需在市场单独安装。
+                  接入后可浏览社区插件、用例和资源，按需安装。
                 </span>
               </div>
               <Button
@@ -380,22 +359,25 @@ export function CatalogSources() {
             )}
           </div>
 
-          {workspace && (
+          {workspace && caseSources.length > 0 && (
             <div className="settings-group">
-              <span className="settings-group-label">用例中心绑定</span>
+              <span className="settings-group-label">用例发布</span>
               <div className="settings-card">
                 <div className="settings-row">
-                  <div className="settings-row-copy">
-                    <span className="settings-row-title">当前工作区的用例源</span>
-                    <span className="settings-row-note">用例中心浏览、安装和发布使用绑定扩展源里的 cases 目录。</span>
-                  </div>
+                  <span className="settings-row-title">应用</span>
+                  <Select value={workspace} disabled={busy} aria-label="发布应用" onChange={event => chooseWorkspace(event.target.value)}>
+                    {workspaces.map(app => <option key={app.workspaceId} value={app.workspaceId}>{app.name}</option>)}
+                  </Select>
+                </div>
+                <div className="settings-row">
+                  <span className="settings-row-title">默认发布目标</span>
                   <Select
                     value={caseBinding ?? ""}
-                    disabled={busy || caseBinding === undefined || !caseSources.length}
+                    disabled={busy || caseBinding === undefined}
                     onChange={event => void bindCaseSource(event.target.value)}
-                    aria-label="用例源绑定"
+                    aria-label="默认发布目标"
                   >
-                    <option value="">{caseBinding === undefined ? (busy ? "正在读取绑定…" : "绑定读取失败") : "未绑定"}</option>
+                    <option value="">{caseBinding === undefined ? (busy ? "正在读取…" : "读取失败") : "发布时选择"}</option>
                     {caseSources.map(source => (
                       <option key={source.sourceId} value={source.sourceId} disabled={Boolean(source.error)}>
                         {source.name} · {source.repository}
@@ -403,11 +385,6 @@ export function CatalogSources() {
                     ))}
                   </Select>
                 </div>
-                {!busy && !caseSources.length && (
-                  <div className="settings-row settings-row--note">
-                    <span className="settings-row-note">请先接入社区或添加可用的扩展仓库。</span>
-                  </div>
-                )}
               </div>
             </div>
           )}
@@ -554,7 +531,7 @@ export function CatalogSources() {
         }
       >
         <p>确定删除扩展源「{removeTarget?.name ?? ""}」？</p>
-        <p>删除后，所有工作区中使用此来源的用例源绑定都会解除，之后不再从该来源同步。已安装的插件、用例包、资源和本地内容会保留。</p>
+        <p>移除后将停止同步并清除关联应用的默认发布目标。已安装内容和本地文件会保留。</p>
       </Dialog>
     </section>
   );
