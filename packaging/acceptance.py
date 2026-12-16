@@ -32,10 +32,20 @@ def inventory_digest(cases):
 def collect(runtime, lab):
     """Freeze the Lab selection with the same Worker that ships in the candidate."""
     lab = lab.resolve()
+    top = subprocess.check_output(["git", "-C", lab, "rev-parse", "--show-toplevel"], text=True).strip()
+    if Path(top).resolve() != lab:
+        raise SystemExit("Collect from the root of the independent Lab checkout")
     revision = subprocess.check_output(["git", "-C", lab, "rev-parse", "HEAD"], text=True).strip()
-    if subprocess.check_output(["git", "-C", lab, "status", "--porcelain", "--untracked-files=no"]):
+    untracked = subprocess.check_output(
+        ["git", "-C", lab, "ls-files", "--others", "-z", "--", "tests/*.vilox.ts"], text=True
+    ).strip("\0")
+    if untracked:
+        raise SystemExit("Collect from a Lab checkout without untracked test files")
+    if subprocess.check_output(["git", "-C", lab, "status", "--porcelain", "--untracked-files=all"]):
         raise SystemExit("Collect from a clean Lab revision")
-    files = subprocess.check_output(["git", "-C", lab, "ls-files", "-z", "tests/*.vilox.ts"], text=True).strip("\0").split("\0")
+    files = subprocess.check_output(
+        ["git", "-C", lab, "ls-files", "-z", "--", "tests/*.vilox.ts"], text=True
+    ).strip("\0").split("\0")
     if not files or not files[0]:
         raise SystemExit("No tracked Lab cases in the supplied checkout")
     with tempfile.TemporaryDirectory() as directory:
@@ -430,6 +440,32 @@ def audit_run(args):
     }
 
 
+def verify_lab_inputs(lab, run_dir, suite, run_id):
+    """Compare the archived execution inputs to the independent checkout at collection time."""
+    revision = suite["labRevision"]
+    if not re.fullmatch(r"[0-9a-f]{40}", revision):
+        raise SystemExit("Invalid Lab revision")
+    if audit_json(run_dir / "run.json").get("runId") != run_id:
+        raise SystemExit("The input archive belongs to another run")
+    inputs = run_dir / "inputs"
+    tests = audit_json(inputs / "snapshot.json")["manifest"]
+    identities = sorted(f'{test["file"]}#{test["testId"]}' for test in tests)
+    if identities != sorted(suite["cases"]):
+        raise SystemExit("Archived Worker selection differs from the collected Lab cases")
+    seen = set()
+    for entry in audit_json(inputs / "manifest.json")["files"]:
+        path = entry["path"]
+        if path in seen:
+            raise SystemExit(f"Duplicate Lab input: {path}")
+        seen.add(path)
+        archived = audit_path(inputs / "files", path).read_bytes()
+        expected = subprocess.check_output(["git", "-C", lab, "cat-file", "blob", f"{revision}:{path}"])
+        if archived != expected or hashlib.sha256(archived).hexdigest() != entry["sha256"]:
+            raise SystemExit(f"Archived input differs from the collected Lab revision: {path}")
+    if not {test["file"] for test in tests}.issubset(seen):
+        raise SystemExit("Lab input archive is missing test sources")
+
+
 def summarize(report, candidate, cases):
     run = report["run"]
     result = report["result"]
@@ -536,6 +572,8 @@ def main():
     audit.add_argument("--baseline", type=Path, help="optional raw baseline run directory")
     summary = commands.add_parser("summary")
     summary.add_argument("--report", type=Path, required=True, help="Vilox Lab run report")
+    summary.add_argument("--lab", type=Path, required=True, help="Independent Lab checkout")
+    summary.add_argument("--run-dir", type=Path, required=True, help="Raw run with frozen inputs")
     summary.add_argument("--suite", type=Path, required=True, help="Collected acceptance inventory")
     for command in (summary, commands.add_parser("check")):
         command.add_argument("--verify", type=Path, required=True, help="release.py verify output")
@@ -557,6 +595,7 @@ def main():
         if suite["buildId"] != candidate["buildId"] or not cases or len(cases) != len(set(cases)):
             raise SystemExit("Expected a unique Lab case list from this candidate")
         receipt = summarize(json.loads(args.report.read_text()), candidate, cases)
+        verify_lab_inputs(args.lab, args.run_dir, suite, receipt["runId"])
         receipt["inventorySha256"] = inventory_digest(cases)
         receipt["labRevision"] = suite["labRevision"]
     check(receipt, candidate)

@@ -80,7 +80,6 @@ jobs:
               print(f'OHOS_BASE_SDK_HOME={sdk_root}', file=env)
           PY
           xcodebuild -version
-          xcodegen --version
           java -version
           gh --version
           go version

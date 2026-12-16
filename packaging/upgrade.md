@@ -249,11 +249,12 @@ python3 packaging/acceptance.py collect --runtime "$VILOX_RUNTIME" --lab "$LAB_R
 python3 packaging/acceptance.py audit --report "$LAB_REPORT" \
   --run-dir "$LAB_RUN_DIR" > "$STAGE/quality.json"
 python3 packaging/acceptance.py summary --verify "$STAGE/verify.json" \
-  --suite "$STAGE/lab-cases.json" \
+  --suite "$STAGE/lab-cases.json" --lab "$LAB_ROOT" --run-dir "$LAB_RUN_DIR" \
   --report "$LAB_REPORT" > "$STAGE/acceptance.json"
 ```
 
 Set `LAB_RUN_DIR` to the raw directory for this run before running the commands.
+The summary compares archived test identities and input files with the independent Lab revision recorded during collection.
 For a per-case comparison, add `--baseline /path/to/previous/run` to the audit.
 Review slow cells, unexpected errors and missing logs in `quality.json` even
 when the aggregate P95 passes. Keep this diagnostic report local.
@@ -318,7 +319,7 @@ Python, Go, Node, and the source checks can run on the GitHub-hosted `macos-15` 
 they do in CI. The complete payload uses a self-hosted Apple silicon Mac labeled
 `vilox-release`. Provision it with:
 
-- Xcode with the iOS Simulator SDK, XcodeGen for the Lab project, Android Platform 36 and Build Tools 36.0.0, Android
+- Xcode with the iOS Simulator SDK, Android Platform 36 and Build Tools 36.0.0, Android
   Platform Tools, JDK 17, and `gh` on `PATH`.
 - DevEco Studio at `/Applications/DevEco-Studio.app`, including its bundled Node, Hvigor,
   and OpenHarmony native compilers. Provide one OpenHarmony SDK through `OHOS_BASE_SDK_HOME`
