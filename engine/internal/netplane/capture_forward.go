@@ -12,9 +12,12 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -61,12 +64,14 @@ func (n *Netplane) serveCapture(ep *captureEndpoint, accepted *captureConn, w ht
 		if r.URL.Host == "" {
 			r.URL.Host = r.Host
 		}
+		var upstream captureUpstream
+		defer upstream.close()
 		if !n.captureHost(ep, accepted, host, port) {
 			// A plain-HTTP request for a host outside the capture boundary is
 			// foreign traffic the device only happened to send through this
 			// proxy: it keeps the plain system-proxy route and never sees the
 			// workspace environment.
-			n.forwardUncaptured(w, r, "http", ep, nil)
+			n.forwardUncaptured(w, r, "http", ep, nil, &upstream)
 			return
 		}
 		defer func() {
@@ -74,7 +79,7 @@ func (n *Netplane) serveCapture(ep *captureEndpoint, accepted *captureConn, w ht
 			accepted.intercepted = false
 			ep.mu.Unlock()
 		}()
-		n.forwardCapture(w, r, "http", ep)
+		n.forwardCapture(w, r, "http", ep, &upstream)
 		return
 	}
 	n.connectCapture(ep, accepted, w, r, host, port)
@@ -214,11 +219,13 @@ func (n *Netplane) tunnelCapture(ep *captureEndpoint, accepted *captureConn, con
 		slog.Warn("Capture TLS peek failed", "proxyPort", ep.port, "host", host, "stage", "peek", "error", err)
 		return
 	}
+	var upstream captureUpstream
+	defer upstream.close()
 	if first[0] != 0x16 {
 		handler := http.HandlerFunc(func(out http.ResponseWriter, in *http.Request) {
 			in.URL.Scheme = "http"
 			in.URL.Host = target
-			n.forwardCapture(out, in, "http", ep)
+			n.forwardCapture(out, in, "http", ep, &upstream)
 		})
 		serveOneConn(conn, handler)
 		return
@@ -240,7 +247,7 @@ func (n *Netplane) tunnelCapture(ep *captureEndpoint, accepted *captureConn, con
 	handler := http.HandlerFunc(func(out http.ResponseWriter, in *http.Request) {
 		in.URL.Scheme = "https"
 		in.URL.Host = target
-		n.forwardCapture(out, in, "https", ep)
+		n.forwardCapture(out, in, "https", ep, &upstream)
 	})
 	if tunnel.ConnectionState().NegotiatedProtocol == "h2" {
 		var server http2.Server
@@ -256,7 +263,7 @@ func (n *Netplane) tunnelCapture(ep *captureEndpoint, accepted *captureConn, con
 // reaches the pinned target, while foreign hosts pass nil and keep the plain
 // system-proxy route. Either way no flow is written and no mock or workspace
 // header mutation applies.
-func (n *Netplane) forwardUncaptured(w http.ResponseWriter, r *http.Request, scheme string, ep *captureEndpoint, environment *networkEnvironment) {
+func (n *Netplane) forwardUncaptured(w http.ResponseWriter, r *http.Request, scheme string, ep *captureEndpoint, environment *networkEnvironment, upstream *captureUpstream) {
 	if webSocketUpgrade(r) {
 		n.tunnelWebSocket(w, r, scheme, ep, nil, time.Now(), nil, environment)
 		return
@@ -271,16 +278,12 @@ func (n *Netplane) forwardUncaptured(w http.ResponseWriter, r *http.Request, sch
 	}
 	outgoing.Host = outgoing.URL.Host
 	removeRequestHop(outgoing.Header, r.Header)
-	tlsConfig, err := upstreamTLSClientConfig(environment)
+	transport, err := upstream.forRequest(outgoing, environment)
 	if err != nil {
 		http.Error(w, "upstream TLS trust unavailable", http.StatusBadGateway)
 		return
 	}
-	transport := upstreamTransport(tlsConfig)
-	defer transport.CloseIdleConnections()
-	if environment != nil {
-		applyRouteOverride(outgoing, scheme, environment, transport)
-	}
+	defer upstream.release(transport)
 	response, err := transport.RoundTrip(outgoing)
 	if err != nil {
 		panic(http.ErrAbortHandler)
@@ -307,17 +310,61 @@ func (n *Netplane) forwardUncaptured(w http.ResponseWriter, r *http.Request, sch
 	}
 }
 
-// applyRouteOverride rewrites the dial target of an outgoing request to the
-// IP the workspace pinned, while the original authority stays in Host and
-// the original hostname stays the TLS validation name. Captured and
-// uncaptured forwards share this one fragment so the two paths cannot
-// drift apart.
-func applyRouteOverride(outgoing *http.Request, scheme string, environment *networkEnvironment, transport *http.Transport) {
-	address, serverName, authority, overridden := overriddenUpstream(outgoing.URL, scheme, environment)
-	if overridden {
-		outgoing.URL.Host = address
-		outgoing.Host = authority
-		transport.TLSClientConfig.ServerName = serverName
+// A CONNECT tunnel pins one destination. Requests share its upstream
+// connections, but URL matching, mocks and header changes remain per request.
+// Plain HTTP requests outside a tunnel have their own short-lived owner.
+type captureUpstream struct {
+	mu          sync.Mutex
+	environment *networkEnvironment
+	transport   *http.Transport
+	closed      bool
+}
+
+func (u *captureUpstream) forRequest(req *http.Request, env *networkEnvironment) (*http.Transport, error) {
+	serverName := ""
+	if env != nil {
+		if address, host, authority, ok := overriddenUpstream(req.URL, req.URL.Scheme, env); ok {
+			req.URL.Host, req.Host, serverName = address, authority, host
+		}
+	}
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if u.closed {
+		return nil, net.ErrClosed
+	}
+	if u.transport != nil && u.environment == env {
+		return u.transport, nil
+	}
+	config, err := upstreamTLSClientConfig(env)
+	if err != nil {
+		return nil, err
+	}
+	config.ServerName = serverName
+	if u.transport != nil {
+		u.transport.CloseIdleConnections()
+	}
+	u.environment = env
+	u.transport = upstreamTransport(config)
+	return u.transport, nil
+}
+
+func (u *captureUpstream) close() {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	u.closed = true
+	if u.transport != nil {
+		u.transport.CloseIdleConnections()
+	}
+}
+
+// Closing idle connections leaves active HTTP/2 streams alone. When a stream
+// outlives the tunnel or its environment, retire the connection at body close.
+func (u *captureUpstream) release(transport *http.Transport) {
+	u.mu.Lock()
+	retired := u.closed || u.transport != transport
+	u.mu.Unlock()
+	if retired {
+		transport.CloseIdleConnections()
 	}
 }
 
@@ -542,7 +589,7 @@ func (n *Netplane) captureEnvironment(ep *captureEndpoint) *networkEnvironment {
 	return nil
 }
 
-func (n *Netplane) forwardCapture(w http.ResponseWriter, r *http.Request, scheme string, ep *captureEndpoint) {
+func (n *Netplane) forwardCapture(w http.ResponseWriter, r *http.Request, scheme string, ep *captureEndpoint, upstream *captureUpstream) {
 	if ep == nil {
 		http.Error(w, "capture endpoint unavailable", http.StatusBadGateway)
 		return
@@ -552,7 +599,7 @@ func (n *Netplane) forwardCapture(w http.ResponseWriter, r *http.Request, scheme
 		// is same-host traffic outside the URL boundary: it borrows the
 		// workspace environment's route override exactly like a captured
 		// request would, without flows, mocks or header mutations.
-		n.forwardUncaptured(w, r, scheme, ep, n.captureEnvironment(ep))
+		n.forwardUncaptured(w, r, scheme, ep, n.captureEnvironment(ep), upstream)
 		return
 	}
 	started := time.Now()
@@ -740,22 +787,29 @@ func (n *Netplane) forwardCapture(w http.ResponseWriter, r *http.Request, scheme
 		n.tunnelWebSocket(w, r, scheme, ep, flow, started, rule, environment)
 		return
 	}
-	tlsConfig, err := upstreamTLSClientConfig(environment)
+	transport, err := upstream.forRequest(outgoing, environment)
 	if err != nil {
 		flow.Error = "upstream_tls_config_error"
+		if errors.Is(err, net.ErrClosed) {
+			flow.Error = "request_cancelled"
+		}
 		http.Error(w, "upstream TLS trust unavailable", http.StatusBadGateway)
 		n.finishFlow(ep, flow, started, "")
 		return
 	}
-	transport := upstreamTransport(tlsConfig)
-	defer transport.CloseIdleConnections()
-	if environment != nil {
-		applyRouteOverride(outgoing, scheme, environment, transport)
-	}
+	defer upstream.release(transport)
+	var handshakeFailed atomic.Bool
+	trace := &httptrace.ClientTrace{TLSHandshakeDone: func(_ tls.ConnectionState, err error) {
+		handshakeFailed.Store(err != nil)
+	}}
+	outgoing = outgoing.WithContext(httptrace.WithClientTrace(outgoing.Context(), trace))
 	response, err := transport.RoundTrip(outgoing)
 	if err != nil {
 		flow.Error = "upstream_error"
-		slog.Warn("Capture upstream round trip failed", "host", outgoing.URL.Hostname(), "url", absoluteURL(outgoing, scheme), "error", err)
+		if handshakeFailed.Load() {
+			flow.Error = "upstream_tls_handshake_failed"
+		}
+		slog.Warn("Capture upstream round trip failed", "flowId", flow.FlowID, "host", r.URL.Hostname(), "code", flow.Error, "error", err)
 		n.finishFlow(ep, flow, started, "")
 		panic(http.ErrAbortHandler)
 	}
