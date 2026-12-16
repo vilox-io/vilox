@@ -550,6 +550,9 @@ func (o *Orchestrator) appOperation(ctx context.Context, c *cellRun, operation s
 	if inputID == "" {
 		return stepOutcome{Err: errors.New("INPUT_ID_REQUIRED")}
 	}
+	if expected := getString(params, "expectedApp"); expected != "" && expected != c.appID {
+		return stepOutcome{Err: errors.New("ATTEMPT_APP_MISMATCH")}
+	}
 	stepCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	wire := map[string]any{"app": c.appID}

@@ -75,7 +75,7 @@ type Message struct {
 }
 
 type observedText struct {
-	Ref  int    `json:"ref"`
+	Ref  int    `json:"ref,omitempty"`
 	ID   string `json:"id"`
 	Text string `json:"text,omitempty"`
 }

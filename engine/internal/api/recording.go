@@ -124,7 +124,21 @@ func (s *Server) caseRecordStop(ctx context.Context, r contracts.APIRequest) (an
 	fallback := path.Join("cases", "recorded-"+strings.TrimPrefix(session.RecordingID, "recording-")+".vilox.ts")
 	file := session.Path
 	if file == "" {
-		source, err := recording.ApplicationSource(strings.TrimSuffix(path.Base(fallback), ".vilox.ts"), session.AppID, session.Steps)
+		var packages []string
+		if specificApp {
+			workspace, err := s.workspace(ctx, r.WorkspaceID)
+			if err != nil {
+				return nil, err
+			}
+			targets, found := workspaceApplicationTargets(workspace, session.AppID)
+			if !found {
+				return nil, errors.New("APPLICATION_NOT_FOUND")
+			}
+			for _, target := range targets {
+				packages = append(packages, target)
+			}
+		}
+		source, err := recording.ApplicationSource(strings.TrimSuffix(path.Base(fallback), ".vilox.ts"), session.AppID, session.Steps, packages...)
 		if err != nil {
 			return nil, err
 		}

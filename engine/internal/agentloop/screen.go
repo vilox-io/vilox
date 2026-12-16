@@ -218,6 +218,17 @@ func (session Session) resolveAction(params map[string]any) error {
 		if !ok || ref != float64(int(ref)) {
 			return errors.New("AGENT_NODE_NOT_OBSERVED")
 		}
+		if label, supplied := params["targetText"]; supplied {
+			if ref < 1 || ref > float64(len(screen.Nodes)) {
+				return errors.New("AGENT_NODE_NOT_OBSERVED")
+			}
+			node := screen.Nodes[int(ref)-1]
+			text, ok := label.(string)
+			if !ok || text == "" || (node.Text != text && node.Label != text) {
+				return errors.New("AGENT_NODE_TEXT_MISMATCH")
+			}
+			delete(params, "targetText")
+		}
 		target, err := screen.selector(int(ref))
 		if err != nil {
 			return err

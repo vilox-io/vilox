@@ -21506,6 +21506,11 @@
             "type": "string",
             "minLength": 1
           },
+          "launchFixture": {
+            "type": "string",
+            "pattern": "^[.]/[A-Za-z0-9_-]+(/[A-Za-z0-9_-]+)*$",
+            "description": "Relative module exporting a launch fixture for fresh per-attempt setup. Replaces a single initial launch in the generated test."
+          },
           "checks": {
             "type": "array",
             "description": "Author-provided expected text after a recorded observation. observationId is the device.observe call ID. Defaults to the current screen.",

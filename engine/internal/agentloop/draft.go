@@ -30,9 +30,28 @@ func (s *Service) Draft(ctx context.Context, workspace string, params map[string
 	if err != nil {
 		return nil, err
 	}
-	source, err := recording.ApplicationSource(session.Title, session.Target.AppID, steps)
+	fixture := stringValue(params["launchFixture"])
+	if fixture != "" {
+		if steps[0].Operation != "launch" {
+			return nil, errors.New("AGENT_DRAFT_INITIAL_LAUNCH_REQUIRED")
+		}
+		for _, step := range steps[1:] {
+			if step.Operation == "launch" {
+				return nil, errors.New("AGENT_DRAFT_MULTIPLE_LAUNCHES")
+			}
+		}
+		steps[0] = recording.Step{Operation: "raw", Source: "await context.use(launch)"}
+	}
+	source, err := recording.ApplicationSource(session.Title, session.Target.AppID, steps, stringValue(session.Target.App))
 	if err != nil {
 		return nil, err
+	}
+	if fixture != "" {
+		module, err := json.Marshal(fixture)
+		if err != nil {
+			return nil, err
+		}
+		source = "import { launch } from " + string(module) + ";\n" + source
 	}
 	return map[string]any{"source": source, "verified": false, "checkCount": len(checks)}, nil
 }

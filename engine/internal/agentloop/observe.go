@@ -66,22 +66,45 @@ func (s *Service) waitForScreenChange(ctx context.Context, session Session) (Ses
 	})
 }
 
+// A navigation animation can expose both page trees with the same named
+// controls but different text. A second identical projection is a genuine
+// repeated control, so keep it for normal scoped selector resolution.
+func conflictingLabels(screen *liveScreen) bool {
+	if screen == nil {
+		return false
+	}
+	seen := make(map[string]string)
+	for _, node := range screen.Nodes {
+		if node.ID == "" || node.Text == "" {
+			continue
+		}
+		if text, ok := seen[node.ID]; ok && text != node.Text {
+			return true
+		}
+		seen[node.ID] = node.Text
+	}
+	return false
+}
+
 func (s *Service) callTool(ctx context.Context, session Session, method string, params map[string]any) (any, error) {
 	wait := method == "device.observe" && params["waitForChange"] == true && session.Screen != nil
-	// Native launch completion means the OS accepted the request. The first
-	// live read can still belong to the launcher. Wait only on this readback.
+	var afterAction bool
 	var launchedApp string
 	if n := len(session.Calls); method == "device.observe" && n >= 2 && session.Calls[n-1].Status == "running" {
 		previous := session.Calls[n-2]
-		if previous.Method == "app.launch" && previous.Status == "done" {
-			launchedApp = stringValue(decode(previous.Params)["appId"])
+		if previous.Status == "done" {
+			afterAction = previous.Method == "device.act"
+			if previous.Method == "app.launch" {
+				launchedApp = stringValue(decode(previous.Params)["appId"])
+			}
 		}
 	}
-	if wait || launchedApp != "" {
+	if wait || afterAction || launchedApp != "" {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, 10*time.Second)
 		defer cancel()
 	}
+	var transition *liveScreen
 	for {
 		result, err := s.Call(ctx, session.WorkspaceID, method, params)
 		if err != nil {
@@ -95,21 +118,27 @@ func (s *Service) callTool(ctx context.Context, session Session, method string, 
 		if session.LiveOnly && (view["source"] != "live" || view["stale"] == true) {
 			return nil, errors.New("AGENT_LIVE_OBSERVATION_REQUIRED")
 		}
-		if launchedApp != "" {
+		switch {
+		case launchedApp != "":
+			// Launch acceptance may precede the first foreground frame.
 			if view["appId"] == launchedApp && view["source"] == "live" && view["stale"] == false {
 				return value, nil
 			}
-		} else {
-			if app := stringValue(session.Target.App); app != "" && view["appId"] != app {
-				return nil, errors.New("AGENT_APP_CHANGED")
-			}
-			if !wait {
-				return value, nil
-			}
+		case stringValue(session.Target.App) != "" && view["appId"] != session.Target.App:
+			return nil, errors.New("AGENT_APP_CHANGED")
+		case wait:
 			next := compactScreen(ToolCall{Params: encode(params)}, view)
 			if next == nil || next.AppID != session.Screen.AppID || !reflect.DeepEqual(next.Nodes, session.Screen.Nodes) {
 				return value, nil
 			}
+		case afterAction:
+			current := compactScreen(ToolCall{}, view)
+			if !conflictingLabels(current) || transition != nil && reflect.DeepEqual(current.Nodes, transition.Nodes) {
+				return value, nil
+			}
+			transition = current
+		default:
+			return value, nil
 		}
 		select {
 		case <-ctx.Done():

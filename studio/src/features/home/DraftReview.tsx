@@ -7,6 +7,8 @@ import type { CaseCheck, CasePlatform } from "../cases/api";
 import {
   ExplorationCheckEditor,
   ExplorationDraftPreview,
+  ExplorationLaunchFixtureField,
+  launchFixtureError,
   parseExplorationSession,
   useExplorationChecks,
   useExplorationDraft,
@@ -100,13 +102,15 @@ export function DraftReview({
   const [saving, setSaving] = useState(false);
   const [checking, setChecking] = useState(false);
   const [qualifying, setQualifying] = useState(false);
+  const [launchFixture, setLaunchFixture] = useState("");
   const [error, setError] = useState("");
   const actionVisit = useRef(0);
   const sessionVisit = useRef(0);
   const contextKey = `${workspace}\u0000${sessionId}\u0000${studio.online ? "1" : "0"}`;
   const contextRef = useRef(contextKey);
   contextRef.current = contextKey;
-  const explorationChecks = useExplorationChecks(session, () => {
+
+  function invalidateDraftReview() {
     actionVisit.current++;
     explorationDraft.invalidate();
     setSource("");
@@ -118,7 +122,14 @@ export function DraftReview({
     setChecking(false);
     setQualifying(false);
     setError("");
-  });
+  }
+
+  const explorationChecks = useExplorationChecks(session, invalidateDraftReview);
+
+  function changeLaunchFixture(value: string) {
+    setLaunchFixture(value);
+    invalidateDraftReview();
+  }
 
   useEffect(() => {
     sessionVisit.current++;
@@ -137,6 +148,7 @@ export function DraftReview({
     setSaving(false);
     setChecking(false);
     setQualifying(false);
+    setLaunchFixture("");
     setError("");
     if (!workspace || !sessionId || !studio.online) {
       if (studio.online && !workspace) setSessionError("缺少工作区。");
@@ -179,11 +191,13 @@ export function DraftReview({
     if (!workspace || !session || session.id !== sessionId || !studio.online ||
         explorationDraft.drafting || saving || checking || qualifying) return;
     const context = contextRef.current;
+    const fixture = session.hasLaunch ? launchFixture.trim() : "";
     const generated = await explorationDraft.generate(
       workspace,
       studio.online,
       sessionId,
       explorationChecks.draftChecks,
+      fixture,
     );
     if (!generated || context !== contextRef.current) return;
     actionVisit.current++;
@@ -298,17 +312,20 @@ export function DraftReview({
 
   const busy = saving || checking || qualifying;
   const pathIssue = casePathError(path);
+  const launchFixtureIssue = session?.hasLaunch ? launchFixtureError(launchFixture) : "";
   const draftDisabledReason = !studio.online
     ? "引擎未连接"
     : sessionLoading
       ? "正在读取探索会话"
       : !session
         ? "探索会话不可用"
-        : explorationChecks.hasUnfilledCheck
-          ? "已选检查需手填预期文本"
-          : busy || explorationDraft.drafting
-            ? "正在处理当前操作"
-            : undefined;
+        : launchFixtureIssue
+          ? launchFixtureIssue
+          : explorationChecks.hasUnfilledCheck
+            ? "已选检查需手填预期文本"
+            : busy || explorationDraft.drafting
+              ? "正在处理当前操作"
+              : undefined;
   const saveDisabledReason = !studio.online
     ? "引擎未连接"
     : !explorationDraft.preview
@@ -393,6 +410,13 @@ export function DraftReview({
               checks={explorationChecks}
               disabled={explorationDraft.drafting || busy || Boolean(savedPath)}
             />
+            {session.hasLaunch && (
+              <ExplorationLaunchFixtureField
+                value={launchFixture}
+                disabled={explorationDraft.drafting || busy || Boolean(savedPath)}
+                onChange={changeLaunchFixture}
+              />
+            )}
             {!savedPath && (
               <div>
                 <Button

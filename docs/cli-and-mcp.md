@@ -134,6 +134,26 @@ RPC、传输和参数错误的输出是 JSON（`error.code` + `message`），退
 
 `device prepare`、`device act` 和 `case record stop` 的操作级失败仍可能是成功的 RPC 响应。CLI 会原样输出结果 JSON，不会将其改写成 `error` 对象；随后返回 69。对于前两者，`ok` 不为 `true`（包括带 `reason` 的 `{"ok":false}`）即为失败；对于 `case record stop`，结果缺少非空 `path` 即为失败。脚本应检查退出码，需要读取原因时再解析标准输出。
 
+## 探索与回放的启动参数
+
+在已准备的设备上，`app.launch` 支持字符串映射 `arguments` 和鸿蒙入口 `abilityName`。若需要在模型第一次观察前启动应用，给 `agent.create` 提供 `liveOnly: true`、逻辑 `appId`、固定的 `target.deviceId` 和 `target.app` 包名，并将启动参数放在 `launch` 下。仅使用可写入测试记录的非敏感参数。
+
+每次回放需要不同的账号、实例或运行标识时，在生成草稿的高级选项中填写启动模块，例如 `./fixtures/launch`。CLI 和 MCP 对应参数为 `agent.draft` 的 `launchFixture`。模块路径相对生成的用例文件解析。模块导出名为 `launch` 的 fixture，在每次尝试开始时准备数据并启动目标应用。
+
+```ts
+import { randomUUID } from "node:crypto";
+import { fixture } from "@vilox/test";
+
+export const launch = fixture<string>("launch", async (context, use) => {
+  const runId = randomUUID();
+  await context.app.terminate();
+  await context.app.launch({ arguments: { runId } });
+  await use(runId);
+});
+```
+
+草稿以 `await context.use(launch)` 替换轨迹开头的启动动作。此选项要求轨迹仅有一次启动且它是第一个执行步骤。请核对草稿中的预期值与应用归属，保存后执行 `case.qualify` 进行两次独立回放。
+
 ## MCP
 
 启动方式：

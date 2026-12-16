@@ -30,6 +30,7 @@ export interface ExplorationSession {
   id: string;
   title: string;
   observations: ExplorationObservation[];
+  hasLaunch: boolean;
 }
 
 export interface ExplorationCheckInput {
@@ -56,9 +57,19 @@ export function parseExplorationSession(raw: unknown): ExplorationSession | unde
   const calls = Array.isArray(value.calls) ? value.calls : [];
   const observations: ExplorationObservation[] = [];
   const observationIds = new Set<string>();
+  let hasLaunch = false;
   for (const rawCall of calls) {
     if (!rawCall || typeof rawCall !== "object") continue;
     const call = rawCall as Record<string, unknown>;
+    if (call.method === "app.launch") {
+      hasLaunch = true;
+    } else if (call.method === "device.act") {
+      const params = call.params;
+      if (params && typeof params === "object" && !Array.isArray(params) &&
+          (params as Record<string, unknown>).action === "launch") {
+        hasLaunch = true;
+      }
+    }
     if (call.method !== "device.observe" && call.method !== "web.observe") continue;
     if (typeof call.id !== "string" || !call.id.trim() || observationIds.has(call.id)) continue;
     if (!Array.isArray(call.observed)) continue;
@@ -85,7 +96,7 @@ export function parseExplorationSession(raw: unknown): ExplorationSession | unde
   const title = typeof value.title === "string" && value.title.trim()
     ? value.title.trim()
     : "未命名探索会话";
-  return { id: value.id, title, observations };
+  return { id: value.id, title, observations, hasLaunch };
 }
 
 export function parseExplorationSessions(raw: unknown): ExplorationSession[] {
@@ -339,6 +350,47 @@ export function ExplorationDraftPreview({
   );
 }
 
+export function launchFixtureError(value: string) {
+  const fixture = value.trim();
+  if (!fixture) return "";
+  if (!/^\.\/[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)*$/.test(fixture)) {
+    return "需为相对生成文件的模块路径，例如 ./fixtures/launch";
+  }
+  return "";
+}
+
+export function ExplorationLaunchFixtureField({
+  value,
+  onChange,
+  disabled = false,
+}: {
+  value: string;
+  onChange: (value: string) => void;
+  disabled?: boolean;
+}) {
+  return (
+    <details className="case-raw-plan">
+      <summary>高级选项</summary>
+      <div style={{ paddingTop: 8 }}>
+        <Field
+          label="启动 fixture"
+          hint="相对即将生成的用例文件解析，例如 ./fixtures/launch；该模块需导出名为 launch 的 fixture，由它编排启动。留空时保持默认启动。"
+          error={launchFixtureError(value) || undefined}
+        >
+          <Input
+            size="sm"
+            value={value}
+            disabled={disabled}
+            placeholder="./fixtures/launch"
+            autoComplete="off"
+            onChange={event => onChange(event.target.value)}
+          />
+        </Field>
+      </div>
+    </details>
+  );
+}
+
 export interface ExplorationDraftController {
   preview?: ExplorationDraft;
   drafting: boolean;
@@ -348,6 +400,7 @@ export interface ExplorationDraftController {
     online: boolean,
     sessionId: string,
     checks: ExplorationCheck[],
+    launchFixture?: string,
   ) => Promise<ExplorationDraft | undefined>;
   invalidate: () => void;
   reset: () => void;
@@ -382,6 +435,7 @@ export function useExplorationDraft(): ExplorationDraftController {
     online: boolean,
     sessionId: string,
     checks: ExplorationCheck[],
+    launchFixture?: string,
   ) {
     if (!workspace || !online || !sessionId || active.current) return undefined;
     if (checks.some(check => !check.expected.trim())) {
@@ -394,10 +448,15 @@ export function useExplorationDraft(): ExplorationDraftController {
     setError("");
     setPreview(undefined);
     try {
+      const fixture = launchFixture?.trim();
       const result = await call(
         "agent.draft",
         workspace,
-        checks.length ? { sessionId, checks } : { sessionId },
+        {
+          sessionId,
+          ...(fixture ? { launchFixture: fixture } : {}),
+          ...(checks.length ? { checks } : {}),
+        },
       );
       if (current !== visit.current) return undefined;
       const next = parseExplorationDraft(result);
@@ -461,6 +520,7 @@ export function AiTaskDrawer({
   const [sessionsLoaded, setSessionsLoaded] = useState(false);
   const [sessionsError, setSessionsError] = useState("");
   const [explorationSessionId, setExplorationSessionId] = useState("");
+  const [launchFixture, setLaunchFixture] = useState("");
   const [importError, setImportError] = useState("");
   const [importing, setImporting] = useState(false);
   const sessionVisit = useRef(0);
@@ -489,6 +549,7 @@ export function AiTaskDrawer({
     setSessionsLoaded(false);
     setSessionsError("");
     setExplorationSessionId("");
+    setLaunchFixture("");
     setImportError("");
     setImporting(false);
     return () => { taskVisit.current++; };
@@ -513,6 +574,7 @@ export function AiTaskDrawer({
     if (!workspace || !online) return;
     const visit = ++sessionVisit.current;
     explorationDraft.reset();
+    setLaunchFixture("");
     setImportError("");
     setSessionsLoading(true);
     setSessionsError("");
@@ -546,19 +608,28 @@ export function AiTaskDrawer({
     if (id === explorationSessionId) return;
     explorationDraft.invalidate();
     explorationChecks.clear();
+    setLaunchFixture("");
     setImportError("");
     setExplorationSessionId(id);
+  }
+
+  function changeLaunchFixture(value: string) {
+    setLaunchFixture(value);
+    explorationDraft.invalidate();
+    setImportError("");
   }
 
   async function previewExplorationDraft() {
     if (!workspace || !online || !explorationSessionId || drafting || importing ||
         explorationChecks.hasUnfilledCheck) return;
     setImportError("");
+    const fixture = selectedSession?.hasLaunch ? launchFixture.trim() : "";
     await explorationDraft.generate(
       workspace,
       online,
       explorationSessionId,
       explorationChecks.draftChecks,
+      fixture,
     );
   }
 
@@ -609,15 +680,18 @@ export function AiTaskDrawer({
     Boolean(point.new) ||
     (Array.isArray(point.mocks) && point.mocks.length > 0)
   );
+  const launchFixtureIssue = selectedSession?.hasLaunch ? launchFixtureError(launchFixture) : "";
   const draftDisabledReason = !online
     ? "引擎未连接"
     : sessionsLoading
       ? "正在读取探索会话"
       : !explorationSessionId
         ? "先选择探索会话"
-        : explorationChecks.hasUnfilledCheck
-          ? "已选检查需手填预期文本"
-          : undefined;
+        : launchFixtureIssue
+          ? launchFixtureIssue
+          : explorationChecks.hasUnfilledCheck
+            ? "已选检查需手填预期文本"
+            : undefined;
 
   async function startTask() {
     if (!taskId || starting || pending || !online) return;
@@ -768,6 +842,13 @@ export function AiTaskDrawer({
                 checks={explorationChecks}
                 disabled={sessionsLoading || drafting || importing}
               />
+              {selectedSession?.hasLaunch && (
+                <ExplorationLaunchFixtureField
+                  value={launchFixture}
+                  disabled={sessionsLoading || drafting || importing}
+                  onChange={changeLaunchFixture}
+                />
+              )}
               <div>
                 <Button
                   size="sm"

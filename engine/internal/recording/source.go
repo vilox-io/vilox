@@ -3,6 +3,8 @@ package recording
 import (
 	"encoding/json"
 	"errors"
+	"maps"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -209,7 +211,19 @@ func Source(title string, steps []Step) (string, error) {
 	return ApplicationSource(title, "", steps)
 }
 
-func ApplicationSource(title, appID string, steps []Step) (string, error) {
+func ApplicationSource(title, appID string, steps []Step, packages ...string) (string, error) {
+	// The logical application selects its own platform package at run time.
+	// Keep explicit package constraints for any other app in the recording.
+	if appID != "" && len(packages) != 0 {
+		steps = slices.Clone(steps)
+		for i, step := range steps {
+			app, _ := step.Params["app"].(string)
+			if app != "" && slices.Contains(packages, app) {
+				steps[i].Params = maps.Clone(step.Params)
+				delete(steps[i].Params, "app")
+			}
+		}
+	}
 	body, err := RenderBody(steps, "  ")
 	if err != nil {
 		return "", err
